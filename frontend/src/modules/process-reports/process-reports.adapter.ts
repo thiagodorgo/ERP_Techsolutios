@@ -28,12 +28,14 @@ export function adaptRemovals(input: unknown): RemovalsReport {
 export function adaptRemovalScopes(input: unknown): RemovalScopeLists {
   const raw = unwrap(input);
   if (!Array.isArray(raw.branches) || !Array.isArray(raw.yards) || !Array.isArray(raw.authorities)) throw new Error("Listas de filtro inválidas.");
-  return { branches: raw.branches.flatMap(adaptChoice), yards: raw.yards.flatMap(adaptChoice), authorities: raw.authorities.flatMap(adaptChoice) };
+  return { branches: raw.branches.map(adaptChoice), yards: raw.yards.map(adaptChoice), authorities: raw.authorities.map(adaptChoice) };
 }
 
-function adaptChoice(value: unknown): ReportScopeChoice[] {
+/** Item fora da forma é falha, nunca uma lista menor sem aviso. */
+function adaptChoice(value: unknown): ReportScopeChoice {
   const raw = record(value);
-  return raw && typeof raw.id === "string" && typeof raw.label === "string" ? [{ id: raw.id, label: raw.label }] : [];
+  if (!raw || typeof raw.id !== "string" || typeof raw.label !== "string") throw new Error("Listas de filtro inválidas.");
+  return { id: raw.id, label: raw.label };
 }
 
 function unwrap(input: unknown): UnknownRecord {

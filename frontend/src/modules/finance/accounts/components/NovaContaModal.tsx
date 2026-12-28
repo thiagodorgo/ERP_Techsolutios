@@ -1,15 +1,17 @@
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 
 import { Modal } from "../../../../components/ui";
 import { ApiError } from "../../../../services/api/client";
 import { financeErrorMessage, financeErrorReason } from "../../entries/finance-errors";
-import { parseMoneyInput } from "../../entries/useFinanceActions";
-import type { CreateFinancialAccountPayload, FinancialAccount, FinancialAccountKind } from "../financial-accounts.types";
+import { formatMoneyInput, parseMoneyInput } from "../../entries/useFinanceActions";
+import type { CreateFinancialAccountPayload, FinancialAccount, FinancialAccountKind, UpdateFinancialAccountPayload } from "../financial-accounts.types";
 
 // B-SAN3-12b — cadastro de CONTA (POST /financial-accounts, `financial_accounts:create`). Só BRL (o servidor decide a
 // moeda). Saldo inicial opcional; vazio não é enviado. Erro do servidor vira mensagem PT-BR; a janela só fecha no sucesso.
 // Conta BANCÁRIA só nasce com banco, agência e número (o servidor recusa com `creation_requirement_missing` e aponta o
 // campo). Caixa e carteira não têm esses campos.
+// B-LEG-M04-07 (07d) — com `editing`, a mesma janela EDITA a conta (PATCH, `financial_accounts:update`) e envia só o que
+// mudou. O saldo inicial de conta com movimento é travado pelo servidor.
 
 type Field = "nome" | "banco" | "agencia" | "numero" | "saldo_inicial";
 
@@ -21,21 +23,40 @@ const MISSING = {
   numero: "Informe o número da conta.",
 } as const;
 
+/** Só o que a pessoa mudou em relação à conta lida do servidor. */
+function changesOf(account: FinancialAccount, next: CreateFinancialAccountPayload): UpdateFinancialAccountPayload {
+  const current: Required<CreateFinancialAccountPayload> = {
+    name: account.name,
+    kind: account.kind,
+    bank_name: account.bankName ?? "",
+    agency: account.agency ?? "",
+    account_number: account.accountNumber ?? "",
+    opening_balance: account.openingBalance,
+  };
+  return Object.fromEntries(Object.entries(next).filter(([field, value]) => value !== current[field as keyof typeof current]));
+}
+
 export function NovaContaModal({
+  editing,
   onClose,
   onCreate,
+  onUpdate,
   onCreated,
 }: {
+  readonly editing?: FinancialAccount;
   readonly onClose: () => void;
-  readonly onCreate: (payload: CreateFinancialAccountPayload) => Promise<FinancialAccount>;
+  readonly onUpdate?: (patch: UpdateFinancialAccountPayload) => Promise<FinancialAccount>;
+  readonly onCreate?: (payload: CreateFinancialAccountPayload) => Promise<FinancialAccount>;
   readonly onCreated: (account: FinancialAccount) => void;
 }) {
-  const [name, setName] = useState("");
-  const [kind, setKind] = useState<FinancialAccountKind>("bank");
-  const [bank, setBank] = useState("");
-  const [agency, setAgency] = useState("");
-  const [number, setNumber] = useState("");
-  const [opening, setOpening] = useState("");
+  const [name, setName] = useState(editing?.name ?? "");
+  const [kind, setKind] = useState<FinancialAccountKind>(editing?.kind ?? "bank");
+  const [bank, setBank] = useState(editing?.bankName ?? "");
+  const [agency, setAgency] = useState(editing?.agency ?? "");
+  const [number, setNumber] = useState(editing?.accountNumber ?? "");
+  const [opening, setOpening] = useState(editing ? formatMoneyInput(editing.openingBalance) : "");
+  const inFlight = useRef(false);
+  const title = editing ? "Editar conta" : "Nova conta";
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Partial<Record<Field, string>>>({});
@@ -63,7 +84,7 @@ export function NovaContaModal({
 
   async function submit(event: FormEvent) {
     event.preventDefault();
-    if (sending) return;
+    if (inFlight.current) return;
     const trimmed = name.trim();
     const bankData = { bank_name: bank.trim(), agency: agency.trim(), account_number: number.trim() };
     const openingValue = opening.trim() === "" ? undefined : parseMoneyInput(opening);
@@ -78,28 +99,38 @@ export function NovaContaModal({
     setError(null);
     setFieldErrors(found);
     if (Object.keys(found).length > 0) return;
+    const payload: CreateFinancialAccountPayload = {
+      name: trimmed,
+      kind,
+      ...(isBank ? bankData : {}),
+      ...(openingValue !== undefined ? { opening_balance: openingValue } : {}),
+    };
+    const patch = editing ? changesOf(editing, payload) : null;
+    if (patch && Object.keys(patch).length === 0) {
+      setError("Nada mudou nesta conta. Altere um campo para salvar.");
+      return;
+    }
+    inFlight.current = true;
     setSending(true);
     try {
-      const account = await onCreate({
-        name: trimmed,
-        kind,
-        ...(isBank ? bankData : {}),
-        ...(openingValue !== undefined ? { opening_balance: openingValue } : {}),
-      });
-      onCreated(account);
+      const account = patch ? await onUpdate?.(patch) : await onCreate?.(payload);
+      if (account) onCreated(account);
     } catch (caught) {
       const reason = caught instanceof ApiError ? caught.reason : undefined;
       const target = reason === "creation_requirement_missing" ? SERVER_FIELD[(caught as ApiError).field ?? ""] : undefined;
-      if (target && isBank) setFieldErrors({ [target]: MISSING[target] });
+      if (reason === "account_has_movements") setFieldErrors({ saldo_inicial: "Esta conta já tem lançamentos: o saldo inicial não muda mais. Corrija com um lançamento avulso." });
+      else if (target && isBank) setFieldErrors({ [target]: MISSING[target] });
       else if (financeErrorReason(caught) === "duplicate_account") setFieldErrors({ nome: financeErrorMessage(caught) });
       else setError(financeErrorMessage(caught));
       setSending(false);
+    } finally {
+      inFlight.current = false;
     }
   }
 
   return (
-    <Modal title="Nova conta" size="lg" open onClose={onClose}>
-      <form onSubmit={submit} aria-label="Nova conta" className="conta-janela" noValidate>
+    <Modal title={title} size="lg" open onClose={onClose}>
+      <form onSubmit={submit} aria-label={title} className="conta-janela" noValidate>
         <div className="conta-janela__campos">
           <label className="ui-field conta-janela__dobro">
             <span>Nome da conta *</span>
@@ -143,7 +174,7 @@ export function NovaContaModal({
             </>
           ) : null}
           <label className="ui-field">
-            <span>Saldo inicial (opcional)</span>
+            <span>{editing ? "Saldo inicial" : "Saldo inicial (opcional)"}</span>
             <input className="ui-input" name="saldo_inicial" inputMode="decimal" value={opening} {...invalid("saldo_inicial")} onChange={typed("saldo_inicial", setOpening)} placeholder="0,00" />
             {fieldError("saldo_inicial")}
           </label>
@@ -158,7 +189,7 @@ export function NovaContaModal({
             Cancelar
           </button>
           <button type="submit" className="pat-btn pat-btn--primary" disabled={sending}>
-            {sending ? "Cadastrando…" : "Cadastrar conta"}
+            {editing ? (sending ? "Salvando…" : "Salvar alterações") : sending ? "Cadastrando…" : "Cadastrar conta"}
           </button>
         </div>
       </form>

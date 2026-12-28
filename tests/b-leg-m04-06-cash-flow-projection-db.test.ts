@@ -81,7 +81,7 @@ if (!url) {
     const day = { from: "2026-12-26", to: "2026-12-26", currency: "BRL" };
     const series = await restricted.listCashFlowProjection(actor, day, now);
     const first = await restricted.listCashFlowProjectionItems(actor, day, { limit: 1, offset: 0 }, now);
-    const second = await restricted.listCashFlowProjectionItems(actor, day, { limit: 2, offset: 1 }, now);
+    const second = await restricted.listCashFlowProjectionItems({ ...actor, permissions: [...actor.permissions, "parties:read_personal"] }, day, { limit: 2, offset: 1 }, now);
     assert.deepEqual(first, {
       items: [{ source: "entry", sourceId: entryId, date: day.from, direction: "in", kind: "confirmed", amount: "5.00", currency: "BRL", description: "Recebimento", partyName: null }],
       total: 2, totalAmount: "12.00", limit: 1, offset: 0,
@@ -90,6 +90,8 @@ if (!url) {
       items: [{ source: "title", sourceId: partialId, date: day.from, direction: "in", kind: "forecast", amount: "7.00", currency: "BRL", description: "Parcela", partyName: "Parte" }],
       total: 2, totalAmount: "12.00", limit: 2, offset: 1,
     });
+    const masked = await restricted.listCashFlowProjectionItems(actor, day, { limit: 2, offset: 1 }, now);
+    assert.deepEqual(masked, { ...second, items: [{ ...second.items[0], partyName: "P.", description: "Título" }] });
     assert.deepEqual(await restricted.listCashFlowProjectionItems(actor, day, { limit: 2, offset: 2 }, now),
       { items: [], total: 2, totalAmount: "12.00", limit: 2, offset: 2 });
     assert.deepEqual(series.totals, { confirmedIn: first.items[0]?.amount, confirmedOut: "0.00", forecastIn: second.items[0]?.amount, forecastOut: "0.00" });

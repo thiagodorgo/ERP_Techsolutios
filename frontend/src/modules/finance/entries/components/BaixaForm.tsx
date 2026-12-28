@@ -8,7 +8,7 @@ import type { BaixaPaymentMethod, FinancialTitle, PayFinancialTitlePayload } fro
 import { financeErrorMessage, financeErrorReason } from "../finance-errors";
 import type { HistoryCategory } from "../../classifications/financial-categories.types";
 import type { TitleCheque, UnlinkResult } from "../financial-entries.types";
-import { BAIXA_PAYMENT_METHODS, formatMoneyInput, newClientActionId, payPayloadFor, titleOpenBalance } from "../useFinanceActions";
+import { abatementProblem, BAIXA_PAYMENT_METHODS, formatMoneyInput, parseMoneyInput, newClientActionId, payPayloadFor, suggestedAmount, titleOpenBalance } from "../useFinanceActions";
 import { DesvincularChequeModal } from "./DesvincularChequeModal";
 import { localIsoDate } from "../../pages/financeiro.state";
 
@@ -40,6 +40,8 @@ export type BaixaActions = {
   readonly unlinkCheque: (chequeId: string, justification: string) => Promise<UnlinkResult>;
   readonly cancelCheque: (chequeId: string) => Promise<void>;
 };
+
+const amountInput = (value: number | null): string => (value === null ? "" : formatMoneyInput(value));
 
 function requestText(title: FinancialTitle, cheques: readonly TitleCheque[]): string {
   const doc = title.document ? `${title.document} (${title.partyName})` : title.partyName;
@@ -87,7 +89,12 @@ export function BaixaForm({
   const [current, setCurrent] = useState(title);
   const [accountId, setAccountId] = useState(() => (activeAccounts.some((account) => account.id === initialAccountId) ? (initialAccountId as string) : ""));
   const [financialCategoryId, setFinancialCategoryId] = useState("");
-  const [amountText, setAmountText] = useState(() => formatMoneyInput(titleOpenBalance(title)));
+  const [amountText, setAmountText] = useState(() => amountInput(titleOpenBalance(title)));
+  // Valor que a pessoa digitou não é trocado pela tela: a sugestão nova aparece num aviso, com botão para aceitar.
+  const [amountTyped, setAmountTyped] = useState(false);
+  const [balanceChanged, setBalanceChanged] = useState(false);
+  const [abatementText, setAbatementText] = useState("");
+  const [abatementReason, setAbatementReason] = useState("");
   const [date, setDate] = useState(() => localIsoDate());
   const [method, setMethod] = useState<BaixaPaymentMethod>("pix");
   const [phase, setPhase] = useState<Phase>("form");
@@ -104,6 +111,8 @@ export function BaixaForm({
     try {
       const fresh = await actions.rereadTitle(title.id);
       setCurrent(fresh);
+      if (!amountTyped) setAmountText(amountInput(suggestedAmount(titleOpenBalance(fresh), abatementText)));
+      else if (titleOpenBalance(fresh) !== titleOpenBalance(current)) setBalanceChanged(true);
       return fresh;
     } catch {
       return null;
@@ -141,7 +150,6 @@ export function BaixaForm({
       return;
     }
     const changed = fresh.paidAmount !== before.paidAmount || fresh.status !== before.status;
-    if (changed) setAmountText(formatMoneyInput(titleOpenBalance(fresh)));
     setMessage(
       financeErrorMessage(error) +
         (changed ? ` O título mudou desde que você abriu: pago ${formatBRL(fresh.paidAmount)} de ${formatBRL(fresh.amount)}.` : ""),
@@ -152,7 +160,12 @@ export function BaixaForm({
   async function submit(event: FormEvent) {
     event.preventDefault();
     if (phase !== "form") return;
-    const payload = payPayloadFor({ accountId, amountText, date, method, financialCategoryId }, clientActionId);
+    const problem = abatementProblem({ amountText, abatementText, abatementReason }, titleOpenBalance(current));
+    if (problem) {
+      setMessage(problem);
+      return;
+    }
+    const payload = payPayloadFor({ accountId, amountText, date, method, financialCategoryId, abatementText, abatementReason }, clientActionId);
     if (!payload) {
       setMessage(!accountId ? "Escolha a conta." : !financialCategoryId ? "Escolha o histórico bancário." : "Informe um valor maior que zero e a data.");
       return;
@@ -178,8 +191,7 @@ export function BaixaForm({
   async function confirmUnlink(cheque: TitleCheque, justification: string) {
     const result = await actions.unlinkCheque(cheque.id, justification);
     setUnlinking(null);
-    const fresh = await reread();
-    if (fresh) setAmountText(formatMoneyInput(titleOpenBalance(fresh)));
+    await reread();
     const numero = cheque.chequeNumber;
     const deposited = result.stillDepositable || cheque.status === "deposited" || result.cheque.status === "deposited";
     if (deposited) {
@@ -291,6 +303,9 @@ export function BaixaForm({
   }
 
   const open = titleOpenBalance(current);
+  const suggested = suggestedAmount(open, abatementText);
+  const withAbatement = open !== null && suggested !== null && suggested < open;
+  const keptTyped = amountTyped && suggested !== null && (withAbatement || balanceChanged) && parseMoneyInput(amountText) !== suggested;
   return (
     <form onSubmit={submit} aria-label={receivable ? "Registrar recebimento" : "Registrar pagamento"} style={{ display: "flex", flexDirection: "column", gap: 12 }}>
       <p style={{ fontSize: 13, color: "#334155", margin: 0 }}>
@@ -326,11 +341,11 @@ export function BaixaForm({
           </div>
         </div>
       ) : null}
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 12 }}>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 210px), 1fr))", gap: 12 }}>
         <label className="ui-field">
           <span>Valor (R$)</span>
-          <input className="ui-input" name="valor" inputMode="decimal" value={amountText} disabled={locked} onChange={(event) => setAmountText(event.target.value)} />
-          <small style={{ color: "#64748B" }}>Padrão: o saldo em aberto. Para receber só uma parte, informe um valor menor.</small>
+          <input className="ui-input" name="valor" inputMode="decimal" value={amountText} disabled={locked} onChange={(event) => { setAmountTyped(true); setAmountText(event.target.value); }} />
+          <small style={{ color: "#64748B" }}>{withAbatement && !amountTyped ? "Ajustado: o saldo em aberto menos o abatimento." : "Padrão: o saldo em aberto. Para receber só uma parte, informe um valor menor."}</small>
         </label>
         <label className="ui-field">
           <span>{receivable ? "Data do recebimento" : "Data do pagamento"}</span>
@@ -374,12 +389,51 @@ export function BaixaForm({
             ))}
           </select>
         </label>
+        <label className="ui-field">
+          <span>Abatimento (R$)</span>
+          <input
+            className="ui-input"
+            name="abatimento"
+            inputMode="decimal"
+            placeholder="Sem abatimento"
+            value={abatementText}
+            disabled={locked}
+            onChange={(event) => {
+              const text = event.target.value;
+              setAbatementText(text);
+              if (!amountTyped) setAmountText(amountInput(suggestedAmount(open, text)));
+            }}
+          />
+        </label>
+        {abatementText.trim() ? (
+          <label className="ui-field">
+            <span>Motivo do abatimento</span>
+            <input className="ui-input" name="motivo-abatimento" maxLength={500} value={abatementReason} disabled={locked} onChange={(event) => setAbatementReason(event.target.value)} />
+          </label>
+        ) : null}
       </div>
+      {keptTyped ? (
+        <div className="pat-banner pat-banner--warning" role="status">
+          <span>{`O valor digitado foi mantido. ${withAbatement ? "Com o abatimento, para quitar o título faltam" : "O saldo em aberto mudou para"} ${formatBRL(suggested)}.`}</span>
+          <button
+            type="button"
+            className="pat-btn"
+            disabled={locked}
+            onClick={() => {
+              setAmountText(amountInput(suggested));
+              setAmountTyped(false);
+              setBalanceChanged(false);
+            }}
+          >
+            {`Usar ${formatBRL(suggested)}`}
+          </button>
+        </div>
+      ) : null}
       <div className="pat-banner" role="note" style={{ alignItems: "flex-start", background: "#EFF6FF", borderColor: "#BFDBFE", color: "#1E40AF" }}>
         <Banknote size={16} aria-hidden="true" />
         <div>
           <b>{receivable ? "Recebeu em cheque?" : "Vai pagar com cheque?"}</b> Cheque não é baixado aqui. Registre o cheque em Cheques, vinculado a este título: o título baixa sozinho
-          quando o cheque compensar, e o mesmo dinheiro não entra duas vezes. A tela de Cheques chega com o próximo bloco do Financeiro.
+          quando o cheque compensar, e o mesmo dinheiro não entra duas vezes.
         </div>
       </div>
       {phase === "rereading" ? (

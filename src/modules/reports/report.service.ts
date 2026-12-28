@@ -2,10 +2,11 @@ import { env } from "../../config/env.js";
 import { deriveBusinessDate } from "../../config/business-time.js";
 import { buildCashFlowProjection } from "./report.cash-flow.js";
 import { parseCashFlowProjectionFilters } from "./report.validators.js";
-import type { CashFlowProjectionFilters, CashFlowProjectionItemsResult, CashFlowProjectionQuery, CashFlowProjectionResult } from "./report.types.js";
+import type { CashFlowProjectionFilters, CashFlowProjectionItem, CashFlowProjectionItemsResult, CashFlowProjectionQuery, CashFlowProjectionResult } from "./report.types.js";
 import { parseStockCapDays, stockCappedDueCents, stockDays, stockIntegralDueCents } from "../charging/charge.stock.js";
 import { centsToMoney } from "../charging/charge.validators.js";
 import { resolveActorAccessScope, type UserAccessScopeReader } from "../core-saas/access-scope/user-access-scope.js";
+import { maskName } from "../parties/party.dto.js";
 import { RlsUserAccessScopeRepository } from "../core-saas/repositories/user-access-scope.repository.js";
 import { buildReportExport } from "./report.export.js";
 import { ExportJobStore, ImmediateExportExecutor, type ExportExecutor } from "./report.export-jobs.js";
@@ -18,6 +19,15 @@ export const EXPORT_PAGE_SIZE = 2_000;
 export const JOB_TTL_MS = 15 * 60_000;
 
 type AccessScope = { readonly organizationWide: boolean; readonly branchIds: ReadonlySet<string>; readonly yardIds: ReadonlySet<string>; readonly teamIds: ReadonlySet<string>; readonly authorityIds: ReadonlySet<string> };
+
+/**
+ * Sem `parties:read_personal`, o nome da contraparte sai com a máscara do cadastro e a descrição, que é texto livre e pode
+ * trazer nome em qualquer grafia, não sai: vai um texto genérico pelo tipo do item, exista ou não descrição gravada.
+ */
+function withoutPersonalData(item: CashFlowProjectionItem): CashFlowProjectionItem {
+  const description = item.source === "title" ? "Título" : item.direction === "in" ? "Recebimento" : "Pagamento";
+  return { ...item, partyName: item.partyName === null ? null : maskName(item.partyName), description };
+}
 
 export class ReportService {
   private readonly jobs: ExportJobStore;
@@ -45,7 +55,8 @@ export class ReportService {
   // paginação (limit/offset já validados pelo parsePagination). A autoridade continua no ator.
   async listCashFlowProjectionItems(actor: ReportActor, filters: CashFlowProjectionFilters, pagination: { limit: number; offset: number }, now: Date = new Date(this.clock())): Promise<CashFlowProjectionItemsResult> {
     const input = await this.projectionQuery(actor, filters, now);
-    return this.repository.listCashFlowProjectionItems({ ...input, limit: pagination.limit, offset: pagination.offset });
+    const result = await this.repository.listCashFlowProjectionItems({ ...input, limit: pagination.limit, offset: pagination.offset });
+    return actor.permissions.includes("parties:read_personal") ? result : { ...result, items: result.items.map(withoutPersonalData) };
   }
 
   private async projectionQuery(actor: ReportActor, filters: CashFlowProjectionFilters, now: Date): Promise<CashFlowProjectionQuery> {

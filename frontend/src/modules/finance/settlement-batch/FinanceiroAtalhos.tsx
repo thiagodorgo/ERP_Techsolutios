@@ -1,5 +1,6 @@
 import { Layers, Wallet } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
+import { Link } from "react-router-dom";
 
 import { cashMoment } from "../../patios/release/cash/yard-cash-session.adapter";
 import { getYardCashBoard } from "../../patios/release/cash/yard-cash-session.service";
@@ -39,12 +40,19 @@ function cashText(line: YardCashLine): string {
   return line.problem ? "precisa de ajuste" : "fechado";
 }
 
-/** Faixa abaixo do cabeçalho do Financeiro: baixa agrupada e a situação do caixa de cada pátio. */
-export function FinanceiroAtalhos({ board, onBatch, onCash }: { readonly board: FinanceCashBoard; readonly onBatch?: () => void; readonly onCash: (yardId?: string) => void }) {
-  if (!onBatch && !board.enabled) return null;
+export type FinanceShortcutLink = { readonly to: string; readonly label: string };
+
+/** Faixa abaixo do cabeçalho do Financeiro: as subtelas próprias, a baixa agrupada e a situação do caixa de cada pátio. */
+export function FinanceiroAtalhos({ board, onBatch, onCash, links = [] }: { readonly board: FinanceCashBoard; readonly onBatch?: () => void; readonly onCash: (yardId?: string) => void; readonly links?: readonly FinanceShortcutLink[] }) {
+  if (!onBatch && !board.enabled && links.length === 0) return null;
   const lines = [...board.lines].sort((a, b) => Number(b.current !== null) - Number(a.current !== null));
   return (
     <div className="baixa-agrupada-atalhos" role="group" aria-label="Atalhos do Financeiro">
+      {links.map((link) => (
+        <Link key={link.to} className="financeiro-bc__block" to={link.to}>
+          {link.label}
+        </Link>
+      ))}
       {onBatch ? (
         <button type="button" className="financeiro-bc__block" onClick={onBatch}>
           <Layers size={15} aria-hidden="true" />

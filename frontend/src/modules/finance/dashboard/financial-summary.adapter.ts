@@ -70,6 +70,7 @@ function readCash(record: Record<string, unknown> | undefined): FinancialSummary
   return {
     totalBalance: requiredNum(record, ["totalBalance", "total_balance"], "cash.totalBalance"),
     accountCount: requiredNum(record, ["accountCount", "account_count"], "cash.accountCount"),
+    partial: record?.consolidated === false,
     currency: str(record, ["currency"]) ?? "BRL",
   };
 }

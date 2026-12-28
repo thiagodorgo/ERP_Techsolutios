@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test, { after } from "node:test";
+import { withOpenBalance } from "./helpers/title-wire";
 
 // B-LEG-M12-08bc (tela) — T-C1, T-C4 e T-C5: filtros de centro de custo e origem no servidor (link do cadastro, chip,
 // voltar e avançar) e a classificação no detalhe do título. Arnês de DOM mínimo copiado de finance-page-live.test.tsx.
@@ -451,7 +452,7 @@ const ENTRIES = [
   entry({ id: "e-caixa", accountId: "acc-caixa", direction: "out", description: "Compra de material", amount: 80, paymentMethod: "cash" }),
 ];
 
-const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+const json = (status: number, body: unknown) => new Response(JSON.stringify(withOpenBalance(body)), { status, headers: { "content-type": "application/json" } });
 const apiError = (status: number, reason: string) => json(status, { error: { code: "FINANCIAL_ENTRY_UNPROCESSABLE", reason, message: reason } });
 
 type Call = { readonly method: string; readonly url: string; readonly body: Record<string, unknown> | null };

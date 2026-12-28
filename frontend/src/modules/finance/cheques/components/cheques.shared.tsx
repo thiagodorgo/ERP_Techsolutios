@@ -18,7 +18,7 @@ import type { AccountPendingCounts, ChequeCounts, ChequeList, ChequeListFilter }
 // consulta, nenhuma regra de permissão e nenhuma soma de dinheiro nascem aqui (as ações vêm de `chequeActionsFor`, o
 // sentido do caixa de `cashImpactFor`, os valores do servidor).
 
-export type ChequeTitleInfo = { readonly document: string | null; readonly partyName: string; readonly amount: number; readonly paidAmount: number; readonly status: string };
+export type ChequeTitleInfo = { readonly document: string | null; readonly partyName: string; readonly amount: number; readonly paidAmount: number; readonly status: string; readonly openBalance?: number | null };
 
 export type ChequeDetailState = {
   readonly loading: boolean;

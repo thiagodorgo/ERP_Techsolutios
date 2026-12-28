@@ -1,6 +1,7 @@
 import { formatBRL } from "../../registry/service-catalog/service-catalog.adapter";
 import type {
   FinancialTitle,
+  FinancialTitleHistoryItem,
   FinancialTitleDirection,
   FinancialTitlePartyType,
   FinancialTitlesData,
@@ -110,6 +111,8 @@ export function adaptFinancialTitleResponse(response: unknown): FinancialTitle |
   return adaptFinancialTitle(readRecord(payload?.data) ?? response);
 }
 
+const readOpenBalance = (cents: unknown): number | null => (typeof cents === "number" && Number.isSafeInteger(cents) ? Math.max(0, cents) / 100 : null);
+
 function adaptFinancialTitle(input: unknown): FinancialTitle | null {
   const item = readRecord(input);
   if (!item) return null;
@@ -138,6 +141,8 @@ function adaptFinancialTitle(input: unknown): FinancialTitle | null {
     dueDate,
     paidAmount: readNumber(item, ["paidAmount", "paid_amount"]) ?? 0,
     abatementAmount: readNumber(item, ["abatementAmount", "abatement_amount"]) ?? 0,
+    openBalance: readOpenBalance(item.openBalanceCents),
+    installmentLabel: readString(readRecord(item.installment), ["label"]) ?? null,
     yardId: readNullableString(item, ["yardId", "yard_id"]),
     status,
     competencia: readString(item, ["competencia"]) ?? "",
@@ -152,6 +157,21 @@ function adaptFinancialTitle(input: unknown): FinancialTitle | null {
     active: readBoolean(item, ["active"]) ?? true,
     createdAt: readString(item, ["createdAt", "created_at"]) ?? new Date().toISOString(),
   };
+}
+
+/** Histórico do título: resposta fora do contrato é erro, nunca "nenhuma alteração". */
+export function adaptFinancialTitleHistory(response: unknown): FinancialTitleHistoryItem[] {
+  const payload = readRecord(response);
+  const items = readArray(payload?.items) ?? readArray(readRecord(payload?.data)?.items);
+  if (!items) throw new Error("invalid_financial_title_history_response");
+  return items.map((value) => {
+    const item = readRecord(value);
+    const id = readString(item, ["id"]);
+    const kind = readString(item, ["kind"]);
+    const occurredAt = readString(item, ["occurredAt"]);
+    if (!id || !kind || !occurredAt) throw new Error("invalid_financial_title_history_response");
+    return { id, kind, occurredAt, actorName: readString(readRecord(item?.actor), ["name"]) ?? null, changes: readRecord(item?.changes) ?? {} };
+  });
 }
 
 function adaptPagination(

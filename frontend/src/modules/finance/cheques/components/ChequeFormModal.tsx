@@ -1,10 +1,11 @@
 import { useMemo, useState, type CSSProperties, type ReactNode } from "react";
 
 import type { FinancialAccount } from "../../accounts/financial-accounts.types";
-import { parseMoneyInput, titleOpenBalance } from "../../entries/useFinanceActions";
+import { formatMoneyInput, parseMoneyInput, titleOpenBalance } from "../../entries/useFinanceActions";
 import { useFinancialTitles } from "../../titles/useFinancialTitles";
 import { directionLabel } from "../cheque-actions";
 import type { ChequeErrorField } from "../cheque-errors";
+import { formatBRL } from "../../titles/financial-titles.adapter";
 import { formatMoney } from "../cheque-cash-impact";
 import type { Cheque, ChequeDirection, EditChequePayload, RegisterChequePayload } from "../cheques.types";
 
@@ -77,6 +78,8 @@ export function ChequeFormModal({
   const [number, setNumber] = useState(cheque?.chequeNumber ?? "");
   const [bank, setBank] = useState(cheque?.bank ?? "");
   const [amount, setAmount] = useState("");
+  // Valor que a pessoa digitou não é trocado pela tela: o saldo do título aparece num aviso, com botão para aceitar.
+  const [amountTyped, setAmountTyped] = useState(false);
   const [dueDate, setDueDate] = useState(cheque?.dueDate ?? "");
   const initialSettlement: Settlement = cheque?.isSight ? "sight" : cheque?.dueDate ? "date" : "";
   const [settlement, setSettlement] = useState<Settlement>(initialSettlement);
@@ -89,6 +92,17 @@ export function ChequeFormModal({
   const titleDirection = direction === "received" ? "receivable" : "payable";
   const titles = useFinancialTitles(titleDirection);
   const openTitles = useMemo(() => titles.items.filter((title) => title.status === "open" || title.status === "partially_paid"), [titles.items]);
+  const chosenTitle = openTitles.find((title) => title.id === titleId);
+  const chosenBalance = chosenTitle ? titleOpenBalance(chosenTitle) : null;
+  const keptTypedAmount = !editing && amountTyped && chosenBalance !== null && parseMoneyInput(amount) !== chosenBalance;
+
+  function chooseTitle(next: string) {
+    setTitleId(next);
+    const chosen = openTitles.find((title) => title.id === next);
+    const balance = chosen ? titleOpenBalance(chosen) : null;
+    if (!editing && !amountTyped) setAmount(balance === null ? "" : formatMoneyInput(balance));
+  }
+
   const accountName = (id: string) => accounts.find((account) => account.id === id)?.name ?? "Conta não listada";
 
   function submit() {
@@ -159,7 +173,7 @@ export function ChequeFormModal({
                 value={direction}
                 onChange={(event) => {
                   setDirection(event.currentTarget.value as ChequeDirection);
-                  setTitleId("");
+                  chooseTitle("");
                 }}
               >
                 <option value="received">A receber (recebido de cliente)</option>
@@ -178,7 +192,7 @@ export function ChequeFormModal({
           <ReadOnly label="Valor" value={formatMoney(cheque.amount)} />
         ) : (
           <Field label="Valor (R$)">
-            <input style={input} name="amount" value={amount} inputMode="decimal" placeholder="0,00" onChange={(event) => setAmount(event.currentTarget.value)} />
+            <input style={input} name="amount" value={amount} inputMode="decimal" placeholder="0,00" onChange={(event) => { setAmount(event.currentTarget.value); setAmountTyped(event.currentTarget.value.trim() !== ""); }} />
           </Field>
         )}
         <fieldset data-campo="liquidacao" style={{ ...field, border: 0, margin: 0, padding: 0, alignContent: "start" }}>
@@ -218,18 +232,14 @@ export function ChequeFormModal({
         <Field label="Título (opcional — o cheque baixa o título ao compensar)">
           <select
             style={input}
+            name="title_id"
             value={titleId}
-            onChange={(event) => {
-              const next = event.currentTarget.value;
-              setTitleId(next);
-              const chosen = openTitles.find((title) => title.id === next);
-              if (chosen && !editing) setAmount(String(titleOpenBalance(chosen)).replace(".", ","));
-            }}
+            onChange={(event) => chooseTitle(event.currentTarget.value)}
           >
             <option value="">Sem título</option>
             {openTitles.map((title) => (
               <option key={title.id} value={title.id}>
-                {`${title.document ?? "sem documento"} · ${title.partyName} · em aberto ${formatMoney(titleOpenBalance(title))}`}
+                {`${title.document ?? "sem documento"} · ${title.partyName} · em aberto ${formatBRL(titleOpenBalance(title))}`}
               </option>
             ))}
           </select>
@@ -237,6 +247,21 @@ export function ChequeFormModal({
       ) : (
         <ReadOnly label="Título" value="Vinculado — trocar ou tirar o título é feito no Financeiro" />
       )}
+      {keptTypedAmount ? (
+        <div className="pat-banner pat-banner--warning" role="status">
+          <span>{`O valor digitado foi mantido. O saldo em aberto deste título é ${formatBRL(chosenBalance)}, e o cheque vinculado precisa ter esse valor.`}</span>
+          <button
+            type="button"
+            className="pat-btn"
+            onClick={() => {
+              setAmount(formatMoneyInput(chosenBalance));
+              setAmountTyped(false);
+            }}
+          >
+            {`Usar ${formatBRL(chosenBalance)}`}
+          </button>
+        </div>
+      ) : null}
       <Field label="Observações">
         <textarea style={{ ...input, resize: "vertical" }} rows={2} maxLength={2000} value={notes} onChange={(event) => setNotes(event.currentTarget.value)} />
       </Field>

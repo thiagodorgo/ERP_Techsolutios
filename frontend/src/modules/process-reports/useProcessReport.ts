@@ -8,8 +8,9 @@ export function useProcessMovements(filters: ProcessMovementFilters) {
   return useReport<ProcessMovementsReport>(() => fetchProcessMovements(filters), filters);
 }
 
-export function useRemovals(filters: RemovalFilters) {
-  return useReport<RemovalsReport>(() => fetchRemovals(filters), filters);
+/** `scope` é o recorte (período, setor, pátio e delegacia): ao mudar, a lista do recorte anterior sai na hora e nunca aparece como a do novo. */
+export function useRemovals(filters: RemovalFilters, scope = "") {
+  return useReport<RemovalsReport>(() => fetchRemovals(filters), filters, scope);
 }
 
 /** Remoções: as listas de setor, pátio e delegacia. Quem não pode ler as listas (`enabled` falso ou 403) fica sem esses filtros. */
@@ -17,19 +18,23 @@ export function useRemovalScopes(enabled: boolean) {
   const sequence = useRef(0);
   const [scopes, setScopes] = useState<RemovalScopeLists | null>(null);
   const [failed, setFailed] = useState(false);
+  const [loading, setLoading] = useState(enabled);
   const refresh = useCallback(async () => {
     const current = ++sequence.current;
     setFailed(false);
+    setLoading(enabled);
     if (!enabled) { setScopes(null); return; }
     try {
       const next = await fetchRemovalScopes();
       if (current === sequence.current) setScopes(next);
     } catch (cause) {
       if (current === sequence.current) { setScopes(null); setFailed(!(cause instanceof ApiError && cause.status === 403)); }
+    } finally {
+      if (current === sequence.current) setLoading(false);
     }
   }, [enabled]);
   useEffect(() => { void refresh(); return () => { sequence.current += 1; }; }, [refresh]);
-  return { scopes, failed, refresh };
+  return { scopes, failed, loading, refresh };
 }
 
 /** Quantas delegacias o gráfico compara: o servidor só devolve o total de uma por vez, então cada barra é uma consulta. */
@@ -69,16 +74,18 @@ export function useReportScopes(enabled: boolean) {
 // Dados desatualizados (§7) = há uma lista na tela e a última atualização falhou. Resposta descartada por uma busca mais
 // nova NÃO é desatualização (a mais nova vai chegar), e erro ou acesso não permitido nunca vêm com a faixa (achado S2).
 // Se os filtros mudaram e a busca nova falhou, a lista antiga é de OUTROS filtros: sai da tela e fica o erro. Só a troca
-// de página mantém a lista, com a faixa.
-function useReport<T extends { readonly items: readonly unknown[] }>(load: () => Promise<T>, dependency: ProcessMovementFilters | RemovalFilters) {
+// de página mantém a lista, com a faixa. Com `scope`, a lista do recorte anterior sai já na troca, sem esperar a resposta.
+function useReport<T extends { readonly items: readonly unknown[] }>(load: () => Promise<T>, dependency: ProcessMovementFilters | RemovalFilters, scope = "") {
   const slice = JSON.stringify({ ...dependency, offset: 0 });
   const sequence = useRef(0);
   const loadedFor = useRef<string | null>(null);
+  const heldScope = useRef(scope);
   const [data, setData] = useState<T | null>(null);
   const [status, setStatus] = useState<ProcessReportStatus>("loading");
   const [stale, setStale] = useState(false);
   const refresh = useCallback(async () => {
     const current = ++sequence.current;
+    if (heldScope.current !== scope) { heldScope.current = scope; loadedFor.current = null; setData(null); setStale(false); }
     if (loadedFor.current === null) setStatus("loading");
     try {
       const next = await load();
@@ -97,8 +104,10 @@ function useReport<T extends { readonly items: readonly unknown[] }>(load: () =>
       setStale(false);
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [dependency]);
+  }, [dependency, scope]);
   useEffect(() => { void refresh(); return () => { sequence.current += 1; }; }, [refresh]);
+  // No próprio desenho da troca, antes de a leitura nova começar, a lista e o total anteriores já não valem.
+  if (heldScope.current !== scope) return { data: null, status: "loading" as const, stale: false, refresh };
   return { data, status, stale, refresh };
 }
 
@@ -111,46 +120,61 @@ const IDLE: ReportActionState = { busy: false, error: null };
 export function useReportFileActions(report: ProcessReportKind, filters: ProcessMovementFilters | RemovalFilters) {
   const [exportState, setExportState] = useState<ReportActionState>(IDLE);
   const [printState, setPrintState] = useState<ReportActionState>(IDLE);
-  const [printRows, setPrintRows] = useState<readonly ProcessReportRow[] | null>(null);
-  const mounted = useRef(true);
+  const [printed, setPrinted] = useState<{ readonly cut: string; readonly rows: readonly ProcessReportRow[] } | null>(null);
+  // O recorte sem a página: é o que o arquivo e a folha dizem no cabeçalho.
+  const cut = JSON.stringify({ ...filters, limit: undefined, offset: undefined });
+  const currentCut = useRef(cut);
+  currentCut.current = cut;
+  // Trocar o recorte, ou desmontar a tela (outra organização ou usuário), descarta o que foi pedido antes: o arquivo não
+  // baixa, a folha não imprime, e a pessoa fica sabendo.
+  const order = useRef(0);
+  // O segundo clique, antes de o botão travar na tela, não pede de novo. Trocar o recorte libera o pedido novo.
   const exporting = useRef(false);
-  const printing = useRef(0);
-  const printBusy = useRef(false);
-  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
-  // A impressão leva o período e os filtros de agora: a preparada com os anteriores é descartada.
-  useEffect(() => () => { printing.current += 1; printBusy.current = false; setPrintState(IDLE); setPrintRows(null); }, [filters]);
+  const printing = useRef(false);
+  useEffect(() => () => {
+    order.current += 1;
+    exporting.current = false;
+    printing.current = false;
+    setPrinted(null);
+    setExportState((held) => held.busy ? { busy: false, error: "Os filtros mudaram enquanto o arquivo era preparado. Exporte de novo." } : held);
+    setPrintState((held) => held.busy ? { busy: false, error: "Os filtros mudaram enquanto a impressão era preparada. Imprima de novo." } : held);
+  }, [cut]);
   const runExport = useCallback(async (format: "csv" | "xlsx") => {
     if (exporting.current) return;
     exporting.current = true;
+    const mine = order.current;
+    const discarded = () => mine !== order.current || currentCut.current !== cut;
     setExportState({ busy: true, error: null });
     try {
       const file = await downloadExport(report, filters, format);
-      if (!mounted.current) return;
+      if (discarded()) return;
       saveReportFile(file);
       setExportState(IDLE);
     } catch (cause) {
-      if (mounted.current) setExportState({ busy: false, error: actionMessage(cause, "Não foi possível gerar o arquivo. Tente de novo.") });
+      if (!discarded()) setExportState({ busy: false, error: actionMessage(cause, "Não foi possível gerar o arquivo. Tente de novo.") });
     } finally {
-      exporting.current = false;
+      if (mine === order.current) exporting.current = false;
     }
-  }, [filters, report]);
+  }, [cut, filters, report]);
   const runPrint = useCallback(async () => {
-    if (printBusy.current) return;
-    printBusy.current = true;
-    const current = ++printing.current;
+    if (printing.current) return;
+    printing.current = true;
+    const mine = order.current;
+    const discarded = () => mine !== order.current || currentCut.current !== cut;
     setPrintState({ busy: true, error: null });
     try {
       const rows = report === "movements" ? await fetchAllProcessMovements(filters as ProcessMovementFilters) : await fetchAllRemovals(filters as RemovalFilters);
-      if (current !== printing.current) return;
-      setPrintRows(rows);
+      if (discarded()) return;
+      setPrinted({ cut, rows });
       setPrintState(IDLE);
     } catch (cause) {
-      if (current === printing.current) setPrintState({ busy: false, error: actionMessage(cause, "Não foi possível preparar a impressão. Tente de novo.") });
+      if (!discarded()) setPrintState({ busy: false, error: actionMessage(cause, "Não foi possível preparar a impressão. Tente de novo.") });
     } finally {
-      if (current === printing.current) printBusy.current = false;
+      if (mine === order.current) printing.current = false;
     }
-  }, [filters, report]);
-  const clearPrint = useCallback(() => setPrintRows(null), []);
+  }, [cut, filters, report]);
+  const clearPrint = useCallback(() => setPrinted(null), []);
+  const printRows = printed?.cut === cut ? printed.rows : null;
   return { exportState, runExport, printState, runPrint, printRows, clearPrint };
 }
 

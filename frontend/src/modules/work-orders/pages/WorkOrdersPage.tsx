@@ -6,6 +6,7 @@ import { useAutoRefresh } from "../../../hooks/useAutoRefresh";
 import { usePermissions } from "../../../providers/PermissionProvider";
 import { useScreenAppearance } from "../../appearance";
 import { RevokeDispatchPrompt } from "../components/RevokeDispatchPrompt";
+import { WorkOrderBilling } from "../components/WorkOrderBilling";
 import { WorkOrderDetailWindow } from "../components/WorkOrderDetailWindow";
 import { WorkOrdersListFilterCard } from "../components/WorkOrdersListFilterCard";
 import { exportAvailability, exportWorkOrdersCsv } from "../work-orders-export";
@@ -221,6 +222,8 @@ export function WorkOrdersPage() {
     onState,
     onToggleRow: (id) => setExpandedId((current) => (current === id ? null : id)),
     onOpenDetail: openDetail,
+    billing: permissions.includes("work_order_financials:read") ? (order) => <WorkOrderBilling context={context} order={order} /> : null,
+    onOpenFinance: (id) => navigate(`/work-orders/${id}?aba=financeiro`),
     onLink: (id) => (openWindow ? writeState({ ...state, openId: id }) : navigate(`/work-orders/${id}?aba=informacoes-gerais`)),
     onAssign: (id) => navigate(`/operations/dispatches?workOrderId=${id}`),
     onAdvance: (order) => void handleAdvance(order),

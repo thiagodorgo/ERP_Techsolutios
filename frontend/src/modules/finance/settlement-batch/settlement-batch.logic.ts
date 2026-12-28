@@ -47,9 +47,9 @@ export function batchTitleDirection(direction: SettlementBatchBody["direction"])
 
 const cents = (value: number): number => Math.round(value * 100) / 100;
 
-/** Saldo que o servidor cobra: valor menos o já pago e o abatimento da própria parcela. */
+/** Saldo em aberto da parcela, como o servidor somou; sem ele a parcela não entra na baixa agrupada. */
 export function titleBalance(title: FinancialTitle): number {
-  return Math.max(0, cents(title.amount - title.paidAmount - (title.abatementAmount ?? 0)));
+  return title.openBalance ?? 0;
 }
 
 export const canSettle = (title: FinancialTitle): boolean => title.active && isOpenTitle(title) && title.currency === "BRL" && titleBalance(title) > 0;

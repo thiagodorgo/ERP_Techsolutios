@@ -9,7 +9,7 @@ import type { FinancialSummary } from "../dashboard/financial-summary.types";
 import { useFinancialSummary } from "../dashboard/useFinancialSummary";
 import { getFinancialTitle } from "../titles/financial-titles.service";
 import { canRegisterCheque, chequeActionsFor, type PermissionSet } from "./cheque-actions";
-import { cashImpactFor } from "./cheque-cash-impact";
+import { cashImpactFor, titleAfterBounceText } from "./cheque-cash-impact";
 import { chequeErrorField, chequeErrorMessage, chequeErrorReason, isChequeConflict, type ChequeErrorField } from "./cheque-errors";
 import type { Cheque, ChequeAction } from "./cheques.types";
 import { ChequeClearConfirm, confirmTitle } from "./components/ChequeClearConfirm";
@@ -76,7 +76,7 @@ export function ChequesPage() {
 
   const context = cheques.context;
   const loadDetail = useCallback(
-    async (cheque: Cheque) => {
+    async (cheque: Cheque): Promise<ChequeDetailState["title"]> => {
       setDetails((current) => ({ ...current, [cheque.id]: { loading: true, cheque: current[cheque.id]?.cheque ?? null, title: current[cheque.id]?.title ?? null, failed: false } }));
       try {
         const fresh = await actions.reread(cheque.id);
@@ -84,15 +84,17 @@ export function ChequesPage() {
         if (fresh.titleId && can("financial_titles:read")) {
           try {
             const read = await getFinancialTitle(context, fresh.titleId);
-            title = { document: read.document, partyName: read.partyName, amount: read.amount, paidAmount: read.paidAmount, status: read.status };
+            title = { document: read.document, partyName: read.partyName, amount: read.amount, paidAmount: read.paidAmount, status: read.status, openBalance: read.openBalance ?? null };
           } catch {
             title = null;
           }
         }
         setDetails((current) => ({ ...current, [cheque.id]: { loading: false, cheque: fresh, title, failed: false } }));
         cheques.replaceItem(fresh);
+        return title;
       } catch {
         setDetails((current) => ({ ...current, [cheque.id]: { loading: false, cheque: current[cheque.id]?.cheque ?? null, title: current[cheque.id]?.title ?? null, failed: true } }));
+        return null;
       }
     },
     [actions, can, context, cheques],
@@ -113,8 +115,13 @@ export function ChequesPage() {
     if (!result) return;
     if (result.ok) {
       setConfirm(null);
-      setMessage({ tone: "info", text: DONE_MESSAGES[action] });
-      afterWrite(result.cheque);
+      const done = { tone: "info", text: DONE_MESSAGES[action] } as const;
+      setMessage(done);
+      void refreshAll(true);
+      // Como o título ficou depois da devolução é o servidor que diz, na releitura; a tela não faz a conta.
+      const title = await loadDetail(result.cheque);
+      const titleText = action === "bounce" && cheque.status === "cleared" ? titleAfterBounceText(title) : null;
+      if (titleText) setMessage((current) => (current === done ? { ...done, text: `${done.text} ${titleText}` } : current));
       return;
     }
     const text = chequeErrorMessage(result.error);

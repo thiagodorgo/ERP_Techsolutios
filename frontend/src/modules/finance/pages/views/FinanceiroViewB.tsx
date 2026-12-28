@@ -8,6 +8,7 @@ import { StatePanel, StatePanelAction } from "../../../../components/patterns/St
 import { TitleDetail } from "../../entries/components/TitleDetail";
 import { getAccountKindLabel } from "../../accounts/financial-accounts.adapter";
 import type { FinancialAccount } from "../../accounts/financial-accounts.types";
+import { cashScope } from "../../dashboard/cash-scope";
 import { formatBRL, formatCompactBRL } from "../../titles/financial-titles.adapter";
 import { canOpenFinanceStatement } from "../financeiro.access";
 import { isOpenTitle, isTitleFocusTarget, monthName, sixMonthCompetencias, targetLabel, titleMatchesTarget } from "../financeiro.state";
@@ -156,8 +157,8 @@ export function FinanceiroViewB(model: FinanceiroViewModel) {
     <aside className="financeiro-b__rail" aria-label="Contas">
       <div className="financeiro-b__total">
         <span>Total em caixa</span>
-        {model.summaryLoading ? <i className="pat-skel" aria-hidden="true" /> : <b>{formatBRL(model.summary.cash.totalBalance)}</b>}
-        <small>{`${plural(model.summary.cash.accountCount, "conta ativa", "contas ativas")}${orgPending === null ? "" : ` · ${plural(orgPending, "lançamento", "lançamentos")} a conciliar`}`}</small>
+        {model.summaryLoading ? <i className="pat-skel" aria-hidden="true" /> : <b>{cashScope(model.summary.cash).value}</b>}
+        <small>{`${cashScope(model.summary.cash).hint}${orgPending === null ? "" : ` · ${plural(orgPending, "lançamento", "lançamentos")} a conciliar`}`}</small>
       </div>
       <nav className="financeiro-b__accounts" aria-label="Contas em foco">
         {model.accounts.items.map((account) => {

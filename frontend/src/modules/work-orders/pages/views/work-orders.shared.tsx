@@ -839,6 +839,7 @@ export function WorkOrderSummary({ order, model, variant }: { readonly order: Wo
           <Field label="Checklist">{order.checklistId ? "Com checklist" : "—"}</Field>
           <Field label="Criada em">{formatDateTime(order.createdAt)}</Field>
           {milestone ? <Field label={milestone[0]}>{formatDateTime(milestone[1])}</Field> : null}
+          {order.status === "completed" && model.billing ? <Field label="Faturamento">{model.billing(order)}</Field> : null}
           {order.status === "cancelled" && order.cancellationReason ? <Field label="Motivo">{order.cancellationReason}</Field> : null}
           {order.status === "cancelled" && order.financialCancellationDecision ? <Field label="Decisão financeira">{FINANCIAL_DECISION_LABEL[order.financialCancellationDecision]}</Field> : null}
         </div>
@@ -857,6 +858,11 @@ export function WorkOrderSummary({ order, model, variant }: { readonly order: Wo
           <button type="button" className="pat-btn aparos-btn--ambar" aria-label={`Atribuir técnico à OS ${order.code}`} onClick={() => model.onAssign(order.id)}>
             <Send size={13} aria-hidden="true" />
             Atribuir técnico
+          </button>
+        ) : null}
+        {order.status === "completed" && model.billing ? (
+          <button type="button" className="pat-btn" aria-label={`Abrir o financeiro da OS ${order.code}`} onClick={() => model.onOpenFinance(order.id)}>
+            Abrir o financeiro
           </button>
         ) : null}
         {!order.customerName ? (

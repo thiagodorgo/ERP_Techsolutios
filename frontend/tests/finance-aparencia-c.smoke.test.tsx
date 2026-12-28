@@ -17,7 +17,7 @@ const now = new Date();
 const dayIso = (delta: number) => localIsoDate(new Date(now.getFullYear(), now.getMonth(), now.getDate() + delta));
 const aggregate = (groupBy: "none" | "day", items: readonly { bucket: string | null; count: number; inflow: number; outflow: number; net: number }[]) => ({ groupBy, currency: "BRL", timezone: "America/Sao_Paulo", items });
 const counted = (count: number) => aggregate("none", [{ bucket: null, count, inflow: 0, outflow: 0, net: 0 }]);
-const TITLE: FinancialTitle = { id: "t1", direction: "receivable", partyType: "customer", partyName: "Cliente Alfa", document: "N1", category: null, description: null, amount: 10, currency: "BRL", issueDate: null, dueDate: dayIso(-3), paidAmount: 0, status: "open", competencia: "2026-10", accountId: null, overdue: true, active: true, createdAt: "" };
+const TITLE: FinancialTitle = { id: "t1", direction: "receivable", partyType: "customer", partyName: "Cliente Alfa", document: "N1", category: null, description: null, amount: 10, currency: "BRL", issueDate: null, dueDate: dayIso(-3), paidAmount: 0, openBalance: 10, status: "open", competencia: "2026-10", accountId: null, overdue: true, active: true, createdAt: "" };
 const ENTRY: FinancialEntry = { id: "e1", accountId: "acc-1", titleId: null, direction: "in", amount: 50, currency: "BRL", paymentMethod: "pix", category: null, occurredAt: "2026-10-23T12:00:00Z", competencia: "2026-10", description: "Recebimento NF 1", reversalOf: null, reconciled: false, divergenceType: null, reconciliationRef: null, reconciledAt: null, reconciledBy: null, active: true, createdAt: "", updatedAt: "" };
 
 function model(over: Partial<FinanceiroViewModel> = {}): FinanceiroViewModel {
