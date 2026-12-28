@@ -401,7 +401,9 @@ test("T-15: sem o summary do servidor, a tela não inventa cartões nem números
     // A lista continua honesta (as linhas existem), mas nenhum total aparece: o ator com recorte não recebe summary.
     assert.match(html, /Valor sem explicação/);
     assert.doesNotMatch(html, /1234|3707|346/);
-    const cardButtons = elements(page.container, (el) => el.localName === "button" && el.hasAttribute("aria-pressed"));
+    // Os cartões de situação (contados da lista inteira) também têm aria-pressed: aqui só valem os de motivo.
+    const cardButtons = elements(page.container, (el) => el.getAttribute("aria-label") === "Pendências por motivo")
+      .flatMap((group) => elements(group, (el) => el.localName === "button" && el.hasAttribute("aria-pressed")));
     assert.equal(cardButtons.length, 0, "sem summary não há cartões de motivo");
   } finally {
     await page.unmount();
@@ -414,7 +416,9 @@ test("T-15: lastLoad nulo aparece indisponível, sem número fabricado", async (
   try {
     const html = page.html();
     // Os cartões de motivo seguem (byCode existe), mas os números da última carga não: lastLoad null = indisponível.
-    const cardButtons = elements(page.container, (el) => el.localName === "button" && el.hasAttribute("aria-pressed"));
+    // Os cartões de situação (contados da lista inteira) também têm aria-pressed: aqui só valem os de motivo.
+    const cardButtons = elements(page.container, (el) => el.getAttribute("aria-label") === "Pendências por motivo")
+      .flatMap((group) => elements(group, (el) => el.localName === "button" && el.hasAttribute("aria-pressed")));
     assert.equal(cardButtons.length, 4, `os cartões de motivo não renderizam com o byCode: ${cardButtons.length}`);
     assert.doesNotMatch(html, /1234|3707|346/);
     assert.match(html, /[Ii]ndisponível|—/);

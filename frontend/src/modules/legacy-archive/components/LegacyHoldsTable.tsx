@@ -1,20 +1,10 @@
-import type { ReactNode } from "react";
-
 import { DenseTable, type DenseColumn } from "../../../components/dense-list";
+import { DetailProp } from "../../../components/patterns";
 import { Badge, Button } from "../../../components/ui";
 import { formatErpInstant, LEGACY_HOLD_SEVERITY_LABELS, LEGACY_HOLD_STATE_LABELS, legacyHoldIssueLabel, legacyHoldReasonLabel } from "../legacy-archive.labels";
 import type { LegacyImportIssue } from "../legacy-archive.types";
 
 export type LegacyHoldDecision = "resolved" | "accepted";
-
-function Field({ label, children }: { readonly label: string; readonly children: ReactNode }) {
-  return (
-    <div className="pat-ab-detail-field">
-      <span className="pat-ab-detail-label">{label}</span>
-      <span className="pat-ab-detail-val">{children}</span>
-    </div>
-  );
-}
 
 // B-LEG-M14-08 — detalhe da pendência, aberto logo abaixo da linha (D-PADRAO-BLOCOS-CLICAVEIS). As ações de decisão
 // só aparecem para pendência aberta e para quem tem `legacy_import:hold_resolve`; o backend continua decidindo.
@@ -41,13 +31,13 @@ export function LegacyHoldDetail({
     <div className="pat-ab-detail-content">
       <div className="pat-ab-detail-grid">
         <div className="pat-ab-detail-col">
-          <Field label="Código da pendência">{issue.id}</Field>
-          <Field label="Motivo">{(issue.sourceTable === "veiculos" ? legacyHoldReasonLabel(issue.reason) : issue.reason)}</Field>
+          <DetailProp label="Código da pendência">{issue.id}</DetailProp>
+          <DetailProp label="Motivo">{(issue.sourceTable === "veiculos" ? legacyHoldReasonLabel(issue.reason) : issue.reason)}</DetailProp>
         </div>
         <div className="pat-ab-detail-col">
-          <Field label="Criada em">{formatErpInstant(issue.createdAt)}</Field>
-          <Field label="Decisão">{issue.resolutionNote ?? "—"}</Field>
-          {issue.resolvedAt ? <Field label="Decidida em">{formatErpInstant(issue.resolvedAt)}</Field> : null}
+          <DetailProp label="Criada em">{formatErpInstant(issue.createdAt)}</DetailProp>
+          <DetailProp label="Decisão">{issue.resolutionNote ?? "—"}</DetailProp>
+          {issue.resolvedAt ? <DetailProp label="Decidida em">{formatErpInstant(issue.resolvedAt)}</DetailProp> : null}
         </div>
       </div>
       {archiveLinkAvailable || (issue.state === "open" && canResolve) ? (

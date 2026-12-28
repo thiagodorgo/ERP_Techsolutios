@@ -12,6 +12,7 @@ import {
 import type { ChecklistDraftDifference, ChecklistEditorComponent, ChecklistEditorLock } from "../checklist-editor.model";
 import { CHECKLIST_STATUS_TONE } from "../checklist-tiles";
 import type { TenantChecklist } from "../types";
+import { DetailProp } from "../../../components/patterns";
 
 // B-SAN3-22 — as variantes dos estados "campos travados" e "conflito ao salvar" nas aparências B (Analítica) e
 // C (Painel de impacto), recriadas da referência aprovada `screen-refs/checklist-editor-estados-3opcoes.reference.html`.
@@ -129,22 +130,13 @@ export function EditorLockKpis({
           <div className="pat-ab-detail-cell">
             <div className="pat-ab-detail-grid">
               <div className="pat-ab-detail-col">
-                <h4>Versão</h4>
-                <div className="pat-ab-detail-field">
-                  <span className="pat-ab-detail-val">v{checklist.version}</span>
-                </div>
+                <DetailProp label="Versão">v{checklist.version}</DetailProp>
               </div>
               <div className="pat-ab-detail-col">
-                <h4>Publicada em</h4>
-                <div className="pat-ab-detail-field">
-                  <span className="pat-ab-detail-val">{publishedOn || "—"}</span>
-                </div>
+                <DetailProp label="Publicada em">{publishedOn || "—"}</DetailProp>
               </div>
               <div className="pat-ab-detail-col">
-                <h4>Enquanto houver vistorias</h4>
-                <div className="pat-ab-detail-field">
-                  <span className="pat-ab-detail-val">os campos ficam travados; só os textos mudam</span>
-                </div>
+                <DetailProp label="Enquanto houver vistorias">os campos ficam travados; só os textos mudam</DetailProp>
               </div>
             </div>
           </div>

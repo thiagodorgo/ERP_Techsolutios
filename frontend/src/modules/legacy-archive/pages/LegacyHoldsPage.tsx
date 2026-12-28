@@ -1,8 +1,8 @@
-import { Archive, Car, HelpCircle, Hourglass } from "lucide-react";
-import { useCallback, useMemo, useState } from "react";
+import { AlertTriangle, Archive, Car, CheckCircle2, Eye, HelpCircle, Hourglass, Inbox } from "lucide-react";
+import { useCallback, useMemo, useRef, useState } from "react";
 
-import { KpiStatCard } from "../../../components/patterns";
-import { Alert, Button, EmptyState, ErrorState, Modal, Skeleton } from "../../../components/ui";
+import { FilterChip, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction } from "../../../components/patterns";
+import { Alert, Button, ErrorState, Modal, Skeleton } from "../../../components/ui";
 import { usePermissions } from "../../../providers/PermissionProvider";
 import { LegacyArchiveDetail } from "../components/LegacyArchiveDetail";
 import { LegacyHoldsTable, type LegacyHoldDecision } from "../components/LegacyHoldsTable";
@@ -23,13 +23,22 @@ import { SCREEN_PERMISSIONS } from "./views/legacy-archive.view-model";
 // nunca zero. Sem a chave `summary` na resposta (ator com recorte de pátio), nenhum cartão aparece. O vínculo
 // "Abrir no arquivo" usa o ID opaco (`archiveRecordId`) com a leitura autorizada pelo mesmo predicado da rota do
 // servidor (`legacy_archive:read` + a chave da tela da origem); o registro abre no detalhe existente do módulo.
+
+type CardFilter = "open" | "blocking" | "review" | "decided";
+
+// Cada cartão conta o que a lista carregada já tem e, clicado, filtra por essa mesma regra.
+const CARDS = [
+  { key: "open", label: "Abertas", icon: Inbox, color: "var(--color-status-info)", bg: "var(--surface-panel-muted)", match: (issue: LegacyImportIssue) => issue.state === "open" },
+  { key: "blocking", label: "Bloqueantes", icon: AlertTriangle, color: "var(--color-status-danger)", bg: "var(--surface-panel-muted)", match: (issue: LegacyImportIssue) => issue.state === "open" && issue.severity === "blocking" },
+  { key: "review", label: "Para revisão", icon: Eye, color: "var(--ps-aviso)", bg: "var(--ps-aviso-fundo)", match: (issue: LegacyImportIssue) => issue.state === "open" && issue.severity === "review" },
+  { key: "decided", label: "Decididas", icon: CheckCircle2, color: "var(--ps-ok)", bg: "var(--ps-ok-fundo)", match: (issue: LegacyImportIssue) => issue.state !== "open" },
+] as const;
 export function LegacyHoldsPage() {
   const { permissions } = usePermissions();
   const canResolve = permissions.includes("legacy_import:hold_resolve");
   const [activeIssueCode, setActiveIssueCode] = useState<string | null>(null);
   const holdsFilter = useMemo<LegacyHoldsFilter>(() => (activeIssueCode ? { issueCode: activeIssueCode } : {}), [activeIssueCode]);
   const { data, loading, refresh, context } = useLegacyHolds(holdsFilter);
-  const summary: LegacyImportIssueSummary | null = data.summary;
 
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [action, setAction] = useState<{ readonly issue: LegacyImportIssue; readonly decision: LegacyHoldDecision } | null>(null);
@@ -37,11 +46,26 @@ export function LegacyHoldsPage() {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [archive, setArchive] = useState<{ readonly issue: LegacyImportIssue; readonly lookup: LegacyArchiveRecordLookup | null } | null>(null);
+  const [filter, setFilter] = useState<CardFilter | null>(null);
 
-  const openIssues = useMemo(() => data.issues.filter((issue) => issue.state === "open"), [data.issues]);
-  const resolvedIssues = useMemo(() => data.issues.filter((issue) => issue.state !== "open"), [data.issues]);
+  // §7 — a releitura falhou depois de uma leitura boa da mesma organização: a lista continua, com o aviso de atraso.
+  // Acesso negado (403) nunca reaproveita o que havia na tela.
+  const lastGood = useRef<{ readonly tenantId?: string; readonly issueCode: string | null; readonly issues: readonly LegacyImportIssue[]; readonly summary: LegacyImportIssueSummary | null; readonly at: string } | null>(null);
+  if (data.source === "api" && lastGood.current?.issues !== data.issues) lastGood.current = { tenantId: context.tenantId, issueCode: activeIssueCode, issues: data.issues, summary: data.summary ?? null, at: new Date().toISOString() };
+  const good = lastGood.current;
+  const kept = data.source === "fallback" && good !== null && good.tenantId === context.tenantId && good.issueCode === activeIssueCode ? good : null;
+  const stale = kept !== null && kept.issues.length > 0;
+  const issues = stale ? kept.issues : data.issues;
+  const summary: LegacyImportIssueSummary | null = stale ? kept.summary : data.summary;
+  const forbidden = data.source === "forbidden";
+  const failed = data.source === "fallback" && !stale;
+  const ready = !loading && !forbidden && !failed;
 
-  const rows = useMemo(() => [...openIssues, ...resolvedIssues], [openIssues, resolvedIssues]);
+  const rows = useMemo(() => {
+    const match = CARDS.find((card) => card.key === filter)?.match;
+    const shown = match ? issues.filter(match) : issues;
+    return [...shown.filter((issue) => issue.state === "open"), ...shown.filter((issue) => issue.state !== "open")];
+  }, [issues, filter]);
 
   // O mesmo predicado da rota do servidor (`GET /legacy-archive/records/:recordId`): a chave do módulo e a chave da
   // tela da origem. Sem tela para a origem, sem leitura — o vínculo não aparece (sem permissão, não aparece).
@@ -91,7 +115,6 @@ export function LegacyHoldsPage() {
     setMessage(null);
   };
 
-  const listOk = data.source !== "forbidden" && data.source !== "fallback";
   const lastLoad = summary?.lastLoad ?? null;
   const lastLoadLook = [
     { icon: Car, color: "var(--color-status-info)", value: lastLoad ? lastLoad.processes : "—", label: "Em processo" },
@@ -101,26 +124,38 @@ export function LegacyHoldsPage() {
   ];
 
   return (
-    <section className="page-stack work-orders-page">
-      <header className="page-heading">
-        <span>Migração</span>
-        <h1>Área de espera</h1>
-        <p>Itens da migração que esperam uma decisão: nada é descartado, e cada decisão leva um motivo.</p>
-      </header>
+    <section className="page-stack">
+      <PageHeader kicker="MIGRAÇÃO" title="Área de espera" subtitle="Itens da migração que esperam uma decisão: nada é descartado, e cada decisão leva um motivo." />
+
+      {stale ? <StaleDataBanner lastUpdatedAt={kept.at} onRetry={() => void refresh()} /> : null}
+
+      {!forbidden ? (
+        <div className="pat-kpi-row pat-kpi-row--4 pat-kpi-row--patios">
+          {CARDS.map((card) => (
+            <KpiStatCard
+              key={card.key}
+              icon={card.icon}
+              iconColor={card.color}
+              iconBg={card.bg}
+              value={ready ? issues.filter(card.match).length.toLocaleString("pt-BR") : "—"}
+              label={card.label}
+              pressed={filter === card.key}
+              onClick={() => {
+                setFilter((current) => (current === card.key ? null : card.key));
+                setExpandedId(null);
+              }}
+            />
+          ))}
+        </div>
+      ) : null}
 
       {loading ? <Skeleton lines={8} /> : null}
 
-      {!loading && data.source === "forbidden" ? (
-        <ErrorState title="Acesso não permitido" detail="Seu perfil não tem permissão para consultar a área de espera da migração." />
+      {!loading && forbidden ? (
+        <StatePanel tone="forbidden" title="Acesso não permitido" detail="Seu perfil não tem permissão para consultar a área de espera da migração." />
       ) : null}
 
-      {!loading && data.source === "fallback" ? (
-        <Alert title="Não foi possível carregar a área de espera" tone="warning">
-          <Button type="button" size="sm" variant="secondary" onClick={() => void refresh()}>Tentar novamente</Button>
-        </Alert>
-      ) : null}
-
-      {!loading && listOk && summary !== null && summary.byCode.length > 0 ? (
+      {ready && summary !== null && summary.byCode.length > 0 ? (
         <div className="aparos-blocos-c acervo-blocos" role="group" aria-label="Pendências por motivo" aria-live="polite">
           {summary.byCode.map((group) => {
             const label = legacyHoldIssueLabel(group.issueCode);
@@ -144,7 +179,7 @@ export function LegacyHoldsPage() {
         </div>
       ) : null}
 
-      {!loading && listOk && summary !== null ? (
+      {ready && summary !== null ? (
         <div className="pat-kpi-row pat-kpi-row--4" role="group" aria-label="Números da última carga">
           {lastLoadLook.map((kpi) => (
             <KpiStatCard
@@ -160,23 +195,34 @@ export function LegacyHoldsPage() {
         </div>
       ) : null}
 
-      {!loading && listOk && rows.length === 0 ? (
-        <EmptyState
-          title="Nenhuma pendência"
-          detail={activeIssueCode !== null ? "Nenhuma pendência com este motivo no alcance da sua consulta." : "Nenhum item aguarda decisão humana neste lote."}
+      {!loading && failed ? (
+        <StatePanel
+          tone="error"
+          title="Não foi possível carregar a área de espera"
+          detail="A consulta ao servidor falhou. Nada foi alterado. Tente de novo em instantes."
+          actions={<StatePanelAction label="Tentar novamente" onClick={() => void refresh()} />}
         />
       ) : null}
 
-      {!loading && listOk && rows.length > 0 ? (
-        <LegacyHoldsTable
-          issues={rows}
-          expandedId={expandedId}
-          onToggle={(issue) => setExpandedId((current) => (current === issue.id ? null : issue.id))}
-          canResolve={canResolve}
-          onDecide={onDecide}
-          onOpenArchive={(issue) => void openArchive(issue)}
-          canOpenArchive={canOpenArchive}
-        />
+      {ready && issues.length === 0 ? <StatePanel tone="empty" title="Nenhuma pendência" detail={activeIssueCode !== null ? "Nenhuma pendência com este motivo no alcance da sua consulta." : "Nenhum item aguarda decisão humana neste lote."} /> : null}
+
+      {ready && issues.length > 0 ? (
+        <>
+          <FilterChip label={CARDS.find((card) => card.key === filter)?.label ?? null} onClear={() => setFilter(null)} />
+          {rows.length === 0 ? (
+            <StatePanel tone="empty" title="Nada neste recorte" detail="Nenhum item da lista se encaixa no filtro escolhido." />
+          ) : (
+            <LegacyHoldsTable
+              issues={rows}
+              expandedId={expandedId}
+              onToggle={(issue) => setExpandedId((current) => (current === issue.id ? null : issue.id))}
+              canResolve={canResolve}
+              onDecide={onDecide}
+              onOpenArchive={(issue) => void openArchive(issue)}
+              canOpenArchive={canOpenArchive}
+            />
+          )}
+        </>
       ) : null}
 
       {action ? (

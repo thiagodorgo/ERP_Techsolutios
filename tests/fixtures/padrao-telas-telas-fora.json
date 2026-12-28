@@ -113,13 +113,6 @@
       "vazio",
       "erro"
     ],
-    "/field-operators": [
-      "header-ausente",
-      "sem-acesso",
-      "desatualizado",
-      "vazio",
-      "erro"
-    ],
     "/group": [
       "kpi-popup"
     ],
@@ -129,22 +122,7 @@
     "/finance/fechamento": [
       "vazio"
     ],
-    "/operations/map": [
-      "header-ausente",
-      "sem-acesso",
-      "desatualizado",
-      "vazio",
-      "erro"
-    ],
     "/administrator/subscription": [
-      "header-proprio",
-      "sem-acesso",
-      "desatualizado",
-      "vazio",
-      "erro"
-    ],
-    "/legacy-import/holds": [
-      "header-ausente",
       "header-proprio",
       "sem-acesso",
       "desatualizado",

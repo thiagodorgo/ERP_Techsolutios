@@ -46,15 +46,15 @@ export const ROTAS = [
   ["3C", "aprovacao", "/approvals/ap-1", { lista: false, cartoes: false }],
   ["3C", "estoque", "/inventory"],
   ["3C", "item", "/inventory/itm-1", { lista: false }],
-  ["3C", "espera-legado", "/legacy-import/holds", { cartoes: false }], // sem linha de cartões (CA-C pendente)
+  ["3C", "espera-legado", "/legacy-import/holds"],
   ["3E", "despachos", "/operations/dispatches", { linha: "[data-despacho] button" }],
   ["3E", "console", "/dispatch/console", { lista: false }],
-  ["3E", "operadores", "/field-operators", { lista: false, cartoes: false, pronto: "text=Pessoa de Campo" }], // tela fora do padrão: só se mede rolagem lateral (CA-A/B/C/D pendentes)
+  ["3E", "operadores", "/field-operators"],
   ["3E", "mapa", "/operations/map", { lista: false, cartoes: false }],
   ["3F", "visao-geral", "/platform/overview", { ...PLAT, navega: true }], // a linha abre a página da organização
   ["3F", "organizacao", "/platform/tenants/11111111-1111-4111-8111-111111111111", { ...PLAT, lista: false }],
   ["3F", "modulos", "/platform/tenants/11111111-1111-4111-8111-111111111111/modules", { ...PLAT, lista: false, cartoes: false }],
-  ["3F", "saude", "/platform/health", { ...PLAT, lista: false, cartoes: false, pronto: "text=Monitoramento" }],
+  ["3F", "saude", "/platform/health", { ...PLAT, pronto: "text=Saúde do Sistema" }],
   ["3F", "configuracoes", "/administrator/settings", { lista: false, cartoes: false }],
   ["3H", "acessos-usuarios", "/controle/usuarios/acessos"],
   ["3H", "sessoes", "/controle/usuarios/sessoes"],
@@ -371,6 +371,8 @@ async function main(filtros) {
           await page.setViewportSize({ width: janela[0], height: janela[1] });
           await page.waitForTimeout(250);
           for (const motivo of await page.evaluate(medirGeometria, janela[0] >= 1280)) falha(nomeJanela(janela), motivo);
+          // CAPTURAS=<pasta> grava uma imagem por rota e janela, para conferência visual.
+          if (process.env.CAPTURAS) await page.screenshot({ path: path.join(process.env.CAPTURAS, `${fatia}-${nome}-${janela[0]}x${janela[1]}.png`) });
         }
       } catch (e) {
         const texto = await page.locator("body").innerText().catch(() => "");
