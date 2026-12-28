@@ -125,6 +125,9 @@ import {
   type ServiceOrderLinkOptionsInput,
   type ServiceOrderLinkOptionsPage,
   type ServiceOrderLinkResult,
+  receptionPendingReason,
+  RECEPTION_PENDING_ACTION,
+  type RecordReceptionPendingInput,
   type ImpoundRepository,
   type InspectionPhotoReplayFacts,
   type SpotAccessScope,
@@ -164,6 +167,7 @@ import type {
   EntryChargeDraft,
   EntryPricingContext,
   ImpoundProcess,
+  ReceptionPending,
   ImpoundHold,
   HoldProcessInput,
   ReleaseHoldInput,
@@ -945,6 +949,38 @@ export class PrismaImpoundRepository implements ImpoundRepository {
       await this.recordReceptionDocumentAudit(input, next);
     }
     return receptionDocumentsView(next, next.present);
+  }
+
+  async recordReceptionPending(input: RecordReceptionPendingInput): Promise<void> {
+    const process = await this.findProcessByIdForUpdate(input.tenantId, input.processId);
+    const reason = receptionPendingReason(process, input);
+    await this.client.auditLog.create({
+      data: {
+        tenant_id: input.tenantId,
+        actor_user_id: input.actorId,
+        action: RECEPTION_PENDING_ACTION,
+        entity: "impound_process",
+        entity_id: input.processId,
+        metadata: { reason },
+        created_at: new Date(),
+      },
+    });
+  }
+
+  async listLatestReceptionPending(tenantId: string, processIds: readonly string[]): Promise<ReadonlyMap<string, ReceptionPending>> {
+    if (processIds.length === 0) return new Map();
+    const rows = await this.client.$queryRaw<Array<ReceptionPending & { processId: string }>>`
+      SELECT DISTINCT ON (audit.entity_id)
+             audit.entity_id AS "processId", audit.metadata->>'reason' AS reason,
+             actor.name AS "actorName", audit.created_at AS "recordedAt"
+      FROM audit_logs audit
+      LEFT JOIN users actor ON actor.tenant_id = audit.tenant_id AND actor.id = audit.actor_user_id
+      WHERE audit.tenant_id = ${tenantId}::uuid
+        AND audit.entity = 'impound_process' AND audit.action = ${RECEPTION_PENDING_ACTION}
+        AND audit.entity_id IN (${Prisma.join(processIds)})
+      ORDER BY audit.entity_id, audit.created_at DESC, audit.id DESC
+    `;
+    return new Map(rows.map(({ processId, ...pending }) => [processId, pending]));
   }
 
   async recordReceptionDocumentAudit(input: ReceptionDocumentScope, confirmation: ReceptionDocumentConfirmation): Promise<void> {
@@ -3204,6 +3240,16 @@ export class RlsPrismaImpoundRepository implements ImpoundRepository {
     return withTenantRls(this.prismaClient, input.tenantId,
       (tx) => new PrismaImpoundRepository(tx).confirmReceptionDocuments(input));
   }
+  recordReceptionPending(input: RecordReceptionPendingInput): Promise<void> {
+    return withTenantRls(this.prismaClient, input.tenantId,
+      (tx) => new PrismaImpoundRepository(tx).recordReceptionPending(input));
+  }
+
+  listLatestReceptionPending(tenantId: string, processIds: readonly string[]): Promise<ReadonlyMap<string, ReceptionPending>> {
+    return withTenantRls(this.prismaClient, tenantId,
+      (tx) => new PrismaImpoundRepository(tx).listLatestReceptionPending(tenantId, processIds));
+  }
+
   private get client(): PrismaClient { return this.prismaClient; }
 
   findProcessByOpenAction(tenantId: string, openActionId: string): Promise<ImpoundProcess & { readonly openRequestHash: string } | undefined> {

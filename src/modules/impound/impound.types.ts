@@ -757,6 +757,7 @@ export type ImpoundProcessListRow = ImpoundProcess & {
   readonly termIssued?: boolean;
   readonly vehicleTypeName?: string | null;
   readonly delivery?: ImpoundProcessDelivery;
+  readonly receptionPending?: ReceptionPending | null;
   readonly activeAuctionEvent?: { readonly id: string; readonly name: string } | null;
 };
 
@@ -765,6 +766,13 @@ export type ImpoundProcessListRow = ImpoundProcess & {
 export type ImpoundProcessDelivery = {
   readonly deliveredAt?: Date;
   readonly deliveredBy?: string;
+};
+
+export type ReceptionPending = {
+  readonly reason: string;
+  readonly recordedAt: Date;
+  readonly actorId?: string;
+  readonly actorName?: string | null;
 };
 
 // Alerta textual da lista: tipo + motivo. Sem número de processo judicial, sem tenant, sem autor.

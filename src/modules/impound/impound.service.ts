@@ -722,7 +722,10 @@ export class ImpoundService {
       offset: parseOffset(query.offset),
     });
     const named = await this.withEntryBranchNamesMany(actor.tenantId, result.items);
-    return { ...result, items: await this.withRestrictionAlerts(actor.tenantId, named) };
+    const items = await this.withRestrictionAlerts(actor.tenantId, named);
+    if (queue !== "awaiting_receipt" || items.length === 0) return { ...result, items };
+    const pending = await this.repository.listLatestReceptionPending(actor.tenantId, items.map(({ id }) => id));
+    return { ...result, items: items.map((item) => ({ ...item, receptionPending: pending.get(item.id) ?? null })) };
   }
 
   async exitAggregates(actor: ImpoundActorContext, query: RawRecord): Promise<ImpoundExitAggregates> {
@@ -1541,6 +1544,17 @@ export class ImpoundService {
       userId: actor.userId,
       version,
       paper: RECEPTION_DOCUMENT_TYPES.filter((type) => paper.includes(type)),
+    });
+  }
+
+  async recordReceptionPending(actor: ImpoundActorContext, processId: string, body: RawRecord): Promise<void> {
+    this.assertPermission(actor, "impound:transition", "reception_pending_forbidden", "Registrar a pendência exige permissão de transição.");
+    await this.repository.recordReceptionPending({
+      tenantId: actor.tenantId,
+      processId: parseRequiredUuid(processId, "processId"),
+      scope: await this.resolveScope(actor),
+      actorId: actor.userId,
+      reason: body.reason,
     });
   }
 
