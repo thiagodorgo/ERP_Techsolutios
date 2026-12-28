@@ -753,8 +753,8 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
         await lockAndAssertLegacyImportLease(tx, tenantId, lease);
       }
       const batch = await requireLockedLegacyImportBatch(tx, tenantId, input.importBatchId);
-      assertBatchIdentity(batch, input);
       if (batch.dictionary_version !== input.dictionaryVersion) throw new Error("legacy_m03_dictionary_mismatch");
+      assertBatchIdentity(batch, input);
       const checkpoint = batch.checkpoint as Record<string, unknown> | null;
       const current = (checkpoint?.m03 ?? null) as M03ArchiveCheckpoint | null;
       if (!isDeepStrictEqual(current, input.expected) || current?.complete || current && current.identity !== input.identity) {
@@ -2430,12 +2430,13 @@ function assertIdentity(input: CreateLegacyImportBatchInput): void {
 
 function assertBatchIdentity(
   batch: LegacyImportBatch,
-  input: Pick<CreateLegacyImportBatchInput, "sourceSnapshot" | "extractorVersion" | "transformerVersion" | "scope">,
+  input: Pick<CreateLegacyImportBatchInput, "sourceSnapshot" | "extractorVersion" | "transformerVersion" | "dictionaryVersion" | "scope">,
 ): void {
   if (
     batch.source_snapshot !== input.sourceSnapshot ||
     batch.extractor_version !== input.extractorVersion ||
     batch.transformer_version !== input.transformerVersion ||
+    batch.dictionary_version !== input.dictionaryVersion ||
     batch.scope !== input.scope
   ) {
     throw new LegacyImportError(

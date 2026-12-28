@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/legacy-import-idempotency-db.test.ts",
+  "destination": "postgres",
+  "reason": "A idempotência e a rejeição de uma versão divergente de dicionário comparam a persistência do lote, do checkpoint, do acervo, dos mapas e dos alvos em transações PostgreSQL."
+}
