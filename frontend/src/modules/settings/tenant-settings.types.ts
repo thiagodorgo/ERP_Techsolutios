@@ -19,6 +19,8 @@ export type TenantSettingsData = {
   readonly items: TenantSettingItem[];
   readonly source: TenantSettingsSource;
   readonly fallbackReason?: string;
+  /** O servidor recusou a consulta (401/403). */
+  readonly forbidden?: boolean;
 };
 
 // Grupo de parâmetros por categoria. O `null` do contrato cai num grupo "sem categoria".

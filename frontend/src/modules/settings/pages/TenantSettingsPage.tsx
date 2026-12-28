@@ -1,7 +1,5 @@
-import { RefreshCw } from "lucide-react";
-import type { CSSProperties } from "react";
-
-import { Alert, Badge, Button, EmptyState, Skeleton } from "../../../components/ui";
+import { PageHeader, StaleDataBanner, StatePanel, StatePanelAction } from "../../../components/patterns";
+import { Badge, Skeleton } from "../../../components/ui";
 import { useAutoRefresh } from "../../../hooks/useAutoRefresh";
 import { usePermissions } from "../../../providers/PermissionProvider";
 import { TenantSettingsGroups } from "../components/TenantSettingsGroups";
@@ -13,58 +11,63 @@ import { useTenantSettings } from "../useTenantSettings";
 // decora com título/ícone). Página gated por `tenant_settings:read`; edição por
 // `tenant_settings:update` (o botão Salvar some para quem só lê). D-007: nada é fabricado.
 
-const retryRowStyle: CSSProperties = { display: "flex", justifyContent: "flex-start" };
-
 export function TenantSettingsPage() {
-  const { items, loading, error, refresh, context } = useTenantSettings();
+  const { items, loading, error, forbidden, lastUpdatedAt, refresh, context } = useTenantSettings();
   // WS-UI-REFRESH — o sistema recarrega sozinho em segundo plano (sem botão "Atualizar").
-  useAutoRefresh(refresh, { enabled: Boolean(context.tenantId) });
+  useAutoRefresh(refresh, { enabled: Boolean(context.tenantId) && !forbidden });
   const { can } = usePermissions();
 
   const canUpdate = can("tenant_settings:update");
+  const retry = () => void refresh(items.length > 0);
+
+  const header = (
+    <PageHeader
+      kicker="Administrador"
+      title="Configurações"
+      subtitle="Parâmetros da organização — valores reais, agrupados por categoria."
+      actions={canUpdate ? undefined : <Badge tone="info">Somente leitura</Badge>}
+    />
+  );
+
+  if (forbidden) {
+    return (
+      <section className="page-stack tenant-settings-page">
+        {header}
+        <StatePanel tone="forbidden" title="Acesso não permitido" detail="Seu perfil não tem permissão para consultar os parâmetros da organização." />
+      </section>
+    );
+  }
 
   return (
     <section className="page-stack tenant-settings-page">
-      <header className="page-heading page-heading--row">
-        <div>
-          <span>Administrador</span>
-          <h1>Configurações</h1>
-          <p>Parâmetros da organização — valores reais, agrupados por categoria.</p>
-        </div>
-        {canUpdate ? null : (
-          <div className="work-orders-actions">
-            <Badge tone="info">Somente leitura</Badge>
-          </div>
-        )}
-      </header>
+      {header}
 
-      {error ? (
-        <>
-          <Alert title="Não foi possível carregar os parâmetros" tone="warning">
-            {error}
-          </Alert>
-          <div style={retryRowStyle}>
-            <Button type="button" variant="secondary" onClick={() => void refresh()}>
-              <RefreshCw size={16} aria-hidden /> Tentar novamente
-            </Button>
-          </div>
-        </>
-      ) : null}
+      {error && items.length > 0 ? <StaleDataBanner lastUpdatedAt={lastUpdatedAt} onRetry={retry} /> : null}
 
       {loading && items.length === 0 ? <Skeleton lines={6} /> : null}
 
+      {!loading && error && items.length === 0 ? (
+        <StatePanel
+          tone="error"
+          title="Não foi possível carregar os parâmetros"
+          detail={error}
+          actions={<StatePanelAction label="Tentar de novo" onClick={retry} />}
+        />
+      ) : null}
+
       {!loading && !error && items.length === 0 ? (
-        <EmptyState
+        <StatePanel
+          tone="empty"
           title="Nenhum parâmetro configurado"
           detail="Os parâmetros da organização aparecem aqui assim que forem provisionados. A tela atualiza automaticamente."
         />
       ) : null}
 
       {items.length > 0 ? (
-        <TenantSettingsGroups items={items} canUpdate={canUpdate} context={context} onSaved={() => void refresh()} />
+        <TenantSettingsGroups key={`parametros-${context.tenantId}`} items={items} canUpdate={canUpdate} context={context} onSaved={() => void refresh(true)} />
       ) : null}
 
-      {canUpdate ? <ExternalLookupLimitsSection context={context} /> : null}
+      {canUpdate ? <ExternalLookupLimitsSection key={`tetos-${context.tenantId}`} context={context} /> : null}
     </section>
   );
 }
