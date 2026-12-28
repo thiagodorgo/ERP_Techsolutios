@@ -52,7 +52,9 @@ test("T-12 T-12b T-12c: prévia retrata a fonte e PDF recusa a linha incompleta"
     ]);
     const response = await requestJson(h.baseUrl, "/api/v1/reports/notification-edicts/monthly?month=2026-11", { headers: manager.headers });
     assert.equal(response.status, 200, JSON.stringify(response.body));
-    assert.deepEqual(response.body.data, {
+    const { conferenceMark, ...data } = response.body.data as { conferenceMark: string };
+    assert.match(conferenceMark, /^[0-9a-f]{64}$/);
+    assert.deepEqual(data, {
       month: "2026-11", totalRecords: 2, incompleteRows: 1, hasIncompleteRequiredFields: true,
       previousMonthTotal: 0,
       items: source.map((row) => ({
@@ -61,7 +63,7 @@ test("T-12 T-12b T-12c: prévia retrata a fonte e PDF recusa a linha incompleta"
         missingFields: row.chassis === null ? ["chassi"] : [],
       })),
     });
-    const pdf = await fetch(`${h.baseUrl}/api/v1/reports/notification-edicts/monthly/pdf?month=2026-11`, { headers: manager.headers });
+    const pdf = await fetch(`${h.baseUrl}/api/v1/reports/notification-edicts/monthly/pdf?month=2026-11&conference_mark=${conferenceMark}`, { headers: manager.headers });
     assert.equal(pdf.status, 422);
     assert.match(pdf.headers.get("content-type") ?? "", /^application\/json\b/);
     assert.equal(pdf.headers.get("content-disposition"), null);

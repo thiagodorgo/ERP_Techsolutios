@@ -165,8 +165,12 @@ class _VehicleViewSelector extends StatelessWidget {
   Widget build(BuildContext context) {
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+      // Quebra a linha em vez de cortar: com a letra do aparelho aumentada, as
+      // quatro vistas não cabem lado a lado.
+      child: Wrap(
+        alignment: WrapAlignment.spaceEvenly,
+        spacing: 4,
+        runSpacing: 8,
         children: VehicleAssetHelper.views.map((view) {
           final selected = activeView == view;
           return GestureDetector(

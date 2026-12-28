@@ -393,9 +393,14 @@ test("liberações: cabeçalho, detalhe com o dossiê, cartões, gráficos e ord
 
 test("liberações: os cinco estados", async () => {
   await cincoEstados("liberacoes", () => ({ data: [], pagination: { limit: 100, offset: 0, total: 0 } }), ["reports:export"], /AAA1A11|REM-i1/);
-  const cortada = await montar({ tela: "liberacoes", main: () => ({ data: PROCESSES, pagination: { limit: 100, offset: 0, total: 900 } }) });
-  ok(cortada.byClass("pat-kpi__hint").every((el) => el.textContent === "nos primeiros 4"));
-  assert.match(cortada.html(), /nos primeiros 4 de 900/);
+  // B-LEG-M10-05 (05d) — a tela pede cada situação ao servidor; só a cortada leva o total dele, e o aviso segue nos outros.
+  const cortada = await montar({ tela: "liberacoes", main: ({ url }) => {
+    const data = PROCESSES.filter((item) => url.includes(`status=${item.status}&`) && !url.includes("offset="));
+    return { data, pagination: { limit: 100, offset: 0, total: url.includes("status=RELEASE_IN_PROGRESS&") ? 900 : data.length } };
+  } });
+  assert.deepEqual(["Na fila", "Liberação em andamento", "Liberado para reparo"].map(cortada.cardValue), ["3", "900", "1"]);
+  assert.deepEqual(cortada.byClass("pat-kpi__hint").map((el) => el.textContent), ["nos primeiros 3", "restituição definitiva", "saída para reparo", "nos primeiros 3"]);
+  assert.match(cortada.html(), /nos primeiros 3 de 901/);
   await cortada.fechar();
 });
 

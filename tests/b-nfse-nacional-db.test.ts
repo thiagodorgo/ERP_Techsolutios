@@ -3,6 +3,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import type { AddressInfo } from "node:net";
 import test from "node:test";
+import { gunzipSync, gzipSync } from "node:zlib";
 
 import express from "express";
 import { Prisma } from "@prisma/client";
@@ -11,7 +12,10 @@ import { withTenantRls } from "../src/database/rls.js";
 import { PrismaFiscalDocumentRepository } from "../src/modules/fiscal/fiscal-document-prisma.repository.js";
 import { FiscalDocumentService } from "../src/modules/fiscal/fiscal-document.service.js";
 import { createFiscalRouter } from "../src/modules/fiscal/fiscal.routes.js";
-import { createMemoryFiscalService } from "../src/modules/fiscal/fiscal.service.js";
+import { resolveStalledNfseCancel } from "../src/modules/fiscal/fiscal-cancel.jobs.js";
+import { PrismaFiscalDocumentActionRepository } from "../src/modules/fiscal/fiscal-document-action-prisma.repository.js";
+import { NationalNfseIssuer } from "../src/modules/fiscal/providers/national/national-nfse.issuer.js";
+import { createMemoryFiscalService, type FiscalService } from "../src/modules/fiscal/fiscal.service.js";
 import type { NfsePdfRequest } from "../src/modules/fiscal/nfse-issuer.port.js";
 import { getMemoryProcessPartyRoleRepositoryForTests } from "../src/modules/parties/process-party.service.js";
 import { fiscalAccessKey, fiscalXml } from "./fixtures/national-danfse-xml.js";
@@ -665,5 +669,160 @@ test("[CA-02] DPS atômica emite uma vez e recupera ambiguidade sem duplicar", {
     } finally {
       await db.$disconnect();
     }
+  }
+});
+
+test("[CA-02/CA-03] PostgreSQL recupera DPS e cancelamento pelo adaptador e grava o evento correlacionado", {
+  skip: !connectionString && "Roda no job backend-postgres.",
+}, async () => {
+  assert.ok(connectionString);
+  const db = createPrismaClient(connectionString);
+  try {
+    const [input] = await seed(db, [], 1);
+    assert.ok(input);
+    const { tenantId, actorId, issuerSetting } = input;
+    const repository = new PrismaFiscalDocumentRepository(db);
+    const actions = new PrismaFiscalDocumentActionRepository(db);
+    const { document } = await repository.reserve({
+      ...input,
+      classification: { ...input.classification, municipalServiceCode: "0604" },
+    });
+    assert.ok(document.dpsId);
+    const issuerDocument = issuerSetting.issuerDocument;
+    const processedAt = "2026-12-27T12:01:00+00:00";
+    const metadata = { tipoAmbiente: 2, versaoAplicativo: "fiscal-fixture", dataHoraProcessamento: processedAt };
+    const namespace = "http://www.sped.fazenda.gov.br/nfse";
+    const signature = '<Signature xmlns="http://www.w3.org/2000/09/xmldsig#"><SignedInfo><Reference><DigestValue>AA==</DigestValue></Reference></SignedInfo><SignatureValue>AA==</SignatureValue></Signature>';
+    const unsignedKey = "355030822" + issuerDocument + "0000000000042" + "2612000230000";
+    const weightedSum = Array.from(unsignedKey).reverse()
+      .reduce((sum, digit, index) => sum + Number(digit) * (2 + index % 8), 0);
+    const remainder = weightedSum % 11;
+    const accessKey = unsignedKey + (remainder < 2 ? "0" : String(11 - remainder));
+    const eventId = "EVT" + accessKey + "101101001";
+    const notePath = "/v2/nfse/" + accessKey;
+    const eventsPath = notePath + "/eventos";
+    const events: string[] = [];
+    let noteXml = "";
+    let eventXml = "";
+    let refuseCancel = true;
+    const client = new NationalNfseHttpClient(async ({ method, url, body }) => {
+      const path = new URL(url).pathname;
+      events.push(method + " " + path);
+      if (method === "POST" && path === "/v2/nfse") {
+        const { dpsXmlGZipB64 } = JSON.parse(body ?? "{}");
+        const sent = gunzipSync(Buffer.from(dpsXmlGZipB64, "base64")).toString("utf8");
+        assert.ok(sent.includes(signature));
+        assert.ok(sent.includes('<infDPS Id="' + document.dpsId + '">'));
+        assert.match(sent, /<vServ>10.01</vServ>/);
+        assert.match(sent, /<CPF>39053344705</CPF>/);
+        noteXml = '<NFSe xmlns="' + namespace + '" versao="1.02"><infNFSe Id="NFS' + accessKey + '">' +
+          '<xLocEmi>São Paulo</xLocEmi><xLocPrestacao>São Paulo</xLocPrestacao><nNFSe>42</nNFSe>' +
+          '<xTribNac>Serviço fiscal</xTribNac><verAplic>fiscal-fixture</verAplic><ambGer>2</ambGer>' +
+          '<tpEmis>1</tpEmis><cStat>100</cStat><dhProc>' + processedAt + '</dhProc><nDFSe>99</nDFSe>' +
+          '<emit><CNPJ>' + issuerDocument + '</CNPJ><xNome>Emissor sintético</xNome><enderNac>' +
+          '<xLgr>Rua Teste</xLgr><nro>1</nro><xBairro>Centro</xBairro><cMun>3550308</cMun>' +
+          '<UF>SP</UF><CEP>01001000</CEP></enderNac></emit>' +
+          '<valores><vBC>10.01</vBC><pAliqAplic>5.00</pAliqAplic><vISSQN>0.50</vISSQN>' +
+          '<vLiq>10.01</vLiq></valores>' + sent.replace(/^<?xml[^?]*?>s*/, "") + '</infNFSe>' + signature + '</NFSe>';
+        return new Response(null, { status: 503 });
+      }
+      if (method === "GET" && path === "/v2/dps/" + document.dpsId) {
+        return Response.json({ ...metadata, idDps: document.dpsId, chaveAcesso: accessKey });
+      }
+      if (method === "GET" && path === notePath) {
+        return Response.json({ ...metadata, chaveAcesso: accessKey, nfseXmlGZipB64: gzipSync(noteXml).toString("base64") });
+      }
+      if (method === "POST" && path === eventsPath) {
+        if (refuseCancel) return Response.json({ ...metadata, erro: { codigo: "E0844", descricao: "texto fiscal" } }, { status: 400 });
+        const { pedidoRegistroEventoXmlGZipB64 } = JSON.parse(body ?? "{}");
+        const sent = gunzipSync(Buffer.from(pedidoRegistroEventoXmlGZipB64, "base64")).toString("utf8");
+        eventXml = '<evento xmlns="' + namespace + '" versao="1.02"><infEvento Id="' + eventId + '">' +
+          '<verAplic>fiscal-fixture</verAplic><ambGer>2</ambGer><nSeqEvento>001</nSeqEvento>' +
+          '<dhProc>' + processedAt + '</dhProc><nDFSe>99</nDFSe>' + sent + '</infEvento>' + signature + '</evento>';
+        return new Response(null, { status: 503 });
+      }
+      assert.equal(method + " " + path, "GET " + eventsPath + "/101101/1");
+      return Response.json({ ...metadata, eventoXmlGZipB64: gzipSync(eventXml).toString("base64") });
+    });
+    const originalIssuer = {
+      tenantId, issuerSettingId: issuerSetting.id, document: issuerDocument,
+      municipalityCode: "3550308", credentialSecretRef: "opaque",
+    };
+    const issuer = new NationalNfseIssuer({
+      async resolveDps(leased) {
+        assert.equal(leased.tenantId, tenantId);
+        assert.equal(leased.issuerSettingId, issuerSetting.id);
+        return {
+          client, environment: "2", applicationVersion: "fiscal-fixture", nationalTaxCode: "060401",
+          issuer: { documentType: "CNPJ", documentKey: issuerDocument, taxRegime: { simplesNacional: "1", specialRegime: "0" } },
+          signer: { async signDps({ xml }) { return xml.replace("</DPS>", signature + "</DPS>"); } },
+        };
+      },
+      async resolveAction(context) {
+        assert.deepEqual(context, originalIssuer);
+        return {
+          client, environment: "2", documentType: "CNPJ", documentKey: issuerDocument, applicationVersion: "fiscal-fixture",
+          async signCancellation({ xml }) { return xml.replace("</pedRegEvento>", signature + "</pedRegEvento>"); },
+        };
+      },
+    }, () => now);
+    const dependencies: NfseDispatchDependencies = {
+      repository, issuer,
+      async buildRequest(leased) {
+        return {
+          stableKey: leased.id, issuer: originalIssuer, recipient: leased.recipientSnapshot,
+          service: { ...leased.serviceSnapshot, municipalServiceCode: "0604" },
+        };
+      },
+    };
+    const lookupAt = new Date(now.getTime() + 120_000);
+    assert.deepEqual(await dispatchNextPendingNfse(tenantId, dependencies, { now }),
+      { documentId: document.id, outcome: "unknown" });
+    assert.deepEqual(await resolveStalledNfseDispatch(tenantId, dependencies, { now: lookupAt }),
+      { documentId: document.id, outcome: "confirmed" });
+    assert.equal((await repository.findById(tenantId, document.id))?.accessKey, accessKey);
+
+    const reason = "Justificativa sintética de cancelamento";
+    for (const refusal of [true, false]) {
+      refuseCancel = refusal;
+      const intent = await actions.reserveAction({
+        tenantId, actorId, documentId: document.id, clientActionId: randomUUID(),
+        action: "cancel", reason, now: lookupAt, leaseMs: 30_000,
+      });
+      const outcome = await issuer.cancel({
+        issuer: originalIssuer, target: { externalId: accessKey }, stableKey: intent.action.stableKey!, reason,
+      });
+      const changed = await actions.completeAction({
+        tenantId, actionId: intent.action.id, generation: intent.action.generation, outcome: outcome.kind,
+        code: outcome.kind === "rejected" ? outcome.code : undefined, now: lookupAt,
+      });
+      assert.equal(changed?.status, refusal ? "CONFIRMED" : "CANCELLING");
+      assert.equal(changed?.cancelFailureCode, refusal ? "E0844" : null);
+    }
+
+    const afterLease = new Date(lookupAt.getTime() + 61_000);
+    const fiscal = {
+      async resolveDocumentIssuer(resolvedTenant: string, issuerId: string) {
+        assert.equal(resolvedTenant, tenantId);
+        assert.equal(issuerId, issuerSetting.id);
+        return originalIssuer;
+      },
+    } as FiscalService;
+    assert.deepEqual(await resolveStalledNfseCancel(tenantId, { actions, fiscal, issuer }, { now: afterLease, providerCode: "NATIONAL" }),
+      { documentId: document.id, outcome: "resolved" });
+    const record = await withTenantRls(db, tenantId, (tx) => tx.fiscalDocument.findFirstOrThrow({
+      where: { tenant_id: tenantId, id: document.id },
+      include: { events: { where: { action: "cancel" } } },
+    }));
+    assert.equal(record.status, "CANCELLED");
+    assert.equal(record.cancelled_at?.getTime(), afterLease.getTime());
+    assert.equal(record.provider_xml_sha256, createHash("sha256").update(noteXml).digest("hex"));
+    assert.deepEqual(record.events.map((event) => [event.to_status, event.provider_reference]), [["CANCELLED", eventId]]);
+    assert.deepEqual(events, [
+      "POST /v2/nfse", "GET /v2/dps/" + document.dpsId, "GET " + notePath,
+      "POST " + eventsPath, "POST " + eventsPath, "GET " + eventsPath + "/101101/1",
+    ]);
+  } finally {
+    await db.$disconnect();
   }
 });

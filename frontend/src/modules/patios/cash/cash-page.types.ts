@@ -79,6 +79,9 @@ export type CashDayReport = {
 
 export type CashToReview = { readonly count: number; readonly short: string; readonly over: string };
 
+/** A marca da conferência (F4): o servidor devolve a etiqueta, o autor, a data e a nota do que foi apurado. */
+export type CashReview = { readonly label: string; readonly by: string; readonly at: string; readonly note: string };
+
 export type CashHistoryFilters = {
   readonly period: "30" | "7" | "custom";
   readonly from?: string;
@@ -102,6 +105,8 @@ export type CashHistoryItem = {
   readonly counted: string | null;
   readonly difference: string | null;
   readonly differenceJustification: string | null;
+  /** Quem conferiu a diferença, quando e o que apurou; null enquanto ninguém marcou (F4). */
+  readonly review: CashReview | null;
   readonly received: string;
   readonly otherInflow: string;
   readonly otherOutflow: string;

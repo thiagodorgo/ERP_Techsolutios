@@ -148,4 +148,23 @@ if (!url) {
     assert.equal(got.vehicle.plate, "A-P1");
     assert.equal(got.yard.city, "Cidade");
   });
+
+  test("T-db-06: o título segue a filial do pátio; sem filial, o próprio pátio", async () => {
+    const row = rows[0]!;
+    assert.equal((await term(row)).titleVariant, "DEFAULT");
+    const branch = await admin.branch.create({ data: { tenant_id: A, name: "Filial fictícia", code: "F2D-DB-06", term_template: "PRF" } });
+    const setYard = (data: { branch_id?: string | null; term_template?: string }) => admin.yard.updateMany({ where: { tenant_id: A, id: row.yardId }, data });
+    try {
+      await setYard({ branch_id: branch.id });
+      assert.equal((await term(row)).titleVariant, "PRF", "filial PRF, pátio comum");
+      await admin.branch.updateMany({ where: { tenant_id: A, id: branch.id }, data: { term_template: "DEFAULT" } });
+      await setYard({ term_template: "PRF" });
+      assert.equal((await term(row)).titleVariant, "DEFAULT", "filial comum, pátio PRF: vale a filial");
+      await setYard({ branch_id: null });
+      assert.equal((await term(row)).titleVariant, "PRF", "pátio sem filial");
+    } finally {
+      await setYard({ branch_id: null, term_template: "DEFAULT" });
+      await admin.branch.deleteMany({ where: { tenant_id: A, id: branch.id } });
+    }
+  });
 }

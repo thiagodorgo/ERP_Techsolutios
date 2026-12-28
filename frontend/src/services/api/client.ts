@@ -279,6 +279,8 @@ type RequestOptions = ApiReadOptions & {
   retryOnUnauthorized?: boolean;
   /** Notifica o chamador do 403 antes que o serviço possa convertê-lo em fallback. */
   onForbidden?: () => void;
+  /** Hora do servidor na resposta aceita (cabeçalho `Date`); nulo quando ela não chega ao navegador. */
+  onServerTime?: (serverNow: string | null) => void;
 };
 
 export async function apiRequest<T>(path: string, options: RequestOptions = {}): Promise<T> {
@@ -297,8 +299,14 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
   if (!response.ok) throw await buildApiError(response, call, options.signal);
 
   if (options.expectedStatus !== undefined && response.status !== options.expectedStatus) throw new ApiError(502, "Resposta inesperada do servidor.", undefined, "unexpected_status");
+  options.onServerTime?.(readServerTime(response));
   if (response.status === 204) return undefined as T;
   return response.json() as Promise<T>;
+}
+
+function readServerTime(response: Response): string | null {
+  const time = Date.parse(response.headers.get("date") ?? "");
+  return Number.isNaN(time) ? null : new Date(time).toISOString();
 }
 
 /** Como apiRequest, mas desembrulha o envelope `{ data }` do backend. */

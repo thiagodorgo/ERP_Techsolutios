@@ -23,6 +23,8 @@ const PUBLIC_OR_REDIRECT_ROUTES = new Set([
   "/minhas-configuracoes", // B-CONFIGURACOES-USUARIO: a conta da própria pessoa, todo usuário autenticado, sem chave de tela
   "/platform/minhas-configuracoes", // idem, no console da plataforma
   "/patios",
+  // B-PATIO-ETIQUETA-QR: só resolve o código e redireciona ao dossiê (replace), que tem a chave dele; a rota exige impound:read.
+  "/patios/processos/qr/:code",
   "/finance/charges",
   "/finance/payments",
   "/cadastros/centros-de-custo", // D-DONO-2012-UMA-TELA-CENTRO-DE-CUSTO: redireciona para a tela única
@@ -47,6 +49,7 @@ test("A-03: todas as telas atuais têm chave estável no catálogo versionado", 
     TENANT_SCREEN_PERMISSION_KEYS.filter(
       (permission) => !(FLEET_SCREEN_PERMISSION_KEYS as readonly string[]).includes(permission) && permission !== "screen:reports.stock"
         && permission !== "screen:reports.billing"
+        && permission !== "screen:reports.noticeEdict"
         && permission !== "screen:patios.cash",
     ).every((permission) => ROLE_PERMISSIONS.legacy_consultation.includes(permission)),
   );
@@ -72,6 +75,11 @@ test("A-03: todas as telas atuais têm chave estável no catálogo versionado", 
   assert.deepEqual(rolesWith("screen:patios.cash"), [
     "legacy_release_operator", "legacy_unit_manager", "legacy_yard_supervisor", "manager", "tenant_admin",
   ]);
+  // B-LEG-M05-07 (07b) — Edital de notificação: a chave da tela só com quem já tem impound:notice_edict.
+  const edict = SCREEN_ACCESS_CATALOG.find((screen) => screen.id === "reports.noticeEdict");
+  assert.deepEqual([edict?.path, edict?.actionPermissions], ["/relatorios/edital-notificacao", ["screen:reports.noticeEdict"]]);
+  assert.deepEqual(rolesWith("screen:reports.noticeEdict"), ["manager", "tenant_admin"]);
+  assert.deepEqual(rolesWith("impound:notice_edict"), ["manager", "tenant_admin"]);
   // B-LEG-M09-02 (02b) — Órgãos e unidades: exatamente quem já lê unidades ou jurisdições, menos os dois da plataforma.
   assert.equal(SCREEN_ACCESS_CATALOG.find((screen) => screen.id === "registry.authorityUnits")?.path, "/cadastros/orgaos-unidades");
   assert.deepEqual(

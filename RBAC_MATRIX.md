@@ -369,4 +369,4 @@ A política de despesa é lida com `expense_policy:read`. Criar e editar uma ver
 
 ## Edital mensal de notificações (B-LEG-M05-07)
 
-A prévia mensal exige `impound:notice_edict`, concedida a `tenant_admin` e `manager`. O portal de autoridade usa sessão ativa e escopo de unidade próprio.
+A prévia mensal exige `impound:notice_edict`, concedida a `tenant_admin` e `manager`. A lista e a impressão anteriores do edital (`/reports/notification-edicts` e `/print`) exigem a mesma permissão, além de `reports:read` (e `reports:export` na impressão): o Financeiro não as abre. A tela usa também `screen:reports.noticeEdict`, concedida aos mesmos dois perfis e bloqueada para super_admin e platform_admin; sozinha não abre dado. O portal de autoridade usa sessão ativa e escopo de unidade próprio.

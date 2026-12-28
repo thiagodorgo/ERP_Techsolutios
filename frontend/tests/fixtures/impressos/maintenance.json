@@ -1,0 +1,161 @@
+{
+  "documento": "impresso da ordem de manutenção (ERP novo, PR #267) — EXCEÇÃO EXPRESSA aprovada: não há contraparte no sistema velho",
+  "decisao": "Q5 = A (D-DONO-0512-24-NA-RECOMENDACAO): OS, manutenção, multa, dano e remuneração permanecem como estão. Esta fixture transcreve o impresso ATUAL como alvo aprovado e NÃO alega paridade com o legado.",
+  "fonte": "frontend/src/modules/fleet/maintenance/components/PrintMaintenanceOrderModal.tsx; impressão 100% client-side (window.print + @media print), sem rota nem PDF no servidor. Todos os dados são fictícios (repositório público).",
+  "relogioFixo": "2026-07-25T14:30:00.000Z",
+  "modal": { "titulo": "Imprimir manutenção", "papel": "dialog" },
+  "classes": {
+    "areaImprimivel": "mo-print-root",
+    "areaOcultaNaImpressao": "mo-print-hide",
+    "secao": "mo-print-section"
+  },
+  "css": {
+    "regras": [
+      ".mo-print-root { display: none; }",
+      "@media print {",
+      "body * { visibility: hidden !important; }",
+      ".mo-print-hide { display: none !important; }",
+      ".mo-print-root, .mo-print-root * { visibility: visible !important; }",
+      ".mo-print-root { display: block !important; position: absolute !important; left: 0; top: 0; width: 100%; color: #000; }",
+      ".ui-overlay { position: static !important; background: none !important; display: block !important; padding: 0 !important; }",
+      ".ui-modal { position: static !important; overflow: visible !important; max-height: none !important; width: auto !important; border: none !important; box-shadow: none !important; background: none !important; }",
+      ".mo-print-section { page-break-inside: avoid; }"
+    ]
+  },
+  "tipografia": {
+    "nota": "geometria da folha medida no impresso atual (estilo em linha, em px). Prender aqui é o que impede mudar formatação sem decisão do dono",
+    "titulo": { "fontSize": "16px", "margin": "0 0 2px" },
+    "carimbo": { "fontSize": "11px", "marginBottom": "12px" },
+    "secao": { "marginBottom": "14px" },
+    "tituloDeSecao": { "fontSize": "12.5px", "margin": "0 0 6px" },
+    "linha": { "fontSize": "11px", "display": "flex", "gap": "6px", "padding": "1px 0" },
+    "rotulo": { "fontWeight": "700", "minWidth": "128px" },
+    "tabela": { "width": "100%", "borderCollapse": "collapse" },
+    "colunasADireita": [2, 3, 4]
+  },
+  "caso": {
+    "vehicleLabel": "Guincho Leve · ABC1D23",
+    "order": {
+      "id": "3f2b9c1e-0000-4000-8000-000000000267",
+      "vehicleId": "veh-0267",
+      "workshopStatus": "done",
+      "vehicleStoppedAt": "2026-07-18T12:00:00.000Z",
+      "vehicleRestoredAt": "2026-07-22T12:00:00.000Z",
+      "createdBy": "usr-0267",
+      "type": "corretiva",
+      "status": "concluida",
+      "scheduledFor": "2026-07-18T12:00:00.000Z",
+      "completedAt": "2026-07-22T15:00:00.000Z",
+      "cost": 1370.5,
+      "supplier": "Oficina Fictícia Um",
+      "supplierId": "sup-0267",
+      "odometer": 84210,
+      "nextDueAt": "2027-01-22T12:00:00.000Z",
+      "nextDueOdometer": 94210,
+      "description": "Troca da embreagem e revisão do freio",
+      "isActive": true,
+      "itemCount": 3,
+      "itemsTotal": 1370.5,
+      "createdAt": "2026-07-17T12:00:00.000Z",
+      "updatedAt": "2026-07-22T15:00:00.000Z"
+    },
+    "items": [
+      { "id": "itm-0001", "itemType": "service", "description": "Mão de obra da embreagem", "unitValue": 600, "quantity": 1, "lineTotal": 600, "notes": "observação que não vai ao papel" },
+      { "id": "itm-0002", "itemType": "product", "description": "Kit de embreagem", "unitValue": 680.5, "quantity": 1, "lineTotal": 680.5, "notes": null },
+      { "id": "itm-0003", "itemType": "stock", "description": "Fluido de freio (litro)", "unitValue": 36, "quantity": 2.5, "lineTotal": 90, "notes": null }
+    ],
+    "totals": { "totalServices": 600, "totalProducts": 770.5, "total": 1370.5, "itemCount": 3 }
+  },
+  "sequencia": [
+    { "tipo": "titulo", "texto": "Manutenção · Guincho Leve · ABC1D23" },
+    { "tipo": "carimbo", "texto": "Impressa em 25/07/2026" },
+    {
+      "tipo": "secao",
+      "titulo": "Informações gerais",
+      "linhas": [
+        ["Viatura:", "Guincho Leve · ABC1D23"],
+        ["Tipo:", "Corretiva"],
+        ["Situação:", "Concluída"],
+        ["Agendada para:", "18/07/2026"],
+        ["Concluída em:", "22/07/2026"],
+        ["Próxima manutenção:", "22/01/2027"],
+        ["Fornecedor:", "Oficina Fictícia Um"],
+        ["Descrição:", "Troca da embreagem e revisão do freio"]
+      ]
+    },
+    {
+      "tipo": "secao",
+      "titulo": "Itens",
+      "cabecalho": ["Descrição", "Tipo", "Qtd", "Valor unit.", "Total"],
+      "linhas": [
+        ["Mão de obra da embreagem", "Serviço", "1", "R$\u00a0600,00", "R$\u00a0600,00"],
+        ["Kit de embreagem", "Produto", "1", "R$\u00a0680,50", "R$\u00a0680,50"],
+        ["Fluido de freio (litro)", "Estoque", "2,5", "R$\u00a036,00", "R$\u00a090,00"]
+      ],
+      "totais": [
+        ["Total Serviços", "R$\u00a0600,00"],
+        ["Total Produtos", "R$\u00a0770,50"],
+        ["Total", "R$\u00a01.370,50"]
+      ]
+    }
+  ],
+  "variantes": [
+    {
+      "nome": "agendada, sem conclusão nem próxima data: travessão, nunca em branco",
+      "order": { "status": "agendada", "type": "preventiva", "completedAt": null, "nextDueAt": null },
+      "linhas": [
+        ["Viatura:", "Guincho Leve · ABC1D23"],
+        ["Tipo:", "Preventiva"],
+        ["Situação:", "Agendada"],
+        ["Agendada para:", "18/07/2026"],
+        ["Concluída em:", "—"],
+        ["Próxima manutenção:", "—"],
+        ["Fornecedor:", "Oficina Fictícia Um"],
+        ["Descrição:", "Troca da embreagem e revisão do freio"]
+      ]
+    },
+    {
+      "nome": "em execução, sem fornecedor nem descrição: as duas linhas não saem",
+      "order": { "status": "em_execucao", "supplier": null, "description": "", "completedAt": null },
+      "linhas": [
+        ["Viatura:", "Guincho Leve · ABC1D23"],
+        ["Tipo:", "Corretiva"],
+        ["Situação:", "Em execução"],
+        ["Agendada para:", "18/07/2026"],
+        ["Concluída em:", "—"],
+        ["Próxima manutenção:", "22/01/2027"]
+      ]
+    },
+    {
+      "nome": "cancelada e sem agendamento",
+      "order": { "status": "cancelada", "scheduledFor": null, "completedAt": null, "nextDueAt": null },
+      "linhas": [
+        ["Viatura:", "Guincho Leve · ABC1D23"],
+        ["Tipo:", "Corretiva"],
+        ["Situação:", "Cancelada"],
+        ["Agendada para:", "—"],
+        ["Concluída em:", "—"],
+        ["Próxima manutenção:", "—"],
+        ["Fornecedor:", "Oficina Fictícia Um"],
+        ["Descrição:", "Troca da embreagem e revisão do freio"]
+      ]
+    }
+  ],
+  "semItens": "Nenhum item cadastrado nesta manutenção.",
+  "areaOculta": {
+    "intro": "Confira os dados antes de imprimir a manutenção.",
+    "botoes": ["Voltar", "Imprimir"]
+  },
+  "allowlist": {
+    "regra": "§2.8: nenhum identificador interno, autor, organização ou observação interna do item chega ao papel",
+    "nuncaNoImpresso": [
+      "3f2b9c1e-0000-4000-8000-000000000267",
+      "veh-0267",
+      "usr-0267",
+      "sup-0267",
+      "itm-0001",
+      "tenant",
+      "observação que não vai ao papel"
+    ]
+  }
+}

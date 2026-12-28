@@ -177,6 +177,13 @@ export function isBelowMinBid(sold: string | undefined, minBid: string | undefin
   return Math.round(Number(sold) * 100) < Math.round(Number(minBid) * 100);
 }
 
+// Piso geral de venda nova (D-DONO-2312). A rodada interna também precisa respeitar a reserva do edital.
+export const MINIMUM_AUCTION_SALE_AMOUNT = "100.00";
+
+export function isBelowInternalSaleMinimum(sold: string | undefined, reserve: string | undefined): boolean {
+  return isBelowMinBid(sold, MINIMUM_AUCTION_SALE_AMOUNT) || isBelowMinBid(sold, reserve);
+}
+
 // Um valor "> 0" (avaliação/min_bid presentes e positivos). undefined/"0.00" ⇒ false (ausente/nulo).
 export function isPositiveMoney(value: string | undefined): boolean {
   if (value === undefined) return false;

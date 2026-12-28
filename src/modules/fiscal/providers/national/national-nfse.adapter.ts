@@ -3,10 +3,19 @@ import {
   NATIONAL_ERROR_CODE_UNKNOWN,
   assertSupportedContractDocument,
   assertValidAccessKey,
+  isValidAccessKey,
 } from "./national-nfse.contract.js";
 import type { NationalNfseHttpClient, NationalNfseHttpResult } from "./national-nfse.http-client.js";
-import { nationalNfseIssueEnvelope } from "./national-nfse.issue-envelope.js";
+import { asRecord, parseUniqueJson, nationalNfseIssueEnvelope } from "./national-nfse.issue-envelope.js";
 import { decodeNationalNfseQuery, type NationalQueryIssuer } from "./national-nfse.query-envelope.js";
+
+import type { NfseCancelOutcome, NfseNationalLookupResult } from "../../nfse-issuer.port.js";
+import { readNationalDpsXmlIdentity } from "./national-nfse.fiscal-xml.js";
+import {
+  decodeNationalCancellation,
+  encodeNationalCancellation,
+  type NationalCancellationIssuer,
+} from "./national-nfse.cancel-envelope.js";
 
 export type PreparedNationalDps = {
   readonly dpsId: string;
@@ -49,7 +58,7 @@ const REJECTED = Object.freeze({ kind: "rejected", code: NATIONAL_ERROR_CODE_REJ
 export class NationalNfseAdapter {
   constructor(
     private readonly client: Pick<NationalNfseHttpClient, "issue"> &
-      Partial<Pick<NationalNfseHttpClient, "lookupByAccessKey">>,
+      Partial<Pick<NationalNfseHttpClient, "lookup" | "headDps" | "lookupByAccessKey" | "cancel" | "lookupCancellationEvent">>,
     private readonly envelope: NationalNfseIssueEnvelope = nationalNfseIssueEnvelope,
   ) {}
 
@@ -74,6 +83,70 @@ export class NationalNfseAdapter {
     } catch {
       // A emissão pode ter ocorrido. O chamador deve reconciliar a DPS antes de qualquer reenvio.
       return UNKNOWN;
+    }
+  }
+
+  /** GET /dps devolve a chave; a confirmação sempre vem do XML fiscal da nota. */
+  async lookupDps(dps: PreparedNationalDps): Promise<NfseNationalLookupResult> {
+    const unknown = { found: false } as const;
+    try {
+      const { id, environment } = readNationalDpsXmlIdentity(dps.xml);
+      if (id !== dps.dpsId) return unknown;
+      const lookup = await this.client.lookup?.(id);
+      if (lookup?.kind !== "response") return unknown;
+
+      const body = asRecord(parseUniqueJson(lookup.body));
+      if (!body || body.tipoAmbiente !== Number(environment) ||
+          typeof body.versaoAplicativo !== "string" || !body.versaoAplicativo.trim() ||
+          typeof body.dataHoraProcessamento !== "string" ||
+          !Number.isFinite(Date.parse(body.dataHoraProcessamento))) return unknown;
+
+      // O Swagger v1.02 distingue ausência (404 ResponseErro) de DPS inválida (400).
+      if (lookup.status === 404) {
+        const error = asRecord(body.erro);
+        if (typeof error?.codigo !== "string" || !/^E[0-9]{4}$/.test(error.codigo) ||
+            "idDps" in body || "chaveAcesso" in body) return unknown;
+        // O HEAD confirma ausência sem depender do acesso do ator à chave da nota.
+        const existence = await this.client.headDps?.(id);
+        return existence?.kind === "response" && existence.status === 404
+          ? { kind: "not_found", dpsId: id }
+          : unknown;
+      }
+      if (lookup.status !== 200 || body.idDps !== id || !isValidAccessKey(body.chaveAcesso)) return unknown;
+
+      const note = await this.client.lookupByAccessKey?.(body.chaveAcesso);
+      if (note?.kind !== "response" || note.status !== 200) return unknown;
+      const result = decodeNationalNfseQuery(note.body, {
+        dpsId: id, environment, dpsXml: dps.xml,
+      });
+      if (!result || result.accessKey !== body.chaveAcesso) return unknown;
+      return { ...result, dpsId: id };
+    } catch {
+      return unknown;
+    }
+  }
+
+  async cancel(
+    accessKey: string,
+    issuer: NationalCancellationIssuer,
+    reason: string,
+    signedXml: string,
+  ): Promise<NfseCancelOutcome> {
+    try {
+      const body = encodeNationalCancellation(accessKey, issuer, reason, signedXml);
+      const result = await this.client.cancel?.(accessKey, body);
+      return decodeNationalCancellation(result, 201, accessKey, issuer, reason);
+    } catch {
+      return { kind: "unknown" };
+    }
+  }
+
+  async queryCancellation(accessKey: string, issuer: NationalCancellationIssuer): Promise<NfseCancelOutcome> {
+    try {
+      const result = await this.client.lookupCancellationEvent?.(accessKey);
+      return decodeNationalCancellation(result, 200, accessKey, issuer);
+    } catch {
+      return { kind: "unknown" };
     }
   }
 

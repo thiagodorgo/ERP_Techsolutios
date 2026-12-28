@@ -89,6 +89,7 @@ export function GuiaDebitos({
   canComment = false,
   commentSaving = false,
   onComment,
+  printing = false,
 }: {
   readonly conferenceVehicle?: ConferenceVehicle;
   readonly fiscalAction?: ReactNode;
@@ -109,6 +110,8 @@ export function GuiaDebitos({
   readonly canComment?: boolean;
   readonly commentSaving?: boolean;
   readonly onComment?: (body: string, alert: boolean, chargeId: string) => Promise<boolean>;
+  /** Documento impresso: a lista sai inteira, sem paginação (o papel não tem "Próxima"). */
+  readonly printing?: boolean;
 }) {
   const [filter, setFilter] = useState<GuiaFilter | null>(null);
   const [offset, setOffset] = useState(0);
@@ -161,7 +164,8 @@ export function GuiaDebitos({
             onFilter={applyFilter}
             offset={offset}
             onOffset={setOffset}
-            pageSize={pageSize}
+            pageSize={printing && statement.lines.length > 0 ? statement.lines.length : pageSize}
+            printing={printing}
             onPageSize={(size) => {
               setPageSize(size);
               setOffset(0);
@@ -206,6 +210,7 @@ function GuideBody({
   offset,
   onOffset,
   pageSize,
+  printing,
   onPageSize,
   expandedId,
   onToggle,
@@ -229,6 +234,7 @@ function GuideBody({
   readonly offset: number;
   readonly onOffset: (next: number) => void;
   readonly pageSize: number;
+  readonly printing: boolean;
   readonly onPageSize: (size: number) => void;
   readonly expandedId: string | null;
   readonly onToggle: (id: string) => void;
@@ -361,16 +367,18 @@ function GuideBody({
               )}
             />
           </div>
-          <TablePager
-            pageSize={pageSize}
-            onPageSize={onPageSize}
-            pageSizeOptions={PAGE_SIZES}
-            rangeLabel={rangeLabel}
-            onPrev={() => onOffset(offset - pageSize < 0 ? 0 : offset - pageSize)}
-            onNext={() => onOffset(offset + pageSize)}
-            canPrev={offset > 0}
-            canNext={pageEnd < filtered.length}
-          />
+          {printing ? null : (
+            <TablePager
+              pageSize={pageSize}
+              onPageSize={onPageSize}
+              pageSizeOptions={PAGE_SIZES}
+              rangeLabel={rangeLabel}
+              onPrev={() => onOffset(offset - pageSize < 0 ? 0 : offset - pageSize)}
+              onNext={() => onOffset(offset + pageSize)}
+              canPrev={offset > 0}
+              canNext={pageEnd < filtered.length}
+            />
+          )}
         </>
       )}
 

@@ -1,4 +1,4 @@
-import type { ProcessMovementsReport, ProcessReportPagination, ProcessReportRow, RemovalsReport, VehicleTypeSummary } from "./process-reports.types";
+import type { ProcessMovementsReport, ProcessReportPagination, ProcessReportRow, RemovalAuthorityTotal, RemovalScopeLists, RemovalsReport, ReportScopeChoice, ReportScopeOption, ReportScopes, VehicleTypeSummary } from "./process-reports.types";
 
 type UnknownRecord = Record<string, unknown>;
 const record = (value: unknown): UnknownRecord | null => value !== null && typeof value === "object" && !Array.isArray(value) ? value as UnknownRecord : null;
@@ -21,7 +21,32 @@ export function adaptProcessMovements(input: unknown): ProcessMovementsReport {
 export function adaptRemovals(input: unknown): RemovalsReport {
   const raw = unwrap(input);
   if (!Array.isArray(raw.items)) throw new Error("Relatório de remoções inválido.");
-  return { items: raw.items.map(adaptRow).filter((item): item is ProcessReportRow => item !== null), pagination: adaptPagination(raw.pagination), totalVehicles: requiredNumber(raw.totalVehicles) };
+  return { items: raw.items.map(adaptRow).filter((item): item is ProcessReportRow => item !== null), pagination: adaptPagination(raw.pagination), totalVehicles: requiredNumber(raw.totalVehicles), ...(Array.isArray(raw.byAuthority) ? { byAuthority: raw.byAuthority.map(adaptAuthorityTotal) } : {}) };
+}
+
+function adaptAuthorityTotal(value: unknown): RemovalAuthorityTotal {
+  const raw = record(value);
+  if (!raw || typeof raw.label !== "string") throw new Error("Totais por delegacia inválidos.");
+  return { id: text(raw.id), label: raw.label, total: requiredNumber(raw.total) };
+}
+
+export function adaptRemovalScopes(input: unknown): RemovalScopeLists {
+  const raw = unwrap(input);
+  // Quem só tem o relatório de remoções recebe só UOP, tipo de veículo e origem; os outros filtros dele não aparecem.
+  if (![raw.branches, raw.yards, raw.authorities].every(Array.isArray) && ![raw.uops, raw.vehicleTypes, raw.origins].every(Array.isArray)) throw new Error("Listas de filtro inválidas.");
+  return { branches: adaptChoices(raw.branches), yards: adaptChoices(raw.yards), authorities: adaptChoices(raw.authorities),
+    uops: adaptChoices(raw.uops), vehicleTypes: adaptChoices(raw.vehicleTypes), origins: adaptChoices(raw.origins), organizationWide: typeof raw.organizationWide === "boolean" ? raw.organizationWide : null,
+  };
+}
+
+/** Lista que o servidor não manda fica vazia, e o filtro dela não aparece. */
+function adaptChoices(value: unknown): ReportScopeChoice[] { return Array.isArray(value) ? value.map(adaptChoice) : []; }
+
+/** Item fora da forma é falha, nunca uma lista menor sem aviso. */
+function adaptChoice(value: unknown): ReportScopeChoice {
+  const raw = record(value);
+  if (!raw || typeof raw.id !== "string" || typeof raw.label !== "string") throw new Error("Listas de filtro inválidas.");
+  return { id: raw.id, label: raw.label };
 }
 
 function unwrap(input: unknown): UnknownRecord {
@@ -47,6 +72,19 @@ function adaptRow(value: unknown): ProcessReportRow | null {
     uopName: text(raw.uopName), authorityName: text(raw.profileName) ?? text(raw.authorityName), origin: text(raw.originAuthority) ?? text(raw.origin),
     entriesInPeriod: number(raw.entryCount) ?? undefined, driverName: text(raw.driverName),
   };
+}
+
+/** `GET /reports/scopes`: a UOP vem na mesma lista dos setores e das filiais, com `kind` próprio. */
+export function adaptReportScopes(input: unknown): ReportScopes {
+  const raw = record(record(input)?.data);
+  if (!raw || !Array.isArray(raw.branches) || !Array.isArray(raw.yards)) throw new Error("Lista de setores e pátios inválida.");
+  const options = (values: readonly unknown[], accepts: (kind: unknown) => boolean): ReportScopeOption[] => values.flatMap((value) => {
+    const item = record(value);
+    const id = text(item?.id);
+    const name = text(item?.label);
+    return id && name && accepts(item?.kind) ? [{ id, name }] : [];
+  });
+  return { sectors: options(raw.branches, (kind) => kind !== "UOP"), uops: options(raw.branches, (kind) => kind === "UOP"), yards: options(raw.yards, () => true) };
 }
 
 function adaptVehicleType(value: unknown): VehicleTypeSummary | null {

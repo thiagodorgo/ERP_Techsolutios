@@ -10,9 +10,11 @@ type Period = { readonly from: string; readonly to: string };
 
 export const periodProblem = ({ from, to }: Period) => (from && to && from > to ? "A data inicial vem depois da final. Ajuste o período." : null);
 
-export function PeriodFields({ value, onChange }: { readonly value: Period; readonly onChange: (value: Period) => void }) {
+const STAMPS_PERIOD_HINT = "Título pela data de emissão, lançamento pela data dele e cheque pela data do cadastro.";
+
+export function PeriodFields({ value, onChange, hint = STAMPS_PERIOD_HINT }: { readonly value: Period; readonly onChange: (value: Period) => void; readonly hint?: string }) {
   return (
-    <div className="sem-patio__period" role="group" aria-label="Período" title="Título pela data de emissão, lançamento pela data dele e cheque pela data do cadastro.">
+    <div className="sem-patio__period" role="group" aria-label="Período" title={hint}>
       <label>
         De
         <input className="ui-input" type="date" aria-label="Início do período" value={value.from} onChange={(event) => onChange({ ...value, from: event.currentTarget.value })} />

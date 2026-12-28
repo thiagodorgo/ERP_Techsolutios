@@ -418,7 +418,9 @@ type Movement = {
 
 type MovementsBody = {
   day: string;
-  totals: { received: string; byMethod: Record<string, string> };
+  // B-PAGINA-DO-CAIXA f2 — `drawer`: total que deve haver nas gavetas dos caixas ABERTOS do recorte,
+  // somado no servidor; null para quem não pode ver valores (canReadNonDebtMoney).
+  totals: { received: string; byMethod: Record<string, string>; drawer: string | null };
   total: number;
   items: Movement[];
 };
@@ -851,6 +853,85 @@ test("T-13: patio desativado diz o estado do quadro", opcoes(120_000), async () 
   // Valor e permissão não mudam: quem quita continua chegando às rotas (200/404 da regra, não 403).
   const movements = await requestJson(h.baseUrl, "/api/v1/yard-cash-sessions/movements", { headers: c.headers });
   assert.equal(movements.status, 200, JSON.stringify(movements.body));
+});
+
+// B-PAGINA-DO-CAIXA f2 (P-CAIXA-GAVETAS-TOTAL) — o total que deve haver nas gavetas do recorte do ator,
+// somado no servidor em decimal, só dos caixas abertos, com a mesma regra da leitura de um pátio
+// (abertura + entradas − saídas em dinheiro) e nulo para quem não pode ver valores (canReadNonDebtMoney,
+// money-visibility.ts — charging:read E uma chave de cuidar de dinheiro).
+test("T-F2-GAV-01: totals.drawer soma as gavetas abertas do recorte, na regra de um patio", opcoes(120_000), async () => {
+  const h = await harness();
+  const c = await seedCounter(h);
+  // Pátio B entra no recorte do ator; pátio C fica FORA (a gaveta dele não pode somar).
+  const yardB = await h.admin.yard.create({ data: { tenant_id: c.tenantId, name: "Pátio B Gaveta", address: "Endereço B", financial_account_id: c.accountId } });
+  const yardC = await h.admin.yard.create({ data: { tenant_id: c.tenantId, name: "Pátio C Fora", address: "Endereço C", financial_account_id: c.accountId } });
+  await h.admin.userAccessScope.create({ data: { tenant_id: c.tenantId, user_id: c.userId, scope_type: "YARD", yard_id: yardB.id, created_by: c.userId, updated_by: c.userId } });
+
+  // Pátio A: caixa aberto com 100,00 + entrada em dinheiro 50,00 − saída em dinheiro 20,00 = 130,00.
+  const sessionA = await openCash(h, c, "100.00");
+  await seedEntry(h, { tenantId: c.tenantId, accountId: c.accountId, yardId: c.yardId, cashSessionId: sessionA, direction: "in", amountCents: 5000, method: "cash", createdBy: c.userId });
+  await seedEntry(h, { tenantId: c.tenantId, accountId: c.accountId, yardId: c.yardId, cashSessionId: sessionA, direction: "out", amountCents: 2000, method: "cash", createdBy: c.userId });
+
+  // Pátio B (recorte): caixa aberto com 10,50 e sem movimento.
+  const abrirB = await requestJson(h.baseUrl, "/api/v1/yard-cash-sessions/open", {
+    method: "POST", headers: c.headers, body: { yard_id: yardB.id, opening_amount: "10.50" },
+  });
+  assert.equal(abrirB.status, 201, `abertura do pátio B: ${JSON.stringify(abrirB.body)}`);
+
+  // Pátio C (FORA do recorte): caixa aberto com 999,00 e caixa fechado com 500,00 — nenhum dos dois entra.
+  await h.admin.financialCashSession.create({ data: { tenant_id: c.tenantId, yard_id: yardC.id, account_id: c.accountId, status: "open", opening_amount: 999, opened_by: c.userId, opened_at: new Date() } });
+  await h.admin.financialCashSession.create({ data: { tenant_id: c.tenantId, yard_id: yardB.id, account_id: c.accountId, status: "closed", opening_amount: 500, expected_amount: 500, counted_amount: 500, difference_amount: 0, opened_by: c.userId, closed_by: c.userId, opened_at: new Date(Date.now() - 86_400_000), closed_at: new Date(Date.now() - 82_800_000) } });
+
+  const allReply = await requestJson(h.baseUrl, "/api/v1/yard-cash-sessions/movements", { headers: c.headers });
+  assert.equal(allReply.status, 200, JSON.stringify(allReply.body));
+  const all = movementsOf(allReply);
+  assert.equal(all.totals.drawer, "140.50", "130,00 (A) + 10,50 (B); C fora do recorte e caixa fechado de fora");
+
+  // Recorte estreito por yard_id: a MESMA regra da leitura de um pátio (o cartão "Na gaveta" do quadro).
+  const umReply = await requestJson(h.baseUrl, `/api/v1/yard-cash-sessions/movements?yard_id=${c.yardId}`, { headers: c.headers });
+  assert.equal(umReply.status, 200, JSON.stringify(umReply.body));
+  assert.equal(movementsOf(umReply).totals.drawer, "130.00");
+
+  // O cartão do quadro para o mesmo pátio mostra exatamente o mesmo valor (fonte única openDrawerCents).
+  const quadro = boardOf(await requestJson(h.baseUrl, "/api/v1/yard-cash-sessions", { headers: c.headers }));
+  const linhaA = quadro.find((line) => line.yardId === c.yardId);
+  assert.equal(linhaA?.current?.expected, "130.00", "o total consolidado bate com a leitura de um pátio");
+});
+
+test("T-F2-GAV-02: totals.drawer e nulo para quem nao pode ver valores", opcoes(120_000), async () => {
+  const h = await harness();
+  await renovarPorta(h);
+  const slug = `pcaixa-${curto()}`;
+  const org = await createOrgWithUser(h.admin, {
+    name: "Atendente Sem Valor",
+    slug,
+    email: `${slug}@exemplo.test`,
+    password: "SenhaForte#123",
+    roleKey: "legacy_release_operator",
+  });
+  h.tenantIds.push(org.tenantId);
+  // Só as três chaves do portão da página, SEM charging:read: passa no portão, mas não vê dinheiro de
+  // gaveta (canReadNonDebtMoney exige charging:read — "quem só vê débito não vê isto", money-visibility.ts:3).
+  for (const key of ["charging:settle", "screen:impound_settlement", "screen:patios.cash"] as const) {
+    await h.admin.rolePermission.create({ data: { role_id: org.roleId, permission_id: (await ensurePermission(h.admin, key)).id } });
+  }
+  await h.admin.tenant.update({ where: { id: org.tenantId }, data: { modules: ["patios"] } });
+  const yard = await h.admin.yard.create({ data: { tenant_id: org.tenantId, name: "Pátio Sem Valor", address: "Endereço 1" } });
+  const account = await h.admin.financialAccount.create({ data: { tenant_id: org.tenantId, name: "Conta Sem Valor", is_active: true } });
+  await h.admin.yard.update({ where: { id: yard.id }, data: { financial_account_id: account.id } });
+  await h.admin.userAccessScope.create({ data: { tenant_id: org.tenantId, user_id: org.userId, scope_type: "YARD", yard_id: yard.id, created_by: org.userId, updated_by: org.userId } });
+  const headers = await loginAs(h, org);
+
+  const abrir = await requestJson(h.baseUrl, "/api/v1/yard-cash-sessions/open", {
+    method: "POST", headers, body: { yard_id: yard.id, opening_amount: "70.00" },
+  });
+  assert.equal(abrir.status, 201, `abertura: ${JSON.stringify(abrir.body)}`);
+
+  const reply = await requestJson(h.baseUrl, "/api/v1/yard-cash-sessions/movements", { headers });
+  assert.equal(reply.status, 200, JSON.stringify(reply.body));
+  const body = movementsOf(reply);
+  assert.equal(body.totals.drawer, null, "sem charging:read o total consolidado é nulo");
+  assert.equal(typeof body.totals.received, "string", "o resto da leitura não muda");
 });
 
 after(async () => {

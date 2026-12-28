@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test, { after } from "node:test";
+import { withOpenBalance } from "./helpers/title-wire";
 
 // B-J4-BAIXA-AGRUPADA-CAIXA (F4, T-J4-06) — a baixa agrupada no Financeiro REAL, no arnês de DOM mínimo do repositório
 // (copiado de finance-page-live.test.tsx). A borda de rede (`fetch`) é o único dublê e responde com a forma do servidor.
@@ -400,7 +401,7 @@ const cash = (yardId: string, yardName: string, openedAt: string | null) => ({
   others: [],
 });
 
-const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+const json = (status: number, body: unknown) => new Response(JSON.stringify(withOpenBalance(body)), { status, headers: { "content-type": "application/json" } });
 const apiError = (status: number, reason: string) => json(status, { error: { code: "FINANCIAL_SETTLEMENT_BATCH_ERROR", reason, message: reason } });
 const BATCH_PATH = "/financial-title-settlement-batches";
 

@@ -22,8 +22,8 @@ export type StampAmounts = Readonly<Record<StampRecordType, { readonly amount: n
 /** A classificação é do servidor: os cartões e as listas da tela pedem a mesma. */
 export type PendingCategory = "certain" | "to_decide" | "company";
 
-/** Quantos registros de um tipo há numa categoria e a soma deles, os dois contados pelo servidor. */
-export type PendingTotal = { readonly category: PendingCategory; readonly type: StampRecordType; readonly count: number; readonly amount: number };
+/** Quantos registros de um tipo há numa categoria e a soma deles, os dois contados pelo servidor; `type: null` é o total de todos os tipos. */
+export type PendingTotal = { readonly category: PendingCategory; readonly type: StampRecordType | null; readonly count: number; readonly amount: number };
 
 /** Registros que andam juntos (título, pagamentos e cheques ligados), com o pátio que a origem prova. */
 export type StampFamily = {

@@ -154,6 +154,48 @@
       "routeTemplate": "/api/v1/impound-processes/:processId/release/start",
       "sourceFile": "frontend/src/modules/patios/release/release.service.ts",
       "reason": "D-DONO-2612-TELA-DESLIGADA (screen-access.registry.ts:172-174): POST /api/v1/impound-processes/:processId/release/start pertence SÓ à tela Liberações (patios.releases), mesmo com o painel hospedado no Detalhe do pátio: PatioDetailPage.tsx:555 (import :16) renderiza VehicleDossieModal, que em :570 (import :23) renderiza LiberacaoPanel, chamando a operação em release.service.ts. Sem patios.releases ligada, o servidor recusa (F1, rbac.middleware.ts: tela conferida depois da permissão) e a F3 mostra o motivo na página; desligar o detalhe tira só aquela tela, e sem Liberações ninguém opera."
+    },
+    {
+      "screenId": "rota:/patios/processos/qr/:code",
+      "method": "GET",
+      "routeTemplate": "/api/v1/approvals/pending",
+      "sourceFile": "frontend/src/modules/work-orders/approval.service.ts",
+      "reason": "Chamada da casca comum (AppShell: contador de aprovações), não da página. /patios/processos/qr/:code (App.tsx, PermissionGuard impound:read) só resolve a etiqueta e redireciona ao dossiê (QrLabelResolvePage.tsx, navigate com replace); não tem tela no catálogo e o servidor confere a permissão da própria operação."
+    },
+    {
+      "screenId": "rota:/patios/processos/qr/:code",
+      "method": "GET",
+      "routeTemplate": "/api/v1/group-panel/scope",
+      "sourceFile": "frontend/src/modules/group-panel/group-panel.service.ts",
+      "reason": "Chamada da casca comum (AppShell: alcance do painel do grupo), não da página. /patios/processos/qr/:code (App.tsx, PermissionGuard impound:read) só resolve a etiqueta e redireciona ao dossiê (QrLabelResolvePage.tsx, navigate com replace); não tem tela no catálogo e o servidor confere a permissão da própria operação."
+    },
+    {
+      "screenId": "rota:/patios/processos/qr/:code",
+      "method": "GET",
+      "routeTemplate": "/api/v1/notifications/unread-count",
+      "sourceFile": "frontend/src/modules/notifications/notification.adapter.ts",
+      "reason": "Chamada da casca comum (AppShell: contador de notificações), não da página. /patios/processos/qr/:code (App.tsx, PermissionGuard impound:read) só resolve a etiqueta e redireciona ao dossiê (QrLabelResolvePage.tsx, navigate com replace); não tem tela no catálogo e o servidor confere a permissão da própria operação."
+    },
+    {
+      "screenId": "reports.noticeEdict",
+      "method": "GET",
+      "routeTemplate": "/api/v1/approvals/pending",
+      "sourceFile": "frontend/src/modules/work-orders/approval.service.ts",
+      "reason": "A chamada é da moldura comum das telas, não do Edital de notificação: AppShell.tsx:104-116 lê as pendências para o número do item Aprovações do menu e, sem permissão, mostra zero. A tela só chama as rotas do edital, já ligadas a ela no registro."
+    },
+    {
+      "screenId": "reports.noticeEdict",
+      "method": "GET",
+      "routeTemplate": "/api/v1/group-panel/scope",
+      "sourceFile": "frontend/src/modules/group-panel/group-panel.service.ts",
+      "reason": "A chamada é da moldura comum das telas, não do Edital de notificação: AppShell.tsx:54 (import :11) lê os pátios para decidir se o item Painel do grupo entra no menu. A tela só chama as rotas do edital, já ligadas a ela no registro."
+    },
+    {
+      "screenId": "reports.noticeEdict",
+      "method": "GET",
+      "routeTemplate": "/api/v1/notifications/unread-count",
+      "sourceFile": "frontend/src/modules/notifications/notification.adapter.ts",
+      "reason": "A chamada é da moldura comum das telas, não do Edital de notificação: AppShell.tsx:91-102 lê as não lidas para o sino e, sem permissão, mostra zero. A tela só chama as rotas do edital, já ligadas a ela no registro."
     }
   ]
 }

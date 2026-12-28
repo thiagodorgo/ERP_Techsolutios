@@ -5,6 +5,7 @@ import { mapDocumentRow, type DocumentRow } from "./fiscal-document-prisma.repos
 import { FiscalDocumentError, stableNfseCancelKey, type FiscalDocument } from "./fiscal-document.types.js";
 import {
   fiscalActionDigest,
+  fiscalCancelCompletion,
   type CompleteFiscalDocumentActionInput,
   type ClaimedFiscalCancel,
   type FiscalDocumentAction,
@@ -95,7 +96,9 @@ export class PrismaFiscalDocumentActionRepository implements FiscalDocumentActio
           const leaseUntil = new Date(input.now.getTime() + input.leaseMs);
           const updated = await tx.$queryRaw<DocumentRow[]>`
             UPDATE fiscal_documents
-               SET cancel_dispatch_state = 'SENT',
+               SET status = CASE WHEN provider_code = 'NATIONAL' THEN 'CANCELLING' ELSE status END,
+                   cancel_dispatch_state = 'SENT',
+                   cancel_failure_code = CASE WHEN provider_code = 'NATIONAL' THEN NULL ELSE cancel_failure_code END,
                    cancel_reason = ${intent.reason},
                    cancel_requested_at = ${intent.now},
                    cancel_lease_until = ${leaseUntil},
@@ -152,38 +155,43 @@ export class PrismaFiscalDocumentActionRepository implements FiscalDocumentActio
       const current = await tx.fiscalDocument.findFirst({ where: { tenant_id: input.tenantId, id: action.document_id } });
       if (!current) return undefined;
       if (action.state === "COMPLETED") return mapDocumentRow(current);
-      const resultGeneration = input.generation;
-      if (input.outcome === "accepted") {
+      const { outcome, acceptedStatus, providerEventId } = fiscalCancelCompletion(current.provider_code, current.access_key, input);
+      if (current.status !== "CONFIRMED" && !(current.provider_code === "NATIONAL" && current.status === "CANCELLING")) {
+        return undefined;
+      }
+      if (outcome === "accepted") {
         const updated = await tx.$queryRaw<DocumentRow[]>`
           UPDATE fiscal_documents
-             SET status = 'CANCELLING', cancel_dispatch_state = 'DONE', cancel_lease_until = NULL,
+             SET status = ${acceptedStatus}, cancel_dispatch_state = 'DONE', cancel_lease_until = NULL,
+                 cancelled_at = CASE WHEN ${acceptedStatus} = 'CANCELLED' THEN ${input.now} ELSE cancelled_at END,
                  updated_at = ${input.now}, updated_by = ${action.actor_id}::uuid
            WHERE tenant_id = ${input.tenantId}::uuid AND id = ${action.document_id}::uuid
-             AND status = 'CONFIRMED' AND cancel_dispatch_state = 'SENT'
+             AND status = ${current.status} AND cancel_dispatch_state = 'SENT'
              AND cancel_action_id = ${action.id}::uuid
-             AND cancel_generation = ${resultGeneration}
+             AND cancel_generation = ${input.generation}
           RETURNING *`;
         if (updated.length !== 1) return undefined;
       } else {
-        const data = input.outcome === "rejected"
-          ? { cancel_dispatch_state: "FAILED", cancel_reason: null, cancel_requested_at: null,
+        const data = outcome === "rejected"
+          ? { status: "CONFIRMED", cancel_dispatch_state: "FAILED", cancel_reason: null, cancel_requested_at: null,
             cancel_action_id: null, cancel_lease_until: null, cancel_failure_code: input.code ?? "cancel_refused",
             updated_at: input.now, updated_by: action.actor_id }
-          : { cancel_dispatch_state: "UNKNOWN", cancel_lease_until: new Date(input.now.getTime() + 60_000), updated_at: input.now,
+          : { status: current.provider_code === "NATIONAL" ? "CANCELLING" : current.status,
+            cancel_dispatch_state: "UNKNOWN", cancel_lease_until: new Date(input.now.getTime() + 60_000), updated_at: input.now,
             updated_by: action.actor_id };
         const changed = await tx.fiscalDocument.updateMany({ where: {
-          tenant_id: input.tenantId, id: action.document_id, status: "CONFIRMED",
+          tenant_id: input.tenantId, id: action.document_id, status: current.status,
           cancel_dispatch_state: "SENT", cancel_action_id: action.id, cancel_generation: input.generation,
         }, data });
         if (changed.count !== 1) return undefined;
       }
-      if (input.outcome === "accepted") await tx.fiscalDocumentEvent.create({ data: {
+      if (outcome === "accepted") await tx.fiscalDocumentEvent.create({ data: {
         tenant_id: input.tenantId, document_id: action.document_id, action: "cancel",
-        from_status: "CONFIRMED", to_status: "CANCELLING", actor_id: action.actor_id,
-        reason_code: "accepted", occurred_at: input.now,
+        from_status: current.status, to_status: acceptedStatus, actor_id: action.actor_id,
+        provider_reference: providerEventId, reason_code: "accepted", occurred_at: input.now,
       } });
-      if (input.outcome !== "unknown") await tx.fiscalDocumentAction.update({ where: { id: action.id }, data: {
-        state: "COMPLETED", result: { status: input.outcome === "accepted" ? "CANCELLING" : "CONFIRMED",
+      if (outcome !== "unknown") await tx.fiscalDocumentAction.update({ where: { id: action.id }, data: {
+        state: "COMPLETED", result: { status: outcome === "accepted" ? acceptedStatus : "CONFIRMED",
           code: input.code ?? null }, updated_at: input.now,
       } });
       const stored = await tx.fiscalDocument.findFirst({ where: { tenant_id: input.tenantId, id: action.document_id } });
@@ -197,10 +205,11 @@ export class PrismaFiscalDocumentActionRepository implements FiscalDocumentActio
       if (!action || action.state !== "PENDING" || action.generation !== generation || !action.prior_snapshot) return;
       const prior = action.prior_snapshot as PriorCancelState;
       const restored = await tx.fiscalDocument.updateMany({ where: {
-        tenant_id: tenantId, id: action.document_id, status: "CONFIRMED", cancel_dispatch_state: "SENT",
+        tenant_id: tenantId, id: action.document_id, cancel_dispatch_state: "SENT",
+        OR: [{ status: "CONFIRMED" }, { provider_code: "NATIONAL", status: "CANCELLING" }],
         cancel_action_id: actionId, cancel_generation: generation,
       }, data: {
-        cancel_dispatch_state: prior.cancelDispatchState, cancel_generation: prior.cancelGeneration,
+        status: "CONFIRMED", cancel_dispatch_state: prior.cancelDispatchState, cancel_generation: prior.cancelGeneration,
         cancel_action_id: prior.cancelActionId, cancel_reason: prior.cancelReason,
         cancel_requested_at: prior.cancelRequestedAt ? new Date(prior.cancelRequestedAt) : null,
         cancel_failure_code: prior.cancelFailureCode,
@@ -217,7 +226,8 @@ export class PrismaFiscalDocumentActionRepository implements FiscalDocumentActio
     return withTenantRls(this.prisma, tenantId, async (tx) => {
       const [candidate] = await tx.$queryRaw<DocumentRow[]>`
         SELECT * FROM fiscal_documents
-         WHERE tenant_id = ${tenantId}::uuid AND status = 'CONFIRMED'
+         WHERE tenant_id = ${tenantId}::uuid
+           AND (status = 'CONFIRMED' OR (provider_code = 'NATIONAL' AND status = 'CANCELLING'))
            ${providerFilter}
            AND cancel_dispatch_state IN ('SENT','UNKNOWN')
            AND cancel_action_id IS NOT NULL

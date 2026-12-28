@@ -26,7 +26,7 @@ import { FinanceiroViewC } from "../src/modules/finance/pages/views/FinanceiroVi
 // devolve o token cru; `entriesFiltersFor({target:"meio:pix"})` = {} (sem paymentMethod); o adapter não lê o campo.
 
 const ACCOUNT = { id: "acc-1", name: "Banco do Brasil", kind: "bank", currency: "BRL", openingBalance: 100, bankName: "BB", active: true, createdAt: "" } as const;
-const TITLE: FinancialTitle = { id: "tit-1", direction: "receivable", partyType: "customer", partyName: "Cliente Alfa", document: "NF-12", category: null, description: "Guincho", amount: 500, currency: "BRL", issueDate: null, dueDate: "2026-10-20", paidAmount: 0, status: "open", competencia: "2026-10", accountId: null, overdue: true, active: true, createdAt: "" };
+const TITLE: FinancialTitle = { id: "tit-1", direction: "receivable", partyType: "customer", partyName: "Cliente Alfa", document: "NF-12", category: null, description: "Guincho", amount: 500, currency: "BRL", issueDate: null, dueDate: "2026-10-20", paidAmount: 0, openBalance: 500, status: "open", competencia: "2026-10", accountId: null, overdue: true, active: true, createdAt: "" };
 void TITLE;
 const ENTRY: FinancialEntry = { id: "ent-1", accountId: "acc-1", titleId: null, direction: "in", amount: 300, currency: "BRL", paymentMethod: "pix", category: null, occurredAt: "2026-10-20T12:00:00Z", competencia: "2026-10", description: "Baixa", reversalOf: null, reconciled: false, divergenceType: null, reconciliationRef: null, reconciledAt: null, reconciledBy: null, active: true, createdAt: "", updatedAt: "" };
 const CURRENT_MONTH = sixMonthCompetencias()[5];

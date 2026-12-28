@@ -2,8 +2,8 @@ import { apiRequest } from "../../../services/api/client";
 import { adaptYardCashDetail } from "../release/cash/yard-cash-session.adapter";
 import type { ReleaseApiContext } from "../release/release.types";
 import { normalizePlate } from "../../stock-custody/stock-custody.service";
-import { adaptCashDay, adaptCashOutAnswer, adaptCashOutLimit, adaptCashHistory, adaptPendingCashOuts } from "./cash-page.adapter";
-import { CASH_METHODS, type CashDayReport, type CashFilters, type CashOutAnswer, type CashHistory, type CashHistoryFilters, type DrawerKind, type PendingCashOuts } from "./cash-page.types";
+import { adaptCashDay, adaptCashOutAnswer, adaptCashOutLimit, adaptCashHistory, adaptCashReview, adaptPendingCashOuts } from "./cash-page.adapter";
+import { CASH_METHODS, type CashDayReport, type CashFilters, type CashOutAnswer, type CashHistory, type CashHistoryFilters, type CashReview, type DrawerKind, type PendingCashOuts } from "./cash-page.types";
 
 export const CASH_PAGE_SIZES = [20, 50, 100] as const;
 
@@ -89,6 +89,11 @@ export const rejectCashOut = (context: ReleaseApiContext, requestId: string, rea
 export const reverseCashOut = (context: ReleaseApiContext, requestId: string, reason: string) => decide(context, requestId, "reverse", { reason });
 export async function reverseCashIn(context: ReleaseApiContext, cashInId: string, reason: string): Promise<CashOutAnswer> {
   return adaptCashOutAnswer(await apiRequest<unknown>(`${BASE}/cash-ins/${encodeURIComponent(cashInId)}/reverse`, { ...context, method: "POST", body: { reason } }));
+}
+
+/** Conferir a diferença de um caixa fechado (F4): o corpo é só a nota; a resposta é a marca gravada. */
+export async function reviewCashSession(context: ReleaseApiContext, cashSessionId: string, note: string): Promise<CashReview> {
+  return adaptCashReview(await apiRequest<unknown>(`${BASE}/${encodeURIComponent(cashSessionId)}/review`, { ...context, method: "POST", body: { note } }));
 }
 
 /** Os filtros ficam no endereço: voltar da ficha do veículo traz a mesma lista. */

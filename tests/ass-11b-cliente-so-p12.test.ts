@@ -94,6 +94,8 @@ test("T-R1: a pilha inteira do roteador do cliente é a cadeia conhecida e GET /
     `MIDDLEWARE rejectPlatformActor @ ${BASE}`,
     `MIDDLEWARE rejectTenantOverride @ ${BASE}`,
     `ROTA GET ${BASE}`,
+    // B-LEG-M13-08e: catálogo de serviços adicionais, só leitura e atrás da mesma cadeia (billing:read, sem plataforma).
+    `ROTA GET ${BASE}/additional-services`,
   ]);
 });
 

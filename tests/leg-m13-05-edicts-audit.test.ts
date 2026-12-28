@@ -83,7 +83,7 @@ test("T-ED-AUD-01 /print audita usuário, filtros, formato e quantidade sem dado
       userId,
       tenantRole: "manager",
       roles: ["manager"],
-      permissions: ["reports:read", "reports:export"],
+      permissions: ["reports:read", "reports:export", "impound:notice_edict"],
     },
     ip: "127.0.0.1",
     header: () => undefined,

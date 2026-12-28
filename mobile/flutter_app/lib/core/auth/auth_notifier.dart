@@ -48,9 +48,11 @@ final tenantSwitchClientProvider = Provider<Dio Function()>((ref) {
   return () => sessionHttpClient(ref, ref.read(authenticatedApiConfigProvider));
 });
 
-/// O PATCH de complementação aceita o token da própria sessão restrita.
+/// O PATCH de complementação sai pela porta de sessão, com a renovação. É o
+/// único pedido que o interceptador deixa sair com a sessão restrita.
 final personalDataTransportProvider = Provider<Dio Function(ApiConfig)>(
-  (ref) => createExpenseHttpClient,
+  (ref) =>
+      (config) => sessionHttpClient(ref, config),
 );
 
 enum PersonalDataSaveStatus { superseded, partial, completed }
@@ -251,69 +253,44 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
       return PersonalDataSaveStatus.superseded;
     }
     final requestEpoch = _epoch;
-    // J1-1: o token começa o da sessão; se um 401 renovável chegar, vira o
-    // token renovado pela porta do app inteiro (uma renovação por vez).
+    // O token do último envio: começa o da sessão; se um 401 renovável chegar,
+    // a repetição do cliente de sessão leva o renovado, e ele passa a valer.
     var requestToken = session.tokens.accessToken;
     bool isCurrentRequest() =>
         ref.mounted &&
         _epoch == requestEpoch &&
         state.asData?.value.session?.tokens.accessToken == requestToken;
 
-    // O token é capturado antes do envio, mesmo se o transporte agendar o
-    // pedido para depois de uma troca de conta.
-    Future<PersonalDataSaveResult> send() async {
-      final transport = ref.read(personalDataTransportProvider)(
-        ApiConfig(accessToken: requestToken),
-      );
-      try {
-        return await PersonalDataCompletionClient(
-          transport,
-        ).save(cpf: cpf, phone: phone, name: name, email: email);
-      } finally {
-        transport.close();
-      }
-    }
-
-    // J1-1: o PATCH de complementação segue o mesmo caminho de renovação das
-    // outras chamadas autenticadas (AuthRefreshInterceptor): 401 → renova UMA
-    // vez na porta do app inteiro → repete com o token novo; renovação
-    // recusada → a porta já expirou a sessão (volta ao login); renovação sem
-    // resposta ou falha local → o erro sobe e a sessão fica (tenta de novo).
-    // `null` = o resultado não se aplica mais a esta sessão (superseded).
-    Future<PersonalDataSaveResult?> sendWithRenewal() async {
-      try {
-        return await send();
-      } on ApiSessionExpiredError {
-        final outcome = await renewAfterUnauthorized(
-          requestToken,
-          requestEpoch,
-        );
-        switch (outcome) {
-          case SessionRenewed(:final accessToken):
-            requestToken = accessToken;
-            try {
-              return await send();
-            } on ApiSessionExpiredError {
-              // A repetição também levou 401: o servidor não aceita a sessão.
-              await expireSession(requestEpoch);
-              rethrow;
-            }
-          case SessionDead() || SessionSuperseded():
-            return null;
-          case SessionUnreachable() || SessionRenewalFailed():
-            rethrow;
-        }
-      }
-    }
+    // J1-1: o PATCH sai pela porta única de sessão (`sessionHttpClient`), com
+    // a mesma renovação das outras chamadas: 401 → renova UMA vez → repete;
+    // recusada → a porta expira a sessão; sem resposta → o erro sobe e a sessão
+    // fica. O cliente nasce preso a esta sessão: depois de uma troca de conta,
+    // recusa o pedido em vez de mandá-lo com o token da outra.
+    final transport = ref.read(personalDataTransportProvider)(
+      ApiConfig(accessToken: requestToken),
+    );
+    transport.interceptors.add(
+      InterceptorsWrapper(
+        onRequest: (options, handler) {
+          final header = options.headers['Authorization'];
+          if (header is String && header.startsWith('Bearer ')) {
+            requestToken = header.substring('Bearer '.length);
+          }
+          handler.next(options);
+        },
+      ),
+    );
 
     final PersonalDataSaveResult result;
     try {
-      final sent = await sendWithRenewal();
-      if (sent == null) return PersonalDataSaveStatus.superseded;
-      result = sent;
+      result = await PersonalDataCompletionClient(
+        transport,
+      ).save(cpf: cpf, phone: phone, name: name, email: email);
     } catch (_) {
       if (!isCurrentRequest()) return PersonalDataSaveStatus.superseded;
       rethrow;
+    } finally {
+      transport.close();
     }
 
     final release = await _enterSessionLock();

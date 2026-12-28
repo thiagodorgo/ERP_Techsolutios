@@ -82,6 +82,8 @@ function CaixaViva({ context }: { readonly context: ReleaseApiContext }) {
   const canPayOut = can("charging:cash_out"); // CASH_OUT_GATE
   const canCashIn = canPayOut && can("charging:settle") && can("screen:impound_settlement"); // CASH_IN_GATE
   const canApprove = can("charging:cash_out_approve");
+  // Conferir a diferença (F4): o MESMO predicado da rota POST /yard-cash-sessions/:id/review; sem ele a ação não aparece.
+  const canReview = can("charging:settle") && can("screen:impound_settlement") && can("screen:patios.cash") && can("charging:reverse_settlement"); // REVIEW_GATE
   const { board, day, history, review, reviewUpdatedAt, pending, limit, totals, refresh, refreshBoard, refreshDay, refreshHistory } = useCashPage(context, filters, historyFilters, canApprove);
 
   const go = useCallback((next: CashFilters, nextTab: CashTab = tab) => {
@@ -133,7 +135,7 @@ function CaixaViva({ context }: { readonly context: ReleaseApiContext }) {
         canReceive={can("impound:read")} canPayOut={canPayOut} canCashIn={canCashIn} onReceive={() => setReceiving(true)} onDrawer={openDrawer} attempts={canPayOut ? attempts : []} onResolve={resolveAttempt} userName={session?.user.name} reverseOf={canPayOut ? reverseOf : undefined}
         pending={canApprove ? pending : null} limit={canApprove ? limit : null} context={context} onDecided={(entryId) => (entryId ? showNewRow({ entryId }) : void refresh())}
         board={board} day={day} review={review} reviewUpdatedAt={reviewUpdatedAt} totals={totals} filters={filters} expandedId={expandedId} compact={compact} mobile={mobile} now={new Date()}
-        tab={tab} history={history} historyFilters={historyFilters}
+        tab={tab} history={history} historyFilters={historyFilters} canReview={canReview} onReviewed={() => void refreshHistory()}
         onTab={(next) => go(filters, next)} onHistoryFilters={(next) => setHistoryState({ yardId: filters.yardId, filters: next })}
         onRetryBoard={() => void refreshBoard()} onRetryDay={() => void refreshDay()} onRetryHistory={() => void refreshHistory()}
         onSelectYard={(yardId) => go({ ...filters, yardId, offset: 0 }, "hoje")}
@@ -186,6 +188,10 @@ export type CaixaContentProps = {
   readonly reviewUpdatedAt: string | null;
   readonly history: CashSource<CashHistory>;
   readonly historyFilters: CashHistoryFilters;
+  /** As permissões da rota de conferência da diferença (F4). */
+  readonly canReview: boolean;
+  /** A marca mudou ou foi recusada: revalidar pela releitura do histórico. */
+  readonly onReviewed: () => void;
   readonly tab: CashTab;
   readonly onTab: (tab: CashTab) => void;
   readonly onHistoryFilters: (filters: CashHistoryFilters) => void;
@@ -321,7 +327,7 @@ export function CaixaContent(props: CaixaContentProps) {
             </div>
             {activeTab === "anteriores" && (
               <CaixasAnteriores key={filters.yardId ?? ""} source={props.history} filters={props.historyFilters} showYard={line === null} compact={props.compact ?? false} mobile={props.mobile}
-                context={props.context} onFilters={props.onHistoryFilters} onRetry={props.onRetryHistory} />
+                context={props.context} canReview={props.canReview} userName={props.userName} onFilters={props.onHistoryFilters} onRetry={props.onRetryHistory} onReviewed={props.onReviewed} />
             )}
             {(activeTab === "hoje" || (activeTab === "anteriores" && props.history.failed && (!props.history.data || props.history.forbidden))) && (
               <>

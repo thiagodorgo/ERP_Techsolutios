@@ -644,6 +644,37 @@ if (!connectionString) {
     assert.deepEqual(hidden.body, ghost.body);
   });
 
+  test("CA-01 outra pessoa não reutiliza a chave nem em títulos distintos", async () => {
+    const o = await organization();
+    const first = await o.user("org");
+    const second = await o.user("org");
+    const yard = await o.yard();
+    const account = await o.account([yard]);
+    const original = [item(await o.title(yard), part(100, account))];
+    const other = [item(await o.title(yard), part(100, account))];
+    const extra = { client_action_id: "entre-atores", occurred_at: new Date().toISOString() };
+    assert.equal((await settle(first, yard, original, extra)).status, 201);
+    for (const titles of [original, other]) {
+      const reply = await o.refuse(second, titles, yard, [409, "client_action_collision"], extra);
+      assert.equal(reply.body.data, undefined);
+    }
+  });
+
+  test("CA-01 dois atores com títulos distintos disputam a mesma chave", async () => {
+    const o = await organization();
+    const yard = await o.yard();
+    const account = await o.account([yard]);
+    const actors = [await o.user("org"), await o.user("org")];
+    const titles = [await o.title(yard), await o.title(yard)];
+    const replies = await Promise.all(actors.map((actor, i) =>
+      settle(actor, yard, [item(titles[i]!, part(100, account))], { client_action_id: "disputa" })));
+    assert.deepEqual(replies.map((reply) => reply.status).sort(), [201, 409]);
+    const refused = replies.find((reply) => reply.status === 409)!;
+    assert.deepEqual(reason(refused), [409, "client_action_collision"]);
+    assert.equal(refused.body.data, undefined);
+    assert.deepEqual(await o.rows(), { entries: 1, cheques: 0, batches: 1, paid: "100.00" });
+  });
+
   test("T-J4-20 mesmo comando ao mesmo tempo gera um lote e a mesma resposta", async () => {
     const o = await organization();
     const actor = await o.user("org");

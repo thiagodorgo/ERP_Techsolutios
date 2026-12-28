@@ -16,7 +16,7 @@ function liveWhere(tenantId: string, { kind, environment }: ProviderAssignmentCo
   return { tenant_id: tenantId, kind, environment, ended_at: null };
 }
 
-function assignmentTransaction(tx: Prisma.TransactionClient, actor: ProviderAssignmentActor): ProviderAssignmentsTransaction {
+export function assignmentTransaction(tx: Prisma.TransactionClient, actor: ProviderAssignmentActor): ProviderAssignmentsTransaction {
   const { tenantId, userId } = actor;
   return {
     async readActorYardScope() {
@@ -112,17 +112,21 @@ function assignmentTransaction(tx: Prisma.TransactionClient, actor: ProviderAssi
 }
 
 export function createPrismaProviderAssignmentsRepository(client: PrismaClient): ProviderAssignmentsRepository {
-  return createProviderAssignmentsRepository(async (actor, work) => {
-    try {
-      // O lote de até 200 pátios pode gravar histórico, vínculo e trilha para cada pátio.
-      return await withTenantRlsBudget(client, actor.tenantId, { maxWait: 5_000, timeout: 30_000 },
-        tx => work(assignmentTransaction(tx, actor)));
-    } catch (error) {
-      // Overlapping batches can update the same rows in different orders.
-      if (databaseErrorCodes(error).some(code => code === "P2034" || code === "40P01" || code === "40001" || code === "55P03")) {
-        providerAssignmentError("assignment_conflict", 409);
-      }
-      throw error;
+  return createProviderAssignmentsRepository((actor, work) =>
+    withProviderAssignmentsTransaction(client, actor.tenantId, tx => work(assignmentTransaction(tx, actor))));
+}
+
+export async function withProviderAssignmentsTransaction<T>(
+  client: PrismaClient, tenantId: string, work: (tx: Prisma.TransactionClient) => Promise<T>,
+): Promise<T> {
+  try {
+    // O lote de até 200 pátios pode gravar histórico, vínculo e trilha para cada pátio.
+    return await withTenantRlsBudget(client, tenantId, { maxWait: 5_000, timeout: 30_000 }, work);
+  } catch (error) {
+    // Lotes sobrepostos podem alterar as mesmas linhas em ordens diferentes.
+    if (databaseErrorCodes(error).some(code => code === "P2034" || code === "40P01" || code === "40001" || code === "55P03")) {
+      providerAssignmentError("assignment_conflict", 409);
     }
-  });
+    throw error;
+  }
 }

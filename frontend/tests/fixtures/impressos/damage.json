@@ -1,0 +1,95 @@
+{
+  "documento": "registro de dano da frota (ERP novo, PR #271) — EXCEÇÃO EXPRESSA aprovada: não há contraparte no sistema velho",
+  "decisao": "Q5 = A (D-DONO-0512-24-NA-RECOMENDACAO): o impresso atual permanece, com as duas variantes do termo de ciência. Esta fixture transcreve o impresso ATUAL e NÃO alega paridade com o legado.",
+  "fonte": "frontend/src/modules/fleet/damages/components/PrintDamageModal.tsx; impressão 100% client-side (window.print + @media print). Todos os dados são fictícios (repositório público).",
+  "relogioFixo": "2026-07-25T15:00:00.000Z",
+  "classes": {
+    "folha": "damage-print-root",
+    "foraDaFolha": "damage-print-hide"
+  },
+  "css": {
+    "regras": [
+      "@media print {",
+      ".damage-print-hide { display: none !important; }",
+      ".ui-overlay { position: static !important; background: none !important; display: block !important; padding: 0 !important; }",
+      ".damage-print-section { page-break-inside: avoid; }"
+    ]
+  },
+  "caso": {
+    "vehicleLabel": "Guincho Leve · ABC1D23",
+    "responsibleName": "Profissional Fictício Um",
+    "damage": {
+      "id": "dano-interno-1",
+      "vehicleId": "viatura-interna-1",
+      "disposition": "statement",
+      "data": "2026-07-20T15:00:00.000Z",
+      "gravidade": "moderada",
+      "descricao": "Amassado no para-choque traseiro",
+      "status": "registrado",
+      "tipo": "internal",
+      "origem": "Acidente",
+      "objeto": "Para-choque",
+      "identificacaoObjeto": "PC-9",
+      "analiseInterna": "Texto reservado da análise",
+      "custoReal": 500,
+      "statementDebit": {
+        "totalAmount": 250,
+        "installmentTotal": 3
+      },
+      "isActive": true,
+      "attachments": []
+    }
+  },
+  "sequencia": [
+    "Registro de dano · Guincho Leve · ABC1D23",
+    "Impresso em 25/07/2026",
+    "Identificação",
+    "Viatura:",
+    "Guincho Leve · ABC1D23",
+    "Data do dano:",
+    "20/07/2026",
+    "Tipo de dano:",
+    "Interno",
+    "Gravidade:",
+    "Moderada",
+    "Situação:",
+    "Registrado",
+    "Objeto do dano",
+    "Objeto:",
+    "Para-choque",
+    "Identificação do objeto:",
+    "PC-9",
+    "Origem:",
+    "Acidente",
+    "Descrição",
+    "Amassado no para-choque traseiro",
+    "Valores e responsável",
+    "Valor Total do dano:",
+    "R$ 500,00",
+    "Desconto do profissional:",
+    "R$ 250,00",
+    "Parcelas:",
+    "3",
+    "Disposição:",
+    "Responsável: Profissional Fictício Um · desconto lançado no extrato"
+  ],
+  "termoDeCiencia": [
+    "Termo de ciência",
+    "Declaro estar ciente do dano acima descrito, a mim atribuído como responsável, e do respectivo desconto lançado no meu extrato de profissional, com cujo teor manifesto concordância.",
+    "Assinatura do profissional",
+    "Data"
+  ],
+  "semResponsavel": {
+    "disposicao": "Sem responsável (empresa absorve)"
+  },
+  "allowlist": {
+    "nuncaNoImpresso": [
+      "Texto reservado da análise",
+      "Análise interna",
+      "dano-interno-1",
+      "viatura-interna-1",
+      "CNH",
+      "tenant"
+    ]
+  }
+}

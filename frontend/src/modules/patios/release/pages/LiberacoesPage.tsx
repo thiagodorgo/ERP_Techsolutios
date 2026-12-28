@@ -5,32 +5,33 @@ import { useSearchParams } from "react-router-dom";
 
 import { ProportionBars } from "../../../../components/charts/ProportionBars";
 import type { DenseColumn, DenseListStatusFilter } from "../../../../components/dense-list";
-import { DenseListPagination, DENSE_LIST_FETCH_LIMIT, useDenseList } from "../../../../components/dense-list";
+import { DenseListPagination, useDenseList } from "../../../../components/dense-list";
 import { FilterChip, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction } from "../../../../components/patterns";
-import { Card, Checkbox, SearchBar, Skeleton, Tabs } from "../../../../components/ui";
+import { Alert, Card, Checkbox, SearchBar, Skeleton, Tabs } from "../../../../components/ui";
 import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
+import { useWholeCompanyAccess } from "../../../../hooks/useWholeCompanyAccess";
 import { useAuth } from "../../../../providers/AuthProvider";
 import { usePermissions } from "../../../../providers/PermissionProvider";
 import { useTenantContext } from "../../../../providers/TenantProvider";
 import { ConferenciaPeriodoAba, useCanCheckLegacyBilling } from "../../legacy-billing/ConferenciaPeriodoAba";
 import { PagamentosRetidosAba } from "../../payments/PagamentosRetidosAba";
 import { useHeldPaymentsAccess } from "../../payments/useHeldPayments";
-import type { ProcessesFilters, ProcessListItem } from "../../processes/processes.types";
-import { useProcesses } from "../../processes/useProcesses";
+import type { ImpoundStatus, ProcessListItem } from "../../processes/processes.types";
 import { listYardsFromApi } from "../../yards/yards.service";
 import type { YardItem } from "../../yards/yards.types";
 import { filterReleasableProcesses } from "../release.adapter";
 import { buildReleaseQueueColumns, ReleaseQueueRows } from "../release-queue.columns";
+import type { QueueStatusTotals } from "../release-queue-totals";
+import { useReleaseQueue, useReleaseQueueSlice, type ReleaseQueueSlice } from "../useReleaseQueue";
 
-// Ω5P PR-11 — fila de Liberações (/patios/liberacoes). Reuso `useProcesses` + dense-list com filtro multi-status
-// CLIENT-SIDE (RELEASE_IN_PROGRESS + RELEASED_FOR_REPAIR, e ACTIVE_CUSTODY quando "incluir elegíveis"). SEM
-// endpoint novo (GET /impound-processes já traz o status). Governado por impound:read (esconde-fino no registry);
+// Ω5P PR-11 — fila de Liberações (/patios/liberacoes). A fila vem do servidor por situação (`useReleaseQueue`:
+// RELEASE_IN_PROGRESS + RELEASED_FOR_REPAIR, e ACTIVE_CUSTODY quando "incluir elegíveis"), com o total dele. SEM
+// endpoint novo (GET /impound-processes?status=). Governado por impound:read (esconde-fino no registry);
 // o detalhe de cada linha leva ao dossiê, onde vive o painel de liberação. White-label; D-007: mock → vazio honesto.
-const STABLE_FILTERS: ProcessesFilters = { status: "all", yardId: "", plate: "", limit: DENSE_LIST_FETCH_LIMIT };
 const filterRowStyle: CSSProperties = { display: "flex", alignItems: "center", gap: "var(--space-8)", flexWrap: "wrap" };
 const countStyle: CSSProperties = { fontSize: "var(--text-sm)", color: "var(--text-secondary)", fontWeight: 700 };
 
-// Filtro ligado por um cartão ou por uma barra de gráfico: um de cada vez, com o mesmo chip. Só recorta o que já veio.
+// Filtro ligado por um cartão ou por uma barra de gráfico: um de cada vez, com o mesmo chip.
 type QueueFilter = { readonly kind: "in_progress" | "repair" | "restriction" } | { readonly kind: "yard" | "authority"; readonly key: string };
 
 const CHART_LIMIT = 10;
@@ -45,6 +46,9 @@ const chartStyle: CSSProperties = { flex: "1 1 320px", minWidth: 0 };
 const yardKey = (process: ProcessListItem) => process.yardId || NO_YARD;
 const authorityKey = (process: ProcessListItem) => process.originAuthority || NO_AUTHORITY;
 
+/** Cartões que são uma situação do processo: o número é o total que o servidor deu para ela. */
+const CARD_STATUS: Partial<Record<string, ImpoundStatus>> = { in_progress: "RELEASE_IN_PROGRESS", repair: "RELEASED_FOR_REPAIR" };
+
 function matches(process: ProcessListItem, filter: QueueFilter | null): boolean {
   if (!filter) return true;
   if (filter.kind === "in_progress") return process.status === "RELEASE_IN_PROGRESS";
@@ -54,9 +58,18 @@ function matches(process: ProcessListItem, filter: QueueFilter | null): boolean 
   return filter.kind === "authority" && authorityKey(process) === filter.key;
 }
 
-/** Quantos processos há em cada grupo da fila carregada, do maior para o menor. */
-function countBy(rows: readonly ProcessListItem[], keyOf: (process: ProcessListItem) => string) {
+/** O filtro como o servidor o entende. "Sem pátio" e "Sem autoridade" não têm como ser pedidos: ficam nas linhas lidas. */
+function serverSlice(filter: QueueFilter | null): ReleaseQueueSlice | null {
+  if (filter?.kind === "restriction") return { restrictionType: "ANY" };
+  if (filter?.kind === "yard" && filter.key !== NO_YARD) return { yardId: filter.key };
+  if (filter?.kind === "authority" && filter.key !== NO_AUTHORITY) return { authority: filter.key };
+  return null;
+}
+
+/** Quantos processos há em cada grupo, do maior para o menor: linhas lidas mais os totais que o servidor contou. */
+function countBy(rows: readonly ProcessListItem[], keyOf: (process: ProcessListItem) => string, counted: readonly { readonly key: string; readonly count: number }[] = []) {
   const counts = new Map<string, number>();
+  for (const group of counted) counts.set(group.key, (counts.get(group.key) ?? 0) + group.count);
   for (const row of rows) counts.set(keyOf(row), (counts.get(keyOf(row)) ?? 0) + 1);
   return [...counts].map(([key, count]) => ({ key, count })).sort((a, b) => b.count - a.count || a.key.localeCompare(b.key));
 }
@@ -87,12 +100,12 @@ export function LiberacoesPage() {
   const showHeld = canSeeHeld && searchParams.get("aba") === "pagamentos";
   const otherTab = showLegacy || showHeld;
   const { can } = usePermissions();
-  const { items, pagination, loading, error, denied, stale, lastUpdatedAt, refresh } = useProcesses(STABLE_FILTERS);
+  const [includeEligible, setIncludeEligible] = useState(false);
+  const { items, totals, serverTotals, context: queueContext, loading, error, denied, stale, lastUpdatedAt, refresh } = useReleaseQueue(includeEligible);
   // 401/403 numa recarga tira a fila, os números e o detalhe da tela, como quem nunca teve a permissão.
   const canRead = can("impound:read") && !denied;
   useAutoRefresh(refresh, { enabled: Boolean(activeContext) });
 
-  const [includeEligible, setIncludeEligible] = useState(false);
   const [queueFilter, setQueueFilter] = useState<QueueFilter | null>(null);
   const [yards, setYards] = useState<YardItem[]>([]);
 
@@ -117,7 +130,17 @@ export function LiberacoesPage() {
 
   const releasable = useMemo(() => filterReleasableProcesses(items, includeEligible), [items, includeEligible]);
 
-  const queueRows = useMemo(() => releasable.filter((process) => matches(process, queueFilter)), [releasable, queueFilter]);
+  // Situação com mais processos do que a tela lê: o filtro dela vai ao servidor, para achar também o que não foi lido.
+  const cutStatuses = useMemo(() => (Object.keys(totals) as ImpoundStatus[]).filter((status) => totals[status]!.total > totals[status]!.read), [totals]);
+  const slice = useMemo(() => serverSlice(queueFilter), [queueFilter]);
+  const { items: sliceRows, loading: sliceLoading } = useReleaseQueueSlice(queueContext, cutStatuses, slice, lastUpdatedAt);
+  const queueRows = useMemo(() => {
+    const local = releasable.filter((process) => matches(process, queueFilter));
+    if (!sliceRows) return local;
+    // "Com restrição" é conta do servidor. A autoridade ele procura pelo pedaço do nome; aqui fica só a igual.
+    const exact = queueFilter?.kind === "restriction" ? sliceRows : sliceRows.filter((process) => matches(process, queueFilter));
+    return [...local.filter((process) => !cutStatuses.includes(process.status)), ...exact];
+  }, [cutStatuses, releasable, queueFilter, sliceRows]);
 
   const filterAdapter = useCallback(
     (rows: readonly ProcessListItem[], filters: { search: string; isActive: DenseListStatusFilter }) => {
@@ -134,7 +157,32 @@ export function LiberacoesPage() {
   // Cartões e gráficos contam a fila que a busca deixou: não mudam com o filtro deles.
   const base = useMemo(() => filterReleaseQueueRows(releasable, dense.search), [releasable, dense.search]);
   const noData = Boolean(error) || (loading && items.length === 0);
-  const truncated = pagination.total > items.length;
+  // Só a situação com mais linhas do que a tela lê fica cortada; aí os números dela vêm do servidor, e não da contagem.
+  const truncated = cutStatuses.length > 0;
+  const queueTotal = items.length + cutStatuses.reduce((missing, status) => missing + totals[status]!.total - totals[status]!.read, 0);
+  // Com busca, só as linhas lidas sabem responder; sem ela, vale o servidor, se ele contou todas as situações cortadas.
+  const searching = Boolean(dense.search.trim());
+  const counted = truncated && !searching && cutStatuses.every((status) => serverTotals[status]) ? cutStatuses.map((status) => serverTotals[status]!) : null;
+  const countedRows = counted ? base.filter((process) => !cutStatuses.includes(process.status)) : base;
+  const serverGroups = (pick: "byYard" | "byAuthority", empty: string) => (counted ?? []).flatMap((entry: QueueStatusTotals) => entry[pick].map((group) => ({ key: group.key ?? empty, count: group.count })));
+  const yardGroups = countBy(countedRows, yardKey, serverGroups("byYard", NO_YARD));
+  const authorityGroups = countBy(countedRows, authorityKey, serverGroups("byAuthority", NO_AUTHORITY));
+  const restrictionTotal = countedRows.filter((process) => matches(process, { kind: "restriction" })).length + (counted ?? []).reduce((sum, entry) => sum + entry.withRestriction, 0);
+  // Quanto o filtro ligado tem ao todo, para a lista dizer quando mostra menos do que o número clicado.
+  const filterTotal = !counted || !queueFilter ? null
+    : queueFilter.kind === "restriction" ? restrictionTotal
+      : queueFilter.kind === "yard" ? yardGroups.find((group) => group.key === queueFilter.key)?.count ?? null
+        : queueFilter.kind === "authority" ? authorityGroups.find((group) => group.key === queueFilter.key)?.count ?? null
+          : null;
+  const statusFilter = queueFilter ? CARD_STATUS[queueFilter.kind] : undefined;
+  const listTotal = filterTotal ?? (statusFilter && !searching ? totals[statusFilter]?.total ?? null : null);
+  // Filtro com processos que não estão entre os lidos: a lista espera ou diz que faltou, nunca "nenhum processo".
+  const awaitingRows = !error && dense.total === 0 && !searching && sliceLoading;
+  const missingRows = !loading && !error && dense.total === 0 && !awaitingRows && listTotal !== null && listTotal > 0;
+  // O servidor conta só os pátios liberados para a pessoa: dito por ele (`/me`) ou visto na conta que não fecha.
+  const wholeCompany = useWholeCompanyAccess(canRead && !otherTab && Boolean(activeContext), queueContext);
+  const yardsOnly = Boolean(counted?.some((entry, index) => entry.total < totals[cutStatuses[index]!]!.total));
+  const narrowedByAccess = wholeCompany === false || yardsOnly;
   const labelOf = (kind: "yard" | "authority", key: string) =>
     kind === "yard" ? (key === NO_YARD ? "Sem pátio" : yardNameById.get(key) ?? "Pátio") : key === NO_AUTHORITY ? "Sem autoridade" : key;
 
@@ -199,7 +247,14 @@ export function LiberacoesPage() {
         {kpiCards.map((card) => {
           const pressed = card.kind === null ? queueFilter === null : queueFilter?.kind === card.kind;
           const marked = pressed && card.kind !== null;
-          const value = card.kind === null ? base.length : base.filter((process) => matches(process, { kind: card.kind })).length;
+          const shown = card.kind === null ? (truncated && !searching ? queueTotal : base.length) : card.kind === "restriction" ? restrictionTotal : base.filter((process) => matches(process, { kind: card.kind })).length;
+          const status = card.kind === null ? undefined : CARD_STATUS[card.kind];
+          const server = status ? totals[status] : undefined;
+          // Situação cortada e sem busca: o número é o total do servidor. Situação lida inteira não leva aviso de corte.
+          const serverTotal = server && server.total > server.read && !searching ? server.total : null;
+          const complete = !searching && (card.kind === null || (card.kind === "restriction" && counted !== null));
+          const partial = truncated && !complete && serverTotal === null && !(server && server.total <= server.read);
+          const value = serverTotal ?? shown;
           return (
             <KpiStatCard
               key={card.label}
@@ -208,7 +263,7 @@ export function LiberacoesPage() {
               iconColor={card.iconColor}
               value={noData ? "—" : value.toLocaleString("pt-BR")}
               label={card.label}
-              hint={noData ? "sem dado agora" : truncated ? `nos primeiros ${items.length}` : card.hint}
+              hint={noData ? "sem dado agora" : partial ? `nos primeiros ${items.length}` : card.hint}
               pressed={pressed}
               border={marked ? PRESSED_BORDER : undefined}
               tag={marked ? PRESSED_TAG : undefined}
@@ -218,16 +273,20 @@ export function LiberacoesPage() {
         })}
       </div>
 
+      {narrowedByAccess && !noData ? (
+        <Alert title="Números do seu acesso">Os números desta tela contam só o que o seu acesso alcança, e não a organização inteira.{yardsOnly ? " Os gráficos e as restrições contam só os pátios liberados para você." : ""}</Alert>
+      ) : null}
+
       {base.length > 0 ? (
         <div style={chartRowStyle}>
-          {([["yard", "Processos por pátio", countBy(base, yardKey)], ["authority", "Processos por autoridade solicitante", countBy(base, authorityKey)]] as const).map(([kind, title, groups]) => (
+          {([["yard", "Processos por pátio", yardGroups], ["authority", "Processos por autoridade solicitante", authorityGroups]] as const).map(([kind, title, groups]) => (
             <div key={kind} style={chartStyle}>
-              <Card title={groups.length > CHART_LIMIT ? `${title} · ${CHART_LIMIT} maiores` : title}>
+              <Card title={`${title}${groups.length > CHART_LIMIT ? ` · ${CHART_LIMIT} maiores` : ""}${truncated && !counted ? ` · nos primeiros ${items.length}` : ""}`}>
                 <ProportionBars
                   ariaLabel={title}
                   pressedKey={queueFilter?.kind === kind ? queueFilter.key : null}
                   onSelect={(key) => applyFilter(queueFilter?.kind === kind && queueFilter.key === key ? null : { kind, key })}
-                  items={groups.slice(0, CHART_LIMIT).map((group) => ({ key: group.key, label: labelOf(kind, group.key), value: group.count, displayValue: String(group.count), color: "var(--color-status-info)" }))}
+                  items={groups.slice(0, CHART_LIMIT).map((group) => ({ key: group.key, label: labelOf(kind, group.key), value: group.count, displayValue: group.count.toLocaleString("pt-BR"), color: "var(--color-status-info)" }))}
                 />
               </Card>
             </div>
@@ -242,11 +301,21 @@ export function LiberacoesPage() {
         action={
           <span style={countStyle}>
             {dense.total} registro(s)
-            {truncated ? ` · nos primeiros ${items.length} de ${pagination.total}` : ""}
+            {!truncated ? "" : listTotal !== null ? (dense.total < listTotal ? ` · os primeiros ${dense.total} de ${listTotal}` : "") : ` · nos primeiros ${items.length} de ${queueTotal}`}
           </span>
         }
       >
-        {loading && items.length === 0 ? <Skeleton lines={5} /> : null}
+        {(loading && items.length === 0) || awaitingRows ? <Skeleton lines={5} /> : null}
+
+        {missingRows ? (
+          <StatePanel
+            tone="error"
+            embedded
+            title="Os processos deste filtro não chegaram"
+            detail={`Há ${listTotal!.toLocaleString("pt-BR")} processo(s) neste filtro, além dos primeiros ${items.length} da fila.`}
+            actions={<StatePanelAction label="Tentar de novo" onClick={() => void refresh()} />}
+          />
+        ) : null}
 
         {!loading && error ? (
           <StatePanel
@@ -258,7 +327,7 @@ export function LiberacoesPage() {
           />
         ) : null}
 
-        {!loading && !error && dense.total === 0 ? (
+        {!loading && !error && dense.total === 0 && !awaitingRows && !missingRows ? (
           <StatePanel
             tone="empty"
             embedded

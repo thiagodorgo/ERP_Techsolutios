@@ -203,7 +203,7 @@ test("T-NAC-05 [CA-05/CA-03] seleciona NATIONAL antes do lease e mantém ação 
   assert.equal(summary.pending, 1);
   const stored = await documents.findById(tenantId, documentId);
   assert.ok(stored);
-  assert.equal(stored.status, "CONFIRMED");
+  assert.equal(stored.status, "CANCELLING");
   assert.equal(stored.cancelDispatchState, "UNKNOWN");
   assert.equal(stored.cancelGeneration, reserved.action.generation + 1);
   assert.ok(stored.cancelLeaseUntil && stored.cancelLeaseUntil > now);

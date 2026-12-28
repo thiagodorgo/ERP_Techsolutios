@@ -6,6 +6,8 @@ import {
   LegacyArchiveDtoError,
   toLegacyArchiveRecordDto,
 } from "../src/modules/legacy-archive/legacy-archive.dto.js";
+import { LEGACY_ARCHIVE_PAYLOAD_SCHEMAS } from "../src/modules/legacy-archive/legacy-archive.types.js";
+import { FINANCIAL_LEGACY_SOURCES } from "../src/modules/legacy-archive/legacy-archive.validators.js";
 
 const baseRecord = {
   id: "record-synthetic-001",
@@ -110,6 +112,24 @@ test("B-LEG-M14-03 P5: versão de payload divergente falha antes de serializar",
     () => toLegacyArchiveRecordDto({ ...baseRecord, payload_schema_version: "token@999" }),
     (error: unknown) => error instanceof LegacyArchiveDtoError && error.reason === "payload_schema_version_mismatch",
   );
+});
+
+test("07g payload financeiro nunca expõe campos proibidos", () => {
+  const forbidden = /token|secret|_json$|cart_num|(?:^|_)foto|base64|storage|path$/i;
+  for (const source of FINANCIAL_LEGACY_SOURCES) {
+    const schema = LEGACY_ARCHIVE_PAYLOAD_SCHEMAS[source];
+    // `df_json` é o único corpo guardado: sai sanitizado do importador fiscal, e a tela do Financeiro não o mostra.
+    const exposed = (schema.payloadFields as readonly string[]).filter((field) => forbidden.test(field) && field !== "df_json" && source !== "veiculos" && source !== "conferencia_evidencia");
+    assert.deepEqual(exposed, [], source);
+  }
+  const card = { ...baseRecord, source_table: "conta_corrente", payload_schema_version: "conta_corrente@2", payload: { cc_id: "7", cc_saldo: "125", card_last4: "************1111" } };
+  const dto = toLegacyArchiveRecordDto(card);
+  assert.equal(dto.payload.cc_saldo, "125");
+  for (const field of ["cc_json", "cc_cart_token", "cc_cart_num"]) {
+    assert.equal(dto.payload[field], LEGACY_CREDENTIAL_REMOVED);
+    assert.throws(() => toLegacyArchiveRecordDto({ ...card, payload: { ...card.payload, [field]: "valor-sintetico" } }), LegacyArchiveDtoError);
+  }
+  assert.throws(() => toLegacyArchiveRecordDto({ ...card, payload: { ...card.payload, card_last4: "4111111111111111" } }), LegacyArchiveDtoError);
 });
 
 test("CA-14: arquivo informa exclusão na origem", () => {

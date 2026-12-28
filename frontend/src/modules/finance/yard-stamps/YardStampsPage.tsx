@@ -96,11 +96,9 @@ type PendingList = { readonly category: PendingCategory; readonly refs: readonly
 const emptyList = (category: PendingCategory): PendingList => ({ category, refs: [], nextOffset: 0, loading: true, failed: false });
 const CERTAIN_PROOF = "Origem certa. Simule o lote para conferir a prova antes de marcar.";
 
-/** Soma das linhas do servidor numa categoria (e num tipo, se pedido); nulo enquanto ele não respondeu. */
-function sumOf(items: readonly PendingTotal[] | null, category: PendingCategory, type?: StampRecordType) {
-  if (!items) return null;
-  const rows = items.filter((item) => item.category === category && (type === undefined || item.type === type));
-  return { count: rows.reduce((sum, row) => sum + row.count, 0), amount: rows.reduce((sum, row) => sum + Math.round(row.amount * 100), 0) / 100 };
+/** O total que o servidor deu para a categoria (e para um tipo, se pedido); nulo quando ele não respondeu. */
+function totalOf(items: readonly PendingTotal[] | null, category: PendingCategory, type: StampRecordType | null = null) {
+  return items?.find((item) => item.category === category && item.type === type) ?? null;
 }
 
 /** Junta a página nova sem repetir: a fila pode andar entre uma leitura e outra. */
@@ -631,7 +629,7 @@ function YardStampsContent() {
   const batchesText = batches.items.length > 0 || !(batches.loading || batches.failed) ? batches.total.toLocaleString("pt-BR") : batches.failed ? "—" : "…";
   // Os três cartões: quantidade e soma da categoria no servidor, sem os filtros da lista.
   const card = (wanted: PendingCategory, note: string) => {
-    const total = sumOf(totals.items, wanted);
+    const total = totalOf(totals.items, wanted);
     return {
       value: total ? total.count.toLocaleString("pt-BR") : totals.failed ? "—" : "…",
       hint: total ? `${moneyText(total.amount)} · ${note}` : totals.failed ? "o total não respondeu" : "carregando o total…",
@@ -784,7 +782,7 @@ function YardStampsContent() {
         {category !== null ? (
           <div className="financeiro-bc__blocks" role="group" aria-label={view === "company" ? "Geral da empresa, por tipo" : `${VIEW_LABELS[view]}, por tipo`}>
             {RECORD_TYPES.map((item) => {
-              const total = sumOf(shownTotals.items, category, item);
+              const total = totalOf(shownTotals.items, category, item);
               const summary = total ? `${view === "company" ? recordsText(total.count) : total.count}, ${moneyText(total.amount)}` : "indisponível";
               return (
                 <button key={item} type="button" className="financeiro-bc__block" aria-pressed={type === item} aria-label={`${TYPE_LABELS[item].many} ${view === "company" ? "da empresa" : "sem pátio"}: ${summary} — filtrar a lista`} onClick={() => { setSelected([]); setType(type === item ? null : item); }}>

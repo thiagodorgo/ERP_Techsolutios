@@ -4,6 +4,7 @@
 // `m04_<motivo>`, sanitizado — nunca valor pessoal, chave crua ou caminho.
 import { createHash } from "node:crypto";
 
+import { MAX_AMOUNT_CENTAVOS } from "../../financial-titles/financial-title.installments.js";
 import { planFinancialInstitutionImport } from "../../financial-institutions/financial-institution.importer.js";
 import { parseOptionalDocument, parseOptionalEmail, parseOptionalPhone } from "../../customers/customer.validators.js";
 import { CustomerError } from "../../customers/customer.types.js";
@@ -18,9 +19,11 @@ import type {
   LegacyM04ProjectionInput,
 } from "../legacy-import.types.js";
 import {
+  classifyLegacyM04Row,
   compileLegacyM04ColumnPlan,
   legacyM04MoneyToCents,
   m04HoldDraft,
+  projectLegacyM04AccountRow,
   readLegacyM04Columns,
   sumLegacyM04ByTable,
   type LegacyM04InventoryRow,
@@ -224,6 +227,10 @@ type M04SourceProof = {
   readonly financialPartyRole?: "Customer" | "Supplier";
   /** Dados homologados pelo extrator. Campos estruturalmente vazios de bancos continuam sujeitos à regra de acervo. */
   readonly bankAccount?: { readonly institutionSourceKey: string; readonly agency: string; readonly accountNumber: string };
+  /** Classificação do estado legado da conta, comprovada pelo mapa do extrator. A porta nunca infere estado por nome ou valor. */
+  readonly accountState?: { readonly state: string; readonly isTest: boolean };
+  /** Vínculo do produtor M04-05: origem `bancos` comprovada da conta competente que recebe os fatos financeiros da conta. */
+  readonly accountProducer?: M04Origin;
 };
 
 export type M04AccountPartyDecision =
@@ -292,6 +299,77 @@ function planM04AccountParty(
   }
   if (!phone && !email) return held;
   return { kind, name, document, documentInput, phone, email };
+}
+
+/** Pré-arquivo da origem lido pelo executor: primeira carga encerrada que ficou histórica no acervo privado. */
+export type M04AccountPriorArchive = { readonly recordClass: "historical" };
+
+/** Motivos fechados da porta de contas; compõem com os códigos de espera de `m04HoldDraft` (E-R4-1). */
+export type M04AccountCandidateHoldMotive =
+  | "encerrado_reaparece_aberto" | "linha_de_teste" | "status_desconhecido" | "par_incompleto"
+  | "conta_bancaria_a_confirmar" | "campo_desconhecido" | "campo_estrutural_preenchido" | "valor_invalido";
+
+/**
+ * Decisão única da porta de contas (B-LEG-M04-08 C/08c, primeiro recorte). Sem efeito financeiro: não grava
+ * título, baixa nem ajuste. Os fatos de valor e de baixa e a chave da conta têm fonte nominal no inventário
+ * M04 (chave `contas.ct_id`; fatos de título/valor `ct_valor`, `ct_vencto`, `ct_quitado`, `ct_status_cod`,
+ * `ct_status_nome`; fatos de baixa `ct_pagto`, `ct_valorpago`, `ct_taxa` e o autor histórico `ct_baixado_por`)
+ * e seguem crus em `values` — a porta não preenche justificativa nem autor de uma baixa.
+ */
+export type M04AccountCandidateDecision =
+  | { readonly kind: "candidate"; readonly sourceKey: string; readonly cents: bigint; readonly amountOriginal: string;
+      readonly accountSourceKey: string; readonly values: Readonly<Record<string, string | null>> }
+  | { readonly kind: "history"; readonly sourceKey: string }
+  | { readonly kind: "hold"; readonly sourceKey: string; readonly motive: M04AccountCandidateHoldMotive; readonly unprovenKey?: true };
+
+/**
+ * Porta de decisão de contas: só é candidato a obrigação quem tem estado aberto comprovado pelo mapa do
+ * extrator, conta competente com vínculo do produtor M04-05 e valor exato em centavos do contrato integrado
+ * (inteiro `bigint`, nunca `number`). Encerrado na primeira carga permanece histórico. Reapresentação de
+ * encerrado como aberto sem o rito de revisão §12 aprovado fica em espera — o mecanismo financeiro do rito
+ * (outro administrador aprova, sem autoaprovação) ainda não existe na ref (P-M0408-RITO12-FINANCEIRO).
+ * O estado nunca é inferido por nome ou valor.
+ */
+export function decideM04AccountCandidate(
+  plan: ReturnType<typeof compileLegacyM04ColumnPlan>,
+  origin: M04Origin,
+  row: M04SourceRow["row"],
+  proof: M04SourceProof | null,
+  priorArchive?: M04AccountPriorArchive | null,
+): M04AccountCandidateDecision {
+  if (origin.table !== "contas") throw new Error(`legacy_m04_candidate_table_invalid:${origin.table}`);
+  const hold = (motive: M04AccountCandidateHoldMotive, unprovenKey?: true): M04AccountCandidateDecision =>
+    unprovenKey === true
+      ? { kind: "hold", sourceKey: origin.sourceKey, motive, unprovenKey }
+      : { kind: "hold", sourceKey: origin.sourceKey, motive };
+  const stateProof = proof?.accountState;
+  if (!stateProof) return hold("status_desconhecido");
+  const classification = classifyLegacyM04Row({ table: origin.table, state: stateProof.state, isTest: stateProof.isTest });
+  if (classification === "hold") return hold(stateProof.isTest ? "linha_de_teste" : "status_desconhecido");
+  const ctId = row.ct_id;
+  if (!origin.sourceKey.trim() || (typeof ctId !== "string" && !Number.isSafeInteger(ctId)) || String(ctId) !== origin.sourceKey) {
+    return hold("par_incompleto", true);
+  }
+  if (classification === "history") return { kind: "history", sourceKey: origin.sourceKey };
+  if (priorArchive?.recordClass === "historical") return hold("encerrado_reaparece_aberto");
+  const projection = projectLegacyM04AccountRow(plan, row);
+  if (projection.kind === "hold") {
+    if (projection.reason === "unknown_table") throw new Error("legacy_m04_unknown_table:contas");
+    return hold(projection.reason === "unexpected_structural_value" ? "campo_estrutural_preenchido"
+      : projection.reason === "unknown_column" ? "campo_desconhecido" : "valor_invalido");
+  }
+  const amount = projection.amount;
+  if (!amount || amount.kind !== "ready" || amount.cents <= 0n || amount.cents > BigInt(MAX_AMOUNT_CENTAVOS)) {
+    return hold("valor_invalido");
+  }
+  const bankRef = typeof row.ct_banco === "string" ? row.ct_banco.trim() : "";
+  if (!bankRef) return hold("par_incompleto");
+  const producer = proof?.accountProducer;
+  if (!producer || producer.table !== "bancos" || producer.sourceKey !== bankRef) return hold("conta_bancaria_a_confirmar");
+  return {
+    kind: "candidate", sourceKey: origin.sourceKey, cents: amount.cents, amountOriginal: amount.original,
+    accountSourceKey: producer.sourceKey, values: projection.values,
+  };
 }
 
 /** Fornecido pelo adaptador interno de um extrator homologado. Ausência de prova recusa a origem. */

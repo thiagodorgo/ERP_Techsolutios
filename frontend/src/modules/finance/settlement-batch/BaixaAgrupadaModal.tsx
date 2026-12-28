@@ -599,7 +599,7 @@ export function BaixaAgrupadaModal({
     },
     { key: "parcela", header: "PARCELA", width: "50%", render: titleLabel },
     { key: "vencimento", header: "VENCIMENTO", width: "18%", tabular: true, render: (title) => `${formatDueDate(title.dueDate)}${title.overdue ? " · vencida" : ""}` },
-    { key: "saldo", header: "SALDO", width: "20%", align: "right", tabular: true, render: (title) => formatBRL(titleBalance(title)) },
+    { key: "saldo", header: "SALDO", width: "20%", align: "right", tabular: true, render: (title) => formatBRL(title.openBalance) },
   ];
   const failed = list.source === "fallback" && list.items.length === 0;
 
@@ -731,7 +731,7 @@ function ParcelaDetalhe({ title }: { readonly title: FinancialTitle }) {
     ["Valor", formatBRL(title.amount)],
     ["Já pago", formatBRL(title.paidAmount)],
     ["Abatimento", formatBRL(title.abatementAmount ?? 0)],
-    ["Saldo", formatBRL(titleBalance(title))],
+    ["Saldo", formatBRL(title.openBalance)],
     ...(title.description ? ([["Descrição", title.description]] as const) : []),
   ];
   return (

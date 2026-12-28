@@ -1,5 +1,6 @@
 import type { CSSProperties } from "react";
 
+import { PrintHoldBanner, type PrintReading } from "../../../../components/patterns";
 import { Button, Modal } from "../../../../components/ui";
 import {
   formatCost,
@@ -41,12 +42,15 @@ export function PrintMaintenanceOrderModal({
   items,
   totals,
   vehicleLabel,
+  reading = { state: "read" },
   onClose,
 }: {
   readonly order: MaintenanceOrder;
   readonly items: readonly MaintenanceOrderItem[];
   readonly totals: MaintenanceOrderTotals;
   readonly vehicleLabel: string;
+  /** Leitura do detalhe: sem ela concluída, a folha nem é montada. */
+  readonly reading?: PrintReading;
   readonly onClose: () => void;
 }) {
   function handlePrint() {
@@ -58,19 +62,20 @@ export function PrintMaintenanceOrderModal({
       <style>{PRINT_CSS}</style>
 
       <div className="mo-print-hide">
+        <PrintHoldBanner reading={reading} />
         <p style={introStyle}>Confira os dados antes de imprimir a manutenção.</p>
         <footer style={footerStyle}>
           <Button type="button" variant="ghost" onClick={onClose}>
             Voltar
           </Button>
-          <Button type="button" onClick={handlePrint}>
+          <Button type="button" onClick={handlePrint} disabled={reading.state !== "read"}>
             Imprimir
           </Button>
         </footer>
       </div>
 
       {/* Área imprimível: invisível na tela, é o que sai no papel. */}
-      <div className="mo-print-root">
+      {reading.state === "read" ? <div className="mo-print-root">
         <h1 style={{ fontSize: 16, margin: "0 0 2px" }}>Manutenção · {vehicleLabel}</h1>
         <div style={{ fontSize: 11, marginBottom: 12 }}>Impressa em {formatMaintenanceDate(new Date().toISOString())}</div>
 
@@ -135,7 +140,7 @@ export function PrintMaintenanceOrderModal({
             </table>
           )}
         </section>
-      </div>
+      </div> : null}
     </Modal>
   );
 }

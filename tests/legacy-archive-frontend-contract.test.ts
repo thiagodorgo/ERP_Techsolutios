@@ -33,7 +33,7 @@ test("frontend do arquivo legado expoe telas, guardas e servicos com contrato de
   assert.match(holds, /resolutionNote/);
   assert.match(holdsTable, /header: "Origem", render: \(issue\) => <strong>\{issue\.sourceTable\}/);
   assert.match(holdsTable, /legacyHoldIssueLabel\(issue\.issueCode\)/);
-  assert.match(holdsTable, /<Field label="Código da pendência">\{issue\.id\}<\/Field>/);
+  assert.match(holdsTable, /<DetailProp label="Código da pendência">\{issue\.id\}<\/DetailProp>/);
   assert.doesNotMatch(holdsTable, /sourceKeyRef/);
   assert.match(holds, /<LegacyHoldsTable/);
   assert.match(holdsTable, /renderDetail=/); // a decisão vive no detalhe aberto embaixo da linha

@@ -1,4 +1,4 @@
-import type { PrismaClient } from "@prisma/client";
+import type { Prisma, PrismaClient } from "@prisma/client";
 import type { NextFunction, Request, Response } from "express";
 
 import { env } from "../../../config/env.js";
@@ -146,7 +146,7 @@ async function createDefaultPersistentAuthorizationResolver(): Promise<Persisten
 // imports continuam preguiçosos (carregados uma vez, no primeiro uso): o modo memória não abre
 // Prisma (tests/persistent-rbac-middleware.test.ts).
 export function createPersistentAuthorizationResolver(
-  client: PrismaClient,
+  client: PrismaClient | Prisma.TransactionClient,
   { ignoreIndividualGrants }: { readonly ignoreIndividualGrants?: boolean } = {},
 ): PersistentAuthorizationResolver {
   let dependencies:
@@ -160,14 +160,14 @@ export function createPersistentAuthorizationResolver(
     | undefined;
 
   return async (input) => {
-    const [{ withTenantRls }, { RoleRepository, UserPermissionGrantRepository, UserRoleRepository }, { PersistentAuthorizationService }] =
+    const [{ setTenantRlsContext, withTenantRls }, { RoleRepository, UserPermissionGrantRepository, UserRoleRepository }, { PersistentAuthorizationService }] =
       await (dependencies ??= Promise.all([
         import("../../../database/rls.js"),
         import("../repositories/index.js"),
         import("../services/persistent-authorization.service.js"),
       ]));
 
-    return withTenantRls(client, input.tenantId, async (tx) => {
+    const resolveInTransaction = async (tx: Prisma.TransactionClient) => {
       const service = new PersistentAuthorizationService(
         new UserRoleRepository(tx),
         new RoleRepository(tx),
@@ -192,6 +192,11 @@ export function createPersistentAuthorizationResolver(
       );
 
       return service.resolveForActor(input);
-    });
+    };
+
+    if ("$transaction" in client) return withTenantRls(client as PrismaClient, input.tenantId, resolveInTransaction);
+    // O CLI já abriu o snapshot somente leitura. As permissões usam o mesmo snapshot do alcance.
+    await setTenantRlsContext(client, input.tenantId);
+    return resolveInTransaction(client);
   };
 }

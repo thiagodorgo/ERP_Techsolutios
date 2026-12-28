@@ -55,6 +55,17 @@ test("[02b-03] API: o perfil do sistema antigo lê pelo equivalente; o financeir
     await assertForbidden(await request(base, "/api/v1/reports/process-movements/export", "legacy_yard_operator", "reports:yard_in_out"));
     await assertForbidden(await request(base, "/api/v1/reports/process-movements", "legacy_finance", "reports:financial"));
     await assertForbidden(await request(base, "/api/v1/reports/removals", "legacy_finance", "reports:financial"));
+    // B-LEG-M10-05 (05f) — as listas dos filtros: uma das duas chaves abre; a de remoções só traz as três listas dela.
+    const scopes = async (role: string, permissions: string) => {
+      const response = await request(base, "/api/v1/reports/scopes", role, permissions);
+      assert.equal(response.status, 200, `${role}: ${permissions}`);
+      return Object.keys((await response.json() as { data: object }).data).sort();
+    };
+    const complete = ["authorities", "branches", "organizationWide", "origins", "uops", "vehicleTypes", "yards"];
+    assert.deepEqual(await scopes("legacy_consultation", "reports:yard_removals"), ["origins", "uops", "vehicleTypes"]);
+    assert.deepEqual(await scopes("manager", "reports:read"), complete);
+    assert.deepEqual(await scopes("manager", "reports:read,reports:yard_removals"), complete);
+    await assertForbidden(await request(base, "/api/v1/reports/scopes", "legacy_yard_operator", "reports:yard_in_out"));
     assert.equal((await request(base, "/api/v1/reports/process-movements", "manager", "reports:read")).status, 200);
     assert.equal((await request(base, "/api/v1/reports/removals", "finance", "reports:read")).status, 200);
   });

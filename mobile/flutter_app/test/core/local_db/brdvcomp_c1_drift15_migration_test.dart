@@ -220,8 +220,8 @@ void main() {
       addTearDown(db.close);
       expect(
         await _userVersion(db),
-        23,
-        reason: 'o banco rebaixado não abriu na versão atual (23)',
+        24,
+        reason: 'o banco rebaixado não abriu na versão atual (24)',
       );
       final rows = await db
           .customSelect('SELECT local_id, amount, server_id FROM expense_items')

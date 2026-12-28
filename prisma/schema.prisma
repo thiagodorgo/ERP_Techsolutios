@@ -328,6 +328,7 @@ model Branch {
   district             String?
   city                 String?
   letterhead_geometry  String?
+  term_template        String               @default("DEFAULT")
   city_ibge            String?
   state                String?
   contact_name         String?
@@ -4996,6 +4997,7 @@ model Yard {
   bank_account_type    String?
   latitude             Decimal?          @db.Decimal(10, 7)
   longitude            Decimal?          @db.Decimal(10, 7)
+  term_template        String            @default("DEFAULT")
   capacity_hint        Int?
   timezone             String            @default("America/Sao_Paulo")
   active               Boolean           @default(true)

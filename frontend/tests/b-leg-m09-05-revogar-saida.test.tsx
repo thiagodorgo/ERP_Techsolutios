@@ -109,11 +109,13 @@ type Net = {
   statusLabel: string | null;
   events: unknown[];
   replies: Record<string, Reply>;
+  /** A liberação que o servidor devolve; `null` = 404. */
+  release: Record<string, unknown> | null;
   posts: { readonly path: string; readonly body: Record<string, unknown> }[];
   /** O que o servidor já gravou quando a resposta se perde. */
   onLost: () => void;
 };
-const net: Net = { status: "ACTIVE_CUSTODY", statusLabel: "Custódia ativa", events: [], replies: {}, posts: [], onLost: () => undefined };
+const net: Net = { status: "ACTIVE_CUSTODY", statusLabel: "Custódia ativa", events: [], replies: {}, release: null, posts: [], onLost: () => undefined };
 const calls: string[] = [];
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 const apiError = (status: number, reason: string) => json(status, { error: { code: "X", reason, message: "mensagem interna do servidor" } });
@@ -143,7 +145,7 @@ function installFetch() {
     if (path.endsWith("/events")) return json(200, { items: path === `${base}/events` ? net.events : [] });
     if (path.endsWith("/verify")) return json(200, { data: { processId: PROCESS_ID, valid: true, eventCount: 3, headHash: "a".repeat(64), brokenAt: null, checkedAt: "2026-10-01T12:00:00.000Z" } });
     if (path.endsWith("/inspection")) return json(200, { data: INSPECTION });
-    if (path.endsWith("/release")) return apiError(404, "release_not_found");
+    if (path.endsWith("/release")) return net.release ? json(200, { data: net.release, checks: [] }) : apiError(404, "release_not_found");
     if (path.endsWith("/received-documents") || path.endsWith("/custody-history") || path.endsWith("/checklist-runs") || path.endsWith("/charge-comments") || path.endsWith("/notifications")) return json(200, { items: [] });
     if (path === "/vehicle-types" || path === "/yards") return json(200, { items: [], pagination: { limit: 100, offset: 0, total: 0 } });
     return apiError(404, "rota_nao_prevista_no_teste");
@@ -234,6 +236,7 @@ function resetNet(over: Partial<Net> = {}) {
   net.statusLabel = "Liberado";
   net.events = [];
   net.replies = {};
+  net.release = null;
   net.posts = [];
   net.onLost = () => undefined;
   Object.assign(net, over);
@@ -393,6 +396,64 @@ test("o retorno aparece na ficha da saída para quem só consulta, e a linha do 
     assert.ok(!button(view.container, OPEN), "o botão de revogar não aparece");
     assert.match(text(view.container), /Correção de erro/);
     assert.doesNotMatch(text(view.container), /ERROR_CORRECTION|550e8400/);
+  } finally {
+    await view.unmount();
+  }
+});
+
+const EXITED = { ...REVOKED.data, kindLabel: "Restituição definitiva", statusLabel: "Concluída", releasedAt: "2026-10-05T18:44:55.000Z", settledTotal: "150.00" };
+const RECEIPT = "Abrir comprovante de liberação";
+const byAria = (root: MiniDomNode, label: string) => elements(root, (el) => el.getAttribute("aria-label") === label)[0];
+
+test("veículo liberado: a data e o comprovante aparecem ao reabrir a ficha, nas três aparências, sem pendência", async () => {
+  seed([...ALL, "release:process", "charging:read"]);
+  resetNet({ release: EXITED });
+  for (const appearance of ["A", "B", "C"] as const) {
+    const view = await mount({ appearance });
+    if (appearance === "B") await press(elements(view.container, (el) => el.getAttribute("role") === "tab" && text(el).includes("Débitos e liberação"))[0]);
+    if (appearance === "C") await press(elements(view.container, (el) => el.localName === "tr" && el.getAttribute("data-row-key") === "liberacao")[0]);
+    assert.match(text(view.container), /Restituição definitiva concluída em 05\/10\/2026/, appearance);
+    assert.ok(byAria(view.container, RECEIPT), appearance);
+    assert.doesNotMatch(text(view.container), /Consumar liberação/, appearance);
+    if (appearance === "A") assert.match(text(view.container), /A liberação foi concluída\. Não há requisito pendente/);
+    await view.unmount();
+  }
+});
+
+test("veículo de volta ao pátio: a saída anterior não oferece comprovante, mesmo se vier na leitura", async () => {
+  seed([...ALL, "release:process"]);
+  for (const release of [null, EXITED]) {
+    resetNet({ status: "ACTIVE_CUSTODY", statusLabel: "Custódia ativa", release });
+    const view = await mount();
+    assert.ok(!byAria(view.container, RECEIPT), release ? "leitura atrasada" : "sem liberação");
+    await view.unmount();
+  }
+});
+
+test("saída revogada: a liberação é relida e o comprovante sai da tela", async () => {
+  seed([...ALL, "release:process"]);
+  resetNet({ release: EXITED, replies: { [REVERT_PATH]: { status: 200, body: REVOKED } } });
+  const view = await mount();
+  try {
+    assert.ok(byAria(view.container, RECEIPT));
+    await press(button(view.container, OPEN));
+    await fill(view.container);
+    net.release = null;
+    await submit(view.container);
+    assert.match(text(view.container), /Saída revogada/);
+    assert.ok(!byAria(view.container, RECEIPT), "saída revogada não tem comprovante");
+  } finally {
+    await view.unmount();
+  }
+});
+
+test("a liberação já concluída não volta a oferecer a conclusão enquanto a ficha não é relida", async () => {
+  seed([...ALL, "release:process"]);
+  resetNet({ status: "RELEASE_IN_PROGRESS", statusLabel: "Liberação em andamento", release: EXITED });
+  const view = await mount();
+  try {
+    assert.doesNotMatch(text(view.container), /Consumar liberação/);
+    assert.ok(byAria(view.container, RECEIPT));
   } finally {
     await view.unmount();
   }

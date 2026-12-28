@@ -903,7 +903,7 @@ export const YARD_AREAS: readonly YardArea[] = [
   ]),
   ...area({
     area: "relatorios-do-patio", class: "SEPARA", owner: null,
-    reach: ["reports:export", "reports:read"],
+    reach: ["impound:notice_edict", "reports:export", "reports:read"],
     evidence: "tests/leg-m13-05-edicts-db.test.ts",
   }, [
     "GET /reports/notification-edicts",
@@ -1306,6 +1306,18 @@ export const YARD_AREAS: readonly YardArea[] = [
     "POST /provider-connections/:connectionId/activate",
     "POST /provider-connections/:connectionId/default",
     "POST /provider-connections/:connectionId/retire",
+  ]),
+  ...area({
+    area: "provedores-de-pagamento-e-nota", class: "SEPARA", owner: null,
+    reach: ["provider_connections:read", "provider_connections:manage"],
+    evidence: "tests/b-prov-f3-assignments-db.test.ts",
+  }, ["GET /provider-assignments"]),
+  ...area({
+    area: "provedores-de-pagamento-e-nota", class: "SEPARA", owner: null,
+    reach: ["provider_connections:manage"], evidence: "tests/b-prov-f3-assignments-db.test.ts",
+  }, [
+    "POST /provider-assignments",
+    "POST /provider-assignments/end",
   ]),
   ...area({
     area: "criar-e-anular-apresentacao", class: "SEPARA", owner: null,

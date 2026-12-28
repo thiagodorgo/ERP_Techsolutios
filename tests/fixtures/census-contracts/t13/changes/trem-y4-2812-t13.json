@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 1,
+  "id": "trem-y4-2812-t13",
+  "reason": "Acesso autorizado da quarta montagem do trem Y de 28/12.",
+  "decisionRef": "D-DONO-2612-ACESSOS-BANCO-62-E-DELEGACAO",
+  "operations": [
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/impound/impound.checklist-link-prisma.repository.ts\t-.findHistoricalRunIds\tclient.legacyInspectionMap\tlegacyInspectionMap.findMany\tlegacy_inspection_maps\tPARAMETRO(client)\t×1",
+      "reason": "Vistorias históricas do processo na lista de checklists (B-LEG-M02-15 15cb), dentro da leitura da organização. Conferido e autorizado em 28/12."
+    }
+  ]
+}

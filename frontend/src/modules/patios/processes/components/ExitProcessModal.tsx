@@ -17,6 +17,7 @@ import {
   ProcessExitError,
 } from "../processes.service";
 import { listYardTransferOptions, startYardTransfer } from "../yard-transfers.service";
+import { ActionsLockedNotice } from "./ActionsLockedNotice";
 import { SpotPickerSelectors } from "./SpotPickerModal";
 import type {
   CustodyDocumentOption,
@@ -130,6 +131,8 @@ export function ExitProcessModal({
   currency,
   initialKind = "other",
   appearance = "A",
+  eventsUnread = false,
+  onRetry,
   onClose,
   onDone,
   onTransferStarted,
@@ -150,6 +153,9 @@ export function ExitProcessModal({
   readonly currency: string;
   readonly initialKind?: ExitKindChoice;
   readonly appearance?: Appearance;
+  /** O histórico do processo não foi lido: a janela e o que foi digitado ficam, com o envio travado até ler de novo. */
+  readonly eventsUnread?: boolean;
+  readonly onRetry?: () => void;
   readonly onClose: () => void;
   readonly onDone: (act: ProcessExitAct) => void;
   /** A troca de pátio começou: a passagem continua aberta e não há ato de saída. */
@@ -449,6 +455,7 @@ export function ExitProcessModal({
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (eventsUnread) return;
     if (appearance === "B" && step === 1) {
       const errors = validate();
       setFieldErrors(errors);
@@ -864,6 +871,7 @@ export function ExitProcessModal({
       <form onSubmit={handleSubmit} noValidate data-modal="registrar-saida" data-aparencia-modal={appearance}>
         <div className="exit-process-head" data-cabecalho-modal="">
           <p className="pat-ab-detail-note" style={{ margin: "0 0 10px" }}>{memoSubtitle}</p>
+          {eventsUnread ? <ActionsLockedNotice onRetry={onRetry} /> : null}
           {failure ? (
             <Alert title={isTransfer ? "Não foi possível iniciar a troca de pátio." : "Não foi possível registrar a saída."} tone="danger">
               {isTransfer && transferRefused ? "A troca não começou." : isDebtRefusal ? "A saída não foi realizada." : "Não foi possível confirmar a saída. Confira a ficha e o extrato antes de tentar de novo."} {failure}
@@ -887,7 +895,7 @@ export function ExitProcessModal({
               Cancelar
             </Button>
           )}
-          <Button type="submit" disabled={saving || Boolean(lock)} title={lockReason ?? undefined} aria-busy={saving ? true : undefined} data-acao="registrar-saida">
+          <Button type="submit" disabled={saving || eventsUnread || Boolean(lock)} title={lockReason ?? undefined} aria-busy={saving ? true : undefined} data-acao="registrar-saida">
             <Check size={14} aria-hidden /> {primaryLabel}
           </Button>
         </div>

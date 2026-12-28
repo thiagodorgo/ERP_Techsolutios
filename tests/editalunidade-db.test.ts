@@ -155,14 +155,14 @@ test('T-07 T-09 HTTP: PDF e prévia da autoridade têm o mesmo conjunto autoriza
         const response = await fetch(`${base}/notification-edicts?month=${month}`, { headers });
         const body = await response.text();
         assert.equal(response.status, 200, body);
-        const { data } = JSON.parse(body) as { data: Parameters<typeof renderNoticeEdictPdf>[0] };
+        const { data } = JSON.parse(body) as { data: Parameters<typeof renderNoticeEdictPdf>[0] & { conferenceMark: string } };
         assert.equal(data.month, month);
         assert.deepEqual(data.items.map((item) => item.occurrenceNumber).sort(), occurrences);
         assert.equal(data.totalRecords, occurrences.length);
         assert.ok(data.items.every((item) => item.creditor === 'não se aplica'));
         assert.equal(Object.hasOwn(data, 'previousMonthTotal'), false);
 
-        const pdf = await fetch(`${base}/notification-edicts/pdf?month=${month}`, { headers });
+        const pdf = await fetch(`${base}/notification-edicts/pdf?month=${month}&conference_mark=${data.conferenceMark}`, { headers });
         assert.equal(pdf.status, 200);
         assert.equal(pdf.headers.get('content-type'), 'application/pdf');
         assert.deepEqual(Buffer.from(await pdf.arrayBuffer()), renderNoticeEdictPdf(data));

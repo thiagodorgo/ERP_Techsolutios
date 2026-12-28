@@ -16,6 +16,7 @@ import {
   voidProcess,
 } from "../processes.service";
 import type { ActiveHold, ImpoundStatus, ProcessDetail, ProcessesApiContext, ProcessListItem, ReentryReason } from "../processes.types";
+import { ActionsLockedNotice } from "./ActionsLockedNotice";
 
 // B-LEG-M01-05 (fatia 05c, D4) — "Atos do processo": os atos que a 05a e a 05b entregaram no servidor (bloquear,
 // levantar o bloqueio, anular e reentrar), num painel único no espaço da transição de estado, igual nas 3 aparências.
@@ -37,6 +38,8 @@ const REENTRY_REASONS: readonly { readonly value: ReentryReason; readonly label:
 ];
 
 type ActKind = "hold" | "release" | "void" | "reentry";
+// "locked": nenhum ato em curso, mas o histórico não foi lido e nenhum pode começar.
+type Busy = ActKind | "locked" | null;
 // `reload: false` só na reentrada: ela leva ao dossiê do processo novo, que se lê sozinho ao trocar de endereço.
 type Run = (kind: ActKind, act: () => Promise<void>, options?: { readonly reload?: boolean }) => Promise<void>;
 
@@ -70,7 +73,7 @@ function SubmitRow({ label, busyLabel, busy, disabled, tone, onClick }: { readon
   );
 }
 
-function HoldCard({ status, busy, run, onHold }: { readonly status: ImpoundStatus; readonly busy: ActKind | null; readonly run: Run; readonly onHold: (foundation: string) => Promise<void> }) {
+function HoldCard({ status, busy, run, onHold }: { readonly status: ImpoundStatus; readonly busy: Busy; readonly run: Run; readonly onHold: (foundation: string) => Promise<void> }) {
   const [foundation, setFoundation] = useState("");
   return (
     <ActBox kind="hold" icon={Lock} title="Bloquear processo" tone="danger">
@@ -95,7 +98,7 @@ function HoldCard({ status, busy, run, onHold }: { readonly status: ImpoundStatu
   );
 }
 
-function ReleaseHoldCard({ activeHold, busy, run, onRelease }: { readonly activeHold: ActiveHold; readonly busy: ActKind | null; readonly run: Run; readonly onRelease: (reason: string, documentReference: string) => Promise<void> }) {
+function ReleaseHoldCard({ activeHold, busy, run, onRelease }: { readonly activeHold: ActiveHold; readonly busy: Busy; readonly run: Run; readonly onRelease: (reason: string, documentReference: string) => Promise<void> }) {
   const [reason, setReason] = useState("");
   const [documentReference, setDocumentReference] = useState("");
   return (
@@ -153,7 +156,7 @@ function VoidCard({ process, context, canMarkRepeated, busy, run, onVoid }: {
   readonly process: ProcessDetail;
   readonly context: ProcessesApiContext;
   readonly canMarkRepeated: boolean;
-  readonly busy: ActKind | null;
+  readonly busy: Busy;
   readonly run: Run;
   readonly onVoid: (reason: string, clientActionId: string, duplicateOfProcessId?: string) => Promise<void>;
 }) {
@@ -215,7 +218,7 @@ function VoidCard({ process, context, canMarkRepeated, busy, run, onVoid }: {
   );
 }
 
-function ReentryCard({ busy, run, onReenter }: { readonly busy: ActKind | null; readonly run: Run; readonly onReenter: (reason: ReentryReason, clientActionId: string) => Promise<void> }) {
+function ReentryCard({ busy, run, onReenter }: { readonly busy: Busy; readonly run: Run; readonly onReenter: (reason: ReentryReason, clientActionId: string) => Promise<void> }) {
   const [reason, setReason] = useState<ReentryReason | "">("");
   const [clientActionId] = useState(newImpoundActionId);
   return (
@@ -251,6 +254,8 @@ export function ProcessoAtosPanel({
   activeHold,
   hasCharge = false,
   returnProcessId = null,
+  eventsUnread = false,
+  onRetry,
   context,
   onDone,
 }: {
@@ -260,12 +265,16 @@ export function ProcessoAtosPanel({
   readonly hasCharge?: boolean;
   /** O processo em que este veículo voltou. Com ele, o servidor recusa outra reentrada: o cartão leva ao retorno. */
   readonly returnProcessId?: string | null;
+  /** O histórico não foi lido: bloqueio e retorno são os da última leitura. O cartão fica, com o envio travado. */
+  readonly eventsUnread?: boolean;
+  readonly onRetry?: () => void;
   readonly context: ProcessesApiContext;
   readonly onDone: () => void;
 }) {
   const { can, permissions } = usePermissions();
   const navigate = useNavigate();
-  const [busy, setBusy] = useState<ActKind | null>(null);
+  const [running, setBusy] = useState<ActKind | null>(null);
+  const busy = running ?? (eventsUnread ? "locked" : null);
   const [errors, setErrors] = useState<Partial<Record<ActKind, string>>>({});
 
   const canHold = permissions.includes("impound:hold");
@@ -301,6 +310,7 @@ export function ProcessoAtosPanel({
     <div data-painel="atos-do-processo">
       <Card title="Atos do processo">
         <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+          {eventsUnread ? <ActionsLockedNotice onRetry={onRetry} /> : null}
           {showHold ? (
             <>
               <ActError message={errors.hold ?? null} />

@@ -7,7 +7,7 @@ import { buildSidebarNav, computeHiddenNavPaths } from "../src/layouts/appSideba
 import { startPageGroups } from "../src/modules/account/start-page.js";
 import { resolveFrontendRoles } from "../src/modules/auth/auth.adapter.js";
 import {
-  BILLING_REPORT_NAVIGATION,
+  BILLING_REPORT_NAVIGATION, NOTICE_EDICT_NAVIGATION,
   REPORT_NAVIGATION_ITEMS,
   STOCK_CUSTODY_NAVIGATION,
   isReportNavigationVisible,
@@ -21,8 +21,10 @@ test("G-04 e G-07: matriz de Faturamento e Estoque em custódia no servidor, pá
     ...actor,
     roles: ["manager"],
     permissions: [...new Set(REPORT_NAVIGATION_ITEMS.flatMap((item) => [...item.permissions]))],
-    enabledModules: ["finance"],
+    enabledModules: ["finance", "patios"],
   });
+  // B-LEG-M05-07: o edital usa os mesmos casos, com a permissão, a chave de tela e o módulo dele.
+  const edictKeys: Readonly<Record<string, string>> = { "reports:money:read": "impound:notice_edict", "screen:reports.billing": "screen:reports.noticeEdict" };
 
   for (const report of REPORT_NAVIGATION_ITEMS) {
     const { path } = report;
@@ -43,11 +45,15 @@ test("G-04 e G-07: matriz de Faturamento e Estoque em custódia no servidor, pá
     }
 
     for (const row of billingCases()) {
-      const { roles, enabledModules } = row;
+      const { roles } = row;
       const isBilling = path === BILLING_REPORT_NAVIGATION.path;
+      const isEdict = path === NOTICE_EDICT_NAVIGATION.path;
+      const enabledModules = isEdict ? row.enabledModules.map((key) => key === "finance" ? "patios" : key) : row.enabledModules;
       const permissions = isBilling ? row.permissions
+        : isEdict ? row.permissions.map((key) => edictKeys[key] ?? key)
         : row.permissions.map((key) => key === "screen:reports.billing" ? "screen:reports.stock" : key);
       const expected = isBilling ? row.expected
+        : isEdict ? enabledModules.includes("patios") && NOTICE_EDICT_NAVIGATION.permissions.every((key) => permissions.includes(key))
         : enabledModules.includes("finance") && STOCK_CUSTODY_NAVIGATION.permissions.every((key) => permissions.includes(key));
       const context = `${path} papéis=${roles.join(",")} chaves=${permissions.join(",")} módulos=${enabledModules.join(",")}`;
       const items = getMenuForCurrentUser({ ...actor, roles, permissions, enabledModules });

@@ -4,6 +4,7 @@ import type { Party } from "../parties/party.types.js";
 import type { PartyRoleSnapshot, ProcessPartyRole } from "../parties/process-party.types.js";
 import type { UserAccessScopeReader } from "../core-saas/access-scope/user-access-scope.js";
 import type { YardRepository } from "../yard/yard.repository.js";
+import type { TermTemplate } from "../branches/branch.types.js";
 import type { BranchRepository } from "../branches/branch.repository.js";
 import type { VehicleTypeRepository } from "../vehicle-types/vehicle-types.repository.js";
 import type { ProcessPartyRoleRepository } from "../parties/process-party.repository.js";
@@ -210,6 +211,7 @@ export type ReleaseTermReaders = {
 
 export type ReleaseTerm = {
   readonly kind: ReleaseKind;
+  readonly titleVariant: TermTemplate;
   readonly issuer: { readonly legalName: string; readonly document: string; readonly configured: boolean };
   readonly letterhead: { readonly source: "BRANCH" | "YARD"; readonly branchId: string | null; readonly hasLogo: boolean; readonly address: string; readonly phone: string; readonly email: string };
   readonly vehicle: { readonly enteredDate: string; readonly enteredTime: string; readonly origin: string; readonly removalDocumentNumber: string; readonly typeName: string; readonly plate: string; readonly brand: string; readonly model: string; readonly color: string; readonly chassis: string; readonly renavam: string; readonly ownerName: string; readonly ownerDocument: string };

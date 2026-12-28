@@ -39,6 +39,7 @@ import {
 } from "../core-saas/access-scope/user-access-scope.js";
 import { resolveUsersReach } from "../core-saas/access-scope/user-target-reach.js";
 import { UploadGateError, uploadGateStatus, verifyUploadContent } from "../evidence/upload-gate.js";
+import type { NfseListFilter } from "../fiscal/nfse-read.service.js";
 import { normalizePlateKey } from "../portal-shared/index.js";
 import { parseOptionalVehicleCategory } from "../price-tables/price-table.validators.js";
 import { NO_CURRENT_TARIFF_WARNING, NO_DAILY_SERVICE_WARNING } from "../charging/charge.types.js";
@@ -146,6 +147,7 @@ import type {
   ImpoundStatus,
   LegalRestrictionAlert,
   LegalRestrictionType,
+  ListImpoundProcessInput,
   ListImpoundProcessResult,
   PersonGap,
   LateEntryGrant,
@@ -622,6 +624,18 @@ export class ImpoundService {
   async list(actor: ImpoundActorContext, query: RawRecord): Promise<ListImpoundProcessResult> {
     const queue = parseOptionalQueue(query.queue);
     this.assertExitQueueReadPermission(actor, queue);
+    const canReadNfse = actor.permissions.includes("fiscal_documents:read");
+    const requestedNfse = query.nfse_situation;
+    let nfseSituation: NfseListFilter | undefined;
+    if (requestedNfse !== undefined) {
+      this.assertPermission(actor, "fiscal_documents:read", "permission_required", "The NFS-e filter requires fiscal document read access.");
+      const { NFSE_LIST_FILTERS } = await import("../fiscal/nfse-read.service.js");
+      nfseSituation = NFSE_LIST_FILTERS.find((value) => value === requestedNfse);
+      if (!nfseSituation) {
+        throw new ImpoundError(400, "IMPOUND_FILTER_INVALID", "invalid_nfse_situation", "Invalid NFS-e situation.");
+      }
+    }
+    const now = new Date();
     const status = parseOptionalStatus(query.status);
     // B-LEG-M01-02 (conserto do achado 2): fila + situação combinam por E. Quando os dois vêm, a situação
     // restringe o conjunto da fila; situação fora do conjunto da fila não casa nada.
@@ -651,8 +665,9 @@ export class ImpoundService {
 
     let periodStart = parseOptionalDate(query.period_start ?? query.periodStart, "periodStart");
     const periodEnd = parseOptionalDate(query.period_end ?? query.periodEnd, "periodEnd");
-    if (queue === "released" && periodField === "exit" && periodStart === undefined && periodEnd === undefined) {
-      periodStart = releasedWindowStart(new Date());
+    // A navegação pelo indicador fiscal usa o universo do resumo. Períodos explícitos continuam valendo.
+    if (queue === "released" && !nfseSituation && periodField === "exit" && periodStart === undefined && periodEnd === undefined) {
+      periodStart = releasedWindowStart(now);
     }
 
     const scope = await this.resolveScope(actor);
@@ -682,9 +697,11 @@ export class ImpoundService {
     const hasExitFilter = destinationType !== undefined || requestedKind !== undefined || yardDaysMin !== undefined || yardDaysMax !== undefined
       || (periodField === "exit" && (periodStart !== undefined || periodEnd !== undefined));
     const exitKinds = !hasExitFilter ? undefined : requestedKind === undefined ? queueKinds : queueKinds?.filter((kind) => kind === requestedKind);
-    const result = await this.repository.listProcesses({
+    const includeQueueTotals = readOptionalBoolean(query.queue_totals) === true;
+    const input: ListImpoundProcessInput = {
       tenantId: actor.tenantId,
       statuses,
+      ...(includeQueueTotals ? { includeQueueTotals } : {}),
       yardId: parseOptionalUuid(query.yard_id ?? query.yardId, "yardId"),
       profileId: parseOptionalUuid(query.profile_id ?? query.profileId, "profileId"),
       ...(branchId === undefined ? {} : { branchId }),
@@ -699,9 +716,9 @@ export class ImpoundService {
       ...(scope.organizationWide
         ? {}
         : {
-            allowedBranchIds: [...scope.branchIds],
+            allowedBranchIds: includeQueueTotals ? [] : [...scope.branchIds],
             allowedYardIds: [...scope.yardIds],
-            allowedProfileIds: [...scope.authorityIds],
+            allowedProfileIds: includeQueueTotals ? [] : [...scope.authorityIds],
           }),
       plate: parsePlate(query.plate ?? query.vehicle_plate),
       search: parseSearch(query.search ?? query.q),
@@ -721,12 +738,41 @@ export class ImpoundService {
       includeListColumns: true,
       limit: parseLimit(query.limit),
       offset: parseOffset(query.offset),
+    };
+    const fiscalProcesses = nfseSituation === undefined ? undefined
+      : statuses && !statuses.includes("RELEASED") ? []
+      : await this.filterNfseList(actor, input.yardId, now, nfseSituation);
+    const result = await this.repository.listProcesses({
+      ...input,
+      ...(fiscalProcesses === undefined ? {} : { processIds: fiscalProcesses.map(({ processId }) => processId) }),
     });
     const named = await this.withEntryBranchNamesMany(actor.tenantId, result.items);
-    const items = await this.withRestrictionAlerts(actor.tenantId, named);
+    let items = await this.withRestrictionAlerts(actor.tenantId, named);
+    if (canReadNfse && items.length > 0) {
+      const { projectNfseListProcess } = await import("../fiscal/nfse-read-list-row.js");
+      const releasedIds = items.filter(({ status }) => status === "RELEASED").map(({ id }) => id);
+      const fiscalRows = fiscalProcesses ?? await this.readNfseList(actor, input.yardId, now, releasedIds);
+      const byId = new Map(fiscalRows.map((process) => [process.processId, process]));
+      items = items.map((item) => {
+        const process = item.status === "RELEASED" ? byId.get(item.id) : undefined;
+        return { ...item, nfse: process ? projectNfseListProcess(process, now) : null };
+      });
+    }
     if (queue !== "awaiting_receipt" || items.length === 0) return { ...result, items };
     const pending = await this.repository.listLatestReceptionPending(actor.tenantId, items.map(({ id }) => id));
     return { ...result, items: items.map((item) => ({ ...item, receptionPending: pending.get(item.id) ?? null })) };
+  }
+
+  private async filterNfseList(actor: ImpoundActorContext, yardId: string | undefined, now: Date, situation: NfseListFilter) {
+    const { filterNfseListProcesses } = await import("../fiscal/nfse-read.service.js");
+    return filterNfseListProcesses(await this.readNfseList(actor, yardId, now), situation, now);
+  }
+
+  private async readNfseList(actor: ImpoundActorContext, yardId: string | undefined, now: Date, processIds?: readonly string[]) {
+    if (processIds?.length === 0) return [];
+    const { createDefaultFiscalDocumentService } = await import("../fiscal/fiscal-document.service.js");
+    const fiscal = await createDefaultFiscalDocumentService();
+    return fiscal.readNfseForImpoundList(actor, yardId, now, processIds);
   }
 
   async exitAggregates(actor: ImpoundActorContext, query: RawRecord): Promise<ImpoundExitAggregates> {

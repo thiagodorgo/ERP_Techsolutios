@@ -8,7 +8,7 @@ import test from "node:test";
 import pg from "pg";
 
 const migrations = new URL("../prisma/migrations/", import.meta.url);
-const migration = "20270110072100_billing_webhook_event_provenance";
+const migration = "20270110134700_billing_webhook_event_provenance";
 const sql = readFileSync(new URL(`${migration}/migration.sql`, migrations), "utf8").replaceAll("\r\n", "\n");
 const baseline = readFileSync(new URL("20260900000000_ass08_billing_outbox/migration.sql", migrations), "utf8");
 const tableDdl = baseline.match(/CREATE TABLE "billing_webhook_events" \([\s\S]+?CREATE INDEX "billing_webhook_events_status_received_at_idx"[^;]+;/)?.[0];

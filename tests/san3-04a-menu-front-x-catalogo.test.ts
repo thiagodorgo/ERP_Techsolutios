@@ -42,6 +42,13 @@ type NavByRole = Record<string, Group[]>;
 
 const ITEMS: Record<string, Item> = {};
 for (const m of sbText.matchAll(/const (\w+): NavItem = \{ label: "([^"]+)", path: "([^"]+)"/g)) ITEMS[m[1]] = { label: m[2], path: m[3] };
+// Itens de relatório: o caminho vem da constante exportada de report-navigation.access.ts (`path: X.path`).
+const reportNavText = read("frontend/src/modules/navigation/report-navigation.access.ts");
+for (const m of sbText.matchAll(/const (\w+): NavItem = \{ label: "([^"]+)", path: (\w+)\.path/g)) {
+  const path = reportNavText.match(new RegExp(`export const ${m[3]} = \\{\\s*path: "([^"]+)"`))?.[1];
+  if (!path) throw new Error(`caminho não resolvido: ${m[1]} (${m[3]}.path)`);
+  ITEMS[m[1]] = { label: m[2], path };
+}
 
 const GROUPS: Record<string, Group> = {};
 for (const m of sbText.matchAll(/const (G_\w+): NavGroup = \{\s*label: "([^"]+)",\s*items: \[([^\]]*)\]/g)) {
