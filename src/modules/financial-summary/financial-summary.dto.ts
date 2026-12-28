@@ -6,6 +6,16 @@ export function toFinancialSummaryDto(summary: FinancialSummary) {
   return {
     receivable: { ...summary.receivable },
     payable: { ...summary.payable },
+    fleet: {
+      competencia: summary.fleet.competencia,
+      monthAmount: summary.fleet.monthAmount,
+      openAmount: summary.fleet.openAmount,
+      bySource: summary.fleet.bySource.map(({ sourceType, monthAmount, openAmount }) => ({
+        sourceType,
+        monthAmount,
+        openAmount,
+      })),
+    },
     settledThisMonth: { ...summary.settledThisMonth },
     cash: { ...summary.cash },
     cheques: { ...summary.cheques },
