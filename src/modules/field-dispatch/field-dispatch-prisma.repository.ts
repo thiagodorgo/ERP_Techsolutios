@@ -2,6 +2,7 @@ import type { Prisma, PrismaClient } from "@prisma/client";
 import { findMobileStageReceipt, withMobileStageReceipt, type MobileStageReceiptInput, type MobileStageResult } from "./mobile-stage-receipt.js";
 
 import { setTenantRlsContext, withTenantRls } from "../../database/rls.js";
+import { markDispatchedByWorkOrder } from "../authority/authority-removal-queue.repository.js";
 import { workOrderAssignRepositoryForTx } from "../work-orders/work-order-scope.js";
 import { isUniqueViolationOf } from "../inventory/inventory-prisma.repository.js";
 import { deriveTowKmOnCompletion } from "../work-orders/work-order-prisma.repository.js";
@@ -430,7 +431,25 @@ export class RlsPrismaFieldDispatchRepository implements FieldDispatchRepository
     return this.prismaClient.$transaction(
       async (tx) => {
         await setTenantRlsContext(tx, input.dispatch.tenantId);
-        return new PrismaFieldDispatchRepository(tx).createWithEvent(input, hooks);
+        const repository = new PrismaFieldDispatchRepository(tx);
+        const { tenantId, workOrderId, status } = input.dispatch;
+        const beforeCommit = hooks?.beforeCommit;
+        if (!beforeCommit) return repository.createWithEvent(input, hooks);
+
+        // Hold the OS before inserting into the unique active-dispatch index. Claim holds
+        // the call first and backs out if the OS is already locked.
+        await tx.$queryRaw`
+          SELECT id FROM work_orders
+          WHERE tenant_id = ${tenantId}::uuid AND id = ${workOrderId}::uuid
+          FOR NO KEY UPDATE
+        `;
+        return repository.createWithEvent(input, {
+          ...hooks,
+          beforeCommit: async (dispatch, scope) => {
+            await beforeCommit(dispatch, scope);
+            if (status === "assigned") await markDispatchedByWorkOrder(tx, tenantId, workOrderId);
+          },
+        });
       },
       { timeout: FIELD_DISPATCH_HELD_TX_TIMEOUT_MS },
     );

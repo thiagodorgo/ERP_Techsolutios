@@ -47,6 +47,25 @@ export class AuthorityRemovalQueueController {
     return { data: await (await this.resolveService()).savePreference(actorOf(request), { alarmSound }) };
   }
 
+  async listClaims(request: Request) {
+    const actor = requireTenantContext(request);
+    const query = request.query as RawRecord;
+    const { claims } = await this.resolveService();
+    const { items, total, limit, offset } = await claims.list(actor, {
+      limit: Math.min(parseCount(query.limit, DEFAULT_LIMIT, 1, "limit"), MAX_LIMIT),
+      offset: parseCount(query.offset, 0, 0, "offset"),
+    });
+    return { body: { data: items, pagination: { total, limit, offset } } };
+  }
+
+  async claim(request: Request) {
+    const actor = requireTenantContext(request);
+    const callId = callIdOf(request);
+    const body = bodyOf(request);
+    const { claims } = await this.resolveService();
+    return { data: await claims.claim(actor, callId, body, body.client_action_id) };
+  }
+
   async get(request: Request) {
     return { data: await (await this.resolveService()).get(actorOf(request), callIdOf(request)) };
   }

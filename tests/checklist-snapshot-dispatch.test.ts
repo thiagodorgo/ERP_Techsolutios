@@ -4,6 +4,7 @@ import type { AddressInfo } from "node:net";
 import test from "node:test";
 
 import type { Tenant, User } from "../src/modules/core-saas/types/core-saas.types.js";
+import { FieldDispatchError } from "../src/modules/field-dispatch/field-dispatch.types.js";
 import { regraSemEfeito } from "./helpers/regra-de-publicacao.js";
 
 // Ω3-c — congela o snapshot do checklist na OS NO DESPACHO (FieldDispatch.create); entrega aditiva no
@@ -29,6 +30,37 @@ test("[congela no despacho] dispatch de OS com template publicado → checklistS
     assert.equal(snap.contract, "checklist_snapshot@2026-07-31.omega3c");
     assert.ok(Array.isArray(snap.template.items));
     assert.equal(snap.template.items[0].label, "O local esta seguro?");
+  });
+});
+
+test("[G-1] conflito de despacho devolve 409 e preserva a OS e a vistoria", async (t) => {
+  await withApi(async ({ baseUrl, seed }) => {
+    const { getMemoryFieldDispatchRepositoryForTests } = await import("../src/modules/field-dispatch/field-dispatch.service.js");
+    const { getMemoryWorkOrderRepositoryForTests } = await import("../src/modules/work-orders/work-order.service.js");
+    const tpl = await publishTemplate(baseUrl, headers(seed, "tenant_admin"), "Vistoria G-1");
+    const wo = await createWO(baseUrl, seed, { title: "OS G-1", checklistId: tpl.id });
+    const tenantId = seed.tenantA.id;
+    const orders = getMemoryWorkOrderRepositoryForTests();
+    const before = await orders.freezeChecklistSnapshot({
+      tenantId, workOrderId: wo.id, actorUserId: seed.techA.id, checklistSnapshot: null,
+    });
+    assert.ok(before);
+    assert.equal(before.updatedBy, seed.techA.id);
+    assert.equal(before.checklistSnapshot, null);
+    const links = await orders.listChecklists(tenantId, wo.id);
+    const conflict = t.mock.method(getMemoryFieldDispatchRepositoryForTests(), "createWithEvent", async () => {
+      throw new FieldDispatchError(409, "FIELD_DISPATCH_CONFLICT", "active_dispatch_exists", "Active dispatch.");
+    });
+
+    const response = await createDispatch(baseUrl, seed, wo.id, seed.techA.id);
+    assert.equal(response.status, 409, JSON.stringify(response.body));
+    assert.equal(response.body.error.reason, "active_dispatch_exists");
+    assert.equal(conflict.mock.callCount(), 1);
+    assert.deepEqual(await orders.findById(tenantId, wo.id), before);
+    assert.deepEqual(await orders.listChecklists(tenantId, wo.id), links);
+    const runs = await runsForWorkOrder(baseUrl, seed, wo.id);
+    assert.equal(runs.status, 200);
+    assert.deepEqual(runs.body.data, []);
   });
 });
 

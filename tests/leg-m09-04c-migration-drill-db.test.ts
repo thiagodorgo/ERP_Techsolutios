@@ -8,6 +8,8 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
+import { insertFilialSql } from "./helpers/yard-branch-seed.js";
+
 const connectionString = process.env.DATABASE_URL;
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const migration = "20270106174500_m09_04c_dispatch_one_active";
@@ -60,10 +62,16 @@ if (!connectionString) {
         "INSERT INTO users (tenant_id, name, email) VALUES ($1::uuid, 'one', $2) RETURNING id::text", tenant.id, `one-${slug}@example.com`);
       const [operator2] = await db.$queryRawUnsafe<Array<{ id: string }>>(
         "INSERT INTO users (tenant_id, name, email) VALUES ($1::uuid, 'two', $2) RETURNING id::text", tenant.id, `two-${slug}@example.com`);
+      const branchId = await insertFilialSql(db, tenant.id);
+      const yard = await db.yard.create({
+        data: { tenant_id: tenant.id, branch_id: branchId, name: "Pátio do drill", address: "Rua do drill" },
+      });
       const [order] = await db.$queryRawUnsafe<Array<{ id: string }>>(
-        "INSERT INTO work_orders (tenant_id, code, title) VALUES ($1::uuid, $2, 'drill') RETURNING id::text", tenant.id, slug);
+        "INSERT INTO work_orders (tenant_id, code, title, yard_id) VALUES ($1::uuid, $2, 'drill', $3::uuid) RETURNING id::text", tenant.id, slug, yard.id);
       const insert = (status: string) => db!.$queryRawUnsafe<Array<{ id: string }>>(
-        "INSERT INTO field_dispatches (tenant_id, work_order_id, operator_user_id, status) VALUES ($1::uuid, $2::uuid, $3::uuid, $4) RETURNING id::text",
+        `INSERT INTO field_dispatches (tenant_id, work_order_id, operator_user_id, status, created_by, accepted_at)
+         VALUES ($1::uuid, $2::uuid, $3::uuid, $4, $3::uuid, CASE WHEN $4 = 'accepted' THEN now() END)
+         RETURNING id::text`,
         tenant.id, order.id, operator1.id, status);
       await db.$executeRawUnsafe(`DROP INDEX "${index}"`);
       const [older] = await insert("assigned");
