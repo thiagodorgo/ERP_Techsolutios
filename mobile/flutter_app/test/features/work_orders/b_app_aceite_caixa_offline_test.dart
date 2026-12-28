@@ -29,13 +29,14 @@ FieldDispatchSummary _dispatch({String id = _dispatchId}) =>
 class _Remote implements FieldDispatchRemoteApi {
   List<FieldDispatchSummary> items = [_dispatch()];
   ApiError? inboxError;
+  bool complete = true;
 
   @override
   Future<({List<FieldDispatchSummary> items, bool complete})>
   fetchMine() async {
     final error = inboxError;
     if (error != null) throw error;
-    return (items: items, complete: true);
+    return (items: items, complete: complete);
   }
 
   @override
@@ -187,6 +188,33 @@ void main() {
 
     expect(await repository.loadInbox(), isEmpty);
     await expectPreserved(action);
+  });
+
+  test('T-07B-03: timeout após lista completa vazia não repõe a OS', () async {
+    final item = (await repository.loadInbox()).single;
+    final action = await accept(item.dispatch);
+    remote.items = [];
+    expect(await repository.loadInbox(), isEmpty);
+
+    const error = ApiTimeoutError();
+    remote.inboxError = error;
+    await expectLater(forSession().loadInbox(), throwsA(same(error)));
+    await expectPreserved(action);
+  });
+
+  test('T-07B-03: lista parcial e outra sessão preservam o cache', () async {
+    final item = (await repository.loadInbox()).single;
+    final action = await accept(item.dispatch);
+    remote.items = [];
+    expect(await forSession(tenantId: 'tenant-b').loadInbox(), isEmpty);
+    remote.complete = false;
+    expect(await repository.loadInbox(), isEmpty);
+
+    remote.inboxError = const ApiTimeoutError();
+    final cached = (await repository.loadInbox()).single;
+    expect(cached.dispatch.id, _dispatchId);
+    expect(cached.action?.clientActionId, action.clientActionId);
+    expect(cached.state, FieldDispatchViewState.queued);
   });
 
   for (final (status, ref, errorCode, state) in [

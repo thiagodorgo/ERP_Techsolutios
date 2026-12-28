@@ -165,9 +165,9 @@ class FieldDispatchRepository {
     final remote = _remote;
     if (remote == null) return const [];
 
-    final List<FieldDispatchSummary> dispatches;
+    final ({List<FieldDispatchSummary> items, bool complete}) result;
     try {
-      dispatches = (await remote.fetchMine()).items;
+      result = await remote.fetchMine();
     } on ApiError catch (error) {
       final transient = switch (error) {
         ApiNetworkError() || ApiTimeoutError() => true,
@@ -201,12 +201,19 @@ class FieldDispatchRepository {
       return _inboxItems(cached, actions);
     }
 
-    for (final dispatch in dispatches) {
-      if (dispatch.operatorUserId == userId) {
-        _lastKnown[_key(dispatch.id)] = dispatch;
-      }
+    final mine = <String, FieldDispatchSummary>{
+      for (final dispatch in result.items)
+        if (dispatch.operatorUserId == userId) _key(dispatch.id): dispatch,
+    };
+    if (result.complete) {
+      // Só uma lista completa confirma a ausência de uma OS desta sessão.
+      final sessionPrefix = _key('');
+      _lastKnown.removeWhere(
+        (key, _) => key.startsWith(sessionPrefix) && !mine.containsKey(key),
+      );
     }
-    return _inboxItems(dispatches, await _myActions(requireOwner: true));
+    _lastKnown.addAll(mine);
+    return _inboxItems(result.items, await _myActions(requireOwner: true));
   }
 
   bool _isUnconfirmedInboxState(FieldDispatchViewState state) =>
