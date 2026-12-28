@@ -144,7 +144,9 @@ test("organização nova só por rotas: três diárias, recebimento e saída", {
     document.set("document_type", "oficio");
     const attachment = accepted(await approver("POST", "/attachments", document), 201);
     accepted(await approver("POST", `${process}/release/approve`, { authority_reference: "OF-1", document_id: attachment.id }), 200);
-    accepted(await operator("POST", `${process}/release/consume`, {}), 200);
+    const latest = accepted(await operator("GET", `${process}/release`), 200);
+    assert.equal(typeof latest.version, "string");
+    accepted(await operator("POST", `${process}/release/consume`, { expected_version: latest.version }), 200);
     assert.equal(accepted(await operator("GET", process), 200).status, "RELEASED");
   } finally {
     t.mock.timers.reset();
