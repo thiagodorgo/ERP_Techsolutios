@@ -892,6 +892,13 @@ export async function applyLegacyM04Finance(
 ) {
   const { tenantId, actorUserId, projection, account, party, settlement } = input;
   const { direction, cents, issueDate, dueDate, document } = projection;
+  if (cents <= 0n || cents > BigInt(MAX_AMOUNT_CENTAVOS)
+    || (direction !== "receivable" && direction !== "payable")
+    || !m04FinancialDay(issueDate) || !m04FinancialDay(dueDate)
+    || (settlement && (!m04FinancialDay(settlement.paidOn)
+      || !["cash", "pix", "boleto", "card", "transfer"].includes(settlement.paymentMethod)))) {
+    return { kind: "hold", motive: "valor_invalido" } as const;
+  }
   const { actionId, claimActorId } = buildM04ClaimInput({ ...input, effect: "obligation" });
   const fingerprint = (amount: bigint) => digestM04([direction, amount.toString(), account.id, account.currency, party.id,
     issueDate, dueDate, document ?? null]);
@@ -960,8 +967,13 @@ export async function applyLegacyM04Finance(
         }
         throw error;
       }
+      const locked = await ctx.titles.findByIdForUpdate(tenantId, title.id);
+      if (!locked || locked.deletedAt || locked.status !== "open" || locked.accountId !== account.id
+        || locked.paidAmount !== 0 || locked.abatementAmount !== 0 || Math.round(locked.amount * 100) !== Number(current)) {
+        return { kind: "hold", motive: "caixa_ja_efetivado" } as const;
+      }
       const newEntry = await applyTitlePaymentInUnit(ctx, {
-        tenantId, userId: settlement.historicalAuthorId, title, account, amount: Number(settlement.cents) / 100,
+        tenantId, userId: settlement.historicalAuthorId, title: locked, account, amount: Number(settlement.cents) / 100,
         direction: direction === "receivable" ? "in" : "out", paymentMethod: settlement.paymentMethod,
         occurredAt: new Date(settlement.paidOn + "T00:00:00.000Z"), competencia: settlementPeriod,
         clientActionId: settlementActionId,

@@ -38,9 +38,12 @@ test("T-23/T-30/T-49/T-50/T-58/T-64: contas e baixas atravessam a unidade real e
     extractorVersion: "fixture", transformerVersion: "fixture", dictionaryVersion: "fixture",
     scope: "finance", columns: [], tables: [], manifest: {},
   } satisfies RunLegacyImportInput;
-  const prove: M04ProveSource = ({ origin }) => ({
+  const prove: M04ProveSource = ({ origin, row: source }) => ({
     accountState: { state: origin.sourceKey === "historical" ? "closed" : "open", isTest: origin.sourceKey === "test-marker" },
     accountProducer: { table: "bancos", sourceKey: "001" },
+    ...(origin.sourceKey === "open" && source.ct_valor === "150,00" && {
+      revisionProof: { id: "retificacao-confirmada-1", previousCents: "12512" },
+    }),
     ...(["receive", "pay", "overpay"].includes(origin.sourceKey) && {
       settlementProof: { author: { table: "usuarios", sourceKey: "autor-7" }, paymentMethod: "pix" },
     }),
@@ -172,4 +175,34 @@ test("T-23/T-30/T-49/T-50/T-58/T-64: contas e baixas atravessam a unidade real e
     && entry.amount.toFixed(2) === "125.12" && titles.some((title) => title.id === entry.title_id)));
   await service.run(actor(replayOperator.id), { ...input, sourceSnapshot: "segundo", transformerVersion: "dois" });
   assert.deepEqual(await snapshot(), before);
+  const neighbor = await admin.tenant.create({ data: { name: "Vizinha sintética", slug: "m04-neighbor-" + id } });
+  const neighborAccount = await admin.financialAccount.create({
+    data: { tenant_id: neighbor.id, name: "Conta vizinha sintética", kind: "bank", opening_balance: 900 },
+  });
+  const correctedRows = { ...rows, contas: [changeRow("open", { ct_valor: "150,00" })] };
+  const correction = {
+    ...input, sourceSnapshot: "retificacao-confirmada-1",
+    m04Projection: { ...input.m04Projection, rows: correctedRows, manifest: { ...input.m04Projection.manifest, contas: 1 } },
+  };
+  await service.run(actor(operator.id), correction);
+  const titleMap = maps.find(({ source_key, target_model }) => source_key === "open" && target_model === "FinancialTitle");
+  assert.ok(titleMap);
+  const target = await admin.financialTitle.findFirstOrThrow({ where: { ...where, id: titleMap.target_id } });
+  assert.equal(target.amount.toFixed(2), "150.00", "T-62: correção preserva o destino e atualiza o valor");
+  const changes = await admin.financialTitleChange.findMany({ where: { ...where, title_id: target.id, kind: "updated" } });
+  assert.equal(changes.length, 1);
+  assert.deepEqual((changes[0]!.changes as { amount: unknown }).amount, { from: 125.12, to: 150 });
+  const revisionLink = await admin.legacyRecordMap.findFirst({ where: {
+    ...where, target_model: "FinancialTitleChange", target_id: changes[0]!.id,
+  } });
+  assert.ok(revisionLink);
+  await service.run(actor(replayOperator.id), { ...correction, sourceSnapshot: "replay-da-retificacao" });
+  assert.equal(await admin.financialTitleChange.count({ where: { ...where, title_id: target.id, kind: "updated" } }), 1);
+  const [finalLaunches, finalTitles, finalEntries] = await snapshot();
+  assert.deepEqual(finalLaunches, launches);
+  assert.deepEqual(finalEntries, entries);
+  assert.deepEqual(finalTitles.map(({ id }) => id), titles.map(({ id }) => id));
+  assert.deepEqual(await admin.financialAccount.findUniqueOrThrow({ where: { id: neighborAccount.id } }), neighborAccount);
+  assert.equal(await admin.financialTitle.count({ where: { tenant_id: neighbor.id } }), 0);
+  assert.equal(await admin.financialEntry.count({ where: { tenant_id: neighbor.id } }), 0);
 });
