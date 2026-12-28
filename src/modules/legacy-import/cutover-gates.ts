@@ -67,7 +67,8 @@ function matchesCutoverIdentity(origin: CutoverIdentity, current: CutoverIdentit
 
 function evaluateCutoverOrigins(stage?: CutoverStage, origins?: CutoverOrigins, evidence: Partial<Record<CutoverGateId, GateEvidence>> = {}): CutoverGateReport {
   const identity = origins && isCutoverIdentity(origins.identity) ? origins.identity : undefined;
-  const counts = identity && origins?.reconciliation ? collectReconciliation(identity, origins.reconciliation, evidence) : undefined;
+  const counts = identity && origins && (origins.reconciliation || origins.expectedReconciliationVersions)
+    ? collectReconciliation(identity, origins, evidence) : undefined;
   const gates = {} as Record<CutoverGateId, CutoverGateResult>;
   const blockers: string[] = [];
   for (const id of Object.keys(CUTOVER_GATE_ORIGINS) as CutoverGateId[]) {
@@ -101,17 +102,24 @@ function publicIdentity(identity: CutoverIdentity | undefined): Omit<CutoverIden
 
 function collectReconciliation(
   identity: CutoverIdentity,
-  origin: NonNullable<CutoverOrigins["reconciliation"]>,
+  { reconciliation, expectedReconciliationVersions }: CutoverOrigins,
   evidence: Partial<Record<CutoverGateId, GateEvidence>>,
 ): PublicCutoverCounts | undefined {
   const invalid = { valid: false, material: null };
   evidence.gate_03 = evidence.gate_04 = evidence.gate_05 = invalid;
 
-  const snapshots = "batchId" in origin ? [origin] : origin;
+  if (!reconciliation) return;
+  const snapshots = "batchId" in reconciliation ? [reconciliation] : reconciliation;
   if (!snapshots.length || snapshots.some((snapshot) => snapshot.batchId !== identity.batch_ref)) return;
   try {
     const versions = snapshots.map((snapshot) => ({ snapshot, report: reconcileLegacySnapshot(snapshot) }));
-    if (new Set(versions.map(({ report }) => report.version)).size !== versions.length) return;
+    const received = new Set(versions.map(({ report }) => report.version));
+    if (received.size !== versions.length) return;
+    if (expectedReconciliationVersions !== undefined) {
+      const expected = new Set(expectedReconciliationVersions);
+      if (expected.size !== expectedReconciliationVersions.length || expected.size !== received.size ||
+          ![...received].every((version) => expected.has(version))) return;
+    }
 
     const money = versions.filter(({ snapshot }) => snapshot.money.length > 0);
     const fiscal = versions.filter(({ snapshot }) => snapshot.fiscal.length > 0);
@@ -132,8 +140,11 @@ function collectReconciliation(
       material: single ? first.counts : versions.map(({ report }) => [report.version, report.integritySha256]),
     };
 
-    // A origem principal fornece os totais públicos. Somar versões contaria as mesmas linhas duas vezes.
-    const tables = first.counts.tables;
+    // A origem histórica tem precedência quando o lote também inclui geografia.
+    const primary = versions.find(({ report }) => report.version === "legacy_reconciliation@1")
+      ?? versions.find(({ report }) => report.version === "legacy_reconciliation@2");
+    if (!primary) return;
+    const tables = primary.report.counts.tables;
     return {
       source_count: tables.reduce((sum, table) => sum + BigInt(table.sourceCount), 0n).toString(),
       target_count: tables.reduce((sum, table) => sum + BigInt(table.preservedCount), 0n).toString(),
