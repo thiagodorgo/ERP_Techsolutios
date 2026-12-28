@@ -84,3 +84,23 @@ test("T-22 aplicativo completo mantém a Frota fechada para operador", async () 
   }
 });
 
+
+test("T-21 a rota de cadastro preserva sua ordem anterior", async () => {
+  const { grantFleetScreensForRouteTests } = await import("./helpers/fleet-screen-test-grants.js");
+  const { createVehicleRouter } = await import("../src/modules/vehicles/vehicle.routes.js");
+  grantFleetScreensForRouteTests();
+  const api = express();
+  api.use(createVehicleRouter(async () => service));
+  const srv = api.listen(0, "127.0.0.1");
+  await new Promise<void>((resolve) => srv.once("listening", resolve));
+  try {
+    const response = await fetch(`http://127.0.0.1:${(srv.address() as AddressInfo).port}/vehicles?limit=100`, { headers: headers("manager") });
+    assert.equal(response.status, 200);
+    const body = await response.json() as any;
+    const earlierOrder = await repository.list({ tenantId, limit: 100, offset: 0 });
+    assert.deepEqual(body.items.map((item: any) => item.id), earlierOrder.items.map((item) => item.id));
+    assert.notEqual(body.items[0].plate, "AAA0001");
+  } finally {
+    await new Promise<void>((resolve, reject) => srv.close((error) => error ? reject(error) : resolve()));
+  }
+});
