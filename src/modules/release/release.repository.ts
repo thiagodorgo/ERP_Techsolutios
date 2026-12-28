@@ -88,6 +88,9 @@ export interface ReleaseRepository {
   loadReleaseRequirements(tenantId: string, processId: string): Promise<readonly RequirementSnapshot[] | undefined>;
   // Liberação EM CURSO (IN_PROGRESS|AUTHORIZED) do processo + seus checks.
   getActiveReleaseView(tenantId: string, processId: string): Promise<ReleaseView | undefined>;
+  // SÓ CONSULTA (ficha e termo): a liberação em curso ou, sem ela, a última concluída que não foi revogada depois da
+  // saída. Escrita, autoridade, pagamento e documento de saída seguem em getActiveReleaseView.
+  getReleaseViewForReading(tenantId: string, processId: string): Promise<ReleaseView | undefined>;
   hasActiveRelease(tenantId: string, processId: string): Promise<boolean>;
   hasActiveRenajud(tenantId: string, processId: string): Promise<boolean>;
   findReleaseById(tenantId: string, releaseId: string): Promise<ImpoundRelease | undefined>;
@@ -301,6 +304,16 @@ export class InMemoryReleaseRepository implements ReleaseRepository {
     );
     if (!release) return undefined;
     return { release, checks: this.checksFor(tenantId, release.id) };
+  }
+
+  async getReleaseViewForReading(tenantId: string, processId: string): Promise<ReleaseView | undefined> {
+    const active = await this.getActiveReleaseView(tenantId, processId);
+    if (active) return active;
+    const completed = this.releases
+      .filter((item) => item.tenantId === tenantId && item.processId === processId && item.status === "COMPLETED"
+        && !this.reversals.some((reversal) => reversal.tenantId === tenantId && reversal.releaseId === item.id))
+      .sort((left, right) => (right.releasedAt?.getTime() ?? 0) - (left.releasedAt?.getTime() ?? 0) || right.createdAt.getTime() - left.createdAt.getTime())[0];
+    return completed ? { release: completed, checks: this.checksFor(tenantId, completed.id) } : undefined;
   }
 
   async hasActiveRelease(tenantId: string, processId: string): Promise<boolean> {

@@ -503,7 +503,8 @@ export type ReleaseStage =
 export function resolveReleaseStage(status: ImpoundStatus, release: ReleaseDto | null): ReleaseStage {
   if (status === "RELEASED") return "completed";
   if (status === "RELEASED_FOR_REPAIR") return "for_repair_out";
-  if (status === "RELEASE_IN_PROGRESS") return "standard";
+  // A liberação já lida como concluída vale mais que a ficha ainda não relida: nunca oferece concluir de novo.
+  if (status === "RELEASE_IN_PROGRESS") return release?.status === "COMPLETED" ? "completed" : "standard";
   if (status === "ACTIVE_CUSTODY") return release && release.kind === "FOR_REPAIR" ? "for_repair_prep" : "start";
   return "unavailable";
 }

@@ -339,8 +339,8 @@ function ProcessReleasePanel({
       const changed = err instanceof ReleaseActionError ? err.conflict : undefined;
       if (changed && isCard(scope)) {
         const current = await reload(true);
-        // `null`: a liberação deixou de estar em andamento, e o painel já mostra a etapa nova.
-        return current === null || (current && current.id !== release?.id) ? { saved: false } : { saved: false, conflict: { ...changed, current: current ?? null } };
+        // `null` ou concluída: a liberação deixou de estar em andamento, e o painel já mostra a etapa nova.
+        return current === null || (current && (current.id !== release?.id || current.status === "COMPLETED")) ? { saved: false } : { saved: false, conflict: { ...changed, current: current ?? null } };
       }
       const message = changed
         ? releaseStaleMessage(changed.changedFields)
@@ -640,7 +640,11 @@ function ProcessReleasePanel({
               vehicle={[process.vehiclePlate ?? "Sem placa", process.vehicleBrand, process.vehicleModel].filter(Boolean).join(" · ")}
               canRevoke={canRevokeExit}
               returnProcessId={returnProcessId}
-              onChanged={onDone}
+              onChanged={() => {
+                // Revogada, a saída perde o comprovante: a liberação é relida junto com a ficha.
+                void reload(true);
+                onDone();
+              }}
             />
           </div>
         ) : null}

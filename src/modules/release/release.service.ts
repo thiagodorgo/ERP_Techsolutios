@@ -237,7 +237,7 @@ export class ReleaseService {
       throw new ReleaseError(404, "RELEASE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
     }
     this.assertScopedToProcess(scope, { yardId: process.yardId, authorityId: process.profileId });
-    const view = await this.repository.getActiveReleaseView(termTenantId, normalizedId);
+    const view = await this.repository.getReleaseViewForReading(termTenantId, normalizedId);
     if (!view) {
       throw new ReleaseError(404, "RELEASE_NOT_FOUND", "release_not_found", "No release in progress for this process.");
     }
@@ -397,7 +397,7 @@ export class ReleaseService {
     );
   }
 
-  // GET /impound-processes/:id/release — a liberação EM CURSO + checklist (impound:read).
+  // GET /impound-processes/:id/release — a liberação em curso, ou a que já saiu, + checklist (impound:read).
   async get(actor: { tenantId: string; userId?: string; permissions?: readonly string[] }, processId: string): Promise<ReleaseView> {
     const scope = await this.requireScope(actor);
     const normalizedId = parseRequiredUuid(processId, "processId");
@@ -406,7 +406,7 @@ export class ReleaseService {
       throw new ReleaseError(404, "RELEASE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
     }
     this.assertScopedToProcess(scope, { yardId: process.yardId, authorityId: process.profileId });
-    const view = await this.repository.getActiveReleaseView(actor.tenantId, normalizedId);
+    const view = await this.repository.getReleaseViewForReading(actor.tenantId, normalizedId);
     if (!view) {
       throw new ReleaseError(404, "RELEASE_NOT_FOUND", "release_not_found", "No release in progress for this process.");
     }
