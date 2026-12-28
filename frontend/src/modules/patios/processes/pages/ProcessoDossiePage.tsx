@@ -84,7 +84,7 @@ export function ProcessoDossiePage() {
   const canUpdate = can("impound:update");
   const canLinkServiceOrder = permissions.includes("impound:update");
   const canInspect = can("impound:inspect");
-  const canOpenServiceOrder = can("work_orders:read");
+  const canOpenServiceOrder = permissions.includes("work_orders:read");
   const canNotify = can("impound:notify");
   // B-LEG-M01-13 (13b) — o cartão da consulta externa só existe para quem tem a permissão (o backend segue a autoridade:
   // escopo de pátio/autoridade fora → 403/404, que o painel mostra como "Acesso não permitido").

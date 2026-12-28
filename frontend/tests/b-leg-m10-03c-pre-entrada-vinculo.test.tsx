@@ -351,3 +351,24 @@ for (const scenario of [
     } finally { await m.unmount(); }
   });
 }
+
+for (const literal of [false, true]) for (const target of ["modal", "ficha"]) {
+  test(`atalhos OS: plataforma ${literal ? "com" : "sem"} work_orders:read no ${target}`, async () => {
+    reset();
+    const permissions = ["impound:read", "impound:update", "platform:tenants:read", ...(literal ? ["work_orders:read"] : [])];
+    const m = await mountPage(PATH, permissions);
+    try {
+      await click(m, "Vincular OS");
+      await pick(m, "OS-0005");
+      const links = () => elements(m.container, (el) => el.localName === "a" && text(el).includes("Abrir a OS"));
+      if (target === "modal") {
+        assert.equal(links().length, literal ? 1 : 0, "atalho da escolha");
+        return;
+      }
+      const submit = buttons(m, "Vincular OS").at(-1)!;
+      await act(async () => (propsOf(submit).onClick as () => void)());
+      await settle();
+      assert.equal(links().length, literal ? 1 : 0, "atalho da ficha vinculada");
+    } finally { await m.unmount(); }
+  });
+}
