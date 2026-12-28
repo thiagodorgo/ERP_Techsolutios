@@ -6,6 +6,7 @@ import { endOfBusinessDay } from "../../config/business-time.js";
 import { setTenantRlsContext, withTenantRls } from "../../database/rls.js";
 import { canAccessRequiredYard, resolveActorAccessScope, resolveEffectiveActorAccessScope, type EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
 import { resolveCanonicalUserAccessScopes } from "../core-saas/repositories/user-access-scope.repository.js";
+import { enqueueAuctionLotRestrictionNotice } from "../auction/auction-lot-restriction-outbox.js";
 import { nextM01CalendarDay } from "../legacy-import/contracts/m01-load-contract.js";
 import { resolveLegacyWallClock } from "../legacy-import/legacy-wall-clock.js";
 import { buildChargeEventPayload, chargeEventType, type ChargeRepository } from "../charging/charge.repository.js";
@@ -949,6 +950,9 @@ export class PrismaImpoundRepository implements ImpoundRepository {
       action: "impound.legal_restriction.created", entity: "process_legal_restriction", entity_id: row.id,
       metadata: { type: input.type, origin: input.origin },
     } });
+    await enqueueAuctionLotRestrictionNotice(this.client, {
+      tenantId: input.tenantId, processId: input.processId, restrictionId: row.id, type: input.type,
+    });
     return mapLegalRestriction(row);
   }
 
