@@ -47,7 +47,8 @@ export class PrismaAuctionLotPublicRepository implements AuctionLotPublicReposit
   }
   async countDownload(tenantId: string, tokenId: string): Promise<boolean> {
     const count = await withTenantRls(this.client, tenantId, (tx) => tx.$executeRaw`
-      UPDATE auction_lot_dispatch_tokens SET download_count=download_count+1
+      UPDATE auction_lot_dispatch_tokens
+         SET download_count=download_count+1, downloaded_at=clock_timestamp()
        WHERE tenant_id=${tenantId}::uuid AND id=${tokenId}::uuid AND kind='DOWNLOAD'
          AND revoked_at IS NULL AND expires_at > now()
     `);

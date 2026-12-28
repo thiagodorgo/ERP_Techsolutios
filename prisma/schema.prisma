@@ -7962,6 +7962,7 @@ model AuctionLotDispatchToken {
   token_hash  String
   expires_at  DateTime  @db.Timestamptz(6)
   download_count Int       @default(0)
+  downloaded_at DateTime? @db.Timestamptz(6)
   used_at     DateTime? @db.Timestamptz(6)
   revoked_at  DateTime? @db.Timestamptz(6)
   created_at  DateTime  @default(now()) @db.Timestamptz(6)

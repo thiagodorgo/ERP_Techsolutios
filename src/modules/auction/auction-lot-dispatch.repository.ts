@@ -34,7 +34,7 @@ export interface AuctionLotDispatchRepository {
 // undefined (a rota GET responde 404 event_not_found) e o POST é born-blocked na rota. Honesta
 // para dev; o comportamento real das tabelas RLS-FORCE é provado pelos testes DB-gated.
 export class InMemoryAuctionLotDispatchRepository implements AuctionLotDispatchRepository {
-  private readonly dispatches = new Map<string, AuctionLotDispatchListItem & { tenantId: string }>();
+  private readonly dispatches = new Map<string, Omit<AuctionLotDispatchListItem, "downloadedAt"> & { tenantId: string }>();
 
   async findEvent(_tenantId: string, _eventId: string): Promise<{ id: string; branchId: string | null } | undefined> {
     return undefined;
@@ -71,6 +71,7 @@ export class InMemoryAuctionLotDispatchRepository implements AuctionLotDispatchR
         recipientEmail,
         status,
         itemCount,
+        downloadedAt: null,
         createdAt,
         updatedAt,
       }));
