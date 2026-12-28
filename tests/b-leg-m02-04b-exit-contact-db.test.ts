@@ -1,0 +1,249 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import type { Server } from "node:http";
+import test from "node:test";
+
+import type { PrismaClient } from "@prisma/client";
+
+import { closeServer, createEphemeralRole, getBaseUrl, requestJson, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
+import { ensurePermission } from "./helpers/db-permissions.js";
+import { ensureSharedGlobalRole } from "./helpers/shared-global-roles.js";
+
+const INITIAL_PHONE = "11900000001";
+const CORRECTED_PHONE = "11900000002";
+const RECIPIENT_NAME = "Retirante de teste";
+
+async function seedCompletedExit(db: PrismaClient) {
+  const tag = randomUUID();
+  const tenant = await db.tenant.create({
+    data: { name: "Organização de teste", slug: `exit-contact-${tag}`, modules: ["dashboard", "patios", "tenant_checklist"] },
+  });
+  const tenantId = tenant.id;
+  const actor = await db.user.create({
+    data: { tenant_id: tenantId, name: "Gestor de teste", email: `gestor-${tag}@example.invalid`, status: "active" },
+  });
+  await db.userAccessScope.create({
+    data: { tenant_id: tenantId, user_id: actor.id, scope_type: "ORGANIZATION", created_by: actor.id, updated_by: actor.id },
+  });
+  const yard = await db.yard.create({
+    data: { tenant_id: tenantId, name: "Pátio de teste", address: "Rua de teste", timezone: "America/Sao_Paulo" },
+  });
+  const [profile] = await db.$queryRaw<{ id: string }[]>`
+    INSERT INTO jurisdiction_profiles (tenant_id, name, scope)
+    VALUES (${tenantId}::uuid, 'Perfil de teste', 'PUBLIC_AGREEMENT') RETURNING id
+  `;
+  const frozenAt = new Date();
+  const [process] = await db.$queryRaw<{ id: string }[]>`
+    INSERT INTO impound_processes (
+      tenant_id, profile_id, yard_id, origin_authority, vehicle_unidentified, unidentified_reason,
+      status, entered_at, frozen_at, custody_seq_head, custody_hash_head
+    )
+    VALUES (
+      ${tenantId}::uuid, ${profile.id}::uuid, ${yard.id}::uuid, 'Autoridade', true, 'Sem placa',
+      'RELEASE_IN_PROGRESS', ${frozenAt}, ${frozenAt}, 1, ${"a".repeat(64)}
+    ) RETURNING id
+  `;
+  await db.custodyEvent.create({
+    data: {
+      tenant_id: tenantId, process_id: process.id, seq: 1, type: "STATUS_CHANGE",
+      payload: { from: null, to: "IN_REMOVAL" }, occurred_at: frozenAt, prev_hash: "b".repeat(64), hash: "a".repeat(64),
+    },
+  });
+  const [party] = await db.$queryRaw<{ id: string }[]>`
+    INSERT INTO parties (tenant_id, kind, display_name, document_type, identity_confidence)
+    VALUES (${tenantId}::uuid, 'PERSON', ${RECIPIENT_NAME}, 'NONE', 'PROVISIONAL') RETURNING id
+  `;
+  const release = await db.impoundRelease.create({
+    data: {
+      tenant_id: tenantId, process_id: process.id, kind: "STANDARD", status: "AUTHORIZED",
+      authority_approved_by: actor.id, authority_approved_at: frozenAt, created_at: frozenAt,
+      recipient_party_id: party.id, recipient_name: RECIPIENT_NAME, recipient_phone: INITIAL_PHONE,
+      recipient_street: "Rua de teste", recipient_number: "10", recipient_city: "São Paulo", recipient_state: "SP",
+    },
+  });
+  await db.releaseRequirementCheck.create({
+    data: { tenant_id: tenantId, release_id: release.id, code: "YARD_EXIT_INSPECTION", label: "Vistoria de saída", required: true, satisfied: false },
+  });
+  await db.processCharge.create({
+    data: { tenant_id: tenantId, process_id: process.id, kind: "REMOVAL", quantity: 1, unit_amount: 10, total_amount: 10, settled_at: frozenAt },
+  });
+
+  const template = await db.checklistTemplate.create({
+    data: { tenant_id: tenantId, name: "Saída de teste", type: "custom", status: "published", version: 1, schema: {}, published_at: frozenAt },
+  });
+  const component = await db.checklistTemplateComponent.create({
+    data: {
+      tenant_id: tenantId, template_id: template.id, component_key: "vi_assinatura_responsavel", type: "signature",
+      label: "Assinatura de quem retira", required: true, order_index: 0, config: { signatureRole: "responsible" },
+      validation_rules: {}, visibility_rules: {},
+    },
+  });
+  const run = await db.checklistRun.create({
+    data: {
+      tenant_id: tenantId, template_id: template.id, template_version: 1, related_entity_type: "impound_process",
+      related_entity_id: process.id, role: "custody_exit", status: "completed",
+      started_at: frozenAt, started_by: actor.id,
+    },
+  });
+  await db.impoundProcessChecklistLink.create({
+    data: { tenant_id: tenantId, process_id: process.id, checklist_run_id: run.id, link_source: "AUTO", created_by: actor.id },
+  });
+  const attachment = await db.checklistAttachment.create({
+    data: {
+      tenant_id: tenantId, run_id: run.id, component_id: component.id,
+      file_url: `storage://assinatura-${tag}.png`, file_name: "assinatura.png", mime_type: "image/png", metadata: {},
+    },
+  });
+  const metadata = { recipientPartyId: party.id, recipientVersion: 0 };
+  await db.checklistRunAnswer.create({
+    data: {
+      tenant_id: tenantId, run_id: run.id, component_id: component.id, metadata,
+      value: { status: "signed", role: "responsible", name: RECIPIENT_NAME, attachmentId: attachment.id },
+    },
+  });
+  await db.checklistAcknowledgement.create({
+    data: { tenant_id: tenantId, run_id: run.id, acknowledged_by: actor.id, message: "Ciente", metadata },
+  });
+
+  return { tenantId, actor, processId: process.id, releaseId: release.id, partyId: party.id, runId: run.id };
+}
+
+test("T-22 corrigir só o telefone preserva a assinatura e a ciência no consume", async (t) => {
+  const url = process.env.DATABASE_URL;
+  assert.ok(url, "Defina DATABASE_URL para o PostgreSQL descartável.");
+  process.env.NODE_ENV = "test";
+  process.env.CORE_SAAS_PERSISTENCE = "prisma";
+  process.env.JWT_SECRET ??= "dev-only-change-me";
+  process.env.LOG_LEVEL ??= "silent";
+
+  const { createPrismaClient } = await import("../src/database/pg-connection.js");
+  const adminUrl = process.env.ADMIN_DATABASE_URL ?? url;
+  const admin = createPrismaClient(adminUrl);
+  const globals = globalThis as { prisma?: PrismaClient };
+  let authorizationOwner: { tenant_id: string; user_id: string } | undefined;
+  let runtimeRole: EphemeralRole | undefined;
+  let server: Server | undefined;
+  t.after(async () => {
+    try {
+      if (server) await closeServer(server);
+    } finally {
+      delete globals.prisma;
+      try {
+        await runtimeRole?.drop();
+      } finally {
+        try {
+          if (authorizationOwner) {
+            await admin.$transaction([
+              admin.userPermissionGrant.deleteMany({ where: authorizationOwner }),
+              admin.userRoleAssignment.deleteMany({ where: authorizationOwner }),
+            ]);
+          }
+        } finally {
+          await admin.$disconnect();
+        }
+      }
+    }
+  });
+  const ctx = await seedCompletedExit(admin);
+  const owner = { tenant_id: ctx.tenantId, user_id: ctx.actor.id };
+  authorizationOwner = owner;
+
+  // O papel é compartilhado. As permissões deste cenário pertencem só ao ator sintético.
+  const tenantAdmin = await ensureSharedGlobalRole(admin, { key: "tenant_admin" });
+  const permissions = await Promise.all(
+    ["impound:read", "release:process", "impound:transition"].map((key) => ensurePermission(admin, key)),
+  );
+  await admin.$transaction([
+    admin.userRoleAssignment.create({ data: { ...owner, role_id: tenantAdmin.id } }),
+    admin.userPermissionGrant.createMany({
+      data: permissions.map(({ id }) => ({
+        ...owner,
+        permission_id: id,
+        effect: "allow",
+        reason: "Ações da liberação no teste sintético",
+        created_by: ctx.actor.id,
+        updated_by: ctx.actor.id,
+      })),
+    }),
+  ]);
+
+  const role = await createEphemeralRole(admin, adminUrl, createPrismaClient);
+  runtimeRole = role;
+  globals.prisma = role.client;
+  const [{ createApp }, { PrismaCoreSaasService }, { PrismaCoreSaasStore }, { signAccessToken }, { RlsPrismaReleaseRepository }] =
+    await Promise.all([
+      import("../src/app.js"),
+      import("../src/modules/core-saas/services/prisma-core-saas.service.js"),
+      import("../src/modules/core-saas/store/prisma-core-saas.store.js"),
+      import("../src/modules/auth/services/jwt.service.js"),
+      import("../src/modules/release/release-prisma.repository.js"),
+    ]);
+  const core = new PrismaCoreSaasService(new PrismaCoreSaasStore(role.client), role.client);
+  server = createApp(core).listen(0, "127.0.0.1");
+  const baseUrl = await getBaseUrl(server);
+
+  const token = await signAccessToken({
+    user_id: ctx.actor.id, tenant_id: ctx.tenantId, email: ctx.actor.email, roles: ["tenant_admin"],
+  });
+  const path = `/api/v1/impound-processes/${ctx.processId}/release`;
+  const request = (suffix: string, body?: Record<string, unknown>) =>
+    requestJson(baseUrl, path + suffix, { method: body ? "POST" : "GET", headers: { authorization: `Bearer ${token}` }, body });
+  const repo = new RlsPrismaReleaseRepository(role.client);
+  const readRecipientVersion = () => repo.readRecipientVersion(ctx.tenantId, ctx.processId, ctx.releaseId);
+  const countRecipientChanges = () => admin.custodyEvent.count({
+    where: { tenant_id: ctx.tenantId, process_id: ctx.processId, type: "RELEASE_RECIPIENT_CHANGED" },
+  });
+  const readRecipient = () => admin.impoundRelease.findUniqueOrThrow({
+    where: { id: ctx.releaseId },
+    select: {
+      recipient_party_id: true, recipient_name: true, recipient_document: true, recipient_phone: true,
+      recipient_street: true, recipient_number: true, recipient_city: true, recipient_state: true,
+    },
+  });
+  const readProof = async () => {
+    const where = { tenant_id: ctx.tenantId, run_id: ctx.runId };
+    const signature = await admin.checklistRunAnswer.findMany({ where, orderBy: { id: "asc" } });
+    const acknowledgement = await admin.checklistAcknowledgement.findMany({ where, orderBy: { id: "asc" } });
+    return { signature, acknowledgement };
+  };
+  const readReadyReleaseVersion = async () => {
+    const current = await request("");
+    assert.equal(current.status, 200, JSON.stringify(current.body));
+    const checks = current.body.checks as { code: string; required: boolean; satisfied: boolean }[];
+    const exit = checks.find((check) => check.code === "YARD_EXIT_INSPECTION");
+    assert.equal(exit?.required, true, "o consume depende da vistoria de saída");
+    assert.equal(exit.satisfied, true, "a assinatura e a ciência existentes satisfazem a vistoria");
+    const release = current.body.data as { id?: string; version?: string };
+    assert.equal(release.id, ctx.releaseId);
+    assert.equal(typeof release.version, "string");
+    assert.ok(release.version);
+    return release.version;
+  };
+
+  const before = await readRecipient();
+  assert.equal(before.recipient_party_id, ctx.partyId);
+  assert.equal(before.recipient_phone, INITIAL_PHONE);
+  const version = await readRecipientVersion();
+  const changes = await countRecipientChanges();
+  assert.equal(version, 0);
+  assert.equal(changes, 0);
+  const proof = await readProof();
+  assert.equal(proof.signature.length, 1);
+  assert.equal(proof.acknowledgement.length, 1);
+
+  const corrected = await request("/recipient", {
+    expected_version: await readReadyReleaseVersion(),
+    recipient_phone: CORRECTED_PHONE,
+  });
+  assert.equal(corrected.status, 200, JSON.stringify(corrected.body));
+  assert.deepEqual(await readRecipient(), { ...before, recipient_phone: CORRECTED_PHONE });
+  assert.equal(await readRecipientVersion(), version, "telefone não muda a versão da prova do retirante");
+  assert.equal(await countRecipientChanges(), changes, "telefone não registra troca na cadeia de custódia");
+  assert.deepEqual(await readProof(), proof);
+
+  const consumed = await request("/consume", { expected_version: await readReadyReleaseVersion() });
+  assert.equal(consumed.status, 200, JSON.stringify(consumed.body));
+  assert.equal((consumed.body.data as { status: string }).status, "COMPLETED");
+  const released = await admin.impoundProcess.findUniqueOrThrow({ where: { id: ctx.processId }, select: { status: true } });
+  assert.equal(released.status, "RELEASED");
+});
