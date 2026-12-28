@@ -6,13 +6,21 @@ import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
 import 'package:drift/native.dart';
+import 'package:erp_techsolutions_mobile/core/auth/auth_notifier.dart';
+import 'package:erp_techsolutions_mobile/core/bootstrap/bootstrap_repository.dart';
 import 'package:erp_techsolutions_mobile/core/evidence/evidence_blob_store.dart';
 import 'package:erp_techsolutions_mobile/core/evidence/evidence_picker.dart';
 import 'package:erp_techsolutions_mobile/core/local_db/app_database.dart';
+import 'package:erp_techsolutions_mobile/core/local_db/database_provider.dart';
 import 'package:erp_techsolutions_mobile/core/local_db/drift_yard_entry_photo_store.dart';
+import 'package:erp_techsolutions_mobile/core/network/connectivity_repository.dart';
+import 'package:erp_techsolutions_mobile/core/sync/auto_sync_coordinator.dart';
 import 'package:erp_techsolutions_mobile/features/checklists/data/yard_entry_photo_upload.dart';
 import 'package:erp_techsolutions_mobile/features/checklists/domain/yard_entry_photo.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+import '../../capturas/captura_helper.dart';
 
 const _ana = (tenantId: 'org-1', userId: 'ana');
 const _bia = (tenantId: 'org-1', userId: 'bia');
@@ -127,6 +135,11 @@ _Aparelho _novo() {
   final db = AppDatabase.openInMemory();
   addTearDown(db.close);
   return _Aparelho(db);
+}
+
+class _ComRede extends NetworkStatusNotifier {
+  @override
+  NetworkStatus build() => NetworkStatus.online;
 }
 
 void main() {
@@ -413,6 +426,53 @@ void main() {
       expect(await outro.blobs.load(sobra), isNull);
     },
   );
+
+  test('a sincronização do app envia as fotos da entrada da sessão viva, e só '
+      'delas', () async {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    final aparelho = _novo();
+    final container = ProviderContainer(
+      overrides: [
+        authStateProvider.overrideWith(AparFakeAuth.new),
+        bootstrapSessionProvider.overrideWith(
+          (_) async => aparSession(send: false),
+        ),
+        appDatabaseProvider.overrideWithValue(aparelho.db),
+        evidenceBlobStoreProvider.overrideWithValue(aparelho.blobs),
+        yardEntryPhotoApiProvider.overrideWithValue(aparelho._api),
+        networkStatusProvider.overrideWith(_ComRede.new),
+      ],
+    );
+    addTearDown(container.dispose);
+    await container.read(authStateProvider.future);
+    await container.read(bootstrapSessionProvider.future);
+
+    const dono = (tenantId: aparTenant, userId: aparUser);
+    final deOutraPessoa = aparelho.servico((
+      tenantId: aparTenant,
+      userId: 'outra-pessoa',
+    ));
+    for (final servico in [
+      container.read(yardEntryPhotoServiceProvider),
+      deOutraPessoa,
+    ]) {
+      await servico.capture(
+        processId: _processo,
+        position: 'FRONT',
+        picked: _imagem(1),
+      );
+    }
+    expect((await aparelho.unica(dono)).status, YardEntryPhotoStatus.pending);
+
+    // Só a foto está pendente: a passada de um minuto acorda por causa dela.
+    await container.read(autoSyncCoordinatorProvider.notifier).syncIfPending();
+
+    expect(
+      aparelho.servidor.enviados.single['client_action_id'],
+      (await aparelho.unica(dono)).clientActionId,
+    );
+    expect((await aparelho.unica(dono)).status, YardEntryPhotoStatus.stored);
+  });
 
   test('aparelho na versão 24 do banco: ganha a fila de fotos e não perde a '
       'fila que já tinha', () async {
