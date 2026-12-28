@@ -74,6 +74,115 @@ function png({ width = 512, height = 512, before = [] }: { width?: number; heigh
   ]);
 }
 
+test("B-CONFIG-USUARIO T-06c: a troca aposenta a foto atual mesmo se a data dela for posterior", async (t) => {
+  const [{ AttachmentService }, { InMemoryAttachmentRepository }, { createDefaultAttachmentEntityResolver },
+    { LocalChecklistStorageProvider }, { USER_PROFILE_PHOTO_ENTITY_TYPE }] = await Promise.all([
+    import("../src/modules/attachments/attachment.service.js"),
+    import("../src/modules/attachments/attachment.repository.js"),
+    import("../src/modules/attachments/attachment-entity-resolver.js"),
+    import("../src/modules/checklists/storage/local-checklist-storage.provider.js"),
+    import("../src/modules/attachments/attachment.types.js"),
+  ]);
+  t.mock.method(LocalChecklistStorageProvider.prototype, "save", async () => ({
+    fileUrl: "local://checklist-attachments/nova.jpg",
+    fileName: "nova.jpg",
+    mimeType: "image/jpeg",
+    sizeBytes: 1,
+    checksumSha256: "nova",
+    storageProvider: "local",
+    storageKey: "nova.jpg",
+  }));
+  const removeFile = t.mock.method(LocalChecklistStorageProvider.prototype, "deleteObject", async () => {});
+
+  const repository = new InMemoryAttachmentRepository();
+  const service = new AttachmentService(repository, createDefaultAttachmentEntityResolver());
+  const scope = { tenantId: randomUUID(), userId: randomUUID() };
+
+  t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-12-28T10:00:01Z") });
+  const previous = await repository.createAttachment({
+    tenantId: scope.tenantId,
+    entityId: scope.userId,
+    entityType: USER_PROFILE_PHOTO_ENTITY_TYPE,
+    fileUrl: "local://checklist-attachments/anterior.jpg",
+    storageKey: "anterior.jpg",
+    storageProvider: "local",
+  });
+  assert.ok(previous);
+  t.mock.timers.setTime(Date.parse("2026-12-28T10:00:00Z"));
+
+  await service.saveOwnProfilePhoto(scope, { buffer: jpeg(), mimeType: "image/jpeg" });
+
+  const active = await repository.listAttachments(scope.tenantId, USER_PROFILE_PHOTO_ENTITY_TYPE, scope.userId);
+  assert.deepEqual(active.map((photo) => photo.storageKey), ["nova.jpg"]);
+  assert.equal(await repository.findById(scope.tenantId, previous.id), undefined);
+  assert.deepEqual(removeFile.mock.calls.map((call) => call.arguments), [[{ storageKey: "anterior.jpg" }]]);
+});
+
+test("B-CONFIG-USUARIO T-06c: Prisma trava a pessoa antes da leitura e confirma a troca inteira", async (t) => {
+  const { PrismaAttachmentRepository, RlsPrismaAttachmentRepository } =
+    await import("../src/modules/attachments/attachment-prisma.repository.js");
+  const { USER_PROFILE_PHOTO_ENTITY_TYPE } = await import("../src/modules/attachments/attachment.types.js");
+  const tenantId = randomUUID();
+  const userId = randomUUID();
+  const events: unknown[] = [];
+  const old = {
+    id: randomUUID(), tenantId, entityId: userId, entityType: USER_PROFILE_PHOTO_ENTITY_TYPE,
+    fileUrl: "previous", status: "stored", metadata: {}, createdAt: new Date(), uploadedAt: new Date(),
+  } as const;
+
+  const client = {
+    async $transaction<T>(work: (tx: unknown) => Promise<T>, options: unknown) {
+      events.push(["begin", options]);
+      const result = await work({
+        async $executeRaw(query: TemplateStringsArray, key: string) {
+          const operation = query.join("").includes("pg_advisory_xact_lock") ? "lock" : "context";
+          events.push([operation, key]);
+          return 1;
+        },
+      });
+      events.push(["commit"]);
+      return result;
+    },
+  };
+  t.mock.method(PrismaAttachmentRepository.prototype, "listAttachments", async (...args: unknown[]) => {
+    events.push(["list", ...args]);
+    return [old];
+  });
+  t.mock.method(PrismaAttachmentRepository.prototype, "createAttachment", async (input: unknown) => {
+    events.push(["insert", input]);
+    return { ...old, id: randomUUID(), fileUrl: "new" };
+  });
+  t.mock.method(PrismaAttachmentRepository.prototype, "deleteAttachment", async (...args: unknown[]) => {
+    events.push(["retire", ...args]);
+    return { ...old, deletedAt: new Date() };
+  });
+
+  const repository = new RlsPrismaAttachmentRepository(client as never);
+  const replacement = { fileUrl: "new" };
+  const removed = await repository.mutateOwnProfilePhoto(tenantId, userId, replacement);
+  assert.deepEqual(removed.map(({ id }) => id), [old.id]);
+  assert.deepEqual(events, [
+    ["begin", { isolationLevel: "ReadCommitted" }],
+    ["context", tenantId],
+    ["lock", `account_profile_photo:${tenantId}:${userId}`],
+    ["list", tenantId, USER_PROFILE_PHOTO_ENTITY_TYPE, userId],
+    ["insert", { ...replacement, tenantId, entityId: userId, entityType: USER_PROFILE_PHOTO_ENTITY_TYPE, uploadedBy: userId, createdBy: userId }],
+    ["retire", tenantId, old.id],
+    ["commit"],
+  ]);
+
+  events.length = 0;
+  await repository.mutateOwnProfilePhoto(tenantId, userId);
+  assert.deepEqual(events, [
+    ["begin", { isolationLevel: "ReadCommitted" }],
+    ["context", tenantId],
+    ["lock", `account_profile_photo:${tenantId}:${userId}`],
+    ["list", tenantId, USER_PROFILE_PHOTO_ENTITY_TYPE, userId],
+    ["retire", tenantId, old.id],
+    ["commit"],
+  ]);
+});
+
 test("B-CONFIG-USUARIO T-08: situação do segundo fator", async () => {
   const [{ default: express }, { attachAuthenticatedActor, signAccessToken }, { createAccountRouter }, { AccountService }] = await Promise.all([
     import("express"),

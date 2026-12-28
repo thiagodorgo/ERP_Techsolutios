@@ -211,7 +211,7 @@ export class AttachmentService {
   // B-CONFIGURACOES-USUARIO (F2) — foto de perfil da própria pessoa. Os três métodos só alcançam anexos do tipo
   // `user_profile_photo` cuja posse é a pessoa da sessão: foto de vistoria e qualquer outro anexo ficam fora.
 
-  /** Guarda a foto nova e só então tira as anteriores. Falha ao tirar uma anterior é registrada; a leitura usa a mais nova. */
+  /** Confirma a foto nova e a retirada das anteriores na mesma transação. */
   async saveOwnProfilePhoto(scope: OwnProfilePhotoScope, file: { readonly buffer: Buffer; readonly mimeType: string }): Promise<void> {
     const upload = {
       buffer: file.buffer,
@@ -237,12 +237,9 @@ export class AttachmentService {
       verification,
     });
 
-    let saved: Attachment | undefined;
+    let removed: readonly Attachment[];
     try {
-      saved = await this.repository.createAttachment({
-        tenantId: scope.tenantId,
-        entityType: USER_PROFILE_PHOTO_ENTITY_TYPE,
-        entityId: scope.userId,
+      removed = await this.repository.mutateOwnProfilePhoto(scope.tenantId, scope.userId, {
         fileUrl: stored.fileUrl,
         fileName: stored.fileName,
         extension: stored.extension,
@@ -251,27 +248,12 @@ export class AttachmentService {
         checksumSha256: stored.checksum,
         storageProvider: stored.storageProvider,
         storageKey: stored.storageKey,
-        status: "stored",
-        metadata: {},
-        uploadedBy: scope.userId,
-        createdBy: scope.userId,
       });
-      if (!saved) throw new AttachmentError(404, "ATTACHMENT_ENTITY_NOT_FOUND", "entity_not_found", "The target entity was not found.");
     } catch (error) {
       await deleteStoredAttachmentFile(stored.storageKey, stored.storageProvider);
       throw error;
     }
-
-    // Só as ANTERIORES à que acabou de entrar: com duas trocas ao mesmo tempo, sobra sempre a mais nova, nunca nenhuma.
-    const photos = await this.listOwnProfilePhotos(scope);
-    const position = photos.findIndex((photo) => photo.id === saved.id);
-    for (const previous of position < 0 ? [] : photos.slice(position + 1)) {
-      try {
-        await this.discardOwnProfilePhoto(scope, previous);
-      } catch (error) {
-        logPhotoCleanupFailure("profile_photo.previous_not_removed", previous.id, error);
-      }
-    }
+    await this.deleteRetiredProfilePhotoFiles(removed);
   }
 
   async getOwnProfilePhotoDownload(scope: OwnProfilePhotoScope): Promise<AttachmentDownload> {
@@ -280,14 +262,11 @@ export class AttachmentService {
     return resolveAttachmentDownload(newest);
   }
 
-  /**
-   * Tira TODAS as fotos ativas da pessoa, inclusive uma antiga que tenha sobrado. Da mais antiga para a mais nova: se uma
-   * falhar no meio, nenhuma foto antiga reaparece no lugar da atual, e o erro sobe. Devolve quantas saíram.
-   */
+  /** Retira todas as fotos ativas da pessoa, inclusive as duplicatas de versões anteriores. */
   async removeOwnProfilePhotos(scope: OwnProfilePhotoScope): Promise<number> {
-    const photos = await this.listOwnProfilePhotos(scope);
-    for (const photo of [...photos].reverse()) await this.discardOwnProfilePhoto(scope, photo);
-    return photos.length;
+    const removed = await this.repository.mutateOwnProfilePhoto(scope.tenantId, scope.userId);
+    await this.deleteRetiredProfilePhotoFiles(removed);
+    return removed.length;
   }
 
   // Mais nova primeiro, com desempate fixo pelo id.
@@ -296,16 +275,15 @@ export class AttachmentService {
     return [...photos].sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime() || (a.id < b.id ? 1 : -1));
   }
 
-  // A linha sai primeiro: a partir daí a foto não aparece mais. O arquivo sai em seguida; se o armazenamento falhar, a
-  // linha excluída ainda guarda onde ele está e a falha fica registrada, sem trazer a foto de volta. Apagar as versões
-  // antigas no armazenamento da nuvem é P-CONFIG-FOTO-VERSOES, decisão do dono.
-  private async discardOwnProfilePhoto(scope: OwnProfilePhotoScope, photo: Attachment): Promise<void> {
-    const removed = await this.repository.deleteAttachment(scope.tenantId, photo.id);
-    if (!removed?.storageKey) return;
-    try {
-      await deleteStoredAttachmentFile(removed.storageKey, removed.storageProvider === "s3" ? "s3" : "local");
-    } catch (error) {
-      logPhotoCleanupFailure("profile_photo.file_not_removed", photo.id, error);
+  // Os blobs saem depois do commit, para manter a foto anterior disponível se a transação falhar.
+  private async deleteRetiredProfilePhotoFiles(removed: readonly Attachment[]): Promise<void> {
+    for (const photo of removed) {
+      if (!photo.storageKey) continue;
+      try {
+        await deleteStoredAttachmentFile(photo.storageKey, photo.storageProvider === "s3" ? "s3" : "local");
+      } catch (error) {
+        logPhotoCleanupFailure("profile_photo.file_not_removed", photo.id, error);
+      }
     }
   }
 
