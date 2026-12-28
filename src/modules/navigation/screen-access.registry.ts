@@ -65,6 +65,7 @@ const ROUTE_ONLY_SCREENS: readonly ScreenAccessEntry[] = [
     "GET /api/v1/yards/:yardId/occupancy",
   ], ["patios"]),
   screen("patios.processDetail", "/patios/processos/:processId", ["impound:read", "presentation:read"], [
+    "GET /api/v1/impound-processes/:processId/inspection/suggestion",
     "GET /api/v1/impound-processes/:processId",
     "GET /api/v1/impound-processes/:processId/events",
     "GET /api/v1/impound-processes/:processId/verify",

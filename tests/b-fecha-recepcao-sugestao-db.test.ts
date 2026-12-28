@@ -63,6 +63,12 @@ test("T-REC-07 sugestão vigente, ausência, recorte e DTO mínimo", async () =>
     response = await get(id);
     assert.equal(response.status, 200, JSON.stringify(response.body));
     assert.deepEqual(response.body.data.suggestion, { pneus: null, equipamentosAusentes: null, lataria: null, hodometro: null, observacoes: "Observação da entrada", origin: { completedAt: "2026-12-20T12:00:00.000Z", responsibleName: "Responsável" } });
+    const [exit] = await admin.$queryRaw<any[]>`INSERT INTO checklist_runs (tenant_id, template_id, template_version, related_entity_type, related_entity_id, role, status) VALUES (${org.id}::uuid, ${template.id}::uuid, 1, 'impound_process', ${id}, 'custody_exit', 'completed') RETURNING id`;
+    await admin.$executeRaw`INSERT INTO impound_process_checklist_links (tenant_id, process_id, checklist_run_id, link_source) VALUES (${org.id}::uuid, ${id}::uuid, ${exit.id}::uuid, 'AUTO')`;
+    await admin.$executeRaw`INSERT INTO checklist_run_answers (tenant_id, run_id, component_id, value, metadata) VALUES (${org.id}::uuid, ${exit.id}::uuid, ${item.id}::uuid, ${JSON.stringify("Somente saída")}::jsonb, '{}'::jsonb)`;
+    response = await get(id);
+    assert.equal(response.status, 200, JSON.stringify(response.body));
+    assert.equal(response.body.data.suggestion.observacoes, "Observação da entrada");
     await admin.$executeRaw`INSERT INTO checklist_runs (tenant_id, template_id, template_version, related_entity_type, related_entity_id, role, status, reopened_from_run_id, reopen_reason) VALUES (${org.id}::uuid, ${template.id}::uuid, 1, 'impound_process', ${id}, 'custody_yard', 'in_progress', ${run.id}::uuid, 'Correção')`;
     response = await get(id);
     assert.equal(response.status, 200, JSON.stringify(response.body));
