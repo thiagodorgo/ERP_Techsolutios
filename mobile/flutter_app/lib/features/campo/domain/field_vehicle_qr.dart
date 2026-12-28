@@ -1,3 +1,6 @@
+/// O endereço da leitura da etiqueta no app.
+const fieldVehicleQrRoutePath = '/vehicle-label';
+
 /// A única projeção de veículo que o fluxo de QR recebe.
 final class FieldVehicle {
   const FieldVehicle({
