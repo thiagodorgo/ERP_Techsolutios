@@ -3,6 +3,8 @@
 import 'package:erp_techsolutions_mobile/core/bootstrap/bootstrap_repository.dart';
 import 'package:erp_techsolutions_mobile/core/bootstrap/bootstrap_session.dart';
 import 'package:erp_techsolutions_mobile/core/permissions/permission_resolver.dart';
+import 'package:erp_techsolutions_mobile/features/checklists/data/checklist_local_store.dart';
+import 'package:erp_techsolutions_mobile/features/checklists/data/checklist_repository.dart';
 import 'package:erp_techsolutions_mobile/features/checklists/data/yard_entry_photo_store.dart';
 import 'package:erp_techsolutions_mobile/features/checklists/data/yard_entry_photo_upload.dart';
 import 'package:erp_techsolutions_mobile/features/checklists/ui/yard_entry_photos_screen.dart';
@@ -11,6 +13,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../../capturas/captura_helper.dart' show loadRoboto;
 import '../../support/location_gate_test_support.dart';
 
 class _BootstrapFixo extends BootstrapNotifier {
@@ -44,6 +47,9 @@ Future<ProviderContainer> _app(WidgetTester tester, Set<String> chaves) {
     world,
     extraOverrides: [
       bootstrapNotifierProvider.overrideWith(() => _BootstrapFixo(session)),
+      checklistLocalStoreProvider.overrideWithValue(
+        InMemoryChecklistLocalStore(),
+      ),
       yardEntryPhotoStoreProvider.overrideWithValue(
         InMemoryYardEntryPhotoStore(),
       ),
@@ -54,6 +60,8 @@ Future<ProviderContainer> _app(WidgetTester tester, Set<String> chaves) {
 final _atalho = find.byKey(const Key('home-vistoria-patio'));
 
 void main() {
+  setUpAll(loadRoboto);
+
   testWidgets('com a permissão, o atalho do Início abre a lista do pátio', (
     tester,
   ) async {
