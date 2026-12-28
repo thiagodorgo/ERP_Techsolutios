@@ -163,24 +163,17 @@ class AuthorityAuthNotifier extends AsyncNotifier<AuthorityAuthState> {
   Future<void> logout() async {
     final session = state.asData?.value.session;
     final storage = ref.read(authoritySessionStorageProvider);
-    if (session != null) {
-      try {
-        await ref.read(authorityRepositoryProvider).logout(session.token);
-      } catch (_) {
-        // Contrato 200 idempotente; falha local não impede a limpeza.
-      }
-    }
-    // Sair apaga o retrato de leitura desta credencial; a fila fica.
-    if (session != null) {
-      try {
-        await ref
-            .read(authorityRemovalStoreProvider)
-            .clearSnapshot(session.credentialKey);
-      } catch (_) {
-        // O retrato é particionado por dono; outra credencial não o vê.
-      }
-    }
-    await storage.clear();
+    final repository = ref.read(authorityRepositoryProvider);
+    final queue = ref.read(authorityRemovalQueueProvider);
     state = const AsyncValue.data(AuthorityAuthState.unauthenticated());
+    await Future.wait([
+      storage.clear(),
+      if (session != null) ...[
+        // O retrato é particionado por dono. A fila e os blobs ficam.
+        queue.clearSnapshot(session.credentialKey).onError((Object _, _) {}),
+        // A sessão local já encerrou, inclusive quando falta rede.
+        repository.logout(session.token).onError((Object _, _) {}),
+      ],
+    ]);
   }
 }

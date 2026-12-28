@@ -60,7 +60,10 @@ class _SemPedidos extends AuthorityRepository {
   _SemPedidos() : super(erpDio: Dio(), portalDio: Dio());
 
   @override
-  Future<List<AuthorityRequestItem>> myRequests(String token) async => const [];
+  Future<List<AuthorityRequestItem>> myRequests(
+    String token, {
+    bool Function()? stillCurrent,
+  }) async => const [];
 }
 
 void main() {

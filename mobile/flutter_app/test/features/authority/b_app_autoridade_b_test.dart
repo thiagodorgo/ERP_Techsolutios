@@ -91,7 +91,10 @@ class _Servidor extends AuthorityRepository {
   }
 
   @override
-  Future<List<AuthorityRequestItem>> myRequests(String token) async {
+  Future<List<AuthorityRequestItem>> myRequests(
+    String token, {
+    bool Function()? stillCurrent,
+  }) async {
     if (falha != null) throw AuthoritySendError(falha!);
     return List.of(itens[token] ?? const []);
   }
