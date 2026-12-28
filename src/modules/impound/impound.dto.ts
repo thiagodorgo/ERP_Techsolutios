@@ -250,6 +250,7 @@ export function toImpoundProcessListDto(result: ListImpoundProcessResult, option
       offset: result.offset,
       total: result.total,
     },
+    ...(result.queueTotals === undefined ? {} : { queueTotals: result.queueTotals }),
   };
 }
 

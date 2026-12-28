@@ -8,6 +8,8 @@ import { createPrismaClient } from "../src/database/pg-connection.js";
 import { RlsUserAccessScopeRepository } from "../src/modules/core-saas/repositories/user-access-scope.repository.js";
 import { PrismaProcessReportRepository } from "../src/modules/reports/report.process.repository.js";
 import { ProcessReportService } from "../src/modules/reports/report.process.service.js";
+import { PrismaReportRepository } from "../src/modules/reports/report.repository.js";
+import { ReportService } from "../src/modules/reports/report.service.js";
 import type { RemovalsFilters } from "../src/modules/reports/report.process.types.js";
 import { createEphemeralRole, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
 
@@ -21,6 +23,7 @@ const BRANCH_A = "b1302000-0003-4000-8000-000000000010";
 const UOP_A = "b1302000-0004-4000-8000-000000000010";
 const PROC_A = "b1302000-a001-4000-8000-000000000010";
 const ENTERED = new Date("2026-11-05T12:00:00.000Z");
+const TYPE_A = "b1302000-0005-4000-8000-000000000010";
 
 if (!url) {
   test("B-LEG-M13-02 remoções DB requer DATABASE_URL", { skip: "backend-postgres fornece banco migrado" });
@@ -33,6 +36,7 @@ if (!url) {
     await admin.userAccessScope.deleteMany({ where: { tenant_id: TENANT_A } });
     await admin.impoundRelease.deleteMany({ where: { tenant_id: TENANT_A } });
     await admin.impoundProcess.deleteMany({ where: { tenant_id: TENANT_A } });
+    await admin.vehicleType.deleteMany({ where: { tenant_id: TENANT_A } });
     await admin.yard.deleteMany({ where: { tenant_id: TENANT_A } });
     await admin.branch.deleteMany({ where: { tenant_id: TENANT_A } });
     await admin.jurisdictionProfile.deleteMany({ where: { tenant_id: TENANT_A } });
@@ -49,6 +53,7 @@ if (!url) {
     await admin.yard.create({ data: { id: YARD_A, tenant_id: TENANT_A, branch_id: BRANCH_A, name: "Pátio remoções", address: "Rua remoções" } });
     await admin.user.create({ data: { id: USER_A, tenant_id: TENANT_A, name: "Usuário remoções", email: "b13020001000remov@fixture.example", status: "active" } });
     await admin.userAccessScope.create({ data: { tenant_id: TENANT_A, user_id: USER_A, scope_type: "ORGANIZATION", branch_id: null, yard_id: null, team_id: null, jurisdiction_profile_id: null, created_by: USER_A, updated_by: USER_A } });
+    await admin.vehicleType.create({ data: { tenant_id: TENANT_A, id: TYPE_A, name: "Automóvel fictício", category: "CAR" } });
     await admin.impoundProcess.create({ data: {
       id: PROC_A,
       tenant_id: TENANT_A,
@@ -56,6 +61,7 @@ if (!url) {
       yard_id: YARD_A,
       branch_id: BRANCH_A,
       uop_id: UOP_A,
+      vehicle_type_id: TYPE_A,
       origin_authority: "PRF",
       vehicle_plate: "REM-A1",
       vehicle_brand: "Marca fictícia",
@@ -82,6 +88,20 @@ if (!url) {
     await admin.$disconnect();
   });
 
+  test("M10-05 T2-db: opções de remoção trazem os valores usados pelo filtro", async () => {
+    const repo = new PrismaReportRepository(role!.client);
+    const storedScope = {
+      listByUserForTenant: async () => [{ scope_type: "YARD", yard_id: YARD_A }],
+    };
+    const service = new ReportService(repo, storedScope);
+    const options = await service.listScopes({
+      tenantId: TENANT_A, userId: USER_A, roles: ["manager"], permissions: ["reports:read"], explicitPermissions: true,
+    });
+    assert.deepEqual(options.uops, [{ id: UOP_A, label: "UOP fictícia", kind: "UOP" }]);
+    assert.deepEqual(options.vehicleTypes, [{ id: TYPE_A, label: "Automóvel fictício", kind: "TIPO_VEICULO" }]);
+    assert.deepEqual(options.origins, [{ id: "PRF", label: "PRF", kind: "ORIGEM" }]);
+  });
+
   test("M13-02 T-D7: remoções e auditoria de exportação no banco real (A8, A12)", async () => {
     const service = new ProcessReportService(
       new PrismaProcessReportRepository(role!.client),
@@ -101,6 +121,17 @@ if (!url) {
     assert.equal(result.items[0]?.driverName, "Condutor Banco");
     assert.equal(result.items[0]?.uopName, "UOP fictícia");
     assert.equal(result.items[0]?.yardName, "Pátio remoções");
+
+    const group = await service.queryRemovals(actor, {
+      dateType: "entry", from: new Date("2026-11-05"), toExclusive: new Date("2026-11-06"),
+      uopId: UOP_A, profileId: JOB_A, origin: "PRF",
+    }, { limit: 1, offset: 1 });
+    assert.deepEqual(group.items, []);
+    assert.equal(group.pagination.total, 1);
+    assert.deepEqual(group.byAuthority, [{ id: JOB_A, label: "Perfil remoções", total: 1 }]);
+    const filteredOut = await service.queryRemovals(actor, { ...filters, origin: "Outra origem" }, { limit: 1, offset: 0 });
+    assert.deepEqual(filteredOut.byAuthority, []);
+    assert.equal(filteredOut.totalVehicles, 0);
 
     const exported = await service.exportReport(actor, filters, "csv", "removals");
     assert.equal(exported.status, 200);

@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 
 import type { ActiveAuctionLot } from "./impound.types.js";
+import { releaseQueueTotals } from "./impound.release-queue-totals.js";
 import { resolveYardVehicleInspectionType } from "../checklists/yard-checklist.types.js";
 import {
   assertReceptionDocumentScope,
@@ -1035,14 +1036,15 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
     const authority = input.authority?.trim().toLowerCase();
     // A4/T-25 — o filtro por restrição ATIVA é resolvido ANTES da paginação e do total, num único percurso,
     // sempre com o tenant do chamador no predicado (M20). Índice por tipo: `Map.get`, sem despacho por `type`.
-    const restrictionProcessIds = (() => {
-      if (input.restrictionType === undefined) return undefined;
-      if (input.restrictionType === "ANY") {
-        const byType = this.activeRestrictionProcessIdsByType(input.tenantId, new Date());
-        return new Set([...byType.values()].flatMap((ids) => [...ids]));
-      }
-      return this.activeRestrictionProcessIdsByType(input.tenantId, new Date()).get(input.restrictionType) ?? new Set<string>();
-    })();
+    const activeByType = input.restrictionType !== undefined || input.includeQueueTotals
+      ? this.activeRestrictionProcessIdsByType(input.tenantId, new Date())
+      : undefined;
+    const activeIds = input.restrictionType === "ANY" || input.includeQueueTotals
+      ? new Set([...activeByType!.values()].flatMap((ids) => [...ids]))
+      : undefined;
+    const restrictionProcessIds = input.restrictionType === undefined ? undefined
+      : input.restrictionType === "ANY" ? activeIds
+      : activeByType!.get(input.restrictionType) ?? new Set<string>();
     const deliveredIds = input.delivered === true ? await this.deliveredProcessIds(input.tenantId) : undefined;
     const photoGapIds = input.missingRequiredEntryPhotos === true
       ? new Set((await Promise.all([...this.processes.values()].filter((process) => process.tenantId === input.tenantId)
@@ -1093,11 +1095,25 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
     const sorted = sortProcesses(filtered, input);
     const page = sorted.slice(input.offset, input.offset + input.limit);
     const items = input.includeListColumns ? await Promise.all(page.map((process) => this.withListColumns(process))) : page;
+    const summary = input.includeQueueTotals ? this.aggregateReleaseQueue(filtered, activeIds!) : {};
     return {
       items,
+      ...summary,
       total: sorted.length,
       limit: input.limit,
       offset: input.offset,
+    };
+  }
+
+  private aggregateReleaseQueue(processes: readonly ImpoundProcess[], activeIds: ReadonlySet<string>) {
+    const restricted = new Map<string, number>();
+    for (const process of processes) {
+      if (activeIds.has(process.id)) restricted.set(process.status, (restricted.get(process.status) ?? 0) + 1);
+    }
+    return {
+      queueTotals: releaseQueueTotals(processes.map((process) => ({
+        status: process.status, yardId: process.yardId ?? null, originAuthority: process.originAuthority, count: 1,
+      })), restricted),
     };
   }
 

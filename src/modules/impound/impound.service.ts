@@ -682,9 +682,11 @@ export class ImpoundService {
     const hasExitFilter = destinationType !== undefined || requestedKind !== undefined || yardDaysMin !== undefined || yardDaysMax !== undefined
       || (periodField === "exit" && (periodStart !== undefined || periodEnd !== undefined));
     const exitKinds = !hasExitFilter ? undefined : requestedKind === undefined ? queueKinds : queueKinds?.filter((kind) => kind === requestedKind);
+    const includeQueueTotals = readOptionalBoolean(query.queue_totals) === true;
     const result = await this.repository.listProcesses({
       tenantId: actor.tenantId,
       statuses,
+      ...(includeQueueTotals ? { includeQueueTotals } : {}),
       yardId: parseOptionalUuid(query.yard_id ?? query.yardId, "yardId"),
       profileId: parseOptionalUuid(query.profile_id ?? query.profileId, "profileId"),
       ...(branchId === undefined ? {} : { branchId }),
@@ -699,9 +701,9 @@ export class ImpoundService {
       ...(scope.organizationWide
         ? {}
         : {
-            allowedBranchIds: [...scope.branchIds],
+            allowedBranchIds: includeQueueTotals ? [] : [...scope.branchIds],
             allowedYardIds: [...scope.yardIds],
-            allowedProfileIds: [...scope.authorityIds],
+            allowedProfileIds: includeQueueTotals ? [] : [...scope.authorityIds],
           }),
       plate: parsePlate(query.plate ?? query.vehicle_plate),
       search: parseSearch(query.search ?? query.q),

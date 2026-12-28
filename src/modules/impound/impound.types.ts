@@ -708,6 +708,7 @@ export type ListImpoundProcessInput = {
   readonly financialInstitutionId?: string;
   readonly financed?: boolean;
   readonly restrictionType?: LegalRestrictionType | "ANY";
+  readonly includeQueueTotals?: boolean;
   readonly withoutActiveAuctionLot?: boolean;
   // B-LEG-M08-03b — lacuna de pessoa (Sem proprietário / Proprietário sem endereço).
   readonly personGap?: PersonGap;
@@ -885,8 +886,17 @@ export type ImpoundProcessSummary = {
   readonly createdAt: Date;
 };
 
+export type ReleaseQueueStatusTotal = {
+  readonly status: string;
+  readonly total: number;
+  readonly withRestriction: number;
+  readonly byYard: readonly { readonly yardId: string | null; readonly count: number }[];
+  readonly byAuthority: readonly { readonly originAuthority: string; readonly count: number }[];
+};
+
 export type ListImpoundProcessResult = {
   readonly items: readonly ImpoundProcessListRow[];
+  readonly queueTotals?: readonly ReleaseQueueStatusTotal[];
   readonly total: number;
   readonly limit: number;
   readonly offset: number;
