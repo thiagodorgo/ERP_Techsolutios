@@ -4,21 +4,43 @@ import type { AddressInfo } from "node:net";
 import test from "node:test";
 
 import type { Prisma, PrismaClient } from "@prisma/client";
+import { createPrismaClient } from "../src/database/pg-connection.js";
 import { withTenantRls } from "../src/database/rls.js";
 import type { Role } from "../src/modules/core-saas/permissions/catalog.js";
 import { insertFilialSql } from "./helpers/yard-branch-seed.js";
+import { createEphemeralRole } from "./helpers/auth-identity-fixture.js";
 
 const modeKey = "dispatch.removal.assignment_mode";
 const tech = "field_technician";
 const manager = "manager";
 
 test("04c · tomada e atribuição HTTP preservam chamado, despacho, OS e eventos", async (t) => {
-  assert.ok(process.env.DATABASE_URL, "backend-postgres requer DATABASE_URL");
-  const { prisma } = await import("../src/database/prisma.js");
+  const adminUrl = process.env.DATABASE_URL;
+  assert.ok(adminUrl, "backend-postgres requer DATABASE_URL");
+  const prisma = createPrismaClient(adminUrl);
+  const role = await createEphemeralRole(prisma, adminUrl, (runtimeUrl) => {
+    process.env.DATABASE_URL = runtimeUrl;
+    return createPrismaClient(runtimeUrl);
+  });
+  const { prisma: runtime } = await import("../src/database/prisma.js");
   const { app } = await import("../src/app.js");
   const { signAccessToken } = await import("../src/modules/auth/services/jwt.service.js");
   const server = app.listen(0, "127.0.0.1");
-  t.after(() => new Promise<void>((resolve) => server.close(() => resolve())));
+  const tenantIds: string[] = [];
+  t.after(async () => {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    try {
+      for (const tenantId of tenantIds) await cleanup(prisma, tenantId);
+    } finally {
+      await runtime.$disconnect();
+      try {
+        await role.drop();
+      } finally {
+        process.env.DATABASE_URL = adminUrl;
+        await prisma.$disconnect();
+      }
+    }
+  });
   await new Promise<void>((resolve) => server.once("listening", resolve));
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/v1`;
 
@@ -29,7 +51,7 @@ test("04c · tomada e atribuição HTTP preservam chamado, despacho, OS e evento
     });
     const inTenant = <T>(operation: (tx: Prisma.TransactionClient) => Promise<T>) =>
       withTenantRls(prisma, tenantId, operation);
-    t.after(() => cleanup(prisma, tenantId));
+    tenantIds.push(tenantId);
 
     const branchId = await insertFilialSql(prisma, tenantId);
     const fixtures = await inTenant(async (tx) => {

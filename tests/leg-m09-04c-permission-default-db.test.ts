@@ -4,14 +4,51 @@ import type { AddressInfo } from "node:net";
 import test from "node:test";
 
 import type { Prisma } from "@prisma/client";
+import { createPrismaClient } from "../src/database/pg-connection.js";
 import { withTenantRls } from "../src/database/rls.js";
 import { ALL_ADMIN_ROLES } from "../src/modules/core-saas/permissions/catalog.js";
+import { createEphemeralRole } from "./helpers/auth-identity-fixture.js";
 
 test("T-37 · os administradores só recebem tomada por concessão individual vigente", async (t) => {
-  assert.ok(process.env.DATABASE_URL, "backend-postgres requer DATABASE_URL");
-  const { prisma } = await import("../src/database/prisma.js");
+  const adminUrl = process.env.DATABASE_URL;
+  assert.ok(adminUrl, "backend-postgres requer DATABASE_URL");
+  const prisma = createPrismaClient(adminUrl);
+  const role = await createEphemeralRole(prisma, adminUrl, (runtimeUrl) => {
+    process.env.DATABASE_URL = runtimeUrl;
+    return createPrismaClient(runtimeUrl);
+  });
+  const { prisma: runtime } = await import("../src/database/prisma.js");
   const { app } = await import("../src/app.js");
   const { signAccessToken } = await import("../src/modules/auth/services/jwt.service.js");
+  const { id: tenantId } = await prisma.tenant.create({
+    data: { name: "Concessões de tomada", slug: `claim-admin-${randomUUID()}`, modules: ["patios"] },
+  });
+  const inTenant = <T>(operation: (tx: Prisma.TransactionClient) => Promise<T>) =>
+    withTenantRls(prisma, tenantId, operation);
+  const server = app.listen(0, "127.0.0.1");
+  t.after(async () => {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    try {
+      await inTenant(async (tx) => {
+        const where = { tenant_id: tenantId };
+        await tx.userPermissionGrant.deleteMany({ where });
+        await tx.userRoleAssignment.deleteMany({ where });
+        await tx.auditLog.deleteMany({ where });
+        await tx.user.deleteMany({ where });
+      });
+      await prisma.tenant.delete({ where: { id: tenantId } });
+    } finally {
+      await runtime.$disconnect();
+      try {
+        await role.drop();
+      } finally {
+        process.env.DATABASE_URL = adminUrl;
+        await prisma.$disconnect();
+      }
+    }
+  });
+  await new Promise<void>((resolve) => server.once("listening", resolve));
+
   const claim = await prisma.permission.findUniqueOrThrow({ where: { key: "work_orders:claim" } });
   const grants = await prisma.rolePermission.findMany({
     where: { permission_id: claim.id },
@@ -20,24 +57,6 @@ test("T-37 · os administradores só recebem tomada por concessão individual vi
   assert.deepEqual(grants, [{ role: { key: "field_technician", tenant_id: null } }]);
 
   const suffix = randomUUID();
-  const { id: tenantId } = await prisma.tenant.create({
-    data: { name: "Concessões de tomada", slug: `claim-admin-${suffix}`, modules: ["patios"] },
-  });
-  const inTenant = <T>(operation: (tx: Prisma.TransactionClient) => Promise<T>) =>
-    withTenantRls(prisma, tenantId, operation);
-  t.after(async () => {
-    await inTenant(async (tx) => {
-      const where = { tenant_id: tenantId };
-      await tx.userPermissionGrant.deleteMany({ where });
-      await tx.userRoleAssignment.deleteMany({ where });
-      await tx.auditLog.deleteMany({ where });
-      await tx.user.deleteMany({ where });
-    });
-    await prisma.tenant.delete({ where: { id: tenantId } });
-  });
-  const server = app.listen(0, "127.0.0.1");
-  t.after(() => new Promise<void>((resolve) => server.close(() => resolve())));
-  await new Promise<void>((resolve) => server.once("listening", resolve));
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/v1/authority-removals`;
   const call = randomUUID();
 
