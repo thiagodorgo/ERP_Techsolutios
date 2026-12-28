@@ -631,6 +631,14 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/financial-title-settlement-batches": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/financial-title-settlement-batches/:settlementBatchId": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/financial-titles": {
   "classe": "LEITURA",
   "n": 1
@@ -988,6 +996,10 @@
   "n": 1
  },
  "ROTA GET /api/v1/impound-processes/:processId/settlement-receipt/:id/logo": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/impound-processes/:processId/settlement-receipt/:id/reverse/spots": {
   "classe": "LEITURA",
   "n": 1
  },
@@ -2659,6 +2671,10 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA POST /api/v1/financial-title-settlement-batches/preview": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
  "ROTA POST /api/v1/financial-titles": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
@@ -3124,6 +3140,10 @@
   "n": 1
  },
  "ROTA POST /api/v1/legacy-import/batches/:batchId/reconciliation/m10": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/legacy-import/holds/:issueId/complete": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },

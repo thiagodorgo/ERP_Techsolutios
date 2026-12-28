@@ -112,6 +112,11 @@ test("SEG-ROTAS C03 · forma por classe, âncora PATIO, NA PLATAFORMA só em cam
     motivo: "SESSAO_PROPRIA: telefone do usuário da sessão",
   });
   const rotasPatioDosTrens = [
+    // X: prévia e leitura dos lotes de baixa e lista de vagas para estorno.
+    "GET /api/v1/financial-title-settlement-batches",
+    "GET /api/v1/financial-title-settlement-batches/:settlementBatchId",
+    "POST /api/v1/financial-title-settlement-batches/preview",
+    "GET /api/v1/impound-processes/:processId/settlement-receipt/:id/reverse/spots",
     // W: edição de dados pessoais exige alcance e gestão efetiva do alvo.
     "PATCH /api/v1/users/:userId/personal-data",
     // V: o acervo recorta as fontes de vistoria e financeiro por organização, filial e pátio.
