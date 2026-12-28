@@ -84,7 +84,7 @@ test("financeiro-014 · busca de contas casa nome/banco/número/documento e resp
   const accounts = createMemoryFinancialAccountService();
   const ctx = accountActor();
   await accounts.create(ctx, { name: "Caixa Principal", kind: "cash" });
-  await accounts.create(ctx, { name: "Banco do Brasil", kind: "bank", bank_name: "Banco do Brasil S.A.", account_number: "12345-6" });
+  await accounts.create(ctx, { name: "Banco do Brasil", kind: "bank", bank_name: "Banco do Brasil S.A.", agency: "0001", account_number: "12345-6" });
   await accounts.create(accountActor(), { name: "Caixa Principal", kind: "cash" }); // outro tenant
 
   const byName = await accounts.list(ctx, { search: "principal" });
@@ -110,7 +110,7 @@ test("T-12 · filtro account_id devolve só os títulos da conta; mutação que 
   const titles = createMemoryFinancialTitleService();
   const ctx = accountActor();
   const contaA = await accounts.create(ctx, { name: "Caixa A", kind: "cash" });
-  const contaB = await accounts.create(ctx, { name: "Caixa B", kind: "bank" });
+  const contaB = await accounts.create(ctx, { name: "Caixa B", kind: "bank", bank_name: "Banco B", agency: "0001", account_number: "12345-6" });
   const tctx = titleActor(ctx.tenantId);
 
   await titles.create(tctx, receivable({ account_id: contaA.id, party_name: "T1" }));

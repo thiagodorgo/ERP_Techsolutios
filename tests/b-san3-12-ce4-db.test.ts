@@ -143,7 +143,7 @@ if (!connectionString) {
         requestJson(baseUrl, path, { method, headers: { authorization: `Bearer ${tokenPor.get(papel)!}` }, body });
 
       // 1 — conta
-      const conta = await call("finance", "POST", "/api/v1/financial-accounts", { name: `Banco CE-4 ${suffix}`, kind: "bank", opening_balance: 100 });
+      const conta = await call("finance", "POST", "/api/v1/financial-accounts", { name: `Banco CE-4 ${suffix}`, kind: "bank", opening_balance: 100, bank_name: "Banco CE-4", agency: "0001", account_number: "12345-6" });
       assert.equal(conta.status, 201, `${tag} conta: ${JSON.stringify(conta.body)}`);
       const accountId = conta.body.data.id as string;
 
