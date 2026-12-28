@@ -385,3 +385,24 @@ test("T-46-COMPRADOR-PLANO tres destinos do comprador em branco e vinculo entre 
   // Comprador em branco nunca cria pessoa; dado sem nome também não.
   assert.equal(plan.parties.length, 0);
 });
+
+test("J1-G6 documento contaminado preserva o original e não funde fichas", () => {
+  for (const valid of [CPF_VALID, CNPJ_VALID]) {
+    const masked = valid === CPF_VALID ? "529.982.247-25" : "11.222.333/0001-81";
+    assert.equal(legacyDocument(" " + masked + " ", "N", "").documentKey, valid);
+    for (const extra of ["X", "１", " ", "..", "--", "//"]) {
+      for (const position of [0, 3, valid.length]) {
+        if (extra === " " && position !== 3) continue;
+        const raw = valid.slice(0, position) + extra + valid.slice(position);
+        const plan = planLegacyEntryParties([entryRow({ ve_prop_cpfcnpj: valid }),
+          entryRow({ ve_id: "2", ve_prop_cpfcnpj: raw })]);
+        assert.equal(plan.parties.length, 2, raw);
+        const invalid = plan.parties.find(party => party.document.rawValue === raw);
+        assert.equal(invalid?.document.documentKey, null);
+        assert.equal(invalid?.document.confidence, "PROVISIONAL");
+        assert.ok(plan.holds.some(h => h.code === "DOCUMENTO_INVALIDO" &&
+          h.column === "ve_prop_cpfcnpj" && h.sourceKey === "2"), raw);
+      }
+    }
+  }
+});

@@ -109,7 +109,8 @@ test("M05-08b A14.2: a retomada do runner recupera as identidades do manifesto a
   let batch = {
     id: "00000000-0000-4000-8000-000000000002", checkpoint: {} as Record<string, unknown>,
     rows_read: 0n, rows_written: 0n, rows_held: 0n, rows_skipped_structure_only: 0n,
-    source_organization_map_version: "1",
+    target_yard_legacy_id: null, source_organization_map_version: "1",
+    scope: "archive", source_snapshot: "synthetic", extractor_version: "1", transformer_version: "1", dictionary_version: "1",
   };
   const received: ProjectLegacyM05PresentationsInput[] = [];
   let commits = 0;

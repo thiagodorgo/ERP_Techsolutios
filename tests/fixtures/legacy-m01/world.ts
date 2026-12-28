@@ -52,6 +52,7 @@ async function organization(h: SessaoRealHarness, tag: string, yardKeys: string[
   const batch = await db.legacyImportBatch.create({ data: {
     tenant_id: tenantId, source_snapshot: tenantId, extractor_version: "v1", transformer_version: "v1",
     dictionary_version: "v1", scope: "archive", source_organization_map_version: "mapa-v1",
+    operator_id: userId,
   } });
   const yards = new Map<string, string>();
   const profiles = new Map<string, string>();

@@ -371,6 +371,11 @@ function parseLegacyEntryDate(value: unknown): Date | null {
   return date;
 }
 
+function domesticDocumentDigits(raw: string): string {
+  const value = raw.trim();
+  return /^[0-9]+(?:[./-][0-9]+)*$/.test(value) ? value.replace(/[./-]/g, "") : "";
+}
+
 // §3.6 regra 1b/1c — CPF/CNPJ só dígitos + dígito verificador; inválido fica PROVISIONAL sem chave e em
 // espera; formato de outro campo (CEP 8, fone 10–11 começando por 0, 14 onde se esperava CPF) é espera
 // própria. Estrangeiro (=S) nunca vira CPF.
@@ -380,7 +385,7 @@ export function legacyDocument(value: unknown, foreign: unknown, foreignCode: un
     const code = text(foreignCode);
     return { documentType: "FOREIGN", documentKey: code.length > 0 ? code : null, documentCountry: null, confidence: "PROVISIONAL", rawValue: raw.length > 0 ? raw : null, hold: null };
   }
-  const digits = raw.replace(/\D/g, "");
+  const digits = domesticDocumentDigits(raw);
   if (digits.length === 11 && isValidCpf(digits)) {
     return { documentType: "CPF", documentKey: digits, documentCountry: null, confidence: "CONFIRMED", rawValue: raw.length > 0 ? raw : null, hold: null };
   }
@@ -919,7 +924,8 @@ export function planLegacyDocumentParties(rows: readonly LegacyM08Row[]): Legacy
     const condutorPresent = hasText(row.ve_condutor_nome);
     const divergent = libPresent && condutorPresent && (
       text(row.vd_lib_nome) !== text(row.ve_condutor_nome) ||
-      text(row.vd_lib_cpfcnpj).replace(/\D/g, "") !== text(row.ve_condutor_cpf).replace(/\D/g, "")
+      (domesticDocumentDigits(text(row.vd_lib_cpfcnpj)) || text(row.vd_lib_cpfcnpj)) !==
+        (domesticDocumentDigits(text(row.ve_condutor_cpf)) || text(row.ve_condutor_cpf))
     );
     if (divergent) {
       plan.holds.push({ code: "CONDUTOR_PAPEL_AMBIGUO", severity: "review", reason: "condutor_papel_ambiguo_no_legado", column: "vd_lib_nome", sourceTable: "veiculos_documentos", sourceKey });
