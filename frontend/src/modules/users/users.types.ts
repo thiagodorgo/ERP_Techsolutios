@@ -68,7 +68,7 @@ export type UsersApiContext = {
   readonly permissions?: string[];
 };
 
-export type WorkOrderCreateGrant = {
+export type UserPermissionGrant = {
   readonly id: string;
   readonly permission: string;
   readonly effect: "allow" | "deny";
@@ -76,6 +76,8 @@ export type WorkOrderCreateGrant = {
   readonly expiresAt: string | null;
   readonly revokedAt: string | null;
 };
+
+export type WorkOrderCreateGrant = UserPermissionGrant;
 
 export type UserCreatePayload = {
   readonly name: string;
