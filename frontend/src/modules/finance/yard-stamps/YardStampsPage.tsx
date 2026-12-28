@@ -949,6 +949,7 @@ function YardStampsContent() {
       ) : null}
       {peopleAccessAtOpen && !lostPeopleAccess ? (
         <PersonDialog
+          key={`${peopleAccessAtOpen.customers}-${peopleAccessAtOpen.suppliers}`}
           context={auxiliaryContext}
           allowed={peopleAccessAtOpen}
           current={personAllowed ? person : null}
