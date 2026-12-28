@@ -1,5 +1,8 @@
 import { LEGACY_CARD_POLICY, screenLegacyImportInput } from "./card-sanitizer.js";
 import type { LegacyImportBatch } from "@prisma/client";
+import type { AuthenticatedActor } from "../core-saas/types/core-saas.types.js";
+import { compileLegacyM08ColumnPlan, LEGACY_M08_TABLES } from "./importers/m08.js";
+import { partitionRowsByOrganization } from "./importers/m08.import.js";
 import { createHash } from "node:crypto";
 import { composeM03Archive, m03Cursor, m03SourceKey, type M03ArchiveCheckpoint, type M03ArchiveSource } from "./importers/m03.import.js";
 import { M03_ARCHIVE_FINANCIAL_SOURCES } from "./importers/m03.js";
@@ -15,6 +18,8 @@ import type {
   LegacyDepartmentProjectionCounters,
   LegacyImportLeaseIdentity,
   LegacyM01ProjectionCounters,
+  LegacyM01LinkPlan,
+  LegacyM08PeopleSource,
   LegacyImportRepository,
   LegacyM02InspectionCounters,
 } from "./legacy-import.types.js";
@@ -104,6 +109,7 @@ export type RunLegacyImportInput = LegacyImportBatchIdentity & Pick<CreateLegacy
   readonly m03ConferenceProjection?: Omit<import("./importers/m03-conference-evidence.import.js").M03ConferenceProjectionInput, "sourceSystem" | "importBatchId" | "actorUserId">;
   /** B-LEG-M14-PROJETOR-M01 — de-paras aprovados; a data de corte vem somente da configuração. */
   readonly m01Projection?: import("./legacy-import.types.js").LegacyM01ProjectionSource;
+  readonly m08People?: LegacyM08PeopleSource;
   /** B-LEG-M02-15a — projetor de vistorias históricas: entrada por tabela + data do original (E2.3-D2). */
   readonly m02Projection?: {
     readonly snapshotDate: string;
@@ -128,10 +134,28 @@ export class LegacyImportBatchRunner {
     private readonly readCutoverDate: () => string | undefined = () => undefined,
   ) {}
 
-  async run(input: RunLegacyImportInput): Promise<LegacyImportBatch> {
+  async run(input: RunLegacyImportInput, actor?: AuthenticatedActor): Promise<LegacyImportBatch> {
     assertAuthorizedTenant(input.tenantId);
+    if (input.m01Projection && !input.m08People) throw new Error("legacy_m08_required_for_m01");
+    if (input.m08People) {
+      if (!actor?.userId) throw new Error("legacy_m08_actor_required");
+      if (actor.tenantId !== input.tenantId) throw new Error("legacy_m08_actor_tenant_mismatch");
+      if (input.sourceSystem !== "patio_legacy") throw new Error("legacy_m08_source_invalid");
+      compileLegacyM08ColumnPlan(input.m08People.inventory);
+      for (const table of LEGACY_M08_TABLES) {
+        for (const [code] of partitionRowsByOrganization(table, input.m08People.rows[table] ?? [])) {
+          if (code && !Object.hasOwn(input.sourceOrganizationMap ?? {}, code)) {
+            throw new Error("legacy_org_code_unmapped");
+          }
+        }
+      }
+      input = { ...input, actorUserId: actor.userId };
+    }
     if (input.existingBatchId) {
       const existing = await this.requireBatch(input.tenantId, input.existingBatchId);
+      if (input.m08People && existing.operator_id && existing.operator_id !== actor?.userId) {
+        throw new Error("legacy_m08_batch_actor_mismatch");
+      }
       if ((existing.target_yard_legacy_id ?? null) !== (input.targetYardLegacyId ?? null)) {
         throw new Error("legacy_import_checkpoint_identity_mismatch:target_yard_legacy_id");
       }
@@ -162,6 +186,7 @@ export class LegacyImportBatchRunner {
       this.repository, safeInput.tenantId, safeInput.sourceOrganizationMap, safeInput.m01Projection?.branchMap);
     const cutoverDate = await this.assertM01Preconditions(safeInput);
 
+    const createInput = safeInput.m08People ? { ...safeInput, operatorId: actor?.userId } : safeInput;
     let batch: LegacyImportBatch;
     let lease: LegacyImportLeaseIdentity | undefined;
     if (safeInput.existingBatchId) {
@@ -169,11 +194,11 @@ export class LegacyImportBatchRunner {
       // Releia o checkpoint após a lease: outra execução pode ter avançado desde a conferência da identidade.
       batch = await this.requireBatch(safeInput.tenantId, safeInput.existingBatchId);
     } else if (this.repository.createBatchAndAcquireLease) {
-      const acquired = await this.repository.createBatchAndAcquireLease(safeInput.tenantId, safeInput);
+      const acquired = await this.repository.createBatchAndAcquireLease(safeInput.tenantId, createInput);
       batch = acquired.batch;
       lease = acquired.lease;
     } else {
-      batch = await this.repository.createBatch(safeInput.tenantId, safeInput);
+      batch = await this.repository.createBatch(safeInput.tenantId, createInput);
       lease = await this.acquireLeaseForBatch(safeInput.tenantId, batch.id);
     }
 
@@ -312,7 +337,7 @@ export class LegacyImportBatchRunner {
       }
 
       const previousM01 = m01CheckpointOf(batch.checkpoint);
-      const m01Result = await this.projectM01Processes(safeInput, batch.id, cutoverDate, lease);
+      const m01Result = await this.projectM01Processes(safeInput, actor, batch.id, cutoverDate, lease);
       if (m01Result) {
         counters = {
           rowsRead: counters.rowsRead + BigInt(m01Result.total - (previousM01?.total ?? 0)),
@@ -582,12 +607,16 @@ export class LegacyImportBatchRunner {
     const missing = required.filter((key) => !modules.includes(key)).sort();
     if (missing.length > 0) throw new Error(`legacy_import_modules_missing:${missing.join(",")}`);
     if (!this.repository.projectM01Processes) throw new Error("legacy_m01_projection_target_missing");
+    if (!this.repository.projectM08People || !this.repository.linkM08ProcessRoles) {
+      throw new Error("legacy_m08_projection_target_missing");
+    }
     assertM01ExcludedSignals(input.m01Projection.excludedSignals);
     return cutoverDate;
   }
 
   private async projectM01Processes(
     input: RunLegacyImportInput,
+    actor: AuthenticatedActor | undefined,
     importBatchId: string,
     cutoverDate: string | null,
     lease: LegacyImportLeaseIdentity | undefined,
@@ -595,13 +624,25 @@ export class LegacyImportBatchRunner {
     if (!input.m01Projection) return null;
     if (!this.repository.projectM01Processes || cutoverDate === null) throw new Error("legacy_m01_projection_target_missing");
     if (!lease) throw new Error("legacy_import_lease_required");
-    return this.repository.projectM01Processes(input.tenantId, {
+    if (!actor || !input.m08People || !this.repository.projectM08People || !this.repository.linkM08ProcessRoles) {
+      throw new Error("legacy_m08_projection_target_missing");
+    }
+    const people = {
+      ...input.m08People, actor, importBatchId, sourceSystem: input.sourceSystem,
+      sourceOrganizationMap: input.sourceOrganizationMap,
+    };
+    await this.repository.projectM08People(input.tenantId, people, lease);
+    let plan: LegacyM01LinkPlan | undefined;
+    const counters = await this.repository.projectM01Processes(input.tenantId, {
       ...input.m01Projection,
       sourceSystem: input.sourceSystem,
       importBatchId,
       actorUserId: input.actorUserId,
       cutoverDate,
-    }, lease);
+    }, lease, (linkPlan) => { plan = linkPlan; });
+    if (!plan) throw new Error("legacy_m01_link_plan_missing");
+    await this.repository.linkM08ProcessRoles(input.tenantId, { ...people, plan }, lease);
+    return counters;
   }
 
   private async projectM10PaymentsFiscal(

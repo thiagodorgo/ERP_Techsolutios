@@ -7,6 +7,10 @@ import type { LegacyImportIssueDraft } from "./legacy-import-issues.types.js";
 import type { M05ArchiveInput, M05ArchiveCounters } from "./importers/m05.import.js";
 import type { M04ArchiveInput, M04ArchiveCounters } from "./importers/m04.import.js";
 import type { LegacyM05PresentationCounters } from "./importers/m05.presentations.js";
+import type { AuthenticatedActor } from "../core-saas/types/core-saas.types.js";
+import type { M01ProjectionStep } from "./importers/m01-projection.js";
+import type { ApplyLegacyM08PeopleInput, ApplyLegacyM08PeopleResult, ApplyLegacyM08ProcessLinksResult } from "./importers/m08.import.js";
+import type { LegacyImportIssueCode } from "./legacy-import-issues.types.js";
 import type { M01StatusEntry } from "./contracts/m01-load-contract.js";
 import type { LegacyGeographyCounters, LegacyGeographyProjection } from "./importers/geographic.js";
 
@@ -236,6 +240,18 @@ export type LegacyM01ProjectionSource = {
   readonly excludedSignals: ReadonlyMap<string, readonly M01ExcludedSignal[]>;
 };
 
+export type LegacyM08PeopleSource = Pick<ApplyLegacyM08PeopleInput, "inventory" | "rows">;
+
+export type ProjectLegacyM08PeopleInput = LegacyM08PeopleSource &
+  Pick<ApplyLegacyM08PeopleInput, "sourceSystem" | "importBatchId" | "sourceOrganizationMap"> & {
+    readonly actor: AuthenticatedActor;
+  };
+
+export type LegacyM01LinkPlan = {
+  readonly steps: readonly M01ProjectionStep[];
+  readonly holds: ReadonlyMap<string, { readonly issueCode: LegacyImportIssueCode; readonly reason: string }>;
+};
+
 export type ProjectLegacyM01ProcessesInput = LegacyM01ProjectionSource & {
   readonly sourceSystem: string;
   readonly importBatchId: string;
@@ -340,7 +356,14 @@ export interface LegacyImportRepository {
   /** Resumo financeiro F6, sempre sob a organização e o lote da execução. */
   projectM03ConferenceEvidence?(tenantId: string, input: import("./importers/m03-conference-evidence.import.js").M03ConferenceProjectionInput, lease?: LegacyImportLeaseIdentity): Promise<void>;
   /** B-LEG-M14-PROJETOR-M01 — projeta o acervo veiculos@2 em processos genesis. */
-  projectM01Processes?(tenantId: string, input: ProjectLegacyM01ProcessesInput, lease: LegacyImportLeaseIdentity): Promise<LegacyM01ProjectionCounters>;
+  projectM08People?(tenantId: string, input: ProjectLegacyM08PeopleInput, lease: LegacyImportLeaseIdentity): Promise<ApplyLegacyM08PeopleResult>;
+  projectM01Processes?(
+    tenantId: string, input: ProjectLegacyM01ProcessesInput, lease: LegacyImportLeaseIdentity,
+    onLinkPlan?: (plan: LegacyM01LinkPlan) => void,
+  ): Promise<LegacyM01ProjectionCounters>;
+  linkM08ProcessRoles?(
+    tenantId: string, input: ProjectLegacyM08PeopleInput & { readonly plan: LegacyM01LinkPlan }, lease: LegacyImportLeaseIdentity,
+  ): Promise<ApplyLegacyM08ProcessLinksResult>;
   /** Lê módulos sem alterá-los; a guarda M01 exige somente patios. */
   readTenantModules?(tenantId: string): Promise<readonly string[]>;
   /** B-LEG-M02-15a — projetor de vistorias históricas: planeja e grava ChecklistRun + LegacyInspectionMap em transação única. */

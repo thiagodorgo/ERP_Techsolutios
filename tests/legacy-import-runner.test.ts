@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import { m08Input } from "./helpers/legacy-m08-input.js";
+import type { LegacyM01LinkPlan } from "../src/modules/legacy-import/legacy-import.types.js";
 
 import type { HistoricalRecord, LegacyImportBatch, LegacyRecordMap } from "@prisma/client";
 
@@ -256,14 +258,14 @@ test("M14-PROJ-M01 T-06: somente patios é exigido antes do lote e M01 roda ante
     Object.assign(env, { LEGACY_M14_CUTOVER_DATE: undefined });
     const noCutover = new MemoryRepository();
     await assert.rejects(
-      new LegacyImportBatchRunner(noCutover, fromConfig).run({ ...syntheticInput(), m01Projection: emptyM01Projection() }),
+      new LegacyImportBatchRunner(noCutover, fromConfig).run({ ...syntheticM01Input(), m01Projection: emptyM01Projection() }, actor(["tenant_admin"], ["legacy_import:run"])),
       /legacy_m14_cutover_date_missing/,
     );
     assert.equal(noCutover.batch, undefined, "corte ausente recusa antes de criar lote");
 
     const noReader = new MemoryRepository();
     await assert.rejects(
-      new LegacyImportBatchRunner(noReader).run({ ...syntheticInput(), m01Projection: emptyM01Projection() }),
+      new LegacyImportBatchRunner(noReader).run({ ...syntheticM01Input(), m01Projection: emptyM01Projection() }, actor(["tenant_admin"], ["legacy_import:run"])),
       /legacy_m14_cutover_date_missing/,
     );
     assert.equal(noReader.batch, undefined, "runner sem leitor da configuração recusa antes de criar lote");
@@ -272,7 +274,7 @@ test("M14-PROJ-M01 T-06: somente patios é exigido antes do lote e M01 roda ante
     const missing = new MemoryRepository();
     missing.modules = [];
     await assert.rejects(
-      new LegacyImportBatchRunner(missing, fromConfig).run({ ...syntheticInput(), m01Projection: emptyM01Projection() }),
+      new LegacyImportBatchRunner(missing, fromConfig).run({ ...syntheticM01Input(), m01Projection: emptyM01Projection() }, actor(["tenant_admin"], ["legacy_import:run"])),
       /legacy_import_modules_missing:patios/,
     );
     assert.equal(missing.batch, undefined, "módulo faltante recusa antes de criar lote");
@@ -280,10 +282,10 @@ test("M14-PROJ-M01 T-06: somente patios é exigido antes do lote e M01 roda ante
     const repository = new MemoryRepository();
     repository.modules = ["patios"];
     await new LegacyImportBatchRunner(repository, fromConfig).run({
-      ...syntheticInput(),
+      ...syntheticM01Input(),
       m01Projection: emptyM01Projection(),
       m02Projection: { snapshotDate: "2026-11-18", tables: [] },
-    });
+    }, actor(["tenant_admin"], ["legacy_import:run"]));
     assert.deepEqual(repository.projectionOrder, ["m01", "m02"]);
     assert.deepEqual(repository.modules, ["patios"], "runner não liga Frota nem Telemetria");
     assert.equal(repository.m01CutoverDate, "2026-11-18", "a data que chega ao projetor é a da configuração");
@@ -449,6 +451,10 @@ function actor(roles: string[], permissions: string[]) {
   return { tenantId, userId: randomUUID(), roles, permissions } as never;
 }
 
+function syntheticM01Input() {
+  return { ...syntheticInput(), sourceSystem: "patio_legacy", m08People: m08Input() };
+}
+
 function emptyM01Projection() {
   return {
     statusMap: new Map(),
@@ -510,7 +516,20 @@ class MemoryRepository implements LegacyImportRepository {
     };
   }
   async readTenantModules(): Promise<readonly string[]> { return [...this.modules]; }
-  async projectM01Processes(_tenantId: string, input: ProjectLegacyM01ProcessesInput) {
+  async projectM08People() {
+    return {
+      rowsRead: 0, archived: 0, held: 0, structureOnly: 0, partiesCreated: 0, partiesReused: 0, documents: 0, contacts: 0,
+      kinds: 0, roles: 0, bankAccountHolds: 0, autoMerges: 0, suggestions: 0, byOrganization: {},
+      awaitingOwnerDecision: 0, deletedInSource: {}, reconciliation: { rowsRead: 0, accounted: 0, closed: true },
+    };
+  }
+  async linkM08ProcessRoles() {
+    return { linked: 0, countedByReason: {} };
+  }
+  async projectM01Processes(
+    _tenantId: string, input: ProjectLegacyM01ProcessesInput, _lease: unknown, onLinkPlan?: (plan: LegacyM01LinkPlan) => void,
+  ) {
+    onLinkPlan?.({ steps: [], holds: new Map() });
     this.projectionOrder.push("m01");
     this.m01CutoverDate = input.cutoverDate;
     return {

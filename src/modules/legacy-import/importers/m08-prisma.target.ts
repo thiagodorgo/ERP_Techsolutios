@@ -1,13 +1,18 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
 
 import { withTenantRls } from "../../../database/rls.js";
-import { lockPartyTx } from "../../parties/external-lookup/external-lookup-prisma.repository.js";
+import { lockPartyTx } from "../../../database/party-lock.js";
 import type { AuthenticatedActor } from "../../auth/types/auth.types.js";
-import type { M08ProjectionTarget, M08ProjectionTargetTx } from "./m08.import.js";
-import type { PlannedParty } from "./m08.js";
+import {
+  applyLegacyM08ProcessLinks, partitionRowsByOrganization, planLegacyM08ProcessLinkFiches,
+  type ApplyLegacyM08ProcessLinksResult, type M08ProjectionTarget, type M08ProjectionTargetTx,
+} from "./m08.import.js";
+import { indexLegacyM08Vehicles, LEGACY_M08_TABLES, type PlannedParty } from "./m08.js";
+import { isLegacyRowDeleted } from "../contracts/legacy-deletion-marks.js";
+import { lockAndAssertLegacyImportLease } from "../legacy-import-lease.js";
 import { assertNoStaleLegacyArchiveVersion } from "../legacy-archive-version-gate.js";
 import { legacyIssueKeyRef, upsertLegacyImportIssuePreservingReasons } from "../legacy-import-issues.service.js";
-import { LegacyImportError } from "../legacy-import.types.js";
+import { LegacyImportError, type LegacyImportLeaseIdentity, type LegacyM01LinkPlan, type ProjectLegacyM08PeopleInput } from "../legacy-import.types.js";
 import { assertM03RecordImage, completeM03Record } from "./m03-physical-record.js";
 import { LegacyM03RowChangedError } from "./m03.js";
 import {
@@ -49,7 +54,7 @@ export type PrismaM08ProjectionTarget = {
 };
 
 type FactoryContext = {
-  readonly actor: AuthenticatedActor;
+  readonly actor: Pick<AuthenticatedActor, "tenantId" | "userId">;
   readonly importBatchId: string;
   readonly accessScopeReader: UserAccessScopeReader;
 };
@@ -227,11 +232,20 @@ function normalizedMapKey(value: string): string {
   return value.normalize("NFKC").trim().toLocaleLowerCase("pt-BR");
 }
 
+type PrismaM08PeopleTarget = Omit<M08ProjectionTarget, "runTable"> & {
+  runTable<T>(
+    table: Parameters<M08ProjectionTarget["runTable"]>[0],
+    context: Parameters<M08ProjectionTarget["runTable"]>[1],
+    work: (target: M08ProjectionTargetTx, tx: Prisma.TransactionClient) => Promise<T>,
+  ): Promise<T>;
+};
+
 /** Alvo completo consumido por applyLegacyM08People; mantém o alvo atômico estreito acima para os drills G1-G3. */
 export async function createPrismaM08PeopleTarget(
   client: PrismaClient,
-  { actor, importBatchId, accessScopeReader }: FactoryContext,
-): Promise<M08ProjectionTarget> {
+  { actor, importBatchId, accessScopeReader, lease }: FactoryContext & { readonly lease?: LegacyImportLeaseIdentity },
+): Promise<PrismaM08PeopleTarget> {
+  if (lease && lease.batchId !== importBatchId) throw new Error("legacy_m08_batch_lease_mismatch");
   const accessScope = await resolveActorAccessScope(accessScopeReader, actor);
   const batch = await withTenantRls(client, actor.tenantId, (tx) => tx.legacyImportBatch.findFirst({
     where: { id: importBatchId, tenant_id: actor.tenantId },
@@ -265,6 +279,7 @@ export async function createPrismaM08PeopleTarget(
       assertScopedResource(accessScope, context);
       return withTenantRls(client, actor.tenantId, async (tx) => {
         const tenantId = actor.tenantId;
+        if (lease) await lockAndAssertLegacyImportLease(tx, tenantId, lease);
         const resolveMap = async (sourceTable: string, sourceKey: string, targetModel: string): Promise<string | null> => {
           const row = await tx.legacyRecordMap.findFirst({
             where: { tenant_id: actor.tenantId, source_system: "patio_legacy", source_table: sourceTable, source_key: sourceKey, target_model: targetModel },
@@ -418,6 +433,8 @@ export async function createPrismaM08PeopleTarget(
             return { id: created.id, created: true };
           },
           async checkpoint(input) {
+            // O runner mantém o checkpoint genérico. Só o carregador isolado usa o formato legado.
+            if (lease) return;
             await tx.legacyImportBatch.update({ where: { id: importBatchId }, data: {
               checkpoint: { table: input.table }, rows_read: { increment: input.rowsRead },
               rows_written: { increment: input.rowsWritten }, rows_held: { increment: input.rowsHeld },
@@ -425,8 +442,86 @@ export async function createPrismaM08PeopleTarget(
             } });
           },
         };
-        return work(target);
+        return work(target, tx);
       });
     },
   };
+}
+
+const M08_LINK_SLICE_SIZE = 50;
+
+export async function persistM08ProcessRoles(
+  input: ProjectLegacyM08PeopleInput & { readonly plan: LegacyM01LinkPlan },
+  target: PrismaM08PeopleTarget,
+): Promise<ApplyLegacyM08ProcessLinksResult> {
+  const vehicleRows = input.rows.veiculos ?? [];
+  const deleted = new Set(vehicleRows.filter((row) => isLegacyRowDeleted("veiculos", row)).map((row) => String(row.ve_id ?? "")));
+  const vehicles = indexLegacyM08Vehicles(vehicleRows.filter((row) => !isLegacyRowDeleted("veiculos", row)));
+  const stepsByKey = new Map(input.plan.steps.map((step) => [step.sourceKey, step]));
+  const countedByReason = new Map<string, number>();
+  let linked = 0;
+
+  for (const table of LEGACY_M08_TABLES) {
+    for (const [code, rows] of partitionRowsByOrganization(table, input.rows[table] ?? [])) {
+      const fiches = planLegacyM08ProcessLinkFiches(table, rows, deleted, vehicles);
+      if (fiches.length === 0) continue;
+      const mappedBranchId = code ? input.sourceOrganizationMap?.[code] : undefined;
+      const branchId = mappedBranchId ? await target.resolveBranchId(mappedBranchId) : null;
+      for (let start = 0; start < fiches.length; start += M08_LINK_SLICE_SIZE) {
+        const slice = fiches.slice(start, start + M08_LINK_SLICE_SIZE);
+        const keys = [...new Set(slice.flatMap(({ vehicleKey }) => vehicleKey === null ? [] : [vehicleKey]))];
+        const steps = keys.flatMap((key) => {
+          const step = stepsByKey.get(key);
+          return step ? [step] : [];
+        });
+        const result = await target.runTable(table, { branchId }, async (writer, tx) => {
+          const { openIssues, processIds } = await readM08LinkEvidence(tx, input, keys);
+          return applyLegacyM08ProcessLinks({ fiches: slice, steps, openIssues, processIds, target: writer });
+        });
+        linked += result.linked;
+        for (const [reason, count] of Object.entries(result.countedByReason)) {
+          countedByReason.set(reason, (countedByReason.get(reason) ?? 0) + count);
+        }
+      }
+    }
+  }
+
+  return { linked, countedByReason: Object.fromEntries(countedByReason) };
+}
+
+async function readM08LinkEvidence(
+  tx: Prisma.TransactionClient,
+  input: ProjectLegacyM08PeopleInput & { readonly plan: LegacyM01LinkPlan },
+  keys: readonly string[],
+) {
+  const { actor, importBatchId, sourceSystem, plan } = input;
+  const batchWhere = { tenant_id: actor.tenantId, import_batch_id: importBatchId, source_table: "veiculos" };
+  const maps = await tx.legacyRecordMap.findMany({
+    where: { ...batchWhere, source_system: sourceSystem, target_model: "ImpoundProcess", source_key: { in: [...keys] } },
+    select: { source_key: true, target_id: true },
+  });
+  // Um de-para que aponta para um processo removido entre as passadas não resolve a ficha.
+  const processes = await tx.impoundProcess.findMany({
+    where: { tenant_id: actor.tenantId, id: { in: maps.map(({ target_id }) => target_id) } },
+    select: { id: true },
+  });
+  const existingIds = new Set(processes.map(({ id }) => id));
+  const processIds = new Map(maps.filter(({ source_key, target_id }) => !plan.holds.has(source_key) && existingIds.has(target_id))
+    .map(({ source_key, target_id }) => [source_key, target_id]));
+
+  const holds = keys.flatMap((key) => {
+    const hold = plan.holds.get(key);
+    return hold ? [{ key, ref: legacyIssueKeyRef(sourceSystem, "veiculos", key), ...hold }] : [];
+  });
+  const persisted = holds.length === 0 ? [] : await tx.legacyImportIssue.findMany({
+    where: {
+      ...batchWhere, state: "open",
+      OR: holds.map(({ ref, issueCode }) => ({ source_key_ref: ref, issue_code: issueCode })),
+    },
+    select: { source_key_ref: true, issue_code: true, reason: true },
+  });
+  const openIssues = new Map(holds.filter(({ ref, issueCode, reason }) =>
+    persisted.some((issue) => issue.source_key_ref === ref && issue.issue_code === issueCode && issue.reason.split(";").includes(reason)))
+    .map(({ key, reason }) => [key, reason]));
+  return { openIssues, processIds };
 }

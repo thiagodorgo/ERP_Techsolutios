@@ -1,6 +1,7 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { deriveBusinessDate, endOfBusinessDay } from "../../../config/business-time.js";
 import { withTenantRls } from "../../../database/rls.js";
+import { lockPartyTx } from "../../../database/party-lock.js";
 import type { ExternalLookupApplication, ExternalLookupCallPage, ExternalLookupOutcome, ExternalLookupOwnerSuggestion, ExternalLookupPage, ExternalLookupRepository, RecordLookupInput } from "./external-lookup.types.js";
 import { buildOwnerSuggestion, compareOwnerIdentity, hasNewOwnerRequirements } from "./external-lookup.identity.js";
 import { buildOwnerSnapshot } from "./external-lookup.normalize.js";
@@ -540,10 +541,6 @@ function decodeCallCursor(cursor?: string): { occurredKey: string; id: string } 
 function decodeOffset(cursor?: string): number { if (!cursor) return 0; const value=Number(Buffer.from(cursor,"base64url").toString("utf8")); if (!Number.isSafeInteger(value)||value<0) throw new ExternalLookupError(422,"VALIDATION_ERROR","invalid_cursor","cursor is invalid."); return value; }
 
 type Owner = Extract<RecordLookupInput["result"], { status: "FOUND" }>["owner"];
-// B-FIX-M08-CONTATO-VIGENTE-UNICO: a mesma trava da pessoa do update de contato; a ordem processo → reserva → pessoa continua.
-export async function lockPartyTx(tx: Prisma.TransactionClient, tenantId: string, partyId: string): Promise<void> {
-  await tx.$queryRaw`SELECT p.id FROM parties p WHERE p.tenant_id = ${tenantId}::uuid AND p.id = ${partyId}::uuid FOR UPDATE`;
-}
 async function addMissingContacts(tx: Prisma.TransactionClient, tenantId: string, partyId: string, actorId: string, owner: Owner): Promise<number> {
   await lockPartyTx(tx, tenantId, partyId);
   const existing = await tx.partyContact.findMany({ where: { tenant_id: tenantId, party_id: partyId, is_current: true } });
