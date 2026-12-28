@@ -45,6 +45,7 @@ import type { DamageTransition } from "../damages.adapter";
 import { getDamage, updateDamage } from "../damages.service";
 import type { Damage, DamageDiscountFilter, DamageFilters, DamageStatus, DamageStatusFilter } from "../damages.types";
 import { useDamages } from "../useDamages";
+import { useNarrowScreen } from "../../../registry/price-tables/useNarrowScreen";
 
 // B-FROTA-DANO-APROVACAO F2 — Frota · Danos refeita pela opção A da referência aprovada
 // `docs/claude-code-handoff/screen-refs/frota-danos-3opcoes.reference.html` ("Operacional fiel"), no padrão do sistema
@@ -377,6 +378,8 @@ export function DanosPage() {
     [baseFilter, statusFilter, discountFilter],
   );
 
+  // CA-I: na janela estreita, a coluna que também está no detalhe sai da linha.
+  const tight = useNarrowScreen("(max-width: 800px)");
   const dense = useDenseList<Damage>({ items, columns, filter: denseFilter, defaultSort: { key: "data", dir: "desc" } });
   const kpiBase = useMemo(() => baseFilter(items, { search: dense.search, isActive: dense.status }), [baseFilter, items, dense.search, dense.status]);
   const listed = useMemo(() => denseFilter(items, { search: dense.search, isActive: dense.status }), [denseFilter, items, dense.search, dense.status]);
@@ -591,7 +594,7 @@ export function DanosPage() {
             <DenseTable
               rows={dense.visibleItems}
               keyForRow={(damage) => damage.id}
-              columns={columns}
+              columns={tight ? columns.filter((column) => !["vehicle", "workOrder", "driver", "data", "custoEstimado"].includes(column.key)) : columns}
               sort={dense.sort}
               onSort={dense.toggleSort}
               expandedKey={openKey}

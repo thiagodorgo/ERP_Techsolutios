@@ -35,6 +35,7 @@ import type { MaintenanceTransition } from "../maintenance-orders.adapter";
 import { updateMaintenanceOrder } from "../maintenance-orders.service";
 import type { MaintenanceOrder, MaintenanceOrdersFilters, MaintenanceStatus, MaintenanceStatusFilter, MaintenanceTab } from "../maintenance-orders.types";
 import { useMaintenanceOrders } from "../useMaintenanceOrders";
+import { useNarrowScreen } from "../../../registry/price-tables/useNarrowScreen";
 
 // F2 Manutenção — lista densa ligada ao endpoint real /api/v1/maintenance-orders.
 // Janela carregada uma vez (limit); abas/busca/ordenação/paginação são client-side sobre ela.
@@ -404,6 +405,8 @@ export function ManutencaoPage() {
     [scopedFilter, listFilter, today, vehicleKey],
   );
 
+  // CA-I: na janela estreita, a coluna que também está no detalhe sai da linha.
+  const tight = useNarrowScreen("(max-width: 800px)");
   const dense = useDenseList<MaintenanceOrder>({ items, columns, filter: denseFilter, defaultSort: { key: "scheduledFor", dir: "desc" } });
 
   const scoped = useMemo(() => scopedFilter(items, { search: dense.search, isActive: dense.status }), [scopedFilter, items, dense.search, dense.status]);
@@ -517,7 +520,7 @@ export function ManutencaoPage() {
         </Alert>
       ) : null}
 
-      <div className={history ? "pat-kpi-row pat-kpi-row--3" : "pat-kpi-row pat-kpi-row--4"} aria-busy={loading || undefined}>
+      <div className={history ? "pat-kpi-row pat-kpi-row--3" : "pat-kpi-row pat-kpi-row--4 pat-kpi-row--patios"} aria-busy={loading || undefined}>
         {kpiCards.map((card, index) => {
           // O primeiro cartão ligado é a aba sem filtro: publica o estado, sem o selo.
           const marked = card.pressed && index > 0;
@@ -663,7 +666,7 @@ export function ManutencaoPage() {
             <DenseTable
               rows={dense.visibleItems}
               keyForRow={(order) => order.id}
-              columns={columns}
+              columns={tight ? columns.filter((column) => column.key !== "itemsTotal") : columns}
               sort={dense.sort}
               onSort={dense.toggleSort}
               cellTitle={cellTitle}

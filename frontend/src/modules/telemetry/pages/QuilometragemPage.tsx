@@ -15,6 +15,7 @@ import { formatKm, formatPoints, formatTelemetryDay } from "../telemetry.adapter
 import { DEFAULT_TELEMETRY_PERIOD } from "../telemetry.types";
 import type { TelemetryKmView, TelemetryPeriod } from "../telemetry.types";
 import { useTelemetryKm } from "../useTelemetryKm";
+import { useNarrowScreen } from "../../registry/price-tables/useNarrowScreen";
 
 const filterRowStyle: CSSProperties = { display: "flex", alignItems: "flex-end", gap: "var(--space-8)", flexWrap: "wrap" };
 const fieldStyle: CSSProperties = { minWidth: 220 };
@@ -142,6 +143,8 @@ function KmResult({
     return list.filter((item) => item.professionalLabel.toLowerCase().includes(search) || item.day.includes(search));
   }, []);
 
+  // CA-I: na janela estreita, a coluna que também está no detalhe sai da linha.
+  const tight = useNarrowScreen("(max-width: 800px)");
   const dense = useDenseList<TelemetryKmView>({ items: filteredRows, columns, filter: denseFilter, defaultSort: { key: "day", dir: "desc" } });
 
   if (forbidden) {
@@ -246,7 +249,7 @@ function KmResult({
             <DenseTable
               rows={dense.visibleItems}
               keyForRow={rowKey}
-              columns={columns}
+              columns={tight ? columns.filter((column) => column.key !== "points") : columns}
               sort={dense.sort}
               onSort={dense.toggleSort}
               onRowClick={(item) => setExpandedKey((current) => (current === rowKey(item) ? null : rowKey(item)))}

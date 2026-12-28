@@ -42,6 +42,7 @@ import type { FineTransition } from "../fines.adapter";
 import { updateFine } from "../fines.service";
 import type { Fine, FinesFilters, FinesStatusFilter } from "../fines.types";
 import { useFines } from "../useFines";
+import { useNarrowScreen } from "../../../registry/price-tables/useNarrowScreen";
 
 // F3 Multas — lista densa ligada ao endpoint real /api/v1/fines.
 // Janela carregada uma vez (limit); situação/viatura/"A vencer"/busca/ordenação/paginação são client-side.
@@ -116,21 +117,10 @@ function firstDeadline(fine: Fine): string | null {
 // Tela estreita (mesmo corte do Caixa): a data da infração fica só no detalhe, para o nº do auto caber na linha.
 const NARROW = "(max-width: 1180px)";
 
-function useNarrowScreen(): boolean {
-  const [narrow, setNarrow] = useState(() => typeof window.matchMedia === "function" && window.matchMedia(NARROW).matches);
-  useEffect(() => {
-    if (typeof window.matchMedia !== "function") return undefined;
-    const query = window.matchMedia(NARROW);
-    const update = () => setNarrow(query.matches);
-    update();
-    query.addEventListener("change", update);
-    return () => query.removeEventListener("change", update);
-  }, []);
-  return narrow;
-}
-
 export function MultasPage() {
-  const narrow = useNarrowScreen();
+  const narrow = useNarrowScreen(NARROW);
+  // CA-I: abaixo de 800 px, Viatura e Valor ficam só no detalhe.
+  const tight = useNarrowScreen("(max-width: 800px)");
   const { session } = useAuth();
   const { activeContext } = useTenantContext();
   const { can, roles } = usePermissions();
@@ -622,7 +612,7 @@ export function MultasPage() {
             <DenseTable
               rows={dense.visibleItems}
               keyForRow={(fine) => fine.id}
-              columns={narrow ? columns.filter((column) => column.key !== "dataInfracao") : columns}
+              columns={columns.filter((column) => !(narrow && column.key === "dataInfracao") && !(tight && (column.key === "vehicle" || column.key === "valor")))}
               detailColumnWidth={36}
               sort={dense.sort}
               onSort={dense.toggleSort}

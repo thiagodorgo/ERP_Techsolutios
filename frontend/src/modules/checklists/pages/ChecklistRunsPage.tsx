@@ -15,6 +15,7 @@ import { ApiError } from "../../../services/api/client";
 import { listAvailableChecklists } from "../checklist-runtime.service";
 import { checklistStatusLabel, checklistTypeLabel as typeLabel, resolveChecklistComponentTypeLabel } from "../checklist.constants";
 import type { ChecklistApiContext, ChecklistAvailableItem, TenantChecklistType } from "../types";
+import { useNarrowScreen } from "../../registry/price-tables/useNarrowScreen";
 
 // Junta PR-02a: o mapa local dizia "Customizado" e "Coleta/Reboque" enquanto o resto do módulo já
 // usava "Personalizado" e "Guincho — Coleta". Uma copy só, vinda de checklist.constants.
@@ -110,6 +111,8 @@ export function ChecklistRunsPage() {
     { key: "components", header: "Campos", sortable: true, align: "right", tabular: true, width: 90, sortValue: (item) => item.components.length, render: (item) => item.components.length },
   ];
 
+  // CA-I: na janela estreita, a coluna que também está no detalhe sai da linha.
+  const tight = useNarrowScreen("(max-width: 800px)");
   const dense = useDenseList<ChecklistAvailableItem>({ items, columns, filter: denseFilter, defaultSort: { key: "name", dir: "asc" } });
   const scoped = useMemo(() => searchFilter(items, { search: dense.search }), [searchFilter, items, dense.search]);
 
@@ -217,7 +220,7 @@ export function ChecklistRunsPage() {
             <DenseTable
               rows={dense.visibleItems}
               keyForRow={(item) => item.id}
-              columns={columns}
+              columns={tight ? columns.filter((column) => column.key !== "type") : columns}
               sort={dense.sort}
               onSort={dense.toggleSort}
               cellTitle={(item, key) => (key === "name" ? item.name : undefined)}

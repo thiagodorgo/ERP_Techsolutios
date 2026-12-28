@@ -39,6 +39,7 @@ import type {
   TenantChecklistStatus,
   TenantChecklistType,
 } from "../types";
+import { useNarrowScreen } from "../../registry/price-tables/useNarrowScreen";
 
 // CHECKLIST P1 PR-02a — a LISTA de "Modelos de Checklist" recriada sobre o protótipo do dono
 // (Modelos de Checklist.dc.html, bloco scList): header com kicker ADMINISTRAÇÃO, busca 230px,
@@ -408,6 +409,8 @@ export function TenantChecklistsPage({
     },
     { key: "updated", header: "Atualizado", sortable: true, tabular: true, width: 100, sortValue: (checklist) => Date.parse(checklist.updatedAt) || 0, render: (checklist) => formatChecklistUpdatedAt(checklist.updatedAt) },
   ];
+  // CA-I: na janela estreita, a coluna que também está no detalhe sai da linha.
+  const tight = useNarrowScreen("(max-width: 800px)");
   const dense = useDenseList<TenantChecklist>({ items: filteredChecklists, columns, filter: keepAll });
 
   const hasData = checklists.length > 0;
@@ -555,7 +558,7 @@ export function TenantChecklistsPage({
                     <DenseTable
                       rows={dense.visibleItems}
                       keyForRow={(checklist) => checklist.id}
-                      columns={columns}
+                      columns={tight ? columns.filter((column) => !["type", "updated"].includes(column.key)) : columns}
                       sort={dense.sort}
                       onSort={dense.toggleSort}
                       cellTitle={(checklist, key) => (key === "name" ? checklist.name : undefined)}
