@@ -6,6 +6,7 @@ import {
   AttachmentError,
   CUSTODY_DOCUMENT_ENTITY_TYPE,
   FISCAL_MANUAL_DOCUMENT_ENTITY_TYPE,
+  USER_PROFILE_PHOTO_ENTITY_TYPE,
   isCustodyDocumentType,
 } from "./attachment.types.js";
 import { selectStoredCustodyDocuments, type StoredCustodyDocument } from "../release/custody-document-proof.js";
@@ -60,8 +61,25 @@ export function assertManualFiscalAttachmentCapacity(count: number): void {
   }
 }
 
+export type ProfilePhotoFile = Pick<CreateAttachmentInput,
+  "fileUrl" | "fileName" | "extension" | "contentType" | "sizeBytes" | "checksumSha256" | "storageProvider" | "storageKey"
+>;
+
+export function profilePhotoAttachmentInput(tenantId: string, userId: string, file: ProfilePhotoFile): CreateAttachmentInput {
+  return {
+    ...file,
+    tenantId,
+    entityType: USER_PROFILE_PHOTO_ENTITY_TYPE,
+    entityId: userId,
+    uploadedBy: userId,
+    createdBy: userId,
+  };
+}
+
 export interface AttachmentRepository {
   createAttachment(input: CreateAttachmentInput): Promise<Attachment | undefined>;
+  /** Troca ou remove a foto da pessoa e devolve os anexos retirados para limpeza dos blobs. */
+  mutateOwnProfilePhoto(tenantId: string, userId: string, replacement?: ProfilePhotoFile): Promise<readonly Attachment[]>;
   listAttachments(tenantId: string, entityType: string, entityId: string): Promise<readonly Attachment[]>;
   /** Documentos de custódia guardados desta passagem, do tipo pedido e ainda não usados — a MESMA régua da gravação. */
   listStoredCustodyDocuments(tenantId: string, processId: string, types: readonly CustodyDocumentType[]): Promise<readonly StoredCustodyDocument[]>;
@@ -109,8 +127,15 @@ export class InMemoryAttachmentRepository implements AttachmentRepository {
       throw new AttachmentError(409, "ATTACHMENT_CONFLICT", "already_uploaded", "An attachment with this client_action_id already exists for this entity.");
     }
 
+    const attachment = this.buildAttachment(input);
+    this.attachments.set(attachment.id, attachment);
+    await this.syncCustodyDocumentMutation(attachment);
+    return attachment;
+  }
+
+  private buildAttachment(input: CreateAttachmentInput): Attachment {
     const now = new Date();
-    const attachment: Attachment = {
+    return {
       id: randomUUID(),
       tenantId: input.tenantId,
       entityType: input.entityType,
@@ -131,15 +156,29 @@ export class InMemoryAttachmentRepository implements AttachmentRepository {
       uploadedAt: now,
       createdAt: now,
     };
-    this.attachments.set(attachment.id, attachment);
-    await this.syncCustodyDocumentMutation(attachment);
-    return attachment;
+  }
+
+  async mutateOwnProfilePhoto(tenantId: string, userId: string, replacement?: ProfilePhotoFile): Promise<readonly Attachment[]> {
+    const previous = this.activeAttachments(tenantId, USER_PROFILE_PHOTO_ENTITY_TYPE, userId);
+    previous.forEach(assertAttachmentNotRetained);
+    const next = replacement && this.buildAttachment(profilePhotoAttachmentInput(tenantId, userId, replacement));
+    const deletedAt = new Date();
+    // Sem await entre as escritas: outros leitores só veem o estado completo.
+    for (const photo of previous) {
+      this.attachments.set(photo.id, { ...photo, deletedAt });
+    }
+    if (next) this.attachments.set(next.id, next);
+    return previous;
   }
 
   async listAttachments(tenantId: string, entityType: string, entityId: string): Promise<readonly Attachment[]> {
-    return [...this.attachments.values()]
-      .filter((a) => a.tenantId === tenantId && a.entityType === entityType && a.entityId === entityId && !a.deletedAt)
+    return this.activeAttachments(tenantId, entityType, entityId)
       .sort((left, right) => right.createdAt.getTime() - left.createdAt.getTime());
+  }
+
+  private activeAttachments(tenantId: string, entityType: string, entityId: string): Attachment[] {
+    return [...this.attachments.values()]
+      .filter((a) => a.tenantId === tenantId && a.entityType === entityType && a.entityId === entityId && !a.deletedAt);
   }
 
   async listStoredCustodyDocuments(tenantId: string, processId: string, types: readonly CustodyDocumentType[]): Promise<readonly StoredCustodyDocument[]> {

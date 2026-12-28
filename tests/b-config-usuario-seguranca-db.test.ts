@@ -2,7 +2,7 @@
 // sessões gravadas no Postgres, sob o papel efêmero NOSUPERUSER NOBYPASSRLS (o RLS existe de verdade). Sem migração.
 //
 //   T-06  a foto recusa o que não deve, é só da própria pessoa e some ao remover                · CA-06 · M-06
-//   T-06c duas trocas ao mesmo tempo deixam uma foto; troca que falhou ao tirar a antiga não a traz de volta · CA-06
+//   T-06c duas trocas ao mesmo tempo deixam uma foto; falha na retirada reverte a troca e preserva a foto atual · CA-06
 //   T-07  sair dos outros mantém só a sessão atual; colega e outra organização intactos          · CA-07 · M-07
 //   T-16  sair deste não alcança sessão de colega: alheia responde igual a inexistente           · CA-16 · M-16
 //   T-15  ativar o segundo fator exige a senha, e a errada conta para o bloqueio                 · CA-15 · M-15
@@ -252,35 +252,44 @@ if (!url) {
     assert.equal((await call(bruno, sBruno, "DELETE", "/me/photo")).status, 204);
   });
 
-  test("B-CONFIG-USUARIO T-06c: trocas simultâneas deixam uma foto e a antiga nunca volta", async () => {
+  test("B-CONFIG-USUARIO T-06c: trocas simultâneas deixam uma foto e a antiga nunca volta", async (t) => {
     const { ana } = people;
     const sessao = await openSession(ana);
     for (let rodada = 0; rodada < 5; rodada += 1) {
-      const [a, b] = await Promise.all([
-        call(ana, sessao, "POST", "/me/photo", form(jpeg(`a${rodada}`))),
-        call(ana, sessao, "POST", "/me/photo", form(jpeg(`b${rodada}`))),
-      ]);
+      const candidatos = [jpeg(`a${rodada}`), jpeg(`b${rodada}`)];
+      const [a, b] = await Promise.all(candidatos.map((foto) => call(ana, sessao, "POST", "/me/photo", form(foto))));
       assert.deepEqual([a.status, b.status], [201, 201]);
       assert.equal((await activePhotos(ana)).length, 1, `rodada ${rodada}: fica exatamente uma, nunca nenhuma`);
-      assert.equal((await call(ana, sessao, "GET", "/me/photo")).status, 200);
+      const atual = await call(ana, sessao, "GET", "/me/photo");
+      assert.equal(atual.status, 200);
+      assert.ok(candidatos.some((foto) => atual.bytes.equals(foto)), "a foto da rodada anterior não voltou");
     }
 
-    // Uma troca que falhou ao tirar a antiga: a leitura usa a nova, e remover tira as duas.
-    const [{ AttachmentService }, { createPrismaAttachmentRepository }, { createDefaultAttachmentEntityResolver }] = await Promise.all([
-      import("../src/modules/attachments/attachment.service.js"),
-      import("../src/modules/attachments/attachment-prisma.repository.js"),
-      import("../src/modules/attachments/attachment-entity-resolver.js"),
-    ]);
-    const repository = await createPrismaAttachmentRepository();
-    const quebrado = new Proxy(repository, {
-      get: (target, key) => (key === "deleteAttachment" ? async () => { throw new Error("falha forçada"); } : (Reflect.get(target, key) as () => unknown).bind(target)),
+    // O erro chega depois do UPDATE real. A resposta de erro deve deixar a foto atual e seu blob intactos.
+    const { PrismaAttachmentRepository } = await import("../src/modules/attachments/attachment-prisma.repository.js");
+    const [anterior] = await activePhotos(ana);
+    const fotoAnterior = await call(ana, sessao, "GET", "/me/photo");
+    const arquivosAnteriores = storedFiles().sort();
+    const original = PrismaAttachmentRepository.prototype.deleteAttachment;
+    const retirada = t.mock.method(PrismaAttachmentRepository.prototype, "deleteAttachment", async function (
+      this: InstanceType<typeof PrismaAttachmentRepository>, tenantId: string, attachmentId: string,
+    ) {
+      const removed = await original.call(this, tenantId, attachmentId);
+      if (removed?.id === anterior.id) throw new Error("falha forçada após a retirada");
+      return removed;
     });
-    const servico = new AttachmentService(quebrado, createDefaultAttachmentEntityResolver());
-    const nova = jpeg("nova");
-    await servico.saveOwnProfilePhoto({ tenantId: ana.tenantId, userId: ana.id }, { buffer: nova, mimeType: "image/jpeg" });
-    assert.equal((await activePhotos(ana)).length, 2, "a antiga sobrou");
-    assert.equal((await call(ana, sessao, "GET", "/me/photo")).bytes.equals(nova), true);
-    await assert.rejects(servico.removeOwnProfilePhotos({ tenantId: ana.tenantId, userId: ana.id }), /falha forçada/, "remover não finge que deu certo");
+    try {
+      assert.equal((await call(ana, sessao, "POST", "/me/photo", form(jpeg("nova")))).status, 500);
+      assert.deepEqual((await activePhotos(ana)).map((foto) => foto.id), [anterior.id]);
+      assert.deepEqual(storedFiles().sort(), arquivosAnteriores);
+
+      assert.equal((await call(ana, sessao, "DELETE", "/me/photo")).status, 500);
+      assert.deepEqual((await activePhotos(ana)).map((foto) => foto.id), [anterior.id]);
+      assert.deepEqual((await call(ana, sessao, "GET", "/me/photo")).bytes, fotoAnterior.bytes);
+      assert.deepEqual(storedFiles().sort(), arquivosAnteriores);
+    } finally {
+      retirada.mock.restore();
+    }
     assert.equal((await call(ana, sessao, "DELETE", "/me/photo")).status, 204);
     assert.equal((await activePhotos(ana)).length, 0);
     assert.equal((await call(ana, sessao, "GET", "/me/photo")).status, 404);

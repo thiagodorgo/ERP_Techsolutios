@@ -280,8 +280,8 @@ export async function waitForOwnBlockedOrSettled(
 // segura trava de RELAÇÃO e prende a concessão/a troca ANTES da fase pretendida; `ate()` passava e o
 // teste culpava o produto por uma ordem que a coreografia não tinha garantido. Aqui a espera exige:
 //   · a sessão é do papel certo (`usename = roleName`, único por arnês);
-//   · `pg_blocking_pids(pid)` contém o bloqueador informado (identidade);
-//   · o `locktype` NÃO concedido da sessão é um dos aceitos (transactionid/tuple — nunca relation).
+//   · a cadeia de `pg_blocking_pids(pid)` alcança o bloqueador informado (identidade);
+//   · o `locktype` ainda não concedido à sessão é um dos tipos informados pelo chamador.
 // Enquanto a fase certa não chega, a espera repete; o prazo vira falha de COREOGRAFIA com o retrato,
 // nunca asserção de produto.
 // -----------------------------------------------------------------------------------------------
@@ -310,8 +310,36 @@ export async function snapshotRoleLockWaiters(client: PgQueryClient, roleName: s
   return rows.map((row) => ({ pid: row.pid, query: row.query, locktypes: row.locktypes, blockedBy: row.blocked_by }));
 }
 
+const MAX_ROLE_BLOCKER_DEPTH = 16;
+
+async function isInRoleBlockerChain(
+  client: PgQueryClient,
+  waiter: RoleLockWaitSnapshot,
+  targetPid: number,
+): Promise<boolean> {
+  if (waiter.pid === targetPid) return false;
+  const visited = new Set([waiter.pid]);
+  let frontier = waiter.blockedBy;
+  for (let depth = 1; depth <= MAX_ROLE_BLOCKER_DEPTH && frontier.length > 0; depth += 1) {
+    if (frontier.includes(targetPid)) return true;
+    if (depth === MAX_ROLE_BLOCKER_DEPTH) break;
+
+    const next: number[] = [];
+    for (const pid of frontier) {
+      if (visited.has(pid) || pid === 0) continue; // PID 0 representa transação preparada, sem backend para seguir.
+      visited.add(pid);
+      const rows = (await client.$queryRaw`
+        SELECT pg_blocking_pids(${pid}::int)::int[] AS blocked_by
+      `) as Array<{ blocked_by: number[] }>;
+      next.push(...(rows[0]?.blocked_by ?? []));
+    }
+    frontier = next;
+  }
+  return false;
+}
+
 /**
- * Espera uma sessão do papel bloqueada PELO bloqueador informado, com trava de um dos tipos aceitos.
+ * Espera uma sessão do papel bloqueada direta ou indiretamente pelo PID informado, com trava de um dos tipos aceitos.
  * Devolve o retrato da sessão casada (o pid vira o "quem" da próxima espera). No prazo, falha com
  * `coreografia: fase não atingida` e o retrato completo — nunca com asserção de produto.
  */
@@ -328,10 +356,10 @@ export async function waitForRoleSessionBlockedBy(
   const deadline = Date.now() + (options.timeoutMs ?? DEFAULT_TIMEOUT_MS);
   for (;;) {
     const rows = await snapshotRoleLockWaiters(client, options.roleName);
-    const match = rows.find(
-      (row) => row.blockedBy.includes(options.blockedByPid) && options.locktypes.some((lt) => row.locktypes.includes(lt)),
-    );
-    if (match) return match;
+    for (const row of rows) {
+      if (!options.locktypes.some((lt) => row.locktypes.includes(lt))) continue;
+      if (await isInRoleBlockerChain(client, row, options.blockedByPid)) return row;
+    }
     if (Date.now() > deadline) {
       assert.fail(
         `coreografia: fase não atingida (${options.label}) — nenhuma sessão do papel bloqueada por pid ${options.blockedByPid} ` +
