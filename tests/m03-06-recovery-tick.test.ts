@@ -3,7 +3,7 @@ import test from "node:test";
 
 import { runPatioRecoveryTick, type PatioRecoveryTickDeps } from "../src/modules/impound-payments/impound-payment.recovery-tick.js";
 import {
-  RECOVERY_PER_TENANT, RECOVERY_PER_TICK, RECOVERY_TICK_BUDGET_MS, RECOVERY_WINDOW_MS, recoveryCandidate, recoverySchedule,
+  RECOVERY_PER_TENANT, RECOVERY_PER_TICK, RECOVERY_SCAN_COMPLETE, RECOVERY_SCAN_START, RECOVERY_TICK_BUDGET_MS, RECOVERY_WINDOW_MS, recoveryCandidate, recoverySchedule,
   type RecoveryClaim, type RecoveryOutcome, type RecoveryScan,
 } from "../src/modules/impound-payments/impound-payment.recovery.js";
 import { ProviderRateLimitedError } from "../src/modules/subscription-billing/providers/http/billing-errors.js";
@@ -42,7 +42,7 @@ function event(claim: RecoveryClaim, eventId: string, offset: number): PatioProv
 
 function fixture(claims: readonly RecoveryClaim[]) {
   let now = start;
-  const rows = claims.map(claim => ({ claim, scan: claim.scan, due: start as Date | null, leased: false }));
+  const rows = claims.map(claim => ({ claim, scan: claim.scan, due: start as Date | null, leaseUntil: null as Date | null }));
   const finishes: Array<[string, RecoveryOutcome]> = [];
   const visits: string[] = [];
   const deps: PatioRecoveryTickDeps = {
@@ -50,10 +50,11 @@ function fixture(claims: readonly RecoveryClaim[]) {
     repo: {
       async rearm(tenantId) { visits.push(tenantId); return 0; },
       async claimNext(tenantId) {
-        const row = rows.find(item => item.claim.tenantId === tenantId && !item.leased && item.due && item.due <= now);
+        const row = rows.find(item => item.claim.tenantId === tenantId &&
+          (!item.leaseUntil || item.leaseUntil <= now) && item.due && item.due <= now);
         if (!row) return null;
-        row.leased = true;
-        return { ...row.claim, scan: row.scan, leaseUntil: new Date(+now + 120_000) };
+        row.leaseUntil = new Date(+now + 120_000);
+        return { ...row.claim, scan: row.scan, leaseUntil: row.leaseUntil };
       },
       async checkpointPage(claim, scan: RecoveryScan, after) {
         const row = rows.find(item => item.claim.intentId === claim.intentId)!;
@@ -64,7 +65,7 @@ function fixture(claims: readonly RecoveryClaim[]) {
       async finish(claim, outcome) {
         finishes.push([claim.intentId, outcome]);
         const row = rows.find(item => item.claim.intentId === claim.intentId)!;
-        row.leased = false;
+        row.leaseUntil = null;
         if (outcome.kind !== "release") {
           const schedule = recoverySchedule(outcome, claim.attempts, now, claim.watchUntil);
           row.scan = schedule.scan;
@@ -200,17 +201,16 @@ test("E2/E3 · handler carrega cursor e mantém as outras pernas com falha do p�
   assert.deepEqual(scheduled, [{ patioTenantCursor: "b" }]);
 });
 
-test("CA-5 · cursor A já persistido retoma após baixa e tem prioridade sobre a tarifa B", () => {
+test("CA-5 · B aguarda a leitura completa de A", () => {
   const stamp = new Date("2027-02-02T12:00:00Z");
   const repair = { settlementId: "act", providerChargeId: "ch_example", providerIntentId: "pi_example", provedAt: stamp };
   const settled = {
     status: "settled", intentChargeId: "pi_example", nextCheckAt: stamp, repair,
   };
-  assert.deepEqual(recoveryCandidate({ ...settled, scanTarget: "pi_example" }, stamp), { kind: "A", resourceId: "pi_example" });
-  assert.deepEqual(recoveryCandidate({ ...settled, scanTarget: "pi_example:ch_example" }, stamp),
+  assert.deepEqual(recoveryCandidate(settled, stamp), { kind: "A", resourceId: "pi_example" });
+  assert.deepEqual(recoveryCandidate({ ...settled, scanComplete: true }, stamp),
     { kind: "B", resourceId: "pi_example", ...repair });
-  assert.deepEqual(recoveryCandidate({ ...settled, scanTarget: "pi_older" }, stamp),
-    { kind: "B", resourceId: "pi_example", ...repair });
+  assert.equal(recoveryCandidate({ ...settled, scanComplete: true, repair: undefined }, stamp), null);
 });
 
 test("CA-5 · arranque pelo prazo mais antigo e retomada do cursor A após 429", async () => {
@@ -235,3 +235,102 @@ test("CA-5 · arranque pelo prazo mais antigo e retomada do cursor A após 429",
   assert.deepEqual(f.finishes[0], ["b", { kind: "retry", retryAfterMs: 30 * minute, scan }]);
   assert.deepEqual(f.rows[1]?.scan, scan);
 });
+
+const points = ["beforeEffect", "afterEffect", "beforeCheckpoint", "afterCheckpoint"] as const;
+for (const failedPage of [1, 2, 3]) {
+  for (const point of points) {
+    for (const feeConfirmed of [true, false]) {
+      test(`G1 · página ${failedPage}, ${point}, tarifa ${feeConfirmed ? "completa" : "incompleta"}`, async () => {
+        const a = candidate("org-a", "a");
+        const f = fixture([a]);
+        const ids = ["evt_one", "evt_two", "evt_three"];
+        const fetched = new Set<number>();
+        const ingested = new Set<string>();
+        const effects: string[] = [];
+        let page = 0;
+        let interrupted = false;
+        let settled = false;
+        let completed = false;
+        const failAt = (at: typeof point) => {
+          if (interrupted || page !== failedPage || point !== at) return;
+          interrupted = true;
+          throw new Error("tick interrompido");
+        };
+        const deps: PatioRecoveryTickDeps = {
+          ...f.deps,
+          repo: {
+            ...f.deps.repo,
+            async claimNext(tenantId) {
+              const row = f.rows[0]!;
+              const repair = settled && !feeConfirmed
+                ? { settlementId: "act", providerChargeId: "ch_example", providerIntentId: a.resourceId, provedAt: start }
+                : undefined;
+              const eligible = recoveryCandidate({
+                status: settled ? "settled" : "pending",
+                nextCheckAt: row.due,
+                intentChargeId: a.resourceId,
+                closedAt: completed && feeConfirmed ? f.deps.now() : null,
+                scanComplete: row.scan?.cursor === RECOVERY_SCAN_COMPLETE,
+                repair,
+              }, f.deps.now());
+              return eligible?.kind === "A" ? f.deps.repo.claimNext(tenantId) : null;
+            },
+            async checkpointPage(claim, scan, after) {
+              const advancing = scan.cursor === ids[page - 1];
+              if (advancing) failAt("beforeCheckpoint");
+              const saved = await f.deps.repo.checkpointPage(claim, scan, after);
+              if (advancing) failAt("afterCheckpoint");
+              return saved;
+            },
+            async finish(claim, outcome) {
+              const finalPage = outcome.kind === "close" || outcome.kind === "handoff";
+              if (completed || ("scan" in outcome && outcome.scan &&
+                  f.rows[0]?.scan?.cursor !== outcome.scan.cursor)) return false;
+              if (finalPage) failAt("beforeCheckpoint");
+              const saved = await f.deps.repo.finish(claim, outcome);
+              if (finalPage && saved) {
+                completed = true;
+                failAt("afterCheckpoint");
+              }
+              return saved;
+            },
+          },
+          async listEvents({ cursor }) {
+            page = cursor ? ids.indexOf(cursor) + 2 : 1;
+            const id = ids[page - 1];
+            assert.ok(id, "a porta deve receber apenas cursores Stripe");
+            fetched.add(page);
+            return { events: [event(a, id, -page)], ...(page < ids.length ? { nextCursor: id } : {}) };
+          },
+          async ingest({ externalEventId }) {
+            ingested.add(externalEventId);
+            return { kind: "created", externalEventId };
+          },
+          async reconcile({ externalEventId }) {
+            assert.ok(ingested.has(externalEventId));
+            const replayCursor = page === 1 ? RECOVERY_SCAN_START : ids[page - 2];
+            assert.equal(f.rows[0]?.scan?.cursor, replayCursor, "checkpoint da página corrente antes do efeito");
+            failAt("beforeEffect");
+            const replay = effects.includes(externalEventId);
+            if (!replay) effects.push(externalEventId);
+            settled = true;
+            failAt("afterEffect");
+            return replay ? "no_op" : "settled";
+          },
+          async readIntent() { return { status: settled ? "settled" : "pending", feeConfirmed }; },
+        };
+
+        const first = await runPatioRecoveryTick(deps, ["org-a"]);
+        assert.equal(first.failures.length, 1);
+        assert.ok(interrupted);
+        f.setTime(new Date(+start + 31 * minute));
+        const resumed = await runPatioRecoveryTick(deps, ["org-a"]);
+        assert.deepEqual(resumed.failures, []);
+        assert.deepEqual([...fetched], [1, 2, 3], "M-G1: a baixa parcial não pode suprimir páginas");
+        assert.deepEqual(effects, ids, "reentrega não repete o efeito");
+        assert.ok(completed);
+        assert.equal(f.finishes.filter(([, outcome]) => outcome.kind === (feeConfirmed ? "close" : "handoff")).length, 1);
+      });
+    }
+  }
+}

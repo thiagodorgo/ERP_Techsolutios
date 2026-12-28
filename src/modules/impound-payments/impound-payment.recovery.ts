@@ -8,6 +8,10 @@ export const RECOVERY_WINDOW_MS = 30 * 24 * 60 * 60_000;
 const RETRY_MINUTES = [15, 30, 60, 120, 240, 480, 1440] as const;
 export const RECOVERY_WATCHABLE_STATUSES: readonly string[] = ["pending", "cancel_requested", "cancelled", "expired", "funds_held", "disputed"];
 
+// Marcadores internos que nunca são enviados ao provedor como starting_after.
+export const RECOVERY_SCAN_START = "start";
+export const RECOVERY_SCAN_COMPLETE = "complete";
+
 export type RecoveryScan = Readonly<{ cursor: string; from: Date; through: Date }>;
 
 type RecoveryRepair = Readonly<{
@@ -27,7 +31,7 @@ type SelectionInput = Readonly<{
   intentChargeId?: string | null;
   ledgerChargeId?: string | null;
   refChargeId?: string | null;
-  scanTarget?: string | null;
+  scanComplete?: boolean;
   repair?: RecoveryRepair;
 }>;
 
@@ -35,11 +39,10 @@ export function recoveryCandidate(input: SelectionInput, now: Date): RecoveryCan
   if (input.closedAt || (input.nextCheckAt && !(input.nextCheckAt <= now))) return null;
   const resourceId = input.intentChargeId || input.ledgerChargeId || input.refChargeId;
   if (!resourceId || !/^(pi|cs)_[A-Za-z0-9_]+$/.test(resourceId)) return null;
-  if (input.status === "settled") {
-    if (input.scanTarget === resourceId) return { kind: "A", resourceId };
-    if (input.repair) return { kind: "B", resourceId, ...input.repair };
+  if (!input.scanComplete && (input.status === "settled" || RECOVERY_WATCHABLE_STATUSES.includes(input.status))) {
+    return { kind: "A", resourceId };
   }
-  return RECOVERY_WATCHABLE_STATUSES.includes(input.status) ? { kind: "A", resourceId } : null;
+  return input.status === "settled" && input.repair ? { kind: "B", resourceId, ...input.repair } : null;
 }
 
 export type RecoveryClaim = RecoveryCandidate & Readonly<{
@@ -66,7 +69,7 @@ export type RecoveryOutcome =
   | Readonly<{ kind: "page"; scan: RecoveryScan }>
   | Readonly<{ kind: "close" }>
   | Readonly<{ kind: "review"; reason: RecoveryReviewReason }>
-  | Readonly<{ kind: "handoff" }>
+  | Readonly<{ kind: "handoff"; completed: Pick<RecoveryScan, "from" | "through"> }>
   | Readonly<{ kind: "release" }>;
 
 export interface RecoveryRepository {
@@ -76,7 +79,7 @@ export interface RecoveryRepository {
   rearm(tenantId: string): Promise<number>;
   /** Posse de uma referência vencida em ordem de prazo/ID. A transação termina antes de qualquer chamada externa. */
   claimNext(tenantId: string): Promise<RecoveryClaim | null>;
-  /** Persiste a página entregue e mantém a posse para buscar outra página no mesmo turno. */
+  /** Fixa o início da leitura ou avança uma página entregue, mantendo a posse. */
   checkpointPage(claim: RecoveryClaim, scan: RecoveryScan, after: string | null): Promise<boolean>;
   /** A orquestração decide o desfecho após reler o produto. Escritas recusam posse antiga ou vencida. */
   finish(claim: RecoveryClaim, outcome: RecoveryOutcome): Promise<boolean>;
@@ -86,7 +89,7 @@ export function recoverySchedule(outcome: RecoveryOutcome, attempts: number, now
   const empty = { attempts, nextCheckAt: null, scan: null, closedAt: null, reviewReason: null };
   switch (outcome.kind) {
     case "release": return empty;
-    case "handoff": return { ...empty, nextCheckAt: now };
+    case "handoff": return { ...empty, nextCheckAt: now, scan: { ...outcome.completed, cursor: RECOVERY_SCAN_COMPLETE } };
     case "page": return { ...empty, scan: outcome.scan, nextCheckAt: new Date(+now + RETRY_MINUTES[0] * 60_000) };
     case "close": return { ...empty, closedAt: now };
     case "review": return { ...empty, closedAt: now, reviewReason: outcome.reason };

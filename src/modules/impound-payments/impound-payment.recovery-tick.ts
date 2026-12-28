@@ -4,7 +4,7 @@ import type { createPatioRecoveryIngress } from "../subscription-billing/webhook
 import type { reconcileWebhookEvent } from "../subscription-billing/webhooks/reconcile.service.js";
 import type { ImpoundPaymentIntent } from "./impound-payment.types.js";
 import {
-  RECOVERY_PAGES_PER_CLAIM, RECOVERY_PER_TENANT, RECOVERY_PER_TICK, RECOVERY_TICK_BUDGET_MS, RECOVERY_WINDOW_MS,
+  RECOVERY_SCAN_START, RECOVERY_PAGES_PER_CLAIM, RECOVERY_PER_TENANT, RECOVERY_PER_TICK, RECOVERY_TICK_BUDGET_MS, RECOVERY_WINDOW_MS,
   type RecoveryClaim, type RecoveryOutcome, type RecoveryRepository,
 } from "./impound-payment.recovery.js";
 
@@ -38,12 +38,13 @@ async function recoverClaim(deps: PatioRecoveryTickDeps, claim: RecoveryClaim, d
   try {
     for (let pageNumber = 1; pageNumber <= RECOVERY_PAGES_PER_CLAIM; pageNumber++) {
       if (outOfTime()) return release();
+      if (deps.now() >= claim.watchUntil) break;
       const page = await deps.listEvents({
         externalReference: claim.externalReference,
         resourceId: claim.resourceId,
         from,
         through,
-        ...(after ? { cursor: after } : {}),
+        ...(after && after !== RECOVERY_SCAN_START ? { cursor: after } : {}),
       });
       const ingested: string[] = [];
       const ordered = [...page.events].sort((left, right) => Date.parse(left.occurredAt) - Date.parse(right.occurredAt));
@@ -51,6 +52,15 @@ async function recoverClaim(deps: PatioRecoveryTickDeps, claim: RecoveryClaim, d
         if (outOfTime()) return release();
         const result = await deps.ingest({ externalReference: claim.externalReference, externalEventId: event.eventId });
         if ("externalEventId" in result) ingested.push(result.externalEventId);
+      }
+      if (ingested.length !== ordered.length) return retry();
+      if (ingested.length && !checkpoint) {
+        // Grava de onde reler antes de aplicar o primeiro efeito. O cursor que
+        // avança para outra página só é gravado após a reconciliação.
+        const start = { cursor: RECOVERY_SCAN_START, from, through };
+        if (!await deps.repo.checkpointPage(claim, start, null)) return false;
+        checkpoint = start;
+        after = start.cursor;
       }
       for (const externalEventId of ingested) {
         if (outOfTime()) return release();
@@ -62,13 +72,14 @@ async function recoverClaim(deps: PatioRecoveryTickDeps, claim: RecoveryClaim, d
       const intent = await deps.readIntent(claim);
       if (outOfTime()) return release();
       // A página com evento não comprovado deve poder ser relida integralmente.
-      if (ingested.length !== ordered.length || !intent) return retry();
+      if (!intent) return retry();
 
       if (!page.nextCursor) {
-        if ((confirmed || claim.scan) && !pending && intent.status === "settled") {
+        const resumed = claim.scan && claim.scan.cursor !== RECOVERY_SCAN_START;
+        if ((confirmed || resumed) && !pending && intent.status === "settled") {
           if (intent.feeConfirmed) return deps.repo.finish(claim, { kind: "close" });
           // O próprio F1a volta a selecionar pela prova do ato se faltar a tarifa.
-          return deps.repo.finish(claim, { kind: "handoff" });
+          return deps.repo.finish(claim, { kind: "handoff", completed: { from, through } });
         }
         break;
       }
