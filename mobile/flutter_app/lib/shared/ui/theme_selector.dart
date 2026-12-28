@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/theme/theme_mode_notifier.dart';
 import '../theme/erp_mobile_theme.dart';
 import '../theme/ps_cores.dart';
+import '../theme/ps_letra.dart';
 import 'erp_components.dart';
 
 /// O mesmo seletor de tema, para o Perfil da autoridade.
@@ -196,7 +197,7 @@ class _ThemeOptionCard extends StatelessWidget {
                             child: Text(
                               'Em uso',
                               style: TextStyle(
-                                fontSize: 11.5,
+                                fontSize: PsLetra.legenda,
                                 fontWeight: c.peso(FontWeight.w600),
                                 color: c.texto,
                               ),
@@ -225,7 +226,7 @@ class _ThemeOptionCard extends StatelessWidget {
                               child: Text(
                                 caption,
                                 style: TextStyle(
-                                  fontSize: 11.5,
+                                  fontSize: PsLetra.legenda,
                                   fontWeight: c.peso(FontWeight.w400),
                                   color: c.textoMudo,
                                 ),

@@ -8,6 +8,7 @@ import '../../core/network/api_error.dart';
 import '../../core/network/connectivity_repository.dart';
 import '../../shared/brand/patiosul_brand.dart';
 import '../../shared/theme/ps_cores.dart';
+import '../../shared/theme/ps_letra.dart';
 import '../../shared/ui/mobile_kit.dart';
 import '../../shared/ui/organization_avatar.dart';
 import 'auth_models.dart';
@@ -195,7 +196,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                       Text(
                         'Conexão segura',
                         style: TextStyle(
-                          fontSize: 11,
+                          fontSize: PsLetra.legenda,
                           color: context.psCores.textoMudo,
                         ),
                       ),

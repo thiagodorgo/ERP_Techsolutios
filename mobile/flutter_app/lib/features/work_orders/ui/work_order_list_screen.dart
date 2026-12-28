@@ -23,6 +23,7 @@ import '../../../core/sync/sync_models.dart';
 import '../../../core/sync/sync_providers.dart';
 import '../../../core/sync/sync_user_scope.dart';
 import '../../../shared/theme/ps_cores.dart';
+import '../../../shared/theme/ps_letra.dart';
 import '../../../shared/ui/erp_components.dart';
 import '../../../shared/ui/erp_scaffold.dart';
 import '../../../shared/ui/mobile_kit.dart';
@@ -1485,7 +1486,10 @@ class _LastUpdatedBanner extends StatelessWidget {
           const SizedBox(width: 6),
           Text(
             'Atualizado as $h:$m',
-            style: TextStyle(fontSize: 11, color: context.psCores.textoMudo),
+            style: TextStyle(
+              fontSize: PsLetra.legenda,
+              color: context.psCores.textoMudo,
+            ),
           ),
         ],
       ),
@@ -1519,7 +1523,7 @@ class _LocalCacheBanner extends StatelessWidget {
             child: Text(
               'Mostrando dados salvos neste aparelho.',
               style: TextStyle(
-                fontSize: 11.5,
+                fontSize: PsLetra.legenda,
                 color: context.psCores.textoSobreEstado(
                   context.psCores.informacao,
                 ),

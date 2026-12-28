@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../../shared/theme/ps_cores.dart';
+import '../../../shared/theme/ps_letra.dart';
 import '../domain/work_order_models.dart';
 import '../domain/work_order_steps.dart';
 
@@ -102,7 +103,7 @@ class _StepCell extends StatelessWidget {
                       '${step.index + 1}',
                       style: TextStyle(
                         color: circleFg,
-                        fontSize: 11,
+                        fontSize: PsLetra.legenda,
                         fontWeight: FontWeight.w700,
                       ),
                     ),
@@ -116,7 +117,7 @@ class _StepCell extends StatelessWidget {
               style: Theme.of(context).textTheme.labelSmall?.copyWith(
                 color: labelColor,
                 fontWeight: step.isActive ? FontWeight.w700 : FontWeight.w600,
-                fontSize: 9,
+                fontSize: PsLetra.legenda,
               ),
             ),
           ],

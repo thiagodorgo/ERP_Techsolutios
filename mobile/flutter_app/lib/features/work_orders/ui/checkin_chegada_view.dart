@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../../core/network/connectivity_repository.dart';
 import '../../../core/sync/sync_models.dart';
 import '../../../shared/theme/ps_cores.dart';
+import '../../../shared/theme/ps_letra.dart';
 import '../../../shared/ui/erp_components.dart';
 import '../../../shared/ui/erp_scaffold.dart';
 import '../../../shared/ui/mobile_kit.dart';
@@ -290,7 +291,7 @@ class CheckinSeloGps extends StatelessWidget {
           Text(
             label,
             style: TextStyle(
-              fontSize: 11.5,
+              fontSize: PsLetra.legenda,
               fontWeight: FontWeight.w700,
               color: context.psCores.superficie,
             ),
@@ -615,7 +616,7 @@ class _Faixa extends StatelessWidget {
           Text(
             p.localLabel.toUpperCase(),
             style: TextStyle(
-              fontSize: 10.5,
+              fontSize: PsLetra.legenda,
               fontWeight: FontWeight.w800,
               letterSpacing: 0.5,
               color: context.psCores.textoMudo,

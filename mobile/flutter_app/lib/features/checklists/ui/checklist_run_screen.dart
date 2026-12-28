@@ -1,4 +1,5 @@
 import '../../../shared/theme/ps_cores.dart';
+import '../../../shared/theme/ps_letra.dart';
 import '../../../shared/theme/ps_medidas.dart';
 
 import 'dart:typed_data';
@@ -1120,7 +1121,7 @@ class _VehicleSelectorFieldState extends State<_VehicleSelectorField> {
                     Text(
                       VehicleAssetHelper.viewLabels[view] ?? view,
                       style: TextStyle(
-                        fontSize: 10,
+                        fontSize: PsLetra.legenda,
                         color: selected
                             ? Theme.of(context).colorScheme.primary
                             : context.psCores.textoMudo,
