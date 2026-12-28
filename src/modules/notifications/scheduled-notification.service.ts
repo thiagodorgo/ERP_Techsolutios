@@ -76,6 +76,8 @@ export class ScheduledNotificationService {
     const visibility = parseVisibility(body.visibility);
     const customRecipientIds = parseCustomRecipientIds(body.custom_recipient_ids ?? body.customRecipientIds, visibility);
     const sourceType = parseSourceType(body.source_type ?? body.sourceType);
+    const hiddenSourceTypes = hiddenFleetSources(actor.permissions);
+    if (hiddenSourceTypes.includes(sourceType)) throw duplicateClientActionError();
     const sourceId = await validateScheduledSource(actor.tenantId, sourceType, body.source_id ?? body.sourceId, this.sourceExists);
     const clientActionId = parseOptionalClientActionId(body.client_action_id ?? body.clientActionId);
     assertCreationRequirements("scheduledNotification", { title, message, notify_at: notifyAt, visibility });
@@ -95,8 +97,8 @@ export class ScheduledNotificationService {
       createdBy: actor.userId,
     });
 
-    // Chave de reenvio repetida devolve o cadastro que já existe, que pode ser de outra pessoa e trazer dado da Frota.
-    if (created.createdBy !== actor.userId && isHiddenFrom(actor, created)) throw duplicateClientActionError(); // reenvio
+    // No reenvio, a origem persistida pode ser diferente da origem enviada no pedido.
+    if (created.sourceType !== undefined && hiddenSourceTypes.includes(created.sourceType)) throw duplicateClientActionError();
 
     const now = new Date();
     const dueNow =
