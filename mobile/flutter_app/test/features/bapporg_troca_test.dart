@@ -15,6 +15,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
+import 'package:drift/native.dart';
 import 'package:erp_techsolutions_mobile/core/auth/auth_notifier.dart';
 import 'package:erp_techsolutions_mobile/core/auth/auth_repository.dart';
 import 'package:erp_techsolutions_mobile/core/auth/auth_token_storage.dart';
@@ -23,12 +24,27 @@ import 'package:erp_techsolutions_mobile/core/auth/session_http_client.dart';
 import 'package:erp_techsolutions_mobile/core/auth/session_renewal.dart';
 import 'package:erp_techsolutions_mobile/core/auth/tenant_switch_orchestrator.dart';
 import 'package:erp_techsolutions_mobile/core/bootstrap/bootstrap_repository.dart';
+import 'package:erp_techsolutions_mobile/core/evidence/evidence_blob_store.dart';
+import 'package:erp_techsolutions_mobile/core/local_db/app_database.dart';
+import 'package:erp_techsolutions_mobile/core/local_db/database_provider.dart';
+import 'package:erp_techsolutions_mobile/core/local_db/drift_checklist_local_store.dart';
+import 'package:erp_techsolutions_mobile/core/local_db/drift_sync_action_store.dart';
+import 'package:erp_techsolutions_mobile/core/network/api_contracts.dart';
 import 'package:erp_techsolutions_mobile/core/network/api_error.dart';
+import 'package:erp_techsolutions_mobile/core/network/http_client.dart';
 import 'package:erp_techsolutions_mobile/core/sync/auto_sync_coordinator.dart';
+import 'package:erp_techsolutions_mobile/core/sync/sync_models.dart';
+import 'package:erp_techsolutions_mobile/core/sync/sync_providers.dart';
+import 'package:erp_techsolutions_mobile/core/sync/sync_queue_repository.dart';
+import 'package:erp_techsolutions_mobile/core/sync/sync_replay_service.dart';
 import 'package:erp_techsolutions_mobile/core/telemetry/telemetry_capture_service.dart';
 import 'package:erp_techsolutions_mobile/core/telemetry/telemetry_event.dart';
 import 'package:erp_techsolutions_mobile/core/telemetry/telemetry_providers.dart';
 import 'package:erp_techsolutions_mobile/features/auth/auth_models.dart';
+import 'package:erp_techsolutions_mobile/features/checklists/data/checklist_attachment_upload.dart';
+import 'package:erp_techsolutions_mobile/features/checklists/data/checklist_remote_api.dart';
+import 'package:erp_techsolutions_mobile/features/checklists/data/checklist_repository.dart';
+import 'package:erp_techsolutions_mobile/features/checklists/domain/checklist_models.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
@@ -67,6 +83,7 @@ Map<String, Object?> _trocou({
   String tenantId = _orgB,
   String access = 'tok-b',
   bool mustChange = false,
+  String sub = 'u-b',
 }) => {
   'data': {
     'access_token': access,
@@ -81,7 +98,7 @@ Map<String, Object?> _trocou({
     'session_id': 'sess-$tenantId',
     'sessionId': 'sess-$tenantId',
     'tenant': {'id': tenantId, 'name': 'Guincho $tenantId'},
-    'user': {'id': 'u-b', 'name': 'João Prado', 'email': _email},
+    'user': {'id': sub, 'name': 'João Prado', 'email': _email},
     'must_change_password': mustChange,
     'roles': mustChange ? const <String>[] : const ['field_technician'],
     'permissions': mustChange
@@ -234,11 +251,21 @@ class _H {
 
 /// Abre o app com a sessão A guardada (autenticado em A) e o servidor falso
 /// atrás de todos os clientes: o de autenticação, o da troca e o do bootstrap.
-Future<_H> _abre({bool drains = true}) async {
+Future<_H> _abre({
+  bool drains = true,
+  List<Override> Function(_Server)? queueOverrides,
+}) async {
   final server = _Server()
     ..on(_bootstrap, (s) {
-      final b = s.auth == 'Bearer tok-b';
-      return (200, _bootstrapDe(b ? _orgB : _orgA, b ? 'u-b' : 'u-a'));
+      return (
+        200,
+        switch (s.auth) {
+          'Bearer tok-b' => _bootstrapDe(_orgB, 'u-b'),
+          'Bearer tok-b2' => _bootstrapDe(_orgB, 'u-a'),
+          'Bearer tok-c' => _bootstrapDe(_orgA, 'u-c'),
+          _ => _bootstrapDe(_orgA, 'u-a'),
+        },
+      );
     })
     ..on(_logout, (_) => (200, {'data': 'ok'}));
   final storage = InMemoryAuthTokenStorage();
@@ -267,7 +294,10 @@ Future<_H> _abre({bool drains = true}) async {
               sessionHttpClient(ref, config)..httpClientAdapter = server,
         ),
       ),
-      autoSyncCoordinatorProvider.overrideWith(() => porta),
+      if (queueOverrides == null)
+        autoSyncCoordinatorProvider.overrideWith(() => porta)
+      else
+        ...queueOverrides(server),
       telemetryCaptureServiceProvider.overrideWithValue(telemetria),
     ],
   );
@@ -654,6 +684,227 @@ void main() {
     },
   );
 
+  test('T-M10-07-FILA-TROCA-DE-ORG — timeout mantém as filas e a troca '
+      'envia e retoma só o trabalho da sessão ativa', () async {
+    final terrain = await _QueueTerrain.open();
+    final h = terrain.h;
+    final a = await terrain.seed('a', _orgA, 'u-a');
+    final b = await terrain.seed('b', _orgB, 'u-a');
+    h.server.on(_activeTenant, (sent) {
+      throw DioException(
+        requestOptions: sent.options,
+        type: DioExceptionType.receiveTimeout,
+      );
+    });
+    h.server.on(
+      _activeTenant,
+      (_) => (
+        403,
+        {
+          'error': {'code': 'TENANT_ACCESS_DENIED'},
+        },
+      ),
+    );
+    h.server.on(
+      _activeTenant,
+      (_) => (200, _trocou(access: 'tok-b2', sub: 'u-a')),
+    );
+    final key = h.key!;
+    final epoch = h.auth.epoch;
+    for (final error in [
+      isA<ApiNetworkError>(),
+      isA<TenantSwitchRefusedError>(),
+    ]) {
+      await expectLater(h.troca(_orgB), throwsA(error));
+      await _ficouEmA(h, key: key, epoch: epoch);
+      await terrain.expectPending(a);
+      await terrain.expectPending(b);
+      expect(terrain.sends, isEmpty);
+    }
+
+    await h.troca(_orgB);
+    await terrain.coordinator.passAfterSessionChange;
+    expect(terrain.sends, terrain.expectedSends(b, 'tok-b2'));
+    await terrain.expectPending(a);
+    await terrain.expectSent(b);
+
+    h.server.routes[_activeTenant] = [
+      (_) => (200, _trocou(tenantId: _orgA, access: 'tok-a2', sub: 'u-a')),
+    ];
+    await h.troca(_orgA);
+    await terrain.coordinator.passAfterSessionChange;
+    expect(terrain.sends, [
+      ...terrain.expectedSends(b, 'tok-b2'),
+      ...terrain.expectedSends(a, 'tok-a2'),
+    ]);
+    await terrain.expectSent(a);
+  });
+
+  test('T-07C-03 — sair e entrar com outra pessoa na mesma organização '
+      'conserva as ações, a vistoria e os bytes do dono', () async {
+    final disk = await Directory.systemTemp.createTemp('d1nappfilaorg-');
+    final file = File('${disk.path}/queue.sqlite');
+    final terrain = await _QueueTerrain.open(
+      database: NativeDatabase(file),
+      blobs: FileEvidenceBlobStore(rootPath: disk.path),
+    );
+    final h = terrain.h;
+    final a = await terrain.seed('a', _orgA, 'u-a');
+    final c = await terrain.seed('c', _orgA, 'u-c', photoOn: a);
+    // This draft must not look up its server run under the other login.
+    final offline = await terrain.seed('draft', _orgA, 'u-a', offline: true);
+    Iterable<(String?, Object?)> runLookups() => h.server
+        .to(ChecklistApiEndpoints.runs())
+        .map(
+          (request) =>
+              (request.auth, request.options.queryParameters['workOrderId']),
+        );
+
+    Future<void> login(String token, String sub) async {
+      final email = '$sub@example.invalid';
+      h.server.routes['/api/v1/auth/login'] = [
+        (_) => (
+          200,
+          {
+            'data': {
+              'accessToken': token,
+              'refreshToken': 'ref-$sub',
+              'user': {'id': sub, 'email': email, 'tenant_id': _orgA},
+              'roles': [
+                {'key': 'field_technician'},
+              ],
+            },
+          },
+        ),
+      ];
+      await h.auth.login(email: email, password: 'teste', tenantId: _orgA);
+      expect(h.value.session?.user.sub, sub);
+      await h.container.pump();
+      final bootstrap = await h.container.read(bootstrapSessionProvider.future);
+      expect(bootstrap.ownerKey, h.key);
+      await terrain.coordinator.syncIfPending(positions: false);
+    }
+
+    await h.auth.logout();
+    expect(h.value.session, isNull);
+    final reopened = AppDatabase(NativeDatabase(file));
+    try {
+      final checklists = DriftChecklistLocalStore(reopened);
+      final blobs = FileEvidenceBlobStore(rootPath: disk.path);
+      final queue = PersistentSyncQueueRepository(
+        DriftSyncActionStore(reopened),
+      );
+      await terrain.expectPending(a, restored: (checklists, blobs, queue));
+      await terrain.expectPending(c, restored: (checklists, blobs, queue));
+    } finally {
+      await reopened.close();
+    }
+    expect(terrain.sends, isEmpty);
+
+    await login('tok-c', 'u-c');
+    expect(
+      [terrain.sends, runLookups().toList()],
+      [terrain.expectedSends(c, 'tok-c'), []],
+    );
+    await terrain.expectPending(a);
+    expect((await terrain.checklists.loadRun(offline.run))?.serverId, isNull);
+    expect(await terrain.blobs.load(offline.blob), offline.bytes);
+    await terrain.expectSent(c);
+
+    await h.auth.logout();
+    await login('tok-a2', 'u-a');
+    expect(
+      [terrain.sends, runLookups().toList()],
+      [
+        [
+          ...terrain.expectedSends(c, 'tok-c'),
+          ...terrain.expectedSends(a, 'tok-a2'),
+        ],
+        [('Bearer tok-a2', 'server-os-draft')],
+      ],
+    );
+    await terrain.expectSent(a);
+
+    h.server.routes[ChecklistApiEndpoints.runs()] = [_semRede];
+    const sameOrder = 'os-vistoria-offline';
+    ChecklistRepository repo() => h.container.read(checklistRepositoryProvider);
+    Future<ChecklistRunResolution> openOffline() =>
+        repo().resolveRunForWorkOrder(
+          checklistId: 'template-offline',
+          workOrderId: sameOrder,
+          schemaVersion: '1',
+        );
+    Future<void> saveCondition(String runId, String value) => repo().saveAnswer(
+      runId: runId,
+      answer: MobileChecklistAnswer(
+        fieldId: 'condition',
+        answeredAt: DateTime.utc(2026, 12, 27),
+        textValue: value,
+      ),
+    );
+
+    final original = (await openOffline()).run!;
+    await saveCondition(original.localId, 'Condição de A');
+    await terrain.checklists.saveRun(
+      MobileChecklistRun(
+        localId: 'legacy-no-owner',
+        tenantId: _orgA,
+        checklistId: original.checklistId,
+        workOrderId: sameOrder,
+        schemaVersion: original.schemaVersion,
+        status: MobileChecklistRunStatus.inProgress,
+        executedByUserId: '',
+        startedAt: original.startedAt,
+        syncStatus: SyncStatus.pending,
+        answers: (await terrain.checklists.loadRun(original.localId))!.answers,
+      ),
+    );
+
+    await h.auth.logout();
+    await login('tok-c', 'u-c');
+    final otherPerson = (await openOffline()).run!;
+    expect(otherPerson.answers, isEmpty);
+    expect(otherPerson.localId, isNot(original.localId));
+    await saveCondition(otherPerson.localId, 'Condição de C');
+    expect(
+      (await repo().getRunsForWorkOrder(sameOrder)).map((run) => run.localId),
+      [otherPerson.localId],
+    );
+
+    await h.auth.logout();
+    await login('tok-a3', 'u-a');
+    final resumed = (await openOffline()).run!;
+    expect(resumed.localId, original.localId);
+    expect(resumed.answers['condition']?.textValue, 'Condição de A');
+    expect(
+      (await repo().getRunsForWorkOrder(sameOrder)).map((run) => run.localId),
+      [original.localId],
+    );
+    expect(
+      (await terrain.checklists.loadRun(
+        'legacy-no-owner',
+      ))?.answers['condition']?.textValue,
+      'Condição de A',
+    );
+
+    h.server.routes[_activeTenant] = [
+      (_) => (200, _trocou(tenantId: _orgB, access: 'tok-b2', sub: 'u-a')),
+    ];
+    await h.troca(_orgB);
+    final bootstrap = await h.container.read(bootstrapSessionProvider.future);
+    expect(bootstrap.activeTenant.tenantId, _orgB);
+    expect(bootstrap.user.userId, 'u-a');
+    final otherOrg = (await openOffline()).run!;
+    expect(otherOrg.answers, isEmpty);
+    expect(otherOrg.localId, isNot(original.localId));
+    expect(
+      (await terrain.checklists.loadRun(
+        original.localId,
+      ))?.answers['condition']?.textValue,
+      'Condição de A',
+    );
+  });
+
   // ── Emenda 1.3 (D-A2-3): a troca com o coordenador REAL ──────────────────
   //
   // Sem dublê do coordenador: o `build` dele ouve o `authStateProvider`. Se o
@@ -749,6 +1000,292 @@ void main() {
       expect(fora, isEmpty);
     });
   });
+}
+
+class _QueuedWork {
+  const _QueuedWork(
+    this.id,
+    this.org,
+    this.owner,
+    this.blob,
+    this.bytes,
+    this.photoOn,
+  );
+
+  final String id;
+  final String org;
+  final String owner;
+  final String blob;
+  final Uint8List bytes;
+  final _QueuedWork? photoOn;
+
+  String get run => 'clrun-$id';
+  String get attachment => 'photo-$id';
+  String get serverRun => 'server-run-$id';
+  String get uploadPath =>
+      ChecklistApiEndpoints.attachments((photoOn ?? this).serverRun);
+  String? get attachmentAction => photoOn == null ? null : 'attach-$id';
+}
+
+class _QueueTerrain {
+  _QueueTerrain(this.h, this.checklists, this.blobs);
+
+  final _H h;
+  final DriftChecklistLocalStore checklists;
+  final EvidenceBlobStore blobs;
+
+  static const _workOrders = '/api/v1/mobile/sync/work-order-actions';
+  static const _checklist = ChecklistApiEndpoints.mobileChecklistSync;
+
+  static Future<_QueueTerrain> open({
+    NativeDatabase? database,
+    EvidenceBlobStore? blobs,
+  }) async {
+    final db = AppDatabase(database ?? NativeDatabase.memory());
+    addTearDown(db.close);
+    final blobStore = blobs ?? InMemoryEvidenceBlobStore();
+    final h = await _abre(
+      queueOverrides: (server) {
+        Dio client(Ref ref) =>
+            sessionHttpClient(ref, ref.watch(authenticatedApiConfigProvider))
+              ..httpClientAdapter = server;
+
+        for (final path in [_workOrders, _checklist]) {
+          server.on(
+            path,
+            (sent) => (
+              200,
+              {
+                'data': {
+                  'accepted': [
+                    for (final id in _actionIds(sent))
+                      {'client_action_id': id, 'result_ref': 'server-$id'},
+                  ],
+                },
+              },
+            ),
+          );
+        }
+
+        server.on(ChecklistApiEndpoints.runs(), (_) => (200, {'data': []}));
+        return [
+          appDatabaseProvider.overrideWithValue(db),
+          checklistRemoteApiProvider.overrideWith(
+            (ref) => DioChecklistRemoteApi(client(ref)),
+          ),
+          evidenceBlobStoreProvider.overrideWithValue(blobStore),
+          workOrderSyncBatchApiProvider.overrideWith(
+            (ref) => DioWorkOrderSyncBatchApi(client(ref)),
+          ),
+          checklistSyncBatchApiProvider.overrideWith(
+            (ref) => DioChecklistSyncBatchApi(client(ref)),
+          ),
+          checklistAttachmentUploadApiProvider.overrideWith(
+            (ref) => DioChecklistAttachmentUploadApi(client(ref)),
+          ),
+          // The remaining real providers have no reachable remote endpoint.
+          authenticatedApiConfigProvider.overrideWith((ref) {
+            final key = ref.watch(sessionKeyProvider);
+            return ApiConfig(
+              baseUrl: 'http://127.0.0.1:1',
+              accessToken: key == null
+                  ? null
+                  : ref.read(authStateProvider.notifier).liveAccessToken,
+            );
+          }),
+        ];
+      },
+    );
+    final bootstrap = h.container.listen(bootstrapSessionProvider, (_, _) {});
+    addTearDown(bootstrap.close);
+    await h.container.read(bootstrapSessionProvider.future);
+    return _QueueTerrain(h, DriftChecklistLocalStore(db), blobStore);
+  }
+
+  AutoSyncCoordinator get coordinator =>
+      h.container.read(autoSyncCoordinatorProvider.notifier);
+
+  static Iterable<String> _actionIds(_Sent request) sync* {
+    for (final action in request.body['actions'] as List) {
+      yield ((action as Map)['client_action_id'] ?? action['clientActionId'])
+          as String;
+    }
+  }
+
+  List<(String?, String)> get sends => [
+    for (final sent in h.server.sent)
+      if (sent.path == _workOrders || sent.path == _checklist)
+        for (final id in _actionIds(sent)) (sent.auth, id)
+      else if (sent.path.endsWith('/attachments'))
+        (
+          sent.auth,
+          (sent.options.data as FormData).files.single.value.filename!,
+        ),
+  ];
+
+  List<(String?, String)> expectedSends(_QueuedWork work, String token) => [
+    ('Bearer $token', 'os-${work.id}'),
+    ('Bearer $token', 'complete-${work.id}'),
+    if (work.attachmentAction case final id?) ('Bearer $token', id),
+    ('Bearer $token', '${work.attachment}.jpg'),
+  ];
+
+  Future<_QueuedWork> seed(
+    String id,
+    String org,
+    String owner, {
+    _QueuedWork? photoOn,
+    bool offline = false,
+  }) async {
+    final bytes = Uint8List.fromList([1, id.codeUnitAt(0), 3]);
+    final blob = await blobs.save(bytes, contentType: 'image/jpeg');
+    final work = _QueuedWork(id, org, owner, blob, bytes, photoOn);
+    final created = DateTime.utc(2026, 12, 27);
+    await checklists.saveRun(
+      MobileChecklistRun(
+        localId: work.run,
+        serverId: offline ? null : 'server-run-$id',
+        tenantId: org,
+        checklistId: 'template-$id',
+        workOrderId: 'server-os-$id',
+        schemaVersion: '1',
+        status: MobileChecklistRunStatus.completed,
+        executedByUserId: owner,
+        startedAt: created,
+        completedAt: created,
+        syncStatus: SyncStatus.pending,
+        answers: {
+          'condition': MobileChecklistAnswer(
+            fieldId: 'condition',
+            answeredAt: created,
+            textValue: 'Condição $id',
+          ),
+        },
+      ),
+    );
+    await checklists.saveAttachment(
+      MobileChecklistAttachmentMetadata(
+        localId: work.attachment,
+        runId: (photoOn ?? work).run,
+        fieldId: 'picture',
+        fileName: '${work.attachment}.jpg',
+        mimeType: 'image/jpeg',
+        sizeBytes: bytes.length,
+        syncStatus: SyncStatus.pending,
+        localBlobRef: blob,
+      ),
+    );
+    if (photoOn == null) {
+      h.server.on(work.uploadPath, (sent) {
+        final file = (sent.options.data as FormData).files.single.value;
+        return (
+          201,
+          {
+            'data': {'id': 'server-${file.filename}', 'status': 'stored'},
+          },
+        );
+      });
+    }
+    final queue = h.container.read(syncQueueRepositoryProvider);
+    for (final (actionId, type, payload) in [
+      if (!offline)
+        (
+          'os-$id',
+          WorkOrderSyncActionTypes.create,
+          <String, Object?>{'local_id': 'local-os-$id', 'title': 'OS $id'},
+        ),
+      (
+        'complete-$id',
+        ChecklistSyncActionTypes.runComplete,
+        <String, Object?>{
+          'local_run_id': work.run,
+          if (!offline) 'server_run_id': 'server-run-$id',
+        },
+      ),
+      if (photoOn != null)
+        (
+          work.attachmentAction!,
+          ChecklistSyncActionTypes.attachmentAttach,
+          <String, Object?>{
+            'local_att_id': work.attachment,
+            'local_run_id': photoOn.run,
+            'server_run_id': photoOn.serverRun,
+            'field_id': 'picture',
+            'file_name': '${work.attachment}.jpg',
+            'mime_type': 'image/jpeg',
+            'size_bytes': bytes.length,
+          },
+        ),
+    ]) {
+      await queue.enqueue(
+        SyncAction(
+          clientActionId: actionId,
+          type: type,
+          tenantId: org,
+          userId: owner,
+          payload: payload,
+          status: SyncStatus.pending,
+          retryCount: 0,
+          createdAt: created,
+        ),
+      );
+    }
+    return work;
+  }
+
+  Future<void> expectPending(
+    _QueuedWork work, {
+    (DriftChecklistLocalStore, EvidenceBlobStore, SyncQueueRepository)?
+    restored,
+  }) async {
+    final (localChecklists, localBlobs, queue) =
+        restored ??
+        (checklists, blobs, h.container.read(syncQueueRepositoryProvider));
+    final run = await localChecklists.loadRun(work.run);
+    expect(run?.executedByUserId, work.owner);
+    expect(run?.tenantId, work.org);
+    expect(run?.status, MobileChecklistRunStatus.completed);
+    expect(run?.serverId, work.serverRun);
+    expect(run?.answers['condition']?.textValue, 'Condição ${work.id}');
+    final attachments = await localChecklists.loadAttachmentsPendingUpload();
+    expect(
+      attachments
+          .singleWhere((item) => item.localId == work.attachment)
+          .localBlobRef,
+      work.blob,
+    );
+    expect(await localBlobs.load(work.blob), work.bytes);
+    await _expectStatuses(work, SyncStatus.pending, queue: queue);
+  }
+
+  Future<void> expectSent(_QueuedWork work) async {
+    expect(await blobs.load(work.blob), isNull);
+    await _expectStatuses(work, SyncStatus.synced);
+  }
+
+  Future<void> _expectStatuses(
+    _QueuedWork work,
+    SyncStatus status, {
+    SyncQueueRepository? queue,
+  }) async {
+    final repository =
+        queue ??
+        h.container.read<SyncQueueRepository>(syncQueueRepositoryProvider);
+    final actions = await repository.actionsForTenant(work.org);
+    final expectedIds = {
+      'os-${work.id}',
+      'complete-${work.id}',
+      if (work.attachmentAction case final id?) id,
+    };
+    expect(
+      {
+        for (final action in actions)
+          if (expectedIds.contains(action.clientActionId))
+            action.clientActionId: (action.userId, action.status),
+      },
+      {for (final id in expectedIds) id: (work.owner, status)},
+    );
+  }
 }
 
 /// O coordenador REAL (o `build` dele é o do app, que ouve a sessão), com a

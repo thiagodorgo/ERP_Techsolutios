@@ -294,9 +294,21 @@ class ChecklistRepository extends ChangeNotifier {
     }
   }
 
+  /// Local runs belonging to the active organization and executor.
   Future<List<MobileChecklistRun>> getRunsForWorkOrder(
     String workOrderId,
-  ) async => _localStore.loadRunsForWorkOrder(workOrderId);
+  ) async {
+    final tenantId = _session.activeTenant.tenantId;
+    final userId = _session.user.userId;
+    if (tenantId.trim().isEmpty || userId.trim().isEmpty) return const [];
+
+    final runs = await _localStore.loadRunsForWorkOrder(workOrderId);
+    return runs
+        .where(
+          (run) => run.tenantId == tenantId && run.executedByUserId == userId,
+        )
+        .toList();
+  }
 
   /// Caches a server-selected yard form for one process and the current user.
   /// A cached shell has no create action until the field worker starts it.
@@ -327,14 +339,9 @@ class ChecklistRepository extends ChangeNotifier {
     // mesmo ator/processo (a original concluída e a sucessora em andamento):
     // a corrente é a em andamento mais recente, nunca a encerrada.
     final existing = _pickCurrentYardRun(
-      (await _localStore.loadRunsForWorkOrder(processId))
-          .where(
-            (r) =>
-                r.kind == MobileChecklistRunKind.yardEntry &&
-                r.tenantId == tenantId &&
-                r.executedByUserId == userId,
-          )
-          .toList(),
+      (await getRunsForWorkOrder(
+        processId,
+      )).where((r) => r.kind == MobileChecklistRunKind.yardEntry).toList(),
     );
     if (existing != null) return existing;
     final run = _buildLocalRun(
@@ -355,12 +362,10 @@ class ChecklistRepository extends ChangeNotifier {
     final tenantId = _session.activeTenant.tenantId;
     final userId = _session.user.userId;
     final run = _pickCurrentYardRun(
-      (await _localStore.loadRunsForWorkOrder(processId))
+      (await getRunsForWorkOrder(processId))
           .where(
             (r) =>
                 r.kind == MobileChecklistRunKind.yardEntry &&
-                r.tenantId == tenantId &&
-                r.executedByUserId == userId &&
                 r.status == MobileChecklistRunStatus.inProgress,
           )
           .toList(),
@@ -399,19 +404,12 @@ class ChecklistRepository extends ChangeNotifier {
   /// criação com o MESMO `local_run_id`, sem reabrir nem duplicar nada.
   Future<MobileChecklistRun> prepareYardEntryRun(String processId) async {
     await load();
-    final tenantId = _session.activeTenant.tenantId;
-    final userId = _session.user.userId;
     // B-LEG-M02-10c — a run corrente do ator: com correção adotada, a
     // sucessora em andamento vence a original concluída (inclusive offline).
     final existing = _pickCurrentYardRun(
-      (await _localStore.loadRunsForWorkOrder(processId))
-          .where(
-            (r) =>
-                r.kind == MobileChecklistRunKind.yardEntry &&
-                r.tenantId == tenantId &&
-                r.executedByUserId == userId,
-          )
-          .toList(),
+      (await getRunsForWorkOrder(
+        processId,
+      )).where((r) => r.kind == MobileChecklistRunKind.yardEntry).toList(),
     );
     if (existing != null &&
         existing.status == MobileChecklistRunStatus.completed) {
@@ -526,15 +524,9 @@ class ChecklistRepository extends ChangeNotifier {
       return null;
     }
     final tenantId = _session.activeTenant.tenantId;
-    final userId = _session.user.userId;
-    final mine = (await _localStore.loadRunsForWorkOrder(processId))
-        .where(
-          (r) =>
-              r.kind == MobileChecklistRunKind.yardEntry &&
-              r.tenantId == tenantId &&
-              r.executedByUserId == userId,
-        )
-        .toList();
+    final mine = (await getRunsForWorkOrder(
+      processId,
+    )).where((r) => r.kind == MobileChecklistRunKind.yardEntry).toList();
     // Replay idêntico / nova sessão: a sucessora já adotada é a MESMA run
     // (nenhuma segunda versão local nasce do reenvio).
     final jaAdotada = mine
@@ -701,15 +693,9 @@ class ChecklistRepository extends ChangeNotifier {
   /// `0` quando ainda não há sucessora adotada (nada a fazer, nada some).
   Future<int> reattachConflictedWorkToCorrection(String processId) async {
     final tenantId = _session.activeTenant.tenantId;
-    final userId = _session.user.userId;
-    final mine = (await _localStore.loadRunsForWorkOrder(processId))
-        .where(
-          (r) =>
-              r.kind == MobileChecklistRunKind.yardEntry &&
-              r.tenantId == tenantId &&
-              r.executedByUserId == userId,
-        )
-        .toList();
+    final mine = (await getRunsForWorkOrder(
+      processId,
+    )).where((r) => r.kind == MobileChecklistRunKind.yardEntry).toList();
     final sucessora = _pickCurrentYardRun(mine);
     if (sucessora == null ||
         sucessora.status != MobileChecklistRunStatus.inProgress ||
@@ -826,8 +812,7 @@ class ChecklistRepository extends ChangeNotifier {
   Future<Set<String>> localRunIdsWithPendingActions(String workOrderId) async {
     final tenantId = _session.activeTenant.tenantId;
     final runIds = {
-      for (final run in await _localStore.loadRunsForWorkOrder(workOrderId))
-        if (run.tenantId == tenantId) run.localId,
+      for (final run in await getRunsForWorkOrder(workOrderId)) run.localId,
     };
     if (runIds.isEmpty) return const {};
     final pending = <String>{};
@@ -869,17 +854,7 @@ class ChecklistRepository extends ChangeNotifier {
     final items = <YardProcessItem>[];
     for (final item in page.items) {
       final pending = await localRunIdsWithPendingActions(item.processId);
-      var mine = false;
-      if (pending.isNotEmpty) {
-        final runs = await _localStore.loadRunsForWorkOrder(item.processId);
-        mine = runs.any(
-          (r) =>
-              r.tenantId == tenantId &&
-              r.executedByUserId == userId &&
-              pending.contains(r.localId),
-        );
-      }
-      items.add(item.copyWith(awaitingSend: mine));
+      items.add(item.copyWith(awaitingSend: pending.isNotEmpty));
     }
     final localPending = <String>{};
     for (final action in await _syncQueue.pendingForTenant(tenantId)) {
@@ -928,7 +903,7 @@ class ChecklistRepository extends ChangeNotifier {
     required String schemaVersion,
     MobileChecklistRunKind kind = MobileChecklistRunKind.collection,
   }) async {
-    final locaisDoModelo = (await _localStore.loadRunsForWorkOrder(
+    final locaisDoModelo = (await getRunsForWorkOrder(
       workOrderId,
     )).where((r) => r.checklistId == checklistId && r.kind == kind).toList();
     // B-LEG-M02-10c — na vistoria de pátio podem coexistir a original
@@ -1007,6 +982,7 @@ class ChecklistRepository extends ChangeNotifier {
   /// resolveRunForWorkOrder trata offline sem lançar.
   Future<void> downloadPendingRuns() async {
     final tenantId = _session.activeTenant.tenantId;
+    final userId = _session.user.userId;
 
     // Creation is a separate first step: dependent answers and attachment
     // metadata are not eligible for replay until the server ID is durable.
@@ -1124,7 +1100,10 @@ class ChecklistRepository extends ChangeNotifier {
     // Runs locais referenciadas por ações de checklist pendentes...
     final localRunIds = <String>{};
     for (final action in await _syncQueue.pendingForTenant(tenantId)) {
-      if (!_checklistActionTypes.contains(action.type)) continue;
+      if (action.userId != userId ||
+          !_checklistActionTypes.contains(action.type)) {
+        continue;
+      }
       final localRunId = action.payload['local_run_id'];
       if (localRunId is String && localRunId.isNotEmpty) {
         localRunIds.add(localRunId);
@@ -1137,7 +1116,11 @@ class ChecklistRepository extends ChangeNotifier {
 
     for (final localRunId in localRunIds) {
       final run = await _localStore.loadRun(localRunId);
-      if (run == null || run.tenantId != tenantId) continue;
+      if (run == null ||
+          run.tenantId != tenantId ||
+          run.executedByUserId != userId) {
+        continue;
+      }
       if (run.kind == MobileChecklistRunKind.yardEntry) continue;
       final serverId = run.serverId?.trim();
       if (serverId != null && serverId.isNotEmpty) continue; // já baixada
@@ -1198,7 +1181,7 @@ class ChecklistRepository extends ChangeNotifier {
     final remote = await _remoteApi.fetchRunsForWorkOrder(
       serverWorkOrderId ?? workOrderId,
     );
-    final locals = await _localStore.loadRunsForWorkOrder(workOrderId);
+    final locals = await getRunsForWorkOrder(workOrderId);
     var changed = false;
     for (final remoteRun in remote) {
       if (remoteRun.id.trim().isEmpty) continue;
@@ -1235,7 +1218,7 @@ class ChecklistRepository extends ChangeNotifier {
     final tenantId = _session.activeTenant.tenantId;
     for (final wo in await store.loadWorkOrders()) {
       if (wo.tenantId != tenantId || !_isOpenTowWorkOrder(wo)) continue;
-      final locals = await _localStore.loadRunsForWorkOrder(wo.localId);
+      final locals = await getRunsForWorkOrder(wo.localId);
       final hasMatchedDelivery = locals.any(
         (r) => _isDelivery(r.kind) && _hasServerRunId(r),
       );
@@ -1346,7 +1329,7 @@ class ChecklistRepository extends ChangeNotifier {
     required String schemaVersion,
     MobileChecklistRunKind kind = MobileChecklistRunKind.collection,
   }) async {
-    final existing = await _localStore.loadRunsForWorkOrder(workOrderId);
+    final existing = await getRunsForWorkOrder(workOrderId);
     final inProgress = existing
         .where(
           (r) =>
@@ -1383,7 +1366,7 @@ class ChecklistRepository extends ChangeNotifier {
     required String workOrderId,
     required MobileChecklistRunKind kind,
   }) async {
-    final runs = await _localStore.loadRunsForWorkOrder(workOrderId);
+    final runs = await getRunsForWorkOrder(workOrderId);
     final hasUnknownKindRun = runs.any(
       (r) => r.kind == MobileChecklistRunKind.unknown,
     );
