@@ -18,6 +18,7 @@ export function chequesListPath(filters: ChequeFilters): string {
   if (filters.direction) params.set("direction", filters.direction);
   if (filters.accountId) params.set("account_id", filters.accountId);
   if (filters.titleId) params.set("title_id", filters.titleId);
+  if (filters.missingSettlement) params.set("missing_settlement", "true");
   params.set("limit", String(Math.min(filters.limit ?? CHEQUES_PAGE_LIMIT, CHEQUES_PAGE_LIMIT)));
   if (filters.offset) params.set("offset", String(filters.offset));
   return `/cheques?${params}`;
