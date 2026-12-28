@@ -33,6 +33,7 @@ if (!databaseUrl) {
             await tx.role.deleteMany({ where: { tenant_id: tenantId } });
             await tx.user.deleteMany({ where: { tenant_id: tenantId } });
             await tx.yard.deleteMany({ where: { tenant_id: tenantId } });
+            await tx.auditLog.deleteMany({ where: { tenant_id: tenantId } });
             await tx.tenant.delete({ where: { id: tenantId } });
           });
         }

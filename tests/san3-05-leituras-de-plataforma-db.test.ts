@@ -191,6 +191,7 @@ const JOBS: ReadonlyMap<string, EtiquetaJob> = new Map([
   ["impound.notify-due", "FORA-DA-SUPERFICIE"],
   ["auction.lot-dispatch.prepare", "FORA-DA-SUPERFICIE"],
   ["auction.lot-dispatch.send", "FORA-DA-SUPERFICIE"],
+  ["auction.lot-dispatch.consume-outbox", "FORA-DA-SUPERFICIE"],
   ["commissions.reconcile", "FORA-DA-SUPERFICIE"],
 ]);
 
