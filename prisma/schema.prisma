@@ -7228,6 +7228,16 @@ model ImpoundPaymentRef {
   watch                       String    @default("open")
   next_check_at               DateTime? @db.Timestamptz(6)
   watch_until                 DateTime? @db.Timestamptz(6)
+  recovery_attempts           Int       @default(0)
+  recovery_claim_token        String?   @db.Uuid
+  recovery_claim_until        DateTime? @db.Timestamptz(6)
+  recovery_cursor             String?
+  recovery_scan_target        String?
+  recovery_scan_from          DateTime? @db.Timestamptz(6)
+  recovery_scan_through       DateTime? @db.Timestamptz(6)
+  recovery_rearmed_at          DateTime? @db.Timestamptz(6)
+  recovery_closed_at           DateTime? @db.Timestamptz(6)
+  recovery_review_reason       String?
   refund_requested_at         DateTime? @db.Timestamptz(6)
   created_at                  DateTime  @default(now()) @db.Timestamptz(6)
   updated_at                  DateTime  @default(now()) @updatedAt @db.Timestamptz(6)

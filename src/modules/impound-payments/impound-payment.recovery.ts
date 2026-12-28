@@ -1,0 +1,94 @@
+export const RECOVERY_PER_TENANT = 5;
+export const RECOVERY_PER_TICK = 20;
+export const RECOVERY_PAGES_PER_CLAIM = 5;
+export const RECOVERY_TICK_BUDGET_MS = 90_000;
+export const RECOVERY_LEASE_MS = 120_000;
+export const RECOVERY_WINDOW_MS = 30 * 24 * 60 * 60_000;
+
+const RETRY_MINUTES = [15, 30, 60, 120, 240, 480, 1440] as const;
+export const RECOVERY_WATCHABLE_STATUSES: readonly string[] = ["pending", "cancel_requested", "cancelled", "expired", "funds_held", "disputed"];
+
+export type RecoveryScan = Readonly<{ cursor: string; from: Date; through: Date }>;
+
+type RecoveryRepair = Readonly<{
+  settlementId: string;
+  providerChargeId: string;
+  providerIntentId: string;
+  provedAt: Date;
+}>;
+
+type RecoveryCandidate = Readonly<{ kind: "A"; resourceId: string }>
+  | (Readonly<{ kind: "B"; resourceId: string }> & RecoveryRepair);
+
+type SelectionInput = Readonly<{
+  status: string;
+  nextCheckAt: Date | null;
+  closedAt?: Date | null;
+  intentChargeId?: string | null;
+  ledgerChargeId?: string | null;
+  refChargeId?: string | null;
+  repair?: RecoveryRepair;
+}>;
+
+export function recoveryCandidate(input: SelectionInput, now: Date): RecoveryCandidate | null {
+  if (input.closedAt || (input.nextCheckAt && !(input.nextCheckAt <= now))) return null;
+  const resourceId = input.intentChargeId || input.ledgerChargeId || input.refChargeId;
+  if (!resourceId || !/^(pi|cs)_[A-Za-z0-9_]+$/.test(resourceId)) return null;
+  if (input.status === "settled" && input.repair) return { kind: "B", resourceId, ...input.repair };
+  return RECOVERY_WATCHABLE_STATUSES.includes(input.status) ? { kind: "A", resourceId } : null;
+}
+
+export type RecoveryClaim = RecoveryCandidate & Readonly<{
+  tenantId: string;
+  yardId: string;
+  intentId: string;
+  externalReference: string;
+  paymentConnectionId: string | null;
+  paymentGroupId: string | null;
+  paymentGroupConnectionId: string | null;
+  token: string;
+  leaseUntil: Date;
+  attempts: number;
+  createdAt: Date;
+  expiresAt: Date;
+  watchUntil: Date;
+  scan: RecoveryScan | null;
+}>;
+
+export type RecoveryReviewReason = "event_unproven" | "event_outside_retention" | "fee_incomplete";
+
+export type RecoveryOutcome =
+  | Readonly<{ kind: "retry"; retryAfterMs?: number }>
+  | Readonly<{ kind: "page"; scan: RecoveryScan }>
+  | Readonly<{ kind: "close" }>
+  | Readonly<{ kind: "review"; reason: RecoveryReviewReason }>
+  | Readonly<{ kind: "release" }>;
+
+export interface RecoveryRepository {
+  /** Lote por organização. Só referências elegíveis sem data recebem o rearme inicial. */
+  rearm(tenantId: string): Promise<number>;
+  /** Posse de uma referência vencida em ordem de prazo/ID. A transação termina antes de qualquer chamada externa. */
+  claimNext(tenantId: string): Promise<RecoveryClaim | null>;
+  /** Persiste a página entregue e mantém a posse para buscar outra página no mesmo turno. */
+  checkpointPage(claim: RecoveryClaim, scan: RecoveryScan, after: string | null): Promise<boolean>;
+  /** A orquestração decide o desfecho após reler o produto. Escritas recusam posse antiga ou vencida. */
+  finish(claim: RecoveryClaim, outcome: RecoveryOutcome): Promise<boolean>;
+}
+
+export function recoverySchedule(outcome: RecoveryOutcome, attempts: number, now: Date, watchUntil: Date) {
+  const empty = { attempts, nextCheckAt: null, scan: null, closedAt: null, reviewReason: null };
+  switch (outcome.kind) {
+    case "release": return empty;
+    case "page": return { ...empty, scan: outcome.scan, nextCheckAt: new Date(+now + RETRY_MINUTES[0] * 60_000) };
+    case "close": return { ...empty, closedAt: now };
+    case "review": return { ...empty, closedAt: now, reviewReason: outcome.reason };
+    case "retry": {
+      if (now >= watchUntil) return { ...empty, closedAt: now, reviewReason: "event_unproven" as const };
+      const backoff = RETRY_MINUTES[Math.min(attempts, RETRY_MINUTES.length - 1)]! * 60_000;
+      const after = outcome.retryAfterMs ?? 0;
+      const retryAfter = Number.isFinite(after) && after > 0 ? after : 0;
+      const next = Math.max(Math.min(+now + backoff, +watchUntil), +now + retryAfter);
+      return { ...empty, attempts: attempts + 1, nextCheckAt: new Date(next) };
+    }
+  }
+}

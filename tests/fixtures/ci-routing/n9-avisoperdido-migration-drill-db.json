@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/n9-avisoperdido-migration-drill-db.test.ts",
+  "destination": "postgres",
+  "reason": "Exercita os prefixos da migração de recuperação Stripe, os índices parciais e a restrição de posse."
+}
