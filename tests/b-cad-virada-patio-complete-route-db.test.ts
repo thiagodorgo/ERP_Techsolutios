@@ -40,7 +40,7 @@ test("T-17/T-20 DB: POST complete grava cadastro, mapa e decisão juntos e prese
 
   const fixture = await inTenant(async (tx) => {
     const user = await tx.user.create({ data: { ...where, name: "Operador", email: `${slug}@example.invalid`, status: "active" } });
-    const role = await tx.role.create({ data: { ...where, key: "tenant_admin", name: "Administrador", scope: "tenant" } });
+    const role = await tx.role.create({ data: { tenant_id, key: "tenant_admin", name: "Administrador", scope: "tenant" } });
     await tx.userRoleAssignment.create({ data: { ...where, user_id: user.id, role_id: role.id } });
     await tx.rolePermission.createMany({ data: granted.map(({ id }) => ({ role_id: role.id, permission_id: id })) });
     await tx.userAccessScope.create({ data: {

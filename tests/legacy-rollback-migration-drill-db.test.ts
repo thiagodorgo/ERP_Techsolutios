@@ -5,6 +5,8 @@ import test from "node:test";
 import { Client } from "pg";
 
 import { splitStatements } from "../scripts/migration-transaction-guard.mjs";
+import { createPrismaClient } from "../src/database/pg-connection.js";
+import { withRoleCatalogLock } from "./helpers/auth-identity-fixture.js";
 
 const migration = "20270108085800_add_legacy_cutover_events";
 const migrations = new URL("../prisma/migrations/", import.meta.url);
@@ -314,7 +316,14 @@ test("T-01/T-02/T-03/M03: prefix, catalog, runtime role, immutability and migrat
       } finally {
         await db.query("ROLLBACK");
       }
-      await fixtures(db, role, tenantA, batchA, tenantB, batchB);
+      // A trava é adquirida na mesma base compartilhada que os demais drills.
+      // As fixtures ficam em outra conexão e são revertidas antes de liberar a trava.
+      const roleCatalog = createPrismaClient(process.env.DATABASE_URL);
+      try {
+        await withRoleCatalogLock(roleCatalog, () => fixtures(db, role, tenantA, batchA, tenantB, batchB));
+      } finally {
+        await roleCatalog.$disconnect();
+      }
       await catalog(db);
       assert.deepEqual(await snapshot(), before);
       assert.equal((await db.query("SELECT count(*)::int AS count FROM public.legacy_cutover_events")).rows[0].count, 0);
