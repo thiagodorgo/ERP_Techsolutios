@@ -324,7 +324,7 @@ async function fetchWithAuthRetry(
     await refreshSession();
   } catch {
     options.signal?.throwIfAborted();
-    clearStoredAuthSession();
+    // A renovação decide se deve limpar a sessão que iniciou o pedido.
     return response;
   }
 
