@@ -9,6 +9,7 @@ import { InventoryService, createMemoryInventoryService } from "../src/modules/i
 import { createMemoryFineService } from "../src/modules/fines/fine.service.js";
 import { createMemoryDamageService } from "../src/modules/damages/damage.service.js";
 import { VehicleService } from "../src/modules/vehicles/vehicle.service.js";
+import { getMemoryWorkOrderRepositoryForTests } from "../src/modules/work-orders/work-order.service.js";
 import type { ICoreSaasService } from "../src/modules/core-saas/services/core-saas-service.interface.js";
 
 const actor = { tenantId: randomUUID(), userId: randomUUID(), roles: [], permissions: [] };
@@ -104,8 +105,20 @@ test("T-USR-53 custódia, multa e dano recusam como referência inexistente", as
   const vehicleId = randomUUID();
   t.mock.method(VehicleService.prototype, "get", async () => ({ id: vehicleId }));
   const core = {} as ICoreSaasService;
-  for (const consumer of [createMemoryFineService(core), createMemoryDamageService(core)]) {
-    const create = (responsibleOperatorProfileId: string) => consumer.create(actor, { vehicleId, responsibleOperatorProfileId });
+  const workOrder = await getMemoryWorkOrderRepositoryForTests().create({
+    tenantId: actor.tenantId,
+    vehicleId,
+    code: randomUUID(),
+    title: "OS do dano",
+    priority: "medium",
+    yardId: randomUUID(),
+  });
+  const fine = createMemoryFineService(core);
+  const damage = createMemoryDamageService(core);
+  for (const create of [
+    (responsibleOperatorProfileId: string) => fine.create(actor, { vehicleId, responsibleOperatorProfileId }),
+    (responsibleOperatorProfileId: string) => damage.create(actor, { vehicleId, workOrderId: workOrder.id, responsibleOperatorProfileId }),
+  ]) {
     const absent = await create(randomUUID()).catch(error => error);
     assert.equal(absent.statusCode, 400);
     assert.equal(absent.reason, "invalid_operator_profile_reference");
