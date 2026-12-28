@@ -193,7 +193,7 @@ export class PrismaAuctionLotDispatchRepository implements AuctionLotDispatchRep
     `;
     return withTenantRls(this.client, tenantId, async (tx) => {
       const rows = await tx.$queryRaw<
-        Array<{ id: string; event_id: string; auctioneer_id: string; recipient_email: string; status: string; item_count: number; prepare_error: string | null; created_at: Date; updated_at: Date }>
+        Array<{ id: string; event_id: string; auctioneer_id: string; recipient_email: string; status: string; item_count: number; prepare_error: string | null; created_at: Date; updated_at: Date; confirmed_at: Date | null; attempts: AuctionLotDispatchListItem["attempts"] }>
       >`
         SELECT d.id::text AS id,
                d.event_id::text AS event_id,
@@ -205,6 +205,12 @@ export class PrismaAuctionLotDispatchRepository implements AuctionLotDispatchRep
                  WHERE o.tenant_id=d.tenant_id AND o.dispatch_id=d.id
                    AND o.event_type='auction.lot_dispatch.created' AND o.status='FAILED'
                  LIMIT 1) AS prepare_error,
+               d.confirmed_at AS confirmed_at,
+               COALESCE((SELECT jsonb_agg(jsonb_build_object(
+                 'attemptNo', a.attempt_no, 'status', a.status,
+                 'startedAt', a.started_at, 'completedAt', a.completed_at, 'createdAt', a.created_at
+               ) ORDER BY a.attempt_no) FROM auction_lot_dispatch_attempts a
+                 WHERE a.tenant_id=d.tenant_id AND a.dispatch_id=d.id), '[]'::jsonb) AS attempts,
                d.created_at AS created_at,
                d.updated_at AS updated_at
         FROM auction_lot_dispatches d
@@ -219,6 +225,8 @@ export class PrismaAuctionLotDispatchRepository implements AuctionLotDispatchRep
         recipientEmail: row.recipient_email,
         status: row.status,
         itemCount: row.item_count,
+        confirmedAt: row.confirmed_at,
+        attempts: row.attempts,
         ...(row.prepare_error ? { prepareError: row.prepare_error } : {}),
         createdAt: row.created_at,
         updatedAt: row.updated_at,

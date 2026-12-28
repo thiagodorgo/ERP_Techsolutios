@@ -382,6 +382,22 @@ test("SENT só depois do aceite; erro com orçamento segue PENDING e esgotamento
     const dispatchId = dispatchRows[0].id;
     const repository = new PrismaAuctionLotDispatchRepository(role.client);
 
+    const service = new AuctionLotDispatchService(repository, { listByUserForTenant: async () => [{ scope_type: "ORGANIZATION" }] });
+    const actor = { tenantId: org.tenantId, userId: org.userId };
+    const [oldDispatch] = await admin.$queryRawUnsafe<Array<{ id: string }>>(
+      `INSERT INTO auction_lot_dispatches
+        (tenant_id,event_id,auctioneer_id,recipient_email,status,created_by,updated_by)
+       VALUES ($1::uuid,$2::uuid,$3::uuid,'old@test.invalid','SUPERSEDED',$4::uuid,$4::uuid) RETURNING id`,
+      org.tenantId, eventId, auctioneerId, org.userId,
+    );
+    await admin.$executeRawUnsafe(
+      `INSERT INTO auction_lot_dispatch_attempts (tenant_id,dispatch_id,attempt_no,status,created_at)
+       VALUES ($1::uuid,$2::uuid,1,'SENT','2026-01-01T00:00:00Z')`, org.tenantId, oldDispatch.id,
+    );
+    const initialList = await service.list(actor, eventId);
+    assert.deepEqual(initialList.find((item) => item.id === dispatchId)?.attempts, []);
+    assert.equal(initialList.find((item) => item.id === dispatchId)?.confirmedAt, null);
+
     const first = await createAttempt(repository, org.tenantId, org.userId, dispatchId, false);
     const successMailer = new FakeAuctionLotMailer();
     await createAuctionLotDispatchSendJobHandler({ client: role.client, mailer: successMailer })(
@@ -411,6 +427,28 @@ test("SENT só depois do aceite; erro com orçamento segue PENDING e esgotamento
       /smtp_rejected_550/,
     );
     assert.deepEqual(await attemptState(role.client, org.tenantId, dispatchId), { dispatch: "FAILED", attempt: "FAILED", activeTokens: 0 });
+    const third = await createAttempt(repository, org.tenantId, org.userId, dispatchId, true);
+    await createAuctionLotDispatchSendJobHandler({ client: role.client, mailer: successMailer })(
+      { attempt_id: third.attemptId }, job(org.tenantId, third.attemptId),
+    );
+    const confirmedAt = new Date("2026-02-03T04:05:06Z");
+    await admin.$executeRawUnsafe(
+      `UPDATE auction_lot_dispatches SET status='CONFIRMED', confirmed_at=$3 WHERE tenant_id=$1::uuid AND id=$2::uuid`,
+      org.tenantId, dispatchId, confirmedAt,
+    );
+    const listed = await service.list(actor, eventId);
+    const current = listed.find((item) => item.id === dispatchId)!;
+    const previous = listed.find((item) => item.id === oldDispatch.id)!;
+    assert.equal(current.confirmedAt?.toISOString(), confirmedAt.toISOString());
+    assert.deepEqual(current.attempts!.map((attempt) => [attempt.attemptNo, attempt.status]), [[1, "SENT"], [2, "FAILED"], [3, "SENT"]]);
+    assert.deepEqual(previous.attempts!.map((attempt) => [attempt.attemptNo, attempt.status]), [[1, "SENT"]]);
+    assert.equal(previous.status, "SUPERSEDED");
+    for (const attempt of current.attempts!) {
+      assert.deepEqual(Object.keys(attempt).sort(), ["attemptNo", "completedAt", "createdAt", "startedAt", "status"]);
+      assert.ok(attempt.createdAt);
+      assert.ok(attempt.startedAt);
+      assert.ok(attempt.completedAt);
+    }
     const artifact = await withTenantRls(role.client, org.tenantId, (tx) => tx.$queryRawUnsafe<Array<{ artifact_ref: string }>>(
       `SELECT artifact_ref FROM auction_lot_dispatches WHERE id=$1::uuid`, dispatchId,
     ));
