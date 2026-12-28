@@ -2282,8 +2282,17 @@ export class RlsPrismaAuctionEventRepository implements AuctionEventRepository {
         if (await new PrismaAuctionRepository(tx).areDebtsSettled(tenantId, pid)) {
           throw new AuctionError(422, "AUCTION_INVALID", "process_not_eligible", `Process ${pid} debts are already settled.`);
         }
-        const existing = await tx.auctionLot.findFirst({ where: { tenant_id: tenantId, event_id: eventId, process_id: pid, status: "PLANNED", withdrawn_at: null } });
-        if (existing) { items.push({ lot: lotFromDb(existing), created: false }); continue; }
+        const existing = await tx.auctionLot.findFirst({
+          where: {
+            tenant_id: tenantId, event_id: eventId, process_id: pid,
+            OR: [{ status: "PLANNED", withdrawn_at: null }, { withdrawn_at: { not: null } }],
+          },
+          orderBy: { withdrawn_at: { sort: "asc", nulls: "first" } },
+        });
+        if (existing && !existing.withdrawn_at) { items.push({ lot: lotFromDb(existing), created: false }); continue; }
+        if (existing) {
+          throw new AuctionError(409, "AUCTION_CONFLICT", "lot_already_closed_in_event", `Process ${pid} has a withdrawn lot in this event.`);
+        }
         const other = await tx.auctionLot.findFirst({ where: { tenant_id: tenantId, process_id: pid, status: "PLANNED", withdrawn_at: null } });
         if (other) throw new AuctionError(409, "AUCTION_CONFLICT", "process_already_lotted", `Process ${pid} already has an active lot.`);
         toCreate.push(pid);

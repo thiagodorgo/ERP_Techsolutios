@@ -416,6 +416,11 @@ export class InMemoryAuctionEventRepository implements AuctionEventRepository {
     for (const pid of processIds) {
       const same = this.lots.find((r) => r.tenantId === tenantId && r.eventId === eventId && r.processId === pid && r.status === "PLANNED" && !r.withdrawnAt);
       if (same) { items.push({ lot: same, created: false }); continue; }
+      const withdrawn = this.lots.some((r) => r.tenantId === tenantId && r.eventId === eventId
+        && r.processId === pid && Boolean(r.withdrawnAt));
+      if (withdrawn) {
+        throw new AuctionError(409, "AUCTION_CONFLICT", "lot_already_closed_in_event", `Process ${pid} has a withdrawn lot in this event.`);
+      }
       const other = this.lots.find((r) => r.tenantId === tenantId && r.processId === pid && r.status === "PLANNED" && !r.withdrawnAt);
       if (other) throw new AuctionError(409, "AUCTION_CONFLICT", "process_already_lotted", `Process ${pid} already has an active lot.`);
       toCreate.push(pid);
