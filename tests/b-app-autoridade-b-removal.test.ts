@@ -82,7 +82,8 @@ test("AUTB pedir: 200 com o pedido, só os campos do contrato, e o reenvio da me
     const corpo = { ...COMPLETO, client_action_id: randomUUID() };
     const primeiro = await pedir(sessao, corpo);
     assert.equal(primeiro.status, 200);
-    const { request: pedido, ...resto } = primeiro.body.data;
+    const { request: pedido, photo_target_ref: ref, ...resto } = primeiro.body.data;
+    assert.match(ref, /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/);
     assert.deepEqual(resto, { received: true, result: "applied", joined: false });
     assert.deepEqual(Object.keys(pedido).sort(), ["client_action_id", "legal_basis", "location_note", "missing_fields", "plate", "requested_at", "situation"]);
     assert.deepEqual(
@@ -91,10 +92,10 @@ test("AUTB pedir: 200 com o pedido, só os campos do contrato, e o reenvio da me
     );
 
     const segundo = await pedir(sessao, corpo);
-    assert.deepEqual([segundo.status, segundo.body.data], [200, { received: true, result: "already_applied", joined: false, request: pedido }]);
+    assert.deepEqual([segundo.status, segundo.body.data], [200, { received: true, result: "already_applied", joined: false, request: pedido, photo_target_ref: ref }]);
     assert.equal(removals.readForTests().length, 1);
     assert.equal(removals.readForTests()[0]!.joinedEntries.length, 0);
-    assert.deepEqual((await listar(sessao)).body, { data: { items: [pedido], next_cursor: null } });
+    assert.deepEqual((await listar(sessao)).body, { data: { items: [{ ...pedido, photo_target_ref: ref }], next_cursor: null } });
   });
 });
 
@@ -104,12 +105,17 @@ test("AUTB G1: falha na leitura do recibo após gravar devolve sucesso e reenvio
     const corpo = { client_action_id: randomUUID(), reason: "Art. 230" };
     const primeiro = await pedir(sessao, corpo);
     const gravados = removals.readForTests().length;
+    const { photo_target_ref: ref, ...recibo } = primeiro.body.data;
+    assert.match(ref, /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/);
     const segundo = await pedir(sessao, corpo);
     assert.deepEqual(
-      [primeiro.status, primeiro.body.data, gravados, segundo.status, segundo.body.data?.result, removals.readForTests().length],
+      [primeiro.status, recibo, gravados, segundo.status, segundo.body.data?.result, removals.readForTests().length],
       [200, { received: true, result: "applied", joined: false, request: null }, 1, 200, "already_applied", 1],
     );
-    assert.equal((await listar(sessao)).body.data.items[0].client_action_id, corpo.client_action_id);
+    assert.equal(segundo.body.data.photo_target_ref, ref);
+    const [item] = (await listar(sessao)).body.data.items;
+    assert.equal(item.client_action_id, corpo.client_action_id);
+    assert.equal(item.photo_target_ref, ref);
   }, {}, true);
 });
 
@@ -149,9 +155,10 @@ test("AUTB pedir: segundo envio da mesma credencial para a placa se soma, e o qu
   await cenario(async ({ entrar, pedir, listar }) => {
     const { sessao } = await entrar("orgao.um");
     const primeira = randomUUID();
-    await pedir(sessao, { client_action_id: primeira, plate: "ABC1D23", location: "Rua A" });
+    const inicial = await pedir(sessao, { client_action_id: primeira, plate: "ABC1D23", location: "Rua A" });
     const r = await pedir(sessao, { client_action_id: randomUUID(), plate: "ABC1D23", ownerName: "Pessoa", vehicle: { model: "Modelo" } });
     assert.deepEqual([r.body.data.result, r.body.data.joined, r.body.data.request.client_action_id], ["applied", true, primeira]);
+    assert.equal(r.body.data.photo_target_ref, inicial.body.data.photo_target_ref);
     assert.deepEqual(r.body.data.request.missing_fields, ["vehicle_color"]);
     assert.equal((await listar(sessao)).body.data.items.length, 1);
   });
@@ -174,6 +181,7 @@ test("AUTB isolamento: a mesma ação com outra credencial não revela nem alter
     const c = await pedir(b.sessao, { client_action_id: randomUUID(), plate: COMPLETO.plate });
     assert.deepEqual([c.body.data.joined, c.body.data.request.situation], [false, "sent"]);
     assert.deepEqual(c.body.data.request.missing_fields, ["owner_name", "vehicle_model", "vehicle_color", "location"]);
+    assert.notEqual(c.body.data.photo_target_ref, antes.data.items[0].photo_target_ref);
     assert.ok(!c.text.includes("Pessoa Sintética") && !c.text.includes("Rua do Fato"));
     assert.deepEqual((await listar(a.sessao)).body, antes);
   });

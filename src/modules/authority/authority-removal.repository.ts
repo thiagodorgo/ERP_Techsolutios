@@ -5,7 +5,7 @@ import type { PrismaClient } from "@prisma/client";
 import { withTenantRls } from "../../database/rls.js";
 import { originateSystemRemovalWorkOrder, type InMemoryWorkOrderRepository } from "../work-orders/work-order.repository.js";
 import { getMemoryYardRepositoryForTests } from "../yard/yard.service.js";
-import { runRemovalUnit, type LockedRemoval, type RemovalUnit } from "./authority-removal-unit.js";
+import { runRemovalUnit, type KnownRemovalSubmission, type LockedRemoval, type RemovalUnit } from "./authority-removal-unit.js";
 import {
   TERMINAL_WORK_ORDER_STATUSES,
   isActiveRemoval,
@@ -62,7 +62,12 @@ export function createPrismaRemovalCatalogResolver(prismaClient: PrismaClient): 
     });
 }
 
-function buildEntry(input: CreateAuthorityRemovalInput, yardId: string | null, joined: boolean): JoinedRemovalEntry {
+function buildEntry(
+  input: CreateAuthorityRemovalInput,
+  yardId: string | null,
+  joined: boolean,
+  authorPhotoTargetRef: string,
+): JoinedRemovalEntry {
   return {
     id: randomUUID(),
     receivedAt: input.requestedAt.toISOString(),
@@ -73,6 +78,7 @@ function buildEntry(input: CreateAuthorityRemovalInput, yardId: string | null, j
     fields: input.rawInput?.fields ?? {},
     truncated: input.rawInput?.truncated ?? [],
     hash: input.rawInput?.hash ?? "",
+    photoTargetRef: authorPhotoTargetRef,
     joined,
   };
 }
@@ -86,6 +92,7 @@ type Row = {
   readonly id: string;
   readonly tenantId: string;
   readonly credentialId: string;
+  readonly photoTargetRef: string;
   workOrderId: string | null;
   readonly plate: string | null;
   readonly ownerName: string | null;
@@ -134,27 +141,30 @@ export class InMemoryAuthorityRemovalRepository implements AuthorityRemovalRepos
     let body = input;
     let active: Row | undefined;
     if (input.clientActionId) {
+      const action = input.clientActionId;
+      const hash = input.rawInput?.hash ?? "";
+      const own = mine.filter((row) => row.credentialId === input.credentialId && (row.clientActionId ?? row.rawInput?.clientActionId) === action);
+      const ownRepeat = own.find((row) => (row.rawInput?.hash ?? "") === hash);
+      if (ownRepeat) return repeatedResult(ownRepeat.id, principalOf(ownRepeat).id, ownRepeat.photoTargetRef, false);
       for (const row of mine) {
-        const sameOwn = row.credentialId === input.credentialId && (row.clientActionId ?? row.rawInput?.clientActionId) === input.clientActionId;
-        const entry = row.joinedEntries.find((item) => item.credentialId === input.credentialId && item.clientActionId === input.clientActionId && item.hash === input.rawInput?.hash);
-        if ((sameOwn && row.rawInput?.hash === input.rawInput?.hash) || entry) {
-          return { requestId: row.id, principalId: principalOf(row).id, created: false, changed: false, joined: !sameOwn && entry?.joined === true, yardIds: [], contentYardId: null };
-        }
-        if (sameOwn) {
-          body = { ...input, clientActionId: undefined };
-          if (isActive(principalOf(row))) active = principalOf(row);
-        }
+        const entry = row.joinedEntries.find((item) => matchesEntry(item, input.credentialId, action, hash));
+        if (entry?.photoTargetRef) return repeatedResult(row.id, principalOf(row).id, entry.photoTargetRef, entry.joined);
+      }
+      for (const row of own) {
+        body = { ...input, clientActionId: undefined };
+        if (isActive(principalOf(row))) active = principalOf(row);
       }
     }
     active ??= input.plate ? mine.find((row) => row.plate === input.plate && isActive(row)) : undefined;
     if (active) {
       const own = active.credentialId === input.credentialId ? active : mine.find((row) => row.mergedIntoId === active.id && row.credentialId === input.credentialId);
       const contentYardId = active.credentialId === input.credentialId ? yardId ?? active.yardId : yardId;
-      const entry = buildEntry(input, contentYardId, own !== undefined);
+      const photoTargetRef = own?.photoTargetRef ?? randomUUID();
+      const entry = buildEntry(input, contentYardId, own !== undefined, photoTargetRef);
       active.joinedEntries.push(entry);
       if (own && own !== active) own.joinedEntries.push(entry);
-      const requestId = own?.id ?? this.push(body, yardId, active.id, input.clientActionId);
-      return { requestId, principalId: active.id, created: false, changed: true, joined: own !== undefined, yardIds: yardsOf(active.yardId, contentYardId), contentYardId };
+      const requestId = own?.id ?? this.push(body, yardId, active.id, photoTargetRef, input.clientActionId);
+      return { requestId, principalId: active.id, photoTargetRef, created: false, changed: true, joined: own !== undefined, yardIds: yardsOf(active.yardId, contentYardId), contentYardId };
     }
     for (const row of mine) {
       const status = orderStatus.get(row.id);
@@ -162,16 +172,18 @@ export class InMemoryAuthorityRemovalRepository implements AuthorityRemovalRepos
         row.status = status === "completed" ? "DISPATCHED" : "CANCELLED";
       }
     }
-    const requestId = this.push(body, yardId, null, input.clientActionId);
-    return { requestId, principalId: requestId, created: true, changed: true, joined: false, yardIds: yardsOf(yardId), contentYardId: yardId ?? null };
+    const photoTargetRef = randomUUID();
+    const requestId = this.push(body, yardId, null, photoTargetRef, input.clientActionId);
+    return { requestId, principalId: requestId, photoTargetRef, created: true, changed: true, joined: false, yardIds: yardsOf(yardId), contentYardId: yardId ?? null };
   }
 
-  private push(input: CreateAuthorityRemovalInput, yardId: string | null, mergedIntoId: string | null, sourceActionId?: string): string {
+  private push(input: CreateAuthorityRemovalInput, yardId: string | null, mergedIntoId: string | null, photoTargetRef: string, sourceActionId?: string): string {
     const id = randomUUID();
     this.rows.push({
       id,
       tenantId: input.tenantId,
       credentialId: input.credentialId,
+      photoTargetRef,
       workOrderId: null,
       plate: input.plate ?? null,
       ownerName: input.ownerName ?? null,
@@ -316,14 +328,17 @@ async function writeEntry(unit: RemovalUnit, input: CreateAuthorityRemovalInput)
     const rows = await unit.lockRemovalRows(ownMergedId ? [activeId, ownMergedId] : [activeId]);
     const active = rows.find((row) => row.id === activeId);
     if (!active || !isActiveRemoval(active) || (!repeated.activeId && active.plate !== plate)) throw new RemovalEntryChangedError(); // TRI:m-05f
-    return joinEntry(unit, input, active, ownMergedId, repeated.reuseAction);
+    const ownMerged = rows.find((row) => row.id === ownMergedId);
+    if (ownMergedId && (!ownMerged || ownMerged.mergedIntoId !== active.id)) throw new RemovalEntryChangedError();
+    return joinEntry(unit, input, active, ownMerged, repeated.reuseAction);
   }
 
   const yardId = await unit.resolveEntryYard(input.yardId ?? null, input.authorityUnitId ?? null);
   if (plate) await unit.closeFinished(plate);
-  const requestId = await unit.insert({ ...input, clientActionId: repeated.reuseAction ? input.clientActionId : undefined, sourceActionId: input.clientActionId, yardId, mergedIntoId: null });
+  const photoTargetRef = randomUUID();
+  const requestId = await unit.insert({ ...input, clientActionId: repeated.reuseAction ? input.clientActionId : undefined, sourceActionId: input.clientActionId, yardId, mergedIntoId: null, photoTargetRef });
   await unit.audit({ actorUserId: null, action: "authority_removal.requested", callId: requestId, metadata: { joined: false } });
-  return { requestId, principalId: requestId, created: true, changed: true, joined: false, yardIds: yardsOf(yardId), contentYardId: yardId ?? null };
+  return { requestId, principalId: requestId, photoTargetRef, created: true, changed: true, joined: false, yardIds: yardsOf(yardId), contentYardId: yardId ?? null };
 }
 
 // O mesmo envio de novo: conteúdo igual tem um efeito só; conteúdo diferente vai ao pedido vivo desse envio, ou vira pedido
@@ -332,40 +347,66 @@ async function findRepeated(
   unit: RemovalUnit,
   input: CreateAuthorityRemovalInput,
 ): Promise<{ readonly done?: CreateAuthorityRemovalResult; readonly activeId?: string; readonly reuseAction: boolean }> {
-  if (!input.clientActionId) return { reuseAction: true };
+  const action = input.clientActionId;
+  if (!action) return { reuseAction: true };
   const hash = input.rawInput?.hash ?? "";
-  const known = await unit.findByClientAction(input.credentialId, input.clientActionId); // TRI:m-06
+  const known = await unit.findByClientAction(input.credentialId, action); // TRI:m-06
+  const ownRepeat = known.find((row) => isOwnRepeat(row, input, hash));
+  if (ownRepeat) {
+    return { done: repeatedResult(ownRepeat.id, ownRepeat.principalId, ownRepeat.photoTargetRef, false), reuseAction: true };
+  }
   for (const row of known) {
-    const entry = row.entries.find((item) => item.credentialId === input.credentialId && item.clientActionId === input.clientActionId && item.hash === hash);
-    const sameOwn = row.own && row.ownAction === input.clientActionId && (row.ownHash ?? "") === hash;
-    if (!entry && !sameOwn) continue;
-    const joined = !sameOwn && entry?.joined === true;
-    return { done: { requestId: row.id, principalId: row.principalId, created: false, changed: false, joined, yardIds: [], contentYardId: null }, reuseAction: true };
+    const entry = row.entries.find((item) => matchesEntry(item, input.credentialId, action, hash));
+    if (!entry) continue;
+    // Entradas que já têm referência não precisam de trava nem consultam a ordem dos pedidos.
+    const photoTargetRef = entry.photoTargetRef ?? await unit.pinLegacyPhotoTarget(
+      entry,
+      await unit.lockRemovalRows(known.map((candidate) => candidate.id)),
+    );
+    return { done: repeatedResult(row.id, row.principalId, photoTargetRef, entry.joined), reuseAction: true };
   }
   return { activeId: known.find(isActiveRemoval)?.principalId, reuseAction: known.length === 0 };
+}
+
+function isOwnRepeat(row: KnownRemovalSubmission, input: CreateAuthorityRemovalInput, hash: string): boolean {
+  return row.own && row.ownAction === input.clientActionId && (row.ownHash ?? "") === hash;
+}
+
+function matchesEntry(entry: JoinedRemovalEntry, credentialId: string, action: string, hash: string): boolean {
+  return entry.credentialId === credentialId && entry.clientActionId === action && entry.hash === hash;
+}
+
+function repeatedResult(requestId: string, principalId: string, photoTargetRef: string, joined: boolean): CreateAuthorityRemovalResult {
+  return { requestId, principalId, photoTargetRef, created: false, changed: false, joined, yardIds: [], contentYardId: null };
 }
 
 async function joinEntry(
   unit: RemovalUnit,
   input: CreateAuthorityRemovalInput,
   active: LockedRemoval,
-  ownMergedId: string | undefined,
+  ownMerged: LockedRemoval | undefined,
   reuseAction: boolean,
 ): Promise<CreateAuthorityRemovalResult> {
   const yardId = await unit.resolveEntryYard(input.yardId ?? null, input.authorityUnitId ?? null);
   const samePerson = active.credentialId === input.credentialId;
   const contentYardId = samePerson ? yardId ?? active.yardId : yardId;
   // De outra credencial, o pedido anterior não é revelado: quem pede ganha linha própria e a resposta de pedido novo.
-  const joined = samePerson || ownMergedId !== undefined;
-  const entry = buildEntry(input, contentYardId, joined);
+  const own = samePerson ? active : ownMerged;
+  const joined = own !== undefined;
+  const photoTargetRef = own?.photoTargetRef ?? randomUUID();
+  const entry = buildEntry(input, contentYardId, joined, photoTargetRef);
   await unit.appendEntries(active.id, [entry]);
-  let requestId = active.id;
-  if (!samePerson) {
-    if (ownMergedId) await unit.appendEntries(ownMergedId, [entry]);
-    requestId = ownMergedId ?? (await unit.insert({ ...input, clientActionId: reuseAction ? input.clientActionId : undefined, sourceActionId: input.clientActionId, yardId, mergedIntoId: active.id }));
-  }
+  if (own && own.id !== active.id) await unit.appendEntries(own.id, [entry]);
+  const requestId = own?.id ?? await unit.insert({
+    ...input,
+    clientActionId: reuseAction ? input.clientActionId : undefined,
+    sourceActionId: input.clientActionId,
+    yardId,
+    mergedIntoId: active.id,
+    photoTargetRef,
+  });
   await unit.audit({ actorUserId: null, action: "authority_removal.joined", callId: active.id, metadata: { joined: true, sameCredential: samePerson } });
-  return { requestId, principalId: active.id, created: false, changed: true, joined, yardIds: yardsOf(active.yardId, contentYardId), contentYardId };
+  return { requestId, principalId: active.id, photoTargetRef, created: false, changed: true, joined, yardIds: yardsOf(active.yardId, contentYardId), contentYardId };
 }
 
 export async function createPrismaAuthorityRemovalRepository(): Promise<PrismaAuthorityRemovalRepository> {
