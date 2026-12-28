@@ -6,6 +6,7 @@ import type { JobHandler } from "../../infra/jobs/job.registry.js";
 import type { JobEnvelope } from "../../infra/jobs/job.types.js";
 import { createLogger } from "../../infra/logging/logger.js";
 import { DisabledAuctionLotMailer, type AuctionLotMailer } from "./auction-lot-mailer.js";
+import { handOverToAuctioneer, type AuctionLotHandOver } from "./auction-lot-handover.js";
 
 export const AUCTION_LOT_OUTBOX_JOB = "auction.lot-dispatch.consume-outbox";
 export const AUCTION_LOT_OUTBOX_LEASE_MS = 5 * 60_000;
@@ -34,10 +35,11 @@ export type AuctionLotOutboxEntry = {
 export type AuctionLotOutboxClaim = AuctionLotOutboxEntry & { leaseUntil: Date };
 export type AuctionLotOutboxOutcome =
   | { status: "COMPLETED" }
+  | { status: "PASSAGE_PENDING" }
   | { status: "FAILED"; errorCode: string };
 
 export type AuctionLotOutboxProgress = {
-  status: "PENDING" | AuctionLotOutboxOutcome["status"];
+  status: "PENDING" | "COMPLETED" | "FAILED";
   attempts: number;
   nextAttemptAt: Date | null;
   processedAt: Date | null;
@@ -48,6 +50,7 @@ export interface AuctionLotOutboxRepository {
   claim(tenantId: string, now: Date, sendEnabled: boolean): Promise<AuctionLotOutboxClaim | undefined>;
   renew(claim: AuctionLotOutboxClaim, now: Date, leaseUntil: Date): Promise<boolean>;
   readOutcome(claim: AuctionLotOutboxClaim): Promise<AuctionLotOutboxOutcome | undefined>;
+  resumePassage?: AuctionLotHandOver;
   finish(claim: AuctionLotOutboxClaim, finishedAt: Date): Promise<void>;
 }
 
@@ -58,17 +61,25 @@ export function isAuctionLotOutboxDue(entry: Pick<AuctionLotOutboxEntry, "nextAt
 export class PrismaAuctionLotOutboxRepository implements AuctionLotOutboxRepository {
   constructor(private readonly client: PrismaClient) {}
 
+  readonly resumePassage: AuctionLotHandOver = (input) => handOverToAuctioneer(this.client, input);
+
   async claim(tenantId: string, now: Date, sendEnabled: boolean): Promise<AuctionLotOutboxClaim | undefined> {
     return withTenantRls(this.client, tenantId, async (tx) => {
       const [entry] = await tx.$queryRaw<AuctionLotOutboxEntry[]>`
         SELECT id::text AS id, tenant_id::text AS "tenantId", dispatch_id::text AS "dispatchId",
                payload->>'attempt_id' AS "attemptId", event_type AS "eventType",
                created_at AS "createdAt", next_attempt_at AS "nextAttemptAt", attempts
-          FROM auction_lot_dispatch_outboxes
+          FROM auction_lot_dispatch_outboxes o
          WHERE tenant_id=${tenantId}::uuid AND status='PENDING' AND processed_at IS NULL
            AND attempts < ${AUCTION_LOT_OUTBOX_MAX_ATTEMPTS}
            AND COALESCE(next_attempt_at, created_at) <= ${now}::timestamptz
-           AND (event_type=${PREPARE_EVENT} OR (${sendEnabled} AND event_type=${SEND_EVENT}))
+           AND (event_type=${PREPARE_EVENT} OR (event_type=${SEND_EVENT} AND (
+             ${sendEnabled} OR EXISTS (
+               SELECT 1 FROM auction_lot_dispatch_attempts a
+                WHERE a.tenant_id=o.tenant_id AND a.dispatch_id=o.dispatch_id
+                  AND a.id::text=o.payload->>'attempt_id' AND a.status='SENT'
+             )
+           )))
          ORDER BY COALESCE(next_attempt_at, created_at), created_at, id
          LIMIT 1
          FOR UPDATE SKIP LOCKED
@@ -122,12 +133,20 @@ export class PrismaAuctionLotOutboxRepository implements AuctionLotOutboxReposit
   private async readPersistedOutcome(tx: Prisma.TransactionClient, claim: AuctionLotOutboxClaim): Promise<AuctionLotOutboxOutcome | undefined> {
     const [row] = await tx.$queryRaw<Array<{
       dispatchStatus: string; prepared: boolean; attemptStatus: string | null; attemptError: string | null;
+      receiptMissing: boolean; passagePending: boolean;
     }>>`
       SELECT d.status AS "dispatchStatus", (d.artifact_ref IS NOT NULL) AS prepared,
-             a.status AS "attemptStatus", a.error_code AS "attemptError"
+             a.status AS "attemptStatus", a.error_code AS "attemptError",
+             (nullif(btrim(a.message_id), '') IS NULL) AS "receiptMissing",
+             (o.payload->'passage_checked' IS DISTINCT FROM 'true'::jsonb AND EXISTS (
+                SELECT 1 FROM auction_lot_dispatch_items i
+                 WHERE i.tenant_id=d.tenant_id AND i.dispatch_id=d.id
+             )) AS "passagePending"
         FROM auction_lot_dispatches d
         LEFT JOIN auction_lot_dispatch_attempts a ON a.tenant_id=d.tenant_id AND a.dispatch_id=d.id
           AND a.id::text=${claim.attemptId}::text
+        JOIN auction_lot_dispatch_outboxes o ON o.tenant_id=d.tenant_id AND o.dispatch_id=d.id
+          AND o.id=${claim.id}::uuid
        WHERE d.tenant_id=${claim.tenantId}::uuid AND d.id=${claim.dispatchId}::uuid
     `;
     if (!row) return { status: "FAILED", errorCode: "lot_dispatch_unavailable" };
@@ -135,7 +154,11 @@ export class PrismaAuctionLotOutboxRepository implements AuctionLotOutboxReposit
       if (row.prepared) return { status: "COMPLETED" };
       if (row.dispatchStatus === "FAILED") return { status: "FAILED", errorCode: "lot_prepare_failed" };
     } else {
-      if (row.attemptStatus === "SENT") return { status: "COMPLETED" };
+      if (row.attemptStatus === "SENT") {
+        if (row.dispatchStatus === "SUPERSEDED") return { status: "FAILED", errorCode: "lot_dispatch_superseded" };
+        if (row.receiptMissing) return { status: "FAILED", errorCode: "lot_send_missing_provider_receipt" };
+        return { status: row.passagePending ? "PASSAGE_PENDING" : "COMPLETED" };
+      }
       if (row.attemptStatus === "FAILED") return { status: "FAILED", errorCode: row.attemptError ?? "lot_send_failed" };
       if (row.attemptStatus === null) return { status: "FAILED", errorCode: "lot_send_attempt_unavailable" };
       if (row.attemptError === SEND_PROVIDER_STARTED || row.attemptError === SEND_REQUIRES_REVIEW) {
@@ -226,6 +249,15 @@ export class PrismaAuctionLotOutboxRepository implements AuctionLotOutboxReposit
 export function getAuctionLotOutboxProgress(
   claim: AuctionLotOutboxClaim, finishedAt: Date, outcome?: AuctionLotOutboxOutcome,
 ): AuctionLotOutboxProgress {
+  if (outcome?.status === "PASSAGE_PENDING") {
+    return {
+      status: "PENDING",
+      attempts: claim.attempts,
+      nextAttemptAt: new Date(finishedAt.getTime() + RETRY_DELAY_MS),
+      processedAt: null,
+      lastErrorCode: "lot_handover_pending",
+    };
+  }
   const errorCode = claim.eventType === PREPARE_EVENT ? "lot_prepare_failed" : "lot_send_failed";
   const attempts = claim.attempts + 1;
   const terminal = outcome !== undefined || attempts >= AUCTION_LOT_OUTBOX_MAX_ATTEMPTS;
@@ -247,7 +279,7 @@ type ConsumerPorts = {
 };
 
 export function createAuctionLotOutboxConsumer({ repository, prepare, send, now = () => new Date() }: ConsumerPorts) {
-  async function processClaim(claim: AuctionLotOutboxClaim, handler: JobHandler): Promise<void> {
+  async function processClaim(claim: AuctionLotOutboxClaim, handler: JobHandler | undefined): Promise<void> {
     let renewal: Promise<void> | undefined;
     // O processo que cai para de renovar. A próxima varredura recupera a linha após o prazo e
     // consulta o resultado persistido antes de repetir o handler. A reserva vigente não consome tentativa.
@@ -266,7 +298,8 @@ export function createAuctionLotOutboxConsumer({ repository, prepare, send, now 
 
     const preparing = claim.eventType === PREPARE_EVENT;
     try {
-      if (!await repository.readOutcome(claim)) {
+      let outcome = await repository.readOutcome(claim);
+      if (!outcome && handler) {
         const payload = preparing ? { dispatch_id: claim.dispatchId } : { attempt_id: claim.attemptId };
         const job: JobEnvelope = {
           id: claim.id, correlationId: claim.id, tenantId: claim.tenantId,
@@ -277,6 +310,10 @@ export function createAuctionLotOutboxConsumer({ repository, prepare, send, now 
           createdAt: claim.createdAt.toISOString(), updatedAt: now().toISOString(),
         };
         await handler(payload, job);
+        if (!preparing) outcome = await repository.readOutcome(claim);
+      }
+      if (outcome?.status === "PASSAGE_PENDING" && claim.attemptId) {
+        await repository.resumePassage?.({ tenantId: claim.tenantId, dispatchId: claim.dispatchId, attemptId: claim.attemptId });
       }
     } catch {
       // O checkpoint decide pela situação persistida, inclusive quando a leitura inicial falha.
@@ -292,7 +329,7 @@ export function createAuctionLotOutboxConsumer({ repository, prepare, send, now 
       const claim = await repository.claim(tenantId, now(), send !== undefined);
       if (!claim) return;
       const handler = claim.eventType === PREPARE_EVENT ? prepare : send;
-      if (handler) await processClaim(claim, handler);
+      await processClaim(claim, handler);
     }
   };
 }
@@ -377,7 +414,9 @@ async function scanAuctionLotOutbox(mailer?: AuctionLotMailer): Promise<void> {
     prepare: createAuctionLotDispatchPrepareJobHandler(),
     // O runtime do leilão tem providerAvailable=false. A porta de envio só pode vir da composição autorizada.
     send: mailer && !(mailer instanceof DisabledAuctionLotMailer)
-      ? createAuctionLotDispatchSendJobHandler({ client: prisma, mailer, reserveDelivery: repository.reserveDelivery.bind(repository) })
+      ? createAuctionLotDispatchSendJobHandler({
+          client: prisma, mailer, reserveDelivery: repository.reserveDelivery.bind(repository), handOver: repository.resumePassage,
+        })
       : undefined,
   });
   for (const tenant of tenants) {
