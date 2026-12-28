@@ -8,6 +8,7 @@ import { randomUUID } from "node:crypto";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import test from "node:test";
+import { env } from "../src/config/env.js";
 
 process.env.CORE_SAAS_PERSISTENCE = "memory";
 process.env.LOG_LEVEL = "silent";
@@ -153,7 +154,10 @@ async function call(baseUrl: string, who: { tenantId: string; userId: string }, 
   return { status: response.status, reason: parsed.error?.reason, data: parsed.data, text };
 }
 
-test("segregacao: a venda falsa de uma pessoa so para no encerramento", async () => {
+test("segregacao: a venda falsa de uma pessoa so para no encerramento", async (t) => {
+  const original = env.AUCTION_INTERNAL_CONDUCT_ENABLED;
+  t.after(() => { env.AUCTION_INTERNAL_CONDUCT_ENABLED = original; });
+  env.AUCTION_INTERNAL_CONDUCT_ENABLED = true;
   const who = await person(reset());
   const ctx = await eligibleProcess(who.tenantId);
   const auctionPath = `/impound-processes/${ctx.processId}/auction`;
