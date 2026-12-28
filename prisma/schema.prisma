@@ -6583,6 +6583,7 @@ model AuthorityRemovalRequest {
   vehicle_color String?
   service_catalog_id String? @db.Uuid // serviço ligado à custódia; NULL = a triagem escolhe
   raw_input      Json? // o que o órgão escreveu, campo a campo, sem mudar
+  photo_target_ref String  @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   joined_entries Json     @default("[]") // o que chegou depois para a mesma placa
   merged_into_id String?  @db.Uuid // pedido juntado: aponta para o principal (CHECK: só com CANCELLED)
   client_action_id String? // reenvio do mesmo formulário (único parcial por credencial, só no banco)
@@ -6622,6 +6623,7 @@ model AuthorityRemovalRequest {
 
   @@unique([tenant_id, id])
   @@index([tenant_id, status])
+  @@unique([tenant_id, photo_target_ref])
   @@index([tenant_id, status, requested_at])
   @@index([tenant_id, yard_id])
   @@index([tenant_id, merged_into_id])
