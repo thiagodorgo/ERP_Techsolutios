@@ -5,3 +5,4 @@ export * from "./vehicle.routes.js";
 export * from "./vehicle.service.js";
 export * from "./vehicle.types.js";
 export * from "./vehicle.validators.js";
+export * from "./vehicle-options.routes.js";

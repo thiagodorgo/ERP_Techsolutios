@@ -111,7 +111,7 @@ import { createAttachmentsRouter } from "./modules/attachments/index.js";
 import { createTenantSettingsRouter } from "./modules/tenant-settings/index.js";
 import { createTeamRouter } from "./modules/teams/index.js";
 import { createFinancialInstitutionRouter } from "./modules/financial-institutions/index.js";
-import { createVehicleRouter } from "./modules/vehicles/index.js";
+import { createVehicleOptionsRouter, createVehicleRouter } from "./modules/vehicles/index.js";
 import { createWorkOrderRouter } from "./modules/work-orders/index.js";
 import { createLegacyArchiveRouter } from "./modules/legacy-archive/index.js";
 import { createFaqRouter } from "./modules/support/faq/index.js";
@@ -268,6 +268,7 @@ export function createApp(service: ICoreSaasService, options: CreateAppOptions =
   app.use("/api/v1", attachAuthenticatedActor(), createFieldOpsRealtimeRouter());
   app.use("/api/v1", attachAuthenticatedActor(), createFieldLocationRouter());
   app.use("/api/v1", attachAuthenticatedActor(), createGeoRoutingRouter());
+  app.use("/api/v1", attachAuthenticatedActor(), createVehicleOptionsRouter());
   app.use("/api/v1", attachAuthenticatedActor(), createWorkOrderRouter(undefined, resolveUserName));
   // B-LEG-M14-03 — leitor tenant-scoped do arquivo do sistema antigo. O prefixo é NÚCLEO, mas
   // módulo+tela continuam obrigatórios no router; identidades de plataforma são recusadas no serviço.
