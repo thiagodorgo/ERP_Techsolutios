@@ -18,6 +18,7 @@ export interface BillingRow extends BillingMoneyRow {
   serviceCatalogId?: string | null;
   chargeType?: string | null;
   quantity?: string;
+  serviceQuantityFact?: { chargeId: string; receiptId: string };
   unitAmount?: string;
   selected?: boolean;
   days?: number;

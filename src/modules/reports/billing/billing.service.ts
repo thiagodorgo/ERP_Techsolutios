@@ -65,6 +65,7 @@ export class BillingReportService {
           && (!query.branchId || row.branchId === query.branchId))
         .sort((left, right) => (left.date ?? "").localeCompare(right.date ?? "") || left.processId.localeCompare(right.processId));
       const report = buildBillingReport(rows, pagination, {
+        view: query.view,
         groupBy: query.view === "vehicles" ? query.groupBy ?? "vehicle" : "vehicle",
         pendingReviewCount: history?.pendingReviewCount,
       });
