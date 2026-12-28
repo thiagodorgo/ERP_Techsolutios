@@ -1476,6 +1476,22 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
           });
           return mapping?.target_id ?? null;
         },
+        resolveRecordYards: async (sourceKey) => {
+          const maps = await tx.legacyRecordMap.findMany({
+            where: {
+              tenant_id: tenantId, source_system: input.sourceSystem, source_table: "patios",
+              source_key: sourceKey, target_model: "Yard",
+            },
+            select: { target_id: true },
+            take: 2,
+          });
+          return Promise.all(maps.map(async ({ target_id }) => {
+            const yard = await tx.yard.findFirst({
+              where: { tenant_id: tenantId, id: target_id }, select: { id: true, branch_id: true },
+            });
+            return yard && { id: yard.id, branchId: yard.branch_id };
+          }));
+        },
         resolveYardBranchId: async (yardId) => {
           const yard = await tx.yard.findFirst({ where: { tenant_id: tenantId, id: yardId }, select: { branch_id: true } });
           return yard?.branch_id ?? null;
@@ -1510,7 +1526,7 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
           }));
           return fiscalProfile;
         },
-        archive: async (record) => {
+        archive: async (record, yard) => {
           await assertNoStaleLegacyArchiveVersion(tx, tenantId, record.sourceTable);
           if (record.branchId) await ensureBranchClaim(record.branchId);
           const historical = await tx.historicalRecord.upsert({
@@ -1545,6 +1561,27 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
                 relation_type: map.relationType, import_batch_id: input.importBatchId,
                 created_by: actor, updated_by: actor,
               }, update: {},
+            });
+          }
+          if (!yard) return;
+          if (historical.source_system !== record.sourceSystem ||
+            (historical.branch_id && yard.branchId && historical.branch_id !== yard.branchId)) {
+            return "yard_conflict";
+          }
+          const link = {
+            tenant_id: tenantId, historical_record_id: historical.id, target_entity_type: "Yard", relation: "record_yard",
+          };
+          const existing = await tx.historicalLink.findMany({ where: link, select: { target_entity_id: true } });
+          if (existing.some(({ target_entity_id }) => target_entity_id !== yard.id)) return "yard_conflict";
+          if (existing.length === 0) {
+            const key = { ...link, target_entity_id: yard.id };
+            await tx.historicalLink.upsert({
+              where: { tenant_id_historical_record_id_target_entity_type_target_entity_id_relation: key },
+              create: {
+                ...key, match_confidence: "exact", import_batch_id: input.importBatchId,
+                created_by: actor, updated_by: actor,
+              },
+              update: {},
             });
           }
         },

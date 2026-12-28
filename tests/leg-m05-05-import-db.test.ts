@@ -55,6 +55,7 @@ assert.ok(connectionString, "B-LEG-M05-05 -db exige DATABASE_URL em Postgres pr�
     if (!admin) return;
     await admin.legacyImportIssue.deleteMany({ where: { tenant_id: { in: [tenantA, tenantB] } } });
     await admin.legacyRecordMap.deleteMany({ where: { tenant_id: { in: [tenantA, tenantB] } } });
+    await admin.historicalLink.deleteMany({ where: { tenant_id: { in: [tenantA, tenantB] } } });
     await admin.historicalRecord.deleteMany({ where: { tenant_id: { in: [tenantA, tenantB] } } });
     await admin.legacyImportBatch.deleteMany({ where: { tenant_id: { in: [tenantA, tenantB] } } });
     await admin.tenant.deleteMany({ where: { id: { in: [tenantA, tenantB] } } });
@@ -356,6 +357,7 @@ function draftInput(org: Awaited<ReturnType<typeof organization>>, rows: Array<R
       if (server) await new Promise<void>((resolve, reject) => server!.close((error) => error ? reject(error) : resolve()));
       await admin.legacyImportIssue.deleteMany({ where: { tenant_id: tenant.id } });
       await admin.legacyRecordMap.deleteMany({ where: { tenant_id: tenant.id } });
+      await admin.historicalLink.deleteMany({ where: { tenant_id: tenant.id } });
       await admin.historicalRecord.deleteMany({ where: { tenant_id: tenant.id } });
       await admin.legacyImportBatch.deleteMany({ where: { tenant_id: tenant.id } });
       // A identidade semeada no banco sai pelo arnês das suítes -db (papéis, vínculos, usuários, auditoria, organização).
