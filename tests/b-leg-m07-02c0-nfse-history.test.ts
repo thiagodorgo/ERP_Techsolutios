@@ -58,3 +58,14 @@ test("T-30 · despacho sem evento usa issuedAt e não inventa estado anterior", 
   assert.equal(points[3].processing, 1);
   assert.equal(points[5].confirmedThisMonth, 1);
 });
+
+test("T-30 · carregador restringe eventos à organização e aos documentos autorizados", async () => {
+  const { loadNfseHistoryEvents } = await import("../src/modules/fiscal/nfse-read-history.js");
+  let query: unknown;
+  const events = await loadNfseHistoryEvents({ fiscalDocumentEvent: { findMany: async (args: unknown) => {
+    query = args;
+    return [{ id: "e1", document_id: "d1", from_status: "DRAFT", to_status: "PROCESSING", occurred_at: date("2026-12-27T02:00:00Z"), action: "dispatch" }];
+  } } }, "tenant-a", ["d1"]);
+  assert.deepEqual(query, { where: { tenant_id: "tenant-a", document_id: { in: ["d1"] } }, orderBy: [{ occurred_at: "asc" }, { id: "asc" }] });
+  assert.equal(events.get("d1")?.[0].toStatus, "PROCESSING");
+});

@@ -87,3 +87,21 @@ export function buildNfseHistory(now: Date, processes: readonly Process[]) {
   });
 }
 
+
+/** Loads the trail only for documents already authorized by the caller. */
+export async function loadNfseHistoryEvents(
+  db: { fiscalDocumentEvent: { findMany(args: { where: { tenant_id: string; document_id: { in: string[] } }; orderBy: ({ occurred_at: "asc" } | { id: "asc" })[] }): PromiseLike<readonly { id: string; document_id: string; from_status: string; to_status: string; occurred_at: Date; action: string }[]> } },
+  tenantId: string,
+  authorizedDocumentIds: readonly string[],
+): Promise<Map<string, Event[] | null>> {
+  const result = new Map<string, Event[] | null>(authorizedDocumentIds.map(id => [id, []]));
+  if (!authorizedDocumentIds.length) return result;
+  const rows = await db.fiscalDocumentEvent.findMany({ where: { tenant_id: tenantId, document_id: { in: [...authorizedDocumentIds] } }, orderBy: [{ occurred_at: "asc" }, { id: "asc" }] });
+  const statuses: readonly string[] = ["DRAFT", "PROCESSING", "UNKNOWN", "CONFIRMED", "CANCELLING", "REJECTED", "CANCELLED"];
+  for (const row of rows) {
+    if (!result.has(row.document_id)) throw new Error("Unexpected fiscal document event");
+    if (!statuses.includes(row.from_status) || !statuses.includes(row.to_status)) { result.set(row.document_id, null); continue; }
+    result.get(row.document_id)?.push({ id: row.id, fromStatus: row.from_status as FiscalDocumentStatus, toStatus: row.to_status as FiscalDocumentStatus, occurredAt: row.occurred_at, action: row.action });
+  }
+  return result;
+}
