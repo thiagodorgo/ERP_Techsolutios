@@ -10080,3 +10080,16 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
 .platform-admin-janela__alcance label:has(input:focus-visible) { outline: 2px solid var(--color-core-accent); outline-offset: 2px; }
 .platform-admin-janela .pat-btn:disabled { opacity: .55; cursor: not-allowed; }
 @media (max-width: 720px) { .platform-admin-janela__campos { grid-template-columns: minmax(0, 1fr); } }
+
+/* Nova conta — janela em paisagem, campos em colunas (uma no celular) e ações sempre à vista. */
+.ui-modal--lg:has(> .ui-modal__body > .conta-janela) { width: min(760px, 96vw); }
+.conta-janela { display: grid; gap: var(--space-12); padding-top: var(--space-12); }
+.conta-janela__campos { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-12) var(--space-16); align-items: start; }
+.conta-janela__dobro { grid-column: span 2; }
+.conta-janela .ui-input[aria-invalid="true"] { border-color: var(--border-critical); }
+.conta-janela .ui-field small { color: var(--color-status-danger); }
+.conta-janela__acoes { justify-content: flex-end; position: sticky; bottom: 0; background: var(--surface-panel); padding-top: var(--space-8); }
+@media (max-width: 720px) {
+  .conta-janela__campos { grid-template-columns: minmax(0, 1fr); }
+  .conta-janela__dobro { grid-column: auto; }
+}
