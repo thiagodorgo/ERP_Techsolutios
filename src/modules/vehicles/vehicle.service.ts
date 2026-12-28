@@ -30,13 +30,14 @@ type RawRecord = Record<string, unknown>;
 export class VehicleService {
   constructor(private readonly repository: VehicleRepository) {}
 
-  async list(actor: VehicleActorContext, query: RawRecord): Promise<ListVehiclesResult> {
+  async list(actor: VehicleActorContext, query: RawRecord, options?: { readonly orderBy?: "plate" }): Promise<ListVehiclesResult> {
     const input: ListVehiclesInput = {
       tenantId: actor.tenantId,
       isActive: readOptionalBoolean(query.is_active ?? query.isActive),
       search: parseOptionalSearch(query.search),
       limit: parseLimit(query.limit),
       offset: parseOffset(query.offset),
+      orderBy: options?.orderBy,
     };
 
     return this.repository.listVisible(actor, input);

@@ -31,6 +31,7 @@ export type ListVehiclesInput = {
   readonly search?: string;
   readonly limit: number;
   readonly offset: number;
+  readonly orderBy?: "plate";
 };
 
 /** Quem pede a leitura: o recorte por pátio de base é o dele. */
