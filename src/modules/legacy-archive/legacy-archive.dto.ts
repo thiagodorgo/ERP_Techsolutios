@@ -25,6 +25,10 @@ export type LegacyArchiveRecordDto = {
   readonly importedAt: string;
 };
 
+export type LegacyArchiveDetailDto = LegacyArchiveRecordDto & {
+  readonly media_counters?: readonly ReturnType<typeof toLegacyM02CounterDto>[];
+};
+
 export type LegacyArchiveRecordDtoSource = {
   readonly id: unknown;
   readonly source_table: unknown;
