@@ -21,6 +21,8 @@
     "GET /api/v1/authority-removals/:callId",
     "GET /api/v1/authority-removals/:callId/handoff",
     "GET /api/v1/authority-removals/:callId/options",
+    "GET /api/v1/authority-removals/:callId/photos",
+    "GET /api/v1/authority-removals/:callId/photos/:photoRef",
     "GET /api/v1/authority-removals/preferences",
     "GET /api/v1/authority-units",
     "GET /api/v1/authority-units/:unitId",
