@@ -9,14 +9,16 @@ import { toImpoundProcessDetailDto } from "../src/modules/impound/impound.dto.js
 import { createMemoryImpoundService, getMemoryImpoundRepositoryForTests } from "../src/modules/impound/impound.service.js";
 import { getMemoryPartyRepositoryForTests } from "../src/modules/parties/party.service.js";
 import { getMemoryProcessPartyRoleRepositoryForTests } from "../src/modules/parties/process-party.service.js";
+import { getMemoryPriceTableRepositoryForTests } from "../src/modules/price-tables/price-table.service.js";
 import { createMemoryReleaseService, getMemoryReleaseRepositoryForTests } from "../src/modules/release/release.service.js";
+import { getMemoryTariffRepositoryForTests } from "../src/modules/tariffs/tariff.service.js";
 import { getMemoryYardRepositoryForTests } from "../src/modules/yard/yard.service.js";
 import { attachReleaseDocument } from "./helpers/release-approval-document.js";
 import { recipientForStart } from "./helpers/release-recipient-start.js";
 
 const eventName = "Leilão de veículos recolhidos";
 
-async function fixture() {
+async function fixture(enteredAt?: Date) {
   const tenantId = randomUUID();
   const userId = randomUUID();
   const profileId = randomUUID();
@@ -43,7 +45,8 @@ async function fixture() {
   async function transition(from: "IN_REMOVAL" | "RECEPTION" | "ACTIVE_CUSTODY", to: "RECEPTION" | "ACTIVE_CUSTODY" | "LOTTED") {
     return impound.applyTransition({
       tenantId, processId, expectedFrom: from, to, setEnteredAt: to === "RECEPTION", setFrozenAt: false,
-      event: { type: "STATUS_CHANGE", payload: { from, to, reason: null }, occurredAt: now, actorId: userId },
+      event: { type: "STATUS_CHANGE", payload: { from, to, reason: null },
+        occurredAt: to === "RECEPTION" ? enteredAt ?? now : now, actorId: userId },
     });
   }
 
@@ -52,8 +55,10 @@ async function fixture() {
   const area = await getMemoryYardRepositoryForTests().createArea({ tenantId, yardId: yard.id, kind: "BLOCK", name: "Quadra" });
   const spot = await getMemoryYardRepositoryForTests().createSpot({ tenantId, areaId: area.id, code: "A1" });
   await impound.assignSpotAtomic({ tenantId, processId, spotId: spot.id, occurredAt: now });
-  getMemoryChargeRepositoryForTests().setProfileForTests(tenantId, profileId, {
-    scope: "PUBLIC_AGREEMENT", model: "ROLLING_24H", cap: "SIX_MONTHS", dailyServiceCatalogId: randomUUID(),
+  const dailyServiceCatalogId = randomUUID();
+  const charges = getMemoryChargeRepositoryForTests();
+  charges.setProfileForTests(tenantId, profileId, {
+    scope: "PUBLIC_AGREEMENT", model: "ROLLING_24H", cap: "SIX_MONTHS", dailyServiceCatalogId,
   });
   const { event } = await events.create(tenantId, userId, randomUUID(), {
     name: eventName, branchId: null, auctionOn: new Date("2020-01-03T00:00:00Z"), edictOn: null,
@@ -75,6 +80,17 @@ async function fixture() {
 
   return {
     event, snapshot, readProcess,
+    readDailyCharges: async () => (await charges.listCharges({ tenantId, processId }))
+      .filter((charge) => charge.kind === "DAILY"),
+    addDailyTariff: async () => {
+      const table = await getMemoryPriceTableRepositoryForTests().create({
+        tenantId, name: "Tabela de teste", currency: "BRL", version: 1, status: "published",
+      });
+      await getMemoryTariffRepositoryForTests().create({
+        tenantId, priceTableId: table.id, serviceCatalogId: dailyServiceCatalogId, name: "Diária",
+        unitPrice: 40, currency: "BRL", origin: "test", status: "active",
+      });
+    },
     readDetailBinding: async () => toImpoundProcessDetailDto(
       await createMemoryImpoundService().getDetail(actor, processId),
     ).activeAuctionEvent,
@@ -100,6 +116,32 @@ async function fixture() {
 }
 
 const activeLotConflict = { statusCode: 409, reason: "release_active_auction_lot", message: new RegExp(eventName) };
+
+test("T-RITO abertura comum: vínculo detectado no repositório não lança diárias", async (t) => {
+  const ctx = await fixture(new Date(Date.now() - 2.5 * 86_400_000));
+  await ctx.addDailyTariff();
+  const before = await ctx.snapshot();
+  assert.equal(await ctx.readDetailBinding(), null);
+  assert.deepEqual(await ctx.readDailyCharges(), []);
+
+  const repo = getMemoryReleaseRepositoryForTests();
+  const startReleaseAtomic = repo.startReleaseAtomic.bind(repo);
+  const handoff = t.mock.method(repo, "startReleaseAtomic", async (...args: Parameters<typeof startReleaseAtomic>) => {
+    await ctx.addLot();
+    return startReleaseAtomic(...args);
+  });
+  await assert.rejects(ctx.start(), activeLotConflict);
+  handoff.mock.restore();
+
+  const binding = await ctx.readDetailBinding();
+  assert.ok(binding);
+  assert.deepEqual(await ctx.readDailyCharges(), []);
+  assert.deepEqual(await ctx.snapshot(), before);
+
+  await ctx.withdraw(binding.lotId);
+  await ctx.start();
+  assert.deepEqual((await ctx.readDailyCharges()).map((charge) => charge.periodSeq), [1, 2]);
+});
 
 for (const operation of ["start", "startRepair"] as const) {
   for (const afterReclaim of [false, true]) {

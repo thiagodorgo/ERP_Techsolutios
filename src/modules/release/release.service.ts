@@ -488,7 +488,7 @@ export class ReleaseService {
     if (alreadyInProgress) {
       throw new ReleaseError(409, "RELEASE_CONFLICT", "release_already_in_progress", "A release is already in progress for this process.");
     }
-    resolveTransition(process, "RELEASE_IN_PROGRESS", { releaseStart: { alreadyInProgress, freezeRetroactive: false } });
+    const decision = resolveTransition(process, "RELEASE_IN_PROGRESS", { releaseStart: { alreadyInProgress, freezeRetroactive: false } });
     await this.assertNoActiveRenajud(actor.tenantId, normalizedId); // start
     await this.assertLegacyBilledPeriodConfirmed(actor.tenantId, normalizedId);
     await this.repository.assertNoActiveAuctionLot(actor.tenantId, normalizedId);
@@ -509,28 +509,6 @@ export class ReleaseService {
       if (missing.length) throw new ReleaseError(422, "RELEASE_INVALID", "release_recipient_incomplete", `Required recipient fields: ${missing.join(", ")}.`);
       throw error;
     }
-    const startClosing = await this.closeDailies(actor.tenantId, normalizedId, occurredAt, actor.userId);
-    if (startClosing.errors > 0) {
-      throw new ReleaseError(
-        409,
-        "RELEASE_GUARD_FAILED",
-        "release_daily_charges_unpostable",
-        "Could not post required daily charges due to missing service or active tariff.",
-      );
-    }
-    const chargeState = await this.chargeState(actor.tenantId, normalizedId, occurredAt);
-    if (!chargeState) {
-      throw new ReleaseError(409, "RELEASE_GUARD_FAILED", "release_gate_unresolved", "Release gate state could not be resolved.");
-    }
-    // freeze-retroactive: congelar em now estranharia DAILYs já acumuladas cujo período termina depois de now.
-    const freezeRetroactive = chargeState.nDueNow < chargeState.persistedDailyCount;
-
-    // resolveTransition = portão 1 (legalidade ACTIVE_CUSTODY→RELEASE_IN_PROGRESS) + guardReleaseStart (PURA).
-    const decision = resolveTransition(process, "RELEASE_IN_PROGRESS", {
-      releaseStart: { alreadyInProgress, freezeRetroactive },
-    });
-
-    const startFrozenAt = process.frozenAt ?? occurredAt;
     const requirements = (await this.repository.loadReleaseRequirements(actor.tenantId, normalizedId)) ?? [];
     return this.repository.startReleaseAtomic({
       tenantId: actor.tenantId,
@@ -542,10 +520,32 @@ export class ReleaseService {
       ...contacts,
       actorId: actor.userId,
       occurredAt,
-      chargeBasis: {
-        expectedDailyCount: chargeState.nAccrueAtFreeze,
-        enteredAt: process.enteredAt ?? null,
-        frozenAt: startFrozenAt,
+      prepareChargeBasis: async (operations) => {
+        const closing = await (operations
+          ? operations.closeDailies()
+          : this.closeDailies(actor.tenantId, normalizedId, occurredAt, actor.userId));
+        if (closing.errors > 0) {
+          throw new ReleaseError(
+            409,
+            "RELEASE_GUARD_FAILED",
+            "release_daily_charges_unpostable",
+            "Could not post required daily charges due to missing service or active tariff.",
+          );
+        }
+        const chargeState = await (operations
+          ? operations.readState()
+          : this.chargeState(actor.tenantId, normalizedId, occurredAt));
+        if (!chargeState) {
+          throw new ReleaseError(409, "RELEASE_GUARD_FAILED", "release_gate_unresolved", "Release gate state could not be resolved.");
+        }
+        // Congelar agora não pode deixar diárias já acumuladas cujo período termina depois de agora.
+        const freezeRetroactive = chargeState.nDueNow < chargeState.persistedDailyCount;
+        resolveTransition(process, "RELEASE_IN_PROGRESS", { releaseStart: { alreadyInProgress, freezeRetroactive } });
+        return {
+          expectedDailyCount: chargeState.nAccrueAtFreeze,
+          enteredAt: process.enteredAt ?? null,
+          frozenAt: process.frozenAt ?? occurredAt,
+        };
       },
     });
   }

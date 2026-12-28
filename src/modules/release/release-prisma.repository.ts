@@ -4,6 +4,7 @@ import type { Prisma, PrismaClient } from "@prisma/client";
 import { withTenantRls } from "../../database/rls.js";
 import { moneyToCents } from "../charging/charge.validators.js";
 import { closeDailiesInReleaseTransaction, reconcileRemovalToExitInReleaseTransaction } from "../charging/charge.accrual.service.js";
+import { createLockedChargeReader } from "../charging/charge-locked-reader.js";
 import { evaluateYardExitProof, proofInputFromRunDetails, type YardExitProofStatus } from "../checklists/yard-exit-proof.js";
 import { assertPhysicalExitAllowedTx, hasActiveRenajudTx } from "../impound/impound-renajud.js";
 import { PrismaImpoundRepository } from "../impound/impound-prisma.repository.js";
@@ -198,8 +199,14 @@ export class PrismaReleaseRepository implements ReleaseRepository {
     }
     // A inclusão em lote trava esta mesma linha do processo.
     await this.assertNoActiveAuctionLot(input.tenantId, input.processId);
+    const chargeBasis = input.prepareChargeBasis
+      ? await input.prepareChargeBasis({
+        closeDailies: () => closeDailiesInReleaseTransaction(input, this.client),
+        readState: () => createLockedChargeReader(this.client).getReleaseChargeState(input.tenantId, input.processId, input.occurredAt),
+      })
+      : input.chargeBasis;
     const startEffectiveFrozenAt = locked.frozen_at ?? input.occurredAt;
-    if (!sameChargeBasis(locked, startEffectiveFrozenAt, input.chargeBasis)) {
+    if (!sameChargeBasis(locked, startEffectiveFrozenAt, chargeBasis)) {
       throw new ReleaseError(409, "RELEASE_CONFLICT", "concurrent_custody_append", "The custody process changed concurrently; retry.");
     }
     const startDailyCountRows = await this.client.$queryRaw<Array<{ n: number }>>`
@@ -210,9 +217,11 @@ export class PrismaReleaseRepository implements ReleaseRepository {
         AND kind = 'DAILY'
     `;
     const startDailyCount = startDailyCountRows[0]?.n ?? 0;
-    if (startDailyCount < input.chargeBasis.expectedDailyCount) {
+    if (startDailyCount < chargeBasis.expectedDailyCount) {
       throw new ReleaseError(409, "RELEASE_GUARD_FAILED", "release_daily_charges_missing", "Required daily charges are still missing from the ledger.");
     }
+    // As diárias podem ter avançado a cabeça da cadeia dentro desta mesma transação.
+    const startHead = input.prepareChargeBasis ? (await this.lockProcess(input.tenantId, input.processId))! : locked;
     let releaseRow;
     try {
       releaseRow = await this.client.impoundRelease.create({
@@ -273,7 +282,7 @@ export class PrismaReleaseRepository implements ReleaseRepository {
         ...(locked.frozen_at ? {} : { frozen_at: input.occurredAt }),
       },
     });
-    await this.appendEventTx(input.tenantId, input.processId, locked, {
+    await this.appendEventTx(input.tenantId, input.processId, startHead, {
       type: "STATUS_CHANGE",
       payload: { from: input.expectedFrom, to: "RELEASE_IN_PROGRESS", reason: "release_started" },
       occurredAt: input.occurredAt,

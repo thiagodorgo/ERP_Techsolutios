@@ -339,6 +339,7 @@ export class InMemoryReleaseRepository implements ReleaseRepository {
     this.assertLegacyBilledPeriodConfirmedInMemory(input.tenantId, input.processId, "start");
     if (await this.hasActiveRenajud(input.tenantId, input.processId)) throw renajudActiveError();
     await this.assertNoActiveAuctionLot(input.tenantId, input.processId);
+    await input.prepareChargeBasis?.();
     const now = new Date();
     const release: ImpoundRelease = {
       id: randomUUID(),
