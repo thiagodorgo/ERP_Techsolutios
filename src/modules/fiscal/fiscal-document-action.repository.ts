@@ -49,7 +49,7 @@ export interface FiscalDocumentActionRepository {
   reserveAction(input: ReserveFiscalDocumentActionInput): Promise<ReserveFiscalDocumentActionResult>;
   completeAction(input: CompleteFiscalDocumentActionInput): Promise<FiscalDocument | undefined>;
   undoClosedIntent(tenantId: string, actionId: string, generation: number): Promise<void>;
-  claimNextStalledCancel(tenantId: string, now: Date, leaseMs: number): Promise<ClaimedFiscalCancel | undefined>;
+  claimNextStalledCancel(tenantId: string, now: Date, leaseMs: number, providerCode?: string): Promise<ClaimedFiscalCancel | undefined>;
 }
 
 export function fiscalActionDigest(input: Pick<ReserveFiscalDocumentActionInput, "documentId" | "action" | "reason">): string {
@@ -149,8 +149,8 @@ export class InMemoryFiscalDocumentActionRepository implements FiscalDocumentAct
     if (restored) this.actions.delete(key);
   }
 
-  async claimNextStalledCancel(tenantId: string, now: Date, leaseMs: number): Promise<ClaimedFiscalCancel | undefined> {
-    const document = this.documents.claimStalledCancelAtomically(tenantId, now, leaseMs);
+  async claimNextStalledCancel(tenantId: string, now: Date, leaseMs: number, providerCode?: string): Promise<ClaimedFiscalCancel | undefined> {
+    const document = this.documents.claimStalledCancelAtomically(tenantId, now, leaseMs, providerCode);
     if (!document?.cancelActionId) return undefined;
     const entry = [...this.actions.entries()].find(([, action]) => action.tenantId === tenantId &&
       action.id === document.cancelActionId && action.state === "PENDING");
