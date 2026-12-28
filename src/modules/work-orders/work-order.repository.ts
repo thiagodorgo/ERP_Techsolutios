@@ -527,12 +527,13 @@ export class InMemoryWorkOrderRepository implements WorkOrderRepository {
     // grava o pedido antes do primeiro `await`, sem intervalo entre o status e o pedido.
     let pedido: Promise<unknown> | undefined;
     if (input.approvalRequest) pedido = this.approvals.request(completionApprovalRequestInput(input, input.approvalRequest)); // B-APROV:pedido-na-unidade-memoria
+    const effect = input.checkinEvent ? this.createEvent(input.checkinEvent) : pedido;
     this.workOrders.set(updated.id, updated);
-    if (pedido) {
+    if (effect) {
       try {
-        await pedido;
+        await effect;
       } catch (error) {
-        // Tudo ou nada também na memória: sem o pedido, a OS volta ao que era.
+        // Tudo ou nada também na memória: se o efeito falha, a OS volta ao que era.
         this.workOrders.set(current.id, current);
         throw error;
       }

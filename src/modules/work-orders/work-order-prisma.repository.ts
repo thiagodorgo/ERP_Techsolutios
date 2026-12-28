@@ -708,6 +708,10 @@ export class PrismaWorkOrderRepository implements WorkOrderRepository {
       await this.approvals.request(completionApprovalRequestInput(input, input.approvalRequest)); // B-APROV:pedido-na-unidade
     }
 
+    if (updated[0] && input.checkinEvent) {
+      await this.createEvent(input.checkinEvent);
+    }
+
     return updated[0] ? mapWorkOrderRecord(updated[0]) : undefined;
   }
 

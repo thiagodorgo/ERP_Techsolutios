@@ -2088,12 +2088,30 @@ export class WorkOrderService {
       // releitura saem desta mesma montagem.
       ...(nextStatus === "completed" ? { approvalRequest: { requestedByUserId: actor.userId, pendingReason: "Ordem de servico concluida e pronta para validacao operacional." } } : {}), // B-APROV:pedido-do-servico
     };
+    const statusEvent = (fromStatus: WorkOrderStatus, message: string, verdict: CheckinVerdict | undefined) => ({
+      tenantId: actor.tenantId,
+      workOrderId: current.id,
+      eventType: statusEventType(nextStatus),
+      fromStatus,
+      toStatus: nextStatus,
+      actorUserId: actor.userId,
+      message,
+      metadata: {
+        cancellationReason,
+        // §2.8 — só o modo do veredito entra no evento.
+        ...(verdict ? { checkin: verdict.mode } : {}),
+      },
+    });
     const statusWrite = (verdict: CheckinVerdict | undefined, expectedStatus: WorkOrderStatus) => {
       const message = verdict
         ? checkinTimelineMessage(verdict)
         : withoutReservedOfficeMark(optionalString(body.message)) ?? defaultStatusMessage(nextStatus);
       return nextStatus === "on_site"
-        ? { ...statusInputBase, message, expectedStatus, status: nextStatus, checkin: requireCheckinVerdict(verdict) }
+        ? {
+            ...statusInputBase, message, expectedStatus, status: nextStatus,
+            checkin: requireCheckinVerdict(verdict),
+            checkinEvent: statusEvent(expectedStatus, message, verdict),
+          }
         : { ...statusInputBase, message, expectedStatus, status: nextStatus };
     };
     let fromStatus = current.status;
@@ -2119,22 +2137,9 @@ export class WorkOrderService {
       updated = await this.repository.changeStatus(write);
       if (!updated) throw await this.statusWriteMissError(actor, current.id, nextStatus); // B-SAN3-23:segunda-falha-status
     }
-    const message = write.message;
-
-    await this.repository.createEvent({
-      tenantId: actor.tenantId,
-      workOrderId: updated.id,
-      eventType: statusEventType(nextStatus),
-      fromStatus,
-      toStatus: nextStatus,
-      actorUserId: actor.userId,
-      message,
-      metadata: {
-        cancellationReason,
-        // §2.8 — só o MODO do veredito; os dígitos e a placa nunca entram no evento.
-        ...(checkin ? { checkin: checkin.mode } : {}),
-      },
-    });
+    if (!write.checkinEvent) {
+      await this.repository.createEvent(statusEvent(fromStatus, write.message, checkin));
+    }
 
     await publishDomainEvent(
       "work_order.status_changed",
