@@ -251,6 +251,10 @@ async function enter(page, base) {
 
 async function typeInto(page, name, text) {
   await page.getByLabel(name).and(page.locator("input, textarea")).click();
+  // O foco do DOM chega antes do quadro que liga o editor ao TextField.
+  await page.evaluate(() => new Promise((ready) => {
+    requestAnimationFrame(() => requestAnimationFrame(() => ready()));
+  }));
   await page.keyboard.insertText(text);
 }
 
@@ -416,7 +420,7 @@ test("T-13 — fechar a aba não deixa nada e sem internet só abre a casca", { 
     await capture(page, "390-pedir");
     await page.setViewportSize(desktop);
     await submit.click();
-    await expect(visibleText(page, "Pedido enviado").first()).toBeVisible();
+    await expect(visibleText(page, /^Pedido enviado(?:\n|$)/).first()).toBeVisible();
     assert.equal(mock.posts.length, 1);
     assert.equal(mock.posts[0].location, draft);
     assert.equal(mock.posts[0].plate, plate);
