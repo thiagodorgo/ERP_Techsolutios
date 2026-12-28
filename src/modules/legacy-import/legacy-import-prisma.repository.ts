@@ -97,6 +97,7 @@ import type { YardPayoutProfile } from "../payouts/payout.types.js";
 import { PrismaPayoutRepository } from "../payouts/payout-store.prisma.js";
 import type { M05FiscalProfile, M05TaxRule } from "./importers/m05.import.js";
 import { assertNoStaleLegacyArchiveVersion } from "./legacy-archive-version-gate.js";
+import { canonicalJson } from "./legacy-row.transformer.js";
 import { claimLegacyImportBranchForWrite, readLegacyImportBranchBindingInTx } from "./legacy-import-branch-binding.js";
 
 type M04StoredRevision = HistoricalRecord & { links: Pick<HistoricalLink,
@@ -993,7 +994,7 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
       // ou a primeira chave livre, preservando as revisões e os recortes das esperas anteriores.
       while (saved && mapped && !sameM04Identity(saved, record, sourceKey, proofRef, yardId)) {
         sourceKey = "m04rev:" + createHash("sha256").update(JSON.stringify([
-          sourceKey, record.integritySha256, record.payload, proofRef, yardId,
+          sourceKey, record.integritySha256, canonicalJson(record.payload), proofRef, yardId,
         ])).digest("hex");
         saved = await findRevision(sourceKey);
         mapped = saved && await hasMap(saved.id);

@@ -133,6 +133,7 @@ test("T-61 · de-para exato, revisão imutável, replay de par e retenção de i
       await t.test(`G-01 · T-61 · Prisma · ${field} ${first} → ${second}`, async () => {
         const key = `prova-${field}-${first}`;
         let side = first;
+        let reverseKeys = false;
         const target = new PrismaLegacyImportRepository(role.client, undefined, undefined, undefined, undefined, undefined,
           () => ({ yardSourceKey: field === "links" ? side : "A" }));
         const project = target.projectM04Archive.bind(target);
@@ -143,6 +144,7 @@ test("T-61 · de-para exato, revisão imutável, replay de par e retenção de i
           if (field === "revision") record.sourceKey = `m04rev:${record.sourceKey.slice(7, -1)}${side.toLowerCase()}`;
           if (field === "digest") record.integritySha256 = side.toLowerCase().repeat(64);
           if (field === "original") record.payload = { ...record.payload, ct_valor: side };
+          if (reverseKeys) record.payload = Object.fromEntries(Object.entries(record.payload).reverse());
           const prepared = { ...projection.prepared, units: [[{ ...entry, record }]] };
           return project(tenant, { ...projection, prepared }, lease);
         };
@@ -191,6 +193,7 @@ test("T-61 · de-para exato, revisão imutável, replay de par e retenção de i
           const issues = await admin.legacyImportIssue.findMany({ where: { ...where, source_key_ref: ref } });
           assert.deepEqual(issues.map(({ reason }) => reason), ["m04_par_recombinado"]);
         }
+        reverseKeys = true;
         assert.equal((await run(second, "repetida")).replayed, 1);
         assert.deepEqual(await evidence(), after);
         if (field === "links") {

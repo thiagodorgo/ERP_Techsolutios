@@ -306,6 +306,7 @@ for (const field of identityFields) {
       input.m04Projection.rows.atendimento_seguradora = [];
       input.m04Projection.manifest.atendimento_seguradora = 0;
       let side = first;
+      let reverseKeys = false;
       const memory = memoryM04Runner(input, false, () => ({ yardSourceKey: "fixo" }),
         () => field === "links" ? side : "fixo");
       const project = memory.repository.projectM04Archive.bind(memory.repository);
@@ -315,6 +316,7 @@ for (const field of identityFields) {
         if (field === "digest") record.integritySha256 = side.toLowerCase().repeat(64);
         if (field === "revision") record.sourceKey = `m04rev:${side.toLowerCase().repeat(64)}`;
         if (field === "original") record.payload = { ...record.payload, ct_valor: side };
+        if (reverseKeys) record.payload = Object.fromEntries(Object.entries(record.payload).reverse());
         const prepared = { ...projection.prepared, units: [[{ ...entry, record }]] };
         return project(tenant, { ...projection, prepared }, lease);
       };
@@ -360,6 +362,7 @@ for (const field of identityFields) {
         assert.equal(issues[0]?.reason, "m04_par_recombinado");
         assert.equal(memory.state.batch.rows_held, 1n);
       }
+      reverseKeys = true;
       assert.equal((await run(second, "repetida")).replayed, 1);
       assert.equal((await run(first, "anterior")).replayed, 1);
       assert.deepEqual(memory.state.records, records);
