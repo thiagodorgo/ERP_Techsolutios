@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import test from "node:test";
-import { gzipSync } from "node:zlib";
+import { gunzipSync, gzipSync } from "node:zlib";
 
 import {
   NationalNfseAdapter,
@@ -311,4 +311,209 @@ test("T-NAC-03 | consulta mantém transporte, ausência e resposta desconhecida 
   ] as const) {
     assert.deepEqual(await query(reply), unknown, cenario);
   }
+});
+
+// ---------------------------------------------------------------------------
+// T-NAC-03 · F3 — cancelamento nacional pelo adaptador com dublê de transporte.
+// Envelopes: fixture oficial v1.02 (Swagger snapshot 8726d2c + Anexo II 20261208).
+// ---------------------------------------------------------------------------
+import {
+  EVENTO_ACCESS_KEY,
+  EVENTO_OTHER_ACCESS_KEY,
+  cancelEventId,
+  cancelEventXml,
+  cancelRequestId,
+  eventoErrorEnvelope,
+  eventoIssuer,
+  eventoSuccessEnvelope,
+  signedCancelRequestXml,
+} from "./fixtures/national-nfse-eventos-v102.js";
+
+const cancelReason = "Erro na emissao da NFS-e sintetica";
+const signedCancelRequest = signedCancelRequestXml({ reason: cancelReason });
+const acceptedOutcome = { kind: "accepted", providerEventId: cancelEventId() };
+
+type TransportCall = { method: string; url: string; body?: string };
+
+async function cancelViaTransport(
+  reply: Response | Error,
+  options: {
+    accessKey?: string;
+    issuer?: typeof eventoIssuer;
+    reason?: string;
+    signedXml?: string;
+  } = {},
+) {
+  const accessKey = options.accessKey ?? EVENTO_ACCESS_KEY;
+  const calls: TransportCall[] = [];
+  const client = new NationalNfseHttpClient(async ({ method, url, body }) => {
+    calls.push({ method, url, body });
+    if (reply instanceof Error) throw reply;
+    return reply;
+  });
+  const result = await new NationalNfseAdapter(client).cancel(
+    accessKey,
+    options.issuer ?? eventoIssuer,
+    options.reason ?? cancelReason,
+    options.signedXml ?? signedCancelRequest,
+  );
+  return { result, calls };
+}
+
+async function queryCancellationViaTransport(
+  reply: Response | Error,
+  accessKey = EVENTO_ACCESS_KEY,
+  issuer: typeof eventoIssuer = eventoIssuer,
+) {
+  const calls: TransportCall[] = [];
+  const client = new NationalNfseHttpClient(async ({ method, url, body }) => {
+    calls.push({ method, url, body });
+    if (reply instanceof Error) throw reply;
+    return reply;
+  });
+  const result = await new NationalNfseAdapter(client).queryCancellation(accessKey, issuer);
+  return { result, calls };
+}
+
+test("T-NAC-03 | cancelamento envia o pedido oficial e aceita só o evento correlacionado", async () => {
+  const { result, calls } = await cancelViaTransport(new Response(eventoSuccessEnvelope(), { status: 201 }));
+  assert.deepEqual(result, acceptedOutcome);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].method, "POST");
+  assert.equal(calls[0].url, `https://sefin.nfse.gov.br/v2/nfse/${EVENTO_ACCESS_KEY}/eventos`);
+  const envelope = JSON.parse(calls[0].body ?? "");
+  assert.deepEqual(Object.keys(envelope), ["pedidoRegistroEventoXmlGZipB64"]);
+  assert.equal(gunzipSync(Buffer.from(envelope.pedidoRegistroEventoXmlGZipB64, "base64")).toString("utf8"), signedCancelRequest);
+});
+
+test("T-NAC-03 | cancelamento devolve código saneado somente para recusa definitiva oficial", async () => {
+  // Anexo II, RN EVENTO_PED.REG.EVENTO linhas 32–36 e 41.
+  for (const code of ["E0820", "E0822", "E0823", "E0824", "E0827", "E0844"]) {
+    const { result } = await cancelViaTransport(new Response(eventoErrorEnvelope(code), { status: 400 }));
+    assert.deepEqual(result, { kind: "rejected", code }, code);
+  }
+  // Duplicidade (E0802/E1805), evento já vinculado (E0840) e demais códigos NÃO são definitivos:
+  // o reenvio pode encontrar o evento registrado; a decisão fica recuperável.
+  for (const code of ["E0802", "E0840", "E1805", "E1827", "E1831", "E9999"]) {
+    const { result } = await cancelViaTransport(new Response(eventoErrorEnvelope(code), { status: 400 }));
+    assert.deepEqual(result, { kind: "unknown" }, code);
+  }
+});
+
+test("T-NAC-03 | resposta ambígua do cancelamento permanece recuperável", async () => {
+  const sucesso = JSON.parse(eventoSuccessEnvelope());
+  for (const [cenario, reply] of [
+    ["falha de transporte", new Error("falha privada do transporte")],
+    ["serviço indisponível", new Response(eventoErrorEnvelope("E0822"), { status: 503 })],
+    ["timeout do emissor", new Response(eventoErrorEnvelope("E0822"), { status: 408 })],
+    ["sem corpo", new Response(null, { status: 204 })],
+    ["JSON inválido", new Response("{", { status: 201 })],
+    ["chave JSON duplicada", new Response(`{"tipoAmbiente":2,"tipoAmbiente":2}`, { status: 201 })],
+    ["ambiente divergente do emissor", Response.json({ ...sucesso, tipoAmbiente: 1 }, { status: 201 })],
+    ["sem versaoAplicativo", Response.json({ ...sucesso, versaoAplicativo: undefined }, { status: 201 })],
+    ["dataHoraProcessamento inválida", Response.json({ ...sucesso, dataHoraProcessamento: "amanhã" }, { status: 201 })],
+    ["sem eventoXmlGZipB64", Response.json({ ...sucesso, eventoXmlGZipB64: undefined }, { status: 201 })],
+    ["evento e erro juntos", Response.json({ ...sucesso, erro: { codigo: "E0820" } }, { status: 201 })],
+    ["base64 inválido", Response.json({ ...sucesso, eventoXmlGZipB64: "!!!!" }, { status: 201 })],
+    ["sem gzip", Response.json({ ...sucesso, eventoXmlGZipB64: Buffer.from("<evento/>").toString("base64") }, { status: 201 })],
+    ["400 com evento junto do erro", new Response(JSON.stringify({ ...sucesso, erro: { codigo: "E0822" } }), { status: 400 })],
+    ["400 sem erro", Response.json({ ...sucesso, eventoXmlGZipB64: undefined }, { status: 400 })],
+    ["400 com código não oficial", new Response(eventoErrorEnvelope("X1"), { status: 400 })],
+    ["recusa definitiva em 422", new Response(eventoErrorEnvelope("E0822"), { status: 422 })],
+  ] as const) {
+    assert.deepEqual((await cancelViaTransport(reply)).result, { kind: "unknown" }, cenario);
+  }
+});
+
+test("T-NAC-03 | evento registrado de outra nota, outra sequência ou outro autor não confirma", async () => {
+  for (const [cenario, eventXml] of [
+    ["evento de outra chave", cancelEventXml({ accessKey: EVENTO_OTHER_ACCESS_KEY })],
+    ["sequência 002", cancelEventXml({ sequence: "002" })],
+    ["Id EVT incoerente com a sequência", cancelEventXml({ eventId: cancelEventId(EVENTO_ACCESS_KEY, "002") })],
+    ["Id EVT de outra chave", cancelEventXml({ eventId: cancelEventId(EVENTO_OTHER_ACCESS_KEY) })],
+    ["autor divergente", cancelEventXml({ issuer: { ...eventoIssuer, documentKey: "00000000000002" } })],
+    ["motivo divergente do pedido enviado", cancelEventXml({ reason: "Outro motivo qualquer para a nota" })],
+    ["evento truncado", cancelEventXml().replace("</evento>", "")],
+    ["evento sem assinatura", cancelEventXml({ eventSignature: null })],
+    ["pedido interno sem assinatura", cancelEventXml({ requestXml: signedCancelRequestXml({ signature: null }) })],
+    ["versão 1.01", cancelEventXml().replace('versao="1.02"', 'versao="1.01"')],
+    ["namespace divergente", cancelEventXml().replace(/http:\/\/www\.sped\.fazenda\.gov\.br\/nfse/g, "urn:outro")],
+    ["SignatureValue vazio", cancelEventXml().replace("<SignatureValue>c2ludGV0aWNv</SignatureValue>", "<SignatureValue/>")],
+    ["DigestValue vazio", cancelEventXml().replace("<DigestValue>c2ludGV0aWNv</DigestValue>", "<DigestValue/>")],
+    ["DTD proibida", "<!DOCTYPE evento>" + cancelEventXml()],
+    ["nSeqEvento ausente", cancelEventXml().replace("<nSeqEvento>001</nSeqEvento>", "")],
+    ["nDFSe inválido", cancelEventXml({ nDFSe: "0" })],
+    ["ambGer inválido", cancelEventXml({ ambGer: "3" })],
+    ["dhProc inválido", cancelEventXml({ dhProc: "ontem" })],
+    ["verAplic do evento vazio", cancelEventXml({ verAplic: "" })],
+  ] as const) {
+    const reply = new Response(eventoSuccessEnvelope(eventXml), { status: 201 });
+    assert.deepEqual((await cancelViaTransport(reply)).result, { kind: "unknown" }, cenario);
+  }
+});
+
+test("T-NAC-03 | pedido inválido bloqueia o cancelamento antes de qualquer contato", async () => {
+  for (const [cenario, options] of [
+    ["pedido sem assinatura", { signedXml: signedCancelRequestXml({ signature: null }) }],
+    ["Id PRE de outra chave", { signedXml: signedCancelRequestXml({ requestId: cancelRequestId(EVENTO_OTHER_ACCESS_KEY) }) }],
+    ["chave do pedido divergente do parâmetro", { signedXml: signedCancelRequestXml({ accessKey: EVENTO_OTHER_ACCESS_KEY }) }],
+    ["autor divergente do emissor original", { signedXml: signedCancelRequestXml({ issuer: { ...eventoIssuer, documentKey: "00000000000002" } }) }],
+    ["autor CPF para emissor CNPJ", { signedXml: signedCancelRequestXml({ issuer: { documentType: "CPF", documentKey: "00000000001", environment: "2" } }) }],
+    ["motivo fora do pedido enviado", { reason: "Motivo diferente do pedido assinado" }],
+    ["motivo curto demais (<15)", { signedXml: signedCancelRequestXml({ reason: "curto" }) }],
+    ["motivo com controle", {
+      reason: "Motivo com\tcontrole sintético",
+      signedXml: signedCancelRequestXml({ reason: "Motivo com\tcontrole sintético" }),
+    }],
+    ["cMotivo fora do enum oficial", { signedXml: signedCancelRequestXml({ cMotivo: "3" }) }],
+    ["xDesc divergente", { signedXml: signedCancelRequestXml({ xDesc: "Outra descrição" }) }],
+    ["tpAmb divergente do emissor", { signedXml: signedCancelRequestXml({ issuer: { ...eventoIssuer, environment: "1" } }) }],
+    ["versão 1.01", { signedXml: signedCancelRequest.replace('versao="1.02"', 'versao="1.01"') }],
+    ["DTD proibida", { signedXml: "<!DOCTYPE pedRegEvento>" + signedCancelRequest }],
+    ["XML truncado", { signedXml: signedCancelRequest.replace("</pedRegEvento>", "") }],
+  ] as const) {
+    const { result, calls } = await cancelViaTransport(new Response(eventoSuccessEnvelope(), { status: 201 }), options);
+    assert.deepEqual(result, { kind: "unknown" }, cenario);
+    assert.deepEqual(calls, [], cenario + " não pode tocar a rede");
+  }
+});
+
+test("T-NAC-03 | consulta de eventos reconcilia pela variante oficial sem repetir POST", async () => {
+  const { result, calls } = await queryCancellationViaTransport(new Response(eventoSuccessEnvelope(), { status: 200 }));
+  assert.deepEqual(result, acceptedOutcome);
+  assert.deepEqual(calls, [{
+    method: "GET",
+    url: `https://sefin.nfse.gov.br/v2/nfse/${EVENTO_ACCESS_KEY}/eventos/101101/1`,
+    body: undefined,
+  }]);
+
+  // Ausência oficial (404 ResponseErro) e respostas inválidas conservam a incerteza — CANCELLING.
+  for (const [cenario, reply] of [
+    ["nenhum evento encontrado", new Response(eventoErrorEnvelope("E1831"), { status: 404 })],
+    ["evento de outra nota", new Response(eventoSuccessEnvelope(cancelEventXml({ accessKey: EVENTO_OTHER_ACCESS_KEY })), { status: 200 })],
+    ["envelope sem evento", Response.json({ tipoAmbiente: 2, versaoAplicativo: "fixture", dataHoraProcessamento: "2026-12-28T12:00:00+00:00" })],
+    ["evento corrompido", new Response(eventoSuccessEnvelope("<evento/>"), { status: 200 })],
+    ["falha de transporte", new Error("falha privada do transporte")],
+    ["servidor em erro", new Response(eventoErrorEnvelope("E0822"), { status: 503 })],
+  ] as const) {
+    const uncertain = await queryCancellationViaTransport(reply);
+    assert.deepEqual(uncertain.result, { kind: "unknown" }, cenario);
+    assert.equal(uncertain.calls.filter((call) => call.method === "POST").length, 0, cenario);
+  }
+});
+
+test("T-NAC-03 | consulta de eventos exige a identidade do emissor original", async () => {
+  const otherIssuer = { ...eventoIssuer, documentKey: "00000000000002" };
+  assert.deepEqual(
+    (await queryCancellationViaTransport(new Response(eventoSuccessEnvelope(), { status: 200 }), EVENTO_ACCESS_KEY, otherIssuer)).result,
+    { kind: "unknown" },
+  );
+  const cpfIssuer = { documentType: "CPF", documentKey: "00000000001", environment: "2" } as const;
+  const cpfEvent = cancelEventXml({ issuer: cpfIssuer, requestXml: signedCancelRequestXml({ issuer: cpfIssuer }) });
+  const cpfReply = () => new Response(eventoSuccessEnvelope(cpfEvent), { status: 200 });
+  assert.deepEqual((await queryCancellationViaTransport(cpfReply(), EVENTO_ACCESS_KEY, cpfIssuer)).result, {
+    kind: "accepted",
+    providerEventId: cancelEventId(),
+  });
+  assert.deepEqual((await queryCancellationViaTransport(cpfReply())).result, { kind: "unknown" });
 });

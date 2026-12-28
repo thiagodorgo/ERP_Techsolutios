@@ -176,3 +176,103 @@ for (const { name, providerCode, result, status } of refreshCases) {
     }
   });
 }
+
+// ---------------------------------------------------------------------------
+// T-NAC-03 · F3 — composição: adaptador nacional (dublê de transporte) + FSM oficial.
+// Envelopes congelados da fixture oficial v1.02 (Swagger snapshot 8726d2c + Anexo II 20261208).
+// ---------------------------------------------------------------------------
+import { NationalNfseAdapter } from "../src/modules/fiscal/providers/national/national-nfse.adapter.js";
+import { NationalNfseHttpClient } from "../src/modules/fiscal/providers/national/national-nfse.http-client.js";
+import {
+  EVENTO_ACCESS_KEY,
+  EVENTO_OTHER_ACCESS_KEY,
+  cancelEventId,
+  cancelEventXml,
+  eventoErrorEnvelope,
+  eventoIssuer,
+  eventoSuccessEnvelope,
+  signedCancelRequestXml,
+} from "./fixtures/national-nfse-eventos-v102.js";
+
+const cancelReason = "Erro na emissao da NFS-e sintetica";
+const cancelDocument: FiscalDocument = { ...cancelling, accessKey: EVENTO_ACCESS_KEY };
+
+type ComposedCall = { method: string; url: string };
+
+function composedTransport(replies: Array<Response | Error | ((calls: ComposedCall[]) => Response | Error)>) {
+  const calls: ComposedCall[] = [];
+  const client = new NationalNfseHttpClient(async ({ method, url }) => {
+    calls.push({ method, url });
+    const reply = replies[Math.min(calls.length - 1, replies.length - 1)];
+    const resolved = typeof reply === "function" ? reply(calls) : reply;
+    if (resolved instanceof Error) throw resolved;
+    return resolved;
+  });
+  return { adapter: new NationalNfseAdapter(client), calls };
+}
+
+test("T-NAC-03 [CA-03] composição — evento oficial aceito pelo transporte cancela a nota em CANCELLING", async () => {
+  const { adapter, calls } = composedTransport([new Response(eventoSuccessEnvelope(), { status: 201 })]);
+  const outcome = await adapter.cancel(
+    EVENTO_ACCESS_KEY, eventoIssuer, cancelReason, signedCancelRequestXml({ reason: cancelReason }),
+  );
+  assert.deepEqual(outcome, { kind: "accepted", providerEventId: cancelEventId() });
+
+  const state = applyNationalCancellationEvent(cancelDocument, outcome, eventAt);
+  assert.deepEqual(state, { ...cancelDocument, status: "CANCELLED", cancelledAt: eventAt, updatedAt: eventAt });
+  // Estado terminal não regride (vermelho-controle do plano: CANCELLED→PROCESSING).
+  assert.strictEqual(applyNationalCancellationEvent(state, { kind: "unknown" }, replayAt), state);
+  assert.strictEqual(applyNationalCancellationEvent(state, { kind: "rejected", code: "E0822" }, replayAt), state);
+  assert.strictEqual(applyFiscalCancellationStatus(state, { kind: "processing" }, replayAt), state);
+  assert.strictEqual(applyFiscalCancellationStatus(state, { kind: "cancelled" }, replayAt), state);
+  assert.equal(calls.filter((call) => call.method === "POST").length, 1);
+});
+
+test("T-NAC-03 [CA-03] composição — recusa definitiva restaura CONFIRMED com o código saneado", async () => {
+  const { adapter } = composedTransport([new Response(eventoErrorEnvelope("E0822"), { status: 400 })]);
+  const outcome = await adapter.cancel(
+    EVENTO_ACCESS_KEY, eventoIssuer, cancelReason, signedCancelRequestXml({ reason: cancelReason }),
+  );
+  assert.deepEqual(outcome, { kind: "rejected", code: "E0822" });
+
+  const state = applyNationalCancellationEvent(cancelDocument, outcome, eventAt);
+  assert.deepEqual(state, { ...cancelDocument, status: "CONFIRMED", cancelFailureCode: "E0822", updatedAt: eventAt });
+  // Decisão definitiva não regride nem com aceite posterior fora de CANCELLING.
+  assert.strictEqual(applyNationalCancellationEvent(state, { kind: "accepted" }, replayAt), state);
+});
+
+test("T-NAC-03 [CA-03] composição — inconclusivo mantém CANCELLING e reconcilia pelo evento sem repetir POST", async () => {
+  const { adapter, calls } = composedTransport([
+    new Error("falha privada do transporte"),
+    new Response(eventoSuccessEnvelope(), { status: 200 }),
+  ]);
+  const first = await adapter.cancel(
+    EVENTO_ACCESS_KEY, eventoIssuer, cancelReason, signedCancelRequestXml({ reason: cancelReason }),
+  );
+  assert.deepEqual(first, { kind: "unknown" });
+  assert.strictEqual(applyNationalCancellationEvent(cancelDocument, first, eventAt), cancelDocument);
+
+  const reconciled = await adapter.queryCancellation(EVENTO_ACCESS_KEY, eventoIssuer);
+  assert.deepEqual(reconciled, { kind: "accepted", providerEventId: cancelEventId() });
+  const state = applyNationalCancellationEvent(cancelDocument, reconciled, replayAt);
+  assert.equal(state.status, "CANCELLED");
+  assert.deepEqual(calls.map((call) => call.method), ["POST", "GET"]);
+});
+
+test("T-NAC-03 [CA-03] composição — nota recuperada sem evento reconhecido não vira cancelada (M-Y5-NAC-3)", async () => {
+  // A nota existe (CANCELLING pressupõe nota confirmada), mas nenhum evento oficial reconhecido:
+  // ausência (404), evento de outra nota e envelope sem evento conservam CANCELLING — nunca CANCELLED.
+  for (const [cenario, reply] of [
+    ["ausência oficial", new Response(eventoErrorEnvelope("E1831"), { status: 404 })],
+    ["evento de outra nota", new Response(eventoSuccessEnvelope(cancelEventXml({ accessKey: EVENTO_OTHER_ACCESS_KEY })), { status: 200 })],
+    ["evento sem sequência oficial", new Response(eventoSuccessEnvelope(cancelEventXml({ sequence: "002" })), { status: 200 })],
+    ["resposta vazia", new Response(null, { status: 204 })],
+  ] as const) {
+    const { adapter } = composedTransport([reply]);
+    const outcome = await adapter.queryCancellation(EVENTO_ACCESS_KEY, eventoIssuer);
+    assert.deepEqual(outcome, { kind: "unknown" }, cenario);
+    const state = applyNationalCancellationEvent(cancelDocument, outcome, eventAt);
+    assert.strictEqual(state, cancelDocument, cenario);
+    assert.equal(state.status, "CANCELLING", cenario);
+  }
+});

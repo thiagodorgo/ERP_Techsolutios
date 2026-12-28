@@ -67,6 +67,28 @@ export const NFS_E_NATIONAL_V102_NAMESPACE = "http://www.sped.fazenda.gov.br/nfs
 export const NATIONAL_ACCESS_KEY_LENGTH = 50 as const;
 export const NATIONAL_MAX_REQUEST_BODY_BYTES = 1_000_000 as const;
 
+/**
+ * Estrutura oficial da chave de acesso nacional — Anexo II v1.02 (mesma expressão congelada na
+ * evidência pura de national-nfse.cancel-evidence.ts): 9 dígitos + 14 alfanuméricos + 22 dígitos
+ * + 4 alfanuméricos + 1 dígito.
+ */
+export const NATIONAL_ACCESS_KEY_STRUCTURE = /^[0-9]{9}[0-9A-Z]{14}[0-9]{22}[0-9A-Z]{4}[0-9]$/;
+
+/** Evento de cancelamento — Anexo II v1.02, TIPO EVENTOS linha 2: 101101, autor = Emite, evento único. */
+export const NATIONAL_CANCELLATION_EVENT_TYPE = "101101";
+
+/** Único sequencial reconhecido do cancelamento — Anexo II v1.02, LEIAUTE linha 8 (nSeqEvento, 3 dígitos). */
+export const NATIONAL_CANCELLATION_EVENT_SEQUENCE = "001";
+
+/**
+ * Recusas DEFINITIVAS do pedido de cancelamento — Anexo II v1.02, RN EVENTO_PED.REG.EVENTO linhas
+ * 32–36 e 41. Duplicidade (E0802/E1805) e evento já vinculado (E0840) ficam FORA: num reenvio o
+ * evento pode já estar registrado, e a decisão volta pela reconciliação do GET (nunca definitiva).
+ */
+export const NATIONAL_CANCELLATION_DEFINITIVE_REFUSALS: readonly string[] = [
+  "E0820", "E0822", "E0823", "E0824", "E0827", "E0844",
+];
+
 /** Tipo/inscrição federal suportada no identificador da DPS. */
 export type NationalRegistrationType = "cnpj" | "cpf";
 

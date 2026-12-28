@@ -36,7 +36,8 @@ export type NfseCancelRequest = {
 };
 
 export type NfseCancelOutcome =
-  | { readonly kind: "accepted" }
+  // providerEventId: evidência oficial do aceite — Id EVT+chave+tipo+sequência (Anexo II v1.02).
+  | { readonly kind: "accepted"; readonly providerEventId?: string }
   | { readonly kind: "rejected"; readonly code: string }
   | { readonly kind: "unknown" };
 

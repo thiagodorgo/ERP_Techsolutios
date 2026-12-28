@@ -2,6 +2,8 @@ import { randomUUID } from "node:crypto";
 import { performance } from "node:perf_hooks";
 
 import {
+  NATIONAL_CANCELLATION_EVENT_SEQUENCE,
+  NATIONAL_CANCELLATION_EVENT_TYPE,
   NATIONAL_ERROR_CODE_UNKNOWN,
   NATIONAL_MAX_REQUEST_BODY_BYTES,
   NationalContractError,
@@ -111,6 +113,22 @@ export class NationalNfseHttpClient {
   async lookupEventsByAccessKey(key: string): Promise<NationalNfseHttpResult> {
     assertValidAccessKey(key);
     return this.#send("lookup_events", "GET", "/nfse/" + key + "/eventos");
+  }
+
+  /**
+   * GET /nfse/{chaveAcesso}/eventos/{tipoEvento}/{numSeqEvento} — Eventos_Get do Swagger oficial
+   * v1.02 (snapshot público 8726d2c): 200 devolve o MESMO EventosPostResponseSucesso do POST;
+   * 404 (ResponseErro) = nenhum evento encontrado. O GET de coleção acima NÃO tem forma de
+   * resposta definida no snapshot oficial (divergência registrada no diário da F3 — emenda
+   * B-NFSE-NACIONAL-2812: variante não provada fica em crítica, nunca adivinhada).
+   */
+  async lookupCancellationEvent(key: string): Promise<NationalNfseHttpResult> {
+    assertValidAccessKey(key);
+    return this.#send(
+      "lookup_events",
+      "GET",
+      "/nfse/" + key + "/eventos/" + NATIONAL_CANCELLATION_EVENT_TYPE + "/" + Number(NATIONAL_CANCELLATION_EVENT_SEQUENCE),
+    );
   }
 
   async cancel(key: string, body: string): Promise<NationalNfseHttpResult> {
