@@ -202,17 +202,17 @@ test("[R3.3] numero_auto duplicado no mesmo tenant retorna 409; mesmo numero em 
     const first = await requestJson(baseUrl, "/api/v1/fines", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
-      body: fineBody({ vehicle_id: vehicleA, numero_auto: "DUP-001" }),
+      body: fineBody({ vehicle_id: vehicleA, numero_auto: "DUP-001", driver_id: seed.driverA.id }),
     });
     const duplicate = await requestJson(baseUrl, "/api/v1/fines", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
-      body: fineBody({ vehicle_id: vehicleA, numero_auto: "DUP-001" }),
+      body: fineBody({ vehicle_id: vehicleA, numero_auto: "DUP-001", driver_id: seed.driverA.id }),
     });
     const otherTenant = await requestJson(baseUrl, "/api/v1/fines", {
       method: "POST",
       headers: authHeaders(seed.tenantB, seed.managerB, "manager"),
-      body: fineBody({ vehicle_id: vehicleB, numero_auto: "DUP-001" }),
+      body: fineBody({ vehicle_id: vehicleB, numero_auto: "DUP-001", driver_id: seed.driverB.id }),
     });
 
     assert.equal(first.status, 201, JSON.stringify(first.body));
@@ -263,6 +263,7 @@ test("[isolamento] POST forjando tenant_id no corpo e ignorado; registro pertenc
       body: fineBody({
         vehicle_id: vehicleId,
         numero_auto: "FORGE-1",
+        driver_id: seed.driverA.id,
         tenant_id: seed.tenantB.id,
         tenantId: seed.tenantB.id,
       }),
@@ -303,12 +304,12 @@ test("[rbac] manager e finance criam (201); operator e auditor 403; viewer/anoni
     const asManager = await requestJson(baseUrl, "/api/v1/fines", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
-      body: fineBody({ vehicle_id: vehicleId, numero_auto: "RBAC-M" }),
+      body: fineBody({ vehicle_id: vehicleId, numero_auto: "RBAC-M", driver_id: seed.driverA.id }),
     });
     const asFinance = await requestJson(baseUrl, "/api/v1/fines", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.financeA, "finance"),
-      body: fineBody({ vehicle_id: vehicleId, numero_auto: "RBAC-F" }),
+      body: fineBody({ vehicle_id: vehicleId, numero_auto: "RBAC-F", driver_id: seed.driverA.id }),
     });
     const asOperator = await requestJson(baseUrl, "/api/v1/fines", {
       method: "POST",
@@ -741,7 +742,7 @@ async function createFine(
   const created = await requestJson(baseUrl, "/api/v1/fines", {
     method: "POST",
     headers: authHeaders(tenant, user, "manager"),
-    body: fineBody(body),
+    body: fineBody({ driver_id: user.id, ...body }),
   });
 
   assert.equal(created.status, 201, `fine creation failed: ${JSON.stringify(created.body)}`);

@@ -51,6 +51,7 @@ const adminActor: FineActorContext = {
 function baseBody(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
     vehicle_id: VEHICLE_V,
+    driver_id: DRIVER_OK,
     numero_auto: `AI-${randomUUID().slice(0, 8)}`,
     data_infracao: "2026-06-01T10:00:00.000Z",
     orgao: "DETRAN-SP",
