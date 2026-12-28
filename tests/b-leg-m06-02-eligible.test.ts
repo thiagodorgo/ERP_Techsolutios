@@ -424,6 +424,7 @@ test("B-LEG-M06-02 T-20: balance_restricted=true para ator sem charging:project"
   assert.equal(item.balance_restricted, true, "should have balance_restricted=true without charging:project");
   assert.equal(item.balance, undefined, "should not have balance field");
   assert.equal(item.balance_as_of, undefined, "should not have balance_as_of field");
+  assert.equal("balance_snapshot" in item, false, "should not expose balance_snapshot");
 });
 
 // T-20b — Com charging:project, balance fields são expostos.
@@ -440,7 +441,8 @@ test("B-LEG-M06-02 T-20b: balance fields expostos para ator com charging:project
   const item = result.items[0];
   assert.equal(item.balance_restricted, undefined);
   assert.equal(item.balance, "180.00");
-  assert.ok(item.balance_as_of, "should have balance_as_of");
+  assert.equal(item.balance_snapshot, "180.00");
+  assert.equal(item.balance_as_of, "2026-12-20T12:00:00.000Z");
 });
 
 // T-10c — addLots em evento PUBLISHED → rejeita com event_not_draft.
