@@ -372,7 +372,7 @@ export function createAuctionLotOutboxConsumer({ repository, prepare, send, noti
 
   return async (tenantId: string): Promise<void> => {
     for (let index = 0; index < BATCH_SIZE; index += 1) {
-      const claim = await repository.claim(tenantId, now(), send !== undefined, !!noticeMailer && !!repository.deliverNotice);
+      const claim = await repository.claim(tenantId, now(), send !== undefined, !!noticeMailer && !(noticeMailer instanceof DisabledAuctionLotMailer) && !!repository.deliverNotice);
       if (!claim) return;
       if (claim.tenantId !== tenantId) return;
       if (claim.eventType === WITHDRAWAL_EVENT || claim.eventType === RESTRICTION_EVENT) {
@@ -465,7 +465,7 @@ async function scanAuctionLotOutbox(mailer?: AuctionLotMailer): Promise<void> {
     repository,
     prepare: createAuctionLotDispatchPrepareJobHandler(),
     // O runtime do leilão tem providerAvailable=false. A porta de envio só pode vir da composição autorizada.
-    noticeMailer: mailer instanceof DisabledAuctionLotMailer ? undefined : mailer,
+    noticeMailer: mailer,
     send: mailer && !(mailer instanceof DisabledAuctionLotMailer)
       ? createAuctionLotDispatchSendJobHandler({
           client: prisma, mailer, reserveDelivery: repository.reserveDelivery.bind(repository), handOver: repository.resumePassage,

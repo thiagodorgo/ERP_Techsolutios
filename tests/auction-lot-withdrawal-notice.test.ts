@@ -63,3 +63,17 @@ for (const kind of ["manual_withdrawal", "restriction"]) {
     });
   }
 }
+
+test("T-Y5-L6 transporte desligado preserva avisos para a próxima varredura", async () => {
+  const { DisabledAuctionLotMailer } = await import("../src/modules/auction/auction-lot-mailer.js");
+  const repository = new PrismaAuctionLotOutboxRepository({} as PrismaClient);
+  const enabled: boolean[] = [];
+  repository.claim = async (_tenant, _now, _send, noticesEnabled = false) => {
+    enabled.push(noticesEnabled);
+    return undefined;
+  };
+  await createAuctionLotOutboxConsumer({
+    repository, prepare: async () => assert.fail(), noticeMailer: new DisabledAuctionLotMailer(),
+  })("A");
+  assert.deepEqual(enabled, [false]);
+});
