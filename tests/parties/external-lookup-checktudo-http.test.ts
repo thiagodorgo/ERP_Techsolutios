@@ -149,6 +149,15 @@ async function startFake(): Promise<Fake> {
       }
       const { placa, querycode } = body;
       if (placa === "DLY0A00") return; // nunca responde: o timeout do H4 dispara sem sleep estabilizador
+      if (placa === "BDY0A00") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.write('{"status":');
+        return; // headers e início do JSON chegam, mas o corpo não termina
+      }
+      if (placa === "ECH0A00") {
+        send(200, { ...ownerEnvelope(placa), diagnostic: `Authorization: ${currentToken}, senha: ${LOGIN.password}` });
+        return;
+      }
       if (placa === "MAL0A00") { send(200, "isto não é json{{{"); return; } // 2xx ilegível → H5
       if (placa === "SRV0A00") { send(500, { status: { cod: 500, msg: "internal error" }, body: "" }); return; } // HTTP 500 → H5
       if (placa === "DIV0A00") { send(200, notFoundEnvelope(querycode, "OUT0A00")); return; } // placa divergente da consultada → H5
@@ -242,14 +251,18 @@ test("H3: não encontrado é PROVISÓRIO e fail-closed nos dois envelopes", asyn
 
 test("H4: timeout produz erro com .name casando /timeout/i", async () => {
   await startFake();
-  // O falso nunca responde DLY0A00; o AbortSignal.timeout de 150 ms dispara (sem sleep estabilizador).
-  const error = await provider({ timeoutMs: 150 }).lookupVehicleByPlate("DLY0A00").then(() => null, (value: unknown) => value);
-  assert.ok(error instanceof Error, "a falha de timeout é um Error");
-  assert.match(error.name, /timeout/i); // a camada de serviço reduz a público `timeout` pelo `.name` (safeFailureReason)
-  assertNoLeak(null, [error.name, error.message]);
+  const registry = provider({ timeoutMs: 500 });
+  for (const plate of ["DLY0A00", "BDY0A00"]) {
+    const error = await registry.lookupVehicleByPlate(plate).then(() => null, (value: unknown) => value);
+    assert.ok(error instanceof Error, `a falha de timeout de ${plate} é um Error`);
+    assert.match(error.name, /timeout/i, `classificação do timeout de ${plate}`);
+    assert.equal(error.message, "checktudo_request_timeout");
+    assertNoLeak(null, [error.name, error.message]);
+  }
+  assert.equal(fake!.counters.queries, 2);
 });
 
-test("H5: erro do provedor, 2xx ilegível, HTTP 500 e placa divergente falham fechados sem vazar", async () => {
+test("H5: erro do provedor, 2xx ilegível, HTTP 500, placa divergente e credencial ecoada são recusados", async () => {
   await startFake();
   const captures: string[] = [];
   const capture = async (promise: Promise<unknown>, expected: RegExp) => {
@@ -267,6 +280,7 @@ test("H5: erro do provedor, 2xx ilegível, HTTP 500 e placa divergente falham fe
   await capture(provider().lookupOwnerByPlate("SRV0A00"), /^checktudo_/);
   // Placa divergente da consultada → erro (EMENDA-13A2 P-1 item 5).
   await capture(provider().lookupVehicleByPlate("DIV0A00"), /checktudo_plate_divergence/);
+  await capture(provider().lookupOwnerByPlate("ECH0A00"), /^checktudo_sensitive_response$/);
   assertNoLeak(null, captures);
 });
 

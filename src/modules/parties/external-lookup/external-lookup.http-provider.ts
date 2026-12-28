@@ -108,8 +108,7 @@ export class HttpVehicleRegistryProvider implements VehicleRegistryProvider {
   /**
    * Consulta com autenticação sintética: token válido em memória → POST; 401 → descarta o token,
    * renova UMA vez e repete; 2º 401 = erro (ficha §1 "Erro de autenticação" e §4). O envelope de
-   * sucesso (status.cod 200) segue íntegro para o decodificador — o `opaqueResult` do proprietário
-   * é a resposta crua do provedor, que não contém credencial.
+   * sucesso (status.cod 200) segue para o decodificador se não ecoar credencial ou endereço.
    */
   async #query(querycode: number, plate: string): Promise<Readonly<Record<string, unknown>>> {
     if (!this.ready) throw new Error("checktudo_provider_not_ready");
@@ -117,7 +116,7 @@ export class HttpVehicleRegistryProvider implements VehicleRegistryProvider {
     for (let attempt = 0; ; attempt += 1) {
       const token = this.#session !== null && this.#session.expiresAt > this.#now() ? this.#session.token : await this.#login();
       const response = await this.#post(url, { querycode, duplicity: true, keys: { placa: plate } }, { Authorization: token });
-      if (response.status === 401 || envelopeCod(response.json) === 401) {
+      if (response.status === 401) {
         this.#session = null;
         if (attempt >= 1) throw new Error("checktudo_unauthorized");
         continue;
@@ -126,6 +125,11 @@ export class HttpVehicleRegistryProvider implements VehicleRegistryProvider {
       const envelope = response.json;
       if (!record(envelope)) throw new Error("checktudo_malformed_response");
       if (envelopeCod(envelope) !== 200) throw new Error("checktudo_invalid_envelope");
+      const serialized = JSON.stringify(envelope);
+      const protectedValues = [this.#username, this.#password, this.#baseUrl, token];
+      if (protectedValues.some((value) => serialized.includes(JSON.stringify(value).slice(1, -1)))) {
+        throw new Error("checktudo_sensitive_response");
+      }
       this.#assertPlateEcho(envelope, plate);
       return envelope;
     }
@@ -144,24 +148,28 @@ export class HttpVehicleRegistryProvider implements VehicleRegistryProvider {
   /** `fetch` nativo + `AbortSignal.timeout`, `redirect:"manual"` (modelo billing-http.client.ts). Mensagens fixas: nunca URL, credencial ou token. */
   async #post(url: string, body: unknown, headers?: Readonly<Record<string, string>>): Promise<{ readonly status: number; readonly json: unknown }> {
     let response: globalThis.Response;
+    let text: string;
+    const signal = AbortSignal.timeout(this.#timeoutMs);
     try {
       response = await fetch(url, {
         method: "POST",
         headers: { "Content-Type": "application/json", ...headers },
         body: JSON.stringify(body),
         redirect: "manual",
-        signal: AbortSignal.timeout(this.#timeoutMs),
+        signal,
       });
-    } catch (error) {
-      const name = typeof (error as { name?: unknown } | null)?.name === "string" ? (error as { name: string }).name : "";
-      if (/timeout/i.test(name)) {
+      if (!response.ok) {
+        await response.body?.cancel();
+        return { status: response.status, json: null };
+      }
+      text = await response.text();
+    } catch {
+      if (signal.aborted) {
         // A camada de serviço reduz pelo `.name` (safeFailureReason): "TimeoutError" publica `timeout`.
         throw Object.assign(new Error("checktudo_request_timeout"), { name: "TimeoutError" });
       }
       throw new Error("checktudo_network_error");
     }
-    if (response.status >= 300 && response.status < 400) throw new Error("checktudo_unexpected_redirect");
-    const text = await response.text();
     try {
       return { status: response.status, json: text ? (JSON.parse(text) as unknown) : null };
     } catch {
