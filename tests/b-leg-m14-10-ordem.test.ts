@@ -10,6 +10,7 @@ import type { LegacyImportLeaseIdentity, LegacyImportRepository } from "../src/m
 
 import type { M01StatusEntry } from "../src/modules/legacy-import/contracts/m01-load-contract.js";
 import { planM01Projection } from "../src/modules/legacy-import/importers/m01-projection.js";
+import { applyLegacyM01Projection } from "../src/modules/legacy-import/importers/m01-projection.import.js";
 import { planLegacyEntryParties, type LegacyM08Row } from "../src/modules/legacy-import/importers/m08.js";
 import { planProcessPartyLinks } from "../src/modules/legacy-import/importers/m08-process-links.js";
 
@@ -558,4 +559,123 @@ test("ordem: G-1 registra cada papel omitido pelo plano na mesma ficha", async (
   const h = coverageHarness("arquivado", false, false, fiche);
   assert.equal((await h.service.run(actor, { ...h.input, m08People: m08Input() })).state, "done");
   assert.deepEqual(h.issues.map(issueIdentity), [fallbackIssue("veiculos", "10", "OWNER", "PAYER", "DRIVER", "ATTORNEY")]);
+});
+
+test("ordem: G-1 cobre os veículos elegíveis do snapshot até o done", async (t) => {
+  const baseVehicle = { ...records[0], ve_id: "20" };
+  const previous = "lote-anterior";
+  const sourceSystem = runnerInput.sourceSystem;
+  const branchId = context.branchMap.get("E1")!;
+  const cases = [
+    { name: "só novo", archivedBefore: false, mapped: false, retainIssue: true, profileExists: true },
+    { name: "misto", archivedBefore: true, mapped: false, retainIssue: true, profileExists: true },
+    { name: "misto com pendência nominal", archivedBefore: true, mapped: false, retainIssue: true, profileExists: false },
+    { name: "tudo já mapeado", archivedBefore: true, mapped: true, retainIssue: true, profileExists: false },
+    { name: "sem evidência persistida", archivedBefore: true, mapped: false, retainIssue: false, profileExists: false },
+  ];
+  for (const { name, archivedBefore, mapped, retainIssue, profileExists } of cases) {
+    await t.test(name, async () => {
+      const lease = { batchId: "lote-atual", ownerToken: "titular", generation: 1n };
+      const batch = {
+        id: lease.batchId, tenant_id: tenantId, source_snapshot: runnerInput.sourceSnapshot, state: "running",
+        extractor_version: runnerInput.extractorVersion, transformer_version: runnerInput.transformerVersion,
+        dictionary_version: runnerInput.dictionaryVersion, scope: runnerInput.scope, checkpoint: null,
+      };
+      const archive = (key: string, batchId: string, snapshot = batch.source_snapshot,
+        table = "veiculos", payload = { ...baseVehicle, ve_id: key }, source = sourceSystem) => ({
+        id: `arquivo-${key}`, source_key: key, source_table: table, payload, import_batch_id: batchId,
+        payload_schema_version: `${table}@2`, source_system: source, tenant_id: tenantId,
+        import_batch: { tenant_id: tenantId, source_snapshot: snapshot },
+      });
+      const physical = [
+        archive("20", lease.batchId),
+        archive("21", archivedBefore ? previous : lease.batchId, batch.source_snapshot, "veiculos_adicional"),
+        archive("30", "outro-lote", "outro-snapshot"),
+        archive("40", lease.batchId, batch.source_snapshot, "veiculos", undefined, "outra-origem"),
+        ...(archivedBefore ? [archive("10", previous)] : []),
+      ];
+      const newMap = (source_key: string, import_batch_id: string) => ({
+        source_key, import_batch_id, target_id: `processo-${source_key}`,
+        tenant_id: tenantId, source_system: sourceSystem, source_table: "veiculos", target_model: "ImpoundProcess",
+      });
+      const maps = profileExists && !mapped ? [] : [newMap("20", lease.batchId)];
+      if (mapped) maps.push(newMap("10", previous));
+      const created: string[] = [];
+      type Issue = { source_key_ref: string; issue_code: string; reason: string; state: string };
+      const issues: Issue[] = [];
+      const tx = {
+        $executeRaw: async () => 1,
+        $queryRaw: async (sql: TemplateStringsArray) => sql.join("").includes("legacy_import_tenant_branch_bindings")
+          ? [{ branch_id: branchId }] : [{ locked: 1 }],
+        historicalRecord: {
+          async findMany({ where, orderBy }: {
+            where: Prisma.HistoricalRecordWhereInput; orderBy?: { source_key: "asc" };
+          }) {
+            const found = physical.filter((row) =>
+              (where.import_batch_id === undefined || where.import_batch_id === row.import_batch_id) &&
+              (where.source_system === undefined || where.source_system === row.source_system) &&
+              (where.tenant_id === undefined || where.tenant_id === row.tenant_id) &&
+              (typeof where.source_table === "string" ? where.source_table === row.source_table : where.source_table?.in?.includes(row.source_table)) &&
+              (where.payload_schema_version === undefined || where.payload_schema_version === row.payload_schema_version) &&
+              (!where.import_batch || ("is" in where.import_batch &&
+                where.import_batch.is?.source_snapshot === row.import_batch.source_snapshot &&
+                where.import_batch.is?.tenant_id === row.import_batch.tenant_id)));
+            return orderBy?.source_key === "asc" ? found.sort((a, b) => a.source_key.localeCompare(b.source_key)) : found;
+          },
+        },
+        historicalLink: { findMany: async () => [] },
+        yard: { findMany: async () => [{ id: context.yardMap.get("P1"), branch_id: branchId, timezone: "UTC" }] },
+        jurisdictionProfile: { findFirst: async () => profileExists ? { release_requirements: [] } : null },
+        legacyRecordMap: {
+          findMany: async ({ where }: { where: { source_key?: { in: string[] }; import_batch_id?: string; source_system: string } }) =>
+            maps.filter((map) => (!where.source_key || where.source_key.in.includes(map.source_key)) &&
+              (!where.import_batch_id || map.import_batch_id === where.import_batch_id) && map.source_system === where.source_system),
+          create: async ({ data }: { data: (typeof maps)[number] }) => {
+            maps.push(data);
+            created.push(data.source_key);
+          },
+        },
+        impoundProcess: {
+          create: async () => ({ id: `processo-novo-${created.length + 1}` }),
+          findMany: async ({ where }: { where: { id: { in: string[] } } }) => maps
+            .filter(({ target_id }) => where.id.in.includes(target_id)).map(({ target_id }) => ({ id: target_id })),
+        },
+        processPartyRole: { findMany: async () => [] },
+        legacyImportIssue: {
+          findFirst: async () => null,
+          create: async ({ data }: { data: Omit<Issue, "state"> }) => {
+            if (retainIssue) issues.push({ ...data, state: "open" });
+          },
+          findMany: async ({ where }: { where: { state?: string; source_key_ref?: { in: string[] } } }) => issues.filter((issue) =>
+            (!where.state || issue.state === where.state) &&
+            (!where.source_key_ref || where.source_key_ref.in.includes(issue.source_key_ref))),
+        },
+        legacyImportBatch: { findFirst: async () => batch, update: async ({ data }: { data: object }) => Object.assign(batch, data) },
+      };
+      const client = { $transaction: async (run: (transaction: typeof tx) => Promise<unknown>) => run(tx) } as unknown as PrismaClient;
+      const run = async () => {
+        const counters = await applyLegacyM01Projection(client, tenantId, {
+          ...context, sourceSystem, importBatchId: lease.batchId, actorUserId: actor.userId, excludedSignals: new Map(),
+        }, lease);
+        await new PrismaLegacyImportRepository(client).finishBatchAndReleaseLease(tenantId, lease.batchId, {
+          ...runnerInput, state: "done", m08LinkPassRan: true, checkpoint: { m01: counters },
+          counters: { rowsRead: BigInt(counters.total), rowsWritten: BigInt(counters.projected),
+            rowsHeld: BigInt(counters.held), rowsSkippedStructureOnly: 0n },
+        }, lease);
+      };
+      if (!retainIssue) {
+        await assert.rejects(run, /legacy_m01_vehicle_coverage_missing/);
+        assert.equal(batch.state, "running");
+        return;
+      }
+      await run();
+      assert.equal(batch.state, "done");
+      assert.deepEqual(created, profileExists ? (archivedBefore ? ["10", "20"] : ["20"]) : []);
+      assert.deepEqual(maps.map(({ source_key }) => source_key).sort(),
+        archivedBefore && (mapped || profileExists) ? ["10", "20"] : ["20"]);
+      assert.deepEqual(issues.map(({ source_key_ref, reason }) => [source_key_ref, reason]), profileExists ? [] : [
+        [legacyIssueKeyRef(sourceSystem, "veiculos", "10"), mapped ? "duplicado_destino_existente" : "perfil_nao_mapeado"],
+      ]);
+    });
+  }
 });
