@@ -51,6 +51,23 @@ function completeService(body: RawRecord, current?: ServiceCatalog) {
   }
   return { category, serviceType, pricingMode, basePrice, isVehicleService: vehicle } as const;
 }
+export function parseServiceCatalogCreation(body: RawRecord) {
+  const complete = completeService(body);
+  assertCreationRequirements("serviceCatalog", { category: complete.category, type: complete.serviceType, pricing_mode: complete.pricingMode, is_vehicle_service: complete.isVehicleService });
+  return {
+    ...complete,
+    name: parseName(body.name),
+    description: parseOptionalDescription(body.description),
+    requiresDestination: parseRequiresDestination(body.requires_destination ?? body.requiresDestination) ?? false,
+    estimatedDurationMinutes: parseOptionalDurationMinutes(body.estimated_duration_minutes ?? body.estimatedDurationMinutes),
+    freeAllowance: parseOptionalQuantityTerm(body.free_allowance ?? body.freeAllowance, "freeAllowance"),
+    quantityCap: parseOptionalQuantityTerm(body.quantity_cap ?? body.quantityCap, "quantityCap"),
+    custodyProfileId: parseOptionalCustodyProfileId(body.custody_profile_id ?? body.custodyProfileId),
+    status: parseOptionalStatus(body.status) ?? "active",
+    isActive: readOptionalBoolean(body.is_active ?? body.isActive) ?? true,
+  };
+}
+
 export class ServiceCatalogService {
   constructor(private readonly repository: ServiceCatalogRepository) {}
 
@@ -68,25 +85,12 @@ export class ServiceCatalogService {
   }
 
   async create(actor: ServiceCatalogActorContext, body: RawRecord): Promise<ServiceCatalog> {
-    const complete = completeService(body);
-    assertCreationRequirements("serviceCatalog", { category: complete.category, type: complete.serviceType, pricing_mode: complete.pricingMode, is_vehicle_service: complete.isVehicleService });
-    const service = await this.repository.create({
-      ...complete,
+    return this.repository.create({
+      ...parseServiceCatalogCreation(body),
       tenantId: actor.tenantId,
-      name: parseName(body.name),
-      description: parseOptionalDescription(body.description),
-      requiresDestination: parseRequiresDestination(body.requires_destination ?? body.requiresDestination) ?? false,
-      estimatedDurationMinutes: parseOptionalDurationMinutes(body.estimated_duration_minutes ?? body.estimatedDurationMinutes),
-      freeAllowance: parseOptionalQuantityTerm(body.free_allowance ?? body.freeAllowance, "freeAllowance"),
-      quantityCap: parseOptionalQuantityTerm(body.quantity_cap ?? body.quantityCap, "quantityCap"),
-      custodyProfileId: parseOptionalCustodyProfileId(body.custody_profile_id ?? body.custodyProfileId),
-      status: parseOptionalStatus(body.status) ?? "active",
-      isActive: readOptionalBoolean(body.is_active ?? body.isActive) ?? true,
       createdBy: actor.userId,
       updatedBy: actor.userId,
     });
-
-    return service;
   }
 
   async get(actor: ServiceCatalogActorContext, serviceId: string): Promise<ServiceCatalog> {

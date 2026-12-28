@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 
 import { isLegacyPaymentCredential } from "../card-screening.mjs";
+import { M03_CATALOG_DELETION_MARK } from "../contracts/legacy-deletion-marks.js";
 import type { LegacyColumnDestination, LegacyColumnInventoryRow, LegacyColumnPlan } from "../legacy-column-plan.js";
 import type { LegacyImportIssueDraft } from "../legacy-import-issues.types.js";
 import type { LegacyHistoricalRecordInput } from "../legacy-import.types.js";
@@ -245,14 +246,20 @@ export type M03WorkDestination =
 
 /** F11b: o acervo decide a elegibilidade. Só a origem define o trabalho candidato. */
 export function classifyM03WorkRow(
-  row: Parameters<typeof classifyM03Row>[0] & { readonly sourceTable: M03SourceTable },
+  row: Parameters<typeof classifyM03Row>[0] & {
+    readonly sourceTable: M03SourceTable;
+    readonly payload?: LegacyHistoricalRecordInput["payload"];
+  },
 ): M03WorkDestination {
   const destination = classifyM03Row(row);
+  if (destination === "hold" || destination === "removed-secret") return destination;
+  if (row.sourceTable === M03_CATALOG_DELETION_MARK.table) {
+    const mark = row.payload?.[M03_CATALOG_DELETION_MARK.column];
+    return M03_CATALOG_DELETION_MARK.alive.some((alive) => mark === alive) ? "catalog" : "archive";
+  }
   if (destination !== "work") return destination;
 
   switch (row.sourceTable) {
-    case "itens_planilha":
-      return "catalog";
     case "auto_socorro_planilha":
     case "itens_planilha_setor":
       return "tariff";
