@@ -1,0 +1,312 @@
+import "dotenv/config";
+
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import test, { after, before } from "node:test";
+import type { Prisma } from "@prisma/client";
+import { createPrismaClient } from "../src/database/pg-connection.js";
+import { withTenantRls } from "../src/database/rls.js";
+import { RlsPrismaPayoutRepository } from "../src/modules/payouts/payout-store.prisma.js";
+import { createEphemeralRole, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
+
+const connectionString = process.env.DATABASE_URL;
+assert.ok(connectionString, "DATABASE_URL é obrigatória em backend-postgres");
+const admin = createPrismaClient(connectionString);
+const effectiveFrom = new Date("2025-01-01T00:00:00Z");
+let role: EphemeralRole | undefined;
+
+before(async () => {
+  role = await createEphemeralRole(admin, connectionString);
+  const privileges = await role.client.$queryRaw<Array<{ rolsuper: boolean; rolbypassrls: boolean }>>`
+    SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user
+  `;
+  assert.deepEqual(privileges, [{ rolsuper: false, rolbypassrls: false }]);
+});
+
+after(async () => {
+  try { await role?.drop(); } finally { await admin.$disconnect(); }
+});
+
+function asTenant<T>(tenantId: string, work: (tx: Prisma.TransactionClient) => Promise<T>): Promise<T> {
+  assert.ok(role);
+  return withTenantRls(role.client, tenantId, work);
+}
+
+async function seedOrganization() {
+  const slug = `payout-ledger-${randomUUID()}`;
+  return admin.tenant.create({ data: { name: slug, slug } });
+}
+
+async function seedBase() {
+  const { id: tenantId } = await seedOrganization();
+  const { id: actorId } = await admin.user.create({
+    data: { tenant_id: tenantId, name: "Operador", email: `${tenantId}@example.invalid` },
+  });
+  const { id: yardId } = await admin.yard.create({
+    data: { tenant_id: tenantId, name: "Pátio do teste", address: "Rua 1" },
+  });
+  const { id: jurisdictionId } = await admin.jurisdictionProfile.create({
+    data: { tenant_id: tenantId, name: "Perfil", scope: "PUBLIC_AGREEMENT" },
+  });
+  const createProcess = (plate = "ABC1D23") => admin.impoundProcess.create({
+    data: {
+      tenant_id: tenantId, profile_id: jurisdictionId, yard_id: yardId, origin_authority: "Autoridade",
+      vehicle_plate: plate, status: "ACTIVE_CUSTODY", entered_at: effectiveFrom,
+      regime_scope: "PUBLIC_AGREEMENT", regime_owner_notif_days: 5, regime_notice_edict_day: 10,
+      regime_auction_eligible_day: 60, regime_auction_edict_business_days: 15,
+      regime_daily_model: "ROLLING_24H", regime_daily_cap: "SIX_MONTHS", regime_release_requirements: [],
+    },
+  });
+  const process = await createProcess();
+  const intent = await admin.impoundPaymentIntent.create({
+    data: {
+      tenant_id: tenantId, process_id: process.id, amount: "100.00", methods: ["pix"],
+      payer_name: "Pagador sintético", payer_document: "00000000000", provider: "asaas",
+      payment_connection_id: randomUUID(), expires_at: new Date("2030-01-01T00:00:00Z"), settled_charge_ids: [],
+    },
+  });
+  return {
+    tenantId, yardId, actorId, chargeId: randomUUID(), intentId: intent.id, processId: process.id,
+    createProcess,
+  };
+}
+
+type Base = Awaited<ReturnType<typeof seedBase>>;
+
+function recipientData(base: Base, kind: string, yardId: string | null, displayName = kind) {
+  return {
+    tenant_id: base.tenantId, yard_id: yardId, kind, display_name: displayName,
+    effective_from: effectiveFrom, created_by: base.actorId, updated_by: base.actorId,
+  };
+}
+
+function createCharge(tx: Prisma.TransactionClient, base: Base) {
+  return tx.payoutCharge.create({
+    data: {
+      id: base.chargeId, tenant_id: base.tenantId, intent_id: base.intentId, process_id: base.processId,
+      yard_id: base.yardId, service_due_amount: 100, platform_margin_amount: 0, gross_amount: 100,
+      gateway_fee_amount: 0, tax_invoice_amount: 5, tax_municipal_amount: 2,
+      distributable_base_amount: 93, yard_active: true,
+    },
+  });
+}
+
+function partKey(base: Base) {
+  return { tenant_id: base.tenantId, charge_id: base.chargeId, intent_id: base.intentId, process_id: base.processId };
+}
+
+function residual(base: Base, recipientId: string, amount = 100) {
+  return { ...partKey(base), kind: "RESIDUAL", recipient_id: recipientId, amount };
+}
+
+async function seedProfile(base: Base) {
+  return admin.$transaction(async (tx) => {
+    const shares = [];
+    for (const [index, percentage] of [50, 30, 20].entries()) {
+      const recipient = await tx.payoutRecipient.create({
+        data: {
+          ...recipientData(base, "YARD", base.yardId, `Sócio ${index + 1}`),
+          status: "ACTIVE", payment_account_ref: `fixture-${index}`, account_confirmed_at: effectiveFrom,
+        },
+      });
+      shares.push({ recipient_id: recipient.id, percentage, entry_seq: BigInt(index + 1) });
+    }
+    const profile = await tx.yardPayoutProfile.create({
+      data: {
+        tenant_id: base.tenantId, yard_id: base.yardId, receipt_mode: "PLATFORM_ACCOUNT",
+        status: "ACTIVE", version: 1, created_by: base.actorId, updated_by: base.actorId,
+      },
+    });
+    await tx.yardPayoutProfileShare.createMany({
+      data: shares.map((share) => ({
+        ...share, tenant_id: base.tenantId, profile_id: profile.id, entered_profile_at: effectiveFrom,
+      })),
+    });
+    const rule = await tx.payoutRule.create({
+      data: {
+        tenant_id: base.tenantId, yard_id: base.yardId, scope: "YARD", profile_id: profile.id,
+        status: "ACTIVE", version: 1, reason: "Fixture do livro", confirmed_at: effectiveFrom,
+        confirmed_by: base.actorId, effective_from: effectiveFrom, created_by: base.actorId, updated_by: base.actorId,
+      },
+    });
+    await tx.payoutRecipient.updateMany({
+      where: { id: { in: shares.slice(1).map((share) => share.recipient_id) } },
+      data: { status: "PENDING_ACCOUNT", payment_account_ref: null, account_confirmed_at: null },
+    });
+    return { rule, profile, shares };
+  });
+}
+
+test("T-07 · cabeça que não fecha é aceita no INSERT e recusada no COMMIT", async () => {
+  const base = await seedBase();
+  const organization = await admin.payoutRecipient.create({ data: recipientData(base, "ORGANIZATION", null) });
+  let reachedCommit = false;
+  await assert.rejects(asTenant(base.tenantId, async (tx) => {
+    await createCharge(tx, base);
+    await tx.payoutAllocation.create({ data: residual(base, organization.id, 99) });
+    reachedCommit = true;
+  }), /payout_charge_unbalanced/);
+  assert.equal(reachedCommit, true);
+  assert.equal(await admin.payoutCharge.count({ where: { id: base.chargeId } }), 0);
+  assert.equal(await admin.payoutAllocation.count({ where: partKey(base) }), 0);
+});
+
+test("T-07 · catálogo guarda a definição integral dos índices de unicidade", async () => {
+  const indexes = await admin.$queryRaw<Array<{ indexname: string; indexdef: string }>>`
+    SELECT indexname, indexdef FROM pg_indexes
+    WHERE schemaname = 'public' AND indexname IN (
+      'payout_allocations_tenant_charge_margin_key', 'payout_allocations_tenant_charge_residual_key',
+      'payout_allocations_tenant_charge_rule_recipient_key', 'payout_holds_tenant_charge_due_recipient_key'
+    ) ORDER BY indexname
+  `;
+  assert.deepEqual(indexes.map(({ indexdef }) => indexdef.replace(/\s+/g, " ").trim()), [
+    "CREATE UNIQUE INDEX payout_allocations_tenant_charge_margin_key ON public.payout_allocations USING btree (tenant_id, charge_id) WHERE (kind = 'PLATFORM_MARGIN'::text)",
+    "CREATE UNIQUE INDEX payout_allocations_tenant_charge_residual_key ON public.payout_allocations USING btree (tenant_id, charge_id) WHERE (kind = 'RESIDUAL'::text)",
+    "CREATE UNIQUE INDEX payout_allocations_tenant_charge_rule_recipient_key ON public.payout_allocations USING btree (tenant_id, charge_id, recipient_id) WHERE (kind = 'RULE'::text)",
+    "CREATE UNIQUE INDEX payout_holds_tenant_charge_due_recipient_key ON public.payout_holds USING btree (tenant_id, charge_id, due_recipient_id)",
+  ]);
+});
+
+test("T-07 · vigências aceitam fronteira comum e preservam o histórico fiscal", async () => {
+  const { id: tenantId } = await seedOrganization();
+  const january = new Date("2026-01-01T00:00:00Z");
+  const february = new Date("2026-02-01T00:00:00Z");
+  const first = await asTenant(tenantId, (tx) => tx.tenantPayoutSetting.create({
+    data: { tenant_id: tenantId, invoice_tax_rate: 5, municipal_tax_rate: 2, valid_from: january },
+  }));
+  await assert.rejects(asTenant(tenantId, (tx) => tx.$executeRaw`
+    INSERT INTO tenant_payout_settings (tenant_id, invoice_tax_rate, municipal_tax_rate, valid_from)
+    VALUES (${tenantId}::uuid, 5, 2, ${february}::timestamptz)
+  `), /tenant_payout_settings_no_overlap/);
+  await asTenant(tenantId, async (tx) => {
+    await tx.tenantPayoutSetting.update({ where: { id: first.id }, data: { valid_to: february } });
+    await tx.tenantPayoutSetting.create({
+      data: { tenant_id: tenantId, invoice_tax_rate: 6, municipal_tax_rate: 2, valid_from: february },
+    });
+  });
+  await assert.rejects(asTenant(tenantId, (tx) =>
+    tx.tenantPayoutSetting.update({ where: { id: first.id }, data: { invoice_tax_rate: 4 } }),
+  ), /payout_tax_setting_history_immutable/);
+  assert.equal(await admin.tenantPayoutSetting.count({ where: { tenant_id: tenantId } }), 2);
+});
+
+test("T-08 · parte exige dados de regra e recebedor compatíveis com o tipo", async () => {
+  const base = await seedBase();
+  const yard = await admin.payoutRecipient.create({ data: recipientData(base, "YARD", base.yardId) });
+  const org = await admin.payoutRecipient.create({ data: recipientData(base, "ORGANIZATION", null) });
+  const platform = await admin.payoutRecipient.create({ data: recipientData(base, "PLATFORM", null) });
+  for (const [data, expected] of [
+    [{ ...residual(base, yard.id) }, /payout_allocations_tenant_recipient_fkey/],
+    [{ ...residual(base, org.id), kind: "PLATFORM_MARGIN" }, /payout_allocations_tenant_recipient_fkey/],
+    [{ ...residual(base, platform.id), kind: "RULE" }, /payout_allocations_kind_coherence_check/],
+    [{ ...residual(base, org.id), rule_version: 1 }, /payout_allocations_kind_coherence_check/],
+    [{ ...residual(base, org.id), profile_version: 1 }, /payout_allocations_profile_coherence_check/],
+  ] as const) {
+    await assert.rejects(asTenant(base.tenantId, async (tx) => {
+      await createCharge(tx, base);
+      await tx.payoutAllocation.create({ data });
+    }), expected);
+  }
+});
+
+test("T-09 · papel de aplicação lê zero linhas de outra organização e tem escrita recusada", async () => {
+  const base = await seedBase();
+  const other = await seedOrganization();
+  const org = await admin.payoutRecipient.create({ data: recipientData(base, "ORGANIZATION", null) });
+  const yard = await admin.payoutRecipient.create({ data: recipientData(base, "YARD", base.yardId) });
+  const platform = await admin.payoutRecipient.create({ data: recipientData(base, "PLATFORM", null) });
+  await asTenant(base.tenantId, async (tx) => {
+    await createCharge(tx, base);
+    await tx.payoutAllocation.create({ data: residual(base, org.id, 7) });
+    await tx.payoutHold.create({
+      data: { ...partKey(base), due_recipient_id: yard.id, reason: "NO_RULE", amount: 93, remaining_amount: 93 },
+    });
+  });
+  const counts = (tenantId: string) => asTenant(tenantId, async (tx) => [
+    await tx.payoutCharge.count({ where: { id: base.chargeId } }),
+    await tx.payoutAllocation.count({ where: partKey(base) }),
+    await tx.payoutHold.count({ where: partKey(base) }),
+  ]);
+  assert.deepEqual(await counts(base.tenantId), [1, 1, 1]);
+  assert.deepEqual(await counts(other.id), [0, 0, 0]);
+
+  await assert.rejects(asTenant(other.id, (tx) => tx.$executeRaw`
+    INSERT INTO payout_allocations (tenant_id, charge_id, intent_id, process_id, kind, recipient_id, amount)
+    VALUES (${base.tenantId}::uuid, ${base.chargeId}::uuid, ${base.intentId}::uuid, ${base.processId}::uuid,
+      'PLATFORM_MARGIN', ${platform.id}::uuid, 0)
+  `), /row-level security policy.*payout_allocations/);
+  assert.deepEqual(await counts(base.tenantId), [1, 1, 1]);
+});
+
+test("T-18 · pátio obrigatório só em YARD e os leitores do pátio só retornam YARD", async () => {
+  const base = await seedBase();
+  const yard = await admin.payoutRecipient.create({ data: {
+    ...recipientData(base, "YARD", base.yardId), effective_from: null,
+  } });
+  const org = await admin.payoutRecipient.create({ data: {
+    ...recipientData(base, "ORGANIZATION", null, "Destino externo"), effective_from: null,
+  } });
+  const platform = await admin.payoutRecipient.create({ data: {
+    ...recipientData(base, "PLATFORM", null, "Destino externo"), effective_from: null,
+  } });
+  assert.deepEqual([yard.yard_id, org.yard_id, platform.yard_id], [base.yardId, null, null]);
+  const repository = new RlsPrismaPayoutRepository(admin);
+  assert.deepEqual((await repository.listRecipientsMissingVigency(base.tenantId)).map((row) => row.id), [yard.id]);
+  assert.deepEqual((await repository.listRecipientsForYard(base.tenantId, base.yardId)).map((row) => row.id), [yard.id]);
+  assert.deepEqual(await repository.listDuplicateRecipients(base.tenantId), []);
+  assert.equal(await repository.findRecipient(base.tenantId, org.id), undefined);
+
+  for (const [id, yardId] of [[yard.id, null], [org.id, base.yardId], [platform.id, base.yardId]] as const) {
+    await assert.rejects(asTenant(base.tenantId, (tx) => tx.payoutRecipient.update({
+      where: { id }, data: { yard_id: yardId },
+    })), /payout_recipients_kind_yard_check/);
+  }
+});
+
+test("T-23-db · FK composta rejeita intenção de outro processo da mesma organização", async () => {
+  const base = await seedBase();
+  const anotherProcess = await base.createProcess("ABC1D24");
+  await assert.rejects(asTenant(base.tenantId, (tx) =>
+    createCharge(tx, { ...base, processId: anotherProcess.id }),
+  ), /payout_charges_intent_process_fkey/);
+});
+
+test("T-33-db · uma RULE e duas reservas distintas fecham no COMMIT, sem duplicata nem destino em comum", async () => {
+  const base = await seedBase();
+  const { rule, profile, shares: [partnerA, partnerB, partnerC] } = await seedProfile(base);
+  const org = await admin.payoutRecipient.create({ data: recipientData(base, "ORGANIZATION", null) });
+  const rulePart = (recipientId: string, amount: number, rate: number) => ({
+    ...partKey(base), kind: "RULE", recipient_id: recipientId, amount, rate, rule_id: rule.id,
+    rule_version: rule.version, profile_id: profile.id, profile_version: profile.version,
+  });
+  const hold = (recipientId: string, amount: string) => ({
+    ...partKey(base), due_recipient_id: recipientId, reason: "PENDING_ACCOUNT", amount, remaining_amount: amount,
+  });
+  await asTenant(base.tenantId, async (tx) => {
+    await createCharge(tx, base);
+    await tx.payoutAllocation.createMany({ data: [rulePart(partnerA.recipient_id, 46.5, 50), residual(base, org.id, 7)] });
+    await tx.payoutHold.createMany({ data: [hold(partnerB.recipient_id, "27.90"), hold(partnerC.recipient_id, "18.60")] });
+  });
+  const counts = () => asTenant(base.tenantId, async (tx) => [
+    await tx.payoutAllocation.count({ where: { ...partKey(base), kind: "RULE" } }),
+    await tx.payoutHold.count({ where: partKey(base) }),
+  ]);
+  assert.deepEqual(await counts(), [1, 2]);
+  await assert.rejects(asTenant(base.tenantId, (tx) =>
+    tx.payoutAllocation.create({ data: { ...rulePart(partnerC.recipient_id, 0, 20), profile_version: null } }),
+  ), /payout_allocations_profile_coherence_check/);
+  await assert.rejects(asTenant(base.tenantId, (tx) => tx.payoutHold.updateMany({
+    where: { ...partKey(base), due_recipient_id: partnerB.recipient_id }, data: { remaining_amount: 1 },
+  })), /payout_ledger_history_immutable/);
+  await assert.rejects(asTenant(base.tenantId, (tx) => tx.$executeRaw`
+    INSERT INTO payout_holds (tenant_id, charge_id, intent_id, process_id, due_recipient_id, reason, amount, remaining_amount)
+    VALUES (${base.tenantId}::uuid, ${base.chargeId}::uuid, ${base.intentId}::uuid, ${base.processId}::uuid,
+      ${partnerB.recipient_id}::uuid, 'PENDING_ACCOUNT', 1, 1)
+  `), /payout_holds_tenant_charge_due_recipient_key/);
+
+  // A zero part leaves the sum intact, exercising only the destination invariant.
+  await assert.rejects(asTenant(base.tenantId, (tx) =>
+    tx.payoutAllocation.create({ data: rulePart(partnerB.recipient_id, 0, 30) }),
+  ), /payout_rule_hold_incoherent/);
+  assert.deepEqual(await counts(), [1, 2]);
+});
