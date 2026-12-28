@@ -1,0 +1,391 @@
+// B-PADRAO-ONDAS-WEB, CA-I: mede, na forma real (vite + navegador + API dublada), as telas já no padrão.
+// Em 1440x900, 1280x800, 924x540 e 760x900: a linha de cartões não corta nem estoura (e fica numa linha só a partir
+// de 1280), a lista não tem rolagem lateral e tem linha de até 44 px; o detalhe abre por clique e por teclado.
+// Sai com código 1 dizendo rota, janela e motivo. Uso: node scripts/padrao-cards-medir.mjs [fatia ou nome ...]
+// Os dados vêm dos dublês dos testes em frontend/tests: nenhuma cópia, nenhuma dependência nova.
+import { spawn } from "node:child_process";
+import fs from "node:fs";
+import net from "node:net";
+import { createRequire } from "node:module";
+import path from "node:path";
+import vm from "node:vm";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+const RAIZ = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const require = createRequire(path.join(RAIZ, "package.json"));
+export const JANELAS = [[1440, 900], [1280, 800], [924, 540], [760, 900]];
+const AT = "2026-06-01T12:00:00.000Z";
+const PLAT = { plataforma: true };
+
+// fatia, nome, rota; `lista: false` = tela sem lista com detalhe; `cartoes: false` = tela sem linha de cartões.
+export const ROTAS = [
+  ["1A", "clientes", "/cadastros/clientes"],
+  ["1A", "fornecedores", "/cadastros/fornecedores"],
+  ["1A", "tags", "/cadastros/tags"],
+  ["1A", "cidades", "/cadastros/cidades"],
+  ["1A", "pontos", "/cadastros/pontos-interesse"],
+  ["1B", "viaturas", "/cadastros/viaturas"],
+  ["1B", "servicos", "/cadastros/servicos"],
+  ["1B", "profissionais", "/cadastros/profissionais"],
+  ["1D", "abastecimento", "/fleet/fuel"],
+  ["1D", "manutencao", "/fleet/maintenance"],
+  ["1D", "multas", "/fleet/fines"],
+  ["1E", "seguros", "/fleet/insurance"],
+  ["1E", "danos", "/fleet/damages"],
+  ["1E", "extrato", "/fleet/statement/11111111-1111-4111-8111-111111111111"],
+  ["3A", "quilometragem", "/telemetria/quilometragem", { profissional: true }],
+  ["3A", "acessos", "/telemetria/acessos", { profissional: true }],
+  ["3A", "recusas", "/telemetria/recusas", { profissional: true }],
+  ["3A", "dispositivos", "/telemetria/dispositivos"],
+  ["3A", "rastreamento", "/telemetria/rastreamento", { profissional: true }],
+  ["3B", "checklists", "/operations/checklists"],
+  ["3B", "execucao", "/operations/checklists/a0/run", { lista: false, cartoes: false }],
+  ["3B", "modelos", "/administrator/checklists"],
+  ["3B", "editor", "/administrator/checklists/m1", { lista: false, cartoes: false }],
+  ["3C", "aprovacoes", "/approvals"],
+  ["3C", "aprovacao", "/approvals/ap-1", { lista: false, cartoes: false }],
+  ["3C", "estoque", "/inventory"],
+  ["3C", "item", "/inventory/itm-1", { lista: false }],
+  ["3C", "espera-legado", "/legacy-import/holds", { cartoes: false }], // sem linha de cartões (CA-C pendente)
+  ["3E", "despachos", "/operations/dispatches", { linha: "[data-despacho] button" }],
+  ["3E", "console", "/dispatch/console", { lista: false }],
+  ["3E", "operadores", "/field-operators", { lista: false, cartoes: false, pronto: "text=Pessoa de Campo" }], // tela fora do padrão: só se mede rolagem lateral (CA-A/B/C/D pendentes)
+  ["3E", "mapa", "/operations/map", { lista: false, cartoes: false }],
+  ["3F", "visao-geral", "/platform/overview", { ...PLAT, navega: true }], // a linha abre a página da organização
+  ["3F", "organizacao", "/platform/tenants/11111111-1111-4111-8111-111111111111", { ...PLAT, lista: false }],
+  ["3F", "modulos", "/platform/tenants/11111111-1111-4111-8111-111111111111/modules", { ...PLAT, lista: false, cartoes: false }],
+  ["3F", "saude", "/platform/health", { ...PLAT, lista: false, cartoes: false, pronto: "text=Monitoramento" }],
+  ["3F", "configuracoes", "/administrator/settings", { lista: false, cartoes: false }],
+  ["3H", "acessos-usuarios", "/controle/usuarios/acessos"],
+  ["3H", "sessoes", "/controle/usuarios/sessoes"],
+  ["3H", "notificacoes", "/notifications"],
+  ["3H", "central", "/controle/notificacoes"],
+  ["3H", "organizacoes", "/select-context", { lista: false, cartoes: false }],
+];
+
+/** Constantes de um teste (listas e objetos), avaliadas sem rodar o teste. */
+function dubles(arquivo) {
+  const ts = require("typescript");
+  const caminho = path.join(RAIZ, "frontend/tests", arquivo);
+  const fonte = ts.createSourceFile(caminho, fs.readFileSync(caminho, "utf8"), ts.ScriptTarget.ES2022, true);
+  const contexto = vm.createContext({ Date, Intl, URL });
+  for (const instrucao of fonte.statements) {
+    if (!ts.isVariableStatement(instrucao) && !ts.isFunctionDeclaration(instrucao)) continue;
+    const texto = instrucao.getText(fonte);
+    if (/\bawait\b/.test(texto)) continue;
+    const js = ts.transpileModule(texto, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+    try {
+      vm.runInContext(js.replace(/^export /, "").replace(/^const /, "var "), contexto);
+    } catch {
+      // constante que depende do arnês do teste: não é dado
+    }
+  }
+  return new Proxy(contexto, {
+    get(alvo, nome) {
+      if (alvo[nome] === undefined) throw new Error(`dublê ausente: ${String(nome)} em ${arquivo}`);
+      return JSON.parse(JSON.stringify(alvo[nome]));
+    },
+  });
+}
+
+/** Resposta da API dublada: (rota, caminho) -> corpo. */
+function montarApi() {
+  const a = dubles("padrao-ondas-onda1a.smoke.test.tsx");
+  const ab = dubles("padrao-ondas-onda1ab.smoke.test.tsx");
+  const b = dubles("padrao-ondas-onda1b.smoke.test.tsx");
+  const d = dubles("padrao-ondas-onda1d.smoke.test.tsx");
+  const e = dubles("padrao-ondas-onda1e.smoke.test.tsx");
+  const mm = dubles("cltelamanutmultas.smoke.test.tsx");
+  const extr = dubles("cltelaextratoserv.smoke.test.tsx");
+  const t = dubles("padrao-ondas-onda3a.smoke.test.tsx");
+  const tel = dubles("cltelatelemetria.smoke.test.tsx");
+  const chk = dubles("cltelachecklists.smoke.test.tsx");
+  const est = dubles("cltelaaprovestoque.smoke.test.tsx");
+  const desp = dubles("cltelaconsoledesp.smoke.test.tsx");
+  const an = dubles("cltelaacessosnotif.smoke.test.tsx");
+  const plat = dubles("cltelaplataforma.smoke.test.tsx");
+  const org = dubles("helpers/plat-org.fixture.ts");
+  const lista = (items) => ({ items, pagination: { limit: 100, offset: 0, total: items.length } });
+  const data = (valor) => ({ data: valor });
+  const um = (itens, id) => itens.find((item) => item.id === id) ?? itens[0];
+  const modelos = chk.MODELS;
+  const locais = ["available", "on_route", "on_site", "paused", "offline"].map((status, i) => ({
+    id: `loc-${i}`, userId: `op-${i}`, operatorUserId: `op-${i}`, displayName: `Pessoa de Campo ${i + 1}`, teamName: i % 2 ? "Equipe Norte" : "Equipe Sul",
+    status, isStale: status === "offline", latitude: -23.5 - i / 100, longitude: -46.6, capturedAt: AT, receivedAt: AT,
+  }));
+  const danos = ["registrado", "em_tratativa", "resolvido"].map((status, i) => ({
+    id: `dano-${i}`, vehicleId: "veh-1", workOrderId: null, responsibleOperatorProfileId: null, disposition: "none", discountStatus: "no_driver",
+    discountProposedAmount: null, discountProposedInstallments: null, discountProposedFirstDueDate: null, discountDecidedBy: null, discountDecidedAt: null,
+    discountDecisionReason: null, data: AT, gravidade: ["leve", "moderada", "grave"][i], descricao: "Avaria no para-choque traseiro durante a manobra de carga no pátio",
+    status, tipo: "external", origem: "Operação", objeto: "Para-choque", identificacaoObjeto: null, analiseInterna: null, custoEstimado: 1250.5, custoReal: null,
+    statementDebit: null, isActive: true, attachments: [], createdAt: AT, updatedAt: AT,
+  }));
+  const espera = ["blocking", "review", "info"].map((severity, i) => ({
+    id: `iss-${i}`, importBatchId: "lote-1", sourceTable: "veiculos", issueCode: "duplicate_plate", severity, state: i === 2 ? "resolved" : "open",
+    reason: "Registro sintético que precisa de decisão de uma pessoa antes de entrar no sistema", resolutionNote: null, resolvedBy: null, resolvedAt: null, createdAt: AT,
+  }));
+  const modulos = ["enabled", "disabled", "blocked_by_plan"].map((status, i) => ({
+    key: ["dashboard", "vehicles", "api"][i], name: ["Painel", "Frota", "Integrações"][i], description: "Descrição sintética do módulo.",
+    category: ["MVP", "Fase 2", "Enterprise"][i], status, availableInPlan: i !== 2,
+  }));
+  const config = ["business_name", "theme"].map((chave) => ({ key: `organization.${chave}`, value: "Organização Exemplo", category: "organization", description: null, updatedAt: AT }));
+
+  return (nome, caminho) => {
+    const [, recurso, id] = caminho.split("/");
+    switch (recurso) {
+      case "customers": return data(id ? um(a.CUSTOMERS, id) : lista(a.CUSTOMERS));
+      case "suppliers": return data(id ? um(a.SUPPLIERS, id) : lista(a.SUPPLIERS));
+      case "tags": return { data: ab.TAGS, pagination: lista(ab.TAGS).pagination };
+      case "geographic-codes": return { data: ab.CITIES, pagination: lista(ab.CITIES).pagination };
+      case "pois": return { data: ab.POIS, pagination: lista(ab.POIS).pagination };
+      case "yards": return lista(b.yards);
+      case "vehicles": return id ? data(b.vehicles[0]) : lista(nome === "viaturas" ? b.vehicles : mm.vehicles);
+      case "operator-profiles":
+        if (id) return data(b.profiles[0]);
+        return lista(nome === "profissionais" ? b.profiles : nome === "quilometragem" || nome === "rastreamento" ? tel.profissionais : t.profissionais);
+      case "service-catalog": return { ...lista(extr.SERVICES), hasActiveCustodyLink: true };
+      case "fuel-logs": return lista(d.logs);
+      case "maintenance-orders": return lista(mm.ORDERS);
+      case "fines": return lista(mm.FINES);
+      case "insurance-policies": return lista(e.POLICIES);
+      case "damages": return id ? data(um(danos, id)) : lista(danos);
+      case "professional-statements": return {
+        operatorProfileId: "11111111-1111-4111-8111-111111111111", professionalName: "Profissional Sintético", manageable: true,
+        summary: { currentBalance: 1200, totalDebits: 500, totalCredits: 1700, count: extr.ENTRIES.length }, ...lista(extr.ENTRIES),
+      };
+      case "telemetry":
+        return data({ km: tel.km, devices: tel.aparelhos, track: tel.trajeto, access: t.acessos, refusals: t.recusas }[id] ?? []);
+      case "mobile":
+        if (caminho.endsWith("/checklists/available")) return data(chk.AVAILABLE);
+        if (caminho.includes("/render")) return data({ ...chk.AVAILABLE[0], schema: {}, components: modelos[0].components ?? [] });
+        return data({ id: "r1", checklistId: "a0", status: "in_progress", answers: [], attachments: [], markers: [] });
+      case "tenant":
+        if (caminho.startsWith("/tenant/checklist-components") || caminho.includes("applicab")) return data([]);
+        return data(caminho.split("/")[3] ? { ...um(modelos, caminho.split("/")[3]), activeRuns: 0 } : modelos);
+      case "approvals": return data(id && id !== "pending" ? um(est.aprovacoes, id) : est.aprovacoes);
+      case "inventory-items":
+        if (id === "consumption-ranking") return { items: est.ranking };
+        return id ? data(um(est.itens, id)) : lista(est.itens);
+      case "stock-movements": return lista(est.movimentos);
+      case "cycle-counts": return id ? data({ ...est.contagens[0], entries: [] }) : lista(est.contagens);
+      case "legacy-import": return data(espera);
+      case "operations":
+        if (caminho.startsWith("/operations/dispatches/")) return data({ ...um(desp.DISPATCHES, caminho.split("/")[3]), timeline: [] });
+        if (caminho === "/operations/dispatches") return lista(desp.DISPATCHES);
+        return { items: [] };
+      case "work-orders": return lista(desp.WORK_ORDERS);
+      case "dashboard": return data({ workOrders: { total: 10, byStatus: { open: 3, assigned: 7 }, overdue: 1 } });
+      case "field-locations": return lista(locais);
+      case "platform":
+        if (caminho === "/platform/overview") return data(plat.OVERVIEW);
+        if (caminho.endsWith("/detail")) return data(org.DETAIL_A);
+        if (caminho.endsWith("/modules")) return data(modulos);
+        if (caminho === "/platform/tenants") return data([org.ORGANIZATION_A]);
+        return data(org.ORGANIZATION_A);
+      case "health": return { status: "ready", version: "1.0.0", commit: "abc123", timestamp: AT, checks: { postgres: { status: "up", latencyMs: 11 }, redis: { status: "up", latencyMs: 27 }, worker: { status: "healthy", ageSeconds: 3 } } };
+      case "tenant-settings": return data(config);
+      case "sessions": return data(id === "access-history" ? an.acessos : an.sessoes);
+      case "notifications":
+        if (id === "unread-count") return { data: { count: 2 } };
+        return data(id === "scheduled" ? an.agendadas : an.avisos);
+      case "me": return data(an.organizacoes);
+      default: return { data: [], items: [], pagination: { limit: 100, offset: 0, total: 0 } };
+    }
+  };
+}
+
+/** Todas as chaves de permissão citadas no portal: a medição não testa acesso, só a forma. */
+function permissoes() {
+  const chaves = new Set();
+  const varrer = (pasta) => {
+    for (const item of fs.readdirSync(pasta, { withFileTypes: true })) {
+      const alvo = path.join(pasta, item.name);
+      if (item.isDirectory()) varrer(alvo);
+      else if (/\.tsx?$/.test(item.name)) {
+        for (const achado of fs.readFileSync(alvo, "utf8").matchAll(/["']([a-z][a-z_-]*(?:[:.][a-z_]+)+)["']/g)) chaves.add(achado[1]);
+      }
+    }
+  };
+  varrer(path.join(RAIZ, "frontend/src"));
+  return [...chaves];
+}
+
+function sessao(chaves, plataforma) {
+  const papel = plataforma ? "Super Admin" : "Administrador";
+  return [
+    {
+      provider: "mock", accessToken: "x", refreshToken: "y", tokenType: "Bearer", expiresAt: new Date(Date.now() + 36e5).toISOString(), sessionId: "s",
+      tenant: { id: "ten-a", name: "Organização Exemplo" },
+      user: { id: "u1", name: "Pessoa de Teste", email: "teste@example.com", roles: [papel], permissions: chaves, status: "active" },
+    },
+    {
+      tenantId: "ten-a", tenantName: "Organização Exemplo", tenantStatus: "active", branchId: "fil-a", branchName: "Filial Exemplo", role: papel, permissions: chaves,
+      enabledModules: ["dashboard", "work-orders", "work_orders", "patios", "finance", "fleet", "inventory", "tenant_checklist", "notifications", "users", "tenant-admin", "platform", "customers", "suppliers", "vehicles", "telemetry", "field-dispatch", "field_dispatch"],
+      scope: plataforma ? "platform" : "tenant",
+    },
+  ];
+}
+
+// Roda no navegador.
+function medirGeometria(janelaLarga) {
+  const falhas = [];
+  const visivel = (el) => el.getClientRects().length > 0;
+  const rotulo = (el) => (el.textContent ?? "").trim().slice(0, 40);
+  // A linha é o contêiner dos cartões, tenha ou não a classe pat-kpi-row.
+  // Os cartões de despacho usam o estilo .pat-kpi, mas são a lista, não os indicadores.
+  const indicadores = [...document.querySelectorAll(".pat-kpi")].filter((c) => !c.closest("[data-despacho]"));
+  const linhasDeCartoes = new Set(indicadores.map((c) => c.parentElement));
+  for (const linha of [...linhasDeCartoes].filter(visivel)) {
+    const caixa = linha.getBoundingClientRect();
+    const cartoes = [...linha.querySelectorAll(":scope > .pat-kpi")].filter(visivel);
+    if (linha.scrollWidth > linha.clientWidth + 1 || caixa.right > innerWidth + 1) falhas.push(`linha de cartões estoura (${linha.scrollWidth} > ${linha.clientWidth})`);
+    for (const cartao of cartoes) {
+      const r = cartao.getBoundingClientRect();
+      if (r.right > caixa.right + 1 || r.left < caixa.left - 1) falhas.push(`cartão fora da linha: ${rotulo(cartao)}`);
+      for (const el of [cartao, ...cartao.querySelectorAll("*")]) {
+        if (el instanceof HTMLElement && el.clientWidth > 0 && el.scrollWidth > el.clientWidth + 1) falhas.push(`cartão corta .${[...el.classList].join(".")}: ${rotulo(el)} (${el.scrollWidth} > ${el.clientWidth})`);
+      }
+    }
+    if (janelaLarga && new Set(cartoes.map((c) => Math.round(c.getBoundingClientRect().top))).size > 1) falhas.push(`cartões em mais de uma linha (${cartoes.length} cartões)`);
+  }
+  const de = document.documentElement;
+  if (de.scrollWidth > innerWidth + 1) falhas.push(`página rola de lado (${de.scrollWidth} > ${innerWidth})`);
+  for (const tabela of [...document.querySelectorAll(".pat-ab-table, .pat-table")].filter(visivel)) {
+    for (let el = tabela.parentElement; el && el !== document.body; el = el.parentElement) {
+      if (el.scrollWidth > el.clientWidth + 1 && getComputedStyle(el).overflowX !== "visible") {
+        falhas.push(`lista rola de lado em .${[...el.classList].join(".")} (${el.scrollWidth} > ${el.clientWidth})`);
+        break;
+      }
+    }
+    // Coluna ilegível: menos de 40 px e o valor cortado (a principal sumiria; uma sigla de duas letras cabe e passa).
+    [...tabela.querySelectorAll("thead th")].forEach((th, indice) => {
+      const titulo = (th.textContent ?? "").trim();
+      if (!titulo || th.getBoundingClientRect().width >= 40) return;
+      const celulas = [...tabela.querySelectorAll(`tbody tr:not(.pat-ab-detail-row) > td:nth-child(${indice + 1})`)];
+      if (celulas.some((c) => c.scrollWidth > c.clientWidth + 1)) falhas.push(`coluna ilegível: ${titulo} (${Math.round(th.getBoundingClientRect().width)} px)`);
+    });
+    const r = tabela.getBoundingClientRect();
+    if (r.right > innerWidth + 1) falhas.push(`lista passa da janela (${Math.round(r.right)} > ${innerWidth})`);
+  }
+  const alturas = [...document.querySelectorAll(".pat-ab-row, .pat-table__row")].filter(visivel).map((el) => el.getBoundingClientRect().height);
+  if (alturas.some((h) => h > 44.5)) falhas.push(`linha da lista com ${Math.round(Math.max(...alturas))} px (máximo 44)`);
+  return [...new Set(falhas)];
+}
+
+const porta = () => new Promise((resolve) => {
+  const s = net.createServer().listen(0, "127.0.0.1", () => {
+    const { port } = s.address();
+    s.close(() => resolve(port));
+  });
+});
+
+async function main(filtros) {
+  const { chromium } = require("playwright");
+  const escolhidas = ROTAS.filter(([fatia, nome]) => !filtros.length || filtros.includes(fatia) || filtros.includes(nome));
+  if (!escolhidas.length) throw new Error(`nenhuma rota para ${filtros.join(" ")}`);
+  const api = montarApi();
+  const chaves = permissoes();
+  const front = path.join(RAIZ, "frontend");
+  const p = await porta();
+  const base = `http://127.0.0.1:${p}`;
+  const vite = spawn(process.execPath, [path.join(front, "node_modules/vite/bin/vite.js"), "--port", String(p), "--strictPort", "--host", "127.0.0.1"], {
+    cwd: front, env: { ...process.env, VITE_USE_MOCKS: "false", VITE_API_BASE_URL: "/api/v1" }, stdio: "ignore",
+  });
+  let falhas = 0;
+  let browser;
+  try {
+    let no = false;
+    for (let i = 0; i < 60 && !no; i++) {
+      no = await fetch(base).then((r) => r.ok, () => false);
+      if (!no) await new Promise((r) => setTimeout(r, 500));
+    }
+    if (!no) throw new Error("o vite não subiu");
+    browser = await chromium.launch();
+    for (const [fatia, nome, rota, opcoes = {}] of escolhidas) {
+      const { lista = true, cartoes = true, plataforma = false, pronto, profissional = false, navega = false, linha: seletor = ".pat-ab-row, .pat-table__row" } = opcoes;
+      const contexto = await browser.newContext({ viewport: { width: JANELAS[0][0], height: JANELAS[0][1] } });
+      const page = await contexto.newPage();
+      const erros = [];
+      const achados = [];
+      const falha = (janela, motivo) => achados.push(`${janela} | ${motivo}`);
+      page.on("pageerror", (e) => erros.push(e.message));
+      await page.addInitScript(([s, c]) => {
+        localStorage.setItem("erp-techsolutions.auth-session", JSON.stringify(s));
+        localStorage.setItem("erp-techsolutions.active-context", JSON.stringify(c));
+      }, sessao(chaves, plataforma));
+      await page.route("**/api/v1/**", (route) => {
+        const caminho = new URL(route.request().url()).pathname.replace(/^.*\/api\/v1/, "");
+        let corpo;
+        try {
+          corpo = api(nome, caminho);
+        } catch (e) {
+          erros.push(e.message);
+          return route.fulfill({ status: 500, contentType: "application/json", body: "{}" });
+        }
+        return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(corpo) });
+      });
+      const nomeJanela = ([w, h]) => `${w}x${h}`;
+      try {
+        await page.goto(base + rota, { timeout: 60000 });
+        if (profissional) {
+          const campo = page.locator("select").first();
+          await campo.locator("option").nth(1).waitFor({ state: "attached", timeout: 20000 });
+          await campo.selectOption({ index: 1 });
+        }
+        const linhas = page.locator(seletor);
+        await (lista ? linhas.first() : page.locator(pronto ?? "h1, .pat-page-header, .pat-kpi").first()).waitFor({ timeout: 20000 });
+        if (cartoes) await page.locator(".pat-kpi").first().waitFor({ timeout: 8000 }).catch(() => falha("todas", "sem linha de cartões"));
+        await page.waitForTimeout(400);
+        if (new URL(page.url()).pathname !== rota) falha("todas", `a tela desviou para ${new URL(page.url()).pathname}`);
+        if (lista && navega) {
+          const abriu = () => page.waitForURL((u) => u.pathname !== rota, { timeout: 5000 }).then(() => true, () => false);
+          await linhas.first().click();
+          if (!(await abriu())) falha("1440x900", "a linha não abre por clique");
+          await page.goto(base + rota);
+          await linhas.first().waitFor({ timeout: 20000 });
+          await linhas.first().focus();
+          await page.keyboard.press("Enter");
+          if (!(await abriu())) falha("1440x900", "a linha não abre por teclado (Enter)");
+          await page.goto(base + rota);
+          await linhas.first().waitFor({ timeout: 20000 });
+        } else if (lista) {
+          // Clique abre; segundo clique fecha; Enter abre de novo. A medição segue com o detalhe aberto.
+          const linha = linhas.first();
+          const aberto = async () => (await linha.getAttribute("aria-expanded")) === "true";
+          const livre = linha.locator("td").filter({ hasNot: page.locator("input, button, a") });
+          const celula = (await livre.count()) ? livre.first() : linha; // linha que não é de tabela: clica nela
+          await celula.click();
+          await page.waitForTimeout(200);
+          if (!(await aberto())) falha("1440x900", "o detalhe não abre por clique");
+          else {
+            await celula.click();
+            await page.waitForTimeout(200);
+          }
+          await linha.focus();
+          await page.keyboard.press("Enter");
+          await page.waitForTimeout(300);
+          if (!(await aberto())) falha("1440x900", "o detalhe não abre por teclado (Enter)");
+        }
+        for (const janela of JANELAS) {
+          await page.setViewportSize({ width: janela[0], height: janela[1] });
+          await page.waitForTimeout(250);
+          for (const motivo of await page.evaluate(medirGeometria, janela[0] >= 1280)) falha(nomeJanela(janela), motivo);
+        }
+      } catch (e) {
+        const texto = await page.locator("body").innerText().catch(() => "");
+        falha("todas", `não deu para medir: ${String(e.message).split("\n")[0].slice(0, 160)} | tela: ${texto.replace(/\s+/g, " ").slice(-200)}`);
+      }
+      for (const erro of erros) falha("todas", `erro na página: ${erro.slice(0, 200)}`);
+      await contexto.close();
+      falhas += achados.length;
+      console.log(achados.length ? `FALHA ${fatia} ${rota}\n  ${achados.join("\n  ")}` : `ok    ${fatia} ${rota}`);
+    }
+  } finally {
+    await browser?.close();
+    vite.kill();
+  }
+  console.log(`${escolhidas.length} rota(s), ${falhas} falha(s)`);
+  if (falhas) process.exitCode = 1;
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) await main(process.argv.slice(2));
