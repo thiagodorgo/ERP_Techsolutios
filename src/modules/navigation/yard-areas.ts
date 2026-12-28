@@ -880,7 +880,7 @@ export const YARD_AREAS: readonly YardArea[] = [
   ...area({
     area: "acervo-antigo", class: "SEPARA", owner: null,
     reach: ["legacy_archive:read", "legacy_archive:read_media"],
-    evidence: "tests/leg-m11-08-archive-db.test.ts",
+    evidence: "tests/b-leg-m02-15c-fontes-acervo.test.ts",
   }, [
     "GET /legacy-archive/records/:recordId/attachments",
     "GET /legacy-archive/records/:recordId/attachments/:attachmentId/file",
