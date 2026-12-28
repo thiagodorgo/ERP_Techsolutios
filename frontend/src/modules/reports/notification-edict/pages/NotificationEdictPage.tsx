@@ -132,10 +132,10 @@ function MissingData({ items, view, onView }: { readonly items: readonly EdictIt
 
 const COLUMNS: readonly DenseColumn<EdictItem>[] = [
   { key: "plate", header: "Placa", width: "92px", sortable: true, sortValue: (row) => row.plate, render: (row) => <span className="pat-mono">{row.plate ?? "—"}</span> },
-  { key: "occurrenceNumber", header: "Registro", width: "19%", sortable: true, sortValue: (row) => row.occurrenceNumber, render: (row) => row.occurrenceNumber ?? "—" },
+  { key: "occurrenceNumber", header: "Registro", width: "16%", sortable: true, sortValue: (row) => row.occurrenceNumber, render: (row) => row.occurrenceNumber ?? "—" },
   { key: "owner", header: "Proprietário", sortable: true, sortValue: (row) => row.owner, render: (row) => row.owner ?? "—" },
-  { key: "vehicle", header: "Marca / modelo", width: "21%", sortable: true, sortValue: vehicleOf, render: vehicleOf },
-  { key: "status", header: "Situação", width: "124px", sortable: true, sortValue: (row) => row.missingFields.length, render: (row) => (row.missingFields.length === 0 ? <StatusPill sm label="Completo" bg="var(--surface-subtle)" fg="var(--color-status-success)" /> : <StatusPill sm label={missingCount(row)} bg="var(--surface-subtle)" fg="var(--color-status-danger)" />) },
+  { key: "vehicle", header: "Marca / modelo", width: "20%", sortable: true, sortValue: vehicleOf, render: vehicleOf },
+  { key: "status", header: "Situação", width: "112px", sortable: true, sortValue: (row) => row.missingFields.length, render: (row) => (row.missingFields.length === 0 ? <StatusPill sm label="Completo" bg="var(--surface-subtle)" fg="var(--color-status-success)" /> : <StatusPill sm label={missingCount(row)} bg="var(--surface-subtle)" fg="var(--color-status-danger)" />) },
 ];
 
 function EdictList({ items, plate, onPlate }: { readonly items: readonly EdictItem[]; readonly plate: string; readonly onPlate: (plate: string) => void }) {
@@ -171,7 +171,7 @@ function EdictList({ items, plate, onPlate }: { readonly items: readonly EdictIt
 }
 
 function EdictDetail({ row, canOpenProcess }: { readonly row: EdictItem; readonly canOpenProcess: boolean }) {
-  const prop = ({ key, label }: (typeof EDICT_FIELDS)[number]) => <DetailProp key={key} label={label}>{row.missingFields.includes(key) ? <b style={{ color: "var(--color-status-danger)" }}>Falta preencher</b> : row[key] ?? "—"}</DetailProp>;
+  const prop = ({ key }: (typeof EDICT_FIELDS)[number]) => <DetailProp key={key} label={fieldLabel(key)}>{row.missingFields.includes(key) ? <b style={{ color: "var(--color-status-danger)" }}>Falta preencher</b> : row[key] ?? "—"}</DetailProp>;
   return (
     <div className="pat-ab-detail-content">
       {row.missingFields.length > 0 ? <div className="pat-banner pat-banner--warning" style={{ margin: 0 }}>Falta: {row.missingFields.map(fieldLabel).join(", ")}</div> : null}
@@ -192,7 +192,8 @@ function cellTitle(row: EdictItem, key: string): string | undefined {
 
 function vehicleOf(row: EdictItem): string { return [row.brand, row.model].filter(Boolean).join(" ") || "—"; }
 function missingCount(row: EdictItem): string { return row.missingFields.length === 1 ? "Falta 1 dado" : `Faltam ${row.missingFields.length} dados`; }
-function fieldLabel(field: EdictField): string { return EDICT_FIELDS.find(({ key }) => key === field)!.label; }
+/** Nome curto na tela; o cabeçalho por extenso do edital fica na janela. */
+function fieldLabel(field: EdictField): string { return field === "creditor" ? "Credor" : EDICT_FIELDS.find(({ key }) => key === field)!.label; }
 function capitalize(value: string): string { return value.charAt(0).toUpperCase() + value.slice(1); }
 
 function viewLabel(view: EdictView): string | null {
