@@ -32,11 +32,11 @@ function mundo(tipo: "pedido" | "cotação") {
   const servico = (tipo === "pedido"
     ? new PurchaseOrderService(new InMemoryPurchaseOrderRepository(), deps)
     : new PurchaseQuoteService(new InMemoryPurchaseQuoteRepository(), deps)) as unknown as Servico;
-  const criar = () => servico.create(amplo, {
+  const criar = (title = "Rascunho", values = ["913.37", "457.19"]) => servico.create(amplo, {
     supplier_id: randomUUID(),
     ...(tipo === "pedido" ? { yard_id: randomUUID() } : {}),
-    title: "Rascunho",
-    items: [{ description: "Pneu", quantity: "1", unit_value: "913.37" }, { description: "Pneu", quantity: "2", unit_value: "457.19" }],
+    title,
+    items: values.map((unit_value, index) => ({ description: "Pneu", quantity: String(index + 1), unit_value })),
   });
   return { servico, amplo, restrito, criar };
 }
@@ -93,8 +93,8 @@ for (const tipo of ["pedido", "cotação"] as const) {
     assert.deepEqual(depois.items.map(i => i.unit_value), ["457.19", "913.37"]);
   });
   test(`N8 ${tipo}: preços iguais permitem remoção sem id`, async () => {
-    const { servico, amplo, restrito } = mundo(tipo);
-    const antes = await servico.create(amplo, { supplier_id: randomUUID(), title: "Iguais", items: [{ description: "Pneu", quantity: "1", unit_value: "10.00" }, { description: "Pneu", quantity: "2", unit_value: "10.00" }] });
+    const { servico, restrito, criar } = mundo(tipo);
+    const antes = await criar("Iguais", ["10.00", "10.00"]);
     const depois = await servico.update(restrito, antes.id, { items: [{ description: "Pneu", quantity: "2" }] });
     assert.equal(depois.items[0]!.unit_value, "10.00");
   });
