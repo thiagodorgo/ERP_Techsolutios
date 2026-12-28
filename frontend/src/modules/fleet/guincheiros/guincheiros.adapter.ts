@@ -42,6 +42,8 @@ const ERROR_TEXT_BY_REASON: Record<string, string> = {
   missing_required_fields: "Guincheiro precisa de nome, fornecedor e pátio — complete os três antes de salvar.",
   yard_not_found: "O pátio informado não existe (ou não faz parte do seu alcance). Escolha outro pátio.",
   user_already_linked: "Este usuário já está vinculado a um guincheiro.",
+  vehicle_not_found: "O equipamento escolhido não foi encontrado. Escolha outro.",
+  supplier_mismatch: "O equipamento escolhido é de outro fornecedor. Escolha um do mesmo fornecedor do guincheiro.",
 };
 
 /** Texto em português por motivo do servidor; sem motivo conhecido, a mensagem genérica do cliente. */
@@ -64,6 +66,7 @@ function adaptGuincheiro(input: unknown): GuincheiroItem | null {
     userId: readNullableString(item, ["userId", "user_id"]),
     supplierId: readNullableString(item, ["supplierId", "supplier_id"]),
     yardId: readOptionalNullableString(item, ["yardId", "yard_id"]),
+    usualVehicleId: readOptionalNullableString(item, ["usualVehicleId", "usual_vehicle_id"]),
     isActive: readBoolean(item, ["isActive", "is_active"]) ?? true,
     createdAt: readString(item, ["createdAt", "created_at"]) ?? new Date().toISOString(),
   };

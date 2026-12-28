@@ -48,6 +48,12 @@ export type ProcessMovementFilters = {
   readonly limit: number; readonly offset: number;
 };
 
+export type ReportScopeOption = { readonly id: string; readonly name: string };
+/** Setores, UOPs e pátios que a pessoa pode filtrar: o servidor já recorta pelo acesso dela. */
+export type ReportScopes = { readonly sectors: readonly ReportScopeOption[]; readonly uops: readonly ReportScopeOption[]; readonly yards: readonly ReportScopeOption[] };
+/** Onde e em que situação: os campos do Filtrar que vão junto do período. */
+export type ReportPlace = Pick<ProcessMovementFilters, "branchId" | "yardId" | "uopId" | "status">;
+
 export type RemovalFilters = Omit<ProcessMovementFilters, "group" | "status" | "plate">;
 
 /** Período do relatório: atalho do cabeçalho (referência A) ou intervalo escolhido no Filtrar. Dias civis `YYYY-MM-DD`. */

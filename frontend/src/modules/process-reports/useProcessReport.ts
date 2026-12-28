@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { ApiError } from "../../services/api/client";
-import { downloadExport, fetchAllProcessMovements, fetchAllRemovals, fetchProcessMovements, fetchRemovals, saveReportFile } from "./process-reports.service";
-import type { ProcessMovementFilters, ProcessMovementsReport, ProcessReportKind, ProcessReportRow, ProcessReportStatus, RemovalFilters, RemovalsReport, ReportActionState } from "./process-reports.types";
+import { downloadExport, fetchAllProcessMovements, fetchAllRemovals, fetchProcessMovements, fetchRemovals, fetchReportScopes, saveReportFile } from "./process-reports.service";
+import type { ProcessMovementFilters, ProcessMovementsReport, ProcessReportKind, ProcessReportRow, ProcessReportStatus, RemovalFilters, RemovalsReport, ReportActionState, ReportScopes } from "./process-reports.types";
 
 export function useProcessMovements(filters: ProcessMovementFilters) {
   return useReport<ProcessMovementsReport>(() => fetchProcessMovements(filters), filters);
@@ -10,6 +10,21 @@ export function useProcessMovements(filters: ProcessMovementFilters) {
 
 export function useRemovals(filters: RemovalFilters) {
   return useReport<RemovalsReport>(() => fetchRemovals(filters), filters);
+}
+
+/** Listas do Filtrar. `enabled` = a pessoa tem `reports:read`, a permissão da rota; sem ela o pedido nem sai. */
+export function useReportScopes(enabled: boolean) {
+  const [attempt, setAttempt] = useState(0);
+  const [scopes, setScopes] = useState<ReportScopes | null>(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    if (!enabled) return undefined;
+    let alive = true;
+    setFailed(false);
+    fetchReportScopes().then((next) => { if (alive) setScopes(next); }, () => { if (alive) setFailed(true); });
+    return () => { alive = false; };
+  }, [attempt, enabled]);
+  return { scopes, failed, retry: useCallback(() => setAttempt((value) => value + 1), []) };
 }
 
 // Dados desatualizados (§7) = há uma lista na tela e a última atualização falhou. Resposta descartada por uma busca mais
