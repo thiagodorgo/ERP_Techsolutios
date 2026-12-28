@@ -32,6 +32,9 @@ test("04c ASSIGN: marca o chamado pela OS dentro da transação do chamador", as
           username: `despacho-${suffix}`, password_hash: "sintetico",
         },
       });
+      const receiver = await tx.user.create({
+        data: { tenant_id: tenantId, name: "Recebedor sintético", email: `recebedor-${suffix}@example.test` },
+      });
       const seed = async (code: string, status: string, plate: string) => {
         const order = await tx.workOrder.create({
           data: { tenant_id: tenantId, code, title: "OS sintética", yard_id: yard.id },
@@ -39,7 +42,8 @@ test("04c ASSIGN: marca o chamado pela OS dentro da transação do chamador", as
         const call = await tx.authorityRemovalRequest.create({
           data: {
             tenant_id: tenantId, credential_id: credential.id, work_order_id: order.id,
-            yard_id: yard.id, plate, status, received_at: status === "RECEIVED" ? new Date() : null,
+            yard_id: yard.id, plate, status,
+            ...(status === "RECEIVED" ? { received_at: new Date(), received_by: receiver.id } : {}),
           },
         });
         return { callId: call.id, workOrderId: order.id };
@@ -67,6 +71,7 @@ test("04c ASSIGN: marca o chamado pela OS dentro da transação do chamador", as
         assert.equal(after.status, "DISPATCHED");
         assert.equal(after.work_order_id, workOrderId);
         assert.deepEqual(after.received_at, before.received_at);
+        assert.equal(after.received_by, before.received_by);
       }
     });
 
@@ -101,6 +106,7 @@ test("04c ASSIGN: marca o chamado pela OS dentro da transação do chamador", as
     await inTenant(async (tx) => {
       await tx.authorityRemovalRequest.deleteMany({ where: { tenant_id: tenantId } });
       await tx.workOrder.deleteMany({ where: { tenant_id: tenantId } });
+      await tx.user.deleteMany({ where: { tenant_id: tenantId } });
       await tx.authorityCredential.deleteMany({ where: { tenant_id: tenantId } });
       await tx.yard.deleteMany({ where: { tenant_id: tenantId } });
       await tx.branch.deleteMany({ where: { tenant_id: tenantId } });
