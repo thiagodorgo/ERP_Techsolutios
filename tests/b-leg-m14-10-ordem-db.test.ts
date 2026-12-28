@@ -237,6 +237,56 @@ test("ordem: executor de outra organizacao e recusado", async (t) => {
   assert.deepEqual(await snapshot(), before);
 });
 
+test("T-42/T-46 ordem: ficha adicional reaproveitada sem veículo gera uma pendência nominal", async (t) => {
+  const world = await createWorld(t);
+  const { h, a } = world;
+  const { actor, cutover, input } = await prepareOrderFixture(world);
+  const sourceTable = "veiculos_adicional";
+  const sourceKey = "91";
+  const sourceKeyRef = legacyIssueKeyRef(sourceSystem, sourceTable, sourceKey);
+  const previous = await withTenantRls(h.client, a.tenantId, async (tx) => {
+    const batch = await tx.legacyImportBatch.create({ data: {
+      tenant_id: a.tenantId, source_snapshot: input.sourceSnapshot, state: "done",
+      extractor_version: input.extractorVersion, transformer_version: input.transformerVersion,
+      dictionary_version: input.dictionaryVersion, scope: input.scope, operator_id: actor.userId,
+    } });
+    await tx.historicalRecord.create({ data: {
+      tenant_id: a.tenantId, source_system: sourceSystem, source_table: sourceTable, source_key: sourceKey,
+      import_batch_id: batch.id, record_class: "historical", period_state: "open",
+      payload_schema_version: "veiculos_adicional@1",
+      payload: { vea_id: sourceKey, vea_id_veic: "", vea_empresa: "E1" },
+    } });
+    return batch;
+  });
+
+  const reads = () => withTenantRls(h.client, a.tenantId, async (tx) => ({
+    fiche: await tx.historicalRecord.findFirstOrThrow({ where: {
+      tenant_id: a.tenantId, source_system: sourceSystem, source_table: sourceTable, source_key: sourceKey,
+    } }),
+    issues: await tx.legacyImportIssue.findMany({ where: {
+      tenant_id: a.tenantId, source_table: sourceTable, source_key_ref: sourceKeyRef,
+    } }),
+  }));
+  assert.deepEqual((await reads()).issues, []);
+
+  const service = new LegacyImportService(new LegacyImportBatchRunner(new PrismaLegacyImportRepository(h.client), () => cutover));
+  const batch = await service.run(actor, input);
+  assert.equal(batch.state, "done");
+  const closed = await reads();
+  assert.equal(closed.fiche.import_batch_id, previous.id);
+  assert.deepEqual(closed.issues.map(({ import_batch_id, source_key_ref, issue_code, severity, state, reason }) => ({
+    import_batch_id, source_key_ref, issue_code, severity, state, reason,
+  })), [{
+    import_batch_id: batch.id, source_key_ref: sourceKeyRef, issue_code: "ORPHAN_PARENT",
+    severity: "review", state: "open", reason: "ficha_adicional_sem_veiculo_no_legado (vea_id_veic)",
+  }]);
+
+  const replay = await service.run(actor, { ...input, m08People: m08Input() });
+  assert.equal(replay.state, "done");
+  assert.notEqual(replay.id, batch.id);
+  assert.deepEqual(await reads(), closed);
+});
+
 test("ordem: toda pessoa de aberto e ligada ou contada", async (t) => {
   const world = await createWorld(t);
   const { h, a } = world;
