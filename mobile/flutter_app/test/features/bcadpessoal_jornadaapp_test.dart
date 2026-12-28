@@ -19,7 +19,9 @@ import 'package:erp_techsolutions_mobile/app/router.dart';
 import 'package:erp_techsolutions_mobile/core/auth/auth_notifier.dart';
 import 'package:erp_techsolutions_mobile/core/auth/auth_repository.dart';
 import 'package:erp_techsolutions_mobile/core/auth/auth_token_storage.dart';
+import 'package:erp_techsolutions_mobile/core/network/auth_interceptor.dart';
 import 'package:erp_techsolutions_mobile/core/network/http_client.dart';
+import 'package:erp_techsolutions_mobile/core/auth/session_http_client.dart';
 import 'package:erp_techsolutions_mobile/core/auth/session_renewal.dart';
 import 'package:erp_techsolutions_mobile/core/bootstrap/bootstrap_repository.dart';
 import 'package:erp_techsolutions_mobile/core/bootstrap/bootstrap_session.dart';
@@ -77,7 +79,8 @@ class _FnAdapter implements HttpClientAdapter {
     Stream<Uint8List>? requestStream,
     Future<void>? cancelFuture,
   ) async {
-    requests.add(options);
+    // Cópia do que saiu: a renovação repete o MESMO pedido com outro token.
+    requests.add(options.copyWith(headers: Map.of(options.headers)));
     final reply = options.path == '/api/v1/auth/logout'
         ? const _Reply(200, {})
         : await handle(options);
@@ -251,19 +254,22 @@ Future<_Harness> _pumpApp(
       ...locationGateOpenOverrides,
       authTokenStorageProvider.overrideWithValue(storage),
       authRepositoryProvider.overrideWithValue(repo),
-      personalDataTransportProvider.overrideWithValue((config) {
-        final dio = createExpenseHttpClient(config)
-          ..httpClientAdapter = adapter;
-        dio.interceptors.add(
-          InterceptorsWrapper(
-            onRequest: (options, handler) {
-              patchBodies.add(options.data);
-              handler.next(options);
-            },
-          ),
-        );
-        return dio;
-      }),
+      // O mesmo cliente do produto (porta de sessão), só com a rede trocada.
+      personalDataTransportProvider.overrideWith(
+        (ref) => (config) {
+          final dio = sessionHttpClient(ref, config)
+            ..httpClientAdapter = adapter;
+          dio.interceptors.add(
+            InterceptorsWrapper(
+              onRequest: (options, handler) {
+                patchBodies.add(options.data);
+                handler.next(options);
+              },
+            ),
+          );
+          return dio;
+        },
+      ),
       mobileBootstrapRepositoryProvider.overrideWithValue(_Boot()),
       workOrderLocalStoreProvider.overrideWithValue(
         InMemoryWorkOrderLocalStore(const []),
@@ -853,6 +859,56 @@ void main() {
   // chamadas autenticadas (AuthRefreshInterceptor / renewAfterUnauthorized):
   // 401 → renova UMA vez na porta do app inteiro → repete com o token novo;
   // renovação recusada → volta ao login; nunca duas renovações em paralelo.
+
+  test('J1-1 · o PATCH dos dados pessoais usa a porta com renovação', () {
+    final container = ProviderContainer(
+      overrides: [
+        authTokenStorageProvider.overrideWithValue(InMemoryAuthTokenStorage()),
+      ],
+    );
+    addTearDown(container.dispose);
+    final dio = container.read(personalDataTransportProvider)(
+      const ApiConfig(accessToken: 'acc-1'),
+    );
+    expect(dio.interceptors.whereType<AuthRefreshInterceptor>(), hasLength(1));
+  });
+
+  test('sessão restrita: só o PATCH dos dados pessoais sai', () async {
+    final adapter = _FnAdapter((_) => const _Reply(200, {}));
+    final dio = createAuthenticatedHttpClient(
+      const ApiConfig(baseUrl: 'https://teste.local', accessToken: 'acc-1'),
+      renew: (_, _) async => const SessionDead(),
+      expire: (_) async {},
+      currentAccessToken: () => null,
+      currentEpoch: () => 0,
+      personalDataRestricted: () => true,
+    )..httpClientAdapter = adapter;
+    addTearDown(dio.close);
+
+    await dio.patch<Object?>(_patchPath, data: {'cpf': _cpf});
+    expect(adapter.requests.single.headers['Authorization'], 'Bearer acc-1');
+
+    for (final (method, path) in [
+      ('GET', _patchPath),
+      ('POST', _patchPath),
+      ('PATCH', '$_patchPath/outra'),
+      ('PATCH', '/api/v1/work-orders/os-1'),
+      ('GET', '/api/v1/work-orders'),
+    ]) {
+      await expectLater(
+        dio.request<Object?>(path, options: Options(method: method)),
+        throwsA(
+          isA<DioException>().having(
+            (e) => e.error,
+            'error',
+            isA<ApiPersonalDataRestrictedError>(),
+          ),
+        ),
+        reason: '$method $path',
+      );
+    }
+    expect(adapter.requests, hasLength(1));
+  });
 
   testWidgets(
     'J1-1 · token vencido renovável: o salvamento renova uma vez, repete com '
