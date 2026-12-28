@@ -44,11 +44,12 @@ class TelemetryFlushSummary {
 ///  - lote recusado pelo validador ou com 400 canônico → isola os itens;
 ///    só a recusa definitiva de um item autoriza removê-lo;
 ///  - 400 genérico → conserva os itens e aplica a espera persistida da fila;
+///  - sessão vencida ou trocada → interrompe o passe e mantém os itens
+///    que ainda não tiveram a resposta aplicada;
 ///  - qualquer outra coisa (rede, prazo, 401, 403, 404, 408, 409, 429, 5xx,
-///    resposta sem status, sessão vencida ou trocada; item sem resposta ou com
-///    outro status) → o item fica guardado como `failed` e tenta de novo, sem
-///    teto: falha passageira nunca apaga. A espera crescente é do
-///    `AutoSyncCoordinator`.
+///    resposta sem status; item sem resposta ou com outro status) → o item
+///    fica guardado como `failed` e tenta de novo, sem teto. A espera
+///    crescente é do `AutoSyncCoordinator`.
 class TelemetrySyncService {
   TelemetrySyncService({
     required TelemetryLocalStore store,
@@ -70,19 +71,21 @@ class TelemetrySyncService {
   final String? _userId;
   final bool Function()? _sessionStillLive;
 
+  bool get _hasLiveSession => _sessionStillLive?.call() ?? true;
+
   Future<TelemetryFlushSummary> flushTenant(String tenantId) async {
+    if (!_hasLiveSession) return const TelemetryFlushSummary();
+
     final gate = _retryGate;
     final userId = _userId;
     if (gate == null || userId == null) return _flush(tenantId);
 
     final retry = await gate.read(tenantId, userId);
+    if (!_hasLiveSession) return const TelemetryFlushSummary();
     if (retry.waiting) return const TelemetryFlushSummary(generic400: true);
-    if (_sessionStillLive?.call() == false) {
-      return const TelemetryFlushSummary();
-    }
 
     final summary = await _flush(tenantId);
-    if (_sessionStillLive?.call() != false) {
+    if (_hasLiveSession) {
       if (summary.accepted > 0 || summary.alreadyApplied > 0) {
         if (retry.minutes > 0) await gate.reset(tenantId, userId);
       } else if (summary.generic400) {
@@ -97,21 +100,27 @@ class TelemetrySyncService {
       tenantId,
       limit: maxBatchSize,
     );
-    if (pending.isEmpty) return const TelemetryFlushSummary();
+    if (pending.isEmpty || !_hasLiveSession) {
+      return const TelemetryFlushSummary();
+    }
 
     try {
-      return await _apply(pending, await _api.sendBatch(pending));
+      final results = await _api.sendBatch(pending);
+      if (!_hasLiveSession) return const TelemetryFlushSummary();
+      return await _apply(pending, results);
     } catch (error) {
-      if (error is ApiReplayDeferredError) return const TelemetryFlushSummary();
+      if (!_hasLiveSession || error is ApiReplayDeferredError) {
+        return const TelemetryFlushSummary();
+      }
       if (_isDefinitiveRefusal(error) ||
           (error is TelemetryUnidentifiedRefusal &&
               error.isolateBatch &&
               pending.length > 1)) {
         return _flushOneByOne(pending);
       }
-      await _markAllFailed(pending, error);
+      final failed = await _markAllFailed(pending, error);
       return TelemetryFlushSummary(
-        failed: pending.length,
+        failed: failed,
         generic400: error is TelemetryUnidentifiedRefusal,
       );
     }
@@ -125,11 +134,14 @@ class TelemetrySyncService {
   ) async {
     var total = const TelemetryFlushSummary();
     for (var i = 0; i < pending.length; i++) {
+      if (!_hasLiveSession) return total;
       final event = pending[i];
       try {
-        total += await _apply([event], await _api.sendBatch([event]));
+        final results = await _api.sendBatch([event]);
+        if (!_hasLiveSession) return total;
+        total += await _apply([event], results);
       } catch (error) {
-        if (error is ApiReplayDeferredError) return total;
+        if (!_hasLiveSession || error is ApiReplayDeferredError) return total;
         if (_isDefinitiveRefusal(error)) {
           await _store.remove(event.localId);
           total += const TelemetryFlushSummary(rejected: 1);
@@ -137,9 +149,8 @@ class TelemetrySyncService {
           await _markAllFailed([event], error);
           total += const TelemetryFlushSummary(failed: 1, generic400: true);
         } else {
-          final left = pending.sublist(i);
-          await _markAllFailed(left, error);
-          return total + TelemetryFlushSummary(failed: left.length);
+          final failed = await _markAllFailed(pending.sublist(i), error);
+          return total + TelemetryFlushSummary(failed: failed);
         }
       }
     }
@@ -150,11 +161,15 @@ class TelemetrySyncService {
       error is ApiServerError &&
       (error.statusCode == 400 || error.statusCode == 422);
 
-  Future<void> _markAllFailed(List<TelemetryEvent> events, Object error) async {
+  Future<int> _markAllFailed(List<TelemetryEvent> events, Object error) async {
     final mapped = _mapError(error);
+    var failed = 0;
     for (final event in events) {
       await _markFailed(event, mapped.code, mapped.safeMessage);
+      failed++;
+      if (!_hasLiveSession) break;
     }
+    return failed;
   }
 
   Future<TelemetryFlushSummary> _apply(
@@ -170,19 +185,15 @@ class TelemetrySyncService {
     var failed = 0;
 
     for (final event in sent) {
-      final result = resultMap[event.clientActionId];
-      if (result == null) {
-        // Sem resposta do servidor → retry (pode ser lote parcial/transiente).
-        await _markFailed(
-          event,
-          'MISSING_RESULT',
-          'Evento de telemetria sem resposta do servidor.',
-        );
-        failed++;
-        continue;
-      }
-
-      switch (result.status) {
+      switch (resultMap[event.clientActionId]?.status) {
+        case null:
+          // Sem resposta do servidor → retry (pode ser lote parcial/transiente).
+          await _markFailed(
+            event,
+            'MISSING_RESULT',
+            'Evento de telemetria sem resposta do servidor.',
+          );
+          failed++;
         case 'accepted':
           await _store.remove(event.localId);
           accepted++;
@@ -201,6 +212,7 @@ class TelemetrySyncService {
           );
           failed++;
       }
+      if (!_hasLiveSession) break;
     }
 
     return TelemetryFlushSummary(

@@ -935,6 +935,226 @@ void main() {
     );
   });
 
+  group('Telemetria durante troca de sessão', () {
+    const refusal = ApiServerError(statusCode: 422);
+    final first = _event(localId: 'first', clientActionId: 'action-first');
+    final second = _event(
+      localId: 'second',
+      clientActionId: 'action-second',
+      capturedAt: first.capturedAt.add(const Duration(seconds: 1)),
+      retryCount: 2,
+    );
+
+    test('T-TS-1 encerra a sessão durante a leitura da fila', () async {
+      final readStarted = Completer<void>();
+      final finishRead = Completer<void>();
+      final store = _SessionTelemetryStore(
+        [first],
+        afterRead: () {
+          readStarted.complete();
+          return finishRead.future;
+        },
+      );
+      final api = _FakeTelemetryApi();
+      var epoch = 1;
+      final capturedEpoch = epoch;
+      final service = TelemetrySyncService(
+        store: store,
+        api: api,
+        sessionStillLive: () => epoch == capturedEpoch,
+      );
+
+      final flush = service.flushTenant(_tenantId);
+      await readStarted.future;
+      epoch++;
+      finishRead.complete();
+      final summary = await flush;
+
+      expect(api.batches, isEmpty);
+      expect(store.writes, isEmpty);
+      expect(await store.eventsForTenant(_tenantId), [same(first)]);
+      expect(summary.purged, 0);
+      expect(summary.failed, 0);
+    });
+
+    for (final (name, error) in [
+      ('resposta parcial', null),
+      ('recusa do lote', refusal),
+      ('falha de rede', const ApiNetworkError()),
+      ('400 genérico', const TelemetryUnidentifiedRefusal()),
+    ]) {
+      test('T-TS-2 ignora $name depois de encerrar a sessão', () async {
+        TelemetryRetryGate? gate;
+        if (error is TelemetryUnidentifiedRefusal) {
+          FlutterSecureStorage.setMockInitialValues({});
+          gate = TelemetryRetryGate(clock: () => DateTime.utc(2026, 12, 28));
+          await gate.postpone(_tenantId, 'outro-titular', 0);
+        }
+        final started = Completer<void>();
+        final reply = Completer<List<TelemetrySyncResult>>();
+        final store = _SessionTelemetryStore([first, second]);
+        final api = _FakeTelemetryApi(
+          responder: (events) {
+            if (events.length == 1) return [];
+            started.complete();
+            return reply.future;
+          },
+        );
+        var live = true;
+        final service = TelemetrySyncService(
+          store: store,
+          api: api,
+          retryGate: gate,
+          userId: 'titular',
+          sessionStillLive: () => live,
+        );
+
+        final flush = service.flushTenant(_tenantId);
+        await started.future;
+        live = false;
+        if (error == null) {
+          reply.complete([
+            TelemetrySyncResult(
+              clientActionId: first.clientActionId,
+              status: 'accepted',
+            ),
+          ]);
+        } else {
+          reply.completeError(error);
+        }
+        final summary = await flush;
+
+        expect(api.batches, [
+          [first, second],
+        ]);
+        expect(store.writes, isEmpty);
+        expect(await store.eventsForTenant(_tenantId), [
+          same(first),
+          same(second),
+        ]);
+        expect(summary.purged, 0);
+        expect(summary.failed, 0);
+        if (gate != null) {
+          expect(await gate.read(_tenantId, 'titular'), (
+            minutes: 0,
+            waiting: false,
+          ));
+          expect((await gate.read(_tenantId, 'outro-titular')).waiting, isTrue);
+          final nextApi = _FakeTelemetryApi();
+          final next = TelemetrySyncService(
+            store: store,
+            api: nextApi,
+            retryGate: gate,
+            userId: 'titular',
+            sessionStillLive: () => true,
+          );
+          expect((await next.flushTenant(_tenantId)).accepted, 2);
+          expect(nextApi.batches, [
+            [first, second],
+          ]);
+        }
+      });
+    }
+
+    for (final (name, endSession, rejectItem) in [
+      ('conserva o item com resposta tardia', true, false),
+      ('conserva o item com recusa tardia', true, true),
+      ('sessão viva aplica a recusa e continua o fallback', false, true),
+    ]) {
+      test('T-TS-3 $name', () async {
+        final started = Completer<void>();
+        final reply = Completer<List<TelemetrySyncResult>>();
+        final store = _SessionTelemetryStore([first, second]);
+        final api = _FakeTelemetryApi(
+          responder: (events) {
+            if (events.length > 1) throw refusal;
+            if (events.single == first) {
+              started.complete();
+              return reply.future;
+            }
+            return [
+              TelemetrySyncResult(
+                clientActionId: second.clientActionId,
+                status: 'already_applied',
+              ),
+            ];
+          },
+        );
+        var live = true;
+        final service = TelemetrySyncService(
+          store: store,
+          api: api,
+          sessionStillLive: () => live,
+        );
+
+        final flush = service.flushTenant(_tenantId);
+        await started.future;
+        live = !endSession;
+        if (rejectItem) {
+          reply.completeError(refusal);
+        } else {
+          reply.complete([
+            TelemetrySyncResult(
+              clientActionId: first.clientActionId,
+              status: 'accepted',
+            ),
+          ]);
+        }
+        final summary = await flush;
+
+        expect(api.batches, [
+          [first, second],
+          [first],
+          if (live) [second],
+        ]);
+        expect(store.writes, live ? ['remove:first', 'remove:second'] : []);
+        expect(await store.eventsForTenant(_tenantId), [
+          if (!live) ...[same(first), same(second)],
+        ]);
+        expect(summary.rejected, live ? 1 : 0);
+        expect(summary.alreadyApplied, live ? 1 : 0);
+        expect(summary.accepted, 0);
+        expect(summary.failed, 0);
+      });
+    }
+
+    for (final failBatch in [false, true]) {
+      final write = failBatch ? 'failed' : 'remove';
+      test('interrompe depois da primeira escrita ($write)', () async {
+        final writing = Completer<void>();
+        final finishWrite = Completer<void>();
+        final store = _SessionTelemetryStore(
+          [first, second],
+          afterWrite: () {
+            if (writing.isCompleted) return Future<void>.value();
+            writing.complete();
+            return finishWrite.future;
+          },
+        );
+        final api = _FakeTelemetryApi(
+          error: failBatch ? const ApiNetworkError() : null,
+        );
+        var live = true;
+        final service = TelemetrySyncService(
+          store: store,
+          api: api,
+          sessionStillLive: () => live,
+        );
+
+        final flush = service.flushTenant(_tenantId);
+        await writing.future;
+        live = false;
+        finishWrite.complete();
+        final summary = await flush;
+
+        expect(store.writes, ['$write:first']);
+        expect((await store.eventsForTenant(_tenantId)).last, same(second));
+        expect(summary.accepted, failBatch ? 0 : 1);
+        expect(summary.failed, failBatch ? 1 : 0);
+      });
+    }
+  });
+
   group('PR-13 sinal de rede', () {
     test('25. connectivity → signalType (wifi/mobile/none)', () {
       expect(mapConnectivityToSignal([_wifi]), TelemetrySignalType.wifi);
@@ -1130,10 +1350,43 @@ class _GatedDeviceLocationProvider implements DeviceLocationProvider {
   }
 }
 
+class _SessionTelemetryStore extends InMemoryTelemetryLocalStore {
+  _SessionTelemetryStore(super.seed, {this.afterRead, this.afterWrite});
+
+  final Future<void> Function()? afterRead;
+  final Future<void> Function()? afterWrite;
+  final List<String> writes = [];
+
+  @override
+  Future<List<TelemetryEvent>> pendingForTenant(
+    String tenantId, {
+    int limit = 50,
+  }) async {
+    final events = await super.pendingForTenant(tenantId, limit: limit);
+    await afterRead?.call();
+    return events;
+  }
+
+  @override
+  Future<void> remove(String localId) async {
+    writes.add('remove:$localId');
+    await super.remove(localId);
+    await afterWrite?.call();
+  }
+
+  @override
+  Future<void> markFailedIfPresent(TelemetryEvent event) async {
+    writes.add('failed:${event.localId}');
+    await super.markFailedIfPresent(event);
+    await afterWrite?.call();
+  }
+}
+
 class _FakeTelemetryApi implements TelemetryApi {
   _FakeTelemetryApi({this.responder, this.error});
 
-  final List<TelemetrySyncResult> Function(List<TelemetryEvent>)? responder;
+  final FutureOr<List<TelemetrySyncResult>> Function(List<TelemetryEvent>)?
+  responder;
   final Object? error;
   final List<List<TelemetryEvent>> batches = [];
 
