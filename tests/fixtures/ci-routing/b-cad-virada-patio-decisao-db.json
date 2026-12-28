@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-cad-virada-patio-decisao-db.test.ts",
+  "destination": "postgres",
+  "reason": "T-17 confere no PostgreSQL a decisão anterior, a repetição por mapa e a reversão transacional quando o banco recusa a auditoria."
+}
