@@ -54,3 +54,29 @@ try {
 } finally {
   test.after(() => new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve())));
 }
+
+test("T-22 aplicativo completo mantém a Frota fechada para operador", async () => {
+  const [{ createApp }, { CoreSaasRegistry }, { MemoryCoreSaasAdapter }, { InMemoryCoreSaasStore }] = await Promise.all([
+    import("../src/app.js"), import("../src/modules/core-saas/services/core-saas.service.js"),
+    import("../src/modules/core-saas/services/memory-core-saas.adapter.js"), import("../src/modules/core-saas/store/core-saas.store.js"),
+  ]);
+  const core = new CoreSaasRegistry(new InMemoryCoreSaasStore());
+  for (const modules of [["work_orders"], ["work_orders", "fleet"]]) {
+    const tenant = core.createTenant({ name: "Organizacao teste", modules });
+    const person = core.createUser({ tenantId: tenant.id, name: "Operador", email: `${randomUUID()}@example.test`, roles: ["operator"] });
+    const fullServer = createApp(new MemoryCoreSaasAdapter(core)).listen(0, "127.0.0.1");
+    await new Promise<void>((resolve) => fullServer.once("listening", resolve));
+    const url = `http://127.0.0.1:${(fullServer.address() as AddressInfo).port}/api/v1`;
+    const auth = { "x-tenant-id": tenant.id, "x-user-id": person.id, "x-role": "operator" };
+    try {
+      const options = await fetch(`${url}/work-orders/vehicle-options`, { headers: auth });
+      assert.equal(options.status, 200);
+      for (const path of ["/vehicles", "/vehicles/00000000-0000-4000-8000-000000000001", "/fuel-logs", "/maintenance-orders", "/fines", "/insurance-policies", "/vehicle-damages", "/purchase-orders"]) {
+        const response = await fetch(`${url}${path}`, { headers: auth });
+        assert.equal(response.status, 403, path);
+      }
+    } finally {
+      await new Promise<void>((resolve, reject) => fullServer.close((error) => error ? reject(error) : resolve()));
+    }
+  }
+});
