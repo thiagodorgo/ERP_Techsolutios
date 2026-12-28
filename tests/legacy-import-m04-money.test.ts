@@ -51,6 +51,8 @@ test("T-08C-CANDIDATO estado terminal na primeira carga permanece histórico", a
     assert.equal(decision.kind, "history", state);
     if (decision.kind === "history") assert.equal(decision.sourceKey, "42");
   }
+  const divergente = decide(plan, origem, { ...contaAberta, ct_id: "43" }, { accountState: { state: "closed", isTest: false } });
+  assert.deepEqual(divergente, { kind: "hold", sourceKey: "42", motive: "par_incompleto", unprovenKey: true });
   // Encerrado que continua encerrado num retrato novo não é reapresentação: permanece histórico.
   const replays = decide(plan, origem, contaAberta, { accountState: { state: "closed", isTest: false } }, { recordClass: "historical" });
   assert.equal(replays.kind, "history");
@@ -90,25 +92,23 @@ test("T-08C-CANDIDATO prova ou estado ausentes preservam a origem em espera, sem
   const naoCanonico = decide(plan, origem, contaAberta, { accountState: { state: "ABERTA", isTest: false } });
   assert.equal(naoCanonico.kind, "hold");
   if (naoCanonico.kind === "hold") assert.equal(naoCanonico.motive, "status_desconhecido");
-  // Nome e valor não decidem estado: linha com cara de encerrada e estado aberto comprovado é candidata.
-  const caraDeEncerrada = decide(plan, origem, { ...contaAberta, ct_nome: "CANCELADA", ct_canc: "S", ct_valor: "0,00" }, provaAberto);
+  // Nome e marca de cancelamento não decidem estado: linha com cara de encerrada e estado aberto comprovado é candidata.
+  const caraDeEncerrada = decide(plan, origem, { ...contaAberta, ct_nome: "CANCELADA", ct_canc: "S" }, provaAberto);
   assert.equal(caraDeEncerrada.kind, "candidate");
-  if (caraDeEncerrada.kind === "candidate") assert.equal(caraDeEncerrada.cents, 0n);
+  if (caraDeEncerrada.kind === "candidate") assert.equal(caraDeEncerrada.cents, 123456n);
 });
 
 test("T-08C-CANDIDATO preserva os centavos exatos do candidato e recusa valor que não é exato", async () => {
   const decide = await porta();
-  // Valor além de 2^53 conserva o centavo inteiro exato, sem passar por double.
-  const grande = decide(plan, origem, { ...contaAberta, ct_valor: "9007199254740993,21" }, provaAberto);
-  assert.equal(grande.kind, "candidate");
-  if (grande.kind === "candidate") assert.equal(grande.cents, 900719925474099321n);
-  const minimo = decide(plan, origem, { ...contaAberta, ct_valor: "0,05" }, provaAberto);
-  assert.equal(minimo.kind, "candidate");
-  if (minimo.kind === "candidate") assert.equal(minimo.cents, 5n);
-  // A porta preserva o centavo exato; a semântica do sinal pertence ao contrato integrado do executor posterior.
-  const negativo = decide(plan, origem, { ...contaAberta, ct_valor: "-0,01" }, provaAberto);
-  assert.equal(negativo.kind, "candidate");
-  if (negativo.kind === "candidate") assert.equal(negativo.cents, -1n);
+  for (const ct_valor of ["0,00", "-0,01", "10000000000,00", "9007199254740993,21"]) {
+    assert.deepEqual(decide(plan, origem, { ...contaAberta, ct_valor }, provaAberto),
+      { kind: "hold", sourceKey: "42", motive: "valor_invalido" }, ct_valor);
+  }
+  for (const [ct_valor, cents] of [["0,01", 1n], ["0,05", 5n], ["9999999999,99", 999999999999n]] as const) {
+    const decision = decide(plan, origem, { ...contaAberta, ct_valor }, provaAberto);
+    assert.equal(decision.kind, "candidate");
+    if (decision.kind === "candidate") assert.equal(decision.cents, cents);
+  }
   // Sujeira de milhar não é valor exato.
   const sujo = decide(plan, origem, { ...contaAberta, ct_valor: "1,234" }, provaAberto);
   assert.equal(sujo.kind, "hold");

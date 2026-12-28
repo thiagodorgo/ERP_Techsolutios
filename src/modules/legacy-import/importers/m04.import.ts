@@ -4,6 +4,7 @@
 // `m04_<motivo>`, sanitizado — nunca valor pessoal, chave crua ou caminho.
 import { createHash } from "node:crypto";
 
+import { MAX_AMOUNT_CENTAVOS } from "../../financial-titles/financial-title.installments.js";
 import { planFinancialInstitutionImport } from "../../financial-institutions/financial-institution.importer.js";
 import { parseOptionalDocument, parseOptionalEmail, parseOptionalPhone } from "../../customers/customer.validators.js";
 import { CustomerError } from "../../customers/customer.types.js";
@@ -345,10 +346,10 @@ export function decideM04AccountCandidate(
   if (!stateProof) return hold("status_desconhecido");
   const classification = classifyLegacyM04Row({ table: origin.table, state: stateProof.state, isTest: stateProof.isTest });
   if (classification === "hold") return hold(stateProof.isTest ? "linha_de_teste" : "status_desconhecido");
-  if (classification === "history") return { kind: "history", sourceKey: origin.sourceKey };
-  if (priorArchive?.recordClass === "historical") return hold("encerrado_reaparece_aberto");
   const ctId = row.ct_id;
   if ((typeof ctId !== "string" && !Number.isSafeInteger(ctId)) || String(ctId) !== origin.sourceKey) return hold("par_incompleto", true);
+  if (classification === "history") return { kind: "history", sourceKey: origin.sourceKey };
+  if (priorArchive?.recordClass === "historical") return hold("encerrado_reaparece_aberto");
   const projection = projectLegacyM04AccountRow(plan, row);
   if (projection.kind === "hold") {
     if (projection.reason === "unknown_table") throw new Error("legacy_m04_unknown_table:contas");
@@ -356,7 +357,9 @@ export function decideM04AccountCandidate(
       : projection.reason === "unknown_column" ? "campo_desconhecido" : "valor_invalido");
   }
   const amount = projection.amount;
-  if (!amount || amount.kind !== "ready") return hold("valor_invalido");
+  if (!amount || amount.kind !== "ready" || amount.cents <= 0n || amount.cents > BigInt(MAX_AMOUNT_CENTAVOS)) {
+    return hold("valor_invalido");
+  }
   const bankRef = typeof row.ct_banco === "string" ? row.ct_banco.trim() : "";
   if (!bankRef) return hold("par_incompleto");
   const producer = proof?.accountProducer;
