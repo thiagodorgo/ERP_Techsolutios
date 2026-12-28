@@ -20,6 +20,7 @@ import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
 import { canAccessExitQueue } from "../../../../layouts/appSidebarNav";
 import { useAuth } from "../../../../providers/AuthProvider";
 import { usePermissions } from "../../../../providers/PermissionProvider";
+import { QrLabelPrintAction } from "../qr-label/QrLabelPrintAction";
 import { useTenantContext } from "../../../../providers/TenantProvider";
 import { useScreenAppearance } from "../../../appearance";
 import { useNavigationMenu } from "../../../navigation/useNavigationMenu";
@@ -844,6 +845,7 @@ function ProcessRowDetail({
             Corrigir dados
           </Link>
         ) : null}
+        <QrLabelPrintAction processId={process.id} plate={process.vehiclePlate} />
         <span className="pat-ab-detail-note">Ações conforme o seu perfil</span>
       </div>
     </div>
