@@ -55,6 +55,27 @@ test("T-05E-03 os dias do prazo contam da hora do servidor; sem ela, a tela não
   await semHora.unmount();
 });
 
+test("T-05E-03 prazo que virou o dia depois do cálculo do servidor aparece vencido, no texto e na situação", async () => {
+  // O servidor calculou "no prazo" às 23:59 e respondeu à 00:00 do dia seguinte, em São Paulo.
+  const virou = obrigacao("ap1", "OPEN", "2091-05-10T23:59:59.999-03:00");
+  let date = "Fri, 11 May 2091 03:00:01 GMT";
+  servidor((call) => (call.path.includes("presentations") ? { body: { items: call.query.get("page_size") === "1" ? [] : [virou], total: 1 }, headers: { date } } : null));
+  const alvo = { page: ApresentacoesPage, route: "/patios/apresentacoes", permissions: ["presentation:read"] };
+  const tela = await montar(alvo);
+  celula(tela, "ap1", /10\/05\/2091 · vencida há 1 dia/);
+  celula(tela, "ap1", /Vencida/);
+  assert.doesNotMatch(text(tela.row("ap1")!), /no prazo|-1/i);
+  await tela.press(tela.row("ap1"), "linha");
+  assert.match(text(tela.details()[0]!), /Vencida/);
+  assert.doesNotMatch(text(tela.details()[0]!), /no prazo/i);
+  await tela.unmount();
+  date = "Fri, 11 May 2091 02:59:59 GMT";
+  const antes = await montar(alvo);
+  celula(antes, "ap1", /vence hoje/);
+  celula(antes, "ap1", /No prazo/);
+  await antes.unmount();
+});
+
 const reboque = (id: string, plate: string, authorizationStatus: string, authorizedUntil: string | null) => ({ id, plate, kind: "RAMPA", supplierId: "forn-1", yardId: "yard-1", isActive: true, branchId: null, createdAt: "2026-09-03T12:00:00.000Z", authorizedUntil, authorizationStatus });
 const REBOQUES = [
   reboque("r1", "VIG1A11", "VALID", "2031-05-20T23:59:59.999-03:00"), reboque("r2", "VEN2B22", "EXPIRED", "2026-02-10T23:59:59.999-03:00"), reboque("r3", "SEM3C33", "NONE", null),

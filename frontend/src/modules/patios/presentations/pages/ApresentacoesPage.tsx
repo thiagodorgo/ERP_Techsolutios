@@ -6,7 +6,7 @@ import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
 import { ApresentacoesView, type ApresentacoesViewModel } from "../components/ApresentacoesView";
 import { PresentationActions } from "../components/PresentationActions";
 import { DETAIL_COLUMNS, PresentationHistory } from "../components/PresentationHistory";
-import { formatInstantDate, formatInstantDateTime, presentationDueLabel, presentationNotificationDetail, presentationVehicleLabel, readTarget, presentationStateTone, STATE_LABELS } from "../presentations.adapter";
+import { formatInstantDate, formatInstantDateTime, presentationDueLabel, presentationNotificationDetail, presentationVehicleLabel, readTarget, presentationState, presentationStateTone, STATE_LABELS } from "../presentations.adapter";
 import type { PresentationItem, PresentationTarget } from "../presentations.types";
 import { usePresentations } from "../usePresentations";
 
@@ -26,10 +26,10 @@ export function ApresentacoesPage() {
   useEffect(() => { if (status === "forbidden") setOpenKey(null); }, [status]);
   const write = (next: { bloco?: PresentationTarget | null; pagina?: number }) => { const params = new URLSearchParams(searchParams); const put = (key: string, value: string | null) => value ? params.set(key, value) : params.delete(key); if ("bloco" in next) put("bloco", next.bloco ?? null); put("pagina", next.pagina && next.pagina > 1 ? String(next.pagina) : null); setOpenKey(null); setSearchParams(params, { replace: true }); };
   const renderDetail = (item: PresentationItem) => {
-    const tone = presentationStateTone(item);
+    const tone = presentationStateTone(item, list.serverNow);
     return <div className="pat-ab-detail-content">
       <div className="pat-ab-detail-grid" style={DETAIL_COLUMNS}>
-        <div className="pat-ab-detail-col"><Field label="Placa">{item.vehicle.plate ?? "sem placa"}</Field><Field label="Veículo">{presentationVehicleLabel(item.vehicle)}</Field><Field label="Situação"><StatusPill sm label={STATE_LABELS[item.state]} bg={tone.bg} fg={tone.fg} dot={tone.fg} /></Field></div>
+        <div className="pat-ab-detail-col"><Field label="Placa">{item.vehicle.plate ?? "sem placa"}</Field><Field label="Veículo">{presentationVehicleLabel(item.vehicle)}</Field><Field label="Situação"><StatusPill sm label={STATE_LABELS[presentationState(item, list.serverNow)]} bg={tone.bg} fg={tone.fg} dot={tone.fg} /></Field></div>
         <div className="pat-ab-detail-col"><Field label="Prazo de apresentação">{`${formatInstantDate(item.dueAt)} · ${presentationDueLabel(item, list.serverNow)}`}</Field>{item.presentedAt ? <Field label="Apresentado em">{formatInstantDateTime(item.presentedAt)}</Field> : null}{item.voidedAt ? <><Field label="Anulada em">{formatInstantDateTime(item.voidedAt)}</Field><Field label="Motivo">{item.voidReason ?? "—"}</Field></> : null}</div>
         <div className="pat-ab-detail-col"><Field label="Notificação">{presentationNotificationDetail(item.notification)}</Field></div>
       </div>
