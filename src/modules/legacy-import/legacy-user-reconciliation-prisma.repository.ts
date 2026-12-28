@@ -204,9 +204,10 @@ async function evaluateEmailOwnership(tx: Prisma.TransactionClient, tenantId: st
   const targetUserId = deterministicLegacyUserId(tenantId, decision.sourceKey);
   const emailOwner = await findEmailOwner(tx, tenantId, decision.normalizedEmail!);
   if (emailOwner && emailOwner.id !== targetUserId) {
+    const reason = "email_conflicts_with_current_user";
     return {
       status: "identity_pending" as const,
-      reason: "email_conflicts_with_current_user",
+      reason,
       nextAction: "review_identity",
       targetUserId: null,
     };
