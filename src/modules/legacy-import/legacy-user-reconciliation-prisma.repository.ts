@@ -8,8 +8,8 @@ import { legacyIssueKeyRef, upsertLegacyImportIssuePreservingReasons } from "./l
 import {
   decideCutoverUser,
   deterministicLegacyUserId,
-  legacyUserPermissionReview,
   legacyUserPermissionSheet,
+  legacyUserReviewState,
   type LegacyUserDecision,
 } from "./legacy-user-reconciliation.js";
 
@@ -59,13 +59,18 @@ export class PrismaLegacyUserReconciliationRepository {
         where: { tenant_id: tenantId, source_system: LEGACY_ARCHIVE_SOURCE_SYSTEM, source_table: "usuarios", source_key: input.decision.sourceKey },
       });
       if (cutover) return persistCutoverUser(tx, tenantId, input, existing);
-      const review = await findBlockingUserReview(tx, tenantId, input, existing);
-      if (review) {
-        if (existing?.status === "authority_review" && existing.import_batch_id === review.import_batch_id) return existing;
-        return review;
+      const review = await reconcileUserReview(tx, tenantId, input, existing, input.decision.status === "authority_review");
+      if (review.blocking) {
+        if (existing?.status === "authority_review" && existing.import_batch_id === review.blocking.import_batch_id) return existing;
+        return review.blocking;
       }
-      // O M11 reaproveita apenas a chave de uma virada antiga sem usuário vinculado.
-      if (existing && (existing.user_id !== null || !(await isCutoverBatch(tx, tenantId, existing.import_batch_id)))) return existing;
+      // Uma decisão M11 em espera pode avançar com a ficha corrigida. A virada antiga
+      // só cede a chave ao M11 quando ainda não tem usuário vinculado.
+      const completesM11 = input.decision.status === "awaiting_invitation" && existing !== null &&
+        (existing.status === "authority_review" || existing.status === "identity_pending" ||
+          existing.status === "permission_pending" || existing.status === "scope_pending");
+      if (existing && (existing.user_id !== null ||
+        (!completesM11 && !(await isCutoverBatch(tx, tenantId, existing.import_batch_id))))) return existing;
 
       const { status, reason, nextAction, targetUserId } = await evaluateEmailOwnership(tx, tenantId, input.decision);
       const historicalId = await preserveHistoricalUser(tx, tenantId, input, targetUserId !== null);
@@ -87,7 +92,9 @@ export class PrismaLegacyUserReconciliationRepository {
         created_by: input.actorUserId ?? null,
         updated_by: input.actorUserId ?? null,
       };
-      if (status === "authority_review") await ensureAuthorityIssue(tx, tenantId, input, input.importBatchId, reason);
+      if (status === "authority_review" && review.needsIssue) {
+        await ensureAuthorityIssue(tx, tenantId, input, input.importBatchId, reason);
+      }
       if (existing) {
         return tx.legacyUserReconciliation.update({
           where: { tenant_id_id: { tenant_id: tenantId, id: existing.id } },
@@ -132,9 +139,10 @@ async function persistCutoverUser(
   const saved = receipt ? cutoverReceipt.parse(receipt.metadata) : null;
   if (saved && saved.fingerprint !== fingerprint) throw new Error("legacy_user_cutover_replay_divergence");
 
-  const review = await findBlockingUserReview(tx, tenantId, input, reconciliation);
-  if (review) return review;
-  if (saved) return saved.result;
+  const review = await reconcileUserReview(tx, tenantId, input, reconciliation, origin.isAuthority || origin.status === "authority_review");
+  if (review.blocking) return review.blocking;
+  const completesReview = review.approved && origin.status === "awaiting_invitation";
+  if (saved && (saved.result?.status !== "authority_review" || !completesReview)) return saved.result;
 
   const mapOrigin = {
     tenant_id: tenantId,
@@ -149,7 +157,7 @@ async function persistCutoverUser(
     where: { ...mapOrigin, import_batch_id: input.importBatchId },
     select: { target_id: true },
   });
-  if (reconciliation?.import_batch_id === input.importBatchId || previousHold || previousMap) {
+  if (!saved && (reconciliation?.import_batch_id === input.importBatchId || previousHold || previousMap)) {
     throw new Error("legacy_user_cutover_replay_unverifiable");
   }
 
@@ -164,20 +172,21 @@ async function persistCutoverUser(
     where: { tenant_id_id: { tenant_id: tenantId, id: targetUserId } },
     select: { id: true },
   }))?.id ?? null;
-  const emailOwner = existingUserId === null && !origin.isAuthority &&
+  const emailOwner = existingUserId === null && (!origin.isAuthority || completesReview) &&
     origin.status === "awaiting_invitation" ? await findEmailOwner(tx, tenantId, origin.normalizedEmail!) : null;
 
   const outcome = decideCutoverUser({
     origin, targetUserId, existingUserId, emailOwnerId: emailOwner?.id ?? null,
     previousHoldReason: null,
+    hasIndividualReview: completesReview,
   });
 
   let result: CutoverUserResult | null = null;
   const linked = outcome.kind === "existing_user" || outcome.kind === "create_user";
-  await preserveHistoricalUser(tx, tenantId, input, linked);
+  if (!saved || (linked && existingUserId === null)) await preserveHistoricalUser(tx, tenantId, input, linked);
   if (outcome.kind === "existing_user" || outcome.kind === "create_user") {
     const userId = outcome.kind === "create_user" ? await createLegacyUser(tx, tenantId, input, outcome.userId) : outcome.userId;
-    await closeCutoverHolds(tx, tenantId, input, userId);
+    if (!saved || existingUserId === null) await closeCutoverHolds(tx, tenantId, input, userId);
     result = {
       import_batch_id: input.importBatchId,
       status: "awaiting_invitation",
@@ -186,7 +195,7 @@ async function persistCutoverUser(
       user_id: userId,
     };
   }
-  if (outcome.kind === "hold" || outcome.kind === "authority_review") {
+  if (outcome.kind === "hold" || (outcome.kind === "authority_review" && review.needsIssue)) {
     await upsertLegacyImportIssuePreservingReasons(tx, {
       tenantId,
       importBatchId: input.importBatchId,
@@ -196,7 +205,7 @@ async function persistCutoverUser(
   }
   if (outcome.kind === "authority_review") result = authorityReviewResult(input.importBatchId, outcome.reason);
 
-  await tx.auditLog.create({
+  if (!saved) await tx.auditLog.create({
     data: {
       id: receiptId,
       tenant_id: tenantId,
@@ -338,23 +347,23 @@ async function ensureAuthorityIssue(
   });
 }
 
-async function findBlockingUserReview(
+async function reconcileUserReview(
   tx: Prisma.TransactionClient,
   tenantId: string,
   input: PersistLegacyUserDecisionInput,
   existing: LegacyUserReconciliation | null,
-): Promise<CutoverUserResult | null> {
+  requiresReview: boolean,
+) {
   const { sourceKey, normalizedEmail, historicalPayload } = input.decision;
   const sourceRef = cutoverHoldKey(tenantId, input).source_key_ref;
   const userCode = String(historicalPayload.us_cod ?? "").trim() || null;
   const reviews = await tx.$queryRaw<Array<{
+    id: string;
     import_batch_id: string;
     reason: string;
     source_key_ref: string;
     state: string;
-    resolved_by: string | null;
-    resolved_at: Date | null;
-    permission_review: unknown;
+    decisions: unknown[];
   }>>`
     WITH origin_maps AS (
       SELECT m.source_key, m.target_id, u.document_key
@@ -375,15 +384,18 @@ async function findBlockingUserReview(
         OR related.document_key = current_map.document_key
       WHERE current_map.source_key = ${sourceKey}
     )
-    SELECT i.import_batch_id, i.reason, i.source_key_ref, i.state, i.resolved_by, i.resolved_at,
-      (
-        SELECT a.metadata->'permission_review' FROM audit_logs a
+    SELECT i.id, i.import_batch_id, i.reason, i.source_key_ref, i.state,
+      COALESCE((
+        SELECT jsonb_agg(jsonb_build_object(
+          'source_key_ref', a.metadata->'permission_review'->>'source_key_ref',
+          'decided_at', a.metadata->'permission_review'->>'decided_at',
+          'actor_user_id', a.actor_user_id,
+          'review', a.metadata->'permission_review'
+        ) ORDER BY a.created_at DESC, a.id DESC) FROM audit_logs a
         WHERE a.tenant_id = i.tenant_id AND a.entity = 'legacy_import_issue' AND a.entity_id = i.id::text
-          AND a.action = 'legacy_import.issue.decided' AND a.actor_user_id = i.resolved_by
-          AND a.metadata->>'next_state' = 'resolved'
-        ORDER BY a.created_at DESC, a.id DESC
-        LIMIT 1
-      ) AS permission_review
+          AND a.action = 'legacy_import.issue.decided' AND a.actor_user_id IS NOT NULL
+          AND a.metadata->>'next_state' = 'resolved' AND a.metadata ? 'permission_review'
+      ), '[]'::jsonb) AS decisions
     FROM legacy_import_issues i
     WHERE i.tenant_id = ${tenantId}::uuid AND i.source_table = 'usuarios'
       AND i.issue_code = 'hold_missing_criteria' AND i.severity = 'review'
@@ -395,29 +407,51 @@ async function findBlockingUserReview(
     ORDER BY i.created_at, i.id
     FOR UPDATE OF i
   `;
-  // Uma reconciliação M11 antiga pode anteceder a criação da fila de decisão.
-  // Uma ficha já decidida também é evidência: valide-a antes de pedir outra revisão.
-  if (existing?.status === "authority_review" && !reviews.some((row) => row.source_key_ref === sourceRef)) {
-    await ensureAuthorityIssue(tx, tenantId, input, existing.import_batch_id, existing.reason);
-    return authorityReviewResult(existing.import_batch_id, existing.reason);
-  }
-  const recordedReview = z.intersection(legacyUserPermissionReview, z.object({
-    source_key_ref: z.string(),
-    decided_at: z.string(),
-  }));
-  const sheet = legacyUserPermissionSheet(input.decision);
-  const currentPermissions = new Set(sheet.permissions);
-  const blockingReview = reviews.find((review) => {
-    if (review.state !== "resolved" || !review.resolved_by || !review.resolved_at) return true;
-    const recorded = recordedReview.safeParse(review.permission_review);
-    if (!recorded.success) return true;
-    const { source_key_ref, decided_at, sheet_version, permissions } = recorded.data;
-    return review.source_key_ref !== sourceRef || source_key_ref !== sourceRef ||
-      decided_at !== review.resolved_at.toISOString() || sheet_version !== sheet.version ||
-      permissions.length !== currentPermissions.size ||
-      permissions.some(({ key }) => !currentPermissions.has(key));
+  const ownReviews = reviews.filter((row) => row.source_key_ref === sourceRef);
+  const pending = ownReviews.find((row) => row.state === "open") ?? ownReviews[0];
+  const legacyReview = existing?.status === "authority_review" ? existing : null;
+  const origin = input.decision;
+  const sheet = {
+    ...legacyUserPermissionSheet(origin),
+    complete: origin.name !== null && origin.normalizedEmail !== null &&
+      origin.organizationMappingVersion !== null && origin.mappedRoleKeys.length > 0,
+    meetsCriteria: origin.status === "awaiting_invitation",
+  };
+  const state = legacyUserReviewState({
+    sheet, sourceRef,
+    decisions: ownReviews.flatMap((row) => row.decisions),
+    requiresReview: requiresReview || pending !== undefined || legacyReview !== null,
+    issueState: pending?.state ?? null,
+    linked: existing?.user_id != null,
   });
-  return blockingReview ? authorityReviewResult(blockingReview.import_batch_id, blockingReview.reason) : null;
+
+  if (state.queue === "create" && legacyReview) {
+    await ensureAuthorityIssue(tx, tenantId, input, legacyReview.import_batch_id, legacyReview.reason);
+  } else if (state.queue === "reopen" && pending) {
+    await tx.legacyImportIssue.updateMany({
+      where: { tenant_id: tenantId, id: pending.id, state: pending.state },
+      data: { state: "open", resolution_note: null, resolved_by: null, resolved_at: null, updated_by: input.actorUserId ?? null },
+    });
+  } else if (state.queue === "close" && pending && state.decision) {
+    await tx.legacyImportIssue.updateMany({
+      where: { tenant_id: tenantId, id: pending.id, state: "open" },
+      data: {
+        state: "resolved",
+        resolution_note: "Decisão individual já registrada para esta ficha.",
+        resolved_by: state.decision.actor_user_id,
+        resolved_at: new Date(state.decision.decided_at),
+        updated_by: input.actorUserId ?? null,
+      },
+    });
+  }
+  const alias = reviews.find((row) => row.source_key_ref !== sourceRef);
+  const approved = "decision" in state && state.decision !== undefined;
+  const blocking = (approved ? null : pending ?? legacyReview) ?? alias;
+  return {
+    blocking: blocking ? authorityReviewResult(blocking.import_batch_id, blocking.reason) : null,
+    approved,
+    needsIssue: state.queue === "create" && legacyReview === null,
+  };
 }
 
 async function closeCutoverHolds(

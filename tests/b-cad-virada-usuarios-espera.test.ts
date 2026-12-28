@@ -4,6 +4,7 @@ import test from "node:test";
 import type { Prisma, PrismaClient } from "@prisma/client";
 
 import { LEGACY_ARCHIVE_SOURCE_SYSTEM } from "../src/modules/legacy-archive/legacy-archive.types.js";
+import { PrismaLegacyImportIssueRepository } from "../src/modules/legacy-import/legacy-import-issues-prisma.repository.js";
 import { legacyIssueKeyRef } from "../src/modules/legacy-import/legacy-import-issues.service.js";
 import { resolveLegacyPermissionMapping } from "../src/modules/legacy-import/legacy-permission-mapping.js";
 import { PrismaLegacyUserReconciliationRepository } from "../src/modules/legacy-import/legacy-user-reconciliation-prisma.repository.js";
@@ -11,6 +12,7 @@ import {
   decideCutoverUser,
   deterministicLegacyUserId,
   legacyUserPermissionSheet,
+  legacyUserReviewState,
   LEGACY_USER_COLUMNS,
   LEGACY_USER_RECONCILIATION_STATUSES,
   reconcileLegacyUser,
@@ -32,7 +34,7 @@ function cutoverAuditStore() {
       findFirst: async ({ where }: Prisma.AuditLogFindFirstArgs) =>
         rows.find((row) => row.id === where?.id && row.tenant_id === where?.tenant_id && row.action === where?.action) ?? null,
       create: async ({ data }: { data: Prisma.AuditLogUncheckedCreateInput }) => {
-        assert.equal(rows.some(({ id }) => id === data.id), false);
+        if (data.id !== undefined) assert.equal(rows.some(({ id }) => id === data.id), false);
         rows.push(data);
       },
     },
@@ -179,11 +181,19 @@ function reconciliationStore(emailOwnerId?: string) {
       }
       return issues.filter((issue) => issue.tenant_id === issueTenant &&
         matching.has(issue.source_key_ref) && isAuthorityReason(issue.reason)).map((issue) => {
-        const event = [...audit.rows].reverse().find((row) => row.tenant_id === issueTenant &&
+        const decisions = [...audit.rows].reverse().filter((row) => row.tenant_id === issueTenant &&
           row.entity === "legacy_import_issue" && row.entity_id === issue.id &&
-          row.action === "legacy_import.issue.decided" && row.actor_user_id === issue.resolved_by);
-        const metadata = event?.metadata as Record<string, unknown> | undefined;
-        return { ...issue, permission_review: metadata?.permission_review };
+          row.action === "legacy_import.issue.decided" && row.actor_user_id != null).flatMap((event) => {
+          const metadata = event.metadata as { next_state: string; permission_review?: ReturnType<typeof reviewMetadata> };
+          const review = metadata.permission_review;
+          return metadata.next_state === "resolved" && review ? [{
+            source_key_ref: review.source_key_ref,
+            decided_at: review.decided_at,
+            actor_user_id: event.actor_user_id,
+            review,
+          }] : [];
+        });
+        return { ...issue, decisions };
       });
     },
     auditLog: audit.delegate,
@@ -252,6 +262,11 @@ function reconciliationStore(emailOwnerId?: string) {
       },
     },
     legacyImportIssue: {
+      findFirstOrThrow: async ({ where }: Prisma.LegacyImportIssueFindFirstArgs) => {
+        const issue = issues.find(({ id, tenant_id }) => id === where?.id && tenant_id === where?.tenant_id);
+        assert.ok(issue);
+        return issue;
+      },
       findFirst: async ({ where }: Prisma.LegacyImportIssueFindFirstArgs) =>
         issues.find((issue) => where && Object.entries(where).every(([key, value]) =>
           issue[key as keyof typeof issue] === value)) ?? null,
@@ -271,12 +286,17 @@ function reconciliationStore(emailOwnerId?: string) {
   const client = { $transaction: async (work: (transaction: typeof tx) => unknown) => work(tx) };
   const prisma = client as unknown as PrismaClient;
   const repo = new PrismaLegacyUserReconciliationRepository(prisma);
+  const issueRepo = new PrismaLegacyImportIssueRepository(prisma);
   return {
     issues,
     users,
     maps,
     auditRows: audit.rows,
     readDecision: () => savedDecision,
+    resolveReview: (issueId: string, permissionReview: ReturnType<typeof reviewMetadata>) => issueRepo.resolveIssue(
+      tenantId, issueId, { state: "resolved", actorUserId: "reviewer", resolutionNote: "Ficha conferida",
+        canReconcilePayouts: false, permissionReview },
+    ),
     reconciliationUpdates: () => reconciliationUpdates,
     listM11: () => repo.listByTenant(tenantId),
     addUser: (id: string) => { users.push(id); },
@@ -809,7 +829,7 @@ for (const prior of ["nenhuma", "aberta", "aprovada", "recusada", "encerrada pel
             status: "authority_review", next_action: "review_authority_individually", user_id: null };
           assert.deepEqual(await store.persist(lot, input), expected);
           assert.deepEqual(await store.persist(lot, input), expected);
-          assert.deepEqual(store.issues, initial);
+          assertReopenedReview(store.issues, initial[0]!);
           assert.deepEqual(store.users, []);
           assert.deepEqual(store.maps, []);
           assert.deepEqual(store.auditRows, []);
@@ -827,7 +847,12 @@ for (const prior of ["nenhuma", "aberta", "aprovada", "recusada", "encerrada pel
         assert.deepEqual(await store.persist(lot, input), expected);
         assert.deepEqual(store.users, control.users);
         assert.deepEqual(store.maps, control.maps);
-        assert.deepEqual(issueRows(store.issues.slice(initial.length)), issueRows(control.issues));
+        if (prior === "aprovada" && status === "authority_review") {
+          assert.equal(store.issues.length, 1);
+          assert.equal(store.issues[0]!.state, "resolved");
+        } else {
+          assert.deepEqual(issueRows(store.issues.slice(initial.length)), issueRows(control.issues));
+        }
         if (prior === "aprovada") assert.deepEqual(store.issues[0], initial[0]);
       });
     }
@@ -849,6 +874,13 @@ function seedPermissionReview(store: ReturnType<typeof reconciliationStore>, rev
     actor_user_id: "reviewer", action: "legacy_import.issue.decided",
     metadata: { next_state: "resolved", ...(review && { permission_review: review }) },
   });
+}
+
+function assertReopenedReview(issues: StoredIssue[], previous: StoredIssue) {
+  const open = previous.state === "open" ? previous : {
+    ...previous, state: "open", resolved_by: null, resolved_at: null, resolution_note: null, updated_by: null,
+  };
+  assert.deepEqual(issues, [open]);
 }
 
 for (const lot of ["common", "yard-b"]) {
@@ -876,12 +908,13 @@ for (const lot of ["common", "yard-b"]) {
         assert.equal(outcome?.status, "awaiting_invitation");
         assert.equal(store.users.length, 1);
         assert.ok(store.maps.includes("User"));
+        assert.deepEqual(store.issues, before);
       } else {
         assert.deepEqual(outcome, review);
         assert.deepEqual(store.users, []);
         assert.deepEqual(store.maps, ["HistoricalRecord"]);
+        assertReopenedReview(store.issues, before[0]!);
       }
-      assert.deepEqual(store.issues, before);
     });
   }
 }
@@ -912,7 +945,8 @@ for (const order of [["common", "yard-a"], ["yard-a", "common"], ["common", "yar
         assert.equal(outcome?.status, approved ? "awaiting_invitation" : "authority_review");
         assert.equal(store.users.length, approved ? 1 : 0);
         assert.equal(store.maps.includes("User"), approved);
-        assert.deepEqual(store.issues, before);
+        if (approved) assert.deepEqual(store.issues, before);
+        else assertReopenedReview(store.issues, before[0]!);
       }
     });
   }
@@ -930,4 +964,145 @@ test("J1-2 08:11 · virada recupera revisão M11 legada sem fila", async () => {
     assert.equal(store.issues[0]?.state, "open");
     assert.deepEqual(store.users, []);
   }
+});
+
+test("J1-2 08:25 · ficha aprovada atualiza a reconciliação M11 anterior", async () => {
+  const store = reconciliationStore();
+  const origin = decision();
+  await store.persist("common", { ...origin, status: "authority_review", reason: "authority_without_recent_proof" });
+  const date = new Date();
+  Object.assign(store.issues[0]!, { state: "resolved", resolved_by: "reviewer", resolved_at: date });
+  seedPermissionReview(store, reviewMetadata(origin, date));
+
+  assert.equal((await store.persist("common", origin))?.status, "awaiting_invitation");
+  assert.equal(store.readDecision()?.status, "awaiting_invitation");
+  assert.equal(store.issues.filter(({ state }) => state === "open").length, 0);
+});
+
+test("J1-2 08:25 · accepted sem decisão individual volta à fila", async () => {
+  const store = reconciliationStore();
+  const origin = decision();
+  const authority = { ...origin, status: "authority_review" as const, reason: "authority_without_recent_proof" };
+  await store.persist("yard-a", authority);
+  Object.assign(store.issues[0]!, { state: "accepted", resolved_by: "reviewer", resolved_at: new Date() });
+
+  for (const batch of ["common", "yard-a", "common"]) {
+    assert.equal((await store.persist(batch, batch === "common" ? origin : authority))?.status, "authority_review");
+    assert.equal(store.issues.filter(({ state }) => state === "open").length, 1);
+    assert.equal(store.users.length, 0);
+  }
+});
+
+test("J1-2 08:25 · decisão individual pode complementar accepted pela operação humana", async () => {
+  const store = reconciliationStore();
+  const origin = decision();
+  await store.persist("common", { ...origin, status: "authority_review", reason: "authority_without_recent_proof" });
+  const issue = store.issues[0]!;
+  Object.assign(issue, { state: "accepted", resolved_by: "reviewer", resolved_at: new Date() });
+
+  const result = await store.resolveReview(issue.id, reviewMetadata(origin, new Date()));
+  assert.equal(result.state, "resolved");
+  assert.deepEqual(store.users, []);
+  assert.equal((await store.persist("common", origin))?.status, "awaiting_invitation");
+  assert.equal(store.issues.filter(({ state }) => state === "open").length, 0);
+});
+
+const sheetCases = {
+  incompleta: decision({ hasProfile: false }),
+  completa: decision(),
+  "nova versão": { ...decision(), organizationMappingVersion: "v2" },
+};
+const decisionCases = ["nenhuma", "parcial", "completa", "outra versão"] as const;
+const issueStates = [null, "open", "accepted", "resolved"] as const;
+const reviewOrigins = ["M11", "virada", "ambas"] as const;
+
+for (const [sheetCase, candidate] of Object.entries(sheetCases)) {
+  for (const decisionCase of decisionCases) {
+    for (const issueState of issueStates) {
+      for (const reviewOrigin of reviewOrigins) {
+        for (const batches of [["common", "yard-a"], ["yard-a", "common"]]) {
+          test(`J1-2 08:25 matriz · ${sheetCase} · ${decisionCase} · ${issueState} · ${reviewOrigin} · ${batches.join(" → ")}`, async () => {
+            const date = new Date("2026-12-27T12:00:00Z");
+            const sheet = legacyUserPermissionSheet(candidate);
+            const record = reviewMetadata(candidate, date);
+            if (decisionCase === "parcial") record.permissions.pop();
+            if (decisionCase === "outra versão") record.sheet_version = "f".repeat(64);
+            const approved = sheetCase !== "incompleta" && decisionCase === "completa";
+            const state = legacyUserReviewState({
+              sheet: { ...sheet, complete: sheetCase !== "incompleta", meetsCriteria: sheetCase !== "incompleta" },
+              sourceRef: record.source_key_ref,
+              decisions: decisionCase === "nenhuma" ? [] : [{
+                source_key_ref: record.source_key_ref, decided_at: record.decided_at, actor_user_id: "reviewer", review: record,
+              }],
+              requiresReview: true, linked: false, issueState,
+            });
+            assert.equal(state.state, approved ? "eligible" : "waiting");
+            assert.equal(state.queue, approved ? issueState === "open" ? "close" : "none"
+              : issueState === null ? "create" : issueState === "open" ? "keep" : "reopen");
+
+            const store = reconciliationStore();
+            const authority = { ...decision(), status: "authority_review" as const, reason: "authority_without_recent_proof" };
+            if (issueState === null) {
+              // Uma revisão legada do M11 pode não ter pendência nem decisão auditada.
+              if (reviewOrigin !== "virada") {
+                await store.persist("common", authority);
+                store.issues.splice(0);
+              }
+              for (const batch of batches) {
+                assert.equal((await store.persist(batch, authority))?.status, "authority_review");
+                assert.equal(store.issues.filter(({ state }) => state === "open").length, 1);
+                assert.equal(store.users.length, 0);
+              }
+              return;
+            }
+            for (const batch of batches) {
+              if (reviewOrigin === "ambas" || (reviewOrigin === "M11" ? batch === "common" : batch === "yard-a")) {
+                assert.equal((await store.persist(batch, authority))?.status, "authority_review");
+              }
+            }
+            assert.equal(store.issues.length, 1);
+            Object.assign(store.issues[0]!, { state: issueState });
+            if (issueState !== "open") Object.assign(store.issues[0]!, { resolved_by: "reviewer", resolved_at: date });
+            if (decisionCase !== "nenhuma") seedPermissionReview(store, record);
+            const replay = batches.map((batch) => batch === "common" ? batch : "yard-b");
+            for (const batch of [...replay, ...replay]) {
+              assert.equal((await store.persist(batch, candidate))?.status, approved ? "awaiting_invitation" : "authority_review");
+              assert.equal(store.issues.filter(({ state }) => state === "open").length, approved ? 0 : 1);
+              assert.equal(store.users.length, approved ? 1 : 0);
+            }
+            if (reviewOrigin === "M11" || (reviewOrigin === "ambas" && batches[0] === "common")) {
+              assert.equal(store.readDecision()?.status, approved ? "awaiting_invitation" : "authority_review");
+            }
+          });
+        }
+      }
+    }
+  }
+}
+
+test("J1-2 08:25 · ficha comum corrigida sai da espera sem revisão individual", async () => {
+  const store = reconciliationStore();
+  assert.equal((await store.persist("common", decision({ hasProfile: false })))?.status, "permission_pending");
+  assert.equal((await store.persist("common", decision()))?.status, "awaiting_invitation");
+  assert.equal((await store.persist("yard-a", decision()))?.status, "awaiting_invitation");
+  assert.deepEqual(store.issues, []);
+  assert.equal(store.users.length, 1);
+});
+
+test("J1-2 08:25 · reprocessamento do mesmo lote após deliberação individual", async () => {
+  const store = reconciliationStore();
+  const origin = { ...decision(), isAuthority: true };
+  assert.equal((await store.persist("yard-a", origin))?.status, "authority_review");
+  assert.equal((await store.persist("yard-a", origin))?.status, "authority_review");
+  assert.equal(store.users.length, 0);
+
+  await store.resolveReview(store.issues[0]!.id, reviewMetadata(origin, new Date()));
+  const result = await store.persist("yard-a", origin);
+  assert.ok(result);
+  assert.equal(result.status, "awaiting_invitation");
+  assert.deepEqual(await store.persist("yard-a", origin), result);
+  assert.deepEqual(store.users, [result.user_id]);
+  assert.equal(store.issues.length, 1);
+  assert.equal(store.issues[0]!.state, "resolved");
+  assert.equal(store.auditRows.length, 2);
 });

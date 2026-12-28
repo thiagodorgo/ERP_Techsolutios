@@ -14,7 +14,7 @@ import {
 } from "./legacy-import-issues.repository.js";
 import { hasValidActivePayoutProfileInTransaction } from "./legacy-import-payout-gate.js";
 import type { LegacyImportIssueCode } from "./legacy-import-issues.types.js";
-import { isLegacyUserAuthorityReviewReason, legacyUserPermissionReview } from "./legacy-user-reconciliation.js";
+import { isLegacyUserAuthorityReviewReason, legacyUserPermissionReview, legacyUserReviewState } from "./legacy-user-reconciliation.js";
 
 export class PrismaLegacyImportIssueRepository implements LegacyImportIssueRepository {
   constructor(private readonly client: PrismaClient) {}
@@ -48,18 +48,30 @@ export class PrismaLegacyImportIssueRepository implements LegacyImportIssueRepos
 
   resolveIssue(tenantId: string, issueId: string, input: ResolveLegacyImportIssueInput, scope?: LegacyImportIssueScope) {
     return withTenantRls(this.client, tenantId, async (tx) => {
+      const review = input.permissionReview === undefined ? null : legacyUserPermissionReview.parse(input.permissionReview);
+      if (review) {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`legacy_user_review:${tenantId}`}, 0))`;
+      }
       // segrecorte:F13:resolve predicate
       const current = scope && !scope.access.organizationWide
         ? (await queryScopedIssues<LegacyImportIssue>(tx, tenantId, {}, scope, Prisma.sql`SELECT * FROM scoped_issues`, issueId))[0]
         : await tx.legacyImportIssue.findFirst({ where: { tenant_id: tenantId, id: issueId } });
       if (!current) throw new LegacyImportIssueRepositoryError("issue_not_found");
-      const review = input.permissionReview === undefined ? null : legacyUserPermissionReview.parse(input.permissionReview);
       if (review && (input.state !== "resolved" || current.source_table !== "usuarios" ||
         current.issue_code !== "hold_missing_criteria" || current.severity !== "review" ||
         !isLegacyUserAuthorityReviewReason(current.reason))) {
         throw new LegacyImportIssueRepositoryError("permission_review_not_applicable");
       }
-      if (current.state !== "open" && !(review && current.state === "resolved")) {
+      // A resolução registra a deliberação. O importador valida a ficha corrente ao reaplicar a decisão.
+      const canRecordReview = review && legacyUserReviewState({
+        sheet: null,
+        sourceRef: current.source_key_ref,
+        decisions: [],
+        requiresReview: true,
+        issueState: current.state,
+        linked: false,
+      }).queue === "reopen";
+      if (current.state !== "open" && !canRecordReview) {
         throw new LegacyImportIssueRepositoryError("issue_already_decided");
       }
       assertLegacyImportIssueDecision(current.issue_code as LegacyImportIssueCode, input.state);

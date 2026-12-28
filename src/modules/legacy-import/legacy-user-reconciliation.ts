@@ -68,6 +68,45 @@ export const legacyUserPermissionReview = z.object({
 
 export type LegacyUserPermissionReview = z.infer<typeof legacyUserPermissionReview>;
 
+const recordedPermissionReview = z.object({
+  source_key_ref: z.string(),
+  decided_at: z.string().datetime(),
+  actor_user_id: z.string().min(1),
+  review: legacyUserPermissionReview,
+});
+
+export function legacyUserReviewState(input: {
+  readonly sheet: {
+    readonly version: string;
+    readonly permissions: readonly string[];
+    readonly complete: boolean;
+    readonly meetsCriteria: boolean;
+  } | null;
+  readonly sourceRef: string;
+  readonly decisions: readonly unknown[];
+  readonly requiresReview: boolean;
+  readonly issueState: string | null;
+  readonly linked: boolean;
+}) {
+  const { sheet, sourceRef, decisions, requiresReview, issueState, linked } = input;
+  const permissions = new Set(sheet?.permissions);
+  const recorded = sheet?.complete ? decisions.map((item) => recordedPermissionReview.safeParse(item))
+    .find((item) => item.success && item.data.source_key_ref === sourceRef &&
+      item.data.review.sheet_version === sheet.version &&
+      item.data.review.permissions.length === permissions.size &&
+      item.data.review.permissions.every(({ key }) => permissions.has(key))) : undefined;
+  const decision = recorded?.success ? recorded.data : undefined;
+
+  if (requiresReview && !decision) {
+    return { state: "waiting", queue: issueState === null ? "create" : issueState === "open" ? "keep" : "reopen" } as const;
+  }
+  return {
+    state: linked ? "active" : sheet?.complete && sheet.meetsCriteria ? "eligible" : "waiting",
+    queue: decision && issueState === "open" ? "close" : "none",
+    decision,
+  } as const;
+}
+
 export function legacyUserPermissionSheet(origin: LegacyUserDecision) {
   const permissions = [...new Set([
     ...origin.mappedRoleKeys.flatMap((role) => LEGACY_ACCESS_ROLE_PERMISSIONS[role]),
@@ -198,6 +237,7 @@ export function decideCutoverUser(input: {
   readonly existingUserId: string | null;
   readonly emailOwnerId: string | null;
   readonly previousHoldReason: string | null;
+  readonly hasIndividualReview?: boolean;
 }): CutoverUserDecision {
   const { origin, targetUserId, existingUserId, emailOwnerId, previousHoldReason } = input;
   if (!LEGACY_USER_RECONCILIATION_STATUSES.includes(origin.status)) {
@@ -206,7 +246,7 @@ export function decideCutoverUser(input: {
 
   const previousAuthorityHold = previousHoldReason === AUTHORITY_WITHOUT_PROOF
     || previousHoldReason === AUTHORITY_REQUIRES_REVIEW ? previousHoldReason : null;
-  if (origin.status === "authority_review" || origin.isAuthority) {
+  if (origin.status === "authority_review" || (origin.isAuthority && !input.hasIndividualReview)) {
     const reason = origin.status === "authority_review" ? origin.reason : AUTHORITY_REQUIRES_REVIEW;
     return { kind: "authority_review", reason: previousAuthorityHold ?? reason, writeHold: previousAuthorityHold === null };
   }

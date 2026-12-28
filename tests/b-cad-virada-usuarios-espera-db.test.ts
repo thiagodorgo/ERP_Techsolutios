@@ -285,17 +285,26 @@ test("T-18-db · CA-F10-4: virada guarda critérios pendentes e preserva a decis
       permissions: sheet.permissions.map((key) => ({ key, decision: "approved" as const })),
     };
     assert.ok(permissionReview.permissions.length > 0);
-    for (const review of [undefined, {
+    for (const review of ["accepted", undefined, {
       ...permissionReview, permissions: permissionReview.permissions.slice(1),
     }, {
       ...permissionReview, sheet_version: "f".repeat(64),
-    }]) {
-      await issueRepository.resolveIssue(tenant.id, reviewIssue.id, { ...input, permissionReview: review });
+    }] as const) {
+      await issueRepository.resolveIssue(tenant.id, reviewIssue.id, review === "accepted"
+        ? { ...input, state: "accepted" }
+        : { ...input, permissionReview: review });
       const before = await reviewEffects();
       assert.deepEqual(await persist(candidate, nextBatch.id), openReview);
       assert.deepEqual(await persist(candidate, commonBatch.id), openReview);
-      assert.deepEqual(await reviewEffects(), before);
+      assert.deepEqual(await reviewEffects(), {
+        ...before,
+        issues: before.issues.map((issue) => issue.id === reviewIssue.id ? {
+          ...issue,
+          state: "open", resolved_by: null, resolved_at: null, resolution_note: null, updated_by: null,
+        } : issue),
+      });
     }
+    await issueRepository.resolveIssue(tenant.id, reviewIssue.id, { ...input, state: "accepted" });
     const approved = await issueRepository.resolveIssue(tenant.id, reviewIssue.id, { ...input, permissionReview });
     const beforeAlias = await reviewEffects();
     assert.deepEqual(await persist(aliasByCode, nextBatch.id), openReview);
