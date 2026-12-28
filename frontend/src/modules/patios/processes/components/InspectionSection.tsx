@@ -26,13 +26,13 @@ import { InspectionAbsence } from "./RecepcaoPanel";
 // vistoria → EmptyState honesto. Edição (PUT) é o PR-08c (não acionável aqui).
 const gridStyle: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: 12 };
 const fieldStyle: CSSProperties = { display: "flex", flexDirection: "column", gap: 2 };
-const labelStyle: CSSProperties = { fontSize: 11, color: "#64748B", fontWeight: 700, textTransform: "uppercase", letterSpacing: ".03em" };
-const valueStyle: CSSProperties = { fontSize: 14, color: "#0F172A" };
-const setTitle: CSSProperties = { fontSize: 13, fontWeight: 800, color: "#0F172A", margin: "14px 0 8px" };
+const labelStyle: CSSProperties = { fontSize: 11, color: "var(--tela-texto-3)", fontWeight: 700, textTransform: "uppercase", letterSpacing: ".03em" };
+const valueStyle: CSSProperties = { fontSize: 14, color: "var(--text-strong)" };
+const setTitle: CSSProperties = { fontSize: 13, fontWeight: 800, color: "var(--text-strong)", margin: "14px 0 8px" };
 const galleryStyle: CSSProperties = { display: "flex", gap: 10, flexWrap: "wrap" };
-const thumbStyle: CSSProperties = { width: 120, height: 90, objectFit: "cover", borderRadius: 8, border: "1px solid #E2E8F0", background: "#F1F5F9" };
+const thumbStyle: CSSProperties = { width: 120, height: 90, objectFit: "cover", borderRadius: 8, border: "1px solid var(--tela-fio)", background: "var(--tela-neutro-fundo)" };
 const completeRow: CSSProperties = { display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginBottom: 12 };
-const requiredSetRow: CSSProperties = { display: "flex", alignItems: "center", gap: 6, fontSize: 13, color: "#334155" };
+const requiredSetRow: CSSProperties = { display: "flex", alignItems: "center", gap: 6, fontSize: 13, color: "var(--tela-texto)" };
 
 const defaultContext: ProcessesApiContext = {};
 
@@ -60,7 +60,7 @@ export function InspectionSection({ view, context = defaultContext }: { readonly
         <Chip tone={inspection.signatureStatus === "SIGNED" ? "success" : inspection.signatureStatus === "REFUSED" ? "warning" : "default"}>
           {signatureSentence(inspection.signatureStatus)}
         </Chip>
-        <span style={{ fontSize: 12, color: "#64748B" }}>Registrada em {formatDateTime(inspection.inspectedAt)}</span>
+        <span style={{ fontSize: 12, color: "var(--tela-texto-3)" }}>Registrada em {formatDateTime(inspection.inspectedAt)}</span>
       </div>
 
       <div style={gridStyle}>
@@ -104,9 +104,9 @@ export function InspectionPhotoSets({ view, context = defaultContext }: { readon
           <div style={{ display: "flex", flexDirection: "column", gap: 4, marginTop: 6 }}>
             {requiredSets.map((set) => (
               <div key={set} style={requiredSetRow}>
-                {setsWithPhotos.has(set) ? <CheckCircle2 size={14} color="#059669" aria-hidden /> : <Circle size={14} color="#D97706" aria-hidden />}
+                {setsWithPhotos.has(set) ? <CheckCircle2 size={14} color="var(--tela-ok-marca)" aria-hidden /> : <Circle size={14} color="var(--tela-aviso-marca)" aria-hidden />}
                 <span>{photoPositionLabel(positions, set)}</span>
-                <span style={{ color: "#94A3B8" }}>{setsWithPhotos.has(set) ? "registrado" : "pendente"}</span>
+                <span style={{ color: "var(--tela-texto-4)" }}>{setsWithPhotos.has(set) ? "registrado" : "pendente"}</span>
               </div>
             ))}
           </div>
@@ -114,7 +114,7 @@ export function InspectionPhotoSets({ view, context = defaultContext }: { readon
       ) : null}
 
       {groups.size === 0 ? (
-        <p style={{ ...valueStyle, color: "#64748B", marginTop: 12 }}>Nenhuma foto de vistoria anexada.</p>
+        <p style={{ ...valueStyle, color: "var(--tela-texto-3)", marginTop: 12 }}>Nenhuma foto de vistoria anexada.</p>
       ) : (
         [...groups].map(([label, items]) => (
           <div key={label}>

@@ -34,13 +34,13 @@ const DECISIONS: readonly {
   },
 ];
 
-const introStyle: CSSProperties = { fontSize: 13, color: "#475569", marginBottom: 14 };
-const legendStyle: CSSProperties = { fontSize: 12.5, fontWeight: 700, color: "#334155", marginBottom: 8 };
-const optionStyle: CSSProperties = { display: "flex", alignItems: "flex-start", gap: 10, padding: "11px 12px", border: "1px solid #E2E8F0", borderRadius: 10, cursor: "pointer", marginBottom: 8 };
-const optionSelectedStyle: CSSProperties = { ...optionStyle, borderColor: "#2563EB", background: "#F8FAFF" };
-const optionLabelStyle: CSSProperties = { fontSize: 13, fontWeight: 700, color: "#0F172A" };
-const optionHelpStyle: CSSProperties = { fontSize: 12, color: "#64748B", marginTop: 2 };
-const textareaStyle: CSSProperties = { width: "100%", minHeight: 84, padding: "9px 11px", border: "1px solid #CBD5E1", borderRadius: 9, fontSize: 13, fontFamily: "inherit", boxSizing: "border-box", resize: "vertical" };
+const introStyle: CSSProperties = { fontSize: 13, color: "var(--tela-texto-2)", marginBottom: 14 };
+const legendStyle: CSSProperties = { fontSize: 12.5, fontWeight: 700, color: "var(--tela-texto)", marginBottom: 8 };
+const optionStyle: CSSProperties = { display: "flex", alignItems: "flex-start", gap: 10, padding: "11px 12px", border: "1px solid var(--tela-fio)", borderRadius: 10, cursor: "pointer", marginBottom: 8 };
+const optionSelectedStyle: CSSProperties = { ...optionStyle, borderColor: "var(--tela-info)", background: "var(--tela-info-fundo-3)" };
+const optionLabelStyle: CSSProperties = { fontSize: 13, fontWeight: 700, color: "var(--text-strong)" };
+const optionHelpStyle: CSSProperties = { fontSize: 12, color: "var(--tela-texto-3)", marginTop: 2 };
+const textareaStyle: CSSProperties = { width: "100%", minHeight: 84, padding: "9px 11px", border: "1px solid var(--tela-fio-forte)", borderRadius: 9, fontSize: 13, fontFamily: "inherit", boxSizing: "border-box", resize: "vertical" };
 const footerStyle: CSSProperties = { display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 18 };
 
 // Mapa de erro do backend → frase de negócio. A decisão e o motivo já são barrados antes do envio
@@ -123,7 +123,7 @@ export function CancelWorkOrderModal({
                   name="wo-cancel-financial-decision"
                   checked={selected}
                   onChange={() => setDecision(option.value)}
-                  style={{ marginTop: 3, width: 16, height: 16, flexShrink: 0, accentColor: "#2563EB" }}
+                  style={{ marginTop: 3, width: 16, height: 16, flexShrink: 0, accentColor: "var(--tela-info)" }}
                 />
                 <span>
                   <span style={optionLabelStyle}>{option.label}</span>

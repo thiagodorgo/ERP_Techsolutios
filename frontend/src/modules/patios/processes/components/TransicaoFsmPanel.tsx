@@ -8,10 +8,10 @@ import type { ImpoundStatus, ProcessesApiContext } from "../processes.types";
 // (6) Painel de transições da FSM — exibe botão SÓ para as arestas HABILITADAS a partir do estado atual (descritor
 // estático `FSM_ACTIONS`, espelho de ENABLED_EDGES). A UI molda/valida (I3, reason); o backend é a AUTORIDADE
 // (re-checa a vistoria real e o fundamento) e devolve 409 defensivo → transitionErrorMessage traduz para PT-BR.
-const actionBox: CSSProperties = { border: "1px solid #E2E8F0", borderRadius: 10, padding: 14, display: "flex", flexDirection: "column", gap: 8 };
+const actionBox: CSSProperties = { border: "1px solid var(--tela-fio)", borderRadius: 10, padding: 14, display: "flex", flexDirection: "column", gap: 8 };
 const headRow: CSSProperties = { display: "flex", alignItems: "center", gap: 8 };
-const hintStyle: CSSProperties = { fontSize: 12, color: "#B45309", background: "#FFFBEB", border: "1px solid #FDE68A", borderRadius: 6, padding: "6px 10px" };
-const descStyle: CSSProperties = { fontSize: 13, color: "#475569", margin: 0 };
+const hintStyle: CSSProperties = { fontSize: 12, color: "var(--tela-aviso)", background: "var(--tela-aviso-fundo)", border: "1px solid var(--tela-aviso-borda)", borderRadius: 6, padding: "6px 10px" };
+const descStyle: CSSProperties = { fontSize: 13, color: "var(--tela-texto-2)", margin: 0 };
 
 export function TransicaoFsmPanel({
   processId,
@@ -85,8 +85,8 @@ export function TransicaoFsmPanel({
             return (
               <div key={action.to} style={actionBox}>
                 <div style={headRow}>
-                  <Icon size={16} aria-hidden color={action.tone === "danger" ? "#DC2626" : "#2563EB"} />
-                  <strong style={{ fontSize: 14, color: "#0F172A" }}>{action.label}</strong>
+                  <Icon size={16} aria-hidden color={action.tone === "danger" ? "var(--tela-perigo-marca)" : "var(--tela-info)"} />
+                  <strong style={{ fontSize: 14, color: "var(--text-strong)" }}>{action.label}</strong>
                 </div>
                 <p style={descStyle}>{action.description}</p>
 

@@ -34,6 +34,7 @@ export const READY_MODULES = [
   "modules/logistics",
   "modules/navigation",
   "modules/notifications",
+  "modules/patios",
   "modules/personal-data",
   "modules/platform",
   "modules/process-reports",
@@ -42,6 +43,7 @@ export const READY_MODULES = [
   "modules/settings",
   "modules/stock-custody",
   "modules/users",
+  "modules/work-orders",
 ] as const;
 
 /** Cor que é DADO ou PAPEL, não aparência: a cor que a pessoa escolhe para a etiqueta e a tinta da folha impressa, que os testes
@@ -54,7 +56,20 @@ const DATA_COLORS: Readonly<Record<string, readonly string[]>> = {
   "modules/fleet/fines/components/PrintFineModal.tsx": ["#000"],
   "modules/fleet/maintenance/components/PrintMaintenanceOrderModal.tsx": ["#000"],
   "modules/finance/commissions/components/PrintRemuneracoesModal.tsx": ["#000", "#000", "#cbd5e1", "#000"],
+  "modules/work-orders/components/PrintWorkOrderModal.tsx": ["#000", "#999", "#ddd"],
 };
+
+/** Folhas que saem no papel (branco em qualquer esquema) e o desenho do mapa (a biblioteca do mapa não lê token). */
+const NOT_SCREEN = [
+  "modules/patios/notifications/components/NotificacaoProprietarioDocument.tsx",
+  "modules/patios/presentations/components/RepairTermPrint.tsx",
+  "modules/patios/processes/components/DossiePrintDocument.tsx",
+  "modules/patios/processes/components/documents/ExitDocumentPrint.tsx",
+  "modules/patios/release/components/ComprovanteLiberacao.tsx",
+  "modules/patios/release/components/TermoLiberacaoFolha.tsx",
+  "modules/patios/settlement/components/ComprovanteLeilao.tsx",
+  "modules/work-orders/map/MapRouteCanvas.tsx",
+] as const;
 
 const COLOR_LITERAL = /#(?:[0-9a-f]{8}|[0-9a-f]{6}|[0-9a-f]{3,4})\b|\b(?:rgba?|hsla?)\(/gi;
 
@@ -66,10 +81,11 @@ function filesOf(dir: string): string[] {
   });
 }
 
-const FILES = READY_MODULES.flatMap(filesOf);
+const FILES = READY_MODULES.flatMap(filesOf).filter((file) => !(NOT_SCREEN as readonly string[]).includes(file));
 
 test("F8: módulo pronto não tem cor escrita à mão", () => {
-  assert.ok(FILES.length > 250, `arquivos medidos: ${FILES.length}`);
+  for (const file of NOT_SCREEN) assert.match(read(file), new RegExp(COLOR_LITERAL.source, "i"), `exceção que não é mais necessária: ${file}`);
+  assert.ok(FILES.length > 900, `arquivos medidos: ${FILES.length}`);
   const loose = FILES.flatMap((file) => {
     const allowed = [...(DATA_COLORS[file] ?? [])];
     return (withoutComments(read(file)).match(COLOR_LITERAL) ?? [])

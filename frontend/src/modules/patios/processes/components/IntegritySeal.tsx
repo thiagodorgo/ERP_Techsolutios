@@ -13,7 +13,7 @@ const hashStyle: CSSProperties = { fontFamily: "var(--font-mono, ui-monospace, m
 export function IntegritySeal({ verify, loading }: { readonly verify: VerifyResult | null; readonly loading?: boolean }) {
   if (loading && !verify) {
     return (
-      <div style={{ ...wrapStyle, borderColor: "#E2E8F0", background: "#F8FAFC", color: "#475569" }} aria-busy="true">
+      <div style={{ ...wrapStyle, borderColor: "var(--tela-fio)", background: "var(--surface-panel-muted)", color: "var(--tela-texto-2)" }} aria-busy="true">
         <ShieldCheck size={18} aria-hidden />
         <div>
           <strong>Verificando a integridade da cadeia…</strong>
@@ -24,7 +24,7 @@ export function IntegritySeal({ verify, loading }: { readonly verify: VerifyResu
 
   if (!verify) {
     return (
-      <div style={{ ...wrapStyle, borderColor: "#E2E8F0", background: "#F8FAFC", color: "#475569" }}>
+      <div style={{ ...wrapStyle, borderColor: "var(--tela-fio)", background: "var(--surface-panel-muted)", color: "var(--tela-texto-2)" }}>
         <ShieldCheck size={18} aria-hidden />
         <div>
           <strong>Verificação de integridade indisponível no momento.</strong>
@@ -37,7 +37,7 @@ export function IntegritySeal({ verify, loading }: { readonly verify: VerifyResu
 
   if (verify.valid) {
     return (
-      <div style={{ ...wrapStyle, borderColor: "#BBF7D0", background: "#F0FDF4", color: "#166534" }} role="status">
+      <div style={{ ...wrapStyle, borderColor: "var(--tela-ok-borda)", background: "var(--tela-ok-fundo)", color: "var(--tela-ok-forte)" }} role="status">
         <ShieldCheck size={18} aria-hidden />
         <div>
           <strong>{`Cadeia íntegra (${verify.eventCount} ${plural(verify.eventCount)})`}</strong>
@@ -48,7 +48,7 @@ export function IntegritySeal({ verify, loading }: { readonly verify: VerifyResu
   }
 
   return (
-    <div style={{ ...wrapStyle, borderColor: "#FECACA", background: "#FEF2F2", color: "#991B1B" }} role="alert">
+    <div style={{ ...wrapStyle, borderColor: "var(--tela-perigo-borda)", background: "var(--tela-perigo-fundo)", color: "var(--tela-perigo-forte)" }} role="alert">
       <ShieldAlert size={18} aria-hidden />
       <div>
         <strong>{verify.brokenAt != null ? `Adulteração detectada no evento #${verify.brokenAt}` : "Adulteração detectada"}</strong>

@@ -364,6 +364,12 @@
   --tela-info-medio: #3b82f6;
   --tela-info-profundo: #1e3a8a;
   --tela-violeta-borda: #ddd6fe;
+  --tela-pendente-fundo: #f3eefb;
+  --tela-info-fundo-3: #f8faff;
+  --tela-laranja: #f97316;
+  --tela-perigo-forte: #991b1b;
+  --tela-violeta-fundo-2: #ede9fe;
+  --tela-ceu-fundo-2: #e0f2fe;
   --tela-acao: #2563eb;
   --tela-sombra-cartao: 0 4px 24px rgba(0, 0, 0, .06);
   --tela-anel-acao: rgba(37, 99, 235, .1);
@@ -374,6 +380,11 @@
   --tela-sucesso-solido: #059669;
   --tela-aviso-solido: #b45309;
   --tela-neutro-solido: #334155;
+  --tela-flutuante: #0f172a;
+  --tela-veu: rgba(15,23,42,.45);
+  --tela-sombra-lista: 0 8px 24px rgba(15,23,42,.10);
+  --tela-sombra-janela: 0 20px 50px rgba(15,23,42,.25);
+  --tela-sombra-flutuante: 0 12px 30px rgba(0,0,0,.4);
   --tela-contorno: rgba(15, 23, 42, .18);
   --tela-sombra-menu: 0 10px 30px rgba(15, 23, 42, 0.14);
   /* papel: não troca em esquema nenhum */

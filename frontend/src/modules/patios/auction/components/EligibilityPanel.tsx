@@ -10,7 +10,7 @@ import type { UnrecoverableInput } from "../auction.types";
 // sem liberação em curso — a UI NÃO as deriva, só as lista como "verificado no servidor"); (2) "Reciclar por
 // inservibilidade" (§§16-18: sucata/inservível + fundamento) — IRREVERSÍVEL → CONFIRMAÇÃO explícita. A (2) só existe
 // com `canRecycle`: a reciclagem direta nasce desativada no servidor.
-const hintRow: CSSProperties = { display: "flex", alignItems: "flex-start", gap: 8, fontSize: 12, color: "#64748B", padding: "4px 0" };
+const hintRow: CSSProperties = { display: "flex", alignItems: "flex-start", gap: 8, fontSize: 12, color: "var(--tela-texto-3)", padding: "4px 0" };
 const footerStyle: CSSProperties = { display: "flex", justifyContent: "flex-end", gap: "var(--space-8)", marginTop: "var(--space-16)" };
 
 const SERVER_PRECONDITIONS = [
@@ -62,16 +62,16 @@ export function EligibilityPanel({
         </Alert>
       ) : null}
 
-      <p style={{ fontSize: 13, color: "#475569", margin: "0 0 10px" }}>
+      <p style={{ fontSize: 13, color: "var(--tela-texto-2)", margin: "0 0 10px" }}>
         Torne o processo elegível a leilão quando o rito administrativo estiver cumprido
         {canRecycle ? ", ou recicle diretamente um bem inservível (§§16-18)." : "."}
       </p>
 
       <div style={{ marginBottom: 12 }}>
-        <p style={{ fontSize: 12, fontWeight: 700, color: "#0F172A", margin: "0 0 4px" }}>Pré-condições (verificadas no servidor)</p>
+        <p style={{ fontSize: 12, fontWeight: 700, color: "var(--text-strong)", margin: "0 0 4px" }}>Pré-condições (verificadas no servidor)</p>
         {SERVER_PRECONDITIONS.map((precondition) => (
           <p key={precondition} style={hintRow}>
-            <ShieldCheck size={14} aria-hidden color="#2563EB" style={{ flexShrink: 0, marginTop: 1 }} /> {precondition}
+            <ShieldCheck size={14} aria-hidden color="var(--tela-info)" style={{ flexShrink: 0, marginTop: 1 }} /> {precondition}
           </p>
         ))}
       </div>
@@ -98,7 +98,7 @@ export function EligibilityPanel({
               {localError}
             </Alert>
           ) : null}
-          <p style={{ fontSize: 14, color: "#334155" }}>
+          <p style={{ fontSize: 14, color: "var(--tela-texto)" }}>
             A reciclagem direta é <strong>IRREVERSÍVEL</strong>: o veículo segue para baixa no Renavam. Informe a
             classificação e o fundamento do ato (§§16-18).
           </p>

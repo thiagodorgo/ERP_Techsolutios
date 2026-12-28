@@ -21,7 +21,7 @@ import { SaldoCiclo } from "./SaldoCiclo";
 // é HINT — o backend é a AUTORIDADE (cascata I7, ciclo do saldo §12, hash-chain). HONESTIDADE DE DINHEIRO: a UI NUNCA
 // calcula dinheiro; só exibe o que o backend gravou. §2.8/white-label: sem tenant_id; refs mascaradas; "liquidação/
 // cascata/credores/multas/tributos/saldo ao proprietário/Funset", NUNCA "polícia".
-const introStyle: CSSProperties = { fontSize: 13, color: "#475569", margin: "0 0 10px" };
+const introStyle: CSSProperties = { fontSize: 13, color: "var(--tela-texto-2)", margin: "0 0 10px" };
 
 export function LiquidacaoPanel({
   process,
@@ -174,7 +174,7 @@ const TIER_FIELDS = [
 type TierKey = (typeof TIER_FIELDS)[number]["key"];
 
 const gridStyle: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: 12 };
-const readonlyBox: CSSProperties = { display: "flex", alignItems: "center", gap: 8, padding: "10px 12px", background: "#F8FAFC", border: "1px solid #E2E8F0", borderRadius: 8, marginBottom: 12 };
+const readonlyBox: CSSProperties = { display: "flex", alignItems: "center", gap: 8, padding: "10px 12px", background: "var(--surface-panel-muted)", border: "1px solid var(--tela-fio)", borderRadius: 8, marginBottom: 12 };
 const footerStyle: CSSProperties = { display: "flex", justifyContent: "flex-end", gap: "var(--space-8)", marginTop: "var(--space-16)" };
 
 function DistribuicaoForm({
@@ -239,8 +239,8 @@ function DistribuicaoForm({
       ) : null}
 
       <div style={readonlyBox}>
-        <Coins size={16} aria-hidden color="#2563EB" />
-        <span style={{ fontSize: 13, color: "#334155" }}>
+        <Coins size={16} aria-hidden color="var(--tela-info)" />
+        <span style={{ fontSize: 13, color: "var(--tela-texto)" }}>
           Valor arrematado (apurado da venda efetiva): <strong>{hammerDisplay ? formatMoney(hammerDisplay) : "definido pelo servidor"}</strong>. Remoção e estada (item I): computada pelo sistema.
         </span>
       </div>
@@ -258,7 +258,7 @@ function DistribuicaoForm({
             />
           ))}
         </div>
-        <p style={{ fontSize: 12, color: "#94A3B8", margin: "8px 0 0" }}>
+        <p style={{ fontSize: 12, color: "var(--tela-texto-4)", margin: "8px 0 0" }}>
           Deixe em branco os níveis sem reclamação. A cascata paga na ordem legal §6º até esgotar o arremate; o resíduo é
           o saldo ao proprietário.
         </p>
@@ -278,7 +278,7 @@ function DistribuicaoForm({
                 ×
               </button>
             </header>
-            <p style={{ fontSize: 14, color: "#334155" }}>
+            <p style={{ fontSize: 14, color: "var(--tela-texto)" }}>
               Confirma a distribuição do valor arrematado na cascata §6º? A soma das alocações é garantida igual ao
               arremate pelo servidor (invariante I7). A distribuição é registrada uma única vez.
             </p>

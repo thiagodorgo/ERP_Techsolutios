@@ -15,12 +15,12 @@ const advanceBtn = (busy: boolean): CSSProperties => ({
   alignItems: "center",
   gap: 3,
   padding: "5px 10px",
-  background: busy ? "#EFF6FF" : "#2563EB",
+  background: busy ? "var(--tela-info-fundo)" : "var(--tela-info)",
   border: "none",
   borderRadius: 7,
   fontSize: 11.5,
   fontWeight: 700,
-  color: busy ? "#93C5FD" : "#fff",
+  color: busy ? "var(--tela-info-borda-2)" : "var(--surface-panel)",
   cursor: busy ? "default" : "pointer",
   fontFamily: "inherit",
   whiteSpace: "nowrap",
@@ -28,12 +28,12 @@ const advanceBtn = (busy: boolean): CSSProperties => ({
 
 const openBtn: CSSProperties = {
   padding: "5px 10px",
-  background: "#F1F5F9",
+  background: "var(--tela-neutro-fundo)",
   border: "none",
   borderRadius: 7,
   fontSize: 11.5,
   fontWeight: 700,
-  color: "#2563EB",
+  color: "var(--tela-info)",
   cursor: "pointer",
   fontFamily: "inherit",
 };
@@ -42,10 +42,10 @@ const kebabBtn: CSSProperties = {
   display: "flex",
   alignItems: "center",
   padding: "5px 7px",
-  background: "#fff",
-  border: "1px solid #E2E8F0",
+  background: "var(--surface-panel)",
+  border: "1px solid var(--tela-fio)",
   borderRadius: 7,
-  color: "#64748B",
+  color: "var(--tela-texto-3)",
   cursor: "pointer",
 };
 
@@ -85,10 +85,10 @@ export function WorkOrderRowMenu({ onRevoke }: { onRevoke: () => void }) {
         position: "absolute",
         top: "calc(100% + 4px)",
         right: 0,
-        background: "#fff",
-        border: "1px solid #E2E8F0",
+        background: "var(--surface-panel)",
+        border: "1px solid var(--tela-fio)",
         borderRadius: 10,
-        boxShadow: "0 8px 24px rgba(15,23,42,.10)",
+        boxShadow: "var(--tela-sombra-lista)",
         padding: 6,
         zIndex: 20,
         minWidth: 180,
@@ -133,7 +133,7 @@ export function WorkOrderRowActions({
   return (
     <div style={{ display: "flex", alignItems: "center", justifyContent: "flex-end", gap: 6, position: "relative" }}>
       {error ? (
-        <span role="alert" style={{ fontSize: 10.5, color: "#B91C1C", maxWidth: 150, textAlign: "right", lineHeight: 1.3 }}>
+        <span role="alert" style={{ fontSize: 10.5, color: "var(--tela-perigo)", maxWidth: 150, textAlign: "right", lineHeight: 1.3 }}>
           {error}
         </span>
       ) : null}

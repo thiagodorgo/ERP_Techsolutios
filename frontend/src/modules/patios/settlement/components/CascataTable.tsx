@@ -16,13 +16,13 @@ import type { SettlementAllocationDto, SettlementDto } from "../settlement.types
 // visual do I7). HONESTIDADE DE DINHEIRO: a UI NUNCA soma/calcula — o total exibido é o hammerAmount CRU do DTO
 // (a autoridade da soma é o backend, que a impõe por construção: Σ alocações == arremate). §2.8: reference já vem
 // mascarada; nenhum UUID de ator é renderizado.
-const cellStyle: CSSProperties = { padding: "8px 10px", fontSize: 13, color: "#0F172A", borderTop: "1px solid #F1F5F9", verticalAlign: "top" };
+const cellStyle: CSSProperties = { padding: "8px 10px", fontSize: 13, color: "var(--text-strong)", borderTop: "1px solid var(--tela-neutro-fundo)", verticalAlign: "top" };
 const numCell: CSSProperties = { ...cellStyle, textAlign: "right", fontVariantNumeric: "tabular-nums" };
-const headCellStyle: CSSProperties = { padding: "8px 10px", fontSize: 11, fontWeight: 700, color: "#64748B", textTransform: "uppercase", letterSpacing: ".03em", textAlign: "left" };
+const headCellStyle: CSSProperties = { padding: "8px 10px", fontSize: 11, fontWeight: 700, color: "var(--tela-texto-3)", textTransform: "uppercase", letterSpacing: ".03em", textAlign: "left" };
 const numHead: CSSProperties = { ...headCellStyle, textAlign: "right" };
-const mutedStyle: CSSProperties = { color: "#94A3B8" };
-const noteStyle: CSSProperties = { fontSize: 13, color: "#475569" };
-const refStyle: CSSProperties = { fontSize: 11, color: "#64748B" };
+const mutedStyle: CSSProperties = { color: "var(--tela-texto-4)" };
+const noteStyle: CSSProperties = { fontSize: 13, color: "var(--tela-texto-2)" };
+const refStyle: CSSProperties = { fontSize: 11, color: "var(--tela-texto-3)" };
 
 export function CascataTable({
   settlement,
@@ -85,7 +85,7 @@ export function CascataTable({
 
             {/* Resíduo OWNER_BALANCE — o que sobra do arremate após a cascata (§12). SEM valor reclamado. */}
             {ownerBalance ? (
-              <tr style={{ background: "#F8FAFC" }}>
+              <tr style={{ background: "var(--surface-panel-muted)" }}>
                 <td style={cellStyle}>
                   <strong>{ownerBalance.orderSeq}º</strong>
                 </td>
@@ -109,12 +109,12 @@ export function CascataTable({
               {/* PROVA VISUAL do I7: Σ das alocações == ARREMATE. Exibimos o hammerAmount CRU do DTO (a soma é
                   imposta pelo backend por construção — a UI não recalcula o total). */}
               <tr>
-                <td style={{ ...cellStyle, borderTop: "2px solid #CBD5E1" }} colSpan={2}>
+                <td style={{ ...cellStyle, borderTop: "2px solid var(--tela-fio-forte)" }} colSpan={2}>
                   <strong style={{ fontSize: 14 }}>Σ das alocações = arremate</strong>
                   <span style={{ ...refStyle, display: "block" }}>Soma garantida pelo backend (invariante I7).</span>
                 </td>
-                <td style={{ ...numCell, borderTop: "2px solid #CBD5E1" }} />
-                <td style={{ ...numCell, borderTop: "2px solid #CBD5E1", fontWeight: 700, fontSize: 15, color: "#0F172A" }}>
+                <td style={{ ...numCell, borderTop: "2px solid var(--tela-fio-forte)" }} />
+                <td style={{ ...numCell, borderTop: "2px solid var(--tela-fio-forte)", fontWeight: 700, fontSize: 15, color: "var(--text-strong)" }}>
                   {formatMoney(settlement.hammerAmount, currency)}
                 </td>
               </tr>
@@ -128,7 +128,7 @@ export function CascataTable({
       {/* Honestidade: se as despesas excederam o arremate, os tiers inferiores e o saldo ficaram 0 — sem implicar
           pagamento integral. */}
       {shortfall ? (
-        <p style={{ fontSize: 12, color: "#B45309", margin: "10px 0 0" }}>
+        <p style={{ fontSize: 12, color: "var(--tela-aviso)", margin: "10px 0 0" }}>
           As despesas superaram o valor arrematado em {formatMoney(settlement.shortfallAmount, currency)}. A cascata paga
           na ordem legal §6º até esgotar o arremate; os níveis seguintes e o saldo ao proprietário ficam zerados.
         </p>

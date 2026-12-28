@@ -48,7 +48,7 @@ export function VacateSpotModal({
         </Alert>
       ) : null}
 
-      <p style={{ fontSize: 14, color: "#334155" }}>
+      <p style={{ fontSize: 14, color: "var(--tela-texto)" }}>
         Confirma liberar a vaga{spotCode ? ` ${spotCode}` : ""}? O processo permanece em custódia — apenas a vaga é
         desocupada. A ação é registrada na cadeia de eventos.
       </p>

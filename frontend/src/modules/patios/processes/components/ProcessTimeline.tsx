@@ -8,13 +8,13 @@ import type { CustodyEventItem } from "../processes.types";
 // mostra o rótulo PT-BR (typeLabel do backend), a data/hora, o payload amigável e os hashes como PROVA (truncados,
 // §2.8). Append-only na origem — a UI só lê.
 const listStyle: CSSProperties = { listStyle: "none", margin: 0, padding: 0, position: "relative" };
-const itemStyle: CSSProperties = { position: "relative", paddingLeft: 26, paddingBottom: 18, borderLeft: "2px solid #E2E8F0", marginLeft: 6 };
-const dotStyle: CSSProperties = { position: "absolute", left: -7, top: 2, width: 12, height: 12, borderRadius: "50%", background: "#2563EB", border: "2px solid #fff" };
-const seqStyle: CSSProperties = { display: "inline-flex", minWidth: 22, height: 22, alignItems: "center", justifyContent: "center", borderRadius: 6, background: "#EFF6FF", color: "#1D4ED8", fontSize: 11, fontWeight: 800, marginRight: 8, fontVariantNumeric: "tabular-nums" };
+const itemStyle: CSSProperties = { position: "relative", paddingLeft: 26, paddingBottom: 18, borderLeft: "2px solid var(--tela-fio)", marginLeft: 6 };
+const dotStyle: CSSProperties = { position: "absolute", left: -7, top: 2, width: 12, height: 12, borderRadius: "50%", background: "var(--tela-info)", border: "2px solid var(--surface-panel)" };
+const seqStyle: CSSProperties = { display: "inline-flex", minWidth: 22, height: 22, alignItems: "center", justifyContent: "center", borderRadius: 6, background: "var(--tela-info-fundo)", color: "var(--tela-info-forte)", fontSize: 11, fontWeight: 800, marginRight: 8, fontVariantNumeric: "tabular-nums" };
 const titleRow: CSSProperties = { display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" };
 const dateStyle: CSSProperties = { fontSize: 12, color: "var(--text-secondary)" };
-const payloadRow: CSSProperties = { fontSize: 13, color: "#334155", marginTop: 4 };
-const hashStyle: CSSProperties = { fontFamily: "var(--font-mono, ui-monospace, monospace)", fontSize: 11, color: "#94A3B8", marginTop: 3 };
+const payloadRow: CSSProperties = { fontSize: 13, color: "var(--tela-texto)", marginTop: 4 };
+const hashStyle: CSSProperties = { fontFamily: "var(--font-mono, ui-monospace, monospace)", fontSize: 11, color: "var(--tela-texto-4)", marginTop: 3 };
 
 export function ProcessTimeline({ events }: { readonly events: readonly CustodyEventItem[] }) {
   if (events.length === 0) {
@@ -47,7 +47,7 @@ export function ProcessTimeline({ events }: { readonly events: readonly CustodyE
               <div style={payloadRow}>
                 {entries.map((entry) => (
                   <span key={entry.label} style={{ marginRight: 12 }}>
-                    <span style={{ color: "#64748B" }}>{entry.label}:</span> {entry.value}
+                    <span style={{ color: "var(--tela-texto-3)" }}>{entry.label}:</span> {entry.value}
                   </span>
                 ))}
               </div>

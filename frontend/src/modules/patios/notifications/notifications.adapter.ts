@@ -58,10 +58,10 @@ export const CHANNEL_OPTIONS: readonly { readonly value: NotificationChannel; re
 ];
 
 export const STATUS_TONES: Record<NotificationStatus, { readonly bg: string; readonly fg: string }> = {
-  DUE: { bg: "#FEF3C7", fg: "#B45309" },
-  ISSUED: { bg: "#DCFCE7", fg: "#15803D" },
-  WAIVED: { bg: "#F1F5F9", fg: "#475569" },
-  FAILED: { bg: "#FEF2F2", fg: "#DC2626" },
+  DUE: { bg: "var(--tela-aviso-fundo-2)", fg: "var(--tela-aviso)" },
+  ISSUED: { bg: "var(--tela-ok-fundo-2)", fg: "var(--tela-ok)" },
+  WAIVED: { bg: "var(--tela-neutro-fundo)", fg: "var(--tela-texto-2)" },
+  FAILED: { bg: "var(--tela-perigo-fundo)", fg: "var(--tela-perigo-marca)" },
 };
 
 function asRecord(value: unknown): Raw | null {

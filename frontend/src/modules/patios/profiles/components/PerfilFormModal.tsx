@@ -56,7 +56,7 @@ const SAVE_REFUSALS: Readonly<Record<string, string>> = {
   scope_reader_unavailable: "Não foi possível conferir o seu acesso agora. Tente de novo.",
 };
 const reqRowStyle: CSSProperties = { display: "grid", gridTemplateColumns: "minmax(0, 1fr) 140px auto auto", gap: 8, alignItems: "center", marginBottom: 8 };
-const sectionTitleStyle: CSSProperties = { fontSize: "var(--text-sm)", fontWeight: 800, color: "#0F172A", margin: "var(--space-16) 0 var(--space-8)" };
+const sectionTitleStyle: CSSProperties = { fontSize: "var(--text-sm)", fontWeight: 800, color: "var(--text-strong)", margin: "var(--space-16) 0 var(--space-8)" };
 
 export function PerfilFormModal({
   profile,

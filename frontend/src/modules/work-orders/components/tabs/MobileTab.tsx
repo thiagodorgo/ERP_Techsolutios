@@ -13,9 +13,9 @@ import type { WorkOrderDetail, WorkOrdersApiContext } from "../../work-orders.ty
 //  3) Preview do checklist congelado (checklistSnapshot) preenchido no app.
 // Estados §7: loading/erro/vazio honesto. PT-BR acentuado; sem UUID/termo técnico cru na UI (§11).
 
-const card: CSSProperties = { background: "#fff", border: "1px solid #E2E8F0", borderRadius: 14 };
-const sectionTitle: CSSProperties = { fontSize: 15, fontWeight: 800, color: "#0F172A" };
-const sectionSub: CSSProperties = { fontSize: 12.5, color: "#64748B", marginTop: 3 };
+const card: CSSProperties = { background: "var(--surface-panel)", border: "1px solid var(--tela-fio)", borderRadius: 14 };
+const sectionTitle: CSSProperties = { fontSize: 15, fontWeight: 800, color: "var(--text-strong)" };
+const sectionSub: CSSProperties = { fontSize: 12.5, color: "var(--tela-texto-3)", marginTop: 3 };
 
 type LoadState =
   | { readonly status: "loading" }
@@ -125,21 +125,21 @@ export function MobileTab({
       {/* --- Timeline das etapas do despacho --- */}
       <div style={{ ...card, padding: 20 }}>
         <div style={{ display: "flex", alignItems: "center", gap: 9 }}>
-          <Smartphone size={18} aria-hidden style={{ color: "#2563EB" }} />
+          <Smartphone size={18} aria-hidden style={{ color: "var(--tela-info)" }} />
           <div style={sectionTitle}>Acompanhamento no app</div>
         </div>
         <div style={sectionSub}>Etapas registradas pelo técnico no app de campo, na ordem em que aconteceram.</div>
 
         {state.status === "loading" ? (
-          <div style={{ marginTop: 16, fontSize: 13, color: "#94A3B8" }}>Carregando etapas do despacho…</div>
+          <div style={{ marginTop: 16, fontSize: 13, color: "var(--tela-texto-4)" }}>Carregando etapas do despacho…</div>
         ) : state.status === "error" ? (
-          <div style={{ marginTop: 16, padding: "10px 13px", background: "#FEF2F2", border: "1px solid #FECACA", borderRadius: 9, fontSize: 12.5, color: "#B91C1C" }}>
+          <div style={{ marginTop: 16, padding: "10px 13px", background: "var(--tela-perigo-fundo)", border: "1px solid var(--tela-perigo-borda)", borderRadius: 9, fontSize: 12.5, color: "var(--tela-perigo)" }}>
             Não foi possível carregar as etapas do despacho desta OS.
           </div>
         ) : state.dispatch === null ? (
-          <div style={{ marginTop: 16, padding: "24px 20px", textAlign: "center", border: "1px dashed #E2E8F0", borderRadius: 12 }}>
-            <div style={{ fontSize: 13.5, fontWeight: 700, color: "#334155" }}>Esta OS ainda não foi despachada ao app</div>
-            <div style={{ fontSize: 12.5, color: "#94A3B8", marginTop: 4 }}>Quando um técnico for designado, as etapas aparecerão aqui.</div>
+          <div style={{ marginTop: 16, padding: "24px 20px", textAlign: "center", border: "1px dashed var(--tela-fio)", borderRadius: 12 }}>
+            <div style={{ fontSize: 13.5, fontWeight: 700, color: "var(--tela-texto)" }}>Esta OS ainda não foi despachada ao app</div>
+            <div style={{ fontSize: 12.5, color: "var(--tela-texto-4)", marginTop: 4 }}>Quando um técnico for designado, as etapas aparecerão aqui.</div>
           </div>
         ) : (
           <MobileTimeline dispatch={state.dispatch} />
@@ -155,23 +155,23 @@ export function MobileTab({
       {/* --- Preview do checklist congelado --- */}
       <div style={{ ...card, padding: 20 }}>
         <div style={{ display: "flex", alignItems: "center", gap: 9 }}>
-          <ListChecks size={18} aria-hidden style={{ color: "#2563EB" }} />
+          <ListChecks size={18} aria-hidden style={{ color: "var(--tela-info)" }} />
           <div style={sectionTitle}>Checklist do atendimento</div>
         </div>
         <div style={sectionSub}>Molde preenchido pelo técnico no app, congelado no momento do atendimento.</div>
 
         {!checklist || checklist.rows.length === 0 ? (
-          <div style={{ marginTop: 16, padding: "24px 20px", textAlign: "center", border: "1px dashed #E2E8F0", borderRadius: 12 }}>
-            <div style={{ fontSize: 13, color: "#94A3B8" }}>Nenhum checklist preenchido no app.</div>
+          <div style={{ marginTop: 16, padding: "24px 20px", textAlign: "center", border: "1px dashed var(--tela-fio)", borderRadius: 12 }}>
+            <div style={{ fontSize: 13, color: "var(--tela-texto-4)" }}>Nenhum checklist preenchido no app.</div>
           </div>
         ) : (
           <div style={{ marginTop: 14 }}>
-            {checklist.title ? <div style={{ fontSize: 13, fontWeight: 700, color: "#334155", marginBottom: 8 }}>{checklist.title}</div> : null}
-            <div style={{ border: "1px solid #F1F5F9", borderRadius: 12, overflow: "hidden" }}>
+            {checklist.title ? <div style={{ fontSize: 13, fontWeight: 700, color: "var(--tela-texto)", marginBottom: 8 }}>{checklist.title}</div> : null}
+            <div style={{ border: "1px solid var(--tela-neutro-fundo)", borderRadius: 12, overflow: "hidden" }}>
               {checklist.rows.map((row, index) => (
-                <div key={`${row.label}-${index}`} style={{ display: "flex", justifyContent: "space-between", gap: 12, padding: "10px 14px", borderTop: index === 0 ? "none" : "1px solid #F1F5F9", background: index % 2 === 0 ? "#fff" : "#F8FAFC" }}>
-                  <span style={{ fontSize: 12.5, color: "#64748B", fontWeight: 600 }}>{row.label}</span>
-                  <span style={{ fontSize: 12.5, color: "#0F172A", fontWeight: 600, textAlign: "right", whiteSpace: "pre-wrap" }}>{row.value}</span>
+                <div key={`${row.label}-${index}`} style={{ display: "flex", justifyContent: "space-between", gap: 12, padding: "10px 14px", borderTop: index === 0 ? "none" : "1px solid var(--tela-neutro-fundo)", background: index % 2 === 0 ? "var(--surface-panel)" : "var(--surface-panel-muted)" }}>
+                  <span style={{ fontSize: 12.5, color: "var(--tela-texto-3)", fontWeight: 600 }}>{row.label}</span>
+                  <span style={{ fontSize: 12.5, color: "var(--text-strong)", fontWeight: 600, textAlign: "right", whiteSpace: "pre-wrap" }}>{row.value}</span>
                 </div>
               ))}
             </div>
@@ -192,8 +192,8 @@ export function MobileTimeline({ dispatch }: { dispatch: DispatchListItem }) {
 
   return (
     <div style={{ marginTop: 16 }}>
-      <div style={{ fontSize: 12, color: "#64748B", marginBottom: 12 }}>
-        Situação atual: <span style={{ fontWeight: 700, color: "#334155" }}>{getDispatchStatusLabel(dispatch.status)}</span>
+      <div style={{ fontSize: 12, color: "var(--tela-texto-3)", marginBottom: 12 }}>
+        Situação atual: <span style={{ fontWeight: 700, color: "var(--tela-texto)" }}>{getDispatchStatusLabel(dispatch.status)}</span>
       </div>
       <ol style={{ listStyle: "none", margin: 0, padding: 0 }}>
         {stages.map((stage, index) => {
@@ -201,14 +201,14 @@ export function MobileTimeline({ dispatch }: { dispatch: DispatchListItem }) {
           return (
             <li key={stage.label} style={{ display: "flex", gap: 12, alignItems: "flex-start", paddingBottom: index === stages.length - 1 && !terminal ? 0 : 16, position: "relative" }}>
               {index < stages.length - 1 || terminal ? (
-                <span aria-hidden style={{ position: "absolute", left: 8, top: 20, bottom: 0, width: 2, background: "#E2E8F0" }} />
+                <span aria-hidden style={{ position: "absolute", left: 8, top: 20, bottom: 0, width: 2, background: "var(--tela-fio)" }} />
               ) : null}
-              <span aria-hidden style={{ marginTop: 1, color: done ? "#16A34A" : "#CBD5E1", zIndex: 1, background: "#fff" }}>
+              <span aria-hidden style={{ marginTop: 1, color: done ? "var(--tela-ok-medio)" : "var(--tela-fio-forte)", zIndex: 1, background: "var(--surface-panel)" }}>
                 {done ? <CheckCircle2 size={17} /> : <Circle size={17} />}
               </span>
               <div style={{ flex: 1 }}>
-                <div style={{ fontSize: 13, fontWeight: 700, color: done ? "#0F172A" : "#94A3B8" }}>{stage.label}</div>
-                <div style={{ fontSize: 12, color: done ? "#64748B" : "#CBD5E1", marginTop: 2 }}>
+                <div style={{ fontSize: 13, fontWeight: 700, color: done ? "var(--text-strong)" : "var(--tela-texto-4)" }}>{stage.label}</div>
+                <div style={{ fontSize: 12, color: done ? "var(--tela-texto-3)" : "var(--tela-fio-forte)", marginTop: 2 }}>
                   {done ? formatDispatchDate(stage.at) : "Aguardando"}
                 </div>
               </div>
@@ -217,10 +217,10 @@ export function MobileTimeline({ dispatch }: { dispatch: DispatchListItem }) {
         })}
         {terminal ? (
           <li style={{ display: "flex", gap: 12, alignItems: "flex-start", position: "relative" }}>
-            <span aria-hidden style={{ marginTop: 1, color: "#DC2626", zIndex: 1, background: "#fff" }}><CheckCircle2 size={17} /></span>
+            <span aria-hidden style={{ marginTop: 1, color: "var(--tela-perigo-marca)", zIndex: 1, background: "var(--surface-panel)" }}><CheckCircle2 size={17} /></span>
             <div style={{ flex: 1 }}>
-              <div style={{ fontSize: 13, fontWeight: 700, color: "#B91C1C" }}>{terminal.label}</div>
-              <div style={{ fontSize: 12, color: "#64748B", marginTop: 2 }}>{formatDispatchDate(terminal.at)}</div>
+              <div style={{ fontSize: 13, fontWeight: 700, color: "var(--tela-perigo)" }}>{terminal.label}</div>
+              <div style={{ fontSize: 12, color: "var(--tela-texto-3)", marginTop: 2 }}>{formatDispatchDate(terminal.at)}</div>
             </div>
           </li>
         ) : null}

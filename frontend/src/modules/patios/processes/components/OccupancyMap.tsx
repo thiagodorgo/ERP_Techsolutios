@@ -18,15 +18,15 @@ type ProcessSummary = Pick<ProcessListItem, "id" | "vehiclePlate" | "vehicleUnid
 
 const gridStyle: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(160px, 1fr))", gap: 12 };
 const tileBase: CSSProperties = { border: "1px solid", borderRadius: 12, padding: 12, display: "flex", flexDirection: "column", gap: 8, minHeight: 96 };
-const codeRow: CSSProperties = { display: "flex", alignItems: "center", gap: 6, fontWeight: 800, color: "#0F172A" };
-const mutedStyle: CSSProperties = { fontSize: 12, color: "#64748B" };
-const dossieTriggerStyle: CSSProperties = { display: "inline-flex", alignItems: "center", gap: 4, color: "#2563EB", fontWeight: 700, fontSize: 13, background: "none", border: "none", padding: 0, cursor: "pointer", textAlign: "left" };
+const codeRow: CSSProperties = { display: "flex", alignItems: "center", gap: 6, fontWeight: 800, color: "var(--text-strong)" };
+const mutedStyle: CSSProperties = { fontSize: 12, color: "var(--tela-texto-3)" };
+const dossieTriggerStyle: CSSProperties = { display: "inline-flex", alignItems: "center", gap: 4, color: "var(--tela-info)", fontWeight: 700, fontSize: 13, background: "none", border: "none", padding: 0, cursor: "pointer", textAlign: "left" };
 const actionRow: CSSProperties = { display: "flex", gap: 6, flexWrap: "wrap", marginTop: "auto" };
 
 const TONE: Record<string, { bg: string; border: string }> = {
-  FREE: { bg: "#F0FDF4", border: "#BBF7D0" },
-  OCCUPIED: { bg: "#FFFBEB", border: "#FDE68A" },
-  BLOCKED: { bg: "#FEF2F2", border: "#FECACA" },
+  FREE: { bg: "var(--tela-ok-fundo)", border: "var(--tela-ok-borda)" },
+  OCCUPIED: { bg: "var(--tela-aviso-fundo)", border: "var(--tela-aviso-borda)" },
+  BLOCKED: { bg: "var(--tela-perigo-fundo)", border: "var(--tela-perigo-borda)" },
 };
 
 export function OccupancyMap({

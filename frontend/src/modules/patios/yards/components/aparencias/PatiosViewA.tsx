@@ -74,7 +74,7 @@ export function PatiosViewA({ items, missingFiscalItems, missingFiscalTotal, mis
   const showInvite = shouldShowInvite({ canCreate, loading, error, serverTotal, hasActiveFilters: dense.hasActiveFilters });
 
   return (
-    <div style={{ color: "#0F172A" }} data-aparencia="A">
+    <div style={{ color: "var(--text-strong)" }} data-aparencia="A">
       <PageHeader
         kicker="PÁTIOS"
         title="Pátios"
@@ -105,98 +105,98 @@ export function PatiosViewA({ items, missingFiscalItems, missingFiscalTotal, mis
           ))
         ) : kpisUnavailable ? (
           <>
-            <KpiStatCard icon={MapPin} iconColor="#94A3B8" iconBg="#F1F5F9" value="—" label="Pátios ativos" hint="dados indisponíveis" />
-            <KpiStatCard icon={Truck} iconColor="#94A3B8" iconBg="#F1F5F9" value="—" label="Veículos em custódia" hint="dados indisponíveis" />
-            <KpiStatCard icon={Gauge} iconColor="#94A3B8" iconBg="#F1F5F9" value="—" label="Ocupação média" hint="dados indisponíveis" />
-            <KpiStatCard icon={Unlock} iconColor="#94A3B8" iconBg="#F1F5F9" value="—" label="Liberações pendentes" hint="dados indisponíveis" />
+            <KpiStatCard icon={MapPin} iconColor="var(--tela-texto-4)" iconBg="var(--tela-neutro-fundo)" value="—" label="Pátios ativos" hint="dados indisponíveis" />
+            <KpiStatCard icon={Truck} iconColor="var(--tela-texto-4)" iconBg="var(--tela-neutro-fundo)" value="—" label="Veículos em custódia" hint="dados indisponíveis" />
+            <KpiStatCard icon={Gauge} iconColor="var(--tela-texto-4)" iconBg="var(--tela-neutro-fundo)" value="—" label="Ocupação média" hint="dados indisponíveis" />
+            <KpiStatCard icon={Unlock} iconColor="var(--tela-texto-4)" iconBg="var(--tela-neutro-fundo)" value="—" label="Liberações pendentes" hint="dados indisponíveis" />
           </>
         ) : (
           <>
             <KpiStatCard
               icon={MapPin}
-              iconColor="#2563EB"
-              iconBg="#EFF6FF"
+              iconColor="var(--tela-info)"
+              iconBg="var(--tela-info-fundo)"
               value={kpis.ativos}
               label="Pátios ativos"
               hint={`locais de guarda em operação${windowNote}`}
-              tag={serverTotal === 1 ? { label: "único local", bg: "#FEF3C7", fg: "#B45309" } : { label: `${serverTotal} cadastrados`, bg: "#EFF6FF", fg: "#2563EB" }}
+              tag={serverTotal === 1 ? { label: "único local", bg: "var(--tela-aviso-fundo-2)", fg: "var(--tela-aviso)" } : { label: `${serverTotal} cadastrados`, bg: "var(--tela-info-fundo)", fg: "var(--tela-info)" }}
             />
             {custodia !== null ? (
               <KpiStatCard
                 icon={Truck}
-                iconColor="#0369A1"
-                iconBg="#F0F9FF"
+                iconColor="var(--tela-ceu)"
+                iconBg="var(--tela-ceu-fundo)"
                 value={custodia}
                 label="Veículos em custódia"
                 hint="sob responsabilidade da organização"
-                tag={{ label: "em guarda", bg: "#DCFCE7", fg: "#15803D" }}
+                tag={{ label: "em guarda", bg: "var(--tela-ok-fundo-2)", fg: "var(--tela-ok)" }}
               />
             ) : (
               <KpiStatCard
                 icon={Truck}
-                iconColor="#0369A1"
-                iconBg="#F0F9FF"
+                iconColor="var(--tela-ceu)"
+                iconBg="var(--tela-ceu-fundo)"
                 value={kpis.capacidadePrevista}
                 label="Capacidade prevista"
                 hint={`referência informada no cadastro${windowNote}`}
-                tag={{ label: summaryDenied ? "sem acesso à custódia" : "cadastro", bg: "#F1F5F9", fg: "#475569" }}
+                tag={{ label: summaryDenied ? "sem acesso à custódia" : "cadastro", bg: "var(--tela-neutro-fundo)", fg: "var(--tela-texto-2)" }}
               />
             )}
             {ocupacaoMedia !== null ? (
               <KpiStatCard
                 icon={Gauge}
                 iconColor={occupancyTone(ocupacaoMedia).fg}
-                iconBg={ocupacaoMedia > 85 ? "#FEF2F2" : ocupacaoMedia >= 60 ? "#FFFBEB" : "#F0FDF4"}
+                iconBg={ocupacaoMedia > 85 ? "var(--tela-perigo-fundo)" : ocupacaoMedia >= 60 ? "var(--tela-aviso-fundo)" : "var(--tela-ok-fundo)"}
                 value={`${ocupacaoMedia}%`}
                 label="Ocupação média"
                 hint="vagas ocupadas sobre o total cadastrado"
-                tag={ocupacaoMedia > 85 ? { label: "crítica", bg: "#FEE2E2", fg: "#B91C1C" } : ocupacaoMedia >= 60 ? { label: "atenção", bg: "#FEF3C7", fg: "#B45309" } : { label: "saudável", bg: "#DCFCE7", fg: "#15803D" }}
-                border={ocupacaoMedia > 85 ? "#FCA5A5" : undefined}
+                tag={ocupacaoMedia > 85 ? { label: "crítica", bg: "var(--tela-perigo-fundo-2)", fg: "var(--tela-perigo)" } : ocupacaoMedia >= 60 ? { label: "atenção", bg: "var(--tela-aviso-fundo-2)", fg: "var(--tela-aviso)" } : { label: "saudável", bg: "var(--tela-ok-fundo-2)", fg: "var(--tela-ok)" }}
+                border={ocupacaoMedia > 85 ? "var(--tela-perigo-borda-2)" : undefined}
               />
             ) : (
               <KpiStatCard
                 icon={Gauge}
-                iconColor="#B45309"
-                iconBg="#FFFBEB"
+                iconColor="var(--tela-aviso)"
+                iconBg="var(--tela-aviso-fundo)"
                 value={kpis.semCapacidade}
                 label="Sem capacidade informada"
                 hint={`pátios ativos sem número de vagas${windowNote}`}
-                tag={kpis.semCapacidade > 0 ? { label: "informar", bg: "#FEF3C7", fg: "#B45309" } : { label: "completo", bg: "#DCFCE7", fg: "#15803D" }}
-                border={kpis.semCapacidade > 0 ? "#FCA5A5" : undefined}
+                tag={kpis.semCapacidade > 0 ? { label: "informar", bg: "var(--tela-aviso-fundo-2)", fg: "var(--tela-aviso)" } : { label: "completo", bg: "var(--tela-ok-fundo-2)", fg: "var(--tela-ok)" }}
+                border={kpis.semCapacidade > 0 ? "var(--tela-perigo-borda-2)" : undefined}
               />
             )}
             {liberacoes !== null ? (
               <KpiStatCard
                 icon={Unlock}
-                iconColor="#7E22CE"
-                iconBg="#FAF5FF"
+                iconColor="var(--tela-roxo)"
+                iconBg="var(--tela-roxo-fundo)"
                 value={liberacoes}
                 label="Liberações pendentes"
                 hint="processos aguardando restituição"
-                tag={liberacoes > 0 ? { label: "revisar", bg: "#F3E8FF", fg: "#7E22CE" } : { label: "em dia", bg: "#DCFCE7", fg: "#15803D" }}
+                tag={liberacoes > 0 ? { label: "revisar", bg: "var(--tela-roxo-fundo-2)", fg: "var(--tela-roxo)" } : { label: "em dia", bg: "var(--tela-ok-fundo-2)", fg: "var(--tela-ok)" }}
               />
             ) : (
               <KpiStatCard
                 icon={PowerOff}
-                iconColor="#64748B"
-                iconBg="#F1F5F9"
+                iconColor="var(--tela-texto-3)"
+                iconBg="var(--tela-neutro-fundo)"
                 value={kpis.inativos}
                 label="Inativos"
                 hint={`fora de operação no momento${windowNote}`}
-                tag={{ label: kpis.inativos > 0 ? "revisar" : "nenhum", bg: "#F1F5F9", fg: "#475569" }}
+                tag={{ label: kpis.inativos > 0 ? "revisar" : "nenhum", bg: "var(--tela-neutro-fundo)", fg: "var(--tela-texto-2)" }}
               />
             )}
             <KpiStatCard
               icon={AlertTriangle}
-              iconColor="#B45309"
-              iconBg="#FFFBEB"
+              iconColor="var(--tela-aviso)"
+              iconBg="var(--tela-aviso-fundo)"
               value={missingFiscalError ? "—" : kpis.semDadoFiscal}
               label="Sem dado fiscal"
               hint={missingFiscalError ? "consulta indisponível no momento" : "CNPJ, código IBGE ou dados bancários incompletos"}
               onClick={onToggleMissingOnly}
               pressed={missingOnly}
               ariaLabel={`Pátios sem dado fiscal: ${missingFiscalError ? "indisponível" : kpis.semDadoFiscal} — filtrar a lista`}
-              border={!missingFiscalError && kpis.semDadoFiscal > 0 ? "#FCA5A5" : undefined}
+              border={!missingFiscalError && kpis.semDadoFiscal > 0 ? "var(--tela-perigo-borda-2)" : undefined}
             />
           </>
         )}

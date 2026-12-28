@@ -12,9 +12,9 @@ import type { RegisteredSettlement } from "../release.types";
 // §11 + honestidade de dinheiro — a quitação registra o ATO DE DINHEIRO (charging:settle, SEM PSP/PIX — D-Ω5P-07).
 // A UI EXIBE o total apurado do backend e, após a quitação, o que ELA recebeu (o total do veículo tem linha própria). NUNCA afirma
 // "quitado" enquanto há débito em aberto (o rótulo do total segue a reconciliação, igual à Guia de débitos).
-const totalRow: CSSProperties = { display: "flex", justifyContent: "space-between", alignItems: "baseline", fontSize: 16, fontWeight: 700, color: "#0F172A", padding: "8px 0" };
-const legendStyle: CSSProperties = { fontSize: 12, color: "#64748B", margin: 0 };
-const settledBox: CSSProperties = { marginTop: 12, padding: 12, borderRadius: 8, background: "#F0FDF4", border: "1px solid #BBF7D0" };
+const totalRow: CSSProperties = { display: "flex", justifyContent: "space-between", alignItems: "baseline", fontSize: 16, fontWeight: 700, color: "var(--text-strong)", padding: "8px 0" };
+const legendStyle: CSSProperties = { fontSize: 12, color: "var(--tela-texto-3)", margin: 0 };
+const settledBox: CSSProperties = { marginTop: 12, padding: 12, borderRadius: 8, background: "var(--tela-ok-fundo)", border: "1px solid var(--tela-ok-borda)" };
 
 export function QuitacaoPanel({
   statement,
@@ -82,12 +82,12 @@ export function QuitacaoPanel({
       {settleResult ? (
         <div style={settledBox}>
           <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-            <BadgeCheck size={16} aria-hidden color="#16A34A" />
-            <strong style={{ fontSize: 14, color: "#166534" }}>Quitação registrada</strong>
+            <BadgeCheck size={16} aria-hidden color="var(--tela-ok-medio)" />
+            <strong style={{ fontSize: 14, color: "var(--tela-ok-forte)" }}>Quitação registrada</strong>
             {settleResult.amount !== null ? <Badge tone="success">{`${settleResult.chargeCount} ${settleResult.chargeCount === 1 ? "encargo" : "encargos"}`}</Badge> : null}
           </div>
           {settleResult.amount !== null ? (
-            <div style={{ ...totalRow, fontSize: 15, color: "#166534" }}>
+            <div style={{ ...totalRow, fontSize: 15, color: "var(--tela-ok-forte)" }}>
               <span>Recebido nesta quitação</span>
               <span>{formatMoney(settleResult.amount, currency)}</span>
             </div>

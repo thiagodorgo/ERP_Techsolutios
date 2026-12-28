@@ -30,15 +30,15 @@ import {
 // Consome o AUTO-link criado na criação do processo (PR-05) via GET /impound-processes/:id/checklist-runs (guarda
 // DUPLA impound:read + checklist_runs:read no backend). §allowlist: NUNCA renderiza templateId/relatedEntityId cru
 // (UUID) — o resumo é ESTREITO por desenho (P-IMPOUND-CHK-VISIBILITY); identifica pela versão do formulário + estado.
-const legendStyle: CSSProperties = { fontSize: 11, color: "#64748B" };
-const primaryStyle: CSSProperties = { fontSize: 14, color: "#0F172A", fontWeight: 600 };
+const legendStyle: CSSProperties = { fontSize: 11, color: "var(--tela-texto-3)" };
+const primaryStyle: CSSProperties = { fontSize: 14, color: "var(--text-strong)", fontWeight: 600 };
 const numCell: CSSProperties = { whiteSpace: "nowrap" };
 
 // B-SAN3-11 (ciclo 2, D-C2-4) — os links de versão usam o idioma de link da casa (`.pat-link`: cor, peso, hover e foco
 // visível) e NÃO navegam: o clique procura a linha-alvo DENTRO da própria tabela (escopo pelo `ref`, nunca o documento —
 // a impressão monta uma segunda cópia do painel), centraliza-a (fora do cabeçalho fixo do modal), dá-lhe o foco e a
 // realça por ~1,6 s, sem tocar a URL nem o histórico. Sem alvo, nada é prevenido e o `href` nativo vale.
-const highlightStyle: CSSProperties = { outline: "2px solid #2563EB", outlineOffset: -2 };
+const highlightStyle: CSSProperties = { outline: "2px solid var(--tela-info)", outlineOffset: -2 };
 const HIGHLIGHT_MS = 1600;
 
 type VersionRowEvent = { preventDefault(): void };

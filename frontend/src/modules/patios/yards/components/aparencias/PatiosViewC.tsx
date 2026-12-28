@@ -128,7 +128,7 @@ export function PatiosViewC({ items, missingFiscalItems, missingFiscalTotal, mis
   };
 
   return (
-    <div style={{ color: "#0F172A" }} data-aparencia="C">
+    <div style={{ color: "var(--text-strong)" }} data-aparencia="C">
       <PageHeader
         kicker="PÁTIOS · MESA DE PÁTIO"
         title="Pátios"
@@ -151,11 +151,11 @@ export function PatiosViewC({ items, missingFiscalItems, missingFiscalTotal, mis
           Array.from({ length: 5 }).map((_, index) => <div key={index} className="pat-skel" style={{ height: 58, borderRadius: 12 }} aria-hidden="true" />)
         ) : (
           <>
-            <SummaryBlock icon={Warehouse} color="#2563EB" bg="#EFF6FF" value={show(counts.todos)} label="Todos os pátios" pressed={target === null && !missingOnly} onClick={() => pickTarget(null)} />
-            <SummaryBlock icon={AlertTriangle} color="#B91C1C" bg="#FEF2F2" value={show(counts.criticos)} label="Ocupação crítica (>85%)" pressed={target === "criticos"} onClick={() => pickTarget("criticos")} />
-            <SummaryBlock icon={Ban} color="#B45309" bg="#FFFBEB" value={show(counts.bloqueadas)} label="Com vagas bloqueadas" pressed={target === "bloqueadas"} onClick={() => pickTarget("bloqueadas")} />
-            <SummaryBlock icon={Ban} color="#64748B" bg="#F1F5F9" value={show(counts.inativos)} label="Pátios inativos" pressed={target === "inativos"} onClick={() => pickTarget("inativos")} />
-            <SummaryBlock icon={AlertTriangle} color="#B45309" bg="#FFFBEB" value={missingFiscalError ? "—" : show(counts["sem-dado-fiscal"])} label="Sem dado fiscal" pressed={missingOnly} onClick={() => pickTarget("sem-dado-fiscal")} />
+            <SummaryBlock icon={Warehouse} color="var(--tela-info)" bg="var(--tela-info-fundo)" value={show(counts.todos)} label="Todos os pátios" pressed={target === null && !missingOnly} onClick={() => pickTarget(null)} />
+            <SummaryBlock icon={AlertTriangle} color="var(--tela-perigo)" bg="var(--tela-perigo-fundo)" value={show(counts.criticos)} label="Ocupação crítica (>85%)" pressed={target === "criticos"} onClick={() => pickTarget("criticos")} />
+            <SummaryBlock icon={Ban} color="var(--tela-aviso)" bg="var(--tela-aviso-fundo)" value={show(counts.bloqueadas)} label="Com vagas bloqueadas" pressed={target === "bloqueadas"} onClick={() => pickTarget("bloqueadas")} />
+            <SummaryBlock icon={Ban} color="var(--tela-texto-3)" bg="var(--tela-neutro-fundo)" value={show(counts.inativos)} label="Pátios inativos" pressed={target === "inativos"} onClick={() => pickTarget("inativos")} />
+            <SummaryBlock icon={AlertTriangle} color="var(--tela-aviso)" bg="var(--tela-aviso-fundo)" value={missingFiscalError ? "—" : show(counts["sem-dado-fiscal"])} label="Sem dado fiscal" pressed={missingOnly} onClick={() => pickTarget("sem-dado-fiscal")} />
           </>
         )}
       </div>

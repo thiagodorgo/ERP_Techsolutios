@@ -42,7 +42,7 @@ export function DesertedAttemptForm({
           {localError ?? error}
         </Alert>
       ) : null}
-      <p style={{ fontSize: 13, color: "#475569", margin: "0 0 8px" }}>
+      <p style={{ fontSize: 13, color: "var(--tela-texto-2)", margin: "0 0 8px" }}>
         Registre a rodada como deserta (sem arremate). É necessário um edital registrado para a rodada.
       </p>
       <div style={rowStyle}>

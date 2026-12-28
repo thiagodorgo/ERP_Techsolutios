@@ -7,10 +7,10 @@ import type { CustodyHistoryItem } from "../processes.types";
 // Ω-VID PR-09 — aba "Histórico de Custódias" do dossiê. Componente PURO: recebe os itens já adaptados + estados.
 // Mostra as MÚLTIPLAS passagens do MESMO veículo (identidade) pelo pátio; a linha da custódia atual é destacada.
 // §allowlist: nunca renderiza id do processo/identity como texto — só placa (rótulo público), estado, entrada, pátio.
-const legendStyle: CSSProperties = { fontSize: 11, color: "#64748B" };
-const primaryStyle: CSSProperties = { fontSize: 14, color: "#0F172A", fontWeight: 600 };
+const legendStyle: CSSProperties = { fontSize: 11, color: "var(--tela-texto-3)" };
+const primaryStyle: CSSProperties = { fontSize: 14, color: "var(--text-strong)", fontWeight: 600 };
 const numCell: CSSProperties = { whiteSpace: "nowrap" };
-const currentRow: CSSProperties = { background: "#F0F9FF" };
+const currentRow: CSSProperties = { background: "var(--tela-ceu-fundo)" };
 
 export function CustodyHistoryPanel({
   items,

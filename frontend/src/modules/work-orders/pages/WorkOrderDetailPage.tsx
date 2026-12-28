@@ -96,7 +96,7 @@ export type WorkOrderDetailViewProps = {
   readonly embedded?: boolean;
 };
 
-const loadingPanel: CSSProperties = { padding: 40, textAlign: "center", color: "#64748B" };
+const loadingPanel: CSSProperties = { padding: 40, textAlign: "center", color: "var(--tela-texto-3)" };
 
 export function WorkOrderDetailView({
   workOrder,
@@ -168,7 +168,7 @@ export function WorkOrderDetailView({
   }
 
   return (
-    <div style={{ color: "#0F172A" }}>
+    <div style={{ color: "var(--text-strong)" }}>
       {/* B-APAR-OS — era um <div> com clique, fora do teclado; agora é botão (mesma aparência). Na janela, some. */}
       {embedded ? null : (
         <button type="button" className="aparos-voltar" onClick={backToList}>
@@ -185,10 +185,10 @@ export function WorkOrderDetailView({
       {/* page-header (§11 regra 4): título + subtítulo + ações à direita — persistente em qualquer aba */}
       <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", marginBottom: 18, flexWrap: "wrap", gap: 12 }}>
         <div style={{ display: "flex", alignItems: "flex-start", gap: 14 }}>
-          <div style={{ width: 46, height: 46, borderRadius: 12, background: "#EFF6FF", display: "flex", alignItems: "center", justifyContent: "center", color: "#2563EB", flexShrink: 0 }}><ClipboardList size={22} /></div>
+          <div style={{ width: 46, height: 46, borderRadius: 12, background: "var(--tela-info-fundo)", display: "flex", alignItems: "center", justifyContent: "center", color: "var(--tela-info)", flexShrink: 0 }}><ClipboardList size={22} /></div>
           <div>
             <div style={{ fontSize: 20, fontWeight: 800, letterSpacing: "-.3px" }}>{workOrder.code} · {workOrder.title}</div>
-            <div style={{ fontSize: 13, color: "#64748B", marginTop: 3 }}>{[workOrder.customerName, workOrder.serviceAddress].filter(Boolean).join(" · ") || "Sem cliente/endereço informado"}</div>
+            <div style={{ fontSize: 13, color: "var(--tela-texto-3)", marginTop: 3 }}>{[workOrder.customerName, workOrder.serviceAddress].filter(Boolean).join(" · ") || "Sem cliente/endereço informado"}</div>
           </div>
         </div>
         {/* Ω3F-6b — a barra passa a gatilhar Cancelar/Duplicar/Imprimir: precisa do contexto de API

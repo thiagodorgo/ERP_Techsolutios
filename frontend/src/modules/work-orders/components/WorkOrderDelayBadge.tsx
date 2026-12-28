@@ -8,8 +8,8 @@ import type { WorkOrderStatus } from "../work-orders.types";
 // Nunca mostra "Xh restantes" (exigiria deadline real). Sem termo técnico/UUID/coordenada.
 
 const TONE: Record<"warn" | "critical", { bg: string; color: string }> = {
-  warn: { bg: "#FFFBEB", color: "#D97706" },
-  critical: { bg: "#FEF2F2", color: "#DC2626" },
+  warn: { bg: "var(--tela-aviso-fundo)", color: "var(--tela-aviso-marca)" },
+  critical: { bg: "var(--tela-perigo-fundo)", color: "var(--tela-perigo-marca)" },
 };
 
 export function WorkOrderDelayBadge({

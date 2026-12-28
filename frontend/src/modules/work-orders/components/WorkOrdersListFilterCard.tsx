@@ -94,7 +94,7 @@ export function WorkOrdersListFilterCard({
       </div>
 
       {isRangeInverted(value) ? (
-        <p role="status" style={{ margin: "10px 0 0", fontSize: 12, fontWeight: 600, color: "#B45309" }}>
+        <p role="status" style={{ margin: "10px 0 0", fontSize: 12, fontWeight: 600, color: "var(--tela-aviso)" }}>
           A data “De” é posterior à data “Até”: nenhuma ordem cabe nesse intervalo.
         </p>
       ) : null}
