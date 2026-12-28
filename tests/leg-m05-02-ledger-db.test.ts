@@ -80,7 +80,8 @@ async function seedBase(options: SeedOptions = {}) {
   const createIntent = (processId: string) => admin.impoundPaymentIntent.create({
     data: {
       tenant_id: tenantId, process_id: processId, amount: options.amount ?? "100.00", methods: ["pix"],
-      status: options.intentStatus ?? "pending", paid_amount: options.paidAmount ?? "0.00", created_at: ruleBusinessAt,
+      status: options.intentStatus ?? "pending", paid_amount: options.paidAmount ?? "0.00",
+      refunded_amount: options.paidAmount ?? "0.00", created_at: ruleBusinessAt,
       payer_name: "Pagador sintético", payer_document: "00000000000", provider: "asaas",
       payment_connection_id: randomUUID(), expires_at: new Date("2030-01-01T00:00:00Z"), settled_charge_ids: [],
     },
@@ -144,17 +145,17 @@ async function asTenantPg<T>(tenantId: string, work: (client: Client) => Promise
   }
 }
 
-function insertChargePg(client: Client, base: Base, snapshot: ChargeSnapshot) {
+function insertChargePg(client: Client, base: Base, snapshot: ChargeSnapshot, status = "CALCULATED") {
   const data = chargeData(base, snapshot);
   return client.query(
     `INSERT INTO payout_charges
        (id, tenant_id, intent_id, process_id, yard_id, service_due_amount, platform_margin_amount,
         gross_amount, gateway_fee_amount, tax_invoice_amount, tax_municipal_amount,
-        distributable_base_amount, yard_active, rule_business_at)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
+         distributable_base_amount, yard_active, rule_business_at, status)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)`,
     [data.id, data.tenant_id, data.intent_id, data.process_id, data.yard_id, data.service_due_amount,
       data.platform_margin_amount, data.gross_amount, data.gateway_fee_amount, data.tax_invoice_amount,
-      data.tax_municipal_amount, data.distributable_base_amount, data.yard_active, data.rule_business_at],
+      data.tax_municipal_amount, data.distributable_base_amount, data.yard_active, data.rule_business_at, status],
   );
 }
 
@@ -822,6 +823,69 @@ for (const [name, options] of [
     assert.equal(await admin.payoutCharge.count({ where: { id: base.chargeId } }), 0);
   });
 }
+
+async function insertNoRulePartsPg(client: Client, base: Base, managerId: string, status = "CALCULATED") {
+  await client.query(
+    `INSERT INTO payout_allocations (tenant_id, charge_id, intent_id, process_id, kind, recipient_id, amount, status)
+     VALUES ($1, $2, $3, $4, 'RESIDUAL', $5, 7, $6)`,
+    [base.tenantId, base.chargeId, base.intentId, base.processId, managerId, status],
+  );
+  await client.query(
+    `INSERT INTO payout_holds (tenant_id, charge_id, intent_id, process_id, reason, amount, remaining_amount)
+     VALUES ($1, $2, $3, $4, 'NO_RULE', 93, 93)`,
+    [base.tenantId, base.chargeId, base.intentId, base.processId],
+  );
+}
+
+for (const status of ["SENT", "SETTLED", "CANCELLED", "REVERSED"] as const) {
+  for (const table of ["payout_charges", "payout_allocations"] as const) {
+    test(`T-08 · INSERT de ${table} recusa estado inicial ${status}`, async () => {
+      const base = await seedBase();
+      const manager = await admin.payoutRecipient.create({ data: recipientData(base, "ORGANIZATION", null) });
+      await assert.rejects(asTenantPg(base.tenantId, async (client) => {
+        await insertChargePg(client, base, {}, table === "payout_charges" ? status : "CALCULATED");
+        await insertNoRulePartsPg(client, base, manager.id, table === "payout_allocations" ? status : "CALCULATED");
+      }), { code: "23514", message: "payout_ledger_initial_state_incoherent", detail: table });
+      assert.equal(await admin.payoutCharge.count({ where: { id: base.chargeId } }), 0);
+    });
+  }
+}
+
+test("T-08 · UPDATE da cabeça e da parte exige a transição CALCULATED para SENT", async () => {
+  const base = await seedBase();
+  const manager = await admin.payoutRecipient.create({ data: recipientData(base, "ORGANIZATION", null) });
+  await asTenantPg(base.tenantId, async (client) => {
+    await insertChargePg(client, base, {});
+    await insertNoRulePartsPg(client, base, manager.id);
+  });
+
+  for (const [table, key] of [["payout_charges", "id"], ["payout_allocations", "charge_id"]] as const) {
+    const updateStatus = (status: string) => asTenantPg(base.tenantId, (client) => client.query(
+      `UPDATE ${table} SET status = $1 WHERE ${key} = $2 RETURNING status`, [status, base.chargeId],
+    ));
+    const error = { code: "23514", message: "payout_ledger_status_transition_invalid", detail: table };
+    await assert.rejects(updateStatus("SETTLED"), error);
+    assert.deepEqual((await updateStatus("SENT")).rows, [{ status: "SENT" }]);
+    await assert.rejects(updateStatus("SETTLED"), error);
+    await assert.rejects(updateStatus("CALCULATED"), error);
+    assert.deepEqual((await updateStatus("SENT")).rows, [{ status: "SENT" }]);
+  }
+});
+
+test("T-E9 · INSERT de parte recusa intenção pendente que já recebeu valor", async () => {
+  const base = await seedBase();
+  const manager = await admin.payoutRecipient.create({ data: recipientData(base, "ORGANIZATION", null) });
+  await assert.rejects(asTenantPg(base.tenantId, async (client) => {
+    await insertChargePg(client, base, {});
+    const payment = await client.query(
+      "UPDATE impound_payment_intents SET paid_amount = 1, refunded_amount = 1 WHERE tenant_id = $1 AND id = $2",
+      [base.tenantId, base.intentId],
+    );
+    assert.equal(payment.rowCount, 1);
+    await insertNoRulePartsPg(client, base, manager.id);
+  }), { code: "23514", message: "payout_intent_not_reservable" });
+  assert.equal(await admin.payoutCharge.count({ where: { id: base.chargeId } }), 0);
+});
 
 for (const scenario of [
   { name: "apta", status: "ACTIVE", ref: accountRef, ruleRate: "100", invoice: "5", municipal: "2", due: 10000n, basis: "ELIGIBLE" },

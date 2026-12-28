@@ -173,31 +173,42 @@ CREATE UNIQUE INDEX "payout_holds_tenant_charge_undesignated_key"
   ON "payout_holds" ("tenant_id", "charge_id") WHERE "due_recipient_id" IS NULL;
 CREATE INDEX "payout_holds_tenant_charge_idx" ON "payout_holds" ("tenant_id", "charge_id");
 
--- Freeze the values used to calculate the split. Status transitions of the charge
--- and its allocations may update status; hold adjustments need their own ledger.
+-- Freeze the values used to calculate the split. This block supports dispatch
+-- from CALCULATED to SENT. Later lifecycle events require their own ledger.
 CREATE FUNCTION "payout_preserve_ledger_history"() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
   IF TG_OP = 'INSERT' THEN
-    IF NEW."status" = 'DUE' AND NEW."remaining_amount" = NEW."amount" THEN
-      RETURN NEW;
+    IF TG_TABLE_NAME = 'payout_holds' THEN
+      IF NEW."status" = 'DUE' AND NEW."remaining_amount" = NEW."amount" THEN
+        RETURN NEW;
+      END IF;
+      RAISE EXCEPTION 'payout_hold_initial_state_incoherent' USING ERRCODE = '23514';
     END IF;
-    RAISE EXCEPTION 'payout_hold_initial_state_incoherent' USING ERRCODE = '23514';
+    IF NEW."status" IS DISTINCT FROM 'CALCULATED' THEN
+      RAISE EXCEPTION 'payout_ledger_initial_state_incoherent' USING ERRCODE = '23514', DETAIL = TG_TABLE_NAME;
+    END IF;
+
+    RETURN NEW;
   END IF;
   IF TG_OP = 'UPDATE' AND TG_TABLE_NAME IN ('payout_charges', 'payout_allocations') THEN
     -- Generated columns are recomputed after BEFORE triggers.
     IF (to_jsonb(NEW) - ARRAY['status', 'updated_at', 'recipient_kind']) =
        (to_jsonb(OLD) - ARRAY['status', 'updated_at', 'recipient_kind']) THEN
-      RETURN NEW;
+      IF NEW."status" IS NOT DISTINCT FROM OLD."status"
+         OR (OLD."status" = 'CALCULATED' AND NEW."status" = 'SENT') THEN
+        RETURN NEW;
+      END IF;
+      RAISE EXCEPTION 'payout_ledger_status_transition_invalid' USING ERRCODE = '23514', DETAIL = TG_TABLE_NAME;
     END IF;
   END IF;
   RAISE EXCEPTION 'payout_ledger_history_immutable' USING ERRCODE = '23514';
 END;
 $$;
 CREATE TRIGGER "payout_charges_preserve_history"
-  BEFORE UPDATE OR DELETE ON "payout_charges"
+  BEFORE INSERT OR UPDATE OR DELETE ON "payout_charges"
   FOR EACH ROW EXECUTE FUNCTION "payout_preserve_ledger_history"();
 CREATE TRIGGER "payout_allocations_preserve_history"
-  BEFORE UPDATE OR DELETE ON "payout_allocations"
+  BEFORE INSERT OR UPDATE OR DELETE ON "payout_allocations"
   FOR EACH ROW EXECUTE FUNCTION "payout_preserve_ledger_history"();
 CREATE TRIGGER "payout_holds_preserve_history"
   BEFORE INSERT OR UPDATE OR DELETE ON "payout_holds"
@@ -411,6 +422,17 @@ DECLARE
 BEGIN
   SELECT * INTO charge_row FROM "payout_charges"
     WHERE "tenant_id" = NEW."tenant_id" AND "id" = NEW."charge_id";
+  -- An allocation can arrive after charge capture. Check the intent again
+  -- under lock when there is a parent charge for this transaction to use.
+  IF FOUND AND TG_TABLE_NAME = 'payout_allocations' THEN
+    PERFORM 1 FROM "impound_payment_intents" i
+    WHERE i."tenant_id" = charge_row."tenant_id" AND i."id" = charge_row."intent_id"
+      AND i."process_id" = charge_row."process_id" AND i."status" = 'pending' AND i."paid_amount" = 0
+    FOR SHARE OF i;
+    IF NOT FOUND THEN
+      RAISE EXCEPTION 'payout_intent_not_reservable' USING ERRCODE = '23514';
+    END IF;
+  END IF;
   IF TG_TABLE_NAME = 'payout_holds' THEN
     NEW."basis_reason" := COALESCE(charge_row."rule_accounts" -> NEW."due_recipient_id"::text ->> 'reason', NEW."reason");
   ELSIF NEW."kind" = 'RULE' THEN

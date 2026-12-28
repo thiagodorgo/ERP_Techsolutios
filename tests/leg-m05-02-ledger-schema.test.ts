@@ -13,6 +13,22 @@ const migration = readFileSync(new URL(
 ), "utf8").replaceAll("\r\n", "\n");
 const schema = readFileSync(new URL("../prisma/schema.prisma", import.meta.url), "utf8");
 
+test("T-08 · a guarda de criação e avanço cobre a cabeça e as partes", () => {
+  const history = migration.match(/CREATE FUNCTION "payout_preserve_ledger_history"\(\)[\s\S]*?\$\$;/)?.[0];
+  assert.ok(history);
+  for (const table of ["payout_charges", "payout_allocations"]) {
+    assert.ok(migration.includes(`CREATE TRIGGER "${table}_preserve_history"\n` +
+      `  BEFORE INSERT OR UPDATE OR DELETE ON "${table}"\n` +
+      '  FOR EACH ROW EXECUTE FUNCTION "payout_preserve_ledger_history"();'), table);
+  }
+  assert.ok(history.includes(`NEW."status" IS DISTINCT FROM 'CALCULATED'`));
+  assert.ok(history.includes(`OLD."status" = 'CALCULATED' AND NEW."status" = 'SENT'`));
+  const partCapture = migration.match(/CREATE FUNCTION "payout_capture_part_basis"\(\)[\s\S]*?\$\$;/)?.[0];
+  assert.ok(partCapture);
+  assert.ok(partCapture.includes(`i."status" = 'pending' AND i."paid_amount" = 0`));
+  assert.ok(partCapture.includes('FOR SHARE OF i'));
+});
+
 test("o livro declara ENABLE, FORCE e a policy integral nas cinco tabelas", () => {
   const policy = `("tenant_id" = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid)`;
   for (const [table, model] of [
