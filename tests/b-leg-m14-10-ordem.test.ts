@@ -12,7 +12,10 @@ import type { M01StatusEntry } from "../src/modules/legacy-import/contracts/m01-
 import { planM01Projection } from "../src/modules/legacy-import/importers/m01-projection.js";
 import { applyLegacyM01Projection } from "../src/modules/legacy-import/importers/m01-projection.import.js";
 import { createPrismaM08PeopleTarget, persistM08ProcessRoles } from "../src/modules/legacy-import/importers/m08-prisma.target.js";
-import { planLegacyEntryParties, type LegacyM08Row } from "../src/modules/legacy-import/importers/m08.js";
+import {
+  LEGACY_M08_ARCHIVED_TABLES, LEGACY_M08_KEY_COLUMNS, LEGACY_M08_TABLES,
+  planLegacyEntryParties, type LegacyM08Row, type LegacyM08Table,
+} from "../src/modules/legacy-import/importers/m08.js";
 import { planProcessPartyLinks } from "../src/modules/legacy-import/importers/m08-process-links.js";
 
 // B-LEG-M14-10 · F10-ORDEM · classificador puro planProcessPartyLinks.
@@ -308,6 +311,11 @@ function coverageHarness(stage: "novo" | "arquivado" | "retomado", hasFiche: boo
   let persistFallback = true;
   let leased = false;
   let mapped = stage === "retomado";
+  let storeM08Rows = false;
+  const closureReads: string[][] = [];
+  const extraProcessMaps = new Map<string, string>();
+  const maps = () => (mapped ? [["10", PROC_AB] as const, ...extraProcessMaps] : [])
+    .map(([source_key, target_id]) => ({ source_key, target_id, import_batch_id: lease.batchId }));
   const tx = {
     async $executeRaw(parts: TemplateStringsArray) {
       if (parts.join("").includes("DELETE FROM legacy_import_tenant_leases")) leased = false;
@@ -322,7 +330,10 @@ function coverageHarness(stage: "novo" | "arquivado" | "retomado", hasFiche: boo
       },
     },
     legacyRecordMap: {
-      async findMany() { return mapped ? [{ source_key: "10", target_id: PROC_AB, import_batch_id: lease.batchId }] : []; },
+      async findMany({ where }: { where: Prisma.LegacyRecordMapWhereInput }) {
+        const keys = typeof where.source_key === "object" ? where.source_key?.in : undefined;
+        return maps().filter(({ source_key }) => !keys || keys.includes(source_key));
+      },
       async findFirst({ where }: { where: Prisma.LegacyRecordMapWhereInput }) {
         assert.equal(where.target_model, "Party");
         return { target_id: "party-from-first-pass" };
@@ -334,7 +345,7 @@ function coverageHarness(stage: "novo" | "arquivado" | "retomado", hasFiche: boo
         import_batch?: { is: { tenant_id: string; source_snapshot: string; state?: string } };
         source_table: { in: string[] };
       } }) {
-        return archive.filter(({ source_table, source_key }) => {
+        const fiches = archive.filter(({ source_table, source_key }) => {
           const origin = originBatches[ficheBatches.get(`${source_table}:${source_key}`) ?? "lote atual"];
           const batchFilter = where.import_batch?.is;
           return where.tenant_id === tenantId &&
@@ -345,9 +356,11 @@ function coverageHarness(stage: "novo" | "arquivado" | "retomado", hasFiche: boo
               batchFilter.source_snapshot === origin.source_snapshot &&
               (batchFilter.state === undefined || batchFilter.state === origin.state)));
         });
+        closureReads.push(fiches.map(({ source_table, source_key }) => `${source_table}:${source_key}`));
+        return fiches;
       },
     },
-    impoundProcess: { async findMany() { return mapped ? [{ id: PROC_AB }] : []; } },
+    impoundProcess: { async findMany() { return maps().map(({ target_id }) => ({ id: target_id })); } },
     processPartyRole: {
       async findMany() { return roles; },
       async findFirst({ where }: { where: Prisma.ProcessPartyRoleWhereInput }) {
@@ -387,7 +400,7 @@ function coverageHarness(stage: "novo" | "arquivado" | "retomado", hasFiche: boo
         assert.equal(data.tenant_id, tenantId);
         assert.equal(data.import_batch_id, lease.batchId);
         assert.equal(data.created_by, actor.userId);
-        assert.equal(data.severity, "review");
+        assert.equal(data.severity, data.reason === "sem_veiculo" ? "info" : "review");
         if (persistFallback) issues.push(data);
       },
     },
@@ -398,7 +411,9 @@ function coverageHarness(stage: "novo" | "arquivado" | "retomado", hasFiche: boo
   const prismaRepository = new PrismaLegacyImportRepository(client);
   const linkPlan = {
     sourceSnapshot: runnerInput.sourceSnapshot,
-    steps: planM01Projection([{ ...records[0]!, sourceKey: "10" }], context),
+    get steps() {
+      return planM01Projection(["10", ...extraProcessMaps.keys()].map((sourceKey) => ({ ...records[0]!, sourceKey })), context);
+    },
     holds: new Map<string, never>(),
   };
   let realLinkResult: Awaited<ReturnType<typeof persistM08ProcessRoles>> | undefined;
@@ -409,7 +424,16 @@ function coverageHarness(stage: "novo" | "arquivado" | "retomado", hasFiche: boo
     async findBatch() { return batch; },
     async commitTable() { return { batch }; },
     async readTenantModules() { return ["patios"]; },
-    async projectM08People() {},
+    async projectM08People(_tenant: string, { rows }: ProjectLegacyM08PeopleInput) {
+      if (!storeM08Rows) return;
+      for (const table of LEGACY_M08_ARCHIVED_TABLES) {
+        for (const row of rows[table] ?? []) {
+          const key = String(row[LEGACY_M08_KEY_COLUMNS[table]]);
+          if (archive.some((entry) => entry.source_table === table && entry.source_key === key)) continue;
+          archive.push({ source_table: table, source_key: key, payload: row });
+        }
+      }
+    },
     async projectM01Processes(_tenant: string, _input: unknown, _lease: LegacyImportLeaseIdentity,
       onPlan?: (plan: { sourceSnapshot: string; steps: typeof steps; holds: ReadonlyMap<string, never> }) => void) {
       mapped = projectVehicle;
@@ -454,6 +478,9 @@ function coverageHarness(stage: "novo" | "arquivado" | "retomado", hasFiche: boo
     addArchivedFiche: (source_table: string, source_key: string, payload: LegacyM08Row) =>
       archive.push({ source_table, source_key, payload }),
     discardFallback: () => { persistFallback = false; },
+    storeM08Rows: () => { storeM08Rows = true; },
+    closureReads,
+    addProcessMap: (key: string, processId: string) => extraProcessMaps.set(key, processId),
     useRealLinks: () => { useRealLinks = true; },
     linkResult: () => realLinkResult,
   };
@@ -497,6 +524,102 @@ function fallbackIssue(table: string, key: string, ...roles: string[]) {
   return [table, legacyIssueKeyRef("patio_legacy", table, key), "UNKNOWN_CODE",
     roles.map((role) => `papel_pessoa_nao_classificado_no_legado (${role})`).join(";")];
 }
+
+const processFicheFixtures = {
+  veiculos: {
+    role: "OWNER",
+    row: (kind: string) => kind === "arquivada" ? { ve_apagado: "S" } : { ...archivedOwner, ve_apagado: "N" },
+  },
+  veiculos_adicional: {
+    role: "BUYER",
+    row: (kind: string) => kind === "arquivada" ? { vea_id_veic: "10" } :
+      { ...archivedBuyer, vea_id_veic: kind === "vinculada" ? "10" : "" },
+  },
+  veiculos_documentos: {
+    role: "RECIPIENT",
+    row: (kind: string) => ({
+      vd_apagado: kind === "arquivada" ? "S" : "N",
+      vd_id_veiculo: kind === "vinculada" ? "10" : "",
+      vd_lib_nome: "Recebedor da ficha", vd_lib_cpfcnpj: "52998224725", vd_data: "2019-06-10",
+    }),
+  },
+} satisfies Partial<Record<LegacyM08Table, { role: string; row: (kind: string) => LegacyM08Row }>>;
+
+const independentFicheFixtures: Partial<Record<LegacyM08Table, LegacyM08Row>> = {
+  veiculos_apresentar: { ve_prop_nome: "Titular da apresentação", ve_prop_cpfcnpj: "52998224725", ve_apagado: "N" },
+  veiculos_autorizados: { va_prop_nome: "Transportador da autorização", va_prop_cpfcnpj: "52998224725", va_apagado: "N" },
+};
+
+function withoutVehicleIssue(table: string, key: string) {
+  return issueIdentity({
+    source_table: table, source_key_ref: legacyIssueKeyRef("patio_legacy", table, key),
+    issue_code: "ORPHAN_PARENT", reason: "sem_veiculo",
+  });
+}
+
+test("ordem: CA-42 concilia as fichas do snapshot por tabela em dois carregamentos", async (t) => {
+  const processFiches: Partial<Record<LegacyM08Table, { role: string; row: (kind: string) => LegacyM08Row }>> = processFicheFixtures;
+  for (const table of LEGACY_M08_TABLES) {
+    const processFiche = processFiches[table];
+    const independentFiche = independentFicheFixtures[table];
+    for (const origin of ["inserida agora", "reaproveitada", "metade a metade"]) {
+      const outcomes = processFiche ? ["vinculada", "sem veículo", "arquivada"] :
+        independentFiche ? ["sem veículo", "arquivada"] : ["arquivada"];
+      for (const outcome of outcomes) {
+        await t.test(`${table} / ${origin} / ${outcome}`, async () => {
+          const h = coverageHarness("arquivado", false);
+          h.storeM08Rows();
+          h.useRealLinks();
+          const keyColumn = LEGACY_M08_KEY_COLUMNS[table];
+          const rowData = processFiche?.row(outcome) ?? (outcome === "sem veículo" ? independentFiche :
+            table === "veiculos_apresentar" ? { ve_apagado: "S" } :
+              table === "veiculos_autorizados" ? { va_apagado: "S" } : {});
+          const rows: LegacyM08Row[] = [];
+          if (LEGACY_M08_ARCHIVED_TABLES.includes(table)) {
+            for (const key of ["11", "12"]) rows.push({ ...rowData, [keyColumn]: key });
+          }
+          const submitted: LegacyM08Row[] = [];
+          for (const [index, row] of rows.entries()) {
+            const key = String(row[keyColumn]);
+            const reused = origin === "reaproveitada" || (origin === "metade a metade" && index === 1);
+            if (reused) {
+              h.addArchivedFiche(table, key, row);
+              h.setFicheOrigin(table, key, index === 0 ? "lote anterior concluído" : "lote anterior parcial");
+            }
+            if (!reused || outcome === "vinculada") submitted.push(row);
+            if (table === "veiculos" && outcome === "vinculada") {
+              h.addProcessMap(key, index === 0 ? PROC_HI : "90000000-0000-4000-8000-0000000000c1");
+            }
+          }
+          h.addArchivedFiche(table, "99", { ...rowData, [keyColumn]: "99" });
+          h.setFicheOrigin(table, "99", "outro snapshot");
+          const m08People = m08Input({ [table]: submitted });
+          const keys = rows.map((row) => String(row[keyColumn]));
+          const expectedLinks = outcome === "vinculada"
+            ? keys.map((key) => legacyIssueKeyRef("patio_legacy", table, key)).sort() : [];
+          const expectedIssues = outcome === "sem veículo" ? keys.map((key) => processFiche
+            ? fallbackIssue(table, key, processFiche.role) : withoutVehicleIssue(table, key)).sort() : [];
+          for (let replay = 0; replay < 2; replay += 1) {
+            assert.equal((await h.service.run(actor, { ...h.input, m08People })).state, "done");
+            assert.deepEqual(h.issues.map(issueIdentity).sort(), expectedIssues);
+            assert.deepEqual(h.roles.map(({ snapshot }) => snapshot.legacyFicheRef).sort(), expectedLinks);
+            assert.deepEqual(h.closureReads.at(-1)?.filter((key) => key !== "veiculos:10").sort(),
+              keys.map((key) => `${table}:${key}`).sort());
+          }
+        });
+      }
+    }
+  }
+});
+
+test("ordem: CA-42 impede done quando o motivo nominal sem veículo não persiste", async () => {
+  const h = coverageHarness("arquivado", false);
+  h.addArchivedFiche("veiculos_apresentar", "11", { ...independentFicheFixtures.veiculos_apresentar, ve_id: "11" });
+  h.setFicheOrigin("veiculos_apresentar", "11", "lote anterior concluído");
+  h.discardFallback();
+  await assert.rejects(() => h.service.run(actor, { ...h.input, m08People: m08Input() }), /legacy_m08_role_coverage_missing/);
+  assert.equal(h.state(), "failed");
+});
 
 test("ordem: G-1 cada ficha de documento do mesmo recebedor tem retrato próprio ou pendência antes de done", async (t) => {
   const first = { vd_id: "11", vd_id_veiculo: "10", vd_data: "2019-06-10", vd_lib_nome: "Recebedor da ficha", vd_lib_cpfcnpj: "52998224725" };

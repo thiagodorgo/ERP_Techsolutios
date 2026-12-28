@@ -13,6 +13,7 @@ export const LEGACY_ISSUE_POLICY: IssuePolicy = {
     comprador_em_branco_leilao_com_saida_no_legado: { COMPRADOR_LEILAO_COM_SAIDA: "info" },
     comprador_em_branco_leilao_sem_saida_no_legado: { NO_EXIT_DATE: "review" },
     ficha_adicional_sem_veiculo_no_legado: { ORPHAN_PARENT: "review" },
+    sem_veiculo: { ORPHAN_PARENT: "info" },
     sem_proprietario_no_antigo: { PESSOA_SEM_NOME: "review" },
     documento_vazio_no_legado: { DOCUMENTO_INVALIDO: "review" },
     documento_invalido_no_legado: { DOCUMENTO_INVALIDO: "review" },
