@@ -82,11 +82,11 @@ if (!connectionString) {
     return rows[0].id;
   }
 
-  async function createEvent(tenantId: string, userId: string, auctionOnExpr: string): Promise<string> {
+  async function createEvent(tenantId: string, userId: string, auctionOnExpr: string, ...dateParams: string[]): Promise<string> {
     const rows = await admin.$queryRawUnsafe<Array<{ id: string }>>(
       `INSERT INTO auction_events (tenant_id, name, auction_on, status, version, client_action_id, created_by, updated_by)
        VALUES ($1::uuid, $2, ${auctionOnExpr}, 'DRAFT', 1, gen_random_uuid(), $3::uuid, $3::uuid) RETURNING id`,
-      tenantId, `Leilão ${randomUUID().slice(0, 8)}`, userId,
+      tenantId, `Leilão ${randomUUID().slice(0, 8)}`, userId, ...dateParams,
     );
     return rows[0].id;
   }
@@ -360,7 +360,7 @@ if (!connectionString) {
       // Entrada no próprio dia do leilão: zero períodos completos de 24 h.
       const { enteredAt, auctionOn, asOf: now } = auctionSaleFixture(0);
       await admin.$executeRawUnsafe("UPDATE impound_processes SET entered_at = $2 WHERE id = $1::uuid", processId, enteredAt);
-      const eventId = await createEvent(tenantId, userId, "(now() AT TIME ZONE 'America/Sao_Paulo')::date");
+      const eventId = await createEvent(tenantId, userId, "$4::date", auctionOn);
       const lotId = await createLot(tenantId, eventId, processId, userId);
       await admin.$executeRawUnsafe(
         `INSERT INTO process_charges (tenant_id, process_id, kind, quantity, unit_amount, total_amount, settled_at, created_by, updated_by)
