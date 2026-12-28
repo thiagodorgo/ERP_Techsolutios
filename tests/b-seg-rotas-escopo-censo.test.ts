@@ -112,6 +112,9 @@ test("SEG-ROTAS C03 · forma por classe, âncora PATIO, NA PLATAFORMA só em cam
     motivo: "SESSAO_PROPRIA: telefone do usuário da sessão",
   });
   const rotasPatioDosTrens = [
+    // Fotos da triagem: o chamado e cada origem da foto respeitam o alcance por pátio.
+    "GET /api/v1/authority-removals/:callId/photos",
+    "GET /api/v1/authority-removals/:callId/photos/:photoRef",
     // X: prévia e leitura dos lotes de baixa e lista de vagas para estorno.
     "GET /api/v1/financial-title-settlement-batches",
     "GET /api/v1/financial-title-settlement-batches/:settlementBatchId",

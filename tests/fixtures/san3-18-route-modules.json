@@ -51,6 +51,8 @@
  "GET /api/v1/authority-removals/:callId": "{patios}",
  "GET /api/v1/authority-removals/:callId/handoff": "{patios}",
  "GET /api/v1/authority-removals/:callId/options": "{patios}",
+ "GET /api/v1/authority-removals/:callId/photos": "{patios}",
+ "GET /api/v1/authority-removals/:callId/photos/:photoRef": "{patios}",
  "GET /api/v1/authority-removals/preferences": "{patios}",
  "GET /api/v1/authority-units": "{patios}",
  "GET /api/v1/authority-units/:unitId": "{patios}",

@@ -51,6 +51,8 @@
   "GET /api/v1/authority-removals/:callId": {"escopo":"PATIO","prova":"src/modules/core-saas/access-scope/user-access-scope.ts#resolveActorAccessScope"},
   "GET /api/v1/authority-removals/:callId/handoff": {"escopo":"PATIO","prova":"src/modules/authority/authority-removal-queue.repository.ts#canAccessScopedResource"},
   "GET /api/v1/authority-removals/:callId/options": {"escopo":"PATIO","prova":"src/modules/core-saas/access-scope/user-access-scope.ts#resolveActorAccessScope"},
+  "GET /api/v1/authority-removals/:callId/photos": {"escopo":"PATIO","prova":"src/modules/authority/authority-removal-photo-read.ts#readEffectiveReachInTx"},
+  "GET /api/v1/authority-removals/:callId/photos/:photoRef": {"escopo":"PATIO","prova":"src/modules/authority/authority-removal-photo-read.ts#readEffectiveReachInTx"},
   "GET /api/v1/authority-removals/preferences": {"escopo":"NA","motivo":"SESSAO_PROPRIA: preferência de alarme do próprio usuário da sessão na fila de pedidos"},
   "GET /api/v1/authority-units": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
   "GET /api/v1/authority-units/:unitId": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
