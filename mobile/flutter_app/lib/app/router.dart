@@ -39,6 +39,7 @@ import '../features/checklists/ui/checklist_available_screen.dart';
 import '../features/checklists/ui/checklist_comparison_screen.dart';
 import '../features/checklists/ui/checklist_damage_map_screen.dart';
 import '../features/checklists/ui/checklist_run_screen.dart';
+import '../features/checklists/ui/yard_entry_photos_screen.dart';
 import '../features/checklists/ui/yard_processes_screen.dart';
 import '../features/location/ui/location_consent_screen.dart';
 import '../features/location/ui/location_gate_screen.dart';
@@ -599,6 +600,11 @@ final appRouter = GoRouter(
     GoRoute(
       path: '/yard-processes',
       builder: (context, state) => const YardProcessesScreen(),
+    ),
+    GoRoute(
+      path: '/yard-processes/:processId/entry-photos',
+      builder: (context, state) =>
+          YardEntryPhotosScreen(processId: state.pathParameters['processId']!),
     ),
     GoRoute(path: fieldVehicleQrRoutePath, builder: _fieldVehicleQr),
     GoRoute(

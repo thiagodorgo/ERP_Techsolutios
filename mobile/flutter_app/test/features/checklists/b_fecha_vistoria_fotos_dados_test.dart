@@ -387,11 +387,11 @@ void main() {
       expect(await blobs.load(ref), isNull);
 
       // Confirmada, mas o app fechou antes de apagar: apaga sem reenviar.
-      final sobra = await depois.blobs.save(
+      final outro = _novo();
+      final sobra = await outro.blobs.save(
         Uint8List.fromList([8]),
         contentType: 'image/jpeg',
       );
-      final outro = _novo();
       await outro.store.add(
         YardEntryPhotoDraft(
           owner: _ana,
@@ -410,6 +410,7 @@ void main() {
       await outro.servico().uploadTenant('org-1');
       expect(outro.servidor.pedidos, isEmpty);
       expect((await outro.unica()).localBlobRef, isNull);
+      expect(await outro.blobs.load(sobra), isNull);
     },
   );
 

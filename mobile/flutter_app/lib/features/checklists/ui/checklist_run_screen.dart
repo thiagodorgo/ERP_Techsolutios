@@ -8,8 +8,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../../core/bootstrap/bootstrap_repository.dart';
 import '../../../core/evidence/evidence_picker.dart';
 import '../../../core/network/api_error.dart';
+import '../../../core/permissions/mobile_gates.dart';
 import '../../../shared/ui/erp_scaffold.dart';
 import '../../../shared/ui/mobile_kit.dart';
 import '../../work_orders/data/work_order_repository.dart';
@@ -18,10 +20,12 @@ import '../data/checklist_repository.dart';
 import '../domain/checklist_models.dart';
 import '../domain/checklist_signature_answer.dart';
 import '../domain/signature_image.dart';
+import 'checklist_navigation.dart';
 import 'checklist_partes.dart';
 import 'entrega_diferencas_card.dart';
 import 'signature_pad.dart';
 import 'vehicle_asset_helper.dart';
+import 'yard_entry_photos_screen.dart';
 
 class ChecklistRunScreen extends ConsumerStatefulWidget {
   const ChecklistRunScreen({
@@ -190,6 +194,29 @@ class _ChecklistRunScreenState extends ConsumerState<ChecklistRunScreen> {
   bool _canComplete(MobileChecklistSchema schema) =>
       schema.requiredFields.every((f) => _answers[f.id]?.hasValue ?? false);
 
+  /// B-FECHA-VISTORIA-FOTOS — a vistoria de entrada do pátio segue para as
+  /// fotos por posição; quem não envia fotos volta para a lista.
+  void _leaveAfterCompletion() {
+    final kind = widget.kind;
+    final canOpenEntryPhotos = canOpenYardEntryPhotos(
+      ref.read(bootstrapSessionProvider).asData?.value,
+    );
+    if (kind == MobileChecklistRunKind.yardEntry && canOpenEntryPhotos) {
+      // Sem a mensagem de baixo: ela cobriria o "Concluir" das fotos.
+      context.go(yardEntryPhotosLocation(widget.workOrderId));
+      return;
+    }
+    if (kind == MobileChecklistRunKind.yardEntry && !context.canPop()) {
+      // A lista abre a vistoria sem empilhar: não há tela para onde voltar.
+      context.go(yardProcessesLocation());
+    } else {
+      context.pop();
+    }
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Checklist concluído com sucesso.')),
+    );
+  }
+
   Future<void> _doComplete(
     ChecklistRepository repo,
     String runId,
@@ -201,12 +228,7 @@ class _ChecklistRunScreenState extends ConsumerState<ChecklistRunScreen> {
         await repo.saveAnswer(runId: runId, answer: answer);
       }
       await repo.completeRun(runId: runId, schema: schema);
-      if (mounted) {
-        context.pop();
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Checklist concluído com sucesso.')),
-        );
-      }
+      if (mounted) _leaveAfterCompletion();
     } catch (e) {
       if (mounted) {
         setState(() => _completing = false);
