@@ -235,6 +235,13 @@ export function m04CheckpointOf(checkpoint: unknown): M04ArchiveCheckpoint | nul
   return cursor;
 }
 
+/** A espera leva só o motivo. O original arquivável fica na revisão privada, antes do cálculo do digest. */
+function retainedM04Text(value: unknown): string | null {
+  if (value == null) return null;
+  if (typeof value === "object") return JSON.stringify(value);
+  return String(value);
+}
+
 /** Projeta só as colunas da versão privada. Ocorrências estruturais continuam gerando espera. */
 function privateM04Payload(
   plan: ReturnType<typeof compileLegacyM04ColumnPlan>,
@@ -243,10 +250,7 @@ function privateM04Payload(
 ): Record<string, string | null> {
   return Object.fromEntries(plan.filter((column) => column.table === table && !(M04_STRUCTURAL_COLUMNS[table]?.includes(column.column))
     && !M04_PRIVATE_REMOVED.has(column.itemId) && !/^c[tl]_bloq_/.test(column.column))
-    .map(({ column }) => {
-      const value = row[column];
-      return [column, typeof value === "string" ? value : null] as const;
-    })
+    .map(({ column }) => [column, retainedM04Text(row[column])] as const)
     .sort(([left], [right]) => left.localeCompare(right)));
 }
 

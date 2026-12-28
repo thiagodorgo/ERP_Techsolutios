@@ -4,7 +4,7 @@ import test from "node:test";
 
 import type { LegacyImportBatch, PrismaClient } from "@prisma/client";
 import { LegacyImportBatchRunner, type RunLegacyImportInput } from "../src/modules/legacy-import/import-batch.runner.js";
-import { prepareM04Archive, readM04PrivatePayload, type M04ArchiveInput } from "../src/modules/legacy-import/importers/m04.import.js";
+import { prepareM04Archive, readM04PrivatePayload, type M04ArchiveInput, type M04SourceRow } from "../src/modules/legacy-import/importers/m04.import.js";
 import { compileLegacyColumnPlan } from "../src/modules/legacy-import/legacy-column-plan.js";
 import { PrismaLegacyImportRepository } from "../src/modules/legacy-import/legacy-import-prisma.repository.js";
 import type { CreateLegacyImportBatchInput, LegacyImportRepository } from "../src/modules/legacy-import/legacy-import.types.js";
@@ -30,7 +30,7 @@ function inventoryLines(filename: string) {
 
 function m04Input() {
   const keys = [" 0007 ", "0007", "7"];
-  const sources = Object.fromEntries(tables.map((table) => [table, table === "atendimento_seguradora"
+  const sources: Record<string, M04SourceRow[]> = Object.fromEntries(tables.map((table) => [table, table === "atendimento_seguradora"
     ? keys.map((sourceKey) => ({ sourceKey, row: { at_valor_cliente: "10,00" } }))
     : table === "contas" ? [{ sourceKey: "0007", row: { ct_id: "99" } }] : []]));
   return {
@@ -191,13 +191,9 @@ test("T-08A1 preserva a carga M14 com o manifesto das 27 tabelas", async () => {
   assert.deepEqual(calls, ["createBatch", "acquireLeaseForBatch", ...names.map((name) => `commitTable:${name}`), "resumeBatch"]);
 });
 
-test("T-08A2 · erro no cursor desfaz revisão, mapa e espera da unidade; retomada e replay se distinguem", async () => {
-  const input = m04Input();
-  input.m04Projection.rows.atendimento_seguradora = [];
-  input.m04Projection.manifest.atendimento_seguradora = 0;
+function memoryM04Runner(input: ReturnType<typeof m04Input>, failCursor = false) {
   type Row = Record<string, unknown>;
   let state = { batch: buildBatch(input), records: [] as Row[], maps: [] as Row[], issues: [] as Row[] };
-  let failCursor = true;
   async function saveCursor(candidate: typeof state, data: Row) {
     if (failCursor) {
       assert.deepEqual([candidate.records.length, candidate.maps.length, candidate.issues.length], [1, 1, 1]);
@@ -219,7 +215,7 @@ test("T-08A2 · erro no cursor desfaz revisão, mapa e espera da unidade; retoma
         },
         historicalRecord: {
           create: async ({ data }: { data: Row }) => {
-            const record = { ...data, id: "record-id" };
+            const record = { ...data, id: `record-${pending.records.length}` };
             pending.records.push(record);
             return record;
           },
@@ -228,10 +224,14 @@ test("T-08A2 · erro no cursor desfaz revisão, mapa e espera da unidade; retoma
         },
         legacyRecordMap: {
           create: async ({ data }: { data: Row }) => { pending.maps.push(data); },
-          findUnique: async () => pending.maps[0] ?? null,
+          findUnique: async ({ where }: { where: { tenant_id_source_system_source_table_source_key_target_model_target_id: Row } }) => {
+            const key = where.tenant_id_source_system_source_table_source_key_target_model_target_id;
+            return pending.maps.find((map) => map.target_id === key.target_id && map.source_key === key.source_key) ?? null;
+          },
         },
         legacyImportIssue: {
-          findFirst: async () => pending.issues[0] ?? null,
+          findFirst: async ({ where }: { where: Row }) => pending.issues.find((issue) =>
+            issue.source_key_ref === where.source_key_ref && issue.issue_code === where.issue_code) ?? null,
           create: async ({ data }: { data: Row }) => { pending.issues.push(data); },
         },
       });
@@ -253,18 +253,73 @@ test("T-08A2 · erro no cursor desfaz revisão, mapa e espera da unidade; retoma
   repository.finishBatchAndReleaseLease = async (_tenantId, _batchId, data) => state.batch = {
     ...state.batch, state: data.state, checkpoint: data.checkpoint as LegacyImportBatch["checkpoint"],
   };
-  const runner = new LegacyImportBatchRunner(repository);
+  return {
+    runner: new LegacyImportBatchRunner(repository),
+    get state() { return state; },
+    allowCursorWrite() { failCursor = false; },
+  };
+}
+
+test("T-08A2 · erro no cursor desfaz revisão, mapa e espera da unidade; retomada e replay se distinguem", async () => {
+  const input = m04Input();
+  input.m04Projection.rows.atendimento_seguradora = [];
+  input.m04Projection.manifest.atendimento_seguradora = 0;
+  const memory = memoryM04Runner(input, true);
+  const { runner } = memory;
   await assert.rejects(runner.run(input), /synthetic_cursor_write_error/);
-  assert.equal(state.batch.rows_read, 0n);
-  assert.deepEqual([state.records.length, state.maps.length, state.issues.length], [0, 0, 0]);
-  failCursor = false;
+  assert.equal(memory.state.batch.rows_read, 0n);
+  assert.deepEqual([memory.state.records.length, memory.state.maps.length, memory.state.issues.length], [0, 0, 0]);
+  memory.allowCursorWrite();
   const retained = await runner.run({ ...input, existingBatchId: batchId });
   assert.equal(retained.rows_held, 1n);
-  assert.deepEqual([state.records.length, state.maps.length, state.issues.length], [1, 1, 1]);
+  assert.deepEqual([memory.state.records.length, memory.state.maps.length, memory.state.issues.length], [1, 1, 1]);
   const replay = await runner.run({ ...input, existingBatchId: batchId });
   assert.deepEqual(replay.checkpoint, retained.checkpoint);
-  assert.deepEqual([state.records.length, state.maps.length, state.issues.length], [1, 1, 1]);
+  assert.deepEqual([memory.state.records.length, memory.state.maps.length, memory.state.issues.length], [1, 1, 1]);
 });
+
+const retainedFields = [
+  "atendimento_seguradora.at_valor_cliente", "conta_corrente.cc_valor", "contas.ct_valor",
+  "veiculos.ve_valor_pago", "veiculos_custo.vc_valor", "contas.ct_valorpago", "conta_corrente.cc_pago",
+  "conta_corrente.cc_emissao", "conta_corrente.cc_vencto", "conta_corrente.cc_pagto",
+  "contas.ct_emissao", "contas.ct_vencto", "contas.ct_pagto", "veiculos.ve_data_lancto",
+  "contas.ct_banco", "contas.ct_cliente_forn", "conta_corrente.cc_nome_pessoa", "veiculos_custo.vc_id_veic",
+  "contas.ct_status_cod", "contas.ct_status_nome", "contas.ct_quitado", "contas.ct_canc",
+  "contas.ct_receber_pagar", "conta_corrente.cc_status_cod", "conta_corrente.cc_canc",
+  ...inventory.filter(({ itemId }) => itemId.endsWith("_apagado")).map(({ itemId }) => itemId),
+];
+
+for (const field of retainedFields) {
+  test(`G-01 · T-59/T-60 · ${field} conserva o original e distingue revisão de replay`, async () => {
+    const [table, column] = field.split(".") as [string, string];
+    const input = m04Input();
+    const { rows, manifest } = input.m04Projection;
+    for (const name of tables) {
+      rows[name] = [];
+      manifest[name] = 0;
+    }
+    manifest[table] = 1;
+    const memory = memoryM04Runner(input);
+    async function retain(value: number) {
+      rows[table] = [{ sourceKey: "origem", row: { [column]: value } }];
+      const result = await memory.runner.run(input);
+      assert.equal(result.rows_held, 1n);
+    }
+    await retain(1234);
+    const first = structuredClone(memory.state);
+    await retain(1234);
+    assert.deepEqual(memory.state.records, first.records);
+    assert.deepEqual(memory.state.maps, first.maps);
+    assert.deepEqual(memory.state.issues, first.issues);
+    await retain(5678);
+    const { records, maps, issues } = memory.state;
+    assert.deepEqual(records.map(({ payload }) => (payload as Record<string, unknown>)[column]), ["1234", "5678"]);
+    assert.equal(new Set(records.map(({ source_key }) => source_key)).size, 2);
+    assert.deepEqual(maps.map(({ target_id }) => target_id), records.map(({ id }) => id));
+    assert.deepEqual(issues.map(({ reason }) => reason), ["m04_valor_invalido", "m04_valor_invalido"]);
+    assert.equal(new Set(issues.map(({ source_key_ref }) => source_key_ref)).size, 2);
+  });
+}
 
 test("T-60 · projeção privada valida versões, conserva os valores arquiváveis e descarta campos vedados", () => {
   const input = m04Input();
