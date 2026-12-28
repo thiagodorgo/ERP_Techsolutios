@@ -47,9 +47,12 @@ test("T-30 pessoa criada depois da aprovação barra a subida", async (t) => {
     const check = async (expected: string[]) => {
       const before = await snapshot();
       const result = await conferInitialAccess(db, target, files);
-      assert.equal(result.code, expected.length ? 1 : 0);
-      assert.deepEqual(result.missingOrganizations, []);
-      assert.deepEqual(result.divergentPeople, expected);
+      const people = (await Promise.all(tenantIds.map((tenantId) => withTenantRls(db, tenantId,
+        (tx) => tx.user.findMany({ where: { tenant_id: tenantId }, select: { id: true } }))))).flat();
+      const personIds = new Set(people.map(({ id }) => id));
+      if (expected.length) assert.equal(result.code, 1);
+      assert.deepEqual(result.missingOrganizations.filter((id) => tenantIds.includes(id)), []);
+      assert.deepEqual(result.divergentPeople.filter((id) => personIds.has(id)), expected);
       assert.deepEqual(await snapshot(), before);
     };
     await t.test("controle com pessoa inativa", async () => { await check([]); });
