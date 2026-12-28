@@ -24,7 +24,7 @@ const VOCABULARIO = new Set(
     "hodômetro", "objetos", "internos", "avarias", "encargo", "mobile", "exm", "concluída", "pelo", "app", "ordem",
     "aceita", "a", "caminho", "no", "local", "iniciado", "atribuída", "caixa", "banco", "baixa", "fornecedor",
     // B-PATIO-FILIAL-OBRIGATORIA: todo pátio da fixture aponta para uma filial da própria fixture.
-    "filial",
+    "filial", "diária",
   ].map((p) => p.toLowerCase()),
 );
 
@@ -45,6 +45,7 @@ const TECNICOS: Record<string, RegExp> = {
   telefone: /^\(11\) 3000-[0-9]{4}$/,
   tipo: /^[A-Za-z_]{1,40}$/,
   moeda: /^BRL$/,
+  modalidade: /^(UNIT|DAILY)$/,
   uf: /^[A-Z]{2}$/,
   escopo: /^[A-Z_]{1,40}$/,
   modelo_diaria: /^[A-Z0-9_]{1,40}$/,
@@ -182,4 +183,12 @@ test("toda viatura da fixture leva o pátio de base, e viatura sem pátio na fix
     assert.equal(corpoDaViatura(v, { patios }, fixture).base_yard_id, patios[fixture.patios[0].nome]);
   }
   assert.ok(validarFixture({ ...fixture, patios: [] }).includes("viaturas: falta um patio de base"));
+});
+
+test("CA-3c: rejeita referência a serviço de diária inexistente na fixture", () => {
+  const fixture = JSON.parse(fs.readFileSync(ARQUIVO, "utf8"));
+  assert.deepEqual(validarFixture(fixture), []);
+  assert.ok(fixture.perfis_normativos.length > 0);
+  fixture.perfis_normativos[0].servico_diaria = "Serviço de teste inexistente";
+  assert.deepEqual(validarFixture(fixture), ["perfis_normativos[0].servico_diaria"]);
 });

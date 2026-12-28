@@ -214,7 +214,12 @@ for (const [model, amount] of [["ROLLING_24H", "500.00"], ["CALENDAR", "550.00"]
     await c.sweep(start);
     await addLot(w.tenantId, w.processId);
     await prepareAuction(w, start);
+    const ledger = getMemoryChargeRepositoryForTests();
+    const ids = async () => (await ledger.listCharges({ tenantId: w.tenantId, processId: w.processId }))
+      .filter((line) => line.kind === "DAILY").map((line) => line.id);
+    const postedBefore = await ids();
     await c.pay(amount, "2026-12-20");
+    assert.deepEqual(await ids(), postedBefore, "o dia da volta não entra no livro no próprio ato");
     assert.equal(await c.inAuction(), false);
     assert.equal(await c.status(), "ACTIVE_CUSTODY");
     assert.deepEqual(await c.suspensions(), [{ from: start, to: PAY }], "o período sem diária vai até o registro");

@@ -159,7 +159,9 @@ test("dia que ja tinha vencido e nao estava lancado continua devido, so ele", as
   assert.equal(await w.goTo("2026-12-22T08:30"), 9);
   w.clock("2026-12-22T09:30"); // o 10º dia venceu às 9h e a varredura ainda não passou
   await w.pay("650.00");
-  assert.equal(await w.goTo("2026-12-30T10:00"), 1);
+  assert.equal((await w.of("DAILY")).length, 10, "a diária vencida é lançada no próprio ato");
+  assert.equal(await w.due(), "50.00");
+  assert.equal(await w.goTo("2026-12-30T10:00"), 0, "nem a diária do ato se repete nem nasce outra depois");
   assert.equal(await w.due(), "50.00");
 });
 

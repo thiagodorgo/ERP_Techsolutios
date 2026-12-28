@@ -91,7 +91,6 @@ export async function loadDailyPricing(tx: Prisma.TransactionClient, tenantId: s
     tx.branch.findMany({ where: { tenant_id: tenantId }, select: { id: true, name: true, yard_id: true, status: true } }),
     tx.serviceCatalog.findMany({ where: { tenant_id: tenantId }, select: { id: true, name: true, is_active: true, status: true }, orderBy: { id: "asc" } }),
   ]);
-  const branchByYard = new Map(branches.filter((branch) => branch.yard_id).map((branch) => [branch.yard_id, branch.id]));
   return {
     tables: tables.map((table) => ({
       id: table.id, tenantId: table.tenant_id, status: "published", isActive: table.is_active,
@@ -99,7 +98,7 @@ export async function loadDailyPricing(tx: Prisma.TransactionClient, tenantId: s
       branchId: table.branch_id ?? undefined, validFrom: table.valid_from ?? undefined, validTo: table.valid_to ?? undefined,
     })),
     tariffs: tariffs.map(mapTariffRecord),
-    yards: yards.map((yard) => ({ id: yard.id, branchId: yard.branch_id ?? branchByYard.get(yard.id) ?? null })),
+    yards: yards.map((yard) => ({ id: yard.id, branchId: yard.branch_id ?? null })), // COVERAGE_BRANCH_AS_ENGINE
     branchIds: branches.filter((branch) => branch.status === "active").map((branch) => branch.id),
     branchNames: new Map(branches.map(({ id, name }) => [id, name])),
     services: services.map((service) => ({ ...service, isActive: service.is_active })),
@@ -115,11 +114,14 @@ export async function loadMemoryDailyPricing(tenantId: string): Promise<DailyPri
     getMemoryBranchRepositoryForTests().list(page),
     getMemoryServiceCatalogRepositoryForTests().list(page),
   ]);
-  const branchByYard = new Map(branches.items.filter((branch) => branch.yardId).map((branch) => [branch.yardId, branch.id]));
+  const yardBranches = await Promise.all(yards.items.map(async (yard) => ({
+    id: yard.id,
+    branchId: yard.branchId ?? ((await getMemoryBranchRepositoryForTests().findYardBranchId(tenantId, yard.id)) || null),
+  })));
   return {
     tables: tables.items,
     tariffs: tariffs.items.filter((tariff) => tariff.billingMode === "DAILY"),
-    yards: yards.items.map((yard) => ({ id: yard.id, branchId: yard.branchId ?? branchByYard.get(yard.id) ?? null })),
+    yards: yardBranches,
     branchIds: branches.items.filter((branch) => branch.status === "active").map((branch) => branch.id),
     branchNames: new Map(branches.items.map(({ id, name }) => [id, name])),
     services: services.items,

@@ -589,3 +589,26 @@ test("CA-2a a CA-2d: a recusa de desativação nomeia só perfis no alcance", as
     profiles: [{ name: all.name, active: true }, { name: hidden.name, active: false }, { name: shown.name, active: true }],
   });
 });
+
+test("CA-3a: cobertura de pátio legado sem filial com UOP apontando para ele", async () => {
+  const who = actor();
+  const yards = getMemoryYardRepositoryForTests();
+  const yard = await yards.createYard({ tenantId: who.tenantId, name: "Pátio legado", address: "Rua Um", timezone: "UTC" });
+  const branches = getMemoryBranchRepositoryForTests();
+  branches.registerYardForTests(who.tenantId, yard.id);
+  const uop = await branches.create({ tenantId: who.tenantId, name: "Unidade", code: "UOP", kind: "UOP", status: "active", yardId: yard.id });
+  const daily = await service(who.tenantId, "Guarda");
+  await price(who.tenantId, daily.id, 41, { branchId: uop.id });
+  const { tariff: original } = await price(who.tenantId, daily.id, 41);
+  const profile = await profiles.create(who, { ...profileBody, daily_service_catalog_id: daily.id });
+  await tariffs.update({ tenantId: who.tenantId, tariffId: original.id, isActive: false });
+  const detail = await profiles.get(who, profile.id, true);
+  const preview = await new ImpoundService(getMemoryImpoundRepositoryForTests()).previewEntryCharges(who, {
+    profile_id: profile.id, yard_id: yard.id, vehicle_category: "CAR", entered_at: enteredAt.toISOString(),
+  });
+  assert.equal(preview.daily, null);
+  assert.ok(preview.warnings.some(({ code }) => code === "NO_CURRENT_TARIFF"));
+  assert.deepEqual(detail.dailyCoverageGaps?.filter(({ vehicleCategory }) => vehicleCategory === "CAR"), [
+    { branchId: null, branchName: null, vehicleCategory: "CAR" },
+  ]);
+});

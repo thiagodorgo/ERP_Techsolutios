@@ -14,7 +14,7 @@ const PREVIEW: SettlementPreview = {
   today: "2026-12-22", earliestPaidOn: "2026-12-21", cashSessionOpen: null, dailyPending: null,
 };
 
-test("previa: a resposta tem so os dez campos do contrato, sem saldo nem dado interno", () => {
+test("previa: a resposta tem so os onze campos do contrato, sem saldo nem dado interno", () => {
   const leaky = {
     ...PREVIEW,
     tenantId: "organizacao", vehiclePlate: "ABC1D23", createdBy: "pessoa",

@@ -181,6 +181,7 @@ export function validarFixture(f) {
   }
   for (const [i, x] of lista(f.perfis_normativos).entries()) {
     exige(texto(x?.nome) && texto(x?.escopo), `perfis_normativos[${i}]`);
+    exige(x?.servico_diaria === undefined || servicos.has(x.servico_diaria), `perfis_normativos[${i}].servico_diaria`); // VALIDATE_DAILY_SERVICE_REFERENCE
     for (const r of lista(x?.requisitos_liberacao)) exige(texto(r?.codigo) && texto(r?.rotulo), `perfis_normativos[${i}].requisitos_liberacao`);
   }
   for (const [i, x] of lista(f.filiais).entries()) exige(texto(x?.nome) && texto(x?.codigo), `filiais[${i}]`);
