@@ -7,6 +7,17 @@ import {
   type MonthlyReceiptEvent,
   type MonthlyReceiptInput,
 } from "../src/modules/reports/monthly-authority.receipts.js";
+import { randomUUID } from "node:crypto";
+import { createMemorySettlementUnitRunner, getMemoryManualSettlementStoreForTests } from "../src/modules/charging/charge.repository.js";
+import { createMemoryChargeService, getMemoryChargeRepositoryForTests } from "../src/modules/charging/charge.service.js";
+import { getMemoryFinancialAccountRepositoryForTests } from "../src/modules/financial-accounts/financial-account.service.js";
+import { getMemoryImpoundRepositoryForTests } from "../src/modules/impound/impound.service.js";
+import type { ImpoundPaymentLedgerSnapshot } from "../src/modules/impound-payments/impound-payment-ledger.service.js";
+import { applyOnlinePayment, type OnlinePaymentInput } from "../src/modules/impound-payments/impound-payment.online-apply.js";
+import { InMemoryImpoundPaymentRepository } from "../src/modules/impound-payments/impound-payment.repository.js";
+import type { TrustedImpoundPayment } from "../src/modules/impound-payments/impound-payment.types.js";
+import { composePatioSettlement } from "../src/modules/subscription-billing/outbox/channel.runtime.js";
+import { getMemoryYardRepositoryForTests } from "../src/modules/yard/yard.service.js";
 import { civilMonthRangeUtc } from "../src/modules/reports/report.validators.js";
 
 const timeZone = "America/Sao_Paulo";
@@ -126,9 +137,13 @@ test("T-MO-13 R6: disputa ganha reaplica novo ato na data do crédito", () => {
 });
 
 test("T-MO-13 ORQ-2 R6: novo ato empatado com desvinculação desfaz o ato anterior primeiro", () => {
-  const input = { onlineReceipts: [wonDispute(december)] };
-  assert.deepEqual(totals(input), [10_000n, 0n, 0n]);
-  assert.deepEqual(project(input, "2026-12").contributions.map(row => row.amountCents), [-10_000n, 10_000n]);
+  const won = wonDispute(december);
+  const reversed = { ...won, events: [...won.events].reverse(), acts: [...won.acts].reverse() };
+  for (const online of [won, reversed]) {
+    const input = { onlineReceipts: [online] };
+    assert.deepEqual(totals(input), [10_000n, 0n, 0n]);
+    assert.deepEqual(project(input, "2026-12").contributions.map(row => row.amountCents), [-10_000n, 10_000n]);
+  }
 });
 
 test("T-MO-13 ORQ-2: crédito de 400 empatado restaura o débito vinculado de 800", () => {
@@ -140,7 +155,10 @@ test("T-MO-13 ORQ-2: crédito de 400 empatado restaura o débito vinculado de 80
       event("capture", "capture", november, 1_000n),
     ],
   })] };
-  assert.deepEqual(totals(input), [1_000n, -800n, 0n]);
+  const [online] = input.onlineReceipts;
+  for (const events of [online.events, [...online.events].reverse()]) {
+    assert.deepEqual(totals({ onlineReceipts: [{ ...online, events }] }), [1_000n, -800n, 0n]);
+  }
 });
 
 for (const refundFirst of [false, true]) {
@@ -222,4 +240,196 @@ test("T-MO-13 E2: falta de data da baixa comprovada omite o recibo e conta a lac
   const result = project({ onlineReceipts: [undated] }, "2026-11");
   assert.equal(result.totalCents, 0n);
   assert.equal(result.coverage.receiptCount, 1);
+});
+
+
+async function receiptWorld(accountKind: "cash" | "bank") {
+  const tenantId = randomUUID();
+  const actorId = randomUUID();
+  const impound = getMemoryImpoundRepositoryForTests();
+  const profileId = randomUUID();
+  const process = await impound.openFromRemovalAtomic({
+    tenantId, actorId, serviceOrderId: randomUUID(), profileId, completedAt: january,
+    originAuthority: "Autoridade", unidentifiedReason: "Aguardando vistoria",
+  });
+  impound.seedProcessForTests({ ...process, status: "ACTIVE_CUSTODY", enteredAt: january });
+  const account = await getMemoryFinancialAccountRepositoryForTests().create({
+    tenantId, name: "Conta", kind: accountKind, currency: "BRL", openingBalance: 0, status: "active",
+  });
+  const yards = getMemoryYardRepositoryForTests();
+  const yard = await yards.createYard({
+    tenantId, name: "Pátio", address: "Rua", branchId: randomUUID(), timezone: timeZone,
+  });
+  await yards.updateYard({ tenantId, yardId: yard.id, financialAccountId: account.id });
+  const area = await yards.createArea({ tenantId, yardId: yard.id, kind: "BLOCK", name: "Quadra" });
+  const spot = await yards.createSpot({ tenantId, areaId: area.id, code: "V1" });
+  await impound.assignSpotAtomic({ tenantId, processId: process.id, spotId: spot.id, occurredAt: january });
+  const charges = getMemoryChargeRepositoryForTests();
+  await charges.createManualCharge({
+    tenantId, actorId, processId: process.id, kind: "ADDITIONAL", quantity: "1.00",
+    totalAmount: "10.00", unitAmount: "10.00", currency: "BRL", occurredAt: january,
+  });
+  charges.setProfileForTests(tenantId, profileId, { scope: "PUBLIC_AGREEMENT", model: "ROLLING_24H", cap: "SIX_MONTHS" });
+  impound.seedVoidFinancialFactsForTests(tenantId, process.id, { hasIssuedCharge: true });
+  return { tenantId, actorId, impound, process, yard, yards, charges, account };
+}
+
+async function writeOnlineTie(kind: "refund" | "dispute_debit", auctioned: boolean): Promise<MonthlyOnlineReceipt> {
+  const { tenantId, actorId, impound, process, yard, yards, charges, account } = await receiptWorld("bank");
+  const intents = new InMemoryImpoundPaymentRepository({
+    async findYardAccount(org, yardId) { return org === tenantId && yardId === yard.id ? account : undefined; },
+    async processState() { return { processStatus: "ACTIVE_CUSTODY" }; },
+    async settleableDue() { return { dueCents: 1_000, overAccruedUnreconciled: false, currency: "BRL" }; },
+  });
+  const connection = { scope: "organization", connectionId: randomUUID() } as const;
+  const intent = await intents.withProcessLock(tenantId, process.id, async scope => {
+    const created = await scope.insertIntent({
+      tenantId, processId: process.id, amountCents: 1_100, currency: "BRL", methods: ["pix"],
+      payerName: "Pagador", payerDocument: "00000000000", provider: "stripe", account: connection,
+      actorId, occurredAt: january, expiresAt: new Date(january.getTime() + 60_000),
+    });
+    await scope.insertRef({ intentId: created.id, tenantId, provider: "stripe", account: connection, watch: "open" });
+    const ledger = {
+      id: randomUUID(), tenantId, yardId: yard.id, intentId: created.id, operation: "charge:pix", provider: "stripe",
+      externalReference: "pcl_" + created.id, currency: "BRL", amountCents: 1_100, serviceDueCents: 1_000,
+    } as ImpoundPaymentLedgerSnapshot;
+    await scope.enqueue({ tenantId, intentId: created.id, kind: "patio_charge_create", reference: "patio:" + created.id, ledgers: [ledger] });
+    return created;
+  });
+  assert.ok(intent);
+  const runner = createMemorySettlementUnitRunner(charges, impound,
+    async () => ({ examined: false, accrued: 0, errors: 0 }), undefined, yards, undefined, undefined, intents);
+  const chargeId = "ch_" + randomUUID();
+  const input: OnlinePaymentInput = {
+    intentId: intent.id, tenantId, provider: "stripe", chargeId, reference: "patio:" + intent.id,
+    providerIntentId: "pi_" + randomUUID(), account: connection, grossCents: 1_100, method: "pix",
+    registeredAt: january, captures: [{ providerFactKey: chargeId, grossCents: 1_100, occurredAt: january }],
+  };
+  const initial = await applyOnlinePayment(runner, input);
+  assert.ok(initial.outcome === "applied" && initial.kind === "settled");
+  if (auctioned) {
+    const current = await impound.findProcessById(tenantId, process.id);
+    assert.ok(current);
+    impound.seedProcessForTests({ ...current, status: "AUCTIONED" });
+  }
+  const occurredAt = january.toISOString();
+  const adjustment: TrustedImpoundPayment = {
+    tenantId, intentId: intent.id, externalEventId: "evt_adjustment", externalResourceId: input.providerIntentId,
+    provider: "stripe", paidCents: input.grossCents, receivedAt: january, providerPaidAt: january,
+    stripeCharge: { intentId: input.providerIntentId, chargeId, method: "pix", adjustmentPending: true },
+    ...(kind === "refund"
+      ? { refundedCents: 150, refunds: [{ refundId: "re_refund", movementId: "txn_refund", amountCents: 150, refundedAt: occurredAt }] }
+      : { disputed: true, disputeId: "dp_main", disputedCents: 150, disputedAt: occurredAt,
+          disputeMovements: [{ kind: "debit", movementId: "txn_debit", amountCents: 150, occurredAt }] }),
+  };
+  const port = composePatioSettlement({
+    runner, resolveReference: async () => ({ tenantId, intentId: intent.id }),
+    findIntent: (tenant, id) => intents.findById(tenant, id), now: () => january,
+  });
+  assert.equal(await port.reconcileTrustedImpoundPaymentAdjustment!(adjustment), "applied");
+  const data = await runner.run(tenantId, unit => unit.onlinePayments.read(input, false));
+  const stored = await getMemoryManualSettlementStoreForTests().findById(tenantId, initial.receipt.settlementId);
+  assert.ok(data && stored?.allocations && stored.actNumber != null);
+  const [written] = data.receipts;
+  assert.ok(written);
+  return {
+    id: written.id, processId: process.id, pendingCode: written.pendingCode, isDuplicate: written.isDuplicate,
+    appliedServiceCents: BigInt(written.appliedCents),
+    events: data.events.map(row => {
+      assert.ok(row.state !== "observed");
+      const common = {
+        id: row.id, occurredAt: row.occurredAt,
+        effectiveAt: row.effectiveAt,
+        serviceCents: BigInt(row.serviceCents),
+      };
+      if (row.kind === "dispute_credit") {
+        assert.ok(row.disputeDebitEventId);
+        return { ...common, kind: row.kind, disputeDebitEventId: row.disputeDebitEventId };
+      }
+      return { ...common, kind: row.kind };
+    }),
+    acts: [{
+      id: stored.id, actNumber: stored.actNumber, clientActionId: stored.clientActionId,
+      paidAt: stored.paidAt, createdAt: stored.createdAt, yardId: yard.id,
+      allocations: stored.allocations.map(row => ({ moneyEventId: row.moneyEventId, serviceCents: BigInt(row.serviceCents) })),
+    }],
+    unlinks: stored.onlineUnlink ? [stored.onlineUnlink] : [],
+  };
+}
+
+for (const scenario of [
+  { name: "J1-1 baixa e devolução em AUCTIONED", kind: "refund", auctioned: true, movements: [1_000n, -150n] },
+  { name: "J1-2 baixa e disputa sem desvinculação em AUCTIONED", kind: "dispute_debit", auctioned: true, movements: [1_000n, -150n] },
+  { name: "baixa e disputa com desvinculação", kind: "dispute_debit", auctioned: false, movements: [1_000n, -1_000n] },
+  { name: "baixa e devolução com desvinculação", kind: "refund", auctioned: false, movements: [1_000n, -1_000n] },
+] as const) {
+  test(`T-MO-13 ORQ-2: ${scenario.name} nas duas ordens`, async context => {
+    context.mock.timers.enable({ apis: ["Date"], now: january });
+    const written = await writeOnlineTie(scenario.kind, scenario.auctioned);
+    assert.equal(written.pendingCode, null);
+    assert.equal(written.unlinks.length, scenario.auctioned ? 0 : 1);
+    assert.equal(written.appliedServiceCents, scenario.auctioned ? 850n : 0n);
+    for (const events of [written.events, [...written.events].reverse()]) {
+      const result = project({ onlineReceipts: [{ ...written, events }] }, "2027-01");
+      assert.equal(result.totalCents, written.appliedServiceCents);
+      assert.deepEqual(result.contributions.map(row => row.amountCents), scenario.movements);
+      assert.equal(result.coverage.partial, false);
+    }
+  });
+}
+
+test("T-MO-13 ORQ-2: empate sem prova que altera a competência é cobertura parcial", () => {
+  const initialDebit = event("dispute_debit", "earlier-debit", new Date(november.getTime() + 1), 100n);
+  const tiedCredit = credit("credit", december, 100n, initialDebit.id);
+  const tiedDebit = event("dispute_debit", "later-debit", december, 100n);
+  const fixed = [
+    event("capture", "capture", november, 1_000n), initialDebit,
+    event("refund", "final-refund", january, 900n),
+  ];
+  for (const tied of [[tiedCredit, tiedDebit], [tiedDebit, tiedCredit]]) {
+    const input = { onlineReceipts: [receipt({
+      appliedServiceCents: 0n, acts: [act("capture", 1_000n)], events: [...fixed, ...tied],
+    })] };
+    const result = project(input, "2026-12");
+    assert.equal(result.totalCents, 0n);
+    assert.equal(result.coverage.partial, true);
+    assert.deepEqual(result.coverage.receiptIssues, [{ receiptId: "receipt", reason: "ordem_dos_fatos_indeterminada" }]);
+  }
+});
+
+test("T-MO-13 R7: baixa, estorno e nova baixa de balcão no mesmo instante", async context => {
+  context.mock.timers.enable({ apis: ["Date"], now: january });
+  const { tenantId, actorId, process, impound, account, yard } = await receiptWorld("cash");
+  const service = createMemoryChargeService();
+  const actor = { tenantId, userId: actorId, roles: ["manager" as const], permissions: [] };
+  async function pay() {
+    const result = await service.settle(actor, process.id, {
+      account_id: account.id, payment_method: "cash", amount: "10.00", client_action_id: randomUUID(),
+    }, january);
+    assert.ok(result.kind === "settlement");
+    return result.receipt;
+  }
+
+  const first = await pay();
+  const reversed = await service.reverseSettlement(actor, process.id, first.settlementId, {
+    client_action_id: randomUUID(), reason: "Quitação lançada no veículo errado",
+  });
+  assert.equal(reversed.reversal.settlementId, first.settlementId);
+  assert.equal(reversed.reversal.occurredAt.getTime(), january.getTime());
+
+  await assert.rejects(impound.voidProcessAtomic({
+    tenantId, actorId, processId: process.id, yardId: yard.id, clientActionId: randomUUID(),
+    requestHash: "anulacao", reason: "Anulação do processo", occurredAt: january,
+  }), { statusCode: 409, reason: "void_effect_exists" });
+
+  const second = await pay();
+  function settlement(row: typeof first): MonthlyCounterSettlement {
+    return { id: row.settlementId, processId: process.id, yardId: yard.id, paidAt: new Date(row.paidAt), amount: row.amount };
+  }
+  const rows = [{ ...settlement(first), reversal: { occurredAt: reversed.reversal.occurredAt } }, settlement(second)];
+  for (const counterSettlements of [rows, [...rows].reverse()]) {
+    const result = project({ counterSettlements }, "2027-01");
+    assert.equal(result.totalCents, 1_000n);
+    assert.equal(result.coverage.partial, false);
+  }
 });

@@ -67,6 +67,7 @@ export interface MonthlyReceiptResult {
     readonly partial: boolean;
     readonly receiptCount: number;
     readonly counterSettlementCount: number;
+    readonly receiptIssues?: readonly { receiptId: string; reason: "ordem_dos_fatos_indeterminada" }[];
   };
 }
 
@@ -77,15 +78,12 @@ type Fact = {
   at: Date;
   id: string;
   after: readonly string[];
+  recordedAt?: number;
 } & (
   | { kind: "capture" | "refund" | "dispute_debit" | "dispute_credit"; serviceCents: bigint }
   | { kind: "act"; act: OnlineAct }
   | { kind: "unlink" }
 );
-
-const phase: Record<Fact["kind"], number> = {
-  capture: 0, refund: 1, dispute_debit: 1, dispute_credit: 2, act: 3, unlink: 4,
-};
 
 function inWindow(at: Date, window: Window): boolean {
   const inMonth = at >= window.from && at < window.toExclusive;
@@ -99,7 +97,7 @@ function hasDate(at: Date | null): at is Date {
 function collectFacts(receipt: MonthlyOnlineReceipt): Fact[] | undefined {
   const facts: Fact[] = [];
   const refundUnlinks = new Map<string, string>();
-  const disputeUnlinks = new Map<number, string>();
+  const disputeUnlinks = new Map<number, string[]>();
   const unlinkByAct = new Map<string, string>();
 
   for (const unlink of receipt.unlinks) {
@@ -109,11 +107,15 @@ function collectFacts(receipt: MonthlyOnlineReceipt): Fact[] | undefined {
     facts.push({ kind: "unlink", key, id, at: unlink.occurredAt, after: [`act:${id}`] });
     unlinkByAct.set(id, key);
     if (unlink.reason === "refund") refundUnlinks.set(unlink.triggerMoneyEventId, key);
-    else disputeUnlinks.set(unlink.occurredAt.getTime(), key);
+    else {
+      const time = unlink.occurredAt.getTime();
+      const related = disputeUnlinks.get(time) ?? [];
+      related.push(key);
+      disputeUnlinks.set(time, related);
+    }
   }
 
   const acts = [...receipt.acts].sort((a, b) => a.actNumber - b.actNumber);
-  const captureIds = new Set(receipt.events.filter(event => event.kind === "capture").map(event => event.id));
 
   for (const event of receipt.events) {
     const { id, kind, occurredAt, serviceCents, effectiveAt } = event;
@@ -121,25 +123,16 @@ function collectFacts(receipt: MonthlyOnlineReceipt): Fact[] | undefined {
     if (!hasDate(occurredAt) || serviceCents === null || serviceCents < 0n) return;
     let previous: string | undefined;
     if (kind === "dispute_credit") previous = `event:${event.disputeDebitEventId}`;
-    if (kind === "dispute_debit") previous = disputeUnlinks.get(occurredAt.getTime());
-    if (kind === "refund") {
-      previous = refundUnlinks.get(id);
-      if (!previous) {
-        // Sem desvinculação, a devolução pode consumir saldo de um ato já emitido no mesmo instante de negócio.
-        const appliedAct = acts.filter(act => {
-          const held = act.clientActionId.startsWith("held:");
-          const appliedAt = held ? act.createdAt : act.paidAt;
-          if (appliedAt?.getTime() !== occurredAt.getTime()) return false;
-          if (hasDate(act.createdAt) && act.createdAt.getTime() !== effectiveAt.getTime()) {
-            return act.createdAt < effectiveAt;
-          }
-          // O primeiro ato automático financiado por capturas é emitido antes do lote de ajuste.
-          return !held && act.actNumber === 1 && act.allocations.every(row => captureIds.has(row.moneyEventId));
-        }).at(-1);
-        if (appliedAct) previous = `act:${appliedAct.id}`;
-      }
+    // O gravador só admite uma disputa por recibo. A abertura desse vínculo antecede seu débito simultâneo.
+    if (kind === "dispute_debit") {
+      const related = disputeUnlinks.get(occurredAt.getTime());
+      if (related?.length === 1) [previous] = related;
     }
-    facts.push({ kind, key: `event:${id}`, id, at: occurredAt, serviceCents, after: previous ? [previous] : [] });
+    if (kind === "refund") previous = refundUnlinks.get(id);
+    facts.push({
+      kind, key: `event:${id}`, id, at: occurredAt, serviceCents, after: previous ? [previous] : [],
+      recordedAt: effectiveAt.getTime(),
+    });
   }
 
   let previousActId: string | undefined;
@@ -148,84 +141,138 @@ function collectFacts(receipt: MonthlyOnlineReceipt): Fact[] | undefined {
     if (!hasDate(appliedAt)) return;
     const after = act.allocations.map(row => `event:${row.moneyEventId}`);
     if (previousActId !== undefined) after.push(unlinkByAct.get(previousActId) ?? `act:${previousActId}`);
-    facts.push({ kind: "act", key: `act:${act.id}`, id: act.id, at: appliedAt, after, act });
+    facts.push({
+      kind: "act", key: `act:${act.id}`, id: act.id, at: appliedAt, after, act,
+      recordedAt: hasDate(act.createdAt) ? act.createdAt.getTime() : undefined,
+    });
     previousActId = act.id;
   }
   return facts;
 }
 
-function orderReceiptFacts(facts: Fact[]): Fact[] | undefined {
-  const byKey = new Map(facts.map(fact => [fact.key, fact]));
-  if (byKey.size !== facts.length) return;
+type ReplayState = {
+  heldCents: bigint;
+  appliedCents: bigint;
+  currentAct?: OnlineAct;
+  rows: MonthlyReceiptContribution[];
+};
 
-  const ordered: Fact[] = [];
-  const visited = new Set<string>();
-  const visiting = new Set<string>();
+function applyFact(state: ReplayState, fact: Fact, processId: string): ReplayState | undefined {
+  let { heldCents, appliedCents, currentAct, rows } = state;
 
-  // Datas diferentes mantêm a cronologia. No empate, os vínculos persistidos precedem o desempate estável.
-  function visit(fact: Fact): boolean {
-    if (visited.has(fact.key)) return true;
-    if (visiting.has(fact.key)) return false;
-    visiting.add(fact.key);
-    for (const key of fact.after) {
-      const previous = byKey.get(key);
-      if (!previous || previous.at > fact.at) return false;
-      if (previous.at.getTime() === fact.at.getTime() && !visit(previous)) return false;
-    }
-    visiting.delete(fact.key);
-    visited.add(fact.key);
-    ordered.push(fact);
-    return true;
+  function post(yardId: string, amountCents: bigint): void {
+    if (amountCents !== 0n) rows = [...rows, { processId, yardId, at: fact.at, amountCents }];
   }
 
-  facts.sort((a, b) => a.at.getTime() - b.at.getTime() || phase[a.kind] - phase[b.kind] || a.id.localeCompare(b.id));
-  return facts.every(visit) ? ordered : undefined;
+  if (fact.kind === "act") {
+    const { act } = fact;
+    const { allocations } = act;
+    const amountCents = allocations.reduce((sum, row) => sum + row.serviceCents, 0n);
+    if (!act.yardId || allocations.some(row => row.serviceCents <= 0n) || amountCents <= 0n) return;
+    // As alocações confirmam o valor integral. O saldo só valida a possibilidade desta ordem.
+    if (amountCents > heldCents || appliedCents > 0n) return;
+    currentAct = act;
+    heldCents -= amountCents;
+    appliedCents = amountCents;
+    post(act.yardId, amountCents);
+  } else if (fact.kind === "unlink") {
+    if (!currentAct?.yardId || currentAct.id !== fact.id) return;
+    const unlinkedCents = -appliedCents;
+    heldCents += appliedCents;
+    appliedCents = 0n;
+    post(currentAct.yardId, unlinkedCents);
+    currentAct = undefined;
+  } else if (fact.kind === "capture" || fact.kind === "dispute_credit") {
+    heldCents += fact.serviceCents;
+  } else {
+    const { serviceCents } = fact;
+    if (serviceCents > heldCents + appliedCents) return;
+    const beyondHeld = serviceCents > heldCents ? serviceCents - heldCents : 0n;
+    appliedCents -= beyondHeld;
+    heldCents -= serviceCents - beyondHeld;
+    if (beyondHeld > 0n) {
+      if (!currentAct?.yardId) return;
+      post(currentAct.yardId, -beyondHeld);
+    }
+  }
+  return { heldCents, appliedCents, currentAct, rows };
 }
 
-function replayReceipt(receipt: MonthlyOnlineReceipt): MonthlyReceiptContribution[] | undefined {
-  const facts = collectFacts(receipt);
-  const ordered = facts && orderReceiptFacts(facts);
-  if (!ordered) return;
+function replayKey(state: ReplayState): string {
+  const movements = state.rows.map(row => JSON.stringify([row.at.getTime(), row.yardId, String(row.amountCents)]));
+  return JSON.stringify([String(state.heldCents), String(state.appliedCents), state.currentAct?.id, movements.sort()]);
+}
 
-  const rows: MonthlyReceiptContribution[] = [];
-  let heldCents = 0n;
-  let appliedCents = 0n;
-  let currentAct: OnlineAct | undefined;
-  for (const fact of ordered) {
-    if (fact.kind === "act") {
-      const { act, at } = fact;
-      const { allocations } = act;
-      const amountCents = allocations.reduce((sum, row) => sum + row.serviceCents, 0n);
-      if (!act.yardId || allocations.some(row => row.serviceCents <= 0n) ||
-          amountCents <= 0n || amountCents > heldCents || appliedCents > 0n) return;
-      currentAct = act;
-      heldCents -= amountCents;
-      appliedCents += amountCents;
-      rows.push({ processId: receipt.processId, yardId: act.yardId, at, amountCents });
-    } else if (fact.kind === "unlink") {
-      if (!currentAct?.yardId || currentAct.id !== fact.id) return;
-      const unlinkedCents = -appliedCents;
-      heldCents += appliedCents;
-      appliedCents = 0n;
-      rows.push({ processId: receipt.processId, yardId: currentAct.yardId, at: fact.at, amountCents: unlinkedCents });
-      currentAct = undefined;
-    } else if (fact.kind === "capture" || fact.kind === "dispute_credit") {
-      heldCents += fact.serviceCents;
-    } else {
-      const { serviceCents } = fact;
-      if (serviceCents > heldCents + appliedCents) return;
-      const beyondHeld = serviceCents > heldCents ? serviceCents - heldCents : 0n;
-      appliedCents -= beyondHeld;
-      heldCents -= serviceCents - beyondHeld;
-      if (beyondHeld > 0n) {
-        if (!currentAct?.yardId) return;
-        rows.push({ processId: receipt.processId, yardId: currentAct.yardId, at: fact.at, amountCents: -beyondHeld });
-      }
-    }
+type ReceiptReplay = { rows?: MonthlyReceiptContribution[]; issue?: "ordem_dos_fatos_indeterminada" };
+
+function replayReceipt(receipt: MonthlyOnlineReceipt): ReceiptReplay {
+  const facts = collectFacts(receipt);
+  if (!facts) return {};
+  const timeByKey = new Map(facts.map(fact => [fact.key, fact.at.getTime()]));
+  if (timeByKey.size !== facts.length) return {};
+
+  const byTime = new Map<number, Fact[]>();
+  for (const fact of facts) {
+    const time = fact.at.getTime();
+    if (fact.after.some(key => !timeByKey.has(key) || timeByKey.get(key)! > time)) return {};
+    const group = byTime.get(time) ?? [];
+    group.push(fact);
+    byTime.set(time, group);
   }
 
-  if (appliedCents !== receipt.appliedServiceCents || (receipt.isDuplicate && rows.length > 0)) return;
-  return rows;
+  let states: ReplayState[] = [{ heldCents: 0n, appliedCents: 0n, rows: [] }];
+  for (const time of [...byTime.keys()].sort((a, b) => a - b)) {
+    const group = byTime.get(time)!;
+    if (group.length === 1) {
+      states = states.flatMap(state => {
+        const next = applyFact(state, group[0]!, receipt.processId);
+        return next ? [next] : [];
+      });
+      if (!states.length) return {};
+      continue;
+    }
+
+    group.sort((a, b) => a.key.localeCompare(b.key));
+    const candidates = states.map(state => ({ state, remaining: group }));
+    const seen = new Set<string>();
+    const finished: ReplayState[] = [];
+    let branches = 0;
+    while (candidates.length > 0) {
+      const { state, remaining } = candidates.pop()!;
+      const key = JSON.stringify([remaining.map(fact => fact.key), replayKey(state)]);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      if (!remaining.length) {
+        finished.push(state);
+        continue;
+      }
+      // O instante de gravação também é evidência quando distingue dois fatos da mesma competência.
+      const ready = remaining.filter(fact => !remaining.some(previous =>
+        fact.after.includes(previous.key) ||
+        (previous.recordedAt !== undefined && fact.recordedAt !== undefined && previous.recordedAt < fact.recordedAt)));
+      // Entradas comutam entre si, assim como saídas de um ato que já está sem saldo retido.
+      const inflow = (fact: Fact) => fact.kind === "capture" || fact.kind === "dispute_credit";
+      const onlyInflows = remaining.every(inflow);
+      const onlyOutflows = remaining.every(fact => fact.kind === "refund" || fact.kind === "dispute_debit");
+      const independentOutflows = onlyOutflows && state.heldCents === 0n;
+      const choices = onlyInflows || independentOutflows ? ready.slice(0, 1) : ready;
+      // Limita apenas a busca especulativa; uma sequência comprovada pode ter qualquer tamanho.
+      branches += Math.max(0, choices.length - 1);
+      if (branches > 4096) return { issue: "ordem_dos_fatos_indeterminada" };
+      for (const fact of choices.reverse()) {
+        const next = applyFact(state, fact, receipt.processId);
+        if (next) candidates.push({ state: next, remaining: remaining.filter(other => other !== fact) });
+      }
+    }
+    if (!finished.length) return { issue: "ordem_dos_fatos_indeterminada" };
+    states = finished;
+  }
+
+  const closed = states.filter(state => state.appliedCents === receipt.appliedServiceCents &&
+    (!receipt.isDuplicate || state.rows.length === 0));
+  if (!closed.length) return {};
+  if (new Set(closed.map(replayKey)).size > 1) return { issue: "ordem_dos_fatos_indeterminada" };
+  return { rows: closed[0]!.rows };
 }
 
 export function calculateMonthlyReceipts(
@@ -236,6 +283,7 @@ export function calculateMonthlyReceipts(
   const contributions: MonthlyReceiptContribution[] = [];
   let receiptCount = 0;
   let counterSettlementCount = 0;
+  const receiptIssues: { receiptId: string; reason: NonNullable<ReceiptReplay["issue"]> }[] = [];
 
   function include(row: MonthlyReceiptContribution): void {
     if (row.amountCents !== 0n && (yardId === undefined || row.yardId === yardId) && inWindow(row.at, window)) {
@@ -244,7 +292,8 @@ export function calculateMonthlyReceipts(
   }
 
   for (const receipt of input.onlineReceipts ?? []) {
-    const rows = replayReceipt(receipt);
+    const { rows, issue } = replayReceipt(receipt);
+    if (issue) receiptIssues.push({ receiptId: receipt.id, reason: issue });
     const pendingInMonth = receipt.pendingCode !== null && receipt.events.some(event =>
       event.effectiveAt === null && (!hasDate(event.occurredAt) || inWindow(event.occurredAt, window)));
     if (!rows || pendingInMonth) receiptCount++;
@@ -268,6 +317,11 @@ export function calculateMonthlyReceipts(
   return {
     totalCents: contributions.reduce((sum, row) => sum + row.amountCents, 0n),
     contributions,
-    coverage: { partial: receiptCount > 0 || counterSettlementCount > 0, receiptCount, counterSettlementCount },
+    coverage: {
+      partial: receiptCount > 0 || counterSettlementCount > 0,
+      receiptCount,
+      counterSettlementCount,
+      ...(receiptIssues.length > 0 ? { receiptIssues } : {}),
+    },
   };
 }
