@@ -116,7 +116,12 @@ if (!connectionString) {
     assert.deepEqual(await snapshot(), before, `${user} ${method}: nada gravado`);
   }
 
-  const newTable = (branchId?: string): Json => ({ name: `Nova ${randomUUID()}`, ...(branchId ? { branch_id: branchId } : {}) });
+  const newTable = (branchId?: string): Json => ({
+    name: `Nova ${randomUUID()}`,
+    valid_from: "2027-01-01",
+    scope: "PRIVATE_CONTRACT",
+    ...(branchId ? { branch_id: branchId } : {}),
+  });
   const VISIBLE_TO_X = ["Diaria X", "Guincho X", "Guincho geral"];
 
   test("T-F02-WIRE-DB setup: app real, fábrica default e papel sem bypass", async () => {

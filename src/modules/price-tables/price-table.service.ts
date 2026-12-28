@@ -36,6 +36,7 @@ import {
   parseLimit,
   parseName,
   parseOffset,
+  parseOptionalCreationDate,
   parseOptionalDate,
   parseOptionalDescription,
   parseOptionalScope,
@@ -103,6 +104,7 @@ export class PriceTableService {
     const writable = canWriteBranchResource(scope, branchId ?? null); // segrecorte:F02:create predicate
     if (!writable) throw branchWriteForbidden();
     const validFrom = body.valid_from ?? body.validFrom;
+    const validTo = body.valid_to ?? body.validTo;
     const input: CreatePriceTableInput = {
       tenantId: actor.tenantId,
       name: parseName(body.name),
@@ -110,7 +112,7 @@ export class PriceTableService {
       currency: parseCurrency(body.currency),
       version: parseOptionalVersion(body.version) ?? 1,
       validFrom: options?.requireCreationCriteria ? requireCreationValidFrom(validFrom) : parseOptionalDate(validFrom, "validFrom"),
-      validTo: parseOptionalDate(body.valid_to ?? body.validTo, "validTo"),
+      validTo: options?.requireCreationCriteria ? parseOptionalCreationDate(validTo, "validTo") : parseOptionalDate(validTo, "validTo"),
       scope: options?.requireCreationCriteria ? requireCreationScope(body.scope) : parseOptionalScope(body.scope),
       vehicleCategory: parseOptionalVehicleCategory(body.vehicle_category ?? body.vehicleCategory),
       branchId,

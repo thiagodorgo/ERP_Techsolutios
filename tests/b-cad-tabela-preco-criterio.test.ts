@@ -64,6 +64,18 @@ test("T-32: POST com início inválido não cria rascunho", async () => {
   await assertRejectedWithoutDraft("Início inválido", { validFrom: "sem data", scope: "PRIVATE_CONTRACT" }, "invalid_validFrom");
 });
 
+test("T-32: POST com início inexistente no calendário não cria rascunho", async () => {
+  await assertRejectedWithoutDraft("Início não bissexto", { valid_from: "2027-02-29", scope: "PRIVATE_CONTRACT" }, "invalid_validFrom");
+});
+
+test("T-32: POST com fim inexistente no calendário não cria rascunho", async () => {
+  await assertRejectedWithoutDraft("Fim inexistente", {
+    validFrom: "2027-01-01",
+    validTo: "2027-04-31T23:00:00-03:00",
+    scope: "PRIVATE_CONTRACT",
+  }, "invalid_validTo");
+});
+
 test("T-32: POST com escopo fora do enum não cria rascunho", async () => {
   await assertRejectedWithoutDraft("Escopo inválido", { validFrom: "2027-01-01", scope: "OTHER" }, "invalid_scope");
 });
@@ -83,15 +95,15 @@ test("T-32: POST com início e escopo explícitos aceita fim em aberto, sem cate
 test("T-32: POST mantém a faixa explícita e a categoria informada", async () => {
   const response = await post({
     name: "Faixa explícita",
-    validFrom: "2027-01-01T00:00:00Z",
-    validTo: "2027-02-01T00:00:00Z",
+    validFrom: "2028-02-29T23:00:00-03:00",
+    validTo: "2028-04-01T00:00:00Z",
     scope: "PUBLIC_AGREEMENT",
     vehicle_category: "CAR",
   });
   assert.equal(response.status, 201, response.body);
   const { data } = JSON.parse(response.body);
-  assert.equal(data.validFrom, "2027-01-01T00:00:00.000Z");
-  assert.equal(data.validTo, "2027-02-01T00:00:00.000Z");
+  assert.equal(data.validFrom, "2028-03-01T02:00:00.000Z");
+  assert.equal(data.validTo, "2028-04-01T00:00:00.000Z");
   assert.equal(data.scope, "PUBLIC_AGREEMENT");
   assert.equal(data.vehicleCategory, "CAR");
 });
