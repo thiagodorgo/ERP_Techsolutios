@@ -226,6 +226,14 @@ export function toImpoundProcessListDto(result: ListImpoundProcessResult, option
             deliveredByName: process.delivery.deliveredBy ? options.userNames?.get(process.delivery.deliveredBy) ?? null : null,
           }
         : null,
+      ...(process.receptionPending === undefined ? {} : {
+        receptionPending: process.receptionPending ? {
+          reason: process.receptionPending.reason,
+          actorName: process.receptionPending.actorName
+            ?? options.userNames?.get(process.receptionPending.actorId ?? "") ?? null,
+          recordedAt: process.receptionPending.recordedAt.toISOString(),
+        } : null,
+      }),
       entryCount: process.entryCount ?? null,
       frozenAt: process.frozenAt ? process.frozenAt.toISOString() : null,
       originAuthority: process.originAuthority,
