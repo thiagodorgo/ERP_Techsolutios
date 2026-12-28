@@ -266,12 +266,13 @@ export class FinancialYardStampPrismaRepository {
     const chequeIds = idsOf("cheque");
     const linked = await tx.$queryRaw<Array<{ id: string }>>`
       WITH family_cheque AS (
-        SELECT c.id, c.created_at, c.cleared_entry_id, c.bounce_entry_id FROM cheques c
+        SELECT c.id, c.created_at, c.updated_at, c.cleared_entry_id, c.bounce_entry_id FROM cheques c
         WHERE c.deleted_at IS NULL
           AND (c.id = ANY(${chequeIds}::uuid[]) OR c.title_id = ANY(${titleIds}::uuid[])
             OR c.cleared_entry_id = ANY(${entryIds}::uuid[]) OR c.bounce_entry_id = ANY(${entryIds}::uuid[]))
       )
       SELECT fc.id FROM family_cheque fc WHERE fc.created_at > ${linkedSince}
+        OR (fc.id = ANY(${chequeIds}::uuid[]) AND fc.updated_at > ${changedSince}) -- inclui desvínculo e revínculo
       UNION ALL
       SELECT e.id FROM financial_entries e
       WHERE e.deleted_at IS NULL

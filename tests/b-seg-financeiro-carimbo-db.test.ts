@@ -503,6 +503,33 @@ if (!connectionString) {
     assert.equal((await admin.financialEntry.findUniqueOrThrow({ where: { id: entryId } })).yard_id, yardId);
   });
 
+  test("G2 geral da empresa sai da fila de outro leitor e volta quando o lote é desfeito", async () => {
+    const org = await organization();
+    const actor = await org.user("org");
+    const reader = await org.user("org");
+    const titleId = await org.title(null);
+    const accountId = await org.account([]);
+    const entryId = await org.entry(null, accountId, { title_id: titleId });
+    const batch = ok(await call(actor, "POST", "/financial-yard-stamps/batches", {
+      mode: "manual", records: [{ type: "entry", record_id: entryId, yard_id: null }],
+    }), 201);
+    const path = `/financial-yard-stamps/batches/${batch.batchId}`;
+    const totals = async () => (await listOf(reader)).map((row: { count: number }) => row.count);
+    const queue = async (query = "") => ok(await call(reader, "GET", `/financial-yard-stamps/pending?view=records${query}`));
+    assert.deepEqual(await totals(), [1, 1, 0], "rascunho ainda não remove nada");
+    assert.deepEqual(await queue("&limit=1"), { records: [{ type: "entry", recordId: entryId }], nextOffset: 1 });
+    assert.deepEqual(await queue("&offset=1&limit=1"), { records: [{ type: "title", recordId: titleId }], nextOffset: null });
+    ok(await call(actor, "POST", `${path}/apply`, {}));
+    assert.deepEqual(await totals(), [0, 0, 0]);
+    assert.deepEqual(await queue(), { records: [], nextOffset: null });
+    assert.equal(ok(await call(reader, "GET", path)).status, "applied");
+    assert.deepEqual([await yardsOfTitle(titleId), (await admin.financialEntry.findUniqueOrThrow({ where: { id: entryId } })).yard_id], [null, null]);
+    const undo = ok(await call(reader, "POST", `${path}/undo`, { reason: "rever a decisão manual" }));
+    assert.deepEqual(undo.undone, [titleId]);
+    assert.deepEqual(await totals(), [1, 1, 0]);
+    assert.deepEqual(await queue("&type=title"), { records: [{ type: "title", recordId: titleId }], nextOffset: null });
+  });
+
   test("T-CB-08 só quem vê a organização inteira", async () => {
     const org = await organization();
     const other = await organization();
@@ -703,13 +730,19 @@ if (!connectionString) {
     await refuses("lançamento a menos", () => admin.financialEntry.update({ where: { id: paid }, data: { deleted_at: new Date() } }));
   });
 
-  test("J3c a mao: registro novo ligado a familia ou outro valor recusa o lote inteiro", async () => {
+  test("J3c G1 a mao: membro ausente ou outro valor recusa o lote inteiro", async () => {
     const { org, yardId, accountId, actor } = await world();
     const titleId = await org.title(null);
     const records = [{ type: "title", record_id: titleId, yard_id: yardId }];
     const first = ok(await call(actor, "POST", "/financial-yard-stamps/batches", { mode: "manual", records }), 201);
     const late = await org.entry(null, accountId, { title_id: titleId });
-    assert.deepEqual(reason(await call(actor, "POST", `/financial-yard-stamps/batches/${first.batchId}/apply`, {})), [409, "batch_outdated"]);
+    const refused = await call(actor, "POST", `/financial-yard-stamps/batches/${first.batchId}/apply`, {});
+    assert.deepEqual(reason(refused), [409, "manual_family_incomplete"]);
+    assert.deepEqual(refused.body.data, { families: [{ familyId: titleId, missing: [{ type: "entry", recordId: late }] }] });
+    assert.deepEqual([await yardsOfTitle(titleId), await yardE(late)], [null, null]);
+    const stored = ok(await call(actor, "GET", `/financial-yard-stamps/batches/${first.batchId}`));
+    assert.equal(stored.status, "draft");
+    assert.ok(stored.items.every((item: { status: string }) => item.status === "proposed"));
     const second = ok(await call(actor, "POST", "/financial-yard-stamps/batches", { mode: "manual", records }), 201);
     await admin.financialTitle.update({ where: { id: titleId }, data: { amount: 90 } });
     assert.deepEqual(reason(await call(actor, "POST", `/financial-yard-stamps/batches/${second.batchId}/apply`, {})), [409, "batch_outdated"]);
@@ -803,6 +836,31 @@ if (!connectionString) {
     await simApply(actor);
     assert.deepEqual(await family.yards(), [null, null, null, null, null, yardB], "nada da família foi gravado");
     assert.deepEqual([await yardsOfTitle(other.titleId), await yardE(counter)], [yardId, yardId], "a outra família entrou");
+  });
+
+  test("G1 rascunho manual fecha título, pagamento, estorno, cheque, compensação e devolução", async () => {
+    const { org, yardId, accountId, actor } = await world();
+    const family = await wholeFamily(org, yardId, accountId);
+    const counterPayment = await org.entry(null, accountId);
+    await org.settle(await org.process(yardId), family.t, counterPayment, accountId, actor.userId);
+    const create = () => call(actor, "POST", "/financial-yard-stamps/batches", {
+      mode: "manual", records: [{ type: "entry", record_id: counterPayment, yard_id: yardId }],
+    });
+    const incomplete = ok(await create(), 201);
+    await admin.financialYardStampItem.updateMany({
+      where: { tenant_id: org.tenantId, batch_id: incomplete.batchId, record_id: counterPayment },
+      data: { status: "excluded" },
+    });
+    const refused = await call(actor, "POST", `/financial-yard-stamps/batches/${incomplete.batchId}/apply`, {});
+    assert.deepEqual(reason(refused), [409, "manual_family_incomplete"]);
+    assert.deepEqual(refused.body.data, { families: [{ familyId: family.t, missing: [{ type: "entry", recordId: counterPayment }] }] });
+    assert.deepEqual([...(await family.yards()), await yardE(counterPayment)], Array(7).fill(null));
+    const batch = ok(await create(), 201);
+    assert.deepEqual(batch.families.map((row: { familyId: string; items: unknown[] }) => [row.familyId, row.items.length]), [[family.t, 7]]);
+    assert.deepEqual(await family.yards(), Array(6).fill(null));
+    const applied = ok(await call(actor, "POST", `/financial-yard-stamps/batches/${batch.batchId}/apply`, {}));
+    assert.deepEqual(applied.applied, [family.t]);
+    assert.deepEqual([...(await family.yards()), await yardE(counterPayment)], Array(7).fill(yardId));
   });
 
   test("J4b membro que ganha outro patio depois da simulacao recusa o lote inteiro", async () => {
@@ -962,14 +1020,14 @@ if (!connectionString) {
     const { org, A, both, boss } = await twoYards();
     const [t1, t2] = [await org.title(null), await org.title(null)];
     const [ch1, ch2] = [await org.cheque(null, both, { title_id: t1 }), await org.cheque(null, both, { title_id: t2 })];
-    // t1 e ch1 na mesma família; t2 e ch2 cada um na sua.
+    // A segunda família vem repartida no corpo; o vínculo real prevalece.
     const records = [["title", t1, t1], ["cheque", ch1, t1], ["title", t2, t2], ["cheque", ch2, ch2]].map(([type, record_id, family_id]) => ({ type, record_id, family_id, yard_id: A }));
     const { batchId } = ok(await call(boss, "POST", "/financial-yard-stamps/batches", { mode: "manual", records }), 201);
     ok(await applyBatch(boss, batchId));
     const yards = async () => [await yardsOfTitle(t1), (await chequeRow(ch1)).yard_id, await yardsOfTitle(t2), (await chequeRow(ch2)).yard_id];
     assert.deepEqual(await yards(), [A, A, A, A]);
     const undo = ok(await undoBatch(boss, batchId));
-    assert.deepEqual([undo.undone.length, undo.kept], [3, []]);
+    assert.deepEqual([[...undo.undone].sort(), undo.kept], [[t1, t2].sort(), []]);
     assert.deepEqual(await yards(), [null, null, null, null]);
   });
 

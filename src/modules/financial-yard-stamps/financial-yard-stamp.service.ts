@@ -8,6 +8,8 @@ import { Prisma } from "@prisma/client";
 import { readEffectiveReachInTx } from "../core-saas/access-scope/effective-reach.js";
 import {
   chequeSettlementFamilies,
+  companyDecision,
+  manualFamilyMembers,
   manualSettlementFamilies,
   propagationByTitle,
   reversalFamilies,
@@ -45,6 +47,12 @@ import {
 
 const MAX_FAMILIES = 100;
 
+const PENDING_TABLES = {
+  title: Prisma.sql`financial_titles`,
+  entry: Prisma.sql`financial_entries`,
+  cheque: Prisma.sql`cheques`,
+};
+
 type UndoOutcome =
   | { readonly kind: "kept"; readonly family: StampFamily; readonly reason: StampUsedReason }
   | { readonly kind: "undone"; readonly family: StampFamily };
@@ -60,20 +68,10 @@ export class FinancialYardStampService {
     type?: unknown,
   ): Promise<ReadonlyArray<{ readonly origin: string; readonly count: number; readonly amountCents: number }>> {
     await this.assertOrganization(actor);
-    if (type !== undefined && type !== "title" && type !== "cheque" && type !== "entry") {
-      throw stampError(400, "invalid_pending_type", "Informe um único tipo: title, cheque ou entry.");
-    }
-    const tables = {
-      title: Prisma.sql`financial_titles`,
-      entry: Prisma.sql`financial_entries`,
-      cheque: Prisma.sql`cheques`,
-    };
-    const types: StampItemType[] = type === undefined ? ["title", "entry", "cheque"] : [type];
-    const aggregates = types.map((recordType) => Prisma.sql`
+    const aggregates = pendingTypes(type).map((recordType) => Prisma.sql`
       SELECT ${recordType}::text AS origin, COUNT(*)::int AS count,
              COALESCE(SUM((amount::numeric * 100)::bigint), 0)::bigint AS amount_cents
-      FROM ${tables[recordType]}
-      WHERE tenant_id = ${actor.tenantId}::uuid AND deleted_at IS NULL AND yard_id IS NULL
+      ${pendingSource(actor.tenantId, recordType)}
     `);
     const rows = await this.repository.withBudget(actor.tenantId, (tx) =>
       tx.$queryRaw<Array<{ origin: string; count: string; amount_cents: string }>>(
@@ -81,6 +79,24 @@ export class FinancialYardStampService {
       ),
     );
     return rows.map((row) => ({ origin: row.origin, count: Number(row.count), amountCents: Number(row.amount_cents) }));
+  }
+
+  async listPendingRecords(actor: StampActor, query: Record<string, unknown>) {
+    await this.assertOrganization(actor);
+    const offset = pendingPageNumber(query.offset, 0, 0, 1_000_000);
+    const limit = pendingPageNumber(query.limit, 50, 1, 100);
+    const sources = pendingTypes(query.type).map((type) => Prisma.sql`
+      SELECT ${type}::text AS type, record.id AS "recordId"
+      ${pendingSource(actor.tenantId, type)}
+    `);
+    const rows = await this.repository.withBudget(actor.tenantId, (tx) =>
+      tx.$queryRaw<Array<Pick<StampRecordRef, "type" | "recordId">>>(Prisma.sql`
+        SELECT * FROM (${Prisma.join(sources, " UNION ALL ")}) pending
+        ORDER BY pending.type, pending."recordId"
+        OFFSET ${offset} LIMIT ${limit + 1}
+      `),
+    );
+    return { records: rows.slice(0, limit), nextOffset: rows.length > limit ? offset + limit : null };
   }
 
   // -------------------------------------------------------------------------
@@ -145,12 +161,14 @@ export class FinancialYardStampService {
       const mixed = mixedYardFamilies(batch.items.filter((item) => item.status === "proposed").map((item) => ({ familyId: item.familyId, yardId: item.proposedYardId })));
       if (mixed.length > 0) throw familyYardMismatch(mixed);
 
-      // 2. Prende títulos, cheques e lançamentos por id (a ordem da baixa).
-      await this.repository.lockFamilyRecords(tx, actor.tenantId, batch.items.flatMap((item) => [{ type: item.type, recordId: item.recordId }]));
-
-      // 3. Refaz a prova de cada família dentro da transação. Se uma só mudou desde a conferência, nada é gravado.
       const proposed = groupByFamily(batch.items.filter((item) => item.status === "proposed"));
-      const families = await this.assertAsReviewed({ tx, tenantId: actor.tenantId }, batch, proposed);
+      const ctx = { tx, tenantId: actor.tenantId };
+      const reviewedItems = proposed.flatMap((family) => family.items);
+      const linked = batch.mode === "manual" ? (await manualFamilyMembers(ctx, reviewedItems)).flat() : [];
+      const lockItems = [...batch.items, ...linked];
+      await this.repository.lockFamilyRecords(tx, actor.tenantId, lockItems);
+
+      const families = await this.assertAsReviewed(ctx, batch, proposed, new Set(lockItems.map(stampRecordKey)));
 
       const formerAccounts: FormerAccountConfirmation[] = [];
       for (const family of families) await this.assertAccounts(tx, actor, batch.mode, family, raw, formerAccounts);
@@ -282,7 +300,10 @@ export class FinancialYardStampService {
   }
 
   /** O lote só grava o que a pessoa conferiu: os mesmos registros, com o mesmo valor e o mesmo pátio. */
-  private async assertAsReviewed(ctx: YardStampEvidenceContext, batch: StoredStampBatch, proposed: readonly StampFamily[]): Promise<StampFamily[]> {
+  private async assertAsReviewed(
+    ctx: YardStampEvidenceContext, batch: StoredStampBatch, proposed: readonly StampFamily[], locked: ReadonlySet<string>,
+  ): Promise<StampFamily[]> {
+    if (batch.mode === "manual") await this.assertManualFamilyClosure(ctx, proposed, locked);
     const fresh = batch.mode === "manual" ? await withRecordStates(ctx, proposed) : await this.assembleFamilies(ctx);
     const freshById = new Map(fresh.map((family) => [family.familyId, family]));
     const outdated: string[] = [];
@@ -297,6 +318,38 @@ export class FinancialYardStampService {
     }
     if (outdated.length > 0) throw batchOutdated(outdated);
     return proposed.map((family) => freshById.get(family.familyId)!);
+  }
+
+  private async assertManualFamilyClosure(
+    ctx: YardStampEvidenceContext, proposed: readonly StampFamily[], locked: ReadonlySet<string>,
+  ): Promise<void> {
+    const seeds = proposed.flatMap((family) => family.items.map((item) => ({ family, item })));
+    const linked = await manualFamilyMembers(ctx, seeds.map(({ item }) => item));
+    const missing = new Map<string, Map<string, Pick<StampRecordRef, "type" | "recordId">>>();
+    const outdated = new Set<string>();
+    const reviewed = new Map(proposed.map((family) => [family.familyId, new Set(family.items.map(stampRecordKey))]));
+    for (const [index, { family }] of seeds.entries()) {
+      const members = linked[index]!;
+      const selected = reviewed.get(family.familyId)!;
+      if (members.length === 0) outdated.add(family.familyId);
+      for (const { type, recordId, yardId, decided } of members) {
+        const member = { type, recordId };
+        const key = stampRecordKey(member);
+        if (yardId === null && !selected.has(key) && !decided) {
+          const familyMissing = missing.get(family.familyId) ?? new Map();
+          familyMissing.set(key, member);
+          missing.set(family.familyId, familyMissing);
+        } else if (!locked.has(key) || decided || (yardId !== null && (selected.has(key) || yardId !== family.yardId))) {
+          outdated.add(family.familyId);
+        }
+      }
+    }
+    if (missing.size > 0) {
+      throw stampError(409, "manual_family_incomplete", "Há registros vinculados fora da família conferida. Simule novamente.", {
+        families: [...missing].map(([familyId, members]) => ({ familyId, missing: [...members.values()] })),
+      });
+    }
+    if (outdated.size > 0) throw batchOutdated([...outdated]);
   }
 
   private async assertAccounts(
@@ -348,16 +401,17 @@ export class FinancialYardStampService {
     const records = Array.isArray(raw.records) ? raw.records : [];
     const seen = new Set<string>();
     return this.repository.withBudget(actor.tenantId, async (tx) => {
-      const result: StampFamily[] = [];
+      const selected: StampFamily[] = [];
       for (const record of records as Array<Record<string, unknown>>) {
         const type = record.type === "cheque" ? "cheque" : record.type === "entry" ? "entry" : "title";
         const recordId = String(record.record_id ?? record.recordId ?? "").toLowerCase();
-        if (!recordId || seen.has(`${type}:${recordId}`)) continue;
-        seen.add(`${type}:${recordId}`);
         const rawYard = record.yard_id ?? record.yardId;
-        const yardId = rawYard === null || rawYard === undefined || rawYard === "" ? null : String(rawYard);
-        const familyId = record.family_id ? String(record.family_id) : recordId;
-        result.push({
+        const yardId = rawYard === null || rawYard === undefined || rawYard === "" ? null : String(rawYard).toLowerCase();
+        const choice = `${type}:${recordId}:${yardId ?? ""}`;
+        if (!recordId || seen.has(choice)) continue;
+        seen.add(choice);
+        const familyId = record.family_id ? String(record.family_id).toLowerCase() : recordId;
+        selected.push({
           familyId,
           yardId,
           unlinkedAccountId: null,
@@ -372,9 +426,28 @@ export class FinancialYardStampService {
           occurredAt: null,
         });
       }
-      const mixed = mixedYardFamilies(result);
+      const mixed = mixedYardFamilies(selected);
       if (mixed.length > 0) throw familyYardMismatch(mixed);
-      return withRecordStates({ tx, tenantId: actor.tenantId }, result);
+      const ctx = { tx, tenantId: actor.tenantId };
+      const choices = await manualFamilyMembers(ctx, selected.map((family) => family.items[0]!));
+      const families = new Map<string, StampFamily>();
+      for (const [index, selection] of selected.entries()) {
+        const members = choices[index]!;
+        const root = members[0];
+        if (!root) throw batchOutdated([selection.familyId]);
+        const key = stampRecordKey(root);
+        const family = families.get(key);
+        if (family && family.yardId !== selection.yardId) throw familyYardMismatch([root.recordId]);
+        if (members.some((item) => item.decided)) throw batchOutdated([root.recordId]);
+        if (members.some((item) => item.yardId !== null && item.yardId !== selection.yardId)) {
+          throw familyYardMismatch([root.recordId]);
+        }
+        if (family) continue;
+        const items = members.filter((item) => item.yardId === null).map(({ type, recordId }) => ({ type, recordId }));
+        if (items.length === 0) throw batchOutdated([root.recordId]);
+        families.set(key, { ...selection, familyId: root.recordId, items });
+      }
+      return withRecordStates(ctx, [...families.values()]);
     });
   }
 
@@ -422,6 +495,29 @@ export class FinancialYardStampService {
 type MutableFamily = StampFamily & { readonly items: StampRecordRef[] };
 
 type FormerAccountConfirmation = { readonly accountId: string; readonly yardId: string; readonly reason: string };
+
+function pendingTypes(type: unknown): readonly StampItemType[] {
+  if (type === undefined) return ["title", "entry", "cheque"];
+  if (type === "title" || type === "entry" || type === "cheque") return [type];
+  throw stampError(400, "invalid_pending_type", "Informe um único tipo: title, cheque ou entry.");
+}
+
+function pendingSource(tenantId: string, type: StampItemType): Prisma.Sql {
+  return Prisma.sql`
+    FROM ${PENDING_TABLES[type]} record
+    WHERE record.tenant_id = ${tenantId}::uuid AND record.deleted_at IS NULL AND record.yard_id IS NULL
+      AND NOT ${companyDecision(tenantId, Prisma.sql`${type}::text`, Prisma.sql`record.id`)}
+  `;
+}
+
+function pendingPageNumber(value: unknown, fallback: number, min: number, max: number): number {
+  if (value === undefined) return fallback;
+  const number = typeof value === "string" && /^\d+$/.test(value) ? Number(value) : NaN;
+  if (!Number.isSafeInteger(number) || number < min || number > max) {
+    throw stampError(400, "invalid_pending_page", "Informe limite e deslocamento válidos para a fila.");
+  }
+  return number;
+}
 
 function mutable(family: StampFamily): MutableFamily {
   return { ...family, items: [...family.items] };
@@ -481,13 +577,12 @@ function gainedCheque(reviewed: StampFamily, now: StampFamily | undefined, stamp
   });
 }
 
-/** Famílias pedidas com dois pátios: gravar só um deles mudaria a escolha da pessoa sem avisar. */
+/** Uma família só pode ter um destino, incluindo Geral da empresa. */
 function mixedYardFamilies(records: ReadonlyArray<{ readonly familyId: string; readonly yardId: string | null }>): string[] {
-  const yards = new Map<string, Set<string>>();
+  const yards = new Map<string, Set<string | null>>();
   for (const { familyId, yardId } of records) {
-    if (yardId === null) continue;
     const key = familyId.toLowerCase(); // maiúsculas = mesma família
-    yards.set(key, (yards.get(key) ?? new Set<string>()).add(yardId.toLowerCase()));
+    yards.set(key, (yards.get(key) ?? new Set<string | null>()).add(yardId?.toLowerCase() ?? null));
   }
   return [...yards].filter(([, chosen]) => chosen.size > 1).map(([familyId]) => familyId);
 }
