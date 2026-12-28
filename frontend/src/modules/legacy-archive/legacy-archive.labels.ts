@@ -137,7 +137,7 @@ export function formatLegacyBusinessDate(value: string | null): string {
 // são os da tabela E2.4 do plano (descrição da chave no dicionário do legado + os da maquete aprovada); o dono ajusta
 // numa linha. O valor desconhecido cai num rótulo neutro, nunca no código cru.
 
-/** As 35 fontes do acervo (`SCREEN_SOURCES` do servidor), cada uma com rótulo de negócio. */
+/** As fontes do acervo (`SCREEN_SOURCES` do servidor), cada uma com rótulo de negócio. */
 export const LEGACY_SOURCE_LABELS: Readonly<Record<string, string>> = {
   bloqueios: "Tipos de bloqueio do veículo",
   config: "Configuração geral",
@@ -187,6 +187,12 @@ export const LEGACY_SOURCE_LABELS: Readonly<Record<string, string>> = {
   veiculos_adicional: "Dados adicionais do veículo",
   veiculos_custo: "Custos de consulta por veículo",
   veiculos_itens: "Serviços cobrados por veículo",
+  vistoria: "Vistorias antigas de carros",
+  vistoria1: "Vistorias antigas de carros (outro modelo)",
+  vistoriacaminhao: "Vistorias de caminhões",
+  vistoriacarro: "Vistorias de carros",
+  vistoriamoto: "Vistorias de motos",
+  vistoriareboque: "Vistorias de reboques",
 };
 
 export function legacySourceLabel(key: string): string {
