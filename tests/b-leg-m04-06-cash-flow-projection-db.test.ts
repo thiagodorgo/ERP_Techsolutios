@@ -91,7 +91,7 @@ if (!url) {
       total: 2, totalAmount: "12.00", limit: 2, offset: 1,
     });
     const masked = await restricted.listCashFlowProjectionItems(actor, day, { limit: 2, offset: 1 }, now);
-    assert.deepEqual(masked, { ...second, items: [{ ...second.items[0], partyName: "P." }] });
+    assert.deepEqual(masked, { ...second, items: [{ ...second.items[0], partyName: "P.", description: "Título" }] });
     assert.deepEqual(await restricted.listCashFlowProjectionItems(actor, day, { limit: 2, offset: 2 }, now),
       { items: [], total: 2, totalAmount: "12.00", limit: 2, offset: 2 });
     assert.deepEqual(series.totals, { confirmedIn: first.items[0]?.amount, confirmedOut: "0.00", forecastIn: second.items[0]?.amount, forecastOut: "0.00" });

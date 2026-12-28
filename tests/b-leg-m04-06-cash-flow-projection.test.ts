@@ -254,9 +254,9 @@ test("T-PROJ-ITENS-01 reconcilia o detalhe HTTP com a série em páginas curtas 
     ],
     total: 3, totalAmount: "12.10", limit: 2, offset: 0,
   });
-  // Sem a permissão de dados pessoais, a rota devolve o nome mascarado; o resto do item não muda.
+  // Sem a permissão de dados pessoais, a rota devolve o nome mascarado e um texto genérico no lugar da descrição livre; o resto não muda.
   const masked = await (await get("/items", "&limit=2", "reports:read,reports:money:read")).json();
-  assert.deepEqual(masked.data, { ...first, items: [first.items[0], { ...first.items[1], partyName: "P." }] });
+  assert.deepEqual(masked.data, { ...first, items: [{ ...first.items[0], description: "Recebimento" }, { ...first.items[1], partyName: "P.", description: "Título" }] });
   const short = await request("/items", "&limit=2&offset=2");
   assert.deepEqual(short, {
     items: [{ source: "title", sourceId: "b", date: today, direction: "out", kind: "forecast", amount: "0.10", currency: "BRL", description: null, partyName: null }],
@@ -273,12 +273,22 @@ test("T-PROJ-ITENS-01 reconcilia o detalhe HTTP com a série em páginas curtas 
   }
 });
 
-test("o detalhe da projeção mascara o nome da pessoa no servidor, inclusive repetido na descrição", async () => {
+test("sem a permissão de dados pessoais, o detalhe da projeção mascara o nome e não devolve a descrição livre", async () => {
   const repo = new InMemoryReportRepository();
   const title = (id: string, partyName: string | null, description: string | null) => ({ id, yardId: yardA, dueDate: "2026-12-26", direction: "receivable", amount: "7.00", paidAmount: "0.00", currency: "BRL", status: "open", partyName: partyName ?? undefined, description: description ?? undefined });
-  repo.setProjectionData(tenant, { yards: [{ id: yardA, branchId: branch }], accounts: [], entries: [], titles: [title("a", "Maria (Lia) Souza", "Diárias de maria (lia)  souza, placa ABC1D23"), title("b", "José Lima", null), title("c", null, "Aluguel")] });
+  const entry = (id: string, direction: string, description: string | null) => ({ id, accountId: "conta", yardId: yardA, occurredAt: now, direction, amount: "5.00", currency: "BRL", description });
+  // Grafias diferentes do cadastro (sem acento, outra ordem, só o apelido) e lançamento, que nunca traz a contraparte.
+  const titles = [title("a", "José Lima", "Parcela de Jose Lima"), title("b", "Maria (Lia) Souza", "Diárias da LIA, placa ABC1D23"), title("c", "Ana Prado", null), title("d", null, "Aluguel")];
+  const entries = [entry("e", "in", "Recebimento de Ana Maria Lima"), entry("f", "out", "Vale do Zé"), entry("g", "in", null)];
+  repo.setProjectionData(tenant, { yards: [{ id: yardA, branchId: branch }], accounts: [{ id: "conta", currency: "BRL", openingBalance: "0.00", yardIds: [yardA] }], entries, titles });
   const query = { from: "2026-12-26", to: "2026-12-26", currency: "BRL" };
-  const read = async (permissions: string[]) => (await new ReportService(repo).listCashFlowProjectionItems({ ...actor, permissions }, query, { limit: 20, offset: 0 }, now)).items.map((item) => [item.sourceId, item.partyName, item.description]);
-  assert.deepEqual(await read(actor.permissions as string[]), [["a", "M. (. S.", "Diárias de M. (. S., placa ABC1D23"], ["b", "J. L.", null], ["c", null, "Aluguel"]]);
-  assert.deepEqual(await read([...actor.permissions, "parties:read_personal"]), [["a", "Maria (Lia) Souza", "Diárias de maria (lia)  souza, placa ABC1D23"], ["b", "José Lima", null], ["c", null, "Aluguel"]]);
+  const read = async (permissions: string[]) => (await new ReportService(repo).listCashFlowProjectionItems({ ...actor, permissions }, query, { limit: 20, offset: 0 }, now)).items;
+  const seen = (items: Awaited<ReturnType<typeof read>>) => Object.fromEntries(items.map((item) => [item.sourceId, [item.partyName, item.description]]));
+  const masked = await read(actor.permissions as string[]);
+  assert.deepEqual(seen(masked), { a: ["J. L.", "Título"], b: ["M. (. S.", "Título"], c: ["A. P.", "Título"], d: [null, "Título"], e: [null, "Recebimento"], f: [null, "Pagamento"], g: [null, "Recebimento"] });
+  assert.doesNotMatch(JSON.stringify(masked), /Jos[eé]|Lima|Lia|Souza|Ana|Zé|ABC1D23/i);
+  assert.deepEqual(seen(await read([...actor.permissions, "parties:read_personal"])), {
+    a: ["José Lima", "Parcela de Jose Lima"], b: ["Maria (Lia) Souza", "Diárias da LIA, placa ABC1D23"], c: ["Ana Prado", null], d: [null, "Aluguel"],
+    e: [null, "Recebimento de Ana Maria Lima"], f: [null, "Vale do Zé"], g: [null, null],
+  });
 });
