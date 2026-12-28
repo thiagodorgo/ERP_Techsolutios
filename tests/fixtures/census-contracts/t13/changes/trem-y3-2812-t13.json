@@ -1,0 +1,68 @@
+{
+  "schemaVersion": 1,
+  "id": "trem-y3-2812-t13",
+  "reason": "Acessos autorizados da terceira montagem do trem Y de 28/12.",
+  "decisionRef": "D-DONO-2612-ACESSOS-BANCO-62-E-DELEGACAO",
+  "operations": [
+    {
+      "kind": "remove",
+      "key": "L2\tsrc/modules/auction/auction-prisma.repository.ts\tnew PrismaImpoundRepository(tx)\tPARAMETRO(tx)\t×1",
+      "reason": "O mesmo acesso passou de uma para duas ocorrências no arquivo. Conferido e autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-import-issues.service.ts\t-.readLegacyBatchIssueSummary\ttx.legacyImportIssue\tlegacyImportIssue.findMany\tlegacy_import_issues\tPARAMETRO(tx)\t×1",
+      "reason": "Resumo das pendências de uma carga: filtrado por tenant_id e import_batch_id. Conferido e autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/auction/auction-prisma.repository.ts\tnew PrismaAuctionSettledWithdrawal(tx)\tPARAMETRO(tx)\t×1",
+      "reason": "Releitura da aptidão para leilão na transação que trava o processo: filtrada por tenant_id e process_id. Conferido e autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/auction/auction-prisma.repository.ts\tnew PrismaChargeRepository(this.client)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/auction/auction-prisma.repository.ts:new PrismaAuctionSettledWithdrawal(tx) PARAMETRO(tx))\t×3",
+      "reason": "Troca de rótulo: a classe do leilão passou a nascer também na releitura sob a trava; as consultas seguem na transação da organização. Conferido e autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/auction/auction-prisma.repository.ts\tnew PrismaImpoundRepository(this.client)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/auction/auction-prisma.repository.ts:new PrismaAuctionSettledWithdrawal(tx) PARAMETRO(tx))\t×2",
+      "reason": "Troca de rótulo: a classe do leilão passou a nascer também na releitura sob a trava; as consultas seguem na transação da organização. Conferido e autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/auction/auction-prisma.repository.ts\tnew PrismaImpoundRepository(tx)\tPARAMETRO(tx)\t×2",
+      "reason": "Releitura da aptidão para leilão na transação que trava o processo: filtrada por tenant_id e process_id. Conferido e autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/auction/auction-prisma.repository.ts\tnew PrismaNotificationRepository(this.client)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/auction/auction-prisma.repository.ts:new PrismaAuctionSettledWithdrawal(tx) PARAMETRO(tx))\t×1",
+      "reason": "Troca de rótulo: a classe do leilão passou a nascer também na releitura sob a trava; as consultas seguem na transação da organização. Conferido e autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/auction/auction-prisma.repository.ts\tnew PrismaPartyRepository(this.client)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/auction/auction-prisma.repository.ts:new PrismaAuctionSettledWithdrawal(tx) PARAMETRO(tx))\t×2",
+      "reason": "Troca de rótulo: a classe do leilão passou a nascer também na releitura sob a trava; as consultas seguem na transação da organização. Conferido e autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/auction/auction-prisma.repository.ts\tnew PrismaProcessPartyRoleRepository(this.client)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/auction/auction-prisma.repository.ts:new PrismaAuctionSettledWithdrawal(tx) PARAMETRO(tx))\t×1",
+      "reason": "Troca de rótulo: a classe do leilão passou a nascer também na releitura sob a trava; as consultas seguem na transação da organização. Conferido e autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/auction/auction-prisma.repository.ts\tnew PrismaReleaseRepository(this.client)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/auction/auction-prisma.repository.ts:new PrismaAuctionSettledWithdrawal(tx) PARAMETRO(tx))\t×2",
+      "reason": "Troca de rótulo: a classe do leilão passou a nascer também na releitura sob a trava; as consultas seguem na transação da organização. Conferido e autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/auction/auction-prisma.repository.ts\tnew PrismaReleaseRepository(tx)\tPARAMETRO(tx)\t×1",
+      "reason": "Releitura da aptidão para leilão na transação que trava o processo: filtrada por tenant_id e process_id. Conferido e autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/auction/auction-prisma.repository.ts\tnew YardTransferReader(this.client)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/auction/auction-prisma.repository.ts:new PrismaAuctionSettledWithdrawal(tx) PARAMETRO(tx))\t×5",
+      "reason": "Troca de rótulo: a classe do leilão passou a nascer também na releitura sob a trava; as consultas seguem na transação da organização. Conferido e autorizado em 28/12."
+    }
+  ]
+}
