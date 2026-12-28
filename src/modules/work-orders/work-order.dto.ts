@@ -1,6 +1,7 @@
 import type {
   ListWorkOrdersResult,
   WorkOrder,
+  WorkOrderBillingStatus,
   WorkOrderEvent,
   WorkOrderLinks,
   WorkOrderMapStartPoints,
@@ -43,6 +44,9 @@ export function toWorkOrderDto(
   // B-SAN3-15b (P7) — só o handler `get` passa o tipo; as outras respostas de OS não ganham a chave (o `server_state`
   // do lote do app sai daqui sem ela, e um "unknown" ali poderia apagar o tipo no aparelho).
   serviceKind?: FieldServiceKind,
+  // B-LEG-M04-07 07e — só o handler `get` passa (e só quando o ator tem `work_order_financials:read`):
+  // aditivo como `serviceKind`, quem não passa não ganha a chave.
+  billingStatus?: WorkOrderBillingStatus,
 ) {
   return {
     id: workOrder.id,
@@ -119,6 +123,8 @@ export function toWorkOrderDto(
     ...(links === undefined ? {} : { links }),
     ...(checklists === undefined ? {} : { checklists: checklists.map(toWorkOrderChecklistDto) }),
     ...(serviceKind === undefined ? {} : { serviceKind }),
+    // B-LEG-M04-07 07e — "invoiced" | "not_invoiced"; a chave SÓ existe para quem tem a leitura financeira.
+    ...(billingStatus === undefined ? {} : { billingStatus }),
   };
 }
 
@@ -140,10 +146,14 @@ export function toWorkOrderListDto(
   // B-SAN3-15b (P7) — o tipo de atendimento por OS (`WorkOrderService.describeServiceKindForList`). Item sem entrada no
   // mapa vale `unknown`, que é fail-closed (o app não abre porta especializada).
   serviceKindByWorkOrder?: ReadonlyMap<string, FieldServiceKind>,
+  // B-LEG-M04-07 07e — a situação de faturamento por OS (`describeBillingStatusForList`). `undefined` = o
+  // ator não tem `work_order_financials:read`: a chave não sai em NENHUM item (sem permissão, não aparece).
+  billingStatusByWorkOrder?: ReadonlyMap<string, WorkOrderBillingStatus>,
 ) {
   return {
     items: result.items.map((workOrder) => {
       const checkin = checkinByWorkOrder?.get(workOrder.id);
+      const billingStatus = billingStatusByWorkOrder?.get(workOrder.id);
       return {
         id: workOrder.id,
         code: workOrder.code,
@@ -180,6 +190,8 @@ export function toWorkOrderListDto(
         checkinMode: checkin?.mode ?? "reference_missing",
         checkinPlateTail: checkin?.plateTail ?? null,
         serviceKind: serviceKindByWorkOrder?.get(workOrder.id) ?? "unknown",
+        // B-LEG-M04-07 07e — aditivo: só sai para quem tem `work_order_financials:read`.
+        ...(billingStatus === undefined ? {} : { billingStatus }),
       };
     }),
     pagination: {
@@ -189,6 +201,17 @@ export function toWorkOrderListDto(
       // B-SAN3-13 — opaco: o cliente devolve em `?cursor=` tal como recebeu; `null` = acabou.
       nextCursor: result.nextCursor,
     },
+    // B-LEG-M04-07 07e — só com `billing_status=not_invoiced`: soma e contagem do MESMO recorte da lista
+    // INTEIRA (organização, pátios do usuário e demais filtros), calculadas no servidor; dinheiro agrupado
+    // por moeda (nunca se somam moedas diferentes).
+    ...(result.billingTotals === undefined
+      ? {}
+      : {
+          billingTotals: {
+            count: result.billingTotals.count,
+            byCurrency: result.billingTotals.byCurrency.map(({ currency, amount }) => ({ currency, amount })),
+          },
+        }),
   };
 }
 
