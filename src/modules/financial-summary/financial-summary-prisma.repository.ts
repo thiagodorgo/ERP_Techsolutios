@@ -20,7 +20,10 @@ export class PrismaFinancialSummaryRepository implements FinancialSummaryReposit
     const [titles, entries, cheques, accounts, entryBalances] = await Promise.all([
       this.client.financialTitle.findMany({
         where: { tenant_id: tenantId, deleted_at: null, ...(yardIds !== undefined ? { yard_id: { in: [...yardIds] } } : {}) },
-        select: { id: true, direction: true, status: true, amount: true, paid_amount: true, due_date: true, party_name: true, created_at: true },
+        select: {
+          id: true, direction: true, status: true, amount: true, paid_amount: true,
+          due_date: true, party_name: true, created_at: true, source_type: true, competencia: true,
+        },
       }),
       this.client.financialEntry.findMany({
         where: { tenant_id: tenantId, deleted_at: null, ...(yardIds !== undefined ? { yard_id: { in: [...yardIds] } } : {}) },
@@ -76,6 +79,8 @@ export class PrismaFinancialSummaryRepository implements FinancialSummaryReposit
       dueDate: title.due_date,
       partyName: title.party_name,
       createdAt: title.created_at,
+      sourceType: title.source_type,
+      competencia: title.competencia,
     }));
 
     const supplyIds = new Set(entries.filter((entry) => entry.cash_out_request?.kind === "supply").map((entry) => entry.id));
