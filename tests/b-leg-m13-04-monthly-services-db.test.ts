@@ -187,7 +187,7 @@ test("T-04b-06/07/08-db: serviços por UUID, alcance e CSV preservam as alocaç�
       ] });
       const account = await tx.financialAccount.create({ data: { tenant_id: tenantId, name: "Caixa", kind: "cash", currency: "BRL", opening_balance: 0, status: "active", is_active: true } });
       const processIds: string[] = [];
-      for (const [index, yardId] of [yard.id, yard.id, otherYard.id].entries()) {
+      for (const [index, yardId] of [yard.id, yard.id, otherYard.id, yard.id].entries()) {
         const process = await tx.impoundProcess.create({ data: {
           tenant_id: tenantId, profile_id: profile.id, yard_id: yardId, origin_authority: "Autoridade", vehicle_plate: `TST${index}A23`,
           status: "ACTIVE_CUSTODY", regime_scope: "PUBLIC_AGREEMENT", regime_owner_notif_days: 10,
@@ -196,13 +196,17 @@ test("T-04b-06/07/08-db: serviços por UUID, alcance e CSV preservam as alocaç�
         } });
         processIds.push(process.id);
         const charges = [];
-        for (const [catalogId, amount] of [[selectedId, "15.01"], [neighborId, "30.02"]]) {
-          charges.push(await tx.processCharge.create({ data: { tenant_id: tenantId, process_id: process.id, kind: "ADDITIONAL", description: "Serviço igual", service_catalog_id: catalogId, quantity: "1.00", unit_amount: amount, total_amount: amount, currency: "BRL" } }));
+        for (const [catalogId, amount, quantity, unitAmount] of [
+          [selectedId, "15.01", ["0.10", "0.20"][index] ?? "1.00", ["150.10", "75.05"][index] ?? "15.01"],
+          [neighborId, "30.02", "1.00", "30.02"],
+        ]) {
+          charges.push(await tx.processCharge.create({ data: { tenant_id: tenantId, process_id: process.id, kind: "ADDITIONAL", description: "Serviço igual", service_catalog_id: catalogId, quantity, unit_amount: unitAmount, total_amount: amount, currency: "BRL" } }));
         }
-        const date = new Date(`2026-01-0${index + 2}T12:00:00Z`);
+        const date = new Date(index === 3 ? "2026-02-01T12:00:00Z" : `2026-01-0${index + 2}T12:00:00Z`);
+        const competence = date.toISOString().slice(0, 7);
         const actId = randomUUID();
-        const title = await tx.financialTitle.create({ data: { tenant_id: tenantId, direction: "receivable", party_type: "other", party_name: "Cliente", amount: "45.03", currency: "BRL", issue_date: date, due_date: date, paid_amount: "45.03", status: "paid", competencia: "2026-01", source_type: "impound_process", source_id: actId, created_by: actorId, updated_by: actorId } });
-        const entry = await tx.financialEntry.create({ data: { tenant_id: tenantId, account_id: account.id, title_id: title.id, direction: "in", amount: "45.03", currency: "BRL", payment_method: "cash", occurred_at: date, competencia: "2026-01", client_action_id: randomUUID(), created_by: actorId, updated_by: actorId } });
+        const title = await tx.financialTitle.create({ data: { tenant_id: tenantId, direction: "receivable", party_type: "other", party_name: "Cliente", amount: "45.03", currency: "BRL", issue_date: date, due_date: date, paid_amount: "45.03", status: "paid", competencia: competence, source_type: "impound_process", source_id: actId, created_by: actorId, updated_by: actorId } });
+        const entry = await tx.financialEntry.create({ data: { tenant_id: tenantId, account_id: account.id, title_id: title.id, direction: "in", amount: "45.03", currency: "BRL", payment_method: "cash", occurred_at: date, competencia: competence, client_action_id: randomUUID(), created_by: actorId, updated_by: actorId } });
         await tx.impoundManualSettlement.create({ data: { id: actId, tenant_id: tenantId, process_id: process.id, actor_user_id: actorId, client_action_id: randomUUID(), request_fingerprint: "0".repeat(64), title_id: title.id, entry_id: entry.id, account_id: account.id, payment_method: "cash", amount: "45.03", paid_at: date, receipt_snapshot: { currency: "BRL" }, created_by: actorId } });
         await tx.impoundManualSettlementLine.createMany({ data: charges.map((charge) => ({ tenant_id: tenantId, settlement_id: actId, charge_id: charge.id, amount: charge.total_amount })) });
       }
@@ -210,19 +214,27 @@ test("T-04b-06/07/08-db: serviços por UUID, alcance e CSV preservam as alocaç�
     });
     const service = new BillingReportService(new PrismaBillingSource(db), { async listByUserForTenant() { return [{ scope_type: "YARD", yard_id: ids.yardId }]; } });
     const actor = { tenantId, userId: actorId };
-    const query = parseBillingReportQuery({ view: "services", from: "2026-01-01", to: "2026-01-31", service_catalog_id: selectedId });
+    const filters = { view: "services", from: "2026-01-01", to: "2026-01-31", yard_id: ids.yardId };
+    const query = parseBillingReportQuery({ ...filters, service_catalog_id: selectedId });
     const report = await service.list(actor, query);
     assert.deepEqual(report.items.map((item) => [item.processId, item.amount]), ids.processIds.slice(0, 2).map((id) => [id, "15.01"]));
     assert.equal(report.totals.total, "30.02");
-    const neighbor = await service.list(actor, parseBillingReportQuery({ view: "services", from: "2026-01-01", to: "2026-01-31", service_catalog_id: neighborId }));
+    assert.equal(report.totals.quantity, "0.30");
+    const page = await service.list(actor, query, { limit: 1, offset: 1 });
+    assert.deepEqual(page.items, report.items.slice(1));
+    assert.equal(page.total, 2);
+    assert.deepEqual(page.totals, report.totals);
+    const neighbor = await service.list(actor, parseBillingReportQuery({ ...filters, service_catalog_id: neighborId }));
     assert.equal(neighbor.totals.total, "60.04");
-    const empty = await service.list(actor, parseBillingReportQuery({ view: "services", from: "2026-01-01", to: "2026-01-31", service_catalog_id: randomUUID() }));
+    assert.equal(neighbor.totals.quantity, "2.00");
+    const empty = await service.list(actor, parseBillingReportQuery({ ...filters, service_catalog_id: randomUUID() }));
     assert.deepEqual(empty.items, []);
+    assert.equal(empty.totals.quantity, "0.00");
     const exported = await service.requestExport(actor, query, "csv");
     assert.equal(exported.status, 200);
     const csv = (exported as { file?: { body: Buffer } }).file!.body.toString("utf8").trim().split("\r\n");
     assert.deepEqual(csv.slice(1, -1).map((line) => line.split(",")[0]), report.items.map((item) => `"${item.processId}"`));
-    assert.ok(csv.at(-1)?.endsWith('"30.02"'));
+    assert.deepEqual(csv.at(-1)?.split(",").slice(12), ['"30.02"', '"0.30"']);
   } finally {
     await db.$disconnect();
   }
