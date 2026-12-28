@@ -13,7 +13,7 @@ import { ActionAlerts, ActiveFilterChips, DATE_TYPE_LABELS, ExportButton, Filter
 import { canExportProcessReport, periodRange } from "../process-reports/process-reports.service";
 import type { ReportActionState, ReportPeriod } from "../process-reports/process-reports.types";
 import { FilterSelect, shortMoney, useNarrowScreen } from "../stock-custody/pages/StockCustodyPage";
-import { BILLING_REPORT_NAVIGATION, isBillingReportVisible, type BillingReportOutletContext } from "./billing-report.access";
+import { BILLING_REPORT_NAVIGATION, isReportNavigationVisible, type ReportNavigationOutletContext } from "../navigation/report-navigation.access";
 import { businessToday, defaultPeriod, filtersFromSearch, monthPeriod, searchForServices, searchFromFilters } from "./billing-report.service";
 import type { BillingDateBasis, BillingFilters, BillingGroup, BillingItem, BillingLine, BillingReport, BillingScopes, BillingSituation, BillingStatus } from "./billing-report.types";
 import { BillingServicesPage, BillingViewTabs, type BillingView } from "./BillingServices";
@@ -23,9 +23,9 @@ type FilterPatch = Partial<Omit<BillingFilters, "limit" | "offset">>;
 
 export function BillingReportPage() {
   const [params] = useSearchParams();
-  const navigation = useOutletContext<BillingReportOutletContext | null>();
+  const navigation = useOutletContext<ReportNavigationOutletContext | null>();
   if (navigation?.navigationLoading) return null;
-  if (!isBillingReportVisible(navigation?.billingSession, BILLING_REPORT_NAVIGATION)) {
+  if (!isReportNavigationVisible(navigation?.reportSession, BILLING_REPORT_NAVIGATION)) {
     return <StatePanel tone="forbidden" title="Acesso não permitido" detail="Seu perfil não pode consultar o faturamento." />;
   }
   return params.get("visao") === "servicos" ? <BillingServicesPage /> : <BillingVehiclesPage />;

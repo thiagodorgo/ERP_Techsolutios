@@ -9,7 +9,7 @@ import { mockSession } from "../src/mocks/auth/context";
 import { applyIssuedSession } from "../src/modules/auth/auth.adapter";
 import { changeOwnPassword, refreshSession, storeCompletedSecondFactorSession, verifySecondFactor } from "../src/modules/auth/auth.service";
 import { authSessionStorageKey, setStoredAuthSession } from "../src/modules/auth/auth.storage";
-import { BILLING_REPORT_NAVIGATION, isBillingReportVisible } from "../src/modules/billing-report/billing-report.access";
+import { BILLING_REPORT_NAVIGATION, isReportNavigationVisible } from "../src/modules/navigation/report-navigation.access";
 import { switchTenantContext } from "../src/modules/context/repository";
 import type { TenantContext } from "../src/modules/context/types";
 import { useGroupPanelShortcut } from "../src/modules/group-panel/useGroupPanel";
@@ -85,7 +85,7 @@ async function mountMenu(t: TestContext, { authenticated = true, initialBilling 
     renders.push({
       organization: tenant.activeContext?.tenantId, user: auth.session?.user.id, loading: menu.loading,
       paths: menu.items.map(({ path }) => path), modules: menu.enabledModules, governedPaths: menu.governedPaths, error: menu.error,
-      billing: isBillingReportVisible({ backendRoles: auth.session?.user.backendRoles, permissions: auth.session?.user.permissions ?? [], menu }, BILLING_REPORT_NAVIGATION),
+      billing: isReportNavigationVisible({ backendRoles: auth.session?.user.backendRoles, permissions: auth.session?.user.permissions ?? [], menu }, BILLING_REPORT_NAVIGATION),
     });
     return null;
   }

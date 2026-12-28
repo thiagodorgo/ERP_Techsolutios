@@ -7,7 +7,7 @@ import { ScreenRefusalBanner } from "../components/patterns";
 import { RecordBoundary, Sidebar, activeSidebarPath, type SidebarCount } from "../components/shell";
 import { ACCOUNT_PATH, useAccountShell } from "../modules/account";
 import { AppearanceMenu } from "../modules/appearance";
-import type { BillingReportOutletContext } from "../modules/billing-report/billing-report.access";
+import type { ReportNavigationOutletContext } from "../modules/navigation/report-navigation.access";
 import { useGroupPanelMenuScope } from "../modules/group-panel/useGroupPanelMenuScope";
 import { useNavigationMenu } from "../modules/navigation/useNavigationMenu";
 import { getUnreadNotificationCount } from "../modules/notifications/notification.service";
@@ -52,7 +52,7 @@ export function AppShell() {
     };
   }, [activeContext, permissions, session?.accessToken]);
   const groupPanelOrganizations = useGroupPanelMenuScope(groupPanelContext);
-  const billingSession = useMemo(() => ({
+  const reportSession = useMemo(() => ({
     backendRoles: session?.user.backendRoles,
     permissions,
     menu: { items: menu.items, governedPaths: menu.governedPaths, enabledModules: menu.enabledModules },
@@ -61,8 +61,8 @@ export function AppShell() {
     // Ω-ACESSO — esconde "planned" + gating dinâmico por provisionamento (governedPaths não visíveis).
     // B-LEG-M06-01 01c-R — Leilões usa o predicado único alimentado pelos papéis técnicos da sessão.
     const hidden = computeHiddenNavPaths(menu.items, menu.governedPaths, permissions, session?.user?.backendRoles);
-    return buildSidebarNav(session?.user?.roles ?? [], hidden, groupPanelOrganizations, [], billingSession);
-  }, [session?.user?.roles, session?.user?.backendRoles, menu.items, menu.governedPaths, permissions, groupPanelOrganizations, billingSession]);
+    return buildSidebarNav(session?.user?.roles ?? [], hidden, groupPanelOrganizations, [], reportSession);
+  }, [session?.user?.roles, session?.user?.backendRoles, menu.items, menu.governedPaths, permissions, groupPanelOrganizations, reportSession]);
 
   const notificationContext = useMemo(() => {
     if (!activeContext || !permissions.includes("notifications:read")) return null;
@@ -163,12 +163,12 @@ export function AppShell() {
         <div className="ps-conteudo">
           <div className="scrl ps-conteudo__rolagem">
             <ScreenRefusalBanner page={location.pathname} />
-            <RecordBoundary><Outlet context={{ billingSession, navigationLoading: menu.loading } satisfies BillingReportOutletContext} /></RecordBoundary>
+            <RecordBoundary><Outlet context={{ reportSession, navigationLoading: menu.loading } satisfies ReportNavigationOutletContext} /></RecordBoundary>
           </div>
         </div>
       </div>
 
-      <CommandPalette open={paletteOpen} onClose={closePalette} billingSession={billingSession} />
+      <CommandPalette open={paletteOpen} onClose={closePalette} reportSession={reportSession} />
     </div>
   );
 }

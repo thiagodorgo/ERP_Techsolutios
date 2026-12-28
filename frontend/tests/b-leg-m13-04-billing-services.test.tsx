@@ -91,13 +91,13 @@ async function mount({ permissions = ALL, url = `${PATH}?visao=servicos`, backen
   const app = createRoot(root as unknown as Element);
   let address = "";
   const Address = () => { address = useLocation().search; return null; };
-  const billingSession = {
+  const reportSession = {
     backendRoles: [backendRole],
     permissions,
     menu: { items: [{ path: PATH }], governedPaths: [PATH], enabledModules: ["finance"] },
   };
   const routes = h(Routes, null,
-    h(Route, { element: h(Outlet, { context: { billingSession, navigationLoading: false } }) },
+    h(Route, { element: h(Outlet, { context: { reportSession, navigationLoading: false } }) },
       h(Route, { path: PATH, element: h(React.Fragment, null, h(BillingReportPage), h(Address)) }),
     ),
   );

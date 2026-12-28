@@ -1,4 +1,4 @@
-import { BILLING_REPORT_NAVIGATION, isBillingReportVisible, type BillingReportSession } from "../modules/billing-report/billing-report.access";
+import { BILLING_REPORT_NAVIGATION, STOCK_CUSTODY_NAVIGATION, isReportNavigationVisible, reportNavigationItem, type ReportNavigationSession } from "../modules/navigation/report-navigation.access";
 import {
   KeyRound,
   AlertTriangle,
@@ -113,8 +113,8 @@ const TAGS: NavItem = { label: "Tags", path: "/cadastros/tags", icon: Tag };
 const CLASSIFICACOES_FINANCEIRAS: NavItem = { label: "Classificações do financeiro", path: "/cadastros/classificacoes-financeiras", icon: Tags };
 const ENTRADAS_SAIDAS: NavItem = { label: "Entradas e saídas", path: "/relatorios/entradas-saidas", icon: ClipboardList };
 const REMOCOES_GUARDA: NavItem = { label: "Remoções e guarda", path: "/relatorios/remocoes", icon: Truck };
-const ESTOQUE_CUSTODIA: NavItem = { label: "Estoque em custódia", path: "/relatorios/estoque", icon: CarFront };
-const FATURAMENTO: NavItem = { label: "Faturamento", path: "/relatorios/faturamento", icon: ReceiptText };
+const ESTOQUE_CUSTODIA: NavItem = { label: "Estoque em custódia", path: STOCK_CUSTODY_NAVIGATION.path, icon: CarFront };
+const FATURAMENTO: NavItem = { label: "Faturamento", path: BILLING_REPORT_NAVIGATION.path, icon: ReceiptText };
 const TIPOS_VEICULO: NavItem = { label: "Tipos de Veículo", path: "/cadastros/tipos-veiculo", icon: Car };
 const PONTOS_INTERESSE: NavItem = { label: "Pontos de Interesse", path: "/cadastros/pontos-interesse", icon: MapPin };
 const CIDADES: NavItem = { label: "Cidades", path: "/cadastros/cidades", icon: MapPin };
@@ -428,19 +428,20 @@ export function buildSidebarNav(
   plannedPaths: ReadonlySet<string> = new Set<string>(),
   groupPanelOrganizations: number | null = null,
   grantedModules: readonly string[] = [],
-  billingSession?: BillingReportSession,
+  reportSession?: ReportNavigationSession,
 ): NavGroup[] {
   const hidden = groupPanelNavVisible(groupPanelOrganizations) ? plannedPaths : new Set([...plannedPaths, GROUP_PANEL_PATH]);
   const roleGroups = NAV_BY_ROLE[roleKindFor(roles)];
-  // O perfil define onde apresentar Faturamento. O item candidato sempre passa pelo filtro da sessão.
-  const groups = roleGroups.some((group) => group.items.some((item) => item.path === BILLING_REPORT_NAVIGATION.path))
-    ? roleGroups
-    : [...roleGroups, { label: G_RELATORIOS.label, items: [FATURAMENTO] }];
-  const isVisible = (item: NavItem) => MVP_NAV_PATHS.has(item.path) && (
-    item.path === BILLING_REPORT_NAVIGATION.path
-      ? isBillingReportVisible(billingSession, BILLING_REPORT_NAVIGATION)
-      : !hidden.has(item.path)
-  );
+  // O papel de apresentação escolhe o grupo dos relatórios. A sessão decide o acesso.
+  const reportPathsInRole = new Set(roleGroups.flatMap((group) => group.items.map((item) => item.path)));
+  const otherReports = [ESTOQUE_CUSTODIA, FATURAMENTO].filter((item) => !reportPathsInRole.has(item.path));
+  const groups = [...roleGroups, { label: G_RELATORIOS.label, items: otherReports }];
+  const isVisible = (item: NavItem) => {
+    const report = reportNavigationItem(item.path);
+    return MVP_NAV_PATHS.has(item.path) && (report
+      ? isReportNavigationVisible(reportSession, report)
+      : !hidden.has(item.path));
+  };
   const baseGroups = groups
     .map((group) => ({ ...group, items: group.items.filter(isVisible) }))
     .filter((group) => group.items.length > 0);
@@ -510,13 +511,6 @@ export function canAccessFiscalConfiguration(permissions: readonly string[]): bo
 export function canAccessFinancialClassifications(permissions: readonly string[]): boolean {
   const hasRead = permissions.includes("cost_centers:read") || permissions.includes("financial_categories:read");
   return hasRead && permissions.includes("screen:registry.financialClassifications");
-}
-
-/** B-LEG-M13-03 F2 — leitura de relatório E de valores E chave nominal da tela (dinheiro: as três, nunca "qualquer uma"). */
-export function canAccessStockCustody(permissions: readonly string[]): boolean {
-  const hasRead = permissions.includes("reports:read");
-  const hasMoney = permissions.includes("reports:money:read");
-  return hasRead && hasMoney && permissions.includes("screen:reports.stock");
 }
 
 export type ProcessReportKey = "movements" | "removals";
@@ -599,9 +593,6 @@ export function computeHiddenNavPaths(
   }
   if (permissions && !canAccessFinancialClassifications(permissions)) {
     hidden.add(CLASSIFICACOES_FINANCEIRAS.path);
-  }
-  if (permissions && !canAccessStockCustody(permissions)) {
-    hidden.add(ESTOQUE_CUSTODIA.path);
   }
   if (permissions && !canAccessYardCash(permissions)) {
     hidden.add(YARD_CASH_PATH);

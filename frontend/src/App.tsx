@@ -569,15 +569,7 @@ export function App() {
             />
             <Route
               path="/relatorios/estoque"
-              element={
-                <PermissionGuard permissions={["reports:read"]}>
-                  <PermissionGuard permissions={["reports:money:read"]}>
-                    <PermissionGuard permissions={["screen:reports.stock"]}>
-                      <StockCustodyPage />
-                    </PermissionGuard>
-                  </PermissionGuard>
-                </PermissionGuard>
-              }
+              element={<StockCustodyPage />}
             />
             <Route
               path="/relatorios/faturamento"

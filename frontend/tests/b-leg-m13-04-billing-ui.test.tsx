@@ -98,13 +98,13 @@ async function mount({
   const app = createRoot(root as unknown as Element);
   let address = "";
   const Address = () => { address = useLocation().search; return null; };
-  const billingSession = {
+  const reportSession = {
     backendRoles: ["manager"],
     permissions,
     menu: { items: menuPresent ? [{ path: PATH }] : [], governedPaths: [PATH], enabledModules },
   };
   const routes = h(Routes, null,
-    h(Route, { element: h(Outlet, { context: { billingSession, navigationLoading: false } }) },
+    h(Route, { element: h(Outlet, { context: { reportSession, navigationLoading: false } }) },
       h(Route, { path: PATH, element: h(React.Fragment, null, h(BillingReportPage), h(Address)) }),
     ),
   );
@@ -130,8 +130,8 @@ test("T-04c-07 menu, rota e busca de telas exigem as três chaves", async () => 
   const session = (permissions: readonly string[], backendRoles = ["manager"], enabledModules = ["finance"]) => ({
     permissions, backendRoles, menu: { items: [{ path: PATH, status: "implemented" }], governedPaths: [PATH], enabledModules },
   });
-  const shows = (billingSession: ReturnType<typeof session>) =>
-    buildSidebarNav(["Gestor Operacional"], new Set(), null, [], billingSession)
+  const shows = (reportSession: ReturnType<typeof session>) =>
+    buildSidebarNav(["Gestor Operacional"], new Set(), null, [], reportSession)
       .some((group) => group.items.some((item) => item.path === PATH));
   assert.equal(MVP_NAV_PATHS.has(PATH), true);
   for (const role of ["tenant_admin", "manager", "finance", "auditor"]) assert.equal(shows(session(READ, [role])), true, role);

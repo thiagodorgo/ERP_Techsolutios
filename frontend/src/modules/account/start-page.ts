@@ -1,7 +1,7 @@
 // B-CONFIGURACOES-USUARIO — a "Tela inicial": a lista é o próprio menu da pessoa (mesmo cálculo do shell), e a escolha só
 // vale enquanto a tela continuar nele. O servidor continua sendo a autoridade de acesso.
 import { buildSidebarNav, computeHiddenNavPaths } from "../../layouts/appSidebarNav";
-import type { BillingReportMenu } from "../billing-report/billing-report.access";
+import type { ReportNavigationMenu } from "../navigation/report-navigation.access";
 import { adaptBackendNavigationMenu } from "../navigation/navigation.adapter";
 import { getNavigationMenu } from "../navigation/navigation.service";
 import { getAccountPreferences, type AccountContext } from "./account.service";
@@ -14,10 +14,10 @@ export type StartPageUser = {
   readonly backendRoles?: readonly string[];
 };
 
-const NO_MENU: BillingReportMenu = { items: [], governedPaths: [], enabledModules: [] };
+const NO_MENU: ReportNavigationMenu = { items: [], governedPaths: [], enabledModules: [] };
 const PREFERENCE_TIMEOUT_MS = 3_000;
 
-export function startPageGroups(user: StartPageUser, menu: BillingReportMenu = NO_MENU): readonly StartPageGroup[] {
+export function startPageGroups(user: StartPageUser, menu: ReportNavigationMenu = NO_MENU): readonly StartPageGroup[] {
   const hidden = computeHiddenNavPaths(menu.items, menu.governedPaths, user.permissions, user.backendRoles);
   return (
     buildSidebarNav(user.roles ?? [], hidden, null, [], { ...user, menu })
@@ -31,7 +31,7 @@ export function startPageGroups(user: StartPageUser, menu: BillingReportMenu = N
 }
 
 /** O mesmo menu do servidor que o shell usa: a tela fora dele abriria em "acesso não autorizado". */
-async function readMenu(context: AccountContext): Promise<BillingReportMenu> {
+async function readMenu(context: AccountContext): Promise<ReportNavigationMenu> {
   const response = await getNavigationMenu(undefined, context);
   return {
     items: adaptBackendNavigationMenu(response),
