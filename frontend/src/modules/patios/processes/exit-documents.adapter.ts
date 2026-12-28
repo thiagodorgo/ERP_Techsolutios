@@ -138,13 +138,18 @@ export function isVersionedExitDocument(type: ExitDocumentType): type is Version
   return type === "TRANSPORT_AUTHORIZATION" || type === "DRIVER_TERM" || type === "REPAIR_SHOP_TERM";
 }
 
-/** Um termo emitido: a folha sai do retrato guardado (`payload.documentFields`), nunca do cadastro de hoje. */
-function adaptIssue(row: Record<string, unknown>, documentType: VersionedExitDocumentType): ExitDocumentIssue | null {
+function readIssueMetadata(row: Record<string, unknown>, documentType: VersionedExitDocumentType) {
+  const { documentId, issuedAt } = row;
+  if (typeof documentId !== "string" || !documentId || typeof issuedAt !== "string" || !issuedAt) return null;
+  return { documentId, documentType, issuedAt };
+}
+
+/** A folha sai do retrato guardado (`payload.documentFields`). */
+function adaptIssue(row: Record<string, unknown>, documentType: VersionedExitDocumentType): IssuedExitDocument["issue"] | null {
+  const metadata = readIssueMetadata(row, documentType);
   const payload = adaptExitDocument({ data: readRecord(row.payload)?.documentFields });
-  const documentId = text(row, "documentId");
-  const issuedAt = text(row, "issuedAt");
-  if (!payload || payload.documentType !== documentType || !documentId || !issuedAt) return null;
-  return { documentId, documentType, issuedAt, payload };
+  if (!metadata || !payload || payload.documentType !== documentType) return null;
+  return { ...metadata, payload };
 }
 
 /**
@@ -155,7 +160,15 @@ export function adaptIssuedDocuments(response: unknown, documentType: VersionedE
   const items = readRecord(response)?.items;
   if (!Array.isArray(items)) return null;
   const rows = items.map(readRecord).filter((row) => row?.documentType === documentType);
-  const issues = rows.map((row) => (row ? adaptIssue(row, documentType) : null));
+  const issues = rows.map((row): ExitDocumentIssue | null => {
+    if (!row) return null;
+    if (documentType === "TRANSPORT_AUTHORIZATION" && row.payload === null) {
+      // O DTO oculta o retrato no histórico. A rota de impressão recebe documentId.
+      const metadata = readIssueMetadata(row, documentType);
+      return metadata ? { ...metadata, payload: null } : null;
+    }
+    return adaptIssue(row, documentType);
+  });
   if (issues.some((issue) => issue === null)) return null;
   const sorted = (issues as ExitDocumentIssue[]).sort((a, b) => Date.parse(b.issuedAt) - Date.parse(a.issuedAt));
   return sorted.filter((issue, index) => sorted.findIndex((item) => item.documentId === issue.documentId) === index);

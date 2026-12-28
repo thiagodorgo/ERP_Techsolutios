@@ -87,7 +87,7 @@ function documentsPath(processId: string): string {
   return `/impound-processes/${encodeURIComponent(processId)}/documents`;
 }
 
-// B-LEG-M02-12 — GET …/documents (impound:read): os termos já emitidos deste tipo, com o retrato guardado.
+// B-LEG-M02-12 — GET …/documents (impound:read): emissões deste tipo. Transporte traz só metadados.
 export async function listIssuedExitDocuments(
   context: ExitDocumentsApiContext,
   processId: string,

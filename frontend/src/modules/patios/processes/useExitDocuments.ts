@@ -45,15 +45,16 @@ export function useExitDocumentPrints(context: ExitDocumentsApiContext | undefin
 
 export type ExitDocumentLoad =
   | { readonly status: "loading" }
-  /** `issues`: os termos já emitidos (o mais recente primeiro). Vazio → `payload` é a prévia com os dados de hoje. */
-  | { readonly status: "ready"; readonly payload: ExitDocumentPayload; readonly issues: readonly ExitDocumentIssue[] }
+  /** `issues`: emissões da mais recente à mais antiga. `payload` é a folha inicial quando a lista está vazia. */
+  | { readonly status: "ready"; readonly payload: ExitDocumentPayload | null; readonly issues: readonly ExitDocumentIssue[] }
   | { readonly status: "forbidden" }
   | { readonly status: "error"; readonly message: string };
 
-/** Termo já emitido → o retrato guardado, sem ler os dados de hoje. Ainda não emitido → a prévia. */
+/** Emissões existentes são selecionadas pelo histórico. A prévia só é carregada com a lista vazia. */
 async function loadExitDocument(context: ExitDocumentsApiContext, processId: string, documentType: ExitDocumentType, versioned: boolean) {
   const issues = versioned ? await listIssuedExitDocuments(context, processId, documentType) : [];
-  const payload = issues.length > 0 ? issues[0].payload : await getExitDocument(context, processId, documentType);
+  if (issues.length > 0) return { payload: null, issues };
+  const payload = await getExitDocument(context, processId, documentType);
   return payload ? { payload, issues } : null;
 }
 

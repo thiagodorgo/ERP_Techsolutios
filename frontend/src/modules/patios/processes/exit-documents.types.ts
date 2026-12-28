@@ -74,15 +74,18 @@ export type ExitDocumentPrintRecord = {
   readonly printedAt: string;
 };
 
-/** Um termo já emitido, com o retrato que o servidor guardou. */
+/** Uma emissão no histórico. O transporte é listado só com metadados. */
 export type ExitDocumentIssue = {
   readonly documentId: string;
   readonly documentType: VersionedExitDocumentType;
   readonly issuedAt: string;
-  readonly payload: ExitDocumentPayload;
+  readonly payload: ExitDocumentPayload | null;
 };
 
-export type IssuedExitDocument = { readonly issue: ExitDocumentIssue; readonly record: ExitDocumentPrintRecord };
+export type IssuedExitDocument = {
+  readonly issue: ExitDocumentIssue & { readonly payload: ExitDocumentPayload };
+  readonly record: ExitDocumentPrintRecord;
+};
 
 export type ExitDocumentPrintList = {
   readonly items: readonly ExitDocumentPrintRecord[];
