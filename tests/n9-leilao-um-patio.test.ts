@@ -7,6 +7,7 @@ import {
   AuctionEventService, createDefaultAuctionEventService, getMemoryAuctionEventRepositoryForTests,
   type AuctionEligibilityCandidateData,
 } from "../src/modules/auction/auction.service.js";
+import { getMemoryBranchRepositoryForTests } from "../src/modules/branches/branch.service.js";
 import type { AuctionActorContext } from "../src/modules/auction/auction.types.js";
 import type { PersistedUserAccessScope } from "../src/modules/core-saas/access-scope/user-access-scope.js";
 
@@ -112,6 +113,7 @@ test("T-N9-evento-escrita: alcance de patio permite montar lote e preserva o con
     branch_id: f.branch.branchId,
     name: "Leilao",
     auction_on: f.branch.auctionOn.toISOString().slice(0, 10),
+    edict_on: "2026-01-01",
     client_action_id: randomUUID(),
   };
   for (const command of [
@@ -139,12 +141,16 @@ test("T-N9-admin-sem-concessao: administrador em memória lista, abre e cria eve
     legacyClassificationLabel: null, auctionOn, edictOn: null,
   });
 
+  const branch = await getMemoryBranchRepositoryForTests().create({
+    tenantId: actor.tenantId, name: "Filial do evento", code: "LEILAO", kind: "FILIAL", status: "active",
+  });
   const failureReason = (error: { reason?: string }) => error.reason;
   const outcomes = [
     await service.list(actor, {}).then(({ total }) => total, failureReason),
     await service.get(actor, event.id).then((detail) => detail.event.id, failureReason),
     await service.create(actor, {
       name: "Novo leilão", auction_on: auctionOn.toISOString().slice(0, 10), client_action_id: randomUUID(),
+      branch_id: branch.id, edict_on: "2026-01-01",
     }).then(({ created }) => created, failureReason),
   ];
   assert.deepEqual(outcomes, [1, event.id, true]);
