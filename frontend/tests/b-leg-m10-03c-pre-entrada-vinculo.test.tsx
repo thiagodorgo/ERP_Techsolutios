@@ -57,6 +57,7 @@ let used = new Set<string>();
 let linkedTo: string | null = null;
 let status = "IN_REMOVAL";
 let workOrdersModule = true;
+let patiosModule = true;
 let calls: { method: string; path: string; query: URLSearchParams; body: Json | null }[] = [];
 
 const answer = (value: Answer) => {
@@ -69,7 +70,7 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   const method = init?.method ?? "GET";
   const body = typeof init?.body === "string" ? (JSON.parse(init.body) as Json) : null;
   calls.push({ method, path, query: url.searchParams, body });
-  if (path === "/navigation/menu") return answer([200, { data: workOrdersModule ? [{ id: "operations.workOrders", label: "Ordens de Serviço", path: "/work-orders", icon: "Wrench", group: "operations", order: 220, status: "implemented", requiredPermissions: ["work_orders:read"], requiredModules: ["work_orders"] }] : [], metadata: { governedPaths: ["/work-orders"] } }]);
+  if (path === "/navigation/menu") return answer([200, { data: [...(workOrdersModule ? [{ id: "operations.workOrders", label: "Ordens de Serviço", path: "/work-orders", icon: "Wrench", group: "operations", order: 220, status: "implemented", requiredPermissions: ["work_orders:read"], requiredModules: ["work_orders"] }] : []), ...(patiosModule ? [{ id: "patios.processes", label: "Processos", path: "/patios/processos", icon: "FileStack", group: "patios", order: 1, status: "implemented", requiredPermissions: ["impound:read"], requiredModules: ["patios"] }] : [])], metadata: { governedPaths: ["/work-orders"] } }]);
   if (path === "/impound-processes" && method === "POST") return answer(posts.shift() ?? [201, { data: { id: PID, status: "IN_REMOVAL", serviceOrderId: null, preentrySource: "RECEPTION_WEB" }, replayed: false, warnings: [] }]);
   if (path === "/impound-processes/entry-options") return answer([200, { data: { yards: [{ id: YARD, name: "Pátio Sintético" }], profiles: [{ id: PROFILE, name: "Convênio Sintético" }], vehicleTypes: [{ id: TYPE, name: "Automóvel" }] } }]);
   if (path === `/impound-processes/${PID}/service-order-link/options`) {
@@ -95,6 +96,7 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
 function reset(): void {
   [puts, posts, optionsAnswer, used, linkedTo, status, calls] = [[], [], null, new Set(), null, "IN_REMOVAL", []];
   workOrdersModule = true;
+  patiosModule = true;
   dom.storage.clear();
 }
 type Mounted = { readonly container: MiniDomElement; unmount(): Promise<void> };
@@ -311,6 +313,19 @@ test("ficha: em custódia sem OS não oferece vínculo que o servidor recusaria"
   await m.unmount();
 });
 
+for (const enabled of [false, true]) {
+  test(`lista: módulo patios ${enabled ? "ligado" : "desligado"} controla pré-entrada`, async () => {
+    reset();
+    patiosModule = enabled;
+    const m = await mountPage("/patios/processos", ["impound:read", "impound:create"]);
+    try {
+      assert.equal(buttons(m, "Pré-entrada").length, enabled ? 1 : 0);
+      if (enabled) await click(m, "Pré-entrada");
+      assert.equal(text(m.container).includes("Salvar pré-entrada"), enabled);
+      assert.equal(calls.filter((call) => call.path === "/impound-processes/entry-options").length, enabled ? 1 : 0);
+    } finally { await m.unmount(); }
+  });
+}
 test("lista: a pré-entrada só aparece para quem pode abrir processo", async () => {
   reset();
   let m = await mountPage("/patios/processos", ["impound:read"]);

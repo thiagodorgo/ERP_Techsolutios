@@ -23,6 +23,7 @@ import { useAuth } from "../../../../providers/AuthProvider";
 import { usePermissions } from "../../../../providers/PermissionProvider";
 import { useTenantContext } from "../../../../providers/TenantProvider";
 import { useScreenAppearance } from "../../../appearance";
+import { useNavigationMenu } from "../../../navigation/useNavigationMenu";
 import { NfseRowNotes } from "../../../finance/fiscal-documents/components/NfsePrintAction";
 import { FISCAL_INDICATOR_LABEL, fiscalIndicatorOf, useFiscalProcessSummaries } from "../../../finance/fiscal-documents/useFiscalProcessSummaries";
 import { useFinancialInstitutions } from "../../../registry/financial-institutions/useFinancialInstitutions";
@@ -79,6 +80,7 @@ const ellipsisStyle: CSSProperties = { display: "inline-flex", alignItems: "cent
 export function ProcessosPage() {
   const navigate = useNavigate();
   const { session } = useAuth();
+  const menu = useNavigationMenu();
   const { activeContext } = useTenantContext();
   const { can, permissions } = usePermissions();
   const { appearance } = useScreenAppearance("processos");
@@ -157,7 +159,7 @@ export function ProcessosPage() {
 
   const canCreate = can("impound:create");
   const backendRoles = session?.user.backendRoles;
-  const canPreentry = canAccessExitQueue(permissions, backendRoles, ["impound:create"], "screen:patios.processes");
+  const canPreentry = !menu.loading && !menu.isFallback && menu.items.some((item) => item.path === "/patios/processos") && canAccessExitQueue(permissions, backendRoles, ["impound:create"], "screen:patios.processes");
   const canReadProcess = canAccessExitQueue(permissions, backendRoles, ["impound:read"], [
     "screen:patios.processes",
     "screen:patios.processDetail",
