@@ -886,6 +886,7 @@ test("J1-01 · tabela de resultados da consulta do mesmo pedido", async () => {
   const outcomes: readonly (readonly [string, Override, "guardar" | "reauth" | "recusado" | "gravado"])[] = [
     ["401", () => apiError(401, "unauthorized"), "reauth"],
     ["403", () => apiError(403, "direction_forbidden"), "guardar"],
+    ["400 antes de consultar a chave", () => apiError(400, "invalid_financial_category_reference"), "guardar"],
     ["408", () => apiError(408, "request_timeout"), "guardar"],
     ["503 com motivo conhecido", () => apiError(503, "settlement_batch_timeout"), "guardar"],
     ["queda", () => Promise.reject(new TypeError("fetch failed")), "guardar"],
@@ -1072,12 +1073,17 @@ for (const chequeCase of ["pendente", "compensado", "devolvido com estorno", "se
       override: (call) => {
         const url = new URL(call.url, "http://localhost");
         if (url.pathname === "/financial-entries") {
-          const items = [BATCH_ENTRIES[0]];
+          const items = [BATCH_ENTRIES[0], entry({ id: "e-rev", direction: "out", reversalOf: "e-1" })];
           if (cleared) items.push(entry({ id: "e-cheque", titleId: "t-2", paymentMethod: "check" }));
           if (bounced) items.push(entry({ id: "e-devolucao", direction: "out", paymentMethod: "check" }));
           return json(200, { items, pagination: { limit: 100, offset: 0, total: items.length } });
         }
         if (url.pathname === "/cheques") {
+          if (chequeCase === "pendente") {
+            const offset = Number(url.searchParams.get("offset") ?? 0);
+            const items = offset === 0 ? [{ ...cheque, id: "ch-avulso", settlementBatchId: undefined }] : [cheque];
+            return json(200, toChequeListDto({ items, limit: 1, offset, total: 2 }));
+          }
           const partial = chequeCase === "lista parcial";
           return json(200, toChequeListDto({ items: partial ? [] : [cheque], limit: 100, offset: 0, total: 1 }));
         }
@@ -1088,8 +1094,7 @@ for (const chequeCase of ["pendente", "compensado", "devolvido com estorno", "se
       await press(buttonByText(dialog(), "Baixas feitas"));
       await press(rowFor("Pátio Centro"));
       await press(rowFor("NF 101"));
-      await press(buttonByText(dialog(), "Estornar"));
-      await press(buttonByText(dialog(), "Confirmar estorno"));
+      assert.equal(buttonByText(dialog(), "Estornar"), undefined);
       const row = text(rowFor("Pátio Centro"));
       if (chequeCase === "pendente" || chequeCase === "compensado") {
         assert.match(row, /Estornada em parte$/);
@@ -1100,7 +1105,7 @@ for (const chequeCase of ["pendente", "compensado", "devolvido com estorno", "se
         assert.match(row, /Estornada$/);
         assert.equal(byLabel(dialog(), "Componentes sem estorno"), undefined);
       } else {
-        assert.match(row, /A conferir$/);
+        assert.match(row, /Situação ainda não conferida$/);
         assert.doesNotMatch(text(dialog()), /Cheque 000123/);
       }
       assert.equal(calls.some((call) => call.url.startsWith("/cheques?")), canReadCheques);
@@ -1110,19 +1115,20 @@ for (const chequeCase of ["pendente", "compensado", "devolvido com estorno", "se
   });
 }
 
-test("J1-01 · extrato parcial não declara quantidade nem situação do lote", async () => {
+test("J1-01f · extrato parcial não declara quantidade nem situação do lote ou oferece estorno", async () => {
   const firstPage = [
     BATCH_ENTRIES[0],
     entry({ id: "e-rev", reversalOf: "e-1", direction: "out" }),
-    ...Array.from({ length: 98 }, (_, index) => entry({ id: "e-avulso-" + index })),
+    BATCH_ENTRIES[1],
+    ...Array.from({ length: 97 }, (_, index) => entry({ id: "e-avulso-" + index })),
   ];
-  const allEntries = [...firstPage, BATCH_ENTRIES[1]];
   const page = await mount({
     override: (call) => {
       const url = new URL(call.url, "http://localhost");
       if (call.method !== "GET" || url.pathname !== "/financial-entries") return undefined;
       const offset = Number(url.searchParams.get("offset") ?? 0);
-      return json(200, { items: allEntries.slice(offset, offset + 100), pagination: { limit: 100, offset, total: allEntries.length } });
+      if (offset > 0) return apiError(503, "unavailable");
+      return json(200, { items: firstPage, pagination: { limit: 100, offset, total: 101 } });
     },
   });
   try {
@@ -1130,11 +1136,87 @@ test("J1-01 · extrato parcial não declara quantidade nem situação do lote", 
     await press(buttonByText(dialog(), "Baixas feitas"));
     const row = rowFor("Pátio Centro");
     assert.ok(row);
-    assert.doesNotMatch(text(row), /1 lançamento|Estornada|Registrada/);
+    assert.doesNotMatch(text(row), /2 lançamentos|Estornada|Registrada/);
+    assert.match(text(row), /Situação ainda não conferida/);
     assert.match(text(dialog()), /Parcial: 100 de 101 carregados/);
     await press(row);
     assert.match(text(rowFor("NF 101")), /Estornado/);
-    assert.equal(rowFor("NF 102"), undefined, "R$ 150 ainda ativos ficaram fora da página");
+    assert.match(text(rowFor("NF 102")), /Situação ainda não conferida/);
+    assert.equal(byLabel(dialog(), "Componentes sem estorno"), undefined);
+    await press(rowFor("NF 102"));
+    assert.equal(buttonByText(dialog(), "Estornar"), undefined);
+    assert.ok(calls.some(({ url }) => url.startsWith("/financial-entries?") && url.includes("offset=100")));
+  } finally {
+    await page.unmount();
+  }
+});
+
+test("J1-01f · histórico confere o estorno na segunda página antes de afirmar a situação", async () => {
+  const firstPage = [
+    ...BATCH_ENTRIES,
+    entry({ id: "e-rev-1", reversalOf: "e-1", direction: "out" }),
+    ...Array.from({ length: 97 }, (_, index) => entry({ id: "e-avulso-" + index })),
+  ];
+  let finishPage: (response: Response) => void = () => assert.fail("segunda página não solicitada");
+  const secondPage = new Promise<Response>((resolve) => { finishPage = resolve; });
+  const page = await mount({
+    override: (call) => {
+      const url = new URL(call.url, "http://localhost");
+      if (call.method !== "GET" || url.pathname !== "/financial-entries") return undefined;
+      const offset = Number(url.searchParams.get("offset") ?? 0);
+      return offset === 100 ? secondPage : json(200, { items: firstPage, pagination: { limit: 100, offset: 0, total: 101 } });
+    },
+  });
+  try {
+    await press(buttonHas(dom.doc.body, "Baixa agrupada"));
+    await press(buttonByText(dialog(), "Baixas feitas"));
+    const before = text(dialog());
+    await act(async () => finishPage(json(200, {
+      items: [entry({ id: "e-rev-2", reversalOf: "e-2", direction: "out" })],
+      pagination: { limit: 100, offset: 100, total: 101 },
+    })));
+    await settle();
+    const row = rowFor("Pátio Centro");
+    assert.match(text(row), /2 lançamentos.*Estornada$/);
+    assert.match(before, /Situação ainda não conferida/);
+    assert.doesNotMatch(before, /Estornada em parte|a estornar/);
+    await press(row);
+    assert.match(spaces(text(rowFor("NF 102"))), /R\$ 150,00.*Estornado/);
+    assert.equal(byLabel(dialog(), "Componentes sem estorno"), undefined);
+    await press(rowFor("NF 102"));
+    assert.equal(buttonByText(dialog(), "Estornar"), undefined);
+  } finally {
+    await page.unmount();
+  }
+});
+
+test("J1-01g · categoria inativa no primeiro envio volta ao formulário e a correção usa chave nova", async () => {
+  const page = await mount({
+    override: (call) => {
+      if (call.url === BATCH_PATH && posts().length === 1) {
+        return json(400, { error: { code: "FINANCIAL_ENTRY_INVALID", reason: "invalid_financial_category_reference" } });
+      }
+      if (call.url.startsWith("/financial-categories")) {
+        const items = ["cat-1", "cat-2"].map((id) => ({ id, kind: "HISTORICO", name: id, isActive: true, isGlobal: false }));
+        return json(200, { data: { items, pagination: { limit: 100, offset: 0, total: items.length } } });
+      }
+    },
+  });
+  try {
+    await openWith(["NF 101"]);
+    await fillCommon();
+    await press(confirm());
+    assert.match(text(dialog()), /Histórico escolhido está inativo ou indisponível/i);
+    assert.equal(buttonByText(dialog(), "Conferir e concluir"), undefined);
+    assert.equal([...dom.storage].some(([key]) => key.startsWith(savedKey + ":")), false);
+    await pick("historico", "cat-2");
+    await press(confirm());
+    const [first, corrected] = posts().map(({ body }) => body!);
+    assert.equal(posts().length, 2);
+    assert.notEqual(corrected.client_action_id, first.client_action_id);
+    assert.equal(first.titles[0].parts[0].financial_category_id, "cat-1");
+    assert.equal(corrected.titles[0].parts[0].financial_category_id, "cat-2");
+    assert.match(text(dialog()), /Baixa registrada/);
   } finally {
     await page.unmount();
   }

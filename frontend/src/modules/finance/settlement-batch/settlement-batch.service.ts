@@ -1,5 +1,5 @@
 import { ApiError, apiRequest } from "../../../services/api/client";
-import { getCheque } from "../cheques/cheques.service";
+import { getCheque, listCheques } from "../cheques/cheques.service";
 import type { Cheque } from "../cheques/cheques.types";
 import { getFinancialEntry, listFinancialEntries } from "../entries/financial-entries.service";
 import type { FinanceApiContext, FinancialEntry, FinancialEntryDirection } from "../entries/financial-entries.types";
@@ -40,8 +40,9 @@ const isIdList = (value: unknown): value is string[] => Array.isArray(value) && 
 
 /**
  * Gravado e identificado → libera a chave guardada e mostra o lote.
- * Recusa definitiva → libera o rascunho após reler; colisão exige nova chave.
- * Demais respostas (inclusive 401/403, 5xx, timeout e resposta ilegível) → mantém chave e aviso.
+ * Recusa do primeiro envio → libera o rascunho após reler.
+ * No reenvio, só uma recusa que esclareça o pedido anterior libera a chave.
+ * Timeout, falha de rede/servidor e sucesso ilegível mantêm a chave para conferência.
  */
 export async function submitSettlementBatch(context: FinanceApiContext, body: SettlementBatchBody, resending: boolean): Promise<BatchSubmission> {
   try {
@@ -55,9 +56,8 @@ export async function submitSettlementBatch(context: FinanceApiContext, body: Se
   } catch (error) {
     if (!(error instanceof ApiError)) return { outcome: "uncertain" };
     const definitive = error.reason && DEFINITIVE_REFUSALS[error.reason] === error.status;
-    // O conflito de transação confirma apenas a recusa da tentativa atual.
-    const firstAttemptConflict = !resending && error.status === 409 && error.reason === "ledger_conflict_retry";
-    return { outcome: definitive || firstAttemptConflict ? "refused" : "uncertain", error };
+    const firstAttemptRefusal = !resending && error.status >= 400 && error.status < 500 && error.status !== 408;
+    return { outcome: definitive || firstAttemptRefusal ? "refused" : "uncertain", error };
   }
 }
 
@@ -80,6 +80,42 @@ export async function rereadTitles(context: FinanceApiContext, titleIds: readonl
   return found.filter((title): title is FinancialTitle => title !== null);
 }
 
+const MAX_STATEMENT_PAGES = 10;
+
+type StatementPage<T> = {
+  readonly items: readonly T[];
+  readonly pagination: { readonly offset: number; readonly limit: number; readonly total: number };
+  readonly source: string;
+};
+
+async function readStatementPages<T extends { readonly id: string }>(readPage: (offset: number) => Promise<StatementPage<T>>) {
+  const items = new Map<string, T>();
+  let offset = 0;
+  let total: number | undefined;
+  for (let index = 0; index < MAX_STATEMENT_PAGES; index += 1) {
+    const page = await readPage(offset);
+    const { pagination } = page;
+    if (page.source === "fallback" || pagination.offset !== offset || (total !== undefined && pagination.total !== total)) break;
+    total = pagination.total;
+    const next = offset + page.items.length;
+    for (const item of page.items) items.set(item.id, item);
+    if (items.size !== next || next > total) break;
+    if (next === total) return { items: [...items.values()], total, complete: true };
+    if (next === offset || page.items.length !== pagination.limit) break;
+    offset = next;
+  }
+  return { items: [...items.values()], total: total ?? null, complete: false };
+}
+
+export async function readBatchHistory(context: FinanceApiContext & { readonly signal: AbortSignal }, canReadCheques: boolean) {
+  // As rotas de lista não filtram por lote; a contrapartida é ligada por reversalOf.
+  const [statement, cheques] = await Promise.all([
+    readStatementPages((offset) => listFinancialEntries(context, {}, offset)),
+    canReadCheques ? readStatementPages((offset) => listCheques(context, { offset })) : Promise.resolve(null),
+  ]);
+  return { statement, cheques };
+}
+
 export async function readBatchEntries(
   context: FinanceApiContext,
   entryIds: readonly string[],
@@ -92,24 +128,11 @@ export async function readBatchEntries(
   // O GET do original não informa o estorno. A contrapartida ativa no extrato aponta para ele.
   const targets = new Set(entryIds);
   const direction = verifyReversalsOf === "in" ? "out" : "in";
-  let offset = 0;
-  let total: number | undefined;
-  while (reversedIds.size < targets.size) {
-    const page = await listFinancialEntries(context, { direction }, offset);
-    for (const entry of page.items) {
-      if (entry.active && entry.reversalOf && targets.has(entry.reversalOf)) reversedIds.add(entry.reversalOf);
-    }
-    const next = offset + page.items.length;
-    const { pagination } = page;
-    if (page.source !== "api" || pagination.offset !== offset || (total !== undefined && pagination.total !== total)
-      || (next < pagination.total && (next === offset || page.items.length !== pagination.limit)) || next > pagination.total) {
-      return { entries, reversedIds, partialStatement: true };
-    }
-    if (next === pagination.total) break;
-    total = pagination.total;
-    offset = next;
+  const statement = await readStatementPages((offset) => listFinancialEntries(context, { direction }, offset));
+  for (const entry of statement.items) {
+    if (entry.active && entry.reversalOf && targets.has(entry.reversalOf)) reversedIds.add(entry.reversalOf);
   }
-  return { entries, reversedIds, partialStatement: false };
+  return { entries, reversedIds, partialStatement: !statement.complete };
 }
 
 export const readBatchCheques = (context: FinanceApiContext, chequeIds: readonly string[]): Promise<(Cheque | null)[]> =>
@@ -118,6 +141,7 @@ export const readBatchCheques = (context: FinanceApiContext, chequeIds: readonly
     .catch(() => null));
 
 const MESSAGES: Readonly<Record<string, string>> = {
+  invalid_financial_category_reference: "O histórico escolhido está inativo ou indisponível. Escolha outro histórico.",
   cash_session_required: "O caixa deste pátio está fechado. Abra o caixa para receber em dinheiro, ou escolha outro meio.",
   account_not_linked_to_yard: "Uma das contas escolhidas não atende este pátio. Escolha uma conta ligada ao pátio.",
   settlement_amount_mismatch: "O valor informado não fecha com o saldo de uma das parcelas. Confira a distribuição.",

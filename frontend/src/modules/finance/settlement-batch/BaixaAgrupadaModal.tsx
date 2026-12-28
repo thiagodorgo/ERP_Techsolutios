@@ -280,13 +280,17 @@ export function BaixaAgrupadaModal({
       }
 
       const reason = submission.error.reason;
+      const invalidCategory = reason === "invalid_financial_category_reference" && submission.error.status === 400;
       const hasDraft = fresh.length > 0 && actionId.current === sent.body.client_action_id;
       if (resending && !hasDraft) restart();
       setMessage(batchErrorMessage(submission.error));
       setCashClosed(reason === "cash_session_required");
-      actionId.current = reason === "client_action_collision" ? newClientActionId() : sent.body.client_action_id;
-      if (hasDraft && canConsultBatchTitles(latestAccess.current, side)) await reread(fresh);
-      else {
+      actionId.current = reason === "client_action_collision" || invalidCategory ? newClientActionId() : sent.body.client_action_id;
+      if (invalidCategory) setCommon((current) => ({ ...current, categoryId: "" }));
+      if (hasDraft && canConsultBatchTitles(latestAccess.current, side)) {
+        if (reason === "direction_forbidden") onChanged();
+        await reread(fresh);
+      } else {
         setPhase("idle");
         onChanged();
       }
@@ -372,7 +376,7 @@ export function BaixaAgrupadaModal({
             partialStatement={statement.partialStatement}
             labelOf={(id) => (id && canReadTitles ? (done.attempt.labels[id] ?? labels[id]) : undefined) ?? "Parcela"}
             accountName={accountName}
-            reverseFor={statement.partialStatement ? () => undefined : reverseFor}
+            reverseFor={reverseFor}
             onReversed={(entryId) => {
               setReversed((current) => new Set([...current, entryId]));
               onChanged();

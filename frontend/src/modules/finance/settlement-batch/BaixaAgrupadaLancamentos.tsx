@@ -1,22 +1,22 @@
 import { Undo2 } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 
 import { DenseTable } from "../../../components/dense-list";
 import type { DenseColumn } from "../../../components/dense-list/types";
 import { StatusPill } from "../../../components/patterns";
 import { StatePanel, StatePanelAction } from "../../../components/patterns/StatePanel";
 import { ApiError } from "../../../services/api/client";
-import { listCheques } from "../cheques/cheques.service";
-import type { Cheque, ChequesData } from "../cheques/cheques.types";
+import type { Cheque } from "../cheques/cheques.types";
 import { RECONCILED_LOCK_PHRASE, reconciliationPill } from "../entries/components/EntryDetail";
-import { listFinancialEntries } from "../entries/financial-entries.service";
 import type { FinanceApiContext, FinancialEntry } from "../entries/financial-entries.types";
 import { paymentMethodLabel } from "../entries/useFinanceActions";
 import { formatBRL, formatDueDate } from "../titles/financial-titles.adapter";
 import { outstandingBatchPart } from "./settlement-batch.logic";
-import { batchErrorMessage } from "./settlement-batch.service";
+import { batchErrorMessage, readBatchHistory } from "./settlement-batch.service";
 
 export type ReverseEntry = (entryId: string, reason?: string) => Promise<FinancialEntry>;
+
+const UNVERIFIED_STATUS = "Situação ainda não conferida";
 
 type LancamentosProps = {
   readonly entries: readonly FinancialEntry[];
@@ -45,7 +45,7 @@ export function BaixaAgrupadaLancamentos({ entries, reversedIds, partialStatemen
         reversedIds.has(entry.id) ? (
           <StatusPill sm label="Estornado" bg="var(--surface-panel-muted)" fg="var(--text-secondary)" />
         ) : partialStatement ? (
-          <StatusPill sm label="A conferir" bg="var(--surface-panel-muted)" fg="var(--text-secondary)" />
+          <StatusPill sm label={UNVERIFIED_STATUS} bg="var(--surface-panel-muted)" fg="var(--text-secondary)" />
         ) : (
           <StatusPill sm label="Lançado" bg="color-mix(in srgb, var(--color-status-success) 12%, transparent)" fg="var(--color-status-success)" />
         ),
@@ -63,7 +63,7 @@ export function BaixaAgrupadaLancamentos({ entries, reversedIds, partialStatemen
         expandedKey={openId}
         cellTitle={(entry, key) => (key === "parcela" ? labelOf(entry.titleId) : key === "conta" ? accountName(entry.accountId) : undefined)}
         renderDetail={(entry) => (
-          <LancamentoDetalhe key={entry.id} entry={entry} label={labelOf(entry.titleId)} accountName={accountName(entry.accountId)} reversed={reversedIds.has(entry.id)} reverseEntry={reverseFor(entry)} onReversed={() => onReversed(entry.id)} />
+          <LancamentoDetalhe key={entry.id} entry={entry} label={labelOf(entry.titleId)} accountName={accountName(entry.accountId)} reversed={reversedIds.has(entry.id)} reverseEntry={partialStatement ? undefined : reverseFor(entry)} onReversed={() => onReversed(entry.id)} />
         )}
       />
     </div>
@@ -158,11 +158,12 @@ function LancamentoDetalhe({ entry, label, accountName, reversed, reverseEntry, 
 type BatchComponents = { entries: FinancialEntry[]; cheques: Cheque[] };
 type Batch = BatchComponents & {
   readonly id: string;
-  readonly status: "Registrada" | "Estornada" | "Estornada em parte" | "A conferir";
+  readonly status: "Registrada" | "Estornada" | "Estornada em parte" | typeof UNVERIFIED_STATUS;
   readonly outstanding: readonly { id: string; label: string }[];
 };
 
 function summarizeBatch(id: string, components: BatchComponents, reversedIds: ReadonlySet<string>, complete: boolean, labelOf: LancamentosProps["labelOf"]): Batch {
+  if (!complete) return { id, ...components, status: UNVERIFIED_STATUS, outstanding: [] };
   const { cheques, entries } = components;
   const chequeEntryIds = new Set(cheques.map((cheque) => cheque.clearedEntryId));
   const directEntries = entries.filter((entry) => !chequeEntryIds.has(entry.id));
@@ -186,9 +187,7 @@ function summarizeBatch(id: string, components: BatchComponents, reversedIds: Re
   const parts = [...entryParts, ...chequeParts];
   const outstanding = parts.flatMap(({ id, label }) => label === null ? [] : [{ id, label }]);
   const reversed = parts.length - outstanding.length;
-  let status: Batch["status"] = "A conferir";
-  if (reversed > 0 && outstanding.length > 0) status = "Estornada em parte";
-  else if (complete) status = reversed === 0 ? "Registrada" : "Estornada";
+  const status = reversed === 0 ? "Registrada" : outstanding.length === 0 ? "Estornada" : "Estornada em parte";
   return { id, ...components, status, outstanding };
 }
 
@@ -200,52 +199,56 @@ export function BaixasAgrupadasFeitas({
   onChanged,
   ...shared
 }: Omit<LancamentosProps, "entries" | "reversedIds" | "partialStatement" | "onReversed"> & { readonly context: FinanceApiContext; readonly canReadCheques: boolean; readonly yardName: (yardId: string | null) => string; readonly onChanged: () => void }) {
-  const [state, setState] = useState<{ readonly status: "loading" | "ready" | "failed"; readonly items: readonly FinancialEntry[]; readonly total: number; readonly cheques: ChequesData | null }>({ status: "loading", items: [], total: 0, cheques: null });
+  const [loaded, setLoaded] = useState<{ context: FinanceApiContext; canReadCheques: boolean; history: Awaited<ReturnType<typeof readBatchHistory>> } | null>(null);
+  const [retry, setRetry] = useState(0);
   const [openId, setOpenId] = useState<string | null>(null);
   const [reversedHere, setReversedHere] = useState<ReadonlySet<string>>(new Set());
 
-  const load = useCallback(async () => {
-    const data = await listFinancialEntries(context, {});
-    const cheques = canReadCheques && data.source !== "fallback" ? await listCheques(context, {}) : null;
-    setState({ status: data.source === "fallback" ? "failed" : "ready", items: data.items, total: data.pagination.total, cheques });
-  }, [context, canReadCheques]);
   useEffect(() => {
-    void load();
-  }, [load]);
+    const controller = new AbortController();
+    void readBatchHistory({ ...context, signal: controller.signal }, canReadCheques).then((history) => {
+      if (!controller.signal.aborted) setLoaded({ context, canReadCheques, history });
+    });
+    return () => controller.abort();
+  }, [context, canReadCheques, retry]);
 
-  if (state.status === "loading") return <div className="pat-skel baixa-agrupada__espera" aria-busy="true" aria-label="Carregando as baixas feitas" />;
-  if (state.status === "failed") {
-    return <StatePanel tone="error" title="Não foi possível carregar as baixas feitas" detail="A consulta falhou. Nada foi alterado." actions={<StatePanelAction label="Tentar novamente" onClick={() => void load()} />} />;
+  if (!loaded || loaded.context !== context || loaded.canReadCheques !== canReadCheques) {
+    return <>
+      <div className="pat-skel baixa-agrupada__espera" aria-busy="true" aria-label="Carregando as baixas feitas" />
+      <p className="baixa-agrupada__nota" role="status">{UNVERIFIED_STATUS}</p>
+    </>;
+  }
+  const { statement, cheques: chequeData } = loaded.history;
+  if (statement.total === null) {
+    return <StatePanel tone="error" title="Não foi possível carregar as baixas feitas" detail={UNVERIFIED_STATUS} actions={<StatePanelAction label="Tentar novamente" onClick={() => { setLoaded(null); setRetry((current) => current + 1); }} />} />;
   }
 
-  const partialStatement = state.items.length < state.total;
-  const partialNotice = partialStatement ? <p className="baixa-agrupada__nota" role="status">Parcial: {state.items.length} de {state.total} carregados do extrato.</p> : null;
-  const reversedIds = new Set([...reversedHere, ...state.items.flatMap((entry) => (entry.reversalOf ? [entry.reversalOf] : []))]);
-  const chequeData = canReadCheques ? state.cheques : null;
+  const partialStatement = !statement.complete;
+  const partialNotice = partialStatement ? <p className="baixa-agrupada__nota" role="status">Parcial: {statement.items.length} de {statement.total} carregados do extrato.</p> : null;
+  const reversedIds = new Set([...reversedHere, ...statement.items.flatMap((entry) => (entry.active && entry.reversalOf ? [entry.reversalOf] : []))]);
   const cheques = chequeData?.items ?? [];
-  const fullChequeList = (chequeData?.source === "api" || chequeData?.source === "mock") &&
-    cheques.length === chequeData.pagination.total && cheques.every((cheque) => cheque.settlementBatchId !== undefined);
+  const fullChequeList = chequeData?.complete === true && cheques.every((cheque) => cheque.settlementBatchId !== undefined);
   const groups = new Map<string, BatchComponents>();
   function groupFor(id: string): BatchComponents {
     const group = groups.get(id) ?? { entries: [], cheques: [] };
     groups.set(id, group);
     return group;
   }
-  for (const entry of state.items) {
+  for (const entry of statement.items) {
     if (entry.settlementBatchId && !entry.reversalOf) groupFor(entry.settlementBatchId).entries.push(entry);
   }
   for (const cheque of cheques) {
     if (cheque.settlementBatchId) groupFor(cheque.settlementBatchId).cheques.push(cheque);
   }
   const batches = [...groups].map(([id, group]) => summarizeBatch(id, group, reversedIds, !partialStatement && fullChequeList, shared.labelOf));
-  const chequeNotice = !fullChequeList && <p className="baixa-agrupada__nota">A lista de cheques está incompleta. Confira os cheques antes de considerar a baixa estornada.</p>;
+  const chequeNotice = !fullChequeList && <p className="baixa-agrupada__nota">A lista de cheques está incompleta. {UNVERIFIED_STATUS}.</p>;
   if (batches.length === 0) {
     return (
       <>
         {partialNotice}
         {chequeNotice}
-        {partialStatement ? (
-          <StatePanel tone="empty" title="Nenhuma baixa agrupada nesta página" detail="Pode haver baixas nos lançamentos que faltam carregar." />
+        {partialStatement || !fullChequeList ? (
+          <StatePanel tone="empty" title="Nenhuma baixa agrupada nos dados carregados" detail={UNVERIFIED_STATUS} />
         ) : (
           <StatePanel tone="empty" title="Nenhuma baixa agrupada recente" detail="As baixas em grupo registradas neste extrato aparecem aqui." />
         )}
@@ -293,7 +296,7 @@ export function BaixasAgrupadasFeitas({
                 {...shared}
                 entries={batch.entries}
                 reversedIds={reversedIds}
-                partialStatement={partialStatement}
+                partialStatement={partialStatement || !fullChequeList}
                 onReversed={(entryId) => {
                   setReversedHere((current) => new Set([...current, entryId]));
                   onChanged();
