@@ -1,4 +1,5 @@
 import type { AuthorityRemovalStatus } from "./authority-removal.types.js";
+import type { AuthorityRemovalAlarmCursor } from "./authority-removal-queue-alarm.js";
 
 export type RemovalAssignmentMode = "ASSIGN" | "CLAIM";
 
@@ -18,6 +19,7 @@ export type AuthorityRemovalQueueFilter = {
   readonly towType?: string;
   readonly occurrenceType?: string;
   readonly since?: Date;
+  readonly alarm?: { readonly cursor?: AuthorityRemovalAlarmCursor };
   readonly limit: number;
   readonly offset: number;
 };
@@ -85,6 +87,13 @@ export type AuthorityRemovalQueuePage = {
   readonly total: number;
   readonly limit: number;
   readonly offset: number;
+  readonly alarm?: AuthorityRemovalAlarmPage;
+};
+
+export type AuthorityRemovalAlarmPage = {
+  readonly newIds: readonly string[];
+  readonly cursor: string;
+  readonly hasMore: boolean;
 };
 
 export type AuthorityRemovalAlarmPreference = {
