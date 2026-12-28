@@ -5,6 +5,7 @@ import {
   publishWorkerHealthSource,
   type HeartbeatRedis,
 } from "./job.heartbeat.js";
+import type { NationalNfseDispatchPorts } from "../../modules/fiscal/national-nfse-dispatch.job.js";
 import type { NationalNfseRefreshPorts } from "../../modules/fiscal/national-nfse-refresh.job.js";
 import type { JobQueue } from "./job.queue.js";
 import type { JobWorker, JobWorkerOptions } from "./job.worker.js";
@@ -52,6 +53,8 @@ export type JobWorkerBootstrapOptions = {
   readonly nationalNfseEnabled?: boolean;
   /** A mesma capacidade nacional confirma disponibilidade e executa consultas; ausente no boot padrão. */
   readonly nationalNfseRefresh?: Omit<NationalNfseRefreshPorts, "scheduleNextCycle">;
+  /** Seleção e lease restritos a documentos nacionais. Ausente na composição padrão. */
+  readonly nationalNfseDispatch?: Omit<NationalNfseDispatchPorts, "scheduleNextCycle">;
   readonly queue?: JobQueue;
   readonly logger?: JobWorkerBootstrapLogger;
   readonly modules?: JobWorkerModules;
@@ -112,27 +115,52 @@ async function loadJobWorkerModules(): Promise<JobWorkerModules> {
   };
 }
 
-async function prepareNationalNfseRefresh(
-  refresh: Omit<NationalNfseRefreshPorts, "scheduleNextCycle">,
+async function prepareNationalNfseJobs(
+  refresh: Omit<NationalNfseRefreshPorts, "scheduleNextCycle"> | undefined,
+  dispatch: Omit<NationalNfseDispatchPorts, "scheduleNextCycle"> | undefined,
   injectedQueue: JobQueue | undefined,
 ) {
-  const [{ createDefaultJobRegistry }, { getDefaultJobQueue }, { NATIONAL_NFSE_REFRESH_JOB_NAME }] =
-    await Promise.all([
-      import("./job.registry.js"),
-      import("./job.queue.js"),
-      import("../../modules/fiscal/national-nfse-refresh.job.js"),
-    ]);
+  const [
+    { createDefaultJobRegistry },
+    { getDefaultJobQueue },
+    { NATIONAL_NFSE_REFRESH_JOB_NAME },
+    { NATIONAL_NFSE_DISPATCH_JOB_NAME },
+  ] = await Promise.all([
+    import("./job.registry.js"),
+    import("./job.queue.js"),
+    import("../../modules/fiscal/national-nfse-refresh.job.js"),
+    import("../../modules/fiscal/national-nfse-dispatch.job.js"),
+  ]);
   const queue = injectedQueue ?? getDefaultJobQueue();
-  const enqueueTick = async (options?: { readonly delayMs: number }) => {
+  const enqueueRefreshTick = async (options?: { readonly delayMs: number }) => {
     await queue.enqueue(NATIONAL_NFSE_REFRESH_JOB_NAME, {}, options);
   };
-  const registry = createDefaultJobRegistry({
-    channelEnabled: () => refresh.channelEnabled(),
-    listActiveOrganizations: () => refresh.listActiveOrganizations(),
-    refreshNextDue: (tenantId) => refresh.refreshNextDue(tenantId),
-    scheduleNextCycle: enqueueTick,
-  });
-  return { workerOptions: { queue, registry }, enqueueTick };
+  const enqueueDispatchTick = async (options?: { readonly delayMs: number }) => {
+    // O finally já agenda o sucessor quando o processamento falha.
+    await queue.enqueue(NATIONAL_NFSE_DISPATCH_JOB_NAME, {}, { ...options, maxAttempts: 1 });
+  };
+  const registry = createDefaultJobRegistry(
+    refresh && {
+      channelEnabled: () => refresh.channelEnabled(),
+      listActiveOrganizations: () => refresh.listActiveOrganizations(),
+      refreshNextDue: (tenantId) => refresh.refreshNextDue(tenantId),
+      scheduleNextCycle: enqueueRefreshTick,
+    },
+    dispatch && {
+      channelEnabled: () => dispatch.channelEnabled(),
+      listActiveOrganizations: () => dispatch.listActiveOrganizations(),
+      dispatchNextPendingNationalNfse: (tenantId) => dispatch.dispatchNextPendingNationalNfse(tenantId),
+      resolveStalledNationalNfseDispatch: (tenantId) => dispatch.resolveStalledNationalNfseDispatch(tenantId),
+      scheduleNextCycle: enqueueDispatchTick,
+    },
+  );
+  return {
+    workerOptions: { queue, registry },
+    enqueueInitialTicks: async () => {
+      if (refresh) await enqueueRefreshTick();
+      if (dispatch) await enqueueDispatchTick();
+    },
+  };
 }
 
 export async function startJobWorkerIfEnabled(
@@ -165,8 +193,11 @@ export async function startJobWorkerIfEnabled(
   const modules = options.modules ?? (await loadJobWorkerModules());
   const nationalNfseEnabled = options.nationalNfseEnabled ?? env.NFSE_NATIONAL_ENABLED;
   const refresh = options.nationalNfseRefresh;
-  const nationalNfse = nationalNfseEnabled && refresh && (await refresh.channelEnabled())
-    ? await prepareNationalNfseRefresh(refresh, options.queue)
+  const dispatch = options.nationalNfseDispatch;
+  const readyRefresh = nationalNfseEnabled && refresh && (await refresh.channelEnabled()) ? refresh : undefined;
+  const readyDispatch = nationalNfseEnabled && dispatch && (await dispatch.channelEnabled()) ? dispatch : undefined;
+  const nationalNfse = readyRefresh || readyDispatch
+    ? await prepareNationalNfseJobs(readyRefresh, readyDispatch, options.queue)
     : undefined;
   const worker = modules.startWorker(nationalNfse?.workerOptions);
 
@@ -210,7 +241,7 @@ export async function startJobWorkerIfEnabled(
   await modules.enqueueInitialCloudAllocationImportCatchUp();
   // B-COMISSAO-MOTOR (F3) — 1º tick da varredura do motor de comissão (auto-reenfileirante 60 s).
   await modules.enqueueInitialCommissionsReconcileScan();
-  await nationalNfse?.enqueueTick();
+  await nationalNfse?.enqueueInitialTicks();
   logger.info({ pollIntervalMs: 1000 }, "In-process job worker started (JOBS_WORKER_ENABLED).");
 
   return { started: true, worker, ...(heartbeat ? { heartbeat } : {}) };
