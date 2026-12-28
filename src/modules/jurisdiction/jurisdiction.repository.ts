@@ -19,12 +19,17 @@ export type DecideDailyLink = (
   current?: JurisdictionProfile,
 ) => Promise<{ readonly serviceId?: string }>;
 
+export type PrepareProfileUpdate = (
+  current: JurisdictionProfile,
+  load: () => Promise<DailyPricing>,
+) => Promise<{ readonly input: UpdateJurisdictionProfileInput; readonly serviceId?: string }>;
+
 export interface JurisdictionRepository {
   dailyPricing(tenantId: string): Promise<DailyPricing>;
   createProfile(input: CreateJurisdictionProfileInput, decide?: DecideDailyLink): Promise<JurisdictionProfile>;
   listProfiles(input: ListJurisdictionProfileInput): Promise<ListJurisdictionProfileResult>;
   findProfileById(tenantId: string, profileId: string): Promise<JurisdictionProfile | undefined>;
-  updateProfile(input: UpdateJurisdictionProfileInput, decide?: DecideDailyLink): Promise<ProfileUpdateResult | undefined>;
+  updateProfile(input: UpdateJurisdictionProfileInput, prepare?: PrepareProfileUpdate): Promise<ProfileUpdateResult | undefined>;
 
   reset?(): void;
 }
@@ -105,13 +110,15 @@ export class InMemoryJurisdictionRepository implements JurisdictionRepository {
     return profile?.tenantId === tenantId ? profile : undefined;
   }
 
-  async updateProfile(input: UpdateJurisdictionProfileInput, decide?: DecideDailyLink): Promise<ProfileUpdateResult | undefined> {
-    return getMemoryServiceCatalogRepositoryForTests().withTenantLock(input.tenantId, () => this.updateLocked(input, decide));
+  async updateProfile(input: UpdateJurisdictionProfileInput, prepare?: PrepareProfileUpdate): Promise<ProfileUpdateResult | undefined> {
+    return getMemoryServiceCatalogRepositoryForTests().withTenantLock(input.tenantId, () => this.updateLocked(input, prepare));
   }
 
-  private async updateLocked(input: UpdateJurisdictionProfileInput, decide?: DecideDailyLink): Promise<ProfileUpdateResult | undefined> {
-    const current = await this.findProfileById(input.tenantId, input.profileId);
+  private async updateLocked(target: UpdateJurisdictionProfileInput, prepare?: PrepareProfileUpdate): Promise<ProfileUpdateResult | undefined> {
+    const current = await this.findProfileById(target.tenantId, target.profileId);
     if (!current) return undefined;
+    const prepared = await prepare?.(current, () => this.dailyPricing(target.tenantId));
+    const input = prepared?.input ?? target;
 
     if (input.name !== undefined && input.name !== current.name) {
       if (this.hasName(current.tenantId, input.name)) {
@@ -119,10 +126,9 @@ export class InMemoryJurisdictionRepository implements JurisdictionRepository {
       }
     }
 
-    const link = await decide?.(() => this.dailyPricing(input.tenantId), current);
     const updated: JurisdictionProfile = {
       ...current,
-      dailyServiceCatalogId: link?.serviceId ?? current.dailyServiceCatalogId,
+      dailyServiceCatalogId: prepared?.serviceId ?? current.dailyServiceCatalogId,
       appliesToAllYards: input.appliesToAllYards ?? current.appliesToAllYards,
       yardIds: input.yardIds ?? current.yardIds,
       name: input.name ?? current.name,

@@ -100,14 +100,14 @@ function rejected(statusCode: number, reason: string, message?: string) {
   };
 }
 
-async function entered(tenantId: string, dailyServiceCatalogId?: string, storedProfileId?: string) {
+async function entered(tenantId: string, dailyServiceCatalogId?: string, storedProfileId?: string, storedYardId?: string) {
   const repo = getMemoryImpoundRepositoryForTests();
   const profileId = storedProfileId ?? randomUUID();
-  const yardId = randomUUID();
-  getMemoryBranchRepositoryForTests().registerYardForTests(tenantId, yardId);
+  const yardId = storedYardId ?? randomUUID();
+  if (!storedYardId) getMemoryBranchRepositoryForTests().registerYardForTests(tenantId, yardId);
   if (!storedProfileId) repo.setEntryPricingProfileForTests(tenantId, profileId, { scope: "PUBLIC_AGREEMENT", dailyServiceCatalogId });
   const process = await repo.openFromRemovalAtomic({
-    tenantId, profileId, serviceOrderId: randomUUID(), originAuthority: "Autoridade de teste",
+    tenantId, profileId, yardId: storedYardId, serviceOrderId: randomUUID(), originAuthority: "Autoridade de teste",
     unidentifiedReason: "Aguardando vistoria", completedAt: enteredAt,
   });
   await repo.applyTransition({
@@ -124,10 +124,15 @@ async function entered(tenantId: string, dailyServiceCatalogId?: string, storedP
 test("todo consumidor da diária usa o seletor", async () => {
   const who = actor();
   const daily = await service(who.tenantId, "Serviço");
-  const { tariff } = await price(who.tenantId, daily.id, 40);
-  await price(who.tenantId, daily.id, 95, { scope: "PUBLIC_AGREEMENT" }, "UNIT");
+  const branchId = randomUUID();
+  const yard = await getMemoryYardRepositoryForTests().createYard({
+    tenantId: who.tenantId, name: "Pátio do convênio", address: "Endereço de teste", timezone: "UTC", branchId,
+  });
+  await price(who.tenantId, daily.id, 65);
+  const { tariff } = await price(who.tenantId, daily.id, 40, { branchId });
+  await price(who.tenantId, daily.id, 95, { branchId, scope: "PUBLIC_AGREEMENT" }, "UNIT");
   const profile = await profiles.create(who, profileBody);
-  const flow = await entered(who.tenantId, daily.id, profile.id);
+  const flow = await entered(who.tenantId, daily.id, profile.id, yard.id);
   const charging = createMemoryChargeService();
   const now = new Date(enteredAt.getTime() + 3 * DAY);
   const preview = await new ImpoundService(flow.repo).previewEntryCharges(who, {
@@ -144,10 +149,10 @@ test("todo consumidor da diária usa o seletor", async () => {
   assert.deepEqual(lines.map((line) => line.unitAmount), ["40.00", "40.00", "40.00"]);
   const { createMemoryResolveTariff } = await import("../src/modules/tariffs/tariff-resolution.js");
   const keys = await resolveBillableFiscalKeys(who.tenantId, {
-    id: flow.yardId, name: "Pátio", branchId: null, cityIbgeCode: null, active: true,
+    id: flow.yardId, name: "Pátio", branchId, cityIbgeCode: null, active: true,
   }, {
     items: [{ id: daily.id, name: daily.name, active: true }],
-    contexts: [{ dailyServiceCatalogId: daily.id, scope: "PUBLIC_AGREEMENT", vehicleCategory: "CAR" }],
+    contexts: [{ dailyServiceCatalogId: daily.id, branchId, scope: "PUBLIC_AGREEMENT", vehicleCategory: "CAR" }],
     historical: [],
     resolveTariff: createMemoryResolveTariff(),
   }, enteredAt);
@@ -314,4 +319,23 @@ test("opções de diária só para quem edita, e a troca é auditada", async () 
   await assert.rejects(limited.update(who, created.id, { daily_service_catalog_id: newService.id }), rejected(403, "org_scope_forbidden"));
   const updated = await profiles.updateWithChanges(who, created.id, { daily_service_catalog_id: newService.id });
   assert.deepEqual(updated.changes.daily_service_catalog_id, { from: oldService.id, to: newService.id });
+});
+
+test("PATCH decide com o perfil relido na unidade de escrita", async () => {
+  const who = actor();
+  const daily = await service(who.tenantId, "Diária");
+  await price(who.tenantId, daily.id, 40);
+  const created = await profiles.create(who, profileBody);
+  const repo = getMemoryJurisdictionRepositoryForTests();
+  const wrapped = new Proxy(repo, {
+    get(target, property) {
+      if (property === "findProfileById") {
+        return async () => { throw new Error("leitura fora da unidade de escrita"); };
+      }
+      const member = Reflect.get(target, property);
+      return typeof member === "function" ? member.bind(target) : member;
+    },
+  });
+  const subject = new JurisdictionService(wrapped, { listByUserForTenant: async () => [{ scope_type: "ORGANIZATION" }] });
+  assert.equal((await subject.update(who, created.id, { owner_notif_days: 14 })).ownerNotifDays, 14);
 });

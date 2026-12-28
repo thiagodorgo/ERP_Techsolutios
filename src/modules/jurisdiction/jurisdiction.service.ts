@@ -163,43 +163,50 @@ export class JurisdictionService {
   // auditoria do PATCH registrar campo a campo.
   async updateWithChanges(actor: JurisdictionActorContext, profileId: string, body: RawRecord): Promise<ProfileUpdateResult> {
     if (!canAccessScopedResource(await this.resolveWriteScope(actor), {})) throw orgScopeForbidden(); // segrecorte:F10d:update predicate
-    const current = await this.get(actor, profileId);
-    const hasApplication = body.applies_to_all_yards !== undefined || body.appliesToAllYards !== undefined || body.yard_ids !== undefined || body.yardIds !== undefined;
-    const application = hasApplication ? parseApplication(
-      body.applies_to_all_yards ?? body.appliesToAllYards ?? current.appliesToAllYards,
-      body.yard_ids ?? body.yardIds ?? current.yardIds,
-    ) : undefined;
-    // B-LEG-M03-03a (R-6) — valida a combinação RESULTANTE (entrada explícita ?? valor atual): as regras de
-    // data só com DATE_BASED e nunca as duas juntas. Trocar o modelo sem desligar a regra também cai aqui.
-    const nextDailyModel = parseOptionalDailyModel(body.daily_model ?? body.dailyModel);
-    const nextMidnightRule = readOptionalBoolean(body.daily_date_midnight_rule ?? body.dailyDateMidnightRule);
-    const nextOvernightRule = readOptionalBoolean(body.daily_date_overnight_rule ?? body.dailyDateOvernightRule);
-    assertDailyDateRules(
-      nextDailyModel ?? current.dailyModel,
-      nextMidnightRule ?? current.dailyDateMidnightRule,
-      nextOvernightRule ?? current.dailyDateOvernightRule,
-    );
-    const onlyDeactivate = body.active === false && Object.keys(body).every((key) => key === "active");
-    const updated = await this.repository.updateProfile({
-      ...application,
+    const identity = {
       tenantId: actor.tenantId,
       profileId: parseRequiredUuid(profileId, "profileId"),
-      name: body.name === undefined ? undefined : parseOptionalName(body.name),
-      scope: parseOptionalScope(body.scope),
-      ownerNotifDays: parseOptionalPositiveDeadline(body.owner_notif_days ?? body.ownerNotifDays, "ownerNotifDays"),
-      noticeEdictDay: parseOptionalPositiveDeadline(body.notice_edict_day ?? body.noticeEdictDay, "noticeEdictDay"),
-      auctionEligibleDay: parseOptionalPositiveDeadline(body.auction_eligible_day ?? body.auctionEligibleDay, "auctionEligibleDay"),
-      auctionEdictBusinessDays: parseOptionalPositiveDeadline(body.auction_edict_business_days ?? body.auctionEdictBusinessDays, "auctionEdictBusinessDays"),
-      dailyModel: nextDailyModel,
-      dailyCap: parseOptionalDailyCap(body.daily_cap ?? body.dailyCap),
-      dailyDateMidnightRule: nextMidnightRule,
-      dailyDateOvernightRule: nextOvernightRule,
-      entryCompositionRequired: readOptionalBoolean(body.entry_composition_required ?? body.entryCompositionRequired),
-      releaseRequirements: parseOptionalReleaseRequirements(body.release_requirements ?? body.releaseRequirements),
-      notes: parseOptionalNotes(body.notes),
-      active: readOptionalBoolean(body.active),
       updatedBy: actor.userId,
-    }, onlyDeactivate ? undefined : decideDailyServiceLink(actor.tenantId, body, undefined, application));
+    };
+    const onlyDeactivate = body.active === false && Object.keys(body).every((key) => key === "active");
+    const updated = onlyDeactivate
+      ? await this.repository.updateProfile({ ...identity, active: false })
+      : await this.repository.updateProfile(identity, async (current, load) => {
+          const hasApplication = body.applies_to_all_yards !== undefined || body.appliesToAllYards !== undefined || body.yard_ids !== undefined || body.yardIds !== undefined;
+          const application = hasApplication ? parseApplication(
+            body.applies_to_all_yards ?? body.appliesToAllYards ?? current.appliesToAllYards,
+            body.yard_ids ?? body.yardIds ?? current.yardIds,
+          ) : undefined;
+          // As regras de data são validadas com a configuração relida sob a trava do perfil.
+          const nextDailyModel = parseOptionalDailyModel(body.daily_model ?? body.dailyModel);
+          const nextMidnightRule = readOptionalBoolean(body.daily_date_midnight_rule ?? body.dailyDateMidnightRule);
+          const nextOvernightRule = readOptionalBoolean(body.daily_date_overnight_rule ?? body.dailyDateOvernightRule);
+          assertDailyDateRules(
+            nextDailyModel ?? current.dailyModel,
+            nextMidnightRule ?? current.dailyDateMidnightRule,
+            nextOvernightRule ?? current.dailyDateOvernightRule,
+          );
+          const input = {
+            ...identity,
+            ...application,
+            name: body.name === undefined ? undefined : parseOptionalName(body.name),
+            scope: parseOptionalScope(body.scope),
+            ownerNotifDays: parseOptionalPositiveDeadline(body.owner_notif_days ?? body.ownerNotifDays, "ownerNotifDays"),
+            noticeEdictDay: parseOptionalPositiveDeadline(body.notice_edict_day ?? body.noticeEdictDay, "noticeEdictDay"),
+            auctionEligibleDay: parseOptionalPositiveDeadline(body.auction_eligible_day ?? body.auctionEligibleDay, "auctionEligibleDay"),
+            auctionEdictBusinessDays: parseOptionalPositiveDeadline(body.auction_edict_business_days ?? body.auctionEdictBusinessDays, "auctionEdictBusinessDays"),
+            dailyModel: nextDailyModel,
+            dailyCap: parseOptionalDailyCap(body.daily_cap ?? body.dailyCap),
+            dailyDateMidnightRule: nextMidnightRule,
+            dailyDateOvernightRule: nextOvernightRule,
+            entryCompositionRequired: readOptionalBoolean(body.entry_composition_required ?? body.entryCompositionRequired),
+            releaseRequirements: parseOptionalReleaseRequirements(body.release_requirements ?? body.releaseRequirements),
+            notes: parseOptionalNotes(body.notes),
+            active: readOptionalBoolean(body.active),
+          };
+          const link = await decideDailyServiceLink(actor.tenantId, body, undefined, application)(load, current);
+          return { input, ...link };
+        });
     if (!updated) {
       throw new JurisdictionError(404, "JURISDICTION_NOT_FOUND", "not_found", "Jurisdiction profile was not found.");
     }

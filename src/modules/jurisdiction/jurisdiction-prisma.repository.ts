@@ -3,7 +3,7 @@ import type { Prisma, PrismaClient } from "@prisma/client";
 import { withTenantRls } from "../../database/rls.js";
 import { acquirePricingLock } from "../price-tables/pricing-lock.js";
 import { loadDailyPricing, type DailyPricing } from "../tariffs/daily-coverage.js";
-import type { DecideDailyLink, JurisdictionRepository } from "./jurisdiction.repository.js";
+import type { DecideDailyLink, JurisdictionRepository, PrepareProfileUpdate } from "./jurisdiction.repository.js";
 import type {
   CreateJurisdictionProfileInput,
   DailyCap,
@@ -94,26 +94,27 @@ export class PrismaJurisdictionRepository implements JurisdictionRepository {
     return profile ? this.withApplication(mapProfile(profile)) : undefined;
   }
 
-  async updateProfile(input: UpdateJurisdictionProfileInput, decide?: DecideDailyLink): Promise<ProfileUpdateResult | undefined> {
+  async updateProfile(target: UpdateJurisdictionProfileInput, prepare?: PrepareProfileUpdate): Promise<ProfileUpdateResult | undefined> {
     try {
-      if (decide) await this.lockDailyServices(input.tenantId);
+      if (prepare) await this.lockDailyServices(target.tenantId);
       const locked = await this.client.$queryRaw<Array<{ id: string }>>`
         SELECT id FROM jurisdiction_profiles
-        WHERE tenant_id = ${input.tenantId}::uuid AND id = ${input.profileId}::uuid
+        WHERE tenant_id = ${target.tenantId}::uuid AND id = ${target.profileId}::uuid
         FOR NO KEY UPDATE
       `;
       if (!locked[0]) return undefined;
-      const beforeRecord = await this.client.jurisdictionProfile.findFirst({ where: { tenant_id: input.tenantId, id: input.profileId } });
+      const beforeRecord = await this.client.jurisdictionProfile.findFirst({ where: { tenant_id: target.tenantId, id: target.profileId } });
       if (!beforeRecord) return undefined;
       const before = await this.withApplication(mapProfile(beforeRecord));
-      const link = await decide?.(() => this.dailyPricing(input.tenantId), before);
+      const prepared = await prepare?.(before, () => this.dailyPricing(target.tenantId));
+      const input = prepared?.input ?? target;
       const all = input.appliesToAllYards ?? before.appliesToAllYards;
       const yards = input.yardIds ?? before.yardIds;
       if (!all && yards.length === 0) throw new JurisdictionError(422, "JURISDICTION_INVALID", "jurisdiction_scope_required", "Selecione os pátios de aplicação ou marque todos os pátios.");
       const updated = await this.client.jurisdictionProfile.updateManyAndReturn({
         where: { tenant_id: input.tenantId, id: input.profileId },
         data: compact({
-          daily_service_catalog_id: link?.serviceId,
+          daily_service_catalog_id: prepared?.serviceId,
           name: input.name,
           scope: input.scope,
           owner_notif_days: input.ownerNotifDays,
@@ -182,8 +183,8 @@ export class RlsPrismaJurisdictionRepository implements JurisdictionRepository {
     return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaJurisdictionRepository(tx).findProfileById(tenantId, profileId));
   }
 
-  updateProfile(input: UpdateJurisdictionProfileInput, decide?: DecideDailyLink): Promise<ProfileUpdateResult | undefined> {
-    return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaJurisdictionRepository(tx).updateProfile(input, decide));
+  updateProfile(input: UpdateJurisdictionProfileInput, prepare?: PrepareProfileUpdate): Promise<ProfileUpdateResult | undefined> {
+    return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaJurisdictionRepository(tx).updateProfile(input, prepare));
   }
 }
 

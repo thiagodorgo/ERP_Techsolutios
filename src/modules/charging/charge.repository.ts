@@ -1045,16 +1045,16 @@ export class InMemoryChargeRepository implements ChargeRepository {
       ? await getMemoryBranchRepositoryForTests().findYardBranchId(tenantId, process.yardId)
       : undefined;
     const entryYardId = this.impound.findEntryYardFromHistory?.(tenantId, processId);
-    const entryYard = entryYardId
-      ? await (await import("../yard/yard.service.js")).getMemoryYardRepositoryForTests().findYardById(tenantId, entryYardId)
+    const entryYard = entryYardId ?? process.yardId;
+    const yardAtEntry = entryYard
+      ? await (await import("../yard/yard.service.js")).getMemoryYardRepositoryForTests().findYardById(tenantId, entryYard)
       : undefined;
-    const entryBranchId = entryYardId
-      ? entryYard?.branchId || (await getMemoryBranchRepositoryForTests().findYardBranchId(tenantId, entryYardId)) || null
-      : branchId || null;
+    const branchAtEntry = entryYardId ? await getMemoryBranchRepositoryForTests().findYardBranchId(tenantId, entryYardId) : branchId;
+    const entryBranchId = yardAtEntry?.branchId || branchAtEntry || null;
     // Sem mapa do antigo semeado = processo comum (a MESMA regra do Prisma: decideLegacyChargeBasis).
     const conference = this.legacyConference.get(`${tenantId}:${processId}`);
     const legacyBasis = decideLegacyChargeBasis(conference?.legacyMapped || conference?.promotedFromArchive ? 1 : 0, conference?.latest ?? null, conference?.paidOn ?? null);
-    const timezone = this.timezones.get(`${tenantId}:${processId}`) ?? entryYard?.timezone ?? "America/Sao_Paulo";
+    const timezone = this.timezones.get(`${tenantId}:${processId}`) ?? (entryYardId ? yardAtEntry?.timezone : undefined) ?? "America/Sao_Paulo";
     return {
       tenantId,
       processId,
