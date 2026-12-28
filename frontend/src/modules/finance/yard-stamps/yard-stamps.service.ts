@@ -1,4 +1,6 @@
 import { apiData, apiRequest } from "../../../services/api/client";
+import { listCustomersFromApi } from "../../registry/customers/customers.service";
+import { listSuppliersFromApi } from "../../registry/suppliers/suppliers.service";
 import { getCheque } from "../cheques/cheques.service";
 import type { Cheque } from "../cheques/cheques.types";
 import { adaptFinancialEntryResponse } from "../entries/financial-entries.adapter";
@@ -7,8 +9,10 @@ import { adaptFinancialTitleResponse, getTitleSourceLabel } from "../titles/fina
 import type { FinancialTitle } from "../titles/financial-titles.types";
 import type {
   ApplyResult,
+  PendingFilters,
   PendingRefsPage,
   PendingTotal,
+  StampAmounts,
   StampBatch,
   StampBatchesPage,
   StampBatchItem,
@@ -41,9 +45,22 @@ const isType = (value: unknown): value is StampRecordType => value === "title" |
 
 export const recordKey = (ref: StampRecordRef) => `${ref.type}:${ref.recordId}`;
 
-/** Quantos e quanto está sem pátio por tipo, na organização ou em uma conta. A soma é do servidor. */
-export async function getPendingTotals(context: YardStampsApiContext, accountId: string | null): Promise<readonly PendingTotal[]> {
-  const data = await apiData<unknown>(`${BASE}/pending${accountId === null ? "" : `?account_id=${encodeURIComponent(accountId)}`}`, context);
+export const NO_FILTERS: PendingFilters = { accountId: null, partyId: null, from: null, to: null };
+export const hasFilters = (filters: PendingFilters) => Object.values(filters).some((value) => value !== null);
+
+function filterQuery(filters: PendingFilters): URLSearchParams {
+  const query = new URLSearchParams();
+  if (filters.accountId) query.set("account_id", filters.accountId);
+  if (filters.partyId) query.set("party_id", filters.partyId);
+  if (filters.from) query.set("from", filters.from);
+  if (filters.to) query.set("to", filters.to);
+  return query;
+}
+
+/** Quantos e quanto está sem pátio por tipo, com os filtros pedidos. A conta e a soma são do servidor. */
+export async function getPendingTotals(context: YardStampsApiContext, filters: PendingFilters = NO_FILTERS): Promise<readonly PendingTotal[]> {
+  const query = filterQuery(filters).toString();
+  const data = await apiData<unknown>(`${BASE}/pending${query ? `?${query}` : ""}`, context);
   return list(data).flatMap((item) => {
     const row = raw(item);
     return isType(row.origin) ? [{ type: row.origin, count: int(row.count), amount: int(row.amountCents) / 100 }] : [];
@@ -59,11 +76,27 @@ function toRefs(value: unknown): StampRecordRef[] {
 }
 
 /** Uma página da fila: o que está sem pátio e ainda não foi decidido. */
-export async function listPendingRefs(context: YardStampsApiContext, type: StampRecordType | null, offset: number): Promise<PendingRefsPage> {
-  const query = `view=records&limit=${PENDING_PAGE}&offset=${offset}${type === null ? "" : `&type=${type}`}`;
+export async function listPendingRefs(context: YardStampsApiContext, type: StampRecordType | null, offset: number, filters: PendingFilters = NO_FILTERS): Promise<PendingRefsPage> {
+  const query = filterQuery(filters);
+  query.set("view", "records");
+  query.set("limit", String(PENDING_PAGE));
+  query.set("offset", String(offset));
+  if (type !== null) query.set("type", type);
   const data = raw(await apiData<unknown>(`${BASE}/pending?${query}`, context));
   if (!Array.isArray(data.records)) throw new Error("invalid_pending_records_response");
   return { refs: toRefs(data.records), nextOffset: typeof data.nextOffset === "number" ? data.nextOffset : null };
+}
+
+/** Centavos do servidor em reais; nulo quando o valor não está disponível. */
+const money = (value: unknown): number | null => (typeof value === "number" && Number.isFinite(value) ? value / 100 : null);
+
+function toAmounts(value: unknown, items: readonly StampRecordRef[]): StampAmounts | null {
+  const data = raw(value);
+  if (!data.title || !data.entry || !data.cheque) return null;
+  const count = new Map<StampRecordType, Set<string>>([["title", new Set()], ["entry", new Set()], ["cheque", new Set()]]);
+  for (const item of items) count.get(item.type)?.add(item.recordId);
+  const of = (type: StampRecordType) => ({ amount: int(raw(data[type]).amountCents) / 100, unavailable: int(raw(data[type]).unavailableCount), count: count.get(type)?.size ?? 0 });
+  return { title: of("title"), entry: of("entry"), cheque: of("cheque") };
 }
 
 function toDraft(value: unknown): StampDraft {
@@ -75,7 +108,6 @@ function toDraft(value: unknown): StampDraft {
     const familyId = str(row.familyId);
     const items = toRefs(row.items);
     if (!familyId || items.length === 0) return [];
-    const cents = int(row.amountCents);
     return [
       {
         familyId,
@@ -84,24 +116,27 @@ function toDraft(value: unknown): StampDraft {
         origin: row.origin as StampFamily["origin"],
         processId: str(raw(row.proof).processId),
         items,
-        amount: cents === 0 ? null : cents / 100,
+        amount: money(row.amountCents),
         accountId: str(row.accountId),
         occurredAt: str(row.occurredAt),
       },
     ];
   });
-  return { batchId, families };
+  return { batchId, families, amounts: toAmounts(data.amountsByType, families.flatMap((family) => family.items)) };
 }
 
-/** Simula: o servidor monta o lote com o que tem origem certa. Nenhum registro muda. */
-export async function simulateCertain(context: YardStampsApiContext): Promise<StampDraft> {
-  return toDraft(await apiData<unknown>(`${BASE}/batches`, { ...context, method: "POST", body: { mode: "certain" } }));
+/** Simula: o servidor monta o lote com o que tem origem certa. Nenhum registro muda. `actionId` é a chave de repetição:
+ *  o mesmo pedido repetido com ela devolve o mesmo rascunho. */
+export async function simulateCertain(context: YardStampsApiContext, actionId: string): Promise<StampDraft> {
+  return toDraft(await apiData<unknown>(`${BASE}/batches`, { ...context, method: "POST", body: { mode: "certain", client_action_id: actionId } }));
 }
 
 /** Simula a escolha à mão. `yardId` nulo = geral da empresa. O servidor junta sozinho os registros ligados. */
-export async function simulateManual(context: YardStampsApiContext, records: readonly StampRecordRef[], yardId: string | null): Promise<StampDraft> {
+export async function simulateManual(context: YardStampsApiContext, records: readonly StampRecordRef[], yardId: string | null, reason: string, actionId: string): Promise<StampDraft> {
   const body = {
     mode: "manual",
+    manual_reason: reason,
+    client_action_id: actionId,
     records: records.map((record) => ({ type: record.type, record_id: record.recordId, yard_id: yardId })),
   };
   return toDraft(await apiData<unknown>(`${BASE}/batches`, { ...context, method: "POST", body }));
@@ -141,6 +176,7 @@ export async function listStampBatches(context: YardStampsApiContext, offset: nu
         status: row.status === "undone" ? "undone" : "applied",
         appliedAt: str(row.appliedAt),
         appliedBy: str(row.appliedBy),
+        manualReason: str(row.manualReason),
         countsByYard: list(row.countsByYard).map((count) => ({ yardId: str(raw(count).yardId), count: int(raw(count).count) })),
       },
     ];
@@ -152,17 +188,20 @@ export async function getStampBatch(context: YardStampsApiContext, batchId: stri
   const data = raw(await apiData<unknown>(`${BASE}/batches/${encodeURIComponent(batchId)}`, context));
   const id = str(data.id);
   if (!id) throw new Error("invalid_stamp_batch_response");
+  const items = list(data.items).flatMap((item): StampBatchItem[] => {
+    const row = raw(item);
+    const recordId = str(row.recordId);
+    if (!isType(row.type) || !recordId) return [];
+    return [{ type: row.type, recordId, familyId: str(row.familyId) ?? recordId, yardId: str(row.proposedYardId), status: row.status as StampBatchItem["status"] }];
+  });
   return {
     id,
     mode: data.mode === "manual" ? "manual" : "certain",
     status: data.status === "applied" || data.status === "undone" ? data.status : "draft",
     appliedAt: str(data.appliedAt),
-    items: list(data.items).flatMap((item): StampBatchItem[] => {
-      const row = raw(item);
-      const recordId = str(row.recordId);
-      if (!isType(row.type) || !recordId) return [];
-      return [{ type: row.type, recordId, familyId: str(row.familyId) ?? recordId, yardId: str(row.proposedYardId), status: row.status as StampBatchItem["status"] }];
-    }),
+    manualReason: str(data.manualReason),
+    amounts: toAmounts(data.amountsByType, items),
+    items,
   };
 }
 
@@ -223,6 +262,8 @@ const MESSAGES: Readonly<Record<string, string>> = {
   yard_stamp_timeout: "O servidor demorou demais. Tente de novo: o que já foi marcado não se repete.",
   undo_reason_required: "Escreva o motivo, com pelo menos 10 letras.",
   organization_scope_required: "Só quem vê a organização inteira pode usar esta tela.",
+  manual_reason_required: "Escreva o motivo, de 10 a 1.000 letras, em uma linha só.",
+  idempotency_conflict: "Este pedido já tinha sido feito com outros dados. Confira de novo.",
 };
 
 export function stampErrorMessage(error: unknown): string {
@@ -238,33 +279,26 @@ export function isStampConflict(error: unknown): boolean {
   return (error as { status?: unknown } | null)?.status === 409 || stampErrorReason(error) === "batch_not_found";
 }
 
-// ── Motivo da escolha à mão ──────────────────────────────────────────────────────────────────────
-// O servidor ainda não guarda o motivo da escolha à mão. Ele fica neste navegador, por organização e pessoa, e a tela
-// diz isso. Os lotes vêm todos do servidor.
+// ── Pessoa (filtro) ──────────────────────────────────────────────────────────────────────────────
 
-const STORE = "financeiro.sem-patio.lotes";
-const MAX_REASONS = 30;
+export type PersonOption = { readonly id: string; readonly name: string; readonly kind: "Cliente" | "Fornecedor"; readonly document: string | null };
+export const PERSON_SEARCH_LIMIT = 20;
 
-type ChoiceReason = { readonly id: string; readonly reason: string };
-
-function readReasons(scope: string): readonly ChoiceReason[] {
-  try {
-    return list(JSON.parse(window.localStorage.getItem(`${STORE}.${scope}`) ?? "[]")).flatMap((item) => {
-      const id = str(raw(item).id);
-      const reason = str(raw(item).reason);
-      return id && reason ? [{ id, reason }] : [];
-    });
-  } catch {
-    return [];
-  }
-}
-
-export const readChoiceReason = (scope: string, batchId: string): string | null => readReasons(scope).find((item) => item.id === batchId)?.reason ?? null;
-
-export function rememberChoiceReason(scope: string, id: string, reason: string): void {
-  try {
-    window.localStorage.setItem(`${STORE}.${scope}`, JSON.stringify([{ id, reason }, ...readReasons(scope).filter((item) => item.id !== id)].slice(0, MAX_REASONS)));
-  } catch {
-    // Sem espaço no navegador: só o motivo se perde; o lote está no servidor.
-  }
+/** Busca no cadastro quem pode estar no título: clientes e fornecedores, conforme o que o perfil pode ler. */
+export async function searchPeople(
+  context: YardStampsApiContext,
+  search: string,
+  allowed: { readonly customers: boolean; readonly suppliers: boolean },
+): Promise<{ readonly people: readonly PersonOption[]; readonly more: boolean }> {
+  const filters = { search, isActive: "all" as const, limit: PERSON_SEARCH_LIMIT };
+  const [customers, suppliers] = await Promise.all([
+    allowed.customers ? listCustomersFromApi(context, filters) : null,
+    allowed.suppliers ? listSuppliersFromApi(context, filters) : null,
+  ]);
+  if (customers?.source === "fallback" || suppliers?.source === "fallback") throw new Error("people_unavailable");
+  const option = (kind: PersonOption["kind"]) => (item: { readonly id: string; readonly name: string; readonly document: string | null }) => ({ id: item.id, name: item.name, kind, document: item.document });
+  return {
+    people: [...(customers?.items ?? []).map(option("Cliente")), ...(suppliers?.items ?? []).map(option("Fornecedor"))],
+    more: (customers?.pagination.total ?? 0) > PERSON_SEARCH_LIMIT || (suppliers?.pagination.total ?? 0) > PERSON_SEARCH_LIMIT,
+  };
 }

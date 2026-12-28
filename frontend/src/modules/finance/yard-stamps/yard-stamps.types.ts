@@ -8,6 +8,17 @@ export type StampRecordType = "title" | "entry" | "cheque";
 export type StampOrigin = "manual_settlement" | "work_order_title" | "title_propagation" | "reversal" | "cheque_settlement";
 export type StampRecordRef = { readonly type: StampRecordType; readonly recordId: string };
 
+/** Filtros da fila que o servidor aplica às somas e à lista. Datas civis `AAAA-MM-DD`; nulo = sem filtro. */
+export type PendingFilters = {
+  readonly accountId: string | null;
+  readonly partyId: string | null;
+  readonly from: string | null;
+  readonly to: string | null;
+};
+
+/** Soma dos valores de um tipo, feita pelo servidor, e quantos registros ficaram sem valor disponível. */
+export type StampAmounts = Readonly<Record<StampRecordType, { readonly amount: number; readonly unavailable: number; readonly count: number }>>;
+
 /** Quantos registros de um tipo estão sem pátio e a soma deles, os dois contados pelo servidor. */
 export type PendingTotal = { readonly type: StampRecordType; readonly count: number; readonly amount: number };
 
@@ -20,13 +31,13 @@ export type StampFamily = {
   readonly origin: StampOrigin;
   readonly processId: string | null;
   readonly items: readonly StampRecordRef[];
-  /** `null` quando o servidor não informa o valor da família (ele manda zero). */
+  /** `null` quando o servidor não tem o valor da família. */
   readonly amount: number | null;
   readonly accountId: string | null;
   readonly occurredAt: string | null;
 };
 
-export type StampDraft = { readonly batchId: string; readonly families: readonly StampFamily[] };
+export type StampDraft = { readonly batchId: string; readonly families: readonly StampFamily[]; readonly amounts: StampAmounts | null };
 
 export type StampItemStatus = "proposed" | "excluded" | "applied" | "changed" | "undone" | "kept";
 export type StampBatchItem = StampRecordRef & {
@@ -39,6 +50,9 @@ export type StampBatch = {
   readonly mode: "certain" | "manual";
   readonly status: "draft" | "applied" | "undone";
   readonly appliedAt: string | null;
+  /** Motivo gravado da escolha à mão; nulo nos lotes de origem certa e nos anteriores ao registro. */
+  readonly manualReason: string | null;
+  readonly amounts: StampAmounts | null;
   readonly items: readonly StampBatchItem[];
 };
 
@@ -68,6 +82,7 @@ export type StampBatchSummary = {
   readonly status: "applied" | "undone";
   readonly appliedAt: string | null;
   readonly appliedBy: string | null;
+  readonly manualReason: string | null;
   readonly countsByYard: readonly { readonly yardId: string | null; readonly count: number }[];
 };
 export type StampBatchesPage = { readonly items: readonly StampBatchSummary[]; readonly total: number };

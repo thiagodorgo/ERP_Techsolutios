@@ -6,7 +6,7 @@ import { TablePager } from "../../../components/patterns";
 import { StatePanel, StatePanelAction } from "../../../components/patterns/StatePanel";
 import { formatMoney } from "../cheques/cheque-cash-impact";
 import { recordKey } from "./yard-stamps.service";
-import type { StampBatchItem, StampFamily, StampItemStatus, StampOrigin, StampRecord, StampRecordRef, StampRecordType, UndoKeptReason } from "./yard-stamps.types";
+import type { StampAmounts, StampBatchItem, StampFamily, StampItemStatus, StampOrigin, StampRecord, StampRecordRef, StampRecordType, UndoKeptReason } from "./yard-stamps.types";
 
 // B-SEG-FINANCEIRO-CARIMBO (F2) — rótulos, lista e estados da tela "Sem pátio", no molde da tela-modelo de Cheques
 // (`cheques.shared.tsx`): linha de uma altura, sem botão, que abre o detalhe logo abaixo, um por vez.
@@ -182,6 +182,24 @@ export function PagedList<T>({
         canNext={start + size < rows.length}
       />
     </>
+  );
+}
+
+/** A soma por tipo que o servidor devolve do lote. Valor que ele não tem é dito, nunca somado como zero. */
+export function AmountsByType({ amounts }: { readonly amounts: StampAmounts | null }) {
+  if (!amounts) return null;
+  const rows = (["title", "entry", "cheque"] as const).filter((type) => amounts[type].count > 0 || amounts[type].amount !== 0 || amounts[type].unavailable > 0);
+  if (rows.length === 0) return null;
+  return (
+    <ul className="sem-patio__linked" aria-label="Valores por tipo">
+      {rows.map((type) => (
+        <li key={type}>
+          <b>{TYPE_LABELS[type].many}</b>
+          {amounts[type].unavailable > 0 ? <em>{plural(amounts[type].unavailable, "sem valor disponível", "sem valor disponível")}</em> : null}
+          <span className="sem-patio__money">{formatMoney(amounts[type].amount)}</span>
+        </li>
+      ))}
+    </ul>
   );
 }
 
