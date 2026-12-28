@@ -1,0 +1,244 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import test from "node:test";
+import type { Request } from "express";
+
+import { OwnerPortalController } from "../src/modules/owner-portal/owner-portal.controller.js";
+import { OwnerPortalService } from "../src/modules/owner-portal/owner-portal.service.js";
+import { PhotoConcurrencyGuard } from "../src/modules/owner-portal/photo-concurrency-guard.js";
+import { PhotoLruCache } from "../src/modules/owner-portal/owner-portal.photo-cache.js";
+import { InMemoryPortalReleaseRequestRepository } from "../src/modules/owner-portal/index.js";
+import { InMemoryPartyRepository } from "../src/modules/parties/party.repository.js";
+import { InMemoryProcessPartyRoleRepository } from "../src/modules/parties/process-party.repository.js";
+import {
+  AntiAbuse,
+  InMemoryChallengeStore,
+  InMemoryPortalAccessLogRepository,
+  InMemoryTokenBucketStore,
+  OWNER_ANTI_ABUSE_DEFAULTS,
+  TokenBucket,
+  solveChallenge,
+} from "../src/modules/portal-shared/index.js";
+import { createMemoryImpoundService } from "../src/modules/impound/impound.service.js";
+import { createMemoryChargeService } from "../src/modules/charging/charge.service.js";
+import { createMemoryYardService } from "../src/modules/yard/yard.service.js";
+import { createMemoryJurisdictionService } from "../src/modules/jurisdiction/jurisdiction.service.js";
+import { withVehicleType } from "./helpers/tipo-de-veiculo.js";
+
+const plate = "DOC1A23";
+const cpf = "52998224725";
+const cnpj = "11222333000181";
+const ownerName = "Pessoa Exemplo";
+const sessionSecret = "test-owner-document-session-secret";
+const negative = { status: 200, body: { data: { found: false, process: null, session: null } } };
+
+async function harness(options: { minLatencyMs?: number; plateCapacity?: number } = {}) {
+  const tenantId = randomUUID();
+  const actor = { tenantId, userId: randomUUID(), roles: ["manager"], permissions: ["impound:read", "impound:create"] };
+  const impound = createMemoryImpoundService();
+  const parties = new InMemoryPartyRepository();
+  const ownerRoles = new InMemoryProcessPartyRoleRepository();
+  const accessLog = new InMemoryPortalAccessLogRepository();
+  const minLatencyMs = options.minLatencyMs ?? 0;
+  const service = new OwnerPortalService({
+    tenantId,
+    impound,
+    parties,
+    ownerRoles,
+    charge: createMemoryChargeService(),
+    yard: createMemoryYardService(),
+    jurisdiction: createMemoryJurisdictionService(),
+    releaseRequests: new InMemoryPortalReleaseRequestRepository(),
+    accessLog,
+    antiAbuse: new AntiAbuse({
+      ...OWNER_ANTI_ABUSE_DEFAULTS,
+      baseDifficulty: 1,
+      plateBucket: { capacity: options.plateCapacity ?? 20, refillTokens: 1, refillIntervalMs: 60_000 },
+    }),
+    challengeStore: new InMemoryChallengeStore(),
+    logSecret: "test-owner-document-log-secret",
+    sessionSecret,
+    minLatencyMs,
+    challengeTtlMs: 120_000,
+    photoRateLimiter: new TokenBucket(new InMemoryTokenBucketStore(), OWNER_ANTI_ABUSE_DEFAULTS.ipBucket),
+    photoConcurrencyGuard: new PhotoConcurrencyGuard(),
+    photoCache: new PhotoLruCache(),
+  });
+  const controller = new OwnerPortalController(async () => service);
+  const request = { ip: "127.0.0.1", headers: {} } as Request;
+  const process = await impound.create(actor, withVehicleType(actor, {
+    profile_id: randomUUID(),
+    origin_authority: "Órgão de Teste",
+    vehicle_plate: plate,
+    vehicle_renavam: "12345678901",
+    vehicle_brand: "VW",
+    vehicle_model: "Gol",
+    vehicle_color: "Prata",
+    owner_name: "Nome Legado",
+    removal_document_number: "REM-2026-0001",
+    yard_id: randomUUID(),
+  }));
+
+  async function addOwner(
+    documentKey: string | undefined,
+    documentType: "CPF" | "CNPJ" | "NONE" = documentKey === undefined ? "NONE" : "CPF",
+  ) {
+    const party = await parties.create({
+      tenantId,
+      kind: documentType === "CNPJ" ? "COMPANY" : "PERSON",
+      displayName: ownerName,
+      documentType,
+      documentKey,
+      identityConfidence: "CONFIRMED",
+      isActive: true,
+      documents: [],
+      contacts: [],
+      kinds: [],
+    });
+    return ownerRoles.create({
+      tenantId,
+      processId: process.id,
+      partyId: party.id,
+      role: "OWNER",
+      source: "manual",
+      snapshot: {
+        displayName: "Nome Histórico",
+        documentType,
+        documentKey,
+        documents: [],
+        contacts: [],
+        recordedAt: new Date().toISOString(),
+      },
+    });
+  }
+
+  async function payload(ownerDocument: string, queriedPlate = plate) {
+    const issued = await service.challenge({ ip: request.ip! });
+    assert.equal(issued.kind, "issued");
+    const { challengeId, salt, difficulty } = issued.challenge;
+    return { plate: queriedPlate, ownerDocument, challengeId, solution: solveChallenge(salt, difficulty) };
+  }
+
+  function lookup(body: Record<string, unknown>) {
+    return controller.lookup({ ...request, body } as Request).then((result) => ({
+      ...result,
+      body: result.body as { data?: { found: boolean; process: Record<string, unknown>; session: string } },
+    }));
+  }
+
+  return {
+    addOwner,
+    accessLog,
+    lookup,
+    payload,
+    process,
+    service,
+    ip: request.ip!,
+    endOwner: (id: string) => ownerRoles.end(tenantId, id),
+  };
+}
+
+test("T-01 consulta por CPF e CNPJ e emite sessão", async () => {
+  for (const [documentKey, documentType, formatted] of [
+    [cpf, "CPF", "529.982.247-25"],
+    [cnpj, "CNPJ", "11.222.333/0001-81"],
+  ] as const) {
+    const ctx = await harness();
+    await ctx.addOwner(documentKey, documentType);
+    const result = await ctx.lookup(await ctx.payload(formatted));
+    assert.equal(result.status, 200);
+    const { data } = result.body;
+    assert.ok(data);
+    assert.equal(data.found, true);
+    assert.equal(data.session.split(".").length, 5);
+    const plain = await ctx.lookup(await ctx.payload(documentKey, "doc-1a23"));
+    assert.equal(plain.body.data?.found, true);
+    const logs = ctx.accessLog.readForTests().filter((entry) => entry.action === "LOOKUP");
+    assert.equal(logs.length, 2);
+    assert.match(logs[0].queryFingerprint ?? "", /^[a-f0-9]{64}$/);
+    assert.equal(logs[0].queryFingerprint, logs[1].queryFingerprint);
+    assert.equal(JSON.stringify(logs).includes(documentKey), false);
+  }
+});
+
+test("T-02 projeta as iniciais do cadastro atual do OWNER", async () => {
+  const ctx = await harness();
+  await ctx.addOwner(cpf);
+  const { body } = await ctx.lookup(await ctx.payload(cpf));
+  assert.equal(body.data?.process?.ownerNameMasked, "P. E.");
+});
+
+test("T-03 sucesso tem somente os campos públicos e sessão opaca", async () => {
+  const ctx = await harness();
+  await ctx.addOwner(cpf);
+  const { body } = await ctx.lookup(await ctx.payload(cpf));
+  assert.deepEqual(Object.keys(body), ["data"]);
+  assert.ok(body.data);
+  assert.deepEqual(Object.keys(body.data).sort(), ["found", "process", "session"]);
+  assert.deepEqual(Object.keys(body.data.process).sort(), [
+    "enteredAt", "ownerNameMasked", "status", "statusLabel", "totalDueLabel", "yardPublicAddress", "yardPublicName",
+  ]);
+  for (const value of Object.values(body.data.process)) {
+    assert.ok(typeof value === "string" || value === null);
+  }
+  for (const privateValue of [ownerName, cpf, ctx.process.id, ctx.process.tenantId, "12345678901"]) {
+    assert.equal(JSON.stringify(body).includes(privateValue), false);
+  }
+});
+
+test("T-04 negativas de consulta têm o mesmo corpo, status e piso", async () => {
+  const floor = 20;
+  const ctx = await harness({ minLatencyMs: floor });
+  const expectNegative = async (ownerDocument: string, checkedPlate = plate) => {
+    const input = await ctx.payload(ownerDocument, checkedPlate);
+    const start = Date.now();
+    assert.deepEqual(await ctx.lookup(input), negative);
+    assert.ok(Date.now() - start >= floor - 1);
+  };
+
+  await expectNegative(cpf, "DOC9Z99");
+  await expectNegative(cpf);
+  const role = await ctx.addOwner(cpf);
+  await expectNegative(cnpj);
+  const second = await ctx.addOwner(cnpj, "CNPJ");
+  await expectNegative(cpf);
+  await ctx.endOwner(role.id);
+  await ctx.endOwner(second.id);
+  await expectNegative(cpf);
+});
+
+test("T-05 rejeita documento vazio e exige exatamente os quatro campos do lookup", async () => {
+  const ctx = await harness();
+  const valid = await ctx.payload(cpf);
+  for (const input of [
+    { ...valid, ownerDocument: "" },
+    { ...valid, ownerDocument: "  .-/ " },
+    { ...valid, renavam: "12345678901" },
+    { plate, renavam: "12345678901", challengeId: valid.challengeId, solution: valid.solution },
+  ]) {
+    assert.deepEqual(await ctx.lookup(input), {
+      status: 400,
+      body: { error: { code: "BAD_REQUEST", message: "Requisição inválida." } },
+    });
+  }
+});
+
+test("T-05 serviço não autentica documento normalizado vazio para OWNER sem documento", async () => {
+  const ctx = await harness();
+  await ctx.addOwner(undefined);
+  const input = await ctx.payload("  .-/ ");
+
+  assert.deepEqual(await ctx.service.lookup({ ...input, ip: ctx.ip }), { kind: "not_found" });
+});
+
+test("T-06 preserva uso único de desafio e limite por placa", async () => {
+  const ctx = await harness({ plateCapacity: 1 });
+  await ctx.addOwner(cpf);
+  const input = await ctx.payload(cpf);
+  assert.equal((await ctx.lookup(input)).status, 200);
+  assert.deepEqual(await ctx.lookup(input), {
+    status: 400,
+    body: { error: { code: "CHALLENGE_FAILED", message: "Verificação de segurança inválida. Recarregue e tente novamente." } },
+  });
+  assert.equal((await ctx.lookup(await ctx.payload(cpf, "doc-1a23"))).status, 429);
+});

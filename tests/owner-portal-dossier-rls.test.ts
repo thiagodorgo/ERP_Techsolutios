@@ -71,6 +71,8 @@ async function bootstrap(connection: string) {
   const [{ PrismaPg }, { PrismaClient }] = await Promise.all([import("@prisma/adapter-pg"), import("@prisma/client")]);
   const { RlsPrismaImpoundRepository } = await import("../src/modules/impound/impound-prisma.repository.js");
   const { ImpoundService } = await import("../src/modules/impound/impound.service.js");
+  const { RlsPrismaPartyRepository } = await import("../src/modules/parties/party-prisma.repository.js");
+  const { RlsPrismaProcessPartyRoleRepository } = await import("../src/modules/parties/process-party-prisma.repository.js");
   const { PrismaPortalAccessLogRepository } = await import("../src/modules/portal-shared/index.js");
   const { OwnerPortalService, PrismaPortalReleaseRequestRepository } = await import("../src/modules/owner-portal/index.js");
   const { AntiAbuse, InMemoryChallengeStore, signOwnerSession } = await import("../src/modules/portal-shared/index.js");
@@ -82,6 +84,8 @@ async function bootstrap(connection: string) {
     const service = new OwnerPortalService({
       tenantId,
       impound,
+      parties: new RlsPrismaPartyRepository(client),
+      ownerRoles: new RlsPrismaProcessPartyRoleRepository(client),
       // stubs — a fronteira cross-tenant é o impound (findByIdForPortal sob RLS); charge/yard/jurisdiction só
       // completam o agregado quando o processo É visível.
       charge: {

@@ -2,6 +2,10 @@ import { env } from "../../config/env.js";
 import { createDefaultChargeService } from "../charging/charge.service.js";
 import { createDefaultImpoundService } from "../impound/impound.service.js";
 import { createDefaultJurisdictionService } from "../jurisdiction/jurisdiction.service.js";
+import { createPrismaPartyRepository } from "../parties/party-prisma.repository.js";
+import { getMemoryPartyRepositoryForTests } from "../parties/party.service.js";
+import { createPrismaProcessPartyRoleRepository } from "../parties/process-party-prisma.repository.js";
+import { getMemoryProcessPartyRoleRepositoryForTests } from "../parties/process-party.service.js";
 import {
   AntiAbuse,
   InMemoryChallengeStore,
@@ -48,17 +52,21 @@ async function buildReleaseRequests(): Promise<PortalReleaseRequestRepository> {
 
 export async function createDefaultOwnerPortalService(): Promise<OwnerPortalService> {
   singleton ??= (async () => {
-    const [impound, charge, yard, jurisdiction, accessLog, releaseRequests] = await Promise.all([
+    const [impound, charge, yard, jurisdiction, accessLog, releaseRequests, parties, ownerRoles] = await Promise.all([
       createDefaultImpoundService(),
       createDefaultChargeService(),
       createDefaultYardService(),
       createDefaultJurisdictionService(),
       buildAccessLog(),
       buildReleaseRequests(),
+      env.CORE_SAAS_PERSISTENCE === "prisma" ? createPrismaPartyRepository() : getMemoryPartyRepositoryForTests(),
+      env.CORE_SAAS_PERSISTENCE === "prisma" ? createPrismaProcessPartyRoleRepository() : getMemoryProcessPartyRoleRepositoryForTests(),
     ]);
     return new OwnerPortalService({
       tenantId: env.PORTAL_TENANT_ID,
       impound,
+      parties,
+      ownerRoles,
       charge,
       yard,
       jurisdiction,

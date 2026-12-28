@@ -1,6 +1,9 @@
 import type { Attachment } from "../attachments/attachment.types.js";
 import { resolveAttachmentDownload } from "../attachments/attachment.storage.js";
 import type { ImpoundProcess } from "../impound/impound.types.js";
+import { maskName } from "../parties/party.dto.js";
+import type { PartyRepository } from "../parties/party.repository.js";
+import type { ProcessPartyRoleRepository } from "../parties/process-party.repository.js";
 import { portalPlanFromRegime } from "../jurisdiction/jurisdiction.service.js";
 import {
   AntiAbuse,
@@ -8,7 +11,6 @@ import {
   derivePhotoRefKey,
   ipHash,
   issueChallenge,
-  normalizeRenavamKey,
   photoRef,
   plateRateKey,
   queryFingerprint,
@@ -21,13 +23,13 @@ import {
   type PowChallenge,
   type TokenBucketConfig,
 } from "../portal-shared/index.js";
-import { formatDateLabelPtBr, toOwnerDossierDto, toOwnerPortalProcessDto, type OwnerDossierDto, type OwnerPortalProcessDto } from "./owner-portal.dto.js";
+import { formatDateLabelPtBr, toOwnerDossierDto, toOwnerPortalProcessDto, type OwnerDossierDto, type OwnerPortalLookupProcessDto } from "./owner-portal.dto.js";
 import { PhotoConcurrencySaturatedError, type PhotoConcurrencyGuard } from "./photo-concurrency-guard.js";
 import { runPipeline as runPhotoPipeline, withTimeout as withPhotoPipelineTimeout, PHOTO_PIPELINE_TIMEOUT_MS } from "./owner-portal.photo-pipeline.js";
 import type { PhotoLruCache } from "./owner-portal.photo-cache.js";
 import { resolveOwnerSession } from "./owner-portal.session.js";
 import type { PortalReleaseRequestRepository } from "./portal-release-request.types.js";
-import type { LookupRequest } from "./owner-portal.validators.js";
+import { normalizeOwnerDocument, type LookupRequest } from "./owner-portal.validators.js";
 
 // Ω5P PR-17b — C2 (crítico-adversarial, OBRIGATÓRIO): balde DEDICADO de rate-limit para a leitura de fotos —
 // SEPARADO do balde do dossiê (DEFAULT_READ_BUCKET) e MAIS RESTRITO (a geração de foto é CPU-cara: decode+
@@ -98,6 +100,8 @@ export interface OwnerPortalJurisdictionPort {
 export type OwnerPortalDeps = {
   readonly tenantId: string; // BINDING de deploy (PORTAL_TENANT_ID / host→tenant)
   readonly impound: OwnerPortalImpoundPort;
+  readonly ownerRoles: Pick<ProcessPartyRoleRepository, "findActiveByRole">;
+  readonly parties: Pick<PartyRepository, "findById">;
   readonly charge: OwnerPortalChargePort;
   readonly yard: OwnerPortalYardPort;
   readonly jurisdiction: OwnerPortalJurisdictionPort; // Ω5P PR-17 — prazos/exigências do dossiê
@@ -118,10 +122,10 @@ export type OwnerPortalDeps = {
   readonly photoCache: PhotoLruCache;
 };
 
-// Retornado ao controller. A RESPOSTA das 3 negativas (não-encontrado × Renavam-errado × não-autorizado) é
+// Retornado ao controller. A RESPOSTA das 3 negativas (não-encontrado × documento incorreto × não-autorizado) é
 // UNIFORME (kind:'not_found' → mesmo shape/status/latência); só 'found' difere (é o desfecho legítimo distinto).
 export type OwnerLookupResult =
-  | { readonly kind: "found"; readonly process: OwnerPortalProcessDto; readonly session: string }
+  | { readonly kind: "found"; readonly process: OwnerPortalLookupProcessDto; readonly session: string }
   | { readonly kind: "not_found" }
   | { readonly kind: "rate_limited" }
   | { readonly kind: "challenge_failed" };
@@ -209,13 +213,14 @@ export class OwnerPortalService {
     return { kind: "issued", challenge };
   }
 
-  // POST /portal/v1/owner/lookup — o CORAÇÃO de segurança: PoW → rate-limit → 2 fatores (Renavam em tempo
+  // POST /portal/v1/owner/lookup — o CORAÇÃO de segurança: PoW → rate-limit → 2 fatores (documento em tempo
   // constante) → resposta UNIFORME. TODA tentativa vira 1 linha no PortalAccessLog; o `outcome` interno
   // (FACTOR_MISMATCH×NOT_FOUND) NUNCA vai para a resposta.
   async lookup(input: LookupRequest & { ip: string; userAgent?: string }): Promise<OwnerLookupResult> {
     const startMs = this.clock();
     const ip = ipHash(this.deps.logSecret, input.ip);
-    const fingerprint = queryFingerprint(this.deps.logSecret, input.plate, input.renavam);
+    const provided = normalizeOwnerDocument(input.ownerDocument);
+    const fingerprint = queryFingerprint(this.deps.logSecret, input.plate, provided);
     const ua = truncateUa(input.userAgent);
     const nowMs = this.clock();
 
@@ -256,22 +261,16 @@ export class OwnerPortalService {
       return this.settle(startMs, { kind: "rate_limited" });
     }
 
-    // (3) 2 fatores. 1º = placa (resolve o processo, escopo=tenant vinculado sob RLS). 2º = Renavam em TEMPO
-    // CONSTANTE. NOT_FOUND × FACTOR_MISMATCH → resposta IDÊNTICA; o outcome interno fica só no log (I10).
-    const process = await this.deps.impound.findByIdentity(this.deps.tenantId, input.plate);
-    const provided = normalizeRenavamKey(input.renavam);
-    const stored = process?.vehicleRenavam ? normalizeRenavamKey(process.vehicleRenavam) : null;
-    // Compara SEMPRE (mesmo com stored ausente) para não abrir fast-path de timing; força false se não há Renavam.
-    const rawMatch = constantTimeEqual(this.deps.logSecret, stored ?? "", provided);
-    // CRÍTICO-1 (bypass do 2º fator por normalização vazia): `constantTimeEqual("","")` é true — um registro sem
-    // Renavam-dígito ("N/A", "-") normalizaria stored→"" e um lookup com Renavam sem dígito daria provided→"",
-    // degradando 2 fatores em 1 (placa só). A guarda de comprimento é um AND booleano sobre valores JÁ computados
-    // (rawMatch continua rodando incondicionalmente → tempo-constante preservado): Renavam vazio NUNCA autentica e
-    // um registro sem Renavam-dígito fica não-consultável, exatamente como o caso `null` já seguro.
-    const matched =
-      process !== undefined && stored !== null && provided.length > 0 && stored.length > 0 && rawMatch;
+    const tenantId = this.deps.tenantId;
+    const process = await this.deps.impound.findByIdentity(tenantId, input.plate);
+    const roles = process ? await this.deps.ownerRoles.findActiveByRole(tenantId, process.id, "OWNER") : [];
+    const owner = roles.length === 1 ? await this.deps.parties.findById(tenantId, roles[0].partyId) : undefined;
+    const stored = owner?.documentType === "CPF" || owner?.documentType === "CNPJ" ? owner.documentKey ?? "" : "";
+    // Faça a comparação inclusive quando o cadastro não fornece um documento.
+    const rawMatch = constantTimeEqual(this.deps.logSecret, stored, provided);
+    const matched = provided.length > 0 && stored.length > 0 && rawMatch;
 
-    if (!process || !matched) {
+    if (!process || !owner || !matched) {
       await this.deps.accessLog.append({
         tenantId: this.deps.tenantId,
         portal: "OWNER",
@@ -287,7 +286,10 @@ export class OwnerPortalService {
 
     const due = await this.deps.charge.getPublicSummary(this.deps.tenantId, process.id);
     const yard = process.yardId ? await this.deps.yard.getPublicYard(this.deps.tenantId, process.yardId) : undefined;
-    const dto = toOwnerPortalProcessDto(process, yard, due);
+    const dto: OwnerPortalLookupProcessDto = {
+      ...toOwnerPortalProcessDto(process, yard, due),
+      ownerNameMasked: maskName(owner.displayName),
+    };
     const session = await signOwnerSession({ processId: process.id }, { secret: this.deps.sessionSecret });
     await this.deps.accessLog.append({
       tenantId: this.deps.tenantId,
