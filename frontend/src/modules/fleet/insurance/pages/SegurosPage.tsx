@@ -34,6 +34,7 @@ import {
 import { updateInsurancePolicy } from "../insurance.service";
 import type { InsurancePolicy, InsuranceFilters, InsuranceStatus, InsuranceStatusFilter } from "../insurance.types";
 import { useInsurancePolicies } from "../useInsurance";
+import { useNarrowScreen } from "../../../registry/price-tables/useNarrowScreen";
 
 // F4 Seguros — lista ligada ao endpoint real /api/v1/insurance-policies.
 // Janela carregada uma vez (limit); os filtros, a busca, a ordenação e a paginação recortam o que já veio.
@@ -359,6 +360,8 @@ export function SegurosPage() {
     [scopedFilter, statusFilter, expiringActive, insurerFilter, incompleteActive, now],
   );
 
+  // CA-I: na janela estreita, a coluna que também está no detalhe sai da linha.
+  const tight = useNarrowScreen("(max-width: 800px)");
   const dense = useDenseList<InsurancePolicy>({ items, columns, filter: denseFilter, defaultSort: { key: "vigencia", dir: "asc" } });
 
   const scoped = useMemo(() => scopedFilter(items, { search: dense.search, isActive: dense.status }), [scopedFilter, items, dense.search, dense.status]);
@@ -624,7 +627,7 @@ export function SegurosPage() {
             <DenseTable
               rows={dense.visibleItems}
               keyForRow={(policy) => policy.id}
-              columns={columns}
+              columns={tight ? columns.filter((column) => !["vehicle", "valor"].includes(column.key)) : columns}
               sort={dense.sort}
               onSort={dense.toggleSort}
               cellTitle={cellTitle}

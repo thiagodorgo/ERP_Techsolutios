@@ -14,6 +14,7 @@ import { TELEMETRY_PERIOD_NOTE, TelemetryPeriodFilter } from "../components/Tele
 import { DEFAULT_TELEMETRY_PERIOD } from "../telemetry.types";
 import type { TelemetryRefusalView, TelemetryPeriod } from "../telemetry.types";
 import { useTelemetryRefusals } from "../useTelemetryRefusals";
+import { useNarrowScreen } from "../../registry/price-tables/useNarrowScreen";
 
 const filterRowStyle: CSSProperties = { display: "flex", alignItems: "flex-end", gap: "var(--space-8)", flexWrap: "wrap" };
 const fieldStyle: CSSProperties = { minWidth: 220 };
@@ -149,6 +150,8 @@ function RefusalResult({
     );
   }, []);
 
+  // CA-I: na janela estreita, a coluna que também está no detalhe sai da linha.
+  const tight = useNarrowScreen("(max-width: 800px)");
   const dense = useDenseList<RefusalRow>({ items: filteredRows, columns, filter: denseFilter, defaultSort: { key: "when", dir: "desc" } });
 
   if (forbidden) {
@@ -257,7 +260,7 @@ function RefusalResult({
             <DenseTable
               rows={dense.visibleItems}
               keyForRow={(item) => item.id}
-              columns={columns}
+              columns={tight ? columns.filter((column) => column.key !== "workOrder") : columns}
               sort={dense.sort}
               onSort={dense.toggleSort}
               onRowClick={(item) => setExpandedKey((current) => (current === item.id ? null : item.id))}

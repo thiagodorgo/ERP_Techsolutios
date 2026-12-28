@@ -27,6 +27,7 @@ import type {
   CentralScheduledNotificationStatusFilter,
   CentralScheduledNotificationView,
 } from "../scheduled-notification.types";
+import { useNarrowScreen } from "../../registry/price-tables/useNarrowScreen";
 
 // Ω4C PR-20 (D-Ω4C-NOTIF-CENTRAL-SPLIT) — Central de Notificações (tenant-wide). Recria o COMPORTAMENTO do
 // AutEM `controle / notificações` (lista TODAS as notificações agendadas da org — manutenção, multas,
@@ -112,6 +113,8 @@ export function CentralNotificacoesView({
 }: CentralNotificacoesViewProps) {
   const [listFilter, setListFilter] = useState<ListFilter | null>(null);
   const [expanded, setExpanded] = useState<string | null>(initialExpandedId);
+  // CA-I: na janela estreita, a coluna que também está no detalhe sai da linha.
+  const tight = useNarrowScreen("(max-width: 800px)");
   const columns: DenseColumn<CentralScheduledNotificationView>[] = [
     {
       key: "title",
@@ -312,7 +315,7 @@ export function CentralNotificacoesView({
           <DenseTable
             rows={visible}
             keyForRow={(item) => item.id}
-            columns={columns}
+            columns={tight ? columns.filter((column) => column.key !== "visibility" && column.key !== "source") : columns}
             cellTitle={(item, key) => (key === "title" ? item.title : key === "notifyAt" ? formatNotifyAt(item.notifyAt) : key === "visibility" ? getVisibilityLabel(item.visibility) : undefined)}
             sort={null}
             onSort={NOOP_SORT}

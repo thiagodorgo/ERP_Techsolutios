@@ -14,6 +14,7 @@ import { formatLastSeen } from "../telemetry.adapter";
 import { DEFAULT_TELEMETRY_PERIOD } from "../telemetry.types";
 import type { TelemetryDeviceView, TelemetryPeriod } from "../telemetry.types";
 import { useTelemetryDevices } from "../useTelemetryDevices";
+import { useNarrowScreen } from "../../registry/price-tables/useNarrowScreen";
 
 const filterRowStyle: CSSProperties = { display: "flex", alignItems: "flex-end", gap: "var(--space-8)", flexWrap: "wrap" };
 const noteStyle: CSSProperties = { fontSize: "var(--text-sm)", color: "var(--text-secondary)", marginTop: "var(--space-6)" };
@@ -141,6 +142,8 @@ function DeviceResult({ period, onLoaded }: { readonly period: TelemetryPeriod; 
     return list.filter((item) => item.professionalLabel.toLowerCase().includes(search) || item.deviceLabel.toLowerCase().includes(search));
   }, []);
 
+  // CA-I: na janela estreita, a coluna que também está no detalhe sai da linha.
+  const tight = useNarrowScreen("(max-width: 800px)");
   const dense = useDenseList<DeviceRow>({ items: filteredRows, columns, filter: denseFilter, defaultSort: { key: "lastSeen", dir: "desc" } });
 
   if (forbidden) {
@@ -245,7 +248,7 @@ function DeviceResult({ period, onLoaded }: { readonly period: TelemetryPeriod; 
             <DenseTable
               rows={dense.visibleItems}
               keyForRow={(item) => item.key}
-              columns={columns}
+              columns={tight ? columns.filter((column) => column.key !== "appVersion") : columns}
               sort={dense.sort}
               onSort={dense.toggleSort}
               onRowClick={(item) => setExpandedKey((current) => (current === item.key ? null : item.key))}

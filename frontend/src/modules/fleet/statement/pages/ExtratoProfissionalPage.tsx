@@ -37,6 +37,7 @@ import {
 import { removeStatementGroup } from "../statement.service";
 import type { ProfessionalStatementEntry, StatementQuery } from "../statement.types";
 import { useStatement } from "../useStatement";
+import { useNarrowScreen } from "../../../registry/price-tables/useNarrowScreen";
 
 // Janela carregada uma vez (limit); busca/ordenação/paginação são client-side sobre ela.
 const STABLE_QUERY: StatementQuery = { limit: DENSE_LIST_FETCH_LIMIT };
@@ -54,7 +55,7 @@ const mutedStyle: CSSProperties = { fontSize: "var(--text-sm)", color: "var(--te
 const filterFieldStyle: CSSProperties = { minWidth: 260 };
 const amountCellStyle: CSSProperties = { display: "inline-flex", alignItems: "center", gap: 4, fontVariantNumeric: "tabular-nums", fontWeight: 700 };
 // Quatro cartões por linha enquanto o valor em dinheiro couber inteiro; no painel estreito, dois.
-const kpiRowStyle: CSSProperties = { gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))" };
+const kpiRowStyle: CSSProperties = { gridTemplateColumns: "repeat(auto-fit, minmax(190px, 1fr))" };
 const chartRowStyle: CSSProperties = { display: "flex", flexWrap: "wrap", gap: "var(--space-16)", alignItems: "flex-start" };
 const chartStyle: CSSProperties = { flex: "1 1 300px", minWidth: 0 };
 // Painel estreito: só a tabela rola para o lado, sem apagar a coluna de texto (mesmo padrão de Processos e Reboques).
@@ -293,6 +294,9 @@ export function ExtratoProfissionalPage() {
   }, []);
 
   // Saldo corrente é lido em ordem asc por vencimento (a progressão do runningBalance server-side).
+  const narrow = useNarrowScreen();
+  // CA-I: na janela estreita, a coluna que também está no detalhe sai da linha.
+  const tight = useNarrowScreen("(max-width: 800px)");
   const dense = useDenseList<ProfessionalStatementEntry>({ items: baseItems, columns, filter: denseFilter, defaultSort: { key: "dueDate", dir: "asc" } });
 
   function applyFilter(next: ListFilter | null) {
@@ -524,11 +528,11 @@ export function ExtratoProfissionalPage() {
             {dense.total > 0 ? (
               <>
                 <div style={tableScrollStyle}>
-                  <div style={tableWidthStyle}>
+                  <div style={narrow ? undefined : tableWidthStyle}>
                     <DenseTable
                       rows={dense.visibleItems}
                       keyForRow={(entry) => entry.id}
-                      columns={columns}
+                      columns={columns.filter((column) => !(narrow && (column.key === "entryType" || column.key === "installment")) && !(tight && (column.key === "status" || column.key === "runningBalance")))}
                       sort={dense.sort}
                       onSort={dense.toggleSort}
                       cellTitle={(entry, key) => (key === "description" ? (entry.description ?? undefined) : undefined)}

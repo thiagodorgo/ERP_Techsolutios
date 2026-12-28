@@ -282,7 +282,7 @@ export function ProfissionaisPage() {
 
       {kept ? <StaleDataBanner lastUpdatedAt={kept.at} onRetry={() => void refresh()} /> : null}
 
-      <div className="pat-kpi-row pat-kpi-row--4" aria-busy={loading || undefined}>
+      <div className="pat-kpi-row pat-kpi-row--4 pat-kpi-row--patios" aria-busy={loading || undefined}>
         {kpiCards.map((card) => {
           const pressed = listFilter?.kind === card.kind;
           return (

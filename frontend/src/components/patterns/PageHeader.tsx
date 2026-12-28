@@ -22,7 +22,8 @@ export function PageHeader({ kicker, title, subtitle, actions }: PageHeaderProps
         <h1 className="pat-page-header__title">{title}</h1>
         {subtitle ? <p className="pat-page-header__subtitle">{subtitle}</p> : null}
       </div>
-      {actions ? <div className="pat-page-header__actions">{actions}</div> : null}
+      {/* CA-I: sem encolher, as ações passavam da janela estreita; só age quando não cabem, e aí quebram a linha. */}
+      {actions ? <div className="pat-page-header__actions" style={{ flexShrink: 1, minWidth: 0 }}>{actions}</div> : null}
     </header>
   );
 }

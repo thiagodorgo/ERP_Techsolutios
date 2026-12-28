@@ -128,7 +128,7 @@ export function CitiesPage() {
     {
       key: "uf",
       header: "UF",
-      width: "10%",
+      width: 64,
       sortable: true,
       tabular: true,
       sortValue: (city) => city.uf ?? "",

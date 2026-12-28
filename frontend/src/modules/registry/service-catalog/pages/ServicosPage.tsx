@@ -29,6 +29,7 @@ import {
 import { updateServiceItem } from "../service-catalog.service";
 import type { ServiceCatalogFilters, ServiceCatalogStatusFilter, ServiceItem } from "../service-catalog.types";
 import { useServiceCatalog } from "../useServiceCatalog";
+import { useNarrowScreen } from "../../price-tables/useNarrowScreen";
 
 // Lista de "Serviços" (Catálogo de Serviço) — ligada ao endpoint real /api/v1/service-catalog.
 // Carrega a janela de trabalho (limit) uma vez; busca/ordenação/paginação são client-side.
@@ -222,6 +223,9 @@ export function ServicosPage() {
     [items, listFilter],
   );
 
+  const narrow = useNarrowScreen();
+  // CA-I: na janela estreita, a coluna que também está no detalhe sai da linha.
+  const tight = useNarrowScreen("(max-width: 800px)");
   const dense = useDenseList<ServiceItem>({ items: baseItems, columns, filter: filterServiceItems, defaultSort: { key: "name", dir: "asc" } });
 
   const categories = useMemo(() => {
@@ -433,11 +437,11 @@ export function ServicosPage() {
         {dense.total > 0 ? (
           <>
             <div style={tableScrollStyle}>
-              <div style={tableWidthStyle}>
+              <div style={narrow ? undefined : tableWidthStyle}>
                 <DenseTable
                   rows={dense.visibleItems}
                   keyForRow={(service) => service.id}
-                  columns={columns}
+                  columns={columns.filter((column) => !(narrow && (column.key === "custody" || column.key === "duration")) && !(tight && column.key === "category"))}
                   sort={dense.sort}
                   onSort={dense.toggleSort}
                   cellTitle={cellTitle}
