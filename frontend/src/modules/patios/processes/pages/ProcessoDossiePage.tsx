@@ -10,6 +10,7 @@ import { canAccessExitQueue } from "../../../../layouts/appSidebarNav";
 import { useAuth } from "../../../../providers/AuthProvider";
 import { usePermissions } from "../../../../providers/PermissionProvider";
 import { useScreenAppearance } from "../../../appearance";
+import { useNavigationMenu } from "../../../navigation/useNavigationMenu";
 import { AuctionPanel } from "../../auction/components/AuctionPanel";
 import { GuiaDebitos } from "../../charges/components/GuiaDebitos";
 import { EntryCompositionPanel } from "../../charges/components/EntryCompositionPanel";
@@ -86,6 +87,7 @@ function ProcessoDossiePageContent() {
   const { processId } = useParams<{ processId: string }>();
   const { session } = useAuth();
   const { can, permissions } = usePermissions();
+  const menu = useNavigationMenu();
   const { appearance } = useScreenAppearance("processo-dossie");
   const location = useLocation();
   const [searchParams] = useSearchParams();
@@ -98,7 +100,7 @@ function ProcessoDossiePageContent() {
   const canUpdate = can("impound:update");
   const canLinkServiceOrder = permissions.includes("impound:update");
   const canInspect = can("impound:inspect");
-  const canOpenServiceOrder = canAccessExitQueue(permissions, session?.user.backendRoles, ["work_orders:read"], [
+  const canOpenServiceOrder = !menu.loading && !menu.isFallback && menu.items.some((item) => item.path === "/work-orders") && canAccessExitQueue(permissions, session?.user.backendRoles, ["work_orders:read"], [
     "screen:operations.workOrders",
     "screen:operations.map",
     "screen:operations.workOrderDetail",

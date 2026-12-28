@@ -56,6 +56,7 @@ let optionsAnswer: Answer | null = null;
 let used = new Set<string>();
 let linkedTo: string | null = null;
 let status = "IN_REMOVAL";
+let workOrdersModule = true;
 let calls: { method: string; path: string; query: URLSearchParams; body: Json | null }[] = [];
 
 const answer = (value: Answer) => {
@@ -68,6 +69,7 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   const method = init?.method ?? "GET";
   const body = typeof init?.body === "string" ? (JSON.parse(init.body) as Json) : null;
   calls.push({ method, path, query: url.searchParams, body });
+  if (path === "/navigation/menu") return answer([200, { data: workOrdersModule ? [{ id: "operations.workOrders", label: "Ordens de Serviço", path: "/work-orders", icon: "Wrench", group: "operations", order: 220, status: "implemented", requiredPermissions: ["work_orders:read"], requiredModules: ["work_orders"] }] : [], metadata: { governedPaths: ["/work-orders"] } }]);
   if (path === "/impound-processes" && method === "POST") return answer(posts.shift() ?? [201, { data: { id: PID, status: "IN_REMOVAL", serviceOrderId: null, preentrySource: "RECEPTION_WEB" }, replayed: false, warnings: [] }]);
   if (path === "/impound-processes/entry-options") return answer([200, { data: { yards: [{ id: YARD, name: "Pátio Sintético" }], profiles: [{ id: PROFILE, name: "Convênio Sintético" }], vehicleTypes: [{ id: TYPE, name: "Automóvel" }] } }]);
   if (path === `/impound-processes/${PID}/service-order-link/options`) {
@@ -92,6 +94,7 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
 
 function reset(): void {
   [puts, posts, optionsAnswer, used, linkedTo, status, calls] = [[], [], null, new Set(), null, "IN_REMOVAL", []];
+  workOrdersModule = true;
   dom.storage.clear();
 }
 type Mounted = { readonly container: MiniDomElement; unmount(): Promise<void> };
@@ -348,6 +351,24 @@ for (const scenario of [
       await settle();
       assert.equal(elements(m.container, (el) => el.getAttribute("role") === "dialog").length, 0);
       assert.equal(buttons(m, scenario.label).length, 0);
+    } finally { await m.unmount(); }
+  });
+}
+
+for (const enabled of [false, true]) {
+  test(`atalhos OS: módulo ${enabled ? "ligado" : "desligado"} na janela e ficha`, async () => {
+    reset();
+    workOrdersModule = enabled;
+    const m = await mountPage(PATH, ["impound:read", "impound:update", "work_orders:read"]);
+    const links = () => elements(m.container, (el) => el.localName === "a" && text(el).includes("Abrir a OS"));
+    try {
+      await click(m, "Vincular OS");
+      await pick(m, "OS-0005");
+      const modal = links().length;
+      const submit = buttons(m, "Vincular OS").at(-1)!;
+      await act(async () => (propsOf(submit).onClick as () => void)());
+      await settle();
+      assert.deepEqual({ modal, ficha: links().length }, { modal: enabled ? 1 : 0, ficha: enabled ? 1 : 0 });
     } finally { await m.unmount(); }
   });
 }
