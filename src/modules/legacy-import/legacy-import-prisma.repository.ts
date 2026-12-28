@@ -113,7 +113,7 @@ function m04ProofRef(entry: M04ArchiveEntry, unit: readonly M04ArchiveEntry[], y
   const proof = [
     unit.map(({ origin }) => [origin.table, origin.sourceKey]),
     entry.yardSourceKey ?? null,
-    entry.yardSourceKey && !yardId ? [...entry.missingReferences, "yard"] : entry.missingReferences,
+    [...new Set(entry.missingReferences.concat(entry.yardSourceKey && !yardId ? ["yard"] : []))].sort(),
     entry.issues.map(({ reason }) => reason),
   ];
   return createHash("sha256").update(JSON.stringify(proof)).digest("hex");

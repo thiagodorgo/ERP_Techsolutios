@@ -145,7 +145,7 @@ test("T-61 · de-para exato, revisão imutável, replay de par e retenção de i
           if (field === "digest") record.integritySha256 = side.toLowerCase().repeat(64);
           if (field === "original") record.payload = { ...record.payload, ct_valor: side };
           if (reverseKeys) record.payload = Object.fromEntries(Object.entries(record.payload).reverse());
-          const prepared = { ...projection.prepared, units: [[{ ...entry, record }]] };
+          const prepared = { ...projection.prepared, units: [[{ ...entry, record, missingReferences: reverseKeys ? [...entry.missingReferences, ...entry.missingReferences] : entry.missingReferences }]] };
           return project(tenant, { ...projection, prepared }, lease);
         };
         const run = async (value: "A" | "B", snapshot: string) => {
