@@ -831,6 +831,24 @@ test("J1-02 · matriz gerada de permissões do atalho e janela", async () => {
       if (has("financial_entries:create")) {
         await press(buttonHas(page.container, "Baixa agrupada"));
         assert.equal(Boolean(buttonByText(dialog(), "Baixas feitas")), has("financial_entries:read"));
+        if (has("financial_entries:read")) {
+          await press(buttonByText(dialog(), "Baixas feitas"));
+          await press(rowFor("Pátio Centro"));
+          await press(rowFor("NF 101"));
+          assert.equal(Boolean(buttonByText(dialog(), "Estornar")), has("financial_entries:reverse"));
+          await press(buttonByText(dialog(), "Nova baixa"));
+        }
+        await pick("patio", "patio-centro");
+        await check("NF 101");
+        await press(buttonByText(dialog(), "Continuar"));
+        assert.equal(Boolean(byName(dialog(), "historico")), has("financial_categories:read"));
+        const account = byName(dialog(), "conta");
+        assert.ok(account);
+        assert.equal(account.options.some((option) => text(option).includes("Banco do Brasil")), has("financial_accounts:read"));
+        await press(rowFor("NF 101"));
+        const method = byName(dialog(), "modo");
+        assert.ok(method);
+        assert.equal(method.options.some((option) => text(option).includes("cheque")), has("cheques:create"));
       }
     } finally { await page.unmount(); }
   }
