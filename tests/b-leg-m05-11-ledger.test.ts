@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { buildLedgerSnapshot, type CreateLedgerInput, type ImpoundPaymentLedgerSnapshot, ImpoundPaymentLedgerError, ImpoundPaymentLedgerService } from "../src/modules/impound-payments/impound-payment-ledger.service.js";
+import { frozenParts } from "../src/modules/impound-payments/impound-payment-payout-basis.js";
 import type { ProviderTariff } from "../src/modules/subscription-billing/providers/provider-tariff.repository.js";
 
 const tariff: ProviderTariff = {
@@ -66,3 +67,55 @@ for (const [scenario, effectiveFrom, chargeBusinessAt] of [
     assert.equal(createOrReplay.mock.callCount(), 0);
   });
 }
+
+for (const yardAmountCents of [10000, 0, 8000]) {
+  for (const platformMarginPercentage of ["0", "2.5"]) {
+    test(`T-02B-PARTE-ZERO pátio ${yardAmountCents} margem ${platformMarginPercentage}`, () => {
+      const managerAmountCents = input.serviceDueCents - yardAmountCents;
+      const snapshot = buildLedgerSnapshot({
+        ...input, yardAmountCents, managerAmountCents, platformMarginPercentage,
+        yardRecipientRef: yardAmountCents ? input.yardRecipientRef : "",
+        managerRecipientRef: managerAmountCents ? input.managerRecipientRef : "",
+      });
+      const margin = platformMarginPercentage === "0" ? 0 : 250;
+      const expected = [
+        { kind: "YARD", amountCents: yardAmountCents, recipientRef: input.yardRecipientRef },
+        { kind: "MANAGER", amountCents: managerAmountCents, recipientRef: input.managerRecipientRef },
+        { kind: "PLATFORM_MARGIN", amountCents: margin, recipientRef: input.platformRecipientRef },
+      ].filter(part => part.amountCents > 0);
+      assert.deepEqual(snapshot.parts, expected);
+      assert.equal(snapshot.platformMarginCents, margin);
+      assert.equal(snapshot.amountCents, 10000 + margin + snapshot.providerFeeCents);
+      assert.deepEqual(frozenParts(snapshot), expected);
+    });
+  }
+}
+
+for (const [scenario, yardAmountCents, managerAmountCents] of [
+  ["negativo", -1, 10001], ["fração", 9999.5, 0.5],
+  ["inseguro", 0, Number.MAX_SAFE_INTEGER + 1], ["soma", 0, 9999],
+] as const) {
+  test(`T-02B-PARTE-ZERO recusa ${scenario}`, () => {
+    assert.throws(() => buildLedgerSnapshot({ ...input, yardAmountCents, managerAmountCents }),
+      { name: ImpoundPaymentLedgerError.name, code: "ledger_amount_mismatch" });
+  });
+}
+
+test("T-02B-PARTE-ZERO rejeita referência vazia em destino positivo", () => {
+  assert.throws(() => buildLedgerSnapshot({ ...input, managerRecipientRef: " " }), { code: "recipient_resolution_failed" });
+});
+
+test("T-02B-PARTE-ZERO leitura recusa partes e totais inválidos", () => {
+  const ledger = buildLedgerSnapshot(input);
+  const [yard, manager, margin] = ledger.parts;
+  const full = { ...yard!, amountCents: 10000 };
+  for (const parts of [
+    [full, { ...manager!, amountCents: 0 }, margin!],
+    [full, { ...manager!, kind: "OTHER" as const }, margin!],
+    [yard!, yard!, margin!], [full], [full, { ...margin!, amountCents: 249 }],
+    [full, { ...margin!, recipientRef: " " }], [yard!, margin!],
+  ]) {
+    assert.equal(frozenParts({ ...ledger, parts: parts as typeof ledger.parts }), undefined);
+  }
+  assert.equal(frozenParts({ ...ledger, amountCents: ledger.amountCents - 1 }), undefined);
+});
