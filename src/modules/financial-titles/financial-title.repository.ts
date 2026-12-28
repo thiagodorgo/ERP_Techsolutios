@@ -384,6 +384,7 @@ export class InMemoryFinancialTitleRepository implements FinancialTitleRepositor
     if (input.direction !== undefined && title.direction !== input.direction) return false;
     // B-LEG-M04-02a (§3.1) — recorte por lados permitidos: vale nas linhas E no total.
     if (input.directions !== undefined && !input.directions.includes(title.direction)) return false;
+    if (input.sourceTypes !== undefined && (title.sourceType === undefined || !input.sourceTypes.includes(title.sourceType))) return false;
     if (input.status !== undefined && title.status !== input.status) return false;
     if (input.partyType !== undefined && title.partyType !== input.partyType) return false;
     if (input.costCenterId !== undefined && title.costCenterId !== input.costCenterId) return false;
