@@ -29,17 +29,37 @@ test("a casca só guarda arquivos próprios", async () => {
     ]);
     const listeners = new Map<string, (event: WorkerEvent) => void>();
     let online = true;
+    const fontManifest = inScope("assets/FontManifest.json");
+    const roboto = "fonts/fallback/Roboto-Regular.ttf";
+    const secondFont = "packages/exemplo/fonts/OutraFonte.otf";
+    const fonts = [roboto, secondFont].map((font) => inScope(`assets/${font}`));
+    const unlistedFont = inScope("assets/fonts/fallback/nao-publicada.ttf");
+    const invalidFonts = [
+      "fonts/fallback/dados-sinteticos.json",
+      "../fora.ttf",
+      "api/v1/dados.ttf",
+      "portal/pedidos.ttf",
+      "https://alheia.example.test/assets/fonte.ttf",
+    ];
 
     function network(request: string | WorkerRequest) {
       if (!online) return Promise.reject(new TypeError("sem rede"));
       const url = typeof request === "string" ? request : request.url;
+      if (url === fontManifest) {
+        return Promise.resolve(Response.json([
+          { family: "Roboto", fonts: [{ asset: roboto }] },
+          { family: "OutraFonte", fonts: [{ asset: secondFont }] },
+          { family: "Entradas inválidas", fonts: invalidFonts.map((asset) => ({ asset })) },
+        ]));
+      }
       return Promise.resolve(new Response(url));
     }
 
     const key = (request: string | WorkerRequest) =>
       typeof request === "string" ? request : request.url;
-    runInNewContext(source, {
+    const workerContext = {
       URL,
+      Request,
       Response,
       self: {
         registration: { scope: scope.href },
@@ -56,8 +76,8 @@ test("a casca só guarda arquivos próprios", async () => {
           const entries = storage.get(name) ?? new Map<string, Response>();
           storage.set(name, entries);
           return {
-            addAll: async (requests: string[]) => {
-              for (const request of requests) entries.set(request, await network(request));
+            addAll: async (requests: Array<string | WorkerRequest>) => {
+              for (const request of requests) entries.set(key(request), await network(request));
             },
             match: async (request: string | WorkerRequest) => entries.get(key(request))?.clone(),
             put: async (request: string | WorkerRequest, response: Response) =>
@@ -65,7 +85,8 @@ test("a casca só guarda arquivos próprios", async () => {
           };
         },
       },
-    });
+    };
+    runInNewContext(source, { ...workerContext });
 
     async function lifecycle(name: string) {
       let work: Promise<unknown> | undefined;
@@ -119,9 +140,23 @@ test("a casca só guarda arquivos próprios", async () => {
       assert.equal(response, undefined, `o worker interceptou ${url}`);
     }
 
+    for (const asset of invalidFonts) {
+      const url = new URL(asset, inScope("assets/")).href;
+      assert.equal(shell.has(url), false, `o manifesto incluiu no cache um recurso inválido: ${url}`);
+    }
+    await request(unlistedFont);
+    assert.equal(shell.has(unlistedFont), false, "uma fonte ausente do manifesto não entra no cache");
+
     assert.equal(await (await request(scope.href, "GET", "navigate"))?.text(), scope.href);
     assert.equal(shell.has(scope.href), false, "a resposta de navegação não entra no cache");
     online = false;
+    // Um worker reiniciado precisa servir as fontes que a instalação guardou.
+    listeners.clear();
+    runInNewContext(source, { ...workerContext });
+    for (const url of fonts) {
+      assert.equal(await (await request(url))?.text(), url, `${path} a fonte declarada precisa abrir sem rede`);
+      assert.ok(shell.has(url), `${path} a fonte declarada precisa estar no cache da instalação`);
+    }
     assert.equal(await (await request(scope.href, "GET", "navigate"))?.text(), index);
     assert.equal(await (await request(script))?.text(), script);
   }
