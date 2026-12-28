@@ -10,6 +10,7 @@ import {
 } from "../src/modules/group-panel/group-panel.sla.js";
 import type { WorkOrderStatus } from "../src/modules/work-orders/work-order.types.js";
 import type { FinancialSummary } from "../src/modules/financial-summary/financial-summary.types.js";
+import { FINANCIAL_TITLE_SOURCE_TYPES } from "../src/modules/financial-titles/financial-title.types.js";
 import { GroupPanelService } from "../src/modules/group-panel/group-panel.service.js";
 import type { GroupPanelReaders } from "../src/modules/group-panel/group-panel.types.js";
 
@@ -253,6 +254,12 @@ function emptyFinance(): FinancialSummary {
   return {
     receivable: { openAmount: 0, openCount: 0, overdueAmount: 0, overdueCount: 0, inDisputeCount: 0 },
     payable: { openAmount: 0, openCount: 0, overdueAmount: 0, overdueCount: 0, inDisputeCount: 0 },
+    fleet: {
+      competencia: "2026-11",
+      monthAmount: 0,
+      openAmount: 0,
+      bySource: FINANCIAL_TITLE_SOURCE_TYPES.map((sourceType) => ({ sourceType, monthAmount: 0, openAmount: 0 })),
+    },
     settledThisMonth: { competencia: "2026-11", inflow: 0, outflow: 0 },
     cash: { totalBalance: 0, accountCount: 0, currency: "BRL" },
     cheques: { pendingReceivedCount: 0, pendingReceivedAmount: 0, pendingIssuedCount: 0, pendingIssuedAmount: 0, linkedPendingCount: 0, linkedPendingAmount: 0 },

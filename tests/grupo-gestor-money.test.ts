@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import type { FinancialSummary } from "../src/modules/financial-summary/financial-summary.types.js";
+import { FINANCIAL_TITLE_SOURCE_TYPES } from "../src/modules/financial-titles/financial-title.types.js";
 import { deriveCompetencia } from "../src/config/business-time.js";
 import { consolidate, fromCents, sumMoney, toCents, variationPct } from "../src/modules/group-panel/group-panel.money.js";
 import { GroupPanelService } from "../src/modules/group-panel/group-panel.service.js";
@@ -27,6 +28,12 @@ function summaryOf(parts: Parts = {}): FinancialSummary {
   return {
     receivable: { openAmount: parts.receivable ?? 0, openCount: parts.receivable ? 1 : 0, overdueAmount: parts.overdue ?? 0, overdueCount: parts.overdue ? 1 : 0, inDisputeCount: 0 },
     payable: { openAmount: parts.payable ?? 0, openCount: parts.payable ? 1 : 0, overdueAmount: 0, overdueCount: 0, inDisputeCount: 0 },
+    fleet: {
+      competencia: "2026-11",
+      monthAmount: 0,
+      openAmount: 0,
+      bySource: FINANCIAL_TITLE_SOURCE_TYPES.map((sourceType) => ({ sourceType, monthAmount: 0, openAmount: 0 })),
+    },
     settledThisMonth: { competencia: "2026-11", inflow: parts.inflow ?? 0, outflow: parts.outflow ?? 0 },
     cash: { totalBalance: parts.cash ?? 0, accountCount: 1, currency: parts.currency ?? "BRL" },
     cheques: { pendingReceivedCount: 0, pendingReceivedAmount: 0, pendingIssuedCount: 0, pendingIssuedAmount: 0, linkedPendingCount: 0, linkedPendingAmount: 0 },
