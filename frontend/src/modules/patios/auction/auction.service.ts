@@ -359,10 +359,12 @@ export async function getAuctionEvent(context: AuctionApiContext, eventId: strin
   return adaptAuctionEventDetail(response);
 }
 
-// GET /auction-events/:id/lots — os veículos do leilão (lote). Mock → vazio.
-export async function listAuctionLots(context: AuctionApiContext, eventId: string): Promise<{ items: AuctionLotRow[]; total: number }> {
+// GET /auction-events/:id/lots — os veículos do leilão (lote), paginados no servidor (no máximo 100 por página).
+export const AUCTION_LOTS_PAGE_SIZE = 100;
+
+export async function listAuctionLots(context: AuctionApiContext, eventId: string, page = 1): Promise<{ items: AuctionLotRow[]; total: number }> {
   if (isMockMode() || !eventId) return { items: [], total: 0 };
-  const response = await apiRequest<unknown>(`/auction-events/${encodeURIComponent(eventId)}/lots`, context);
+  const response = await apiRequest<unknown>(`/auction-events/${encodeURIComponent(eventId)}/lots?page=${page}&limit=${AUCTION_LOTS_PAGE_SIZE}`, context);
   return adaptAuctionLotList(response);
 }
 

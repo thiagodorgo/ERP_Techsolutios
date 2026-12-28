@@ -9,7 +9,7 @@ import type { AuctionApiContext } from "./auction.types";
 export const AUCTION_PICKUPS_PAGE_SIZE = 20;
 
 export async function listAuctionPickups(context: AuctionApiContext, query: AuctionPickupQuery, pageSize = AUCTION_PICKUPS_PAGE_SIZE): Promise<AuctionPickupPage> {
-  if (isMockMode()) return { items: [], total: 0 };
+  if (isMockMode()) return { items: [], total: 0, totalSold: null };
   return adaptAuctionPickupPage(await apiRequest<unknown>(`/auction-pickups?${buildPickupSearch(query, pageSize)}`, context));
 }
 
