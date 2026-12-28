@@ -58,7 +58,9 @@ export function FinancialAdjustmentsPrint({ organizationName, from, to, collabor
 }
 
 // A folha em paisagem só vale enquanto o documento existe; os demais impressos do sistema não mudam.
-const PAGE_STYLE = "@page { size: A4 landscape; margin: 12mm; } .financial-adjustments-print tr { break-inside: avoid; }";
+const PAGE_STYLE =
+  "@page { size: A4 landscape; margin: 12mm; } .financial-adjustments-print tr { break-inside: avoid; } " +
+  "@media print { html, body.dossie-printing { background: white !important; } }";
 
 /** Mesmo mecanismo do dossiê e de `ProcessReportPrintPortal`: portal `.dossie-print` no `<body>` + `dossie-printing`. */
 export function FinancialAdjustmentsPrintPortal({ onDone, ...doc }: FinancialAdjustmentsDocument & { readonly onDone: () => void }) {
