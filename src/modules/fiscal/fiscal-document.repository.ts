@@ -6,6 +6,7 @@ import { getMemoryReleaseRepositoryForTests } from "../release/release.service.j
 import { resolveNfseReadContext, type NfseReadInput, type NfseReadDocument } from "./nfse-read.repository.js";
 
 import type { HistoricalCharge } from "./fiscal-charge-link.js";
+import type { CTeTransportRouteReader } from "./cte-transport-route.js";
 import { findIssueReplay, resolveIssueClassification, resolveNewIssue, type ScopedNfseIssue } from "./fiscal-nfse-issue.js";
 import { calculateIssCents, getMemoryFiscalLinkStore } from "./fiscal.service.js";
 import { CONTRACT_VERSION, formatNationalDpsIdentifier, NationalContractError } from "./providers/national/national-nfse.contract.js";
@@ -525,7 +526,10 @@ export class InMemoryFiscalDocumentRepository implements FiscalDocumentRepositor
   private readonly rows: FiscalDocument[] = [];
   private readonly events: Array<FiscalDocumentTransitionEvent & { tenantId: string; documentId: string }> = [];
 
-  constructor(private readonly ledger: FiscalDocumentLedger = new MemoryFiscalDocumentLedger()) {}
+  constructor(
+    private readonly ledger: FiscalDocumentLedger = new MemoryFiscalDocumentLedger(),
+    private readonly routes: CTeTransportRouteReader = { findLatest: async () => null },
+  ) {}
 
   countStuckNfse(tenantId: string, yardId: string, now: Date): number {
     return this.rows.filter((row) =>
@@ -684,7 +688,8 @@ export class InMemoryFiscalDocumentRepository implements FiscalDocumentRepositor
       if (!yard) throw new FiscalDocumentError(404, "NOT_FOUND", "process_not_found", "Impound process was not found.");
       const context = { process, charge, yardCityIbgeCode: yard.cityIbgeCode };
       assertLedgerEligibility(context);
-      const resolved = await resolveNewIssue(input, yard, session, charge.fiscalOrigin, write);
+      const transport = { repository: this.routes, scope: { tenantId, processId: input.processId } };
+      const resolved = await resolveNewIssue(input, yard, session, charge.fiscalOrigin, write, transport);
       if (!write || !resolved) return undefined;
       const [currentProcess, currentCharge, currentYard] = await Promise.all([
         this.ledger.loadProcess(tenantId, input.processId),
@@ -696,7 +701,7 @@ export class InMemoryFiscalDocumentRepository implements FiscalDocumentRepositor
       }
       const current = { process: currentProcess, charge: currentCharge, yardCityIbgeCode: currentYard.cityIbgeCode };
       assertLedgerEligibility(current);
-      const classification = await resolveIssueClassification(session, currentYard, currentCharge.fiscalOrigin, true);
+      const classification = await resolveIssueClassification(session, currentYard, currentCharge.fiscalOrigin, true, { transport });
       assertChargeAcceptsNewDocument(
         this.rows.filter((row) => row.tenantId === tenantId && row.chargeId === input.chargeId && row.documentType === FISCAL_DOCUMENT_TYPE),
         resolved.reissue === true,
