@@ -1,4 +1,5 @@
 import type { Permission, Role } from "../core-saas/permissions/catalog.js";
+import type { projectNfseListProcess } from "../fiscal/nfse-read-list-row.js";
 import type { YardTransferView } from "./impound-yard-transfer.js";
 import type { DailyCap, DailyModel, ProfileScope, ReleaseRequirement } from "../jurisdiction/jurisdiction.types.js";
 
@@ -698,6 +699,7 @@ export type ImpoundPeriodField = (typeof IMPOUND_PERIOD_FIELDS)[number];
 
 export type ListImpoundProcessInput = {
   readonly tenantId: string;
+  readonly processIds?: readonly string[];
   // Conjunto de estados expandido: vem do parâmetro `status` (1 estado) OU `queue` (conjunto de fila).
   readonly statuses?: readonly ImpoundStatus[];
   readonly yardId?: string;
@@ -747,6 +749,7 @@ export type ListImpoundProcessInput = {
 // dossiê, então a linha e o dossiê dizem o mesmo número. Sem identidade resolvida, a passagem é só a própria (1).
 export type ImpoundProcessListRow = ImpoundProcess & {
   readonly releasedAt?: Date;
+  readonly nfse?: ReturnType<typeof projectNfseListProcess> | null;
   readonly entryCount?: number;
   // B-LEG-M01-04a (A4) — motivos EM TEXTO das restrições ATIVAS do processo. Vetor vazio = nenhuma restrição
   // registrada; nunca significa "consultado e sem restrição" (T-03). case_number NUNCA entra aqui (A9).
