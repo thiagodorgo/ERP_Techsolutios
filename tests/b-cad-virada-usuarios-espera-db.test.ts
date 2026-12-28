@@ -19,7 +19,7 @@ const databaseUrl = process.env.DATABASE_URL;
 const businessTimeZone = "America/Sao_Paulo";
 const profileMap = syntheticLegacyProfileMap([{ legacyProfileKey: "PERFIL-A", categories: "CONS" }]);
 
-function planUser(sourceKey: string, { hasYard = true, hasProfile = true, authority = false } = {}) {
+function planUser(sourceKey: string, { hasYard = true, hasProfile = true, authority = false, hasActivity = true } = {}) {
   const row: LegacyUserRow = {
     ...Object.fromEntries(LEGACY_USER_COLUMNS.map((column) => [column, null])) as LegacyUserRow,
     us_id: sourceKey,
@@ -33,7 +33,9 @@ function planUser(sourceKey: string, { hasYard = true, hasProfile = true, author
   return reconcileLegacyUser(row, {
     businessTimeZone,
     cutoverAt: new Date("2026-12-01T15:00:00Z"),
-    activityEvidence: { occurredAt: new Date("2026-12-01T14:00:00Z"), sourceRef: "evento", unambiguous: true },
+    activityEvidence: hasActivity
+      ? { occurredAt: new Date("2026-12-01T14:00:00Z"), sourceRef: "evento", unambiguous: true }
+      : undefined,
     organizationMapping: { version: "v1", approvedByRole: "group_admin", bothCompaniesResolved: true },
     permissionMapping: resolveLegacyPermissionMapping(row, hasProfile ? profileMap : undefined),
     operationalScopeResolved: hasYard,
@@ -59,8 +61,9 @@ test("T-18-db · CA-F10-4: virada guarda critérios pendentes e preserva a decis
       dictionary_version: "1",
       scope: "people",
     };
-    const { batch, commonBatch, existingUser } = await withTenantRls(client, tenant.id, async (tx) => ({
+    const { batch, nextBatch, commonBatch, existingUser } = await withTenantRls(client, tenant.id, async (tx) => ({
       batch: await tx.legacyImportBatch.create({ data: { ...batchData, target_yard_legacy_id: "7" } }),
+      nextBatch: await tx.legacyImportBatch.create({ data: { ...batchData, target_yard_legacy_id: "8" } }),
       commonBatch: await tx.legacyImportBatch.create({ data: batchData }),
       existingUser: await tx.user.create({
         data: { ...where, name: "Usuário Atual", email: "legado-1@example.invalid" },
@@ -109,7 +112,7 @@ test("T-18-db · CA-F10-4: virada guarda critérios pendentes e preserva a decis
     const savedIssues = await readIssues();
     const changedInput = planUser("1", { hasProfile: false });
     assert.equal(changedInput.status, "permission_pending");
-    assert.equal(await persist(changedInput), null);
+    await assert.rejects(persist(changedInput), { message: "legacy_user_cutover_replay_divergence" });
     assert.deepEqual(savedDecisions, [common]);
     assert.deepEqual(await readDecisions(), savedDecisions);
     assert.deepEqual(await readIssues(), savedIssues);
@@ -145,9 +148,11 @@ test("T-18-db · CA-F10-4: virada guarda critérios pendentes e preserva a decis
     assert.equal(m11.import_batch_id, commonBatch.id);
     assert.ok(m11.user_id);
     assert.deepEqual(await persist(readyForM11, commonBatch.id), m11);
-    const replay = await persist(cases[2].decision);
-    assert.equal(replay?.status, "awaiting_invitation");
-    assert.equal(replay?.user_id, m11.user_id);
+    assert.equal(await persist(cases[2].decision), null);
+    assert.deepEqual(await readIssues(), savedIssues);
+    const linked = await persist(cases[2].decision, nextBatch.id);
+    assert.equal(linked?.status, "awaiting_invitation");
+    assert.equal(linked?.user_id, m11.user_id);
     const afterReplay = await readIssues();
     const closed = afterReplay.find((issue) => issue.source_key_ref === ref("3"))!;
     assert.equal(closed.state, "resolved");
@@ -156,7 +161,7 @@ test("T-18-db · CA-F10-4: virada guarda critérios pendentes e preserva a decis
     assert.ok(closed.resolution_note);
     assert.ok(closed.resolved_at);
     assert.deepEqual(afterReplay.filter((issue) => issue.id !== closed.id), savedIssues.filter((issue) => issue.id !== closed.id));
-    assert.deepEqual(await persist(cases[2].decision), replay);
+    assert.deepEqual(await persist(cases[2].decision, nextBatch.id), linked);
     assert.deepEqual(await readIssues(), afterReplay);
 
     const authority = planUser("5", { authority: true });
@@ -198,8 +203,36 @@ test("T-18-db · CA-F10-4: virada guarda critérios pendentes e preserva a decis
     const listed = await new PrismaCoreSaasService(undefined, client).listLegacyUserSummariesForTenant(tenant.id);
     assert.deepEqual(listed.map(({ reference }) => reference), (await readDecisions()).map(({ id }) => id));
     assert.deepEqual(listed.map(({ reference }) => reference).sort(), [common.id, m11.id].sort());
+
+    for (const { sourceKey, initialActivity } of [
+      { sourceKey: "6", initialActivity: false },
+      { sourceKey: "7", initialActivity: true },
+    ]) {
+      const initial = planUser(sourceKey, { hasActivity: initialActivity });
+      const result = await persist(initial);
+      assert.equal(result?.status ?? null, initialActivity ? "awaiting_invitation" : null);
+      const readEffects = () => withTenantRls(client, tenant.id, async (tx) => ({
+        users: await tx.user.findMany({ where, orderBy: { id: "asc" } }),
+        maps: await tx.legacyRecordMap.findMany({ where: { ...where, source_key: sourceKey }, orderBy: { target_model: "asc" } }),
+        invitations: await tx.userInvitation.count({ where }),
+        receipts: await tx.auditLog.findMany({
+          where: { ...where, action: "legacy_import.user_cutover_decided", entity_id: batch.id },
+          orderBy: { id: "asc" },
+        }),
+      }));
+      const effects = await readEffects();
+      assert.deepEqual(effects.maps.map(({ target_model }) => target_model),
+        initialActivity ? ["HistoricalRecord", "User"] : ["HistoricalRecord"]);
+      assert.equal(effects.invitations, 0);
+      assert.deepEqual(await persist(initial), result);
+      const changed = planUser(sourceKey, { hasActivity: !initialActivity });
+      await assert.rejects(persist(changed), { message: "legacy_user_cutover_replay_divergence" });
+      assert.deepEqual(await readEffects(), effects);
+      assert.equal((await persist(changed, nextBatch.id))?.status, "awaiting_invitation");
+    }
   } finally {
     await withTenantRls(client, tenant.id, async (tx) => {
+      await tx.auditLog.deleteMany({ where });
       await tx.legacyImportIssue.deleteMany({ where });
       await tx.legacyUserReconciliation.deleteMany({ where });
       await tx.legacyRecordMap.deleteMany({ where });
