@@ -1466,6 +1466,7 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
     tenantOnly: true,
     relatedEndpoints: [
       "GET /api/v1/fuel-logs",
+      "GET /api/v1/fuel-logs/summary",
       "POST /api/v1/fuel-logs",
       "GET /api/v1/fuel-logs/:fuelLogId",
       "PATCH /api/v1/fuel-logs/:fuelLogId",

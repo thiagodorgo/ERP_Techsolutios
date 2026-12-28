@@ -223,6 +223,7 @@ export const YARD_AREAS: readonly YardArea[] = [
     evidence: null,
   }, [
     "GET /financial-yard-stamps/pending",
+    "GET /financial-yard-stamps/batches",
     "POST /financial-yard-stamps/batches",
     "GET /financial-yard-stamps/batches/:batchId",
     "POST /financial-yard-stamps/batches/:batchId/exclude",
@@ -266,6 +267,7 @@ export const YARD_AREAS: readonly YardArea[] = [
     "GET /me",
     "GET /me/tenants",
     "GET /me/account",
+    "GET /me/phone",
     "GET /me/preferences",
     "PATCH /me/preferences",
     "GET /me/photo",
@@ -872,10 +874,16 @@ export const YARD_AREAS: readonly YardArea[] = [
     "GET /legacy-archive/export",
     "GET /legacy-archive/records",
     "GET /legacy-archive/records/:recordId",
-    "GET /legacy-archive/records/:recordId/attachments",
-    "GET /legacy-archive/records/:recordId/attachments/:attachmentId/file",
     "GET /legacy-archive/summary",
     "POST /approvals/legacy-archive-exports",
+  ]),
+  ...area({
+    area: "acervo-antigo", class: "SEPARA", owner: null,
+    reach: ["legacy_archive:read", "legacy_archive:read_media"],
+    evidence: "tests/leg-m11-08-archive-db.test.ts",
+  }, [
+    "GET /legacy-archive/records/:recordId/attachments",
+    "GET /legacy-archive/records/:recordId/attachments/:attachmentId/file",
   ]),
   // B-LEG-M02-15b-fix (PR-2) — 13ª rota: contadores por origem. Recorta de fato por pátio (where no serviço),
   // então nasce SEPARA; o portão real (`read` + `read_yard`) continua no requirePermission da rota.
@@ -1475,6 +1483,7 @@ export const YARD_AREAS: readonly YardArea[] = [
     evidence: null,
   }, [
     "GET /fuel-logs",
+    "GET /fuel-logs/summary",
     "POST /fuel-logs",
     "GET /fuel-logs/:fuelLogId",
     "PATCH /fuel-logs/:fuelLogId",

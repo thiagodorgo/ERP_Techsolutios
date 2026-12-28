@@ -458,6 +458,12 @@ function keyPaths(value: unknown, prefix = ""): string[] {
 }
 
 const SUMMARY_FINANCIAL_KEYS = [
+  "fleet.competencia",
+  "fleet.monthAmount",
+  "fleet.openAmount",
+  "fleet.bySource[].sourceType",
+  "fleet.bySource[].monthAmount",
+  "fleet.bySource[].openAmount",
   "receivable.openAmount", "receivable.openCount", "receivable.overdueAmount", "receivable.overdueCount", "receivable.inDisputeCount",
   "payable.openAmount", "payable.openCount", "payable.overdueAmount", "payable.overdueCount", "payable.inDisputeCount",
   "settledThisMonth.competencia", "settledThisMonth.inflow", "settledThisMonth.outflow",

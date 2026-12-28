@@ -52,6 +52,7 @@
     "GET /api/v1/financial-titles/:financialTitleId": {"classe": "PATIO"},
     "GET /api/v1/financial-titles/:financialTitleId/history": {"classe": "PATIO"},
     "GET /api/v1/financial-titles/next-document": {"classe": "ORGANIZACAO", "semLinha": "Devolve só o próximo número de documento da organização; nenhum título, valor ou nome (plano §4.3, item 6)."},
+    "GET /api/v1/financial-yard-stamps/batches": {"classe": "ORGANIZACAO", "decisao": "D-DONO-2112-PERGUNTAS-FINANCEIRO (decisoes-dono.md:2391): sem pátio, só a organização inteira vê e marca o dinheiro legado"},
     "GET /api/v1/financial-yard-stamps/batches/:batchId": {"classe": "ORGANIZACAO", "decisao": "D-DONO-2112-PERGUNTAS-FINANCEIRO (decisoes-dono.md:2391): sem pátio, só a organização inteira vê e marca o dinheiro legado"},
     "GET /api/v1/financial-yard-stamps/pending": {"classe": "ORGANIZACAO", "decisao": "D-DONO-2112-PERGUNTAS-FINANCEIRO (decisoes-dono.md:2391): sem pátio, só a organização inteira vê e marca o dinheiro legado"},
     "GET /api/v1/fines/:id/payable": {"classe": "PATIO"},

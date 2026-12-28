@@ -319,16 +319,9 @@
         "funcao": "createSpot"
       },
       "tela": null,
-      "teste": null,
+      "teste": "tests/b-cad-vaga-classe-criterio.test.ts",
       "rotas": [
         "POST /api/v1/yard-areas/:areaId/spots"
-      ],
-      "falta": {
-        "bloco": "F13",
-        "nota": "classe explícita (linha 7); ainda não cobrados pelo servidor: vehicle_class"
-      },
-      "naoCobrados": [
-        "vehicle_class"
       ]
     },
     "user": {
@@ -365,18 +358,14 @@
         "funcao": "create"
       },
       "tela": "frontend/src/modules/registry/operator-profiles/operator-profiles.service.ts",
-      "teste": null,
+      "teste": "tests/b-cad-perfil-operador-criterio.test.ts",
       "rotas": [
         "POST /api/v1/operator-profiles"
       ],
       "falta": {
         "bloco": "F13",
-        "nota": "nome+telefone+CNH quando papel de campo (linha 11); ainda não cobrados pelo servidor: full_name, phone"
-      },
-      "naoCobrados": [
-        "full_name",
-        "phone"
-      ]
+        "nota": "Exigir CNH quando o papel for de campo (linha 11)."
+      }
     },
     "team": {
       "classe": "CADASTRO",
@@ -967,18 +956,9 @@
         "funcao": "create"
       },
       "tela": null,
-      "teste": null,
+      "teste": "tests/b-cad-conta-bancaria-criterio.test.ts",
       "rotas": [
         "POST /api/v1/financial-accounts"
-      ],
-      "falta": {
-        "bloco": "F13",
-        "nota": "banco/agência/número quando kind bank (linha 27); ainda não cobrados pelo servidor: bank, agency, number"
-      },
-      "naoCobrados": [
-        "bank",
-        "agency",
-        "number"
       ]
     },
     "financialInstitution": {
@@ -1187,16 +1167,9 @@
         "funcao": "create"
       },
       "tela": null,
-      "teste": null,
+      "teste": "tests/b-cad-multa-responsavel.test.ts",
       "rotas": [
         "POST /api/v1/fines"
-      ],
-      "falta": {
-        "bloco": "F13",
-        "nota": "condutor ou responsável (linha 34); ainda não cobrados pelo servidor: driver_or_responsible"
-      },
-      "naoCobrados": [
-        "driver_or_responsible"
       ]
     },
     "damage": {
@@ -1256,16 +1229,9 @@
         "funcao": "create"
       },
       "tela": null,
-      "teste": null,
+      "teste": "tests/b-cad-compra-patio-criterio-db.test.ts",
       "rotas": [
         "POST /api/v1/purchase-orders"
-      ],
-      "falta": {
-        "bloco": "F13",
-        "nota": "pátio que gasta (linha 31); ainda não cobrados pelo servidor: yard_id"
-      },
-      "naoCobrados": [
-        "yard_id"
       ]
     },
     "inventoryItem": {

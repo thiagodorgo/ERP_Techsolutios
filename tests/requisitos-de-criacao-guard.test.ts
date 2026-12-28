@@ -140,8 +140,6 @@ test("T-01 scripts: INSERT em SQL e create em script entram no censo e a porta i
 
 const AMOSTRA_NAO_COBRADA: Record<string, string[]> = {
   thirdPartyVehicleIdentity: ["plate"],
-  yardSpot: ["vehicle_class"],
-  operatorProfile: ["full_name", "phone"],
 };
 
 test("T-01 amostra: critérios ainda não cobrados são identificados com falta e fatia", () => {
@@ -177,9 +175,9 @@ test("T-01 F16: o pátio não tem mais critério por cobrar", () => {
 
 test("T-01 critério não cobrado sem falta reprova a guarda", () => {
   const registro = JSON.parse(JSON.stringify(lerRegistro()));
-  registro.cadastros.operatorProfile.falta = null;
+  registro.cadastros.thirdPartyVehicleIdentity.falta = null;
   const resultado = verificarCobertura({ ...censo, registro });
-  assert.ok(resultado.violacoes.some((v: string) => v.includes("operatorProfile") && v.includes("não cobrados")), resultado.violacoes.join(" | "));
+  assert.ok(resultado.violacoes.some((v: string) => v.includes("thirdPartyVehicleIdentity") && v.includes("não cobrados")), resultado.violacoes.join(" | "));
 });
 
 
