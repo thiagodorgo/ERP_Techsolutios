@@ -1,7 +1,9 @@
-import type { PrismaClient } from "@prisma/client";
+import type { Prisma, PrismaClient } from "@prisma/client";
 
 import { withTenantRls } from "../../database/rls.js";
 import type { AuthenticatedActor } from "../auth/types/auth.types.js";
+import { readEffectiveReachInTx } from "../core-saas/access-scope/effective-reach.js";
+import type { RemovalClaimDriver } from "./authority-removal-queue.types.js";
 import {
   resolveActorAccessScope,
   type UserAccessScopeReader,
@@ -99,4 +101,64 @@ export async function resolveRemovalQueueYardScope(
     if (error instanceof RemovalQueueScopeUnavailableError) throw error;
     throw new RemovalQueueScopeUnavailableError();
   }
+}
+
+// Intersect the supplier's active branch/yard grants with the driver's own
+// branch/yard and the actor's effective reach. All reads use the caller's tx.
+export async function readRemovalClaimDriverInTx(
+  tx: Prisma.TransactionClient,
+  actor: Pick<RemovalQueueActor, "tenantId" | "userId">,
+): Promise<RemovalClaimDriver | undefined> {
+  const tenant = { tenant_id: actor.tenantId };
+  const drivers = await tx.towDriver.findMany({
+    where: { ...tenant, user_id: actor.userId, is_active: true },
+    take: 2,
+    select: {
+      id: true, full_name: true, branch_id: true, yard_id: true, supplier_id: true,
+      supplier: {
+        select: {
+          is_active: true,
+          access_scopes: {
+            where: { ...tenant, is_active: true, scope_type: { in: ["BRANCH", "YARD"] } },
+            select: { scope_type: true, branch_id: true, yard_id: true },
+          },
+        },
+      },
+      usual_vehicle: { select: { supplier_id: true, is_active: true, plate: true } },
+    },
+  });
+  if (drivers.length !== 1) return undefined;
+  const [driver] = drivers;
+  const grants = driver.supplier?.is_active ? driver.supplier.access_scopes : [];
+  const result = {
+    id: driver.id,
+    name: driver.full_name,
+    vehiclePlate: driver.usual_vehicle?.is_active && driver.usual_vehicle.supplier_id === driver.supplier_id
+      ? driver.usual_vehicle.plate : null,
+  };
+  if (grants.length === 0) return { ...result, yardIds: [] };
+
+  const reach = await readEffectiveReachInTx(tx, actor);
+  const yards = await tx.yard.findMany({
+    where: {
+      ...tenant,
+      active: true,
+      id: driver.yard_id ?? undefined,
+      branch_id: driver.branch_id ?? undefined,
+      AND: [
+        {
+          OR: grants.flatMap<Prisma.YardWhereInput>((grant) => {
+            if (grant.scope_type === "BRANCH" && grant.branch_id) return [{ branch_id: grant.branch_id }];
+            if (grant.scope_type === "YARD" && grant.yard_id) return [{ id: grant.yard_id }];
+            return [];
+          }),
+        },
+        ...(reach.organizationWide ? [] : [{
+          OR: [{ id: { in: [...reach.yardIds] } }, { branch_id: { in: [...reach.branchIds] } }],
+        }]),
+      ],
+    },
+    select: { id: true },
+  });
+  return { ...result, yardIds: yards.map(({ id }) => id) };
 }

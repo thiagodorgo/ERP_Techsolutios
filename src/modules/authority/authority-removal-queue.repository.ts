@@ -20,6 +20,8 @@ import {
 import { authorityRemovalReachYards, type JoinedRemovalEntry } from "./authority-removal.types.js";
 import type {
   AuthorityRemovalAlarmPage,
+  AuthorityRemovalClaimsFilter,
+  AuthorityRemovalClaimsPage,
   AuthorityRemovalDetail,
   AuthorityRemovalOptions,
   AuthorityRemovalQueueActor,
@@ -81,6 +83,93 @@ function buildQueueFilter(filter: Omit<AuthorityRemovalQueueFilter, "limit" | "o
     ${filter.occurrenceType ? Prisma.sql`AND r.occurrence_type = ${filter.occurrenceType}` : Prisma.empty}
     ${filter.since ? Prisma.sql`AND r.requested_at >= ${filter.since}` : Prisma.empty}
   `;
+}
+
+const CLAIM_ACTIVE_DISPATCH: Prisma.FieldDispatchWhereInput = {
+  status: { notIn: ["completed", "cancelled", "failed"] },
+};
+
+export function buildRemovalClaimScope(
+  tenantId: string,
+  yardIds: readonly string[],
+): Prisma.AuthorityRemovalRequestWhereInput {
+  const yards = { in: [...yardIds] };
+  return {
+    tenant_id: tenantId,
+    OR: [
+      { yard_id: yards },
+      { yard_id: null, work_order: { is: { tenant_id: tenantId, yard_id: yards } } },
+    ],
+  };
+}
+
+export function buildRemovalClaimEligibility(
+  scope: Prisma.AuthorityRemovalRequestWhereInput,
+): Prisma.AuthorityRemovalRequestWhereInput {
+  return {
+    AND: [scope],
+    status: { in: ["OPEN", "RECEIVED"] },
+    work_order_id: { not: null }, // M-040C-OS: a FK composta prova a ligação à OS da remoção.
+    OR: [
+      { work_order: null },
+      { work_order: { is: {
+        status: { not: "cancelled" },
+        field_dispatches: { none: CLAIM_ACTIVE_DISPATCH },
+      } } },
+    ],
+  };
+}
+
+export async function listRemovalClaimsInTx(
+  tx: Prisma.TransactionClient,
+  where: Prisma.AuthorityRemovalRequestWhereInput,
+  { limit, offset }: AuthorityRemovalClaimsFilter,
+): Promise<AuthorityRemovalClaimsPage> {
+  const [rows, total] = await Promise.all([
+    tx.authorityRemovalRequest.findMany({
+      where,
+      select: { id: true, work_order_id: true, plate: true, city: true, state: true, address: true, requested_at: true },
+      orderBy: [{ requested_at: "asc" }, { id: "asc" }],
+      take: limit,
+      skip: offset,
+    }),
+    tx.authorityRemovalRequest.count({ where }),
+  ]);
+  return {
+    items: rows.map((row) => ({
+      id: row.id, workOrderId: row.work_order_id!, plate: row.plate, city: row.city,
+      state: row.state, address: row.address, requestedAt: row.requested_at,
+    })),
+    total,
+    limit,
+    offset,
+  };
+}
+
+export function readRemovalClaimInTx(
+  tx: Prisma.TransactionClient,
+  id: string,
+  scope: Prisma.AuthorityRemovalRequestWhereInput,
+) {
+  return tx.authorityRemovalRequest.findFirst({
+    where: { id, AND: [scope] },
+    select: {
+      status: true,
+      work_order: { select: {
+        id: true,
+        status: true,
+        field_dispatches: {
+          where: CLAIM_ACTIVE_DISPATCH,
+          take: 1,
+          orderBy: [{ created_at: "desc" }, { id: "desc" }],
+          select: {
+            id: true, operator_user_id: true, operator_user: { select: { name: true } },
+            created_by: true, accepted_at: true, metadata: true,
+          },
+        },
+      } },
+    },
+  });
 }
 
 const ALARM_PAGE_SIZE = 200;

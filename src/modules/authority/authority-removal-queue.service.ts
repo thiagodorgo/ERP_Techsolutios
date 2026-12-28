@@ -2,13 +2,22 @@ import type { Prisma, PrismaClient } from "@prisma/client";
 
 import { env } from "../../config/env.js";
 import { withTenantRls } from "../../database/rls.js";
-import { createDefaultTenantSettingService } from "../tenant-settings/tenant-setting.service.js";
+import { FieldDispatchError, FieldDispatchIdempotencyKeyTakenError } from "../field-dispatch/field-dispatch.types.js";
+import { parseOptionalIdempotencyKey } from "../field-dispatch/field-dispatch.validators.js";
+import { createDefaultTenantSettingService, type TenantSettingService } from "../tenant-settings/tenant-setting.service.js";
 import { TenantSettingError, type TenantSettingActorContext } from "../tenant-settings/tenant-setting.types.js";
-import { PrismaAuthorityRemovalQueueRepository } from "./authority-removal-queue.repository.js";
+import {
+  buildRemovalClaimEligibility, buildRemovalClaimScope, PrismaAuthorityRemovalQueueRepository,
+} from "./authority-removal-queue.repository.js";
+import { parseClaimInput } from "./authority-removal-queue.validators.js";
+import { runRemovalClaimUnit, type RemovalClaimUnit, type RunRemovalClaimUnit } from "./authority-removal-unit.js";
 import {
   AuthorityRemovalQueueError,
   removalNotFound,
   type AuthorityRemovalAlarmPreference,
+  type AuthorityRemovalClaimResult,
+  type AuthorityRemovalClaimsFilter,
+  type AuthorityRemovalClaimsPage,
   type AuthorityRemovalDetail,
   type AuthorityRemovalOptions,
   type AuthorityRemovalQueueActor,
@@ -23,8 +32,11 @@ import { authorityRemovalReachYards } from "./authority-removal.types.js";
 const removalAssignmentModeKey = "dispatch.removal.assignment_mode";
 const defaultRemovalAssignmentMode: RemovalAssignmentMode = "ASSIGN";
 
-export async function readRemovalAssignmentMode(actor: TenantSettingActorContext): Promise<RemovalAssignmentMode> {
-  const settings = await createDefaultTenantSettingService();
+export async function readRemovalAssignmentMode(
+  actor: TenantSettingActorContext,
+  reader?: Pick<TenantSettingService, "get">,
+): Promise<RemovalAssignmentMode> {
+  const settings = reader ?? await createDefaultTenantSettingService();
   try {
     const setting = await settings.get(actor, removalAssignmentModeKey);
     return setting.value === "CLAIM" ? "CLAIM" : defaultRemovalAssignmentMode;
@@ -71,13 +83,104 @@ function preferenceFrom(value: unknown): AuthorityRemovalAlarmPreference {
   return { alarmSound: (nested as Record<string, unknown>).alarmSound === true };
 }
 
+export class AuthorityRemovalClaimService {
+  constructor(private readonly runUnit: RunRemovalClaimUnit) {}
+
+  list(actor: TenantSettingActorContext, filter: AuthorityRemovalClaimsFilter): Promise<AuthorityRemovalClaimsPage> {
+    return this.runUnit(actor, async (unit) => {
+      const driver = await unit.resolveDriver();
+      if (!driver?.yardIds.length) return { items: [], total: 0, limit: filter.limit, offset: filter.offset };
+      const scope = buildRemovalClaimScope(actor.tenantId, driver.yardIds);
+      return unit.list(buildRemovalClaimEligibility(scope), filter);
+    }, true);
+  }
+
+  async claim(
+    actor: TenantSettingActorContext,
+    callId: string,
+    body?: unknown,
+    clientActionId?: unknown,
+  ): Promise<AuthorityRemovalClaimResult> {
+    let estimates: ReturnType<typeof parseClaimInput>;
+    try {
+      estimates = parseClaimInput(body);
+    } catch (error) {
+      if (!(error instanceof TypeError)) throw error;
+      throw new AuthorityRemovalQueueError(400, "AUTHORITY_REMOVAL_INVALID", "invalid_claim_input", error.message);
+    }
+    const actionId = parseOptionalIdempotencyKey(clientActionId);
+    try {
+      return await this.runUnit(actor, async (unit) => {
+        const driver = await unit.resolveDriver();
+        if (!driver) {
+          throw new AuthorityRemovalQueueError(403, "FORBIDDEN", "driver_not_found", "An active tow driver link is required.");
+        }
+        const scope = buildRemovalClaimScope(actor.tenantId, driver.yardIds);
+        if (await unit.readMode() === "ASSIGN") {
+          if (!(await unit.findCurrent(callId, scope))) throw removalNotFound();
+          throw new AuthorityRemovalQueueError(409, "AUTHORITY_REMOVAL_CONFLICT", "assignment_mode_assign", "This organization uses dispatcher assignment.");
+        }
+        const workOrderId = await unit.markClaimed(callId, buildRemovalClaimEligibility(scope));
+        if (!workOrderId) return this.resolveUnclaimed(unit, actor.userId, callId, scope);
+
+        const receipt = await unit.createAcceptedDispatch({
+          callId, workOrderId, clientActionId: actionId,
+          metadata: { towDriverId: driver.id, towDriverName: driver.name, towVehiclePlate: driver.vehiclePlate, ...estimates },
+        });
+        return { ...receipt, kind: "accepted" };
+      });
+    } catch (error) {
+      if (error instanceof FieldDispatchIdempotencyKeyTakenError) {
+        throw new AuthorityRemovalQueueError(409, "AUTHORITY_REMOVAL_CONFLICT", "client_action_already_used", "This action identifier is already in use.");
+      }
+      if (!(error instanceof FieldDispatchError) || error.reason !== "active_dispatch_exists") throw error;
+      // The unique index can reject an INSERT racing a dispatcher. Re-read only after rollback.
+      return this.runUnit(actor, async (unit) => {
+        const driver = await unit.resolveDriver();
+        const scope = buildRemovalClaimScope(actor.tenantId, driver?.yardIds ?? []);
+        return this.resolveUnclaimed(unit, actor.userId, callId, scope, error);
+      });
+    }
+  }
+
+  private async resolveUnclaimed(
+    unit: RemovalClaimUnit,
+    userId: string,
+    callId: string,
+    scope: Prisma.AuthorityRemovalRequestWhereInput,
+    collision?: FieldDispatchError,
+  ): Promise<AuthorityRemovalClaimResult> {
+    const current = await unit.findCurrent(callId, scope);
+    if (!current) throw removalNotFound();
+    if (current.status === "CANCELLED" || current.workOrderStatus === "cancelled") {
+      throw new AuthorityRemovalQueueError(409, "AUTHORITY_REMOVAL_CONFLICT", "call_cancelled", "The removal call is cancelled.");
+    }
+    if (current.activeDispatch) {
+      if (current.activeDispatch.operatorUserId === userId) {
+        return { ...current.activeDispatch.receipt, kind: "already_applied" };
+      }
+      throw new AuthorityRemovalQueueError(409, "AUTHORITY_REMOVAL_CONFLICT", "call_already_taken", "The removal call already has an active dispatch.", {
+        operatorName: current.activeDispatch.operatorName,
+      });
+    }
+    if (collision) {
+      throw new AuthorityRemovalQueueError(409, "AUTHORITY_REMOVAL_CONFLICT", "call_already_taken", collision.message);
+    }
+    throw removalNotFound();
+  }
+}
+
 export class AuthorityRemovalQueueService {
+  readonly claims: AuthorityRemovalClaimService;
   private readonly repository: PrismaAuthorityRemovalQueueRepository;
   private readonly writer: AuthorityRemovalTriageService;
 
   constructor(private readonly prismaClient: PrismaClient) {
     this.repository = new PrismaAuthorityRemovalQueueRepository(prismaClient);
     this.writer = new AuthorityRemovalTriageService(prismaClient);
+    this.claims = new AuthorityRemovalClaimService(
+      (actor, run, consistentRead) => runRemovalClaimUnit(prismaClient, actor, run, consistentRead),
+    );
   }
 
   list(actor: AuthorityRemovalQueueActor, filter: AuthorityRemovalQueueFilter): Promise<AuthorityRemovalQueuePage> {

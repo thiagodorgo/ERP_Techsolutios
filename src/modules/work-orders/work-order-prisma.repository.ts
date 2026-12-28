@@ -96,6 +96,10 @@ import {
 
 type PrismaExecutor = PrismaClient | Prisma.TransactionClient;
 
+function removalClaimAssignmentChanged(): WorkOrderError {
+  return new WorkOrderError(409, "WORK_ORDER_CONFLICT", "work_order_changed", "The work order could not be accepted.");
+}
+
 // Usar o cliente da unidade de escrita para manter a derivação no mesmo commit da conclusão.
 export async function deriveTowKmOnCompletion(tx: PrismaExecutor, tenantId: string, workOrderId: string): Promise<void> {
   await tx.$executeRaw`
@@ -1030,6 +1034,35 @@ export class PrismaWorkOrderRepository implements WorkOrderRepository {
     });
 
     return result;
+  }
+
+  async acceptRemovalClaimAssignment(input: {
+    tenantId: string;
+    workOrderId: string;
+    userId: string;
+    dispatchId: string;
+    acceptedAt: Date;
+  }): Promise<void> {
+    const { tenantId, workOrderId, userId, dispatchId, acceptedAt } = input;
+    const message = "Ordem de servico aceita.";
+    const accepted = await this.changeStatus({
+      tenantId, workOrderId, actorUserId: userId, expectedStatus: "assigned", status: "accepted", message,
+    });
+    if (!accepted) throw removalClaimAssignmentChanged();
+
+    const assignment = await this.client.workOrderAssignment.updateMany({
+      where: {
+        tenant_id: tenantId, work_order_id: workOrderId, user_id: userId, status: "assigned",
+        metadata: { path: ["dispatchId"], equals: dispatchId },
+      },
+      data: { status: "accepted", accepted_at: acceptedAt },
+    });
+    if (assignment.count !== 1) throw removalClaimAssignmentChanged();
+
+    await this.createEvent({
+      tenantId, workOrderId, actorUserId: userId, eventType: "work_order_status_changed",
+      fromStatus: "assigned", toStatus: "accepted", message, metadata: { dispatchId },
+    });
   }
 
   async hasActorBeenAssigned(
