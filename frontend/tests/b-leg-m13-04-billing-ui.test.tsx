@@ -109,14 +109,14 @@ const billingCalls = () => calls.filter((call) => call.startsWith("/reports/bill
 test("T-04c-07 menu, rota e busca de telas exigem as três chaves", async () => {
   assert.equal(canAccessBillingReport(READ), true);
   const menu = [{ path: PATH, status: "implemented" }];
-  assert.equal(computeHiddenNavPaths(menu, [PATH], READ).has(PATH), false);
-  for (const missing of READ) assert.equal(computeHiddenNavPaths(menu, [PATH], READ.filter((item) => item !== missing)).has(PATH), true, `menu sem ${missing}`);
-  assert.equal(computeHiddenNavPaths([], [PATH], READ).has(PATH), true, "módulo desligado no servidor esconde o item");
+  assert.equal(computeHiddenNavPaths(menu, [PATH], READ, ["manager"]).has(PATH), false);
+  for (const missing of READ) assert.equal(computeHiddenNavPaths(menu, [PATH], READ.filter((item) => item !== missing), ["manager"]).has(PATH), true, `menu sem ${missing}`);
+  assert.equal(computeHiddenNavPaths([], [PATH], READ, ["manager"]).has(PATH), true, "módulo desligado no servidor esconde o item");
   assert.equal(MVP_NAV_PATHS.has(PATH), true);
   for (const role of ["tenant_admin", "manager", "finance", "auditor"]) assert.equal(buildSidebarNav([role]).some((group) => group.items.some((item) => item.path === PATH)), true, role);
   const app = await readFile(new URL("../src/App.tsx", import.meta.url), "utf8");
   assert.match(app, /path="\/relatorios\/faturamento"\s+element=\{\s+<PermissionGuard permissions=\{\["reports:read"\]\}>\s+<PermissionGuard permissions=\{\["reports:money:read"\]\}>\s+<PermissionGuard permissions=\{\["screen:reports\.billing"\]\}>\s+<BillingReportPage \/>/);
-  const found = (permissions: readonly string[]) => buildCommandDestinations(["manager"], (item) => permissions.includes(item)).some((item) => item.path === PATH);
+  const found = (permissions: readonly string[]) => buildCommandDestinations(["manager"], (item) => permissions.includes(item), ["manager"]).some((item) => item.path === PATH);
   assert.equal(found(READ), true);
   for (const missing of READ) assert.equal(found(READ.filter((item) => item !== missing)), false, `Ctrl+K oferece a tela sem ${missing}`);
 });
