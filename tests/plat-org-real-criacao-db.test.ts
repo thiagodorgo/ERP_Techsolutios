@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import test, { after } from "node:test";
 
 import type { PrismaClient } from "@prisma/client";
@@ -123,7 +124,10 @@ test("C8: plano inválido é recusado antes de criar a organização", async () 
   const response = await requestJson(h.baseUrl, "/api/v1/platform/tenants", {
     method: "POST",
     headers: h.platformHeaders,
-    body: { name, group: { id: group.id }, plan: { code: "starter" } },
+    body: {
+      name, group: { id: group.id }, plan: { code: "starter" },
+      admin: { name: "Admin C8", email: `c8-${suffix}@example.invalid` },
+    },
   });
 
   assert.equal(response.status, 422, JSON.stringify(response.body));
@@ -298,34 +302,36 @@ test("C7: administrador com e-mail que já existe no grupo falha com email_in_gr
   assert.equal(await h.admin.user.count({ where: { email } }), 1);
 });
 
-test("C12: só nome e grupo — 201 com missing plano, administrador e perfil", async () => {
+test("C12: grupo existente exige administrador e ainda permite completar plano e perfil depois", async () => {
   const h = await harness();
+  await assegurarPapeisGlobais(h, ["tenant_admin"]);
   const suffix = uniqueSuffix();
-  const created = await criarOrganizacaoPelaPlataforma(h, {
+  const group = await criarGrupo(h, `Grupo C12 ${suffix}`);
+  const input = {
     name: `Filial C12 ${suffix}`,
-    group: { id: (await criarGrupo(h, `Grupo C12 ${suffix}`)).id },
-  });
+    group: { id: group.id },
+  };
+  const refused = await createOrganization(h, input);
+  assert.equal(refused.status, 422, JSON.stringify(refused.body));
+  assert.equal(refused.body.error?.reason, "first_account_required");
+  assert.equal(await h.admin.tenant.count({ where: { name: input.name } }), 0);
+  assert.equal(await h.admin.economicGroupMember.count({ where: { group_id: group.id } }), 0);
+  assert.equal(await h.admin.userInvitation.count({ where: { tenant: { name: input.name } } }), 0);
+
+  const created = await criarOrganizacaoPelaPlataforma(h, input);
   assert.equal(created.status, 201, JSON.stringify(created.body));
   const organization = organizationOf(created.body);
-  const detail = await requestJson(h.baseUrl, `/api/v1/platform/tenants/${organization.id}`, {
-    headers: h.platformHeaders,
-  });
-  assert.equal(detail.status, 200, JSON.stringify(detail.body));
-  const setup = (detail.body.data as { setup: { complete: boolean; missing: string[] } }).setup;
+  assert.equal(organization.group?.id, group.id);
+  const setup = await setupOf(h, organization.id);
   assert.equal(setup.complete, false);
-  assert.deepEqual([...setup.missing].sort(), ["admin", "plan", "profile"]);
+  assert.deepEqual([...setup.missing].sort(), ["plan", "profile"]);
 });
 
 test("C13: completar cada passo pela rota própria tira o item de missing", async () => {
   const h = await harness();
   await assegurarPapeisGlobais(h, ["tenant_admin"]);
   const suffix = uniqueSuffix();
-  const created = await criarOrganizacaoPelaPlataforma(h, {
-    name: `Filial C13 ${suffix}`,
-    group: { id: (await criarGrupo(h, `Grupo C13 ${suffix}`)).id },
-  });
-  assert.equal(created.status, 201, JSON.stringify(created.body));
-  const organization = organizationOf(created.body);
+  const organization = await semearOrganizacaoLegada(h, `Filial C13 ${suffix}`);
 
   const admin = await requestJson(h.baseUrl, `/api/v1/platform/tenants/${organization.id}/admin-user`, {
     method: "POST",
@@ -441,12 +447,7 @@ test("C18: falha forçada na atribuição do papel não grava usuário em nenhum
   const h2 = await montarPlatOrgReal(connectionString, { embrulharCliente });
   try {
     const suffix = uniqueSuffix();
-    const seed = await criarOrganizacaoPelaPlataforma(h2, {
-      name: `Filial C18 base ${suffix}`,
-      group: { id: (await criarGrupo(h2, `Grupo C18 base ${suffix}`)).id },
-    });
-    assert.equal(seed.status, 201, JSON.stringify(seed.body));
-    const seedOrganization = organizationOf(seed.body);
+    const seedOrganization = await semearOrganizacaoLegada(h2, `Filial C18 base ${suffix}`);
 
     derrubarPapel = true;
     const emailA = `c18-a-${suffix}@example.com`;
@@ -488,6 +489,20 @@ test("C18: falha forçada na atribuição do papel não grava usuário em nenhum
 
 function uniqueSuffix(): string {
   return `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+}
+
+// Reproduz uma organização anterior à exigência do administrador no cadastro.
+async function semearOrganizacaoLegada(h: PlatOrgRealHarness, name: string) {
+  const group = await criarGrupo(h, `Grupo legado ${name}`);
+  const organization = await h.admin.tenant.create({
+    data: { name, slug: `plat-org-legada-${randomUUID()}` },
+    select: { id: true },
+  });
+  h.tenantIds.push(organization.id);
+  await h.admin.economicGroupMember.create({
+    data: { tenant_id: organization.id, group_id: group.id, valid_from: new Date("2020-01-01") },
+  });
+  return organization;
 }
 
 function organizationOf(body: unknown): { readonly id: string; readonly group?: { readonly id: string } | null } {

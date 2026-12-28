@@ -60,7 +60,7 @@ export class PlatformOrganizationsService {
     const organizationName = input.name.trim();
     if (!organizationName) throw new CoreSaasError(400, "BAD_REQUEST", "invalid_field", "name is required.");
     const newGroupName = "name" in input.group ? normalizeGroupName(input.group.name) : null;
-    if (newGroupName !== null && !input.admin) throw firstAccountRequired();
+    if (!input.admin) throw firstAccountRequired();
     if (newGroupName !== null) await this.groups.assertNameAvailable(newGroupName);
     const existingGroup = "id" in input.group ? await this.requireGroup(input.group.id) : null;
     await this.assertOrganizationNameAvailable(existingGroup, organizationName);
