@@ -1,5 +1,6 @@
 import { isMockMode } from "../../config/env";
 import { ApiError, apiRequest } from "../../services/api/client";
+import { auditDayBoundary } from "./financial-adjustments";
 import { adaptAuditEvents } from "./audit-events.adapter";
 import type { AuditEventsApiContext, AuditEventsData, AuditEventsQuery } from "./audit-events.types";
 import { emptyAuditEvents } from "./audit-events.types";
@@ -35,23 +36,26 @@ export async function getAuditEvents(
 }
 
 // Monta a query server-side. Ação/ator são match exato (o backend compara `===`); período por from/to. `to`
-// vira fim-do-dia para incluir o dia inteiro escolhido no seletor de data. offset sempre 0 (janela cresce por limit).
-function buildQuery(params: AuditEventsQuery): string {
+// vira fim-do-dia para incluir o dia inteiro escolhido no seletor de data.
+export function buildQuery(params: AuditEventsQuery): string {
   const query = new URLSearchParams();
   if (params.action?.trim()) query.set("action", params.action.trim());
   if (params.actorId?.trim()) query.set("actorId", params.actorId.trim());
-  if (params.from?.trim()) query.set("from", toIsoStart(params.from.trim()));
-  if (params.to?.trim()) query.set("to", toIsoEnd(params.to.trim()));
+  if (params.from?.trim()) query.set("from", auditDayBoundary(params.from.trim(), false));
+  if (params.to?.trim()) query.set("to", auditDayBoundary(params.to.trim(), true));
   if (params.limit && Number.isFinite(params.limit)) query.set("limit", String(params.limit));
+  if (params.offset && Number.isFinite(params.offset)) query.set("offset", String(params.offset));
   const qs = query.toString();
   return qs ? `?${qs}` : "";
 }
 
-// "YYYY-MM-DD" (seletor de data) → início/fim do dia ISO. Se já vier um instante ISO completo, usa como está.
-function toIsoStart(value: string): string {
-  return /^\d{4}-\d{2}-\d{2}$/.test(value) ? `${value}T00:00:00.000Z` : value;
-}
-
-function toIsoEnd(value: string): string {
-  return /^\d{4}-\d{2}-\d{2}$/.test(value) ? `${value}T23:59:59.999Z` : value;
+// Mantém a ordem da primeira ocorrência quando páginas se sobrepõem.
+export function appendAuditPage(previous: AuditEventsData, page: AuditEventsData): AuditEventsData {
+  if (page.source !== "api" || page.forbidden) return page.forbidden ? page : previous;
+  const seen = new Set(previous.events.map((event) => event.id));
+  const events = [...previous.events];
+  for (const event of page.events) {
+    if (!seen.has(event.id)) { seen.add(event.id); events.push(event); }
+  }
+  return { ...page, events };
 }

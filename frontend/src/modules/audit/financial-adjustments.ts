@@ -28,11 +28,14 @@ export const PRINT_PAGE_LIMIT = 200; // teto do servidor
 const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 // O dia escolhido é o dia civil de Brasília (sem horário de verão desde 2019), não o dia UTC.
+export function auditDayBoundary(value: string, end: boolean): string {
+  return DAY_RE.test(value) ? `${value}T${end ? "23:59:59.999" : "00:00:00.000"}-03:00` : value;
+}
 export function buildFinancialPath(filters: FinancialAdjustmentFilters, offset: number, limit: number): string {
   const query = new URLSearchParams({ eventClass: "financial_adjustment" });
   if (filters.actorId.trim()) query.set("actorId", filters.actorId.trim());
-  if (DAY_RE.test(filters.from)) query.set("from", `${filters.from}T00:00:00.000-03:00`);
-  if (DAY_RE.test(filters.to)) query.set("to", `${filters.to}T23:59:59.999-03:00`);
+  if (DAY_RE.test(filters.from)) query.set("from", auditDayBoundary(filters.from, false));
+  if (DAY_RE.test(filters.to)) query.set("to", auditDayBoundary(filters.to, true));
   query.set("limit", String(limit));
   if (offset > 0) query.set("offset", String(offset));
   return `/audit-events?${query.toString()}`;
