@@ -29,7 +29,7 @@ export function AppShell() {
   const navigate = useNavigate();
   const location = useLocation();
   const [collapsed, setCollapsed] = useState(false);
-  const { nickname, photoUrl } = useAccountShell(setCollapsed);
+  const { nickname, photoUrl, textSize } = useAccountShell(setCollapsed);
   const [unread, setUnread] = useState(0);
   const [pendingApprovals, setPendingApprovals] = useState(0);
   // Paleta de comandos (Ctrl+K / ⌘K) — destinos filtrados pela permissão do papel.
@@ -137,7 +137,7 @@ export function AppShell() {
   };
 
   return (
-    <div className="ps-palco">
+    <div className="ps-palco" style={textSize === "large" ? { zoom: 1.15 } : undefined}>
       <div className="ps-shell">
         <Sidebar
           navLabel="Menu principal"

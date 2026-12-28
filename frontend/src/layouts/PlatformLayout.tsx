@@ -34,7 +34,7 @@ export function PlatformLayout() {
   const location = useLocation();
   const [collapsed, setCollapsed] = useState(false);
   const { open: paletteOpen, openPalette, closePalette } = useCommandPalette();
-  const { nickname, photoUrl } = useAccountShell(setCollapsed);
+  const { nickname, photoUrl, textSize } = useAccountShell(setCollapsed);
   const PLATFORM_NAV = platformMenuGroups({ roles, permissions });
   const groups: readonly SidebarGroup[] = PLATFORM_NAV.map((group) => ({
     label: group.label,
@@ -48,7 +48,7 @@ export function PlatformLayout() {
 
   return (
     <PlatformGuard>
-      <div className="ps-palco">
+      <div className="ps-palco" style={textSize === "large" ? { zoom: 1.15 } : undefined}>
         <div className="ps-shell">
           {/* Sem sino na sidebar do console: ele não tem central de notificações. A busca abre a paleta com os destinos do console. */}
           <Sidebar

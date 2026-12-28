@@ -13,6 +13,8 @@ export type AccountData = {
   readonly hasPhoto: boolean;
 };
 
+export type TextSize = "default" | "large";
+
 export type SidebarStart = "open" | "collapsed";
 
 export type AccountPreferences = {
@@ -21,6 +23,7 @@ export type AccountPreferences = {
   readonly sidebarStart?: SidebarStart;
   readonly startPage?: string;
   readonly pageSize?: PageSize;
+  readonly textSize?: TextSize;
 };
 
 export type PageSize = 20 | 50 | 100;
@@ -32,6 +35,7 @@ export type AccountPreferencesPatch = {
   /** `null`: volta à tela mais indicada para o perfil. */
   readonly startPage?: string | null;
   readonly pageSize?: PageSize;
+  readonly textSize?: TextSize | null;
 };
 
 /** A conta mudou nesta aba: a sidebar lê de novo (foto, apelido, menu ao entrar). */
