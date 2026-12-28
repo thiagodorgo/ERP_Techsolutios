@@ -29,7 +29,6 @@ export async function enqueueAuctionLotRestrictionNotice(
       lot: { tenant_id: tenantId, process_id: processId },
       dispatch: {
         tenant_id: tenantId,
-        status: { not: "SUPERSEDED" },
         // Um reenvio pode mudar o estado atual de um despacho que o leiloeiro já recebeu.
         OR: [
           { status: { in: ["SENT", "CONFIRMED"] } },
@@ -38,16 +37,27 @@ export async function enqueueAuctionLotRestrictionNotice(
         ],
       },
     },
+    orderBy: [{ dispatch: { created_at: "desc" } }, { dispatch_id: "desc" }],
     select: {
       dispatch_id: true,
       lot_id: true,
+      dispatch: { select: { auctioneer_id: true } },
       lot: { select: { lot_number: true, process: { select: { vehicle_plate: true } } } },
     },
   });
   if (items.length === 0) return;
 
+  // Por lote e leiloeiro, a versão entregue mais recente substitui as anteriores.
+  const noticedLots = new Set<string>();
+  const latestItems = items.filter(({ lot_id, dispatch }) => {
+    const key = JSON.stringify([lot_id, dispatch.auctioneer_id]);
+    if (noticedLots.has(key)) return false;
+    noticedLots.add(key);
+    return true;
+  });
+
   await tx.auctionLotDispatchOutbox.createMany({
-    data: items.map(({ dispatch_id, lot_id, lot }) => ({
+    data: latestItems.map(({ dispatch_id, lot_id, lot }) => ({
       tenant_id: tenantId,
       dispatch_id,
       idempotency_key: `${dispatch_id}:restriction-created:${restrictionId}`,
