@@ -7,6 +7,7 @@ import {
   NfseDispatchClosedError,
   type NfseIssueRequest,
   type NfseIssuerPort,
+  type NfseLookupResult,
 } from "./nfse-issuer.port.js";
 import { readMunicipalServiceCode, stableNfseDispatchKey, type FiscalDocument } from "./fiscal-document.types.js";
 
@@ -51,8 +52,8 @@ export async function dispatchNextPendingNfse(
   return { documentId: leased.id, outcome };
 }
 
-// Resolução de despacho parado (SENT com lease expirado, ou UNKNOWN): consulta o provedor pela chave estável
-// ANTES de reenviar. Sem código municipal no retrato, a nota pode ser reconciliada por consulta.
+// Resolução de despacho parado (SENT com lease expirado, ou UNKNOWN): consulta pela DPS no emissor nacional.
+// Os demais emissores consultam pela chave estável antes de um possível reenvio.
 export async function resolveStalledNfseDispatch(
   tenantId: string,
   dependencies: NfseDispatchDependencies,
@@ -63,10 +64,15 @@ export async function resolveStalledNfseDispatch(
   const leased = await dependencies.repository.leaseForResolution(tenantId, now, leaseMs);
   if (!leased) return { outcome: "idle" };
   const generation = leased.dispatchGeneration!;
-  const stableKey = stableNfseDispatchKey(leased.id);
-  let lookup;
+  const { issuer } = dependencies;
+  const lookupNationalDps = issuer.lookupNationalDps;
+  let lookup: NfseLookupResult = { found: false };
   try {
-    lookup = await dependencies.issuer.lookup(stableKey);
+    if (!lookupNationalDps) {
+      lookup = await issuer.lookup(stableNfseDispatchKey(leased.id));
+    } else if (leased.dpsId?.trim()) {
+      lookup = await lookupNationalDps.call(issuer, leased.dpsId);
+    }
   } catch (error) {
     const changed = await dependencies.repository.markUnknown(tenantId, leased.id, new Date(), generation);
     if (!changed) return { documentId: leased.id, outcome: "already_resolved" };
@@ -82,7 +88,7 @@ export async function resolveStalledNfseDispatch(
       return { documentId: leased.id, outcome: changed ? "resolved-by-lookup" : "already_resolved" };
     }
   }
-  if (!lookup.found && readMunicipalServiceCode(leased.serviceSnapshot)) {
+  if (!lookupNationalDps && !lookup.found && readMunicipalServiceCode(leased.serviceSnapshot)) {
     const outcome = await runDispatch(leased, tenantId, dependencies, now, leaseMs);
     return { documentId: leased.id, outcome };
   }
