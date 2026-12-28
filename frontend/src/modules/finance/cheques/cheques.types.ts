@@ -58,6 +58,8 @@ export type ChequeFilters = {
   readonly direction?: ChequeDirection;
   readonly accountId?: string;
   readonly titleId?: string;
+  /** Só os cheques sem "bom para" e sem a marca de à vista; o servidor filtra antes de paginar e contar. */
+  readonly missingSettlement?: boolean;
   readonly limit?: number;
   readonly offset?: number;
 };

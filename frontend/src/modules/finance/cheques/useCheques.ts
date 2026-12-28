@@ -21,6 +21,8 @@ export type ChequeListFilter = {
   readonly accountId: string | null;
   /** Vínculo com título, aplicado sobre os carregados (o servidor não filtra por "tem título"). */
   readonly link: "linked" | "unlinked" | null;
+  /** "Sem bom-para": cheque sem data e sem a marca de à vista. Vai ao servidor e convive com os demais filtros. */
+  readonly missingSettlement?: boolean;
 };
 
 export const EMPTY_FILTER: ChequeListFilter = { status: null, direction: null, accountId: null, link: null };
@@ -52,6 +54,7 @@ function baseFilters(filter: ChequeListFilter): ChequeFilters {
   return {
     ...(filter.direction ? { direction: filter.direction } : {}),
     ...(filter.accountId ? { accountId: filter.accountId } : {}),
+    ...(filter.missingSettlement ? { missingSettlement: true } : {}),
   };
 }
 

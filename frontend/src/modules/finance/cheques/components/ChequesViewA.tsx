@@ -9,7 +9,7 @@ import { CHEQUE_STATUS_LABELS } from "../cheque-actions";
 import { formatMoney } from "../cheque-cash-impact";
 import { CHEQUE_STATUSES, type Cheque, type ChequeDirection, type ChequeStatus } from "../cheques.types";
 import { EMPTY_FILTER, type ChequeListFilter } from "../useCheques";
-import { ChequeDetail, ChequesTable, CountSkeleton, filterLabel, KpiSkeleton, ListStates, PendingCaption, ServerPager, type ChequesViewModel } from "./cheques.shared";
+import { ChequeDetail, ChequesTable, CountSkeleton, filterLabel, KpiSkeleton, ListStates, MissingSettlementToggle, PendingCaption, ServerPager, type ChequesViewModel } from "./cheques.shared";
 
 // B-SAN3-24 (24a) — APARÊNCIA A "Abas do Financeiro" (referência aprovada `screen-refs/cheques-3opcoes.reference.html`,
 // opção A; tela-modelo `FinanceiroViewA`, padrão D-PADRAO-BLOCOS-CLICAVEIS). VIEW PURA: dados e ações chegam do
@@ -84,7 +84,7 @@ export function ChequesBlocking({ model }: { readonly model: ChequesViewModel })
 export function ChequesKpis({ model, columns = 4 }: { readonly model: ChequesViewModel; readonly columns?: 4 | 5 }) {
   const { summary, filter } = model;
   const pressed = (next: Partial<ChequeListFilter>) =>
-    filter.status === (next.status ?? null) && filter.direction === (next.direction ?? null) && filter.link === (next.link ?? null);
+    !filter.missingSettlement && filter.status === (next.status ?? null) && filter.direction === (next.direction ?? null) && filter.link === (next.link ?? null);
   const go = (next: Partial<ChequeListFilter>) => model.onFilter({ ...EMPTY_FILTER, accountId: filter.accountId, ...next });
   if (model.summaryLoading) {
     return (
@@ -170,14 +170,15 @@ export function AccountSelect({ model }: { readonly model: ChequesViewModel }) {
 
 export function StatusBlocks({ model }: { readonly model: ChequesViewModel }) {
   const { filter } = model;
-  const setStatus = (status: ChequeStatus | null) => model.onFilter({ ...filter, status, link: null });
+  // O número do bloco é o da situação inteira (sem "sem bom-para"): clicar mostra exatamente esse conjunto.
+  const setStatus = (status: ChequeStatus | null) => model.onFilter({ ...filter, status, link: null, missingSettlement: false });
   // J-547 C3-11 — os blocos são os da biblioteca (`financeiro-bc__block`: borda de 1 px, 36 px, foco e pressionado do
   // sistema), o mesmo bloco da tela-modelo Financeiro e da `conc-chip` da referência aprovada.
   return (
     <div className="financeiro-bc__blocks" role="group" aria-label="Situação do cheque">
       {CHEQUE_STATUSES.map((status) => {
         const count = model.counts[status];
-        const pressed = filter.status === status;
+        const pressed = filter.status === status && !filter.missingSettlement;
         return (
           <button
             key={status}
@@ -251,6 +252,7 @@ export function ChequeListPanel({ model, title, withDirection }: { readonly mode
           </div>
         ) : null}
         <AccountSelect model={model} />
+        <MissingSettlementToggle model={model} />
         <span className="pat-os-count" style={{ marginLeft: "auto" }} aria-busy={model.list.loading ? true : undefined}>
           {model.list.loading ? <CountSkeleton width={64} /> : countText}
         </span>
