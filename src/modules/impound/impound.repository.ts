@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { resolveYardVehicleInspectionType } from "../checklists/yard-checklist.types.js";
 import {
   assertReceptionDocumentScope,
   nextReceptionDocumentConfirmation,
@@ -1006,6 +1007,11 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
       return this.activeRestrictionProcessIdsByType(input.tenantId, new Date()).get(input.restrictionType) ?? new Set<string>();
     })();
     const deliveredIds = input.delivered === true ? await this.deliveredProcessIds(input.tenantId) : undefined;
+    const photoGapIds = input.missingRequiredEntryPhotos === true
+      ? new Set((await Promise.all([...this.processes.values()].filter((process) => process.tenantId === input.tenantId)
+        .map(async (process) => (await this.hasMissingRequiredEntryPhotos(process)) ? process.id : undefined)))
+        .filter((id): id is string => id !== undefined))
+      : undefined;
     const filtered = [...this.processes.values()]
       .filter((process) => process.tenantId === input.tenantId)
       .filter((process) => input.statuses === undefined || (input.statuses as readonly string[]).includes(process.status))
@@ -1030,7 +1036,7 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
       .filter((process) => input.plate === undefined || (process.vehiclePlate ?? "").toUpperCase() === input.plate.toUpperCase())
       .filter((process) => search === undefined || matchesSearch(process, search))
       .filter((process) => authority === undefined || (process.originAuthority ?? "").toLowerCase().includes(authority))
-      .filter((process) => input.missingRequiredEntryPhotos !== true || this.hasMissingRequiredEntryPhotos(process))
+      .filter((process) => photoGapIds === undefined || photoGapIds.has(process.id))
       .filter((process) => matchesPeriod(
         process,
         input,
@@ -1133,11 +1139,12 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
     });
   }
 
-  private hasMissingRequiredEntryPhotos(process: ImpoundProcess): boolean {
+  private async hasMissingRequiredEntryPhotos(process: ImpoundProcess): Promise<boolean> {
     const inspection = this.inspections.get(process.id);
     if (!inspection || inspection.tenantId !== process.tenantId) return true;
     const required = resolveRequiredPhotoSets(
       this.profileRequiredSets.get(`${process.tenantId}:${process.profileId}`) ?? null,
+      await this.resolveProcessInspectionType(process),
     );
     const stored = new Set(
       this.photos
@@ -2626,10 +2633,17 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
         profileRequiredSets: this.profileRequiredSets.get(`${tenantId}:${process.profileId}`) ?? null,
         hasRemovalDocument,
         ...(yard ? { yardName: yard.name } : {}),
-        ...(vehicleType ? { vehicleTypeName: vehicleType.name } : {}),
+        ...(vehicleType ? { vehicleTypeName: vehicleType.name, vehicleInspectionType: resolveYardVehicleInspectionType(vehicleType) } : {}),
       });
     }
     return facts;
+  }
+
+  private async resolveProcessInspectionType(process: ImpoundProcess): Promise<string | undefined> {
+    if (!process.vehicleTypeId) return undefined;
+    const { getMemoryVehicleTypeRepositoryForTests } = await import("../vehicle-types/vehicle-types.service.js");
+    const vehicleType = await getMemoryVehicleTypeRepositoryForTests().findById(process.tenantId, process.vehicleTypeId);
+    return vehicleType ? resolveYardVehicleInspectionType(vehicleType) : undefined;
   }
 
   async getIntakeState(tenantId: string, processId: string): Promise<IntakeState | undefined> {
@@ -2642,7 +2656,7 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
         .map((photo) => photo.position))]
       : [];
     const profileRequiredSets = this.profileRequiredSets.get(`${tenantId}:${process.profileId}`) ?? null;
-    return { inspection, storedSets, profileRequiredSets };
+    return { inspection, storedSets, profileRequiredSets, vehicleInspectionType: await this.resolveProcessInspectionType(process) };
   }
 
   // ── PR-06: ocupação atômica (I1) ────────────────────────────────────────────────────────────────────────
