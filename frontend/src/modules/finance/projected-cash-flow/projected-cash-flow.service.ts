@@ -1,9 +1,11 @@
 import { apiData } from "../../../services/api/client";
+import { PROCESS_REPORT_API } from "../../process-reports/process-reports.service";
 import type { FinancialAccountsApiContext } from "../accounts/financial-accounts.types";
 
-// B-LEG-M04-07 (07f) — fluxo de caixa projetado (`GET /reports/cash-flow-projection`, `…/items` e `/reports/scopes`). Todo
+// B-LEG-M04-07 (07f) — fluxo de caixa projetado (`PROJECTION_API_PATH` e `…/items`). Todo
 // valor chega somado do servidor, em texto decimal; aqui só se confere a forma. Resposta fora dela é erro, nunca zero.
 
+export const PROJECTION_API_PATH = "/reports/cash-flow-projection";
 export const PROJECTED_CASH_FLOW_PERMISSIONS = ["reports:read", "reports:money:read"] as const;
 export const PROJECTION_ITEMS_PAGE = 20;
 
@@ -55,7 +57,7 @@ function query(filters: ProjectionFilters): URLSearchParams {
 }
 
 export async function getProjection(context: FinancialAccountsApiContext, filters: ProjectionFilters): Promise<Projection> {
-  const data = raw(await apiData<unknown>(`/reports/cash-flow-projection?${query(filters)}`, context));
+  const data = raw(await apiData<unknown>(`${PROJECTION_API_PATH}?${query(filters)}`, context));
   if (typeof data.consolidated !== "boolean") invalid();
   const overdue = raw(data.overdueOpen);
   return {
@@ -75,7 +77,7 @@ export async function listProjectionItems(context: FinancialAccountsApiContext, 
   const params = query(filters);
   params.set("limit", String(PROJECTION_ITEMS_PAGE));
   params.set("offset", String(offset));
-  const data = raw(await apiData<unknown>(`/reports/cash-flow-projection/items?${params}`, context));
+  const data = raw(await apiData<unknown>(`${PROJECTION_API_PATH}/items?${params}`, context));
   return {
     total: count(data.total),
     items: list(data.items).map((value) => {
@@ -93,5 +95,5 @@ export async function listProjectionItems(context: FinancialAccountsApiContext, 
 }
 
 export async function listProjectionYards(context: FinancialAccountsApiContext): Promise<readonly YardOption[]> {
-  return list(raw(await apiData<unknown>("/reports/scopes", context)).yards).map((value) => ({ id: str(raw(value).id), label: str(raw(value).label) }));
+  return list(raw(await apiData<unknown>(PROCESS_REPORT_API.scopes, context)).yards).map((value) => ({ id: str(raw(value).id), label: str(raw(value).label) }));
 }
