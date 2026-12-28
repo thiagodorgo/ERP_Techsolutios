@@ -564,6 +564,7 @@ test("[CA-04b] pedido cria pendência e só finance ou tenant_admin decide pelas
   const orders = module.createMemoryPurchaseOrderService();
   const created = await orders.create(requester as never, {
     supplier_id: supplier.id,
+    yard_id: randomUUID(),
     title: "Peças da revisão",
     items: [{ description: "Filtro", quantity: "2", unit_value: "19.90" }],
   });
