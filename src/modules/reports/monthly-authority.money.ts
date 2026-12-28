@@ -100,7 +100,7 @@ type CounterRow = {
   process_id: string;
   paid_at: Date;
   amount: Prisma.Decimal;
-  entry: { yard_id: string | null };
+  entry: { id: string; yard_id: string | null };
   reversal: { occurred_at: Date } | null;
 };
 
@@ -117,7 +117,7 @@ type ReceiptRow = {
     effective_at: Date | null;
     service_cents: bigint | null;
     dispute_debit_event_id: string | null;
-    entry: { yard_id: string | null } | null;
+    entry: { id: string; yard_id: string | null } | null;
   }[];
 };
 
@@ -128,7 +128,7 @@ type ActRow = {
   client_action_id: string;
   paid_at: Date;
   created_at: Date;
-  entry: { yard_id: string | null } | null;
+  entry: { id: string; yard_id: string | null } | null;
   online_allocations: { money_event_id: string; service_cents: bigint }[];
 };
 
@@ -261,7 +261,7 @@ export async function readMonthlyAuthorityMoney(
       paid_at: true,
       created_at: true,
       amount: true,
-      entry: { select: { yard_id: true } },
+      entry: { select: { id: true, yard_id: true } },
       reversal: { select: { occurred_at: true } },
     },
   });
@@ -286,7 +286,7 @@ export async function readMonthlyAuthorityMoney(
           gross_cents: true,
           service_cents: true,
           dispute_debit_event_id: true,
-          entry: { select: { yard_id: true } },
+          entry: { select: { id: true, yard_id: true } },
         },
       },
     },
@@ -306,7 +306,7 @@ export async function readMonthlyAuthorityMoney(
             client_action_id: true,
             paid_at: true,
             created_at: true,
-            entry: { select: { yard_id: true } },
+            entry: { select: { id: true, yard_id: true } },
             online_allocations: { select: { money_event_id: true, service_cents: true } },
           },
         });
@@ -376,15 +376,26 @@ export async function readMonthlyAuthorityMoney(
       row.events.some((event) => event.entry !== null && event.entry.yard_id !== null && inScopeYard(event.entry.yard_id));
     if (scopedFact) provenKeys.add(receipt.processId);
   }
-  const liveProvenSettlementIds = new Set<string>();
+  // G1: o de-para explícito nomeia ato OU lançamento (:435); a provenança cobre os dois IDs — o do
+  // fato (baixa/ato) e o do FinancialEntry lançado pela baixa e pelos eventos de recibo fechado.
+  const liveProvenFactIds = new Set<string>();
   for (const act of actRows) {
-    if (act.receipt_id !== null && closedReceiptIds.has(act.receipt_id)) liveProvenSettlementIds.add(act.id);
+    if (act.receipt_id === null || !closedReceiptIds.has(act.receipt_id)) continue;
+    liveProvenFactIds.add(act.id);
+    if (act.entry !== null) liveProvenFactIds.add(act.entry.id);
+  }
+  for (const row of receiptRows) {
+    if (!closedReceiptIds.has(row.id)) continue;
+    for (const event of row.events) {
+      if (event.entry !== null) liveProvenFactIds.add(event.entry.id);
+    }
   }
   for (const row of counterRows) {
     const yardId = row.entry.yard_id;
     if (yardId === null) continue;
     // A provenança para deduplicação é do livro inteiro; a linha existe só para o pátio do fato.
-    liveProvenSettlementIds.add(row.id);
+    liveProvenFactIds.add(row.id);
+    liveProvenFactIds.add(row.entry.id);
     if (inScopeYard(yardId)) provenKeys.add(row.process_id);
   }
 
@@ -472,8 +483,9 @@ export async function readMonthlyAuthorityMoney(
     }
     const key = vehicle.promotedProcessId ?? vehicle.identity.recordId;
     if (!inScopeYard(vehicle.identity.yardId) || !lineAllowed(key)) continue;
-    // M-MO-04 (deduplicação): a mesma parcela comprovada conta uma vez; o de-para explícito prefere o fato vivo.
-    const deduplicated = row.mapped_ids.some((id) => liveProvenSettlementIds.has(id));
+    // M-MO-04/G1 (deduplicação): a mesma parcela comprovada conta uma vez; o de-para explícito
+    // com ato OU lançamento vivo (baixa, recibo on-line) prefere o fato vivo.
+    const deduplicated = row.mapped_ids.some((id) => liveProvenFactIds.has(id));
     if (deduplicated) continue;
     const amountCents = parseCents(projection.amount);
     const liveMonth = liveMonthByKey.get(key);

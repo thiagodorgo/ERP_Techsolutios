@@ -309,6 +309,7 @@ type ArchiveSeed = {
     descricao?: string | null;
     selecionado?: "S" | "N";
     mapToSettlementId?: string;
+    mapToEntryId?: string;
   }[];
 };
 
@@ -356,6 +357,14 @@ async function seedArchive(tx: Prisma.TransactionClient, org: Organization, seed
         tenant_id, source_system, source_table: "veiculos_itens", source_key: item.key,
         source_key_normalized: item.key.replace(/^0+/, "") || "0",
         target_model: "ImpoundManualSettlement", target_id: item.mapToSettlementId,
+        relation_type: "1:1", import_batch_id: org.batchId,
+      } });
+    }
+    if (item.mapToEntryId !== undefined) {
+      await tx.legacyRecordMap.create({ data: {
+        tenant_id, source_system, source_table: "veiculos_itens", source_key: item.key,
+        source_key_normalized: item.key.replace(/^0+/, "") || "0",
+        target_model: "FinancialEntry", target_id: item.mapToEntryId,
         relation_type: "1:1", import_batch_id: org.batchId,
       } });
     }
@@ -555,6 +564,32 @@ test("T-MO-14, T-MO-04/07/09 e M-MO-08: leitura real do dinheiro por competênci
       items: [{ key: "70021", valtotal: "100.00", valunit: "100.00", quant: "1" }],
     });
 
+    // G1 (duas janelas): parcela de 10.000 do acervo com de-para para o LANÇAMENTO vivo —
+    // baixa de balcão e recibo on-line lançados em dezembro; o acervo de novembro não a repete.
+    const g1c = await process("M-G1C");
+    const g1cSettlement = await seedCounter(tx, a, { processId: g1c, paidAt: dec02, amountCents: 10_000n });
+    const g1cEntry = await tx.impoundManualSettlement.findUniqueOrThrow({
+      where: { id: g1cSettlement }, select: { entry_id: true },
+    });
+    await seedArchive(tx, a, {
+      vehicleKey: "7003", companyKey: "2", yardId: a.yardA.id, paidOn: "2026-11-20", promotedTo: g1c,
+      items: [{ key: "70031", valtotal: "100.00", valunit: "100.00", quant: "1", mapToEntryId: g1cEntry.entry_id }],
+    });
+
+    const g1o = await process("M-G1O");
+    const g1oSeed = await seedOnline(tx, a, g1o, {
+      appliedCents: 10_000n,
+      events: [{ label: "cap", kind: "capture", occurredAt: dec02, serviceCents: 10_000n, grossCents: 10_000n }],
+      acts: [{ actNumber: 1, paidAt: dec02, allocations: [{ label: "cap", serviceCents: 10_000n }] }],
+    });
+    const g1oActEntry = await tx.impoundManualSettlement.findUniqueOrThrow({
+      where: { id: g1oSeed.actIds.get(1)! }, select: { entry_id: true },
+    });
+    await seedArchive(tx, a, {
+      vehicleKey: "7004", companyKey: "2", yardId: a.yardA.id, paidOn: "2026-11-20", promotedTo: g1o,
+      items: [{ key: "70041", valtotal: "100.00", valunit: "100.00", quant: "1", mapToEntryId: g1oActEntry.entry_id }],
+    });
+
     // T-MO-09 na organização A.
     const t09 = await process("M-T09");
     await seedCounter(tx, a, { processId: t09, paidAt: nov20, amountCents: 6_000n });
@@ -747,6 +782,25 @@ test("T-MO-14, T-MO-04/07/09 e M-MO-08: leitura real do dinheiro por competênci
     assert.equal(lineOf(november.money, ids.get("M-ARCH10")), 10_000n);
     assert.deepEqual(november.money.coverage.archive, { ambiguous: 1, counted: 0, unproven: 0 });
     assert.equal(november.money.coverage.partial, true);
+  });
+
+  await t.test("G1 e T-MO-07: de-para com o lançamento vivo deduz a parcela do acervo nas duas janelas", async () => {
+    for (const origin of ["M-G1C", "M-G1O"]) {
+      const november = await read(a.actor, month("2026-11", origin));
+      assert.equal(november.money.totalCents, 0n, `${origin}: o acervo não repete a parcela já lançada no livro`);
+      assert.equal(lineOf(november.money, ids.get(origin)), 0n, `${origin}: linha comprovada sem contribuição no mês`);
+      assert.deepEqual(november.money.coverage.archive, { ambiguous: 0, counted: 0, unproven: 0 }, origin);
+      const december = await read(a.actor, month("2026-12", origin));
+      assert.equal(december.money.totalCents, 10_000n, origin);
+      assert.equal(lineOf(december.money, ids.get(origin)), 10_000n, origin);
+      assert.deepEqual(december.money.coverage.archive, { ambiguous: 0, counted: 0, unproven: 0 }, origin);
+      assert.equal(december.money.coverage.partial, false, `${origin}: de-para explícito não é identidade ambígua`);
+      assert.equal(
+        november.money.totalCents + december.money.totalCents,
+        10_000n,
+        `${origin}: a parcela de 10.000 conta uma vez nas duas janelas (sem o conserto: 20.000)`,
+      );
+    }
   });
 
   await t.test("T-MO-04 rodapé: baixa de ficha sem linha visível entra no total; data/valor avulsos e intenção pendente não", async () => {
