@@ -1,4 +1,4 @@
-import type { M03ArchiveInput } from "./importers/m03.import.js";
+import type { M03ArchiveInput, M03WorkInput } from "./importers/m03.import.js";
 import type { M06ArchiveInput, M06ArchiveCounters } from "./importers/m06.import.js";
 import type { HistoricalRecord, LegacyImportBatch, LegacyRecordMap } from "@prisma/client";
 
@@ -344,6 +344,7 @@ export interface LegacyImportRepository {
   readonly m06Reconciliation?: Pick<import("./reconciliation.service.js").LegacyReconciliationService, "generate">;
   /** Acervo M05 adicional ao manifesto fechado M14; nunca cria regra de pagamento. */
   projectM03Archive?(tenantId: string, input: M03ArchiveInput, lease?: LegacyImportLeaseIdentity): Promise<LegacyImportBatch>;
+  projectM03Work?(tenantId: string, input: M03WorkInput, lease?: LegacyImportLeaseIdentity): Promise<LegacyImportBatch>;
   projectM05Archive?(tenantId: string, input: M05ArchiveInput, lease?: LegacyImportLeaseIdentity): Promise<M05ArchiveCounters>;
   /** B-LEG-M04-08 F1 — acervo financeiro privado `m04fin__*` + espera de linha sem referência mínima. Não grava dinheiro. */
   projectM04Archive?(tenantId: string, input: M04ArchiveInput, lease?: LegacyImportLeaseIdentity): Promise<M04ArchiveCounters>;

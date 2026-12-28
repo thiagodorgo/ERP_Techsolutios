@@ -2,7 +2,12 @@ import { assertLegacyArchiveProjection, isLegacyArchiveSourceTable } from "../le
 import { isLegacyCardRedaction, sanitizeLegacyCardRow } from "./card-sanitizer.js";
 import { M03_KEY_COLUMNS, type M03SourceTable } from "./importers/m03.js";
 import { assertM03RecordImage, completeM03Record } from "./importers/m03-physical-record.js";
-import { m03Cursor, type M03ArchiveCheckpoint, type M03ArchiveInput } from "./importers/m03.import.js";
+import {
+  m03Cursor, type M03ArchiveCheckpoint, type M03ArchiveInput, type M03WorkCheckpoint, type M03WorkInput,
+} from "./importers/m03.import.js";
+import { createImportedCatalogService } from "../service-catalog/service-catalog-prisma.repository.js";
+import { parseServiceCatalogCreation } from "../service-catalog/service-catalog.service.js";
+import { ServiceCatalogError } from "../service-catalog/service-catalog.types.js";
 import { archiveLegacyM06, type M06ArchiveInput, type M06ArchiveCounters, type M06ArchiveTarget } from "./importers/m06.import.js";
 import { Prisma, type HistoricalRecord, type LegacyImportBatch, type LegacyRecordMap, type PrismaClient } from "@prisma/client";
 import { createHash, randomUUID } from "node:crypto";
@@ -112,6 +117,15 @@ export function holdMissingCriteria(
       update: {},
     });
   };
+}
+
+function m03CatalogTerm(payload: Readonly<Record<string, unknown>>, column: "it_franquia" | "it_cobranca_max") {
+  const cents = payload[column];
+  if (cents === null || cents === undefined) return undefined;
+  if (typeof cents !== "string" || !/^(?:\d+|-0)$/.test(cents) || BigInt(cents) >= 10n ** 16n) {
+    throw new ServiceCatalogError(422, "SERVICE_CATALOG_INVALID", "service_incomplete", `Campo inválido: ${column}.`);
+  }
+  return new Prisma.Decimal(cents).div(100);
 }
 
 const HELD_BRANCH_REASONS = {
@@ -841,6 +855,110 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
         select: { id: true, kind: true, status: true },
       }),
     );
+  }
+
+  projectM03Work(tenantId: string, input: M03WorkInput, lease?: LegacyImportLeaseIdentity): Promise<LegacyImportBatch> {
+    assertIdentity(input);
+    const { row } = input;
+    const table = "itens_planilha";
+    if (row.record.sourceTable !== table || row.record.sourceSystem !== input.sourceSystem
+      || row.record.sourceKey !== encodeURIComponent(row.sourceKey)) {
+      throw new Error("legacy_m03_work_invalid_origin");
+    }
+    assertM03RecordImage(row.record);
+    return withTenantRlsBudget(this.client, tenantId, {
+      maxWait: 5_000, timeout: 30_000, lockTimeoutMs: 1_000, statementTimeoutMs: 10_000,
+    }, async (tx) => {
+      if (!lease || lease.batchId !== input.importBatchId) throw new LegacyImportLeaseLostError();
+      await lockAndAssertLegacyImportLease(tx, tenantId, lease);
+      const batch = await requireLockedLegacyImportBatch(tx, tenantId, input.importBatchId);
+      assertBatchIdentity(batch, input);
+      if (batch.dictionary_version !== input.dictionaryVersion) throw new Error("legacy_m03_dictionary_mismatch");
+      const checkpoint = batch.checkpoint as Record<string, unknown> | null;
+      const archive = (checkpoint?.m03 ?? null) as M03ArchiveCheckpoint | null;
+      if (!archive?.complete || archive.identity !== input.archiveIdentity) throw new Error("legacy_m03_work_archive_required");
+      const current = (checkpoint?.m03Work ?? null) as M03WorkCheckpoint | null;
+      if (!isDeepStrictEqual(current, input.expected) || current?.complete
+        || current && (current.identity !== input.identity || m03Cursor(table, current.lastKey) >= m03Cursor(table, row.record.sourceKey))) {
+        throw new Error("legacy_m03_work_cursor_conflict");
+      }
+
+      const archived = await tx.historicalRecord.findFirstOrThrow({
+        where: { tenant_id: tenantId, source_system: input.sourceSystem, source_table: table, source_key: row.record.sourceKey },
+      });
+      // A mesma linha histórica serializa projeções da origem feitas por lotes distintos.
+      await completeM03Record(tx, tenantId, batch, archived, row.record);
+
+      const origin = {
+        tenant_id: tenantId, source_system: input.sourceSystem, source_table: table,
+        source_key: row.sourceKey, target_model: "ServiceCatalog",
+      };
+      const mapped = await tx.legacyRecordMap.findFirst({ where: origin, select: { id: true } });
+      const outcome = mapped ? "reused" : await this.createM03CatalogTarget(tx, tenantId, input, origin);
+      const next: M03WorkCheckpoint = {
+        identity: input.identity, lastKey: row.record.sourceKey,
+        created: current?.created ?? 0, reused: current?.reused ?? 0, held: current?.held ?? 0,
+        complete: input.complete,
+      };
+      const totals = { ...next, [outcome]: next[outcome] + 1 };
+      return tx.legacyImportBatch.update({
+        where: { tenant_id_id: { tenant_id: tenantId, id: batch.id } },
+        data: {
+          checkpoint: { ...checkpoint, m03Work: totals } as Prisma.InputJsonValue,
+          updated_by: input.actorUserId ?? null,
+        },
+      });
+    });
+  }
+
+  private async createM03CatalogTarget(
+    tx: Prisma.TransactionClient,
+    tenantId: string,
+    input: M03WorkInput,
+    origin: Pick<Prisma.LegacyRecordMapCreateManyInput, "tenant_id" | "source_system" | "source_table" | "source_key" | "target_model">,
+  ): Promise<"created" | "held"> {
+    const { row } = input;
+    const holdDuplicate = async () => {
+      await upsertLegacyImportIssuePreservingReasons(tx, {
+        tenantId, importBatchId: input.importBatchId, actorUserId: input.actorUserId,
+        issue: {
+          sourceTable: origin.source_table, sourceKeyRef: legacyIssueKeyRef(input.sourceSystem, origin.source_table, row.sourceKey),
+          issueCode: "UNKNOWN_CODE", severity: "review", reason: "Nome de serviço repetido. A origem requer conferência.",
+        },
+      });
+      return "held" as const;
+    };
+    let catalog;
+    try {
+      const fields = parseServiceCatalogCreation({ ...row.criteria, name: row.name });
+      if (fields.basePrice !== undefined && fields.basePrice > 9_999_999_999.99) {
+        throw new ServiceCatalogError(422, "SERVICE_CATALOG_INVALID", "service_incomplete", "Campo inválido: base_price.");
+      }
+      catalog = {
+        ...fields,
+        tenantId,
+        freeAllowance: m03CatalogTerm(row.record.payload, "it_franquia"),
+        quantityCap: m03CatalogTerm(row.record.payload, "it_cobranca_max"),
+        createdBy: input.actorUserId ?? undefined,
+        updatedBy: input.actorUserId ?? undefined,
+      };
+    } catch (error) {
+      if (!(error instanceof ServiceCatalogError)) throw error;
+      await holdMissingCriteria(tx, tenantId, { ...input, preserveReasons: true })(origin.source_table, row.sourceKey, error.message);
+      return "held";
+    }
+    if (row.duplicateName) return holdDuplicate();
+    const service = await createImportedCatalogService(tx, catalog);
+    if (!service) return holdDuplicate();
+
+    await tx.legacyRecordMap.create({
+      data: {
+        ...origin, source_key_normalized: normalizeLegacySourceKey(row.sourceKey), target_id: service.id,
+        relation_type: "1:1", import_batch_id: input.importBatchId,
+        created_by: input.actorUserId ?? null, updated_by: input.actorUserId ?? null,
+      },
+    });
+    return "created";
   }
 
   readLegacyImportBranchBinding(tenantId: string): Promise<string | null> {

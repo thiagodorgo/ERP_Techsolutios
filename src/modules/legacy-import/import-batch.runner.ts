@@ -1,7 +1,10 @@
 import { LEGACY_CARD_POLICY, screenLegacyImportInput } from "./card-sanitizer.js";
 import type { LegacyImportBatch } from "@prisma/client";
 import { createHash } from "node:crypto";
-import { composeM03Archive, m03Cursor, m03SourceKey, type M03ArchiveCheckpoint, type M03ArchiveSource } from "./importers/m03.import.js";
+import {
+  composeM03Archive, composeM03CatalogWork, m03Cursor, m03SourceKey,
+  type M03ArchiveCheckpoint, type M03ArchiveSource, type M03CatalogCriteria, type M03WorkCheckpoint,
+} from "./importers/m03.import.js";
 import { M03_ARCHIVE_FINANCIAL_SOURCES } from "./importers/m03.js";
 import { LEGACY_M05_PRESENTATION_SOURCE_TABLE } from "./importers/m05.presentations.js";
 
@@ -103,7 +106,10 @@ export type RunLegacyImportInput = LegacyImportBatchIdentity & Pick<CreateLegacy
     readonly saveReconciliation?: boolean;
   };
   /** Resumo financeiro F6: provas vêm do recibo físico das fontes. */
-  readonly m03Projection?: M03ArchiveSource;
+  readonly m03Projection?: M03ArchiveSource & {
+    /** Critérios aprovados por chave física exata de itens_planilha. */
+    readonly catalogCriteria?: ReadonlyMap<string, M03CatalogCriteria>;
+  };
   readonly m03ConferenceProjection?: Omit<import("./importers/m03-conference-evidence.import.js").M03ConferenceProjectionInput, "sourceSystem" | "importBatchId" | "actorUserId">;
   /** B-LEG-M14-PROJETOR-M01 — de-paras aprovados; a data de corte vem somente da configuração. */
   readonly m01Projection?: import("./legacy-import.types.js").LegacyM01ProjectionSource;
@@ -153,6 +159,7 @@ export class LegacyImportBatchRunner {
     assertGeographicProjectionChannel(safeInput);
     if (safeInput.m03Projection && !this.repository.projectM03Archive) throw new Error("legacy_m03_archive_target_missing");
     const m03 = prepareM03(safeInput);
+    if (m03?.workRows.length && !this.repository.projectM03Work) throw new Error("legacy_m03_work_target_missing");
     if (safeInput.geographicProjection && !this.repository.projectGeographicCatalog) {
       throw new Error("legacy_geographic_projector_missing");
     }
@@ -276,6 +283,29 @@ export class LegacyImportBatchRunner {
           expected = m03CheckpointOf(batch.checkpoint);
           if (!expected) throw new Error("legacy_m03_checkpoint_missing");
           offset = end;
+        }
+        let work = m03WorkCheckpointOf(batch.checkpoint);
+        if (work && work.identity !== m03.workIdentity) throw new Error("legacy_m03_work_snapshot_mismatch");
+        const lastWork = work ? m03.workRows.findIndex(({ record }) => record.sourceKey === work?.lastKey) : -1;
+        if (work && lastWork < 0) throw new Error("legacy_m03_work_cursor_missing");
+        for (let index = lastWork + 1; index < m03.workRows.length && !work?.complete; index++) {
+          batch = await this.repository.projectM03Work!(safeInput.tenantId, {
+            sourceSnapshot: safeInput.sourceSnapshot,
+            extractorVersion: safeInput.extractorVersion,
+            transformerVersion: safeInput.transformerVersion,
+            dictionaryVersion: safeInput.dictionaryVersion,
+            scope: safeInput.scope,
+            sourceSystem: safeInput.sourceSystem,
+            actorUserId: safeInput.actorUserId,
+            importBatchId: batch.id,
+            archiveIdentity: m03.identity,
+            identity: m03.workIdentity,
+            expected: work,
+            row: m03.workRows[index]!,
+            complete: index + 1 === m03.workRows.length,
+          }, lease);
+          work = m03WorkCheckpointOf(batch.checkpoint);
+          if (!work) throw new Error("legacy_m03_work_checkpoint_missing");
         }
         counters = countersFromBatch(batch);
       } else if (m03CheckpointOf(batch.checkpoint)) {
@@ -924,6 +954,10 @@ function m03CheckpointOf(checkpoint: unknown): M03ArchiveCheckpoint | null {
   return checkpoint.m03 as M03ArchiveCheckpoint;
 }
 
+function m03WorkCheckpointOf(checkpoint: unknown): M03WorkCheckpoint | null {
+  return (checkpointFields(checkpoint).m03Work ?? null) as M03WorkCheckpoint | null;
+}
+
 function prepareM03(input: RunLegacyImportInput) {
   const projection = input.m03Projection;
   if (!projection) return null;
@@ -963,5 +997,10 @@ function prepareM03(input: RunLegacyImportInput) {
     snapshot: input.sourceSnapshot, source: input.sourceSystem, dictionary: input.dictionaryVersion,
     mapVersion: input.sourceOrganizationMapVersion, rows,
   }), "utf8").digest("hex");
-  return { rows, identity, includesCoreRow };
+  const workRows = composeM03CatalogWork(rows, projection.catalogCriteria);
+  const workIdentity = createHash("sha256").update(JSON.stringify({
+    archive: identity,
+    criteria: workRows.map(({ sourceKey, criteria }) => [sourceKey, criteria]),
+  }), "utf8").digest("hex");
+  return { rows, identity, includesCoreRow, workRows, workIdentity };
 }
