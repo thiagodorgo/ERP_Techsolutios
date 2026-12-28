@@ -17,7 +17,9 @@ import { CoreSaasRegistry } from "../src/modules/core-saas/services/core-saas.se
 import { MemoryCoreSaasAdapter } from "../src/modules/core-saas/services/memory-core-saas.adapter.js";
 import { InMemoryCoreSaasStore } from "../src/modules/core-saas/store/core-saas.store.js";
 import type { HistoricalRecord } from "@prisma/client";
-import { legacyArchiveInclusionHash } from "../src/modules/legacy-archive/legacy-archive.audit.js";
+import { legacyArchiveInclusionApprovalReference, legacyArchiveInclusionHash } from "../src/modules/legacy-archive/legacy-archive.audit.js";
+import { ApprovalService } from "../src/modules/work-orders/approval.service.js";
+import { InMemoryApprovalRepository } from "../src/modules/work-orders/approval.repository.js";
 import type {
   InclusionExecutionInput,
   LegacyArchiveInclusionContextReader,
@@ -36,7 +38,7 @@ import {
   compileM01StatusMap,
   parseM01Delimited,
 } from "../src/modules/legacy-import/contracts/m01-load-contract.js";
-import { FakeLegacyArchiveRepository, historicalRecord, memoryApprovalService } from "./legacy-archive-test-support.js";
+import { FakeLegacyArchiveRepository, historicalRecord } from "./legacy-archive-test-support.js";
 
 const ALL_KEYS = "legacy_archive:read,legacy_archive:read_yard,legacy_archive:promote,impound:create";
 const MISSING_ONE_KEY = [
@@ -184,7 +186,12 @@ test("T-16 incluir: só outro administrador aprova", async (t) => {
   ];
   const repo = new FakeInclusionRepository();
   repo.activeAdminIds = [requester.id, approver.id];
-  const approvals = memoryApprovalService();
+  const approvals = new ApprovalService(
+    new InMemoryApprovalRepository(),
+    undefined,
+    undefined,
+    (actor, approval) => promotionService.canSelfApproveInclusion(actor, approval),
+  );
 
   // Contexto M01 real (o mesmo mapa de estados da carga) para recalcular a decisão sobre a ficha.
   const statusMap = compileM01StatusMap(parseM01Delimited(
@@ -327,7 +334,7 @@ test("T-16 incluir: só outro administrador aprova", async (t) => {
       };
       // A aprovação nasceu vinculada ao hash que distingue o modo e todos os campos aprovados.
       const parsed = parseLegacyIncludeInYardRequest(includeBody(), { yardTimeZone: YARD_TIME_ZONE });
-      assert.equal(decided.entityId, legacyArchiveInclusionHash(excludedRecordId, parsed));
+      assert.equal(decided.entityId, legacyArchiveInclusionApprovalReference(excludedRecordId, parsed));
 
       const executed = await post(executePath(excludedRecordId), includeBody({ approval_id: approvalId }));
       const executedBody = (await executed.json()) as { data: { process_id: string; effective_from: string; reused: boolean } };
@@ -399,7 +406,10 @@ test("T-16 incluir: só outro administrador aprova", async (t) => {
         assert.equal(response.status, 403, await response.text());
         assert.equal(repo.executions.length, executionsBefore);
       } finally {
-        repo.setCompletedInclusionHash(approval.id, approval.entity_id);
+        repo.setCompletedInclusionHash(
+          approval.id,
+          legacyArchiveInclusionHash(excludedRecordId, parseLegacyIncludeInYardRequest(includeBody(), { yardTimeZone: YARD_TIME_ZONE })),
+        );
       }
     });
 
@@ -435,13 +445,34 @@ test("T-16 incluir: só outro administrador aprova", async (t) => {
       return {
         id: randomUUID(),
         entity_type: "legacy_archive_promotion",
-        entity_id: legacyArchiveInclusionHash(secondExcludedRecordId, parsed),
+        entity_id: legacyArchiveInclusionApprovalReference(secondExcludedRecordId, parsed),
         status: "approved",
         requested_by_user_id: requester.id,
         decided_by_user_id: requester.id,
         decided_at: new Date(),
       };
     };
+
+    await t.test("administrador único consegue decidir a solicitação durável de inclusão", async () => {
+      repo.activeAdminIds = [requester.id];
+      const requested = await post(requestPath, includeBody({ record_id: secondExcludedRecordId }));
+      const payload = (await requested.json()) as { data: { approval: { id: string } } };
+      assert.equal(requested.status, 201, JSON.stringify(payload));
+      const actor = {
+        tenantId: tenant.id,
+        userId: requester.id,
+        roles: ["tenant_admin"],
+        permissions: ["legacy_archive:read", "legacy_archive:read_yard", "legacy_archive:promote", "impound:create"],
+      } as const;
+      const decide = () => approvals.approve(actor, payload.data.approval.id, { note: "Veículo confirmado no pátio" });
+      repo.activeAdminIds = [requester.id, approver.id];
+      await assert.rejects(decide, { reason: "self_decision" });
+      assert.equal((await approvals.get(actor, payload.data.approval.id)).status, "pending_approval");
+      repo.activeAdminIds = [requester.id];
+      const decision = await decide();
+      assert.equal(decision.status, "approved");
+      assert.equal(decision.decidedByUserId, requester.id);
+    });
 
     await t.test("administrador ÚNICO ativo aprova o próprio pedido no modo novo", async () => {
       repo.activeAdminIds = [requester.id];

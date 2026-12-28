@@ -91,6 +91,22 @@ export function legacyArchiveInclusionHash(
   return createHash("sha256").update(JSON.stringify(normalized)).digest("hex");
 }
 
+// A decisão durável precisa identificar o modo e conferir o alcance da ficha e do destino.
+export function legacyArchiveInclusionApprovalReference(recordId: string, request: LegacyIncludeInYardRequest): string {
+  const { yardId, profileId } = request.target;
+  return [request.mode, recordId, yardId, profileId, legacyArchiveInclusionHash(recordId, request)].join(":");
+}
+
+export function readLegacyArchiveInclusionApprovalReference(reference: string) {
+  const [mode, recordId, yardId, profileId, hash, extra] = reference.split(":");
+  const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+  if (mode !== "include_in_yard" || !recordId || !yardId || !profileId || !hash || extra !== undefined ||
+      !uuid.test(recordId) || !uuid.test(yardId) || !uuid.test(profileId) || !/^[0-9a-f]{64}$/.test(hash)) {
+    return null;
+  }
+  return { recordId, yardId, profileId };
+}
+
 // Allowlist de metadados da promoção (§B2 item 8): sem payload pessoal, sem placa/CPF, sem token,
 // path, bucket, storage key, base64 ou tenant_id externo. Só ids internos, a tabela de origem, a
 // data efetiva aprovada e o resultado — o ato é de HOJE; a data do fato antigo fica no registro.

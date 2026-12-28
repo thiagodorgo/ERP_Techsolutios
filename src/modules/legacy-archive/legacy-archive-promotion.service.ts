@@ -23,9 +23,16 @@ import type { CreateImpoundProcessInput } from "../impound/impound.types.js";
 import type { M01VehicleDecision, M01VehicleRow } from "../legacy-import/contracts/m01-load-contract.js";
 import type { ApprovalService } from "../work-orders/approval.service.js";
 import { createDefaultApprovalService } from "../work-orders/approval.service.js";
+import type { ApprovalActorContext, OperationalApproval } from "../work-orders/approval.types.js";
 import { canAuthorizeLegacyArchiveInclusionApproval } from "./legacy-archive-inclusion-approval.js";
 import { decideM01InclusionEligibility } from "./legacy-archive-inclusion-eligibility.js";
-import { legacyArchiveInclusionHash, legacyArchivePromotionHash, legacyArchivePromotionMetadata } from "./legacy-archive.audit.js";
+import {
+  legacyArchiveInclusionApprovalReference,
+  legacyArchiveInclusionHash,
+  legacyArchivePromotionHash,
+  legacyArchivePromotionMetadata,
+  readLegacyArchiveInclusionApprovalReference,
+} from "./legacy-archive.audit.js";
 import type { LegacyArchiveReadRepository } from "./legacy-archive-prisma.repository.js";
 import type {
   LegacyArchiveInclusionContext,
@@ -161,11 +168,36 @@ export class LegacyArchivePromotionService {
     const approval = await (await this.resolveApprovalService()).request({
       tenantId: actor.tenantId,
       entityType: LEGACY_PROMOTION_ENTITY_TYPE,
-      entityId: legacyArchiveInclusionHash(recordId, request),
+      entityId: legacyArchiveInclusionApprovalReference(recordId, request),
       requestedByUserId: actor.userId,
       pendingReason: request.motivo,
     });
     return { approval, recordId: record.id, sourceTable: record.source_table };
+  }
+
+  async canSelfApproveInclusion(actor: ApprovalActorContext, approval: OperationalApproval): Promise<boolean> {
+    const target = readLegacyArchiveInclusionApprovalReference(approval.entityId);
+    if (
+      !target || approval.entityType !== LEGACY_PROMOTION_ENTITY_TYPE || approval.tenantId !== actor.tenantId ||
+      approval.requestedByUserId !== actor.userId || approval.status !== "pending_approval" ||
+      !approval.pendingReason.trim() ||
+      approval.requestedAt.getTime() + PROMOTION_APPROVAL_HOURS * 60 * 60 * 1000 <= Date.now()
+    ) return false;
+
+    const archiveActor = { ...actor, explicitPermissions: true };
+    try {
+      this.assertTenantActor(archiveActor);
+      this.assertInclusionPermissions(archiveActor);
+      const { scope } = await this.findIncludableRecord(archiveActor, target.recordId);
+      if (!canAccessScopedResource(scope, { yardId: target.yardId, authorityId: target.profileId })) return false;
+      const facts = this.requireInclusionFacts();
+      const yardTimeZone = await facts.findTargetYardTimezone(actor.tenantId, target.yardId, target.profileId);
+      const activeAdmins = new Set(await facts.listActiveOrganizationAdminIds(actor.tenantId));
+      return yardTimeZone !== null && activeAdmins.size === 1 && activeAdmins.has(actor.userId);
+    } catch (error) {
+      if (error instanceof LegacyArchiveError && (error.statusCode === 403 || error.statusCode === 404 || error.statusCode === 422)) return false;
+      throw error;
+    }
   }
 
   async executeInclusion(actor: AuthenticatedActor, recordId: string, approvalId: string, body: Record<string, unknown>): Promise<LegacyPromotionExecution> {
@@ -204,7 +236,7 @@ export class LegacyArchivePromotionService {
       approverInScope,
       reason: request.motivo,
       approvalWithinDeadline: !expired,
-      approvalIntegrityVerified: approval.entity_id === requestHash,
+      approvalIntegrityVerified: approval.entity_id === legacyArchiveInclusionApprovalReference(recordId, request),
       // Uso único: sem ato concluído, ou replay do MESMO pedido (a porta devolve o mesmo processo);
       // aprovação consumida por pedido diferente é recusada (o vínculo do hash já difere acima).
       approvalUnused: completedHash === null || completedHash === requestHash,

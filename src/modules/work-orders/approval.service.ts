@@ -31,11 +31,14 @@ export type ApprovalReadScope = {
   readableWorkOrderIds(actor: ApprovalActorContext, workOrderIds: readonly string[]): Promise<ReadonlySet<string> | undefined>;
 };
 
+type AllowLegacyInclusionSelfApproval = (actor: ApprovalActorContext, approval: OperationalApproval) => Promise<boolean>;
+
 export class ApprovalService {
   constructor(
     private readonly repository: ApprovalRepository,
     private readonly notifications?: NotificationService,
     private readonly readScope?: ApprovalReadScope,
+    private readonly allowLegacyInclusionSelfApproval?: AllowLegacyInclusionSelfApproval,
   ) {}
 
   async request(input: RequestOperationalApprovalInput): Promise<OperationalApproval> {
@@ -153,7 +156,11 @@ export class ApprovalService {
     // A comparação é por `requestedByUserId` (o agregado já o carrega — approval.types.ts). Nenhum campo
     // novo, nenhuma migração.
     if (actor.userId === current.requestedByUserId) {
-      return this.denySelfDecision(current, input, context);
+      const allowed =
+        input.decision === "approved" &&
+        current.entityType === "legacy_archive_promotion" &&
+        await this.allowLegacyInclusionSelfApproval?.(actor, current);
+      if (!allowed) return this.denySelfDecision(current, input, context);
     }
 
     // R7 — o envio pode ter sido feito por outra pessoa. A autoria vem do registro original da compra.
@@ -294,7 +301,17 @@ export function getApprovalAuditEventsForTests(): readonly ApprovalAuditEvent[] 
 async function createRuntimeApprovalService(): Promise<ApprovalService> {
   const repository: ApprovalRepository =
     env.CORE_SAAS_PERSISTENCE === "prisma" ? await (await import("./approval-prisma.repository.js")).createPrismaApprovalRepository() : memoryRepository; // B-APROV:fabrica-runtime
-  return new ApprovalService(repository, await createDefaultNotificationService(), createWorkOrderReadScope());
+  return new ApprovalService(
+    repository,
+    await createDefaultNotificationService(),
+    createWorkOrderReadScope(),
+    env.CORE_SAAS_PERSISTENCE === "prisma" ? async (actor, approval) => {
+      const { readLegacyArchiveInclusionApprovalReference } = await import("../legacy-archive/legacy-archive.audit.js");
+      if (!readLegacyArchiveInclusionApprovalReference(approval.entityId)) return false;
+      const { createDefaultLegacyArchivePromotionService } = await import("../legacy-archive/legacy-archive-promotion.service.js");
+      return (await createDefaultLegacyArchivePromotionService()).canSelfApproveInclusion(actor, approval);
+    } : undefined,
+  );
 }
 
 // B-WO-LEITURA — o 404 da aprovação, num lugar só: o inexistente e a que não é do papel de campo lançam ESTE erro.
