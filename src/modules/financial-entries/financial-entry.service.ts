@@ -3,6 +3,7 @@ import type { EffectiveUserAccessScope } from "../core-saas/access-scope/user-ac
 import { assertMoneyYardAfterLock, canReachAccount, canSeeFinancialRow, financialYardSlice, resolveMoneyYard } from "./financial-yard-scope.js";
 import { createLogger } from "../../infra/logging/logger.js";
 import { getMemoryFinancialAccountRepositoryForTests } from "../financial-accounts/financial-account.service.js";
+import { getMemoryYardRepositoryForTests } from "../yard/yard.service.js";
 import {
   createMemoryFinancialTitleService,
   deriveCompetencia,
@@ -1602,7 +1603,10 @@ async function createAbatementInUnit(ctx: FinancialUowContext, input: CreateFina
   await ctx.abatements.create(input);
 }
 
-const memoryEntryRepository = new InMemoryFinancialEntryRepository();
+const memoryEntryRepository = new InMemoryFinancialEntryRepository((tenantId, accountId, yardId) =>
+  getMemoryFinancialAccountRepositoryForTests().hasLinkedYard(tenantId, accountId, yardId) ||
+  getMemoryYardRepositoryForTests().findYard(tenantId, yardId)?.financialAccountId === accountId,
+);
 registerMemoryFinancialAccountEntryReader((tenantId, accountId) => memoryEntryRepository.hasAnyEntries(tenantId, accountId));
 const memoryAbatementRepository = new InMemoryFinancialAbatementRepository();
 let defaultServicePromise: Promise<FinancialEntryService> | undefined;

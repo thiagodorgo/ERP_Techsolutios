@@ -124,6 +124,31 @@ export function parseRequiredUuid(value: unknown, field: string): string {
   return normalized;
 }
 
+// B-J4 (P-J4-ROTA-CONTA-PATIOS, f4) — lista de pátios do vínculo: obrigatória (pode ser vazia = desvincular
+// todos), só UUID, sem repetição (a mesma pessoa com ou sem maiúsculas), teto de 100 (mesmo teto do parseLimit).
+export function parseYardIdList(value: unknown): readonly string[] {
+  if (value === undefined || value === null) {
+    throw new FinancialAccountError(400, "FINANCIAL_ACCOUNT_INVALID", "required_field", "yard_ids is required.");
+  }
+  if (!Array.isArray(value) || value.length > 100) {
+    throw new FinancialAccountError(
+      400,
+      "FINANCIAL_ACCOUNT_INVALID",
+      "invalid_yard_ids",
+      "yard_ids must be an array of at most 100 UUIDs.",
+    );
+  }
+  const unique = new Set<string>();
+  for (const item of value) {
+    const normalized = optionalString(item);
+    if (normalized === undefined || !uuidPattern.test(normalized)) {
+      throw new FinancialAccountError(400, "FINANCIAL_ACCOUNT_INVALID", "invalid_yard_ids", "yard_ids must be an array of at most 100 UUIDs.");
+    }
+    unique.add(normalized.toLowerCase());
+  }
+  return [...unique];
+}
+
 export function parseLimit(value: unknown): number {
   if (value === undefined || value === null || value === "") return 20;
   const parsed = Number.parseInt(String(value), 10);

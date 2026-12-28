@@ -7,6 +7,8 @@ import type {
   ListFinancialAccountInput,
   ListFinancialAccountResult,
   UpdateFinancialAccountInput,
+  ReplaceAccountYardsInput,
+  AccountYardsWriteResult,
 } from "./financial-account.types.js";
 import { FinancialAccountError } from "./financial-account.types.js";
 
@@ -28,6 +30,10 @@ export interface FinancialAccountRepository {
   hasAnyEntries(tenantId: string, financialAccountId: string): Promise<boolean>;
   update(input: UpdateFinancialAccountInput, check?: FinancialAccountWriteCheck): Promise<FinancialAccount | undefined>;
   softDelete(tenantId: string, financialAccountId: string, deletedBy?: string, check?: FinancialAccountWriteCheck): Promise<FinancialAccount | undefined>;
+  /** B-J4 (f4) — substitui o conjunto N:N de pátios da conta; undefined = conta inexistente/inativa (→404). */
+  replaceLinkedYards(input: ReplaceAccountYardsInput): Promise<AccountYardsWriteResult | undefined>;
+  /** B-J4 (f4) — vínculos efetivos (N:N ∪ cadastro do pátio) por conta, numa consulta só, para a leitura. */
+  linkedYardsByAccount(tenantId: string, accountIds: readonly string[]): Promise<ReadonlyMap<string, readonly string[]>>;
   reset?(): void;
 }
 
@@ -64,8 +70,39 @@ export function organizationScopeRequiredError(): FinancialAccountError {
   );
 }
 
+/** B-J4 (f4) — pátio inexistente, de outra organização ou fora do alcance do ator: a mesma resposta (convenção do assertUsable). */
+export function yardNotFoundError(): FinancialAccountError {
+  return new FinancialAccountError(404, "FINANCIAL_ACCOUNT_NOT_FOUND", "yard_not_found", "Yard was not found.");
+}
+
+/**
+ * B-J4 (f4) — o cadastro do pátio (yards.financial_account_id) mantém o vínculo mesmo sem a linha N:N:
+ * retirar esse pátio por aqui não o desvincularia. Troca-se a conta cadastrada do pátio, não o vínculo.
+ */
+export function yardReceivingAccountError(): FinancialAccountError {
+  return new FinancialAccountError(
+    409,
+    "FINANCIAL_ACCOUNT_CONFLICT",
+    "yard_receiving_account_linked",
+    "The yard keeps this account as its receiving account; change the yard registration to unlink it.",
+  );
+}
+
+/** B-J4 (f4) — o plano cala sobre retirar pátio com caixa aberto: recusa com motivo claro (mandato d1ncontapatiosrota-2712, item 3). */
+export function cashSessionOpenOnYardError(): FinancialAccountError {
+  return new FinancialAccountError(
+    409,
+    "FINANCIAL_ACCOUNT_CONFLICT",
+    "cash_session_open",
+    "A yard being unlinked has an open cash session on this account; close the session first.",
+  );
+}
+
 export class InMemoryFinancialAccountRepository implements FinancialAccountRepository {
   private readonly accounts = new Map<string, FinancialAccount>();
+  // B-J4 (f4) — vínculos N:N por conta. A memória não tem pátio, cadastro nem caixa (a fábrica de memória
+  // não injeta FinancialYardAccess): guarda o conjunto pedido, como o repositório persistente guardaria.
+  private readonly yardLinks = new Map<string, Set<string>>();
 
   async create(input: CreateFinancialAccountInput): Promise<FinancialAccount> {
     // Unicidade PARCIAL: só colide com conta ATIVA de mesmo nome (espelho do índice WHERE is_active=true).
@@ -165,8 +202,33 @@ export class InMemoryFinancialAccountRepository implements FinancialAccountRepos
     return removed;
   }
 
+  async replaceLinkedYards(input: ReplaceAccountYardsInput): Promise<AccountYardsWriteResult | undefined> {
+    const account = this.findAccount(input.tenantId, input.financialAccountId);
+    if (!account?.isActive) return undefined;
+    // Substituição atômica do conjunto (a memória é organização inteira: sem alcance, cadastro nem caixa).
+    const next = new Set(input.yardIds.map((yardId) => yardId.toLowerCase()));
+    this.yardLinks.set(account.id, next);
+    const linked = [...next].sort();
+    return { linkedYardIds: linked, effectiveYardIds: linked, organizationWide: true, scopeYardIds: [] };
+  }
+
+  hasLinkedYard(tenantId: string, accountId: string, yardId: string): boolean {
+    return this.findAccount(tenantId, accountId) !== undefined && this.yardLinks.get(accountId)?.has(yardId) === true;
+  }
+
+  async linkedYardsByAccount(tenantId: string, accountIds: readonly string[]): Promise<ReadonlyMap<string, readonly string[]>> {
+    const result = new Map<string, readonly string[]>();
+    for (const accountId of accountIds) {
+      const account = this.findAccount(tenantId, accountId);
+      if (!account) continue;
+      result.set(accountId, [...(this.yardLinks.get(accountId) ?? [])].sort());
+    }
+    return result;
+  }
+
   reset(): void {
     this.accounts.clear();
+    this.yardLinks.clear();
   }
 
   private findAccount(tenantId: string, financialAccountId: string): FinancialAccount | undefined {

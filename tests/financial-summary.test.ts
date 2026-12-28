@@ -323,7 +323,9 @@ for (const caso of ["sem pátio", "outro pátio"] as const) {
     resetAll();
     const ctx = actor();
     const [y1, y2] = [randomUUID(), randomUUID()];
-    const account = await createMemoryFinancialAccountService().create(ctx, { name: "Conta", opening_balance: 100 });
+    const accounts = createMemoryFinancialAccountService();
+    const account = await accounts.create(ctx, { name: "Conta", opening_balance: 100 });
+    await accounts.replaceYards(ctx, account.id, { yard_ids: caso === "sem pátio" ? [y1] : [y1, y2] });
     const entries = getMemoryFinancialEntryRepositoryForTests();
     for (const [yardId, amount] of [[y1, 50], [caso === "sem pátio" ? undefined : y2, 1000]] as const) {
       await entries.create({ tenantId: ctx.tenantId, accountId: account.id, yardId, direction: "in", amount, currency: "BRL", paymentMethod: "pix", occurredAt: NOW, competencia: "2026-07" });

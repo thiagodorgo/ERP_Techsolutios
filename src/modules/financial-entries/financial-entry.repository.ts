@@ -146,6 +146,10 @@ export function accountNotLinkedToYardError(): FinancialEntryError {
   return new FinancialEntryError(422, "FINANCIAL_ENTRY_UNPROCESSABLE", "account_not_linked_to_yard", "The financial account is not linked to the yard.");
 }
 
+export function assertEntryYardLinked(linked: boolean): void {
+  if (!linked) throw accountNotLinkedToYardError();
+}
+
 /** D-DONO-2212-CINCO, item 3: receber em dinheiro exige caixa; a saída e o estorno entram no caixa se houver um aberto. */
 export function requiresOpenCashSession(direction: string, reversalOf?: string): boolean {
   return direction === "in" && reversalOf === undefined; // receber no balcao
@@ -337,7 +341,16 @@ export function reconciliationStaleError(): FinancialEntryError {
 export class InMemoryFinancialEntryRepository implements FinancialEntryRepository, FinancialEntryAggregateReader, FinancialEntryReplayReader, FinancialStatementReader {
   private readonly entries = new Map<string, FinancialEntry>();
 
+  constructor(private readonly hasLinkedYard: (tenantId: string, accountId: string, yardId: string) => boolean = () => false) {}
+
   async create(input: CreateFinancialEntryInput): Promise<FinancialEntry> {
+    // A consulta e a gravação são síncronas para que o PUT não possa intercalar outra edição.
+    // G-03 (D-DONO-2712-SAIDA-ERRADA-GAVETA-FECHADA): a correção de lançamento existente (undo —
+    // contrapartida de estorno/devolução) usa a conta e o pátio do ORIGINAL e não exige vínculo
+    // atual; dinheiro novo (sem undo) segue exigindo. Espelho do repositório prisma.
+    if (input.yardId !== undefined && !input.undo) {
+      assertEntryYardLinked(this.hasLinkedYard(input.tenantId, input.accountId.toLowerCase(), input.yardId.toLowerCase()));
+    }
     // SIMULA o índice PARCIAL do Postgres (unique (tenant_id, title_id, client_action_id) WHERE
     // client_action_id IS NOT NULL AND deleted_at IS NULL): rejeita um replay do mesmo pagamento. NULLs são
     // distintos no índice → só vale para liquidação (title_id preenchido); avulso (title_id NULL) não colide.

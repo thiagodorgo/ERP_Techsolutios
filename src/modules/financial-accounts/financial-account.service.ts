@@ -1,5 +1,6 @@
 import { env } from "../../config/env.js";
 import { assertCreationRequirements } from "../creation-requirements/creation-requirements.js";
+import type { EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
 import type { AccountReach, FinancialYardAccess } from "../financial-entries/financial-entry.repository.js";
 import {
   InMemoryFinancialAccountRepository,
@@ -9,12 +10,15 @@ import {
   type FinancialAccountRepository,
 } from "./financial-account.repository.js";
 import type {
+  AccountYardsSlice,
   CreateFinancialAccountInput,
   FinancialAccount,
   FinancialAccountActorContext,
   FinancialAccountView,
+  FinancialAccountYardsView,
   ListFinancialAccountInput,
   ListFinancialAccountView,
+  ReplaceAccountYardsInput,
   UpdateFinancialAccountInput,
 } from "./financial-account.types.js";
 import {
@@ -32,14 +36,32 @@ import {
   parseOptionalNotes,
   parseOptionalSearch,
   parseRequiredUuid,
+  parseYardIdList,
   readOptionalBoolean,
   accountHasMovementsError,
 } from "./financial-account.validators.js";
 
 type RawRecord = Record<string, unknown>;
 
+/**
+ * B-J4 (P-J4-ROTA-CONTA-PATIOS, f4) — o recorte público dos pátios vinculados a uma conta: só os que o ator
+ * alcança, com o sinal de que há outros vínculos fora do alcance. Quem vê a organização vê todos e o sinal é falso.
+ */
+export function accountYardsSlice(
+  organizationWide: boolean,
+  scopeYardIds: ReadonlySet<string> | undefined,
+  linkedYardIds: readonly string[],
+): AccountYardsSlice {
+  if (organizationWide) return { yardIds: [...linkedYardIds].sort(), hasMoreYards: false };
+  const yardIds = linkedYardIds.filter((yardId) => scopeYardIds?.has(yardId)).sort();
+  return { yardIds, hasMoreYards: yardIds.length < linkedYardIds.length };
+}
+
 export class FinancialAccountService {
-  constructor(private readonly repository: FinancialAccountRepository, private readonly yardAccess?: Pick<FinancialYardAccess, "accountReach">) {}
+  constructor(
+    private readonly repository: FinancialAccountRepository,
+    private readonly yardAccess?: Pick<FinancialYardAccess, "accountReach" | "resolveScope">,
+  ) {}
 
   async list(actor: FinancialAccountActorContext, query: RawRecord): Promise<ListFinancialAccountView> {
     const reach = await this.accountReach(actor);
@@ -54,7 +76,15 @@ export class FinancialAccountService {
       ...(reach.organizationWide ? {} : { reachableIds: [...reach.reachable] }),
     };
     const result = await this.repository.list(input);
-    return { ...result, items: result.items.map((account) => this.viewAccount(reach, account)) };
+    // B-J4 (f4) — vínculos efetivos da página numa consulta só, recortados pelo alcance do ator.
+    const links = await this.repository.linkedYardsByAccount(actor.tenantId, result.items.map((account) => account.id));
+    const scope = await this.scopeFor(reach, actor);
+    return {
+      ...result,
+      items: result.items.map((account) =>
+        this.viewAccount(reach, account, accountYardsSlice(reach.organizationWide, scope?.yardIds, links.get(account.id) ?? [])),
+      ),
+    };
   }
 
   async create(actor: FinancialAccountActorContext, body: RawRecord): Promise<FinancialAccount> {
@@ -95,7 +125,44 @@ export class FinancialAccountService {
     const reach = await this.accountReach(actor);
     // B-SEG-FINANCEIRO-PATIO (§4.5-1) — conta que não serve a pátio nenhum do ator responde 404, igual à inexistente.
     if (!reach.organizationWide && !reach.reachable.has(account.id)) throw accountNotFoundError();
-    return this.viewAccount(reach, account);
+    const links = await this.repository.linkedYardsByAccount(actor.tenantId, [account.id]);
+    const scope = await this.scopeFor(reach, actor);
+    return this.viewAccount(reach, account, accountYardsSlice(reach.organizationWide, scope?.yardIds, links.get(account.id) ?? []));
+  }
+
+  /**
+   * B-J4 (P-J4-ROTA-CONTA-PATIOS, f4) — substituição atômica e idempotente do conjunto de pátios de uma conta
+   * (EV-3: a segunda conta do pátio). Permissão financial_accounts:update (a chave já protege a edição da conta;
+   * nenhuma chave nova). O repositório persistente revalida tudo sob a trava da conta; conta inexistente, de outra
+   * organização ou inativa responde 404, igual à leitura.
+   */
+  async replaceYards(actor: FinancialAccountActorContext, financialAccountId: string, body: RawRecord): Promise<FinancialAccountYardsView> {
+    const input: ReplaceAccountYardsInput = {
+      tenantId: actor.tenantId,
+      financialAccountId: parseRequiredUuid(financialAccountId, "financialAccountId").toLowerCase(),
+      yardIds: parseYardIdList(body.yard_ids ?? body.yardIds),
+      actor: { tenantId: actor.tenantId, userId: actor.userId },
+      updatedBy: actor.userId,
+    };
+    const current = await this.repository.findById(input.tenantId, input.financialAccountId);
+    if (!current?.isActive) {
+      throw accountNotFoundError();
+    }
+    // B-SEG-FINANCEIRO-PATIO (§4.5-1) — conta que não serve a pátio nenhum do ator responde 404, igual à
+    // leitura, à edição e à inativação: o restrito não pode "pescar" conta alheia vinculando-a ao próprio
+    // pátio para passar a enxergá-la. O repositório persistente revalida sob a trava da conta (corrida).
+    const reach = await this.accountReach(actor);
+    if (!reach.organizationWide && !reach.reachable.has(input.financialAccountId)) {
+      throw accountNotFoundError();
+    }
+    const result = await this.repository.replaceLinkedYards(input);
+    if (!result) {
+      throw accountNotFoundError();
+    }
+    return {
+      id: input.financialAccountId,
+      ...accountYardsSlice(result.organizationWide, new Set(result.scopeYardIds), result.effectiveYardIds),
+    };
   }
 
   async update(actor: FinancialAccountActorContext, financialAccountId: string, body: RawRecord): Promise<FinancialAccount> {
@@ -169,9 +236,16 @@ export class FinancialAccountService {
     return this.yardAccess.accountReach(actor);
   }
 
-  private viewAccount(reach: AccountReach, account: FinancialAccount): FinancialAccountView {
+  // B-J4 (f4) — os pátios do ator, só quando ele não vê a organização inteira (memória: sem yardAccess = organização).
+  private async scopeFor(reach: AccountReach, actor: FinancialAccountActorContext): Promise<EffectiveUserAccessScope | undefined> {
+    if (reach.organizationWide || this.yardAccess === undefined) return undefined;
+    return this.yardAccess.resolveScope(actor);
+  }
+
+  private viewAccount(reach: AccountReach, account: FinancialAccount, yards: AccountYardsSlice): FinancialAccountView {
     // B-SEG-FINANCEIRO-PATIO (§4.5-1) — saldo de abertura nulo quando o ator não vê a conta inteira.
-    return reach.organizationWide || reach.consolidated.has(account.id) ? account : { ...account, openingBalance: null };
+    const openingBalance = reach.organizationWide || reach.consolidated.has(account.id) ? account.openingBalance : null;
+    return { ...account, openingBalance, ...yards };
   }
 }
 

@@ -5,6 +5,7 @@ import test, { mock } from "node:test";
 import { ChequeService, getMemoryChequeRepositoryForTests } from "../src/modules/cheques/cheque.service.js";
 import type { Cheque, ChequeActorContext } from "../src/modules/cheques/cheque.types.js";
 import { getMemoryFinancialEntryRepositoryForTests } from "../src/modules/financial-entries/index.js";
+import { getMemoryFinancialAccountRepositoryForTests } from "../src/modules/financial-accounts/financial-account.service.js";
 import type { FinancialYardAccess } from "../src/modules/financial-entries/financial-entry.repository.js";
 import { NO_FINANCIAL_REACH } from "../src/modules/financial-entries/financial-yard-scope.js";
 import { createDefaultFinancialUnitOfWork } from "../src/modules/financial-uow/financial-uow.js";
@@ -16,7 +17,10 @@ async function setup(options: {
   readonly beforeUnit?: (cheque: Cheque, linked: Set<string>) => readonly Cheque[];
 } = {}) {
   const tenantId = randomUUID();
-  const accountId = randomUUID();
+  const accounts = getMemoryFinancialAccountRepositoryForTests();
+  const { id: accountId } = await accounts.create({
+    tenantId, name: "Conta", kind: "bank", currency: "BRL", openingBalance: 0, status: "active",
+  });
   const originalYard = randomUUID();
   const newYard = randomUUID();
   const linked = new Set([originalYard, newYard]);
@@ -36,6 +40,8 @@ async function setup(options: {
   const actor: ChequeActorContext = {
     tenantId, userId: randomUUID(), roles: ["finance"], permissions: ["financial_entries:create"],
   };
+  const syncLinks = () => accounts.replaceLinkedYards({ tenantId, financialAccountId: accountId, yardIds: [...linked], actor });
+  await syncLinks();
   const repository = getMemoryChequeRepositoryForTests();
   const registered = await repository.create({
     tenantId, accountId, yardId: originalYard, direction: "received",
@@ -47,8 +53,11 @@ async function setup(options: {
   const transition = mock.fn(repository.transition.bind(repository));
   const uow = await createDefaultFinancialUnitOfWork();
   const intercepted: FinancialUnitOfWork = {
-    run(id, work) {
-      if (options.beforeUnit) repository.restoreTenantForUow(id, options.beforeUnit(cheque, linked));
+    async run(id, work) {
+      if (options.beforeUnit) {
+        repository.restoreTenantForUow(id, options.beforeUnit(cheque, linked));
+        await syncLinks();
+      }
       return uow.run(id, (ctx) => {
         const transitionInUnit = mock.method(ctx.cheques, "transition", ctx.cheques.transition);
         transition.mock.mockImplementation(transitionInUnit);

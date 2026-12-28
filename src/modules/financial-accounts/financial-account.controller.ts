@@ -3,7 +3,7 @@ import type { Request } from "express";
 import { recordRequestAuditBestEffort } from "../core-saas/audit/audit-request-context.js";
 import { requireTenantContext } from "../core-saas/middleware/rbac.middleware.js";
 import { readRouteParam } from "../core-saas/routes/http.js";
-import { toFinancialAccountDto, toFinancialAccountListDto } from "./financial-account.dto.js";
+import { toFinancialAccountDetailDto, toFinancialAccountDto, toFinancialAccountListDto } from "./financial-account.dto.js";
 import type { FinancialAccountService } from "./financial-account.service.js";
 
 export type FinancialAccountServiceResolver = () => Promise<FinancialAccountService>;
@@ -35,7 +35,24 @@ export class FinancialAccountController {
   async get(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
     const item = await service.get(actor, readRouteParam(request.params.financialAccountId));
-    return { data: toFinancialAccountDto(item) };
+    return { data: toFinancialAccountDetailDto(item) };
+  }
+
+  // B-J4 (f4) — PUT /financial-accounts/:id/yards: substituição do conjunto de pátios da conta.
+  async replaceYards(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    const body = (request.body ?? {}) as Record<string, unknown>;
+    const view = await service.replaceYards(actor, readRouteParam(request.params.financialAccountId), body);
+    await recordRequestAuditBestEffort(request, {
+      action: "financial_account.yards_replaced",
+      resourceType: "financial_account",
+      resourceId: view.id,
+      outcome: "success",
+      severity: "info",
+      // §2.8 — ids de pátio não são dados sensíveis; sem tenant_id.
+      metadata: { yardIds: view.yardIds, hasMoreYards: view.hasMoreYards },
+    });
+    return { data: view };
   }
 
   async update(request: Request) {
