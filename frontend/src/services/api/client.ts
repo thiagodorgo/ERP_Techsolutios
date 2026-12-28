@@ -242,7 +242,6 @@ export type ApiReadOptions = {
 
 type RequestOptions = ApiReadOptions & {
   method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
-  expectedStatus?: number;
   body?: unknown;
   token?: string;
   tenantId?: string;
