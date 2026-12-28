@@ -86,6 +86,7 @@ export type RemovalTriageColumns = {
 };
 
 export type NewRemoval = Omit<CreateAuthorityRemovalInput, "tenantId" | "yardId"> & {
+  readonly photoTargetRef: string;
   readonly yardId: string | null;
   readonly mergedIntoId: string | null;
   readonly sourceActionId?: string;
