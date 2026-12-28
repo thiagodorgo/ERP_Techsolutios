@@ -3,7 +3,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { join, relative } from "node:path";
 import test from "node:test";
 import ts from "typescript";
-import { SCREEN_ACCESS_CATALOG, screensForOperation } from "../src/modules/navigation/screen-access.registry.js";
+import { SCREEN_ACCESS_CATALOG, SCREEN_EMBEDDED_OPERATIONS, screensForOperation } from "../src/modules/navigation/screen-access.registry.js";
 import { collectWebCalls } from "./helpers/web-calls.js";
 import { screenOperationPairErrors } from "./helpers/screen-operation-pairs.js";
 
@@ -51,6 +51,25 @@ test("rota real do dossiê identifica componente e tela do catálogo", () => {
   assert.ok(route?.components.includes("ProcessoDossiePage"));
   assert.equal(SCREEN_ACCESS_CATALOG.find((screen) => screen.path === route.path)?.id, "patios.processDetail");
 });
+function resolveCatalogTemplate(method: string, path: string): string | undefined {
+  const shape = (value: string) => value.split("/").map((segment) => segment.startsWith(":") ? ":p" : segment).join("/");
+  const endpoints = SCREEN_ACCESS_CATALOG.flatMap((screen) => [
+    ...screen.relatedEndpoints, ...(SCREEN_EMBEDDED_OPERATIONS[screen.id] ?? []),
+  ]);
+  const matches = new Set(endpoints.flatMap((endpoint) => {
+    const space = endpoint.indexOf(" ");
+    const verb = endpoint.slice(0, space);
+    const template = endpoint.slice(space + 1);
+    return verb === method && shape(template) === shape(path) ? [template] : [];
+  }));
+  if (matches.size > 1) throw new Error(`Moldes ambíguos: ${method} ${path}: ${[...matches].join(", ")}`);
+  return [...matches][0];
+}
+
+test("resolve o molde literal e mantém operação sem vínculo livre", () => {
+  assert.equal(resolveCatalogTemplate("GET", "/api/v1/impound-processes/:p/inspection"), "/api/v1/impound-processes/:processId/inspection");
+  assert.equal(resolveCatalogTemplate("GET", "/api/v1/health/ready"), undefined);
+});
 test("M-05: chamada real de vistoria acusa retirada do vínculo do dossiê", () => {
   const result = collectWebCalls({
     files,
@@ -59,7 +78,9 @@ test("M-05: chamada real de vistoria acusa retirada do vínculo do dossiê", () 
   });
   const found = result.calls.find((call) => call.method === "GET" && call.path === "/api/v1/impound-processes/:p/inspection" && call.file === "frontend/src/modules/patios/processes/processes.service.ts");
   assert.ok(found, "coletor deve encontrar a vistoria no serviço real");
-  const call = { screenId: "patios.processDetail", method: found.method, routeTemplate: "/api/v1/impound-processes/:processId/inspection", sourceFile: found.file };
+  const template = resolveCatalogTemplate(found.method, found.path);
+  assert.ok(template, "molde da vistoria deve existir no catálogo");
+  const call = { screenId: "patios.processDetail", method: found.method, routeTemplate: template, sourceFile: found.file };
   assert.deepEqual(screenOperationPairErrors([call], []), []);
   assert.deepEqual(screenOperationPairErrors([call], [], (method, route) => screensForOperation(method, route, { routeTemplate: true }).filter((screen) => screen.id !== call.screenId)), [
     `Ligação de tela ausente: ${call.screenId} · ${call.method} ${call.routeTemplate} · ${call.sourceFile}`,
