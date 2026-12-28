@@ -8,7 +8,7 @@ class AppDatabase extends GeneratedDatabase {
   AppDatabase(super.e);
 
   @override
-  int get schemaVersion => 24;
+  int get schemaVersion => 25;
 
   @override
   Iterable<TableInfo<Table, dynamic>> get allTables => const [];
@@ -38,6 +38,8 @@ class AppDatabase extends GeneratedDatabase {
       await m.database.customStatement(_kNoticesCache); // onCreate
       await m.database.customStatement(_kAuthorityQueueActions);
       await m.database.customStatement(_kAuthorityQueueImport);
+      await m.database.customStatement(_kYardEntryPhotoDrafts); // onCreate
+      await m.database.customStatement(_kYardEntryPhotoPlans); // onCreate
     },
     onUpgrade: (m, from, to) async {
       if (from < 2) {
@@ -343,6 +345,12 @@ class AppDatabase extends GeneratedDatabase {
         await m.database.customStatement(_kAuthorityQueueActions);
         await m.database.customStatement(_kAuthorityQueueImport);
       }
+      if (from < 25) {
+        // B-FECHA-VISTORIA-FOTOS — a fila das fotos da entrada por posição e as posições pedidas, por (organização,
+        // usuário). Migração ADITIVA: só CREATE TABLE IF NOT EXISTS; a fila não enviada fica intacta.
+        await m.database.customStatement(_kYardEntryPhotoDrafts);
+        await m.database.customStatement(_kYardEntryPhotoPlans);
+      }
     },
   );
 
@@ -353,6 +361,35 @@ class AppDatabase extends GeneratedDatabase {
 
   static AppDatabase openInMemory() => AppDatabase(NativeDatabase.memory());
 }
+
+const _kYardEntryPhotoDrafts = '''
+CREATE TABLE IF NOT EXISTS yard_entry_photo_drafts (
+  tenant_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  client_action_id TEXT NOT NULL,
+  process_id TEXT NOT NULL,
+  position TEXT NOT NULL,
+  file_name TEXT NOT NULL,
+  mime_type TEXT NOT NULL,
+  size_bytes INTEGER NOT NULL,
+  sha256 TEXT NOT NULL,
+  captured_at INTEGER NOT NULL,
+  local_blob_ref TEXT,
+  status TEXT NOT NULL,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (tenant_id, user_id, client_action_id)
+)''';
+
+const _kYardEntryPhotoPlans = '''
+CREATE TABLE IF NOT EXISTS yard_entry_photo_plans (
+  tenant_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  process_id TEXT NOT NULL,
+  requirements_json TEXT NOT NULL,
+  stored_positions_json TEXT NOT NULL DEFAULT '[]',
+  fetched_at INTEGER NOT NULL,
+  PRIMARY KEY (tenant_id, user_id, process_id)
+)''';
 
 const _kAuthorityQueueActions = '''
 CREATE TABLE IF NOT EXISTS authority_queue_actions (

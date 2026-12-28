@@ -10,6 +10,7 @@ import '../../../core/bootstrap/bootstrap_session_match.dart';
 import '../../../core/evidence/evidence_blob_store.dart';
 import '../../../core/local_db/database_provider.dart';
 import '../../../core/local_db/drift_checklist_local_store.dart';
+import '../../../core/local_db/drift_yard_entry_photo_store.dart';
 import '../../../core/location/location_gate.dart';
 import '../../../core/network/api_contracts.dart';
 import '../../../core/network/api_error.dart';
@@ -26,9 +27,11 @@ import '../../work_orders/domain/work_order_models.dart';
 import '../domain/checklist_comparison.dart';
 import '../domain/checklist_models.dart';
 import '../domain/checklist_signature_answer.dart';
+import '../domain/yard_entry_photo.dart';
 import '../domain/yard_process_models.dart';
 import 'checklist_local_store.dart';
 import 'checklist_remote_api.dart';
+import 'yard_entry_photo_store.dart';
 import '../../../core/auth/session_http_client.dart';
 
 enum ChecklistPullOutcome { success, cached, error, pulling }
@@ -145,6 +148,7 @@ class ChecklistRepository extends ChangeNotifier {
     Object? completionDatabase,
     EvidenceBlobStore? blobStore,
     WorkOrderLocalStore? workOrderStore,
+    YardEntryPhotoStore? entryPhotoStore,
     bool Function()? locationSendAllowed,
   }) : _session = session,
        _syncQueue = syncQueue,
@@ -154,6 +158,7 @@ class ChecklistRepository extends ChangeNotifier {
        _completionDatabase = completionDatabase,
        _blobStore = blobStore,
        _workOrderStore = workOrderStore,
+       _entryPhotoStore = entryPhotoStore,
        _locationSendAllowed = locationSendAllowed;
 
   final BootstrapSession _session;
@@ -169,6 +174,9 @@ class ChecklistRepository extends ChangeNotifier {
   // Opcional: sem ela, [prefetchRunsForOpenTowWorkOrders] não faz nada (o
   // provedor de produção sempre a monta; um teste prova isso).
   final WorkOrderLocalStore? _workOrderStore;
+  // B-FECHA-VISTORIA-FOTOS — a fila das fotos da entrada: guarda as posições
+  // pedidas junto do modelo e entra na marca "Aguardando envio".
+  final YardEntryPhotoStore? _entryPhotoStore;
   // B-LEG-M02-10c — gate de localização do envio da correção (T-09b). Nulo =
   // sem gate (testes antigos); o provedor de produção liga ao portão do app.
   final bool Function()? _locationSendAllowed;
@@ -334,6 +342,7 @@ class ChecklistRepository extends ChangeNotifier {
       ),
     );
     await _localStore.saveSchema(availability.schema);
+    await _cacheEntryPhotoRequirements(availability);
     // B-LEG-M02-10c — com a correção adotada existem DUAS runs locais do
     // mesmo ator/processo (a original concluída e a sucessora em andamento):
     // a corrente é a em andamento mais recente, nunca a encerrada.
@@ -353,6 +362,30 @@ class ChecklistRepository extends ChangeNotifier {
     notifyListeners();
     return run;
   }
+
+  Future<void> _cacheEntryPhotoRequirements(
+    YardChecklistAvailability availability,
+  ) async {
+    final store = _entryPhotoStore;
+    final requirements = availability.photoRequirements;
+    if (store == null || requirements == null) return;
+    final owner = _entryPhotoOwner;
+    final known = await store.loadPlan(owner, availability.processId);
+    await store.savePlan(
+      owner,
+      availability.processId,
+      YardEntryPhotoPlan(
+        requirements: requirements,
+        storedPositions: known?.storedPositions ?? const {},
+        fetchedAt: DateTime.now().toUtc(),
+      ),
+    );
+  }
+
+  YardPhotoOwner get _entryPhotoOwner => (
+    tenantId: _session.activeTenant.tenantId.trim(),
+    userId: _session.user.userId.trim(),
+  );
 
   /// Starts an already cached yard form, including without network access.
   /// The server resolves the template again from the process; the local ID is
@@ -850,12 +883,25 @@ class ChecklistRepository extends ChangeNotifier {
     );
     final tenantId = _session.activeTenant.tenantId;
     final userId = _session.user.userId;
+    final photoProcesses = {
+      for (final draft
+          in await _entryPhotoStore?.loadWithFile(_entryPhotoOwner) ??
+              const <YardEntryPhotoDraft>[])
+        if (draft.status.retriesAlone ||
+            draft.status == YardEntryPhotoStatus.forbidden)
+          draft.processId,
+    };
     final items = <YardProcessItem>[];
     for (final item in page.items) {
       final pending = await localRunIdsWithPendingActions(item.processId);
-      items.add(item.copyWith(awaitingSend: pending.isNotEmpty));
+      items.add(
+        item.copyWith(
+          awaitingSend:
+              pending.isNotEmpty || photoProcesses.contains(item.processId),
+        ),
+      );
     }
-    final localPending = <String>{};
+    final localPending = <String>{...photoProcesses};
     for (final action in await _syncQueue.pendingForTenant(tenantId)) {
       if (!_checklistActionTypes.contains(action.type)) continue;
       final localRunId = action.payload['local_run_id'];
@@ -1778,46 +1824,60 @@ final checklistRepositoryProvider = Provider<ChecklistRepository>((ref) {
       .maybeWhen(data: (v) => v, orElse: () => devBootstrapSession);
   final localStore = ref.watch(checklistLocalStoreProvider);
 
-  ChecklistRepository build({WorkOrderLocalStore? workOrderStore}) =>
-      ChecklistRepository(
-        session: session,
-        syncQueue: ref.watch(syncQueueRepositoryProvider),
-        actionFactory: ref.watch(syncActionFactoryProvider),
-        localStore: localStore,
-        completionDatabase: localStore is DriftChecklistLocalStore
-            ? ref.watch(appDatabaseProvider)
-            : null,
-        // troca: sem API com bootstrap de outra sessão
-        remoteApi:
-            bootstrapMatchesLiveSession(
-              session,
-              ref.read(authStateProvider).asData?.value,
-            )
-            ? ref.watch(checklistRemoteApiProvider)
-            : const PendingBackendChecklistRemoteApi(),
-        blobStore: ref.watch(evidenceBlobStoreProvider),
-        workOrderStore: workOrderStore,
-        // B-LEG-M02-10c (T-09b): o envio da correção exige o portão de
-        // localização ABERTO — o mesmo predicado do roteador, lido no momento
-        // do envio. Sem leitura do portão, falha fechado (não envia).
-        locationSendAllowed: () {
-          try {
-            return ref.read(locationGateProvider).isOpen;
-          } catch (_) {
-            return false;
-          }
-        },
-      );
+  ChecklistRepository build({
+    WorkOrderLocalStore? workOrderStore,
+    YardEntryPhotoStore? entryPhotoStore,
+  }) => ChecklistRepository(
+    session: session,
+    syncQueue: ref.watch(syncQueueRepositoryProvider),
+    actionFactory: ref.watch(syncActionFactoryProvider),
+    localStore: localStore,
+    completionDatabase: localStore is DriftChecklistLocalStore
+        ? ref.watch(appDatabaseProvider)
+        : null,
+    // troca: sem API com bootstrap de outra sessão
+    remoteApi:
+        bootstrapMatchesLiveSession(
+          session,
+          ref.read(authStateProvider).asData?.value,
+        )
+        ? ref.watch(checklistRemoteApiProvider)
+        : const PendingBackendChecklistRemoteApi(),
+    blobStore: ref.watch(evidenceBlobStoreProvider),
+    workOrderStore: workOrderStore,
+    entryPhotoStore: entryPhotoStore,
+    // B-LEG-M02-10c (T-09b): o envio da correção exige o portão de
+    // localização ABERTO — o mesmo predicado do roteador, lido no momento
+    // do envio. Sem leitura do portão, falha fechado (não envia).
+    locationSendAllowed: () {
+      try {
+        return ref.read(locationGateProvider).isOpen;
+      } catch (_) {
+        return false;
+      }
+    },
+  );
+
+  // Sem o banco local (só em teste) não há fila de fotos da entrada.
+  YardEntryPhotoStore? entryPhotoStore;
+  try {
+    entryPhotoStore = DriftYardEntryPhotoStore(ref.watch(appDatabaseProvider));
+  } catch (error) {
+    if (!_isMissingProviderOverride(error)) rethrow;
+  }
 
   // B-SAN3-14 (R-A5) — a fonte das OS de guincho para a pré-carga do passe de
   // sync. O app sempre monta o banco local (`appDatabaseProvider`); só um
   // teste que monta este provedor sem o banco cai no ramo de baixo, e aí a
   // pré-carga fica desligada. Qualquer outra falha atravessa.
   try {
-    return build(workOrderStore: ref.watch(workOrderLocalStoreProvider));
+    return build(
+      workOrderStore: ref.watch(workOrderLocalStoreProvider),
+      entryPhotoStore: entryPhotoStore,
+    );
   } catch (error) {
     if (!_isMissingProviderOverride(error)) rethrow;
-    return build();
+    return build(entryPhotoStore: entryPhotoStore);
   }
 });
 

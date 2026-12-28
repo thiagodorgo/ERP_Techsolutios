@@ -114,6 +114,15 @@ class ExpenseSyncActionTypes {
   };
 }
 
+/// B-FECHA-VISTORIA-FOTOS — a vistoria de recepção e as fotos por posição.
+class YardEntryPhotoApiEndpoints {
+  const YardEntryPhotoApiEndpoints._();
+
+  static String inspection(String processId) =>
+      '/api/v1/impound-processes/${Uri.encodeComponent(processId)}/inspection';
+  static String photos(String processId) => '${inspection(processId)}/photos';
+}
+
 class ChecklistApiEndpoints {
   const ChecklistApiEndpoints._();
 
