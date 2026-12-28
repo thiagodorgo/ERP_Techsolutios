@@ -3,6 +3,7 @@ import test from "node:test";
 
 import { calculatePayoutPlan } from "../src/modules/payouts/payout-allocation.engine.js";
 import type { PayoutCalculationInput, PayoutPlan, PayoutProfileShare } from "../src/modules/payouts/payout-allocation.types.js";
+import { resolvePlatformMarginSnapshot } from "../src/modules/payouts/payout-platform-margin.service.js";
 import { resolvePayoutTaxSnapshot } from "../src/modules/payouts/payout-tax-setting.service.js";
 import { ZERO_PAYOUT_TAX_SNAPSHOT, type TenantPayoutTaxSetting, type YardPayoutTaxSetting } from "../src/modules/payouts/payout-tax-setting.types.js";
 import { PayoutError } from "../src/modules/payouts/payout.types.js";
@@ -243,5 +244,49 @@ test("regra direta zero com conta inapta retém a base integral", () => {
   assert.deepEqual(kind(plan, "RULE"), []);
   assert.deepEqual(plan.holds.map((h) => [h.dueRecipientId, h.amountCents, h.remainingCents, h.reason, h.status]), [["yard", 9200n, 9200n, "PENDING_ACCOUNT", "DUE"]]);
   assert.equal(kind(plan, "RESIDUAL")[0].amountCents, 700n);
+  balanced(plan);
+});
+
+const businessDateMargin = new Date("2026-02-01T00:00:00Z");
+const margin = {
+  id: "margin", version: 3, status: "ACTIVE" as const, percentage: "1.235",
+  validFrom: businessDateMargin, validTo: new Date("2026-03-01T00:00:00Z"),
+  contractApprovedAt: new Date("2026-01-01T00:00:00Z"),
+};
+
+test("margem contratual: ausência, DRAFT, ARCHIVED e aprovação ausente zeram a taxa", () => {
+  const zero = { platformMarginRate: "0.000000", platformMarginRuleId: null, platformMarginRuleVersion: null };
+  assert.deepEqual(resolvePlatformMarginSnapshot([], businessDateMargin), zero);
+  for (const status of ["DRAFT", "ARCHIVED"] as const) {
+    assert.deepEqual(resolvePlatformMarginSnapshot([{ ...margin, status }], businessDateMargin), zero);
+  }
+  assert.deepEqual(resolvePlatformMarginSnapshot([{ ...margin, contractApprovedAt: null }], businessDateMargin), zero);
+});
+
+test("margem contratual: início inclusivo, fim exclusivo e vigência aberta", () => {
+  const snapshot = { platformMarginRate: "1.235000", platformMarginRuleId: "margin", platformMarginRuleVersion: 3 };
+  assert.deepEqual(resolvePlatformMarginSnapshot([margin], businessDateMargin), snapshot);
+  assert.equal(resolvePlatformMarginSnapshot([margin], new Date(margin.validFrom.getTime() - 1)).platformMarginRate, "0.000000");
+  assert.equal(resolvePlatformMarginSnapshot([margin], margin.validTo).platformMarginRate, "0.000000");
+  assert.deepEqual(resolvePlatformMarginSnapshot([{ ...margin, validTo: null }], margin.validTo), snapshot);
+  assert.throws(() => resolvePlatformMarginSnapshot([], new Date(NaN)), { reason: "invalid_business_date" });
+});
+
+test("margem contratual: recusa duas elegíveis e ignora versão sem aprovação", () => {
+  const next = { ...margin, id: "next", version: 4 };
+  assert.throws(() => resolvePlatformMarginSnapshot([margin, next], businessDateMargin), { reason: "platform_margin_ambiguous" });
+  assert.equal(resolvePlatformMarginSnapshot([{ ...margin, contractApprovedAt: null }, next], businessDateMargin).platformMarginRuleVersion, 4);
+});
+
+test("margem contratual: motor soma a margem ao bruto e preserva tributos, pátio e gestora", () => {
+  const { platformMarginRate } = resolvePlatformMarginSnapshot([margin], businessDateMargin);
+  const plan = calculatePayoutPlan({ ...base, platformMarginRate });
+  assert.equal(plan.grossCents, 10124n);
+  assert.equal(plan.platformMarginCents, 124n);
+  assert.equal(plan.invoiceTaxCents, 500n);
+  assert.equal(plan.municipalTaxCents, 200n);
+  assert.equal(kind(plan, "RULE")[0].amountCents, 7360n);
+  assert.equal(kind(plan, "RESIDUAL")[0].amountCents, 2540n);
+  assert.equal(kind(plan, "PLATFORM_MARGIN")[0].amountCents, 124n);
   balanced(plan);
 });
