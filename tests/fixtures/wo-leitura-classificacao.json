@@ -375,6 +375,9 @@
   "GET /api/v1/impound-inspection-review": {
     "classe": "SEM-DADO-DE-OS"
   },
+  "GET /api/v1/impound-nfse/summary": {
+    "classe": "NAO-ALCANCADA"
+  },
   "GET /api/v1/impound-notifications": {
     "classe": "SEM-DADO-DE-OS"
   },

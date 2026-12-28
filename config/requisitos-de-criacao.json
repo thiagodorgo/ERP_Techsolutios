@@ -1390,6 +1390,19 @@
     }
   },
   "internos": {
+    "fiscalCteProfile": {
+      "classe": "INTERNO",
+      "exige": ["issuerSettingId", "model", "uf", "cfop", "nature", "series", "environment", "sourceRef", "createdBy"],
+      "conferidoEm": {
+        "arquivo": "src/modules/fiscal/cte-profile.ts",
+        "funcao": "createCteProfileDraftInTx"
+      },
+      "tela": null,
+      "teste": "tests/b-leg-m07-03-cte-profile-db.test.ts",
+      "rotas": [],
+      "falta": null,
+      "motivo": "Guarda cada versão do rascunho do perfil de CT-e da matriz; sem identidade fiscal vigente e aprovada nada é gravado, e o emissor vem dela."
+    },
     "fiscalCteTransportConfirmation": {
       "classe": "INTERNO",
       "exige": ["processId", "confirmedByUserId", "confirmedAt", "origin", "destination"],

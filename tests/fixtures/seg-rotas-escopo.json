@@ -195,6 +195,7 @@
   "GET /api/v1/impound-processes/:processId/manual-fiscal-documents": {"escopo":"PATIO","prova":"src/modules/fiscal/fiscal.service.ts#canAccessScopedResource"},
   "GET /api/v1/impound-processes/:processId/manual-fiscal-documents/:documentId/files": {"escopo":"PATIO","prova":"src/modules/fiscal/fiscal.service.ts#canAccessScopedResource"},
   "GET /api/v1/impound-processes/:processId/manual-fiscal-documents/:documentId/files/:attachmentId": {"escopo":"PATIO","prova":"src/modules/fiscal/fiscal.service.ts#canAccessScopedResource"},
+  "GET /api/v1/impound-nfse/summary": {"escopo":"PATIO","prova":"src/modules/fiscal/fiscal-document.service.ts#canAccessScopedResource"},
   "GET /api/v1/impound-processes/:processId/nfse": {"escopo":"PATIO","prova":"src/modules/fiscal/fiscal-document.service.ts#canAccessScopedResource"},
   "GET /api/v1/impound-processes/:processId/notifications": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
   "GET /api/v1/impound-processes/:processId/notifications/:notificationId/dispatches": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},

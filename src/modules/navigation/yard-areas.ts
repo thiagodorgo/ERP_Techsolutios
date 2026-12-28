@@ -740,6 +740,7 @@ export const YARD_AREAS: readonly YardArea[] = [
     "GET /impound-processes/:processId/charges/:chargeId/nfse/pdf",
     "GET /impound-processes/:processId/fiscal-documents",
     "GET /fiscal/process-summaries",
+    "GET /impound-nfse/summary",
     "GET /fiscal/documents",
     "GET /fiscal/documents/:documentId",
     "POST /fiscal/documents/:documentId/refresh",

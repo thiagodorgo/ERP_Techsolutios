@@ -771,6 +771,10 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/impound-nfse/summary": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/impound-notifications": {
   "classe": "LEITURA",
   "n": 1
@@ -1920,6 +1924,14 @@
   "n": 1
  },
  "ROTA GET /api/v1/work-orders/:workOrderId/audit-logs": {
+  "classe": "LEITURA-OS",
+  "n": 1
+ },
+ "ROTA GET /api/v1/work-orders/:workOrderId/authority-removal-photos": {
+  "classe": "LEITURA-OS",
+  "n": 1
+ },
+ "ROTA GET /api/v1/work-orders/:workOrderId/authority-removal-photos/:photoRef": {
   "classe": "LEITURA-OS",
   "n": 1
  },

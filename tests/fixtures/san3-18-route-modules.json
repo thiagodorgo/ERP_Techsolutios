@@ -155,6 +155,7 @@
  "GET /api/v1/holidays": "NUCLEO",
  "GET /api/v1/holidays/:holidayId": "NUCLEO",
  "GET /api/v1/impound-inspection-review": "{patios}",
+ "GET /api/v1/impound-nfse/summary": "{patios}",
  "GET /api/v1/impound-notifications": "{patios}",
  "GET /api/v1/impound-notifications/to-notify": "{patios}",
  "GET /api/v1/impound-payments/held": "{patios}",
