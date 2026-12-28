@@ -128,6 +128,8 @@ export function createAuctionRouter(
   // B-LEG-M06-02: elegibilidade ao evento — GET /auction-events/:eventId/eligible (impound:read)
   router.get("/auction-events/:eventId/eligible", eventScreen, eventRead, handleAsyncRoute(async (request, response) =>
     sendResult(response, await eventController.listEligible(request))));
+  router.post("/auction-events/:eventId/lots/preview", eventScreen, eventRead, handleAsyncRoute(async (request, response) =>
+    sendResult(response, await eventController.previewLots(request))));
   router.post("/auction-events/:eventId/publish", eventScreen, eventManage, internalConduct, handleAsyncRoute(async (request, response) =>
     sendResult(response, await eventController.publish(request))));
   // B-LEG-M06-04 — resultado em lote (tela + record_result + transition)

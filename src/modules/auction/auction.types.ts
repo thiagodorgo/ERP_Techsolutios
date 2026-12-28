@@ -74,6 +74,11 @@ export type AddLotsBody = {
   readonly process_ids: string[];
 };
 
+export type PreviewLotsResult = {
+  readonly count: number;
+  readonly balance: string | null;
+};
+
 export type AddLotsResult = {
   readonly items: Array<{ lot: AuctionLotRecord; created: boolean }>;
   readonly created_count: number;
