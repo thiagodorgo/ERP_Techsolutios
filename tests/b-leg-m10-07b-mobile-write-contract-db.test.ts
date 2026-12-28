@@ -46,9 +46,7 @@ after(async () => {
   if (h) await desmontarSessaoReal(h);
 });
 
-describeContract();
-
-function describeContract() {
+test.describe("Contrato de escrita móvel", () => {
   test("T-07B-01 aceite concorrente mantém uma atribuição e grava um recibo com replay do resultado", async () => {
     const fixture = await seedDispatch(h, primary, "assigned");
     const before = await snapshot(h, fixture);
@@ -247,7 +245,7 @@ function describeContract() {
       }
     }
   });
-}
+});
 
 async function organization(h: SessaoRealHarness, tag: string): Promise<Organization> {
   const org = await novaOrganizacao(h, `m1007b-${tag}`, { roleKey: "field_technician" });
