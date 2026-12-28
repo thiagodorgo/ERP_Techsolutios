@@ -679,7 +679,10 @@ void main() {
       addTearDown(() => dio.close(force: true));
       final repository = AuthorityRepository(erpDio: dio, portalDio: dio);
       final store = InMemoryAuthorityRemovalStore();
-      final queue = AuthorityRemovalQueue(store);
+      final queue = AuthorityRemovalQueue(
+        store,
+        blobStore: InMemoryEvidenceBlobStore(),
+      );
       final primeiro = (await queue.enqueue(
         _keyA,
         const AuthorityRemovalDraft(plate: 'ABC1D23', location: 'Rua A'),
@@ -737,7 +740,10 @@ void main() {
         ..httpClientAdapter = server;
       addTearDown(() => dio.close(force: true));
       final repository = AuthorityRepository(erpDio: dio, portalDio: dio);
-      final queue = AuthorityRemovalQueue(InMemoryAuthorityRemovalStore());
+      final queue = AuthorityRemovalQueue(
+        InMemoryAuthorityRemovalStore(),
+        blobStore: InMemoryEvidenceBlobStore(),
+      );
       final pedido = await queue.enqueue(
         _keyA,
         const AuthorityRemovalDraft(plate: 'ABC1D23', location: 'Rua A'),

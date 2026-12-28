@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:crypto/crypto.dart';
@@ -5,7 +6,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import '../../../core/config/server_config.dart';
-import '../../../core/evidence/evidence_blob_store.dart';
+import '../../../core/evidence/evidence_blob_store.dart'
+    if (dart.library.js_interop) '../../../core/evidence/evidence_blob_store_web.dart'
+    show evidenceBlobStoreProvider;
 import '../../../core/network/api_error.dart';
 import '../../../core/network/http_client.dart';
 import '../data/authority_codec.dart';
@@ -73,6 +76,15 @@ final authorityRemovalQueueProvider = Provider<AuthorityRemovalQueue>(
   ),
 );
 
+typedef AuthorityChallengeSolver =
+    FutureOr<String?> Function(String salt, int difficulty);
+
+final authorityChallengeSolverProvider = Provider<AuthorityChallengeSolver>(
+  (ref) => authoritySolveChallenge,
+);
+
+final authorityOfflineQueueProvider = Provider<bool>((ref) => true);
+
 final authorityAuthStateProvider =
     AsyncNotifierProvider<AuthorityAuthNotifier, AuthorityAuthState>(
       AuthorityAuthNotifier.new,
@@ -109,7 +121,7 @@ class AuthorityAuthNotifier extends AsyncNotifier<AuthorityAuthState> {
       }
       final repository = ref.read(authorityRepositoryProvider);
       final challenge = await repository.requestChallenge();
-      final solution = authoritySolveChallenge(
+      final solution = await ref.read(authorityChallengeSolverProvider)(
         challenge.salt,
         challenge.difficulty,
       );

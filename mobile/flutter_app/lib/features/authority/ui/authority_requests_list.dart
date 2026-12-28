@@ -11,6 +11,7 @@ import '../../../shared/ui/ps_componentes.dart';
 import '../domain/authority_removal.dart';
 import '../state/authority_auth_notifier.dart';
 import '../state/authority_removals_controller.dart';
+import 'authority_layout.dart';
 
 /// Rótulo e tom de cada situação (maquete aprovada).
 extension AuthoritySituationLabel on AuthorityRequestSituation {
@@ -21,6 +22,12 @@ extension AuthoritySituationLabel on AuthorityRequestSituation {
     AuthorityRequestSituation.received => 'Recebido',
     AuthorityRequestSituation.closed => 'Encerrado pelo pátio',
   };
+
+  /// Sem fila (na web), nada espera para sincronizar.
+  String labelFor({required bool offlineQueue}) =>
+      this == AuthorityRequestSituation.waiting && !offlineQueue
+      ? 'Sem confirmação'
+      : label;
 
   PillTone get tone => switch (this) {
     AuthorityRequestSituation.waiting => PillTone.purple,
@@ -121,14 +128,15 @@ List<Widget> authorityNotices(WidgetRef ref, AuthorityRemovalsState state) => [
   if (state.sessionEnded)
     AuthorityNotice(
       icon: Icons.lock_outline,
-      message:
-          'Sessão encerrada. Entre de novo; os pedidos guardados continuam '
-          'no aparelho.',
+      message: ref.watch(authorityOfflineQueueProvider)
+          ? 'Sessão encerrada. Entre de novo; os pedidos guardados continuam '
+                'no aparelho.'
+          : 'O seu acesso terminou. Entre de novo para continuar.',
       actionLabel: 'Entrar de novo',
       onAction: () =>
           unawaited(ref.read(authorityAuthStateProvider.notifier).logout()),
     ),
-  if (state.storageFailed)
+  if (state.storageFailed && ref.watch(authorityOfflineQueueProvider))
     const AuthorityNotice(
       message:
           'Não foi possível ler ou guardar os pedidos neste aparelho. '
@@ -166,6 +174,7 @@ class _AuthorityRequestsListState extends ConsumerState<AuthorityRequestsList> {
     final c = context.psCores;
     final state = ref.watch(authorityRemovalsProvider);
     final offline = ref.watch(networkStatusProvider) == NetworkStatus.offline;
+    final queue = ref.watch(authorityOfflineQueueProvider);
     final controller = ref.read(authorityRemovalsProvider.notifier);
     void refresh() => unawaited(controller.sync());
 
@@ -174,6 +183,10 @@ class _AuthorityRequestsListState extends ConsumerState<AuthorityRequestsList> {
     final minutes = updatedAt == null
         ? null
         : DateTime.now().toUtc().difference(updatedAt).inMinutes;
+    // Na web a pessoa vê a hora da última atualização.
+    final lastUpdate = updatedAt == null
+        ? null
+        : 'Última atualização: ${authorityWhen(updatedAt).toLowerCase()}.';
     final muted = TextStyle(fontSize: PsMedidas.letra12, color: c.textoMudo);
     final stale =
         !offline &&
@@ -188,23 +201,29 @@ class _AuthorityRequestsListState extends ConsumerState<AuthorityRequestsList> {
         if (offline)
           AuthorityNotice(
             icon: Icons.wifi_off_outlined,
-            message: minutes == null
+            message: !queue
+                ? 'Sem conexão. ${lastUpdate ?? 'Os seus pedidos aparecem '
+                          'quando a internet voltar.'}'
+                : minutes == null
                 ? 'Sem conexão. O que está guardado vai quando a internet '
                       'voltar.'
                 : 'Sem conexão. A situação é a da última atualização, há '
                       '$minutes min.',
           )
         else if (state.failure == AuthoritySendFailure.rateLimited)
-          const AuthorityNotice(
-            message:
-                'Muitos pedidos em pouco tempo. Aguarde alguns minutos. '
-                'Os dados ficam aqui.',
+          AuthorityNotice(
+            message: queue
+                ? 'Muitos pedidos em pouco tempo. Aguarde alguns minutos. '
+                      'Os dados ficam aqui.'
+                : 'Muitos pedidos em pouco tempo. Aguarde alguns minutos. '
+                      '${lastUpdate ?? ''}',
           )
         else if (stale)
           AuthorityNotice(
-            message:
-                'Atualizado há $minutes min. A atualização não conseguiu falar '
-                'com o servidor.',
+            message: queue
+                ? 'Atualizado há $minutes min. A atualização não conseguiu '
+                      'falar com o servidor.'
+                : '$lastUpdate Toque em Atualizar para conferir de novo.',
             actionLabel: 'Atualizar',
             onAction: refresh,
           ),
@@ -237,13 +256,17 @@ class _AuthorityRequestsListState extends ConsumerState<AuthorityRequestsList> {
           PsEmptyState(
             icon: Icons.cloud_off_outlined,
             title: 'Não foi possível atualizar os seus pedidos',
-            message:
-                'Confira a internet e tente de novo. Pedir remoção continua '
-                'funcionando.',
-            action: PsSecondaryButton(
-              label: 'Tentar de novo',
-              icon: Icons.sync,
+            message: queue
+                ? 'Confira a internet e tente de novo. Pedir remoção continua '
+                      'funcionando.'
+                : 'Confira a internet e tente de novo.',
+            action: AuthorityKeyboardAction(
               onPressed: refresh,
+              child: PsSecondaryButton(
+                label: 'Tentar de novo',
+                icon: Icons.sync,
+                onPressed: refresh,
+              ),
             ),
           )
         else if (items.isEmpty)
@@ -260,6 +283,7 @@ class _AuthorityRequestsListState extends ConsumerState<AuthorityRequestsList> {
               padding: const EdgeInsets.only(bottom: 10),
               child: _RequestCard(
                 item: item,
+                offlineQueue: queue,
                 onRetry: () =>
                     unawaited(controller.retry(item.clientActionId!)),
               ),
@@ -276,9 +300,14 @@ class _AuthorityRequestsListState extends ConsumerState<AuthorityRequestsList> {
 }
 
 class _RequestCard extends StatelessWidget {
-  const _RequestCard({required this.item, required this.onRetry});
+  const _RequestCard({
+    required this.item,
+    required this.offlineQueue,
+    required this.onRetry,
+  });
 
   final AuthorityRequestItem item;
+  final bool offlineQueue;
   final VoidCallback onRetry;
 
   @override
@@ -303,7 +332,10 @@ class _RequestCard extends StatelessWidget {
                   ),
                 ),
               ),
-              PsSituationLabel(item.situation.label, tone: item.situation.tone),
+              PsSituationLabel(
+                item.situation.labelFor(offlineQueue: offlineQueue),
+                tone: item.situation.tone,
+              ),
             ],
           ),
           const SizedBox(height: 6),
@@ -316,11 +348,14 @@ class _RequestCard extends StatelessWidget {
           if (item.situation == AuthorityRequestSituation.failed) ...[
             const SizedBox(height: 4),
             Text(
-              'Nada foi registrado; o pedido continua no aparelho.',
+              offlineQueue
+                  ? 'Nada foi registrado; o pedido continua no aparelho.'
+                  : 'Nada foi registrado. Faça o pedido de novo.',
               style: muted,
             ),
             const SizedBox(height: 8),
-            PsSecondaryButton(label: 'Tentar de novo', onPressed: onRetry),
+            if (offlineQueue)
+              PsSecondaryButton(label: 'Tentar de novo', onPressed: onRetry),
           ],
         ],
       ),

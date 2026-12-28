@@ -572,6 +572,77 @@ jobs:
         run: flutter test --concurrency=2 --reporter compact --dart-define=ERP_ENV=dev --dart-define=ERP_AUTH_MODE=local --dart-define=API_BASE_URL=http://10.0.2.2:3000
         working-directory: mobile/flutter_app
 
+  authority-web:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      API_BASE_URL: http://127.0.0.1:3811
+      PORTAL_BASE_URL: http://127.0.0.1:3812
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Detect authority web changes
+        id: scope
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" != workflow_dispatch && -n "$BASE_SHA" && ! "$BASE_SHA" =~ ^0+$ ]] &&
+            git fetch --no-tags --depth=1 origin "$BASE_SHA" &&
+            git diff --quiet "$BASE_SHA" HEAD -- mobile/flutter_app/ .github/workflows/ci.yml; then
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Setup Flutter
+        if: steps.scope.outputs.run == 'true'
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: 3.47.5
+          channel: stable
+          cache: true
+
+      - name: Setup Node.js
+        if: steps.scope.outputs.run == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Prepare Flutter, Chromium and nginx
+        if: steps.scope.outputs.run == 'true'
+        run: |
+          time (flutter --version && dart --version && (cd mobile/flutter_app && flutter pub get))
+          time (npm ci && npx playwright install --with-deps chromium && docker pull nginx:alpine)
+
+      - name: Build authority web
+        if: steps.scope.outputs.run == 'true'
+        working-directory: mobile/flutter_app
+        run: |
+          time flutter build web --release -t lib/main_authority_web.dart --csp --no-web-resources-cdn \
+            --dart-define=ERP_ENV=dev --dart-define=ERP_AUTH_MODE=remote \
+            --dart-define=API_BASE_URL="$API_BASE_URL" --dart-define=PORTAL_BASE_URL="$PORTAL_BASE_URL"
+
+      - name: Check authority web bundle
+        if: steps.scope.outputs.run == 'true'
+        working-directory: mobile/flutter_app
+        run: node --test web_server/confere-pacote.mjs
+
+      - name: Exercise authority web in Chromium
+        if: steps.scope.outputs.run == 'true'
+        working-directory: mobile/flutter_app
+        env:
+          AUTHORITY_WEB_SCREENSHOTS: ${{ runner.temp }}/authority-web-screenshots
+        run: time node --test web_server/navegador.mjs
+
+      - name: Upload authority web screenshots
+        if: always() && steps.scope.outputs.run == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: authority-web-screenshots
+          path: ${{ runner.temp }}/authority-web-screenshots
+          if-no-files-found: ignore
+
   # B-SAN3-10-E2E-CI (item 42) — os testes de navegador (Playwright) no portão obrigatório. Plano v2 §3.1 e Emendas 2.1
   # e 2.2. Sem `if:` no job, sem `continue-on-error`, sem segredo, sem artefato. O canário TEM de falhar, e pelo
   # sentinela; a suíte inteira roda sem filtro, sem pulo e sem flaky, e o guarda confere o relatório contra o disco
