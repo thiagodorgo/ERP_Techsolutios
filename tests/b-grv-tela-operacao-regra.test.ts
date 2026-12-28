@@ -358,6 +358,7 @@ test("T-TOP-04 nome literal não casa com parâmetro e nenhuma rota fica solta",
   const esperado: Record<string, string> = {
     "GET /api/v1/approvals/pending": "operations.approvals",
     "GET /api/v1/financial-titles/next-document": "finance.payables,finance.receivables",
+    "GET /api/v1/fuel-logs/summary": "fleet.fuel",
     "GET /api/v1/impound-processes/auction-funnel": "patios.auctions",
     "GET /api/v1/impound-processes/branch-options": "patios.processes",
     "GET /api/v1/impound-processes/entry-charge-preview": "patios.processes",
@@ -366,6 +367,9 @@ test("T-TOP-04 nome literal não casa com parâmetro e nenhuma rota fica solta",
     "GET /api/v1/impound-processes/:processId/yard-transfer-options": "patios.processDetail",
     "GET /api/v1/auction-pickups": "patios.auctions",
     "GET /api/v1/impound-processes/:processId/inspection": "patios.processDetail,patios.processes,patios.yardDetail",
+    "GET /api/v1/impound-processes/:processId/inspection/suggestion": "patios.processDetail,patios.yardDetail",
+    // A opção de viatura tem permissão própria e não herda a tela da rota /work-orders/:workOrderId.
+    "GET /api/v1/work-orders/vehicle-options": "",
     "GET /api/v1/provider-vehicles": "patios.processDetail,patios.yardDetail,registry.providerVehicles",
     "PATCH /api/v1/provider-vehicles/:vehicleId": "patios.processDetail,patios.yardDetail,registry.providerVehicles",
     "GET /api/v1/inventory-items/consumption-ranking": "inventory.items",
@@ -385,7 +389,10 @@ test("T-TOP-04 nome literal não casa com parâmetro e nenhuma rota fica solta",
   }
   const mudaram = todas.filter((rota) => ids(rota.telasAntes) !== ids(rota.telasDepois)).map((rota) => rota.operacao);
   assert.deepEqual(mudaram.filter((operacao) => !(operacao in esperado) && !operacao.endsWith("/entry-options") && !operacao.endsWith("/entry-charge-suggestion")), []);
-  assert.deepEqual(todas.filter((rota) => rota.telasAntes.length > 0 && rota.telasDepois.length === 0).map((rota) => rota.operacao), []);
+  // Só a opção literal perde o vínculo indevido com a tela de detalhes da OS.
+  assert.deepEqual(todas.filter((rota) => rota.telasAntes.length > 0 && rota.telasDepois.length === 0).map((rota) => rota.operacao), [
+    "GET /api/v1/work-orders/vehicle-options",
+  ]);
 
   // Toda ligação embutida aponta para uma tela que existe.
   for (const tela of Object.keys(registro.SCREEN_EMBEDDED_OPERATIONS)) {

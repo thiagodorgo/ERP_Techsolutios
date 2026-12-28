@@ -406,4 +406,12 @@ export type SettlementReceipt = {
   readonly billingPeriod: { readonly start: string | null; readonly end: string | null };
   readonly lines: readonly SettlementReceiptLine[];
   readonly reversedAt: string | null;
+  /** Pago pela internet: a rota do estorno do balcão recusa; quem devolve é a cobrança on-line. */
+  readonly paidOnline: boolean;
 };
+
+// POST …/settlement-receipt/:id/reverse → { data } (toSettlementReversalDto). A tela só precisa saber que valeu e quando.
+export type SettlementReversal = { readonly settlementId: string; readonly reversedAt: string };
+
+/** Onde o veículo está para o estorno: no pátio (pode), já saiu, ou situação em que o balcão não estorna. */
+export type SettlementReversalPlace = "in_yard" | "left" | "blocked";

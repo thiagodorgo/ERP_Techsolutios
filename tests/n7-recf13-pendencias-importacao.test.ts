@@ -79,7 +79,7 @@ function world(grants: readonly PersistedUserAccessScope[] = yardGrant, withRead
       const selected = await this.list(tenant, filters, scope);
       const byCode = [...new Set(selected.map((row) => row.issue_code))].sort()
         .map((issueCode) => ({ issueCode, count: selected.filter((row) => row.issue_code === issueCode).length }));
-      return { total: selected.length, byCode, unidentifiedVehicles: 0 };
+      return { total: selected.length, byCode, unidentifiedVehicles: 0, lastLoad: null };
     },
     async resolveIssue(tenant, id, input: ResolveLegacyImportIssueInput, scope?: LegacyImportIssueScope) {
       repositoryCalls++;
@@ -105,13 +105,14 @@ test("T-F13/list: lista e resumo aplicam o alcance uma vez por chamada e ocultam
   const w = world();
   const result = await w.service.listWithSummary(actor, {});
   assert.deepEqual(result.data.map((row) => row.id), [w.own.row.id, w.branch.row.id, w.ownResolved.row.id]);
-  assert.deepEqual(result.summary, {
-    total: 3, byCode: [{ issueCode: "DATE_IMPOSSIBLE", count: 2 }, { issueCode: "TEST_ROW", count: 1 }],
-    unidentifiedVehicles: 0,
-  });
+  // CA-13: ator com recorte de pátio não recebe o resumo na lista.
+  assert.equal(Object.hasOwn(result, "summary"), false);
   assert.equal(w.scopeReads, 1);
   assert.deepEqual(await w.service.list(actor, {}), result.data);
-  assert.deepEqual(await w.service.summary(actor, {}), result.summary);
+  assert.deepEqual(await w.service.summary(actor, {}), {
+    total: 3, byCode: [{ issueCode: "DATE_IMPOSSIBLE", count: 2 }, { issueCode: "TEST_ROW", count: 1 }],
+    unidentifiedVehicles: 0, lastLoad: null,
+  });
   assert.equal(w.scopeReads, 3);
   assert.equal(JSON.stringify(result).includes(w.own.row.source_key_ref), false);
 });
@@ -156,9 +157,7 @@ test("T-F13/branch-without-yard", async () => {
 
 test("T-F13/no-grant", async () => {
   const w = world([]);
-  assert.deepEqual(await w.service.listWithSummary(actor, {}), {
-    data: [], summary: { total: 0, byCode: [], unidentifiedVehicles: 0 },
-  });
+  assert.deepEqual(await w.service.listWithSummary(actor, {}), { data: [] });
   await assert.rejects(w.service.resolve(actor, w.own.row.id, resolveInput),
     { statusCode: 404, reason: "issue_not_found" });
 });
@@ -172,7 +171,8 @@ for (const [name, filters, keys] of [
     const w = world();
     const result = await w.service.listWithSummary(actor, filters(w));
     assert.deepEqual(result.data.map((row) => row.id), keys.map((key) => w[key].row.id));
-    assert.equal(result.summary.total, keys.length);
+    assert.equal(Object.hasOwn(result, "summary"), false);
+    assert.equal((await w.service.summary(actor, filters(w))).total, keys.length);
   });
 }
 
@@ -202,6 +202,8 @@ function scopedRepository(queryResult: readonly unknown[] = []) {
       queries.push(Prisma.sql(strings, ...values));
       return queryResult;
     },
+    // O resumo seleciona a última carga concluída (state "done"); este fake não tem nenhuma.
+    legacyImportBatch: { findFirst: async () => null },
     legacyImportIssue: {
       findMany: async () => [{ id: "unrestricted" }],
       findFirst: async () => ({ state: "resolved" }),
@@ -268,7 +270,7 @@ test("T-F13/SQL-summary: agregação usa a mesma seleção SQL, inclusive quando
   const w = scopedRepository();
   const scope = { access: resolveUserAccessScope([]), readableBranchIds: new Set<string>() };
   const result = await w.repository.listWithSummary(tenantId, {}, scope);
-  assert.deepEqual(result, { data: [], summary: { total: 0, byCode: [], unidentifiedVehicles: 0 } });
+  assert.deepEqual(result, { data: [], summary: { total: 0, byCode: [], unidentifiedVehicles: 0, lastLoad: null } });
   assert.equal(w.transactions, 1);
   const [list, summary] = w.queries;
   assert.deepEqual(list.values, [tenantId, tenantId, [], []]);

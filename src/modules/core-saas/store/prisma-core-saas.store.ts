@@ -274,9 +274,9 @@ export class PrismaCoreSaasStore implements AsyncCoreSaasStore {
       // Step 2a (B-SEG-ADMIN-ESCOPO): o primeiro administrador da organização nasce com alcance na organização inteira.
       // A trava do passo 0 enfileira duas criações simultâneas: a segunda só conta depois que a primeira confirmou.
       // `created_by`/`updated_by` são o próprio usuário novo, porque a chave estrangeira exige alguém da organização;
-      // quem criou de fato, na plataforma, vai na auditoria abaixo. (O 2º administrador em diante continua nascendo SEM
-      // linha pelo console — a porta da plataforma fica para a fatia final da emenda D-DONO-2312; a leitura "sem linha
-      // vale empresa inteira" segue cobrindo-o, e a exigência `access_scope_required` isenta o console abaixo.)
+      // quem criou de fato, na plataforma, vai na auditoria abaixo. (Do 2º administrador em diante, o console exige a
+      // escolha explícita `accessScope` e a linha nasce no passo 2a-ter, por `input.scopes`, na mesma transação; a
+      // leitura "sem linha vale empresa inteira" fica só para conta antiga, até a trava de subida da emenda D-DONO-2312.)
       let grantedOrganizationScope = false;
       if (input.firstManagerScope) {
         const activeOrganizationManagers = await tx.userAccessScope.count({
@@ -357,7 +357,7 @@ export class PrismaCoreSaasStore implements AsyncCoreSaasStore {
           // S2/S8: só o FATO de que nasceu uma credencial provisória — nunca a senha nem o hash.
           temporaryCredential: credential !== undefined,
           // B-SEG-ADMIN-ESCOPO — o alcance total que nasceu aqui e quem, na plataforma, criou o administrador.
-          accessScope: grantedOrganizationScope ? "ORGANIZATION" : undefined,
+          accessScope: grantedOrganizationScope || (input.platformActorUserId && initialScopeRows.some((scope) => scope.scope_type === "ORGANIZATION")) ? "ORGANIZATION" : undefined,
           platformActorUserId: input.platformActorUserId,
         },
       });

@@ -101,17 +101,17 @@ test("T-FA2-01 lista por etapa e posição, pela rota protegida, e abre no visua
     assert.match(content, /Fotos do sistema antigo/);
     assert.match(content, /Veio do sistema antigo/);
     assert.match(content, /Entrada/);
-    assert.match(content, /Frente do veículo/);
-    assert.match(content, /Traseira na saída/);
+    // D-DONO-2712-FOTOS-LEGENDA-E-DESENHO: a legenda é a posição; a etapa já é o título do grupo.
+    assert.match(content, /Entrada\s*Frente\s*Saída\s*Traseira/);
     assert.ok(urls.some((url) => url.endsWith("/impound-processes/process-test/legacy-photos/a1/file")), "imagem pela rota protegida");
     assert.equal(images(view.container).length, 2);
     assert.ok(images(view.container).every((image) => String(propsOf(image).src).startsWith("blob:")), "nunca o caminho direto");
     assert.doesNotMatch(content, /segredo|tenant\/|FRONT|PHOTO_02|ENTRY|impound-processes/);
 
-    await click(buttons(view.container, /^Abrir Frente do veículo/)[0]);
+    await click(buttons(view.container, /^Abrir Frente$/)[0]);
     const gallery = text(dom.doc.body as unknown as MiniDomElement);
-    assert.match(gallery, /Galeria · 1 de 2/);
-    assert.match(gallery, /Entrada · Frente do veículo · Veio do sistema antigo/);
+    assert.match(gallery, /Frente · Entrada/);
+    assert.match(gallery, /Veio do sistema antigo\s*1 de 2/);
   } finally {
     await view.unmount();
   }
@@ -131,7 +131,7 @@ test("T-FA2-02 vazio some; erro tenta de novo; recusa mostra sem acesso", async 
   listStatus = 200;
   listData = [{ id: "a1", stage: "ENTRY", position: "REAR", available: true }];
   await click(buttons(failed.container, /^Tentar de novo$/)[0]);
-  assert.match(text(failed.container), /Traseira do veículo/);
+  assert.match(text(failed.container), /EntradaTraseira$/);
   await failed.unmount();
 
   listStatus = 403;
@@ -160,8 +160,8 @@ test("T-FA2-03 foto não disponível não é buscada; imagem com falha pode ser 
     assert.ok(!urls.some((url) => url.includes("/a1/file")), "indisponível não é buscada");
     assert.match(text(view.container), /Não foi possível carregar a foto/);
     fileStatus = 200;
-    await click(buttons(view.container, /^Tentar de novo$/)[0]);
-    assert.equal(images(view.container).length, 1);
+    await click(buttons(view.container, /^Tentar de novo: Traseira$/)[0]);
+    assert.equal(images(view.container).filter((image) => String(propsOf(image).src).startsWith("blob:")).length, 1);
   } finally {
     await view.unmount();
   }

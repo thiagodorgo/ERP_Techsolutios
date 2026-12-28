@@ -22,6 +22,8 @@ import type {
   SettlementPreview,
   SettlementReceipt,
   SettlementReceiptListItem,
+  SettlementReversal,
+  SettlementReversalPlace,
   TransportMode,
 } from "./release.types";
 
@@ -1049,7 +1051,67 @@ export function adaptSettlementReceipt(response: unknown): SettlementReceipt {
       };
     }),
     reversedAt: reversal ? receiptInstant(reversal, "reversedAt") : null,
+    paidOnline: data.origin === "online",
   };
+}
+
+// ── B-LEG-M03-08c — estorno da quitação ───────────────────────────────────────────────────────────────────────────────
+
+export function adaptSettlementReversal(response: unknown): SettlementReversal {
+  const data = readRecord(readRecord(response)?.data);
+  if (!data) throw new ReceiptContractError();
+  return { settlementId: receiptText(data, "settlementId"), reversedAt: receiptInstant(data, "reversedAt") };
+}
+
+// Lista do que PODE, a mesma de `REVERSIBLE_PROCESS_STATUSES` no servidor: situação nova nasce sem o botão.
+const REVERSIBLE_STATUSES: ReadonlySet<string> = new Set(["RECEPTION", "ACTIVE_CUSTODY", "JUDICIAL_HOLD", "RELEASE_IN_PROGRESS", "AUCTION_ELIGIBLE", "AUCTION_PREP", "LOTTED"]);
+const LEFT_STATUSES: ReadonlySet<string> = new Set(["RELEASED", "RELEASED_FOR_REPAIR", "RELEASED_BY_COURT", "TRANSFERRED_OUT"]);
+export function settlementReversalPlace(status: string): SettlementReversalPlace {
+  if (REVERSIBLE_STATUSES.has(status)) return "in_yard"; // REVERSAL_IN_YARD_ONLY
+  return LEFT_STATUSES.has(status) ? "left" : "blocked";
+}
+
+export function settlementReversalRefusalMessage(reason: string | null | undefined, status?: number): string {
+  switch (reason) {
+    case "period_closed":
+      return "O mês desta quitação, ou o mês atual, está fechado. Peça ao Financeiro para reabri-lo e tente de novo.";
+    case "entry_reconciled":
+      return "Este recebimento já foi conciliado com o banco. Desfaça a conciliação no Financeiro e tente de novo.";
+    case "fiscal_rito_required":
+      return "Há nota fiscal para este processo. Cancele a nota antes de estornar.";
+    case "settlement_already_reversed":
+      return "Esta quitação já foi estornada.";
+    case "settlement_title_changed":
+      return "O título desta quitação foi alterado no Financeiro. Nada foi estornado. Peça ao Financeiro para conferir.";
+    case "settlement_state_changed":
+      return "As cobranças desta quitação mudaram. Nada foi estornado. Confira a guia de débitos e tente de novo.";
+    case "reversal_needs_daily_review":
+      return "Há diárias devidas que não puderam ser lançadas, por falta de serviço de diária ou de tarifa. Nada foi estornado. Peça ao gestor para configurar a tarifa e tente de novo.";
+    case "reversal_not_allowed":
+      return "O veículo não está mais no pátio ou o processo mudou de situação. Nada foi estornado.";
+    case "online_settlement_refund_required":
+      return "Este valor foi pago pela internet. A devolução é feita pela cobrança on-line, não por aqui.";
+    case "duplicate_action":
+      return "Este envio já foi usado com outros dados. Feche a janela, confira o recibo e comece de novo.";
+    case "ledger_conflict_retry":
+      return "Outra pessoa movimentou este recebimento ao mesmo tempo. Nada foi gravado. Envie de novo.";
+    case "cash_session_required":
+      return "O valor foi recebido em dinheiro e o caixa deste pátio está fechado. Abra o caixa e tente de novo.";
+    case "cash_session_closed":
+      return "O caixa deste pátio foi fechado durante o estorno. Nada foi estornado. Abra o caixa e tente de novo.";
+    case "cash_drawer_insufficient":
+      return "Não há dinheiro suficiente na gaveta deste pátio para devolver o valor. Confira o caixa e tente de novo.";
+    case "settlement_not_found":
+      return "Este recibo não está disponível para você.";
+    case "yard_transfer_in_transit":
+      return YARD_TRANSFER_IN_TRANSIT_MESSAGE;
+    case "screen_permission_required":
+      return SCREEN_OPERATION_DENIED_MESSAGE;
+    default:
+      return status === 401 || status === 403
+        ? "O seu perfil não pode estornar esta quitação. Nada foi alterado."
+        : "O estorno foi recusado. Nada foi alterado. Atualize a ficha do veículo e tente de novo.";
+  }
 }
 
 const RECEIPT_METHOD_LABELS: Readonly<Record<string, string>> = {

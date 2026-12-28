@@ -20,6 +20,7 @@ export type UseAuctionPickupsResult = {
   readonly canRead: boolean;
   readonly rows: readonly AuctionPickupRow[];
   readonly total: number;
+  readonly totalSold: string | null;
   readonly counts: AuctionPickupCounts;
   readonly yards: readonly AuctionPickupOption[];
   readonly status: AuctionPickupsStatus;
@@ -53,6 +54,7 @@ export function useAuctionPickups(enabled: boolean, query: AuctionPickupQuery, t
 
   const [rows, setRows] = useState<readonly AuctionPickupRow[]>([]);
   const [total, setTotal] = useState(0);
+  const [totalSold, setTotalSold] = useState<string | null>(null);
   const [counts, setCounts] = useState<AuctionPickupCounts>(NO_COUNTS);
   const [yards, setYards] = useState<readonly AuctionPickupOption[]>([]);
   const [status, setStatus] = useState<AuctionPickupsStatus>("ready");
@@ -70,12 +72,14 @@ export function useAuctionPickups(enabled: boolean, query: AuctionPickupQuery, t
       if (!active) {
         setRows([]);
         setTotal(0);
+        setTotalSold(null);
         setLoading(false);
         return;
       }
       if (!background) {
         setRows([]);
         setTotal(0);
+        setTotalSold(null);
         setLoading(true);
       }
       try {
@@ -83,6 +87,7 @@ export function useAuctionPickups(enabled: boolean, query: AuctionPickupQuery, t
         if (mine !== latestList.current) return;
         setRows(page.items);
         setTotal(page.total);
+        setTotalSold(page.totalSold);
         setStatus("ready");
         setStale(false);
         setLastUpdatedAt(new Date().toISOString());
@@ -95,6 +100,7 @@ export function useAuctionPickups(enabled: boolean, query: AuctionPickupQuery, t
         } else {
           setRows([]);
           setTotal(0);
+          setTotalSold(null);
           setStatus(kind);
         }
       } finally {
@@ -140,7 +146,7 @@ export function useAuctionPickups(enabled: boolean, query: AuctionPickupQuery, t
   );
   useAutoRefresh(refresh, { enabled: active });
 
-  return { canRead, rows, total, counts, yards, status: canRead ? status : "forbidden", loading, stale, lastUpdatedAt, refresh };
+  return { canRead, rows, total, totalSold, counts, yards, status: canRead ? status : "forbidden", loading, stale, lastUpdatedAt, refresh };
 }
 
 function classifyPickupsLoad(error: unknown): AuctionPickupsStatus {

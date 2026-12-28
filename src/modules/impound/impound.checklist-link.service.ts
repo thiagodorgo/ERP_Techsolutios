@@ -1,3 +1,4 @@
+import { suggestEntryInspection } from "./impound.entry-suggestion.js";
 import { env } from "../../config/env.js";
 import { withTenantRls } from "../../database/rls.js";
 import {
@@ -552,6 +553,24 @@ export class ImpoundChecklistLinkService {
     const validProcessId = parseRequiredUuid(processId, "processId");
     await this.assertYardProcessIsReachable(actor, validProcessId);
     return this.repository.listChecklistRunsForProcess(actor.tenantId, validProcessId);
+  }
+
+  async getEntryInspectionSuggestion(actor: ImpoundActorContext, processId: string) {
+    const validProcessId = parseRequiredUuid(processId, "processId");
+    await this.assertYardProcessIsReachable(actor, validProcessId);
+    const linked = await this.repository.listChecklistRunsForProcess(actor.tenantId, validProcessId);
+    const root = linked.find((run) => run.role === "custody_yard");
+    const currentId = root?.currentRunId ?? root?.id;
+    if (!currentId) return null;
+    const checklists = await this.resolveChecklistService();
+    const details = await checklists.getRun(actor, currentId);
+    if (details.run.status !== "completed" && details.run.status !== "completed_with_divergence") return null;
+    const entry = await this.toComparisonRun(actor, details);
+    return {
+      fields: suggestEntryInspection(entry?.components ?? []),
+      completedAt: details.run.completedAt?.toISOString() ?? null,
+      completedBy: details.run.completedBy ?? null,
+    };
   }
 
   async getYardChecklistComparison(

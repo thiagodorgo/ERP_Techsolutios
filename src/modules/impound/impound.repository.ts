@@ -1,10 +1,21 @@
 import { randomUUID } from "node:crypto";
+import {
+  assertReceptionDocumentScope,
+  nextReceptionDocumentConfirmation,
+  receptionDocumentsView,
+  type ConfirmReceptionDocuments,
+  type ReceptionDocumentConfirmation,
+  type ReceptionDocumentScope,
+  type ReceptionDocumentsView,
+} from "./reception-documents.rules.js";
+import { CUSTODY_DOCUMENT_ENTITY_TYPE } from "../attachments/attachment.types.js";
 
 import { endOfBusinessDay } from "../../config/business-time.js";
 import { centsToMoney } from "../charging/charge.validators.js";
 import { normalizeChassisKey, normalizePlateKey, normalizeRenavamKey } from "../portal-shared/portal-crypto.js";
 import type { ProcessCharge } from "../charging/charge.types.js";
 import { canAccessRequiredYard, type EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
+import { resolveCheckinReference } from "../work-orders/work-order.checkin.js";
 import type { YardRepository } from "../yard/yard.repository.js";
 import { tariffMatchesService } from "../tariffs/tariff.repository.js";
 import type { EntryCorrectionScope } from "./impound-entry-correction.js";
@@ -98,6 +109,7 @@ import type {
   ImpoundProcessExitResult,
   ImpoundExitAggregateQuery,
   ImpoundExitAggregates,
+  ImpoundProcessDelivery,
   ImpoundProcessListRow,
   JudicialExitInput,
   ProcessExit,
@@ -451,8 +463,86 @@ export function validateServiceOrderLink(input: {
   return "link";
 }
 
+// B-LEG-M10-03 (03a-B) — opções de OS elegível para o vínculo. A lista SÓ mostra o que o PUT aceitaria: a
+// elegibilidade de cada candidata é decidida pela MESMA função validateServiceOrderLink (decisão do dono 27/12
+// 15:29), nunca por uma cópia da regra. O que a função recusar (404/409/422) ou devolver "replay" fica de fora.
+export type ServiceOrderLinkOptionsInput = {
+  readonly tenantId: string;
+  readonly processId: string;
+  readonly actorId: string;
+  readonly search?: string;
+  readonly limit: number;
+  readonly offset: number;
+  readonly scope: EffectiveUserAccessScope;
+};
+
+// Projeção curta do plano (EM-B.3.3): nada de tenant, dinheiro ou PII além do rótulo do veículo.
+export type ServiceOrderLinkOption = {
+  readonly id: string;
+  readonly code: string;
+  readonly vehicleLabel: string | null;
+  readonly completedAt: Date | null;
+};
+
+// Página da busca: `total` conta as elegíveis que casam com a busca, não as da organização.
+export type ServiceOrderLinkOptionsPage = {
+  readonly items: readonly ServiceOrderLinkOption[];
+  readonly total: number;
+};
+
+// Rótulo do veículo: a placa normalizada do check-in (a MESMA referência do fluxo de chegada), nunca texto livre.
+export function serviceOrderLinkOptionLabel(serviceDetails: Readonly<Record<string, unknown>> | null | undefined): string | null {
+  return resolveCheckinReference(serviceDetails);
+}
+
+// Busca casa com os dois campos de texto que a projeção publica (código e rótulo), sem diferenciar caixa. O rótulo é a
+// placa normalizada: o termo digitado com hífen ou espaço é comparado na mesma forma.
+export function serviceOrderLinkOptionMatches(option: ServiceOrderLinkOption, search: string | undefined): boolean {
+  if (!search) return true;
+  if (option.code.toLowerCase().includes(search.toLowerCase())) return true;
+  const plate = normalizePlateKey(search);
+  return plate !== "" && (option.vehicleLabel?.includes(plate) ?? false);
+}
+
+// Ordenação determinística (as duas implementações): conclusão mais recente primeiro; empate → id.
+export function compareServiceOrderLinkOptions(left: ServiceOrderLinkOption, right: ServiceOrderLinkOption): number {
+  const leftAt = left.completedAt?.getTime() ?? Number.NEGATIVE_INFINITY;
+  const rightAt = right.completedAt?.getTime() ?? Number.NEGATIVE_INFINITY;
+  if (leftAt !== rightAt) return rightAt - leftAt;
+  return left.id < right.id ? -1 : left.id > right.id ? 1 : 0;
+}
+
+export type ServiceOrderLinkCandidate = {
+  readonly order: { readonly yardId?: string | null; readonly status: string; readonly custodyProfileId?: string | null };
+  readonly usedByOther: boolean;
+  readonly option: ServiceOrderLinkOption;
+};
+
+// B-LEG-M10-03 (03c) — a seleção é UMA para as duas implementações: elegibilidade (a função do PUT), busca, ordem e só
+// então a página. Nenhum corte acontece antes: uma OS elegível antiga continua alcançável pela busca e pelas páginas.
+export function pageServiceOrderLinkOptions(
+  input: Pick<ServiceOrderLinkOptionsInput, "scope" | "search" | "limit" | "offset"> & { readonly process: Parameters<typeof validateServiceOrderLink>[0]["process"] },
+  candidates: readonly ServiceOrderLinkCandidate[],
+): ServiceOrderLinkOptionsPage {
+  const eligible = candidates.filter(({ order, usedByOther, option }) => {
+    try {
+      return validateServiceOrderLink({ scope: input.scope, process: input.process, order, usedByOther }) === "link"
+        && serviceOrderLinkOptionMatches(option, input.search);
+    } catch (error) {
+      // Recusa do PUT vira ausência na lista; qualquer outra falha continua sendo falha.
+      if (error instanceof ImpoundError) return false;
+      throw error;
+    }
+  }).map(({ option }) => option).sort(compareServiceOrderLinkOptions);
+  return { items: eligible.slice(input.offset, input.offset + input.limit), total: eligible.length };
+}
+
 export interface ImpoundRepository {
+  readReceptionDocuments(input: ReceptionDocumentScope): Promise<ReceptionDocumentsView>;
+  confirmReceptionDocuments(input: ConfirmReceptionDocuments): Promise<ReceptionDocumentsView>;
   linkServiceOrder(input: ServiceOrderLinkInput): Promise<ServiceOrderLinkResult>;
+  // B-LEG-M10-03 (03a-B/03c) — GET de opções para o vínculo: mesmo recorte do PUT, projeção curta, busca e página.
+  listServiceOrderLinkOptions(input: ServiceOrderLinkOptionsInput): Promise<ServiceOrderLinkOptionsPage>;
   createProcess(input: CreateImpoundProcessInput): Promise<ImpoundProcess>;
   // B-GRV-PROCESSO-ENTRADA-REENVIO — o processo que ESTE envio já abriu, com a impressão do pedido gravado.
   findProcessByOpenAction(tenantId: string, openActionId: string): Promise<ImpoundProcess & { readonly openRequestHash: string } | undefined>;
@@ -465,6 +555,7 @@ export interface ImpoundRepository {
   listScopedProcesses(tenantId: string, scope?: { allowedYardIds: readonly string[]; allowedProfileIds: readonly string[]; allowedBranchIds: readonly string[] }): Promise<readonly ImpoundProcessSummary[]>;
   findExitSummary(tenantId: string, processId: string): Promise<ImpoundProcessExitSummary | undefined>;
   findProcessById(tenantId: string, processId: string): Promise<ImpoundProcess | undefined>;
+  serviceOrderOf(input: { readonly tenantId: string; readonly processId: string }): Promise<string | null>;
   listLegalRestrictions(tenantId: string, processId: string): Promise<readonly ProcessLegalRestriction[]>;
   listActiveLegalRestrictions(tenantId: string, processIds: readonly string[]): Promise<readonly ProcessLegalRestriction[]>;
   createLegalRestriction(input: CreateLegalRestrictionInput): Promise<ProcessLegalRestriction>;
@@ -599,6 +690,7 @@ type MemoryYardTransferHistory = {
 
 export class InMemoryImpoundRepository implements ImpoundRepository {
   private readonly processes = new Map<string, ImpoundProcess>();
+  private readonly receptionDocumentConfirmations = new Map<string, ReceptionDocumentConfirmation>();
   // B-GRV-PROCESSO-ENTRADA-REENVIO — chave do envio por processo; espelha o índice único parcial do banco.
   private readonly openActions = new Map<string, ImpoundOpenAction>();
   private readonly legalRestrictions = new Map<string, ProcessLegalRestriction>();
@@ -916,6 +1008,7 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
       }
       return this.activeRestrictionProcessIdsByType(input.tenantId, new Date()).get(input.restrictionType) ?? new Set<string>();
     })();
+    const deliveredIds = input.delivered === true ? await this.deliveredProcessIds(input.tenantId) : undefined;
     const filtered = [...this.processes.values()]
       .filter((process) => process.tenantId === input.tenantId)
       .filter((process) => input.statuses === undefined || (input.statuses as readonly string[]).includes(process.status))
@@ -928,6 +1021,7 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
       .filter((process) => input.financed === undefined || (process.financialInstitutionId !== undefined) === input.financed)
       .filter((process) => restrictionProcessIds === undefined || restrictionProcessIds.has(process.id))
       .filter((process) => input.personGap === undefined || this.personGapMatches(process, input.personGap))
+      .filter((process) => deliveredIds === undefined || deliveredIds.has(process.id))
       .filter(
         (process) =>
           input.allowedYardIds === undefined ||
@@ -1015,6 +1109,21 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
     return byType;
   }
 
+  private async deliveredProcessIds(tenantId: string): Promise<ReadonlySet<string>> {
+    const own = [...this.processes.values()].filter((process) => process.tenantId === tenantId);
+    const deliveries = await Promise.all(own.map((process) => this.deliveryOf(process)));
+    return new Set(own.filter((_, index) => deliveries[index] !== undefined).map((process) => process.id));
+  }
+
+  // FP-5a — a entrega é a conclusão da OS vinculada, espelho do mapDelivery (Prisma).
+  private async deliveryOf(process: ImpoundProcess): Promise<ImpoundProcessDelivery | undefined> {
+    if (!process.serviceOrderId) return undefined;
+    const { getMemoryWorkOrderRepositoryForTests } = await import("../work-orders/work-order.service.js");
+    const order = getMemoryWorkOrderRepositoryForTests().liveWorkOrder(process.tenantId, process.serviceOrderId);
+    if (order?.status !== "completed") return undefined;
+    return { deliveredAt: order.completedAt, deliveredBy: order.completedBy };
+  }
+
   // B-LEG-M08-03b — predicado de lacuna de pessoa, espelho do buildWhere (Prisma).
   private personGapMatches(process: ImpoundProcess, gap: PersonGap): boolean {
     const rolesByParty = this.processPartyRoles.get(process.id);
@@ -1064,7 +1173,8 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
       ? await this.vehicleTypeNameLookup(process.tenantId, process.vehicleTypeId)
       : null;
     const activeAuctionEvent = this.auctionEventLookup ? this.auctionEventLookup(process.tenantId, process.id) : null;
-    return { ...process, entryCount, vehicleTypeName, activeAuctionEvent, ...(releasedAt !== undefined ? { releasedAt } : {}), ...(exitSummary ? { exit: exitSummary, termIssued: exitSummary.termIssued } : {}) };
+    const delivery = await this.deliveryOf(process);
+    return { ...process, entryCount, vehicleTypeName, activeAuctionEvent, ...(delivery ? { delivery } : {}), ...(releasedAt !== undefined ? { releasedAt } : {}), ...(exitSummary ? { exit: exitSummary, termIssued: exitSummary.termIssued } : {}) };
   }
 
   async findExitSummary(tenantId: string, processId: string): Promise<ImpoundProcessExitSummary | undefined> {
@@ -1078,9 +1188,42 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
     };
   }
 
+  async readReceptionDocuments(input: ReceptionDocumentScope): Promise<ReceptionDocumentsView> {
+    assertReceptionDocumentScope(await this.findProcessById(input.tenantId, input.processId), input);
+    const attachments = await this.listReceptionDocumentTypes(input);
+    assertReceptionDocumentScope(await this.findProcessById(input.tenantId, input.processId), input);
+    return receptionDocumentsView(this.receptionDocumentConfirmations.get(input.processId), attachments);
+  }
+
+  async confirmReceptionDocuments(input: ConfirmReceptionDocuments): Promise<ReceptionDocumentsView> {
+    assertReceptionDocumentScope(await this.findProcessById(input.tenantId, input.processId), input);
+    const attachments = await this.listReceptionDocumentTypes(input);
+    const candidate = this.processes.get(input.processId);
+    const process = candidate?.tenantId === input.tenantId ? candidate : undefined;
+    assertReceptionDocumentScope(process, input);
+    const current = this.receptionDocumentConfirmations.get(input.processId);
+    const next = nextReceptionDocumentConfirmation(input, process, current, attachments);
+    if (next !== current) this.receptionDocumentConfirmations.set(input.processId, next);
+    return receptionDocumentsView(next, next.present);
+  }
+
+  private async listReceptionDocumentTypes(input: ReceptionDocumentScope): Promise<string[]> {
+    const { getMemoryAttachmentRepositoryForTests } = await import("../attachments/attachment.service.js");
+    const items = await getMemoryAttachmentRepositoryForTests().listAttachments(
+      input.tenantId, CUSTODY_DOCUMENT_ENTITY_TYPE, input.processId,
+    );
+    return items.flatMap(({ status, metadata }) => status === "stored" && typeof metadata.documentType === "string"
+      ? [metadata.documentType] : []);
+  }
+
   async findProcessById(tenantId: string, processId: string): Promise<ImpoundProcess | undefined> {
     const process = this.processes.get(processId);
     return process?.tenantId === tenantId ? process : undefined;
+  }
+
+  async serviceOrderOf(input: { readonly tenantId: string; readonly processId: string }): Promise<string | null> {
+    const process = this.processes.get(input.processId);
+    return process?.tenantId === input.tenantId ? process.serviceOrderId ?? null : null;
   }
 
   async listScopedProcesses(tenantId: string, scope?: { allowedYardIds: readonly string[]; allowedProfileIds: readonly string[]; allowedBranchIds: readonly string[] }): Promise<readonly ImpoundProcessSummary[]> {
@@ -1965,6 +2108,29 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
     return { processId: process.id, serviceOrderId: order.id, linkedAt: now, linkedBy: input.actorId };
   }
 
+  async listServiceOrderLinkOptions(input: ServiceOrderLinkOptionsInput): Promise<ServiceOrderLinkOptionsPage> {
+    const [{ getMemoryWorkOrderRepositoryForTests }, { getMemoryServiceCatalogRepositoryForTests }] = await Promise.all([
+      import("../work-orders/work-order.service.js"), import("../service-catalog/service-catalog.service.js"),
+    ]);
+    const process = this.processes.get(input.processId);
+    if (!process || process.tenantId !== input.tenantId) throw serviceOrderLinkNotFound();
+    // O mesmo recorte do PUT: processo fora do alcance do ator é recurso inexistente.
+    if (!canAccessRequiredYard(input.scope, process.yardId)) throw serviceOrderLinkNotFound();
+    // Processo já vinculado: o PUT só aceitaria replay da mesma OS; não há opção de vínculo novo.
+    if (process.serviceOrderId) return { items: [], total: 0 };
+    // Candidatas: todas as OS concluídas da organização, sem teto; quem estreita e pagina é a seleção comum.
+    const listed = await getMemoryWorkOrderRepositoryForTests().list({ tenantId: input.tenantId, status: "completed", limit: Number.MAX_SAFE_INTEGER, offset: 0 });
+    const catalogRepository = getMemoryServiceCatalogRepositoryForTests();
+    const usedByOther = new Set([...this.processes.values()]
+      .filter((other) => other.tenantId === input.tenantId && other.id !== process.id && other.serviceOrderId)
+      .map((other) => other.serviceOrderId));
+    return pageServiceOrderLinkOptions({ ...input, process }, listed.items.map((order) => ({
+      order: { ...order, custodyProfileId: order.serviceCatalogId ? catalogRepository.findForCustodyLink(input.tenantId, order.serviceCatalogId)?.custodyProfileId : undefined },
+      usedByOther: usedByOther.has(order.id),
+      option: { id: order.id, code: order.code, vehicleLabel: serviceOrderLinkOptionLabel(order.serviceDetails), completedAt: order.completedAt ?? null },
+    })));
+  }
+
   async appendEvent(input: AppendEventInput): Promise<AppendEventResult> {
     const process = await this.findProcessById(input.tenantId, input.processId);
     if (!process) {
@@ -2734,6 +2900,7 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
     this.operationalProfiles.clear();
     this.entryCorrectionQueue.clear();
     this.processes.clear();
+    this.receptionDocumentConfirmations.clear();
     this.openActions.clear();
     this.events.length = 0;
     this.anchors.length = 0;

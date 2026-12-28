@@ -22,6 +22,7 @@ const _actionLabels = <String, String>{
   'work_order.approval_request': 'Pedido de aprovação da OS',
   'work_order.evidence_attach': 'Evidência anexada à OS',
   'work_order.unable_to_start': 'OS não pôde ser iniciada',
+  'work_order.yard_arrival': 'Chegada ao pátio',
   'work_order.assign': 'Atribuição da OS',
   'expense_report.create': 'Novo relatório de despesas',
   'expense_item.create': 'Lançamento de despesa',

@@ -69,9 +69,10 @@ import {
   type LegacyM05PresentationTarget,
 } from "./importers/m05.presentations.js";
 import { reconcileLegacySnapshot } from "./reconciliation.engine.js";
-import { saveLegacyReconciliationTx } from "./reconciliation-prisma.repository.js";
+import { PrismaLegacyReconciliationRepository, saveLegacyReconciliationTx } from "./reconciliation-prisma.repository.js";
+import { LegacyReconciliationService } from "./reconciliation.service.js";
 import type { YardPayoutProfile } from "../payouts/payout.types.js";
-import { PrismaPayoutRepository } from "../payouts/payout-prisma.repository.js";
+import { PrismaPayoutRepository } from "../payouts/payout-store.prisma.js";
 import type { M05FiscalProfile, M05TaxRule } from "./importers/m05.import.js";
 import { assertNoStaleLegacyArchiveVersion } from "./legacy-archive-version-gate.js";
 import { claimLegacyImportBranchForWrite, readLegacyImportBranchBindingInTx } from "./legacy-import-branch-binding.js";
@@ -1093,6 +1094,10 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
       await persistLegacyGeographicProjection(tx, tenantId, input);
       return input.projection.counters;
     }, { timeout: this.geographicTxTimeoutMs });
+  }
+
+  get m06Reconciliation(): LegacyReconciliationService {
+    return new LegacyReconciliationService(new PrismaLegacyReconciliationRepository(this.client));
   }
 
   projectM06Archive(tenantId: string, input: M06ArchiveInput, lease?: LegacyImportLeaseIdentity): Promise<M06ArchiveCounters> {

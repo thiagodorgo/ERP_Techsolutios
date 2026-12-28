@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { assertLegacyArchiveProjection } from "../src/modules/legacy-archive/legacy-archive.types.js";
+import { resolveLegacyPermissionMapping } from "../src/modules/legacy-import/legacy-permission-mapping.js";
 import {
   assertLegacyUserManifest,
   deterministicLegacyUserId,
@@ -12,6 +13,9 @@ import {
   type LegacyUserRow,
 } from "../src/modules/legacy-import/legacy-user-reconciliation.js";
 
+import { syntheticLegacyProfileMap } from "./helpers/legacy-permission-map-fixture.js";
+
+const PROFILE_MAP = syntheticLegacyProfileMap([{ legacyProfileKey: "PERFIL-A", categories: "CONS" }]);
 const CUTOVER = new Date("2026-12-01T15:00:00.000Z");
 const TIME_ZONE = "America/Sao_Paulo";
 
@@ -31,13 +35,13 @@ function row(overrides: Partial<Record<(typeof LEGACY_USER_COLUMNS)[number], unk
   };
 }
 
-function context(activityAt = new Date("2026-06-01T15:00:00.000Z")) {
+function context(user = row(), activityAt = new Date("2026-06-01T15:00:00.000Z")) {
   return {
     cutoverAt: CUTOVER,
     businessTimeZone: TIME_ZONE,
     activityEvidence: { occurredAt: activityAt, sourceRef: "evento-sintetico-1", unambiguous: true },
     organizationMapping: { version: "mapa-organizacoes-v1", approvedByRole: "group_admin" as const, bothCompaniesResolved: true },
-    permissionMappingResolved: true,
+    permissionMapping: resolveLegacyPermissionMapping(user, PROFILE_MAP),
     operationalScopeResolved: true,
   };
 }
@@ -52,12 +56,12 @@ test("B-LEG-M11-02: manifesto contém exatamente as 28 colunas", () => {
 test("B-LEG-M11-02: corte usa seis meses de calendário no fuso parametrizado e inclui a borda", () => {
   assert.equal(subtractCalendarMonths(CUTOVER, TIME_ZONE, 6).toISOString(), "2026-06-01T15:00:00.000Z");
   assert.equal(reconcileLegacyUser(row(), context()).status, "awaiting_invitation");
-  assert.equal(reconcileLegacyUser(row(), context(new Date("2026-06-01T14:59:59.999Z"))).status, "blocked_historical");
+  assert.equal(reconcileLegacyUser(row(), context(row(), new Date("2026-06-01T14:59:59.999Z"))).status, "blocked_historical");
 });
 
 test("B-LEG-M11-02: 579 origens têm destino e nenhuma coluna desaparece", () => {
   const rows = Array.from({ length: 579 }, (_, index) => row({ us_id: `LEG-${index + 1}`, us_email: `usuario-${index + 1}@example.invalid` }));
-  const decisions = reconcileLegacyUsers(rows, () => context());
+  const decisions = reconcileLegacyUsers(rows, (user) => context(user));
   assert.equal(decisions.length, 579);
   assert.equal(new Set(decisions.map((item) => item.sourceKey)).size, 579);
   assert.ok(decisions.every((item) => item.status === "awaiting_invitation" && Object.keys(item.historicalPayload).length === 25));
@@ -73,7 +77,7 @@ test("B-LEG-M11-02: segredo antigo nunca entra na projeção histórica ou em cr
 test("B-LEG-M11-02: e-mail é normalizado antes de detectar duplicidade e nenhuma origem é fundida", () => {
   const decisions = reconcileLegacyUsers(
     [row({ us_id: "LEG-A", us_email: " Usuario@Example.Invalid " }), row({ us_id: "LEG-B", us_email: "usuario@example.invalid" })],
-    () => context(),
+    (user) => context(user),
   );
   assert.deepEqual(decisions.map((item) => item.status), ["identity_pending", "identity_pending"]);
   assert.notEqual(deterministicLegacyUserId("00000000-0000-4000-8000-000000000001", decisions[0].sourceKey), deterministicLegacyUserId("00000000-0000-4000-8000-000000000001", decisions[1].sourceKey));
@@ -84,7 +88,7 @@ test("B-LEG-M11-02: status, exclusão, vínculo, permissão e autoridade falham 
   assert.equal(reconcileLegacyUser(row({ us_status: "N" }), context()).reason, "legacy_inactive");
   assert.equal(reconcileLegacyUser(row({ us_apagado: "S" }), context()).reason, "legacy_deleted");
   assert.equal(reconcileLegacyUser(row(), { ...context(), organizationMapping: undefined }).status, "scope_pending");
-  assert.equal(reconcileLegacyUser(row(), { ...context(), permissionMappingResolved: false }).status, "permission_pending");
+  assert.equal(reconcileLegacyUser(row(), { ...context(), permissionMapping: resolveLegacyPermissionMapping(row(), undefined) }).status, "permission_pending");
   assert.equal(reconcileLegacyUser(row(), { ...context(), operationalScopeResolved: false }).status, "scope_pending");
   assert.equal(reconcileLegacyUser(row({ us_autoridade: "S" }), { ...context(), activityEvidence: undefined }).status, "authority_review");
 });

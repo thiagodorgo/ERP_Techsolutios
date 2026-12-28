@@ -14,7 +14,7 @@ import { ConferenciaPeriodoAviso } from "../../legacy-billing/ConferenciaPeriodo
 import { activeRestrictions } from "../../processes/components/aparencias/ProcessoDossieViewA";
 import { formatDateTime } from "../../processes/processes.adapter";
 import type { ProcessDetail } from "../../processes/processes.types";
-import { CARRIER_DENIAL_MESSAGES, dailyUnpostableMessage, deriveReleaseGate, isCarrierDenial, isLegacyBilledPeriodOpen, normalizeCarrierPlate, releaseStaleMessage, resolveReleaseStage } from "../release.adapter";
+import { CARRIER_DENIAL_MESSAGES, dailyUnpostableMessage, deriveReleaseGate, isCarrierDenial, isLegacyBilledPeriodOpen, normalizeCarrierPlate, releaseStaleMessage, resolveReleaseStage, settlementReversalPlace } from "../release.adapter";
 import {
   approveRelease,
   consumeRelease,
@@ -175,6 +175,9 @@ function ProcessReleasePanel({
   const canPrintReceipt = can("impound:read") && can("screen:financial_receipt_detail"); // RECEIPT_LIST_GATE
   const receipts = useSettlementReceipts(process.id, canPrintReceipt);
   const [openReceiptId, setOpenReceiptId] = useState<string | null>(null);
+  // B-LEG-M03-08c — estornar pede as duas chaves da rota, lidas literais da sessão: o servidor tira o estorno do papel de
+  // plataforma, e o atalho do `can` mostraria um botão que sempre é recusado.
+  const canReverseSettlement = permissions.includes("charging:reverse_settlement") && permissions.includes("screen:impound_settlement"); // REVERSAL_GATE
   // Requisitos em gravação, por código. Cada requisito grava sozinho (não trava o painel inteiro) e fica
   // indisponível, com "Salvando…", até o servidor responder — um 2º clique não desfaz o 1º (demo 02/11).
   const savingRef = useRef<Set<string>>(new Set());
@@ -285,6 +288,13 @@ function ProcessReleasePanel({
   // O débito mudou no servidor (por esta pessoa ou por outra): a liberação e a guia são relidas.
   function handleSettled(result: RegisteredSettlement | null): void {
     if (result) setSettleResult(result);
+    void receipts.reload();
+    void reload(true);
+    onDone();
+  }
+  // A quitação foi estornada, ou pode ter sido: recibos, liberação, processo e guia são relidos.
+  function handleReversal(reversed: boolean): void {
+    if (reversed && settleResult?.settlementId === openReceiptId) setSettleResult(null);
     void receipts.reload();
     void reload(true);
     onDone();
@@ -678,7 +688,7 @@ function ProcessReleasePanel({
       {settleOpen && canSettle ? (
         <QuitacaoModal process={process} context={context} canViewReceipt={canViewReceipt} canSeeOnlinePayment={canSeeOnlinePayment} onChanged={handleSettled} onClose={() => setSettleOpen(false)} />
       ) : null}
-      {openReceiptId && canPrintReceipt ? <ReciboQuitacao key={openReceiptId} processId={process.id} receiptId={openReceiptId} context={context} onClose={() => setOpenReceiptId(null)} /> : null}
+      {openReceiptId && canPrintReceipt ? <ReciboQuitacao key={openReceiptId} processId={process.id} receiptId={openReceiptId} context={context} reversal={canReverseSettlement ? { place: settlementReversalPlace(process.status), onChanged: handleReversal } : undefined} onClose={() => setOpenReceiptId(null)} /> : null}
       {comprovanteOpen && release ? <ComprovanteLiberacao release={release} process={process} context={context} onClose={() => setComprovanteOpen(false)} /> : null}
     </div>
   );

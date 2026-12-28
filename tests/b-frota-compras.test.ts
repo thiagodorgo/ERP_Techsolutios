@@ -355,15 +355,26 @@ test("[CA-04a] cotação: quem pediu não decide; outro aprovador sem finance ap
   assert.equal(w.dto.toPurchaseQuoteDto(rejected, true).frozenTotal, null, "rejeitada não congela");
 });
 
-test("[CA-04b] pedido que gera contas a pagar só se decide por finance ou tenant_admin; autoaprovação recusada (serviço de aprovações, as 2 portas)", async () => {
+test("[CA-04b] pedido que gera contas a pagar só se decide por finance ou tenant_admin; autoaprovação recusada (serviço de aprovações, as 2 portas)", async (t) => {
   resetApprovalRuntimeForTests();
   const approvals = createMemoryApprovalService();
+  const { InMemoryPurchaseOrderRepository } = await import("../src/modules/purchase-orders/purchase-order.repository.js");
+  const orders = new InMemoryPurchaseOrderRepository();
+  t.after(() => orders.reset());
   const tenantId = randomUUID();
   const who = (roles: string[], extra: string[] = []): ApprovalActorContext =>
     ({ tenantId, userId: randomUUID(), roles, permissions: ["purchase_orders:read", "purchase_orders:approve", "work_orders:approve", ...extra] }) as unknown as ApprovalActorContext;
   const requester = who(["manager"]);
-  const pending = async (by: ApprovalActorContext) =>
-    approvals.request({ tenantId, entityType: "purchase_order", entityId: randomUUID(), requestedByUserId: by.userId, pendingReason: "Pedido de compra enviado." } as never);
+  const pending = async (by: ApprovalActorContext) => {
+    const order = await orders.create({
+      tenantId, supplierId: randomUUID(), supplierName: "Fornecedor sintético", vehicleId: null, yardId: null,
+      title: "Pedido sintético", notes: null, requestedBy: by.userId, items: [],
+    });
+    return approvals.request({
+      tenantId, entityType: "purchase_order", entityId: order.id,
+      requestedByUserId: by.userId, pendingReason: "Pedido de compra enviado.",
+    });
+  };
   const isFinanceDenied = (error: unknown) => error instanceof ApprovalError && error.statusCode === 403 && error.reason === "finance_approval_required";
 
   const p1 = await pending(requester);
@@ -564,6 +575,7 @@ test("[CA-04b] pedido cria pendência e só finance ou tenant_admin decide pelas
   const orders = module.createMemoryPurchaseOrderService();
   const created = await orders.create(requester as never, {
     supplier_id: supplier.id,
+    yard_id: randomUUID(),
     title: "Peças da revisão",
     items: [{ description: "Filtro", quantity: "2", unit_value: "19.90" }],
   });

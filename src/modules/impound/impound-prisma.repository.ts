@@ -1,11 +1,23 @@
 import { Prisma, type PrismaClient, type ProcessLegalRestriction as DbLegalRestriction, type ProcessOperationalProfile as DbOperationalProfile } from "@prisma/client";
 
 import { randomUUID } from "node:crypto";
+import {
+  assertReceptionDocumentScope,
+  nextReceptionDocumentConfirmation,
+  receptionDocumentsView,
+  type ConfirmReceptionDocuments,
+  type ReceptionDocumentConfirmation,
+  type ReceptionDocumentScope,
+  type ReceptionDocumentsView,
+} from "./reception-documents.rules.js";
+import { CUSTODY_DOCUMENT_ENTITY_TYPE } from "../attachments/attachment.types.js";
+import { RECEPTION_DOCUMENT_TYPES } from "./reception-documents.rules.js";
 
 import { endOfBusinessDay } from "../../config/business-time.js";
 import { setTenantRlsContext, withTenantRls } from "../../database/rls.js";
 import { canAccessRequiredYard, resolveActorAccessScope, resolveEffectiveActorAccessScope, type EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
 import { resolveCanonicalUserAccessScopes } from "../core-saas/repositories/user-access-scope.repository.js";
+import { enqueueAuctionLotRestrictionNotice } from "../auction/auction-lot-restriction-outbox.js";
 import { nextM01CalendarDay } from "../legacy-import/contracts/m01-load-contract.js";
 import { resolveLegacyWallClock } from "../legacy-import/legacy-wall-clock.js";
 import { buildChargeEventPayload, chargeEventType, type ChargeRepository } from "../charging/charge.repository.js";
@@ -105,8 +117,12 @@ import {
   type CompleteInspectionResult,
   serviceOrderLinkNotFound,
   serviceOrderLinkConflict,
+  serviceOrderLinkOptionLabel,
+  pageServiceOrderLinkOptions,
   validateServiceOrderLink,
   type ServiceOrderLinkInput,
+  type ServiceOrderLinkOptionsInput,
+  type ServiceOrderLinkOptionsPage,
   type ServiceOrderLinkResult,
   type ImpoundRepository,
   type InspectionPhotoReplayFacts,
@@ -160,6 +176,7 @@ import type {
   ImpoundProcessExitResult,
   ImpoundExitAggregateQuery,
   ImpoundExitAggregates,
+  ImpoundProcessDelivery,
   ImpoundProcessListRow,
   ImpoundProcessExitSummary,
   ImpoundProcessSummary,
@@ -591,7 +608,7 @@ export class PrismaImpoundRepository implements ImpoundRepository {
     }
     const where: Prisma.ImpoundProcessWhereInput = { AND: conditions };
     const [items, total] = await Promise.all([
-      this.client.impoundProcess.findMany({ where, orderBy: buildOrderBy(input), take: input.limit, skip: input.offset, include: { financial_institution: { select: { id: true, name: true } } } }),
+      this.client.impoundProcess.findMany({ where, orderBy: buildOrderBy(input), take: input.limit, skip: input.offset, include: { financial_institution: { select: { id: true, name: true } }, service_order: { select: { status: true, completed_at: true, completed_by: true } } } }),
       this.client.impoundProcess.count({ where }),
     ]);
     const processes = items.map(mapProcess);
@@ -606,7 +623,9 @@ export class PrismaImpoundRepository implements ImpoundRepository {
       this.vehicleTypeNames(input.tenantId, processes),
       this.exitSummariesByProcess(input.tenantId, processIds),
     ]);
+    const deliveryById = new Map(items.map((item) => [item.id, mapDelivery(item.service_order)]));
     const rows: ImpoundProcessListRow[] = processes.map((process) => {
+      const delivery = deliveryById.get(process.id);
       const releasedAt = releasedAtById.get(process.id);
       const exit = exitSummariesById.get(process.id);
       return {
@@ -614,6 +633,7 @@ export class PrismaImpoundRepository implements ImpoundRepository {
         entryCount: process.identityId === undefined ? 1 : entryCountByIdentity.get(process.identityId) ?? 1,
         vehicleTypeName: process.vehicleTypeId ? typeNamesById.get(process.vehicleTypeId) ?? null : null,
         activeAuctionEvent: activeAuctionById.get(process.id) ?? null,
+        ...(delivery !== undefined ? { delivery } : {}),
         ...(releasedAt !== undefined ? { releasedAt } : {}),
         ...(exit !== undefined ? { exit, termIssued: exit.termIssued } : {}),
       };
@@ -893,6 +913,83 @@ export class PrismaImpoundRepository implements ImpoundRepository {
     return result;
   }
 
+  async readReceptionDocuments(input: ReceptionDocumentScope): Promise<ReceptionDocumentsView> {
+    assertReceptionDocumentScope(await this.findProcessById(input.tenantId, input.processId), input);
+    const current = await this.findReceptionDocumentConfirmation(input);
+    return receptionDocumentsView(current, await this.listReceptionDocumentTypes(input));
+  }
+
+  async confirmReceptionDocuments(input: ConfirmReceptionDocuments): Promise<ReceptionDocumentsView> {
+    // Transições e remoções de anexos de custódia usam a mesma trava do processo.
+    const process = await this.findProcessByIdForUpdate(input.tenantId, input.processId);
+    assertReceptionDocumentScope(process, input);
+    const current = await this.findReceptionDocumentConfirmation(input);
+    const next = nextReceptionDocumentConfirmation(input, process, current, await this.listReceptionDocumentTypes(input));
+    if (next !== current) {
+      const key = { tenant_id: input.tenantId, process_id: input.processId };
+      const data = {
+        version: next.version,
+        checked_at: next.checkedAt,
+        checked_by: next.checkedById,
+        crlv_paper: next.paper.includes("crlv"),
+        trv_paper: next.paper.includes("trv"),
+        crlv_present: next.present.includes("crlv"),
+        trv_present: next.present.includes("trv"),
+      };
+      await this.client.receptionDocumentConfirmation.upsert({
+        where: { tenant_id_process_id: key },
+        create: { ...key, ...data },
+        update: data,
+      });
+      await this.recordReceptionDocumentAudit(input, next);
+    }
+    return receptionDocumentsView(next, next.present);
+  }
+
+  async recordReceptionDocumentAudit(input: ReceptionDocumentScope, confirmation: ReceptionDocumentConfirmation): Promise<void> {
+    await this.client.auditLog.create({
+      data: {
+        tenant_id: input.tenantId,
+        actor_user_id: confirmation.checkedById,
+        action: "impound.reception_documents_confirmed",
+        entity: "impound_process",
+        entity_id: input.processId,
+        metadata: {
+          version: confirmation.version,
+          checkedAt: confirmation.checkedAt.toISOString(),
+          crlvPresent: confirmation.present.includes("crlv"),
+          trvPresent: confirmation.present.includes("trv"),
+          paper: [...confirmation.paper],
+        },
+      },
+    });
+  }
+
+  private async findReceptionDocumentConfirmation(input: ReceptionDocumentScope): Promise<ReceptionDocumentConfirmation | undefined> {
+    const row = await this.client.receptionDocumentConfirmation.findUnique({
+      where: { tenant_id_process_id: { tenant_id: input.tenantId, process_id: input.processId } },
+    });
+    if (!row) return undefined;
+    return {
+      version: row.version,
+      checkedById: row.checked_by,
+      checkedAt: row.checked_at,
+      paper: RECEPTION_DOCUMENT_TYPES.filter((type) => type === "crlv" ? row.crlv_paper : row.trv_paper),
+      present: RECEPTION_DOCUMENT_TYPES.filter((type) => type === "crlv" ? row.crlv_present : row.trv_present),
+    };
+  }
+
+  private async listReceptionDocumentTypes(input: ReceptionDocumentScope): Promise<string[]> {
+    const rows = await this.client.$queryRaw<Array<{ type: string }>>`
+      SELECT DISTINCT metadata->>'documentType' AS type
+      FROM attachments
+      WHERE tenant_id = ${input.tenantId}::uuid AND entity_id = ${input.processId}::uuid
+        AND entity_type = ${CUSTODY_DOCUMENT_ENTITY_TYPE} AND status = 'stored' AND deleted_at IS NULL
+        AND metadata->>'documentType' IN (${Prisma.join(RECEPTION_DOCUMENT_TYPES)})
+    `;
+    return rows.map(({ type }) => type);
+  }
+
   async findProcessById(tenantId: string, processId: string): Promise<ImpoundProcess | undefined> {
     const process = await this.client.impoundProcess.findFirst({ where: { tenant_id: tenantId, id: processId }, include: { financial_institution: { select: { id: true, name: true } } } });
     return process ? mapProcess(process) : undefined;
@@ -945,6 +1042,9 @@ export class PrismaImpoundRepository implements ImpoundRepository {
       action: "impound.legal_restriction.created", entity: "process_legal_restriction", entity_id: row.id,
       metadata: { type: input.type, origin: input.origin },
     } });
+    await enqueueAuctionLotRestrictionNotice(this.client, {
+      tenantId: input.tenantId, processId: input.processId, restrictionId: row.id, type: input.type,
+    });
     return mapLegalRestriction(row);
   }
 
@@ -1262,6 +1362,47 @@ export class PrismaImpoundRepository implements ImpoundRepository {
     }
     await this.insertEventTx(input.tenantId, input.processId, locked.custody_seq_head, locked.custody_hash_head, { type: "ADJUSTMENT", payload: { kind: "service_order_linked", serviceOrderId: input.serviceOrderId }, occurredAt: now, actorId: input.actorId });
     return { processId: input.processId, serviceOrderId: input.serviceOrderId, linkedAt: now, linkedBy: input.actorId };
+  }
+
+  // B-LEG-M10-03 (03a-B) — opções de OS elegível para o vínculo. Leitura sem lock: a garantia de corrida continua
+  // no PUT (lock + validação transacional + índice único). A elegibilidade de cada candidata é decidida pela MESMA
+  // função validateServiceOrderLink do PUT (decisão do dono 27/12 15:29); o SQL só estreita o conjunto de
+  // candidatas com condições que a própria função imporia (status concluído, pátio do processo ou nulo).
+  async listServiceOrderLinkOptions(input: ServiceOrderLinkOptionsInput): Promise<ServiceOrderLinkOptionsPage> {
+    const process = await this.client.impoundProcess.findFirst({
+      where: { tenant_id: input.tenantId, id: input.processId },
+      select: { id: true, yard_id: true, profile_id: true, status: true, service_order_id: true },
+    });
+    if (!process) throw serviceOrderLinkNotFound();
+    const scope = await resolveActorAccessScope(
+      { listByUserForTenant: (userId, tenantId) => resolveCanonicalUserAccessScopes(this.client as Prisma.TransactionClient, userId, tenantId) },
+      { tenantId: input.tenantId, userId: input.actorId },
+    );
+    // O mesmo recorte do PUT: processo fora do alcance do ator é recurso inexistente.
+    if (!canAccessRequiredYard(scope, process.yard_id)) throw serviceOrderLinkNotFound();
+    // Processo já vinculado: o PUT só aceitaria replay da mesma OS; não há opção de vínculo novo.
+    if (process.service_order_id) return { items: [], total: 0 };
+    const rows = await this.client.$queryRaw<Array<{ id: string; code: string; completed_at: Date | null; plate: unknown; yard_id: string | null; status: string; custody_profile_id: string | null; used_by_other: boolean }>>`
+      SELECT wo.id, wo.code, wo.completed_at, wo.service_details -> 'plate' AS plate, wo.yard_id, wo.status, sc.custody_profile_id,
+        EXISTS (
+          SELECT 1 FROM impound_processes ip
+          WHERE ip.tenant_id = wo.tenant_id AND ip.service_order_id = wo.id AND ip.id <> ${process.id}::uuid
+        ) AS used_by_other
+      FROM work_orders wo
+      LEFT JOIN service_catalog sc ON sc.tenant_id = wo.tenant_id AND sc.id = wo.service_catalog_id
+      WHERE wo.tenant_id = ${input.tenantId}::uuid
+        AND wo.status = 'completed'
+        AND (wo.yard_id IS NULL OR wo.yard_id = ${process.yard_id}::uuid)
+    `;
+    // Sem teto no SQL: um LIMIT aqui cortaria antes da elegibilidade e da busca, e esconderia OS antigas. A linha é curta.
+    return pageServiceOrderLinkOptions(
+      { ...input, scope, process: { yardId: process.yard_id, profileId: process.profile_id, status: process.status, serviceOrderId: process.service_order_id } },
+      rows.map((row) => ({
+        order: { yardId: row.yard_id, status: row.status, custodyProfileId: row.custody_profile_id },
+        usedByOther: row.used_by_other,
+        option: { id: row.id, code: row.code, vehicleLabel: serviceOrderLinkOptionLabel({ plate: row.plate }), completedAt: row.completed_at ?? null },
+      })),
+    );
   }
 
   async appendEvent(input: AppendEventInput): Promise<AppendEventResult> {
@@ -2747,7 +2888,7 @@ export class PrismaImpoundRepository implements ImpoundRepository {
     if (activeLots > 0) throw yardTransferLotActive(); // TRANSFER_LOT
   }
 
-  private async serviceOrderOf(input: { readonly tenantId: string; readonly processId: string }): Promise<string | null> {
+  async serviceOrderOf(input: { readonly tenantId: string; readonly processId: string }): Promise<string | null> {
     const process = await this.client.impoundProcess.findFirst({
       where: { tenant_id: input.tenantId, id: input.processId },
       select: { service_order_id: true },
@@ -3047,6 +3188,16 @@ export class PrismaImpoundRepository implements ImpoundRepository {
 // rodam TODO o fluxo (FOR UPDATE + insert + head + cross-anchor) numa só tx.
 export class RlsPrismaImpoundRepository implements ImpoundRepository {
   constructor(private readonly prismaClient: PrismaClient) {}
+
+  readReceptionDocuments(input: ReceptionDocumentScope): Promise<ReceptionDocumentsView> {
+    return withTenantRls(this.prismaClient, input.tenantId,
+      (tx) => new PrismaImpoundRepository(tx).readReceptionDocuments(input), { isolationLevel: "RepeatableRead" });
+  }
+
+  confirmReceptionDocuments(input: ConfirmReceptionDocuments): Promise<ReceptionDocumentsView> {
+    return withTenantRls(this.prismaClient, input.tenantId,
+      (tx) => new PrismaImpoundRepository(tx).confirmReceptionDocuments(input));
+  }
   private get client(): PrismaClient { return this.prismaClient; }
 
   findProcessByOpenAction(tenantId: string, openActionId: string): Promise<ImpoundProcess & { readonly openRequestHash: string } | undefined> {
@@ -3079,6 +3230,10 @@ export class RlsPrismaImpoundRepository implements ImpoundRepository {
 
   findProcessById(tenantId: string, processId: string): Promise<ImpoundProcess | undefined> {
     return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaImpoundRepository(tx).findProcessById(tenantId, processId));
+  }
+
+  serviceOrderOf(input: { readonly tenantId: string; readonly processId: string }): Promise<string | null> {
+    return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaImpoundRepository(tx).serviceOrderOf(input));
   }
 
   listScopedProcesses(tenantId: string, scope?: { allowedYardIds: readonly string[]; allowedProfileIds: readonly string[]; allowedBranchIds: readonly string[] }): Promise<readonly ImpoundProcessSummary[]> {
@@ -3142,6 +3297,10 @@ export class RlsPrismaImpoundRepository implements ImpoundRepository {
 
   linkServiceOrder(input: ServiceOrderLinkInput): Promise<ServiceOrderLinkResult> {
     return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaImpoundRepository(tx).linkServiceOrder(input));
+  }
+
+  listServiceOrderLinkOptions(input: ServiceOrderLinkOptionsInput): Promise<ServiceOrderLinkOptionsPage> {
+    return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaImpoundRepository(tx).listServiceOrderLinkOptions(input));
   }
 
   appendEvent(input: AppendEventInput): Promise<AppendEventResult> {
@@ -3557,6 +3716,7 @@ function buildWhere(input: ListImpoundProcessInput): Prisma.ImpoundProcessWhereI
       {
         tenant_id: input.tenantId,
         ...(input.personGap !== undefined ? { party_roles: personGapWhere(input.personGap) } : {}),
+        ...(input.delivered === true ? { service_order: { is: { status: "completed" } } } : {}),
         ...(input.statuses !== undefined ? { status: { in: [...input.statuses] } } : {}),
         ...(input.yardId !== undefined ? { yard_id: input.yardId } : {}),
         ...(input.profileId !== undefined ? { profile_id: input.profileId } : {}),
@@ -3574,6 +3734,14 @@ function buildWhere(input: ListImpoundProcessInput): Prisma.ImpoundProcessWhereI
       ...(searchOr ? [{ OR: searchOr }] : []),
     ],
   };
+}
+
+// FP-5a — a entrega é a conclusão da OS vinculada; OS aberta ou cancelada não é entrega.
+function mapDelivery(
+  order: { readonly status: string; readonly completed_at: Date | null; readonly completed_by: string | null } | null,
+): ImpoundProcessDelivery | undefined {
+  if (order?.status !== "completed") return undefined;
+  return { deliveredAt: order.completed_at ?? undefined, deliveredBy: order.completed_by ?? undefined };
 }
 
 function needsExitPredicate(input: ListImpoundProcessInput): boolean {

@@ -1,6 +1,7 @@
 import { env } from "../../config/env.js";
 import { canManageUserTarget, canReadUserTarget, isSamePerson } from "../core-saas/access-scope/user-access-scope.js";
 import { resolveUsersReach, type UsersReach } from "../core-saas/access-scope/user-target-reach.js";
+import { assertCreationRequirements, creationRequirementMissing } from "../creation-requirements/creation-requirements.js";
 import {
   InMemoryOperatorProfileRepository,
   type OperatorProfileRepository,
@@ -69,7 +70,11 @@ export class OperatorProfileService {
   async create(actor: OperatorProfileActorContext, body: RawRecord): Promise<OperatorProfile> {
     // Tenant vem SEMPRE do ator autenticado; tenant_id no body é ignorado.
     const trackingConsent = readOptionalBoolean(body.tracking_consent ?? body.trackingConsent, "tracking_consent") ?? false;
-    const userId = parseRequiredUuid(body.user_id ?? body.userId, "user_id");
+    const rawUserId = body.user_id ?? body.userId;
+    if (rawUserId == null || (typeof rawUserId === "string" && rawUserId.trim() === "")) {
+      throw creationRequirementMissing("operatorProfile", "user_id");
+    }
+    const userId = parseRequiredUuid(rawUserId, "user_id");
     // B-GRAVE-LOC-CONSENTIMENTO (D-ORQ-568-CONSENTIMENTO-SO-PELO-APP): o cadastro NUNCA nasce com
     // consentimento; ligar é só pelo aceite do titular no app. A recusa espelha a guarda da edição.
     if (trackingConsent === true) {
@@ -89,7 +94,7 @@ export class OperatorProfileService {
     }
     const reach = await this.reachReader.reachUsers({ tenantId: actor.tenantId, actorUserId: actor.userId, userIds: [userId] });
     this.assertGerivel(actor, userId, reach);
-    return this.repository.create({
+    const input = {
       tenantId: actor.tenantId,
       userId,
       fullName: parseOptionalFullName(body.full_name ?? body.fullName),
@@ -103,7 +108,9 @@ export class OperatorProfileService {
       isActive: readOptionalBoolean(body.is_active ?? body.isActive, "is_active") ?? true,
       createdBy: actor.userId,
       updatedBy: actor.userId,
-    });
+    };
+    assertCreationRequirements("operatorProfile", { user_id: userId, full_name: input.fullName, phone: input.phone });
+    return this.repository.create(input);
   }
 
   async get(actor: OperatorProfileActorContext, profileId: string): Promise<OperatorProfile> {

@@ -631,6 +631,17 @@ export class AuctionError extends Error {
   }
 }
 
+export type AuctionLotRejection = {
+  readonly process_id: string;
+  readonly reasons: readonly string[];
+};
+
+export class AuctionLotsNotEligibleError extends AuctionError {
+  constructor(readonly items: readonly AuctionLotRejection[]) {
+    super(422, "AUCTION_INVALID", "process_not_eligible", "One or more processes are not eligible for lotting.");
+  }
+}
+
 // ── B-LEG-M06-05a — retirada física pelo arrematante (autorização imutável + ato de saída) ──
 // Versão do termo fotografada nos dois atos. O impresso (F2) lê esta versão; nunca muda depois de gravada.
 export const AUCTION_PICKUP_TERM_TEMPLATE_VERSION = "auction-pickup-v1";

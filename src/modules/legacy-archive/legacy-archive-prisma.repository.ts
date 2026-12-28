@@ -4,6 +4,7 @@ import { acquireNamedLockExclusive } from "../../database/financial-period-lock.
 import { prisma } from "../../database/prisma.js";
 import { hasM03YardCarrier, M03_ARCHIVE_FINANCIAL_SOURCES, M03_YARD_CARRIERS, type M03SourceTable } from "../legacy-import/importers/m03.js";
 import { withTenantRls } from "../../database/rls.js";
+import { YARD_CHECKLIST_SOURCE_TABLES } from "../checklists/yard-checklist.catalog.js";
 import type { EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
 import type { YardProcessLocation } from "../impound/impound.checklist-link.repository.js";
 import { sortSourceCounts, type LegacyArchiveSourceCount } from "./legacy-archive-people.js";
@@ -11,6 +12,8 @@ import type { LegacyArchiveRecordScope, LegacyArchiveSourceTable } from "./legac
 import type { LegacyPhotoProcess, LegacyProcessPhotoReader } from "./legacy-process-photos.js";
 import {
   FINANCIAL_LEGACY_SOURCES,
+  isLegacyM02InspectionSource,
+  LEGACY_M02_INSPECTION_SOURCES,
   type LegacyArchiveFilters,
   type LegacyArchiveListInput,
   type LegacyM02MediaCounterQuery,
@@ -21,6 +24,7 @@ export type LegacyArchivePage = { readonly records: readonly HistoricalRecord[];
 export type LegacyArchiveReadScope = {
   readonly organizationWide: boolean;
   readonly branchIds: readonly string[];
+  // Filiais concedidas ao ator, antes de incluir as filiais dos seus pátios.
   readonly financialBranchIds?: readonly string[];
   readonly yardIds?: readonly string[];
 };
@@ -35,6 +39,8 @@ export type LegacyM02MediaCounterRow = {
   readonly declared_count: number;
   readonly found_count: number;
 };
+
+export type LegacyM02CounterRow = Pick<LegacyM02MediaCounterRow, "counter_column" | "declared_count" | "found_count">;
 
 // B-LEG-M02-15c — projeção da vistoria antiga ligada a um processo: só o que a allowlist do DTO entrega
 // (sem payload bruto, sem chave interna). `business_date` vem do registro histórico e serve apenas à
@@ -59,12 +65,29 @@ export type LegacyM02ProcessInspectionRow = {
   readonly items: readonly LegacyM02ProcessInspectionItemRow[];
 };
 
+const M02_PROCESS_MEDIA_SOURCE_WHERE: Prisma.HistoricalAttachmentWhereInput[] = [
+  { source_table: { in: [...YARD_CHECKLIST_SOURCE_TABLES.map(({ table }) => table), "veiculos_fotos", "veiculos_docto", "veiculos_assinatura"] } },
+  {
+    source_table: "veiculos",
+    source_column: { in: [
+      "ve_doctoPDF1", "ve_doctoPDF2", "ve_doctoPDF3", "ve_doctoPDF4", "ve_doctoPDF5", "ve_doctoPDF6",
+      "ve_link_dfe", "ve_link2_dfe", "ve_link3_dfe", "ve_link4_dfe",
+    ] },
+  },
+  { source_table: "veiculos_itens", source_column: "vei_link_dfe" },
+  { source_table: "veiculos_adicional", source_column: "vea_consulta_inicial" },
+  { source_table: "veiculos_apresentar", source_column: "ve_reparo" },
+];
+
 // B-LEG-M02-15c — contrato de leitura do histórico do processo (plano 15c, C3 passo 5): a localização atual
 // para o predicado canônico de alcance e os mapas históricos pelo vínculo da run com o processo. Sempre sob
 // `withTenantRls`, com o filtro de organização no `where`.
 export interface LegacyM02ProcessReadRepository {
   findProcessLocation(tenantId: string, processId: string): Promise<YardProcessLocation | null>;
   listInspectionsForProcess(tenantId: string, processId: string): Promise<readonly LegacyM02ProcessInspectionRow[]>;
+  listMediaForProcess?(tenantId: string, processId: string): Promise<readonly HistoricalAttachment[]>;
+  findMediaForProcess?(tenantId: string, processId: string, attachmentId: string): Promise<HistoricalAttachment | null>;
+  listCountersForProcess?(tenantId: string, processId: string): Promise<readonly LegacyM02CounterRow[]>;
 }
 
 export interface LegacyArchiveReadRepository {
@@ -121,8 +144,12 @@ export class PrismaLegacyArchiveReadRepository implements LegacyArchiveReadRepos
           tenant_id: tenantId,
           source_table: { in: [...visibleSources] },
           OR: [
-            { source_table: { in: visibleSources.filter((source) => !isM03Source(source)) }, ...branchScopeWhere(scope) },
+            {
+              source_table: { in: visibleSources.filter((source) => !isM03Source(source) && !isLegacyM02InspectionSource(source)) },
+              ...branchScopeWhere(scope),
+            },
             { source_table: { in: visibleSources.filter(isM03Source) }, ...legacyArchiveScopeWhere(scope) },
+            { source_table: { in: visibleSources.filter(isLegacyM02InspectionSource) }, ...legacyM02RecordScopeWhere(scope) },
           ],
         },
         _count: { _all: true },
@@ -147,7 +174,8 @@ export class PrismaLegacyArchiveReadRepository implements LegacyArchiveReadRepos
         ...(sourceTable ? { source_table: sourceTable } : {}),
         AND: sourceTable ? [scopeWhereForSource(sourceTable, scope)] : [{
           OR: [
-            { source_table: { notIn: [...FINANCIAL_LEGACY_SOURCES] }, ...branchScopeWhere(scope) },
+            { source_table: { notIn: [...FINANCIAL_LEGACY_SOURCES, ...LEGACY_M02_INSPECTION_SOURCES] }, ...branchScopeWhere(scope) },
+            { source_table: { in: [...LEGACY_M02_INSPECTION_SOURCES] }, ...legacyM02RecordScopeWhere(scope) },
             { source_table: { in: [...M03_ARCHIVE_FINANCIAL_SOURCES] }, ...legacyArchiveScopeWhere(scope) },
             ...(scope?.organizationWide === false ? [] : [{ source_table: { in: [...FINANCIAL_LEGACY_SOURCES] } }]),
           ],
@@ -220,6 +248,27 @@ export class PrismaLegacyArchiveReadRepository implements LegacyArchiveReadRepos
   listProcessAttachments(tenantId: string, processId: string): Promise<readonly HistoricalAttachment[]> {
     return withTenantRls(this.client, tenantId, (tx) => tx.historicalAttachment.findMany({
       where: { tenant_id: tenantId, process_id: processId },
+    }));
+  }
+
+  listMediaForProcess(tenantId: string, processId: string): Promise<readonly HistoricalAttachment[]> {
+    return withTenantRls(this.client, tenantId, (tx) => tx.historicalAttachment.findMany({
+      where: { tenant_id: tenantId, process_id: processId, OR: M02_PROCESS_MEDIA_SOURCE_WHERE },
+      orderBy: [{ stage: "asc" }, { position: "asc" }, { id: "asc" }],
+    }));
+  }
+
+  findMediaForProcess(tenantId: string, processId: string, attachmentId: string): Promise<HistoricalAttachment | null> {
+    return withTenantRls(this.client, tenantId, (tx) => tx.historicalAttachment.findFirst({
+      where: { tenant_id: tenantId, process_id: processId, id: attachmentId, OR: M02_PROCESS_MEDIA_SOURCE_WHERE },
+    }));
+  }
+
+  listCountersForProcess(tenantId: string, processId: string): Promise<readonly LegacyM02CounterRow[]> {
+    return withTenantRls(this.client, tenantId, (tx) => tx.legacyM02MediaCounter.findMany({
+      where: { tenant_id: tenantId, process_id: processId },
+      orderBy: [{ counter_column: "asc" }, { id: "asc" }],
+      select: { counter_column: true, declared_count: true, found_count: true },
     }));
   }
 
@@ -395,6 +444,7 @@ function isM03Source(source: LegacyArchiveSourceTable): source is M03SourceTable
 }
 
 function scopeWhereForSource(source: LegacyArchiveSourceTable, scope?: LegacyArchiveReadScope): Prisma.HistoricalRecordWhereInput {
+  if (isLegacyM02InspectionSource(source)) return legacyM02RecordScopeWhere(scope);
   if (isM03Source(source)) return legacyArchiveScopeWhere(scope);
   if (FINANCIAL_LEGACY_SOURCES.includes(source) && scope?.organizationWide === false) return { id: { in: [] } };
   return branchScopeWhere(scope);
@@ -413,6 +463,14 @@ export function legacyArchiveScopeWhere(scope?: LegacyArchiveReadScope): Prisma.
       ] },
     ],
   };
+}
+
+function legacyM02RecordScopeWhere(scope?: LegacyArchiveReadScope): Prisma.HistoricalRecordWhereInput {
+  return legacyArchiveRecordScopeWhere({
+    organizationWide: scope?.organizationWide ?? false,
+    branchIds: scope?.financialBranchIds ?? scope?.branchIds ?? [],
+    yardIds: scope?.yardIds ?? [],
+  });
 }
 
 function branchScopeWhere(scope?: LegacyArchiveReadScope): Prisma.HistoricalRecordWhereInput {

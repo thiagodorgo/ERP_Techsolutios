@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-frota-cotacao-revogacao-db.test.ts",
+  "destination": "postgres",
+  "reason": "Verifica a persistência da revogação do link de cotação e a trilha no PostgreSQL real."
+}

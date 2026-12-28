@@ -230,7 +230,10 @@ test("CA-2/T-7A · console em memória cria a marca e mantém o convite depois d
   assert.equal(mark.identityId, registry.findLinkedIdentityForUser({ tenantId: mark.originTenantId!, userId: mark.originUserId! }));
   assert.equal(repository.managers.listAuditEvents().length, 2);
   assert.equal(created.invitation, undefined);
-  const joined = await service.createTenant({ name: "Outra organização", group: { id: groupId } }, ACTOR);
+  const joined = await service.createTenant({
+    name: "Outra organização", group: { id: groupId },
+    admin: { name: "Admin da filial", email: "filial@example.invalid" },
+  }, ACTOR);
   assert.equal(joined.organization.group?.id, groupId);
   assert.deepEqual(repository.managers.listMarks(groupId).map((row) => row.id), [mark.id]);
 });

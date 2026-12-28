@@ -50,7 +50,7 @@ export const YARD_AREAS: readonly YardArea[] = [
   // ---- Rotas que chegam em outro PR e já têm classe, para não nascerem trancadas ----
   // A lista mínima de veículos para alocar a OS (F3 deste bloco).
   { method: "GET", pattern: "/work-orders/vehicle-options", area: "viaturas-da-os", class: "DA_ORGANIZACAO",
-    owner: "B-DEPLOY-ACESSOS-INICIAIS F3", reach: ["work_orders:assign"], evidence: null },
+    owner: "B-DEPLOY-ACESSOS-INICIAIS F3", reach: ["work_orders:create", "work_orders:assign", "field_dispatch:create"], evidence: null },
 
   { method: "PATCH", pattern: "/users/me/personal-data", area: "dados-pessoais-proprios", class: "DA_ORGANIZACAO",
     owner: null, reach: ANY_SIGNED_IN, evidence: null },
@@ -91,6 +91,8 @@ export const YARD_AREAS: readonly YardArea[] = [
   // Os pátios em que a pessoa pode abrir OS: a mesma conta da criação, só id e nome.
   { method: "GET", pattern: "/work-orders/options/yards", area: "patios-da-os", class: "SEPARA",
     owner: null, reach: ["work_orders:create", "service_quotes:approve", "service_quotes:create", "service_quotes:update"], evidence: "tests/b-requisitos-os-patio-opcoes-db.test.ts" },
+  { method: "POST", pattern: "/work-orders/field-vehicle/resolve-qr", area: "ordens-de-servico", class: "SEPARA",
+    owner: null, reach: ["work_orders:read", "mobile:tow:access"], evidence: "tests/b-patio-etiqueta-qr-field-db.test.ts" },
   // Completar ou trocar o pátio da OS: o atual e o novo são conferidos sob trava; OS sem pátio, só a empresa inteira.
   { method: "PATCH", pattern: "/work-orders/:workOrderId/yard", area: "patios-da-os", class: "SEPARA",
     owner: null, reach: ["work_orders:update"], evidence: "tests/b-os-completar-patio-db.test.ts" },
@@ -221,6 +223,7 @@ export const YARD_AREAS: readonly YardArea[] = [
     evidence: null,
   }, [
     "GET /financial-yard-stamps/pending",
+    "GET /financial-yard-stamps/batches",
     "POST /financial-yard-stamps/batches",
     "GET /financial-yard-stamps/batches/:batchId",
     "POST /financial-yard-stamps/batches/:batchId/exclude",
@@ -264,6 +267,7 @@ export const YARD_AREAS: readonly YardArea[] = [
     "GET /me",
     "GET /me/tenants",
     "GET /me/account",
+    "GET /me/phone",
     "GET /me/preferences",
     "PATCH /me/preferences",
     "GET /me/photo",
@@ -384,12 +388,17 @@ export const YARD_AREAS: readonly YardArea[] = [
     "POST /impound-processes/:processId/yard-transfers/:transferId/receive",
     "POST /impound-processes/:processId/yard-transfers/:transferId/cancel",
   ]),
+  { method: "GET", pattern: "/impound-processes/:processId/reception-documents", area: "processos", class: "SEPARA",
+    owner: null, reach: ["impound:read"], evidence: "tests/b-app-ponta-f6-documentos-recepcao-db.test.ts" },
+  { method: "POST", pattern: "/impound-processes/:processId/reception-documents/confirm", area: "processos", class: "SEPARA",
+    owner: null, reach: ["impound:transition"], evidence: "tests/b-app-ponta-f6-documentos-recepcao-db.test.ts" },
   ...area({
     area: "processos", class: "SEPARA", owner: null,
     reach: ["impound:update"],
     evidence: "tests/b-leg-m10-03-service-order-link-db.test.ts",
   }, [
     "PUT /impound-processes/:processId/service-order-link",
+    "GET /impound-processes/:processId/service-order-link/options",
   ]),
   ...area({
     area: "entrada", class: "SEPARA", owner: null,
@@ -409,6 +418,7 @@ export const YARD_AREAS: readonly YardArea[] = [
     evidence: "tests/b-fecha-recepcao-ponta-a-ponta.test.ts",
   }, [
     "GET /impound-processes/:processId/inspection",
+    "GET /impound-processes/:processId/inspection/suggestion",
     "PUT /impound-processes/:processId/inspection",
     "GET /impound-processes/:processId/inspection/versions",
     "POST /impound-processes/:processId/inspection/versions",
@@ -542,6 +552,20 @@ export const YARD_AREAS: readonly YardArea[] = [
     "GET /impound-processes/:processId/online-payment",
     "POST /impound-processes/:processId/online-payment",
     "GET /impound-processes/:processId/online-payments",
+  ]),
+  ...area({
+    area: "cobranca-e-quitacao", class: "SEPARA", owner: null,
+    reach: ["impound_payments:read", "screen:impound_online_payment"],
+    evidence: "tests/n9-onlretido-db.test.ts",
+  }, [
+    "GET /impound-payments/held",
+  ]),
+  ...area({
+    area: "cobranca-e-quitacao", class: "SEPARA", owner: null,
+    reach: ["charging:settle", "screen:impound_settlement"],
+    evidence: "tests/n9-onlretido-db.test.ts",
+  }, [
+    "POST /impound-processes/:id/online-payments/:intentId/apply-held",
   ]),
   ...area({
     area: "liberacao", class: "SEPARA", owner: null,
@@ -850,10 +874,16 @@ export const YARD_AREAS: readonly YardArea[] = [
     "GET /legacy-archive/export",
     "GET /legacy-archive/records",
     "GET /legacy-archive/records/:recordId",
-    "GET /legacy-archive/records/:recordId/attachments",
-    "GET /legacy-archive/records/:recordId/attachments/:attachmentId/file",
     "GET /legacy-archive/summary",
     "POST /approvals/legacy-archive-exports",
+  ]),
+  ...area({
+    area: "acervo-antigo", class: "SEPARA", owner: null,
+    reach: ["legacy_archive:read", "legacy_archive:read_media"],
+    evidence: "tests/b-leg-m02-15c-fontes-acervo.test.ts",
+  }, [
+    "GET /legacy-archive/records/:recordId/attachments",
+    "GET /legacy-archive/records/:recordId/attachments/:attachmentId/file",
   ]),
   // B-LEG-M02-15b-fix (PR-2) — 13ª rota: contadores por origem. Recorta de fato por pátio (where no serviço),
   // então nasce SEPARA; o portão real (`read` + `read_yard`) continua no requirePermission da rota.
@@ -863,6 +893,14 @@ export const YARD_AREAS: readonly YardArea[] = [
     evidence: "tests/b-leg-m02-15c-process-inspections-db.test.ts",
   }, [
     "GET /legacy-archive/processes/:processId/inspections",
+  ]),
+  ...area({
+    area: "acervo-antigo", class: "SEPARA", owner: null,
+    reach: ["impound:read", "legacy_archive:read", "legacy_archive:read_media", "legacy_archive:read_yard"],
+    evidence: "tests/b-leg-m02-15c-process-media-db.test.ts",
+  }, [
+    "GET /legacy-archive/processes/:processId/media",
+    "GET /legacy-archive/processes/:processId/media/:attachmentId/file",
   ]),
   ...area({
     area: "acervo-antigo", class: "SEPARA", owner: null,
@@ -1137,6 +1175,8 @@ export const YARD_AREAS: readonly YardArea[] = [
     "POST /users/:userId/email-change",
     "DELETE /users/:userId/email-change",
   ]),
+  { method: "GET", pattern: "/users/personal-data-status", area: "usuarios", class: "SEPARA", owner: null,
+    reach: ["users.read"], evidence: "tests/b-cad-pessoal-gestor-leitura-db.test.ts" },
   ...area({
     area: "usuarios", class: "SEPARA", owner: null,
     reach: ["users.read"],
@@ -1443,6 +1483,7 @@ export const YARD_AREAS: readonly YardArea[] = [
     evidence: null,
   }, [
     "GET /fuel-logs",
+    "GET /fuel-logs/summary",
     "POST /fuel-logs",
     "GET /fuel-logs/:fuelLogId",
     "PATCH /fuel-logs/:fuelLogId",

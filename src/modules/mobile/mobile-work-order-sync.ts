@@ -106,6 +106,7 @@ const syncReceipts = new Map<string, MobileWorkOrderSyncReceipt>();
 // `work_orders:status` (o mesmo botão do app). Nenhuma permissão nova; o catálogo e a RBAC_MATRIX não mudam.
 const APPROVAL_REQUEST_PERMISSION = "work_orders:update";
 const UNABLE_TO_START_PERMISSION = "work_orders:status";
+const YARD_ARRIVAL_PERMISSION = "work_orders:status";
 const APPROVAL_UNAVAILABLE_MESSAGE = "Não foi possível registrar o pedido de aprovação agora. O aplicativo tenta de novo.";
 const NOTICE_UNAVAILABLE_MESSAGE = "Não foi possível avisar quem despachou a OS agora. O aplicativo tenta de novo.";
 
@@ -230,6 +231,7 @@ function mayReplayCachedAction(actor: AuthenticatedActor, type: string): boolean
   if (type === WORK_ORDER_CREATE_ACTION_TYPE) return actor.permissions.includes("work_orders:create");
   if (type === "work_order.assign") return actor.permissions.includes("work_orders:assign");
   if (type === "work_order.approval_request") return actor.permissions.includes(APPROVAL_REQUEST_PERMISSION);
+  if (type === "work_order.yard_arrival") return actor.permissions.includes(YARD_ARRIVAL_PERMISSION);
   if (type === "work_order.mileage" || type === "work_order.unable_to_start" || type === "work_order.status_change") {
     return actor.permissions.includes("work_orders:status");
   }
@@ -389,6 +391,21 @@ async function processAction(
       return acceptedResult(action, outcome.workOrder);
     }
 
+    // B-APP-PONTA-A-PONTA FP-3 (CA-3-2) — "Cheguei no pátio": evento na linha do tempo da OS, só do técnico dela e só com a
+    // coleta concluída. A situação da OS não muda e ninguém é avisado.
+    if (action.type === "work_order.yard_arrival") {
+      requireActionPermission(actor, action, YARD_ARRIVAL_PERMISSION);
+      const outcome = await service.recordFieldRequest(
+        actor,
+        parseRequiredString(action.payload.work_order_id, "work_order_id"),
+        "yard_arrival",
+        action.payload,
+        action.client_action_id,
+      );
+
+      return acceptedResult(action, outcome.workOrder);
+    }
+
     // B-LEG-M10-03b (R4.2 / G-1) — pré-entrada do guincheiro pelo app: SOMENTE este ramo exige, em modo `all`,
     // o canal `mobile:tow:access` E a liberação nominal `mobile:tow:intake`. A recusa sai POR ITEM (deste `try`),
     // nunca como middleware da rota. A checagem das DUAS chaves acontece DENTRO de `completeTowWithIntake`,
@@ -417,7 +434,7 @@ async function processAction(
     requireActionPermission(actor, action, "work_orders:status");
     // B-SAN3-26 — a fila repassa a confirmação da placa e se declara `mobile_sync`: por aqui a base NÃO tem a isenção
     // da rota HTTP, e todo mundo confirma os dígitos.
-    const workOrder = await service.changeStatus(
+    const { workOrder, status } = await service.changeStatusWithOutcome(
       actor,
       parseRequiredString(action.payload.work_order_id, "work_order_id"),
       {
@@ -429,7 +446,7 @@ async function processAction(
       { entry: "mobile_sync" },
     );
 
-    return acceptedResult(action, workOrder);
+    return { ...acceptedResult(action, workOrder), status };
   } catch (error) {
     return actionErrorResult(action, error);
   }

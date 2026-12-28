@@ -1,0 +1,225 @@
+import { CheckCircle2, Clock, ListChecks, TriangleAlert } from "lucide-react";
+import { useMemo, useState } from "react";
+import { Link } from "react-router-dom";
+
+import { DenseTable } from "../../../../components/dense-list";
+import type { DenseColumn } from "../../../../components/dense-list";
+import { KpiStatCard, StatePanel, StatePanelAction } from "../../../../components/patterns";
+import { Chip, Modal } from "../../../../components/ui";
+import { auctionIncludeErrorMessage, auctionReasonLabel, formatMoney } from "../auction.adapter";
+import { addAuctionLots, AuctionActionError, AUCTION_LOTS_PER_REQUEST } from "../auction.service";
+import type { AddLotsSummary, AuctionApiContext, EligibleVehicle } from "../auction.types";
+import { useEligibleVehicles } from "../useEligibleVehicles";
+
+// B-LEG-M06-02 (P3, tela) — "Incluir veículos": quem pode entrar, quem não pode e por quê. A tela não decide a
+// elegibilidade: os motivos vêm do servidor, que confere tudo de novo na inclusão (ou entram todos, ou nenhum).
+
+type Group = "aptos" | "faltando" | "prazo";
+
+const DEADLINE = "deadline_not_reached";
+const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+const day = (iso: string | null) => (iso ? iso.slice(0, 10).split("-").reverse().join("/") : "—");
+
+export function IncluirVeiculosModal({ context, eventId, eventName, onClose, onIncluded }: {
+  readonly context: AuctionApiContext;
+  readonly eventId: string;
+  readonly eventName: string;
+  readonly onClose: () => void;
+  /** Algo mudou no servidor: a página relê a lista e o detalhe. */
+  readonly onIncluded: () => void;
+}) {
+  const { status, data, reload } = useEligibleVehicles(context, eventId);
+  const [group, setGroup] = useState<Group>("aptos");
+  const [plate, setPlate] = useState("");
+  const [openId, setOpenId] = useState<string | null>(null);
+  const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
+  const [busy, setBusy] = useState(false);
+  const [refusal, setRefusal] = useState<{ readonly message: string; readonly vehicles: readonly string[] } | null>(null);
+  const [result, setResult] = useState<AddLotsSummary | null>(null);
+
+  const inEvent = useMemo(() => new Set(data.inEvent), [data.inEvent]);
+  const withdrawn = useMemo(() => new Set(data.withdrawn), [data.withdrawn]);
+  const selectable = (vehicle: EligibleVehicle) => vehicle.eligible && !inEvent.has(vehicle.processId) && !withdrawn.has(vehicle.processId);
+  const groups = useMemo<Readonly<Record<Group, readonly EligibleVehicle[]>>>(() => ({
+    aptos: data.eligible,
+    faltando: data.pending.filter((vehicle) => !vehicle.reasons.includes(DEADLINE)),
+    prazo: data.pending.filter((vehicle) => vehicle.reasons.includes(DEADLINE)),
+  }), [data.eligible, data.pending]);
+
+  const needle = plate.trim().toUpperCase();
+  const rows = groups[group].filter((vehicle) => !needle || (vehicle.plate ?? "").toUpperCase().includes(needle));
+  const free = data.eligible.filter(selectable);
+  const chosen = free.filter((vehicle) => selected.has(vehicle.processId));
+  const visibleFree = rows.filter(selectable);
+  const outsideSearch = chosen.filter((vehicle) => needle && !(vehicle.plate ?? "").toUpperCase().includes(needle)).length;
+  const full = chosen.length >= AUCTION_LOTS_PER_REQUEST;
+  const showBalance = [...data.eligible, ...data.pending].some((vehicle) => vehicle.balance !== null);
+
+  const toggle = (id: string) => setSelected((current) => {
+    const next = new Set(current);
+    if (next.has(id)) next.delete(id);
+    else if (next.size < AUCTION_LOTS_PER_REQUEST) next.add(id);
+    return next;
+  });
+  const showGroup = (next: Group) => {
+    setGroup(next);
+    setOpenId(null);
+  };
+
+  const include = async () => {
+    if (busy || chosen.length === 0) return;
+    setBusy(true);
+    setRefusal(null);
+    try {
+      setResult(await addAuctionLots(context, eventId, chosen.map((vehicle) => vehicle.processId)));
+      onIncluded();
+    } catch (error) {
+      const failure = error instanceof AuctionActionError ? error : null;
+      const message = auctionIncludeErrorMessage(failure?.reason ?? null, failure?.status);
+      // Nada entrou. Relê para a linha dizer o motivo de hoje e tira da escolha quem não pode mais.
+      const fresh = await reload();
+      const stillFree = new Set(fresh?.eligible.filter((vehicle) => !fresh.inEvent.includes(vehicle.processId)).map((vehicle) => vehicle.processId) ?? []);
+      const vehicles = chosen.flatMap((vehicle) => {
+        const now = fresh?.pending.find((item) => item.processId === vehicle.processId);
+        return now ? [`${now.plate ?? now.label ?? "Veículo sem placa"}: ${now.reasons.map(auctionReasonLabel).join("; ")}`] : [];
+      });
+      if (fresh) setSelected((current) => new Set([...current].filter((id) => stillFree.has(id))));
+      setRefusal({ message, vehicles });
+      onIncluded();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const situation = (vehicle: EligibleVehicle) => {
+    if (inEvent.has(vehicle.processId)) return "Já está neste leilão";
+    if (withdrawn.has(vehicle.processId)) return "Retirado deste leilão";
+    return vehicle.eligible ? "Pode entrar" : vehicle.reasons.map(auctionReasonLabel).join("; ");
+  };
+
+  const columns: DenseColumn<EligibleVehicle>[] = [
+    {
+      key: "escolha", header: "", width: 44,
+      render: (vehicle) => selectable(vehicle) ? (
+        // O clique e a tecla na caixa não podem abrir a linha.
+        <label className="leiloes-incluir__caixa" onClick={(event) => event.stopPropagation()} onKeyDown={(event) => event.stopPropagation()}>
+          <input type="checkbox" aria-label={`Escolher ${vehicle.plate ?? vehicle.label ?? "veículo sem placa"}`} checked={selected.has(vehicle.processId)} disabled={busy || (full && !selected.has(vehicle.processId))} onChange={() => toggle(vehicle.processId)} />
+        </label>
+      ) : null,
+    },
+    { key: "placa", header: "PLACA", width: 100, render: (vehicle) => <strong className="pat-mono">{vehicle.plate ?? "—"}</strong> },
+    { key: "veiculo", header: "VEÍCULO", render: (vehicle) => vehicle.label ?? "—" },
+    { key: "dias", header: "DIAS NO PÁTIO", width: 112, align: "right", tabular: true, render: (vehicle) => vehicle.daysInYard },
+    {
+      key: "situacao", header: "SITUAÇÃO", width: 240,
+      render: (vehicle) => (
+        <span>
+          {vehicle.alerts.some((alert) => alert.type === "RENAJUD") ? <Chip tone="warning">Aviso Renajud</Chip> : null} {situation(vehicle)}
+        </span>
+      ),
+    },
+    ...(showBalance ? [{ key: "saldo", header: "SALDO NA DATA", width: 128, align: "right" as const, tabular: true, render: (vehicle: EligibleVehicle) => (vehicle.balance === null ? "—" : formatMoney(vehicle.balance)) }] : []),
+  ];
+
+  const cards: readonly { readonly key: Group; readonly label: string; readonly icon: typeof CheckCircle2; readonly tone: string }[] = [
+    { key: "aptos", label: "Podem entrar", icon: CheckCircle2, tone: "var(--color-status-success)" },
+    { key: "faltando", label: "Faltando algo", icon: TriangleAlert, tone: "var(--color-status-warning)" },
+    { key: "prazo", label: "Fora do prazo", icon: Clock, tone: "var(--color-status-info)" },
+  ];
+
+  return (
+    <Modal title={`Incluir veículos · ${eventName}`} open onClose={busy ? undefined : onClose} size="lg">
+      <div className="leiloes-incluir">
+        {result ? (
+          <>
+            <div role="status" className="leiloes-incluir__feito">
+              <ListChecks size={18} aria-hidden="true" />
+              <span>{plural(result.created, "veículo incluído", "veículos incluídos")}{result.skipped > 0 ? ` · ${plural(result.skipped, "já estava", "já estavam")} no leilão` : ""}.</span>
+            </div>
+            <div className="leiloes-form__footer">
+              <button type="button" className="pat-btn pat-btn--primary" onClick={onClose}>Concluir</button>
+            </div>
+          </>
+        ) : (
+          <>
+            {refusal ? (
+              <div role="alert" className="leiloes-form__erro">
+                <strong>{refusal.message}</strong>
+                {refusal.vehicles.length > 0 ? <ul>{refusal.vehicles.map((line) => <li key={line}>{line}</li>)}</ul> : null}
+              </div>
+            ) : null}
+            {status === "forbidden" ? (
+              <StatePanel tone="forbidden" title="Sem acesso" detail="O seu acesso não permite ver os veículos deste leilão." />
+            ) : status === "error" ? (
+              <StatePanel tone="error" title="Não foi possível carregar os veículos" detail="Tente novamente em instantes." actions={<StatePanelAction label="Tentar de novo" onClick={() => void reload()} />} />
+            ) : status === "loading" ? (
+              <p className="rnota" role="status">Conferindo os veículos do pátio…</p>
+            ) : data.eligible.length + data.pending.length === 0 ? (
+              <StatePanel tone="empty" title="Nenhum veículo para conferir" detail="Não há veículos em guarda no seu pátio para este leilão." />
+            ) : (
+              <>
+                <div className="leiloes-incluir__cartoes">
+                  {cards.map((card) => (
+                    <KpiStatCard key={card.key} icon={card.icon} iconColor={card.tone} iconBg="var(--surface-panel-muted)" value={groups[card.key].length} label={card.label} pressed={group === card.key} onClick={() => showGroup(card.key)} />
+                  ))}
+                </div>
+                <div className="leiloes-incluir__barra">
+                  <label className="leiloes-field">
+                    <span className="leiloes-field__label">Placa</span>
+                    <input value={plate} onChange={(event) => setPlate(event.target.value)} placeholder="Buscar pela placa" />
+                  </label>
+                  <span className="leiloes-form__aviso">Até {AUCTION_LOTS_PER_REQUEST} veículos por vez. {plural(chosen.length, "escolhido", "escolhidos")}.</span>
+                  {outsideSearch > 0 ? <span className="leiloes-form__aviso">{plural(outsideSearch, "escolhido fora da busca atual", "escolhidos fora da busca atual")}.</span> : null}
+                  {chosen.length > 0 ? <button type="button" className="pat-btn" disabled={busy} onClick={() => setSelected(new Set())}>Limpar</button> : null}
+                  {group === "aptos" ? (
+                    <button type="button" className="pat-btn" disabled={busy || visibleFree.length === 0 || full} onClick={() => setSelected((current) => {
+                      const next = new Set(current);
+                      for (const vehicle of visibleFree) {
+                        if (next.size >= AUCTION_LOTS_PER_REQUEST) break;
+                        next.add(vehicle.processId);
+                      }
+                      return next;
+                    })}>
+                      Escolher {visibleFree.length > AUCTION_LOTS_PER_REQUEST ? `os primeiros ${AUCTION_LOTS_PER_REQUEST}` : "todos"}
+                    </button>
+                  ) : null}
+                </div>
+                <div className="leiloes-incluir__lista">
+                  {rows.length === 0 ? (
+                    <p className="rnota">Nenhum veículo nesta situação.</p>
+                  ) : (
+                    <DenseTable
+                      rows={rows}
+                      keyForRow={(vehicle) => vehicle.processId}
+                      columns={columns}
+                      sort={null}
+                      onSort={() => undefined}
+                      onRowClick={(vehicle) => setOpenId((current) => (current === vehicle.processId ? null : vehicle.processId))}
+                      expandedKey={openId}
+                      cellTitle={(vehicle, key) => (key === "situacao" ? situation(vehicle) : key === "veiculo" ? vehicle.label ?? undefined : undefined)}
+                      renderDetail={(vehicle) => (
+                        <div className="pat-ab-detail-content">
+                          <p className="leiloes-form__aviso">Entrada no pátio: {day(vehicle.enteredAt)}{vehicle.alerts.length > 0 ? ` · Registros: ${vehicle.alerts.map((alert) => alert.label).join(", ")}` : ""}</p>
+                          {vehicle.eligible ? <p>{situation(vehicle)}.</p> : <ul>{vehicle.reasons.map((reason) => <li key={reason}>{auctionReasonLabel(reason)}</li>)}</ul>}
+                          <div className="pat-ab-detail-actions">
+                            <Link className="pat-btn" to={`/patios/processos/${encodeURIComponent(vehicle.processId)}`}>Abrir dossiê</Link>
+                          </div>
+                        </div>
+                      )}
+                    />
+                  )}
+                </div>
+              </>
+            )}
+            <div className="leiloes-form__footer">
+              <button type="button" className="pat-btn" disabled={busy} onClick={onClose}>Fechar</button>
+              <button type="button" className="pat-btn pat-btn--primary" disabled={busy || chosen.length === 0 || status !== "ready"} onClick={() => void include()}>
+                {busy ? "Incluindo…" : chosen.length > 0 ? `Incluir ${plural(chosen.length, "veículo", "veículos")}` : "Incluir"}
+              </button>
+            </div>
+          </>
+        )}
+      </div>
+    </Modal>
+  );
+}

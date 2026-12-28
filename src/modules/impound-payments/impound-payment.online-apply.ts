@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 
 import { deriveBusinessDate } from "../../config/business-time.js";
-import { ChargeError, type ManualSettlementReceiptV2, type SettlementUnitContext, type SettlementUnitRunner } from "../charging/charge.types.js";
+import { ChargeError, ManualSettlementDuplicateActionError, type ManualSettlementReceiptV2, type SettlementUnitContext, type SettlementUnitRunner } from "../charging/charge.types.js";
 import { computeSettleable, prepareSettlementInUnit, settlementStateAsOf } from "../charging/charge.service.js";
 import { computeReleaseChargeState, postSettlementMoneyInUnit } from "../charging/charge.settlement-core.js";
 import { unlinkOnlineSettlementInUnit } from "../charging/charge.settlement-reversal.js";
@@ -14,8 +14,10 @@ import {
   allocateOnlineIngress, registerOnlineIngressInUnit, resolveOnlinePostingDate, type ObservedOnlineIngress,
 } from "./impound-payment.online-money.js";
 import { decideOnlineReversal, planOnlineReversal, decideOnlineSettlement, toServiceCents, type OnlinePostingResolution } from "./impound-payment.online-settlement.js";
+import { INTENT_TRANSITIONS } from "./impound-payment.state-machine.js";
+import { ImpoundPaymentError } from "./impound-payment.types.js";
 import type {
-  HeldReason, ImpoundPaymentIntent, IntentAccount, OnlinePaymentMoneyEvent, OnlinePaymentReceiptContribution,
+  ImpoundPaymentActorContext, HeldReason, ImpoundPaymentIntent, IntentAccount, OnlinePaymentMoneyEvent, OnlinePaymentReceiptContribution,
   OnlineServiceBalances,
 } from "./impound-payment.types.js";
 
@@ -120,6 +122,7 @@ export type OnlinePaymentTrail = Readonly<{
   appliedCents: number;
   heldCents: number;
   reason?: HeldReason | undefined;
+  confirmation?: { occurredAt: string; confirmedAt: string; postingDate: string; settlementId: string } | undefined;
 }>;
 
 export interface OnlinePaymentUnitStore {
@@ -266,8 +269,8 @@ async function planIngress(unit: SettlementUnitContext, read: OnlinePaymentReadi
         if (source.state === "posted" && (source.kind === "capture" || source.kind === "dispute_credit")) floors.push(source.postingDate);
       }
     }
-    if (previous?.appliedCents && read.intent.createdBy) {
-      act = await unit.settlements.findByAction(input.tenantId, read.intent.createdBy, `online:${previous.id}:${previous.nextActNumber - 1}`);
+    if (previous?.appliedCents) {
+      act = await findOnlineAct(unit, read.intent, previous);
       if (act?.postingDate) floors.push(act.postingDate);
     }
   }
@@ -796,9 +799,10 @@ async function postOnlineOutflow(
 
 async function saveAdjustment(
   unit: SettlementUnitContext, read: OnlinePaymentReading, receipt: OnlinePaymentReceipt, registeredAt: Date, unlinked: boolean,
-  reapplied?: ManualSettlementReceiptV2,
+  reapplied?: ManualSettlementReceiptV2, operatorId?: string,
 ) {
   const { intent } = read;
+  const authorId = operatorId ?? intent.createdBy;
   const others = sumOtherReceipts(read.receipts, receipt.id);
   const appliedCents = others.appliedCents + receipt.appliedCents;
   const heldCents = others.heldCents + receipt.heldCents;
@@ -810,7 +814,7 @@ async function saveAdjustment(
   const next = {
     ...intent, status, externalChargeId: original, paidCents: others.paidCents + receipt.paidCents,
     appliedCents, heldCents, refundedCents: others.refundedCents + receipt.refundedCents,
-    updatedAt: registeredAt, ...(intent.createdBy ? { updatedBy: intent.createdBy } : {}),
+    updatedAt: registeredAt, ...(authorId ? { updatedBy: authorId } : {}),
     ...(heldReason ? { heldReason } : {}),
     ...(unlinked ? { settledChargeIds: [] } : {}),
     ...(status === "reversed" ? { reversedAt: registeredAt } : {}),
@@ -822,7 +826,193 @@ async function saveAdjustment(
   await unit.onlinePayments.saveReceipt(receipt, false);
   await unit.onlinePayments.saveIntent(next, original);
   await unit.onlinePayments.appendTrail({
-    action: reapplied ? "impound_payment.applied" : "impound_payment.held", intentId: intent.id, actorUserId: intent.createdBy,
+    action: reapplied ? "impound_payment.applied" : "impound_payment.held", intentId: intent.id,
+    actorUserId: authorId,
     appliedCents: receipt.appliedCents, heldCents: receipt.heldCents, reason: receipt.heldReason,
+    confirmation: operatorId && reapplied?.postingDate ? {
+      occurredAt: reapplied.paidAt, confirmedAt: registeredAt.toISOString(), postingDate: reapplied.postingDate,
+      settlementId: reapplied.settlementId,
+    } : undefined,
   });
+}
+
+async function findOnlineAct(unit: SettlementUnitContext, intent: ImpoundPaymentIntent, receipt: OnlinePaymentReceipt) {
+  const number = receipt.nextActNumber - 1;
+  const automatic = intent.createdBy && await unit.settlements.findByAction(
+    intent.tenantId, intent.createdBy, `online:${receipt.id}:${number}`,
+  );
+  if (automatic) return automatic;
+  // E8 is authored by the confirming operator. Find the same act by its persisted receipt and number.
+  for (const candidate of await unit.settlements.listByProcess(intent.tenantId, intent.processId)) {
+    const act = await unit.settlements.findById(intent.tenantId, candidate.id);
+    if (act?.receiptId === receipt.id && act.actNumber === number) return act;
+  }
+}
+
+const e8Reasons = INTENT_TRANSITIONS.find(transition => transition.via === "E8")?.onlyForHeldReasons ?? [];
+// A lookup without a matching receipt returns the intent and its receipt summaries, without loading money events.
+const noReceipt = "00000000-0000-0000-0000-000000000000";
+const ingressPendingCodes = new Set(["account_unavailable", "no_open_day", "composition_unavailable", "payment_method_unavailable"]);
+
+export async function readOnlineIntentFacts(unit: SettlementUnitContext, intent: ImpoundPaymentIntent) {
+  const lookup = { intentId: intent.id, receiptId: noReceipt, provider: "stripe" as const, method: intent.methods[0] ?? "pix" };
+  const payment = await unit.onlinePayments.read(lookup, false);
+  return Promise.all((payment?.receipts ?? []).map(async receipt => {
+    const read = await unit.onlinePayments.read({ ...lookup, receiptId: receipt.id }, false);
+    const scope = { tenantId: intent.tenantId, processId: intent.processId, paymentIntentId: intent.id, receiptId: receipt.id };
+    const availability = await unit.onlineMoney.listAvailable(scope);
+    return { receipt, events: read?.events ?? [], availability };
+  }));
+}
+
+type HeldAction = {
+  actor: ImpoundPaymentActorContext;
+  intent: ImpoundPaymentIntent;
+  clientActionId: string;
+  note?: string | undefined;
+  confirmedAt: Date;
+};
+
+export function heldProcessNotFound() {
+  return new ImpoundPaymentError(404, "ONLINE_PAYMENT_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
+}
+
+function heldConflict(reason: string, message: string) {
+  return new ImpoundPaymentError(409, "ONLINE_PAYMENT_CONFLICT", reason, message);
+}
+
+async function planHeldAct(unit: SettlementUnitContext, intent: ImpoundPaymentIntent, confirmedAt: Date, lock: boolean) {
+  const { tenantId, processId } = intent;
+  const lookup = { intentId: intent.id, receiptId: noReceipt, provider: "stripe" as const, method: intent.methods[0] ?? "pix" };
+  const preliminary = await unit.onlinePayments.read(lookup, lock);
+  if (!preliminary || preliminary.intent.processId !== processId) throw heldProcessNotFound();
+  const id = preliminary.receipts.find(row => !row.isDuplicate)?.id;
+  const read = id ? await unit.onlinePayments.read({ ...lookup, receiptId: id }, lock) : preliminary;
+  if (!read) throw heldProcessNotFound();
+  const accrual = await unit.charges.loadAccrualContext(tenantId, processId);
+  if (!accrual) throw heldProcessNotFound();
+  const lines = await unit.charges.listCharges({ tenantId, processId });
+  const receipt = read.receipts.find(row => row.id === id);
+  const scope = { tenantId, processId, paymentIntentId: intent.id, receiptId: receipt?.id ?? noReceipt };
+  const blocked = !receipt || receipt.providerAdjustmentPending ||
+    (receipt.refundedObservedCents ?? 0) > (receipt.refundedGrossCents ?? 0) ||
+    (receipt.pendingCode && !ingressPendingCodes.has(receipt.pendingCode));
+  const originAccountId = receipt?.originAccountId;
+  const available = !blocked && originAccountId
+    ? (await unit.onlineMoney.listAvailable(scope)).filter(row => row.event.accountId === originAccountId)
+    : [];
+  const dueAt = (date: Date) => computeSettleable(
+    computeReleaseChargeState(accrual, lines, settlementStateAsOf(accrual, date)), lines,
+  ).totalDueCents;
+  // Each possible last source is considered once; accept only a self-consistent allocation.
+  let due = dueAt(available.at(-1)?.event.occurredAt ?? confirmedAt);
+  let allocations = allocateOnlineIngress(available, due);
+  let consistent = false;
+  for (const source of available) {
+    if (source.availableCents <= 0) continue;
+    const candidate = dueAt(source.event.occurredAt);
+    const selected = allocateOnlineIngress(available, candidate);
+    if (selected.at(-1)?.moneyEventId === source.event.id &&
+      selected.reduce((sum, row) => sum + row.serviceCents, 0) === candidate) {
+      due = candidate;
+      allocations = selected;
+      consistent = true;
+      break;
+    }
+  }
+  if (!due) return { read, due, kind: "nothing_due" } as const;
+  if (!receipt?.heldReason || !e8Reasons.includes(receipt.heldReason) ||
+    (receipt.disputeId && !receipt.disputeResult) || receipt.heldCents < due) {
+    return { read, due, kind: "held_amount_short" } as const;
+  }
+  if (!consistent || allocations.reduce((sum, row) => sum + row.serviceCents, 0) !== due) {
+    return { read, due, kind: "online_ingress_pending" } as const;
+  }
+  const floor = allocations.map(row => row.postingDate).sort().at(-1)!;
+  return { read, due, kind: "ready", scope, receipt, allocations, floor } as const;
+}
+
+export async function applyHeldPayment(runner: Pick<SettlementUnitRunner, "run" | "peekSettlement">, input: HeldAction) {
+  const { actor, intent, confirmedAt, note } = input;
+  const { tenantId, processId } = intent;
+  const clientActionId = "held:" + createHash("sha256").update(input.clientActionId).digest("hex");
+  const requestFingerprint = createHash("sha256").update(JSON.stringify([processId, intent.id, note ?? null])).digest("hex");
+  const replay = (act: Awaited<ReturnType<SettlementUnitContext["settlements"]["findByAction"]>>) => {
+    if (!act) return;
+    if (act.processId !== processId || act.paymentIntentId !== intent.id || act.requestFingerprint !== requestFingerprint) {
+      throw heldConflict("client_action_id_reused", "This client_action_id was already used for another request.");
+    }
+    return act.receipt;
+  };
+  for (let restart = 0; ; restart++) {
+    const expected = await runner.run(tenantId, async unit => {
+      if (await unit.settlements.findByAction(tenantId, actor.userId, clientActionId)) return undefined;
+      const plan = await planHeldAct(unit, intent, confirmedAt, false);
+      return {
+        plan,
+        periods: await calendar(plan.kind === "ready" ? [plan.floor] : [], month => unit.onlinePayments.isPeriodOpen(month)),
+      };
+    });
+    try {
+      return await runner.run(tenantId, async unit => {
+        const locked = new Map<string, boolean>();
+        for (const month of expected?.periods.months.keys() ?? []) {
+          locked.set(month, await lockPeriodState(unit.fin, month));
+        }
+        const process = await unit.findProcessForUpdate(tenantId, processId);
+        if (!process) throw heldProcessNotFound();
+        await unit.assertActorScopeAfterProcessLock(actor, process);
+        const existing = replay(await unit.settlements.findByAction(tenantId, actor.userId, clientActionId));
+        if (existing) return existing;
+        const fresh = await planHeldAct(unit, intent, confirmedAt, true);
+        if (!expected || JSON.stringify(fresh) !== JSON.stringify(expected.plan)) throw new OnlineSourcesChanged();
+        if (fresh.kind === "nothing_due") throw heldConflict(fresh.kind, "There is nothing due for this process.");
+        if (fresh.kind === "held_amount_short") throw heldConflict(fresh.kind, "The eligible held balance does not cover the debt.");
+        if (fresh.kind === "online_ingress_pending") throw heldConflict(fresh.kind, "The required ingress is still pending.");
+        const { dates, months } = await calendar([fresh.floor], async month => {
+          const open = locked.get(month);
+          if (open === undefined) throw new OnlineSourcesChanged();
+          return open;
+        });
+        if (JSON.stringify([...months]) !== JSON.stringify([...expected.periods.months])) throw new OnlineSourcesChanged();
+        const date = dates.get(fresh.floor)!;
+        if (date.kind !== "open") throw new ImpoundPaymentError(422, "ONLINE_PAYMENT_INVALID", "period_closed", "No posting date is open for the settlement.");
+        const { scope, receipt, allocations, due } = fresh;
+        const account = receipt.originAccountId ? await unit.onlineMoney.lockAccount(tenantId, receipt.originAccountId) : undefined;
+        const entry = await unit.fin.entries.findById(tenantId, allocations[0]!.entryId);
+        const method = entry?.paymentMethod;
+        if (!account || account.currency !== fresh.read.intent.currency || (method !== "pix" && method !== "boleto" && method !== "card")) {
+          throw heldConflict("online_ingress_pending", "The required ingress is still pending.");
+        }
+        const occurredAt = new Date(allocations.at(-1)!.occurredAt);
+        const prepared = await prepareSettlementInUnit(unit, process, {
+          ...scope, occurredAt, registeredAt: confirmedAt, amountCents: due, paymentMethod: method,
+        });
+        if (prepared.selection.kind !== "settlement" || !prepared.selection.coversAll || prepared.selection.currency !== account.currency) {
+          throw heldConflict("invalid_settlement_selection", "The held balance cannot settle the current charges.");
+        }
+        const { actNumber } = await reserveOnlineSettlementInUnit(unit, receipt.id);
+        const { receipt: result } = await recordOnlineSettlementInUnit(unit, {
+          ...scope, ...prepared, selection: prepared.selection, process, clientActionId, requestFingerprint, actNumber,
+          account, competencia: date.competencia, postingDate: date.postingDate, occurredAt, registeredAt: confirmedAt,
+          actorUserId: actor.userId, paymentMethod: method, allocations, origin: "online",
+          amountCents: due, amount: toMoneyString(due / 100), titleDescription: "Débitos de custódia — aplicação de valor retido",
+          ...(note ? { note } : {}),
+        });
+        const heldCents = receipt.heldCents - due;
+        await saveAdjustment(unit, fresh.read, {
+          ...receipt, heldCents, appliedCents: receipt.appliedCents + due,
+          heldReason: heldCents ? "overpayment" : undefined,
+        }, confirmedAt, false, result, actor.userId);
+        return result;
+      });
+    } catch (error) {
+      if (error instanceof OnlineSourcesChanged && restart < 8) continue;
+      if (error instanceof ManualSettlementDuplicateActionError) {
+        const existing = replay(await runner.peekSettlement(tenantId, actor.userId, clientActionId));
+        if (existing) return existing;
+      }
+      throw error;
+    }
+  }
 }

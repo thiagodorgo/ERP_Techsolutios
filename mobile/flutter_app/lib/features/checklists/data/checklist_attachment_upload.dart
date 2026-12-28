@@ -12,6 +12,7 @@ import '../../../core/network/api_contracts.dart';
 import '../../../core/network/api_error.dart';
 import '../../../core/network/http_client.dart';
 import '../../../core/sync/sync_models.dart';
+import '../../../core/sync/sync_providers.dart';
 import '../domain/checklist_models.dart';
 import '../domain/checklist_signature_answer.dart';
 import 'checklist_local_store.dart';
@@ -126,25 +127,40 @@ class ChecklistAttachmentUploadResult {
   final List<MobileChecklistAttachmentMetadata> conflicts;
 }
 
+typedef ChecklistAttachmentOwnerCheck =
+    bool Function(
+      MobileChecklistRun run,
+      MobileChecklistAttachmentMetadata attachment,
+    );
+
 class ChecklistAttachmentUploadService {
   const ChecklistAttachmentUploadService({
     required ChecklistLocalStore store,
     required EvidenceBlobStore blobStore,
     required ChecklistAttachmentUploadApi api,
+    Future<ChecklistAttachmentOwnerCheck> Function(String tenantId)?
+    loadOwnerCheck,
   }) : _store = store,
+       _loadOwnerCheck = loadOwnerCheck,
        _blobStore = blobStore,
        _api = api;
 
   final ChecklistLocalStore _store;
   final EvidenceBlobStore _blobStore;
   final ChecklistAttachmentUploadApi _api;
+  final Future<ChecklistAttachmentOwnerCheck> Function(String tenantId)?
+  _loadOwnerCheck;
 
   Future<ChecklistAttachmentUploadResult> uploadTenant(String tenantId) async {
     final uploaded = <MobileChecklistAttachmentMetadata>[];
     final failed = <MobileChecklistAttachmentMetadata>[];
     final conflicts = <MobileChecklistAttachmentMetadata>[];
 
-    for (final att in await _store.loadAttachmentsPendingUpload()) {
+    final attachments = await _store.loadAttachmentsPendingUpload();
+    final ownsAttachment = attachments.isEmpty
+        ? null
+        : await _loadOwnerCheck?.call(tenantId);
+    for (final att in attachments) {
       final blobRef = att.localBlobRef;
       if (blobRef == null) continue;
 
@@ -152,10 +168,12 @@ class ChecklistAttachmentUploadService {
       // alvo de upload (o download vai carimbá-lo depois) → deixa pendente.
       final run = await _store.loadRun(att.runId);
       if (run == null || run.tenantId != tenantId) continue;
+      if (ownsAttachment?.call(run, att) == false) continue;
       final runServerId = run.serverId?.trim();
       if (runServerId == null || runServerId.isEmpty) continue;
 
       final bytes = await _blobStore.load(blobRef);
+      if (ownsAttachment?.call(run, att) == false) continue;
       if (bytes == null) {
         final next = att.copyWith(
           uploadStatus: SyncStatus.failed,
@@ -296,10 +314,43 @@ final checklistAttachmentUploadApiProvider =
     });
 
 final checklistAttachmentUploadServiceProvider =
-    Provider<ChecklistAttachmentUploadService>(
-      (ref) => ChecklistAttachmentUploadService(
+    Provider<ChecklistAttachmentUploadService>((ref) {
+      final owner = ref.watch(currentSyncUserIdProvider);
+      final sessionKey = ref.watch(sessionKeyProvider);
+      final queue = ref.watch(syncQueueRepositoryProvider);
+      return ChecklistAttachmentUploadService(
         store: DriftChecklistLocalStore(ref.watch(appDatabaseProvider)),
         blobStore: ref.watch(evidenceBlobStoreProvider),
         api: ref.watch(checklistAttachmentUploadApiProvider),
-      ),
-    );
+        loadOwnerCheck: (tenantId) async {
+          if (owner == null || sessionKey == null) return (_, _) => false;
+          final actions = await queue.actionsForTenant(tenantId);
+          final authors = {
+            for (final action in actions)
+              if (action.type == ChecklistSyncActionTypes.attachmentAttach)
+                if (action.payload['local_att_id'] case final String id)
+                  id: action.userId,
+          };
+          return (run, attachment) {
+            if (!ref.mounted ||
+                ref.read(sessionKeyProvider) != sessionKey ||
+                ref
+                        .read(authStateProvider)
+                        .asData
+                        ?.value
+                        .session
+                        ?.user
+                        .tenantId !=
+                    tenantId) {
+              return false;
+            }
+            // A ação registra quem anexou a foto, inclusive em vistoria
+            // compartilhada. Registros antigos só têm o autor da vistoria.
+            final author = authors.containsKey(attachment.localId)
+                ? authors[attachment.localId]
+                : run.executedByUserId;
+            return author?.trim() == owner;
+          };
+        },
+      );
+    });

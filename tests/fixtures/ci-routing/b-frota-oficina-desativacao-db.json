@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-frota-oficina-desativacao-db.test.ts",
+  "destination": "postgres",
+  "reason": "Suíte PostgreSQL incorporada no trem V."
+}

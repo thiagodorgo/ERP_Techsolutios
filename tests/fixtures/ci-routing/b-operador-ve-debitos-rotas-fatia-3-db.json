@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-operador-ve-debitos-rotas-fatia-3-db.test.ts",
+  "destination": "postgres",
+  "reason": "B-OPERADOR-VE-DEBITOS-LIBERACAO: fatia 3 de 5 do percurso de todas as rotas antes e depois da concessão, com login real e papel sem bypass de RLS."
+}

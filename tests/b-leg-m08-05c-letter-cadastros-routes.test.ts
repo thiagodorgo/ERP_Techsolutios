@@ -22,6 +22,7 @@ import {
   resetLetterCadastrosRuntimeForTests,
 } from "../src/modules/letter-cadastros/letter-cadastros.service.js";
 import { PNG_BYTES } from "./helpers/upload-fixtures.js";
+import { getMemoryAuthorityUnitRepository } from "../src/modules/authority/authority-unit.repository.js";
 import { FILIAL_COMPLETA } from "./helpers/filial-completa.js";
 
 function headers(role: string): Record<string, string> {
@@ -48,6 +49,68 @@ test("rotas de leiloeiro recusam outra organização com 404 indistinguível", a
     assert.equal(response.status, 404);
   });
 });
+test("T-P09 projeta o e-mail somente para quem pode editar a linha", async (t) => {
+  const { getMemoryUserAccessScopeStoreForTests } = await import("../src/modules/core-saas/services/user-access-scope.service.js");
+  const { getMemoryYardRepositoryForTests } = await import("../src/modules/yard/yard.service.js");
+  const tenantId = randomUUID();
+  const branchId = randomUUID();
+  const yard = await getMemoryYardRepositoryForTests().createYard({
+    tenantId, branchId, name: "Pátio sintético", address: "Local sintético", timezone: "UTC",
+  });
+  const actors = [
+    { description: "leitor de toda a organização", role: "operator", scopeType: "ORGANIZATION", resourceId: null, patch: [403, 403] },
+    { description: "editor da filial", role: "manager", scopeType: "BRANCH", resourceId: branchId, patch: [200, 404] },
+    { description: "editor com alcance somente no pátio", role: "manager", scopeType: "YARD", resourceId: yard.id, patch: [404, 404] },
+    { description: "editor de toda a organização", role: "manager", scopeType: "ORGANIZATION", resourceId: null, patch: [200, 200] },
+  ] as const;
+  const scopeStore = getMemoryUserAccessScopeStoreForTests();
+  const requests = await Promise.all(actors.map(async ({ role, scopeType, resourceId }) => {
+    const userId = randomUUID();
+    await scopeStore.replace({ tenantId, userId, actorUserId: userId, scopes: [{ scopeType, resourceId }] });
+    return actorHeaders(role, tenantId, userId);
+  }));
+
+  await withServer(async (baseUrl) => {
+    const url = `${baseUrl}/api/v1/letter-cadastros/auctioneers`;
+    const fullEditor = requests[3];
+    const fixture = { name: "Leiloeiro da filial", branch_id: branchId, registration_number: "REG-P09", email: "filial@example.test" };
+    const created = await fetch(url, { method: "POST", headers: fullEditor, body: JSON.stringify(fixture) });
+    assert.equal(created.status, 201);
+    const { data: local } = await created.json() as { data: { id: string; email: string; name: string } };
+    assert.equal(local.email, fixture.email);
+    // Leiloeiro sem filial só existe como registro anterior aos critérios de cadastro: nasce pelo repositório.
+    const legacy = await getMemoryLetterCadastrosRepositoryForTests().createAuctioneer({
+      tenantId, actorUserId: randomUUID(), branchId: null, name: "Leiloeiro global", registrationNumber: null,
+      email: "global@example.test", status: "ACTIVE",
+    });
+    const auctioneers = [local, { id: legacy.id, email: "global@example.test", name: legacy.name }];
+
+    for (const [index, actor] of actors.entries()) {
+      await t.test(actor.description, async () => {
+        const headers = requests[index];
+        const listed = await fetch(url, { headers });
+        assert.equal(listed.status, 200);
+        const { data } = await listed.json() as { data: { id: string; email?: string }[] };
+        assert.deepEqual(data.map((row) => row.id).sort(), auctioneers.map((row) => row.id).sort());
+
+        const patchStatuses = await Promise.all(auctioneers.map(async ({ id, name }) => {
+          const patched = await fetch(`${url}/${id}`, { method: "PATCH", headers, body: JSON.stringify({ name }) });
+          await patched.json();
+          return patched.status;
+        }));
+        assert.deepEqual(patchStatuses, actor.patch);
+        for (const [rowIndex, auctioneer] of auctioneers.entries()) {
+          const row = data.find(({ id }) => id === auctioneer.id);
+          assert.ok(row, auctioneer.name);
+          const canPatch = patchStatuses[rowIndex] === 200;
+          assert.equal(Object.hasOwn(row, "email"), canPatch, `${auctioneer.name}: PATCH ${patchStatuses[rowIndex]}`);
+          if (canPatch) assert.equal(row.email, auctioneer.email);
+        }
+      });
+    }
+  });
+});
+
 test("T-05C-15 matriz 403 das rotas 05C e dos anexos: papel sem a permissão → 403; autorizado passa", async () => {
   resetLetterCadastrosRuntimeForTests();
   resetAttachmentRuntimeForTests();
@@ -63,11 +126,13 @@ test("T-05C-15 matriz 403 das rotas 05C e dos anexos: papel sem a permissão →
     const tenantAdmin = actorHeaders("tenant_admin", tenantId, userId);
     const support = actorHeaders("support", tenantId, userId);
     const branchId = randomUUID();
-    const authorityUnitId = randomUUID();
+    const { id: authorityUnitId } = await getMemoryAuthorityUnitRepository().create({
+      tenantId, kind: "ORGAO", name: "Unidade da matriz", parentUnitId: null, defaultYardId: null, createdBy: userId,
+    });
 
     assert.equal((await fetch(`${baseUrl}/api/v1/letter-cadastros/auctioneers`, { headers: support })).status, 403);
     assert.equal((await fetch(`${baseUrl}/api/v1/letter-cadastros/auctioneers`, { headers: operator })).status, 200);
-    const auctioneerPayload = { name: "Leiloeiro da matriz", branch_id: branchId };
+    const auctioneerPayload = { name: "Leiloeiro da matriz", branch_id: branchId, registration_number: "REG-05C" };
     assert.equal((await fetch(`${baseUrl}/api/v1/letter-cadastros/auctioneers`, { method: "POST", headers: operator, body: JSON.stringify(auctioneerPayload) })).status, 403);
     const auctioneerCreated = await fetch(`${baseUrl}/api/v1/letter-cadastros/auctioneers`, { method: "POST", headers: manager, body: JSON.stringify(auctioneerPayload) });
     assert.equal(auctioneerCreated.status, 201);

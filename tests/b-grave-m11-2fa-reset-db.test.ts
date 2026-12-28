@@ -40,7 +40,7 @@ import {
   getBaseUrl,
   type EphemeralRole,
 } from "./helpers/auth-identity-fixture.js";
-import { dropDisposableGlobalRoles, ensureSharedGlobalRole } from "./helpers/shared-global-roles.js";
+import { dropDisposableGlobalRoles, ensureSharedGlobalRole, withPlatformAdminFixtureLock } from "./helpers/shared-global-roles.js";
 
 const connectionString = process.env.DATABASE_URL;
 
@@ -980,48 +980,50 @@ if (!connectionString) {
       const org = await newOrg(h, "t05-plataforma", `t05d-${Date.now()}@example.test`, "SenhaPlataformaT05!");
       const admin = await actorOf(h, org, "tenant_admin", ["users.manage"]);
 
-      for (const platformRole of PLATFORM_ROLES) {
-        const target = await targetOf(h, org, "field_technician");
-        const platform = await ensureSharedGlobalRole(h.admin, { key: platformRole, name: `Papel ${platformRole}`, scope: "platform" });
+      await withPlatformAdminFixtureLock(h.admin, async () => {
+        for (const platformRole of PLATFORM_ROLES) {
+          const target = await targetOf(h, org, "field_technician");
+          const platform = await ensureSharedGlobalRole(h.admin, { key: platformRole, name: `Papel ${platformRole}`, scope: "platform" });
 
-        try {
-          await h.admin.userRoleAssignment.create({
-            data: { tenant_id: org.tenantId, user_id: target.userId, role_id: platform.id },
-          });
+          try {
+            await h.admin.userRoleAssignment.create({
+              data: { tenant_id: org.tenantId, user_id: target.userId, role_id: platform.id },
+            });
 
-          const { enrollmentId } = await seedEnrollment(h, org.tenantId, target.userId, "active");
-          await seedSession(h, org.tenantId, target.userId);
-          const before = await snapshot(h, org.tenantId, target.userId);
+            const { enrollmentId } = await seedEnrollment(h, org.tenantId, target.userId, "active");
+            await seedSession(h, org.tenantId, target.userId);
+            const before = await snapshot(h, org.tenantId, target.userId);
 
-          const response = await call(h, routeOf(target.userId), { headers: admin.headers, body: {} });
+            const response = await call(h, routeOf(target.userId), { headers: admin.headers, body: {} });
 
-          assert.equal(response.status, 403, `${platformRole} deve dar 403, veio ${response.status}: ${response.text}`);
-          assert.equal(response.body.error.reason, "target_not_manageable", platformRole);
-          assert.equal(
-            response.body.error.message,
-            "This account cannot be managed by an organization administrator.",
-            platformRole,
-          );
-          assert.equal(
-            `${response.text}\n${response.headers}`.includes(platform.id),
-            false,
-            `a recusa nao carrega o id do papel ${platformRole}`,
-          );
-          assertSameSnapshot(await snapshot(h, org.tenantId, target.userId), before, `plataforma ${platformRole}`);
-        } finally {
-          // Não deixar estado GLOBAL para trás: o job backend-postgres roda todas as suítes -db contra o
-          // MESMO banco (scripts/run-postgres-tests.mjs), e uma linha global de `platform_admin`
-          // sobrevivente quebra as suítes de paridade/grants — ele é pseudo-papel (só claims do JWT) e
-          // o seed o exclui de propósito.
-          await h.admin.userRoleAssignment.deleteMany({
-            where: { tenant_id: org.tenantId, user_id: target.userId, role_id: platform.id },
-          });
-          if (platform.created) {
-            // Só o papel descartável sai (`platform_admin`); o de chave provisionada é catálogo compartilhado.
-            await dropDisposableGlobalRoles(h.admin, [platform.id]);
+            assert.equal(response.status, 403, `${platformRole} deve dar 403, veio ${response.status}: ${response.text}`);
+            assert.equal(response.body.error.reason, "target_not_manageable", platformRole);
+            assert.equal(
+              response.body.error.message,
+              "This account cannot be managed by an organization administrator.",
+              platformRole,
+            );
+            assert.equal(
+              `${response.text}\n${response.headers}`.includes(platform.id),
+              false,
+              `a recusa nao carrega o id do papel ${platformRole}`,
+            );
+            assertSameSnapshot(await snapshot(h, org.tenantId, target.userId), before, `plataforma ${platformRole}`);
+          } finally {
+            // Não deixar estado GLOBAL para trás: o job backend-postgres roda todas as suítes -db contra o
+            // MESMO banco (scripts/run-postgres-tests.mjs), e uma linha global de `platform_admin`
+            // sobrevivente quebra as suítes de paridade/grants — ele é pseudo-papel (só claims do JWT) e
+            // o seed o exclui de propósito.
+            await h.admin.userRoleAssignment.deleteMany({
+              where: { tenant_id: org.tenantId, user_id: target.userId, role_id: platform.id },
+            });
+            if (platform.created) {
+              // Só o papel descartável sai (`platform_admin`); o de chave provisionada é catálogo compartilhado.
+              await dropDisposableGlobalRoles(h.admin, [platform.id]);
+            }
           }
         }
-      }
+      });
     }
 
     // (e) vínculo por RELIGAÇÃO na mesma identidade — 409 identity_linked_elsewhere.
@@ -1666,41 +1668,43 @@ if (!connectionString) {
     await patioMaior(h, "t19", peer.tenantId);
 
     const { PLATFORM_ROLES } = await import("../src/modules/core-saas/permissions/catalog.js");
-    const platformKey = PLATFORM_ROLES[0]!;
-    const platform = await ensureSharedGlobalRole(h.admin, { key: platformKey, name: `Papel ${platformKey}`, scope: "platform" });
+    await withPlatformAdminFixtureLock(h.admin, async () => {
+      const platformKey = PLATFORM_ROLES[0]!;
+      const platform = await ensureSharedGlobalRole(h.admin, { key: platformKey, name: `Papel ${platformKey}`, scope: "platform" });
 
-    try {
-      // O par de Y acumula `support` (do próprio pátio) e o papel de PLATAFORMA: a recusa vem do papel
-      // de plataforma, não da régua (o ator é `tenant_admin`, exceção no pátio dele).
-      await h.admin.userRoleAssignment.create({
-        data: { tenant_id: peer.tenantId, user_id: peer.userId, role_id: platform.id },
-      });
+      try {
+        // O par de Y acumula `support` (do próprio pátio) e o papel de PLATAFORMA: a recusa vem do papel
+        // de plataforma, não da régua (o ator é `tenant_admin`, exceção no pátio dele).
+        await h.admin.userRoleAssignment.create({
+          data: { tenant_id: peer.tenantId, user_id: peer.userId, role_id: platform.id },
+        });
 
-      for (const org of [home, peer]) {
-        await armarPar(h, org);
+        for (const org of [home, peer]) {
+          await armarPar(h, org);
+        }
+
+        const actor = await actorOf(h, home, "tenant_admin", ["users.manage"]);
+        const beforeHome = await snapshot(h, home.tenantId, home.userId);
+        const beforePeer = await snapshot(h, peer.tenantId, peer.userId);
+
+        const response = await call(h, routeOf(home.userId), { headers: actor.headers, body: {} });
+
+        await assertRecusaHierarquia(response, "par de plataforma em Y");
+        assert.equal(response.text.includes(platform.id), false, "a recusa nao carrega o id do papel de plataforma");
+        assertSameSnapshot(await snapshot(h, home.tenantId, home.userId), beforeHome, "plataforma em Y: patio do ator");
+        assertSameSnapshot(await snapshot(h, peer.tenantId, peer.userId), beforePeer, "plataforma em Y: patio irmao");
+      } finally {
+        // Não deixar estado GLOBAL para trás: o job backend-postgres roda todas as suítes -db contra o
+        // MESMO banco, e uma linha global de papel de plataforma sobrevivente quebra as outras suítes.
+        await h.admin.userRoleAssignment.deleteMany({
+          where: { tenant_id: peer.tenantId, user_id: peer.userId, role_id: platform.id },
+        });
+        if (platform.created) {
+          // Só o papel descartável sai; o de chave provisionada é catálogo compartilhado (helpers/shared-global-roles.ts).
+          await dropDisposableGlobalRoles(h.admin, [platform.id]);
+        }
       }
-
-      const actor = await actorOf(h, home, "tenant_admin", ["users.manage"]);
-      const beforeHome = await snapshot(h, home.tenantId, home.userId);
-      const beforePeer = await snapshot(h, peer.tenantId, peer.userId);
-
-      const response = await call(h, routeOf(home.userId), { headers: actor.headers, body: {} });
-
-      await assertRecusaHierarquia(response, "par de plataforma em Y");
-      assert.equal(response.text.includes(platform.id), false, "a recusa nao carrega o id do papel de plataforma");
-      assertSameSnapshot(await snapshot(h, home.tenantId, home.userId), beforeHome, "plataforma em Y: patio do ator");
-      assertSameSnapshot(await snapshot(h, peer.tenantId, peer.userId), beforePeer, "plataforma em Y: patio irmao");
-    } finally {
-      // Não deixar estado GLOBAL para trás: o job backend-postgres roda todas as suítes -db contra o
-      // MESMO banco, e uma linha global de papel de plataforma sobrevivente quebra as outras suítes.
-      await h.admin.userRoleAssignment.deleteMany({
-        where: { tenant_id: peer.tenantId, user_id: peer.userId, role_id: platform.id },
-      });
-      if (platform.created) {
-        // Só o papel descartável sai; o de chave provisionada é catálogo compartilhado (helpers/shared-global-roles.ts).
-        await dropDisposableGlobalRoles(h.admin, [platform.id]);
-      }
-    }
+    });
   });
 
   test("T-20 db controle nao bloqueia demais: ator finance + users.manage em X x par viewer em Y -> 200, affected_patios 2, Y revogado", async () => {

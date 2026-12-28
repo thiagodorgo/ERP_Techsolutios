@@ -1,7 +1,13 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+
+import '../../../core/permissions/mobile_gates.dart';
+import '../state/authority_auth_notifier.dart';
+
+import '../../../shared/theme/ps_cores.dart';
 
 import '../../../shared/theme/erp_mobile_theme.dart';
-import '../../../shared/theme/ps_cores.dart';
 
 // M-08 (`kAuthorityMinTouchTarget`): todo alvo de toque da superfície da
 // autoridade respeita no mínimo 48 dp — a âncora da fatia a no Flutter.
@@ -34,23 +40,78 @@ abstract final class AuthorityTheme {
 }
 
 /// Casca das telas da autoridade: SafeArea + AppBar pessoal.
-class AuthorityScaffold extends StatelessWidget {
+class AuthorityScaffold extends ConsumerWidget {
   const AuthorityScaffold({
     super.key,
     required this.title,
     required this.child,
+    this.destination,
+    this.capabilities,
+    this.actions,
   });
 
   final String title;
   final Widget child;
+  final List<Widget>? actions;
+
+  /// Com valor, a tela mostra a barra de baixo com esta entrada marcada.
+  final AuthorityDestination? destination;
+  final Set<String>? capabilities;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final caps =
+        capabilities ??
+        ref.watch(
+          authorityAuthStateProvider.select(
+            (v) => v.asData?.value.session?.capabilities,
+          ),
+        ) ??
+        const <String>{};
+    final entries = [
+      AuthorityDestination.home,
+      if (AuthorityMobileGates.pedirRemocao.permite(caps))
+        AuthorityDestination.request,
+      if (AuthorityMobileGates.perfil.permite(caps))
+        AuthorityDestination.profile,
+    ];
+    final current = destination;
     return Scaffold(
-      appBar: AppBar(title: Text(title)),
+      appBar: AppBar(title: Text(title), actions: actions),
       body: SafeArea(child: child),
+      bottomNavigationBar: entries.length < 2 || !entries.contains(current)
+          ? null
+          : NavigationBar(
+              selectedIndex: entries.indexOf(current!),
+              onDestinationSelected: (index) =>
+                  context.go(entries[index].route),
+              destinations: [
+                for (final entry in entries)
+                  NavigationDestination(
+                    icon: Icon(entry.icon),
+                    label: entry.label,
+                  ),
+              ],
+            ),
     );
   }
+}
+
+/// As três entradas da barra de baixo (maquete aprovada).
+enum AuthorityDestination {
+  home('Início', Icons.home_outlined, '/authority'),
+  request(
+    'Pedir remoção',
+    Icons.local_shipping_outlined,
+    '/authority/request-removal',
+  ),
+  profile('Perfil', Icons.person_outline, '/authority/profile');
+
+  const AuthorityDestination(this.label, this.icon, this.route);
+
+  final String label;
+  final IconData icon;
+  final String route;
 }
 
 /// Entrada do Início com alvo de toque >= 48dp e chevron.

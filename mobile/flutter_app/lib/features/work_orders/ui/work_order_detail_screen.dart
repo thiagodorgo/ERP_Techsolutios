@@ -22,7 +22,9 @@ import '../../prestador/domain/prestador_flow.dart';
 import '../data/work_order_conflict_resolution_service.dart';
 import '../data/work_order_repository.dart';
 import '../data/work_order_yard_options.dart';
+import '../domain/work_order_conclusion.dart';
 import '../domain/work_order_models.dart';
+import 'abrir_no_gps_button.dart';
 import 'checkin_confirm_dialog.dart';
 import 'detalhe_os_view.dart';
 import 'new_work_order_screen.dart';
@@ -97,6 +99,7 @@ class _WorkOrderDetailScreenState extends ConsumerState<WorkOrderDetailScreen> {
         complete: runs.any(
           (r) => r.status == MobileChecklistRunStatus.completed,
         ),
+        coletaConcluida: isCollectionChecklistComplete(runs),
         started: runs.any(
           (r) => r.status == MobileChecklistRunStatus.inProgress,
         ),
@@ -343,6 +346,10 @@ class _WorkOrderDetailScreenState extends ConsumerState<WorkOrderDetailScreen> {
                 ),
         ),
       ),
+      gpsEntrega: abrirGpsDaEntrega(
+        wo,
+        coletaConcluida: vistoria?.coletaConcluida ?? false,
+      ),
       historico: historico,
       localizacao: session == null
           ? const SizedBox.shrink()
@@ -359,7 +366,10 @@ class _VistoriaResumo {
     required this.title,
     required this.complete,
     required this.started,
+    this.coletaConcluida = false,
   });
+
+  final bool coletaConcluida;
 
   final String title;
   final bool complete;

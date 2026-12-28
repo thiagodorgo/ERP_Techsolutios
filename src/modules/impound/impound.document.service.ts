@@ -80,6 +80,18 @@ export function buildJudicialReleaseTermPayload(subject: JudicialReleaseDocument
   };
 }
 
+// B-LEG-M06-06 (06b · D-DONO-2712-TERMOS-LEILAO) — predicado COMPARTILHADO do termo de compromisso do
+// arrematante: além do alcance do pátio do processo (F06, requireProcess) e do portão de cada rota
+// (impound:read / release:process, preservados), o conteúdo integral (winnerRef + soldAmount) exige a chave
+// de dados pessoais E a chave do valor da venda. Consumido pelo serviço (403 nas portas, trilha auditada) e
+// pelo DTO (metadados seguros na coleção mista): uma só decisão, um só lugar.
+export function canReadAuctionCommitmentTerm(actor: { readonly permissions: readonly string[] }): boolean {
+  return (
+    actor.permissions.includes("parties:read_personal") // compromisso:PREDICADO-PESSOAL
+    && actor.permissions.includes("reports:money:read") // compromisso:PREDICADO-VALOR
+  );
+}
+
 export class ImpoundDocumentService {
   constructor(
     private readonly repository: ImpoundDocumentRepository,
@@ -88,9 +100,23 @@ export class ImpoundDocumentService {
   ) {}
 
   // ── Documentos versionados ────────────────────────────────────────────────────────────────────────────────
+  // B-LEG-M06-06 — coleção mista: sem as duas chaves o compromisso sai com metadados seguros (payload vazio;
+  // o DTO completa o contrato com payload null) e os demais documentos seguem a própria política (E-03). Com
+  // as duas chaves, cada versão entregue é auditada ANTES da entrega.
   async listDocuments(actor: ImpoundActorContext, processId: string): Promise<readonly ImpoundProcessDocument[]> {
     const validProcessId = await this.requireProcess(actor, processId);
-    return this.repository.listDocumentsForProcess(actor.tenantId, validProcessId);
+    const documents = await this.repository.listDocumentsForProcess(actor.tenantId, validProcessId);
+    const commitments = documents.filter((document) => document.documentType === "AUCTION_COMMITMENT_TERM");
+    if (commitments.length === 0) return documents;
+    if (!canReadAuctionCommitmentTerm(actor)) {
+      return documents.map((document) => document.documentType === "AUCTION_COMMITMENT_TERM" ? { ...document, payload: {} } : document);
+    }
+    await this.repository.runInTransaction(actor.tenantId, async (tx) => {
+      for (const document of commitments) {
+        await this.writeCommitmentTermAccessTrail(tx, actor, validProcessId, document.documentId, document.payload, "read");
+      }
+    });
+    return documents;
   }
 
   async getDocument(actor: ImpoundActorContext, processId: string, documentId: string): Promise<ImpoundProcessDocument> {
@@ -101,30 +127,56 @@ export class ImpoundDocumentService {
       throw new ImpoundDocumentError(404, "IMPOUND_DOCUMENT_NOT_FOUND", "document_not_found", "Document was not found for this process.");
     }
     this.assertInspectionDocumentAccess(actor, document.documentType);
+    if (document.documentType === "AUCTION_COMMITMENT_TERM") {
+      this.assertCommitmentTermCapability(actor); // 403 antes de qualquer gravação
+      await this.repository.runInTransaction(actor.tenantId, async (tx) => {
+        await this.writeCommitmentTermAccessTrail(tx, actor, validProcessId, document.documentId, document.payload, "read");
+      });
+    }
     return document;
   }
 
   async listDocumentVersions(actor: ImpoundActorContext, processId: string, documentId: string): Promise<readonly ImpoundProcessDocument[]> {
     const validProcessId = await this.requireProcess(actor, processId);
     const validDocumentId = parseRequiredUuid(documentId, "documentId");
-    return this.repository.listVersionsByDocumentId(actor.tenantId, validProcessId, validDocumentId);
+    const versions = await this.repository.listVersionsByDocumentId(actor.tenantId, validProcessId, validDocumentId);
+    const head = versions[0];
+    if (head?.documentType === "AUCTION_COMMITMENT_TERM") {
+      this.assertCommitmentTermCapability(actor); // 403 antes de qualquer gravação
+      await this.repository.runInTransaction(actor.tenantId, async (tx) => {
+        for (const version of versions) {
+          await this.writeCommitmentTermAccessTrail(tx, actor, validProcessId, version.documentId, version.payload, "read");
+        }
+      });
+    }
+    return versions;
   }
 
   async createDocument(actor: ImpoundActorContext, processId: string, body: RawRecord): Promise<ImpoundProcessDocument> {
     const validProcessId = await this.requireProcess(actor, processId);
     const documentType = parseDocumentType(body.documentType);
+    // B-LEG-M06-06 — nas escritas, o predicado vale ANTES do primeiro efeito: 403 não deriva payload nem grava.
+    const commitment = documentType === "AUCTION_COMMITMENT_TERM";
+    if (commitment) this.assertCommitmentTermCapability(actor);
     const title = assertNonEmptyString(body.title, "title", 200);
     // V1 — o servidor é a autoridade do dado do ato formal: o payload é DERIVADO do estado do processo
     // (liberação COMPLETED / rodada SOLD efetiva), nunca do corpo do cliente.
     const payload = await this.resolveDocumentPayload(actor, validProcessId, documentType);
 
-    return this.repository.createDocument({
+    const input = {
       tenantId: actor.tenantId,
       processId: validProcessId,
       documentType,
       title,
       payload,
       issuedBy: actor.userId,
+    };
+    if (!commitment) return this.repository.createDocument(input);
+    // Compromisso: documento + trilha auditada na MESMA transação; falha de trilha não cria nem entrega.
+    return this.repository.runInTransaction(actor.tenantId, async (tx) => {
+      const document = await tx.createVersionedDocument(input);
+      await this.writeCommitmentTermAccessTrail(tx, actor, validProcessId, document.documentId, payload, "create");
+      return document;
     });
   }
 
@@ -137,24 +189,30 @@ export class ImpoundDocumentService {
       throw new ImpoundDocumentError(404, "IMPOUND_DOCUMENT_NOT_FOUND", "document_not_found", "Document was not found for this process.");
     }
 
+    // B-LEG-M06-06 — nova versão do compromisso exige as duas chaves ANTES do primeiro efeito (zero versão na recusa).
+    const commitment = head.documentType === "AUCTION_COMMITMENT_TERM";
+    if (commitment) this.assertCommitmentTermCapability(actor);
     // Imutabilidade na prática: nunca UPDATE — correção é uma NOVA versão com motivo escrito obrigatório.
     const reason = assertNonEmptyString(body.reason, "reason", 500);
     // V1 — a correção também é um retrato DERIVADO do estado atual do processo; o cliente nunca injeta valor.
     const payload = await this.resolveDocumentPayload(actor, validProcessId, head.documentType);
 
-    return this.repository.createDocumentVersion(
-      {
-        tenantId: actor.tenantId,
-        processId: validProcessId,
-        documentId: validDocumentId,
-        documentType: head.documentType,
-        title: head.title,
-        payload,
-        reason,
-        issuedBy: actor.userId,
-      },
-      head.version + 1,
-    );
+    const input = {
+      tenantId: actor.tenantId,
+      processId: validProcessId,
+      documentId: validDocumentId,
+      documentType: head.documentType,
+      title: head.title,
+      payload,
+      reason,
+      issuedBy: actor.userId,
+    };
+    if (!commitment) return this.repository.createDocumentVersion(input, head.version + 1);
+    return this.repository.runInTransaction(actor.tenantId, async (tx) => {
+      const document = await tx.createDocumentVersion(input, head.version + 1);
+      await this.writeCommitmentTermAccessTrail(tx, actor, validProcessId, document.documentId, payload, "version");
+      return document;
+    });
   }
 
   // ── B-LEG-M02-12 (12a): emissão + impressão do termo ────────────────────────────────────────────────────
@@ -172,6 +230,10 @@ export class ImpoundDocumentService {
     const expectedPresentationId = documentType === "REPAIR_PRESENTATION_TERM" && selectors.presentationId !== undefined
       ? parseRequiredUuid(selectors.presentationId, "presentation_id").toLowerCase()
       : undefined;
+    // B-LEG-M06-06 — emissão/reimpressão do compromisso exige as duas chaves ANTES do primeiro efeito:
+    // recusa não cria documento, não imprime e não grava trilha.
+    const commitment = documentType === "AUCTION_COMMITMENT_TERM";
+    if (commitment) this.assertCommitmentTermCapability(actor);
 
     if (selectors.documentId !== undefined) {
       const validDocumentId = parseRequiredUuid(selectors.documentId, "documentId");
@@ -193,11 +255,16 @@ export class ImpoundDocumentService {
       return this.repository.runInTransaction(actor.tenantId, async (tx) => {
         if (documentType === "ENTRY_INSPECTION_TERM") await tx.assertEntryScope(actor, validProcessId);
         if (expectedPresentationId !== undefined) {
-          const subject = await this.requireSamePresentation(tx, actor.tenantId, validProcessId, expectedPresentationId);
-          // O pedido certo não basta: o documento guardado também tem de ser desta obrigação, na versão atual dela.
-          const origin = frozen.payload.sourceAct as { readonly id?: unknown; readonly version?: unknown } | undefined;
-          if (origin?.id !== subject.id || origin?.version !== subject.version) throw presentationChanged();
+          const subject = await tx.findRepairPresentationSubject(actor.tenantId, validProcessId, expectedPresentationId);
+          // O retrato congelado tem de pertencer à obrigação pedida e à versão atual dela.
+          const origin = frozen.payload.sourceAct as { readonly kind?: unknown; readonly id?: unknown; readonly version?: unknown } | undefined;
+          if (!subject || origin?.kind !== "REPAIR_PRESENTATION" || origin.id !== subject.id ||
+              typeof origin.version !== "number" || origin.version !== subject.version) {
+            throw presentationChanged();
+          }
         }
+        // Reimpressão: retrato CONGELADO (payload nunca recomputado) + leitura auditada na mesma transação.
+        if (commitment) await this.writeCommitmentTermAccessTrail(tx, actor, validProcessId, frozen.documentId, frozen.payload, "reprint");
         return this.registerPrint(tx, actor, validProcessId, documentType, frozen, people.partyId, people.withPersonalData);
       });
     }
@@ -250,6 +317,7 @@ export class ImpoundDocumentService {
         payload,
         issuedBy: actor.userId,
       });
+      if (commitment) await this.writeCommitmentTermAccessTrail(tx, actor, validProcessId, document.documentId, payload, "issue");
       return this.registerPrint(tx, actor, validProcessId, documentType, document, people.partyId, people.withPersonalData);
     });
   }
@@ -395,6 +463,52 @@ export class ImpoundDocumentService {
     if (!actor.permissions.includes(permission) || !actor.permissions.includes("screen:patios:termos:imprimir")) {
       throw new ImpoundDocumentError(403, "FORBIDDEN", "permission_required", "Permissão para o termo de vistoria é obrigatória.");
     }
+  }
+
+  // B-LEG-M06-06 — portão das duas chaves do compromisso (D-DONO-2712-TERMOS-LEILAO). O 403 não grava nada.
+  private assertCommitmentTermCapability(actor: ImpoundActorContext): void {
+    if (!canReadAuctionCommitmentTerm(actor)) {
+      throw new ImpoundDocumentError(403, "FORBIDDEN", "commitment_term_permission_required",
+        "O termo de compromisso do arrematante exige permissão de dados pessoais e do valor da venda.");
+    }
+  }
+
+  // B-LEG-M06-06 — leitura auditada do compromisso (E-03, falha fechada): a trilha é gravada na MESMA
+  // transação e ANTES da entrega do conteúdo; se falhar, o conteúdo não sai. Fonte de auditoria (decisão de
+  // 27/12): (a) existe autorização de retirada da MESMA rodada do retrato, com winner_party_id → log de
+  // acesso a dado pessoal, como o recibo já faz; (b) sem vínculo a pessoa (compromisso anterior à
+  // autorização) → linha em audit_logs com autor, processo, documento e motivo — SEM nome, documento pessoal
+  // ou valor no metadado. Pessoa nunca é vinculada por semelhança de nome: só pelo id persistido no ato.
+  private async writeCommitmentTermAccessTrail(
+    tx: ImpoundDocumentTransaction,
+    actor: ImpoundActorContext,
+    processId: string,
+    documentId: string,
+    payload: DocumentPayload,
+    purpose: "read" | "create" | "version" | "issue" | "reprint",
+  ): Promise<void> {
+    const roundNumber = typeof payload.roundNumber === "number" ? payload.roundNumber : undefined;
+    const winnerPartyId = roundNumber === undefined
+      ? undefined
+      : await tx.findCommitmentWinnerParty(actor.tenantId, processId, roundNumber);
+    if (winnerPartyId !== undefined) {
+      await tx.createPersonalDataAccessLog({
+        tenantId: actor.tenantId,
+        partyId: winnerPartyId,
+        actorId: actor.userId,
+        fieldClass: "PERSONAL_DATA",
+        purpose: "impound_document",
+      });
+      return;
+    }
+    await tx.createActAuditLog({
+      tenantId: actor.tenantId,
+      actorUserId: actor.userId,
+      action: "impound.document.commitment_term.access",
+      entity: "impound_process_document",
+      entityId: documentId,
+      metadata: { processId, purpose },
+    });
   }
 
   // B-SEG-RECORTE-PATIO (F06) — portão das rotas de documento: organização + pátio/autoridade do ator. Fora do recorte

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'ps_cores.dart';
+import 'ps_letra.dart';
 
 /// B-APP-TEMAS — a fábrica do `ThemeData` dos três temas do app de campo.
 ///
@@ -328,23 +329,61 @@ class ErpMobileTheme {
         selectionColor: c.superficie2,
       ),
       textTheme: TextTheme(
-        bodyLarge: TextStyle(color: c.texto, fontWeight: body),
-        bodyMedium: TextStyle(color: c.texto, fontWeight: body),
-        bodySmall: TextStyle(color: c.textoMudo, fontWeight: body),
+        bodyLarge: TextStyle(
+          fontSize: PsLetra.corpo,
+          color: c.texto,
+          fontWeight: body,
+        ),
+        bodyMedium: TextStyle(
+          fontSize: PsLetra.rotulo,
+          color: c.texto,
+          fontWeight: body,
+        ),
+        bodySmall: TextStyle(
+          fontSize: PsLetra.legenda,
+          color: c.textoMudo,
+          fontWeight: body,
+        ),
         labelLarge: TextStyle(
+          fontSize: PsLetra.rotulo,
           color: c.texto,
           fontWeight: c.peso(FontWeight.w600),
         ),
-        labelMedium: TextStyle(color: c.texto, fontWeight: FontWeight.w700),
+        labelMedium: TextStyle(
+          fontSize: PsLetra.legenda,
+          color: c.texto,
+          fontWeight: FontWeight.w700,
+        ),
         labelSmall: TextStyle(
+          fontSize: PsLetra.legenda,
           color: c.textoMudo,
           fontWeight: c.peso(FontWeight.w500),
         ),
-        titleLarge: TextStyle(color: c.texto, fontWeight: FontWeight.w800),
-        titleMedium: TextStyle(color: c.texto, fontWeight: FontWeight.w700),
-        titleSmall: TextStyle(color: c.texto, fontWeight: FontWeight.w700),
-        headlineSmall: TextStyle(color: c.texto, fontWeight: FontWeight.w800),
-        headlineMedium: TextStyle(color: c.texto, fontWeight: FontWeight.w800),
+        titleLarge: TextStyle(
+          fontSize: PsLetra.tituloTela,
+          color: c.texto,
+          fontWeight: FontWeight.w800,
+        ),
+        titleMedium: TextStyle(
+          fontSize: PsLetra.tituloCartao,
+          color: c.texto,
+          fontWeight: FontWeight.w700,
+        ),
+        titleSmall: TextStyle(
+          fontSize: PsLetra.corpo,
+          color: c.texto,
+          fontWeight: FontWeight.w700,
+        ),
+        headlineSmall: TextStyle(
+          fontSize: PsLetra.tituloTela,
+          color: c.texto,
+          fontWeight: FontWeight.w800,
+        ),
+        headlineMedium: TextStyle(
+          fontSize: PsLetra.tituloTela,
+          color: c.texto,
+          fontWeight: FontWeight.w800,
+        ),
       ),
     );
   }

@@ -10,6 +10,8 @@ import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
 import { useAuth } from "../../../../providers/AuthProvider";
 import { useTenantContext } from "../../../../providers/TenantProvider";
 import { ConferenciaPeriodoAba, useCanCheckLegacyBilling } from "../../legacy-billing/ConferenciaPeriodoAba";
+import { PagamentosRetidosAba } from "../../payments/PagamentosRetidosAba";
+import { useHeldPaymentsAccess } from "../../payments/useHeldPayments";
 import type { ProcessesFilters, ProcessListItem } from "../../processes/processes.types";
 import { useProcesses } from "../../processes/useProcesses";
 import { listYardsFromApi } from "../../yards/yards.service";
@@ -47,6 +49,10 @@ export function LiberacoesPage() {
   const canCheckLegacy = useCanCheckLegacyBilling();
   const [searchParams, setSearchParams] = useSearchParams();
   const showLegacy = canCheckLegacy && searchParams.get("aba") === "conferencia";
+  // B-LEG-M03-06b — `?aba=pagamentos`: o que foi pago pela internet e ficou retido, só com as chaves da rota.
+  const { canRead: canSeeHeld } = useHeldPaymentsAccess();
+  const showHeld = canSeeHeld && searchParams.get("aba") === "pagamentos";
+  const otherTab = showLegacy || showHeld;
   const { items, pagination, loading, error, refresh } = useProcesses(STABLE_FILTERS);
   useAutoRefresh(refresh, { enabled: Boolean(activeContext) });
 
@@ -97,23 +103,24 @@ export function LiberacoesPage() {
           <p>Restituições e saídas para reparo em andamento — abra o dossiê para conduzir a liberação (quem retira, quitação, autorização e comprovante).</p>
         </div>
         <div className="work-orders-actions">
-          {showLegacy ? null : <SearchBar value={dense.search} onChange={dense.setSearch} placeholder="Buscar por placa ou autoridade…" />}
+          {otherTab ? null : <SearchBar value={dense.search} onChange={dense.setSearch} placeholder="Buscar por placa ou autoridade…" />}
         </div>
       </header>
 
-      <CaixaPatioBloco />
+      {showHeld ? null : <CaixaPatioBloco />}
 
-      {canCheckLegacy ? (
+      {canCheckLegacy || canSeeHeld ? (
         <Tabs
           tabs={[
             { id: "liberacoes", label: "Liberações em andamento" },
-            { id: "conferencia", label: "Conferência do sistema antigo" },
+            ...(canSeeHeld ? [{ id: "pagamentos", label: "Pagamentos pela internet" }] : []),
+            ...(canCheckLegacy ? [{ id: "conferencia", label: "Conferência do sistema antigo" }] : []),
           ]}
-          active={showLegacy ? "conferencia" : "liberacoes"}
+          active={showLegacy ? "conferencia" : showHeld ? "pagamentos" : "liberacoes"}
           onChange={(id) =>
             setSearchParams((current) => {
               const params = new URLSearchParams(current);
-              if (id === "conferencia") params.set("aba", id);
+              if (id !== "liberacoes") params.set("aba", id);
               else params.delete("aba");
               return params;
             })
@@ -121,7 +128,7 @@ export function LiberacoesPage() {
         />
       ) : null}
 
-      {showLegacy ? <ConferenciaPeriodoAba /> : (
+      {showLegacy ? <ConferenciaPeriodoAba /> : showHeld ? <PagamentosRetidosAba key={activeContext?.tenantId} /> : (
         <>
       {error ? (
         <Alert title="Não foi possível carregar as liberações" tone="warning">

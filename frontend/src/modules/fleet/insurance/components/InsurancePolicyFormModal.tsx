@@ -30,9 +30,11 @@ const FIELD_ID: Record<string, string> = {
   cobertura: "insurance-field-cobertura",
 };
 
-const gridStyle: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: "var(--space-12)" };
+const gridStyle: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: "var(--space-12)", alignItems: "start" };
+const asideStyle: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: "var(--space-12)", alignItems: "start", marginTop: "var(--space-12)" };
 const fullWidth: CSSProperties = { gridColumn: "1 / -1" };
-const footerStyle: CSSProperties = { display: "flex", justifyContent: "flex-end", gap: "var(--space-8)", marginTop: "var(--space-16)" };
+// Pregado no pé da janela: com a tela baixa o corpo rola, o botão fica à vista.
+const footerStyle: CSSProperties = { display: "flex", justifyContent: "flex-end", gap: "var(--space-8)", marginTop: "var(--space-12)", position: "sticky", bottom: 0, zIndex: 1, padding: "var(--space-8) 0 var(--space-2)", background: "var(--surface-panel)" };
 const readOnlyRowStyle: CSSProperties = { display: "flex", alignItems: "center", gap: "var(--space-8)" };
 const mutedStyle: CSSProperties = { fontSize: "var(--text-sm)", color: "var(--text-secondary)" };
 
@@ -155,7 +157,7 @@ export function InsurancePolicyFormModal({
   }
 
   return (
-    <Modal title={isEdit ? "Editar apólice" : "Nova apólice"} open onClose={onClose}>
+    <Modal title={isEdit ? "Editar apólice" : "Nova apólice"} size="lg" open onClose={onClose}>
       <form onSubmit={handleSubmit} noValidate>
         {serverError ? (
           <Alert title="Não foi possível salvar" tone="danger">
@@ -259,19 +261,21 @@ export function InsurancePolicyFormModal({
 
           <div style={fullWidth}>
             <label className="ui-field">
-              <span>Cobertura</span>
+              <span>Cobertura *</span>
               <textarea
                 id={FIELD_ID.cobertura}
                 className="ui-input"
-                style={{ minHeight: 84, padding: "var(--space-10)", resize: "vertical" }}
-                rows={3}
+                style={{ minHeight: 64, padding: "var(--space-10)", resize: "vertical" }}
+                rows={2}
                 value={cobertura}
                 maxLength={2000}
+                required
+                aria-required
                 aria-invalid={fieldErrors.cobertura ? true : undefined}
                 aria-describedby={fieldErrors.cobertura ? `${FIELD_ID.cobertura}-error` : undefined}
                 onChange={(event) => setCobertura(event.target.value)}
               />
-              <small>Escopo da cobertura (opcional).</small>
+              <small>Obrigatória: o que a apólice cobre.</small>
             </label>
             {fieldErrors.cobertura ? (
               <small className="form-error" id={`${FIELD_ID.cobertura}-error`}>
@@ -284,13 +288,11 @@ export function InsurancePolicyFormModal({
         {/* Ω4C PR-07 (D-Ω4C-SEG-EXPIRY-NOTIF, lição PR-06) — ao salvar, um lembrete PRIVADO de vencimento é
             agendado para o próprio usuário. Aviso honesto, SEM seletor de visibilidade público (não vira
             broadcast da organização). */}
-        <div style={{ marginTop: "var(--space-12)" }}>
+        <div style={asideStyle}>
           <Alert title="Lembrete de vencimento" tone="info">
             Ao salvar, agendamos um lembrete privado do vencimento desta apólice para você — visível apenas ao seu usuário.
           </Alert>
-        </div>
-
-        <div style={{ marginTop: "var(--space-16)" }}>
+          <div>
           {isEdit && activePolicy ? (
             <PayableToggle
               mode="edit"
@@ -303,6 +305,7 @@ export function InsurancePolicyFormModal({
           ) : (
             <PayableToggle mode="create" checked={payableChecked} onChange={setPayableChecked} disabled={saving} />
           )}
+          </div>
         </div>
 
         <footer style={footerStyle}>

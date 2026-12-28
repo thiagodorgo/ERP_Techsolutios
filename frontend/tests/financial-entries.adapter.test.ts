@@ -141,7 +141,7 @@ test("quitacao: a tela explica a recusa", () => {
   const message = financeErrorMessage(refusal);
   assert.match(message, /quitação de um veículo no pátio/);
   assert.match(message, /não se desfaz pelo Financeiro/);
-  assert.match(message, /não libere a saída do veículo e avise o responsável pelo pátio com o número do recibo/, "diz o que fazer agora");
+  assert.match(message, /não libere a saída do veículo\. Para desfazer, abra o processo do veículo, clique no recibo e use “Estornar quitação”, ou peça isso ao responsável pelo pátio com o número do recibo/, "diz o que fazer agora");
   assert.doesNotMatch(message, /administrador/i, "o administrador também é recusado");
   assert.doesNotMatch(message, /yard|settlement|entry|422/i, "sem código interno");
 });

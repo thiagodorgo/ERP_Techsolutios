@@ -6,7 +6,7 @@ import { ChargeService } from "../charging/charge.service.js";
 import { centsToMoney, moneyToCents } from "../charging/charge.validators.js";
 import { PrismaReleaseRepository } from "../release/release-prisma.repository.js";
 import type { TariffResolver } from "../tariffs/tariff-resolution.js";
-import type { ImpoundExpiryRepository, ImpoundExpiryWriteScope, ImpoundPaymentRepository, IntentWriteScope, YardPaymentAccount } from "./impound-payment.repository.js";
+import type { HeldPaymentQuery, ImpoundExpiryRepository, ImpoundExpiryWriteScope, ImpoundPaymentRepository, IntentWriteScope, YardPaymentAccount } from "./impound-payment.repository.js";
 // B-LEG-M03-05 (05b-1-R2, R2.4 item 4) — o livro grava na mesma transação da intenção.
 import { ImpoundPaymentLedgerError } from "./impound-payment-ledger.service.js";
 import { writeLedgerInTx } from "./impound-payment-ledger.prisma.js";
@@ -155,6 +155,30 @@ export class RlsPrismaImpoundPaymentRepository implements ImpoundPaymentReposito
 
   processExists(tenantId: string, processId: string): Promise<boolean> {
     return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaImpoundPaymentRepository(tx).processExists(tenantId, processId));
+  }
+
+  listHeldPage({ tenantId, scope, offset, limit }: HeldPaymentQuery) {
+    return withTenantRls(this.prismaClient, tenantId, async tx => {
+      const where: Prisma.ImpoundPaymentIntentWhereInput = {
+        tenant_id: tenantId,
+        held_amount: { gt: 0 },
+        process: {
+          tenant_id: tenantId,
+          ...(scope.organizationWide ? {} : {
+            OR: [{ yard_id: { in: [...scope.yardIds] } }, { profile_id: { in: [...scope.authorityIds] } }],
+          }),
+        },
+      };
+      const [rows, total] = await Promise.all([
+        tx.impoundPaymentIntent.findMany({
+          where, skip: offset, take: limit, orderBy: [{ created_at: "desc" }, { id: "desc" }],
+          include: { process: { select: { vehicle_plate: true } } },
+        }),
+        tx.impoundPaymentIntent.count({ where }),
+      ]);
+      assertRowsBelongToTenant(rows.map(owner), tenantId, INTENTS_TABLE);
+      return { total, items: rows.map(row => ({ intent: mapIntent(row), plate: row.process.vehicle_plate })) };
+    }, { isolationLevel: "RepeatableRead" });
   }
 
   findById(tenantId: string, intentId: string): Promise<ImpoundPaymentIntent | undefined> {

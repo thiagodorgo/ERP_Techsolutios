@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-deploy-acessos-areas-db.test.ts",
+  "destination": "postgres",
+  "reason": "A conferência de acessos iniciais consulta pessoas e concessões no PostgreSQL."
+}

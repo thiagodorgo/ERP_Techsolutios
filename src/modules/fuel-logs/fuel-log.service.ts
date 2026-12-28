@@ -23,6 +23,8 @@ import type {
   CreateFuelLogOutcome,
   FuelLog,
   FuelLogActorContext,
+  FuelLogFilters,
+  FuelLogSummary,
   FuelLogWithEfficiency,
   ListFuelLogsInput,
   ListFuelLogsWithEfficiencyResult,
@@ -59,6 +61,17 @@ import {
 type ResolvedSupplier = { readonly id: string; readonly name: string };
 
 type RawRecord = Record<string, unknown>;
+
+function readFuelLogFilters(actor: FuelLogActorContext, query: RawRecord): FuelLogFilters {
+  return {
+    tenantId: actor.tenantId,
+    vehicleId: parseOptionalUuid(query.vehicle_id ?? query.vehicleId, "vehicleId"),
+    from: parseOptionalDate(query.from, "from"),
+    to: parseOptionalDate(query.to, "to"),
+    isActive: readOptionalBoolean(query.is_active ?? query.isActive),
+    search: parseOptionalSearch(query.search),
+  };
+}
 
 /**
  * Tenant-scoped lookup used to validate the required `vehicle_id` reference.
@@ -184,12 +197,7 @@ export class FuelLogService {
 
   async list(actor: FuelLogActorContext, query: RawRecord): Promise<ListFuelLogsWithEfficiencyResult> {
     const input: ListFuelLogsInput = {
-      tenantId: actor.tenantId,
-      vehicleId: parseOptionalUuid(query.vehicle_id ?? query.vehicleId, "vehicleId"),
-      from: parseOptionalDate(query.from, "from"),
-      to: parseOptionalDate(query.to, "to"),
-      isActive: readOptionalBoolean(query.is_active ?? query.isActive),
-      search: parseOptionalSearch(query.search),
+      ...readFuelLogFilters(actor, query),
       limit: parseLimit(query.limit),
       offset: parseOffset(query.offset),
     };
@@ -203,6 +211,10 @@ export class FuelLogService {
       limit: result.limit,
       offset: result.offset,
     };
+  }
+
+  async summary(actor: FuelLogActorContext, query: RawRecord): Promise<FuelLogSummary> {
+    return this.repository.summarize(readFuelLogFilters(actor, query));
   }
 
   async create(actor: FuelLogActorContext, body: RawRecord): Promise<FuelLogWithEfficiency> {

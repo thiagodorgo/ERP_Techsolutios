@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-cad-pessoal-gestor-leitura-db.test.ts",
+  "destination": "postgres",
+  "reason": "O estado de dados pessoais e o alcance do gestor são lidos no banco."
+}

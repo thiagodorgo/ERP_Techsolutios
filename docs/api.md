@@ -499,7 +499,7 @@ Body:
 }
 ```
 
-### Criar admin inicial do tenant
+### Criar admin adicional do tenant
 
 ```http
 POST /api/v1/platform/tenants/:tenantId/admin-user
@@ -512,9 +512,14 @@ Body:
 ```json
 {
   "name": "Admin Cliente",
-  "email": "admin.cliente@example.com"
+  "email": "admin.cliente@example.com",
+  "accessScope": "ORGANIZATION"
 }
 ```
+
+`accessScope` e obrigatorio: sem a escolha explicita de empresa inteira, a resposta e
+`422 access_scope_required` e nenhuma conta e criada. O primeiro administrador nasce com o
+alcance gravado no bootstrap da criacao inicial da organizacao (`POST /platform/tenants`).
 
 ### Cloud usage metering
 

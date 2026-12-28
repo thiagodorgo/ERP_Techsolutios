@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/import-yard-scope-migration-drill-db.test.ts",
+  "destination": "postgres",
+  "reason": "A ida, a volta e a reaplicação do recorte de lote executam o DDL no PostgreSQL."
+}

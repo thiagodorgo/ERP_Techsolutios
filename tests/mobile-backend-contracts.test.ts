@@ -274,7 +274,7 @@ test("mobile field location contract validates actor tenant, payload and history
         ...authHeaders(registrySeed.tenantA, registrySeed.adminA, "manager"),
         "x-permissions": "operator_profiles:create",
       },
-      body: { user_id: seed.adminA.id },
+      body: { user_id: seed.adminA.id, full_name: "Pessoa Operadora", phone: "11999990000" },
     });
     assert.equal(createdProfile.status, 201, JSON.stringify(createdProfile.body));
     await grantOperatorConsent(registrySeed.tenantA.id, createdProfile.body.data.id as string, seed.adminA.id);

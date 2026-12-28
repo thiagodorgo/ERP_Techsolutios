@@ -11,6 +11,7 @@ import { useAuctionEvents } from "../useAuctionEvents";
 import { NO_PICKUP_FILTERS, readPickupQuery, samePickupFilters, writePickupQuery } from "../auction-pickups.adapter";
 import { AUCTION_PICKUPS_PAGE_SIZE } from "../auction-pickups.service";
 import type { AuctionPickupQuery } from "../auction-pickups.types";
+import { IncluirVeiculosModal } from "../components/IncluirVeiculosModal";
 import { RetiradosFilterCard } from "../components/RetiradosPanel";
 import { useAuctionPickups } from "../useAuctionPickups";
 import { useAuctionReleased } from "../useAuctionReleased";
@@ -47,6 +48,7 @@ type ModalState =
   | { readonly kind: "novo"; readonly seq: number }
   | { readonly kind: "corrigir" | "cancelar"; readonly event: AuctionEventListItem; readonly seq: number }
   | { readonly kind: "envio"; readonly request: EnvioRequest; readonly seq: number }
+  | { readonly kind: "incluir"; readonly event: AuctionEventListItem; readonly seq: number }
   | null;
 
 function readTab(raw: string | null): LeiloesTab {
@@ -70,6 +72,8 @@ export function LeiloesPage() {
   const [modal, setModal] = useState<ModalState>(null);
   const [modalBusy, setModalBusy] = useState(false);
   const [modalError, setModalError] = useState<string | null>(null);
+  // Sobe quando o lote muda pela janela de inclusão: o detalhe aberto é lido de novo.
+  const [lotsVersion, setLotsVersion] = useState(0);
 
   const apiFilters = useMemo<AuctionEventFilters>(() => {
     const base: Record<string, unknown> = {};
@@ -117,21 +121,44 @@ export function LeiloesPage() {
       return;
     }
     let cancelled = false;
-    setDetail({ eventId: openId, changes: [], lots: [], loading: true });
+    const empty = { eventId: openId, changes: [], lots: [], lotsTotal: 0, lotsPage: 1, loadingMore: false, moreFailed: false };
+    setDetail({ ...empty, loading: true });
     void (async () => {
       try {
         const [event, lots] = await Promise.all([getAuctionEvent(context, openId), listAuctionLots(context, openId)]);
         if (cancelled) return;
-        setDetail({ eventId: openId, changes: event?.changes ?? [], lots: lots.items, loading: false });
+        setDetail({ ...empty, changes: event?.changes ?? [], lots: lots.items, lotsTotal: lots.total, loading: false });
       } catch {
         if (cancelled) return;
-        setDetail({ eventId: openId, changes: [], lots: [], loading: false });
+        setDetail({ ...empty, loading: false });
       }
     })();
     return () => {
       cancelled = true;
     };
-  }, [openId, tab, context]);
+  }, [openId, tab, context, lotsVersion]);
+
+  // A próxima página do lote entra no fim, sem repetir veículo. Se outro leilão foi aberto, a resposta é descartada.
+  const onMoreLots = useCallback(() => {
+    if (!detail || detail.loading || detail.loadingMore) return;
+    const { eventId, lotsPage } = detail;
+    const same = (current: OpenEventDetail | null): current is OpenEventDetail => current?.eventId === eventId && current.lotsPage === lotsPage && !current.loading;
+    setDetail({ ...detail, loadingMore: true, moreFailed: false });
+    void (async () => {
+      try {
+        const next = await listAuctionLots(context, eventId, lotsPage + 1);
+        setDetail((current) => {
+          if (!same(current)) return current;
+          const seen = new Set(current.lots.map((lot) => lot.id));
+          const added = next.items.filter((lot) => !seen.has(lot.id));
+          // Página sem nada novo: não há mais o que ler, o botão sai.
+          return { ...current, lots: [...current.lots, ...added], lotsTotal: added.length > 0 ? next.total : current.lots.length, lotsPage: lotsPage + 1, loadingMore: false };
+        });
+      } catch {
+        setDetail((current) => (same(current) ? { ...current, loadingMore: false, moreFailed: true } : current));
+      }
+    })();
+  }, [detail, context]);
 
   const writeParams = useCallback(
     (mutate: (params: URLSearchParams) => void) => {
@@ -299,6 +326,7 @@ export function LeiloesPage() {
     canRead: pickupsResult.canRead,
     rows: pickupsResult.rows,
     total: pickupsResult.total,
+    totalSold: pickupsResult.totalSold,
     counts: pickupsResult.counts,
     today: pickupsToday,
     query: pickupQuery,
@@ -358,6 +386,7 @@ export function LeiloesPage() {
     aptosActive,
     openId,
     detail,
+    onMoreLots,
     envio: {
       status: envio.status,
       dispatches: envio.dispatches,
@@ -381,6 +410,7 @@ export function LeiloesPage() {
     onCorrigir: (event) => setModal({ kind: "corrigir", event, seq: Date.now() }),
     onCancelar: (event) => setModal({ kind: "cancelar", event, seq: Date.now() }),
     onEnvio,
+    onIncluir: (event) => setModal({ kind: "incluir", event, seq: Date.now() }),
     onRetry: () => void refresh(),
   };
 
@@ -413,6 +443,20 @@ export function LeiloesPage() {
           error={modalError}
           onClose={closeModal}
           onSubmit={(input: UpdateAuctionEventInput) => void runAction(() => updateAuctionEvent(context, modal.event.id, input))}
+        />
+      ) : null}
+
+      {modal?.kind === "incluir" ? (
+        <IncluirVeiculosModal
+          key={modal.seq}
+          context={context}
+          eventId={modal.event.id}
+          eventName={modal.event.name}
+          onClose={closeModal}
+          onIncluded={() => {
+            setLotsVersion((version) => version + 1);
+            void refresh(true);
+          }}
         />
       ) : null}
 

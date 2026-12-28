@@ -63,10 +63,13 @@ export const WORK_ORDER_EVENTS = [
   // O app já traduz o primeiro ("Aprovação solicitada"); o segundo mostra a mensagem do evento. Sem migração (sem CHECK).
   "work_order_approval_requested",
   "work_order_unable_to_start",
+  // B-APP-PONTA-A-PONTA FP-3 — o guincheiro chegou ao pátio (`work_order.yard_arrival`). É registro: a situação da OS não
+  // muda, e a entrada do veículo no pátio continua sendo do operador, na web.
+  "work_order_yard_arrival",
 ] as const;
 
-/** B-SAN3-16 — o pedido do técnico pela fila do app, gravado por `WorkOrderService.recordFieldRequest`. */
-export type FieldRequestKind = "approval_request" | "unable_to_start";
+/** B-SAN3-16 — o pedido (ou registro) do técnico pela fila do app, gravado por `WorkOrderService.recordFieldRequest`. */
+export type FieldRequestKind = "approval_request" | "unable_to_start" | "yard_arrival";
 
 export type WorkOrderStatus = (typeof WORK_ORDER_STATUSES)[number];
 export type WorkOrderPriority = (typeof WORK_ORDER_PRIORITIES)[number];
@@ -306,6 +309,8 @@ export type WorkOrder = {
   readonly startedAt?: Date;
   readonly arrivedAt?: Date;
   readonly completedAt?: Date;
+  /** Quem concluiu, gravado junto com `completedAt`; ausente na OS concluída antes da coluna. */
+  readonly completedBy?: string;
   readonly cancelledAt?: Date;
   readonly cancellationReason?: string;
   // Ω3F-6 (D-Ω3F-6-CANCEL) — decisão financeira do cancelamento. undefined = OS nunca cancelada por
@@ -580,10 +585,12 @@ export type ChangeWorkOrderStatusInput =
   | (ChangeWorkOrderStatusCommon & {
       readonly status: Exclude<WorkOrderStatus, "on_site">;
       readonly checkin?: undefined;
+      readonly checkinEvent?: undefined;
     })
   | (ChangeWorkOrderStatusCommon & {
       readonly status: "on_site";
       readonly checkin: CheckinVerdict;
+      readonly checkinEvent?: Omit<WorkOrderEvent, "id" | "createdAt">;
     });
 
 // B-SAN3-26 — por onde o pedido de status chegou. Só a rota HTTP de status (`work-order.controller.ts`) passa

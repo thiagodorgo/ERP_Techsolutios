@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import test from "node:test";
+import { env } from "../src/config/env.js";
 
 process.env.CORE_SAAS_PERSISTENCE = "memory";
 process.env.LOG_LEVEL = "silent";
@@ -115,7 +116,10 @@ const relotPath = (id: string) => `/api/v1/impound-processes/${id}/auction/relot
 const reclaimPath = (id: string) => `/api/v1/impound-processes/${id}/auction/reclaim`;
 const getPath = (id: string) => `/api/v1/impound-processes/${id}/auction`;
 
-test("RV13 · a rota do relote aplica 403, 200 e 404 sem vazar outra organização", async () => {
+test("RV13 · a rota do relote aplica 403, 200 e 404 sem vazar outra organização", async (t) => {
+  const original = env.AUCTION_INTERNAL_CONDUCT_ENABLED;
+  t.after(() => { env.AUCTION_INTERNAL_CONDUCT_ENABLED = original; });
+  env.AUCTION_INTERNAL_CONDUCT_ENABLED = true;
   const forbidden = await seedResale();
   await withApp(async (baseUrl) => {
     const denied = await call(baseUrl, relotPath(forbidden.processId), { headers: headers(forbidden.tenantId, "operator"), body: { round_number: 3, custody_seq: forbidden.custodySeq } });
@@ -133,7 +137,10 @@ test("RV13 · a rota do relote aplica 403, 200 e 404 sem vazar outra organizaç�
   });
 });
 
-test("RV21 · resgate e relote exigem custody_seq inteiro e não gravam quando inválido", async () => {
+test("RV21 · resgate e relote exigem custody_seq inteiro e não gravam quando inválido", async (t) => {
+  const original = env.AUCTION_INTERNAL_CONDUCT_ENABLED;
+  t.after(() => { env.AUCTION_INTERNAL_CONDUCT_ENABLED = original; });
+  env.AUCTION_INTERNAL_CONDUCT_ENABLED = true;
   const ctx = await seedResale();
   const before = (await getMemoryImpoundRepositoryForTests().listEvents(ctx.tenantId, ctx.processId)).length;
   await withApp(async (baseUrl) => {
@@ -144,7 +151,10 @@ test("RV21 · resgate e relote exigem custody_seq inteiro e não gravam quando i
   });
 });
 
-test("RV14/RV15 · GET entrega o marcador; relote invalida o resgate formado sobre a leitura anterior", async () => {
+test("RV14/RV15 · GET entrega o marcador; relote invalida o resgate formado sobre a leitura anterior", async (t) => {
+  const original = env.AUCTION_INTERNAL_CONDUCT_ENABLED;
+  t.after(() => { env.AUCTION_INTERNAL_CONDUCT_ENABLED = original; });
+  env.AUCTION_INTERNAL_CONDUCT_ENABLED = true;
   const ctx = await seedResale();
   await withApp(async (baseUrl) => {
     // B-LEG-M06-05a: o GET aplica o alcance do ator (G-01); o leitor recebe alcance explícito da organização.

@@ -26,6 +26,8 @@ const _medidas = <String>{
   'connectivity_plus',
   'image_picker',
   'geolocator',
+  // Autorizada depois, pela junta J-BIBLIOTECAS-QR-2812 (leitura da etiqueta).
+  'mobile_scanner',
 };
 
 Set<String> _dependenciasDiretas() {
@@ -339,6 +341,8 @@ void main() {
       // D-DONO-2512-APP-TRES-RESPOSTAS: a localização segue minimizada.
       'android.permission.FOREGROUND_SERVICE',
       'android.permission.FOREGROUND_SERVICE_LOCATION',
+      // J-BIBLIOTECAS-QR-2812: a leitura da etiqueta pela câmera.
+      'android.permission.CAMERA',
     });
   });
 }

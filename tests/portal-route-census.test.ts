@@ -6,6 +6,7 @@ import { instalarRegistroDeCaminhos, percorrerApp } from "./helpers/route-walk.j
 instalarRegistroDeCaminhos();
 
 const CLOSED_PORTAL_ROTAS = [
+  "GET /portal/v1/authority-mobile/removals",
   "GET /portal/v1/authority/approvals",
   "GET /portal/v1/authority/custodies/:processId/documents",
   "GET /portal/v1/authority/custodies/:processId/documents/:attachmentId/download",
@@ -42,6 +43,7 @@ const CLOSED_PORTAL_ROTAS = [
   "POST /portal/v1/authority-mobile/logout",
   "POST /portal/v1/authority-mobile/reject",
   "POST /portal/v1/authority-mobile/release",
+  "POST /portal/v1/authority-mobile/removals",
   "POST /portal/v1/external/vehicle-status",
   "POST /portal/v1/owner/challenge",
   "POST /portal/v1/owner/lookup",
@@ -63,8 +65,8 @@ before(async () => {
   rotas = [...new Set(percurso.rotas.map((route) => `${route.method} ${route.path}`))].sort();
 });
 
-test("B-M2: o portal monta exatamente as 41 rotas fechadas", () => {
-  assert.equal(rotas.length, 41, `rotas enumeradas: ${rotas.length}`);
+test("B-M2: o portal monta exatamente as 43 rotas fechadas", () => {
+  assert.equal(rotas.length, 43, `rotas enumeradas: ${rotas.length}`);
   assert.deepEqual(rotas, CLOSED_PORTAL_ROTAS);
 });
 

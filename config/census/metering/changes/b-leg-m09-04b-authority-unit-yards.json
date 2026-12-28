@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "id": "B-LEG-M09-04b-authority-unit-yards",
+  "reason": "Vínculos de unidades da autoridade com pátios, com tenant_id obrigatório e RLS forçado.",
+  "decisionRef": "prisma/migrations/20270106174600_m09_04b_authority_unit_yards/migration.sql",
+  "operations": [
+    {
+      "kind": "include",
+      "table": "authority_unit_yards"
+    }
+  ]
+}

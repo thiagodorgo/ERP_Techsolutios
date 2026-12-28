@@ -16,7 +16,7 @@ import { resolveCanonicalUserAccessScopes } from "../core-saas/repositories/user
 import { acceptedCustodyDocuments, custodyDocumentProofSelect, legacyCheckByWhere, storedCustodyDocumentWhere, type StoredCustodyDocument } from "./custody-document-proof.js";
 import { approvalProcessNotFound as processNotFound, documentRequired, releaseDocumentTypeFor, secondPersonRequired } from "./release-approval.js";
 import { syncCustodyDocumentReleaseRequirements } from "./release-document-requirements.prisma.js";
-import { assertCarrierAuthorized, resolveCarrierFromRows, type ReleaseRepository } from "./release.repository.js";
+import { assertCarrierAuthorized, onlineReversalPendingError, resolveCarrierFromRows, type ReleaseRepository } from "./release.repository.js";
 import { PrismaProcessPartyRoleRepository } from "../parties/process-party-prisma.repository.js";
 import { ALL_CONTENT, RECIPIENT_GROUP, TRANSPORT_GROUP, assertReleaseFresh, planContentWrite, releaseReplacedError } from "./release-version.js";
 import type { FieldVersionStamp, FieldVersions } from "./release.types.js";
@@ -930,6 +930,19 @@ export class PrismaReleaseRepository implements ReleaseRepository {
       throw new ReleaseError(409, "RELEASE_GUARD_FAILED", "recipient_contact_missing", "The recipient phone and street must be informed before release.");
     }
     await assertPhysicalExitAllowedTx(this.client, { tenantId: input.tenantId, processId: input.processId, from: { status: "RELEASE_IN_PROGRESS" }, to: { status: "RELEASED" } }, new YardTransferReader(this.client)); // renajud consume prisma
+    // A reversão on-line usa o mesmo FOR UPDATE do processo antes de gravar os fatos do recebimento.
+    const blockingReceipt = await this.client.impoundPaymentReceipt.findFirst({
+      where: {
+        tenant_id: input.tenantId,
+        intent: { tenant_id: input.tenantId, process_id: input.processId },
+        OR: [
+          { pending_code: { not: null } },
+          { dispute_id: { not: null }, dispute_result: null },
+        ],
+      },
+      select: { id: true },
+    });
+    if (blockingReceipt) throw onlineReversalPendingError();
     // F1 (G-02) — o reajuste do reboque é gravado DENTRO da transação, DEPOIS das recusas de autorização/contato/
     // reboque/Renajud e ANTES do fechamento das diárias. Com diferença, devolve um marcador: a transação confirma SÓ
     // o reajuste e o erro release_debts_unsettled sai depois da confirmação (no wrapper RLS que espera a transação).

@@ -54,6 +54,9 @@ const kOtherPatioRefusedDetail =
 
 const kOtherPatioRetryDetail = 'Tente de novo em instantes.';
 
+const kWorkOrderListOfflineMessage =
+    'Sem conexão. Mostrando o que está salvo neste aparelho.';
+
 const kOtherPatiosOfflineMessage =
     'Sem conexão. Os chamados dos outros pátios aparecem quando a internet '
     'voltar; trocar de pátio também precisa dela.';
@@ -523,6 +526,16 @@ class _WorkOrderListScreenState extends ConsumerState<WorkOrderListScreen> {
             child: Column(
               children: [
                 const _ListHeader(),
+                if (offline)
+                  const Padding(
+                    padding: EdgeInsets.fromLTRB(16, 10, 16, 0),
+                    child: MobileNoticeBanner(
+                      key: Key('lista-sem-conexao'),
+                      icon: Icons.wifi_off,
+                      message: kWorkOrderListOfflineMessage,
+                      tone: PillTone.warning,
+                    ),
+                  ),
                 // Pull state banners
                 if (repo.isPulling) const LinearProgressIndicator(),
                 if ((repo.lastPullError != null || repo.lastPullIncomplete) &&
@@ -638,7 +651,16 @@ class _WorkOrderListScreenState extends ConsumerState<WorkOrderListScreen> {
                   ),
                 ),
                 Expanded(
-                  child: filtered.isEmpty
+                  // Primeira busca sem nada guardado: esqueleto, nunca o
+                  // "Nenhuma OS" antes da resposta.
+                  child: repo.isPulling && repo.workOrders.isEmpty
+                      ? const SingleChildScrollView(
+                          padding: EdgeInsets.fromLTRB(16, 8, 16, 16),
+                          child: MobileSkeletonList(
+                            semanticsLabel: 'Carregando as suas OS',
+                          ),
+                        )
+                      : filtered.isEmpty
                       ? ListView(
                           children: [
                             if (repo.lastPullError != null &&
@@ -1493,12 +1515,14 @@ class _LocalCacheBanner extends StatelessWidget {
             color: context.psCores.textoSobreEstado(context.psCores.informacao),
           ),
           SizedBox(width: 6),
-          Text(
-            'Mostrando dados salvos neste aparelho.',
-            style: TextStyle(
-              fontSize: 11.5,
-              color: context.psCores.textoSobreEstado(
-                context.psCores.informacao,
+          Flexible(
+            child: Text(
+              'Mostrando dados salvos neste aparelho.',
+              style: TextStyle(
+                fontSize: 11.5,
+                color: context.psCores.textoSobreEstado(
+                  context.psCores.informacao,
+                ),
               ),
             ),
           ),

@@ -44,7 +44,7 @@ import {
   WorkOrderError,
   workOrderNotFoundError,
 } from "./work-order.types.js";
-import { isWorkOrderUuid, WORK_ORDER_TERMINAL_STATUSES } from "./work-order.validators.js";
+import { isFirstCompletion, isWorkOrderUuid, WORK_ORDER_TERMINAL_STATUSES } from "./work-order.validators.js";
 import { workOrderYardReadWhere } from "./work-order-yard-scope.js";
 import { yardChangeBusyError, type ChangeWorkOrderYardUnit, type ChangeWorkOrderYardUnitInput } from "./work-order-yard-change.js";
 import { EnterpriseAuditLogService } from "../core-saas/audit/audit-log.service.js";
@@ -68,6 +68,7 @@ import {
 import { PrismaApprovalRepository } from "./approval-prisma.repository.js";
 import { assertApprovalRequestOnlyOnCompletion, completionApprovalRequestInput, type ApprovalRepository } from "./approval.repository.js";
 import {
+  completionEventInput,
   duplicateWorkOrderError,
   formatWorkOrderCode,
   nextWorkOrderCursor,
@@ -689,7 +690,8 @@ export class PrismaWorkOrderRepository implements WorkOrderRepository {
         financial_cancellation_decision: input.status === "cancelled" ? input.financialCancellationDecision : undefined,
         arrived_at: input.status === "on_site" ? now : undefined,
         started_at: input.status === "in_progress" ? now : undefined,
-        completed_at: input.status === "completed" ? now : undefined,
+        completed_at: isFirstCompletion(input) ? now : undefined,
+        completed_by: isFirstCompletion(input) ? input.actorUserId : undefined, // FP-5a:entregador-no-status
         cancelled_at: input.status === "cancelled" ? now : undefined,
         updated_by: input.actorUserId,
       }),
@@ -706,6 +708,13 @@ export class PrismaWorkOrderRepository implements WorkOrderRepository {
     if (updated[0] && input.approvalRequest) {
       if (!this.approvals) throw new Error("The approval repository is required to complete a work order.");
       await this.approvals.request(completionApprovalRequestInput(input, input.approvalRequest)); // B-APROV:pedido-na-unidade
+    }
+
+    // A fila do pátio só pode enxergar a entrega se o evento também foi gravado neste tx.
+    if (updated[0] && input.checkinEvent) {
+      await this.createEvent(input.checkinEvent);
+    } else if (updated[0] && input.status === "completed") {
+      await this.createEvent(completionEventInput(input));
     }
 
     return updated[0] ? mapWorkOrderRecord(updated[0]) : undefined;
@@ -783,7 +792,8 @@ export class PrismaWorkOrderRepository implements WorkOrderRepository {
             where: { tenant_id: input.tenantId, id: input.workOrderId },
             data: {
               status: "completed",
-              completed_at: new Date(),
+              // Quem esperou a trava e achou a OS já concluída por outra porta não remarca a entrega.
+              ...(isFirstCompletion({ status: "completed", expectedStatus: fromStatus }) ? { completed_at: new Date(), completed_by: input.actorUserId } : {}), // FP-5a:entregador-na-unidade
               service_details: {
                 ...previousServiceDetails,
                 tow_intake_v1: {
@@ -1091,7 +1101,7 @@ export class PrismaWorkOrderRepository implements WorkOrderRepository {
     await tx.$queryRaw`SELECT id FROM work_orders WHERE tenant_id = ${tenantId}::uuid AND id = ${workOrderId}::uuid FOR UPDATE`; // B-SAN3-16:trava-os-pedido
     const locked = await tx.workOrder.findFirst({
       where: { tenant_id: tenantId, id: workOrderId },
-      select: { status: true },
+      select: { status: true, assigned_operator_id: true },
     });
     if (!locked) return undefined;
     // B-APROVACOES-DURAVEIS (Emenda 3, E-67-TRAVA) — a fila de Aprovações da unidade é o repositório construído com O
@@ -1100,6 +1110,7 @@ export class PrismaWorkOrderRepository implements WorkOrderRepository {
     // quando o pedido usa a fila (o "não consegui iniciar" não depende dela).
     return work({
       status: locked.status as WorkOrderStatus,
+      assignedOperatorId: locked.assigned_operator_id ?? undefined,
       listTimeline: () => this.listTimeline(tenantId, workOrderId),
       createEvent: (input) => this.createEvent({ ...input, tenantId, workOrderId }),
       approvals: {
@@ -1524,6 +1535,7 @@ function mapWorkOrderRecord(record: {
   readonly started_at: Date | null;
   readonly arrived_at: Date | null;
   readonly completed_at: Date | null;
+  readonly completed_by: string | null;
   readonly cancelled_at: Date | null;
   readonly cancellation_reason: string | null;
   readonly financial_cancellation_decision: string | null;
@@ -1587,6 +1599,7 @@ function mapWorkOrderRecord(record: {
     startedAt: record.started_at ?? undefined,
     arrivedAt: record.arrived_at ?? undefined,
     completedAt: record.completed_at ?? undefined,
+    completedBy: record.completed_by ?? undefined,
     cancelledAt: record.cancelled_at ?? undefined,
     cancellationReason: record.cancellation_reason ?? undefined,
     // Ω3F-6 — a coluna é TEXT livre no banco (sem enum/CHECK, como status/priority): o cast reflete o

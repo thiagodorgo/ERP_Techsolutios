@@ -28,6 +28,7 @@ class WorkOrderApiEndpoints {
   const WorkOrderApiEndpoints._();
 
   static const workOrders = '/api/v1/work-orders';
+  static const fieldVehicleResolveQr = '$workOrders/field-vehicle/resolve-qr';
   static const mobileFieldAssignments = '/api/v1/mobile/field-assignments';
   static const mobileWorkOrderSync = '/api/v1/mobile/sync/work-order-actions';
 
@@ -61,6 +62,10 @@ class WorkOrderSyncActionTypes {
   static const approvalRequest = 'work_order.approval_request';
   static const evidenceAttach = 'work_order.evidence_attach';
   static const unableToStart = 'work_order.unable_to_start';
+
+  // B-APP-PONTA-A-PONTA FP-3: "Cheguei no pátio". É registro na linha do tempo; a
+  // situação da OS não muda.
+  static const yardArrival = 'work_order.yard_arrival';
 
   // D1 (seleção viatura/equipe): carrega vehicle_id/team_id opcionais + o
   // operator_id atual da OS (obrigatório no backend).

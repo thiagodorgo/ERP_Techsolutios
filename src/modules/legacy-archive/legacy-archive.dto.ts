@@ -1,3 +1,5 @@
+import type { HistoricalAttachment } from "@prisma/client";
+
 import {
   assertLegacyArchiveProjection,
   isLegacyArchiveSourceTable,
@@ -7,13 +9,13 @@ import {
   type LegacyArchiveSourceTable,
   payloadSchemaVersion,
 } from "./legacy-archive.types.js";
-import { BUSINESS_TIMEZONE } from "../../config/business-time.js";
-import type { LegacyM02MediaCounterRow, LegacyM02ProcessInspectionRow } from "./legacy-archive-prisma.repository.js";
+import type { LegacyM02CounterRow, LegacyM02MediaCounterRow, LegacyM02ProcessInspectionRow } from "./legacy-archive-prisma.repository.js";
 
 export const LEGACY_CREDENTIAL_REMOVED = "credencial removida" as const;
 
 export type LegacyArchiveRecordDto = {
   readonly id: string;
+  readonly deletedInSource: boolean;
   readonly sourceTable: LegacyArchiveSourceTable;
   readonly recordClass: string;
   readonly periodState: string;
@@ -66,6 +68,7 @@ export function toLegacyArchiveRecordDto(source: LegacyArchiveRecordDtoSource): 
 
   return {
     id,
+    deletedInSource: sourceTable === "veiculos" && typeof source.payload.ve_apagado === "string" && source.payload.ve_apagado.trim().toUpperCase() === "S",
     sourceTable,
     recordClass,
     periodState,
@@ -93,10 +96,34 @@ export function toLegacyM02MediaCounterDto(source: LegacyM02MediaCounterRow): Le
     source_system: source.source_system,
     source_table: source.source_table,
     source_key: source.source_key,
-    counter_column: source.counter_column,
-    declared: source.declared_count,
-    found: source.found_count,
-    difference: source.declared_count - source.found_count,
+    ...toLegacyM02CounterDto(source),
+  };
+}
+
+export function toLegacyM02CounterDto(counter: LegacyM02CounterRow) {
+  return {
+    counter_column: counter.counter_column,
+    declared: counter.declared_count,
+    found: counter.found_count,
+    difference: counter.declared_count - counter.found_count,
+  };
+}
+
+function legacyM02Availability(attachment: HistoricalAttachment, verified: boolean): "disponivel" | "indisponivel" | "ausente" {
+  if (attachment.status === "missing") return "ausente";
+  return verified ? "disponivel" : "indisponivel";
+}
+
+export function toLegacyM02PieceDto(attachment: HistoricalAttachment, verified: boolean) {
+  return {
+    id: attachment.id,
+    kind: attachment.kind,
+    source_column: attachment.source_column,
+    stage: attachment.stage,
+    position: attachment.position,
+    availability: legacyM02Availability(attachment, verified),
+    size_bytes: verified && attachment.size_bytes !== null ? Number(attachment.size_bytes) : null,
+    ...(attachment.status === "pending_ingestion" ? { safe_message: "Arquivo indisponível." } : {}),
   };
 }
 
@@ -121,12 +148,12 @@ export type LegacyM02InspectionDto = {
 };
 
 // P-M02-15A-EPOCA-2026 — o CHECK do mapa vai até `y2025`: vistoria de 2026 em diante fica `undetermined` com
-// a data válida gravada. A leitura deriva a época da data civil no fuso de origem (o critério do importador),
+// a data válida gravada. A leitura deriva a época do ano da data civil armazenada em UTC,
 // sem perder nada: a data segue no acervo.
 export function legacyM02Epoch(epoch: string, businessDate: Date | null): string {
   const businessYear = businessDate === null
     ? null
-    : Number(new Intl.DateTimeFormat("en-CA", { timeZone: BUSINESS_TIMEZONE, year: "numeric" }).format(businessDate));
+    : businessDate.getUTCFullYear();
   if (epoch === "undetermined" && businessYear !== null && businessYear >= 2026) return "y" + String(businessYear);
   return epoch;
 }

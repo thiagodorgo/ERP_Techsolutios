@@ -1,5 +1,7 @@
 import type { AuthorityRemovalStatus } from "./authority-removal.types.js";
 
+export type RemovalAssignmentMode = "ASSIGN" | "CLAIM";
+
 export type AuthorityRemovalQueueActor = {
   readonly tenantId: string;
   readonly userId: string;

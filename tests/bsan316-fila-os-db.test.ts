@@ -4,6 +4,8 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test, { after } from "node:test";
 
+import type { FieldRequestUnit } from "../src/modules/work-orders/work-order.repository.js";
+
 import { createEphemeralRole, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
 import {
   buildApplicationName,
@@ -12,6 +14,7 @@ import {
   withApplicationName,
   type SettledOutcome,
 } from "./helpers/pg-barrier.js";
+import { ALCANCE_DA_EMPRESA_INTEIRA } from "./helpers/whole-company-access.js";
 
 // B-SAN3-16 (item 5 do portão) — o pedido de aprovação e o "não consegui iniciar" do app no PostgreSQL real.
 //
@@ -83,9 +86,12 @@ if (!connectionString) {
     approvalModule.resetApprovalRuntimeForTests();
 
     // Um serviço NOVO a cada chamada: nada fica em memória entre um envio e o reenvio, além do que o banco guarda.
-    const servicesFor = (role: EphemeralRole) => ({
-      workOrders: new workOrderModule.WorkOrderService(new workOrderRepository.RlsPrismaWorkOrderRepository(role.client), {
+    const servicesFor = (role: EphemeralRole, repository = new workOrderRepository.RlsPrismaWorkOrderRepository(role.client)) => ({
+      workOrders: new workOrderModule.WorkOrderService(repository, {
         resolveActorOperatorProfileId: async () => undefined,
+        resolveActorReach: ALCANCE_DA_EMPRESA_INTEIRA,
+        // A chegada ao pátio (D8) exige a coleta concluída; a vistoria não é o que esta suíte mede.
+        listChecklistRunPhases: async () => [{ role: "collection", status: "completed" }] as never,
       }),
       notifications: new notificationModule.NotificationService(new notificationRepository.RlsPrismaNotificationRepository(role.client)),
       approvals: approvalModule.createMemoryApprovalService(),
@@ -100,6 +106,7 @@ if (!connectionString) {
       sync: syncModule.syncMobileWorkOrderActions as unknown as (...args: unknown[]) => Promise<any>,
       resetSync: syncModule.resetMobileWorkOrderSyncRuntimeForTests,
       technicianPermissions: catalog.resolvePermissionsForRoles(["field_technician"]),
+      resolvePermissions: catalog.resolvePermissionsForRoles,
       WorkOrderRepository: workOrderRepository.RlsPrismaWorkOrderRepository,
       tenants: [] as string[],
     };
@@ -234,6 +241,8 @@ if (!connectionString) {
     await drainCloudUsageBestEffortForTests();
     for (const tenantId of [...h.tenants].reverse()) {
       await h.admin.$executeRawUnsafe(`DELETE FROM cloud_usage_events WHERE tenant_id = $1::uuid`, tenantId);
+      await h.admin.auditLog.deleteMany({ where: { tenant_id: tenantId, action: "approval.requested" } });
+      await h.admin.operationalApproval.deleteMany({ where: { tenant_id: tenantId } });
       await h.admin.$executeRawUnsafe(`DELETE FROM notifications WHERE tenant_id = $1::uuid`, tenantId);
       await h.admin.$executeRawUnsafe(`DELETE FROM work_order_events WHERE tenant_id = $1::uuid`, tenantId);
       await h.admin.$executeRawUnsafe(`DELETE FROM work_order_assignments WHERE tenant_id = $1::uuid`, tenantId);
@@ -487,6 +496,104 @@ if (!connectionString) {
       assert.equal(pendencias, 0, "nenhuma aprovação aberta numa OS cancelada");
       assert.match(barreira, /^bloqueado: /, `a barreira não viu o envio bloqueado (${barreira})`);
     });
+  }
+
+  test("[D8] chegada ao pátio: a troca de técnico commita entre a conferência e a trava → conflito, sem evento; quem ficou com a OS registra", async (t) => {
+    const h = await harness();
+    await assertRuntimeRole(h.roleC);
+    const type = "work_order.yard_arrival";
+    for (const troca of [true, false]) {
+      const s = await scenario(h, `d8-${troca ? "troca" : "controle"}`);
+      h.resetSync();
+      const cid = randomUUID();
+      // O segurador passa a OS ao outro usuário sob a trava e segura o commit: o envio ainda lê o técnico antigo
+      // (READ COMMITTED) na primeira conferência, espera a trava e, solto, relê a atribuição nova.
+      const holder = await holdWorkOrder(h, s, (tx) =>
+        tx.$executeRawUnsafe(
+          `UPDATE work_orders SET assigned_operator_id = $3::uuid, assigned_user_id = $3::uuid WHERE tenant_id = $1::uuid AND id = $2::uuid`,
+          s.tenantId,
+          s.workOrderId,
+          troca ? s.managerId : s.technicianId,
+        ),
+      );
+      const envios = [captureSettled(run(h, h.roleC, s, type, cid))];
+      const { barreira, resultados } = await behindHolder(h, holder, envios, `[D8] troca=${troca}`);
+      const desfecho = resumo(resultados, cid);
+      const eventos = await eventRows(h, s, "work_order_yard_arrival");
+      t.diagnostic(`[D8] troca=${troca}: desfecho=${JSON.stringify(desfecho)} eventos=${eventos.length} barreira=${barreira.slice(0, 120)}`);
+
+      assert.equal(eventos.length, troca ? 0 : 1, "a chegada só é gravada por quem é o técnico no momento da gravação");
+      assert.deepEqual(desfecho, troca ? { "conflict:not_assigned_to_actor": 1 } : { accepted: 1 });
+      assert.match(barreira, /^bloqueado: /, `a barreira não viu o envio bloqueado (${barreira})`);
+      assert.match(barreira, /FOR UPDATE/, `o envio não esperou na trava da OS (${barreira.slice(0, 200)})`);
+    }
+  });
+
+  for (const [kind, type, eventType] of [
+    ["approval_request", "work_order.approval_request", "work_order_approval_requested"],
+    ["unable_to_start", "work_order.unable_to_start", "work_order_unable_to_start"],
+  ] as const) {
+    const cases = kind === "unable_to_start" ? ["campo", "escritório", "reenvio de campo"] : ["campo", "escritório"];
+    for (const profile of cases) {
+      test(`[D9] ${kind}: troca de técnico antes da unidade de gravação (${profile})`, async (t) => {
+        const h = await harness();
+        const s = await scenario(h, `d9-${kind}`);
+        const clientActionId = randomUUID();
+        const office = profile === "escritório";
+        const replay = profile === "reenvio de campo";
+        const actor = office ? {
+          ...s.technician,
+          roles: ["manager", "field_technician"],
+          permissions: h.resolvePermissions(["manager", "field_technician"]),
+        } : s.technician;
+        const request = batch(s, type, clientActionId);
+        if (replay) {
+          // O evento já existe, mas o aviso ainda está pendente de envio pelo sincronizador.
+          const { workOrders } = h.servicesFor(h.roleA);
+          const prior = await workOrders.recordFieldRequest(s.technician, s.workOrderId, kind, request.actions[0].payload, clientActionId);
+          assert.equal(prior.created, true);
+        }
+        class ReassignedWorkOrderRepository extends h.WorkOrderRepository {
+          override async runFieldRequestUnit<T>(
+            tenantId: string,
+            workOrderId: string,
+            work: (unit: FieldRequestUnit) => Promise<T>,
+          ): Promise<T | undefined> {
+            // A leitura inicial já terminou. Atualiza a fixture antes de entrar na unidade Prisma real.
+            const updated = await h.admin.$executeRaw`
+              UPDATE work_orders SET assigned_operator_id = ${s.managerId}::uuid, assigned_user_id = ${s.managerId}::uuid
+              WHERE tenant_id = ${tenantId}::uuid AND id = ${workOrderId}::uuid
+            `;
+            assert.equal(updated, 1);
+            return super.runFieldRequestUnit(tenantId, workOrderId, work);
+          }
+        }
+        const services = h.servicesFor(h.roleA, new ReassignedWorkOrderRepository(h.roleA.client));
+        const result = await h.sync(actor, request, async () => services.workOrders, {
+          notifications: async () => services.notifications,
+        });
+
+        const conflict = result.conflicts[0]?.conflict?.conflict_type;
+        const actual = {
+          accepted: result.accepted.length,
+          conflict,
+          rejected: result.rejected.length,
+          events: (await eventRows(h, s, eventType)).length,
+          approvals: await h.admin.operationalApproval.count({ where: { tenant_id: s.tenantId, work_order_id: s.workOrderId } }),
+          notices: (await noticeRows(h, s)).length,
+        };
+        t.diagnostic(JSON.stringify(actual));
+        assert.deepEqual(actual, {
+          accepted: office ? 1 : 0,
+          conflict: office ? undefined : "assignment_changed_pending_review",
+          rejected: 0,
+          events: office || replay ? 1 : 0,
+          approvals: office && kind === "approval_request" ? 1 : 0,
+          notices: office && kind === "unable_to_start" ? 1 : 0,
+        });
+        if (!office) assert.equal(result.conflicts[0]?.client_action_id, clientActionId);
+      });
+    }
   }
 
   test("[D7] a unidade sob RLS (E13-04): na organização B, a OS da A é \"não encontrada\" e o trabalho não roda; na A, roda com a situação relida", async () => {

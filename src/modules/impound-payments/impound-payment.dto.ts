@@ -1,3 +1,4 @@
+import type { readOnlineIntentFacts } from "./impound-payment.online-apply.js";
 import type { ImpoundPaymentIntent } from "./impound-payment.types.js";
 import { maskPayerDocument } from "./impound-payment.validators.js";
 
@@ -67,4 +68,38 @@ export function formatBrl(cents: number): string {
     .replace(/\B(?=(\d{3})+(?!\d))/g, ".");
   const fraction = String(absolute % 100).padStart(2, "0");
   return `${cents < 0 ? "-" : ""}R$ ${reais},${fraction}`;
+}
+
+type OnlineFacts = Awaited<ReturnType<typeof readOnlineIntentFacts>>;
+
+export function toOnlineFactsDto(facts: OnlineFacts) {
+  return facts.map(({ receipt, events, availability }) => {
+    const free = new Map(availability.map(row => [row.event.id, row.availableCents]));
+    const reason = receipt.isDuplicate ? "duplicate_payment" : receipt.heldReason ?? null;
+    return {
+      id: receipt.id,
+      heldCents: receipt.heldCents,
+      reason,
+      pendingCode: receipt.pendingCode,
+      occurredAt: receipt.providerPaidAt.toISOString(),
+      movements: [...events].sort((a, b) => +a.occurredAt - +b.occurredAt || a.id.localeCompare(b.id)).map(event => ({
+        id: event.id,
+        kind: event.kind,
+        occurred_at: event.occurredAt.toISOString(),
+        posting_date: event.state === "posted" ? event.postingDate : null,
+        serviceCents: event.state === "observed" ? null : event.serviceCents,
+        balanceCents: free.get(event.id) ?? 0,
+        reason: reason ?? (event.kind === "refund" ? "refund" : null),
+        pendingCode: event.state === "observed" ? receipt.pendingCode : null,
+      })),
+    };
+  });
+}
+
+export function toHeldPaymentDto({ intent, plate, facts }: { intent: ImpoundPaymentIntent; plate: string | null; facts: OnlineFacts }) {
+  const dates = facts.filter(({ receipt }) => receipt.heldCents > 0).map(({ receipt }) => receipt.providerPaidAt).sort((left, right) => +left - +right);
+  return {
+    id: intent.id, processId: intent.processId, plate, heldCents: intent.heldCents,
+    reason: intent.heldReason ?? null, paidAt: dates[0]?.toISOString() ?? null, facts: toOnlineFactsDto(facts),
+  };
 }

@@ -82,7 +82,7 @@ const validReadiness = {
   source_frozen: true, snapshot_matches: true, manifest_matches: true, versions_match: true,
   money_difference_cents: "0", fiscal_difference_count: "0", source_count: "100", target_count: "90", held_count: "8", structure_only_count: "2",
   indispensable_media_pending: 0, optional_media_pending: 0, non_blocking_issues: 0, optional_media_accepted: true, blocking_issues: 0, approved_flow_count: 89,
-  batch_ref: "batch-1", rollback_proofs: [makeRollbackProof("pre_open"), makeRollbackProof("post_open")],
+  batch_ref: "batch-1", contract_version: "1", rollback_proofs: [makeRollbackProof("pre_open"), makeRollbackProof("post_open")],
   t5_accepted: true, t7_accepted: true, restore_passed: true, pre_open_passed: true, post_open_passed: true,
   acceptance_rehearsal: true, phase_durations_ms: [100, 201], tests_and_acceptance_ms: 40, proposed_window_ms: 342, area_approvals_complete: true, administrative_approval: true,
   old_key_rotated: true, public_evidence_safe: true, external_effects: 0,

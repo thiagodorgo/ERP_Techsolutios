@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-app-autoridade-b-db.test.ts",
+  "destination": "postgres",
+  "reason": "Pedido de remoção pelo app da autoridade: reenvio, corrida e isolamento precisam de banco migrado e papel sem bypass de RLS."
+}

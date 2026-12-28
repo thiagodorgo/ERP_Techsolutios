@@ -24,6 +24,7 @@ import {
   adaptVehicleLookupResult,
 } from "./processes.adapter";
 import type {
+  EntrySuggestion,
   ChecklistRunSummaryItem,
   HoldProcessInput,
   ReenterProcessInput,
@@ -66,6 +67,7 @@ import type {
   VehicleLookupItem,
   VehicleLookupQuota,
 } from "./processes.types";
+import { adaptLegacyMedia, type LegacyMedia } from "./legacy-media.logic";
 import { adaptLegacyPhotos, type LegacyPhoto } from "./legacy-photos.logic";
 import { YARD_TRANSFER_IN_TRANSIT_MESSAGE } from "./yard-transfer.messages";
 import type { IssuingLetterhead } from "../../registry/branches/branches.types";
@@ -123,7 +125,7 @@ export async function saveProcessFiltersPreference(context: ProcessesApiContext,
 }
 
 export async function downloadInspectionPhoto(context: ProcessesApiContext, downloadPath: string, signal: AbortSignal): Promise<Blob> {
-  if (!/^\/api\/v1\/impound-processes\/[^/?#]+\/(inspection\/photos\/[^/?#]+\/download|legacy-photos\/[^/?#]+\/file)$/.test(downloadPath)) {
+  if (!/^\/api\/v1\/(impound-processes\/[^/?#]+\/(inspection\/photos\/[^/?#]+\/download|legacy-photos\/[^/?#]+\/file)|legacy-archive\/processes\/[^/?#]+\/media\/[^/?#]+\/file)$/.test(downloadPath)) {
     throw new Error("Foto de vistoria indisponível.");
   }
   const result = await apiBlobRequest(downloadPath.slice("/api/v1".length), { ...context, signal });
@@ -134,6 +136,12 @@ export async function downloadInspectionPhoto(context: ProcessesApiContext, down
 export async function listLegacyPhotos(context: ProcessesApiContext, processId: string): Promise<LegacyPhoto[]> {
   if (isMockMode()) return [];
   return adaptLegacyPhotos(await apiRequest<unknown>(`/impound-processes/${processId}/legacy-photos`, context));
+}
+
+// B-LEG-M02-15 15c — fotos e documentos da vistoria antiga do processo. Mock → vazio.
+export async function listLegacyMedia(context: ProcessesApiContext, processId: string): Promise<LegacyMedia> {
+  if (isMockMode()) return { pieces: [], counters: [] };
+  return adaptLegacyMedia(await apiRequest<unknown>(`/legacy-archive/processes/${processId}/media`, context));
 }
 
 // D-007: nunca fabricar linhas. Modo mock → dataset vazio (mock honesto); erro real → fallback vazio.
@@ -274,6 +282,16 @@ export async function getInspection(context: ProcessesApiContext, processId: str
     if (error instanceof ApiError && error.status === 404) return null;
     throw error;
   }
+}
+
+// F2 — o que o guincheiro respondeu no app. Só leitura: `suggestion: null` = não há vistoria concluída no app. Erros
+// sobem como ApiError, para a tela separar "sem acesso" de falha.
+export async function getEntrySuggestion(context: ProcessesApiContext, processId: string): Promise<EntrySuggestion | null> {
+  const response = await apiRequest<{ readonly data?: { readonly suggestion?: EntrySuggestion | null } }>(
+    `/impound-processes/${encodeURIComponent(processId)}/inspection/suggestion`,
+    context,
+  );
+  return response?.data?.suggestion ?? null;
 }
 
 // B-FECHA-RECEPCAO-TELA (F1b) — rascunho e conclusão da vistoria de recepção (`impound:inspect`; o servidor confere de

@@ -57,10 +57,12 @@ class _FakeEvidenceApi implements EvidenceSyncBatchApi {
   _FakeEvidenceApi(this.response);
 
   final EvidenceSyncBatchResponse response;
+  int sendCount = 0;
   List<SyncAction>? captured;
 
   @override
   Future<EvidenceSyncBatchResponse> sendBatch(List<SyncAction> actions) async {
+    sendCount++;
     captured = actions;
     return response;
   }
@@ -268,12 +270,14 @@ void main() {
 
   group('B-098F evidence replay', () {
     test('accepted and already_applied are idempotent success', () async {
+      const tenantId = 'tenant-local-only';
+      const replayedId = 'applied-1';
       final queue = InMemorySyncQueueRepository();
       await queue.enqueue(
         _action(id: 'accepted-1', type: EvidenceSyncActionTypes.workOrderPhoto),
       );
       await queue.enqueue(
-        _action(id: 'applied-1', type: EvidenceSyncActionTypes.fieldPhoto),
+        _action(id: replayedId, type: EvidenceSyncActionTypes.fieldPhoto),
       );
       final api = _FakeEvidenceApi(
         _response(
@@ -286,7 +290,7 @@ void main() {
           ],
           alreadyApplied: const [
             EvidenceSyncItemResult(
-              clientEvidenceId: 'applied-1',
+              clientEvidenceId: replayedId,
               status: EvidenceSyncItemStatus.alreadyApplied,
               evidenceId: 'server-2',
             ),
@@ -294,18 +298,42 @@ void main() {
         ),
       );
 
-      final result = await EvidenceSyncReplayService(
-        queue: queue,
-        api: api,
-      ).replayTenant('tenant-local-only');
+      final service = EvidenceSyncReplayService(queue: queue, api: api);
+      final first = await service.replayTenant(tenantId);
 
-      expect(result.synced, hasLength(2));
-      expect(result.failed, isEmpty);
-      expect(result.conflicts, isEmpty);
+      final originalActions = await queue.actionsForTenant(tenantId);
+      final replayedAction = originalActions.singleWhere(
+        (action) => action.clientActionId == replayedId,
+      );
+      expect(replayedAction.status, SyncStatus.synced, reason: replayedId);
+      expect(first.synced, hasLength(2));
+      expect(first.failed, isEmpty);
+      expect(first.conflicts, isEmpty);
       expect(
-        result.synced.every((action) => action.processedAt != null),
+        first.synced.every((action) => action.processedAt != null),
         isTrue,
       );
+      expect(api.sendCount, 1);
+      expect(
+        api.captured!.map((action) => action.clientActionId),
+        unorderedEquals(['accepted-1', replayedId]),
+      );
+
+      final second = await service.replayTenant(tenantId);
+
+      expect(api.sendCount, 1);
+      expect(second.synced, isEmpty);
+      expect(second.failed, isEmpty);
+      expect(second.conflicts, isEmpty);
+      final remainingActions = await queue.actionsForTenant(tenantId);
+      expect(
+        remainingActions.map((action) => action.clientActionId),
+        unorderedEquals(['accepted-1', replayedId]),
+      );
+      expect(remainingActions.map((action) => action.status), [
+        SyncStatus.synced,
+        SyncStatus.synced,
+      ]);
     });
 
     test('conflict remains manual and is not retried automatically', () async {

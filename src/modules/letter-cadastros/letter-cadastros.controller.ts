@@ -8,7 +8,11 @@ export type LetterCadastrosServiceResolver=()=>Promise<LetterCadastrosService>;
 export class LetterCadastrosController {
   constructor(private readonly resolveService:LetterCadastrosServiceResolver=createDefaultLetterCadastrosService){}
   private async resolved(req:Request){const c=requireTenantContext(req);return [await this.resolveService(),{tenantId:c.tenantId,userId:c.userId,roles:c.roles},c.permissions.includes("impound:update")] as const;}
-  async listAuctioneers(req:Request){const[s,a,e]=await this.resolved(req);return{data:(await s.listAuctioneers(a)).map(x=>toAuctioneerDto(x,e))};}
+  async listAuctioneers(req: Request) {
+    const [service, actor, hasUpdatePermission] = await this.resolved(req);
+    const rows = await service.listAuctioneersWithEditAccess(actor);
+    return { data: rows.map(({ auctioneer, canWrite }) => toAuctioneerDto(auctioneer, hasUpdatePermission && canWrite)) };
+  }
   async createAuctioneer(req:Request){const[s,a,e]=await this.resolved(req);return{status:201,data:toAuctioneerDto(await s.createAuctioneer(a,(req.body??{}) as Record<string,unknown>),e)};}
   async updateAuctioneer(req:Request){const[s,a,e]=await this.resolved(req);return{data:toAuctioneerDto(await s.updateAuctioneer(a,readRouteParam(req.params.id),(req.body??{}) as Record<string,unknown>),e)};}
   async deleteAuctioneer(req:Request){const[s,a,e]=await this.resolved(req);return{data:toAuctioneerDto(await s.deleteAuctioneer(a,readRouteParam(req.params.id)),e)};}

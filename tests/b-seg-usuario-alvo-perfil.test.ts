@@ -26,8 +26,8 @@ async function fixture() {
         id === both ? { ...empty, yardIds: new Set(["A","B"]) } : empty,
     }),
   });
-  const local = await admin.create(actor, { user_id: a });
-  const remote = await admin.create(actor, { user_id: b });
+  const local = await admin.create(actor, { user_id: a, full_name: "Pessoa Operadora", phone: "11999990000" });
+  const remote = await admin.create(actor, { user_id: b, full_name: "Pessoa Operadora", phone: "11999990000" });
   return { service, admin, local, remote };
 }
 
@@ -43,7 +43,7 @@ test("T-USR-32 detalhe e lista antes da paginação", async () => {
 
 test("T-USR-32 gestão exige alcance integral", async () => {
   const { service, admin, local, remote } = await fixture();
-  const shared = await admin.create(actor, { user_id: both });
+  const shared = await admin.create(actor, { user_id: both, full_name: "Pessoa Operadora", phone: "11999990000" });
   for (const user_id of [b, randomUUID()]) {
     await assert.rejects(service.create(actor, { user_id }), { statusCode: 404 });
   }
@@ -57,7 +57,7 @@ test("T-USR-32 gestão exige alcance integral", async () => {
 
 test("titular sem alcance aceita e revoga apenas o consentimento", async () => {
   const { service, admin } = await fixture();
-  const own = await admin.create(actor, { user_id: actor.userId });
+  const own = await admin.create(actor, { user_id: actor.userId, full_name: "Pessoa Operadora", phone: "11999990000" });
   await service.applyOwnTrackingConsentGrant(actor, own.id, new Date(own.updatedAt.getTime() + 1));
   assert.equal((await service.get(actor, own.id)).trackingConsent, true);
   await assert.rejects(service.update(actor, own.id, { notes: "extra" }), { statusCode: 403 });

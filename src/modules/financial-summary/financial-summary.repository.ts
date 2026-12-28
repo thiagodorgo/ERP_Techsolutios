@@ -60,6 +60,8 @@ export class InMemoryFinancialSummaryRepository implements FinancialSummaryRepos
         dueDate: t.dueDate,
         partyName: t.partyName,
         createdAt: t.createdAt,
+        sourceType: t.sourceType,
+        competencia: t.competencia,
       })),
       entries: entriesResult.items.filter((e) => inScope(e.yardId)).map((e) => ({ direction: e.direction, amount: e.amount, competencia: e.competencia, paymentMethod: e.paymentMethod })),
       // B-SAN3-12a (Emenda E1.F4) — o título vinculado entra na projeção (cheques.linkedPending* do resumo, paridade com o Prisma).

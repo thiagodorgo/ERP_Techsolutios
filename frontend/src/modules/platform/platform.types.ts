@@ -52,12 +52,15 @@ export type CreateTenantInput = {
   readonly group: { readonly id: string } | { readonly name: string };
   readonly profile?: PlatformBillingProfileInput;
   readonly plan?: { readonly code: PlatformPlan };
-  readonly admin?: CreateTenantAdminInput;
+  readonly admin?: FirstTenantAdminInput;
 };
 
 export type UpdateTenantInput = { readonly name: string };
 export type UpdateTenantStatusInput = { readonly status: WritablePlatformTenantStatus; readonly reason: PlatformStatusReason };
-export type CreateTenantAdminInput = { readonly name: string; readonly email: string };
+/** O primeiro administrador, pedido junto com a organização nova: o alcance é o do primeiro gestor, decidido no servidor. */
+export type FirstTenantAdminInput = { readonly name: string; readonly email: string };
+/** Administrador adicional: o alcance é escolhido na tela e o servidor recusa sem ele. */
+export type CreateTenantAdminInput = FirstTenantAdminInput & { readonly accessScope: "ORGANIZATION" };
 export type ProvisioningStep = { readonly status: "done" | "skipped" | "failed"; readonly reason?: string };
 
 export type CreatePlatformOrganizationResult = {

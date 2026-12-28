@@ -7,12 +7,14 @@ import { Alert, Button, Card, Chip, Modal, Skeleton } from "../../../../componen
 import { ApiError } from "../../../../services/api/client";
 import { TransitionError, transitionProcess } from "../fsm";
 import { formatDateTime } from "../processes.adapter";
-import { completeInspection, getInspection, saveInspection, uploadInspectionPhoto } from "../processes.service";
-import type { ImpoundStatus, InspectionPhotoPositionDescriptor, InspectionView, ProcessesApiContext } from "../processes.types";
+import { completeInspection, getEntrySuggestion, getInspection, saveInspection, uploadInspectionPhoto } from "../processes.service";
+import type { EntrySuggestion, ImpoundStatus, InspectionPhotoPositionDescriptor, InspectionView, ProcessesApiContext } from "../processes.types";
 import {
   dirtyFields,
   draftPatch,
+  emptyFieldsWithSuggestion,
   emptyReceptionValues,
+  fieldSuggestions,
   FIX_FIELD_MESSAGE,
   isAcceptedReceptionPhoto,
   mergeServerValues,
@@ -29,7 +31,9 @@ import {
   receptionPhotoHint,
   receptionReadErrorMessage,
   receptionValuesOf,
+  sameAsSuggestion,
   SIGNATURE_OPTIONS,
+  type FieldSuggestion,
   type ReceptionConflicts,
   type ReceptionField,
   type ReceptionFieldSpec,
@@ -276,6 +280,9 @@ function ReceptionWindow({
   const [notStored, setNotStored] = useState<readonly string[]>([]);
   const [busy, setBusyState] = useState<Busy>(null);
   const [askClose, setAskClose] = useState(false);
+  const [app, setApp] = useState<AppAnswers>({ state: "reading" });
+  const [appAttempt, setAppAttempt] = useState(0);
+  const [confirming, setConfirming] = useState<ReceptionField | null>(null);
 
   // O salvamento é uma fila que atravessa vários renders: ela lê e escreve sempre o valor corrente, nunca o do render.
   const viewRef = useRef<LoadedView | null>(null);
@@ -585,6 +592,37 @@ function ReceptionWindow({
     return () => window.removeEventListener("beforeunload", warn);
   }, [pendingPhoto, unsaved]);
 
+  // F2 — leitura à parte da vistoria: se falhar ou for recusada, a recepção segue igual. Vistoria concluída não copia nada.
+  const wantsApp = phase.kind === "ready" && !readOnly;
+  useEffect(() => {
+    if (!wantsApp) return undefined;
+    let active = true;
+    setApp({ state: "reading" });
+    getEntrySuggestion(contextRef.current, processId)
+      .then((suggestion) => {
+        if (active) setApp(suggestion ? { state: "ready", suggestion } : { state: "empty" });
+      })
+      .catch((error: unknown) => {
+        if (active) setApp({ state: [401, 403].includes(errorStatus(error) ?? 0) ? "refused" : "failed" });
+      });
+    return () => {
+      active = false;
+    };
+  }, [appAttempt, processId, wantsApp]);
+
+  const suggestions = app.state === "ready" ? fieldSuggestions(app.suggestion) : {};
+
+  /** Só daqui a resposta do app entra no formulário, e sempre por um clique. */
+  const useAppAnswers = (keys: readonly ReceptionField[]) => {
+    const next = { ...valuesRef.current };
+    for (const key of keys) next[key] = suggestions[key]?.value ?? next[key];
+    setValues(next);
+    setFieldErrors((previous) => ({ ...previous, ...Object.fromEntries(keys.map((key) => [key, undefined])) }));
+    setConfirming(null);
+    if (keys.length === 1) focusGap({ kind: "field", target: keys[0]! });
+    void flush();
+  };
+
   const canSendPhotos = canUploadInspectionPhotoStage("ENTRY", context.permissions ?? []);
   const rows = view ? buildInspectionPhotoRows(view, "ENTRY", []).rows.filter((row) => row.required) : [];
   const donePhotos = rows.filter((row) => row.photos.length > 0).length;
@@ -645,6 +683,16 @@ function ReceptionWindow({
 
         <div className="recepcao__colunas">
           <div className="recepcao__campos" role="group" aria-label="Dados do veículo">
+            {readOnly ? null : (
+              <AppAnswersStrip
+                app={app}
+                empty={emptyFieldsWithSuggestion(values, suggestions)}
+                hasAnswers={Object.keys(suggestions).length > 0}
+                disabled={busy === "concluir"}
+                onUseAll={useAppAnswers}
+                onRetry={() => setAppAttempt((count) => count + 1)}
+              />
+            )}
             {RECEPTION_FIELDS.map((field) => (
               <ReceptionFieldRow
                 key={field.key}
@@ -657,6 +705,14 @@ function ReceptionWindow({
                 onLeave={() => leaveField(field.key)}
                 onQuickAnswer={() => applyQuickAnswer(field)}
                 onUseStored={() => adoptStoredValue(field.key)}
+                app={readOnly ? undefined : suggestions[field.key]}
+                confirming={confirming === field.key}
+                onUseApp={() => (values[field.key].trim() ? setConfirming(field.key) : useAppAnswers([field.key]))}
+                onConfirmApp={() => useAppAnswers([field.key])}
+                onKeep={() => {
+                  setConfirming(null);
+                  focusGap({ kind: "field", target: field.key });
+                }}
               />
             ))}
           </div>
@@ -726,6 +782,60 @@ function ReceptionWindow({
   );
 }
 
+type AppAnswers = { readonly state: "reading" | "empty" | "failed" | "refused" } | { readonly state: "ready"; readonly suggestion: EntrySuggestion };
+
+/** F2 — de onde vêm as respostas do app (quem e quando), ou por que não há nenhuma. Nunca bloqueia o formulário. */
+function AppAnswersStrip({
+  app,
+  empty,
+  hasAnswers,
+  disabled,
+  onUseAll,
+  onRetry,
+}: {
+  readonly app: AppAnswers;
+  readonly empty: readonly ReceptionField[];
+  readonly hasAnswers: boolean;
+  readonly disabled: boolean;
+  readonly onUseAll: (keys: readonly ReceptionField[]) => void;
+  readonly onRetry: () => void;
+}) {
+  if (app.state !== "ready") {
+    return (
+      <div className="recepcao__origem" role="status">
+        <span>
+          {app.state === "reading"
+            ? "Procurando a vistoria feita no app…"
+            : app.state === "empty"
+              ? "Este veículo não tem vistoria concluída no app."
+              : app.state === "refused"
+                ? "Seu perfil não tem acesso à vistoria feita no app nesta tela."
+                : "Não foi possível ler a vistoria feita no app. Você pode preencher normalmente."}
+        </span>
+        {app.state === "failed" ? (
+          <button type="button" className="pat-link" onClick={onRetry}>
+            Ler a vistoria do app de novo
+          </button>
+        ) : null}
+      </div>
+    );
+  }
+  const { completedAt, responsibleName } = app.suggestion.origin;
+  return (
+    <div className="recepcao__origem" role="group" aria-label="Respostas da vistoria do app">
+      <span>
+        <b>{`Vistoria do app, ${completedAt ? formatDateTime(completedAt) : "data não informada"}, por ${responsibleName ?? "autor não identificado"}.`}</b>{" "}
+        {hasAnswers ? "Confira no veículo antes de copiar. Pintura e objetos internos não vêm do app." : "Ela não trouxe resposta para estes campos."}
+      </span>
+      {empty.length > 0 ? (
+        <Button type="button" size="sm" variant="secondary" disabled={disabled} onClick={() => onUseAll(empty)}>
+          Usar todas nos campos vazios
+        </Button>
+      ) : null}
+    </div>
+  );
+}
+
 function ReceptionFieldRow({
   field,
   value,
@@ -736,6 +846,11 @@ function ReceptionFieldRow({
   onLeave,
   onQuickAnswer,
   onUseStored,
+  app,
+  confirming,
+  onUseApp,
+  onConfirmApp,
+  onKeep,
 }: {
   readonly field: ReceptionFieldSpec;
   readonly value: string;
@@ -746,6 +861,11 @@ function ReceptionFieldRow({
   readonly onLeave: () => void;
   readonly onQuickAnswer: () => void;
   readonly onUseStored: () => void;
+  readonly app: FieldSuggestion | undefined;
+  readonly confirming: boolean;
+  readonly onUseApp: () => void;
+  readonly onConfirmApp: () => void;
+  readonly onKeep: () => void;
 }) {
   const id = `recepcao-${field.key}`;
   const shared = {
@@ -805,6 +925,45 @@ function ReceptionFieldRow({
           <button type="button" className="pat-link" onClick={onUseStored}>
             Usar este
           </button>
+        </div>
+      ) : null}
+      {app ? (
+        <div className="recepcao__app">
+          {confirming && !disabled && value.trim() && !sameAsSuggestion(field.key, value, app.value) ? (
+            <div className="recepcao__troca" role="group" aria-label={`Trocar ${field.label}?`}>
+              <p>
+                <span>No campo</span>
+                <b>{value}</b>
+              </p>
+              <p>
+                <span>No app</span>
+                <b>{app.value}</b>
+              </p>
+              <div>
+                <Button type="button" size="sm" variant="secondary" autoFocus onClick={onKeep}>
+                  Manter o que está
+                </Button>
+                <Button type="button" size="sm" onClick={onConfirmApp}>
+                  Trocar pela do app
+                </Button>
+              </div>
+            </div>
+          ) : (
+            <>
+              <span>
+                No app: <b>{app.value}</b>
+              </span>
+              {app.blocked ? (
+                <span>{app.blocked}</span>
+              ) : sameAsSuggestion(field.key, value, app.value) ? (
+                <span>Já está no campo</span>
+              ) : disabled ? null : (
+                <button type="button" className="recepcao__pronta" onClick={onUseApp} aria-label={`Usar resposta do app: ${field.label}`}>
+                  Usar resposta do app
+                </button>
+              )}
+            </>
+          )}
         </div>
       ) : null}
     </div>

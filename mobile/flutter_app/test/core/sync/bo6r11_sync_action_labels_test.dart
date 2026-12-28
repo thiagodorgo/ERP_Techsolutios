@@ -8,6 +8,7 @@ const _allTypes = <String>{
   WorkOrderSyncActionTypes.approvalRequest,
   WorkOrderSyncActionTypes.evidenceAttach,
   WorkOrderSyncActionTypes.unableToStart,
+  WorkOrderSyncActionTypes.yardArrival,
   WorkOrderSyncActionTypes.assign,
   ...ExpenseSyncActionTypes.supported,
   ChecklistSyncActionTypes.runCreate,
@@ -35,8 +36,8 @@ String _humanize(String type) => type
     .join(' ');
 
 void main() {
-  test('l1 os 28 tipos têm rótulo próprio sem verbos técnicos em inglês', () {
-    expect(_allTypes, hasLength(28));
+  test('l1 os 29 tipos têm rótulo próprio sem verbos técnicos em inglês', () {
+    expect(_allTypes, hasLength(29));
     for (final type in _allTypes) {
       final label = syncActionLabel(type);
       expect(label, isNot(_humanize(type)), reason: type);

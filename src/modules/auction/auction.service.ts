@@ -42,6 +42,8 @@ import { createMemoryNotificationService as createMemoryRecipientNotificationSer
 import type { CreateNotificationInput } from "../notifications/notification.types.js";
 import {
   AuctionError,
+  AuctionLotsNotEligibleError,
+  type AuctionLotRejection,
   RECYCLABLE_CLASSIFICATIONS,
   type AuctionClassification,
   type AuctionEdict,
@@ -570,7 +572,6 @@ export class AuctionService {
     if (lotCustodyGap) {
       throw new AuctionError(409, "AUCTION_GUARD_FAILED", lotCustodyGap, "Custody documentation is incomplete for auction lotting.");
     }
-    await this.assertDebtsNotSettled(actor.tenantId, normalizedId, "auction_debts_settled", actor.userId);
     const snapshot = await this.repository.lotAuctionAtomic({
       tenantId: actor.tenantId,
       processId: normalizedId,
@@ -578,7 +579,7 @@ export class AuctionService {
       roundNumber,
       actorId: actor.userId,
       occurredAt: new Date(),
-    });
+    }, () => this.assertDebtsNotSettled(actor.tenantId, normalizedId, "auction_debts_settled", actor.userId));
     return this.toView(snapshot);
   }
 
@@ -657,6 +658,7 @@ export class AuctionService {
       saleStopAt,
       actorId: actor.userId,
       occurredAt: saleOccurredAt,
+      checkLegalRestrictions: eventId === undefined,
     }, this.closeDailies, (result) => {
       if (result.errors > 0) throw saleDailiesUnpostable();
     });
@@ -2058,6 +2060,7 @@ export class AuctionEventService {
     }
 
     const newProcessIds: string[] = [];
+    const rejected: AuctionLotRejection[] = [];
     for (const pid of processIds) {
       const activeLot = await this.repository.findActiveLotForProcess(actor.tenantId, pid);
       if (activeLot?.eventId === event.id) continue;
@@ -2085,10 +2088,15 @@ export class AuctionEventService {
         if (candidate.hasActiveRelease) reasons.push("release_in_progress");
       }
       if (reasons.length > 0) {
-        throw new AuctionError(422, "AUCTION_INVALID", "process_not_eligible", `Process ${pid} is not eligible: ${reasons.join(", ")}.`);
+        if (single) {
+          throw new AuctionError(422, "AUCTION_INVALID", "process_not_eligible", `Process ${pid} is not eligible: ${reasons.join(", ")}.`);
+        }
+        rejected.push({ process_id: pid, reasons });
+        continue;
       }
       newProcessIds.push(pid);
     }
+    if (rejected.length > 0) throw new AuctionLotsNotEligibleError(rejected);
 
     // Coleta snapshots de saldo para todos os processos (paralelo limitado ao batch)
     const snapMap = new Map<string, { balanceSnapshot: string; balanceAsOf: string; balanceAsOfSource: string }>();

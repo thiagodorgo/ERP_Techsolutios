@@ -1,7 +1,12 @@
 import { createHash } from "node:crypto";
 
 import type { LegacyArchiveJsonValue } from "../legacy-archive/legacy-archive.types.js";
-import { isLegacyAuthorityUser } from "./legacy-permission-mapping.js";
+import {
+  isIssuedLegacyPermissionMapping,
+  isLegacyAuthorityUser,
+  normalizeLegacyProfileKey,
+  type LegacyPermissionMapping,
+} from "./legacy-permission-mapping.js";
 
 export const LEGACY_USER_COLUMNS = [
   "us_id", "us_cod", "us_nome", "us_email", "us_status", "us_fantasia", "us_id_depto",
@@ -25,7 +30,7 @@ export type LegacyUserContext = {
   readonly businessTimeZone: string;
   readonly activityEvidence?: { readonly occurredAt: Date; readonly sourceRef: string; readonly unambiguous: boolean };
   readonly organizationMapping?: { readonly version: string; readonly approvedByRole: "group_admin"; readonly bothCompaniesResolved: boolean };
-  readonly permissionMappingResolved: boolean;
+  readonly permissionMapping: LegacyPermissionMapping;
   readonly operationalScopeResolved: boolean;
   readonly duplicateNormalizedEmail?: boolean;
 };
@@ -41,6 +46,12 @@ export type LegacyUserDecision = {
   readonly lastActivityAt: Date | null;
   readonly activitySourceRef: string | null;
   readonly organizationMappingVersion: string | null;
+  readonly legacyProfileKey: string | null;
+  readonly permissionMappingVersion: LegacyPermissionMapping["version"];
+  readonly permissionMappingIssue: LegacyPermissionMapping["issue"];
+  readonly withheldCapabilities: LegacyPermissionMapping["withheldCapabilities"];
+  readonly mappedRoleKeys: LegacyPermissionMapping["roleKeys"];
+  readonly mappedPermissionKeys: LegacyPermissionMapping["permissionKeys"];
   readonly historicalPayload: Readonly<Record<string, LegacyArchiveJsonValue>>;
 };
 
@@ -80,6 +91,11 @@ export function reconcileLegacyUser(row: LegacyUserRow, context: LegacyUserConte
       && context.organizationMapping.version.trim(),
   );
   const organizationVersion = organizationMappingApproved ? context.organizationMapping!.version.trim() : null;
+  const mapping = context.permissionMapping;
+  const issuedMapping = isIssuedLegacyPermissionMapping(mapping) ? mapping : undefined;
+  const ownMapping = issuedMapping && permissionMappingMatchesRow(row, sourceKey, issuedMapping) ? issuedMapping : undefined;
+  const accepted = permissionMappingAccepted(row, sourceKey, mapping);
+  const permissionMappingIssue = ownMapping ? ownMapping.issue : issuedMapping ? "mapping_row_mismatch" : "map_not_validated";
   const base = {
     sourceKey,
     name,
@@ -88,6 +104,12 @@ export function reconcileLegacyUser(row: LegacyUserRow, context: LegacyUserConte
     lastActivityAt: activity?.unambiguous && activitySourceRef ? activity.occurredAt : null,
     activitySourceRef,
     organizationMappingVersion: organizationVersion,
+    legacyProfileKey: normalizeLegacyProfileKey(row.us_nivel),
+    permissionMappingVersion: ownMapping?.version ?? null,
+    permissionMappingIssue,
+    withheldCapabilities: ownMapping?.withheldCapabilities ?? [],
+    mappedRoleKeys: accepted ? mapping.roleKeys : [],
+    mappedPermissionKeys: accepted ? mapping.permissionKeys : [],
     historicalPayload: toHistoricalPayload(row),
   } as const;
 
@@ -106,8 +128,10 @@ export function reconcileLegacyUser(row: LegacyUserRow, context: LegacyUserConte
   if (authority && !historical && !recent) {
     return decision(base, "authority_review", "authority_without_recent_proof", "review_authority_individually");
   }
-  if (!blockedAuthority && !context.permissionMappingResolved) {
-    return decision(base, "permission_pending", "permission_mapping_unresolved", "review_permissions");
+  if (!permissionMappingAccepted(row, sourceKey, context.permissionMapping)) {
+    if (!blockedAuthority) {
+      return decision(base, "permission_pending", "permission_mapping_unresolved", "review_permissions");
+    }
   }
   if (!blockedAuthority && !context.operationalScopeResolved) {
     return decision(base, "scope_pending", "operational_scope_unresolved", "review_operational_scope");
@@ -119,6 +143,19 @@ export function reconcileLegacyUser(row: LegacyUserRow, context: LegacyUserConte
     return decision(base, "blocked_historical", "outside_activity_window", "request_reactivation_review");
   }
   return decision(base, "awaiting_invitation", "eligible_recent_activity", "invite_in_m11_05");
+}
+
+function permissionMappingAccepted(row: LegacyUserRow, sourceKey: string, mapping: unknown): boolean {
+  return isIssuedLegacyPermissionMapping(mapping)
+    && mapping.resolved === true
+    && mapping.roleKeys.length > 0
+    && permissionMappingMatchesRow(row, sourceKey, mapping);
+}
+
+function permissionMappingMatchesRow(row: LegacyUserRow, sourceKey: string, mapping: LegacyPermissionMapping): boolean {
+  return mapping.sourceKey === sourceKey
+    && mapping.legacyProfileKey === normalizeLegacyProfileKey(row.us_nivel)
+    && mapping.userKind === (isLegacyAuthorityUser(row) ? "authority" : "company");
 }
 
 export function reconcileLegacyUsers(

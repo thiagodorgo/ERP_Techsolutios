@@ -88,6 +88,7 @@ function decision(textVersion: string, offsetMs = 1_000): Record<string, unknown
 async function createProfile(harness: Harness, userId: string, trackingConsent: boolean): Promise<string> {
   const response = await harness.request("/api/v1/operator-profiles", harness.admin, "POST", {
     user_id: userId,
+    full_name: "Pessoa Operadora", phone: "11999990000",
     tracking_consent: trackingConsent,
   });
   assert.equal(response.status, 201, JSON.stringify(response.body));

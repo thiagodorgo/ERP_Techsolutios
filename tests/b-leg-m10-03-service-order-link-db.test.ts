@@ -51,6 +51,62 @@ if (!databaseUrl) {
       process(yard1.id), process(yard1.id), process(yard1.id, "ACTIVE_CUSTODY"), process(yard2.id), process(null),
       os(yard1.id), os(yard1.id), os(yard2.id), os(null), os(null, b.tenantId),
     ]);
+    await t.test("T-B-OPTIONS: opcoes respeitam patio, vinculo e estado", async () => {
+      const [target, occupied, valid, used, wrongYard, incomplete] = await Promise.all([
+        process(yard1.id), process(yard1.id), os(yard1.id), os(yard1.id), os(yard2.id), os(yard1.id),
+      ]);
+      await admin.workOrder.update({ where: { id: incomplete.id }, data: { status: "open" } });
+      assert.equal((await put(tokenYard, occupied.id, used.id)).status, 200);
+      const get = (id: string, suffix = "") => requestJson(h!.baseUrl, `/api/v1/impound-processes/${id}/service-order-link/options${suffix}`, { headers: portador(tokenYard) });
+      const result = await get(target.id, `?search=${encodeURIComponent(valid.code)}&limit=1`);
+      assert.equal(result.status, 200, JSON.stringify(result.body));
+      assert.deepEqual(result.body.data.map((row: { id: string }) => row.id), [valid.id]);
+      assert.deepEqual(Object.keys(result.body.data[0]).sort(), ["code", "completedAt", "id", "vehicleLabel"]);
+      for (const order of [used, wrongYard, incomplete]) {
+        const filtered = await get(target.id, `?search=${encodeURIComponent(order.code)}`);
+        assert.deepEqual(filtered.body.data, []);
+      }
+      assert.equal((await get(randomUUID())).status, 404);
+      assert.equal((await get(pOther.id)).status, 404);
+      assert.equal((await put(tokenYard, target.id, valid.id)).status, 200);
+    });
+    await t.test("T-B-OPTIONS-PAGINA: pagina e busca passam das 500 e nao cruzam patio, organizacao nem perfil sem permissao", async () => {
+      const yard3 = await admin.yard.create({ data: { tenant_id: a.tenantId, branch_id: branch, name: "Pátio 3", address: "Rua 3" } });
+      const only3 = await novoUsuario(h!, a.tenantId, "link-patio3", "manager");
+      const semEscrita = await novoUsuario(h!, a.tenantId, "link-consulta", "consulta_vinculo");
+      await admin.userAccessScope.createMany({ data: [only3, semEscrita].map((item) => ({ tenant_id: a.tenantId, user_id: item.userId, scope_type: "YARD" as const, yard_id: yard3.id, created_by: a.userId, updated_by: a.userId })) });
+      const role = await admin.role.findFirstOrThrow({ where: { tenant_id: a.tenantId, key: "consulta_vinculo" } });
+      await admin.rolePermission.create({ data: { role_id: role.id, permission_id: (await ensurePermission(admin, "impound:read")).id } });
+      const old = (day: number, plate?: string) => admin.workOrder.create({ data: { tenant_id: a.tenantId, code: randomUUID(), title: "Remoção", status: "completed", yard_id: yard3.id, service_catalog_id: catalog.id,
+        completed_at: new Date(Date.UTC(2020, 0, day)), ...(plate ? { service_details: { plate } } : {}) } });
+      const [newest, middle, oldest] = [await old(3), await old(2), await old(1, "QWE-4R56")];
+      // 520 concluídas mais recentes no MESMO pátio, sem perfil de custódia: o PUT recusa, então nenhuma aparece.
+      await admin.workOrder.createMany({ data: Array.from({ length: 520 }, () => ({ tenant_id: a.tenantId, code: randomUUID(), title: "Outro serviço", status: "completed", yard_id: yard3.id, completed_at: new Date(Date.UTC(2026, 0, 1)) })) });
+      const target = await process(yard3.id);
+      const token3 = (await entrar(h!, { tenantId: a.tenantId, email: only3.email, password: only3.password })).accessToken;
+      const tokenRead = (await entrar(h!, { tenantId: a.tenantId, email: semEscrita.email, password: semEscrita.password })).accessToken;
+      const tokenB = (await entrar(h!, { tenantId: b.tenantId, email: b.email, password: b.password })).accessToken;
+      const get = (token: string, id: string, suffix = "") => requestJson(h!.baseUrl, `/api/v1/impound-processes/${id}/service-order-link/options${suffix}`, { headers: portador(token) });
+      const ids = (result: { body: { data: Array<{ id: string }> } }) => result.body.data.map((row) => row.id);
+      const all = await get(token3, target.id);
+      assert.equal(all.status, 200, JSON.stringify(all.body));
+      assert.deepEqual(ids(all), [newest.id, middle.id, oldest.id]);
+      assert.deepEqual(all.body.pagination, { limit: 50, offset: 0, total: 3 });
+      const second = await get(token3, target.id, "?limit=1&offset=1");
+      assert.deepEqual([ids(second), second.body.pagination], [[middle.id], { limit: 1, offset: 1, total: 3 }]);
+      for (const typed of [oldest.code, "qwe-4r56"]) assert.deepEqual(ids(await get(token3, target.id, `?search=${encodeURIComponent(typed)}`)), [oldest.id], typed);
+      // Quem alcança a organização inteira vê também a OS sem pátio (o PUT a aceita), nunca a de outro pátio nem a da outra
+      // organização; quem é de outro pátio ou de outra organização não vê nem o processo.
+      const wide = await get(tokenOrg, target.id);
+      assert.deepEqual([...ids(wide)].sort(), [newest.id, middle.id, oldest.id, orderNone.id].sort());
+      assert.equal(wide.body.pagination.total, 4);
+      for (const token of [tokenYard, tokenB]) {
+        const hidden = await get(token, target.id);
+        assert.deepEqual([hidden.status, hidden.body.error?.reason], [404, "not_found"], JSON.stringify(hidden.body));
+      }
+      assert.equal((await get(tokenRead, target.id)).status, 403);
+      assert.equal((await put(token3, target.id, oldest.id)).status, 200);
+    });
     await t.test("usuario com impound:update vincula no proprio patio e recebe 404 no outro patio", async () => {
       const [dentro, fora, ordemDentro, ordemFora] = await Promise.all([
         process(yard1.id), process(yard2.id), os(yard1.id), os(yard2.id),

@@ -1,9 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readFileSync } from "node:fs";
+import type { LegacyImportBatch } from "@prisma/client";
+import { LegacyImportBatchRunner, type RunLegacyImportInput } from "../src/modules/legacy-import/import-batch.runner.js";
 import { archiveLegacyM06 } from "../src/modules/legacy-import/importers/m06.import.js";
-import type { LegacyHistoricalRecordInput } from "../src/modules/legacy-import/legacy-import.types.js";
+import { compileLegacyColumnPlan } from "../src/modules/legacy-import/legacy-column-plan.js";
+import type { LegacyHistoricalRecordInput, LegacyImportRepository } from "../src/modules/legacy-import/legacy-import.types.js";
 import type { LegacyImportIssueDraft } from "../src/modules/legacy-import/legacy-import-issues.types.js";
+import { InMemoryLegacyReconciliationRepository } from "../src/modules/legacy-import/reconciliation.repository.js";
+import { LegacyReconciliationService } from "../src/modules/legacy-import/reconciliation.service.js";
 
 const inventory = readFileSync("docs/migracao-legado/esquema-esperado.csv", "utf8").split(/\r?\n/).map(line => line.split(";"))
   .filter(([t, , m]) => m === "M06" && ["leilao_nome", "leilao_classificacao", "leilao_veiculos", "classificacao_veiculos"].includes(t!))
@@ -60,4 +65,121 @@ test("M06 fotografa itens por veículo e envia item órfão à espera", async ()
   assert.equal(records.length, 1);
   assert.deepEqual(records[0]!.payload.veiculos_itens, [{ vei_id: "10", vei_travado: "2020-01-02" }]);
   assert.ok(issues.some(issue => issue.sourceTable === "veiculos_itens" && issue.issueCode === "AUC_LOTE_SEM_PROCESSO"));
+});
+
+test("M06 publica as quatro classes por fonte e mantém o retrato no replay", async () => {
+  const tenantId = "00000000-0000-4000-8000-000000000001";
+  const batchId = "00000000-0000-4000-8000-000000000002";
+  const branchId = "00000000-0000-4000-8000-000000000003";
+  const actorUserId = "00000000-0000-4000-8000-000000000004";
+  const columns = compileLegacyColumnPlan(readFileSync("docs/migracao-legado/inventario-esquema-m14.csv", "utf8")
+    .trimEnd().split(/\r?\n/).slice(1).map((line) => {
+      const [itemId, , , description, , usage] = line.split(";");
+      return { itemId: itemId!, description: description!, usage: usage! };
+    }));
+  const tables = [...new Set(columns.map(({ table }) => table))].map((name) => ({
+    name, keyColumns: [columns.find(({ table }) => table === name)!.column], rows: [],
+  }));
+  const row = (table: string, fields: Record<string, unknown>) => ({
+    ...Object.fromEntries(inventory.filter(({ itemId }) => itemId.startsWith(`${table}.`))
+      .map(({ itemId }) => [itemId.split(".")[1], null])),
+    ...fields,
+  });
+  const event = (id: string, date: string | null, deleted = "N") => row("leilao_nome", {
+    le_id: id, le_empresa: "1", le_nome: "NOME-SINTETICO-PRIVADO", le_data: date, le_apagado: deleted,
+  });
+  const input = {
+    tenantId, actorUserId, sourceSystem: "synthetic", sourceSnapshot: "fixture", extractorVersion: "v1",
+    transformerVersion: "v1", dictionaryVersion: "v1", scope: "archive", columns, tables,
+    manifest: Object.fromEntries(tables.map(({ name }) => [name, 0])),
+    sourceOrganizationMapVersion: "fixture-v1", sourceOrganizationMap: { "1": branchId },
+    m06Projection: {
+      inventory,
+      rows: {
+        leilao_nome: [event("ID-ATIVO", "2026-01-02"), event("ID-HISTORICO", "2026-01-02", "S"), event("ID-SEM-DATA", null)],
+        leilao_classificacao: [row("leilao_classificacao", { lc_id: "ID-CLASSIFICACAO" })],
+        leilao_veiculos: [row("leilao_veiculos", { lv_id: "ID-LOTE", lv_id_veic: "ID-VEICULO" })],
+      },
+      vehicleItems: [
+        { vei_id: "ID-ITEM", vei_id_veic: "ID-VEICULO", vei_travado: "2020-01-02" },
+        { vei_id: "ID-ORFAO", vei_id_veic: "ID-AUSENTE", vei_travado: null },
+      ],
+    },
+  } satisfies RunLegacyImportInput;
+
+  const results = new InMemoryLegacyReconciliationRepository();
+  const reconciliation = new LegacyReconciliationService(results);
+  const records = new Set<string>();
+  let archived = 0;
+  let batch: LegacyImportBatch = {
+    id: batchId, tenant_id: tenantId, source_snapshot: input.sourceSnapshot, extractor_version: input.extractorVersion,
+    transformer_version: input.transformerVersion, dictionary_version: input.dictionaryVersion, scope: input.scope,
+    source_organization_map_version: input.sourceOrganizationMapVersion, state: "planned", checkpoint: null,
+    rows_read: 0n, rows_written: 0n, rows_held: 0n, rows_skipped_structure_only: 0n,
+    started_at: null, finished_at: null, operator_id: null, created_by: null, updated_by: null,
+    created_at: new Date(), updated_at: new Date(),
+  };
+  const repository = {
+    m06Reconciliation: reconciliation,
+    createBatch: async () => batch,
+    findBatch: async () => batch,
+    listTenantBranches: async () => [{ id: branchId, kind: "FILIAL", status: "active" }],
+    readLegacyImportBranchBinding: async () => null,
+    countOpenBlockingIssues: async () => 0,
+    commitTable: async () => ({ batch, records: [] }),
+    resumeBatch: async (_tenant, _batchId, { checkpoint, state }) => {
+      batch = { ...batch, checkpoint: checkpoint as LegacyImportBatch["checkpoint"], state };
+      return batch;
+    },
+    projectM06Archive: async (_tenant, projection) => {
+      const result = await archiveLegacyM06(projection, {
+        archive: async ({ sourceKey }) => {
+          const created = !records.has(sourceKey);
+          records.add(sourceKey);
+          return created;
+        },
+        projectEvent: async () => {},
+        hold: async () => {},
+        hasMap: async () => false,
+      });
+      archived = result.archived;
+      return result;
+    },
+  } satisfies Partial<LegacyImportRepository>;
+  const runner = new LegacyImportBatchRunner(repository as LegacyImportRepository);
+  await assert.rejects(runner.run({ ...input, m05PresentationsProjection: {} }),
+    /legacy_m06_reconciliation_requires_separate_batch/);
+  assert.equal(records.size, 0);
+  assert.deepEqual(await results.list(tenantId, batchId), []);
+  assert.equal((await runner.run(input)).state, "done");
+  assert.equal(archived, 5);
+  const saved = await results.list(tenantId, batchId);
+  assert.equal(saved.length, 5);
+  const counts = saved.find(({ dimension }) => dimension === "counts")!;
+  assert.equal(counts.generated_by, actorUserId);
+  assert.equal(counts.status, "ready");
+  const result = counts.result as { data: {
+    tables: { sourceTable: string; sourceCount: number; preservedCount: number; heldCount: number; closed: boolean }[];
+    closedTables: number; missingKeys: number; unexpectedKeys: number;
+  }; blockers: unknown[] };
+  assert.equal(result.data.tables.length, 20);
+  assert.equal(result.data.closedTables, 20);
+  assert.equal(result.data.missingKeys, 0);
+  assert.equal(result.data.unexpectedKeys, 0);
+  assert.deepEqual(result.blockers, []);
+  assert.deepEqual(Object.fromEntries(result.data.tables.filter(({ sourceCount }) => sourceCount > 0)
+    .map(({ sourceTable, sourceCount, preservedCount, heldCount }) => [sourceTable, [sourceCount, preservedCount, heldCount]])), {
+    "m06:leilao_nome:trabalho": [1, 1, 0],
+    "m06:leilao_nome:historico": [1, 1, 0],
+    "m06:leilao_nome:espera": [1, 0, 1],
+    "m06:leilao_classificacao:acervo": [1, 1, 0],
+    "m06:leilao_veiculos:espera": [1, 0, 1],
+    "m06:veiculos_itens:acervo": [1, 1, 0],
+    "m06:veiculos_itens:espera": [1, 0, 1],
+  });
+  assert.doesNotMatch(JSON.stringify(saved.map(({ result }) => result)), /ID-|NOME-SINTETICO-PRIVADO|2020-01-02|sourceKeys|heldKeys|payload/);
+
+  assert.equal((await runner.run({ ...input, existingBatchId: batchId })).state, "done");
+  assert.equal(archived, 0);
+  assert.deepEqual(await results.list(tenantId, batchId), saved);
 });

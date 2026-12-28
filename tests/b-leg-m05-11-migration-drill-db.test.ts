@@ -38,12 +38,21 @@ if (!connectionString) {
     ]);
     const definitions = await db.$queryRawUnsafe<Array<{ name: string; definition: string }>>(
       `SELECT conname name, pg_get_constraintdef(oid) definition FROM pg_constraint
-       WHERE conname = ANY(ARRAY['billing_provider_tariffs_percentage_rate_check','billing_provider_reconciliations_ledger_id_fkey','impound_payment_ledger_parts_tenant_id_ledger_id_fkey']) ORDER BY conname`,
+       WHERE conname = ANY(ARRAY[
+         'billing_provider_tariffs_percentage_rate_check',
+         'billing_provider_reconciliations_tenant_id_ledger_id_fkey',
+         'billing_provider_reconciliations_ledger_id_fkey',
+         'impound_payment_ledger_parts_tenant_id_ledger_id_fkey'
+       ]) ORDER BY conname`,
     );
-    assert.equal(definitions.length, 3);
     const byName = Object.fromEntries(definitions.map(({ name, definition }) => [name, definition]));
+    assert.equal(Object.hasOwn(byName, "billing_provider_reconciliations_ledger_id_fkey"), false);
+    assert.equal(definitions.length, 3);
     assert.match(byName.billing_provider_tariffs_percentage_rate_check!, /percentage_rate_micros.*< 100000000/);
-    assert.match(byName.billing_provider_reconciliations_ledger_id_fkey!, /FOREIGN KEY \(ledger_id\).*ON DELETE RESTRICT/);
+    assert.equal(
+      byName.billing_provider_reconciliations_tenant_id_ledger_id_fkey,
+      "FOREIGN KEY (tenant_id, ledger_id) REFERENCES impound_payment_ledgers(tenant_id, id) ON UPDATE CASCADE ON DELETE RESTRICT",
+    );
     assert.match(byName.impound_payment_ledger_parts_tenant_id_ledger_id_fkey!, /FOREIGN KEY \(tenant_id, ledger_id\).*ON DELETE RESTRICT/);
   });
 }

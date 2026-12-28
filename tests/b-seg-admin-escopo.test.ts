@@ -52,7 +52,7 @@ async function montar() {
     undefined,
     async () => undefined,
   );
-  return { core, registry, platform, store, groupsRepository };
+  return { core, registry, platform, store, groupsRepository, groups, organizations };
 }
 
 const escopos = async (tenantId: string, userId: string) =>
@@ -74,7 +74,7 @@ async function comServidor(core: MemoryCoreSaasAdapter, run: (baseUrl: string) =
 }
 
 test("B-SEG-ADMIN-ESCOPO CA-01 em memória: o primeiro administrador nasce com a organização inteira, nos dois caminhos", async () => {
-  const { core, platform, registry, groupsRepository } = await montar();
+  const { core, platform, registry, groupsRepository, groups, organizations, store } = await montar();
 
   const comAdmin = await platform.createTenant(
     { name: "Filial Um", group: { name: "Grupo Um" }, admin: { name: "Admin Um", email: "um@example.invalid" } },
@@ -85,19 +85,34 @@ test("B-SEG-ADMIN-ESCOPO CA-01 em memória: o primeiro administrador nasce com a
   assert.ok(adminUm);
   assert.deepEqual(await escopos(comAdmin.organization.id, adminUm.id), ["ORGANIZATION"]);
 
-  const legacy = await groupsRepository.createGroup({ name: "Grupo Dois", notes: null, createdBy: null });
-  const semAdmin = await platform.createTenant({ name: "Filial Dois", group: { id: legacy.id } }, PLATAFORMA);
-  const { user: adminDois } = await platform.createTenantAdminUser(
-    semAdmin.organization.id,
-    { name: "Admin Dois", email: "dois@example.invalid" },
+  const grupoExistente = await groupsRepository.createGroup({ name: "Grupo Dois", notes: null, createdBy: null });
+  const filialDois = await platform.createTenant(
+    { name: "Filial Dois", group: { id: grupoExistente.id }, admin: { name: "Admin Dois", email: "dois@example.invalid" } },
     PLATAFORMA,
   );
-  assert.deepEqual(await escopos(semAdmin.organization.id, adminDois.id), ["ORGANIZATION"]);
+  assert.equal(filialDois.provisioning.admin.status, "done");
+  assert.equal(filialDois.organization.group?.id, grupoExistente.id);
+  const [adminDois] = registry.listUsersForTenant(filialDois.organization.id);
+  assert.ok(adminDois);
+  assert.deepEqual(await escopos(filialDois.organization.id, adminDois.id), ["ORGANIZATION"]);
+
+  // O cadastro antigo já existia sem admin antes de receber o primeiro pela porta avulsa.
+  const grupoLegado = await groupsRepository.createGroup({ name: "Grupo Legado", notes: null, createdBy: null });
+  const { organization: legada } = await organizations.create({ name: "Filial Legada", group: null, actorUserId: PLATAFORMA });
+  store.saveTenant({ id: legada.id, name: legada.name, status: "active", modules: [], createdAt: legada.createdAt });
+  await groups.addMember(grupoLegado.id, { tenantId: legada.id, actorId: PLATAFORMA });
+  const { user: adminLegado } = await platform.createTenantAdminUser(
+    legada.id,
+    { name: "Admin Legado", email: "legado@example.invalid", accessScope: "ORGANIZATION" },
+    PLATAFORMA,
+  );
+  assert.deepEqual(await escopos(legada.id, adminLegado.id), ["ORGANIZATION"]);
 
   await comServidor(core, async (baseUrl) => {
     for (const [tenantId, adminId] of [
       [comAdmin.organization.id, adminUm.id],
-      [semAdmin.organization.id, adminDois.id],
+      [filialDois.organization.id, adminDois.id],
+      [legada.id, adminLegado.id],
     ] as const) {
       const alvo = registry.createUser({
         tenantId,
@@ -128,8 +143,13 @@ test("B-SEG-ADMIN-ESCOPO CA-02 em memória: só o primeiro ativo, só pelo conso
   const [primeiro] = registry.listUsersForTenant(tenantId);
   assert.ok(primeiro);
 
-  const segundo = await platform.createTenantAdminUser(tenantId, { name: "Admin B", email: "b@example.invalid" }, PLATAFORMA);
-  assert.deepEqual(await escopos(tenantId, segundo.user.id), [], "já há quem defina o alcance do segundo");
+  await assert.rejects(
+    platform.createTenantAdminUser(tenantId, { name: "Admin B", email: "b@example.invalid" }, PLATAFORMA),
+    (error: unknown) => (error as { reason?: string }).reason === "access_scope_required",
+  );
+  assert.equal(registry.listUsersForTenant(tenantId).length, 1);
+  const segundo = await platform.createTenantAdminUser(tenantId, { name: "Admin B", email: "b@example.invalid", accessScope: "ORGANIZATION" }, PLATAFORMA);
+  assert.deepEqual(await escopos(tenantId, segundo.user.id), ["ORGANIZATION"]);
 
   // Pela rota da organização, o campo do corpo é ignorado — com alcance total já concedido e também sem ninguém com ele.
   await comServidor(core, async (baseUrl) => {
@@ -152,7 +172,7 @@ test("B-SEG-ADMIN-ESCOPO CA-02 em memória: só o primeiro ativo, só pelo conso
     tenantId, userId: primeiro.id, actorUserId: primeiro.id, scopes: [{ scopeType: "ORGANIZATION", resourceId: null }],
   });
   registry.updateUser({ tenantId, userId: primeiro.id, status: "inactive" });
-  const terceiro = await platform.createTenantAdminUser(tenantId, { name: "Admin C", email: "c@example.invalid" }, PLATAFORMA);
+  const terceiro = await platform.createTenantAdminUser(tenantId, { name: "Admin C", email: "c@example.invalid", accessScope: "ORGANIZATION" }, PLATAFORMA);
   assert.deepEqual(await escopos(tenantId, terceiro.user.id), ["ORGANIZATION"]);
 
   await assert.rejects(

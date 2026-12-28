@@ -159,3 +159,34 @@ test("T-NAC-02 HTTP | falha de rede e 5xx preservam resultado desconhecido sem r
   assert.deepEqual(logs.map(({ status }) => status), [null, 503]);
   assert.doesNotMatch(JSON.stringify(logs), /segredo|nota sigilosa|DPS1/);
 });
+
+test("consultas por chave | nota e eventos validam a chave, usam caminhos distintos e registram só metadados", async () => {
+  const key = "Ab1234567890".repeat(4) + "Z9";
+  const calls: NationalNfseTransportRequest[] = [];
+  const logs: NationalNfseHttpLogEntry[] = [];
+  const client = new NationalNfseHttpClient(async (request) => {
+    calls.push(request);
+    return new Response(calls.length === 1 ? "<nota/>" : "<eventos/>", { status: 200 });
+  }, { log: (entry) => logs.push(entry) });
+
+  for (const invalid of ["", "a".repeat(49), "a".repeat(51), "a".repeat(49) + "/"]) {
+    await assert.rejects(client.lookupByAccessKey(invalid), { kind: "invalid_access_key" });
+    await assert.rejects(client.lookupEventsByAccessKey(invalid), { kind: "invalid_access_key" });
+  }
+  assert.equal(calls.length, 0);
+  assert.equal(logs.length, 0);
+  assert.deepEqual(await client.lookupByAccessKey(key), { kind: "response", status: 200, body: "<nota/>" });
+  assert.deepEqual(await client.lookupEventsByAccessKey(key), { kind: "response", status: 200, body: "<eventos/>" });
+  assert.deepEqual(calls.map(({ method, url, body, redirect }) => ({ method, url, body, redirect })), [
+    { method: "GET", url: `https://sefin.nfse.gov.br/v2/nfse/${key}`, body: undefined, redirect: "manual" },
+    { method: "GET", url: `https://sefin.nfse.gov.br/v2/nfse/${key}/eventos`, body: undefined, redirect: "manual" },
+  ]);
+  assert.deepEqual(logs.map((entry) => entry.operation), ["lookup_nfse", "lookup_events"]);
+  for (const entry of logs) {
+    assert.deepEqual(Object.keys(entry).sort(), ["latencyMs", "operation", "requestId", "status"]);
+    assert.equal(entry.status, 200);
+    assert.ok(Number.isFinite(entry.latencyMs) && entry.latencyMs >= 0);
+    assert.match(entry.requestId, /^[0-9a-f-]{36}$/);
+    assert.doesNotMatch(JSON.stringify(entry), new RegExp(`${key}|https:|<nota|<eventos`));
+  }
+});

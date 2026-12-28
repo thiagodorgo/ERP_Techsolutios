@@ -64,6 +64,32 @@ export function m03SourceKey(row: LegacySourceRow, table: M03SourceTable): strin
 
 export const m03Cursor = (table: string, key: string) => JSON.stringify([table, key]);
 
+function isM03JsonMoneyNumber(value: unknown): boolean {
+  return typeof value === "number";
+}
+
+/** Medição do ensaio sobre as linhas extraídas, antes da composição. */
+export function diagnoseM03JsonMoneyNumbers(source: Pick<M03ArchiveSource, "inventory" | "rows">): {
+  readonly blocksExtractionAcceptance: boolean;
+  readonly counts: readonly { readonly table: M03SourceTable; readonly column: string; readonly count: number }[];
+} {
+  const moneyColumns = compileM03ColumnPlan(source.inventory)
+    .filter(({ destination }) => destination === "money_transport")
+    .sort((left, right) => left.itemId < right.itemId ? -1 : left.itemId > right.itemId ? 1 : 0);
+  const counts: { table: M03SourceTable; column: string; count: number }[] = [];
+
+  for (const { table, column } of moneyColumns) {
+    const sourceTable = table as M03SourceTable;
+    let count = 0;
+    for (const row of source.rows[sourceTable] ?? []) {
+      if (Object.hasOwn(row, column) && isM03JsonMoneyNumber(row[column])) count++;
+    }
+    if (count > 0) counts.push({ table: sourceTable, column, count });
+  }
+
+  return { blocksExtractionAcceptance: counts.length > 0, counts };
+}
+
 export function composeM03Archive(
   sourceSystem: string,
   source: M03ArchiveSource,
@@ -142,7 +168,7 @@ function transformM03Row(
         decimalToCents(typeof value === "string" ? value : undefined, column.itemId);
       } catch (error) {
         if (!(error instanceof Error) || !error.message.startsWith("legacy_money_")) throw error;
-        issue("MONEY_UNEXPLAINED", "blocking", typeof value === "number" ? name + ":json_number" : name);
+        issue("MONEY_UNEXPLAINED", "blocking", isM03JsonMoneyNumber(value) ? name + ":json_number" : name);
         return { ...column, destination: "historical_record" };
       }
     }

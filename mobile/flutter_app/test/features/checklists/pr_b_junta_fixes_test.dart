@@ -123,9 +123,15 @@ class _FakeRemoteApi implements ChecklistRemoteApi {
 }
 
 class _StatusUploadApi implements ChecklistAttachmentUploadApi {
-  _StatusUploadApi(this.status);
+  _StatusUploadApi(String status)
+    : _respond = (() => ChecklistAttachmentUploadResponse(
+        attachmentId: 'srv-att-1',
+        status: status,
+      ));
 
-  final String status;
+  _StatusUploadApi.failing(ApiError error) : _respond = (() => throw error);
+
+  final ChecklistAttachmentUploadResponse Function() _respond;
   ChecklistAttachmentUploadRequest? captured;
 
   @override
@@ -133,10 +139,7 @@ class _StatusUploadApi implements ChecklistAttachmentUploadApi {
     ChecklistAttachmentUploadRequest request,
   ) async {
     captured = request;
-    return ChecklistAttachmentUploadResponse(
-      attachmentId: 'srv-att-1',
-      status: status,
-    );
+    return _respond();
   }
 }
 
@@ -148,7 +151,9 @@ ChecklistRepository _repo({
 }) => ChecklistRepository(
   session: devBootstrapSession,
   syncQueue: queue,
-  actionFactory: SyncActionFactory(),
+  actionFactory: SyncActionFactory(
+    currentUserId: () => devBootstrapSession.user.userId,
+  ),
   localStore: store,
   remoteApi: remote,
   blobStore: blobStore,
@@ -166,7 +171,7 @@ MobileChecklistRun _localRun({required String localId, String? serverId}) =>
       workOrderId: 'wo-1',
       schemaVersion: 'v1',
       status: MobileChecklistRunStatus.inProgress,
-      executedByUserId: 'u-1',
+      executedByUserId: devBootstrapSession.user.userId,
       startedAt: DateTime.utc(2026, 8, 1),
       syncStatus: SyncStatus.pending,
       answers: const {},
@@ -463,13 +468,36 @@ void main() {
     });
   });
 
-  // ── 5. Foto: só apaga o blob quando stored (§B-108) ──────────────────────
-  group('5. blob preservado quando status != stored', () {
-    test('scan_failed → preserva blob + ref, uploadStatus failed', () async {
-      final store = _store();
-      final blobStore = InMemoryEvidenceBlobStore();
+  // ── 5. Foto: retenção dos bytes até o recibo do servidor (§B-108) ─────────
+  group('5. retenção do blob de foto de checklist', () {
+    const fieldId = 'f-photo';
+    const photoBytes = [0, 255, 42, 17];
+    late InMemoryChecklistLocalStore store;
+    late InMemoryEvidenceBlobStore blobStore;
+    late String runId;
+    late String blobRef;
+
+    Future<void> savePhoto(MobileChecklistRunKind kind) async {
+      runId = kind == MobileChecklistRunKind.delivery
+          ? 'clrun-e_1'
+          : 'clrun-c_1';
+      store = _store();
+      blobStore = InMemoryEvidenceBlobStore();
       await store.saveRun(
-        _localRun(localId: 'clrun-c_1', serverId: 'srv-run-1'),
+        MobileChecklistRun(
+          localId: runId,
+          serverId: 'srv-run-1',
+          tenantId: _tenant,
+          checklistId: 'cl-1',
+          workOrderId: 'wo-1',
+          schemaVersion: 'v1',
+          status: MobileChecklistRunStatus.inProgress,
+          kind: kind,
+          executedByUserId: 'u-1',
+          startedAt: DateTime.utc(2026, 8, 1),
+          syncStatus: SyncStatus.pending,
+          answers: const {},
+        ),
       );
       final repo = _repo(
         store: store,
@@ -478,64 +506,107 @@ void main() {
         blobStore: blobStore,
       );
       await repo.addAttachment(
-        runId: 'clrun-c_1',
-        fieldId: 'f-photo',
+        runId: runId,
+        fieldId: fieldId,
         fileName: 'foto.jpg',
         mimeType: 'image/jpeg',
-        bytes: Uint8List.fromList([5, 5, 5]),
+        bytes: Uint8List.fromList(photoBytes),
       );
-      final blobRef =
+      blobRef =
           (await store.loadAttachmentsPendingUpload()).single.localBlobRef!;
+      expect(await blobStore.load(blobRef), orderedEquals(photoBytes));
+    }
 
+    Future<ChecklistAttachmentUploadResult> upload(_StatusUploadApi api) async {
       final result = await ChecklistAttachmentUploadService(
         store: store,
         blobStore: blobStore,
-        api: _StatusUploadApi('scan_failed'),
+        api: api,
       ).uploadTenant(_tenant);
+      expect(api.captured?.bytes, orderedEquals(photoBytes));
+      return result;
+    }
+
+    for (final kind in [
+      MobileChecklistRunKind.collection,
+      MobileChecklistRunKind.delivery,
+    ]) {
+      group(kind.name, () {
+        setUp(() => savePhoto(kind));
+
+        for (final status in ['uploaded', 'stored']) {
+          test('$status → remove os bytes locais após o recibo', () async {
+            final result = await upload(_StatusUploadApi(status));
+
+            expect(await blobStore.load(blobRef), isNull);
+            expect(result.uploaded, hasLength(1));
+            expect(result.failed, isEmpty);
+            final saved = (await store.loadAttachments(runId, fieldId)).single;
+            expect(saved.localBlobRef, isNull);
+            expect(saved.uploadStatus, SyncStatus.synced);
+            expect(saved.serverId, 'srv-att-1');
+          });
+        }
+
+        final failures = [
+          (
+            name: 'rejected',
+            api: _StatusUploadApi('rejected'),
+            code: 'UPLOAD_REJECTED',
+          ),
+          (
+            name: 'erro de rede',
+            api: _StatusUploadApi.failing(const ApiNetworkError()),
+            code: 'NETWORK_ERROR',
+          ),
+          (
+            name: 'timeout',
+            api: _StatusUploadApi.failing(const ApiTimeoutError()),
+            code: 'NETWORK_ERROR',
+          ),
+        ];
+        for (final failure in failures) {
+          final name = failure.name;
+          test('$name → preserva exatamente os bytes locais', () async {
+            final result = await upload(failure.api);
+
+            expect(await blobStore.load(blobRef), orderedEquals(photoBytes));
+            expect(result.uploaded, isEmpty);
+            expect(result.failed, hasLength(1));
+            final saved = (await store.loadAttachments(runId, fieldId)).single;
+            expect(saved.localBlobRef, blobRef);
+            expect(saved.uploadStatus, SyncStatus.failed);
+            expect(saved.uploadErrorCode, failure.code);
+          });
+        }
+      });
+    }
+
+    test('scan_failed → preserva blob + ref, uploadStatus failed', () async {
+      await savePhoto(MobileChecklistRunKind.collection);
+      final result = await upload(_StatusUploadApi('scan_failed'));
 
       expect(result.uploaded, isEmpty);
       expect(result.failed, hasLength(1));
-      // Blob NÃO apagado e ref preservada.
-      expect(await blobStore.load(blobRef), isNotNull);
-      final saved = await store.loadAttachments('clrun-c_1', 'f-photo');
-      expect(saved.single.localBlobRef, blobRef);
-      expect(saved.single.uploadStatus, SyncStatus.failed);
-      expect(saved.single.uploadErrorCode, 'SCAN_FAILED');
+      expect(await blobStore.load(blobRef), orderedEquals(photoBytes));
+      final saved = (await store.loadAttachments(runId, fieldId)).single;
+      expect(saved.localBlobRef, blobRef);
+      expect(saved.uploadStatus, SyncStatus.failed);
+      expect(saved.uploadErrorCode, 'SCAN_FAILED');
     });
 
     test(
       'pending_review → preserva blob, uploadStatus pending (re-tenta)',
       () async {
-        final store = _store();
-        final blobStore = InMemoryEvidenceBlobStore();
-        await store.saveRun(
-          _localRun(localId: 'clrun-c_1', serverId: 'srv-run-1'),
-        );
-        final repo = _repo(
-          store: store,
-          queue: InMemorySyncQueueRepository(),
-          remote: _FakeRemoteApi(),
-          blobStore: blobStore,
-        );
-        await repo.addAttachment(
-          runId: 'clrun-c_1',
-          fieldId: 'f-photo',
-          fileName: 'foto.jpg',
-          mimeType: 'image/jpeg',
-          bytes: Uint8List.fromList([7, 7]),
-        );
-        final blobRef =
-            (await store.loadAttachmentsPendingUpload()).single.localBlobRef!;
+        await savePhoto(MobileChecklistRunKind.collection);
+        final result = await upload(_StatusUploadApi('pending_review'));
 
-        await ChecklistAttachmentUploadService(
-          store: store,
-          blobStore: blobStore,
-          api: _StatusUploadApi('pending_review'),
-        ).uploadTenant(_tenant);
-
-        expect(await blobStore.load(blobRef), isNotNull);
-        // pending → continua na fila de upload (nada perdido).
-        expect(await store.loadAttachmentsPendingUpload(), hasLength(1));
+        expect(result.uploaded, isEmpty);
+        expect(await blobStore.load(blobRef), orderedEquals(photoBytes));
+        final pending = await store.loadAttachmentsPendingUpload();
+        expect(pending, hasLength(1));
+        expect(pending.single.localBlobRef, blobRef);
+        expect(pending.single.uploadStatus, SyncStatus.pending);
       },
     );
   });

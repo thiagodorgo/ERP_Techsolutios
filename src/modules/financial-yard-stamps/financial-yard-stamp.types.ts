@@ -82,6 +82,13 @@ export type StoredStampBatch = {
   readonly items: readonly StoredStampItem[];
 };
 
+/** Resumo histórico. A contagem conserva todos os registros que chegaram a ser aplicados. */
+export type AppliedStampBatchSummary = Pick<StoredStampBatch, "id" | "mode" | "appliedAt"> & {
+  readonly status: Exclude<StampStatus, "draft">;
+  readonly appliedBy: string | null;
+  readonly countsByYard: ReadonlyArray<{ readonly yardId: string | null; readonly count: number }>;
+};
+
 /** Resultado do POST /batches (rascunho criado). */
 export type CreateBatchResult = {
   readonly batchId: string;

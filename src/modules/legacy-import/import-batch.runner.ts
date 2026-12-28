@@ -25,6 +25,7 @@ import {
   type LegacyM10Source,
 } from "./importers/m10.import.js";
 import { reconcileLegacySnapshot } from "./reconciliation.engine.js";
+import type { LegacyReconciliationSnapshot } from "./reconciliation.types.js";
 import { transformLegacyRow, type LegacySourceRow } from "./legacy-row.transformer.js";
 import type { LegacyGeographyCounters, LegacyGeographyProjection } from "./importers/geographic.js";
 import { assertM01ExcludedSignals } from "./importers/m01-projection.js";
@@ -133,6 +134,15 @@ export class LegacyImportBatchRunner {
     const m03 = prepareM03(safeInput);
     if (safeInput.geographicProjection && !this.repository.projectGeographicCatalog) {
       throw new Error("legacy_geographic_projector_missing");
+    }
+    const m06Projection = safeInput.m06Projection;
+    const m06Reconciliation = m06Projection ? this.repository.m06Reconciliation : undefined;
+    if (m06Projection && (!this.repository.projectM06Archive || !m06Reconciliation)) {
+      throw new Error("legacy_m06_archive_target_missing");
+    }
+    if (m06Projection && safeInput.m05PresentationsProjection && safeInput.m05PresentationsProjection.saveReconciliation !== false) {
+      // O escritor conserva um único relatório @1 imutável por lote.
+      throw new Error("legacy_m06_reconciliation_requires_separate_batch");
     }
     await assertAndClaimLegacyImportBranch(
       this.repository, safeInput.tenantId, safeInput.sourceOrganizationMap, safeInput.m01Projection?.branchMap);
@@ -266,9 +276,16 @@ export class LegacyImportBatchRunner {
       await this.projectM09Foundation(safeInput, batch.id, lease);
       await this.projectM05Archive(safeInput, batch.id, lease);
       await this.projectM04Archive(safeInput, batch.id, lease);
-      if (safeInput.m06Projection) {
-        if (!this.repository.projectM06Archive) throw new Error("legacy_m06_archive_target_missing");
-        await this.repository.projectM06Archive(safeInput.tenantId, { ...safeInput.m06Projection, sourceSystem: safeInput.sourceSystem, importBatchId: batch.id, actorUserId: safeInput.actorUserId, sourceOrganizationMap: safeInput.sourceOrganizationMap }, lease);
+      let m06Snapshot: LegacyReconciliationSnapshot | undefined;
+      if (m06Projection && this.repository.projectM06Archive) {
+        const projected = await this.repository.projectM06Archive(safeInput.tenantId, {
+          ...m06Projection,
+          sourceSystem: safeInput.sourceSystem,
+          importBatchId: batch.id,
+          actorUserId: safeInput.actorUserId,
+          sourceOrganizationMap: safeInput.sourceOrganizationMap,
+        }, lease);
+        m06Snapshot = projected.reconciliation;
       }
 
       const previousM01 = m01CheckpointOf(batch.checkpoint);
@@ -315,6 +332,9 @@ export class LegacyImportBatchRunner {
       reconcileLegacyImportCounters(counters);
       if (await this.repository.countOpenBlockingIssues(safeInput.tenantId, batch.id)) {
         throw new Error("legacy_import_blocking_issues_open");
+      }
+      if (m06Snapshot && m06Reconciliation) {
+        await m06Reconciliation.generate(safeInput.tenantId, safeInput.actorUserId ?? null, m06Snapshot);
       }
       batch = await this.requireBatch(safeInput.tenantId, batch.id);
       const nextCheckpoint: {

@@ -120,14 +120,22 @@ test("debito nao abre valor declarado nem dinheiro do leilao", async () => {
         declared: dossier.data.operationalProfile.declaredVehicleValue,
         sale: [
           timeline.AUCTION_SOLD.soldAmount, timeline.AUCTION_SETTLEMENT.hammer, timeline.AUCTION_SETTLEMENT.ownerBalance,
-          timeline.AUCTION_SETTLEMENT.breakdown[0].amount, list.AUCTION_COMMITMENT_TERM.soldAmount, one.data.payload.soldAmount,
-          versions.versions[0].payload.soldAmount,
+          timeline.AUCTION_SETTLEMENT.breakdown[0].amount,
         ],
-        shape: JSON.stringify([timeline, list], (_key, value) => (value !== null && typeof value === "object" ? value : 0)),
+        // AJUSTE-PEQUENO B-LEG-M06-06 (E-03): o compromisso ganhou porta própria — sem parties:read_personal +
+        // reports:money:read a coleção/versões devolvem payload null (metadados seguros, "SEGURO"); com as duas
+        // chaves o valor segue a regra de dinheiro anterior. A porta única (one) mantém a regra de dinheiro
+        // (o 403 do serviço não é exercitado aqui porque o serviço é stub — provado no -db do M06-06).
+        compromisso: [
+          list.AUCTION_COMMITMENT_TERM === null ? "SEGURO" : list.AUCTION_COMMITMENT_TERM.soldAmount,
+          one.data.payload.soldAmount,
+          versions.versions[0].payload === null ? "SEGURO" : versions.versions[0].payload.soldAmount,
+        ],
+        shape: JSON.stringify([timeline, { ...list, AUCTION_COMMITMENT_TERM: 0 }], (_key, value) => (value !== null && typeof value === "object" ? value : 0)),
       };
     };
     const DEBT = ["2.00", "50.00", "100.00", "120.50", "120.50", "120.50", "99.90"];
-    const SALE = ["5000.00", "5000.00", "100.00", "4900.00", "5000.00", "5000.00", "5000.00"];
+    const SALE = ["5000.00", "5000.00", "100.00", "4900.00"];
     const none = (values: readonly string[]) => values.map(() => null);
     const readers = Object.keys(matrix).filter((role) => matrix[role]!.includes("impound:read"));
     assert.ok(readers.includes("legacy_consultation") && readers.includes(OPERATOR));
@@ -141,10 +149,20 @@ test("debito nao abre valor declarado nem dinheiro do leilao", async () => {
     for (const roles of people) {
       const label = roles.join("+");
       const seesOther = roles.some((role) => OTHER_MONEY_READERS.includes(role));
+      // B-LEG-M06-06: o compromisso exige as duas chaves (união dos papéis); sem elas, metadados seguros.
+      const seesCommitment =
+        roles.some((role) => matrix[role]!.includes("parties:read_personal")) &&
+        roles.some((role) => matrix[role]!.includes("reports:money:read"));
+      const compromissoValue = seesOther ? "5000.00" : null;
       const got = await read(roles);
       assert.deepEqual(got.debt, roles.some((role) => DEBT_READERS.includes(role)) ? DEBT : none(DEBT), `${label}: débito`);
       assert.equal(got.declared, seesOther ? "12345.67" : undefined, `${label}: valor declarado`);
       assert.deepEqual(got.sale, seesOther ? SALE : none(SALE), `${label}: dinheiro da venda`);
+      assert.deepEqual(
+        got.compromisso,
+        [seesCommitment ? compromissoValue : "SEGURO", compromissoValue, seesCommitment ? compromissoValue : "SEGURO"],
+        `${label}: termo de compromisso`,
+      );
       assert.equal(got.shape, reference.shape, `${label}: a mesma forma, com ou sem valor`);
     }
   } finally {

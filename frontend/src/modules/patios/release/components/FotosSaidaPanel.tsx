@@ -1,9 +1,11 @@
-import { Camera, ChevronDown, Image as ImageIcon, XCircle } from "lucide-react";
+import { Camera, ChevronDown, XCircle } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 
 import { Alert, Button, Card, EmptyState, Skeleton } from "../../../../components/ui";
+import { VehicleDrawing, VehiclePositionEmpty, vehicleDrawingSide, type VehicleDrawingSide } from "../../../../components/vehicle-drawing";
 import type { Appearance } from "../../../appearance";
-import { canUploadInspectionPhotoStage } from "../../processes/components/InspectionPhotosPanel";
+import { canUploadInspectionPhotoStage, PhotoThumb } from "../../processes/components/InspectionPhotosPanel";
+import { shortPositionLabel } from "../../processes/inspection-photos.labels";
 import { formatDateTime } from "../../processes/processes.adapter";
 import {
   getInspection,
@@ -58,7 +60,7 @@ const list: CSSProperties = { display: "flex", flexDirection: "column", gap: 8 }
 const split: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 230px), 1fr))", gap: 12 };
 const card: CSSProperties = { border: "1px solid var(--ps-fio)", borderRadius: 10, padding: 12, minWidth: 0 };
 const touchButton: CSSProperties = { minHeight: 44, width: "100%", display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, textAlign: "left" };
-const photoButton: CSSProperties = { ...touchButton, border: 0, background: "transparent", padding: "8px 0", cursor: "pointer" };
+const photoButton: CSSProperties = { ...touchButton, alignItems: "flex-end", border: 0, background: "transparent", padding: "8px 0", cursor: "pointer" };
 const preview: CSSProperties = { width: "100%", maxHeight: 240, objectFit: "contain", borderRadius: 8, background: "var(--ps-superficie-2)" };
 const actions: CSSProperties = { display: "flex", flexWrap: "wrap", alignItems: "end", gap: 8, marginTop: 10 };
 
@@ -357,11 +359,13 @@ function ExitPhotoPosition({
   readonly handlers: FotosSaidaHandlers;
   readonly compact: boolean;
 }) {
+  const side = vehicleDrawingSide(row.position);
+  const count = row.photos.length === 0 ? "Sem foto" : `${row.photos.length} ${row.photos.length === 1 ? "foto" : "fotos"}`;
   if (compact) {
     const photo = row.photos[0];
     const open = photo ? state.expandedPhotoId === photo.id : false;
     const invalidating = photo ? state.invalidationPhotoId === photo.id : false;
-    const summary = `${row.position.label} · ${row.photos.length} ${row.photos.length === 1 ? "foto" : "fotos"}${photo ? ` · ${formatDateTime(photo.createdAt)} · ${photo.uploadedByName ?? "Autor não identificado"}` : ""}`;
+    const summary = `${row.position.label} · ${count}${photo ? ` · ${formatDateTime(photo.createdAt)} · ${photo.uploadedByName ?? "Autor não identificado"}` : ""}`;
     return (
       <article
         data-appearance-b-row="true"
@@ -380,11 +384,11 @@ function ExitPhotoPosition({
           >
             {summary}
           </span>
-          {photo ? <ChevronDown size={16} aria-hidden /> : <ImageIcon size={18} aria-hidden />}
+          {photo ? <ChevronDown size={16} aria-hidden /> : side ? <VehicleDrawing side={side} /> : null}
         </button>
         {photo && open ? (
           <div style={{ ...panelBody, borderTop: "1px solid var(--ps-fio)", padding: 12 }}>
-            <PhotoPreview photo={photo} context={context} />
+            <PhotoPreview photo={photo} label={row.position.label} side={side} context={context} />
             {state.canInvalidate ? (
               invalidating ? (
                 <div style={panelBody}>
@@ -406,26 +410,26 @@ function ExitPhotoPosition({
 
   return (
     <article style={{ ...card, padding: 12 }}>
-      <header style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-        <div>
-          <strong title={row.position.label}>{row.position.label}</strong>
-          <p style={{ margin: "2px 0 0", fontSize: 13 }}>{row.photos.length} {row.photos.length === 1 ? "foto" : "fotos"}</p>
-        </div>
-        <ImageIcon size={18} aria-hidden />
+      <header>
+        <strong title={row.position.label}>{row.position.label}</strong>
+        {row.photos.length > 0 || !side ? <p style={{ margin: "2px 0 0", fontSize: 13, color: "var(--ps-texto-mudo)" }}>{count}</p> : null}
       </header>
       {!compact ? <p style={{ fontSize: 13 }}>{row.position.howTo}</p> : null}
-      {row.photos.length === 0 ? <p style={{ fontSize: 13 }}>Nenhuma foto nesta posição.</p> : row.photos.map((photo) => {
+      {row.photos.length === 0 ? side && <VehiclePositionEmpty side={side} label={shortPositionLabel(row.position.label)} showLabel={false} size="fill" /> : row.photos.map((photo) => {
         const open = state.expandedPhotoId === photo.id;
         const invalidating = state.invalidationPhotoId === photo.id;
         return (
-          <div key={photo.id} style={{ borderTop: "1px solid var(--ps-fio)", marginTop: 8 }}>
+          <div key={photo.id} style={{ marginTop: 8 }}>
             <button type="button" style={photoButton} aria-expanded={open} onClick={() => handlers.onTogglePhoto(photo.id)}>
-              <span>{formatDateTime(photo.createdAt)} · {photo.uploadedByName ?? "Autor não identificado"}</span>
+              <span className="exit-photo__open">
+                {open ? null : <PhotoThumb path={photo.fileUrl} label={shortPositionLabel(row.position.label)} side={side} context={context} />}
+                <small>{formatDateTime(photo.createdAt)} · {photo.uploadedByName ?? "Autor não identificado"}</small>
+              </span>
               <ChevronDown size={16} aria-hidden />
             </button>
             {open ? (
               <div style={panelBody}>
-                <PhotoPreview photo={photo} context={context} />
+                <PhotoPreview photo={photo} label={row.position.label} side={side} context={context} />
                 {state.canInvalidate ? (
                   invalidating ? (
                     <div style={panelBody}>
@@ -448,12 +452,19 @@ function ExitPhotoPosition({
   );
 }
 
-function PhotoPreview({ photo, context }: { readonly photo: InspectionPhotoItem; readonly context: ProcessesApiContext }) {
+function PhotoPreview({ photo, label, side, context }: { readonly photo: InspectionPhotoItem; readonly label: string; readonly side: VehicleDrawingSide | null; readonly context: ProcessesApiContext }) {
   const { state, retry } = useInspectionPhoto(photo.fileUrl, context);
   if (state.status === "loading") return <Skeleton lines={2} />;
-  if (state.status === "error") return <Alert title="Foto indisponível" tone="warning">{state.message} <Button type="button" size="sm" variant="secondary" onClick={retry}>Tentar novamente</Button></Alert>;
+  if (state.status === "error") {
+    return (
+      <VehiclePositionEmpty side={side} label={shortPositionLabel(label)} showLabel={false} size="fill" status="Foto não disponível">
+        <span className="vehicle-empty__status">{state.message}</span>
+        <Button type="button" size="sm" variant="secondary" onClick={retry}>Tentar novamente</Button>
+      </VehiclePositionEmpty>
+    );
+  }
   if (photo.fileUrl.toLowerCase().includes(".pdf")) return <a href={state.url} target="_blank" rel="noreferrer">Abrir documento da foto</a>;
-  return <img src={state.url} alt={`Foto de saída — ${photo.position ?? "posição não informada"}`} style={preview} />;
+  return <img src={state.url} alt={`Foto de saída: ${shortPositionLabel(label)}`} style={preview} />;
 }
 
 export default FotosSaidaPanel;

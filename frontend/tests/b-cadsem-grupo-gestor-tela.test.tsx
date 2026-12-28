@@ -323,35 +323,46 @@ async function fillNewGroup(container: MiniDomElement) {
   await click(button(container, "Continuar"));
 }
 
-test("console: grupo novo exige nome e e-mail do administrador; grupo existente segue opcional", async () => {
+test("console: a primeira conta é obrigatória no grupo novo e no existente, com a mensagem no campo", async () => {
   calls = [];
   reply = (call) => (call.method === "POST" ? { status: 201, data: { organization: ORGANIZATION_A, provisioning: provisioning() } } : { data: ORGANIZATION_A });
-  let view = await consoleDialog();
-  try {
-    await fillNewGroup(view.container);
-    const body = text(view.container);
-    assert.match(body, /Obrigatório em grupo novo/);
-    assert.match(body, /vira a gestora do grupo/);
-    assert.doesNotMatch(body, /pode ser criado depois|Criar já com o perfil/);
-    assert.equal(propsOf(button(view.container, "Criar organização")!).disabled, true);
-    await type(input(view.container, "Nome"), "Pessoa Um");
-    await type(input(view.container, "E-mail"), "um@example.invalid");
-    await click(button(view.container, "Criar organização"));
-    assert.deepEqual(writes().map((call) => call.body), [{ name: "Matriz Nova", group: { name: "Grupo Novo" }, admin: { name: "Pessoa Um", email: "um@example.invalid" } }]);
-  } finally {
-    await view.close();
-  }
-  view = await consoleDialog();
-  try {
-    await type(elements(view.container, (el) => el.localName === "select")[0], "group-1");
-    await click(button(view.container, "Continuar"));
-    await type(input(view.container, "Nome da organização"), "Filial Nova");
-    await click(button(view.container, "Continuar"));
-    await click(button(view.container, "Continuar"));
-    assert.match(text(view.container), /O administrador pode ser criado depois\./);
-    assert.notEqual(propsOf(button(view.container, "Criar organização")!).disabled, true);
-  } finally {
-    await view.close();
+  const fillExisting = async (container: MiniDomElement) => {
+    await type(elements(container, (el) => el.localName === "select")[0], "group-1");
+    await click(button(container, "Continuar"));
+    await type(input(container, "Nome da organização"), "Filial Nova");
+    await click(button(container, "Continuar"));
+    await click(button(container, "Continuar"));
+  };
+  const cases: readonly (readonly [(container: MiniDomElement) => Promise<void>, RegExp, unknown, readonly string[]])[] = [
+    [fillNewGroup, /Obrigatório em grupo novo.*vira a gestora do grupo/, { name: "Matriz Nova", group: { name: "Grupo Novo" } }, ["platform:users:create_admin"]],
+    // Grupo existente não exige `create_admin` no servidor: quem não a tem também informa a primeira conta.
+    [fillExisting, /Obrigatório: esta é a primeira conta da organização/, { name: "Filial Nova", group: { id: "group-1" } }, []],
+  ];
+  for (const [fill, explanation, organization, permissions] of cases) {
+    calls = [];
+    const view = await consoleDialog(permissions);
+    try {
+      await fill(view.container);
+      const body = text(view.container);
+      assert.match(body, explanation);
+      assert.doesNotMatch(body, /pode ser criado depois|Criar já com o perfil/);
+      assert.equal(elements(view.container, (el) => el.localName === "input" && el.getAttribute("type") === "checkbox").length, 0);
+      assert.doesNotMatch(body, /Informe o nome do administrador\./);
+      await click(button(view.container, "Criar organização"));
+      assert.equal(writes().length, 0);
+      assert.match(text(view.container), /Informe o nome do administrador\./);
+      assert.match(text(view.container), /Informe o e-mail do administrador\./);
+      await type(input(view.container, "Nome"), "Pessoa Um");
+      await type(input(view.container, "E-mail"), "um@");
+      await click(button(view.container, "Criar organização"));
+      assert.equal(writes().length, 0);
+      assert.match(text(view.container), /Digite um e-mail válido\./);
+      await type(input(view.container, "E-mail"), "um@example.invalid");
+      await click(button(view.container, "Criar organização"));
+      assert.deepEqual(writes().map((call) => call.body), [{ ...(organization as object), admin: { name: "Pessoa Um", email: "um@example.invalid" } }]);
+    } finally {
+      await view.close();
+    }
   }
 });
 
@@ -359,7 +370,7 @@ test("console: sem poder criar administradores, o grupo novo não é oferecido e
   const view = await consoleDialog([]);
   try {
     assert.equal(radio(view.container, "Novo grupo"), undefined);
-    assert.match(text(view.container), /Seu perfil não cria administradores, por isso só pode usar um grupo existente\./);
+    assert.match(text(view.container), /Seu perfil não pode criar grupo novo\. Use um grupo existente\./);
   } finally {
     await view.close();
   }
@@ -369,7 +380,7 @@ test("console: cada recusa vira frase em português e volta à etapa do campo", 
   const cases: readonly (readonly [number, string | undefined, RegExp, string])[] = [
     [409, "group_name_exists", /Já existe um grupo com esse nome\./, "Etapa 1 de 4"],
     [409, "organization_name_conflict", /Já existe uma organização com esse nome dentro do grupo escolhido\./, "Etapa 2 de 4"],
-    [422, "first_account_required", /precisa do administrador da primeira organização/, "Etapa 4 de 4"],
+    [422, "first_account_required", /Informe o nome e o e-mail do primeiro administrador da organização\./, "Etapa 4 de 4"],
     [403, "platform_permission_required", /Seu perfil não pode criar grupo nem escolher o gestor/, "Etapa 1 de 4"],
     [400, "invalid_field", /Confira os nomes e o e-mail do administrador\./, "Etapa 4 de 4"],
     [500, undefined, /Não foi possível criar a organização\./, "Etapa 4 de 4"],

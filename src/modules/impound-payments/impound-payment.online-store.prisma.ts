@@ -164,7 +164,7 @@ export class PrismaOnlinePaymentStore implements OnlinePaymentUnitStore {
     await this.tx.auditLog.create({ data: {
       tenant_id: this.tenantId, actor_user_id: trail.actorUserId ?? null,
       action: trail.action, entity: "impound_payment_intent", entity_id: trail.intentId,
-      metadata: { appliedCents: trail.appliedCents, heldCents: trail.heldCents, reason: trail.reason ?? null, origin: "online" },
+      metadata: { appliedCents: trail.appliedCents, heldCents: trail.heldCents, reason: trail.reason ?? null, origin: "online", ...trail.confirmation },
     } });
   }
 }

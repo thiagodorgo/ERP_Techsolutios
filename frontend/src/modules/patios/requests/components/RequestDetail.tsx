@@ -6,6 +6,7 @@ import { Link } from "react-router-dom";
 import { StatePanel } from "../../../../components/patterns";
 import { CepField, useCepFill } from "../../../../components/patterns/CepField";
 import { Alert, Button, Input, Select, Skeleton } from "../../../../components/ui";
+import { ApiError } from "../../../../services/api/client";
 import { formatDateTime } from "../../processes/processes.adapter";
 import { actionMessage, contentEntries, formOf, missingIn, PENDING_LABELS, reasonOf, triagePatch } from "../requests.adapter";
 import { acceptRemoval, getRemoval, getRemovalOptions, saveTriage } from "../requests.service";
@@ -28,6 +29,7 @@ export function RequestDetail({
   edits,
   onEdits,
   onChanged,
+  onConflict,
 }: {
   readonly item: RemovalItem;
   readonly context: RequestsApiContext;
@@ -37,6 +39,8 @@ export function RequestDetail({
   readonly onEdits: (update: (current: TriageEdits) => TriageEdits) => void;
   /** A fila mudou; `notice` aparece acima da lista (a linha pode sair do filtro). */
   readonly onChanged: (notice?: string) => void;
+  /** O servidor respondeu 409: quem mostra a lista repete a explicação fora da linha, que pode sair da fila. */
+  readonly onConflict?: (explanation: string) => void;
 }) {
   const cepFill = useCepFill();
   const [load, setLoad] = useState<Load | null>(null);
@@ -130,8 +134,10 @@ export function RequestDetail({
         title: saved ? "Dados salvos, mas o pedido não foi aceito" : kind === "save" ? "Não foi possível salvar" : "Não foi possível aceitar",
         text,
       });
+      const conflict = error instanceof ApiError && error.status === 409;
+      if (conflict) onConflict?.(text);
       // Versão velha ou estado que mudou: relê sem apagar o que foi digitado.
-      if (reason === "request_changed" || reason === "call_already_received" || reason === "call_has_work_order" || reason === "triage_incomplete") {
+      if (conflict || reason === "request_changed" || reason === "call_already_received" || reason === "call_has_work_order" || reason === "triage_incomplete") {
         await reload();
         onChanged();
       }

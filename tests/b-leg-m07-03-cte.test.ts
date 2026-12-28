@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { classifyConfirmedCteTransportRoute } from "../src/modules/fiscal/fiscal-document.types.js";
 import { parseCteIssueBody } from "../src/modules/fiscal/fiscal-document.validators.js";
 
 const valid = {
@@ -8,6 +9,21 @@ const valid = {
   origin: { city: "Campinas", uf: "SP", ibge: "3509502" },
   destination: { city: "Curitiba", uf: "PR", ibge: "4106902" },
 };
+
+test("T-03 classifica pelo IBGE confirmado, não pela grafia da cidade", () => {
+  const sameMunicipality = parseCteIssueBody({
+    ...valid,
+    destination: { city: "CAMPINAS", uf: "SP", ibge: valid.origin.ibge },
+  });
+  assert.equal(classifyConfirmedCteTransportRoute(sameMunicipality.origin, sameMunicipality.destination), "NFSE");
+
+  const namesakes = parseCteIssueBody({
+    ...valid,
+    origin: { city: "Bom Jesus", uf: "PI", ibge: "2201908" },
+    destination: { city: "Bom Jesus", uf: "RS", ibge: "4302502" },
+  });
+  assert.equal(classifyConfirmedCteTransportRoute(namesakes.origin, namesakes.destination), "CTE");
+});
 
 test("T-03 preserva trajeto e ignora valores e identidade externos", () => {
   assert.deepEqual(parseCteIssueBody({ ...valid, amount: 10, totalAmount: 10, tenantId: "externo", issuer: "externo" }), {

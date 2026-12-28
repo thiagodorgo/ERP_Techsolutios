@@ -312,6 +312,11 @@ const DELIVERY_CHECKLIST_PENDING_HTTP_STATUS = 422;
 // NÃO seguram a OS. A cadeia reaberta não precisa de filtro: a versão substituída é terminal e a nova segura por si.
 const DELIVERY_BLOCKING_RUN_STATUSES: readonly string[] = ["in_progress"];
 
+// B-APP-PONTA-A-PONTA FP-3 — a ordem do campo é coleta concluída, depois chegada ao pátio. Coleta é a fase `collection`,
+// a genérica ou a vistoria anterior à fase (`null`), a mesma leitura do app (`fromServerRole`).
+const COLLECTION_RUN_ROLES: readonly (string | null)[] = ["collection", "generic", null];
+const CONCLUDED_RUN_STATUSES: readonly string[] = ["completed", "completed_with_divergence", "pending_acknowledgement"];
+
 type ServiceCatalogTypeInfo = { readonly serviceType: string | null; readonly requiresDestination: boolean; readonly opensCustody?: boolean } | null;
 
 export class WorkOrderService {
@@ -1161,7 +1166,14 @@ export class WorkOrderService {
     workOrder: WorkOrder,
   ): Promise<void> {
     if (!actorMutatesAssignedOnly(actor)) return;
+    await this.assertActorIsAssigned(actor, workOrder);
+  }
 
+  /**
+   * O ator é o técnico atribuído à OS, qualquer que seja o perfil dele; senão, 403 `not_assigned_to_actor`. Devolve as
+   * identidades com que ele casou, para quem grava reconferir a atribuição sob a trava da OS.
+   */
+  private async assertActorIsAssigned(actor: WorkOrderActorContext, workOrder: WorkOrder): Promise<WorkOrderAssignedToActorScope> {
     const resolver = this.references.resolveActorOperatorProfileId;
     const operatorProfileId = resolver ? await resolver(actor) : undefined;
 
@@ -1193,6 +1205,7 @@ export class WorkOrderService {
       });
       throw workOrderNotAssignedError(wasPreviouslyAssigned);
     }
+    return { userId: actor.userId, operatorProfileId };
   }
 
   /**
@@ -1294,10 +1307,20 @@ export class WorkOrderService {
    *  · os demais (B-SEG-OS-PATIO): só a OS que leem, senão o 404 da inexistente, antes de olhar o corpo ou gravar.
    */
   async getForMutation(actor: WorkOrderActorContext, workOrderId: string): Promise<WorkOrder> {
-    if (!actorMutatesAssignedOnly(actor)) return this.getForRead(actor, workOrderId); // OS-PATIO:escrita
-    const workOrder = await this.get(actor, workOrderId);
-    await this.assertMutationObjectScope(actor, workOrder); // OS-PATIO:escrita-campo
+    const { workOrder } = await this.getForMutationWithAssignment(actor, workOrderId);
     return workOrder;
+  }
+
+  private async getForMutationWithAssignment(
+    actor: WorkOrderActorContext,
+    workOrderId: string,
+  ): Promise<{ workOrder: WorkOrder; assignedAs?: WorkOrderAssignedToActorScope }> {
+    if (!actorMutatesAssignedOnly(actor)) {
+      return { workOrder: await this.getForRead(actor, workOrderId) }; // OS-PATIO:escrita
+    }
+    const workOrder = await this.get(actor, workOrderId);
+    const assignedAs = await this.assertActorIsAssigned(actor, workOrder); // OS-PATIO:escrita-campo
+    return { workOrder, assignedAs };
   }
 
   /** B-WO-LEITURA — o escopo de LEITURA do ator: `undefined` = organização inteira; senão, o mesmo escopo da lista (B-SAN3-13). */
@@ -1316,6 +1339,14 @@ export class WorkOrderService {
     const workOrder = await this.get(actor, workOrderId);
     if (scope && !matchesAssignedToActor(workOrder, scope)) throw workOrderNotFoundError(); // B-WO-LEITURA:porta
     if (yardRead && !(await this.idsWithinYardRead(actor.tenantId, [workOrder.id], yardRead)).has(workOrder.id)) throw workOrderNotFoundError(); // OS-PATIO:porta
+    return workOrder;
+  }
+
+  /** Porta de campo para QR e fotos da OS, inclusive para atores com leitura mais ampla por outro papel. */
+  async getForAssignedRead(actor: WorkOrderActorContext, workOrderId: string): Promise<WorkOrder> {
+    const workOrder = await this.getForRead(actor, workOrderId);
+    const scope = await this.resolveListActorScope(actor);
+    if (!matchesAssignedToActor(workOrder, scope)) throw workOrderNotFoundError();
     return workOrder;
   }
 
@@ -1730,6 +1761,17 @@ export class WorkOrderService {
     }
   }
 
+  // B-APP-PONTA-A-PONTA FP-3 — a OS tem coleta concluída? Sem a porta montada ou com a leitura falhando, a resposta é
+  // "não": a recusa é 422 e a mesma ação volta no passe seguinte do app.
+  private async hasConcludedCollectionRun(actor: WorkOrderActorContext, workOrder: WorkOrder): Promise<boolean> {
+    try {
+      const runs = await this.references.listChecklistRunPhases?.(actor, workOrder.id);
+      return (runs ?? []).some((run) => COLLECTION_RUN_ROLES.includes(run.role) && CONCLUDED_RUN_STATUSES.includes(run.status));
+    } catch {
+      return false;
+    }
+  }
+
   // §10.2.5 — pré-check da vistoria já ENVIADA ao técnico. Sem o porto montado a trava não existe (degrada
   // como as demais referências opcionais) — e é por isso que a suíte a exercita com o porto ligado.
   private async assertChecklistNotDispatched(
@@ -1930,8 +1972,9 @@ export class WorkOrderService {
    *     diferença; quem nunca foi técnico dela → 403 `not_assigned_to_actor`; ex-técnico → a marca do 07c-b1 (conflito
    *     no lote). Validar antes do escopo quebraria o laço G do 07c (F-S13). Esta leitura serve à permissão e ao
    *     escopo, e NÃO decide a regra da OS terminal (E13-01);
-   *  3. a UNIDADE do pedido (`runFieldRequestUnit`): a trava exclusiva da OS e a situação relida sob ela. Os passos 4 a
-   *     8 rodam dentro dela, na mesma transação: dois envios simultâneos da mesma ação serializam, e o 2º relê a linha
+   *  3. a UNIDADE do pedido (`runFieldRequestUnit`): a trava exclusiva da OS, com a situação e a atribuição relidas.
+   *     Para quem só escreve na própria OS, a atribuição relida tem de casar com o ator, inclusive no reenvio.
+   *     Os passos 4 a 8 rodam na mesma transação: dois envios simultâneos da mesma ação serializam, e o 2º relê a linha
    *     do tempo depois do commit do 1º. OS que sumiu entre o passo 2 e a trava → 404 (E13-04);
    *  4. repetição durável: a linha do tempo da OS (lida na organização do ator) já tem evento do MESMO tipo, do MESMO
    *     ator e com o MESMO `client_action_id` → `created: false`. Não valida, não confere a OS terminal, não grava e não
@@ -1947,6 +1990,10 @@ export class WorkOrderService {
    *  8. o evento, com metadados por lista fechada (§2.8: o ator vem do token, nunca do corpo) e o `approval_id`.
    * O status da OS NÃO muda. Devolve também quem atribuiu a OS por último (o destinatário do aviso do "não iniciou",
    * P8) e o motivo como ficou gravado (rotulado).
+   *
+   * B-APP-PONTA-A-PONTA FP-3 — a chegada ao pátio (`yard_arrival`) usa o mesmo caminho: sem motivo e sem aprovação, e com
+   * a coleta concluída como condição. As vistorias são lidas ANTES da unidade, para não abrir outra conexão com a trava
+   * tomada; a condição só é cobrada depois da repetição durável. A atribuição é conferida antes e DE NOVO sob a trava.
    */
   async recordFieldRequest(
     actor: WorkOrderActorContext,
@@ -1956,8 +2003,11 @@ export class WorkOrderService {
     clientActionId: string,
     effects: FieldRequestEffects = {},
   ): Promise<FieldRequestOutcome> {
-    const target = await this.getForMutation(actor, workOrderId);
+    const { workOrder: target, assignedAs: mutationAssignment } = await this.getForMutationWithAssignment(actor, workOrderId);
+    // B-APP-PONTA-A-PONTA FP-3 — a chegada ao pátio é só do técnico da OS: nem a gestão, que altera a OS, registra por ele.
+    const assignedAs = mutationAssignment ?? (kind === "yard_arrival" ? await this.assertActorIsAssigned(actor, target) : undefined);
     const eventType = FIELD_REQUEST_EVENT_TYPES[kind];
+    const collectionConcluded = kind !== "yard_arrival" || (await this.hasConcludedCollectionRun(actor, target));
     const outcome = await this.repository.runFieldRequestUnit(
       actor.tenantId,
       target.id,
@@ -1969,6 +2019,12 @@ export class WorkOrderService {
             event.actorUserId === actor.userId &&
             event.metadata.client_action_id === clientActionId,
         );
+        // Usa a atribuição da unidade. O reenvio de chegada só confirma um evento existente, enquanto o de
+        // impedimento ainda pode emitir um aviso. Por isso a exceção de repetição vale só para a chegada.
+        if (assignedAs && (kind !== "yard_arrival" || recorded === undefined) && !matchesAssignedToActor(unit, assignedAs)) {
+          throw workOrderNotAssignedError(true); // FP-3:atribuicao-sob-trava
+        }
+
         const dispatcherUserId = kind === "unable_to_start" ? lastAssignerOtherThan(timeline, actor) : undefined;
         if (recorded !== undefined) {
           return { workOrder: target, created: false, dispatcherUserId, reason: recordedReason(recorded) };
@@ -1984,7 +2040,17 @@ export class WorkOrderService {
           );
         }
 
-        const approvalId = await effects.openApproval?.(target, parsed.reason, unit.approvals);
+        if (!collectionConcluded) {
+          throw new WorkOrderError(
+            422,
+            "WORK_ORDER_UNPROCESSABLE",
+            "collection_checklist_pending",
+            "Conclua a vistoria de coleta antes de registrar a chegada ao pátio.",
+          );
+        }
+
+        const reason = parsed.kind === "yard_arrival" ? "" : parsed.reason;
+        const approvalId = await effects.openApproval?.(target, reason, unit.approvals);
         await unit.createEvent({
           eventType,
           actorUserId: actor.userId,
@@ -2003,13 +2069,13 @@ export class WorkOrderService {
               : {
                   source: FIELD_REQUEST_SOURCE,
                   client_action_id: clientActionId,
-                  reason: parsed.reason,
-                  ...(parsed.note ? { note: parsed.note } : {}),
+                  ...(parsed.kind === "unable_to_start" ? { reason: parsed.reason } : {}),
+                  ...(parsed.kind === "unable_to_start" && parsed.note ? { note: parsed.note } : {}),
                   ...(parsed.occurredAt ? { occurred_at: parsed.occurredAt } : {}),
                 },
         });
 
-        return { workOrder: target, created: true, dispatcherUserId, reason: parsed.reason };
+        return { workOrder: target, created: true, dispatcherUserId, reason };
       },
     );
     // E13-04 — a OS sumiu entre o `getForMutation` e a trava (ou não é desta organização, sob RLS): 404, como o
@@ -2028,6 +2094,16 @@ export class WorkOrderService {
     // "No local" sem os dígitos só por ela); a fila passa `mobile_sync`. Sem o parâmetro: `internal`, estrita.
     options?: { readonly entry?: CheckinEntry },
   ): Promise<WorkOrder> {
+    const { workOrder } = await this.changeStatusWithOutcome(actor, workOrderId, body, options);
+    return workOrder;
+  }
+
+  async changeStatusWithOutcome(
+    actor: WorkOrderActorContext,
+    workOrderId: string,
+    body: RawRecord,
+    options?: { readonly entry?: CheckinEntry },
+  ): Promise<{ workOrder: WorkOrder; status: "accepted" | "already_applied" }> {
     const current = await this.getForMutation(actor, workOrderId);
 
     // B-O6R-07a (§3.3) — a porta acima já cobrou o escopo por objeto, como no update. Este é também o caminho da FILA OFFLINE do mobile
@@ -2072,6 +2148,9 @@ export class WorkOrderService {
     // `on_site → on_site` (que `assertStatusTransition` deixa passar) também é conferido.
     const entry = options?.entry ?? "internal";
     let checkin = await this.verifyCheckinForStatus(actor, current, nextStatus, body, entry);
+    if (await this.isMobileCheckinReplay(actor, current, nextStatus, entry)) {
+      return { workOrder: current, status: "already_applied" };
+    }
 
     // B-SAN3-23 (P-23.4 + Emenda 1) — CAS sobre a situação validada; se casar 0, relê, revalida a MESMA operação
     // sobre a relida e regrava UMA vez (o precedente `FinancialTitleService.changeStatus`).
@@ -2088,12 +2167,30 @@ export class WorkOrderService {
       // releitura saem desta mesma montagem.
       ...(nextStatus === "completed" ? { approvalRequest: { requestedByUserId: actor.userId, pendingReason: "Ordem de servico concluida e pronta para validacao operacional." } } : {}), // B-APROV:pedido-do-servico
     };
+    const statusEvent = (fromStatus: WorkOrderStatus, message: string, verdict: CheckinVerdict | undefined) => ({
+      tenantId: actor.tenantId,
+      workOrderId: current.id,
+      eventType: statusEventType(nextStatus),
+      fromStatus,
+      toStatus: nextStatus,
+      actorUserId: actor.userId,
+      message,
+      metadata: {
+        cancellationReason,
+        // §2.8 — só o modo do veredito entra no evento.
+        ...(verdict ? { checkin: verdict.mode } : {}),
+      },
+    });
     const statusWrite = (verdict: CheckinVerdict | undefined, expectedStatus: WorkOrderStatus) => {
       const message = verdict
         ? checkinTimelineMessage(verdict)
         : withoutReservedOfficeMark(optionalString(body.message)) ?? defaultStatusMessage(nextStatus);
       return nextStatus === "on_site"
-        ? { ...statusInputBase, message, expectedStatus, status: nextStatus, checkin: requireCheckinVerdict(verdict) }
+        ? {
+            ...statusInputBase, message, expectedStatus, status: nextStatus,
+            checkin: requireCheckinVerdict(verdict),
+            checkinEvent: statusEvent(expectedStatus, message, verdict),
+          }
         : { ...statusInputBase, message, expectedStatus, status: nextStatus };
     };
     let fromStatus = current.status;
@@ -2114,27 +2211,18 @@ export class WorkOrderService {
       }
       // Emenda 3, item 1 — o veredito é RECALCULADO sobre a OS relida, antes da regravação: a placa pode ter mudado.
       checkin = await this.verifyCheckinForStatus(actor, reread, nextStatus, body, entry); // B-SAN3-26:veredito-na-releitura
+      if (await this.isMobileCheckinReplay(actor, reread, nextStatus, entry)) {
+        return { workOrder: reread, status: "already_applied" };
+      }
       fromStatus = reread.status;
       write = statusWrite(checkin, fromStatus);
       updated = await this.repository.changeStatus(write);
       if (!updated) throw await this.statusWriteMissError(actor, current.id, nextStatus); // B-SAN3-23:segunda-falha-status
     }
-    const message = write.message;
-
-    await this.repository.createEvent({
-      tenantId: actor.tenantId,
-      workOrderId: updated.id,
-      eventType: statusEventType(nextStatus),
-      fromStatus,
-      toStatus: nextStatus,
-      actorUserId: actor.userId,
-      message,
-      metadata: {
-        cancellationReason,
-        // §2.8 — só o MODO do veredito; os dígitos e a placa nunca entram no evento.
-        ...(checkin ? { checkin: checkin.mode } : {}),
-      },
-    });
+    // A conclusão e a chegada já gravaram o evento na transação do status.
+    if (write.status !== "on_site" && write.status !== "completed") {
+      await this.repository.createEvent(statusEvent(fromStatus, write.message, checkin));
+    }
 
     await publishDomainEvent(
       "work_order.status_changed",
@@ -2148,7 +2236,24 @@ export class WorkOrderService {
       { tenantId: actor.tenantId, actorId: actor.userId },
     );
 
-    return updated;
+    return { workOrder: updated, status: "accepted" };
+  }
+
+  private async isMobileCheckinReplay(
+    actor: WorkOrderActorContext,
+    order: WorkOrder,
+    nextStatus: WorkOrderStatus,
+    entry: CheckinEntry,
+  ): Promise<boolean> {
+    if (entry !== "mobile_sync" || nextStatus !== "on_site" || order.status !== "on_site" || !order.arrivedAt) {
+      return false;
+    }
+    // O CAS grava a chegada e seu evento juntos. O autor da chegada pode diferir de quem editou a OS por último.
+    const timeline = await this.repository.listTimeline(actor.tenantId, order.id);
+    const arrival = timeline.filter((event) =>
+      event.eventType === "work_order_status_changed" && event.toStatus === "on_site"
+    ).at(-1);
+    return arrival?.actorUserId === actor.userId;
   }
 
   /**
@@ -3563,6 +3668,7 @@ export type TowIntakeCompletionOutcome = {
 const FIELD_REQUEST_EVENT_TYPES = {
   approval_request: "work_order_approval_requested",
   unable_to_start: "work_order_unable_to_start",
+  yard_arrival: "work_order_yard_arrival",
 } as const satisfies Record<FieldRequestKind, WorkOrderEventType>;
 
 const FIELD_REQUEST_SOURCE = "mobile_sync";
@@ -3597,6 +3703,10 @@ type ParsedFieldRequest =
       readonly reason: string;
       readonly note?: string;
       readonly occurredAt?: string;
+    }
+  | {
+      readonly kind: "yard_arrival";
+      readonly occurredAt?: string;
     };
 
 function parseFieldRequestBody(kind: FieldRequestKind, body: RawRecord): ParsedFieldRequest {
@@ -3610,6 +3720,7 @@ function parseFieldRequestBody(kind: FieldRequestKind, body: RawRecord): ParsedF
       requestedAt: deviceTime(deviceMetadata.requested_at),
     };
   }
+  if (kind === "yard_arrival") return { kind, occurredAt: deviceTime(deviceMetadata.occurred_at) };
   const reason = requiredFieldRequestText(body.reason, "reason", FIELD_REQUEST_LIMITS.unableReason);
   return {
     kind,
@@ -3663,6 +3774,7 @@ function isFieldRequestRecord(value: unknown): value is RawRecord {
 }
 
 function fieldRequestMessage(parsed: ParsedFieldRequest): string {
+  if (parsed.kind === "yard_arrival") return "Chegada ao pátio registrada pelo técnico.";
   return parsed.kind === "approval_request"
     ? `Aprovação solicitada pelo técnico: ${parsed.reason}`
     : `Não foi possível iniciar: ${parsed.reason}`;

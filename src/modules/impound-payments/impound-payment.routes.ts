@@ -1,6 +1,6 @@
 import { Router, type Response } from "express";
 
-import { createPersistentRbacContextMiddleware } from "../core-saas/middleware/persistent-rbac-context.middleware.js";
+import { createPersistentRbacContextMiddleware, type PersistentAuthorizationResolver } from "../core-saas/middleware/persistent-rbac-context.middleware.js";
 import { requirePermission } from "../core-saas/middleware/rbac.middleware.js";
 import { tenantContextMiddleware } from "../core-saas/middleware/tenant-context.middleware.js";
 import { handleAsyncRoute } from "../core-saas/routes/http.js";
@@ -23,12 +23,15 @@ export const IMPOUND_PAYMENT_PERMISSIONS = {
   create: "charging:online_payment",
 } as const;
 
-export function createImpoundPaymentRouter(resolveService: ImpoundPaymentServiceResolver = createDefaultImpoundPaymentService): Router {
+export function createImpoundPaymentRouter(
+  resolveService: ImpoundPaymentServiceResolver = createDefaultImpoundPaymentService,
+  resolveAuthorization?: PersistentAuthorizationResolver,
+): Router {
   const router = Router();
   const controller = new ImpoundPaymentController(resolveService);
 
   router.use(tenantContextMiddleware);
-  router.use(createPersistentRbacContextMiddleware());
+  router.use(createPersistentRbacContextMiddleware(resolveAuthorization ? { resolveAuthorization } : {}));
 
   router.get(
     "/impound-processes/:processId/online-payment",
@@ -52,6 +55,23 @@ export function createImpoundPaymentRouter(resolveService: ImpoundPaymentService
     requirePermission(M03_SCREEN_PERMISSIONS.onlinePayment),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.create(request));
+    }),
+  );
+
+  router.get(
+    "/impound-payments/held",
+    requirePermission(IMPOUND_PAYMENT_PERMISSIONS.read),
+    requirePermission(M03_SCREEN_PERMISSIONS.onlinePayment),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await controller.listHeld(request));
+    }),
+  );
+  router.post(
+    "/impound-processes/:id/online-payments/:intentId/apply-held",
+    requirePermission("charging:settle"),
+    requirePermission(M03_SCREEN_PERMISSIONS.settlement),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await controller.applyHeld(request));
     }),
   );
 

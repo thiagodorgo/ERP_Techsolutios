@@ -29,7 +29,7 @@
  },
  "MIDDLEWARE /api/v1 · (anônima)": {
   "classe": "MIDDLEWARE",
-  "n": 192
+  "n": 194
  },
  "MIDDLEWARE /api/v1 · moduleGate": {
   "classe": "MIDDLEWARE",
@@ -37,7 +37,7 @@
  },
  "MIDDLEWARE /api/v1 · tenantContextMiddleware": {
   "classe": "MIDDLEWARE",
-  "n": 90
+  "n": 91
  },
  "MIDDLEWARE /api/v1 · yardAreaGate": {
   "classe": "MIDDLEWARE",
@@ -647,6 +647,10 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/financial-yard-stamps/batches": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/financial-yard-stamps/batches/:batchId": {
   "classe": "LEITURA",
   "n": 1
@@ -696,6 +700,10 @@
   "n": 1
  },
  "ROTA GET /api/v1/fuel-logs/:id/payable": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/fuel-logs/summary": {
   "classe": "LEITURA",
   "n": 1
  },
@@ -752,6 +760,10 @@
   "n": 1
  },
  "ROTA GET /api/v1/impound-notifications/to-notify": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/impound-payments/held": {
   "classe": "LEITURA",
   "n": 1
  },
@@ -867,6 +879,10 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/impound-processes/:processId/inspection/suggestion": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/impound-processes/:processId/inspection/versions": {
   "classe": "LEITURA",
   "n": 1
@@ -939,6 +955,10 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/impound-processes/:processId/reception-documents": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/impound-processes/:processId/release": {
   "classe": "LEITURA",
   "n": 1
@@ -956,6 +976,10 @@
   "n": 1
  },
  "ROTA GET /api/v1/impound-processes/:processId/release/term": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/impound-processes/:processId/service-order-link/options": {
   "classe": "LEITURA",
   "n": 1
  },
@@ -1071,6 +1095,14 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/legacy-archive/processes/:processId/media": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/legacy-archive/processes/:processId/media/:attachmentId/file": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/legacy-archive/records": {
   "classe": "LEITURA",
   "n": 1
@@ -1140,6 +1172,10 @@
   "n": 1
  },
  "ROTA GET /api/v1/me/account": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/me/phone": {
   "classe": "LEITURA",
   "n": 1
  },
@@ -1815,6 +1851,10 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/users/personal-data-status": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/vehicle-identities": {
   "classe": "LEITURA",
   "n": 1
@@ -1888,6 +1928,10 @@
   "n": 1
  },
  "ROTA GET /api/v1/work-orders/options/yards": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/work-orders/vehicle-options": {
   "classe": "LEITURA",
   "n": 1
  },
@@ -2707,6 +2751,10 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA POST /api/v1/impound-processes/:id/online-payments/:intentId/apply-held": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
  "ROTA POST /api/v1/impound-processes/:processId/auction/appraisal": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
@@ -2964,6 +3012,10 @@
   "n": 1
  },
  "ROTA POST /api/v1/impound-processes/:processId/received-documents/:documentId/void": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/impound-processes/:processId/reception-documents/confirm": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
@@ -3635,6 +3687,10 @@
   "classe": "OS·SEM-ALCANCE",
   "n": 1
  },
+ "ROTA POST /api/v1/work-orders/field-vehicle/resolve-qr": {
+  "classe": "LEITURA-OS",
+  "n": 1
+ },
  "ROTA POST /api/v1/yard-areas/:areaId/spots": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
@@ -3781,7 +3837,7 @@
  },
  "ROTEADOR /api/v1": {
   "classe": "ROTEADOR",
-  "n": 103
+  "n": 104
  },
  "ROTEADOR /api/v1/audit-events": {
   "classe": "ROTEADOR",
@@ -3880,6 +3936,10 @@
   "n": 1
  },
  "PAR /api/v1/mobile/sync/work-order-actions · work_order.unable_to_start": {
+  "classe": "OS·07c-a",
+  "n": 1
+ },
+ "PAR /api/v1/mobile/sync/work-order-actions · work_order.yard_arrival": {
   "classe": "OS·07c-a",
   "n": 1
  },

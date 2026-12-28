@@ -74,7 +74,7 @@ test("sessão com pátio prepara lote para leiloeiro visível e mantém o histó
       regime_auction_edict_business_days: profile.auction_edict_business_days,
       regime_daily_model: profile.daily_model, regime_daily_cap: profile.daily_cap, regime_release_requirements: [],
     } });
-    await db.auctionLot.create({ data: {
+    const lot = await db.auctionLot.create({ data: {
       tenant_id: tenantId, event_id: event.id, process_id: process.id,
       created_by: org.userId, updated_by: org.userId,
     } });
@@ -129,9 +129,30 @@ test("sessão com pátio prepara lote para leiloeiro visível e mantém o histó
     await db.officialAuctioneer.update({ where: { id: local.id }, data: { branch_id: branchB.id } });
     assert.deepEqual(await create(local.id), missing);
 
+    const active = await db.auctionLotDispatch.findFirstOrThrow({
+      where: { tenant_id: tenantId, event_id: event.id, auctioneer_id: general.id },
+    });
+    const sent = await db.auctionLotDispatch.update({
+      where: { id: active.id }, data: { status: "SENT", artifact_ref: "original.zip" },
+    });
+    await db.auctionLot.update({
+      where: { id: lot.id },
+      data: { withdrawn_at: new Date(), withdrawn_by: org.userId, withdraw_reason: "Retirado" },
+    });
+    const outboxWhere = { tenant_id: tenantId };
+    const beforeOutbox = await db.auctionLotDispatchOutbox.count({ where: outboxWhere });
+    const failedReplacement = await create(general.id);
+    assert.equal(failedReplacement.status, 409);
+    assert.equal(failedReplacement.body.error?.reason, "lot_without_vehicles");
+    assert.deepEqual(await db.auctionLotDispatch.findUniqueOrThrow({ where: { id: active.id } }), sent);
+    assert.equal(await db.auctionLotDispatchOutbox.count({ where: outboxWhere }), beforeOutbox);
+
     const { PrismaAuctionLotDispatchRepository } = await import("../src/modules/auction/auction-lot-dispatch-prisma.repository.js");
     const repository = new PrismaAuctionLotDispatchRepository(db);
-    for (const change of [{ branch_id: branchB.id }, { status: "INACTIVE" }]) {
+    for (const { change, expected } of [
+      { change: { branch_id: branchB.id }, expected: { statusCode: 404, reason: "auctioneer_not_found" } },
+      { change: { status: "INACTIVE" }, expected: { statusCode: 422, reason: "auctioneer_inactive" } },
+    ]) {
       const candidate = await makeAuctioneer(branchA.id, "candidate@test.invalid");
       const snapshot = await repository.findAuctioneer(tenantId, candidate.id);
       assert.ok(snapshot?.email);
@@ -140,7 +161,12 @@ test("sessão com pátio prepara lote para leiloeiro visível e mantém o histó
         scope: scopeFromPersistedRows([{ scope_type: "ORGANIZATION" }]),
         tenantId, branchId: branchA.id, eventId: event.id, auctioneerId: candidate.id,
         auctioneerSnapshot: snapshot, recipientEmail: snapshot.email, actorId: org.userId,
-      }), { statusCode: 404, reason: "auctioneer_not_found" });
+      }), expected);
+      if (change.status === "INACTIVE") {
+        const inactive = await create(candidate.id);
+        assert.equal(inactive.status, 422);
+        assert.equal(inactive.body.error?.reason, "auctioneer_inactive");
+      }
     }
 
     const list = await requestJson(baseUrl, path, { headers });

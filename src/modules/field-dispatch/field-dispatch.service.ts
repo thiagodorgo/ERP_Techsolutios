@@ -578,8 +578,16 @@ export class FieldDispatchService {
         },
       ));
     } catch (error) {
-      if (idempotencyKey !== undefined && error instanceof FieldDispatchIdempotencyKeyTakenError) {
-        return await this.replayCreate(actor, idempotencyKey, { workOrderId, operatorUserId, towVehicleId, status });
+      if (idempotencyKey !== undefined) {
+        const request = { workOrderId, operatorUserId, towVehicleId, status };
+        if (error instanceof FieldDispatchIdempotencyKeyTakenError) {
+          return await this.replayCreate(actor, idempotencyKey, request);
+        }
+        // Se os dois índices puderem colidir, o Postgres pode reportar o da OS primeiro.
+        if (error instanceof FieldDispatchError && error.reason === "active_dispatch_exists") {
+          const replay = await this.findReplay(actor, idempotencyKey, request);
+          if (replay) return replay;
+        }
       }
       throw error;
     }

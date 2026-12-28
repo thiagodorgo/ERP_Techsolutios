@@ -54,6 +54,8 @@ export class InMemoryVehicleRepository implements VehicleRepository {
       .filter((vehicle) => input.isActive === undefined || vehicle.isActive === input.isActive)
       .filter((vehicle) => matchesSearch(vehicle, input.search));
 
+    if (input.orderBy === "plate") filtered.sort((left, right) => left.plate < right.plate ? -1 : left.plate > right.plate ? 1 : 0);
+
     return {
       items: filtered.slice(input.offset, input.offset + input.limit),
       total: filtered.length,

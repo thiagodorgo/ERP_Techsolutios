@@ -67,7 +67,13 @@ void main() {
         await tester.scrollUntilVisible(find.text('Falha na leitura'), 200);
         expect(find.text('Armazenado'), findsOneWidget);
         expect(find.text('Salvo no aparelho'), findsOneWidget);
-        await tester.tap(find.text('Reenviar'));
+        final reenviar = find.text('Reenviar');
+        await Scrollable.ensureVisible(
+          tester.element(reenviar),
+          alignment: 0.5,
+        );
+        await tester.pump();
+        await tester.tap(reenviar.hitTestable());
         expect(reenviado, arquivos[3]);
         await tester.tap(find.text('Coletar assinatura'));
         expect(assinar, 1);

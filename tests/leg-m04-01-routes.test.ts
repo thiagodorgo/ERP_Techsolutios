@@ -286,7 +286,7 @@ test("financeiro-014 · GET /financial-accounts?search= casa nome/banco e respei
   await withApi(async ({ baseUrl, seed }) => {
     const headersA = authHeaders(seed.tenantA, seed.adminA, "tenant_admin");
     await requestJson(baseUrl, "/api/v1/financial-accounts", { method: "POST", headers: headersA, body: { name: "Caixa Principal", kind: "cash" } });
-    await requestJson(baseUrl, "/api/v1/financial-accounts", { method: "POST", headers: headersA, body: { name: "Banco do Brasil", kind: "bank", bank_name: "Banco do Brasil S.A." } });
+    await requestJson(baseUrl, "/api/v1/financial-accounts", { method: "POST", headers: headersA, body: { name: "Banco do Brasil", kind: "bank", bank_name: "Banco do Brasil S.A.", agency: "0001", account_number: "12345-6" } });
     const headersB = authHeaders(seed.tenantB, seed.adminB, "tenant_admin");
     await requestJson(baseUrl, "/api/v1/financial-accounts", { method: "POST", headers: headersB, body: { name: "Caixa Principal", kind: "cash" } });
 

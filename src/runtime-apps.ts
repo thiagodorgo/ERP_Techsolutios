@@ -16,6 +16,8 @@ import {
   PrismaAuthorityMobileSessionRepository,
   type AuthorityMobileSessionRepository,
 } from "./modules/authority/authority-mobile-session.repository.js";
+import type { AuthorityMyRequestsService } from "./modules/authority/authority-mobile-my-requests.js";
+import type { AuthorityRemovalService } from "./modules/authority/authority-removal.service.js";
 import type { ScryptParams } from "./modules/authority/authority-password.js";
 import {
   AntiAbuse,
@@ -48,6 +50,8 @@ export type ComposeRuntimeAppsDeps = {
   readonly sessionTtlSeconds?: number;
   readonly scryptParams?: ScryptParams;
   readonly now?: () => number;
+  readonly resolveRemovalService?: () => Promise<AuthorityRemovalService>;
+  readonly resolveMyRequestsService?: () => Promise<AuthorityMyRequestsService>;
 };
 
 async function buildAccessLog(deps: ComposeRuntimeAppsDeps): Promise<PortalAccessLogRepository> {
@@ -121,7 +125,11 @@ export function composeRuntimeApps(
   const getAuthorityMobileAuthService = composeMobileAuthServiceGetter(deps);
   const app = createApp(coreSaasRuntime, { getAuthorityMobileAuthService });
   const portalApp = createPortalApp({
-    authorityMobileRouter: createAuthorityMobileRouter(getAuthorityMobileAuthService),
+    authorityMobileRouter: createAuthorityMobileRouter(
+      getAuthorityMobileAuthService,
+      deps.resolveRemovalService,
+      deps.resolveMyRequestsService,
+    ),
   });
   return { app, portalApp };
 }

@@ -3,13 +3,19 @@ import 'dart:convert';
 import 'package:crypto/crypto.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:erp_techsolutions_mobile/core/auth/mobile_principal.dart';
+import 'package:erp_techsolutions_mobile/core/theme/theme_mode_notifier.dart';
+import 'package:erp_techsolutions_mobile/core/theme/theme_mode_store.dart';
 import 'package:erp_techsolutions_mobile/core/network/api_error.dart';
 import 'package:erp_techsolutions_mobile/core/network/http_client.dart';
 import 'package:erp_techsolutions_mobile/core/permissions/mobile_gates.dart';
 import 'package:erp_techsolutions_mobile/features/authority/data/authority_codec.dart';
+import 'package:erp_techsolutions_mobile/features/authority/data/authority_removal_store.dart';
+import 'package:erp_techsolutions_mobile/features/authority/domain/authority_removal.dart';
+import 'package:erp_techsolutions_mobile/features/authority/state/authority_auth_notifier.dart';
 import 'package:erp_techsolutions_mobile/features/authority/data/authority_repository.dart';
 import 'package:erp_techsolutions_mobile/features/authority/data/authority_session_storage.dart';
 import 'package:erp_techsolutions_mobile/features/authority/domain/authority_pow.dart';
@@ -19,6 +25,7 @@ import 'package:erp_techsolutions_mobile/features/authority/ui/authority_layout.
 import 'package:erp_techsolutions_mobile/features/authority/ui/authority_my_requests_screen.dart';
 import 'package:erp_techsolutions_mobile/features/authority/ui/authority_profile_screen.dart';
 import 'package:erp_techsolutions_mobile/features/authority/ui/authority_request_removal_screen.dart';
+import 'package:erp_techsolutions_mobile/shared/ui/ps_componentes.dart';
 
 DioException _dioError(int statusCode) {
   return DioException(
@@ -32,6 +39,28 @@ DioException _dioError(int statusCode) {
     ),
     type: DioExceptionType.badResponse,
   );
+}
+
+const _sessaoCompleta = AuthoritySession(
+  token: 'jwe',
+  authorityName: 'Zona Oeste',
+  locationNoticeRequired: true,
+  unitId: 'u-1',
+  capabilities: {'request_removal', 'my_requests', 'profile'},
+  credentialKey: 'dono-a',
+);
+
+class _SessaoFixa extends AuthorityAuthNotifier {
+  @override
+  Future<AuthorityAuthState> build() async =>
+      const AuthorityAuthState.authenticated(_sessaoCompleta);
+}
+
+class _SemPedidos extends AuthorityRepository {
+  _SemPedidos() : super(erpDio: Dio(), portalDio: Dio());
+
+  @override
+  Future<List<AuthorityRequestItem>> myRequests(String token) async => const [];
 }
 
 void main() {
@@ -325,7 +354,19 @@ void main() {
         addTearDown(tester.view.resetPhysicalSize);
         addTearDown(tester.view.resetDevicePixelRatio);
         await tester.pumpWidget(
-          MaterialApp(theme: AuthorityTheme.pessoal(), home: widget),
+          ProviderScope(
+            overrides: [
+              authorityAuthStateProvider.overrideWith(_SessaoFixa.new),
+              authorityRemovalStoreProvider.overrideWithValue(
+                InMemoryAuthorityRemovalStore(),
+              ),
+              authorityRepositoryProvider.overrideWithValue(_SemPedidos()),
+              themeModeStoreProvider.overrideWithValue(
+                InMemoryThemeModeStore(),
+              ),
+            ],
+            child: MaterialApp(theme: AuthorityTheme.pessoal(), home: widget),
+          ),
         );
         await tester.pumpAndSettle();
       }
@@ -339,17 +380,15 @@ void main() {
       ) async {
         await pumpAt390(tester, const AuthorityHomeScreen(session: session));
         expect(tester.takeException(), isNull);
-        for (final label in ['Pedir remoção', 'Meus pedidos', 'Perfil']) {
-          expect(find.text(label), findsOneWidget);
+        for (final label in ['Pedir remoção', 'Perfil']) {
+          expect(find.text(label), findsWidgets);
         }
-        final tiles = find.byType(AuthorityEntryTile);
-        expect(tiles, findsNWidgets(3));
-        for (var i = 0; i < 3; i++) {
-          expect(
-            tester.getSize(tiles.at(i)).height,
-            greaterThanOrEqualTo(48.0),
-          );
-        }
+        expect(find.text('Meus pedidos'), findsOneWidget);
+        expect(find.byType(NavigationDestination), findsNWidgets(3));
+        expect(
+          tester.getSize(find.byType(PsPrimaryButton)).height,
+          greaterThanOrEqualTo(48.0),
+        );
       });
 
       testWidgets('pedir remoção: ação primária >= 48dp, sem overflow', (
@@ -357,9 +396,9 @@ void main() {
       ) async {
         await pumpAt390(tester, const AuthorityRequestRemovalScreen());
         expect(tester.takeException(), isNull);
-        expect(find.byType(FilledButton), findsOneWidget);
+        expect(find.byType(PsPrimaryButton), findsOneWidget);
         expect(
-          tester.getSize(find.byType(FilledButton)).height,
+          tester.getSize(find.byType(PsPrimaryButton)).height,
           greaterThanOrEqualTo(48.0),
         );
       });
@@ -367,7 +406,7 @@ void main() {
       testWidgets('meus pedidos: estado vazio, sem overflow', (tester) async {
         await pumpAt390(tester, const AuthorityMyRequestsScreen());
         expect(tester.takeException(), isNull);
-        expect(find.textContaining('ainda não tem pedidos'), findsOneWidget);
+        expect(find.textContaining('ainda não pediu remoção'), findsOneWidget);
       });
 
       testWidgets('perfil: nome + aviso + sair >= 48dp, sem overflow', (
@@ -380,9 +419,9 @@ void main() {
         expect(tester.takeException(), isNull);
         expect(find.text('Zona Oeste'), findsOneWidget);
         expect(find.text('Aviso de localização'), findsOneWidget);
-        expect(find.byType(OutlinedButton), findsOneWidget);
+        expect(find.text('Sair'), findsOneWidget);
         expect(
-          tester.getSize(find.byType(OutlinedButton)).height,
+          tester.getSize(find.byType(PsSecondaryButton)).height,
           greaterThanOrEqualTo(48.0),
         );
       });

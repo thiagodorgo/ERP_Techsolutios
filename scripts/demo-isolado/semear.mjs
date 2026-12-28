@@ -872,9 +872,9 @@ async function et6(ctx) {
       const emailTecnica = tecnica.email;
       const tecnicaId = ctx.ids.usuarios[l.usuario];
       if (!tecnicaId) throw new ErroMotor(1, `LOCALIZACAO_SEM_USUARIO ${l.usuario}`);
-      // Desde o #568 a posicao exige o perfil de operador e o consentimento do ator. (1) O perfil nasce pelo admin
-      // (o caminho do produto e o que nao entra na trilha do gestor), so com o vinculo: sem dado pessoal nem consentimento.
-      const corpoPerfil = { user_id: tecnicaId };
+      // (1) O admin cria o perfil com o nome da fixture e um telefone ficticio da faixa reservada 555-01xx.
+      const operador = l.usuario === "admin" ? f.admin : f.usuarios.find((u) => u.chave === l.usuario);
+      const corpoPerfil = { user_id: tecnicaId, full_name: operador.nome, phone: "+1 202-555-0142" };
       const { item: perfil } = await garantir(
         contagem,
         async () => (await lerLista(ctx, admin, "/operator-profiles", "ET6")).find((p) => p.userId === tecnicaId),

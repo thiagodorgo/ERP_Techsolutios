@@ -210,7 +210,7 @@ async function arrangeConsentedOperator(
   const created = await requestJson(baseUrl, "/api/v1/operator-profiles", {
     method: "POST",
     headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
-    body: { user_id: seed.operatorA.id },
+    body: { user_id: seed.operatorA.id, full_name: "Pessoa Operadora", phone: "11999990000" },
   });
   assert.equal(created.status, 201, JSON.stringify(created.body));
   await grantOperatorConsent(seed.tenantA.id, created.body.data.id as string, seed.operatorA.id);

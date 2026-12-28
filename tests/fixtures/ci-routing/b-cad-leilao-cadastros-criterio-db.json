@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-cad-leilao-cadastros-criterio-db.test.ts",
+  "destination": "postgres",
+  "reason": "Os critérios de cadastro de leiloeiro e signatário incluem comprovação persistente."
+}

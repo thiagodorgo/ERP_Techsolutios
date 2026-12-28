@@ -11,6 +11,7 @@ import '../../../core/sync/sync_models.dart';
 import '../../../core/sync/sync_providers.dart';
 import '../../../core/sync/sync_queue_repository.dart';
 import '../../../core/sync/sync_user_scope.dart';
+import '../../../core/sync/unsent_provider.dart';
 import '../../../shared/theme/ps_cores.dart';
 import '../../checklists/data/checklist_repository.dart';
 import '../../work_orders/data/work_order_repository.dart';
@@ -53,7 +54,8 @@ final webOnlyPendingProvider =
         if (item.tenantId == tenantId &&
             item.localBlobRef != null &&
             item.uploadStatus != SyncStatus.synced &&
-            !queued.contains(item.localId)) {
+            !queued.contains(item.localId) &&
+            countWorkOrderPhotoForUser(item, all, userId)) {
           photos++;
         }
       }

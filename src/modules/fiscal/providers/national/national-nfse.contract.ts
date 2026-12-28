@@ -14,6 +14,40 @@
 // Swagger/XSD oficial v1.02 acontece no adaptador (F5). O que F0 entrega e é testado aqui é a
 // REGRA: v1.02 passa, v1.01/desconhecido falha fechado.
 
+import type { FiscalDocument } from "../../fiscal-document.types.js";
+import type { NfseCancelOutcome, NfseStatusResult } from "../../nfse-issuer.port.js";
+
+/** Transição fiscal compartilhada pelo refresh e pela reconciliação do evento nacional. */
+export function applyFiscalCancellationStatus(
+  document: FiscalDocument,
+  providerStatus: NfseStatusResult,
+  now: Date,
+): FiscalDocument {
+  if (document.status !== "CANCELLING") return document;
+
+  switch (providerStatus.kind) {
+    case "processing": return document;
+    case "confirmed":
+    case "cancelled": return { ...document, status: "CANCELLED", cancelledAt: now, updatedAt: now };
+    case "cancel_refused": return { ...document, status: "CONFIRMED", cancelFailureCode: providerStatus.code, updatedAt: now };
+    case "rejected": return { ...document, status: "CONFIRMED", cancelFailureCode: providerStatus.code ?? "cancel_refused", updatedAt: now };
+    case "other": return { ...document, failureCode: providerStatus.text, updatedAt: now };
+  }
+}
+
+/** Aplica um evento de cancelamento nacional já interpretado ao documento original. */
+export function applyNationalCancellationEvent(
+  document: FiscalDocument,
+  event: NfseCancelOutcome,
+  now: Date,
+): FiscalDocument {
+  switch (event.kind) {
+    case "accepted": return applyFiscalCancellationStatus(document, { kind: "cancelled" }, now);
+    case "rejected": return applyFiscalCancellationStatus(document, { kind: "cancel_refused", code: event.code }, now);
+    case "unknown": return applyFiscalCancellationStatus(document, { kind: "processing" }, now);
+  }
+}
+
 /** Versão canônica do contrato. Âncora de M-NAC-01: rebaixar/aceitar outra versão mata T-NAC-01. */
 export const CONTRACT_VERSION = "1.02" as const;
 

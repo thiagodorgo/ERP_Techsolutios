@@ -652,7 +652,9 @@ export type UpdateImpoundProcessInput = {
 // = liberado (modo B). As filas R/O (outro destino/oficial de justiça) nascem no B-LEG-M01-01.
 // B-LEG-M01-01b — filas R (outros destinos) e O (retirados por oficial de justiça). O ⊂ R: a saída judicial
 // aparece nas duas; a fila R agrega TRANSFERRED_OUT + RELEASED_BY_COURT, a O só RELEASED_BY_COURT.
-export const IMPOUND_QUEUES = ["in_yard", "released", "auction", "other_destinations", "judicial"] as const;
+// B-APP-PONTA-A-PONTA FP-5a — "Chegou, aguardando recebimento": a OS que trouxe o veículo foi concluída e o operador do
+// pátio ainda não terminou de recebê-lo (em remoção ou na recepção).
+export const IMPOUND_QUEUES = ["in_yard", "released", "auction", "other_destinations", "judicial", "awaiting_receipt"] as const;
 export type ImpoundQueue = (typeof IMPOUND_QUEUES)[number];
 
 // B-LEG-M06-01c0 — funil de leilão: os 6 estados na ordem do rito (mesma ordem do adapter da tela).
@@ -709,6 +711,8 @@ export type ListImpoundProcessInput = {
   readonly withoutActiveAuctionLot?: boolean;
   // B-LEG-M08-03b — lacuna de pessoa (Sem proprietário / Proprietário sem endereço).
   readonly personGap?: PersonGap;
+  // B-APP-PONTA-A-PONTA FP-5a — só processo cuja OS vinculada está concluída (a entrega foi feita).
+  readonly delivered?: boolean;
   readonly allowedBranchIds?: readonly string[];
   readonly allowedYardIds?: readonly string[];
   readonly allowedProfileIds?: readonly string[];
@@ -752,7 +756,15 @@ export type ImpoundProcessListRow = ImpoundProcess & {
   readonly exit?: ImpoundProcessExitSummary;
   readonly termIssued?: boolean;
   readonly vehicleTypeName?: string | null;
+  readonly delivery?: ImpoundProcessDelivery;
   readonly activeAuctionEvent?: { readonly id: string; readonly name: string } | null;
+};
+
+// B-APP-PONTA-A-PONTA FP-5a — a entrega no pátio, lida da OS vinculada (completed_at/completed_by): não há cópia no
+// processo. Não é a entrada: a diária continua começando em `enteredAt`. Sem `deliveredBy` = concluída antes da coluna.
+export type ImpoundProcessDelivery = {
+  readonly deliveredAt?: Date;
+  readonly deliveredBy?: string;
 };
 
 // Alerta textual da lista: tipo + motivo. Sem número de processo judicial, sem tenant, sem autor.

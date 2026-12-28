@@ -1,9 +1,15 @@
+import 'dart:convert';
+
+import 'package:crypto/crypto.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import '../../../core/config/server_config.dart';
 import '../../../core/network/api_error.dart';
+import '../../../core/network/http_client.dart';
 import '../data/authority_codec.dart';
+import '../data/authority_removal_queue.dart';
+import '../data/authority_removal_store.dart';
 import '../data/authority_repository.dart';
 import '../data/authority_session_storage.dart';
 import '../domain/authority_pow.dart';
@@ -46,6 +52,23 @@ final authorityRepositoryProvider = Provider<AuthorityRepository>((ref) {
   );
 });
 
+/// O dono no aparelho: o mesmo usuário no mesmo servidor dá a mesma chave (o
+/// servidor também ignora caixa e espaços no usuário).
+String authorityCredentialKey(String username) => sha256
+    .convert(
+      utf8.encode('$kDefaultPortalBaseUrl|${username.trim().toLowerCase()}'),
+    )
+    .toString();
+
+final authorityRemovalStoreProvider = Provider<AuthorityRemovalStore>(
+  (ref) => FileAuthorityRemovalStore(),
+);
+
+/// Uma só no app inteiro: os envios ficam em série mesmo trocando a sessão.
+final authorityRemovalQueueProvider = Provider<AuthorityRemovalQueue>(
+  (ref) => AuthorityRemovalQueue(ref.watch(authorityRemovalStoreProvider)),
+);
+
 final authorityAuthStateProvider =
     AsyncNotifierProvider<AuthorityAuthNotifier, AuthorityAuthState>(
       AuthorityAuthNotifier.new,
@@ -59,7 +82,10 @@ class AuthorityAuthNotifier extends AsyncNotifier<AuthorityAuthState> {
     }
     try {
       final session = await ref.read(authoritySessionStorageProvider).read();
-      if (session == null) return const AuthorityAuthState.unauthenticated();
+      // Sessão sem dono (gravada antes da fila): entrar de novo.
+      if (session == null || session.credentialKey.isEmpty) {
+        return const AuthorityAuthState.unauthenticated();
+      }
       return AuthorityAuthState.authenticated(session);
     } catch (_) {
       // Armazenamento falhou: sem sessão (fail-closed), nunca um crash ao abrir.
@@ -102,6 +128,7 @@ class AuthorityAuthNotifier extends AsyncNotifier<AuthorityAuthState> {
         locationNoticeRequired: bootstrap.locationNoticeRequired,
         unitId: bootstrap.unitId,
         capabilities: bootstrap.capabilities,
+        credentialKey: authorityCredentialKey(username),
       );
       await ref.read(authoritySessionStorageProvider).write(session);
       state = AsyncValue.data(AuthorityAuthState.authenticated(session));
@@ -125,6 +152,16 @@ class AuthorityAuthNotifier extends AsyncNotifier<AuthorityAuthState> {
         await ref.read(authorityRepositoryProvider).logout(session.token);
       } catch (_) {
         // Contrato 200 idempotente; falha local não impede a limpeza.
+      }
+    }
+    // Sair apaga o retrato de leitura desta credencial; a fila fica.
+    if (session != null) {
+      try {
+        await ref
+            .read(authorityRemovalStoreProvider)
+            .clearSnapshot(session.credentialKey);
+      } catch (_) {
+        // O retrato é particionado por dono; outra credencial não o vê.
       }
     }
     await storage.clear();

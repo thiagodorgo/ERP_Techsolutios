@@ -97,6 +97,7 @@ import {
   parseInitialStatus,
   parseIssueDate,
   parseLimit,
+  parseListSourceTypes,
   parseListView,
   parseOffset,
   parseOptionalCategory,
@@ -164,6 +165,7 @@ export function buildFinancialTitleListInput(actor: FinancialTitleActorContext, 
   const shared = {
     tenantId: actor.tenantId,
     direction: requestedDirection,
+    sourceTypes: parseListSourceTypes(query.source_group),
     status: parseFilterToken(query.status),
     partyType: parseFilterToken(query.party_type ?? query.partyType),
     costCenterId: parseFilterToken(query.cost_center_id ?? query.costCenterId),
@@ -251,7 +253,8 @@ export class FinancialTitleService {
     // B-LEG-M04-03a (R8) — linhas e totais saem do MESMO predicado: o aggregate recebe a entrada INTEIRA,
     // com o recorte de lado. Aplicar o recorte só nas linhas mudaria o total (M9).
     const [page, aggregate] = await Promise.all([this.repository.list(input), this.aggregateOf(input)]);
-    return { ...page, aggregate };
+    // No Prisma, a página vazia não traz o COUNT da janela. A contagem do recorte filtrado vem do agregado.
+    return { ...page, ...(input.sourceTypes !== undefined ? { total: aggregate.count } : {}), aggregate };
   }
 
   // B-LEG-M04-03a (R8) — os totais do recorte. Falha FECHADO se o repositório não os calcula: uma lista
