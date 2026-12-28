@@ -1,7 +1,5 @@
 import { isMockMode } from "../../../config/env";
 import { ApiError, apiRequest } from "../../../services/api/client";
-import { listPartyRegistry } from "../../registry/parties/parties.service";
-import { adaptParty } from "../../registry/parties/parties.adapter";
 import {
   adaptExitDocument,
   adaptIssuedDocuments,
@@ -19,7 +17,6 @@ import type {
   ExitDocumentPrintRecord,
   ExitDocumentType,
   ExitDocumentsApiContext,
-  TransporterReadSource,
   VersionedExitDocumentType,
 } from "./exit-documents.types";
 
@@ -90,23 +87,6 @@ function documentsPath(processId: string): string {
   return `/impound-processes/${encodeURIComponent(processId)}/documents`;
 }
 
-export async function listActiveTransporterIds(
-  context: ExitDocumentsApiContext,
-  source: TransporterReadSource,
-): Promise<readonly string[]> {
-  if (isMockMode()) return [];
-  const kind = "AUTHORIZED_TRANSPORTER";
-  if (source === "registry") {
-    const { rows } = await listPartyRegistry(context, { kind, filter: "active", search: "", page: 1, pageSize: 2 });
-    return rows.map(({ party }) => party.id);
-  }
-
-  const { data } = await apiRequest<{ data: unknown[] }>("/parties/authorized-transporters", context);
-  return data.map(adaptParty)
-    .filter((party) => party.isActive && party.kinds.includes(kind))
-    .map((party) => party.id);
-}
-
 // B-LEG-M02-12 — GET …/documents (impound:read): emissões deste tipo. Transporte traz só metadados.
 export async function listIssuedExitDocuments(
   context: ExitDocumentsApiContext,
@@ -130,7 +110,7 @@ export async function issueAndPrintExitDocument(
   context: ExitDocumentsApiContext,
   processId: string,
   documentType: VersionedExitDocumentType,
-  selection: { documentId?: string; partyId?: string },
+  documentId?: string,
 ): Promise<IssuedExitDocument> {
   if (isMockMode()) throw new ExitDocumentError(503, "mock_mode");
   try {
@@ -138,10 +118,10 @@ export async function issueAndPrintExitDocument(
       ...context,
       method: "POST",
       expectedStatus: 201,
-      body: selection,
+      body: documentId ? { documentId } : {},
     });
     const issued = adaptIssuedPrint(response, documentType);
-    if (!issued || (selection.documentId && issued.issue.documentId !== selection.documentId)) throw new ExitDocumentError(502, "issue_contract_invalid");
+    if (!issued || (documentId && issued.issue.documentId !== documentId)) throw new ExitDocumentError(502, "issue_contract_invalid");
     return issued;
   } catch (error) {
     rethrow(error);

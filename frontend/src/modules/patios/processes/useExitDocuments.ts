@@ -1,32 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 
-import { ExitDocumentError, getExitDocument, listActiveTransporterIds, listExitDocumentPrints, listIssuedExitDocuments } from "./exit-documents.service";
-import type { ExitDocumentIssue, ExitDocumentPayload, ExitDocumentPrintRecord, ExitDocumentType, ExitDocumentsApiContext, TransporterReadSource } from "./exit-documents.types";
-
-type TransporterLoad =
-  | { readonly status: "loading" | "error" }
-  | { readonly status: "ready"; readonly ids: readonly string[] };
-
-export function useActiveTransporters(
-  context: ExitDocumentsApiContext | undefined,
-  source: TransporterReadSource | undefined,
-  attempt: number,
-): TransporterLoad {
-  const [load, setLoad] = useState<TransporterLoad>({ status: "loading" });
-
-  useEffect(() => {
-    if (!source || !context) return;
-    let cancelled = false;
-    setLoad({ status: "loading" });
-    listActiveTransporterIds(context, source).then(
-      (ids) => { if (!cancelled) setLoad({ status: "ready", ids }); },
-      () => { if (!cancelled) setLoad({ status: "error" }); },
-    );
-    return () => { cancelled = true; };
-  }, [context, source, attempt]);
-
-  return load;
-}
+import { ExitDocumentError, getExitDocument, listExitDocumentPrints, listIssuedExitDocuments } from "./exit-documents.service";
+import type { ExitDocumentIssue, ExitDocumentPayload, ExitDocumentPrintRecord, ExitDocumentType, ExitDocumentsApiContext } from "./exit-documents.types";
 
 // B-LEG-M08-06b — leituras do painel e da folha dos documentos de saída. Estados §7: carregando, pronto (lista vazia é
 // "pronto" com zero itens), acesso não permitido (403) e erro com "tentar de novo".

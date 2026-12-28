@@ -13,10 +13,10 @@ import { toImpoundDocumentDto, toImpoundDocumentListDto } from "../../src/module
 import type { ImpoundDocumentType, ImpoundProcessDocument } from "../../src/modules/impound/impound.document.types";
 import type { ImpoundProcess } from "../../src/modules/impound/impound.types";
 import { parseRequiredUuid } from "../../src/modules/impound/impound.validators";
-import { toPartyDto } from "../../src/modules/parties/party.dto";
 import { PartyError, type Party } from "../../src/modules/parties/party.types";
 import { InMemoryProcessDocumentPrintRepository } from "../../src/modules/parties/process-document.repository";
 import { ProcessDocumentService } from "../../src/modules/parties/process-document.service";
+import { InMemoryProcessPartyRoleRepository } from "../../src/modules/parties/process-party.repository";
 
 import { elements, installMiniDom, propsOf, text, type MiniDomElement, type MiniDomNode } from "./helpers/mini-dom";
 
@@ -181,7 +181,6 @@ function record(slug: string, id = "print-novo") {
 const next = (queue: Reply[]) => (queue.length > 1 ? queue.shift()! : queue[0]);
 
 const DOCUMENTS = `/impound-processes/${PID}/documents`;
-const TRANSPORTERS = "/parties/authorized-transporters";
 const TRANSPORTER_ID = "550e8400-e29b-41d4-a716-446655440001";
 const SECOND_TRANSPORTER_ID = "550e8400-e29b-41d4-a716-446655440002";
 const transportParty: Party = {
@@ -212,12 +211,21 @@ function installFetch(server: Server) {
   transportRejections = [];
   networkGate = null;
   const parties = () => server.transporters ?? [transportParty];
+  const processParties = new InMemoryProcessPartyRoleRepository();
+  const registered = Promise.all(parties().map((party) => processParties.create({
+    tenantId: party.tenantId, processId: PID, partyId: party.id, role: "TRANSPORTER", source: "MANUAL",
+    snapshot: {
+      displayName: party.displayName, documentType: "NONE", documents: [], contacts: [],
+      recordedAt: new Date("2026-12-10").toISOString(),
+    },
+  })));
   const transportDocuments = new ProcessDocumentService(
     new InMemoryProcessDocumentPrintRepository(),
     { findProcessById: async () => undefined },
     { getActiveReleaseView: async () => undefined },
     {
       accessScopes: {} as never,
+      processParties,
       yards: { findYardById: async () => ({ name: "Pátio de Teste", timezone: "UTC" }) as never },
       branches: { findById: async () => undefined },
       vehicleTypes: { findById: async () => undefined },
@@ -249,12 +257,6 @@ function installFetch(server: Server) {
       return apiError(403, "permission_required");
     }
     if (method === "GET" && path === DOCUMENTS) return json(200, toImpoundDocumentListDto(server.issued ?? []));
-    if (method === "GET" && path === TRANSPORTERS) return json(200, { data: parties().map((party) => toPartyDto(party, false)) });
-    if (method === "GET" && path === "/parties/registry") {
-      assert.deepEqual(Object.fromEntries(new URLSearchParams(search)), { filter: "active", page: "1", page_size: "2", kind: "AUTHORIZED_TRANSPORTER" });
-      const active = parties().filter((party) => party.isActive && party.kinds.includes("AUTHORIZED_TRANSPORTER"));
-      return json(200, { data: { total: active.length, rows: active.slice(0, 2).map((party) => ({ party: toPartyDto(party, false) })), summary: {}, byKind: {} } });
-    }
     const issueMatch = /\/documents\/([A-Z_]+)\/issue-and-print$/.exec(path);
     if (method === "POST" && issueMatch) {
       const body = JSON.parse(String(init?.body ?? "{}")) as { documentId?: string; partyId?: unknown };
@@ -267,6 +269,7 @@ function installFetch(server: Server) {
         let transportFields;
         if (issueMatch[1] === "TRANSPORT_AUTHORIZATION") {
           try {
+            await registered;
             const partyId = body.partyId === undefined ? undefined : parseRequiredUuid(body.partyId, "partyId").toLowerCase();
             transportFields = await transportDocuments.resolveTransportAuthorization(
               { tenantId: transportParty.tenantId, userId: "user-1", roles: [], permissions: [] }, PID, partyId,
@@ -307,7 +310,7 @@ function installFetch(server: Server) {
 }
 
 const printView = (documentType = "TRANSPORT_AUTHORIZATION", onPrinted?: (record: unknown) => void) =>
-  h(ExitDocumentPrint, { processId: PID, documentType: documentType as never, canVersionTransport: true, transporterReadSource: "authorized-transporters", context: {}, onClose: () => undefined, onPrinted });
+  h(ExitDocumentPrint, { processId: PID, documentType: documentType as never, canVersionTransport: true, context: {}, onClose: () => undefined, onPrinted });
 
 function seed(permissions: readonly string[]) {
   dom.storage.clear();
@@ -657,8 +660,7 @@ test("T-12T-01 emitir imprime o retrato que o servidor guardou, não a prévia",
     assert.match(text(view.container), /Prévia, ainda não emitida/, `${type}: avisa que é prévia`);
     assert.ok(folhaTexto(view.container).includes(VIVA), `${type}: a prévia tem os dados de hoje`);
     await press(byAria(view.container, `Emitir e imprimir ${label}`), "Emitir e imprimir");
-    const expectedBody = type === "TRANSPORT_AUTHORIZATION" ? { partyId: TRANSPORTER_ID } : {};
-    assert.deepEqual(issueBodies, [expectedBody], `${type}: corpo exato da emissão nova`);
+    assert.deepEqual(issueBodies, [{}], `${type}: corpo exato da emissão nova`);
     assert.equal(printedSheets.length, 1, `${type}: imprime uma vez`);
     assert.ok(printedSheets[0].includes("NOV1A00") && !printedSheets[0].includes(VIVA), `${type}: o papel é o retrato devolvido`);
     assert.ok(timeline.indexOf(`POST ${DOCUMENTS}/${type}/issue-and-print`) < timeline.indexOf("PRINT"), `${type}: guarda antes de imprimir`);
@@ -927,7 +929,7 @@ test("CA-2812-M02-12D release sem chave de tela registra e imprime pela via lega
       `POST ${BASE}/transport-authorization/prints`,
     ]);
     assert.equal(byAria(view.container, "Emitir de novo autorização de transporte"), undefined);
-    assert.equal(timeline.includes(`GET ${TRANSPORTERS}`), false);
+    assert.equal(timeline.some((entry) => entry.startsWith("GET /parties/")), false);
     assert.equal(all(view.container, (el) => el.localName === "select").length, 0);
   } finally {
     await view.unmount();
@@ -935,7 +937,7 @@ test("CA-2812-M02-12D release sem chave de tela registra e imprime pela via lega
 });
 
 test("CA-2812-M02-12D/b · T-12D-01 e T-12D-03 emite com o transportador ativo e reimprime com o DTO real", async () => {
-  seed(["impound:read", "release:process", "screen:patios:termos:imprimir", "parties:screen_authorized_transporters"]);
+  seed(["impound:read", "release:process", "screen:patios:termos:imprimir"]);
   decodeGate = null;
   const inactive = { ...transportParty, id: SECOND_TRANSPORTER_ID, isActive: false };
   const server: Server = { document: [200], print: [201], list: [200], transporters: [inactive, transportParty] };
@@ -947,7 +949,7 @@ test("CA-2812-M02-12D/b · T-12D-01 e T-12D-03 emite com o transportador ativo e
     await press(byAria(view.container, "Emitir e imprimir autorização de transporte"), "Primeira emissão");
 
     assert.equal(printedSheets.length, 1, transportRejections.join(", "));
-    assert.deepEqual(issueBodies, [{ partyId: TRANSPORTER_ID }]);
+    assert.deepEqual(issueBodies, [{}]);
     assert.match(printedSheets[0], /NOV1A00/);
     const [saved] = server.issued ?? [];
     assert.ok(saved);
@@ -966,14 +968,14 @@ test("CA-2812-M02-12D/b · T-12D-01 e T-12D-03 emite com o transportador ativo e
     await press(byAria(view.container, "Emitir autorização de transporte"), "Reabrir autorização de transporte");
     const reprint = byAria(view.container, "Imprimir autorização de transporte");
     assert.ok(reprint && !isDisabled(reprint), text(view.container));
-    assert.equal(byAria(view.container, "Emitir de novo autorização de transporte"), undefined);
     assert.equal(sheets(view.container).length, 0, "o histórico traz só metadados");
     await press(reprint, "Reimprimir a emissão guardada");
 
     assert.equal(printedSheets.length, 2);
     assert.match(printedSheets[1], /NOV1A00/);
     assert.doesNotMatch(printedSheets[1], /ATU1A00/);
-    assert.deepEqual(issueBodies, [{ partyId: TRANSPORTER_ID }, { documentId: saved.documentId }]);
+    assert.deepEqual(issueBodies, [{}, { documentId: saved.documentId }]);
+    assert.equal(timeline.some((entry) => entry.startsWith("GET /parties/")), false);
     assert.deepEqual(timeline.filter((entry) => entry.includes("/transport-authorization") || entry.includes(DOCUMENTS)), [
       `GET ${DOCUMENTS}`,
       `GET ${BASE}/transport-authorization`,
@@ -986,45 +988,45 @@ test("CA-2812-M02-12D/b · T-12D-01 e T-12D-03 emite com o transportador ativo e
   }
 });
 
-test("T-12D-01 emissão nova fica oculta sem candidato único e a emissão anterior continua imprimível", async () => {
+test("T-12D-01 mostra a recusa do serviço e mantém a reimpressão por ID", async () => {
   decodeGate = null;
   const second = { ...transportParty, id: SECOND_TRANSPORTER_ID };
   const existing = issuedDocument("TRANSPORT_AUTHORIZATION", "doc-guardado", "ANT1G00", "2026-12-10T15:00:00.000Z");
-  for (const [transporters, notice] of [
-    [[], /Nenhum transportador autorizado ativo/],
-    [[transportParty, second], /Há mais de um transportador autorizado ativo/],
-    [undefined, /Seu perfil precisa de acesso à consulta/],
+  for (const [transporters, reason, notice] of [
+    [[], "transporter_not_authorized", /Nenhum transportador autorizado ativo/],
+    [[transportParty, second], "transporter_choice_required", /Há mais de um transportador autorizado ativo/],
   ] as const) {
-    seed(["impound:read", "release:process", "screen:patios:termos:imprimir", ...(transporters ? ["parties:read"] : [])]);
-    const server: Server = { document: [200], print: [201], list: [200], transporters: transporters && [...transporters] };
+    seed(["impound:read", "release:process", "screen:patios:termos:imprimir"]);
+    const server: Server = { document: [200], print: [201], list: [200], transporters: [...transporters] };
     installFetch(server);
     const view = await mount(panelView());
     try {
       await openPanel(view);
-      await press(byAria(view.container, "Emitir autorização de transporte"), "Abrir autorização sem emissão anterior");
+      await press(byAria(view.container, "Emitir autorização de transporte"), "Abrir sem emissão anterior");
+      await press(byAria(view.container, "Emitir e imprimir autorização de transporte"), "Pedir primeira emissão");
+      assert.deepEqual(issueBodies, [{}]);
+      assert.deepEqual(transportRejections, [`422 ${reason}`]);
       assert.match(text(view.container), notice);
-      assert.equal(byAria(view.container, "Emitir e imprimir autorização de transporte"), undefined);
-      assert.deepEqual(issueBodies, []);
       assert.equal(printedSheets.length, 0);
+      assert.equal(server.issued, undefined);
 
       await press(byAria(view.container, "Fechar documento"), "Fechar documento");
       server.issued = [existing];
-      await press(byAria(view.container, "Emitir autorização de transporte"), "Abrir autorização com emissão anterior");
-      assert.match(text(view.container), notice);
-      assert.equal(byAria(view.container, "Emitir de novo autorização de transporte"), undefined);
+      await press(byAria(view.container, "Emitir autorização de transporte"), "Abrir com emissão anterior");
       await press(byAria(view.container, "Imprimir autorização de transporte"), "Reimprimir");
-      assert.deepEqual(issueBodies, [{ documentId: existing.documentId }]);
+      assert.deepEqual(issueBodies, [{}, { documentId: existing.documentId }]);
+      assert.equal(printedSheets.length, 1);
       assert.match(printedSheets[0], /ANT1G00/);
-      assert.equal(timeline.includes("GET /parties/registry"), Boolean(transporters));
-      assert.equal(timeline.includes(`GET ${TRANSPORTERS}`), false);
+      assert.equal(timeline.some((entry) => entry.startsWith("GET /parties/")), false);
+      assert.equal(timeline.includes(`POST ${BASE}/transport-authorization/prints`), false);
     } finally {
       await view.unmount();
     }
   }
 });
 
-test("T-12D-01 emitir de novo usa o transportador único da consulta de pessoas", async () => {
-  seed(["impound:read", "release:process", "screen:patios:termos:imprimir", "parties:read"]);
+test("T-12D-01 emitir de novo envia corpo vazio com a sessão mínima", async () => {
+  seed(["impound:read", "release:process", "screen:patios:termos:imprimir"]);
   decodeGate = null;
   const existing = issuedDocument("TRANSPORT_AUTHORIZATION", "doc-guardado", "ANT1G00", "2026-12-10T15:00:00.000Z");
   installFetch({ document: [200], print: [201], list: [200], issued: [existing] });
@@ -1034,10 +1036,9 @@ test("T-12D-01 emitir de novo usa o transportador único da consulta de pessoas"
     await press(byAria(view.container, "Emitir autorização de transporte"), "Abrir autorização");
     await press(byAria(view.container, "Emitir de novo autorização de transporte"), "Emitir de novo");
     assert.equal(printedSheets.length, 1, transportRejections.join(", "));
-    assert.deepEqual(issueBodies, [{ partyId: TRANSPORTER_ID }]);
+    assert.deepEqual(issueBodies, [{}]);
     assert.match(printedSheets[0], /NOV1A00/);
-    assert.equal(timeline.includes("GET /parties/registry"), true);
-    assert.equal(timeline.includes(`GET ${TRANSPORTERS}`), false);
+    assert.equal(timeline.some((entry) => entry.startsWith("GET /parties/")), false);
   } finally {
     await view.unmount();
   }

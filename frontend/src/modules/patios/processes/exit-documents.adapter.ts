@@ -186,6 +186,8 @@ export function adaptIssuedPrint(response: unknown, documentType: VersionedExitD
 const SERVER_ERROR_MESSAGES: Record<string, string> = {
   entry_not_confirmed: "A entrada do veículo ainda não foi confirmada; o documento não pode ser emitido.",
   process_not_found: "O processo não foi encontrado.",
+  transporter_not_authorized: "Nenhum transportador autorizado ativo foi encontrado.",
+  transporter_choice_required: "Há mais de um transportador autorizado ativo. É preciso selecionar um transportador para emitir.",
 };
 
 /** Mensagem PT-BR para a falha de leitura ou de registro (nunca o corpo cru do servidor). */

@@ -7,9 +7,9 @@ import { fetchBranchLogoObjectUrl } from "../../../../registry/branches/branches
 import { decodeImageInBrowser, useDecodedLogo, type IssuingLogoState } from "../../../../registry/branches/useIssuingBranch";
 import { EXIT_DOCUMENT_LABELS, isVersionedExitDocument } from "../../exit-documents.adapter";
 import { ExitDocumentError, issueAndPrintExitDocument, registerPrint } from "../../exit-documents.service";
-import type { ExitDocumentIssue, ExitDocumentPayload, ExitDocumentPrintRecord, ExitDocumentType, ExitDocumentsApiContext, TransporterReadSource } from "../../exit-documents.types";
+import type { ExitDocumentIssue, ExitDocumentPayload, ExitDocumentPrintRecord, ExitDocumentType, ExitDocumentsApiContext } from "../../exit-documents.types";
 import { formatDateTime } from "../../processes.adapter";
-import { useActiveTransporters, useExitDocumentLoad } from "../../useExitDocuments";
+import { useExitDocumentLoad } from "../../useExitDocuments";
 import { AutorizacaoTransporteDocument } from "./AutorizacaoTransporteDocument";
 import { TermoCondutorDocument } from "./TermoCondutorDocument";
 import { TermoOficinaDocument } from "./TermoOficinaDocument";
@@ -77,7 +77,6 @@ export function ExitDocumentPrint({
   processId,
   documentType,
   canVersionTransport,
-  transporterReadSource,
   context,
   onClose,
   onPrinted,
@@ -85,20 +84,12 @@ export function ExitDocumentPrint({
   readonly processId: string;
   readonly documentType: ExitDocumentType;
   readonly canVersionTransport: boolean;
-  readonly transporterReadSource?: TransporterReadSource;
   readonly context: ExitDocumentsApiContext | undefined;
   readonly onClose: () => void;
   /** Chamado depois do registro e da impressão (o painel relê a lista). */
   readonly onPrinted?: (record: ExitDocumentPrintRecord) => void;
 }) {
   const versioned = documentType !== "TRANSPORT_AUTHORIZATION" || canVersionTransport;
-  const requiresTransporter = documentType === "TRANSPORT_AUTHORIZATION" && versioned;
-  const [transporterAttempt, setTransporterAttempt] = useState(0);
-  const transporters = useActiveTransporters(context, requiresTransporter ? transporterReadSource : undefined, transporterAttempt);
-  const transporterIds = transporters.status === "ready" ? transporters.ids : [];
-  const transporterId = transporterIds.length === 1 ? transporterIds[0] : undefined;
-  const canIssueNew = !requiresTransporter || Boolean(transporterId);
-  const checkingTransporters = requiresTransporter && transporterReadSource && transporters.status === "loading";
   const { load, retry } = useExitDocumentLoad(context, processId, documentType, versioned);
   const [returned, setReturned] = useState<readonly ExitDocumentIssue[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -127,15 +118,13 @@ export function ExitDocumentPrint({
   }, [pendingPrint, payload, logoSettled, onPrinted]);
 
   async function handlePrint(reissue = false) {
-    const documentId = reissue ? undefined : current?.documentId;
-    if (!context || !printReady || (!documentId && !canIssueNew)) return;
+    if (!context || !printReady) return;
     setRegisterError(null);
     setRegistering(true);
     let record: ExitDocumentPrintRecord;
     try {
       if (versioned) {
-        const selection = documentId ? { documentId } : transporterId ? { partyId: transporterId } : {};
-        const issued = await issueAndPrintExitDocument(context, processId, documentType, selection);
+        const issued = await issueAndPrintExitDocument(context, processId, documentType, reissue ? undefined : current?.documentId);
         setReturned((list) => [issued.issue, ...list.filter((issue) => issue.documentId !== issued.issue.documentId)]);
         setSelectedId(issued.issue.documentId);
         record = issued.record;
@@ -166,16 +155,14 @@ export function ExitDocumentPrint({
             <p style={{ fontSize: 12, color: "var(--color-status-draft)", margin: "2px 0 0" }}>Documento de saída do veículo</p>
           </div>
           <div style={{ display: "flex", gap: 8 }}>
-            {current && canIssueNew ? (
+            {current ? (
               <Button type="button" variant="ghost" size="sm" onClick={() => void handlePrint(true)} disabled={!printReady} aria-label={`Emitir de novo ${label.toLowerCase()}`}>
                 <FilePlus2 size={14} aria-hidden /> Emitir de novo
               </Button>
             ) : null}
-            {current || canIssueNew || checkingTransporters ? (
-              <Button type="button" variant="secondary" size="sm" onClick={() => void handlePrint()} disabled={!printReady || (!current && !canIssueNew)} aria-label={`${printAction} ${label.toLowerCase()}`}>
-                <Printer size={14} aria-hidden /> {registering ? "Registrando…" : printReady && (current || canIssueNew) ? printAction : "Preparando…"}
-              </Button>
-            ) : null}
+            <Button type="button" variant="secondary" size="sm" onClick={() => void handlePrint()} disabled={!printReady} aria-label={`${printAction} ${label.toLowerCase()}`}>
+              <Printer size={14} aria-hidden /> {registering ? "Registrando…" : printReady ? printAction : "Preparando…"}
+            </Button>
             <Button type="button" variant="ghost" size="sm" onClick={onClose} aria-label="Fechar documento">
               <X size={14} aria-hidden />
             </Button>
@@ -209,20 +196,6 @@ export function ExitDocumentPrint({
             <div className="exit-document-noprint" role="alert">
               <Alert title="A impressão não foi registrada" tone="danger">
                 {registerError} O documento não foi impresso.
-              </Alert>
-            </div>
-          ) : null}
-          {requiresTransporter && !canIssueNew && load.status === "ready" ? (
-            <div className="exit-document-noprint">
-              <Alert title="Nova emissão da autorização de transporte" tone="warning">
-                {!transporterReadSource ? "Seu perfil precisa de acesso à consulta de transportadores para emitir uma nova autorização."
-                  : transporters.status === "loading" ? "Consultando transportadores autorizados…"
-                  : transporters.status === "error" ? (
-                    <>Não foi possível consultar os transportadores autorizados.{" "}
-                      <button type="button" className="pat-btn" onClick={() => setTransporterAttempt((attempt) => attempt + 1)}>Tentar de novo</button>
-                    </>
-                  ) : transporterIds.length === 0 ? "Nenhum transportador autorizado ativo foi encontrado."
-                  : "Há mais de um transportador autorizado ativo. É preciso selecionar um transportador para emitir."}
               </Alert>
             </div>
           ) : null}
