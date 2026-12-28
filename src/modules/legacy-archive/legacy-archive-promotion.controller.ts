@@ -1,6 +1,7 @@
 // B-LEG-M14-03P — controller da promoção. O pedido de aprovação é ato do fluxo durável de aprovações
 // (sob /approvals, como no bloco pai); a execução cria o processo novo sob o registro do arquivo.
 import type { Request } from "express";
+import { IncludeInYardIdentityConflictError } from "./legacy-archive-promotion.types.js";
 
 import { requireTenantContext } from "../core-saas/middleware/rbac.middleware.js";
 import { readRouteParam } from "../core-saas/routes/http.js";
@@ -42,8 +43,25 @@ export class LegacyArchivePromotionController {
     const approvalId = parseLegacyPromotionApprovalId(body.approval_id);
     if (isIncludeInYardBody(body)) {
       const service = await this.resolveService();
-      const result = await service.executeInclusion(actor, recordId, approvalId, body);
-      return executionResult(recordId, result);
+      try {
+        return executionResult(recordId, await service.executeInclusion(actor, recordId, approvalId, body));
+      } catch (error) {
+        if (!(error instanceof IncludeInYardIdentityConflictError) || !error.processId || !error.details) throw error;
+        return {
+          status: error.statusCode,
+          error: {
+            code: error.code,
+            reason: error.reason,
+            message: error.message,
+            existing_process: {
+              process_id: error.processId,
+              yard_name: error.details.yardName,
+              status: error.details.status,
+              entered_at: error.details.enteredAt?.toISOString() ?? null,
+            },
+          },
+        };
+      }
     }
     const parsed = parseLegacyPromotionRequest(body);
     const service = await this.resolveService();

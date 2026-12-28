@@ -271,14 +271,7 @@ export class LegacyArchivePromotionService {
       }
       if (error instanceof IncludeInYardIdentityConflictError) {
         await this.recordOutcome(actor, approvalId, record, "failed");
-        throw new LegacyArchiveError(
-          409,
-          "LEGACY_ARCHIVE_INCLUSION_CONFLICT",
-          error.reason,
-          error.processId
-            ? "Já existe um processo aberto com a mesma placa ou chassi no pátio."
-            : "Já existe um processo aberto com a mesma placa ou chassi.",
-        );
+        throw error;
       }
       if (error instanceof LegacyArchiveInclusionExecutionError) {
         await this.recordOutcome(actor, approvalId, record, "failed");

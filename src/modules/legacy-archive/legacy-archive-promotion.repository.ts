@@ -102,6 +102,8 @@ type OpenImpoundIdentityReference = {
   readonly processId: string;
   readonly yardId: string | null;
   readonly profileId: string;
+  readonly status: string;
+  readonly enteredAt: Date | null;
 };
 
 /** Referência interna para validar o alcance do ator antes de exibir o conflito da inclusão. */
@@ -115,7 +117,7 @@ export async function findOpenImpoundByIdentityTx(
 
   const identityColumn = identity.plateKey ? Prisma.sql`vehicle_plate` : Prisma.sql`vehicle_chassis`;
   const rows = await tx.$queryRaw<OpenImpoundIdentityReference[]>`
-    SELECT id AS "processId", yard_id AS "yardId", profile_id AS "profileId"
+    SELECT id AS "processId", yard_id AS "yardId", profile_id AS "profileId", status, entered_at AS "enteredAt"
     FROM impound_processes
     WHERE tenant_id = ${tenantId}::uuid
       AND voided_at IS NULL
@@ -334,7 +336,16 @@ export class PrismaLegacyArchivePromotionRepository implements LegacyArchiveProm
         const inScope = canAccessScopedResource(actorScope, {
           yardId: openSameIdentity.yardId, authorityId: openSameIdentity.profileId,
         });
-        throw new IncludeInYardIdentityConflictError(inScope ? openSameIdentity.processId : undefined);
+        if (!inScope) throw new IncludeInYardIdentityConflictError();
+        const conflictingYard = openSameIdentity.yardId ? await tx.yard.findFirst({
+          where: { tenant_id: tenantId, id: openSameIdentity.yardId },
+          select: { name: true },
+        }) : null;
+        throw new IncludeInYardIdentityConflictError(openSameIdentity.processId, {
+          yardName: conflictingYard?.name ?? null,
+          status: openSameIdentity.status,
+          enteredAt: openSameIdentity.enteredAt,
+        });
       }
 
       if (!Array.isArray(profile.release_requirements)) {

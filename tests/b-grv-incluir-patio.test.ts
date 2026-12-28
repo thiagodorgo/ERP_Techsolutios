@@ -30,7 +30,7 @@ import type {
   PromotionExecutionResult,
 } from "../src/modules/legacy-archive/legacy-archive-promotion.repository.js";
 import { LegacyArchivePromotionService } from "../src/modules/legacy-archive/legacy-archive-promotion.service.js";
-import { LegacyArchivePromotionConflictError } from "../src/modules/legacy-archive/legacy-archive-promotion.types.js";
+import { IncludeInYardIdentityConflictError, LegacyArchivePromotionConflictError } from "../src/modules/legacy-archive/legacy-archive-promotion.types.js";
 import { parseLegacyIncludeInYardRequest } from "../src/modules/legacy-archive/legacy-archive-promotion.validators.js";
 import { LegacyArchiveService } from "../src/modules/legacy-archive/legacy-archive.service.js";
 import {
@@ -60,6 +60,7 @@ class FakeInclusionRepository
   readonly executions: InclusionExecutionInput[] = [];
   readonly outcomes: Array<{ readonly approvalId?: string; readonly outcome: string }> = [];
   activeAdminIds: string[] = [];
+  identityConflict?: IncludeInYardIdentityConflictError;
   yardTimezone: string | null = YARD_TIME_ZONE;
   private readonly completedHashByApproval = new Map<string, string>();
   private readonly done = new Map<string, { readonly hash: string; readonly processId: string }>();
@@ -83,6 +84,7 @@ class FakeInclusionRepository
   // Modela as duas regras de uso único da porta atômica: replay do MESMO pedido devolve o MESMO
   // processo; pedido diferente sobre o mesmo registro é conflito explícito.
   async executeInclusion(_tenantId: string, input: InclusionExecutionInput): Promise<PromotionExecutionResult> {
+    if (this.identityConflict) throw this.identityConflict;
     this.executions.push(input);
     const hash = legacyArchiveInclusionHash(input.historicalRecordId, input.request);
     const existing = this.done.get(input.historicalRecordId);
@@ -286,7 +288,7 @@ test("T-16 incluir: só outro administrador aprova", async (t) => {
           assert.equal(promotionResolverCalls, callsBefore, `a chave ausente (${permissions}) é recusada PELO GATE`);
         }
       }
-      assert.deepEqual(repo.executions, []);
+      assert.equal(repo.executions.length, 0);
     });
 
     await t.test("papel de plataforma é recusado (403) nas duas entradas", async () => {
@@ -297,7 +299,7 @@ test("T-16 incluir: só outro administrador aprova", async (t) => {
         const response = await send();
         assert.equal(response.status, 403, await response.text());
       }
-      assert.deepEqual(repo.executions, []);
+      assert.equal(repo.executions.length, 0);
     });
 
     await t.test("decisão legítima de OUTRO administrador executa a inclusão e o replay devolve o mesmo processo", async () => {
@@ -311,7 +313,7 @@ test("T-16 incluir: só outro administrador aprova", async (t) => {
       // Executar ANTES da decisão → 403 (a aprovação não carrega poder antigo).
       const beforeDecision = await post(executePath(excludedRecordId), includeBody({ approval_id: approvalId }));
       assert.equal(beforeDecision.status, 403, await beforeDecision.text());
-      assert.deepEqual(repo.executions, []);
+      assert.equal(repo.executions.length, 0);
 
       const decided = await approvals.approve(
         {
@@ -364,6 +366,31 @@ test("T-16 incluir: só outro administrador aprova", async (t) => {
       const replayBody = (await replay.json()) as { data: { process_id: string; reused: boolean } };
       assert.equal(replayBody.data.reused, true);
       assert.equal(replayBody.data.process_id, executedBody.data.process_id);
+    });
+
+    await t.test("o 409 inclui os dados do processo somente quando a porta os autoriza", async () => {
+      const approvalId = read.approval!.id;
+      const processId = randomUUID();
+      const enteredAt = new Date("2026-12-01T03:00:00Z");
+      try {
+        repo.identityConflict = new IncludeInYardIdentityConflictError(processId, {
+          yardName: "Pátio sintético", status: "RECEPTION", enteredAt,
+        });
+        const visible = await post(executePath(excludedRecordId), includeBody({ approval_id: approvalId }));
+        assert.equal(visible.status, 409);
+        assert.deepEqual(((await visible.json()) as { error: { existing_process: unknown } }).error.existing_process, {
+          process_id: processId, yard_name: "Pátio sintético", status: "RECEPTION", entered_at: enteredAt.toISOString(),
+        });
+
+        repo.identityConflict = new IncludeInYardIdentityConflictError();
+        const opaque = await post(executePath(excludedRecordId), includeBody({ approval_id: approvalId }));
+        assert.equal(opaque.status, 409);
+        const { error } = (await opaque.json()) as { error: { reason: string; existing_process?: unknown } };
+        assert.equal(error.reason, "open_process_same_identity");
+        assert.equal(error.existing_process, undefined);
+      } finally {
+        repo.identityConflict = undefined;
+      }
     });
 
     await t.test("pedido alterado depois da aprovação é recusado sem executar", async () => {
