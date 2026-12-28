@@ -22,7 +22,11 @@ export class PrismaLegacyUserReconciliationRepository {
       const existing = await tx.legacyUserReconciliation.findFirst({
         where: { tenant_id: tenantId, source_system: LEGACY_ARCHIVE_SOURCE_SYSTEM, source_table: "usuarios", source_key: input.decision.sourceKey },
       });
-      if (existing) return existing;
+      if (existing) {
+        // A decisão M11 é única por origem. A pendência da virada pertence ao lote solicitado.
+        await putCutoverHold(tx, tenantId, input, existing);
+        return existing;
+      }
 
       let status = input.decision.status;
       let reason = input.decision.reason;
@@ -97,26 +101,7 @@ export class PrismaLegacyUserReconciliationRepository {
       await putMap(tx, tenantId, input, "HistoricalRecord", historical.id);
       if (userId) await putMap(tx, tenantId, input, "User", userId);
 
-      if (status === "identity_pending" || status === "scope_pending" || status === "permission_pending") {
-        const batch = await tx.legacyImportBatch.findUnique({
-          where: { tenant_id_id: { tenant_id: tenantId, id: input.importBatchId } },
-          select: { target_yard_legacy_id: true, dry_run: true },
-        });
-        if (batch && batch.target_yard_legacy_id !== null && !batch.dry_run) {
-          await upsertLegacyImportIssuePreservingReasons(tx, {
-            tenantId,
-            importBatchId: input.importBatchId,
-            actorUserId: input.actorUserId,
-            issue: {
-              sourceTable: "usuarios",
-              sourceKeyRef: legacyIssueKeyRef(LEGACY_ARCHIVE_SOURCE_SYSTEM, "usuarios", input.decision.sourceKey),
-              issueCode: "hold_missing_criteria",
-              severity: "review",
-              reason,
-            },
-          });
-        }
-      }
+      await putCutoverHold(tx, tenantId, input, reconciliation);
       return reconciliation;
     });
   }
@@ -124,6 +109,35 @@ export class PrismaLegacyUserReconciliationRepository {
   listByTenant(tenantId: string): Promise<readonly LegacyUserReconciliation[]> {
     return withTenantRls(this.client, tenantId, (tx) => tx.legacyUserReconciliation.findMany({ where: { tenant_id: tenantId }, orderBy: [{ created_at: "asc" }, { id: "asc" }] }));
   }
+}
+
+async function putCutoverHold(
+  tx: Prisma.TransactionClient,
+  tenantId: string,
+  input: PersistLegacyUserDecisionInput,
+  decision: Pick<LegacyUserReconciliation, "status" | "reason">,
+): Promise<void> {
+  const { status, reason } = decision;
+  if (status !== "identity_pending" && status !== "scope_pending" && status !== "permission_pending") return;
+
+  const batch = await tx.legacyImportBatch.findUnique({
+    where: { tenant_id_id: { tenant_id: tenantId, id: input.importBatchId } },
+    select: { target_yard_legacy_id: true, dry_run: true },
+  });
+  if (!batch || batch.target_yard_legacy_id === null || batch.dry_run) return;
+
+  await upsertLegacyImportIssuePreservingReasons(tx, {
+    tenantId,
+    importBatchId: input.importBatchId,
+    actorUserId: input.actorUserId,
+    issue: {
+      sourceTable: "usuarios",
+      sourceKeyRef: legacyIssueKeyRef(LEGACY_ARCHIVE_SOURCE_SYSTEM, "usuarios", input.decision.sourceKey),
+      issueCode: "hold_missing_criteria",
+      severity: "review",
+      reason,
+    },
+  });
 }
 
 async function putMap(

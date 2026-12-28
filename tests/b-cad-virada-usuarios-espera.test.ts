@@ -108,3 +108,63 @@ for (const scenario of cases) {
     }] : []);
   });
 }
+
+const batchSequences = [
+  { name: "M11 antes da virada", batches: ["common", "yard-a"], yardBatches: ["yard-a"] },
+  { name: "virada antes do M11", batches: ["yard-a", "common"], yardBatches: ["yard-a"] },
+  { name: "repetição do lote", batches: ["common", "yard-a", "yard-a"], yardBatches: ["yard-a"] },
+  { name: "dois lotes da virada", batches: ["yard-a", "yard-b"], yardBatches: ["yard-a", "yard-b"] },
+];
+
+for (const { name, batches, yardBatches } of batchSequences) {
+  test(`J1-1 · CA-F10-4: ${name}`, async () => {
+    let savedDecision: Prisma.LegacyUserReconciliationUncheckedCreateInput | undefined;
+    const issues: Prisma.LegacyImportIssueUncheckedCreateInput[] = [];
+    const tx = {
+      $executeRaw: async () => 0,
+      legacyImportBatch: {
+        findUnique: async ({ where }: Prisma.LegacyImportBatchFindUniqueArgs) => ({
+          target_yard_legacy_id: where.tenant_id_id?.id === "common" ? null : "7",
+          dry_run: false,
+        }),
+      },
+      legacyUserReconciliation: {
+        findFirst: async ({ where }: Prisma.LegacyUserReconciliationFindFirstArgs) =>
+          savedDecision && where && Object.entries(where).every(([key, value]) =>
+            savedDecision?.[key as keyof typeof savedDecision] === value) ? savedDecision : null,
+        create: async ({ data }: { data: Prisma.LegacyUserReconciliationUncheckedCreateInput }) => {
+          assert.equal(savedDecision, undefined, "a chave da reconciliação é única por origem");
+          savedDecision = data;
+          return data;
+        },
+      },
+      historicalRecord: { upsert: async () => ({ id: "historical" }) },
+      legacyRecordMap: { upsert: async () => undefined },
+      legacyImportIssue: {
+        findFirst: async ({ where }: Prisma.LegacyImportIssueFindFirstArgs) =>
+          issues.find((issue) => where && Object.entries(where).every(([key, value]) =>
+            issue[key as keyof typeof issue] === value)) ?? null,
+        create: async ({ data }: { data: Prisma.LegacyImportIssueUncheckedCreateInput }) => {
+          issues.push(data);
+        },
+      },
+    };
+    const client = { $transaction: async (work: (transaction: typeof tx) => unknown) => work(tx) };
+    const repo = new PrismaLegacyUserReconciliationRepository(client as unknown as PrismaClient);
+    const pending = decision({ hasYard: false });
+
+    for (const importBatchId of batches) {
+      const saved = await repo.persist(tenantId, { importBatchId, businessTimeZone, decision: pending });
+      assert.equal(saved.import_batch_id, batches[0]);
+      assert.equal(saved.status, "scope_pending");
+      assert.equal(saved.user_id, null);
+    }
+
+    assert.deepEqual(issues.map((issue) => [
+      issue.import_batch_id, issue.source_table, issue.source_key_ref, issue.issue_code, issue.severity, issue.reason,
+    ]), yardBatches.map((batchId) => [
+      batchId, "usuarios", legacyIssueKeyRef(LEGACY_ARCHIVE_SOURCE_SYSTEM, "usuarios", pending.sourceKey),
+      "hold_missing_criteria", "review", "operational_scope_unresolved",
+    ]));
+  });
+}
