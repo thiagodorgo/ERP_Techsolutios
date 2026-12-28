@@ -14,6 +14,7 @@ import { createPrismaClient } from "../src/database/pg-connection.js";
 import type { AuthenticatedActor } from "../src/modules/auth/types/auth.types.js";
 import { YARD_CHECKLIST_TEMPLATE_DEFINITIONS } from "../src/modules/checklists/yard-checklist.catalog.js";
 import { compileM01StatusMap, M01_STATUS_CSV_HEADER, parseM01Delimited } from "../src/modules/legacy-import/contracts/m01-load-contract.js";
+import { LegacyImportService } from "../src/modules/legacy-import/legacy-import.service.js";
 import { LegacyImportBatchRunner, type RunLegacyImportInput } from "../src/modules/legacy-import/import-batch.runner.js";
 import * as projection from "../src/modules/legacy-import/importers/m01-projection.js";
 import { applyLegacyM01Projection, setLegacyM01ProjectionFailpointForTests } from "../src/modules/legacy-import/importers/m01-projection.import.js";
@@ -114,7 +115,7 @@ if (!connectionString) {
         vehicle("3", { ve_patio: "P-B" }),
       ];
       await world.archive(rows);
-      const run = () => world.run({ existingBatchId: world.batchId, excludedSignals: signalsOf(rows) });
+      const run = () => world.run({ existingBatchId: world.batchId, excludedSignals: signalsOf(rows), rows });
       const first = await run();
       const checkpoint = (first.checkpoint as { m01: Row }).m01;
       assert.deepEqual({ total: checkpoint.total, projected: checkpoint.projected, held: checkpoint.held }, { total: 3, projected: 2, held: 1 });
@@ -143,7 +144,7 @@ if (!connectionString) {
       }
       await world.archive(rows);
       const before = await world.db.historicalRecord.findMany({ where: { tenant_id: world.tenantId }, orderBy: { id: "asc" } });
-      const run = () => world.run({ existingBatchId: world.batchId, excludedSignals: signalsOf(rows) });
+      const run = () => world.run({ existingBatchId: world.batchId, excludedSignals: signalsOf(rows), rows });
       const batch = await run();
       const checkpoint = (batch.checkpoint as { m01: Row }).m01;
       assert.deepEqual(
@@ -193,7 +194,7 @@ if (!connectionString) {
 
       // Sem o levantamento, recusa antes de criar o lote; pela metade, recusa antes de criar processo.
       const batches = await world.db.legacyImportBatch.count({ where: { tenant_id: world.tenantId } });
-      await assert.rejects(world.run({ excludedSignals: undefined as never }), /^Error: legacy_m01_excluded_signals_missing$/);
+      await assert.rejects(world.run({ excludedSignals: undefined as never, rows }), /^Error: legacy_m01_excluded_signals_missing$/);
       assert.equal(await world.db.legacyImportBatch.count({ where: { tenant_id: world.tenantId } }), batches);
       const partial = new Map(signals);
       partial.delete("7");
@@ -628,6 +629,8 @@ async function createWorld(label: string) {
   const accessScopeReader = {
     listByUserForTenant: (userId: string, tenant: string) => db.userAccessScope.findMany({ where: { user_id: userId, tenant_id: tenant } }),
   };
+  const additionalRows = (rows: readonly Row[] = [{ vea_id: "999999", vea_id_veic: "999999", vea_empresa: "E1" }]) =>
+    rows.map((row) => ({ ...Object.fromEntries(ADDITIONAL_COLUMNS.map((column) => [column, ""])), vea_comprador_nome: "Pessoa Ficticia", vea_comprador_cpfcnpj: "52998224725", ...row }));
   const source = {
     statusMap: STATUS_MAP,
     yardMap: new Map([["P1", yard1.id], ["P2", yard2.id]]),
@@ -641,9 +644,9 @@ async function createWorld(label: string) {
   return {
     db, role, tenantId, userId: org.userId, yardId: yard1.id, profileId: profile.id, batch, batchId: batch.id, newBatch,
     /** M08 de verdade: grava o arquivo `veiculos@2` e as pessoas. */
-    async archive(rows: readonly Row[], target: { readonly id: string } = batch, additional: readonly Row[] = [{ vea_id: "999999", vea_id_veic: "999999", vea_empresa: "E1" }]) {
+    async archive(rows: readonly Row[], target: { readonly id: string } = batch, additional?: readonly Row[]) {
       return applyLegacyM08People({
-        sourceSystem: SOURCE_SYSTEM, importBatchId: target.id, inventory: M08_INVENTORY, sourceOrganizationMap: { E1: branch.id }, rows: { veiculos: rows, veiculos_adicional: additional.map((row) => ({ ...Object.fromEntries(ADDITIONAL_COLUMNS.map((column) => [column, ""])), vea_comprador_nome: "Pessoa Ficticia", vea_comprador_cpfcnpj: "52998224725", ...row })) },
+        sourceSystem: SOURCE_SYSTEM, importBatchId: target.id, inventory: M08_INVENTORY, sourceOrganizationMap: { E1: branch.id }, rows: { veiculos: rows, veiculos_adicional: additionalRows(additional) },
         target: await createPrismaM08PeopleTarget(role.client as PrismaClient, { actor, importBatchId: target.id, accessScopeReader }),
       });
     },
@@ -656,7 +659,7 @@ async function createWorld(label: string) {
       }
     },
     /** Executor real, com as 27 tabelas do M14 vazias. */
-    run(options: Signals & { readonly existingBatchId?: string }) {
+    async run(options: Signals & { readonly existingBatchId?: string; readonly rows: readonly Row[] }) {
       const columns = compileLegacyColumnPlan(csv("inventario-esquema-m14.csv").map((fields) => ({ itemId: fields[0]!, description: fields[3]!, usage: fields[5]! })));
       const names = [...new Set(columns.map((column) => column.table))];
       const input: RunLegacyImportInput = {
@@ -666,8 +669,12 @@ async function createWorld(label: string) {
         manifest: Object.fromEntries(names.map((name) => [name, 0])),
         sourceOrganizationMapVersion: "mapa-v1", sourceOrganizationMap: { E1: branch.id },
         m01Projection: { ...source, excludedSignals: options.excludedSignals },
+        m08People: { inventory: M08_INVENTORY, rows: { veiculos: options.rows, veiculos_adicional: additionalRows() } },
       };
-      return new LegacyImportBatchRunner(repository, () => CUTOVER).run(input);
+      const service = new LegacyImportService(new LegacyImportBatchRunner(repository, () => CUTOVER));
+      return service.run({
+        tenantId, userId: org.userId, roles: ["tenant_admin"], permissions: ["legacy_import:run"], explicitPermissions: true,
+      }, input);
     },
     async processByHand(data: Row = {}) {
       return db.impoundProcess.create({ data: {
