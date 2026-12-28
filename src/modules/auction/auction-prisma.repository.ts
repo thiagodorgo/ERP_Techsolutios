@@ -2556,6 +2556,7 @@ async function loadAuctionProfile(prisma: PrismaClient, tenantId: string, proces
 
 // ── Ω5P PR-13a — mapper do edital ─────────────────────────────────────────────────────────────────────────────
 type EdictRecord = {
+  conduct: string;
   readonly id: string;
   readonly tenant_id: string;
   readonly process_id: string;
@@ -2578,8 +2579,9 @@ type EdictRecord = {
   readonly updated_at: Date;
 };
 
-function mapEdict(record: EdictRecord): AuctionEdict {
+function mapEdict(record: EdictRecord): AuctionEdict & { conduct: string } {
   return {
+    conduct: record.conduct,
     id: record.id,
     tenantId: record.tenant_id,
     processId: record.process_id,
