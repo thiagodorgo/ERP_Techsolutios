@@ -143,7 +143,7 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
       try {
         final refreshed = await repo.refresh();
         await repo.commitRefreshed(refreshed);
-        return AuthState(status: AuthStatus.authenticated, session: refreshed);
+        return AuthState.forSession(refreshed);
       } on ApiUnauthorizedError {
         // dart format off
         await _listenSessions.discardAll(); // queda na abertura: os tokens do diário vão para a revogação
@@ -156,13 +156,45 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
         );
       } catch (error) {
         if (error is! ApiError) _reportLocalFailure(error);
-        // dart format off
-        return AuthState(status: AuthStatus.offlineCached, session: restored); // abrir sem rede: a sessão fica
-        // dart format on
+        return AuthState.forSession(restored, offline: true);
       }
     }
 
-    return AuthState(status: AuthStatus.authenticated, session: restored);
+    if (restored.personalData == null) return AuthState.forSession(restored);
+    final checked = await repo.readPersonalDataStatus(restored);
+    if (checked != restored) await _savePersonalDataStatus(repo, checked);
+    return AuthState.forSession(checked);
+  }
+
+  /// Relê o status do servidor com o token da própria sessão, inclusive
+  /// quando o app mantém a sessão restrita para a tela de dados pessoais.
+  Future<void> reloadPersonalDataStatus() async {
+    final session = state.asData?.value.session;
+    if (session == null || session.mustChangePassword) return;
+    final epoch = _epoch;
+    final repo = ref.read(authRepositoryProvider);
+    final checked = await repo.readPersonalDataStatus(session);
+    if (checked == session) return;
+
+    final release = await _enterSessionLock();
+    try {
+      if (epoch != _epoch || state.asData?.value.session != session) return;
+      state = AsyncData(AuthState.forSession(checked));
+      await _savePersonalDataStatus(repo, checked);
+    } finally {
+      release();
+    }
+  }
+
+  Future<void> _savePersonalDataStatus(
+    AuthRepository repo,
+    AuthSession session,
+  ) async {
+    try {
+      await repo.commitRefreshed(session);
+    } catch (error) {
+      _reportLocalFailure(error);
+    }
   }
 
   Future<void> login({
@@ -214,21 +246,9 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
         password: password,
         tenantId: tenantId,
       );
-      if (session.mustChangePassword) {
-        // B-USERS-ACESSO-SEG (T2): sessão restrita da senha provisória. Não é
-        // autenticada: sem APP_CONNECT, sem bootstrap, sem sincronização. O
-        // roteador leva direto à troca de senha.
-        state = AsyncValue.data(
-          AuthState(
-            status: AuthStatus.passwordChangeRequired,
-            session: session,
-          ),
-        );
-        return;
-      }
-      state = AsyncValue.data(
-        AuthState(status: AuthStatus.authenticated, session: session),
-      );
+      final next = AuthState.forSession(session);
+      state = AsyncValue.data(next);
+      if (!next.isAuthenticated) return;
       // dart format off
       unawaited(ref.read(pendingRevocationsProvider).drain()); // entrou: o servidor responde, esvazia a fila
       // dart format on
@@ -258,9 +278,7 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
         challengeToken: challenge.token,
         code: code,
       );
-      state = AsyncValue.data(
-        AuthState(status: AuthStatus.authenticated, session: session),
-      );
+      state = AsyncValue.data(AuthState.forSession(session));
     } on ApiError catch (error) {
       state = AsyncValue.data(
         AuthState.awaitingSecondFactor(
@@ -358,14 +376,8 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
         rethrow;
       }
       _bumpEpoch(); // ciclo: troca de organização
-      state = AsyncValue.data(
-        AuthState(
-          status: switched.mustChangePassword
-              ? AuthStatus.passwordChangeRequired
-              : AuthStatus.authenticated,
-          session: switched,
-        ),
-      );
+      final next = AuthState.forSession(switched);
+      state = AsyncValue.data(next);
       // 6.
       if (previousRefreshToken != null) {
         // dart format off
@@ -373,7 +385,7 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
           // dart format on
       }
       // 7. Telemetria, sem bloquear: o DISCONNECT fica na fila de A (Emenda 1 §A5).
-      if (!switched.mustChangePassword) {
+      if (next.isAuthenticated) {
         _recordTelemetry(
           (service) => service.recordAppDisconnect(tenantId: previousTenantId),
         );
@@ -521,9 +533,9 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
       // dart format off
       if (epoch != _epoch) return const SessionSuperseded(); // superada depois de gravar: quem mudou a época limpa
       // dart format on
-      state = AsyncData(
-        AuthState(status: AuthStatus.authenticated, session: fresh),
-      );
+      final next = AuthState.forSession(fresh);
+      state = AsyncData(next);
+      if (!next.isAuthenticated) return const SessionSuperseded();
       // dart format off
       unawaited(ref.read(pendingRevocationsProvider).drain()); // renovou: o servidor responde, esvazia a fila
       // dart format on

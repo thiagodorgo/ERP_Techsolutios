@@ -58,13 +58,16 @@ final syncQueueReclaimServiceProvider = Provider<SyncQueueReclaimService>(
 );
 
 final currentSyncUserIdProvider = Provider<String?>((ref) {
-  final auth = ref
-      .watch(authStateProvider)
-      .maybeWhen(data: (state) => state, orElse: () => null);
-  if (auth == null || !auth.isAuthenticated) return null;
-  final sub = auth.session?.user.sub.trim();
-  if (sub == null || sub.isEmpty) return null;
-  return sub;
+  return ref.watch(
+    authStateProvider.select((value) {
+      final auth = value.asData?.value;
+      // A sessão de dados pessoais guarda sua identidade local, sem se
+      // tornar dona ativa do replay nem repassar ações a outra sessão.
+      if (auth == null || !auth.isAuthenticated) return null;
+      final sub = auth.session?.user.sub.trim();
+      return sub == null || sub.isEmpty ? null : sub;
+    }),
+  );
 });
 
 final expenseConflictRecoveryProvider = Provider<ExpenseConflictRecovery>((
