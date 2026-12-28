@@ -74,6 +74,8 @@ export type ProfilesData = {
   readonly pagination: ProfilesPagination;
   readonly source: ProfilesSource;
   readonly fallbackReason?: string;
+  /** O servidor recusou a leitura (401/403): a tela mostra acesso não permitido, nunca a lista antiga. */
+  readonly refused?: boolean;
 };
 
 export type ProfileActiveFilter = "all" | "active" | "inactive";

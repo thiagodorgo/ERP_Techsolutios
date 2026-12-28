@@ -1,5 +1,5 @@
 import { isMockMode } from "../../../config/env";
-import { apiRequest } from "../../../services/api/client";
+import { ApiError, apiRequest } from "../../../services/api/client";
 import { adaptProfileDefaultsResponse, adaptProfileDetailResponse, adaptProfilesResponse } from "./profiles.adapter";
 import type {
   ProfileCreatePayload,
@@ -64,12 +64,13 @@ export async function listProfilesFromApi(context: ProfilesApiContext, params: P
   try {
     const response = await apiRequest<unknown>(`/jurisdiction-profiles${buildQuery(params)}`, context);
     return adaptProfilesResponse(response, "api");
-  } catch {
+  } catch (error) {
     return {
       items: [],
       pagination: { ...EMPTY_PAGINATION },
       source: "fallback",
       fallbackReason: "Não foi possível consultar os Perfis Normativos.",
+      refused: error instanceof ApiError && (error.status === 401 || error.status === 403),
     };
   }
 }
