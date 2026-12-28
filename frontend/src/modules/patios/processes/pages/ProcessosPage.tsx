@@ -79,7 +79,7 @@ export function ProcessosPage() {
   const navigate = useNavigate();
   const { session } = useAuth();
   const { activeContext } = useTenantContext();
-  const { can } = usePermissions();
+  const { can, permissions } = usePermissions();
   const { appearance } = useScreenAppearance("processos");
   const [searchParams] = useSearchParams();
   const [serverSearch, setServerSearch] = useState("");
@@ -155,6 +155,8 @@ export function ProcessosPage() {
   const columnOptions = useMemo(() => (canReadFiscal ? PROCESS_COLUMN_OPTIONS : PROCESS_COLUMN_OPTIONS.filter((option) => option.key !== "fiscal")), [canReadFiscal]);
 
   const canCreate = can("impound:create");
+  const canPreentry = permissions.includes("impound:create");
+  useEffect(() => { if (!canPreentry) setPreentryOpen(false); }, [canPreentry]);
   const canUpdate = can("impound:update");
   // Escolher vaga lê o mapa do pátio (yard:read): sem essa leitura a janela só daria erro, então a ação não aparece.
   const canAllocate = can("impound:allocate") && can("yard:read");
@@ -393,15 +395,15 @@ export function ProcessosPage() {
   const headerActions = (
     <>
       <SearchBar value={serverSearch} onChange={setServerSearch} placeholder="Buscar por placa, chassi, RENAVAM, documento, fabricante, modelo ou cor…" />
+      {canPreentry ? (
+        <Button type="button" variant="secondary" onClick={() => setPreentryOpen(true)}>
+          <Truck size={16} aria-hidden /> Pré-entrada
+        </Button>
+      ) : null}
       {canCreate ? (
-        <>
-          <Button type="button" variant="secondary" onClick={() => setPreentryOpen(true)}>
-            <Truck size={16} aria-hidden /> Pré-entrada
-          </Button>
-          <Button type="button" onClick={() => setModalOpen(true)}>
-            <Plus size={16} aria-hidden /> Novo processo
-          </Button>
-        </>
+        <Button type="button" onClick={() => setModalOpen(true)}>
+          <Plus size={16} aria-hidden /> Novo processo
+        </Button>
       ) : null}
     </>
   );
@@ -599,7 +601,7 @@ export function ProcessosPage() {
         />
       ) : null}
 
-      {preentryOpen && canCreate ? (
+      {preentryOpen && canPreentry ? (
         <PreEntradaModal
           key={context.tenantId}
           context={context}

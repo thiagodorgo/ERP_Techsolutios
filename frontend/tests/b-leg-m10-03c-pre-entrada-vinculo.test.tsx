@@ -325,3 +325,29 @@ test("linha do tempo: a pré-entrada e o vínculo saem em português, sem códig
   assert.deepEqual(describeEventPayload({ kind: "service_order_linked", serviceOrderId: osId(1) }), [{ label: "Registro", value: "OS vinculada" }]);
   assert.deepEqual(describeEventPayload({ from: null, to: "IN_REMOVAL", reason: "simple_preentry_created", source: "RECEPTION_WEB" }).map((entry) => entry.value), ["Em remoção", "Pré-entrada registrada", "Recepção"]);
 });
+
+
+for (const scenario of [
+  { name: "pré-entrada", path: "/patios/processos", permission: "impound:create", label: "Pré-entrada" },
+  { name: "vínulo", path: PATH, permission: "impound:update", label: "Vincular OS" },
+]) {
+  test(`permissão: plataforma sem ${scenario.permission} não vê ${scenario.name}`, async () => {
+    reset();
+    const m = await mountPage(scenario.path, ["impound:read", "platform:tenants:read"]);
+    try { assert.equal(buttons(m, scenario.label).length, 0); } finally { await m.unmount(); }
+  });
+
+  test(`permissão: revogar ${scenario.permission} fecha ${scenario.name}`, async () => {
+    reset();
+    const permissions = ["impound:read", "platform:tenants:read", scenario.permission];
+    const m = await mountPage(scenario.path, permissions);
+    try {
+      await click(m, scenario.label);
+      assert.equal(elements(m.container, (el) => el.getAttribute("role") === "dialog").length, 1);
+      await act(async () => setStoredAuthSession({ ...mockSession, user: { ...mockSession.user, roles: ["manager"], permissions: ["impound:read", "platform:tenants:read"] } } as never));
+      await settle();
+      assert.equal(elements(m.container, (el) => el.getAttribute("role") === "dialog").length, 0);
+      assert.equal(buttons(m, scenario.label).length, 0);
+    } finally { await m.unmount(); }
+  });
+}

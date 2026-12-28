@@ -71,7 +71,7 @@ type MoveState = { readonly kind: "allocate" } | { readonly kind: "move"; readon
 
 export function ProcessoDossiePage() {
   const { processId } = useParams<{ processId: string }>();
-  const { can } = usePermissions();
+  const { can, permissions } = usePermissions();
   const { appearance } = useScreenAppearance("processo-dossie");
   const location = useLocation();
   const [searchParams] = useSearchParams();
@@ -82,6 +82,7 @@ export function ProcessoDossiePage() {
   const canCreateCharge = can("charging:create") && can("screen:impound_charges");
   const canReadChecklist = can("checklist_runs:read");
   const canUpdate = can("impound:update");
+  const canLinkServiceOrder = permissions.includes("impound:update");
   const canInspect = can("impound:inspect");
   const canOpenServiceOrder = can("work_orders:read");
   const canNotify = can("impound:notify");
@@ -117,6 +118,7 @@ export function ProcessoDossiePage() {
   const [exitModalOpen, setExitModalOpen] = useState(false);
   // B-LEG-M10-03 (03c) — vínculo com a OS: a janela e o aviso valem só para o processo em que foram abertos.
   const [linkingId, setLinkingId] = useState<string | null>(null);
+  useEffect(() => { if (!canLinkServiceOrder) setLinkingId(null); }, [canLinkServiceOrder]);
   const [linkedNote, setLinkedNote] = useState<{ readonly processId: string; readonly code: string } | null>(null);
   const [exitAct, setExitAct] = useState<ProcessExitAct | null>(null);
   const [exitDismissed, setExitDismissed] = useState<string | null>(null);
@@ -210,7 +212,7 @@ export function ProcessoDossiePage() {
         }
         actions={
           <div className="work-orders-actions" data-acoes="ficha">
-            {canUpdate && awaitsServiceOrder(process) ? (
+            {canLinkServiceOrder && awaitsServiceOrder(process) ? (
               <Button type="button" variant="secondary" onClick={() => { setLinkedNote(null); setLinkingId(process.id); }}>
                 <Link2 size={15} aria-hidden /> Vincular OS
               </Button>
@@ -577,7 +579,7 @@ export function ProcessoDossiePage() {
         />
       ) : null}
 
-      {process && linkingId === process.id ? (
+      {canLinkServiceOrder && process && linkingId === process.id ? (
         <VincularOsModal
           key={process.id}
           processId={process.id}
