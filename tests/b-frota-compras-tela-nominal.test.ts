@@ -150,7 +150,7 @@ test("[R6] GET /api/v1/navigation/menu: Frota só aparece com a concessão nomin
 test("[R6] API de pedidos exige a chave de tela nas 6 rotas", async () => {
   await withApi(async (api) => {
     const order = `/api/v1/purchase-orders/${randomUUID()}`;
-    const newOrder = { supplier_id: randomUUID(), title: "Pneus", items: [] };
+    const newOrder = { supplier_id: randomUUID(), yard_id: randomUUID(), title: "Pneus", items: [] };
     const calls = [
       { role: "manager", method: "GET", path: "/api/v1/purchase-orders" },
       { role: "manager", method: "POST", path: "/api/v1/purchase-orders", body: newOrder },
