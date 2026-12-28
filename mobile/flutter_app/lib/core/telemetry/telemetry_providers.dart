@@ -58,6 +58,7 @@ final telemetryCaptureServiceProvider = Provider<TelemetryCaptureService>((
     deviceLocationProvider: ref.watch(deviceLocationProvider),
     consentStore: ref.watch(telemetryConsentStoreProvider),
     signalSource: ref.watch(telemetrySignalSourceProvider),
+    currentUserId: () => ref.read(currentSyncUserIdProvider),
     hasLocationSendPermission: () =>
         ref
             .read(bootstrapSessionProvider)
@@ -80,14 +81,18 @@ final telemetryRetryGateProvider = Provider<TelemetryRetryGate>(
 
 final telemetrySyncServiceProvider = Provider<TelemetrySyncService>((ref) {
   final session = ref.watch(
-    authStateProvider.select((state) => state.asData?.value.session),
+    authStateProvider.select((state) {
+      final auth = state.asData?.value;
+      return auth?.isAuthenticated == true ? auth?.session : null;
+    }),
   );
   final epoch = ref.read(authStateProvider.notifier).epoch;
   return TelemetrySyncService(
     store: ref.watch(telemetryLocalStoreProvider),
     api: ref.watch(telemetryApiProvider),
     retryGate: ref.watch(telemetryRetryGateProvider),
-    userId: session?.user.sub,
+    userId: ref.watch(currentSyncUserIdProvider),
+    sessionTenantId: session?.user.tenantId,
     sessionStillLive: () =>
         ref.mounted && ref.read(authStateProvider.notifier).epoch == epoch,
   );

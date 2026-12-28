@@ -137,6 +137,8 @@ function adaptFinancialTitle(input: unknown): FinancialTitle | null {
     issueDate: readNullableString(item, ["issueDate", "issue_date"]),
     dueDate,
     paidAmount: readNumber(item, ["paidAmount", "paid_amount"]) ?? 0,
+    abatementAmount: readNumber(item, ["abatementAmount", "abatement_amount"]) ?? 0,
+    yardId: readNullableString(item, ["yardId", "yard_id"]),
     status,
     competencia: readString(item, ["competencia"]) ?? "",
     accountId: readNullableString(item, ["accountId", "account_id"]),

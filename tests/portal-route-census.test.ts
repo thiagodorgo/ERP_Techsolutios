@@ -47,6 +47,8 @@ const CLOSED_PORTAL_ROTAS = [
   "POST /portal/v1/external/vehicle-status",
   "POST /portal/v1/owner/challenge",
   "POST /portal/v1/owner/lookup",
+  // A sessão do proprietário fornece o processo; o serviço grava na organização do portal.
+  "POST /portal/v1/owner/payer",
   "POST /portal/v1/owner/release-request",
   // B-CEP-EM-TODO-ENDERECO: busca de CEP da tela "Solicitar remoção"; exige a sessão do portal e não lê a organização.
   "GET /portal/v1/authority/cep/:cep",
@@ -65,8 +67,8 @@ before(async () => {
   rotas = [...new Set(percurso.rotas.map((route) => `${route.method} ${route.path}`))].sort();
 });
 
-test("B-M2: o portal monta exatamente as 43 rotas fechadas", () => {
-  assert.equal(rotas.length, 43, `rotas enumeradas: ${rotas.length}`);
+test("B-M2: o portal monta exatamente as 44 rotas fechadas", () => {
+  assert.equal(rotas.length, 44, `rotas enumeradas: ${rotas.length}`);
   assert.deepEqual(rotas, CLOSED_PORTAL_ROTAS);
 });
 

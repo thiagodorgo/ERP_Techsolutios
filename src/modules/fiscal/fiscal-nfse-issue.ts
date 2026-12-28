@@ -1,4 +1,5 @@
 import type { ProcessPartyRole } from "../parties/process-party.types.js";
+import { resolveLatestCteTransportRoute, type CTeTransportRouteReader, type CTeTransportRouteScope } from "./cte-transport-route.js";
 import { todayBusinessDate } from "../subscription-billing/economic-groups/membership.rules.js";
 import {
   isHistoricalFiscalCharge,
@@ -10,7 +11,7 @@ import {
 import { computePayloadDigest, type FiscalLedgerCharge, type ReserveFiscalDocumentInput } from "./fiscal-document.repository.js";
 import { FISCAL_DOCUMENT_TYPE, FiscalDocumentError, type FiscalDocument, type FiscalRecipientRole } from "./fiscal-document.types.js";
 import { buildRecipientFromRole } from "./fiscal-document.validators.js";
-import type { FiscalActor, FiscalConfiguration } from "./fiscal.types.js";
+import type { FiscalActor, FiscalConfiguration, FiscalServiceClassification } from "./fiscal.types.js";
 
 export type NfseIssueAttempt = {
   clientActionId: string;
@@ -85,11 +86,18 @@ export function issueIdentityConflict() {
     "The client action id was already used with a different payload.");
 }
 
+type IssueTransport = { repository: CTeTransportRouteReader; scope: CTeTransportRouteScope };
+
 export async function resolveIssueClassification(
   session: FiscalLinkSession,
   yard: FiscalLinkYard,
   charge: HistoricalCharge | undefined,
   lock: boolean,
+  options?: {
+    now?: Date;
+    onClassification?: (classification: FiscalServiceClassification) => void;
+    transport?: IssueTransport;
+  },
 ) {
   if (!charge) throw missingFiscalChargeService();
   const key = { kind: charge.kind, serviceCatalogId: charge.serviceCatalogId };
@@ -98,14 +106,22 @@ export async function resolveIssueClassification(
   const billable = isHistoricalFiscalCharge(charge)
     && (charge.serviceCatalogId === null || await session.hasCatalogItem(charge.serviceCatalogId));
   if (!classification) throw missingFiscalChargeService();
+  options?.onClassification?.(classification);
   const reason = resolveChargeFiscalEligibility(yard, key, {
     classification,
     billableKeys: billable ? [key] : [],
-  }, todayBusinessDate(new Date()));
+  }, todayBusinessDate(options?.now ?? new Date()));
   if (reason) {
-    // O POST conserva os reasons do K para recusas que já existiam.
-    if (lock && reason === "classification_cte") throw missingFiscalChargeService("cte_document_not_supported");
-    if (lock && (reason === "classification_not_active" || reason === "classification_not_effective")) {
+    if (reason === "classification_cte") {
+      if (options?.transport) {
+        const { repository, scope } = options.transport;
+        const { documentType } = await resolveLatestCteTransportRoute(repository, scope);
+        // Mesmo no trajeto municipal, a classificação CT-e não admite evidência municipal aprovada.
+        if (documentType === "NFSE") throw missingFiscalChargeService();
+      }
+      throw missingFiscalChargeService("cte_document_not_supported");
+    }
+    if ((lock || options?.onClassification) && (reason === "classification_not_active" || reason === "classification_not_effective")) {
       throw missingFiscalChargeService("fiscal_classification_missing");
     }
     throw missingFiscalChargeService();
@@ -124,8 +140,9 @@ export async function resolveNewIssue(
   session: FiscalLinkSession,
   charge: HistoricalCharge | undefined,
   lock: boolean,
+  transport: IssueTransport,
 ): Promise<ReserveFiscalDocumentInput | undefined> {
-  const classification = await resolveIssueClassification(session, yard, charge, lock);
+  const classification = await resolveIssueClassification(session, yard, charge, lock, { transport });
   const attempt = input.attempt;
   if (!attempt) return undefined;
 

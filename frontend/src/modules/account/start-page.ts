@@ -1,6 +1,7 @@
 // B-CONFIGURACOES-USUARIO — a "Tela inicial": a lista é o próprio menu da pessoa (mesmo cálculo do shell), e a escolha só
 // vale enquanto a tela continuar nele. O servidor continua sendo a autoridade de acesso.
 import { buildSidebarNav, computeHiddenNavPaths } from "../../layouts/appSidebarNav";
+import type { ReportNavigationMenu } from "../navigation/report-navigation.access";
 import { adaptBackendNavigationMenu } from "../navigation/navigation.adapter";
 import { getNavigationMenu } from "../navigation/navigation.service";
 import { getAccountPreferences, type AccountContext } from "./account.service";
@@ -13,18 +14,13 @@ export type StartPageUser = {
   readonly backendRoles?: readonly string[];
 };
 
-type Menu = {
-  readonly items: readonly { readonly path: string; readonly status?: string }[];
-  readonly governedPaths: readonly string[];
-};
-
-const NO_MENU: Menu = { items: [], governedPaths: [] };
+const NO_MENU: ReportNavigationMenu = { items: [], governedPaths: [], enabledModules: [] };
 const PREFERENCE_TIMEOUT_MS = 3_000;
 
-export function startPageGroups(user: StartPageUser, menu: Menu = NO_MENU): readonly StartPageGroup[] {
+export function startPageGroups(user: StartPageUser, menu: ReportNavigationMenu = NO_MENU): readonly StartPageGroup[] {
   const hidden = computeHiddenNavPaths(menu.items, menu.governedPaths, user.permissions, user.backendRoles);
   return (
-    buildSidebarNav(user.roles ?? [], hidden)
+    buildSidebarNav(user.roles ?? [], hidden, null, [], { ...user, menu })
       .map((group) => ({
         label: group.label,
         // O servidor só guarda caminho simples; atalho com filtro na rota fica de fora.
@@ -35,9 +31,13 @@ export function startPageGroups(user: StartPageUser, menu: Menu = NO_MENU): read
 }
 
 /** O mesmo menu do servidor que o shell usa: a tela fora dele abriria em "acesso não autorizado". */
-async function readMenu(context: AccountContext): Promise<Menu> {
+async function readMenu(context: AccountContext): Promise<ReportNavigationMenu> {
   const response = await getNavigationMenu(undefined, context);
-  return { items: adaptBackendNavigationMenu(response), governedPaths: response.metadata?.governedPaths ?? [] };
+  return {
+    items: adaptBackendNavigationMenu(response),
+    governedPaths: response.metadata?.governedPaths ?? [],
+    enabledModules: response.metadata?.enabledModules ?? [],
+  };
 }
 
 /** O menu só é pedido a quem escolheu uma tela inicial. */

@@ -139,3 +139,46 @@ test("T-05B-D1/D2: dashboard, pagina e SELECT independente por fila e escopo", a
     await db.$disconnect();
   }
 });
+
+test("T-05B-D3: seleção no Postgres inclui somente autorizações vigentes com vínculo explícito", async () => {
+  assert.ok(process.env.DATABASE_URL, "DATABASE_URL de teste é obrigatória");
+  const db = createPrismaClient(process.env.DATABASE_URL);
+  const { buildTransactionalProviderVehicleService } = await import("../src/modules/provider-vehicles/provider-vehicle.service.js");
+  const rollback = new Error("descartar fixture T-05B-D3");
+  try {
+    await assert.rejects(db.$transaction(async (tx) => {
+      const suffix = randomUUID();
+      const tenant = await tx.tenant.create({ data: { name: "Seleção de transporte", slug: `transporte-${suffix}` } });
+      const user = await tx.user.create({ data: { tenant_id: tenant.id, name: "Operador sintético", email: `${suffix}@example.invalid` } });
+      await tx.userAccessScope.create({ data: {
+        tenant_id: tenant.id, user_id: user.id, scope_type: "ORGANIZATION", created_by: user.id, updated_by: user.id,
+      } });
+      const party = await tx.party.create({ data: {
+        tenant_id: tenant.id, kind: "PERSON", display_name: "Transportador sintético", document_type: "NONE",
+      } });
+      await tx.partyKind.create({ data: { tenant_id: tenant.id, party_id: party.id, kind: "AUTHORIZED_TRANSPORTER" } });
+      const seed = (plate: string, until: string | null, active = true, linked = true) => tx.providerVehicle.create({ data: {
+        tenant_id: tenant.id, kind: "RAMPA", plate, transporter_party_id: linked ? party.id : null,
+        is_active: active, authorized_until: until ? new Date(until) : null,
+      } });
+      const current = await seed("SYN2B01", "2026-12-28T00:00:00Z");
+      await seed("SYN2B02", "2026-12-27T00:00:00Z");
+      await seed("SYN2B03", null);
+      await seed("SYN2B04", "2026-12-29T00:00:00Z", false);
+      await seed("SYN2B05", "2026-12-29T00:00:00Z", true, false);
+      const service = buildTransactionalProviderVehicleService(tx, () => new Date("2026-12-28T18:00:00Z"));
+      const actor = { tenantId: tenant.id, userId: user.id, roles: ["tenant_admin"] as const, permissions: ["provider_vehicles:read"] as const };
+      const query = { authorization: "CURRENT", limit: "1" };
+      const result = await service.list(actor, query);
+      assert.deepEqual(result.items.map(({ id }) => id), [current.id]);
+      assert.equal(result.total, 1);
+      await tx.party.update({ where: { id: party.id }, data: { is_active: false } });
+      const revoked = await service.list(actor, query);
+      assert.deepEqual(revoked.items, []);
+      assert.equal(revoked.total, 0);
+      throw rollback;
+    }), (error: unknown) => error === rollback);
+  } finally {
+    await db.$disconnect();
+  }
+});

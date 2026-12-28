@@ -9,8 +9,10 @@ import { Prisma, type PrismaClient } from "@prisma/client";
 import { PrismaProcessPartyRoleRepository } from "../parties/process-party-prisma.repository.js";
 import { fiscalMembershipDay, listFiscalConfigurationInTransaction } from "./fiscal-prisma.repository.js";
 import { PrismaFiscalLinkSession } from "./fiscal-charge-link-prisma.js";
+import { PrismaCteTransportRouteRepository } from "./cte-transport-route.repository.js";
 import type { HistoricalCharge } from "./fiscal-charge-link.js";
 import { findIssueReplay, mostRecentRecipient, resolveNewIssue, type ScopedNfseIssue } from "./fiscal-nfse-issue.js";
+import { resolveNfseReadContext, type NfseReadInput, type NfseReadDocument } from "./nfse-read.repository.js";
 import { CONTRACT_VERSION } from "./providers/national/national-nfse.contract.js";
 import { setTenantRlsContext, withTenantRls } from "../../database/rls.js";
 import {
@@ -478,7 +480,10 @@ export class PrismaFiscalDocumentRepository implements FiscalDocumentRepository 
         }
         const context = { process, yardCityIbgeCode: yard.cityIbgeCode, charge };
         assertLedgerEligibility(context);
-        const resolved = await resolveNewIssue(scoped, yard, session, charge.fiscalOrigin, write);
+        const resolved = await resolveNewIssue(scoped, yard, session, charge.fiscalOrigin, write, {
+          repository: new PrismaCteTransportRouteRepository(tx),
+          scope: { tenantId, processId: scoped.processId },
+        });
         if (!write || !resolved) return undefined;
 
         const documents = await tx.fiscalDocument.findMany({
@@ -511,7 +516,9 @@ export class PrismaFiscalDocumentRepository implements FiscalDocumentRepository 
     }
   }
 
-  private withIssueReaders(tx: Prisma.TransactionClient, input: ScopedNfseIssue): ScopedNfseIssue {
+  private withIssueReaders<T extends Pick<ScopedNfseIssue, "actor" | "processId" | "findRecipient" | "resolveSettings">>(
+    tx: Prisma.TransactionClient, input: T,
+  ): T {
     const roles = new PrismaProcessPartyRoleRepository(tx);
     return {
       ...input,
@@ -896,4 +903,71 @@ export class PrismaFiscalDocumentRepository implements FiscalDocumentRepository 
            AND dispatch_generation = ${expectedGeneration} AND refresh_lease_until IS NULL`,
     );
   }
+
+  async readNfseForProcess(input: NfseReadInput) {
+    const { actor, processId, yardId } = input;
+    const tenantId = actor.tenantId;
+    return withTenantRls(this.prisma, tenantId, async (tx) => {
+      const process = await tx.impoundProcess.findFirst({
+        where: { tenant_id: tenantId, id: processId, yard_id: yardId },
+        select: { status: true },
+      });
+      if (!process) return undefined;
+
+      const [ledger, release, rows] = await Promise.all([
+        tx.processCharge.findMany({
+          where: { tenant_id: tenantId, process_id: processId },
+          orderBy: [{ kind: "asc" }, { period_seq: "asc" }, { created_at: "asc" }, { id: "asc" }],
+          select: {
+            id: true, kind: true, total_amount: true, currency: true, description: true, ref_date: true, settled_at: true,
+            service_catalog_id: true, tariff_id: true, billing_mode: true,
+          },
+        }),
+        tx.impoundRelease.findFirst({
+          where: { tenant_id: tenantId, process_id: processId },
+          orderBy: [{ created_at: "desc" }, { id: "desc" }],
+          select: { status: true, released_at: true, settled_total: true },
+        }),
+        tx.fiscalDocument.findMany({
+          where: { tenant_id: tenantId, process_id: processId, document_type: FISCAL_DOCUMENT_TYPE },
+          select: {
+            id: true, charge_id: true, status: true, dispatch_state: true, issued_at: true, archived_at: true,
+            created_at: true, recipient_role: true, number: true, confirmed_at: true, rejection_message: true,
+            cancel_requested_at: true, service_snapshot: true,
+            events: {
+              where: { tenant_id: tenantId, to_status: "UNKNOWN", from_status: { not: "UNKNOWN" } },
+              orderBy: { occurred_at: "desc" },
+              take: 1,
+              select: { occurred_at: true },
+            },
+          },
+        }),
+      ]);
+      const charges: FiscalLedgerCharge[] = ledger.map((charge) => ({
+        id: charge.id, kind: charge.kind, totalAmount: canonicalLedgerAmount(charge.total_amount),
+        currency: charge.currency, description: charge.description,
+        refDate: charge.ref_date?.toISOString().slice(0, 10) ?? null, settledAt: charge.settled_at,
+        fiscalOrigin: {
+          kind: charge.kind as HistoricalCharge["kind"], serviceCatalogId: charge.service_catalog_id,
+          billingMode: charge.billing_mode, tariffId: charge.tariff_id,
+        },
+      }));
+      const documents: NfseReadDocument[] = rows.map((row) => ({
+        id: row.id, chargeId: row.charge_id, status: row.status as FiscalDocumentStatus,
+        dispatchState: row.dispatch_state as FiscalDocumentDispatchState, issuedAt: row.issued_at,
+        archivedAt: row.archived_at, createdAt: row.created_at, recipientRole: row.recipient_role as FiscalDocument["recipientRole"],
+        number: row.number, confirmedAt: row.confirmed_at, rejectionMessage: row.rejection_message,
+        cancelRequestedAt: row.cancel_requested_at,
+        competence: (row.service_snapshot as Partial<FiscalDocumentServiceSnapshot> | null)?.competence ?? null,
+        unknownAt: row.events[0]?.occurred_at ?? null,
+      }));
+      const completed = release?.status === "COMPLETED" ? release : undefined;
+      return resolveNfseReadContext(this.withIssueReaders(tx, input), {
+        status: process.status, releasedAt: completed?.released_at ?? null,
+        settledTotal: completed?.settled_total?.toFixed(2) ?? null,
+        charges, documents,
+      }, new PrismaFiscalLinkSession(tx, actor));
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
+  }
+
 }

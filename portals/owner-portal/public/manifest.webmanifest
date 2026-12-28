@@ -1,7 +1,7 @@
 {
   "name": "Consulta de veículo em pátio",
   "short_name": "Consulta pátio",
-  "description": "Consulta pública da situação de um veículo recolhido ao pátio, por placa e Renavam.",
+  "description": "Consulta pública da situação de um veículo recolhido ao pátio, por placa e CPF ou CNPJ do proprietário.",
   "lang": "pt-BR",
   "start_url": "/",
   "scope": "/",

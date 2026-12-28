@@ -9,6 +9,7 @@ import { FakeAuctionLotMailer } from "../src/modules/auction/auction-lot-mailer.
 import { createAuctionLotDispatchSendJobHandler } from "../src/modules/auction/auction-lot-send.job.js";
 import { PrismaAuctionSettledWithdrawal } from "../src/modules/auction/auction-settled-withdrawal-prisma.js";
 import { withAuctionPackageFixture } from "./helpers/leilao-pacote-fixture.js";
+import { lotArtifactMetadata, lotArtifactStore } from "./helpers/auction-lot-artifact.fixture.js";
 
 const liveStatuses = ["pending", "cancel_requested", "funds_held", "disputed"] as const;
 const paymentPending = { statusCode: 409, code: "AUCTION_GUARD_FAILED", reason: "lot_payment_pending" };
@@ -83,11 +84,11 @@ async function prepareDispatch({ client, org, eventId, repository, addLot, addAu
   const dispatch = await service.create(actor, eventId, { auctioneer_id: await addAuctioneer() });
   await client.auctionLotDispatch.update({
     where: { id: dispatch.id },
-    data: { status: "READY", artifact_ref: "pacote.zip" },
+    data: { status: "READY", artifact_ref: "pacote.zip", ...lotArtifactMetadata },
   });
   const where = { tenant_id: tenantId, dispatch_id: dispatch.id };
   const mailer = new FakeAuctionLotMailer();
-  const handleSend = createAuctionLotDispatchSendJobHandler({ client, mailer });
+  const handleSend = createAuctionLotDispatchSendJobHandler({ client, mailer, store: lotArtifactStore });
   return {
     client, actor, lot, mailer,
     send: (resend = false) => service.send(actor, eventId, dispatch.id, {}, resend),

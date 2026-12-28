@@ -1,3 +1,4 @@
+import { canReadBillingReport } from "../reports/billing/billing.access.js";
 import { normalizeModuleKeys } from "../platform/platform-modules.service.js";
 import { NAVIGATION_REGISTRY } from "./navigation.registry.js";
 import type { NavigationItem, NavigationMenuContext, NavigationScope } from "./navigation.types.js";
@@ -29,9 +30,9 @@ export function filterNavigationByPermissions(
   const roleSet = new Set(roles.map((role) => role.trim().toLowerCase()));
 
   return sortItems(items)
-    .map((item) => filterItemChildren(item, (child) => hasPermission(child, permissionSet, roleSet)))
+    .map((item) => filterItemChildren(item, (child) => hasPermission(child, permissionSet, roleSet, roles)))
     .filter((item): item is NavigationItem => item !== null)
-    .filter((item) => hasPermission(item, permissionSet, roleSet) || Boolean(item.children?.length))
+    .filter((item) => hasPermission(item, permissionSet, roleSet, roles) || Boolean(item.children?.length))
     .map(sanitizeNavigationItem);
 }
 
@@ -115,7 +116,9 @@ function hasPermission(
   item: NavigationItem,
   permissions: ReadonlySet<string>,
   roles: ReadonlySet<string>,
+  actorRoles: readonly string[],
 ): boolean {
+  if (item.id === "reports.billing" && !canReadBillingReport(actorRoles)) return false;
   if (item.id === "tenant.legacyArchive") {
     if ([...roles].some((role) => platformRoles.has(role))) return false;
     return permissions.has("legacy_archive:read_yard") || (

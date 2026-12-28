@@ -1,15 +1,11 @@
 import { timingSafeEqual } from "node:crypto";
-import path from "node:path";
-
-import { S3Client } from "@aws-sdk/client-s3";
 import { Router, type Request } from "express";
 import type { PrismaClient } from "@prisma/client";
 
-import { env } from "../../config/env.js";
 import { withTenantRls } from "../../database/rls.js";
 import { handleAsyncRoute } from "../core-saas/routes/http.js";
 import { containSourceFailure, pipeFileToResponse } from "../evidence/serve-verified-file.js";
-import { LocalAuctionLotArtifactStore, S3AuctionLotArtifactStore, type AuctionLotArtifactStore } from "./auction-lot-artifact-store.js";
+import { createDefaultAuctionLotArtifactStore, type AuctionLotArtifactStore } from "./auction-lot-artifact-store.js";
 import { openLotLink } from "./auction-lot-link.js";
 
 export const LINK_UNAVAILABLE_STATUS = 404;
@@ -160,10 +156,7 @@ export function createDefaultAuctioneerLinkRouter(): Router {
   proxy.use((request, response, next) => {
     target ??= import("../../database/prisma.js").then(({ prisma }) => {
       const repository = new PrismaAuctionLotPublicRepository(prisma);
-      const store = env.CHECKLIST_STORAGE_PROVIDER === "s3"
-        ? new S3AuctionLotArtifactStore(new S3Client({ region: env.CHECKLIST_STORAGE_S3_REGION }), env.CHECKLIST_STORAGE_S3_BUCKET, env.AUCTION_LOT_ARTIFACT_PREFIX)
-        : new LocalAuctionLotArtifactStore(path.join(env.CHECKLIST_STORAGE_LOCAL_DIR, env.AUCTION_LOT_ARTIFACT_PREFIX));
-      return createAuctioneerLinkRouter(repository, store);
+      return createAuctioneerLinkRouter(repository, createDefaultAuctionLotArtifactStore());
     });
     void target.then((router) => router(request, response, next)).catch(next);
   });

@@ -41,6 +41,7 @@ export class InMemoryWebhookEventRepository implements WebhookEventRepository {
       externalEventId: input.externalEventId,
       receivedAt: now,
       bodyDigest: input.bodyDigest,
+      provenance: input.provenance ?? "webhook",
       signatureOk: input.signatureOk,
       externalResourceId: input.externalResourceId,
       externalReference: input.externalReference,

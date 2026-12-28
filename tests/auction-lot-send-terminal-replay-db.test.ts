@@ -12,6 +12,7 @@ import { JobWorker } from "../src/infra/jobs/job.worker.js";
 import { PrismaAuctionLotDispatchRepository } from "../src/modules/auction/auction-lot-dispatch-prisma.repository.js";
 import { issueLotLink } from "../src/modules/auction/auction-lot-link.js";
 import { createAuctionLotDispatchSendJobHandler } from "../src/modules/auction/auction-lot-send.job.js";
+import { lotArtifactMetadata, lotArtifactStore } from "./helpers/auction-lot-artifact.fixture.js";
 import { cleanupIdentityFixture, createOrgWithUser, type OrgFixture } from "./helpers/auth-identity-fixture.js";
 
 test("reentrega do trabalho de envio de lote", async (t) => {
@@ -39,7 +40,7 @@ test("reentrega do trabalho de envio de lote", async (t) => {
   await t.test("SENT confirma o mesmo trabalho, com um único envio e estado intacto", async (scenario) => {
     const job = await prepareJob(client, org);
     const send = scenario.mock.fn(async () => ({ messageId: "accepted" }));
-    const deliver = simulatedQueue(scenario, createAuctionLotDispatchSendJobHandler({ client, mailer: { send } }));
+    const deliver = simulatedQueue(scenario, createAuctionLotDispatchSendJobHandler({ client, store: lotArtifactStore, mailer: { send } }));
 
     await deliver(job);
     const sent = await dispatchState(client, org.tenantId, job.payload.attempt_id);
@@ -59,7 +60,7 @@ test("reentrega do trabalho de envio de lote", async (t) => {
   await t.test("FAILED confirma o mesmo trabalho e preserva a falha registrada", async (scenario) => {
     const job = await prepareJob(client, org);
     const send = scenario.mock.fn(async () => { throw new Error("provider_rejected"); });
-    const deliver = simulatedQueue(scenario, createAuctionLotDispatchSendJobHandler({ client, mailer: { send } }));
+    const deliver = simulatedQueue(scenario, createAuctionLotDispatchSendJobHandler({ client, store: lotArtifactStore, mailer: { send } }));
 
     await assert.rejects(() => deliver(job), { message: "provider_rejected" });
     const failed = await dispatchState(client, org.tenantId, job.payload.attempt_id);
@@ -78,7 +79,7 @@ test("reentrega do trabalho de envio de lote", async (t) => {
 
   await t.test("tentativa inexistente, pendente incompleta ou trabalho sem contexto é recusado", async (scenario) => {
     const send = scenario.mock.fn(async () => ({ messageId: "unexpected" }));
-    const deliver = simulatedQueue(scenario, createAuctionLotDispatchSendJobHandler({ client, mailer: { send } }));
+    const deliver = simulatedQueue(scenario, createAuctionLotDispatchSendJobHandler({ client, store: lotArtifactStore, mailer: { send } }));
     const unknown = sendJob(org.tenantId, randomUUID());
 
     await assert.rejects(() => deliver(unknown), { message: "lot_send_unavailable" });
@@ -151,9 +152,10 @@ async function prepareJob(client: PrismaClient, { tenantId, userId }: OrgFixture
       VALUES (${auctioneerId}::uuid, ${tenantId}::uuid, 'Leiloeiro', 'leiloeiro@test.invalid', ${userId}::uuid, ${userId}::uuid)`;
     await tx.$executeRaw`
       INSERT INTO auction_lot_dispatches
-        (id, tenant_id, branch_id, event_id, auctioneer_id, recipient_email, status, artifact_ref, created_by, updated_by)
+        (id, tenant_id, branch_id, event_id, auctioneer_id, recipient_email, status, artifact_ref, created_by, updated_by, artifact_sha256, artifact_bytes)
       VALUES (${dispatchId}::uuid, ${tenantId}::uuid, ${branchId}::uuid, ${eventId}::uuid, ${auctioneerId}::uuid,
-              'leiloeiro@test.invalid', 'READY', 'opaque/v1.zip', ${userId}::uuid, ${userId}::uuid)`;
+              'leiloeiro@test.invalid', 'READY', 'opaque/v1.zip', ${userId}::uuid, ${userId}::uuid,
+              ${lotArtifactMetadata.artifact_sha256}, ${lotArtifactMetadata.artifact_bytes})`;
   });
 
   const now = new Date();

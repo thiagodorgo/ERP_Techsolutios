@@ -10,7 +10,7 @@ import { FEDERAL_DEFAULTS } from "../jurisdiction/jurisdiction.defaults.js";
 import { assertAuctionPickupScope, auctionLotProcessNotFound, findActiveSoldRound, type AuctionRepository } from "./auction.repository.js";
 import { getMemoryAuctionRepositoryForTests } from "./auction.service.js";
 import { AuctionError } from "./auction.types.js";
-import { distributeCascade, InMemoryAuctionSettlementRepository, provesWinnerPickupExitForSale, type AuctionSettlementRepository } from "./auction.settlement.repository.js";
+import { assertInternalConduct, distributeCascade, InMemoryAuctionSettlementRepository, provesWinnerPickupExitForSale, type AuctionSettlementRepository } from "./auction.settlement.repository.js";
 import {
   AuctionSettlementError,
   legacySaleSettlementError,
@@ -117,6 +117,8 @@ export class AuctionSettlementService {
     if (soldRound === undefined || soldAttempt?.soldAmount === undefined) {
       throw new AuctionSettlementError(409, "SETTLEMENT_GUARD_FAILED", "settlement_sale_missing", "The settlement requires an effective recorded sale (SOLD) with a hammer amount.");
     }
+    const round = state?.edicts?.find((edict) => edict.roundNumber === soldRound);
+    assertInternalConduct(round);
     const hammerCents = moneyToCents(soldAttempt.soldAmount);
     const now = new Date();
     const settlementClosing = await this.closeDailies(actor.tenantId, normalizedId, now, actor.userId);

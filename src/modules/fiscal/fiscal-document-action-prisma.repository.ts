@@ -212,11 +212,13 @@ export class PrismaFiscalDocumentActionRepository implements FiscalDocumentActio
     });
   }
 
-  async claimNextStalledCancel(tenantId: string, now: Date, leaseMs: number): Promise<ClaimedFiscalCancel | undefined> {
+  async claimNextStalledCancel(tenantId: string, now: Date, leaseMs: number, providerCode?: string): Promise<ClaimedFiscalCancel | undefined> {
+    const providerFilter = providerCode === undefined ? Prisma.empty : Prisma.sql`AND provider_code = ${providerCode}`;
     return withTenantRls(this.prisma, tenantId, async (tx) => {
       const [candidate] = await tx.$queryRaw<DocumentRow[]>`
         SELECT * FROM fiscal_documents
          WHERE tenant_id = ${tenantId}::uuid AND status = 'CONFIRMED'
+           ${providerFilter}
            AND cancel_dispatch_state IN ('SENT','UNKNOWN')
            AND cancel_action_id IS NOT NULL
            AND cancel_lease_until <= ${now}

@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-leg-m03-07-owner-payment-audit-db.test.ts",
+  "destination": "postgres",
+  "reason": "Exercita em PostgreSQL o CHECK final por nome, a gravação sob RLS e a trilha append-only."
+}

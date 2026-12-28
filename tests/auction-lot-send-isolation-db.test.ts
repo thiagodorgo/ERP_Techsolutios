@@ -10,6 +10,7 @@ import { env } from "../src/config/env.js";
 import { createPrismaClient } from "../src/database/pg-connection.js";
 import { withTenantRls } from "../src/database/rls.js";
 import { createAuctionLotDispatchSendJobHandler } from "../src/modules/auction/auction-lot-send.job.js";
+import { lotArtifactMetadata, lotArtifactStore } from "./helpers/auction-lot-artifact.fixture.js";
 import { issueLotLink, openLotLink } from "../src/modules/auction/auction-lot-link.js";
 import type { JobEnvelope } from "../src/infra/jobs/job.types.js";
 import { PrismaAuctionLotDispatchRepository } from "../src/modules/auction/auction-lot-dispatch-prisma.repository.js";
@@ -97,9 +98,9 @@ async function auctioneer(admin: PrismaClient, org: OrgFixture): Promise<string>
 async function dispatch(admin: PrismaClient, org: OrgFixture, branchId: string, eventId: string, auctioneerId: string): Promise<string> {
   const rows = await admin.$queryRawUnsafe<Array<{ id: string }>>(
     `INSERT INTO auction_lot_dispatches
-       (tenant_id,branch_id,event_id,auctioneer_id,recipient_email,status,artifact_ref,created_by,updated_by)
-     VALUES ($1::uuid,$2::uuid,$3::uuid,$4::uuid,'leiloeiro@test.invalid','READY','opaque/v1.zip',$5::uuid,$5::uuid) RETURNING id`,
-    org.tenantId, branchId, eventId, auctioneerId, org.userId,
+       (tenant_id,branch_id,event_id,auctioneer_id,recipient_email,status,artifact_ref,created_by,updated_by,artifact_sha256,artifact_bytes)
+     VALUES ($1::uuid,$2::uuid,$3::uuid,$4::uuid,'leiloeiro@test.invalid','READY','opaque/v1.zip',$5::uuid,$5::uuid,$6,$7) RETURNING id`,
+    org.tenantId, branchId, eventId, auctioneerId, org.userId, lotArtifactMetadata.artifact_sha256, lotArtifactMetadata.artifact_bytes,
   );
   return rows[0].id;
 }
@@ -141,6 +142,7 @@ test("worker repete falha temporária com a mesma tentativa e links válidos", a
   let revoked = false;
   const row = {
     dispatch_id: randomUUID(), recipient_email: "leiloeiro@test.invalid", artifact_ref: "opaque/v1.zip", attempt_id: attemptId,
+    ...lotArtifactMetadata,
     sender_email: "sender@test.invalid", cc_emails: [], subject: "Lote",
     download_id: downloadId, download_hash: download.nonceHash, download_expires_at: download.expiresAt,
     confirm_id: confirmId, confirm_hash: confirm.nonceHash, confirm_expires_at: confirm.expiresAt, has_withdrawn_lot: false,
@@ -162,7 +164,7 @@ test("worker repete falha temporária com a mesma tentativa e links válidos", a
   };
   const client = { $transaction: async (fn: (arg: typeof tx) => unknown) => fn(tx) } as unknown as PrismaClient;
   const messages: Array<{ to: string; text: string }> = [];
-  const handler = createAuctionLotDispatchSendJobHandler({ client, mailer: { send: async (message) => {
+  const handler = createAuctionLotDispatchSendJobHandler({ client, store: lotArtifactStore, mailer: { send: async (message) => {
     messages.push(message);
     if (messages.length === 1) throw new Error("temporary");
     return { messageId: "accepted" };
@@ -177,7 +179,7 @@ test("worker repete falha temporária com a mesma tentativa e links válidos", a
   for (const match of messages[0].text.matchAll(/\/links\/([^\s]+)/g)) {
     assert.ok(!protectedLinks.includes(match[1]), "a outbox não armazena links utilizáveis");
   }
-  const restarted = createAuctionLotDispatchSendJobHandler({ client, mailer: { send: async (message) => {
+  const restarted = createAuctionLotDispatchSendJobHandler({ client, store: lotArtifactStore, mailer: { send: async (message) => {
     messages.push(message);
     return { messageId: "accepted" };
   } } });
@@ -204,7 +206,7 @@ test("worker repete falha temporária com a mesma tentativa e links válidos", a
   dispatchStatus = "SENDING";
   revoked = false;
   protectedLinks = null;
-  const failed = createAuctionLotDispatchSendJobHandler({ client, mailer: { send: async () => { throw new Error("temporary"); } } });
+  const failed = createAuctionLotDispatchSendJobHandler({ client, store: lotArtifactStore, mailer: { send: async () => { throw new Error("temporary"); } } });
   await assert.rejects(() => failed({ attempt_id: attemptId }, { ...job, attempts: 1 }), /temporary/);
   assert.equal(attemptStatus, "FAILED");
   assert.equal(dispatchStatus, "FAILED");
@@ -271,7 +273,7 @@ test("worker persiste retentativa e revogação no esgotamento", async () => {
     }
     const first = await prepare();
     const messages: Array<{ to: string; text: string }> = [];
-    const handler = createAuctionLotDispatchSendJobHandler({ client: role.client, mailer: { send: async (message) => {
+    const handler = createAuctionLotDispatchSendJobHandler({ client: role.client, store: lotArtifactStore, mailer: { send: async (message) => {
       messages.push(message);
       if (messages.length === 1) throw new Error("temporary");
       return { messageId: "accepted" };
@@ -286,7 +288,7 @@ test("worker persiste retentativa e revogação no esgotamento", async () => {
     for (const match of messages[0].text.matchAll(/\/links\/([^\s]+)/g)) {
       assert.ok(!pending.protectedLinks.includes(match[1]));
     }
-    const restarted = createAuctionLotDispatchSendJobHandler({ client: role.client, mailer: { send: async (message) => {
+    const restarted = createAuctionLotDispatchSendJobHandler({ client: role.client, store: lotArtifactStore, mailer: { send: async (message) => {
       messages.push(message);
       return { messageId: "accepted" };
     } } });
@@ -305,7 +307,7 @@ test("worker persiste retentativa e revogação no esgotamento", async () => {
       assert.deepEqual(opened.map((link) => link?.tenantId), [org.tenantId, org.tenantId]);
     }
     const last = await prepare();
-    const failing = createAuctionLotDispatchSendJobHandler({ client: role.client, mailer: { send: async () => { throw new Error("temporary"); } } });
+    const failing = createAuctionLotDispatchSendJobHandler({ client: role.client, store: lotArtifactStore, mailer: { send: async () => { throw new Error("temporary"); } } });
     await assert.rejects(() => failing({ attempt_id: last.attemptId }, { ...job, attempts: 1 }), /temporary/);
     const exhausted = await state(last.attemptId);
     assert.deepEqual(exhausted.attempt, { status: "FAILED", dispatch_status: "FAILED" });

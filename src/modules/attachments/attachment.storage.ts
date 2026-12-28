@@ -83,7 +83,7 @@ export async function parseMultipartAttachmentRequest(
   request: Request,
   // B-LEG-M12-11b — tipos declarados aceitos A MAIS por uma via específica (hoje só o SVG do logo da filial). Só
   // o declarado passa aqui: o conteúdo continua decidido pelo gate único, que exige `allowSafeSvg` da via.
-  options: { readonly extraDeclaredMimeTypes?: readonly string[] } = {},
+  options: { readonly extraDeclaredMimeTypes?: readonly string[]; readonly clientActionIdField?: string } = {},
 ): Promise<AttachmentUpload> {
   const config = readChecklistStorageConfig();
   const allowedDeclared = [...config.allowedMimeTypes, ...(options.extraDeclaredMimeTypes ?? [])];
@@ -104,6 +104,9 @@ export async function parseMultipartAttachmentRequest(
     const busboy = Busboy({ headers: request.headers, limits: { fields: 8, fileSize: config.maxSizeBytes, files: 1 } });
 
     busboy.on("field", (name, value) => {
+      if (name === options.clientActionIdField && fields.has(name)) {
+        fail(new AttachmentError(400, "ATTACHMENT_INVALID", "invalid_client_action_id", "Upload requires one action id."));
+      }
       fields.set(name, value);
     });
 
@@ -152,7 +155,9 @@ export async function parseMultipartAttachmentRequest(
         return;
       }
 
-      const clientActionIdRaw = fields.get("client_action_id")?.trim() ?? fields.get("clientActionId")?.trim();
+      const clientActionIdRaw = options.clientActionIdField
+        ? fields.get(options.clientActionIdField)?.trim()
+        : fields.get("client_action_id")?.trim() ?? fields.get("clientActionId")?.trim();
       if (clientActionIdRaw && !/^[A-Za-z0-9._:-]{1,120}$/.test(clientActionIdRaw)) {
         reject(new AttachmentError(400, "ATTACHMENT_INVALID", "invalid_client_action_id", "client_action_id must be a safe token (max 120 chars)."));
         return;

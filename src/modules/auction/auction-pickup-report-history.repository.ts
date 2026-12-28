@@ -141,6 +141,8 @@ export async function listHistoricalPickups(
       id: candidate.id, processId: null, eventId: null, lotNumber: label(vehicle.ve_leilao_lote),
       seal: label(vehicle.ve_veic_lacre), plate, brand: label(vehicle.ve_veic_marca),
       model: label(vehicle.ve_veic_modelo), color: label(vehicle.ve_veic_cor),
+      vehicleType: null, removalDocument: null, chassis: null,
+      processStatus: null, ownerName: null, uopName: null,
       yardId: candidate.yardId, yardName: candidate.yardName,
       branchId: candidate.branchId, branchName: candidate.branchName,
       enteredAt: historicalInstant(vehicle.ve_data_entrada, vehicle.ve_hora_entrada, cutoverDate),

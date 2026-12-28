@@ -148,6 +148,8 @@ class AuthorityRepository {
             : null,
       );
     } on DioException catch (error) {
+      final apiError = mapDioError(error);
+      if (apiError is ApiReplayDeferredError) throw apiError;
       throw mapAuthorityRemovalError(error);
     }
   }
@@ -192,11 +194,15 @@ class AuthorityRepository {
   }
 
   /// "Meus pedidos" da própria credencial, do mais novo para o mais antigo.
-  Future<List<AuthorityRequestItem>> myRequests(String token) async {
+  Future<List<AuthorityRequestItem>> myRequests(
+    String token, {
+    bool Function()? stillCurrent,
+  }) async {
     final items = <AuthorityRequestItem>[];
     String? cursor;
     try {
       for (var page = 0; page < kAuthorityMaxRequestPages; page++) {
+        if (stillCurrent?.call() == false) throw const ApiSessionChangedError();
         final response = await _portalDio.get(
           kAuthorityRemovalsPath,
           queryParameters: {'limit': 50, 'cursor': ?cursor},
@@ -216,6 +222,8 @@ class AuthorityRepository {
         cursor = next;
       }
     } on DioException catch (error) {
+      final apiError = mapDioError(error);
+      if (apiError is ApiSessionChangedError) throw apiError;
       throw mapAuthorityRemovalError(error);
     }
     return items;

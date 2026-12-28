@@ -171,6 +171,7 @@ class AutoSyncCoordinator extends Notifier<AutoSyncState> {
     final summary = await ref
         .read(telemetrySyncServiceProvider)
         .flushTenant(tenantId);
+    if (!ref.mounted || !_passStillValid(epoch)) return;
     if (summary.generic400 || summary.failed == 0) {
       _resetRetryWait();
       return;
@@ -237,10 +238,12 @@ class AutoSyncCoordinator extends Notifier<AutoSyncState> {
       ).mine.isNotEmpty;
     } catch (_) {}
     if (!pending && positions && ref.mounted) {
+      final userId = ref.read(currentSyncUserIdProvider);
+      if (userId == null) return;
       try {
         final stored = await ref
             .read(telemetryLocalStoreProvider)
-            .pendingForTenant(tenantId, limit: 1);
+            .pendingForTenant(tenantId, userId: userId, limit: 1);
         pending = stored.isNotEmpty;
       } catch (_) {}
     }
@@ -321,8 +324,9 @@ class AutoSyncCoordinator extends Notifier<AutoSyncState> {
   /// Manually request a sync pass (e.g. from a button tap): o toque tenta as
   /// posições na hora.
   Future<void> triggerManual() async {
-    final epoch = _currentEpoch();
-    while (_running && !_held) {
+    if (_held) return;
+    if (_sendingPositions) {
+      final epoch = _currentEpoch();
       await (_passEnded ??= Completer<void>()).future;
       if (!ref.mounted || !_passStillValid(epoch)) return;
     }

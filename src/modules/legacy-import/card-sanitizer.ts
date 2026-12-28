@@ -2,6 +2,7 @@ import { CC_JSON_DERIVED_FIELDS, isLegacyPaymentCredential, sanitizeLegacyCardRo
 import type { LegacyImportTableInput, RunLegacyImportInput } from "./import-batch.runner.js";
 import type { RunLegacyFiscalArchiveInput } from "./importers/fiscal-documents.js";
 import { M03_KEY_COLUMNS } from "./importers/m03.js";
+import { LEGACY_M08_KEY_COLUMNS } from "./importers/m08.js";
 import type { LegacySourceRow } from "./legacy-row.transformer.js";
 
 type Occurrence = { table: string; column: string };
@@ -39,6 +40,7 @@ const LEGACY_INPUT_ROW_CARRIERS = {
   ...FISCAL_INPUT_ROW_CARRIERS,
   targetYardLegacyId: "metadata",
   columns: "metadata",
+  yardProjection: "metadata",
   departmentProjection: "rows",
   branchProjection: "rows",
   geographicProjection: "rows",
@@ -50,6 +52,7 @@ const LEGACY_INPUT_ROW_CARRIERS = {
   m03Projection: "rows",
   m03ConferenceProjection: "rows",
   m01Projection: "metadata",
+  m08People: "rows",
   m02Projection: "rows",
   m10Projection: "rows",
 } satisfies Record<keyof RunLegacyImportInput, Carrier>;
@@ -74,7 +77,8 @@ function screen(row: LegacySourceRow, table: string, policy: LegacyCardPolicy, p
   if (protectedColumns.some((column) => row[column] !== safe[column] || isLegacyCardRedaction(safe[column]))) {
     throw new Error("legacy_import_sensitive_source_key");
   }
-  if (occurrences.length > 0) screenedOccurrences.set(safe, occurrences);
+  const previous = legacyCardOccurrences(row);
+  if (previous.length > 0 || occurrences.length > 0) screenedOccurrences.set(safe, [...previous, ...occurrences]);
   return safe;
 }
 
@@ -105,10 +109,11 @@ type RowCarrierKey = { [K in keyof typeof LEGACY_INPUT_ROW_CARRIERS]: typeof LEG
 export function screenLegacyImportInput(input: RunLegacyImportInput, policy: LegacyCardPolicy): RunLegacyImportInput {
   const {
     departmentProjection, branchProjection, geographicProjection, m09Projection, m06Projection, m05Projection, m04Projection,
-    m03Projection, m03ConferenceProjection, m02Projection, m10Projection,
+    m03Projection, m03ConferenceProjection, m08People, m02Projection, m10Projection,
   } = input;
   const screenOptional = (rows: readonly LegacySourceRow[] | undefined, table: string) => rows && screenRows(rows, table, policy);
   const screened = {
+    m08People: m08People && { ...m08People, rows: screenRowGroups(m08People.rows, policy, LEGACY_M08_KEY_COLUMNS) },
     tables: input.tables.map((table) => sanitizeLegacyCardTable(table, policy)),
     departmentProjection: departmentProjection && {
       ...departmentProjection,

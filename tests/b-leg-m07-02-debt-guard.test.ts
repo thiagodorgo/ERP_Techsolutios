@@ -6,13 +6,15 @@ import test, { type TestContext } from "node:test";
 import express from "express";
 
 import { createChargeRouter } from "../src/modules/charging/charge.routes.js";
-import { createChargeServiceWithResolver, getMemoryChargeRepositoryForTests } from "../src/modules/charging/charge.service.js";
+import { createMemoryChargeService, getMemoryChargeRepositoryForTests } from "../src/modules/charging/charge.service.js";
 import { getMemoryFiscalDocumentRepositoryForTests } from "../src/modules/fiscal/fiscal-document.service.js";
 import type { FiscalDocument } from "../src/modules/fiscal/fiscal-document.types.js";
 import { getMemoryFinancialAccountRepositoryForTests } from "../src/modules/financial-accounts/financial-account.service.js";
 import { getMemoryFinancialEntryRepositoryForTests } from "../src/modules/financial-entries/financial-entry.service.js";
 import { getMemoryFinancialTitleRepositoryForTests } from "../src/modules/financial-titles/financial-title.service.js";
 import { getMemoryImpoundRepositoryForTests } from "../src/modules/impound/impound.service.js";
+import { getMemoryPriceTableRepositoryForTests } from "../src/modules/price-tables/price-table.service.js";
+import { getMemoryTariffRepositoryForTests } from "../src/modules/tariffs/tariff.service.js";
 import { getMemoryYardRepositoryForTests } from "../src/modules/yard/yard.service.js";
 import { seedMemoryFilial } from "./helpers/yard-branch-seed.js";
 
@@ -40,7 +42,17 @@ async function fixture(t: TestContext) {
   const current = await impound.findProcessById(tenantId, process.id);
   assert.ok(current);
   impound.seedProcessForTests({ ...current, status: "ACTIVE_CUSTODY", enteredAt: now });
-  charges.setProfileForTests(tenantId, profileId, { scope: "PUBLIC_AGREEMENT", model: "ROLLING_24H", cap: "SIX_MONTHS" });
+  const dailyServiceCatalogId = randomUUID();
+  charges.setProfileForTests(tenantId, profileId, {
+    scope: "PUBLIC_AGREEMENT", model: "ROLLING_24H", cap: "SIX_MONTHS", dailyServiceCatalogId,
+  });
+  const table = await getMemoryPriceTableRepositoryForTests().create({
+    tenantId, name: "Tabela de diárias", currency: "BRL", version: 1, status: "published",
+  });
+  await getMemoryTariffRepositoryForTests().create({
+    tenantId, priceTableId: table.id, serviceCatalogId: dailyServiceCatalogId, name: "Diária",
+    unitPrice: 30, currency: "BRL", origin: "test", billingMode: "DAILY", status: "active",
+  });
   const yards = getMemoryYardRepositoryForTests();
   const branchId = seedMemoryFilial(tenantId);
   const yard = await yards.createYard({
@@ -61,7 +73,7 @@ async function fixture(t: TestContext) {
 
   const app = express();
   app.use(express.json());
-  const chargeService = createChargeServiceWithResolver(async () => undefined);
+  const chargeService = createMemoryChargeService();
   app.use("/api/v1", createChargeRouter(async () => chargeService));
   const server = app.listen(0, "127.0.0.1");
   t.after(() => new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve())));
@@ -109,8 +121,49 @@ async function fixture(t: TestContext) {
     seed, picture, otherYardId: otherYard.id,
     preview: () => request("settlement-preview", { method: "GET" }),
     settle: () => request("settle", { method: "POST", body }),
+    statement: (asOf?: string) => request(
+      asOf === undefined ? "statement" : `statement?asOf=${asOf}`, { method: "GET" },
+    ),
   };
 }
+
+test("T-11-projeção: 48 h bloqueiam somente a projeção efetiva da guia, sem escrita", async (t) => {
+  const world = await fixture(t);
+  const future = "2026-12-24";
+  world.seed({ issuedAt: at47h59 });
+  world.seed({ yardId: world.otherYardId });
+  world.seed({ status: "CONFIRMED" });
+  world.seed({ archivedAt: now });
+
+  const before = await world.picture();
+  const allowed = await world.statement(future);
+  assert.equal(allowed.status, 200, JSON.stringify(allowed.body));
+  assert.equal(allowed.body.projectedBalance, "260.00");
+  world.seed();
+  world.seed();
+
+  const current = await world.statement();
+  assert.equal(current.status, 200);
+  assert.equal(current.body.balance, "200.00");
+  assert.equal(current.body.projectedLines, null);
+  const noDailies = await world.statement("2026-12-22");
+  assert.equal(noDailies.status, 200);
+  assert.deepEqual(noDailies.body.projectedLines, []);
+  const invalid = await world.statement("2026-02-30");
+  assert.equal(invalid.status, 400);
+  assert.equal(invalid.body.error.reason, "invalid_date");
+  const past = await world.statement("2026-12-21");
+  assert.equal(past.status, 422);
+  assert.equal(past.body.error.reason, "as_of_in_past");
+
+  const blocked = await world.statement(future);
+  assert.equal(blocked.status, 422, JSON.stringify(blocked.body));
+  assert.deepEqual(blocked.body, { error: {
+    code: "CHARGE_FISCAL_NFSE_STUCK", reason: "fiscal_nfse_stuck",
+    message: "Há NFS-e em processamento há pelo menos dois dias neste pátio.", count: 2,
+  } });
+  assert.deepEqual(await world.picture(), before);
+});
 
 for (const action of ["preview", "settle"] as const) {
   test(`T-11 ${action}: NFS-e em processamento há exatamente 48 h no pátio retorna 422 sem escrita`, async (t) => {

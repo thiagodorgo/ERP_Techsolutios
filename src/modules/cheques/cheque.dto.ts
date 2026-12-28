@@ -36,6 +36,8 @@ export function toChequeListDto(result: ListChequeResult) {
       id: cheque.id,
       accountId: cheque.accountId,
       titleId: cheque.titleId ?? null,
+      yardId: cheque.yardId ?? null,
+      settlementBatchId: cheque.settlementBatchId ?? null,
       direction: cheque.direction,
       chequeNumber: cheque.chequeNumber,
       bank: cheque.bank,

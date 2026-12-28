@@ -90,15 +90,32 @@ export class InMemoryProviderVehicleRepository implements ProviderVehicleReposit
     const actor = { tenantId: input.tenantId, userId: input.actorUserId };
     const parentVisible = await this.parentFilter(actor);
     const yardVisible = await memoryYardFilter(actor);
-    const filtered = this.sorted()
+    const now = input.now ?? new Date();
+    let filtered = this.sorted()
       .filter((v) => v.tenantId === input.tenantId)
       .filter((v) => yardVisible(v.yardId))
       .filter((v) => parentVisible(v.supplierId))
       .filter((v) => input.supplierId === undefined || v.supplierId === input.supplierId)
+      .filter((v) => input.transporterPartyId === undefined || v.transporterPartyId === input.transporterPartyId)
       .filter((v) => input.isActive === undefined || v.isActive === input.isActive)
       .filter((v) => input.kind === undefined || v.kind === input.kind)
-      .filter((v) => matchesSearch(v, input.search))
-      .filter((v) => input.authorization === undefined || authorizationStatusOf(v.authorizedUntil, input.now ?? new Date()) === input.authorization);
+      .filter((v) => matchesSearch(v, input.search));
+
+    if (input.authorization === "CURRENT") {
+      const { getMemoryPartyRepositoryForTests } = await import("../parties/party.service.js");
+      const parties = getMemoryPartyRepositoryForTests();
+      const eligible: ProviderVehicle[] = [];
+      for (const vehicle of filtered) {
+        if (!vehicle.isActive || !vehicle.transporterPartyId) continue;
+        const status = authorizationStatusOf(vehicle.authorizedUntil, now);
+        if (status !== "VALID" && status !== "EXPIRING") continue;
+        const party = await parties.findById(input.tenantId, vehicle.transporterPartyId);
+        if (party?.isActive && !party.canonicalPartyId && party.kinds.includes("AUTHORIZED_TRANSPORTER")) eligible.push(vehicle);
+      }
+      filtered = eligible;
+    } else if (input.authorization !== undefined) {
+      filtered = filtered.filter((v) => authorizationStatusOf(v.authorizedUntil, now) === input.authorization);
+    }
 
     return {
       items: filtered.slice(input.offset, input.offset + input.limit),
@@ -193,6 +210,7 @@ export class InMemoryProviderVehicleRepository implements ProviderVehicleReposit
     readonly plate: string;
     readonly kind: ProviderVehicleKind;
     readonly supplierId?: string;
+    readonly transporterPartyId?: string;
     readonly yardId?: string;
     readonly branchId?: string;
     readonly authorizedUntil?: Date;
@@ -204,6 +222,7 @@ export class InMemoryProviderVehicleRepository implements ProviderVehicleReposit
       id,
       tenantId: vehicle.tenantId,
       supplierId: vehicle.supplierId,
+      transporterPartyId: vehicle.transporterPartyId,
       yardId: vehicle.yardId,
       branchId: vehicle.branchId,
       plate: vehicle.plate,

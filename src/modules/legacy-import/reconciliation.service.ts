@@ -19,7 +19,7 @@ export class LegacyReconciliationService {
   ) {}
 
   async generate(tenantId: string, actorUserId: string | null, snapshot: LegacyReconciliationSnapshot) {
-    const geography = snapshot.geographicProjection
+    const geography = snapshot.reportVersion === undefined && snapshot.geographicProjection
       ? await this.repository.geographicComparisons?.(tenantId, snapshot.batchId, snapshot.geographicProjection)
       : snapshot.geography;
     const report = reconcileLegacySnapshot(geography === undefined ? snapshot : { ...snapshot, geography });

@@ -20,11 +20,11 @@ import {
   toLegacyM02InspectionDto,
   toLegacyM02PieceDto,
   toLegacyM02MediaCounterDto,
+  type LegacyArchiveDetailDto,
   type LegacyArchiveRecordDto,
   type LegacyM02InspectionDto,
 } from "./legacy-archive.dto.js";
 import type { LegacyArchivePeopleRepository } from "./legacy-archive-people-prisma.repository.js";
-import { hasM03YardCarrier } from "../legacy-import/importers/m03.js";
 import type { LegacyArchiveSummary, LegacyPeopleContext } from "./legacy-archive-people.js";
 import { yardProcessInScope, type YardProcessLocation } from "../impound/impound.checklist-link.repository.js";
 import type { LegacyArchiveRecordScope } from "./legacy-archive.types.js";
@@ -36,8 +36,11 @@ import type {
 import {
   encodeCursor,
   FINANCIAL_LEGACY_SOURCES,
+  isLegacyM02InspectionSource,
+  isScopedFinancialArchiveSource,
   LEGACY_ARCHIVE_SCOPED_SOURCES,
   SCREEN_SOURCES,
+  type LegacyArchiveDetailInput,
   type LegacyArchiveFilters,
   type LegacyArchiveListInput,
   type LegacyArchiveScreen,
@@ -109,7 +112,7 @@ export class LegacyArchiveService {
     );
     const scope = await this.resolveReadScope(actor, permittedSources.some((source) => LEGACY_ARCHIVE_SCOPED_SOURCES.has(source)));
     const sources = scope.organizationWide ? permittedSources : permittedSources.filter(
-      (source) => hasM03YardCarrier(source) || !FINANCIAL_LEGACY_SOURCES.includes(source),
+      (source) => isScopedFinancialArchiveSource(source) || !FINANCIAL_LEGACY_SOURCES.includes(source),
     );
     const counts = await this.repository.countBySource(actor.tenantId, sources, scope);
     if (input.screen !== "people") return { screen: input.screen, sources: counts };
@@ -121,13 +124,22 @@ export class LegacyArchiveService {
     return { screen: input.screen, sources: counts, people };
   }
 
-  async get(actor: AuthenticatedActor, recordId: string, filters: LegacyArchiveFilters): Promise<LegacyArchiveRecordDto> {
+  async get(actor: AuthenticatedActor, recordId: string, filters: LegacyArchiveDetailInput): Promise<LegacyArchiveDetailDto> {
     this.assertTenantActor(actor);
     this.assertFinancialAccess(actor, filters);
     const scope = await this.resolveReadScope(actor, LEGACY_ARCHIVE_SCOPED_SOURCES.has(filters.sourceTable));
     const record = await this.repository.findById(actor.tenantId, recordId, filters.sourceTable, scope);
     if (!record) throw legacyArchiveNotFound();
-    return toLegacyArchiveRecordDto(record);
+    const detail = toLegacyArchiveRecordDto(record);
+    if (
+      !filters.includeMediaCounters || !isLegacyM02InspectionSource(detail.sourceTable) ||
+      !actor.permissions.includes("legacy_archive:read") || !actor.permissions.includes("legacy_archive:read_yard") ||
+      !this.repository.mediaCountersForRecord
+    ) return detail;
+
+    const counterScope = await this.resolveCounterScope(actor);
+    const counters = await this.repository.mediaCountersForRecord(actor.tenantId, record.id, counterScope);
+    return counters.length > 0 ? { ...detail, media_counters: counters.map(toLegacyM02CounterDto) } : detail;
   }
 
   // B-LEG-M02-15b-fix (PR-2) — 13ª rota: contadores por origem exata, no recorte do ator, sem paginação.

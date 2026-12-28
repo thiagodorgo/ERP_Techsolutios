@@ -1,11 +1,32 @@
 import { isMockMode } from "../../../config/env";
-import { apiData } from "../../../services/api/client";
+import { apiData, apiRequest } from "../../../services/api/client";
 import { adaptImpoundPayment } from "./impound-payments.adapter";
-import type { ImpoundPayment, ImpoundPaymentApiContext } from "./impound-payments.types";
+import type { CreateImpoundPaymentInput, ImpoundPayment, ImpoundPaymentApiContext } from "./impound-payments.types";
 
 function paymentPath(processId: string, history = false): string {
   const suffix = history ? "online-payments" : "online-payment";
   return `/impound-processes/${encodeURIComponent(processId)}/${suffix}`;
+}
+
+export async function createImpoundPayment(
+  context: ImpoundPaymentApiContext,
+  processId: string,
+  input: CreateImpoundPaymentInput,
+): Promise<ImpoundPayment> {
+  if (isMockMode()) throw new Error("A emissão de cobrança on-line exige a API.");
+
+  const { intent } = await apiRequest<{ readonly intent: unknown }>(paymentPath(processId), {
+    ...context,
+    method: "POST",
+    retryOnUnauthorized: false,
+    body: {
+      payerName: input.payerName,
+      payerDocument: input.payerDocument,
+      methods: [input.method],
+      clientActionId: input.clientActionId,
+    },
+  });
+  return adaptImpoundPayment(intent);
 }
 
 export async function getCurrentImpoundPayment(

@@ -1,6 +1,8 @@
 // B-SEG-FINANCEIRO-CARIMBO (F1) — tipos do carimbo de pátio do dinheiro legado.
 
 export type StampItemType = "title" | "cheque" | "entry";
+export const STAMP_PENDING_CATEGORIES = ["certain", "to_decide", "company"] as const;
+export type StampPendingCategory = (typeof STAMP_PENDING_CATEGORIES)[number];
 export type StampStatus = "draft" | "applied" | "undone";
 export type StampItemStatus = "proposed" | "excluded" | "applied" | "changed" | "undone" | "kept";
 export type StampOrigin = "manual_settlement" | "work_order_title" | "title_propagation" | "reversal" | "cheque_settlement";

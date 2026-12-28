@@ -22,10 +22,10 @@ console.error = (...args: unknown[]) => {
 
 const React = await import("react");
 const { createRoot } = await import("react-dom/client");
-const { MemoryRouter } = await import("react-router-dom");
+const { MemoryRouter, useNavigate } = await import("react-router-dom");
 const { FiscalDocumentsPage } = await import("../src/modules/finance/pages/InvoicesPage");
 const { NfseProcessPanel } = await import("../src/modules/finance/fiscal-documents/components/NfseProcessPanel");
-const { AppearanceChoices } = await import("../src/modules/appearance");
+const { AppearanceChoices, appearanceStorageKey, writeScreenAppearance } = await import("../src/modules/appearance");
 const { AuthProvider } = await import("../src/providers/AuthProvider");
 const { TenantProvider } = await import("../src/providers/TenantProvider");
 const { PermissionProvider } = await import("../src/providers/PermissionProvider");
@@ -203,7 +203,9 @@ function seed(permissions: readonly string[]) {
   );
 }
 
-async function mount(child: React.ReactElement, permissions: readonly string[] = READ) {
+async function mount(child: React.ReactElement, permissions: readonly string[] = READ, initialEntry = "/finance/documentos-fiscais") {
+  let navigate: (url: string) => void = () => { throw new Error("router ausente"); };
+  function NavigationCapture() { navigate = useNavigate(); return null; }
   seed(permissions);
   installFetch();
   dom.intervals.length = 0;
@@ -211,13 +213,16 @@ async function mount(child: React.ReactElement, permissions: readonly string[] =
   const root = createRoot(container as unknown as Element);
   await act(async () => {
     root.render(
-      h(MemoryRouter, { initialEntries: ["/finance/documentos-fiscais"] },
+      h(MemoryRouter, { initialEntries: [initialEntry] },
+        h(NavigationCapture),
         h(AuthProvider, null, h(TenantProvider, null, h(PermissionProvider, null, h("div", { "data-menu": "" }, h(AppearanceChoices, { onChosen: () => undefined })), child)))),
     );
   });
   await settle();
   return {
     container,
+    navigateNow: (url: string) => navigate(url),
+    navigate: async (url: string) => { await act(async () => navigate(url)); await settle(); },
     unmount: async () => {
       await act(async () => root.unmount());
       dom.doc.body.removeChild(container);
@@ -225,6 +230,61 @@ async function mount(child: React.ReactElement, permissions: readonly string[] =
     },
   };
 }
+
+test("[CA-2] T-2: URL fiscal filtra, recarrega, muda e recusa parâmetros inválidos", async () => {
+  const a = "11111111-1111-4111-8111-111111111111";
+  const b = "22222222-2222-4222-8222-222222222222";
+  const path = (query: string) => `/finance/documentos-fiscais${query}`;
+  const listCalls = () => calls.filter((c) => c.method === "GET" && c.url.startsWith("/fiscal/documents?"));
+  resetServer([serverDoc({ id: "doc-a", processId: a }), serverDoc({ id: "doc-b", processId: b })]);
+  for (let reload = 0; reload < 2; reload++) {
+    const mounted = await mount(h(FiscalDocumentsPage), READ, path(`?processId=${a}`));
+    try {
+      assert.equal(new URL(`http://x${listCalls()[0]!.url}`).searchParams.get("processId"), a);
+      assert.ok(row(mounted.container, "doc-a"));
+      assert.equal(row(mounted.container, "doc-b"), undefined);
+      let release: (() => void) | undefined;
+      const blocked = new Promise<void>((resolve) => { release = resolve; });
+      override = async (call) => {
+        if (call.url.startsWith("/fiscal/documents?") && new URL(`http://x${call.url}`).searchParams.get("processId") === b) {
+          await blocked;
+          return json(200, listBody(call.url));
+        }
+        return null;
+      };
+      await act(async () => { mounted.navigateNow(path(`?processId=${b}`)); });
+      assert.equal(row(mounted.container, "doc-a"), undefined, "contexto anterior não aparece durante a leitura");
+      await act(async () => { release!(); });
+      await settle();
+      override = undefined;
+      await mounted.navigate(path(`?processId=${a}`));
+      for (const appearance of ["A", "B", "C"] as const) {
+        await act(async () => { writeScreenAppearance(appearanceStorageKey(TENANT_ID, mockSession.user.id), "documentos-fiscais", appearance); });
+        await mounted.navigate(path(`?processId=${b}`));
+        const last = new URL(`http://x${listCalls().at(-1)!.url}`).searchParams;
+        assert.equal(last.get("processId"), b);
+        assert.equal(last.get("page"), "1");
+        await mounted.navigate(path(`?processId=${a}`));
+      }
+      await mounted.navigate(path(`?processId=${b}`));
+      assert.equal(new URL(`http://x${listCalls().at(-1)!.url}`).searchParams.get("processId"), b);
+      assert.ok(row(mounted.container, "doc-b"));
+      assert.equal(row(mounted.container, "doc-a"), undefined);
+      for (const query of ["?processId=bad", "?processId=", `?processId=${a}&processId=${b}`]) {
+        const count = listCalls().length;
+        await mounted.navigate(path(query));
+        assert.equal(listCalls().length, count);
+        assert.match(text(mounted.container), /Não foi possível carregar as notas fiscais/);
+      }
+    } finally {
+      await act(async () => { writeScreenAppearance(appearanceStorageKey(TENANT_ID, mockSession.user.id), "documentos-fiscais", "A"); });
+      await mounted.unmount();
+    }
+  }
+  const normal = await mount(h(FiscalDocumentsPage));
+  try { assert.equal(new URL(`http://x${listCalls()[0]!.url}`).searchParams.has("processId"), false); }
+  finally { await normal.unmount(); }
+});
 
 const row = (container: MiniDomNode, id: string) => elements(container, (el) => el.localName === "tr" && el.getAttribute("data-row-key") === id)[0];
 const buttons = (container: MiniDomNode, pattern: RegExp) => elements(container, (el) => el.localName === "button" && pattern.test(text(el).trim()));

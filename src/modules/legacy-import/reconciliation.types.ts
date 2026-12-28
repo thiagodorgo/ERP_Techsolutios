@@ -19,7 +19,11 @@ export type LegacyMoneyExplanation = {
   readonly acceptedBy: string;
 };
 
+export const LEGACY_RECONCILIATION_M06_VERSION = "legacy_reconciliation_m06@1";
+export type LegacyReconciliationVersion = "legacy_reconciliation@1" | "legacy_reconciliation@2" | typeof LEGACY_RECONCILIATION_M06_VERSION;
+
 export type LegacyReconciliationSnapshot = {
+  readonly reportVersion?: typeof LEGACY_RECONCILIATION_M06_VERSION;
   readonly geographicProjection?: import("./importers/geographic.js").LegacyGeographyProjection;
   readonly batchId: string;
   tables: Array<{
@@ -67,7 +71,7 @@ export type LegacyReconciliationBlocker = {
 };
 
 export type LegacyReconciliationReport = {
-  readonly version: "legacy_reconciliation@1" | "legacy_reconciliation@2";
+  readonly version: LegacyReconciliationVersion;
   readonly batchId: string;
   readonly geography?: Readonly<Record<string, number>>;
   readonly status: "ready" | "blocked";

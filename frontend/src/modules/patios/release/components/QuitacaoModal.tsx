@@ -5,7 +5,7 @@ import { Link } from "react-router-dom";
 import { ApiError } from "../../../../services/api/client";
 import { Alert, Button, EmptyState, Modal, Skeleton } from "../../../../components/ui";
 import { usePermissions } from "../../../../providers/PermissionProvider";
-import { titleFocusHref } from "../../../finance/pages/financeiro.state";
+import { accountDayHref, titleFocusHref } from "../../../finance/pages/financeiro.state";
 import { formatMoney, formatRefDate } from "../../charges/charges.adapter";
 import { useImpoundPayment } from "../../payments/useImpoundPayment";
 import type { ProcessDetail } from "../../processes/processes.types";
@@ -61,6 +61,7 @@ function openAfter(preview: SettlementPreview): string {
 export function QuitacaoModal({
   process,
   context,
+  canOpenStatement,
   canViewReceipt,
   canSeeOnlinePayment,
   onChanged,
@@ -68,6 +69,7 @@ export function QuitacaoModal({
 }: {
   readonly process: ProcessDetail;
   readonly context: ReleaseApiContext;
+  readonly canOpenStatement: boolean;
   readonly canViewReceipt: boolean;
   readonly canSeeOnlinePayment: boolean;
   readonly onChanged: (result: RegisteredSettlement | null) => void;
@@ -249,6 +251,7 @@ export function QuitacaoModal({
       const currency = preview?.currency ?? "BRL";
       const method = methodOf(sent.payment_method);
       const receiptHref = canViewReceipt ? titleFocusHref(result.titleId) : null;
+      const statementHref = canOpenStatement ? accountDayHref(result.accountId, result.paidOn, result.entryId) : null;
       return (
         <>
           <p className="quitacao__registrada" role="status">
@@ -286,6 +289,11 @@ export function QuitacaoModal({
             {receiptHref ? (
               <Link to={receiptHref} className="ui-button ui-button--secondary ui-button--md">
                 Ver recebimento
+              </Link>
+            ) : null}
+            {statementHref ? (
+              <Link to={statementHref} className="ui-button ui-button--secondary ui-button--md">
+                Ver no extrato
               </Link>
             ) : null}
             {receiptId ? (

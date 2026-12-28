@@ -274,6 +274,13 @@ const FROZEN_ALLOWLIST: ReadonlyMap<string, { readonly count: number; readonly r
       },
     ],
     [
+      "legacy-rollback-migration-drill-db.test.ts",
+      {
+        count: 5,
+        reason: "Drill da virada: cria papel e concede duas ACLs dentro da transação revertida na base descartável, sob withRoleCatalogLock na base compartilhada. As outras duas ocorrências são o título e a asserção textual.",
+      },
+    ],
+    [
       "b-patio-filial-f2-issue-codes-migration-drill-db.test.ts",
       {
         count: 4,

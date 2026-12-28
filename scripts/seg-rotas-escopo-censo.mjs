@@ -26,6 +26,7 @@ export const BASE_LEGADO = path.join(RAIZ, "tests", "fixtures", "seg-rotas-escop
 export const PREFIXOS_REVISADOS = /^\/api\/v1\/(auth|health|webhooks|me|sessions|impound-qr|tenants|navigation)(\/|$)/i;
 // As quatro moram em src/modules/core-saas/access-scope/user-access-scope.ts: são as que decidem o alcance por pátio.
 export const SIMBOLOS_PROVA = ["canAccessScopedResource", "canAccessRequiredYard", "resolveActorAccessScope", "resolveEffectiveActorAccessScope", "readEffectiveReachInTx"];
+const PROVA_ALCANCE_USUARIOS = "src/modules/core-saas/access-scope/user-target-reach.ts#resolveUsersReach";
 const MOTIVO_LONGO = /^(REVISADO|PUBLICA|SESSAO_PROPRIA): (.{20,})$/s;
 
 export function chaveDaRota(rota) {
@@ -44,7 +45,7 @@ export function erroDeForma(valor) {
     if (chaves !== "escopo,prova") return "PATIO exige só escopo,prova";
     const [arquivo, simbolo, ...resto] = String(valor.prova).split("#");
     if (!arquivo || !simbolo || resto.length) return "prova fora de <arquivo>#<símbolo>";
-    if (!SIMBOLOS_PROVA.includes(simbolo)) return "símbolo de prova não aceito";
+    if (!SIMBOLOS_PROVA.includes(simbolo) && valor.prova !== PROVA_ALCANCE_USUARIOS) return "símbolo de prova não aceito";
     return null;
   }
   if (chaves !== "escopo,motivo" || typeof valor.motivo !== "string") return "exige só escopo,motivo";

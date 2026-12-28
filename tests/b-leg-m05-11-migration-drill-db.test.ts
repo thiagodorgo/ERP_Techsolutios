@@ -1,13 +1,17 @@
 import "dotenv/config";
 
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import test, { after } from "node:test";
+import { Client } from "pg";
 
 import { createPgAdapter } from "../src/database/pg-connection.js";
+import { splitStatements } from "../scripts/migration-transaction-guard.mjs";
 
 const connectionString = process.env.DATABASE_URL;
 const migrationPath = new URL("../prisma/migrations/20261219224713_m05_11_stripe_ledger_outbox/migration.sql", import.meta.url);
+const RLS_MIGRATION = "20270108033200_provider_reconciliation_tenant_rls";
 
 if (!connectionString) {
   test("B-LEG-M05-11 migration-drill exige DATABASE_URL", { skip: "Defina DATABASE_URL para a suíte -db." });
@@ -68,5 +72,65 @@ if (!connectionString) {
       "FOREIGN KEY (tenant_id, ledger_id) REFERENCES impound_payment_ledgers(tenant_id, id) ON UPDATE CASCADE ON DELETE RESTRICT",
     );
     assert.match(byName.impound_payment_ledger_parts_tenant_id_ledger_id_fkey!, /FOREIGN KEY \(tenant_id, ledger_id\).*ON DELETE RESTRICT/);
+  });
+
+  test("T-F3 · rollback de cada prefixo da migração da conciliação", async () => {
+    const sql = await readFile(new URL(`../prisma/migrations/${RLS_MIGRATION}/migration.sql`, import.meta.url), "utf8");
+    const statements = splitStatements(sql);
+    assert.deepEqual(statements.map(({ code }) => code.split(" ", 1)[0]),
+      ["BEGIN", "ALTER", "ALTER", "CREATE", "ALTER", "ALTER", "CREATE", "COMMIT"]);
+
+    const admin = new Client({ connectionString });
+    const name = `trem_w_reconciliation_${randomUUID().replaceAll("-", "")}`;
+    await admin.connect();
+    try {
+      await admin.query(`CREATE DATABASE "${name}" TEMPLATE template0`);
+      try {
+        const url = new URL(connectionString);
+        url.pathname = `/${name}`;
+        const drill = new Client({ connectionString: url.toString() });
+        await drill.connect();
+        try {
+          await drill.query(`
+            CREATE TABLE billing_provider_reconciliations (id uuid PRIMARY KEY, tenant_id uuid NOT NULL);
+            CREATE TABLE billing_provider_reconciliation_decisions (
+              reconciliation_id uuid REFERENCES billing_provider_reconciliations(id)
+            );
+            CREATE FUNCTION app_current_tenant_id() RETURNS uuid LANGUAGE sql STABLE AS 'SELECT NULL::uuid';
+          `);
+          const catalog = async () => (await drill.query(`
+            SELECT c.relname AS name, c.relrowsecurity AS enabled, c.relforcerowsecurity AS forced,
+                   ARRAY(SELECT p.polname::text FROM pg_policy p WHERE p.polrelid = c.oid ORDER BY p.polname) AS policies
+            FROM pg_class c
+            WHERE c.oid IN ('billing_provider_reconciliations'::regclass, 'billing_provider_reconciliation_decisions'::regclass)
+            ORDER BY c.relname::text COLLATE "C"
+          `)).rows;
+          const tables = ["billing_provider_reconciliation_decisions", "billing_provider_reconciliations"];
+          const before = tables.map((name) => ({ name, enabled: false, forced: false, policies: [] }));
+          assert.deepEqual(await catalog(), before);
+          const body = statements.slice(1, -1);
+          for (let prefix = 1; prefix <= body.length; prefix++) {
+            await drill.query("BEGIN");
+            try {
+              for (const statement of body.slice(0, prefix)) await drill.query(statement.text);
+              await assert.rejects(drill.query("SELECT 1 / 0"), { code: "22012" });
+            } finally {
+              await drill.query("ROLLBACK");
+            }
+            assert.deepEqual(await catalog(), before, `catálogo após prefixo ${prefix}`);
+          }
+          await drill.query(sql);
+          assert.deepEqual(await catalog(), tables.map((name) => ({
+            name, enabled: true, forced: true, policies: [`${name}_tenant_isolation`],
+          })));
+        } finally {
+          await drill.end();
+        }
+      } finally {
+        await admin.query(`DROP DATABASE "${name}"`);
+      }
+    } finally {
+      await admin.end();
+    }
   });
 }

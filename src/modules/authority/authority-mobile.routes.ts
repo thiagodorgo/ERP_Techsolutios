@@ -1,11 +1,16 @@
 import { Router, type NextFunction, type Request, type Response } from "express";
 
+import { env } from "../../config/env.js";
 import { createLogger } from "../../infra/logging/logger.js";
+import { isMultipartAttachmentRequest, parseMultipartAttachmentRequest, type AttachmentUpload } from "../attachments/attachment.storage.js";
+import { AttachmentError } from "../attachments/attachment.types.js";
 import type { AuthorityMobileAuthService } from "./authority-mobile-auth.js";
 import { createDefaultAuthorityMyRequestsService, type AuthorityMyRequestsService, type MyRequestDto } from "./authority-mobile-my-requests.js";
+import { AUTHORITY_PHOTO_UUID, findAuthorityRemovalPhotoTarget, storeAuthorityRemovalPhoto } from "./authority-mobile-removal-photo.js";
 import { AuthorityPortalBadRequestError } from "./authority-portal.validators.js";
 import { createDefaultAuthorityRemovalService } from "./authority-removal.runtime.js";
 import type { AuthorityRemovalService } from "./authority-removal.service.js";
+import { authorPhotoReadHandler } from "./authority-removal-photo-read.js";
 import { parseRemovalRequest, type RemovalRequestBody } from "./authority-removal.validators.js";
 
 // B-APP-AUTORIDADE-a — capacidades do PWA mobile da AUTORIDADE. M-16 (`AUTHORITY_MOBILE_CAPABILITIES`): a âncora do
@@ -52,6 +57,17 @@ function parseMobileRemoval(input: unknown): RemovalRequestBody | undefined {
     if (error instanceof AuthorityPortalBadRequestError) return undefined;
     throw error;
   }
+}
+
+async function parseRemovalPhotoUpload(request: Request): Promise<AttachmentUpload> {
+  try {
+    if (isMultipartAttachmentRequest(request)) {
+      return await parseMultipartAttachmentRequest(request, { clientActionIdField: "photo_client_action_id" });
+    }
+  } catch (error) {
+    if (error instanceof AttachmentError) throw error;
+  }
+  throw new AttachmentError(400, "ATTACHMENT_INVALID", "invalid_multipart", "Envie a foto em multipart/form-data.");
 }
 
 // Monta as rotas da superfície MÓVEL da autoridade. O serviço é resolvido LAZYMENTE (injeção de app — o BFF móvel é
@@ -158,6 +174,73 @@ export function createAuthorityMobileRouter(
       },
     });
   });
+
+  router.post("/removals/:photoTargetRef/photos", async (request: Request<{ photoTargetRef: string }>, response: Response) => {
+    const service = await resolveService(response);
+    if (!service) return;
+    try {
+      const session = await service.authenticateSession(readSessionToken(request));
+      if (!session) {
+        response.status(401).json(SESSION_INVALID_BODY);
+        return;
+      }
+      const capabilities: readonly string[] = AUTHORITY_MOBILE_CAPABILITIES;
+      if (!capabilities.includes("request_removal")) {
+        response.status(403).json({ error: { code: "FORBIDDEN" } });
+        return;
+      }
+      const targetRef = request.params.photoTargetRef;
+      const notFound = { error: { code: "NOT_FOUND" } };
+      if (!AUTHORITY_PHOTO_UUID.test(targetRef)) {
+        response.status(404).json(notFound);
+        return;
+      }
+      if (env.CORE_SAAS_PERSISTENCE !== "prisma") {
+        response.status(503).json({ error: { code: "SERVICE_UNAVAILABLE" } });
+        return;
+      }
+      const { prisma } = await import("../../database/prisma.js");
+      const removalId = await findAuthorityRemovalPhotoTarget(prisma, session, targetRef);
+      if (!removalId) {
+        response.status(404).json(notFound);
+        return;
+      }
+      const upload = await parseRemovalPhotoUpload(request);
+      const actionId = upload.clientActionId;
+      if (!actionId || !AUTHORITY_PHOTO_UUID.test(actionId)) {
+        response.status(400).json({ error: { code: "invalid_client_action_id" } });
+        return;
+      }
+      const photoRef = await storeAuthorityRemovalPhoto(prisma, {
+        session, targetRef, removalId, actionId: actionId.toLowerCase(), file: upload.file,
+      });
+      if (!photoRef) {
+        response.status(404).json(notFound);
+        return;
+      }
+      response.status(200).json({ data: { status: "stored", photo_ref: photoRef } });
+    } catch (error) {
+      if (error instanceof AttachmentError) {
+        response.status(error.statusCode).json({ error: { code: error.reason } });
+        return;
+      }
+      logger.error("Não foi possível persistir a foto de remoção.");
+      response.status(500).json({ error: { code: "photo_persistence_failed" } });
+    }
+  });
+
+  const readPhoto = authorPhotoReadHandler(async (request, response) => {
+    const service = await resolveService(response);
+    if (!service) return undefined;
+    const principal = await service.authenticate(readSessionToken(request));
+    if (!principal) {
+      response.status(401).json(SESSION_INVALID_BODY);
+      return undefined;
+    }
+    return principal;
+  });
+  router.get("/removals/:photoTargetRef/photos", readPhoto);
+  router.get("/removals/:photoTargetRef/photos/:photoRef", readPhoto);
 
   // Meus pedidos: só os da credencial da sessão.
   router.get("/removals", async (request: Request, response: Response) => {

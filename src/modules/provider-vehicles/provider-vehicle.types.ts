@@ -88,7 +88,8 @@ export type ListProviderVehicleInput = {
   readonly kind?: ProviderVehicleKind;
   readonly search?: string;
   // Situação da validade (filtro no servidor, paginado) e o relógio com que ela é medida.
-  readonly authorization?: ProviderVehicleAuthorizationStatus;
+  readonly authorization?: ProviderVehicleAuthorizationStatus | "CURRENT";
+  readonly transporterPartyId?: string;
   readonly now?: Date;
   readonly limit: number;
   readonly offset: number;

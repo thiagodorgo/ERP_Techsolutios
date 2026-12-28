@@ -279,6 +279,27 @@ if (!connectionString) {
     assert.equal(corpo.state.status, "not_started");
   });
 
+  test("F6 disponibilidade publicada de moto e reboque coincide com os requisitos da ficha", async () => {
+    const [{ RlsPrismaImpoundRepository }, { resolveRequiredPhotoSets }] = await Promise.all([
+      import("../src/modules/impound/impound-prisma.repository.js"),
+      import("../src/modules/impound/impound.intake.js"),
+    ]);
+    const repo = new RlsPrismaImpoundRepository(runtime);
+    for (const [kind, impossible] of [["MOTORCYCLE", ["ROOF", "INNER_OBJECTS"]], ["TRAILER", ["DASH_PANEL", "ENGINE", "ODOMETER", "INNER_OBJECTS"]]] as const) {
+      const processId = seed.processos[kind];
+      const available = await requestJson(baseUrl, `/api/v1/mobile/yard-checklists/${processId}/available?phase=entry`, {
+        headers: cabecalhos(seed.tenantA, seed.guincheiroA, "field_technician"),
+      });
+      assert.equal(available.status, 200, JSON.stringify(available.body));
+      const data = (available.body as Json).data;
+      const required = data.photo_requirements.filter((item: Json) => item.required).map((item: Json) => item.position);
+      const state = (await repo.getIntakeState(seed.tenantA, processId))!;
+      assert.deepEqual(required, resolveRequiredPhotoSets(state.profileRequiredSets, state.vehicleInspectionType));
+      for (const code of impossible) assert.equal(required.includes(code), false, code);
+      assert.equal(required.includes("FRONT"), true);
+    }
+  });
+
   test("T-05 · T-02 pela rota no PG: sync cria run custody_yard + vínculo AUTO numa transação, e o banco confirma", async () => {
     const guincheiroHeaders = cabecalhos(seed.tenantA, seed.guincheiroA, "field_technician");
     const clientActionId = `yard-${randomUUID()}`;

@@ -8,6 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:erp_techsolutions_mobile/core/evidence/evidence_blob_store.dart';
+import 'package:erp_techsolutions_mobile/core/network/api_error.dart';
 import 'package:erp_techsolutions_mobile/core/network/connectivity_repository.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_models.dart';
 import 'package:erp_techsolutions_mobile/features/authority/data/authority_removal_queue.dart';
@@ -186,6 +187,39 @@ String _blob(SyncAction photo) => photo.payload['blob_ref'] as String;
 
 void main() {
   final binding = TestWidgetsFlutterBinding.ensureInitialized();
+
+  test(
+    'troca de sessão durante foto preserva blob e chave de reenvio',
+    () async {
+      final store = InMemoryAuthorityRemovalStore();
+      final blobs = _BlobStore();
+      final queue = AuthorityRemovalQueue(store, blobStore: blobs);
+      final server = _Server();
+      await queue.enqueue('a', _draft, photos: [_capture()]);
+
+      final original = await _photo(store, 'a');
+      await expectLater(
+        queue.drain(
+          'a',
+          stillOwner: () => true,
+          send: (body) => server.repository.sendRemoval('session-a', body),
+          sendPhoto: (_, _, _) async => throw const ApiSessionChangedError(),
+        ),
+        completion(isNull),
+      );
+      final pending = await _photo(store, 'a');
+      expect(pending.clientActionId, original.clientActionId);
+      expect(pending.status, SyncStatus.pending);
+      expect(await blobs.load(_blob(pending)), [1, 2, 3]);
+      expect(blobs.deleted, isEmpty);
+
+      expect(await server.drain(queue), isNull);
+      expect(server.parents, hasLength(1));
+      expect(server.photos.single.id, original.clientActionId);
+      expect(server.photos.single.bytes, [1, 2, 3]);
+      expect(blobs.deleted, [_blob(original)]);
+    },
+  );
 
   test('T-B2-03: recibo unido com request nulo entrega a referência', () async {
     final server = _Server();

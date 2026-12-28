@@ -79,6 +79,7 @@ TelemetryEvent _heartbeat(
   int retryCount = 0,
 }) => TelemetryEvent(
   localId: id,
+  userId: 'user-a',
   tenantId: tenantId,
   clientActionId: id,
   eventType: TelemetryEventType.heartbeat,
@@ -94,6 +95,7 @@ TelemetryEvent _heartbeat(
 TelemetryEvent _connect(String id, {String tenantId = _tenant}) =>
     TelemetryEvent(
       localId: id,
+      userId: 'user-a',
       tenantId: tenantId,
       clientActionId: id,
       eventType: TelemetryEventType.appConnect,
@@ -228,7 +230,7 @@ class _RecordingTelemetrySync extends TelemetrySyncService {
     this.calls, {
     required super.store,
     required super.api,
-  });
+  }) : super(userId: 'user-a');
 
   final List<String> calls;
 
@@ -1005,6 +1007,7 @@ void main() {
       final again = await sync.settleDecision(_tenant);
       if (settled) {
         await TelemetrySyncService(
+          userId: 'user-a',
           store: telemetryStore,
           api: telemetryApi,
         ).flushTenant(_tenant);

@@ -411,6 +411,54 @@ if (!connectionString) {
         });
       });
 
+      // ------------------------------------------------------------------ B-LEG-M05-11 F3
+      await t.test("T-F3-OUTBOX-LAST falha no INSERT da fila: 500 sanitizado e rollback nas 5 tabelas", async () => {
+        const tenant = await newTenant("outbox-last");
+        const yardId = await newYard(tenant.id, null, "Outbox");
+        const processId = await newProcess(tenant, yardId);
+        const actor = await newActor(tenant, "gestor-outbox", "manager", { scope: "YARD", yardId });
+        const before = await counts(tenant.id);
+        assert.deepEqual(before, Object.fromEntries(LEDGER_TABLES.map((table) => [table, 0])));
+
+        const outboxTrigger = `t_f3_outbox_last_${marca}`;
+        // A falha só dispara quando o INSERT da fila enxerga as três partes do livro na própria transação.
+        await admin.$executeRawUnsafe(
+          `CREATE FUNCTION ${outboxTrigger}() RETURNS trigger LANGUAGE plpgsql AS $fn$
+           BEGIN
+             IF (SELECT count(*) FROM impound_payment_ledger_parts
+                 WHERE tenant_id = NEW.tenant_id AND ledger_id = NEW.ledger_id) = 3 THEN
+               RAISE EXCEPTION 'T-F3-OUTBOX-LAST-FALHA-INJETADA';
+             END IF;
+             RETURN NEW;
+           END $fn$`,
+        );
+        try {
+          await admin.$executeRawUnsafe(
+            `CREATE TRIGGER ${outboxTrigger} BEFORE INSERT ON patio_charge_outbox FOR EACH ROW
+               WHEN (NEW.tenant_id = '${tenant.id}'::uuid) EXECUTE FUNCTION ${outboxTrigger}()`,
+          );
+          const failed = await post(actor.token, processId, PIX);
+          assert.equal(failed.status, 500, failed.text);
+          assert.deepEqual(failed.body, {
+            error: { code: "INTERNAL_SERVER_ERROR", reason: "unknown_error", message: "Unexpected error." },
+          });
+          assert.deepEqual(await counts(tenant.id), before, "nenhuma linha nas 5 tabelas após a falha da fila");
+        } finally {
+          await admin.$executeRawUnsafe(`DROP TRIGGER IF EXISTS ${outboxTrigger} ON patio_charge_outbox`);
+          await admin.$executeRawUnsafe(`DROP FUNCTION IF EXISTS ${outboxTrigger}()`);
+        }
+
+        const ok = await post(actor.token, processId, PIX);
+        assert.equal(ok.status, 202, ok.text);
+        assert.deepEqual(await counts(tenant.id), {
+          impound_payment_intents: 1,
+          impound_payment_refs: 1,
+          impound_payment_ledgers: 1,
+          impound_payment_ledger_parts: 3,
+          patio_charge_outbox: 1,
+        });
+      });
+
       // ------------------------------------------------------------------ CA-05B-3
       await t.test("T-SERP-09A POST real: 403 gerado do ROLE_PERMISSIONS, release_operator passa, authority_manager não", async () => {
         assert.equal(

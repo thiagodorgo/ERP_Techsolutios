@@ -722,7 +722,10 @@ export class ImpoundService {
       offset: parseOffset(query.offset),
     });
     const named = await this.withEntryBranchNamesMany(actor.tenantId, result.items);
-    return { ...result, items: await this.withRestrictionAlerts(actor.tenantId, named) };
+    const items = await this.withRestrictionAlerts(actor.tenantId, named);
+    if (queue !== "awaiting_receipt" || items.length === 0) return { ...result, items };
+    const pending = await this.repository.listLatestReceptionPending(actor.tenantId, items.map(({ id }) => id));
+    return { ...result, items: items.map((item) => ({ ...item, receptionPending: pending.get(item.id) ?? null })) };
   }
 
   async exitAggregates(actor: ImpoundActorContext, query: RawRecord): Promise<ImpoundExitAggregates> {
@@ -1384,9 +1387,8 @@ export class ImpoundService {
   }
 
   // Ω5P PR-16 — READ-PORT do owner-portal (BFF público, ator de SISTEMA escopado ao tenant vinculado; SEM RBAC
-  // HTTP, SEM attachAuthenticatedActor). Resolve o processo pelo 1º fator (placa normalizada). O 2º fator
-  // (Renavam) é confrontado em TEMPO CONSTANTE na camada de segurança do portal — NÃO aqui e NÃO no banco: assim
-  // o banco não vira oráculo de Renavam e o log I10 distingue NOT_FOUND×FACTOR_MISMATCH sem vazar na resposta.
+  // HTTP, SEM attachAuthenticatedActor). Resolve o processo pela placa normalizada. O portal confere o
+  // documento do proprietário e registra o resultado no log I10.
   async findByIdentity(tenantId: string, plate: string): Promise<ImpoundProcess | undefined> {
     const normalized = parsePlate(plate);
     if (!normalized) return undefined;
@@ -1541,6 +1543,17 @@ export class ImpoundService {
       userId: actor.userId,
       version,
       paper: RECEPTION_DOCUMENT_TYPES.filter((type) => paper.includes(type)),
+    });
+  }
+
+  async recordReceptionPending(actor: ImpoundActorContext, processId: string, body: RawRecord): Promise<void> {
+    this.assertPermission(actor, "impound:transition", "reception_pending_forbidden", "Registrar a pendência exige permissão de transição.");
+    await this.repository.recordReceptionPending({
+      tenantId: actor.tenantId,
+      processId: parseRequiredUuid(processId, "processId"),
+      scope: await this.resolveScope(actor),
+      actorId: actor.userId,
+      reason: body.reason,
     });
   }
 
@@ -2253,13 +2266,14 @@ export class ImpoundService {
   async getDetail(actor: ImpoundActorContext, processId: string): Promise<ImpoundProcessDetail> {
     this.assertPermission(actor, "impound:read", "legal_read_forbidden", "A leitura do dossiê exige permissão.");
     const { process } = await this.getWithScope(actor, processId);
-    const [named, legalRestrictions, operationalProfile, [yardTransfer]] = await Promise.all([
+    const [named, legalRestrictions, operationalProfile, [yardTransfer], activeAuctionEvent] = await Promise.all([
       this.withEntryBranchNames(actor.tenantId, process),
       this.repository.listLegalRestrictions(actor.tenantId, process.id),
       this.repository.getOperationalProfile(actor.tenantId, process.id),
       this.repository.listYardTransfersInTransit({ tenantId: actor.tenantId, processId: process.id }),
+      this.repository.findActiveAuctionLot(actor.tenantId, process.id),
     ]);
-    return { process: named, legalRestrictions, operationalProfile, ...(yardTransfer ? { yardTransfer } : {}), ...(await this.exitView(actor, process)) };
+    return { process: named, legalRestrictions, operationalProfile, activeAuctionEvent, ...(yardTransfer ? { yardTransfer } : {}), ...(await this.exitView(actor, process)) };
   }
 
   // O que a ficha mostra da saída a quem a registra (documentos para escolher) e a quem já a vê (o ato gravado). O pátio
@@ -2365,7 +2379,7 @@ export class ImpoundService {
   private async resolveInspectionComplete(process: ImpoundProcess): Promise<boolean> {
     const state = await this.repository.getIntakeState(process.tenantId, process.id);
     if (!state) return false;
-    const requiredSets = resolveRequiredPhotoSets(state.profileRequiredSets);
+    const requiredSets = resolveRequiredPhotoSets(state.profileRequiredSets, state.vehicleInspectionType);
     return isIntakeComplete(state.inspection, state.storedSets, requiredSets);
   }
 
@@ -2376,7 +2390,7 @@ export class ImpoundService {
       throw new ImpoundError(404, "IMPOUND_INSPECTION_NOT_FOUND", "inspection_not_found", "No intake inspection registered for this process.");
     }
     const photos = await this.repository.listInspectionPhotos(actor.tenantId, state.inspection.id);
-    const requiredSets = resolveRequiredPhotoSets(state.profileRequiredSets);
+    const requiredSets = resolveRequiredPhotoSets(state.profileRequiredSets, state.vehicleInspectionType);
     return {
       inspection: state.inspection,
       photos,
@@ -2681,7 +2695,7 @@ export class ImpoundService {
     if (!state?.inspection) {
       throw new ImpoundError(404, "IMPOUND_INSPECTION_NOT_FOUND", "inspection_not_found", "No intake inspection registered for this process.");
     }
-    const requiredSets = resolveRequiredPhotoSets(state.profileRequiredSets);
+    const requiredSets = resolveRequiredPhotoSets(state.profileRequiredSets, state.vehicleInspectionType);
     const gaps = intakeCompletenessGaps(state.inspection, state.storedSets, requiredSets);
     if (gaps.length > 0) {
       throw new ImpoundError(

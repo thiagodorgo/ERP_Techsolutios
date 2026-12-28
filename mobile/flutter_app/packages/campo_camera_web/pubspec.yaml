@@ -1,0 +1,20 @@
+name: campo_camera_web
+description: Registro web sem câmera para o leitor nativo de campo.
+publish_to: none
+version: 1.0.0
+
+environment:
+  sdk: ^3.11.4
+
+dependencies:
+  flutter_web_plugins:
+    sdk: flutter
+  mobile_scanner: 7.5.1
+
+flutter:
+  plugin:
+    implements: mobile_scanner
+    platforms:
+      web:
+        pluginClass: CampoCameraWeb
+        fileName: campo_camera_web.dart

@@ -307,7 +307,10 @@ void _replayRegressionTests() {
         payload: {'client_action_id': 'offline-2'},
       );
       await store.saveQueue([item, second]);
-      final queue = AuthorityRemovalQueue(store);
+      final queue = AuthorityRemovalQueue(
+        store,
+        blobStore: InMemoryEvidenceBlobStore(),
+      );
       final client = Dio();
       addTearDown(client.close);
       var blocked = true;
@@ -320,9 +323,15 @@ void _replayRegressionTests() {
               _forbid(request, handler, _restrictedCode);
               return;
             }
-            _respond(request, handler, {
-              'data': {'received': true},
-            });
+            handler.resolve(
+              Response<Object?>(
+                requestOptions: request,
+                statusCode: 200,
+                data: {
+                  'data': {'received': true},
+                },
+              ),
+            );
           },
         ),
       );
@@ -492,6 +501,7 @@ void _replayRegressionTests() {
   test('G1 · telemetria de km mantém o evento intacto até o aceite', () async {
     final event = TelemetryEvent(
       localId: 'local-position',
+      userId: _owner,
       tenantId: _tenant,
       clientActionId: 'offline-position',
       eventType: TelemetryEventType.heartbeat,
@@ -526,6 +536,7 @@ void _replayRegressionTests() {
       ),
     );
     final replay = TelemetrySyncService(
+      userId: _owner,
       store: store,
       api: DioTelemetryApi(client),
     );

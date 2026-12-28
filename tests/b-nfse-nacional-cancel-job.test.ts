@@ -126,7 +126,7 @@ test("T-NAC-CANCEL-CHANNEL-CLOSED [CA-05] canal que fecha durante o tick não re
   assert.deepEqual(delays, []);
 });
 
-test("T-NAC-CANCEL-NO-EVIDENCE [CA-03] ausência de evento mantém ação pendente sem novo POST", async () => {
+test("T-NAC-05 [CA-05/CA-03] seleciona NATIONAL antes do lease e mantém ação inconclusiva pendente", async () => {
   const originalTime = new Date("2026-12-28T12:00:00Z");
   const now = new Date("2026-12-28T12:01:00Z");
   const tenantId = "org-a";
@@ -137,7 +137,7 @@ test("T-NAC-CANCEL-NO-EVIDENCE [CA-03] ausência de evento mantém ação penden
   } as const;
 
   const documents = new InMemoryFiscalDocumentRepository();
-  documents.seedDocumentForTests({
+  const nationalDocument = {
     id: documentId, tenantId, processId: "process-a", chargeId: "charge-a", yardId: "yard-a",
     documentType: "NFSE", status: "CONFIRMED", providerCode: "NATIONAL", issuerSettingId: "issuer-a",
     number: "1", externalId: "nfse-external-a", totalAmount: "100.00", currency: "BRL",
@@ -155,8 +155,16 @@ test("T-NAC-CANCEL-NO-EVIDENCE [CA-03] ausência de evento mantém ação penden
     },
     actorId: "actor-a", clientActionId: "issue-a", payloadDigest: "synthetic", dispatchState: "DONE",
     createdAt: originalTime, updatedAt: originalTime,
+  } as const;
+  const legacyDocumentId = "nfse-legada";
+  documents.seedDocumentForTests({
+    ...nationalDocument, id: legacyDocumentId, providerCode: null, issuerSettingId: "issuer-legado",
   });
+  documents.seedDocumentForTests(nationalDocument);
   const actions = new InMemoryFiscalDocumentActionRepository(documents);
+  const legacy = await actions.reserveAction({
+    ...request, documentId: legacyDocumentId, clientActionId: "cancel-legado", leaseMs: 15_000,
+  });
   const reserved = await actions.reserveAction(request);
   const lookups: Array<{ issuerSettingId: string; stableKey: string }> = [];
   let posts = 0;
@@ -174,7 +182,7 @@ test("T-NAC-CANCEL-NO-EVIDENCE [CA-03] ausência de evento mantém ação penden
         issue: async () => ({ kind: "unknown" }),
         lookup: async () => ({ found: false }),
         fetchPdf: async () => ({ bytes: new Uint8Array() }),
-        cancelIdempotent: false,
+        cancelIdempotent: true,
         lookupCancel: async ({ issuerSettingId }, stableKey) => {
           lookups.push({ issuerSettingId, stableKey });
           return { found: false };
@@ -184,10 +192,11 @@ test("T-NAC-CANCEL-NO-EVIDENCE [CA-03] ausência de evento mantém ação penden
           return { kind: "accepted" };
         },
       },
-    }, { now }),
+    }, { now, providerCode: "NATIONAL" }),
     scheduleNextCycle: () => {},
   });
 
+  assert.deepEqual(await documents.findById(tenantId, legacyDocumentId), legacy.document);
   assert.deepEqual(lookups, [{ issuerSettingId: "issuer-a", stableKey: reserved.action.stableKey }]);
   assert.equal(posts, 0);
   assert.equal(summary.processed, 1);
@@ -199,4 +208,8 @@ test("T-NAC-CANCEL-NO-EVIDENCE [CA-03] ausência de evento mantém ação penden
   assert.equal(stored.cancelGeneration, reserved.action.generation + 1);
   assert.ok(stored.cancelLeaseUntil && stored.cancelLeaseUntil > now);
   assert.equal((await actions.reserveAction(request)).action.state, "PENDING");
+
+  const generalClaim = await actions.claimNextStalledCancel(tenantId, now, 30_000);
+  assert.equal(generalClaim?.document.id, legacyDocumentId);
+  assert.equal(generalClaim?.action.generation, legacy.action.generation + 1);
 });

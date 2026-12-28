@@ -193,6 +193,7 @@ void main() {
       await world.telemetryStore.enqueue(
         TelemetryEvent(
           localId: 'de-outra',
+          userId: 'outra-pessoa',
           tenantId: gateTenant,
           clientActionId: 'de-outra',
           eventType: TelemetryEventType.heartbeat,
@@ -207,7 +208,7 @@ void main() {
       network().go(NetworkStatus.online);
       await _settle();
       expect(api.sent, isNot(contains('de-outra')));
-      expect(await buffered(), 0);
+      expect(await buffered(), 1);
       expect(marks.values[gateTenant], gateUser);
     },
   );

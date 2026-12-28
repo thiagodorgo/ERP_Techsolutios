@@ -472,6 +472,7 @@ void main() {
       final store = DriftTelemetryLocalStore(db);
       final evento = TelemetryEvent(
         localId: 'tel-1',
+        userId: 'u-a',
         tenantId: _tenant,
         clientActionId: 'tel-cid-1',
         eventType: TelemetryEventType.heartbeat,
@@ -485,6 +486,7 @@ void main() {
       await store.save(evento);
 
       final r = await TelemetrySyncService(
+        userId: 'u-a',
         store: store,
         api: DioTelemetryApi(_client(server)),
       ).flushTenant(_tenant);

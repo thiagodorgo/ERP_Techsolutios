@@ -7,7 +7,11 @@ import { createHash } from "node:crypto";
 import { planFinancialInstitutionImport } from "../../financial-institutions/financial-institution.importer.js";
 import type { LegacyImportIssueDraft } from "../legacy-import-issues.types.js";
 import { legacyIssueKeyRef } from "../legacy-import-issues.service.js";
-import type { LegacyHistoricalRecordInput, LegacyHistoricalRecordMapInput } from "../legacy-import.types.js";
+import type {
+  LegacyHistoricalRecordInput,
+  LegacyHistoricalRecordMapInput,
+  LegacyM04ProjectionInput,
+} from "../legacy-import.types.js";
 import {
   compileLegacyM04ColumnPlan,
   legacyM04MoneyToCents,
@@ -138,6 +142,35 @@ export type M04ArchiveInput = {
 };
 
 type MutableTableCounts = { readonly sourceTable: string; sourceKeys: string[]; preservedKeys: string[]; heldKeys: string[] };
+
+/** Confere o pacote do extrator antes de abrir ou reabrir o lote. */
+export function assertM04Manifest(input: LegacyM04ProjectionInput): void {
+  const plan = compileLegacyM04ColumnPlan(input.inventory);
+  const sources = new Set(plan.map(({ table }) => table));
+  for (const [field, entries] of [["manifest", input.manifest], ["row", input.rows]] as const) {
+    const names = Object.keys(entries ?? {});
+    if (names.length !== sources.size || names.some((name) => !sources.has(name))) {
+      throw new Error(`legacy_m04_${field}_sources`);
+    }
+  }
+
+  for (const table of sources) {
+    const rows = input.rows[table];
+    const expected = input.manifest[table];
+    if (!Array.isArray(rows) || !Number.isSafeInteger(expected) || rows.length !== expected) {
+      throw new Error(`legacy_m04_source_count:${table}`);
+    }
+    const keys = new Set<string>();
+    for (const source of rows) {
+      const key = source?.sourceKey;
+      if (typeof key !== "string" || !Object.hasOwn(source, "sourceKey") || key.trim().length === 0) {
+        throw new Error(`legacy_m04_source_key_blank:${table}`);
+      }
+      if (keys.has(key)) throw new Error(`legacy_m04_source_key_duplicate:${table}`);
+      keys.add(key);
+    }
+  }
+}
 
 /** Projeta o acervo financeiro M04 no namespace privado e persiste a espera de linha sem referência mínima. */
 export async function archiveLegacyM04(input: M04ArchiveInput, target: M04ArchiveTarget): Promise<M04ArchiveCounters> {

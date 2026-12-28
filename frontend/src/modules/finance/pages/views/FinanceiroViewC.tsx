@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { ColumnBars, DayBars, type ColumnBarTone, type DayBar } from "../../../../components/charts";
 import { KpiStatCard, PageHeader } from "../../../../components/patterns";
 import { StaleDataBanner } from "../../../../components/patterns/StaleDataBanner";
+import { canOpenFinanceStatement } from "../financeiro.access";
 import { StatePanel, StatePanelAction } from "../../../../components/patterns/StatePanel";
 import { TitleDetail } from "../../entries/components/TitleDetail";
 import type { FinancialEntry } from "../../entries/financial-entries.types";
@@ -12,6 +13,7 @@ import type { FinancialTitle } from "../../titles/financial-titles.types";
 import { daysUntil, fourteenDayDates, isOpenTitle, isTitleFocusTarget, localIsoDate, targetLabel, titleMatchesTarget, type PendingAgeKey } from "../financeiro.state";
 import { AGGREGATE_KEYS, EntriesTable, FilterChips, TitlesTable, entryMatchesSearch, titleMatchesSearch, type FilterChipItem, type FinanceiroViewModel } from "./FinanceiroViewA";
 import { AnalyticCard, ClassificationNotice, EntryPanel, FilterBlock, FinanceToolbar, PagedRows, PaymentMethodSettlementBlocks } from "./financeiro.shared";
+import { YardStampsEntryLink } from "../../yard-stamps/YardStampsAccess";
 
 // B-SAN3-12c — APARÊNCIA C "Conferência do caixa" (referência aprovada: `financeiro-baixa-conta-conciliacao-3opcoes.reference.html`,
 // `renderC`; tela-modelo imediata: FinanceiroViewA). Cabeçalho com "Começar a conferência" · 4 indicadores (3 passos + cheques) ·
@@ -181,6 +183,7 @@ export function FinanceiroViewC(model: FinanceiroViewModel) {
 
   const canStart = model.access.reconcile && !model.summaryLoading;
   const header = (
+    <>
     <PageHeader
       kicker="FINANCEIRO · ROTINA DO DIA"
       title="Conferência do caixa"
@@ -188,6 +191,7 @@ export function FinanceiroViewC(model: FinanceiroViewModel) {
       actions={
         <>
           {model.onExpenses ? <button type="button" className="pat-btn" onClick={model.onExpenses}>Despesas</button> : null}
+          <YardStampsEntryLink />
           {canStart && !model.failed && model.access.readEntries && model.access.readTitles ? (
             <button type="button" className="pat-btn pat-btn--primary" onClick={startConference}>
               <Play size={14} aria-hidden="true" />
@@ -203,6 +207,8 @@ export function FinanceiroViewC(model: FinanceiroViewModel) {
         </>
       }
     />
+    {model.shortcuts}
+    </>
   );
 
   if (model.failed) {
@@ -213,7 +219,7 @@ export function FinanceiroViewC(model: FinanceiroViewModel) {
       </div>
     );
   }
-  if (!model.access.readEntries || !model.access.readTitles) {
+  if (!canOpenFinanceStatement("C", model.access)) {
     return (
       <div data-aparencia="C" className="financeiro-c" ref={rootRef}>
         {header}
@@ -386,7 +392,7 @@ export function FinanceiroViewC(model: FinanceiroViewModel) {
       </PagedRows>
     );
 
-  const entriesPanel = (rows: readonly FinancialEntry[]) => <EntriesTable rows={rows} accountName={accountName} openKey={openEntryId} onToggle={(id) => { const entry = rows.find((row) => row.id === id); if (entry) toggleEntry(entry); }} renderDetail={renderEntry} />;
+  const entriesPanel = (rows: readonly FinancialEntry[]) => <EntriesTable rows={rows} focusedEntryId={model.focusedEntryId} accountName={accountName} openKey={openEntryId} onToggle={(id) => { const entry = rows.find((row) => row.id === id); if (entry) toggleEntry(entry); }} renderDetail={renderEntry} />;
   const entriesBody = model.entries.loading ? (
     <div aria-busy="true" aria-label="Carregando extrato">
       <span className="pat-skel" style={{ display: "block", height: 120, margin: 18 }} />
@@ -401,7 +407,7 @@ export function FinanceiroViewC(model: FinanceiroViewModel) {
       detail={model.entries.total > model.entries.items.length ? "Há mais lançamentos no servidor; carregue a próxima página antes de concluir." : step === "ressalvas" ? "Nenhum lançamento foi conciliado com esta ressalva." : "A página carregada não tem pendências."}
     />
   ) : (
-    <PagedRows rows={queue} resetKey={`${step}|${state.target}|${accountId}|${search}`} onPageChange={closeRows} rangeLabel={(start, end, total) => `${start}–${end} de ${total} lançamentos${model.entries.total > model.entries.items.length ? ` carregados · ${model.entries.total} no servidor` : ""}`}>
+    <PagedRows rows={queue} resetKey={`${step}|${state.target}|${accountId}|${model.focusedEntryId}|${search}`} onPageChange={closeRows} rangeLabel={(start, end, total) => `${start}–${end} de ${total} lançamentos${model.entries.total > model.entries.items.length ? ` carregados · ${model.entries.total} no servidor` : ""}`}>
       {(rows) =>
         step === "conciliar" ? (
           <>

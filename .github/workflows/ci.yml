@@ -557,14 +557,21 @@ jobs:
         working-directory: mobile/flutter_app
 
       - name: Test config production HTTP
-        run: flutter test --concurrency=2 test/core/config --reporter compact --dart-define=ERP_ENV=production --dart-define=API_BASE_URL=http://api.exemplo.com.br/api/v1
+        run: flutter test --concurrency=2 test/core/config --reporter compact --dart-define=ERP_ENV=production --dart-define=API_BASE_URL=http://api.exemplo.com.br
+        working-directory: mobile/flutter_app
+
+      - name: Test config production API origins
+        run: |
+          for api in https://api.exemplo.com.br/ https://api.exemplo.com.br/api/v1 https://api.exemplo.com.br/api/v1/; do
+            flutter test --concurrency=2 test/core/config/enderecos_build_test.dart --reporter compact --dart-define=ERP_ENV=production --dart-define=API_BASE_URL="$api"
+          done
         working-directory: mobile/flutter_app
 
       - name: Test config portal and local defaults
         run: |
           flutter test --concurrency=2 test/core/config --reporter compact --dart-define=ERP_ENV=dev --dart-define=ERP_AUTH_MODE=local
           for portal in '' http://portal.exemplo.com.br https://10.0.2.2:3100 https://portal.exemplo.com.br; do
-            flutter test --concurrency=2 test/core/config --reporter compact --dart-define=ERP_ENV=production --dart-define=API_BASE_URL=https://api.exemplo.com.br/api/v1 --dart-define=PORTAL_BASE_URL="$portal"
+            flutter test --concurrency=2 test/core/config --reporter compact --dart-define=ERP_ENV=production --dart-define=API_BASE_URL=https://api.exemplo.com.br --dart-define=PORTAL_BASE_URL="$portal"
           done
         working-directory: mobile/flutter_app
 

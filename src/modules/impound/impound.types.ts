@@ -757,6 +757,7 @@ export type ImpoundProcessListRow = ImpoundProcess & {
   readonly termIssued?: boolean;
   readonly vehicleTypeName?: string | null;
   readonly delivery?: ImpoundProcessDelivery;
+  readonly receptionPending?: ReceptionPending | null;
   readonly activeAuctionEvent?: { readonly id: string; readonly name: string } | null;
 };
 
@@ -767,15 +768,25 @@ export type ImpoundProcessDelivery = {
   readonly deliveredBy?: string;
 };
 
+export type ReceptionPending = {
+  readonly reason: string;
+  readonly recordedAt: Date;
+  readonly actorId?: string;
+  readonly actorName?: string | null;
+};
+
 // Alerta textual da lista: tipo + motivo. Sem número de processo judicial, sem tenant, sem autor.
 export type LegalRestrictionAlert = {
   readonly type: LegalRestrictionType;
   readonly reason: string;
 };
 
+export type ActiveAuctionLot = { readonly id: string; readonly name: string; readonly lotId: string };
+
 // Dossiê (GET /impound-processes/:processId): processo + restrições + perfil operacional (A5).
 export type ImpoundProcessDetail = {
   readonly process: ImpoundProcess;
+  readonly activeAuctionEvent: ActiveAuctionLot | null;
   readonly legalRestrictions: readonly ProcessLegalRestriction[];
   readonly operationalProfile?: ProcessOperationalProfile;
   /** Ausente = quem lê não registra saída (ou o veículo não está no pátio). */

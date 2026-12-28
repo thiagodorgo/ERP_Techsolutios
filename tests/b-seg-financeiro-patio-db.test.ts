@@ -1053,7 +1053,39 @@ if (!connectionString) {
     await w.title(w.y2, 100, { direction: "payable", source_type: SOURCE_TYPE[source], source_id: id });
     return id;
   };
+  const batchesRoute = "/financial-title-settlement-batches";
+  const batchInput = (yard_id: string, financial_title_id: string, account_id: string) => ({
+    yard_id, client_action_id: randomUUID(), occurred_at: new Date().toISOString(), direction: "in",
+    titles: [{ financial_title_id, parts: [{ account_id, amount: 100, payment_method: "pix" }] }],
+  });
+  const seedBatch = async (w: World): Promise<string> => {
+    const title = await w.title(w.y2);
+    return ok(await call(w.org, "POST", batchesRoute, batchInput(w.y2, title, w.a2)), 201).id;
+  };
   const SONDAS: Record<string, Probe> = {
+    "GET /api/v1/financial-title-settlement-batches": async (w) => {
+      const missing = await call(w.only1, "GET", batchesRoute);
+      const batchId = await seedBatch(w);
+      const page = ok(await call(w.org, "GET", `${batchesRoute}?yard_id=${w.y2}`));
+      assert.ok(page.items.some((row: { id: string }) => row.id === batchId));
+      return [await call(w.only1, "GET", batchesRoute), missing];
+    },
+    "GET /api/v1/financial-title-settlement-batches/:settlementBatchId": async (w) => {
+      const batchId = await seedBatch(w);
+      const path = `${batchesRoute}/${batchId}`;
+      assert.equal(ok(await call(w.org, "GET", path)).id, batchId);
+      return [await call(w.only1, "GET", path), await call(w.only1, "GET", `${batchesRoute}/${randomUUID()}`)];
+    },
+    "POST /api/v1/financial-title-settlement-batches/preview": async (w) => {
+      const title = await w.title(w.y2);
+      const path = `${batchesRoute}/preview`;
+      const input = batchInput(w.y2, title, w.a2);
+      assert.equal(ok(await call(w.org, "POST", path, input)).total, 100);
+      return [
+        await call(w.only1, "POST", path, input),
+        await call(w.only1, "POST", path, { ...input, yard_id: randomUUID() }),
+      ];
+    },
     "GET /api/v1/cheques": listProbe("/cheques", (w) => w.cheque(w.y2, w.both)),
     "GET /api/v1/cheques/:chequeId": chequeProbe("GET"),
     "POST /api/v1/cheques": birthProbe("/cheques", (account) => rawCheque(account)),
