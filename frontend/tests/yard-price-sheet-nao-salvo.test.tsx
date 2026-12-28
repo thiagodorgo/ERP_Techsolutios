@@ -31,22 +31,31 @@ type Call = { readonly method: string; readonly path: string; readonly body: Rec
 const calls: Call[] = [];
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
+let sheets: unknown[] = [];
+let hold: Promise<void> | null = null;
+
 globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   const url = new URL(String(input).replace(/^.*\/api\/v1/, ""), "http://localhost");
   const call: Call = { method: init?.method ?? "GET", path: url.pathname, body: init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : null };
   calls.push(call);
   const yard = /^\/yards\/(patio-[ab])$/.exec(url.pathname)?.[1];
   if (yard) return json(200, { data: { id: yard, name: yard === "patio-a" ? "Pátio Alfa" : "Pátio Beta" } });
+  if (call.method === "POST" && hold) await hold;
+  if (url.pathname === "/price-tables/yard-sheets" && call.method === "GET") return json(200, { items: sheets, pagination: { limit: 200, offset: 0, total: sheets.length } });
+  if (call.method === "POST" && url.pathname.endsWith("/items")) return json(201, { data: { id: "item-1", ...call.body } });
   if (url.pathname === "/price-tables/yard-sheets" && call.method === "POST") return json(201, { data: { id: "plan-1", yardId: call.body?.yardId, vehicleCategory: call.body?.vehicleCategory } });
   return json(200, { items: [], pagination: { limit: 200, offset: 0, total: 0 } });
 }) as typeof fetch;
 
 const permissions = ["yard:read", "price_tables:read", "price_tables:create"];
 
-async function montar() {
+const entrar = (userId: string) => setStoredAuthSession({ ...mockSession, user: { ...mockSession.user, id: userId, permissions } });
+
+async function montar(userId = "pessoa-1") {
   dom.storage.clear();
   calls.length = 0;
-  setStoredAuthSession({ ...mockSession, user: { ...mockSession.user, permissions } });
+  hold = null;
+  entrar(userId);
   dom.storage.set(
     "erp-techsolutions.active-context",
     JSON.stringify({ tenantId: "org-1", tenantName: "Organização de Teste", tenantStatus: "active", branchId: "fil-1", branchName: "Matriz", role: "Administrador", permissions, enabledModules: [], scope: "tenant" }),
@@ -95,7 +104,8 @@ async function montar() {
     await act(async () => root.unmount());
     dom.doc.body.removeChild(container);
   };
-  return { field, type, button, press, clickLink, goTo, close, path: () => path };
+  const mode = () => elements(dom.doc.body, (el) => el.localName === "select" && elements(el, (o) => o.localName === "option" && propsOf(o).value === "PERCENT").length > 0)[0]!;
+  return { mode, field, type, button, press, clickLink, goTo, close, path: () => path };
 }
 
 test("trocar de pátio por link com texto digitado pergunta; continuar mantém pátio e texto", async () => {
@@ -143,5 +153,74 @@ test("saída que não passa por link guarda o rascunho do pátio de origem, sem 
     assert.equal(calls.filter((call) => call.method === "POST").length, 0);
   } finally {
     await tela.close();
+  }
+});
+
+test("o rascunho de um item em Percentual volta em Percentual e assim é gravado; só o modo não é texto digitado", async () => {
+  sheets = [{ id: "plan-9", yardId: "patio-a", vehicleCategory: "CARRO" }];
+  const tela = await montar("pessoa-modo");
+  try {
+    await tela.type(tela.mode(), "PERCENT");
+    await tela.clickLink("Ir ao Beta");
+    assert.equal(tela.path(), "/patios/patios/patio-b", "só o modo trocado não segura a saída");
+    await tela.goTo("/patios/patios/patio-a");
+    assert.equal(propsOf(tela.mode()).value, "VALUE");
+    await tela.type(tela.field("Ex.: Diária"), "Desconto");
+    await tela.type(tela.field("0,00"), "10");
+    await tela.type(tela.mode(), "PERCENT");
+    await tela.goTo("/patios/patios/patio-b");
+    await tela.goTo("/patios/patios/patio-a");
+    assert.equal(propsOf(tela.field("0,00")).value, "10");
+    assert.equal(propsOf(tela.mode()).value, "PERCENT", "o modo volta junto com nome e valor");
+    await tela.press("Item");
+    assert.deepEqual(calls.filter((call) => call.method === "POST").map((call) => call.body), [{ name: "Desconto", pricingMode: "PERCENT", value: 10 }]);
+  } finally {
+    await tela.close();
+    sheets = [];
+  }
+});
+
+test("trocar de pessoa não mostra o que a anterior digitou, nem com a tela aberta nem ao reabrir", async () => {
+  const tela = await montar("pessoa-ana");
+  await tela.type(tela.field("Ex.: CARRO"), "MOTO DA ANA");
+  await act(async () => entrar("pessoa-bruno"));
+  await settle();
+  const aberta = propsOf(tela.field("Ex.: CARRO")).value;
+  await tela.close();
+  const outra = await montar("pessoa-bruno");
+  try {
+    assert.equal(aberta, "", "com a tela aberta");
+    assert.equal(propsOf(outra.field("Ex.: CARRO")).value, "", "ao reabrir");
+    assert.doesNotMatch(text(dom.doc.body), /foi recuperado/);
+  } finally {
+    await outra.close();
+  }
+});
+
+test("a resposta da gravação só limpa o que foi enviado; o texto digitado enquanto ela corria fica", async () => {
+  sheets = [{ id: "plan-9", yardId: "patio-a", vehicleCategory: "CARRO" }];
+  const tela = await montar("pessoa-espera");
+  const gravar = async (label: string, durante: () => Promise<void>) => {
+    let release!: () => void;
+    hold = new Promise((resolve) => (release = resolve));
+    await tela.press(label);
+    await durante();
+    release();
+    hold = null;
+    await settle();
+  };
+  try {
+    await tela.type(tela.field("Ex.: CARRO"), "MOTO");
+    await gravar("Planilha", () => tela.type(tela.field("Ex.: CARRO"), "PESADO"));
+    assert.equal(propsOf(tela.field("Ex.: CARRO")).value, "PESADO");
+    await tela.type(tela.field("Ex.: Diária"), "Diária");
+    await tela.type(tela.field("0,00"), "50");
+    await gravar("Item", () => tela.type(tela.field("Ex.: Diária"), "Remoção"));
+    assert.equal(propsOf(tela.field("Ex.: Diária")).value, "Remoção");
+    assert.equal(propsOf(tela.field("0,00")).value, "", "o que foi enviado e não mudou é limpo");
+    assert.equal(calls.filter((call) => call.method === "POST").length, 2);
+  } finally {
+    await tela.close();
+    sheets = [];
   }
 });

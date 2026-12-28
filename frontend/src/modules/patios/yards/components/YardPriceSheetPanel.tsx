@@ -3,16 +3,21 @@ import { useCallback, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 
 import { Alert, Button, Card, EmptyState, Input, Modal, Select, Skeleton } from "../../../../components/ui";
+import { useAuth } from "../../../../providers/AuthProvider";
 import { parseDecimalBr, validateSheetItemValue } from "../yards.adapter";
 import { listYardPriceSheetItems, listYardPriceSheets, createYardPriceSheet, createYardPriceSheetItem, updateYardPriceSheetItem } from "../yards.service";
 import type { YardPriceSheet, YardPriceSheetItem, YardsApiContext } from "../yards.types";
 
 const rowStyle = { display: "flex", alignItems: "center", gap: 8, padding: "6px 0", borderBottom: "1px solid #E2E8F0", flexWrap: "wrap" as const };
 
-// Texto digitado e ainda não salvo, por organização e pátio: só em memória, e só volta no pátio de origem.
+type ItemMode = "VALUE" | "PERCENT";
+
+// Texto digitado e ainda não salvo, por organização, pessoa e pátio: só em memória, e só volta para quem digitou, no
+// pátio de origem. O modo do item anda junto, para um percentual não voltar como valor fixo; sozinho, não é rascunho.
 const drafts = new Map<string, string>();
+const draftModes = new Map<string, ItemMode>();
 const hasDraft = (prefix: string) => [...drafts.keys()].some((key) => key.startsWith(prefix));
-const dropDrafts = (prefix: string) => [...drafts.keys()].filter((key) => key.startsWith(prefix)).forEach((key) => drafts.delete(key));
+const dropDrafts = (prefix: string) => [drafts, draftModes].forEach((map) => [...map.keys()].filter((key) => key.startsWith(prefix)).forEach((key) => map.delete(key)));
 
 function useDraft(key: string) {
   const [value, setValue] = useState(() => drafts.get(key) ?? "");
@@ -24,7 +29,11 @@ function useDraft(key: string) {
     },
     [key],
   );
-  return [value, update] as const;
+  // A gravação terminou: só limpa se o campo ainda tem o que foi enviado; o que se digitou enquanto ela corria fica.
+  const clearSent = (sent: string) => {
+    if (drafts.get(key) === sent) update("");
+  };
+  return [value, update, clearSent] as const;
 }
 
 // Sair por link com texto digitado pergunta antes (mesma interceptação do editor de checklist: sem roteador de dados não há
@@ -81,25 +90,34 @@ function LeaveGuard({ prefix }: { readonly prefix: string }) {
 // B-LEG-M01-10 (achado 4) — a planilha é do módulo de planilhas/tarifas: a tela molda pelas permissões
 // price_tables:read|create|update (as mesmas que o backend exige), nunca pelas do pátio. Criar planilha e criar
 // item pedem `create`; trocar o modo de um item pede `update`.
-export function YardPriceSheetPanel({
-  yardId,
-  context,
-  canRead,
-  canCreate,
-  canUpdate,
-}: {
+type YardPriceSheetPanelProps = {
   readonly yardId: string;
   readonly context: YardsApiContext;
   readonly canRead: boolean;
   readonly canCreate: boolean;
   readonly canUpdate: boolean;
-}) {
+};
+
+// Trocar de pessoa ou de organização recomeça a planilha: nada do anterior fica à vista nem é gravado.
+export function YardPriceSheetPanel(props: YardPriceSheetPanelProps) {
+  const { session } = useAuth();
+  const prefix = `${props.context.tenantId ?? ""}|${session?.user.id ?? ""}|${props.yardId}|`;
+  return <PriceSheetContent key={prefix} prefix={prefix} {...props} />;
+}
+
+function PriceSheetContent({
+  prefix,
+  yardId,
+  context,
+  canRead,
+  canCreate,
+  canUpdate,
+}: YardPriceSheetPanelProps & { readonly prefix: string }) {
   const [sheets, setSheets] = useState<YardPriceSheet[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const prefix = `${context.tenantId ?? ""}|${yardId}|`;
   const [recovered] = useState(() => hasDraft(prefix));
-  const [category, setCategory] = useDraft(`${prefix}tipo`);
+  const [category, setCategory, clearSentCategory] = useDraft(`${prefix}tipo`);
   const [creating, setCreating] = useState(false);
 
   const load = useCallback(async () => {
@@ -132,7 +150,7 @@ export function YardPriceSheetPanel({
       const created = await createYardPriceSheet(context, { yardId, vehicleCategory: value });
       if (created) {
         setSheets((current) => [created, ...current]);
-        setCategory("");
+        clearSentCategory(category);
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Não foi possível criar a planilha.");
@@ -194,11 +212,16 @@ export function YardPriceSheetPanel({
 function SheetRow({ draftPrefix, sheet, context, canCreate, canUpdate }: { readonly draftPrefix: string; readonly sheet: YardPriceSheet; readonly context: YardsApiContext; readonly canCreate: boolean; readonly canUpdate: boolean }) {
   const [items, setItems] = useState<YardPriceSheetItem[]>([]);
   const [loadingItems, setLoadingItems] = useState(false);
-  const [name, setName] = useDraft(`${draftPrefix}${sheet.id}|item`);
-  const [mode, setMode] = useState<"VALUE" | "PERCENT">("VALUE");
-  const [value, setValue] = useDraft(`${draftPrefix}${sheet.id}|valor`);
+  const rowPrefix = `${draftPrefix}${sheet.id}|`;
+  const [name, setName, clearSentName] = useDraft(`${rowPrefix}item`);
+  const [mode, setMode] = useState<ItemMode>(() => (hasDraft(rowPrefix) ? draftModes.get(rowPrefix) : undefined) ?? "VALUE");
+  const [value, setValue, clearSentValue] = useDraft(`${rowPrefix}valor`);
   const [busy, setBusy] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
+
+  useEffect(() => {
+    draftModes.set(rowPrefix, mode);
+  }, [rowPrefix, mode]);
 
   useEffect(() => {
     void loadItems();
@@ -232,8 +255,8 @@ function SheetRow({ draftPrefix, sheet, context, canCreate, canUpdate }: { reado
       const created = await createYardPriceSheetItem(context, sheet.id, { name: name.trim(), pricingMode: mode, value: parsed });
       if (created) {
         setItems((current) => [...current, created]);
-        setName("");
-        setValue("");
+        clearSentName(name);
+        clearSentValue(value);
       }
     } catch (err) {
       setLocalError(err instanceof Error ? err.message : "Não foi possível adicionar o item.");
@@ -290,7 +313,7 @@ function SheetRow({ draftPrefix, sheet, context, canCreate, canUpdate }: { reado
       {canCreate ? (
         <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
           <Input label="Item" value={name} onChange={(event) => setName(event.target.value)} maxLength={160} placeholder="Ex.: Diária" />
-          <Select label="Modo" value={mode} onChange={(event) => setMode(event.target.value as "VALUE" | "PERCENT")}>
+          <Select label="Modo" value={mode} onChange={(event) => setMode(event.target.value as ItemMode)}>
             <option value="VALUE">Valor</option>
             <option value="PERCENT">Percentual</option>
           </Select>
