@@ -126,7 +126,13 @@ export class ImpoundDocumentService {
     if (!document) {
       throw new ImpoundDocumentError(404, "IMPOUND_DOCUMENT_NOT_FOUND", "document_not_found", "Document was not found for this process.");
     }
-    this.assertInspectionDocumentAccess(actor, document.documentType);
+    this.assertRestrictedDocumentAccess(actor, document.documentType);
+    if (document.documentType === "TRANSPORT_AUTHORIZATION") {
+      const { partyId, withPersonalData } = this.readFrozenTransporter(actor, document);
+      if (withPersonalData) {
+        await this.repository.runInTransaction(actor.tenantId, (tx) => this.logDocumentPersonalAccess(tx, actor, partyId));
+      }
+    }
     if (document.documentType === "AUCTION_COMMITMENT_TERM") {
       this.assertCommitmentTermCapability(actor); // 403 antes de qualquer gravação
       await this.repository.runInTransaction(actor.tenantId, async (tx) => {
@@ -226,7 +232,7 @@ export class ImpoundDocumentService {
     selectors: DocumentSourceSelectors,
   ): Promise<IssuedDocumentPrint> {
     const validProcessId = await this.requireProcess(actor, processId);
-    this.assertInspectionDocumentAccess(actor, documentType);
+    this.assertRestrictedDocumentAccess(actor, documentType);
     const expectedPresentationId = documentType === "REPAIR_PRESENTATION_TERM" && selectors.presentationId !== undefined
       ? parseRequiredUuid(selectors.presentationId, "presentation_id").toLowerCase()
       : undefined;
@@ -237,14 +243,17 @@ export class ImpoundDocumentService {
 
     if (selectors.documentId !== undefined) {
       const validDocumentId = parseRequiredUuid(selectors.documentId, "documentId");
-      if (documentType === "EXIT_INSPECTION_TERM") {
+      if (documentType === "EXIT_INSPECTION_TERM" || documentType === "TRANSPORT_AUTHORIZATION") {
         return this.repository.runInTransaction(actor.tenantId, async (tx) => {
           await tx.assertEntryScope(actor, validProcessId);
           const frozen = await tx.findLatestByDocumentId(actor.tenantId, validProcessId, validDocumentId);
           if (!frozen || frozen.documentType !== documentType) {
             throw new ImpoundDocumentError(404, "IMPOUND_DOCUMENT_NOT_FOUND", "document_not_found", "Document was not found for this process.");
           }
-          return this.registerPrint(tx, actor, validProcessId, documentType, frozen, null, false);
+          const person = documentType === "TRANSPORT_AUTHORIZATION"
+            ? this.readFrozenTransporter(actor, frozen)
+            : { partyId: null, withPersonalData: false };
+          return this.registerPrint(tx, actor, validProcessId, documentType, frozen, person.partyId, person.withPersonalData);
         });
       }
       const frozen = await this.repository.findLatestByDocumentId(actor.tenantId, validProcessId, validDocumentId);
@@ -270,12 +279,17 @@ export class ImpoundDocumentService {
     }
 
     const resolvesInTransaction = documentType === "DRIVER_TERM" || documentType === "REPAIR_SHOP_TERM" ||
-      documentType === "ENTRY_INSPECTION_TERM" || documentType === "EXIT_INSPECTION_TERM";
+      documentType === "ENTRY_INSPECTION_TERM" || documentType === "EXIT_INSPECTION_TERM" ||
+      documentType === "TRANSPORT_AUTHORIZATION";
+    const transportPartyId = documentType === "TRANSPORT_AUTHORIZATION" && selectors.partyId !== undefined
+      ? parseRequiredUuid(selectors.partyId, "partyId").toLowerCase()
+      : undefined;
     const legacyPayload = resolvesInTransaction ? undefined : await this.resolveDocumentPayload(actor, validProcessId, documentType);
     const people = await this.resolvePrintPersonalData(actor, validProcessId, documentType);
     const title = DOCUMENT_TYPE_LABELS[documentType];
     return this.repository.runInTransaction(actor.tenantId, async (tx) => {
       let payload: DocumentPayload;
+      let printPerson = people;
       if (documentType === "ENTRY_INSPECTION_TERM") {
         const source = await tx.resolveEntryInspection(actor, validProcessId);
         payload = assertSafeDocumentPayload({
@@ -292,8 +306,11 @@ export class ImpoundDocumentService {
           sourceAct: source.sourceAct,
           documentFields: source.documentFields,
         });
-      } else if (documentType === "DRIVER_TERM" || documentType === "REPAIR_SHOP_TERM") {
-        const source = await tx.resolveExitDocument(actor, validProcessId, documentType);
+      } else if (documentType === "DRIVER_TERM" || documentType === "REPAIR_SHOP_TERM" || documentType === "TRANSPORT_AUTHORIZATION") {
+        const source = await tx.resolveExitDocument(actor, validProcessId, documentType, transportPartyId);
+        if (source.fields.party) {
+          printPerson = { partyId: source.fields.party.id, withPersonalData: source.fields.personalData };
+        }
         payload = assertSafeDocumentPayload({
           schemaVersion: 1,
           legacyTemplateId: documentType,
@@ -318,7 +335,7 @@ export class ImpoundDocumentService {
         issuedBy: actor.userId,
       });
       if (commitment) await this.writeCommitmentTermAccessTrail(tx, actor, validProcessId, document.documentId, payload, "issue");
-      return this.registerPrint(tx, actor, validProcessId, documentType, document, people.partyId, people.withPersonalData);
+      return this.registerPrint(tx, actor, validProcessId, documentType, document, printPerson.partyId, printPerson.withPersonalData);
     });
   }
 
@@ -392,6 +409,7 @@ export class ImpoundDocumentService {
       // Estes termos só nascem pela emissão transacional, nunca pelo POST genérico de documentos.
       case "DRIVER_TERM":
       case "REPAIR_SHOP_TERM":
+      case "TRANSPORT_AUTHORIZATION":
       case "ENTRY_INSPECTION_TERM":
       case "EXIT_INSPECTION_TERM":
         throw new ImpoundDocumentError(400, "IMPOUND_DOCUMENT_INVALID", "issue_and_print_required", "Use issue-and-print for this document type.");
@@ -405,8 +423,7 @@ export class ImpoundDocumentService {
     }
   }
 
-  // Só o termo de liberação carrega dado pessoal, e apenas quando o ato vincula a PESSOA destinatária
-  // (release.recipient_party_id). Os outros três tipos saem sem pessoa e sem log de acesso.
+  // Fonte da pessoa no recibo legado; o transportador é resolvido na transação, junto com seu retrato.
   private async resolvePrintPersonalData(
     actor: ImpoundActorContext,
     processId: string,
@@ -446,22 +463,39 @@ export class ImpoundDocumentService {
       versionedDocumentId: document.id,
     });
     if (withPersonalData && partyId !== null) {
-      await tx.createPersonalDataAccessLog({
-        tenantId: actor.tenantId,
-        partyId,
-        actorId: actor.userId,
-        fieldClass: "PERSONAL_DATA",
-        purpose: "impound_document",
-      });
+      await this.logDocumentPersonalAccess(tx, actor, partyId);
     }
     return { document, print };
   }
 
-  private assertInspectionDocumentAccess(actor: ImpoundActorContext, documentType: ImpoundDocumentType): void {
-    if (documentType !== "ENTRY_INSPECTION_TERM" && documentType !== "EXIT_INSPECTION_TERM") return;
+  private logDocumentPersonalAccess(tx: ImpoundDocumentTransaction, actor: ImpoundActorContext, partyId: string): Promise<void> {
+    return tx.createPersonalDataAccessLog({
+      tenantId: actor.tenantId,
+      partyId,
+      actorId: actor.userId,
+      fieldClass: "PERSONAL_DATA",
+      purpose: "impound_document",
+    });
+  }
+
+  private readFrozenTransporter(actor: ImpoundActorContext, document: ImpoundProcessDocument) {
+    const fields = document.payload.documentFields as Partial<import("../parties/process-document.service.js").TransportAuthorizationPayload> | undefined;
+    if (!fields?.party?.id || typeof fields.personalData !== "boolean") {
+      throw new ImpoundDocumentError(409, "IMPOUND_DOCUMENT_PRECONDITION", "transporter_snapshot_unavailable",
+        "O retrato do transportador não está disponível nesta versão.");
+    }
+    if (fields.personalData && !actor.permissions.includes("parties:read_personal")) {
+      throw new ImpoundDocumentError(403, "FORBIDDEN", "permission_required", "Permissão de leitura de dados pessoais é obrigatória.");
+    }
+    return { partyId: fields.party.id, withPersonalData: fields.personalData };
+  }
+
+  private assertRestrictedDocumentAccess(actor: ImpoundActorContext, documentType: ImpoundDocumentType): void {
+    if (documentType !== "ENTRY_INSPECTION_TERM" && documentType !== "EXIT_INSPECTION_TERM" &&
+        documentType !== "TRANSPORT_AUTHORIZATION") return;
     const permission = documentType === "ENTRY_INSPECTION_TERM" ? "impound:inspect" : "release:process";
     if (!actor.permissions.includes(permission) || !actor.permissions.includes("screen:patios:termos:imprimir")) {
-      throw new ImpoundDocumentError(403, "FORBIDDEN", "permission_required", "Permissão para o termo de vistoria é obrigatória.");
+      throw new ImpoundDocumentError(403, "FORBIDDEN", "permission_required", "Permissão para emitir ou ler este documento é obrigatória.");
     }
   }
 

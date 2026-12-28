@@ -309,12 +309,15 @@ export class InMemoryImpoundDocumentRepository implements ImpoundDocumentReposit
         commitInspection = prepared.commit;
         return { version: prepared.version, issuerDisplayLabel, print };
       },
-      resolveExitDocument: async (actor, processId, documentType) => {
+      resolveExitDocument: async (actor, processId, documentType, partyId) => {
         const [{ createMemoryProcessDocumentService }, { getMemoryImpoundRepositoryForTests }] = await Promise.all([
           import("../parties/process-document.service.js"), import("./impound.service.js"),
         ]);
-        const fields = await createMemoryProcessDocumentService().issue(actor, processId, documentType, {}, (tenantId, branchId, attachmentId) =>
-          stageLogo(tenantId, branchId, attachmentId, EXIT_DOCUMENT_LOGO_RETENTION[documentType]));
+        const service = createMemoryProcessDocumentService();
+        const fields = documentType === "TRANSPORT_AUTHORIZATION"
+          ? await service.resolveTransportAuthorization(actor, processId, partyId)
+          : await service.issue(actor, processId, documentType, {}, (tenantId, branchId, attachmentId) =>
+            stageLogo(tenantId, branchId, attachmentId, EXIT_DOCUMENT_LOGO_RETENTION[documentType]));
         const process = await getMemoryImpoundRepositoryForTests().findProcessById(actor.tenantId, processId);
         if (!process) throw new Error("process disappeared while resolving document");
         return { fields, sourceVersion: process.custodySeqHead };
