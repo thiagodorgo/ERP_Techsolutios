@@ -5,7 +5,17 @@ import { deriveImpoundQrKey, verifyImpoundQrCode } from "../impound/impound.qr-c
 import type { ImpoundRepository } from "../impound/impound.repository.js";
 import { toAttendedVehicleDto } from "./work-order.attended-vehicle.js";
 import type { WorkOrderServiceResolver } from "./work-order.controller.js";
-import { WorkOrderError } from "./work-order.types.js";
+import { WorkOrderError, type WorkOrderActorContext } from "./work-order.types.js";
+
+export function canReadAssignedFieldOrder(
+  actor: WorkOrderActorContext | undefined,
+  readPermission: "work_orders:read",
+): actor is WorkOrderActorContext {
+  return !!actor
+    && actor.roles.some((role) => role === "technician" || role === "field_technician")
+    && actor.permissions.includes(readPermission)
+    && actor.permissions.includes("mobile:tow:access");
+}
 
 async function resolveProcessRepository(): Promise<Pick<ImpoundRepository, "serviceOrderOf">> {
   if (env.CORE_SAAS_PERSISTENCE === "prisma") {
@@ -29,12 +39,7 @@ export function createFieldVehicleQrHandler(resolveService: WorkOrderServiceReso
       });
     };
     const actor = request.tenantContext;
-    if (
-      !actor
-      || !actor.roles.some((role) => role === "technician" || role === "field_technician")
-      || !actor.permissions.includes(readPermission)
-      || !actor.permissions.includes("mobile:tow:access")
-    ) return fieldVehicleNotFound();
+    if (!canReadAssignedFieldOrder(actor, readPermission)) return fieldVehicleNotFound();
 
     const processId = verifyImpoundQrCode(deriveImpoundQrKey(env.PORTAL_LOG_SECRET), readString(request.body?.code));
     if (!processId) return fieldVehicleNotFound();

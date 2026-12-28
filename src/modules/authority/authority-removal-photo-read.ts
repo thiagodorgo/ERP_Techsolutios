@@ -59,6 +59,22 @@ async function readTriagePhotoOrigins(
   }).map(({ id }) => id))];
 }
 
+/** A união administrativa redireciona as origens para o principal vigente. */
+export async function readFieldPhotoOrigins(
+  tx: Prisma.TransactionClient, tenantId: string, workOrderId: string,
+): Promise<string[]> {
+  const origins = await tx.$queryRaw<Array<{ id: string }>>`
+    SELECT origin.id
+    FROM authority_removal_requests principal
+    JOIN authority_removal_requests origin
+      ON origin.tenant_id = principal.tenant_id
+      AND (origin.id = principal.id OR origin.merged_into_id = principal.id)
+    WHERE principal.tenant_id = ${tenantId}::uuid
+      AND principal.work_order_id = ${workOrderId}::uuid
+      AND principal.merged_into_id IS NULL`;
+  return origins.map(({ id }) => id);
+}
+
 const photoSelection = {
   id: true,
   content_type: true,
