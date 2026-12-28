@@ -54,7 +54,7 @@ test("rota real do dossiê identifica componente e tela do catálogo", () => {
 test("M-05: chamada real de vistoria acusa retirada do vínculo do dossiê", () => {
   const result = collectWebCalls({
     files,
-    page: { file: "frontend/src/modules/patios/processes/pages/ProcessoDossiePage.tsx", exportName: "ProcessoDossiePage" },
+    page: { file: "frontend/src/App.tsx", routePath: "/patios/processos/:processId" },
     httpClient: "frontend/src/services/api/client.ts",
   });
   const found = result.calls.find((call) => call.method === "GET" && call.path === "/api/v1/impound-processes/:p/inspection" && call.file === "frontend/src/modules/patios/processes/processes.service.ts");

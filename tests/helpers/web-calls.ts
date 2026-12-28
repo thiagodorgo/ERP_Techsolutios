@@ -5,7 +5,7 @@ import ts from "typescript";
 const HTTP_HELPERS = new Set(["apiRequest", "apiData", "apiFormDataRequest", "apiBlobRequest"]);
 const DYNAMIC = "\u0001";
 
-type Entry = { readonly file: string; readonly exportName?: string };
+type Entry = { readonly file: string; readonly exportName?: string; readonly routePath?: string };
 type Location = { readonly file: string; readonly line: number };
 type Call = Location & { readonly method: string; readonly path: string };
 type Unresolved = Location & {
@@ -302,7 +302,19 @@ export function collectWebCalls({ files, page, topBar, httpClient = "src/service
 
   for (const entry of topBar ? [page, topBar] : [page]) {
     const source = program.getSourceFile(virtualName(entry.file));
-    const root = source && (entry.exportName ? exportedDeclaration(source, entry.exportName) : source);
+    let root: ts.Node | undefined = source && (entry.exportName ? exportedDeclaration(source, entry.exportName) : source);
+    if (source && entry.routePath) {
+      root = undefined;
+      function findRoute(node: ts.Node): void {
+        if (ts.isJsxSelfClosingElement(node) && node.tagName.getText(source) === "Route") {
+          const path = node.attributes.properties.find((p): p is ts.JsxAttribute => ts.isJsxAttribute(p) && p.name.getText(source) === "path");
+          const element = node.attributes.properties.find((p): p is ts.JsxAttribute => ts.isJsxAttribute(p) && p.name.getText(source) === "element");
+          if (path?.initializer && ts.isStringLiteral(path.initializer) && path.initializer.text === entry.routePath && element?.initializer) root = element.initializer;
+        }
+        ts.forEachChild(node, findRoute);
+      }
+      findRoute(source);
+    }
     if (!root) throw new Error("Entrada do coletor ausente: " + entry.file + (entry.exportName ? "#" + entry.exportName : ""));
     visit(root, EMPTY_BINDINGS);
   }
