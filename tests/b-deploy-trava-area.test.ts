@@ -142,6 +142,7 @@ test("T-24 toda rota tem uma classe e a desconhecida fica trancada", async (t) =
       "POST /financial-title-settlement-batches/preview": "SEPARA",
       "GET /impound-processes/x/settlement-receipt/y/reverse/spots": "SEPARA",
       "POST /legacy-import/holds/x/complete": "FECHADA",
+      "POST /legacy-import/run": "FECHADA",
       "GET /financial-titles/next-document": "FECHADA",
       "GET /financial-summary": "FECHADA",
       "POST /auction-events/x/cancel": "FECHADA",

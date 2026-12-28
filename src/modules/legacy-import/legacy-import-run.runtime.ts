@@ -1,6 +1,7 @@
 import type { LegacyImportBatch } from "@prisma/client";
 
 import type { AuthenticatedActor as SessionActor } from "../auth/types/auth.types.js";
+import type { EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
 import { CoreSaasError, type AuthenticatedActor } from "../core-saas/types/core-saas.types.js";
 import { LegacyImportBatchRunner, type RunLegacyImportInput } from "./import-batch.runner.js";
 import type { LegacyImportApprovedSource } from "./legacy-import-approved-source.port.js";
@@ -30,6 +31,8 @@ export type LegacyImportRunDependencies = {
   /** Vínculo autorizado no servidor para a sessão da plataforma. */
   readonly resolvePlatformDestination?: (session: SessionActor) => Promise<string | undefined>;
   readonly resolveTarget: () => Promise<LegacyImportRunTarget>;
+  /** Alcance gravado de quem pede; sem injeção, a mesma leitura da trava de área. */
+  readonly resolveReach?: (input: { readonly tenantId: string; readonly actorUserId: string }) => Promise<EffectiveUserAccessScope>;
 };
 
 export function createLegacyImportRunOperation(dependencies?: LegacyImportRunDependencies): LegacyImportRunOperation {
@@ -41,6 +44,9 @@ export function createLegacyImportRunOperation(dependencies?: LegacyImportRunDep
         throw conflict("legacy_import_destination_required", "Vincule a sessão da plataforma à organização de destino.");
       }
     }
+
+    // A carga grava na organização inteira: a recusa vem antes de ler a fonte e é a mesma da trava de área.
+    await requireWholeCompany(actor, dependencies?.resolveReach);
 
     if (!dependencies?.approvedSource) throw sourceUnavailable();
 
@@ -74,6 +80,20 @@ export function createLegacyImportRunOperation(dependencies?: LegacyImportRunDep
       throw publicRunError(error);
     }
   };
+}
+
+async function requireWholeCompany(actor: AuthenticatedActor, resolveReach: LegacyImportRunDependencies["resolveReach"]): Promise<void> {
+  let organizationWide: boolean;
+  try {
+    // Sob demanda: a leitura do alcance abre repositórios de pessoa, e a carga não os alcança ao importar.
+    const read = resolveReach ?? (await import("../core-saas/access-scope/user-target-reach.js")).resolveActorReach;
+    ({ organizationWide } = await read({ tenantId: actor.tenantId, actorUserId: actor.userId }));
+  } catch {
+    throw new CoreSaasError(503, "SERVICE_UNAVAILABLE", "access_scope_unavailable", "Não foi possível conferir o seu acesso agora. Tente de novo.");
+  }
+  if (!organizationWide) {
+    throw new CoreSaasError(403, "FORBIDDEN", "area_needs_whole_company", "Esta área ainda não separa por pátio. Só quem vê a empresa inteira entra.");
+  }
 }
 
 async function readApprovedInput(

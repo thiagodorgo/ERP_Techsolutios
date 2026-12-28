@@ -2739,15 +2739,18 @@ A fonte financeira `conferencia_evidencia@1`, na tela `yard`, entrega `signals`,
   pátio. Uma pendência já decidida retorna 409 `issue_already_decided`.
 - `POST /api/v1/legacy-import/run` executa ou ensaia a carga de um pátio. Exige sessão da plataforma com
   `platform:legacy-import:run` e organização de destino vinculada à sessão, ou papel de administrador da organização
-  com `legacy_import:run`. Recebe `{ targetYardLegacyId, dryRun, tables? }`, sem outras chaves; a organização vem só
+  com `legacy_import:run`. Nos dois casos, exige alcance da organização inteira, conferido antes de ler a fonte. Recebe
+  `{ targetYardLegacyId, dryRun, tables? }`, sem outras chaves; a organização vem só
   da sessão e a fonte vem só do servidor.
   - `dryRun: true` não grava e retorna `{ data: { dryRun: true, targetYardLegacyId, tables } }`.
   - `dryRun: false` retorna `{ data: { dryRun: false, targetYardLegacyId, batchId, state, rowsRead, rowsWritten,
     rowsHeld, rowsSkippedStructureOnly } }`, com as contagens em texto.
   - Recusas: 400 `legacy_import_run_body_invalid`, `legacy_import_yard_target_invalid`, `legacy_import_dry_run_invalid`
-    ou `legacy_import_tables_invalid`; 403 `legacy_import_run_required`; 404 `legacy_import_yard_target_not_found`;
+    ou `legacy_import_tables_invalid`; 403 `legacy_import_run_required` ou
+    `area_needs_whole_company`; 404 `legacy_import_yard_target_not_found`;
     409 `legacy_import_destination_required` ou `legacy_import_source_mismatch`, entre outras; 503
-    `legacy_import_source_unavailable` enquanto não houver fonte aprovada.
+    `legacy_import_source_unavailable` enquanto não houver fonte aprovada, ou `access_scope_unavailable` se o alcance
+    não puder ser lido.
 
 ## 5-ter. Acervo do sistema velho — vistorias antigas do processo (B-LEG-M02-15c)
 

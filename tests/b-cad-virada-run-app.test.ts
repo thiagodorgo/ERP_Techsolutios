@@ -6,6 +6,7 @@ import test from "node:test";
 import type { LegacyImportBatch } from "@prisma/client";
 
 import { signAccessToken } from "../src/modules/auth/services/jwt.service.js";
+import { resolveUserAccessScope, type EffectiveUserAccessScope } from "../src/modules/core-saas/access-scope/user-access-scope.js";
 import type { Permission, Role } from "../src/modules/core-saas/permissions/catalog.js";
 import { MemoryCoreSaasAdapter } from "../src/modules/core-saas/services/memory-core-saas.adapter.js";
 import { CoreSaasRegistry } from "../src/modules/core-saas/services/core-saas.service.js";
@@ -44,6 +45,8 @@ test("T-15/T-19/T-20 createApp: recorte da fonte aprovada, ensaio sem escrita e 
   let duplicateDependent = false;
   let platformDestination: string | undefined;
   let permissions: Permission[] = ["legacy_import:run"];
+  const wholeCompany = resolveUserAccessScope([{ type: "ORGANIZATION", resourceId: null }]);
+  let readReach: () => Promise<EffectiveUserAccessScope> = async () => wholeCompany;
   let approvalReads = 0;
   let packageReads = 0;
   let targetReads = 0;
@@ -134,6 +137,10 @@ test("T-15/T-19/T-20 createApp: recorte da fonte aprovada, ensaio sem escrita e 
       },
     },
     async resolvePlatformDestination() { return platformDestination; },
+    async resolveReach(input) {
+      assert.equal(input.actorUserId, userId);
+      return readReach();
+    },
     async resolveTarget() {
       targetReads++;
       return {
@@ -174,6 +181,25 @@ test("T-15/T-19/T-20 createApp: recorte da fonte aprovada, ensaio sem escrita e 
   permissions = ["legacy_import:run"];
   assert.equal((await post({ body: { reference: "do-navegador" } })).status, 400);
   assert.equal(approvalReads, 0);
+
+  // A carga grava na organização inteira: quem alcança só um pátio, só uma filial ou nada recebe a recusa da trava de área.
+  for (const scopes of [
+    [{ type: "YARD" as const, resourceId: randomUUID() }],
+    [{ type: "BRANCH" as const, resourceId: branchId }],
+    [],
+  ]) {
+    readReach = async () => resolveUserAccessScope(scopes);
+    for (const dryRun of [true, false]) {
+      const refused = await post({ dryRun });
+      assert.deepEqual([refused.status, refused.body.error?.code, refused.body.error?.reason], [403, "FORBIDDEN", "area_needs_whole_company"]);
+    }
+  }
+  readReach = async () => { throw new Error("banco fora"); };
+  const unknownReach = await post({ dryRun: false });
+  assert.deepEqual([unknownReach.status, unknownReach.body.error?.reason], [503, "access_scope_unavailable"]);
+  assert.deepEqual([approvalReads, packageReads, targetReads], [0, 0, 0]);
+  assert.deepEqual(writes, { batches: 0, archive: 0, maps: 0, holds: 0, leases: 0 });
+  readReach = async () => wholeCompany;
 
   permissions = ["platform:legacy-import:run"];
   const platform = await post({ tenant: "platform", roles: ["platform_admin"] });

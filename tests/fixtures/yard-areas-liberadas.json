@@ -230,7 +230,6 @@
   "POST /holidays",
   "POST /insurance-policies",
   "POST /jurisdiction-profiles",
-  "POST /legacy-import/run",
   "POST /letter-cadastros/auctioneers",
   "POST /letter-cadastros/authority-seals",
   "POST /letter-cadastros/signatories",
