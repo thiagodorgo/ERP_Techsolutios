@@ -2,10 +2,11 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 
-import type { LegacyImportBatch } from "@prisma/client";
+import type { LegacyImportBatch, PrismaClient } from "@prisma/client";
 import { LegacyImportBatchRunner, type RunLegacyImportInput } from "../src/modules/legacy-import/import-batch.runner.js";
-import type { M04ArchiveInput } from "../src/modules/legacy-import/importers/m04.import.js";
+import { prepareM04Archive, readM04PrivatePayload, type M04ArchiveInput } from "../src/modules/legacy-import/importers/m04.import.js";
 import { compileLegacyColumnPlan } from "../src/modules/legacy-import/legacy-column-plan.js";
+import { PrismaLegacyImportRepository } from "../src/modules/legacy-import/legacy-import-prisma.repository.js";
 import type { CreateLegacyImportBatchInput, LegacyImportRepository } from "../src/modules/legacy-import/legacy-import.types.js";
 
 const tenantId = "00000000-0000-4000-8000-000000000001";
@@ -74,12 +75,13 @@ function observeRepository(options: { target?: boolean; existing?: LegacyImportB
     },
   };
   if (options.target) {
+    Object.assign(repo, { m04ProveSource: () => ({}) });
     repo.projectM04Archive = async (_tenantId, input, lease) => {
       calls.push("projectM04Archive");
       assert.equal(input.importBatchId, batchId);
       assert.equal(lease?.batchId, batchId);
       projections.push(input);
-      return { archived: 0, held: 0, heldExisting: 0, tables: [], sums: {} };
+      return batch!;
     };
   }
   return { calls, projections, runner: new LegacyImportBatchRunner(repo as LegacyImportRepository) };
@@ -160,7 +162,8 @@ test("T-08A1 recusa retomada M04 com identidade divergente antes da lease", asyn
 
 test("T-08A1 aceita as 14 fontes com zeros e conserva as chaves exatas do extrator", async () => {
   const input = m04Input();
-  for (const existing of [undefined, buildBatch(input)]) {
+  const prepared = prepareM04Archive(tenantId, input.sourceSystem, input, input.m04Projection, () => ({}));
+  for (const existing of [undefined, { ...buildBatch(input), checkpoint: { m04: prepared.initial } }]) {
     const { calls, projections, runner } = observeRepository({ target: true, existing });
     const result = await runner.run({ ...input, existingBatchId: existing?.id });
     assert.equal(result.state, "done");
@@ -186,4 +189,124 @@ test("T-08A1 preserva a carga M14 com o manifesto das 27 tabelas", async () => {
   assert.equal(names.length, 27);
   assert.equal(result.state, "done");
   assert.deepEqual(calls, ["createBatch", "acquireLeaseForBatch", ...names.map((name) => `commitTable:${name}`), "resumeBatch"]);
+});
+
+test("T-08A2 · erro no cursor desfaz revisão, mapa e espera da unidade; retomada e replay se distinguem", async () => {
+  const input = m04Input();
+  input.m04Projection.rows.atendimento_seguradora = [];
+  input.m04Projection.manifest.atendimento_seguradora = 0;
+  type Row = Record<string, unknown>;
+  let state = { batch: buildBatch(input), records: [] as Row[], maps: [] as Row[], issues: [] as Row[] };
+  let failCursor = true;
+  async function saveCursor(candidate: typeof state, data: Row) {
+    if (failCursor) {
+      assert.deepEqual([candidate.records.length, candidate.maps.length, candidate.issues.length], [1, 1, 1]);
+      throw new Error("synthetic_cursor_write_error");
+    }
+    candidate.batch = { ...candidate.batch, ...data };
+    return candidate.batch;
+  }
+  const client = {
+    legacyImportBatch: { update: async ({ data }: { data: Row }) => saveCursor(state, data) },
+    async $transaction(work: (tx: unknown) => Promise<unknown>) {
+      const pending = structuredClone(state);
+      const result = await work({
+        $executeRaw: async () => 0,
+        $queryRaw: async () => [{ locked: 1 }],
+        legacyImportBatch: {
+          findFirst: async () => pending.batch,
+          update: async ({ data }: { data: Row }) => saveCursor(pending, data),
+        },
+        historicalRecord: {
+          create: async ({ data }: { data: Row }) => {
+            const record = { ...data, id: "record-id" };
+            pending.records.push(record);
+            return record;
+          },
+          findUnique: async ({ where }: { where: { tenant_id_source_table_source_key: { source_key: string } } }) =>
+            pending.records.find((record) => record.source_key === where.tenant_id_source_table_source_key.source_key) ?? null,
+        },
+        legacyRecordMap: {
+          create: async ({ data }: { data: Row }) => { pending.maps.push(data); },
+          findUnique: async () => pending.maps[0] ?? null,
+        },
+        legacyImportIssue: {
+          findFirst: async () => pending.issues[0] ?? null,
+          create: async ({ data }: { data: Row }) => { pending.issues.push(data); },
+        },
+      });
+      state = pending;
+      return result;
+    },
+  };
+  const repository = new PrismaLegacyImportRepository(client as unknown as PrismaClient,
+    undefined, undefined, undefined, undefined, undefined, () => ({}));
+  repository.createBatchAndAcquireLease = async (_tenantId, data) => {
+    state.batch = { ...buildBatch(data), checkpoint: { m04: data.m04Checkpoint! } };
+    return { batch: state.batch, lease: { batchId, ownerToken: "owner", generation: 1n } };
+  };
+  repository.acquireLeaseForBatch = async () => ({ batchId, ownerToken: "owner", generation: 2n });
+  repository.findBatch = async () => state.batch;
+  repository.listTenantBranches = async () => [{ id: branchId, kind: "FILIAL", status: "active" }];
+  repository.readLegacyImportBranchBinding = async () => branchId;
+  repository.failBatchAndReleaseLease = async () => state.batch = { ...state.batch, state: "failed" };
+  repository.finishBatchAndReleaseLease = async (_tenantId, _batchId, data) => state.batch = {
+    ...state.batch, state: data.state, checkpoint: data.checkpoint as LegacyImportBatch["checkpoint"],
+  };
+  const runner = new LegacyImportBatchRunner(repository);
+  await assert.rejects(runner.run(input), /synthetic_cursor_write_error/);
+  assert.equal(state.batch.rows_read, 0n);
+  assert.deepEqual([state.records.length, state.maps.length, state.issues.length], [0, 0, 0]);
+  failCursor = false;
+  const retained = await runner.run({ ...input, existingBatchId: batchId });
+  assert.equal(retained.rows_held, 1n);
+  assert.deepEqual([state.records.length, state.maps.length, state.issues.length], [1, 1, 1]);
+  const replay = await runner.run({ ...input, existingBatchId: batchId });
+  assert.deepEqual(replay.checkpoint, retained.checkpoint);
+  assert.deepEqual([state.records.length, state.maps.length, state.issues.length], [1, 1, 1]);
+});
+
+test("T-60 · projeção privada valida versões, conserva os valores arquiváveis e descarta campos vedados", () => {
+  const input = m04Input();
+  const rows = Object.fromEntries(tables.map((table) => {
+    const column = inventory.find(({ itemId, usage }) => itemId.startsWith(`${table}.`) && usage !== "sempre_vazia");
+    const row = column ? { [column.itemId.split(".")[1]!]: "12" } : {};
+    if (table === "bancos") Object.assign(row, { bc_path_impr: "arquivo-sintetico-vedado" });
+    if (table === "contas") Object.assign(row, { ct_json: "segredo-sintetico-vedado", ct_valor: "12,34" });
+    return [table, [{ sourceKey: "sentinela", row }]] as const;
+  }));
+  const result = prepareM04Archive(tenantId, input.sourceSystem, input, {
+    inventory, rows, manifest: Object.fromEntries(tables.map((table) => [table, 1])),
+  }, () => ({}));
+  assert.deepEqual(result.units.map(([entry]) => entry!.origin.table), [...tables].sort());
+  for (const [entry] of result.units) {
+    const { record } = entry!;
+    const read = readM04PrivatePayload(inventory, record.sourceTable, record.payloadSchemaVersion, record.payload);
+    assert.deepEqual(read, record.payload);
+    assert.doesNotMatch(JSON.stringify(read), /sintetico-vedado|bc_path_impr|ct_json/);
+    assert.throws(() => readM04PrivatePayload(inventory, record.sourceTable, "conta_corrente@1", record.payload),
+      /legacy_m04_private_payload_version_invalid/);
+    if (entry!.origin.table === "contas") assert.equal(read.ct_valor, "12,34");
+  }
+});
+
+test("T-61 · identidade exata distingue origens de mesmo valor e une um par com as duas referências comprovadas", () => {
+  const input = m04Input();
+  const prepare = (other = input) => prepareM04Archive(tenantId, other.sourceSystem, other, other.m04Projection, ({ origin }) => {
+    if (origin.table === "contas") return { pair: { table: "atendimento_seguradora", sourceKey: "0007" } };
+    if (origin.sourceKey === "0007") return { pair: { table: "contas", sourceKey: "0007" } };
+    return {};
+  });
+  const prepared = prepare();
+  assert.deepEqual(prepared.units.map((unit) => unit.length), [1, 2, 1]);
+  assert.equal(new Set(prepared.units.flat().map(({ record }) => record.sourceKey)).size, 4);
+  const reordered = m04Input();
+  reordered.m04Projection.rows.atendimento_seguradora!.reverse();
+  const replay = prepare({ ...reordered, sourceSnapshot: "outro-retrato", transformerVersion: "outra-versao" });
+  assert.deepEqual(replay, prepared);
+  assert.throws(() => prepareM04Archive(tenantId, input.sourceSystem, input, input.m04Projection, () => null),
+    /legacy_m04_source_unproven:atendimento_seguradora/);
+  assert.throws(() => prepareM04Archive(tenantId, input.sourceSystem, input, input.m04Projection,
+    ({ origin }) => origin.table === "contas" ? { pair: { table: "atendimento_seguradora", sourceKey: "0007" } } : {}),
+  /legacy_m04_pair_unproven/);
 });
