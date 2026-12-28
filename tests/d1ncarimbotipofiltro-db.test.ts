@@ -6,6 +6,7 @@ import test from "node:test";
 import { createPrismaClient } from "../src/database/pg-connection.js";
 import { closeServer, createEphemeralRole, getBaseUrl, jwtFixtureActor } from "./helpers/auth-identity-fixture.js";
 import { ensurePermission } from "./helpers/db-permissions.js";
+import { ensureSharedGlobalRole } from "./helpers/shared-global-roles.js";
 
 const databaseUrl = process.env.DATABASE_URL?.trim();
 const permissions = ["financial_titles:update", "financial_entries:update"] as const;
@@ -35,9 +36,7 @@ test("F2 · pendências do carimbo financeiro por tipo", { skip: !databaseUrl &&
     const yard = await db.yard.create({
       data: { ...tenantData, branch_id: branch.id, name: "Pátio", address: "Endereço de teste" },
     });
-    const auditor = await db.role.create({
-      data: { ...tenantData, key: "auditor", name: "Auditoria", scope: "tenant" },
-    });
+    const auditor = await ensureSharedGlobalRole(db, { key: "auditor", name: "Auditoria", scope: "tenant" });
 
     async function createActor(grants: readonly (typeof permissions)[number][], organizationWide = true) {
       const user = await db.user.create({
@@ -177,7 +176,6 @@ test("F2 · pendências do carimbo financeiro por tipo", { skip: !databaseUrl &&
           db.userAccessScope.deleteMany({ where }),
           db.userPermissionGrant.deleteMany({ where }),
           db.userRoleAssignment.deleteMany({ where }),
-          db.role.deleteMany({ where }),
           db.auditLog.deleteMany({ where }),
           db.user.deleteMany({ where }),
           db.yard.deleteMany({ where }),
