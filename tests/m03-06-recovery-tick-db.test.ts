@@ -206,8 +206,8 @@ async function exercisePostgresTick(t: TestContext, partial: boolean) {
       const snapshot = [paidEvent, sameSecond, earlier, later].find(row => url.pathname === "/events/" + row.id);
       assert.ok(snapshot);
       eventLookups.push(snapshot.id);
-      // O orçamento acaba logo após o primeiro ingresso: a posição dele precisa sobreviver à batida.
-      if (!partial && eventLookups.length === 1) now = new Date(+now + RECOVERY_TICK_BUDGET_MS);
+      // Na retomada, o segundo ingresso consome o orçamento antes de reconciliar.
+      if (!partial && eventLookups.length === 2) now = new Date(+now + RECOVERY_TICK_BUDGET_MS);
       body = snapshot;
     } else if (url.pathname === "/payment_intents/" + f.pi) body = intent;
     else if (url.pathname === "/charges/" + f.ch) body = charge;
@@ -279,14 +279,16 @@ async function exercisePostgresTick(t: TestContext, partial: boolean) {
   } else {
     assert.deepEqual(poll?.outcomes, {});
     const checkpoint = await db.impoundPaymentRef.findFirstOrThrow({ where: { tenant_id: f.tenant, intent_id: f.intent.id } });
-    assert.equal(checkpoint.recovery_cursor, otherId + "|" + JSON.stringify([{ eventId, occurredAt: paidAt.toISOString() }]));
+    assert.equal(checkpoint.recovery_cursor, otherId + "|" + JSON.stringify([
+      { eventId, occurredAt: paidAt.toISOString(), received: true },
+    ]));
     assert.deepEqual(checkpoint.recovery_scan_through, started);
     assert.equal(checkpoint.recovery_claim_token, null);
     assert.equal(checkpoint.recovery_claim_until, null);
     assert.equal(checkpoint.recovery_closed_at, null);
     assert.deepEqual(pageQueries.map(q => q.get("starting_after")), [null]);
-    assert.deepEqual(eventLookups, []);
-    assert.equal(await events.find("stripe", eventId), undefined);
+    assert.deepEqual(eventLookups, [eventId]);
+    assert.equal((await events.find("stripe", eventId))?.status, "received");
     assert.equal(await events.find("stripe", sameSecond.id), undefined);
 
     now = new Date(+now + 15 * 60_000);
@@ -296,12 +298,12 @@ async function exercisePostgresTick(t: TestContext, partial: boolean) {
     const position = await db.impoundPaymentRef.findFirstOrThrow({ where: { tenant_id: f.tenant, intent_id: f.intent.id } });
     assert.equal(position.recovery_cursor, "read|" + JSON.stringify([
       { eventId, occurredAt: paidAt.toISOString(), received: true },
-      { eventId: sameSecond.id, occurredAt: paidAt.toISOString() },
-    ]), "G5: a posição de aplicação é durável");
+      { eventId: sameSecond.id, occurredAt: paidAt.toISOString(), received: true },
+    ]), "a posição dos dois ingressos é durável");
     assert.equal(position.recovery_claim_token, null);
     assert.equal(position.recovery_closed_at, null);
-    assert.deepEqual(eventLookups, [eventId]);
-    assert.equal(poll?.patioTenantCursor, f.tenant, "a outra organização foi visitada antes e o primeiro ingresso consumiu a batida");
+    assert.deepEqual(eventLookups, [eventId, sameSecond.id]);
+    assert.equal(poll?.patioTenantCursor, f.tenant, "a outra organização foi visitada antes e o segundo ingresso consumiu a batida");
 
     await handler({ patioTenantCursor: poll?.patioTenantCursor }, {} as never);
     assert.deepEqual(poll?.failures, []);

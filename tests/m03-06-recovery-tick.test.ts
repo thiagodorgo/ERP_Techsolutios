@@ -755,7 +755,7 @@ test("G5 · posse obtida no fim do orçamento ainda grava um passo por batida", 
     await runPatioRecoveryTick(deps, [a.tenantId]);
   }
   assert.deepEqual(applied, facts.map(fact => fact.eventId));
-  assert.equal(ticks, 1 + 2 * facts.length + 1, "uma página, dois passos por evento e a decisão");
+  assert.equal(ticks, 1 + facts.length + 1, "a batida da leitura grava os recibos, as seguintes reconciliam e decidem");
   assert.deepEqual(f.finishes.at(-1)?.[1], { kind: "close" });
 });
 
@@ -1017,3 +1017,68 @@ test("G6 · página que lista de novo um evento já aplicado não refaz o efeito
   assert.deepEqual(effects, ["evt_capture", "evt_increment"]);
   assert.deepEqual(f.finishes.at(-1)?.[1], { kind: "close" });
 });
+
+for (const pages of [5, 6, 11]) {
+  test(`G8 · ${pages} páginas: autentica e aplica a captura antes de sair da retenção`, async () => {
+    const a = { ...candidate("org-a", "a"), watchUntil: start, createdAt: new Date(+start - RECOVERY_WINDOW_MS) };
+    const f = fixture([a]);
+    const capture = event(a, "evt_capture_g8", -RECOVERY_WINDOW_MS + 15 * minute);
+    const expires = +start + 15 * minute;
+    const listed: number[] = [];
+    const lookups: Array<{ operation: string; status: number }> = [];
+    const receipts = new Set<string>();
+    const settlements: string[] = [];
+    const lookup = (operation: string) => {
+      const status = +f.deps.now() < expires ? 200 : 404;
+      lookups.push({ operation, status });
+      return status;
+    };
+    const deps: PatioRecoveryTickDeps = {
+      ...f.deps,
+      async listEvents({ cursor }) {
+        const page = cursor ? Number(cursor.slice("evt_page_".length)) + 1 : 1;
+        listed.push(page);
+        return {
+          events: page === 1 ? [capture] : [],
+          ...(page < pages ? { nextCursor: "evt_page_" + page } : {}),
+        };
+      },
+      async ingest({ externalEventId }) {
+        if (lookup("ingest") === 404) return { kind: "unproven" };
+        assert.equal(externalEventId, capture.eventId);
+        const replay = receipts.has(externalEventId);
+        receipts.add(externalEventId);
+        return { kind: replay ? "replay" : "created", externalEventId };
+      },
+      async reconcile({ externalEventId }) {
+        assert.ok(receipts.has(externalEventId));
+        if (lookup("reconcile") === 404) return "pending_reconciliation";
+        settlements.push(externalEventId);
+        return "settled";
+      },
+      async readIntent() {
+        return { status: settlements.length ? "settled" : "pending", feeConfirmed: true };
+      },
+    };
+
+    for (let tick = 0; f.rows[0]!.due && tick < 10; tick++) {
+      f.setTime(f.rows[0]!.due!);
+      const result = await runPatioRecoveryTick(deps, [a.tenantId]);
+      assert.deepEqual(result.failures, []);
+      if (tick === 0) {
+        assert.equal(listed.length, 5);
+        if (pages > 5) {
+          assert.equal(f.rows[0]!.scan?.cursor, "evt_page_5");
+          assert.equal(+f.rows[0]!.due!, expires);
+          assert.equal(f.finishes.at(-1)?.[1].kind, "page", "a baixa não encerra a leitura");
+        }
+      }
+    }
+
+    assert.deepEqual(listed, Array.from({ length: pages }, (_, index) => index + 1));
+    assert.deepEqual({ receipts: receipts.size, settlements: settlements.length },
+      { receipts: 1, settlements: 1 }, JSON.stringify(lookups));
+    assert.deepEqual(lookups, [{ operation: "ingest", status: 200 }, { operation: "reconcile", status: 200 }]);
+    assert.deepEqual(f.finishes.at(-1)?.[1], { kind: "close" });
+  });
+}

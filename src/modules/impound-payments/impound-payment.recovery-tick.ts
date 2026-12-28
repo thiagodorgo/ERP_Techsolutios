@@ -5,7 +5,7 @@ import type { reconcileWebhookEvent } from "../subscription-billing/webhooks/rec
 import type { ImpoundPaymentIntent } from "./impound-payment.types.js";
 import {
   RECOVERY_FINAL_RETRIES, RECOVERY_OVERDUE_GRACE_MS, RECOVERY_SCAN_READ, RECOVERY_SCAN_START, RECOVERY_PAGES_PER_CLAIM, RECOVERY_PER_TENANT, RECOVERY_PER_TICK, RECOVERY_TICK_BUDGET_MS, RECOVERY_WINDOW_MS,
-  type RecoveryClaim, type RecoveryRepository, type RecoveryReviewReason, type RecoveryScan, type RecoveryScanEvent,
+  recoverySchedule, type RecoveryClaim, type RecoveryRepository, type RecoveryReviewReason, type RecoveryScan, type RecoveryScanEvent,
 } from "./impound-payment.recovery.js";
 
 export type PatioRecoveryTickDeps = Readonly<{
@@ -21,12 +21,15 @@ export type PatioRecoveryTickDeps = Readonly<{
  * Posição de aplicação. Um evento que não avançou só volta à fila depois que outro foi aplicado,
  * pois é isso que pode ter mudado o resultado dele. Sem próximo, a aplicação está completa.
  */
-function nextEvent(events: readonly RecoveryScanEvent[]): RecoveryScanEvent | undefined {
+function nextEvent(
+  events: readonly RecoveryScanEvent[],
+  eligible: (event: RecoveryScanEvent) => boolean = () => true,
+): RecoveryScanEvent | undefined {
   const applied = events.filter(event => event.applied).length;
   const order = (left: RecoveryScanEvent, right: RecoveryScanEvent) =>
     (left.tried ?? -1) - (right.tried ?? -1) || Number(!!left.received) - Number(!!right.received) ||
     Date.parse(left.occurredAt) - Date.parse(right.occurredAt);
-  return events.filter(event => !event.applied && (event.tried ?? -1) < applied)
+  return events.filter(event => !event.applied && (event.tried ?? -1) < applied && eligible(event))
     .reduce<RecoveryScanEvent | undefined>((best, event) => best && order(best, event) <= 0 ? best : event, undefined);
 }
 
@@ -100,8 +103,16 @@ async function recoverClaim(deps: PatioRecoveryTickDeps, claim: RecoveryClaim, d
     });
   };
   // Aplica todos os que têm vez. O recibo da ingestão impede repetir o efeito se a posse cair antes de gravar a posição.
-  const applyListed = async (): Promise<"done" | boolean> => {
-    for (let event = nextEvent(scan?.events ?? []); event; event = nextEvent(scan?.events ?? [])) {
+  const applyListed = async (beforeNextPage = false): Promise<"done" | boolean> => {
+    const eligible = (event: RecoveryScanEvent) => {
+      if (!beforeNextPage || !event.received) return true;
+      const nextCheckAt = recoverySchedule({ kind: "page", scan: scan! }, claim.attempts, deps.now(), claim.watchUntil).nextCheckAt!;
+      // A conciliação também reconsulta o evt_ na Stripe. Antecipe-a se a prova expira antes da próxima página.
+      return Date.parse(event.occurredAt) + RECOVERY_WINDOW_MS <= +nextCheckAt;
+    };
+    const nextCandidate = () => nextEvent(scan?.events ?? [], eligible);
+    for (let event = nextCandidate(); event; event = nextCandidate()) {
+      if (+deps.now() >= +claim.leaseUntil) return false;
       working = event;
       let next: RecoveryScan;
       let progressed: boolean;
@@ -116,7 +127,7 @@ async function recoverClaim(deps: PatioRecoveryTickDeps, claim: RecoveryClaim, d
       working = undefined;
       if (progressed) advanced();
       if (!await save(next)) return false;
-      if (outOfTime()) return deps.repo.finish(claim, { kind: "release" });
+      if (!beforeNextPage && outOfTime()) return deps.repo.finish(claim, { kind: "release" });
     }
     return "done";
   };
@@ -160,10 +171,13 @@ async function recoverClaim(deps: PatioRecoveryTickDeps, claim: RecoveryClaim, d
         cursor: page.nextCursor ?? RECOVERY_SCAN_READ, from, through, ...(found.size ? { events: [...found.values()] } : {}),
       };
       advanced();
-      if (outOfTime() || (page.nextCursor && pages >= RECOVERY_PAGES_PER_CLAIM)) {
-        return await deps.repo.finish(claim, { kind: "page", scan: next, after });
-      }
       if (!await save(next)) return false;
+      if (outOfTime() || (page.nextCursor && pages >= RECOVERY_PAGES_PER_CLAIM)) {
+        // A pausa adia as próximas páginas. Os candidatos já lidos passam pelo ingresso nesta posse.
+        const authenticated = await applyListed(true);
+        if (authenticated !== "done") return authenticated;
+        return await deps.repo.finish(claim, { kind: "page", scan: scan! });
+      }
     }
 
     // APLICAR.
