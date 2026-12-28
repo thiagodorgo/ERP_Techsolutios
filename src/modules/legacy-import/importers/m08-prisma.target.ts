@@ -614,7 +614,6 @@ export async function assertPersistedM08RoleCoverage(
     where: { ...source, source_table: "veiculos", target_model: "ImpoundProcess" },
     select: { source_key: true, target_id: true, import_batch_id: true },
   });
-  if (maps.length === 0) return;
   // Um lote só de acervo pode compartilhar snapshot com uma virada anterior.
   if (!linkPassRan && !m01Projected && maps.every((map) => map.import_batch_id !== batchId)) return;
 
@@ -668,8 +667,8 @@ export async function assertPersistedM08RoleCoverage(
     if (isLegacyRowDeleted(table, row)) continue;
     const vehicleKey = String(table === "veiculos" ? source_key :
       table === "veiculos_adicional" ? row.vea_id_veic ?? "" : row.vd_id_veiculo ?? "").trim();
+    // Sem alvo, a pendência ainda pertence à ficha e a cada papel exigido.
     const targets = processesByVehicle.get(vehicleKey);
-    if (!targets) continue;
 
     const plan = roleFichePlan(table, row, vehicles);
     const links = plan.parties.flatMap((person) => person.links ?? []);
@@ -694,7 +693,7 @@ export async function assertPersistedM08RoleCoverage(
     for (const role of requiredRoles) {
       const plannedLinks = links.filter((link) => link.role === role);
       const roleFields = fields.find((entry) => entry.role === role);
-      const linked = plannedLinks.length > 0 && plannedLinks.every(({ snapshot }) =>
+      const linked = targets !== undefined && plannedLinks.length > 0 && plannedLinks.every(({ snapshot }) =>
         targets.every((id) => roleEvidence.has(roleEvidenceKey(id, role, snapshot.displayName, snapshot.documentKey))));
       const pending = roleFields && (
         nominalRoleHolds(plan.holds, roleFields).some(hasIssue) ||

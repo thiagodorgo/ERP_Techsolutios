@@ -260,7 +260,7 @@ const archivedBuyer = { vea_id: "11", vea_id_veic: "10", vea_comprador_nome: "Co
 const ficheOrigins = ["lote atual", "lote anterior concluído", "lote anterior parcial", "outro snapshot"] as const;
 type FicheOrigin = typeof ficheOrigins[number];
 
-function coverageHarness(stage: "novo" | "arquivado" | "retomado", hasFiche: boolean, buyerWithoutName = false, ownerFiche?: LegacyM08Row) {
+function coverageHarness(stage: "novo" | "arquivado" | "retomado", hasFiche: boolean, buyerWithoutName = false, ownerFiche?: LegacyM08Row, projectVehicle = true) {
   const lease = { batchId: "same-batch", ownerToken: "same-owner", generation: stage === "novo" ? 1n : 2n };
   const vehicle = ownerFiche ?? (hasFiche ? archivedOwner : { ve_id: "10", ve_data_entrada: "2019-06-10" });
   const archive = [
@@ -368,7 +368,7 @@ function coverageHarness(stage: "novo" | "arquivado" | "retomado", hasFiche: boo
     async projectM08People() {},
     async projectM01Processes(_tenant: string, _input: unknown, _lease: LegacyImportLeaseIdentity,
       onPlan?: (plan: { sourceSnapshot: string; steps: typeof steps; holds: ReadonlyMap<string, never> }) => void) {
-      mapped = true;
+      mapped = projectVehicle;
       onPlan?.({ sourceSnapshot: runnerInput.sourceSnapshot, steps, holds: new Map<string, never>() });
       return { total: 0, projected: 0, held: 0, alreadyLoaded: 0, excluded: 0, pendingByReason: {}, excludedByReason: {}, noticesByReason: {} };
     },
@@ -395,6 +395,8 @@ function coverageHarness(stage: "novo" | "arquivado" | "retomado", hasFiche: boo
     input: { ...runnerInput, existingBatchId: stage === "novo" ? undefined : batch.id },
     state: () => batch.state, leased: () => leased, roles, issues, vehicle,
     setFicheOrigin: (table: string, key: string, origin: FicheOrigin) => ficheBatches.set(`${table}:${key}`, origin),
+    addArchivedFiche: (source_table: string, source_key: string, payload: LegacyM08Row) =>
+      archive.push({ source_table, source_key, payload }),
     discardFallback: () => { persistFallback = false; },
   };
 }
@@ -542,6 +544,45 @@ test("ordem: G-1 cobre o comprador omitido somente quando a ficha é do snapshot
     });
   }
 });
+
+test("ordem: G-2 registra a ficha com pessoa sem processo no snapshot antes de done", async (t) => {
+  const cases = [
+    { name: "M08 vazio, veículo sem mapa e em espera M01", mapped: false, partial: false, origin: ficheOrigins[0], vehicleKey: "10", sticks: true },
+    { name: "M08 parcial, comprador de acervo anterior e veículo ausente", mapped: true, partial: true, origin: ficheOrigins[1], vehicleKey: "20", sticks: true },
+    { name: "M08 vazio, documento de acervo anterior sem chave de veículo", mapped: false, partial: false, origin: ficheOrigins[2], vehicleKey: "", sticks: true },
+    { name: "M08 vazio, pendência da ficha não persistida", mapped: false, partial: false, origin: ficheOrigins[0], vehicleKey: "10", sticks: false },
+  ];
+  for (const { name, mapped, partial, origin, vehicleKey, sticks } of cases) {
+    await t.test(name, async () => {
+      const h = coverageHarness("arquivado", false, false, partial ? archivedOwner : undefined, mapped);
+      const table = vehicleKey ? "veiculos_adicional" : "veiculos_documentos";
+      const role = vehicleKey ? "BUYER" : "RECIPIENT";
+      h.addArchivedFiche(table, "11", vehicleKey
+        ? { ...archivedBuyer, vea_id_veic: vehicleKey }
+        : { vd_id: "11", vd_lib_nome: "Pessoa da ficha" });
+      h.setFicheOrigin(table, "11", origin);
+      const m01Issue = {
+        source_table: "veiculos", source_key_ref: legacyIssueKeyRef("patio_legacy", "veiculos", "10"),
+        issue_code: "ORPHAN_PARENT", reason: "perfil_nao_mapeado",
+      };
+      if (vehicleKey === "10") h.issues.push(m01Issue);
+      const originalIssues = h.issues.map(issueIdentity);
+      const m08People = partial ? m08Input({ veiculos: [h.vehicle] }) : m08Input();
+      if (sticks) {
+        assert.equal((await h.service.run(actor, { ...h.input, m08People })).state, "done");
+        assert.deepEqual(h.issues.map(issueIdentity), [...originalIssues, fallbackIssue(table, "11", role)]);
+      } else {
+        h.discardFallback();
+        await assert.rejects(() => h.service.run(actor, { ...h.input, m08People }), /legacy_m08_role_coverage_missing/);
+        assert.equal(h.state(), "failed");
+        assert.deepEqual(h.issues.map(issueIdentity), originalIssues);
+      }
+      assert.deepEqual(h.roles.map(({ role }) => role), partial ? ["OWNER"] : []);
+      assert.equal(h.leased(), false);
+    });
+  }
+});
+
 
 test("ordem: G-1 falha se a pendência não estiver persistida antes do done", async () => {
   const fiche = { ve_id: "10", ve_prop_estrangeiro: "S", ve_prop_cod_estrangeiro: "EX-100", ve_prop_nome: "" };
