@@ -272,6 +272,72 @@ test("T-05C-05 Ficha: acesso não permitido não deixa dado; a linha em foco tem
   assert.match(CSS, /tr[^{}]*:focus-visible[^{}]*\{[^}]*outline/, "contorno do foco na linha");
 });
 
+// Falha parcial: o detalhe chega e o histórico (ou a vaga) não. Falha nunca vira ausência nem apaga o que foi digitado.
+const bloqueio = { id: "ev-1", processId: ID, seq: 1, type: "STATUS_CHANGED", typeLabel: "Bloqueio registrado", occurredAt: "2026-10-03T12:00:00.000Z", recordedAt: "2026-10-03T12:00:00.000Z", payload: { action: "HOLD", from: "ACTIVE_CUSTODY", to: "JUDICIAL_HOLD" }, hash: "b".repeat(64), prevHash: "a".repeat(64) };
+const vagas = (code: string) => ({ body: { items: [{ id: "vaga-1", areaId: "area-1", yardId: "yard-1", code, status: "OCCUPIED", currentProcessId: ID }], pagination: { limit: 200, offset: 0, total: 1 } } });
+const porId = (tela: Awaited<ReturnType<typeof montar>>, id: string) => all(tela.main(), (el) => el.getAttribute("id") === id)[0];
+const OPERADOR = { ...FICHA, permissions: ["impound:read", "impound:hold", "impound:allocate", "yard:read"] };
+
+test("T-05C-05 Ficha: o histórico que falha na atualização automática não apaga o formulário nem os eventos lidos", async () => {
+  let quebrado = false;
+  const base = ficha(() => ({ body: { data: detalhe({ status: "JUDICIAL_HOLD", statusLabel: "Bloqueio judicial" }) } }));
+  servidor((call) => call.path !== `/impound-processes/${ID}/events` ? base(call) : quebrado ? recusa(500) : { body: { items: [bloqueio] } });
+  const tela = await montar(OPERADOR);
+  assert.match(tela.text(), /Bloqueio registrado/);
+  await tela.change(porId(tela, "ato-levantar-motivo"), { value: "Ordem revogada pelo juízo" });
+  await tela.change(porId(tela, "ato-levantar-documento"), { value: "Ofício 12/2026" });
+  quebrado = true;
+  await tela.background();
+  assert.equal(propsOf(porId(tela, "ato-levantar-motivo")!).value, "Ordem revogada pelo juízo");
+  assert.equal(propsOf(porId(tela, "ato-levantar-documento")!).value, "Ofício 12/2026");
+  assert.match(tela.text(), /Bloqueio registrado/, "o histórico já lido fica");
+  assert.match(tela.text(), /Não foi possível atualizar o histórico/);
+  assert.doesNotMatch(tela.text(), /Nenhum evento de custódia/);
+  quebrado = false;
+  await tela.press(tela.button("Ler o histórico de novo"), "Ler o histórico de novo");
+  assert.doesNotMatch(tela.text(), /Não foi possível atualizar o histórico/, "o aviso sai quando a leitura volta");
+  assert.equal(propsOf(porId(tela, "ato-levantar-motivo")!).value, "Ordem revogada pelo juízo");
+  await tela.unmount();
+});
+
+test("T-05C-05 Ficha: histórico que nunca foi lido aparece como falha, não como vazio", async () => {
+  const base = ficha(() => ({ body: { data: detalhe() } }));
+  servidor((call) => (call.path === `/impound-processes/${ID}/events` ? recusa(500) : base(call)));
+  const tela = await montar(OPERADOR);
+  assert.match(tela.text(), /Não foi possível carregar o histórico/);
+  assert.doesNotMatch(tela.text(), /Nenhum evento de custódia/);
+  await tela.unmount();
+});
+
+test("T-05C-05 Ficha: a leitura da vaga que falha não vira \"sem vaga\" nem oferece alocar outra", async () => {
+  let ocupacao: Reply = recusa(500);
+  let patio = "yard-1";
+  const base = ficha(() => ({ body: { data: detalhe({ yardId: patio }) } }));
+  servidor((call) => (/^\/yards\/[^/]+\/occupancy$/.test(call.path) ? ocupacao : call.path === "/yards" ? YARDS : base(call)));
+  const tela = await montar(OPERADOR);
+  assert.ok(calls.some((call) => call.path === "/yards/yard-1/occupancy"));
+  assert.doesNotMatch(tela.text(), /Sem vaga alocada/);
+  assert.match(tela.text(), /Não foi possível ler a vaga/);
+  assert.equal(tela.button("Alocar vaga"), undefined);
+  ocupacao = vagas("A-01");
+  await tela.background();
+  assert.match(tela.text(), /Vaga A-01/);
+  ocupacao = recusa(500);
+  await tela.background();
+  assert.match(tela.text(), /Vaga A-01/, "a vaga já lida fica");
+  ocupacao = { body: { items: [], pagination: { limit: 200, offset: 0, total: 0 } } };
+  await tela.background();
+  assert.match(tela.text(), /Sem vaga alocada/, "vazio confirmado pelo servidor");
+  assert.ok(tela.button("Alocar vaga"));
+  ocupacao = vagas("A-01");
+  await tela.background();
+  patio = "yard-2";
+  ocupacao = recusa(500);
+  await tela.background();
+  assert.doesNotMatch(tela.text(), /Vaga A-01/, "a vaga do pátio anterior não vale no novo");
+  await tela.unmount();
+});
+
 test("T-05C-06 impresso do dossiê: as seções saem na ordem do documento, com os campos do processo", () => {
   const html = renderToStaticMarkup(h(DossiePrintDocument, {
     process: detalhe() as never, issuedAt: "2026-12-28T14:30:00.000Z", orgName: "Organização de Teste", yardName: "Pátio Central", currentSpot: { code: "A-01" } as never, inspection: null, verify: null,
