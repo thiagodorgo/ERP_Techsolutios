@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-leg-m05-11-recon-fk-db.test.ts",
+  "destination": "postgres",
+  "reason": "A relação de conciliação com o livro depende da chave estrangeira composta instalada pelas migrações."
+}
