@@ -98,7 +98,7 @@ export function FinanceiroViewB(model: FinanceiroViewModel) {
       </BFrame>
     );
   }
-  if (!selected && requestedAccountId) {
+  if (!selected && requestedAccountId && model.accounts.total > 0) {
     return (
       <BFrame header={header}>
         <StatePanel
