@@ -25,7 +25,7 @@ const connectionString = process.env.DATABASE_URL?.trim();
 const KEY = "screen:finance.payouts";
 // Escrita à mão, nunca derivada do catálogo: perfil novo com a chave tem de passar por aqui.
 const HOLDERS = ["auditor", "finance", "manager", "tenant_admin"];
-const SQL = readFileSync(path.join(root, "prisma", "migrations", "20270110134700_grant_payouts_screen", "migration.sql"), "utf8").replaceAll("\r\n", "\n");
+const SQL = readFileSync(path.join(root, "prisma", "migrations", "20270110135200_grant_payouts_screen", "migration.sql"), "utf8").replaceAll("\r\n", "\n");
 
 test("repasse: migração transacional, só concede, só aos quatro perfis de sistema", () => {
   const body = SQL.split("\n").filter((line) => line.trim() && !line.startsWith("--")).join("\n");
