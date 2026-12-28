@@ -579,6 +579,56 @@ test("B-LEG-M06-06 T-BDB05-COMPROMISSO: escrita com as duas chaves grava documen
   assert.equal(repository.countDataAccessLogsForTests(), 4, "nova versão trilha na mesma transação");
 });
 
+// ── B-LEG-M06-06 (06b) — leitor da versão EXATA (mata M15: trocar pela última versão) ───────────────────────
+
+test("B-LEG-M06-06 T-B-VERSAO: a versão 1 presa ao ato continua a mesma depois da versão 2; ausência é 404 e nunca a última", async () => {
+  const { service, repository } = setup();
+  const base = await actor();
+  const authorized = await actorOn(base.tenantId, [...base.permissions, ...COMMITMENT_KEYS]);
+  const { processId, documentId } = await seedCommitmentProcess(repository, base.tenantId);
+  await repository.createDocumentVersion({
+    tenantId: base.tenantId, processId, documentId, documentType: "AUCTION_COMMITMENT_TERM",
+    title: "Compromisso", reason: "Correção posterior", issuedBy: base.userId,
+    payload: { winnerRef: "ARR-002", soldAmount: "2000.00", roundNumber: 1 },
+  }, 2);
+
+  const first = await service.getDocumentVersion(authorized, processId, documentId, "1");
+  assert.deepEqual([first.version, first.payload.winnerRef], [1, "ARR-001"]);
+  const second = await service.getDocumentVersion(authorized, processId, documentId, "2");
+  assert.deepEqual([second.version, second.payload.winnerRef], [2, "ARR-002"]);
+  assert.equal(repository.countActAuditLogsForTests(), 2, "cada leitura do compromisso deixa trilha");
+  assert.equal((await repository.listVersionsByDocumentId(base.tenantId, processId, documentId)).length, 2, "ler não cria versão");
+
+  const notFound = (error: unknown) => error instanceof ImpoundDocumentError && error.statusCode === 404 && error.reason === "document_not_found";
+  await assert.rejects(service.getDocumentVersion(authorized, processId, documentId, "3"), notFound);
+  await assert.rejects(service.getDocumentVersion(authorized, processId, randomUUID(), "1"), notFound);
+  for (const invalid of ["0", "-1", "01", "1.0", "", "última", "2147483648"]) {
+    await assert.rejects(
+      service.getDocumentVersion(authorized, processId, documentId, invalid),
+      (error: unknown) => error instanceof ImpoundDocumentError && error.statusCode === 400 && error.reason === "invalid_document_version",
+      invalid,
+    );
+  }
+  assert.equal(repository.countActAuditLogsForTests(), 2, "recusa não deixa trilha de leitura");
+});
+
+test("B-LEG-M06-06 T-B-VERSAO: outra organização recebe 404 e cada chave ausente recebe 403 sem trilha", async () => {
+  const { service, repository } = setup();
+  const base = await actor();
+  const { processId, documentId } = await seedCommitmentProcess(repository, base.tenantId);
+  const stranger = await actor();
+  const foreign = await actorOn(stranger.tenantId, [...stranger.permissions, ...COMMITMENT_KEYS]);
+  await assert.rejects(
+    service.getDocumentVersion(foreign, processId, documentId, "1"),
+    (error: unknown) => error instanceof ImpoundDocumentError && error.statusCode === 404,
+  );
+  for (const permissions of [[...base.permissions, COMMITMENT_KEYS[0]], [...base.permissions, COMMITMENT_KEYS[1]]]) {
+    await assert.rejects(service.getDocumentVersion(await actorOn(base.tenantId, permissions), processId, documentId, "1"), is403Compromisso);
+  }
+  assert.equal(repository.countActAuditLogsForTests(), 0);
+  assert.equal(repository.countDataAccessLogsForTests(), 0);
+});
+
 test("B-LEG-M06-06 T-BDB05-COMPROMISSO: falha da trilha não libera conteúdo nem deixa efeito (falha fechada)", async () => {
   const { service, repository } = setup();
   const base = await actor();

@@ -14,7 +14,7 @@ import type {
 export const NO_PICKUP_FILTERS: AuctionPickupFilters = { from: "", to: "", plate: "", invoice: "", yardId: "", branchId: "", withoutInvoice: false };
 
 const SORT_KEYS: readonly AuctionPickupSortKey[] = ["released_at", "entered_at", "plate"];
-const TRANSPORT_LABELS: Readonly<Record<string, string>> = { DRIVEN: "Rodando", TOWED: "Rebocado", CARRIER: "Em caminhão ou cegonha" };
+export const TRANSPORT_LABELS: Readonly<Record<string, string>> = { DRIVEN: "Rodando", TOWED: "Rebocado", CARRIER: "Em caminhão ou cegonha" };
 
 type Json = Readonly<Record<string, unknown>>;
 const asRecord = (value: unknown): Json | null => (value !== null && typeof value === "object" && !Array.isArray(value) ? (value as Json) : null);

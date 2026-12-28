@@ -1,0 +1,198 @@
+{
+  "source": "pagInicial_Patio.php:19752-19915 (gerarPDFLiberacaoLeilao, jsPDF A4 em pt), acervo fora do repositório. Dados fictícios.",
+  "corrections": [
+    [
+      "portador do CPF n.",
+      "portador(a) do CPF nº"
+    ],
+    [
+      "venho por meio deste termo declarar",
+      "venho, por meio deste termo, declarar"
+    ],
+    [
+      "proceder com a devida transferência do mesmo",
+      "proceder à devida transferência dele"
+    ],
+    [
+      "vigente, e reconheço",
+      "vigente e reconheço"
+    ],
+    [
+      "conseguências",
+      "consequências"
+    ],
+    [
+      "advinhas",
+      "advindas"
+    ],
+    [
+      "28 de Dezembro",
+      "28 de dezembro"
+    ]
+  ],
+  "snapshot": {
+    "legalName": "Matriz Exemplo Guarda de Veículos Ltda.",
+    "matrixDocument": "11222333000181",
+    "address": "Avenida Matriz, 1000 - Centro - Cidade Exemplo - PR",
+    "phone": "(41) 3000-0000",
+    "email": "contato@example.invalid",
+    "logo": null,
+    "timeZone": "America/Sao_Paulo",
+    "signedAt": "2026-12-28T17:05:00.000Z",
+    "byProxy": false,
+    "signer": {
+      "name": "Arrematante Exemplo",
+      "document": "00011122233",
+      "street": "Rua das Amostras",
+      "number": "200",
+      "complement": "Casa 2",
+      "district": "Bairro Modelo",
+      "city": "Cidade Exemplo",
+      "state": "PR"
+    },
+    "vehicle": {
+      "brand": "MARCA X",
+      "model": "MODELO Y 1.0",
+      "plate": "ABC1D23"
+    },
+    "yard": {
+      "city": "Cidade do Pátio",
+      "state": "PR"
+    }
+  },
+  "order": [
+    "razao_social",
+    "cnpj",
+    "endereco",
+    "telefone",
+    "email",
+    "titulo",
+    "identificacao",
+    "ciencia",
+    "responsabilidade",
+    "compromisso",
+    "encerramento",
+    "local_data",
+    "assinatura",
+    "assinante_nome",
+    "assinante_documento"
+  ],
+  "rect": {
+    "x": 30,
+    "y": 95,
+    "width": 540,
+    "height": 20
+  },
+  "texts": [
+    {
+      "campo": "razao_social",
+      "x": 130,
+      "y": 42,
+      "size": 16,
+      "bold": true,
+      "text": "Matriz Exemplo Guarda de Veículos Ltda."
+    },
+    {
+      "campo": "cnpj",
+      "x": 130,
+      "y": 53,
+      "size": 8,
+      "bold": false,
+      "text": "CNPJ: 11.222.333/0001-81"
+    },
+    {
+      "campo": "endereco",
+      "x": 130,
+      "y": 61,
+      "size": 8,
+      "bold": false,
+      "text": "Avenida Matriz, 1000 - Centro - Cidade Exemplo - PR"
+    },
+    {
+      "campo": "telefone",
+      "x": 130,
+      "y": 69,
+      "size": 8,
+      "bold": false,
+      "text": "(41) 3000-0000"
+    },
+    {
+      "campo": "email",
+      "x": 130,
+      "y": 77,
+      "size": 8,
+      "bold": false,
+      "text": "contato@example.invalid"
+    },
+    {
+      "campo": "titulo",
+      "x": 220,
+      "y": 110,
+      "size": 12,
+      "bold": true,
+      "text": "TERMO DE COMPROMISSO"
+    }
+  ],
+  "paragraphs": {
+    "x": 30,
+    "size": 10,
+    "width": 520,
+    "items": [
+      {
+        "campo": "identificacao",
+        "y": 170,
+        "text": "Eu, Arrematante Exemplo, portador(a) do CPF nº 000.111.222-33, residente na Rua das Amostras, 200 - Casa 2, Bairro Modelo, na cidade de Cidade Exemplo-PR, venho, por meio deste termo, declarar e assumir o compromisso de não utilizar o veículo de marca MARCA X, modelo MODELO Y 1.0, de placa ABC1D23, antes de proceder à devida transferência dele para meu nome."
+      },
+      {
+        "campo": "ciencia",
+        "y": 230,
+        "text": "Declaro estar ciente da necessidade legal de transferir a propriedade do veículo para meu nome dentro do prazo estabelecido pela legislação vigente e reconheço que o uso do veículo antes da transferência constitui infração passível de sanções legais."
+      },
+      {
+        "campo": "responsabilidade",
+        "y": 280,
+        "text": "Assumo, portanto, a responsabilidade integral pelo veículo mencionado, incluindo quaisquer eventuais penalidades decorrentes do uso indevido antes da transferência de propriedade."
+      },
+      {
+        "campo": "compromisso",
+        "y": 320,
+        "text": "Comprometo-me a realizar todos os trâmites necessários para a transferência do veículo para meu nome no prazo estabelecido por lei, sob pena de arcar com todas as consequências legais advindas do não cumprimento deste compromisso."
+      },
+      {
+        "campo": "encerramento",
+        "y": 370,
+        "text": "Por fim, declaro estar ciente das consequências legais caso venha a descumprir este termo de compromisso."
+      }
+    ]
+  },
+  "anchored": [
+    {
+      "campo": "local_data",
+      "x": 550,
+      "y": 420,
+      "anchor": "end",
+      "text": "Cidade do Pátio-PR, 28 de dezembro de 2026."
+    },
+    {
+      "campo": "assinatura",
+      "x": 275,
+      "y": 480,
+      "anchor": "middle",
+      "text": "________________________________________"
+    },
+    {
+      "campo": "assinante_nome",
+      "x": 275,
+      "y": 490,
+      "anchor": "middle",
+      "text": "Arrematante Exemplo"
+    },
+    {
+      "campo": "assinante_documento",
+      "x": 275,
+      "y": 500,
+      "anchor": "middle",
+      "text": "000.111.222-33"
+    }
+  ]
+}

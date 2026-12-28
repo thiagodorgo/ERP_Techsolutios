@@ -21,20 +21,20 @@ export const TERMO_STEPS: readonly TermoStep[] = [10, 9, 8, 7].flatMap((size) =>
   Array.from({ length: 21 - (size + 2) }, (_, index) => ({ size, step: 20 - index })),
 );
 
-export function justifyParagraph(text: string, size: number): readonly TermoLine[] {
-  const lines = wrapWords(text, TERMO_BODY_WIDTH_PT, size, / +/);
+export function justifyParagraph(text: string, size: number, width = TERMO_BODY_WIDTH_PT): readonly TermoLine[] {
+  const lines = wrapWords(text, width, size, / +/);
   return lines.map((line, index) => {
     const spaces = line.match(/[ \u00a0]/g)?.length ?? 0;
     if (index === lines.length - 1 || line.includes("_") || spaces === 0) return { text: line, wordSpacing: 0 };
-    const wordSpacing = Number(((TERMO_BODY_WIDTH_PT - textWidth(line, size)) / spaces).toFixed(3));
+    const wordSpacing = Number(((width - textWidth(line, size)) / spaces).toFixed(3));
     return { text: line, wordSpacing: wordSpacing > MAX_WORD_SPACING_PT ? 0 : wordSpacing };
   });
 }
 
 export type TermoParagraph = { readonly y: number; readonly lines: readonly TermoLine[]; readonly size: number; readonly step: number };
 
-export function placeParagraph(text: string, y: number, { size, step }: TermoStep): TermoParagraph {
-  return { y, lines: justifyParagraph(text, size), size, step };
+export function placeParagraph(text: string, y: number, { size, step }: TermoStep, width = TERMO_BODY_WIDTH_PT): TermoParagraph {
+  return { y, lines: justifyParagraph(text, size, width), size, step };
 }
 
 /** Linha de base da última linha do parágrafo. */

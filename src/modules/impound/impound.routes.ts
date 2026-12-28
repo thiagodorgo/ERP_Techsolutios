@@ -814,6 +814,14 @@ export function createImpoundRouter(
       );
     }),
   );
+  // B-LEG-M06-06 (06b) — a versão exata presa ao ato, para reimprimir o retrato e não a última correção.
+  router.get(
+    "/impound-processes/:processId/documents/:documentId/versions/:version",
+    requirePermission(IMPOUND_PERMISSIONS.read),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await documentController.getDocumentVersion(request));
+    }),
+  );
   router.post(
     "/impound-processes/:processId/documents/:documentId/versions",
     requirePermission("release:process"),
