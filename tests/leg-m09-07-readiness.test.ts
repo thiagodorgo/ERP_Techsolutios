@@ -26,6 +26,7 @@ function uniqueExact(actual: string[], wanted: string[]) {
 
 // Evidências parciais: não alteram o status das linhas do CSV.
 const cadastroEvidence = [
+  { id: "usuarios-acesso-029", ref: "tests/b-app-autoridade-a-portal-login.test.ts:28", assertion: 'principal_kind, "authority"' },
   { id: "usuarios-acesso-030", ref: "frontend/tests/reboques.smoke.test.tsx:240", assertion: "assert.match(html, /Novo reboque/)" },
   { id: "E-049", ref: "tests/leg-m09-03-registry-db.test.ts:183", assertion: 'assert.equal(rawVehicle?.plate, "ABC1D23")' },
   { id: "usuarios-acesso-031", ref: "tests/leg-m09-03-registry-db.test.ts:271", assertion: "assert.equal(d.userId, undefined)" },
@@ -43,7 +44,7 @@ function checkCadastroEvidence(entry: { id: string; ref: string; assertion: stri
 }
 
 test("T-07A-CAD referências nominais resolvem para asserções; referência ausente é recusada", () => {
-  uniqueExact(cadastroEvidence.map(({ id }) => id), ["usuarios-acesso-030", "E-049", "usuarios-acesso-031", "E-035", "usuarios-acesso-018", "E-068"]);
+  uniqueExact(cadastroEvidence.map(({ id }) => id), ["usuarios-acesso-029", "usuarios-acesso-030", "E-049", "usuarios-acesso-031", "E-035", "usuarios-acesso-018", "E-068"]);
   for (const entry of cadastroEvidence) checkCadastroEvidence(entry);
   assert.throws(() => checkCadastroEvidence({ ...cadastroEvidence[0], ref: "tests/inexistente.test.ts:1" }));
   assert.throws(() => checkCadastroEvidence({ ...cadastroEvidence[0], ref: "tests/leg-m09-03-registry-db.test.ts:174" }), /asserção ausente/);
