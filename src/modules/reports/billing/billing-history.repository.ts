@@ -7,6 +7,13 @@ import {
   legacyCivilDate,
   projectHistoricalBillingRecord,
 } from "./billing-history.adapter.js";
+import {
+  historicalServiceMapOrigin,
+  historicalServiceReferences,
+  resolveHistoricalServiceMap,
+  type HistoricalServiceOrigin,
+  type HistoricalServiceResolution,
+} from "./billing-service-history-map.js";
 import type { BillingVehiclesQuery } from "./billing.validators.js";
 import type { HistoricalBillingRows } from "./billing.types.js";
 
@@ -135,4 +142,55 @@ export async function listHistoricalVehicleBilling(
 
 function archiveLabel(value: unknown): string | null {
   return typeof value === "string" ? value : null;
+}
+
+const serviceArchiveSelect = {
+  source_table: true, source_key: true, payload_schema_version: true, payload: true,
+} satisfies Prisma.HistoricalRecordSelect;
+
+/** Nominal lookup for an already selected historical vehicle item. */
+export async function readHistoricalServiceMap(
+  client: PrismaClient,
+  origin: HistoricalServiceOrigin,
+  archivedVehicleItemKey: string,
+): Promise<HistoricalServiceResolution> {
+  return withTenantRls<HistoricalServiceResolution>(client, origin.tenant_id, async (tx) => {
+    const item = await tx.historicalRecord.findFirst({
+      where: { ...origin, source_table: "veiculos_itens", source_key: archivedVehicleItemKey },
+      select: serviceArchiveSelect,
+    });
+    if (!item) return { kind: "pending_review", reason: "item_missing" };
+    const refs = historicalServiceReferences(item);
+    if (!refs) return { kind: "pending_review", reason: "item_mismatch" };
+
+    const sources = await tx.historicalRecord.findMany({
+      where: {
+        ...origin,
+        OR: [
+          { source_table: "itens_planilha_setor", source_key: refs.sector.archivedKey },
+          { source_table: "itens_planilha", source_key: refs.catalog.archivedKey },
+        ],
+      },
+      select: serviceArchiveSelect,
+    });
+    const maps = await tx.legacyRecordMap.findMany({
+      where: historicalServiceMapOrigin(origin, refs.catalog.key),
+      select: {
+        tenant_id: true, source_system: true, source_table: true, source_key: true,
+        target_model: true, target_id: true, relation_type: true,
+      },
+      take: 2,
+    });
+    const result = resolveHistoricalServiceMap(origin, {
+      item,
+      sectors: sources.filter(({ source_table }) => source_table === "itens_planilha_setor"),
+      catalogs: sources.filter(({ source_table }) => source_table === "itens_planilha"),
+    }, maps);
+    if (result.kind === "pending_review") return result;
+    const target = await tx.serviceCatalog.findFirst({
+      where: { tenant_id: origin.tenant_id, id: result.serviceId },
+      select: { id: true },
+    });
+    return target ? result : { kind: "pending_review", reason: "target_missing" };
+  });
 }
