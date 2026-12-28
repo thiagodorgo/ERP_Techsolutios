@@ -149,16 +149,6 @@
       "vazio",
       "erro"
     ],
-    "/cadastros/servicos": [
-      "header-ausente",
-      "header-proprio",
-      "acoes-na-linha",
-      "sem-acesso",
-      "desatualizado",
-      "vazio",
-      "erro",
-      "lista-sem-detalhe"
-    ],
     "/cadastros/filiais": [
       "header-ausente",
       "header-proprio",
@@ -218,26 +208,6 @@
       "desatualizado",
       "vazio",
       "erro"
-    ],
-    "/fleet/statement": [
-      "header-ausente",
-      "header-proprio",
-      "acoes-na-linha",
-      "sem-acesso",
-      "desatualizado",
-      "vazio",
-      "erro",
-      "lista-sem-detalhe"
-    ],
-    "/fleet/statement/:operatorProfileId": [
-      "header-ausente",
-      "header-proprio",
-      "acoes-na-linha",
-      "sem-acesso",
-      "desatualizado",
-      "vazio",
-      "erro",
-      "lista-sem-detalhe"
     ],
     "/inventory": [
       "header-ausente",

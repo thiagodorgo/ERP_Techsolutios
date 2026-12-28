@@ -491,7 +491,9 @@ function ProjectionBlock({ statement }: { readonly statement: ChargeStatementVie
       <strong>Simulação de retirada</strong>
       {statement.projectionBlocked ? (
         <Alert title="Simulação indisponível" tone="warning">
-          Não há tarifa vigente para projetar as diárias. Nada foi gravado.
+          {statement.projectionBlockedBy === "no_daily_service"
+            ? "O perfil do convênio está sem serviço de diária. Nada foi gravado."
+            : "Não há tarifa vigente para projetar as diárias. Nada foi gravado."}
         </Alert>
       ) : (
         <>

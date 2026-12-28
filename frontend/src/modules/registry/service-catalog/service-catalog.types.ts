@@ -38,6 +38,8 @@ export type ServiceCatalogData = {
   readonly hasActiveCustodyLink: boolean;
   readonly source: ServiceCatalogSource;
   readonly fallbackReason?: string;
+  // O servidor recusou a leitura (401/403), o que é diferente de uma queda de rede.
+  readonly refused?: boolean;
 };
 
 export type ServiceCatalogStatusFilter = "all" | "active" | "inactive";
