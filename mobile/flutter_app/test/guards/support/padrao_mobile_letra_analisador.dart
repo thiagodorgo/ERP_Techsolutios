@@ -15,13 +15,66 @@ class OcorrenciaLetra {
 
 List<OcorrenciaLetra> analisarLetra(String fonte) {
   final resultado = parseString(content: fonte, throwIfDiagnostics: false);
-  final visitante = _VisitanteLetra(resultado.lineInfo);
+  final constantes = _ConstantesMiudas();
+  resultado.unit.accept(constantes);
+  final visitante = _VisitanteLetra(
+    resultado.lineInfo,
+    constantes.nomes,
+    constantes.numericas,
+  );
   resultado.unit.accept(visitante);
   return visitante.ocorrencias;
 }
 
+class _Numeros extends RecursiveAstVisitor<void> {
+  bool menorQueDoze = false;
+  bool temNumero = false;
+
+  @override
+  void visitPrefixExpression(PrefixExpression node) {
+    if (node.operator.lexeme == '-' &&
+        (node.operand is IntegerLiteral || node.operand is DoubleLiteral)) {
+      menorQueDoze = true;
+    }
+    super.visitPrefixExpression(node);
+  }
+
+  @override
+  void visitIntegerLiteral(IntegerLiteral node) {
+    temNumero = true;
+    if (node.value != null && node.value! < 12) menorQueDoze = true;
+  }
+
+  @override
+  void visitDoubleLiteral(DoubleLiteral node) {
+    temNumero = true;
+    if (node.value < 12) menorQueDoze = true;
+  }
+}
+
+class _ConstantesMiudas extends RecursiveAstVisitor<void> {
+  final nomes = <String>{};
+  final numericas = <String>{};
+
+  @override
+  void visitVariableDeclarationList(VariableDeclarationList node) {
+    if (node.isConst) {
+      for (final variavel in node.variables) {
+        final numeros = _Numeros();
+        variavel.initializer?.accept(numeros);
+        if (numeros.menorQueDoze) nomes.add(variavel.name.lexeme);
+        if (numeros.temNumero) numericas.add(variavel.name.lexeme);
+      }
+    }
+    super.visitVariableDeclarationList(node);
+  }
+}
+
 class _VisitanteLetra extends RecursiveAstVisitor<void> {
-  _VisitanteLetra(this.linhas);
+  _VisitanteLetra(this.linhas, this.constantesMiudas, this.constantesNumericas);
+
+  final Set<String> constantesMiudas;
+  final Set<String> constantesNumericas;
 
   final LineInfo linhas;
   final ocorrencias = <OcorrenciaLetra>[];
@@ -54,7 +107,59 @@ class _VisitanteLetra extends RecursiveAstVisitor<void> {
         );
       }
     }
+    if (node.parent is ArgumentList && node.name.label.name == 'fontSize') {
+      final numeros = _Numeros();
+      node.expression.accept(numeros);
+      final valor = node.expression;
+      if (numeros.menorQueDoze ||
+          (valor is SimpleIdentifier &&
+              constantesMiudas.contains(valor.name))) {
+        ocorrencias.add(
+          OcorrenciaLetra(linhas.getLocation(node.offset).lineNumber, 'L3'),
+        );
+      }
+    }
+    if (node.parent is ArgumentList &&
+        node.name.label.name == 'textScaleFactor') {
+      final numeros = _Numeros();
+      node.expression.accept(numeros);
+      if (numeros.temNumero ||
+          (node.expression is SimpleIdentifier &&
+              constantesNumericas.contains(
+                (node.expression as SimpleIdentifier).name,
+              ))) {
+        ocorrencias.add(
+          OcorrenciaLetra(linhas.getLocation(node.offset).lineNumber, 'L4'),
+        );
+      }
+    }
     super.visitNamedExpression(node);
+  }
+
+  @override
+  void visitPrefixedIdentifier(PrefixedIdentifier node) {
+    if (node.prefix.name == 'TextScaler' &&
+        node.identifier.name == 'noScaling') {
+      ocorrencias.add(
+        OcorrenciaLetra(linhas.getLocation(node.offset).lineNumber, 'L4'),
+      );
+    }
+    super.visitPrefixedIdentifier(node);
+  }
+
+  @override
+  void visitMethodInvocation(MethodInvocation node) {
+    if (node.target?.toSource() == 'TextScaler' &&
+        node.methodName.name == 'linear') {
+      final numeros = _Numeros();
+      node.argumentList.accept(numeros);
+      if (numeros.temNumero) {
+        ocorrencias.add(
+          OcorrenciaLetra(linhas.getLocation(node.offset).lineNumber, 'L4'),
+        );
+      }
+    }
+    super.visitMethodInvocation(node);
   }
 
   @override
