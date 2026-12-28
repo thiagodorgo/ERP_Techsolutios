@@ -475,6 +475,7 @@ export const YARD_AREAS: readonly YardArea[] = [
     "POST /impound-processes/:processId/documents",
     "GET /impound-processes/:processId/documents/:documentId",
     "GET /impound-processes/:processId/documents/:documentId/versions",
+    "GET /impound-processes/:processId/documents/:documentId/versions/:version",
     "POST /impound-processes/:processId/documents/:documentId/versions",
     "GET /impound-processes/:processId/qr-label",
     "GET /impound-qr/:code",
@@ -553,6 +554,13 @@ export const YARD_AREAS: readonly YardArea[] = [
     evidence: "tests/leilao-vistoria-antiga-db.test.ts",
   }, [
     "POST /impound-processes/:processId/legacy-inspection-confirmation",
+  ]),
+  ...area({
+    area: "vistoria-do-processo", class: "SEPARA", owner: null,
+    reach: ["impound:read"],
+    evidence: "tests/leilao-vistoria-antiga-db.test.ts",
+  }, [
+    "GET /impound-processes/:processId/legacy-inspection-confirmation",
   ]),
   // As fotos do sistema antigo no processo (B-LEILAO-ENVIO-E-RETORNO FA1): o recorte é o do processo.
   ...area({
@@ -1406,6 +1414,7 @@ export const YARD_AREAS: readonly YardArea[] = [
     "GET /tenant-settings/:key",
     "PUT /tenant-settings/:key",
     "GET /billing/subscription",
+    "GET /billing/subscription/additional-services",
     "GET /reports/scopes",
     "GET /tenant/checklist-components",
     "GET /tenant/checklists",

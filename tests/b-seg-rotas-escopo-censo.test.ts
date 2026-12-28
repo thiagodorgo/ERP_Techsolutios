@@ -112,6 +112,11 @@ test("SEG-ROTAS C03 · forma por classe, âncora PATIO, NA PLATAFORMA só em cam
     motivo: "SESSAO_PROPRIA: telefone do usuário da sessão",
   });
   const rotasPatioDosTrens = [
+    // Y: versão exata do documento, confirmação da vistoria antiga, edital mensal em PDF e conferência da diferença do caixa.
+    "GET /api/v1/impound-processes/:processId/documents/:documentId/versions/:version",
+    "GET /api/v1/impound-processes/:processId/legacy-inspection-confirmation",
+    "GET /api/v1/reports/notification-edicts/monthly/pdf",
+    "POST /api/v1/yard-cash-sessions/:cashSessionId/review",
     // Y: motivo da recepção pendente, no alcance de pátio do processo.
     "POST /api/v1/impound-processes/:processId/reception-pending",
     "POST /api/v1/impound-processes/:processId/online-payment/requery",

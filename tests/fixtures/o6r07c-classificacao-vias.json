@@ -379,6 +379,10 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/billing/subscription/additional-services": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/branches": {
   "classe": "LEITURA",
   "n": 1
@@ -855,6 +859,10 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/impound-processes/:processId/documents/:documentId/versions/:version": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/impound-processes/:processId/entry-charge-options": {
   "classe": "LEITURA",
   "n": 1
@@ -908,6 +916,10 @@
   "n": 1
  },
  "ROTA GET /api/v1/impound-processes/:processId/issuing-letterhead": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/impound-processes/:processId/legacy-inspection-confirmation": {
   "classe": "LEITURA",
   "n": 1
  },
@@ -1399,6 +1411,10 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/platform/billing/additional-services": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/platform/billing/credits": {
   "classe": "LEITURA",
   "n": 1
@@ -1676,6 +1692,10 @@
   "n": 1
  },
  "ROTA GET /api/v1/reports/notification-edicts/monthly": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/reports/notification-edicts/monthly/pdf": {
   "classe": "LEITURA",
   "n": 1
  },
@@ -2196,6 +2216,10 @@
   "n": 1
  },
  "ROTA PATCH /api/v1/parties/:partyId/address": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA PATCH /api/v1/platform/billing/additional-services/:code": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
@@ -3395,6 +3419,10 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA POST /api/v1/platform/billing/additional-services": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
  "ROTA POST /api/v1/platform/billing/credits/:creditId/apply": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
@@ -3764,6 +3792,10 @@
   "n": 1
  },
  "ROTA POST /api/v1/yard-cash-sessions/:cashSessionId/close": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/yard-cash-sessions/:cashSessionId/review": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
