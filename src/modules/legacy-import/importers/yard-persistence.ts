@@ -4,7 +4,7 @@ import { assertCreationRequirements, creationRequirementMissing } from "../../cr
 import { createYardInTransaction } from "../../yard/yard-prisma.repository.js";
 import { YardError } from "../../yard/yard.types.js";
 import { normalizeLegacySourceKey } from "../dictionaries/dictionary.js";
-import { PrismaLegacyImportRepository } from "../legacy-import-prisma.repository.js";
+import { PrismaLegacyImportRepository, type GuardLegacyImportBatchCreation } from "../legacy-import-prisma.repository.js";
 import type { ProjectLegacyYardsInput } from "../legacy-import.types.js";
 import { projectYardCreation, type LegacyYardCreationDecision } from "./yard-creation.js";
 import { persistYardHold } from "./yard-hold.js";
@@ -117,8 +117,13 @@ export async function persistLegacyYardCreation(
 }
 
 /** Compõe a carga de virada com o projetor de pátios e a transação do repositório. */
-export function createPrismaLegacyImportRepositoryWithYards(client: PrismaClient): PrismaLegacyImportRepository {
-  return new PrismaLegacyImportRepository(client, undefined, undefined, undefined, undefined, persistLegacyYards);
+export function createPrismaLegacyImportRepositoryWithYards(
+  client: PrismaClient,
+  guardBatchCreation?: GuardLegacyImportBatchCreation,
+): PrismaLegacyImportRepository {
+  return new PrismaLegacyImportRepository(
+    client, undefined, undefined, undefined, undefined, persistLegacyYards, undefined, guardBatchCreation,
+  );
 }
 
 async function persistLegacyYards(

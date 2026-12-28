@@ -216,6 +216,12 @@ type LegacyYardWriter = (
   input: ProjectLegacyYardsInput,
 ) => Promise<ReadonlyMap<string, string | null>>;
 
+export type GuardLegacyImportBatchCreation = (
+  tx: Prisma.TransactionClient,
+  tenantId: string,
+  input: CreateLegacyImportBatchInput,
+) => Promise<void>;
+
 export class PrismaLegacyImportRepository implements LegacyImportRepository {
   readonly projectYards?: LegacyImportRepository["projectYards"];
 
@@ -227,6 +233,7 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
     private readonly legacySaleWriter: LegacySaleWriter = applyLegacySaleTx,
     yardWriter?: LegacyYardWriter,
     readonly m04ProveSource?: M04ProveSource,
+    private readonly guardBatchCreation?: GuardLegacyImportBatchCreation,
   ) {
     if (yardWriter) {
       this.projectYards = (tenantId, input, lease) => this.writeYards(tenantId, input, lease, yardWriter);
@@ -262,6 +269,7 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
   ): Promise<{ readonly batch: LegacyImportBatch; readonly lease: LegacyImportLeaseIdentity }> {
     assertIdentity(input);
     return withTenantRls(this.client, tenantId, async (tx) => {
+      await this.guardBatchCreation?.(tx, tenantId, input);
       const created = await tx.legacyImportBatch.create({
         data: {
           tenant_id: tenantId,

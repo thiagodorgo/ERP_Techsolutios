@@ -1,6 +1,7 @@
 import { Router, type NextFunction, type Request, type Response } from "express";
 
 import { getAuthenticatedActor } from "../auth/middleware/authenticated-actor.middleware.js";
+import type { AuthenticatedActor as SessionActor } from "../auth/types/auth.types.js";
 import {
   createPersistentRbacContextMiddleware,
   type PersistentAuthorizationResolver,
@@ -11,10 +12,11 @@ import { handleAsyncRoute } from "../core-saas/routes/http.js";
 import type { AuthenticatedActor } from "../core-saas/types/core-saas.types.js";
 import { parseLegacyImportRunInput, type LegacyImportRunInput } from "./legacy-import-run-input.js";
 
-type LegacyImportRunOperation = (
+export type LegacyImportRunOperation = (
   actor: AuthenticatedActor,
   body: LegacyImportRunInput,
   response: Response,
+  session: SessionActor,
 ) => void | Promise<void>;
 
 type LegacyImportRunRouterOptions = {
@@ -66,8 +68,9 @@ export function createLegacyImportRunRouter(
     requireLegacyImportRun,
     handleAsyncRoute(async (request, response) => {
       const actor = requireTenantContext(request);
+      const session = getAuthenticatedActor(request)!;
       const input = parseLegacyImportRunInput(request.body);
-      await run(actor, input, response);
+      await run(actor, input, response, session);
     }),
   );
   return router;

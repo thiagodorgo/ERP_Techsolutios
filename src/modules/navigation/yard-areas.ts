@@ -63,6 +63,8 @@ export const YARD_AREAS: readonly YardArea[] = [
   // B-CADASTROS-COMPLETOS F1 (R0) — o registro de critérios de criação é configuração da organização, sem pátio
   // e sem segredo; a mesma lista para qualquer sessão da organização. A linha de yard-areas era da F10e no plano;
   // antecipada aqui porque F1 monta a rota e `b-deploy-trava-area.test.ts` exige a classe de toda rota montada.
+  { method: "POST", pattern: "/legacy-import/run", area: "carga-do-antigo-da-organizacao", class: "DA_ORGANIZACAO",
+    owner: null, reach: ["legacy_import:run", "platform:legacy-import:run"], evidence: null },
   { method: "GET", pattern: "/creation-requirements", area: "criterios-de-criacao", class: "DA_ORGANIZACAO",
     owner: null, reach: ANY_SIGNED_IN, evidence: null },
 
