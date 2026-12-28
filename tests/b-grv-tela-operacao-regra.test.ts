@@ -365,6 +365,8 @@ test("T-TOP-04 nome literal não casa com parâmetro e nenhuma rota fica solta",
     "GET /api/v1/impound-processes/exit-aggregates": "patios.judicialRemovals,patios.otherDestinations",
     "GET /api/v1/impound-processes/yard-transfers": "patios.processes",
     "GET /api/v1/impound-processes/:processId/yard-transfer-options": "patios.processDetail",
+    // Confirmação da vistoria antiga: lida pela lista e pelo detalhe do processo.
+    "GET /api/v1/impound-processes/:processId/legacy-inspection-confirmation": "patios.processDetail,patios.processes",
     "GET /api/v1/auction-pickups": "patios.auctions",
     "GET /api/v1/impound-processes/:processId/inspection": "patios.processDetail,patios.processes,patios.yardDetail",
     "GET /api/v1/impound-processes/:processId/inspection/suggestion": "patios.processDetail,patios.yardDetail",

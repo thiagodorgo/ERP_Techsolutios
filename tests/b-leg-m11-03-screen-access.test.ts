@@ -23,6 +23,8 @@ const PUBLIC_OR_REDIRECT_ROUTES = new Set([
   "/minhas-configuracoes", // B-CONFIGURACOES-USUARIO: a conta da própria pessoa, todo usuário autenticado, sem chave de tela
   "/platform/minhas-configuracoes", // idem, no console da plataforma
   "/patios",
+  // B-PATIO-ETIQUETA-QR: só resolve o código e redireciona ao dossiê (replace), que tem a chave dele; a rota exige impound:read.
+  "/patios/processos/qr/:code",
   "/finance/charges",
   "/finance/payments",
   "/cadastros/centros-de-custo", // D-DONO-2012-UMA-TELA-CENTRO-DE-CUSTO: redireciona para a tela única

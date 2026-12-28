@@ -112,6 +112,13 @@ test("SEG-ROTAS C03 · forma por classe, âncora PATIO, NA PLATAFORMA só em cam
     motivo: "SESSAO_PROPRIA: telefone do usuário da sessão",
   });
   const rotasPatioDosTrens = [
+    // Y: provedor por pátio; leitura e troca só no alcance de quem pede (tests/b-prov-f3-assignments-db.test.ts).
+    "GET /api/v1/provider-assignments",
+    "POST /api/v1/provider-assignments",
+    "POST /api/v1/provider-assignments/end",
+    // Y: tomada do chamado pelo motorista (B-LEG-M09-04c), no alcance efetivo lido na transação.
+    "GET /api/v1/authority-removals/claims",
+    "POST /api/v1/authority-removals/:callId/claim",
     // Y: versão exata do documento, confirmação da vistoria antiga, edital mensal em PDF e conferência da diferença do caixa.
     "GET /api/v1/impound-processes/:processId/documents/:documentId/versions/:version",
     "GET /api/v1/impound-processes/:processId/legacy-inspection-confirmation",

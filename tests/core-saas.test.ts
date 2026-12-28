@@ -138,6 +138,7 @@ const CHAVES_ADMIN_BLOQUEADAS = [
   "payouts:reconcile", // B-LEG-M05-05 (decisoes-dono.md:1217): só administrador da organização e financeiro
   "screen:patios.yardPayoutRules", // B-LEG-M05-10: a seção do repasse segue as duas chaves acima
   "impound:notice_edict", // B-LEG-M05-07 (decisoes-dono.md:2996): o edital mensal é da organização
+  "work_orders:claim", // B-LEG-M09-04c: tomar o chamado é só do motorista (field_technician), nunca de administrador
   // B-SEG-PERM-NOVA-BLOQUEADA (decisoes-dono.md:1206) — reverse sai de super_admin e platform_admin (trem 20/12: a chave
   // já está na lista acima, pelo B-J4 #979; uma entrada só, senão a conta de bloqueadas fica com uma a mais).
 ];
@@ -187,6 +188,7 @@ test("mantem catalogo de permissoes integro", () => {
     "authority_removals:read",
     "authority_removals:receive",
     "impound:notice_edict", // B-LEG-M05-07
+    "work_orders:claim", // B-LEG-M09-04c
     "screen:reports.billing", // B-LEG-M13-04
     "screen:patios.yardPayoutRules", // B-LEG-M05-10
     "payouts:reconcile", // B-LEG-M05-05
