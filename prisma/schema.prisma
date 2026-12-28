@@ -4976,6 +4976,7 @@ model Yard {
   tow_drivers        TowDriver[]
   vehicles           Vehicle[]
   // B-LEG-M09-01 — pátio padrão de uma unidade da autoridade (FK composta no filho).
+  authority_unit_yards AuthorityUnitYard[]
   authority_units    AuthorityUnit[]
   fiscal_tax_rules     FiscalTaxRule[]
   payout_recipients    PayoutRecipient[]
@@ -9336,6 +9337,7 @@ model AuthorityUnit {
   parent_unit  AuthorityUnit?        @relation("AuthorityUnitParent", fields: [tenant_id, parent_unit_id], references: [tenant_id, id], onDelete: Restrict)
   child_units  AuthorityUnit[]       @relation("AuthorityUnitParent")
   default_yard Yard?                 @relation(fields: [tenant_id, default_yard_id], references: [tenant_id, id], onDelete: Restrict)
+  yard_links   AuthorityUnitYard[]
   credentials  AuthorityCredential[]
   removal_requests AuthorityRemovalRequest[]
   work_orders  WorkOrder[]
@@ -9349,6 +9351,23 @@ model AuthorityUnit {
   @@map("authority_units")
 }
 
+model AuthorityUnitYard {
+  tenant_id  String   @db.Uuid
+  unit_id    String   @db.Uuid
+  yard_id    String   @db.Uuid
+  is_active  Boolean  @default(true)
+  created_by String?  @db.Uuid
+  updated_by String?  @db.Uuid
+  created_at DateTime @default(now()) @db.Timestamptz(6)
+  updated_at DateTime @default(now()) @updatedAt @db.Timestamptz(6)
+
+  unit AuthorityUnit @relation(fields: [tenant_id, unit_id], references: [tenant_id, id], onDelete: Restrict, onUpdate: Cascade, map: "authority_unit_yards_tenant_unit_fkey")
+  yard Yard @relation(fields: [tenant_id, yard_id], references: [tenant_id, id], onDelete: Restrict, onUpdate: Cascade, map: "authority_unit_yards_tenant_yard_fkey")
+
+  @@unique([tenant_id, unit_id, yard_id], map: "authority_unit_yards_tenant_unit_yard_key")
+  @@index([tenant_id, yard_id], map: "authority_unit_yards_tenant_yard_idx")
+  @@map("authority_unit_yards")
+}
 // B-LEG-M09-01 — veículo/reboque de PRESTADOR terceirizado (não é frota própria). Placa normalizada
 // (maiúsculas, alfanumérica) só no campo operacional; o original permanece no acervo e no mapa de origem.
 // kind = lista fechada com os 8 tipos medidos do sistema velho (CHECK na migração). supplier_id nullable:
