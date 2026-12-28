@@ -80,7 +80,7 @@ const cases = [
   { name: "histórico bloqueado", input: decision({ row: { us_status: "N" } }), status: "blocked_historical" },
   { name: "revisão de autoridade", input: decision({ row: { us_autoridade: "42" }, hasActivity: false }), status: "authority_review", reason: "authority_without_recent_proof" },
   { name: "M11 histórico bloqueado", input: decision({ row: { us_status: "N" } }), target: null, status: "blocked_historical" },
-  { name: "M11 revisão de autoridade", input: decision({ row: { us_autoridade: "42" }, hasActivity: false }), target: null, status: "authority_review" },
+  { name: "M11 revisão de autoridade", input: decision({ row: { us_autoridade: "42" }, hasActivity: false }), target: null, status: "authority_review", reason: "authority_without_recent_proof" },
 ] as const;
 
 for (const scenario of cases) {
@@ -533,7 +533,9 @@ for (const m11 of m11Cases) {
             const saved = await store.persist(id, input);
             const openReview = [...expectedIssues.values()].find(({ row, state }) =>
               state === "open" && isAuthorityReason(row[5]));
-            if (openReview) {
+            if (openReview && id === "common" && expectedM11?.status === "authority_review") {
+              assert.deepEqual(saved, isolatedM11);
+            } else if (openReview) {
               assert.deepEqual(saved, {
                 import_batch_id: openReview.row[0],
                 status: "authority_review",
@@ -544,6 +546,9 @@ for (const m11 of m11Cases) {
             } else if (id === "common") {
               assert.deepEqual(saved, isolatedM11, "M11 deve decidir como na execução isolada");
               expectedM11 = isolatedM11;
+              if (isolatedM11?.status === "authority_review") {
+                expectedIssues.set(id, { row: expectedIssue(id, input.sourceKey, isolatedM11.reason), state: "open" });
+              }
               if (isolatedM11?.user_id) {
                 userId = isolatedM11.user_id;
                 hasUserMap = true;
@@ -880,3 +885,49 @@ for (const lot of ["common", "yard-b"]) {
     });
   }
 }
+
+for (const order of [["common", "yard-a"], ["yard-a", "common"], ["common", "yard-a", "common", "yard-a"]]) {
+  for (const closure of ["ausente", "completa", "incompleta", "genérica"]) {
+    test(`J1-2 08:11 · ${order.join(" → ")} · decisão ${closure}`, async () => {
+      const store = reconciliationStore();
+      const origin = decision();
+      const authority = { ...origin, status: "authority_review" as const, reason: "authority_without_recent_proof" };
+      for (const batch of order) {
+        assert.equal((await store.persist(batch, authority))?.status, "authority_review");
+        assert.deepEqual(issueRows(store.issues), [expectedIssue(order[0]!, origin.sourceKey, authority.reason)]);
+      }
+      const issue = store.issues[0]!;
+      assert.equal(issue.state, "open");
+      if (closure !== "ausente") {
+        const date = new Date();
+        Object.assign(issue, { state: "resolved", resolved_by: "reviewer", resolved_at: date });
+        const record = reviewMetadata(origin, date);
+        if (closure === "incompleta") record.permissions.pop();
+        seedPermissionReview(store, closure === "genérica" ? undefined : record);
+      }
+      const before = structuredClone(store.issues);
+      const approved = closure === "completa";
+      for (let run = 0; run < 2; run++) {
+        const outcome = await store.persist("yard-b", origin);
+        assert.equal(outcome?.status, approved ? "awaiting_invitation" : "authority_review");
+        assert.equal(store.users.length, approved ? 1 : 0);
+        assert.equal(store.maps.includes("User"), approved);
+        assert.deepEqual(store.issues, before);
+      }
+    });
+  }
+}
+
+test("J1-2 08:11 · virada recupera revisão M11 legada sem fila", async () => {
+  const store = reconciliationStore();
+  const origin = decision();
+  const authority = { ...origin, status: "authority_review" as const, reason: "authority_without_recent_proof" };
+  await store.persist("common", authority);
+  store.issues.splice(0);
+  for (const lot of ["yard-a", "yard-a", "yard-b"]) {
+    assert.equal((await store.persist(lot, origin))?.status, "authority_review");
+    assert.deepEqual(issueRows(store.issues), [expectedIssue("common", origin.sourceKey, authority.reason)]);
+    assert.equal(store.issues[0]?.state, "open");
+    assert.deepEqual(store.users, []);
+  }
+});

@@ -59,8 +59,11 @@ export class PrismaLegacyUserReconciliationRepository {
         where: { tenant_id: tenantId, source_system: LEGACY_ARCHIVE_SOURCE_SYSTEM, source_table: "usuarios", source_key: input.decision.sourceKey },
       });
       if (cutover) return persistCutoverUser(tx, tenantId, input, existing);
-      const review = await findBlockingUserReview(tx, tenantId, input);
-      if (review) return review;
+      const review = await findBlockingUserReview(tx, tenantId, input, existing);
+      if (review) {
+        if (existing?.status === "authority_review" && existing.import_batch_id === review.import_batch_id) return existing;
+        return review;
+      }
       // O M11 reaproveita apenas a chave de uma virada antiga sem usuário vinculado.
       if (existing && (existing.user_id !== null || !(await isCutoverBatch(tx, tenantId, existing.import_batch_id)))) return existing;
 
@@ -84,6 +87,7 @@ export class PrismaLegacyUserReconciliationRepository {
         created_by: input.actorUserId ?? null,
         updated_by: input.actorUserId ?? null,
       };
+      if (status === "authority_review") await ensureAuthorityIssue(tx, tenantId, input, input.importBatchId, reason);
       if (existing) {
         return tx.legacyUserReconciliation.update({
           where: { tenant_id_id: { tenant_id: tenantId, id: existing.id } },
@@ -128,12 +132,9 @@ async function persistCutoverUser(
   const saved = receipt ? cutoverReceipt.parse(receipt.metadata) : null;
   if (saved && saved.fingerprint !== fingerprint) throw new Error("legacy_user_cutover_replay_divergence");
 
-  const review = await findBlockingUserReview(tx, tenantId, input);
+  const review = await findBlockingUserReview(tx, tenantId, input, reconciliation);
   if (review) return review;
   if (saved) return saved.result;
-  if (reconciliation?.status === "authority_review") {
-    return authorityReviewResult(reconciliation.import_batch_id, reconciliation.reason);
-  }
 
   const mapOrigin = {
     tenant_id: tenantId,
@@ -320,10 +321,28 @@ function cutoverHoldKey(tenantId: string, input: PersistLegacyUserDecisionInput)
   } as const;
 }
 
+async function ensureAuthorityIssue(
+  tx: Prisma.TransactionClient,
+  tenantId: string,
+  input: PersistLegacyUserDecisionInput,
+  importBatchId: string,
+  reason: string,
+) {
+  const key = cutoverHoldKey(tenantId, input);
+  await upsertLegacyImportIssuePreservingReasons(tx, {
+    tenantId, importBatchId, actorUserId: input.actorUserId,
+    issue: {
+      sourceTable: key.source_table, sourceKeyRef: key.source_key_ref,
+      issueCode: key.issue_code, severity: "review", reason,
+    },
+  });
+}
+
 async function findBlockingUserReview(
   tx: Prisma.TransactionClient,
   tenantId: string,
   input: PersistLegacyUserDecisionInput,
+  existing: LegacyUserReconciliation | null,
 ): Promise<CutoverUserResult | null> {
   const { sourceKey, normalizedEmail, historicalPayload } = input.decision;
   const sourceRef = cutoverHoldKey(tenantId, input).source_key_ref;
@@ -376,6 +395,12 @@ async function findBlockingUserReview(
     ORDER BY i.created_at, i.id
     FOR UPDATE OF i
   `;
+  // Uma reconciliação M11 antiga pode anteceder a criação da fila de decisão.
+  // Uma ficha já decidida também é evidência: valide-a antes de pedir outra revisão.
+  if (existing?.status === "authority_review" && !reviews.some((row) => row.source_key_ref === sourceRef)) {
+    await ensureAuthorityIssue(tx, tenantId, input, existing.import_batch_id, existing.reason);
+    return authorityReviewResult(existing.import_batch_id, existing.reason);
+  }
   const recordedReview = z.intersection(legacyUserPermissionReview, z.object({
     source_key_ref: z.string(),
     decided_at: z.string(),
