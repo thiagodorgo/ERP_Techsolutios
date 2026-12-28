@@ -1,5 +1,10 @@
 import type { JobEnvelope, JobName, JobPayload } from "./job.types.js";
 import {
+  createNationalNfseDispatchJobHandler,
+  NATIONAL_NFSE_DISPATCH_JOB_NAME,
+  type NationalNfseDispatchPorts,
+} from "../../modules/fiscal/national-nfse-dispatch.job.js";
+import {
   createNationalNfseRefreshJobHandler,
   NATIONAL_NFSE_REFRESH_JOB_NAME,
   type NationalNfseRefreshPorts,
@@ -52,7 +57,10 @@ export function resetDefaultJobRegistryForTests(): void {
   defaultRegistry = undefined;
 }
 
-export function createDefaultJobRegistry(nationalNfseRefresh?: NationalNfseRefreshPorts): JobRegistry {
+export function createDefaultJobRegistry(
+  nationalNfseRefresh?: NationalNfseRefreshPorts,
+  nationalNfseDispatch?: NationalNfseDispatchPorts,
+): JobRegistry {
   const registry = new JobRegistry();
 
   registry.register("aws-cur.import-cost-file", createAwsCurImportCostFileJobHandler());
@@ -99,6 +107,9 @@ export function createDefaultJobRegistry(nationalNfseRefresh?: NationalNfseRefre
   if (nationalNfseRefresh) {
     const refresh = createNationalNfseRefreshJobHandler(nationalNfseRefresh);
     registry.register(NATIONAL_NFSE_REFRESH_JOB_NAME, async () => { await refresh(); });
+  }
+  if (nationalNfseDispatch) {
+    registry.register(NATIONAL_NFSE_DISPATCH_JOB_NAME, createNationalNfseDispatchJobHandler(nationalNfseDispatch));
   }
 
   return registry;
