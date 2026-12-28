@@ -61,6 +61,11 @@ export type RepairPresentationDocumentSubject = {
   readonly version?: number;
   readonly dueAt: Date;
   readonly presentedAt?: Date;
+  readonly historicalActs?: readonly {
+    readonly kind: string;
+    readonly occurredAt: string | null;
+    readonly originLabel: string;
+  }[];
 };
 
 // B-LEG-M01-01b — retrato autoritativo do ato judicial para o termo. Derivado do ProcessExit(kind=JUDICIAL) +

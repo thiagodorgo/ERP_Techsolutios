@@ -103,8 +103,8 @@ type PresentationHistoryFacts = {
   readonly presentedAt: Date | null;
   readonly voidedAt: Date | null;
   readonly legacyNotified: boolean;
-  readonly legacyPresented: boolean;
-  readonly legacyVoided: boolean;
+  readonly legacyNotifiedAt: Date | null;
+  readonly legacyClosure: { readonly kind: "PRESENTED" | "VOIDED"; readonly occurredAt: Date | null } | null;
   readonly corrections: readonly { readonly occurredAt: Date; readonly dueAt: Date }[];
 };
 
@@ -112,16 +112,21 @@ function buildPresentationHistory(facts: PresentationHistoryFacts): PortalPresen
   const history: PortalPresentationHistoryItem[] = [];
   if (facts.createdAt) history.push({ type: "CREATED", occurredAt: facts.createdAt, state: "OPEN" });
   for (const { occurredAt, dueAt } of facts.corrections) {
-    const alreadyNotified = facts.legacyNotified || (facts.issuedAt !== null && facts.issuedAt <= occurredAt);
+    const alreadyNotified = (facts.legacyNotified && (!facts.legacyNotifiedAt || facts.legacyNotifiedAt <= occurredAt))
+      || (facts.issuedAt !== null && facts.issuedAt <= occurredAt);
     history.push({ type: "CORRECTED", occurredAt, state: alreadyNotified ? "NOTIFIED" : dueAt < occurredAt ? "OVERDUE" : "OPEN" });
   }
   if (facts.issued) history.push({ type: "NOTIFIED", occurredAt: facts.issuedAt, state: "NOTIFIED" });
-  else if (facts.legacyNotified) history.push({ type: "LEGACY_NOTIFIED", occurredAt: null, state: "NOTIFIED" });
-  if (facts.presentedAt) history.push({
-    type: facts.legacyPresented ? "LEGACY_PRESENTED" : "PRESENTED", occurredAt: facts.presentedAt, state: "PRESENTED",
+  else if (facts.legacyNotified) history.push({ type: "LEGACY_NOTIFIED", occurredAt: facts.legacyNotifiedAt, state: "NOTIFIED" });
+  if (facts.legacyClosure) history.push({
+    type: facts.legacyClosure.kind === "PRESENTED" ? "LEGACY_PRESENTED" : "LEGACY_VOIDED",
+    occurredAt: facts.legacyClosure.occurredAt, state: facts.legacyClosure.kind,
   });
-  if (facts.voidedAt) history.push({
-    type: facts.legacyVoided ? "LEGACY_VOIDED" : "VOIDED", occurredAt: facts.voidedAt, state: "VOIDED",
+  else if (facts.presentedAt) history.push({
+    type: "PRESENTED", occurredAt: facts.presentedAt, state: "PRESENTED",
+  });
+  else if (facts.voidedAt) history.push({
+    type: "VOIDED", occurredAt: facts.voidedAt, state: "VOIDED",
   });
   return history.sort((left, right) =>
     (left.occurredAt?.getTime() ?? Infinity) - (right.occurredAt?.getTime() ?? Infinity),
@@ -234,7 +239,7 @@ export class InMemoryAuthorityPortalQueueRepository implements AuthorityPortalQu
       history: includeHistory ? buildPresentationHistory({
         createdAt: row.createdAt, issued, issuedAt: evidence.notification?.issuedAt ?? null,
         presentedAt: row.presentedAt ?? null, voidedAt: row.voidedAt ?? null,
-        legacyNotified: false, legacyPresented: false, legacyVoided: false,
+        legacyNotified: false, legacyNotifiedAt: null, legacyClosure: null,
         corrections: evidence.versions.filter(version => version.kind === "CORRECTION").map(version => ({
           occurredAt: version.recordedAt, dueAt: new Date(version.snapshot.dueAt ?? row.dueAt),
         })),
@@ -268,8 +273,9 @@ type PrismaPresentationRow = {
   presented_at: Date | null;
   voided_at: Date | null;
   legacy_notified: boolean;
-  legacy_presented: boolean;
-  legacy_voided: boolean;
+  legacy_notified_at: string | null;
+  legacy_closure: "PRESENTED" | "VOIDED" | null;
+  legacy_closed_at: string | null;
   corrections: Array<{ occurredAt: string; dueAt: string }>;
 };
 
@@ -342,7 +348,12 @@ export class PrismaAuthorityPortalQueueRepository implements AuthorityPortalQueu
       history: includeHistory ? buildPresentationHistory({
         createdAt: row.created_at, issued: row.issued, issuedAt: row.issued_at,
         presentedAt: row.presented_at, voidedAt: row.voided_at,
-        legacyNotified: row.legacy_notified, legacyPresented: row.legacy_presented, legacyVoided: row.legacy_voided,
+        legacyNotified: row.legacy_notified,
+        legacyNotifiedAt: row.legacy_notified_at ? new Date(row.legacy_notified_at) : null,
+        legacyClosure: row.legacy_closure ? {
+          kind: row.legacy_closure,
+          occurredAt: row.legacy_closed_at ? new Date(row.legacy_closed_at) : null,
+        } : null,
         corrections: row.corrections.map(version => ({
           occurredAt: new Date(version.occurredAt), dueAt: new Date(version.dueAt),
         })),
@@ -357,8 +368,6 @@ export class PrismaAuthorityPortalQueueRepository implements AuthorityPortalQueu
   ): Promise<{ rows: PrismaPresentationRow[]; total: number }> {
     return withTenantRls(this.prismaClient, input.tenantId, async (tx) => {
       const unitIds = [...input.unitIds];
-      // A 08b persiste chave/hash na obrigação importada. Só o arquivo com esse vínculo confirma
-      // a declaração antiga. A consulta extrai os fatos necessários sem selecionar o payload.
       const result = await tx.$queryRaw<Array<({ presentation_id: null } | PrismaPresentationRow) & { total: bigint }>>`
         WITH params AS (
           SELECT ${input.tenantId}::uuid AS tenant_id, ${input.now}::timestamptz AS now_at,
@@ -370,20 +379,25 @@ export class PrismaAuthorityPortalQueueRepository implements AuthorityPortalQueu
             CASE WHEN pr.origin = 'MANUAL' THEN pr.created_at END AS created_at,
             pr.presented_at, pr.voided_at, n.issued_at, n.id IS NOT NULL AS issued,
             pr.presented_at IS NULL AND pr.voided_at IS NULL AND pr.due_at < params.now_at AS overdue,
-            COALESCE(btrim(archive.payload->>'ve_notificado', E' \t\r\n') = 'S'
-              OR lower(btrim(archive.payload->>'ve_status', E' \t\r\n')) = 'notificado', false) AS legacy_notified,
-            COALESCE(btrim(archive.payload->>'ve_apagado', E' \t\r\n') = 'S', false) AS legacy_voided,
-            COALESCE(lower(btrim(archive.payload->>'ve_status', E' \t\r\n')) = 'apresentado'
-              OR btrim(archive.payload->>'ve_data_apresentacao', E' \t\r\n') <> '', false) AS legacy_presented
+            notice_version.id IS NOT NULL AS legacy_notified,
+            notice_version.snapshot->>'notifiedAt' AS legacy_notified_at,
+            closure_version.snapshot->>'closure' AS legacy_closure,
+            CASE closure_version.snapshot->>'closure'
+              WHEN 'PRESENTED' THEN closure_version.snapshot->>'presentedAt'
+              WHEN 'VOIDED' THEN closure_version.snapshot->>'voidedAt'
+            END AS legacy_closed_at
           FROM impound_presentations pr
           JOIN params ON params.tenant_id = pr.tenant_id
           JOIN impound_processes p ON p.tenant_id = pr.tenant_id AND p.id = pr.process_id
           JOIN work_orders wo ON wo.tenant_id = p.tenant_id AND wo.id = p.service_order_id
           LEFT JOIN process_notifications n ON n.tenant_id = pr.tenant_id AND n.process_id = pr.process_id
             AND n.id = pr.notification_id AND n.kind = 'REPAIR_PRESENTATION_OVERDUE' AND n.status = 'ISSUED'
-          LEFT JOIN historical_records archive ON archive.tenant_id = pr.tenant_id
-            AND archive.source_table = 'veiculos_apresentar' AND archive.source_key = pr.legacy_source_key
-            AND archive.integrity_sha256 = pr.legacy_payload_hash AND pr.origin = 'LEGACY_IMPORT'
+          LEFT JOIN impound_presentation_versions notice_version ON notice_version.tenant_id = pr.tenant_id
+            AND notice_version.presentation_id = pr.id AND notice_version.id = pr.legacy_notice_version_id
+            AND notice_version.kind = 'LEGACY_IMPORT' AND notice_version.snapshot @> '{"notified":true}'
+          LEFT JOIN impound_presentation_versions closure_version ON closure_version.tenant_id = pr.tenant_id
+            AND closure_version.presentation_id = pr.id AND closure_version.id = pr.legacy_closure_version_id
+            AND closure_version.kind = 'LEGACY_IMPORT'
           WHERE (params.presentation_id IS NULL OR
             (pr.id = params.presentation_id AND pr.process_id = params.process_id))
         ),
@@ -418,7 +432,7 @@ export class PrismaAuthorityPortalQueueRepository implements AuthorityPortalQueu
         )
         SELECT counted.total, page.id AS presentation_id, page.process_id, page.vehicle_plate, page.due_at,
           page.state, page.overdue, page.created_at, page.issued, page.issued_at, page.presented_at, page.voided_at,
-          page.legacy_notified, page.legacy_presented, page.legacy_voided,
+          page.legacy_notified, page.legacy_notified_at, page.legacy_closure, page.legacy_closed_at,
           CASE WHEN ${includeHistory}::boolean THEN COALESCE((
             SELECT jsonb_agg(jsonb_build_object('occurredAt', v.recorded_at, 'dueAt', v.due_at) ORDER BY v.version)
             FROM impound_presentation_versions v
