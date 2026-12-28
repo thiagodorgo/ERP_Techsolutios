@@ -2,7 +2,7 @@ import type { FinanceApiContext } from "../entries/financial-entries.types";
 
 // B-SEG-FINANCEIRO-CARIMBO (F2) — tipos da tela "Sem pátio". Espelham o contrato de `/financial-yard-stamps`.
 
-export type YardStampsApiContext = FinanceApiContext;
+export type YardStampsApiContext = FinanceApiContext & { readonly onForbidden?: () => void };
 
 export type StampRecordType = "title" | "entry" | "cheque";
 export type StampOrigin = "manual_settlement" | "work_order_title" | "title_propagation" | "reversal" | "cheque_settlement";
