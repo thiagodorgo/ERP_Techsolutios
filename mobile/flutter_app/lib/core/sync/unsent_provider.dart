@@ -3,12 +3,26 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../features/checklists/data/checklist_repository.dart';
 import '../../features/expenses/data/expense_repository.dart';
 import '../../features/work_orders/data/work_order_repository.dart';
+import '../../features/work_orders/domain/work_order_models.dart';
 import '../auth/auth_notifier.dart';
+import '../evidence/evidence_upload_gate.dart';
 import 'auto_sync_coordinator.dart';
 import 'sync_models.dart';
 import 'sync_providers.dart';
 import 'sync_queue_repository.dart';
 import 'sync_user_scope.dart';
+
+/// Fotos antigas sem recibo ou sem dono identificado continuam na contagem.
+bool countWorkOrderPhotoForUser(
+  WorkOrderEvidence photo,
+  Iterable<SyncAction> actions,
+  String? userId,
+) {
+  final receipt = photoActionFor(photo, actions);
+  return receipt == null ||
+      (receipt.userId?.trim() ?? '').isEmpty ||
+      isOwnedBy(receipt, userId);
+}
 
 /// Tudo o que a pessoa da sessão ainda tem no aparelho para enviar na
 /// organização [tenantId]: as ações da fila (OS, despesas, vistorias…) e as
@@ -58,7 +72,8 @@ final unsentProvider =
         if (item.tenantId == tenantId &&
             item.localBlobRef != null &&
             item.uploadStatus != SyncStatus.synced &&
-            !refs.contains(item.localId)) {
+            !refs.contains(item.localId) &&
+            countWorkOrderPhotoForUser(item, all, userId)) {
           photos++;
         }
       }
