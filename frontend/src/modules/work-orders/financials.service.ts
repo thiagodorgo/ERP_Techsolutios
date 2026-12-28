@@ -137,7 +137,9 @@ export async function getWorkOrderInvoiceTitle(
 
 function adaptList(response: unknown): WorkOrderFinancialList {
   const record = asRecord(response);
-  const rawItems = Array.isArray(record.items) ? record.items : Array.isArray(record.data) ? record.data : [];
+  const rawItems = Array.isArray(record.items) ? record.items : Array.isArray(record.data) ? record.data : null;
+  // Resposta sem a lista é falha, nunca "sem valores lançados".
+  if (!rawItems) throw new Error("invalid_work_order_financials_response");
   const items = rawItems.map((item) => adaptItem(item)).filter((item): item is WorkOrderFinancialItem => item !== null);
   return {
     items,

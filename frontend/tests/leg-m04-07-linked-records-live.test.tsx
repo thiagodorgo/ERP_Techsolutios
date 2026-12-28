@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { button, calls, details, FINANCE, json, link, mount, plain, press, refuse, row, title, uuid, type Call } from "./helpers/finance-live";
+import { all, button, calls, details, FINANCE, json, link, mount, plain, press, refuse, row, title, uuid, type Call } from "./helpers/finance-live";
 
 // B-LEG-M04-07 (07e) — o financeiro da pessoa no detalhe do cadastro e o faturamento no resumo da OS concluída.
 const { ClientesPage } = await import("../src/modules/registry/customers/pages/ClientesPage");
@@ -17,8 +17,10 @@ const registry = (path: string) => (call: Call) => {
   if (call.path === path) return list([base]);
   if (call.path === `${path}/${ID}`) return json(200, { data: base });
   if (call.path === "/financial-titles" && call.query.get("view")) {
-    // 6 em aberto e só 1 na página: o total da tela só pode ser o do servidor.
-    return json(200, { items: [title({ id: uuid(11), partyId: ID, amount: 100, abatementAmount: 10 })], pagination: { limit: 5, offset: 0, total: 6 }, aggregate: { count: 6, amountCents: 999900, paidCents: 0, balanceCents: 987654 } });
+    // 6 em aberto e só 1 na página: o total da tela só pode ser o do servidor. O saldo da linha é de propósito diferente
+    // de valor − abatimento: a tela só pode mostrar o que o servidor mandou.
+    if (call.query.get("offset") === "5") return json(200, { items: [title({ id: uuid(16), document: "NF 0006", openBalanceCents: 777 })], pagination: { limit: 5, offset: 5, total: 6 }, aggregate: { count: 6, amountCents: 999900, paidCents: 0, balanceCents: 987654 } });
+    return json(200, { items: [title({ id: uuid(11), partyId: ID, amount: 100, abatementAmount: 10, openBalanceCents: 8123 })], pagination: { limit: 5, offset: 0, total: 6 }, aggregate: { count: 6, amountCents: 999900, paidCents: 0, balanceCents: 987654 } });
   }
   if (call.path === "/financial-settlements") return json(200, { items: [], aggregate: { count: 3, amountCents: 432100 }, pagination: { limit: 1, offset: 0, total: 3 } });
   return null;
@@ -38,10 +40,22 @@ test("07e cadastros ligados exibem financeiro literal sem duplicar cálculo", as
     const text = plain(details(container)[0]);
     assert.match(text, new RegExp(`${item.open}.*R\\$ 9\\.876,54 em 6 títulos`));
     assert.match(text, new RegExp(`${item.done}.*R\\$ 4\\.321,00`));
-    assert.match(text, /5 outros títulos em aberto/);
-    assert.equal(link(container, "NF 0001 · R$ 90,00")?.getAttribute("href"), `/finance?aba=${item.tab}&filtro=titulo:${uuid(11)}`);
+    assert.match(text, /1–1 de 6 títulos em aberto/);
+    assert.equal(link(container, "NF 0001 · R$ 81,23")?.getAttribute("href"), `/finance?aba=${item.tab}&filtro=titulo:${uuid(11)}`);
     assert.equal(link(container, item.more)?.getAttribute("href"), item.href);
+    await press(all(details(container)[0], "button").find((el) => /Próxima/.test(plain(el))));
+    assert.equal(finance().at(-1)?.query.get("offset"), "5", "todos os títulos da pessoa são alcançáveis");
+    assert.ok(link(container, "NF 0006 · R$ 7,77"));
+    assert.match(plain(details(container)[0]), /6–6 de 6 títulos em aberto/);
     await unmount();
+
+    // Sem a lista ou sem o saldo da linha a resposta é falha, nunca "nada em aberto" nem R$ 0,00.
+    for (const items of [undefined, [title({ id: uuid(11) })]]) {
+      const odd = await mount(item.page, { url: item.path, permissions: [...FINANCE, ...item.permissions], respond: (call) => (call.path === "/financial-titles" && call.query.get("view") ? json(200, { items, aggregate: { count: 0, balanceCents: 0 } }) : registry(item.path)(call)) });
+      await press(row(odd.container, ID));
+      assert.match(plain(details(odd.container)[0]), new RegExp(`${item.open}.*não foi possível carregar`));
+      await odd.unmount();
+    }
 
     const without = await mount(item.page, { url: item.path, permissions: item.permissions, respond: registry(item.path) });
     await press(row(without.container, ID));

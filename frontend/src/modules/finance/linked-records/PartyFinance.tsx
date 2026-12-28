@@ -1,13 +1,13 @@
+import { useState } from "react";
 import { Link } from "react-router-dom";
 
-import { DetailProp } from "../../../components/patterns";
+import { DetailProp, TablePager } from "../../../components/patterns";
 import { usePermissions } from "../../../providers/PermissionProvider";
 import { useFinanceApiContext } from "../accounts/useFinancialAccounts";
-import { titleOpenBalance } from "../entries/useFinanceActions";
 import { listSettlements } from "../settlements/settlements.service";
 import { formatBRL, formatDueDate } from "../titles/financial-titles.adapter";
 import { useServerRead } from "../useServerRead";
-import { listOpenTitlesOf } from "./party-finance.service";
+import { listOpenTitlesOf, PARTY_TITLES_SHOWN } from "./party-finance.service";
 
 // B-LEG-M04-07 (07e) — o financeiro da pessoa dentro do detalhe do cadastro: o que está em aberto e o que já andou. Os
 // totais são os do servidor. Quem não lê o financeiro não vê o bloco, e a tela não consulta.
@@ -26,7 +26,9 @@ export function PartyFinance({ party, partyId }: { readonly party: keyof typeof 
   const readTitles = can("financial_titles:read") || can(copy.own);
   const readSettled = readTitles && can("financial_entries:read");
   const scope = `${context.tenantId}|${party}|${partyId}`;
-  const open = useServerRead(scope, () => listOpenTitlesOf(context, copy.side, partyId), readTitles);
+  const [page, setPage] = useState({ scope, offset: 0 });
+  const offset = page.scope === scope ? page.offset : 0;
+  const open = useServerRead(`${scope}|${offset}`, () => listOpenTitlesOf(context, copy.side, partyId, offset), readTitles);
   const settled = useServerRead(scope, () => listSettlements(context, copy.view, { partyId }, { limit: 1, offset: 0 }), readSettled);
   // A rota do Financeiro aceita uma das duas (`App.tsx`).
   const canOpen = can("financial_entries:read") || can("finance:read");
@@ -47,12 +49,22 @@ export function PartyFinance({ party, partyId }: { readonly party: keyof typeof 
         <div className="pat-ab-detail-col">
           {(titles?.items ?? []).map((title) => (
             <DetailProp key={title.id} label={`Vence em ${formatDueDate(title.dueDate)}`}>
-              {canOpen ? <Link to={`/finance?aba=${copy.tab}&filtro=titulo:${encodeURIComponent(title.id)}`}>{titleText(title.document, titleOpenBalance(title))}</Link> : titleText(title.document, titleOpenBalance(title))}
+              {canOpen ? <Link to={`/finance?aba=${copy.tab}&filtro=titulo:${encodeURIComponent(title.id)}`}>{titleText(title.document, title.balance)}</Link> : titleText(title.document, title.balance)}
             </DetailProp>
           ))}
-          {titles && titles.count > titles.items.length ? <DetailProp label="Mais títulos">{plural(titles.count - titles.items.length, "outro título em aberto", "outros títulos em aberto")}</DetailProp> : null}
         </div>
       </div>
+      {titles && (offset > 0 || titles.count > titles.items.length) ? (
+        <TablePager
+          pageSize={PARTY_TITLES_SHOWN}
+          onPageSize={() => undefined}
+          rangeLabel={titles.items.length === 0 ? `0 de ${titles.count.toLocaleString("pt-BR")}` : `${offset + 1}–${offset + titles.items.length} de ${plural(titles.count, "título em aberto", "títulos em aberto")}`}
+          onPrev={() => setPage({ scope, offset: Math.max(0, offset - PARTY_TITLES_SHOWN) })}
+          onNext={() => setPage({ scope, offset: offset + PARTY_TITLES_SHOWN })}
+          canPrev={offset > 0}
+          canNext={offset + titles.items.length < titles.count}
+        />
+      ) : null}
       {open.status === "error" || settled.status === "error" || (readSettled && canOpen) ? (
         <div className="pat-ab-detail-actions">
           {readSettled && canOpen ? (

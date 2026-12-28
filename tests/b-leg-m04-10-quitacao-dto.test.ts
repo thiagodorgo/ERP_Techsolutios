@@ -54,6 +54,7 @@ const LIST_KEYS_BEFORE = [
   "dueDate",
   "paidAmount",
   "abatementAmount",
+  "openBalanceCents", // B-LEG-M04-07 (07e): saldo da linha pronto do servidor; a tela não subtrai
   "status",
   "competencia",
   "accountId",
@@ -85,4 +86,11 @@ test("DTO de lista expõe a origem da quitação", () => {
   for (const forbidden of ["tenantId", "tenant_id", "deletedAt", "createdBy", "updatedBy", "description"]) {
     assert.equal(forbidden in item, false, `a lista não expõe ${forbidden}`);
   }
+});
+
+test("a lista traz o saldo em aberto da linha, em centavos exatos", () => {
+  const balance = (over: Partial<FinancialTitle>) => toFinancialTitleListDto({ items: [title(over)], total: 1, limit: 100, offset: 0 } as never).items[0]?.openBalanceCents;
+  assert.equal(balance({ amount: 500, paidAmount: 100, abatementAmount: 50 }), 35000);
+  assert.equal(balance({ amount: 0.3, paidAmount: 0.1, abatementAmount: 0 }), 20);
+  assert.equal(balance({ amount: 150, paidAmount: 150, abatementAmount: 0 }), 0);
 });
