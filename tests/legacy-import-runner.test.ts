@@ -56,7 +56,7 @@ test("B-LEG-M14-05 C1 guarda: lote que omite tabelas do manifesto não fecha", a
   assert.equal(repository.commits.length, 0);
 });
 
-test("F10a: retomada mantém a identidade do pátio e o checkpoint", async () => {
+test("F10a: retomada recusa trocar o pátio ou reaproveitar checkpoint sem seleção comprovada", async () => {
   const repository = new MemoryRepository();
   const runner = new LegacyImportBatchRunner(repository);
   const input = syntheticInput();
@@ -91,9 +91,9 @@ test("F10a: retomada mantém a identidade do pátio e o checkpoint", async () =>
   assert.equal(repository.commits.length, 0);
   assert.strictEqual(repository.batch, original);
 
-  const replay = await resumeForYard("7");
-  assert.deepEqual(replay.checkpoint, checkpoint);
-  assert.equal(replay.target_yard_legacy_id, "7");
+  await assert.rejects(resumeForYard("7"), { message: "legacy_import_checkpoint_identity_mismatch:tables" });
+  assert.strictEqual(repository.batch, original);
+  assert.equal(leaseAcquisitions, 0);
   assert.equal(repository.commits.length, 0);
 
   const oldBatch = await repository.createBatch(tenantId, input);
