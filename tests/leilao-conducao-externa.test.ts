@@ -10,7 +10,7 @@ process.env.LOG_LEVEL = "silent";
 const processId = randomUUID();
 const eventId = randomUUID();
 const processRoot = `/impound-processes/${processId}/auction`;
-const actions = ["eligibility", "attempts", "edicts", "appraisal", "prep", "lot", "deserted", "relot"];
+const actions = ["eligibility", "attempts", "edicts", "appraisal", "prep", "lot", "relot"];
 
 test("conducao interna desligada recusa todas as rotas e preserva consultas", async () => {
   const { env } = await import("../src/config/env.js");
@@ -32,8 +32,10 @@ test("conducao interna desligada recusa todas as rotas e preserva consultas", as
   const server = app.listen(0);
   await new Promise<void>((resolve) => server.once("listening", resolve));
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  const request = async (path: string, method = "POST") => {
-    const response = await fetch(base + path, { method, headers: { "content-type": "application/json", "x-tenant-id": randomUUID(), "x-user-id": randomUUID(), "x-role": "tenant_admin" }, ...(method === "POST" ? { body: "{}" } : {}) });
+  const edictPath = `${processRoot}/edicts`;
+  const edict = { edict_reference: "EDITAL-1", classification: "CONSERVED", published_at: "2026-01-01", business_days: 15 };
+  const request = async (path: string, method = "POST", body = path === edictPath ? edict : {}) => {
+    const response = await fetch(base + path, { method, headers: { "content-type": "application/json", "x-tenant-id": randomUUID(), "x-user-id": randomUUID(), "x-role": "tenant_admin" }, ...(method === "POST" ? { body: JSON.stringify(body) } : {}) });
     return { status: response.status, body: await response.json() as { error?: { reason?: string } } };
   };
   try {
@@ -45,6 +47,10 @@ test("conducao interna desligada recusa todas as rotas e preserva consultas", as
       assert.equal(response.body.error?.reason, "auction_conduct_external", path);
       assert.equal(reached, 0, path);
     }
+    const incompleteEdict = await request(edictPath, "POST", { ...edict, classification: "" });
+    assert.equal(incompleteEdict.status, 422);
+    assert.equal(incompleteEdict.body.error?.reason, "edict_incomplete");
+    assert.equal(reached, 0);
     for (const action of ["reclassify-scrap", "reclassify-unrecoverable"]) {
       const response = await request(`${processRoot}/${action}`);
       assert.equal(response.status, 409, action);
@@ -56,7 +62,7 @@ test("conducao interna desligada recusa todas as rotas e preserva consultas", as
       assert.equal((await request(path, "GET")).status, 418, path);
       assert.equal(reached, before + 1, path);
     }
-    for (const path of [`/auction-events/${eventId}/lots`, `${processRoot}/sale`, `${processRoot}/pickup`]) {
+    for (const path of [`/auction-events/${eventId}/lots`, `${processRoot}/sale`, `${processRoot}/pickup`, `${processRoot}/deserted`]) {
       const before = reached;
       assert.equal((await request(path)).status, 418, path);
       assert.equal(reached, before + 1, path);

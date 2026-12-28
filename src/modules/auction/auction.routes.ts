@@ -6,7 +6,7 @@ import { createPersistentRbacContextMiddleware } from "../core-saas/middleware/p
 import { requirePermission } from "../core-saas/middleware/rbac.middleware.js";
 import { tenantContextMiddleware } from "../core-saas/middleware/tenant-context.middleware.js";
 import { canReadNonDebtMoney } from "../core-saas/permissions/money-visibility.js";
-import { handleAsyncRoute } from "../core-saas/routes/http.js";
+import { handleAsyncRoute, sendRouteError } from "../core-saas/routes/http.js";
 import { AuctionPickupReportController, type AuctionPickupReportServiceResolver } from "./auction-pickup-report.controller.js";
 import { AuctionController, AuctionEventController, type AuctionServiceResolver } from "./auction.controller.js";
 import type { AuctionEventService } from "./auction.service.js";
@@ -17,6 +17,7 @@ import { createDefaultAuctionSettlementService } from "./auction.settlement.serv
 import { withoutAuctionMoney } from "./auction.money.js";
 import { AuctionLotDispatchController, type AuctionLotDispatchServiceResolver } from "./auction-lot-dispatch.controller.js";
 import { createDefaultAuctionLotDispatchService } from "./auction.runtime.js";
+import { parseNewEdictRequirements } from "./auction.validators.js";
 
 type ControllerResult = {
   readonly status?: number;
@@ -168,7 +169,17 @@ export function createAuctionRouter(
     "/impound-processes/:processId/auction/edicts",
     requirePermission(AUCTION_PERMISSIONS.manage),
     requirePermission(AUCTION_PERMISSIONS.transition),
-    internalConduct,
+    (request: Request, response: Response, next: NextFunction) => {
+      if (!env.AUCTION_INTERNAL_CONDUCT_ENABLED) {
+        // Preserve a resposta de completude do edital antes da recusa de condução.
+        try {
+          parseNewEdictRequirements(request.body ?? {});
+        } catch (error) {
+          return sendRouteError(response, error);
+        }
+      }
+      internalConduct(request, response, next);
+    },
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.registerEdict(request));
     }),
@@ -286,7 +297,7 @@ export function createAuctionRouter(
     requirePermission(AUCTION_PERMISSIONS.recordResult),
     requirePermission(AUCTION_PERMISSIONS.reclaim),
     requirePermission(AUCTION_PERMISSIONS.transition),
-    internalConduct,
+    // O retorno de um veículo já loteado continua disponível na condução externa.
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.recordDesertedAfterLot(request));
     }),
