@@ -25,7 +25,7 @@ import { settlementPeriods, type SettlementPeriod } from "./settlement-periods";
 // Tela-modelo: `yard-stamps/YardStampsPage.tsx` (subtela própria do Financeiro, uma aparência) e a lista do Financeiro.
 // Os indicadores e o total do filtro vêm somados do servidor. O estorno segue `financial_entries:reverse`.
 
-const METHODS = ["pix", "transfer", "boleto", "cash", "card", "check"] as const;
+export const SETTLEMENT_METHODS = ["pix", "transfer", "boleto", "cash", "card", "check"] as const;
 
 const COPY = {
   received: { title: "Recebidos", subtitle: "Tudo o que os clientes já pagaram, pela data do recebimento.", party: "Cliente", day: "Recebido em", one: "recebimento", many: "recebimentos", sum: "Recebido", tab: "rec", other: "paid" },
@@ -195,7 +195,7 @@ function SettlementsContent({ view, accounts }: { readonly view: SettlementView;
           <button type="submit" className="pat-btn">
             Buscar
           </button>
-          <PeriodFields value={{ from: filters.from ?? "", to: filters.to ?? "" }} onChange={(value) => filter({ from: value.from || undefined, to: value.to || undefined })} />
+          <PeriodFields value={{ from: filters.from ?? "", to: filters.to ?? "" }} onChange={(value) => filter({ from: value.from || undefined, to: value.to || undefined })} hint={`Pela data do ${copy.one}.`} />
           {accounts.items.length > 0 ? (
             <select className="ui-input sem-patio__account" aria-label="Conta" name="conta" value={filters.accountId ?? ""} onChange={(event) => filter({ accountId: event.currentTarget.value || undefined })}>
               <option value="">Todas as contas</option>
@@ -208,7 +208,7 @@ function SettlementsContent({ view, accounts }: { readonly view: SettlementView;
           ) : null}
         </form>
         <div className="financeiro-bc__blocks" role="group" aria-label="Meio de pagamento — clique para filtrar">
-          {METHODS.map((method) => (
+          {SETTLEMENT_METHODS.map((method) => (
             <button
               key={method}
               type="button"

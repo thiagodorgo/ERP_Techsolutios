@@ -181,7 +181,10 @@ async function fire(el: MiniDomElement | undefined, handler: string, event: Reco
   assert.equal(el.hasAttribute("disabled"), false, `"${plain(el)}" está desabilitado`);
   const callback = propsOf(el)[handler] as ((event: unknown) => void) | undefined;
   assert.equal(typeof callback, "function", `${handler} ausente em <${el.localName}> "${plain(el).slice(0, 60)}"`);
-  await act(async () => callback!({ preventDefault() {}, stopPropagation() {}, target: el, currentTarget: el, ...event }));
+  // Sem devolver a promessa do tratador: o `act` não pode esperar uma resposta que o teste segura de propósito.
+  await act(async () => {
+    callback!({ preventDefault() {}, stopPropagation() {}, target: el, currentTarget: el, ...event });
+  });
   await settle();
 }
 /** Solta uma resposta presa dentro do `act`. */

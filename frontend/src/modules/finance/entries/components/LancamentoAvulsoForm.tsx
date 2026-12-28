@@ -20,6 +20,7 @@ type EntryDirection = "in" | "out";
 
 export function LancamentoAvulsoForm({
   accounts,
+  initialAccountId = "",
   history,
   onCreate,
   onCreated,
@@ -27,6 +28,8 @@ export function LancamentoAvulsoForm({
   onClose,
 }: {
   readonly accounts: readonly FinancialAccount[];
+  /** Aberto de dentro do extrato de uma conta: ela já vem escolhida. */
+  readonly initialAccountId?: string;
   readonly history: {
     readonly items: readonly HistoryCategory[];
     readonly loading: boolean;
@@ -44,7 +47,7 @@ export function LancamentoAvulsoForm({
   const [direction, setDirection] = useState<EntryDirection>("in");
   const [amountText, setAmountText] = useState("");
   const [date, setDate] = useState(() => localIsoDate());
-  const [accountId, setAccountId] = useState("");
+  const [accountId, setAccountId] = useState(initialAccountId);
   const [method, setMethod] = useState("pix");
   const [financialCategoryId, setFinancialCategoryId] = useState("");
   const [description, setDescription] = useState("");

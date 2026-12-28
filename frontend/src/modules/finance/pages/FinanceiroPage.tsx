@@ -9,6 +9,8 @@ import { usePermissions } from "../../../providers/PermissionProvider";
 import { useScreenAppearance } from "../../appearance";
 import { ExpenseManagementModal } from "../expenses/ExpenseManagementModal";
 import { NovaContaModal } from "../accounts/components/NovaContaModal";
+import { AccountStatementPage } from "../accounts/AccountStatementPage";
+import { AccountsPage } from "../accounts/AccountsPage";
 import { getFinancialAccountBalance } from "../accounts/financial-accounts.service";
 import type { FinancialAccountBalance } from "../accounts/financial-accounts.types";
 import { useFinancialAccounts } from "../accounts/useFinancialAccounts";
@@ -69,6 +71,9 @@ export function FinanceiroPage() {
   if (isYardStampsSearch(search)) return <YardStampsPage />;
   const settlements = settlementViewOf(search);
   if (settlements) return <SettlementsPage view={settlements} />;
+  const tab = new URLSearchParams(search).get("aba");
+  if (tab === "contas") return <AccountsPage />;
+  if (tab === "extrato") return <AccountStatementPage />;
   return (
     <YardStampsEntryProvider>
       <FinanceiroTabs />
@@ -447,6 +452,7 @@ function FinanceiroTabs() {
   const shortcutLinks: FinanceShortcutLink[] = [
     ...(access.readEntries && canReadTitle("receivable") ? [{ to: "/finance?aba=recebidos", label: "Recebidos" }] : []),
     ...(access.readEntries && canReadTitle("payable") ? [{ to: "/finance?aba=pagos", label: "Pagos" }] : []),
+    ...(access.readAccounts ? [{ to: "/finance?aba=contas", label: "Contas" }] : []),
   ];
   const model: FinanceiroViewModel = {
     shortcuts: <FinanceiroAtalhos board={cashBoard} onCash={openCash} links={shortcutLinks} onBatch={canOpenSettlementBatch ? () => setBatchOpen(true) : undefined} />,
