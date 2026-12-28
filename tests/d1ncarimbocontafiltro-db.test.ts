@@ -34,7 +34,7 @@ test("F2 · pendências do carimbo financeiro por conta", { skip: !databaseUrl &
       data: { ...tenantData, name: "Financeiro", email: `${randomUUID()}@example.invalid` },
     });
     const admin = await db.role.create({
-      data: { ...tenantData, key: "tenant_admin", name: "Administração", scope: "tenant" },
+      data: { tenant_id: tenant.id, key: "tenant_admin", name: "Administração", scope: "tenant" },
     });
     await db.userRoleAssignment.create({ data: { ...tenantData, user_id: user.id, role_id: admin.id } });
     for (const key of ["financial_titles:update", "financial_entries:update"] as const) {
@@ -167,7 +167,7 @@ test("F2 · pendências do carimbo financeiro por conta", { skip: !databaseUrl &
           db.userAccessScope.deleteMany({ where }),
           db.userPermissionGrant.deleteMany({ where }),
           db.userRoleAssignment.deleteMany({ where }),
-          db.role.deleteMany({ where }),
+          db.role.deleteMany({ where: { tenant_id: tenantId } }),
           db.user.deleteMany({ where }),
           db.yard.deleteMany({ where }),
           db.branch.deleteMany({ where }),
