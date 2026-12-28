@@ -54,6 +54,7 @@ const OTHER = row({ id: "proc-3", vehiclePlate: "JUD4A11", status: "ACTIVE_CUSTO
 
 type Mode = "ok" | "empty" | "error" | "denied" | "pending";
 let mode: Mode = "ok";
+let queueRows: readonly unknown[] = [NAMED, UNNAMED];
 const calls: URLSearchParams[] = [];
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 globalThis.fetch = (async (input: RequestInfo | URL) => {
@@ -66,7 +67,7 @@ globalThis.fetch = (async (input: RequestInfo | URL) => {
     if (inQueue && mode === "error") return json(503, { error: { code: "X", reason: "x", message: "x" } });
     if (inQueue && mode === "denied") return json(403, { error: { code: "X", reason: "x", message: "x" } });
     if (inQueue && mode === "pending") return new Promise<Response>(() => undefined);
-    const rows = inQueue ? (mode === "empty" ? [] : [NAMED, UNNAMED]) : [NAMED, UNNAMED, OTHER];
+    const rows = inQueue ? (mode === "empty" ? [] : queueRows) : [NAMED, UNNAMED, OTHER];
     return json(200, { items: rows, pagination: { limit: 25, offset: 0, total: rows.length } });
   }
   if (url.pathname === "/yards") return json(200, { items: [{ id: "yard-1", name: "Pátio Central", active: true, createdAt: "2026-01-01T00:00:00.000Z" }], pagination: { limit: 100, offset: 0, total: 1 } });
@@ -168,6 +169,42 @@ test("o detalhe leva ao ato de receber que já existe na ficha, só para quem po
     assert.ok(!links(reader.container).some(([, href]) => href?.includes("acao=receber")), "sem a permissão, o atalho não aparece");
   } finally {
     await reader.unmount();
+  }
+});
+
+test("a pendência registrada aparece no detalhe da fila, sem inventar nome nem criar ação", async () => {
+  mode = "ok";
+  const pending = (reason: string, actorName: string | null) => ({ reason, actorName, recordedAt: "2026-12-27T02:45:00.000Z" });
+  queueRows = [
+    { ...NAMED, receptionPending: pending("Falta a chave do veículo", "Recebedora de Teste") },
+    { ...UNNAMED, receptionPending: pending("Documento de remoção ilegível", null) },
+    row({ id: "proc-4", vehiclePlate: "SEM0P00", delivery: NAMED.delivery, receptionPending: null }),
+    row({ id: "proc-5", vehiclePlate: "AUS0E11", delivery: NAMED.delivery }),
+  ];
+  const { container, unmount } = await mount(ALL);
+  try {
+    await press(byLabel(container, LABEL));
+    const open = async (index: number, id: string) => {
+      await press(lines(container)[index]);
+      return elements(container, (el) => el.getAttribute("data-detalhe-de") === id)[0]!;
+    };
+    const named = await open(0, "proc-1");
+    assert.match(text(named), /Pendência[^]*?Falta a chave do veículo/);
+    assert.match(text(named), /Registrada por[^]*?Recebedora de Teste/);
+    assert.match(text(named), /Registrada em[^]*?26\/12\/2026,? 23:45/);
+    assert.ok(links(named).some(([label]) => label === "Registrar chegada ao pátio"), "a pendência não bloqueia o recebimento");
+    const unnamed = await open(1, "proc-2");
+    assert.match(text(unnamed), /Pendência[^]*?Documento de remoção ilegível/);
+    assert.match(text(unnamed), /Registrada em[^]*?26\/12\/2026,? 23:45/);
+    assert.doesNotMatch(text(unnamed), /Registrada por/);
+    assert.ok(links(unnamed).some(([label]) => label === "Continuar o recebimento"));
+    assert.equal(elements(unnamed, (el) => el.localName === "button").length, 0, "nenhum botão novo");
+    for (const [index, id] of [[2, "proc-4"], [3, "proc-5"]] as const) {
+      assert.doesNotMatch(text(await open(index, id)), /Pendência|Registrada (por|em)/, id);
+    }
+  } finally {
+    queueRows = [NAMED, UNNAMED];
+    await unmount();
   }
 });
 
