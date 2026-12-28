@@ -8,6 +8,11 @@ import { withTenantRls } from "../src/database/rls.js";
 import { PrismaFiscalDocumentRepository } from "../src/modules/fiscal/fiscal-document-prisma.repository.js";
 import { NationalNfseHttpClient } from "../src/modules/fiscal/providers/national/national-nfse.http-client.js";
 import type { ReserveFiscalDocumentInput } from "../src/modules/fiscal/fiscal-document.repository.js";
+import {
+  dispatchNextPendingNfse,
+  resolveStalledNfseDispatch,
+  type NfseDispatchDependencies,
+} from "../src/modules/fiscal/nfse-dispatch.jobs.js";
 import { createEphemeralRole, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
 import { sweepTenant } from "./helpers/sweep-tenant.js";
 
@@ -411,6 +416,162 @@ test("T-NAC-02 PostgreSQL | confirmação nacional guarda XML e protege a transi
   } finally {
     try {
       // A fixture inclui um evento fiscal imutável e é descartada com o banco do job.
+      await role?.drop();
+    } finally {
+      await db.$disconnect();
+    }
+  }
+});
+
+test("[CA-02] DPS atômica emite uma vez e recupera ambiguidade sem duplicar", {
+  skip: !connectionString && "Roda no job backend-postgres.",
+}, async (t) => {
+  assert.ok(connectionString);
+  const db = createPrismaClient(connectionString);
+  const tenants: string[] = [];
+  let role: EphemeralRole | undefined;
+  const scenarios = [
+    "confirma no POST",
+    "confirma no GET após POST incerto",
+    "ignora POST de geração obsoleta e confirma no GET",
+  ] as const;
+
+  try {
+    role = await createEphemeralRole(db, connectionString);
+    const repository = new PrismaFiscalDocumentRepository(role.client);
+    for (const scenario of scenarios) {
+      await t.test(scenario, async () => {
+        const [input] = await seed(db, tenants, 1);
+        assert.ok(input);
+        const { tenantId } = input;
+        const { document } = await repository.reserve({
+          ...input,
+          classification: { ...input.classification, municipalServiceCode: "0604" },
+        });
+        const dpsId = document.dpsId;
+        assert.ok(dpsId);
+        const confirmation = {
+          kind: "confirmed",
+          dpsId,
+          accessKey: "1".repeat(50),
+          number: "42",
+          xml: '<NFSe xmlns="http://www.sped.fazenda.gov.br/nfse" versao="1.02"><infNFSe>Confirmação do worker</infNFSe></NFSe>',
+        } as const;
+        const readStored = () => withTenantRls(db, tenantId, (tx) => tx.fiscalDocument.findFirstOrThrow({
+          where: { tenant_id: tenantId, id: document.id },
+          select: {
+            status: true, dispatch_state: true, dispatch_generation: true, dispatch_lease_until: true,
+            dps_id: true, access_key: true, number: true, provider_xml: true, provider_xml_sha256: true,
+            events: { select: { action: true, to_status: true } },
+          },
+        }));
+        const calls: string[] = [];
+        const lookupAt = new Date(now.getTime() + 30_000);
+        let beforeStaleReturn: Awaited<ReturnType<typeof readStored>> | undefined;
+        const dependencies: NfseDispatchDependencies = {
+          repository,
+          issuer: {
+            async issue() {
+              calls.push("POST");
+              const sent = await readStored();
+              assert.equal(sent.dispatch_state, "SENT");
+              assert.equal(sent.dps_id, dpsId);
+              assert.equal(sent.provider_xml, null);
+              if (scenario === "confirma no GET após POST incerto") return { kind: "unknown" };
+              if (scenario === "ignora POST de geração obsoleta e confirma no GET") {
+                assert.deepEqual(await resolveStalledNfseDispatch(tenantId, dependencies, { now: lookupAt }), {
+                  documentId: document.id, outcome: "unknown",
+                });
+                beforeStaleReturn = await readStored();
+                assert.ok(beforeStaleReturn.dispatch_generation > sent.dispatch_generation);
+              }
+              return confirmation;
+            },
+            async lookup() {
+              calls.push("legacy lookup");
+              return { found: false };
+            },
+            async lookupNationalDps(id) {
+              calls.push(`GET:${id}`);
+              const leased = await readStored();
+              assert.equal(leased.dispatch_state, "LEASED");
+              assert.equal(leased.dps_id, id);
+              assert.equal(leased.provider_xml, null);
+              if (scenario === "ignora POST de geração obsoleta e confirma no GET" && !beforeStaleReturn) {
+                return { found: false };
+              }
+              return confirmation;
+            },
+            async fetchPdf() {
+              return { bytes: new Uint8Array() };
+            },
+          },
+          async buildRequest(leased) {
+            assert.equal(leased.dpsId, dpsId);
+            return {
+              stableKey: `nfse-${leased.id}`,
+              issuer: {
+                document: input.issuerSetting.issuerDocument,
+                municipalityCode: input.issuerSetting.issuerMunicipalityCode,
+                credentialSecretRef: input.issuerSetting.credentialSecretRef,
+              },
+              recipient: input.recipient,
+              service: { ...leased.serviceSnapshot, municipalServiceCode: "0604" },
+            };
+          },
+        };
+
+        const dispatched = await dispatchNextPendingNfse(tenantId, dependencies, { now });
+        let result = dispatched;
+        if (scenario === "confirma no GET após POST incerto") {
+          assert.deepEqual(dispatched, { documentId: document.id, outcome: "unknown" });
+          result = await resolveStalledNfseDispatch(tenantId, dependencies, { now: lookupAt });
+        }
+        if (scenario === "ignora POST de geração obsoleta e confirma no GET") {
+          assert.deepEqual(dispatched, { documentId: document.id, outcome: "already_resolved" });
+          assert.ok(beforeStaleReturn);
+          assert.equal(beforeStaleReturn.status, "UNKNOWN");
+          assert.equal(beforeStaleReturn.provider_xml, null);
+          assert.equal(beforeStaleReturn.provider_xml_sha256, null);
+          assert.deepEqual(beforeStaleReturn.events, []);
+          assert.deepEqual(await readStored(), beforeStaleReturn);
+          result = await resolveStalledNfseDispatch(tenantId, dependencies, { now: lookupAt });
+        }
+
+        const stored = await readStored();
+        assert.equal(stored.status, "CONFIRMED");
+        assert.equal(stored.dispatch_state, "DONE");
+        assert.equal(stored.dispatch_lease_until, null);
+        assert.equal(stored.dps_id, dpsId);
+        assert.equal(stored.access_key, confirmation.accessKey);
+        assert.equal(stored.number, confirmation.number);
+        const bytes = new TextEncoder().encode(confirmation.xml);
+        const digest = createHash("sha256").update(bytes).digest("hex");
+        assert.deepEqual(stored.provider_xml, bytes);
+        assert.equal(stored.provider_xml_sha256, digest);
+        assert.deepEqual(stored.events, [{ action: "national_confirmation", to_status: "CONFIRMED" }]);
+        assert.deepEqual(result, { documentId: document.id, outcome: "confirmed" });
+        const found = await repository.findById(tenantId, document.id);
+        assert.ok(found);
+        for (const projected of [result, found]) {
+          for (const key of ["xml", "providerXml", "provider_xml", "providerXmlSha256", "provider_xml_sha256"]) {
+            assert.equal(Object.hasOwn(projected, key), false);
+          }
+          const json = JSON.stringify(projected);
+          assert.equal(json.includes("Confirmação do worker"), false);
+          assert.equal(json.includes(digest), false);
+        }
+        const expectedCalls = ["POST"];
+        if (scenario !== "confirma no POST") expectedCalls.push(`GET:${dpsId}`);
+        if (scenario === "ignora POST de geração obsoleta e confirma no GET") expectedCalls.push(`GET:${dpsId}`);
+        assert.deepEqual(calls, expectedCalls);
+        assert.deepEqual(await resolveStalledNfseDispatch(tenantId, dependencies, { now: lookupAt }), { outcome: "idle" });
+        assert.deepEqual(calls, expectedCalls);
+      });
+    }
+  } finally {
+    try {
+      // Os eventos fiscais imutáveis ficam no banco descartável do job.
       await role?.drop();
     } finally {
       await db.$disconnect();
