@@ -5,6 +5,7 @@ import { useState } from "react";
 import { Alert, Button, Checkbox, Input, Modal, Select } from "../../../../components/ui";
 import { ApiError } from "../../../../services/api/client";
 import { useUserYardOptions } from "../../../users/useUserYardOptions";
+import { dailyServiceProblem, dailyServiceRefusal } from "../daily-service";
 import { validateProfileName } from "../profiles.adapter";
 import { createProfile, FEDERAL_RELEASE_REQUIREMENTS, fetchJurisdictionDefaults, resolveLocalDefaults, updateProfile } from "../profiles.service";
 import type {
@@ -17,6 +18,9 @@ import type {
   ProfilesApiContext,
   ReleaseRequirement,
 } from "../profiles.types";
+import type { DailyRegistryLink } from "../useDailyRegistryLinks";
+import { useDailyServices } from "../useDailyServices";
+import { DailyServiceField } from "./DailyServiceField";
 
 const SCOPE_OPTIONS: readonly { value: ProfileScope; label: string }[] = [
   { value: "PUBLIC_AGREEMENT", label: "Convênio público" },
@@ -35,7 +39,7 @@ const DAILY_CAP_OPTIONS: readonly { value: DailyCap; label: string }[] = [
   { value: "UNLIMITED", label: "180 diárias (contrato particular)" },
 ];
 
-const gridStyle: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: "var(--space-12)" };
+const gridStyle: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: "var(--space-12)", alignItems: "start" };
 const fullWidth: CSSProperties = { gridColumn: "1 / -1" };
 // O rodapé fica pregado no pé da janela: o botão de salvar aparece sem rolar.
 const footerStyle: CSSProperties = { display: "flex", justifyContent: "flex-end", gap: "var(--space-8)", marginTop: "var(--space-16)", position: "sticky", bottom: 0, background: "var(--surface-panel)", padding: "var(--space-8) 0", zIndex: 1 };
@@ -57,11 +61,14 @@ const sectionTitleStyle: CSSProperties = { fontSize: "var(--text-sm)", fontWeigh
 export function PerfilFormModal({
   profile,
   context,
+  links = [],
   onClose,
   onSaved,
 }: {
   readonly profile: ProfileDetail | null;
   readonly context: ProfilesApiContext;
+  /** Onde a pessoa pode cadastrar o que falta para a diária. */
+  readonly links?: readonly DailyRegistryLink[];
   readonly onClose: () => void;
   readonly onSaved: () => void;
 }) {
@@ -95,10 +102,22 @@ export function PerfilFormModal({
   const search = yardSearch.trim().toLowerCase();
   const visibleYards = search ? yardOptions.yards.filter((yard) => yard.name.toLowerCase().includes(search)) : yardOptions.yards;
   const [saving, setSaving] = useState(false);
+  // O serviço de diária: o que a pessoa escolheu, senão o gravado, senão o único que serve.
+  const daily = useDailyServices(context, scope);
+  const { suggestedDailyServiceId } = daily;
+  const suggested = suggestedDailyServiceId ?? "";
+  const [pickedDailyService, setPickedDailyService] = useState<string | null>(null);
+  const storedDailyService = profile?.dailyServiceCatalogId ?? null;
+  const dailyServiceId = pickedDailyService ?? storedDailyService ?? suggested;
+  const [dailyError, setDailyError] = useState<string | null>(null);
+  const [dailyRefused, setDailyRefused] = useState<string | undefined>(undefined);
 
   // Ao escolher o Escopo num perfil NOVO, consome GET /jurisdiction-defaults?scope= e pré-preenche prazos/modelo/teto.
   async function handleScopeChange(next: ProfileScope) {
     setScope(next);
+    setPickedDailyService(null);
+    setDailyError(null);
+    setDailyRefused(undefined);
     if (isEdit) return;
     const defaults = await fetchJurisdictionDefaults(context, next);
     setOwnerNotifDays(String(defaults.ownerNotifDays));
@@ -130,6 +149,32 @@ export function PerfilFormModal({
     setYardIds((current) => (current.includes(yardId) ? current.filter((id) => id !== yardId) : [...current, yardId]));
   }
 
+  /** Na edição só vai o que a pessoa mudou; as duas regras por data são julgadas em conjunto pelo servidor. */
+  function changesOf(current: ProfileDetail, fields: ProfileUpdatePayload): ProfileUpdatePayload {
+    const before: ProfileUpdatePayload = {
+      scope: current.scope,
+      ownerNotifDays: current.ownerNotifDays,
+      noticeEdictDay: current.noticeEdictDay,
+      auctionEligibleDay: current.auctionEligibleDay,
+      auctionEdictBusinessDays: current.auctionEdictBusinessDays,
+      dailyModel: current.dailyModel,
+      dailyDateMidnightRule: current.dailyDateMidnightRule === true,
+      dailyDateOvernightRule: current.dailyDateOvernightRule === true,
+      dailyCap: current.dailyCap,
+      entryCompositionRequired: current.entryCompositionRequired === true,
+      releaseRequirements: current.releaseRequirements,
+      notes: current.notes ?? "",
+      active: current.active,
+      dailyServiceCatalogId: storedDailyService ?? undefined,
+    };
+    const changed = Object.fromEntries(
+      Object.entries(fields).filter(([key, value]) => value !== undefined && JSON.stringify(value) !== JSON.stringify(before[key as keyof ProfileUpdatePayload])),
+    ) as ProfileUpdatePayload;
+    const rules = "dailyModel" in changed || "dailyDateMidnightRule" in changed || "dailyDateOvernightRule" in changed;
+    const { dailyModel: model, dailyDateMidnightRule, dailyDateOvernightRule } = fields;
+    return rules ? { ...changed, dailyModel: model, dailyDateMidnightRule, dailyDateOvernightRule } : changed;
+  }
+
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setServerError(null);
@@ -151,29 +196,36 @@ export function PerfilFormModal({
     const applicationChanged =
       !profile || allYards !== profile.appliesToAllYards || (!allYards && [...yardIds].sort().join() !== [...profile.yardIds].sort().join());
 
+    const shared = {
+      scope,
+      ownerNotifDays: toInt(ownerNotifDays),
+      noticeEdictDay: toInt(noticeEdictDay),
+      auctionEligibleDay: toInt(auctionEligibleDay),
+      auctionEdictBusinessDays: toInt(auctionEdictBusinessDays),
+      dailyModel,
+      dailyDateMidnightRule: dailyModel === "DATE_BASED" && dailyDateRule === "midnight",
+      dailyDateOvernightRule: dailyModel === "DATE_BASED" && dailyDateRule === "overnight",
+      dailyCap,
+      entryCompositionRequired,
+      releaseRequirements: cleanRequirements(),
+      ...(dailyServiceId ? { dailyServiceCatalogId: dailyServiceId } : {}),
+    };
+    // Nome é chave natural IMUTÁVEL — fica FORA do payload de edição (lição veto B2).
+    const changes = profile ? { ...changesOf(profile, { ...shared, notes: notes.trim(), active }), ...(applicationChanged ? application : {}) } : null;
+    // Só desativar sempre passa, mesmo sem serviço.
+    const onlyDeactivating = changes !== null && Object.keys(changes).join() === "active" && !active;
+    const problem = onlyDeactivating ? null : dailyServiceProblem(dailyServiceId, daily.options);
+    setDailyRefused(undefined);
+    setDailyError(problem);
+    if (problem) return;
+
     setSaving(true);
     try {
-      const shared = {
-        scope,
-        ownerNotifDays: toInt(ownerNotifDays),
-        noticeEdictDay: toInt(noticeEdictDay),
-        auctionEligibleDay: toInt(auctionEligibleDay),
-        auctionEdictBusinessDays: toInt(auctionEdictBusinessDays),
-        dailyModel,
-        dailyDateMidnightRule: dailyModel === "DATE_BASED" && dailyDateRule === "midnight",
-        dailyDateOvernightRule: dailyModel === "DATE_BASED" && dailyDateRule === "overnight",
-        dailyCap,
-        entryCompositionRequired,
-        releaseRequirements: cleanRequirements(),
-        notes: notes.trim() || undefined,
-      };
 
       if (isEdit && profile) {
-        // Nome é chave natural IMUTÁVEL — fica FORA do payload de edição (lição veto B2).
-        const patch: ProfileUpdatePayload = { ...shared, ...(applicationChanged ? application : {}), active };
-        await updateProfile(context, profile.id, patch);
+        await updateProfile(context, profile.id, changes && Object.keys(changes).length ? changes : { active });
       } else {
-        const payload: ProfileCreatePayload = { name: name.trim(), ...shared, ...application };
+        const payload: ProfileCreatePayload = { name: name.trim(), ...shared, notes: notes.trim() || undefined, ...application };
         await createProfile(context, payload);
       }
       onSaved();
@@ -181,6 +233,10 @@ export function PerfilFormModal({
       const reason = err instanceof ApiError ? (err.reason ?? "") : "";
       if (YARD_REFUSALS[reason]) {
         setYardsError(YARD_REFUSALS[reason]);
+      } else if (dailyServiceRefusal(reason, null)) {
+        // O que servia mudou enquanto a janela estava aberta: a lista é lida de novo.
+        setDailyRefused(reason);
+        daily.reload();
       } else if (SAVE_REFUSALS[reason]) {
         setServerError(SAVE_REFUSALS[reason]);
       } else if (err instanceof ApiError && err.status === 409) {
@@ -247,6 +303,16 @@ export function PerfilFormModal({
               </option>
             ))}
           </Select>
+
+          <DailyServiceField
+            id="perfil-field-daily-service"
+            daily={daily}
+            value={dailyServiceId}
+            stored={storedDailyService ? { id: storedDailyService, name: profile?.dailyServiceName ?? null } : null}
+            error={dailyServiceRefusal(dailyRefused, daily.options) ?? dailyError}
+            links={links}
+            onChange={(id) => { setPickedDailyService(id); setDailyError(null); setDailyRefused(undefined); }}
+          />
         </div>
 
         <fieldset style={fieldsetStyle} aria-invalid={yardsError ? true : undefined} aria-describedby={yardsError ? "perfil-yards-error" : undefined}>

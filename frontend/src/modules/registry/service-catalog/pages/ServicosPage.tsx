@@ -51,6 +51,8 @@ export function ServicosPage() {
   const [reactivating, setReactivating] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  // Serviço que cobra a diária de algum perfil: antes de desativar, troca-se o serviço no perfil.
+  const [usedAsDaily, setUsedAsDaily] = useState(false);
 
   const canCreate = can("service_catalog:create");
   const canUpdate = can("service_catalog:update");
@@ -86,6 +88,7 @@ export function ServicosPage() {
   async function toggleActive(service: ServiceItem) {
     setBusyId(service.id);
     setActionError(null);
+    setUsedAsDaily(false);
     try {
       await updateServiceItem(context, service.id, { isActive: !service.isActive });
       await refresh();
@@ -95,6 +98,9 @@ export function ServicosPage() {
         setEditing(service);
         setReactivating(true);
         setModalOpen(true);
+      } else if (cause instanceof ApiError && cause.reason === "service_used_as_daily") {
+        setActionError(cause.message);
+        setUsedAsDaily(true);
       } else {
         setActionError(`Não foi possível ${service.isActive ? "desativar" : "reativar"} o serviço ${service.name}. Tente novamente.`);
       }
@@ -214,7 +220,8 @@ export function ServicosPage() {
 
       {actionError ? (
         <Alert title="Ação não concluída" tone="danger">
-          {actionError}
+          {actionError}{" "}
+          {usedAsDaily && can("jurisdiction:read") ? <a className="pat-link" href="/patios/perfis">Abrir Perfis Normativos</a> : null}
         </Alert>
       ) : null}
 
