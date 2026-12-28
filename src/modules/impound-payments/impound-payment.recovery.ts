@@ -69,7 +69,7 @@ export interface RecoveryRepository {
   rearm(tenantId: string): Promise<number>;
   /** Posse de uma referência vencida em ordem de prazo/ID. A transação termina antes de qualquer chamada externa. */
   claimNext(tenantId: string): Promise<RecoveryClaim | null>;
-  /** Persiste a página entregue e mantém a posse para buscar outra página no mesmo turno. */
+  /** Persiste a página entregue e mantém a posse para buscar outra página na mesma rodada. */
   checkpointPage(claim: RecoveryClaim, scan: RecoveryScan, after: string | null): Promise<boolean>;
   /** A orquestração decide o desfecho após reler o produto. Escritas recusam posse antiga ou vencida. */
   finish(claim: RecoveryClaim, outcome: RecoveryOutcome): Promise<boolean>;

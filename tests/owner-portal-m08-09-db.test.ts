@@ -6,7 +6,7 @@ import express, { type Request } from "express";
 import { createEphemeralRole } from "./helpers/auth-identity-fixture.js";
 import { PrismaOwnerPortalPartyRepository } from "../src/modules/owner-portal/owner-portal.party-prisma.repository.js";
 import { createOwnerPortalRouter } from "../src/modules/owner-portal/owner-portal.routes.js";
-import { PrismaPg } from "@prisma/adapter-pg";
+import { createPgAdapter } from "../src/database/pg-connection.js";
 import { PrismaClient } from "@prisma/client";
 
 import { withTenantRls } from "../src/database/rls.js";
@@ -34,7 +34,7 @@ import {
 test("T-14 · controller de lookup usa o OWNER ativo persistido na organização do portal", async () => {
   const connectionString = process.env.DATABASE_URL;
   assert.ok(connectionString, "o teste precisa de Postgres migrado");
-  const client = new PrismaClient({ adapter: new PrismaPg({ connectionString }) });
+  const client = new PrismaClient({ adapter: createPgAdapter(connectionString) });
   const tenantId = randomUUID();
   try {
     await client.tenant.create({
@@ -277,7 +277,7 @@ async function payerState(client: PrismaClient, tenantId: string) {
 test("POST payer sob o papel da aplicação", async (suite) => {
   const connectionString = process.env.DATABASE_URL;
   assert.ok(connectionString, "o teste precisa de Postgres migrado");
-  const admin = new PrismaClient({ adapter: new PrismaPg({ connectionString }) });
+  const admin = new PrismaClient({ adapter: createPgAdapter(connectionString) });
   let application: Awaited<ReturnType<typeof createEphemeralRole>> | undefined;
   const extraClients: PrismaClient[] = [];
   suite.after(async () => {
@@ -289,8 +289,8 @@ test("POST payer sob o papel da aplicação", async (suite) => {
     }
   });
   application = await createEphemeralRole(admin, connectionString, (url) => {
-    extraClients.push(new PrismaClient({ adapter: new PrismaPg({ connectionString: url }) }));
-    return new PrismaClient({ adapter: new PrismaPg({ connectionString: url }) });
+    extraClients.push(new PrismaClient({ adapter: createPgAdapter(url) }));
+    return new PrismaClient({ adapter: createPgAdapter(url) });
   });
   const client = application.client;
   const otherConnection = extraClients[0];
