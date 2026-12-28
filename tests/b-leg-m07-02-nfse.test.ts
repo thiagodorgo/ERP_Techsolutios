@@ -55,17 +55,18 @@ import {
   getMemoryFiscalDocumentRepositoryForTests,
   resetFiscalDocumentRuntimeForTests,
 } from "../src/modules/fiscal/fiscal-document.service.js";
-import { NfseDispatchClosedError, type NfseIssueOutcome, type NfseIssueRequest, type NfseIssuerPort, type NfseLookupResult } from "../src/modules/fiscal/nfse-issuer.port.js";
+import { NfseDispatchClosedError, type NfseIssueOutcome, type NfseIssueRequest, type NfseIssuerPort, type NfseLookupResult, type NfseNationalLookupResult } from "../src/modules/fiscal/nfse-issuer.port.js";
 import * as fiscalDocumentValidators from "../src/modules/fiscal/fiscal-document.validators.js";
 import { toFiscalDocumentDto } from "../src/modules/fiscal/fiscal.dto.js";
 import type { FiscalActor } from "../src/modules/fiscal/fiscal.types.js";
 import { attachReleaseDocument } from "./helpers/release-approval-document.js";
+import { captureNationalWrite, nationalConfirmation } from "./helpers/nfse-national-confirmation-fixture.js";
 
 const VALID_CPF = "39053344705";
 const VALID_CNPJ = "11222333000181";
 const SECRET_REF = "secret://fiscal/ensaio-m0702a";
 
-type StubCall = { readonly kind: "issue" | "lookup"; readonly stableKey: string };
+type StubCall = { readonly kind: "issue"; readonly stableKey: string } | { readonly kind: "lookup"; readonly dpsId: string };
 
 class IssuerStub implements NfseIssuerPort {
   async fetchPdf(_request: import("../src/modules/fiscal/nfse-issuer.port.js").NfsePdfRequest): Promise<import("../src/modules/fiscal/nfse-issuer.port.js").NfsePdfResult> {
@@ -74,20 +75,27 @@ class IssuerStub implements NfseIssuerPort {
   readonly calls: StubCall[] = [];
   readonly requests: NfseIssueRequest[] = [];
   issueOutcomes: Array<NfseIssueOutcome | "throw" | "closed"> = [];
-  lookupResults: NfseLookupResult[] = [];
+  lookupResults: NfseNationalLookupResult[] = [];
 
   async issue(request: NfseIssueRequest): Promise<NfseIssueOutcome> {
     this.calls.push({ kind: "issue", stableKey: request.stableKey });
     this.requests.push(request);
-    const next = this.issueOutcomes.shift() ?? { kind: "accepted", externalId: `ext-${this.calls.length}` } as NfseIssueOutcome;
+    const next = this.issueOutcomes.shift();
+    assert.ok(next, "despacho inesperado");
     if (next === "throw") throw new Error("network timeout after send");
     if (next === "closed") throw new NfseDispatchClosedError();
     return next;
   }
 
-  async lookup(stableKey: string): Promise<NfseLookupResult> {
-    this.calls.push({ kind: "lookup", stableKey });
-    return this.lookupResults.shift() ?? { found: false };
+  async lookup(): Promise<NfseLookupResult> {
+    assert.fail("a nota nacional deve ser consultada pela DPS");
+  }
+
+  async lookupNationalDps(dpsId: string): Promise<NfseNationalLookupResult> {
+    this.calls.push({ kind: "lookup", dpsId });
+    const next = this.lookupResults.shift();
+    assert.ok(next, "consulta inesperada");
+    return next;
   }
 }
 
@@ -309,16 +317,23 @@ test("T-01: dois encargos positivos elegíveis geram duas notas ligadas ao proce
 
   // CT-e: classificação is_cte ⇒ 422 e nenhuma reserva.
   // O duble so e chamado pelo worker: duas notas pendentes geram dois despachos; nada para zero/CT-e.
+  const confirmedXml = captureNationalWrite(getMemoryFiscalDocumentRepositoryForTests());
+  assert.ok(first.document.dpsId && second.document.dpsId);
+  const confirmations = [nationalConfirmation(first.document.dpsId, "101"), nationalConfirmation(second.document.dpsId, "102")];
+  stub.issueOutcomes.push(...confirmations);
   const firstRun = await service.dispatchNextPending(tenantId);
   const secondRun = await service.dispatchNextPending(tenantId);
   const idleRun = await service.dispatchNextPending(tenantId);
-  assert.equal(firstRun.outcome, "accepted");
-  assert.equal(secondRun.outcome, "accepted");
+  assert.deepEqual(firstRun, { documentId: first.document.id, outcome: "confirmed" });
+  assert.deepEqual(secondRun, { documentId: second.document.id, outcome: "confirmed" });
   assert.equal(idleRun.outcome, "idle");
   assert.equal(stub.requests.length, 2);
   const dispatched = await service.status(who, { processId: context.processId, chargeId: context.chargeIds[0]! });
-  assert.equal(dispatched.status, "PROCESSING");
-  assert.ok(dispatched.externalId);
+  assert.equal(dispatched.status, "CONFIRMED");
+  assert.equal(dispatched.dispatchState, "DONE");
+  assert.equal(dispatched.accessKey, confirmations[0]?.accessKey);
+  assert.equal(confirmedXml.get(first.document.id), confirmations[0]?.xml);
+  assert.equal(confirmedXml.get(second.document.id), confirmations[1]?.xml);
   assert.ok(dispatched.issuedAt);
 
   // CT-e: classificacao is_cte da 422 e nenhuma reserva. O segundo tenant NAO reseteia o runtime: o reset
@@ -529,30 +544,39 @@ test("T-05: rejeição e timeout depois do aceite mantêm resposta/estado coeren
   assert.equal(unknownAfter.dispatchState, "UNKNOWN");
   await expectReason(service.issue(who, { processId: context.processId, chargeId: context.chargeIds[1]! }, { recipientRole: "OWNER", client_action_id: `ca-${randomUUID()}` }), "document_exists");
 
-  // Reenvio do UNKNOWN: SEMPRE consulta o provedor antes (chave estável); não achou ⇒ reenvia com a mesma chave.
+  // Reenvio do UNKNOWN: só a ausência da mesma DPS libera um novo envio com identidade estável.
+  const confirmedXml = captureNationalWrite(getMemoryFiscalDocumentRepositoryForTests());
+  assert.ok(timedOutDocument.document.dpsId && crashedDocument.document.dpsId);
+  const recoveredConfirmation = nationalConfirmation(timedOutDocument.document.dpsId, "103");
+  const lookupConfirmation = nationalConfirmation(crashedDocument.document.dpsId, "104");
   const issuesBefore = stub.calls.filter((call) => call.kind === "issue").length;
-  stub.lookupResults.push({ found: false });
-  stub.issueOutcomes.push({ kind: "accepted", externalId: "ext-recuperado" });
+  stub.lookupResults.push({ kind: "not_found", dpsId: recoveredConfirmation.dpsId });
+  stub.issueOutcomes.push(recoveredConfirmation);
   const resolvedRun = await service.resolveStalledDispatch(tenantId);
-  assert.equal(resolvedRun.outcome, "accepted");
+  assert.equal(resolvedRun.outcome, "confirmed");
   const callOrder = stub.calls.slice(issuesBefore).map((call) => call.kind);
   assert.deepEqual(callOrder.slice(0, 2), ["lookup", "issue"], "lookup antes do reenvio");
-  assert.equal(stub.calls.filter((call) => call.kind === "issue").pop()?.stableKey, stub.calls.filter((call) => call.kind === "lookup").pop()?.stableKey);
+  assert.equal(stub.calls.filter((call) => call.kind === "lookup").pop()?.dpsId, recoveredConfirmation.dpsId);
+  assert.equal(stub.calls.filter((call) => call.kind === "issue").pop()?.stableKey, stub.requests[issuesBefore - 1]?.stableKey);
   const recovered = await service.status(who, { processId: context.processId, chargeId: context.chargeIds[1]! });
-  assert.equal(recovered.status, "PROCESSING");
-  assert.equal(recovered.externalId, "ext-recuperado");
+  assert.equal(recovered.status, "CONFIRMED");
+  assert.equal(recovered.dispatchState, "DONE");
+  assert.equal(recovered.accessKey, recoveredConfirmation.accessKey);
 
   // Lookup acha o registro no provedor ⇒ reconcilia sem reenviar.
   stub.issueOutcomes.push("throw");
   await service.dispatchNextPending(tenantId);
   const issuesBeforeLookup = stub.calls.filter((call) => call.kind === "issue").length;
-  stub.lookupResults.push({ found: true, externalId: "ext-do-provedor" });
+  stub.lookupResults.push(lookupConfirmation);
   const lookupRun = await service.resolveStalledDispatch(tenantId);
-  assert.equal(lookupRun.outcome, "resolved-by-lookup");
+  assert.equal(lookupRun.outcome, "confirmed");
   assert.equal(stub.calls.filter((call) => call.kind === "issue").length, issuesBeforeLookup, "achou no provedor ⇒ nenhum reenvio");
   const reconciled = await service.status(who, { processId: context.processId, chargeId: context.chargeIds[2]! });
-  assert.equal(reconciled.status, "PROCESSING");
-  assert.equal(reconciled.externalId, "ext-do-provedor");
+  assert.equal(reconciled.status, "CONFIRMED");
+  assert.equal(reconciled.dispatchState, "DONE");
+  assert.equal(reconciled.accessKey, lookupConfirmation.accessKey);
+  assert.equal(confirmedXml.get(recovered.id), recoveredConfirmation.xml);
+  assert.equal(confirmedXml.get(reconciled.id), lookupConfirmation.xml);
 
   // Segredo e PII nunca aparecem na resposta pública.
   const publicJson = JSON.stringify(toFiscalDocumentDto(reconciled));

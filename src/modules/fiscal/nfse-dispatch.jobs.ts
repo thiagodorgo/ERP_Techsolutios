@@ -4,6 +4,7 @@
 // Emissor padrão FECHADO em produção: nada sai do servidor até regra/credencial aprovadas (P3: despacho parado).
 import type { FiscalDocumentRepository } from "./fiscal-document.repository.js";
 import {
+  ClosedNfseIssuer,
   NfseDispatchClosedError,
   type NfseIssueRequest,
   type NfseIssuerPort,
@@ -135,6 +136,10 @@ async function runDispatch(
   leaseMs: number,
 ): Promise<NfseDispatchOutcome> {
   const generation = document.dispatchGeneration!;
+  if (dependencies.issuer instanceof ClosedNfseIssuer) {
+    await dependencies.repository.releaseLease(tenantId, document.id, generation, true);
+    return "closed";
+  }
   const national = document.providerCode === "NATIONAL";
   if (national && typeof dependencies.issuer.lookupNationalDps !== "function") {
     const changed = await dependencies.repository.markUnknown(tenantId, document.id, new Date(), generation);
