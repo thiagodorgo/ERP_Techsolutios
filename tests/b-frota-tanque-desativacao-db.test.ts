@@ -75,6 +75,10 @@ async function prepararTanque() {
   const { id: userId } = await admin.user.create({
     data: { tenant_id: tenantId, name: slug, email, status: "active" },
   });
+  memStore.saveUser({
+    id: userId, tenantId, name: slug, email, roles: ["operator"], branchIds: [], teams: [],
+    status: "active", createdAt: new Date(),
+  });
   const { id: roleId } = await admin.role.create({
     data: { tenant_id: tenantId, key: "operator", name: "Operação", scope: "tenant" },
   });
@@ -102,7 +106,7 @@ async function prepararTanque() {
     data: { tenant_id: tenantId, item_id: itemId, type: "entrada", quantidade_sinalizada: saldoInicial, unit_cost: 5.5 },
   });
 
-  return { tenantId, vehicleId, itemId, headers: { authorization: `Bearer ${token}` } };
+  return { tenantId, userId, vehicleId, itemId, headers: { authorization: `Bearer ${token}` } };
 }
 
 async function estadoDoTanque(tenantId: string, itemId: string, fuelLogId: string) {
@@ -126,12 +130,12 @@ async function estadoDoTanque(tenantId: string, itemId: string, fuelLogId: strin
 
 for (const isActive of [false, "false"] as const) {
   test(`[F0a-TANQUE] PATCH com ${JSON.stringify(isActive)} devolve uma vez, inclusive no reenvio`, async () => {
-    const { tenantId, vehicleId, itemId, headers } = await prepararTanque();
+    const { tenantId, userId, vehicleId, itemId, headers } = await prepararTanque();
     const criado = await requestJson(baseUrl, "/api/v1/fuel-logs", {
       method: "POST",
       headers,
       body: {
-        vehicle_id: vehicleId, fueled_at: "2026-01-02T10:00:00.000Z", fuel_type: "diesel", liters: litros,
+        vehicle_id: vehicleId, operator_id: userId, fueled_at: "2026-01-02T10:00:00.000Z", fuel_type: "diesel", liters: litros,
         total_value: 550, odometer: 50000, station_type: "internal", stock_item_id: itemId,
       },
     });

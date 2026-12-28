@@ -23,6 +23,12 @@ import { withRoleCatalogLock } from "./helpers/auth-identity-fixture.js";
 
 const migrationsRoot = path.resolve("prisma/migrations");
 
+function actsMigration() {
+  const matches = readdirSync(migrationsRoot).filter(name => name.endsWith("_link_presentation_legacy_acts"));
+  assert.equal(matches.length, 1);
+  return matches[0]!;
+}
+
 const ACTS_MIGRATION = "20270108033000_link_presentation_legacy_acts";
 
 function deployPrefix(url: string, target: string) {

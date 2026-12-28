@@ -29,7 +29,12 @@ async function assertIndexDefinition(
     SELECT indexdef FROM pg_indexes WHERE schemaname = ${schema} AND indexname = ${name}
   `;
   assert.ok(index, `índice ausente: ${schema}.${name}`);
-  assert.equal(index.indexdef.replace(/\s+/g, " ").trim(), expected, `indexdef divergente: ${name}`);
+  const definition = index.indexdef.replace(/\s+/g, " ").trim();
+  // pg_get_indexdef pode usar o alias pg_temp para o esquema temporário desta sessão.
+  const normalized = schema.startsWith("pg_temp_")
+    ? definition.replace(`INDEX ${name} ON pg_temp.`, `INDEX ${name} ON ${schema}.`)
+    : definition;
+  assert.equal(normalized, expected, `indexdef divergente: ${name}`);
 }
 
 test("T-04a-12: confere as definições integrais dos índices de faturamento", async () => {
