@@ -518,6 +518,7 @@ export const YARD_AREAS: readonly YardArea[] = [
     "GET /impound-processes/:processId/settlement-receipt/:id",
     "GET /impound-processes/:processId/settlement-receipt/:id/logo",
     "POST /impound-processes/:processId/settlement-receipt/:id/reverse",
+    "GET /impound-processes/:processId/settlement-receipt/:id/reverse/spots",
   ]),
   // A Visão da organização (B-USERS-CONCESSAO-PAINEL): só dá ou tira de quem está no alcance de quem age.
   ...area({

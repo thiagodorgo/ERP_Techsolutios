@@ -982,6 +982,30 @@ export class ChargeService {
     }
   }
 
+  async listSettlementReversalSpots(
+    actor: ChargeActorContext,
+    processId: string,
+    settlementId: string,
+  ): Promise<readonly { id: string; label: string }[]> {
+    const normalizedProcessId = parseRequiredUuid(processId, "processId");
+    const normalizedSettlementId = parseRequiredUuid(settlementId, "settlementId");
+    await this.assertProcessInScope(actor, normalizedProcessId, settlementNotFoundError);
+    return this.withActorReadUnit(actor, normalizedProcessId, settlementNotFoundError, async (scope) => {
+      await scope.assertActorInScope();
+      const settlement = scope.settlements
+        ? await scope.settlements.findById(actor.tenantId, normalizedSettlementId)
+        : await (await this.resolveSettlementUnit(this.postDailies)).findSettlementById(actor.tenantId, normalizedSettlementId);
+      if (!settlement || settlement.processId !== normalizedProcessId) throw settlementNotFoundError();
+
+      const yardId = scope.yard
+        ? scope.yard.id
+        : (await getMemoryImpoundRepositoryForTests().findProcessById(actor.tenantId, normalizedProcessId))?.yardId;
+      if (!yardId) return [];
+      const spots = await (scope.yard?.spots ?? getMemoryYardRepositoryForTests()).listSpotsByYard({ tenantId: actor.tenantId, yardId });
+      return spots.filter((spot) => spot.status === "FREE").map((spot) => ({ id: spot.id, label: spot.code }));
+    });
+  }
+
   // GET /impound-processes/:processId/settlement-receipt/:id — leitura pura do snapshot imutável.
   // O filtro explícito de tenant é repetido no repositório mesmo com RLS; processo divergente e outro tenant
   // devolvem o mesmo 404 para não revelar a existência do ato.
