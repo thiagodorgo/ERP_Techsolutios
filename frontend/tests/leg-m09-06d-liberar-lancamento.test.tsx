@@ -41,13 +41,13 @@ const json = (status: number, body: unknown) => new Response(JSON.stringify(body
 const ACTION = "Liberar lançamento";
 const CONFIRM = "Liberar por hoje";
 
-type Scenario = { permissions?: string[]; refuse?: { status: number; reason: string }; hold?: Promise<void> };
+type Scenario = { permissions?: string[]; refuse?: { status: number; reason: string }; hold?: Promise<void>; modules?: string[] | "falha" };
 
 async function mount(scenario: Scenario = {}) {
   const permissions = scenario.permissions ?? ["users.read", "late_entry:grant"];
   const posts: unknown[] = [];
   dom.storage.clear();
-  setStoredAuthSession({ ...session, user: { ...session.user, permissions, backendRoles: ["manager"] } });
+  setStoredAuthSession({ ...session, tenant: { id: ORG, name: "Organização de Teste" }, user: { ...session.user, permissions, backendRoles: ["manager"] } });
   dom.storage.set("erp-techsolutions.active-context", JSON.stringify({ tenantId: ORG, tenantName: "Organização de Teste", tenantStatus: "active", branchId: "fil-1", branchName: "Matriz", role: "Gestor Operacional", permissions, enabledModules: ["users"], scope: "tenant" }));
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input).replace(/^.*\/api\/v1/, "");
@@ -57,6 +57,12 @@ async function mount(scenario: Scenario = {}) {
       const refuse = scenario.refuse;
       if (refuse) return json(refuse.status, { error: { code: "X", reason: refuse.reason, message: "recusa do servidor" } });
       return json(201, { data: { id: "g-1" } });
+    }
+    if (url === "/navigation/menu") {
+      const enabledModules = scenario.modules ?? ["patios"];
+      if (enabledModules === "falha") return json(503, {});
+      const users = { id: "users", path: "/users", label: "Usuários", group: "tenant", status: "implemented" };
+      return json(200, { data: [users], metadata: { enabledModules } });
     }
     if (/^\/users(\?|$)/.test(url)) return json(200, { items: USERS, pagination: { limit: 100, offset: 0, total: USERS.length } });
     return json(404, { error: { code: "NOT_FOUND", reason: "not_found", message: "não previsto no teste" } });
@@ -110,6 +116,17 @@ test("sem a permissão de liberar, a ação não aparece", async () => {
     await page.openRow("Ana Ativa");
     assert.equal(page.button(ACTION), undefined);
   } finally { await page.unmount(); }
+});
+
+test("com o módulo Pátios desligado, ou sem a lista de módulos, a ação não aparece", async () => {
+  for (const modules of [["users"], "falha"] as const) {
+    const page = await mount({ modules: modules === "falha" ? modules : [...modules] });
+    try {
+      await page.openRow("Ana Ativa");
+      assert.equal(page.button(ACTION), undefined, String(modules));
+      assert.match(page.content(), /Seu perfil só consulta os usuários/);
+    } finally { await page.unmount(); }
+  }
 });
 
 test("não aparece na própria pessoa nem em quem está fora do alcance", async () => {

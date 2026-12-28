@@ -10,6 +10,7 @@ import { useAuth } from "../../../providers/AuthProvider";
 import { usePermissions } from "../../../providers/PermissionProvider";
 import { useTenantContext } from "../../../providers/TenantProvider";
 import { useScreenAppearance } from "../../appearance/useScreenAppearance";
+import { useNavigationMenu } from "../../navigation/useNavigationMenu";
 import { readWholeCompanyAccess } from "../../fleet/guincheiros/guincheiros.service";
 import { StaleDataBanner } from "../../../components/patterns/StaleDataBanner";
 import { isAdministrativeTeam } from "../../registry/teams/teams.adapter";
@@ -249,7 +250,10 @@ export function UsersPage() {
   // gestor) vê só este controle, nunca o formulário. A tela esconde; quem decide é o servidor.
   const canGrantView = can("users:grant_organization_view");
   // B-LEG-M09-06d — liberar o lançamento fora do prazo é permissão própria; a tela esconde, o servidor decide.
-  const canGrantLateEntry = can("late_entry:grant");
+  // A rota exige também o módulo Pátios: sem a confirmação do servidor de que está ligado, a ação não aparece.
+  const mayGrantLateEntry = can("late_entry:grant");
+  const moduleMenu = useNavigationMenu({ enabled: mayGrantLateEntry });
+  const canGrantLateEntry = mayGrantLateEntry && moduleMenu.enabledModules.includes("patios");
   const canSeeAudit = can("audit.read") || can("audit:read");
   const canSeeSessions = can("sessions:read");
   const canSeeRoles = can("roles.manage");
