@@ -23,7 +23,8 @@ test("B-SAIDA-JUDICIAL-MANDADO · sem mandado guardado, vivo, desta passagem, do
 
   try {
     process.env.CORE_SAAS_PERSISTENCE = "prisma";
-    process.env.LOG_LEVEL = "silent";
+    // O HTTP oculta erros do driver; o aviso sanitizado fica no TAP se a saída falhar.
+    process.env.LOG_LEVEL = "warn";
     (globalThis as { prisma?: unknown }).prisma = role.client;
     const [{ createApp }, { CoreSaasRegistry }, { MemoryCoreSaasAdapter }, { InMemoryCoreSaasStore }, { resetImpoundRuntimeForTests }, { resetChargeRuntimeForTests }] =
       await Promise.all([
