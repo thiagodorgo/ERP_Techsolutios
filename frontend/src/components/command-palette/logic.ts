@@ -1,3 +1,4 @@
+import { canReadBillingReport } from "../../../../src/modules/reports/billing/billing.access";
 import { buildSidebarNav, YARD_CASH_PATH, YARD_CASH_PERMISSIONS } from "../../layouts/appSidebarNav";
 import { tenantNavigation } from "../../navigation/tenantNavigation";
 
@@ -21,6 +22,7 @@ const PATH_ALL_PERMISSIONS: ReadonlyMap<string, readonly string[]> = new Map(
 export function buildCommandDestinations(
   roles: readonly string[],
   can: (permission: string) => boolean,
+  backendRoles?: readonly string[],
 ): CommandDestination[] {
   const seen = new Set<string>();
   const destinations: CommandDestination[] = [];
@@ -28,6 +30,7 @@ export function buildCommandDestinations(
   for (const group of buildSidebarNav(roles)) {
     for (const item of group.items) {
       if (seen.has(item.path)) continue;
+      if (item.path === "/relatorios/faturamento" && !canReadBillingReport(backendRoles)) continue;
       const required = PATH_PERMISSIONS.get(item.path);
       // Com mapa de permissão: exige ao menos uma concedida (backend é autoridade).
       // Sem mapa: já foi filtrado por papel pela sidebar, então mantém.

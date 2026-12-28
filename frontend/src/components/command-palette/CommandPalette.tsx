@@ -2,6 +2,7 @@ import { CornerDownLeft, Search } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from "react";
 import { useNavigate } from "react-router-dom";
 
+import { useAuth } from "../../providers/AuthProvider";
 import { usePermissions } from "../../providers/PermissionProvider";
 import {
   buildCommandDestinations,
@@ -116,11 +117,12 @@ export function CommandPalette({
 }) {
   const navigate = useNavigate();
   const { roles, can } = usePermissions();
+  const { session } = useAuth();
   const [query, setQuery] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement | null>(null);
 
-  const destinations = useMemo(() => provided ?? buildCommandDestinations(roles, can), [provided, roles, can]);
+  const destinations = useMemo(() => provided ?? buildCommandDestinations(roles, can, session?.user.backendRoles), [provided, roles, can, session?.user.backendRoles]);
   const results = useMemo(() => filterDestinations(destinations, query), [destinations, query]);
 
   // Ao abrir: limpa a busca, reseta a seleção e prende o foco no input.

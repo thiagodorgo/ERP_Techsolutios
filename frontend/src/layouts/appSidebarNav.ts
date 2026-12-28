@@ -1,3 +1,4 @@
+import { canReadBillingReport } from "../../../src/modules/reports/billing/billing.access";
 import {
   KeyRound,
   AlertTriangle,
@@ -599,7 +600,7 @@ export function computeHiddenNavPaths(
   if (permissions && !canAccessStockCustody(permissions)) {
     hidden.add(ESTOQUE_CUSTODIA.path);
   }
-  if (permissions && !canAccessBillingReport(permissions)) {
+  if (!canReadBillingReport(backendRoles) || (permissions && !canAccessBillingReport(permissions))) {
     hidden.add(FATURAMENTO.path);
   }
   if (permissions && !canAccessYardCash(permissions)) {

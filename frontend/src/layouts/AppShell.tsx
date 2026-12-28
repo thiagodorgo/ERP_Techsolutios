@@ -56,7 +56,7 @@ export function AppShell() {
     // B-LEG-M06-01 01c-R — Leilões usa o predicado único alimentado pelos papéis técnicos da sessão.
     const hidden = computeHiddenNavPaths(menu.items, menu.governedPaths, permissions, session?.user?.backendRoles);
     return buildSidebarNav(session?.user?.roles ?? [], hidden, groupPanelOrganizations);
-  }, [session?.user?.roles, menu.items, menu.governedPaths, permissions, groupPanelOrganizations]);
+  }, [session?.user?.roles, session?.user?.backendRoles, menu.items, menu.governedPaths, permissions, groupPanelOrganizations]);
 
   const notificationContext = useMemo(() => {
     if (!activeContext || !permissions.includes("notifications:read")) return null;
