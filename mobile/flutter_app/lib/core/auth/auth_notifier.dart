@@ -327,8 +327,9 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
       state = AsyncValue.data(next);
     } on ApiError catch (error) {
       state = AsyncValue.data(
-        AuthState.awaitingSecondFactor(challenge)
-            .copyWith(safeError: error.safeMessage),
+        AuthState.awaitingSecondFactor(
+          challenge,
+        ).copyWith(safeError: error.safeMessage),
       );
     }
   }

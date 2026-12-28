@@ -307,7 +307,10 @@ void _replayRegressionTests() {
         payload: {'client_action_id': 'offline-2'},
       );
       await store.saveQueue([item, second]);
-      final queue = AuthorityRemovalQueue(store);
+      final queue = AuthorityRemovalQueue(
+        store,
+        blobStore: InMemoryEvidenceBlobStore(),
+      );
       final client = Dio();
       addTearDown(client.close);
       var blocked = true;

@@ -94,18 +94,18 @@ class AuthorityRemovalQueue {
   Future<List<SyncAction>> actionsOf(String owner) =>
       _actionsOf(owner, kAuthorityRemovalActionType);
 
-  Future<List<SyncAction>> _actionsOf(String owner, String type) =>
-      _serial(() async {
-        final all = await store.loadQueue();
-        return all
-            .where(
-              (action) =>
-                  owner.isNotEmpty &&
-                  action.userId == owner &&
-                  action.type == type,
-            )
-            .toList(growable: false);
-      });
+  Future<List<SyncAction>> _actionsOf(
+    String owner,
+    String type,
+  ) => _serial(() async {
+    final all = await store.loadQueue();
+    return all
+        .where(
+          (action) =>
+              owner.isNotEmpty && action.userId == owner && action.type == type,
+        )
+        .toList(growable: false);
+  });
 
   bool _sameAction(SyncAction action, SyncAction other) =>
       action.userId == other.userId &&
