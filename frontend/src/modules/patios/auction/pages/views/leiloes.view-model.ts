@@ -45,6 +45,8 @@ export type PickupsTabModel = {
   readonly canRead: boolean;
   readonly rows: readonly AuctionPickupRow[];
   readonly total: number;
+  /** Total vendido em todo o recorte filtrado, do servidor; `null` não mostra o indicador. */
+  readonly totalSold: string | null;
   readonly counts: AuctionPickupCounts;
   /** O dia (São Paulo) dos totais: o bloco filtra pelo mesmo mês que contou. */
   readonly today: string;
@@ -75,6 +77,11 @@ export type OpenEventDetail = {
   readonly changes: readonly AuctionEventChange[];
   readonly lots: readonly AuctionLotRow[];
   readonly loading: boolean;
+  /** Quantos veículos o servidor tem no lote (no lote e retirados) e a última página lida. */
+  readonly lotsTotal: number;
+  readonly lotsPage: number;
+  readonly loadingMore: boolean;
+  readonly moreFailed: boolean;
 };
 
 /** Os envios ao leiloeiro do leilão aberto. `notice` é a recusa da última ação, explicada (some na próxima ação). */
@@ -114,6 +121,7 @@ export type LeiloesViewModel = {
   readonly aptosActive: boolean;
   readonly openId: string | null;
   readonly detail: OpenEventDetail | null;
+  readonly onMoreLots: () => void;
   readonly envio: EnvioModel;
   readonly access: { readonly manage: boolean; readonly sendLot: boolean };
   /** Filtrar · Exportar · Novo leilão, montados no contêiner. */

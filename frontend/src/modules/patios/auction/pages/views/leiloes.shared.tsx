@@ -328,7 +328,8 @@ export function EventDetail({ model, item }: { readonly model: LeiloesViewModel;
   const situation = computeAuctionSituation(item.status, item.auctionOn, model.today);
   const alerts = eventAlerts(item, model.today, lotAlreadySent(model, item));
   // Os retirados não entram no lote; antes do detalhe chegar vale a contagem da lista.
-  const vehicleCount = detail && !detail.loading && detail.lots.length > 0 ? detail.lots.filter((lot) => !lot.withdrawnAt).length : item.lotCount;
+  // Com o lote lido só em parte, contar as linhas daria menos: vale a contagem da lista.
+  const vehicleCount = detail && !detail.loading && detail.lots.length > 0 && detail.lots.length >= detail.lotsTotal ? detail.lots.filter((lot) => !lot.withdrawnAt).length : item.lotCount;
   return (
     <div className="pat-ab-detail-content">
       <div className="pat-ab-detail-grid">
@@ -362,7 +363,7 @@ export function EventDetail({ model, item }: { readonly model: LeiloesViewModel;
           <EventHistory detail={detail} />
         </div>
       </div>
-      <EventLotTable detail={detail} empty={(item.lotCount ?? 0) === 0} />
+      <EventLotTable detail={detail} empty={(item.lotCount ?? 0) === 0} lotCount={item.lotCount} onMore={model.onMoreLots} />
       <EnvioLeiloeiro model={model} item={item} vehicleCount={vehicleCount} />
       <EventActions model={model} item={item} situation={situation} />
     </div>
@@ -388,7 +389,9 @@ function EventHistory({ detail }: { readonly detail: LeiloesViewModel["detail"] 
   );
 }
 
-function EventLotTable({ detail, empty }: { readonly detail: LeiloesViewModel["detail"]; readonly empty: boolean }) {
+type EventLotTableProps = { readonly detail: LeiloesViewModel["detail"]; readonly empty: boolean; readonly lotCount: number | null; readonly onMore: () => void };
+
+function EventLotTable({ detail, empty, lotCount, onMore }: EventLotTableProps) {
   if (empty) {
     return (
       <div className="leiloes-lote">
@@ -407,10 +410,16 @@ function EventLotTable({ detail, empty }: { readonly detail: LeiloesViewModel["d
   }
   const activeCount = detail.lots.filter((lot) => !lot.withdrawnAt).length;
   const withdrawnCount = detail.lots.filter((lot) => Boolean(lot.withdrawnAt)).length;
+  const partial = detail.lots.length < detail.lotsTotal;
   return (
     <div className="leiloes-lote">
       <div className="leiloes-lote__top">
-        Veículos do leilão <span>{activeCount} no lote{withdrawnCount > 0 ? ` · ${withdrawnCount} retirado${withdrawnCount === 1 ? "" : "s"}` : ""}</span>
+        Veículos do leilão{" "}
+        {partial ? (
+          <span>{lotCount === null ? "" : `${lotCount} no lote · `}{detail.lots.length} de {detail.lotsTotal} na lista</span>
+        ) : (
+          <span>{activeCount} no lote{withdrawnCount > 0 ? ` · ${withdrawnCount} retirado${withdrawnCount === 1 ? "" : "s"}` : ""}</span>
+        )}
       </div>
       <table className="leiloes-lote__table">
         <thead>
@@ -429,6 +438,14 @@ function EventLotTable({ detail, empty }: { readonly detail: LeiloesViewModel["d
           ))}
         </tbody>
       </table>
+      {partial ? (
+        <div className="pat-ab-detail-actions">
+          <button type="button" className="pat-btn" disabled={detail.loadingMore} onClick={onMore}>
+            {detail.loadingMore ? "Carregando…" : "Carregar mais"}
+          </button>
+          {detail.moreFailed ? <span className="acao-dica" role="alert">Não foi possível carregar mais veículos. Tente novamente.</span> : null}
+        </div>
+      ) : null}
     </div>
   );
 }

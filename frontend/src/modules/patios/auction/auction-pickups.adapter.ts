@@ -27,6 +27,12 @@ function adaptAmount(value: unknown, restricted: boolean, currency: string): Auc
   return text === "—" ? { kind: "missing" } : { kind: "value", text };
 }
 
+// O total é sempre o do servidor: a tela nunca soma as linhas. Sem permissão ou sem valor, não há indicador.
+function adaptTotalSold(value: unknown, restricted: boolean): string | null {
+  const amount = adaptAmount(value, restricted, "BRL");
+  return amount.kind === "value" ? amount.text : null;
+}
+
 function adaptRow(input: unknown, restricted: boolean): AuctionPickupRow | null {
   const item = asRecord(input);
   const id = asText(item?.id);
@@ -59,6 +65,7 @@ export function adaptAuctionPickupPage(response: unknown): AuctionPickupPage {
   return {
     items: payload.items.map((item) => adaptRow(item, restricted)).filter((row): row is AuctionPickupRow => row !== null),
     total: payload.total,
+    totalSold: adaptTotalSold(payload.total_sold_amount, restricted),
   };
 }
 
