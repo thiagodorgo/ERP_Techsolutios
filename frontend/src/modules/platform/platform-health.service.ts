@@ -9,6 +9,7 @@ export async function getPlatformHealth(): Promise<PlatformHealthData> {
   if (isMockMode()) return emptyPlatformHealth("mock");
   try {
     const response = await fetch("/api/v1/health/ready", { headers: { Accept: "application/json" } });
+    if (response.status === 401 || response.status === 403) return { ...emptyPlatformHealth("fallback"), forbidden: true };
     if (response.status !== 200 && response.status !== 503) return emptyPlatformHealth("fallback");
     const raw: unknown = await response.json();
     return { ...adaptPlatformHealth(raw), source: "api", stale: false };

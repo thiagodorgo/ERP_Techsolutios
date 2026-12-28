@@ -17,13 +17,13 @@ const rowStyle: CSSProperties = {
   gap: "var(--space-12)",
   alignItems: "end",
   padding: "var(--space-12) 0",
-  borderBottom: "1px solid var(--border-subtle, #E2E8F0)",
+  borderBottom: "1px solid var(--border-subtle)",
 };
 const helperStyle: CSSProperties = { display: "block", marginTop: "var(--space-4)", color: "var(--text-secondary)", fontSize: "var(--text-xs)" };
 const metaStyle: CSSProperties = { display: "block", marginTop: "var(--space-4)", color: "var(--text-secondary)", fontSize: "var(--text-xs)" };
 const actionColStyle: CSSProperties = { display: "flex", alignItems: "center", gap: "var(--space-8)", paddingBottom: "var(--space-4)" };
-const okStyle: CSSProperties = { display: "inline-flex", alignItems: "center", gap: "var(--space-4)", color: "var(--color-success, #16a34a)", fontSize: "var(--text-xs)", fontWeight: 700 };
-const errStyle: CSSProperties = { display: "inline-flex", alignItems: "center", gap: "var(--space-4)", color: "var(--color-danger, #dc2626)", fontSize: "var(--text-xs)", fontWeight: 700 };
+const okStyle: CSSProperties = { display: "inline-flex", alignItems: "center", gap: "var(--space-4)", color: "var(--color-status-success)", fontSize: "var(--text-xs)", fontWeight: 700 };
+const errStyle: CSSProperties = { display: "inline-flex", alignItems: "center", gap: "var(--space-4)", color: "var(--color-status-danger)", fontSize: "var(--text-xs)", fontWeight: 700 };
 
 // Uma linha = um parâmetro. Responsabilidade única: manter o rascunho editável do valor, salvar
 // via PUT /:key e reportar sucesso/erro. Edição só existe quando `canUpdate` (o backend decide).

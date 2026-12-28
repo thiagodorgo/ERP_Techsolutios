@@ -2,15 +2,32 @@ import { Save } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useParams } from "react-router-dom";
 
-import { Alert, Badge, Button, Card, Checkbox, EmptyState, Modal, Skeleton } from "../../../components/ui";
+import { PageHeader, StaleDataBanner, StatePanel, StatePanelAction, type StatePanelTone } from "../../../components/patterns";
+import { Alert, Badge, Button, Card, Checkbox, Modal, Skeleton } from "../../../components/ui";
 import { usePermissions } from "../../../providers/PermissionProvider";
 import { ApiError } from "../../../services/api/client";
 import { getPlatformTenantById, listPlatformTenantModules, updatePlatformTenantModules } from "../platform.service";
 import type { PlatformModule, PlatformTenant } from "../platform.types";
 import { usePlatformTenantDetail } from "../usePlatformTenantDetail";
 
+const TITLE = "Módulos da Organização";
+
+// A chave por organização recomeça a tela na troca: resposta atrasada de uma organização nunca aparece em outra.
 export function PlatformTenantModulesPage() {
   const { tenantId = "" } = useParams();
+  return <TenantModulesScreen key={tenantId} tenantId={tenantId} />;
+}
+
+function ModulesState({ tone, title, detail, onRetry }: { readonly tone: StatePanelTone; readonly title: string; readonly detail: string; readonly onRetry?: () => void }) {
+  return (
+    <section className="page-stack">
+      <PageHeader kicker="Plataforma" title={TITLE} />
+      <StatePanel tone={tone} title={title} detail={detail} actions={onRetry ? <StatePanelAction label="Tentar de novo" onClick={onRetry} /> : undefined} />
+    </section>
+  );
+}
+
+function TenantModulesScreen({ tenantId }: { readonly tenantId: string }) {
   const { permissions } = usePermissions();
   const canManageModules = permissions.includes("platform:modules:manage");
   const [tenant, setTenant] = useState<PlatformTenant | null>(null);
@@ -18,6 +35,8 @@ export function PlatformTenantModulesPage() {
   const [enabledModules, setEnabledModules] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [refused, setRefused] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   const [savingError, setSavingError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [confirmEmpty, setConfirmEmpty] = useState(false);
@@ -25,17 +44,25 @@ export function PlatformTenantModulesPage() {
   const canSaveModules = !saving;
   const canConfirmEmpty = confirmEmpty && !saving;
   const detailState = usePlatformTenantDetail(tenantId);
+  const lastDetail = useRef(detailState.data.detail);
+  if (detailState.data.detail) lastDetail.current = detailState.data.detail;
 
   useEffect(() => {
+    setLoading(true);
+    setError(null);
+    setRefused(false);
     Promise.all([getPlatformTenantById(tenantId), listPlatformTenantModules(tenantId)])
       .then(([tenantData, moduleData]) => {
         setTenant(tenantData);
         setModules(moduleData);
         setEnabledModules(moduleData.filter((module) => module.status === "enabled").map((module) => module.key));
       })
-      .catch((item: Error) => setError(item.message))
+      .catch((item: Error) => {
+        setRefused(item instanceof ApiError && (item.status === 401 || item.status === 403));
+        setError(item.message);
+      })
       .finally(() => setLoading(false));
-  }, [tenantId]);
+  }, [tenantId, attempt]);
 
   const groupedModules = useMemo(
     () => ({
@@ -93,25 +120,47 @@ export function PlatformTenantModulesPage() {
     );
   }
 
-  if (loading || detailState.loading) return <Skeleton lines={8} />;
-  if (error || !tenant) return <EmptyState title="Módulos não encontrados" detail={error ?? "Não foi possível carregar os módulos."} />;
+  if (loading || detailState.loading) {
+    return (
+      <section className="page-stack">
+        <PageHeader kicker="Plataforma" title={TITLE} />
+        <Skeleton lines={8} />
+      </section>
+    );
+  }
+  const retry = () => {
+    setAttempt((current) => current + 1);
+    void detailState.refresh();
+  };
+  if (refused || detailState.data.forbidden) {
+    return <ModulesState tone="forbidden" title="Acesso não permitido" detail="Seu perfil não tem permissão para consultar os módulos desta organização." />;
+  }
+  if (error || !tenant) {
+    return <ModulesState tone="error" title="Módulos não encontrados" detail={error ?? "Não foi possível carregar os módulos."} onRetry={retry} />;
+  }
 
-  const subscription = detailState.data.detail?.subscription;
+  // Falha na releitura do plano: o último plano confirmado continua à vista, com o aviso.
+  const stale = !detailState.data.detail && !detailState.data.notFound && lastDetail.current !== null;
+  const detail = detailState.data.detail ?? (stale ? lastDetail.current : null);
+  const subscription = detail?.subscription;
   const planName = subscription === null ? null : subscription?.planName;
-  if (subscription !== null && !planName) return <EmptyState title="Plano indisponível" detail="Não foi possível consultar o plano desta organização. Tente novamente." />;
+  if (subscription !== null && !planName) {
+    return <ModulesState tone="error" title="Plano indisponível" detail="Não foi possível consultar o plano desta organização. Tente novamente." onRetry={retry} />;
+  }
 
   return (
     <section className="page-stack">
-      <header className="page-heading page-heading--row">
-        <div>
-          <h1>Módulos da Organização</h1>
-          <p>{tenant.name} · {subscription === null ? "Sem plano contratado" : <>Plano: {planName}</>}</p>
-        </div>
-        {canManageModules ? <Button disabled={!canSaveModules} onClick={requestSave}>
+      <PageHeader
+        kicker="Plataforma"
+        title={TITLE}
+        subtitle={<>{tenant.name} · {subscription === null ? "Sem plano contratado" : <>Plano: {planName}</>}</>}
+        actions={canManageModules ? <Button disabled={!canSaveModules} onClick={requestSave}>
           <Save size={16} />
           Salvar alterações
-        </Button> : null}
-      </header>
+        </Button> : undefined}
+      />
+
+      {stale ? <StaleDataBanner lastUpdatedAt={null} onRetry={() => void detailState.refresh(true)} /> : null}
 
       <Modal title="Desligar todos os módulos desta organização?" open={confirmEmpty} onClose={closeConfirmEmpty}>
         <div>
@@ -123,7 +172,9 @@ export function PlatformTenantModulesPage() {
       {!canManageModules ? <Alert title="Somente consulta">Seu perfil só consulta os módulos desta organização.</Alert> : null}
       {savingError ? <Alert title="Alteração não concluída" tone="warning">{savingError}</Alert> : null}
 
-      {Object.entries(groupedModules).map(([category, items]) => (
+      {modules.length === 0 ? <StatePanel tone="empty" title="Nenhum módulo" detail="Ainda não há módulos para mostrar nesta organização." /> : null}
+
+      {modules.length > 0 ? Object.entries(groupedModules).map(([category, items]) => (
         <Card key={category} title={category}>
           <div className="platform-module-grid">
             {items.map((module) => (
@@ -149,7 +200,7 @@ export function PlatformTenantModulesPage() {
             ))}
           </div>
         </Card>
-      ))}
+      )) : null}
     </section>
   );
 }
