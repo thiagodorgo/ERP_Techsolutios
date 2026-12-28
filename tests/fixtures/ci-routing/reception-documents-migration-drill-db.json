@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/reception-documents-migration-drill-db.test.ts",
+  "destination": "postgres",
+  "reason": "O ensaio injeta uma falha após cada prefixo de DDL de conferência no PostgreSQL."
+}
