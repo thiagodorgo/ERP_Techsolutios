@@ -10,6 +10,8 @@ import { FinancialCashSessionError } from "./financial-cash-session.service.js";
 import { createFinancialUowContextForTx } from "../financial-uow/financial-uow-prisma.js";
 import { effectiveCashOutLimit, type CashOutLimitTransaction, type CashOutLimitUow } from "./cash-out-limit.js";
 import type { CashInRecord, CashOutPaymentTransaction, CashOutPaymentUow, CashOutResult, CashOutReviewRecord } from "./cash-out-payment.service.js";
+import { RoleRepository, UserPermissionGrantRepository, UserRoleRepository } from "../core-saas/repositories/index.js";
+import { PersistentAuthorizationService } from "../core-saas/services/persistent-authorization.service.js";
 import { readEffectiveReachInTx } from "../core-saas/access-scope/effective-reach.js";
 import { canAccessRequiredYard } from "../core-saas/access-scope/user-access-scope.js";
 import { linkedYardIdsTx } from "../financial-entries/financial-entry-prisma.repository.js";
@@ -343,6 +345,75 @@ class PrismaCashSessionRepository {
 
   context(): CashSessionTransaction {
     return {
+      resolveCashPermissions: async (tenantId, userId) => {
+        const authorization = new PersistentAuthorizationService(
+          new UserRoleRepository(this.tx),
+          new RoleRepository(this.tx),
+          {
+            findStatusForTenant: async (id, tenant) => {
+              const user = await this.tx.user.findFirst({
+                where: { tenant_id: tenant, id },
+                select: { status: true, local_auth_credentials: { select: { must_change_password: true } } },
+              });
+              return user ? {
+                status: user.status,
+                mustChangePassword: user.local_auth_credentials.some((credential) => credential.must_change_password),
+              } : null;
+            },
+          },
+          new UserPermissionGrantRepository(this.tx),
+        );
+        const effective = await authorization.resolveForActor({ tenantId, userId });
+        return effective.roles.length ? effective.permissions : [];
+      },
+      findForReview: async (tenantId, cashSessionId) => {
+        const [row] = await this.tx.$queryRaw<Array<{
+          yard_id: string;
+          status: FinancialCashSession["status"];
+          difference_cents: bigint | null;
+          closed_by: string | null;
+          difference_reviewed_at: Date | null;
+        }>>`
+          SELECT yard_id, status, round(difference_amount * 100)::bigint AS difference_cents,
+                 closed_by, difference_reviewed_at
+            FROM financial_cash_sessions
+           WHERE tenant_id = ${tenantId}::uuid AND id = ${cashSessionId}::uuid
+           FOR UPDATE
+        `;
+        if (!row) return undefined;
+        return {
+          session: {
+            yardId: row.yard_id,
+            status: row.status,
+            differenceAmountCents: row.difference_cents ?? undefined,
+            closedBy: row.closed_by ?? undefined,
+          },
+          reviewedAt: row.difference_reviewed_at,
+        };
+      },
+      saveReview: async (tenantId, cashSessionId, yardId, userId, note) => {
+        const [saved] = await this.tx.$queryRaw<Array<{ difference_reviewed_at: Date }>>`
+          UPDATE financial_cash_sessions
+             SET difference_reviewed_by = ${userId}::uuid,
+                 difference_reviewed_at = clock_timestamp(),
+                 difference_review_note = ${note}
+           WHERE tenant_id = ${tenantId}::uuid AND id = ${cashSessionId}::uuid AND yard_id = ${yardId}::uuid
+             AND difference_reviewed_at IS NULL -- REVIEW_ONCE
+          RETURNING difference_reviewed_at
+        `;
+        if (!saved) return undefined;
+        await this.tx.auditLog.create({
+          data: {
+            tenant_id: tenantId,
+            actor_user_id: userId,
+            action: "financial_cash_session.difference_reviewed",
+            entity: "financial_cash_session",
+            entity_id: cashSessionId,
+            metadata: { yard_id: yardId },
+          },
+        });
+        return saved.difference_reviewed_at;
+      },
       canAccessYard: async (tenantId, userId, yardId) =>
         canAccessRequiredYard(await readEffectiveReachInTx(this.tx, { tenantId, userId }), yardId),
       findLinkedAccount: async (tenantId, accountId, yardId) => {
@@ -626,7 +697,9 @@ class PrismaCashSessionRepository {
         const personFilter =
           filter.personId === undefined ? Prisma.empty : Prisma.sql`AND (cs.opened_by = ${filter.personId}::uuid OR cs.closed_by = ${filter.personId}::uuid)`;
         const reviewFilter =
-          filter.onlyToReview === true ? Prisma.sql`AND cs.difference_amount IS NOT NULL AND cs.difference_amount <> 0` : Prisma.empty;
+          filter.onlyToReview === true
+            ? Prisma.sql`AND cs.difference_amount <> 0 AND cs.difference_reviewed_at IS NULL`
+            : Prisma.empty;
         const rows = await this.tx.$queryRaw<Array<ClosedCashSessionSqlRow>>`
           SELECT cs.id::text AS id,
                  cs.yard_id::text AS yard_id,
@@ -641,6 +714,9 @@ class PrismaCashSessionRepository {
                  cs.opened_at AS opened_at,
                  cs.closed_by::text AS closed_by,
                  cs.closed_at AS closed_at,
+                 cs.difference_reviewed_by::text AS difference_reviewed_by,
+                 cs.difference_reviewed_at,
+                 cs.difference_review_note,
                  prev.counted AS previous_counted_cents
             ${historyRows(tenantId, yardIds)}
            AND cs.closed_at >= ${from} AND cs.closed_at < ${to}
@@ -666,6 +742,11 @@ class PrismaCashSessionRepository {
             openedAt: row.opened_at,
             closedBy: row.closed_by,
             closedAt: row.closed_at,
+            review: row.difference_reviewed_at === null ? null : {
+              by: row.difference_reviewed_by,
+              at: row.difference_reviewed_at,
+              note: row.difference_review_note,
+            },
             previousCountedCents: row.previous_counted_cents,
           })),
           total,
@@ -700,6 +781,7 @@ class PrismaCashSessionRepository {
              AND cs.closed_at >= ${since}
              AND cs.difference_amount IS NOT NULL
              AND cs.difference_amount <> 0
+             AND cs.difference_reviewed_at IS NULL
         `;
         return { count: rows[0]?.count ?? 0, shortCents: rows[0]?.short_cents ?? 0n, overCents: rows[0]?.over_cents ?? 0n };
       },
@@ -837,7 +919,10 @@ type ClosedCashSessionSqlRow = {
   closed_by: string | null;
   closed_at: Date | null;
   previous_counted_cents: bigint | null;
-};
+} & (
+  | { difference_reviewed_at: null; difference_reviewed_by: null; difference_review_note: null }
+  | { difference_reviewed_at: Date; difference_reviewed_by: string; difference_review_note: string }
+);
 
 function cashRequestDisplay(row: CashOutDisplaySqlRow) {
   const cashOut = row.cash_out_request_id == null ? {} : {

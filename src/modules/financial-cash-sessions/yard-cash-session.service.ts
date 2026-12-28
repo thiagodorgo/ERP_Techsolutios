@@ -1,3 +1,4 @@
+import { parseCashReview } from "./yard-cash-review.validators.js";
 import type {
   CashSessionTransaction,
   FinancialCashSessionUow,
@@ -20,6 +21,7 @@ import {
   displayCashIn,
   mountHistory,
   mountMovements,
+  reviewDto,
   parseHistoryQuery,
   parseMovementsQuery,
   type YardCashHistoryResponse,
@@ -293,8 +295,35 @@ export class YardCashSessionService {
   async history(actor: FinancialCashSessionActor, rawQuery: unknown): Promise<YardCashHistoryResponse> {
     const query = parseHistoryQuery(rawQuery);
     return this.uow.run(actor.tenantId, async (ctx) => {
+      await assertCashAccess(ctx, actor, false);
       const scope = await ctx.resolveScopeYards(actor.tenantId, actor.userId);
       return mountHistory(ctx, actor, scope, query);
+    });
+  }
+
+  async review(actor: FinancialCashSessionActor, rawId: string, body: unknown) {
+    const { note } = parseCashReview(body);
+    const id = uuid(rawId, "cash_session_id");
+    const { tenantId, userId } = actor;
+    return this.uow.run(tenantId, async (ctx) => {
+      const locked = await ctx.findForReview(tenantId, id);
+      if (!locked) throw counterCashNotFound();
+      const { session } = locked;
+      if (!(await ctx.canAccessYard(tenantId, userId, session.yardId))) throw counterCashNotFound();
+      await assertCashAccess(ctx, actor, true);
+      if (session.status !== "closed") {
+        throw counterError(409, "cash_session_open", "Feche o caixa antes de conferir a diferença.");
+      }
+      if (!session.differenceAmountCents) {
+        throw counterError(409, "cash_session_without_difference", "Este caixa fechou sem diferença.");
+      }
+      if (locked.reviewedAt !== null) throw alreadyReviewedError();
+      if (session.closedBy === actor.userId) throw reviewOwnCloseError(); // NOT_YOUR_OWN_CLOSE
+
+      const at = await ctx.saveReview(tenantId, id, session.yardId, userId, note);
+      if (!at) throw alreadyReviewedError();
+      const names = await ctx.findUserNames(tenantId, [userId]);
+      return reviewDto({ by: userId, at, note }, names);
     });
   }
 
@@ -361,6 +390,22 @@ function uuid(value: string, field: string): string {
 
 function counterError(statusCode: number, reason: string, message: string): FinancialCashSessionError {
   return new FinancialCashSessionError(statusCode, reason, message);
+}
+
+async function assertCashAccess(ctx: CashSessionTransaction, actor: FinancialCashSessionActor, reviewing: boolean) {
+  const permissions = await ctx.resolveCashPermissions(actor.tenantId, actor.userId);
+  if (!permissions.includes("charging:settle") || !permissions.includes("screen:impound_settlement")
+      || !permissions.includes("screen:patios.cash") || (reviewing && !permissions.includes("charging:reverse_settlement"))) {
+    throw counterError(403, "permission_required", "Acesso ao caixa negado.");
+  }
+}
+
+function alreadyReviewedError() {
+  return counterError(409, "cash_session_already_reviewed", "A diferença deste caixa já foi conferida.");
+}
+
+function reviewOwnCloseError() {
+  return counterError(403, "cash_session_review_own_close", "Outra pessoa deve conferir este fechamento.");
 }
 
 function counterCashNotFound(): FinancialCashSessionError {

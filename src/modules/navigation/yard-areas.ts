@@ -136,6 +136,9 @@ export const YARD_AREAS: readonly YardArea[] = [
     "GET /yard-cash-sessions/movements",
     "GET /yard-cash-sessions/history",
   ]),
+  { method: "POST", pattern: "/yard-cash-sessions/:cashSessionId/review", area: "caixa-do-patio", class: "SEPARA",
+    owner: null, reach: ["charging:settle", "screen:impound_settlement", "screen:patios.cash", "charging:reverse_settlement"],
+    evidence: "tests/b-pagina-do-caixa-conferencia-db.test.ts" },
 
   ...area({
     area: "caixa-do-patio", class: "SEPARA", owner: null,

@@ -720,6 +720,7 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
     relatedEndpoints: [
       "GET /api/v1/yard-cash-sessions/movements",
       "GET /api/v1/yard-cash-sessions/history",
+      "POST /api/v1/yard-cash-sessions/:cashSessionId/review",
       ...YARD_CASH_SHARED_OPERATIONS,
     ],
   },

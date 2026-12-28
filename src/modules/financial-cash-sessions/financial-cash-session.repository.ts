@@ -6,10 +6,17 @@ import type {
   CounterBoardRow,
   CounterReceiptRow,
   FinancialCashSession,
+  FinancialCashSessionActor,
   YardCashMovementPage,
 } from "./financial-cash-session.types.js";
 
 export interface CashSessionTransaction {
+  resolveCashPermissions(tenantId: string, userId: string): Promise<FinancialCashSessionActor["permissions"]>;
+  findForReview(tenantId: string, cashSessionId: string): Promise<{
+    readonly session: Pick<FinancialCashSession, "yardId" | "status" | "differenceAmountCents" | "closedBy">;
+    readonly reviewedAt: Date | null;
+  } | undefined>;
+  saveReview(tenantId: string, cashSessionId: string, yardId: string, userId: string, note: string): Promise<Date | undefined>;
   canAccessYard(tenantId: string, userId: string, yardId: string): Promise<boolean>;
   /** A conta, se ela serve a este pátio; undefined = não vinculada ou inexistente. */
   findLinkedAccount(tenantId: string, accountId: string, yardId: string): Promise<{ readonly isActive: boolean } | undefined>;

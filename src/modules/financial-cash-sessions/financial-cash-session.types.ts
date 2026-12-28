@@ -62,6 +62,12 @@ export type YardCashMovementPage = {
   readonly total: number;
 };
 
+export type CashDifferenceReview = {
+  readonly by: string;
+  readonly at: Date;
+  readonly note: string;
+};
+
 /** B-PAGINA-DO-CAIXA F1 — caixa fechado do histórico. */
 export type ClosedCashSessionRow = {
   readonly id: string;
@@ -78,6 +84,7 @@ export type ClosedCashSessionRow = {
   readonly closedBy: string | null;
   readonly closedAt: Date | null;
   readonly previousCountedCents: bigint | null;
+  readonly review: CashDifferenceReview | null;
 };
 
 export type ClosedCashSessionPage = {
