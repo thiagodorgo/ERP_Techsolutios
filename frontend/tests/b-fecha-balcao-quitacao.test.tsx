@@ -420,6 +420,38 @@ test("tela: estados e recusas em portugues", async (t) => {
     }
   });
 
+  await t.test("CA-1f: mostra as diárias pendentes antes e depois de registrar", async () => {
+    const dailyPending = { code: "NO_CURRENT_TARIFF", message: "Cadastre a tarifa da categoria." };
+    previews = [preview({ ...NOTHING, dailyPending })];
+    const nothing = await mountPanel();
+    await open(nothing.container);
+    assert.match(said(nothing.container), /Há diárias que ainda não foram lançadas/);
+    assert.match(said(nothing.container), /Cadastre a tarifa da categoria/);
+    assert.doesNotMatch(said(nothing.container), /Nada em aberto/);
+    await nothing.unmount();
+
+    previews = [preview({ ...PREVIEW, dailyPending }), preview({ ...NOTHING, dailyPending: null })];
+    settles = [ok(settled())];
+    const view = await mountPanel();
+    await open(view.container);
+    assert.match(said(view.container), /O pagamento de agora vale para as cobranças lançadas/);
+    assert.doesNotMatch(said(view.container), /Nada do que é devido|Fica em aberto/);
+    await change(method(view.container, "pix"), "pix");
+    await change(dateField(view.container), PREVIEW.today);
+    await submitTimes(view.container);
+    assert.match(said(view.container), /Quitação registrada/);
+    assert.match(said(view.container), /Há diárias que ainda não foram lançadas/);
+    assert.doesNotMatch(said(view.container), /Nada, em|Nada em aberto|Fica em aberto/);
+    await view.unmount();
+
+    previews = [preview({ ...NOTHING, dailyPending: null })];
+    const clear = await mountPanel();
+    await open(clear.container);
+    assert.match(said(clear.container), /Nada em aberto/);
+    assert.doesNotMatch(said(clear.container), /Há diárias que ainda não foram lançadas/);
+    await clear.unmount();
+  });
+
   await t.test("nada em aberto e pátio sem conta: explica e não deixa enviar", async () => {
     previews = [preview(NOTHING)];
     const nothing = await mountPanel();

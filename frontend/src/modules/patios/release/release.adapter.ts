@@ -588,6 +588,7 @@ export function adaptSettlementPreview(response: unknown): SettlementPreview {
   const isCount = (value: unknown) => typeof value === "number" && Number.isInteger(value) && value >= 0;
   const isDay = (value: unknown) => typeof value === "string" && ISO_DAY.test(value);
   const account = data?.account === null ? null : readRecord(data?.account);
+  const dailyPending = readRecord(data?.dailyPending);
   const valid =
     data !== undefined &&
     (data.kind === "payment" || data.kind === "reconciliation" || data.kind === "nothing_due") &&
@@ -615,6 +616,9 @@ export function adaptSettlementPreview(response: unknown): SettlementPreview {
     today: data.today,
     earliestPaidOn: data.earliestPaidOn,
     cashSessionOpen: data.cashSessionOpen,
+    dailyPending: typeof dailyPending?.code === "string" && typeof dailyPending.message === "string"
+      ? { code: dailyPending.code, message: dailyPending.message }
+      : null,
   } as SettlementPreview;
 }
 
