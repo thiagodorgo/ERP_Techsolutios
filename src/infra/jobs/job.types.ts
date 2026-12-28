@@ -38,6 +38,7 @@ export const JOB_NAMES = [
   "impound.notify-due",
   "auction.lot-dispatch.prepare",
   "auction.lot-dispatch.send",
+  "auction.lot-dispatch.consume-outbox",
   // B-COMISSAO-MOTOR (F3, §3.4) — varredura recorrente auto-reenfileirante 60 s do motor de comissão,
   // gated por JOBS_WORKER_ENABLED + CORE_SAAS_PERSISTENCE=prisma.
   "commissions.reconcile",

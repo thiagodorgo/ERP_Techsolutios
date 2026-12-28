@@ -16,6 +16,7 @@ import { AuctionLotDispatchService } from "../src/modules/auction/auction-lot-di
 import { issueLotLink } from "../src/modules/auction/auction-lot-link.js";
 import { FakeAuctionLotMailer } from "../src/modules/auction/auction-lot-mailer.js";
 import { createAuctionLotDispatchPrepareJobHandler, createAuctionLotDispatchSendJobHandler } from "../src/modules/auction/auction-lot-send.job.js";
+import { lotArtifactMetadata, lotArtifactStore } from "./helpers/auction-lot-artifact.fixture.js";
 import {
   cleanupIdentityFixture,
   closeServer,
@@ -378,9 +379,9 @@ test("SENT só depois do aceite; erro com orçamento segue PENDING e esgotamento
     const auctioneerId = await seedAuctioneer(admin, org.tenantId, org.userId, "Leiloeiro envio", "leiloeiro-send@test.invalid");
     const dispatchRows = await admin.$queryRawUnsafe<Array<{ id: string }>>(
       `INSERT INTO auction_lot_dispatches
-         (tenant_id,event_id,auctioneer_id,recipient_email,status,artifact_ref,created_by,updated_by)
-       VALUES ($1::uuid,$2::uuid,$3::uuid,'leiloeiro-send@test.invalid','READY','opaque/v1.zip',$4::uuid,$4::uuid)
-       RETURNING id`, org.tenantId, eventId, auctioneerId, org.userId,
+         (tenant_id,event_id,auctioneer_id,recipient_email,status,artifact_ref,created_by,updated_by,artifact_sha256,artifact_bytes)
+       VALUES ($1::uuid,$2::uuid,$3::uuid,'leiloeiro-send@test.invalid','READY','opaque/v1.zip',$4::uuid,$4::uuid,$5,$6)
+       RETURNING id`, org.tenantId, eventId, auctioneerId, org.userId, lotArtifactMetadata.artifact_sha256, lotArtifactMetadata.artifact_bytes,
     );
     const dispatchId = dispatchRows[0].id;
     const repository = new PrismaAuctionLotDispatchRepository(role.client);
@@ -403,7 +404,7 @@ test("SENT só depois do aceite; erro com orçamento segue PENDING e esgotamento
 
     const first = await createAttempt(repository, org.tenantId, org.userId, dispatchId, false);
     const successMailer = new FakeAuctionLotMailer();
-    await createAuctionLotDispatchSendJobHandler({ client: role.client, mailer: successMailer })(
+    await createAuctionLotDispatchSendJobHandler({ client: role.client, store: lotArtifactStore, mailer: successMailer })(
       { attempt_id: first.attemptId }, job(org.tenantId, first.attemptId),
     );
     assert.equal(successMailer.messages.length, 1);
@@ -412,7 +413,7 @@ test("SENT só depois do aceite; erro com orçamento segue PENDING e esgotamento
     const second = await createAttempt(repository, org.tenantId, org.userId, dispatchId, true);
     const failureMailer = new FakeAuctionLotMailer(new Error("smtp_rejected_550"));
     await assert.rejects(
-      () => createAuctionLotDispatchSendJobHandler({ client: role.client, mailer: failureMailer })(
+      () => createAuctionLotDispatchSendJobHandler({ client: role.client, store: lotArtifactStore, mailer: failureMailer })(
         { attempt_id: second.attemptId }, job(org.tenantId, second.attemptId),
       ),
       /smtp_rejected_550/,
@@ -424,14 +425,14 @@ test("SENT só depois do aceite; erro com orçamento segue PENDING e esgotamento
     // Momento 2 — última tentativa (attempts=2, maxAttempts=3): orçamento esgotado, o mesmo erro
     // transitório agora finaliza em FAILED com os links revogados.
     await assert.rejects(
-      () => createAuctionLotDispatchSendJobHandler({ client: role.client, mailer: failureMailer })(
+      () => createAuctionLotDispatchSendJobHandler({ client: role.client, store: lotArtifactStore, mailer: failureMailer })(
         { attempt_id: second.attemptId }, { ...job(org.tenantId, second.attemptId), attempts: 2 },
       ),
       /smtp_rejected_550/,
     );
     assert.deepEqual(await attemptState(role.client, org.tenantId, dispatchId), { dispatch: "FAILED", attempt: "FAILED", activeTokens: 0 });
     const third = await createAttempt(repository, org.tenantId, org.userId, dispatchId, true);
-    await createAuctionLotDispatchSendJobHandler({ client: role.client, mailer: successMailer })(
+    await createAuctionLotDispatchSendJobHandler({ client: role.client, store: lotArtifactStore, mailer: successMailer })(
       { attempt_id: third.attemptId }, job(org.tenantId, third.attemptId),
     );
     const confirmedAt = new Date("2026-02-03T04:05:06Z");
