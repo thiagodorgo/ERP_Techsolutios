@@ -8,7 +8,7 @@ import { assertSameRecordedAuctionDay, auctionDailyStop, requireAuctionOn, type 
 import { randomUUID } from "node:crypto";
 import { canReadBranchResource, resolveReadableBranchResourceScope, type ReadableBranchResourceScope, type YardBranchReader } from "../core-saas/access-scope/branch-resource-scope.js";
 import { canAccessRequiredYard, canAccessScopedResource, resolveActorAccessScope, resolveEffectiveActorAccessScope, type EffectiveUserAccessScope, type ScopedResource, type UserAccessScopeReader } from "../core-saas/access-scope/user-access-scope.js";
-import { auctionRestrictionReasons } from "./auction.eligibility.js";
+import { AUCTION_ELIGIBILITY_REASONS, auctionRestrictionReasons } from "./auction.eligibility.js";
 import { MemoryAuctionWinnerRepository } from "./auction-winner.repository.js";
 import type { AuctionClassification, AuctionEventChangeRecord, AuctionEventFields, AuctionEventListQuery, AuctionEventRecord, AuctionEventSummary, AuctionLotListResult, AuctionLotProcessSnapshot, AuctionLotRecord, AuctionResultImportRecord, AuctionResultImportRowRecord } from "./auction.types.js";
 import { AUCTION_CLASSIFICATIONS } from "./auction.types.js";
@@ -21,6 +21,8 @@ import { FEDERAL_DEFAULTS } from "../jurisdiction/jurisdiction.defaults.js";
 import type { ImpoundProcess, ImpoundStatus } from "../impound/impound.types.js";
 import {
   AuctionError,
+  AuctionLotsNotEligibleError,
+  type AuctionDebtsSettledPort,
   type AuctionAttempt,
   type AuctionEdict,
   type AuctionProfile,
@@ -236,6 +238,13 @@ async function assertMemoryTransferClear(tenantId: string, processId: string): P
   getMemoryImpoundRepositoryForTests().assertNoOpenYardTransfer(tenantId, processId);
 }
 
+export function auctionLotDebtsSettledError(processId: string, single: boolean): AuctionError {
+  if (single) {
+    return new AuctionError(422, "AUCTION_INVALID", "process_not_eligible", `Process ${processId} debts are already settled.`);
+  }
+  return new AuctionLotsNotEligibleError([{ process_id: processId, reasons: [AUCTION_ELIGIBILITY_REASONS.debtsSettled] }]);
+}
+
 export class InMemoryAuctionEventRepository implements AuctionEventRepository {
   private readonly events: AuctionEventRecord[] = [];
   private readonly changesRows: AuctionEventChangeRecord[] = [];
@@ -246,7 +255,8 @@ export class InMemoryAuctionEventRepository implements AuctionEventRepository {
     private readonly processSnapshots?: (tenantId: string, processIds: readonly string[]) => Promise<Map<string, AuctionLotProcessSnapshot>>,
     private readonly branchNames?: (tenantId: string, branchIds: readonly string[]) => Promise<Map<string, string>>,
     private readonly assertTransferClear: (tenantId: string, processId: string) => Promise<void> = assertMemoryTransferClear,
-    readonly findProcessScope: AuctionEventRepository["findProcessScope"] = async () => undefined) {}
+    readonly findProcessScope: AuctionEventRepository["findProcessScope"] = async () => undefined,
+    private readonly debtsSettled?: AuctionDebtsSettledPort) {}
 
   private async assertBranch(tenantId: string, branchId: string | null): Promise<void> {
     if (branchId && !await this.branchExists(tenantId, branchId))
@@ -412,9 +422,12 @@ export class InMemoryAuctionEventRepository implements AuctionEventRepository {
       }
     }
     // Determine created vs skipped (all-or-nothing: reject if any has lot in another event)
+    const debtsSettled = this.debtsSettled;
+    const settlements = debtsSettled && await Promise.all(processIds.map((pid) => debtsSettled(tenantId, pid)));
     const items: Array<{ lot: AuctionLotRecord; created: boolean }> = [];
     const toCreate: string[] = [];
-    for (const pid of processIds) {
+    for (const [index, pid] of processIds.entries()) {
+      if (settlements?.[index]) throw auctionLotDebtsSettledError(pid, single !== undefined);
       const same = this.lots.find((r) => r.tenantId === tenantId && r.eventId === eventId && r.processId === pid && r.status === "PLANNED" && !r.withdrawnAt);
       if (same) { items.push({ lot: same, created: false }); continue; }
       const withdrawn = this.lots.some((r) => r.tenantId === tenantId && r.eventId === eventId
