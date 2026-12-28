@@ -252,6 +252,7 @@ export async function runPatioRecoveryTick(deps: PatioRecoveryTickDeps, tenantId
         claims++;
         await recoverClaim(deps, claim, deadline);
       }
+      await deps.repo.notifyReviews?.(tenantId);
     } catch (error) {
       failures.push({ tenantId, error });
     }

@@ -156,6 +156,11 @@ function scanAt(claim: RecoveryClaim, scan: RecoveryScan, after: string | null) 
 export class PrismaImpoundPaymentRecoveryRepository implements RecoveryRepository {
   constructor(private readonly db: PrismaClient, private readonly clock: () => Date = () => new Date()) {}
 
+  async notifyReviews(tenantId: string) {
+    const { notifyReviews } = await import("./impound-payment.recovery.notice.js");
+    await notifyReviews(this.db, tenantId);
+  }
+
   oldestDue(tenantId: string): Promise<Date | null> {
     const now = this.clock();
     return withTenantRls(this.db, tenantId, async tx => {

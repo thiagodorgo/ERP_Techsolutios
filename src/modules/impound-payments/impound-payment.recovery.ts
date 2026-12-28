@@ -100,6 +100,7 @@ export type RecoveryOutcome =
   | Readonly<{ kind: "release" }>;
 
 export interface RecoveryRepository {
+  notifyReviews?(tenantId: string): Promise<void>;
   /** Menor prazo já vencido para iniciar a rotação sem tomar posse. */
   oldestDue?(tenantId: string): Promise<Date | null>;
   /** Lote por organização. Só referências elegíveis sem data recebem o rearme inicial. */
