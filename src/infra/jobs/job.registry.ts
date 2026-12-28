@@ -1,5 +1,10 @@
 import type { JobEnvelope, JobName, JobPayload } from "./job.types.js";
 import {
+  createNationalNfseCancelJobHandler,
+  NATIONAL_NFSE_CANCEL_JOB_NAME,
+  type NationalNfseCancelPorts,
+} from "../../modules/fiscal/national-nfse-cancel.job.js";
+import {
   createNationalNfseDispatchJobHandler,
   NATIONAL_NFSE_DISPATCH_JOB_NAME,
   type NationalNfseDispatchPorts,
@@ -60,6 +65,7 @@ export function resetDefaultJobRegistryForTests(): void {
 export function createDefaultJobRegistry(
   nationalNfseRefresh?: NationalNfseRefreshPorts,
   nationalNfseDispatch?: NationalNfseDispatchPorts,
+  nationalNfseCancel?: NationalNfseCancelPorts,
 ): JobRegistry {
   const registry = new JobRegistry();
 
@@ -110,6 +116,10 @@ export function createDefaultJobRegistry(
   }
   if (nationalNfseDispatch) {
     registry.register(NATIONAL_NFSE_DISPATCH_JOB_NAME, createNationalNfseDispatchJobHandler(nationalNfseDispatch));
+  }
+  if (nationalNfseCancel) {
+    const cancel = createNationalNfseCancelJobHandler(nationalNfseCancel);
+    registry.register(NATIONAL_NFSE_CANCEL_JOB_NAME, async () => { await cancel(); });
   }
 
   return registry;

@@ -43,6 +43,7 @@ export const JOB_NAMES = [
   "commissions.reconcile",
   "fiscal.nfse-refresh",
   "fiscal.nfse-dispatch",
+  "fiscal.nfse-cancel",
 ] as const;
 
 export type JobName = (typeof JOB_NAMES)[number];
