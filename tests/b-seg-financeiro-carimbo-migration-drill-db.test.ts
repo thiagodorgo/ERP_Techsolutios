@@ -104,7 +104,7 @@ if (!connectionString) {
 
   test("T-MOTIVO-03 · migração aditiva, reversível e atômica após cada prefixo", async () => {
     assert.ok(db, "depende do deploy");
-    const migration = "20270107035500_financial_yard_stamp_manual_reason";
+    const migration = "20270108033100_financial_yard_stamp_manual_reason";
     const indexName = "financial_yard_stamp_batches_draft_action_key";
     const readColumns = () => db.$queryRaw`
       SELECT column_name, is_nullable, data_type FROM information_schema.columns

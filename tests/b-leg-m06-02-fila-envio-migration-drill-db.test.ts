@@ -1,15 +1,13 @@
 import assert from "node:assert/strict";
-import { readFile, readdir } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { Client } from "pg";
 import { splitStatements } from "../scripts/migration-transaction-guard.mjs";
 
-const migrationRoot = new URL("../prisma/migrations/", import.meta.url);
+const MIGRATION = "20270108033300_auction_lot_outbox_attempts";
 
 test("CA-P10: migração da fila preserva a linha PENDING ao aplicar, desfazer e reaplicar", async () => {
-  const migrations = (await readdir(migrationRoot)).filter((name) => /^\d{14}_auction_lot_outbox_attempts$/.test(name));
-  assert.equal(migrations.length, 1, "deve haver uma migração para as colunas da fila");
-  const sql = await readFile(new URL(`${migrations[0]}/migration.sql`, migrationRoot), "utf8");
+  const sql = await readFile(new URL(`../prisma/migrations/${MIGRATION}/migration.sql`, import.meta.url), "utf8");
   const statements = splitStatements(sql);
   assert.deepEqual(statements.map(({ code }) => code.split(/\s+/, 1)[0]), ["BEGIN", "ALTER", "COMMIT"]);
 
@@ -73,6 +71,16 @@ test("CA-P10: migração da fila preserva a linha PENDING ao aplicar, desfazer e
       { name: "processed_at", type: "timestamp(6) with time zone", required: false, default_value: null },
       { name: "last_error_code", type: "text", required: false, default_value: null },
     ];
+
+    await client.query("BEGIN");
+    try {
+      await client.query(statements[1]!.text);
+      await assert.rejects(client.query("SELECT 1 / 0"), { code: "22012" });
+    } finally {
+      await client.query("ROLLBACK");
+    }
+    assert.deepEqual(await snapshot(), [legacyRow]);
+    assert.deepEqual(await columns(), legacyColumns);
 
     await client.query(sql);
     const migratedRows = await snapshot();

@@ -17,16 +17,13 @@ import { Client } from "pg";
 import path from "node:path";
 import test from "node:test";
 
+import { splitStatements } from "../scripts/migration-transaction-guard.mjs";
 import { createPrismaClient } from "../src/database/pg-connection.js";
 import { withRoleCatalogLock } from "./helpers/auth-identity-fixture.js";
 
 const migrationsRoot = path.resolve("prisma/migrations");
 
-function actsMigration() {
-  const matches = readdirSync(migrationsRoot).filter(name => name.endsWith("_link_presentation_legacy_acts"));
-  assert.equal(matches.length, 1);
-  return matches[0]!;
-}
+const ACTS_MIGRATION = "20270108033000_link_presentation_legacy_acts";
 
 function deployPrefix(url: string, target: string) {
   const root = mkdtempSync(path.join(tmpdir(), "m05-08b-"));
@@ -71,7 +68,7 @@ test("M05-08b T-E14-05(adaptado): procedência da importação tem nomes, texto 
     await admin.$executeRawUnsafe(`CREATE DATABASE "${databaseName}" TEMPLATE template0 ENCODING 'UTF8' LC_COLLATE 'C' LC_CTYPE 'C'`);
     const url = new URL(sourceUrl);
     url.pathname = `/${databaseName}`;
-    const target = actsMigration();
+    const target = ACTS_MIGRATION;
     deployPrefix(url.toString(), target);
     const drill = createPrismaClient(url.toString());
     db = drill;
@@ -305,6 +302,31 @@ test("M05-08b T-E14-05(adaptado): procedência da importação tem nomes, texto 
         FROM impound_presentation_versions WHERE presentation_id =
           (SELECT id FROM impound_presentations WHERE legacy_source_key = '9003')`, [correctionId]);
       await client.query("COMMIT");
+
+      const body = splitStatements(ddl).slice(1, -1);
+      assert.equal(body.length, 3);
+      const catalog = async () => (await client.query(`
+        SELECT
+          (SELECT count(*)::int FROM pg_attribute WHERE attrelid = 'impound_presentations'::regclass
+            AND attname IN ('legacy_closure_version_id', 'legacy_notice_version_id') AND NOT attisdropped) AS columns,
+          (SELECT count(*)::int FROM pg_constraint WHERE conrelid = 'impound_presentations'::regclass
+            AND conname IN ('impound_presentations_legacy_closure_fk', 'impound_presentations_legacy_notice_fk')) AS constraints,
+          (to_regprocedure('impound_presentations_validate_legacy_acts()') IS NOT NULL) AS routine,
+          (SELECT count(*)::int FROM pg_trigger WHERE tgrelid = 'impound_presentations'::regclass
+            AND tgname = 'impound_presentations_validate_legacy_acts') AS triggers
+      `)).rows;
+      const before = [{ columns: 0, constraints: 0, routine: false, triggers: 0 }];
+      assert.deepEqual(await catalog(), before);
+      for (let prefix = 1; prefix <= body.length; prefix++) {
+        await client.query("BEGIN");
+        try {
+          for (const statement of body.slice(0, prefix)) await client.query(statement.text);
+          await assert.rejects(client.query("SELECT 1 / 0"), { code: "22012" });
+        } finally {
+          await client.query("ROLLBACK");
+        }
+        assert.deepEqual(await catalog(), before, `catálogo após prefixo ${prefix}`);
+      }
 
       // Controle isolado: a mesma correção tem origem e aviso válidos, só a espécie diverge.
       const mutant = ddl.replace("AND v.kind = 'LEGACY_IMPORT'", "AND v.kind = 'CORRECTION'");
