@@ -266,7 +266,7 @@ test("T-USR-84b todo ponto que grava aviso usa só chaves da lista do tipo", () 
     assert.deepEqual(usadas.filter((chave) => !permitidas.includes(chave) && !internas.includes(chave)), [], arquivo);
     if (valor && ts.isStringLiteral(valor)) literais.push(valor.text);
   });
-  assert.equal(literais.length, 13, literais.join(" "));
+  assert.equal(literais.length, 14, literais.join(" "));
   // Tipo montado em execução: cada um destes lugares foi lido, e os tipos deles estão na lista.
   assert.deepEqual([...new Set(dinamicos)].sort(), [
     "src/modules/authority/authority-removal-triage.notice.ts",
