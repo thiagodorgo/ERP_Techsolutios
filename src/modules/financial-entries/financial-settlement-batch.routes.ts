@@ -20,6 +20,21 @@ export function createFinancialSettlementBatchRouter(
     requirePermission(FINANCIAL_ENTRY_PERMISSIONS.create),
     handleAsyncRoute(async (request, response) => sendResult(response, await controller.create(request))),
   );
+  router.post(
+    "/financial-title-settlement-batches/preview",
+    requirePermission(FINANCIAL_ENTRY_PERMISSIONS.create),
+    handleAsyncRoute(async (request, response) => sendResult(response, await controller.preview(request))),
+  );
+  router.get(
+    "/financial-title-settlement-batches",
+    requirePermission(FINANCIAL_ENTRY_PERMISSIONS.read),
+    handleAsyncRoute(async (request, response) => sendResult(response, await controller.list(request))),
+  );
+  router.get(
+    "/financial-title-settlement-batches/:settlementBatchId",
+    requirePermission(FINANCIAL_ENTRY_PERMISSIONS.read),
+    handleAsyncRoute(async (request, response) => sendResult(response, await controller.get(request))),
+  );
   return router;
 }
 
