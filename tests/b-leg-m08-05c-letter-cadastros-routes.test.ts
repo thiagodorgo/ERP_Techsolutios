@@ -48,6 +48,69 @@ test("rotas de leiloeiro recusam outra organização com 404 indistinguível", a
     assert.equal(response.status, 404);
   });
 });
+test("T-P09 projeta o e-mail somente para quem pode editar a linha", async (t) => {
+  const { getMemoryUserAccessScopeStoreForTests } = await import("../src/modules/core-saas/services/user-access-scope.service.js");
+  const { getMemoryYardRepositoryForTests } = await import("../src/modules/yard/yard.service.js");
+  const tenantId = randomUUID();
+  const branchId = randomUUID();
+  const yard = await getMemoryYardRepositoryForTests().createYard({
+    tenantId, branchId, name: "Pátio sintético", address: "Local sintético", timezone: "UTC",
+  });
+  const actors = [
+    { description: "leitor de toda a organização", role: "operator", scopeType: "ORGANIZATION", resourceId: null, patch: [403, 403] },
+    { description: "editor da filial", role: "manager", scopeType: "BRANCH", resourceId: branchId, patch: [200, 404] },
+    { description: "editor com alcance somente no pátio", role: "manager", scopeType: "YARD", resourceId: yard.id, patch: [404, 404] },
+    { description: "editor de toda a organização", role: "manager", scopeType: "ORGANIZATION", resourceId: null, patch: [200, 200] },
+  ] as const;
+  const scopeStore = getMemoryUserAccessScopeStoreForTests();
+  const requests = await Promise.all(actors.map(async ({ role, scopeType, resourceId }) => {
+    const userId = randomUUID();
+    await scopeStore.replace({ tenantId, userId, actorUserId: userId, scopes: [{ scopeType, resourceId }] });
+    return actorHeaders(role, tenantId, userId);
+  }));
+
+  await withServer(async (baseUrl) => {
+    const url = `${baseUrl}/api/v1/letter-cadastros/auctioneers`;
+    const fullEditor = requests[3];
+    const fixtures = [
+      { name: "Leiloeiro da filial", branch_id: branchId, email: "filial@example.test" },
+      { name: "Leiloeiro global", email: "global@example.test" },
+    ];
+    const auctioneers: { id: string; email: string; name: string }[] = [];
+    for (const fixture of fixtures) {
+      const created = await fetch(url, { method: "POST", headers: fullEditor, body: JSON.stringify(fixture) });
+      assert.equal(created.status, 201);
+      const { data } = await created.json() as { data: { id: string; email: string; name: string } };
+      assert.equal(data.email, fixture.email);
+      auctioneers.push(data);
+    }
+
+    for (const [index, actor] of actors.entries()) {
+      await t.test(actor.description, async () => {
+        const headers = requests[index];
+        const listed = await fetch(url, { headers });
+        assert.equal(listed.status, 200);
+        const { data } = await listed.json() as { data: { id: string; email?: string }[] };
+        assert.deepEqual(data.map((row) => row.id).sort(), auctioneers.map((row) => row.id).sort());
+
+        const patchStatuses = await Promise.all(auctioneers.map(async ({ id, name }) => {
+          const patched = await fetch(`${url}/${id}`, { method: "PATCH", headers, body: JSON.stringify({ name }) });
+          await patched.json();
+          return patched.status;
+        }));
+        assert.deepEqual(patchStatuses, actor.patch);
+        for (const [rowIndex, auctioneer] of auctioneers.entries()) {
+          const row = data.find(({ id }) => id === auctioneer.id);
+          assert.ok(row, auctioneer.name);
+          const canPatch = patchStatuses[rowIndex] === 200;
+          assert.equal(Object.hasOwn(row, "email"), canPatch, `${auctioneer.name}: PATCH ${patchStatuses[rowIndex]}`);
+          if (canPatch) assert.equal(row.email, auctioneer.email);
+        }
+      });
+    }
+  });
+});
+
 test("T-05C-15 matriz 403 das rotas 05C e dos anexos: papel sem a permissão → 403; autorizado passa", async () => {
   resetLetterCadastrosRuntimeForTests();
   resetAttachmentRuntimeForTests();
