@@ -27,7 +27,8 @@ export type MonthlyCustodyTransfer = {
   readonly fromYardId: string;
   readonly toYardId: string;
 } & (
-  | { readonly status: "RECEIVED" | "CANCELLED"; readonly closedAt: Date }
+  | { readonly status: "RECEIVED"; readonly closedAt: Date }
+  | { readonly status: "CANCELLED"; readonly closedAt: Date }
   | { readonly status: "IN_TRANSIT"; readonly closedAt: null }
 );
 
