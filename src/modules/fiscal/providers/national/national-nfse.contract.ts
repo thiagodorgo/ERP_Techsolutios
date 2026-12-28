@@ -25,13 +25,22 @@ export function applyFiscalCancellationStatus(
 ): FiscalDocument {
   if (document.status !== "CANCELLING") return document;
 
+  // Na NFS-e nacional, só o resultado explícito do evento decide o cancelamento.
+  const isNational = document.providerCode === "NATIONAL";
+
   switch (providerStatus.kind) {
     case "processing": return document;
     case "confirmed":
-    case "cancelled": return { ...document, status: "CANCELLED", cancelledAt: now, updatedAt: now };
+    case "cancelled":
+      if (isNational && providerStatus.kind === "confirmed") return document;
+      return { ...document, status: "CANCELLED", cancelledAt: now, updatedAt: now };
     case "cancel_refused": return { ...document, status: "CONFIRMED", cancelFailureCode: providerStatus.code, updatedAt: now };
-    case "rejected": return { ...document, status: "CONFIRMED", cancelFailureCode: providerStatus.code ?? "cancel_refused", updatedAt: now };
-    case "other": return { ...document, failureCode: providerStatus.text, updatedAt: now };
+    case "rejected":
+      if (isNational) return document;
+      return { ...document, status: "CONFIRMED", cancelFailureCode: providerStatus.code ?? "cancel_refused", updatedAt: now };
+    case "other":
+      if (isNational) return document;
+      return { ...document, failureCode: providerStatus.text, updatedAt: now };
   }
 }
 
