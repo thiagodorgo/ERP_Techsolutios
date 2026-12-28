@@ -156,6 +156,10 @@ test("T-F2a-04: papel sem impound:read é negado no middleware", async () => {
   assert.equal(got.body.error.reason, "permission_required");
 });
 
+test("endereço do timbre usa separadores do molde na filial e no pátio", async () => {
+  assert.equal((await getTerm(f.x1)).body.data.letterhead.address, "Rua A, 10 - Bairro A - Cidade - SP");
+  assert.equal((await getTerm(f.empty)).body.data.letterhead.address, "Rua C, 10 - Bairro C - Cidade - SP");
+});
 test("T-F2a-05: emitente usa pessoa jurídica da organização, não CNPJ da filial", async () => {
   const a = await getTerm(f.x1);
   assert.equal(a.status, 200);

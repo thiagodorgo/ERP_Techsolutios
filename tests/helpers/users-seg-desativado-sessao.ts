@@ -1,6 +1,7 @@
 import type { Server } from "node:http";
 
 import type { PrismaClient } from "@prisma/client";
+import type { CreateAppOptions } from "../../src/app.js";
 import { decodeJwt } from "jose";
 
 import { createPrismaClient } from "../../src/database/pg-connection.js";
@@ -65,6 +66,7 @@ const TABELAS_DO_ARNES_DE_IDENTIDADE = new Set([
 export async function montarSessaoReal(
   connectionString: string,
   options: {
+    readonly appOptions?: CreateAppOptions;
     readonly embrulharCliente?: (client: PrismaClient) => PrismaClient;
     // Só o T10b (login sem organização): a função elevada `auth_login_candidates` não tem privilégio de execução
     // para o papel efêmero (a migração a deixa sem nenhum; em produção a ativação é ato humano do runbook, e este
@@ -127,7 +129,7 @@ export async function montarSessaoReal(
     });
   }
 
-  const server = createApp(servico).listen(0);
+  const server = createApp(servico, options.appOptions).listen(0);
 
   const harness: SessaoRealHarness = {
     admin,
@@ -139,7 +141,7 @@ export async function montarSessaoReal(
     server,
     religarServidor: async () => {
       await closeServer(harness.server);
-      harness.server = createApp(servico).listen(0);
+      harness.server = createApp(servico, options.appOptions).listen(0);
       harness.baseUrl = await getBaseUrl(harness.server);
     },
   };

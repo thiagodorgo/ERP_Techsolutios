@@ -34,6 +34,7 @@ function mundo(tipo: "pedido" | "cotação") {
     : new PurchaseQuoteService(new InMemoryPurchaseQuoteRepository(), deps)) as unknown as Servico;
   const criar = () => servico.create(amplo, {
     supplier_id: randomUUID(),
+    ...(tipo === "pedido" ? { yard_id: randomUUID() } : {}),
     title: "Rascunho",
     items: [{ description: "Pastilha", quantity: "1", unit_value: "913.37" }, { description: "Disco", quantity: "2", unit_value: "457.19" }],
   });

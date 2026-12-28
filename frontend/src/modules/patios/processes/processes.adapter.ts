@@ -8,6 +8,7 @@ import type {
   ProcessExitDestinationType,
   ProcessExitKind,
   ProcessExitSummary,
+  ProcessDelivery,
   ChecklistRunStatus,
   ChecklistRunSummaryItem,
   ApprovalUndoEntry,
@@ -210,6 +211,8 @@ const PAYLOAD_KEY_LABELS: Record<string, string> = {
   refDate: "Referência",
   amount: "Valor",
   channel: "Canal",
+  kind: "Registro",
+  source: "Origem",
 };
 
 export type EventPayloadEntry = { readonly label: string; readonly value: string };
@@ -222,6 +225,9 @@ const UUID_VALUE_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]
 // operador digita — é preservado; só os códigos técnicos do sistema são traduzidos/omitidos).
 const REASON_CODE_LABELS: Record<string, string> = {
   process_opened: "Processo aberto",
+  simple_preentry_created: "Pré-entrada registrada",
+  service_order_linked: "OS vinculada",
+  RECEPTION_WEB: "Recepção",
   removal_reconciled: "Remoção reconciliada",
   reentry: "Retorno do veículo",
   ERROR_CORRECTION: "Correção de erro",
@@ -564,17 +570,22 @@ export type ProcessCreateFailure = {
  * O que a tela faz com a recusa do servidor: o campo a marcar, o passo a voltar e a mensagem. Sempre diz que nada foi
  * gravado (a criação é atômica). Erro sem campo nem motivo conhecido cai na mensagem por situação.
  */
-export function describeProcessCreateFailure(error: { readonly status: number; readonly reason?: string; readonly field?: string }): ProcessCreateFailure {
+export function describeProcessCreateFailure(
+  error: { readonly status: number; readonly reason?: string; readonly field?: string },
+  /** Janela sem passos (pré-entrada): a mensagem não manda voltar a um passo. */
+  { singlePage = false }: { readonly singlePage?: boolean } = {},
+): ProcessCreateFailure {
   const field = processCreateServerField(error.field);
   const reasonMessage = error.reason ? SERVER_REASON_MESSAGES[error.reason] : undefined;
   const refreshPreview = Boolean(error.reason && PREVIEW_REFRESH_REASONS.has(error.reason));
   if (field) {
     const step = processCreateFieldStep(field);
     const message = reasonMessage ?? processCreateServerMessage(field);
-    return { field, step, message: `${message} Volte ao passo ${step + 1}: o campo com problema fica marcado. Nada foi gravado.`, refreshPreview };
+    return { field, step, message: singlePage ? `${message} Nada foi gravado.` : `${message} Volte ao passo ${step + 1}: o campo com problema fica marcado. Nada foi gravado.`, refreshPreview };
   }
   if (reasonMessage) return { field: null, step: null, message: `${reasonMessage} Nada foi gravado.`, refreshPreview };
   if (error.status === 409) return { field: null, step: null, message: "Já existe um processo com estes dados nesta organização.", refreshPreview };
+  if (error.status === 404 && singlePage) return { field: null, step: null, message: "O pátio ou o perfil escolhido não está no seu acesso. Nada foi gravado.", refreshPreview };
   if (error.status === 404) return { field: null, step: null, message: "O pátio, o setor ou a UOP escolhidos não estão no seu acesso. Revise o passo 2.", refreshPreview };
   if (error.status === 403) return { field: null, step: null, message: "Seu perfil não pode registrar este processo. Nada foi gravado.", refreshPreview };
   return { field: null, step: null, message: "Dados do processo inválidos. Revise os campos e tente novamente.", refreshPreview };
@@ -771,6 +782,16 @@ function adaptListItem(input: unknown): ProcessListItem | null {
     exit: adaptExitSummary(readRecord(item.exit)),
     termIssued: readBoolean(item, ["termIssued", "term_issued"]) ?? false,
     originProcessId: readString(item, ["originProcessId", "origin_process_id"]) ?? null,
+    delivery: adaptDelivery(readRecord(item.delivery)),
+  };
+}
+
+/** A entrega pelo guincho. O identificador de quem entregou não desce para a tela: só o nome. */
+function adaptDelivery(input: Record<string, unknown> | undefined): ProcessDelivery | null {
+  if (!input) return null;
+  return {
+    deliveredAt: readString(input, ["deliveredAt", "delivered_at"]) ?? null,
+    deliveredByName: readString(input, ["deliveredByName", "delivered_by_name"])?.trim() || null,
   };
 }
 

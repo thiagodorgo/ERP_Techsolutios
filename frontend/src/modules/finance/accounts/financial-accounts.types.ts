@@ -41,4 +41,6 @@ export type CreateFinancialAccountPayload = {
   readonly kind: FinancialAccountKind;
   readonly opening_balance?: number;
   readonly bank_name?: string;
+  readonly agency?: string;
+  readonly account_number?: string;
 };

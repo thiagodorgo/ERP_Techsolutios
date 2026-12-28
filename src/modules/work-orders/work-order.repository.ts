@@ -36,7 +36,7 @@ import { WorkOrderCreateAlreadyClaimedError, type WorkOrderCreateReceipt, type W
 import { assertCheckinVerdictForStatus } from "./work-order.checkin.js";
 import type { ChangeWorkOrderYardUnit, ChangeWorkOrderYardUnitInput } from "./work-order-yard-change.js";
 import { hasInvoicedItemsError, matchesAssignedToActor, towIntakePayloadMismatch, WorkOrderError } from "./work-order.types.js";
-import { WORK_ORDER_TERMINAL_STATUSES } from "./work-order.validators.js";
+import { isFirstCompletion, WORK_ORDER_TERMINAL_STATUSES } from "./work-order.validators.js";
 import {
   assertChecklistRemovalHasActor,
   checklistRoleRank,
@@ -135,6 +135,8 @@ export interface WorkOrderRepository {
 export type FieldRequestUnit = {
   /** A situação da OS relida SOB a trava (E13-01): é ela que decide a regra da OS terminal. */
   readonly status: WorkOrderStatus;
+  /** O técnico da OS relido SOB a trava: a atribuição pode ter mudado depois da conferência do serviço. */
+  readonly assignedOperatorId?: string;
   listTimeline(): Promise<readonly WorkOrderEvent[]>;
   createEvent(input: Omit<CreateWorkOrderEventInput, "tenantId" | "workOrderId">): Promise<WorkOrderEvent>;
   // B-APROVACOES-DURAVEIS (Emenda 3, E-67-TRAVA) — a fila de Aprovações DENTRO da unidade: em banco, o MESMO `tx` da
@@ -153,6 +155,20 @@ export type CreateWorkOrderEventInput = {
   readonly message: string;
   readonly metadata?: Record<string, unknown>;
 };
+
+// O CAS determina a origem do evento, inclusive na segunda tentativa após releitura.
+export function completionEventInput(input: ChangeWorkOrderStatusInput): CreateWorkOrderEventInput {
+  return {
+    tenantId: input.tenantId,
+    workOrderId: input.workOrderId,
+    eventType: "work_order_completed",
+    fromStatus: input.expectedStatus,
+    toStatus: "completed",
+    actorUserId: input.actorUserId,
+    message: input.message,
+    metadata: { cancellationReason: input.cancellationReason },
+  };
+}
 
 export class InMemoryWorkOrderRepository implements WorkOrderRepository {
   // B-APROVACOES-DURAVEIS (plano §3.6) — o armazém de aprovações em que a conclusão grava o pedido: por padrão, o MESMO
@@ -520,19 +536,22 @@ export class InMemoryWorkOrderRepository implements WorkOrderRepository {
       updatedAt: now,
       arrivedAt: input.status === "on_site" ? now : current.arrivedAt,
       startedAt: input.status === "in_progress" && !current.startedAt ? now : current.startedAt,
-      completedAt: input.status === "completed" ? now : current.completedAt,
+      completedAt: isFirstCompletion(input) ? now : current.completedAt,
+      completedBy: isFirstCompletion(input) ? input.actorUserId : current.completedBy,
       cancelledAt: input.status === "cancelled" ? now : current.cancelledAt,
     };
     // B-APROVACOES-DURAVEIS — o pedido da conclusão no MESMO tique do status: o corpo síncrono do `request` da memória
     // grava o pedido antes do primeiro `await`, sem intervalo entre o status e o pedido.
     let pedido: Promise<unknown> | undefined;
     if (input.approvalRequest) pedido = this.approvals.request(completionApprovalRequestInput(input, input.approvalRequest)); // B-APROV:pedido-na-unidade-memoria
+    const effect = input.checkinEvent ? this.createEvent(input.checkinEvent) : pedido;
     this.workOrders.set(updated.id, updated);
-    if (pedido) {
+    if (effect || input.status === "completed") {
       try {
-        await pedido;
+        if (effect) await effect;
+        if (input.status === "completed" && !input.checkinEvent) await this.createEvent(completionEventInput(input));
       } catch (error) {
-        // Tudo ou nada também na memória: sem o pedido, a OS volta ao que era.
+        // Tudo ou nada também na memória: se o efeito falha, a OS volta ao que era.
         this.workOrders.set(current.id, current);
         throw error;
       }
@@ -571,7 +590,7 @@ export class InMemoryWorkOrderRepository implements WorkOrderRepository {
     const updated: WorkOrder = {
       ...current,
       status: "completed",
-      completedAt: now,
+      ...(isFirstCompletion({ status: "completed", expectedStatus: fromStatus }) ? { completedAt: now, completedBy: input.actorUserId } : {}),
       serviceDetails: {
         ...(current.serviceDetails ?? {}),
         tow_intake_v1: {
@@ -825,6 +844,7 @@ export class InMemoryWorkOrderRepository implements WorkOrderRepository {
       if (!workOrder) return undefined;
       return work({
         status: workOrder.status,
+        assignedOperatorId: workOrder.assignedOperatorId,
         listTimeline: () => this.listTimeline(tenantId, workOrderId),
         createEvent: (input) => this.createEvent({ ...input, tenantId, workOrderId }),
         approvals: this.approvals,

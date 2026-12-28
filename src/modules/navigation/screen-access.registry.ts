@@ -65,6 +65,7 @@ const ROUTE_ONLY_SCREENS: readonly ScreenAccessEntry[] = [
     "GET /api/v1/yards/:yardId/occupancy",
   ], ["patios"]),
   screen("patios.processDetail", "/patios/processos/:processId", ["impound:read", "presentation:read"], [
+    "GET /api/v1/impound-processes/:processId/inspection/suggestion",
     "GET /api/v1/impound-processes/:processId",
     "GET /api/v1/impound-processes/:processId/events",
     "GET /api/v1/impound-processes/:processId/verify",
@@ -144,6 +145,27 @@ export function deriveScreenPermissions(
   return [...derived];
 }
 
+export function composeEffectiveScreenPermissions(
+  basePermissions: readonly string[],
+  activeModules: readonly string[] | undefined | null,
+  deniedPermissions: readonly string[],
+): readonly string[] {
+  // O resolvedor já aplica os denies à base. Aqui eles impedem que a derivação reponha um gate.
+  const denied = new Set(deniedPermissions);
+  return [...new Set([
+    ...basePermissions,
+    ...deriveScreenPermissions(basePermissions, activeModules)
+      .filter((gate) => !denied.has(gate)),
+  ])];
+}
+
+export function getAllowedScreenIds(effectivePermissions: readonly string[]): readonly string[] {
+  const permissions = new Set(effectivePermissions);
+  return SCREEN_ACCESS_CATALOG
+    .filter((entry) => entry.gatePermissions.some((gate) => permissions.has(gate)))
+    .map((entry) => entry.id);
+}
+
 // B-GRV-TELA-OPERACAO-PATIO (F1) — operações ligadas a uma tela sem passar por `relatedEndpoints` (que é de menu e tem de
 // casar com o módulo). São as rotas de nome literal que só estavam ligadas porque o padrão `:processId` as engolia.
 // `entry-options` e `entry-charge-suggestion` nascem na F0 do acesso à entrada e já entram ligadas.
@@ -168,6 +190,7 @@ export const SCREEN_EMBEDDED_OPERATIONS: Readonly<Record<string, readonly string
   "patios.yardDetail": [
     "GET /api/v1/price-tables/yard-sheets",
     "GET /api/v1/impound-processes/:processId/inspection",
+    "GET /api/v1/impound-processes/:processId/inspection/suggestion",
     "GET /api/v1/provider-vehicles",
     "PATCH /api/v1/provider-vehicles/:vehicleId",
   ],

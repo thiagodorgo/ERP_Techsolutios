@@ -35,6 +35,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import test from "node:test";
+import { receptionDocumentsView } from "../src/modules/impound/reception-documents.rules.js";
 
 import { instalarRegistroDeCaminhos, percorrerApp, preencherParametros } from "./helpers/route-walk.js";
 
@@ -311,6 +312,11 @@ test("T-VAR-01/02 · censo + varredura de dinheiro em toda rota alcançável por
       returnFromRepair: async () => view,
     });
     const impoundService = comFallback({
+      readReceptionDocuments: async () => receptionDocumentsView(undefined, ["crlv"]),
+      confirmReceptionDocuments: async () => receptionDocumentsView({
+        version: 1, paper: ["crlv"], present: ["crlv"], checkedById: processId,
+        checkedAt: new Date("2026-12-20T12:00:00.000Z"),
+      }, ["crlv"]),
       listEvents: async () => [chargeEvent, auctionSoldEvent, settlementEvent, auctionSettlementEvent, releaseEvent],
       previewEntryCharges: async () => ({
         entryDate: new Date("2026-12-20T12:00:00.000Z"), currency: "BRL", items: [itemDaEntrada],
@@ -545,6 +551,8 @@ test("T-VAR-01/02 · censo + varredura de dinheiro em toda rota alcançável por
     const batidasB: Batida[] = [];
     let batidasYard: Batida[] = [];
     for (const papel of papeisSemValor) batidasB.push(...(await varrerRico(papel)));
+    assert.ok(batidasB.some((batida) => batida.rota === "GET /api/v1/impound-processes/:processId/reception-documents"
+      && batida.comCorpo), "a conferência de documentos deve ser sondada com resposta de sucesso");
     const batidasSoDebito: Batida[] = [];
     for (const papel of papeisSoDebito) {
       const batidas = await varrerRico(papel);

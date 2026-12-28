@@ -321,3 +321,78 @@ test("preentrada rejeita invisiveis, registra motivo e aceita reenvio idempotent
   const event = (await service.listEvents(actor, first.process.id))[0];
   assert.equal((event?.payload as { entryDate?: { reason?: string } }).entryDate?.reason, "Justificativa");
 });
+test("T-B-OPTIONS: lista somente OS vinculaveis antes de aplicar busca e limite", async () => {
+  const f = await fixtureVinculo();
+  const [process, usedProcess, valid, used, open, outside] = await Promise.all([f.process(), f.process(), f.order(), f.order(), f.order(f.yardId, "open"), f.order(randomUUID())]);
+  await f.service.linkServiceOrder(f.actor, usedProcess.id, { service_order_id: used.id });
+  const { app } = await import("../src/app.js");
+  const server = app.listen(0, "127.0.0.1");
+  await new Promise<void>((resolve) => server.once("listening", resolve));
+  try {
+    const address = server.address(); assert.ok(address && typeof address !== "string");
+    const base = `http://127.0.0.1:${address.port}/api/v1/impound-processes`;
+    const headers = { "x-tenant-id": f.tenantId, "x-user-id": f.actor.userId, "x-role": "manager", "content-type": "application/json" };
+    const get = (id: string, query = "") => fetch(`${base}/${id}/service-order-link/options${query}`, { headers });
+    const response = await get(process.id, `?search=${encodeURIComponent(valid.code)}&limit=1`);
+    assert.equal(response.status, 200);
+    const result = await response.json() as { data: Array<Record<string, unknown>> };
+    assert.equal(result.data.length, 1);
+    assert.deepEqual(Object.keys(result.data[0]!).sort(), ["code", "completedAt", "id", "vehicleLabel"]);
+    assert.equal(result.data[0]!.id, valid.id); assert.equal(result.data[0]!.code, valid.code);
+    const all = await (await get(process.id)).json() as { data: Array<{ id: string }> };
+    assert.deepEqual(all.data.map((item) => item.id), [valid.id]);
+    assert.ok(!all.data.some((item) => [used.id, open.id, outside.id].includes(item.id)));
+    assert.equal((await get(randomUUID())).status, 404);
+    const linked = await fetch(`${base}/${process.id}/service-order-link`, { method: "PUT", headers, body: JSON.stringify({ service_order_id: valid.id }) });
+    assert.equal(linked.status, 200);
+  } finally { await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve())); }
+});
+test("T-B-OPTIONS-PAGINA: a busca pagina e alcanca a OS elegivel atras de centenas de outras", async () => {
+  const f = await fixtureVinculo();
+  const process = await f.process();
+  const { getMemoryWorkOrderRepositoryForTests } = await import("../src/modules/work-orders/work-order.service.js");
+  const eligible = [await f.order(), await f.order(),
+    await getMemoryWorkOrderRepositoryForTests().create({ tenantId: f.tenantId, title: "Remoção", code: randomUUID(), priority: "medium", status: "completed", yardId: f.yardId, serviceCatalogId: f.catalog.id, serviceDetails: { plate: "QWE-4R56" } })];
+  const plated = eligible[2]!;
+  // As três elegíveis ficam mais antigas que 520 concluídas de outro pátio, que nenhuma página pode mostrar.
+  await new Promise((resolve) => setTimeout(resolve, 15));
+  const otherYard = randomUUID();
+  for (let index = 0; index < 520; index += 1) await f.order(otherYard);
+  const { app } = await import("../src/app.js");
+  const server = app.listen(0, "127.0.0.1");
+  await new Promise<void>((resolve) => server.once("listening", resolve));
+  try {
+    const address = server.address(); assert.ok(address && typeof address !== "string");
+    const get = async (query: string, role = "manager") => {
+      const response = await fetch(`http://127.0.0.1:${address.port}/api/v1/impound-processes/${process.id}/service-order-link/options${query}`,
+        { headers: { "x-tenant-id": f.tenantId, "x-user-id": f.actor.userId, "x-role": role } });
+      return { status: response.status, body: await response.json() as { data: Array<{ id: string; vehicleLabel: string | null }>; pagination: unknown; error?: { reason?: string } } };
+    };
+    const seen: string[] = [];
+    for (const offset of [0, 1, 2]) {
+      const page = await get(`?limit=1&offset=${offset}`);
+      assert.equal(page.status, 200);
+      assert.deepEqual(page.body.pagination, { limit: 1, offset, total: 3 });
+      assert.equal(page.body.data.length, 1);
+      seen.push(page.body.data[0]!.id);
+    }
+    assert.deepEqual([...seen].sort(), eligible.map((order) => order.id).sort());
+    const past = await get("?limit=1&offset=3");
+    assert.deepEqual([past.body.data, past.body.pagination], [[], { limit: 1, offset: 3, total: 3 }]);
+    // Sem paginação pedida, a primeira página de 50 traz todas, e o total acompanha a busca, não a organização.
+    assert.deepEqual((await get("")).body.pagination, { limit: 50, offset: 0, total: 3 });
+    const byCode = await get(`?search=${encodeURIComponent(eligible[0]!.code)}`);
+    assert.deepEqual([byCode.body.data.map((item) => item.id), byCode.body.pagination], [[eligible[0]!.id], { limit: 50, offset: 0, total: 1 }]);
+    for (const typed of ["QWE4R56", "qwe-4r56", "QWE 4R"]) {
+      const byPlate = await get(`?search=${encodeURIComponent(typed)}`);
+      assert.deepEqual(byPlate.body.data.map((item) => item.id), [plated.id], typed);
+    }
+    // Termo só com pontuação não vira busca vazia que devolve tudo.
+    assert.deepEqual((await get(`?search=${encodeURIComponent("//")}`)).body.data, []);
+    for (const [query, reason] of [["?offset=-1", "invalid_offset"], ["?offset=x", "invalid_offset"], ["?limit=51", "invalid_limit"], ["?limit=0", "invalid_limit"]] as const) {
+      const refused = await get(query);
+      assert.deepEqual([refused.status, refused.body.error?.reason], [400, reason], query);
+    }
+    for (const role of ["viewer", "auditor", "field_technician"]) assert.equal((await get("", role)).status, 403, role);
+  } finally { await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve())); }
+});

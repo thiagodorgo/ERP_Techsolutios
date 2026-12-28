@@ -1,5 +1,6 @@
 import type { Permission, Role } from "../core-saas/permissions/catalog.js";
 import type { AccountReach } from "../financial-entries/financial-entry.repository.js";
+import type { FinancialTitleSourceType } from "../financial-titles/financial-title.types.js";
 
 // Ω4-8 — Agregado financeiro do tenant computado NO BACKEND (o front NUNCA soma; resolve P-Ω4-2B-KPI-AGREGADO:
 // os KPIs somavam só a página carregada). Read-only: varre TÍTULOS, LANÇAMENTOS, CONTAS e CHEQUES do tenant e
@@ -62,6 +63,16 @@ export type PaymentMethodSettlement = {
   readonly entryCount: number;
 };
 
+export type FleetTitleAmounts = {
+  readonly monthAmount: number;
+  readonly openAmount: number;
+};
+
+export type FleetSummary = FleetTitleAmounts & {
+  readonly competencia: string;
+  readonly bySource: readonly (FleetTitleAmounts & { readonly sourceType: FinancialTitleSourceType })[];
+};
+
 // Projeção mínima de um título recente (sem PII crua além de party_name já modelado; sem tenant_id).
 export type RecentTitle = {
   readonly id: string;
@@ -77,6 +88,7 @@ export type RecentTitle = {
 export type FinancialSummary = {
   readonly receivable: DirectionSummary;
   readonly payable: DirectionSummary;
+  readonly fleet: FleetSummary;
   // liquidado NA competência CORRENTE: Σ das entradas (in) e saídas (out) de caixa do mês (base occurred_at).
   readonly settledThisMonth: {
     readonly competencia: string;

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
+import '../../features/authority/state/authority_auth_notifier.dart';
 import '../../shared/theme/erp_mobile_theme.dart';
 import '../sync/sync_providers.dart';
 import 'theme_mode_store.dart';
@@ -44,7 +45,15 @@ class ThemeModeNotifier extends AsyncNotifier<ThemePreferenceState> {
   FutureOr<ThemePreferenceState> build() {
     // Trocar de usuário refaz a leitura: o estado do anterior é descartado
     // antes de o novo tema ser lido.
-    final sub = ref.watch(currentSyncUserIdProvider);
+    // A autoridade não tem usuário do ERP: o dono do tema é a credencial.
+    final authority = ref.watch(
+      authorityAuthStateProvider.select(
+        (v) => v.asData?.value.session?.credentialKey,
+      ),
+    );
+    final sub =
+        ref.watch(currentSyncUserIdProvider) ??
+        (authority == null ? null : 'authority:$authority');
     _sub = sub;
     if (sub == null) {
       return const ThemePreferenceState(

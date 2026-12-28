@@ -10,6 +10,7 @@ import { useProcessCounts } from "../../useProcesses";
 import {
   formatCount,
   IndicatorCard,
+  indicatorRowClass,
   LIST_INDICATORS,
   listIndicatorCounts,
   PROCESSOS_SUBTITLE,
@@ -56,13 +57,14 @@ export function ProcessosViewB(props: ProcessosViewProps) {
     for (const type of RESTRICTION_TYPE_OPTIONS) entries[`type:${type.value}`] = { queue: "in_yard", restrictionType: type.value };
     return entries;
   }, [today]);
-  const { counts } = useProcessCounts(specs);
+  const { counts } = useProcessCounts(specs, true, props.countsRevision);
 
   return (
     <div data-aparencia="B">
       <PageHeader kicker="PÁTIOS" title={PROCESSOS_TITLE} subtitle={PROCESSOS_SUBTITLE} actions={headerActions} />
       <ProcessosBanners {...props} />
-      <div className={`pat-kpi-row ${props.extraIndicator ? "pat-kpi-row--6" : "pat-kpi-row--5"}`} aria-live="polite">
+      <div className={indicatorRowClass(5, props)} aria-live="polite">
+        {props.leadIndicator}
         {LIST_INDICATORS.map((indicator) => (
           <IndicatorCard
             key={indicator.key}

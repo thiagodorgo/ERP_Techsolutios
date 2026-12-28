@@ -126,6 +126,7 @@ export function createImpoundRouter(
   );
   const checklistLinkController = new ImpoundChecklistLinkController(
     resolveChecklistLinkService,
+    resolveUserName,
   );
   const custodyHistoryController = new ImpoundCustodyHistoryController(
     resolveCustodyHistoryService,
@@ -343,11 +344,33 @@ export function createImpoundRouter(
       sendResult(response, await controller.get(request));
     }),
   );
+  router.get(
+    "/impound-processes/:processId/reception-documents",
+    requirePermission(IMPOUND_PERMISSIONS.read),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await controller.readReceptionDocuments(request));
+    }),
+  );
+  router.post(
+    "/impound-processes/:processId/reception-documents/confirm",
+    requirePermission(IMPOUND_PERMISSIONS.transition),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await controller.confirmReceptionDocuments(request));
+    }),
+  );
   router.patch(
     "/impound-processes/:processId",
     requirePermission(IMPOUND_PERMISSIONS.update),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.update(request));
+    }),
+  );
+  // B-LEG-M10-03 (03a-B) — OS elegíveis para vincular: mesma guarda do PUT abaixo, projeção curta, search e limit 1..50.
+  router.get(
+    "/impound-processes/:processId/service-order-link/options",
+    requirePermission(IMPOUND_PERMISSIONS.update),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await controller.listServiceOrderLinkOptions(request));
     }),
   );
   router.put(
@@ -490,6 +513,13 @@ export function createImpoundRouter(
     requirePermission(IMPOUND_PERMISSIONS.read),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.getInspection(request));
+    }),
+  );
+  router.get(
+    "/impound-processes/:processId/inspection/suggestion",
+    requirePermission(IMPOUND_PERMISSIONS.read),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await checklistLinkController.entryInspectionSuggestion(request));
     }),
   );
   router.put(

@@ -198,7 +198,7 @@ if (!connectionString) {
     { nome: "editar pátio", metodo: "PATCH", permissoes: ["yard:update"], pagina: () => "/patios/patios", caminho: (l) => `/yards/${l.patio}`, corpo: () => ({ capacity_hint: 40 }), sucesso: 200 },
     { nome: "criar área", metodo: "POST", permissoes: ["yard:create"], pagina: (l) => `/patios/patios/${l.patio}`, caminho: (l) => `/yards/${l.patio}/areas`, corpo: () => ({ kind: "BLOCK", name: `Área ${randomUUID().slice(0, 6)}` }), sucesso: 201 },
     { nome: "editar área", metodo: "PATCH", permissoes: ["yard:update"], pagina: (l) => `/patios/patios/${l.patio}`, caminho: (l) => `/yard-areas/${l.area}`, corpo: () => ({ covered: true }), sucesso: 200 },
-    { nome: "criar vaga", metodo: "POST", permissoes: ["yard:create"], pagina: (l) => `/patios/patios/${l.patio}`, caminho: (l) => `/yard-areas/${l.area}/spots`, corpo: () => ({ code: `V${randomUUID().slice(0, 5)}` }), sucesso: 201 },
+    { nome: "criar vaga", metodo: "POST", permissoes: ["yard:create"], pagina: (l) => `/patios/patios/${l.patio}`, caminho: (l) => `/yard-areas/${l.area}/spots`, corpo: () => ({ code: `V${randomUUID().slice(0, 5)}`, vehicle_class: "ANY" }), sucesso: 201 },
     { nome: "editar vaga", metodo: "PATCH", permissoes: ["yard:update"], pagina: (l) => `/patios/patios/${l.patio}`, caminho: (l) => `/yard-spots/${l.vaga}`, corpo: () => ({ covered: true }), sucesso: 200 },
   ];
 

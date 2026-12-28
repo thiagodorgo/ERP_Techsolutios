@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "id": "b-app-ponta-f6-reception-documents",
+  "reason": "A tabela de conferências de documentos tem tenant_id obrigatório e FORCE RLS.",
+  "decisionRef": "prisma/migrations/20270107231100_reception_documents/migration.sql",
+  "operations": [
+    {
+      "kind": "include",
+      "table": "reception_document_confirmations"
+    }
+  ]
+}

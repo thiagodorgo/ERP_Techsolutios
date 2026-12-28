@@ -122,7 +122,11 @@ function reason(reply: Reply): unknown {
   return (reply.body.error as { reason?: unknown } | undefined)?.reason;
 }
 
-test("edital: classe canônica persistida, inválida recusada e preparo CONSERVED lê o gravado", async () => {
+test("edital: classe canônica persistida, inválida recusada e preparo CONSERVED lê o gravado", async (t) => {
+  const { env } = await import("../src/config/env.js");
+  const original = env.AUCTION_INTERNAL_CONDUCT_ENABLED;
+  t.after(() => { env.AUCTION_INTERNAL_CONDUCT_ENABLED = original; });
+  env.AUCTION_INTERNAL_CONDUCT_ENABLED = true;
   resetAll();
   const tenantId = randomUUID();
   const actorId = randomUUID();

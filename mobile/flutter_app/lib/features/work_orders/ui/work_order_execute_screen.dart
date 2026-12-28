@@ -16,6 +16,7 @@ import '../../../core/permissions/permission_resolver.dart';
 import '../../../core/sync/sync_action_routing.dart';
 import '../../../core/sync/sync_models.dart';
 import '../../../core/sync/sync_providers.dart';
+import '../../../core/sync/sync_stalled_resolver.dart';
 import '../../../shared/theme/ps_cores.dart';
 import '../../../shared/ui/erp_components.dart';
 import '../../../shared/ui/erp_scaffold.dart';
@@ -319,6 +320,37 @@ class _WorkOrderExecuteScreenState
         kind: kind,
       ),
     );
+  }
+
+  // B-APP-PONTA-A-PONTA FP-3 — guarda a chegada no aparelho e só então abre a
+  // vistoria de entrega. Sem conseguir guardar, avisa e não segue.
+  Future<void> _registerYardArrival(
+    WorkOrderRepository repo,
+    String checklistId,
+    String localId,
+  ) async {
+    if (_isLoading) return;
+    setState(() {
+      _isLoading = true;
+      _safeError = null;
+    });
+    var registered = false;
+    try {
+      await repo.registerYardArrival(localId);
+      registered = true;
+    } catch (_) {
+      if (mounted) {
+        setState(
+          () => _safeError =
+              'Não foi possível registrar a chegada. Tente novamente.',
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _isLoading = false);
+    }
+    if (registered && mounted) {
+      _openRun(checklistId, localId, MobileChecklistRunKind.delivery);
+    }
   }
 
   // B-SAN3-16 (P7, Pergunta 3 = A) — "Solicitar aprovação" leva ao pedido de aprovação que o servidor recebe (a mesma
@@ -712,12 +744,20 @@ class _WorkOrderExecuteScreenState
                       _RotaPatioCard(
                         wo: wo,
                         avarias: data.collectionDamages,
-                        onChegou: () => _openRun(
+                        onChegou: () => _registerYardArrival(
+                          woRepo,
                           data.confirmedDelivery!.checklistId,
                           wo.localId,
-                          MobileChecklistRunKind.delivery,
                         ),
                       ),
+                    ],
+                    if (data.towLeg != TowLeg.deliveryRoute &&
+                        abrirGpsDaEntrega(
+                          wo,
+                          coletaConcluida: data.isCollectionComplete,
+                        )) ...[
+                      const SizedBox(height: 8),
+                      _EntregaGpsCard(wo: wo),
                     ],
                     const SizedBox(height: 8),
                     OperationalLocationCard(session: session, workOrder: wo),
@@ -962,9 +1002,44 @@ String _lockMessage(_ExecData data) {
 // docs/claude-code-handoff/screen-refs/execucao-guincho-3opcoes.reference.html
 // ---------------------------------------------------------------------------
 
+/// FP-3a — os demais momentos da entrega (sem o cartão da rota): o pátio e o
+/// "Abrir no GPS" até ele.
+class _EntregaGpsCard extends StatelessWidget {
+  const _EntregaGpsCard({required this.wo});
+
+  final WorkOrder wo;
+
+  @override
+  Widget build(BuildContext context) {
+    final endereco = wo.destinationAddress?.trim() ?? '';
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              'Entrega no pátio',
+              style: Theme.of(context).textTheme.titleSmall,
+            ),
+            const SizedBox(height: 8),
+            Text(endereco.isEmpty ? 'Pátio sem endereço informado' : endereco),
+            const SizedBox(height: 8),
+            AbrirNoGpsBotao(
+              key: const Key('abrir-gps-entrega'),
+              wo: wo,
+              entrega: true,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 /// F4 — a perna "coleta feita, falta chegar ao pátio": o destino, o GPS, o
 /// resumo do que vai no guincho e o passo seguinte (a vistoria de entrega).
-class _RotaPatioCard extends StatelessWidget {
+class _RotaPatioCard extends ConsumerWidget {
   const _RotaPatioCard({
     required this.wo,
     required this.avarias,
@@ -976,7 +1051,8 @@ class _RotaPatioCard extends StatelessWidget {
   final VoidCallback onChegou;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final chegada = ref.watch(yardArrivalProvider(wo.localId)).value;
     final titulo = Theme.of(context).textTheme.titleSmall;
     final endereco = wo.destinationAddress?.trim() ?? '';
     final veiculo = wo.attendedVehicleModel?.trim() ?? '';
@@ -1002,6 +1078,25 @@ class _RotaPatioCard extends StatelessWidget {
                   : '$avarias avarias marcadas na coleta',
             ),
             const SizedBox(height: 12),
+            if (chegada != null) ...[
+              Text('Chegada registrada às ${_horaDaChegada(chegada)}'),
+              const SizedBox(height: 8),
+              if (chegada.status == SyncStatus.conflict ||
+                  isStalledAction(chegada)) ...[
+                const SyncStatusBanner(
+                  status: SyncStatus.failed,
+                  message: 'A chegada não foi enviada. Veja em Sincronização.',
+                ),
+                const SizedBox(height: 12),
+              ] else if (chegada.status != SyncStatus.synced) ...[
+                const SyncStatusBanner(
+                  status: SyncStatus.pending,
+                  message:
+                      'Alterações locais aguardando sincronização com o servidor.',
+                ),
+                const SizedBox(height: 12),
+              ],
+            ],
             FilledButton.icon(
               key: const ValueKey('rota-patio-cheguei'),
               style: FilledButton.styleFrom(
@@ -1018,20 +1113,33 @@ class _RotaPatioCard extends StatelessWidget {
   }
 }
 
+/// A hora do aparelho no toque, no fuso do aparelho.
+String _horaDaChegada(SyncAction chegada) {
+  final ocorrida =
+      DateTime.tryParse('${chegada.payload['occurred_at']}') ??
+      chegada.createdAt;
+  final local = ocorrida.toLocal();
+  return '${local.hour.toString().padLeft(2, '0')}:'
+      '${local.minute.toString().padLeft(2, '0')}';
+}
+
 /// F5 (tela 9) — o que já está feito antes de concluir, com dados reais.
-class _ConferirLinhas extends StatelessWidget {
+class _ConferirLinhas extends ConsumerWidget {
   const _ConferirLinhas({required this.data});
 
   final _ExecData data;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final chegada = ref.watch(yardArrivalProvider(data.wo.localId)).value;
     final linhas = [
       if (data.wo.checklistId != null)
         'Vistoria de coleta: ${data.isCollectionComplete ? 'concluída' : 'pendente'}',
       if (data.deliveryRequired)
         'Vistoria de entrega: ${data.isDeliveryComplete ? 'concluída' : 'pendente'}',
-      data.hasQueuedTowRuns || data.wo.syncStatus == SyncStatus.pending
+      data.hasQueuedTowRuns ||
+              data.wo.syncStatus == SyncStatus.pending ||
+              (chegada != null && chegada.status != SyncStatus.synced)
           ? 'Envio: há itens na fila'
           : 'Envio: nada na fila',
     ];

@@ -2,6 +2,8 @@ import { isMockMode } from "../../../config/env";
 import { apiRequest } from "../../../services/api/client";
 import { adaptFinancialTitleResponse, adaptFinancialTitlesResponse } from "./financial-titles.adapter";
 import type {
+  ClassificationSuggestion,
+  ClassifyFinancialTitlePayload,
   FinancialTitle,
   FinancialTitlesApiContext,
   FinancialTitlesData,
@@ -54,6 +56,19 @@ export async function payFinancialTitle(context: FinancialTitlesApiContext, titl
   return adaptFinancialTitleResponse(response);
 }
 
+// B-LEG-M12-08bc — grava centro de custo e origem. O erro propaga (a tela preserva o formulário).
+export async function classifyFinancialTitle(context: FinancialTitlesApiContext, titleId: string, payload: ClassifyFinancialTitlePayload): Promise<void> {
+  await apiRequest<unknown>(`/financial-titles/${encodeURIComponent(titleId)}/classification`, { ...context, method: "POST", body: payload });
+}
+
+// B-LEG-M12-08bc — a classificação mais usada com a mesma pessoa. Só leitura: quem grava é o usuário.
+export async function getClassificationSuggestion(context: FinancialTitlesApiContext, title: Pick<FinancialTitle, "partyType" | "partyId" | "direction">): Promise<ClassificationSuggestion | null> {
+  if (isMockMode() || !title.partyId || title.partyType === "other") return null;
+  const query = new URLSearchParams({ party_type: title.partyType, party_id: title.partyId, direction: title.direction });
+  const response = await apiRequest<{ data?: Partial<ClassificationSuggestion> }>(`/financial-categories/suggestion?${query}`, context);
+  return { costCenter: response?.data?.costCenter ?? null, originCategory: response?.data?.originCategory ?? null };
+}
+
 // B-J4-FINANCEIRO-DIA — edição de título ABERTO (PATCH /financial-titles/:id): o patch só leva os campos editáveis
 // (M-05). Título pago/abatido → o servidor devolve 422; amount com baixa ativa ou cheque pendente → 422
 // `title_has_active_abatement` / `title_has_pending_cheque`. O erro propaga (a tela decide o que dizer).
@@ -98,6 +113,9 @@ function buildQuery(filters: FinancialTitlesFilters): string {
   if (filters.status) query.set("status", filters.status);
   if (filters.partyType) query.set("party_type", filters.partyType);
   if (filters.overdue) query.set("overdue", "true");
+  if (filters.costCenterId) query.set("cost_center_id", filters.costCenterId);
+  if (filters.originCategoryId) query.set("origin_category_id", filters.originCategoryId);
+  if (filters.withoutCostCenter) query.set("without_cost_center", "true");
   if (filters.from) query.set("from", filters.from);
   if (filters.to) query.set("to", filters.to);
   if (filters.limit) query.set("limit", String(filters.limit));

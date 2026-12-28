@@ -53,6 +53,22 @@ export class LegacyArchiveController {
     return { data: await service.listProcessInspections(actor, readRouteParam(request.params.processId)) };
   }
 
+  async listProcessMedia(request: Request) {
+    const actor = requireTenantContext(request);
+    const service = await this.resolveService();
+    return { data: await service.listProcessMedia(actor, readRouteParam(request.params.processId)) };
+  }
+
+  async downloadProcessMedia(request: Request) {
+    const actor = requireTenantContext(request);
+    const service = await this.resolveService();
+    return { file: await service.downloadProcessMedia(
+      actor,
+      readRouteParam(request.params.processId),
+      readRouteParam(request.params.attachmentId),
+    ) };
+  }
+
   async listAttachments(request: Request) {
     const [service, actor, timeZone] = await this.resolve(request);
     return { data: await service.listAttachments(actor, readRouteParam(request.params.recordId), parseLegacyArchiveFilters(request.query as Record<string, unknown>, timeZone)) };

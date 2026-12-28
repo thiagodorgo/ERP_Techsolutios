@@ -134,12 +134,21 @@ if (!connectionString) {
     const criar = (workOrderId: string, extra: Corpo = {}): Corpo => ({ workOrderId, operatorUserId: m.tecnico.userId, status: "draft", ...extra });
     // A chave de repetição de um despacho que ela não vê não o devolve.
     const chave = `chave-${randomUUID()}`;
-    assert.equal((await chamar(m, m.daEmpresa, rota, "POST", criar(m.os.p2, { idempotencyKey: chave }))).status, 201);
+    const conflito = await chamar(m, m.daEmpresa, rota, "POST", criar(m.os.p2, { idempotencyKey: chave }));
+    assert.equal(conflito.status, 409, JSON.stringify(conflito.body));
+    assert.equal(conflito.body.error?.reason, "active_dispatch_exists");
+
+    const osParaRepetir = await novaOs(m, "Para repetir no pátio dois", { authority_unit_id: m.unidade2, status: "open" });
+    const primeira = await chamar(m, m.daEmpresa, rota, "POST", criar(osParaRepetir, { idempotencyKey: chave }));
+    assert.equal(primeira.status, 201, JSON.stringify(primeira.body));
+    const repetida = await chamar(m, m.daEmpresa, rota, "POST", criar(osParaRepetir, { idempotencyKey: chave }));
+    assert.equal(repetida.status, 200, JSON.stringify(repetida.body));
+    assert.equal(repetida.body.data.id, primeira.body.data.id);
     const antes = await fotografia(m);
     const inexistente = await chamar(m, m.gestor, rota, "POST", criar(randomUUID()));
     assert.equal(inexistente.status, 404);
     for (const id of Object.values(m.os)) assert.deepEqual(await chamar(m, m.gestor, rota, "POST", criar(id)), inexistente);
-    assert.deepEqual(await chamar(m, m.gestor, rota, "POST", criar(m.os.p2, { idempotencyKey: chave })), inexistente);
+    assert.deepEqual(await chamar(m, m.gestor, rota, "POST", criar(osParaRepetir, { idempotencyKey: chave })), inexistente);
     for (const [sufixo, corpo] of [["/status", { status: "accepted" }], ["/status", { status: "cancelled", reason: "x" }], ["/reassign", { operatorUserId: m.tecnico.userId }]] as const) {
       const semDespacho = await chamar(m, m.gestor, `${rota}/${randomUUID()}${sufixo}`, "PATCH", corpo);
       assert.equal(semDespacho.status, 404, sufixo);

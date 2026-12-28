@@ -46,6 +46,11 @@ function requireCoverage(value: unknown): string {
   return coverage;
 }
 
+/** Valor presente no pedido (não undefined/null/vazio) — distingue "muda dado de cadastro" de "só muda a situação". */
+function isProvidedValue(value: unknown): boolean {
+  return value !== undefined && value !== null && value !== "";
+}
+
 const MILLIS_PER_DAY = 24 * 60 * 60 * 1000;
 
 /**
@@ -191,7 +196,22 @@ export class InsurancePolicyService {
       assertVigenciaRange(nextInicio ?? current.vigenciaInicio, nextFim ?? current.vigenciaFim);
     }
 
-    const coverage = requireCoverage(body.cobertura === undefined ? current.cobertura : body.cobertura);
+    // D-DONO-2412 (falta de informação se cobre no CADASTRO; operação nunca é recusada por isso): pedido que
+    // NÃO traz `cobertura` e só muda a situação (status/isActive) aceita a cobertura atual vazia — cancelar ou
+    // desativar apólice antiga não é mais 422 coverage_required. Pedido que muda dado de cadastro (seguradora,
+    // numero_apolice, vigência, valor) continua exigindo cobertura (do pedido ou a atual), e `cobertura` vazia
+    // vinda no pedido segue 422. A criação não muda. Sem `cobertura` no pedido e sem mudança de cadastro, a
+    // cobertura vai `undefined` ao repositório: o valor atual (inclusive vazio) é PRESERVADO.
+    const mudaCadastro =
+      isProvidedValue(body.seguradora) ||
+      isProvidedValue(body.numero_apolice ?? body.numeroApolice) ||
+      nextInicio !== undefined ||
+      nextFim !== undefined ||
+      isProvidedValue(body.valor);
+    const coverage =
+      body.cobertura !== undefined || mudaCadastro
+        ? requireCoverage(body.cobertura === undefined ? current.cobertura : body.cobertura)
+        : parseOptionalCobertura(current.cobertura);
 
     const input: UpdateInsurancePolicyInput = {
       tenantId: actor.tenantId,

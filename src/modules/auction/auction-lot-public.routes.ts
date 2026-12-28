@@ -27,8 +27,8 @@ type TokenRow = {
 
 export interface AuctionLotPublicRepository {
   findToken(tenantId: string, tokenId: string): Promise<TokenRow | undefined>;
-  countDownload(tenantId: string, tokenId: string): Promise<void>;
-  confirm(tenantId: string, tokenId: string, ipPrefix: string): Promise<void>;
+  countDownload(tenantId: string, tokenId: string): Promise<boolean>;
+  confirm(tenantId: string, tokenId: string, ipPrefix: string): Promise<boolean>;
 }
 
 export class PrismaAuctionLotPublicRepository implements AuctionLotPublicRepository {
@@ -45,29 +45,44 @@ export class PrismaAuctionLotPublicRepository implements AuctionLotPublicReposit
       return rows[0];
     });
   }
-  async countDownload(tenantId: string, tokenId: string): Promise<void> {
-    await withTenantRls(this.client, tenantId, (tx) => tx.$executeRaw`
-      UPDATE auction_lot_dispatch_tokens SET download_count=download_count+1
+  async countDownload(tenantId: string, tokenId: string): Promise<boolean> {
+    const count = await withTenantRls(this.client, tenantId, (tx) => tx.$executeRaw`
+      UPDATE auction_lot_dispatch_tokens
+         SET download_count=download_count+1, downloaded_at=clock_timestamp()
        WHERE tenant_id=${tenantId}::uuid AND id=${tokenId}::uuid AND kind='DOWNLOAD'
          AND revoked_at IS NULL AND expires_at > now()
     `);
+    return count === 1;
   }
-  async confirm(tenantId: string, tokenId: string, ipPrefix: string): Promise<void> {
-    await withTenantRls(this.client, tenantId, async (tx) => {
-      const rows = await tx.$queryRaw<Array<{ dispatch_id: string }>>`
-        UPDATE auction_lot_dispatch_tokens t SET used_at=now()
-         WHERE t.tenant_id=${tenantId}::uuid AND t.id=${tokenId}::uuid AND t.kind='CONFIRM'
-           AND t.revoked_at IS NULL AND t.expires_at > now()
-           AND t.used_at IS NULL
-         RETURNING t.dispatch_id::text
+  async confirm(tenantId: string, tokenId: string, ipPrefix: string): Promise<boolean> {
+    return withTenantRls(this.client, tenantId, async (tx) => {
+      // Confirmação, troca e reenvio travam o despacho antes de tocar nos links.
+      const [dispatch] = await tx.$queryRaw<Array<{ id: string }>>`
+        SELECT d.id::text
+          FROM auction_lot_dispatches d
+          JOIN auction_lot_dispatch_tokens t ON t.tenant_id=d.tenant_id AND t.dispatch_id=d.id
+         WHERE d.tenant_id=${tenantId}::uuid AND t.id=${tokenId}::uuid AND d.status <> 'SUPERSEDED'
+         FOR UPDATE OF d
       `;
-      if (rows[0]) {
-        await tx.$executeRaw`
-          UPDATE auction_lot_dispatches SET status='CONFIRMED',confirmed_at=coalesce(confirmed_at,now()),
-                 confirmed_ip_prefix=coalesce(confirmed_ip_prefix,${ipPrefix}),updated_at=now()
-           WHERE tenant_id=${tenantId}::uuid AND id=${rows[0].dispatch_id}::uuid
-        `;
-      }
+      if (!dispatch) return false;
+      const [token] = await tx.$queryRaw<Array<{ used_at: Date | null }>>`
+        SELECT used_at FROM auction_lot_dispatch_tokens
+         WHERE tenant_id=${tenantId}::uuid AND id=${tokenId}::uuid AND kind='CONFIRM'
+           AND revoked_at IS NULL AND expires_at > now()
+         FOR UPDATE
+      `;
+      if (!token) return false;
+      if (token.used_at) return true;
+      await tx.$executeRaw`
+        UPDATE auction_lot_dispatch_tokens SET used_at=now()
+         WHERE tenant_id=${tenantId}::uuid AND id=${tokenId}::uuid
+      `;
+      await tx.$executeRaw`
+        UPDATE auction_lot_dispatches SET status='CONFIRMED',confirmed_at=coalesce(confirmed_at,now()),
+               confirmed_ip_prefix=coalesce(confirmed_ip_prefix,${ipPrefix}),updated_at=now()
+         WHERE tenant_id=${tenantId}::uuid AND id=${dispatch.id}::uuid
+      `;
+      return true;
     });
   }
 }
@@ -119,7 +134,10 @@ export function createAuctioneerLinkRouter(repository: AuctionLotPublicRepositor
     if (!resolved || resolved.row.kind !== "DOWNLOAD" || !resolved.row.artifact_ref) return unavailable(response);
     const stream = containSourceFailure(await store.open({ tenantId: resolved.tenantId, ref: resolved.row.artifact_ref }));
     try {
-      await repository.countDownload(resolved.tenantId, resolved.row.token_id);
+      if (!(await repository.countDownload(resolved.tenantId, resolved.row.token_id))) {
+        stream.destroy();
+        return unavailable(response);
+      }
     } catch (error) {
       stream.destroy();
       throw error;
@@ -130,7 +148,7 @@ export function createAuctioneerLinkRouter(repository: AuctionLotPublicRepositor
   router.post("/links/:envelope/confirm", handleAsyncRoute(async (request, response) => {
     const resolved = await resolveToken(repository, request.params.envelope as string);
     if (!resolved || resolved.row.kind !== "CONFIRM") return unavailable(response);
-    await repository.confirm(resolved.tenantId, resolved.row.token_id, ipPrefix(request));
+    if (!(await repository.confirm(resolved.tenantId, resolved.row.token_id, ipPrefix(request)))) return unavailable(response);
     response.set(SAFE_HEADERS).status(200).json({ status: "confirmed" });
   }));
   return router;

@@ -26,6 +26,8 @@
 	<string>$(FLUTTER_BUILD_NUMBER)</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
+	<key>NSCameraUsageDescription</key>
+	<string>A câmera é usada para ler a etiqueta do veículo e para tirar as fotos do atendimento. Na leitura da etiqueta, nenhuma foto é guardada.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>A localização é condição para usar o app. Ela é enviada durante todo o uso do app, também com o app minimizado ou a tela apagada, para o mapa do despacho, o trajeto e a quilometragem do seu trabalho. Se você encerrar o app, o envio para.</string>
 	<key>UIBackgroundModes</key>

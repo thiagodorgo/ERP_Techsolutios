@@ -400,7 +400,7 @@ test("CA-2/T-7A · console valida antes de gravar, adia convite e reverte o nasc
 
     const legacyTenant = await seedTenant();
     const legacy = await seedGroup([legacyTenant]);
-    const result = await call("POST", `${TENANTS}/${legacyTenant}/admin-user`, { name: "Primeiro admin", email: `${randomUUID()}@example.invalid` });
+    const result = await call("POST", `${TENANTS}/${legacyTenant}/admin-user`, { name: "Primeiro admin", email: `${randomUUID()}@example.invalid`, accessScope: "ORGANIZATION" });
     assert.equal(result.status, 201, JSON.stringify(result.body));
     const legacyLink = await db.authIdentityLink.findFirstOrThrow({ where: { tenant_id: legacyTenant } });
     const [legacyManager] = await live(legacy);

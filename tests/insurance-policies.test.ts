@@ -400,3 +400,102 @@ test("[SEG-esc] vencimento é lembrete PRIVADO: ator sem notifications:create N�
   const creatorAfter = await notifRepo.listByRecipient({ tenantId: TENANT, recipientUserId: CREATOR, filters: {} });
   assert.equal(creatorAfter.length, 1, "editar não duplica a entrega");
 });
+
+// ---------- D-DONO-2412: falta de informação se cobre no CADASTRO; operação nunca é recusada por isso ----------
+// Apólice antiga sem cobertura: cancelar/desativar (pedido que NÃO traz `cobertura` e só muda a situação)
+// NÃO é recusado com 422 coverage_required, e a cobertura segue vazia. Pedido que muda dado de cadastro
+// continua exigindo cobertura (do pedido ou atual); `cobertura` vazia vinda no pedido segue 422; criação não muda.
+
+function buildServiceWithRepository(): {
+  service: InsurancePolicyService;
+  repository: InMemoryInsurancePolicyRepository;
+} {
+  const repository = new InMemoryInsurancePolicyRepository();
+  const references: InsurancePolicyReferenceResolvers = {
+    resolveVehicle: async (_actor, id) => id === VEHICLE_V || id === VEHICLE_W,
+  };
+
+  return { service: new InsurancePolicyService(repository, references), repository };
+}
+
+// Apólice ANTIGA (legada): semeada direto no repositório, sem passar pelo create (que exige cobertura).
+function seedLegacyPolicyWithoutCoverage(repository: InMemoryInsurancePolicyRepository) {
+  return repository.create({
+    tenantId: TENANT,
+    vehicleId: VEHICLE_V,
+    seguradora: "Seguradora Legada",
+    numeroApolice: `LEG-${randomUUID().slice(0, 8)}`,
+    vigenciaInicio: new Date("2024-01-01T00:00:00.000Z"),
+    vigenciaFim: new Date("2025-01-01T00:00:00.000Z"),
+    valor: 900,
+    cobertura: "",
+    status: "vigente",
+    createdBy: USER,
+    updatedBy: USER,
+  });
+}
+
+function assertCoverageRequired(error: unknown): boolean {
+  const err = error as { statusCode?: number; reason?: string };
+  assert.equal(err.statusCode, 422);
+  assert.equal(err.reason, "coverage_required");
+  return true;
+}
+
+test("[D-COBERTURA] apólice antiga sem cobertura: cancelar com só status passa e a cobertura segue vazia", async () => {
+  const { service, repository } = buildServiceWithRepository();
+  const legacy = await seedLegacyPolicyWithoutCoverage(repository);
+
+  const cancelled = await service.update(managerActor, legacy.id, { status: "cancelada" });
+
+  assert.equal(cancelled.status, "cancelada");
+  assert.equal(cancelled.cobertura, "", "a cobertura segue vazia: o pedido não trouxe cobertura nem mudou cadastro");
+});
+
+test("[D-COBERTURA] apólice antiga sem cobertura: desativar com só is_active passa e a cobertura segue vazia", async () => {
+  const { service, repository } = buildServiceWithRepository();
+  const legacy = await seedLegacyPolicyWithoutCoverage(repository);
+
+  const deactivated = await service.update(managerActor, legacy.id, { is_active: false });
+
+  assert.equal(deactivated.isActive, false);
+  assert.equal(deactivated.cobertura, "", "a cobertura segue vazia: o pedido não trouxe cobertura nem mudou cadastro");
+});
+
+test("[D-COBERTURA] apólice antiga sem cobertura: editar cadastro (valor) segue 422 coverage_required; trazer a cobertura libera", async () => {
+  const { service, repository } = buildServiceWithRepository();
+  const legacy = await seedLegacyPolicyWithoutCoverage(repository);
+
+  await assert.rejects(() => service.update(managerActor, legacy.id, { valor: 2000 }), assertCoverageRequired);
+
+  // A falta de informação se cobre no cadastro: informar a cobertura no mesmo pedido libera a edição.
+  const edited = await service.update(managerActor, legacy.id, { valor: 2000, cobertura: "Colisão e roubo" });
+  assert.equal(edited.valor, 2000);
+  assert.equal(edited.cobertura, "Colisão e roubo");
+});
+
+test("[D-COBERTURA] pedido que traz cobertura vazia segue 422 coverage_required, mesmo só cancelando", async () => {
+  const { service, repository } = buildServiceWithRepository();
+  const legacy = await seedLegacyPolicyWithoutCoverage(repository);
+
+  await assert.rejects(
+    () => service.update(managerActor, legacy.id, { status: "cancelada", cobertura: "   " }),
+    assertCoverageRequired,
+  );
+});
+
+test("[D-COBERTURA] criar sem cobertura segue 422 coverage_required (criação não muda)", async () => {
+  const { service } = buildServiceWithRepository();
+
+  await assert.rejects(() => service.create(managerActor, baseBody({ cobertura: "" })), assertCoverageRequired);
+});
+
+test("[D-COBERTURA] cancelar apólice COM cobertura preserva a cobertura", async () => {
+  const { service } = buildServiceWithRepository();
+  const created = await service.create(managerActor, baseBody({ cobertura: "Colisão" }));
+
+  const cancelled = await service.update(managerActor, created.id, { status: "cancelada" });
+
+  assert.equal(cancelled.status, "cancelada");
+  assert.equal(cancelled.cobertura, "Colisão");
+});

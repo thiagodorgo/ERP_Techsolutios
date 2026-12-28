@@ -65,7 +65,11 @@ async function seedProcess(tenantId: string): Promise<string> {
   return id;
 }
 
-test("T-01c0-05 publicar pelo leilão: grava evento e trilha juntos; recusas e permissão sem escrita", async () => {
+test("T-01c0-05 publicar pelo leilão: grava evento e trilha juntos; recusas e permissão sem escrita", async (t) => {
+  const { env } = await import("../src/config/env.js");
+  const original = env.AUCTION_INTERNAL_CONDUCT_ENABLED;
+  t.after(() => { env.AUCTION_INTERNAL_CONDUCT_ENABLED = original; });
+  env.AUCTION_INTERNAL_CONDUCT_ENABLED = true;
   const tenantId = randomUUID();
   const actorId = randomUUID();
   await getMemoryUserAccessScopeStoreForTests().replace({

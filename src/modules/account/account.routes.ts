@@ -3,6 +3,7 @@ import { Router, type Request } from "express";
 import { isMultipartAttachmentRequest, parseMultipartAttachmentRequest } from "../attachments/attachment.storage.js";
 import { handleAsyncRoute, readRouteParam } from "../core-saas/routes/http.js";
 import { sendVerifiedFile } from "../evidence/serve-verified-file.js";
+import { readOwnPhone } from "./account-phone.js";
 import { getAccountPhotoService, type AccountPhotoService } from "./account-photo.js";
 import { getAccountSessionsService, type AccountSessionActor, type AccountSessionsService } from "./account-sessions.js";
 import { AccountError } from "./account-preferences.js";
@@ -43,6 +44,16 @@ export function createAccountRouter(
       const actor = requireOwnActor(request);
       const service = await (options.resolvePersonalDataService ?? getPersonalDataService)();
       const data = await service.patch(actor, request.body);
+      response.setHeader("Cache-Control", "no-store");
+      response.status(200).json({ data });
+    }),
+  );
+
+  router.get(
+    "/me/phone",
+    handleAsyncRoute(async (request, response) => {
+      const actor = requireOwnActor(request);
+      const data = await readOwnPhone(actor);
       response.setHeader("Cache-Control", "no-store");
       response.status(200).json({ data });
     }),

@@ -38,6 +38,8 @@ test("U2 · fonte única de YARD_CHECKLIST_TEMPLATE_DEFINITIONS", () => {
     // para construir as vistorias de pátio na virada do sistema antigo: consumo da
     // mesma fonte única, sem acesso direto a banco via Prisma.
     "src/modules/legacy-import/importers/m02.ts",
+    // A sugestão da recepção só lê as perguntas do catálogo para reaproveitar respostas da vistoria de campo.
+    "src/modules/impound/impound.entry-suggestion.ts",
   ]);
   const found: string[] = [];
 

@@ -869,6 +869,9 @@ class WorkOrderSyncCodec {
       WorkOrderSyncActionTypes.unableToStart => _unableToStartPayload(
         action.payload,
       ),
+      WorkOrderSyncActionTypes.yardArrival => _yardArrivalPayload(
+        action.payload,
+      ),
       WorkOrderSyncActionTypes.towIntake => _towIntakePayload(action.payload),
       _ => const {},
     };
@@ -1038,6 +1041,22 @@ class WorkOrderSyncCodec {
         'metadata': metadata,
       }..removeWhere((_, value) => value == null),
     );
+  }
+
+  // B-APP-PONTA-A-PONTA FP-3 — a chegada ao pátio sai só com a OS e a hora do
+  // aparelho. Quem chegou vem do token, nunca do corpo.
+  Map<String, Object?> _yardArrivalPayload(Map<String, Object?> source) {
+    final workOrderId = _readNonEmptyString(source['server_id']);
+    final localId = _readNonEmptyString(source['local_id']);
+    final occurredAt = _readNonEmptyString(source['occurred_at']);
+    return Map.unmodifiable(<String, Object?>{
+      'work_order_id': ?workOrderId,
+      'metadata': <String, Object?>{
+        'source': 'mobile_offline',
+        'local_id': ?localId,
+        'occurred_at': ?occurredAt,
+      },
+    });
   }
 
   // B-LEG-M10-03b (R4, §4.1) — a pré-entrada do guincheiro sai EXATAMENTE com o allowlist do backend
@@ -1237,6 +1256,8 @@ const b107BackendWorkOrderActionTypes = {
   // B-SAN3-16 (item 5) — os 2 pedidos do técnico: dependentes da OS no servidor (saem depois do `create`), com motivo.
   WorkOrderSyncActionTypes.approvalRequest,
   WorkOrderSyncActionTypes.unableToStart,
+  // B-APP-PONTA-A-PONTA FP-3: a chegada ao pátio (precisa só do id real da OS).
+  WorkOrderSyncActionTypes.yardArrival,
   // B-LEG-M10-03b (R4) — a pré-entrada do guincheiro é replay-elegível (precisa do serverId real da OS).
   WorkOrderSyncActionTypes.towIntake,
 };

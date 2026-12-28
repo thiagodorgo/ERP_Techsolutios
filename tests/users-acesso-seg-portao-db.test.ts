@@ -14,7 +14,7 @@ import {
   requestJson,
   type EphemeralRole,
 } from "./helpers/auth-identity-fixture.js";
-import { dropDisposableGlobalRoles, ensureSharedGlobalRole } from "./helpers/shared-global-roles.js";
+import { dropDisposableGlobalRoles, ensureSharedGlobalRole, withPlatformAdminFixtureLock } from "./helpers/shared-global-roles.js";
 
 // -----------------------------------------------------------------------------------------------
 // B-USERS-ACESSO-SEG — conserto do PR #527 (P-SESSAO-RESTRITA), ponta a ponta no app REAL (`createApp`)
@@ -294,35 +294,39 @@ if (!connectionString) {
     for (const platformRole of PLATFORM_ROLES) {
       const email = `a7-${platformRole}-${Date.now()}-${Math.random().toString(16).slice(2)}@example.com`;
       const org = await newOrg(h, `a7-${platformRole}`, email, "SenhaProvisoriaA7!");
-      const platform = await ensureSharedGlobalRole(h.admin, { key: platformRole, name: `Papel ${platformRole}`, scope: "platform" });
+      await withPlatformAdminFixtureLock(h.admin, async () => {
+        const platform = await ensureSharedGlobalRole(h.admin, { key: platformRole, name: `Papel ${platformRole}`, scope: "platform" });
+        try {
+          await h.admin.userRoleAssignment.create({
+            data: { tenant_id: org.tenantId, user_id: org.userId, role_id: platform.id },
+          });
 
-      if (platform.created) {
-        h.createdGlobalRoleIds.push(platform.id);
-      }
+          const marked = await h.admin.localAuthCredential.updateMany({
+            where: { tenant_id: org.tenantId, user_id: org.userId },
+            data: { must_change_password: true },
+          });
 
-      await h.admin.userRoleAssignment.create({
-        data: { tenant_id: org.tenantId, user_id: org.userId, role_id: platform.id },
+          assert.equal(marked.count, 1);
+
+          const login = await loginComSegundoFator(h, { tenantId: org.tenantId, email, password: org.password });
+
+          assert.equal(login.status, 200, platformRole);
+
+          const token = String(login.body.data?.access_token);
+          const tenants = await requestJson(h.baseUrl, "/api/v1/platform/tenants", {
+            headers: { authorization: `Bearer ${token}` },
+          });
+
+          assert.equal(tenants.status, 403, `${platformRole}: ${JSON.stringify(tenants.body).slice(0, 200)}`);
+          assert.equal(tenants.body.error?.reason, "password_change_required", platformRole);
+          assert.equal(decodeJwt(token).scope, "password_change", `${platformRole}: o login emite sessão restrita`);
+        } finally {
+          await h.admin.userRoleAssignment.deleteMany({
+            where: { tenant_id: org.tenantId, user_id: org.userId, role_id: platform.id },
+          });
+          if (platform.created) await dropDisposableGlobalRoles(h.admin, [platform.id]);
+        }
       });
-
-      const marked = await h.admin.localAuthCredential.updateMany({
-        where: { tenant_id: org.tenantId, user_id: org.userId },
-        data: { must_change_password: true },
-      });
-
-      assert.equal(marked.count, 1);
-
-      const login = await loginComSegundoFator(h, { tenantId: org.tenantId, email, password: org.password });
-
-      assert.equal(login.status, 200, platformRole);
-
-      const token = String(login.body.data?.access_token);
-      const tenants = await requestJson(h.baseUrl, "/api/v1/platform/tenants", {
-        headers: { authorization: `Bearer ${token}` },
-      });
-
-      assert.equal(tenants.status, 403, `${platformRole}: ${JSON.stringify(tenants.body).slice(0, 200)}`);
-      assert.equal(tenants.body.error?.reason, "password_change_required", platformRole);
-      assert.equal(decodeJwt(token).scope, "password_change", `${platformRole}: o login emite sessão restrita`);
     }
   });
 

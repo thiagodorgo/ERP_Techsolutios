@@ -9,7 +9,7 @@ import { toAuctionViewDto, toRecordAttemptDto, toRecordSaleDto, toRegisterEdictD
 import { toAuctionEventChangeDto, toAuctionEventDto, toAuctionLotDto, toAuctionLotMassItemDto, toAuctionLotWithProcessDto } from "./auction.dto.js";
 import { createDefaultAuctionEventService, type AuctionEventService } from "./auction.service.js";
 import type { AuctionService } from "./auction.service.js";
-import { AuctionError, type EligibleListQuery } from "./auction.types.js";
+import { AuctionError, AuctionLotsNotEligibleError, type AddLotsResult, type EligibleListQuery } from "./auction.types.js";
 import { RESULT_DIFFERS_LINE_CODE } from "./auction-result-compare.js";
 
 export type AuctionServiceResolver = () => Promise<AuctionService>;
@@ -77,7 +77,18 @@ export class AuctionEventController {
   async addLots(request: Request) {
     const actor = requireTenantContext(request);
     const body = request.body ?? {};
-    const result = await (await this.resolveService()).addLots(actor, readRouteParam(request.params.eventId), body);
+    let result: AddLotsResult;
+    try {
+      result = await (await this.resolveService()).addLots(actor, readRouteParam(request.params.eventId), body);
+    } catch (error) {
+      if (!(error instanceof AuctionLotsNotEligibleError)) throw error;
+      return {
+        status: error.statusCode,
+        body: {
+          error: { code: error.code, reason: error.reason, message: error.message, items: error.items },
+        },
+      };
+    }
     for (const item of result.items) {
       if (item.created) {
         await recordRequestAuditBestEffort(request, {

@@ -148,7 +148,12 @@ export class AuthorityRemovalTriageService {
       if (origin.plate !== null && origin.plate !== target.plate && writtenPlate !== target.plate) {
         throw new AuthorityRemovalQueueError(422, "AUTHORITY_REMOVAL_INVALID", "merge_plate_mismatch", "The two removal requests are for different plates.");
       }
-      await unit.appendEntries(targetCallId, [ownContentOf(origin), ...origin.joinedEntries]);
+      const entries = [ownContentOf(origin)];
+      for (const entry of origin.joinedEntries) {
+        const photoTargetRef = entry.photoTargetRef ?? await unit.pinLegacyPhotoTarget(entry, rows);
+        entries.push({ ...entry, photoTargetRef });
+      }
+      await unit.appendEntries(targetCallId, entries);
       await unit.markMerged(callId, targetCallId);
       await unit.audit({ actorUserId: actor.userId, action: "authority_removal.merged", callId, metadata: { targetCallId } });
     });
@@ -230,6 +235,7 @@ function ownContentOf(row: LockedRemoval): JoinedRemovalEntry {
     fields: { ...row.rawInput?.fields, ...triagedFields(row) },
     truncated: row.rawInput?.truncated ?? [],
     hash: row.rawInput?.hash ?? "",
+    photoTargetRef: row.photoTargetRef,
     joined: false,
   };
 }

@@ -6,6 +6,25 @@ export type PayoutAccountSnapshot = {
   readonly accountConfirmed: boolean;
   readonly paymentAccountRef?: string;
 };
+
+/** Candidates have already been selected by the caller; no account lookup happens here. */
+export type PayoutDestinationCandidate = {
+  readonly kind: "YARD" | "ORGANIZATION" | "PLATFORM";
+  readonly status: PayoutRecipientStatus;
+  readonly paymentAccountRef?: string | null;
+  readonly accountConfirmed: boolean;
+};
+
+export function hasEligiblePayoutDestinations(
+  candidates: readonly PayoutDestinationCandidate[],
+  platformMarginCents: PayoutPlan["platformMarginCents"],
+): boolean {
+  const eligible = (kind: PayoutDestinationCandidate["kind"]) => candidates.some((candidate) =>
+    candidate.kind === kind && candidate.status === "ACTIVE" &&
+    Boolean(candidate.paymentAccountRef?.trim()) && candidate.accountConfirmed === true,
+  );
+  return eligible("ORGANIZATION") && (platformMarginCents <= 0n || eligible("PLATFORM"));
+}
 export type PayoutProfileShare = YardPayoutProfileShare & {
   readonly recipient: PayoutAccountSnapshot;
 };

@@ -19,6 +19,19 @@ bool abrirGpsNoDetalhe(WorkOrderStatus s) => switch (s) {
   _ => false,
 };
 
+/// FP-3a — a perna de ENTREGA do guincho: o veículo já está no guincho e o
+/// destino é o pátio. Com vistoria vinculada, só depois da coleta concluída;
+/// sem vistoria, o aparelho não tem outro sinal e vale o atendimento.
+bool abrirGpsDaEntrega(WorkOrder wo, {required bool coletaConcluida}) =>
+    wo.serviceType == WorkOrderServiceType.tow &&
+    (wo.checklistId == null || coletaConcluida) &&
+    switch (wo.status) {
+      WorkOrderStatus.inService ||
+      WorkOrderStatus.paused ||
+      WorkOrderStatus.exception => true,
+      _ => false,
+    };
+
 /// O botão reutilizável "Abrir no GPS" (B-GUI-15): lê o lançador do provider,
 /// desliga enquanto abre (trava o duplo toque) e mostra o SnackBar na falha.
 /// Desligado e com o apoio "Sem endereço para abrir no GPS" quando a OS não

@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-cadsem-seguro-cobertura-db.test.ts",
+  "destination": "postgres",
+  "reason": "Verifica cobertura de seguro no PostgreSQL."
+}

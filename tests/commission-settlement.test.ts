@@ -421,6 +421,7 @@ async function seedProfessional(
   const profile = await context.operatorProfileService.create(actorFor(tenantId), {
     user_id: payeeUserId,
     full_name: "Profissional Remuneracao",
+    phone: "11999990000",
   });
   return { operatorProfileId: profile.id, payeeUserId };
 }

@@ -127,7 +127,7 @@ export class LegacyArchivePromotionService {
 
   private async findPromotableRecord(tenantId: string, recordId: string): Promise<HistoricalRecord> {
     const record = await this.readRepository.findById(tenantId, recordId);
-    if (!record) throw promotionNotFound();
+    if (!record || record.source_table.startsWith("m04fin__")) throw promotionNotFound();
     if (!(PROMOTABLE_LEGACY_SOURCES as readonly string[]).includes(record.source_table)) {
       throw promotionNotAllowed("source_not_promotable");
     }

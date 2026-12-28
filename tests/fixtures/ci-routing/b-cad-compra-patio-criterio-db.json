@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-cad-compra-patio-criterio-db.test.ts",
+  "destination": "postgres",
+  "reason": "Pátio obrigatório e recusa sem pedido nem itens no PostgreSQL."
+}

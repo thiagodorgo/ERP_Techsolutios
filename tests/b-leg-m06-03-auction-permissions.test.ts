@@ -55,7 +55,11 @@ test("B-LEG-M06-03 · matriz categoria × ação × tela segue a decisão D2", (
   assert.equal(permissionsOf("manager").includes("auction:integration_manage"), false);
 });
 
-test("B-LEG-M06-03 · rota direta exige ação específica e a tela classificada", async () => {
+test("B-LEG-M06-03 · rota direta exige ação específica e a tela classificada", async (t) => {
+  const { env } = await import("../src/config/env.js");
+  const original = env.AUCTION_INTERNAL_CONDUCT_ENABLED;
+  t.after(() => { env.AUCTION_INTERNAL_CONDUCT_ENABLED = original; });
+  env.AUCTION_INTERNAL_CONDUCT_ENABLED = true;
   await withApp(async (baseUrl) => {
     const cases = [
       {

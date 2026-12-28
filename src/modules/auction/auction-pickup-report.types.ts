@@ -45,4 +45,5 @@ export type AuctionPickupReportRow = {
 export type AuctionPickupReportPage = {
   readonly items: readonly AuctionPickupReportRow[];
   readonly total: number;
+  readonly summary: { readonly exactTotal: string | null };
 };

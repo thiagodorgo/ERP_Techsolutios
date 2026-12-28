@@ -57,6 +57,7 @@ class AuthoritySession {
     required this.locationNoticeRequired,
     required this.capabilities,
     this.unitId,
+    this.credentialKey = '',
   });
 
   /// Sessão vazia, usada apenas onde não há um provider para reidratar (rota de
@@ -73,6 +74,10 @@ class AuthoritySession {
   final bool locationNoticeRequired;
   final String? unitId;
   final Set<String> capabilities;
+
+  /// Dono da fila e do retrato no aparelho: resumo do usuário digitado no
+  /// login (o token muda a cada entrada; o dono não). Nunca sai do aparelho.
+  final String credentialKey;
 
   bool allows(String capability) => capabilities.contains(capability);
 

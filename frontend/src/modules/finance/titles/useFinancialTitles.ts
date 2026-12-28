@@ -1,11 +1,64 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
+import { listClassifications } from "../../registry/financial-classifications/financial-classifications.service";
+import type { ClassificationApiContext } from "../../registry/financial-classifications/financial-classifications.types";
 import { useAuth } from "../../../providers/AuthProvider";
 import { useTenantContext } from "../../../providers/TenantProvider";
 import { getFinancialTitle, listFinancialTitlesFromApi } from "./financial-titles.service";
 import type { FinancialTitle, FinancialTitleDirection, FinancialTitlesData } from "./financial-titles.types";
 
 const PAGE_LIMIT = 100;
+
+export type TitleClassificationFilters = { readonly costCenterId?: string; readonly originCategoryId?: string; readonly withoutCostCenter?: boolean };
+
+export type TitleClassificationOption = { readonly id: string; readonly name: string; readonly isActive: boolean };
+
+export type TitleClassificationOptions = {
+  readonly costCenters: readonly TitleClassificationOption[];
+  readonly origins: readonly TitleClassificationOption[];
+  readonly loading: boolean;
+  readonly failed: boolean;
+  readonly forbidden: boolean;
+  readonly refresh: () => void;
+};
+
+const NO_OPTIONS = { costCenters: [], origins: [], loading: false, failed: false, forbidden: false } as const;
+
+async function listAll(context: ClassificationApiContext, type: "costCenter" | "origin") {
+  const items: TitleClassificationOption[] = [];
+  for (;;) {
+    const page = await listClassifications(context, type, { search: "", status: "all", limit: PAGE_LIMIT, offset: items.length });
+    items.push(...page.items);
+    if (page.items.length === 0 || items.length >= page.pagination.total) return items;
+  }
+}
+
+// B-LEG-M12-08bc — centros de custo e origens da organização. Traz também os inativos (para dar nome ao filtro e ao
+// vínculo antigo); o seletor só oferece os ativos.
+export function useTitleClassificationOptions(context: ClassificationApiContext, enabled: boolean): TitleClassificationOptions {
+  const [state, setState] = useState<{ readonly scope: ClassificationApiContext | null; readonly value: Omit<TitleClassificationOptions, "refresh"> }>({ scope: null, value: NO_OPTIONS });
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    if (!enabled || !context.tenantId) return;
+    let current = true;
+    setState({ scope: context, value: { ...NO_OPTIONS, loading: true } });
+    void Promise.all([listAll(context, "costCenter"), listAll(context, "origin")]).then(
+      ([costCenters, origins]) => {
+        if (current) setState({ scope: context, value: { ...NO_OPTIONS, costCenters, origins } });
+      },
+      (error: unknown) => {
+        const forbidden = (error as { status?: unknown } | null)?.status === 403;
+        if (current) setState({ scope: context, value: { ...NO_OPTIONS, forbidden, failed: !forbidden } });
+      },
+    );
+    return () => {
+      current = false;
+    };
+  }, [context, enabled, attempt]);
+  const refresh = useCallback(() => setAttempt((value) => value + 1), []);
+  const value = state.scope === context ? state.value : { ...NO_OPTIONS, loading: enabled };
+  return { ...value, refresh };
+}
 
 function mergePages(pages: readonly FinancialTitlesData[]) {
   const byId = new Map(pages.flatMap((page) => page.items).map((item) => [item.id, item]));
@@ -21,8 +74,12 @@ function mergePages(pages: readonly FinancialTitlesData[]) {
 // devolve junto dos itens (sem duplicar). Ele fica FORA da paginação: `loadMore` continua avançando pelo que o servidor
 // paginou, e o total continua o do servidor. Se a leitura pontual falhar (404 de outra organização, rede, 5xx),
 // `focusFailed` liga e a tela mostra o erro — nunca uma lista vazia nem outro título no lugar dele.
-export function useFinancialTitles(direction: FinancialTitleDirection, options: { readonly focusTitleId?: string | null } = {}) {
+export function useFinancialTitles(direction: FinancialTitleDirection, options: { readonly focusTitleId?: string | null; readonly filters?: TitleClassificationFilters } = {}) {
   const focusTitleId = options.focusTitleId ?? null;
+  const costCenterId = options.filters?.costCenterId;
+  const originCategoryId = options.filters?.originCategoryId;
+  const withoutCostCenter = options.filters?.withoutCostCenter;
+  const filterKey = `${costCenterId ?? ""}|${originCategoryId ?? ""}|${withoutCostCenter ? "1" : ""}`;
   const { session } = useAuth();
   const { activeContext } = useTenantContext();
   const [data, setData] = useState<FinancialTitlesData>({
@@ -39,6 +96,8 @@ export function useFinancialTitles(direction: FinancialTitleDirection, options: 
   const dataRef = useRef(data);
   const requestRound = useRef(0);
   const scopeRef = useRef("");
+  // B-LEG-M12-08bc — a que recorte pertence o que está na memória: a lista de outro filtro nunca é mostrada como deste.
+  const [dataFilterKey, setDataFilterKey] = useState(filterKey);
 
   const commitData = useCallback((nextData: FinancialTitlesData) => {
     dataRef.current = nextData;
@@ -60,7 +119,7 @@ export function useFinancialTitles(direction: FinancialTitleDirection, options: 
   // visível, sem flicker no auto-refresh); só a 1ª carga / refresh explícito usa `loading`.
   const refresh = useCallback(async (background = false) => {
     if (!activeContext) return;
-    const scope = `${activeContext.tenantId}:${activeContext.branchId ?? ""}:${direction}`;
+    const scope = `${activeContext.tenantId}:${activeContext.branchId ?? ""}:${direction}:${filterKey}`;
     if (scopeRef.current !== scope) {
       scopeRef.current = scope;
       dataRef.current = { items: [], pagination: { limit: PAGE_LIMIT, offset: 0, total: 0 }, source: "api" };
@@ -74,7 +133,7 @@ export function useFinancialTitles(direction: FinancialTitleDirection, options: 
     const reached = Math.max(PAGE_LIMIT, dataRef.current.items.length);
     const offsets = Array.from({ length: Math.max(1, Math.ceil(reached / PAGE_LIMIT)) }, (_, index) => index * PAGE_LIMIT);
     const [pages, focus] = await Promise.all([
-      Promise.all(offsets.map((offset) => listFinancialTitlesFromApi(context, { direction, limit: PAGE_LIMIT, offset }))),
+      Promise.all(offsets.map((offset) => listFinancialTitlesFromApi(context, { direction, costCenterId, originCategoryId, withoutCostCenter, limit: PAGE_LIMIT, offset }))),
       focusTitleId
         ? getFinancialTitle(context, focusTitleId).then(
             (title) => ({ title, failed: false }),
@@ -100,10 +159,11 @@ export function useFinancialTitles(direction: FinancialTitleDirection, options: 
           source: first.source,
         });
       }
+      setDataFilterKey(filterKey);
       setLoading(false);
       setIsRefreshing(false);
     }
-  }, [activeContext, commitData, context, direction, focusTitleId]);
+  }, [activeContext, commitData, context, direction, focusTitleId, costCenterId, originCategoryId, withoutCostCenter, filterKey]);
 
   const loadMore = useCallback(async () => {
     if (!activeContext || loadingMoreRef.current) return;
@@ -114,6 +174,9 @@ export function useFinancialTitles(direction: FinancialTitleDirection, options: 
     setLoadingMore(true);
     const page = await listFinancialTitlesFromApi(context, {
       direction,
+      costCenterId,
+      originCategoryId,
+      withoutCostCenter,
       limit: PAGE_LIMIT,
       offset: current.items.length,
     });
@@ -135,7 +198,7 @@ export function useFinancialTitles(direction: FinancialTitleDirection, options: 
       setLoading(false);
       setIsRefreshing(false);
     }
-  }, [activeContext, commitData, context, direction]);
+  }, [activeContext, commitData, context, direction, costCenterId, originCategoryId, withoutCostCenter]);
 
   useEffect(() => {
     void refresh();
@@ -155,7 +218,8 @@ export function useFinancialTitles(direction: FinancialTitleDirection, options: 
     loadMore,
     source: data.source,
     fallbackReason: data.fallbackReason,
-    loading,
+    loading: loading || dataFilterKey !== filterKey,
+    filterKey,
     isRefreshing,
     focusFailed,
     refresh,

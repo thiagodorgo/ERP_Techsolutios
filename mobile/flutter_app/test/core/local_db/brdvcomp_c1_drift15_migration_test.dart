@@ -144,8 +144,8 @@ void main() {
 
       final db = AppDatabase(NativeDatabase(File(path)));
       addTearDown(db.close);
-      // B-SAN3-15b (só fixture): o schema atual do app é 21 (B-REQUISITOS-OS-PATIO-APP); a migração 14 → 15 segue a mesma.
-      expect(await _userVersion(db), 21);
+      // B-SAN3-15b (só fixture): o schema atual do app é 22 (B-APP-TELA-AVISOS); a migração 14 → 15 segue a mesma.
+      expect(await _userVersion(db), 22);
       expect(
         await _columns(db, 'expense_items'),
         contains('server_id'),
@@ -218,11 +218,11 @@ void main() {
 
       final db = AppDatabase(NativeDatabase(File(path)));
       addTearDown(db.close);
-      // B-GUI-D1 (só fixture): o schema atual do app é 21 (B-REQUISITOS-OS-PATIO-APP).
+      // B-GUI-D1 (só fixture): o schema atual do app é 22 (B-APP-TELA-AVISOS).
       expect(
         await _userVersion(db),
-        21,
-        reason: 'o banco rebaixado não abriu na versão atual (21)',
+        22,
+        reason: 'o banco rebaixado não abriu na versão atual (22)',
       );
       final rows = await db
           .customSelect('SELECT local_id, amount, server_id FROM expense_items')

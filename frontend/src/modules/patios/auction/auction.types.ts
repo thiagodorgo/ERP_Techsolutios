@@ -372,3 +372,26 @@ export type AuctionStage =
   | "closed" // AUCTION_CLOSED: encerrado (liquidação na seção abaixo — 15b)
   | "recycling" // DIRECT_RECYCLING: terminal (sucata — baixa no Renavam)
   | "unavailable"; // demais estados (não há ato de leilão disponível)
+
+// Janela "Incluir veículos" (GET /auction-events/:id/eligible). `balance` só vem para quem pode ver o valor.
+export type EligibleVehicle = {
+  readonly processId: string;
+  readonly label: string | null;
+  readonly plate: string | null;
+  readonly enteredAt: string | null;
+  readonly daysInYard: number;
+  readonly alerts: readonly { readonly type: string; readonly label: string }[];
+  readonly eligible: boolean;
+  readonly reasons: readonly string[];
+  readonly balance: string | null;
+};
+
+export type EligibleVehicles = {
+  readonly eligible: readonly EligibleVehicle[];
+  readonly pending: readonly EligibleVehicle[];
+  /** Processos já no lote deste leilão e os retirados dele: aparecem com o nome, sem seleção. */
+  readonly inEvent: readonly string[];
+  readonly withdrawn: readonly string[];
+};
+
+export type AddLotsSummary = { readonly created: number; readonly skipped: number };

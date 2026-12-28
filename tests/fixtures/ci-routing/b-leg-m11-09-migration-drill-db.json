@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-leg-m11-09-migration-drill-db.test.ts",
+  "destination": "postgres",
+  "reason": "As restrições e os valores padrão de reconciliação são verificados no PostgreSQL."
+}

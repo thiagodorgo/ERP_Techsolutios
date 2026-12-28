@@ -97,7 +97,7 @@ MobileChecklistRun _run({
   schemaVersion: 'v1',
   status: MobileChecklistRunStatus.completed,
   kind: kind,
-  executedByUserId: 'u-b123',
+  executedByUserId: _session.user.userId,
   startedAt: DateTime.utc(2026, 8, 1),
   syncStatus: SyncStatus.pending,
   answers: answers,

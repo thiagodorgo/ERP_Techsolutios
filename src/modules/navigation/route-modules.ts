@@ -207,6 +207,7 @@ export const ROUTE_MODULE_OVERRIDES: readonly RouteOverride[] = [
   { pattern: "/insurance-policies/:id/payable", modules: ["finance"] },
   // N1 do plano — o disparo dos alertas de Frota é Frota, embora more sob /notifications.
   { pattern: "/notifications/fleet-alerts/run", modules: ["vehicles"] },
+  { method: "GET", pattern: "/impound-payments/held", modules: ["patios"] },
   // D-DONO-2712-SAIDA-ERRADA-GAVETA-FECHADA — a correção de saída de gaveta JÁ FECHADA é ação exclusiva do
   // contexto Financeiro (perfil canônico `finance`, chave `financial_entries:reverse`), classe {finance},
   // embora more sob /yard-cash-sessions; o estorno do balcão na sessão aberta segue {patios} pelo prefixo.

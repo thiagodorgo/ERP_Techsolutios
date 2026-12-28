@@ -5,6 +5,7 @@ import { createPortal } from "react-dom";
 import { Link } from "react-router-dom";
 
 import { Alert, Button, Card, Chip, EmptyState, Modal, Skeleton, Tabs } from "../../../../components/ui";
+import { VehicleDrawingProvider, vehicleDrawingType } from "../../../../components/vehicle-drawing";
 import { usePermissions } from "../../../../providers/PermissionProvider";
 import { useTenantContext } from "../../../../providers/TenantProvider";
 import { ApiError } from "../../../../services/api/client";
@@ -37,6 +38,7 @@ import type {
   VerifyResult,
 } from "../processes.types";
 import { useCustodyHistory } from "../useCustodyHistory";
+import { useVehicleType } from "../useVehicleType";
 import { useInspectionVersions, useProcessChecklistRuns } from "../useProcessChecklistRuns";
 import { useProcessDossie } from "../useProcessDossie";
 import { isIssuingLetterheadSettled, useIssuingLetterhead, type IssuingLetterheadState } from "../useIssuingLetterhead";
@@ -716,6 +718,7 @@ export function VehicleDossieModal({
   // só libera depois de ela estar decidida (logo decodificado, ou sem logo/sem filial), senão sairia sem a imagem.
   // B-LEG-IMPRESSOS-F2b (E4.1/E5.3) — o logo vem à parte do cadastro (todo membro da organização vê a imagem); o
   // cadastro não baixa imagem (modo external) e o botão espera as DUAS decisões.
+  const vehicleType = useVehicleType(context, canRead ? process?.vehicleTypeId : null);
   const issuingLetterhead = useIssuingLetterhead(canRead && process ? context : undefined, process?.id);
   const printLogo = useIssuingLogo(canRead && process ? context : undefined, process?.yardId);
   const printReady = isDossiePrintReady({
@@ -759,6 +762,7 @@ export function VehicleDossieModal({
 
   return (
     <InspectionReadingProvider value={inspectionReading}>
+    <VehicleDrawingProvider value={vehicleType === undefined ? null : vehicleDrawingType(vehicleType)}>
       <Modal title="Dossiê do veículo" open size="lg" onClose={onClose}>
       <VehicleDossieView
         canRead={canRead}
@@ -908,6 +912,7 @@ export function VehicleDossieModal({
             document.body,
           )
         : null}
+    </VehicleDrawingProvider>
     </InspectionReadingProvider>
   );
 }

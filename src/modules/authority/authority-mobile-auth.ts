@@ -86,6 +86,8 @@ export type AuthorityMobileBootstrapResult =
   | { readonly kind: "ok"; readonly value: AuthorityMobileBootstrapValue }
   | { readonly kind: "session_invalid" };
 
+export type AuthorityMobilePrincipal = { readonly tenantId: string; readonly credentialId: string };
+
 export type AuthorityMobileLogoutResult = { readonly kind: "revoked" };
 
 function truncateUa(userAgent: string | undefined): string | undefined {
@@ -244,27 +246,34 @@ export class AuthorityMobileAuthService {
     }
   }
 
-  // POST /api/v1/mobile/authority/bootstrap — reidratar o principal do app a partir da sessão PERSISTENTE. A sessão
-  // só vale se: JWE verifica (issuer/audience/secreto) ∧ tenant casa ∧ linha do jti existe ∧ NÃO revogada ∧ credencial
-  // ACTIVE. Qualquer falha ⇒ session_invalid uniforme (401, sem oráculo).
-  async bootstrap(sessionToken: string | undefined): Promise<AuthorityMobileBootstrapResult> {
+  // A quem pertence a sessão do app: JWE verifica ∧ organização casa ∧ jti vivo. `undefined` = sessão inválida. O estado da
+  // credencial quem confere é o serviço chamado. Falha do banco LANÇA: erro técnico não pode virar "entre de novo".
+  async authenticate(sessionToken: string | undefined): Promise<AuthorityMobilePrincipal | undefined> {
     let claims;
     try {
       claims = await verifyAuthorityMobileSession(sessionToken ?? "", { secret: this.deps.sessionSecret });
     } catch {
-      return { kind: "session_invalid" };
+      return undefined;
     }
-    if (claims.tenantId !== this.deps.tenantId) return { kind: "session_invalid" };
+    if (claims.tenantId !== this.deps.tenantId) return undefined;
+    const session = await this.deps.sessionStore.findByJti(claims.tenantId, claims.jti);
+    if (!session || !isSessionLive(session)) return undefined;
+    return { tenantId: claims.tenantId, credentialId: claims.credentialId };
+  }
 
-    let session;
+  // POST /api/v1/mobile/authority/bootstrap — reidratar o principal do app a partir da sessão PERSISTENTE. A sessão
+  // só vale se: JWE verifica (issuer/audience/secreto) ∧ tenant casa ∧ linha do jti existe ∧ NÃO revogada ∧ credencial
+  // ACTIVE. Qualquer falha ⇒ session_invalid uniforme (401, sem oráculo).
+  async bootstrap(sessionToken: string | undefined): Promise<AuthorityMobileBootstrapResult> {
+    let principal;
     try {
-      session = await this.deps.sessionStore.findByJti(claims.tenantId, claims.jti);
+      principal = await this.authenticate(sessionToken);
     } catch {
       return { kind: "session_invalid" };
     }
-    if (!session || !isSessionLive(session)) return { kind: "session_invalid" };
+    if (!principal) return { kind: "session_invalid" };
 
-    const credential = await this.deps.credentials.findById(this.deps.tenantId, claims.credentialId);
+    const credential = await this.deps.credentials.findById(this.deps.tenantId, principal.credentialId);
     if (!credential || credential.status !== "ACTIVE") return { kind: "session_invalid" };
 
     return {

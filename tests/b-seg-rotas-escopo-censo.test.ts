@@ -15,7 +15,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import test, { after, before } from "node:test";
 
-const TETO_LEGADO = 596;
+const TETO_LEGADO = 589;
 
 // Medidas sem ator em 19/12 (bate de scripts/plat-perm-censo.mjs, app em memória). Portão herdado da entidade no serviço
 // (comentário de src/modules/attachments/attachment.routes.ts); revisão na pendência P-SEG-ROTAS-ANEXOS-SEM-ATOR.
@@ -100,11 +100,43 @@ test("SEG-ROTAS C03 · forma por classe, âncora PATIO, NA PLATAFORMA só em cam
   assert.deepEqual(semSonda(violacoes), [], "forma, prova PATIO, plataforma, catraca");
   const permitidas = new Set(SEM_ATOR_FORA_401_403.map(linhaSemAtor));
   assert.deepEqual(violacoes.filter((v) => !permitidas.has(v) && v.startsWith("sem-ator-fora-401-403 ")), [], "PATIO/ORGANIZACAO sem ator fora de 401/403");
+  const rotasOrganizacaoDoTremV = [
+    "GET /api/v1/financial-yard-stamps/batches",
+    "GET /api/v1/fuel-logs/summary",
+  ];
+  for (const rota of rotasOrganizacaoDoTremV) {
+    assert.equal(instantaneo[rota]?.escopo, "ORGANIZACAO", `${rota}: escopo de organização`);
+  }
+  assert.deepEqual(instantaneo["GET /api/v1/me/phone"], {
+    escopo: "NA",
+    motivo: "SESSAO_PROPRIA: telefone do usuário da sessão",
+  });
   const rotasPatioDosTrens = [
+    // V: o acervo recorta as fontes de vistoria e financeiro por organização, filial e pátio.
+    "GET /api/v1/legacy-archive/export",
+    "GET /api/v1/legacy-archive/records",
+    "GET /api/v1/legacy-archive/records/:recordId",
+    "GET /api/v1/legacy-archive/records/:recordId/attachments",
+    "GET /api/v1/legacy-archive/records/:recordId/attachments/:attachmentId/file",
+    "GET /api/v1/legacy-archive/summary",
+    "POST /api/v1/approvals/legacy-archive-exports",
+    // U: alcance do processo, dos usuários e da base das viaturas da OS.
+    "GET /api/v1/impound-processes/:processId/reception-documents",
+    "POST /api/v1/impound-processes/:processId/reception-documents/confirm",
+    "GET /api/v1/users/personal-data-status",
+    "GET /api/v1/work-orders/vehicle-options",
+    // T: sugestão de entrada no recorte do processo e da vistoria (b-fecha-recepcao-sugestao-db).
+    "GET /api/v1/impound-processes/:processId/inspection/suggestion",
     // Relação de retirados e pátios de destino da troca (R): alcance da pessoa, provados em tests/b-leg-m06-06-pickup-report-db.test.ts
     // e nos testes da troca de pátio.
     "GET /api/v1/auction-pickups",
     "GET /api/v1/impound-processes/:processId/yard-transfer-options",
+    // Pagamento pela internet retido (S): lista e lançamento só dos processos no alcance da pessoa (n9-onlbaixa).
+    "GET /api/v1/impound-payments/held",
+    "POST /api/v1/impound-processes/:id/online-payments/:intentId/apply-held",
+    // Fotos e documentos da vistoria antiga (S), provadas nos testes b-leg-m02-15c.
+    "GET /api/v1/legacy-archive/processes/:processId/media",
+    "GET /api/v1/legacy-archive/processes/:processId/media/:attachmentId/file",
     // Entrada avulsa do caixa (Q): registro e estorno no pátio da pessoa, provados em tests/b-caixa-entrada-avulsa-db.test.ts.
     "POST /api/v1/yard-cash-sessions/:cashSessionId/cash-ins",
     "POST /api/v1/yard-cash-sessions/cash-ins/:cashInId/reverse",
@@ -146,7 +178,9 @@ test("SEG-ROTAS C03 · forma por classe, âncora PATIO, NA PLATAFORMA só em cam
 // + 1 do seletor enxuto de pessoas (B-USUARIOS-POR-PATIO F2), provado em tests/b-usuarios-criar-com-patio-db.test.ts.
   // + 2 da troca administrada de e-mail (B-USUARIO-TROCA-EMAIL): POST e DELETE /users/:userId/email-change — o
   // gestor de um só pátio usa dentro do alcance (404 fora dele); provadas em tests/b-usuarios-por-patio-db.test.ts.
-  assert.equal(patioAnterior.length, 106, "106 rotas PATIO (4 do detalhe, histórico, correção e notificação da apresentação, B-LEG-M05-08d + 1 da criação de política de comissão, F18 + 6 do repasse do pátio, B-LEG-M05-01 + 5 das saídas do caixa, B-CAIXA-SAIDAS + 1 do vínculo da OS com o processo, B-LEG-M10-03 + 2 da projeção de caixa e do detalhe, B-LEG-M04-06 + 3 da troca de pátio, B-SAIDA-SEM-AUTORIZACAO + 2 do movimento e do histórico do caixa, B-PAGINA-DO-CAIXA F1 + 1 do completar e trocar o pátio da OS, demanda 26 F3 + 6 da triagem de pedidos da autoridade + 12 + 2 do transporte da liberação, B-LEG-M01-06a + 3 da retirada do arrematante, B-LEG-M06-05a + 1 da lista de recibos, B-LEG-M03-04 04d + 3 da conferência do sistema antigo, B-LEG-M03-CONFERENCIA-PERIODO F2 + 2 da abertura do processo, B-FECHA-RECEPCAO-TELA F0 + 1 do estorno da quitação, B-LEG-M03-08a + 2 das fotos do sistema antigo, B-LEILAO-ENVIO-E-RETORNO FA1 + 1 da prévia da quitação, B-FECHA-BALCAO-QUITACAO-TELA A + 4 da escrita da filial, B-SEG-FILIAL-ESCRITA + 2 da Visão da organização, B-USERS-CONCESSAO-PAINEL + 4 do lote e do caixa, B-J4 + 4 do caixa do balcão, B-FECHA-BALCAO-CAIXA C1a + 1 de desfazer a autorização da saída, B-AUTORIZACAO-INTERNA-DESFAZER + 1 dos pátios da nova OS, B-REQUISITOS-OS-PATIO + 20 de títulos e cheques, B-SEG-FINANCEIRO-PATIO + 3 das regras de vistoria por pátio, F21 + 1 dos contadores de mídia do sistema antigo, B-LEG-M02-15b + 3 do relatório de faturamento, B-LEG-M13-04 + 1 da entrega da remoção, B-LEG-M09-04 + 1 do edital mensal, B-LEG-M05-07 + 2 da troca administrada de e-mail, B-USUARIO-TROCA-EMAIL)");
+  // + 1 das opções do vínculo da OS (B-LEG-M10-03 03a-B): GET /impound-processes/:processId/service-order-link/options
+  // — o mesmo recorte de pátio do PUT (canAccessRequiredYard), provado em tests/b-leg-m10-03-service-order-link-db.test.ts.
+  assert.equal(patioAnterior.length, 107, "107 rotas PATIO (1 das opções do vínculo da OS, B-LEG-M10-03 + 4 do detalhe, histórico, correção e notificação da apresentação, B-LEG-M05-08d + 1 da criação de política de comissão, F18 + 6 do repasse do pátio, B-LEG-M05-01 + 5 das saídas do caixa, B-CAIXA-SAIDAS + 1 do vínculo da OS com o processo, B-LEG-M10-03 + 2 da projeção de caixa e do detalhe, B-LEG-M04-06 + 3 da troca de pátio, B-SAIDA-SEM-AUTORIZACAO + 2 do movimento e do histórico do caixa, B-PAGINA-DO-CAIXA F1 + 1 do completar e trocar o pátio da OS, demanda 26 F3 + 6 da triagem de pedidos da autoridade + 12 + 2 do transporte da liberação, B-LEG-M01-06a + 3 da retirada do arrematante, B-LEG-M06-05a + 1 da lista de recibos, B-LEG-M03-04 04d + 3 da conferência do sistema antigo, B-LEG-M03-CONFERENCIA-PERIODO F2 + 2 da abertura do processo, B-FECHA-RECEPCAO-TELA F0 + 1 do estorno da quitação, B-LEG-M03-08a + 2 das fotos do sistema antigo, B-LEILAO-ENVIO-E-RETORNO FA1 + 1 da prévia da quitação, B-FECHA-BALCAO-QUITACAO-TELA A + 4 da escrita da filial, B-SEG-FILIAL-ESCRITA + 2 da Visão da organização, B-USERS-CONCESSAO-PAINEL + 4 do lote e do caixa, B-J4 + 4 do caixa do balcão, B-FECHA-BALCAO-CAIXA C1a + 1 de desfazer a autorização da saída, B-AUTORIZACAO-INTERNA-DESFAZER + 1 dos pátios da nova OS, B-REQUISITOS-OS-PATIO + 20 de títulos e cheques, B-SEG-FINANCEIRO-PATIO + 3 das regras de vistoria por pátio, F21 + 1 dos contadores de mídia do sistema antigo, B-LEG-M02-15b + 3 do relatório de faturamento, B-LEG-M13-04 + 1 da entrega da remoção, B-LEG-M09-04 + 1 do edital mensal, B-LEG-M05-07 + 2 da troca administrada de e-mail, B-USUARIO-TROCA-EMAIL)");
   for (const rota of [
     "GET /api/v1/authority-removals",
     "GET /api/v1/authority-removals/:callId",

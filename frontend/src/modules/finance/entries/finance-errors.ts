@@ -88,9 +88,9 @@ const MESSAGES: Readonly<Record<FinanceUiErrorReason, string>> = {
   cheque_write_conflict: "O cheque mudou enquanto você agia; recarregue.",
   unreconcile_forbidden: "Seu perfil não pode desfazer; peça ao administrador.",
   unlink_requires_privilege: "Só o administrador pode trocar a vinculação do cheque.",
-  // A recusa vale para todos os perfis: a frase não manda a pessoa a ninguém que também será recusado.
+  // A recusa vale para todos os perfis; o caminho é o recibo, na ficha do veículo, com quem tem o estorno (B-LEG-M03-08c).
   yard_settlement_entry_immutable:
-    "Este recebimento é a quitação de um veículo no pátio e não se desfaz pelo Financeiro. Nada foi alterado. Se a quitação estiver errada, não libere a saída do veículo e avise o responsável pelo pátio com o número do recibo.",
+    "Este recebimento é a quitação de um veículo no pátio e não se desfaz pelo Financeiro. Nada foi alterado. Se a quitação estiver errada, não libere a saída do veículo. Para desfazer, abra o processo do veículo, clique no recibo e use “Estornar quitação”, ou peça isso ao responsável pelo pátio com o número do recibo.",
   ledger_conflict_retry: "Outra pessoa movimentou este título ou esta conta ao mesmo tempo. Nada foi gravado; tente de novo.",
   client_action_conflict: "Este envio já foi registrado com outros dados. Confira o extrato antes de tentar de novo.",
   undo_reason_required: "Esta conta está desativada. Para desfazer, escreva o motivo: ele fica registrado no extrato.",

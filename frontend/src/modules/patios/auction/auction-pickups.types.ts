@@ -49,7 +49,8 @@ export type AuctionPickupRow = {
   readonly amount: AuctionPickupAmount;
 };
 
-export type AuctionPickupPage = { readonly items: readonly AuctionPickupRow[]; readonly total: number };
+/** `totalSold`: o total vendido em TODO o recorte, somado pelo servidor (já formatado). `null` = o perfil não vê valores ou não há valor. */
+export type AuctionPickupPage = { readonly items: readonly AuctionPickupRow[]; readonly total: number; readonly totalSold: string | null };
 
 /** Os totais dos blocos, cada um contado pelo servidor. `null` = o servidor não respondeu. */
 export type AuctionPickupCounts = {

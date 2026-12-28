@@ -29,6 +29,18 @@ before(async () => {
       update: {},
     });
   }
+  const finesScreen = await ensurePermission(h.admin, "screen:fleet.fines");
+  await h.admin.userPermissionGrant.create({
+    data: {
+      tenant_id: tenantId,
+      user_id: userId,
+      permission_id: finesScreen.id,
+      effect: "allow",
+      reason: "Liberação de Multas para a validação da fonte do aviso",
+      created_by: userId,
+      updated_by: userId,
+    },
+  });
   headers = { ...portador((await entrar(h, { tenantId, email: user.email, password: user.password })).accessToken), "content-type": "application/json" };
 });
 

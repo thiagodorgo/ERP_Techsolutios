@@ -39,7 +39,7 @@ async function withStatementService(callback: (context: StatementServiceContext)
   resetProfessionalStatementRuntimeForTests();
   resetOperatorProfileRuntimeForTests();
   const actor: ProfessionalStatementActorContext = { tenantId: randomUUID(), userId: randomUUID(), roles: [], permissions: [] };
-  const profile = await createMemoryOperatorProfileService().create(actor, { user_id: randomUUID(), full_name: "Prof PR07" });
+  const profile = await createMemoryOperatorProfileService().create(actor, { user_id: randomUUID(), full_name: "Prof PR07", phone: "11999990000" });
   const service = createMemoryProfessionalStatementService();
   try {
     await callback({ service, actor, operatorProfileId: profile.id });
@@ -613,7 +613,7 @@ async function withStatementApi(callback: (context: StatementApiContext) => Prom
     const profile = await requestJson(baseUrl, "/api/v1/operator-profiles", {
       method: "POST",
       headers: authHeaders(tenantA, "tenant_admin"),
-      body: { user_id: randomUUID(), full_name: "João Guincho", cnh_number: CNH_SECRET },
+      body: { user_id: randomUUID(), full_name: "João Guincho", phone: "11999990000", cnh_number: CNH_SECRET },
     });
     assert.equal(profile.status, 201);
     const operatorProfileA = profile.body.data.id as string;

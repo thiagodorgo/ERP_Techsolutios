@@ -139,9 +139,7 @@ test("T-01 scripts: INSERT em SQL e create em script entram no censo e a porta i
 });
 
 const AMOSTRA_NAO_COBRADA: Record<string, string[]> = {
-  tenant: ["admin_name", "admin_email"],
-  yardSpot: ["vehicle_class"],
-  operatorProfile: ["full_name", "phone"],
+  thirdPartyVehicleIdentity: ["plate"],
 };
 
 test("T-01 amostra: critérios ainda não cobrados são identificados com falta e fatia", () => {
@@ -154,6 +152,21 @@ test("T-01 amostra: critérios ainda não cobrados são identificados com falta 
   }
 });
 
+test("T-01 F13: organização, leiloeiro e signatário têm critérios cobrados", () => {
+  const { cadastros } = lerRegistro();
+  const comprovados = {
+    tenant: ["admin_name", "admin_email"],
+    officialAuctioneer: ["branch_id", "registration_number"],
+    officialSignatory: ["authority_unit_id"],
+  };
+  for (const [modelo, exige] of Object.entries(comprovados)) {
+    assert.deepEqual(cadastros[modelo].exige, exige, modelo);
+    assert.equal(cadastros[modelo].naoCobrados, undefined, modelo);
+    assert.equal(cadastros[modelo].falta, undefined, modelo);
+    assert.ok(cadastros[modelo].teste, modelo);
+  }
+});
+
 test("T-01 F16: o pátio não tem mais critério por cobrar", () => {
   const { exige, naoCobrados } = lerRegistro().cadastros.yard;
   assert.deepEqual(naoCobrados, []);
@@ -162,9 +175,9 @@ test("T-01 F16: o pátio não tem mais critério por cobrar", () => {
 
 test("T-01 critério não cobrado sem falta reprova a guarda", () => {
   const registro = JSON.parse(JSON.stringify(lerRegistro()));
-  registro.cadastros.operatorProfile.falta = null;
+  registro.cadastros.thirdPartyVehicleIdentity.falta = null;
   const resultado = verificarCobertura({ ...censo, registro });
-  assert.ok(resultado.violacoes.some((v: string) => v.includes("operatorProfile") && v.includes("não cobrados")), resultado.violacoes.join(" | "));
+  assert.ok(resultado.violacoes.some((v: string) => v.includes("thirdPartyVehicleIdentity") && v.includes("não cobrados")), resultado.violacoes.join(" | "));
 });
 
 

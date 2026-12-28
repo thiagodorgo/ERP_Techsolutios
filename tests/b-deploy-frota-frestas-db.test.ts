@@ -46,16 +46,40 @@ const PDF = Buffer.from("%PDF-1.4\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF\n
 
 type LoginReply = Awaited<ReturnType<typeof requestJson>>;
 type Person = { readonly userId: string; readonly token: string };
+type Session = Person & { readonly refreshToken: string; readonly sessionId: string };
 type Reply = { readonly status: number; readonly body: Record<string, any>; readonly text: string };
 type Org = {
   readonly tenantId: string;
   readonly vehicleId: string;
   readonly entities: Readonly<Record<string, string>>;
-  readonly person: (name: string, role: "manager" | "tenant_admin", screens?: readonly string[]) => Promise<Person>;
+  readonly person: (name: string, role: "manager" | "tenant_admin", screens?: readonly string[]) => Promise<Session>;
 };
 
 if (!connectionString) {
   test("T-26 e T-27 (avisos e anexos da Frota) exigem DATABASE_URL", { skip: "PostgreSQL migrado necessário" });
+  test("T-26A serviço recusa o reenvio próprio da Frota após revogação e não insere aviso invisível", async () => {
+    const { ScheduledNotificationService } = await import("../src/modules/notifications/scheduled-notification.service.js");
+    const { InMemoryScheduledNotificationRepository } = await import("../src/modules/notifications/scheduled-notification.repository.js");
+    const { createMemoryNotificationService } = await import("../src/modules/notifications/notification.service.js");
+    const repository = new InMemoryScheduledNotificationRepository();
+    const service = new ScheduledNotificationService(repository, createMemoryNotificationService(), async () => true);
+    const actor = { tenantId: randomUUID(), userId: randomUUID(), roles: [], permissions: [] };
+    const fleetNotice = {
+      title: "Vencimento de seguro",
+      message: "Apólice de teste",
+      notify_at: new Date(Date.now() + 86_400_000).toISOString(),
+      visibility: "private",
+      source_type: "insurance_policy",
+      source_id: randomUUID(),
+      client_action_id: randomUUID(),
+    };
+    const created = await service.create({ ...actor, permissions: ["screen:fleet.insurance"] }, fleetNotice);
+    const conflict = { statusCode: 409, reason: "duplicate_client_action_id" };
+
+    await assert.rejects(service.create(actor, { ...fleetNotice, source_type: "manual" }), conflict);
+    await assert.rejects(service.create(actor, { ...fleetNotice, client_action_id: randomUUID() }), conflict);
+    assert.deepEqual(await repository.listByCreator(actor.tenantId, actor.userId), [created]);
+  });
 } else {
   let admin: any;
   let role: EphemeralRole | undefined;
@@ -104,7 +128,7 @@ if (!connectionString) {
    * Login de verdade. O freio de tentativas é por endereço e por instância do aplicativo; aqui dezenas de pessoas entram do
    * mesmo endereço, então cada uma entra por uma instância própria do MESMO aplicativo (o freio continua ligado).
    */
-  async function signIn(tenantId: string, email: string, password: string): Promise<string> {
+  async function signIn(tenantId: string, email: string, password: string): Promise<Omit<Session, "userId">> {
     const door = startApp();
     try {
       const doorUrl = await getBaseUrl(door);
@@ -114,7 +138,8 @@ if (!connectionString) {
         login = (await completarSegundoFator(doorUrl, email, login.body.error as { code: string; challenge_token?: string })) as LoginReply;
       }
       assert.equal(login.status, 200, JSON.stringify(login.body));
-      return String((login.body.data as { access_token?: string }).access_token);
+      const session = login.body.data as { access_token: string; refresh_token: string; session_id: string };
+      return { token: session.access_token, refreshToken: session.refresh_token, sessionId: session.session_id };
     } finally {
       door.closeAllConnections();
       await closeServer(door);
@@ -160,7 +185,7 @@ if (!connectionString) {
       await one("INSERT INTO user_access_scopes (tenant_id, user_id, scope_type, created_by, updated_by) VALUES ($1::uuid, $2::uuid, 'ORGANIZATION', $2::uuid, $2::uuid)", tenantId, userId);
       await credentials.createCredentialForUser({ tenant_id: tenantId, user_id: userId, email, password });
       for (const screen of screens) await grant(tenantId, userId, screen);
-      return { userId, token: await signIn(tenantId, email, password) };
+      return { userId, ...(await signIn(tenantId, email, password)) };
     };
 
     return { tenantId, vehicleId, entities, person };
@@ -356,8 +381,12 @@ if (!connectionString) {
     });
     assert.equal(policy.status, 201, policy.text);
     const policyId = policy.body.data.id as string;
-    const [created] = await rows("SELECT id::text, message FROM scheduled_notifications WHERE source_type = 'insurance_policy' AND source_id::text = $1", policyId);
+    const [created] = await rows(
+      "SELECT id::text, title, message, created_by::text FROM scheduled_notifications WHERE tenant_id = $1::uuid AND source_type = 'insurance_policy' AND source_id = $2::uuid",
+      on.tenantId, policyId,
+    );
     assert.ok(created?.message.includes("SIGILO-AGENDADA"), "a apólice cadastrada cria o aviso agendado");
+    assert.equal(created!.created_by, author.userId);
     const fleet = [created!.id as string, await scheduled(author, "fine"), await scheduled(author, "maintenance_item")];
     const mine = await manual(manager, "Meu aviso");
     assert.equal(mine.status, 201, mine.text);
@@ -414,6 +443,65 @@ if (!connectionString) {
 
     await t.test("com a tela liberada, o cancelamento pela central continua valendo", async () => {
       assert.equal((await call(author, "DELETE", `/notifications/scheduled/central/${fleet[1]}`)).status, 200);
+    });
+
+    await t.test("reenvio próprio respeita a revogação da Frota na mesma sessão renovada", async () => {
+      const fleetAction = { client_action_id: `insurance-expiry:${policyId}` };
+      const fleetSource = { source_type: "insurance_policy", source_id: policyId };
+      const manualAction = { client_action_id: randomUUID() };
+      const visible = await manual(author, "Reenvio com a tela liberada", { ...fleetAction, ...fleetSource });
+      assert.equal(visible.status, 201, visible.text);
+      assert.equal(visible.body.data.id, created!.id);
+      assert.equal(visible.body.data.title, created!.title);
+      assert.ok(visible.body.data.message.includes("SIGILO-AGENDADA"));
+      const originalManual = await manual(author, "Aviso manual", manualAction);
+      assert.equal(originalManual.status, 201, originalManual.text);
+
+      assert.equal(await admin.$executeRawUnsafe(
+        `UPDATE user_permission_grants SET revoked_at = now()
+         WHERE tenant_id = $1::uuid AND user_id = $2::uuid
+           AND permission_id = (SELECT id FROM permissions WHERE key = 'screen:fleet.insurance')`,
+        on.tenantId, author.userId,
+      ), 1);
+      assert.ok(author.refreshToken && author.sessionId, "o login deve emitir uma sessão renovável");
+      const refresh = await requestJson(baseUrl, "/api/v1/auth/refresh", {
+        method: "POST",
+        body: { refreshToken: author.refreshToken },
+      });
+      assert.equal(refresh.status, 200);
+      const session = refresh.body.data as { access_token: string; session_id: string };
+      assert.equal(session.session_id, author.sessionId);
+      const renewed = { userId: author.userId, token: session.access_token };
+      const replayManual = await manual(renewed, "Outro título", manualAction);
+      assert.equal(replayManual.status, 201, replayManual.text);
+      assert.deepEqual(replayManual.body.data, originalManual.body.data);
+
+      // Se algum pedido recusado entrar no disparo inline, o aviso vencido deixa de estar pendente.
+      assert.equal(await admin.$executeRawUnsafe(
+        "UPDATE scheduled_notifications SET notify_at = now() - interval '1 minute' WHERE tenant_id = $1::uuid AND id = $2::uuid",
+        on.tenantId, created!.id,
+      ), 1);
+      const state = async () => (await rows(
+        `SELECT (SELECT count(*)::int FROM scheduled_notifications WHERE tenant_id = $1::uuid) AS scheduled_count,
+                (SELECT to_jsonb(s) FROM scheduled_notifications s WHERE tenant_id = $1::uuid AND id = $2::uuid) AS original,
+                (SELECT count(*)::int FROM notifications WHERE tenant_id = $1::uuid) AS emitted_count`,
+        on.tenantId, created!.id,
+      ))[0]!;
+      const before = await state();
+      assert.equal(before.original.status, "pending");
+
+      for (const [label, extra] of [
+        ["reenvio com corpo manual", fleetAction],
+        ["reenvio com a fonte original", { ...fleetAction, ...fleetSource }],
+        ["pedido novo com fonte invisível", { ...fleetSource, client_action_id: randomUUID(), notify_at: new Date(Date.now() - 60_000).toISOString() }],
+      ] as const) {
+        const reply = await manual(renewed, "Reenvio", extra);
+        assert.equal(reply.status, 409, `${label}: ${reply.text}`);
+        assert.equal(reply.body.error?.reason, "duplicate_client_action_id", label);
+        assert.ok(!reply.text.includes(created!.title), label);
+        assert.ok(!reply.text.includes("SIGILO-AGENDADA"), label);
+        assert.deepEqual(await state(), before, label);
+      }
     });
   });
 

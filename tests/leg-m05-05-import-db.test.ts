@@ -21,7 +21,8 @@ import { PrismaLegacyImportRepository } from "../src/modules/legacy-import/legac
 import type { M05ArchiveInput } from "../src/modules/legacy-import/importers/m05.import.js";
 import { LEGACY_M05_KEY_COLUMNS, LEGACY_M05_TABLES } from "../src/modules/legacy-import/importers/m05.js";
 import { legacyIssueKeyRef } from "../src/modules/legacy-import/legacy-import-issues.service.js";
-import { createEphemeralRole, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
+import { cleanupIdentityFixture, createEphemeralRole, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
+import { ensurePermission } from "./helpers/db-permissions.js";
 
 const connectionString = process.env.DATABASE_URL;
 assert.ok(connectionString, "B-LEG-M05-05 -db exige DATABASE_URL em Postgres próprio ou no CI");
@@ -299,6 +300,67 @@ function draftInput(org: Awaited<ReturnType<typeof organization>>, rows: Array<R
       { issue_code: "M05_E02", severity: "info", source_key_ref: ref },
       { issue_code: "M05_E06", severity: "blocking", source_key_ref: ref },
     ]);
+  });
+
+  test("T-05 HTTP -db: E02 preserva acervo, pendência e auditoria", async () => {
+    const [{ createApp }, { CoreSaasRegistry }, { InMemoryCoreSaasStore }, { MemoryCoreSaasAdapter }, { LegacyImportIssuesService }, { PrismaLegacyImportIssueRepository }] = await Promise.all([
+      import("../src/app.js"), import("../src/modules/core-saas/services/core-saas.service.js"),
+      import("../src/modules/core-saas/store/core-saas.store.js"), import("../src/modules/core-saas/services/memory-core-saas.adapter.js"),
+      import("../src/modules/legacy-import/legacy-import-issues.service.js"), import("../src/modules/legacy-import/legacy-import-issues-prisma.repository.js"),
+    ]);
+    const core = new CoreSaasRegistry(new InMemoryCoreSaasStore());
+    const tenant = { ...core.createTenant({ name: "Organização sintética T05", modules: [] }), id: randomUUID() };
+    core.registerProvisionedTenant(tenant);
+    // A identidade é semeada no BANCO (padrão das suítes HTTP -db, tests/b-cadf15-http-db.test.ts): com
+    // CORE_SAAS_PERSISTENCE=prisma (job backend-postgres-part) o portão confere a sessão viva no banco
+    // (organização e usuário ativos, ids UUID) e o contexto RBAC persistente resolve as permissões do papel
+    // no banco. Identidade só em memória (id usr_N, sem linha em users) recebe 401 antes do 409 do E02.
+    const userId = randomUUID();
+    const userEmail = `t05-${randomUUID()}@example.invalid`;
+    const { signAccessToken } = await import("../src/modules/auth/services/jwt.service.js");
+    const token = await signAccessToken({ tenant_id: tenant.id, user_id: userId, email: userEmail, roles: ["tenant_admin"] });
+    await admin.$executeRawUnsafe("INSERT INTO tenants (id,name,slug) VALUES ($1::uuid,$2,$3)", tenant.id, "T05", `t05-${randomUUID()}`);
+    await admin.$executeRawUnsafe("INSERT INTO users (id,tenant_id,name,email,status) VALUES ($1::uuid,$2::uuid,$3,$4,'active')", userId, tenant.id, "Usuário sintético", userEmail);
+    const dbRole = await admin.role.create({ data: { tenant_id: tenant.id, key: "tenant_admin", name: `Admin T05 ${userId.slice(0, 8)}`, scope: "tenant" } });
+    for (const key of ["legacy_import:read", "legacy_import:read_holds", "legacy_import:hold_resolve", "payouts:reconcile"]) {
+      const permission = await ensurePermission(admin, key);
+      await admin.rolePermission.create({ data: { role_id: dbRole.id, permission_id: permission.id } });
+    }
+    await admin.userRoleAssignment.create({ data: { tenant_id: tenant.id, user_id: userId, role_id: dbRole.id } });
+    const batch = await admin.legacyImportBatch.create({ data: { tenant_id: tenant.id, source_snapshot: "t05", extractor_version: "1", transformer_version: "1", dictionary_version: "1", scope: "archive" } });
+    const source = `t05-${randomUUID()}`;
+    let server: import("node:http").Server | undefined;
+    try {
+      await new PrismaLegacyImportRepository(role.client as PrismaClient).projectM05Archive(tenant.id, {
+        sourceSystem: source, importBatchId: batch.id, inventory: inventory(),
+        rows: { patio_split: [row("patio_split", "t05", { ps_nome_pessoa: "Teste", ps_perc: "40" })] },
+      });
+      const issue = await admin.legacyImportIssue.findFirstOrThrow({ where: { tenant_id: tenant.id, import_batch_id: batch.id, issue_code: "M05_E02" } });
+      const original = await admin.historicalRecord.findFirstOrThrow({ where: { tenant_id: tenant.id, import_batch_id: batch.id, source_table: "patio_split" } });
+      const service = new LegacyImportIssuesService(new PrismaLegacyImportIssueRepository(role.client as PrismaClient), organizationScope, { listYardBranches: async () => [] });
+      server = createApp(new MemoryCoreSaasAdapter(core), { resolveLegacyImportIssuesService: async () => service }).listen(0, "127.0.0.1");
+      await new Promise<void>((resolve) => server!.once("listening", resolve));
+      const address = server.address() as import("node:net").AddressInfo;
+      for (const state of ["resolved", "accepted"]) {
+        const response = await fetch(`http://127.0.0.1:${address.port}/api/v1/legacy-import/issues/${issue.id}/resolve`, {
+          method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+          body: JSON.stringify({ state, resolution_note: "Decisão sintética." }),
+        });
+        assert.equal(response.status, 409);
+        assert.equal((await response.json()).error.reason, "test_recipient_decision_pending");
+        assert.deepEqual(await admin.legacyImportIssue.findUnique({ where: { id: issue.id } }), issue);
+        assert.deepEqual(await admin.historicalRecord.findUnique({ where: { id: original.id } }), original);
+        assert.equal(await admin.auditLog.count({ where: { tenant_id: tenant.id, entity: "legacy_import_issue", entity_id: issue.id, action: "legacy_import.issue.decided" } }), 0);
+      }
+    } finally {
+      if (server) await new Promise<void>((resolve, reject) => server!.close((error) => error ? reject(error) : resolve()));
+      await admin.legacyImportIssue.deleteMany({ where: { tenant_id: tenant.id } });
+      await admin.legacyRecordMap.deleteMany({ where: { tenant_id: tenant.id } });
+      await admin.historicalRecord.deleteMany({ where: { tenant_id: tenant.id } });
+      await admin.legacyImportBatch.deleteMany({ where: { tenant_id: tenant.id } });
+      // A identidade semeada no banco sai pelo arnês das suítes -db (papéis, vínculos, usuários, auditoria, organização).
+      await cleanupIdentityFixture(admin, [tenant.id]);
+    }
   });
 
   test("N3 -db: mapa operacional em outra organização não satisfaz o hasMap de A", async () => {

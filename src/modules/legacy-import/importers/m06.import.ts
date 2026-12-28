@@ -4,6 +4,7 @@ import type { LegacyHistoricalRecordInput } from "../legacy-import.types.js";
 import type { LegacyImportIssueDraft, LegacyImportIssueCode } from "../legacy-import-issues.types.js";
 import { legacyIssueKeyRef } from "../legacy-import-issues.service.js";
 import { transformLegacyRow, type LegacySourceRow } from "../legacy-row.transformer.js";
+import type { LegacyReconciliationSnapshot } from "../reconciliation.types.js";
 import { compileLegacyM06ColumnPlan, LEGACY_M06_KEY_COLUMNS, LEGACY_M06_TABLES, type LegacyM06Table } from "./m06.js";
 
 export type M06ArchiveInput = {
@@ -22,7 +23,35 @@ export type M06ArchiveTarget = {
   hasRecord?(sourceTable: string, sourceKey: string): Promise<boolean>;
   projectEvent?(draft: { sourceKey: string; name: string; auctionOn: Date; branchId: string; status: "DRAFT" }): Promise<void>;
 };
-export type M06ArchiveCounters = { readonly archived: number; readonly held: number };
+export type M06ArchiveCounters = {
+  readonly archived: number;
+  readonly held: number;
+  readonly reconciliation: LegacyReconciliationSnapshot;
+};
+
+const M06_DESTINATIONS = ["trabalho", "historico", "acervo", "espera"] as const;
+type M06DestinationCounts = Record<(typeof M06_DESTINATIONS)[number], number>;
+
+function reconciliationSlices(
+  table: LegacyM06Table | "veiculos_itens",
+  sourceCount: number,
+  counts: M06DestinationCounts,
+): LegacyReconciliationSnapshot["tables"] {
+  if (M06_DESTINATIONS.reduce((total, destination) => total + counts[destination], 0) !== sourceCount) {
+    throw new Error(`legacy_m06_reconciliation_count_mismatch:${table}`);
+  }
+  return M06_DESTINATIONS.map((destination) => {
+    // O reconciliador usa chaves para fechar cada recorte. Ordinais locais bastam para a contagem.
+    const sourceKeys = Array.from({ length: counts[destination] }, (_, index) => String(index));
+    return {
+      sourceTable: `m06:${table}:${destination}`,
+      sourceKeys,
+      preservedKeys: destination === "espera" ? [] : sourceKeys,
+      heldKeys: destination === "espera" ? sourceKeys : [],
+      structureOnlyKeys: [],
+    };
+  });
+}
 
 export async function archiveLegacyM06(input: M06ArchiveInput, target: M06ArchiveTarget): Promise<M06ArchiveCounters> {
   const columns = compileLegacyM06ColumnPlan(input.inventory);
@@ -43,11 +72,16 @@ export async function archiveLegacyM06(input: M06ArchiveInput, target: M06Archiv
   const matchedVehicles = new Set<string>();
   let archived = 0;
   let held = 0;
+  const reconciliation: LegacyReconciliationSnapshot = {
+    batchId: input.importBatchId, tables: [], money: [], fiscal: [], media: [], parity: [],
+  };
   const tables: readonly LegacyM06Table[] = ["leilao_classificacao", ...LEGACY_M06_TABLES.filter(table => table !== "leilao_classificacao")];
   const hasCorrespondence = async (table: string, key: string): Promise<boolean> =>
     await target.hasMap(table, key) || (await target.hasRecord?.(table, key) ?? false);
   for (const table of tables) {
-    for (const row of input.rows[table] ?? []) {
+    const rows = input.rows[table] ?? [];
+    const counts = { trabalho: 0, historico: 0, acervo: 0, espera: 0 };
+    for (const row of rows) {
       const transformed = transformLegacyRow({ sourceSystem: input.sourceSystem, table,
         keyColumns: [LEGACY_M06_KEY_COLUMNS[table]], columns: columns.filter(c => c.table === table),
         ...(table === "leilao_nome" ? { businessDateColumn: "le_data" } : {}),
@@ -82,6 +116,7 @@ export async function archiveLegacyM06(input: M06ArchiveInput, target: M06Archiv
       const record: LegacyHistoricalRecordInput = { ...transformed.record, payload, integritySha256, branchId,
         recordMaps: [{ sourceTable: table, sourceKey, relationType: "1:1" }, ...transformed.record.recordMaps] };
       if (await target.archive(record)) archived += 1;
+      let projected = false;
       // Leilão excluído no antigo (só `N` é vivo) fica apenas no arquivo: não volta como evento.
       if (table === "leilao_nome" && row.le_apagado === "N" && branchId && record.businessDate && target.projectEvent) {
         const name = typeof row.le_nome === "string" ? row.le_nome.trim() : "";
@@ -89,17 +124,31 @@ export async function archiveLegacyM06(input: M06ArchiveInput, target: M06Archiv
           issue("UNKNOWN_CODE", "Nome do leilão ausente ou incompatível com o cadastro.");
         } else {
           await target.projectEvent({ sourceKey, name, auctionOn: record.businessDate, branchId, status: "DRAFT" });
+          projected = true;
         }
       }
       for (const item of issues) { await target.hold(item); held += 1; }
+      // O acervo de apoio e as pendências de um evento projetado continuam gravados.
+      // Cada linha ocupa um destino no retrato, mesmo quando gera mais de uma pendência.
+      if (projected) counts.trabalho += 1;
+      else if (issues.length > 0) counts.espera += 1;
+      else if (record.businessDate) counts.historico += 1;
+      else counts.acervo += 1;
     }
+    reconciliation.tables.push(...reconciliationSlices(table, rows.length, counts));
   }
+  const itemCounts = { trabalho: 0, historico: 0, acervo: 0, espera: 0 };
   for (const [vehicle, items] of itemsByVehicle) {
-    if (vehicle && matchedVehicles.has(vehicle)) continue;
+    if (vehicle && matchedVehicles.has(vehicle)) {
+      itemCounts.acervo += items.length;
+      continue;
+    }
     for (const item of items) {
       await target.hold({ sourceTable: "veiculos_itens", sourceKeyRef: legacyIssueKeyRef(input.sourceSystem, "veiculos_itens", item.vei_id), issueCode: "AUC_LOTE_SEM_PROCESSO", severity: "review", reason: "Item de veículo sem lote correspondente." });
       held += 1;
+      itemCounts.espera += 1;
     }
   }
-  return { archived, held };
+  reconciliation.tables.push(...reconciliationSlices("veiculos_itens", input.vehicleItems?.length ?? 0, itemCounts));
+  return { archived, held, reconciliation };
 }

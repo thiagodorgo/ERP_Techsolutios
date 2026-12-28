@@ -1,13 +1,13 @@
 // B-LEG-M14-03P — repositório da promoção. A execução é INDIVISÍVEL (contrato da ação §5): criação do
 // processo, vínculo histórico e auditoria acontecem na MESMA transação tenant-scoped, sob lock nomeado
 // pelo registro histórico — aprovações diferentes do mesmo fato disputam a mesma exclusão.
-import type { Prisma, PrismaClient } from "@prisma/client";
+import { Prisma, type PrismaClient } from "@prisma/client";
 
 import { acquireNamedLockExclusive } from "../../database/financial-period-lock.js";
 import { prisma } from "../../database/prisma.js";
 import { withTenantRls } from "../../database/rls.js";
 import { PrismaImpoundRepository } from "../impound/impound-prisma.repository.js";
-import type { CreateImpoundProcessInput } from "../impound/impound.types.js";
+import { OPEN_PROCESS_STATUSES, type CreateImpoundProcessInput } from "../impound/impound.types.js";
 import { LegacyArchivePromotionConflictError, PROMOTION_LINK_RELATION, PROMOTION_TARGET_ENTITY_TYPE } from "./legacy-archive-promotion.types.js";
 
 export type PromotionExecutionInput = {
@@ -31,6 +31,35 @@ export interface LegacyArchivePromotionRepository {
 
 export function legacyArchivePromotionLockKey(tenantId: string, historicalRecordId: string): string {
   return `legacy_archive_promotion:${tenantId}:${historicalRecordId}`;
+}
+
+type OpenImpoundIdentityReference = {
+  readonly processId: string;
+  readonly yardId: string | null;
+  readonly profileId: string;
+};
+
+/** Referência interna para validar o alcance do ator antes de exibir o conflito da inclusão. */
+export async function findOpenImpoundByIdentityTx(
+  tx: Prisma.TransactionClient,
+  tenantId: string,
+  identity: { readonly plateKey?: string | null; readonly chassisKey?: string | null },
+): Promise<OpenImpoundIdentityReference | null> {
+  const identityKey = identity.plateKey || identity.chassisKey;
+  if (!identityKey) return null;
+
+  const identityColumn = identity.plateKey ? Prisma.sql`vehicle_plate` : Prisma.sql`vehicle_chassis`;
+  const rows = await tx.$queryRaw<OpenImpoundIdentityReference[]>`
+    SELECT id AS "processId", yard_id AS "yardId", profile_id AS "profileId"
+    FROM impound_processes
+    WHERE tenant_id = ${tenantId}::uuid
+      AND voided_at IS NULL
+      AND status = ANY(${[...OPEN_PROCESS_STATUSES]}::text[])
+      AND regexp_replace(upper(${identityColumn}), '[^A-Z0-9]', '', 'g') = ${identityKey}
+    ORDER BY created_at DESC, id DESC
+    LIMIT 1
+  `;
+  return rows[0] ?? null;
 }
 
 export class PrismaLegacyArchivePromotionRepository implements LegacyArchivePromotionRepository {

@@ -186,6 +186,16 @@ export function indicatorFilters(key: ProcessIndicatorKey, today: Date = new Dat
   }
 }
 
+// B-APP-PONTA-A-PONTA FP-5b — a fila dos veículos que o guincho entregou e o pátio ainda não recebeu.
+export const AWAITING_RECEIPT_LABEL = "Chegou, aguardando recebimento";
+export const AWAITING_RECEIPT_FILTERS: Partial<ProcessesFilters> = { queue: "awaiting_receipt" };
+export const DELIVERED_BY_UNKNOWN = "Não registrado";
+/** Nesta fila a entrega ocupa o lugar da entrada e dos dias: a data da entrega nunca se confunde com a da entrada. */
+export const AWAITING_RECEIPT_REPLACED_COLUMNS: ReadonlySet<string> = new Set(["enteredAt", "days"]);
+
+/** Seção da ficha com o próximo ato do recebimento: a chegada (custódia) ou a vistoria que ativa a custódia. */
+export { receiptSection } from "./recepcao.logic";
+
 /**
  * Foco da lista (indicador, bloco, barra ou pátio clicado): a lista mostra o universo DAQUELA consulta. Fila, situação,
  * restrição e período manuais saem e entram os do foco (a mesma consulta que deu o número). Busca, pátio, setor,

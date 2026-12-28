@@ -1,0 +1,78 @@
+{
+  "schemaVersion": 1,
+  "id": "trem-v-2812-t13",
+  "reason": "Acessos autorizados dos vagões do trem V de 28/12.",
+  "decisionRef": "D-DONO-2612-ACESSOS-BANCO-62-E-DELEGACAO",
+  "operations": [
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/auction/auction-lot-restriction-outbox.ts\t-.enqueueAuctionLotRestrictionNotice\ttx.auctionLotDispatchItem\tauctionLotDispatchItem.findMany\tauction_lot_dispatch_items\tPARAMETRO(tx)\t×1",
+      "reason": "RESTRIÇÃO DO LOTE: o aviso ao leiloeiro lê itens, lotes e despachos com a organização em cada filtro e grava a fila de saída com a organização em toda linha. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/auction/auction-lot-restriction-outbox.ts\t-.enqueueAuctionLotRestrictionNotice\ttx.auctionLotDispatchItem\tauctionLotDispatchItem.findMany.select.dispatch\tauction_lot_dispatches\tPARAMETRO(tx)\t×1",
+      "reason": "RESTRIÇÃO DO LOTE: o aviso ao leiloeiro lê itens, lotes e despachos com a organização em cada filtro e grava a fila de saída com a organização em toda linha. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/auction/auction-lot-restriction-outbox.ts\t-.enqueueAuctionLotRestrictionNotice\ttx.auctionLotDispatchItem\tauctionLotDispatchItem.findMany.select.lot\tauction_lots\tPARAMETRO(tx)\t×1",
+      "reason": "RESTRIÇÃO DO LOTE: o aviso ao leiloeiro lê itens, lotes e despachos com a organização em cada filtro e grava a fila de saída com a organização em toda linha. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/auction/auction-lot-restriction-outbox.ts\t-.enqueueAuctionLotRestrictionNotice\ttx.auctionLotDispatchItem\tauctionLotDispatchItem.findMany.select.lot.select.process\timpound_processes\tPARAMETRO(tx)\t×1",
+      "reason": "RESTRIÇÃO DO LOTE: o aviso ao leiloeiro lê itens, lotes e despachos com a organização em cada filtro e grava a fila de saída com a organização em toda linha. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/auction/auction-lot-restriction-outbox.ts\t-.enqueueAuctionLotRestrictionNotice\ttx.auctionLotDispatchItem\tauctionLotDispatchItem.findMany.where.dispatch\tauction_lot_dispatches\tPARAMETRO(tx)\t×1",
+      "reason": "RESTRIÇÃO DO LOTE: o aviso ao leiloeiro lê itens, lotes e despachos com a organização em cada filtro e grava a fila de saída com a organização em toda linha. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/auction/auction-lot-restriction-outbox.ts\t-.enqueueAuctionLotRestrictionNotice\ttx.auctionLotDispatchItem\tauctionLotDispatchItem.findMany.where.lot\tauction_lots\tPARAMETRO(tx)\t×1",
+      "reason": "RESTRIÇÃO DO LOTE: o aviso ao leiloeiro lê itens, lotes e despachos com a organização em cada filtro e grava a fila de saída com a organização em toda linha. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/auction/auction-lot-restriction-outbox.ts\t-.enqueueAuctionLotRestrictionNotice\ttx.auctionLotDispatchOutbox\tauctionLotDispatchOutbox.createMany\tauction_lot_dispatch_outboxes\tPARAMETRO(tx)\t×1",
+      "reason": "RESTRIÇÃO DO LOTE: o aviso ao leiloeiro lê itens, lotes e despachos com a organização em cada filtro e grava a fila de saída com a organização em toda linha. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/authority/authority-removal-queue.repository.ts\t-.markDispatchedByWorkOrder\ttx\tRAW-SQL($executeRaw)\tauthority_removal_requests\tPARAMETRO(tx)\t×1",
+      "reason": "PEDIDO DE REMOÇÃO: marca como despachado só o pedido da mesma organização e da mesma OS. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/financial-yard-stamps/financial-yard-stamp.evidence.ts\t-.manualFamilyMembers\ttx\tRAW-SQL($queryRaw)\tcheques\tPARAMETRO(tx)\t×1",
+      "reason": "CARIMBO: a família manual (títulos, lançamentos, cheques e quitações) fixa a organização em cada parte da leitura. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/financial-yard-stamps/financial-yard-stamp.evidence.ts\t-.manualFamilyMembers\ttx\tRAW-SQL($queryRaw)\tfinancial_entries\tPARAMETRO(tx)\t×1",
+      "reason": "CARIMBO: a família manual (títulos, lançamentos, cheques e quitações) fixa a organização em cada parte da leitura. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/financial-yard-stamps/financial-yard-stamp.evidence.ts\t-.manualFamilyMembers\ttx\tRAW-SQL($queryRaw)\tfinancial_titles\tPARAMETRO(tx)\t×1",
+      "reason": "CARIMBO: a família manual (títulos, lançamentos, cheques e quitações) fixa a organização em cada parte da leitura. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/financial-yard-stamps/financial-yard-stamp.evidence.ts\t-.manualFamilyMembers\ttx\tRAW-SQL($queryRaw)\timpound_manual_settlements\tPARAMETRO(tx)\t×1",
+      "reason": "CARIMBO: a família manual (títulos, lançamentos, cheques e quitações) fixa a organização em cada parte da leitura. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/financial-yard-stamps/financial-yard-stamp.service.ts\tFinancialYardStampService.listPendingRecords\ttx\tRAW-SQL($queryRaw) OPACO\t?\tPARAMETRO(tx de callback de withBudget)\t×1",
+      "reason": "CARIMBO: a lista de registros sem pátio usa tabelas de lista fechada, com a organização em cada parte, depois da exigência de alcance da organização inteira. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-archive/legacy-archive-promotion.repository.ts\t-.findOpenImpoundByIdentityTx\ttx\tRAW-SQL($queryRaw)\timpound_processes\tPARAMETRO(tx)\t×1",
+      "reason": "ACERVO: procura processo aberto pela placa ou chassi só dentro da organização. Autorizado em 28/12."
+    }
+  ]
+}

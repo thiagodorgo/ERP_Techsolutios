@@ -233,7 +233,7 @@ if (!url) {
     const second = await requestJson(h.baseUrl, `/api/v1/platform/tenants/${data.organization.id}/admin-user`, {
       method: "POST",
       headers,
-      body: { name: "Admin Convite 2", email: email2 },
+      body: { name: "Admin Convite 2", email: email2, accessScope: "ORGANIZATION" },
     });
     assert.equal(second.status, 201, JSON.stringify(second.body));
     const secondData = second.body.data as Record<string, unknown>;

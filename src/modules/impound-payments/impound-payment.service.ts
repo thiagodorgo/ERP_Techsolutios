@@ -3,10 +3,13 @@ import type { PrismaClient } from "@prisma/client";
 import { env } from "../../config/env.js";
 import { assertRowsBelongToTenant } from "../../database/rls.js";
 import { ChargeService, getMemoryChargeRepositoryForTests } from "../charging/charge.service.js";
-import type { UserAccessScopeReader } from "../core-saas/access-scope/user-access-scope.js";
+import { resolveEffectiveActorAccessScope, type UserAccessScopeReader } from "../core-saas/access-scope/user-access-scope.js";
 import { RlsUserAccessScopeRepository } from "../core-saas/repositories/user-access-scope.repository.js";
 import { getMemoryFinancialAccountRepositoryForTests } from "../financial-accounts/financial-account.service.js";
 import { ImpoundService, getMemoryImpoundRepositoryForTests } from "../impound/impound.service.js";
+import { createMemorySettlementUnitRunner } from "../charging/charge.repository.js";
+import type { SettlementUnitRunner } from "../charging/charge.types.js";
+import { applyHeldPayment, readOnlineIntentFacts } from "./impound-payment.online-apply.js";
 import { ImpoundError, type ImpoundActorContext } from "../impound/impound.types.js";
 import { getMemoryReleaseRepositoryForTests } from "../release/release.service.js";
 import type { TariffResolver } from "../tariffs/tariff-resolution.js";
@@ -33,7 +36,7 @@ import {
   type PaymentConnectionPort,
   type PaymentMethod,
 } from "./impound-payment.types.js";
-import { assertIntentAccount, parseCreateIntentBody, parseRequiredUuid } from "./impound-payment.validators.js";
+import { assertIntentAccount, parseCreateIntentBody, parseHeldAction, parseHeldPagination, parseRequiredUuid } from "./impound-payment.validators.js";
 
 // B-PATIO-REC-01 (plano v3 §5.2; emenda §3.1, §10.1) — a criação da intenção e as leituras. SEM REDE: a cobrança no
 // provedor nasce no REC-02a, pelo despachante da fila; aqui só se grava a intenção, a referência e a linha da fila.
@@ -104,6 +107,7 @@ export class ImpoundPaymentService {
     // B-LEG-M03-05 (05b-1-R2) — as entradas do livro. Ausente = nenhum retrato montado (`ledgers: []`): o caminho durável
     // recusa como hoje (`channel_disabled`) e a memória guarda a linha como hoje. A composição Prisma liga a que RECUSA.
     private readonly ledgerInputs?: ImpoundLedgerInputsPort,
+    private readonly settlementUnit?: SettlementUnitRunner,
   ) {}
 
   // POST /impound-processes/:id/online-payment — v3 §5.2, em ordem. (a) e (b) fora da trava; (c) a (g) sob a trava do
@@ -269,6 +273,61 @@ export class ImpoundPaymentService {
     return this.readIntents(actor.tenantId, normalizedId);
   }
 
+  async listWithFacts(actor: ImpoundPaymentActorContext, processId: string) {
+    const intents = await this.list(actor, processId);
+    const items = intents.map(intent => ({ intent }));
+    return this.settlementUnit ? this.attachFacts(this.settlementUnit, actor.tenantId, items) :
+      items.map(item => ({ ...item, facts: [] }));
+  }
+
+  async listHeld(actor: ImpoundPaymentActorContext, query: Record<string, unknown>) {
+    const processes = this.requireScope();
+    if (!actor.userId) throw notFound();
+    const runner = this.requireSettlementUnit();
+    const { page, pageSize, offset } = parseHeldPagination(query);
+    if (!this.repository.listHeldPage) throw new Error("Held payment storage is unavailable.");
+    const scope = await resolveEffectiveActorAccessScope(this.scopeReader!, actor);
+    const { items, total } = await this.repository.listHeldPage({
+      tenantId: actor.tenantId, scope, offset, limit: pageSize,
+      readProcess: async processId => {
+        try {
+          const process = await processes.get(actor, processId);
+          const plate = process && typeof process === "object" && "vehiclePlate" in process && typeof process.vehiclePlate === "string"
+            ? process.vehiclePlate : null;
+          return { plate };
+        } catch (error) {
+          if (error instanceof ImpoundError && error.statusCode === 404) return undefined;
+          throw error;
+        }
+      },
+    });
+    assertRowsBelongToTenant(items.map(item => item.intent), actor.tenantId, INTENTS_TABLE);
+    return { items: await this.attachFacts(runner, actor.tenantId, items), page, pageSize, total };
+  }
+
+  async applyHeld(actor: ImpoundPaymentActorContext, processId: string, intentId: string, body: unknown) {
+    const process = parseRequiredUuid(processId, "processId").toLowerCase();
+    const id = parseRequiredUuid(intentId, "intentId").toLowerCase();
+    await this.assertProcessInScope(this.requireScope(), actor, process);
+    const intent = await this.repository.findById(actor.tenantId, id);
+    if (!intent || intent.tenantId !== actor.tenantId || intent.processId !== process) throw notFound();
+    return applyHeldPayment(this.requireSettlementUnit(), { actor, intent, ...parseHeldAction(body), confirmedAt: this.clock() });
+  }
+
+  private attachFacts<Row extends { intent: ImpoundPaymentIntent }>(runner: SettlementUnitRunner, tenantId: string, items: readonly Row[]) {
+    if (!items.length) return Promise.resolve([]);
+    return runner.run(tenantId, unit => Promise.all(items.map(async item => ({
+      ...item, facts: await readOnlineIntentFacts(unit, item.intent),
+    }))));
+  }
+
+  private requireSettlementUnit(): SettlementUnitRunner {
+    if (!this.settlementUnit) {
+      throw new ImpoundPaymentError(503, "ONLINE_PAYMENT_UNAVAILABLE", "settlement_unavailable", "Online settlement is unavailable.");
+    }
+    return this.settlementUnit;
+  }
+
   private async readIntents(tenantId: string, processId: string): Promise<readonly ImpoundPaymentIntent[]> {
     if (!(await this.repository.processExists(tenantId, processId))) {
       throw notFound();
@@ -418,7 +477,13 @@ export const ORGANIZATION_SCOPE_READER: UserAccessScopeReader = {
 export function createMemoryImpoundPaymentService(ports: ImpoundPaymentPorts = {}): ImpoundPaymentService {
   const scopeReader = ORGANIZATION_SCOPE_READER;
   const processes = new ImpoundService(getMemoryImpoundRepositoryForTests(), undefined, scopeReader);
-  return new ImpoundPaymentService(memoryRepository, ports.connections, ports.gate, ports.clock, scopeReader, processes, ports.ledgerInputs);
+  const charges = new ChargeService(getMemoryChargeRepositoryForTests(), NO_TARIFF);
+  const runner = createMemorySettlementUnitRunner(
+    getMemoryChargeRepositoryForTests(), getMemoryImpoundRepositoryForTests(),
+    (tenantId, processId, now, actorId) => charges.accrueProcess(tenantId, processId, now, actorId),
+    undefined, getMemoryYardRepositoryForTests(),
+  );
+  return new ImpoundPaymentService(memoryRepository, ports.connections, ports.gate, ports.clock, scopeReader, processes, ports.ledgerInputs, runner);
 }
 
 export function getMemoryImpoundPaymentRepositoryForTests(): InMemoryImpoundPaymentRepository {
@@ -449,9 +514,10 @@ async function createPrismaImpoundPaymentService(): Promise<ImpoundPaymentServic
 // Prisma global; o teste -db, com o client do papel sem bypass. Repositório, leitor canônico e o `ImpoundService` do portão
 // usam o MESMO client; o portão usa o MESMO leitor.
 export async function buildPrismaImpoundPaymentService(client: PrismaClient, ports: ImpoundPaymentPorts = {}): Promise<ImpoundPaymentService> {
-  const [{ RlsPrismaImpoundPaymentRepository }, { RlsPrismaImpoundRepository }] = await Promise.all([
+  const [{ RlsPrismaImpoundPaymentRepository }, { RlsPrismaImpoundRepository }, { PrismaSettlementUnitRunner }] = await Promise.all([
     import("./impound-payment-prisma.repository.js"),
     import("../impound/impound-prisma.repository.js"),
+    import("../charging/charge-prisma.repository.js"),
   ]);
   const scopeReader: UserAccessScopeReader | undefined = new RlsUserAccessScopeRepository(client); // segrecorte:F01 wire
   const processes = scopeReader ? new ImpoundService(new RlsPrismaImpoundRepository(client), undefined, scopeReader) : undefined;
@@ -465,5 +531,6 @@ export async function buildPrismaImpoundPaymentService(client: PrismaClient, por
     scopeReader,
     processes,
     ports.ledgerInputs ?? REFUSING_LEDGER_INPUTS_PORT,
+    new PrismaSettlementUnitRunner(client),
   );
 }

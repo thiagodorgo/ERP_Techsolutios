@@ -11,6 +11,7 @@ import { entryCorrectedNotice } from "./impound-billing-entry.js";
 import { snapshotExitInspection, type ImpoundDocumentRepository } from "./impound.document.repository.js";
 import type {
   AuctionDocumentSubject,
+  CreateDocumentActAuditInput,
   CreateDocumentPrintInput,
   CreateImpoundDocumentInput,
   CreateImpoundDocumentVersionInput,
@@ -102,9 +103,14 @@ export class PrismaImpoundDocumentRepository implements ImpoundDocumentRepositor
     };
   }
 
-  async findRepairPresentationSubject(tenantId: string, processId: string): Promise<RepairPresentationDocumentSubject | undefined> {
+  async findRepairPresentationSubject(tenantId: string, processId: string, presentationId?: string): Promise<RepairPresentationDocumentSubject | undefined> {
     const row = await this.client.impoundPresentation.findFirst({
-      where: { tenant_id: tenantId, process_id: processId, voided_at: null },
+      where: {
+        tenant_id: tenantId,
+        process_id: processId,
+        voided_at: null,
+        ...(presentationId !== undefined ? { id: presentationId } : {}),
+      },
       orderBy: { created_at: "desc" },
       select: { id: true, version: true, due_at: true, presented_at: true },
     });
@@ -243,6 +249,33 @@ export class PrismaImpoundDocumentRepository implements ImpoundDocumentRepositor
     });
   }
 
+  // B-LEG-M06-06 — arrematante da autorização de retirada da MESMA rodada do retrato (fonte (a) da trilha):
+  // a autorização mais recente da rodada (cadeia de substituição). O vínculo é SÓ pelo winner_party_id
+  // persistido no ato — nunca por semelhança de nome com o winner_ref textual.
+  async findCommitmentWinnerParty(tenantId: string, processId: string, soldRound: number): Promise<string | undefined> {
+    const row = await this.client.auctionPickupAuthorization.findFirst({
+      where: { tenant_id: tenantId, process_id: processId, sold_round: soldRound },
+      orderBy: { authorized_at: "desc" },
+      select: { winner_party_id: true },
+    });
+    return row?.winner_party_id;
+  }
+
+  // B-LEG-M06-06 — trilha de ato sem vínculo a pessoa (fonte (b)): audit_logs com autor, processo, documento
+  // e motivo. Molde de appendReplacementAudit (auction-prisma): metadado só com ids opacos, sem nome/valor.
+  async createActAuditLog(input: CreateDocumentActAuditInput): Promise<void> {
+    await this.client.auditLog.create({
+      data: {
+        tenant_id: input.tenantId,
+        actor_user_id: input.actorUserId,
+        action: input.action,
+        entity: input.entity,
+        entity_id: input.entityId,
+        metadata: input.metadata as Prisma.InputJsonValue,
+      },
+    });
+  }
+
   // Interface completa: o caminho RLS usa RlsPrismaImpoundDocumentRepository.runInTransaction (withTenantRls).
   // Este método cobre o executor direto (PrismaClient) com o mesmo contrato transacional.
   runInTransaction<T>(_tenantId: string, work: (tx: ImpoundDocumentTransaction) => Promise<T>): Promise<T> {
@@ -295,8 +328,8 @@ export class RlsPrismaImpoundDocumentRepository implements ImpoundDocumentReposi
     return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaImpoundDocumentRepository(tx).findEffectiveSaleSubject(tenantId, processId));
   }
 
-  findRepairPresentationSubject(tenantId: string, processId: string): Promise<RepairPresentationDocumentSubject | undefined> {
-    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaImpoundDocumentRepository(tx).findRepairPresentationSubject(tenantId, processId));
+  findRepairPresentationSubject(tenantId: string, processId: string, presentationId?: string): Promise<RepairPresentationDocumentSubject | undefined> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaImpoundDocumentRepository(tx).findRepairPresentationSubject(tenantId, processId, presentationId));
   }
 
   findJudicialReleaseSubject(tenantId: string, processId: string): Promise<JudicialReleaseDocumentSubject | undefined> {
@@ -356,7 +389,7 @@ function prismaTransactionForwarders(executor: Prisma.TransactionClient): Impoun
   return {
     assertEntryScope,
     findLatestByDocumentId: (tenantId, processId, documentId) => repo.findLatestByDocumentId(tenantId, processId, documentId),
-    findRepairPresentationSubject: (tenantId, processId) => repo.findRepairPresentationSubject(tenantId, processId),
+    findRepairPresentationSubject: (tenantId, processId, presentationId) => repo.findRepairPresentationSubject(tenantId, processId, presentationId),
     resolveExitInspection: async (actor, processId) => {
       await assertEntryScope(actor, processId);
       const [{ PrismaChecklistRepository }, { PrismaReleaseRepository }] = await Promise.all([
@@ -437,8 +470,11 @@ function prismaTransactionForwarders(executor: Prisma.TransactionClient): Impoun
       return { fields, sourceVersion: rows[0].custody_seq_head };
     },
     createVersionedDocument: (input) => repo.createDocument(input),
+    createDocumentVersion: (input, nextVersion) => repo.createDocumentVersion(input, nextVersion),
     createPrint: (input) => repo.createPrint(input),
     createPersonalDataAccessLog: (input) => repo.createPersonalDataAccessLog(input),
+    findCommitmentWinnerParty: (tenantId, processId, soldRound) => repo.findCommitmentWinnerParty(tenantId, processId, soldRound),
+    createActAuditLog: (input) => repo.createActAuditLog(input),
   };
 }
 

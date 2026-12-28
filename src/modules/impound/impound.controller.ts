@@ -41,6 +41,7 @@ import type { YardTransfer } from "./impound-yard-transfer.js";
 import type { ImpoundService } from "./impound.service.js";
 import { createDefaultLegacyInspectionService } from "./impound.legacy-inspection.service.js";
 import { ImpoundError } from "./impound.types.js";
+import type { ReceptionDocumentsView } from "./reception-documents.rules.js";
 
 export type ImpoundServiceResolver = () => Promise<ImpoundService>;
 
@@ -69,12 +70,14 @@ export class ImpoundController {
   async list(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
     const result = await service.list(actor, request.query as Record<string, unknown>);
+    const deliverers = result.items.flatMap((item) => (item.delivery?.deliveredBy ? [item.delivery.deliveredBy] : []));
     // B-LEG-M01-01b (A-10/A-11) — o número da ordem na fila O/R só desce para quem tem a chave de operação
     // judicial; a chave de tela NÃO basta (o middleware da rota já barrou o GET sem ela; aqui é o DTO).
     return {
       body: toImpoundProcessListDto(result, {
         canReadJudicial: actor.permissions.includes("impound:read_judicial_removals"),
         personalDataRead: actor.permissions.includes("parties:read_personal"),
+        userNames: await resolveUserNames(this.resolveUserName, actor.tenantId, deliverers),
       }),
     };
   }
@@ -176,6 +179,25 @@ export class ImpoundController {
 
   // B-LEG-M01-04a (A5) — dossiê: processo + restrições legais + perfil operacional. ADITIVO sobre a resposta
   // anterior; caseNumber só aparece aqui, para ator com impound:read (A9/E6).
+  async readReceptionDocuments(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    const view = await service.readReceptionDocuments(actor, readRouteParam(request.params.processId));
+    return { data: await this.receptionDocumentsDto(actor.tenantId, view) };
+  }
+
+  async confirmReceptionDocuments(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    const view = await service.confirmReceptionDocuments(
+      actor, readRouteParam(request.params.processId), (request.body ?? {}) as Record<string, unknown>,
+    );
+    return { data: await this.receptionDocumentsDto(actor.tenantId, view) };
+  }
+
+  private async receptionDocumentsDto(tenantId: string, { checkedById, ...view }: ReceptionDocumentsView) {
+    const names = await resolveUserNames(this.resolveUserName, tenantId, [checkedById]);
+    return { ...view, checkedBy: checkedById ? names.get(checkedById) ?? null : null };
+  }
+
   async get(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
     const detail = await service.getDetail(actor, readRouteParam(request.params.processId));
@@ -193,6 +215,24 @@ export class ImpoundController {
     const [service, actor] = await this.resolveServiceWithActor(request);
     const result = await service.linkServiceOrder(actor, readRouteParam(request.params.processId), request.body);
     return { data: { ...result, linkedAt: result.linkedAt.toISOString() } };
+  }
+
+  // B-LEG-M10-03 (03a-B) — opções de OS elegível para o vínculo: DTO com a projeção curta do plano (EM-B.3.3),
+  // exatamente as 4 chaves {id, code, vehicleLabel, completedAt}; sem tenant, dinheiro ou PII.
+  async listServiceOrderLinkOptions(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    const { items, total, limit, offset } = await service.listServiceOrderLinkOptions(actor, readRouteParam(request.params.processId), request.query as Record<string, unknown>);
+    return {
+      body: {
+        data: items.map((option) => ({
+          id: option.id,
+          code: option.code,
+          vehicleLabel: option.vehicleLabel,
+          completedAt: option.completedAt?.toISOString() ?? null,
+        })),
+        pagination: { limit, offset, total },
+      },
+    };
   }
 
   async getIssuingLetterhead(request: Request) {

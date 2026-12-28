@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-seg-financeiro-carimbo-lotes-db.test.ts",
+  "destination": "postgres",
+  "reason": "A consulta paginada de lotes aplicados usa o repositório Prisma."
+}

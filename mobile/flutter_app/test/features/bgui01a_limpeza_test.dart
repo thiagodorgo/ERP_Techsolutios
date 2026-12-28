@@ -52,6 +52,7 @@ final _session = BootstrapSession(
   permissions: PermissionSet({
     'work_orders:read',
     'work_orders:update',
+    'expense_report:read',
     'field_location:send',
   }),
 );

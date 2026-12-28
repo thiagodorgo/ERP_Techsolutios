@@ -42,7 +42,7 @@ if (!connectionString) {
 
   const PERMISSOES = [
     "vehicles:read", "vehicles:create", "vehicles:update", "screen:registry.vehicles",
-    "work_orders:read", "fuel_logs:read", "fuel_logs:create", "screen:fleet.fuel",
+    "work_orders:read", "work_orders:create", "fuel_logs:read", "fuel_logs:create", "screen:fleet.fuel",
   ];
 
   const placa = () => `VBY${String(1000 + (sequencia += 1)).slice(-4)}`;
@@ -194,6 +194,18 @@ if (!connectionString) {
     const tudo = await chamar(amplo, "GET", "/vehicles?limit=100");
     assert.deepEqual(ids(tudo.corpo), [viatura.a, viatura.b, viatura.semBase].sort());
     assert.equal(tudo.corpo.pagination.total, 3);
+  });
+
+  test("T-21 opções de OS respeitam o pátio persistente", async () => {
+    const lista = await chamar(deA, "GET", "/work-orders/vehicle-options?limit=100");
+    assert.equal(lista.status, 200, JSON.stringify(lista.corpo));
+    assert.deepEqual(ids(lista.corpo), [viatura.a, viatura.semBase].sort());
+    assert.equal(lista.corpo.pagination.total, 2);
+    const placaDeB = (await linha(viatura.b)).plate;
+    assert.deepEqual(ids((await chamar(deA, "GET", `/work-orders/vehicle-options?search=${placaDeB}`)).corpo), []);
+    const geral = await chamar(amplo, "GET", "/work-orders/vehicle-options");
+    assert.equal(geral.status, 200, JSON.stringify(geral.corpo));
+    assert.deepEqual(ids(geral.corpo), [viatura.a, viatura.b, viatura.semBase].sort());
   });
 
   test("T-09d: viatura ainda sem base aparece para os dois pátios", async () => {

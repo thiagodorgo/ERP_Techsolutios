@@ -25,7 +25,7 @@ if (!connectionString) {
           const user = await tx.user.create({ data: { tenant_id: tenant.id, name: `Operador ${tag}`, email: `f5-${randomUUID()}@example.invalid` } });
           const batch = await tx.legacyImportBatch.create({ data: {
             tenant_id: tenant.id, source_snapshot: `f5-${tag}`, extractor_version: "v1",
-            transformer_version: "v1", dictionary_version: "v1", scope: "archive",
+            transformer_version: "v1", dictionary_version: "v1", scope: "archive", state: "done", started_at: new Date(Date.now() - 60000), finished_at: new Date(), checkpoint: { m01: { projected: 2, held: 1, excluded: 0 } },
           } });
           const service = await tx.serviceCatalog.create({ data: { tenant_id: tenant.id, name: `Serviço ${tag}` } });
           const profile = await tx.jurisdictionProfile.create({ data: {
@@ -97,16 +97,16 @@ if (!connectionString) {
       }, { timeout: 300000 });
       const repo = new PrismaLegacyImportIssueRepository(role.client as PrismaClient);
       assert.deepEqual(await repo.summary(a.tenantId, {}), {
-        total: 2, byCode: [{ issueCode: "DATE_IMPOSSIBLE", count: 1 }, { issueCode: "TEST_ROW", count: 1 }], unidentifiedVehicles: 70002,
+        total: 2, byCode: [{ issueCode: "DATE_IMPOSSIBLE", count: 1 }, { issueCode: "TEST_ROW", count: 1 }], unidentifiedVehicles: 70002, lastLoad: { batchId: a.batchId, processes: 2, waiting: 1, excluded: 0 },
       });
       const filters = { batchId: a.batchId, issueCode: "DATE_IMPOSSIBLE", state: "open" } as const;
       assert.equal((await repo.list(a.tenantId, filters)).length, 1);
       assert.deepEqual(await repo.summary(a.tenantId, filters), {
-        total: 1, byCode: [{ issueCode: "DATE_IMPOSSIBLE", count: 1 }], unidentifiedVehicles: 70002,
+        total: 1, byCode: [{ issueCode: "DATE_IMPOSSIBLE", count: 1 }], unidentifiedVehicles: 70002, lastLoad: { batchId: a.batchId, processes: 2, waiting: 1, excluded: 0 },
       });
       assert.equal((await repo.list(a.tenantId, { batchId: b.batchId })).length, 0);
       assert.deepEqual(await repo.summary(a.tenantId, { batchId: b.batchId }), {
-        total: 0, byCode: [], unidentifiedVehicles: 0,
+        total: 0, byCode: [], unidentifiedVehicles: 0, lastLoad: null,
       });
     } finally {
       for (const tenantId of tenants) {

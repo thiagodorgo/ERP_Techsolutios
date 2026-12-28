@@ -156,7 +156,7 @@ test("worker repete falha temporária com a mesma tentativa e links válidos", a
       if (sql.includes("UPDATE auction_lot_dispatch_outboxes")) protectedLinks = sql.includes("payload-'") ? null : String(values[0]);
       if (sql.includes("UPDATE auction_lot_dispatch_attempts")) attemptStatus = sql.includes("'SENT'") ? "SENT" : "FAILED";
       if (sql.includes("UPDATE auction_lot_dispatch_tokens")) revoked = true;
-      if (sql.includes("UPDATE auction_lot_dispatches")) dispatchStatus = sql.includes("'SENT'") ? "SENT" : "FAILED";
+      if (sql.includes("UPDATE auction_lot_dispatches")) dispatchStatus = String(values[0]);
       return 1;
     },
   };

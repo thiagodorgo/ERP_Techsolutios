@@ -8,6 +8,7 @@ import { createPrismaClient } from "../src/database/pg-connection.js";
 import { withTenantRls } from "../src/database/rls.js";
 import { PrismaLegacyImportRepository } from "../src/modules/legacy-import/legacy-import-prisma.repository.js";
 import { PrismaLegacyUserReconciliationRepository } from "../src/modules/legacy-import/legacy-user-reconciliation-prisma.repository.js";
+import { resolveLegacyPermissionMapping } from "../src/modules/legacy-import/legacy-permission-mapping.js";
 import {
   LEGACY_USER_COLUMNS,
   reconcileLegacyUser,
@@ -41,18 +42,19 @@ test("B-LEG-M11-09 T-12: persiste a revisão de autoridade sem criar usuário", 
         scope: "people",
       });
       const empty = Object.fromEntries(LEGACY_USER_COLUMNS.map((column) => [column, null])) as LegacyUserRow;
-      const decision = reconcileLegacyUser({
+      const row: LegacyUserRow = {
         ...empty,
         us_id: "LEG-001",
         us_nome: "Pessoa Sintética",
         us_email: "autoridade@example.invalid",
         us_status: "S",
         us_autoridade: "42",
-      }, {
+      };
+      const decision = reconcileLegacyUser(row, {
         cutoverAt: new Date("2026-12-01T15:00:00Z"),
         businessTimeZone,
         organizationMapping: { version: "mapa-v1", approvedByRole: "group_admin", bothCompaniesResolved: true },
-        permissionMappingResolved: false,
+        permissionMapping: resolveLegacyPermissionMapping(row, undefined),
         operationalScopeResolved: true,
       });
 

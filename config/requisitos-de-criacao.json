@@ -228,14 +228,6 @@
       "teste": "tests/b-cad-estrutura-criterio-db.test.ts",
       "rotas": [
         "POST /api/v1/platform/tenants"
-      ],
-      "falta": {
-        "bloco": "F13",
-        "nota": "organização sem admin não nasce (linha 1); ainda não cobrados pelo servidor: admin_name, admin_email"
-      },
-      "naoCobrados": [
-        "admin_name",
-        "admin_email"
       ]
     },
     "branch": {
@@ -327,16 +319,9 @@
         "funcao": "createSpot"
       },
       "tela": null,
-      "teste": null,
+      "teste": "tests/b-cad-vaga-classe-criterio.test.ts",
       "rotas": [
         "POST /api/v1/yard-areas/:areaId/spots"
-      ],
-      "falta": {
-        "bloco": "F13",
-        "nota": "classe explícita (linha 7); ainda não cobrados pelo servidor: vehicle_class"
-      },
-      "naoCobrados": [
-        "vehicle_class"
       ]
     },
     "user": {
@@ -373,18 +358,14 @@
         "funcao": "create"
       },
       "tela": "frontend/src/modules/registry/operator-profiles/operator-profiles.service.ts",
-      "teste": null,
+      "teste": "tests/b-cad-perfil-operador-criterio.test.ts",
       "rotas": [
         "POST /api/v1/operator-profiles"
       ],
       "falta": {
         "bloco": "F13",
-        "nota": "nome+telefone+CNH quando papel de campo (linha 11); ainda não cobrados pelo servidor: full_name, phone"
-      },
-      "naoCobrados": [
-        "full_name",
-        "phone"
-      ]
+        "nota": "Exigir CNH quando o papel for de campo (linha 11)."
+      }
     },
     "team": {
       "classe": "CADASTRO",
@@ -656,17 +637,9 @@
         "funcao": "createAuctioneer"
       },
       "tela": null,
-      "teste": null,
+      "teste": "tests/b-cad-leilao-cadastros-criterio-db.test.ts",
       "rotas": [
         "POST /api/v1/letter-cadastros/auctioneers"
-      ],
-      "falta": {
-        "bloco": "F13",
-        "nota": "filial + registro (linha 22); ainda não cobrados pelo servidor: branch_id, registration_number"
-      },
-      "naoCobrados": [
-        "branch_id",
-        "registration_number"
       ]
     },
     "officialSignatory": {
@@ -679,16 +652,9 @@
         "funcao": "createSignatory"
       },
       "tela": null,
-      "teste": null,
+      "teste": "tests/b-cad-leilao-cadastros-criterio-db.test.ts",
       "rotas": [
         "POST /api/v1/letter-cadastros/signatories"
-      ],
-      "falta": {
-        "bloco": "F13",
-        "nota": "unidade/papel escrito (linha 23); ainda não cobrados pelo servidor: authority_unit_id"
-      },
-      "naoCobrados": [
-        "authority_unit_id"
       ]
     },
     "expensePolicy": {
@@ -990,18 +956,9 @@
         "funcao": "create"
       },
       "tela": null,
-      "teste": null,
+      "teste": "tests/b-cad-conta-bancaria-criterio.test.ts",
       "rotas": [
         "POST /api/v1/financial-accounts"
-      ],
-      "falta": {
-        "bloco": "F13",
-        "nota": "banco/agência/número quando kind bank (linha 27); ainda não cobrados pelo servidor: bank, agency, number"
-      },
-      "naoCobrados": [
-        "bank",
-        "agency",
-        "number"
       ]
     },
     "financialInstitution": {
@@ -1210,16 +1167,9 @@
         "funcao": "create"
       },
       "tela": null,
-      "teste": null,
+      "teste": "tests/b-cad-multa-responsavel.test.ts",
       "rotas": [
         "POST /api/v1/fines"
-      ],
-      "falta": {
-        "bloco": "F13",
-        "nota": "condutor ou responsável (linha 34); ainda não cobrados pelo servidor: driver_or_responsible"
-      },
-      "naoCobrados": [
-        "driver_or_responsible"
       ]
     },
     "damage": {
@@ -1279,16 +1229,9 @@
         "funcao": "create"
       },
       "tela": null,
-      "teste": null,
+      "teste": "tests/b-cad-compra-patio-criterio-db.test.ts",
       "rotas": [
         "POST /api/v1/purchase-orders"
-      ],
-      "falta": {
-        "bloco": "F13",
-        "nota": "pátio que gasta (linha 31); ainda não cobrados pelo servidor: yard_id"
-      },
-      "naoCobrados": [
-        "yard_id"
       ]
     },
     "inventoryItem": {
@@ -1465,6 +1408,45 @@
     }
   },
   "internos": {
+    "receptionDocumentConfirmation": {
+      "classe": "INTERNO",
+      "exige": ["processId", "paper", "version"],
+      "conferidoEm": {
+        "arquivo": "src/modules/impound/impound.service.ts",
+        "funcao": "confirmReceptionDocuments"
+      },
+      "tela": null,
+      "teste": "tests/b-app-ponta-f6-documentos-recepcao-db.test.ts",
+      "rotas": ["POST /api/v1/impound-processes/:processId/reception-documents/confirm"],
+      "falta": null,
+      "motivo": "Confere documentos de um processo existente em recepção, sob o alcance do ator e com a versão esperada da conferência."
+    },
+    "fieldVehicleQrRead": {
+      "classe": "INTERNO",
+      "exige": ["code"],
+      "conferidoEm": {
+        "arquivo": "src/modules/work-orders/work-order-field-qr.ts",
+        "funcao": "createFieldVehicleQrHandler"
+      },
+      "tela": null,
+      "teste": "tests/b-patio-etiqueta-qr-field-db.test.ts",
+      "rotas": ["POST /api/v1/work-orders/field-vehicle/resolve-qr"],
+      "falta": null,
+      "motivo": "Lê a projeção do veículo em uma OS já atribuída ao técnico da sessão, após validar o código da etiqueta."
+    },
+    "auctionLotDispatchOutbox": {
+      "classe": "INTERNO",
+      "exige": ["tenant_id", "dispatch_id", "idempotency_key", "event_type", "status", "payload"],
+      "conferidoEm": {
+        "arquivo": "src/modules/auction/auction-lot-restriction-outbox.ts",
+        "funcao": "enqueueAuctionLotRestrictionNotice"
+      },
+      "tela": null,
+      "teste": "tests/leilao-aviso-restricao-atomic-db.test.ts",
+      "rotas": [],
+      "falta": null,
+      "motivo": "Enfileira o aviso para um despacho de leilão existente na mesma transação em que a restrição é gravada."
+    },
     "auction_sale_winners": {
       "classe": "INTERNO",
       "exige": ["tenant_id", "sale_id", "name", "document_type", "document_number", "recorded_by"],
@@ -1487,7 +1469,7 @@
       },
       "tela": null,
       "teste": "tests/n9-onlbaixa-db.test.ts",
-      "rotas": [],
+      "rotas": ["POST /api/v1/impound-processes/:id/online-payments/:intentId/apply-held"],
       "falta": null,
       "motivo": "Grava o comprovante do pagamento do provedor associado a uma intenção existente."
     },
@@ -2956,7 +2938,6 @@
     "TABELA auction_events",
     "TABELA auction_lot_dispatch_attempts",
     "TABELA auction_lot_dispatch_items",
-    "TABELA auction_lot_dispatch_outboxes",
     "TABELA auction_lot_dispatch_tokens",
     "TABELA auction_lot_dispatches",
     "TABELA authority_credentials",

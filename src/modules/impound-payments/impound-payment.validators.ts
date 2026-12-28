@@ -10,6 +10,7 @@ import {
   type IntentStatus,
   type PaymentMethod,
 } from "./impound-payment.types.js";
+import { parseClientActionId as parseSettlementActionId } from "../charging/charge.validators.js";
 import { detectM03PaymentBoundaryViolation, maskRawPanInFreeText } from "../charging/m03-payment-boundaries.js";
 
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -233,4 +234,31 @@ function isValidCnpj(digits: string): boolean {
     return rest < 2 ? 0 : 11 - rest;
   };
   return check(12) === Number(digits[12]) && check(13) === Number(digits[13]);
+}
+
+export function parseHeldAction(body: unknown) {
+  const record = typeof body === "object" && body !== null && !Array.isArray(body)
+    ? body as Record<string, unknown> : {};
+  if (Object.keys(record).some(key => key !== "client_action_id" && key !== "note")) {
+    throw new ImpoundPaymentError(400, "ONLINE_PAYMENT_INVALID", "unknown_field", "The request body has a field that is not accepted.");
+  }
+  const clientActionId = parseSettlementActionId(record.client_action_id);
+  if (record.note !== undefined && (typeof record.note !== "string" || record.note.length > 1000)) {
+    throw new ImpoundPaymentError(400, "ONLINE_PAYMENT_INVALID", "invalid_note", "note must be text of at most 1000 characters.");
+  }
+  return { clientActionId, note: maskRawPanInFreeText(typeof record.note === "string" ? record.note.trim() : undefined) };
+}
+
+export function parseHeldPagination(query: Record<string, unknown>) {
+  function integer(raw: unknown, fallback: number, maximum: number) {
+    if (raw === undefined) return fallback;
+    if (typeof raw === "string" && /^\d+$/.test(raw)) {
+      const value = Number(raw);
+      if (value > 0 && value <= maximum) return value;
+    }
+    throw new ImpoundPaymentError(400, "ONLINE_PAYMENT_INVALID", "invalid_pagination", "page and page_size must be positive integers.");
+  }
+  const page = integer(query.page, 1, 10_000_000);
+  const pageSize = integer(query.page_size, 25, 100);
+  return { page, pageSize, offset: (page - 1) * pageSize };
 }

@@ -104,7 +104,7 @@ MobileChecklistRun _makeRun({
     workOrderId: workOrderId,
     schemaVersion: '1',
     status: status,
-    executedByUserId: 'u-test',
+    executedByUserId: _session.user.userId,
     startedAt: DateTime.utc(2026, 6, 13),
     syncStatus: SyncStatus.synced,
     answers: const {},

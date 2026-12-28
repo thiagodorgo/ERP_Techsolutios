@@ -1,4 +1,6 @@
 import { Router, type Request } from "express";
+import { env } from "../../../config/env.js";
+import { withTenantRls } from "../../../database/rls.js";
 import { getEmailChangeService } from "../../auth/auth-runtime.js";
 
 import {
@@ -15,7 +17,7 @@ import {
   withCreationInvitation,
 } from "../../auth/services/creation-invitation.js";
 import { requirePermission, requireRole, requireTenantContext } from "../middleware/rbac.middleware.js";
-import type { UserWriteActor } from "../services/group-manager-guard.js";
+import { listProtectedGroupManagerIds, type UserWriteActor } from "../services/group-manager-guard.js";
 import type { ICoreSaasService } from "../services/core-saas-service.interface.js";
 import {
   createDefaultUserAccessScopeStore,
@@ -31,6 +33,7 @@ import {
   readString,
   readStringArray,
 } from "./http.js";
+import { registerPersonalDataRoutes } from "./personal-data.routes.js";
 
 // B-USUARIOS-POR-PATIO F2 — o alcance pedido na criação: só empresa inteira, filial e pátio. Equipe e autoridade ficam
 // para a edição (422 scope_type_not_allowed). Ausente, a exigência de alcance fica com o store (access_scope_required).
@@ -89,8 +92,26 @@ function authenticatedWriter(request: Request): UserWriteActor {
   return { ...requireTenantContext(request), authenticatedActor: request.actor };
 }
 
-export function createUsersRouter(service: ICoreSaasService, resolveEmailChangeService: typeof getEmailChangeService = getEmailChangeService): Router {
+// B-USUARIO-CONVITE-EMAIL (d1) — leitura em lote da proteção do gestor de grupo (a MESMA regra que recusa o ato com 403
+// `target_not_manageable`), para a lista marcar quem não pode ser gerido. Em memória não há associação vigente: ninguém
+// é protegido (o servidor em memória também não recusa). No Prisma, sob o GUC da organização (`withTenantRls`) e o
+// contexto de identidade de cada alvo (dentro da guarda), com o cliente resolvido como em `user-target-reach.ts`.
+export type ProtectedGroupManagerResolver = (viewer: UserWriteActor, targetUserIds: readonly string[]) => Promise<ReadonlySet<string>>;
+
+const readProtectedGroupManagers: ProtectedGroupManagerResolver = async (viewer, targetUserIds) => {
+  if (targetUserIds.length === 0 || env.CORE_SAAS_PERSISTENCE !== "prisma") return new Set();
+  const database = await import("../../../database/prisma.js");
+  const client = (globalThis as { prisma?: typeof database.prisma }).prisma ?? database.prisma;
+  return withTenantRls(client, viewer.tenantId, (tx) => listProtectedGroupManagerIds(tx, viewer, targetUserIds));
+};
+
+export function createUsersRouter(
+  service: ICoreSaasService,
+  resolveEmailChangeService: typeof getEmailChangeService = getEmailChangeService,
+  resolveProtectedGroupManagers: ProtectedGroupManagerResolver = readProtectedGroupManagers,
+): Router {
   const router = Router();
+  registerPersonalDataRoutes(router);
 
   // B-LEG-M09-02 / B-GRAVE-M02-404-ENTRE-ORGS — resolução do usuário-alvo com 404 UNIFORME
   // (inexistente ≡ outro tenant). A primitiva `getUserForTenant` passa a responder 404 uniforme nos
@@ -143,9 +164,17 @@ export function createUsersRouter(service: ICoreSaasService, resolveEmailChangeS
       const everyone = await service.listUsersForTenant(actor.tenantId);
       const reach = await resolveUsersReach({ tenantId: actor.tenantId, actorUserId: actor.userId, userIds: everyone.map((user) => user.id) });
       const wholeCompany = reach.actorScope.organizationWide;
-      const users = everyone
-        .filter((user) => canReadUserTarget(reach.actorScope, reach.scopeOf(user.id), isSamePerson(user.id, actor.userId))) // USR-PATIO:lista
-        .map((user) => ({ ...user, manageable: canManageUserTarget(reach.actorScope, reach.scopeOf(user.id), isSamePerson(user.id, actor.userId)) }));
+      const visible = everyone.filter((user) => canReadUserTarget(reach.actorScope, reach.scopeOf(user.id), isSamePerson(user.id, actor.userId))); // USR-PATIO:lista
+      const manageableByReach = (user: User): boolean => canManageUserTarget(reach.actorScope, reach.scopeOf(user.id), isSamePerson(user.id, actor.userId));
+      // B-USUARIO-CONVITE-EMAIL (d1) — a lista diz a verdade sobre a proteção do gestor de grupo: quem a MESMA regra da
+      // recusa (group-manager-guard) recusaria com 403 `target_not_manageable` não recebe o ato (manageable=false).
+      // Consulta em lote só com os ids que o alcance já tornaria gerenciáveis (no máximo a página); falha na leitura
+      // fecha: não oferece o ato para nenhum deles. Nenhuma permissão muda e nenhum ato novo é permitido.
+      const manageableIds = visible.filter(manageableByReach).map((user) => user.id);
+      const protectedGroupManagers = await resolveProtectedGroupManagers(authenticatedWriter(request), manageableIds).catch(
+        () => new Set(manageableIds), // falha na leitura = botão não oferecido
+      );
+      const users = visible.map((user) => ({ ...user, manageable: manageableByReach(user) && !protectedGroupManagers.has(user.id) }));
       const visibleIds = new Set(users.map((user) => user.id));
       const pendingInvitationIds = new Set(await service.listPendingInvitationUserIds(actor.tenantId));
       // B-USUARIO-CONVITE-EMAIL F5/Q6 (D-DONO-2712-CONVITE-VENCIDO-NA-LISTA) — vencido sem senha própria, em lote

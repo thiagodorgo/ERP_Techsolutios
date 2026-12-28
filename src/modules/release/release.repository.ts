@@ -13,6 +13,7 @@ import { selectStoredCustodyDocuments } from "./custody-document-proof.js";
 import { approvalProcessNotFound, documentRequired, releaseDocumentTypeFor, secondPersonRequired } from "./release-approval.js";
 import { custodyDocumentRequirementRule } from "./release-document-requirements.js";
 import { assertMemoryFiscalRito } from "../fiscal/fiscal-reversal.guard.js";
+import { withFinancialMemoryTenantMutex } from "../financial-uow/financial-memory-tenant-mutex.js";
 import {
   decideLegacyBilledPeriod,
   isLegacyPaidInFull,
@@ -123,6 +124,10 @@ export interface ReleaseRepository {
 }
 
 const ACTIVE_STATUSES = new Set(["IN_PROGRESS", "AUTHORIZED"]);
+
+export function onlineReversalPendingError(): ReleaseError {
+  return new ReleaseError(409, "RELEASE_GUARD_FAILED", "online_reversal_pending", "A pending online payment reversal or an open dispute prevents release.");
+}
 
 // B-LEG-M01-06a — store em memória das linhas de provider_vehicles usadas na resolução do transportador.
 // Não existe singleton aproveitável: InMemoryProviderVehicleRepository mantém Map privado e o findByPlate
@@ -604,15 +609,16 @@ export class InMemoryReleaseRepository implements ReleaseRepository {
     return this.legacyCheckedBy.get(`${tenantId}:${processId}`)?.has(userId) ?? false;
   }
 
-  async consumeReleaseAtomic(input: ConsumeReleaseInput): Promise<ReleaseView> {
+  consumeReleaseAtomic(input: ConsumeReleaseInput): Promise<ReleaseView> {
+    return withFinancialMemoryTenantMutex(input.tenantId, () => this.consumeReleaseUnderLock(input));
+  }
+
+  private async consumeReleaseUnderLock(input: ConsumeReleaseInput): Promise<ReleaseView> {
     const index = this.requireActiveIndex(input.tenantId, input.releaseId);
     const release = this.releases[index];
     assertReleaseFresh(release, input.expectedVersion, ALL_CONTENT); // versão do consume em memória
     const legacyBilledPeriod = this.assertLegacyBilledPeriodConfirmedInMemory(input.tenantId, input.processId, "consume");
-    // RE-VERIFICAÇÃO do gate I5 sob "lock" (single-thread). O charging-side (débitos/reconciliação) foi checado
-    // pelo serviço via resolveTransition imediatamente antes (single-thread ⇒ sem TOCTOU; a re-verificação
-    // DB-authoritative do charging-side vive no Prisma repo). Aqui re-checa o release-side (autoridade/quem-retira/
-    // requisitos) do próprio store.
+    // Rechecagem do gate I5 sob o mesmo mutex da unidade financeira em memória.
     if (!release.authorityApprovedAt) {
       throw new ReleaseError(409, "RELEASE_GUARD_FAILED", "release_authority_missing", "The authority release must be registered before release.");
     }
@@ -640,6 +646,10 @@ export class InMemoryReleaseRepository implements ReleaseRepository {
     // A6 (EM-M01-06a OPÇÃO A): telefone e rua do recebedor em TODO release (T-18 espelho).
     if (!release.recipientPhone || !release.recipientStreet) {
       throw new ReleaseError(409, "RELEASE_GUARD_FAILED", "recipient_contact_missing", "The recipient phone and street must be informed before release.");
+    }
+    const { hasPendingOnlineReversalInMemory } = await import("../charging/charge.repository.js");
+    if (await hasPendingOnlineReversalInMemory(input.tenantId, input.processId)) {
+      throw onlineReversalPendingError();
     }
     if (input.closeDailiesInsideTransaction) {
       if (!this.closeDailiesForConsume) {
@@ -674,7 +684,7 @@ export class InMemoryReleaseRepository implements ReleaseRepository {
     if (unmet) {
       throw new ReleaseError(409, "RELEASE_GUARD_FAILED", "release_requirement_unmet", "All required release checklist items must be satisfied.");
     }
-    // Efeito atômico (single-thread): append RELEASE + status=RELEASED (via applyTransition com event RELEASE) +
+    // Efeito sob o mutex: append RELEASE + status=RELEASED (via applyTransition com event RELEASE) +
     // release COMPLETED + vacate da vaga.
     await this.impound.applyTransition({
       tenantId: input.tenantId,

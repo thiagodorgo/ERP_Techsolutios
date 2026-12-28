@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-leg-m05-08a-presentations-db.test.ts",
+  "destination": "postgres",
+  "reason": "A leitura de apresentações usa o acervo histórico persistente."
+}

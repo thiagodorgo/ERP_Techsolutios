@@ -12,6 +12,7 @@ import { withTenantRls } from "../src/database/rls.js";
 import { installFinalErrorHandler } from "../src/infra/http/final-error-handler.js";
 import { attachAuthenticatedActor } from "../src/modules/auth/middleware/authenticated-actor.middleware.js";
 import { signAccessToken } from "../src/modules/auth/services/jwt.service.js";
+import { createPrismaAuctionPorts } from "../src/modules/auction/auction-prisma.repository.js";
 import { PrismaRemovalUnitRunner, RlsPrismaChargeRepository } from "../src/modules/charging/charge-prisma.repository.js";
 import { createChargeRouter } from "../src/modules/charging/charge.routes.js";
 import { ChargeService } from "../src/modules/charging/charge.service.js";
@@ -158,6 +159,20 @@ test("T-P13: remoção de veículo do antigo só pela conferência, pelas duas r
       },
     }));
     assert.deepEqual((await ledger(posted)).map((line) => line.kind), ["REMOVAL"]);
+
+    await t.test("T-P14: porta do leilão reconhece remoção paga no antigo sem lançar débito", async () => {
+      const ports = await createPrismaAuctionPorts();
+      const common = await seed("common");
+      for (const [processId, expected] of [
+        [settled, true], [posted, true], [missing, false], [divergent, false],
+        [contradictory, false], [promoted, false], [common, false],
+      ] as const) {
+        const before = await ledger(processId);
+        assert.equal(await ports.removalPosted(tenantId, processId), expected, processId);
+        assert.deepEqual(await ledger(processId), before);
+      }
+      assert.deepEqual(await ledger(settled), []);
+    });
 
     for (const direct of [true, false]) {
       const door = direct ? "direta" : "com item";

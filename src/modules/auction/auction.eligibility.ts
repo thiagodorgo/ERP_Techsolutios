@@ -27,11 +27,14 @@ export function isAuctionDeadlineReached(
   now: Date,
 ): boolean {
   if (!enteredAt) return false; // fail-closed: sem t0, nunca elegível
+  const deadlineMs = auctionDeadlineMs(enteredAt, auctionEligibleDay);
+  return Number.isFinite(deadlineMs) && now.getTime() >= deadlineMs;
+}
+
+function auctionDeadlineMs(enteredAt: Date, auctionEligibleDay: number): number {
   const profileDays = Number.isFinite(auctionEligibleDay) ? auctionEligibleDay : 0;
   const eligibleDay = Math.max(profileDays, AUCTION_MIN_ELIGIBLE_DAYS);
-  const deadlineMs = enteredAt.getTime() + eligibleDay * MS_PER_DAY;
-  if (!Number.isFinite(deadlineMs)) return false; // fail-closed: prazo não-finito
-  return now.getTime() >= deadlineMs;
+  return enteredAt.getTime() + eligibleDay * MS_PER_DAY;
 }
 
 export type AuctionNoticeTermCandidate = {
@@ -50,17 +53,26 @@ export function hasRegisteredOwnerNotice(notifications: readonly ProcessNotifica
   });
 }
 
+type AuctionNoticeTermReason = "owner_notice_missing" | "deadline_not_reached";
+
+function auctionNoticeTermStart(
+  candidate: AuctionNoticeTermCandidate,
+  fromEntryEnabled: boolean,
+): Date | AuctionNoticeTermReason {
+  if (candidate.ownerArAt) return candidate.ownerArAt;
+  if (!candidate.registeredNotice) return "owner_notice_missing";
+  if (fromEntryEnabled && candidate.enteredAt) return candidate.enteredAt;
+  return "deadline_not_reached";
+}
+
 export function auctionNoticeTermReason(
   candidate: AuctionNoticeTermCandidate,
   now: Date,
   fromEntryEnabled: boolean,
-): "owner_notice_missing" | "deadline_not_reached" | undefined {
-  if (candidate.ownerArAt) {
-    return isAuctionDeadlineReached(candidate.ownerArAt, candidate.auctionEligibleDay, now) ? undefined : "deadline_not_reached";
-  }
-  if (!candidate.registeredNotice) return "owner_notice_missing";
-  if (!fromEntryEnabled) return "deadline_not_reached";
-  return isAuctionDeadlineReached(candidate.enteredAt ?? undefined, candidate.auctionEligibleDay, now) ? undefined : "deadline_not_reached";
+): AuctionNoticeTermReason | undefined {
+  const start = auctionNoticeTermStart(candidate, fromEntryEnabled);
+  if (typeof start === "string") return start;
+  return isAuctionDeadlineReached(start, candidate.auctionEligibleDay, now) ? undefined : "deadline_not_reached";
 }
 
 // B-LEG-M06-02 — Helper puro: data do leilão na hora-de-parede atual do fuso, com a mesma construção do motor
@@ -99,6 +111,54 @@ export function auctionRestrictionReasons(
     reasons.push(`${alert.type.toLowerCase()}_restriction`);
   }
   return [...new Set(reasons)];
+}
+
+type AuctionReadinessCandidate = AuctionNoticeTermCandidate & {
+  readonly restrictionAlerts: readonly { type: string }[];
+};
+
+type AuctionReadinessContext = {
+  readonly now: Date;
+  readonly fromEntryEnabled: boolean;
+} & (
+  | { readonly auctionOn?: undefined }
+  | { readonly auctionOn: string; readonly timezone: string }
+);
+
+function laterOf(a: Date | null | undefined, b: Date): Date | undefined {
+  if (!a) return undefined;
+  return new Date(Math.max(a.getTime(), b.getTime()));
+}
+
+export function auctionReadiness(
+  candidate: AuctionReadinessCandidate,
+  context: AuctionReadinessContext,
+): { reasons: string[]; eligible_from: string | undefined } {
+  const referenceInstant = context.auctionOn === undefined
+    ? context.now
+    : auctionReferenceInstant(context.auctionOn, context.now, context.timezone);
+  const start = auctionNoticeTermStart(candidate, context.fromEntryEnabled);
+  const reasons: string[] = [];
+  let eligibleFrom: string | undefined;
+
+  if (typeof start === "string") {
+    reasons.push(start);
+  } else {
+    // Um AR anterior à entrada não antecipa o início da contagem.
+    const termStart = laterOf(candidate.enteredAt, start);
+    const deadline = termStart
+      ? new Date(Math.ceil(auctionDeadlineMs(termStart, candidate.auctionEligibleDay)))
+      : undefined;
+    if (deadline && Number.isFinite(deadline.getTime())) {
+      eligibleFrom = deadline.toISOString();
+    }
+    if (!deadline || !(referenceInstant.getTime() >= deadline.getTime())) {
+      reasons.push("deadline_not_reached");
+    }
+  }
+
+  reasons.push(...auctionRestrictionReasons(candidate.restrictionAlerts));
+  return { reasons, eligible_from: eligibleFrom };
 }
 
 export function activeLotEligibilityReason(activeEventId: string | undefined, requestedEventId: string): string | undefined {

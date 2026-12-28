@@ -1,4 +1,5 @@
 import {
+  LEGACY_ACCESS_ROLE_KEYS,
   LEGACY_ACCESS_ROLE_PERMISSIONS,
   LEGACY_FIXED_ACCESS_PROFILES,
   type LegacyAccessRole,
@@ -138,6 +139,67 @@ export type LegacyProfileMap = {
 };
 
 const VALIDATED_MAPS = new WeakSet<LegacyProfileMap>();
+const ISSUED = new WeakSet<LegacyPermissionMapping>();
+
+export type LegacyPermissionMapping = {
+  readonly sourceKey: string | null;
+  readonly legacyProfileKey: string | null;
+  readonly userKind: "company" | "authority";
+  readonly version: string | null;
+  readonly resolved: boolean;
+  readonly issue: (typeof LEGACY_PERMISSION_MAPPING_ISSUES)[number] | null;
+  readonly roleKeys: readonly LegacyAccessRole[];
+  readonly permissionKeys: readonly string[];
+  readonly withheldCapabilities: readonly string[];
+  readonly portalSuggested: boolean;
+};
+
+export function isIssuedLegacyPermissionMapping(value: unknown): value is LegacyPermissionMapping {
+  return typeof value === "object" && value !== null && ISSUED.has(value as LegacyPermissionMapping);
+}
+
+export function resolveLegacyPermissionMapping(
+  row: LegacyUserRow,
+  map: LegacyProfileMap | undefined | null,
+): LegacyPermissionMapping {
+  const userKind = isLegacyAuthorityUser(row) ? "authority" : "company";
+  const sourceKey = typeof row.us_id === "string" ? row.us_id.trim() || null : null;
+  const legacyProfileKey = normalizeLegacyProfileKey(row.us_nivel);
+  const emit = (result: LegacyPermissionMapping): LegacyPermissionMapping => {
+    Object.freeze(result.roleKeys);
+    Object.freeze(result.permissionKeys);
+    Object.freeze(result.withheldCapabilities);
+    Object.freeze(result);
+    ISSUED.add(result);
+    return result;
+  };
+  const unresolved = (issue: LegacyPermissionMapping["issue"], version: string | null = null) => emit({
+    sourceKey, legacyProfileKey, userKind, version, resolved: false, issue,
+    roleKeys: [], permissionKeys: [], withheldCapabilities: [], portalSuggested: false,
+  });
+
+  if (!map) return unresolved("map_missing");
+  if (!VALIDATED_MAPS.has(map)) return unresolved("map_not_validated");
+  if (legacyProfileKey === null) return unresolved("legacy_profile_missing", map.version);
+  const entry = map.entries.get(`${userKind}:${legacyProfileKey}`);
+  if (!entry) return unresolved("legacy_profile_unmapped", map.version);
+
+  const roles = new Set(entry.categories.map((code) => LEGACY_PROFILE_CATEGORY_ROLES[code]));
+  const roleKeys = LEGACY_ACCESS_ROLE_KEYS.filter((role) => roles.has(role));
+  const withheldCapabilities = ["F10", "F11"].filter((letter) =>
+    entry.undetermined.includes(letter) || (letter === "F11" && entry.capabilities.includes(letter)),
+  );
+  return emit({
+    sourceKey, legacyProfileKey, userKind, version: map.version,
+    resolved: roleKeys.length > 0,
+    issue: roleKeys.length > 0 ? null : "authority_portal_only",
+    roleKeys,
+    permissionKeys: roleKeys.length > 0 && entry.categories.includes("PAGAR")
+      ? [...LEGACY_PROFILE_CATEGORY_PERMISSIONS.PAGAR] : [],
+    withheldCapabilities,
+    portalSuggested: entry.categories.includes("AUT"),
+  });
+}
 const PRINCIPAL_ROLES = new Set<LegacyAccessRole>(
   LEGACY_FIXED_ACCESS_PROFILES.filter((profile) => profile.kind === "principal").map((profile) => profile.key),
 );

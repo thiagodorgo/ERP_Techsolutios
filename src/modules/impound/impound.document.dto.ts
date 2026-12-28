@@ -20,8 +20,9 @@ export const DOCUMENT_TYPE_LABELS: Record<ImpoundDocumentType, string> = {
 };
 
 // Débito (recebido, em aberto) e dinheiro da venda têm quem os vê decidido em separado (B-OPERADOR-VE-DEBITOS-LIBERACAO).
-export type DocumentMoneyVisibility = { readonly chargingRead: boolean; readonly nonDebtMoneyRead: boolean };
-const NO_MONEY: DocumentMoneyVisibility = { chargingRead: false, nonDebtMoneyRead: false };
+// B-LEG-M06-06: commitmentTermRead vem do predicado compartilhado do serviço (canReadAuctionCommitmentTerm).
+export type DocumentMoneyVisibility = { readonly chargingRead: boolean; readonly nonDebtMoneyRead: boolean; readonly commitmentTermRead: boolean };
+const NO_MONEY: DocumentMoneyVisibility = { chargingRead: false, nonDebtMoneyRead: false, commitmentTermRead: false };
 
 export function toImpoundDocumentDto(document: ImpoundProcessDocument, money: DocumentMoneyVisibility = NO_MONEY) {
   return {
@@ -56,7 +57,11 @@ export function toImpoundDocumentVersionsDto(latest: ImpoundProcessDocument | nu
 function toListItem(document: ImpoundProcessDocument, money: DocumentMoneyVisibility) {
   const dto = toImpoundDocumentDto(document, money);
   // Conteúdo de vistoria é restrito ao acesso individual autorizado, nunca à listagem.
-  return (document.documentType === "ENTRY_INSPECTION_TERM" || document.documentType === "EXIT_INSPECTION_TERM") ? { ...dto, payload: null } : dto;
+  if (document.documentType === "ENTRY_INSPECTION_TERM" || document.documentType === "EXIT_INSPECTION_TERM") return { ...dto, payload: null };
+  // B-LEG-M06-06 (E-03) — coleção mista: o compromisso sem as duas chaves sai só com metadados seguros
+  // (id/tipo/título/versão/data), mesmo contrato da vistoria; os outros fluxos preservam a própria política.
+  if (document.documentType === "AUCTION_COMMITMENT_TERM" && !money.commitmentTermRead) return { ...dto, payload: null }; // compromisso:METADADOS-SEGUROS
+  return dto;
 }
 
 // B-LEG-M02-12 (12a) — §2.8: o registro de impressão NÃO leva dado pessoal (só ids, papel, quem/quando e o

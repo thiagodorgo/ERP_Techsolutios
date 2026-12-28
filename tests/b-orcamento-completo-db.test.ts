@@ -6,7 +6,7 @@ import test, { after, before } from "node:test";
 
 import { grantRuntimeSequenceAccess, withRoleCatalogLock } from "./helpers/auth-identity-fixture.js";
 import { ensurePermission } from "./helpers/db-permissions.js";
-import { buildApplicationName, runHarnessDdlTx, waitForOwnBlockedOrSettled, withApplicationName } from "./helpers/pg-barrier.js";
+import { buildApplicationName, waitForOwnBlockedOrSettled, withApplicationName } from "./helpers/pg-barrier.js";
 import { TODOS_OS_MODULOS } from "./helpers/san3-18-modulos.js";
 import { completeQuoteFields } from "./helpers/service-quote-complete.js";
 import { desmontarSessaoReal, montarSessaoReal, novaOrganizacao, type SessaoRealHarness } from "./helpers/users-seg-desativado-sessao.js";
@@ -277,7 +277,7 @@ if (databaseUrl) {
       assert.deepEqual(await snapshot(quote.id), saved);
       assert.equal(await h.admin.workOrder.count({ where: { tenant_id: organization } }), count);
     } finally {
-      await runHarnessDdlTx(h.admin, async (tx) => {
+      await withRoleCatalogLock(h.admin, async (tx) => {
         await tx.$executeRawUnsafe(`DROP TRIGGER ${marker} ON work_order_events`);
         await tx.$executeRawUnsafe(`DROP FUNCTION ${marker}()`);
         await tx.$executeRawUnsafe(`DROP SEQUENCE ${marker}`);

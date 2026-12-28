@@ -22,9 +22,10 @@ export function parseCreatePlatformTenantDto(body: Record<string, unknown>): Cre
   const adminBody = body.admin === undefined ? undefined : object(body.admin, "admin");
   const planCode = planBody ? requiredText(planBody.code, "plan.code") : undefined;
   if (planCode && !PLANS.has(planCode as PlatformPlan)) bad("invalid_plan", "plan.code is invalid.");
-  const admin = adminBody ? { name: requiredText(adminBody.name, "admin.name"), email: requiredText(adminBody.email, "admin.email") } : undefined;
-  if (admin) assertEmail(admin.email);
-  return { name, group: groupId ? { id: groupId } : { name: groupName! }, ...(profileBody ? { profile: parseBillingProfileInput(profileBody) } : {}), ...(planCode ? { plan: { code: planCode as PlatformPlan } } : {}), ...(admin ? { admin } : {}) };
+  if (!adminBody) throw firstAccountRequired();
+  const admin = { name: requiredText(adminBody.name, "admin.name"), email: requiredText(adminBody.email, "admin.email") };
+  assertEmail(admin.email);
+  return { name, group: groupId ? { id: groupId } : { name: groupName! }, ...(profileBody ? { profile: parseBillingProfileInput(profileBody) } : {}), ...(planCode ? { plan: { code: planCode as PlatformPlan } } : {}), admin };
 }
 export function firstAccountRequired(): CoreSaasError {
   return new CoreSaasError(422, "UNPROCESSABLE_ENTITY", "first_account_required", "Informe o administrador da primeira organização.");
@@ -58,8 +59,9 @@ export function parseUpdatePlatformTenantModulesDto(body: Record<string, unknown
   return { enabledModules: CANONICAL_MODULE_KEYS.filter((key) => wanted.has(key)) };
 }
 export function parseCreateTenantAdminDto(body: Record<string, unknown>): CreateTenantAdminDto {
-  assertKnownFields(body, new Set(["name", "email"]));
-  const result = { name: requiredText(body.name, "name"), email: requiredText(body.email, "email") };
+  assertKnownFields(body, new Set(["name", "email", "accessScope"]));
+  if (body.accessScope !== undefined && body.accessScope !== "ORGANIZATION") bad("access_scope_required", "Selecione empresa inteira.", 422);
+  const result = { name: requiredText(body.name, "name"), email: requiredText(body.email, "email"), ...(body.accessScope === "ORGANIZATION" ? { accessScope: "ORGANIZATION" as const } : {}) };
   assertEmail(result.email); return result;
 }
 function assertKnownFields(body: Record<string, unknown>, fields: ReadonlySet<string>): void { const unknown = Object.keys(body).find((key) => !fields.has(key)); if (unknown) bad("unknown_field", `Unknown field: ${unknown}.`); }

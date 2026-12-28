@@ -129,7 +129,11 @@ test("quem vê dinheiro recebe o corpo inteiro; os três perfis, o mesmo corpo s
 
 // Quem só vê o DÉBITO do veículo (charging:read sem quitar, lançar nem auditar: o Operador de pátio de amanhã) não vê o
 // dinheiro da venda, em rota nenhuma do leilão. Trocar o portão por charging:read deixa este teste vermelho.
-test("quem só vê débito não recebe valor do leilão em rota nenhuma do roteador", async () => {
+test("quem só vê débito não recebe valor do leilão em rota nenhuma do roteador", async (t) => {
+  const { env } = await import("../src/config/env.js");
+  const original = env.AUCTION_INTERNAL_CONDUCT_ENABLED;
+  t.after(() => { env.AUCTION_INTERNAL_CONDUCT_ENABLED = original; });
+  env.AUCTION_INTERNAL_CONDUCT_ENABLED = true;
   const { default: express } = await import("express");
   const { createAuctionRouter } = await import("../src/modules/auction/auction.routes.js");
   const view = { ...deserted, attempts: [attempt] };

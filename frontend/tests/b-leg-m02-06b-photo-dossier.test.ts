@@ -97,15 +97,15 @@ test("t1-17 marca em vermelho a barra da etapa com foto obrigatória pendente", 
 
 test("t1-09/12 galeria expõe miniaturas selecionáveis e metadados de autoria/data", () => {
   const html = renderToString(React.createElement(PhotoGallery, {
-    photos: view.photos,
+    photos: [...buildInspectionPhotoRows(view, "ENTRY", []).gallery, ...buildInspectionPhotoRows(view, "EXIT", []).gallery],
     index: 0,
     context: {},
     onIndex: () => undefined,
     onClose: () => undefined,
   }));
   assert.match(html, /Miniaturas da galeria/);
-  assert.match(html, /Abrir foto 1/);
-  assert.match(html, /Abrir foto 2/);
+  assert.match(html, /Abrir foto 1: Frente/);
+  assert.match(html, /Abrir foto 2: Frente/);
   assert.match(html, /Agente de teste/);
   assert.match(html, /03\/12\/2026/);
 });

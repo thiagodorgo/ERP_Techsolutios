@@ -11,6 +11,7 @@ import express, { type NextFunction, type Request, type Response } from "express
 import { createPrismaClient } from "../src/database/pg-connection.js";
 import type { AttachmentRepository } from "../src/modules/attachments/attachment.repository.js";
 import { PrismaAttachmentRepository } from "../src/modules/attachments/attachment-prisma.repository.js";
+import { PrismaAuthorityUnitRepository } from "../src/modules/authority/authority-unit.repository.js";
 import { RlsPrismaBranchRepository } from "../src/modules/branches/branch-prisma.repository.js";
 import { createBranchRouter } from "../src/modules/branches/branch.routes.js";
 import { BranchService } from "../src/modules/branches/branch.service.js";
@@ -403,7 +404,7 @@ if (process.env.DATABASE_URL) {
     try {
       const seeded = await seedPrismaContext(db);
       const repo = new PrismaLetterCadastrosRepository(db);
-      const service = new LetterCadastrosService(repo, new PrismaAttachmentRepository(db), async () => resolveUserAccessScope([{ type: "ORGANIZATION", resourceId: null }]));
+      const service = new LetterCadastrosService(repo, new PrismaAttachmentRepository(db), async () => resolveUserAccessScope([{ type: "ORGANIZATION", resourceId: null }]), undefined, new PrismaAuthorityUnitRepository(db));
       const existing = await repo.createSignatory({ tenantId: seeded.tenant.id, branchId: seeded.branchX.id, authorityUnitId: seeded.authorityX.id, signatoryRole: "AUTHORITY", documentType: "NOTIFICATION_LETTER", fullName: "Antes da falha", position: "Cargo", registrationNumber: null, functionalCard: null, attachmentId: null, status: "ACTIVE", validFrom: new Date("2026-01-01Z"), validUntil: new Date("2027-12-31Z"), actorUserId: seeded.user.id });
       const entities = ["official_auctioneer", "official_signatory", "official_authority_seal", "auction_edict_official_auctioneer"];
       const snapshot = async () => ({
@@ -419,7 +420,7 @@ if (process.env.DATABASE_URL) {
       await db.$executeRawUnsafe(`CREATE TRIGGER ${trigger} BEFORE INSERT ON audit_logs FOR EACH ROW WHEN (NEW.tenant_id = '${seeded.tenant.id}'::uuid AND NEW.entity IN ('official_auctioneer','official_signatory','official_authority_seal','auction_edict_official_auctioneer')) EXECUTE FUNCTION ${fn}()`);
       armed = true;
       const h = routeHeaders(seeded.tenant.id, seeded.user.id, "tenant_admin");
-      const auctioneerBody = { branch_id: seeded.branchX.id, name: "Leiloeiro atômico" };
+      const auctioneerBody = { branch_id: seeded.branchX.id, name: "Leiloeiro atômico", registration_number: "REG-05C" };
       const signatoryBody = { branch_id: seeded.branchY.id, authority_unit_id: seeded.authorityY.id, signatory_role: "AUTHORITY", full_name: "Signatário atômico", position: "Cargo", valid_from: "2026-01-01T00:00:00.000Z", valid_until: "2027-12-31T23:59:59.999Z" };
       await withLetterCadastrosServer(service, async (baseUrl) => {
         const failedCalls = [

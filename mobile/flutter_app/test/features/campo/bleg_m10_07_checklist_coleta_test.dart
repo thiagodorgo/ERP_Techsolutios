@@ -65,11 +65,16 @@ void main() {
         expect(vista, 'front');
         await tester.tap(find.text('Trocar'));
         expect(trocar, 1);
-        final mapa = find.bySemanticsLabel(
-          RegExp('Lateral esquerda \\(Carro\\) com 2 avaria'),
+        final rotuloMapa = RegExp(r'Lateral esquerda \(Carro\) com 2 avaria');
+        expect(find.bySemanticsLabel(rotuloMapa), findsOneWidget);
+        final mapa = find.byWidgetPredicate(
+          (widget) =>
+              widget is Semantics &&
+              rotuloMapa.hasMatch(widget.properties.label ?? ''),
         );
-        await tester.ensureVisible(mapa);
-        await tester.tap(mapa);
+        await Scrollable.ensureVisible(tester.element(mapa), alignment: 0.5);
+        await tester.pump();
+        await tester.tap(mapa.hitTestable());
         expect(ponto, isNotNull);
         expect(find.text('2 avaria(s) ›'), findsOneWidget);
         await tester.scrollUntilVisible(

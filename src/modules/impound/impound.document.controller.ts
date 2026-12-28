@@ -6,6 +6,7 @@ import { canReadNonDebtMoney } from "../core-saas/permissions/money-visibility.j
 import { readRouteParam } from "../core-saas/routes/http.js";
 import { toImpoundDocumentDto, toImpoundDocumentListDto, toImpoundDocumentVersionsDto, toIssuedDocumentPrintDto } from "./impound.document.dto.js";
 import type { DocumentMoneyVisibility } from "./impound.document.dto.js";
+import { canReadAuctionCommitmentTerm } from "./impound.document.service.js";
 import type { ImpoundDocumentService } from "./impound.document.service.js";
 import { ImpoundDocumentError, isImpoundDocumentType } from "./impound.document.types.js";
 import type { DocumentSourceSelectors } from "./impound.document.types.js";
@@ -105,7 +106,12 @@ export class ImpoundDocumentController {
   }
 
   private moneyVisibility({ permissions }: { permissions: readonly string[] }): DocumentMoneyVisibility {
-    return { chargingRead: permissions.includes("charging:read"), nonDebtMoneyRead: canReadNonDebtMoney(permissions) };
+    return {
+      chargingRead: permissions.includes("charging:read"),
+      nonDebtMoneyRead: canReadNonDebtMoney(permissions),
+      // B-LEG-M06-06 — o mesmo predicado do serviço decide os metadados seguros na coleção mista.
+      commitmentTermRead: canReadAuctionCommitmentTerm({ permissions }),
+    };
   }
 
   private async resolveServiceWithActor(request: Request) {

@@ -1900,6 +1900,90 @@ test("F7: o Financeiro vê 'Nova conta' e o cadastro chama POST /financial-accou
   }
 });
 
+const accountPosts = () => calls.filter((c) => c.method === "POST" && c.url === "/financial-accounts");
+const fieldMessage = (modal: MiniElement, name: string) => {
+  const id = byName(modal, name)?.getAttribute("aria-describedby");
+  return id ? text(all(modal, (el) => el.getAttribute("id") === id)[0]!) : null;
+};
+const createdAccount = (call: Call) =>
+  call.method === "POST" && call.url === "/financial-accounts" ? json(201, { data: { ...ACCOUNTS.items[0], id: "acc-nova", name: "Conta nova" } }) : undefined;
+
+test("Nova conta bancária: banco, agência e número vão ao servidor com os nomes que ele lê", async () => {
+  const { container, unmount } = await mount({ override: createdAccount });
+  try {
+    await press(buttonByText(container, "Nova conta"));
+    const modal = dialog(container)!;
+    await type(byName(modal, "nome"), "Conta movimento");
+    await type(byName(modal, "banco"), " Banco do Brasil ");
+    await type(byName(modal, "agencia"), "1234-5");
+    await type(byName(modal, "numero"), "98765-4");
+    await submit(formsIn(modal)[0]);
+    assert.equal(accountPosts().length, 1, "um POST");
+    assert.deepEqual(accountPosts()[0].body, { name: "Conta movimento", kind: "bank", bank_name: "Banco do Brasil", agency: "1234-5", account_number: "98765-4" });
+    assert.equal(dialog(container), undefined, "a janela fecha depois do cadastro");
+  } finally {
+    await unmount();
+  }
+});
+
+test("Nova conta bancária sem banco, agência e número: erro em cada campo e nada é enviado", async () => {
+  const { container, unmount } = await mount({ override: createdAccount });
+  try {
+    await press(buttonByText(container, "Nova conta"));
+    const modal = dialog(container)!;
+    await type(byName(modal, "nome"), "Conta movimento");
+    await submit(formsIn(modal)[0]);
+    assert.equal(accountPosts().length, 0, "nenhum POST");
+    assert.equal(fieldMessage(modal, "banco"), "Informe o banco.");
+    assert.equal(fieldMessage(modal, "agencia"), "Informe a agência.");
+    assert.equal(fieldMessage(modal, "numero"), "Informe o número da conta.");
+    await type(byName(modal, "banco"), "BB");
+    assert.equal(fieldMessage(modal, "banco"), null, "o erro sai ao digitar");
+  } finally {
+    await unmount();
+  }
+});
+
+test("Nova conta: a recusa do servidor aparece no campo apontado, em linguagem clara", async () => {
+  const { container, unmount } = await mount({
+    override: (call) =>
+      call.method === "POST" && call.url === "/financial-accounts"
+        ? json(422, { error: { code: "creation_requirement_missing", reason: "creation_requirement_missing", field: "agency", message: 'O cadastro exige o campo "agency".' } })
+        : undefined,
+  });
+  try {
+    await press(buttonByText(container, "Nova conta"));
+    const modal = dialog(container)!;
+    await type(byName(modal, "nome"), "Conta movimento");
+    await type(byName(modal, "banco"), "BB");
+    await type(byName(modal, "agencia"), "1");
+    await type(byName(modal, "numero"), "2");
+    await submit(formsIn(modal)[0]);
+    assert.equal(fieldMessage(modal, "agencia"), "Informe a agência.");
+    assert.doesNotMatch(text(modal), /agency|creation_requirement/);
+  } finally {
+    await unmount();
+  }
+});
+
+test("Nova conta caixa: sem os campos de banco, e o que foi digitado antes da troca não vai", async () => {
+  const { container, unmount } = await mount({ override: createdAccount });
+  try {
+    await press(buttonByText(container, "Nova conta"));
+    const modal = dialog(container)!;
+    await type(byName(modal, "nome"), "Caixa do pátio");
+    await type(byName(modal, "banco"), "BB");
+    await type(byName(modal, "tipo"), "cash");
+    assert.equal(byName(modal, "banco"), undefined);
+    assert.equal(byName(modal, "agencia"), undefined);
+    assert.equal(byName(modal, "numero"), undefined);
+    await submit(formsIn(modal)[0]);
+    assert.deepEqual(accountPosts()[0].body, { name: "Caixa do pátio", kind: "cash" });
+  } finally {
+    await unmount();
+  }
+});
+
 // =============================== F9 · F16 · estados ===============================
 
 test("F16 carregando: esqueleto (aria-busy) enquanto o servidor não responde", async () => {

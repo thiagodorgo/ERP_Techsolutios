@@ -1,3 +1,4 @@
+import { withPlatformAdminFixtureLock } from "./helpers/shared-global-roles.js";
 import "dotenv/config";
 
 import assert from "node:assert/strict";
@@ -79,84 +80,89 @@ if (!process.env.DATABASE_URL) {
     let createdTenantId: string | undefined;
     const createdRoleIds: string[] = [];
     try {
-      const keys = await db.$queryRawUnsafe<Array<{ key: string }>>(
-        "SELECT key FROM permissions WHERE key = ANY($1::text[]) ORDER BY key",
-        [...SCREEN_KEYS],
-      );
-      assert.deepEqual(
-        keys.map((row) => row.key),
-        [...SCREEN_KEYS].sort(),
-        "as oito chaves permanecem cadastradas uma vez",
-      );
+      await withPlatformAdminFixtureLock(db, async () => {
+        try {
+          const keys = await db.$queryRawUnsafe<Array<{ key: string }>>(
+            "SELECT key FROM permissions WHERE key = ANY($1::text[]) ORDER BY key",
+            [...SCREEN_KEYS],
+          );
+          assert.deepEqual(
+            keys.map((row) => row.key),
+            [...SCREEN_KEYS].sort(),
+            "as oito chaves permanecem cadastradas uma vez",
+          );
 
-      // Papel GLOBAL é estado compartilhado: nasce SÓ pelo helper sob a trava do provisionamento.
-      // Papel de chave provisionada (todos, menos platform_admin) NUNCA é apagado por teste; o que
-      // este drill criar de descartável (platform_admin) sai no teardown por dropDisposableGlobalRoles.
-      for (const role of REVOKED_ROLES) {
-        const shared = await ensureSharedGlobalRole(db, { key: role, name: role, scope: "system" });
-        if (shared.created) createdRoleIds.push(shared.id);
-      }
+          // Papel GLOBAL é estado compartilhado: nasce SÓ pelo helper sob a trava do provisionamento.
+          // Papel de chave provisionada (todos, menos platform_admin) NUNCA é apagado por teste; o que
+          // este drill criar de descartável (platform_admin) sai no teardown por dropDisposableGlobalRoles.
+          for (const role of REVOKED_ROLES) {
+            const shared = await ensureSharedGlobalRole(db, { key: role, name: role, scope: "system" });
+            if (shared.created) createdRoleIds.push(shared.id);
+          }
 
-      await db.$transaction(async (tx) => {
-        await tx.$executeRawUnsafe(
-          `INSERT INTO role_permissions (role_id, permission_id)
-           SELECT r.id, p.id FROM roles r CROSS JOIN permissions p
-            WHERE r.tenant_id IS NULL AND r.key = ANY($1::text[]) AND p.key = ANY($2::text[])
-           ON CONFLICT (role_id, permission_id) DO NOTHING`,
-          [...REVOKED_ROLES],
-          [...SCREEN_KEYS],
-        );
-        await tx.$executeRawUnsafe(
-          `INSERT INTO permissions (key, description) VALUES ($1, 'Sentinela alheia ao bloco Frota')`,
-          UNRELATED_KEY,
-        );
-        await tx.$executeRawUnsafe(
-          `INSERT INTO role_permissions (role_id, permission_id)
-           SELECT r.id, p.id FROM roles r CROSS JOIN permissions p
-            WHERE r.tenant_id IS NULL AND r.key = ANY($1::text[]) AND p.key = $2`,
-          [...REVOKED_ROLES],
-          UNRELATED_KEY,
-        );
+          await db.$transaction(async (tx) => {
+            await tx.$executeRawUnsafe(
+              `INSERT INTO role_permissions (role_id, permission_id)
+               SELECT r.id, p.id FROM roles r CROSS JOIN permissions p
+                WHERE r.tenant_id IS NULL AND r.key = ANY($1::text[]) AND p.key = ANY($2::text[])
+               ON CONFLICT (role_id, permission_id) DO NOTHING`,
+              [...REVOKED_ROLES],
+              [...SCREEN_KEYS],
+            );
+            await tx.$executeRawUnsafe(
+              `INSERT INTO permissions (key, description) VALUES ($1, 'Sentinela alheia ao bloco Frota')`,
+              UNRELATED_KEY,
+            );
+            await tx.$executeRawUnsafe(
+              `INSERT INTO role_permissions (role_id, permission_id)
+               SELECT r.id, p.id FROM roles r CROSS JOIN permissions p
+                WHERE r.tenant_id IS NULL AND r.key = ANY($1::text[]) AND p.key = $2`,
+              [...REVOKED_ROLES],
+              UNRELATED_KEY,
+            );
 
-        for (const statement of sqlBody(sql)) await tx.$executeRawUnsafe(statement);
-        for (const statement of sqlBody(sql)) await tx.$executeRawUnsafe(statement);
+            for (const statement of sqlBody(sql)) await tx.$executeRawUnsafe(statement);
+            for (const statement of sqlBody(sql)) await tx.$executeRawUnsafe(statement);
 
-        const targetAfter = await tx.$queryRawUnsafe<Array<{ role: string; permission: string }>>(
-          `SELECT r.key AS role, p.key AS permission FROM role_permissions rp
-            JOIN roles r ON r.id = rp.role_id JOIN permissions p ON p.id = rp.permission_id
-           WHERE r.tenant_id IS NULL AND r.key = ANY($1::text[]) AND p.key = ANY($2::text[])
-           ORDER BY 1, 2`,
-          [...REVOKED_ROLES],
-          [...SCREEN_KEYS],
-        );
-        assert.deepEqual(targetAfter, [], "nenhum grant alvo sobrevive");
-        const unrelatedAfter = await tx.$queryRawUnsafe<Array<{ role: string }>>(
-          `SELECT r.key AS role FROM role_permissions rp
-            JOIN roles r ON r.id = rp.role_id JOIN permissions p ON p.id = rp.permission_id
-           WHERE r.tenant_id IS NULL AND r.key = ANY($1::text[]) AND p.key = $2 ORDER BY 1`,
-          [...REVOKED_ROLES],
-          UNRELATED_KEY,
-        );
-        assert.deepEqual(unrelatedAfter.map((row) => row.role), [...REVOKED_ROLES].sort());
+            const targetAfter = await tx.$queryRawUnsafe<Array<{ role: string; permission: string }>>(
+              `SELECT r.key AS role, p.key AS permission FROM role_permissions rp
+                JOIN roles r ON r.id = rp.role_id JOIN permissions p ON p.id = rp.permission_id
+               WHERE r.tenant_id IS NULL AND r.key = ANY($1::text[]) AND p.key = ANY($2::text[])
+               ORDER BY 1, 2`,
+              [...REVOKED_ROLES],
+              [...SCREEN_KEYS],
+            );
+            assert.deepEqual(targetAfter, [], "nenhum grant alvo sobrevive");
+            const unrelatedAfter = await tx.$queryRawUnsafe<Array<{ role: string }>>(
+              `SELECT r.key AS role FROM role_permissions rp
+                JOIN roles r ON r.id = rp.role_id JOIN permissions p ON p.id = rp.permission_id
+               WHERE r.tenant_id IS NULL AND r.key = ANY($1::text[]) AND p.key = $2 ORDER BY 1`,
+              [...REVOKED_ROLES],
+              UNRELATED_KEY,
+            );
+            assert.deepEqual(unrelatedAfter.map((row) => row.role), [...REVOKED_ROLES].sort());
 
-        await tx.$executeRawUnsafe("DELETE FROM permissions WHERE key = $1", UNRELATED_KEY);
+            await tx.$executeRawUnsafe("DELETE FROM permissions WHERE key = $1", UNRELATED_KEY);
+          });
+
+          const tenant = await new PrismaCoreSaasStore(db).createTenant({
+            name: `Frota SEG ${randomUUID()}`,
+          });
+          createdTenantId = tenant.id;
+          assert.deepEqual(tenant.modules, [], "organizacao importada nasce sem vehicles e telemetry");
+          const persisted = await db.tenant.findUniqueOrThrow({ where: { id: tenant.id }, select: { modules: true } });
+          assert.deepEqual(persisted.modules, []);
+        } finally {
+          if (createdTenantId) {
+            await db.$transaction([
+              db.auditLog.deleteMany({ where: { tenant_id: createdTenantId } }),
+              db.tenant.delete({ where: { id: createdTenantId } }),
+            ]);
+          }
+          await dropDisposableGlobalRoles(db, createdRoleIds);
+        }
       });
-
-      const tenant = await new PrismaCoreSaasStore(db).createTenant({
-        name: `Frota SEG ${randomUUID()}`,
-      });
-      createdTenantId = tenant.id;
-      assert.deepEqual(tenant.modules, [], "organizacao importada nasce sem vehicles e telemetry");
-      const persisted = await db.tenant.findUniqueOrThrow({ where: { id: tenant.id }, select: { modules: true } });
-      assert.deepEqual(persisted.modules, []);
     } finally {
-      if (createdTenantId) {
-        await db.$transaction([
-          db.auditLog.deleteMany({ where: { tenant_id: createdTenantId } }),
-          db.tenant.delete({ where: { id: createdTenantId } }),
-        ]);
-      }
-      await dropDisposableGlobalRoles(db, createdRoleIds);
       await db.$disconnect();
     }
   });

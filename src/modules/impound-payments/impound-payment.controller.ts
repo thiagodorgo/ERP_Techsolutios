@@ -4,7 +4,7 @@ import { TenantRowsLeakError } from "../../database/rls.js";
 import { recordRequestAuditBestEffort } from "../core-saas/audit/audit-request-context.js";
 import { requireTenantContext } from "../core-saas/middleware/rbac.middleware.js";
 import { readRouteParam } from "../core-saas/routes/http.js";
-import { toImpoundPaymentIntentDto } from "./impound-payment.dto.js";
+import { toHeldPaymentDto, toImpoundPaymentIntentDto, toOnlineFactsDto } from "./impound-payment.dto.js";
 import type { ImpoundPaymentService } from "./impound-payment.service.js";
 import { ImpoundPaymentError } from "./impound-payment.types.js";
 
@@ -38,8 +38,24 @@ export class ImpoundPaymentController {
 
   async list(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
-    const intents = await guarded(() => service.list(actor, readRouteParam(request.params.processId)));
-    return { body: { data: intents.map(toImpoundPaymentIntentDto) } };
+    const items = await guarded(() => service.listWithFacts(actor, readRouteParam(request.params.processId)));
+    return { body: { data: items.map(({ intent, facts }) => ({
+      ...toImpoundPaymentIntentDto(intent), facts: toOnlineFactsDto(facts),
+    })) } };
+  }
+
+  async listHeld(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    const { items, ...pagination } = await guarded(() => service.listHeld(actor, request.query));
+    return { body: { data: items.map(toHeldPaymentDto), pagination } };
+  }
+
+  async applyHeld(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    const receipt = await guarded(() => service.applyHeld(
+      actor, readRouteParam(request.params.id), readRouteParam(request.params.intentId), request.body,
+    ));
+    return { body: { data: { receipt } } };
   }
 
   private async resolveServiceWithActor(request: Request) {

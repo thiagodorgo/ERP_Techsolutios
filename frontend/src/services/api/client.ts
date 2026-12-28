@@ -240,6 +240,8 @@ type RequestOptions = {
   permissions?: string[];
   /** `false`: o 401 é a resposta da própria ação (senha ou código errados), sem renovar a sessão nem repetir o pedido. */
   retryOnUnauthorized?: boolean;
+  /** Cancela a leitura em voo (atualização periódica que perdeu a vez ou troca de organização). */
+  signal?: AbortSignal;
 };
 
 export async function apiRequest<T>(path: string, options: RequestOptions = {}): Promise<T> {
@@ -251,6 +253,7 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
       ...buildAuthHeaders(options, forceStoredToken),
     },
     body: options.body ? JSON.stringify(options.body) : undefined,
+    signal: options.signal,
   }));
 
   if (!response.ok) throw await buildApiError(response, call);

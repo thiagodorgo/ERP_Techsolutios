@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 
-import { PhotoGallery } from "../../processes/components/InspectionPhotosPanel";
-import type { InspectionPhotoItem } from "../../processes/processes.types";
+import { PhotoGallery, type GalleryPhoto } from "../../processes/components/InspectionPhotosPanel";
 import { useInspectionPhoto } from "../../processes/useInspectionPhoto";
 import { EVENT_LABELS, formatInstantDate, formatInstantDateTime, isAccessRefusal } from "../presentations.adapter";
 import { fetchPresentationHistory, fetchRepairPhotos } from "../presentations.service";
@@ -62,9 +61,10 @@ function Events({ item, context, onRefused }: Props) {
   );
 }
 
-const asGalleryPhoto = (photo: RepairPhoto): InspectionPhotoItem => ({
-  id: photo.id, stage: "REPAIRS", position: null, set: "REPAIRS", fileUrl: photo.fileUrl, status: "stored",
-  createdAt: photo.createdAt ?? "", uploadedByName: photo.uploadedByName, duplicate: false,
+const repairLabel = (index: number) => `Foto ${index + 1}`;
+const asGalleryPhoto = (photo: RepairPhoto, index: number): GalleryPhoto => ({
+  id: photo.id, fileUrl: photo.fileUrl, label: repairLabel(index), stageLabel: "Reparo", side: null,
+  note: `${formatInstantDateTime(photo.createdAt)} · ${photo.uploadedByName ?? "Autor não identificado"}`,
 });
 
 function Thumb({ photo, context }: { readonly photo: RepairPhoto; readonly context: PresentationsApiContext }) {
@@ -89,11 +89,11 @@ function Photos({ item, context, onRefused }: Props) {
       {load.status === "error" ? <Failure message="Não foi possível carregar as fotos." onRetry={retry} /> : null}
       {load.status === "ready" && photos.length === 0 ? <p className="pat-ab-detail-note">Nenhuma foto de reparo enviada.</p> : null}
       {photos.length > 0 ? (
-        <div className="inspection-photos__gallery-thumbs">
+        <div className="inspection-photos__thumbs">
           {photos.map((photo, index) => (
             <button key={photo.id} type="button" aria-label={`Abrir foto do reparo ${index + 1}`} onClick={() => setOpenId(photo.id)}>
               <Thumb photo={photo} context={context} />
-              <span>{formatInstantDateTime(photo.createdAt)}</span>
+              <span className="inspection-photos__caption">{repairLabel(index)}</span>
             </button>
           ))}
         </div>

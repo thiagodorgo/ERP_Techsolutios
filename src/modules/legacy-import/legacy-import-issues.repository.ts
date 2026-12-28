@@ -19,6 +19,7 @@ export type LegacyImportIssueSummary = {
   readonly total: number;
   readonly byCode: readonly { readonly issueCode: string; readonly count: number }[];
   readonly unidentifiedVehicles: number;
+  readonly lastLoad: { readonly batchId: string; readonly processes: number; readonly waiting: number; readonly excluded: number } | null;
 };
 
 export type ResolveLegacyImportIssueInput = {
@@ -48,6 +49,7 @@ export class LegacyImportIssueRepositoryError extends Error {
     | "issue_already_decided"
     | "money_unexplained_cannot_be_accepted"
     | "payouts_reconcile_required"
+    | "test_recipient_decision_pending"
     | "payout_profile_missing"
     | "payout_profile_yard_unresolved") {
     super(reason);
@@ -78,5 +80,6 @@ export async function assertLegacyImportIssuePayoutGate(
   const requiresProfile = PAYOUT_PROFILE_GATED_ISSUE_CODES.includes(issueCode);
   if (!requiresProfile && !PAYOUT_PERMISSION_GATED_ISSUE_CODES.includes(issueCode)) return;
   if (!canReconcilePayouts) throw new LegacyImportIssueRepositoryError("payouts_reconcile_required");
+  if (issueCode === "M05_E02") throw new LegacyImportIssueRepositoryError("test_recipient_decision_pending");
   if (requiresProfile && !(await hasValidActiveProfile())) throw new LegacyImportIssueRepositoryError("payout_profile_missing");
 }

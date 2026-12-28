@@ -139,7 +139,7 @@ Widget _app({
         schemaVersion: 'v1',
         status: MobileChecklistRunStatus.inProgress,
         kind: kind,
-        executedByUserId: 'u-partes',
+        executedByUserId: _session.user.userId,
         startedAt: DateTime.utc(2026, 12, 25),
         syncStatus: SyncStatus.synced,
         answers: const {},

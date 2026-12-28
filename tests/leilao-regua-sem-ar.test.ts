@@ -8,7 +8,7 @@ import { InMemoryAuctionEventRepository, type AuctionRepository } from "../src/m
 import { AuctionEventService, AuctionService, type AuctionEligibilityCandidateData } from "../src/modules/auction/auction.service.js";
 import type { ProcessNotification } from "../src/modules/impound/impound.notifications.types.js";
 
-import type { AuctionStateSnapshot } from "../src/modules/auction/auction.types.js";
+import { AuctionLotsNotEligibleError, type AuctionStateSnapshot } from "../src/modules/auction/auction.types.js";
 import type { AccrueProcessResult, ReleaseChargeState } from "../src/modules/charging/charge.types.js";
 import { getMemoryUserAccessScopeStoreForTests } from "../src/modules/core-saas/services/user-access-scope.service.js";
 import type { ImpoundRepository } from "../src/modules/impound/impound.repository.js";
@@ -109,7 +109,15 @@ for (const enabled of [true, false]) {
       assert.deepEqual(item.reasons, ["owner_notice_missing"], row.notifications[0]?.channel ?? row.notifications[0]?.status);
       assert.equal(item.eligible, false);
     }
-    await assert.rejects(service.addLots(actor, event.id, { process_ids: [cases[0].processId] }), /owner_notice_missing/);
+    const processIds = cases.map((row) => row.processId);
+    await assert.rejects(service.addLots(actor, event.id, { process_ids: processIds }), (error: unknown) => {
+      assert.ok(error instanceof AuctionLotsNotEligibleError);
+      assert.equal(error.statusCode, 422);
+      assert.equal(error.reason, "process_not_eligible");
+      assert.deepEqual(error.items, processIds.map((process_id) => ({ process_id, reasons: ["owner_notice_missing"] })));
+      return true;
+    });
+    assert.deepEqual((await service.listLots(actor, event.id, {})).items, []);
   });
 
   test(`regua: data do AR prevalece sobre a entrada (chave ${enabled})`, async (t) => {

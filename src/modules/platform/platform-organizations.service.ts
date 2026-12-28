@@ -47,8 +47,8 @@ export class PlatformOrganizationsService {
     const groups = await this.groups.listGroups();
     const byTenant = new Map<string, OrganizationGroupRef>();
     for (const group of groups) {
-      const detail = await this.groups.getGroup(group.id);
-      for (const member of detail.members) byTenant.set(member.tenantId, { id: group.id, name: group.name });
+      const detail = await this.groupIfPresent(group.id);
+      for (const member of detail?.members ?? []) byTenant.set(member.tenantId, { id: group.id, name: group.name });
     }
     const result: PlatformOrganization[] = [];
     for (const row of await this.organizations.list()) result.push(await this.toOrganization(row, byTenant.get(row.id) ?? null));
@@ -60,7 +60,7 @@ export class PlatformOrganizationsService {
     const organizationName = input.name.trim();
     if (!organizationName) throw new CoreSaasError(400, "BAD_REQUEST", "invalid_field", "name is required.");
     const newGroupName = "name" in input.group ? normalizeGroupName(input.group.name) : null;
-    if (newGroupName !== null && !input.admin) throw firstAccountRequired();
+    if (!input.admin) throw firstAccountRequired();
     if (newGroupName !== null) await this.groups.assertNameAvailable(newGroupName);
     const existingGroup = "id" in input.group ? await this.requireGroup(input.group.id) : null;
     await this.assertOrganizationNameAvailable(existingGroup, organizationName);
@@ -169,7 +169,8 @@ export class PlatformOrganizationsService {
     const row = await this.requireTenant(id); this.assertNotPlatform(row);
     if (row.status !== "active") throw new CoreSaasError(400, "BAD_REQUEST", "inactive_tenant", "Organization is not active.");
     if (!this.core) throw new CoreSaasError(503, "SERVICE_UNAVAILABLE", "core_saas_unavailable", "Core SaaS is unavailable.");
-    const user = await this.core.createUser({ tenantId: id, name: input.name, email: input.email, roles: ["tenant_admin"], actorUserId, ...this.firstManager(actorUserId) });
+    if (input.accessScope !== "ORGANIZATION") throw new CoreSaasError(422, "UNPROCESSABLE_ENTITY", "access_scope_required", "Selecione empresa inteira.");
+    const user = await this.core.createUser({ tenantId: id, name: input.name, email: input.email, roles: ["tenant_admin"], actorUserId, platformActorUserId: actorUserId, scopes: [{ scopeType: "ORGANIZATION", resourceId: null }] });
     const access = await this.groups.nominateIfFirst(row.id, user.id, actorUserId);
     const base = { user: { id: user.id, name: user.name, email: user.email }, ...(access ? { access } : {}) };
     if (user.temporaryPassword === undefined) return base;
@@ -177,8 +178,7 @@ export class PlatformOrganizationsService {
     return { ...base, invitation: invited.invitation, ...(invited.temporaryPassword ? { temporaryPassword: invited.temporaryPassword } : {}) };
   }
 
-  // B-SEG-ADMIN-ESCOPO — os dois caminhos do console pedem o alcance do primeiro gestor; o store só o grava se a
-  // organização ainda não tiver ninguém ativo com alcance total. O ator da plataforma segue para a auditoria.
+  // B-SEG-ADMIN-ESCOPO — o cadastro inicial conserva o bootstrap do primeiro gestor.
   private firstManager(platformActorUserId: string) { return { firstManagerScope: "organization", platformActorUserId } as const; }
   private async createRecord(name: string, group: { readonly id: string } | null, actorUserId: string) { try { return await this.organizations.create({ name, group, actorUserId }); } catch (error) { throw translate(error); } }
   private async requireTenant(id: string) { const row = await this.organizations.findById(id); if (!row) throw new CoreSaasError(404, "NOT_FOUND", "platform_tenant_not_found", "Platform tenant not found."); return row; }
@@ -189,15 +189,19 @@ export class PlatformOrganizationsService {
   private async runOptional<T>(value: T | undefined, run: () => Promise<void>): Promise<ProvisioningStep> { if (value === undefined) return { status: "skipped" }; try { await run(); return { status: "done" }; } catch (error) { return failed(error); } }
   private async groupOf(id: string): Promise<GroupDetail | null> {
     for (const group of await this.groups.listGroups()) {
-      try {
-        const detail = await this.groups.getGroup(group.id);
-        if (detail.members.some((member) => member.tenantId === id)) return detail;
-      } catch (error) {
-        // O grupo pode ter sido excluído depois de entrar na lista.
-        if (!(error instanceof SubscriptionBillingError && error.reason === "group_not_found")) throw error;
-      }
+      const detail = await this.groupIfPresent(group.id);
+      if (detail?.members.some((member) => member.tenantId === id)) return detail;
     }
     return null;
+  }
+  // O grupo pode ter sido excluído depois de entrar na lista; as demais falhas sobem.
+  private async groupIfPresent(id: string): Promise<GroupDetail | null> {
+    try {
+      return await this.groups.getGroup(id);
+    } catch (error) {
+      if (error instanceof SubscriptionBillingError && error.reason === "group_not_found") return null;
+      throw error;
+    }
   }
   private async toOrganization(row: PlatformOrganizationRecord, knownGroup?: OrganizationGroupRef | null): Promise<PlatformOrganization> {
     const group = knownGroup === undefined ? await this.groupOf(row.id) : knownGroup;

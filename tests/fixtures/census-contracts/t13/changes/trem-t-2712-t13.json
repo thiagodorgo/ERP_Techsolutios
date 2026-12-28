@@ -1,0 +1,28 @@
+{
+  "schemaVersion": 1,
+  "id": "trem-t-2712-t13",
+  "reason": "Acessos autorizados dos vagões do trem T de 28/12.",
+  "decisionRef": "D-DONO-2612-ACESSOS-BANCO-62-E-DELEGACAO",
+  "operations": [
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/financial-yard-stamps/financial-yard-stamp.service.ts\tFinancialYardStampService.listPending\ttx\tRAW-SQL($queryRaw) OPACO\t?\tPARAMETRO(tx de callback de withBudget)\t×1",
+      "reason": "CARIMBO: as três contagens de lançamentos sem pátio (títulos, lançamentos e cheques) viraram uma leitura só, de tabelas de lista fechada; cada parte fixa a organização, depois da exigência de alcance da organização inteira. Autorizado em 28/12."
+    },
+    {
+      "kind": "remove",
+      "key": "L1\tsrc/modules/financial-yard-stamps/financial-yard-stamp.service.ts\tFinancialYardStampService.listPending\ttx\tRAW-SQL($queryRaw)\tcheques\tPARAMETRO(tx de callback de withBudget)\t×1",
+      "reason": "CARIMBO: leitura absorvida pela consulta única acima."
+    },
+    {
+      "kind": "remove",
+      "key": "L1\tsrc/modules/financial-yard-stamps/financial-yard-stamp.service.ts\tFinancialYardStampService.listPending\ttx\tRAW-SQL($queryRaw)\tfinancial_entries\tPARAMETRO(tx de callback de withBudget)\t×1",
+      "reason": "CARIMBO: leitura absorvida pela consulta única acima."
+    },
+    {
+      "kind": "remove",
+      "key": "L1\tsrc/modules/financial-yard-stamps/financial-yard-stamp.service.ts\tFinancialYardStampService.listPending\ttx\tRAW-SQL($queryRaw)\tfinancial_titles\tPARAMETRO(tx de callback de withBudget)\t×1",
+      "reason": "CARIMBO: leitura absorvida pela consulta única acima."
+    }
+  ]
+}

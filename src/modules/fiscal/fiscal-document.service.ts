@@ -38,6 +38,7 @@ import {
 import { refreshNextFiscalDocument, type FiscalStatusJobResult } from "./fiscal-status.jobs.js";
 import { resolveStalledNfseCancel, type FiscalCancelJobResult } from "./fiscal-cancel.jobs.js";
 import { ClosedNfseIssuer, NfseDispatchClosedError, type NfseIssueRequest, type NfseIssuerPort, type NfseStatusResult, type NfseStatusTarget } from "./nfse-issuer.port.js";
+import { applyFiscalCancellationStatus } from "./providers/national/national-nfse.contract.js";
 import {
   FISCAL_DOCUMENT_STATUSES,
   FiscalDocumentError,
@@ -359,14 +360,7 @@ export class FiscalDocumentService {
       throw new FiscalDocumentError(422, "FISCAL_DOCUMENT_INVALID_STATE", "refresh_invalid_state", "A confirmed fiscal document can only be refreshed to cancelled.");
     }
     if (document.status === "CANCELLING") {
-      switch (providerStatus.kind) {
-        case "processing": return keepCurrentFiscalStatus(document);
-        case "confirmed":
-        case "cancelled": return { ...document, status: "CANCELLED", cancelledAt: now, updatedAt: now };
-        case "cancel_refused": return { ...document, status: "CONFIRMED", cancelFailureCode: providerStatus.code, updatedAt: now };
-        case "rejected": return { ...document, status: "CONFIRMED", cancelFailureCode: providerStatus.code ?? "cancel_refused", updatedAt: now };
-        case "other": return { ...document, failureCode: providerStatus.text, updatedAt: now };
-      }
+      return applyFiscalCancellationStatus(document, providerStatus, now);
     }
     switch (providerStatus.kind) {
       case "processing": return keepCurrentFiscalStatus(document);

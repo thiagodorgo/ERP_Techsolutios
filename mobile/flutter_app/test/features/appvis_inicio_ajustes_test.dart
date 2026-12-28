@@ -30,7 +30,7 @@ const _session = BootstrapSession(
   permissions: PermissionSet({
     'work_orders:read',
     'work_orders:status',
-    'expense_report:create',
+    'expense_report:read',
   }),
   user: AuthenticatedUser(
     userId: 'u1',

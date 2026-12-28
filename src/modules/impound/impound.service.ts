@@ -184,6 +184,7 @@ import {
   parseStatus,
   readOptionalBoolean,
 } from "./impound.validators.js";
+import { RECEPTION_DOCUMENT_TYPES } from "./reception-documents.rules.js";
 
 export type InspectionView = {
   readonly inspection: IntakeInspection;
@@ -325,6 +326,9 @@ function statusesForQueue(queue: ImpoundQueue): readonly ImpoundStatus[] {
       return ["RELEASED_BY_COURT"];
     case "auction":
       return AUCTION_FUNNEL_STATUSES;
+    // FP-5a — "receber" termina em ACTIVE_CUSTODY; até lá o veículo entregue continua à vista do operador do pátio.
+    case "awaiting_receipt":
+      return ["IN_REMOVAL", "RECEPTION"];
   }
 }
 
@@ -547,6 +551,17 @@ function voidChargePermissionError(): ImpoundError {
   return new ImpoundError(403, "IMPOUND_FORBIDDEN", "void_charge_permission_required", "Este processo tem cobrança. Anulá-lo exige também a permissão de lançar ajuste de cobrança.");
 }
 
+// B-LEG-M10-03 (03a-B) — o limite das opções de vínculo é 1..50 (plano EM-B.3.3), não o 1..100 da lista geral;
+// ausente = o teto. Fora da faixa → o mesmo contrato de erro do parseLimit vigente (invalid_limit).
+function parseServiceOrderLinkOptionsLimit(value: unknown): number {
+  if (value === undefined || value === null || value === "") return 50;
+  const parsed = Number.parseInt(String(value), 10);
+  if (!Number.isInteger(parsed) || parsed < 1 || parsed > 50) {
+    throw new ImpoundError(400, "IMPOUND_FILTER_INVALID", "invalid_limit", "limit must be between 1 and 50.");
+  }
+  return parsed;
+}
+
 export class ImpoundService {
   // occupancy é OPCIONAL: em PR-05 assignSpot é exercitado por teste com o OccupancyService de memória; o wire
   // HTTP (autoridade/impound dirige a alocação) é PR-06.
@@ -674,6 +689,7 @@ export class ImpoundService {
       ...(restrictionType === undefined ? {} : { restrictionType }),
       ...(withoutActiveAuctionLot === undefined ? {} : { withoutActiveAuctionLot }),
       ...(personGap === undefined ? {} : { personGap }),
+      ...(queue === "awaiting_receipt" ? { delivered: true } : {}),
       ...(scope.organizationWide
         ? {}
         : {
@@ -1397,6 +1413,16 @@ export class ImpoundService {
       scope: await this.resolveScope(actor) });
   }
 
+  // B-LEG-M10-03 (03a-B) — opções de OS elegível: a mesma guarda (impound:update na rota) e o mesmo recorte do
+  // PUT; a projeção curta e a elegibilidade ficam no repositório (validateServiceOrderLink decide por candidata).
+  async listServiceOrderLinkOptions(actor: ImpoundActorContext, processId: string, query: RawRecord) {
+    const page = { limit: parseServiceOrderLinkOptionsLimit(query.limit), offset: parseOffset(query.offset) };
+    const result = await this.repository.listServiceOrderLinkOptions({ tenantId: actor.tenantId, actorId: actor.userId,
+      processId: parseRequiredUuid(processId, "processId"), search: parseSearch(query.search),
+      ...page, scope: await this.resolveScope(actor) });
+    return { ...result, ...page };
+  }
+
   async get(actor: ImpoundActorContext, processId: string): Promise<ImpoundProcess> {
     return this.withEntryBranchNames(actor.tenantId, (await this.getWithScope(actor, processId)).process);
   }
@@ -1471,6 +1497,33 @@ export class ImpoundService {
     if (!process || !scope || (!scope.organizationWide && !yardProcessInScope(process, toYardScopeFilter(scope)))) {
       throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "not_found", "Custody process was not found.");
     }
+  }
+
+  async readReceptionDocuments(actor: ImpoundActorContext, processId: string) {
+    return this.repository.readReceptionDocuments({
+      tenantId: actor.tenantId,
+      processId: parseRequiredUuid(processId, "processId"),
+      scope: await this.resolveScope(actor),
+    });
+  }
+
+  async confirmReceptionDocuments(actor: ImpoundActorContext, processId: string, body: Record<string, unknown>) {
+    this.assertPermission(actor, "impound:transition", "reception_documents_forbidden", "Confirmar a conferência exige permissão de transição.");
+    const { paper, version } = body;
+    if (!Array.isArray(paper) || paper.some((type) => !RECEPTION_DOCUMENT_TYPES.some((expected) => expected === type))) {
+      throw new ImpoundError(400, "IMPOUND_VALIDATION_ERROR", "invalid_reception_documents", "Informe os documentos em papel.", "paper");
+    }
+    if (typeof version !== "number" || !Number.isSafeInteger(version) || version < 0) {
+      throw new ImpoundError(400, "IMPOUND_VALIDATION_ERROR", "invalid_reception_documents_version", "Informe a versão da conferência.", "version");
+    }
+    return this.repository.confirmReceptionDocuments({
+      tenantId: actor.tenantId,
+      processId: parseRequiredUuid(processId, "processId"),
+      scope: await this.resolveScope(actor),
+      userId: actor.userId,
+      version,
+      paper: RECEPTION_DOCUMENT_TYPES.filter((type) => paper.includes(type)),
+    });
   }
 
   private async getWithScope(

@@ -158,6 +158,14 @@ export function assertStatusTransition(from: WorkOrderStatus, to: WorkOrderStatu
   );
 }
 
+/**
+ * FP-5a — a transição aceita `completed` sobre `completed` (reenvio, ou quem perdeu a corrida da conclusão). Só a primeira
+ * conclusão marca a hora e quem entregou; a repetição não remarca.
+ */
+export function isFirstCompletion(input: { readonly status: WorkOrderStatus; readonly expectedStatus: WorkOrderStatus }): boolean {
+  return input.status === "completed" && input.expectedStatus !== "completed";
+}
+
 export function parseOptionalDate(value: unknown, field: string): Date | undefined {
   if (value === undefined || value === null || value === "") return undefined;
   const date = value instanceof Date ? value : new Date(String(value));

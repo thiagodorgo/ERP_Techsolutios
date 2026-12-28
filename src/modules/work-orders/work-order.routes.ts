@@ -9,6 +9,7 @@ import { handleAsyncRoute } from "../core-saas/routes/http.js";
 import { sendVerifiedFile } from "../evidence/serve-verified-file.js";
 import { ApprovalController } from "./approval.controller.js";
 import { WorkOrderController, type WorkOrderServiceResolver } from "./work-order.controller.js";
+import { createFieldVehicleQrHandler } from "./work-order-field-qr.js";
 import { createDefaultWorkOrderService } from "./work-order.service.js";
 import type { UserNameResolver } from "../core-saas/users/user-name-resolver.js";
 import { WorkOrderAttachmentController } from "./work-order-attachment.controller.js";
@@ -118,6 +119,11 @@ export function createWorkOrderRouter(
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.create(request));
     }),
+  );
+
+  router.post(
+    "/work-orders/field-vehicle/resolve-qr",
+    createFieldVehicleQrHandler(resolveService, WORK_ORDER_PERMISSIONS.read),
   );
 
   // B-REQUISITOS-DE-CRIACAO — quem cria a OS e quem aprova o orçamento (que também a cria) escolhem o pátio.

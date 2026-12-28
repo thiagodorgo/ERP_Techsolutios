@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/leg-m05-01-tax-profile-db.test.ts",
+  "destination": "postgres",
+  "reason": "A seleção de perfil fiscal usa os vínculos persistentes do pátio."
+}

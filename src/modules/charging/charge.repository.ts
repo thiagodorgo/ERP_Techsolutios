@@ -1462,6 +1462,20 @@ type MemoryPaymentReceipt = OnlinePaymentReceipt & { tenantId: string };
 const memoryPaymentReceipts = new WeakMap<InMemoryOnlineIngressStore, Map<string, MemoryPaymentReceipt>>();
 const memoryPaymentTrail = new WeakMap<InMemoryOnlineIngressStore, Map<string, OnlinePaymentTrail[]>>();
 
+// O consumidor já detém o mutex da unidade financeira durante esta leitura.
+export async function hasPendingOnlineReversalInMemory(tenantId: string, processId: string): Promise<boolean> {
+  const receipts = memoryPaymentReceipts.get(memoryOnlineIngressStore);
+  if (!receipts?.size) return false;
+  const { getMemoryImpoundPaymentRepositoryForTests } = await import("../impound-payments/impound-payment.service.js");
+  const intents = await getMemoryImpoundPaymentRepositoryForTests().listByProcess(tenantId, processId);
+  const intentIds = new Set(intents.map(intent => intent.id));
+  for (const receipt of receipts.values()) {
+    if (receipt.tenantId === tenantId && intentIds.has(receipt.intentId)
+      && (receipt.pendingCode !== null || (receipt.disputeId && !receipt.disputeResult))) return true;
+  }
+  return false;
+}
+
 export function createMemorySettlementUnitRunner(
   charges: InMemoryChargeRepository,
   impound: Pick<InMemoryImpoundRepository, "findProcessById" | "undoReleasedInYard" | "hasOpenReturn" | "withReentryOriginLock"> & Partial<Pick<InMemoryImpoundRepository, "captureOnlineSettlementState">>,

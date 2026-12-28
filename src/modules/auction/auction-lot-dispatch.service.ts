@@ -13,7 +13,13 @@ import { AuctionError } from "./auction.types.js";
 import { parseRequiredUuid } from "./auction.validators.js";
 import { AuctionLotDispatchPackageOutdatedError, type AuctionLotDispatchRepository } from "./auction-lot-dispatch.repository.js";
 import { canAccessLotVehicles, lotDispatchNotFound } from "./auction-lot-dispatch.scope.js";
-import { auctioneerNotFound, type ScopedAuctionLotDispatchListItem } from "./auction-lot-dispatch.types.js";
+import {
+  assertDispatchAuctioneerActive,
+  assertLotDispatchSendStatus,
+  auctioneerNotFound,
+  lotDispatchNotReady,
+  type ScopedAuctionLotDispatchListItem,
+} from "./auction-lot-dispatch.types.js";
 import { issueLotLink } from "./auction-lot-link.js";
 import { buildLotMail, type LotMail } from "./auction-lot-mailer.js";
 import { randomUUID } from "node:crypto";
@@ -78,6 +84,7 @@ export class AuctionLotDispatchService {
       },
     }, actor.tenantId);
     if (!canReadBranchResource({ ...readable, includesGlobal: true }, auctioneer.branchId)) throw auctioneerNotFound();
+    assertDispatchAuctioneerActive(auctioneer.status);
     if (!auctioneer.email) throw new AuctionError(422, "AUCTIONEER_EMAIL_MISSING", "auctioneer_email_missing", "The official auctioneer has no contact email.");
 
     try {
@@ -87,7 +94,7 @@ export class AuctionLotDispatchService {
         scope,
         eventId: id,
         auctioneerId,
-        auctioneerSnapshot: { branchId: auctioneer.branchId, status: auctioneer.status },
+        auctioneerSnapshot: { branchId: auctioneer.branchId },
         recipientEmail: auctioneer.email,
         actorId: actor.userId,
       });
@@ -130,7 +137,8 @@ export class AuctionLotDispatchService {
     const dispatch = await this.repository.findDispatch(actor.tenantId, parsedEventId, parsedDispatchId);
     if (!dispatch || !canAccessScopedResource(scope, { branchId: dispatch.eventBranchId })) throw lotDispatchNotFound();
     assertDispatchInScope(scope, dispatch);
-    if (!dispatch.artifactRef) throw new AuctionError(409, "LOT_DISPATCH_NOT_READY", "lot_dispatch_not_ready", "Lot package is not ready.");
+    assertLotDispatchSendStatus(dispatch.status, resend);
+    if (!dispatch.artifactRef) throw lotDispatchNotReady();
 
     const ccEmails = [...new Set((await this.repository.listAuthorizedCopyEmails(actor.tenantId, dispatch.branchId)).map((email) => email.toLowerCase()))].sort();
     const frozen = { managerEmail: ccEmails[0] ?? "" };

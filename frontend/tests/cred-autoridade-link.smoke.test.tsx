@@ -212,3 +212,26 @@ test("CRED-LINK-18 credencial antiga sem telefone e e-mail mostra traço e pede 
   button("Enviar link de nova senha");
   await unmount();
 });
+
+test("foto: gestor liga e desliga e sem gestão o interruptor não aparece", async () => {
+  credentials = [credential("foto1", "Agente foto")];
+  const unmount = await mount();
+  await openRow("Agente foto");
+  const toggle = () => one((el) => el.localName === "input" && el.getAttribute("role") === "switch", "interruptor de foto");
+  assert.equal(propsOf(toggle()).checked, false);
+  for (const next of [true, false]) {
+    answers = [() => { credentials = [credential("foto1", "Agente foto", { canUploadPhotos: next })]; return reply(200, { data: credentials[0] }); }];
+    await act(async () => (propsOf(toggle()).onChange as () => void)());
+    await settle();
+    assert.equal(propsOf(toggle()).checked, next);
+  }
+  assert.deepEqual(posts, [
+    { path: "/authority-credentials/foto1/photo-upload", body: { can_upload_photos: true } },
+    { path: "/authority-credentials/foto1/photo-upload", body: { can_upload_photos: false } },
+  ]);
+  await unmount();
+  const denied = await mount(["yard:read"]);
+  assert.equal(find((el) => el.localName === "input" && el.getAttribute("role") === "switch"), undefined);
+  assert.ok(!reads.includes("/authority-credentials"));
+  await denied();
+});

@@ -221,11 +221,13 @@ test("documento: recibo de pagamento é adiado até a quitação (M03-04) — PA
 test("documento: termo do arrematante SEM rodada SOLD é recusado (409 auction_not_sold)", async () => {
   const { service, repository } = setup();
   const tenant = await actor();
+  // B-LEG-M06-06: com as duas chaves o portão passa e a precondição do ato (rodada SOLD) decide o 409.
+  const authorized = await actorOn(tenant.tenantId, [...tenant.permissions, ...COMMITMENT_KEYS]);
   const processId = randomUUID();
   repository.registerProcessForTests(tenant.tenantId, processId);
 
   await assert.rejects(
-    service.createDocument(tenant, processId, { documentType: "AUCTION_COMMITMENT_TERM", title: "Termo de compromisso do arrematante" }),
+    service.createDocument(authorized, processId, { documentType: "AUCTION_COMMITMENT_TERM", title: "Termo de compromisso do arrematante" }),
     (error: unknown) => error instanceof ImpoundDocumentError && error.statusCode === 409 && error.reason === "auction_not_sold",
   );
 });
@@ -233,11 +235,12 @@ test("documento: termo do arrematante SEM rodada SOLD é recusado (409 auction_n
 test("documento: termo do arrematante deriva winnerRef/soldAmount do servidor (cliente não injeta)", async () => {
   const { service, repository } = setup();
   const tenant = await actor();
+  const authorized = await actorOn(tenant.tenantId, [...tenant.permissions, ...COMMITMENT_KEYS]);
   const processId = randomUUID();
   repository.registerProcessForTests(tenant.tenantId, processId);
   repository.registerEffectiveSaleForTests(tenant.tenantId, processId, effectiveSale());
 
-  const created = await service.createDocument(tenant, processId, {
+  const created = await service.createDocument(authorized, processId, {
     documentType: "AUCTION_COMMITMENT_TERM",
     title: "Termo de compromisso do arrematante",
     payload: { winnerRef: "FALSO", soldAmount: "0.01" },
@@ -340,4 +343,268 @@ test("QR: processo de outra organização vira 404 (nunca vaza existência)", as
     service.resolveQrCode(tenantB, code),
     (error: unknown) => error instanceof ImpoundDocumentError && error.statusCode === 404 && error.reason === "qr_process_not_found",
   );
+});
+
+// ── B-LEG-M06-06 (06b) — termo de compromisso do arrematante: porta de duas chaves ──────────────────────────
+// T-BDB05-COMPROMISSO (prova em memória do portão e do zero-efeito; a prova HTTP/banco das trilhas (a)/(b) e da
+// falha de gravação vive em tests/b-leg-m06-06-document-version-db.test.ts). D-DONO-2712-TERMOS-LEILAO + E-03:
+// o conteúdo integral (winnerRef + soldAmount) exige parties:read_personal E reports:money:read, além do recorte
+// do pátio (F06, pré-existente). M-COMPROMISSO-ALCADA morre nos casos "cada chave ausente" abaixo.
+
+const COMMITMENT_KEYS = ["parties:read_personal", "reports:money:read"];
+
+async function actorOn(tenantId: string, permissions: readonly string[]): Promise<ImpoundActorContext> {
+  const user: ImpoundActorContext = { tenantId, userId: randomUUID(), roles: ["manager"], permissions: [...permissions] };
+  await getMemoryUserAccessScopeStoreForTests().replace({
+    tenantId: user.tenantId, userId: user.userId, actorUserId: user.userId,
+    scopes: [{ scopeType: "ORGANIZATION", resourceId: null }],
+  });
+  return user;
+}
+
+async function seedCommitmentProcess(repository: InMemoryImpoundDocumentRepository, tenantId: string) {
+  const processId = randomUUID();
+  repository.registerProcessForTests(tenantId, processId);
+  repository.registerEffectiveSaleForTests(tenantId, processId, effectiveSale());
+  const seeded = await repository.createDocument({
+    tenantId, processId, documentType: "AUCTION_COMMITMENT_TERM",
+    title: "Termo de compromisso do arrematante",
+    payload: { winnerRef: "ARR-001", soldAmount: "1500.00", roundNumber: 1 },
+    issuedBy: randomUUID(),
+  });
+  return { processId, documentId: seeded.documentId };
+}
+
+const is403Compromisso = (error: unknown) =>
+  error instanceof ImpoundDocumentError && error.statusCode === 403 && error.reason === "commitment_term_permission_required";
+
+for (const porta of ["coleção", "histórico"] as const) {
+  test(`G1: ${porta} audita cada versão de rodadas com e sem vínculo`, async () => {
+    const { service, repository } = setup();
+    const base = await actor();
+    const authorized = await actorOn(base.tenantId, [...base.permissions, ...COMMITMENT_KEYS]);
+    const { processId, documentId } = await seedCommitmentProcess(repository, base.tenantId);
+    const partyId = randomUUID();
+    repository.registerPickupAuthorizationForTests(base.tenantId, processId, 2, partyId);
+    await repository.createDocumentVersion({
+      tenantId: base.tenantId, processId, documentId, documentType: "AUCTION_COMMITMENT_TERM",
+      title: "Compromisso", reason: "Nova rodada", issuedBy: base.userId,
+      payload: { winnerRef: "ARR-002", soldAmount: "2000.00", roundNumber: 2 },
+    }, 2);
+    const rows = porta === "coleção"
+      ? await service.listDocuments(authorized, processId)
+      : await service.listDocumentVersions(authorized, processId, documentId);
+    assert.deepEqual(rows.map((row) => row.payload.roundNumber), [2, 1]);
+    assert.equal(repository.countDataAccessLogsForTests(), 1);
+    assert.equal(repository.dataAccessLogEntriesForTests()[0].partyId, partyId);
+    assert.equal(repository.countActAuditLogsForTests(), 1, "rodada sem autorização deve ter trilha de ato");
+    const audit = repository.actAuditLogEntriesForTests()[0];
+    assert.equal(audit.entityId, documentId);
+    assert.deepEqual(audit.metadata, { processId, purpose: "read" });
+  });
+}
+
+test("B-LEG-M06-06 T-BDB05-COMPROMISSO: leitura sem as duas chaves não abre o conteúdo (403 na cabeça/histórico, metadados seguros na coleção)", async () => {
+  const { service, repository } = setup();
+  const base = await actor();
+  const { processId, documentId } = await seedCommitmentProcess(repository, base.tenantId);
+  const variantes = [
+    [...base.permissions],                                   // nenhuma das duas chaves
+    [...base.permissions, "parties:read_personal"],          // só dados pessoais: falta o valor
+    [...base.permissions, "reports:money:read"],             // só valor: falta dados pessoais
+  ];
+  for (const permissions of variantes) {
+    const denied = await actorOn(base.tenantId, permissions);
+    await assert.rejects(
+      service.getDocument(denied, processId, documentId),
+      (error: unknown) => is403Compromisso(error),
+    );
+    await assert.rejects(
+      service.listDocumentVersions(denied, processId, documentId),
+      (error: unknown) => is403Compromisso(error),
+    );
+    const listed = await service.listDocuments(denied, processId);
+    assert.deepEqual(listed[0].payload, {}, "coleção sem as duas chaves devolve metadados seguros (sem winnerRef/soldAmount)");
+    assert.equal(repository.countDataAccessLogsForTests(), 0, "recusa não grava trilha");
+  }
+});
+
+test("B-LEG-M06-06 T-BDB05-COMPROMISSO: escrita sem as duas chaves é recusada antes do primeiro efeito (zero versão, zero impressão, zero trilha)", async () => {
+  const { service, repository } = setup();
+  const base = await actor();
+  const { processId, documentId } = await seedCommitmentProcess(repository, base.tenantId);
+  const versionsBefore = repository.countDocumentVersionsForTests();
+  const variantes = [
+    [...base.permissions],
+    [...base.permissions, "parties:read_personal"],
+    [...base.permissions, "reports:money:read"],
+  ];
+  for (const permissions of variantes) {
+    const denied = await actorOn(base.tenantId, permissions);
+    await assert.rejects(
+      service.createDocument(denied, processId, { documentType: "AUCTION_COMMITMENT_TERM", title: "Termo de compromisso do arrematante" }),
+      (error: unknown) => is403Compromisso(error),
+    );
+    await assert.rejects(
+      service.createDocumentVersion(denied, processId, documentId, { reason: "Ajuste de rodada" }),
+      (error: unknown) => is403Compromisso(error),
+    );
+    await assert.rejects(
+      service.issueAndRegisterDocumentPrint(denied, processId, "AUCTION_COMMITMENT_TERM", {}),
+      (error: unknown) => is403Compromisso(error),
+    );
+    await assert.rejects(
+      service.issueAndRegisterDocumentPrint(denied, processId, "AUCTION_COMMITMENT_TERM", { documentId }),
+      (error: unknown) => is403Compromisso(error),
+    );
+  }
+  assert.equal(repository.countDocumentVersionsForTests(), versionsBefore, "zero documento/versão nova nas recusas");
+  assert.equal(repository.countPrintsForTests(), 0, "zero impressão nas recusas");
+  assert.equal(repository.countDataAccessLogsForTests(), 0, "403 não grava nada");
+});
+
+test("B-LEG-M06-06 T-BDB05-COMPROMISSO: controle do termo de reparo — reapresentação mantém a porta existente sem as duas chaves", async () => {
+  const { service, repository } = setup();
+  const base = await actor(); // só impound:read + release:process, como hoje
+  const processId = randomUUID();
+  repository.registerProcessForTests(base.tenantId, processId);
+  repository.registerRepairPresentationForTests(base.tenantId, processId, { dueAt: new Date("2026-12-30T10:00:00.000Z") });
+
+  const created = await service.createDocument(base, processId, { documentType: "REPAIR_PRESENTATION_TERM", title: "Termo de reapresentação após reparo" });
+  assert.equal(created.version, 1);
+  assert.equal(created.payload.dueAt, "2026-12-30T10:00:00.000Z");
+  const got = await service.getDocument(base, processId, created.documentId);
+  assert.deepEqual(got.payload, created.payload);
+  const listed = await service.listDocuments(base, processId);
+  assert.deepEqual(listed[0].payload, created.payload, "coleção do termo de reparo segue integral na política antiga");
+  assert.equal(repository.countDataAccessLogsForTests(), 0, "termos comuns não ganham trilha nova");
+});
+
+test("B-LEG-M06-06 T-BDB05-COMPROMISSO: leitura com as duas chaves libera o conteúdo e grava a trilha (a) da mesma rodada", async () => {
+  const { service, repository } = setup();
+  const base = await actor();
+  const authorized = await actorOn(base.tenantId, [...base.permissions, ...COMMITMENT_KEYS]);
+  const { processId, documentId } = await seedCommitmentProcess(repository, base.tenantId);
+  const winnerPartyId = randomUUID();
+  repository.registerPickupAuthorizationForTests(base.tenantId, processId, 1, winnerPartyId);
+
+  const got = await service.getDocument(authorized, processId, documentId);
+  assert.equal(got.payload.winnerRef, "ARR-001");
+  assert.equal(got.payload.soldAmount, "1500.00");
+  assert.equal(repository.countDataAccessLogsForTests(), 1, "trilha (a) gravada antes da entrega");
+  assert.deepEqual(
+    { ...repository.dataAccessLogEntriesForTests()[0] },
+    { tenantId: base.tenantId, partyId: winnerPartyId, actorId: authorized.userId, fieldClass: "PERSONAL_DATA", purpose: "impound_document" },
+  );
+  assert.equal(repository.countActAuditLogsForTests(), 0, "com vínculo a pessoa não cabe trilha de ato");
+
+  // Coleção e histórico também trilham (uma gravação por documento — auditoria mínima do acesso).
+  const listed = await service.listDocuments(authorized, processId);
+  assert.equal(listed[0].payload.winnerRef, "ARR-001", "com as duas chaves a coleção entrega o conteúdo");
+  assert.equal(repository.countDataAccessLogsForTests(), 2);
+  const versions = await service.listDocumentVersions(authorized, processId, documentId);
+  assert.equal(versions.length, 1);
+  assert.equal(repository.countDataAccessLogsForTests(), 3);
+
+  // Autorização de OUTRA rodada não vincula: o retrato da rodada 2 cai na trilha de ato (b), nunca em nome parecido.
+  const otherProcessId = randomUUID();
+  repository.registerProcessForTests(base.tenantId, otherProcessId);
+  repository.registerEffectiveSaleForTests(base.tenantId, otherProcessId, effectiveSale({ winnerRef: "ARR-002", roundNumber: 2 }));
+  repository.registerPickupAuthorizationForTests(base.tenantId, otherProcessId, 1, randomUUID());
+  const otherDocument = await repository.createDocument({
+    tenantId: base.tenantId, processId: otherProcessId, documentType: "AUCTION_COMMITMENT_TERM",
+    title: "Termo de compromisso do arrematante", payload: { winnerRef: "ARR-002", soldAmount: "2000.00", roundNumber: 2 },
+    issuedBy: randomUUID(),
+  });
+  await service.getDocument(authorized, otherProcessId, otherDocument.documentId);
+  assert.equal(repository.countDataAccessLogsForTests(), 3, "autorização da rodada 1 não cobre o retrato da rodada 2");
+  assert.equal(repository.countActAuditLogsForTests(), 1, "sem vínculo na mesma rodada, vale a trilha de ato (b)");
+});
+
+test("B-LEG-M06-06 T-BDB05-COMPROMISSO: (b) compromisso sem vínculo a pessoa grava trilha de ato sem nome, documento nem valor", async () => {
+  const { service, repository } = setup();
+  const base = await actor();
+  const authorized = await actorOn(base.tenantId, [...base.permissions, ...COMMITMENT_KEYS]);
+  const { processId, documentId } = await seedCommitmentProcess(repository, base.tenantId);
+  // Sem autorização de retirada para a rodada: compromisso anterior ao vínculo.
+
+  const got = await service.getDocument(authorized, processId, documentId);
+  assert.equal(got.payload.winnerRef, "ARR-001");
+  assert.equal(repository.countDataAccessLogsForTests(), 0, "não vincula pessoa por semelhança de nome");
+  assert.equal(repository.countActAuditLogsForTests(), 1);
+  const entry = repository.actAuditLogEntriesForTests()[0];
+  assert.equal(entry.tenantId, base.tenantId);
+  assert.equal(entry.actorUserId, authorized.userId);
+  assert.equal(entry.action, "impound.document.commitment_term.access");
+  assert.equal(entry.entity, "impound_process_document");
+  assert.equal(entry.entityId, documentId);
+  assert.deepEqual(entry.metadata, { processId, purpose: "read" });
+  const serialized = JSON.stringify(entry.metadata);
+  for (const proibido of ["ARR-001", "1500.00", "winnerRef", "soldAmount"]) {
+    assert.ok(!serialized.includes(proibido), `metadado de ato não carrega ${proibido}`);
+  }
+});
+
+test("B-LEG-M06-06 T-BDB05-COMPROMISSO: escrita com as duas chaves grava documento, impressão e trilha na mesma transação", async () => {
+  const { service, repository } = setup();
+  const base = await actor();
+  const authorized = await actorOn(base.tenantId, [...base.permissions, ...COMMITMENT_KEYS]);
+  const processId = randomUUID();
+  repository.registerProcessForTests(base.tenantId, processId);
+  repository.registerEffectiveSaleForTests(base.tenantId, processId, effectiveSale());
+  repository.registerPickupAuthorizationForTests(base.tenantId, processId, 1, randomUUID());
+
+  const issued = await service.issueAndRegisterDocumentPrint(authorized, processId, "AUCTION_COMMITMENT_TERM", {});
+  assert.equal(issued.document.version, 1);
+  assert.equal(issued.document.payload.winnerRef, "ARR-001");
+  assert.equal(issued.print.partyId, null, "a impressão mantém o registro existente, sem vínculo novo");
+  assert.equal(issued.print.withPersonalData, false);
+  assert.equal(repository.countPrintsForTests(), 1);
+  assert.equal(repository.countDataAccessLogsForTests(), 1, "emissão trilha (a) na mesma transação");
+
+  const reprint = await service.issueAndRegisterDocumentPrint(authorized, processId, "AUCTION_COMMITMENT_TERM", { documentId: issued.document.documentId });
+  assert.equal(reprint.document.id, issued.document.id, "reimpressão lê a versão congelada, não cria documento");
+  assert.deepEqual(reprint.document.payload, issued.document.payload, "retrato congelado preservado");
+  assert.equal(repository.countPrintsForTests(), 2, "trilha de impressão existente gravada");
+  assert.equal(repository.countDocumentVersionsForTests(), 1);
+  assert.equal(repository.countDataAccessLogsForTests(), 2, "reimpressão também é leitura auditada");
+
+  const created = await service.createDocument(authorized, processId, { documentType: "AUCTION_COMMITMENT_TERM", title: "Termo de compromisso do arrematante" });
+  assert.equal(created.version, 1);
+  assert.equal(repository.countDataAccessLogsForTests(), 3, "criação trilha antes de entregar o 201");
+
+  const v2 = await service.createDocumentVersion(authorized, processId, created.documentId, { reason: "Ajuste de rodada" });
+  assert.equal(v2.version, 2);
+  assert.equal(v2.payload.winnerRef, "ARR-001");
+  assert.equal(repository.countDataAccessLogsForTests(), 4, "nova versão trilha na mesma transação");
+});
+
+test("B-LEG-M06-06 T-BDB05-COMPROMISSO: falha da trilha não libera conteúdo nem deixa efeito (falha fechada)", async () => {
+  const { service, repository } = setup();
+  const base = await actor();
+  const authorized = await actorOn(base.tenantId, [...base.permissions, ...COMMITMENT_KEYS]);
+  const { processId, documentId } = await seedCommitmentProcess(repository, base.tenantId);
+  repository.registerPickupAuthorizationForTests(base.tenantId, processId, 1, randomUUID());
+  repository.registerEffectiveSaleForTests(base.tenantId, processId, effectiveSale());
+
+  const original = repository.runInTransaction.bind(repository);
+  const falha = async () => { throw new Error("falha de trilha (teste)"); };
+  Object.assign(repository, {
+    runInTransaction: async (tenantId: string, work: (tx: never) => Promise<unknown>) =>
+      original(tenantId, ((tx: Record<string, unknown>) => work({
+        ...tx, createPersonalDataAccessLog: falha, createActAuditLog: falha,
+      } as never)) as never),
+  });
+
+  await assert.rejects(service.getDocument(authorized, processId, documentId), /falha de trilha/);
+  await assert.rejects(service.listDocuments(authorized, processId), /falha de trilha/);
+  await assert.rejects(service.listDocumentVersions(authorized, processId, documentId), /falha de trilha/);
+  await assert.rejects(
+    service.createDocument(authorized, processId, { documentType: "AUCTION_COMMITMENT_TERM", title: "Termo de compromisso do arrematante" }),
+    /falha de trilha/,
+  );
+  await assert.rejects(service.issueAndRegisterDocumentPrint(authorized, processId, "AUCTION_COMMITMENT_TERM", {}), /falha de trilha/);
+  assert.equal(repository.countDocumentVersionsForTests(), 1, "nenhum documento novo sem trilha (só o semeado)");
+  assert.equal(repository.countPrintsForTests(), 0, "nenhuma impressão sem trilha");
+  assert.equal(repository.countDataAccessLogsForTests(), 0, "transação abortada não grava trilha parcial");
 });

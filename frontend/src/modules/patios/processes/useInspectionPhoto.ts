@@ -5,11 +5,11 @@ import type { ProcessesApiContext } from "./processes.types";
 
 type PhotoState =
   | { status: "loading" }
-  | { status: "ready"; url: string }
+  | { status: "ready"; url: string; contentType: string }
   | { status: "error"; message: string };
 
 export function useInspectionPhoto(path: string, context: ProcessesApiContext) {
-  const protectedPhoto = path.startsWith("/api/v1/impound-processes/");
+  const protectedPhoto = path.startsWith("/api/v1/impound-processes/") || path.startsWith("/api/v1/legacy-archive/");
   const [attempt, setAttempt] = useState(0);
   const [result, setResult] = useState<{ path: string; context: ProcessesApiContext; state: PhotoState } | null>(null);
 
@@ -23,7 +23,7 @@ export function useInspectionPhoto(path: string, context: ProcessesApiContext) {
     void downloadInspectionPhoto(context, path, controller.signal).then((blob) => {
       if (!active) return;
       objectUrl = URL.createObjectURL(blob);
-      setResult({ path, context, state: { status: "ready", url: objectUrl } });
+      setResult({ path, context, state: { status: "ready", url: objectUrl, contentType: blob.type } });
     }).catch((error: unknown) => {
       if (!active) return;
       setResult({ path, context, state: { status: "error", message:
@@ -40,7 +40,7 @@ export function useInspectionPhoto(path: string, context: ProcessesApiContext) {
     };
   }, [path, context, protectedPhoto, attempt]);
 
-  const state: PhotoState = !protectedPhoto ? { status: "ready", url: path }
+  const state: PhotoState = !protectedPhoto ? { status: "ready", url: path, contentType: "" }
     : result?.path === path && result.context === context ? result.state : { status: "loading" };
   return { state, retry: () => setAttempt((value) => value + 1) };
 }

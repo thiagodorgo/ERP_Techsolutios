@@ -21,6 +21,7 @@ import type {
   AuctionPickupModality,
   AuctionStage,
   AuctionView,
+  EligibleVehicle,
   ScrapGatePrecondition,
 } from "./auction.types";
 
@@ -906,4 +907,73 @@ export function adaptAuctionReleasedList(response: unknown, nowMs: number): { it
     .filter((row): row is AuctionReleasedRow => Boolean(row));
   const pagination = readRecord(payload?.pagination);
   return { items, total: readCount(pagination, "total") ?? readCount(payload, "total") ?? items.length };
+}
+
+// Motivos da lista de aptos, em linguagem de operação. Motivo novo do servidor manda abrir o dossiê, nunca "pode".
+const REASON_LABELS: Readonly<Record<string, string>> = {
+  owner_notice_missing: "Falta o aviso ao proprietário",
+  deadline_not_reached: "O prazo ainda não venceu",
+  notification_incomplete: "Os avisos ao proprietário não estão completos",
+  chain_broken: "O histórico do processo precisa de conferência",
+  release_in_progress: "Há uma liberação em andamento",
+  theft_restriction: "Registro de furto ou roubo",
+  block_restriction: "Há um bloqueio",
+  judicial_case_restriction: "Há processo judicial",
+  already_lotted: "Já está em outro leilão",
+  event_branch_mismatch: "É de outra filial",
+  no_current_tariff: "Sem tabela de diárias em vigor",
+  event_date_in_past: "A data do leilão já passou",
+  active_custody_required: "Não está em guarda no pátio",
+};
+
+export function auctionReasonLabel(reason: string): string {
+  return REASON_LABELS[reason] ?? "Há outra pendência: abra o dossiê";
+}
+
+export function auctionIncludeErrorMessage(reason: string | null, status?: number): string {
+  switch (reason) {
+    case "process_not_eligible":
+      return "Nada foi incluído: um dos veículos não pode mais entrar (a situação mudou ou a dívida foi quitada).";
+    case "process_already_lotted":
+      return "Nada foi incluído: um dos veículos já entrou em outro leilão.";
+    case "event_not_draft":
+      return "Nada foi incluído: este leilão não aceita mais veículos.";
+    case "event_cancelled":
+      return "Nada foi incluído: este leilão foi cancelado.";
+    case "event_date_in_past":
+      return "Nada foi incluído: a data do leilão já passou.";
+    default:
+      if (status === 403) return "Nada foi incluído: o seu acesso não permite incluir veículos.";
+      if (status === 404) return "Nada foi incluído: o leilão ou um dos veículos não foi encontrado.";
+      if (status === 409) return "Nada foi incluído: outra pessoa mexeu nestes veículos. A lista foi atualizada.";
+      return "Não foi possível confirmar a inclusão. Confira a lista antes de tentar de novo.";
+  }
+}
+
+function adaptEligibleVehicle(raw: unknown): EligibleVehicle | null {
+  const item = readRecord(raw);
+  const processId = readString(item, ["process_id", "processId"]);
+  if (!item || !processId) return null;
+  const alerts = (readArray(item.restriction_alerts) ?? []).map((entry) => {
+    const alert = readRecord(entry);
+    return { type: readString(alert, ["type"]) ?? "", label: readString(alert, ["label"]) ?? readString(alert, ["type"]) ?? "" };
+  });
+  return {
+    processId,
+    label: readString(item, ["vehicle_label"]) ?? null,
+    plate: readString(item, ["plate"]) ?? null,
+    enteredAt: readString(item, ["entered_at"]) ?? null,
+    daysInYard: readCount(item, "days_in_yard") ?? 0,
+    alerts,
+    // Fail-closed: só entra quem o servidor disse que pode.
+    eligible: item.eligible === true,
+    reasons: (readArray(item.reasons) ?? []).filter((reason): reason is string => typeof reason === "string"),
+    balance: readString(item, ["balance"]) ?? null,
+  };
+}
+
+export function adaptEligibleList(response: unknown): { items: EligibleVehicle[]; total: number } {
+  const payload = readRecord(response);
+  const items = (readArray(payload?.items) ?? []).map(adaptEligibleVehicle).filter((item): item is EligibleVehicle => Boolean(item));
+  return { items, total: readCount(payload, "total") ?? items.length };
 }

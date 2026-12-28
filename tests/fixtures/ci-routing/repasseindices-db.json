@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/repasseindices-db.test.ts",
+  "destination": "postgres",
+  "reason": "Suíte PostgreSQL incorporada no trem V."
+}
