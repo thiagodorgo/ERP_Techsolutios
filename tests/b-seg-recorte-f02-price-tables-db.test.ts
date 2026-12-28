@@ -237,7 +237,7 @@ if (!connectionString) {
     await assertForbiddenWithoutWrite("branchX", "POST", "/price-tables", newTable(seed.branchY), "filial X em Y");
     await assertForbiddenWithoutWrite("branchX", "POST", "/price-tables", newTable(randomUUID()), "filial X em filial inexistente");
     // Nome já usado por Y: a recusa de alcance vem antes e não vira 409.
-    await assertForbiddenWithoutWrite("branchX", "POST", "/price-tables", { name: "Guincho Y", branch_id: seed.branchY }, "nome de Y");
+    await assertForbiddenWithoutWrite("branchX", "POST", "/price-tables", { ...newTable(seed.branchY), name: "Guincho Y" }, "nome de Y");
     const own = await call("branchX", "POST", "/price-tables", newTable(seed.branchX));
     assert.equal(own.status, 201, JSON.stringify(own.body));
     assert.equal(own.body.data.branchId, seed.branchX);
