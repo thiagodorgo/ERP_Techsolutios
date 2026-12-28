@@ -115,6 +115,9 @@ test("SEG-ROTAS C03 · forma por classe, âncora PATIO, NA PLATAFORMA só em cam
     // Y: motivo da recepção pendente, no alcance de pátio do processo.
     "POST /api/v1/impound-processes/:processId/reception-pending",
     "POST /api/v1/impound-processes/:processId/online-payment/requery",
+    // Fotos da triagem: o chamado e cada origem da foto respeitam o alcance por pátio.
+    "GET /api/v1/authority-removals/:callId/photos",
+    "GET /api/v1/authority-removals/:callId/photos/:photoRef",
     // X: prévia e leitura dos lotes de baixa e lista de vagas para estorno.
     "GET /api/v1/financial-title-settlement-batches",
     "GET /api/v1/financial-title-settlement-batches/:settlementBatchId",

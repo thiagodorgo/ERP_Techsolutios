@@ -301,6 +301,8 @@ export const YARD_AREAS: readonly YardArea[] = [
     "GET /authority-removals/:callId",
     "GET /authority-removals/:callId/handoff",
     "GET /authority-removals/:callId/options",
+    "GET /authority-removals/:callId/photos",
+    "GET /authority-removals/:callId/photos/:photoRef",
     "PATCH /authority-removals/:callId/triage",
     "POST /authority-removals/:callId/receive",
     "POST /authority-removals/:callId/merge",
