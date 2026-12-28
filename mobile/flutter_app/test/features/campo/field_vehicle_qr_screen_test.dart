@@ -165,6 +165,23 @@ class _Mundo {
   }
 }
 
+/// Só para a imagem: no teste, o rótulo dos botões não herda a Roboto.
+ThemeData _comRotuloLegivel(ThemeData base) {
+  ButtonStyle? roboto(ButtonStyle? estilo) => estilo?.copyWith(
+    textStyle: WidgetStatePropertyAll(
+      estilo.textStyle?.resolve({})?.copyWith(fontFamily: 'Roboto'),
+    ),
+  );
+  return base.copyWith(
+    filledButtonTheme: FilledButtonThemeData(
+      style: roboto(base.filledButtonTheme.style),
+    ),
+    outlinedButtonTheme: OutlinedButtonThemeData(
+      style: roboto(base.outlinedButtonTheme.style),
+    ),
+  );
+}
+
 Never _semRede(RequestOptions r) =>
     throw DioException.connectionError(requestOptions: r, reason: '');
 
@@ -370,7 +387,10 @@ void main() {
         await t.runAsync(loadMaterialIcons);
       }
       final sufixo = tema.replaceAll(' ', '-');
-      await m.montar(t, tema: criar());
+      await m.montar(
+        t,
+        tema: capturasDir == null ? criar() : _comRotuloLegivel(criar()),
+      );
       await m.ler(t, 'a');
       expect(t.takeException(), isNull);
       await capturar(t, 'ficha-$sufixo');

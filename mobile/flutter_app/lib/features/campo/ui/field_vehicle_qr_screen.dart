@@ -124,7 +124,7 @@ class _FieldVehicleQrScreenState extends ConsumerState<FieldVehicleQrScreen> {
       FieldVehicleNotFound() => _base(
         corpo: const [
           _Aviso(
-            icone: Icons.no_crash_outlined,
+            icone: Icons.search_off_outlined,
             titulo: 'Este veículo não está em nenhuma OS sua.',
             descricao: 'Se precisar de ajuda, fale com a central.',
           ),
