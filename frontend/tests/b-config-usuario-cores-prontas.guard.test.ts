@@ -107,6 +107,19 @@ test("F8: toda cor de conteúdo e de papel usada nas telas existe no tokens.css"
   assert.ok(known.size >= 40, `tokens conhecidos: ${known.size}`);
   const unknown = (["modules", "components", "layouts", "pages"] as const)
     .flatMap(filesOf)
+    .concat("styles/app.css")
     .flatMap((file) => [...read(file).matchAll(/var\((--(?:tela|impresso)-[a-z0-9-]+)/g)].filter((match) => !known.has(match[1])).map((match) => `${file}: ${match[1]}`));
   assert.deepEqual(unknown, []);
+});
+
+/** O que na folha geral fica com cor própria: o desenho do mapa e as peças de vidro escuro sobre ele, a prévia do aparelho no
+ *  editor de checklist (sempre escura) e a folha impressa (sempre branca). */
+const FIXED_COLOR_RULE = /opmap|-print|operations-map|erp-map|checklist-runtime-damage|\.ckb-pv-|^\d+%|^\.b-(?:urgente|alta|media|baixa)\b/;
+
+test("F8: a folha geral não tem cor escrita à mão fora do mapa, da prévia do aparelho e do papel", () => {
+  const rules = [...withoutComments(read("styles/app.css")).matchAll(/([^{};]*)\{([^{}]*)\}/g)].map((match) => [match[1].replace(/\s+/g, " ").trim(), match[2]] as const);
+  assert.ok(rules.length > 1500, `regras medidas: ${rules.length}`);
+  assert.ok(rules.some(([selector, body]) => FIXED_COLOR_RULE.test(selector) && new RegExp(COLOR_LITERAL.source, "i").test(body)), "exceção que não é mais necessária");
+  const loose = rules.flatMap(([selector, body]) => (FIXED_COLOR_RULE.test(selector) ? [] : (body.match(COLOR_LITERAL) ?? []).map((color) => `${selector}: ${color}`)));
+  assert.deepEqual(loose, []);
 });

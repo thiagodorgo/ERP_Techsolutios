@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { withTokenColors } from "./helpers/cores-dos-tokens";
 import test from "node:test";
 
 import React from "react";
@@ -59,7 +60,7 @@ function model(over: Partial<FinanceiroViewModel> = {}): FinanceiroViewModel {
   };
 }
 
-const css = readFileSync(new URL("../src/styles/app.css", import.meta.url), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+const css = withTokenColors(readFileSync(new URL("../src/styles/app.css", import.meta.url), "utf8")).replace(/\/\*[\s\S]*?\*\//g, "");
 const ruleOf = (selector: string) => {
   const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   return new RegExp(`${escaped}\\s*\\{([^}]*)\\}`).exec(css)?.[1] ?? null;

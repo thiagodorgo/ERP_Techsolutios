@@ -1588,7 +1588,7 @@ test("[V5] grade de KPI degradada: 4 tiles neutros (#94A3B8 sobre #F1F5F9), sem 
   assert.equal(tiles.length, 4);
   for (const tile of tiles) {
     const s = styleOf(tile);
-    assert.deepEqual([s.color, s.background], ["#94A3B8", "#F1F5F9"], "tile neutro sobre '—'");
+    assert.deepEqual([s.color.toUpperCase(), s.background.toUpperCase()], ["#94A3B8", "#F1F5F9"], "tile neutro sobre '—'");
   }
   assert.doesNotMatch(html, /#15803D|#DC2626|#F0FDF4|#FEF2F2|#FCA5A5/i, "nenhuma cor afirma 'sob controle'/'agir agora' sobre '—'");
   assert.doesNotMatch(html, /pat-kpi__tag/);
