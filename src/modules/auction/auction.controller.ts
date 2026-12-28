@@ -14,6 +14,14 @@ import { RESULT_DIFFERS_LINE_CODE } from "./auction-result-compare.js";
 
 export type AuctionServiceResolver = () => Promise<AuctionService>;
 
+function auctionReadinessResponse(error: unknown) {
+  if (!(error instanceof AuctionLotsNotEligibleError)) throw error;
+  return {
+    status: error.statusCode,
+    body: { error: { code: error.code, reason: error.reason, message: error.message, items: error.items } },
+  };
+}
+
 export class AuctionEventController {
   constructor(
     private readonly resolveService: () => Promise<AuctionEventService> = createDefaultAuctionEventService,
@@ -47,7 +55,12 @@ export class AuctionEventController {
     return { body: toAuctionEventDto(event) };
   }
   async addLot(request: Request) {
-    const result = await (await this.resolveService()).addLot(requireTenantContext(request), readRouteParam(request.params.eventId), request.body ?? {});
+    let result: Awaited<ReturnType<AuctionEventService["addLot"]>>;
+    try {
+      result = await (await this.resolveService()).addLot(requireTenantContext(request), readRouteParam(request.params.eventId), request.body ?? {});
+    } catch (error) {
+      return auctionReadinessResponse(error);
+    }
     if (result.created) await recordRequestAuditBestEffort(request, { action: "auction.event.lot_added", resourceType: "auction_lot",
       resourceId: result.lot.id, outcome: "success", severity: "info", metadata: { eventId: result.lot.eventId } });
     return { status: result.created ? 201 : 200, body: toAuctionLotDto(result.lot) };
@@ -81,13 +94,7 @@ export class AuctionEventController {
     try {
       result = await (await this.resolveService()).addLots(actor, readRouteParam(request.params.eventId), body);
     } catch (error) {
-      if (!(error instanceof AuctionLotsNotEligibleError)) throw error;
-      return {
-        status: error.statusCode,
-        body: {
-          error: { code: error.code, reason: error.reason, message: error.message, items: error.items },
-        },
-      };
+      return auctionReadinessResponse(error);
     }
     for (const item of result.items) {
       if (item.created) {
@@ -219,7 +226,12 @@ export class AuctionController {
 
   async markEligible(request: Request) {
     const [service, actor, canAppraise] = await this.resolveServiceWithActor(request);
-    const view = await service.markEligible(actor, readRouteParam(request.params.processId));
+    let view: Awaited<ReturnType<AuctionService["markEligible"]>>;
+    try {
+      view = await service.markEligible(actor, readRouteParam(request.params.processId));
+    } catch (error) {
+      return auctionReadinessResponse(error);
+    }
     // §2.8: só status/strikeCount no audit (não há PII; NUNCA notes).
     await recordRequestAuditBestEffort(request, {
       action: "auction.marked_eligible",

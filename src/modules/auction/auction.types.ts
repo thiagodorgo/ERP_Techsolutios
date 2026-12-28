@@ -1,3 +1,4 @@
+import type { AuctionReadinessCandidate } from "./auction.eligibility.js";
 import type { Permission, Role } from "../core-saas/permissions/catalog.js";
 import type { ImpoundStatus, LegalRestrictionType } from "../impound/impound.types.js";
 import type { ReleaseChargeBasis } from "../release/release.types.js";
@@ -55,6 +56,7 @@ export type EligibleProcessItem = {
   readonly balance_restricted?: true;
   readonly restriction_alerts: readonly { type: string; label: string }[];
   readonly eligible: boolean;
+  readonly eligible_from?: string;
   readonly reasons: readonly string[];
 };
 
@@ -271,6 +273,7 @@ export type MarkEligibleInput = {
   readonly expectedFrom: ImpoundStatus; // ACTIVE_CUSTODY (guarda de corrida sob lock)
   readonly actorId?: string;
   readonly occurredAt: Date;
+  readonly readiness?: { readonly candidate: AuctionReadinessCandidate; readonly fromEntryEnabled: boolean };
 };
 
 // recordAttemptAtomic: 1 tx — (Ω5P PR-13a) PRÉ-CHECA o auction_edicts da round_number sob o lock (409
@@ -639,8 +642,14 @@ export type AuctionLotRejection = {
 };
 
 export class AuctionLotsNotEligibleError extends AuctionError {
-  constructor(readonly items: readonly AuctionLotRejection[]) {
-    super(422, "AUCTION_INVALID", "process_not_eligible", "One or more processes are not eligible for lotting.");
+  constructor(
+    readonly items: readonly AuctionLotRejection[],
+    statusCode = 422,
+    code = "AUCTION_INVALID",
+    reason = "process_not_eligible",
+    message = "One or more processes are not eligible for lotting.",
+  ) {
+    super(statusCode, code, reason, message);
   }
 }
 

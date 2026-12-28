@@ -163,6 +163,7 @@ test("validação comum e inclusão avulsa preservam o envelope anterior", async
         code: "AUCTION_INVALID",
         reason: "process_not_eligible",
         message: `Process ${theft} is not eligible: theft_restriction, chain_broken.`,
+        items: [{ process_id: theft, reasons: ["theft_restriction", "chain_broken"] }],
       },
     },
   });
@@ -184,6 +185,7 @@ test("processo com lote em outro evento mantém a recusa 409", async (t) => {
         code: "AUCTION_CONFLICT",
         reason: "process_already_lotted",
         message: `Process ${apt} already has an active lot.`,
+        items: [{ process_id: apt, reasons: ["already_lotted"] }],
       },
     },
   });

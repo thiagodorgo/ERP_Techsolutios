@@ -145,17 +145,18 @@ test("T-P04: dívida quitada sai dos aptos e aparece nos pendentes sem saldo", a
   const page = { offset: 0, limit: 1 };
   const eligible = await service.listEligible(actor, event.id, page);
   const next = await service.listEligible(actor, event.id, { ...page, offset: 1 });
-  assert.equal(eligible.total, 2);
-  assert.equal(next.total, 2);
-  assert.deepEqual(
-    new Set([...eligible.items, ...next.items].map((item) => item.process_id)),
-    new Set([apt, withoutCharges]),
-  );
+  assert.equal(eligible.total, 1);
+  assert.equal(next.total, 1);
+  assert.deepEqual(eligible.items.map((item) => item.process_id), [apt]);
+  assert.deepEqual(next.items, []);
+  const missingRemoval = await service.listEligible(actor, event.id, { ...page, process_id: withoutCharges });
+  assert.deepEqual(missingRemoval.items[0].reasons, ["auction_custody_removal_charge_missing"]);
 
-  const pending = await service.listEligible(actor, event.id, { ...page, situation: "pending" });
-  assert.equal(pending.total, 1);
-  assert.equal(pending.items.length, 1);
-  const [item] = pending.items;
+  const pending = await service.listEligible(actor, event.id, { ...page, limit: 2, situation: "pending" });
+  assert.equal(pending.total, 2);
+  assert.equal(pending.items.length, 2);
+  const item = pending.items.find((candidate) => candidate.process_id === settled);
+  assert.ok(item);
   assert.equal(item.process_id, settled);
   assert.equal(item.eligible, false);
   assert.deepEqual(item.reasons, ["debts_settled"]);
@@ -163,7 +164,7 @@ test("T-P04: dívida quitada sai dos aptos e aparece nos pendentes sem saldo", a
   assert.equal("balance" in item, false);
   assert.equal("balance_as_of" in item, false);
   const byProcess = await service.listEligible(actor, event.id, { ...page, process_id: settled });
-  assert.deepEqual(byProcess.items, pending.items);
+  assert.deepEqual(byProcess.items, [item]);
   assert.equal(byProcess.total, 1);
 });
 
