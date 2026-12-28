@@ -51,8 +51,8 @@ export function sumAllocationCents(allocations: readonly CascadeAllocation[], ow
   return allocations.reduce((acc, allocation) => acc + allocation.amountCents, 0) + ownerBalanceCents;
 }
 
-export function assertInternalConduct(round: object & { readonly conduct?: unknown } | undefined): void {
-  if (round?.conduct === "AUCTIONEER") {
+export function assertInternalConduct(round: { readonly roundNumber: number } | { readonly conduct: string } | undefined): void {
+  if (round && "conduct" in round && round.conduct === "AUCTIONEER") {
     throw new AuctionSettlementError(409, "SETTLEMENT_GUARD_FAILED", "auction_conduct_external", "The auctioneer handles distribution for this round.");
   }
 }

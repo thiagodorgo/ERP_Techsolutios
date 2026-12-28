@@ -156,3 +156,31 @@ test("T-E17 · rodada efetiva externa barra antes do fechamento de diárias", as
   await assert.rejects(service.distribute(actor, processId, {}), { statusCode: 409, reason: "auction_conduct_external" });
   assert.equal(closings, 0);
 });
+
+test("T-E17 · recusa externa preserva a leitura da liquidação", async () => {
+  const { assertInternalConduct } = await import("../src/modules/auction/auction.settlement.repository.js");
+  const round = Object.freeze({ conduct: "AUCTIONEER" });
+  assert.throws(() => assertInternalConduct(round), { statusCode: 409, reason: "auction_conduct_external" });
+  assert.doesNotThrow(() => assertInternalConduct({ conduct: "INTERNAL" }));
+});
+
+test("T-E17 · escrita recusa mudança de condução na rodada efetiva", async () => {
+  const { PrismaAuctionSettlementRepository } = await import("../src/modules/auction/auction-settlement-prisma.repository.js");
+  const tenantId = randomUUID();
+  const processId = randomUUID();
+  const repo = new PrismaAuctionSettlementRepository({
+    async $queryRaw(parts: TemplateStringsArray, ...args: unknown[]) {
+      const sql = parts.join("?");
+      if (sql.includes("impound_processes")) return [{ status: "AUCTION_CLOSED" }];
+      if (sql.includes("auction_attempts")) return [{ outcome: "SOLD", round_number: 2, sold_amount: "9500.00" }];
+      assert.match(sql, /FROM auction_edicts/);
+      assert.match(sql, /FOR SHARE/);
+      assert.deepEqual(args, [tenantId, processId, 2]);
+      return [{ conduct: "AUCTIONEER" }];
+    },
+    settlement: { findMany: async () => [] },
+  } as never);
+  await assert.rejects(repo.distributeSettlementAtomic({
+    tenantId, processId, expectedFrom: "AUCTION_CLOSED", soldRound: 2, hammerCents: 950000,
+  } as never), { statusCode: 409, reason: "auction_conduct_external" });
+});
