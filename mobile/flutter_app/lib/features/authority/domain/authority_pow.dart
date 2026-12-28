@@ -35,3 +35,35 @@ String? authoritySolveChallenge(
   }
   return null;
 }
+
+/// Percorre os mesmos candidatos do app entregando o controle entre fatias.
+Future<String?> authoritySolveChallengeSliced(
+  String salt,
+  int difficulty, {
+  int maxIterations = 5000000,
+  Duration Function()? elapsed,
+}) async {
+  final stopwatch = Stopwatch()..start();
+  final clock = elapsed ?? () => stopwatch.elapsed;
+  const slice = Duration(milliseconds: 12);
+  const limit = Duration(seconds: 90);
+  var sliceEnd = clock() + slice;
+  for (var i = 0; i < maxIterations; i++) {
+    final now = clock();
+    if (now >= limit) return null;
+    if (now >= sliceEnd) {
+      await Future<void>.delayed(Duration.zero);
+      final resumed = clock();
+      if (resumed >= limit) return null;
+      sliceEnd = resumed + slice;
+    }
+    final candidate = i.toString();
+    if (authorityHasLeadingZeroNibbles(
+      authorityPowDigest(salt, candidate),
+      difficulty,
+    )) {
+      return candidate;
+    }
+  }
+  return null;
+}

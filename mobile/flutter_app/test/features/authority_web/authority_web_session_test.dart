@@ -13,6 +13,7 @@ const _session = AuthoritySession(
   locationNoticeRequired: true,
   unitId: 'unidade-de-teste',
   capabilities: {'my_requests'},
+  credentialKey: 'credencial-de-teste',
 );
 
 void main() {
