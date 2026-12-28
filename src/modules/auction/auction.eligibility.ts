@@ -114,16 +114,33 @@ export function auctionRestrictionReasons(
   return [...new Set(reasons)];
 }
 
-type AuctionReadinessCandidate = AuctionNoticeTermCandidate & {
+export const AUCTION_LISTABLE_STATUSES = ["ACTIVE_CUSTODY", "AUCTION_ELIGIBLE", "AUCTION_PREP"] as const;
+
+export type AuctionReadinessCandidate = AuctionNoticeTermCandidate & {
   readonly restrictionAlerts: readonly { type: string }[];
+  readonly status?: string;
+  readonly branchId?: string | null;
+  readonly scopeNotPublic?: boolean;
+  readonly notificationTrailComplete?: boolean;
+  readonly ownerInitialSatisfied?: boolean;
+  readonly chainOk?: boolean;
+  readonly hasActiveRelease?: boolean;
+  readonly custodyGap?: string;
+  readonly debtsSettled?: boolean;
 };
 
-type AuctionReadinessContext = {
+export type AuctionReadinessContext = {
   readonly now: Date;
   readonly fromEntryEnabled: boolean;
 } & (
   | { readonly auctionOn?: undefined }
-  | { readonly auctionOn: string; readonly timezone: string }
+  | {
+    readonly auctionOn: string;
+    readonly timezone: string;
+    readonly eventBranchId?: string | null;
+    readonly lotReason?: string;
+    readonly projectionReason?: string;
+  }
 );
 
 function laterOf(a: Date | null | undefined, b: Date): Date | undefined {
@@ -140,6 +157,21 @@ export function auctionReadiness(
     : auctionReferenceInstant(context.auctionOn, context.now, context.timezone);
   const start = auctionNoticeTermStart(candidate, context.fromEntryEnabled);
   const reasons: string[] = [];
+  if (context.auctionOn !== undefined) {
+    if (auctionDateIsPast(context.auctionOn, context.now, context.timezone)) {
+      reasons.push(AUCTION_ELIGIBILITY_REASONS.eventDateInPast);
+    }
+    if (!matchesEventBranch(context.eventBranchId, candidate.branchId)) {
+      reasons.push(AUCTION_ELIGIBILITY_REASONS.eventBranchMismatch);
+    }
+  }
+  if (context.auctionOn !== undefined && context.lotReason) {
+    return { reasons: [context.lotReason], eligible_from: undefined };
+  }
+  if (candidate.status && !AUCTION_LISTABLE_STATUSES.some((status) => status === candidate.status)) {
+    return { reasons: ["active_custody_required"], eligible_from: undefined };
+  }
+  if (candidate.scopeNotPublic) reasons.push("auction_scope_not_public");
   let eligibleFrom: string | undefined;
 
   if (typeof start === "string") {
@@ -158,7 +190,20 @@ export function auctionReadiness(
     }
   }
 
-  reasons.push(...auctionRestrictionReasons(candidate.restrictionAlerts));
+  const restrictions = new Set(auctionRestrictionReasons(candidate.restrictionAlerts));
+  for (const reason of ["theft_restriction", "block_restriction", "judicial_case_restriction"]) {
+    if (restrictions.delete(reason)) reasons.push(reason);
+  }
+  reasons.push(...[...restrictions].sort());
+  if (candidate.notificationTrailComplete === false) reasons.push("notification_incomplete");
+  if (candidate.ownerInitialSatisfied === false) reasons.push("auction_owner_initial_missing");
+  if (candidate.chainOk === false) reasons.push("chain_broken");
+  if (candidate.hasActiveRelease) reasons.push("release_in_progress");
+  if (candidate.custodyGap) reasons.push(candidate.custodyGap);
+  if (candidate.debtsSettled) reasons.push(AUCTION_ELIGIBILITY_REASONS.debtsSettled);
+  if (reasons.length === 0 && context.auctionOn !== undefined && context.projectionReason) {
+    reasons.push(context.projectionReason);
+  }
   return { reasons, eligible_from: eligibleFrom };
 }
 

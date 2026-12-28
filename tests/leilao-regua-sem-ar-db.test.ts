@@ -34,8 +34,12 @@ test("regua: sem AR so com aviso registrado", async (t) => {
         await tx.processNotificationDispatch.deleteMany({ where: { tenant_id: tenantId } });
         await tx.processNotification.deleteMany({ where: { tenant_id: tenantId } });
         await tx.processLegalRestriction.deleteMany({ where: { tenant_id: tenantId } });
+        await tx.attachment.deleteMany({ where: { tenant_id: tenantId } });
+        await tx.intakeInspection.deleteMany({ where: { tenant_id: tenantId } });
+        await tx.processCharge.deleteMany({ where: { tenant_id: tenantId } });
         await tx.auctionEvent.deleteMany({ where: { tenant_id: tenantId } });
         await tx.impoundProcess.deleteMany({ where: { tenant_id: tenantId } });
+        await tx.yard.deleteMany({ where: { tenant_id: tenantId } });
         await tx.jurisdictionProfile.deleteMany({ where: { tenant_id: tenantId } });
         await tx.userAccessScope.deleteMany({ where: { tenant_id: tenantId } });
         await tx.user.deleteMany({ where: { tenant_id: tenantId } });
@@ -51,8 +55,9 @@ test("regua: sem AR so com aviso registrado", async (t) => {
     data: { tenant_id: tenantId, user_id: user.id, scope_type: "ORGANIZATION", created_by: user.id, updated_by: user.id },
   });
   const actor = { tenantId, userId: user.id, roles: [], permissions: [] };
+  const yard = await prisma.yard.create({ data: { tenant_id: tenantId, name: "Pátio", address: "Rua A" } });
   const profile = await prisma.jurisdictionProfile.create({
-    data: { tenant_id: tenantId, name: "Convênio", scope: "PUBLIC_AGREEMENT", auction_eligible_day: 60, owner_notif_days: 10, notice_edict_day: 30 },
+    data: { tenant_id: tenantId, name: "Convênio", scope: "PUBLIC_AGREEMENT", auction_eligible_day: 60, owner_notif_days: 10, notice_edict_day: 30, required_photo_sets: ["FRONT"] },
   });
   const auctionOn = new Date(new Date(now.getTime() + 2 * DAY).toISOString().slice(0, 10));
   const { auctionReferenceInstant } = await import("../src/modules/auction/auction.eligibility.js");
@@ -69,7 +74,7 @@ test("regua: sem AR so com aviso registrado", async (t) => {
     const enteredAt = new Date(reference.getTime() - days * DAY);
     const process = await prisma.impoundProcess.create({
       data: {
-        tenant_id: tenantId, profile_id: profile.id, status: "ACTIVE_CUSTODY",
+        tenant_id: tenantId, profile_id: profile.id, yard_id: yard.id, status: "ACTIVE_CUSTODY",
         origin_authority: "Autoridade", vehicle_unidentified: true, unidentified_reason: "Sem identificação",
         entered_at: enteredAt,
         regime_scope: "PUBLIC_AGREEMENT",
@@ -79,6 +84,17 @@ test("regua: sem AR so com aviso registrado", async (t) => {
       },
     });
     const processId = process.id;
+    const scope = { tenant_id: tenantId, process_id: processId };
+    const inspection = await prisma.intakeInspection.create({ data: {
+      ...scope, inspected_at: enteredAt, completed_at: enteredAt, completed_by: user.id,
+      bodywork_state: "Sem avarias", paint_state: "Original", tires_state: "Bom",
+      internal_objects: "Nenhum", missing_equipment: "Nenhum", signature_status: "ABSENT",
+    } });
+    await prisma.attachment.create({ data: {
+      tenant_id: tenantId, entity_type: "impound_intake_inspection", entity_id: inspection.id,
+      file_url: "https://arquivos.invalid/frente.jpg", metadata: { set: "FRONT" },
+    } });
+    await prisma.processCharge.create({ data: { ...scope, kind: "REMOVAL", unit_amount: "150.00", total_amount: "150.00" } });
     await prisma.processNotification.create({ data: {
       tenant_id: tenantId, process_id: processId, kind: "COMPLEMENTARY_EDICT",
       status: "ISSUED", channel: "EDICT", due_at: enteredAt, issued_at: enteredAt,

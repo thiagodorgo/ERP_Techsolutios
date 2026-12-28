@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import test, { after, before } from "node:test";
 import { isDeepStrictEqual } from "node:util";
 import type { SessaoRealHarness } from "./helpers/users-seg-desativado-sessao.js";
+import type { Prisma } from "@prisma/client";
 import { ensurePermission } from "./helpers/db-permissions.js";
 
 process.env.CORE_SAAS_PERSISTENCE = "prisma";
@@ -145,11 +146,12 @@ test("T-P15: regua: furto bloqueio e processo judicial param em todo ato", async
   });
 
   // Mesma trilha sem AR de leilao-regua-sem-ar-db, com vistoria e cobrança para os atos do dossiê.
-  async function seed() {
+  async function seed(missing?: "inspection" | "yard" | "removal") {
     return withTenantRls(h.admin, tenantId, async (tx) => {
       const enteredAt = new Date(now.getTime() - 90 * day - 7_200_000);
       const process = await tx.impoundProcess.create({ data: {
-        tenant_id: tenantId, yard_id: yard.id, profile_id: profile.id, status: "ACTIVE_CUSTODY",
+        tenant_id: tenantId, yard_id: missing === "yard" ? null : yard.id,
+        profile_id: profile.id, status: "ACTIVE_CUSTODY",
         origin_authority: "Autoridade", vehicle_unidentified: true, unidentified_reason: "Sem identificação",
         entered_at: enteredAt, regime_scope: "PUBLIC_AGREEMENT",
         regime_owner_notif_days: 10, regime_notice_edict_day: 30, regime_auction_eligible_day: 60,
@@ -163,7 +165,8 @@ test("T-P15: regua: furto bloqueio e processo judicial param em todo ato", async
         })),
       });
       const inspection = await tx.intakeInspection.create({ data: {
-        ...scope, inspected_at: enteredAt, completed_at: enteredAt, completed_by: userId,
+        ...scope, inspected_at: enteredAt, completed_at: missing === "inspection" ? null : enteredAt,
+        completed_by: missing === "inspection" ? null : userId,
         bodywork_state: "Sem avarias", paint_state: "Original", tires_state: "Bom",
         internal_objects: "Nenhum", missing_equipment: "Nenhum", signature_status: "ABSENT",
       } });
@@ -171,7 +174,9 @@ test("T-P15: regua: furto bloqueio e processo judicial param em todo ato", async
         tenant_id: tenantId, entity_type: "impound_intake_inspection", entity_id: inspection.id,
         file_url: "https://arquivos.invalid/frente.jpg", metadata: { set: "FRONT" },
       } });
-      await tx.processCharge.create({ data: { ...scope, kind: "REMOVAL", unit_amount: "150.00", total_amount: "150.00" } });
+      if (missing !== "removal") {
+        await tx.processCharge.create({ data: { ...scope, kind: "REMOVAL", unit_amount: "150.00", total_amount: "150.00" } });
+      }
       return process.id;
     });
   }
@@ -324,10 +329,92 @@ test("T-P15: regua: furto bloqueio e processo judicial param em todo ato", async
     assert.equal(single.body.error.code, "AUCTION_INVALID");
     assert.equal(single.body.error.reason, "process_not_eligible");
     assert.equal(single.body.error.message, `Process ${settlesAfterListing} debts are already settled.`);
-    assert.equal("items" in single.body.error, false);
+    assert.deepEqual(single.body.error.items, rejected.body.error.items);
+    const mark = await markEligible(settlesAfterListing);
+    assert.equal(mark.status, 409);
+    assert.deepEqual(mark.body.error.items, rejected.body.error.items);
+    assert.equal((await state(settlesAfterListing)).process.status, "ACTIVE_CUSTODY");
     assert.equal(await h.admin.auctionLot.count({ where: { tenant_id: tenantId, event_id: event.id } }), 0);
     await readPage("limit=1", 1, [apt]);
     await readPage("situation=pending", 2, [settled, settlesAfterListing]);
+  });
+
+  await t.test("regua: vistoria, patio e remocao faltantes recusam nas quatro portas", async () => {
+    for (const [missing, reason] of [
+      ["inspection", "auction_custody_inspection_incomplete"],
+      ["yard", "auction_custody_yard_missing"],
+      ["removal", "auction_custody_removal_charge_missing"],
+    ] as const) {
+      const id = await seed(missing);
+      const reasons = await list(id, [reason], []);
+      const single = await request(`${eventPath}/lots`, { process_id: id });
+      const batch = await include(id);
+      const mark = await markEligible(id);
+      assert.deepEqual([single.status, batch.status, mark.status], [422, 422, 409]);
+      for (const response of [single, batch, mark]) {
+        assert.deepEqual(response.body.error.items, [{ process_id: id, reasons }]);
+      }
+      const saved = await state(id);
+      assert.equal(saved.process.status, "ACTIVE_CUSTODY");
+      assert.deepEqual(saved.lots, []);
+    }
+  });
+
+  await t.test("regua: releitura de bloqueio sob a trava recusa a massa inteira", async () => {
+    const good = await seed();
+    const changed = await seed();
+    const ids = [good, changed];
+    for (const id of ids) await list(id, [], []);
+
+    const { AuctionEventService } = await import("../src/modules/auction/auction.service.js");
+    const { RlsPrismaAuctionEventRepository } = await import("../src/modules/auction/auction-prisma.repository.js");
+    const { createPrismaAuctionEligibilityPorts } = await import("../src/modules/auction/auction-eligibility-prisma.ports.js");
+    const { RlsUserAccessScopeRepository } = await import("../src/modules/core-saas/repositories/user-access-scope.repository.js");
+    let reachedProcessLock = false;
+    const client = new Proxy(h.admin, {
+      get(target, property, receiver) {
+        if (property !== "$transaction") return Reflect.get(target, property, receiver);
+        return (work: (tx: Prisma.TransactionClient) => Promise<unknown>) => target.$transaction((tx) => work(new Proxy(tx, {
+          get(executor, key, delegate) {
+            if (key !== "$queryRaw") return Reflect.get(executor, key, delegate);
+            return async (sql: TemplateStringsArray, ...args: unknown[]) => {
+              // A outra transação vence imediatamente antes da tentativa de travar a custódia.
+              // Mover a releitura para antes desta consulta faz o teste aceitar os dados antigos.
+              if (!reachedProcessLock && sql.join("?").includes("ORDER BY id FOR UPDATE")) {
+                reachedProcessLock = true;
+                await withTenantRls(h.admin, tenantId, async (writer) => {
+                  await writer.$queryRaw`
+                    SELECT id FROM impound_processes
+                    WHERE tenant_id = ${tenantId}::uuid AND id = ${changed}::uuid
+                    FOR UPDATE`;
+                  await writer.processLegalRestriction.create({ data: {
+                    tenant_id: tenantId, process_id: changed, type: "BLOCK",
+                    reason: "Bloqueio registrado durante a inclusão", origin: "OFFICIAL_DOCUMENT",
+                    valid_from: new Date(now.getTime() - day),
+                  } });
+                });
+              }
+              return executor.$queryRaw(sql, ...args);
+            };
+          },
+        })));
+      },
+    });
+    const ports = await createPrismaAuctionEligibilityPorts();
+    const service = new AuctionEventService(new RlsPrismaAuctionEventRepository(client),
+      new RlsUserAccessScopeRepository(h.admin), ports.candidates,
+      async (_tenantId, _id, date) => ({ projectionBalance: "150.00", asOf: date, asOfSource: "requested" }));
+    await assert.rejects(service.addLots({ tenantId, userId, roles: [], permissions: [] }, event.id, { process_ids: ids }), {
+      statusCode: 422,
+      reason: "process_not_eligible",
+      items: [{ process_id: changed, reasons: ["block_restriction"] }],
+    });
+    assert.equal(reachedProcessLock, true);
+    assert.equal(await h.admin.auctionLot.count({ where: { tenant_id: tenantId, event_id: event.id, process_id: { in: ids } } }), 0);
+    const restriction = await h.admin.processLegalRestriction.findFirstOrThrow({
+      where: { tenant_id: tenantId, process_id: changed, type: "BLOCK" },
+    });
+    await clear(restriction.id);
   });
 
   for (const [type, expectedReason] of [
@@ -341,7 +428,18 @@ test("T-P15: regua: furto bloqueio e processo judicial param em todo ato", async
       const restriction = await restrict(id, type);
       const [reason] = await list(id, [expectedReason], [type]);
       await t.test("inclusão recusa sem gravar", () => refused(id, () => include(id), 422, reason, true));
-      await t.test("aptidão recusa sem gravar", () => refused(id, () => markEligible(id), 409, reason));
+      await t.test("avulsa e aptidão publicam os mesmos motivos da massa", async () => {
+        const before = await state(id);
+        const single = await request(`${eventPath}/lots`, { process_id: id });
+        const mark = await markEligible(id);
+        assert.equal(single.status, 422);
+        assert.equal(mark.status, 409);
+        assert.equal(mark.body.error.reason, reason);
+        const items = [{ process_id: id, reasons: [reason] }];
+        assert.deepEqual(single.body.error.items, items);
+        assert.deepEqual(mark.body.error.items, items);
+        assert.deepEqual(await state(id), before);
+      });
 
       await clear(restriction.id);
       await list(id, [], []);

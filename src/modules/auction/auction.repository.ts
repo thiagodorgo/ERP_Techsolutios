@@ -1,3 +1,4 @@
+import type { AuctionEligibilityCandidateData } from "./auction.service.js";
 import { buildAccrualParams, computeDuePeriods, localDateStr, type AccrualSuspension } from "../charging/charge.accrual.js";
 import { AUCTION_DAILY_REVERSAL_TEXT, dailyNetCents, type ChargeRepository } from "../charging/charge.repository.js";
 import { computeReleaseChargeState, publicDueCents } from "../charging/charge.service.js";
@@ -170,6 +171,10 @@ export type AuctionLotWriteScope = {
   readonly yards?: YardBranchReader;
   readonly expectedYards: ReadonlyMap<string, string | null | undefined>;
   readonly eventBranch: string | null;
+  readonly readiness?: {
+    readonly candidates: ReadonlyMap<string, AuctionEligibilityCandidateData>;
+    readonly fromEntryEnabled: boolean;
+  };
 };
 
 export type AuctionEventReadScope = {
@@ -226,6 +231,7 @@ export interface AuctionEventRepository {
   publish(tenantId: string, eventId: string, actorId: string, publishedAt: Date): Promise<void>;
   // B-LEG-M06-02: active lot count for a given process and event (for single-mode check)
   findActiveLotForProcess(tenantId: string, processId: string): Promise<{ eventId: string; lotId: string } | undefined>;
+  hasWithdrawnLotInEvent?(tenantId: string, eventId: string, processId: string): Promise<boolean>;
   // B-LEI-RETIRADA-QUITADO — marca os lotes ativos do processo (memória; optional p/ compat retroativa).
   captureSettlementLots?(tenantId: string, processId: string): () => void;
   withdrawActiveLotsForProcess?(tenantId: string, processId: string, actorId: string | undefined, occurredAt: Date): string[];
@@ -363,6 +369,11 @@ export class InMemoryAuctionEventRepository implements AuctionEventRepository {
 
   async processExists(tenantId: string, processId: string): Promise<boolean> {
     return this.processExistsFn(tenantId, processId);
+  }
+
+  async hasWithdrawnLotInEvent(tenantId: string, eventId: string, processId: string): Promise<boolean> {
+    return this.lots.some((lot) => lot.tenantId === tenantId && lot.eventId === eventId
+      && lot.processId === processId && Boolean(lot.withdrawnAt));
   }
 
   async findActiveLotForProcess(tenantId: string, processId: string): Promise<{ eventId: string; lotId: string } | undefined> {

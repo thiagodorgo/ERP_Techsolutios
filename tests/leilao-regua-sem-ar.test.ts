@@ -174,3 +174,33 @@ test("marcar apto aplica o prazo, a falta de aviso e as restrições antes de gr
     else assert.equal((await mark()).status, "AUCTION_ELIGIBLE");
   }
 });
+
+test("regua: lista, avulsa, massa e apto mantêm a ordem dos motivos", async (t) => {
+  withFlag(t, true);
+  const restrictionAlerts = [
+    { type: "JUDICIAL_CASE", label: "Processo judicial" },
+    { type: "THEFT", label: "Furto" },
+    { type: "BLOCK", label: "Bloqueio" },
+  ];
+  const row = { ...candidate(59, [registered[0]]), restrictionAlerts };
+  const { event, service, list } = await listFixture([row]);
+  const expected = ["deadline_not_reached", "theft_restriction", "block_restriction", "judicial_case_restriction"];
+  const marks = await markFixture(59, [registered[0]], restrictionAlerts as ProcessLegalRestriction[]);
+  const reject = async (operation: Promise<unknown>) => {
+    const error = await operation.then(() => assert.fail("A porta aceitou o veículo"), (reason: unknown) => reason);
+    assert.ok(error instanceof Error);
+    return error;
+  };
+  const [listed, single, batch, marked] = await Promise.all([
+    list(row.processId),
+    reject(service.addLot(actor, event.id, { process_id: row.processId })),
+    reject(service.addLots(actor, event.id, { process_ids: [row.processId] })),
+    reject(marks()),
+  ]);
+  assert.deepEqual({
+    list: listed.reasons,
+    single: (single as AuctionLotsNotEligibleError).items?.[0]?.reasons,
+    batch: (batch as AuctionLotsNotEligibleError).items?.[0]?.reasons,
+    mark: (marked as AuctionLotsNotEligibleError).items?.[0]?.reasons,
+  }, { list: expected, single: expected, batch: expected, mark: expected });
+});
