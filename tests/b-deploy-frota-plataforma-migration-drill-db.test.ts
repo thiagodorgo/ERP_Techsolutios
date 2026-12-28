@@ -6,12 +6,12 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import pg from "pg";
 
-// F2b/Y5 (B-DEPLOY-ACESSOS-INICIAIS, CA-19) — drill da migração 20270110074000_fleet_grant_platform_actor
+// F2b/Y5 (B-DEPLOY-ACESSOS-INICIAIS, CA-19) — drill da migração 20270110075000_fleet_grant_platform_actor
 // num banco descartável: envelope BEGIN/COMMIT, falha injetada em cada prefixo, ida, definições de FK e CHECK
 // pelo texto inteiro, estado final com os dois formatos de autoria, concessões permanentes pré-existentes
 // preservadas sem reescrita, recusa dos pares de autoria inválidos, volta atrás (a que está escrita no
 // cabeçalho do arquivo e trata explicitamente as concessões criadas no novo formato) e nova ida.
-const MIGRACAO = "20270110074000_fleet_grant_platform_actor";
+const MIGRACAO = "20270110075000_fleet_grant_platform_actor";
 const url = process.env.DATABASE_URL;
 const read = (name: string): string =>
   readFileSync(new URL(`../prisma/migrations/${name}/migration.sql`, import.meta.url), "utf8").replaceAll("\r\n", "\n");
@@ -115,8 +115,9 @@ if (!url) {
       await grant(permission[1], "allow", null); // mobile:tow:intake permanente
       await grant(permission[2], "allow", new Date(Date.now() + 30 * 86_400_000)); // datada
       await grant(permission[3], "deny", null); // deny histórico sem prazo
-      const SELECT_ANTERIORES = `SELECT id, permission_id, effect, starts_at, expires_at, revoked_at, created_by, updated_by
-        FROM user_permission_grants ORDER BY permission_id`;
+      const SELECT_CONCESSOES = `SELECT id, permission_id, effect, starts_at, expires_at, revoked_at, created_by, updated_by
+        FROM user_permission_grants`;
+      const SELECT_ANTERIORES = `${SELECT_CONCESSOES} ORDER BY permission_id`;
       const anteriores = (await db.query(SELECT_ANTERIORES)).rows;
       assert.equal(anteriores.length, 4);
 
@@ -228,7 +229,11 @@ if (!url) {
         [tenant, targetUser, permission[11], platformUser],
       );
       assert.ok(novo.id);
-      assert.deepEqual((await db.query(SELECT_ANTERIORES)).rows, anteriores, "as concessões anteriores seguem intactas depois da nova ida");
+      const { rows: anterioresAposNovaIda } = await db.query(
+        `${SELECT_CONCESSOES} WHERE id = ANY($1::uuid[]) ORDER BY permission_id`,
+        [anteriores.map((row) => row.id)],
+      );
+      assert.deepEqual(anterioresAposNovaIda, anteriores, "as concessões anteriores seguem intactas depois da nova ida");
     } finally {
       await client?.end();
       await admin.query(`DROP DATABASE IF EXISTS "${name}" WITH (FORCE)`);

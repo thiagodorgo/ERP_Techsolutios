@@ -14,6 +14,7 @@
 -- antigo exige created_by/updated_by NOT NULL; por isso a volta as remove explicitamente antes de
 -- restaurar as colunas — sem reatribuição inventada. As concessões anteriores (formato de organização,
 -- inclusive as permanentes de prazo nulo) são preservadas intactas.
+-- A volta também remove concessões antigas que receberam autoria de plataforma na atualização.
 --   BEGIN;
 --   DELETE FROM "user_permission_grants" WHERE "created_by" IS NULL OR "updated_by" IS NULL OR "created_by_platform" IS NOT NULL OR "updated_by_platform" IS NOT NULL;
 --   ALTER TABLE "user_permission_grants" DROP CONSTRAINT "user_permission_grants_created_author_check";
