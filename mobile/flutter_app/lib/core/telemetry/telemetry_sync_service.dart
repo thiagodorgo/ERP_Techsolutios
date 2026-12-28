@@ -83,10 +83,10 @@ class TelemetrySyncService {
 
     final summary = await _flush(tenantId);
     if (_sessionStillLive?.call() != false) {
-      if (summary.accepted > 0 || summary.alreadyApplied > 0) {
-        if (retry.minutes > 0) await gate.reset(tenantId, userId);
-      } else if (summary.generic400) {
+      if (summary.generic400) {
         await gate.postpone(tenantId, userId, retry.minutes);
+      } else if (summary.accepted > 0 || summary.alreadyApplied > 0) {
+        if (retry.minutes > 0) await gate.reset(tenantId, userId);
       }
     }
     return summary;
@@ -97,16 +97,26 @@ class TelemetrySyncService {
       tenantId,
       limit: maxBatchSize,
     );
-    if (pending.isEmpty) return const TelemetryFlushSummary();
+    if (pending.isEmpty || _sessionStillLive?.call() == false) {
+      return const TelemetryFlushSummary();
+    }
 
+    List<TelemetrySyncResult> results;
     try {
-      return await _apply(pending, await _api.sendBatch(pending));
+      results = await _api.sendBatch(pending);
     } catch (error) {
-      if (error is ApiReplayDeferredError) return const TelemetryFlushSummary();
+      if (error is ApiReplayDeferredError ||
+          _sessionStillLive?.call() == false) {
+        return const TelemetryFlushSummary();
+      }
       if (_isDefinitiveRefusal(error) ||
           (error is TelemetryUnidentifiedRefusal &&
               error.isolateBatch &&
               pending.length > 1)) {
+        if (pending.length == 1) {
+          await _store.remove(pending.single.localId);
+          return const TelemetryFlushSummary(rejected: 1);
+        }
         return _flushOneByOne(pending);
       }
       await _markAllFailed(pending, error);
@@ -115,6 +125,7 @@ class TelemetrySyncService {
         generic400: error is TelemetryUnidentifiedRefusal,
       );
     }
+    return _apply(pending, results);
   }
 
   /// O servidor recusou o conteúdo do lote: cada item vai sozinho, para o ruim
@@ -125,11 +136,16 @@ class TelemetrySyncService {
   ) async {
     var total = const TelemetryFlushSummary();
     for (var i = 0; i < pending.length; i++) {
+      if (_sessionStillLive?.call() == false) return total;
       final event = pending[i];
+      List<TelemetrySyncResult> results;
       try {
-        total += await _apply([event], await _api.sendBatch([event]));
+        results = await _api.sendBatch([event]);
       } catch (error) {
-        if (error is ApiReplayDeferredError) return total;
+        if (error is ApiReplayDeferredError ||
+            _sessionStillLive?.call() == false) {
+          return total;
+        }
         if (_isDefinitiveRefusal(error)) {
           await _store.remove(event.localId);
           total += const TelemetryFlushSummary(rejected: 1);
@@ -141,7 +157,9 @@ class TelemetrySyncService {
           await _markAllFailed(left, error);
           return total + TelemetryFlushSummary(failed: left.length);
         }
+        continue;
       }
+      total += await _apply([event], results);
     }
     return total;
   }

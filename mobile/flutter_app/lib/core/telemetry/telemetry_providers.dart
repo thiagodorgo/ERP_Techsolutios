@@ -80,7 +80,10 @@ final telemetryRetryGateProvider = Provider<TelemetryRetryGate>(
 
 final telemetrySyncServiceProvider = Provider<TelemetrySyncService>((ref) {
   final session = ref.watch(
-    authStateProvider.select((state) => state.asData?.value.session),
+    authStateProvider.select((state) {
+      final auth = state.asData?.value;
+      return auth?.isAuthenticated == true ? auth?.session : null;
+    }),
   );
   final epoch = ref.read(authStateProvider.notifier).epoch;
   return TelemetrySyncService(
