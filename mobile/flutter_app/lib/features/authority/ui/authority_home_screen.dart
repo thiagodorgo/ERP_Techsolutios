@@ -31,6 +31,7 @@ class AuthorityHomeScreen extends ConsumerWidget {
     return AuthorityScaffold(
       title: 'Início',
       destination: AuthorityDestination.home,
+      capabilities: capabilities,
       child: ListView(
         padding: const EdgeInsets.all(16),
         children: [

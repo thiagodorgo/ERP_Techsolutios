@@ -163,15 +163,18 @@ class AuthorityRemovalsController extends Notifier<AuthorityRemovalsState> {
     final SyncAction action;
     try {
       action = await queue.enqueue(session.credentialKey, draft);
-      final local = await queue.actionsOf(session.credentialKey);
-      if (_current(generation)) {
-        state = state.copyWith(local: local, storageFailed: false);
-      }
     } catch (_) {
       if (_current(generation)) state = state.copyWith(storageFailed: true);
       return null;
     }
-    unawaited(sync());
+    // A gravação já confirmou a chave. A sincronização relê a fila depois.
+    if (_current(generation)) {
+      state = state.copyWith(
+        local: [...state.local, action],
+        storageFailed: false,
+      );
+      unawaited(sync());
+    }
     return action.clientActionId;
   }
 

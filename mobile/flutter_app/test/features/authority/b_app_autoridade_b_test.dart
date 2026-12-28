@@ -33,6 +33,25 @@ AuthoritySession _sessao(String dono, {Set<String> caps = _caps}) =>
     );
 
 /// O servidor de mentira: guarda por `client_action_id` e por token.
+class _FalhaAposGravar extends InMemoryAuthorityRemovalStore {
+  bool falhar = false;
+
+  @override
+  Future<void> saveQueue(List<SyncAction> actions) async {
+    await super.saveQueue(actions);
+    falhar = true;
+  }
+
+  @override
+  Future<List<SyncAction>> loadQueue() async {
+    if (falhar) {
+      falhar = false;
+      throw const FileSystemException('Falha na releitura');
+    }
+    return super.loadQueue();
+  }
+}
+
 class _Servidor extends AuthorityRepository {
   _Servidor() : super(erpDio: Dio(), portalDio: Dio());
 
@@ -312,6 +331,7 @@ void main() {
       AuthoritySession? sessao,
       AuthoritySendFailure? falha,
       List<AuthorityRequestItem> itens = const [],
+      AuthorityRemovalStore? store,
       bool offline = false,
     }) async {
       tester.view.physicalSize = const Size(390, 812);
@@ -327,7 +347,7 @@ void main() {
             authorityAuthStateProvider.overrideWith(() => _Sessao(s)),
             authorityRepositoryProvider.overrideWithValue(servidor),
             authorityRemovalStoreProvider.overrideWithValue(
-              InMemoryAuthorityRemovalStore(),
+              store ?? InMemoryAuthorityRemovalStore(),
             ),
             themeModeStoreProvider.overrideWithValue(InMemoryThemeModeStore()),
             if (offline) networkStatusProvider.overrideWith(_SemRede.new),
@@ -391,6 +411,36 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('NOV4A00'), findsOneWidget);
       expect(find.text('Recebido'), findsOneWidget);
+    });
+
+    testWidgets('G1 só meus pedidos oculta destinos restritos', (tester) async {
+      final s = _sessao('a', caps: const {'my_requests'});
+      await monta(tester, AuthorityHomeScreen(session: s), sessao: s);
+      expect(find.byType(NavigationDestination), findsNothing);
+    });
+
+    testWidgets('G2 dois toques com falha de releitura gravam uma ação', (
+      tester,
+    ) async {
+      final store = _FalhaAposGravar();
+      await monta(
+        tester,
+        const AuthorityRequestRemovalScreen(),
+        store: store,
+        offline: true,
+      );
+      tester.view.physicalSize = const Size(390, 1200);
+      await tester.pumpAndSettle();
+      final botao = find.widgetWithText(PsPrimaryButton, 'Pedir remoção');
+      await tester.ensureVisible(botao);
+      final ponto = tester.getCenter(botao);
+      await tester.tapAt(ponto);
+      await tester.pumpAndSettle();
+      final confirmado = find.text('Aguardando sincronizar').evaluate().length;
+      await tester.tapAt(ponto);
+      await tester.pumpAndSettle();
+      expect(await store.loadQueue(), hasLength(1));
+      expect(confirmado, 1);
     });
 
     testWidgets('sem capacidade não há formulário', (tester) async {

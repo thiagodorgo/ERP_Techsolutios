@@ -1,5 +1,9 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+
+import '../../../core/permissions/mobile_gates.dart';
+import '../state/authority_auth_notifier.dart';
 
 import '../../../shared/theme/ps_cores.dart';
 
@@ -36,12 +40,13 @@ abstract final class AuthorityTheme {
 }
 
 /// Casca das telas da autoridade: SafeArea + AppBar pessoal.
-class AuthorityScaffold extends StatelessWidget {
+class AuthorityScaffold extends ConsumerWidget {
   const AuthorityScaffold({
     super.key,
     required this.title,
     required this.child,
     this.destination,
+    this.capabilities,
     this.actions,
   });
 
@@ -51,21 +56,37 @@ class AuthorityScaffold extends StatelessWidget {
 
   /// Com valor, a tela mostra a barra de baixo com esta entrada marcada.
   final AuthorityDestination? destination;
+  final Set<String>? capabilities;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final caps =
+        capabilities ??
+        ref.watch(
+          authorityAuthStateProvider.select(
+            (v) => v.asData?.value.session?.capabilities,
+          ),
+        ) ??
+        const <String>{};
+    final entries = [
+      AuthorityDestination.home,
+      if (AuthorityMobileGates.pedirRemocao.permite(caps))
+        AuthorityDestination.request,
+      if (AuthorityMobileGates.perfil.permite(caps))
+        AuthorityDestination.profile,
+    ];
     final current = destination;
     return Scaffold(
       appBar: AppBar(title: Text(title), actions: actions),
       body: SafeArea(child: child),
-      bottomNavigationBar: current == null
+      bottomNavigationBar: entries.length < 2 || !entries.contains(current)
           ? null
           : NavigationBar(
-              selectedIndex: current.index,
+              selectedIndex: entries.indexOf(current!),
               onDestinationSelected: (index) =>
-                  context.go(AuthorityDestination.values[index].route),
+                  context.go(entries[index].route),
               destinations: [
-                for (final entry in AuthorityDestination.values)
+                for (final entry in entries)
                   NavigationDestination(
                     icon: Icon(entry.icon),
                     label: entry.label,
