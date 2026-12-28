@@ -384,3 +384,43 @@ test("T-31 (memória): minúsculo e fora da allowlist seguem rejeitados; vazio s
   assert.equal(renajud.pagination.total, 1);
   assert.deepEqual(renajud.items.map((item) => item.id), [first.id]);
 });
+
+test("M10-05 T1: totais da fila usam toda a seleção e contam processos com restrição ativa uma vez", async () => {
+  const service = setup();
+  const current = actor();
+  const repo = getMemoryImpoundRepositoryForTests();
+  const yardId = randomUUID();
+  const first = seededProcess(current.tenantId, { yardId, status: "RELEASE_IN_PROGRESS", originAuthority: "PRF" });
+  const second = seededProcess(current.tenantId, { yardId, status: "RELEASE_IN_PROGRESS", originAuthority: "PRF" });
+  const repair = seededProcess(current.tenantId, { yardId, status: "RELEASED_FOR_REPAIR", originAuthority: "PC" });
+  const otherYardId = randomUUID();
+  const other = seededProcess(current.tenantId, { yardId: otherYardId, status: "RELEASE_IN_PROGRESS", originAuthority: "PC" });
+  for (const row of [first, second, repair, other]) repo.seedProcessForTests(row);
+  await addRestriction(repo, current.tenantId, first.id, "RENAJUD");
+  await addRestriction(repo, current.tenantId, first.id, "BLOCK");
+  await addRestriction(repo, current.tenantId, second.id, "THEFT", { validFrom: FUTURE() });
+
+  const response = toImpoundProcessListDto(await service.list(current, {
+    yard_id: yardId, status: "RELEASE_IN_PROGRESS", queue_totals: "true", limit: "1", offset: "2",
+  }));
+  assert.equal(response.pagination.total, 2);
+  assert.deepEqual(response.items, []);
+  assert.deepEqual(response.queueTotals, [{
+    status: "RELEASE_IN_PROGRESS", total: 2, withRestriction: 1,
+    byYard: [{ yardId, count: 2 }], byAuthority: [{ originAuthority: "PRF", count: 2 }],
+  }]);
+
+  const all = toImpoundProcessListDto(await service.list(current, { yard_id: yardId, queue_totals: "true" }));
+  assert.deepEqual(all.queueTotals, [
+    { status: "RELEASED_FOR_REPAIR", total: 1, withRestriction: 0, byYard: [{ yardId, count: 1 }], byAuthority: [{ originAuthority: "PC", count: 1 }] },
+    { status: "RELEASE_IN_PROGRESS", total: 2, withRestriction: 1, byYard: [{ yardId, count: 2 }], byAuthority: [{ originAuthority: "PRF", count: 2 }] },
+  ]);
+  const acrossYards = toImpoundProcessListDto(await service.list(current, { status: "RELEASE_IN_PROGRESS", queue_totals: true }));
+  assert.deepEqual(acrossYards.queueTotals, [{
+    status: "RELEASE_IN_PROGRESS", total: 3, withRestriction: 1,
+    byYard: [{ yardId, count: 2 }, { yardId: otherYardId, count: 1 }],
+    byAuthority: [{ originAuthority: "PRF", count: 2 }, { originAuthority: "PC", count: 1 }],
+  }]);
+  const normal = toImpoundProcessListDto(await service.list(current, { status: "RELEASE_IN_PROGRESS" }));
+  assert.equal(normal.queueTotals, undefined);
+});
