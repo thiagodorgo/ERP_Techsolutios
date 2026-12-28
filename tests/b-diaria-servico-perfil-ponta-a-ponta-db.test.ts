@@ -42,6 +42,7 @@ async function receive(call: Call, process: string, occurredAt: Date) {
     accepted(await call("POST", `${process}/inspection/photos`, photo), 201);
   }
   accepted(await call("POST", `${process}/inspection/complete`, {}), 200);
+  accepted(await call("POST", `${process}/reception-documents/confirm`, { paper: ["trv"], version: 0 }), 200);
   const active = accepted(await call("POST", `${process}/transitions`, { to: "ACTIVE_CUSTODY" }), 200);
   assert.equal(active.status, "ACTIVE_CUSTODY");
 }
@@ -90,7 +91,9 @@ test("organização nova só por rotas: três diárias, recebimento e saída", {
     const removal = accepted(await tariffService("Remoção de teste", "210.00", "reboque"), 201);
     const daily = accepted(await tariffService("Guarda de teste", "40.00", "outro"), 201);
     const validFrom = new Date(enteredAt.getTime() - DAY).toISOString();
-    const table = accepted(await operator("POST", "/price-tables", { name: "Tabela de teste", currency: "BRL", valid_from: validFrom }), 201);
+    const table = accepted(await operator("POST", "/price-tables", {
+      name: "Tabela de teste", currency: "BRL", valid_from: validFrom, scope: "PUBLIC_AGREEMENT",
+    }), 201);
     const registerPrice = (service_catalog_id: string, billing_mode: "UNIT" | "DAILY", unit_price: string) => operator("POST", "/tariffs", {
       price_table_id: table.id, service_catalog_id, billing_mode, unit_price, valid_from: validFrom, currency: "BRL", origin: "test",
     });
