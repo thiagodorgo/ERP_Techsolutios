@@ -12,6 +12,8 @@ import type { LegacyArchiveRecordScope, LegacyArchiveSourceTable } from "./legac
 import type { LegacyPhotoProcess, LegacyProcessPhotoReader } from "./legacy-process-photos.js";
 import {
   FINANCIAL_LEGACY_SOURCES,
+  isLegacyM02InspectionSource,
+  LEGACY_M02_INSPECTION_SOURCES,
   type LegacyArchiveFilters,
   type LegacyArchiveListInput,
   type LegacyM02MediaCounterQuery,
@@ -22,6 +24,7 @@ export type LegacyArchivePage = { readonly records: readonly HistoricalRecord[];
 export type LegacyArchiveReadScope = {
   readonly organizationWide: boolean;
   readonly branchIds: readonly string[];
+  // Filiais concedidas ao ator, antes de incluir as filiais dos seus pátios.
   readonly financialBranchIds?: readonly string[];
   readonly yardIds?: readonly string[];
 };
@@ -141,8 +144,12 @@ export class PrismaLegacyArchiveReadRepository implements LegacyArchiveReadRepos
           tenant_id: tenantId,
           source_table: { in: [...visibleSources] },
           OR: [
-            { source_table: { in: visibleSources.filter((source) => !isM03Source(source)) }, ...branchScopeWhere(scope) },
+            {
+              source_table: { in: visibleSources.filter((source) => !isM03Source(source) && !isLegacyM02InspectionSource(source)) },
+              ...branchScopeWhere(scope),
+            },
             { source_table: { in: visibleSources.filter(isM03Source) }, ...legacyArchiveScopeWhere(scope) },
+            { source_table: { in: visibleSources.filter(isLegacyM02InspectionSource) }, ...legacyM02RecordScopeWhere(scope) },
           ],
         },
         _count: { _all: true },
@@ -167,7 +174,8 @@ export class PrismaLegacyArchiveReadRepository implements LegacyArchiveReadRepos
         ...(sourceTable ? { source_table: sourceTable } : {}),
         AND: sourceTable ? [scopeWhereForSource(sourceTable, scope)] : [{
           OR: [
-            { source_table: { notIn: [...FINANCIAL_LEGACY_SOURCES] }, ...branchScopeWhere(scope) },
+            { source_table: { notIn: [...FINANCIAL_LEGACY_SOURCES, ...LEGACY_M02_INSPECTION_SOURCES] }, ...branchScopeWhere(scope) },
+            { source_table: { in: [...LEGACY_M02_INSPECTION_SOURCES] }, ...legacyM02RecordScopeWhere(scope) },
             { source_table: { in: [...M03_ARCHIVE_FINANCIAL_SOURCES] }, ...legacyArchiveScopeWhere(scope) },
             ...(scope?.organizationWide === false ? [] : [{ source_table: { in: [...FINANCIAL_LEGACY_SOURCES] } }]),
           ],
@@ -436,6 +444,7 @@ function isM03Source(source: LegacyArchiveSourceTable): source is M03SourceTable
 }
 
 function scopeWhereForSource(source: LegacyArchiveSourceTable, scope?: LegacyArchiveReadScope): Prisma.HistoricalRecordWhereInput {
+  if (isLegacyM02InspectionSource(source)) return legacyM02RecordScopeWhere(scope);
   if (isM03Source(source)) return legacyArchiveScopeWhere(scope);
   if (FINANCIAL_LEGACY_SOURCES.includes(source) && scope?.organizationWide === false) return { id: { in: [] } };
   return branchScopeWhere(scope);
@@ -454,6 +463,14 @@ export function legacyArchiveScopeWhere(scope?: LegacyArchiveReadScope): Prisma.
       ] },
     ],
   };
+}
+
+function legacyM02RecordScopeWhere(scope?: LegacyArchiveReadScope): Prisma.HistoricalRecordWhereInput {
+  return legacyArchiveRecordScopeWhere({
+    organizationWide: scope?.organizationWide ?? false,
+    branchIds: scope?.financialBranchIds ?? scope?.branchIds ?? [],
+    yardIds: scope?.yardIds ?? [],
+  });
 }
 
 function branchScopeWhere(scope?: LegacyArchiveReadScope): Prisma.HistoricalRecordWhereInput {
