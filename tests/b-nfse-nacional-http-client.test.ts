@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { gzipSync } from "node:zlib";
 
 import {
   NationalNfseHttpClient,
@@ -188,5 +189,87 @@ test("consultas por chave | nota e eventos validam a chave, usam caminhos distin
     assert.ok(Number.isFinite(entry.latencyMs) && entry.latencyMs >= 0);
     assert.match(entry.requestId, /^[0-9a-f-]{36}$/);
     assert.doesNotMatch(JSON.stringify(entry), new RegExp(`${key}|https:|<nota|<eventos`));
+  }
+});
+
+const CANCEL_ACCESS_KEY = "0".repeat(49) + "1";
+const CANCEL_ENVELOPE = JSON.stringify({
+  pedidoRegistroEventoXmlGZipB64: gzipSync('<pedRegEvento versao="1.02"/>').toString("base64"),
+});
+
+test("T-NAC-03 HTTP | envia o envelope v1.02 intacto em um POST para os eventos da chave", async () => {
+  const calls: NationalNfseTransportRequest[] = [];
+  const logs: NationalNfseHttpLogEntry[] = [];
+  const client = new NationalNfseHttpClient(async (request) => {
+    calls.push(request);
+    return new Response("retorno fiscal opaco", { status: 201 });
+  }, { log: (entry) => logs.push(entry) });
+
+  assert.deepEqual(await client.cancel(CANCEL_ACCESS_KEY, CANCEL_ENVELOPE), {
+    kind: "response", status: 201, body: "retorno fiscal opaco",
+  });
+  assert.deepEqual(calls.map(({ method, url, body, redirect }) => ({ method, url, body, redirect })), [
+    {
+      method: "POST",
+      url: `https://sefin.nfse.gov.br/v2/nfse/${CANCEL_ACCESS_KEY}/eventos`,
+      body: CANCEL_ENVELOPE,
+      redirect: "manual",
+    },
+  ]);
+  assert.equal(logs.length, 1);
+  const [entry] = logs;
+  assert.deepEqual(Object.keys(entry).sort(), ["latencyMs", "operation", "requestId", "status"]);
+  assert.equal(entry.operation, "cancel");
+  assert.equal(entry.status, 201);
+  assert.ok(Number.isFinite(entry.latencyMs) && entry.latencyMs >= 0);
+  assert.match(entry.requestId, /^[0-9a-f-]{36}$/);
+});
+
+test("T-NAC-03 HTTP | recusa chave inválida e envelope acima do limite antes do contato", async () => {
+  let calls = 0;
+  const client = new NationalNfseHttpClient(async () => {
+    calls += 1;
+    return new Response(null, { status: 201 });
+  });
+
+  for (const invalid of ["", "0".repeat(49), "0".repeat(51), "0".repeat(49) + "/"]) {
+    await assert.rejects(client.cancel(invalid, CANCEL_ENVELOPE), { kind: "invalid_access_key" });
+  }
+  await assert.rejects(
+    client.cancel(CANCEL_ACCESS_KEY, "é".repeat(NATIONAL_MAX_REQUEST_BODY_BYTES / 2) + "x"),
+    { kind: "payload_too_large" },
+  );
+  assert.equal(calls, 0);
+});
+
+test("T-NAC-03 HTTP | mantém timeout do cancelamento desconhecido após um único contato", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const calls: NationalNfseTransportRequest[] = [];
+  const client = new NationalNfseHttpClient((request) => {
+    calls.push(request);
+    return new Promise<Response>(() => {});
+  }, { timeoutMs: 20 });
+
+  const pending = client.cancel(CANCEL_ACCESS_KEY, CANCEL_ENVELOPE);
+  t.mock.timers.tick(20);
+  assert.deepEqual(await pending, UNKNOWN);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].signal.aborted, true);
+});
+
+test("T-NAC-03 HTTP | falha de rede, 503 e redirecionamento deixam o cancelamento desconhecido sem reenvio", async () => {
+  for (const respond of [
+    () => { throw new Error("falha simulada"); },
+    () => new Response(null, { status: 503 }),
+    () => Response.redirect("https://example.invalid/destino", 307),
+  ]) {
+    let calls = 0;
+    const client = new NationalNfseHttpClient(async () => {
+      calls += 1;
+      return respond();
+    });
+
+    assert.deepEqual(await client.cancel(CANCEL_ACCESS_KEY, CANCEL_ENVELOPE), UNKNOWN);
+    assert.equal(calls, 1);
   }
 });
