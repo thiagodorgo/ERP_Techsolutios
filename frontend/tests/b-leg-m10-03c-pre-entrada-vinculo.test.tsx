@@ -420,6 +420,6 @@ test("ficha: plataforma sem impound:read não consulta processo", async () => {
   reset();
   const m = await mountPage(PATH, ["platform:tenants:read", "impound:update"]);
   try {
-    assert.equal(calls.some((call) => call.path === `/impound-processes/${PID}`), false);
+    assert.deepEqual(calls.filter((call) => call.path.startsWith(`/impound-processes/${PID}`)), [], "nenhuma leitura da ficha, eventos ou vínculo sem permissão");
   } finally { await m.unmount(); }
 });
