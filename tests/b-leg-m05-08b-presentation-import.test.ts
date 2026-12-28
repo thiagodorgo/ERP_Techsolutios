@@ -132,11 +132,11 @@ test("M05-08b A14.2: a retomada do runner recupera as identidades do manifesto a
       received.push(input);
     },
   } as unknown as LegacyImportRepository);
-  const run = (rows: typeof row[]) => runner.run({
+  const run = (rows: typeof row[], repeatTable = false) => runner.run({
     tenantId: "00000000-0000-4000-8000-000000000001", existingBatchId: batch.id, sourceSystem,
     scope: "archive", sourceSnapshot: "synthetic", extractorVersion: "1", transformerVersion: "1", dictionaryVersion: "1",
     sourceOrganizationMapVersion: "1", sourceOrganizationMap: {},
-    columns, tables: [{ ...tables[0]!, rows }, ...tables.slice(1)],
+    columns, tables: [{ ...tables[0]!, rows }, ...tables.slice(1), ...(repeatTable ? [tables[0]!] : [])],
     manifest: { ...Object.fromEntries(names.map(name => [name, 0])), [table]: rows.length },
     m05PresentationsProjection: {},
   });
@@ -148,6 +148,10 @@ test("M05-08b A14.2: a retomada do runner recupera as identidades do manifesto a
     assert.equal(received.length, 1);
     assert.equal(commits, tables.length);
   }
+  await assert.rejects(run([row], true), /legacy_m05_presentation_source_mismatch/);
+  assert.equal(commits, tables.length);
+  assert.equal(received.length, 1);
+  assert.equal(finishes, 1);
   await run([row]);
   assert.equal(finishes, 2);
   assert.equal(received.length, 2);

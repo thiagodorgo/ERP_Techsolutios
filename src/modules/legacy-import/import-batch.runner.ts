@@ -129,6 +129,8 @@ export class LegacyImportBatchRunner {
   async run(input: RunLegacyImportInput): Promise<LegacyImportBatch> {
     assertAuthorizedTenant(input.tenantId);
     const safeInput = screenLegacyImportInput(input, LEGACY_CARD_POLICY);
+    const presentationTables = safeInput.tables.filter(table => table.name === LEGACY_M05_PRESENTATION_SOURCE_TABLE);
+    if (presentationTables.length > 1) throw new Error("legacy_m05_presentation_source_mismatch");
     assertManifest(safeInput.columns, safeInput.tables, safeInput.manifest);
     assertGeographicProjectionChannel(safeInput);
     if (safeInput.m03Projection && !this.repository.projectM03Archive) throw new Error("legacy_m03_archive_target_missing");
