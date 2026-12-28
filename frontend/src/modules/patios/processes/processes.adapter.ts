@@ -38,6 +38,7 @@ import type {
   ProcessCreateResult,
   ProcessCreateWarning,
   ProcessCreatePayload,
+  ProcessAuctionLink,
   ProcessDetail,
   ProcessOwnerAddress,
   ProcessesData,
@@ -1018,6 +1019,12 @@ export function adaptYardTransferStarted(response: unknown): YardTransferStarted
   return id && processId && readString(data, ["status"]) === "IN_TRANSIT" ? { id, processId } : null;
 }
 
+// Vínculo presente é vínculo, mesmo incompleto: a proteção não depende de nome nem de lote legíveis.
+function adaptAuctionLink(event: Record<string, unknown> | undefined): ProcessAuctionLink | null {
+  if (!event) return null;
+  return { id: readString(event, ["id"]) ?? null, name: readString(event, ["name"]) ?? null, lotId: readString(event, ["lotId"]) ?? null };
+}
+
 function adaptDetail(input: unknown): ProcessDetail | null {
   const base = adaptListItem(input);
   const item = readRecord(input);
@@ -1027,6 +1034,7 @@ function adaptDetail(input: unknown): ProcessDetail | null {
     ...base,
     ...adaptExitView(item, base.id),
     ...(yardTransfer ? { yardTransfer } : {}),
+    activeAuctionEvent: adaptAuctionLink(readRecord(item.activeAuctionEvent)),
     vehicleChassis: readString(item, ["vehicleChassis", "vehicle_chassis"]) ?? null,
     vehicleRenavam: readString(item, ["vehicleRenavam", "vehicle_renavam"]) ?? null,
     vehicleBrand: readString(item, ["vehicleBrand", "vehicle_brand"]) ?? null,

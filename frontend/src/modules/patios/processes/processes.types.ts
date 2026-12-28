@@ -254,6 +254,8 @@ export type ProcessDetail = ProcessListItem & {
   readonly exitAct?: ProcessExitAct;
   /** Só existe com uma troca de pátio aberta. */
   readonly yardTransfer?: YardTransferView;
+  /** Leilão a que o veículo está ligado, só no detalhe; `lotId` é o que a retirada usa. */
+  readonly activeAuctionEvent?: ProcessAuctionLink | null;
   readonly vehicleChassis: string | null;
   readonly vehicleRenavam: string | null;
   readonly vehicleBrand: string | null;
@@ -290,6 +292,8 @@ export type ProcessDetail = ProcessListItem & {
   readonly operationalProfile?: OperationalProfile | null;
   readonly regimeEntryCompositionRequired: boolean;
 };
+
+export type ProcessAuctionLink = { readonly id: string | null; readonly name: string | null; readonly lotId: string | null };
 
 // B-LEG-M01-04 — tipos de restrição legal (espelham LEGAL_RESTRICTION_TYPES do backend, impound.types.ts).
 export type LegalRestrictionType = "RENAJUD" | "FINANCING" | "THEFT" | "BLOCK" | "JUDICIAL_CASE";

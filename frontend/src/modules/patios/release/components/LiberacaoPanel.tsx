@@ -2,19 +2,22 @@ import { FileText, Unlock } from "lucide-react";
 import type { CSSProperties, ReactNode } from "react";
 import { useRef, useState } from "react";
 
-import { Alert, Badge, Button, Card, Chip, EmptyState, Skeleton } from "../../../../components/ui";
+import { Alert, Badge, Button, Card, Chip, EmptyState, Modal, Skeleton } from "../../../../components/ui";
 import { StaleDataBanner } from "../../../../components/patterns";
 import { useAuth } from "../../../../providers/AuthProvider";
 import { usePermissions } from "../../../../providers/PermissionProvider";
 import { useTenantContext } from "../../../../providers/TenantProvider";
+import { canAccessLeiloes } from "../../../../layouts/appSidebarNav";
 import { useFinanceStatementAccess } from "../../../finance/pages/financeiro.access";
+import { useNavigationMenu } from "../../../navigation/useNavigationMenu";
+import { AuctionActionError, withdrawAuctionLot } from "../../auction/auction.service";
 import { OnlinePaymentPanel } from "../../payments/OnlinePaymentPanel";
 import { formatMoney } from "../../charges/charges.adapter";
 import type { ChargeStatementView } from "../../charges/charges.types";
 import { ConferenciaPeriodoAviso } from "../../legacy-billing/ConferenciaPeriodoAba";
 import { activeRestrictions } from "../../processes/components/aparencias/ProcessoDossieViewA";
 import { formatDateTime } from "../../processes/processes.adapter";
-import type { ProcessDetail } from "../../processes/processes.types";
+import type { ProcessAuctionLink, ProcessDetail } from "../../processes/processes.types";
 import { CARRIER_DENIAL_MESSAGES, deriveReleaseGate, isCarrierDenial, isLegacyBilledPeriodOpen, normalizeCarrierPlate, releaseStaleMessage, resolveReleaseStage, settlementReversalPlace } from "../release.adapter";
 import {
   approveRelease,
@@ -106,6 +109,97 @@ type LiberacaoPanelProps = {
   readonly returnProcessId?: string | null;
 };
 
+/**
+ * Veículo ligado a um leilão: a liberação e o reparo esperam. A retirada é um ato à parte, com motivo e confirmação; a
+ * proteção só sai quando a ficha relida vier sem o vínculo, nunca pela resposta do envio.
+ */
+function AvisoLeilao({ link, context, onReread }: { readonly link: ProcessAuctionLink; readonly context: ReleaseApiContext; readonly onReread: () => void }) {
+  const { can, permissions } = usePermissions();
+  const { session } = useAuth();
+  const menu = useNavigationMenu();
+  const [open, setOpen] = useState(false);
+  const [reason, setReason] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [failure, setFailure] = useState<string | null>(null);
+  const [sentLot, setSentLot] = useState<string | null>(null);
+  const sendingRef = useRef(false);
+
+  // As chaves da rota da retirada E o módulo dos pátios ligado. Menu ainda carregando ou sem resposta: nada a oferecer.
+  const moduleOn = !menu.loading && !menu.isFallback && menu.enabledModules.includes("patios");
+  const allowed = moduleOn && canAccessLeiloes(permissions, session?.user.backendRoles) && can("auction:manage") && can("impound:transition");
+  const sent = link.lotId !== null && sentLot === link.lotId;
+  const eventName = link.name ?? "nome não informado";
+
+  async function withdraw(): Promise<void> {
+    if (sendingRef.current || !allowed || !link.id || !link.lotId || !reason.trim()) return;
+    sendingRef.current = true;
+    setBusy(true);
+    setFailure(null);
+    try {
+      await withdrawAuctionLot(context, link.id, link.lotId, reason.trim());
+      setSentLot(link.lotId);
+      setOpen(false);
+      setReason("");
+    } catch (error) {
+      setFailure(error instanceof AuctionActionError ? `A retirada foi recusada. ${error.message}` : "A resposta do servidor não chegou. Confira a ficha antes de tentar de novo.");
+    } finally {
+      sendingRef.current = false;
+      setBusy(false);
+      onReread();
+    }
+  }
+
+  return (
+    <div data-liberacao-secao="leilao" style={{ marginBottom: "var(--space-12)" }}>
+      <Alert title={`Veículo no leilão: ${eventName}`} tone="warning">
+        {sent
+          ? "A retirada foi registrada, mas a ficha ainda mostra o vínculo com o leilão. A liberação e o reparo seguem bloqueados."
+          : allowed
+            ? "A liberação e a saída para reparo ficam bloqueadas enquanto o veículo estiver no leilão."
+            : "A liberação e a saída para reparo ficam bloqueadas enquanto o veículo estiver no leilão. Peça a retirada a quem conduz o leilão."}{" "}
+        {sent ? (
+          <Button type="button" size="sm" variant="secondary" onClick={onReread}>
+            Atualizar a ficha
+          </Button>
+        ) : allowed && link.id && link.lotId ? (
+          <Button type="button" size="sm" variant="secondary" onClick={() => { setFailure(null); setOpen(true); }} disabled={busy}>
+            Retirar do leilão
+          </Button>
+        ) : null}
+      </Alert>
+      {failure && !open ? (
+        <div role="alert">
+          <Alert title="Não foi possível retirar do leilão" tone="danger">
+            {failure}
+          </Alert>
+        </div>
+      ) : null}
+      {open && allowed ? (
+        <Modal title="Retirar do leilão" open size="lg" onClose={() => setOpen(false)}>
+          {failure ? (
+            <Alert title="Não foi possível retirar do leilão" tone="danger">
+              {failure}
+            </Alert>
+          ) : null}
+          <p style={subtitle}>O veículo sai do leilão “{eventName}”. A liberação não começa sozinha.</p>
+          <label className="ui-field" htmlFor="release-auction-withdraw-reason">
+            <span>Motivo da retirada *</span>
+            <textarea id="release-auction-withdraw-reason" className="ui-input" rows={3} maxLength={1000} value={reason} onChange={(event) => setReason(event.target.value)} />
+          </label>
+          <div style={{ display: "flex", justifyContent: "flex-end", gap: "var(--space-8)", marginTop: "var(--space-16)" }}>
+            <Button type="button" variant="secondary" onClick={() => setOpen(false)}>
+              Voltar
+            </Button>
+            <Button type="button" onClick={() => void withdraw()} disabled={busy || !reason.trim()}>
+              {busy ? "Retirando…" : "Confirmar retirada"}
+            </Button>
+          </div>
+        </Modal>
+      ) : null}
+    </div>
+  );
+}
+
 /** Um painel por processo: ao trocar de processo ou de organização, rascunho, recusa e consulta do anterior acabam. */
 export function LiberacaoPanel(props: LiberacaoPanelProps) {
   return <ProcessReleasePanel key={`${props.context.tenantId ?? ""}/${props.process.id}`} {...props} />;
@@ -187,6 +281,8 @@ function ProcessReleasePanel({
   const [automaticCodes, setAutomaticCodes] = useState<ReadonlySet<string>>(() => new Set());
 
   const stage = resolveReleaseStage(process.status, release);
+  // Vínculo com leilão, do detalhe: vale nas etapas em que o servidor recusa (abrir a liberação, preparar e sair para reparo).
+  const auctionLink = stage === "start" || stage === "for_repair_prep" ? (process.activeAuctionEvent ?? null) : null;
   // Aviso antes de tentar: quem recusa é o servidor. Só nas etapas em que a liberação ainda pode andar.
   const renajudActive = activeRestrictions(process, new Date()).some((restriction) => restriction.type === "RENAJUD");
   const showRenajudWarning = renajudActive && (stage === "start" || stage === "standard" || stage === "for_repair_prep");
@@ -255,6 +351,8 @@ function ProcessReleasePanel({
             : "Não foi possível concluir a ação de liberação.";
       refusalRef.current = { reason: err instanceof ReleaseActionError ? err.reason : null, message };
       setActionError({ scope, message, reason: err instanceof ReleaseActionError ? err.reason : null });
+      // O veículo entrou num leilão depois que a ficha foi lida: relê o detalhe para o aviso aparecer.
+      if (err instanceof ReleaseActionError && err.reason === "release_active_auction_lot") onDone();
       // O servidor viu outro estado (autorização vencida no meio, por exemplo): relê, senão a lista seguiria dizendo
       // "autorizado" embaixo da recusa.
       if (err instanceof ReleaseActionError && err.status === 409) {
@@ -485,6 +583,8 @@ function ProcessReleasePanel({
 
         {stage !== "completed" && stage !== "unavailable" ? legacyNotice : null}
 
+        {auctionLink ? <AvisoLeilao link={auctionLink} context={context} onReread={onDone} /> : null}
+
         {release ? (
           <div style={chipRow}>
             <Chip tone={release.kind === "FOR_REPAIR" ? "warning" : "info"}>{release.kindLabel}</Chip>
@@ -493,7 +593,7 @@ function ProcessReleasePanel({
           </div>
         ) : null}
 
-        {stage === "start" ? (
+        {stage === "start" && !auctionLink ? (
           <>
             <p style={subtitle}>Inicie a restituição definitiva (congela o total para quitação) ou prepare a saída para reparo (art. 271 §2º).</p>
             {canTransition && legacyBilledOpen ? (
@@ -648,7 +748,7 @@ function ProcessReleasePanel({
         </>
       ) : null}
 
-      {stage === "for_repair_prep" && release ? (
+      {stage === "for_repair_prep" && release && !auctionLink ? (
         <div style={twoColumns}>
           <div data-liberacao-secao="autoridade">
             <AprovacaoAutoridade key={release.id} {...approvalCard} release={release} error={errorIn("autoridade")} carrierWarning={carrierWarning} />
@@ -657,7 +757,7 @@ function ProcessReleasePanel({
         </div>
       ) : null}
 
-      {stage === "start" ? (
+      {stage === "start" && !auctionLink ? (
         <ReparoPanel mode="prepare" release={null} canTransition={canTransition} busy={busy || outcomeUnknown} error={errorIn("reparo")} blockedReason={repairBlockedReason} onPrepare={handlePrepareRepair} onEffect={handleEffectRepair} onReturn={handleReturnRepair} />
       ) : null}
 
@@ -676,7 +776,7 @@ function ProcessReleasePanel({
           release={stage === "start" ? null : release}
           canReadPersonal={canReadPersonal}
           busy={busy}
-          blocked={outcomeUnknown || (stage === "start" && (renajudActive || !legacyBilledOpen || !canTransition))}
+          blocked={outcomeUnknown || (stage === "start" && (auctionLink !== null || renajudActive || !legacyBilledOpen || !canTransition))}
           notice={lostAnswerAt ? (outcomeUnknown ? "A resposta do servidor não chegou: não dá para saber se a liberação foi aberta." : "A resposta não chegou e a situação foi lida de novo. Tente outra vez.") : errorIn(stage === "start" ? "inicio" : "completar")}
           onSubmit={(input) =>
             stage === "start"
