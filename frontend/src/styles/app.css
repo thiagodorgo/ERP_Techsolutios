@@ -10048,6 +10048,7 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
 .rp-acoes { display: flex; gap: var(--space-8); flex-wrap: wrap; }
 .rp-corpo { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-12); }
 .rp-cartoes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-12); }
+.rp-cartoes--4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .rp-cartoes > .pat-kpi { display: flex; flex-direction: column; align-items: flex-start; }
 .rp-nota, .rp-aviso { margin: 0; font-size: var(--text-sm); color: var(--text-secondary); }
 .rp-aviso { color: var(--color-status-success); font-weight: 700; }
@@ -10063,6 +10064,7 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
 .rp-janela [aria-invalid="true"] { border-color: var(--border-critical); }
 .rp-janela__rodape { position: sticky; bottom: 0; display: flex; justify-content: flex-end; gap: var(--space-8); padding-top: var(--space-8); background: var(--surface-panel); }
 .rp-janela__rodape .ui-button { min-height: 44px; }
+@media (max-width: 1100px) { .rp-cartoes--4 { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 720px) { .rp-cartoes, .rp-janela__campos { grid-template-columns: minmax(0, 1fr); } }
 
 /* B-PAGINA-DO-CAIXA F2 — Caixa (menu Pátios): blocos, faixa por forma e movimento do dia */

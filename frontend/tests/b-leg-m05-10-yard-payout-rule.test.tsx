@@ -4,7 +4,7 @@ import test, { beforeEach } from "node:test";
 
 import { elements, installMiniDom, propsOf, text, type MiniDomElement } from "./helpers/mini-dom";
 
-// B-LEG-M05-10 (F3, parte 1) — "Repasse do pátio" na ficha do pátio. O `fetch` é o único dublê: cada chamada fica
+// B-LEG-M05-10 (F3) — "Repasse do pátio" na ficha do pátio. O `fetch` é o único dublê: cada chamada fica
 // registrada com método, caminho e corpo, e as respostas têm a forma de `payout.dto.ts`.
 process.env.VITE_USE_MOCKS = "false";
 process.env.VITE_API_BASE_URL = "/api/v1";
@@ -38,13 +38,14 @@ const draftRule = { ...activeRule, id: DRAFT, status: "DRAFT", version: 0 };
 let calls: Call[] = [];
 let recipients: unknown[] = [];
 let rule: unknown = null;
+let legacy: unknown[] = [];
 let write: (call: Call) => Reply = () => ({ status: 599 });
 let read: ((call: Call) => Reply | undefined) | null = null;
 globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   const call: Call = { method: init?.method ?? "GET", path: String(input), body: init?.body ? JSON.parse(String(init.body)) : undefined };
   calls.push(call);
   const answer: Reply = call.method !== "GET" ? write(call)
-    : read?.(call) ?? (call.path === `${BASE}/recipients` ? { data: { items: recipients } } : call.path === `${BASE}/rules?scope=YARD` ? { data: rule } : { status: 599 });
+    : read?.(call) ?? (call.path === `${BASE}/recipients` ? { data: { items: recipients } } : call.path === `${BASE}/rules?scope=YARD` ? { data: rule } : call.path === `${BASE}/rules?missingVigency=true` ? { data: { items: legacy } } : { status: 599 });
   if (answer === "sem-rede") throw new TypeError("sem rede");
   const status = answer.status ?? 200;
   return new Response(JSON.stringify(status >= 400 ? { error: { code: "ERRO", reason: answer.reason, message: "falha" } } : answer.data), { status, headers: { "Content-Type": "application/json" } });
@@ -54,6 +55,7 @@ beforeEach(() => {
   calls = [];
   recipients = [confirmed, pending];
   rule = null;
+  legacy = [];
   read = null;
   write = () => ({ status: 599 });
 });
@@ -556,5 +558,257 @@ test("T-F3-03 mudar o motivo com a criação pendente não muda o reenvio; falha
   } finally {
     globalThis.fetch = respond;
     await view.close();
+  }
+});
+
+// ---- troca da regra em vigor -------------------------------------------------------------------------------------------
+const agreeTo = (root: MiniDomElement) => act(async () => (propsOf(field(root, "confirmo")!).onChange as (event: unknown) => void)({ target: { checked: true } }));
+
+test("T-F3-02 trocar a regra em vigor: mostra a que sai, exige confirmar e envia a regra que a pessoa viu", async () => {
+  rule = { ...activeRule, id: OTHER, percentage: "30.000000" };
+  let view = await mount({ manage: false });
+  assert.equal(button(view.container, "Trocar a regra"), undefined, "só leitura não troca");
+  await view.close();
+
+  calls = [];
+  write = (call) => {
+    if (!call.path.endsWith("/activate")) return { status: 201, data: draftRule };
+    rule = activeRule;
+    return { data: activeRule };
+  };
+  view = await mount();
+  try {
+    assert.equal(button(view.container, "Definir a regra do pátio"), undefined);
+    await click(button(view.container, "Trocar a regra"));
+    assert.match(alerts(view.container), /A regra que sai de vigor.*Hoje 30% vai para Recebedor Um.*só para as cobranças novas/);
+    assert.equal(field(view.container, "vigencia"), undefined, "a troca vale na confirmação: nenhuma data que o servidor não usaria");
+    await type(view.container, "recebedor", R1);
+    await type(view.container, "percentual", "12,5");
+    await type(view.container, "motivo", "Novo acordo");
+    await submit(view.container);
+    assert.equal(writes().length, 0, "sem confirmar, nada é enviado");
+    await agreeTo(view.container);
+    await type(view.container, "percentual", "13");
+    await submit(view.container);
+    assert.equal(writes().length, 0, "mudar o percentual desfaz a confirmação");
+    await type(view.container, "percentual", "12,5");
+    await agreeTo(view.container);
+    const midnight = service.payoutDayToIso(service.payoutToday("America/Sao_Paulo"), "America/Sao_Paulo");
+    await submit(view.container);
+    assert.deepEqual(writes(), [
+      ["POST", "/rules", { scope: "YARD", recipientId: R1, percentage: "12.5", reason: "Novo acordo", effectiveFrom: midnight }],
+      ["POST", `/rules/${DRAFT}/activate`, { reason: "Novo acordo", expectedActiveRuleId: OTHER }],
+    ]);
+    assert.equal(dialog(view.container), undefined);
+    assert.match(text(card(view.container, "Regra em vigor")), /12,5%/);
+  } finally {
+    await view.close();
+  }
+});
+
+test("T-F3-03 trocar: se outra pessoa trocou antes, a janela mostra a nova e pede outra confirmação", async () => {
+  rule = { ...activeRule, id: OTHER, percentage: "30.000000" };
+  const view = await mount();
+  try {
+    await click(button(view.container, "Trocar a regra"));
+    await type(view.container, "recebedor", R1);
+    await type(view.container, "percentual", "12,5");
+    await type(view.container, "motivo", "Novo acordo");
+    await agreeTo(view.container);
+    rule = { ...activeRule, percentage: "40.000000" };
+    await submit(view.container);
+    assert.equal(writes().length, 0);
+    assert.match(alerts(view.container), /já tem uma regra em vigor.*Hoje 40%.*enquanto esta janela estava aberta/);
+    assert.equal(propsOf(button(view.container, "Trocar a regra em vigor")!).disabled, true);
+  } finally {
+    await view.close();
+  }
+});
+
+// ---- regra trazida do sistema antigo -------------------------------------------------------------------------------------
+const LEGACY = "88888888-8888-4888-8888-888888888888";
+const SHEET = "99999999-9999-4999-8999-999999999999";
+const ITEM = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+const legacyRule = { id: LEGACY, yardId: YARD, scope: "YARD", recipientId: R1, percentage: "7.250000", status: "DRAFT", version: 0, effectiveFrom: null };
+const legacyCard = (root: MiniDomElement) => card(root, "Regras antigas a confirmar");
+async function openLegacy(root: MiniDomElement, index = 0) {
+  await click(legacyCard(root));
+  await click(rows(root)[index]);
+}
+
+test("T-F3-01 regra do sistema antigo: o cartão conta, filtra e sai com um clique; sem nenhuma, não aparece", async () => {
+  let view = await mount();
+  assert.equal(legacyCard(view.container), undefined);
+  await view.close();
+  legacy = [legacyRule];
+  view = await mount();
+  try {
+    assert.match(text(legacyCard(view.container)), /^1/);
+    assert.match(text(card(view.container, "Regra em vigor")), /Sem regra/, "rascunho não é regra em vigor");
+    assert.match(text(view.container), /Há regra do sistema antigo a confirmar/);
+    await click(legacyCard(view.container));
+    assert.equal(legacyCard(view.container).getAttribute("aria-pressed"), "true");
+    assert.deepEqual(rows(view.container).map((row) => row.getAttribute("data-row-key")), [LEGACY]);
+    assert.match(text(rows(view.container)[0]), /Recebedor Um.*7,25%.*O pátio todo.*A confirmar/);
+    assert.equal(rows(view.container).flatMap(buttons).length, 0, "nenhum botão na linha");
+    assert.doesNotMatch(text(view.container), TECHNICAL);
+    await click(card(view.container, "Recebedores"));
+    assert.equal(rows(view.container).length, 2);
+  } finally {
+    await view.close();
+  }
+});
+
+test("T-F3-02 confirmar a regra antiga: data e motivo obrigatórios, corpo exato, e só com permissão", async () => {
+  legacy = [legacyRule];
+  let view = await mount({ manage: false });
+  await openLegacy(view.container);
+  assert.equal(button(view.container, "Confirmar a regra"), undefined);
+  await view.close();
+
+  calls = [];
+  write = () => {
+    rule = { ...activeRule, percentage: "7.250000" };
+    legacy = [];
+    return { data: rule };
+  };
+  view = await mount();
+  try {
+    await openLegacy(view.container);
+    await click(button(view.container, "Confirmar a regra"));
+    assert.match(text(dialog(view.container)), /Recebedor Um.*7,25%/);
+    await submit(view.container);
+    assert.equal(writes().length, 0);
+    for (const name of ["vigencia", "motivo"]) assert.equal(field(view.container, name).getAttribute("aria-invalid"), "true", name);
+    await type(view.container, "motivo", " Conferido ");
+    await type(view.container, "vigencia", "2999-01-01");
+    await submit(view.container);
+    assert.equal(writes().length, 0, "data futura não vale");
+    await type(view.container, "vigencia", "2026-12-01");
+    await submit(view.container);
+    assert.deepEqual(writes(), [["POST", `/rules/${LEGACY}/activate`, { reason: "Conferido", expectedActiveRuleId: null, effectiveFrom: "2026-12-01T03:00:00.000Z" }]]);
+    assert.equal(dialog(view.container), undefined);
+    assert.match(text(card(view.container, "Regra em vigor")), /7,25%/);
+    assert.equal(rows(view.container).length, 2, "sem regra antiga, a lista volta aos recebedores");
+  } finally {
+    await view.close();
+  }
+});
+
+test("T-F3-01 regra antiga obsoleta, dividida, de um item ou de conta por conferir não oferece confirmação", async () => {
+  const { recipientId: _recipient, percentage: _percentage, ...withoutShare } = legacyRule;
+  const cases: readonly (readonly [string, unknown, unknown, RegExp])[] = [
+    ["obsoleta", legacyRule, activeRule, /Obsoleta.*não pode mais ser confirmada/],
+    ["dividida", { ...withoutShare, profileId: OTHER }, null, /A parte de cada recebedor ainda não aparece aqui/],
+    ["conta por conferir", { ...legacyRule, recipientId: R2 }, null, /Falta conferir a conta/],
+    ["um item", { ...legacyRule, scope: "YARD_ITEM", yardPriceSheetId: SHEET, priceSheetItemId: ITEM }, null, /O nome do item da tabela de preço ainda não aparece/],
+  ];
+  for (const [name, item, active, message] of cases) {
+    legacy = [item];
+    rule = active;
+    read = (call) => (call.path.includes("scope=YARD_ITEM") ? { data: null } : undefined);
+    const view = await mount();
+    await openLegacy(view.container);
+    assert.match(text(view.container), message, name);
+    assert.equal(button(view.container, "Confirmar a regra"), undefined, name);
+    assert.doesNotMatch(text(view.container), TECHNICAL, name);
+    await view.close();
+  }
+});
+
+test("T-F3-01 a regra antiga de um item compara com a regra do mesmo item, não com a do pátio", async () => {
+  legacy = [{ ...legacyRule, scope: "YARD_ITEM", yardPriceSheetId: SHEET, priceSheetItemId: ITEM }];
+  rule = activeRule;
+  const item = `${BASE}/rules?scope=YARD_ITEM&yardPriceSheetId=${SHEET}&priceSheetItemId=${ITEM}`;
+  for (const [active, count] of [[null, /^1/], [{ ...activeRule, scope: "YARD_ITEM" }, /^0/]] as const) {
+    read = (call) => (call.path === item ? { data: active } : undefined);
+    const view = await mount();
+    assert.match(text(legacyCard(view.container)), count);
+    await view.close();
+  }
+});
+
+test("T-F3-01 falha ao ler as regras antigas é erro, nunca 'nenhuma a confirmar'", async () => {
+  for (const reply of [{ status: 500 }, { data: {} }, { data: { items: [{ ...legacyRule, percentage: "x" }] } }] as Reply[]) {
+    read = (call) => (call.path.endsWith("missingVigency=true") ? reply : undefined);
+    const view = await mount();
+    assert.match(text(view.container), /Não foi possível carregar o repasse/);
+    await view.close();
+  }
+});
+
+test("T-F3-03 confirmar a regra antiga: outra já em vigor bloqueia, e sem resposta o reenvio é o mesmo pedido", async () => {
+  const fill = async (root: MiniDomElement) => {
+    await openLegacy(root);
+    await click(button(root, "Confirmar a regra"));
+    await type(root, "motivo", "Conferido");
+    await type(root, "vigencia", "2026-12-01");
+  };
+  legacy = [legacyRule];
+  write = () => {
+    rule = activeRule;
+    return { status: 409, reason: "payout_active_rule_changed" };
+  };
+  let view = await mount();
+  await fill(view.container);
+  await submit(view.container);
+  assert.match(alerts(view.container), /ficou obsoleta/);
+  assert.equal(propsOf(button(dialog(view.container), "Confirmar a regra")!).disabled, true);
+  await submit(view.container);
+  assert.equal(writes().length, 1, "bloqueada, a janela não insiste");
+  await view.close();
+
+  rule = null;
+  calls = [];
+  let sent = 0;
+  write = () => {
+    sent += 1;
+    return sent === 1 ? "sem-rede" : { data: activeRule };
+  };
+  view = await mount();
+  try {
+    await fill(view.container);
+    await submit(view.container);
+    assert.match(alerts(view.container), /Não deu para confirmar se a regra entrou em vigor/);
+    await type(view.container, "motivo", "Outro motivo");
+    await submit(view.container);
+    const [first, second] = writes();
+    assert.deepEqual(second, first);
+    assert.equal(dialog(view.container), undefined);
+  } finally {
+    await view.close();
+  }
+});
+
+test("troca de pátio com a leitura no ar: a resposta atrasada do pátio anterior é descartada", async () => {
+  const SECOND = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+  const respond = globalThis.fetch;
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  const answer = (data: unknown) => new Response(JSON.stringify(data), { status: 200, headers: { "Content-Type": "application/json" } });
+  globalThis.fetch = (async (input) => {
+    const path = String(input);
+    if (path.includes(SECOND)) return answer(path.endsWith("/recipients") ? { items: [pending] } : path.endsWith("scope=YARD") ? null : { items: [] });
+    // As regras antigas são a última leitura: é nela que o pátio anterior fica pendurado.
+    if (path.endsWith("missingVigency=true")) await held;
+    return respond(input);
+  }) as typeof fetch;
+  legacy = [legacyRule];
+  const container = dom.doc.body.appendChild(dom.doc.createElement("div"));
+  const root = createRoot(container as unknown as Element);
+  const show = (yardId: string) => act(async () => root.render(React.createElement(PayoutRulePanel, { yardId, timezone: "America/Sao_Paulo", context: CONTEXT, canReadRules: true, canManageRules: true })));
+  try {
+    await show(YARD);
+    await settle();
+    await show(SECOND);
+    await settle();
+    await act(async () => { release(); });
+    await settle();
+    assert.equal(legacyCard(container), undefined);
+    assert.deepEqual(rows(container).map((row) => row.getAttribute("data-row-key")), [R2]);
+  } finally {
+    globalThis.fetch = respond;
+    await act(async () => root.unmount());
+    dom.doc.body.removeChild(container);
   }
 });

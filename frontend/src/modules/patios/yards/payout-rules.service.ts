@@ -6,10 +6,11 @@ import type {
   PayoutRecipientStatus,
   PayoutRule,
   PayoutRuleCreatePayload,
+  PendingPayoutRule,
 } from "./payout-rules.types";
 import type { YardsApiContext } from "./yards.types";
 
-// B-LEG-M05-10 (F3, parte 1) — repasse do pátio. Leitura fechada: só os campos previstos passam, e resposta fora do
+// B-LEG-M05-10 (F3) — repasse do pátio. Leitura fechada: só os campos previstos passam, e resposta fora do
 // formato é ERRO, nunca "pátio sem regra". O percentual é texto do começo ao fim: a tela não faz conta com ele.
 
 const basePath = (yardId: string) => `/payouts/yards/${encodeURIComponent(yardId)}`;
@@ -28,6 +29,24 @@ export async function getYardPayoutRule(context: YardsApiContext, yardId: string
   return response === null ? null : adaptRule(response);
 }
 
+/**
+ * As regras trazidas do sistema antigo, ainda sem vigência. Regra em vigor no mesmo alcance torna a antiga obsoleta: a
+ * comparação é por alcance (pátio ou item), e falha em qualquer leitura é falha da lista, nunca "nenhuma pendente".
+ */
+export async function listPendingPayoutRules(context: YardsApiContext, yardId: string, yardRule: PayoutRule | null): Promise<PendingPayoutRule[]> {
+  const items = asRecord(await apiRequest<unknown>(`${basePath(yardId)}/rules?missingVigency=true`, context)).items;
+  if (!Array.isArray(items)) return unexpected();
+  return Promise.all(items.map(async (input) => {
+    const item = asRecord(input);
+    const base = adaptRule(item);
+    if (item.scope === "YARD") return { ...base, forItem: false, obsolete: yardRule !== null };
+    if (item.scope !== "YARD_ITEM") return unexpected();
+    const query = new URLSearchParams({ scope: "YARD_ITEM", yardPriceSheetId: requiredText(item.yardPriceSheetId), priceSheetItemId: requiredText(item.priceSheetItemId) });
+    const current = await apiRequest<unknown>(`${basePath(yardId)}/rules?${query}`, context);
+    return { ...base, forItem: true, obsolete: current !== null && Boolean(adaptRule(current)) };
+  }));
+}
+
 export async function createPayoutRecipient(context: YardsApiContext, yardId: string, payload: PayoutRecipientCreatePayload): Promise<void> {
   await apiRequest<unknown>(`${basePath(yardId)}/recipients`, { ...context, method: "POST", body: payload });
 }
@@ -44,9 +63,10 @@ export async function createPayoutRuleDraft(context: YardsApiContext, yardId: st
 /**
  * `expectedActiveRuleId` é a regra em vigor que a pessoa viu (`null` = nenhuma): se outra estiver valendo, o servidor
  * recusa a troca. Reenviar a mesma ativação é seguro: ele devolve a regra que ela já criou.
+ * `effectiveFrom` só vai na confirmação de regra trazida sem data.
  */
-export async function activatePayoutRule(context: YardsApiContext, yardId: string, ruleId: string, reason: string, expectedActiveRuleId: string | null): Promise<void> {
-  await apiRequest<unknown>(`${basePath(yardId)}/rules/${encodeURIComponent(ruleId)}/activate`, { ...context, method: "POST", body: { reason, expectedActiveRuleId } });
+export async function activatePayoutRule(context: YardsApiContext, yardId: string, ruleId: string, reason: string, expectedActiveRuleId: string | null, effectiveFrom?: string): Promise<void> {
+  await apiRequest<unknown>(`${basePath(yardId)}/rules/${encodeURIComponent(ruleId)}/activate`, { ...context, method: "POST", body: { reason, expectedActiveRuleId, ...(effectiveFrom ? { effectiveFrom } : {}) } });
 }
 
 function adaptRecipient(input: unknown): PayoutRecipient {
