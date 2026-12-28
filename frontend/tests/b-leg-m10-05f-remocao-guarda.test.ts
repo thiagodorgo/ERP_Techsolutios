@@ -78,6 +78,31 @@ test("T-05F-02 cartão, delegacias, lista, planilha e impressão fecham no mesmo
   await tela.unmount();
 });
 
+test("T-05F-02 o impresso que bate no teto de 2.000 linhas avisa no documento; abaixo do teto, não", async () => {
+  // A lista tinha 2.000 linhas ao abrir a tela e cresceu até a hora de imprimir.
+  let total = 2000;
+  servidor((call) => {
+    if (call.path !== "/reports/removals") return server(call);
+    const limit = Number(call.query.get("limit")), offset = Number(call.query.get("offset"));
+    const items = Array.from({ length: Math.max(0, Math.min(limit, total - offset)) }, (_, index) => row(offset + index, "pat-1", "del-1"));
+    return { body: { data: { items, pagination: { limit, offset, total }, totalVehicles: total } } };
+  });
+  const papel = () => all(dom.doc.body, (el) => el.getAttribute("data-print") === "process-report")[0]!;
+  const AVISO = /Impressão limitada às primeiras 2\.000 linhas.*Exportar/;
+  const cheia = await montar(REL);
+  total = 2001;
+  await cheia.press(cheia.button(/Imprimir/), "Imprimir");
+  await settle();
+  assert.equal(all(papel(), (el) => el.localName === "tr").length, 2001, "2.000 linhas e o cabeçalho");
+  assert.match(text(papel()), AVISO);
+  await cheia.unmount();
+  total = 3;
+  const curta = await montar(REL);
+  await curta.press(curta.button(/Imprimir/), "Imprimir");
+  assert.doesNotMatch(text(papel()), AVISO);
+  await curta.unmount();
+});
+
 test("T-05F-03 colunas, ordem e título do sistema antigo, na lista e no papel", async () => {
   servidor(server);
   const tela = await montar(REL);
