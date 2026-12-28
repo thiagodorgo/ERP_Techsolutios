@@ -188,7 +188,7 @@ test("T-16 incluir: só outro administrador aprova", async (t) => {
   ];
   const repo = new FakeInclusionRepository();
   repo.activeAdminIds = [requester.id, approver.id];
-  const approvals = new ApprovalService(
+  const approvals: ApprovalService = new ApprovalService(
     new InMemoryApprovalRepository(),
     undefined,
     undefined,
