@@ -384,7 +384,7 @@ export function EstoqueKpis({ model }: { readonly model: EstoqueViewModel }) {
     { filtro: "repor", icon: ShoppingCart, iconBg: "var(--ps-perigo-fundo)", iconColor: "var(--ps-perigo)", valor: kpis.repor, hint: "no ponto de pedido" },
   ] as const;
   return (
-    <div className="pat-kpi-row pat-kpi-row--4" aria-busy={model.carregando || undefined}>
+    <div className="pat-kpi-row pat-kpi-row--4 pat-kpi-row--patios" aria-busy={model.carregando || undefined}>
       {cartoes.map((cartao) => {
         const pressed = model.filtroCartao === cartao.filtro;
         return (

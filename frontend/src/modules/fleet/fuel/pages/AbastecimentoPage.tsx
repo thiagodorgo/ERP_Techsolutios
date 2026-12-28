@@ -31,6 +31,7 @@ import {
 import { updateFuelLog } from "../fuel-logs.service";
 import type { FuelLog, FuelLogsFilters, FuelLogsStatusFilter } from "../fuel-logs.types";
 import { useFuelLogs } from "../useFuelLogs";
+import { useNarrowScreen } from "../../../registry/price-tables/useNarrowScreen";
 
 // F1 Abastecimento — lista densa de lançamentos ligada ao endpoint real /api/v1/fuel-logs.
 // Janela carregada uma vez (limit); busca/ordenação/paginação/filtros são client-side sobre ela.
@@ -280,6 +281,8 @@ export function AbastecimentoPage() {
     [items, listFilter, vehicleById],
   );
 
+  // CA-I: na janela estreita, a coluna que também está no detalhe sai da linha.
+  const tight = useNarrowScreen("(max-width: 800px)");
   const dense = useDenseList<FuelLog>({ items: listItems, columns, filter: denseFilter, defaultSort: { key: "fueledAt", dir: "desc" } });
 
   // Totais da janela filtrada (viatura/período/busca/situação): os cartões e os gráficos não mudam com o filtro deles.
@@ -402,7 +405,7 @@ export function AbastecimentoPage() {
         </div>
       </div>
 
-      <div className="pat-kpi-row pat-kpi-row--4" aria-busy={loading || undefined}>
+      <div className="pat-kpi-row pat-kpi-row--4 pat-kpi-row--patios" aria-busy={loading || undefined}>
         {kpiCards.map((card) => {
           const pressed = card.kind === null ? listFilter === null : listFilter?.kind === card.kind;
           const marked = pressed && card.kind !== null;
@@ -516,7 +519,7 @@ export function AbastecimentoPage() {
             <DenseTable
               rows={dense.visibleItems}
               keyForRow={(log) => log.id}
-              columns={columns}
+              columns={tight ? columns.filter((column) => !["fuelType", "stationType"].includes(column.key)) : columns}
               cellTitle={(log, key) => {
                 if (key === "fueledAt") return formatFuelDate(log.fueledAt);
                 const vehicle = vehicleById.get(log.vehicleId);
