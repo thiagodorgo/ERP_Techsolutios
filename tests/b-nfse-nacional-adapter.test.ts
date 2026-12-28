@@ -12,6 +12,7 @@ import {
   NATIONAL_MAX_REQUEST_BODY_BYTES,
 } from "../src/modules/fiscal/providers/national/national-nfse.contract.js";
 import { NationalNfseHttpClient } from "../src/modules/fiscal/providers/national/national-nfse.http-client.js";
+import type { NationalQueryIssuer } from "../src/modules/fiscal/providers/national/national-nfse.query-envelope.js";
 import {
   FIXTURE_ACCESS_KEY_V102,
   FIXTURE_DPS_V102,
@@ -165,14 +166,20 @@ function consultaEnvelope(chaveAcesso = consultaKey, xml = consultaXml) {
   return { chaveAcesso, nfseXmlGZipB64: gzipSync(xml).toString("base64") };
 }
 
-async function query(reply: Response | Error, accessKey = consultaKey) {
+const originalIssuer = { documentType: "CNPJ", documentKey: "00000000000001" } as const;
+
+async function query(
+  reply: Response | Error,
+  accessKey = consultaKey,
+  issuer: NationalQueryIssuer = originalIssuer,
+) {
   const calls: Array<{ method: string; url: string; body?: string }> = [];
   const client = new NationalNfseHttpClient(async ({ method, url, body }) => {
     calls.push({ method, url, body });
     if (reply instanceof Error) throw reply;
     return reply;
   });
-  const result = await new NationalNfseAdapter(client, fakeEnvelope).query(accessKey);
+  const result = await new NationalNfseAdapter(client, fakeEnvelope).query(accessKey, issuer);
   assert.deepEqual(calls, [{
     method: "GET",
     url: "https://sefin.nfse.gov.br/v2/nfse/" + accessKey,
@@ -208,6 +215,47 @@ test("T-NAC-03 | consulta exige XML fiscal válido e vinculado à chave do envel
   ]) {
     assert.deepEqual(await query(Response.json(consultaEnvelope(consultaKey, xml))), unknown, cenario);
   }
+});
+
+test("T-NAC-03 | consulta exige vLiq fiscal não negativo e aceita zero", async () => {
+  const withValue = (value: string) => consultaXml.replace("<vLiq>467.00</vLiq>", value);
+  for (const value of ["", "<vLiq/>", "<vLiq>-1.00</vLiq>", "<vLiq>1,00</vLiq>",
+    "<vLiq>1.001</vLiq>", "<vLiq>1000000000000000.00</vLiq>", "<vLiq>1</vLiq><vLiq>2</vLiq>"]) {
+    const xml = withValue(value);
+    assert.equal((await query(Response.json(consultaEnvelope(consultaKey, xml)))).kind, "unknown", value || "valores vazio");
+  }
+  const xml = withValue("<vLiq>0.00</vLiq>");
+  assert.equal((await query(Response.json(consultaEnvelope(consultaKey, xml)))).kind, "confirmed");
+});
+
+test("T-NAC-03 | consulta exige emitente e prestador da DPS iguais ao emissor original", async () => {
+  const document = "<CNPJ>00000000000001</CNPJ>";
+  const other = "<CNPJ>00000000000002</CNPJ>";
+  const registration = "<IM>123</IM>";
+  const registered = { ...originalIssuer, municipalRegistration: "123" };
+  const xml = consultaXml.replaceAll(document, document + registration);
+  const lookup = (note: string) =>
+    query(Response.json(consultaEnvelope(consultaKey, note)), consultaKey, registered);
+
+  assert.equal((await lookup(xml)).kind, "confirmed");
+  for (const invalid of [
+    xml.replaceAll(document, other),
+    xml.replace(document, other),
+    xml.replace("<prest>" + document, "<prest>" + other),
+    xml.replace(document, ""),
+    xml.replace(document, document + "<CPF>00000000001</CPF>"),
+    xml.replace(registration, "<IM>456</IM>"),
+    xml.replaceAll(registration, ""),
+    xml.replace("<prest>" + document + registration, "<prest>" + document),
+  ]) {
+    assert.equal((await lookup(invalid)).kind, "unknown");
+  }
+  assert.equal((await query(Response.json(consultaEnvelope(consultaKey, xml)))).kind, "unknown");
+  const cpf = { documentType: "CPF", documentKey: "00000000001" } as const;
+  const cpfXml = consultaXml.replaceAll(document, "<CPF>00000000001</CPF>");
+  const reply = () => Response.json(consultaEnvelope(consultaKey, cpfXml));
+  assert.equal((await query(reply(), consultaKey, cpf)).kind, "confirmed");
+  assert.equal((await query(reply(), consultaKey, { ...cpf, documentKey: "00000000002" })).kind, "unknown");
 });
 
 test("T-NAC-03 | consulta mantém transporte, ausência e resposta desconhecida recuperáveis", async () => {

@@ -5,7 +5,7 @@ import {
   assertValidAccessKey,
 } from "./national-nfse.contract.js";
 import type { NationalNfseHttpClient, NationalNfseHttpResult } from "./national-nfse.http-client.js";
-import { decodeNationalNfseQuery } from "./national-nfse.query-envelope.js";
+import { decodeNationalNfseQuery, type NationalQueryIssuer } from "./national-nfse.query-envelope.js";
 
 export type PreparedNationalDps = {
   readonly dpsId: string;
@@ -71,13 +71,13 @@ export class NationalNfseAdapter {
   }
 
   /** Recupera o documento fiscal. O estado de cancelamento é conciliado pela consulta de eventos. */
-  async query(accessKey: string): Promise<NationalNfseQueryResult> {
+  async query(accessKey: string, originalIssuer: NationalQueryIssuer): Promise<NationalNfseQueryResult> {
     try {
       assertValidAccessKey(accessKey);
       const response = await this.client.lookupByAccessKey?.(accessKey);
       if (response?.kind !== "response" || response.status !== 200) return UNKNOWN;
 
-      const confirmation = decodeNationalNfseQuery(response.body);
+      const confirmation = decodeNationalNfseQuery(response.body, originalIssuer);
       if (!confirmation || confirmation.accessKey !== accessKey) return UNKNOWN;
       return confirmation;
     } catch {
