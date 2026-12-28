@@ -11,6 +11,7 @@ import type {
   ApplyResult,
   PendingFilters,
   PendingRefsPage,
+  PendingCategory,
   PendingTotal,
   StampAmounts,
   StampBatch,
@@ -57,14 +58,25 @@ function filterQuery(filters: PendingFilters): URLSearchParams {
   return query;
 }
 
-/** Quantos e quanto está sem pátio por tipo, com os filtros pedidos. A conta e a soma são do servidor. */
+const PENDING_TYPES: readonly StampRecordType[] = ["title", "entry", "cheque"];
+const isCategory = (value: unknown): value is PendingCategory => value === "certain" || value === "to_decide" || value === "company";
+
+/** Quantos e quanto há em cada categoria, tipo a tipo, com os filtros pedidos. A classificação, a conta e a soma são do servidor. */
 export async function getPendingTotals(context: YardStampsApiContext, filters: PendingFilters = NO_FILTERS): Promise<readonly PendingTotal[]> {
-  const query = filterQuery(filters).toString();
-  const data = await apiData<unknown>(`${BASE}/pending${query ? `?${query}` : ""}`, context);
-  return list(data).flatMap((item) => {
-    const row = raw(item);
-    return isType(row.origin) ? [{ type: row.origin, count: int(row.count), amount: int(row.amountCents) / 100 }] : [];
-  });
+  const byType = await Promise.all(
+    PENDING_TYPES.map(async (type) => {
+      const query = filterQuery(filters);
+      query.set("view", "categories");
+      query.set("type", type);
+      const data = raw(await apiData<unknown>(`${BASE}/pending?${query}`, context));
+      if (!Array.isArray(data.categories)) throw new Error("invalid_pending_categories_response");
+      return list(data.categories).flatMap((item): PendingTotal[] => {
+        const row = raw(item);
+        return isCategory(row.category) ? [{ category: row.category, type, count: int(row.count), amount: int(row.amountCents) / 100 }] : [];
+      });
+    }),
+  );
+  return byType.flat();
 }
 
 function toRefs(value: unknown): StampRecordRef[] {
@@ -76,9 +88,10 @@ function toRefs(value: unknown): StampRecordRef[] {
 }
 
 /** Uma página da fila: o que está sem pátio e ainda não foi decidido. */
-export async function listPendingRefs(context: YardStampsApiContext, type: StampRecordType | null, offset: number, filters: PendingFilters = NO_FILTERS): Promise<PendingRefsPage> {
+export async function listPendingRefs(context: YardStampsApiContext, category: PendingCategory, type: StampRecordType | null, offset: number, filters: PendingFilters = NO_FILTERS): Promise<PendingRefsPage> {
   const query = filterQuery(filters);
   query.set("view", "records");
+  query.set("category", category);
   query.set("limit", String(PENDING_PAGE));
   query.set("offset", String(offset));
   if (type !== null) query.set("type", type);

@@ -19,8 +19,11 @@ export type PendingFilters = {
 /** Soma dos valores de um tipo, feita pelo servidor, e quantos registros ficaram sem valor disponível. */
 export type StampAmounts = Readonly<Record<StampRecordType, { readonly amount: number; readonly unavailable: number; readonly count: number }>>;
 
-/** Quantos registros de um tipo estão sem pátio e a soma deles, os dois contados pelo servidor. */
-export type PendingTotal = { readonly type: StampRecordType; readonly count: number; readonly amount: number };
+/** A classificação é do servidor: os cartões e as listas da tela pedem a mesma. */
+export type PendingCategory = "certain" | "to_decide" | "company";
+
+/** Quantos registros de um tipo há numa categoria e a soma deles, os dois contados pelo servidor. */
+export type PendingTotal = { readonly category: PendingCategory; readonly type: StampRecordType; readonly count: number; readonly amount: number };
 
 /** Registros que andam juntos (título, pagamentos e cheques ligados), com o pátio que a origem prova. */
 export type StampFamily = {

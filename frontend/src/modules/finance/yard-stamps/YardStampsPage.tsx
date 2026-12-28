@@ -57,7 +57,7 @@ import {
   undoBatch,
   type PersonOption,
 } from "./yard-stamps.service";
-import type { PendingFilters, PendingTotal, StampBatch, StampBatchItem, StampBatchSummary, StampDraft, StampFamily, StampRecord, StampRecordRef, StampRecordType, YardStampsApiContext } from "./yard-stamps.types";
+import type { PendingCategory, PendingFilters, PendingTotal, StampBatch, StampBatchItem, StampBatchSummary, StampDraft, StampFamily, StampRecord, StampRecordRef, StampRecordType, YardStampsApiContext } from "./yard-stamps.types";
 
 // B-SEG-FINANCEIRO-CARIMBO (F2) — a tela "Sem pátio" do Financeiro (`/finance?aba=sem-patio`). Tela-modelo:
 // `modules/finance/cheques/ChequesPage.tsx` (blocos que filtram, linha de uma altura que abre o detalhe, estados §7).
@@ -91,7 +91,17 @@ const READS_AT_ONCE = 6;
 
 type Totals = { readonly items: readonly PendingTotal[] | null; readonly failed: boolean; readonly at: string | null };
 const NO_TOTALS: Totals = { items: null, failed: false, at: null };
-const companyCount = (batch: StampBatchSummary) => batch.countsByYard.find((item) => item.yardId === null)?.count ?? 0;
+
+type PendingList = { readonly category: PendingCategory; readonly refs: readonly StampRecordRef[]; readonly nextOffset: number | null; readonly loading: boolean; readonly failed: boolean };
+const emptyList = (category: PendingCategory): PendingList => ({ category, refs: [], nextOffset: 0, loading: true, failed: false });
+const CERTAIN_PROOF = "Origem certa. Simule o lote para conferir a prova antes de marcar.";
+
+/** Soma das linhas do servidor numa categoria (e num tipo, se pedido); nulo enquanto ele não respondeu. */
+function sumOf(items: readonly PendingTotal[] | null, category: PendingCategory, type?: StampRecordType) {
+  if (!items) return null;
+  const rows = items.filter((item) => item.category === category && (type === undefined || item.type === type));
+  return { count: rows.reduce((sum, row) => sum + row.count, 0), amount: rows.reduce((sum, row) => sum + Math.round(row.amount * 100), 0) / 100 };
+}
 
 /** Junta a página nova sem repetir: a fila pode andar entre uma leitura e outra. */
 function append<T>(current: readonly T[], added: readonly T[], keyOf: (item: T) => string): readonly T[] {
@@ -180,7 +190,7 @@ function YardStampsContent() {
   const personAllowed = person === null || (person.kind === "Cliente" ? canSearchPeople.customers : canSearchPeople.suppliers);
   const [totals, setTotals] = useState<Totals>(NO_TOTALS);
   const [filteredTotals, setFilteredTotals] = useState<Totals>(NO_TOTALS);
-  const [pending, setPending] = useState<{ readonly refs: readonly StampRecordRef[]; readonly nextOffset: number | null; readonly loading: boolean; readonly failed: boolean }>({ refs: [], nextOffset: 0, loading: true, failed: false });
+  const [pending, setPending] = useState<PendingList>(emptyList("certain"));
   const [yards, setYards] = useState<{ readonly items: readonly YardItem[]; readonly loading: boolean; readonly failed: boolean }>({ items: [], loading: true, failed: false });
   const [batches, setBatches] = useState<{ readonly items: readonly StampBatchSummary[]; readonly total: number; readonly loading: boolean; readonly failed: boolean }>({ items: [], total: 0, loading: true, failed: false });
   const [details, setDetails] = useState<Readonly<Record<string, StampBatch | null>>>({});
@@ -207,12 +217,14 @@ function YardStampsContent() {
     }
   }, [lostPeopleAccess, personAllowed]);
 
+  const totalsAsk = useRef(0);
   const loadTotals = useCallback(async () => {
+    const ask = ++totalsAsk.current;
     try {
       const items = await getPendingTotals(context);
-      setTotals({ items, failed: false, at: new Date().toISOString() });
+      if (ask === totalsAsk.current) setTotals({ items, failed: false, at: new Date().toISOString() });
     } catch {
-      setTotals((current) => ({ ...current, failed: true }));
+      if (ask === totalsAsk.current) setTotals((current) => ({ ...current, failed: true }));
     }
   }, [context]);
 
@@ -229,21 +241,23 @@ function YardStampsContent() {
     if (ask === filterAsk.current) setFilteredTotals(result);
   }, [context, filters]);
 
-  // Na fila o tipo é filtro do servidor; nas outras listas ele filtra o que já foi lido.
-  const pendingType = view === "decide" ? type : null;
+  // Cada cartão abre a lista da mesma categoria do servidor, e o tipo é filtro de lá. "Lotes aplicados" não tem categoria.
+  const category: PendingCategory | null = view === "batches" ? null : view === "decide" ? "to_decide" : view;
+  const pendingType = view === "batches" ? null : type;
   const pendingAsk = useRef(0);
   const loadPending = useCallback(
     async (offset: number) => {
+      if (category === null) return;
       const ask = ++pendingAsk.current;
-      setPending((current) => ({ refs: offset === 0 ? [] : current.refs, nextOffset: offset, loading: true, failed: false }));
+      setPending((current) => ({ category, refs: offset === 0 ? [] : current.refs, nextOffset: offset, loading: true, failed: false }));
       try {
-        const page = await listPendingRefs(context, pendingType, offset, filters);
-        if (ask === pendingAsk.current) setPending((current) => ({ refs: append(current.refs, page.refs, recordKey), nextOffset: page.nextOffset, loading: false, failed: false }));
+        const page = await listPendingRefs(context, category, pendingType, offset, filters);
+        if (ask === pendingAsk.current) setPending((current) => ({ category, refs: append(current.refs, page.refs, recordKey), nextOffset: page.nextOffset, loading: false, failed: false }));
       } catch {
         if (ask === pendingAsk.current) setPending((current) => ({ ...current, loading: false, failed: true }));
       }
     },
-    [context, pendingType, filters],
+    [context, category, pendingType, filters],
   );
 
   const canReadYards = can("yard:read");
@@ -330,34 +344,24 @@ function YardStampsContent() {
     [context, readSoon],
   );
 
-  // O que ficou marcado como geral da empresa sai dos lotes por inteiro: os desfeitos também, porque parte pode ter continuado.
-  const companyBatches = useMemo(() => batches.items.filter((batch) => companyCount(batch) > 0), [batches.items]);
-  useEffect(() => {
-    for (const batch of companyBatches) if (details[batch.id] === undefined) needBatch(batch.id);
-  }, [companyBatches, details, needBatch]);
-
   const yardName = useCallback(
     (id: string | null) => (id === null ? COMPANY_LABEL : (yards.items.find((yard) => yard.id === id)?.name ?? (yards.loading ? "Carregando…" : "Pátio sem nome visível"))),
     [yards],
   );
   const accountName = (id: string | null) => (id === null ? "—" : (accounts.items.find((account) => account.id === id)?.name ?? (accounts.loading ? "Carregando…" : "Conta não listada")));
 
-  const companyItems = companyBatches.flatMap((batch) => (details[batch.id]?.items ?? []).filter((item) => item.yardId === null && (item.status === "applied" || item.status === "kept")));
-  const companyPending = companyBatches.some((batch) => details[batch.id] === undefined);
-  const companyFailed = companyBatches.some((batch) => details[batch.id] === null);
   const moreBatches = batches.items.length < batches.total;
+  // Só vale a lista da categoria aberta: ao trocar de cartão, a anterior não aparece nem por um quadro.
+  const listed = category === null || pending.category === category ? pending : emptyList(category);
 
   const inDraft = useMemo(() => new Set((draft?.families ?? []).flatMap((family) => family.items).map(recordKey)), [draft]);
-  const toDecide = useMemo(() => pending.refs.filter((ref) => !inDraft.has(recordKey(ref))), [pending.refs, inDraft]);
+  const toDecide = useMemo(() => listed.refs.filter((ref) => !inDraft.has(recordKey(ref))), [listed.refs, inDraft]);
 
   if (forbidden) return <Forbidden />;
 
   const filtered = hasFilters(filters);
   const shownTotals = filtered ? filteredTotals : totals;
-  const totalOf = (wanted: StampRecordType) => shownTotals.items?.find((item) => item.type === wanted) ?? null;
-  const countOfType = (wanted: StampRecordType) => totals.items?.find((item) => item.type === wanted)?.count ?? 0;
-  const pendingCount = totals.items ? countOfType("title") + countOfType("entry") + countOfType("cheque") : null;
-  const hasMore = pending.nextOffset !== null;
+  const hasMore = listed.nextOffset !== null;
   const applyFilters = (patch: Partial<PendingFilters>) => {
     setSelected([]);
     setFilters((current) => ({ ...current, ...patch }));
@@ -559,11 +563,9 @@ function YardStampsContent() {
     });
   }
 
-  const certainCount = draft ? countRecords(draft.families) : null;
   const former = draft?.families.filter((family) => family.formerAccount) ?? [];
   const certainRows = (formerOnly ? former : (draft?.families ?? [])).filter((family) => type === null || family.items.some((item) => item.type === type));
   const decideRows = toDecide;
-  const companyRows = companyItems.filter((item) => type === null || item.type === type);
 
   const familyColumns: DenseColumn<StampFamily>[] = [
     { key: "person", header: "PESSOA", width: "24%", render: (family) => <NeededName item={mainRecord(family.items)} records={records} need={need} /> },
@@ -599,7 +601,7 @@ function YardStampsContent() {
     { key: "amount", header: "VALOR", width: "14%", align: "right", tabular: true, render: (record) => <b>{moneyText(records[recordKey(record)]?.amount)}</b> },
   ];
 
-  const companyColumns: DenseColumn<StampBatchItem>[] = [
+  const plainColumns: DenseColumn<StampRecordRef>[] = [
     { key: "person", header: "PESSOA OU DESCRIÇÃO", render: (item) => <NeededName item={item} records={records} need={need} /> },
     { key: "type", header: "TIPO", width: "16%", render: (item) => TYPE_LABELS[item.type].one },
     { key: "date", header: "DATA", width: "14%", tabular: true, render: (item) => formatDay(records[recordKey(item)]?.date ?? null) },
@@ -627,7 +629,44 @@ function YardStampsContent() {
   ].filter(Boolean).join(" · ");
 
   const batchesText = batches.items.length > 0 || !(batches.loading || batches.failed) ? batches.total.toLocaleString("pt-BR") : batches.failed ? "—" : "…";
-  const companyText = batchesText === "—" || batchesText === "…" ? batchesText : companyPending ? "…" : companyFailed ? "—" : `${companyItems.length.toLocaleString("pt-BR")}${moreBatches ? "+" : ""}`;
+  // Os três cartões: quantidade e soma da categoria no servidor, sem os filtros da lista.
+  const card = (wanted: PendingCategory, note: string) => {
+    const total = sumOf(totals.items, wanted);
+    return {
+      value: total ? total.count.toLocaleString("pt-BR") : totals.failed ? "—" : "…",
+      hint: total ? `${moneyText(total.amount)} · ${note}` : totals.failed ? "o total não respondeu" : "carregando o total…",
+      aria: total ? `${recordsText(total.count)}, ${moneyText(total.amount)}` : "total indisponível",
+    };
+  };
+  const certainCard = card("certain", former.length > 0 ? `mais ${countRecords(former)} de conta antiga na conferência` : "simule para marcar");
+  const decideCard = card("to_decide", "títulos, lançamentos e cheques");
+  const companyCard = card("company", "sem pátio por decisão");
+
+  /** A lista da categoria aberta, com os estados de leitura e a página seguinte. */
+  const serverList = (rows: readonly StampRecordRef[], columns: DenseColumn<StampRecordRef>[], renderDetail: (ref: StampRecordRef) => ReactNode, empty: string) =>
+    listed.failed && listed.refs.length === 0 ? (
+      <LoadFailed what="os registros sem pátio" onRetry={() => void loadPending(0)} />
+    ) : (
+      <>
+        {rows.length > 0 ? (
+          <PagedList
+            key={`${category}:${filterText}`}
+            rows={rows}
+            columns={columns}
+            keyForRow={recordKey}
+            noun={["registro", "registros"]}
+            cellTitle={(ref, key) => (key === "person" ? (records[recordKey(ref)]?.person ?? undefined) : key === "account" ? accountOf(ref) : undefined)}
+            renderDetail={renderDetail}
+          />
+        ) : listed.loading ? (
+          <LoadingRows />
+        ) : (
+          <EmptyRows>{hasMore ? "Nenhum registro com este filtro no que foi lido até agora." : empty}</EmptyRows>
+        )}
+        {listed.failed ? <LoadFailed what="mais registros" onRetry={() => void loadPending(listed.nextOffset ?? 0)} /> : null}
+        {hasMore && !listed.failed && !listed.loading ? <MoreButton label="Ler mais registros" loading={listed.loading} onClick={() => void loadPending(listed.nextOffset ?? 0)} /> : null}
+      </>
+    );
 
   return (
     <div className="sem-patio">
@@ -663,34 +702,34 @@ function YardStampsContent() {
           icon={CheckCircle2}
           iconColor="var(--ps-ok)"
           iconBg="var(--ps-ok-fundo)"
-          value={certainCount ?? "—"}
+          value={certainCard.value}
           label={VIEW_LABELS.certain}
-          hint={draft ? "registros na simulação" : "simule para ver a lista"}
+          hint={certainCard.hint}
           pressed={view === "certain"}
           onClick={() => choose("certain")}
-          ariaLabel={`Origem certa: ${certainCount === null ? "ainda não simulada" : recordsText(certainCount)} — filtrar a lista`}
+          ariaLabel={`Origem certa: ${certainCard.aria} — filtrar a lista`}
         />
         <KpiStatCard
           icon={FileQuestion}
           iconColor="var(--ps-aviso)"
           iconBg="var(--ps-aviso-fundo)"
-          value={pendingCount === null ? (totals.failed ? "—" : "…") : pendingCount.toLocaleString("pt-BR")}
+          value={decideCard.value}
           label={VIEW_LABELS.decide}
-          hint={certainCount ? "inclui a simulação até aplicar" : "títulos, lançamentos e cheques"}
+          hint={decideCard.hint}
           pressed={view === "decide"}
           onClick={() => choose("decide")}
-          ariaLabel={`Para decidir: ${pendingCount === null ? "total indisponível" : recordsText(pendingCount)} — filtrar a lista`}
+          ariaLabel={`Para decidir: ${decideCard.aria} — filtrar a lista`}
         />
         <KpiStatCard
           icon={Building2}
           iconColor="var(--color-status-info)"
           iconBg="color-mix(in srgb, var(--color-status-info) 12%, transparent)"
-          value={companyText}
+          value={companyCard.value}
           label={COMPANY_LABEL}
-          hint={moreBatches ? "nos lotes já lidos" : "sem pátio por decisão"}
+          hint={companyCard.hint}
           pressed={view === "company"}
           onClick={() => choose("company")}
-          ariaLabel={`${COMPANY_LABEL}: ${companyText} — filtrar a lista`}
+          ariaLabel={`${COMPANY_LABEL}: ${companyCard.aria} — filtrar a lista`}
         />
         <KpiStatCard
           icon={History}
@@ -742,17 +781,15 @@ function YardStampsContent() {
           ) : null}
         </div>
 
-        {view !== "batches" ? (
-          <div className="financeiro-bc__blocks" role="group" aria-label={view === "company" ? "Geral da empresa, por tipo" : "Sem pátio hoje, por tipo"}>
+        {category !== null ? (
+          <div className="financeiro-bc__blocks" role="group" aria-label={view === "company" ? "Geral da empresa, por tipo" : `${VIEW_LABELS[view]}, por tipo`}>
             {RECORD_TYPES.map((item) => {
-              // No geral da empresa o cartão conta o que está na lista; soma em dinheiro só existe quando o servidor manda.
-              const total = view === "company" ? null : totalOf(item);
-              const companyOfType = view === "company" ? companyItems.filter((row) => row.type === item).length : null;
-              const summary = companyOfType !== null ? recordsText(companyOfType) : total ? `${total.count}, ${moneyText(total.amount)}` : "indisponível";
+              const total = sumOf(shownTotals.items, category, item);
+              const summary = total ? `${view === "company" ? recordsText(total.count) : total.count}, ${moneyText(total.amount)}` : "indisponível";
               return (
-                <button key={item} type="button" className="financeiro-bc__block" aria-pressed={type === item} aria-label={`${TYPE_LABELS[item].many} ${companyOfType === null ? "sem pátio" : "da empresa"}: ${summary} — filtrar a lista`} onClick={() => { setSelected([]); setType(type === item ? null : item); }}>
+                <button key={item} type="button" className="financeiro-bc__block" aria-pressed={type === item} aria-label={`${TYPE_LABELS[item].many} ${view === "company" ? "da empresa" : "sem pátio"}: ${summary} — filtrar a lista`} onClick={() => { setSelected([]); setType(type === item ? null : item); }}>
                   {TYPE_LABELS[item].many}
-                  <b>{companyOfType !== null ? (companyPending || batches.loading ? "…" : companyOfType.toLocaleString("pt-BR")) : total ? total.count.toLocaleString("pt-BR") : shownTotals.failed ? "—" : "…"}</b>
+                  <b>{total ? total.count.toLocaleString("pt-BR") : shownTotals.failed ? "—" : "…"}</b>
                   {total ? <span className="pat-cell-muted">{moneyText(total.amount)}</span> : null}
                 </button>
               );
@@ -763,7 +800,11 @@ function YardStampsContent() {
                 <b>{countRecords(former)}</b>
               </button>
             ) : null}
-            <span className="sem-patio__blocks-note">{view === "company" ? "O que foi marcado como geral da empresa." : shownTotals.items ? (filtered ? "O que falta decidir com os filtros escolhidos." : "Tudo o que falta decidir hoje.") : shownTotals.failed ? "O total sem pátio não respondeu." : "Carregando o total…"}</span>
+            <span className="sem-patio__blocks-note">
+              {!shownTotals.items
+                ? shownTotals.failed ? "O total sem pátio não respondeu." : "Carregando o total…"
+                : view === "company" ? "O que foi marcado como geral da empresa." : view === "certain" ? "O que tem origem certa hoje." : filtered ? "O que falta decidir com os filtros escolhidos." : "Tudo o que falta decidir hoje."}
+            </span>
           </div>
         ) : null}
         <FilterChip
@@ -784,7 +825,10 @@ function YardStampsContent() {
           busy && !draft ? (
             <LoadingRows />
           ) : !draft ? (
-            <EmptyRows>Toque em “Simular lote” para o sistema mostrar os registros com origem certa. Simular não grava nada.</EmptyRows>
+            <>
+              <p className="financeiro-bc__note">Toque em “Simular lote” para conferir e marcar. Simular não grava nada.</p>
+              {serverList(listed.refs, plainColumns, (ref) => <RecordDetail item={ref} record={records[recordKey(ref)]} account={accountOf(ref)} proof={CERTAIN_PROOF} busy={busy} onDecide={() => setDeciding([ref])} />, "Nenhum registro com origem certa agora. O que falta está em “Para decidir”.")}
+            </>
           ) : certainRows.length === 0 ? (
             <EmptyRows>{filterText ? "Nenhum registro da simulação com este filtro." : "Nenhum registro com origem certa agora. O que falta está em “Para decidir”."}</EmptyRows>
           ) : (
@@ -800,7 +844,7 @@ function YardStampsContent() {
               noun={["conjunto", "conjuntos"]}
               cellTitle={(family, key) => (key === "yard" ? yardName(family.yardId) : key === "origin" ? ORIGIN_LABELS[family.origin] : key === "person" ? (records[recordKey(mainRecord(family.items))]?.person ?? undefined) : undefined)}
               renderDetail={(family) => (
-                <FamilyDetail family={family} records={records} need={need} context={auxiliaryContext} canSeeProcess={can("impound:read")} yard={yardName(family.yardId)} account={accountName(family.accountId)} busy={busy} onTakeOut={() => void takeOut([family])} />
+                <FamilyDetail family={family} records={records} need={need} context={auxiliaryContext} canSeeProcess={can("impound:read")} yard={yardName(family.yardId)} account={accountName(family.accountId)} busy={busy} onTakeOut={() => void takeOut([family])} onDecide={() => setDeciding(family.items)} />
               )}
               />
             </>
@@ -808,67 +852,32 @@ function YardStampsContent() {
         ) : null}
 
         {view === "decide" ? (
-          pending.failed && pending.refs.length === 0 ? (
-            <LoadFailed what="os registros sem pátio" onRetry={() => void loadPending(0)} />
-          ) : (
-            <>
-              {chosen.length > MAX_FAMILIES ? (
-                <p role="status" className="pat-banner pat-banner--warning">{`Cada lote aceita até ${MAX_FAMILIES} conjuntos de registros ligados. Com ${recordsText(chosen.length)}, o servidor pode recusar: prefira dividir a escolha.`}</p>
-              ) : null}
-              {decideRows.length > 0 ? (
-                <PagedList
-                  key={filterText}
-                  rows={decideRows}
-                  columns={recordColumns}
-                  keyForRow={recordKey}
-                  noun={["registro", "registros"]}
-                  cellTitle={(ref, key) => (key === "person" ? (records[recordKey(ref)]?.person ?? undefined) : key === "account" ? accountOf(ref) : undefined)}
-                  renderDetail={(ref) => <RecordDetail item={ref} record={records[recordKey(ref)]} account={accountOf(ref)} busy={busy} onDecide={() => setDeciding([ref])} />}
-                />
-              ) : pending.loading ? (
-                <LoadingRows />
-              ) : (
-                <EmptyRows>
-                  {hasMore ? "Nenhum registro com este filtro no que foi lido até agora." : inDraft.size > 0 && pending.refs.length > 0 && !filtered ? "O que falta está na simulação: confira em “Origem certa”." : filterText ? "Nenhum registro para decidir com este filtro." : "Nenhum registro para decidir."}
-                </EmptyRows>
-              )}
-              {pending.failed ? <LoadFailed what="mais registros" onRetry={() => void loadPending(pending.nextOffset ?? 0)} /> : null}
-              {hasMore && !pending.failed ? (
-                <MoreButton label="Ler mais registros" loading={pending.loading} onClick={() => void loadPending(pending.nextOffset ?? 0)} />
-              ) : null}
-            </>
-          )
+          <>
+            {chosen.length > MAX_FAMILIES ? (
+              <p role="status" className="pat-banner pat-banner--warning">{`Cada lote aceita até ${MAX_FAMILIES} conjuntos de registros ligados. Com ${recordsText(chosen.length)}, o servidor pode recusar: prefira dividir a escolha.`}</p>
+            ) : null}
+            {serverList(
+              decideRows,
+              recordColumns,
+              (ref) => <RecordDetail item={ref} record={records[recordKey(ref)]} account={accountOf(ref)} busy={busy} onDecide={() => setDeciding([ref])} />,
+              inDraft.size > 0 && listed.refs.length > 0 && !filtered ? "O que falta está na simulação: confira em “Origem certa”." : filterText ? "Nenhum registro para decidir com este filtro." : "Nenhum registro para decidir.",
+            )}
+          </>
         ) : null}
 
-        {view === "company" ? (
-          batches.failed && batches.items.length === 0 ? (
-            <LoadFailed what="os lotes" onRetry={() => void loadBatches(0)} />
-          ) : (
-            <>
-              {companyFailed ? <LoadFailed what="parte dos lotes" onRetry={() => setDetails((current) => Object.fromEntries(Object.entries(current).filter(([, batch]) => batch !== null)))} /> : null}
-              {companyRows.length > 0 ? (
-                <PagedList
-                  key={filterText}
-                  rows={companyRows}
-                  columns={companyColumns}
-                  keyForRow={recordKey}
-                  noun={["registro", "registros"]}
-                  renderDetail={(item) => (
-                    <div className="pat-ab-detail-content">
-                      <LinkedRecords items={[item]} records={records} />
-                      <p className="sem-patio__note">Fica sem pátio porque é despesa ou receita da empresa toda. Quem só vê um pátio não enxerga este registro. Para rever, desfaça o lote em “Lotes aplicados”.</p>
-                    </div>
-                  )}
-                />
-              ) : batches.loading || companyPending ? (
-                <LoadingRows />
-              ) : companyFailed ? null : (
-                <EmptyRows>{moreBatches ? "Nenhum registro geral da empresa nos lotes já lidos." : filterText ? "Nenhum registro geral da empresa com este filtro." : "Nenhum registro marcado como geral da empresa."}</EmptyRows>
-              )}
-              {moreBatches ? <MoreButton label="Ler mais lotes" loading={batches.loading} onClick={() => void loadBatches(batches.items.length)} /> : null}
-            </>
-          )
-        ) : null}
+        {view === "company"
+          ? serverList(
+              listed.refs,
+              plainColumns,
+              (item) => (
+                <div className="pat-ab-detail-content">
+                  <LinkedRecords items={[item]} records={records} />
+                  <p className="sem-patio__note">Fica sem pátio porque é despesa ou receita da empresa toda. Quem só vê um pátio não enxerga este registro. Para rever, desfaça o lote em “Lotes aplicados”.</p>
+                </div>
+              ),
+              filterText ? "Nenhum registro geral da empresa com este filtro." : "Nenhum registro marcado como geral da empresa.",
+            )
+          : null}
 
         {view === "batches" ? (
           <>
@@ -1004,7 +1013,7 @@ function useNeeded(items: readonly StampRecordRef[], records: Records, need: Nee
   }, [items, records, need]);
 }
 
-function FamilyDetail({ family, records, need, context, canSeeProcess, yard, account, busy, onTakeOut }: { readonly family: StampFamily; readonly records: Records; readonly need: Need; readonly context: YardStampsApiContext; readonly canSeeProcess: boolean; readonly yard: string; readonly account: string; readonly busy: boolean; readonly onTakeOut: () => void }) {
+function FamilyDetail({ family, records, need, context, canSeeProcess, yard, account, busy, onTakeOut, onDecide }: { readonly family: StampFamily; readonly records: Records; readonly need: Need; readonly context: YardStampsApiContext; readonly canSeeProcess: boolean; readonly yard: string; readonly account: string; readonly busy: boolean; readonly onTakeOut: () => void; readonly onDecide: () => void }) {
   useNeeded(family.items, records, need);
   const [vehicle, setVehicle] = useState<string | null>(null);
   const processId = canSeeProcess ? family.processId : null;
@@ -1049,12 +1058,15 @@ function FamilyDetail({ family, records, need, context, canSeeProcess, yard, acc
         <button type="button" className="pat-btn" disabled={busy} onClick={onTakeOut}>
           Tirar do lote
         </button>
+        <button type="button" className="pat-btn" disabled={busy} onClick={onDecide}>
+          Decidir à mão
+        </button>
       </div>
     </div>
   );
 }
 
-function RecordDetail({ item, record, account, busy, onDecide }: { readonly item: StampRecordRef; readonly record: StampRecord | null | undefined; readonly account: string; readonly busy: boolean; readonly onDecide: () => void }) {
+function RecordDetail({ item, record, account, proof = "Sem prova: decida.", busy, onDecide }: { readonly item: StampRecordRef; readonly record: StampRecord | null | undefined; readonly account: string; readonly proof?: string; readonly busy: boolean; readonly onDecide: () => void }) {
   return (
     <div className="pat-ab-detail-content">
       <div className="pat-ab-detail-grid pat-ab-detail-grid--2">
@@ -1064,7 +1076,7 @@ function RecordDetail({ item, record, account, busy, onDecide }: { readonly item
           <DetailProp label="Conta">{account}</DetailProp>
         </div>
         <div className="pat-ab-detail-col">
-          <DetailProp label="Prova da origem">Sem prova: decida.</DetailProp>
+          <DetailProp label="Prova da origem">{proof}</DetailProp>
           <DetailProp label="Indício">{record === undefined ? "Carregando…" : (record?.hint ?? "Não foi possível ler o registro.")}</DetailProp>
         </div>
       </div>
