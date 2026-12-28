@@ -55,7 +55,7 @@ export function AppShell() {
     // Ω-ACESSO — esconde "planned" + gating dinâmico por provisionamento (governedPaths não visíveis).
     // B-LEG-M06-01 01c-R — Leilões usa o predicado único alimentado pelos papéis técnicos da sessão.
     const hidden = computeHiddenNavPaths(menu.items, menu.governedPaths, permissions, session?.user?.backendRoles);
-    return buildSidebarNav(session?.user?.roles ?? [], hidden, groupPanelOrganizations);
+    return buildSidebarNav(session?.user?.roles ?? [], hidden, groupPanelOrganizations, [], session?.user?.backendRoles);
   }, [session?.user?.roles, session?.user?.backendRoles, menu.items, menu.governedPaths, permissions, groupPanelOrganizations]);
 
   const notificationContext = useMemo(() => {

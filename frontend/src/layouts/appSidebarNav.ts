@@ -428,6 +428,7 @@ export function buildSidebarNav(
   plannedPaths: ReadonlySet<string> = new Set<string>(),
   groupPanelOrganizations: number | null = null,
   grantedModules: readonly string[] = [],
+  backendRoles?: readonly string[],
 ): NavGroup[] {
   const hidden = groupPanelNavVisible(groupPanelOrganizations) ? plannedPaths : new Set([...plannedPaths, GROUP_PANEL_PATH]);
   const baseGroups = NAV_BY_ROLE[roleKindFor(roles)]
@@ -436,6 +437,14 @@ export function buildSidebarNav(
       items: group.items.filter((item) => MVP_NAV_PATHS.has(item.path) && !hidden.has(item.path)),
     }))
     .filter((group) => group.items.length > 0);
+
+  // A precedência dos rótulos não deve ocultar faturamento de papéis cumulativos autorizados.
+  if (canReadBillingReport(backendRoles) && !hidden.has(FATURAMENTO.path)
+      && !baseGroups.some((group) => group.items.some((item) => item.path === FATURAMENTO.path))) {
+    const reports = baseGroups.find((group) => group.label === G_RELATORIOS.label);
+    if (reports) reports.items.push(FATURAMENTO);
+    else baseGroups.push({ label: G_RELATORIOS.label, items: [FATURAMENTO] });
+  }
 
   if (grantedModules.length === 0) return baseGroups;
 

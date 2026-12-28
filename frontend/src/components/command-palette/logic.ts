@@ -27,7 +27,7 @@ export function buildCommandDestinations(
   const seen = new Set<string>();
   const destinations: CommandDestination[] = [];
 
-  for (const group of buildSidebarNav(roles)) {
+  for (const group of buildSidebarNav(roles, new Set(), null, [], backendRoles)) {
     for (const item of group.items) {
       if (seen.has(item.path)) continue;
       if (item.path === "/relatorios/faturamento" && !canReadBillingReport(backendRoles)) continue;
