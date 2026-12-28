@@ -647,6 +647,10 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/financial-yard-stamps/batches": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/financial-yard-stamps/batches/:batchId": {
   "classe": "LEITURA",
   "n": 1
@@ -696,6 +700,10 @@
   "n": 1
  },
  "ROTA GET /api/v1/fuel-logs/:id/payable": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/fuel-logs/summary": {
   "classe": "LEITURA",
   "n": 1
  },
@@ -1164,6 +1172,10 @@
   "n": 1
  },
  "ROTA GET /api/v1/me/account": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/me/phone": {
   "classe": "LEITURA",
   "n": 1
  },
