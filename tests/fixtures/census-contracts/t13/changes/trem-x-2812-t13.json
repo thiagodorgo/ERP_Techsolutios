@@ -1,0 +1,253 @@
+{
+  "schemaVersion": 1,
+  "id": "trem-x-2812-t13",
+  "reason": "Acessos autorizados dos vagões do trem X de 28/12.",
+  "decisionRef": "D-DONO-2612-ACESSOS-BANCO-62-E-DELEGACAO",
+  "operations": [
+    {
+      "kind": "add",
+      "key": "L1\tsrc/database/party-lock.ts\t-.lockPartyTx\ttx\tRAW-SQL($queryRaw) OPACO\t?\tPARAMETRO(tx)\t×1",
+      "reason": "PESSOA: trava a pessoa pela organização antes de mudar o contato. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/auction/auction-pickup-report.repository.ts\tPrismaAuctionPickupReportRepository.listCurrentPage\ttx\tRAW-SQL($queryRaw)\tauction_attempts\tPARAMETRO(tx)\t×1",
+      "reason": "RETIRADOS PELO ARQUIVO: raiz e junções ligadas pela organização e pelo alcance de pátio e filial. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/auction/auction-pickup-report.repository.ts\tPrismaAuctionPickupReportRepository.listCurrentPage\ttx\tRAW-SQL($queryRaw)\tauction_edicts\tPARAMETRO(tx)\t×1",
+      "reason": "RETIRADOS PELO ARQUIVO: raiz e junções ligadas pela organização e pelo alcance de pátio e filial. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/auction/auction-pickup-report.repository.ts\tPrismaAuctionPickupReportRepository.listCurrentPage\ttx\tRAW-SQL($queryRaw)\tauction_pickup_authorizations\tPARAMETRO(tx)\t×1",
+      "reason": "RETIRADOS PELO ARQUIVO: raiz e junções ligadas pela organização e pelo alcance de pátio e filial. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/auction/auction-pickup-report.repository.ts\tPrismaAuctionPickupReportRepository.listCurrentPage\ttx\tRAW-SQL($queryRaw)\tauction_pickups\tPARAMETRO(tx)\t×1",
+      "reason": "RETIRADOS PELO ARQUIVO: raiz e junções ligadas pela organização e pelo alcance de pátio e filial. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/auction/auction-pickup-report.repository.ts\tPrismaAuctionPickupReportRepository.listCurrentPage\ttx\tRAW-SQL($queryRaw)\tbranches\tPARAMETRO(tx)\t×1",
+      "reason": "RETIRADOS PELO ARQUIVO: raiz e junções ligadas pela organização e pelo alcance de pátio e filial. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/auction/auction-pickup-report.repository.ts\tPrismaAuctionPickupReportRepository.listCurrentPage\ttx\tRAW-SQL($queryRaw)\tfiscal_documents\tPARAMETRO(tx)\t×1",
+      "reason": "RETIRADOS PELO ARQUIVO: raiz e junções ligadas pela organização e pelo alcance de pátio e filial. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/auction/auction-pickup-report.repository.ts\tPrismaAuctionPickupReportRepository.listCurrentPage\ttx\tRAW-SQL($queryRaw)\timpound_processes\tPARAMETRO(tx)\t×1",
+      "reason": "RETIRADOS PELO ARQUIVO: raiz e junções ligadas pela organização e pelo alcance de pátio e filial. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/auction/auction-pickup-report.repository.ts\tPrismaAuctionPickupReportRepository.listCurrentPage\ttx\tRAW-SQL($queryRaw)\tvehicle_types\tPARAMETRO(tx)\t×1",
+      "reason": "RETIRADOS PELO ARQUIVO: raiz e junções ligadas pela organização e pelo alcance de pátio e filial. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/auction/auction-pickup-report.repository.ts\tPrismaAuctionPickupReportRepository.listCurrentPage\ttx\tRAW-SQL($queryRaw)\tyards\tPARAMETRO(tx)\t×1",
+      "reason": "RETIRADOS PELO ARQUIVO: raiz e junções ligadas pela organização e pelo alcance de pátio e filial. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/authority/authority-removal-queue.repository.ts\tPrismaAuthorityRemovalQueueRepository.listAlarm\ttx\tRAW-SQL($queryRaw)\tauthority_removal_requests\tPARAMETRO(tx)\t×1",
+      "reason": "ALARME DA FILA: pedidos da organização dentro do alcance; a leitura opaca é só o relógio. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/authority/authority-removal-queue.repository.ts\tPrismaAuthorityRemovalQueueRepository.listAlarm\ttx\tRAW-SQL($queryRaw) OPACO\t?\tPARAMETRO(tx)\t×1",
+      "reason": "ALARME DA FILA: pedidos da organização dentro do alcance; a leitura opaca é só o relógio. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/cheques/cheque-prisma.repository.ts\t-.chequeNumberInUseTx\tclient.cheque\tcheque.findFirst\tcheques\tPARAMETRO(client)\t×1",
+      "reason": "CHEQUE: número repetido procurado na conta da própria organização. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/financial-entries/financial-settlement-batch-prisma.repository.ts\t-.describeBatches\ttx.financialEntry\tfinancialEntry.findMany\tfinancial_entries\tPARAMETRO(tx)\t×1",
+      "reason": "BAIXA AGRUPADA: lotes, contas e estornos com a organização e o alcance de pátio relido sob trava. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/financial-entries/financial-settlement-batch-prisma.repository.ts\tPrismaFinancialSettlementBatchUow.own\ttx.financialAccount\tfinancialAccount.findMany\tfinancial_accounts\tPARAMETRO(tx)\t×1",
+      "reason": "BAIXA AGRUPADA: lotes, contas e estornos com a organização e o alcance de pátio relido sob trava. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/financial-entries/financial-settlement-batch-prisma.repository.ts\tPrismaFinancialSettlementBatchUow.own\ttx.financialSettlementBatch\tfinancialSettlementBatch.count\tfinancial_settlement_batches\tPARAMETRO(tx)\t×1",
+      "reason": "BAIXA AGRUPADA: lotes, contas e estornos com a organização e o alcance de pátio relido sob trava. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/financial-entries/financial-settlement-batch-prisma.repository.ts\tPrismaFinancialSettlementBatchUow.own\ttx.financialSettlementBatch\tfinancialSettlementBatch.findFirst\tfinancial_settlement_batches\tPARAMETRO(tx)\t×2",
+      "reason": "BAIXA AGRUPADA: lotes, contas e estornos com a organização e o alcance de pátio relido sob trava. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/financial-entries/financial-settlement-batch-prisma.repository.ts\tPrismaFinancialSettlementBatchUow.own\ttx.financialSettlementBatch\tfinancialSettlementBatch.findMany\tfinancial_settlement_batches\tPARAMETRO(tx)\t×1",
+      "reason": "BAIXA AGRUPADA: lotes, contas e estornos com a organização e o alcance de pátio relido sob trava. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/financial-entries/financial-settlement-batch-prisma.repository.ts\tPrismaFinancialSettlementBatchUow.own\ttx.yard\tyard.findFirst\tyards\tPARAMETRO(tx)\t×1",
+      "reason": "BAIXA AGRUPADA: lotes, contas e estornos com a organização e o alcance de pátio relido sob trava. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/financial-yard-stamps/financial-yard-stamp.evidence.ts\t-.stampAmountsInCents\ttx\tRAW-SQL($queryRaw)\tcheques\tPARAMETRO(tx)\t×1",
+      "reason": "CARIMBO: valores e pendências filtrados pela organização. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/financial-yard-stamps/financial-yard-stamp.evidence.ts\t-.stampAmountsInCents\ttx\tRAW-SQL($queryRaw)\tfinancial_entries\tPARAMETRO(tx)\t×1",
+      "reason": "CARIMBO: valores e pendências filtrados pela organização. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/financial-yard-stamps/financial-yard-stamp.evidence.ts\t-.stampAmountsInCents\ttx\tRAW-SQL($queryRaw)\tfinancial_titles\tPARAMETRO(tx)\t×1",
+      "reason": "CARIMBO: valores e pendências filtrados pela organização. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/financial-yard-stamps/financial-yard-stamp.service.ts\tFinancialYardStampService.readCategorizedPending\ttx\tRAW-SQL($queryRaw) OPACO\t?\tPARAMETRO(ctx)\t×1",
+      "reason": "CARIMBO: valores e pendências filtrados pela organização. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/importers/m08-prisma.target.ts\t-.readM08LinkEvidence\ttx.impoundProcess\timpoundProcess.findMany\timpound_processes\tPARAMETRO(tx)\t×1",
+      "reason": "CARGA DE PESSOAS: de-para, processo e espera da própria organização. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/importers/m08-prisma.target.ts\t-.readM08LinkEvidence\ttx.legacyImportIssue\tlegacyImportIssue.findMany\tlegacy_import_issues\tPARAMETRO(tx)\t×1",
+      "reason": "CARGA DE PESSOAS: de-para, processo e espera da própria organização. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/importers/m08-prisma.target.ts\t-.readM08LinkEvidence\ttx.legacyRecordMap\tlegacyRecordMap.findMany\tlegacy_record_maps\tPARAMETRO(tx)\t×1",
+      "reason": "CARGA DE PESSOAS: de-para, processo e espera da própria organização. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-import-issues-prisma.repository.ts\t-.findYardHoldOriginInTransaction\ttx\tRAW-SQL($queryRaw)\thistorical_records\tPARAMETRO(tx)\t×1",
+      "reason": "ESPERA DA CARGA: original e lote lidos e travados pela organização. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-import-issues-prisma.repository.ts\t-.findYardHoldOriginInTransaction\ttx\tRAW-SQL($queryRaw)\tlegacy_import_batches\tPARAMETRO(tx)\t×1",
+      "reason": "ESPERA DA CARGA: original e lote lidos e travados pela organização. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-import-issues-prisma.repository.ts\t-.lockYardHoldArchive\ttx\tRAW-SQL($queryRaw)\thistorical_records\tPARAMETRO(tx)\t×1",
+      "reason": "ESPERA DA CARGA: original e lote lidos e travados pela organização. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-import-prisma.repository.ts\t-.persistM05PresentationTx\ttx.impoundPresentation\timpoundPresentation.update\timpound_presentations\tPARAMETRO(tx)\t×1",
+      "reason": "CARGA DO ACERVO: mapa, versão, reapresentação e catálogo com a organização na chave e nos dados. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-import-prisma.repository.ts\t-.persistM05PresentationTx\ttx.impoundPresentationVersion\timpoundPresentationVersion.create\timpound_presentation_versions\tPARAMETRO(tx)\t×1",
+      "reason": "CARGA DO ACERVO: mapa, versão, reapresentação e catálogo com a organização na chave e nos dados. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-import-prisma.repository.ts\t-.persistM05PresentationTx\ttx.legacyRecordMap\tlegacyRecordMap.upsert\tlegacy_record_maps\tPARAMETRO(tx)\t×1",
+      "reason": "CARGA DO ACERVO: mapa, versão, reapresentação e catálogo com a organização na chave e nos dados. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-import-prisma.repository.ts\tPrismaLegacyImportRepository.createM03CatalogTarget\ttx.legacyRecordMap\tlegacyRecordMap.create\tlegacy_record_maps\tPARAMETRO(tx)\t×1",
+      "reason": "CARGA DO ACERVO: mapa, versão, reapresentação e catálogo com a organização na chave e nos dados. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-import-prisma.repository.ts\tPrismaLegacyImportRepository.projectM03Work\ttx.historicalRecord\thistoricalRecord.findFirstOrThrow\thistorical_records\tPARAMETRO(tx de callback de withTenantRlsBudget)\t×1",
+      "reason": "CARGA DO ACERVO: mapa, versão, reapresentação e catálogo com a organização na chave e nos dados. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-import-prisma.repository.ts\tPrismaLegacyImportRepository.projectM03Work\ttx.legacyImportBatch\tlegacyImportBatch.update\tlegacy_import_batches\tPARAMETRO(tx de callback de withTenantRlsBudget)\t×1",
+      "reason": "CARGA DO ACERVO: mapa, versão, reapresentação e catálogo com a organização na chave e nos dados. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-import-prisma.repository.ts\tPrismaLegacyImportRepository.projectM03Work\ttx.legacyRecordMap\tlegacyRecordMap.findFirst\tlegacy_record_maps\tPARAMETRO(tx de callback de withTenantRlsBudget)\t×1",
+      "reason": "CARGA DO ACERVO: mapa, versão, reapresentação e catálogo com a organização na chave e nos dados. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/provider-vehicles/provider-vehicle.service.ts\t-.listYardBranches\ttx.yard\tyard.findMany\tyards\tPARAMETRO(tx)\t×1",
+      "reason": "EQUIPAMENTO: pátios da própria organização. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/service-catalog/service-catalog-prisma.repository.ts\t-.createImportedCatalogService\ttx\tRAW-SQL($executeRaw) OPACO\t?\tPARAMETRO(tx)\t×3",
+      "reason": "CATÁLOGO DA CARGA: procura pelo nome na organização; o resto é ponto de retorno da transação. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/service-catalog/service-catalog-prisma.repository.ts\t-.createImportedCatalogService\ttx.serviceCatalog\tserviceCatalog.findUnique\tservice_catalog\tPARAMETRO(tx)\t×1",
+      "reason": "CATÁLOGO DA CARGA: procura pelo nome na organização; o resto é ponto de retorno da transação. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/impound/impound.document-prisma.repository.ts\tnew PrismaPresentationRepository(this.client)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/impound/impound.document-prisma.repository.ts:new PrismaImpoundDocumentRepository(executor) PARAMETRO(executor))\t×1",
+      "reason": "REAPRESENTAÇÃO: o repositório recebe a mesma transação do documento, já presa à organização. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/provider-vehicles/provider-vehicle.service.ts\tnew PrismaProviderVehicleRepository(tx)\tPARAMETRO(tx)\t×1",
+      "reason": "EQUIPAMENTO: pátios da própria organização. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/service-catalog/service-catalog-prisma.repository.ts\tnew PrismaServiceCatalogRepository(tx)\tPARAMETRO(tx)\t×1",
+      "reason": "CATÁLOGO DA CARGA: procura pelo nome na organização; o resto é ponto de retorno da transação. Autorizado em 28/12."
+    },
+    {
+      "kind": "remove",
+      "key": "L1\tsrc/modules/financial-entries/financial-settlement-batch-prisma.repository.ts\tPrismaFinancialSettlementBatchUow.own\ttx.financialSettlementBatch\tfinancialSettlementBatch.findFirst\tfinancial_settlement_batches\tPARAMETRO(tx)\t×1",
+      "reason": "Saiu do código: BAIXA AGRUPADA: lotes, contas e estornos com a organização e o alcance de pátio relido sob trava."
+    },
+    {
+      "kind": "remove",
+      "key": "L1\tsrc/modules/financial-yard-stamps/financial-yard-stamp.evidence.ts\t-.stampAmountProjection\ttx\tRAW-SQL($queryRaw)\tcheques\tPARAMETRO(tx)\t×1",
+      "reason": "Saiu do código: CARIMBO: valores e pendências filtrados pela organização."
+    },
+    {
+      "kind": "remove",
+      "key": "L1\tsrc/modules/financial-yard-stamps/financial-yard-stamp.evidence.ts\t-.stampAmountProjection\ttx\tRAW-SQL($queryRaw)\tfinancial_entries\tPARAMETRO(tx)\t×1",
+      "reason": "Saiu do código: CARIMBO: valores e pendências filtrados pela organização."
+    },
+    {
+      "kind": "remove",
+      "key": "L1\tsrc/modules/financial-yard-stamps/financial-yard-stamp.evidence.ts\t-.stampAmountProjection\ttx\tRAW-SQL($queryRaw)\tfinancial_titles\tPARAMETRO(tx)\t×1",
+      "reason": "Saiu do código: CARIMBO: valores e pendências filtrados pela organização."
+    },
+    {
+      "kind": "remove",
+      "key": "L1\tsrc/modules/legacy-import/legacy-import-issues-prisma.repository.ts\t-.readYardHoldSourceInTransaction\ttx\tRAW-SQL($queryRaw)\thistorical_records\tPARAMETRO(tx)\t×1",
+      "reason": "Saiu do código: ESPERA DA CARGA: original e lote lidos e travados pela organização."
+    },
+    {
+      "kind": "remove",
+      "key": "L1\tsrc/modules/legacy-import/legacy-import-issues-prisma.repository.ts\t-.readYardHoldSourceInTransaction\ttx\tRAW-SQL($queryRaw)\tlegacy_import_batches\tPARAMETRO(tx)\t×1",
+      "reason": "Saiu do código: ESPERA DA CARGA: original e lote lidos e travados pela organização."
+    },
+    {
+      "kind": "remove",
+      "key": "L1\tsrc/modules/parties/external-lookup/external-lookup-prisma.repository.ts\t-.lockPartyTx\ttx\tRAW-SQL($queryRaw) OPACO\t?\tPARAMETRO(tx)\t×1",
+      "reason": "Saiu do código: CONSULTA EXTERNA: a trava da pessoa mudou de arquivo com o mesmo filtro."
+    }
+  ]
+}
