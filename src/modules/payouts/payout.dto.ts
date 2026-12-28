@@ -35,3 +35,14 @@ export function toPayoutRuleViewDto(rule: PayoutRuleView) {
     ...(rule.scope === "YARD_ITEM" ? { priceSheetItemName: rule.priceSheetItemName ?? null, vehicleCategory: rule.vehicleCategory ?? null } : {}),
   };
 }
+
+/** Uma versão no histórico do pátio. O motivo e o nome de quem confirmou são para as pessoas; o identificador dela não sai. */
+export function toPayoutRuleHistoryDto(rule: PayoutRuleView) {
+  return {
+    ...toPayoutRuleViewDto(rule),
+    effectiveTo: rule.effectiveTo?.toISOString() ?? null,
+    reason: rule.reason,
+    confirmedAt: rule.confirmedAt?.toISOString() ?? null,
+    confirmedByName: rule.confirmedByName ?? null,
+  };
+}

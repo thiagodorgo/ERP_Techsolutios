@@ -371,6 +371,13 @@ export class PayoutService {
     return this.repository.describeRules(actor.tenantId, await this.repository.listDraftRulesMissingVigency(actor.tenantId, yardId));
   }
 
+  /** Todas as versões da regra do pátio (e dos itens dele), com quem confirmou e por quê. Só leitura. */
+  async listRuleHistory(actor: PayoutActor, rawYardId: string): Promise<PayoutRuleView[]> {
+    const yardId = requiredUuid(rawYardId, "yardId");
+    if (!canAccessScopedResource(await this.actorReach(actor), { yardId })) throw notFound("not_found");
+    return this.repository.describeRules(actor.tenantId, await this.repository.listRuleHistory(actor.tenantId, yardId));
+  }
+
   async getActiveRule(actor: PayoutActor, query: ActiveRuleQuery): Promise<PayoutRuleView | null> {
     const yardId = requiredUuid(query.yardId, "yardId");
     if (!canAccessScopedResource(await this.actorReach(actor), { yardId })) {

@@ -1415,6 +1415,10 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/payouts/yards/:yardId/rules/history": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/platform/billing/additional-services": {
   "classe": "LEITURA",
   "n": 1

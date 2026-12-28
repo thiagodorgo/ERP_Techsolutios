@@ -7,6 +7,7 @@ import type {
   PayoutRule,
   PayoutRuleCreatePayload,
   PayoutRulePart,
+  PayoutRuleVersion,
   PendingPayoutRule,
 } from "./payout-rules.types";
 import type { YardsApiContext } from "./yards.types";
@@ -46,6 +47,31 @@ export async function listPendingPayoutRules(context: YardsApiContext, yardId: s
     const current = await apiRequest<unknown>(`${basePath(yardId)}/rules?${query}`, context);
     return { ...base, forItem: true, itemName: adaptItemName(item), obsolete: current !== null && Boolean(adaptRule(current)) };
   }));
+}
+
+/** As versões da regra, da mais nova para a mais antiga, na ordem do servidor. */
+export async function listPayoutRuleHistory(context: YardsApiContext, yardId: string): Promise<PayoutRuleVersion[]> {
+  const items = asRecord(await apiRequest<unknown>(`${basePath(yardId)}/rules/history`, context)).items;
+  if (!Array.isArray(items)) return unexpected();
+  return items.map((input) => {
+    const item = asRecord(input);
+    if (typeof item.version !== "number" || (item.status !== "ACTIVE" && item.status !== "ARCHIVED") || (item.scope !== "YARD" && item.scope !== "YARD_ITEM")) return unexpected();
+    const parts = adaptParts(item.shares);
+    if (parts.length === 0) return unexpected();
+    return {
+      id: requiredText(item.id),
+      version: item.version,
+      inForce: item.status === "ACTIVE",
+      forItem: item.scope === "YARD_ITEM",
+      itemName: adaptItemName(item),
+      parts,
+      effectiveFrom: optionalText(item.effectiveFrom),
+      effectiveTo: optionalText(item.effectiveTo),
+      reason: requiredText(item.reason),
+      confirmedAt: optionalText(item.confirmedAt),
+      confirmedBy: optionalText(item.confirmedByName),
+    };
+  });
 }
 
 export async function createPayoutRecipient(context: YardsApiContext, yardId: string, payload: PayoutRecipientCreatePayload): Promise<void> {

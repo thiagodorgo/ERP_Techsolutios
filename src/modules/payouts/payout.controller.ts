@@ -2,10 +2,10 @@ import type { Request } from "express";
 import { requireTenantContext } from "../core-saas/middleware/rbac.middleware.js";
 import { readRouteParam } from "../core-saas/routes/http.js";
 import { createDefaultYardService, type YardService } from "../yard/yard.service.js";
-import { toPayoutRecipientDto, toPayoutRuleDto, toPayoutRuleViewDto } from "./payout.dto.js";
+import { toPayoutRecipientDto, toPayoutRuleDto, toPayoutRuleHistoryDto, toPayoutRuleViewDto } from "./payout.dto.js";
 import { createDefaultPayoutService } from "./index.js";
 import type { PayoutService } from "./payout.service.js";
-import { parseActivationBody, parseConfirmationBody, parseRecipientBody, parseRecipientQuery, parseRuleBody, parseRuleQuery } from "./payout.validators.js";
+import { parseActivationBody, parseConfirmationBody, parseEmptyQuery, parseRecipientBody, parseRecipientQuery, parseRuleBody, parseRuleQuery } from "./payout.validators.js";
 
 export type PayoutServiceResolver = () => Promise<PayoutService>;
 export type PayoutYardResolver = () => Promise<YardService>;
@@ -48,6 +48,12 @@ export class PayoutController {
     }
     const rule = await service.getActiveRule(actor, { yardId, ...query });
     return rule ? toPayoutRuleViewDto(rule) : null;
+  }
+
+  async listRuleHistory(request: Request) {
+    const { actor, yardId, service } = await this.scope(request);
+    parseEmptyQuery(request.query);
+    return { items: (await service.listRuleHistory(actor, yardId)).map(toPayoutRuleHistoryDto) };
   }
 
   async createRule(request: Request) {

@@ -776,6 +776,40 @@ test("T-F3-01 a regra antiga de um item compara com a regra do mesmo item, não 
   }
 });
 
+test("T-F3-04 versões da regra: o cartão abre a lista do servidor, com quem confirmou, o motivo e a vigência", async () => {
+  rule = activeRule;
+  const part = (recipientName: string, percentage: string) => ({ recipientId: recipientName, recipientName, percentage });
+  let versions: Reply = { data: { items: [
+    { id: "v3", scope: "YARD", version: 3, status: "ACTIVE", shares: [part("Recebedor Um", "12.500000")], effectiveFrom: "2026-12-01T03:00:00.000Z", effectiveTo: null, reason: "Novo acordo", confirmedAt: "2026-12-01T03:00:00.000Z", confirmedByName: "Pessoa Exemplo", confirmedBy: "id-secreto" },
+    { id: "v2", scope: "YARD", version: 2, status: "ARCHIVED", shares: [part("Recebedor Um", "10.000000"), part("Recebedor Dois", "90.000000")], effectiveFrom: "2026-10-05T03:00:00.000Z", effectiveTo: "2026-12-01T03:00:00.000Z", reason: "Primeiro acordo", confirmedAt: null, confirmedByName: null },
+  ] } };
+  read = (call) => (call.path === `${BASE}/rules/history` ? versions : undefined);
+  let view = await mount();
+  try {
+    assert.equal(calls.some((call) => call.path.endsWith("/history")), false, "só lê quando a pessoa pede");
+    await click(card(view.container, "Regra em vigor"));
+    assert.deepEqual(rows(view.container).map((row) => row.getAttribute("data-row-key")), ["v3", "v2"]);
+    assert.match(text(rows(view.container)[0]), /01\/12\/2026.*Hoje.*Recebedor Um 12,5%.*O pátio todo.*Em vigor/);
+    assert.match(text(rows(view.container)[1]), /05\/10\/2026.*01\/12\/2026.*Recebedor Um 10% · Recebedor Dois 90%.*Encerrada/);
+    await click(rows(view.container)[0]);
+    assert.match(text(view.container), /Pessoa Exemplo.*Novo acordo/);
+    await click(rows(view.container)[1]);
+    assert.match(text(view.container), /Confirmada porNão informado.*Primeiro acordo/);
+    assert.doesNotMatch(text(view.container), /Novo acordo|secreto/, "um detalhe por vez, sem identificador");
+    await click(card(view.container, "Regra em vigor"));
+    assert.equal(rows(view.container).length, 2, "o segundo clique devolve os recebedores");
+  } finally {
+    await view.close();
+  }
+  for (const [reply, message] of [[{ data: { items: [] } }, /Nenhuma versão ainda/], [{ status: 500 }, /Não foi possível carregar o histórico/], [{ status: 403 }, /Acesso não permitido/], [{ data: { items: [{ id: "x" }] } }, /Não foi possível carregar o histórico/]] as [Reply, RegExp][]) {
+    versions = reply;
+    view = await mount();
+    await click(card(view.container, "Regra em vigor"));
+    assert.match(text(view.container), message);
+    await view.close();
+  }
+});
+
 test("T-F3-01 falha ao ler as regras antigas é erro, nunca 'nenhuma a confirmar'", async () => {
   for (const reply of [{ status: 500 }, { data: {} }, { data: { items: [{ ...legacyRule, percentage: "x" }] } }] as Reply[]) {
     read = (call) => (call.path.endsWith("missingVigency=true") ? reply : undefined);

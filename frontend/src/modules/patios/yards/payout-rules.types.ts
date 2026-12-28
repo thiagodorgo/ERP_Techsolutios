@@ -35,6 +35,21 @@ export type PendingPayoutRule = PayoutRule & {
   readonly obsolete: boolean;
 };
 
+/** Uma versão que valeu, ou ainda vale, no pátio ou num item dele. */
+export type PayoutRuleVersion = {
+  readonly id: string;
+  readonly version: number;
+  readonly inForce: boolean;
+  readonly forItem: boolean;
+  readonly itemName: string | null;
+  readonly parts: readonly PayoutRulePart[];
+  readonly effectiveFrom: string | null;
+  readonly effectiveTo: string | null;
+  readonly reason: string;
+  readonly confirmedAt: string | null;
+  readonly confirmedBy: string | null;
+};
+
 export type PayoutRecipientCreatePayload = {
   readonly displayName: string;
   readonly paymentAccountRef: string;

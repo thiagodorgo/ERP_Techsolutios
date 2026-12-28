@@ -92,6 +92,8 @@ export interface PayoutRepository {
   findRule(tenantId: string, ruleId: string): Promise<PayoutRule | undefined>;
   listDraftRulesMissingVigency(tenantId: string, yardId: string): Promise<PayoutRule[]>;
   getActiveRule(scope: PayoutScope): Promise<PayoutRule | undefined>;
+  /** Versões que valeram ou valem no pátio, da mais nova para a mais antiga. Rascunho arquivado nunca valeu e não entra. */
+  listRuleHistory(tenantId: string, yardId: string): Promise<PayoutRule[]>;
   /** Completa regras já recortadas pelo serviço com as partes, o item e quem confirmou, na ordem recebida. */
   describeRules(tenantId: string, rules: readonly PayoutRule[]): Promise<PayoutRuleView[]>;
   activateDraftRule(input: ActivatePayoutDraftRecord): Promise<PayoutRule | undefined>;
@@ -222,6 +224,12 @@ export class InMemoryPayoutRepository implements PayoutRepository {
 
   async getActiveRule(scope: PayoutScope): Promise<PayoutRule | undefined> {
     return this.activeRuleOf(scope);
+  }
+
+  async listRuleHistory(tenantId: string, yardId: string): Promise<PayoutRule[]> {
+    return this.listRules(tenantId)
+      .filter((rule) => rule.yardId === yardId && rule.status !== "DRAFT" && rule.version > 0)
+      .sort((a, b) => (b.effectiveFrom?.getTime() ?? 0) - (a.effectiveFrom?.getTime() ?? 0) || b.version - a.version || a.id.localeCompare(b.id));
   }
 
   async describeRules(tenantId: string, rules: readonly PayoutRule[]): Promise<PayoutRuleView[]> {

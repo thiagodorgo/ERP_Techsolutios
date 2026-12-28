@@ -101,6 +101,32 @@ test("T-12/T-19: fluxo HTTP de recebedor e regra sem divulgar conta", async () =
   } finally { await h.close(); }
 });
 
+test("B-LEG-M05-10: histórico devolve as versões que valeram, da mais nova para a mais antiga, sem conta nem identificador de pessoa", async () => {
+  const h = await setup();
+  try {
+    const root = `/payouts/yards/${h.yard.id}`;
+    assert.deepEqual((await h.request("auditor", `${root}/rules/history`)).body, { items: [] });
+    const effectiveFrom = "2026-01-01T00:00:00.000Z";
+    const recipient = await h.request("finance", `${root}/recipients`, "POST", { displayName: "Recebedor", effectiveFrom, paymentAccountRef: "conta-sintetica-secreta" });
+    await h.request("finance", `${root}/recipients/${recipient.body.id}/confirm-account`, "POST", {});
+    for (const [percentage, reason] of [["10", "primeiro acordo"], ["12.5", "novo acordo"]]) {
+      const draft = await h.request("finance", `${root}/rules`, "POST", { scope: "YARD", recipientId: recipient.body.id, percentage, reason: "rascunho", effectiveFrom });
+      assert.equal((await h.request("finance", `${root}/rules/${draft.body.id}/activate`, "POST", { reason })).status, 200);
+    }
+    for (const role of ["finance", "manager", "auditor"]) {
+      const history = await h.request(role, `${root}/rules/history`);
+      assert.equal(history.status, 200, role);
+      assert.deepEqual(history.body.items.map((item: Record<string, unknown>) => [item.version, item.status, item.reason]), [[2, "ACTIVE", "novo acordo"], [1, "ARCHIVED", "primeiro acordo"]]);
+      assert.deepEqual(history.body.items[1].shares, [{ recipientId: recipient.body.id, recipientName: "Recebedor", percentage: "10.000000" }]);
+      assert.equal(history.body.items[1].effectiveTo, history.body.items[0].effectiveFrom, "uma versão acaba quando a outra começa");
+      assert.doesNotMatch(JSON.stringify(history.body), /secreta|tenant|confirmedBy"|createdBy/);
+    }
+    for (const id of [h.otherYard.id, h.foreignYard.id]) assert.equal((await h.request("finance", `/payouts/yards/${id}/rules/history`)).status, 404);
+    assert.equal((await h.request("operator", `${root}/rules/history`)).status, 403);
+    assert.equal((await h.request("finance", `${root}/rules/history?limit=1`)).status, 422);
+  } finally { await h.close(); }
+});
+
 test("T-16/T-19: permissões, plataforma e escopo recusam antes de gravar", async () => {
   const h = await setup();
   try {
@@ -189,14 +215,14 @@ test("T-16: token de plataforma é recusado pelo app antes do gate de módulo", 
   } finally { await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve())); }
 });
 
-test("CEN-ROTA: papéis de campo não alcançam nenhuma das seis rotas", async () => {
+test("CEN-ROTA: papéis de campo não alcançam nenhuma das sete rotas", async () => {
   const h = await setup();
   try {
     const root = `/payouts/yards/${h.yard.id}`;
     const routes: ReadonlyArray<readonly [string, string]> = [
       ["GET", `${root}/recipients`], ["POST", `${root}/recipients`],
       ["POST", `${root}/recipients/${randomUUID()}/confirm-account`],
-      ["GET", `${root}/rules?scope=YARD`], ["POST", `${root}/rules`],
+      ["GET", `${root}/rules?scope=YARD`], ["POST", `${root}/rules`], ["GET", `${root}/rules/history`],
       ["POST", `${root}/rules/${randomUUID()}/activate`],
     ];
     for (const role of ["field_technician", "technician"]) for (const [method, path] of routes) {

@@ -8,10 +8,11 @@ import { formatPayoutDay, formatPayoutPercentage } from "../payout-rules.service
 import type { PayoutRecipient, PayoutRule, PayoutRulePart, PendingPayoutRule } from "../payout-rules.types";
 import { usePayoutRules } from "../usePayoutRules";
 import type { YardsApiContext } from "../yards.types";
+import { PayoutRuleHistory } from "./PayoutRuleHistory";
 import { PayoutAccountModal, PayoutPendingRuleModal, PayoutRecipientModal, PayoutRuleModal } from "./PayoutRuleModal";
 
 // B-LEG-M05-10 (F3) — "Repasse do pátio": quem recebe, se a conta está conferida, o percentual em vigor, a troca dele e a
-// confirmação da regra trazida do sistema antigo. As versões anteriores dependem de leitura que o servidor ainda não dá.
+// confirmação da regra trazida do sistema antigo. O cartão da regra em vigor abre as versões anteriores.
 
 const STATUS_LABEL = { PENDING_ACCOUNT: "Aguardando a conta", ACTIVE: "Ativo", INACTIVE: "Inativo" } as const;
 const STATUS_TONE = { PENDING_ACCOUNT: "warning", ACTIVE: "success", INACTIVE: "default" } as const;
@@ -20,8 +21,8 @@ const needsAccountCheck = (recipient: PayoutRecipient) => !recipient.accountConf
 const canReceive = (recipient: PayoutRecipient) => recipient.accountConfirmed && recipient.status === "ACTIVE";
 
 type OpenWindow = { readonly kind: "recipient" } | { readonly kind: "rule"; readonly current: PayoutRule | null } | { readonly kind: "account"; readonly recipient: PayoutRecipient } | { readonly kind: "pending"; readonly pendingRule: PendingPayoutRule; readonly parts: readonly PayoutRulePart[] } | null;
-type View = "all" | "accounts" | "legacy";
-const FILTER_LABEL: Readonly<Record<View, string | null>> = { all: null, accounts: "Contas a conferir", legacy: "Regras do sistema antigo" };
+type View = "all" | "accounts" | "legacy" | "history";
+const FILTER_LABEL: Readonly<Record<View, string | null>> = { all: null, accounts: "Contas a conferir", legacy: "Regras do sistema antigo", history: "Versões da regra" };
 
 export function PayoutRulePanel({ yardId, timezone, context, canReadRules, canManageRules }: {
   readonly yardId: string;
@@ -129,7 +130,7 @@ export function PayoutRulePanel({ yardId, timezone, context, canReadRules, canMa
         {notice ? <p role="status" className="rp-aviso">{notice}</p> : null}
 
         <div className={pendingRules.length > 0 ? "rp-cartoes rp-cartoes--4" : "rp-cartoes"}>
-          <KpiStatCard icon={Percent} iconColor="var(--color-status-info)" iconBg="var(--color-neutral-50)" label="Regra em vigor" {...ruleCard(rule, recipients, timezone)} />
+          <KpiStatCard icon={Percent} iconColor="var(--color-status-info)" iconBg="var(--color-neutral-50)" label="Regra em vigor" {...ruleCard(rule, recipients, timezone)} pressed={view === "history"} onClick={() => filter(view === "history" ? "all" : "history")} />
           <KpiStatCard icon={Users} iconColor="var(--color-status-info)" iconBg="var(--color-neutral-50)" value={recipients.length} label="Recebedores" hint="Ver todos" pressed={view === "all"} onClick={() => filter("all")} />
           <KpiStatCard icon={ShieldAlert} iconColor={pending.length > 0 ? "var(--color-status-warning)" : "var(--color-status-success)"} iconBg="var(--color-neutral-50)" value={pending.length} label="Contas a conferir" hint={pending.length > 0 ? "Ver só estas" : "Nenhuma pendente"} pressed={view === "accounts"} onClick={() => filter(view === "accounts" ? "all" : "accounts")} />
           {pendingRules.length > 0 ? (
@@ -146,7 +147,7 @@ export function PayoutRulePanel({ yardId, timezone, context, canReadRules, canMa
         ) : null}
 
         <FilterChip label={FILTER_LABEL[view]} onClear={() => filter("all")} />
-        {view === "legacy" ? (
+        {view === "history" ? <PayoutRuleHistory key={rule?.id ?? "sem-regra"} yardId={yardId} timezone={timezone} context={context} /> : view === "legacy" ? (
           <div className="rp-lista">
             <DenseTable
               rows={pendingRules}

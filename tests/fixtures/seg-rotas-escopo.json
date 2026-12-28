@@ -316,6 +316,7 @@
   "GET /api/v1/patios/dashboard/summary": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
   "GET /api/v1/payouts/yards/:yardId/recipients": {"escopo":"PATIO","prova":"src/modules/payouts/payout.service.ts#canAccessScopedResource"},
   "GET /api/v1/payouts/yards/:yardId/rules": {"escopo":"PATIO","prova":"src/modules/payouts/payout.service.ts#canAccessScopedResource"},
+  "GET /api/v1/payouts/yards/:yardId/rules/history": {"escopo":"PATIO","prova":"src/modules/payouts/payout.service.ts#canAccessScopedResource"},
   "GET /api/v1/platform/billing/additional-services": {"escopo":"NA","motivo":"PLATAFORMA"},
   "GET /api/v1/platform/billing/credits": {"escopo":"NA","motivo":"PLATAFORMA"},
   "GET /api/v1/platform/billing/economic-groups": {"escopo":"NA","motivo":"PLATAFORMA"},

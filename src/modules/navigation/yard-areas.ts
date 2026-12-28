@@ -71,6 +71,7 @@ export const YARD_AREAS: readonly YardArea[] = [
     evidence: "tests/leg-m05-01-routes-db.test.ts" }, [
     "GET /payouts/yards/:yardId/recipients",
     "GET /payouts/yards/:yardId/rules",
+    "GET /payouts/yards/:yardId/rules/history",
   ]),
   ...area({ area: "repasses-do-patio", class: "SEPARA", owner: null, reach: ["payouts:manage_rules"],
     evidence: "tests/leg-m05-01-routes-db.test.ts" }, [

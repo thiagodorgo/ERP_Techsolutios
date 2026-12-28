@@ -174,6 +174,14 @@ export class PrismaPayoutRepository {
     return row ? mapRule(row) : undefined;
   }
 
+  async listRuleHistory(tenantId: string, yardId: string): Promise<PayoutRule[]> {
+    const rows = await this.client.payoutRule.findMany({
+      where: { tenant_id: tenantId, yard_id: yardId, status: { in: ["ACTIVE", "ARCHIVED"] }, version: { gt: 0 } },
+      orderBy: [{ effective_from: "desc" }, { version: "desc" }, { id: "asc" }],
+    });
+    return rows.map(mapRule);
+  }
+
   async describeRules(tenantId: string, rules: readonly PayoutRule[]): Promise<PayoutRuleView[]> {
     if (rules.length === 0) return [];
     const among = (values: readonly (string | undefined)[]) => ({ in: [...new Set(values.filter((value): value is string => value !== undefined))] });
@@ -559,6 +567,10 @@ export class RlsPrismaPayoutRepository implements PayoutRepository {
     return withTenantRls(this.client, scope.tenantId, (tx) =>
       new PrismaPayoutRepository(tx, this.faults).getActiveRule(scope),
     );
+  }
+
+  listRuleHistory(tenantId: string, yardId: string): Promise<PayoutRule[]> {
+    return withTenantRls(this.client, tenantId, (tx) => new PrismaPayoutRepository(tx, this.faults).listRuleHistory(tenantId, yardId));
   }
 
   describeRules(tenantId: string, rules: readonly PayoutRule[]): Promise<PayoutRuleView[]> {

@@ -865,6 +865,9 @@
   "GET /api/v1/payouts/yards/:yardId/rules": {
     "classe": "NAO-ALCANCADA"
   },
+  "GET /api/v1/payouts/yards/:yardId/rules/history": {
+    "classe": "NAO-ALCANCADA"
+  },
   "GET /api/v1/platform/billing/additional-services": {
     "classe": "NAO-ALCANCADA"
   },

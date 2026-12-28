@@ -316,6 +316,7 @@
  "GET /api/v1/patios/dashboard/summary": "{patios}",
  "GET /api/v1/payouts/yards/:yardId/recipients": "{patios}",
  "GET /api/v1/payouts/yards/:yardId/rules": "{patios}",
+ "GET /api/v1/payouts/yards/:yardId/rules/history": "{patios}",
  "GET /api/v1/platform/billing/additional-services": "PLATAFORMA",
  "GET /api/v1/platform/billing/credits": "PLATAFORMA",
  "GET /api/v1/platform/billing/economic-groups": "PLATAFORMA",

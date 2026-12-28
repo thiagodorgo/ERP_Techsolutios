@@ -31,6 +31,7 @@ export function createPayoutRouter(resolvePayout?: PayoutServiceResolver): Route
   router.post("/payouts/yards/:yardId/recipients", requirePermission(PAYOUT_PERMISSIONS.manageRules), handler((request) => controller.createRecipient(request), 201));
   router.post("/payouts/yards/:yardId/recipients/:recipientId/confirm-account", requirePermission(PAYOUT_PERMISSIONS.manageRules), handler((request) => controller.confirmRecipient(request)));
   router.get("/payouts/yards/:yardId/rules", requirePermission(PAYOUT_PERMISSIONS.read), handler((request) => controller.getRule(request)));
+  router.get("/payouts/yards/:yardId/rules/history", requirePermission(PAYOUT_PERMISSIONS.read), handler((request) => controller.listRuleHistory(request)));
   router.post("/payouts/yards/:yardId/rules", requirePermission(PAYOUT_PERMISSIONS.manageRules), handler((request) => controller.createRule(request), 201));
   router.post("/payouts/yards/:yardId/rules/:ruleId/activate", requirePermission(PAYOUT_PERMISSIONS.manageRules), handler((request) => controller.activateRule(request)));
   return router;

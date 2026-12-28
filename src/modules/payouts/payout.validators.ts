@@ -47,6 +47,11 @@ export function parseRecipientQuery(query: Readonly<Record<string, unknown>>) {
   return invalid();
 }
 
+/** Leitura sem filtro: parâmetro desconhecido é recusado, nunca ignorado em silêncio. */
+export function parseEmptyQuery(query: unknown): void {
+  validatedObject(query, []);
+}
+
 export function parseRuleBody(body: unknown) {
   const value = validatedObject(body, ["scope", "yardPriceSheetId", "priceSheetItemId", "recipientId", "percentage", "reason", "effectiveFrom"]);
   return { scope: ruleScope(value.scope), yardPriceSheetId: optionalText(value.yardPriceSheetId),
