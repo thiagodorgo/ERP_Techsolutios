@@ -7,7 +7,7 @@ import { grantFleetScreensForRouteTests } from "./helpers/fleet-screen-test-gran
 
 grantFleetScreensForRouteTests();
 
-async function setup(t: TestContext) {
+async function setup(t: TestContext, restrictedReach = false) {
   process.env.LOG_LEVEL = "silent";
   process.env.CORE_SAAS_PERSISTENCE = "memory";
 
@@ -16,7 +16,7 @@ async function setup(t: TestContext) {
   const { MemoryCoreSaasAdapter } = await import("../src/modules/core-saas/services/memory-core-saas.adapter.js");
   const { InMemoryCoreSaasStore } = await import("../src/modules/core-saas/store/core-saas.store.js");
   const { getMemoryVehicleRepositoryForTests, resetVehicleRuntimeForTests } = await import("../src/modules/vehicles/vehicle.service.js");
-  const { getMemoryFuelLogRepositoryForTests, resetFuelLogRuntimeForTests } = await import("../src/modules/fuel-logs/fuel-log.service.js");
+  const { createMemoryFuelLogService, getMemoryFuelLogRepositoryForTests, resetFuelLogRuntimeForTests } = await import("../src/modules/fuel-logs/fuel-log.service.js");
   const { createMemoryInventoryService, getMemoryInventoryRepositoryForTests, resetInventoryRuntimeForTests } =
     await import("../src/modules/inventory/inventory.service.js");
 
@@ -67,7 +67,35 @@ async function setup(t: TestContext) {
 
   const payload = { ...externalPayload, station_type: "internal", stock_item_id: item.id };
 
-  const server = createApp(new MemoryCoreSaasAdapter(core)).listen(0, "127.0.0.1");
+  const coreService = new MemoryCoreSaasAdapter(core);
+  const outsideOperator = seedUser("Operador de outro pátio", tenant.id);
+  let app;
+  if (restrictedReach) {
+    const { default: express } = await import("express");
+    const { createFuelLogRouter } = await import("../src/modules/fuel-logs/fuel-log.routes.js");
+    const { resolveUserAccessScope } = await import("../src/modules/core-saas/access-scope/user-access-scope.js");
+    const yardScope = () => resolveUserAccessScope([{ type: "YARD", resourceId: randomUUID() }]);
+    const actorScope = yardScope();
+    const outsideScope = yardScope();
+    const service = createMemoryFuelLogService(coreService, async ({ tenantId, actorUserId, userIds }) => {
+      assert.equal(tenantId, tenant.id);
+      assert.equal(actorUserId, manager.id);
+      return {
+        actorScope,
+        scopeOf: (id) => {
+          assert.ok(userIds.includes(id));
+          if (id === outsideOperator.id) return outsideScope;
+          return id === operator.id ? actorScope : resolveUserAccessScope([]);
+        },
+      };
+    });
+    app = express();
+    app.use(express.json());
+    app.use("/api/v1", createFuelLogRouter(() => service));
+  } else {
+    app = createApp(coreService);
+  }
+  const server = app.listen(0, "127.0.0.1");
   t.after(() => new Promise<void>((resolve, reject) => {
     server.close((error) => error ? reject(error) : resolve());
   }));
@@ -85,7 +113,9 @@ async function setup(t: TestContext) {
         "x-tenant-id": tenant.id,
         "x-user-id": manager.id,
         "x-role": "manager",
-        ...(selfOnly ? { "x-permissions": "fuel_logs:create,screen:fleet.fuel" } : {}),
+        ...(selfOnly || restrictedReach ? {
+          "x-permissions": selfOnly ? "fuel_logs:create,screen:fleet.fuel" : "fuel_logs:create,screen:fleet.fuel,users.read",
+        } : {}),
       },
       body: JSON.stringify(body),
     });
@@ -109,7 +139,7 @@ async function setup(t: TestContext) {
     return items.filter((title) => title.sourceType === "fuel_log");
   }
 
-  return { actor, fuelLogs, operatorId: operator.id, invalidOperatorIds, payload, externalPayload, post, state, fuelTitles };
+  return { actor, fuelLogs, operatorId: operator.id, outsideOperatorId: outsideOperator.id, invalidOperatorIds, payload, externalPayload, post, state, fuelTitles };
 }
 
 test("T-33 operador: POST novo sem operador devolve 422 sem lançamento nem baixa", async (t) => {
@@ -166,6 +196,32 @@ test("J1-2: criador sem users.read só pode registrar a si mesmo como operador",
   assert.equal(own.status, 201, JSON.stringify(own.body));
   assert.equal(own.body.data.operatorId, actor.userId);
   assert.deepEqual(await state(), { lancamentos: 1, baixas: 1, saldo: 80 });
+});
+
+for (const station of ["interno", "externo"] as const) {
+  test(`J1-2 alcance: posto ${station} recusa operador fora do alcance sem gravar efeitos`, async (t) => {
+    const { outsideOperatorId, payload, externalPayload, post, state, fuelTitles } = await setup(t, true);
+    const result = await post({ ...(station === "interno" ? payload : externalPayload), operator_id: outsideOperatorId });
+
+    assert.deepEqual(
+      { status: result.status, motivo: result.body.error?.reason, ...await state(), titulos: (await fuelTitles()).length },
+      { status: 422, motivo: "fuel_operator_invalid", lancamentos: 0, baixas: 0, saldo: 100, titulos: 0 },
+    );
+  });
+}
+
+test("J1-2 alcance: operador do mesmo pátio e a própria pessoa podem ser selecionados", async (t) => {
+  const { actor, operatorId, externalPayload, payload, post, state, fuelTitles } = await setup(t, true);
+
+  const other = await post({ ...externalPayload, operator_id: operatorId });
+  assert.equal(other.status, 201, JSON.stringify(other.body));
+  assert.equal(other.body.data.operatorId, operatorId);
+  assert.deepEqual((await fuelTitles()).map((title) => title.sourceId), [other.body.data.id]);
+
+  const own = await post({ ...payload, operator_id: actor.userId }, true);
+  assert.equal(own.status, 201, JSON.stringify(own.body));
+  assert.equal(own.body.data.operatorId, actor.userId);
+  assert.deepEqual(await state(), { lancamentos: 2, baixas: 1, saldo: 80 });
 });
 
 test("T-33 operador: replay de abastecimento antigo sem operador devolve o mesmo lançamento", async (t) => {

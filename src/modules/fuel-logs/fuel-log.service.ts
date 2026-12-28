@@ -10,6 +10,8 @@ import { registerMemoryFuelOwnerReader } from "../fleet-finance/fleet-cost-owner
 import type { FinancialUowContext } from "../financial-uow/financial-uow.js";
 
 import { env } from "../../config/env.js";
+import { canReadUserTarget, isSamePerson } from "../core-saas/access-scope/user-access-scope.js";
+import { resolveUsersReach } from "../core-saas/access-scope/user-target-reach.js";
 import { createCoreSaasService } from "../core-saas/core-saas-runtime.js";
 import type { ICoreSaasService } from "../core-saas/services/core-saas-service.interface.js";
 import { CoreSaasError } from "../core-saas/types/core-saas.types.js";
@@ -137,6 +139,7 @@ export class FuelLogService {
   constructor(
     private readonly repository: FuelLogRepository,
     private readonly references: FuelLogReferenceResolvers = {},
+    private readonly reachUsers: typeof resolveUsersReach = resolveUsersReach,
   ) {}
 
   /** Dublê transacional em memória; concorrência e rollback do banco são testados em -db. */
@@ -347,7 +350,7 @@ export class FuelLogService {
       );
     }
     if (
-      (operatorId !== actor.userId && !actor.permissions.includes("users.read")) ||
+      !(await this.canSelectOperator(actor, operatorId)) ||
       !(await this.references.isActiveOperator?.(actor, operatorId))
     ) {
       throw new FuelLogError(
@@ -616,6 +619,13 @@ export class FuelLogService {
     }
 
     return fuelLog;
+  }
+
+  private async canSelectOperator(actor: FuelLogActorContext, operatorId: string): Promise<boolean> {
+    if (isSamePerson(actor.userId, operatorId)) return true;
+    if (!actor.permissions.includes("users.read")) return false;
+    const reach = await this.reachUsers({ tenantId: actor.tenantId, actorUserId: actor.userId, userIds: [operatorId] });
+    return canReadUserTarget(reach.actorScope, reach.scopeOf(operatorId), false);
   }
 
   private async assertVehicleReference(actor: FuelLogActorContext, vehicleId: string): Promise<void> {
@@ -888,14 +898,17 @@ registerMemoryFuelOwnerReader(async (tenantId, sourceId) => {
 });
 let defaultServicePromise: Promise<FuelLogService> | undefined;
 
-export function createMemoryFuelLogService(core?: ICoreSaasService): FuelLogService {
+export function createMemoryFuelLogService(
+  core?: ICoreSaasService,
+  reachUsers?: typeof resolveUsersReach,
+): FuelLogService {
   let service: FuelLogService;
   const unit: FuelLogUnitOfWork = { run: async (actor, work) => {
     const { normalizeModuleKeys } = await import("../platform/platform-modules.service.js");
     const tenant = await (core ?? await createCoreSaasService()).getTenantForActor(actor.tenantId, actor.tenantId);
     return service.runMemoryUnit(actor, work, normalizeModuleKeys(tenant.modules).includes("finance"));
   } };
-  service = new FuelLogService(memoryRepository, { ...createDefaultReferenceResolvers(core), unit });
+  service = new FuelLogService(memoryRepository, { ...createDefaultReferenceResolvers(core), unit }, reachUsers);
   return service;
 }
 
