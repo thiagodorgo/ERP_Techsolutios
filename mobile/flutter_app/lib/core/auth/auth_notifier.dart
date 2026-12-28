@@ -283,9 +283,11 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
       );
       final next = AuthState.forSession(session);
       if (next.isAuthenticated) {
-        await ref
-            .read(telemetryRetryGateProvider)
-            .reset(session.user.tenantId, session.user.sub);
+        unawaited(
+          ref
+              .read(telemetryRetryGateProvider)
+              .reset(session.user.tenantId, session.user.sub),
+        );
       }
       state = AsyncValue.data(next);
       if (!next.isAuthenticated) return;
@@ -320,9 +322,11 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
       );
       final next = AuthState.forSession(session);
       if (next.isAuthenticated) {
-        await ref
-            .read(telemetryRetryGateProvider)
-            .reset(session.user.tenantId, session.user.sub);
+        unawaited(
+          ref
+              .read(telemetryRetryGateProvider)
+              .reset(session.user.tenantId, session.user.sub),
+        );
       }
       state = AsyncValue.data(next);
     } on ApiError catch (error) {

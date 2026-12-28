@@ -17,6 +17,7 @@ import 'package:erp_techsolutions_mobile/core/telemetry/telemetry_codec.dart';
 import 'package:erp_techsolutions_mobile/core/telemetry/telemetry_event.dart';
 import 'package:erp_techsolutions_mobile/core/telemetry/telemetry_local_store.dart';
 import 'package:erp_techsolutions_mobile/core/telemetry/telemetry_providers.dart';
+import 'package:erp_techsolutions_mobile/core/telemetry/telemetry_retry_gate.dart';
 import 'package:erp_techsolutions_mobile/core/telemetry/telemetry_sync_service.dart';
 import 'package:erp_techsolutions_mobile/features/auth/auth_models.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -88,6 +89,7 @@ class _AppWorld extends GateWorld {
 
 TelemetryEvent _event(String id, {bool refusal = false}) => TelemetryEvent(
   localId: id,
+  userId: gateUser,
   tenantId: gateTenant,
   clientActionId: id,
   eventType: refusal
@@ -135,7 +137,11 @@ void main() {
       const ApiSessionChangedError(),
     ]) {
       api.error = failure;
-      final service = TelemetrySyncService(store: store, api: api);
+      final service = TelemetrySyncService(
+        userId: gateUser,
+        store: store,
+        api: api,
+      );
       for (var i = 0; i < 6; i++) {
         await service.flushTenant(gateTenant);
       }
@@ -151,7 +157,11 @@ void main() {
     addTearDown(() => db.close());
     store = DriftTelemetryLocalStore(db);
     api.error = null;
-    final service = TelemetrySyncService(store: store, api: api);
+    final service = TelemetrySyncService(
+      userId: gateUser,
+      store: store,
+      api: api,
+    );
     await service.flushTenant(gateTenant);
     await service.flushTenant(gateTenant);
     expect(api.sent, unorderedEquals(['posicao', 'recusa']));
@@ -173,7 +183,11 @@ void main() {
       ],
     });
     final api = _Api()..responder = (_) => answer;
-    final service = TelemetrySyncService(store: store, api: api);
+    final service = TelemetrySyncService(
+      userId: gateUser,
+      store: store,
+      api: api,
+    );
     for (var i = 0; i < 8; i++) {
       await service.flushTenant(gateTenant);
     }
@@ -204,6 +218,9 @@ void main() {
           locationConsentSyncProvider.overrideWithValue(world.sync),
           telemetryLocalStoreProvider.overrideWithValue(world.telemetryStore),
           telemetryApiProvider.overrideWithValue(api),
+          telemetryRetryGateProvider.overrideWithValue(
+            TelemetryRetryGate(clock: () => now),
+          ),
           syncQueueRepositoryProvider.overrideWithValue(world.queue),
           networkStatusProvider.overrideWith(_Network.new),
         ],
@@ -271,7 +288,7 @@ void main() {
       api.error = null;
       api.responder = (events) {
         if (events.any((e) => e.clientActionId == 'posicao')) {
-          throw const TelemetryUnidentifiedRefusal();
+          throw const TelemetryUnidentifiedRefusal(isolateBatch: true);
         }
         return [
           for (final e in events)
@@ -284,10 +301,18 @@ void main() {
       await minutes(1);
       expect(api.calls, 3); // o lote e um pedido por item
       expect(await buffered(), 1); // o vizinho saiu
+      now = now.subtract(const Duration(seconds: 1));
+      await coordinator().syncIfPending();
+      await coordinator().sendPositions();
+      expect(api.calls, 3); // ainda dentro do primeiro minuto
+      now = now.add(const Duration(seconds: 1));
       await minutes(1);
-      expect(api.calls, 3); // esperando: sem laço
+      expect(api.calls, 4); // só o item retido, uma vez
+      expect(await buffered(), 1);
       await minutes(1);
-      expect(api.calls, 5); // passados 2 minutos: o lote de um e ele sozinho
+      expect(api.calls, 4); // a segunda espera é de dois minutos
+      await minutes(1);
+      expect(api.calls, 5);
       expect(await buffered(), 1);
     });
 

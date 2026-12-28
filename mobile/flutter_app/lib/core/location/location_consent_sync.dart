@@ -67,8 +67,8 @@ class LocationConsentSync {
     return _inFlight ??= _drain(owner).whenComplete(() => _inFlight = null);
   }
 
-  /// Outra pessoa no mesmo aparelho não herda posição: o que ficou guardado e
-  /// não saiu é de quem estava antes e é apagado antes de qualquer envio desta.
+  /// A fila manual legada precisa de uma marca de titular. A telemetria
+  /// identifica cada linha pelo titular e preserva a fila de quem saiu.
   /// `false`: não deu para conferir, e nada de posição sai.
   Future<bool> claimBuffer(String tenantId) {
     final marks = _bufferOwner;
@@ -79,7 +79,7 @@ class LocationConsentSync {
       try {
         final previous = await marks.readBufferOwner(tenantId);
         if (previous == owner.userId) return true;
-        await _discardUnsentWithLocation(tenantId);
+        await _fieldLocationStore().discardPendingForTenant(tenantId);
         await marks.writeBufferOwner(tenantId, owner.userId);
         return true;
       } catch (_) {
@@ -118,8 +118,9 @@ class LocationConsentSync {
   /// O titular revoga (P7): a captura para na hora, o não enviado com
   /// coordenada daquela organização é apagado, e a revogação vai à organização.
   Future<bool> revoke(String tenantId) async {
+    final owner = _currentOwner();
     await _store.clearManualCapture();
-    await _discardUnsentWithLocation(tenantId);
+    await _discardUnsentWithLocation(tenantId, owner);
     return settleDecision(tenantId);
   }
 
@@ -133,7 +134,7 @@ class LocationConsentSync {
   Future<void> resetAfterServerRefusal(String tenantId) async {
     final owner = _currentOwner();
     if (owner == null) {
-      await _discardUnsentWithLocation(tenantId);
+      await _discardUnsentWithLocation(tenantId, null);
       return;
     }
     await _resetAfterServerRefusal(owner, tenantId);
@@ -226,15 +227,22 @@ class LocationConsentSync {
       profileUpdatedAt: profileUpdatedAt,
       onlyIfPending: refused?.clientActionId,
     );
-    await _discardUnsentWithLocation(tenantId);
+    await _discardUnsentWithLocation(tenantId, owner);
     return reset;
   }
 
   /// O apagamento único (CR17R2-08): os pontos do envio manual não enviados e
-  /// os pulsos da telemetria COM coordenada não enviados daquela organização.
-  /// Os eventos sem GPS ficam.
-  Future<void> _discardUnsentWithLocation(String tenantId) async {
+  /// os pulsos com coordenadas do titular que revogou ou recebeu a recusa.
+  Future<void> _discardUnsentWithLocation(
+    String tenantId,
+    LocationConsentOwner? owner,
+  ) async {
     await _fieldLocationStore().discardPendingForTenant(tenantId);
-    await _telemetryStore().discardLocationEventsForTenant(tenantId);
+    if (owner != null && owner.tenantId == tenantId) {
+      await _telemetryStore().discardLocationEventsForTenant(
+        tenantId,
+        owner.userId,
+      );
+    }
   }
 }

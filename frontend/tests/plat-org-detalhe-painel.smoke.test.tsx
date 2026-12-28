@@ -140,6 +140,17 @@ test("FP1 linha aberta mantém o detalhe imediatamente abaixo", () => {
   assert.match(html, new RegExp(`data-row-key="${ORGANIZATION_A.id}"[^]*?</tr><tr class="pat-ab-detail-row"[^]*?PAINEL-REAL`));
 });
 
+/** Árvore devolvida pela linha dentro de uma renderização de verdade: ela usa hooks e não pode ser chamada como função solta. */
+function renderedTree(props: Parameters<typeof DenseExpandableRow>[0]): ReactNode {
+  let tree: ReactNode = null;
+  function Probe() {
+    tree = DenseExpandableRow(props);
+    return null;
+  }
+  renderToString(<Probe />);
+  return tree;
+}
+
 function firstRowProps(node: ReactNode): Record<string, unknown> {
   let found: Record<string, unknown> | null = null;
   const visit = (current: ReactNode) => {
@@ -156,7 +167,7 @@ function firstRowProps(node: ReactNode): Record<string, unknown> {
 
 test("FP3 Enter, Espaço e Escape alternam a linha de organização", () => {
   const calls: string[] = [];
-  const props = firstRowProps(DenseExpandableRow({ rowKey: ORGANIZATION_A.id, expanded: false, colSpan: 7, onToggle: () => calls.push("toggle"), cells: [], detail: "detalhe" }));
+  const props = firstRowProps(renderedTree({ rowKey: ORGANIZATION_A.id, expanded: false, colSpan: 7, onToggle: () => calls.push("toggle"), cells: [], detail: "detalhe" }));
   for (const key of ["Enter", " "]) (props.onKeyDown as (event: unknown) => void)({ key, preventDefault() {} });
   assert.deepEqual(calls, ["toggle", "toggle"]);
 });

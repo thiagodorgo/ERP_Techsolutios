@@ -31,9 +31,14 @@ class _Server implements HttpClientAdapter {
     if (error != null && error.$1 == 0) {
       throw DioException.connectionError(requestOptions: options, reason: 'x');
     }
+    final code = switch (error?.$1) {
+      400 => 'BAD_REQUEST',
+      422 => 'TELEMETRY_VALIDATION',
+      _ => 'OTHER',
+    };
     final body = error == null
         ? '{"data":{"results":[${ids.map((id) => '{"client_action_id":"$id","status":"accepted"}').join(',')}]}}'
-        : '{"error":{"reason":"${error.$2}"}}';
+        : '{"error":{"code":"$code","reason":"${error.$2}"}}';
     return ResponseBody.fromString(
       body,
       error?.$1 ?? 200,
@@ -49,6 +54,7 @@ class _Server implements HttpClientAdapter {
 
 TelemetryEvent _event(String id, int second) => TelemetryEvent(
   localId: id,
+  userId: 'operator',
   tenantId: _tenant,
   clientActionId: id,
   eventType: TelemetryEventType.heartbeat,
@@ -66,6 +72,7 @@ Future<(InMemoryTelemetryLocalStore, TelemetryFlushSummary)> _flush(
     await store.enqueue(
       TelemetryEvent(
         localId: id,
+        userId: 'operator',
         tenantId: _tenant,
         clientActionId: id,
         eventType: TelemetryEventType.heartbeat,
@@ -79,6 +86,7 @@ Future<(InMemoryTelemetryLocalStore, TelemetryFlushSummary)> _flush(
   final dio = Dio(BaseOptions(baseUrl: 'http://teste.invalid'))
     ..httpClientAdapter = server;
   final summary = await TelemetrySyncService(
+    userId: 'operator',
     store: store,
     api: DioTelemetryApi(dio),
   ).flushTenant(_tenant);
@@ -88,16 +96,14 @@ Future<(InMemoryTelemetryLocalStore, TelemetryFlushSummary)> _flush(
 Future<List<String>> _kept(InMemoryTelemetryLocalStore store) async =>
     [for (final e in await store.eventsForTenant(_tenant)) e.localId]..sort();
 
-(int, String)? Function(List<String>) _bad(int status, String reason) =>
-    (ids) => ids.contains('ruim') ? (status, reason) : null;
-
 void main() {
-  for (final (status, reason) in [
-    (422, 'invalid_coordinate'),
-    (400, 'bad_item'),
-  ]) {
+  for (final status in [422, 400]) {
     test('$status: o item ruim sai e os outros são enviados', () async {
-      final server = _Server(_bad(status, reason));
+      final server = _Server((ids) {
+        if (!ids.contains('ruim')) return null;
+        if (status == 400 && ids.length > 1) return (400, 'invalid_request');
+        return (422, 'invalid_coordinate');
+      });
       final (store, summary) = await _flush(server);
       expect(await _kept(store), isEmpty);
       expect(summary.accepted, 2);
@@ -115,7 +121,9 @@ void main() {
     '400 genérico do servidor: o item fica e os outros são enviados',
     () async {
       final (store, summary) = await _flush(
-        _Server(_bad(400, 'invalid_request')),
+        _Server(
+          (ids) => ids.contains('ruim') ? (400, 'invalid_request') : null,
+        ),
       );
       expect(await _kept(store), ['ruim']);
       expect(summary.accepted, 2);
@@ -180,6 +188,7 @@ void main() {
             : null,
       );
       final service = TelemetrySyncService(
+        userId: 'operator',
         store: store,
         api: DioTelemetryApi(
           Dio(BaseOptions(baseUrl: 'http://teste.invalid'))

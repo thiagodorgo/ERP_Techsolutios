@@ -1,8 +1,26 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test('o registrador da web exclui a câmera e preserva Android e iOS', () {
+    final metadata =
+        jsonDecode(File('.flutter-plugins-dependencies').readAsStringSync())
+            as Map<String, dynamic>;
+    final plugins = metadata['plugins'] as Map<String, dynamic>;
+
+    Iterable<Object?> names(String platform) =>
+        (plugins[platform] as List<dynamic>).map(
+          (plugin) => (plugin as Map<String, dynamic>)['name'],
+        );
+
+    expect(names('web'), contains('campo_camera_web'));
+    expect(names('web'), isNot(contains('mobile_scanner')));
+    expect(names('android'), contains('mobile_scanner'));
+    expect(names('ios'), contains('mobile_scanner'));
+  });
+
   test('a web da autoridade não alcança o app de campo nem código nativo', () {
     final root = Directory('lib').absolute.uri;
     final pending = <Uri>[root.resolve('main_authority_web.dart')];
@@ -36,7 +54,7 @@ void main() {
         }
         if (uri == 'dart:ffi' ||
             RegExp(
-              r'(^|[/_:.-])(drift|sqlite3|geolocator)([/_:.-]|$)',
+              r'(^|[/_:.-])(drift|sqlite3|geolocator|mobile_scanner)([/_:.-]|$)',
             ).hasMatch(uri)) {
           violations.add('$relative -> $uri');
         }
