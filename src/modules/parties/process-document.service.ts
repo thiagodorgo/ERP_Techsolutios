@@ -12,6 +12,7 @@ import type { VehicleTypeRepository } from "../vehicle-types/vehicle-types.repos
 import { getMemoryVehicleTypeRepositoryForTests } from "../vehicle-types/vehicle-types.service.js";
 import type { YardRepository } from "../yard/yard.repository.js";
 import { getMemoryYardRepositoryForTests } from "../yard/yard.service.js";
+import { maskDocument, maskEmail, maskName, maskText } from "./party.dto.js";
 import type { PartyRepository } from "./party.repository.js";
 import { getMemoryPartyRepositoryForTests } from "./party.service.js";
 import { PartyError, type Party, type PartyActor, type PartyDataAccess } from "./party.types.js";
@@ -21,6 +22,7 @@ import { InMemoryProcessDocumentPrintRepository, type ProcessDocumentPrintReposi
 import { parsePartyId, parsePrintListQuery } from "./process-document.validators.js";
 import {
   EXIT_DOCUMENT_ACCESS_PURPOSE,
+  type ExitDocumentParty,
   type ExitDocumentPayload,
   type ExitDocumentPrintEnvelope,
   type ExitDocumentType,
@@ -40,7 +42,13 @@ export type ExitDocumentReaders = {
   readonly yards: Pick<YardRepository, "findYardById">;
   readonly branches: Pick<BranchRepository, "findById">;
   readonly vehicleTypes: Pick<VehicleTypeRepository, "findById">;
-  readonly parties: Pick<PartyRepository, "findLegalParty" | "logAccess">;
+  readonly parties: Pick<PartyRepository, "findLegalParty" | "logAccess"> & Partial<Pick<PartyRepository, "findById">>;
+};
+
+export type TransportAuthorizationPayload = Omit<ExitDocumentPayload, "documentType" | "party" | "personalData"> & {
+  readonly documentType: "TRANSPORT_AUTHORIZATION";
+  readonly party: ExitDocumentParty;
+  readonly personalData: boolean;
 };
 
 type Resolution = {
@@ -123,6 +131,53 @@ export class ProcessDocumentService {
       issuedAt,
       print,
     });
+  }
+
+  // O chamador grava o retrato, a impressão e a trilha na transação em que resolve a fonte.
+  async resolveTransportAuthorization(
+    actor: PartyActor,
+    processId: string,
+    partyId: string | undefined,
+  ): Promise<TransportAuthorizationPayload> {
+    const documentType = "TRANSPORT_AUTHORIZATION";
+    const process = await this.requireProcess(actor, processId);
+    assertDocumentAllowed(process, documentType);
+    const party = partyId === undefined ? undefined : await this.readers?.parties.findById?.(actor.tenantId, partyId);
+    if (!party || !party.isActive || party.canonicalPartyId || !party.kinds.includes("AUTHORIZED_TRANSPORTER")) {
+      throw new PartyError(422, "TRANSPORTER_NOT_AUTHORIZED", "transporter_not_authorized",
+        "Selecione um transportador autorizado e ativo.");
+    }
+
+    const issuedAt = new Date();
+    const print = await this.readPrintEnvelope(actor.tenantId, process, issuedAt);
+    const personal = actor.permissions.includes("parties:read_personal");
+    return {
+      ...buildExitDocumentPayload({ process, documentType, release: undefined, issuedAt, print }),
+      documentType,
+      personalData: personal,
+      party: {
+        id: party.id,
+        role: null,
+        partyRoleId: null,
+        displayName: personal ? party.displayName : maskName(party.displayName),
+        tradeName: personal ? party.tradeName ?? null : maskName(party.tradeName),
+        documentType: party.documentType,
+        document: personal ? party.documentKey ?? null : maskDocument(party.documentKey),
+        documentCountry: party.documentCountry ?? null,
+        contacts: party.contacts.filter((contact) => contact.isCurrent).map((contact) => ({
+          kind: contact.kind,
+          street: personal ? contact.street ?? null : maskText(contact.street),
+          number: personal ? contact.number ?? null : null,
+          complement: personal ? contact.complement ?? null : null,
+          neighborhood: personal ? contact.neighborhood ?? null : null,
+          city: personal ? contact.city ?? null : maskText(contact.city),
+          state: personal ? contact.state ?? null : null,
+          postalCode: personal ? contact.postalCode ?? null : maskDocument(contact.postalCode),
+          phone: personal ? contact.phone ?? null : maskDocument(contact.phone),
+          email: personal ? contact.email ?? null : maskEmail(contact.email),
+        })),
+      },
+    };
   }
 
   // A autorização de transporte continua registrando a impressão por esta rota.

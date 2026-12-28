@@ -456,7 +456,7 @@ function prismaTransactionForwarders(executor: Prisma.TransactionClient): Impoun
       });
       return { version, issuerDisplayLabel: issuer.name, print };
     },
-    resolveExitDocument: async (actor, processId, documentType) => {
+    resolveExitDocument: async (actor, processId, documentType, partyId) => {
       // O status e o contador da cadeia só são lidos depois da trava da linha do processo.
       const rows = await executor.$queryRawUnsafe<Array<{ custody_seq_head: number }>>(
         'SELECT custody_seq_head FROM impound_processes WHERE tenant_id = $1::uuid AND id = $2::uuid FOR UPDATE',
@@ -465,8 +465,10 @@ function prismaTransactionForwarders(executor: Prisma.TransactionClient): Impoun
       if (!rows[0]) throw new Error("process disappeared while resolving document");
       const { buildTransactionalProcessDocumentService } = await import("../parties/process-document.service.js");
       const service = await buildTransactionalProcessDocumentService(executor);
-      const fields = await service.issue(actor, processId, documentType, {}, (tenantId, branchId, attachmentId) =>
-        attachments.markRetainedForBranchDocument(tenantId, branchId, attachmentId, EXIT_DOCUMENT_LOGO_RETENTION[documentType]));
+      const fields = documentType === "TRANSPORT_AUTHORIZATION"
+        ? await service.resolveTransportAuthorization(actor, processId, partyId)
+        : await service.issue(actor, processId, documentType, {}, (tenantId, branchId, attachmentId) =>
+          attachments.markRetainedForBranchDocument(tenantId, branchId, attachmentId, EXIT_DOCUMENT_LOGO_RETENTION[documentType]));
       return { fields, sourceVersion: rows[0].custody_seq_head };
     },
     createVersionedDocument: (input) => repo.createDocument(input),

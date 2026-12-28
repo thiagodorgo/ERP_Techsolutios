@@ -71,7 +71,7 @@ export class ImpoundDocumentController {
       throw new ImpoundDocumentError(400, "IMPOUND_DOCUMENT_INVALID", "invalid_document_type", "documentType is not allowed.");
     }
 
-    // Allowlist exata (§12a): o corpo só pode selecionar a fonte da reimpressão; todo o mais é ignorado pelo servidor.
+    // O corpo só fornece seletores; o conteúdo imprimível é derivado no servidor.
     const body = (request.body ?? {}) as Record<string, unknown>;
     const selectors: DocumentSourceSelectors = {
       ...(typeof body.documentId === "string" && body.documentId.length > 0 ? { documentId: body.documentId } : {}),
@@ -79,6 +79,7 @@ export class ImpoundDocumentController {
       ...(documentType === "REPAIR_PRESENTATION_TERM" && body.presentation_id !== undefined
         ? { presentationId: body.presentation_id as string }
         : {}),
+      ...(documentType === "TRANSPORT_AUTHORIZATION" && body.partyId !== undefined ? { partyId: body.partyId } : {}),
     };
 
     const result = await service.issueAndRegisterDocumentPrint(actor, readRouteParam(request.params.processId), documentType, selectors);
