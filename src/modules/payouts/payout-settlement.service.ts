@@ -173,7 +173,7 @@ function isVerifiedPaid(
       hasReliableTimestamp(credit.creditedAt));
 }
 
-function newPayoutDisposition(
+export function newPayoutDisposition(
   obligationKey: string,
   position: LegacyChargePosition | undefined,
 ): "HELD" | "RELEASABLE" {
