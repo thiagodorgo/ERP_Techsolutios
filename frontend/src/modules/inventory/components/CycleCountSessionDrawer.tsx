@@ -20,22 +20,22 @@ import type { InventoryApiContext, InventoryItem } from "../inventory.types";
 // contado), computa variância e permite fechar (gera ajustes + relatório) ou cancelar.
 // Concluída/cancelada → somente leitura. Optei por um DRAWER (não rota) para manter
 // a Contagem autocontida na aba, reaproveitando o overlay do design system.
-const POSITIVE_QTY_COLOR = "#059669";
-const NEGATIVE_QTY_COLOR = "#DC2626";
+const POSITIVE_QTY_COLOR = "var(--tela-ok-marca)";
+const NEGATIVE_QTY_COLOR = "var(--tela-perigo-marca)";
 const mono = "'JetBrains Mono', monospace";
 
 const scrollAreaStyle: CSSProperties = { maxHeight: "calc(100vh - 210px)", overflowY: "auto", marginTop: 12 };
 const summaryRowStyle: CSSProperties = { display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginBottom: 8 };
 const mutedStyle: CSSProperties = { fontSize: "var(--text-sm)", color: "var(--text-secondary)" };
-const entryRowStyle: CSSProperties = { padding: "10px 0", borderBottom: "1px solid #F1F5F9" };
+const entryRowStyle: CSSProperties = { padding: "10px 0", borderBottom: "1px solid var(--tela-neutro-fundo)" };
 const entryGridStyle: CSSProperties = { display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 8, alignItems: "end", marginTop: 6 };
-const smallLabelStyle: CSSProperties = { fontSize: 10.5, fontWeight: 700, color: "#94A3B8", letterSpacing: ".03em", textTransform: "uppercase" };
+const smallLabelStyle: CSSProperties = { fontSize: 10.5, fontWeight: 700, color: "var(--tela-texto-4)", letterSpacing: ".03em", textTransform: "uppercase" };
 const valueStyle: CSSProperties = { fontSize: 13.5, fontWeight: 700, fontVariantNumeric: "tabular-nums" };
 const inputStyle: CSSProperties = { width: "100%", boxSizing: "border-box" };
 const footerStyle: CSSProperties = { display: "flex", justifyContent: "flex-end", gap: "var(--space-8)", marginTop: 14, flexWrap: "wrap" };
 const reportCardStyle: CSSProperties = {
-  border: "1px solid #BBF7D0",
-  background: "#F0FDF4",
+  border: "1px solid var(--tela-ok-borda)",
+  background: "var(--tela-ok-fundo)",
   borderRadius: 12,
   padding: 14,
   marginTop: 12,
@@ -223,7 +223,7 @@ export function CycleCountSessionDrawer({
                   })}
                 </div>
               )}
-              <div style={{ display: "flex", justifyContent: "space-between", marginTop: 8, paddingTop: 8, borderTop: "1px solid #BBF7D0", fontSize: 13 }}>
+              <div style={{ display: "flex", justifyContent: "space-between", marginTop: 8, paddingTop: 8, borderTop: "1px solid var(--tela-ok-borda)", fontSize: 13 }}>
                 <span style={{ fontWeight: 700 }}>Variância total</span>
                 <strong style={{ fontVariantNumeric: "tabular-nums" }}>{formatSignedQuantity(report.totalVariance)}</strong>
               </div>
@@ -244,7 +244,7 @@ export function CycleCountSessionDrawer({
                 const variance = entry.variance;
                 return (
                   <div key={entry.id} style={entryRowStyle}>
-                    <div style={{ fontSize: 13, fontWeight: 700, color: "#0F172A" }}>
+                    <div style={{ fontSize: 13, fontWeight: 700, color: "var(--text-strong)" }}>
                       {item?.name ?? "Item fora desta lista"}
                       {item ? <span style={{ ...mutedStyle, fontFamily: mono, marginLeft: 6 }}>{item.sku}</span> : null}
                     </div>
@@ -279,7 +279,7 @@ export function CycleCountSessionDrawer({
                         <div
                           style={{
                             ...valueStyle,
-                            color: variance === null ? "#94A3B8" : variance >= 0 ? POSITIVE_QTY_COLOR : NEGATIVE_QTY_COLOR,
+                            color: variance === null ? "var(--tela-texto-4)" : variance >= 0 ? POSITIVE_QTY_COLOR : NEGATIVE_QTY_COLOR,
                           }}
                         >
                           {variance === null ? "—" : formatSignedQuantity(variance, item?.unit)}

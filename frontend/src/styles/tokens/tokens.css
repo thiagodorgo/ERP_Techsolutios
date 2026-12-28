@@ -300,3 +300,67 @@
   --ps-veu: rgba(0, 0, 0, .45);
   --ps-salvar-sombra: 0 8px 24px rgba(0, 0, 0, .14);
 }
+
+/* B-CONFIGURACOES-USUARIO (F8) — as cores do conteúdo das telas. São os valores que as telas tinham escritos à mão, um por um:
+   nada muda de cara hoje. Com o nome no lugar do número, os esquemas escuros (F9) trocam tudo por aqui.
+   `-solido`, `-acao` e `-sobre-cor`: fundo cheio com letra branca, que não clareia nos escuros. */
+:root {
+  --tela-texto: #334155;
+  --tela-texto-2: #475569;
+  --tela-texto-3: #64748b;
+  --tela-texto-4: #94a3b8;
+  --tela-neutro-fundo: #f1f5f9;
+  --tela-fio: #e2e8f0;
+  --tela-fio-forte: #cbd5e1;
+  --tela-info-fundo: #eff6ff;
+  --tela-info-fundo-2: #dbeafe;
+  --tela-info-borda: #bfdbfe;
+  --tela-info-borda-2: #93c5fd;
+  --tela-info: #2563eb;
+  --tela-info-forte: #1d4ed8;
+  --tela-info-texto: #1e40af;
+  --tela-ok-fundo: #f0fdf4;
+  --tela-ok-fundo-2: #dcfce7;
+  --tela-ok-borda: #bbf7d0;
+  --tela-ok-vivo: #22c55e;
+  --tela-ok-marca: #059669;
+  --tela-ok: #15803d;
+  --tela-ok-forte: #166534;
+  --tela-aviso-fundo: #fffbeb;
+  --tela-aviso-fundo-2: #fef3c7;
+  --tela-aviso-borda: #fde68a;
+  --tela-aviso-vivo: #f59e0b;
+  --tela-aviso-marca: #d97706;
+  --tela-aviso: #b45309;
+  --tela-aviso-forte: #92400e;
+  --tela-perigo-fundo: #fef2f2;
+  --tela-perigo-fundo-2: #fee2e2;
+  --tela-perigo-borda: #fecaca;
+  --tela-perigo-borda-2: #fca5a5;
+  --tela-perigo-marca: #dc2626;
+  --tela-perigo: #b91c1c;
+  --tela-roxo-fundo: #faf5ff;
+  --tela-roxo: #7e22ce;
+  --tela-violeta-fundo: #f5f3ff;
+  --tela-violeta: #7c3aed;
+  --tela-ceu-fundo: #f0f9ff;
+  --tela-ceu: #0369a1;
+  --tela-ciano-fundo: #ecfeff;
+  --tela-ciano: #0e7490;
+  --tela-laranja-solido: #ea580c;
+  --tela-acao: #2563eb;
+  --tela-sobre-cor: #ffffff;
+  --tela-ok-solido: #15803d;
+  --tela-sucesso-solido: #059669;
+  --tela-aviso-solido: #b45309;
+  --tela-neutro-solido: #334155;
+  --tela-contorno: rgba(15, 23, 42, .18);
+  --tela-sombra-menu: 0 10px 30px rgba(15, 23, 42, 0.14);
+  /* papel: não troca em esquema nenhum */
+  --impresso-tinta: #000000;
+  --impresso-linha: #999999;
+  --impresso-linha-clara: #dddddd;
+  --impresso-timbre: #0f172a;
+  --impresso-timbre-2: #475569;
+  --impresso-timbre-fio: #e2e8f0;
+}

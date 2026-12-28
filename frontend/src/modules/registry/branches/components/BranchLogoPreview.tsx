@@ -58,7 +58,7 @@ export function BranchLogoPreview({
       alt={alt}
       width={width}
       height={height}
-      style={{ objectFit: "contain", borderRadius: 8, border: "1px solid var(--border-subtle, #e2e8f0)", background: "#fff", ...style }}
+      style={{ objectFit: "contain", borderRadius: 8, border: "1px solid var(--border-subtle)", background: "var(--impresso-fundo)", ...style }}
     />
   );
 }

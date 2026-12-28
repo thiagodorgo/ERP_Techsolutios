@@ -65,8 +65,8 @@ function tabButtonStyle(active: boolean): CSSProperties {
     cursor: "pointer",
     fontFamily: "inherit",
     whiteSpace: "nowrap",
-    background: active ? "#2563EB" : "transparent",
-    color: active ? "#fff" : "var(--text-secondary)",
+    background: active ? "var(--tela-acao)" : "transparent",
+    color: active ? "var(--tela-sobre-cor)" : "var(--text-secondary)",
   };
 }
 

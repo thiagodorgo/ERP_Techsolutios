@@ -27,9 +27,9 @@ const successBannerStyle: CSSProperties = {
   marginBottom: "var(--space-12)",
   padding: "10px 12px",
   borderRadius: "var(--radius-8)",
-  background: "#F0FDF4",
-  border: "1px solid #BBF7D0",
-  color: "#166534",
+  background: "var(--tela-ok-fundo)",
+  border: "1px solid var(--tela-ok-borda)",
+  color: "var(--tela-ok-forte)",
   fontSize: "var(--text-sm)",
   fontWeight: 600,
 };
@@ -160,7 +160,7 @@ export function ItemMovimentacaoTab({
             type="button"
             aria-label="Dispensar aviso"
             onClick={() => setFeedback(null)}
-            style={{ border: "none", background: "transparent", cursor: "pointer", color: "#166534", display: "inline-flex" }}
+            style={{ border: "none", background: "transparent", cursor: "pointer", color: "var(--tela-ok-forte)", display: "inline-flex" }}
           >
             <X size={14} aria-hidden />
           </button>

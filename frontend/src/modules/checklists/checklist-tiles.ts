@@ -25,16 +25,16 @@ export type ChecklistComponentTile = {
 };
 
 export const CHECKLIST_COMPONENT_TILE: Record<string, ChecklistComponentTile> = {
-  vehicle_selector: { Icon: Car, bg: "#EFF6FF", fg: "#2563EB" },
-  damage_map: { Icon: MapPin, bg: "#FEF2F2", fg: "#DC2626" },
-  photo_upload: { Icon: Camera, bg: "#F0FDF4", fg: "#15803D" },
-  observation: { Icon: AlignLeft, bg: "#F8FAFC", fg: "#475569" },
-  comparison: { Icon: ArrowLeftRight, bg: "#EFF6FF", fg: "#2563EB" },
-  acknowledgement: { Icon: ClipboardCheck, bg: "#FAF5FF", fg: "#7E22CE" },
-  before_after: { Icon: Images, bg: "#FFFBEB", fg: "#B45309" },
-  single_choice: { Icon: CircleDot, bg: "#F0F9FF", fg: "#0369A1" },
-  multi_choice: { Icon: ListChecks, bg: "#F0F9FF", fg: "#0369A1" },
-  signature: { Icon: PenLine, bg: "#FAF5FF", fg: "#7E22CE" },
+  vehicle_selector: { Icon: Car, bg: "var(--tela-info-fundo)", fg: "var(--tela-info)" },
+  damage_map: { Icon: MapPin, bg: "var(--tela-perigo-fundo)", fg: "var(--tela-perigo-marca)" },
+  photo_upload: { Icon: Camera, bg: "var(--tela-ok-fundo)", fg: "var(--tela-ok)" },
+  observation: { Icon: AlignLeft, bg: "var(--surface-panel-muted)", fg: "var(--tela-texto-2)" },
+  comparison: { Icon: ArrowLeftRight, bg: "var(--tela-info-fundo)", fg: "var(--tela-info)" },
+  acknowledgement: { Icon: ClipboardCheck, bg: "var(--tela-roxo-fundo)", fg: "var(--tela-roxo)" },
+  before_after: { Icon: Images, bg: "var(--tela-aviso-fundo)", fg: "var(--tela-aviso)" },
+  single_choice: { Icon: CircleDot, bg: "var(--tela-ceu-fundo)", fg: "var(--tela-ceu)" },
+  multi_choice: { Icon: ListChecks, bg: "var(--tela-ceu-fundo)", fg: "var(--tela-ceu)" },
+  signature: { Icon: PenLine, bg: "var(--tela-roxo-fundo)", fg: "var(--tela-roxo)" },
 };
 
 // Fallback do protótipo: componente de tipo desconhecido (ou modelo vazio) usa o tile de Foto.
@@ -46,8 +46,8 @@ export function resolveChecklistComponentTile(type: string): ChecklistComponentT
 
 // Pills de situação — tokens exatos do protótipo (STATUS).
 export const CHECKLIST_STATUS_TONE: Record<TenantChecklistStatus, { readonly bg: string; readonly fg: string }> = {
-  draft: { bg: "#F1F5F9", fg: "#475569" },
-  published: { bg: "#DCFCE7", fg: "#15803D" },
-  inactive: { bg: "#F1F5F9", fg: "#64748B" },
-  archived: { bg: "#F1F5F9", fg: "#94A3B8" },
+  draft: { bg: "var(--tela-neutro-fundo)", fg: "var(--tela-texto-2)" },
+  published: { bg: "var(--tela-ok-fundo-2)", fg: "var(--tela-ok)" },
+  inactive: { bg: "var(--tela-neutro-fundo)", fg: "var(--tela-texto-3)" },
+  archived: { bg: "var(--tela-neutro-fundo)", fg: "var(--tela-texto-4)" },
 };

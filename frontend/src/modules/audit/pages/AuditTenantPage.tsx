@@ -150,7 +150,7 @@ export function AuditTenantPage() {
   // §7 — acesso não permitido: gate `audit.read` respondeu 403. Não é erro de sistema.
   if (forbidden) {
     return (
-      <div style={{ color: "#0F172A" }}>
+      <div style={{ color: "var(--text-strong)" }}>
         <PageHeader kicker="ADMINISTRAÇÃO" title="Auditoria" subtitle="Trilha de acessos, alterações sensíveis e eventos críticos da organização." />
         <ErrorState
           title="Acesso não permitido"
@@ -172,7 +172,7 @@ export function AuditTenantPage() {
   }
 
   return (
-    <div style={{ color: "#0F172A" }}>
+    <div style={{ color: "var(--text-strong)" }}>
       <PageHeader
         kicker="ADMINISTRAÇÃO"
         title="Auditoria"
@@ -243,52 +243,52 @@ export function AuditTenantPage() {
           <>
             <KpiStatCard
               icon={FileText}
-              iconColor="#2563EB"
-              iconBg="#EFF6FF"
+              iconColor="var(--tela-info)"
+              iconBg="var(--tela-info-fundo)"
               value={kpis.total}
               label="Eventos no período"
               hint={PERIOD_HINT[period]}
               tag={
                 hasMore
-                  ? { label: "há mais para carregar", bg: "#FEF3C7", fg: "#B45309" }
-                  : { label: "tudo carregado", bg: "#EFF6FF", fg: "#2563EB" }
+                  ? { label: "há mais para carregar", bg: "var(--tela-aviso-fundo-2)", fg: "var(--tela-aviso)" }
+                  : { label: "tudo carregado", bg: "var(--tela-info-fundo)", fg: "var(--tela-info)" }
               }
             />
             <KpiStatCard
               icon={KeyRound}
-              iconColor="#15803D"
-              iconBg="#F0FDF4"
+              iconColor="var(--tela-ok)"
+              iconBg="var(--tela-ok-fundo)"
               value={kpis.logins}
               label="Entradas no sistema"
               hint={`${kpis.loginActors} usuário(s) distinto(s)`}
               tag={
                 kpis.denied === 0
-                  ? { label: "sem recusas", bg: "#DCFCE7", fg: "#15803D" }
-                  : { label: `${kpis.denied} recusada(s)`, bg: "#FEF3C7", fg: "#B45309" }
+                  ? { label: "sem recusas", bg: "var(--tela-ok-fundo-2)", fg: "var(--tela-ok)" }
+                  : { label: `${kpis.denied} recusada(s)`, bg: "var(--tela-aviso-fundo-2)", fg: "var(--tela-aviso)" }
               }
             />
             <KpiStatCard
               icon={Ban}
-              iconColor="#B45309"
-              iconBg="#FFFBEB"
+              iconColor="var(--tela-aviso)"
+              iconBg="var(--tela-aviso-fundo)"
               value={kpis.ended}
               label="Sessões encerradas"
               hint={`${kpis.endedBySystem} pelo sistema`}
-              tag={kpis.endedBySystem > 0 ? { label: "revisar", bg: "#FEF3C7", fg: "#B45309" } : undefined}
+              tag={kpis.endedBySystem > 0 ? { label: "revisar", bg: "var(--tela-aviso-fundo-2)", fg: "var(--tela-aviso)" } : undefined}
             />
             <KpiStatCard
               icon={AlertTriangle}
-              iconColor={kpis.denied > 0 ? "#DC2626" : "#15803D"}
-              iconBg={kpis.denied > 0 ? "#FEF2F2" : "#F0FDF4"}
+              iconColor={kpis.denied > 0 ? "var(--tela-perigo-marca)" : "var(--tela-ok)"}
+              iconBg={kpis.denied > 0 ? "var(--tela-perigo-fundo)" : "var(--tela-ok-fundo)"}
               value={kpis.denied}
               label={kpis.denied === 1 ? "Tentativa recusada" : "Tentativas recusadas"}
               hint="acessos e renovações negados"
               tag={
                 kpis.denied > 0
-                  ? { label: "atenção", bg: "#FEE2E2", fg: "#B91C1C" }
-                  : { label: "nenhuma", bg: "#DCFCE7", fg: "#15803D" }
+                  ? { label: "atenção", bg: "var(--tela-perigo-fundo-2)", fg: "var(--tela-perigo)" }
+                  : { label: "nenhuma", bg: "var(--tela-ok-fundo-2)", fg: "var(--tela-ok)" }
               }
-              border={kpis.denied > 0 ? "#FCA5A5" : undefined}
+              border={kpis.denied > 0 ? "var(--tela-perigo-borda-2)" : undefined}
             />
           </>
         )}
@@ -444,7 +444,7 @@ export function AuditTenantPage() {
                 return (
                   <div key={event.id} className="pat-table__row pat-audit-grid">
                     {/* QUANDO — hora mono (America/Sao_Paulo) */}
-                    <div className="pat-mono" style={{ fontSize: 12.5, fontWeight: 700, color: "#334155" }}>
+                    <div className="pat-mono" style={{ fontSize: 12.5, fontWeight: 700, color: "var(--tela-texto)" }}>
                       {formatEventTime(event.whenIso)}
                     </div>
 
@@ -463,7 +463,7 @@ export function AuditTenantPage() {
                     <div style={{ display: "flex", alignItems: "center", gap: 9, minWidth: 0 }}>
                       <span style={{ width: 7, height: 7, borderRadius: "50%", background: meta.dot, flexShrink: 0 }} aria-hidden="true" />
                       <span
-                        style={{ fontSize: 12.5, fontWeight: 600, color: "#334155", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}
+                        style={{ fontSize: 12.5, fontWeight: 600, color: "var(--tela-texto)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}
                       >
                         {meta.label}
                       </span>

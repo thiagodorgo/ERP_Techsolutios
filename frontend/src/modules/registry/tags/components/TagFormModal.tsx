@@ -27,10 +27,10 @@ const swatchStyle: CSSProperties = {
   width: 36,
   height: 36,
   borderRadius: "var(--radius-md, 8px)",
-  border: "1px solid rgba(15, 23, 42, .18)",
+  border: "1px solid var(--tela-contorno)",
   flexShrink: 0,
 };
-const pickerStyle: CSSProperties = { width: 44, height: 36, padding: 0, border: "1px solid var(--border-subtle, #E2E8F0)", borderRadius: "var(--radius-md, 8px)", background: "none", cursor: "pointer" };
+const pickerStyle: CSSProperties = { width: 44, height: 36, padding: 0, border: "1px solid var(--border-subtle)", borderRadius: "var(--radius-md, 8px)", background: "none", cursor: "pointer" };
 
 export function TagFormModal({
   tag,

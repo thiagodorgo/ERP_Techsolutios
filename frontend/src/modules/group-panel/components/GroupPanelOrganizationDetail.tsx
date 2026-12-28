@@ -21,7 +21,7 @@ function Field({ label, children }: { readonly label: string; readonly children:
 }
 
 function ColumnTitle({ children }: { readonly children: ReactNode }) {
-  return <h4 style={{ fontSize: 11, fontWeight: 800, color: "#64748B", letterSpacing: ".06em", textTransform: "uppercase", margin: 0 }}>{children}</h4>;
+  return <h4 style={{ fontSize: 11, fontWeight: 800, color: "var(--tela-texto-3)", letterSpacing: ".06em", textTransform: "uppercase", margin: 0 }}>{children}</h4>;
 }
 
 function Unavailable({ children }: { readonly children: ReactNode }) {
@@ -68,7 +68,7 @@ export function GroupPanelOrganizationDetail({
       ) : null}
       {busy ? <Unavailable>Abrindo o pátio…</Unavailable> : null}
       {message ? (
-        <span role="alert" style={{ fontSize: 12, color: "#B91C1C", fontWeight: 600 }}>
+        <span role="alert" style={{ fontSize: 12, color: "var(--tela-perigo)", fontWeight: 600 }}>
           {message}
         </span>
       ) : null}
@@ -94,7 +94,7 @@ export function GroupPanelOrganizationDetail({
           {finance ? (
             <>
               <Field label="Vencidos a receber">
-                <b style={{ color: finance.receivable.overdueAmount > 0 ? "#B91C1C" : "#0F172A" }}>{formatMoney(finance.receivable.overdueAmount)}</b>
+                <b style={{ color: finance.receivable.overdueAmount > 0 ? "var(--tela-perigo)" : "var(--text-strong)" }}>{formatMoney(finance.receivable.overdueAmount)}</b>
                 {` · ${formatCount(finance.receivable.overdueCount)} ${finance.receivable.overdueCount === 1 ? "título" : "títulos"}`}
               </Field>
               <Field label="Vencidos a pagar">{`${formatMoney(finance.payable.overdueAmount)} · ${formatCount(finance.payable.overdueCount)} ${finance.payable.overdueCount === 1 ? "título" : "títulos"}`}</Field>
@@ -116,7 +116,7 @@ export function GroupPanelOrganizationDetail({
               <Field label="Mês anterior">{formatCount(operations.openedPreviousMonth)}</Field>
               <Field label="Em andamento">{formatCount(operations.inProgress)}</Field>
               <Field label="Atrasados">
-                <b style={{ color: operations.overdue > 0 ? "#B91C1C" : "#0F172A" }}>{formatCount(operations.overdue)}</b>
+                <b style={{ color: operations.overdue > 0 ? "var(--tela-perigo)" : "var(--text-strong)" }}>{formatCount(operations.overdue)}</b>
               </Field>
               <Field label="Abertos hoje">{formatCount(operations.openedToday)}</Field>
             </>

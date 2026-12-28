@@ -190,7 +190,7 @@ export function ExportButton({ total, status, state, onExport }: { readonly tota
         <ArrowDownToLine size={15} aria-hidden="true" /> {state.busy ? "Preparando arquivo…" : reason ? "Exportar" : `Exportar · ${lines}`}
       </Button>
       {open && !reason ? (
-        <div role="menu" aria-label="Formato do arquivo" style={{ position: "absolute", right: 0, top: "calc(100% + 6px)", zIndex: 30, minWidth: 260, padding: 6, background: "var(--surface-panel)", border: "1px solid var(--border-subtle)", borderRadius: 10, boxShadow: "0 10px 30px rgba(15, 23, 42, 0.14)", display: "grid", gap: 2 }}>
+        <div role="menu" aria-label="Formato do arquivo" style={{ position: "absolute", right: 0, top: "calc(100% + 6px)", zIndex: 30, minWidth: 260, padding: 6, background: "var(--surface-panel)", border: "1px solid var(--border-subtle)", borderRadius: 10, boxShadow: "var(--tela-sombra-menu)", display: "grid", gap: 2 }}>
           <button type="button" role="menuitem" className="pat-link" style={{ textAlign: "left" }} onClick={() => pick("csv")}>Planilha em CSV · {lines}</button>
           <button type="button" role="menuitem" className="pat-link" style={{ textAlign: "left" }} onClick={() => pick("xlsx")}>Planilha do Excel (XLSX) · {lines}</button>
         </div>

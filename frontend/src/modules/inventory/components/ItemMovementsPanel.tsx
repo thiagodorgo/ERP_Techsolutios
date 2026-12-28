@@ -17,8 +17,8 @@ import type { InventoryItem, StockMovement } from "../inventory.types";
 // (nunca editar/excluir); a correção é sempre um movimento compensatório. Toolbar com 4 ações coloridas:
 // laranja Entrada · azul Vincular · vermelho Saída · verde Desvincular (abrem sub-modais laranja).
 
-const POSITIVE_QTY_COLOR = "#059669";
-const NEGATIVE_QTY_COLOR = "#DC2626";
+const POSITIVE_QTY_COLOR = "var(--tela-ok-marca)";
+const NEGATIVE_QTY_COLOR = "var(--tela-perigo-marca)";
 const mono = "'JetBrains Mono', monospace";
 
 const toolbarStyle: CSSProperties = { display: "flex", gap: "var(--space-8)", flexWrap: "wrap", marginBottom: "var(--space-12)" };
@@ -38,7 +38,7 @@ function colorButtonStyle(bg: string): CSSProperties {
     border: "none",
     borderRadius: "var(--radius-6)",
     background: bg,
-    color: "#fff",
+    color: "var(--tela-sobre-cor)",
     fontSize: 12.5,
     fontWeight: 700,
     cursor: "pointer",
@@ -100,18 +100,18 @@ export function ItemMovementsPanel({
     <div>
       {canCreateMovement ? (
         <div style={toolbarStyle} role="group" aria-label="Ações de movimentação de estoque">
-          <button type="button" aria-label="Registrar entrada de estoque" style={colorButtonStyle("#EA580C")} onClick={onOpenEntry}>
+          <button type="button" aria-label="Registrar entrada de estoque" style={colorButtonStyle("var(--tela-laranja-solido)")} onClick={onOpenEntry}>
             <Plus size={14} aria-hidden /> Entrada
           </button>
           {item.costsVisible ? (
             <>
-              <button type="button" aria-label="Vincular estoque a uma custódia" style={colorButtonStyle("#2563EB")} onClick={onOpenLink}>
+              <button type="button" aria-label="Vincular estoque a uma custódia" style={colorButtonStyle("var(--tela-acao)")} onClick={onOpenLink}>
                 <ArrowLeftRight size={14} aria-hidden /> Vincular
               </button>
-              <button type="button" aria-label="Registrar saída de estoque" style={colorButtonStyle("#DC2626")} onClick={onOpenExit}>
+              <button type="button" aria-label="Registrar saída de estoque" style={colorButtonStyle("var(--color-status-danger)")} onClick={onOpenExit}>
                 <LogOut size={14} aria-hidden /> Saída
               </button>
-              <button type="button" aria-label="Desvincular estoque de uma custódia" style={colorButtonStyle("#059669")} onClick={onOpenUnlink}>
+              <button type="button" aria-label="Desvincular estoque de uma custódia" style={colorButtonStyle("var(--tela-sucesso-solido)")} onClick={onOpenUnlink}>
                 <Unlink size={14} aria-hidden /> Desvincular
               </button>
             </>
