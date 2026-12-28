@@ -10080,3 +10080,19 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
 .platform-admin-janela__alcance label:has(input:focus-visible) { outline: 2px solid var(--color-core-accent); outline-offset: 2px; }
 .platform-admin-janela .pat-btn:disabled { opacity: .55; cursor: not-allowed; }
 @media (max-width: 720px) { .platform-admin-janela__campos { grid-template-columns: minmax(0, 1fr); } }
+/* B-LEG-M10-03 (03c) — pré-entrada e vínculo com a OS: janelas em paisagem, com o botão sempre à vista no rodapé. */
+.ui-modal--lg:has(> .ui-modal__body > .vincular-os) { width: min(900px, 96vw); }
+.pre-entrada, .vincular-os { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-12); }
+.pre-entrada > h3 { margin: 0; font-size: var(--text-sm); color: var(--text-secondary); }
+.pre-entrada__nota, .vincular-os__nota { margin: 0; font-size: var(--text-sm); color: var(--text-secondary); }
+.pre-entrada__campos { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--space-12); align-items: start; }
+.pre-entrada__dobro { grid-column: span 2; }
+.pre-entrada__linha { grid-column: 1 / -1; }
+.pre-entrada__marca { align-self: end; display: flex; align-items: center; min-height: 44px; }
+.vincular-os__detalhe { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.vincular-os__erro { display: grid; justify-items: center; gap: var(--space-8); }
+.vincular-os__lista[aria-busy="true"] { opacity: .6; }
+@media (max-width: 720px) {
+  .pre-entrada__campos, .vincular-os__detalhe { grid-template-columns: minmax(0, 1fr); }
+  .pre-entrada__dobro { grid-column: auto; }
+}

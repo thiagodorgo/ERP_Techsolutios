@@ -1,4 +1,4 @@
-import { AlertTriangle, Landmark, Plus, UserRoundX, X } from "lucide-react";
+import { AlertTriangle, Landmark, Plus, Truck, UserRoundX, X } from "lucide-react";
 import type { CSSProperties, ReactNode } from "react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
@@ -30,6 +30,7 @@ import type { YardItem } from "../../yards/yards.types";
 import { listVehicleTypesFromApi } from "../../../registry/vehicle-types/vehicle-types.service";
 import type { VehicleTypeItem } from "../../../registry/vehicle-types/vehicle-types.types";
 import { NovoProcessoModal } from "../components/NovoProcessoModal";
+import { PreEntradaModal } from "../components/PreEntradaModal";
 import { ProcessStatusChip } from "../components/ProcessStatusChip";
 import { ProcessosViewA } from "../components/aparencias/ProcessosViewA";
 import type { ListFocus, ProcessosViewProps } from "../components/aparencias/ProcessosViewA";
@@ -97,6 +98,7 @@ export function ProcessosPage() {
   const [personGap, setPersonGap] = useState<PersonGap | null>(null);
   const [personPreferenceError, setPersonPreferenceError] = useState<string | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
+  const [preentryOpen, setPreentryOpen] = useState(false);
   const [createWarnings, setCreateWarnings] = useState<readonly ProcessCreateWarning[]>([]);
   const [sort, setSort] = useState<DenseListSort | null>({ key: "enteredAt", dir: "desc" });
   const [page, setPage] = useState(1);
@@ -392,9 +394,14 @@ export function ProcessosPage() {
     <>
       <SearchBar value={serverSearch} onChange={setServerSearch} placeholder="Buscar por placa, chassi, RENAVAM, documento, fabricante, modelo ou cor…" />
       {canCreate ? (
-        <Button type="button" onClick={() => setModalOpen(true)}>
-          <Plus size={16} aria-hidden /> Novo processo
-        </Button>
+        <>
+          <Button type="button" variant="secondary" onClick={() => setPreentryOpen(true)}>
+            <Truck size={16} aria-hidden /> Pré-entrada
+          </Button>
+          <Button type="button" onClick={() => setModalOpen(true)}>
+            <Plus size={16} aria-hidden /> Novo processo
+          </Button>
+        </>
       ) : null}
     </>
   );
@@ -587,6 +594,21 @@ export function ProcessosPage() {
             setModalOpen(false);
             setCreateWarnings(warnings);
             if (created) navigate(createdProcessPhotoTarget(created.id));
+            else void refresh();
+          }}
+        />
+      ) : null}
+
+      {preentryOpen && canCreate ? (
+        <PreEntradaModal
+          key={context.tenantId}
+          context={context}
+          userId={session?.user?.id}
+          onClose={() => setPreentryOpen(false)}
+          onOpenProcess={(processId) => navigate(`/patios/processos/${encodeURIComponent(processId)}`)}
+          onCreated={(processId) => {
+            setPreentryOpen(false);
+            if (processId) navigate(`/patios/processos/${encodeURIComponent(processId)}`);
             else void refresh();
           }}
         />
