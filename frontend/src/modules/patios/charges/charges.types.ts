@@ -79,7 +79,10 @@ export type ChargeCap = {
 };
 
 // Memória de cálculo (RN-DIA-06). cap ausente (null) quando o processo não tem t0 (ainda não entrou).
+export type LegacyRemovalState = "settled_in_legacy" | "unconfirmed" | "needs_correction" | "already_charged" | "not_applicable";
+
 export type ChargeStatementView = {
+  readonly legacyRemovalState?: LegacyRemovalState;
   readonly processId: string;
   readonly currency: string;
   readonly lines: ChargeLine[];

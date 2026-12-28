@@ -423,6 +423,7 @@ function ProcessoDossiePageContent() {
             <EntryCompositionPanel entry={entryComposition} required={process.regimeEntryCompositionRequired} />
           ) : null}
           <GuiaDebitos
+            conferenceVehicle={{ label: process.vehiclePlate ?? "Veículo sem placa", enteredAt: process.enteredAt ?? null }}
             fiscalAction={
               can("fiscal_documents:read") && !notFound && process.id === processId ? (
                 <Link
