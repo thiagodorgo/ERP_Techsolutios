@@ -356,6 +356,7 @@ export function adaptReceptionDocumentsResponse(response: unknown): ReceptionDoc
   });
   return {
     items,
+    paper: (readArray(record.paper) ?? []).filter((type): type is ReceptionDocumentType => type === "crlv" || type === "trv"),
     missingCount: items.filter((item) => !item.present).length,
     version,
     checkedBy: readString(record, ["checkedBy"]) ?? null,

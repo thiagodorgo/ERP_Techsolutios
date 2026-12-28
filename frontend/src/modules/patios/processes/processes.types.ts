@@ -528,6 +528,7 @@ export type ProcessSortField = "entered_at" | "vehicle_plate" | "vehicle_brand" 
 export type ReceptionDocumentType = "crlv" | "trv";
 export type ReceptionDocuments = {
   readonly items: readonly { readonly type: ReceptionDocumentType; readonly present: boolean }[];
+  readonly paper: readonly ReceptionDocumentType[];
   readonly missingCount: number;
   readonly version: number;
   readonly checkedBy: string | null;

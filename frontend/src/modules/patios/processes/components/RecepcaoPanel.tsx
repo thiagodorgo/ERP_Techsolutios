@@ -145,8 +145,6 @@ type DocumentsLoad =
 
 /**
  * FP-6 — "Documentos de entrada". Faltar documento avisa e NÃO trava o recebimento (o que falta se completa no cadastro).
- * O servidor não diz o que veio em papel; depois de uma conferência, o que consta presente volta marcado, para confirmar
- * de novo não apagar o papel já registrado.
  */
 function EntryDocuments({ processId, context, canConfirm }: { readonly processId: string; readonly context: ProcessesApiContext; readonly canConfirm: boolean }) {
   const [load, setLoad] = useState<DocumentsLoad>({ status: "loading" });
@@ -161,7 +159,7 @@ function EntryDocuments({ processId, context, canConfirm }: { readonly processId
     getReceptionDocuments(context, processId)
       .then((data) => {
         if (!active) return;
-        setPaper(data && data.version > 0 ? data.items.filter((item) => item.present).map((item) => item.type) : []);
+        setPaper(data?.paper ?? []);
         setLoad({ status: "ready", data });
       })
       .catch((error: unknown) => {
@@ -244,6 +242,7 @@ function EntryDocuments({ processId, context, canConfirm }: { readonly processId
               <li key={item.type}>
                 <strong>{DOCUMENT_LABELS[item.type]}</strong>
                 <Chip tone={item.present ? "success" : "warning"}>{item.present ? "Presente" : "Faltando"}</Chip>
+                {item.present && !data.paper.includes(item.type) ? <span>Anexado</span> : null}
                 {canConfirm ? (
                   <label>
                     <input

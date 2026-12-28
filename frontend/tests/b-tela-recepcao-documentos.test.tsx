@@ -24,7 +24,7 @@ const ID = "00000000-0000-4000-8000-0000000000f6";
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 const viewOf = (present: readonly string[], extra: Json = {}) => {
   const items = ["crlv", "trv"].map((type) => ({ type, present: present.includes(type) }));
-  return { items, missing: [], missingCount: items.filter((item) => !item.present).length, version: 0, checkedBy: null, checkedAt: null, ...extra };
+  return { items, paper: [], missing: [], missingCount: items.filter((item) => !item.present).length, version: 0, checkedBy: null, checkedAt: null, ...extra };
 };
 
 function createServer(initial: Json) {
@@ -40,7 +40,7 @@ function createServer(initial: Json) {
     const body = JSON.parse(String(init?.body));
     server.posts.push(body);
     if (server.postReply) return server.postReply();
-    server.current = viewOf(body.paper, { version: body.version + 1, checkedBy: "Pessoa de teste", checkedAt: "2026-12-20T13:00:00.000Z" });
+    server.current = viewOf(body.paper, { paper: body.paper, version: body.version + 1, checkedBy: "Pessoa de teste", checkedAt: "2026-12-20T13:00:00.000Z" });
     return json(200, { data: server.current });
   }) as typeof fetch;
   return server;
@@ -111,8 +111,19 @@ test("confirmar manda versão e o que veio em papel; mostra quando e por quem", 
 });
 
 test("conferência anterior: o papel já marcado continua marcado ao confirmar de novo", async () => {
-  const server = createServer(viewOf(["trv"], { version: 2, checkedAt: "2026-12-20T13:00:00.000Z" }));
+  const server = createServer(viewOf(["trv"], { paper: ["trv"], version: 2, checkedAt: "2026-12-20T13:00:00.000Z" }));
   const page = await mount();
+  await press(page.container, "Confirmar conferência");
+  assert.deepEqual(server.posts, [{ version: 2, paper: ["trv"] }]);
+  await page.unmount();
+});
+
+test("segunda conferência mantém anexo fora do papel", async () => {
+  const server = createServer(viewOf(["crlv", "trv"], { paper: ["trv"], version: 2 }));
+  const page = await mount();
+  assert.equal(propsOf(boxes(page.container)[0]!).checked, false);
+  assert.equal(propsOf(boxes(page.container)[1]!).checked, true);
+  assert.match(visible(page.container), /CRLV.*Presente.*Anexado/);
   await press(page.container, "Confirmar conferência");
   assert.deepEqual(server.posts, [{ version: 2, paper: ["trv"] }]);
   await page.unmount();
