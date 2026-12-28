@@ -158,7 +158,7 @@ class RecordingRepository implements LegacyImportRepository {
     this.batch = {
       id: randomUUID(), tenant_id: tenantId, source_snapshot: input.sourceSnapshot, extractor_version: input.extractorVersion,
       transformer_version: input.transformerVersion, dictionary_version: input.dictionaryVersion, scope: input.scope,
-      source_organization_map_version: input.sourceOrganizationMapVersion ?? null, state: "planned", checkpoint: null,
+      target_yard_legacy_id: input.targetYardLegacyId ?? null, source_organization_map_version: input.sourceOrganizationMapVersion ?? null, state: "planned", checkpoint: null,
       rows_read: 0n, rows_written: 0n, rows_held: 0n, rows_skipped_structure_only: 0n, started_at: null, finished_at: null,
       operator_id: null, created_by: null, updated_by: null, created_at: now, updated_at: now,
     };

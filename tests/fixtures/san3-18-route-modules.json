@@ -193,6 +193,7 @@
  "GET /api/v1/impound-processes/:processId/manual-fiscal-documents": "{patios}",
  "GET /api/v1/impound-processes/:processId/manual-fiscal-documents/:documentId/files": "{patios}",
  "GET /api/v1/impound-processes/:processId/manual-fiscal-documents/:documentId/files/:attachmentId": "{patios}",
+ "GET /api/v1/impound-processes/:processId/nfse": "{patios}",
  "GET /api/v1/impound-processes/:processId/notifications": "{patios}",
  "GET /api/v1/impound-processes/:processId/notifications/:notificationId/dispatches": "{patios}",
  "GET /api/v1/impound-processes/:processId/online-payment": "{patios}",

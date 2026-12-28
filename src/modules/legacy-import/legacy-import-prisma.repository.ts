@@ -6,7 +6,7 @@ import {
   m03Cursor, type M03ArchiveCheckpoint, type M03ArchiveInput, type M03WorkCheckpoint, type M03WorkInput,
 } from "./importers/m03.import.js";
 import { createImportedCatalogService } from "../service-catalog/service-catalog-prisma.repository.js";
-import { parseServiceCatalogCreation } from "../service-catalog/service-catalog.service.js";
+import { parseServiceCatalogCreation } from "../service-catalog/service-catalog-creation.js";
 import { ServiceCatalogError } from "../service-catalog/service-catalog.types.js";
 import { archiveLegacyM06, type M06ArchiveInput, type M06ArchiveCounters, type M06ArchiveTarget } from "./importers/m06.import.js";
 import { Prisma, type HistoricalRecord, type LegacyImportBatch, type LegacyRecordMap, type PrismaClient } from "@prisma/client";

@@ -154,6 +154,8 @@ test("SEG-ROTAS C03 · forma por classe, âncora PATIO, NA PLATAFORMA só em cam
     "GET /api/v1/impound-processes/:processId/manual-fiscal-documents",
     "POST /api/v1/impound-processes/:processId/manual-fiscal-documents",
     "POST /api/v1/impound-processes/:processId/manual-fiscal-documents/:documentId/void",
+    // Ficha da nota por processo (X), com organização e pátio persistidos em tests/b-leg-m07-02c0-nfse-read-db.test.ts.
+    "GET /api/v1/impound-processes/:processId/nfse",
     "GET /api/v1/service-quotes/options/work-order-yard",
     "POST /api/v1/service-quotes/:serviceQuoteId/reject",
     // NOTAMAO3 (H): anexos da nota no mesmo recorte de processo e pátio.
