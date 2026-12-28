@@ -167,7 +167,7 @@ function readNationalFiscalXmlRoot(xml: string): XmlElement {
   return root;
 }
 
-function child(parent: XmlElement, name: string, namespace = NFS_E_NATIONAL_V102_NAMESPACE): XmlElement | undefined {
+function child(parent: XmlElement, name: string, namespace: string = NFS_E_NATIONAL_V102_NAMESPACE): XmlElement | undefined {
   const matches = parent.children.filter((node) => node.name === name);
   const [element] = matches;
   if (matches.length > 1 || (element && element.namespace !== namespace)) return invalidXml();
