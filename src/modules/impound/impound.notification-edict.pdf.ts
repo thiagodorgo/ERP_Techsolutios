@@ -17,7 +17,7 @@ export function renderNoticeEdictPdf(preview: ReturnType<typeof buildNoticeEdict
     y = 765;
   };
   const line = (value: string) => {
-    for (const part of value.split(/\r\n|\r|\n/)) {
+    for (const part of value.normalize('NFC').split(/\r\n|\r|\n/)) {
       const chars = Array.from(part);
       do {
         if (y < 50) beginPage();

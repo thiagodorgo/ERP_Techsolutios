@@ -41,3 +41,11 @@ test('repete cabecalho e preserva texto unicode em paginas sucessivas', () => {
   const unicode = Buffer.from(`Proprietário: ${owner}`, 'utf16le').swap16().toString('hex');
   assert.equal(pdf.split(unicode).length - 1, preview.items.length);
 });
+
+
+
+test('acentos decompostos sao exibidos como caracteres WinAnsi', () => {
+  const preview = buildNoticeEdictPreview('2026-12', [{ ...row, owner: 'Jose\u0301' }]);
+  const pdf = renderNoticeEdictPdf(preview).toString('ascii');
+  assert.ok(pdf.includes(Buffer.from('Proprietário: José', 'latin1').toString('hex')));
+});
