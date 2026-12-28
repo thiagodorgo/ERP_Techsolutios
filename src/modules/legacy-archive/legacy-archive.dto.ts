@@ -9,7 +9,6 @@ import {
   type LegacyArchiveSourceTable,
   payloadSchemaVersion,
 } from "./legacy-archive.types.js";
-import { BUSINESS_TIMEZONE } from "../../config/business-time.js";
 import type { LegacyM02CounterRow, LegacyM02MediaCounterRow, LegacyM02ProcessInspectionRow } from "./legacy-archive-prisma.repository.js";
 
 export const LEGACY_CREDENTIAL_REMOVED = "credencial removida" as const;
@@ -149,12 +148,12 @@ export type LegacyM02InspectionDto = {
 };
 
 // P-M02-15A-EPOCA-2026 — o CHECK do mapa vai até `y2025`: vistoria de 2026 em diante fica `undetermined` com
-// a data válida gravada. A leitura deriva a época da data civil no fuso de origem (o critério do importador),
+// a data válida gravada. A leitura deriva a época do ano da data civil armazenada em UTC,
 // sem perder nada: a data segue no acervo.
 export function legacyM02Epoch(epoch: string, businessDate: Date | null): string {
   const businessYear = businessDate === null
     ? null
-    : Number(new Intl.DateTimeFormat("en-CA", { timeZone: BUSINESS_TIMEZONE, year: "numeric" }).format(businessDate));
+    : businessDate.getUTCFullYear();
   if (epoch === "undetermined" && businessYear !== null && businessYear >= 2026) return "y" + String(businessYear);
   return epoch;
 }
