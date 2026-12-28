@@ -222,6 +222,9 @@ function installFetch(state: ServerState) {
     if (path === "/branches/fil-a") {
       return state.registryStatus === 200 ? json(200, { data: toBranchDto(FILIAL) }) : apiError(state.registryStatus, "forbidden");
     }
+    // As demais leituras do processo respondem vazio: o dossiê só imprime com todas concluídas.
+    if (/^\/impound-processes\/[^/]+\/(events|verify|custody-history)$/.test(path)) return json(200, { data: null, items: [] });
+    if (/^\/yards(\/[^/]+\/occupancy)?$/.test(path)) return json(200, { data: [], items: [] });
     return apiError(404, "rota_nao_prevista_no_teste");
   }) as typeof fetch;
 }

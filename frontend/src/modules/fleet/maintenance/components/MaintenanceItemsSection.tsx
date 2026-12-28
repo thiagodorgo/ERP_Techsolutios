@@ -1,6 +1,7 @@
 import { Plus, Printer, Trash2 } from "lucide-react";
 import type { CSSProperties } from "react";
 
+import { PrintHoldBanner, type PrintReading } from "../../../../components/patterns";
 import { Alert, Button, Chip, Skeleton } from "../../../../components/ui";
 import { formatCost, formatQuantity, getMaintenanceItemTypeLabel, getMaintenanceItemTypeTone } from "../maintenance-orders.adapter";
 import type { MaintenanceOrderItem, MaintenanceOrderTotals } from "../maintenance-orders.types";
@@ -35,6 +36,7 @@ export function MaintenanceItemsSection({
   onEditItem,
   onRemoveItem,
   onPrint,
+  printReading = { state: "read" },
 }: {
   readonly items: readonly MaintenanceOrderItem[];
   readonly totals: MaintenanceOrderTotals;
@@ -46,13 +48,14 @@ export function MaintenanceItemsSection({
   readonly onEditItem: (item: MaintenanceOrderItem) => void;
   readonly onRemoveItem: (item: MaintenanceOrderItem) => void;
   readonly onPrint: () => void;
+  readonly printReading?: PrintReading;
 }) {
   return (
     <section style={sectionStyle} aria-label="Itens da manutenção">
       <div style={headRowStyle}>
         <h3 style={titleStyle}>Itens</h3>
         <div style={toolbarStyle}>
-          <Button type="button" size="sm" variant="ghost" aria-label="Imprimir manutenção" onClick={onPrint}>
+          <Button type="button" size="sm" variant="ghost" aria-label="Imprimir manutenção" onClick={onPrint} disabled={printReading.state !== "read"}>
             <Printer size={14} aria-hidden /> Imprimir
           </Button>
           {canEdit ? (
@@ -63,6 +66,8 @@ export function MaintenanceItemsSection({
         </div>
       </div>
 
+      <PrintHoldBanner reading={printReading} />
+
       {error ? (
         <Alert title="Não foi possível carregar os itens" tone="warning">
           {error}
@@ -71,7 +76,7 @@ export function MaintenanceItemsSection({
 
       {loading && items.length === 0 ? <Skeleton lines={3} /> : null}
 
-      {!loading || items.length > 0 ? (
+      {items.length > 0 || (!loading && !error && printReading.state === "read") ? (
         <div style={tableWrapStyle}>
           <table style={tableStyle}>
             <thead>

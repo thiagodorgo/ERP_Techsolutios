@@ -39,6 +39,7 @@ export class PrismaBranchRepository implements BranchRepository {
           district: input.district ?? null,
           city: input.city ?? null,
           letterhead_geometry: input.letterheadGeometry ?? "letterhead_70x70_120x70",
+          term_template: input.termTemplate ?? "DEFAULT",
           city_ibge: input.cityIbge ?? null,
           state: input.state ?? null,
           contact_name: input.contactName ?? null,
@@ -95,6 +96,7 @@ export class PrismaBranchRepository implements BranchRepository {
           district: input.district,
           city: input.city,
           letterhead_geometry: input.letterheadGeometry,
+          term_template: input.termTemplate,
           city_ibge: input.cityIbge,
           state: input.state,
           contact_name: input.contactName,
@@ -215,6 +217,7 @@ function mapBranchRecord(record: {
   readonly district: string | null;
   readonly city: string | null;
   readonly letterhead_geometry: string | null;
+  readonly term_template: string;
   readonly city_ibge: string | null;
   readonly state: string | null;
   readonly contact_name: string | null;
@@ -251,6 +254,7 @@ function mapBranchRecord(record: {
     district: record.district,
     city: record.city,
     letterheadGeometry: record.letterhead_geometry,
+    termTemplate: record.term_template as Branch["termTemplate"],
     cityIbge: record.city_ibge,
     state: record.state,
     contactName: record.contact_name,

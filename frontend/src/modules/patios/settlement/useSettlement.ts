@@ -25,6 +25,8 @@ export function useSettlement(processId: string | undefined, enabled: boolean) {
   const [error, setError] = useState<string | null>(null);
   const [denied, setDenied] = useState(false);
   const [loaded, setLoaded] = useState(false);
+  const readingKey = `${activeContext?.tenantId ?? ""}/${activeContext?.branchId ?? ""}/${processId ?? ""}`;
+  const [readFor, setReadFor] = useState<string | null>(null);
 
   const active = Boolean(processId && activeContext && canRead && enabled);
 
@@ -48,6 +50,7 @@ export function useSettlement(processId: string | undefined, enabled: boolean) {
         const view = await getSettlement(context, processId);
         setSettlement(view?.settlement ?? null);
         setAllocations(view ? [...view.allocations] : []);
+        setReadFor(readingKey);
         setDenied(false);
       } catch (err) {
         if (err instanceof ApiError && (err.status === 403 || err.status === 401)) {
@@ -60,7 +63,7 @@ export function useSettlement(processId: string | undefined, enabled: boolean) {
         setLoaded(true);
       }
     },
-    [processId, activeContext, canRead, enabled, context],
+    [processId, activeContext, canRead, enabled, context, readingKey],
   );
 
   useEffect(() => {
@@ -69,5 +72,6 @@ export function useSettlement(processId: string | undefined, enabled: boolean) {
 
   useAutoRefresh(reload, { enabled: active });
 
-  return { settlement, allocations, loading, error, denied: denied || !canRead, loaded, reload };
+  // `read`: leitura concluída da organização, da filial e do processo atuais (o comprovante só sai com ela).
+  return { settlement, allocations, loading, error, denied: denied || !canRead, loaded, read: readFor === readingKey && !loading && !error, reload };
 }

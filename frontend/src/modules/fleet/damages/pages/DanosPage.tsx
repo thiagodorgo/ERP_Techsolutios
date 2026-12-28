@@ -139,6 +139,7 @@ export function DanosPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const [operatorProfiles, setOperatorProfiles] = useState<OperatorProfileItem[]>([]);
   const [editing, setEditing] = useState<Damage | null>(null);
+  const [editingRead, setEditingRead] = useState(false);
   const [formOpen, setFormOpen] = useState(false);
   const [openingEditId, setOpeningEditId] = useState<string | null>(null);
   const [photos, setPhotos] = useState<Damage | null>(null);
@@ -232,8 +233,10 @@ export function DanosPage() {
     try {
       const fresh = await getDamage(context, damage.id);
       setEditing(fresh ?? damage);
+      setEditingRead(fresh !== null);
     } catch {
       setEditing(damage);
+      setEditingRead(false);
     } finally {
       setOpeningEditId(null);
       setFormOpen(true);
@@ -634,6 +637,7 @@ export function DanosPage() {
           vehicles={vehicles}
           workOrders={workOrders}
           operatorProfiles={operatorProfiles}
+          detailRead={editingRead}
           context={context}
           onClose={closeForm}
           onSaved={() => {

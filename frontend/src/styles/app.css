@@ -3056,8 +3056,34 @@ button > .vehicle-empty__drawing { width: 52px; height: 32px; flex: none; }
   .dossie-print .ui-state {
     break-inside: avoid;
   }
+  /* a folha A4 é mais estreita que o limite de celular, que esconde .ui-table-wrap: no papel a tabela volta */
   .dossie-print .ui-table-wrap {
+    display: block;
     overflow: visible;
+  }
+  /* a lista de encargos rola na tela; no papel ela cabe na folha, sem a coluna do botão de abrir */
+  .dossie-print .m03-guia-debitos .m03-guia-debitos__rolagem {
+    overflow: visible;
+  }
+  .dossie-print .m03-guia-debitos .m03-guia-debitos__rolagem > .pat-ab-table {
+    min-width: 0;
+    table-layout: auto;
+  }
+  .dossie-print .m03-guia-debitos .m03-guia-debitos__rolagem > .pat-ab-table col {
+    width: auto !important;
+  }
+  .dossie-print .m03-guia-debitos .m03-guia-debitos__rolagem > .pat-ab-table > thead th,
+  .dossie-print .m03-guia-debitos .m03-guia-debitos__rolagem .pat-ab-row > td {
+    padding: 4px;
+    font-size: 10px;
+    letter-spacing: 0;
+  }
+  .dossie-print .m03-guia-debitos .m03-guia-debitos__rolagem > .pat-ab-table > thead th:last-child,
+  .dossie-print .m03-guia-debitos .m03-guia-debitos__rolagem .pat-ab-row > td:last-child {
+    display: none;
+  }
+  .dossie-print .pat-ab-row {
+    break-inside: avoid;
   }
 }
 

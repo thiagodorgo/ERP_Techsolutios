@@ -59,7 +59,9 @@ export async function getMaintenanceOrderDetail(
 ): Promise<MaintenanceOrderDetail | null> {
   if (isMockMode()) return null;
   const response = await apiRequest<unknown>(`/maintenance-orders/${id}`, context);
-  return adaptMaintenanceOrderDetail(response);
+  const detail = adaptMaintenanceOrderDetail(response);
+  if (!detail) throw new Error("Contrato do detalhe da manutenção indisponível");
+  return detail;
 }
 
 // POST /maintenance-orders/:id/items — adiciona 1 item. Erros (422 unit/qty, 404 posse) propagam (ApiError).

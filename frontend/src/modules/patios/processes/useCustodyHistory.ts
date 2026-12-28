@@ -23,6 +23,8 @@ export function useCustodyHistory(processId: string | undefined, enabled = true)
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(false);
+  const readingKey = `${activeContext?.tenantId ?? ""}/${activeContext?.branchId ?? ""}/${processId ?? ""}`;
+  const [readFor, setReadFor] = useState<string | null>(null);
 
   const context = useMemo(
     () => ({
@@ -45,9 +47,11 @@ export function useCustodyHistory(processId: string | undefined, enabled = true)
       try {
         const next = await listCustodyHistory(context, processId);
         setItems(next);
+        setReadFor(readingKey);
       } catch (err) {
         if (err instanceof ApiError && err.status === 404) {
           setItems([]);
+          setReadFor(readingKey);
         } else {
           setError("Não foi possível carregar o histórico de custódias.");
         }
@@ -56,7 +60,7 @@ export function useCustodyHistory(processId: string | undefined, enabled = true)
         setLoaded(true);
       }
     },
-    [active, processId, context],
+    [active, processId, context, readingKey],
   );
 
   useEffect(() => {
@@ -65,5 +69,6 @@ export function useCustodyHistory(processId: string | undefined, enabled = true)
 
   useAutoRefresh(reload, { enabled: active });
 
-  return { items, loading, error, loaded, reload };
+  // `read`: leitura concluída da organização, da filial e do processo atuais; sem isto, a lista vazia é "não se sabe".
+  return { items, loading, error, loaded, read: readFor === readingKey && !loading && !error, reload };
 }

@@ -47,6 +47,9 @@ export type DossiePrintDocumentProps = {
   readonly verify: VerifyResult | null;
   readonly events: readonly CustodyEventItem[];
   readonly statement: ChargeStatementView | null;
+  /** Sem acesso aos encargos ou ao checklist: o papel diz isso, nunca "nenhum". */
+  readonly chargesDenied?: boolean;
+  readonly checklistDenied?: boolean;
   readonly canReadChecklist: boolean;
   readonly checklistRuns: readonly ChecklistRunSummaryItem[];
   readonly historyItems: readonly CustodyHistoryItem[];
@@ -68,6 +71,8 @@ export function DossiePrintDocument({
   verify,
   events,
   statement,
+  chargesDenied = false,
+  checklistDenied = false,
   canReadChecklist,
   checklistRuns,
   historyItems,
@@ -113,13 +118,13 @@ export function DossiePrintDocument({
         </Card>
 
         {canReadChecklist ? (
-          <ChecklistRunsPanel runs={checklistRuns} loading={false} error={null} denied={false} onRetry={noop} idPrefix="vistoria-impressa" />
+          <ChecklistRunsPanel runs={checklistRuns} loading={false} error={null} denied={checklistDenied} onRetry={noop} idPrefix="vistoria-impressa" />
         ) : null}
 
         <CustodyHistoryPanel items={historyItems} loading={false} error={null} onRetry={noop} />
 
         {/* Guia de débitos como DOCUMENTO (sem a ação de lançar encargo). */}
-        <GuiaDebitos statement={statement} loading={false} error={null} denied={false} canCreate={false} onRetry={noop} onLaunch={noop} />
+        <GuiaDebitos statement={statement} loading={false} error={null} denied={chargesDenied} canCreate={false} onRetry={noop} onLaunch={noop} printing />
       </div>
     </article>
   );

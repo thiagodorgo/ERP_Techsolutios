@@ -300,9 +300,11 @@ test("modal edição: PayableToggle e aba Arquivos seguem intactos + grade de it
   assert.match(html, /Contas a pagar/);
   // Aba Arquivos (Anexos PR-01) presente.
   assert.match(html, /Arquivos/);
-  // Seção de itens (grade) presente com estado vazio honesto (efeitos não rodam no SSR).
+  // Seção de itens presente. No SSR os efeitos não rodam, então o detalhe ainda não foi lido: a seção diz que
+  // espera a leitura e não afirma "Nenhum item cadastrado" (só o servidor pode dizer que está vazio).
   assert.match(html, /Itens/);
-  assert.match(html, /Nenhum item cadastrado/);
+  assert.match(html, /A impressão espera a leitura/);
+  assert.doesNotMatch(html, /Nenhum item cadastrado/);
   // §3/§2.8 — sem termo técnico nem tenant na UI.
   assert.doesNotMatch(html, /Tenant/i);
   assert.doesNotMatch(html, /tenant_id/i);

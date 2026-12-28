@@ -1,3 +1,5 @@
+import type { TermTemplate } from "../../registry/branches/branches.types";
+
 // Ω5P PR-04 — Pátios (console do operador). Cadastro físico do pátio: áreas hierárquicas (Quadra→Corredor→
 // Fileira) e vagas. Espelho de registry/branches (cadastro denso, multi-tenant). Consome os endpoints do módulo
 // backend `yard` (PR-01). Neutralidade white-label: "Pátio/Área/Vaga", NUNCA termo técnico nem público-alvo.
@@ -48,6 +50,8 @@ export type YardItem = {
   readonly branchId?: string | null;
   /** B-CADASTROS-COMPLETOS (F3/F4) — grupo do pátio (só para o formulário e o filtro; nunca renderizado como texto). */
   readonly yardGroupId?: string | null;
+  /** Modelo do termo de liberação do próprio pátio; ausente na lista e quando o servidor não informou. */
+  readonly termTemplate?: TermTemplate;
 };
 
 // B-CADASTROS-COMPLETOS (F3/F4) — grupo de pátios (cadastro auxiliar; janela própria de criar/renomear).
@@ -146,6 +150,8 @@ export type YardCreatePayload = {
   readonly branchId: string;
   /** B-CADASTROS-COMPLETOS (F4) — todo pátio nasce num grupo ATIVO da organização (obrigatório ao criar). */
   readonly yardGroupId: string;
+  /** Só para pátio sem filial: com filial, vale o modelo dela. */
+  readonly termTemplate?: TermTemplate;
   readonly name: string;
   readonly address: string;
   readonly timezone?: string;
@@ -184,6 +190,7 @@ export type YardUpdatePayload = {
   readonly branchId?: string;
   /** B-CADASTROS-COMPLETOS (F4) — mover o pátio de grupo (omitir mantém). */
   readonly yardGroupId?: string;
+  readonly termTemplate?: TermTemplate;
   readonly name?: string;
   readonly address?: string;
   readonly timezone?: string;
@@ -216,7 +223,7 @@ export type YardUpdatePayload = {
   readonly longitude?: number | null;
 };
 
-export type YardField = "branchId" | "yardGroupId" | "name" | "address" | "timezone" | "capacityHint" | "document" | "legalName" | "tradeName" | "cityIbgeCode" | "street" | "addressNumber" | "addressComplement" | "addressNeighborhood" | "addressCity" | "addressState" | "zipCode" | "phone" | "email" | "managerName" | "managerDocument" | "bankCode" | "bankAgency" | "bankAgencyDigit" | "bankAccount" | "bankAccountDigit" | "bankAccountType" | "latitude" | "longitude" | "financialAccountId";
+export type YardField = "termTemplate" | "branchId" | "yardGroupId" | "name" | "address" | "timezone" | "capacityHint" | "document" | "legalName" | "tradeName" | "cityIbgeCode" | "street" | "addressNumber" | "addressComplement" | "addressNeighborhood" | "addressCity" | "addressState" | "zipCode" | "phone" | "email" | "managerName" | "managerDocument" | "bankCode" | "bankAgency" | "bankAgencyDigit" | "bankAccount" | "bankAccountDigit" | "bankAccountType" | "latitude" | "longitude" | "financialAccountId";
 
 // B-LEG-M01-10 (A2) — rascunho cru do formulário de edição (strings + active). É a matéria-prima do diff
 // "mande só os campos alterados", que evita limpar o que a tela não carregou.
@@ -256,6 +263,8 @@ export type YardFormDraft = {
   readonly branchId?: string;
   /** B-CADASTROS-COMPLETOS (F4) — grupo escolhido no formulário; só vai no PATCH quando muda. */
   readonly yardGroupId?: string;
+  /** Modelo do termo; ausente quando o formulário não o mostrou. */
+  readonly termTemplate?: TermTemplate | "";
 };
 
 export type YardFieldError = {

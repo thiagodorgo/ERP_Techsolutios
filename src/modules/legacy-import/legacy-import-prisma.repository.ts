@@ -56,6 +56,7 @@ import {
   type ProjectLegacyM08PeopleInput,
   type LegacyM09FoundationCounters,
   type ProjectLegacyBranchesInput,
+  type ProjectLegacyTermTemplatesInput,
   type ProjectLegacyYardsInput,
   type ProjectLegacyDepartmentTeamsInput,
   type ProjectLegacyGeographicCatalogInput,
@@ -71,6 +72,7 @@ import { planLegacyDepartmentTeams, type LegacyDepartmentRow, type LegacyDepartm
 import { legacyIssueKeyRef, readLegacyBatchIssueSummary, upsertLegacyImportIssuePreservingReasons, type LegacyImportRowOutcome } from "./legacy-import-issues.service.js";
 import type { LegacyImportIssueDraft } from "./legacy-import-issues.types.js";
 import { planLegacyBranches, type LegacySectorRow, type LegacyUopRow } from "./importers/branches.js";
+import { LEGACY_PRF_TERM_TEMPLATE, planLegacyTermTemplates } from "./importers/term-template.js";
 import { persistLegacyGeographicProjection } from "./importers/geographic.import.js";
 import type { LegacyGeographyCounters } from "./importers/geographic.js";
 import { AUTHORIZATION_GRANT_MODEL_PREFIX, applyLegacyM09Foundation, type M09ProjectionTarget } from "./importers/m09.import.js";
@@ -334,6 +336,11 @@ function m03CatalogTerm(payload: Readonly<Record<string, unknown>>, column: "it_
   }
   return new Prisma.Decimal(cents).div(100);
 }
+
+const HELD_TERM_TEMPLATE_REASONS = {
+  term_template_branch_shared: "A filial recebe mais de uma empresa do sistema antigo: escolha o modelo do termo no cadastro da filial.",
+  term_template_company_unmapped: "A empresa do modelo da Polícia Rodoviária Federal não tem filial definida.",
+} as const;
 
 const HELD_BRANCH_REASONS = {
   missing_name: "Falta o nome.",
@@ -1970,6 +1977,47 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
           });
         }
       }
+    });
+  }
+
+  // B-LEG-IMPRESSOS-F2d — só sobe DEFAULT → PRF: repetir o lote não muda nada e o que o cadastro marcou não é rebaixado.
+  projectTermTemplates(
+    tenantId: string,
+    input: ProjectLegacyTermTemplatesInput,
+    lease?: LegacyImportLeaseIdentity,
+  ): Promise<void> {
+    return withTenantRls(this.client, tenantId, async (tx) => {
+      if (lease) await lockAndAssertLegacyImportLease(tx, tenantId, lease);
+      const plan = planLegacyTermTemplates(input);
+      const hold = holdMissingCriteria(tx, tenantId, input);
+      for (const item of plan.held) await hold(item.sourceTable, item.sourceKey, HELD_TERM_TEMPLATE_REASONS[item.reason]);
+
+      if (plan.prfBranchId) {
+        await tx.branch.updateMany({
+          where: { tenant_id: tenantId, id: plan.prfBranchId, term_template: "DEFAULT" },
+          data: { term_template: LEGACY_PRF_TERM_TEMPLATE },
+        });
+      }
+      if (plan.prfYardSourceKeys.length === 0) return;
+      const mappings = await tx.legacyRecordMap.findMany({
+        where: {
+          tenant_id: tenantId,
+          source_system: input.sourceSystem,
+          source_table: "patios",
+          source_key: { in: [...plan.prfYardSourceKeys] },
+          target_model: "Yard",
+        },
+        select: { target_id: true },
+      });
+      await tx.yard.updateMany({
+        where: {
+          tenant_id: tenantId,
+          id: { in: mappings.map((mapping) => mapping.target_id) },
+          branch_id: null, // term-template-yard-only
+          term_template: "DEFAULT",
+        },
+        data: { term_template: LEGACY_PRF_TERM_TEMPLATE },
+      });
     });
   }
 

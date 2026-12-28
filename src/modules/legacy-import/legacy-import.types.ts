@@ -222,6 +222,14 @@ export type ProjectLegacyBranchesInput = {
   readonly uopRows: readonly Readonly<Record<string, unknown>>[];
 };
 
+export type ProjectLegacyTermTemplatesInput = {
+  readonly sourceSystem: string;
+  readonly importBatchId: string;
+  readonly actorUserId?: string | null;
+  readonly sourceOrganizationMap: Readonly<Record<string, string>>;
+  readonly patioRows: readonly Readonly<Record<string, unknown>>[];
+};
+
 export type ProjectLegacyGeographicCatalogInput = {
   readonly sourceSystem: string;
   readonly importBatchId: string;
@@ -412,6 +420,8 @@ export interface LegacyImportRepository {
   projectDepartmentTeams?(tenantId: string, input: ProjectLegacyDepartmentTeamsInput, lease?: LegacyImportLeaseIdentity): Promise<LegacyDepartmentProjectionCounters>;
   /** Projeta setor/UOP em Branch; dependências sem de-para permanecem no acervo/área de espera. */
   projectBranches?(tenantId: string, input: ProjectLegacyBranchesInput, lease?: LegacyImportLeaseIdentity): Promise<void>;
+  /** B-LEG-IMPRESSOS-F2d — modelo do termo da empresa antiga 2; só sobe do comum para o da PRF, nunca rebaixa. */
+  projectTermTemplates?(tenantId: string, input: ProjectLegacyTermTemplatesInput, lease?: LegacyImportLeaseIdentity): Promise<void>;
   /** Persiste pátios e esperas depois do acervo, devolvendo o destino (ou espera) por chave de origem. */
   projectYards?(
     tenantId: string,

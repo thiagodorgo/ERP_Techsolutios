@@ -155,7 +155,7 @@ export function toReleaseTermDto(term: ReleaseTerm, chargingRead = false) {
   const personalDataMasked = !term.personalDataRead;
   return {
     kind: term.kind,
-    titleVariant: "DEFAULT" as const,
+    titleVariant: term.titleVariant,
     issuer: term.issuer,
     letterhead: term.letterhead,
     vehicle: {

@@ -99,6 +99,8 @@ export type RunLegacyImportInput = LegacyImportBatchIdentity & Pick<CreateLegacy
     readonly sectorRows: readonly LegacySourceRow[];
     readonly uopRows: readonly LegacySourceRow[];
   };
+  /** B-LEG-IMPRESSOS-F2d — linhas de `patios` (`pa_id`, `pa_empresa`) para o modelo do termo; exige o de-para aprovado. */
+  readonly termTemplateProjection?: { readonly patioRows: readonly LegacySourceRow[] };
   /** B-LEG-M12-01b — projeção pura já planejada; nunca compartilha entrada com as tabelas genéricas. */
   readonly geographicProjection?: LegacyGeographyProjection;
   /** Critérios aprovados do snapshot. As linhas vêm da mesma lista de trabalho usada pelo acervo. */
@@ -456,6 +458,7 @@ export class LegacyImportBatchRunner {
         };
       }
       await this.projectBranches(safeInput, batch.id, lease);
+      await this.projectTermTemplates(safeInput, batch.id, lease);
       const projectedYards = await this.projectYards(safeInput, safeInput.tables, batch.id, lease);
       const userOutcomes = userTable?.rows.length && users
         ? await persistLegacyUserOutcomes(this.repository, safeInput, users, projectedYards, batch.id, lease)
@@ -692,6 +695,22 @@ export class LegacyImportBatchRunner {
       actorUserId: input.actorUserId,
       sectorRows: input.branchProjection.sectorRows,
       uopRows: input.branchProjection.uopRows,
+    }, lease);
+  }
+
+  private async projectTermTemplates(
+    input: RunLegacyImportInput,
+    importBatchId: string,
+    lease: LegacyImportLeaseIdentity | undefined,
+  ): Promise<void> {
+    if (!this.repository.projectTermTemplates) return;
+    if (!input.termTemplateProjection || !input.sourceOrganizationMap) return;
+    await this.repository.projectTermTemplates(input.tenantId, {
+      sourceSystem: input.sourceSystem,
+      importBatchId,
+      actorUserId: input.actorUserId,
+      sourceOrganizationMap: input.sourceOrganizationMap,
+      patioRows: input.termTemplateProjection.patioRows,
     }, lease);
   }
 
