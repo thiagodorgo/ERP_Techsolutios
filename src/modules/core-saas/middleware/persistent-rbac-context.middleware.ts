@@ -194,7 +194,7 @@ export function createPersistentAuthorizationResolver(
       return service.resolveForActor(input);
     };
 
-    if ("$transaction" in client) return withTenantRls(client, input.tenantId, resolveInTransaction);
+    if ("$transaction" in client) return withTenantRls(client as PrismaClient, input.tenantId, resolveInTransaction);
     // O CLI já abriu o snapshot somente leitura. As permissões usam o mesmo snapshot do alcance.
     await setTenantRlsContext(client, input.tenantId);
     return resolveInTransaction(client);
