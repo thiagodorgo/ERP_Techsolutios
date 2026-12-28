@@ -20,15 +20,18 @@ const ns = "http://www.sped.fazenda.gov.br/nfse";
 const id = "DPS355030820000000000000100001000000000000123";
 const otherId = id.slice(0, -1) + "4";
 const signed = '<Signature xmlns="http://www.w3.org/2000/09/xmldsig#"><SignedInfo><Reference><DigestValue>AA==</DigestValue></Reference></SignedInfo><SignatureValue>AA==</SignatureValue></Signature>';
-const accessKey = "355030820" + "00000000000001" + "0000000000042" + "000000000" + "0000" + "0";
+const accessKey = "355030822" + "00000000000001" + "0000000000042" + "261200001" + "0000" + "0";
 const dps = {
   dpsId: id,
   xml: `<DPS xmlns="${ns}" versao="1.02"><infDPS Id="${id}">
     <tpAmb>1</tpAmb>
     <dhEmi>2026-12-28T07:00:00-03:00</dhEmi><verAplic>fixture</verAplic>
     <serie>1</serie><nDPS>123</nDPS><dCompet>2026-12-28</dCompet>
-    <tpEmit>1</tpEmit><finNFSe>1</finNFSe><cLocEmi>3550308</cLocEmi>
-    <prest><CNPJ>00000000000001</CNPJ>
+    <tpEmit>1</tpEmit><finNFSe>0</finNFSe><cLocEmi>3550308</cLocEmi>
+    <prest><CNPJ>00000000000001</CNPJ><IM>12345</IM><xNome>Emitente sintético</xNome>
+    <end><endNac><cMun>3550308</cMun><CEP>00000000</CEP></endNac><xLgr>Rua sintética</xLgr>
+    <nro>1</nro><xCpl>Sala 1</xCpl><xBairro>Bairro</xBairro></end>
+    <fone>11900000000</fone><email>fiscal@example.invalid</email>
     <regTrib><opSimpNac>1</opSimpNac><regEspTrib>0</regEspTrib></regTrib></prest>
     <toma><CNPJ>00000000000002</CNPJ><xNome>Tomador sintético</xNome></toma><indDest>0</indDest>
     <serv><locPrest><cLocPrestacao>3550308</cLocPrestacao></locPrest>
@@ -37,11 +40,16 @@ const dps = {
     </infDPS>${signed}</DPS>`,
 };
 const xml = `<NFSe xmlns="${ns}" versao="1.02"><infNFSe Id="NFS${accessKey}">
-  <xLocEmi>São Paulo</xLocEmi><xLocPrestacao>São Paulo</xLocPrestacao><nNFSe>42</nNFSe><xTribNac>Serviço</xTribNac>
-  <cStat>100</cStat><dhProc>2026-12-28T07:00:01-03:00</dhProc>
-  <emit><CNPJ>00000000000001</CNPJ><xNome>Emitente sintético</xNome><enderNac>
-  <xLgr>Rua sintética</xLgr><nro>1</nro><xBairro>Bairro</xBairro><cMun>3550308</cMun><CEP>00000000</CEP>
-  </enderNac></emit><valores><vLiq>10.00</vLiq></valores>${dps.xml}</infNFSe>${signed}</NFSe>`;
+  <xLocEmi>São Paulo</xLocEmi><xLocPrestacao>São Paulo</xLocPrestacao><nNFSe>42</nNFSe>
+  <cLocIncid>3550308</cLocIncid><xLocIncid>São Paulo</xLocIncid><xTribNac>Serviço</xTribNac>
+  <verAplic>fixture-servidor</verAplic><ambGer>2</ambGer><tpEmis>1</tpEmis><procEmi>1</procEmi>
+  <cStat>100</cStat><dhProc>2026-12-28T07:00:01-03:00</dhProc><nDFSe>99</nDFSe>
+  <emit><CNPJ>00000000000001</CNPJ><IM>12345</IM><xNome>Emitente sintético</xNome><enderNac>
+  <xLgr>Rua sintética</xLgr><nro>1</nro><xCpl>Sala 1</xCpl><xBairro>Bairro</xBairro>
+  <cMun>3550308</cMun><UF>SP</UF><CEP>00000000</CEP>
+  </enderNac><fone>11900000000</fone><email>fiscal@example.invalid</email></emit>
+  <valores><vBC>10.00</vBC><pAliqAplic>5.00</pAliqAplic><vISSQN>0.50</vISSQN><vTotalRet>0.00</vTotalRet><vLiq>10.00</vLiq></valores>
+  ${dps.xml}</infNFSe>${signed}</NFSe>`;
 const metadata = { tipoAmbiente: 1, versaoAplicativo: "fixture", dataHoraProcessamento: "2026-12-28T10:00:01Z" };
 const success = {
   ...metadata, idDps: id, chaveAcesso: accessKey, nfseXmlGZipB64: gzipSync(xml).toString("base64"),
@@ -76,6 +84,136 @@ test("confirma nota vinculada à DPS assinada, chave e número do XML", async ()
   assert.deepEqual(await issue(201, success), confirmed);
   const alertas = [{ codigo: "A0001", descricao: 'Texto com { "codigo": "A0002" }' }, { codigo: "A0002" }];
   assert.deepEqual(await issue(201, { ...success, alertas }), confirmed);
+});
+
+function issueWithNfse(returnedXml: string, chaveAcesso = accessKey, sentDps = dps) {
+  return issueRaw(201, JSON.stringify({
+    ...success, idDps: sentDps.dpsId, chaveAcesso, nfseXmlGZipB64: gzipSync(returnedXml).toString("base64"),
+  }), sentDps);
+}
+
+// Anexo I 10/12, LEIAUTE DPS_NFS-e 1.02, linhas 4–105. Só o trecho anterior à DPS é alterado.
+const envelopeXml = xml.slice(0, xml.indexOf(dps.xml));
+const checkedLeaves = [
+  ["xLocEmi", "São Paulo", "Campinas"],
+  ["xLocPrestacao", "São Paulo", "Campinas"],
+  ["nNFSe", "42", "43"],
+  ["cLocIncid", "3550308", "3509502"],
+  ["xLocIncid", "São Paulo", "Campinas"],
+  ["ambGer", "2", "1"],
+  ["tpEmis", "1", "2"],
+  ["procEmi", "1", "2"],
+  ["cStat", "100", "101"],
+  ["emit/CNPJ", "00000000000001", "00000000000009"],
+  ["emit/IM", "12345", "98765"],
+  ["emit/xNome", "Emitente sintético", "Outro emitente"],
+  ["emit/enderNac/xLgr", "Rua sintética", "Outra rua"],
+  ["emit/enderNac/nro", "1", "2"],
+  ["emit/enderNac/xCpl", "Sala 1", "Sala 2"],
+  ["emit/enderNac/xBairro", "Bairro", "Outro bairro"],
+  ["emit/enderNac/cMun", "3550308", "3509502"],
+  ["emit/enderNac/CEP", "00000000", "00000100"],
+  ["emit/fone", "11900000000", "11911111111"],
+  ["emit/email", "fiscal@example.invalid", "outro@example.invalid"],
+  ["valores/vBC", "10.00", "9.00"],
+  ["valores/pAliqAplic", "5.00", "4.00"],
+  ["valores/vISSQN", "0.50", "0.40"],
+  ["valores/vTotalRet", "0.00", "1.00"],
+  ["valores/vLiq", "10.00", "9.00"],
+] as const;
+
+for (const [path, original, changed] of checkedLeaves) {
+  test(`CA-02 confere NFS-e/${path}`, async () => {
+    const name = path.split("/").at(-1);
+    const element = `<${name}>${original}</${name}>`;
+    assert.ok(envelopeXml.includes(element));
+    const replacements = [`<${name}>${changed}</${name}>`, element + element];
+    for (const replacement of replacements) {
+      const returnedXml = envelopeXml.replace(element, replacement) + xml.slice(envelopeXml.length);
+      assert.deepEqual(await issueWithNfse(returnedXml), reconcile, replacement);
+    }
+  });
+}
+
+const keyParts = [
+  ["município", 0, "3509502"],
+  ["ambiente gerador", 7, "1"],
+  ["tipo de inscrição", 8, "1"],
+  ["inscrição federal", 9, "00000000000009"],
+  ["número da nota", 23, "0000000000043"],
+  ["ano e mês de emissão", 36, "2611"],
+  ["série da DPS", 40, "00002"],
+] as const;
+
+for (const [part, start, changed] of keyParts) {
+  test(`CA-02 confere chave por ${part} mesmo quando o Id XML usa a mesma chave`, async () => {
+    const otherKey = accessKey.slice(0, start) + changed + accessKey.slice(start + changed.length);
+    assert.deepEqual(await issueWithNfse(xml.replace(accessKey, otherKey), otherKey), reconcile);
+  });
+}
+
+test("CA-02 confere emitente mesmo quando a chave usa a mesma inscrição divergente", async () => {
+  const otherKey = accessKey.slice(0, 9) + "00000000000009" + accessKey.slice(23);
+  const changed = envelopeXml.replace("00000000000001</CNPJ>", "00000000000009</CNPJ>").replace(accessKey, otherKey);
+  assert.deepEqual(await issueWithNfse(changed + xml.slice(envelopeXml.length), otherKey), reconcile);
+});
+
+test("CA-02 confere CPF e preenchimento da inscrição federal na chave", async () => {
+  const cpf = "00000000011";
+  const cpfField = `<CPF>${cpf}</CPF>`;
+  const cnpjField = "<CNPJ>00000000000001</CNPJ>";
+  const cpfId = id.slice(0, 10) + "1" + cpf.padStart(14, "0") + id.slice(25);
+  const cpfKey = accessKey.slice(0, 8) + "1" + cpf.padStart(14, "0") + accessKey.slice(23);
+  const cpfDps = { dpsId: cpfId, xml: dps.xml.replace(id, cpfId).replace(cnpjField, cpfField) };
+  const cpfNfse = xml.replace(dps.xml, cpfDps.xml).replace(cnpjField, cpfField).replace(accessKey, cpfKey);
+  assert.deepEqual(await issueWithNfse(cpfNfse, cpfKey, cpfDps), {
+    kind: "confirmed", accessKey: cpfKey, number: "42", xml: cpfNfse,
+  });
+  const changed = cpfNfse.replace(cpfField, "<CPF>00000000019</CPF>");
+  assert.deepEqual(await issueWithNfse(changed, cpfKey, cpfDps), reconcile);
+});
+
+test("CA-02 exige Id do XML igual à chave do JSON", async () => {
+  const differentCode = accessKey.slice(0, 45) + "A001" + accessKey.slice(49);
+  assert.deepEqual(await issueWithNfse(xml.replace(accessKey, differentCode)), reconcile);
+});
+
+test("CA-02 distingue competência da DPS e mês de geração gravado na chave", async () => {
+  const sent = { ...dps, xml: dps.xml.replace("<dCompet>2026-12-28", "<dCompet>2026-11-30") };
+  const matching = xml.replace(dps.xml, sent.xml);
+  assert.deepEqual(await issueWithNfse(matching, accessKey, sent), {
+    kind: "confirmed", accessKey, number: "42", xml: matching,
+  });
+  const wrongKey = accessKey.slice(0, 36) + "2611" + accessKey.slice(40);
+  assert.deepEqual(await issueWithNfse(matching.replace(accessKey, wrongKey), wrongKey, sent), reconcile);
+});
+
+test("CA-02 confere ISS calculado, descontos e retenções declaradas", async () => {
+  const sent = { ...dps, xml: dps.xml.replace("</vServPrest>", `</vServPrest>
+    <vDescCondIncond><vDescIncond>1.00</vDescIncond><vDescCond>0.50</vDescCond></vDescCondIncond>
+    <trib><tribMun><tribISSQN>1</tribISSQN><tpRetISSQN>2</tpRetISSQN><pAliq>5.00</pAliq></tribMun>
+    <tribFed><vRetIRRF>1.00</vRetIRRF></tribFed><totTrib><indTotTrib>0</indTotTrib></totTrib></trib>`) };
+  const matching = xml.replace(dps.xml, sent.xml)
+    .replace("<vBC>10.00", "<vBC>9.00").replace("<vISSQN>0.50", "<vISSQN>0.45")
+    .replace("<vTotalRet>0.00", "<vTotalRet>1.45").replace("<vLiq>10.00", "<vLiq>7.05");
+  assert.deepEqual(await issueWithNfse(matching, accessKey, sent), {
+    kind: "confirmed", accessKey, number: "42", xml: matching,
+  });
+  assert.deepEqual(await issueWithNfse(matching.replace("<vLiq>7.05", "<vLiq>7.50"), accessKey, sent), reconcile);
+});
+
+test("CA-02 concilia quando o envelope contém folha ou atributo desconhecido", async () => {
+  for (const changed of [
+    envelopeXml.replace("<emit>", "<emit><outraInscricao>123</outraInscricao>"),
+    envelopeXml.replace("</valores>", "<vServ>999.00</vServ></valores>"),
+    envelopeXml.replace("</valores>", "<vCalcBM>1.00</vCalcBM></valores>"),
+    envelopeXml.replace("<nNFSe>", '<nNFSe origem="local">'),
+    envelopeXml.replace("<nNFSe>", '<nNFSe xmlns="urn:outro">'),
+    envelopeXml.replace("<emit>", "<emit>texto misto"),
+    envelopeXml + "<grupo><folha>valor</folha></grupo>",
+  ]) {
+    assert.deepEqual(await issueWithNfse(changed + xml.slice(envelopeXml.length)), reconcile);
+  }
 });
 
 function replyWithDps(returnedDps: string) {
