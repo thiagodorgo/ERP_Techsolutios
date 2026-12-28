@@ -24,6 +24,7 @@ import {
   adaptVehicleLookupResult,
 } from "./processes.adapter";
 import type {
+  EntrySuggestion,
   ChecklistRunSummaryItem,
   HoldProcessInput,
   ReenterProcessInput,
@@ -281,6 +282,16 @@ export async function getInspection(context: ProcessesApiContext, processId: str
     if (error instanceof ApiError && error.status === 404) return null;
     throw error;
   }
+}
+
+// F2 — o que o guincheiro respondeu no app. Só leitura: `suggestion: null` = não há vistoria concluída no app. Erros
+// sobem como ApiError, para a tela separar "sem acesso" de falha.
+export async function getEntrySuggestion(context: ProcessesApiContext, processId: string): Promise<EntrySuggestion | null> {
+  const response = await apiRequest<{ readonly data?: { readonly suggestion?: EntrySuggestion | null } }>(
+    `/impound-processes/${encodeURIComponent(processId)}/inspection/suggestion`,
+    context,
+  );
+  return response?.data?.suggestion ?? null;
 }
 
 // B-FECHA-RECEPCAO-TELA (F1b) — rascunho e conclusão da vistoria de recepção (`impound:inspect`; o servidor confere de

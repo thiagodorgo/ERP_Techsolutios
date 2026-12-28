@@ -1,5 +1,5 @@
 import { entryDateInputValue, entryDateToIso } from "./processes.adapter";
-import type { InspectionData, InspectionPhotoPositionDescriptor, InspectionPhotoStage, InspectionView, SignatureStatus } from "./processes.types";
+import type { EntrySuggestion, InspectionData, InspectionPhotoPositionDescriptor, InspectionPhotoStage, InspectionView, SignatureStatus } from "./processes.types";
 
 // B-FECHA-RECEPCAO-TELA (F1b) — regras puras do painel "Recepção do veículo". O servidor é a autoridade: aqui só se diz o
 // que falta (a mesma regra de `hasMinimumIntakeData` e das posições obrigatórias que ele devolve), o que mudou no
@@ -257,4 +257,54 @@ export const FIX_FIELD_MESSAGE = "Corrija o campo marcado para salvar o que falt
 /** Chave de reenvio da foto: a mesma em cada nova tentativa do MESMO arquivo escolhido. */
 export function newPhotoActionId(): string {
   return globalThis.crypto?.randomUUID?.() ?? `recepcao-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
+}
+
+// F2 — sugestões da vistoria do app. Pintura e objetos internos não têm item equivalente no app e ficam sem sugestão.
+const SUGGESTION_FIELDS = [
+  ["bodyworkState", "lataria"],
+  ["tiresState", "pneus"],
+  ["missingEquipment", "equipamentosAusentes"],
+  ["odometerKm", "hodometro"],
+  ["observations", "observacoes"],
+] as const;
+
+export type FieldSuggestion = {
+  /** O texto que o app respondeu, já no formato do campo. */
+  readonly value: string;
+  /** Por que não dá para copiar (não cabe, não é número); nada é cortado nem convertido às escondidas. */
+  readonly blocked: string | null;
+};
+
+export function fieldSuggestions(suggestion: EntrySuggestion): Readonly<Partial<Record<ReceptionField, FieldSuggestion>>> {
+  const result: Partial<Record<ReceptionField, FieldSuggestion>> = {};
+  for (const [key, source] of SUGGESTION_FIELDS) {
+    const raw = suggestion[source]?.trim();
+    if (!raw) continue;
+    const number = key === "odometerKm" ? parseOdometerInput(raw) : null;
+    const value = number === null ? raw : number.replace(".", ",");
+    const max = RECEPTION_FIELDS.find((field) => field.key === key)?.maxLength;
+    const blocked =
+      key === "odometerKm" && number === null
+        ? "Não é um número. Digite o hodômetro no campo."
+        : max && value.length > max
+          ? `Passa do limite do campo (${value.length} de ${max} letras). Digite um resumo.`
+          : null;
+    result[key] = { value, blocked };
+  }
+  return result;
+}
+
+/** O campo já diz o mesmo que o app? "45210" e "45210,0" são o mesmo hodômetro. */
+export function sameAsSuggestion(key: ReceptionField, current: string, suggested: string): boolean {
+  if (key === "odometerKm") {
+    const a = parseOdometerInput(current);
+    const b = parseOdometerInput(suggested);
+    if (a !== null && b !== null) return Number(a) === Number(b);
+  }
+  return current.trim() === suggested.trim();
+}
+
+/** Campos vazios que "usar todas" preenche. Campo preenchido nunca entra. */
+export function emptyFieldsWithSuggestion(values: ReceptionValues, suggestions: Readonly<Partial<Record<ReceptionField, FieldSuggestion>>>): ReceptionField[] {
+  return RECEPTION_FIELDS.map((field) => field.key).filter((key) => !values[key].trim() && suggestions[key] !== undefined && !suggestions[key]?.blocked);
 }
