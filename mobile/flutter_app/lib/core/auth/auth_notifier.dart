@@ -20,6 +20,7 @@ import 'auth_token_storage.dart';
 import 'mobile_principal.dart';
 import 'listen_sessions.dart';
 import 'pending_revocations.dart';
+import 'personal_data_completion_client.dart';
 import 'session_http_client.dart';
 import 'session_renewal.dart';
 
@@ -46,6 +47,13 @@ final authRepositoryProvider = Provider<AuthRepository>((ref) {
 final tenantSwitchClientProvider = Provider<Dio Function()>((ref) {
   return () => sessionHttpClient(ref, ref.read(authenticatedApiConfigProvider));
 });
+
+/// O PATCH de complementação aceita o token da própria sessão restrita.
+final personalDataTransportProvider = Provider<Dio Function(ApiConfig)>(
+  (ref) => createExpenseHttpClient,
+);
+
+enum PersonalDataSaveStatus { superseded, partial, completed }
 
 final authStateProvider = AsyncNotifierProvider<AuthNotifier, AuthState>(
   AuthNotifier.new,
@@ -229,6 +237,92 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
       await repo.commitRefreshed(session);
     } catch (error) {
       _reportLocalFailure(error);
+    }
+  }
+
+  Future<PersonalDataSaveStatus> savePersonalData({
+    String? cpf,
+    String? phone,
+    String? name,
+    String? email,
+  }) async {
+    final session = state.asData?.value.session;
+    if (session == null || session.mustChangePassword) {
+      return PersonalDataSaveStatus.superseded;
+    }
+    final requestEpoch = _epoch;
+    final requestToken = session.tokens.accessToken;
+    bool isCurrentRequest() =>
+        ref.mounted &&
+        _epoch == requestEpoch &&
+        state.asData?.value.session?.tokens.accessToken == requestToken;
+
+    // O token é capturado antes do envio, mesmo se o transporte agendar o
+    // pedido para depois de uma troca de conta.
+    final transport = ref.read(personalDataTransportProvider)(
+      ApiConfig(accessToken: requestToken),
+    );
+    final PersonalDataSaveResult result;
+    try {
+      result = await PersonalDataCompletionClient(
+        transport,
+      ).save(cpf: cpf, phone: phone, name: name, email: email);
+    } catch (_) {
+      if (!isCurrentRequest()) return PersonalDataSaveStatus.superseded;
+      rethrow;
+    } finally {
+      transport.close();
+    }
+
+    final release = await _enterSessionLock();
+    try {
+      if (!isCurrentRequest()) return PersonalDataSaveStatus.superseded;
+
+      final liveSession = state.requireValue.session!;
+      final progress = result.progress;
+      final completed = result is PersonalDataCompleted;
+      final status = PersonalDataStatus(
+        missingFields: progress.missingFields,
+        deadline: progress.deadline,
+        blocked:
+            progress.blocked ||
+            (!completed && liveSession.personalData?.blocked == true),
+      );
+      var next = liveSession.withPersonalData(status);
+      if (result case PersonalDataCompleted(session: final issued)) {
+        next = AuthSession(
+          tokens: AuthTokens(
+            accessToken: issued.accessToken,
+            expiresAt: DateTime.now().toUtc().add(
+              Duration(seconds: issued.expiresIn),
+            ),
+            refreshToken: liveSession.tokens.refreshToken,
+          ),
+          user: AuthUser(
+            sub: liveSession.user.sub,
+            email: liveSession.user.email,
+            tenantId: liveSession.user.tenantId,
+            tenantRole: issued.roles.firstOrNull ?? 'tenant_member',
+            tenantRoles: issued.roles,
+            permissions: issued.permissions,
+            scope: liveSession.user.scope,
+          ),
+          mustChangePassword: issued.mustChangePassword,
+          sessionNonce: liveSession.sessionNonce,
+          personalData: status,
+        );
+      }
+      await _savePersonalDataStatus(ref.read(authRepositoryProvider), next);
+      if (!isCurrentRequest()) return PersonalDataSaveStatus.superseded;
+      if (completed || status.blocked != liveSession.personalData?.blocked) {
+        _bumpEpoch();
+      }
+      state = AsyncData(AuthState.forSession(next));
+      return completed
+          ? PersonalDataSaveStatus.completed
+          : PersonalDataSaveStatus.partial;
+    } finally {
+      release();
     }
   }
 
