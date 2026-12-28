@@ -136,12 +136,12 @@ export function FiltersButton({ open, onToggle }: { readonly open: boolean; read
 }
 
 /** Card do Filtrar (modelo: card de filtros da Auditoria): data considerada, início e fim do período. */
-export function ReportFilterCard(props: { readonly id: string; readonly period: ReportPeriod; readonly dateTypes: readonly string[]; readonly lockedByGroup?: boolean; readonly onPeriod?: (period: ReportPeriod) => void; readonly onClearAll?: () => void; readonly canClear: boolean }) {
+export function ReportFilterCard(props: { readonly children?: React.ReactNode; readonly id: string; readonly period: ReportPeriod; readonly dateTypes: readonly string[]; readonly lockedByGroup?: boolean; readonly onPeriod?: (period: ReportPeriod) => void; readonly onClearAll?: () => void; readonly canClear: boolean }) {
   const { period } = props;
   const setRange = (from: string, to: string) => { if (from && to && from <= to) props.onPeriod?.({ ...period, preset: "custom", from, to }); };
   return (
     <div className="pat-filter-card" id="rel-filtros" data-filter-card={props.id} role="group" aria-label="Filtros do relatório">
-      <div className="pat-filter-grid">
+      <div className="pat-filter-grid" style={props.children ? { gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))" } : undefined}>
         <div className="pat-filter-field">
           <label htmlFor={`${props.id}-data`}>Data considerada</label>
           <select id={`${props.id}-data`} value={period.dateType} disabled={props.lockedByGroup} title={props.lockedByGroup ? "O bloco escolhido já define a data. Tire o bloco para escolher outra." : undefined} onChange={(event) => props.onPeriod?.({ ...period, dateType: event.target.value })}>
@@ -156,7 +156,7 @@ export function ReportFilterCard(props: { readonly id: string; readonly period: 
           <label htmlFor={`${props.id}-ate`}>Até</label>
           <input id={`${props.id}-ate`} type="date" value={period.to} min={period.from} onChange={(event) => setRange(period.from, event.target.value)} />
         </div>
-        <div />
+        {props.children ?? <div />}
         <button type="button" className="pat-btn" disabled={!props.canClear} onClick={props.onClearAll}>Limpar filtros</button>
       </div>
     </div>

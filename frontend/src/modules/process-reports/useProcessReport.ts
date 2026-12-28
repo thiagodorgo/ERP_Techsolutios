@@ -8,20 +8,23 @@ export function useProcessMovements(filters: ProcessMovementFilters) {
   return useReport<ProcessMovementsReport>(() => fetchProcessMovements(filters), filters);
 }
 
-export function useRemovals(filters: RemovalFilters) {
-  return useReport<RemovalsReport>(() => fetchRemovals(filters), filters);
+/** `scope` é o recorte (pátio e órgão): ao mudar, a lista do recorte anterior sai na hora e nunca aparece como a do novo. */
+export function useRemovals(filters: RemovalFilters, scope = "") {
+  return useReport<RemovalsReport>(() => fetchRemovals(filters), filters, scope);
 }
 
 // Dados desatualizados (§7) = há uma lista na tela e a última atualização falhou. Resposta descartada por uma busca mais
 // nova NÃO é desatualização (a mais nova vai chegar), e erro ou acesso não permitido nunca vêm com a faixa (achado S2).
-function useReport<T extends { readonly items: readonly unknown[] }>(load: () => Promise<T>, dependency: unknown) {
+function useReport<T extends { readonly items: readonly unknown[] }>(load: () => Promise<T>, dependency: unknown, scope = "") {
   const sequence = useRef(0);
   const hasData = useRef(false);
+  const heldScope = useRef(scope);
   const [data, setData] = useState<T | null>(null);
   const [status, setStatus] = useState<ProcessReportStatus>("loading");
   const [stale, setStale] = useState(false);
   const refresh = useCallback(async () => {
     const current = ++sequence.current;
+    if (heldScope.current !== scope) { heldScope.current = scope; hasData.current = false; setData(null); setStale(false); }
     if (!hasData.current) setStatus("loading");
     try {
       const next = await load();
@@ -37,7 +40,7 @@ function useReport<T extends { readonly items: readonly unknown[] }>(load: () =>
       else { setStatus("error"); setStale(false); }
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [dependency]);
+  }, [dependency, scope]);
   useEffect(() => { void refresh(); return () => { sequence.current += 1; }; }, [refresh]);
   return { data, status, stale, refresh };
 }

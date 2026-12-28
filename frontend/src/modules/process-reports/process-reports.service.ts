@@ -61,6 +61,19 @@ export async function fetchRemovals(filters: RemovalFilters): Promise<RemovalsRe
 
 export function fetchScopes(): Promise<unknown> { return apiRequest(PROCESS_REPORT_API.scopes); }
 
+export type ReportScopeChoice = { readonly id: string; readonly label: string };
+export type ReportScopeChoices = { readonly yards: readonly ReportScopeChoice[]; readonly authorities: readonly ReportScopeChoice[] };
+
+/** Pátios e órgãos que o servidor libera para este usuário. Forma inesperada é falha, nunca "nenhum órgão". */
+export async function fetchScopeChoices(): Promise<ReportScopeChoices> {
+  const envelope = await fetchScopes() as { readonly data?: { readonly yards?: unknown; readonly authorities?: unknown } } | null;
+  const read = (value: unknown) => {
+    if (!Array.isArray(value)) throw new Error("invalid_report_scopes_response");
+    return value.flatMap((item: { readonly id?: unknown; readonly label?: unknown } | null) => (typeof item?.id === "string" && typeof item.label === "string" ? [{ id: item.id, label: item.label }] : []));
+  };
+  return { yards: read(envelope?.data?.yards), authorities: read(envelope?.data?.authorities) };
+}
+
 /** A rota de exportação responde 202 `{ data: { status: "queued", export_job_id } }` quando o arquivo vai para a fila. */
 export function readExportJobId(input: unknown): string | null {
   const envelope = input !== null && typeof input === "object" ? input as Record<string, unknown> : null;

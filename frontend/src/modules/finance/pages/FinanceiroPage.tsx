@@ -25,6 +25,8 @@ import type { EntriesAggregateQuery, FinancialEntry } from "../entries/financial
 import { useEntriesAggregate } from "../entries/useEntriesAggregate";
 import { FinancialArchivePage } from "../financial-archive/FinancialArchivePage";
 import { FINANCIAL_ARCHIVE_PERMISSIONS } from "../financial-archive/financial-archive.service";
+import { ProjectedCashFlowPage } from "../projected-cash-flow/ProjectedCashFlowPage";
+import { PROJECTED_CASH_FLOW_PERMISSIONS } from "../projected-cash-flow/projected-cash-flow.service";
 import { formatMoneyInput, parseMoneyInput, reconcilePayloadFor, useFinanceActions } from "../entries/useFinanceActions";
 import { useFinancialEntries } from "../entries/useFinancialEntries";
 import { useReconciliationPolicy } from "../entries/useReconciliationPolicy";
@@ -77,6 +79,7 @@ export function FinanceiroPage() {
   if (tab === "contas") return <AccountsPage />;
   if (tab === "extrato") return <AccountStatementPage />;
   if (tab === "arquivo") return <FinancialArchivePage />;
+  if (tab === "projecao") return <ProjectedCashFlowPage />;
   return (
     <YardStampsEntryProvider>
       <FinanceiroTabs />
@@ -456,6 +459,7 @@ function FinanceiroTabs() {
     ...(access.readEntries && canReadTitle("receivable") ? [{ to: "/finance?aba=recebidos", label: "Recebidos" }] : []),
     ...(access.readEntries && canReadTitle("payable") ? [{ to: "/finance?aba=pagos", label: "Pagos" }] : []),
     ...(access.readAccounts ? [{ to: "/finance?aba=contas", label: "Contas" }] : []),
+    ...(PROJECTED_CASH_FLOW_PERMISSIONS.every((permission) => can(permission)) ? [{ to: "/finance?aba=projecao", label: "Fluxo projetado" }] : []),
     ...(FINANCIAL_ARCHIVE_PERMISSIONS.every((permission) => can(permission)) ? [{ to: "/finance?aba=arquivo", label: "Financeiro antigo" }] : []),
   ];
   const model: FinanceiroViewModel = {
