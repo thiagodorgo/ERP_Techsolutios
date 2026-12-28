@@ -30,6 +30,9 @@ import { SupplierService } from "../src/modules/suppliers/supplier.service.js";
 import { SupplierError, type SupplierActorContext } from "../src/modules/suppliers/supplier.types.js";
 
 import { RlsUserAccessScopeRepository } from "../src/modules/core-saas/repositories/user-access-scope.repository.js";
+import { RlsPrismaPurchaseOrderRepository } from "../src/modules/purchase-orders/purchase-order-prisma.repository.js";
+import { PurchaseOrderService, createPurchaseOrderSupplierResolver } from "../src/modules/purchase-orders/purchase-order.service.js";
+import { PurchaseOrderError } from "../src/modules/purchase-orders/purchase-order.types.js";
 import { RlsPrismaPurchaseQuoteRepository } from "../src/modules/purchase-quotes/purchase-quote-prisma.repository.js";
 import {
   PurchaseQuoteService,
@@ -257,6 +260,116 @@ if (!connectionString) {
     error instanceof PurchaseQuoteError && error.statusCode === status && (reason === undefined || error.reason === reason);
   const shape = (error: unknown) =>
     JSON.stringify([(error as PurchaseQuoteError).statusCode, (error as PurchaseQuoteError).code, (error as PurchaseQuoteError).reason, (error as Error).message]);
+
+  async function orderWorld() {
+    const w = await world();
+    const supplier = await w.suppliers.create(w.org, completeSupplier(w.branch, { name: "Fornecedor R7" }));
+    const yardId = await w.yard("Compras");
+    const repository = new RlsPrismaApprovalRepository(role!.client);
+    const approvals = new ApprovalService(repository, undefined, LEITURA_DA_EMPRESA_INTEIRA);
+    const orders = new PurchaseOrderService(new RlsPrismaPurchaseOrderRepository(role!.client), {
+      resolveSupplier: createPurchaseOrderSupplierResolver(async () => w.suppliers),
+      accessScopes: new RlsUserAccessScopeRepository(role!.client),
+      resolveApprovals: async () => approvals,
+    });
+    const actor = async (grants: Grant[], roleName: "tenant_admin" | "manager" | "finance" = "manager") => {
+      const user = await w.user(grants);
+      return {
+        tenantId: user.tenantId, userId: user.userId, roles: [roleName] as const,
+        permissions: ["purchase_orders:read", "purchase_orders:create", "purchase_orders:update", "purchase_orders:approve"] as const,
+      };
+    };
+    const purchase = (value: string | number = "10.00") => ({
+      supplier_id: supplier.id, yard_id: yardId, title: "Filtro", items: [
+        { description: "Filtro", quantity: "2", unit_value: value },
+      ],
+    });
+    return { ...w, yardId, orders, approvals, actor, purchase };
+  }
+
+  const organization: Grant[] = [{ type: "ORGANIZATION", resourceId: null }];
+
+  test("R7-T1-db · pedido preserva pedido, itens e aprovação nas recusas ao criador", async () => {
+    const w = await orderWorld();
+    const creator = await w.actor(organization, "tenant_admin");
+    const sender = await w.actor(organization);
+    const approver = await w.actor(organization, "finance");
+    const draft = await w.orders.create(creator, w.purchase());
+    const submitted = await w.orders.update(sender, draft.id, { status: "submitted" });
+    const approvalId = submitted.approval_id;
+    assert.ok(approvalId);
+    const snapshot = () => Promise.all([
+      admin.purchaseOrder.findUniqueOrThrow({ where: { id: draft.id }, include: { items: { orderBy: { position: "asc" } } } }),
+      admin.operationalApproval.findUniqueOrThrow({ where: { id: approvalId } }),
+    ]);
+    const before = await snapshot();
+    assert.equal(before[0].requested_by, creator.userId);
+    assert.equal(before[0].status, "submitted");
+    assert.equal(before[1].requested_by_user_id, sender.userId);
+    assert.equal(before[1].status, "pending_approval");
+    const denied = { statusCode: 403, code: "APPROVAL_SELF_DECISION", reason: "self_decision" };
+    for (const decide of [
+      () => w.orders.approve(creator, draft.id, {}),
+      () => w.orders.reject(creator, draft.id, { reason: "Rever compra" }),
+      () => w.approvals.approve(creator, approvalId, {}),
+      () => w.approvals.reject(creator, approvalId, { reason: "Rever compra" }),
+    ]) {
+      await assert.rejects(decide, denied);
+      assert.deepEqual(await snapshot(), before);
+    }
+    const audit = await admin.auditLog.findMany({
+      where: { tenant_id: w.tenantId, entity: "purchase_order", entity_id: draft.id },
+    });
+    assert.deepEqual(audit.map((row) => row.action).sort(), [
+      "approval.requested", ...Array<string>(4).fill("approval.self_decision_denied"),
+    ]);
+    const refusals = audit.filter((row) => row.action === "approval.self_decision_denied");
+    assert.deepEqual(refusals.map((row) => row.actor_user_id), Array<string>(4).fill(creator.userId));
+    assert.deepEqual(refusals.map((row) => {
+      const metadata = row.metadata as Record<string, unknown>;
+      assert.equal(metadata.approvalId, approvalId);
+      assert.equal(metadata.reason, "self_decision");
+      assert.equal(metadata.outcome, "denied");
+      return metadata.decision;
+    }).sort(), ["approved", "approved", "rejected", "rejected"]);
+    assert.equal((await w.orders.approve(approver, draft.id, {})).status, "approved");
+    assert.equal((await snapshot())[1].decided_by_user_id, approver.userId);
+  });
+
+  test("R7-T5-db · validação monetária e leitura de pedidos respeitam pátio e organização", async () => {
+    const w = await orderWorld();
+    const other = await orderWorld();
+    const buyer = await w.actor(organization);
+    const allowed = await w.actor([{ type: "YARD", resourceId: w.yardId }]);
+    const outside = await w.actor([{ type: "YARD", resourceId: await w.yard("Outro") }]);
+    const otherBuyer = await other.actor(organization);
+    const snapshot = () => Promise.all([
+      admin.purchaseOrder.findMany({ where: { tenant_id: w.tenantId }, orderBy: { id: "asc" } }),
+      admin.purchaseOrderItem.findMany({ where: { tenant_id: w.tenantId }, orderBy: { id: "asc" } }),
+    ]);
+    const empty = await snapshot();
+    assert.deepEqual(empty, [[], []]);
+    await assert.rejects(() => w.orders.create(buyer, w.purchase(10)), {
+      statusCode: 422, reason: "money_must_be_string",
+    });
+    assert.deepEqual(await snapshot(), empty);
+
+    const draft = await w.orders.create(buyer, w.purchase());
+    const own = await other.orders.create(otherBuyer, other.purchase());
+    const stored = await snapshot();
+    assert.equal(stored[1][0]?.unit_value.toFixed(2), "10.00");
+    assert.equal((await w.orders.get(allowed, draft.id)).id, draft.id);
+    assert.deepEqual((await w.orders.list(allowed, {})).items.map(({ id }) => id), [draft.id]);
+    assert.deepEqual((await w.orders.list(outside, {})).items, []);
+    assert.deepEqual((await w.orders.list(otherBuyer, {})).items.map(({ id }) => id), [own.id]);
+    for (const actor of [outside, otherBuyer]) {
+      await assert.rejects(
+        () => w.orders.get(actor, draft.id),
+        (error: unknown) => error instanceof PurchaseOrderError && error.statusCode === 404 && error.reason === "not_found",
+      );
+    }
+    assert.deepEqual(await snapshot(), stored);
+  });
 
   test("[CA-09] rotas de cotação e pedido isolam organização e pátio com 404", async () => {
     const [a, b, c] = [await quoteWorld(), await quoteWorld(), await quoteWorld()];
@@ -690,7 +803,8 @@ async function cleanup(admin: PrismaClient, tenantIds: readonly string[]): Promi
   await admin.$transaction(async (tx) => {
     await tx.$executeRaw`SET LOCAL session_replication_role = 'replica'`;
     for (const table of [
-      "audit_logs", "purchase_quote_share_access", "purchase_quote_items", "purchase_quotes", "operational_approvals", "inventory_items",
+      "audit_logs", "purchase_quote_share_access", "purchase_quote_items", "purchase_quotes",
+      "purchase_order_items", "purchase_orders", "operational_approvals", "inventory_items",
       "maintenance_orders", "vehicles", "supplier_access_scopes", "suppliers",
       "user_access_scopes", "yards", "branches", "users",
     ]) {

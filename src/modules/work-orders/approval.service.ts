@@ -153,16 +153,16 @@ export class ApprovalService {
     // A comparação é por `requestedByUserId` (o agregado já o carrega — approval.types.ts). Nenhum campo
     // novo, nenhuma migração.
     if (actor.userId === current.requestedByUserId) {
-      // B-APROVACOES-DURAVEIS — a recusa é gravada ANTES do 403 (em banco, 1 linha durável em audit_logs). Se a gravação
-      // falhar, o erro propaga: a resposta é erro, nunca aceite.
-      await this.repository.recordDenied({ approval: current, actorUserId: actor.userId, decision: input.decision }, context); // B-APROV:trilha-recusa
+      return this.denySelfDecision(current, input, context);
+    }
 
-      throw new ApprovalError(
-        403,
-        "APPROVAL_SELF_DECISION",
-        "self_decision",
-        "The requester cannot decide their own approval.",
-      );
+    // R7 — o envio pode ter sido feito por outra pessoa. A autoria vem do registro original da compra.
+    if (current.entityType === "purchase_order" || current.entityType === "purchase_quote") {
+      const creatorUserId = await this.repository.findEntityCreator(current.tenantId, current.entityType, current.entityId);
+      if (creatorUserId === null) throw approvalNotFoundError();
+      if (actor.userId === creatorUserId) {
+        return this.denySelfDecision(current, input, context);
+      }
     }
 
     // B-FROTA-COMPRAS (c), EMENDA 18/12 (CA-04b, P1) — o pedido de compra gera contas a pagar: só o papel `finance` OU o
@@ -207,6 +207,16 @@ export class ApprovalService {
 
     await this.notifyDecision(approval);
     return approval;
+  }
+
+  private async denySelfDecision(
+    approval: OperationalApproval,
+    input: DecideOperationalApprovalInput,
+    context?: ApprovalAuditContext,
+  ): Promise<never> {
+    // A recusa é gravada antes do 403. Uma falha na trilha propaga o erro de gravação.
+    await this.repository.recordDenied({ approval, actorUserId: input.actorUserId, decision: input.decision }, context); // B-APROV:trilha-recusa
+    throw new ApprovalError(403, "APPROVAL_SELF_DECISION", "self_decision", "The requester cannot decide their own approval.");
   }
 
   private async notifyDecision(approval: OperationalApproval): Promise<void> {
