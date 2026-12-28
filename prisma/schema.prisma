@@ -3853,6 +3853,7 @@ model TenantFiscalSetting {
   economic_group           EconomicGroup?        @relation(fields: [economic_group_id], references: [id], onDelete: Restrict, map: "tenant_fiscal_settings_group_id_fkey")
   superseded_setting       TenantFiscalSetting?  @relation("TenantFiscalSettingHistory", fields: [tenant_id, supersedes_setting_id], references: [tenant_id, id], onDelete: Restrict, map: "tenant_fiscal_settings_tenant_supersedes_fkey")
   replacement_settings     TenantFiscalSetting[] @relation("TenantFiscalSettingHistory")
+  cte_profiles             FiscalCteProfile[]
 
   @@unique([tenant_id, id])
   @@index([tenant_id, scope_type, status, effective_from], map: "tenant_fiscal_settings_tenant_scope_status_effective_idx")
@@ -3860,6 +3861,28 @@ model TenantFiscalSetting {
     fiscal_documents         FiscalDocument[]
 
   @@map("tenant_fiscal_settings")
+}
+
+// B-LEG-M07-03 Y3 — cadastro estadual versionado; nesta fase toda versão é DRAFT.
+model FiscalCteProfile {
+  id                String              @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id         String              @db.Uuid
+  issuer_setting_id String              @db.Uuid
+  version           Int
+  status            String              @default("DRAFT")
+  model             Int
+  uf                String
+  cfop              String
+  nature            String
+  series            String
+  environment       String
+  source_ref        String
+  created_by        String              @db.Uuid
+  created_at        DateTime            @default(now()) @db.Timestamptz(6)
+  issuer_setting    TenantFiscalSetting @relation(fields: [tenant_id, issuer_setting_id], references: [tenant_id, id], onDelete: Restrict, onUpdate: Restrict, map: "fiscal_cte_profiles_issuer_fkey")
+
+  @@unique([tenant_id, version], map: "fiscal_cte_profiles_tenant_version_key")
+  @@map("fiscal_cte_profiles")
 }
 
 model FiscalDpsSequence {
