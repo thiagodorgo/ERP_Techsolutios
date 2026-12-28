@@ -46,11 +46,15 @@ export class PrismaLegacyUserReconciliationRepository {
   persist(tenantId: string, input: PersistLegacyUserDecisionInput): Promise<LegacyUserReconciliation | CutoverUserResult | null> {
     assertLegacyArchiveProjection("usuarios", input.decision.historicalPayload);
     return withTenantRls(this.client, tenantId, async (tx) => {
+      // Serializa origens e aliases da mesma organização, inclusive quando ainda não há linha para travar.
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`legacy_user_review:${tenantId}`}, 0))`;
       const cutover = await isCutoverBatch(tx, tenantId, input.importBatchId);
       const existing = await tx.legacyUserReconciliation.findFirst({
         where: { tenant_id: tenantId, source_system: LEGACY_ARCHIVE_SOURCE_SYSTEM, source_table: "usuarios", source_key: input.decision.sourceKey },
       });
       if (cutover) return persistCutoverUser(tx, tenantId, input, existing);
+      const review = await findBlockingUserReview(tx, tenantId, input);
+      if (review) return review;
       // O M11 reaproveita apenas a chave de uma virada antiga sem usuário vinculado.
       if (existing && (existing.user_id !== null || !(await isCutoverBatch(tx, tenantId, existing.import_batch_id)))) return existing;
 
@@ -115,10 +119,14 @@ async function persistCutoverUser(
     where: { tenant_id: tenantId, id: receiptId, action: CUTOVER_DECISION_ACTION },
     select: { metadata: true },
   });
-  if (receipt) {
-    const saved = cutoverReceipt.parse(receipt.metadata);
-    if (saved.fingerprint !== fingerprint) throw new Error("legacy_user_cutover_replay_divergence");
-    return saved.result;
+  const saved = receipt ? cutoverReceipt.parse(receipt.metadata) : null;
+  if (saved && saved.fingerprint !== fingerprint) throw new Error("legacy_user_cutover_replay_divergence");
+
+  const review = await findBlockingUserReview(tx, tenantId, input);
+  if (review) return review;
+  if (saved) return saved.result;
+  if (reconciliation?.status === "authority_review") {
+    return authorityReviewResult(reconciliation.import_batch_id, reconciliation.reason);
   }
 
   const mapOrigin = {
@@ -306,6 +314,56 @@ function cutoverHoldKey(tenantId: string, input: PersistLegacyUserDecisionInput)
   } as const;
 }
 
+async function findBlockingUserReview(
+  tx: Prisma.TransactionClient,
+  tenantId: string,
+  input: PersistLegacyUserDecisionInput,
+): Promise<CutoverUserResult | null> {
+  const { sourceKey, normalizedEmail, historicalPayload } = input.decision;
+  const sourceRef = cutoverHoldKey(tenantId, input).source_key_ref;
+  const userCode = String(historicalPayload.us_cod ?? "").trim() || null;
+  const reviews = await tx.$queryRaw<Array<{ import_batch_id: string; reason: string }>>`
+    WITH origin_maps AS (
+      SELECT m.source_key, m.target_id, u.document_key
+      FROM legacy_record_maps m
+      LEFT JOIN users u ON u.tenant_id = m.tenant_id AND u.id = m.target_id
+      WHERE m.tenant_id = ${tenantId}::uuid AND m.source_system = ${LEGACY_ARCHIVE_SOURCE_SYSTEM}
+        AND m.source_table = 'usuarios' AND m.target_model = 'User'
+    ), related_origins AS (
+      SELECT h.source_key FROM historical_records h
+      WHERE h.tenant_id = ${tenantId}::uuid AND h.source_system = ${LEGACY_ARCHIVE_SOURCE_SYSTEM}
+        AND h.source_table = 'usuarios'
+        AND (lower(btrim(h.payload->>'us_email')) = ${normalizedEmail}
+          OR btrim(h.payload->>'us_cod') = ${userCode})
+      UNION
+      SELECT related.source_key
+      FROM origin_maps current_map
+      JOIN origin_maps related ON related.target_id = current_map.target_id
+        OR related.document_key = current_map.document_key
+      WHERE current_map.source_key = ${sourceKey}
+    )
+    SELECT i.import_batch_id, i.reason
+    FROM legacy_import_issues i
+    WHERE i.tenant_id = ${tenantId}::uuid AND i.source_table = 'usuarios'
+      AND i.issue_code = 'hold_missing_criteria' AND i.severity = 'review'
+      AND (i.state <> 'resolved' OR NOT EXISTS (
+        SELECT 1 FROM audit_logs a
+        WHERE a.tenant_id = i.tenant_id AND a.entity = 'legacy_import_issue' AND a.entity_id = i.id::text
+          AND a.action = 'legacy_import.issue.decided' AND a.actor_user_id = i.resolved_by
+          AND a.metadata->>'next_state' = 'resolved'
+      ))
+      AND string_to_array(i.reason, ';') && ARRAY['authority_without_recent_proof', 'authority_requires_individual_review']
+      AND (i.source_key_ref = ${sourceRef} OR i.source_key_ref IN (
+        SELECT encode(sha256(convert_to(${LEGACY_ARCHIVE_SOURCE_SYSTEM}::text || chr(10) || 'usuarios' || chr(10) || source_key, 'UTF8')), 'hex')
+        FROM related_origins
+      ))
+    ORDER BY i.created_at, i.id
+    FOR UPDATE OF i
+  `;
+  const review = reviews[0];
+  return review ? authorityReviewResult(review.import_batch_id, review.reason) : null;
+}
+
 async function closeCutoverHolds(
   tx: Prisma.TransactionClient,
   tenantId: string,
@@ -321,6 +379,12 @@ async function closeCutoverHolds(
       source_key_ref: key.source_key_ref,
       issue_code: key.issue_code,
       state: "open",
+      NOT: {
+        OR: [
+          { reason: { contains: "authority_without_recent_proof" } },
+          { reason: { contains: "authority_requires_individual_review" } },
+        ],
+      },
     },
     data: {
       state: "resolved",

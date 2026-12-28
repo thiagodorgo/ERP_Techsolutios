@@ -88,6 +88,7 @@ for (const scenario of cases) {
     const maps: string[] = [];
     const tx = {
       $executeRaw: async () => 0,
+      $queryRaw: async () => [],
       auditLog: cutoverAuditStore().delegate,
       legacyImportBatch: {
         findUnique: async () => ({ target_yard_legacy_id: "target" in scenario ? scenario.target : "7", dry_run: false }),
@@ -143,6 +144,11 @@ const batchSequences = [
 
 type StoredIssue = Prisma.LegacyImportIssueUncheckedCreateInput & { id: string; state: string };
 
+function isAuthorityReason(reason: string) {
+  return reason.split(";").some((part) =>
+    part === "authority_without_recent_proof" || part === "authority_requires_individual_review");
+}
+
 function reconciliationStore(emailOwnerId?: string) {
   let savedDecision: Prisma.LegacyUserReconciliationUncheckedCreateInput | undefined;
   let reconciliationUpdates = 0;
@@ -152,8 +158,27 @@ function reconciliationStore(emailOwnerId?: string) {
   const mapRows: Prisma.LegacyRecordMapUncheckedCreateInput[] = [];
   const audit = cutoverAuditStore();
   let mappedUserId: string | undefined;
+  const archived = new Map<string, Prisma.InputJsonValue>();
   const tx = {
     $executeRaw: async () => 0,
+    $queryRaw: async (_query: TemplateStringsArray, organization: string, _system: string, archiveTenant: string, _archiveSystem: string,
+      email: string | null, code: string | null, sourceKey: string, issueTenant: string, sourceRef: string) => {
+      assert.equal(organization, tenantId);
+      assert.equal(issueTenant, tenantId);
+      assert.equal(archiveTenant, tenantId);
+      const matching = new Set([sourceRef]);
+      const linkedIds = new Set(mapRows.filter((row) => row.source_key === sourceKey && row.target_model === "User").map((row) => row.target_id));
+      const addOrigin = (key: string) => matching.add(legacyIssueKeyRef(LEGACY_ARCHIVE_SOURCE_SYSTEM, "usuarios", key));
+      for (const [key, payload] of archived) {
+        const fields = payload as Record<string, unknown>;
+        if ((email && fields.us_email === email) || (code && fields.us_cod === code)) addOrigin(key);
+      }
+      for (const row of mapRows) {
+        if (row.target_model === "User" && linkedIds.has(row.target_id)) addOrigin(row.source_key);
+      }
+      return issues.filter((issue) => issue.tenant_id === issueTenant && matching.has(issue.source_key_ref)
+        && (issue.state !== "resolved" || issue.resolved_by !== "reviewer") && isAuthorityReason(issue.reason));
+    },
     auditLog: audit.delegate,
     legacyImportBatch: {
       findUnique: async ({ where }: Prisma.LegacyImportBatchFindUniqueArgs) => ({
@@ -184,7 +209,12 @@ function reconciliationStore(emailOwnerId?: string) {
         return savedDecision;
       },
     },
-    historicalRecord: { upsert: async () => ({ id: "historical" }) },
+    historicalRecord: {
+      upsert: async ({ create }: Prisma.HistoricalRecordUpsertArgs) => {
+        if (!archived.has(create.source_key)) archived.set(create.source_key, create.payload as Prisma.InputJsonValue);
+        return { id: "historical" };
+      },
+    },
     user: {
       findUnique: async ({ where }: Prisma.UserFindUniqueArgs) => {
         const id = where.tenant_id_id?.id;
@@ -225,7 +255,7 @@ function reconciliationStore(emailOwnerId?: string) {
       },
       updateMany: async ({ where, data }: Prisma.LegacyImportIssueUpdateManyArgs) => {
         const matching = issues.filter((issue) => where && Object.entries(where).every(([key, value]) =>
-          issue[key as keyof StoredIssue] === value));
+          key === "NOT" ? !isAuthorityReason(issue.reason) : issue[key as keyof StoredIssue] === value));
         for (const issue of matching) Object.assign(issue, data);
         return { count: matching.length };
       },
@@ -494,7 +524,17 @@ for (const m11 of m11Cases) {
             }
             const { id, input } = step;
             const saved = await store.persist(id, input);
-            if (id === "common") {
+            const openReview = [...expectedIssues.values()].find(({ row, state }) =>
+              state === "open" && isAuthorityReason(row[5]));
+            if (openReview) {
+              assert.deepEqual(saved, {
+                import_batch_id: openReview.row[0],
+                status: "authority_review",
+                reason: openReview.row[5],
+                next_action: "review_authority_individually",
+                user_id: null,
+              });
+            } else if (id === "common") {
               assert.deepEqual(saved, isolatedM11, "M11 deve decidir como na execução isolada");
               expectedM11 = isolatedM11;
               if (isolatedM11?.user_id) {
@@ -503,6 +543,11 @@ for (const m11 of m11Cases) {
               }
             } else if (cutoverResults.has(id)) {
               assert.deepEqual(saved, cutoverResults.get(id), "replay retorna a decisão original sem alterar a espera");
+            } else if (expectedM11?.status === "authority_review") {
+              assert.equal(saved?.status, "authority_review");
+              assert.equal(saved?.reason, expectedM11.reason);
+              assert.equal(saved?.import_batch_id, "common");
+              assert.equal(saved?.user_id, null);
             } else {
               const authority = "authority" in step && step.authority;
               const previous = expectedIssues.get(id);
@@ -706,3 +751,68 @@ test("J1-2 · classificação × mapa: colisão, vínculo direto e espera anteri
     assert.deepEqual(decideCutoverUser({ ...input, ...overrides }), expected, name);
   }
 });
+
+test("J1-2: uma revisão individual aberta acompanha a origem para outro lote", async () => {
+  const store = reconciliationStore();
+  const source = decision({});
+  const authority = { ...source, status: "authority_review" as const, reason: "authority_without_recent_proof" };
+  const prior = await store.persist("yard-a", authority);
+  const issues = structuredClone(store.issues);
+
+  assert.deepEqual(await store.persist("yard-b", source), prior);
+  assert.deepEqual(store.issues, issues);
+  assert.deepEqual(store.users, []);
+  assert.deepEqual(store.maps, ["HistoricalRecord"]);
+});
+
+for (const prior of ["nenhuma", "aberta", "aprovada", "recusada", "encerrada pela carga", "colisão", "espera comum"] as const) {
+  for (const status of LEGACY_USER_RECONCILIATION_STATUSES) {
+    for (const lot of ["yard-a", "yard-b"]) {
+      test(`J1-2 · decisão humana: ${prior} × ${status} × ${lot}`, async () => {
+        const store = reconciliationStore(prior === "colisão" ? "current-user" : undefined);
+        const previousBatch = "yard-a";
+        const authorityReason = "authority_without_recent_proof";
+        const previousReview = ["aberta", "aprovada", "recusada", "encerrada pela carga"].includes(prior);
+        const origin = decision();
+        if (prior !== "nenhuma") {
+          store.issues.push({
+            id: "prior", tenant_id: tenantId, import_batch_id: previousBatch,
+            source_table: "usuarios", source_key_ref: legacyIssueKeyRef(LEGACY_ARCHIVE_SOURCE_SYSTEM, "usuarios", origin.sourceKey),
+            issue_code: "hold_missing_criteria", severity: "review",
+            reason: previousReview ? authorityReason : prior === "colisão"
+              ? "email_conflicts_with_current_user" : "permission_mapping_unresolved",
+            state: prior === "aprovada" || prior === "encerrada pela carga" ? "resolved" : prior === "recusada" ? "accepted" : "open",
+            resolved_by: prior === "aprovada" || prior === "recusada" ? "reviewer" : null,
+          });
+        }
+        const initial = structuredClone(store.issues);
+        const input = { ...origin, status, reason: status === "authority_review" ? authorityReason : "fixture_reason" };
+        if (prior === "aberta" || prior === "recusada" || prior === "encerrada pela carga") {
+          const expected = { import_batch_id: previousBatch, reason: authorityReason,
+            status: "authority_review", next_action: "review_authority_individually", user_id: null };
+          assert.deepEqual(await store.persist(lot, input), expected);
+          assert.deepEqual(await store.persist(lot, input), expected);
+          assert.deepEqual(store.issues, initial);
+          assert.deepEqual(store.users, []);
+          assert.deepEqual(store.maps, []);
+          assert.deepEqual(store.auditRows, []);
+          return;
+        }
+        if (lot === previousBatch && initial.length > 0) {
+          await assert.rejects(store.persist(lot, input), { message: "legacy_user_cutover_replay_unverifiable" });
+          assert.deepEqual(store.issues, initial);
+          assert.deepEqual(store.users, []);
+          return;
+        }
+        const control = reconciliationStore(prior === "colisão" ? "current-user" : undefined);
+        const expected = await control.persist(lot, input);
+        assert.deepEqual(await store.persist(lot, input), expected);
+        assert.deepEqual(await store.persist(lot, input), expected);
+        assert.deepEqual(store.users, control.users);
+        assert.deepEqual(store.maps, control.maps);
+        assert.deepEqual(issueRows(store.issues.slice(initial.length)), issueRows(control.issues));
+        if (prior === "aprovada") assert.deepEqual(store.issues[0], initial[0]);
+      });
+    }
+  }
+}

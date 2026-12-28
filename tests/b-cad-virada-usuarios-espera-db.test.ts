@@ -5,6 +5,7 @@ import test from "node:test";
 import { createPrismaClient } from "../src/database/pg-connection.js";
 import { withTenantRls } from "../src/database/rls.js";
 import { LEGACY_ARCHIVE_SOURCE_SYSTEM } from "../src/modules/legacy-archive/legacy-archive.types.js";
+import { PrismaLegacyImportIssueRepository } from "../src/modules/legacy-import/legacy-import-issues-prisma.repository.js";
 import { legacyIssueKeyRef } from "../src/modules/legacy-import/legacy-import-issues.service.js";
 import { resolveLegacyPermissionMapping } from "../src/modules/legacy-import/legacy-permission-mapping.js";
 import { PrismaLegacyUserReconciliationRepository } from "../src/modules/legacy-import/legacy-user-reconciliation-prisma.repository.js";
@@ -230,6 +231,51 @@ test("T-18-db · CA-F10-4: virada guarda critérios pendentes e preserva a decis
       assert.deepEqual(await readEffects(), effects);
       assert.equal((await persist(changed, nextBatch.id))?.status, "awaiting_invitation");
     }
+
+    const authorityOrigin = {
+      ...planUser("8", { authority: true, hasActivity: false }),
+      historicalPayload: { ...planUser("8").historicalPayload, us_cod: "review-code" },
+    };
+    const openReview = await persist(authorityOrigin);
+    assert.equal(openReview?.status, "authority_review");
+    const aliasByEmail = { ...planUser("9"), normalizedEmail: authorityOrigin.normalizedEmail };
+    const candidateByCode = planUser("10");
+    const aliasByCode = {
+      ...candidateByCode,
+      historicalPayload: { ...candidateByCode.historicalPayload, us_cod: "review-code" },
+    };
+    const sharedMapUser = await withTenantRls(client, tenant.id, (tx) => tx.user.create({
+      data: { ...where, name: "Vínculo sintético", email: "vinculo@example.invalid", document_key: "52998224725" },
+    }));
+    const aliasByMap = planUser("11");
+    await withTenantRls(client, tenant.id, async (tx) => {
+      for (const sourceKey of [authorityOrigin.sourceKey, aliasByMap.sourceKey]) {
+        await tx.legacyRecordMap.create({ data: {
+          ...where, source_system: LEGACY_ARCHIVE_SOURCE_SYSTEM, source_table: "usuarios",
+          source_key: sourceKey, source_key_normalized: sourceKey, target_model: "User",
+          target_id: sharedMapUser.id, relation_type: "1:N", import_batch_id: batch.id,
+        } });
+      }
+    });
+    const reviewEffects = () => withTenantRls(client, tenant.id, async (tx) => ({
+      users: await tx.user.count({ where }),
+      maps: await tx.legacyRecordMap.count({ where }),
+      invitations: await tx.userInvitation.count({ where }),
+      issues: await tx.legacyImportIssue.findMany({ where, orderBy: { id: "asc" } }),
+    }));
+    const beforeReviewReplay = await reviewEffects();
+    for (const candidate of [planUser("8"), aliasByEmail, aliasByCode, aliasByMap]) {
+      assert.deepEqual(await persist(candidate, nextBatch.id), openReview);
+      assert.deepEqual(await persist(candidate, nextBatch.id), openReview);
+    }
+    assert.deepEqual(await reviewEffects(), beforeReviewReplay);
+    const reviewIssue = beforeReviewReplay.issues.find((issue) => issue.source_key_ref === ref("8"));
+    assert.ok(reviewIssue);
+    const approved = await new PrismaLegacyImportIssueRepository(client).resolveIssue(tenant.id, reviewIssue.id, {
+      state: "resolved", resolutionNote: "Identidade e vínculo conferidos", actorUserId: existingUser.id, canReconcilePayouts: false,
+    });
+    assert.equal((await persist(aliasByCode, nextBatch.id))?.status, "awaiting_invitation");
+    assert.deepEqual((await reviewEffects()).issues.find((issue) => issue.id === reviewIssue.id), approved);
   } finally {
     await withTenantRls(client, tenant.id, async (tx) => {
       await tx.auditLog.deleteMany({ where });
