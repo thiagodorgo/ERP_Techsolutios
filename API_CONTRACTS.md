@@ -2851,8 +2851,8 @@ Leitura PURA (nenhuma escrita de estado, nenhum `reports:money:read`). O kind é
 
 | Método | Caminho | Permissões | Descrição |
 |---|---|---|---|
-| GET | `/api/v1/reports/notification-edicts` | `reports:read` | Lista JSON `{data:{items,total,month,limit,offset}}` com as mesmas 11 colunas do documento. |
-| GET | `/api/v1/reports/notification-edicts/print` | `reports:read` + `reports:export` | Documento de impressão síncrono (não passa pela fila de exportação): HTML INERTE A4-paisagem, escapado, sem script/form/link/recurso externo; `Cache-Control: private, no-store`, `X-Content-Type-Options: nosniff` e `Content-Security-Policy: sandbox` (o CSP PELADO — não o `sandbox allow-downloads` do egresso de anexos). |
+| GET | `/api/v1/reports/notification-edicts` | `reports:read` + `impound:notice_edict` | Lista JSON `{data:{items,total,month,limit,offset}}` com as mesmas 11 colunas do documento. |
+| GET | `/api/v1/reports/notification-edicts/print` | `reports:read` + `reports:export` + `impound:notice_edict` | Documento de impressão síncrono (não passa pela fila de exportação): HTML INERTE A4-paisagem, escapado, sem script/form/link/recurso externo; `Cache-Control: private, no-store`, `X-Content-Type-Options: nosniff` e `Content-Security-Policy: sandbox` (o CSP PELADO — não o `sandbox allow-downloads` do egresso de anexos). |
 
 Filtros: `month` (obrigatório, `YYYY-MM`), `status` (opcional, fechado `DUE|ISSUED|WAIVED|FAILED`), `branch_id`/`branchId` OU `yard_id`/`yardId` (console ERP; mutuamente exclusivos — nunca os dois juntos), `limit` (1–200, padrão 50), `offset` (0–1.000.000, padrão 0). O **documento assume `status=DUE` quando o filtro não vem**; lista e documento compartilham as mesmas linhas e o mesmo `total` (contagem do conjunto fundido ANTES da paginação). Colunas (na ordem): `drv`, `ownerName`, `creditorName`, `plate`, `chassis`, `brand`, `model`, `color`, `dueAt` (data ISO), `status`/`statusLabel`, `channel`/`channelLabel` (`channel` nulo no vivo ainda não emitido; no histórico é sempre `EDICT`). A organização vem somente do ator autenticado e o escopo do ator (filiais/pátios concedidos) é aplicado no servidor; o filtro `branch_id`/`yard_id` (conferido contra esse escopo, 403 `scope_forbidden` fora dele) restringe os dois braços. No histórico (B-GRV-TESTES-914), o pátio do registro antigo é o destino único do de-para do `ve_patio`, a filial é a do registro, e o registro já promovido a processo vivo usa a filial e o pátio desse processo; registro antigo sem vínculo só aparece na consulta da organização inteira; a resposta nunca traz `tenant_id`, `processId`, CPF/CNPJ, RENAVAM, endereço, chave de storage, token nem o `arm` interno (vivo/histórico).
 
@@ -3140,7 +3140,7 @@ Superfície tenant sob `/api/v1/payouts/yards/:yardId`. O módulo `patios` deve 
 
 ### Prévia mensal de edital de notificações
 
-`GET /api/v1/reports/notification-edicts/monthly?month=YYYY-MM` exige `impound:notice_edict`. Retorna mês, itens, total, quantidade de linhas incompletas e total do mês anterior. A rota histórica permanece disponível com seu contrato próprio.
+`GET /api/v1/reports/notification-edicts/monthly?month=YYYY-MM` exige `impound:notice_edict`. Retorna mês, itens, total, quantidade de linhas incompletas e total do mês anterior. As rotas anteriores (`/reports/notification-edicts` e `/print`) mantêm o contrato próprio e também exigem `impound:notice_edict`, porque mostram o nome do proprietário.
 
 `GET /portal/v1/authority/notification-edicts?month=YYYY-MM` exige sessão de autoridade ativa e limita os itens à unidade e descendentes; não retorna o total do mês anterior.
 

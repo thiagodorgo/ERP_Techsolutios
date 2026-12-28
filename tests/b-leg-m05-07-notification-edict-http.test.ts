@@ -15,7 +15,7 @@ test('T-05 rota mensal exige permissao propria e preserva relatorio historico', 
   await new Promise<void>((resolve) => server.once('listening', resolve));
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/v1/reports/notification-edicts`;
   const headers = { 'x-tenant-id': '11111111-1111-4111-8111-111111111111', 'x-user-id': '33333333-3333-4333-8333-333333333333', 'x-role': 'manager' };
-  const historic = await fetch(`${base}?month=2026-11`, { headers: { ...headers, 'x-permissions': 'reports:read' } });
+  const historic = await fetch(`${base}?month=2026-11`, { headers: { ...headers, 'x-permissions': 'reports:read,impound:notice_edict' } });
   assert.equal(historic.status, 200);
   const denied = await fetch(`${base}/monthly?month=2026-11`, { headers: { ...headers, 'x-permissions': 'reports:read' } });
   assert.equal(denied.status, 403);

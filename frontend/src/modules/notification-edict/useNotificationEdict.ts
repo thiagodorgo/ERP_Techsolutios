@@ -62,7 +62,9 @@ export function useNotificationEdict(month: string) {
   }, [key, month, context, refresh]);
 
   const failed = failure?.key === key ? failure : null;
-  const current = loaded?.key === key && !failed?.forbidden ? loaded : null;
+  // Falha depois de um mês vazio é erro: não há lista boa para manter, e "nenhum veículo" deixaria de ser certo.
+  const kept = failed && (failed.forbidden || loaded?.preview.items.length === 0) ? null : loaded;
+  const current = kept?.key === key ? kept : null;
   const status: EdictStatus = failed?.forbidden ? "forbidden" : current ? (current.preview.items.length === 0 ? "empty" : "ready") : failed ? "error" : "loading";
   return {
     key, status, preview: current?.preview ?? null, updatedAt: current?.at ?? null, stale: Boolean(current && failed), refresh,

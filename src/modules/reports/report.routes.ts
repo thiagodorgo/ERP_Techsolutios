@@ -52,7 +52,7 @@ export function createReportRouter(resolveService?: ReportServiceResolver, resol
   router.get("/reports/removals/export", requirePermission(REPORT_PERMISSIONS.read), requirePermission(REPORT_PERMISSIONS.export), handleAsyncRoute(async (request, response) => sendExport(response, await controller.exportRemovals(request))));
   router.get("/reports/removals/exports/:exportJobId", requirePermission(REPORT_PERMISSIONS.read), requirePermission(REPORT_PERMISSIONS.export), handleAsyncRoute(async (request, response) => sendExport(response, await controller.getRemovalsExport(request))));
   // B-LEG-M13-05a — edital mensal (leitura PURA, sem money): lista JSON (read) e documento de impressão
-  // (read + export). O /print é um documento HTML INERTE — CSP sandbox + private,no-store,nosniff.
+  // (read + export). As duas mostram nome de proprietário e exigem também impound:notice_edict. O /print é um documento HTML INERTE — CSP sandbox + private,no-store,nosniff.
   router.get("/reports/notification-edicts/monthly", requirePermission("impound:notice_edict"), handleAsyncRoute(async (request, response) => {
     sendJson(response, { data: await loadMonthlyEdict(request, true) });
   }));
@@ -64,11 +64,11 @@ export function createReportRouter(resolveService?: ReportServiceResolver, resol
     }
     sendExport(response, result);
   }));
-  router.get("/reports/notification-edicts", requirePermission(REPORT_PERMISSIONS.read), handleAsyncRoute(async (request, response) => {
+  router.get("/reports/notification-edicts", requirePermission(REPORT_PERMISSIONS.read), requirePermission("impound:notice_edict"), handleAsyncRoute(async (request, response) => {
     setEdictResponseHeaders(response);
     sendJson(response, await edictController.listNotificationEdicts(request));
   }));
-  router.get("/reports/notification-edicts/print", requirePermission(REPORT_PERMISSIONS.read), requirePermission(REPORT_PERMISSIONS.export), handleAsyncRoute(async (request, response) => sendEdictPrint(response, await edictController.printNotificationEdicts(request))));
+  router.get("/reports/notification-edicts/print", requirePermission(REPORT_PERMISSIONS.read), requirePermission(REPORT_PERMISSIONS.export), requirePermission("impound:notice_edict"), handleAsyncRoute(async (request, response) => sendEdictPrint(response, await edictController.printNotificationEdicts(request))));
   return router;
 }
 

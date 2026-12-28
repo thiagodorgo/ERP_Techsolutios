@@ -95,6 +95,8 @@ test("T-13 os cinco estados: carregando, vazio, erro, sem acesso e desatualizado
   const page = await mount();
   assert.match(serialize(page.container), /pat-skel/);
   assert.equal(rows(page.container).length, 0);
+  const reason = (root: MiniDomElement) => String(propsOf(button(root, /Conferir e baixar/)).title);
+  const reasons = [reason(page.container)];
   await act(async () => wait.resolve(json(200, preview("2026-11", [row()]))));
   await settle();
   assert.equal(rows(page.container).length, 1);
@@ -113,6 +115,18 @@ test("T-13 os cinco estados: carregando, vazio, erro, sem acesso e desatualizado
   await settle();
   assert.match(text(state(failed.container, "empty")!), /Nenhum veículo no edital de novembro de 2026/);
   assert.equal(propsOf(button(failed.container, /Conferir e baixar/)).disabled, true);
+  reasons.push(reason(failed.container));
+  assert.match(reasons[1]!, /^Não há edital/);
+
+  answer = () => json(500, { error: { code: "X", message: "x" } });
+  await click(button(failed.container, /^\s*Atualizar$/));
+  await settle();
+  assert.ok(state(failed.container, "error"), "falha depois de um mês vazio é erro");
+  assert.equal(state(failed.container, "empty"), undefined);
+  assert.equal(state(failed.container, "stale"), undefined);
+  assert.doesNotMatch(text(failed.container), /Nenhum veículo/, "a ausência antiga não fica à vista");
+  reasons.push(reason(failed.container));
+  assert.equal(new Set(reasons).size, 3, `carregando, vazio e erro explicam o botão com textos próprios: ${reasons.join(" | ")}`);
   await failed.unmount();
 
   answer = () => json(403, { error: { code: "FORBIDDEN", message: "x" } });

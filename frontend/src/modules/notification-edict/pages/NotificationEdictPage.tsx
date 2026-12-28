@@ -11,10 +11,17 @@ import { NOTICE_EDICT_NAVIGATION, isReportNavigationVisible, type ReportNavigati
 import { ProcessReportStyles } from "../../process-reports/pages/ProcessMovementsPage";
 import { NotificationEdictPreviewDialog } from "../components/NotificationEdictPreviewDialog";
 import { currentMonth, filterEdictItems, missingFieldTotals, MONTH_NAMES, monthFromSearch, monthLabel, previousMonth, viewFromSearch } from "../notificationEdict.service";
-import { EDICT_FIELDS, type EdictField, type EdictFilter, type EdictItem, type EdictPreview, type EdictView } from "../notificationEdict.types";
+import { EDICT_FIELDS, type EdictField, type EdictFilter, type EdictItem, type EdictPreview, type EdictStatus, type EdictView } from "../notificationEdict.types";
 import { useNotificationEdict } from "../useNotificationEdict";
 
 // B-LEG-M05-07 (07b): edital mensal de notificação. Tela-modelo: `StockCustodyPage.tsx`.
+
+const BLOCKED_REASON: Record<Exclude<EdictStatus, "ready">, string> = {
+  loading: "Aguarde: o edital está sendo carregado",
+  error: "O edital não foi carregado. Tente novamente",
+  empty: "Não há edital para conferir neste mês",
+  forbidden: "Seu perfil não pode conferir o edital",
+};
 
 export function NotificationEdictPage() {
   const navigation = useOutletContext<ReportNavigationOutletContext | null>();
@@ -48,7 +55,7 @@ function NotificationEdictReport() {
   const actions = (
     <div className="process-report-actions">
       <MonthSelect month={month} onMonth={onMonth} />
-      <button type="button" className="pat-btn pat-btn--primary" disabled={status !== "ready"} title={status === "ready" ? undefined : "Não há edital para conferir neste mês"} onClick={() => setDialogKey(edict.key)}>
+      <button type="button" className="pat-btn pat-btn--primary" disabled={status !== "ready"} title={status === "ready" ? undefined : BLOCKED_REASON[status]} onClick={() => setDialogKey(edict.key)}>
         <FileText size={14} aria-hidden="true" /> Conferir e baixar
       </button>
     </div>
