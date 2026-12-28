@@ -142,6 +142,7 @@ class ChecklistRepository extends ChangeNotifier {
     required SyncActionFactory actionFactory,
     required ChecklistLocalStore localStore,
     required ChecklistRemoteApi remoteApi,
+    Object? completionDatabase,
     EvidenceBlobStore? blobStore,
     WorkOrderLocalStore? workOrderStore,
     bool Function()? locationSendAllowed,
@@ -150,6 +151,7 @@ class ChecklistRepository extends ChangeNotifier {
        _actionFactory = actionFactory,
        _localStore = localStore,
        _remoteApi = remoteApi,
+       _completionDatabase = completionDatabase,
        _blobStore = blobStore,
        _workOrderStore = workOrderStore,
        _locationSendAllowed = locationSendAllowed;
@@ -159,6 +161,7 @@ class ChecklistRepository extends ChangeNotifier {
   final SyncActionFactory _actionFactory;
   final ChecklistLocalStore _localStore;
   final ChecklistRemoteApi _remoteApi;
+  final Object? _completionDatabase;
   // Blob store da foto de checklist (binário local até subir por multipart).
   // Opcional: em testes sem foto pode ser nulo (addAttachment só grava metadado).
   final EvidenceBlobStore? _blobStore;
@@ -1522,7 +1525,6 @@ class ChecklistRepository extends ChangeNotifier {
       completedAt: now,
       syncStatus: SyncStatus.pending,
     );
-    await _localStore.saveRun(completed);
 
     // has_divergence REAL (junta PR-B): o app conhece as divergências desta run
     // (recordDivergences enfileirou um divergence_create). Reportar `false` fixo
@@ -1543,7 +1545,18 @@ class ChecklistRepository extends ChangeNotifier {
         'has_divergence': hasDivergence,
       },
     );
-    await _syncQueue.enqueue(action);
+    final queue = _syncQueue;
+    final database = _completionDatabase;
+    if (database != null &&
+        queue is TransactionalSyncQueue &&
+        queue.canCommitWith(database)) {
+      await queue.enqueueAllWithin([
+        action,
+      ], () => _localStore.saveRun(completed));
+    } else {
+      await _localStore.saveRun(completed);
+      await queue.enqueue(action);
+    }
     notifyListeners();
   }
 
@@ -1781,13 +1794,17 @@ final checklistRepositoryProvider = Provider<ChecklistRepository>((ref) {
   final session = ref
       .watch(bootstrapSessionProvider)
       .maybeWhen(data: (v) => v, orElse: () => devBootstrapSession);
+  final localStore = ref.watch(checklistLocalStoreProvider);
 
   ChecklistRepository build({WorkOrderLocalStore? workOrderStore}) =>
       ChecklistRepository(
         session: session,
         syncQueue: ref.watch(syncQueueRepositoryProvider),
         actionFactory: ref.watch(syncActionFactoryProvider),
-        localStore: ref.watch(checklistLocalStoreProvider),
+        localStore: localStore,
+        completionDatabase: localStore is DriftChecklistLocalStore
+            ? ref.watch(appDatabaseProvider)
+            : null,
         // troca: sem API com bootstrap de outra sessão
         remoteApi:
             bootstrapMatchesLiveSession(
