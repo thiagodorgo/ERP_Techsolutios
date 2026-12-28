@@ -951,3 +951,4 @@
 .ps-palco[data-linhas="compact"] .pat-ab-row td { line-height: 32px; }
 .ps-palco[data-linhas="compact"] .pat-table__row { padding-block: 6px; }
 .ps-palco[data-linhas="compact"] .ui-table td { padding-block: 5px; }
+.ps-palco[data-linhas="compact"] .platform-organizations__name { height: 32px; }

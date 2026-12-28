@@ -40,9 +40,11 @@ test("GRV-CRED-05 403, 404, 400 e rede deixam o interruptor no valor anterior e 
   assert.match(page(), /await refresh\(\)/);
 });
 
-test("GRV-CRED-06 estados obrigatórios, PT-BR sem termo técnico, 3 aparências e nenhuma senha na tela", () => {
+test("GRV-CRED-06 estados obrigatórios, PT-BR sem termo técnico, um só desenho e nenhuma senha na tela", () => {
   const source = page();
-  for (const expected of ["Carregando", "Nenhuma credencial", "Não foi possível carregar", "Acesso não permitido", "Dados desatualizados", 'data-aparencia={appearance}']) assert.match(source, new RegExp(expected));
+  for (const expected of ["Carregando", "Nenhuma credencial", "Não foi possível carregar", "Acesso não permitido", "Dados desatualizados"]) assert.match(source, new RegExp(expected));
+  // B-CONFIGURACOES-USUARIO (F7): os três desenhos eram a mesma tela; ficou um só, sem escolha por usuário.
+  assert.doesNotMatch(source, /data-aparencia|useScreenAppearance/);
   assert.doesNotMatch(source, /localStorage|console\.log|can_upload_photos|generatedPassword/i);
 });
 
