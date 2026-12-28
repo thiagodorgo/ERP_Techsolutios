@@ -333,7 +333,8 @@ export function collectWebCallsForEntries(
   files: Readonly<Record<string, string>>,
   entries: readonly Entry[],
   httpClient = "src/services/api/client.ts",
+  topBarForEntry?: (entry: Entry) => Entry | undefined,
 ) {
   const program = createProgram(files);
-  return entries.map((page) => ({ page, ...collectWebCalls({ files, page, httpClient, program }) }));
+  return entries.map((page) => ({ page, ...collectWebCalls({ files, page, topBar: topBarForEntry?.(page), httpClient, program }) }));
 }

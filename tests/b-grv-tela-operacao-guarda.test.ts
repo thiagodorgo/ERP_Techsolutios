@@ -101,3 +101,18 @@ test("M-05: chamada real de vistoria acusa retirada do vínculo do dossiê", () 
   ]);
 });
 
+
+
+
+test("coleta compartilhada segue o layout real de cada rota catalogada", () => {
+  const entries = catalogRouteEntries(files["frontend/src/App.tsx"])
+    .filter((entry) => ["patios.processDetail", "platform.health"].includes(entry.screenId));
+  assert.equal(entries.length, 2);
+  const results = collectWebCallsForEntries(files, entries, "frontend/src/services/api/client.ts", (entry) =>
+    entry.routePath?.startsWith("/platform/")
+      ? { file: "frontend/src/layouts/PlatformLayout.tsx", exportName: "PlatformLayout" }
+      : { file: "frontend/src/layouts/AppShell.tsx", exportName: "AppShell" },
+  );
+  const patio = results.find(({ page }) => page.routePath === "/patios/processos/:processId");
+  assert.ok(patio?.calls.some((call) => call.file.includes("notification.adapter")), "o shell deve contribuir chamadas de notificações");
+});
