@@ -5,9 +5,9 @@ import { DetailProp, TablePager } from "../../../components/patterns";
 import { usePermissions } from "../../../providers/PermissionProvider";
 import { useFinanceApiContext } from "../accounts/useFinancialAccounts";
 import { listSettlements } from "../settlements/settlements.service";
-import { formatBRL, formatDueDate } from "../titles/financial-titles.adapter";
+import { formatBRL, formatDueDate, getTitleStatusLabel } from "../titles/financial-titles.adapter";
 import { useServerRead } from "../useServerRead";
-import { listOpenTitlesOf, PARTY_TITLES_SHOWN } from "./party-finance.service";
+import { listAllTitlesOf, listOpenTitlesOf, PARTY_TITLES_SHOWN } from "./party-finance.service";
 
 // B-LEG-M04-07 (07e) — o financeiro da pessoa dentro do detalhe do cadastro: o que está em aberto e o que já andou. Os
 // totais são os do servidor. Quem não lê o financeiro não vê o bloco, e a tela não consulta.
@@ -28,13 +28,21 @@ export function PartyFinance({ party, partyId }: { readonly party: keyof typeof 
   const scope = `${context.tenantId}|${party}|${partyId}`;
   const [page, setPage] = useState({ scope, offset: 0 });
   const offset = page.scope === scope ? page.offset : 0;
-  const open = useServerRead(`${scope}|${offset}`, () => listOpenTitlesOf(context, copy.side, partyId, offset), readTitles);
+  const [allOf, setAllOf] = useState<string | null>(null);
+  const showAll = allOf === scope;
+  const open = useServerRead(`${scope}|${showAll ? 0 : offset}`, () => listOpenTitlesOf(context, copy.side, partyId, showAll ? 0 : offset), readTitles);
+  const every = useServerRead(`${scope}|todos|${offset}`, () => listAllTitlesOf(context, copy.side, partyId, offset), readTitles && showAll);
   const settled = useServerRead(scope, () => listSettlements(context, copy.view, { partyId }, { limit: 1, offset: 0 }), readSettled);
   // A rota do Financeiro aceita uma das duas (`App.tsx`).
   const canOpen = can("financial_entries:read") || can("finance:read");
   if (!readTitles || open.status === "forbidden") return null;
 
   const titles = open.data;
+  const list = showAll
+    ? every.data && { count: every.data.count, items: every.data.items.map((title) => ({ id: title.id, dueDate: title.dueDate, text: [title.document || "Sem documento", title.installmentLabel, formatBRL(title.amount), getTitleStatusLabel(title.status)].filter(Boolean).join(" · ") })) }
+    : titles && { count: titles.count, items: titles.items.map((title) => ({ id: title.id, dueDate: title.dueDate, text: titleText(title.document, title.balance) })) };
+  const unit = showAll ? (["título", "títulos"] as const) : (["título em aberto", "títulos em aberto"] as const);
+  const failed = open.status === "error" || settled.status === "error" || (showAll && every.status === "error");
   return (
     <section aria-label="Financeiro" className="pat-ab-detail-content">
       <div className="pat-ab-detail-grid pat-ab-detail-grid--2">
@@ -47,38 +55,49 @@ export function PartyFinance({ party, partyId }: { readonly party: keyof typeof 
           ) : null}
         </div>
         <div className="pat-ab-detail-col">
-          {(titles?.items ?? []).map((title) => (
-            <DetailProp key={title.id} label={`Vence em ${formatDueDate(title.dueDate)}`}>
-              {canOpen ? <Link to={`/finance?aba=${copy.tab}&filtro=titulo:${encodeURIComponent(title.id)}`}>{titleText(title.document, title.balance)}</Link> : titleText(title.document, title.balance)}
+          {showAll && !list ? <DetailProp label="Todos os títulos">{every.status === "loading" ? "carregando…" : "não foi possível carregar"}</DetailProp> : null}
+          {showAll && list?.count === 0 ? <DetailProp label="Todos os títulos">Nenhum título lançado</DetailProp> : null}
+          {(list?.items ?? []).map((title) => (
+            <DetailProp key={title.id} label={`${showAll ? "Vencimento" : "Vence em"} ${formatDueDate(title.dueDate)}`}>
+              {canOpen ? <Link to={`/finance?aba=${copy.tab}&filtro=titulo:${encodeURIComponent(title.id)}`}>{title.text}</Link> : title.text}
             </DetailProp>
           ))}
         </div>
       </div>
-      {titles && (offset > 0 || titles.count > titles.items.length) ? (
+      {list && (offset > 0 || list.count > list.items.length) ? (
         <TablePager
           pageSize={PARTY_TITLES_SHOWN}
           onPageSize={() => undefined}
-          rangeLabel={titles.items.length === 0 ? `0 de ${titles.count.toLocaleString("pt-BR")}` : `${offset + 1}–${offset + titles.items.length} de ${plural(titles.count, "título em aberto", "títulos em aberto")}`}
+          rangeLabel={list.items.length === 0 ? `0 de ${list.count.toLocaleString("pt-BR")}` : `${offset + 1}–${offset + list.items.length} de ${plural(list.count, ...unit)}`}
           onPrev={() => setPage({ scope, offset: Math.max(0, offset - PARTY_TITLES_SHOWN) })}
           onNext={() => setPage({ scope, offset: offset + PARTY_TITLES_SHOWN })}
           canPrev={offset > 0}
-          canNext={offset + titles.items.length < titles.count}
+          canNext={offset + list.items.length < list.count}
         />
       ) : null}
-      {open.status === "error" || settled.status === "error" || (readSettled && canOpen) ? (
-        <div className="pat-ab-detail-actions">
-          {readSettled && canOpen ? (
-            <Link className="pat-btn" to={`/finance?aba=${copy.settledTab}&pessoa=${encodeURIComponent(partyId)}`}>
-              {copy.all}
-            </Link>
-          ) : null}
-          {open.status === "error" || settled.status === "error" ? (
-            <button type="button" className="pat-btn" onClick={() => void Promise.all([open.refresh(), settled.refresh()])}>
-              Tentar de novo
-            </button>
-          ) : null}
-        </div>
-      ) : null}
+      <div className="pat-ab-detail-actions">
+        <button
+          type="button"
+          className="pat-btn"
+          aria-pressed={showAll}
+          onClick={() => {
+            setAllOf(showAll ? null : scope);
+            setPage({ scope, offset: 0 });
+          }}
+        >
+          {showAll ? "Ver só os em aberto" : "Ver todos os títulos"}
+        </button>
+        {readSettled && canOpen ? (
+          <Link className="pat-btn" to={`/finance?aba=${copy.settledTab}&pessoa=${encodeURIComponent(partyId)}`}>
+            {copy.all}
+          </Link>
+        ) : null}
+        {failed ? (
+          <button type="button" className="pat-btn" onClick={() => void Promise.all([open.refresh(), settled.refresh(), every.refresh()])}>
+            Tentar de novo
+          </button>
+        ) : null}
+      </div>
     </section>
   );
 }

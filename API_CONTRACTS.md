@@ -1749,6 +1749,11 @@ o acervo e para portas internas fora das duas telas.
   `installment: { launchId, number, total, label } | null` (o rótulo `NN/NN` é derivado no servidor). Nada
   sai, nada muda de nome, e `tenant_id` continua de fora. Filtros novos em `GET /financial-titles`:
   `launch_id`, `origin_category_id`, `document_type_id`.
+- **Saldo em aberto da linha (B-LEG-M04-07).** Lista e detalhe trazem `openBalanceCents` (inteiro, em centavos):
+  `amount − paidAmount − abatementAmount`, a MESMA conta do `balanceCents` do recorte. É a conta crua: em título com
+  pago mais abatimento acima do nominal sai negativo, e a tela mostra zero. A tela não calcula saldo por conta própria.
+- **Todos os títulos de uma pessoa (B-LEG-M04-07).** Sem `view`, `GET /financial-titles` também filtra por `party_id`
+  (UUID; malformado → `400`), em qualquer situação do título e com o recorte de lado do ator.
 - Erros herdados do `POST /financial-titles`: `invalid_direction`, `party_name_required`,
   `invalid_account_reference`, `invalid_cost_center_reference`, `invalid_financial_category_reference`,
   `invalid_party_reference`, `party_conflict`, `ambiguous_party`, `422 period_closed`.
@@ -1827,8 +1832,8 @@ o acervo e para portas internas fora das duas telas.
 - **Datas CIVIS (R9).** Com `view`, `from`/`to` são `YYYY-MM-DD` inclusivos interpretados no fuso do
   negócio; a data civil do vencimento ancorado em meia-noite UTC EXATA ("só data" do legado) é a data UTC,
   e a de qualquer outro instante é a data no fuso do negócio. Formato ou dia inválido → `400
-  FINANCIAL_TITLE_FILTER_INVALID` (`invalid_from`/`invalid_to`). SEM `view`, a rota responde EXATAMENTE
-  como antes (filtros lenientes, envelope sem `aggregate`).
+  FINANCIAL_TITLE_FILTER_INVALID` (`invalid_from`/`invalid_to`). SEM `view`, a rota responde como
+  antes (filtros lenientes, envelope sem `aggregate`), mais o filtro por `party_id` (B-LEG-M04-07).
 - **Resposta com `view`:** o envelope de hoje (`items[]` com os campos atuais, `pagination: { limit,
   offset, total }`) ganha `aggregate: { count, amountCents, paidCents, balanceCents }` — os totais do
   RECORTE INTEIRO (R8), somados no servidor ANTES de `limit`/`offset` e em CENTAVOS (R1);

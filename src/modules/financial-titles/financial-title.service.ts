@@ -194,6 +194,7 @@ export function buildFinancialTitleListInput(actor: FinancialTitleActorContext, 
     return {
       ...shared,
       includeDeleted,
+      partyId: parseOptionalUuid(query.party_id ?? query.partyId, "partyId"), // B-LEG-M04-07: todos os títulos da pessoa
       ...(directions.length < 2 ? { directions } : {}),
       dueFrom: parseOptionalFilterDate(query.from ?? query.dueFrom),
       dueTo: parseOptionalFilterDate(query.to ?? query.dueTo),

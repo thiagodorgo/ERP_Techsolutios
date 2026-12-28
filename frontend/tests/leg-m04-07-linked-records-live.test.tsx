@@ -74,6 +74,38 @@ test("07e cadastros ligados exibem financeiro literal sem duplicar cálculo", as
   }
 });
 
+test("07e o detalhe da pessoa lista todos os títulos dela, em qualquer situação, página a página", async () => {
+  const mine = (n: number, over: Record<string, unknown>) => title({ id: uuid(20 + n), partyId: ID, ...over });
+  let everyTitle: (call: Call) => Response = (call) =>
+    call.query.get("offset") === "5"
+      ? json(200, { items: [mine(6, { document: "NF 0026", status: "cancelled" })], pagination: { limit: 5, offset: 5, total: 6 } })
+      : json(200, { items: [mine(1, { document: "NF 0021", amount: 300, status: "paid", paidAmount: 300, installment: { launchId: uuid(77), number: 2, total: 5, label: "02/05" } }), mine(2, { document: "NF 0022" })], pagination: { limit: 5, offset: 0, total: 6 } });
+  const respond = (call: Call) => (call.path === "/financial-titles" && !call.query.get("view") ? everyTitle(call) : registry("/customers")(call));
+  const { container, unmount } = await mount(ClientesPage, { url: "/customers", permissions: [...FINANCE, "customers:read"], respond });
+  await press(row(container, ID));
+  const text = () => plain(details(container)[0]);
+  await press(button(container, "Ver todos os títulos"));
+  const asked = finance().at(-1)!;
+  assert.deepEqual(["view", "direction", "party_id", "offset"].map((name) => asked.query.get(name)), [null, "receivable", ID, "0"]);
+  assert.equal(link(container, "NF 0021 · 02/05 · R$ 300,00 · Pago")?.getAttribute("href"), `/finance?aba=rec&filtro=titulo:${uuid(21)}`);
+  assert.match(text(), /1–2 de 6 títulos/);
+  assert.match(text(), /R\$ 9\.876,54 em 6 títulos/, "o total em aberto continua o do servidor");
+  await press(all(details(container)[0], "button").find((el) => /Próxima/.test(plain(el))));
+  assert.match(text(), /NF 0026.*Cancelado/);
+  await press(button(container, "Ver só os em aberto"));
+  assert.ok(link(container, "NF 0001 · R$ 81,23"), "volta à primeira página dos em aberto");
+
+  // Servidor que não filtrou pela pessoa: título alheio nunca aparece como dela.
+  everyTitle = () => json(200, { items: [mine(3, { partyId: uuid(502), document: "ALHEIO" })], pagination: { limit: 5, offset: 0, total: 1 } });
+  await press(button(container, "Ver todos os títulos"));
+  assert.match(text(), /Todos os títulos.*não foi possível carregar/);
+  assert.doesNotMatch(text(), /ALHEIO/);
+  everyTitle = () => json(200, { items: [], pagination: { limit: 5, offset: 0, total: 0 } });
+  await press(button(container, "Tentar de novo"));
+  assert.match(text(), /Nenhum título lançado/);
+  await unmount();
+});
+
 test("07e do cliente se chega às OS e aos recebimentos dele, e o filtro sai com um clique", async () => {
   const screen = await mount(ClientesPage, { url: "/customers", permissions: ["customers:read", "work_orders:read"], respond: registry("/customers") });
   await press(row(screen.container, ID));
