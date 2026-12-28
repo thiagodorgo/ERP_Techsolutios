@@ -5,6 +5,8 @@ import { prisma } from "../../../database/prisma.js";
 type PrismaExecutor = PrismaClient | Prisma.TransactionClient;
 
 type CreateUserData = {
+  readonly id?: string;
+  readonly personal_data_origin?: "legacy";
   readonly tenant_id: string;
   readonly branch_id?: string | null;
   readonly name: string;
@@ -94,6 +96,8 @@ export class UserRepository {
   create(data: CreateUserData) {
     return this.client.user.create({
       data: {
+        ...(data.id === undefined ? {} : { id: data.id }),
+        ...(data.personal_data_origin === undefined ? {} : { personal_data_origin: data.personal_data_origin }),
         tenant_id: data.tenant_id,
         branch_id: data.branch_id ?? null,
         name: data.name,

@@ -16,7 +16,7 @@ export type LegacyImportYardSnapshot = LegacyImportBatchIdentity &
 const YARD_INPUT_FIELDS = new Set<string>([
   "tenantId", "sourceSystem", "sourceSnapshot", "extractorVersion", "transformerVersion", "dictionaryVersion",
   "scope", "sourceOrganizationMapVersion", "sourceOrganizationMap", "actorUserId", "existingBatchId",
-  "targetYardLegacyId", "manifest", "columns", "tables", "yardProjection",
+  "targetYardLegacyId", "manifest", "columns", "tables", "yardProjection", "userProjection",
 ] satisfies (keyof RunLegacyImportInput)[]);
 
 export function assertLegacyImportYardChannels(input: RunLegacyImportInput): void {

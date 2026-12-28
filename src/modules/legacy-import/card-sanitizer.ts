@@ -41,6 +41,7 @@ const LEGACY_INPUT_ROW_CARRIERS = {
   targetYardLegacyId: "metadata",
   columns: "metadata",
   yardProjection: "metadata",
+  userProjection: "metadata",
   departmentProjection: "rows",
   branchProjection: "rows",
   geographicProjection: "rows",

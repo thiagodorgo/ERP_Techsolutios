@@ -59,10 +59,21 @@ export type LegacyImportLeaseIdentity = {
   readonly generation: bigint;
 };
 
+export type LegacyCutoverUserInput =
+  import("./legacy-user-reconciliation-prisma.repository.js").PersistLegacyUserDecisionInput & {
+    readonly yardIds: readonly string[];
+  };
+
+export type LegacyCutoverUserOutcome = {
+  readonly kind: "entered" | "held" | "archived";
+  readonly reason: string;
+};
+
 export type LegacyImportYardSelectionCheckpoint = {
   readonly sourceSystem: string;
   readonly organizationMapDigest: string;
   readonly tables: readonly string[];
+  readonly userProjectionDigest?: string;
 };
 
 export type CreateLegacyImportBatchInput = LegacyImportBatchIdentity & {
@@ -393,6 +404,12 @@ export interface LegacyImportRepository {
     input: ProjectLegacyYardsInput,
     lease: LegacyImportLeaseIdentity,
   ): Promise<ReadonlyMap<string, string | null>>;
+  /** Aplica o desfecho F10d com a mesma lease da carga e devolve o que de fato foi persistido. */
+  persistCutoverUser?(
+    tenantId: string,
+    input: LegacyCutoverUserInput,
+    lease: LegacyImportLeaseIdentity,
+  ): Promise<LegacyCutoverUserOutcome>;
   /** B-LEG-M12-01b — catálogo, acervo, mapas e issues na mesma transação tenant-scoped. */
   projectGeographicCatalog?(
     tenantId: string,

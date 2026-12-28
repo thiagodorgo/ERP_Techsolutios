@@ -173,6 +173,8 @@ export type LegacyImportIssueUpsertInput = {
   readonly importBatchId: string;
   readonly issue: LegacyImportIssueDraft;
   readonly actorUserId?: string | null;
+  /** A mesma ficha F10d pode aparecer em mais de um recorte da organização. */
+  readonly reuseOpenForOrigin?: boolean;
 };
 
 /**
@@ -195,11 +197,14 @@ export async function upsertLegacyImportIssuePreservingReasons(
   const existing = await tx.legacyImportIssue.findFirst({
     where: {
       tenant_id: tenantId,
-      import_batch_id: importBatchId,
       source_table: issue.sourceTable,
       source_key_ref: issue.sourceKeyRef,
       issue_code: issue.issueCode,
+      ...(input.reuseOpenForOrigin
+        ? { OR: [{ state: "open" }, { import_batch_id: importBatchId }] }
+        : { import_batch_id: importBatchId }),
     },
+    ...(input.reuseOpenForOrigin && { orderBy: [{ created_at: "asc" }, { id: "asc" }] }),
     select: { id: true, state: true, reason: true },
   });
   if (existing === null) {
