@@ -30,9 +30,11 @@ export class AuctionPickupReportService {
     const scope = await resolveEffectiveActorAccessScope(this.accessScopes, actor);
     const page = await this.repository.list(actor.tenantId, scope, filters);
     const canReadMoney = actor.permissions.includes(REPORT_PERMISSIONS.money);
+    const visibleTotal = canReadMoney ? page.summary.exactTotal : null;
     return {
       items: page.items.map((row) => toPublicItem(row, canReadMoney)),
       total: page.total,
+      total_sold_amount: visibleTotal,
       limit: filters.limit,
       offset: filters.offset,
       money_restricted: !canReadMoney,

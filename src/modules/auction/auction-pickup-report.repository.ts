@@ -5,6 +5,7 @@ import type { BranchRepository } from "../branches/branch.repository.js";
 import type { EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
 import type { FiscalDocumentRepository } from "../fiscal/fiscal-document.repository.js";
 import type { InMemoryImpoundRepository } from "../impound/impound.repository.js";
+import { moneyFromDecimalStrings } from "../reports/report.export.js";
 import type { YardRepository } from "../yard/yard.repository.js";
 import { findActiveSoldRound, type InMemoryAuctionRepository } from "./auction.repository.js";
 import { AuctionError } from "./auction.types.js";
@@ -19,6 +20,7 @@ export interface AuctionPickupReportRepository {
 type SqlRow = Omit<AuctionPickupReportRow, "dfe"> & {
   readonly allowed: boolean;
   readonly total: bigint;
+  readonly exact_total: Prisma.Decimal | null;
   readonly dfeType: string | null;
   readonly dfeNumber: string | null;
   readonly dfeIssuedAt: Date | null;
@@ -77,7 +79,8 @@ export class PrismaAuctionPickupReportRepository implements AuctionPickupReportR
                  p.vehicle_color AS color, p.seal_number AS seal, p.entered_at AS "enteredAt",
                  ap.picked_up_at AS "releasedAt", y.id AS "yardId", y.name AS "yardName",
                  b.id AS "branchId", b.name AS "branchName",
-                 dfe.document_type AS "dfeType", dfe.number AS "dfeNumber", dfe.issued_at AS "dfeIssuedAt", dfe.status AS "dfeStatus"
+                 dfe.document_type AS "dfeType", dfe.number AS "dfeNumber", dfe.issued_at AS "dfeIssuedAt", dfe.status AS "dfeStatus",
+                 sale.sold_amount
           FROM auction_pickups ap
           JOIN impound_processes p ON p.tenant_id = ap.tenant_id AND p.id = ap.process_id
           LEFT JOIN yards y ON y.tenant_id = ap.tenant_id AND y.id = p.yard_id
@@ -90,6 +93,17 @@ export class PrismaAuctionPickupReportRepository implements AuctionPickupReportR
             ORDER BY d.issued_at DESC NULLS LAST, d.id DESC
             LIMIT 1
           ) dfe ON TRUE
+          LEFT JOIN LATERAL (
+            SELECT s.sold_amount FROM auction_attempts s
+            WHERE s.tenant_id = ap.tenant_id AND s.process_id = ap.process_id AND s.outcome = 'SOLD'
+              AND NOT EXISTS (
+                SELECT 1 FROM auction_attempts d
+                WHERE d.tenant_id = s.tenant_id AND d.process_id = s.process_id
+                  AND d.outcome = 'NO_PAYMENT' AND d.defaulted_sale_round = s.round_number
+              )
+            ORDER BY s.round_number DESC
+            LIMIT 1
+          ) sale ON TRUE
           WHERE ap.tenant_id = ${tenantId}::uuid
             AND (SELECT allowed FROM requested_reach)
             AND ${scopePredicate}
@@ -109,12 +123,16 @@ export class PrismaAuctionPickupReportRepository implements AuctionPickupReportR
         SELECT page.id, page."processId", page.plate, page.brand, page.model, page.color, page.seal,
                page."enteredAt", page."releasedAt", page."yardId", page."yardName", page."branchId", page."branchName",
                page."dfeType", page."dfeNumber", page."dfeIssuedAt", page."dfeStatus",
-               r.allowed, counts.total, edict.event_id AS "eventId", lot.lot_number AS "lotNumber",
+               r.allowed, summary.total, summary.exact_total, edict.event_id AS "eventId", lot.lot_number AS "lotNumber",
                CASE WHEN a.transport_snapshot->>'modality' IN ('DRIVEN', 'TOWED', 'CARRIER')
                     THEN a.transport_snapshot->>'modality' END AS "transportModality",
-               sale.sold_amount::text AS "soldAmount"
+               page.sold_amount::text AS "soldAmount"
         FROM requested_reach r
-        CROSS JOIN (SELECT count(*) AS total FROM pickup_rows) counts
+        CROSS JOIN (
+          SELECT count(*) AS total,
+                 CASE WHEN count(*) = 0 THEN 0.00 ELSE SUM(v.sold_amount) END AS exact_total
+          FROM pickup_rows v
+        ) summary
         LEFT JOIN page ON TRUE
         LEFT JOIN auction_pickup_authorizations a
           ON a.tenant_id = page.tenant_id AND a.process_id = page."processId" AND a.id = page.authorization_id
@@ -122,24 +140,14 @@ export class PrismaAuctionPickupReportRepository implements AuctionPickupReportR
           ON edict.tenant_id = a.tenant_id AND edict.process_id = a.process_id AND edict.round_number = a.sold_round
         LEFT JOIN auction_attempts lot
           ON lot.tenant_id = a.tenant_id AND lot.process_id = a.process_id AND lot.round_number = a.sold_round AND lot.outcome = 'SOLD'
-        LEFT JOIN LATERAL (
-          SELECT s.sold_amount FROM auction_attempts s
-          WHERE s.tenant_id = page.tenant_id AND s.process_id = page."processId" AND s.outcome = 'SOLD'
-            AND NOT EXISTS (
-              SELECT 1 FROM auction_attempts d
-              WHERE d.tenant_id = s.tenant_id AND d.process_id = s.process_id
-                AND d.outcome = 'NO_PAYMENT' AND d.defaulted_sale_round = s.round_number
-            )
-          ORDER BY s.round_number DESC
-          LIMIT 1
-        ) sale ON TRUE
         ORDER BY ${order}
       `;
 
       if (!rows[0].allowed) throw pickupFilterNotFound();
       return {
         total: Number(rows[0].total),
-        items: rows.filter((row) => row.id !== null).map(({ allowed, total, dfeType, dfeNumber, dfeIssuedAt, dfeStatus, ...row }) => ({
+        summary: { exactTotal: rows[0].exact_total?.toFixed(2) ?? null },
+        items: rows.filter((row) => row.id !== null).map(({ allowed, total, exact_total, dfeType, dfeNumber, dfeIssuedAt, dfeStatus, ...row }) => ({
           ...row,
           dfe: dfeType && dfeStatus ? { type: dfeType, number: dfeNumber, issuedAt: dfeIssuedAt, status: dfeStatus } : null,
         })),
@@ -215,7 +223,13 @@ export class MemoryAuctionPickupReportRepository implements AuctionPickupReportR
       });
     }
 
-    return { total: rows.length, items: rows.sort((left, right) => comparePickupRows(left, right, filters)).slice(filters.offset, filters.offset + filters.limit) };
+    const amounts = rows.flatMap((row) => row.soldAmount === null ? [] : [row.soldAmount]);
+    const exactTotal = rows.length > 0 && amounts.length === 0 ? null : moneyFromDecimalStrings(amounts);
+    return {
+      total: rows.length,
+      summary: { exactTotal },
+      items: rows.sort((left, right) => comparePickupRows(left, right, filters)).slice(filters.offset, filters.offset + filters.limit),
+    };
   }
 }
 
