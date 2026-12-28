@@ -4,6 +4,7 @@
 // `creation_requirement_missing` (com o campo) quando o payload não traz um campo de `exige`. As rotas de
 // criação devem ligar este helper nas fatias donas (a virada F10/F12 usará O MESMO helper), e a tela
 // lê `GET /creation-requirements` — as três bocas leem o MESMO arquivo.
+import { z } from "zod";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
@@ -37,12 +38,53 @@ export type CreationRequirementError = {
   readonly model: string;
 };
 
+const strings = z.array(z.string().trim().min(1));
+const entry = z.object({
+  classe: z.enum(["CADASTRO", "FILHO", "INTERNO"]),
+  exige: strings,
+  conferidoEm: z.object({ arquivo: z.string(), funcao: z.string() }).nullable(),
+  tela: z.string().nullable(),
+  teste: z.string().nullable(),
+  rotas: strings,
+  falta: z.object({ bloco: z.string(), nota: z.string() }).nullable().default(null),
+  naoCobrados: strings.optional(),
+  motivo: z.string().nullable().optional(),
+}).passthrough();
+
+const registry = z.object({
+  schemaVersion: z.literal(1),
+  rotulos: z.record(z.string(), z.string().trim().min(1)),
+  cadastros: z.record(z.string(), entry).refine(rows => Object.keys(rows).length > 0),
+  internos: z.record(z.string(), entry),
+  semCriterio: strings,
+});
+
+export function parseCreationRequirements(json: string): CreationRequirementsRegistry {
+  try {
+    const data = registry.parse(JSON.parse(json));
+    for (const [model, row] of Object.entries(data.cadastros)) {
+      for (const field of row.exige) {
+        if (!Object.hasOwn(data.rotulos, field)) throw new Error(model + ": campo sem rótulo " + field);
+      }
+    }
+    return data;
+  } catch (error) {
+    throw new Error("config/requisitos-de-criacao.json inválido: " + String(error), { cause: error });
+  }
+}
+
 let cache: CreationRequirementsRegistry | null = null;
 
 export function readCreationRequirements(): CreationRequirementsRegistry {
   if (cache === null) {
     const caminho = fileURLToPath(new URL("../../../config/requisitos-de-criacao.json", import.meta.url));
-    cache = JSON.parse(readFileSync(caminho, "utf8")) as CreationRequirementsRegistry;
+    let json: string;
+    try {
+      json = readFileSync(caminho, "utf8");
+    } catch (error) {
+      throw new Error("Falha ao ler " + caminho + ": " + String(error), { cause: error });
+    }
+    cache = parseCreationRequirements(json);
   }
   return cache;
 }
