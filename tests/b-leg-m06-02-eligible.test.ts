@@ -9,6 +9,8 @@ process.env.LOG_LEVEL = "silent";
 
 import {
   AuctionEventService,
+  createDefaultAuctionEventService,
+  getMemoryAuctionEventRepositoryForTests,
   type AuctionEligibilityCandidateData,
   type AuctionEligibilityCandidatesPort,
   type AuctionEventBalanceSnapshotPort,
@@ -19,7 +21,9 @@ import { InMemoryAuctionEventRepository } from "../src/modules/auction/auction.r
 import { resetImpoundRuntimeForTests } from "../src/modules/impound/impound.service.js";
 import { resetNotificationRuntimeForTests } from "../src/modules/impound/impound.notifications.service.js";
 import { resetReleaseRuntimeForTests } from "../src/modules/release/release.service.js";
-import { resetChargeRuntimeForTests } from "../src/modules/charging/charge.service.js";
+import { getMemoryChargeRepositoryForTests, resetChargeRuntimeForTests } from "../src/modules/charging/charge.service.js";
+import { getMemoryUserAccessScopeStoreForTests } from "../src/modules/core-saas/services/user-access-scope.service.js";
+import { seedEligibleProcess } from "./helpers/auction-eligible-memory.js";
 import { LEITOR_DA_EMPRESA_INTEIRA } from "./helpers/whole-company-access.js";
 import { auctionReferenceInstant, isAuctionDeadlineReached } from "../src/modules/auction/auction.eligibility.js";
 import type { PersistedUserAccessScope, UserAccessScopeReader } from "../src/modules/core-saas/access-scope/user-access-scope.js";
@@ -117,6 +121,51 @@ function resetAll() {
 function todayPlusDays(days: number): string {
   return new Date(Date.now() + days * MS_PER_DAY).toISOString().slice(0, 10);
 }
+
+test("T-P04: dívida quitada sai dos aptos e aparece nos pendentes sem saldo", async () => {
+  resetAll();
+  const actor = { ...ACTOR_NO_CHARGE, tenantId: randomUUID(), userId: randomUUID() };
+  await getMemoryUserAccessScopeStoreForTests().replace({
+    tenantId: actor.tenantId, userId: actor.userId, actorUserId: actor.userId,
+    scopes: [{ scopeType: "ORGANIZATION", resourceId: null }],
+  });
+  const apt = await seedEligibleProcess(actor.tenantId);
+  const settled = await seedEligibleProcess(actor.tenantId);
+  const withoutCharges = await seedEligibleProcess(actor.tenantId, undefined, { postRemoval: false });
+  await getMemoryChargeRepositoryForTests().settleProcess({
+    tenantId: actor.tenantId, processId: settled, estornos: [], occurredAt: new Date(),
+  });
+  const { event } = await getMemoryAuctionEventRepositoryForTests().create(
+    actor.tenantId, actor.userId, randomUUID(), {
+      branchId: null, name: "Leilão da quitação", auctionOn: new Date(todayPlusDays(10)),
+      edictOn: null, classification: "SCRAP", legacyClassificationLabel: null,
+    },
+  );
+  const service = await createDefaultAuctionEventService();
+  const page = { offset: 0, limit: 1 };
+  const eligible = await service.listEligible(actor, event.id, page);
+  const next = await service.listEligible(actor, event.id, { ...page, offset: 1 });
+  assert.equal(eligible.total, 2);
+  assert.equal(next.total, 2);
+  assert.deepEqual(
+    new Set([...eligible.items, ...next.items].map((item) => item.process_id)),
+    new Set([apt, withoutCharges]),
+  );
+
+  const pending = await service.listEligible(actor, event.id, { ...page, situation: "pending" });
+  assert.equal(pending.total, 1);
+  assert.equal(pending.items.length, 1);
+  const [item] = pending.items;
+  assert.equal(item.process_id, settled);
+  assert.equal(item.eligible, false);
+  assert.deepEqual(item.reasons, ["debts_settled"]);
+  assert.equal(item.balance_restricted, true);
+  assert.equal("balance" in item, false);
+  assert.equal("balance_as_of" in item, false);
+  const byProcess = await service.listEligible(actor, event.id, { ...page, process_id: settled });
+  assert.deepEqual(byProcess.items, pending.items);
+  assert.equal(byProcess.total, 1);
+});
 
 // "Hoje" no calendário de São Paulo, que é o que o produto compara (auctionDateIsPast com
 // "America/Sao_Paulo"). "Ontem em UTC" não serve para "data passada": das 21:00 às 24:00 de

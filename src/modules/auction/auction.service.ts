@@ -43,6 +43,7 @@ import type { CreateNotificationInput } from "../notifications/notification.type
 import {
   AuctionError,
   AuctionLotsNotEligibleError,
+  type AuctionDebtsSettledPort,
   type AuctionLotRejection,
   RECYCLABLE_CLASSIFICATIONS,
   type AuctionClassification,
@@ -1779,6 +1780,7 @@ export class AuctionEventService {
     private readonly eligibilityCandidates?: AuctionEligibilityCandidatesPort,
     private readonly balanceSnapshot?: AuctionEventBalanceSnapshotPort,
     private readonly yardBranches?: YardBranchReader,
+    private readonly debtsSettled?: AuctionDebtsSettledPort,
   ) {}
 
   private resolveScope(actor: AuctionActorContext): Promise<EffectiveUserAccessScope> {
@@ -1949,6 +1951,7 @@ export class AuctionEventService {
       const activeLot = await this.repository.findActiveLotForProcess(actor.tenantId, c.processId);
       const activeLotReason = activeLotEligibilityReason(activeLot?.eventId, event.id);
       if (activeLotReason) reasons.push(activeLotReason);
+      if (await this.debtsSettled?.(actor.tenantId, c.processId)) reasons.push(AUCTION_ELIGIBILITY_REASONS.debtsSettled);
 
       const daysInYard = c.enteredAt != null
         ? Math.floor((now.getTime() - c.enteredAt.getTime()) / 86_400_000)
@@ -2124,6 +2127,12 @@ export class AuctionEventService {
   }
 }
 
+const memoryDebtsSettled: AuctionDebtsSettledPort = async (tenantId, processId) => {
+  const charges = await getMemoryChargeRepositoryForTests().listCharges({ tenantId, processId });
+  const exigible = charges.filter((charge) => charge.kind !== "ADJUSTMENT");
+  return exigible.length > 0 && exigible.every((charge) => charge.settledAt !== undefined);
+};
+
 const memoryEventRepository = new InMemoryAuctionEventRepository(
   async (tenantId, processId) => Boolean(await getMemoryImpoundRepositoryForTests().findProcessById(tenantId, processId)),
   async (tenantId, processId) => findActiveSoldRound((await memoryAuctionRepository.getState(tenantId, processId))?.attempts ?? []) !== undefined,
@@ -2163,6 +2172,7 @@ const memoryEventRepository = new InMemoryAuctionEventRepository(
     const process = await getMemoryImpoundRepositoryForTests().findProcessById(tenantId, processId);
     return process && { yardId: process.yardId, authorityId: process.profileId };
   },
+  memoryDebtsSettled,
 );
 memoryAuctionRepository.setEventRepository(memoryEventRepository);
 getMemoryImpoundRepositoryForTests().setAuctionEventLookup((tenantId, processId) => memoryEventRepository.activeAuctionEventFor(tenantId, processId));
@@ -2264,7 +2274,7 @@ const memoryEventYardBranches: YardBranchReader = {
 export async function createDefaultAuctionEventService(): Promise<AuctionEventService> {
   if (env.CORE_SAAS_PERSISTENCE !== "prisma") {
     return new AuctionEventService(memoryEventRepository, memoryEventScopes,
-      memoryEligibilityCandidatesPort, memoryBalanceSnapshotPort, memoryEventYardBranches);
+      memoryEligibilityCandidatesPort, memoryBalanceSnapshotPort, memoryEventYardBranches, memoryDebtsSettled);
   }
   prismaEventService ??= (async () => {
     const [{ createPrismaAuctionEventRepository }, { prisma }, { RlsUserAccessScopeRepository }, { createPrismaAuctionEligibilityPorts }] = await Promise.all([
@@ -2280,6 +2290,7 @@ export async function createDefaultAuctionEventService(): Promise<AuctionEventSe
       eligibilityPorts.candidates,
       eligibilityPorts.balance,
       new RlsYardBranchReader(prisma),
+      eligibilityPorts.debtsSettled,
     );
   })();
   return prismaEventService;

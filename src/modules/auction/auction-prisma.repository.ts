@@ -5,7 +5,7 @@ import { AUCTION_LIVE_PAYMENT_INTENT_STATUSES } from "./auction-lot-dispatch.typ
 import { canWriteBranchResource, type ReadableBranchResourceScope, YardBranchReader } from "../core-saas/access-scope/branch-resource-scope.js";
 import type { EffectiveUserAccessScope, UserAccessScopeReader } from "../core-saas/access-scope/user-access-scope.js";
 import type { AuctionEventReadScope, AuctionEventRepository, AuctionLotWriteScope } from "./auction.repository.js";
-import { assertLotEventReach, auctionEventNotFound, createAuctionInspectionComplete, auctionLotProcessNotFound, canAccessAuctionLotProcess, AUCTION_EVENT_SEARCH_DATE, AUCTION_EVENT_SEARCH_UUID, auctionLotVehicleLabel, businessDateAddDays, businessDateEndOfMonth, publicEventFields } from "./auction.repository.js";
+import { assertLotEventReach, auctionEventNotFound, createAuctionInspectionComplete, auctionLotDebtsSettledError, auctionLotProcessNotFound, canAccessAuctionLotProcess, AUCTION_EVENT_SEARCH_DATE, AUCTION_EVENT_SEARCH_UUID, auctionLotVehicleLabel, businessDateAddDays, businessDateEndOfMonth, publicEventFields } from "./auction.repository.js";
 import type { AuctionEventChangeRecord, AuctionEventFields, AuctionEventListQuery, AuctionEventRecord, AuctionEventSummary, AuctionLotListResult, AuctionLotProcessSnapshot, AuctionLotRecord } from "./auction.types.js";
 
 import { setIdentityRlsContext, setTenantRlsContext, withTenantRls } from "../../database/rls.js";
@@ -2311,7 +2311,7 @@ export class RlsPrismaAuctionEventRepository implements AuctionEventRepository {
           throw new AuctionError(422, "AUCTION_INVALID", "process_not_eligible", `Process ${pid} is not eligible for lotting.`);
         }
         if (await new PrismaAuctionRepository(tx).areDebtsSettled(tenantId, pid)) {
-          throw new AuctionError(422, "AUCTION_INVALID", "process_not_eligible", `Process ${pid} debts are already settled.`);
+          throw auctionLotDebtsSettledError(pid, single !== undefined);
         }
         const existing = await tx.auctionLot.findFirst({
           where: {
