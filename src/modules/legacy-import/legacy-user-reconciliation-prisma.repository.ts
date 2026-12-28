@@ -3,6 +3,7 @@ import type { LegacyUserReconciliation, Prisma, PrismaClient } from "@prisma/cli
 import { withTenantRls } from "../../database/rls.js";
 import { assertLegacyArchiveProjection, LEGACY_ARCHIVE_SOURCE_SYSTEM, payloadSchemaVersion } from "../legacy-archive/legacy-archive.types.js";
 import { normalizeLegacySourceKey } from "./dictionaries/index.js";
+import { legacyIssueKeyRef, upsertLegacyImportIssuePreservingReasons } from "./legacy-import-issues.service.js";
 import { deterministicLegacyUserId, type LegacyUserDecision } from "./legacy-user-reconciliation.js";
 
 export type PersistLegacyUserDecisionInput = {
@@ -95,6 +96,27 @@ export class PrismaLegacyUserReconciliationRepository {
 
       await putMap(tx, tenantId, input, "HistoricalRecord", historical.id);
       if (userId) await putMap(tx, tenantId, input, "User", userId);
+
+      if (status === "identity_pending" || status === "scope_pending" || status === "permission_pending") {
+        const batch = await tx.legacyImportBatch.findUnique({
+          where: { tenant_id_id: { tenant_id: tenantId, id: input.importBatchId } },
+          select: { target_yard_legacy_id: true, dry_run: true },
+        });
+        if (batch && batch.target_yard_legacy_id !== null && !batch.dry_run) {
+          await upsertLegacyImportIssuePreservingReasons(tx, {
+            tenantId,
+            importBatchId: input.importBatchId,
+            actorUserId: input.actorUserId,
+            issue: {
+              sourceTable: "usuarios",
+              sourceKeyRef: legacyIssueKeyRef(LEGACY_ARCHIVE_SOURCE_SYSTEM, "usuarios", input.decision.sourceKey),
+              issueCode: "hold_missing_criteria",
+              severity: "review",
+              reason,
+            },
+          });
+        }
+      }
       return reconciliation;
     });
   }

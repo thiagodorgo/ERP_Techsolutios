@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-cad-virada-usuarios-espera-db.test.ts",
+  "destination": "postgres",
+  "reason": "Confere no PostgreSQL a pendência de reconciliação da carga por pátio, o replay e o controle com lote comum."
+}
