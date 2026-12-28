@@ -64,25 +64,22 @@ if (process.env.RBAC_DB_PARITY === "1") test("T-P4-a: banco concede a chave da c
     );
     assert.deepEqual(permission, [{ key: SCREEN_KEY }]);
 
-    // `platform_admin` é pseudo-papel (só claims do JWT, fora do provisionamento): outra suíte pode criar a linha por
-    // instantes no MESMO banco, em paralelo, e apagá-la no teardown (helpers/shared-global-roles.ts, regra 3). Os dez
-    // papéis persistidos seguem exatos.
     // Só papéis GLOBAIS: outras suítes criam organizações com papéis próprios no banco compartilhado.
     const rows = await db.$queryRawUnsafe<Array<{ role: string }>>(
       `SELECT DISTINCT r.key AS role FROM role_permissions rp
        JOIN roles r ON r.id = rp.role_id JOIN permissions p ON p.id = rp.permission_id
-       WHERE p.key = $1 AND r.tenant_id IS NULL AND r.key <> 'platform_admin' ORDER BY 1`, SCREEN_KEY,
+       WHERE p.key = $1 AND r.tenant_id IS NULL ORDER BY 1`, SCREEN_KEY,
     );
     assert.deepEqual(rows.map((row) => row.role), EXPECTED_GRANTEES_DB);
     const count = await db.$queryRawUnsafe<Array<{ total: number }>>(
       `SELECT COUNT(*)::int AS total FROM role_permissions rp
        JOIN roles r ON r.id = rp.role_id JOIN permissions p ON p.id = rp.permission_id
-       WHERE p.key = $1 AND r.tenant_id IS NULL AND r.key <> 'platform_admin'`, SCREEN_KEY,
+       WHERE p.key = $1 AND r.tenant_id IS NULL`, SCREEN_KEY,
     );
     assert.equal(count[0]?.total, 10, "concessões de screen:tenant.fiscalConfiguration duplicadas");
 
     const globalRoles = await db.$queryRawUnsafe<Array<{ key: string }>>(
-      "SELECT key FROM roles WHERE tenant_id IS NULL AND key <> 'platform_admin' ORDER BY 1",
+      "SELECT key FROM roles WHERE tenant_id IS NULL ORDER BY 1",
     );
     const allGlobal = globalRoles.map((row) => row.key);
     for (const role of EXPECTED_GRANTEES_DB) assert.ok(allGlobal.includes(role), `${role} sem linha global`);
@@ -97,12 +94,12 @@ if (process.env.RBAC_DB_PARITY === "1") test("T-P4-a: banco concede a chave da c
     const afterRows = await db.$queryRawUnsafe<Array<{ role: string }>>(
       `SELECT DISTINCT r.key AS role FROM role_permissions rp
        JOIN roles r ON r.id = rp.role_id JOIN permissions p ON p.id = rp.permission_id
-       WHERE p.key = $1 AND r.tenant_id IS NULL AND r.key <> 'platform_admin' ORDER BY 1`, SCREEN_KEY,
+       WHERE p.key = $1 AND r.tenant_id IS NULL ORDER BY 1`, SCREEN_KEY,
     );
     const afterCount = await db.$queryRawUnsafe<Array<{ total: number }>>(
       `SELECT COUNT(*)::int AS total FROM role_permissions rp
        JOIN roles r ON r.id = rp.role_id JOIN permissions p ON p.id = rp.permission_id
-       WHERE p.key = $1 AND r.tenant_id IS NULL AND r.key <> 'platform_admin'`, SCREEN_KEY,
+       WHERE p.key = $1 AND r.tenant_id IS NULL`, SCREEN_KEY,
     );
     assert.deepEqual({ roles: afterRows.map((row) => row.role), total: afterCount[0]?.total }, before);
   } finally {
