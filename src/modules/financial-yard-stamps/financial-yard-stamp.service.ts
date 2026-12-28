@@ -6,6 +6,7 @@
 import { Prisma } from "@prisma/client";
 
 import { readEffectiveReachInTx } from "../core-saas/access-scope/effective-reach.js";
+import { UUID_RE } from "../financial-entries/financial-yard-scope.js";
 import {
   chequeSettlementFamilies,
   companyDecision,
@@ -66,12 +67,19 @@ export class FinancialYardStampService {
   async listPending(
     actor: StampActor,
     type?: unknown,
+    accountId?: unknown,
   ): Promise<ReadonlyArray<{ readonly origin: string; readonly count: number; readonly amountCents: number }>> {
     await this.assertOrganization(actor);
-    const aggregates = pendingTypes(type).map((recordType) => Prisma.sql`
+    const types = pendingTypes(type);
+    if (accountId !== undefined && (typeof accountId !== "string" || !UUID_RE.test(accountId))) {
+      throw stampError(400, "invalid_pending_account_id", "Informe um único UUID para account_id.");
+    }
+    const accountFilter = accountId === undefined ? Prisma.empty : Prisma.sql`AND record.account_id = ${accountId}::uuid`;
+    const aggregates = types.map((recordType) => Prisma.sql`
       SELECT ${recordType}::text AS origin, COUNT(*)::int AS count,
              COALESCE(SUM((amount::numeric * 100)::bigint), 0)::bigint AS amount_cents
       ${pendingSource(actor.tenantId, recordType)}
+      ${accountFilter}
     `);
     const rows = await this.repository.withBudget(actor.tenantId, (tx) =>
       tx.$queryRaw<Array<{ origin: string; count: string; amount_cents: string }>>(
