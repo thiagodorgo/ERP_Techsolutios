@@ -8148,6 +8148,17 @@ model SubscriptionPlan {
   @@map("subscription_plans")
 }
 
+// Catálogo global da plataforma. Os CHECKs de unit_price vivem na migração.
+model AdditionalServiceCatalogItem {
+  code        String  @id
+  label       String
+  description String
+  active      Boolean
+  unit_price  Decimal @db.Decimal(12, 2)
+
+  @@map("additional_service_catalog_items")
+}
+
 model SubscriptionPlanVersion {
   id                  String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   plan_id             String    @db.Uuid
