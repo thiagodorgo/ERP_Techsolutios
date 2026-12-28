@@ -345,6 +345,8 @@ function ProcessoDossiePageContent() {
       inspection: (
         <div id="vistoria-fotos" className="page-stack" style={{ scrollMarginTop: 76 }}>
           <RecepcaoPanel
+            processId={process.id}
+            context={context}
             status={process.status}
             reading={inspectionReading}
             canInspect={canInspect}

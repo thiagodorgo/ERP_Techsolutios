@@ -524,6 +524,16 @@ export type ProcessesFilters = {
 // Espelha IMPOUND_SORT_FIELDS (src/modules/impound/impound.types.ts).
 export type ProcessSortField = "entered_at" | "vehicle_plate" | "vehicle_brand" | "vehicle_model" | "vehicle_color" | "status" | "origin_authority" | "created_at";
 
+/** Documentos de entrada conferidos na recepção. `checkedBy` é o NOME de quem conferiu (o servidor não devolve o código). */
+export type ReceptionDocumentType = "crlv" | "trv";
+export type ReceptionDocuments = {
+  readonly items: readonly { readonly type: ReceptionDocumentType; readonly present: boolean }[];
+  readonly missingCount: number;
+  readonly version: number;
+  readonly checkedBy: string | null;
+  readonly checkedAt: string | null;
+};
+
 export type ProcessesApiContext = {
   readonly token?: string;
   readonly tenantId?: string;
