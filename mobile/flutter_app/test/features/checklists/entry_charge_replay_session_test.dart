@@ -135,7 +135,7 @@ void main() {
       .read(entryChargeSyncReplayServiceProvider)
       .replayTenant(_tenant);
 
-  setUp(() async {
+  Future<void> prepare() async {
     auth = _Auth();
     api = _Api();
     queue = _Queue();
@@ -170,7 +170,9 @@ void main() {
     for (final action in actions) {
       await queue.enqueue(action);
     }
-  });
+  }
+
+  setUp(prepare);
 
   for (final conflict in [true, false]) {
     test(
@@ -291,6 +293,8 @@ void main() {
       ],
     );
     addTearDown(router.dispose);
+    // O container e os Completers devem nascer no relógio do tester.
+    await prepare();
     await container.read(bootstrapSessionProvider.future);
     await tester.pumpWidget(
       UncontrolledProviderScope(

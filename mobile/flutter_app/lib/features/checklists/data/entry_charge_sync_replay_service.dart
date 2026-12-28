@@ -1,5 +1,6 @@
 import '../../../core/network/api_contracts.dart';
 import '../../../core/network/api_error.dart';
+import '../../../core/sync/sync_interrupted_reclaim.dart';
 import '../../../core/sync/sync_models.dart';
 import '../../../core/sync/sync_queue_repository.dart';
 import '../../../core/sync/sync_session_changed.dart';
@@ -17,19 +18,35 @@ class EntryChargeSyncReplayService {
     required SyncQueueRepository queue,
     required EntryChargeRemoteApi api,
     this.beginSession,
-    this.restoreInterrupted,
+    this.recoveryQueue,
   }) : _queue = queue,
        _api = api;
 
   final SyncQueueRepository _queue;
   final EntryChargeRemoteApi _api;
   final bool Function() Function()? beginSession;
-  final Future<void> Function(SyncAction)? restoreInterrupted;
+  final SyncQueueRepository? recoveryQueue;
   bool _running = false;
 
   // A fila com escopo já perdeu o dono depois de Sair.
   Future<EntryChargeReplayOutcome?> _interrupt(SyncAction action) async {
-    await restoreInterrupted?.call(action);
+    final queue = recoveryQueue;
+    if (queue == null) return null;
+    final actions = await queue.actionsForTenant(action.tenantId);
+    for (final current in actions) {
+      if (current.clientActionId != action.clientActionId ||
+          current.userId != action.userId ||
+          current.type != action.type) {
+        continue;
+      }
+      if (current.status == SyncStatus.syncing ||
+          (current.status == SyncStatus.conflict &&
+              current.lastErrorCode == syncInterruptedErrorCode)) {
+        await queue.update(action.copyWith(status: SyncStatus.pending));
+      }
+      break;
+    }
+
     return null;
   }
 
