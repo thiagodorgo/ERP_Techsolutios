@@ -134,8 +134,8 @@ export class FinancialYardStampService {
       const ctx = { tx, tenantId: actor.tenantId };
       const families = mode === "manual"
         ? await this.buildManualFamilies(ctx, raw)
-        : await this.assembleFamilies(ctx);
-      if (families.length > MAX_FAMILIES) throw tooManyFamilies();
+        : selectCertainDraftFamilies(await this.assembleFamilies(ctx));
+      if (mode === "manual" && families.length > MAX_FAMILIES) throw tooManyFamilies();
       const batchId = await this.repository.saveDraft(tx, actor, mode, families, manualReason, replay);
       return { batchId, mode, families };
     });
@@ -528,6 +528,17 @@ export class FinancialYardStampService {
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
+
+function selectCertainDraftFamilies(families: readonly StampFamily[]): StampFamily[] {
+  return families
+    .filter((family) => family.items.length > 0 && (family.certain || family.unlinkedAccountId !== null))
+    .sort((left, right) => {
+      // Contas antigas continuam disponíveis para decisão explícita nas vagas restantes.
+      if (left.certain !== right.certain) return left.certain ? -1 : 1;
+      return left.familyId.localeCompare(right.familyId, "en");
+    })
+    .slice(0, MAX_FAMILIES);
+}
 
 type MutableFamily = StampFamily & { readonly items: StampRecordRef[] };
 
