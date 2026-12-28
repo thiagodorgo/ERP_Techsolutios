@@ -40,7 +40,7 @@ import type { IntakeInspectionVersion } from "./impound.intake.types.js";
 import { toInspectionReviewDto } from "./impound.inspection-review.dto.js";
 import type { YardTransfer } from "./impound-yard-transfer.js";
 import type { ImpoundService } from "./impound.service.js";
-import { createDefaultLegacyInspectionService } from "./impound.legacy-inspection.service.js";
+import { createDefaultLegacyInspectionService, type LegacyInspectionConfirmation } from "./impound.legacy-inspection.service.js";
 import { ImpoundError } from "./impound.types.js";
 import type { ReceptionDocumentsView } from "./reception-documents.rules.js";
 
@@ -56,7 +56,18 @@ export class ImpoundController {
     const actor = requireTenantContext(request);
     const service = await createDefaultLegacyInspectionService();
     const confirmation = await service.confirm(actor, readRouteParam(request.params.processId), request.body?.opened_photo_ids);
-    const names = await resolveUserNames(this.resolveUserName, actor.tenantId, [confirmation.userId]);
+    return this.legacyInspectionReceipt(actor.tenantId, confirmation);
+  }
+
+  async getLegacyInspection(request: Request) {
+    const actor = requireTenantContext(request);
+    const service = await createDefaultLegacyInspectionService();
+    const confirmation = await service.current(actor, readRouteParam(request.params.processId));
+    return confirmation ? this.legacyInspectionReceipt(actor.tenantId, confirmation) : { data: null };
+  }
+
+  private async legacyInspectionReceipt(tenantId: string, confirmation: LegacyInspectionConfirmation) {
+    const names = await resolveUserNames(this.resolveUserName, tenantId, [confirmation.userId]);
     return { data: {
       id: confirmation.id,
       yard_id: confirmation.yardId,

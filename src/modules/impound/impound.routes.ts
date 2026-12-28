@@ -537,6 +537,13 @@ export function createImpoundRouter(
       sendResult(response, await controller.saveInspection(request));
     }),
   );
+  router.get(
+    "/impound-processes/:processId/legacy-inspection-confirmation",
+    requirePermission(IMPOUND_PERMISSIONS.read),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await controller.getLegacyInspection(request));
+    }),
+  );
   router.post(
     "/impound-processes/:processId/legacy-inspection-confirmation",
     requirePermission(IMPOUND_PERMISSIONS.recordEntryInspection),

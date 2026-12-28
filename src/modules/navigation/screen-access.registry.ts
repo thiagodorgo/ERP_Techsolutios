@@ -173,6 +173,7 @@ export function getAllowedScreenIds(effectivePermissions: readonly string[]): re
 // Detalhe do processo ou do pátio. Assim, desligar um detalhe tira só aquela tela, e sem Liberações ninguém opera.
 export const SCREEN_EMBEDDED_OPERATIONS: Readonly<Record<string, readonly string[]>> = {
   "patios.processes": [
+    "GET /api/v1/impound-processes/:processId/legacy-inspection-confirmation",
     "GET /api/v1/impound-processes/branch-options",
     "GET /api/v1/impound-processes/entry-charge-preview",
     "GET /api/v1/impound-processes/entry-options",
@@ -182,6 +183,7 @@ export const SCREEN_EMBEDDED_OPERATIONS: Readonly<Record<string, readonly string
   "patios.auctions": ["GET /api/v1/impound-processes/auction-funnel", "GET /api/v1/auction-pickups"],
   "patios.tariffs": ["GET /api/v1/price-tables/yard-sheets"],
   "patios.processDetail": [
+    "GET /api/v1/impound-processes/:processId/legacy-inspection-confirmation",
     "GET /api/v1/impound-processes/:processId/yard-transfer-options",
     "GET /api/v1/impound-processes/:processId/inspection",
     "GET /api/v1/provider-vehicles",
