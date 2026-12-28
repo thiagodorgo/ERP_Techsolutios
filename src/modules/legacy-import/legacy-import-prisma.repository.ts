@@ -72,7 +72,7 @@ import { reconcileLegacySnapshot } from "./reconciliation.engine.js";
 import { PrismaLegacyReconciliationRepository, saveLegacyReconciliationTx } from "./reconciliation-prisma.repository.js";
 import { LegacyReconciliationService } from "./reconciliation.service.js";
 import type { YardPayoutProfile } from "../payouts/payout.types.js";
-import { PrismaPayoutRepository } from "../payouts/payout-prisma.repository.js";
+import { PrismaPayoutRepository } from "../payouts/payout-store.prisma.js";
 import type { M05FiscalProfile, M05TaxRule } from "./importers/m05.import.js";
 import { assertNoStaleLegacyArchiveVersion } from "./legacy-archive-version-gate.js";
 import { claimLegacyImportBranchForWrite, readLegacyImportBranchBindingInTx } from "./legacy-import-branch-binding.js";
