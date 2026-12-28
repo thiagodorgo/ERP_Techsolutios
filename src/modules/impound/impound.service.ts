@@ -1864,7 +1864,7 @@ export class ImpoundService {
   // Serviço ÚNICO da FSM (RN-CUS-03). resolveTransition = portão 1 (legalidade) + portão 2 (guarda); o repo
   // aplica a decisão sob lock na MESMA tx do append do STATUS_CHANGE.
   async transition(actor: ImpoundActorContext, processId: string, body: RawRecord): Promise<ImpoundProcess> {
-    const process = await this.get(actor, processId);
+    const { process, scope } = await this.getWithScope(actor, processId);
     const to = parseStatus(body.to);
     if (process.status === "JUDICIAL_HOLD") {
       await this.repository.assertNoActiveExitHold(actor.tenantId, process.id);
@@ -1876,10 +1876,15 @@ export class ImpoundService {
     }
     const sealNumber = sealInput === undefined ? undefined : optionalString(sealInput, 80);
 
-    // F2 (I3 REAL) — a guarda RECEPTION→ACTIVE_CUSTODY lê a VISTORIA de recepção REAL do processo, NÃO um flag do
-    // cliente. `body.inspection_complete` foi REMOVIDO/ignorado: forjá-lo NÃO burla a guarda. Para as demais
-    // arestas o valor é irrelevante (só a guarda I3 o consulta).
-    const inspectionComplete = to === "ACTIVE_CUSTODY" ? await this.resolveInspectionComplete(process) : undefined;
+    // Os insumos da guarda de recebimento vêm das leituras do servidor.
+    const receiving = process.status === "RECEPTION" && to === "ACTIVE_CUSTODY";
+    const inspectionComplete = receiving ? await this.resolveInspectionComplete(process) : undefined;
+    const [documents, deliveredBy] = inspectionComplete
+      ? await Promise.all([
+        this.repository.readReceptionDocuments({ tenantId: actor.tenantId, processId: process.id, scope }),
+        this.resolveReceptionDeliveredBy(process),
+      ])
+      : [];
     const entryCompositionRequired = to === "ACTIVE_CUSTODY" && process.regime?.entryCompositionRequired === true;
     let entryCompositionResolved = false;
     if (entryCompositionRequired) {
@@ -1887,12 +1892,21 @@ export class ImpoundService {
       entryCompositionResolved = (await reader.getEntryComposition(actor.tenantId, process.id)) !== undefined;
     }
 
-    const decision = resolveTransition(process, to, { reason, inspectionComplete, entryCompositionRequired, entryCompositionResolved });
+    const decision = resolveTransition(process, to, {
+      reason,
+      inspectionComplete,
+      receptionDocumentsConfirmed: documents?.checkedAt != null,
+      receptionActorId: actor.userId,
+      receptionDeliveredBy: deliveredBy,
+      entryCompositionRequired,
+      entryCompositionResolved,
+    });
     const now = new Date();
     return this.repository.applyTransition({
       tenantId: actor.tenantId,
       processId: process.id,
       expectedFrom: decision.from,
+      expectedCustodySeq: receiving ? process.custodySeqHead : undefined,
       to: decision.to,
       setEnteredAt: decision.setEnteredAt,
       setFrozenAt: decision.setFrozenAt,
@@ -1904,6 +1918,15 @@ export class ImpoundService {
         actorId: actor.userId,
       },
     });
+  }
+
+  private async resolveReceptionDeliveredBy(process: ImpoundProcess): Promise<string | undefined> {
+    if (!process.serviceOrderId) return undefined;
+    const repository = env.CORE_SAAS_PERSISTENCE === "prisma"
+      ? await (await import("../work-orders/work-order-prisma.repository.js")).createPrismaWorkOrderRepository()
+      : (await import("../work-orders/work-order.service.js")).getMemoryWorkOrderRepositoryForTests();
+    const order = await repository.findById(process.tenantId, process.serviceOrderId);
+    return order?.status === "completed" ? order.completedBy : undefined;
   }
 
   private async defaultEntryCompositionReader() {

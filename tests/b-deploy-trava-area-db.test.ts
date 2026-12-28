@@ -502,6 +502,7 @@ if (!connectionString) {
         await passo(quem, "POST", `${processo}/inspection/photos`, foto);
       }
       await passo(quem, "POST", `${processo}/inspection/complete`, {});
+      await passo(quem, "POST", `${processo}/reception-documents/confirm`, { paper: ["trv"], version: 0 });
       await passo(quem, "POST", `${processo}/transitions`, { to: "ACTIVE_CUSTODY" });
 
       // Diárias: 3 dias de pátio (única data ajustada direto no banco); abrir a liberação fecha a conta.
