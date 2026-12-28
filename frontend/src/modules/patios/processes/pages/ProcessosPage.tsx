@@ -794,6 +794,13 @@ function ProcessRowDetail({
               {field("Entregue por", process.delivery.deliveredByName ?? DELIVERED_BY_UNKNOWN)}
             </>
           ) : null}
+          {process.receptionPending ? (
+            <>
+              {field("Pendência", process.receptionPending.reason)}
+              {process.receptionPending.actorName ? field("Registrada por", process.receptionPending.actorName) : null}
+              {field("Registrada em", formatDateTime(process.receptionPending.recordedAt))}
+            </>
+          ) : null}
           {field("Entrada", process.enteredAt ? formatDate(process.enteredAt) : "Não informada")}
           {field("Autoridade", process.originAuthority || "Não informada")}
           {field("Lacre", process.sealNumber || "Sem lacre")}

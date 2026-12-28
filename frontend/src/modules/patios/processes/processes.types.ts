@@ -92,6 +92,15 @@ export type ProcessListItem = {
   readonly originProcessId?: string | null;
   // B-APP-PONTA-A-PONTA FP-5 — a entrega pelo guincho; null sem OS concluída. Só a lista traz.
   readonly delivery?: ProcessDelivery | null;
+  // FP-7 — a última pendência registrada no recebimento. Só a fila "Chegou, aguardando recebimento" traz.
+  readonly receptionPending?: ProcessReceptionPending | null;
+};
+
+/** Informativo: não bloqueia o recebimento, não é situação nova e não substitui documento. */
+export type ProcessReceptionPending = {
+  readonly reason: string;
+  readonly actorName: string | null;
+  readonly recordedAt: string;
 };
 
 /** Quando e quem entregou o veículo no pátio. NUNCA é a entrada (`enteredAt`) nem o início das diárias. */

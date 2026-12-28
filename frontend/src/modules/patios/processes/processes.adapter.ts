@@ -9,6 +9,7 @@ import type {
   ProcessExitKind,
   ProcessExitSummary,
   ProcessDelivery,
+  ProcessReceptionPending,
   ChecklistRunStatus,
   ChecklistRunSummaryItem,
   ApprovalUndoEntry,
@@ -805,7 +806,16 @@ function adaptListItem(input: unknown): ProcessListItem | null {
     termIssued: readBoolean(item, ["termIssued", "term_issued"]) ?? false,
     originProcessId: readString(item, ["originProcessId", "origin_process_id"]) ?? null,
     delivery: adaptDelivery(readRecord(item.delivery)),
+    receptionPending: adaptReceptionPending(readRecord(item.receptionPending)),
   };
+}
+
+/** Sem motivo ou sem data não há pendência a mostrar. Como na entrega, só o nome de quem registrou desce. */
+function adaptReceptionPending(input: Record<string, unknown> | undefined): ProcessReceptionPending | null {
+  const reason = readString(input, ["reason"])?.trim();
+  const recordedAt = readString(input, ["recordedAt", "recorded_at"]);
+  if (!reason || !recordedAt) return null;
+  return { reason, actorName: readString(input, ["actorName", "actor_name"])?.trim() || null, recordedAt };
 }
 
 /** A entrega pelo guincho. O identificador de quem entregou não desce para a tela: só o nome. */
