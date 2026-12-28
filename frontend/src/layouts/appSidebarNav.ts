@@ -559,7 +559,7 @@ export const EXIT_QUEUE_ACCESS: Readonly<Record<ExitQueueKey, { readonly path: s
  * ```text
  * temFila = permissions inclui TODAS as permissões da fila (impound:read E a chave de operação da fila)
  * perfilLegado = algum backendRole técnico começa com legacy_
- * temTela = permissions inclui a chave de tela da fila
+ * temTela = permissions inclui uma das chaves de tela que autorizam a operação
  * podeEntrar = temFila && (!perfilLegado || temTela)
  * ```
  *
@@ -570,11 +570,12 @@ export function canAccessExitQueue(
   permissions: readonly string[],
   backendRoles: readonly string[] | undefined,
   required: readonly string[],
-  screenPermission: string,
+  screenPermission: string | readonly string[],
 ): boolean {
   const temFila = required.length > 0 && required.every((permission) => permissions.includes(permission));
   const perfilLegado = (backendRoles ?? []).some((role) => role.startsWith("legacy_"));
-  const temTela = permissions.includes(screenPermission);
+  const telas = typeof screenPermission === "string" ? [screenPermission] : screenPermission;
+  const temTela = telas.some((permission) => permissions.includes(permission));
   return temFila && (!perfilLegado || temTela);
 }
 

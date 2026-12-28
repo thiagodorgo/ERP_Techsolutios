@@ -18,6 +18,7 @@ import type { DenseColumn, DenseListSort } from "../../../../components/dense-li
 import { KpiStatCard, StatusPill } from "../../../../components/patterns";
 import { Alert, Button, Card, Input, SearchBar, Select } from "../../../../components/ui";
 import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
+import { canAccessExitQueue } from "../../../../layouts/appSidebarNav";
 import { useAuth } from "../../../../providers/AuthProvider";
 import { usePermissions } from "../../../../providers/PermissionProvider";
 import { useTenantContext } from "../../../../providers/TenantProvider";
@@ -155,7 +156,12 @@ export function ProcessosPage() {
   const columnOptions = useMemo(() => (canReadFiscal ? PROCESS_COLUMN_OPTIONS : PROCESS_COLUMN_OPTIONS.filter((option) => option.key !== "fiscal")), [canReadFiscal]);
 
   const canCreate = can("impound:create");
-  const canPreentry = permissions.includes("impound:create");
+  const backendRoles = session?.user.backendRoles;
+  const canPreentry = canAccessExitQueue(permissions, backendRoles, ["impound:create"], "screen:patios.processes");
+  const canReadProcess = canAccessExitQueue(permissions, backendRoles, ["impound:read"], [
+    "screen:patios.processes",
+    "screen:patios.processDetail",
+  ]);
   useEffect(() => { if (!canPreentry) setPreentryOpen(false); }, [canPreentry]);
   const canUpdate = can("impound:update");
   // Escolher vaga lê o mapa do pátio (yard:read): sem essa leitura a janela só daria erro, então a ação não aparece.
@@ -603,15 +609,17 @@ export function ProcessosPage() {
 
       {preentryOpen && canPreentry ? (
         <PreEntradaModal
-          canOpenProcess={permissions.includes("impound:read")}
+          canOpenProcess={canReadProcess}
           key={context.tenantId}
           context={context}
           userId={session?.user?.id}
           onClose={() => setPreentryOpen(false)}
-          onOpenProcess={(processId) => navigate(`/patios/processos/${encodeURIComponent(processId)}`)}
+          onOpenProcess={(processId) => {
+            if (canReadProcess) navigate(`/patios/processos/${encodeURIComponent(processId)}`);
+          }}
           onCreated={(processId) => {
             setPreentryOpen(false);
-            if (processId && permissions.includes("impound:read")) navigate(`/patios/processos/${encodeURIComponent(processId)}`);
+            if (processId && canReadProcess) navigate(`/patios/processos/${encodeURIComponent(processId)}`);
             else void refresh();
           }}
         />

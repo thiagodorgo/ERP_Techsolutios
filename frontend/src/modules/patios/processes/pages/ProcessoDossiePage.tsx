@@ -6,6 +6,8 @@ import { Link, useLocation, useParams, useSearchParams } from "react-router-dom"
 import { PageHeader, StaleDataBanner, StatePanel, StatusPill } from "../../../../components/patterns";
 import { Alert, Button, Card, EmptyState, Skeleton } from "../../../../components/ui";
 import { VehicleDrawingProvider, vehicleDrawingType } from "../../../../components/vehicle-drawing";
+import { canAccessExitQueue } from "../../../../layouts/appSidebarNav";
+import { useAuth } from "../../../../providers/AuthProvider";
 import { usePermissions } from "../../../../providers/PermissionProvider";
 import { useScreenAppearance } from "../../../appearance";
 import { AuctionPanel } from "../../auction/components/AuctionPanel";
@@ -70,13 +72,19 @@ type ReceptionWindow = { readonly target: ReceptionTarget; readonly processId: s
 type MoveState = { readonly kind: "allocate" } | { readonly kind: "move"; readonly fromSpotId: string } | { readonly kind: "vacate"; readonly spotId: string; readonly spotCode: string } | null;
 
 export function ProcessoDossiePage() {
+  const { session } = useAuth();
   const { permissions } = usePermissions();
-  if (!permissions.includes("impound:read")) return <p>Acesso não permitido.</p>;
+  const canReadProcess = canAccessExitQueue(permissions, session?.user.backendRoles, ["impound:read"], [
+    "screen:patios.processes",
+    "screen:patios.processDetail",
+  ]);
+  if (!canReadProcess) return <p>Acesso não permitido.</p>;
   return <ProcessoDossiePageContent />;
 }
 
 function ProcessoDossiePageContent() {
   const { processId } = useParams<{ processId: string }>();
+  const { session } = useAuth();
   const { can, permissions } = usePermissions();
   const { appearance } = useScreenAppearance("processo-dossie");
   const location = useLocation();
@@ -90,7 +98,11 @@ function ProcessoDossiePageContent() {
   const canUpdate = can("impound:update");
   const canLinkServiceOrder = permissions.includes("impound:update");
   const canInspect = can("impound:inspect");
-  const canOpenServiceOrder = permissions.includes("work_orders:read");
+  const canOpenServiceOrder = canAccessExitQueue(permissions, session?.user.backendRoles, ["work_orders:read"], [
+    "screen:operations.workOrders",
+    "screen:operations.map",
+    "screen:operations.workOrderDetail",
+  ]);
   const canNotify = can("impound:notify");
   // B-LEG-M01-13 (13b) — o cartão da consulta externa só existe para quem tem a permissão (o backend segue a autoridade:
   // escopo de pátio/autoridade fora → 403/404, que o painel mostra como "Acesso não permitido").

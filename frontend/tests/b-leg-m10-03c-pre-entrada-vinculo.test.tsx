@@ -102,9 +102,9 @@ async function mount(node: React.ReactNode): Promise<Mounted> {
   await settle();
   return { container, unmount: () => act(async () => root.unmount()) };
 }
-async function mountPage(path: string, permissions: readonly string[]): Promise<Mounted> {
+async function mountPage(path: string, permissions: readonly string[], backendRoles?: string[]): Promise<Mounted> {
   const context = { tenantId: ORG, tenantName: "Organização Sintética", tenantStatus: "active", branchId: "fil-1", branchName: "Matriz", role: "manager", permissions, enabledModules: ["dashboard", "patios"], scope: "tenant" };
-  setStoredAuthSession({ ...mockSession, user: { ...mockSession.user, roles: ["manager"], permissions: [...permissions] }, contexts: [context] } as never);
+  setStoredAuthSession({ ...mockSession, user: { ...mockSession.user, roles: ["manager"], backendRoles, permissions: [...permissions] }, contexts: [context] } as never);
   dom.win.localStorage.setItem("erp-techsolutions.active-context", JSON.stringify(context));
   const container = dom.doc.body.appendChild(dom.doc.createElement("div")) as MiniDomElement;
   const root = createRoot(container as unknown as Element);
@@ -423,3 +423,75 @@ test("ficha: plataforma sem impound:read não consulta processo", async () => {
     assert.deepEqual(calls.filter((call) => call.path.startsWith(`/impound-processes/${PID}`)), [], "nenhuma leitura da ficha, eventos ou vínculo sem permissão");
   } finally { await m.unmount(); }
 });
+
+const LEGACY_ROLES = ["legacy_yard_supervisor"];
+const PROCESS_LIST_SCREEN = "screen:patios.processes";
+const PROCESS_DETAIL_SCREEN = "screen:patios.processDetail";
+
+for (const screen of [null, "screen:operations.workOrders", "screen:operations.map", "screen:operations.workOrderDetail"]) {
+  test(`legado: atalhos de OS com ${screen ?? "nenhuma tela de OS"}`, async () => {
+    reset();
+    const permissions = ["impound:read", "impound:update", "work_orders:read", PROCESS_DETAIL_SCREEN, ...(screen ? [screen] : [])];
+    const m = await mountPage(PATH, permissions, LEGACY_ROLES);
+    const links = () => elements(m.container, (el) => el.localName === "a" && text(el).includes("Abrir a OS"));
+    try {
+      await click(m, "Vincular OS");
+      await pick(m, "OS-0005");
+      const modalLinks = links().length;
+      const submit = buttons(m, "Vincular OS").at(-1)!;
+      await act(async () => (propsOf(submit).onClick as () => void)());
+      await settle();
+      const expected = screen ? 1 : 0;
+      assert.deepEqual({ modal: modalLinks, ficha: links().length }, { modal: expected, ficha: expected });
+    } finally { await m.unmount(); }
+  });
+}
+
+for (const screen of [null, PROCESS_LIST_SCREEN, PROCESS_DETAIL_SCREEN]) {
+  test(`legado: leitura direta da ficha com ${screen ?? "nenhuma tela de processo"}`, async () => {
+    reset();
+    const m = await mountPage(PATH, ["impound:read", ...(screen ? [screen] : [])], LEGACY_ROLES);
+    try {
+      if (screen) {
+        assert.ok(calls.some((call) => call.path === `/impound-processes/${PID}`));
+        assert.ok(calls.some((call) => call.path === `/impound-processes/${PID}/events`));
+      } else {
+        assert.deepEqual(calls.filter((call) => call.path.startsWith(`/impound-processes/${PID}`)), []);
+        says(m, "Acesso não permitido.");
+      }
+    } finally { await m.unmount(); }
+  });
+}
+
+for (const screen of [PROCESS_DETAIL_SCREEN, PROCESS_LIST_SCREEN]) {
+  test(`legado: abertura da pré-entrada com ${screen}`, async () => {
+    reset();
+    const allowed = screen === PROCESS_LIST_SCREEN;
+    const m = await mountPage("/patios/processos", ["impound:create", "impound:read", screen], LEGACY_ROLES);
+    try {
+      assert.equal(buttons(m, "Pré-entrada").length, allowed ? 1 : 0);
+      if (allowed) await click(m, "Pré-entrada");
+      assert.equal(calls.some((call) => call.path === "/impound-processes/entry-options"), allowed);
+    } finally { await m.unmount(); }
+  });
+}
+
+for (const canRead of [false, true]) {
+  test(`legado: pré-entrada oferece a ficha no conflito e no sucesso com leitura ${canRead}`, async () => {
+    reset();
+    writeProcessDraft(preentryDraftKey(ORG, mockSession.user.id), filled);
+    posts = [refusal(409, "client_action_conflict", { details: { processId: PID } })];
+    const permissions = ["impound:create", PROCESS_LIST_SCREEN, ...(canRead ? ["impound:read"] : [])];
+    const m = await mountPage("/patios/processos", permissions, LEGACY_ROLES);
+    try {
+      await click(m, "Pré-entrada");
+      await save(m);
+      says(m, "Este envio já abriu um processo, com outros dados.");
+      assert.equal(buttons(m, "Abrir o processo").length, canRead ? 1 : 0);
+      await click(m, "É outro veículo: abrir novo");
+      assert.equal(sentPosts().length, 2);
+      assert.equal(buttons(m, "Pré-entrada").length, canRead ? 0 : 1);
+      assert.equal(calls.some((call) => call.path === `/impound-processes/${PID}`), canRead);
+    } finally { await m.unmount(); }
+  });
+}
