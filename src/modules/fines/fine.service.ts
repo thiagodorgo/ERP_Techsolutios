@@ -64,6 +64,17 @@ export type FineResponsibleStatementInput = {
 };
 
 /**
+ * G1 · CA-F4-MULTA — leitura mínima do débito ATIVO da multa no extrato (uma linha por parcela), usada
+ * pela correção de valor: `installmentTotal` preserva o plano original no novo lançamento e `status`
+ * expõe a parcela já descontada (settled) que trava o estorno (RN-EXT-01 → 409 statement_entry_locked).
+ */
+export type FineActiveStatementDebit = {
+  readonly amount: number;
+  readonly installmentTotal: number;
+  readonly status: string;
+};
+
+/**
  * Tenant-scoped reads used to enforce cross-entity rules. Each resolver receives
  * the acting tenant context so a cross-tenant / missing id resolves to "not
  * found" and is rejected as an invalid reference (400).
@@ -71,7 +82,10 @@ export type FineResponsibleStatementInput = {
  * - `resolveDriver` validates the OPTIONAL `driver_id` (a User). There is no hard
  *   FK for the driver: it is verified here as an in-tenant user.
  */
-type FineStatementEffects = Pick<FineReferenceResolvers, "createResponsibleStatementDebit" | "removeResponsibleStatementDebit">;
+type FineStatementEffects = Pick<
+  FineReferenceResolvers,
+  "createResponsibleStatementDebit" | "removeResponsibleStatementDebit" | "findActiveResponsibleStatementDebit"
+>;
 
 export type FineCostContext = {
   readonly fines: FineRepository;
@@ -94,6 +108,12 @@ export type FineReferenceResolvers = ResponsibleReferences & {
   readonly removeResponsibleStatementDebit?: (actor: FineActorContext, fineId: string) => Promise<void>;
   // Guarda either/or (D-Ω4C-MULSEG-DISPOSITION): há débito ATIVO desta multa no extrato?
   readonly hasActiveStatementDebit?: (actor: FineActorContext, fineId: string) => Promise<boolean>;
+  // G1 · CA-F4-MULTA — grupo de débito ATIVO da multa no extrato, por parcela: base da correção de valor
+  // com recuperação em curso (preserva o plano de parcelas; parcela já descontada → recusa pelo trilho do estorno).
+  readonly findActiveResponsibleStatementDebit?: (
+    actor: FineActorContext,
+    fineId: string,
+  ) => Promise<readonly FineActiveStatementDebit[]>;
   // Guarda either/or: há título de contas a pagar ATIVO desta multa?
   readonly hasActivePayable?: (actor: FineActorContext, fineId: string) => Promise<boolean>;
 };
@@ -253,10 +273,32 @@ export class FineService {
       isActive: readOptionalBoolean(body.is_active ?? body.isActive),
       updatedBy: actor.userId,
     };
+    // G1 · CA-F4-MULTA — correção de valor com recuperação do motorista em curso: o débito ATIVO do
+    // responsável é ajustado na MESMA unidade, pelo trilho do extrato (RN-MUL-01/RN-EXT-01) — estorno
+    // (soft-delete do grupo, sem apagar o histórico) e novo lançamento pelo valor corrigido, preservando
+    // o plano de parcelas original (ou o que o corpo trouxer). Com parcela já descontada (settled), o
+    // estorno recusa com 409 statement_entry_locked ANTES de gravar e a unidade desfaz tudo (a multa e o
+    // título a pagar ficam no valor antigo). Reenvio do mesmo pedido (valor já igual) não toca o extrato.
+    const keepsResponsible = !isClear && !isSetOrChange && current.responsibleOperatorProfileId !== undefined;
+    const valorChanged = input.valor !== undefined && input.valor !== current.valor;
+    let restatedInstallmentTotal: number | undefined;
+    if (keepsResponsible && valorChanged) {
+      const active = (await unit.statementEffects.findActiveResponsibleStatementDebit?.(actor, current.id)) ?? [];
+      if (active.length > 0) {
+        const installmentsProvided =
+          body.responsible_installment_total !== undefined || body.responsibleInstallmentTotal !== undefined;
+        restatedInstallmentTotal = installmentsProvided
+          ? responsibleInstallmentTotal
+          : (active[0]?.installmentTotal ?? responsibleInstallmentTotal);
+      }
+    }
     if (isSetOrChange && !(unit.finance && (input.prazoPagamento ?? current.prazoPagamento))) {
       await this.assertNoActivePayable(actor, current.id);
     }
-    if (isClear || (isSetOrChange && current.responsibleOperatorProfileId !== undefined)) {
+    if (
+      isClear ||
+      ((isSetOrChange || restatedInstallmentTotal !== undefined) && current.responsibleOperatorProfileId !== undefined)
+    ) {
       await unit.statementEffects.removeResponsibleStatementDebit?.(actor, current.id);
     }
     const updated = await unit.fines.update(input);
@@ -273,6 +315,10 @@ export class FineService {
     }
     if (isSetOrChange) {
       await this.applyResponsibleStatementEffect(actor, updated, responsibleInstallmentTotal, unit.statementEffects);
+    } else if (restatedInstallmentTotal !== undefined) {
+      // G1 · CA-F4-MULTA — novo lançamento da recuperação pelo valor corrigido (o grupo estornado
+      // permanece no histórico como soft-delete; idempotência de origem volta a valer sobre o novo).
+      await this.applyResponsibleStatementEffect(actor, updated, restatedInstallmentTotal, unit.statementEffects);
     }
 
     return updated;
@@ -546,6 +592,15 @@ export function createFineStatementEffects(resolveService: () => Promise<Profess
     removeResponsibleStatementDebit: async (actor, fineId) => {
       const service = await resolveService();
       await service.removeForSource(actor, "fine", fineId);
+    },
+    findActiveResponsibleStatementDebit: async (actor, fineId) => {
+      const service = await resolveService();
+      const group = await service.findActiveBySource(actor, "fine", fineId);
+      return group.map((entry) => ({
+        amount: entry.amount,
+        installmentTotal: entry.installmentTotal,
+        status: entry.status,
+      }));
     },
   };
 }

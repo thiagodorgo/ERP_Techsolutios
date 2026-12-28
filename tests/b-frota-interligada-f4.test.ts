@@ -131,3 +131,60 @@ test("T-F4-MULTA — obrigação integral do órgão com e sem recuperação do 
     assert.equal((await titles.findById(tenant.id, title.id))?.paidAmount, 1);
   }
 });
+
+// G1 · CA-F4-MULTA — a correção do valor não pode deixar o débito do responsável para trás:
+// aberto → estorno e novo lançamento na mesma unidade; já descontado → 409; reenvio → estável.
+test("T-F4-MULTA-G1 — correção do valor ajusta o débito do responsável na mesma unidade", async (t) => {
+  const { tenant, vehicle, profile, titles, statements, request } = await fixture(t);
+  const input = {
+    vehicle_id: vehicle.id, orgao: "Órgão de teste", pontos: 0,
+    data_infracao: "2026-11-08T13:00:00Z", prazo_pagamento: "2026-12-08T13:00:00Z",
+    responsible_operator_profile_id: profile.id,
+  };
+  const cents = (entries: readonly { amount: number }[]) =>
+    entries.reduce((sum, entry) => sum + Math.round(entry.amount * 100), 0);
+
+  // (a) Débito ABERTO: o PATCH do valor ajusta multa, conta e débito, preservando o plano de parcelas.
+  const created = await request("/fines", "POST", {
+    ...input, numero_auto: "G1-ABERTO", valor: 132.51, responsible_installment_total: 2,
+  });
+  assert.equal(created.status, 201, JSON.stringify(created.body));
+  const openId = created.body.data.id;
+  assert.equal(cents(await statements.findActiveBySource(tenant.id, "fine", openId)), 13251);
+
+  const patched = await request(`/fines/${openId}`, "PATCH", { valor: 100 });
+  assert.equal(patched.status, 200, JSON.stringify(patched.body));
+  assert.equal(patched.body.data.valor, 100);
+  assert.equal((await titles.findActiveBySource(tenant.id, "fine", openId, "payable"))?.amount, 100);
+  const restated = await statements.findActiveBySource(tenant.id, "fine", openId);
+  assert.equal(restated.length, 2);
+  assert.equal(cents(restated), 10000);
+  assert.equal(restated[0]?.installmentTotal, 2);
+
+  // (b) REENVIO do mesmo pedido: nada de novo estorno nem novo lançamento.
+  const replay = await request(`/fines/${openId}`, "PATCH", { valor: 100 });
+  assert.equal(replay.status, 200, JSON.stringify(replay.body));
+  const afterReplay = await statements.findActiveBySource(tenant.id, "fine", openId);
+  assert.equal(afterReplay.length, 2);
+  assert.equal(cents(afterReplay), 10000);
+
+  // (c) Débito JÁ DESCONTADO (parcela liquidada): recusa com motivo claro e reversão integral.
+  const settled = await request("/fines", "POST", { ...input, numero_auto: "G1-DESCONTADO", valor: 132.51 });
+  assert.equal(settled.status, 201, JSON.stringify(settled.body));
+  const settledId = settled.body.data.id;
+  const group = await statements.findActiveBySource(tenant.id, "fine", settledId);
+  assert.equal(group.length, 1);
+  const head = group[0];
+  assert.ok(head);
+  assert.equal(statements.settleInstallmentForTests(tenant.id, head.groupId, 1), true);
+
+  const refused = await request(`/fines/${settledId}`, "PATCH", { valor: 100 });
+  assert.equal(refused.status, 409, JSON.stringify(refused.body));
+  assert.equal(refused.body.error.reason, "statement_entry_locked");
+  assert.equal((await request(`/fines/${settledId}`)).body.data.valor, 132.51);
+  assert.equal((await titles.findActiveBySource(tenant.id, "fine", settledId, "payable"))?.amount, 132.51);
+  const untouched = await statements.findActiveBySource(tenant.id, "fine", settledId);
+  assert.equal(untouched.length, 1);
+  assert.equal(untouched[0]?.amount, 132.51);
+  assert.equal(untouched[0]?.status, "settled");
+});
