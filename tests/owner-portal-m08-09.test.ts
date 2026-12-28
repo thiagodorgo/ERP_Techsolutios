@@ -79,10 +79,13 @@ async function harness(options: { minLatencyMs?: number; plateCapacity?: number 
     yard_id: randomUUID(),
   }));
 
-  async function addOwner(documentKey: string, documentType: "CPF" | "CNPJ" = "CPF") {
+  async function addOwner(
+    documentKey: string | undefined,
+    documentType: "CPF" | "CNPJ" | "NONE" = documentKey === undefined ? "NONE" : "CPF",
+  ) {
     const party = await parties.create({
       tenantId,
-      kind: documentType === "CPF" ? "PERSON" : "COMPANY",
+      kind: documentType === "CNPJ" ? "COMPANY" : "PERSON",
       displayName: ownerName,
       documentType,
       documentKey,
@@ -123,7 +126,16 @@ async function harness(options: { minLatencyMs?: number; plateCapacity?: number 
     }));
   }
 
-  return { addOwner, accessLog, lookup, payload, process, endOwner: (id: string) => ownerRoles.end(tenantId, id) };
+  return {
+    addOwner,
+    accessLog,
+    lookup,
+    payload,
+    process,
+    service,
+    ip: request.ip!,
+    endOwner: (id: string) => ownerRoles.end(tenantId, id),
+  };
 }
 
 test("T-01 consulta por CPF e CNPJ e emite sessão", async () => {
@@ -209,6 +221,14 @@ test("T-05 rejeita documento vazio e exige exatamente os quatro campos do lookup
       body: { error: { code: "BAD_REQUEST", message: "Requisição inválida." } },
     });
   }
+});
+
+test("T-05 serviço não autentica documento normalizado vazio para OWNER sem documento", async () => {
+  const ctx = await harness();
+  await ctx.addOwner(undefined);
+  const input = await ctx.payload("  .-/ ");
+
+  assert.deepEqual(await ctx.service.lookup({ ...input, ip: ctx.ip }), { kind: "not_found" });
 });
 
 test("T-06 preserva uso único de desafio e limite por placa", async () => {

@@ -49,6 +49,8 @@ import {
   withPhotoPipelineTimeout,
   createDefaultOwnerPortalService,
 } from "../src/modules/owner-portal/index.js";
+import { InMemoryPartyRepository } from "../src/modules/parties/party.repository.js";
+import { InMemoryProcessPartyRoleRepository } from "../src/modules/parties/process-party.repository.js";
 import {
   AntiAbuse,
   InMemoryChallengeStore,
