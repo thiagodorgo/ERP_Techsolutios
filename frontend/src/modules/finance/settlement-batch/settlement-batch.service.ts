@@ -1,4 +1,6 @@
 import { ApiError, apiRequest } from "../../../services/api/client";
+import { getCheque } from "../cheques/cheques.service";
+import type { Cheque } from "../cheques/cheques.types";
 import { getFinancialEntry } from "../entries/financial-entries.service";
 import type { FinanceApiContext, FinancialEntry } from "../entries/financial-entries.types";
 import { financeErrorMessage } from "../entries/finance-errors";
@@ -79,6 +81,11 @@ export async function rereadTitles(context: FinanceApiContext, titleIds: readonl
 }
 
 export const readBatchEntries = (context: FinanceApiContext, entryIds: readonly string[]): Promise<FinancialEntry[]> => inChunks(entryIds, (id) => getFinancialEntry(context, id));
+
+export const readBatchCheques = (context: FinanceApiContext, chequeIds: readonly string[]): Promise<(Cheque | null)[]> =>
+  inChunks(chequeIds, (id) => getCheque(context, id)
+    .then((cheque) => cheque.id === id && cheque.active ? cheque : null)
+    .catch(() => null));
 
 const MESSAGES: Readonly<Record<string, string>> = {
   cash_session_required: "O caixa deste pátio está fechado. Abra o caixa para receber em dinheiro, ou escolha outro meio.",

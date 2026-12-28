@@ -221,6 +221,8 @@ function installMiniDom() {
     navigator: { userAgent: "node" },
     location: { href: "http://localhost/", pathname: "/", search: "", hash: "" },
     localStorage: {
+      get length() { return storage.size; },
+      key: (index: number) => [...storage.keys()][index] ?? null,
       getItem: (key: string) => (storage.has(key) ? storage.get(key)! : null),
       setItem: (key: string, value: unknown) => void storage.set(key, String(value)),
       removeItem: (key: string) => void storage.delete(key),
@@ -301,7 +303,7 @@ const { PermissionProvider } = await import("../src/providers/PermissionProvider
 const { setStoredAuthSession } = await import("../src/modules/auth/auth.storage");
 const { mockSession } = await import("../src/mocks/auth/context");
 const { outstandingBatchPart } = await import("../src/modules/finance/settlement-batch/settlement-batch.logic");
-const { toChequeListDto } = await import("../../src/modules/cheques/cheque.dto");
+const { toChequeDto, toChequeListDto } = await import("../../src/modules/cheques/cheque.dto");
 
 const h = React.createElement;
 type ActFn = (callback: () => Promise<void> | void) => Promise<void>;
@@ -508,14 +510,14 @@ const buttonByText = (root: MiniNode, needle: string) => all(root, (el) => el.lo
 const nameOf = (el: MiniElement) => el.getAttribute("name") ?? ((el as unknown as { name?: unknown }).name as string | undefined) ?? null;
 const byName = (root: MiniNode, name: string) => all(root, (el) => (el.getAttribute("name") ?? (el as unknown as { name?: string }).name) === name)[0];
 const buttonHas = (root: MiniNode, needle: string) => all(root, (el) => el.localName === "button" && text(el).includes(needle))[0];
-const dialog = () => all(dom.doc.body, (el) => el.getAttribute("role") === "dialog")[0];
+const dialog = (root: MiniNode = dom.doc.body) => all(root, (el) => el.getAttribute("role") === "dialog")[0];
 const rowFor = (needle: string) => all(dialog(), (el) => el.localName === "tr" && el.getAttribute("class") === "pat-ab-row" && text(el).includes(needle))[0];
 const posts = () => calls.filter((call) => call.method === "POST" && call.url === BATCH_PATH);
 const spaces = (value: string) => value.replace(/\u00a0/g, " ");
 
 async function mount(options: { permissions?: readonly string[]; override?: Override; appearance?: "A" | "B" | "C"; keepStorage?: boolean } = {}) {
   const kept = options.keepStorage ? [...dom.storage].filter(([key]) => key.startsWith("baixa-agrupada:")) : [];
-  seed(options.permissions ?? FULL);
+  await act(async () => seed(options.permissions ?? FULL));
   for (const [key, value] of kept) dom.storage.set(key, value);
   if (options.appearance) dom.storage.set(`techsol.aparencia.${TENANT_ID}.${mockSession.user.id}`, JSON.stringify({ financeiro: options.appearance }));
   installFetch(options.override);
@@ -538,29 +540,29 @@ function Where() {
   return h("output", { "aria-label": "endereço" }, `${location.pathname}${location.search}`);
 }
 
-const check = async (label: string) => {
-  const box = byLabel(dialog(), `Marcar ${label}`);
+const check = async (label: string, root?: MiniNode) => {
+  const box = byLabel(dialog(root), `Marcar ${label}`);
   assert.ok(box, `caixa de marcar "${label}"`);
   await act(async () => (propsOf(box).onChange as (event: unknown) => void)({ target: { checked: true }, currentTarget: { checked: true } }));
   await settle();
 };
-const pick = async (name: string, value: string) => {
-  const field = byName(dialog(), name);
+const pick = async (name: string, value: string, root?: MiniNode) => {
+  const field = byName(dialog(root), name);
   assert.ok(field, `campo ${name}`);
   await type(field, value);
 };
-async function openWith(labels: readonly string[]) {
-  await press(buttonHas(dom.doc.body, "Baixa agrupada"));
-  await pick("patio", "patio-centro");
-  for (const label of labels) await check(label);
-  await press(buttonByText(dialog(), "Continuar"));
+async function openWith(labels: readonly string[], root: MiniNode = dom.doc.body) {
+  await press(buttonHas(root, "Baixa agrupada"));
+  await pick("patio", "patio-centro", root);
+  for (const label of labels) await check(label, root);
+  await press(buttonByText(dialog(root), "Continuar"));
 }
-async function fillCommon(method = "pix", account = "acc-banco") {
-  await pick("meio", method);
-  await pick("conta", account);
-  await pick("historico", "cat-1");
+async function fillCommon(method = "pix", account = "acc-banco", root?: MiniNode) {
+  await pick("meio", method, root);
+  await pick("conta", account, root);
+  await pick("historico", "cat-1", root);
 }
-const confirm = () => buttonByText(dialog(), "Confirmar baixa");
+const confirm = (root?: MiniNode) => buttonByText(dialog(root), "Confirmar baixa");
 
 // =============================== Casos ===============================
 
@@ -745,6 +747,103 @@ test("resposta incerta: guarda o envio, reabre nele e repete o MESMO corpo com a
   }
 });
 
+for (const secondLost of [false, true]) {
+  test("J1-01c · duas abas, B " + (secondLost ? "também perde a resposta" : "conclui"), async () => {
+    const received = new Set<string>();
+    const first = await mount();
+    const second = await mount({
+      keepStorage: true,
+      override: (call) => {
+        if (call.url !== BATCH_PATH) return undefined;
+        const key = call.body!.client_action_id as string;
+        if (received.has(key)) return batchResponse(call.body!, true);
+        received.add(key);
+        const isA = call.body!.titles[0].financial_title_id === "t-1";
+        return isA || secondLost ? Promise.reject(new TypeError("fetch failed")) : batchResponse(call.body!);
+      },
+    });
+    try {
+      await openWith(["NF 101"], first.container);
+      await fillCommon("pix", "acc-banco", first.container);
+      await openWith(["NF 102"], second.container);
+      await fillCommon("pix", "acc-banco", second.container);
+
+      await press(confirm(first.container));
+      await press(confirm(second.container));
+      const [sentA, sentB] = posts().map(({ body }) => body!);
+      assert.notEqual(sentA.client_action_id, sentB.client_action_id);
+      if (!secondLost) {
+        assert.match(text(dialog(second.container)), /Baixa registrada/);
+        assert.equal(buttonByText(dialog(second.container), "Fazer outra baixa"), undefined);
+      }
+      await press(buttonByText(dialog(second.container), secondLost ? "Deixar para depois" : "Fechar"));
+      await press(buttonHas(second.container, "Baixa agrupada"));
+
+      const reopened = () => dialog(second.container);
+      assert.equal(Boolean(buttonByText(reopened(), "Nova baixa")), false, text(reopened()));
+      assert.match(text(reopened()), /Não deu para confirmar.*NF 101/);
+      assert.equal([...dom.storage.keys()].filter((key) => key.startsWith(savedKey + ":")).length, secondLost ? 2 : 1);
+      assert.ok(dom.storage.get(savedKey + ":" + sentA.client_action_id));
+      assert.equal(dom.storage.has(savedKey + ":" + sentB.client_action_id), secondLost);
+      assert.equal(/NF 102/.test(text(reopened())), secondLost, "só lista os envios em dúvida");
+      await press(buttonByText(reopened(), "Conferir e concluir"));
+      assert.deepEqual(posts().at(-1)?.body, sentA);
+      assert.match(text(reopened()), /já estava registrada/);
+      assert.equal(dom.storage.has(savedKey + ":" + sentA.client_action_id), false);
+
+      if (secondLost) {
+        assert.equal(buttonByText(reopened(), "Fazer outra baixa"), undefined);
+        await press(buttonByText(reopened(), "Conferir baixas pendentes"));
+        assert.match(text(reopened()), /NF 102/);
+        assert.doesNotMatch(text(reopened()), /NF 101/);
+        await press(buttonByText(reopened(), "Conferir e concluir"));
+        assert.deepEqual(posts().at(-1)?.body, sentB);
+      }
+      assert.ok(buttonByText(reopened(), "Fazer outra baixa"));
+    } finally {
+      await second.unmount();
+      await first.unmount();
+    }
+  });
+}
+
+const chequeReadCases = [
+  ["registered", "Registrado"],
+  ["deposited", "Depositado"],
+  ["cleared", "Compensado"],
+  ["bounced", "Devolvido"],
+  ["cancelled", "Cancelado"],
+  ["indisponível", "Situação do cheque não conferida"],
+  ["sem permissão", "Situação do cheque não conferida"],
+] as const;
+
+for (const [status, expected] of chequeReadCases) {
+  test("J1-01d · situação do cheque após reenvio: " + status, async () => {
+    const canRead = status !== "sem permissão";
+    const page = await mount({
+      permissions: canRead ? FULL : FULL.filter((permission) => permission !== "cheques:read"),
+      override: (call) => {
+        if (call.url === BATCH_PATH) return batchResponse(call.body!, true);
+        if (call.url !== "/cheques/ch-0") return undefined;
+        if (status === "indisponível" || status === "sem permissão") return apiError(503, "unavailable");
+        return json(200, { data: toChequeDto({ ...batchCheque, id: "ch-0", status }) });
+      },
+    });
+    try {
+      const saved = saveBatch("in", true);
+      await press(buttonHas(page.container, "Baixa agrupada"));
+      await press(buttonByText(dialog(), "Conferir e concluir"));
+      assert.deepEqual(posts()[0].body, JSON.parse(saved).body);
+      assert.match(text(dialog()), /já estava registrada/);
+      assert.match(text(dialog()), new RegExp(expected));
+      assert.doesNotMatch(text(dialog()), /aguard(?:a|ando) compensação/);
+      assert.equal(calls.some((call) => call.url === "/cheques/ch-0"), canRead);
+    } finally {
+      await page.unmount();
+    }
+  });
+}
+
 test("J1-01 · recusa da consulta conserva a chave de cheque com resposta perdida", async () => {
   let attempt = 0;
   const { unmount } = await mount({
@@ -764,11 +863,12 @@ test("J1-01 · recusa da consulta conserva a chave de cheque com resposta perdid
     await pick("cheque-conta", "acc-banco");
     await pick("cheque-liquidacao", "sight");
     await press(confirm());
-    const saved = dom.storage.get(savedKey);
-    assert.ok(saved);
+    const savedEntry = [...dom.storage].find(([key]) => key.startsWith(savedKey + ":"));
+    assert.ok(savedEntry);
+    const [entryKey, saved] = savedEntry;
     await press(buttonByText(dialog(), "Conferir e concluir"));
     assert.match(text(dialog()), /Não deu para confirmar/);
-    assert.equal(dom.storage.get(savedKey), saved);
+    assert.equal(dom.storage.get(entryKey), saved);
     assert.equal(Boolean(buttonByText(dialog(), "Desistir deste envio")), false, "403 não autoriza descartar o pedido");
     assert.equal(confirm(), undefined);
     await press(buttonByText(dialog(), "Deixar para depois"));
@@ -776,7 +876,7 @@ test("J1-01 · recusa da consulta conserva a chave de cheque com resposta perdid
     await press(buttonByText(dialog(), "Conferir e concluir"));
     assert.deepEqual(posts().map(({ body }) => body), Array.from({ length: 3 }, () => JSON.parse(saved).body));
     assert.match(text(dialog()), /já estava registrada/);
-    assert.equal(dom.storage.has(savedKey), false);
+    assert.equal(dom.storage.has(entryKey), false);
   } finally {
     await unmount();
   }
@@ -809,7 +909,9 @@ test("J1-01 · tabela de resultados da consulta do mesmo pedido", async () => {
       await press(buttonHas(dom.doc.body, "Baixa agrupada"));
       await press(buttonByText(dialog(), "Conferir e concluir"));
       assert.deepEqual(posts().map(({ body }) => body), [JSON.parse(saved).body], label);
-      assert.equal(dom.storage.get(savedKey), action === "guardar" || action === "reauth" ? saved : undefined, label);
+      const entryKey = savedKey + ":" + JSON.parse(saved).body.client_action_id;
+      assert.equal(dom.storage.has(savedKey), false, label);
+      assert.equal(dom.storage.get(entryKey), action === "guardar" || action === "reauth" ? saved : undefined, label);
       if (action !== "reauth") {
         assert.equal(Boolean(buttonByText(dialog(), "Desistir deste envio")), false, label);
         assert.equal(/Não deu para confirmar/.test(text(dialog())), action === "guardar", label);
@@ -824,7 +926,7 @@ test("J1-01 · tabela de resultados da consulta do mesmo pedido", async () => {
       try {
         await press(buttonHas(dom.doc.body, "Baixa agrupada"));
         assert.match(text(dialog()), /Não deu para confirmar/, label);
-        assert.equal(dom.storage.get(savedKey), saved, label);
+        assert.equal(dom.storage.get(savedKey + ":" + JSON.parse(saved).body.client_action_id), saved, label);
         assert.ok(buttonByText(dialog(), "Conferir e concluir"), label);
       } finally {
         await signedIn.unmount();

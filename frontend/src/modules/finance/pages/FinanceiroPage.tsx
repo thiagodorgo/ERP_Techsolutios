@@ -4,6 +4,7 @@ import { useLocation, useNavigate } from "react-router-dom";
 import { Modal } from "../../../components/ui";
 import { useAutoRefresh } from "../../../hooks/useAutoRefresh";
 import { YARD_CASH_PATH, canAccessYardCash } from "../../../layouts/appSidebarNav";
+import { useAuth } from "../../../providers/AuthProvider";
 import { usePermissions } from "../../../providers/PermissionProvider";
 import { useScreenAppearance } from "../../appearance";
 import { ExpenseManagementModal } from "../expenses/ExpenseManagementModal";
@@ -60,6 +61,7 @@ function undoFailure(entryId: string, action: "reverse" | "delete", error: unkno
 export function FinanceiroPage() {
   const location = useLocation();
   const navigate = useNavigate();
+  const { session } = useAuth();
   const { can, permissions } = usePermissions();
   const { appearance } = useScreenAppearance("financeiro");
   const [expensesOpen, setExpensesOpen] = useState(false);
@@ -467,7 +469,7 @@ export function FinanceiroPage() {
 
       {batchOpen ? (
         <BaixaAgrupadaModal
-          key={accounts.context.tenantId}
+          key={JSON.stringify([accounts.context.tenantId, session?.user.id])}
           context={accounts.context}
           accounts={accounts.items}
           history={historyCategories}

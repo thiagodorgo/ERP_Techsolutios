@@ -106,11 +106,14 @@ export function partsFor(title: FinancialTitle, line: LineDraft, common: CommonD
 // O envio sem resposta fica neste navegador, por organização e pessoa (como em `patios/cash/cash-attempts.ts`): fechar a
 // janela não pode esconder uma baixa em dúvida nem deixar repeti-la com outra identificação.
 
-export const attemptKey = (tenantId: string | undefined, userId: string | undefined): string => `baixa-agrupada:${tenantId ?? ""}:${userId ?? ""}`;
+export const attemptKey = (tenantId: string | undefined, userId: string | undefined): string =>
+  "baixa-agrupada:" + encodeURIComponent(tenantId ?? "") + ":" + encodeURIComponent(userId ?? "");
 
-export function readAttempt(key: string): BatchAttempt | null {
+const storedAttemptKey = (scope: string, actionId: string): string => scope + ":" + encodeURIComponent(actionId);
+
+function readAttempt(storage: Storage, key: string): BatchAttempt | null {
   try {
-    const saved = JSON.parse(window.localStorage?.getItem(key) ?? "null") as Partial<BatchAttempt> | null;
+    const saved = JSON.parse(storage.getItem(key) ?? "null") as Partial<BatchAttempt> | null;
     const valid = typeof saved?.body?.client_action_id === "string" && Array.isArray(saved.body.titles) && typeof saved.yardName === "string" && typeof saved.labels === "object";
     return valid ? (saved as BatchAttempt) : null;
   } catch {
@@ -118,19 +121,53 @@ export function readAttempt(key: string): BatchAttempt | null {
   }
 }
 
-export function keepAttempt(key: string, attempt: BatchAttempt | null): boolean {
+export function readAttempts(scope: string): BatchAttempt[] {
   try {
     const storage = window.localStorage;
-    if (!storage) return false;
-    if (attempt === null) {
-      storage.removeItem(key);
-      return true;
+    const attempts = new Map<string, BatchAttempt>();
+    // Envios guardados pela versão anterior também precisam ser conferidos.
+    const legacy = readAttempt(storage, scope);
+    if (legacy) attempts.set(legacy.body.client_action_id, legacy);
+    for (let index = 0; index < storage.length; index += 1) {
+      const key = storage.key(index);
+      if (!key?.startsWith(scope + ":")) continue;
+      const attempt = readAttempt(storage, key);
+      if (attempt && key === storedAttemptKey(scope, attempt.body.client_action_id)) {
+        attempts.set(attempt.body.client_action_id, attempt);
+      }
     }
+    return [...attempts.values()];
+  } catch {
+    return [];
+  }
+}
+
+function removeLegacyAttempt(storage: Storage, scope: string, actionId: string) {
+  if (readAttempt(storage, scope)?.body.client_action_id === actionId) storage.removeItem(scope);
+}
+
+export function keepAttempt(scope: string, attempt: BatchAttempt): boolean {
+  try {
+    const storage = window.localStorage;
+    const actionId = attempt.body.client_action_id;
+    const key = storedAttemptKey(scope, actionId);
     const saved = JSON.stringify(attempt);
     storage.setItem(key, saved);
-    return storage.getItem(key) === saved;
+    if (storage.getItem(key) !== saved) return false;
+    removeLegacyAttempt(storage, scope, actionId);
+    return true;
   } catch {
     return false;
+  }
+}
+
+export function clearAttempt(scope: string, actionId: string) {
+  try {
+    const storage = window.localStorage;
+    storage.removeItem(storedAttemptKey(scope, actionId));
+    removeLegacyAttempt(storage, scope, actionId);
+  } catch {
+    // Se o navegador mantiver a entrada, ela só poderá ser reenviada com a mesma chave.
   }
 }
 

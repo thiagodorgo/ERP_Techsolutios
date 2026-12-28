@@ -9,6 +9,8 @@ import { useAuth } from "../../../providers/AuthProvider";
 import { usePermissions } from "../../../providers/PermissionProvider";
 import { listYardsFromApi } from "../../patios/yards/yards.service";
 import type { FinancialAccount } from "../accounts/financial-accounts.types";
+import { CHEQUE_STATUS_LABELS } from "../cheques/cheque-actions";
+import type { Cheque } from "../cheques/cheques.types";
 import type { FinanceApiContext, FinancialEntry } from "../entries/financial-entries.types";
 import { newClientActionId } from "../entries/useFinanceActions";
 import { localIsoDate } from "../pages/financeiro.state";
@@ -22,9 +24,9 @@ import type { FinanceCashBoard } from "./FinanceiroAtalhos";
 import {
   BATCH_SIDES, MAX_BATCH_PAYMENTS, attemptKey, batchTitleDirection, canConsultBatchTitles, canOpenBatch,
   canResendBatch, canReverseBatchEntry, canSendBatch, canSettle, canViewCompletedBatches, EMPTY_LINE,
-  keepAttempt, partsFor, readAttempt, titleBalance, titleLabel, type BatchAccess,
+  clearAttempt, keepAttempt, partsFor, readAttempts, titleBalance, titleLabel, type BatchAccess,
 } from "./settlement-batch.logic";
-import { batchErrorMessage, readBatchEntries, rereadTitles, submitSettlementBatch } from "./settlement-batch.service";
+import { batchErrorMessage, readBatchCheques, readBatchEntries, rereadTitles, submitSettlementBatch } from "./settlement-batch.service";
 import type { BatchAttempt, CommonDraft, LineDraft, SettlementBatchPart, SettlementBatchResult } from "./settlement-batch.types";
 
 // B-J4-BAIXA-AGRUPADA-CAIXA (F4) — a janela da baixa agrupada: marcar parcelas do mesmo pátio e tipo → dizer como cada
@@ -44,7 +46,14 @@ type TitleList = {
 
 type Phase = "idle" | "reading" | "sending" | "uncertain" | "locked";
 type Filter = "todas" | "vencidas" | "avencer" | "marcadas";
-type Done = { readonly result: SettlementBatchResult; readonly attempt: BatchAttempt; readonly entries: readonly FinancialEntry[] | null; readonly failed: boolean };
+type Done = {
+  readonly result: SettlementBatchResult;
+  readonly attempt: BatchAttempt;
+  readonly checkCheques: boolean;
+  readonly cheques: readonly (Cheque | null)[] | null;
+  readonly entries: readonly FinancialEntry[] | null;
+  readonly failed: boolean;
+};
 
 const plural = (count: number, one: string, many: string): string => `${count} ${count === 1 ? one : many}`;
 
@@ -79,8 +88,8 @@ export function BaixaAgrupadaModal({
   const canReadYards = can("yard:read");
   const storageKey = attemptKey(context.tenantId, session?.user.id);
 
-  const [attempt, setAttempt] = useState<BatchAttempt | null>(() => readAttempt(storageKey));
-  const [phase, setPhase] = useState<Phase>(attempt ? "uncertain" : "idle");
+  const [pending, setPending] = useState(() => readAttempts(storageKey));
+  const [phase, setPhase] = useState<Phase>(pending.length > 0 ? "uncertain" : "idle");
   const [view, setView] = useState<"nova" | "feitas">("nova");
   const [step, setStep] = useState<"marcar" | "pagar">("marcar");
   const [direction, setDirection] = useState<FinancialTitleDirection>(() => BATCH_SIDES.find((side) => canOpenBatch(access, side)) ?? "receivable");
@@ -102,9 +111,11 @@ export function BaixaAgrupadaModal({
   // Trava síncrona: dois cliques no mesmo instante não viram dois envios.
   const busy = useRef(false);
   const latestAccess = useRef(access);
+  const latestCan = useRef(can);
   useLayoutEffect(() => {
     latestAccess.current = access;
-  }, [access]);
+    latestCan.current = can;
+  }, [access, can]);
 
   useEffect(() => {
     if (!canReadYards) return;
@@ -218,18 +229,19 @@ export function BaixaAgrupadaModal({
     busy.current = false;
   }
 
-  async function showResult(result: SettlementBatchResult, sent: BatchAttempt) {
-    if (!canViewCompletedBatches(latestAccess.current, batchTitleDirection(sent.body.direction))) {
-      setDone({ result, attempt: sent, entries: [], failed: false });
-      return;
-    }
-    setDone({ result, attempt: sent, entries: null, failed: false });
-    try {
-      const entries = await readBatchEntries(context, result.entryIds);
-      setDone({ result, attempt: sent, entries, failed: false });
-    } catch {
-      setDone({ result, attempt: sent, entries: null, failed: true });
-    }
+  async function showResult(result: SettlementBatchResult, sent: BatchAttempt, checkCheques: boolean) {
+    const canReadEntries = canViewCompletedBatches(latestAccess.current, batchTitleDirection(sent.body.direction));
+    const canReadCheques = checkCheques && latestCan.current("cheques:read");
+    const summary: Done = { result, attempt: sent, checkCheques, cheques: null, entries: null, failed: false };
+    setDone(summary);
+
+    await Promise.all([
+      (canReadEntries ? readBatchEntries(context, result.entryIds) : Promise.resolve([]))
+        .then((entries) => setDone((current) => current?.result === result ? { ...current, entries } : current))
+        .catch(() => setDone((current) => current?.result === result ? { ...current, failed: true } : current)),
+      (canReadCheques ? readBatchCheques(context, result.chequeIds) : Promise.resolve(result.chequeIds.map(() => null)))
+        .then((cheques) => setDone((current) => current?.result === result ? { ...current, cheques } : current)),
+    ]);
   }
 
   async function send(sent: BatchAttempt, resending: boolean) {
@@ -243,7 +255,6 @@ export function BaixaAgrupadaModal({
       return;
     }
     busy.current = true;
-    setAttempt(sent);
     setMessage(null);
     setNotice(null);
     setCashClosed(false);
@@ -251,26 +262,30 @@ export function BaixaAgrupadaModal({
     try {
       const submission = await submitSettlementBatch(context, sent.body, resending);
       if (submission.outcome === "uncertain") {
+        const saved = readAttempts(storageKey);
+        setPending(saved.some((attempt) => attempt.body.client_action_id === sent.body.client_action_id) ? saved : [...saved, sent]);
         setPhase("uncertain");
         if (submission.error?.reason === "direction_forbidden") onChanged();
         return;
       }
 
-      keepAttempt(storageKey, null);
-      setAttempt(null);
+      clearAttempt(storageKey, sent.body.client_action_id);
+      setPending(readAttempts(storageKey));
       if (submission.outcome === "recorded") {
         setPhase("idle");
         actionId.current = newClientActionId();
         onChanged();
-        await showResult(submission.result, sent);
+        await showResult(submission.result, sent, resending || submission.result.replayed);
         return;
       }
 
       const reason = submission.error.reason;
+      const hasDraft = fresh.length > 0 && actionId.current === sent.body.client_action_id;
+      if (resending && !hasDraft) restart();
       setMessage(batchErrorMessage(submission.error));
       setCashClosed(reason === "cash_session_required");
       actionId.current = reason === "client_action_collision" ? newClientActionId() : sent.body.client_action_id;
-      if (fresh.length > 0 && canConsultBatchTitles(latestAccess.current, side)) await reread(fresh);
+      if (hasDraft && canConsultBatchTitles(latestAccess.current, side)) await reread(fresh);
       else {
         setPhase("idle");
         onChanged();
@@ -319,6 +334,7 @@ export function BaixaAgrupadaModal({
   if (done) {
     const { result, entries } = done;
     const cheques = result.chequeIds.length;
+    const canReadCheques = can("cheques:read");
     const side = batchTitleDirection(done.attempt.body.direction);
     const canReadEntries = canViewCompletedBatches(access, side);
     const canReadTitles = canConsultBatchTitles(access, side);
@@ -326,12 +342,24 @@ export function BaixaAgrupadaModal({
       <>
         <div className="ui-alert" role="status">
           <CheckCircle2 size={16} aria-hidden="true" /> {result.replayed ? "Esta baixa já estava registrada. Nada foi lançado em dobro." : `Baixa registrada em ${done.attempt.yardName}.`}
-          {cheques > 0 ? ` ${plural(cheques, "cheque", "cheques")} aguardando compensação: ${cheques === 1 ? "a parcela dele" : "as parcelas deles"} só baixa${cheques === 1 ? " quando compensar" : "m quando compensarem"}.` : ""}
+          {!done.checkCheques && cheques > 0 ? ` ${plural(cheques, "cheque", "cheques")} aguardando compensação: ${cheques === 1 ? "a parcela dele" : "as parcelas deles"} só baixa${cheques === 1 ? " quando compensar" : "m quando compensarem"}.` : ""}
         </div>
+        {done.checkCheques && cheques > 0 && (canReadCheques && done.cheques === null ? (
+          <div className="pat-skel baixa-agrupada__espera" aria-busy="true" aria-label="Conferindo a situação dos cheques" />
+        ) : (
+          <ul aria-label="Situação dos cheques">
+            {result.chequeIds.map((id, index) => {
+              const cheque = canReadCheques ? done.cheques?.[index] : null;
+              return <li key={id} className="baixa-agrupada__nota">
+                {cheque ? "Cheque " + cheque.chequeNumber + ": " + CHEQUE_STATUS_LABELS[cheque.status] : "Situação do cheque não conferida"}
+              </li>;
+            })}
+          </ul>
+        ))}
         {canReadEntries && (done.failed ? (
           <p className="ui-alert ui-alert--warning" role="alert">
             A baixa está registrada, mas não foi possível mostrar os lançamentos agora.{" "}
-            <button type="button" className="pat-link" onClick={() => void showResult(result, done.attempt)}>
+            <button type="button" className="pat-link" onClick={() => void showResult(result, done.attempt, done.checkCheques)}>
               Tentar de novo
             </button>
           </p>
@@ -352,15 +380,18 @@ export function BaixaAgrupadaModal({
         ) : null)}
         <div className="baixa-agrupada__pe">
           <div className="baixa-agrupada__acoes">
-            {BATCH_SIDES.some((side) => canOpenBatch(access, side)) ? <button
+            {(pending.length > 0 || BATCH_SIDES.some((side) => canOpenBatch(access, side))) ? <button
               type="button"
               className="pat-btn"
               onClick={() => {
+                const saved = readAttempts(storageKey);
+                setPending(saved);
+                setPhase(saved.length > 0 ? "uncertain" : "idle");
                 setDone(null);
                 restart();
               }}
             >
-              Fazer outra baixa
+              {pending.length > 0 ? "Conferir baixas pendentes" : "Fazer outra baixa"}
             </button> : null}
             <button type="button" className="pat-btn pat-btn--primary" onClick={onClose}>
               Fechar
@@ -371,35 +402,47 @@ export function BaixaAgrupadaModal({
     );
   }
 
-  if (attempt && (phase === "uncertain" || (phase === "sending" && fresh.length === 0))) {
-    const side = batchTitleDirection(attempt.body.direction);
-    if (!canResendBatch(access, side, attempt.body)) {
-      return shell(
-        <>
-          <p className="ui-alert ui-alert--warning" role="alert">Seu perfil não tem acesso para conferir esta baixa. O envio continua guardado.</p>
-          <div className="baixa-agrupada__acoes">
-            <button type="button" className="pat-btn" disabled={phase === "sending"} onClick={onClose}>Deixar para depois</button>
-          </div>
-        </>,
-      );
-    }
-    const names = attempt.body.titles.map((item) => attempt.labels[item.financial_title_id] ?? "Parcela");
+  if (pending.length > 0) {
+    const canCheck = (attempt: BatchAttempt) => canResendBatch(access, batchTitleDirection(attempt.body.direction), attempt.body);
+    const checkButton = (attempt: BatchAttempt) => (
+      <button type="button" className="pat-btn pat-btn--primary" disabled={phase === "sending"} onClick={() => void send(attempt, true)}>
+        {phase === "sending" ? "Conferindo…" : "Conferir e concluir"}
+      </button>
+    );
+    const describe = (attempt: BatchAttempt) => {
+      const names = attempt.body.titles.map((item) => attempt.labels[item.financial_title_id] ?? "Parcela");
+      const operation = attempt.body.direction === "in" ? "recebimento" : "pagamento";
+      return attempt.yardName + " · " + operation + " de " + formatDueDate(attempt.body.occurred_at)
+        + " · " + plural(names.length, "parcela", "parcelas") + ": " + names.join(", ");
+    };
+    const only = pending.length === 1 ? pending[0] : undefined;
+    const noAccess = "Seu perfil não tem acesso para conferir esta baixa. O envio continua guardado.";
     return shell(
       <>
-        <div className="ui-alert ui-alert--warning" role="alert">
-          <strong>Não deu para confirmar se a baixa foi gravada.</strong>
-          <p>Ao continuar, o mesmo envio é repetido: se ele já foi gravado, a tela mostra a baixa que existe. Nada é lançado em dobro.</p>
-        </div>
+        {only && !canCheck(only) ? (
+          <p className="ui-alert ui-alert--warning" role="alert">{noAccess}</p>
+        ) : (
+          <div className="ui-alert ui-alert--warning" role="alert">
+            <strong>{only ? "Não deu para confirmar se a baixa foi gravada." : "Não deu para confirmar se estas baixas foram gravadas."}</strong>
+            <p>Ao continuar, o mesmo envio é repetido: se ele já foi gravado, a tela mostra a baixa que existe. Nada é lançado em dobro.</p>
+          </div>
+        )}
         {message && <p className="ui-alert ui-alert--warning" role="alert">{message}</p>}
-        <p className="baixa-agrupada__nota">{`${attempt.yardName} · ${attempt.body.direction === "in" ? "recebimento" : "pagamento"} de ${formatDueDate(attempt.body.occurred_at)} · ${plural(names.length, "parcela", "parcelas")}: ${names.join(", ")}`}</p>
+        {only ? (canCheck(only) && <p className="baixa-agrupada__nota">{describe(only)}</p>) : (
+          <ul aria-label="Baixas pendentes de conferência">
+            {pending.map((attempt) => (
+              <li key={attempt.body.client_action_id} className="baixa-agrupada__nota">
+                {canCheck(attempt) ? <>{describe(attempt)} {checkButton(attempt)}</> : noAccess}
+              </li>
+            ))}
+          </ul>
+        )}
         <div className="baixa-agrupada__pe">
           <div className="baixa-agrupada__acoes">
             <button type="button" className="pat-btn" disabled={phase === "sending"} onClick={onClose}>
               Deixar para depois
             </button>
-            <button type="button" className="pat-btn pat-btn--primary" disabled={phase === "sending"} onClick={() => void send(attempt, true)}>
-              {phase === "sending" ? "Conferindo…" : "Conferir e concluir"}
-            </button>
+            {only && canCheck(only) && checkButton(only)}
           </div>
         </div>
       </>,
