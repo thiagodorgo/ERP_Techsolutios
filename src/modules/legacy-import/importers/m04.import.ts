@@ -5,6 +5,8 @@
 import { createHash } from "node:crypto";
 
 import { planFinancialInstitutionImport } from "../../financial-institutions/financial-institution.importer.js";
+import { parseOptionalDocument, parseOptionalEmail, parseOptionalPhone } from "../../customers/customer.validators.js";
+import { CustomerError } from "../../customers/customer.types.js";
 import { parseName } from "../../registry/financial-classifications/financial-classifications.validators.js";
 import { FinancialClassificationError } from "../../registry/financial-classifications/financial-classifications.types.js";
 import type { LegacyImportIssueDraft } from "../legacy-import-issues.types.js";
@@ -218,7 +220,79 @@ type M04Origin = { readonly table: string; readonly sourceKey: string };
 type M04SourceProof = {
   readonly yardSourceKey?: string;
   readonly pair?: M04Origin;
+  /** Evidência da função financeira, obtida fora do recorte de 27 colunas de pessoas. */
+  readonly financialPartyRole?: "Customer" | "Supplier";
+  /** Dados homologados pelo extrator. Campos estruturalmente vazios de bancos continuam sujeitos à regra de acervo. */
+  readonly bankAccount?: { readonly institutionSourceKey: string; readonly agency: string; readonly accountNumber: string };
 };
+
+export type M04AccountPartyDecision =
+  | { readonly motive: M04CatalogHoldMotive }
+  | { readonly kind: "FinancialAccount"; readonly name: string; readonly bank: NonNullable<M04SourceProof["bankAccount"]> }
+  | { readonly kind: "Customer" | "Supplier"; readonly name: string; readonly document: string;
+      readonly documentInput: string; readonly phone?: string; readonly email?: string };
+
+function m04Text(value: unknown, limit: number): string | undefined {
+  const trimmed = typeof value === "string" ? value.trim() : "";
+  return trimmed && trimmed.length <= limit && !trimmed.includes("\0") ? trimmed : undefined;
+}
+
+function m04PartyDocument(input: unknown): string | undefined {
+  try {
+    return parseOptionalDocument(input);
+  } catch (error) {
+    if (!(error instanceof CustomerError)) throw error;
+    return undefined;
+  }
+}
+
+function planM04AccountParty(
+  origin: M04Origin,
+  row: M04SourceRow["row"],
+  proof: M04SourceProof,
+  documents: ReadonlyMap<string, number>,
+): M04AccountPartyDecision | undefined {
+  const { table, sourceKey } = origin;
+  if (table !== "bancos" && table !== "pessoas" && table !== "auto_socorro") return undefined;
+  const prefix = table === "bancos" ? "bc" : table === "pessoas" ? "pe" : "as";
+  const held = { motive: "par_incompleto" } as const;
+  const id = row[`${prefix}_id`];
+  const company = row[`${prefix}_empresa`];
+  const name = m04Text(row[table === "bancos" ? "bc_descricao" : `${prefix}_razao`], 160);
+  if ((typeof id !== "string" && !Number.isSafeInteger(id)) || String(id) !== sourceKey || !name
+    || !(Number.isSafeInteger(company) || m04Text(company, 512))
+    || m04Text(row[`${prefix}_apagado`], 1)?.toUpperCase() !== "N") return held;
+  if (table === "bancos") {
+    const bank = proof.bankAccount;
+    if (!bank || m04Text(bank.institutionSourceKey, 512) !== bank.institutionSourceKey
+      || !bank.institutionSourceKey || typeof bank.agency !== "string" || typeof bank.accountNumber !== "string"
+      || !/^\d{1,18}(?:-[\dX])?$/i.test(bank.agency)
+      || !/^\d{1,38}(?:-[\dX])?$/i.test(bank.accountNumber)) return held;
+    const { institutionSourceKey, agency, accountNumber } = bank;
+    return { kind: "FinancialAccount", name, bank: { institutionSourceKey, agency, accountNumber } };
+  }
+  if (m04Text(row[`${prefix}_ativo`], 1)?.toUpperCase() !== "S") return held;
+  const kind = table === "auto_socorro" ? "Supplier" : proof.financialPartyRole;
+  if (kind !== "Customer" && kind !== "Supplier") return held;
+  const documentInput = m04Text(row[`${prefix}_cpfcnpj`], 18);
+  const document = m04PartyDocument(documentInput);
+  if (!documentInput || !document) return held;
+  if ((documents.get(document) ?? 0) > 1) return { motive: "conflito_de_cadastro" };
+  let phone: string | undefined;
+  let email: string | undefined;
+  try {
+    phone = parseOptionalPhone(m04Text(row[`${prefix}_fone`], 20));
+  } catch (error) {
+    if (!(error instanceof CustomerError)) throw error;
+  }
+  try {
+    email = parseOptionalEmail(m04Text(row[`${prefix}_email`], 160));
+  } catch (error) {
+    if (!(error instanceof CustomerError)) throw error;
+  }
+  if (!phone && !email) return held;
+  return { kind, name, document, documentInput, phone, email };
+}
 
 /** Fornecido pelo adaptador interno de um extrator homologado. Ausência de prova recusa a origem. */
 export type M04ProveSource = (input: {
@@ -237,6 +311,7 @@ export type M04ArchiveEntry = {
   readonly yardSourceKey?: string;
   readonly institution?: M04InstitutionDecision;
   readonly classification?: M04ClassificationDecision;
+  readonly accountParty?: M04AccountPartyDecision;
 };
 
 export type M04ArchiveCheckpoint = {
@@ -384,6 +459,18 @@ export function prepareM04Archive(
   }
   const entries = new Map<string, { entry: M04ArchiveEntry; pairKey?: string }>();
   const classifications = input.financialClassifications === true ? planM04Classifications(input.rows) : undefined;
+  const accountsAndParties = input.financialAccountsAndParties === true;
+  const documents = new Map<string, number>();
+  if (accountsAndParties) {
+    for (const [table, prefix] of [["pessoas", "pe"], ["auto_socorro", "as"]] as const) {
+      for (const { row } of input.rows[table] ?? []) {
+        if (m04Text(row[`${prefix}_ativo`], 1)?.toUpperCase() !== "S"
+          || m04Text(row[`${prefix}_apagado`], 1)?.toUpperCase() !== "N") continue;
+        const document = m04PartyDocument(row[`${prefix}_cpfcnpj`]);
+        if (document) documents.set(document, (documents.get(document) ?? 0) + 1);
+      }
+    }
+  }
   const institutions = input.financialInstitutions === true
     ? composeM04InstitutionDecisions(input.rows.financeiras ?? [])
     : undefined;
@@ -416,6 +503,7 @@ export function prepareM04Archive(
           origin, record, issues, missingReferences, yardSourceKey: proof.yardSourceKey,
           ...(table === "financeiras" && institutions && { institution: institutions.get(source.sourceKey) }),
           ...(classifications?.has(m04OriginKey(origin)) && { classification: classifications.get(m04OriginKey(origin)) }),
+          ...(accountsAndParties && { accountParty: planM04AccountParty(origin, source.row, proof, documents) }),
         },
         pairKey: proof.pair && m04OriginKey(proof.pair),
       });
@@ -424,7 +512,13 @@ export function prepareM04Archive(
 
   const units: M04ArchiveEntry[][] = [];
   const grouped = new Set<string>();
-  for (const key of [...entries.keys()].sort()) {
+  const orderedKeys = [...entries.keys()].sort();
+  if (accountsAndParties && institutions) {
+    // Um banco pode referenciar uma financeira inserida neste mesmo lote.
+    orderedKeys.sort((left, right) =>
+      Number(entries.get(right)!.entry.institution !== undefined) - Number(entries.get(left)!.entry.institution !== undefined));
+  }
+  for (const key of orderedKeys) {
     if (grouped.has(key)) continue;
     const { entry, pairKey } = entries.get(key)!;
     const unit = [entry];
@@ -441,9 +535,12 @@ export function prepareM04Archive(
   const institutionIdentity = institutions
     ? digestM04([archiveIdentity, "financeiras", units.flatMap((unit) => unit.flatMap(({ institution }) => institution ? [institution] : []))])
     : archiveIdentity;
-  const identity = classifications
+  const classificationIdentity = classifications
     ? digestM04([institutionIdentity, "financialClassifications", units.map((unit) => unit.map((entry) => entry.classification))])
     : institutionIdentity;
+  const identity = accountsAndParties
+    ? digestM04([classificationIdentity, "financialAccountsAndParties", units.map((unit) => unit.map(({ accountParty }) => accountParty))])
+    : classificationIdentity;
   return { units, initial: { identity, nextUnitIndex: 0, applied: 0, replayed: 0, retained: 0, divergent: 0 } };
 }
 

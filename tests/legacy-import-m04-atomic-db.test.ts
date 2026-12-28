@@ -21,7 +21,11 @@ test("T-12/T-18 · mapa antes do checkpoint e rollback da unidade de classifica�
   await exerciseAtomicUnit(t, "historico");
 });
 
-async function exerciseAtomicUnit(t: TestContext, table: "financeiras" | "historico") {
+test("T-12/T-18 · falhas após Customer e após mapa revertem a unidade de pessoas", async (t) => {
+  await exerciseAtomicUnit(t, "pessoas");
+});
+
+async function exerciseAtomicUnit(t: TestContext, table: "financeiras" | "historico" | "pessoas") {
   const admin = createPrismaClient(url);
   const role = await createEphemeralRole(admin, url);
   const tenantId = randomUUID();
@@ -34,6 +38,7 @@ async function exerciseAtomicUnit(t: TestContext, table: "financeiras" | "histor
       await admin.legacyImportBatch.deleteMany({ where });
       await admin.financialInstitution.deleteMany({ where });
       await admin.financialCategory.deleteMany({ where });
+      await admin.customer.deleteMany({ where });
       await admin.tenant.deleteMany({ where: { id: tenantId } });
     } finally {
       try { await role.drop(); } finally { await admin.$disconnect(); }
@@ -47,26 +52,53 @@ async function exerciseAtomicUnit(t: TestContext, table: "financeiras" | "histor
     });
   const sources = [...new Set(inventory.map(({ itemId }) => itemId.split(".")[0]!))];
   const rows: Record<string, M04SourceRow[]> = Object.fromEntries(sources.map((table) => [table, []]));
-  rows[table] = table === "historico" ? [
-    { sourceKey: "001", row: { ht_id: "001", ht_empresa: "2", ht_cod: "8", ht_descricao: "Histórico atômico", ht_apagado: "N" } },
-    { sourceKey: "002", row: { ht_id: "002", ht_empresa: "2", ht_descricao: "Sem código", ht_apagado: "N" } },
-  ] : [
-    { sourceKey: "001", row: { fn_id: "001", fn_nome: "Instituição atômica M04" } },
-    { sourceKey: "002", row: { fn_id: "002", fn_nome: null } },
-  ];
+  const cases = {
+    historico: {
+      flag: { financialClassifications: true },
+      model: "FinancialCategory", name: "Histórico atômico",
+      read: () => admin.financialCategory.findMany({ where, orderBy: { id: "asc" } }),
+      rows: [
+        { sourceKey: "001", row: { ht_id: "001", ht_empresa: "2", ht_cod: "8", ht_descricao: "Histórico atômico", ht_apagado: "N" } },
+        { sourceKey: "002", row: { ht_id: "002", ht_empresa: "2", ht_descricao: "Sem código", ht_apagado: "N" } },
+      ],
+    },
+    financeiras: {
+      flag: { financialInstitutions: true },
+      model: "FinancialInstitution", name: "Instituição atômica M04",
+      read: () => admin.financialInstitution.findMany({ where, orderBy: { id: "asc" } }),
+      rows: [
+        { sourceKey: "001", row: { fn_id: "001", fn_nome: "Instituição atômica M04" } },
+        { sourceKey: "002", row: { fn_id: "002", fn_nome: null } },
+      ],
+    },
+    pessoas: {
+      flag: { financialAccountsAndParties: true },
+      model: "Customer", name: "Cliente atômico",
+      read: () => admin.customer.findMany({ where, orderBy: { id: "asc" } }),
+      rows: [
+        { sourceKey: "001", row: { pe_id: "001", pe_empresa: "2", pe_razao: "Cliente atômico", pe_ativo: "S",
+          pe_apagado: "N", pe_cpfcnpj: "12345678909", pe_email: "fixture@example.invalid" } },
+        { sourceKey: "002", row: { pe_id: "002", pe_empresa: "2", pe_razao: "Cliente em espera", pe_ativo: "S",
+          pe_apagado: "N", pe_cpfcnpj: "11111111111", pe_email: "fixture@example.invalid" } },
+      ],
+    },
+  } as const;
+  const fixture = cases[table];
+  rows[table] = [...fixture.rows];
   const input = {
     tenantId, sourceSystem: "synthetic-m04-atomic", sourceSnapshot: "first", extractorVersion: "fixture",
     transformerVersion: "fixture", dictionaryVersion: "fixture", scope: "finance",
     columns: [], tables: [], manifest: {},
     m04Projection: {
       inventory, rows,
-      ...(table === "historico" ? { financialClassifications: true as const } : { financialInstitutions: true as const }),
+      ...fixture.flag,
       manifest: Object.fromEntries(sources.map((table) => [table, rows[table]!.length])),
     },
   } satisfies RunLegacyImportInput;
   // Par sintético para que uma única unidade exercite tanto o cadastro como a espera.
   const prove: M04ProveSource = ({ origin }) => ({
     pair: { table, sourceKey: origin.sourceKey === "001" ? "002" : "001" },
+    ...(table === "pessoas" && { financialPartyRole: "Customer" }),
   });
   const repository = new PrismaLegacyImportRepository(role.client, undefined, undefined, undefined, undefined, undefined, prove);
   const prepared = prepareM04Archive(tenantId, input.sourceSystem, input, input.m04Projection, prove);
@@ -77,21 +109,28 @@ async function exerciseAtomicUnit(t: TestContext, table: "financeiras" | "histor
       where: { ...where, id: batch.id },
       select: { checkpoint: true, rows_read: true, rows_written: true, rows_held: true, rows_skipped_structure_only: true },
     }),
-    table === "historico"
-      ? admin.financialCategory.findMany({ where, orderBy: { id: "asc" } })
-      : admin.financialInstitution.findMany({ where, orderBy: { id: "asc" } }),
+    fixture.read(),
     admin.legacyRecordMap.findMany({ where, orderBy: { id: "asc" } }),
     admin.legacyImportIssue.findMany({ where, orderBy: { id: "asc" } }),
     admin.historicalRecord.findMany({ where, orderBy: { id: "asc" } }),
   ]);
   const before = await snapshot();
-  const targetModel = table === "historico" ? "FinancialCategory" : "FinancialInstitution";
+  const targetModel = fixture.model;
   const writes: string[] = [];
   let failedCursor = false;
+  let failTargetMap = table === "pessoas";
   const faultClient = role.client.$extends({
     query: {
+      customer: { async create({ args, query }) {
+        const customer = await query(args);
+        writes.push("destino");
+        return customer;
+      } },
       legacyRecordMap: { async create({ args, query }) {
-        if (args.data.target_model === targetModel) writes.push("mapa");
+        if (args.data.target_model === targetModel) {
+          writes.push("mapa");
+          if (failTargetMap) throw new Error("synthetic_m04_target_map_failure");
+        }
         return query(args);
       } },
       legacyImportBatch: { async update({ args, query }) {
@@ -107,9 +146,16 @@ async function exerciseAtomicUnit(t: TestContext, table: "financeiras" | "histor
   const faultRepository = new PrismaLegacyImportRepository(faultClient as unknown as PrismaClient,
     undefined, undefined, undefined, undefined, undefined, prove);
   const resume = { ...input, existingBatchId: batch.id };
+  if (failTargetMap) {
+    await assert.rejects(new LegacyImportBatchRunner(faultRepository).run(resume), /synthetic_m04_target_map_failure/);
+    assert.deepEqual(writes, ["destino", "mapa"]);
+    assert.deepEqual(await snapshot(), before);
+    failTargetMap = false;
+    writes.length = 0;
+  }
   await assert.rejects(new LegacyImportBatchRunner(faultRepository).run(resume), /legacy_import_batches_counters_chk|violates check constraint/i);
   assert.equal(failedCursor, true);
-  assert.deepEqual(writes, ["mapa", "checkpoint"]);
+  assert.deepEqual(writes, table === "pessoas" ? ["destino", "mapa", "checkpoint"] : ["mapa", "checkpoint"]);
   assert.deepEqual(await snapshot(), before);
 
   const runner = new LegacyImportBatchRunner(repository);
@@ -118,9 +164,7 @@ async function exerciseAtomicUnit(t: TestContext, table: "financeiras" | "histor
   assert.equal(done.rows_read, 2n);
   assert.equal(m04CheckpointOf(done.checkpoint)?.nextUnitIndex, 1);
   const confirmed = await snapshot();
-  assert.deepEqual(confirmed[1].map(({ name }) => name), [
-    table === "historico" ? "Histórico atômico" : "Instituição atômica M04",
-  ]);
+  assert.deepEqual(confirmed[1].map(({ name }) => name), [fixture.name]);
   const target = confirmed[2].filter(({ target_model }) => target_model === targetModel);
   assert.deepEqual(target.map(({ source_key, target_id }) => [source_key, target_id]), [["001", confirmed[1][0]?.id]]);
   assert.deepEqual(confirmed[3].map(({ reason }) => reason), ["m04_par_incompleto"]);

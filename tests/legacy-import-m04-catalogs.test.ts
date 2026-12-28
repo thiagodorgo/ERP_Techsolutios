@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import type { PrismaClient } from "@prisma/client";
 
 import { LegacyImportBatchRunner } from "../src/modules/legacy-import/import-batch.runner.js";
-import { m04CheckpointOf, type M04SourceRow } from "../src/modules/legacy-import/importers/m04.import.js";
+import { m04CheckpointOf, type M04ProveSource, type M04SourceRow } from "../src/modules/legacy-import/importers/m04.import.js";
 import { PrismaLegacyImportRepository } from "../src/modules/legacy-import/legacy-import-prisma.repository.js";
 
 import { planM04FinancialInstitutions } from "../src/modules/legacy-import/importers/m04.import.js";
@@ -60,6 +60,10 @@ function classificationExecutor() {
   const records: Row[] = [];
   const maps: Row[] = [];
   const issues: Row[] = [];
+  const accounts: Row[] = [];
+  const customers: Row[] = [];
+  const suppliers: Row[] = [];
+  const institutions = [{ id: "institution", tenant_id: tenantId, name: "Banco sintético", is_active: true }];
   const centers: Row[] = [{ id: "other", tenant_id: "other", name: "Oficina", is_active: true }];
   const categories: Row[] = [
     { id: "common", tenant_id: null, kind: "HISTORICO", name: "Serviço", is_active: true },
@@ -67,6 +71,9 @@ function classificationExecutor() {
   ];
   const matches = (item: Row, where: Row) => Object.entries(where).every(([key, value]) => {
     if (key === "OR") return (value as Row[]).some((part) => matches(item, part));
+    if (typeof value === "object" && value && "in" in value) {
+      return (value as { in: string[] }).in.includes(String(item[key]));
+    }
     if (key === "reason" && typeof value === "object") {
       return String(item.reason).startsWith((value as { startsWith: string }).startsWith);
     }
@@ -79,7 +86,7 @@ function classificationExecutor() {
     findMany: async ({ where }: Query) => store.filter((item) => matches(item, where)),
     findFirst: async ({ where }: Query) => store.find((item) => matches(item, where)) ?? null,
     create: async ({ data }: { data: Row }) => {
-      const item = { id: prefix + store.length, created_at: new Date(0), updated_at: new Date(0), ...data };
+      const item = { id: prefix + store.length, is_active: true, created_at: new Date(0), updated_at: new Date(0), ...data };
       store.push(item);
       return item;
     },
@@ -112,10 +119,20 @@ function classificationExecutor() {
         },
         costCenter: delegate(centers, "center"),
         financialCategory: delegate(categories, "category"),
+        financialInstitution: delegate(institutions, "institution"),
+        financialAccount: delegate(accounts, "account"),
+        customer: delegate(customers, "customer"),
+        supplier: delegate(suppliers, "supplier"),
       });
     },
   };
-  const prove = () => ({});
+  const prove: M04ProveSource = ({ origin }) => {
+    if (origin.table === "bancos" && origin.sourceKey === "bank") {
+      return { bankAccount: { institutionSourceKey: "001", agency: "0010", accountNumber: "0200-1" } };
+    }
+    if (origin.table === "pessoas" && origin.sourceKey !== "unknown") return { financialPartyRole: "Customer" };
+    return {};
+  };
   const repository = new PrismaLegacyImportRepository(client as unknown as PrismaClient,
     undefined, undefined, undefined, undefined, undefined, prove);
   repository.findBatch = async () => batch as unknown as Awaited<ReturnType<typeof repository.findBatch>>;
@@ -144,7 +161,7 @@ function classificationExecutor() {
   repository.finishBatchAndReleaseLease = async (_, id) => (await repository.findBatch(tenantId, id))!;
   repository.failBatchAndReleaseLease = async (_, id) => (await repository.findBatch(tenantId, id))!;
   const runner = new LegacyImportBatchRunner(repository);
-  async function run(importBatchId: string, name = "Oficina") {
+  async function run(importBatchId: string, name = "Oficina", additional?: Record<string, M04SourceRow[]>) {
     const rows: Record<string, M04SourceRow[]> = {
       ...Object.fromEntries(inventory.map(({ itemId }) => [itemId.split(".")[0]!, []])),
       centro_custo: [
@@ -159,18 +176,19 @@ function classificationExecutor() {
         { sourceKey: "001", row: { oc_id: "001", oc_empresa: "2", oc_descricao: "Serviço", oc_apagado: "N" } },
         { sourceKey: "002", row: { oc_id: "002", oc_empresa: "2", oc_descricao: "Indefinida" } },
       ],
+      ...additional,
     };
     return runner.run({
       tenantId, sourceSystem: "synthetic-m04-classifications", sourceSnapshot: importBatchId,
       extractorVersion: "fixture", transformerVersion: "fixture", dictionaryVersion: "fixture",
       scope: "finance", manifest: {}, tables: [], columns: [],
       m04Projection: {
-        inventory, rows, financialClassifications: true,
+        inventory, rows, financialClassifications: true, ...(additional && { financialAccountsAndParties: true }),
         manifest: Object.fromEntries(Object.entries(rows).map(([table, items]) => [table, items.length])),
       },
     });
   }
-  return { run, centers, categories, records, issues, maps, get calls() { return calls; } };
+  return { run, centers, categories, accounts, customers, suppliers, records, issues, maps, tenantId, get calls() { return calls; } };
 }
 
 test("T-10/T-20 · três classificações, três esperas privadas e replay por chave exata", async () => {
@@ -202,6 +220,57 @@ test("T-10/T-20 · três classificações, três esperas privadas e replay por c
   assert.equal(memory.issues.length, 3);
   assert.equal(memory.centers.length, 2);
   assert.equal(memory.categories.length, 3);
+});
+
+test("T-10/T-17 · banco comprovado, papel explícito e documentos inválidos ou repetidos em espera", async () => {
+  const memory = classificationExecutor();
+  memory.maps.push({
+    tenant_id: memory.tenantId, source_system: "synthetic-m04-classifications", source_table: "financeiras",
+    source_key: "001", target_model: "FinancialInstitution", target_id: "institution", relation_type: "1:1",
+  });
+  const person = (id: string, document: string) => ({
+    sourceKey: id, row: { pe_id: id, pe_empresa: "2", pe_razao: `Pessoa ${id}`, pe_cpfcnpj: document,
+      pe_email: "synthetic@example.invalid", pe_ativo: "S", pe_apagado: "N" },
+  });
+  const provider = (id: string, active: string) => ({
+    sourceKey: id, row: { as_id: id, as_empresa: "2", as_razao: `Prestador ${id}`, as_cpfcnpj: "12.345.678/0001-95",
+      as_email: "synthetic@example.invalid", as_ativo: active, as_apagado: "N" },
+  });
+  const sources = {
+    bancos: [
+      { sourceKey: "bank", row: { bc_id: "bank", bc_empresa: "2", bc_descricao: "Conta sintética", bc_apagado: "N" } },
+      { sourceKey: "unknown", row: { bc_id: "unknown", bc_empresa: "2", bc_descricao: "Conta sem prova", bc_apagado: "N" } },
+      { sourceKey: "old-gateway", row: { bc_id: "old-gateway", bc_empresa: "2", bc_descricao: "Boleto antigo",
+        bc_apagado: "N", bc_path_impr: "synthetic-gateway-path" } },
+    ],
+    pessoas: [
+      person("customer", "123.456.789-09"), person("invalid", "111.111.111-11"),
+      person("duplicate1", "529.982.247-25"), person("duplicate2", "52998224725"),
+      person("unknown", "987.654.321-00"),
+    ],
+    auto_socorro: [provider("active", "S"), provider("inactive", "N")],
+  };
+  await memory.run("first", undefined, sources);
+  assert.deepEqual(memory.accounts.map(({ tenant_id, name, bank_name, agency, account_number }) =>
+    [tenant_id, name, bank_name, agency, account_number]), [[memory.tenantId, "Conta sintética", "Banco sintético", "0010", "0200-1"]]);
+  assert.deepEqual(memory.customers.map(({ name, document }) => [name, document]), [["Pessoa customer", "12345678909"]]);
+  assert.deepEqual(memory.suppliers.map(({ name }) => name), ["Prestador active"]);
+  assert.equal(memory.issues.filter(({ source_table }) => source_table === "m04fin__bancos").length, 2);
+  assert.equal(memory.issues.filter(({ source_table }) => source_table === "m04fin__pessoas").length, 4);
+  assert.equal(memory.issues.filter(({ source_table }) => source_table === "m04fin__auto_socorro").length, 1);
+  const evidence = memory.records.filter(({ source_table }) => source_table === "m04fin__pessoas");
+  assert.equal(evidence.length, 5);
+  assert.ok(evidence.every(({ payload }) => !Object.hasOwn(payload as object, "pe_cpfcnpj")));
+  assert.equal(JSON.stringify(memory.records).includes("synthetic-gateway-path"), false);
+  const maps = structuredClone(memory.maps);
+  const issues = structuredClone(memory.issues);
+  const second = await memory.run("second", undefined, sources);
+  // Seis destinos reaproveitados e uma revisão estrutural reaproveitada que continua em espera.
+  assert.equal(m04CheckpointOf(second.checkpoint)?.replayed, 7);
+  assert.equal(second.rows_held, 10n);
+  assert.deepEqual(memory.maps, maps);
+  assert.deepEqual(memory.issues, issues);
+  assert.deepEqual([memory.accounts.length, memory.customers.length, memory.suppliers.length], [1, 1, 1]);
 });
 
 test("T-14 · conteúdo divergente na mesma origem recusa a unidade antes de gravar", async () => {

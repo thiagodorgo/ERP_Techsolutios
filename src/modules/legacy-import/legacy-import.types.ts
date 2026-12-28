@@ -43,6 +43,8 @@ export type LegacyM04ProjectionInput = Omit<
   readonly financialInstitutions?: true;
   /** Habilita centro_custo, historico e origem_conta no executor cadastral M04. */
   readonly financialClassifications?: true;
+  /** Habilita bancos, pessoas e auto_socorro com prova de origem no executor M04. */
+  readonly financialAccountsAndParties?: true;
 };
 
 export type LegacyImportBatchIdentity = {
