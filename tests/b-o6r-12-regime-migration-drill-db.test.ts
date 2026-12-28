@@ -40,6 +40,7 @@ const MIGRACAO_DIARIA_POR_DATA = "20261205120000_m03_03a_daily_date_regime";
 // depende das colunas deste bloco. Omitida da base "antes" pelo mesmo motivo; o drill dela é
 // tests/charging-entry-migration-drill-db.test.ts. Nenhuma asserção deste arquivo foi afrouxada por isso.
 const MIGRACAO_ENTRADA_03C = "20261211150000_m03_03c_entry_composition";
+const MIGRACAO_RECONCILIACAO = "20270108033200_provider_reconciliation_tenant_rls";
 const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1")), "..");
 const MIGRATION_PATH = path.join(ROOT, "prisma/migrations", MIGRATION_NAME, "migration.sql");
 const connectionString = process.env.DATABASE_URL;
@@ -172,6 +173,8 @@ if (!connectionString) {
     const origem = path.join(ROOT, "prisma/migrations");
     for (const entrada of readdirSync(origem)) {
       if (entrada === MIGRACAO_DIARIA_POR_DATA || entrada === MIGRACAO_ENTRADA_03C) continue;
+      // A política de reconciliação usa public.app_current_tenant_id(), criada pela 03c.
+      if (entrada === MIGRACAO_RECONCILIACAO) continue;
       if (entrada === MIGRATION_NAME) {
         if (sqlDoBloco === null) continue;
         mkdirSync(path.join(dir, entrada));

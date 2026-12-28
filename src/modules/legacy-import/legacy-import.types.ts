@@ -46,6 +46,8 @@ export type LegacyImportLeaseIdentity = {
 };
 
 export type CreateLegacyImportBatchInput = LegacyImportBatchIdentity & {
+  /** `patios.pa_id` do recorte. Ausente ou nulo identifica um lote sem recorte. */
+  readonly targetYardLegacyId?: string | null;
   readonly operatorId?: string | null;
   readonly actorUserId?: string | null;
   /** Versão aprovada do de-para empresa antiga → filial (D-M02-7). */
@@ -119,6 +121,7 @@ export type CommitLegacyImportTableInput = LegacyImportBatchIdentity & {
   readonly batchId: string;
   readonly table: string;
   readonly nextTableIndex: number;
+  readonly m05PresentationDigest?: string;
   readonly records: readonly LegacyHistoricalRecordInput[];
   readonly issues: readonly LegacyImportIssueDraft[];
   readonly counters: LegacyImportCounters;
@@ -138,6 +141,12 @@ export type ProjectLegacyDepartmentTeamsInput = {
   readonly actorUserId?: string | null;
   readonly departmentRows: readonly Readonly<Record<string, unknown>>[];
   readonly userRows: readonly Readonly<Record<string, unknown>>[];
+};
+
+export type ProjectLegacyYardsInput = import("./importers/yard-creation.js").LegacyYardCreationInput & {
+  readonly sourceSystem: string;
+  readonly importBatchId: string;
+  readonly actorUserId?: string | null;
 };
 
 export type ProjectLegacyBranchesInput = {
@@ -261,6 +270,8 @@ export type LegacyM01ProjectionCounters = {
 export type ProjectLegacyM05PresentationsInput = {
   readonly sourceSystem: string;
   readonly importBatchId: string;
+  /** Identidades da tabela no manifesto atual, inclusive quando o M14 reutilizou um arquivo anterior. */
+  readonly sourceRecords: readonly Pick<LegacyHistoricalRecordInput, "sourceKey" | "integritySha256">[];
   readonly actorUserId?: string | null;
   /** Padrão true: grava a reconciliação da projeção (dimensão counts) na mesma transação. */
   readonly saveReconciliation?: boolean;
@@ -314,6 +325,12 @@ export interface LegacyImportRepository {
   projectDepartmentTeams?(tenantId: string, input: ProjectLegacyDepartmentTeamsInput, lease?: LegacyImportLeaseIdentity): Promise<LegacyDepartmentProjectionCounters>;
   /** Projeta setor/UOP em Branch; dependências sem de-para permanecem no acervo/área de espera. */
   projectBranches?(tenantId: string, input: ProjectLegacyBranchesInput, lease?: LegacyImportLeaseIdentity): Promise<void>;
+  /** Persiste pátios e esperas depois do acervo, devolvendo o destino (ou espera) por chave de origem. */
+  projectYards?(
+    tenantId: string,
+    input: ProjectLegacyYardsInput,
+    lease: LegacyImportLeaseIdentity,
+  ): Promise<ReadonlyMap<string, string | null>>;
   /** B-LEG-M12-01b — catálogo, acervo, mapas e issues na mesma transação tenant-scoped. */
   projectGeographicCatalog?(
     tenantId: string,

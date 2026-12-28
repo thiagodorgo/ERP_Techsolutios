@@ -146,9 +146,9 @@ const SUPERFICIE: ReadonlyMap<string, Superficie> = new Map([
   [`POST ${P}/billing/providers/:provider/disable`, S("SEM-FORCE", ["billing_provider_configs", "platform_audit_logs"], "disable idempotente da configuração global e trilha de plataforma")],
   [`POST ${P}/billing/vault/rotate`, S("SEM-FORCE", ["billing_provider_credentials", "platform_audit_logs"], "rotação da chave do cofre global (M4)")],
   // B-LEG-M05-11 F2: fila e tarifas são globais; o POST de tarifa também grava a trilha global.
-  [`GET ${P}/billing/reconciliations`, S("SEM-FORCE", ["billing_provider_reconciliations"], "fila global de diferenças de tarifa (CA-957-01)")],
-  [`GET ${P}/billing/reconciliations/:id`, S("SEM-FORCE", ["billing_provider_reconciliations"], "detalhe da fila global de diferenças de tarifa (CA-957-01)")],
-  [`POST ${P}/billing/reconciliations/:id/decision`, S("SEM-FORCE", ["billing_provider_reconciliations", "billing_provider_reconciliation_decisions"], "decisão imutável da fila global, sem efeito monetário automático (CA-957-01)")],
+  [`GET ${P}/billing/reconciliations`, S("FORCE-POR-TENANT", ["billing_provider_reconciliations"], "fila por organização de diferenças de tarifa (CA-957-01)")],
+  [`GET ${P}/billing/reconciliations/:id`, S("FORCE-POR-TENANT", ["billing_provider_reconciliations"], "detalhe da fila por organização de diferenças de tarifa (CA-957-01)")],
+  [`POST ${P}/billing/reconciliations/:id/decision`, S("FORCE-POR-TENANT", ["billing_provider_reconciliations", "billing_provider_reconciliation_decisions"], "decisão imutável da fila por organização, sem efeito monetário automático (CA-957-01)")],
   [`GET ${P}/billing/providers/:provider/tariffs`, S("SEM-FORCE", ["billing_provider_tariffs", "billing_provider_configs"], "tarifas e configuração globais do provedor (B-LEG-M05-11 F2)")],
   [`POST ${P}/billing/providers/:provider/tariffs`, S("SEM-FORCE", ["billing_provider_tariffs", "billing_provider_configs", "platform_audit_logs"], "nova tarifa global e trilha da plataforma (B-LEG-M05-11 F2)")],
   [`GET ${P}/tenants`, S("SEM-FORCE", [], "PlatformTenantsRepository em memória — não toca o banco")],
@@ -376,9 +376,9 @@ if (!connectionString) {
         const role = await ensureSharedGlobalRole(admin, { key });
         await admin.userRoleAssignment.create({ data: { tenant_id: cenario.tenantA, user_id: atorPlataforma.id, role_id: role.id } });
         if (key !== "super_admin") continue;
-        // As escritas de grupo e de gestor conferem a permissão PERSISTIDA. O banco só migrado não tem as concessões que
-        // o catálogo dá ao papel: a suíte semeia as duas que essas rotas pedem, iguais para os dois papéis do banco.
-        for (const permissionKey of ["platform:billing:manage", "platform:users:create_admin"]) {
+        // As escritas de grupo, gestor e reconciliação conferem a permissão persistida.
+        // A suíte semeia as concessões do mesmo ator para os dois papéis do banco.
+        for (const permissionKey of ["platform:billing:manage", "platform:billing:settle", "platform:users:create_admin"]) {
           const permission = await ensurePermission(admin, permissionKey);
           await admin.rolePermission.upsert({
             where: { role_id_permission_id: { role_id: role.id, permission_id: permission.id } },
@@ -427,6 +427,7 @@ if (!connectionString) {
       };
       const medidas = new Map<"super" | "efemero", Medida>();
 
+      const tarifaReconciliacao = await semearTarifaReconciliacao(admin);
       for (const papel of ["super", "efemero"] as const) {
         alvo.atual = papel === "super" ? admin : efemera.client;
         await admin.tenantSubscriptionAddon.deleteMany({ where: { tenant_id: cenario.tenantB } });
@@ -1393,6 +1394,49 @@ if (!connectionString) {
           await admin.subscriptionStatement.delete({ where: { id: stOp.id } });
         }
 
+        {
+          // A decisão é append-only. Cada volta tem uma organização sintética própria
+          // no banco descartável do CI e sua própria pendência OPEN.
+          const pendencia = await semearReconciliacao(admin, tarifaReconciliacao);
+          const fila = `${P}/billing/reconciliations`;
+          const projetar = (row: Record<string, unknown>) => ({
+            status: row.status,
+            reason: row.reason,
+            expectedProviderFeeCents: row.expectedProviderFeeCents,
+            actualProviderFeeCents: row.actualProviderFeeCents,
+          });
+          const aberto = { status: "OPEN", reason: "provider_fee_missing", expectedProviderFeeCents: 1, actualProviderFeeCents: null };
+
+          const lista = await http("GET", `${fila}?status=OPEN`);
+          assert.equal(lista.status, 200, JSON.stringify(lista.body));
+          const linhas = (lista.body.data as Array<Record<string, unknown>>).filter(({ id }) => id === pendencia.id);
+          assert.equal(linhas.length, 1);
+          assert.equal(linhas[0]?.tenantId, pendencia.tenant_id);
+          assert.deepEqual(linhas.map(projetar), [aberto]);
+          registrarRota(`GET ${fila}`, linhas.map(projetar));
+
+          const detalhe = await http("GET", `${fila}/${pendencia.id}`);
+          assert.equal(detalhe.status, 200, JSON.stringify(detalhe.body));
+          const detalheData = detalhe.body.data as Record<string, unknown>;
+          assert.equal(detalheData.id, pendencia.id);
+          assert.equal(detalheData.ledgerId, pendencia.ledger_id);
+          assert.deepEqual(projetar(detalheData), aberto);
+          registrarRota(`GET ${fila}/:id`, projetar(detalheData));
+
+          const note = "Tarifa conferida no fechamento";
+          const decisao = await http("POST", `${fila}/${pendencia.id}/decision`, { note });
+          assert.equal(decisao.status, 200, JSON.stringify(decisao.body));
+          const decisaoData = decisao.body.data as Record<string, unknown>;
+          assert.equal(decisaoData.id, pendencia.id);
+          assert.deepEqual(projetar(decisaoData), { ...aberto, status: "CLOSED" });
+          const gravada = await admin.billingProviderReconciliationDecision.findUniqueOrThrow({
+            where: { reconciliation_id: pendencia.id },
+            select: { note: true, actor_id: true },
+          });
+          assert.deepEqual(gravada, { note, actor_id: atorPlataforma.id });
+          registrarRota(`POST ${fila}/:id/decision`, { ...projetar(decisaoData), note: gravada.note });
+        }
+
         medidas.set(papel, {
           s1: normalizar(s1Data),
           s1Quantidade: s1Data.metrics.reduce((total, metric) => total + Number(metric.quantity), 0),
@@ -1756,6 +1800,63 @@ function cobranca(cenario: Cenario, runId: string, tenantId: string, valor: numb
     status: "draft" as const,
     metadata: {},
   };
+}
+
+async function semearTarifaReconciliacao(admin: PrismaClient) {
+  await admin.$executeRaw`
+    INSERT INTO billing_provider_configs (provider, kind, environment)
+    VALUES ('stripe', 'payment', 'sandbox') ON CONFLICT (provider) DO NOTHING
+  `;
+  const effectiveFrom = new Date(Date.UTC(9900, 0, 1) + SLOT_JANELA * 1_000);
+  const dimensions = {
+    provider: "stripe", currency: "BRL", payment_method: "pix", card_region: "not_applicable",
+    installment_count: 0, effective_from: effectiveFrom,
+  };
+  return admin.billingProviderTariff.upsert({
+    where: { provider_currency_payment_method_card_region_installment_count_effective_from: dimensions },
+    create: { ...dimensions, fixed_fee_cents: 1, percentage_rate_micros: 0n, calculation_rule: "gross_up_minimum_net_v1" },
+    update: {},
+  });
+}
+
+async function semearReconciliacao(admin: PrismaClient, tariff: Awaited<ReturnType<typeof semearTarifaReconciliacao>>) {
+  return admin.$transaction(async (tx) => {
+    const tenant = await tx.tenant.create({ data: {
+      name: "Reconciliação T11e", slug: `san3-recon-${randomUUID()}`, status: "inactive",
+    } });
+    const tenant_id = tenant.id;
+    const branch = await tx.branch.create({ data: { tenant_id, name: "Filial sintética", code: "T11E" } });
+    const yard = await tx.yard.create({ data: { tenant_id, branch_id: branch.id, name: "Pátio sintético", address: "Rua de teste" } });
+    const profile = await tx.jurisdictionProfile.create({ data: { tenant_id, name: "Perfil sintético", scope: "PUBLIC_AGREEMENT" } });
+    const stamp = new Date(tariff.effective_from.getTime() + 1_000);
+    const [process] = await tx.$queryRaw<Array<{ id: string }>>`
+      INSERT INTO impound_processes
+        (tenant_id, profile_id, yard_id, branch_id, origin_authority, vehicle_unidentified, unidentified_reason,
+         status, entered_at, frozen_at)
+      VALUES (${tenant_id}::uuid, ${profile.id}::uuid, ${yard.id}::uuid, ${branch.id}::uuid, 'Autoridade sintética',
+              true, 'Placa ilegível', 'RELEASE_IN_PROGRESS', ${stamp}, ${stamp})
+      RETURNING id
+    `;
+    assert.ok(process);
+    const connection = await tx.paymentConnection.create({ data: { tenant_id, provider: "stripe", scope: "organization", methods: ["pix"] } });
+    const intent = await tx.impoundPaymentIntent.create({ data: {
+      tenant_id, process_id: process.id, amount: "1.01", methods: ["pix"], payer_name: "Pagador sintético",
+      payer_document: "00000000000", provider: "stripe", payment_connection_id: connection.id,
+      expires_at: new Date(stamp.getTime() + DIA_MS), settled_charge_ids: [],
+    } });
+    const ledger = await tx.impoundPaymentLedger.create({ data: {
+      tenant_id, yard_id: yard.id, intent_id: intent.id, operation: "charge", provider: "stripe", external_reference: randomUUID(),
+      service_due_cents: 100, platform_margin_rate_micros: 0n, platform_margin_cents: 0, provider_fee_cents: 1, amount_cents: 101,
+      tariff_id: tariff.id, tariff_effective_from: tariff.effective_from, tariff_payment_method: tariff.payment_method,
+      tariff_card_region: tariff.card_region, tariff_installment_count: tariff.installment_count,
+      tariff_fixed_fee_cents: tariff.fixed_fee_cents, tariff_percentage_rate_micros: tariff.percentage_rate_micros,
+      tariff_calculation_rule: tariff.calculation_rule, charge_business_at: stamp, request_fingerprint: "a".repeat(64),
+    } });
+    return tx.billingProviderReconciliation.create({ data: {
+      tenant_id, yard_id: yard.id, intent_id: intent.id, ledger_id: ledger.id, provider: "stripe",
+      expected_provider_fee_cents: 1, reason: "provider_fee_missing",
+    } });
+  });
 }
 
 async function semear(admin: PrismaClient, suffix: string, cenario: Cenario): Promise<void> {

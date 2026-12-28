@@ -15,6 +15,8 @@ export type BillingFilters = {
   readonly withAdjustment?: boolean;
   readonly yardId?: string;
   readonly branchId?: string;
+  /** Visão "Serviços por veículo": o serviço escolhido. O servidor aí só aceita período, pátio e filial. */
+  readonly serviceId?: string;
   readonly limit: number;
   readonly offset: number;
 };
@@ -42,6 +44,8 @@ export type BillingItem = {
   readonly branchId: string | null;
   readonly branchName: string | null;
   readonly description: string | null;
+  /** Só quando a lista é por item cobrado e o item vem do cadastro de serviços. */
+  readonly serviceCatalogId: string | null;
   readonly enteredAt: string | null;
   readonly exitedAt: string | null;
   readonly historical: boolean;

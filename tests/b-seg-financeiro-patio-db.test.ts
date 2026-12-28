@@ -545,14 +545,14 @@ if (!connectionString) {
     const w = await world();
     const two = await w.user([w.y1, w.y2]);
     // Quem tem um pátio usa o dele; quem tem dois escolhe; a organização decide se é despesa geral.
-    assert.equal(ok(await postTitle(w.only1), 201).yardId, w.y1);
-    assert.equal(ok(await postTitle(w.only1, { party_name: undefined, party: { name: "Cliente novo", document: "52998224725", phone: "11999990000" } }), 201).yardId, w.y1);
     assert.equal(ok(await postTitle(w.only1, { account_id: w.both }), 201).yardId, w.y1);
-    assert.equal(ok(await postTitle(w.only1, { client_action_id: randomUUID() }), 201).yardId, w.y1);
+    assert.equal(ok(await postTitle(w.only1, { account_id: w.both, party_name: undefined, party: { name: "Cliente novo", document: "52998224725", phone: "11999990000" } }), 201).yardId, w.y1);
+    assert.equal(ok(await postTitle(w.only1, { account_id: w.both }), 201).yardId, w.y1);
+    assert.equal(ok(await postTitle(w.only1, { account_id: w.both, client_action_id: randomUUID() }), 201).yardId, w.y1);
     assert.deepEqual(ok(await postParts(w.only1), 201).titles.map((row: any) => row.yardId), [w.y1, w.y1, w.y1]);
-    assert.equal(ok(await postTitle(two, { yard_id: w.y2 }), 201).yardId, w.y2);
+    assert.equal(ok(await postTitle(two, { account_id: w.both, yard_id: w.y2 }), 201).yardId, w.y2);
     assert.equal(ok(await postTitle(two, { account_id: w.a2 }), 201).yardId, w.y2, "o único pátio da conta");
-    assert.equal(ok(await postTitle(w.org), 201).yardId, null);
+    assert.equal(ok(await postTitle(w.org, { account_id: w.office }), 201).yardId, null);
     assert.equal(ok(await postTitle(w.org, { account_id: w.a1 }), 201).yardId, w.y1);
     assert.equal(ok(await postTitle(w.org, { account_id: w.a1, yard_id: null }), 201).yardId, null, "nulo escrito é despesa geral");
 
@@ -577,15 +577,15 @@ if (!connectionString) {
 
     // A mesma chave com outro pátio é conflito.
     const key = randomUUID();
-    const first = ok(await postTitle(two, { client_action_id: key, yard_id: w.y1 }), 201);
-    assert.equal(ok(await postTitle(two, { client_action_id: key, yard_id: w.y1.toUpperCase() })).id, first.id);
-    assert.deepEqual(reason(await postTitle(two, { client_action_id: key, yard_id: w.y2 })), [409, "client_action_conflict"]);
-    assert.deepEqual(reason(await postTitle(two, { client_action_id: key })), [409, "client_action_conflict"]);
+    const first = ok(await postTitle(two, { client_action_id: key, account_id: w.both, yard_id: w.y1 }), 201);
+    assert.equal(ok(await postTitle(two, { client_action_id: key, account_id: w.both, yard_id: w.y1.toUpperCase() })).id, first.id);
+    assert.deepEqual(reason(await postTitle(two, { client_action_id: key, account_id: w.both, yard_id: w.y2 })), [409, "client_action_conflict"]);
+    assert.deepEqual(reason(await postTitle(two, { client_action_id: key, account_id: w.both })), [409, "client_action_conflict"]);
 
     // E título que saiu do alcance nunca volta, nas leituras fora da transação.
     const mover = await w.user([w.y1]);
     const [asked, derived, derivedParts, legacy] = [randomUUID(), randomUUID(), randomUUID(), randomUUID()];
-    ok(await postTitle(mover, { client_action_id: asked, yard_id: w.y1 }), 201);
+    ok(await postTitle(mover, { client_action_id: asked, account_id: w.both, yard_id: w.y1 }), 201);
     ok(await postTitle(mover, { client_action_id: derived, account_id: w.a1 }), 201);
     ok(await postParts(mover, { client_action_id: derivedParts }), 201);
     await w.title(w.y1, 90, { created_by: mover.userId, client_action_id: legacy });
@@ -598,7 +598,7 @@ if (!connectionString) {
     await admin.userAccessScope.deleteMany({ where: { user_id: mover.userId } });
     await grant(mover, w.y2);
     await w.unchanged("repetição depois de perder o pátio", async () => {
-      assert.deepEqual(reason(await postTitle(mover, { client_action_id: asked, yard_id: w.y1 })), [404, "yard_not_found"]);
+      assert.deepEqual(reason(await postTitle(mover, { client_action_id: asked, account_id: w.both, yard_id: w.y1 })), [404, "yard_not_found"]);
       for (const reply of await repeats()) {
         assert.deepEqual(reason(reply), [409, "client_action_conflict"], JSON.stringify(reply.body));
         assert.equal(reply.body.data, undefined);
@@ -608,7 +608,7 @@ if (!connectionString) {
 
   test("T-FP-09 (corrida) o vencedor da mesma chave fora do alcance não volta", async () => {
     const w = await world();
-    for (const [path, body, count] of [["/financial-titles", rawTitle(), 1], ["/financial-titles/installments", rawParts(), 3]] as const) {
+    for (const [path, body, count] of [["/financial-titles", rawTitle({ account_id: w.both }), 1], ["/financial-titles/installments", rawParts(), 3]] as const) {
       const sample = randomUUID();
       ok(await call(w.only1, "POST", path, { ...body, client_action_id: sample }), 201);
       const known = await admin.financialTitleLaunch.findFirstOrThrow({ where: { tenant_id: w.tenantId, client_action_id: sample } });
@@ -971,7 +971,7 @@ if (!connectionString) {
 
   test("T-FP-26 quem perde a chave e o pátio durante a espera recebe conflito, sem dados", async () => {
     const w = await world();
-    for (const [path, body, count] of [["/financial-titles", rawTitle(), 1], ["/financial-titles/installments", rawParts(), 3]] as const) {
+    for (const [path, body, count] of [["/financial-titles", rawTitle({ account_id: w.both }), 1], ["/financial-titles/installments", rawParts(), 3]] as const) {
       const sample = randomUUID();
       ok(await call(w.only1, "POST", path, { ...body, client_action_id: sample }), 201);
       const known = await admin.financialTitleLaunch.findFirstOrThrow({ where: { tenant_id: w.tenantId, client_action_id: sample } });
@@ -1154,8 +1154,8 @@ if (!connectionString) {
     const pay = async (id: string, account_id: string, amount: number, payment_method: string) =>
       ok(await call(me, "POST", `/financial-titles/${id}/pay`, { account_id, amount, payment_method }), 201);
 
-    const receive = ok(await postTitle(me, { amount: 100.1 }), 201);
-    const owe = ok(await postTitle(me, { direction: "payable", amount: 30.3 }), 201);
+    const receive = ok(await postTitle(me, { account_id: cash, amount: 100.1 }), 201);
+    const owe = ok(await postTitle(me, { account_id: cash, direction: "payable", amount: 30.3 }), 201);
     const parts = ok(await postParts(me), 201).titles;
     assert.deepEqual(parts.map((row: any) => Math.round(row.amount * 100)).reduce((sum: number, cents: number) => sum + cents, 0), 10000);
     await pay(receive.id, cash, 60.05, "cash");

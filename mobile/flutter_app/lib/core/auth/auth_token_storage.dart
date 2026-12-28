@@ -76,7 +76,11 @@ class SecureAuthTokenStorage implements AuthTokenStorage {
     // Store only safe user metadata — no password, no raw JWT payload, no private paths
     await _storage.write(
       key: _K.userJson,
-      value: jsonEncode(_userToSafeJson(session.user)),
+      value: jsonEncode({
+        ..._userToSafeJson(session.user),
+        if (session.personalData != null)
+          'personalData': session.personalData!.toJson(),
+      }),
     );
     // dart format off
     if (session.sessionNonce != null) await _storage.write(key: _K.sessionNonce, value: session.sessionNonce); // a sessão guardada leva o identificador
@@ -114,6 +118,7 @@ class SecureAuthTokenStorage implements AuthTokenStorage {
         ),
         user: user,
         sessionNonce: sessionNonce,
+        personalData: PersonalDataStatus.fromJson(userJson['personalData']),
       );
     } catch (_) {
       // Corrupted storage — clear silently and force re-login

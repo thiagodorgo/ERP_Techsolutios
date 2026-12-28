@@ -28,6 +28,8 @@ const _medidas = <String>{
   'geolocator',
   // Autorizada depois, pela junta J-BIBLIOTECAS-QR-2812 (leitura da etiqueta).
   'mobile_scanner',
+  // Módulo do próprio app (packages/): só impede o leitor de entrar no navegador.
+  'campo_camera_web',
 };
 
 Set<String> _dependenciasDiretas() {

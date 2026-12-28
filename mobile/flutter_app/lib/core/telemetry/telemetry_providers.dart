@@ -12,6 +12,7 @@ import '../sync/sync_providers.dart';
 import 'telemetry_api.dart';
 import 'telemetry_capture_service.dart';
 import 'telemetry_local_store.dart';
+import 'telemetry_retry_gate.dart';
 import 'telemetry_signal_source.dart';
 import 'telemetry_sync_service.dart';
 import '../auth/session_http_client.dart';
@@ -73,9 +74,24 @@ final telemetryCaptureServiceProvider = Provider<TelemetryCaptureService>((
   );
 });
 
-final telemetrySyncServiceProvider = Provider<TelemetrySyncService>(
-  (ref) => TelemetrySyncService(
+final telemetryRetryGateProvider = Provider<TelemetryRetryGate>(
+  (_) => TelemetryRetryGate(),
+);
+
+final telemetrySyncServiceProvider = Provider<TelemetrySyncService>((ref) {
+  final session = ref.watch(
+    authStateProvider.select((state) {
+      final auth = state.asData?.value;
+      return auth?.isAuthenticated == true ? auth?.session : null;
+    }),
+  );
+  final epoch = ref.read(authStateProvider.notifier).epoch;
+  return TelemetrySyncService(
     store: ref.watch(telemetryLocalStoreProvider),
     api: ref.watch(telemetryApiProvider),
-  ),
-);
+    retryGate: ref.watch(telemetryRetryGateProvider),
+    userId: session?.user.sub,
+    sessionStillLive: () =>
+        ref.mounted && ref.read(authStateProvider.notifier).epoch == epoch,
+  );
+});

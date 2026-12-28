@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import test from "node:test";
 
 import type { Permission } from "../src/modules/core-saas/permissions/catalog.js";
+import { seedMemoryTitleAccount } from "./financial-title-account-fixture.js";
 
 // B-LEG-M04-02c (§6.3, suíte de MEMÓRIA) — o histórico de alterações gravado JUNTO com a alteração
 // (§3.8): T-C1 (PATCH grava uma linha `updated` só com os campos que mudaram; PATCH idêntico não
@@ -26,7 +27,7 @@ const TITLE_KEYS = [
 
 test("T-C1 (memória): PATCH de valor e vencimento grava UMA linha updated só com esses campos; PATCH idêntico não grava", async () => {
   await withMemory(async ({ service, actor, historyOf }) => {
-    const title = await service.create(actor, baseBody({ amount: "100.00", due_date: "2027-03-10" }));
+    const title = await service.create(actor, baseBody({ account_id: await seedMemoryTitleAccount(actor.tenantId), amount: "100.00", due_date: "2027-03-10" }));
 
     // O POST simples grava `launched` com amount e dueDate (sem vínculo de lançamento).
     const launched = await historyOf(title.id);
@@ -54,7 +55,7 @@ test("T-C1 (memória): PATCH de valor e vencimento grava UMA linha updated só c
 
 test("T-C1 (memória): partyName e description entram SÓ como {changed:true} — texto livre nunca vai para o histórico", async () => {
   await withMemory(async ({ service, actor, historyOf }) => {
-    const title = await service.create(actor, baseBody({}));
+    const title = await service.create(actor, baseBody({ account_id: await seedMemoryTitleAccount(actor.tenantId) }));
     await service.update(actor, title.id, { party_name: "Outro nome", description: "nova descrição" });
     const rows = await historyOf(title.id);
     assert.equal(rows.length, 2);
@@ -73,7 +74,7 @@ test("T-C1 (memória): partyName e description entram SÓ como {changed:true} �
 
 test("T-C1 (memória): PATCH de valor que recalcula a situação traz status nos changes; liquidação NÃO grava aqui", async () => {
   await withMemory(async ({ service, actor, historyOf }) => {
-    const title = await service.create(actor, baseBody({ amount: "100.00" }));
+    const title = await service.create(actor, baseBody({ account_id: await seedMemoryTitleAccount(actor.tenantId), amount: "100.00" }));
     await service.applyPayment(actor, title.id, 40);
     assert.equal((await historyOf(title.id)).length, 1, "liquidação não grava em financial_title_changes (§3.8)");
 
@@ -96,7 +97,7 @@ test("T-C1 (memória): PATCH de valor que recalcula a situação traz status nos
 
 test("T-C2 (memória): DELETE grava deleted com {status, amount} do momento; o excluído continua consultável no histórico", async () => {
   await withMemory(async ({ service, actor, historyOf }) => {
-    const title = await service.create(actor, baseBody({ amount: "100.00" }));
+    const title = await service.create(actor, baseBody({ account_id: await seedMemoryTitleAccount(actor.tenantId), amount: "100.00" }));
     await service.delete(actor, title.id);
     const rows = await historyOf(title.id);
     assert.equal(rows.length, 2);
@@ -112,7 +113,7 @@ test("T-C2 (memória): DELETE grava deleted com {status, amount} do momento; o e
 
 test("T-C3 (memória): cancelar grava status_changed {open → cancelled}; pedir a situação que já está não grava", async () => {
   await withMemory(async ({ service, actor, historyOf }) => {
-    const title = await service.create(actor, baseBody({}));
+    const title = await service.create(actor, baseBody({ account_id: await seedMemoryTitleAccount(actor.tenantId) }));
     const cancelled = await service.changeStatus(actor, title.id, { status: "cancelled" });
     assert.equal(cancelled.status, "cancelled");
     const rows = await historyOf(title.id);
@@ -157,7 +158,8 @@ test("T-C8 (memória): lançar N parcelas grava N linhas launched; o simples com
 
     // §3.5 — POST /financial-titles COM chave: lançamento 1/1 também grava launched.
     const clientActionId = randomUUID();
-    const simple = await service.createTitle(actor, baseBody({ amount: "250.00", client_action_id: clientActionId }));
+    const accountId = await seedMemoryTitleAccount(actor.tenantId);
+    const simple = await service.createTitle(actor, baseBody({ account_id: accountId, amount: "250.00", client_action_id: clientActionId }));
     assert.equal(simple.replayed, false);
     const simpleRows = await historyOf(simple.title.id);
     assert.equal(simpleRows.length, 1);
@@ -171,7 +173,7 @@ test("T-C8 (memória): lançar N parcelas grava N linhas launched; o simples com
     });
 
     // Replay da mesma chave com o mesmo pedido → 200 e NENHUMA linha nova.
-    const replay = await service.createTitle(actor, baseBody({ amount: "250.00", client_action_id: clientActionId }));
+    const replay = await service.createTitle(actor, baseBody({ account_id: accountId, amount: "250.00", client_action_id: clientActionId }));
     assert.equal(replay.replayed, true);
     assert.equal((await historyOf(simple.title.id)).length, 1, "replay não grava histórico");
   });

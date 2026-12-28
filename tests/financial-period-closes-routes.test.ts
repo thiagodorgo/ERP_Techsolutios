@@ -5,6 +5,7 @@ import type { AddressInfo } from "node:net";
 import test from "node:test";
 
 import type { Tenant } from "../src/modules/core-saas/types/core-saas.types.js";
+import { seedMemoryTitleAccount } from "./financial-title-account-fixture.js";
 
 // Ω4-6 — rotas /api/v1/financial-periods: RBAC (financial_period:*), DTO §2.8 (sem tenant_id, snapshot só
 // agregados), fechar/reabrir com trava retroativa, force, pendências bloqueantes, isolamento por organização.
@@ -225,8 +226,9 @@ async function withPeriodApi(callback: (context: PeriodApiContext) => Promise<vo
   }
 }
 
-function createTitle(baseUrl: string, tenant: Tenant, body: Record<string, unknown>) {
-  return requestJson(baseUrl, "/api/v1/financial-titles", { method: "POST", headers: authHeaders(tenant, "finance"), body });
+async function createTitle(baseUrl: string, tenant: Tenant, body: Record<string, unknown>) {
+  const accountId = await seedMemoryTitleAccount(tenant.id);
+  return requestJson(baseUrl, "/api/v1/financial-titles", { method: "POST", headers: authHeaders(tenant, "finance"), body: { ...body, account_id: accountId } });
 }
 
 function authHeaders(tenant: Tenant, role: string): Record<string, string> {

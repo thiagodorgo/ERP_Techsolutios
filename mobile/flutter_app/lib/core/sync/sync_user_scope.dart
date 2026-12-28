@@ -189,11 +189,14 @@ class UserScopedSyncQueueRepository implements SyncQueueRepository {
   UserScopedSyncQueueRepository({
     required SyncQueueRepository queue,
     required String? Function() currentUserId,
+    String? Function(String tenantId)? restrictedUserId,
   }) : _queue = queue,
-       _currentUserId = currentUserId;
+       _currentUserId = currentUserId,
+       _restrictedUserId = restrictedUserId;
 
   final SyncQueueRepository _queue;
   final String? Function() _currentUserId;
+  final String? Function(String tenantId)? _restrictedUserId;
 
   @override
   Future<void> enqueue(SyncAction action) => _queue.enqueue(action);
@@ -226,7 +229,24 @@ class UserScopedSyncQueueRepository implements SyncQueueRepository {
     final target = existing ?? action;
     final ownedByCurrentSession =
         isOwnedBy(target, uid) && isOwnedBy(action, uid);
+    // Durante a restrição, só termina uma tentativa já começada pelo dono.
+    final restrictedOwner = _restrictedUserId?.call(action.tenantId);
+    final restrictedOwnAction =
+        isOwnedBy(target, restrictedOwner) &&
+        isOwnedBy(action, restrictedOwner);
+    final finishingInFlight =
+        restrictedOwnAction &&
+        existing?.status == SyncStatus.syncing &&
+        action.status != SyncStatus.syncing;
+    final mappingAcceptedReport =
+        restrictedOwnAction &&
+        existing != null &&
+        (action.type == ExpenseSyncActionTypes.itemCreate ||
+            action.type == ExpenseSyncActionTypes.reportSubmit) &&
+        _isSingleFieldMappingUpdate(existing, action, 'report_id');
     if (!ownedByCurrentSession &&
+        !finishingInFlight &&
+        !mappingAcceptedReport &&
         !_isDependentServerIdMappingUpdate(existing, action)) {
       throw SyncOwnershipError(
         'Ação pertence a outro usuário e não pode ser alterada nesta sessão.',

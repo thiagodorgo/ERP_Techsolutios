@@ -37,6 +37,10 @@ export function createPortalApp(
   const app = express();
 
   app.use(helmet());
+  app.use("/portal/v1/authority-mobile", (_request, response, next) => {
+    response.setHeader("Cache-Control", "private, no-store");
+    next();
+  });
   // CORS do PORTAL (independente do core). Vazio (dev/test) → reflete a origem; produção → allowlist do env.ts.
   app.use(cors({ origin: env.PORTAL_CORS_ORIGINS.length > 0 ? env.PORTAL_CORS_ORIGINS : true }));
   const noIndex: RequestHandler = (_request, response, next) => {

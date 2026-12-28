@@ -102,6 +102,7 @@ test("quitacao: os outros lancamentos seguem iguais", async () => {
 
     // Baixa comum de título: excluir manda estornar, e o estorno reabre o título.
     const title = await created(baseUrl, h, "/financial-titles", {
+      account_id: accountId,
       direction: "receivable", party_type: "customer", party_name: "Cliente comum", amount: 100, due_date: "2026-08-10",
     });
     const payment = await created(baseUrl, h, `/financial-titles/${title.id}/pay`, { amount: 100, account_id: accountId, payment_method: "pix" });

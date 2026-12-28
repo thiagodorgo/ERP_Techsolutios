@@ -75,6 +75,7 @@ const INVOICE_MW_DE_ROTEADOR: Record<string, string> = {
 // (b) Os destinos de importe dos 3 diretórios que saem deles e NÃO estão na varredura, cada um com o porquê (plano v2
 // §2.1(b)). Destino novo sem classificação reprova. Retrato no head da A0 da raiz: 24 destinos, 5 deles avulsos da (a1).
 const INVOICE_IMPORTS_SEM_MOTIVO: Record<string, string> = {
+  "src/modules/creation-requirements/creation-requirements.ts": "Monta a recusa por falta de conta prevista do título avulso. O faturamento da OS grava por createForWorkOrderInUnit, que não chama esse helper.",
   "src/modules/fleet-finance/fleet-cost-owner.ts": "Leitor em memória que responde se o abastecimento é da Frota; devolve booleano, não monta resposta nem cria motivo.",
   "src/config/business-time.ts": "Data e fuso de negócio (deriveCompetencia e afins); não monta resposta nem cria motivo.",
   "src/config/env.ts": "Configuração congelada no import (modo de persistência, tempos); não cria motivo.",

@@ -56,7 +56,7 @@ function storageFake() {
   };
 }
 
-test("[F0-18] POST /fuel-logs leva clientActionId no corpo", async () => {
+test("[F0-18] POST /fuel-logs leva operador e clientActionId no corpo", async () => {
   const { createFuelLog } = await import("../src/modules/fleet/fuel/fuel-logs.service");
   const original = globalThis.fetch;
   const bodies: unknown[] = [];
@@ -89,6 +89,7 @@ test("[F0-18] POST /fuel-logs leva clientActionId no corpo", async () => {
         totalValue: 550,
         odometer: 50000,
         stationType: "internal",
+        operatorId: "22222222-2222-4222-8222-222222222222",
         clientActionId: "web-chave-0001",
       },
     );
@@ -96,6 +97,7 @@ test("[F0-18] POST /fuel-logs leva clientActionId no corpo", async () => {
     globalThis.fetch = original;
   }
   assert.equal(bodies.length, 1);
+  assert.equal((bodies[0] as { operatorId?: string }).operatorId, "22222222-2222-4222-8222-222222222222");
   assert.equal(
     (bodies[0] as { clientActionId?: string }).clientActionId,
     "web-chave-0001",

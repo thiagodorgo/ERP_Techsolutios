@@ -118,7 +118,7 @@ test("T-RECON-FK-01 aceita o par correto, mantém uma pendência por livro e rej
   });
 });
 
-test("T-RECON-FK-02 catálogo confirma a FK validada, o índice único e a fila global", dbOptions, async () => {
+test("T-RECON-FK-02 catálogo confirma a FK validada, o índice único e a fila por organização", dbOptions, async () => {
   await withDatabase(async (db) => {
     const constraints = await db.query(`
       SELECT conname AS name, convalidated AS validated, pg_get_constraintdef(oid) AS definition
@@ -142,9 +142,9 @@ test("T-RECON-FK-02 catálogo confirma a FK validada, o índice único e a fila 
 
     const security = await db.query(`
       SELECT relrowsecurity, relforcerowsecurity,
-        (SELECT count(*)::int FROM pg_policy WHERE polrelid = pg_class.oid) AS policies
+        ARRAY(SELECT polname::text FROM pg_policy WHERE polrelid = pg_class.oid ORDER BY polname) AS policies
       FROM pg_class WHERE oid = 'public.billing_provider_reconciliations'::regclass
     `);
-    assert.deepEqual(security.rows, [{ relrowsecurity: false, relforcerowsecurity: false, policies: 0 }]);
+    assert.deepEqual(security.rows, [{ relrowsecurity: true, relforcerowsecurity: true, policies: ["billing_provider_reconciliations_tenant_isolation"] }]);
   });
 });

@@ -208,12 +208,45 @@ type ReceiptReplay = { rows?: MonthlyReceiptContribution[]; issue?: "ordem_dos_f
 function replayReceipt(receipt: MonthlyOnlineReceipt): ReceiptReplay {
   const facts = collectFacts(receipt);
   if (!facts) return {};
-  const timeByKey = new Map(facts.map(fact => [fact.key, fact.at.getTime()]));
+
+  const result = replayFacts(receipt, facts, fact => fact.at.getTime());
+  if (result.rows) return result;
+
+  const refund = facts.find(fact => fact.kind === "refund");
+  const settlement = facts.find(fact => fact.kind === "act");
+  // Uma única baixa e uma única devolução permitem provar que a saída consumiu só o retido.
+  // Os demais históricos continuam sujeitos à reconstrução original.
+  if (!refund || !settlement || refund.recordedAt === undefined || settlement.at >= refund.at) return result;
+  // Um empate com a captura pode esgotar os estados antes de chegar aos demais ingressos.
+  // Só reavaliamos essa ambiguidade se a sequência de efetivação abaixo provar o saldo.
+  if (result.issue && !facts.some(fact =>
+    fact.kind === "capture" && fact.at.getTime() === refund.at.getTime())) return result;
+  const allocatedCents = settlement.act.allocations.reduce((sum, row) => sum + row.serviceCents, 0n);
+  if (allocatedCents !== receipt.appliedServiceCents) return result;
+
+  const refundedAt = refund.recordedAt;
+  if (!facts.every(fact => fact === refund ||
+    ((fact === settlement || fact.kind === "capture") &&
+      fact.recordedAt !== undefined && fact.recordedAt < refundedAt))) return result;
+
+  // A devolução foi efetivada com os ingressos já registrados, ainda que o provedor
+  // informe uma data de negócio anterior para a saída. Só a ordem do saldo muda.
+  const through = facts.reduce((last, fact) => Math.max(last, fact.at.getTime()), refund.at.getTime());
+  if (through === refund.at.getTime()) return result;
+  return replayFacts(receipt, facts, fact => fact === refund ? through : fact.at.getTime());
+}
+
+function replayFacts(
+  receipt: MonthlyOnlineReceipt,
+  facts: Fact[],
+  balanceTime: (fact: Fact) => number,
+): ReceiptReplay {
+  const timeByKey = new Map(facts.map(fact => [fact.key, balanceTime(fact)]));
   if (timeByKey.size !== facts.length) return {};
 
   const byTime = new Map<number, Fact[]>();
   for (const fact of facts) {
-    const time = fact.at.getTime();
+    const time = balanceTime(fact);
     if (fact.after.some(key => !timeByKey.has(key) || timeByKey.get(key)! > time)) return {};
     const group = byTime.get(time) ?? [];
     group.push(fact);

@@ -1824,6 +1824,8 @@ export class AuctionEventService {
   async create(actor: AuctionActorContext, body: RawRecord) {
     const actionId = parseRequiredUuid(body.client_action_id, "client_action_id");
     const fields = readEventFields(body);
+    if (!fields.branchId) throw new AuctionError(422, "AUCTION_INVALID", "branch_id_required", "branch_id is required.");
+    if (!fields.edictOn) throw new AuctionError(422, "AUCTION_INVALID", "edict_on_invalid", "Date must be YYYY-MM-DD.");
     this.requireWritableBranch(await this.resolveEventCatalogScope(actor), fields.branchId);
     return this.repository.create(actor.tenantId, actor.userId, actionId, fields);
   }

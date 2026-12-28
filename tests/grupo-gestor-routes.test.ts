@@ -102,6 +102,7 @@ async function semear(tenantId: string, valor: number) {
   const ctx = finCtx(tenantId);
   const account = await financial.accounts.createMemoryFinancialAccountService().create(ctx, { name: `Caixa ${randomUUID()}`, opening_balance: valor });
   await financial.titles.createMemoryFinancialTitleService().create(ctx, {
+    account_id: account.id,
     direction: "receivable",
     party_type: "customer",
     party_name: "Cliente",

@@ -594,7 +594,7 @@ if (!connectionString) {
         const service = new BillingReportService(new PrismaBillingSource(h.client, day), {
           async listByUserForTenant() { return [{ scope_type: "ORGANIZATION" }]; },
         });
-        const unified = await service.list({ tenantId: s.tenantId, userId: s.userId }, {
+        const unified = await service.list({ tenantId: s.tenantId, userId: s.userId, roles: ["finance"] }, {
           view: "vehicles", from: historicalDay, to: day, orderBy: "payment",
         });
         assert.equal(unified.total, 2);

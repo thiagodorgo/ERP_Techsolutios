@@ -127,6 +127,7 @@ if (!connectionString) {
       );
       assert.equal(replacementDto.downloadPath, `/api/v1/impound-processes/${processId}/inspection/photos/${replacement.id}/download`);
       assert.equal(replacementDto.invalidatedReason, null);
+      await service.confirmReceptionDocuments(actor, processId, { paper: ["trv"], version: 0 });
       const activated = await service.transition(actor, processId, { to: "ACTIVE_CUSTODY" });
       assert.equal(activated.status, "ACTIVE_CUSTODY");
       assert.equal((await service.verify(actor, processId)).valid, true);
@@ -260,6 +261,7 @@ async function teardown(client: BootstrapClient, tenantId: string): Promise<void
     await tx.$executeRawUnsafe(`DELETE FROM impound_outbox_events WHERE tenant_id = '${tenantId}'::uuid`);
     await tx.$executeRawUnsafe(`DELETE FROM attachments WHERE tenant_id = '${tenantId}'::uuid`);
     await tx.$executeRawUnsafe(`DELETE FROM impound_intake_inspections WHERE tenant_id = '${tenantId}'::uuid`);
+    await tx.receptionDocumentConfirmation.deleteMany({ where: { tenant_id: tenantId } });
     await tx.$executeRawUnsafe(`DELETE FROM impound_processes WHERE tenant_id = '${tenantId}'::uuid`);
     await tx.$executeRawUnsafe(`DELETE FROM vehicle_types WHERE tenant_id = '${tenantId}'::uuid`);
     await tx.$executeRawUnsafe(`DELETE FROM yards WHERE tenant_id = '${tenantId}'::uuid`);

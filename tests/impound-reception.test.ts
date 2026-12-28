@@ -131,6 +131,7 @@ test("T-M02-14-06: ativação com vistoria completa permanece aceita", async () 
   const inspection = await service.completeInspection(a, process.id);
   assert.ok(inspection.completedAt, "completed_at deve ficar marcado");
 
+  await service.confirmReceptionDocuments(a, process.id, { paper: ["trv"], version: 0 });
   const active = await service.transition(a, process.id, { to: "ACTIVE_CUSTODY" });
   assert.equal(active.status, "ACTIVE_CUSTODY");
 
@@ -152,6 +153,7 @@ test("conjuntos obrigatórios PARAMETRIZADOS por perfil: perfil exigente pede 3 
   await service.saveInspection(a, simple.id, MINIMUM_DATA);
   await uploadSets(service, a, simple.id, ["FRONT"]);
   await service.completeInspection(a, simple.id);
+  await service.confirmReceptionDocuments(a, simple.id, { paper: ["trv"], version: 0 });
   const activeSimple = await service.transition(a, simple.id, { to: "ACTIVE_CUSTODY" });
   assert.equal(activeSimple.status, "ACTIVE_CUSTODY");
 
@@ -162,6 +164,7 @@ test("conjuntos obrigatórios PARAMETRIZADOS por perfil: perfil exigente pede 3 
   await assert.rejects(() => service.completeInspection(a, strict.id), isIncomplete);
   await uploadSets(service, a, strict.id, ["LEFT"]);
   await service.completeInspection(a, strict.id);
+  await service.confirmReceptionDocuments(a, strict.id, { paper: ["trv"], version: 0 });
   const activeStrict = await service.transition(a, strict.id, { to: "ACTIVE_CUSTODY" });
   assert.equal(activeStrict.status, "ACTIVE_CUSTODY");
 });

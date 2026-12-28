@@ -17,7 +17,8 @@ Future<void> runExpenseSyncPass(
   required SyncReplayService replay,
   required ExpenseReceiptSyncService Function() receipts,
 }) async {
-  await replay.replayTenant(tenantId);
+  final first = await replay.replayTenant(tenantId);
+  if (first.pausedForPersonalData) return;
 
   ExpenseReceiptSyncResult? r;
   try {

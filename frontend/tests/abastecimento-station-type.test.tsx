@@ -91,7 +91,7 @@ function makeLog(partial: Partial<FuelLog> & Pick<FuelLog, "id" | "vehicleId">):
   };
 }
 
-async function renderModal(log: FuelLog | null): Promise<string> {
+async function renderModal(log: FuelLog | null, currentUser?: { id: string; name: string }): Promise<string> {
   process.env.VITE_USE_MOCKS = "true";
   browser.clear();
   const { mockSessionForEmail } = await import("../src/mocks/auth/context");
@@ -109,13 +109,23 @@ async function renderModal(log: FuelLog | null): Promise<string> {
       <AuthProvider>
         <TenantProvider>
           <PermissionProvider>
-            <FuelLogFormModal log={log} vehicles={[]} context={{}} canLaunchPayable canRemovePayable onClose={() => {}} onSaved={() => {}} />
+            <FuelLogFormModal log={log} vehicles={[]} context={{}} currentUser={currentUser} canLaunchPayable canRemovePayable onClose={() => {}} onSaved={() => {}} />
           </PermissionProvider>
         </TenantProvider>
       </AuthProvider>
     </MemoryRouter>,
   );
 }
+
+test("novo sem users.read mostra a própria pessoa como operador em campo somente leitura", async () => {
+  const currentUser = { id: "22222222-2222-4222-8222-222222222222", name: "Pessoa da Frota" };
+  const html = await renderModal(null, currentUser);
+  const input = html.match(/<input[^>]+id="fuel-field-operator"[^>]*>/i)?.[0] ?? "";
+
+  assert.match(input, /readonly/i);
+  assert.match(input, /value="Pessoa da Frota"/);
+  assert.doesNotMatch(html, /ID do operador|22222222-2222-4222-8222-222222222222/);
+});
 
 // ── Render: seletor Posto + condicionais ─────────────────────────────────────
 test("modal (novo): seletor Posto (Interno/Externo), Fornecedor no default externo, Valor unitário e 'Desconsiderar último KM'", async () => {

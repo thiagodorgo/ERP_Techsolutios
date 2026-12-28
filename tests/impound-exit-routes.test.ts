@@ -151,13 +151,25 @@ test("T-03: a rota judicial exige permissao, valida o corpo, isola tenant e devo
     assert.equal(semPermissao.status, 403, JSON.stringify(semPermissao.body));
     assert.equal(semPermissao.body.error.reason, "permission_required");
 
-    const semOrdem = await requestJson(baseUrl, `/api/v1/impound-processes/${processId}/judicial-exit`, {
+    const path = `/api/v1/impound-processes/${processId}/judicial-exit`;
+    for (const field of ["court_case_number", "court_name", "officer_name", "officer_functional_id", "order_reference", "exit_at"]) {
+      const response = await requestJson(baseUrl, path, {
+        method: "POST",
+        headers: writeHeaders,
+        body: judicialBody({ document_id: docId, [field]: undefined }),
+      });
+      assert.equal(response.status, 400, JSON.stringify(response.body));
+      assert.equal(response.body.error.reason, "required_field", field);
+      assert.equal(response.body.error.field, field);
+    }
+
+    const semMandado = await requestJson(baseUrl, path, {
       method: "POST",
       headers: writeHeaders,
-      body: judicialBody({ court_case_number: undefined }),
+      body: judicialBody(),
     });
-    assert.equal(semOrdem.status, 400, JSON.stringify(semOrdem.body));
-    assert.equal(semOrdem.body.error.reason, "required_field");
+    assert.equal(semMandado.status, 422, JSON.stringify(semMandado.body));
+    assert.equal(semMandado.body.error.reason, "judicial_order_document_required");
 
     const cross = await requestJson(baseUrl, `/api/v1/impound-processes/${processId}/judicial-exit`, {
       method: "POST",

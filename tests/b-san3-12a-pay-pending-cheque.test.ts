@@ -270,6 +270,7 @@ test("A25 (memória): vincular cheque roda em UMA unidade (create e PATCH) — c
   await cheques.create(s.ctx, chequeBody(s.account.id, s.title.id, 300));
   assert.equal(counter.runs, 1, "vincular no create = 1 unidade");
   const other = await s.titles.create(s.ctx, {
+    account_id: s.account.id,
     direction: "receivable", party_type: "customer", party_name: "Outro", amount: 50, issue_date: "2026-10-24", due_date: "2026-11-24",
   });
   const loose = await cheques.create(s.ctx, chequeBody(s.account.id, undefined, 50));

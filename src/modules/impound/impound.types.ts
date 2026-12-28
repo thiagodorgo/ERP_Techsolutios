@@ -930,6 +930,7 @@ export type ApplyTransitionInput = {
   readonly tenantId: string;
   readonly processId: string;
   readonly expectedFrom: ImpoundStatus;
+  readonly expectedCustodySeq?: number;
   readonly to: ImpoundStatus;
   readonly setEnteredAt: boolean;
   readonly setFrozenAt: boolean;

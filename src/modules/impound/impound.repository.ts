@@ -1413,7 +1413,8 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
       throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "not_found", "Custody process was not found.");
     }
     // Anti-corrida (single-thread InMemory prova a LÓGICA; a corrida real = teste DB-gated).
-    if (process.status !== input.expectedFrom) {
+    const versionChanged = input.expectedCustodySeq !== undefined && process.custodySeqHead !== input.expectedCustodySeq;
+    if (process.status !== input.expectedFrom || versionChanged) {
       throw new ImpoundError(409, "IMPOUND_CONFLICT", "concurrent_custody_append", "The custody process changed concurrently; retry.");
     }
     await this.assertPhysicalExitAllowed(process, { status: input.to }); // renajud transition memory

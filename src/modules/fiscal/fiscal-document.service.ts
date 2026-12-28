@@ -38,6 +38,7 @@ import {
 import { refreshNextFiscalDocument, type FiscalStatusJobResult } from "./fiscal-status.jobs.js";
 import { resolveStalledNfseCancel, type FiscalCancelJobResult } from "./fiscal-cancel.jobs.js";
 import { ClosedNfseIssuer, NfseDispatchClosedError, type NfseIssueRequest, type NfseIssuerPort, type NfseStatusResult, type NfseStatusTarget } from "./nfse-issuer.port.js";
+import { renderNationalDanfsePdf } from "./providers/national/national-danfse.renderer.js";
 import { applyFiscalCancellationStatus } from "./providers/national/national-nfse.contract.js";
 import {
   FISCAL_DOCUMENT_STATUSES,
@@ -472,23 +473,36 @@ export class FiscalDocumentService {
     if (!(PRINTABLE_FISCAL_DOCUMENT_STATUSES as readonly string[]).includes(document.status)) {
       throw new FiscalDocumentError(409, "FISCAL_DOCUMENT_CONFLICT", "document_not_printable", "The fiscal document is not printable.");
     }
-    const externalId = document.externalId?.trim() ?? "";
-    if (externalId.length === 0) {
-      throw new FiscalDocumentError(409, "FISCAL_DOCUMENT_CONFLICT", "document_not_available", "The fiscal document has no issuer reference.");
-    }
-    let bytes: Uint8Array;
-    try {
-      bytes = (await this.issuer.fetchPdf({
-        tenantId: actor.tenantId, externalId, issuerSettingId: document.issuerSettingId, yardId: document.yardId,
-      })).bytes;
-    } catch (error) {
-      if (error instanceof NfseDispatchClosedError) throw pdfIssuerClosed();
-      throw pdfIssuerUnavailable();
+    let bytes: Uint8Array | undefined;
+    let printedDocument = document;
+    if (document.providerCode === "NATIONAL") {
+      try {
+        const source = await this.documents.readNationalDanfseSource(document);
+        if (source) {
+          bytes = renderNationalDanfsePdf(source);
+          printedDocument = { ...document, status: source.status };
+        }
+      } catch {
+        throw pdfIssuerUnavailable();
+      }
+    } else {
+      const externalId = document.externalId?.trim() ?? "";
+      if (externalId.length === 0) {
+        throw new FiscalDocumentError(409, "FISCAL_DOCUMENT_CONFLICT", "document_not_available", "The fiscal document has no issuer reference.");
+      }
+      try {
+        bytes = (await this.issuer.fetchPdf({
+          tenantId: actor.tenantId, externalId, issuerSettingId: document.issuerSettingId, yardId: document.yardId,
+        })).bytes;
+      } catch (error) {
+        if (error instanceof NfseDispatchClosedError) throw pdfIssuerClosed();
+        throw pdfIssuerUnavailable();
+      }
     }
     if (!(bytes instanceof Uint8Array) || bytes.byteLength === 0 || bytes.byteLength > MAX_FISCAL_PDF_BYTES || sniffMimeType(bytes) !== "application/pdf") {
       throw pdfIssuerUnavailable();
     }
-    return { document, file: { body: Buffer.from(bytes), fileName: `nfse-${document.id}.pdf`, sizeBytes: bytes.byteLength } };
+    return { document: printedDocument, file: { body: Buffer.from(bytes), fileName: `nfse-${document.id}.pdf`, sizeBytes: bytes.byteLength } };
   }
 
   async listForProcess(actor: FiscalActor, processId: string): Promise<readonly FiscalDocumentListItem[]> {

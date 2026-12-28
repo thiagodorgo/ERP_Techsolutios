@@ -18,6 +18,7 @@ process.env.LOG_LEVEL = "silent";
 import { env, envSchema } from "../src/config/env.js";
 import { getMemoryAuctionRepositoryForTests, resetAuctionRuntimeForTests } from "../src/modules/auction/auction.service.js";
 import { createMemoryChargeService, getMemoryChargeRepositoryForTests, resetChargeRuntimeForTests } from "../src/modules/charging/charge.service.js";
+import { getMemoryBranchRepositoryForTests } from "../src/modules/branches/branch.service.js";
 import { ROLE_PERMISSIONS } from "../src/modules/core-saas/permissions/catalog.js";
 import { getMemoryUserAccessScopeStoreForTests } from "../src/modules/core-saas/services/user-access-scope.service.js";
 import type { Tenant, User } from "../src/modules/core-saas/types/core-saas.types.js";
@@ -293,8 +294,12 @@ test("nenhuma outra via leva a reciclagem", async () => {
     }
 
     // Resultado do leilão, digitado ou importado: só vendido, sem lance e não pago.
+    const branch = await getMemoryBranchRepositoryForTests().create({
+      tenantId, name: "Filial do evento", code: "LEILAO", kind: "FILIAL", status: "active",
+    });
     const event = ok(await api.as("tenant_admin", "POST", "/auction-events", {
       client_action_id: randomUUID(), name: "Leilão de teste", auction_on: new Date(Date.now() + 30 * DAY).toISOString().slice(0, 10), classification: "CONSERVED",
+      branch_id: branch.id, edict_on: new Date().toISOString().slice(0, 10),
     }), "evento");
     const eventId = String(event.id ?? event.data?.id);
     const invented = ["DIRECT_RECYCLING", "SCRAP", "RECYCLED", ""];

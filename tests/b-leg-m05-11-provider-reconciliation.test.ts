@@ -143,8 +143,14 @@ test("T-FILA-02 GET rejeita filtros inválidos e repetidos sem consultar a fila"
 test("T-FILA-03 Prisma recebe os dois predicados e preserva a ordem da fila", async (t) => {
   const tenantId = randomUUID();
   const findMany = t.mock.fn(async (_query: Prisma.BillingProviderReconciliationFindManyArgs) => []);
-  const prisma = { billingProviderReconciliation: { findMany } } as unknown as PrismaClient;
+  const setContext = t.mock.fn(async (_sql: TemplateStringsArray, _tenantId: string) => 0);
+  const tx = { $executeRaw: setContext, billingProviderReconciliation: { findMany } };
+  const prisma = {
+    billingProviderReconciliation: { findMany },
+    $transaction: (work: (transaction: typeof tx) => Promise<unknown>) => work(tx),
+  } as unknown as PrismaClient;
   await new PrismaProviderReconciliationRepository(prisma).list({ tenantId, status: "OPEN" });
+  assert.deepEqual(setContext.mock.calls.map(({ arguments: [, scope] }) => scope), [tenantId]);
   assert.deepEqual(findMany.mock.calls.map(({ arguments: args }) => args), [[{
     where: { tenant_id: tenantId, status: "OPEN" },
     orderBy: [{ opened_at: "desc" }, { id: "asc" }],

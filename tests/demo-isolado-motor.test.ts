@@ -224,6 +224,9 @@ function criarApi(opcoes: Opcoes = {}) {
         if (nome === "jurisdiction-profiles") Object.assign(novo, { dailyModel: corpo.daily_model, releaseRequirements: corpo.release_requirements });
         if (nome === "financial-accounts") Object.assign(novo, { kind: corpo.kind });
         if (nome === "financial-titles") {
+          if (!c["financial-accounts"].some((conta) => conta.id === corpo.account_id)) {
+            return erro(422, "CREATION_REQUIREMENT_MISSING", "creation_requirement_missing");
+          }
           Object.assign(novo, { document: corpo.document, direction: corpo.direction, amount: corpo.amount, paidAmount: 0, status: "open", overdue: String(corpo.due_date) < hojeSp() });
         }
         itens.push(novo);

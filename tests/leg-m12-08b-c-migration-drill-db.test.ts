@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import test from "node:test";
 import { readFileSync } from "node:fs";
 
@@ -36,20 +37,30 @@ test("T-C9 cada prefixo falho reverte a criação da tabela", async () => {
   const sql = readFileSync(new URL("../prisma/migrations/20270105140501_leg_m12_08b_classification_actions/migration.sql", import.meta.url), "utf8");
   const statements = sql.split(";").map((part) => part.trim()).filter((part) => part && part !== "BEGIN" && part !== "COMMIT");
   assert.equal(statements.length, 5);
-  const rollback = new Error("restaurar tabela existente");
+  const schema = "classification_drill_" + randomUUID().replaceAll("-", "");
+  const rollback = new Error("descartar esquema do drill");
   await assert.rejects(prisma.$transaction(async (tx) => {
-    await tx.$executeRawUnsafe('DROP TABLE "financial_title_classification_actions"');
+    await tx.$executeRawUnsafe(`CREATE SCHEMA "${schema}"`);
+    await tx.$executeRawUnsafe(`SET LOCAL search_path TO "${schema}"`);
+    await tx.$executeRawUnsafe("CREATE TABLE tenants (id uuid PRIMARY KEY)");
+    await tx.$executeRawUnsafe("CREATE TABLE financial_titles (tenant_id uuid, id uuid, PRIMARY KEY (tenant_id, id))");
+    await tx.$executeRawUnsafe("CREATE TABLE cost_centers (tenant_id uuid, id uuid, PRIMARY KEY (tenant_id, id))");
+    await tx.$executeRawUnsafe("CREATE TABLE financial_categories (id uuid PRIMARY KEY)");
     for (let prefix = 1; prefix <= statements.length; prefix++) {
       await tx.$executeRawUnsafe("SAVEPOINT classification_prefix");
       for (const statement of statements.slice(0, prefix)) await tx.$executeRawUnsafe(statement);
+      const created = await tx.$queryRaw<Array<{ present: boolean }>>`SELECT to_regclass('financial_title_classification_actions') IS NOT NULL AS present`;
+      assert.equal(created[0]?.present, true, `prefixo ${prefix} não criou a tabela antes da falha`);
       await assert.rejects(tx.$executeRawUnsafe("SELECT * FROM classification_drill_missing_object"));
       await tx.$executeRawUnsafe("ROLLBACK TO SAVEPOINT classification_prefix");
-      const rows = await tx.$queryRaw<Array<{ object: string | null }>>`SELECT to_regclass('public.financial_title_classification_actions')::text AS object`;
+      const rows = await tx.$queryRaw<Array<{ object: string | null }>>`SELECT to_regclass('financial_title_classification_actions')::text AS object`;
       assert.equal(rows[0]?.object, null, `prefixo ${prefix} deixou a tabela`);
       await tx.$executeRawUnsafe("RELEASE SAVEPOINT classification_prefix");
     }
     throw rollback;
   }, { timeout: 120_000 }), (error: unknown) => error === rollback);
+  const discarded = await prisma.$queryRaw<Array<{ absent: boolean }>>`SELECT to_regnamespace(${schema}) IS NULL AS absent`;
+  assert.equal(discarded[0]?.absent, true);
   const restored = await prisma.$queryRaw<Array<{ object: string | null }>>`SELECT to_regclass('public.financial_title_classification_actions')::text AS object`;
   assert.equal(restored[0]?.object, "financial_title_classification_actions");
   const restoredIndex = await prisma.$queryRaw<Array<{ object: string | null }>>`SELECT to_regclass('public.financial_title_classification_actions_actor_key')::text AS object`;

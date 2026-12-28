@@ -32,6 +32,9 @@ class _AuthorityRequestRemovalScreenState
   /// A gravação em curso (um toque, um pedido).
   bool _saving = false;
 
+  /// Só na web: por que o último toque terminou sem confirmação.
+  AuthoritySendFailure? _unconfirmed;
+
   /// O pedido gravado agora, com o que foi escrito.
   ({String id, AuthorityRemovalDraft draft})? _done;
 
@@ -52,12 +55,22 @@ class _AuthorityRequestRemovalScreenState
   Future<void> _submit() async {
     if (_saving) return;
     final draft = _draft;
-    setState(() => _saving = true);
+    setState(() {
+      _saving = true;
+      _unconfirmed = null;
+    });
     final id = await ref.read(authorityRemovalsProvider.notifier).submit(draft);
     if (!mounted) return;
     setState(() {
       _saving = false;
-      if (id == null) return;
+      if (id == null) {
+        if (!ref.read(authorityOfflineQueueProvider)) {
+          _unconfirmed =
+              ref.read(authorityRemovalsProvider).failure ??
+              AuthoritySendFailure.transient;
+        }
+        return;
+      }
       _done = (id: id, draft: draft);
       _plate.clear();
       _location.clear();
@@ -78,14 +91,29 @@ class _AuthorityRequestRemovalScreenState
       destination: AuthorityDestination.request,
       child: allowed
           ? (_done == null ? _form(context) : _result(context))
-          : const SingleChildScrollView(
-              child: PsEmptyState(
-                icon: Icons.lock_outline,
-                title: 'Acesso não permitido',
-                message:
-                    'Sua credencial não pode pedir remoção. Fale com o pátio.',
-              ),
+          : AuthorityPage(
+              children: [
+                PsEmptyState(
+                  icon: Icons.lock_outline,
+                  title: 'Acesso não permitido',
+                  message:
+                      'Sua credencial não pode pedir remoção. Fale com o '
+                      'pátio.',
+                  // Pelo endereço digitado, a tela não tem a barra de baixo.
+                  action: ref.watch(authorityOfflineQueueProvider)
+                      ? null
+                      : _backHome(context),
+                ),
+              ],
             ),
+    );
+  }
+
+  Widget _backHome(BuildContext context) {
+    void home() => context.go('/authority');
+    return AuthorityKeyboardAction(
+      onPressed: home,
+      child: PsSecondaryButton(label: 'Voltar para o início', onPressed: home),
     );
   }
 
@@ -94,17 +122,24 @@ class _AuthorityRequestRemovalScreenState
     final state = ref.watch(authorityRemovalsProvider);
     final offline = ref.watch(networkStatusProvider) == NetworkStatus.offline;
     final missing = _draft.missingLabels;
-    return ListView(
-      padding: const EdgeInsets.all(16),
+    final queue = ref.watch(authorityOfflineQueueProvider);
+    // Na web o pedido só sai com internet; no app ele espera na fila.
+    final submit = _saving || (offline && !queue) ? null : _submit;
+    return AuthorityPage(
       children: [
         ...authorityNotices(ref, state),
         if (offline)
-          const AuthorityNotice(
+          AuthorityNotice(
             icon: Icons.wifi_off_outlined,
-            message:
-                'Sem conexão. Pode pedir: o pedido fica no aparelho e vai '
-                'quando a internet voltar.',
+            message: queue
+                ? 'Sem conexão. Pode pedir: o pedido fica no aparelho e vai '
+                      'quando a internet voltar.'
+                : 'Sem conexão. O pedido só sai com internet. O que você '
+                      'escreveu fica nesta tela: quando a internet voltar, '
+                      'toque em Pedir remoção.',
           ),
+        if (_unconfirmed case final failure?)
+          AuthorityNotice(message: _unconfirmedMessage(failure)),
         Text(
           'Informe os dados do veículo a ser removido.',
           style: TextStyle(fontSize: PsMedidas.letra16, color: c.textoMudo),
@@ -140,10 +175,17 @@ class _AuthorityRequestRemovalScreenState
                 'pátio completa depois.',
           ),
         const SizedBox(height: 4),
-        PsPrimaryButton(
-          label: _saving ? 'Guardando o pedido…' : 'Pedir remoção',
-          icon: Icons.local_shipping_outlined,
-          onPressed: _saving ? null : _submit,
+        AuthorityKeyboardAction(
+          onPressed: submit,
+          child: PsPrimaryButton(
+            label: !_saving
+                ? 'Pedir remoção'
+                : queue
+                ? 'Guardando o pedido…'
+                : 'Enviando o pedido…',
+            icon: Icons.local_shipping_outlined,
+            onPressed: submit,
+          ),
         ),
         const SizedBox(height: 8),
         Text(
@@ -153,6 +195,21 @@ class _AuthorityRequestRemovalScreenState
       ],
     );
   }
+
+  static String _unconfirmedMessage(AuthoritySendFailure failure) =>
+      switch (failure) {
+        AuthoritySendFailure.rateLimited =>
+          'O pedido não foi enviado: muitos pedidos em pouco tempo. Aguarde '
+              'alguns minutos e toque de novo. O que você escreveu continua '
+              'nesta tela.',
+        AuthoritySendFailure.rejected =>
+          'O pedido não foi aceito e nada foi registrado. Confira os dados e '
+              'toque de novo.',
+        AuthoritySendFailure.sessionEnded || AuthoritySendFailure.transient =>
+          'Não houve confirmação do envio. O que você escreveu continua nesta '
+              'tela. Confira a internet e toque de novo: sem mudar os dados, o '
+              'pedido não se repete.',
+      };
 
   Widget _field({
     required Key key,
@@ -183,6 +240,7 @@ class _AuthorityRequestRemovalScreenState
     final c = context.psCores;
     final done = _done!;
     final state = ref.watch(authorityRemovalsProvider);
+    final queue = ref.watch(authorityOfflineQueueProvider);
     // Fora da fila e sem falha, o pedido já está no servidor (quando ele junta
     // a um pedido vivo, a lista mostra a chave do primeiro).
     final situation = state.items
@@ -192,26 +250,34 @@ class _AuthorityRequestRemovalScreenState
     final (icon, title, message) = switch (situation) {
       AuthorityRequestSituation.waiting => (
         Icons.schedule,
-        'Aguardando sincronizar',
-        'O pedido está guardado neste aparelho. Vai sozinho, uma vez só, '
-            'quando a conexão voltar.',
+        AuthorityRequestSituation.waiting.labelFor(offlineQueue: queue),
+        queue
+            ? 'O pedido está guardado neste aparelho. Vai sozinho, uma vez '
+                  'só, quando a conexão voltar.'
+            : 'Não houve confirmação do envio. Peça de novo quando a internet '
+                  'voltar.',
       ),
       AuthorityRequestSituation.failed => (
         Icons.error_outline,
         'O pedido não foi aceito',
-        'Nada foi registrado; o pedido continua no aparelho, em "Meus '
-            'pedidos".',
+        queue
+            ? 'Nada foi registrado; o pedido continua no aparelho, em "Meus '
+                  'pedidos".'
+            : 'Nada foi registrado. Confira os dados e peça de novo.',
       ),
       _ => (
         Icons.check_circle_outline,
         'Pedido enviado',
-        'O servidor recebeu o pedido. Quando o pátio abrir o atendimento, a '
-            'situação muda para Recebido.',
+        queue
+            ? 'O servidor recebeu o pedido. Quando o pátio abrir o '
+                  'atendimento, a situação muda para Recebido.'
+            : 'O seu pedido chegou. Quando o pátio abrir o atendimento, a '
+                  'situação muda para Recebido.',
       ),
     };
     final missing = done.draft.missingLabels;
-    return ListView(
-      padding: const EdgeInsets.all(16),
+    void another() => setState(() => _done = null);
+    return AuthorityPage(
       children: [
         ...authorityNotices(ref, state),
         PsEmptyState(icon: icon, title: title, message: message),
@@ -228,16 +294,16 @@ class _AuthorityRequestRemovalScreenState
           ),
         ),
         const SizedBox(height: 16),
-        PsPrimaryButton(
-          label: 'Pedir outra',
-          icon: Icons.add,
-          onPressed: () => setState(() => _done = null),
+        AuthorityKeyboardAction(
+          onPressed: another,
+          child: PsPrimaryButton(
+            label: 'Pedir outra',
+            icon: Icons.add,
+            onPressed: another,
+          ),
         ),
         const SizedBox(height: 8),
-        PsSecondaryButton(
-          label: 'Voltar para o início',
-          onPressed: () => context.go('/authority'),
-        ),
+        _backHome(context),
       ],
     );
   }

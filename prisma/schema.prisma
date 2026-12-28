@@ -3446,6 +3446,9 @@ model FinancialYardStampBatch {
   undone_by                    String?   @db.Uuid
   undone_at                    DateTime? @db.Timestamptz(6)
   undo_reason                  String?
+  manual_reason                String?
+  client_action_id             String?   @db.VarChar(128)
+  draft_receipt                Json?     @db.JsonB
   former_account_confirmations Json      @default("[]") @db.JsonB
   created_at                   DateTime  @default(now()) @db.Timestamptz(6)
   updated_at                   DateTime  @default(now()) @updatedAt @db.Timestamptz(6)
@@ -3453,6 +3456,7 @@ model FinancialYardStampBatch {
   items                        FinancialYardStampItem[]
 
   @@unique([tenant_id, id])
+  // financial_yard_stamp_batches_draft_action_key: índice único parcial definido na migração.
   @@index([tenant_id, status, created_at])
   @@map("financial_yard_stamp_batches")
 }
@@ -7497,6 +7501,10 @@ model ImpoundPresentation {
   origin              String   @default("MANUAL") @db.VarChar(20) // MANUAL|LEGACY_IMPORT (app-validado + CHECK)
   legacy_source_key   String?  @db.VarChar(190)
   legacy_payload_hash String?  @db.Char(64)
+  legacy_closure_version_id String? @db.Uuid
+  legacy_closure_version ImpoundPresentationVersion? @relation("LegacyPresentationClosure", fields: [tenant_id, id, legacy_closure_version_id], references: [tenant_id, presentation_id, id], onDelete: Restrict, onUpdate: Restrict, map: "impound_presentations_legacy_closure_fk")
+  legacy_notice_version_id String? @db.Uuid
+  legacy_notice_version ImpoundPresentationVersion? @relation("LegacyPresentationNotice", fields: [tenant_id, id, legacy_notice_version_id], references: [tenant_id, presentation_id, id], onDelete: Restrict, onUpdate: Restrict, map: "impound_presentations_legacy_notice_fk")
   created_by   String?   @db.Uuid
   updated_by   String?   @db.Uuid
   created_at   DateTime  @default(now()) @db.Timestamptz(6)
@@ -7540,6 +7548,8 @@ model ImpoundPresentationVersion {
 
   process_presentation ImpoundPresentation @relation("PresentationProcessVersions", fields: [tenant_id, process_id, presentation_id], references: [tenant_id, process_id, id], onDelete: Restrict, map: "impound_presentation_versions_process_fk")
   previous ImpoundPresentationVersion? @relation("PresentationVersionChain", fields: [tenant_id, presentation_id, previous_version_id], references: [tenant_id, presentation_id, id], onDelete: Restrict, map: "impound_presentation_versions_previous_fk")
+  legacy_closure_presentations ImpoundPresentation[] @relation("LegacyPresentationClosure")
+  legacy_notice_presentations ImpoundPresentation[] @relation("LegacyPresentationNotice")
   successors ImpoundPresentationVersion[] @relation("PresentationVersionChain")
 
   @@unique([tenant_id, presentation_id, id], map: "impound_presentation_versions_tenant_presentation_id_key")
@@ -8019,6 +8029,10 @@ model AuctionLotDispatchOutbox {
   payload         Json?
   status          String   @default("PENDING")
   created_at      DateTime @default(now()) @db.Timestamptz(6)
+  attempts        Int       @default(0)
+  next_attempt_at DateTime? @db.Timestamptz(6)
+  processed_at    DateTime? @db.Timestamptz(6)
+  last_error_code String?
   tenant          Tenant   @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
   dispatch        AuctionLotDispatch @relation(fields: [tenant_id, dispatch_id], references: [tenant_id, id], onDelete: Restrict)
 

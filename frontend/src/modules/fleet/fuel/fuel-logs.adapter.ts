@@ -162,7 +162,14 @@ export type FuelLogSubmitFeedback = {
 };
 
 export function interpretFuelLogSubmitError(error: unknown): FuelLogSubmitFeedback {
-  if (readErrorReason(error) === "client_action_conflict") return { message: FUEL_LOG_ALREADY_SAVED_MESSAGE };
+  const reason = readErrorReason(error);
+  if (reason === "client_action_conflict") return { message: FUEL_LOG_ALREADY_SAVED_MESSAGE };
+  if (reason === "fuel_operator_required") {
+    return { field: "operatorId", message: "Informe quem realizou o abastecimento." };
+  }
+  if (reason === "fuel_operator_invalid") {
+    return { field: "operatorId", message: "Informe um operador ativo da organização que você possa selecionar." };
+  }
   if (readErrorStatus(error) === 422) {
     return { field: "odometer", message: ODOMETER_REGRESSIVE_MESSAGE };
   }

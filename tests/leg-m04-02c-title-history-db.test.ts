@@ -41,6 +41,7 @@ if (!connectionString) {
   test("T-C1 (db): PATCH de valor e vencimento grava UMA linha updated no banco, só com os campos que mudaram", async () => {
     await withHarness("c1-basic", async (h, s) => {
       const title = await h.titleService.create(s.actor, {
+        account_id: s.accountId,
         direction: "receivable",
         party_type: "customer",
         party_name: "Cliente histórico",
@@ -73,6 +74,7 @@ if (!connectionString) {
   test("T-C5 (db): falha injetada no histórico → PATCH, cancelar e DELETE falham e a linha do título fica IDÊNTICA", async () => {
     await withHarness("c5-falha", async (h, s) => {
       const title = await h.titleService.create(s.actor, {
+        account_id: s.accountId,
         direction: "receivable",
         party_type: "customer",
         party_name: "Cliente blindado",
@@ -107,6 +109,7 @@ if (!connectionString) {
 
         const neighbour = await seedTenant(h, "c5-vizinha");
         await h.titleService.create(neighbour.actor, {
+          account_id: neighbour.accountId,
           direction: "receivable",
           party_type: "customer",
           party_name: "Cliente de outra organização",
@@ -128,6 +131,7 @@ if (!connectionString) {
   test("T-C6 (db): correção não reescreve pagamento — paid_amount e lançamentos idênticos; valor abaixo do pago → 422 sem histórico", async () => {
     await withHarness("c6-pago", async (h, s) => {
       const title = await h.titleService.create(s.actor, {
+        account_id: s.accountId,
         direction: "receivable",
         party_type: "customer",
         party_name: "Cliente parcial",
@@ -320,7 +324,7 @@ async function seedTenant(h: Harness, tag: string) {
     tx.user.create({ data: { tenant_id: tenant.id, name: "Financeiro 02c", email: `m0402c-${mark}@example.com` } }),
   );
   await concederOrganizacao(h.client, tenant.id, user.id); // B-J4: dinheiro sem pátio (D-DONO-2112, item 17)
-  const account = await h.withTenantRls(h.client, tenant.id, (tx: any) =>
+  const account = await h.withTenantRls(h.client, tenant.id, (tx) =>
     tx.financialAccount.create({ data: { tenant_id: tenant.id, name: `Conta ${mark}`, kind: "cash", currency: "BRL", is_active: true } }),
   );
   return {

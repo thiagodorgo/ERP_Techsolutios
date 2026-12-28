@@ -16,6 +16,9 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const MIGRATION = "20261220010001_version_impound_presentations";
 const MIGRATION_SQL = readFileSync(path.join(ROOT, "prisma", "migrations", MIGRATION, "migration.sql"), "utf8").replace(/\r\n/g, "\n");
 const DOLLAR_TAG = /^\$(?:[A-Za-z_][A-Za-z0-9_]*)?\$/;
+const DROP_LEGACY_VERSION_FKS = `ALTER TABLE impound_presentations
+  DROP CONSTRAINT IF EXISTS impound_presentations_legacy_closure_fk,
+  DROP CONSTRAINT IF EXISTS impound_presentations_legacy_notice_fk`;
 
 function splitStatements(sql: string): string[] {
   const statements: string[] = [];
@@ -174,6 +177,7 @@ if (!connectionString) {
           drill.$transaction(async (tx) => {
             await tx.$executeRawUnsafe('DROP TRIGGER "impound_presentation_versions_block_mutation" ON "impound_presentation_versions"');
             await tx.$executeRawUnsafe('DROP FUNCTION "impound_presentation_versions_block_mutation"()');
+            await tx.$executeRawUnsafe(DROP_LEGACY_VERSION_FKS);
             await tx.$executeRawUnsafe('DROP TABLE "impound_presentation_versions"');
             await tx.$executeRawUnsafe('ALTER TABLE "impound_presentations" DROP CONSTRAINT "impound_presentations_version_positive_check", DROP COLUMN "version"');
             for (const statement of body.slice(0, prefix)) await tx.$executeRawUnsafe(statement);
@@ -206,6 +210,7 @@ if (!connectionString) {
           reverse: [
             "DROP TRIGGER impound_presentations_record_original ON impound_presentations",
             "DROP FUNCTION impound_presentations_record_original()",
+            DROP_LEGACY_VERSION_FKS,
             `ALTER TABLE impound_presentation_versions
               DROP CONSTRAINT impound_presentation_versions_previous_fk,
               DROP CONSTRAINT impound_presentation_versions_tenant_presentation_id_key,

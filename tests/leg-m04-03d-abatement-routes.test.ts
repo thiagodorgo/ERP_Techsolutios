@@ -33,7 +33,7 @@ test("rotas e listas expõem abatimento sem somá-lo ao caixa", async () => {
   const baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   try {
     const account = await json(baseUrl, "/api/v1/financial-accounts", tenant.id, "POST", { name: "Caixa" });
-    const title = await json(baseUrl, "/api/v1/financial-titles", tenant.id, "POST", { direction: "receivable", party_type: "customer", party_name: "Cliente", amount: 100, issue_date: "2026-12-01", due_date: "2026-12-20" });
+    const title = await json(baseUrl, "/api/v1/financial-titles", tenant.id, "POST", { account_id: account.body.data.id, direction: "receivable", party_type: "customer", party_name: "Cliente", amount: 100, issue_date: "2026-12-01", due_date: "2026-12-20" });
     const paid = await json(baseUrl, `/api/v1/financial-titles/${title.body.data.id}/pay`, tenant.id, "POST", { amount: 60, abatement_amount: 40, abatement_reason: "Motivo privado", account_id: account.body.data.id, payment_method: "pix", client_action_id: randomUUID() });
     assert.equal(paid.status, 201);
     assert.equal(JSON.stringify(paid.body).includes("Motivo privado"), false, "motivo não vaza no corpo/auditoria pública");

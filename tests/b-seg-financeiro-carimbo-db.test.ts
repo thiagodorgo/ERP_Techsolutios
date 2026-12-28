@@ -8,6 +8,7 @@ import { randomUUID } from "node:crypto";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import test, { after, before } from "node:test";
+import { Client } from "pg";
 
 import { createPrismaClient } from "../src/database/pg-connection.js";
 import { closeServer, createEphemeralRole, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
@@ -200,12 +201,45 @@ if (!connectionString) {
   }
 
   /** Família manual certa: título sem pátio + recebimento + pátio provado pela custódia. */
-  async function certainFamily(org: Awaited<ReturnType<typeof organization>>, yardId: string, accountId: string, actor: Actor) {
-    const titleId = await org.title(null);
-    const entryId = await org.entry(null, accountId);
+  async function certainFamily(org: Awaited<ReturnType<typeof organization>>, yardId: string, accountId: string, actor: Actor, amount = 100) {
+    const titleId = await org.title(null, { amount });
+    const entryId = await org.entry(null, accountId, { amount });
     const processId = await org.process(yardId);
-    await org.settle(processId, titleId, entryId, accountId, actor.userId);
+    await org.settle(processId, titleId, entryId, accountId, actor.userId, { amount });
     return { titleId, entryId, processId };
+  }
+
+  type ConferenceItem = { type: "title" | "entry" | "cheque"; recordId: string; amountCents: number | null };
+
+  function assertConference(
+    response: { amountsByType: unknown },
+    items: readonly ConferenceItem[],
+    expected: Record<string, number>,
+  ) {
+    const amounts = new Map(items.map((item) => [`${item.type}:${item.recordId}`, item.amountCents]));
+    assert.deepEqual(Object.fromEntries(amounts), expected);
+    const totals = Object.fromEntries(["title", "entry", "cheque"].map((type) => {
+      const cents = [...amounts].filter(([key]) => key.startsWith(`${type}:`)).map(([, amount]) => amount);
+      return [type, {
+        amountCents: cents.reduce<number>((sum, amount) => sum + (amount ?? 0), 0),
+        unavailableCount: cents.filter((amount) => amount === null).length,
+      }];
+    }));
+    assert.deepEqual(response.amountsByType, totals);
+  }
+
+  async function statementAmounts(actor: Actor, accountId: string) {
+    const statement = ok(await call(actor, "GET", `/financial-accounts/${accountId}/statement`));
+    assert.equal(statement.consolidated, true);
+    return {
+      items: statement.items.map(({ entry, saldoCorrenteCents }: {
+        entry: { id: string; amount: number }; saldoCorrenteCents: number;
+      }) => ({ id: entry.id, amount: entry.amount, saldoCorrenteCents })),
+      opening: statement.openingBalanceCents,
+      closing: statement.closingBalanceCents,
+      balance: statement.accountBalanceCents,
+      totals: statement.totals,
+    };
   }
 
   const yardsOfTitle = async (titleId: string) => (await admin.financialTitle.findUniqueOrThrow({ where: { id: titleId } })).yard_id;
@@ -283,27 +317,138 @@ if (!connectionString) {
     assert.equal(alienFamily.reason, "account_not_linked");
   });
 
+  test("T-12 carimbo: PostgreSQL exige autor para a chave e conserva os lotes antigos sem chave", async () => {
+    const org = await organization();
+    const actor = await org.user("org", undefined, []);
+    const otherActor = await org.user("org", undefined, []);
+    const db = new Client({ connectionString });
+    const actionId = randomUUID();
+    const insert = (author: string | null, action: string | null) => db.query(
+      `INSERT INTO financial_yard_stamp_batches (tenant_id, mode, created_by, client_action_id, draft_receipt)
+       VALUES ($1, 'certain', $2, $3, $4::jsonb) RETURNING id`,
+      [org.tenantId, author, action, action === null ? null : { fingerprint: "a".repeat(64), families: [] }],
+    );
+    await db.connect();
+    try {
+      await db.query("BEGIN");
+      assert.equal((await insert(null, null)).rowCount, 1);
+      assert.equal((await insert(null, null)).rowCount, 1);
+      assert.equal((await insert(actor.userId, actionId)).rowCount, 1);
+      assert.equal((await insert(otherActor.userId, actionId)).rowCount, 1);
+      await db.query("SAVEPOINT before_duplicate");
+      await assert.rejects(insert(actor.userId, actionId), { code: "23505" });
+      await db.query("ROLLBACK TO SAVEPOINT before_duplicate");
+      await assert.rejects(insert(null, actionId), { code: "23514" });
+    } finally {
+      try {
+        await db.query("ROLLBACK");
+      } finally {
+        await db.end();
+      }
+    }
+  });
+
   test("T-CB-02 simular e conferir não muda nenhum registro", async () => {
     const org = await organization();
     const yardId = await org.yard();
     const accountId = await org.account([yardId]);
     const actor = await org.user("org");
 
-    const { titleId, entryId } = await certainFamily(org, yardId, accountId, actor);
-    const before = await admin.$queryRawUnsafe(
-      `SELECT to_jsonb(t) AS row FROM financial_titles t WHERE tenant_id = $1::uuid AND id = $2::uuid
-       UNION ALL SELECT to_jsonb(t) FROM financial_entries t WHERE tenant_id = $1::uuid AND id = $3::uuid`,
-      org.tenantId, titleId, entryId,
-    );
-    ok(await call(actor, "POST", "/financial-yard-stamps/batches", { mode: "certain" }), 201);
-    const after = await admin.$queryRawUnsafe(
-      `SELECT to_jsonb(t) AS row FROM financial_titles t WHERE tenant_id = $1::uuid AND id = $2::uuid
-       UNION ALL SELECT to_jsonb(t) FROM financial_entries t WHERE tenant_id = $1::uuid AND id = $3::uuid`,
-      org.tenantId, titleId, entryId,
-    );
-    assert.deepEqual(after, before, "o retrato (inclusive updated_at) é igual");
+    const { titleId, entryId } = await certainFamily(org, yardId, accountId, actor, 123.47);
+    const chequeId = await org.cheque(null, accountId, { title_id: titleId, amount: 22.09 });
+    const snapshot = () => admin.$transaction([
+      admin.financialTitle.findUniqueOrThrow({ where: { id: titleId } }),
+      admin.financialEntry.findUniqueOrThrow({ where: { id: entryId } }),
+      admin.cheque.findUniqueOrThrow({ where: { id: chequeId } }),
+    ]);
+    const before = await snapshot();
+    const statement = await statementAmounts(actor, accountId);
+    assert.equal(statement.balance, 12347);
+    const raw = { mode: "certain", client_action_id: randomUUID() };
+    const draft = ok(await call(actor, "POST", "/financial-yard-stamps/batches", raw), 201);
+    assert.equal(draft.families.length, 1);
+    assert.equal(draft.families[0].origin, "manual_settlement");
+    assert.equal(draft.families[0].amountCents, 12347);
+    const expected = { [`title:${titleId}`]: 12347, [`entry:${entryId}`]: 12347, [`cheque:${chequeId}`]: 2209 };
+    assertConference(draft, draft.families.flatMap((family: { items: ConferenceItem[] }) => family.items), expected);
+    const replay = ok(await call(actor, "POST", "/financial-yard-stamps/batches", raw), 201);
+    assert.deepEqual(replay, draft);
+    const detail = ok(await call(actor, "GET", `/financial-yard-stamps/batches/${draft.batchId}`));
+    assertConference(detail, detail.items, expected);
+    assert.deepEqual(await snapshot(), before, "o retrato (inclusive updated_at) é igual");
+    assert.deepEqual(await statementAmounts(actor, accountId), statement);
     assert.equal((await admin.financialTitle.findUniqueOrThrow({ where: { id: titleId } })).yard_id, null);
     assert.equal((await admin.financialEntry.findUniqueOrThrow({ where: { id: entryId } })).yard_id, null);
+  });
+
+  test("T-CB-02 lote certo limita 101 famílias, repete o rascunho e oferece a restante após aplicar", async () => {
+    const org = await organization();
+    const yardId = await org.yard();
+    const accountId = await org.account([yardId]);
+    const oldAccountId = await org.account([]);
+    const actor = await org.user("org");
+    const where = { tenant_id: org.tenantId };
+    const route = "/financial-yard-stamps/batches";
+    const families: Array<Awaited<ReturnType<typeof certainFamily>>> = [];
+    for (let index = 0; index < 101; index++) {
+      families.push(await certainFamily(org, yardId, accountId, actor));
+    }
+    families.sort((left, right) => left.titleId < right.titleId ? -1 : 1);
+    const first = families.slice(0, 100);
+    const remaining = families[100]!;
+    const oldAccount = await certainFamily(org, yardId, oldAccountId, actor);
+    const chequeId = await org.cheque(null, accountId, { title_id: first[0]!.titleId });
+    const financialPicture = () => Promise.all([
+      admin.financialTitle.findMany({ where, orderBy: { id: "asc" } }),
+      admin.financialEntry.findMany({ where, orderBy: { id: "asc" } }),
+      admin.cheque.findMany({ where, orderBy: { id: "asc" } }),
+    ]);
+    const before = await financialPicture();
+    const beforeAudit = await admin.auditLog.count({ where });
+
+    const manual = await call(actor, "POST", route, {
+      mode: "manual",
+      manual_reason: "Conferência de todas as famílias",
+      records: families.map(({ titleId }) => ({ type: "title", record_id: titleId, yard_id: yardId })),
+    });
+    assert.deepEqual(reason(manual), [422, "too_many_families"]);
+    assert.equal(await admin.financialYardStampBatch.count({ where }), 0);
+    assert.equal(await admin.financialYardStampItem.count({ where }), 0);
+    assert.equal(await admin.auditLog.count({ where }), beforeAudit);
+    assert.deepEqual(await financialPicture(), before);
+
+    const request = { mode: "certain", client_action_id: "limite-certo-primeiro" };
+    const batch = ok(await call(actor, "POST", route, request), 201);
+    assert.deepEqual(batch.families.map((family: { familyId: string }) => family.familyId), first.map(({ titleId }) => titleId));
+    const batchPath = `${route}/${batch.batchId}`;
+    const detail = ok(await call(actor, "GET", batchPath));
+    assert.equal(detail.status, "draft");
+    const expectedRecords = [...first.flatMap(({ titleId, entryId }) => [titleId, entryId]), chequeId].sort();
+    assert.deepEqual(detail.items.map((item: { recordId: string }) => item.recordId).sort(), expectedRecords);
+    assert.deepEqual(ok(await call(actor, "POST", route, request), 201), batch);
+    assert.equal(await admin.financialYardStampBatch.count({ where }), 1);
+    assert.deepEqual(await financialPicture(), before, "simular, conferir e repetir preservam até o updated_at");
+
+    const applied = ok(await call(actor, "POST", `${batchPath}/apply`, {}));
+    assert.deepEqual([...applied.applied].sort(), first.map(({ titleId }) => titleId));
+    assert.deepEqual(applied.changed, []);
+    assert.deepEqual(
+      (await admin.financialTitle.findMany({ where: { ...where, yard_id: yardId }, orderBy: { id: "asc" } })).map(({ id }) => id),
+      first.map(({ titleId }) => titleId),
+    );
+    assert.equal((await admin.financialEntry.findUniqueOrThrow({ where: { id: remaining.entryId } })).yard_id, null);
+    assert.deepEqual(ok(await call(actor, "POST", route, request), 201), batch);
+    assert.equal(await admin.financialYardStampBatch.count({ where }), 1);
+
+    const next = ok(await call(actor, "POST", route, { ...request, client_action_id: "limite-certo-seguinte" }), 201);
+    assert.deepEqual(
+      next.families.map(({ familyId, certain, unlinkedAccountId }: { familyId: string; certain: boolean; unlinkedAccountId: string | null }) =>
+        ({ familyId, certain, unlinkedAccountId })),
+      [
+        { familyId: remaining.titleId, certain: true, unlinkedAccountId: null },
+        { familyId: oldAccount.titleId, certain: false, unlinkedAccountId: oldAccountId },
+      ],
+    );
   });
 
   test("T-CB-03 aplicar muda só o pátio e a soma fecha", async () => {
@@ -312,7 +457,9 @@ if (!connectionString) {
     const accountId = await org.account([yardId]);
     const actor = await org.user("org");
 
-    const { titleId, entryId } = await certainFamily(org, yardId, accountId, actor);
+    const { titleId, entryId } = await certainFamily(org, yardId, accountId, actor, 231.19);
+    const statement = await statementAmounts(actor, accountId);
+    assert.equal(statement.balance, 23119);
     const beforeTitle = await admin.financialTitle.findUniqueOrThrow({ where: { id: titleId } });
     const beforeEntry = await admin.financialEntry.findUniqueOrThrow({ where: { id: entryId } });
     const batch = ok(await call(actor, "POST", "/financial-yard-stamps/batches", { mode: "certain" }), 201);
@@ -324,6 +471,7 @@ if (!connectionString) {
     // "Só o pátio" — nem o updated_at nem as colunas do dinheiro mudam.
     const afterTitle = await admin.financialTitle.findUniqueOrThrow({ where: { id: titleId } });
     const afterEntry = await admin.financialEntry.findUniqueOrThrow({ where: { id: entryId } });
+    assert.deepEqual(await statementAmounts(actor, accountId), statement);
     assert.equal(afterTitle.updated_at.getTime(), beforeTitle.updated_at.getTime(), "updated_at do título não muda");
     assert.equal(Number(afterTitle.amount), Number(beforeTitle.amount));
     assert.equal(afterTitle.status, beforeTitle.status);
@@ -338,6 +486,43 @@ if (!connectionString) {
     assert.equal(history[0].kind, "updated");
     const trail = await admin.auditLog.findFirst({ where: { tenant_id: org.tenantId, entity_id: batch.batchId, action: "financial_yard_stamp.applied" } });
     assert.ok(trail, "trilha gravada");
+  });
+
+  test("T-CB-03 família manual confere as três origens e aplica só o pátio", async () => {
+    const org = await organization();
+    const yardId = await org.yard();
+    const accountId = await org.account([yardId]);
+    const actor = await org.user("org");
+    const titleId = await org.title(null, { amount: 210.37 });
+    const entryId = await org.entry(null, accountId, { title_id: titleId, amount: 45.27 });
+    const chequeId = await org.cheque(null, accountId, { title_id: titleId, amount: 63.11 });
+    const snapshot = () => admin.$transaction([
+      admin.financialTitle.findUniqueOrThrow({ where: { id: titleId } }),
+      admin.financialEntry.findUniqueOrThrow({ where: { id: entryId } }),
+      admin.cheque.findUniqueOrThrow({ where: { id: chequeId } }),
+    ]);
+    const before = await snapshot();
+    const statement = await statementAmounts(actor, accountId);
+    assert.equal(statement.balance, 4527);
+    assert.deepEqual(statement.items, [{ id: entryId, amount: 45.27, saldoCorrenteCents: 4527 }]);
+    const draft = ok(await call(actor, "POST", "/financial-yard-stamps/batches", {
+      mode: "manual", manual_reason: "Conferência dos registros legados",
+      records: [{ type: "title", recordId: titleId, yardId }],
+    }), 201);
+    const expected = { [`title:${titleId}`]: 21037, [`entry:${entryId}`]: 4527, [`cheque:${chequeId}`]: 6311 };
+    assert.equal(draft.families.length, 1);
+    assert.equal(draft.families[0].amountCents, 21037);
+    assertConference(draft, draft.families[0].items, expected);
+    const path = `/financial-yard-stamps/batches/${draft.batchId}`;
+    const detail = ok(await call(actor, "GET", path));
+    assertConference(detail, detail.items, expected);
+    const applied = ok(await call(actor, "POST", `${path}/apply`, {}));
+    assert.deepEqual(applied.applied, [titleId]);
+    assert.deepEqual(await snapshot(), before.map((record) => ({ ...record, yard_id: yardId })));
+    assert.deepEqual(await statementAmounts(actor, accountId), statement);
+    const appliedDetail = ok(await call(actor, "GET", path));
+    assert.equal(appliedDetail.status, "applied");
+    assertConference(appliedDetail, appliedDetail.items, expected);
   });
 
   test("T-CB-04 o que mudou depois da simulação não é gravado: o lote inteiro recusa e a pessoa simula de novo", async () => {
@@ -486,7 +671,7 @@ if (!connectionString) {
     // Conta que não serve ao pátio escolhido: 422 e nada gravado.
     const alienEntryId = await org.entry(null, alienAccount);
     const bad = await call(actor, "POST", "/financial-yard-stamps/batches", {
-      mode: "manual",
+      mode: "manual", manual_reason: "Conferência do pátio",
       records: [{ type: "entry", record_id: alienEntryId, yard_id: yardId }],
     });
     const badBatch = ok(bad, 201);
@@ -495,7 +680,7 @@ if (!connectionString) {
 
     // Pátio escolhido vai a cada registro marcado; a conta que serve passa.
     const batch = ok(await call(actor, "POST", "/financial-yard-stamps/batches", {
-      mode: "manual",
+      mode: "manual", manual_reason: "Conferência do pátio",
       records: [
         { type: "title", record_id: titleId, yard_id: yardId },
         { type: "entry", record_id: entryId, yard_id: yardId },
@@ -507,6 +692,51 @@ if (!connectionString) {
     assert.equal((await admin.financialEntry.findUniqueOrThrow({ where: { id: entryId } })).yard_id, yardId);
   });
 
+  test("T-MOTIVO-02 · motivo persistido, auditoria mínima e reenvio pela rota", async () => {
+    const org = await organization();
+    const actor = await org.user("org");
+    const reader = await org.user("org");
+    const titleId = await org.title(null);
+    const route = "/financial-yard-stamps/batches";
+    const where = { tenant_id: org.tenantId };
+    const auditWhere = { ...where, action: "financial_yard_stamp.draft_created" };
+    const request = {
+      mode: "manual",
+      client_action_id: randomUUID(),
+      records: [{ type: "title", record_id: titleId, yard_id: null }],
+    };
+
+    assert.deepEqual(reason(await call(actor, "POST", route, request)), [422, "manual_reason_required"]);
+    assert.equal(await admin.financialYardStampBatch.count({ where }), 0);
+    assert.equal(await admin.financialYardStampItem.count({ where }), 0);
+    assert.equal(await admin.auditLog.count({ where: auditWhere }), 0);
+
+    const manualReason = "Conferência documental do lote legado";
+    const body = { ...request, manual_reason: `  ${manualReason}  ` };
+    const created = ok(await call(actor, "POST", route, body), 201);
+    const path = `${route}/${created.batchId}`;
+    assert.equal(await admin.financialYardStampItem.count({ where }), 1);
+    const stored = await admin.financialYardStampBatch.findFirstOrThrow({ where: { ...where, id: created.batchId } });
+    assert.equal(stored.manual_reason, manualReason);
+    assert.equal(ok(await call(reader, "GET", path)).manualReason, manualReason);
+
+    ok(await call(actor, "POST", `${path}/apply`, {}));
+    const history = ok(await call(reader, "GET", route));
+    assert.equal(history.items.find((item: { id: string }) => item.id === created.batchId).manualReason, manualReason);
+    assert.deepEqual(ok(await call(actor, "POST", route, { ...body, manual_reason: manualReason }), 201), created);
+    for (const change of [{ manual_reason: "Outra conferência documental" }, { records: [] }]) {
+      assert.deepEqual(reason(await call(actor, "POST", route, { ...body, ...change })), [409, "idempotency_conflict"]);
+    }
+    assert.equal(await admin.financialYardStampBatch.count({ where }), 1);
+    assert.equal(await admin.financialYardStampItem.count({ where }), 1);
+    assert.deepEqual(await admin.auditLog.findMany({
+      where: auditWhere, select: { entity_id: true, metadata: true },
+    }), [{ entity_id: created.batchId, metadata: { has_manual_reason: true } }]);
+
+    const certain = ok(await call(actor, "POST", route, { mode: "certain", manual_reason: manualReason }), 201);
+    assert.equal(ok(await call(reader, "GET", `${route}/${certain.batchId}`)).manualReason, null);
+  });
+
   test("G2 geral da empresa sai da fila de outro leitor e volta quando o lote é desfeito", async () => {
     const org = await organization();
     const actor = await org.user("org");
@@ -515,7 +745,7 @@ if (!connectionString) {
     const accountId = await org.account([]);
     const entryId = await org.entry(null, accountId, { title_id: titleId });
     const batch = ok(await call(actor, "POST", "/financial-yard-stamps/batches", {
-      mode: "manual", records: [{ type: "entry", record_id: entryId, yard_id: null }],
+      mode: "manual", manual_reason: "Conferência do pátio", records: [{ type: "entry", record_id: entryId, yard_id: null }],
     }), 201);
     const path = `/financial-yard-stamps/batches/${batch.batchId}`;
     const totals = async () => (await listOf(reader)).map((row: { count: number }) => row.count);
@@ -547,7 +777,7 @@ if (!connectionString) {
         const chequeId = titleId ? await org.cheque(null, accountId, { title_id: titleId }) : null;
         const reverse = async () => ok(await call(actor, "POST", `/financial-entries/${entryId}/reverse`, {}), 201).id as string;
         const draft = async (recordId: string, yard: string | null) => ok(await call(actor, "POST", "/financial-yard-stamps/batches", {
-          mode: "manual", records: [{ type: "entry", record_id: recordId, yard_id: yard }],
+          mode: "manual", manual_reason: "Conferência do pátio", records: [{ type: "entry", record_id: recordId, yard_id: yard }],
         }), 201);
         const pending = async () => ok(await call(reader, "GET", "/financial-yard-stamps/pending?view=records"));
         let reversalId = timing === "antes" ? await reverse() : null;
@@ -681,7 +911,7 @@ if (!connectionString) {
     const t = await org.title(null, { status: "paid", paid_amount: 100 });
     const cl = await org.entry(null, accountId, { title_id: t, payment_method: "check" });
     const ch = await org.cheque(null, accountId, { title_id: t, status: "cleared", cleared_entry_id: cl });
-    const b = ok(await call(actor, "POST", "/financial-yard-stamps/batches", { mode: "manual", records: [["title", t], ["cheque", ch], ["entry", cl]].map(([type, record_id]) => ({ type, record_id, yard_id: yardId, family_id: t })) }), 201);
+    const b = ok(await call(actor, "POST", "/financial-yard-stamps/batches", { mode: "manual", manual_reason: "Conferência do pátio", records: [["title", t], ["cheque", ch], ["entry", cl]].map(([type, record_id]) => ({ type, record_id, yard_id: yardId, family_id: t })) }), 201);
     ok(await call(actor, "POST", `/financial-yard-stamps/batches/${b.batchId}/apply`, {}));
     ok(await call(actor, "POST", `/cheques/${ch}/bounce`, { reason: "sem fundo na conferencia" }));
     const be = (await admin.cheque.findUniqueOrThrow({ where: { id: ch } })).bounce_entry_id!;
@@ -715,7 +945,7 @@ if (!connectionString) {
     const foreignYard = await alien.yard();
     const actor = await org.user("org");
     const t = await org.title(null);
-    const b = ok(await call(actor, "POST", "/financial-yard-stamps/batches", { mode: "manual", records: [{ type: "title", record_id: t, yard_id: foreignYard }] }), 201);
+    const b = ok(await call(actor, "POST", "/financial-yard-stamps/batches", { mode: "manual", manual_reason: "Conferência do pátio", records: [{ type: "title", record_id: t, yard_id: foreignYard }] }), 201);
     const r = await call(actor, "POST", `/financial-yard-stamps/batches/${b.batchId}/apply`, {});
     assert.notEqual(r.status, 200);
     assert.equal(await yardsOfTitle(t), null);
@@ -797,7 +1027,7 @@ if (!connectionString) {
     const { org, yardId, accountId, actor } = await world();
     const titleId = await org.title(null);
     const records = [{ type: "title", record_id: titleId, yard_id: yardId }];
-    const first = ok(await call(actor, "POST", "/financial-yard-stamps/batches", { mode: "manual", records }), 201);
+    const first = ok(await call(actor, "POST", "/financial-yard-stamps/batches", { mode: "manual", manual_reason: "Conferência do pátio", records }), 201);
     const late = await org.entry(null, accountId, { title_id: titleId });
     const refused = await call(actor, "POST", `/financial-yard-stamps/batches/${first.batchId}/apply`, {});
     assert.deepEqual(reason(refused), [409, "manual_family_incomplete"]);
@@ -806,7 +1036,7 @@ if (!connectionString) {
     const stored = ok(await call(actor, "GET", `/financial-yard-stamps/batches/${first.batchId}`));
     assert.equal(stored.status, "draft");
     assert.ok(stored.items.every((item: { status: string }) => item.status === "proposed"));
-    const second = ok(await call(actor, "POST", "/financial-yard-stamps/batches", { mode: "manual", records }), 201);
+    const second = ok(await call(actor, "POST", "/financial-yard-stamps/batches", { mode: "manual", manual_reason: "Conferência do pátio", records }), 201);
     await admin.financialTitle.update({ where: { id: titleId }, data: { amount: 90 } });
     assert.deepEqual(reason(await call(actor, "POST", `/financial-yard-stamps/batches/${second.batchId}/apply`, {})), [409, "batch_outdated"]);
     assert.deepEqual([await yardsOfTitle(titleId), await yardE(late)], [null, null]);
@@ -907,7 +1137,7 @@ if (!connectionString) {
     const counterPayment = await org.entry(null, accountId);
     await org.settle(await org.process(yardId), family.t, counterPayment, accountId, actor.userId);
     const create = () => call(actor, "POST", "/financial-yard-stamps/batches", {
-      mode: "manual", records: [{ type: "entry", record_id: counterPayment, yard_id: yardId }],
+      mode: "manual", manual_reason: "Conferência do pátio", records: [{ type: "entry", record_id: counterPayment, yard_id: yardId }],
     });
     const incomplete = ok(await create(), 201);
     await admin.financialYardStampItem.updateMany({
@@ -956,7 +1186,7 @@ if (!connectionString) {
     const { org, yardId, accountId, actor } = await world();
     const original = await org.entry(null, accountId);
     const untouched = await org.entry(null, accountId);
-    const b = ok(await call(actor, "POST", "/financial-yard-stamps/batches", { mode: "manual", records: [original, untouched].map((record_id) => ({ type: "entry", record_id, yard_id: yardId })) }), 201);
+    const b = ok(await call(actor, "POST", "/financial-yard-stamps/batches", { mode: "manual", manual_reason: "Conferência do pátio", records: [original, untouched].map((record_id) => ({ type: "entry", record_id, yard_id: yardId })) }), 201);
     ok(await call(actor, "POST", `/financial-yard-stamps/batches/${b.batchId}/apply`, {}));
     await org.entry(yardId, accountId, { direction: "out", reversal_of: original });
     const undo = ok(await call(actor, "POST", `/financial-yard-stamps/batches/${b.batchId}/undo`, { reason: "justificativa do julgador" }));
@@ -969,7 +1199,7 @@ if (!connectionString) {
     const cleared = await org.entry(null, accountId);
     const ch = await org.cheque(null, accountId, { status: "cleared", cleared_entry_id: cleared });
     const records = [["cheque", ch], ["entry", cleared]].map(([type, record_id]) => ({ type, record_id, yard_id: yardId, family_id: ch }));
-    const b = ok(await call(actor, "POST", "/financial-yard-stamps/batches", { mode: "manual", records }), 201);
+    const b = ok(await call(actor, "POST", "/financial-yard-stamps/batches", { mode: "manual", manual_reason: "Conferência do pátio", records }), 201);
     ok(await call(actor, "POST", `/financial-yard-stamps/batches/${b.batchId}/apply`, {}));
     let bounced = "";
     const undoing = await admin.$transaction(async (tx) => {
@@ -1006,7 +1236,7 @@ if (!connectionString) {
   };
   type Pair = readonly [type: string, recordId: string, yardId: string | null];
   const manual = (actor: Actor, familyId: string, pairs: readonly Pair[]) =>
-    call(actor, "POST", "/financial-yard-stamps/batches", { mode: "manual", records: pairs.map(([type, record_id, yard_id]) => ({ type, record_id, yard_id, family_id: familyId })) });
+    call(actor, "POST", "/financial-yard-stamps/batches", { mode: "manual", manual_reason: "Conferência do pátio", records: pairs.map(([type, record_id, yard_id]) => ({ type, record_id, yard_id, family_id: familyId })) });
   const certain = async (actor: Actor) => ok(await call(actor, "POST", "/financial-yard-stamps/batches", { mode: "certain" }), 201).batchId as string;
   const applyBatch = (actor: Actor, batchId: string) => call(actor, "POST", `/financial-yard-stamps/batches/${batchId}/apply`, {});
   const undoBatch = (actor: Actor, batchId: string) => call(actor, "POST", `/financial-yard-stamps/batches/${batchId}/undo`, { reason: "pátio marcado por engano" });
@@ -1085,7 +1315,7 @@ if (!connectionString) {
     const [ch1, ch2] = [await org.cheque(null, both, { title_id: t1 }), await org.cheque(null, both, { title_id: t2 })];
     // A segunda família vem repartida no corpo; o vínculo real prevalece.
     const records = [["title", t1, t1], ["cheque", ch1, t1], ["title", t2, t2], ["cheque", ch2, ch2]].map(([type, record_id, family_id]) => ({ type, record_id, family_id, yard_id: A }));
-    const { batchId } = ok(await call(boss, "POST", "/financial-yard-stamps/batches", { mode: "manual", records }), 201);
+    const { batchId } = ok(await call(boss, "POST", "/financial-yard-stamps/batches", { mode: "manual", manual_reason: "Conferência do pátio", records }), 201);
     ok(await applyBatch(boss, batchId));
     const yards = async () => [await yardsOfTitle(t1), (await chequeRow(ch1)).yard_id, await yardsOfTitle(t2), (await chequeRow(ch2)).yard_id];
     assert.deepEqual(await yards(), [A, A, A, A]);
@@ -1121,7 +1351,7 @@ if (!connectionString) {
     assert.deepEqual([reason(refused), refused.body.data], [[422, "family_yard_mismatch"], { families: [t] }]);
     // A mesma família escrita com maiúsculas não escapa.
     const upper = [["title", t, A, t], ["entry", e, B, t.toUpperCase()]].map(([type, record_id, yard_id, family_id]) => ({ type, record_id, yard_id, family_id }));
-    assert.deepEqual(reason(await call(boss, "POST", "/financial-yard-stamps/batches", { mode: "manual", records: upper })), [422, "family_yard_mismatch"]);
+    assert.deepEqual(reason(await call(boss, "POST", "/financial-yard-stamps/batches", { mode: "manual", manual_reason: "Conferência do pátio", records: upper })), [422, "family_yard_mismatch"]);
     assert.equal(await admin.financialYardStampBatch.count({ where: { tenant_id: org.tenantId } }), 0, "nenhum rascunho");
 
     // Rascunho que já está gravado com dois pátios: o aplicar também recusa.

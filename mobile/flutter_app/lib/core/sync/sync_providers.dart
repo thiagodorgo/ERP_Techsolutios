@@ -58,13 +58,16 @@ final syncQueueReclaimServiceProvider = Provider<SyncQueueReclaimService>(
 );
 
 final currentSyncUserIdProvider = Provider<String?>((ref) {
-  final auth = ref
-      .watch(authStateProvider)
-      .maybeWhen(data: (state) => state, orElse: () => null);
-  if (auth == null || !auth.isAuthenticated) return null;
-  final sub = auth.session?.user.sub.trim();
-  if (sub == null || sub.isEmpty) return null;
-  return sub;
+  return ref.watch(
+    authStateProvider.select((value) {
+      final auth = value.asData?.value;
+      // A sessão de dados pessoais guarda sua identidade local, sem se
+      // tornar dona ativa do replay nem repassar ações a outra sessão.
+      if (auth == null || !auth.isAuthenticated) return null;
+      final sub = auth.session?.user.sub.trim();
+      return sub == null || sub.isEmpty ? null : sub;
+    }),
+  );
 });
 
 final expenseConflictRecoveryProvider = Provider<ExpenseConflictRecovery>((
@@ -119,6 +122,15 @@ final replaySyncQueueRepositoryProvider = Provider<SyncQueueRepository>(
   (ref) => UserScopedSyncQueueRepository(
     queue: ref.watch(syncQueueRepositoryProvider),
     currentUserId: () => ref.read(syncQueueOwnerIdProvider),
+    restrictedUserId: (tenantId) {
+      final auth = ref.read(authStateProvider).asData?.value;
+      final user = auth?.session?.user;
+      if (auth?.isPersonalDataRestricted != true ||
+          user?.tenantId != tenantId) {
+        return null;
+      }
+      return user?.sub;
+    },
   ),
 );
 
@@ -224,16 +236,27 @@ final syncBatchApiProvider = Provider<ExpenseSyncBatchApi>((ref) {
 });
 
 final syncReplayServiceProvider = Provider<SyncReplayService>((ref) {
+  final api = ref.watch(syncBatchApiProvider);
+  // O bootstrap pode ser descartado pelo 403 de um lote posterior. A resposta
+  // já aceita precisa do repositório da sessão que fez o envio.
+  final repository = api is DioExpenseSyncBatchApi
+      ? ref.read(expenseRepositoryProvider)
+      : null;
+  LocalExpenseRepository expenseRepository() =>
+      repository ?? ref.read(expenseRepositoryProvider);
   return SyncReplayService(
     queue: ref.watch(replaySyncQueueRepositoryProvider),
-    api: ref.watch(syncBatchApiProvider),
+    api: api,
     supportedActionTypes: ExpenseSyncActionTypes.backendSupported,
     entityUpdater: (action, result, status) async {
-      final repository = ref.read(expenseRepositoryProvider);
-      await buildExpenseSyncEntityUpdater(repository)(action, result, status);
+      await buildExpenseSyncEntityUpdater(expenseRepository())(
+        action,
+        result,
+        status,
+      );
     },
     serverIdForReport: (reportLocalId) =>
-        ref.read(expenseRepositoryProvider).serverIdForReport(reportLocalId),
+        expenseRepository().serverIdForReport(reportLocalId),
   );
 });
 
@@ -280,16 +303,20 @@ final inventorySyncBatchApiProvider = Provider<InventorySyncBatchApi>((ref) {
 
 final inventorySyncReplayServiceProvider = Provider<InventorySyncReplayService>(
   (ref) {
+    final api = ref.watch(inventorySyncBatchApiProvider);
+    final repository = api is DioInventorySyncBatchApi
+        ? ref.read(prestadorRepositoryProvider)
+        : null;
     return InventorySyncReplayService(
       queue: ref.watch(replaySyncQueueRepositoryProvider),
-      api: ref.watch(inventorySyncBatchApiProvider),
+      api: api,
       workOrders: DriftWorkOrderLocalStore(ref.watch(appDatabaseProvider)),
       entityUpdater: (action, result, status) async {
         final localId = action.payload['material_local_id'];
         if (localId is! String || localId.trim().isEmpty) return;
-        await ref
-            .read(prestadorRepositoryProvider)
-            .applyMaterialSyncStatus(localId.trim(), status);
+        final PrestadorRepository prestador =
+            repository ?? ref.read(prestadorRepositoryProvider);
+        await prestador.applyMaterialSyncStatus(localId.trim(), status);
       },
     );
   },

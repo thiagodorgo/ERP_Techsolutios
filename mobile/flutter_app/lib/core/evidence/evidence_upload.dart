@@ -254,9 +254,8 @@ class EvidenceBinaryUploadService {
           await _store.saveEvidence(next);
           failed.add(next);
         }
-        // dart format off
-      } on ApiSessionChangedError { break; // sessão trocou: foto
-        // dart format on
+      } on ApiReplayDeferredError {
+        break;
       } on ApiConflictError {
         if (!await _authorized(item)) break;
         final next = item.copyWith(

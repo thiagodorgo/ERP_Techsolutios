@@ -23,6 +23,11 @@ import {
 } from "../charging/charge.validators.js";
 import { readChecklistStorageConfig } from "../checklists/storage/checklist-storage.factory.js";
 import {
+  canReadBranchResource,
+  resolveReadableBranchResourceScope,
+  RlsYardBranchReader,
+} from "../core-saas/access-scope/branch-resource-scope.js";
+import {
   canAccessRequiredYard,
   canAccessScopedResource,
   canManageUserTarget,
@@ -788,9 +793,7 @@ export class ImpoundService {
     return items.map((item) => ({ ...item, restrictionAlerts: byProcess.get(item.id) ?? [] }));
   }
 
-  // B-LEG-M12-12b — setores e UOPs do modal de entrada manual e do filtro da lista, lidos sob `impound:read`: o
-  // operador de pátio lança processo sem ter `branches:read`. O recorte é a MESMA regra com que `create` aceita o
-  // setor (resolveEntryBranchId) e a UOP (resolveEntryUopId); os padrões são os que o servidor herdaria.
+  // B-LEG-M12-12b — opções do modal de entrada e do filtro da lista, lidas sob `impound:read`.
   async listBranchOptions(actor: ImpoundActorContext, query: RawRecord): Promise<EntryBranchOptions> {
     const scope = await this.resolveScope(actor);
     const reader = await this.entryBranchReader();
@@ -801,12 +804,25 @@ export class ImpoundService {
         throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "not_found", "Yard was not found.");
       }
     }
-    const sectorRows = [
+    const readable = await resolveReadableBranchResourceScope(scope, {
+      listYardBranches: async (yardIds, tenantId) => {
+        if (!this.entryBranches && env.CORE_SAAS_PERSISTENCE === "prisma") {
+          const { prisma } = await import("../../database/prisma.js");
+          return new RlsYardBranchReader(prisma).listYardBranches(yardIds, tenantId);
+        }
+        const yards = await Promise.all(yardIds.map(async (id) => {
+          const branchId = await reader.findYardBranchId(tenantId, id);
+          return branchId === undefined ? [] : [{ yardId: id, branchId: branchId || null }];
+        }));
+        return yards.flat();
+      },
+    }, actor.tenantId);
+    const sectorRows = readable.organizationWide || readable.branchIds.size > 0 ? [
       ...(await listAllEntryBranches(reader, { tenantId: actor.tenantId, kind: "SETOR", status: "active" })),
       ...(await listAllEntryBranches(reader, { tenantId: actor.tenantId, kind: "FILIAL", status: "active" })),
-    ];
+    ] : [];
     const sectors = sectorRows
-      .filter((branch) => !restrictsEntryBranch(scope) || scope.branchIds.has(branch.id))
+      .filter((branch) => canReadBranchResource(readable, branch.id))
       .map(toEntryBranchOption)
       .sort(byEntryBranchName);
     const uops = yardId
@@ -815,9 +831,11 @@ export class ImpoundService {
           .sort(byEntryBranchName)
       : [];
     const inherited = yardId ? await this.inheritedEntryBranchId(actor.tenantId, scope, yardId) : undefined;
-    const defaultBranchId = inherited && sectors.some((sector) => sector.id === inherited)
+    // O modal envia o setor sugerido como campo explícito da entrada.
+    const defaultCandidates = restrictsEntryBranch(scope) ? sectors.filter((sector) => scope.branchIds.has(sector.id)) : sectors;
+    const defaultBranchId = inherited && defaultCandidates.some((sector) => sector.id === inherited)
       ? inherited
-      : sectors.length === 1 ? sectors[0].id : undefined;
+      : defaultCandidates.length === 1 ? defaultCandidates[0].id : undefined;
     return {
       yardId,
       sectors,
@@ -1867,7 +1885,7 @@ export class ImpoundService {
   // Serviço ÚNICO da FSM (RN-CUS-03). resolveTransition = portão 1 (legalidade) + portão 2 (guarda); o repo
   // aplica a decisão sob lock na MESMA tx do append do STATUS_CHANGE.
   async transition(actor: ImpoundActorContext, processId: string, body: RawRecord): Promise<ImpoundProcess> {
-    const process = await this.get(actor, processId);
+    const { process, scope } = await this.getWithScope(actor, processId);
     const to = parseStatus(body.to);
     if (process.status === "JUDICIAL_HOLD") {
       await this.repository.assertNoActiveExitHold(actor.tenantId, process.id);
@@ -1879,10 +1897,15 @@ export class ImpoundService {
     }
     const sealNumber = sealInput === undefined ? undefined : optionalString(sealInput, 80);
 
-    // F2 (I3 REAL) — a guarda RECEPTION→ACTIVE_CUSTODY lê a VISTORIA de recepção REAL do processo, NÃO um flag do
-    // cliente. `body.inspection_complete` foi REMOVIDO/ignorado: forjá-lo NÃO burla a guarda. Para as demais
-    // arestas o valor é irrelevante (só a guarda I3 o consulta).
-    const inspectionComplete = to === "ACTIVE_CUSTODY" ? await this.resolveInspectionComplete(process) : undefined;
+    // Os insumos da guarda de recebimento vêm das leituras do servidor.
+    const receiving = process.status === "RECEPTION" && to === "ACTIVE_CUSTODY";
+    const inspectionComplete = receiving ? await this.resolveInspectionComplete(process) : undefined;
+    const [documents, deliveredBy] = inspectionComplete
+      ? await Promise.all([
+        this.repository.readReceptionDocuments({ tenantId: actor.tenantId, processId: process.id, scope }),
+        this.resolveReceptionDeliveredBy(process),
+      ])
+      : [];
     const entryCompositionRequired = to === "ACTIVE_CUSTODY" && process.regime?.entryCompositionRequired === true;
     let entryCompositionResolved = false;
     if (entryCompositionRequired) {
@@ -1890,12 +1913,21 @@ export class ImpoundService {
       entryCompositionResolved = (await reader.getEntryComposition(actor.tenantId, process.id)) !== undefined;
     }
 
-    const decision = resolveTransition(process, to, { reason, inspectionComplete, entryCompositionRequired, entryCompositionResolved });
+    const decision = resolveTransition(process, to, {
+      reason,
+      inspectionComplete,
+      receptionDocumentsConfirmed: documents?.checkedAt != null,
+      receptionActorId: actor.userId,
+      receptionDeliveredBy: deliveredBy,
+      entryCompositionRequired,
+      entryCompositionResolved,
+    });
     const now = new Date();
     return this.repository.applyTransition({
       tenantId: actor.tenantId,
       processId: process.id,
       expectedFrom: decision.from,
+      expectedCustodySeq: receiving ? process.custodySeqHead : undefined,
       to: decision.to,
       setEnteredAt: decision.setEnteredAt,
       setFrozenAt: decision.setFrozenAt,
@@ -1907,6 +1939,15 @@ export class ImpoundService {
         actorId: actor.userId,
       },
     });
+  }
+
+  private async resolveReceptionDeliveredBy(process: ImpoundProcess): Promise<string | undefined> {
+    if (!process.serviceOrderId) return undefined;
+    const repository = env.CORE_SAAS_PERSISTENCE === "prisma"
+      ? await (await import("../work-orders/work-order-prisma.repository.js")).createPrismaWorkOrderRepository()
+      : (await import("../work-orders/work-order.service.js")).getMemoryWorkOrderRepositoryForTests();
+    const order = await repository.findById(process.tenantId, process.serviceOrderId);
+    return order?.status === "completed" ? order.completedBy : undefined;
   }
 
   private async defaultEntryCompositionReader() {

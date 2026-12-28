@@ -59,6 +59,10 @@ CREATE UNIQUE INDEX "faq_items_tenant_topic_active_key"
   ON "faq_items" ("tenant_id", "topic") NULLS NOT DISTINCT WHERE "is_active";
 ```
 
+Tabela de preços nasce com início de vigência e escopo explícito de convênio público ou contrato privado. As datas informadas devem existir no calendário e o fim pode ficar em aberto. Os registros anteriores são preservados.
+
+Abastecimento direto da Frota exige o operador informado no novo lançamento. Um reenvio que corresponde ao pedido gravado conserva o lançamento anterior, inclusive se ele foi criado sem operador.
+
 ## Comissão e repasse
 
 | Entidade | Obrigatório no cadastro | Responsável | Registros antigos |

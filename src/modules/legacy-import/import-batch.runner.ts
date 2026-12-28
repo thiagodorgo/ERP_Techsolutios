@@ -3,11 +3,13 @@ import type { LegacyImportBatch } from "@prisma/client";
 import { createHash } from "node:crypto";
 import { composeM03Archive, m03Cursor, m03SourceKey, type M03ArchiveCheckpoint, type M03ArchiveSource } from "./importers/m03.import.js";
 import { M03_ARCHIVE_FINANCIAL_SOURCES } from "./importers/m03.js";
+import { LEGACY_M05_PRESENTATION_SOURCE_TABLE } from "./importers/m05.presentations.js";
 
 import type { LegacyColumnPlan } from "./legacy-column-plan.js";
 import { normalizeModuleKeys } from "../platform/platform-modules.service.js";
 import { reconcileLegacyImportCounters } from "./legacy-import-issues.service.js";
 import type {
+  CreateLegacyImportBatchInput,
   LegacyImportBatchIdentity,
   LegacyImportCounters,
   LegacyDepartmentProjectionCounters,
@@ -25,11 +27,13 @@ import {
   type LegacyM10Source,
 } from "./importers/m10.import.js";
 import { reconcileLegacySnapshot } from "./reconciliation.engine.js";
+import { inspectM05PayoutSummary } from "./reconciliation.service.js";
 import type { LegacyReconciliationSnapshot } from "./reconciliation.types.js";
 import { transformLegacyRow, type LegacySourceRow } from "./legacy-row.transformer.js";
 import type { LegacyGeographyCounters, LegacyGeographyProjection } from "./importers/geographic.js";
 import { assertM01ExcludedSignals } from "./importers/m01-projection.js";
 import { assertAndClaimLegacyImportBranch } from "./legacy-import-branch-binding.js";
+import type { LegacyYardCreationInput } from "./importers/yard-creation.js";
 
 export type LegacyImportTableInput = {
   readonly name: string;
@@ -47,7 +51,7 @@ export type LegacyImportTableInput = {
   readonly rows: readonly LegacySourceRow[];
 };
 
-export type RunLegacyImportInput = LegacyImportBatchIdentity & {
+export type RunLegacyImportInput = LegacyImportBatchIdentity & Pick<CreateLegacyImportBatchInput, "targetYardLegacyId"> & {
   readonly tenantId: string;
   readonly sourceSystem: string;
   readonly columns: readonly LegacyColumnPlan[];
@@ -72,6 +76,8 @@ export type RunLegacyImportInput = LegacyImportBatchIdentity & {
   };
   /** B-LEG-M12-01b — projeção pura já planejada; nunca compartilha entrada com as tabelas genéricas. */
   readonly geographicProjection?: LegacyGeographyProjection;
+  /** Critérios aprovados do snapshot. As linhas vêm da mesma lista de trabalho usada pelo acervo. */
+  readonly yardProjection?: Pick<LegacyYardCreationInput, "criteriaByCompany">;
   /** B-LEG-M09-01 — fundação de remoção e prestadores; a carga real só roda na virada. */
   readonly m09Projection?: Omit<
     import("./legacy-import.types.js").ProjectLegacyM09FoundationInput,
@@ -127,8 +133,23 @@ export class LegacyImportBatchRunner {
 
   async run(input: RunLegacyImportInput): Promise<LegacyImportBatch> {
     assertAuthorizedTenant(input.tenantId);
+    if (input.existingBatchId) {
+      const existing = await this.requireBatch(input.tenantId, input.existingBatchId);
+      if ((existing.target_yard_legacy_id ?? null) !== (input.targetYardLegacyId ?? null)) {
+        throw new Error("legacy_import_checkpoint_identity_mismatch:target_yard_legacy_id");
+      }
+      if (existing.source_organization_map_version !== (input.sourceOrganizationMapVersion ?? null)) {
+        throw new Error("legacy_import_checkpoint_identity_mismatch:source_organization_map_version");
+      }
+    }
     const safeInput = screenLegacyImportInput(input, LEGACY_CARD_POLICY);
+    const presentationTables = safeInput.tables.filter(table => table.name === LEGACY_M05_PRESENTATION_SOURCE_TABLE);
+    if (presentationTables.length > 1) throw new Error("legacy_m05_presentation_source_mismatch");
     assertManifest(safeInput.columns, safeInput.tables, safeInput.manifest);
+    if (safeInput.yardProjection && safeInput.tables.some((table) => table.name === "patios" && table.rows.length)
+      && !this.repository.projectYards) {
+      throw new Error("legacy_yard_projector_missing");
+    }
     assertGeographicProjectionChannel(safeInput);
     if (safeInput.m03Projection && !this.repository.projectM03Archive) throw new Error("legacy_m03_archive_target_missing");
     const m03 = prepareM03(safeInput);
@@ -152,10 +173,8 @@ export class LegacyImportBatchRunner {
     let lease: LegacyImportLeaseIdentity | undefined;
     if (safeInput.existingBatchId) {
       lease = await this.acquireLeaseForBatch(safeInput.tenantId, safeInput.existingBatchId);
+      // Releia o checkpoint após a lease: outra execução pode ter avançado desde a conferência da identidade.
       batch = await this.requireBatch(safeInput.tenantId, safeInput.existingBatchId);
-      if (batch.source_organization_map_version !== (safeInput.sourceOrganizationMapVersion ?? null)) {
-        throw new Error("legacy_import_checkpoint_identity_mismatch:source_organization_map_version");
-      }
     } else if (this.repository.createBatchAndAcquireLease) {
       const acquired = await this.repository.createBatchAndAcquireLease(safeInput.tenantId, safeInput);
       batch = acquired.batch;
@@ -175,6 +194,14 @@ export class LegacyImportBatchRunner {
     let finished: LegacyImportBatch;
     try {
       const checkpoint = checkpointIndex(batch.checkpoint);
+      const presentations = safeInput.tables.findIndex(table => table.name === LEGACY_M05_PRESENTATION_SOURCE_TABLE);
+      const saved = checkpointFields(batch.checkpoint).m05PresentationDigest;
+      const archived = presentations >= 0 && presentations < checkpoint;
+      if (safeInput.m05PresentationsProjection && (saved !== undefined || archived)) {
+        if (!archived || saved !== presentationDigest(this.presentationSources(safeInput))) {
+          throw new Error("legacy_m05_presentation_source_mismatch");
+        }
+      }
       let counters = countersFromBatch(batch);
 
       for (let tableIndex = checkpoint; tableIndex < safeInput.tables.length; tableIndex += 1) {
@@ -193,7 +220,12 @@ export class LegacyImportBatchRunner {
             cleanup: table.cleanup,
             columns,
           }, row);
-          return { ...item, record: { ...item.record, branchId: resolveBranchId(row, map) } };
+          // Em pátios da virada, a falta de de-para para uma linha vira espera após o acervo.
+          const branchId = table.name === "patios" && safeInput.yardProjection
+            && !Object.hasOwn(map, String(row.pa_empresa ?? "").trim())
+            ? null
+            : resolveBranchId(row, map);
+          return { ...item, record: { ...item.record, branchId } };
         });
         // Partição exata (B-LEG-M14-06 aceite 6: lidas = escritas + em espera + structure_only).
         // Pendência informativa preserva a linha nos totais; review/bloqueante conta em `rows_held`.
@@ -209,6 +241,9 @@ export class LegacyImportBatchRunner {
           batchId: batch.id,
           table: table.name,
           nextTableIndex: tableIndex + 1,
+          ...(tableIndex === presentations
+            ? { m05PresentationDigest: presentationDigest(transformed.map(item => item.record)) }
+            : {}),
           records: transformed.map((item) => item.record),
           issues: transformed.flatMap((item) => item.issues),
           counters,
@@ -261,6 +296,7 @@ export class LegacyImportBatchRunner {
         };
       }
       await this.projectBranches(safeInput, batch.id, lease);
+      await this.projectYards(safeInput, safeInput.tables, batch.id, lease);
       const previousGeographic = geographicCheckpointOf(batch.checkpoint);
       const geographicResult = await this.projectGeographicCatalog(safeInput, batch.id, lease);
       if (geographicResult) {
@@ -337,6 +373,10 @@ export class LegacyImportBatchRunner {
         await m06Reconciliation.generate(safeInput.tenantId, safeInput.actorUserId ?? null, m06Snapshot);
       }
       batch = await this.requireBatch(safeInput.tenantId, batch.id);
+      const checkpointData = checkpointFields(batch.checkpoint);
+      if (inspectM05PayoutSummary(checkpointData.m05PayoutSummary).blocked) {
+        throw new Error("legacy_m05_archive_count_mismatch");
+      }
       const nextCheckpoint: {
         nextTableIndex: number;
         complete: boolean;
@@ -347,7 +387,7 @@ export class LegacyImportBatchRunner {
         geographic?: LegacyGeographyCounters;
         departments?: LegacyDepartmentProjectionCounters;
       } = {
-        ...checkpointFields(batch.checkpoint),
+        ...checkpointData,
         nextTableIndex: safeInput.tables.length,
         complete: true,
       };
@@ -412,6 +452,27 @@ export class LegacyImportBatchRunner {
       actorUserId: input.actorUserId,
       sectorRows: input.branchProjection.sectorRows,
       uopRows: input.branchProjection.uopRows,
+    }, lease);
+  }
+
+  private async projectYards(
+    input: RunLegacyImportInput,
+    workTables: readonly LegacyImportTableInput[],
+    importBatchId: string,
+    lease: LegacyImportLeaseIdentity | undefined,
+  ): Promise<ReadonlyMap<string, string | null>> {
+    const patios = workTables.find((table) => table.name === "patios")?.rows;
+    if (!input.yardProjection || !patios?.length) return new Map();
+    if (!this.repository.projectYards) throw new Error("legacy_yard_projector_missing");
+    if (!lease) throw new Error("legacy_yard_lease_required");
+
+    return this.repository.projectYards(input.tenantId, {
+      sourceSystem: input.sourceSystem,
+      importBatchId,
+      actorUserId: input.actorUserId,
+      patios,
+      validatedBranchByCompany: new Map(Object.entries(input.sourceOrganizationMap ?? {})),
+      criteriaByCompany: input.yardProjection.criteriaByCompany,
     }, lease);
   }
 
@@ -486,12 +547,33 @@ export class LegacyImportBatchRunner {
   ): Promise<void> {
     if (!input.m05PresentationsProjection) return;
     if (!this.repository.projectM05Presentations) throw new Error("legacy_m05_presentation_target_missing");
+    const sourceRecords = this.presentationSources(input);
     await this.repository.projectM05Presentations(input.tenantId, {
       sourceSystem: input.sourceSystem,
       importBatchId,
+      sourceRecords,
       actorUserId: input.actorUserId,
       saveReconciliation: input.m05PresentationsProjection.saveReconciliation,
     }, lease);
+  }
+
+  private presentationSources(input: RunLegacyImportInput) {
+    // Na retomada o checkpoint pode ter pulado o commitTable. A mesma transformação do M14
+    // recupera as identidades do manifesto, inclusive de arquivos deduplicados em outro lote.
+    const table = input.tables.find(({ name }) => name === LEGACY_M05_PRESENTATION_SOURCE_TABLE);
+    if (!table) throw new Error("legacy_m05_presentation_source_missing");
+    const plan = {
+      sourceSystem: input.sourceSystem,
+      table: table.name,
+      keyColumns: table.keyColumns,
+      businessDateColumn: table.businessDateColumn,
+      cleanup: table.cleanup,
+      columns: input.columns.filter((column) => column.table === table.name),
+    };
+    return table.rows.map((row) => {
+      const { sourceKey, integritySha256 } = transformLegacyRow(plan, row).record;
+      return { sourceKey, integritySha256 };
+    });
   }
 
   private async projectM03ConferenceEvidence(
@@ -651,6 +733,12 @@ export class LegacyImportBatchRunner {
       // Best-effort: nunca mascarar o erro primário da carga.
     }
   }
+}
+
+// Ordenar mantém a multiplicidade e permite replay em outra ordem.
+function presentationDigest(records: readonly { sourceKey: string; integritySha256: string }[]): string {
+  const identities = records.map(({ sourceKey, integritySha256 }) => JSON.stringify([sourceKey, integritySha256]));
+  return createHash("sha256").update(JSON.stringify(identities.sort())).digest("hex");
 }
 
 function checkpointIndex(value: unknown): number {

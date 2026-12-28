@@ -33,6 +33,7 @@ const { Client } = pg;
 
 const MIGRATION_NAME = "20261205120000_m03_03a_daily_date_regime";
 const MIGRACAO_ENTRADA_03C = "20261211150000_m03_03c_entry_composition";
+const MIGRACAO_RECONCILIACAO = "20270108033200_provider_reconciliation_tenant_rls";
 const RETRATO_NAME = "20260901100000_impound_process_regime_snapshot";
 const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1")), "..");
 const MIGRATIONS = path.join(ROOT, "prisma/migrations");
@@ -207,6 +208,8 @@ if (!connectionString) {
       // depende das colunas desta migração; fica fora da base "antes", como a 03a fica fora do drill do B-O6R-12.
       // O drill dela é tests/charging-entry-migration-drill-db.test.ts. Nenhuma asserção foi afrouxada.
       if (entrada === MIGRACAO_ENTRADA_03C) continue;
+      // A política de reconciliação usa public.app_current_tenant_id(), criada pela 03c.
+      if (entrada === MIGRACAO_RECONCILIACAO) continue;
       if (entrada === MIGRATION_NAME) {
         if (sqlDoBloco === null) continue;
         mkdirSync(path.join(dir, entrada));

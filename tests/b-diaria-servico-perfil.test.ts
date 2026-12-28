@@ -273,7 +273,10 @@ test("o contrato real da diária chega à tela", async (t) => {
     assert.equal(profile.dailyServiceCatalogId, daily.id);
     assert.equal(profile.dailyServiceName, daily.name);
     assert.equal(profile.dailyServiceMissing, false);
-    assert.deepEqual(profile.dailyCoverageGaps.filter((gap) => gap.category === "MOTORCYCLE"), [
+    // Pátios criados no mesmo milissegundo não têm ordem garantida: compara o conjunto.
+    const motorcycleGaps = profile.dailyCoverageGaps.filter((gap) => gap.category === "MOTORCYCLE");
+    assert.equal(motorcycleGaps.length, 2);
+    assert.deepEqual([...motorcycleGaps].sort((a, b) => Number(a.branchId === null) - Number(b.branchId === null)), [
       { branchId: branch.id, branchName: branch.name, category: "MOTORCYCLE" },
       { branchId: null, branchName: null, category: "MOTORCYCLE" },
     ]);

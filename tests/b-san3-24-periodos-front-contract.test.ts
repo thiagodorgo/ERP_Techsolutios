@@ -91,7 +91,11 @@ const statusOf = (error: unknown) => (error as { status?: number }).status;
 const reasonOf = (error: unknown) => (error as { reason?: string }).reason;
 
 async function disputedTitleIn(api: Api, issueDate: string): Promise<string> {
+  const account = await api.http("POST", "/financial-accounts", { name: "Conta prevista " + randomUUID() });
+  assert.equal(account.status, 201, JSON.stringify(account.body));
+  const accountId = account.body.data.id as string;
   const created = await api.http("POST", "/financial-titles", {
+    account_id: accountId,
     direction: "receivable",
     party_type: "customer",
     party_name: "Cliente em contestação",

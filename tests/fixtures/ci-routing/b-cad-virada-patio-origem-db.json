@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-cad-virada-patio-origem-db.test.ts",
+  "destination": "postgres",
+  "reason": "Verifica no PostgreSQL a referência canônica da origem arquivada em outra carga e o escopo real da decisão."
+}

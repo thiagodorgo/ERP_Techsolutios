@@ -167,7 +167,7 @@ test("T-05 baixa válida passa o histórico para applyTitlePaymentInUnit e grava
   const { ctx, entries, accounts, titles, categories } = setup();
   const account = await accountFor(accounts, ctx);
   const category = await categories.create(categoryFor(ctx.tenantId));
-  const title = await titles.create(ctx, receivableBody({ amount: 200 }));
+  const title = await titles.create(ctx, receivableBody({ account_id: account.id, amount: 200 }));
 
   const paid = await entries.payTitle(ctx, title.id, {
     account_id: account.id,
@@ -183,7 +183,7 @@ test("T-05 baixa válida passa o histórico para applyTitlePaymentInUnit e grava
 test("T-06 baixa com categoria inválida falha antes da unidade e deixa o título intacto", async () => {
   const { ctx, entries, accounts, titles, categories } = setup();
   const account = await accountFor(accounts, ctx);
-  const title = await titles.create(ctx, receivableBody({ amount: 100 }));
+  const title = await titles.create(ctx, receivableBody({ account_id: account.id, amount: 100 }));
   const before = await titles.get(ctx, title.id);
   const origem = await categories.create(categoryFor(ctx.tenantId, { kind: "ORIGEM" }));
 

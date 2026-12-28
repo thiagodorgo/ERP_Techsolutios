@@ -90,91 +90,101 @@ test("T-04a-07: exportação acima do limite aguarda auditoria e revalida o esco
   await assert.rejects(service.getExport(actor, job.jobId), { statusCode: 404, code: "REPORT_EXPORT_NOT_FOUND" });
 });
 
-// B-LEG-M13-04 (D-DONO-2712-FATURAMENTO-QUEM-VE) — o relatório de Faturamento (view=vehicles) é visto por
-// administrador da organização, gestor, financeiro e auditor, os mesmos quatro do Estoque em custódia
-// (tests/b-leg-m13-03-f2-screen-access.test.ts). O portão de papel é ADICIONAL às permissões vigentes
-// (reports:read, reports:money:read, reports:export) e vale na lista, no pedido de exportação e no download
-// — no download pela visão persistida no job, jamais por parâmetro do pedido. As outras visões conservam a
-// política existente.
-test("T-FAT-PERFIS: Faturamento é dos quatro perfis na lista, no pedido e no download; demais canônicos ficam fora", async (t) => {
+test("T-FAT-PERFIS G-01: papéis, organizações e pátios em todas as visões do Faturamento", async (t) => {
   const { BillingReportService } = await import("../src/modules/reports/billing/billing.service.js");
   const { ExportJobStore } = await import("../src/modules/reports/report.export-jobs.js");
   const { ROLE_PERMISSIONS } = await import("../src/modules/core-saas/permissions/catalog.js");
-  const TENANT = "11111111-1111-4111-8111-111111111111";
-  const USER = "33333333-3333-4333-8333-333333333333";
-  const WHO = ["tenant_admin", "manager", "finance", "auditor"];
+  const orgA = "11111111-1111-4111-8111-111111111111";
+  const orgB = "22222222-2222-4222-8222-222222222222";
+  const user = "33333333-3333-4333-8333-333333333333";
+  const yardA = "44444444-4444-4444-8444-444444444444";
+  const yardB = "55555555-5555-4555-8555-555555555555";
+  const otherYard = "66666666-6666-4666-8666-666666666666";
+  const allowed = ["tenant_admin", "manager", "finance", "auditor"];
+  const yards = new Map([[orgA, yardA], [orgB, yardB]]);
   const jobs = new ExportJobStore();
   const tasks: (() => Promise<void>)[] = [];
   const service = new BillingReportService({
-    async list() { return [{ processId: "p1", yardId: "y1", amount: "10.00", currency: "BRL" }]; },
+    async list(tenant) {
+      return [
+        { processId: tenant === orgA ? "veiculo-alfa" : "veiculo-beta", yardId: yards.get(tenant)!, amount: "10.00", currency: "BRL" },
+        { processId: "veiculo-fora-do-patio", yardId: otherYard, amount: "99.00", currency: "BRL" },
+      ];
+    },
     async listMonthlySeries() { return []; },
     async recordExport() {},
-  }, { async listByUserForTenant() { return [{ scope_type: "ORGANIZATION" }]; } }, jobs, {
-    schedule(task) { tasks.push(task); },
-  }, 0); // limite síncrono 0: todo pedido de exportação enfileira job (202) e o download fica testável
+  }, {
+    async listByUserForTenant(_user, tenant) { return [{ scope_type: "YARD", yard_id: yards.get(tenant)! }]; },
+  }, jobs, { schedule(task) { tasks.push(task); } }, 0);
   const app = createApp(new MemoryCoreSaasAdapter(new CoreSaasRegistry(new InMemoryCoreSaasStore())), {
     resolveBillingReportService: async () => service,
   });
   const server = app.listen(0);
   t.after(() => new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve())));
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/v1/reports/billing`;
-  // Permissões válidas no cenário: o contexto efetivo é a interseção do catálogo do papel com o cabeçalho.
-  const headers = (role: string) => ({ "x-tenant-id": TENANT, "x-user-id": USER, "x-role": role, "x-permissions": "reports:read,reports:money:read,reports:export" });
-  const vehicles = "?view=vehicles&from=2026-01-01&to=2026-01-31";
-  const reasonOf = async (response: Awaited<ReturnType<typeof fetch>>) =>
+  const headers = (tenant: string, role: string) => ({
+    "x-tenant-id": tenant, "x-user-id": user, "x-role": role,
+    "x-permissions": "reports:read,reports:money:read,reports:export",
+  });
+  const reasonOf = async (response: Response) =>
     ((await response.json()) as { error?: { reason?: string } }).error?.reason;
+  const period = "&from=2026-01-01&to=2026-01-31";
+  const queries = {
+    vehicles: `?view=vehicles${period}`,
+    services: `?view=services${period}&service_catalog_id=77777777-7777-4777-8777-777777777777`,
+    monthly_dailies: "?view=monthly_dailies&competence=2026-01",
+  };
 
-  // Controle positivo: os quatro perfis veem a lista.
-  for (const role of WHO) {
-    assert.equal((await fetch(base + vehicles, { headers: headers(role) })).status, 200, `lista ${role}`);
-  }
-  // Pedido de exportação: passa quem tem papel E reports:export no catálogo.
-  for (const role of WHO.filter((candidate) => candidate !== "auditor")) {
-    assert.equal((await fetch(base + "/export" + vehicles + "&format=csv", { headers: headers(role) })).status, 202, `pedido ${role}`);
-  }
-  // O auditor não tem reports:export no catálogo (medido): o portão preexistente continua valendo para ele.
-  const auditorExport = await fetch(base + "/export" + vehicles + "&format=csv", { headers: headers("auditor") });
-  assert.equal(auditorExport.status, 403, "pedido auditor");
-  assert.equal(await reasonOf(auditorExport), "permission_required", "reports:export segue exigido no pedido");
+  for (const [view, query] of Object.entries(queries)) {
+    await t.test(view, async () => {
+      for (const [tenant, marker, otherMarker] of [[orgA, "veiculo-alfa", "veiculo-beta"], [orgB, "veiculo-beta", "veiculo-alfa"]]) {
+        for (const role of Object.keys(ROLE_PERMISSIONS)) {
+          const label = `${view} ${tenant} ${role}`;
+          const options = { headers: headers(tenant, role) };
+          const listed = await fetch(base + query, options);
+          const exported = await fetch(base + "/export" + query + "&format=csv", options);
+          assert.equal(listed.status, allowed.includes(role) ? 200 : 403, `consulta ${label}`);
+          assert.equal(exported.status, allowed.includes(role) && role !== "auditor" ? 202 : 403, `pedido ${label}`);
 
-  // Demais perfis canônicos: 403 na lista e no pedido de Faturamento.
-  for (const role of Object.keys(ROLE_PERMISSIONS).filter((candidate) => !WHO.includes(candidate))) {
-    assert.equal((await fetch(base + vehicles, { headers: headers(role) })).status, 403, `lista ${role}`);
-    assert.equal((await fetch(base + "/export" + vehicles + "&format=csv", { headers: headers(role) })).status, 403, `pedido ${role}`);
-  }
-  // super_admin e platform_admin têm as três permissões e ainda assim ficam fora: o 403 deles é de PAPEL.
-  for (const role of ["super_admin", "platform_admin"]) {
-    const response = await fetch(base + vehicles, { headers: headers(role) });
-    assert.equal(response.status, 403, role);
-    assert.equal(await reasonOf(response), "role_required", role);
+          if (role === "super_admin" || role === "platform_admin") {
+            assert.equal(await reasonOf(listed), "role_required", `consulta ${label}`);
+            assert.equal(await reasonOf(exported), "role_required", `pedido ${label}`);
+          }
+          if (role === "auditor") assert.equal(await reasonOf(exported), "permission_required", label);
+          if (listed.status === 200) {
+            const { data } = await listed.json();
+            assert.equal(data.totals.total, "10.00", label);
+            assert.ok(JSON.stringify(data.items).includes(marker), label);
+            assert.ok(!JSON.stringify(data.items).includes(otherMarker), label);
+          }
+          if (exported.status === 202) {
+            const { data } = await exported.json();
+            for (const task of tasks.splice(0)) await task();
+            const download = `${base}/exports/${data.export_job_id}`;
+            const file = await fetch(download, options);
+            assert.equal(file.status, 200, label);
+            const csv = await file.text();
+            assert.ok(csv.includes(marker), label);
+            assert.ok(!csv.includes(otherMarker) && !csv.includes("veiculo-fora-do-patio"), label);
+            const retiredRole = await fetch(download, { headers: headers(tenant, "super_admin") });
+            assert.equal(retiredRole.status, 403, `download ${label}`);
+            assert.equal(await reasonOf(retiredRole), "role_required", label);
+          }
+        }
+        const options = { headers: headers(tenant, "manager") };
+        const excluded = `${query}&yard_id=${otherYard}`;
+        const list = await fetch(base + excluded, options);
+        const exportFile = await fetch(base + "/export" + excluded + "&format=csv", options);
+        assert.equal(list.status, 404);
+        assert.equal(await reasonOf(list), "scope_not_found");
+        assert.equal(exportFile.status, 404);
+        assert.equal(await reasonOf(exportFile), "scope_not_found");
+      }
+    });
   }
 
-  // Download de Faturamento: o autor baixa; perfil fora dos quatro não, mesmo com todas as permissões e
-  // mesmo pedindo a visão vizinha no parâmetro — vale a visão persistida no job.
-  const requested = await fetch(base + "/export" + vehicles + "&format=csv", { headers: headers("manager") });
-  assert.equal(requested.status, 202);
-  const jobId = String(((await requested.json()) as { data: { export_job_id: string } }).data.export_job_id);
-  for (const task of tasks.splice(0)) await task();
-  const downloaded = await fetch(`${base}/exports/${jobId}`, { headers: headers("manager") });
-  assert.equal(downloaded.status, 200, "download do autor");
-  assert.match(await downloaded.text(), /p1/);
-  const outsider = await fetch(`${base}/exports/${jobId}?view=monthly_dailies`, { headers: headers("super_admin") });
-  assert.equal(outsider.status, 403, "download por perfil fora dos quatro");
-  assert.equal(await reasonOf(outsider), "role_required", "o parâmetro do download não troca a visão do job");
-
-  // Job de faturamento sem visão gravada: o 404 uniforme da exportação, para o autor regenerá-lo.
-  const viewless = jobs.enqueue(TENANT, USER, "billing", "organization");
-  const missing = await fetch(`${base}/exports/${viewless}`, { headers: headers("manager") });
+  const missingView = jobs.enqueue(orgA, user, "billing", JSON.stringify([[yardA], []]));
+  const missing = await fetch(`${base}/exports/${missingView}`, { headers: headers(orgA, "manager") });
   assert.equal(missing.status, 404, "job sem visão");
-  assert.equal(await reasonOf(missing), "export_not_found", "job sem visão");
-
-  // Visão vizinha (diárias): conserva a política vigente — quem tem as permissões acessa, sem portão de papel.
-  const monthly = "?view=monthly_dailies&competence=2026-01";
-  assert.equal((await fetch(base + monthly, { headers: headers("super_admin") })).status, 200, "lista de diárias");
-  const monthlyExport = await fetch(base + "/export" + monthly + "&format=csv", { headers: headers("super_admin") });
-  assert.equal(monthlyExport.status, 202, "pedido de diárias");
-  const monthlyJobId = String(((await monthlyExport.json()) as { data: { export_job_id: string } }).data.export_job_id);
-  for (const task of tasks.splice(0)) await task();
-  const monthlyDownload = await fetch(`${base}/exports/${monthlyJobId}`, { headers: headers("super_admin") });
-  assert.equal(monthlyDownload.status, 200, "o job de diárias não pede os quatro perfis");
+  assert.equal(await reasonOf(missing), "export_not_found");
 });

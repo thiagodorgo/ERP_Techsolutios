@@ -132,8 +132,7 @@ class AutoSyncCoordinator extends Notifier<AutoSyncState> {
     await _passForLiveSession();
   }
 
-  /// D8: a sessão morreu (`expired`) desde o último login.
-  bool _sessionDiedThisRun = false;
+  bool _resumeWhenAuthenticated = false;
 
   /// A passada leve (só posições) está em curso.
   bool _sendingPositions = false;
@@ -172,7 +171,8 @@ class AutoSyncCoordinator extends Notifier<AutoSyncState> {
     final summary = await ref
         .read(telemetrySyncServiceProvider)
         .flushTenant(tenantId);
-    if (summary.failed == 0) {
+    if (!ref.mounted || !_passStillValid(epoch)) return;
+    if (summary.generic400 || summary.failed == 0) {
       _resetRetryWait();
       return;
     }
@@ -258,10 +258,13 @@ class AutoSyncCoordinator extends Notifier<AutoSyncState> {
     ref.listen<AuthStatus?>(
       authStateProvider.select((async) => async.asData?.value.status),
       (prev, next) {
-        if (next == AuthStatus.expired) _sessionDiedThisRun = true;
-        // dart format off
-      if (_sessionDiedThisRun && next == AuthStatus.authenticated) _triggerAfterRelogin(); // novo login depois de sessão morta
-        // dart format on
+        if (next == AuthStatus.expired ||
+            next == AuthStatus.personalDataRestricted) {
+          _resumeWhenAuthenticated = true;
+        }
+        if (_resumeWhenAuthenticated && next == AuthStatus.authenticated) {
+          unawaited(_resumeAfterAuthentication());
+        }
       },
     );
     return const AutoSyncState();
@@ -287,11 +290,14 @@ class AutoSyncCoordinator extends Notifier<AutoSyncState> {
         : state.copyWith(isRunning: false, clearError: true);
   }
 
-  /// D8 (C2): o novo login depois de uma sessão morta roda uma passada, com
-  /// rede, depois do bootstrap da sessão nova. As ações de outro dono seguem
-  /// com o dono delas (a fila por usuário não muda).
-  Future<void> _triggerAfterRelogin() async {
-    _sessionDiedThisRun = false;
+  /// Espera a passada antiga devolver à fila o que a sessão não pôde enviar.
+  Future<void> _resumeAfterAuthentication() async {
+    _resumeWhenAuthenticated = false;
+    final epoch = _currentEpoch();
+    if (_running) {
+      await (_passEnded ??= Completer<void>()).future;
+    }
+    if (!ref.mounted || !_passStillValid(epoch)) return;
     await _passForLiveSession();
   }
 
@@ -315,9 +321,14 @@ class AutoSyncCoordinator extends Notifier<AutoSyncState> {
 
   /// Manually request a sync pass (e.g. from a button tap): o toque tenta as
   /// posições na hora.
-  Future<void> triggerManual() {
-    _positionRetryAt = null;
-    return _triggerSync();
+  Future<void> triggerManual() async {
+    if (_held) return;
+    if (_sendingPositions) {
+      final epoch = _currentEpoch();
+      await (_passEnded ??= Completer<void>()).future;
+      if (!ref.mounted || !_passStillValid(epoch)) return;
+    }
+    await _triggerSync(manual: true);
   }
 
   /// A passada que o app pede sozinho (abrir e voltar): respeita a espera.
@@ -331,7 +342,7 @@ class AutoSyncCoordinator extends Notifier<AutoSyncState> {
         ref.read(authStateProvider).asData?.value,
       );
 
-  Future<void> _triggerSync() async {
+  Future<void> _triggerSync({bool manual = false}) async {
     if (_held) return;
     if (_running) {
       if (_sendingPositions) _fullRequested = true;
@@ -357,6 +368,16 @@ class AutoSyncCoordinator extends Notifier<AutoSyncState> {
 
     state = state.copyWith(isRunning: true, clearError: true);
     try {
+      if (manual) {
+        _resetRetryWait();
+        final user = ref.read(authStateProvider).asData?.value.session?.user;
+        if (user != null) {
+          await ref
+              .read(telemetryRetryGateProvider)
+              .reset(user.tenantId, user.sub);
+        }
+        if (superseded()) return;
+      }
       final session = ref.read(bootstrapSessionProvider).asData?.value;
       if (session == null) {
         // Not authenticated — skip silently, reset running flag
@@ -394,6 +415,7 @@ class AutoSyncCoordinator extends Notifier<AutoSyncState> {
       try {
         final consentSync = ref.read(locationConsentSyncProvider);
         if (await consentSync.settleDecision(tenantId)) {
+          if (superseded()) return;
           await _flushPositions(tenantId);
         }
       } catch (_) {

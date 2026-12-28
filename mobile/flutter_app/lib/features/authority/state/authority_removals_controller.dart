@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/network/api_error.dart';
 import '../../../core/network/connectivity_repository.dart';
 import '../../../core/sync/sync_models.dart';
 import '../data/authority_removal_store.dart';
@@ -104,16 +105,16 @@ final authorityRemovalsProvider =
 
 class AuthorityRemovalsController extends Notifier<AuthorityRemovalsState> {
   AuthoritySession? _session;
+  AuthoritySession? _pausedSession;
 
   /// Sobe a cada troca de sessão: resposta antiga não pinta a tela nova.
   int _generation = 0;
 
   @override
   AuthorityRemovalsState build() {
-    final session = ref.watch(
-      authorityAuthStateProvider.select((v) => v.asData?.value.session),
-    );
+    final session = ref.watch(authorityAuthStateProvider.select(_liveSession));
     _session = session;
+    if (!identical(_pausedSession, session)) _pausedSession = null;
     final generation = ++_generation;
     if (session == null) {
       return const AuthorityRemovalsState(loading: false);
@@ -133,42 +134,63 @@ class AuthorityRemovalsController extends Notifier<AuthorityRemovalsState> {
     return const AuthorityRemovalsState();
   }
 
-  bool _current(int generation) => ref.mounted && generation == _generation;
+  static AuthoritySession? _liveSession(AsyncValue<AuthorityAuthState> auth) =>
+      auth.isLoading ? null : auth.asData?.value.session;
+
+  // A sessão muda antes de o Riverpod reconstruir este controlador.
+  bool _current(int generation, AuthoritySession session) =>
+      ref.mounted &&
+      generation == _generation &&
+      identical(session, _liveSession(ref.read(authorityAuthStateProvider)));
 
   Future<void> _start(AuthoritySession session, int generation) async {
-    if (!_current(generation)) return;
+    if (!_current(generation, session)) return;
     try {
       final queue = ref.read(authorityRemovalQueueProvider);
       final local = await queue.actionsOf(session.credentialKey);
+      if (!_current(generation, session)) return;
       final snapshot = await queue.store.readSnapshot(session.credentialKey);
-      if (!_current(generation)) return;
+      if (!_current(generation, session)) return;
       state = state.copyWith(
         local: local,
         server: snapshot?.items,
         updatedAt: snapshot?.updatedAt,
       );
     } catch (_) {
-      if (!_current(generation)) return;
+      if (!_current(generation, session)) return;
       state = state.copyWith(storageFailed: true);
     }
     await sync();
   }
 
   /// Grava o pedido no aparelho e tenta enviar. `null` = não deu para gravar.
-  Future<String?> submit(AuthorityRemovalDraft draft) async {
+  Future<String?> submit(
+    AuthorityRemovalDraft draft, {
+    List<AuthorityRemovalPhotoInput> photos = const [],
+  }) async {
     final session = _session;
-    if (session == null || !session.allows('request_removal')) return null;
     final generation = _generation;
+    if (session == null ||
+        !session.allows('request_removal') ||
+        !_current(generation, session)) {
+      return null;
+    }
     final queue = ref.read(authorityRemovalQueueProvider);
     final SyncAction action;
     try {
-      action = await queue.enqueue(session.credentialKey, draft);
+      action = await queue.enqueue(
+        session.credentialKey,
+        draft,
+        photos: photos,
+      );
     } catch (_) {
-      if (_current(generation)) state = state.copyWith(storageFailed: true);
+      if (_current(generation, session)) {
+        state = state.copyWith(storageFailed: true);
+      }
       return null;
     }
     // A gravação já confirmou a chave. A sincronização relê a fila depois.
-    if (_current(generation)) {
+    if (_current(generation, session)) {
       state = state.copyWith(
         local: [...state.local, action],
         storageFailed: false,
@@ -180,18 +202,46 @@ class AuthorityRemovalsController extends Notifier<AuthorityRemovalsState> {
 
   Future<void> retry(String clientActionId) async {
     final session = _session;
-    if (session == null) return;
+    final generation = _generation;
+    if (session == null || !_current(generation, session)) return;
     await ref
         .read(authorityRemovalQueueProvider)
-        .retry(session.credentialKey, clientActionId);
-    await sync();
+        .retry(
+          session.credentialKey,
+          clientActionId,
+          stillOwner: () => _current(generation, session),
+        );
+    if (_current(generation, session)) await sync();
   }
 
   /// Envia o que está na fila e relê "Meus pedidos".
   Future<void> sync() async {
     final session = _session;
-    if (session == null) return;
     final generation = _generation;
+    if (session == null ||
+        identical(_pausedSession, session) ||
+        !_current(generation, session)) {
+      return;
+    }
+
+    bool stillOwner() =>
+        _current(generation, session) && !identical(_pausedSession, session);
+
+    Future<T> request<T>(Future<T> Function() send) async {
+      try {
+        return await send();
+      } catch (error) {
+        if (_current(generation, session) &&
+            (error is ApiSessionChangedError ||
+                error is AuthoritySendError &&
+                    error.failure == AuthoritySendFailure.sessionEnded)) {
+          // A fila pode ter outra passada à espera desta mesma credencial.
+          _pausedSession = session;
+        }
+        rethrow;
+      }
+    }
+
     final owner = session.credentialKey;
     final queue = ref.read(authorityRemovalQueueProvider);
     final repository = ref.read(authorityRepositoryProvider);
@@ -201,34 +251,46 @@ class AuthorityRemovalsController extends Notifier<AuthorityRemovalsState> {
       if (session.allows('request_removal')) {
         failure = await queue.drain(
           owner,
-          stillOwner: () => _current(generation),
-          send: (body) => repository.sendRemoval(session.token, body),
+          stillOwner: stillOwner,
+          send: (body) =>
+              request(() => repository.sendRemoval(session.token, body)),
+          sendPhoto: (target, id, photo) => request(
+            () => repository.sendRemovalPhoto(session.token, target, id, photo),
+          ),
         );
       }
-      if (!_current(generation)) return;
+      if (!_current(generation, session)) return;
       // Com o envio recusado por sessão, a leitura também seria.
-      if (failure != AuthoritySendFailure.sessionEnded &&
-          session.allows('my_requests')) {
+      if (stillOwner() && session.allows('my_requests')) {
         try {
           final startedAt = DateTime.now().toUtc();
-          final server = await repository.myRequests(session.token);
-          if (!_current(generation)) return;
+          final server = await request(
+            () =>
+                repository.myRequests(session.token, stillCurrent: stillOwner),
+          );
+          if (!stillOwner()) return;
           final snapshot = AuthoritySnapshot(
             updatedAt: DateTime.now().toUtc(),
             items: server,
           );
-          await queue.store.writeSnapshot(owner, snapshot);
-          await queue.pruneSent(owner, startedAt);
-          if (!_current(generation)) return;
+          await queue.writeSnapshot(owner, snapshot, stillOwner: stillOwner);
+          if (!stillOwner()) return;
+          await queue.pruneSent(owner, startedAt, stillOwner: stillOwner);
+          if (!stillOwner()) return;
           state = state.copyWith(server: server, updatedAt: snapshot.updatedAt);
           // A lista acabou de chegar: não está desatualizada.
           if (failure == AuthoritySendFailure.transient) failure = null;
+        } on ApiSessionChangedError {
+          failure = AuthoritySendFailure.sessionEnded;
         } on AuthoritySendError catch (error) {
           failure = error.failure;
         }
       }
       final local = await queue.actionsOf(owner);
-      if (!_current(generation)) return;
+      if (!_current(generation, session)) return;
+      if (identical(_pausedSession, session)) {
+        failure = AuthoritySendFailure.sessionEnded;
+      }
       state = state.copyWith(
         loading: false,
         refreshing: false,
@@ -238,7 +300,7 @@ class AuthorityRemovalsController extends Notifier<AuthorityRemovalsState> {
         storageFailed: false,
       );
     } catch (_) {
-      if (!_current(generation)) return;
+      if (!_current(generation, session)) return;
       state = state.copyWith(
         loading: false,
         refreshing: false,

@@ -42,6 +42,7 @@ export const JOB_NAMES = [
   // gated por JOBS_WORKER_ENABLED + CORE_SAAS_PERSISTENCE=prisma.
   "commissions.reconcile",
   "fiscal.nfse-refresh",
+  "fiscal.nfse-dispatch",
 ] as const;
 
 export type JobName = (typeof JOB_NAMES)[number];

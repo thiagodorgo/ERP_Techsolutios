@@ -508,6 +508,9 @@ if (!connectionString) {
     const outside = await call(w.a2, "GET", `/api/v1/impound-processes/${processId}/entry-charges`);
     assert.equal(outside.status, 404, `ator sem o pátio: ${JSON.stringify(outside.body)}`);
 
+    const confirmed = await call(w.a1, "POST", `/api/v1/impound-processes/${processId}/reception-documents/confirm`, { paper: ["trv"], version: 0 });
+    assert.equal(confirmed.status, 200, JSON.stringify(confirmed.body));
+
     const transition = () => call(w.a1, "POST", `/api/v1/impound-processes/${processId}/transitions`, { to: "ACTIVE_CUSTODY" });
     const blocked = await transition();
     assert.equal(blocked.status, 409, JSON.stringify(blocked.body));

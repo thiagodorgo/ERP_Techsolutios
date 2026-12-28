@@ -1090,6 +1090,11 @@ export class PrismaImpoundRepository implements ImpoundRepository {
       entity: "process_legal_restriction", entity_id: row.id,
       metadata: { type: row.type, origin: row.origin, closed: input.validTo !== undefined },
     } });
+    if (input.validTo !== undefined && row.type === "BLOCK") {
+      await enqueueAuctionLotRestrictionNotice(this.client, {
+        tenantId: input.tenantId, processId: input.processId, restrictionId: row.id, type: row.type, phase: "ended",
+      });
+    }
     return mapLegalRestriction(row);
   }
 
@@ -1268,9 +1273,9 @@ export class PrismaImpoundRepository implements ImpoundRepository {
     if (!locked) {
       throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "not_found", "Custody process was not found.");
     }
-    // Anti-corrida REAL: sob FOR UPDATE, o estado tem de ser AINDA o esperado. Se outra tx já transicionou o
-    // processo, o status mudou → 409 concurrent_custody_append (a @@unique(tenant,process,seq) é o backstop).
-    if (locked.status !== input.expectedFrom) {
+    // O vínculo de OS altera a cadeia sem mudar o status. No recebimento, valide a versão sob a mesma trava.
+    const versionChanged = input.expectedCustodySeq !== undefined && locked.custody_seq_head !== input.expectedCustodySeq;
+    if (locked.status !== input.expectedFrom || versionChanged) {
       throw new ImpoundError(409, "IMPOUND_CONFLICT", "concurrent_custody_append", "The custody process changed concurrently; retry.");
     }
     await assertPhysicalExitAllowedTx(this.client, { tenantId: input.tenantId, processId: input.processId, from: { status: locked.status as ImpoundStatus, yardId: locked.yard_id }, to: { status: input.to } }, this.transfers); // renajud transition prisma

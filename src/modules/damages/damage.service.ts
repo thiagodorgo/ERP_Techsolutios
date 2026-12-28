@@ -126,10 +126,8 @@ export class DamageService {
     const vehicleId = parseRequiredUuid(body.vehicle_id ?? body.vehicleId, "vehicleId");
     await this.assertVehicleReference(actor, vehicleId);
 
-    const workOrderId = parseOptionalUuid(body.work_order_id ?? body.workOrderId, "workOrderId");
-    if (workOrderId !== undefined) {
-      await this.assertWorkOrderReference(actor, workOrderId);
-    }
+    const workOrderId = parseRequiredUuid(body.work_order_id ?? body.workOrderId, "workOrderId");
+    await this.assertWorkOrderReference(actor, workOrderId);
 
     // B-FROTA-DANO-APROVACAO (D-DONO-1812-DANO-MOTORISTA-E-APROVACAO) — o dano declara QUEM estava com a
     // viatura: um motorista (operator_profile) OU "Em garagem — sem motorista" (`in_garage: true`).

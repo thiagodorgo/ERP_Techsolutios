@@ -417,3 +417,75 @@ test("T-12B-09: nova vistoria de saída não muda o retrato da primeira emissão
   assert.equal(f.repo.countDocumentVersionsForTests(), 2);
   assert.equal(f.repo.countPrintsForTests(), 3);
 });
+
+test("T-12B-05: transporte exige transportador autorizado antes de gravar", async () => {
+  const f = await fixture();
+  const { getMemoryPartyRepositoryForTests } = await import("../src/modules/parties/party.service.js");
+  const parties = getMemoryPartyRepositoryForTests();
+  const party = await parties.create({
+    tenantId: f.tenantId, kind: "PERSON", displayName: "Cadastro sintético",
+    documentType: "CPF", documentKey: "12345678909", identityConfidence: "CONFIRMED",
+    isActive: true, documents: [], contacts: [], kinds: ["DRIVER"],
+  });
+
+  for (const selectors of [{}, { partyId: randomUUID() }, { partyId: party.id }]) {
+    await assert.rejects(
+      f.service.issueAndRegisterDocumentPrint(f.actor, f.id, "TRANSPORT_AUTHORIZATION", selectors),
+      { statusCode: 422, reason: "transporter_not_authorized" },
+    );
+    assert.equal(f.repo.countDocumentVersionsForTests(), 0);
+    assert.equal(f.repo.countPrintsForTests(), 0);
+    assert.equal(f.repo.countDataAccessLogsForTests(), 0);
+  }
+
+  await parties.update({
+    tenantId: f.tenantId, partyId: party.id, updatedBy: f.actor.userId,
+    kinds: ["AUTHORIZED_TRANSPORTER"], isActive: false,
+  });
+  await assert.rejects(
+    f.service.issueAndRegisterDocumentPrint(f.actor, f.id, "TRANSPORT_AUTHORIZATION", { partyId: party.id }),
+    { statusCode: 422, reason: "transporter_not_authorized" },
+  );
+  assert.equal(f.repo.countDocumentVersionsForTests(), 0);
+  assert.equal(f.repo.countPrintsForTests(), 0);
+});
+
+test("T-12B-10: transporte reimprime retrato original e audita cada leitura pessoal", async () => {
+  const f = await fixture();
+  const { getMemoryPartyRepositoryForTests } = await import("../src/modules/parties/party.service.js");
+  const parties = getMemoryPartyRepositoryForTests();
+  const party = await parties.create({
+    tenantId: f.tenantId, kind: "PERSON", displayName: "Transportador sintético",
+    documentType: "CPF", documentKey: "12345678909", identityConfidence: "CONFIRMED",
+    isActive: true, notes: "Nota fora da allowlist", documents: [], kinds: ["AUTHORIZED_TRANSPORTER"],
+    contacts: [{ kind: "PHONE", phone: "11912345678", source: "MANUAL" }],
+  });
+  const type = "TRANSPORT_AUTHORIZATION";
+  const actor = { ...f.actor, permissions: [...f.actor.permissions, "parties:read_personal"] };
+  const { document, print } = await f.service.issueAndRegisterDocumentPrint(actor, f.id, type, { partyId: party.id });
+  assert.equal(print.partyId, party.id);
+  assert.equal(print.withPersonalData, true);
+  assert.equal(print.versionedDocumentId, document.id);
+  assert.deepEqual(document.payload.sourceAct, { kind: "CUSTODY_PROCESS", id: f.id, version: 7 });
+  const { party: portrait } = document.payload.documentFields as { party: { displayName: string; document: string; contacts: { phone: string }[] } };
+  assert.equal(portrait.displayName, party.displayName);
+  assert.equal(portrait.document, party.documentKey);
+  assert.equal(portrait.contacts[0]?.phone, "11912345678");
+  assert.equal(JSON.stringify(document.payload).includes("Nota fora da allowlist"), false);
+
+  const selectors = { documentId: document.documentId };
+  await assert.rejects(f.service.issueAndRegisterDocumentPrint(f.actor, f.id, type, selectors), { statusCode: 403 });
+  await assert.rejects(f.service.getDocument(f.actor, f.id, document.documentId), { statusCode: 403 });
+  await parties.update({
+    tenantId: f.tenantId, partyId: party.id, updatedBy: actor.userId,
+    displayName: "Cadastro alterado", isActive: false, kinds: [],
+  });
+  const reprint = await f.service.issueAndRegisterDocumentPrint(actor, f.id, type, selectors);
+  assert.deepEqual(reprint.document, document);
+  assert.equal(reprint.print.partyId, party.id);
+  assert.equal(reprint.print.versionedDocumentId, document.id);
+  assert.deepEqual(await f.service.getDocument(actor, f.id, document.documentId), document);
+  assert.equal(f.repo.countDocumentVersionsForTests(), 1);
+  assert.equal(f.repo.countPrintsForTests(), 2);
+  assert.deepEqual(f.repo.dataAccessLogEntriesForTests().map((entry) => entry.partyId), [party.id, party.id, party.id]);
+});

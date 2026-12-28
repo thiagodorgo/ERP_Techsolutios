@@ -528,6 +528,7 @@
   "PATCH /api/v1/tenant/checklists/applicability/:ruleId": {"escopo":"PATIO","prova":"src/modules/checklists/checklist.service.ts#canAccessRequiredYard"},
   "PATCH /api/v1/tow-drivers/:driverId": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
   "PATCH /api/v1/users/:userId": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
+  "PATCH /api/v1/users/:userId/personal-data": {"escopo":"PATIO","prova":"src/modules/core-saas/access-scope/user-target-reach.ts#resolveUsersReach"},
   "PATCH /api/v1/users/me/personal-data": {"escopo":"NA","motivo":"SESSAO_PROPRIA: dados da própria pessoa"},
   "PATCH /api/v1/vehicle-identities/:identityId": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
   "PATCH /api/v1/vehicle-types/:vehicleTypeId": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},

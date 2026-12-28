@@ -54,6 +54,53 @@ test("B-LEG-M14-05 C1 guarda: lote que omite tabelas do manifesto não fecha", a
   assert.equal(repository.commits.length, 0);
 });
 
+test("F10a: retomada mantém a identidade do pátio e o checkpoint", async () => {
+  const repository = new MemoryRepository();
+  const runner = new LegacyImportBatchRunner(repository);
+  const input = syntheticInput();
+  const scopedBatch = await repository.createBatch(tenantId, input);
+  const checkpoint = { nextTableIndex: input.tables.length, lastTable: "webhook", complete: true };
+  repository.batch = { ...scopedBatch, target_yard_legacy_id: "7", checkpoint, state: "done" };
+  const original = repository.batch;
+
+  let sourceReads = 0;
+  let leaseAcquisitions = 0;
+  Object.assign(repository, {
+    async acquireLeaseForBatch(_tenantId: string, batchId: string) {
+      leaseAcquisitions += 1;
+      return { batchId, ownerToken: randomUUID(), generation: 1n };
+    },
+  });
+
+  const resumeForYard = (targetYardLegacyId?: string) => runner.run({
+    ...input,
+    existingBatchId: scopedBatch.id,
+    targetYardLegacyId,
+    get tables() {
+      sourceReads += 1;
+      return input.tables;
+    },
+  });
+  const mismatch = { message: "legacy_import_checkpoint_identity_mismatch:target_yard_legacy_id" };
+  await assert.rejects(resumeForYard("8"), mismatch);
+  await assert.rejects(resumeForYard(), mismatch);
+  assert.equal(sourceReads, 0);
+  assert.equal(leaseAcquisitions, 0);
+  assert.equal(repository.commits.length, 0);
+  assert.strictEqual(repository.batch, original);
+
+  const replay = await resumeForYard("7");
+  assert.deepEqual(replay.checkpoint, checkpoint);
+  assert.equal(replay.target_yard_legacy_id, "7");
+  assert.equal(repository.commits.length, 0);
+
+  const oldBatch = await repository.createBatch(tenantId, input);
+  await assert.rejects(runner.run({ ...input, existingBatchId: oldBatch.id, targetYardLegacyId: "7" }), mismatch);
+  assert.strictEqual(repository.batch, oldBatch);
+  const oldReplay = await runner.run({ ...input, existingBatchId: oldBatch.id });
+  assert.equal(oldReplay.target_yard_legacy_id, null);
+});
+
 test("B-LEG-M12-09: runner de produção projeta departamentos e usuários depois de arquivar as tabelas", async () => {
   const repository = new MemoryRepository();
   const runner = new LegacyImportBatchRunner(repository);
@@ -451,12 +498,12 @@ class MemoryRepository implements LegacyImportRepository {
   async listRecordMapsByNormalizedSource(): Promise<readonly LegacyRecordMap[]> { return []; }
   openBlockingIssues = 0;
 
-  async createBatch(_tenantId: string, input: CreateLegacyImportBatchInput): Promise<LegacyImportBatch> {
-    this.batch = batch(input);
+  async createBatch(tenantId: string, input: CreateLegacyImportBatchInput): Promise<LegacyImportBatch> {
+    this.batch = batch(tenantId, input);
     return this.batch;
   }
-  async createBatchAndAcquireLease(_tenantId: string, input: CreateLegacyImportBatchInput) {
-    this.batch = batch(input);
+  async createBatchAndAcquireLease(tenantId: string, input: CreateLegacyImportBatchInput) {
+    this.batch = batch(tenantId, input);
     return {
       batch: this.batch,
       lease: { batchId: this.batch.id, ownerToken: randomUUID(), generation: 1n },
@@ -475,7 +522,9 @@ class MemoryRepository implements LegacyImportRepository {
     this.projectionOrder.push("m02");
     return { total: 0, projected: 0, held: 0, excluded: 0 };
   }
-  async findBatch(): Promise<LegacyImportBatch | null> { return this.batch ?? null; }
+  async findBatch(tenantId: string, batchId: string): Promise<LegacyImportBatch | null> {
+    return this.batch?.tenant_id === tenantId && this.batch.id === batchId ? this.batch : null;
+  }
   async resumeBatch(_tenantId: string, _batchId: string, input: ResumeLegacyImportBatchInput): Promise<LegacyImportBatch> {
     this.batch = { ...this.batch!, checkpoint: input.checkpoint, rows_read: input.counters.rowsRead, rows_written: input.counters.rowsWritten, rows_held: input.counters.rowsHeld, rows_skipped_structure_only: input.counters.rowsSkippedStructureOnly, state: input.state };
     return this.batch;
@@ -514,9 +563,9 @@ class MemoryRepository implements LegacyImportRepository {
   }
 }
 
-function batch(input: CreateLegacyImportBatchInput): LegacyImportBatch {
+function batch(tenantId: string, input: CreateLegacyImportBatchInput): LegacyImportBatch {
   const now = new Date();
-  return { id: randomUUID(), tenant_id: tenantId, source_snapshot: input.sourceSnapshot, extractor_version: input.extractorVersion, transformer_version: input.transformerVersion, dictionary_version: input.dictionaryVersion, scope: input.scope, source_organization_map_version: input.sourceOrganizationMapVersion ?? null, state: "planned", checkpoint: null, rows_read: 0n, rows_written: 0n, rows_held: 0n, rows_skipped_structure_only: 0n, started_at: null, finished_at: null, operator_id: null, created_by: null, updated_by: null, created_at: now, updated_at: now };
+  return { id: randomUUID(), tenant_id: tenantId, source_snapshot: input.sourceSnapshot, extractor_version: input.extractorVersion, transformer_version: input.transformerVersion, dictionary_version: input.dictionaryVersion, scope: input.scope, source_organization_map_version: input.sourceOrganizationMapVersion ?? null, target_yard_legacy_id: input.targetYardLegacyId ?? null, dry_run: false, state: "planned", checkpoint: null, rows_read: 0n, rows_written: 0n, rows_held: 0n, rows_skipped_structure_only: 0n, started_at: null, finished_at: null, operator_id: null, created_by: null, updated_by: null, created_at: now, updated_at: now };
 }
 
 test("M03 F6: runner encaminha as quatro fontes e o lote ao projetor", async () => {

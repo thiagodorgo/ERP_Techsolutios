@@ -1,5 +1,5 @@
 export type AuctionPickupReportFilters = {
-  readonly source: "current";
+  readonly source: "current" | "legacy";
   readonly releasedFrom?: Date;
   readonly releasedToExclusive?: Date;
   readonly yardId?: string;
@@ -15,15 +15,15 @@ export type AuctionPickupReportFilters = {
 };
 
 export type PickupFiscalHead = {
-  readonly type: string;
+  readonly type: string | null;
   readonly number: string | null;
   readonly issuedAt: Date | null;
-  readonly status: string;
+  readonly status: string | null;
 };
 
 export type AuctionPickupReportRow = {
   readonly id: string;
-  readonly processId: string;
+  readonly processId: string | null;
   readonly eventId: string | null;
   readonly lotNumber: string | null;
   readonly seal: string | null;
@@ -31,6 +31,12 @@ export type AuctionPickupReportRow = {
   readonly brand: string | null;
   readonly model: string | null;
   readonly color: string | null;
+  readonly vehicleType: string | null;
+  readonly removalDocument: string | null;
+  readonly chassis: string | null;
+  readonly processStatus: string | null;
+  readonly ownerName: string | null;
+  readonly uopName: string | null;
   readonly yardId: string | null;
   readonly yardName: string | null;
   readonly branchId: string | null;
@@ -40,10 +46,17 @@ export type AuctionPickupReportRow = {
   readonly dfe: PickupFiscalHead | null;
   readonly transportModality: string | null;
   readonly soldAmount: string | null;
+  readonly historical?: {
+    readonly buyer: string | null;
+    readonly amountPendingReview: boolean;
+  };
 };
 
 export type AuctionPickupReportPage = {
   readonly items: readonly AuctionPickupReportRow[];
   readonly total: number;
-  readonly summary: { readonly exactTotal: string | null };
+  readonly summary: {
+    readonly exactTotal: string | null;
+    readonly pendingReviewCount?: number;
+  };
 };

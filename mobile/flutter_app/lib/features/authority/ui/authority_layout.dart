@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -6,6 +8,8 @@ import '../../../core/permissions/mobile_gates.dart';
 import '../state/authority_auth_notifier.dart';
 
 import '../../../shared/theme/ps_cores.dart';
+import '../../../shared/theme/ps_medidas.dart';
+import '../../../shared/ui/erp_components.dart';
 
 import '../../../shared/theme/erp_mobile_theme.dart';
 
@@ -76,13 +80,29 @@ class AuthorityScaffold extends ConsumerWidget {
         AuthorityDestination.profile,
     ];
     final current = destination;
+    final navigates = entries.length >= 2 && current != null;
+    // No navegador em tela larga, as mesmas entradas ficam ao lado.
+    final sideways =
+        navigates &&
+        !ref.watch(authorityOfflineQueueProvider) &&
+        MediaQuery.sizeOf(context).width >= kAuthorityWideWidth;
     return Scaffold(
       appBar: AppBar(title: Text(title), actions: actions),
-      body: SafeArea(child: child),
-      bottomNavigationBar: entries.length < 2 || !entries.contains(current)
+      body: SafeArea(
+        child: sideways
+            ? Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  _AuthoritySideNavigation(entries: entries, current: current),
+                  Expanded(child: child),
+                ],
+              )
+            : child,
+      ),
+      bottomNavigationBar: !navigates || sideways || !entries.contains(current)
           ? null
           : NavigationBar(
-              selectedIndex: entries.indexOf(current!),
+              selectedIndex: entries.indexOf(current),
               onDestinationSelected: (index) =>
                   context.go(entries[index].route),
               destinations: [
@@ -93,6 +113,149 @@ class AuthorityScaffold extends ConsumerWidget {
                   ),
               ],
             ),
+    );
+  }
+}
+
+/// A partir desta largura, o navegador mostra as entradas ao lado.
+const double kAuthorityWideWidth = 900;
+
+/// A largura de leitura do conteúdo em tela grande.
+const double kAuthorityContentWidth = 720;
+
+/// O conteúdo rolável de uma tela: margem do app no celular e, em tela grande,
+/// centralizado na largura de leitura (a rolagem vale na área toda).
+class AuthorityPage extends StatelessWidget {
+  const AuthorityPage({required this.children, super.key});
+
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, constraints) => ListView(
+      padding: EdgeInsets.symmetric(
+        vertical: PsMedidas.margemTela,
+        horizontal: math.max(
+          PsMedidas.margemTela,
+          (constraints.maxWidth - kAuthorityContentWidth) / 2,
+        ),
+      ),
+      children: children,
+    ),
+  );
+}
+
+/// Dá teclado, foco visível e cursor de clique aos botões do kit, que só
+/// respondem ao toque.
+class AuthorityKeyboardAction extends StatelessWidget {
+  const AuthorityKeyboardAction({
+    required this.onPressed,
+    required this.child,
+    super.key,
+  });
+
+  final VoidCallback? onPressed;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => PsFocusRing(
+    child: FocusableActionDetector(
+      enabled: onPressed != null,
+      mouseCursor: onPressed == null
+          ? SystemMouseCursors.basic
+          : SystemMouseCursors.click,
+      actions: {
+        ActivateIntent: CallbackAction<ActivateIntent>(
+          onInvoke: (_) => onPressed?.call(),
+        ),
+        ButtonActivateIntent: CallbackAction<ButtonActivateIntent>(
+          onInvoke: (_) => onPressed?.call(),
+        ),
+      },
+      child: child,
+    ),
+  );
+}
+
+class _AuthoritySideNavigation extends StatelessWidget {
+  const _AuthoritySideNavigation({
+    required this.entries,
+    required this.current,
+  });
+
+  final List<AuthorityDestination> entries;
+  final AuthorityDestination current;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.psCores;
+    return Container(
+      width: 220,
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: c.superficie,
+        border: Border(
+          right: BorderSide(color: c.borda, width: c.larguraBorda),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (final entry in entries)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 4),
+              child: _entry(context, c, entry),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _entry(BuildContext context, PsCores c, AuthorityDestination entry) {
+    final selected = entry == current;
+    // No alto contraste o fundo marcado é claro: o texto inverte.
+    final ink = selected && c.altoContraste ? c.sobreAcao : c.texto;
+    return Semantics(
+      selected: selected,
+      button: true,
+      child: PsFocusRing(
+        child: Material(
+          color: !selected
+              ? c.superficie
+              : c.altoContraste
+              ? c.texto
+              : c.superficie2,
+          borderRadius: BorderRadius.circular(PsMedidas.cantoBotao),
+          child: InkWell(
+            onTap: () => context.go(entry.route),
+            borderRadius: BorderRadius.circular(PsMedidas.cantoBotao),
+            child: Container(
+              constraints: const BoxConstraints(
+                minHeight: kAuthorityMinTouchTarget,
+              ),
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              child: Row(
+                children: [
+                  Icon(entry.icon, color: ink),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Text(
+                      entry.label,
+                      style: TextStyle(
+                        fontSize: PsMedidas.letra14,
+                        fontWeight: c.peso(
+                          selected ? FontWeight.w700 : FontWeight.w500,
+                        ),
+                        color: ink,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

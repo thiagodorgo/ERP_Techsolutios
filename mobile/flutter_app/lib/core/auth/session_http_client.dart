@@ -22,5 +22,7 @@ Dio sessionHttpClient(Ref ref, ApiConfig config) {
     currentEpoch: () => notifier.epoch,
     boundSessionKey: notifier.liveSessionKey,
     currentSessionKey: () => notifier.liveSessionKey,
+    personalDataRestricted: () => notifier.isPersonalDataRestricted,
+    restrictPersonalData: notifier.restrictPersonalDataForRequest,
   );
 }

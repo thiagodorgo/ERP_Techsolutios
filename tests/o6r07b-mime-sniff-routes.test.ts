@@ -597,11 +597,13 @@ async function createDamage(ctx: UploadApiContext): Promise<string> {
     body: { base_yard_id: "00000000-0000-4000-8000-0000000000b1", plate: `O6R${randomSuffix().slice(0, 4).toUpperCase()}`, model: "Caminhao Guincho" },
   });
   assert.equal(vehicle.status, 201, JSON.stringify(vehicle.body));
+  const workOrderId = await createWorkOrder(ctx);
   const created = await requestJson(ctx.baseUrl, "/api/v1/damages", {
     method: "POST",
     headers: headers(ctx),
     body: {
       vehicle_id: vehicle.body.data.id,
+      work_order_id: workOrderId,
       data: "2026-09-06",
       gravidade: "moderada",
       descricao: "Dano o6r07b",

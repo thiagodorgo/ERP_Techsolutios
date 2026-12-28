@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": "billing-provider-reconciliation-tenant-rls",
+  "reason": "A fila de reconciliação passa a ter RLS forçado e tenant_id obrigatório, atendendo ao critério R-MED-9 de medição por organização.",
+  "decisionRef": "prisma/migrations/20270108033200_provider_reconciliation_tenant_rls/migration.sql",
+  "operations": [
+    { "kind": "include", "table": "billing_provider_reconciliations" }
+  ]
+}

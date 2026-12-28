@@ -61,6 +61,7 @@ globalThis.fetch = (async (input: RequestInfo | URL) => {
   if (url.endsWith("/file")) return new Response(new Blob(["x"], { type: fileType }), { status: 200, headers: { "Content-Type": fileType } });
   if (url.endsWith("/legacy-photos")) return json(200, { data: oldPhotos });
   if (url.endsWith("/media")) return mediaStatus === 200 ? json(200, { data: { pieces, media_counters: counters } }) : json(mediaStatus, { error: { message: "segredo interno" } });
+  if (url.endsWith("/inspections")) return json(200, { data: { inspections: [] } });
   return json(404, {});
 }) as typeof fetch;
 

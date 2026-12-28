@@ -190,13 +190,24 @@ if (connectionString) {
       const accounts = await import("../src/modules/financial-accounts/financial-account.service.js");
       const titles = await import("../src/modules/financial-titles/index.js");
       const cheques = await import("../src/modules/cheques/index.js");
-      const memActor = { ...s.actor, permissions: [...s.actor.permissions, "financial_accounts:create" as const, "financial_titles:create" as const] };
+      const memActor = { ...s.actor, permissions: [...s.actor.permissions, "financial_accounts:create" as const] };
       const account = await accounts.createMemoryFinancialAccountService().create(memActor, { name: "Conta memória" });
-      const title = await titles.createMemoryFinancialTitleService().create(memActor, {
-        direction: "receivable", party_type: "customer", party_name: "Parte", amount: 100, issue_date: "2026-10-10", due_date: "2026-12-10",
+      // A unidade de trabalho do processo é Prisma. Semeie os repositórios de memória
+      // diretamente para comparar as projeções do resumo com o mesmo arranjo de cheques.
+      const issueDate = new Date("2026-10-10T12:00:00Z");
+      const title = await titles.getMemoryFinancialTitleRepositoryForTests().create({
+        tenantId: s.tenantId,
+        accountId: account.id,
+        direction: "receivable",
+        partyType: "customer",
+        partyName: "Parte",
+        amount: 100,
+        currency: "BRL",
+        issueDate,
+        dueDate: new Date("2026-12-10T12:00:00Z"),
+        status: "open",
+        competencia: h.deriveCompetencia(issueDate),
       });
-      // Fixture direta no repositório de memória (o serviço de cheques resolve o título pelo modo do processo, aqui Prisma):
-      // o que está sob prova é a PROJEÇÃO do resumo, não o vínculo.
       const memRepo = cheques.getMemoryChequeRepositoryForTests();
       const base = { tenantId: s.tenantId, accountId: account.id, direction: "received", bank: "B", currency: "BRL" };
       await memRepo.create({ ...base, titleId: title.id, chequeNumber: "M1", amount: 100 });

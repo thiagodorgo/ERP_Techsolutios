@@ -245,6 +245,71 @@ export function reconcileLegacyImportCounters(counters: LegacyImportCounters): {
   return { rowsRead: counters.rowsRead, accounted };
 }
 
+type LegacyImportSelectionByType = {
+  readonly sourceTable: string;
+  readonly sourceKeys: readonly string[];
+};
+
+type LegacyImportRowOutcome = {
+  readonly sourceTable: string;
+  readonly sourceKey: string;
+  readonly disposition: "entered" | "held";
+};
+
+type LegacyImportCountByType = {
+  readonly sourceTable: string;
+  readonly sourceCount: number;
+  readonly wouldCreateCount: number;
+  readonly holdCount: number;
+};
+
+/**
+ * Fecha o mesmo recorte no ensaio e na escrita usando as chaves canônicas da
+ * projeção, inclusive resultados já confirmados em uma retomada.
+ */
+export function reconcileLegacyImportCountsByType(
+  selected: readonly LegacyImportSelectionByType[],
+  results: readonly LegacyImportRowOutcome[],
+): readonly LegacyImportCountByType[] {
+  const tables = new Map<string, Map<string, LegacyImportRowOutcome["disposition"] | null>>();
+  for (const { sourceTable, sourceKeys } of selected) {
+    const rows = new Map(sourceKeys.map((key) => [key, null] as const));
+    if (tables.has(sourceTable) || rows.size !== sourceKeys.length) {
+      throw new LegacyImportCountMismatchError(sourceTable);
+    }
+    tables.set(sourceTable, rows);
+  }
+
+  for (const { sourceTable, sourceKey, disposition } of results) {
+    const rows = tables.get(sourceTable);
+    const previous = rows?.get(sourceKey);
+    if (rows === undefined || previous === undefined || (previous !== null && previous !== disposition)) {
+      throw new LegacyImportCountMismatchError(sourceTable);
+    }
+    // Várias razões de espera ou a repetição do mesmo resultado contam uma vez.
+    rows.set(sourceKey, disposition);
+  }
+
+  return Array.from(tables, ([sourceTable, rows]) => {
+    let holdCount = 0;
+    for (const disposition of rows.values()) {
+      if (disposition === null) throw new LegacyImportCountMismatchError(sourceTable);
+      if (disposition === "held") holdCount += 1;
+    }
+    return { sourceTable, sourceCount: rows.size, wouldCreateCount: rows.size - holdCount, holdCount };
+  });
+}
+
+export class LegacyImportCountMismatchError extends Error {
+  readonly statusCode = 409;
+  readonly reason = "legacy_import_count_mismatch";
+
+  constructor(readonly sourceTable: string) {
+    super("legacy_import_count_mismatch");
+    this.name = "LegacyImportCountMismatchError";
+  }
+}
+
 export function sumLegacyMoneyCents(
   rows: readonly { readonly recordClass: string; readonly cents: string | null }[],
 ): { readonly includedCents: string; readonly excludedTestRows: number; readonly note: string } {

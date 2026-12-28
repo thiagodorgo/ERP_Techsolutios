@@ -66,7 +66,7 @@ function hasEfficiency(log: FuelLog): boolean {
 export function AbastecimentoPage() {
   const { session } = useAuth();
   const { activeContext } = useTenantContext();
-  const { can } = usePermissions();
+  const { can, permissions } = usePermissions();
   const { items: fetched, pagination, source, loading, error, refresh } = useFuelLogs(STABLE_FILTERS);
   // WS-UI-REFRESH — o sistema recarrega sozinho em segundo plano (sem botão "Atualizar").
   useAutoRefresh(refresh, { enabled: Boolean(activeContext) });
@@ -554,10 +554,12 @@ export function AbastecimentoPage() {
 
       {modalOpen ? (
         <FuelLogFormModal
-          key={editing?.id ?? "new"}
+          key={`${scope}|${editing?.id ?? "new"}`}
           log={editing}
           vehicles={vehicles}
           context={context}
+          canReadUsers={permissions.includes("users.read")}
+          currentUser={session?.user}
           canLaunchPayable={can("financial_titles:create")}
           canRemovePayable={can("financial_titles:update")}
           onClose={closeModal}

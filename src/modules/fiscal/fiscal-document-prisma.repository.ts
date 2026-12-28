@@ -11,10 +11,12 @@ import { fiscalMembershipDay, listFiscalConfigurationInTransaction } from "./fis
 import { PrismaFiscalLinkSession } from "./fiscal-charge-link-prisma.js";
 import type { HistoricalCharge } from "./fiscal-charge-link.js";
 import { findIssueReplay, mostRecentRecipient, resolveNewIssue, type ScopedNfseIssue } from "./fiscal-nfse-issue.js";
+import { CONTRACT_VERSION } from "./providers/national/national-nfse.contract.js";
 import { setTenantRlsContext, withTenantRls } from "../../database/rls.js";
 import {
   FISCAL_DOCUMENT_TYPE,
   FISCAL_DOCUMENT_LIVE_STATUSES,
+  PRINTABLE_FISCAL_DOCUMENT_STATUSES,
   FiscalDocumentError,
   type FiscalDocument,
   type FiscalDocumentDispatchState,
@@ -42,6 +44,8 @@ import {
   type FiscalDocumentListQuery,
   type FiscalDocumentRepository,
   type FiscalDocumentTransitionEvent,
+  type NationalDanfseDocumentScope,
+  type NationalDanfseSource,
   type NationalFiscalDocumentConfirmation,
   type ReserveFiscalDocumentInput,
   type ReserveFiscalDocumentResult,
@@ -205,6 +209,28 @@ export class PrismaFiscalDocumentRepository implements FiscalDocumentRepository 
     return withTenantRls(this.prisma, tenantId, async (tx) => {
       const row = await tx.fiscalDocument.findFirst({ where: { tenant_id: tenantId, id: documentId } });
       return row ? mapDocumentRow(row) : undefined;
+    });
+  }
+
+  async readNationalDanfseSource(
+    { id, tenantId, processId, yardId }: NationalDanfseDocumentScope,
+  ): Promise<NationalDanfseSource | undefined> {
+    return withTenantRls(this.prisma, tenantId, async (tx) => {
+      const row = await tx.fiscalDocument.findFirst({
+        where: {
+          tenant_id: tenantId,
+          id,
+          process_id: processId,
+          yard_id: yardId,
+          document_type: FISCAL_DOCUMENT_TYPE,
+          provider_code: "NATIONAL",
+          provider_contract_version: CONTRACT_VERSION,
+          status: { in: [...PRINTABLE_FISCAL_DOCUMENT_STATUSES] },
+        },
+        select: { status: true, provider_xml: true, provider_xml_sha256: true },
+      });
+      if (!row?.provider_xml?.byteLength || !row.provider_xml_sha256?.trim()) return undefined;
+      return { status: row.status as FiscalDocumentStatus, xmlBytes: row.provider_xml, persistedSha256: row.provider_xml_sha256 };
     });
   }
 

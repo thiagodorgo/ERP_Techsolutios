@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { PrismaAuctionWinnerRepository } from "./auction-winner.repository.js";
 import { Prisma, type PrismaClient } from "@prisma/client";
+import { AUCTION_LIVE_PAYMENT_INTENT_STATUSES } from "./auction-lot-dispatch.types.js";
 import { canWriteBranchResource, type ReadableBranchResourceScope, YardBranchReader } from "../core-saas/access-scope/branch-resource-scope.js";
 import type { EffectiveUserAccessScope, UserAccessScopeReader } from "../core-saas/access-scope/user-access-scope.js";
 import type { AuctionEventReadScope, AuctionEventRepository, AuctionLotWriteScope } from "./auction.repository.js";
@@ -113,6 +114,7 @@ import { resolveTransition } from "../impound/impound.transitions.js";
 import { AUCTION_PICKUP_EXIT_DESTINATION_LABEL, AUCTION_PICKUP_EXIT_DESTINATION_TYPE, type ImpoundProcess } from "../impound/impound.types.js";
 
 import { assertSameSale } from "./auction-result-compare.js";
+import { enqueueAuctionLotManualWithdrawalNotice } from "./auction-lot-manual-withdrawal-outbox.js";
 import {
   PrismaAuctionSettledWithdrawal,
   dateOnly,
@@ -1160,6 +1162,7 @@ export class PrismaAuctionRepository extends PrismaAuctionSettledWithdrawal impl
         updated_by: input.actorId,
       },
     });
+    await enqueueAuctionLotManualWithdrawalNotice(this.client, input);
     return mapLot(updated);
   }
 
@@ -1289,7 +1292,7 @@ export class PrismaAuctionRepository extends PrismaAuctionSettledWithdrawal impl
       FROM impound_payment_intents
       WHERE tenant_id = ${tenantId}::uuid
         AND process_id = ${processId}::uuid
-        AND status IN ('pending', 'cancel_requested', 'funds_held', 'disputed')
+        AND status IN (${Prisma.join(AUCTION_LIVE_PAYMENT_INTENT_STATUSES)})
       LIMIT 1
     `;
     return rows.length > 0;

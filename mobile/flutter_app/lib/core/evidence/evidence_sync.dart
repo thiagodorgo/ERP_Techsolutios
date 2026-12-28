@@ -9,8 +9,9 @@ import '../sync/sync_queue_repository.dart';
 import '../sync/sync_replay_service.dart';
 import '../sync/sync_session_changed.dart';
 import '../sync/sync_session_expired.dart';
+import 'evidence_blob_store_contract.dart';
 
-const evidenceMaxFileSizeBytes = 10 * 1024 * 1024;
+export 'evidence_blob_store_contract.dart' show evidenceMaxFileSizeBytes;
 
 enum EvidenceSyncItemStatus { accepted, rejected, conflict, alreadyApplied }
 
@@ -321,11 +322,9 @@ class EvidenceSyncReplayService {
         await _queue.update(backToPendingSessionExpired(action));
       }
       return const SyncReplayResult(synced: [], failed: [], conflicts: []);
-      // dart format off
-    } on ApiSessionChangedError { // sessão trocou: lote de evidência
-      // dart format on
+    } on ApiReplayDeferredError catch (error) {
       for (final action in syncing) {
-        await _queue.update(backToPendingSessionChanged(action));
+        await _queue.update(backToPendingDeferred(action, error));
       }
       return const SyncReplayResult(synced: [], failed: [], conflicts: []);
     } catch (_) {

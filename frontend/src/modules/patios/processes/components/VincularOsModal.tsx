@@ -127,6 +127,7 @@ export function VincularOsModal({
   const closed = failure?.kind === "process";
   const denied = reading.status === "denied" || failure?.kind === "denied";
   const total = data?.total ?? 0;
+  const rows = data?.items ?? [];
   const totalPages = Math.max(1, Math.ceil(total / query.pageSize));
   const loading = reading.status === "loading";
   const renderDetail = useMemo(
@@ -178,7 +179,7 @@ export function VincularOsModal({
             {data && total > 0 ? (
               <div aria-busy={loading} className="vincular-os__lista">
                 <DenseTable
-                  rows={data.items}
+                  rows={rows}
                   keyForRow={(item) => item.id}
                   columns={COLUMNS}
                   sort={null}

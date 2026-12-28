@@ -55,6 +55,7 @@ function adaptItem(input: unknown): BillingItem {
     branchId: text(raw.branchId),
     branchName: text(raw.branchName),
     description: text(raw.description),
+    serviceCatalogId: text(raw.serviceCatalogId),
     enteredAt: text(raw.enteredAt),
     exitedAt: text(raw.exitedAt),
     historical: raw.source === "historical",

@@ -3,12 +3,12 @@ import type { ReactNode } from "react";
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 
 import { KpiStatCard } from "../../../../components/patterns";
-import { Alert, Button, Card, Chip, Modal, Skeleton } from "../../../../components/ui";
+import { Alert, Button, Card, Chip, EmptyState, Modal, Skeleton } from "../../../../components/ui";
 import { ApiError } from "../../../../services/api/client";
 import { TransitionError, transitionProcess } from "../fsm";
 import { formatDateTime } from "../processes.adapter";
-import { completeInspection, getEntrySuggestion, getInspection, saveInspection, uploadInspectionPhoto } from "../processes.service";
-import type { EntrySuggestion, ImpoundStatus, InspectionPhotoPositionDescriptor, InspectionView, ProcessesApiContext } from "../processes.types";
+import { completeInspection, confirmReceptionDocuments, getEntrySuggestion, getInspection, getReceptionDocuments, saveInspection, uploadInspectionPhoto } from "../processes.service";
+import type { EntrySuggestion, ImpoundStatus, InspectionPhotoPositionDescriptor, InspectionView, ProcessesApiContext, ReceptionDocuments, ReceptionDocumentType } from "../processes.types";
 import {
   dirtyFields,
   draftPatch,
@@ -137,14 +137,159 @@ export function InspectionUnreadable({ reading }: { readonly reading: Inspection
   );
 }
 
+const DOCUMENT_LABELS: Readonly<Record<ReceptionDocumentType, string>> = { crlv: "CRLV", trv: "Guia de recolhimento (TRV)" };
+
+type DocumentsLoad =
+  | { readonly status: "loading" | "forbidden" | "error" }
+  | { readonly status: "ready"; readonly data: ReceptionDocuments | null };
+
+/**
+ * FP-6 — "Documentos de entrada". Faltar documento avisa e NÃO trava o recebimento (o que falta se completa no cadastro).
+ */
+function EntryDocuments({ processId, context, canConfirm }: { readonly processId: string; readonly context: ProcessesApiContext; readonly canConfirm: boolean }) {
+  const [load, setLoad] = useState<DocumentsLoad>({ status: "loading" });
+  const [paper, setPaper] = useState<readonly ReceptionDocumentType[]>([]);
+  const [attempt, setAttempt] = useState(0);
+  const [saving, setSaving] = useState(false);
+  const [notice, setNotice] = useState<{ readonly title: string; readonly text: string } | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    setLoad({ status: "loading" });
+    getReceptionDocuments(context, processId)
+      .then((data) => {
+        if (!active) return;
+        setPaper(data?.paper ?? []);
+        setLoad({ status: "ready", data });
+      })
+      .catch((error: unknown) => {
+        if (active) setLoad({ status: errorStatus(error) === 403 ? "forbidden" : "error" });
+      });
+    return () => {
+      active = false;
+    };
+  }, [attempt, context, processId]);
+
+  const reload = () => setAttempt((count) => count + 1);
+  const data = load.status === "ready" ? load.data : null;
+
+  const confirm = async (version: number) => {
+    if (saving) return;
+    setSaving(true);
+    setNotice(null);
+    try {
+      setLoad({ status: "ready", data: await confirmReceptionDocuments(context, processId, { version, paper }) });
+    } catch (error) {
+      const reason = errorReason(error);
+      if (reason === "reception_documents_changed") {
+        setNotice({ title: "Dados atualizados", text: "A conferência mudou enquanto você conferia. Relemos os documentos; confira e confirme de novo." });
+        reload();
+      } else if (reason === "reception_required") {
+        setNotice({ title: "Conferência não registrada", text: "O veículo não está mais em recepção. Atualize a página." });
+      } else if (errorStatus(error) === 403) {
+        setNotice({ title: "Acesso não permitido", text: "O seu perfil não pode confirmar a conferência." });
+      } else {
+        setNotice({ title: "Conferência não registrada", text: "Não foi possível confirmar a conferência. Sua marcação continua aqui; tente de novo." });
+      }
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const missing = data?.missingCount ?? 0;
+  return (
+    <section className="recepcao__docs" aria-label="Documentos de entrada">
+      <header>
+        <h3>Documentos de entrada</h3>
+        {data && data.items.length > 0 ? (
+          <Chip tone={missing === 0 ? "success" : "warning"}>{missing === 0 ? "Documentos completos" : missing === 1 ? "Falta 1 documento" : `Faltam ${missing} documentos`}</Chip>
+        ) : null}
+      </header>
+      {notice ? (
+        <div role="alert">
+          <Alert title={notice.title} tone="warning">
+            {notice.text}
+          </Alert>
+        </div>
+      ) : null}
+      {load.status === "loading" ? (
+        <div role="status" aria-label="Carregando os documentos de entrada">
+          <Skeleton lines={2} />
+        </div>
+      ) : null}
+      {load.status === "forbidden" ? (
+        <Alert title="Acesso não permitido" tone="warning">
+          O seu perfil não pode ver os documentos deste veículo.
+        </Alert>
+      ) : null}
+      {load.status === "error" ? (
+        <div role="alert">
+          <Alert title="Não foi possível ler os documentos" tone="danger">
+            <span>A conferência não chegou. </span>
+            <Button type="button" size="sm" variant="secondary" onClick={reload}>
+              Ler os documentos de novo
+            </Button>
+          </Alert>
+        </div>
+      ) : null}
+      {load.status === "ready" && (!data || data.items.length === 0) ? (
+        <EmptyState title="Nenhum documento a conferir" detail="Não há documentos de entrada para este veículo neste ambiente." />
+      ) : null}
+      {data && data.items.length > 0 ? (
+        <>
+          <ul>
+            {data.items.map((item) => (
+              <li key={item.type}>
+                <strong>{DOCUMENT_LABELS[item.type]}</strong>
+                <Chip tone={item.present ? "success" : "warning"}>{item.present ? "Presente" : "Faltando"}</Chip>
+                {item.present && !data.paper.includes(item.type) ? <span>Anexado</span> : null}
+                {canConfirm ? (
+                  <label>
+                    <input
+                      type="checkbox"
+                      checked={paper.includes(item.type)}
+                      disabled={saving}
+                      aria-label={`${DOCUMENT_LABELS[item.type]}: veio em papel`}
+                      onChange={(event) => {
+                        const marked = event.target.checked;
+                        setPaper((current) => (marked ? [...current, item.type] : current.filter((type) => type !== item.type)));
+                      }}
+                    />
+                    Veio em papel
+                  </label>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+          {missing > 0 ? <p>Você pode receber o veículo mesmo assim; o documento que falta se completa no cadastro.</p> : null}
+          <div className="recepcao__docs-acao">
+            <p>
+              {data.checkedAt ? `Conferido em ${formatDateTime(data.checkedAt)}${data.checkedBy ? ` por ${data.checkedBy}` : ""}.` : "Ainda não conferido."}
+            </p>
+            {canConfirm ? (
+              <Button type="button" variant="secondary" disabled={saving} aria-busy={saving} onClick={() => void confirm(data.version)}>
+                {saving ? "Confirmando…" : "Confirmar conferência"}
+              </Button>
+            ) : null}
+          </div>
+        </>
+      ) : null}
+    </section>
+  );
+}
+
 /** O resumo no topo da seção de vistoria. Existe em remoção (só a orientação) e em recepção; depois da ativação, some. */
 export function RecepcaoPanel({
+  processId,
+  context,
   status,
   reading,
   canInspect,
   canTransition,
   onOpen,
 }: {
+  readonly processId: string;
+  readonly context: ProcessesApiContext;
   readonly status: ImpoundStatus;
   readonly reading: InspectionReading;
   readonly canInspect: boolean;
@@ -161,9 +306,13 @@ export function RecepcaoPanel({
   if (status !== "RECEPTION") return null;
 
   const current = reading.view;
+  const documents = <EntryDocuments key={processId} processId={processId} context={context} canConfirm={canTransition} />;
   if (reading.state !== "read") {
     return (
-      <Card title="Recepção do veículo">{reading.state === "failed" ? <InspectionUnreadable reading={reading} /> : <Skeleton lines={3} />}</Card>
+      <Card title="Recepção do veículo">
+        {reading.state === "failed" ? <InspectionUnreadable reading={reading} /> : <Skeleton lines={3} />}
+        {documents}
+      </Card>
     );
   }
 
@@ -226,6 +375,7 @@ export function RecepcaoPanel({
           </Button>
         ) : null}
       </div>
+      {documents}
     </Card>
   );
 }

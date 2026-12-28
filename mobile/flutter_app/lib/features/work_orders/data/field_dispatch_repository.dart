@@ -431,11 +431,9 @@ class FieldDispatchSyncReplayService {
         await _queue.update(backToPendingSessionExpired(action));
       }
       return done();
-      // dart format off
-    } on ApiSessionChangedError { // sessão trocou: resposta à OS
-      // dart format on
+    } on ApiReplayDeferredError catch (error) {
       for (final action in syncing) {
-        await _queue.update(backToPendingSessionChanged(action));
+        await _queue.update(backToPendingDeferred(action, error));
       }
       return done();
     } on ApiUnauthorizedError {
@@ -467,6 +465,10 @@ class FieldDispatchSyncReplayService {
     final byId = {for (final r in results) r.clientActionId: r};
     for (final action in syncing) {
       final result = byId[action.clientActionId];
+      if (result?.deferredByPersonalData == true) {
+        await _queue.update(action.copyWith(status: SyncStatus.pending));
+        continue;
+      }
       final SyncAction next;
       if (result == null) {
         next = _failed(

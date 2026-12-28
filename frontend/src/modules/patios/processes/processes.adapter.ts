@@ -64,6 +64,8 @@ import type {
   YardTransferOption,
   YardTransferStarted,
   YardTransferView,
+  ReceptionDocuments,
+  ReceptionDocumentType,
 } from "./processes.types";
 import { getVehicleClassLabel } from "../yards/yards.adapter";
 
@@ -346,6 +348,26 @@ export function adaptVerifyResponse(response: unknown): VerifyResult | null {
     headHash: readString(record, ["headHash", "head_hash"]) ?? null,
     brokenAt: readNumber(record, ["brokenAt", "broken_at"]) ?? null,
     checkedAt: readString(record, ["checkedAt", "checked_at"]) ?? new Date().toISOString(),
+  };
+}
+
+export function adaptReceptionDocumentsResponse(response: unknown): ReceptionDocuments | null {
+  const payload = readRecord(response);
+  const record = readRecord(payload?.data) ?? payload;
+  const version = record ? readNumber(record, ["version"]) : undefined;
+  if (!record || version === undefined) return null;
+  const items = (readArray(record.items) ?? []).flatMap((item) => {
+    const entry = readRecord(item);
+    const type = entry?.type;
+    return type === "crlv" || type === "trv" ? [{ type: type as ReceptionDocumentType, present: entry?.present === true }] : [];
+  });
+  return {
+    items,
+    paper: (readArray(record.paper) ?? []).filter((type): type is ReceptionDocumentType => type === "crlv" || type === "trv"),
+    missingCount: items.filter((item) => !item.present).length,
+    version,
+    checkedBy: readString(record, ["checkedBy"]) ?? null,
+    checkedAt: readString(record, ["checkedAt"]) ?? null,
   };
 }
 
