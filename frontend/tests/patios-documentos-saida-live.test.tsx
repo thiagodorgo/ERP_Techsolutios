@@ -938,8 +938,9 @@ test("T-12D-01 mostra a recusa do serviço e mantém a reimpressão por ID", asy
   decodeGate = null;
   const existing = issuedDocument("TRANSPORT_AUTHORIZATION", "doc-guardado", "ANT1G00", "2026-12-10T15:00:00.000Z");
   for (const [reason, notice] of [
-    ["transporter_not_authorized", /Nenhum transportador autorizado ativo/],
-    ["transporter_choice_required", /Há mais de um transportador autorizado ativo/],
+    ["transporter_not_authorized", /Falta um transportador autorizado neste processo/],
+    // B-LEG-M02-12 12d: não é falha, abre a escolha (o dublê desta suíte não serve a lista de pessoas).
+    ["transporter_choice_required", /Escolher o transportador/],
   ] as const) {
     seed(["impound:read", "release:process", "screen:patios:termos:imprimir"]);
     const server: Server = { document: [200], print: [201], list: [200], transportRejection: reason };
