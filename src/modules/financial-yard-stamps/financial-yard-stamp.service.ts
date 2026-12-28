@@ -35,6 +35,7 @@ import {
   type CreateBatchResult,
   type StampActor,
   type StampFamily,
+  type StampItemType,
   type StampRecordRef,
   type StampUsedReason,
   type StoredStampBatch,
@@ -54,23 +55,31 @@ export class FinancialYardStampService {
   // -------------------------------------------------------------------------
   // GET /pending
   // -------------------------------------------------------------------------
-  async listPending(actor: StampActor): Promise<ReadonlyArray<{ readonly origin: string; readonly count: number; readonly amountCents: number }>> {
+  async listPending(
+    actor: StampActor,
+    type?: unknown,
+  ): Promise<ReadonlyArray<{ readonly origin: string; readonly count: number; readonly amountCents: number }>> {
     await this.assertOrganization(actor);
-    const rows = await this.repository.withBudget(actor.tenantId, async (tx) => {
-      return tx.$queryRaw<Array<{ origin: string; count: string; amount_cents: string }>>`
-        SELECT 'title'::text AS origin, COUNT(*)::int AS count, COALESCE(SUM((amount::numeric * 100)::bigint), 0)::bigint AS amount_cents
-        FROM financial_titles
-        WHERE tenant_id = ${actor.tenantId}::uuid AND deleted_at IS NULL AND yard_id IS NULL
-        UNION ALL
-        SELECT 'entry'::text, COUNT(*)::int, COALESCE(SUM((amount::numeric * 100)::bigint), 0)::bigint
-        FROM financial_entries
-        WHERE tenant_id = ${actor.tenantId}::uuid AND deleted_at IS NULL AND yard_id IS NULL
-        UNION ALL
-        SELECT 'cheque'::text, COUNT(*)::int, COALESCE(SUM((amount::numeric * 100)::bigint), 0)::bigint
-        FROM cheques
-        WHERE tenant_id = ${actor.tenantId}::uuid AND deleted_at IS NULL AND yard_id IS NULL
-      `;
-    });
+    if (type !== undefined && type !== "title" && type !== "cheque" && type !== "entry") {
+      throw stampError(400, "invalid_pending_type", "Informe um único tipo: title, cheque ou entry.");
+    }
+    const tables = {
+      title: Prisma.sql`financial_titles`,
+      entry: Prisma.sql`financial_entries`,
+      cheque: Prisma.sql`cheques`,
+    };
+    const types: StampItemType[] = type === undefined ? ["title", "entry", "cheque"] : [type];
+    const aggregates = types.map((recordType) => Prisma.sql`
+      SELECT ${recordType}::text AS origin, COUNT(*)::int AS count,
+             COALESCE(SUM((amount::numeric * 100)::bigint), 0)::bigint AS amount_cents
+      FROM ${tables[recordType]}
+      WHERE tenant_id = ${actor.tenantId}::uuid AND deleted_at IS NULL AND yard_id IS NULL
+    `);
+    const rows = await this.repository.withBudget(actor.tenantId, (tx) =>
+      tx.$queryRaw<Array<{ origin: string; count: string; amount_cents: string }>>(
+        Prisma.join(aggregates, " UNION ALL "),
+      ),
+    );
     return rows.map((row) => ({ origin: row.origin, count: Number(row.count), amountCents: Number(row.amount_cents) }));
   }
 
