@@ -43,5 +43,3 @@ test("as respostas da autoridade saem com private, no-store, inclusive os erros"
     assert.equal(cache, "private, no-store", `Cache-Control ${path}`);
   }
 });
-
-

@@ -219,6 +219,7 @@ test("T-24b ninguém decide sobre pessoa pela leitura crua do alcance", () => {
     "src/modules/field-dispatch/field-dispatch.service.ts", // escolher técnico no despacho, alcance efetivo em lote
     "src/modules/field-location/field-location.service.ts", // consultar posição de operadores, alcance efetivo em lote
     "src/modules/field-ops-realtime/field-ops-realtime.subscriber-filter.ts", // tempo real, alcance efetivo em lote
+    "src/modules/fuel-logs/fuel-log.service.ts", // operador do abastecimento, alcance efetivo em lote
     "src/modules/impound/impound.service.ts", // liberação fora de hora, alcance efetivo em lote
     "src/modules/operator-profiles/operator-profile.service.ts", // ler e editar o perfil de operador de outra pessoa
     "src/modules/operator-profiles/responsible-access.ts", // ler e gerir responsáveis, alcance efetivo em lote
@@ -243,6 +244,7 @@ test("T-24b ninguém decide sobre pessoa pela leitura crua do alcance", () => {
     "src/modules/core-saas/access-scope/user-access-scope.ts", // a definição
     "src/modules/core-saas/access-scope/user-target-reach.ts", // só no modo memória, que não guarda perfil no banco
     "src/modules/core-saas/repositories/user-access-scope.repository.ts", // o leitor
+    "src/modules/core-saas/store/prisma-core-saas.store.ts", // só confere se HÁ alcance gravado antes de promover a administrador
   ]);
   const alvo = semComentario("src/modules/core-saas/access-scope/user-target-reach.ts");
   assert.match(alvo, /const actorScope = await reachOf\(input\.actorUserId, input\.tenantId\);\s*const targetScope = await reachOf\(input\.targetUserId, input\.tenantId\);/, "autor e alvo pela mesma função");

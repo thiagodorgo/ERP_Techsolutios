@@ -22,7 +22,7 @@ export type BillingView = "revenue" | "services";
 
 // Em tela estreita o nome do serviço ganha a linha inteira, e barra e valor vão embaixo; nada sai do cartão.
 const NARROW_CSS = `@media (max-width: 640px) {
-[data-screen="billing-services"] .pat-page-header__lead { min-width: 0; flex-basis: 100%; }
+[data-screen="billing-services"] .pat-page-header > div:first-child { min-width: 0; flex-basis: 100%; }
 [data-screen="billing-services"] .pat-filter-grid { grid-template-columns: minmax(0, 1fr); }
 [data-screen="billing-services"] .pat-ab-detail-grid { grid-template-columns: minmax(0, 1fr) !important; }
 [data-screen="billing-services"] .pat-ab-table th, [data-screen="billing-services"] .pat-ab-row td { padding-inline: 6px; }
