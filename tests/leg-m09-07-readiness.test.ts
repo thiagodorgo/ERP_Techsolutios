@@ -24,6 +24,31 @@ function uniqueExact(actual: string[], wanted: string[]) {
   assert.deepEqual([...actual].sort(), [...wanted].sort(), "conjunto divergente");
 }
 
+// Evidências parciais: não alteram o status das linhas do CSV.
+const cadastroEvidence = [
+  { id: "usuarios-acesso-030", ref: "frontend/tests/reboques.smoke.test.tsx:240", assertion: "assert.match(html, /Novo reboque/)" },
+  { id: "E-049", ref: "tests/leg-m09-03-registry-db.test.ts:183", assertion: 'assert.equal(rawVehicle?.plate, "ABC1D23")' },
+  { id: "usuarios-acesso-031", ref: "tests/leg-m09-03-registry-db.test.ts:271", assertion: "assert.equal(d.userId, undefined)" },
+  { id: "E-035", ref: "tests/leg-m09-03-registry-db.test.ts:272", assertion: "?.user_id, null)" },
+  { id: "usuarios-acesso-018", ref: "tests/leg-m09-03-registry-db.test.ts:426", assertion: 'assert.equal(r1.status, 201' },
+  { id: "E-068", ref: "tests/leg-m09-03-registry-db.test.ts:430", assertion: "assert.equal(r1b.json.data.id, r1.json.data.id" },
+] as const;
+
+function checkCadastroEvidence(entry: { id: string; ref: string; assertion: string }) {
+  assert.ok(rows().some(([id, owner]) => id === entry.id && (owner === "B-LEG-M09-02" || owner === "B-LEG-M09-03")), entry.id);
+  const match = /^(.*):(\d+)$/.exec(entry.ref);
+  assert.ok(match, `${entry.id}: referência inválida`);
+  const line = read(match[1]!)[Number(match[2]) - 1];
+  assert.ok(line?.includes("assert.") && line.includes(entry.assertion), `${entry.id}: asserção ausente em ${entry.ref}`);
+}
+
+test("T-07A-CAD referências nominais resolvem para asserções; referência ausente é recusada", () => {
+  uniqueExact(cadastroEvidence.map(({ id }) => id), ["usuarios-acesso-030", "E-049", "usuarios-acesso-031", "E-035", "usuarios-acesso-018", "E-068"]);
+  for (const entry of cadastroEvidence) checkCadastroEvidence(entry);
+  assert.throws(() => checkCadastroEvidence({ ...cadastroEvidence[0], ref: "tests/inexistente.test.ts:1" }));
+  assert.throws(() => checkCadastroEvidence({ ...cadastroEvidence[0], ref: "tests/leg-m09-03-registry-db.test.ts:174" }), /asserção ausente/);
+});
+
 test("T-07A-01 censo M09 expande 61 linhas-fonte para 151 itens únicos", () => {
   const data = rows(); assert.equal(data.length, 61);
   for (const row of data) {
