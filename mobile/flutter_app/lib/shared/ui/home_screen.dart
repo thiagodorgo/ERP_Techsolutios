@@ -14,9 +14,12 @@ import '../../core/network/connectivity_repository.dart';
 import '../../core/permissions/permission_resolver.dart';
 import '../../core/sync/sync_models.dart';
 import '../../core/sync/unsent_provider.dart';
+import '../../features/checklists/data/checklist_repository.dart';
 import '../../features/expenses/data/expense_repository.dart';
 import '../../features/work_orders/data/work_order_repository.dart';
+import '../../features/work_orders/domain/work_order_conclusion.dart';
 import '../../features/work_orders/domain/work_order_models.dart';
+import '../../features/work_orders/ui/abrir_no_gps_button.dart';
 import '../theme/ps_cores.dart';
 import '../theme/ps_medidas.dart';
 import 'erp_scaffold.dart';
@@ -127,8 +130,26 @@ class _HomeContentState extends ConsumerState<_HomeContent> {
   }
 
   Future<void> _abrirGps(WorkOrder order) async {
-    final destino = NavigationDestination.coletaDe(order);
-    if (!destino.temDestino) return;
+    // FP-3a — na entrega o destino é o pátio, não o local da coleta.
+    var coletaConcluida = false;
+    if (order.checklistId != null &&
+        abrirGpsDaEntrega(order, coletaConcluida: true)) {
+      coletaConcluida = isCollectionChecklistComplete(
+        await ref
+            .read(checklistRepositoryProvider)
+            .getRunsForWorkOrder(order.localId),
+      );
+      if (!mounted) return;
+    }
+    final destino = abrirGpsDaEntrega(order, coletaConcluida: coletaConcluida)
+        ? NavigationDestination.entregaDe(order)
+        : NavigationDestination.coletaDe(order);
+    if (!destino.temDestino) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Sem endereço para abrir no GPS')),
+      );
+      return;
+    }
     final resultado = await ref.read(navigationLauncherProvider).open(destino);
     if (!mounted) return;
     if (resultado == NavigationLaunchResult.noApp) {

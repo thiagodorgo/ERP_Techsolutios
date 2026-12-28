@@ -61,6 +61,7 @@ WorkOrder _os(String id, WorkOrderStatus status, WorkOrderServiceType type) =>
       title: 'Atendimento $id',
       customerName: 'Cliente',
       serviceAddress: 'Rua Um, 1',
+      destinationAddress: 'Pátio, 2',
       status: status,
       priority: WorkOrderPriority.normal,
       syncStatus: SyncStatus.synced,
