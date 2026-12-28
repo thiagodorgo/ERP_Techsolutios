@@ -69,7 +69,10 @@ export async function fetchScopeChoices(): Promise<ReportScopeChoices> {
   const envelope = await fetchScopes() as { readonly data?: { readonly yards?: unknown; readonly authorities?: unknown } } | null;
   const read = (value: unknown) => {
     if (!Array.isArray(value)) throw new Error("invalid_report_scopes_response");
-    return value.flatMap((item: { readonly id?: unknown; readonly label?: unknown } | null) => (typeof item?.id === "string" && typeof item.label === "string" ? [{ id: item.id, label: item.label }] : []));
+    return value.map((item: { readonly id?: unknown; readonly label?: unknown } | null) => {
+      if (typeof item?.id !== "string" || typeof item.label !== "string") throw new Error("invalid_report_scopes_response");
+      return { id: item.id, label: item.label };
+    });
   };
   return { yards: read(envelope?.data?.yards), authorities: read(envelope?.data?.authorities) };
 }

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { all, button, calls, field, json, mount, plain, press, refuse, rows, settle, type, uuid, type Call, type Respond } from "./helpers/finance-live";
+import { all, button, calls, dom, field, json, mount, plain, press, refuse, release as letGo, rows, settle, type, uuid, type Call, type Respond } from "./helpers/finance-live";
 
 // B-LEG-M04-07 (07f) — Remoções e guarda: filtro de órgão e pátio no servidor, por organização.
 const { RemovalsPage } = await import("../src/modules/process-reports/pages/RemovalsPage");
@@ -87,4 +87,88 @@ test("07f a lista de órgãos: falha visível com nova tentativa, e quem não a 
   assert.equal(field(legacy.container, "profileId"), undefined);
   assert.match(plain(legacy.container), /ABC1D23/);
   await legacy.unmount();
+});
+
+const exportButton = (container: Parameters<typeof plain>[0]) => all(container, "button").find((el) => /^\s*Exportar/.test(plain(el)));
+
+test("07f o arquivo pedido numa organização não é entregue depois da troca para outra", async () => {
+  const saved: string[] = [];
+  const url = URL as unknown as { createObjectURL?: unknown; revokeObjectURL?: unknown };
+  const before = { create: url.createObjectURL, revoke: url.revokeObjectURL };
+  url.createObjectURL = () => { saved.push("arquivo"); return "blob:teste"; };
+  url.revokeObjectURL = () => undefined;
+  try {
+    const file = () => new Response("placa", { status: 200, headers: { "content-type": "text/csv" } });
+    let deliver: (response: Response) => void = () => undefined;
+    const ask = async (container: Parameters<typeof plain>[0]) => {
+      await press(exportButton(container));
+      await press(all(container, "button").find((el) => /CSV/.test(plain(el))));
+    };
+    const slow = server((call) => (call.path === "/reports/removals/export" ? new Promise<Response>((resolve) => { deliver = resolve; }) : null));
+    const first = await mount(RemovalsPage, { url: URL_PAGE, permissions: PERMISSIONS, respond: slow });
+    await ask(first.container);
+    await first.unmount();
+    const second = await mount(RemovalsPage, { url: URL_PAGE, permissions: PERMISSIONS, tenantId: "org-outra", respond: slow });
+    await letGo(() => deliver(file()));
+    assert.deepEqual(saved, [], "nada baixa na organização nova");
+    await second.unmount();
+
+    const same = await mount(RemovalsPage, { url: URL_PAGE, permissions: PERMISSIONS, respond: slow });
+    await ask(same.container);
+    await letGo(() => deliver(file()));
+    assert.deepEqual(saved, ["arquivo"], "sem troca, o arquivo é entregue");
+    await same.unmount();
+  } finally {
+    url.createObjectURL = before.create;
+    url.revokeObjectURL = before.revoke;
+  }
+});
+
+test("07f a folha impressa é toda de um recorte só: trocar o pátio no meio cancela a impressão", async () => {
+  let printed = 0;
+  Object.assign(dom.doc.body, { classList: { add: () => undefined, remove: () => undefined } });
+  Object.assign(window, { print: () => (printed += 1), requestAnimationFrame: (run: () => void) => (run(), 1), cancelAnimationFrame: () => undefined });
+  let deliver: (response: Response) => void = () => undefined;
+  const respond = server((call) => {
+    if (call.path !== "/reports/removals") return null;
+    if (call.query.get("limit") === "200") return new Promise<Response>((resolve) => { deliver = resolve; });
+    return call.query.get("yard_id") ? report("PAT1B22", 5) : null;
+  });
+  const { container, unmount } = await mount(RemovalsPage, { url: URL_PAGE, permissions: PERMISSIONS, respond });
+  const sheet = () => all(dom.doc.body, "section").find((el) => /^Prévia de impressão/.test(el.getAttribute("aria-label") ?? ""));
+  const print = () => all(container, "button").find((el) => /^\s*Imprimir/.test(plain(el)));
+  await press(button(container, "Filtrar"));
+  await press(print());
+  await type(field(container, "yardId"), YARD);
+  await letGo(() => deliver(report("ABC1D23", 412)));
+  assert.equal(sheet(), undefined, "as linhas do recorte anterior não viram folha do novo");
+  assert.equal(printed, 0);
+  assert.match(plain(container), /Os filtros mudaram enquanto a impressão era preparada/);
+
+  await press(print());
+  await letGo(() => deliver(report("PAT1B22", 5)));
+  assert.equal(printed, 1);
+  assert.match(plain(sheet()!), /Pátio: Pátio Norte.*PAT1B22.*Total de Veículos: 5/);
+  await unmount();
+});
+
+test("07f mudar o período tira a lista e o total anteriores antes de imprimir", async () => {
+  let hold = false;
+  const respond = server((call) => (call.path === "/reports/removals" && hold ? new Promise<Response>(() => undefined) : null));
+  const { container, unmount } = await mount(RemovalsPage, { url: URL_PAGE, permissions: PERMISSIONS, respond });
+  hold = true;
+  await type(all(container, "select")[0], "7d");
+  assert.equal(rows(container).length, 0);
+  assert.doesNotMatch(plain(total(container)!), /412/);
+  await unmount();
+});
+
+test("07f Exportar exige as duas permissões da rota, e órgão malformado é falha", async () => {
+  const legacy = await mount(RemovalsPage, { url: URL_PAGE, permissions: ["reports:yard_removals", "reports:export"], respond: server() });
+  assert.equal(exportButton(legacy.container), undefined);
+  await legacy.unmount();
+  const odd = await mount(RemovalsPage, { url: URL_PAGE, permissions: PERMISSIONS, respond: server((call) => (call.path === "/reports/scopes" ? json(200, { data: { yards: [], authorities: [{ id: ORGAO }] } }) : null)) });
+  await press(button(odd.container, "Filtrar"));
+  assert.match(plain(odd.container), /Não foi possível carregar os órgãos e os pátios/);
+  await odd.unmount();
 });

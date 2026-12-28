@@ -54,11 +54,20 @@ const IDLE: ReportActionState = { busy: false, error: null };
 export function useReportFileActions(report: ProcessReportKind, filters: ProcessMovementFilters | RemovalFilters) {
   const [exportState, setExportState] = useState<ReportActionState>(IDLE);
   const [printState, setPrintState] = useState<ReportActionState>(IDLE);
-  const [printRows, setPrintRows] = useState<readonly ProcessReportRow[] | null>(null);
+  const [printed, setPrinted] = useState<{ readonly cut: string; readonly rows: readonly ProcessReportRow[] } | null>(null);
+  // O recorte sem a página: é o que o arquivo e a folha dizem no cabeçalho.
+  const cut = JSON.stringify({ ...filters, limit: undefined, offset: undefined });
+  const currentCut = useRef(cut);
+  currentCut.current = cut;
+  // Trocar de organização ou de usuário desmonta a tela: o arquivo pedido antes não é entregue depois.
+  const live = useRef(false);
+  useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
   const runExport = useCallback(async (format: "csv" | "xlsx") => {
     setExportState({ busy: true, error: null });
     try {
-      saveReportFile(await downloadExport(report, filters, format));
+      const file = await downloadExport(report, filters, format);
+      if (!live.current) return;
+      saveReportFile(file);
       setExportState(IDLE);
     } catch (cause) {
       setExportState({ busy: false, error: actionMessage(cause, "Não foi possível gerar o arquivo. Tente de novo.") });
@@ -68,13 +77,15 @@ export function useReportFileActions(report: ProcessReportKind, filters: Process
     setPrintState({ busy: true, error: null });
     try {
       const rows = report === "movements" ? await fetchAllProcessMovements(filters as ProcessMovementFilters) : await fetchAllRemovals(filters as RemovalFilters);
-      setPrintRows(rows);
+      if (currentCut.current !== cut) { setPrintState({ busy: false, error: "Os filtros mudaram enquanto a impressão era preparada. Imprima de novo." }); return; }
+      setPrinted({ cut, rows });
       setPrintState(IDLE);
     } catch (cause) {
       setPrintState({ busy: false, error: actionMessage(cause, "Não foi possível preparar a impressão. Tente de novo.") });
     }
-  }, [filters, report]);
-  const clearPrint = useCallback(() => setPrintRows(null), []);
+  }, [cut, filters, report]);
+  const clearPrint = useCallback(() => setPrinted(null), []);
+  const printRows = printed?.cut === cut ? printed.rows : null;
   return { exportState, runExport, printState, runPrint, printRows, clearPrint };
 }
 

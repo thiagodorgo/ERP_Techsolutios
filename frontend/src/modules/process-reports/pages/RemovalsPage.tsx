@@ -56,7 +56,7 @@ function Removals() {
   const [offset, setOffset] = useState(0);
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const filters = useMemo(() => ({ from: period.from, to: period.to, dateType: period.dateType, ...scope, limit: 50, offset }), [offset, period, scope]);
-  const model = useRemovals(filters, JSON.stringify(scope));
+  const model = useRemovals(filters, JSON.stringify([period, scope]));
   const actions = useReportFileActions("removals", filters);
   const data = model.data ?? EMPTY;
   const onPrintDone = useCallback(() => actions.clearPrint(), [actions.clearPrint]);
@@ -98,7 +98,7 @@ export function RemovalsContent(props: {
       <PeriodSelect period={props.period} onPeriod={props.onPeriod} onCustom={props.onToggleFilters} />
       <FiltersButton open={Boolean(props.filtersOpen)} onToggle={props.onToggleFilters} />
       <ColumnSelector options={all.map((column) => ({ key: column.key, label: column.header, locked: column.key === "plate" }))} visible={visible} onToggle={(key) => setVisible((current) => current.includes(key) ? current.filter((item) => item !== key) : [...current, key])} />
-      {canExportProcessReport(props.permissions) ? <ExportButton total={props.data.totalVehicles} status={props.status} state={props.exportState ?? IDLE} onExport={props.onExport} /> : null}
+      {canExportProcessReport(props.permissions) && props.permissions.includes("reports:read") ? <ExportButton total={props.data.totalVehicles} status={props.status} state={props.exportState ?? IDLE} onExport={props.onExport} /> : null}
       <PrintButton total={props.data.totalVehicles} status={props.status} state={props.printState ?? IDLE} onPrint={props.onPrint} />
     </div>
   );
