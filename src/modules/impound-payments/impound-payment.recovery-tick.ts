@@ -26,6 +26,12 @@ async function recoverClaim(deps: PatioRecoveryTickDeps, claim: RecoveryClaim, d
   const through = claim.scan?.through ?? deps.now();
   const from = claim.scan?.from ?? new Date(Math.max(+claim.createdAt, +through - RECOVERY_WINDOW_MS));
   let after = claim.scan?.cursor ?? null;
+  let checkpoint = claim.scan ?? undefined;
+  const retry = (retryAfterMs?: number) => deps.repo.finish(claim, {
+    kind: "retry",
+    ...(retryAfterMs === undefined ? {} : { retryAfterMs }),
+    ...(checkpoint ? { scan: checkpoint } : {}),
+  });
   let pending = false;
   let confirmed = false;
 
@@ -56,27 +62,28 @@ async function recoverClaim(deps: PatioRecoveryTickDeps, claim: RecoveryClaim, d
       const intent = await deps.readIntent(claim);
       if (outOfTime()) return release();
       // A página com evento não comprovado deve poder ser relida integralmente.
-      if (ingested.length !== ordered.length || !intent) break;
+      if (ingested.length !== ordered.length || !intent) return retry();
 
       if (!page.nextCursor) {
-        if (confirmed && !pending && intent.status === "settled") {
+        if ((confirmed || claim.scan) && !pending && intent.status === "settled") {
           if (intent.feeConfirmed) return deps.repo.finish(claim, { kind: "close" });
           // O próprio F1a volta a selecionar pela prova do ato se faltar a tarifa.
-          return release();
+          return deps.repo.finish(claim, { kind: "handoff" });
         }
         break;
       }
 
       const scan = { cursor: page.nextCursor, from, through };
       if (!await deps.repo.checkpointPage(claim, scan, after)) return false;
+      checkpoint = scan;
       after = scan.cursor;
       if (pageNumber === RECOVERY_PAGES_PER_CLAIM) return deps.repo.finish(claim, { kind: "page", scan });
     }
   } catch (error) {
     if (error instanceof ProviderRateLimitedError) {
-      return deps.repo.finish(claim, { kind: "retry", retryAfterMs: error.retryAfterMs });
+      return retry(error.retryAfterMs);
     }
-    await deps.repo.finish(claim, { kind: "retry" });
+    await retry();
     throw error;
   }
 
@@ -89,9 +96,26 @@ async function recoverClaim(deps: PatioRecoveryTickDeps, claim: RecoveryClaim, d
 export async function runPatioRecoveryTick(deps: PatioRecoveryTickDeps, tenantIds: readonly string[], tenantCursor?: string) {
   const deadline = +deps.now() + RECOVERY_TICK_BUDGET_MS;
   const ordered = [...new Set(tenantIds)].sort();
-  const first = tenantCursor === undefined ? 0 : ordered.findIndex(tenantId => tenantId > tenantCursor);
-  const tenants = [...ordered.slice(Math.max(first, 0)), ...ordered.slice(0, Math.max(first, 0))];
   const failures: Array<{ tenantId: string; error: unknown }> = [];
+  let first = tenantCursor === undefined ? 0 : Math.max(0, ordered.findIndex(tenantId => tenantId > tenantCursor));
+  if (tenantCursor === undefined && deps.repo.oldestDue) {
+    let oldest = Infinity;
+    // Reserve a maior parte da primeira rodada para consumir as próprias referências.
+    const discoveryDeadline = deadline - RECOVERY_TICK_BUDGET_MS * 0.9;
+    for (const [index, tenantId] of ordered.entries()) {
+      if (+deps.now() >= discoveryDeadline) break;
+      try {
+        const dueAt = await deps.repo.oldestDue(tenantId);
+        if (dueAt && +dueAt < oldest) {
+          oldest = +dueAt;
+          first = index;
+        }
+      } catch (error) {
+        failures.push({ tenantId, error });
+      }
+    }
+  }
+  const tenants = [...ordered.slice(first), ...ordered.slice(0, first)];
   let lastVisited = tenantCursor;
   let claims = 0;
   for (const tenantId of tenants) {

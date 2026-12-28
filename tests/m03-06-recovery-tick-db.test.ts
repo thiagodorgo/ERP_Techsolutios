@@ -253,7 +253,7 @@ async function exercisePostgresTick(t: TestContext, partial: boolean) {
   assert.deepEqual(poll?.failures, []);
   assert.equal(poll?.outcomes.settled, partial ? undefined : 2);
   assert.deepEqual(scheduled, [{
-    name: "billing.poll-pending", payload: { patioTenantCursor: [f.tenant, otherTenant.tenant].sort().at(-1) },
+    name: "billing.poll-pending", payload: { patioTenantCursor: otherTenant.tenant },
   }]);
   assert.deepEqual(pageQueries.map(q => q.get("starting_after")), [null, otherId]);
   assert.deepEqual(pageQueries.map(q => q.get("created[lte]")), [String(seconds(started)), String(seconds(started))]);
@@ -344,6 +344,26 @@ async function exercisePostgresTick(t: TestContext, partial: boolean) {
   assert.deepEqual(enqueued, []);
   assert.deepEqual(await events.find("stripe", lateEvent.id), original);
   assert.deepEqual(await read(), before);
+
+  if (!partial) {
+    // Estado durável deixado por uma rodada que esgotou a cota de páginas depois de confirmar a baixa.
+    const restored = await withTenantRls(db, f.tenant, tx => tx.impoundPaymentRef.updateMany({
+      where: { tenant_id: f.tenant, intent_id: f.intent.id },
+      data: {
+        recovery_closed_at: null, next_check_at: now, recovery_cursor: otherId,
+        recovery_scan_target: f.pi, recovery_scan_from: created, recovery_scan_through: started,
+      },
+    }));
+    assert.equal(restored.count, 1);
+    await handler({ patioTenantCursor: poll?.patioTenantCursor }, {} as never);
+    assert.deepEqual(poll?.failures, []);
+    assert.equal(poll?.outcomes.no_op, 2);
+    assert.deepEqual(pageQueries.map(q => q.get("starting_after")), [null, otherId, otherId]);
+    const resumed = await db.impoundPaymentRef.findFirstOrThrow({ where: { tenant_id: f.tenant, intent_id: f.intent.id } });
+    assert.deepEqual(resumed.recovery_closed_at, now);
+    assert.equal(resumed.recovery_cursor, null);
+    assert.deepEqual(await read(), before);
+  }
 }
 
 test("T-1/T-2 · despacho F1a, tick paginado, ON-1 e webhook assinado tardio no PostgreSQL", { timeout: 900_000 }, t =>

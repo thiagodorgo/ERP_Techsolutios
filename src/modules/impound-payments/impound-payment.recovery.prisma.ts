@@ -32,7 +32,8 @@ type RecoveryRow = {
   payment_group_connection_id: string | null;
 };
 
-function selectEligible(tenantId: string, now: Date, rearm: boolean, limit: number) {
+function selectEligible(tenantId: string, now: Date, rearm: boolean, limit: number, lock = true) {
+  const resource = Prisma.sql`COALESCE(NULLIF(i.external_charge_id, ''), l.resource_id, r.external_charge_id)`;
   const due = rearm
     ? Prisma.sql`r.next_check_at IS NULL AND r.recovery_rearmed_at IS NULL`
     : Prisma.sql`r.next_check_at <= ${now}`;
@@ -97,12 +98,13 @@ function selectEligible(tenantId: string, now: Date, rearm: boolean, limit: numb
        AND r.recovery_closed_at IS NULL AND r.recovery_review_reason IS NULL
        AND (r.recovery_claim_until IS NULL OR r.recovery_claim_until <= ${now})
        AND ${due}
-       AND (COALESCE(NULLIF(i.external_charge_id, ''), l.resource_id, r.external_charge_id) ~ '^(pi|cs)_[A-Za-z0-9_]+$')
+       AND (${resource} ~ '^(pi|cs)_[A-Za-z0-9_]+$')
        AND (i.status IN (${Prisma.join(RECOVERY_WATCHABLE_STATUSES)})
+            OR (i.status = 'settled' AND r.recovery_cursor IS NOT NULL AND r.recovery_scan_target = ${resource})
             OR repair.settlement_id IS NOT NULL)
      ORDER BY r.next_check_at, r.intent_id
      LIMIT ${limit}
-     FOR UPDATE OF r SKIP LOCKED
+     ${lock ? Prisma.sql`FOR UPDATE OF r SKIP LOCKED` : Prisma.empty}
   `;
 }
 
@@ -112,6 +114,14 @@ function scanTarget(candidate: Pick<RecoveryClaim, "resourceId"> & { providerCha
 
 export class PrismaImpoundPaymentRecoveryRepository implements RecoveryRepository {
   constructor(private readonly db: PrismaClient, private readonly clock: () => Date = () => new Date()) {}
+
+  oldestDue(tenantId: string): Promise<Date | null> {
+    const now = this.clock();
+    return withTenantRls(this.db, tenantId, async tx => {
+      const [row] = await tx.$queryRaw<RecoveryRow[]>(selectEligible(tenantId, now, false, 1, false));
+      return row?.next_check_at ?? null;
+    });
+  }
 
   rearm(tenantId: string): Promise<number> {
     const now = this.clock();
@@ -136,6 +146,7 @@ export class PrismaImpoundPaymentRecoveryRepository implements RecoveryRepositor
       const candidate = recoveryCandidate({
         status: row.status, nextCheckAt: row.next_check_at,
         intentChargeId: row.intent_charge_id, ledgerChargeId: row.ledger_charge_id, refChargeId: row.ref_charge_id, repair,
+        scanTarget: row.recovery_cursor ? row.recovery_scan_target : null,
       }, now);
       if (!candidate) return null;
 
@@ -193,9 +204,10 @@ export class PrismaImpoundPaymentRecoveryRepository implements RecoveryRepositor
   finish(claim: RecoveryClaim, outcome: RecoveryOutcome): Promise<boolean> {
     const now = this.clock();
     const next = recoverySchedule(outcome, claim.attempts, now, claim.watchUntil);
-    const checkpointed = outcome.kind === "page" ? Prisma.sql`
-      AND recovery_cursor = ${outcome.scan.cursor} AND recovery_scan_target = ${scanTarget(claim)}
-      AND recovery_scan_from = ${outcome.scan.from} AND recovery_scan_through = ${outcome.scan.through}
+    const scan = "scan" in outcome ? outcome.scan : undefined;
+    const checkpointed = scan ? Prisma.sql`
+      AND recovery_cursor = ${scan.cursor} AND recovery_scan_target = ${scanTarget(claim)}
+      AND recovery_scan_from = ${scan.from} AND recovery_scan_through = ${scan.through}
     ` : Prisma.empty;
     const change = outcome.kind === "release"
       ? Prisma.empty

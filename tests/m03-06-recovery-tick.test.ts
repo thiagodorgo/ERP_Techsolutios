@@ -3,7 +3,7 @@ import test from "node:test";
 
 import { runPatioRecoveryTick, type PatioRecoveryTickDeps } from "../src/modules/impound-payments/impound-payment.recovery-tick.js";
 import {
-  RECOVERY_PER_TENANT, RECOVERY_PER_TICK, RECOVERY_TICK_BUDGET_MS, RECOVERY_WINDOW_MS, recoverySchedule,
+  RECOVERY_PER_TENANT, RECOVERY_PER_TICK, RECOVERY_TICK_BUDGET_MS, RECOVERY_WINDOW_MS, recoveryCandidate, recoverySchedule,
   type RecoveryClaim, type RecoveryOutcome, type RecoveryScan,
 } from "../src/modules/impound-payments/impound-payment.recovery.js";
 import { ProviderRateLimitedError } from "../src/modules/subscription-billing/providers/http/billing-errors.js";
@@ -198,4 +198,40 @@ test("E2/E3 · handler carrega cursor e mantém as outras pernas com falha do p�
   assert.deepEqual(f.visits, ["b"]);
   assert.deepEqual(round?.failures, [{ tenantId: "b", code: "patio_test_offline" }]);
   assert.deepEqual(scheduled, [{ patioTenantCursor: "b" }]);
+});
+
+test("CA-5 · cursor A já persistido retoma após baixa e tem prioridade sobre a tarifa B", () => {
+  const stamp = new Date("2027-02-02T12:00:00Z");
+  const repair = { settlementId: "act", providerChargeId: "ch_example", providerIntentId: "pi_example", provedAt: stamp };
+  const settled = {
+    status: "settled", intentChargeId: "pi_example", nextCheckAt: stamp, repair,
+  };
+  assert.deepEqual(recoveryCandidate({ ...settled, scanTarget: "pi_example" }, stamp), { kind: "A", resourceId: "pi_example" });
+  assert.deepEqual(recoveryCandidate({ ...settled, scanTarget: "pi_example:ch_example" }, stamp),
+    { kind: "B", resourceId: "pi_example", ...repair });
+  assert.deepEqual(recoveryCandidate({ ...settled, scanTarget: "pi_older" }, stamp),
+    { kind: "B", resourceId: "pi_example", ...repair });
+});
+
+test("CA-5 · arranque pelo prazo mais antigo e retomada do cursor A após 429", async () => {
+  const scan = { cursor: "evt_cursor", from: candidate("b", "b").createdAt, through: start };
+  const f = fixture([candidate("a", "a"), { ...candidate("b", "b"), scan }]);
+  const deps: PatioRecoveryTickDeps = {
+    ...f.deps,
+    repo: {
+      ...f.deps.repo,
+      async oldestDue(tenant) { return tenant === "b" ? new Date(+start - minute) : start; },
+    },
+    async listEvents(input) {
+      if (input.externalReference === "patio:b") {
+        assert.equal(input.cursor, scan.cursor);
+        throw new ProviderRateLimitedError(30 * minute);
+      }
+      return { events: [] };
+    },
+  };
+  await runPatioRecoveryTick(deps, ["a", "b"]);
+  assert.deepEqual(f.visits, ["b", "a"]);
+  assert.deepEqual(f.finishes[0], ["b", { kind: "retry", retryAfterMs: 30 * minute, scan }]);
+  assert.deepEqual(f.rows[1]?.scan, scan);
 });

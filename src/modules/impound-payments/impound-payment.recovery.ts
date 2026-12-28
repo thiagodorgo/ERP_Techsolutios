@@ -27,6 +27,7 @@ type SelectionInput = Readonly<{
   intentChargeId?: string | null;
   ledgerChargeId?: string | null;
   refChargeId?: string | null;
+  scanTarget?: string | null;
   repair?: RecoveryRepair;
 }>;
 
@@ -34,7 +35,10 @@ export function recoveryCandidate(input: SelectionInput, now: Date): RecoveryCan
   if (input.closedAt || (input.nextCheckAt && !(input.nextCheckAt <= now))) return null;
   const resourceId = input.intentChargeId || input.ledgerChargeId || input.refChargeId;
   if (!resourceId || !/^(pi|cs)_[A-Za-z0-9_]+$/.test(resourceId)) return null;
-  if (input.status === "settled" && input.repair) return { kind: "B", resourceId, ...input.repair };
+  if (input.status === "settled") {
+    if (input.scanTarget === resourceId) return { kind: "A", resourceId };
+    if (input.repair) return { kind: "B", resourceId, ...input.repair };
+  }
   return RECOVERY_WATCHABLE_STATUSES.includes(input.status) ? { kind: "A", resourceId } : null;
 }
 
@@ -58,13 +62,16 @@ export type RecoveryClaim = RecoveryCandidate & Readonly<{
 export type RecoveryReviewReason = "event_unproven" | "event_outside_retention" | "fee_incomplete";
 
 export type RecoveryOutcome =
-  | Readonly<{ kind: "retry"; retryAfterMs?: number }>
+  | Readonly<{ kind: "retry"; retryAfterMs?: number; scan?: RecoveryScan }>
   | Readonly<{ kind: "page"; scan: RecoveryScan }>
   | Readonly<{ kind: "close" }>
   | Readonly<{ kind: "review"; reason: RecoveryReviewReason }>
+  | Readonly<{ kind: "handoff" }>
   | Readonly<{ kind: "release" }>;
 
 export interface RecoveryRepository {
+  /** Menor prazo já vencido para iniciar a rotação sem tomar posse. */
+  oldestDue?(tenantId: string): Promise<Date | null>;
   /** Lote por organização. Só referências elegíveis sem data recebem o rearme inicial. */
   rearm(tenantId: string): Promise<number>;
   /** Posse de uma referência vencida em ordem de prazo/ID. A transação termina antes de qualquer chamada externa. */
@@ -79,6 +86,7 @@ export function recoverySchedule(outcome: RecoveryOutcome, attempts: number, now
   const empty = { attempts, nextCheckAt: null, scan: null, closedAt: null, reviewReason: null };
   switch (outcome.kind) {
     case "release": return empty;
+    case "handoff": return { ...empty, nextCheckAt: now };
     case "page": return { ...empty, scan: outcome.scan, nextCheckAt: new Date(+now + RETRY_MINUTES[0] * 60_000) };
     case "close": return { ...empty, closedAt: now };
     case "review": return { ...empty, closedAt: now, reviewReason: outcome.reason };
@@ -88,7 +96,7 @@ export function recoverySchedule(outcome: RecoveryOutcome, attempts: number, now
       const after = outcome.retryAfterMs ?? 0;
       const retryAfter = Number.isFinite(after) && after > 0 ? after : 0;
       const next = Math.max(Math.min(+now + backoff, +watchUntil), +now + retryAfter);
-      return { ...empty, attempts: attempts + 1, nextCheckAt: new Date(next) };
+      return { ...empty, attempts: attempts + 1, nextCheckAt: new Date(next), scan: outcome.scan ?? null };
     }
   }
 }
