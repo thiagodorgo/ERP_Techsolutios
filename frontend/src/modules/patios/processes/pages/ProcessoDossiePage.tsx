@@ -70,6 +70,12 @@ type ReceptionWindow = { readonly target: ReceptionTarget; readonly processId: s
 type MoveState = { readonly kind: "allocate" } | { readonly kind: "move"; readonly fromSpotId: string } | { readonly kind: "vacate"; readonly spotId: string; readonly spotCode: string } | null;
 
 export function ProcessoDossiePage() {
+  const { permissions } = usePermissions();
+  if (!permissions.includes("impound:read")) return <p>Acesso não permitido.</p>;
+  return <ProcessoDossiePageContent />;
+}
+
+function ProcessoDossiePageContent() {
   const { processId } = useParams<{ processId: string }>();
   const { can, permissions } = usePermissions();
   const { appearance } = useScreenAppearance("processo-dossie");

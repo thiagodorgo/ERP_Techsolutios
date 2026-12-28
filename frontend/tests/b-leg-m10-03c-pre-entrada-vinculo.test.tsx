@@ -416,3 +416,10 @@ for (const allowed of [false, true]) {
     } finally { await m.unmount(); }
   });
 }
+test("ficha: plataforma sem impound:read não consulta processo", async () => {
+  reset();
+  const m = await mountPage(PATH, ["platform:tenants:read", "impound:update"]);
+  try {
+    assert.equal(calls.some((call) => call.path === `/impound-processes/${PID}`), false);
+  } finally { await m.unmount(); }
+});
