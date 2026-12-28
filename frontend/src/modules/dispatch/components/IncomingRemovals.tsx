@@ -103,7 +103,7 @@ export function IncomingRemovals() {
         </div>
       ) : null}
       {denied ? null : (
-        <div className="pat-kpi-row pat-kpi-row--4" aria-live="polite">
+        <div className="pat-kpi-row pat-kpi-row--4 pat-kpi-row--patios" aria-live="polite">
           {BLOCKS.map((block) => {
             const value = !known ? null : block.key === null ? total : whole ? items.filter(block.match).length : null;
             return (

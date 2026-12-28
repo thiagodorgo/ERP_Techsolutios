@@ -95,7 +95,7 @@ export function PlatformOverviewView({ data, onRefresh }: { data: PlatformOvervi
       {data.stale ? <StaleDataBanner lastUpdatedAt={null} onRetry={() => onRefresh?.()} /> : null}
 
       {/* KPIs REAIS + SELO HONESTO (receita/uptime omitidos por não terem fonte — D-007) */}
-      <div className="pat-kpi-row pat-kpi-row--4">
+      <div className="pat-kpi-row pat-kpi-row--4 pat-kpi-row--patios">
         <KpiStatCard
           icon={Building2}
           iconBg={tint("--color-status-info")}
@@ -161,7 +161,7 @@ export function PlatformOverviewView({ data, onRefresh }: { data: PlatformOvervi
                   open(org.id);
                 }
               }}
-              style={{ gridTemplateColumns: ORG_COLUMNS, padding: "10px 18px", cursor: isSystemOrg ? "default" : "pointer" }}
+              style={{ gridTemplateColumns: ORG_COLUMNS, padding: "9px 18px", cursor: isSystemOrg ? "default" : "pointer" }}
             >
               <span title={org.name} style={{ fontSize: 13.5, fontWeight: 700, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
                 {org.name}

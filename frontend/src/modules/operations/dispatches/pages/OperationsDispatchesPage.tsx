@@ -182,7 +182,7 @@ function DispatchesScreen() {
         />
       ) : (
         <>
-          <div className="pat-kpi-row pat-kpi-row--4" aria-live="polite">
+          <div className="pat-kpi-row pat-kpi-row--4 pat-kpi-row--patios" aria-live="polite">
             {CARDS.map((card) => {
               const pressed = group === card.group;
               return (

@@ -191,7 +191,7 @@ export function PlatformTenantDetailView({ detail, usage = null, organization, p
             {detail.users.map((user) => {
               const userStatus = userStatusView(user.status);
               return (
-                <div key={user.email} className="pat-table__row" style={{ gridTemplateColumns: USER_COLUMNS }}>
+                <div key={user.email} className="pat-table__row" style={{ gridTemplateColumns: USER_COLUMNS, paddingBlock: 4 }}>
                   <div style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0 }}>
                     <InitialsAvatar name={user.name} />
                     <div style={{ minWidth: 0 }}>
