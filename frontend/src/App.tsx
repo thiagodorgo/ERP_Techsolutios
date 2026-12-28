@@ -15,6 +15,7 @@ import { ChecklistRuntimePage } from "./modules/checklists/pages/ChecklistRuntim
 import { ChecklistRunsPage } from "./modules/checklists/pages/ChecklistRunsPage";
 import { TenantChecklistsPage } from "./modules/checklists/pages/TenantChecklistsPage";
 import { NotificationsPage } from "./modules/notifications/pages/NotificationsPage";
+import { QrLabelResolvePage } from "./modules/patios/processes/qr-label/QrLabelResolvePage";
 import { TenantSettingsPage } from "./modules/settings/pages/TenantSettingsPage";
 import { AccountLinkPage } from "./pages/AccountLinkPage";
 import { ChangePasswordPage } from "./pages/ChangePasswordPage";
@@ -650,6 +651,14 @@ export function App() {
               element={
                 <PermissionGuard permissions={["impound:read"]}>
                   <ConferenciaVistoriasPage />
+                </PermissionGuard>
+              }
+            />
+            <Route
+              path="/patios/processos/qr/:code"
+              element={
+                <PermissionGuard permissions={["impound:read"]}>
+                  <QrLabelResolvePage />
                 </PermissionGuard>
               }
             />
