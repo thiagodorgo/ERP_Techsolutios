@@ -430,7 +430,7 @@ test("T-13: lookup e dossie publicos rotulam TRANSFERRED_OUT sem expor o ato pri
     assert.equal(found.data.process.statusLabel, "Transferido");
     assert.deepEqual(
       Object.keys(found.data.process).sort(),
-      ["enteredAt", "statusLabel", "status", "totalDueLabel", "yardPublicAddress", "yardPublicName"].sort(),
+      ["enteredAt", "ownerNameMasked", "statusLabel", "status", "totalDueLabel", "yardPublicAddress", "yardPublicName"].sort(),
     );
 
     const dossierResponse = await fetch(`${baseUrl}/portal/v1/owner/dossier`, {
@@ -474,7 +474,7 @@ test("T-13: lookup e dossie publicos rotulam RELEASED_BY_COURT sem expor o ato j
     assert.equal(found.data.process.statusLabel, "Ordem judicial");
     assert.deepEqual(
       Object.keys(found.data.process).sort(),
-      ["enteredAt", "statusLabel", "status", "totalDueLabel", "yardPublicAddress", "yardPublicName"].sort(),
+      ["enteredAt", "ownerNameMasked", "statusLabel", "status", "totalDueLabel", "yardPublicAddress", "yardPublicName"].sort(),
     );
 
     const dossierResponse = await fetch(`${baseUrl}/portal/v1/owner/dossier`, {
