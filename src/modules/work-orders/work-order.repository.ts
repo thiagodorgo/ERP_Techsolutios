@@ -156,6 +156,20 @@ export type CreateWorkOrderEventInput = {
   readonly metadata?: Record<string, unknown>;
 };
 
+// O CAS determina a origem do evento, inclusive na segunda tentativa após releitura.
+export function completionEventInput(input: ChangeWorkOrderStatusInput): CreateWorkOrderEventInput {
+  return {
+    tenantId: input.tenantId,
+    workOrderId: input.workOrderId,
+    eventType: "work_order_completed",
+    fromStatus: input.expectedStatus,
+    toStatus: "completed",
+    actorUserId: input.actorUserId,
+    message: input.message,
+    metadata: { cancellationReason: input.cancellationReason },
+  };
+}
+
 export class InMemoryWorkOrderRepository implements WorkOrderRepository {
   // B-APROVACOES-DURAVEIS (plano §3.6) — o armazém de aprovações em que a conclusão grava o pedido: por padrão, o MESMO
   // que o serviço de aprovações em memória lê.
@@ -531,9 +545,10 @@ export class InMemoryWorkOrderRepository implements WorkOrderRepository {
     let pedido: Promise<unknown> | undefined;
     if (input.approvalRequest) pedido = this.approvals.request(completionApprovalRequestInput(input, input.approvalRequest)); // B-APROV:pedido-na-unidade-memoria
     this.workOrders.set(updated.id, updated);
-    if (pedido) {
+    if (pedido || input.status === "completed") {
       try {
-        await pedido;
+        if (pedido) await pedido;
+        if (input.status === "completed") await this.createEvent(completionEventInput(input));
       } catch (error) {
         // Tudo ou nada também na memória: sem o pedido, a OS volta ao que era.
         this.workOrders.set(current.id, current);

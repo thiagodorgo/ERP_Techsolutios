@@ -108,6 +108,50 @@ if (!connectionString) {
     resetMobileWorkOrderSyncRuntimeForTests();
   }
 
+  test("FP-5a G1: falha do evento no lote desfaz a conclusão e o reenvio entrega uma única vez", async () => {
+    const org = await newOrg("g1");
+    const os = await order(org, org.north);
+    const processId = await custody(org, org.north, os, "ENT5A05");
+    const action = {
+      client_action_id: randomUUID(),
+      type: "work_order.status_change",
+      payload: { work_order_id: os, status: "completed" },
+    };
+    const { admin } = await harness();
+    const events = () => admin.workOrderEvent.count({ where: { work_order_id: os, event_type: "work_order_completed" } });
+    const before = await mark(os);
+    const { PrismaWorkOrderRepository } = await import("../src/modules/work-orders/work-order-prisma.repository.js");
+    const original = PrismaWorkOrderRepository.prototype.createEvent;
+    let attempts = 0;
+    PrismaWorkOrderRepository.prototype.createEvent = async function (input) {
+      if (input.workOrderId === os && input.eventType === "work_order_completed") {
+        attempts++;
+        throw new Error("G1: falha ao gravar o evento de conclusão");
+      }
+      return original.call(this, input);
+    };
+    try {
+      const result = await send(org.token, action);
+      assert.equal(attempts, 1, JSON.stringify(result));
+      assert.equal(result.summary.rejected, 1);
+      assert.equal(result.rejected[0].error.reason, "invalid_action");
+      assert.deepEqual({ order: await mark(os), queue: await queue(org.token), events: await events() },
+        { order: before, queue: [], events: 0 });
+    } finally {
+      PrismaWorkOrderRepository.prototype.createEvent = original;
+    }
+
+    assert.equal((await send(org.token, action)).summary.accepted, 1);
+    const completed = await mark(os);
+    assert.equal(completed.status, "completed");
+    assert.equal(completed.completed_by, org.userId);
+    assert.ok(completed.completed_at);
+    assert.equal((await send(org.token, action)).summary.already_applied, 1);
+    assert.deepEqual(await mark(os), completed);
+    assert.equal(await events(), 1);
+    assert.deepEqual((await queue(org.token)).map(row => row.id), [processId]);
+  });
+
   test("FP-5a DB1: concluir no app põe o carro na fila com hora e entregador; reenvio não remarca; a diária não começa", async () => {
     const org = await newOrg("db1");
     const os = await order(org, org.north);

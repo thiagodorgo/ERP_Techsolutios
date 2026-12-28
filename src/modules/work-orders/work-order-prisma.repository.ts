@@ -68,6 +68,7 @@ import {
 import { PrismaApprovalRepository } from "./approval-prisma.repository.js";
 import { assertApprovalRequestOnlyOnCompletion, completionApprovalRequestInput, type ApprovalRepository } from "./approval.repository.js";
 import {
+  completionEventInput,
   duplicateWorkOrderError,
   formatWorkOrderCode,
   nextWorkOrderCursor,
@@ -707,6 +708,11 @@ export class PrismaWorkOrderRepository implements WorkOrderRepository {
     if (updated[0] && input.approvalRequest) {
       if (!this.approvals) throw new Error("The approval repository is required to complete a work order.");
       await this.approvals.request(completionApprovalRequestInput(input, input.approvalRequest)); // B-APROV:pedido-na-unidade
+    }
+
+    // A fila do pátio só pode enxergar a entrega se o evento também foi gravado neste tx.
+    if (updated[0] && input.status === "completed") {
+      await this.createEvent(completionEventInput(input));
     }
 
     return updated[0] ? mapWorkOrderRecord(updated[0]) : undefined;

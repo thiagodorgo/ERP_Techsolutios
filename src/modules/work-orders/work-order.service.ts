@@ -2166,20 +2166,23 @@ export class WorkOrderService {
     }
     const message = write.message;
 
-    await this.repository.createEvent({
-      tenantId: actor.tenantId,
-      workOrderId: updated.id,
-      eventType: statusEventType(nextStatus),
-      fromStatus,
-      toStatus: nextStatus,
-      actorUserId: actor.userId,
-      message,
-      metadata: {
-        cancellationReason,
-        // §2.8 — só o MODO do veredito; os dígitos e a placa nunca entram no evento.
-        ...(checkin ? { checkin: checkin.mode } : {}),
-      },
-    });
+    // A conclusão já gravou o evento na transação do status e do pedido de aprovação.
+    if (nextStatus !== "completed") {
+      await this.repository.createEvent({
+        tenantId: actor.tenantId,
+        workOrderId: updated.id,
+        eventType: statusEventType(nextStatus),
+        fromStatus,
+        toStatus: nextStatus,
+        actorUserId: actor.userId,
+        message,
+        metadata: {
+          cancellationReason,
+          // §2.8 — só o MODO do veredito; os dígitos e a placa nunca entram no evento.
+          ...(checkin ? { checkin: checkin.mode } : {}),
+        },
+      });
+    }
 
     await publishDomainEvent(
       "work_order.status_changed",
