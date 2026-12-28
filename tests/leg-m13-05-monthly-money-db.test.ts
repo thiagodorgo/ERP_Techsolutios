@@ -388,10 +388,31 @@ test("G2-mem · T-MO-07: uma decisão de acervo alimenta linha, rodapé e cobert
     id, process_id: processId, paid_at: paidAt, amount: entry(id, cents).amount,
     entry: entry(`entry-${id}`, cents), reversal: reversed ? { occurred_at: nov15 } : null,
   });
-  const cases = [
+  type Fixture = {
+    name: string; cents: bigint; live: bigint; partial: boolean;
+    map?: string[]; later?: boolean; counted?: bigint; allocations?: bigint[]; noDate?: boolean;
+    noIdentity?: boolean; reversed?: boolean; otherDocument?: boolean; secondCounter?: boolean;
+    repeatedAllocation?: boolean; inconsistentAct?: boolean;
+    otherRelation?: "1:1" | "1:N"; otherOnlineDocuments?: "act" | "allocations";
+  };
+  const cases: Fixture[] = [
     { name: "mesma baixa por de-para em outra competência", cents: 10_000n, map: ["entry-balcao"], live: 0n, partial: false },
     { name: "candidato de outra competência sem de-para", cents: 10_000n, later: true, live: 0n, partial: true },
-    { name: "distinta comprovada", cents: 3_000n, live: 10_000n, counted: 3_000n, partial: false },
+    { name: "distinta comprovada, de mesmo valor", cents: 10_000n, live: 10_000n, counted: 10_000n, partial: false, otherDocument: true },
+    { name: "distinta por vínculos de todas as alocações, mesmo com valor coincidente",
+      cents: 4_000n, allocations: [4_000n, 6_000n], live: 10_000n, counted: 4_000n, partial: false,
+      otherOnlineDocuments: "allocations" },
+    { name: "de-para do ato inteiro não identifica suas parcelas",
+      cents: 4_000n, allocations: [4_000n, 6_000n], live: 10_000n, partial: true,
+      otherOnlineDocuments: "act" },
+    { name: "um de-para não prova distinção perante outra baixa viva", cents: 3_000n, live: 20_000n, partial: true, otherDocument: true, secondCounter: true },
+    { name: "sem de-para, valor diferente também é ambíguo", cents: 3_000n, live: 10_000n, partial: true },
+    { name: "mapa 1:N não prova outra baixa", cents: 3_000n, live: 10_000n, partial: true,
+      otherDocument: true, otherRelation: "1:N" },
+    { name: "mesma identidade de alocação repetida", cents: 3_000n, allocations: [4_000n, 6_000n],
+      live: 0n, partial: true, repeatedAllocation: true },
+    { name: "alocações não fecham o valor da baixa", cents: 3_000n, allocations: [4_000n, 6_000n],
+      live: 0n, partial: true, inconsistentAct: true },
     { name: "igual ao total do ato", cents: 10_000n, allocations: [4_000n, 6_000n], live: 10_000n, partial: true },
     { name: "igual a uma alocação", cents: 4_000n, allocations: [4_000n, 6_000n], live: 10_000n, partial: true },
     { name: "igual à soma de duas alocações de um ato maior", cents: 10_000n, allocations: [4_000n, 6_000n, 8_000n], live: 18_000n, partial: true },
@@ -400,7 +421,24 @@ test("G2-mem · T-MO-07: uma decisão de acervo alimenta linha, rodapé e cobert
     { name: "sem data histórica", cents: 3_000n, noDate: true, live: 10_000n, partial: true },
     { name: "sem identidade histórica", cents: 3_000n, noIdentity: true, live: 10_000n, partial: true },
     { name: "estornada e refeita", cents: 10_000n, reversed: true, live: 8_000n, partial: true },
+    { name: "G2 do voto: 8.000 no acervo e 19.000 no livro, com subconjunto de três alocações", cents: 8_000n,
+      allocations: [2_000n, 2_500n, 3_500n, 11_000n], live: 19_000n, partial: true },
   ];
+  // O oráculo soma as baixas pelo ID e subtrai o estorno. Alterar o rateio
+  // do mesmo valor entre ingressos, inclusive valores iguais, não altera o total.
+  for (const allocations of [[], [9_000n], [4_500n, 4_500n], [3_000n, 3_000n, 3_000n]]) {
+    for (const reversed of [false, true]) {
+      const counterNet = reversed ? 8_000n : allocations.length === 0 ? 10_000n : 0n;
+      const onlineNet = allocations.length === 0 ? 0n : 9_000n;
+      for (const linked of [false, true]) {
+        cases.push({
+          name: `propriedade: ${allocations.length} alocações, estorno ${reversed}, de-para ${linked}`,
+          cents: 1_234n, allocations, reversed, live: counterNet + onlineNet, partial: !linked,
+          ...(linked ? { map: [allocations.length === 0 ? "balcao" : "ato"] } : {}),
+        });
+      }
+    }
+  }
   for (const fixture of cases) {
     await t.test(fixture.name, async () => {
       const allocations = fixture.allocations ?? [];
@@ -410,19 +448,28 @@ test("G2-mem · T-MO-07: uma decisão de acervo alimenta linha, rodapé e cobert
         dispute_debit_event_id: null, entry: entry(`entry-${i}`, i === 0 ? 7_000n : serviceCents + 1_500n),
       }));
       const serviceCents = events.reduce((sum, event) => sum + event.service_cents, 0n);
+      const actCents = allocations.reduce((sum, amount) => sum + amount, 0n);
       const receiptRows = allocations.length === 0 ? [] : [{
-        id: "recibo", applied_service_cents: fixture.live, service_cents: serviceCents,
+        id: "recibo", applied_service_cents: actCents, service_cents: serviceCents,
         gross_cents: serviceCents, provider_paid_at: nov10,
         is_duplicate: false, pending_code: null, intent: { tenant_id: request.tenantId, process_id: processId }, events,
       }];
       const actRows = allocations.length === 0 ? [] : [{
         id: "ato", receipt_id: "recibo", act_n: 1, client_action_id: "online:receipt:ato",
-        paid_at: nov18, created_at: nov18, amount: entry("ato", fixture.live).amount, entry: events[0]?.entry,
-        online_allocations: allocations.map((service_cents, i) => ({ money_event_id: events[i]?.id, service_cents })),
+        paid_at: nov18, created_at: nov18,
+        amount: entry("ato", actCents + (fixture.inconsistentAct ? 1n : 0n)).amount, entry: events[0]?.entry,
+        online_allocations: allocations.map((service_cents, i) => ({
+          money_event_id: events[fixture.repeatedAllocation ? 0 : i]?.id, service_cents,
+        })),
       }];
-      const counterRows = allocations.length > 0 ? [] : fixture.reversed
+      const counterRows = fixture.reversed
         ? [counter("balcao", 10_000n, nov10, true), counter("novo", 8_000n, nov18)]
-        : [counter("balcao", 10_000n, (fixture.map || fixture.later) ? dec02 : nov10)];
+        : allocations.length === 0
+          ? [counter("balcao", 10_000n, fixture.later || fixture.map?.includes("entry-balcao") ? dec02 : nov10)]
+          : [];
+      if (fixture.secondCounter) {
+        counterRows.push(counter("outro", allocations.length > 0 ? 11_000n : 10_000n));
+      }
       const archiveRow = {
         item_id: "item", item_key: "101", item_system: "synthetic", item_schema: "veiculos_itens@1",
         item_class: "historical", item_period: "historical",
@@ -434,13 +481,27 @@ test("G2-mem · T-MO-07: uma decisão de acervo alimenta linha, rodapé e cobert
         vehicle_id: "ficha", vehicle_schema: "veiculos@2", vehicle_class: "historical", vehicle_period: "historical",
         vehicle_payload: { ve_id: "10", ve_empresa: "2", ve_apagado: "N", ...(fixture.noDate ? {} : { ve_data_pagto: "2026-11-20" }) },
         mapped_ids: fixture.map ?? [],
+        one_to_one_ids: fixture.map ?? [],
       };
+      const siblingDocument = (index: number, target: string, cents: bigint) => {
+        const id = String(102 + index);
+        return {
+          ...archiveRow, item_id: `documento-${id}`, item_key: id,
+          item_payload: { ...archiveRow.item_payload, vei_id: id, vei_valunit: decimal(cents), vei_valtotal: decimal(cents) },
+          mapped_ids: [target], one_to_one_ids: fixture.otherRelation === "1:N" ? [] : [target],
+        };
+      };
+      const siblings = fixture.otherDocument ? [siblingDocument(0, "balcao", 10_000n)]
+        : fixture.otherOnlineDocuments === "act" ? [siblingDocument(0, "ato", actCents)]
+          : fixture.otherOnlineDocuments === "allocations"
+            ? allocations.map((amount, i) => siblingDocument(i, `entry-${i}`, amount))
+            : [];
       const tx = {
         impoundManualSettlement: { findMany: async ({ where }: { where: { origin?: string } }) =>
           where.origin === "counter" ? counterRows : actRows },
         impoundPaymentReceipt: { findMany: async () => receiptRows },
         impoundOnlineSettlementUnlink: { findMany: async () => [] },
-        $queryRaw: async () => [archiveRow],
+        $queryRaw: async () => [archiveRow, ...siblings],
       } as unknown as Prisma.TransactionClient;
       const history: Parameters<typeof readMonthlyAuthorityMoney>[2] = [{
         identity: {
@@ -459,10 +520,19 @@ test("G2-mem · T-MO-07: uma decisão de acervo alimenta linha, rodapé e cobert
       }];
       const money = await readMonthlyAuthorityMoney(tx, request, history);
       const expected = fixture.live + (fixture.counted ?? 0n);
+      const expectedLine = fixture.repeatedAllocation || fixture.inconsistentAct ? undefined : expected;
       assert.deepEqual(
         { line: money.lines.find(({ key }) => key === processId)?.amountCents, total: money.totalCents, partial: money.coverage.partial },
-        { line: expected, total: expected, partial: fixture.partial },
+        { line: expectedLine, total: expected, partial: fixture.partial },
       );
+      if (fixture.map?.includes("entry-balcao")) {
+        const december = await readMonthlyAuthorityMoney(tx, {
+          ...request, window: { from: r8At, toExclusive: date("2027-01-01T03:00:00Z") },
+        }, history);
+        assert.equal(december.lines.find(({ key }) => key === processId)?.amountCents, 10_000n);
+        assert.equal(money.totalCents + december.totalCents, 10_000n);
+        assert.equal(december.coverage.partial, false);
+      }
     });
   }
 });
@@ -703,6 +773,24 @@ test("T-MO-14, T-MO-04/07/09 e M-MO-08: leitura real do dinheiro por competênci
       items: [{ key: "70051", valtotal: "40.00", valunit: "40.00", quant: "1" }],
     });
 
+    const g2Three = await process("M-G2-TRIO");
+    const parts = [2_000n, 2_500n, 3_500n, 11_000n];
+    await seedOnline(tx, a, g2Three, {
+      appliedCents: 19_000n,
+      events: parts.map((serviceCents, index) => ({
+        label: `trio-${index}`, kind: "capture", occurredAt: new Date(nov10.getTime() + index * 1000),
+        serviceCents, grossCents: serviceCents,
+      })),
+      acts: [{
+        actNumber: 1, paidAt: nov18,
+        allocations: parts.map((serviceCents, index) => ({ label: `trio-${index}`, serviceCents })),
+      }],
+    });
+    await seedArchive(tx, a, {
+      vehicleKey: "7006", companyKey: "2", yardId: a.yardA.id, paidOn: "2026-11-20", promotedTo: g2Three,
+      items: [{ key: "70061", valtotal: "80.00", valunit: "80.00", quant: "1" }],
+    });
+
     // T-MO-09 na organização A.
     const t09 = await process("M-T09");
     await seedCounter(tx, a, { processId: t09, paidAt: nov20, amountCents: 6_000n });
@@ -917,11 +1005,13 @@ test("T-MO-14, T-MO-04/07/09 e M-MO-08: leitura real do dinheiro por competênci
   });
 
   await t.test("G2 e T-MO-07: alocação ambígua não duplica a baixa na linha nem no rodapé", async () => {
-    const november = await read(a.actor, month("2026-11", "M-G2"));
-    assert.equal(lineOf(november.money, ids.get("M-G2")), 10_000n);
-    assert.equal(november.money.totalCents, 10_000n);
-    assert.deepEqual(november.money.coverage.archive, { ambiguous: 1, counted: 0, unproven: 0 });
-    assert.equal(november.money.coverage.partial, true);
+    for (const [origin, expected] of [["M-G2", 10_000n], ["M-G2-TRIO", 19_000n]] as const) {
+      const november = await read(a.actor, month("2026-11", origin));
+      assert.equal(lineOf(november.money, ids.get(origin)), expected, origin);
+      assert.equal(november.money.totalCents, expected, origin);
+      assert.deepEqual(november.money.coverage.archive, { ambiguous: 1, counted: 0, unproven: 0 }, origin);
+      assert.equal(november.money.coverage.partial, true, origin);
+    }
   });
 
   await t.test("T-MO-04 rodapé: baixa de ficha sem linha visível entra no total; data/valor avulsos e intenção pendente não", async () => {

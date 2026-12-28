@@ -97,7 +97,7 @@ const EMPTY: MonthlyAuthorityMoney = {
 /** Janela ampla para classificar o histórico completo: prova de linha e deduplicação não têm competência. */
 const WIDE_WINDOW: MonthlyCustodyWindow = { from: new Date(0), toExclusive: new Date(8.64e15) };
 
-type MoneyEntry = { id: string; yard_id: string | null; amount: Prisma.Decimal };
+type MoneyEntry = { id: string; yard_id: string | null };
 
 type CounterRow = {
   id: string;
@@ -111,9 +111,6 @@ type CounterRow = {
 type ReceiptRow = {
   id: string;
   applied_service_cents: bigint;
-  service_cents: bigint;
-  gross_cents: bigint;
-  provider_paid_at: Date;
   is_duplicate: boolean;
   pending_code: string | null;
   intent: { tenant_id: string; process_id: string };
@@ -123,7 +120,6 @@ type ReceiptRow = {
     occurred_at: Date;
     effective_at: Date | null;
     service_cents: bigint | null;
-    gross_cents: bigint;
     dispute_debit_event_id: string | null;
     entry: MoneyEntry | null;
   }[];
@@ -163,39 +159,49 @@ type ArchiveRow = {
   vehicle_period: string;
   vehicle_payload: Prisma.JsonValue;
   mapped_ids: string[];
+  one_to_one_ids: string[];
 };
 
 type LiveArchiveEvidence = {
   provenIds: Set<string>;
-  amounts: Set<bigint>;
-  allocationsByAct: bigint[][];
+  settlementIds: Map<string, readonly (readonly string[])[]>;
   incomplete: boolean;
 };
 
+type ArchiveSettlement = {
+  id: string;
+  amountCents: bigint;
+  paymentDate: string;
+};
+
+type ArchiveVehicleSettlements = {
+  key: string;
+  yardId: string;
+  promoted: boolean;
+  documents: { settlement: ArchiveSettlement | undefined; mappedIds: string[] }[];
+  documentsByTarget: Map<string, Set<string>>;
+};
+
 function decideArchiveSettlement(
-  archive: { amountCents: bigint } | undefined,
+  archive: ArchiveSettlement | undefined,
   mappedIds: readonly string[],
   live: LiveArchiveEvidence | undefined,
+  documentsByTarget: ReadonlyMap<string, ReadonlySet<string>> | undefined,
 ): "same" | "distinct" | "ambiguous" | "unproven" {
   if (archive === undefined) return live === undefined ? "unproven" : "ambiguous";
-  if (live === undefined) return "distinct";
-  if (mappedIds.some((id) => live.provenIds.has(id))) return "same";
+  if (mappedIds.some((id) => live?.provenIds.has(id))) return "same";
+  if (mappedIds.length > 0 || live?.incomplete) return "ambiguous";
 
-  const amount = absoluteCents(archive.amountCents);
-  if (live.incomplete || mappedIds.length > 0 || live.amounts.has(amount)) return "ambiguous";
-  // Duas alocações do mesmo ato também podem corresponder a uma única baixa documental.
-  for (const allocations of live.allocationsByAct) {
-    const seen = new Set<bigint>();
-    for (const part of allocations) {
-      if (part === amount || seen.has(amount - part)) return "ambiguous";
-      seen.add(part);
+  // A distinção precisa de outro documento inequívoco para cada parcela viva.
+  // O de-para com o ato inteiro não resolve a identidade dos ingressos de um
+  // ato repartido, pois o acervo também pode documentar só uma dessas parcelas.
+  for (const allocations of live?.settlementIds.values() ?? []) {
+    for (const ids of allocations) {
+      const owners = new Set(ids.flatMap((id) => [...(documentsByTarget?.get(id) ?? [])]));
+      if (owners.size !== 1 || owners.has(archive.id)) return "ambiguous";
     }
   }
   return "distinct";
-}
-
-function absoluteCents(amount: bigint): bigint {
-  return amount < 0n ? -amount : amount;
 }
 
 function mapEvent(row: ReceiptRow["events"][number]): MonthlyReceiptEvent | undefined {
@@ -228,6 +234,12 @@ function mapReceipt(
   const mappedActs: MonthlyOnlineReceipt["acts"][number][] = [];
   for (const act of acts) {
     if (act.act_n === null) return undefined;
+    // A chave da alocação é ato + evento. As partes precisam fechar o valor da baixa.
+    const allocatedEvents = new Set(act.online_allocations.map(({ money_event_id }) => money_event_id));
+    const allocatedCents = act.online_allocations.reduce((sum, part) => sum + part.service_cents, 0n);
+    if (allocatedEvents.size !== act.online_allocations.length || allocatedCents !== parseCents(act.amount.toFixed(2))) {
+      return undefined;
+    }
     mappedActs.push({
       id: act.id,
       actNumber: act.act_n,
@@ -304,7 +316,7 @@ export async function readMonthlyAuthorityMoney(
       paid_at: true,
       created_at: true,
       amount: true,
-      entry: { select: { id: true, yard_id: true, amount: true } },
+      entry: { select: { id: true, yard_id: true } },
       reversal: { select: { occurred_at: true } },
     },
   });
@@ -315,9 +327,6 @@ export async function readMonthlyAuthorityMoney(
     select: {
       id: true,
       applied_service_cents: true,
-      service_cents: true,
-      gross_cents: true,
-      provider_paid_at: true,
       is_duplicate: true,
       pending_code: true,
       intent: { select: { tenant_id: true, process_id: true } },
@@ -328,11 +337,9 @@ export async function readMonthlyAuthorityMoney(
           kind: true,
           occurred_at: true,
           effective_at: true,
-          // E2/R5: o fato grava o par bruto×serviço; o replay consome SOMENTE service_cents.
-          gross_cents: true,
           service_cents: true,
           dispute_debit_event_id: true,
-          entry: { select: { id: true, yard_id: true, amount: true } },
+          entry: { select: { id: true, yard_id: true } },
         },
       },
     },
@@ -353,7 +360,7 @@ export async function readMonthlyAuthorityMoney(
             amount: true,
             paid_at: true,
             created_at: true,
-            entry: { select: { id: true, yard_id: true, amount: true } },
+            entry: { select: { id: true, yard_id: true } },
             online_allocations: { select: { money_event_id: true, service_cents: true } },
           },
         });
@@ -408,7 +415,7 @@ export async function readMonthlyAuthorityMoney(
     const existing = evidenceByProcess.get(processId);
     if (existing !== undefined) return existing;
     const evidence: LiveArchiveEvidence = {
-      provenIds: new Set(), amounts: new Set(), allocationsByAct: [], incomplete: false,
+      provenIds: new Set(), settlementIds: new Map(), incomplete: false,
     };
     evidenceByProcess.set(processId, evidence);
     return evidence;
@@ -424,32 +431,35 @@ export async function readMonthlyAuthorityMoney(
       continue;
     }
 
-    evidence.amounts.add(row.service_cents);
-    evidence.amounts.add(row.gross_cents);
-    evidence.incomplete ||= wide.coverage.receiptCount > 0 || !Number.isFinite(row.provider_paid_at.getTime());
+    evidence.incomplete ||= wide.coverage.receiptCount > 0;
     let hasScopedFact = wide.contributions.some(({ yardId }) => inScopeYard(yardId));
-    for (const contribution of wide.contributions) {
-      evidence.amounts.add(absoluteCents(contribution.amountCents));
+    const acts = actsByReceipt.get(row.id) ?? [];
+    const eventById = new Map(row.events.map((event) => [event.id, event]));
+    const allocationsByEvent = new Map<string, number>();
+    for (const { online_allocations } of acts) {
+      for (const { money_event_id: id } of online_allocations) {
+        allocationsByEvent.set(id, (allocationsByEvent.get(id) ?? 0) + 1);
+      }
     }
-    for (const act of actsByReceipt.get(row.id) ?? []) {
+    for (const act of acts) {
       evidence.provenIds.add(act.id);
-      const actAmount = parseCents(act.amount.toFixed(2));
-      evidence.amounts.add(actAmount);
-      const allocations = act.online_allocations.map(({ service_cents }) => service_cents);
-      evidence.incomplete ||= allocations.reduce((sum, part) => sum + part, 0n) !== actAmount;
-      evidence.allocationsByAct.push(allocations);
+      const allocations = act.online_allocations.map(({ money_event_id }) => {
+        const entry = eventById.get(money_event_id)?.entry;
+        const ids = act.online_allocations.length === 1 ? [act.id] : [];
+        // Um ingresso reutilizado identifica o evento, sem distinguir a alocação de cada ato.
+        if (entry && allocationsByEvent.get(money_event_id) === 1) {
+          ids.push(entry.id);
+          evidence.provenIds.add(entry.id);
+        }
+        return ids;
+      });
+      evidence.settlementIds.set(act.id, allocations);
       if (act.entry !== null) {
-        evidence.provenIds.add(act.entry.id);
-        evidence.amounts.add(parseCents(act.entry.amount.toFixed(2)));
         hasScopedFact ||= act.entry.yard_id !== null && inScopeYard(act.entry.yard_id);
       }
     }
     for (const event of row.events) {
-      if (event.service_cents !== null) evidence.amounts.add(event.service_cents);
-      evidence.amounts.add(event.gross_cents);
       if (event.entry !== null) {
-        evidence.provenIds.add(event.entry.id);
-        evidence.amounts.add(parseCents(event.entry.amount.toFixed(2)));
         hasScopedFact ||= event.entry.yard_id !== null && inScopeYard(event.entry.yard_id);
       }
     }
@@ -457,8 +467,6 @@ export async function readMonthlyAuthorityMoney(
   }
   for (const row of counterRows) {
     const evidence = processEvidence(row.process_id);
-    evidence.amounts.add(parseCents(row.amount.toFixed(2)));
-    evidence.amounts.add(parseCents(row.entry.amount.toFixed(2)));
     const yardId = row.entry.yard_id;
     if (yardId !== null && inScopeYard(yardId)) provenKeys.add(row.process_id);
     if (yardId === null || !Number.isFinite(row.paid_at.getTime()) ||
@@ -468,6 +476,7 @@ export async function readMonthlyAuthorityMoney(
     }
     evidence.provenIds.add(row.id);
     evidence.provenIds.add(row.entry.id);
+    evidence.settlementIds.set(row.id, [[row.id, row.entry.id]]);
   }
 
   const promotedByProcess = new Map<string, MonthlyAuthorityHistoricalRecord>();
@@ -495,13 +504,15 @@ export async function readMonthlyAuthorityMoney(
       i.record_class AS item_class, i.period_state AS item_period, i.payload AS item_payload,
       v.id AS vehicle_id, v.payload_schema_version AS vehicle_schema, v.record_class AS vehicle_class,
       v.period_state AS vehicle_period, v.payload AS vehicle_payload,
-      COALESCE(m.mapped_ids, ARRAY[]::uuid[]) AS mapped_ids
+      COALESCE(m.mapped_ids, ARRAY[]::uuid[]) AS mapped_ids,
+      COALESCE(m.one_to_one_ids, ARRAY[]::uuid[]) AS one_to_one_ids
     FROM historical_records i
     JOIN historical_records v ON v.tenant_id = i.tenant_id AND v.source_table = 'veiculos'
       AND v.source_system = i.source_system AND v.id = ANY(${recordIds}::uuid[])
       AND NULLIF(ltrim(btrim(i.payload->>'vei_id_veic'), '0'), '') = NULLIF(ltrim(btrim(v.source_key), '0'), '')
     LEFT JOIN LATERAL (
-      SELECT array_agg(DISTINCT mm.target_id) AS mapped_ids
+      SELECT array_agg(DISTINCT mm.target_id) AS mapped_ids,
+        array_agg(DISTINCT mm.target_id) FILTER (WHERE mm.relation_type = '1:1') AS one_to_one_ids
       FROM legacy_record_maps mm
       WHERE mm.tenant_id = i.tenant_id AND mm.source_system = i.source_system
         AND mm.source_table = 'veiculos_itens' AND mm.source_key = i.source_key
@@ -517,6 +528,7 @@ export async function readMonthlyAuthorityMoney(
   let unproven = 0;
   const archiveContributions: MonthlyMoneyContribution[] = [];
   const standaloneKeys = new Set<string>();
+  const candidates = new Map<string, ArchiveVehicleSettlements>();
   for (const row of archiveRows) {
     const vehicle = recordById.get(row.vehicle_id);
     if (vehicle === undefined) continue;
@@ -547,27 +559,47 @@ export async function readMonthlyAuthorityMoney(
     const documentId = legacyKey(historicalPayload(row.item_payload).vei_id);
     const document = projection.kind === "included" && documentId !== null &&
       documentId === row.item_key.trim().replace(/^0+/, "")
-      ? { amountCents: parseCents(projection.amount), paymentDate: projection.paymentDate }
+      ? { id: documentId, amountCents: parseCents(projection.amount), paymentDate: projection.paymentDate }
       : undefined;
-    const decision = decideArchiveSettlement(document, row.mapped_ids, evidenceByProcess.get(key));
-    if (decision === "same") continue;
-    if (decision === "ambiguous") {
-      ambiguous += 1;
-      continue;
+    const candidate: ArchiveVehicleSettlements = candidates.get(row.vehicle_id) ?? {
+      key, yardId: vehicle.identity.yardId, promoted: vehicle.promotedProcessId !== null,
+      documents: [], documentsByTarget: new Map<string, Set<string>>(),
+    };
+    candidates.set(row.vehicle_id, candidate);
+    candidate.documents.push({ settlement: document, mappedIds: row.mapped_ids });
+    const target = row.one_to_one_ids?.[0];
+    if (document !== undefined && target !== undefined && row.mapped_ids.length === 1) {
+      const owners = candidate.documentsByTarget.get(target) ?? new Set<string>();
+      owners.add(document.id);
+      candidate.documentsByTarget.set(target, owners);
     }
-    if (decision === "unproven" || document === undefined) {
-      unproven += 1;
-      continue;
+  }
+
+  for (const { key, yardId, promoted, documents, documentsByTarget } of candidates.values()) {
+    const countedIds = new Set<string>();
+    for (const { settlement, mappedIds } of documents) {
+      const decision = decideArchiveSettlement(settlement, mappedIds, evidenceByProcess.get(key), documentsByTarget);
+      if (decision === "same") continue;
+      if (decision === "ambiguous") {
+        ambiguous += 1;
+        continue;
+      }
+      if (settlement === undefined) {
+        unproven += 1;
+        continue;
+      }
+      if (countedIds.has(settlement.id)) continue;
+      countedIds.add(settlement.id);
+      counted += 1;
+      if (!promoted) standaloneKeys.add(key);
+      const { amountCents, paymentDate } = settlement;
+      const at = archiveInstant(paymentDate, timeZone);
+      if (at >= window.from && at < window.toExclusive) {
+        archiveContributions.push({ key, yardId, at, amountCents });
+      }
+      // A baixa comprovada prova a linha mesmo fora da competência.
+      provenKeys.add(key);
     }
-    counted += 1;
-    if (vehicle.promotedProcessId === null) standaloneKeys.add(key);
-    const { amountCents, paymentDate } = document;
-    const at = archiveInstant(paymentDate, timeZone);
-    if (at >= window.from && at < window.toExclusive) {
-      archiveContributions.push({ key, yardId: vehicle.identity.yardId, at, amountCents });
-    }
-    // A baixa comprovada prova a linha mesmo fora da competência: zero, nunca célula vazia.
-    provenKeys.add(key);
   }
 
   const contributions: MonthlyMoneyContribution[] = [
