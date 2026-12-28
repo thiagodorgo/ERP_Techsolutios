@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import test from "node:test";
+import test, { mock } from "node:test";
 
 import type { FinancialYardStampPrismaRepository } from "../src/modules/financial-yard-stamps/financial-yard-stamp-prisma.repository.js";
 import { FinancialYardStampService } from "../src/modules/financial-yard-stamps/financial-yard-stamp.service.js";
@@ -40,6 +40,14 @@ const undecided = {
 
 async function draftFamilies(assembled: readonly StampFamily[]) {
   const tx = {
+    $queryRaw: async (
+      _sql: TemplateStringsArray,
+      _titleTenant: string, titleIds: string[],
+      _entryTenant: string, entryIds: string[],
+    ) => [
+      ...titleIds.map((record_id) => ({ type: "title", record_id, amount_cents: 100n })),
+      ...entryIds.map((record_id) => ({ type: "entry", record_id, amount_cents: 125n })),
+    ],
     userAccessScope: {
       findMany: async () => [{ id: "org", scope_type: "ORGANIZATION" }],
     },
@@ -56,8 +64,15 @@ async function draftFamilies(assembled: readonly StampFamily[]) {
   // A montagem já classifica e fecha as famílias. Exercita a seleção e sua gravação pelo serviço real.
   Object.defineProperty(service, "assembleFamilies", { value: async () => assembled });
   const draft = await service.createBatch(actor, { mode: "certain" });
-  assert.deepEqual(saved, draft.families);
-  return draft.families;
+  const withoutProjection = draft.families.map((family) => ({
+    ...family,
+    items: family.items.map(({ amountCents, ...item }) => {
+      assert.equal(amountCents, item.type === "title" ? 100 : 125);
+      return item;
+    }),
+  }));
+  assert.deepEqual(saved, withoutProjection);
+  return withoutProjection;
 }
 
 const certain = Array.from({ length: 101 }, (_, index) => certainFamily(index + 1));
@@ -81,4 +96,30 @@ test("T-CB-02 memória: de 101 certas escolhe as mesmas 100 completas nas duas o
 test("T-CB-02 memória: conta antiga ocupa a vaga depois das certas", async () => {
   const first = certain.slice(0, 99);
   assert.deepEqual(await draftFamilies([oldAccount, ...first]), [...first, oldAccount]);
+});
+
+test("T-CB-02 memória: rascunho com chave exige autor antes de consultar o reenvio", async () => {
+  const tx = {
+    userAccessScope: { findMany: async () => [{ id: "org", scope_type: "ORGANIZATION" }] },
+  };
+  const repository = {
+    withBudget: mock.fn(async (_tenantId: string, run: (transaction: typeof tx) => unknown) => run(tx)),
+    readDraftReplay: mock.fn(async () => ({ batchId: "replayed", mode: "certain", families: [] })),
+    saveDraft: mock.fn(async () => "new"),
+  };
+  const service = new FinancialYardStampService(repository as unknown as FinancialYardStampPrismaRepository);
+  const request = { mode: "certain", client_action_id: "reenvio-rascunho" };
+  const caller = { tenantId: actor.tenantId, permissions: [] };
+
+  await assert.rejects(service.createBatch({ ...caller, userId: "" }, request), {
+    statusCode: 401, reason: "draft_actor_required",
+  });
+  assert.equal(repository.withBudget.mock.callCount(), 0);
+  assert.equal(repository.readDraftReplay.mock.callCount(), 0);
+  assert.equal(repository.saveDraft.mock.callCount(), 0);
+
+  const result = await service.createBatch({ ...caller, userId: "d3d08d17-4649-4a4d-8af4-4f45b32bfa61" }, request);
+  assert.equal(result.batchId, "replayed");
+  assert.equal(repository.readDraftReplay.mock.callCount(), 1);
+  assert.equal(repository.saveDraft.mock.callCount(), 0);
 });

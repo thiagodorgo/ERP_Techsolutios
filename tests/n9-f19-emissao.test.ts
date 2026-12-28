@@ -11,12 +11,13 @@ import { NfseDispatchClosedError, type NfseIssueRequest, type NfseIssuerPort, ty
 import { InMemoryProcessPartyRoleRepository } from "../src/modules/parties/process-party.repository.js";
 import { getMemoryYardRepositoryForTests } from "../src/modules/yard/yard.service.js";
 import { getMemoryServiceCatalogRepositoryForTests } from "../src/modules/service-catalog/service-catalog.service.js";
+import { captureNationalWrite, nationalConfirmation } from "./helpers/nfse-national-confirmation-fixture.js";
 
 const municipio = "3550308";
 const codigoMunicipal = "14.01";
 const codigoInterno = "SERVICO-INTERNO";
 
-async function fixture(provider: Partial<Pick<NfseIssuerPort, "lookup" | "queryStatus">> = {}) {
+async function fixture(provider: Partial<Pick<NfseIssuerPort, "lookup" | "lookupNationalDps" | "queryStatus">> = {}) {
   const tenantId = randomUUID();
   const processId = randomUUID();
   const actor: FiscalActor = {
@@ -77,9 +78,17 @@ async function fixture(provider: Partial<Pick<NfseIssuerPort, "lookup" | "queryS
   });
   const owner = await registerParty(randomUUID());
   const requests: NfseIssueRequest[] = [];
+  const confirmedXml = captureNationalWrite(repo);
   const issuer: NfseIssuerPort = {
-    issue: async (request) => { requests.push(request); return { kind: "accepted", externalId: randomUUID() }; },
+    issue: async (request) => {
+      requests.push(request);
+      const reserved = await repo.findById(tenantId, request.stableKey.slice("nfse-".length));
+      assert.ok(reserved?.dpsId);
+      assert.equal(request.stableKey, stableNfseDispatchKey(reserved.id));
+      return nationalConfirmation(reserved.dpsId, "123");
+    },
     lookup: async () => ({ found: false }),
+    lookupNationalDps: async (dpsId) => ({ kind: "not_found", dpsId }),
     fetchPdf: async () => ({ bytes: new Uint8Array() }),
     ...provider,
   };
@@ -89,7 +98,7 @@ async function fixture(provider: Partial<Pick<NfseIssuerPort, "lookup" | "queryS
   );
   const attempt = { recipientRole: "OWNER" as const, clientActionId: randomUUID() };
   return { actor, repo, service, target, attempt, charge, manual, classification, taxRule, issuerSetting,
-    requests, setLink, createClassification, parties, owner, registerParty };
+    requests, setLink, createClassification, parties, owner, registerParty, confirmedXml };
 }
 
 test("DPS v2 repete a nota sem reenviar nem consumir o próximo número", async () => {
@@ -99,8 +108,10 @@ test("DPS v2 repete a nota sem reenviar nem consumir o próximo número", async 
   const first = await f.service.issue(f.actor, f.target, f.attempt);
   assert.equal(first.document.dpsNumber, "1");
   assert.ok(first.document.dpsId);
-  assert.equal((await f.service.dispatchNextPending(f.actor.tenantId)).outcome, "accepted");
+  assert.equal((await f.service.dispatchNextPending(f.actor.tenantId)).outcome, "confirmed");
   const saved = await f.repo.findById(f.actor.tenantId, first.document.id);
+  assert.equal(saved?.status, "CONFIRMED");
+  assert.equal(saved?.dispatchState, "DONE");
   assert.deepEqual(await f.service.issue(f.actor, f.target, f.attempt), { document: saved, replayed: true });
   assert.deepEqual(await f.service.dispatchNextPending(f.actor.tenantId), { outcome: "idle" });
   assert.equal(f.requests.length, 1);
@@ -231,7 +242,7 @@ test("T-2 porta recebe par municipal do snapshot original", async () => {
   await f.setLink(f.classification.id);
   await f.service.issue(f.actor, f.target, f.attempt);
   await f.setLink(null);
-  assert.equal((await f.service.dispatchNextPending(f.actor.tenantId)).outcome, "accepted");
+  assert.equal((await f.service.dispatchNextPending(f.actor.tenantId)).outcome, "confirmed");
   assert.equal(f.requests.length, 1);
   assert.deepEqual([f.requests[0]!.service.provisionMunicipalityCode, f.requests[0]!.service.municipalServiceCode], [municipio, codigoMunicipal]);
   assert.equal(f.requests[0]!.service.serviceCode, codigoInterno);
@@ -261,7 +272,7 @@ test("T-2 v1 recupera por prévia e porta bloqueia despacho sem código municipa
   assert.deepEqual(await f.service.dispatchNextPending(f.actor.tenantId), { outcome: "idle" });
   await f.setLink(f.classification.id, null);
   const current = await f.service.issue(f.actor, { ...f.target, chargeId: f.manual.id }, { ...f.attempt, clientActionId: randomUUID() });
-  assert.deepEqual(await f.service.dispatchNextPending(f.actor.tenantId), { documentId: current.document.id, outcome: "accepted" });
+  assert.deepEqual(await f.service.dispatchNextPending(f.actor.tenantId), { documentId: current.document.id, outcome: "confirmed" });
   assert.equal(f.requests.length, 1);
   assert.equal((await f.repo.findById(f.actor.tenantId, document.id))?.dispatchState, "PENDING");
   f.repo.applyActionAtomically(f.actor.tenantId, document.id, () => true, (row) => ({
@@ -280,6 +291,9 @@ test("T-2 portão de implantação mantém emissor padrão fechado", async () =>
   assert.deepEqual(await defaultService.dispatchNextPending(f.actor.tenantId), { documentId: document.id, outcome: "closed" });
   const saved = await f.repo.findById(f.actor.tenantId, document.id);
   assert.equal(saved?.dispatchState, "PENDING");
+  assert.equal(saved?.status, "DRAFT");
+  assert.equal(saved?.dispatchLeaseUntil, null);
+  assert.equal(f.confirmedXml.size, 0);
   assert.equal(saved?.externalId, null);
   assert.equal(f.requests.length, 0);
 });
@@ -289,6 +303,7 @@ async function reserveUncertainLegacyNote(f: Awaited<ReturnType<typeof fixture>>
   const { document } = await f.service.issue(f.actor, f.target, f.attempt);
   f.repo.applyActionAtomically(f.actor.tenantId, document.id, () => true, (row) => ({
     ...row, status: "UNKNOWN", dispatchState: "UNKNOWN", dispatchLeaseUntil: null,
+    providerCode: null, providerContractVersion: null, dpsId: null, dpsNumber: null, dpsSeries: null,
     serviceSnapshot: { ...row.serviceSnapshot, municipalServiceCode: undefined },
     issueIdentityVersion: undefined, issueReissue: undefined,
   }));
@@ -358,11 +373,15 @@ test("G1 consultas negativas repetidas preservam a atualização manual da nota 
 
 test("G2 consulta a outra nota incerta quando a mais antiga continua sem resposta", async () => {
   const lookups: string[] = [];
-  let resolvableKey: string;
+  let confirmation: ReturnType<typeof nationalConfirmation>;
   const f = await fixture({
     lookup: async (key) => {
       lookups.push(key);
-      return key === resolvableKey ? { found: true, externalId: "localizada" } : { found: false };
+      return { found: false };
+    },
+    lookupNationalDps: async (id) => {
+      lookups.push(id);
+      return id === confirmation.dpsId ? confirmation : { kind: "not_found", dpsId: id };
     },
   });
   const { tenantId } = f.actor;
@@ -371,7 +390,8 @@ test("G2 consulta a outra nota incerta quando a mais antiga continua sem respost
   const { document: newer } = await f.service.issue(
     f.actor, { ...f.target, chargeId: f.manual.id }, { ...f.attempt, clientActionId: randomUUID() },
   );
-  resolvableKey = stableNfseDispatchKey(newer.id);
+  assert.ok(newer.dpsId);
+  confirmation = nationalConfirmation(newer.dpsId, "456");
   for (const [id, date] of [[oldestId, "2025-01-01Z"], [newer.id, "2025-01-02Z"]] as const) {
     assert.ok(f.repo.applyActionAtomically(tenantId, id, () => true, (row) => ({
       ...row, status: "UNKNOWN", dispatchState: "UNKNOWN",
@@ -380,11 +400,14 @@ test("G2 consulta a outra nota incerta quando a mais antiga continua sem respost
   }
 
   assert.deepEqual(await f.service.resolveStalledDispatch(tenantId), { documentId: oldestId, outcome: "unknown" });
-  assert.deepEqual(await f.service.resolveStalledDispatch(tenantId), { documentId: newer.id, outcome: "resolved-by-lookup" });
-  assert.deepEqual(lookups, [stableNfseDispatchKey(oldestId), resolvableKey]);
+  assert.deepEqual(await f.service.resolveStalledDispatch(tenantId), { documentId: newer.id, outcome: "confirmed" });
+  assert.deepEqual(lookups, [stableNfseDispatchKey(oldestId), newer.dpsId]);
   assert.equal((await f.repo.findById(tenantId, oldestId))?.dispatchState, "UNKNOWN");
   const resolved = await f.repo.findById(tenantId, newer.id);
   assert.equal(resolved?.dispatchState, "DONE");
-  assert.equal(resolved?.externalId, "localizada");
+  assert.equal(resolved?.status, "CONFIRMED");
+  assert.equal(resolved?.accessKey, confirmation.accessKey);
+  assert.equal(resolved?.number, confirmation.number);
+  assert.equal(f.confirmedXml.get(newer.id), confirmation.xml);
   assert.equal(f.requests.length, 0);
 });

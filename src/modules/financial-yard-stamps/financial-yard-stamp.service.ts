@@ -131,10 +131,13 @@ export class FinancialYardStampService {
   // POST /batches
   // -------------------------------------------------------------------------
   async createBatch(actor: StampActor, raw: Record<string, unknown>): Promise<CreateBatchResult> {
+    const actionId = raw.client_action_id;
+    if (actionId !== undefined && (typeof actor.userId !== "string" || !UUID_RE.test(actor.userId))) {
+      throw stampError(401, "draft_actor_required", "Identifique o autor do rascunho para usar uma chave de repetição.");
+    }
     await this.assertOrganization(actor);
     const mode = raw.mode === "manual" ? "manual" : "certain";
     const manualReason = mode === "manual" ? readManualReason(raw.manual_reason) : null;
-    const actionId = raw.client_action_id;
     if (actionId !== undefined && (typeof actionId !== "string" || !/^[\w-]{1,128}$/.test(actionId))) {
       throw stampError(400, "invalid_client_action_id", "Informe uma chave de repetição válida.");
     }
