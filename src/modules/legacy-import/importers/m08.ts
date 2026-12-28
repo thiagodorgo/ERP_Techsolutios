@@ -399,18 +399,47 @@ export function legacyPersonName(value: unknown): string | null {
   return raw.length > 0 ? raw : null;
 }
 
+type CityIssueContext = {
+  readonly sourceTable: string;
+  readonly sourceKey: string;
+  readonly holds: PlannedHold[];
+};
+
+function legacyCity(
+  row: LegacyM08Row,
+  prefix: string,
+  issueContext?: CityIssueContext,
+): string | null {
+  const cityColumn = `${prefix}_cidade`;
+  const rawCity = text(row[cityColumn]);
+  const hasCity = rawCity.trim().length > 0;
+  const suspiciousCity = hasCity && !/\p{L}/u.test(rawCity);
+  if (suspiciousCity && issueContext) {
+    issueContext.holds.push({
+      code: "MEDICAO_MISTURADA", severity: "review", reason: "cidade_suspeita_no_legado",
+      column: cityColumn, sourceTable: issueContext.sourceTable, sourceKey: issueContext.sourceKey,
+    });
+  }
+  // §3.12 — a observação pode deslocar o leitor da cidade do procurador.
+  const displacedCity = prefix === "ve_proc" && !LEGACY_VE_PROC_CIDADE_REMEDIADA && hasText(row.ve_obs_entrada);
+  return hasCity && !suspiciousCity && !displacedCity ? rawCity : null;
+}
+
 // §3.6 — endereço por entrada: validFrom = data da entrada; chave normalizada CEP+número (addressKey).
-// §3.12 — cidade do procurador com ve_obs_entrada e constante false → null (original fica no acervo/retrato).
-export function legacyAddress(row: LegacyM08Row, prefix: string, dateColumn = "ve_data_entrada"): PlannedContact | null {
+export function legacyAddress(
+  row: LegacyM08Row,
+  prefix: string,
+  dateColumn = "ve_data_entrada",
+  issueContext?: CityIssueContext,
+): PlannedContact | null {
   const street = text(row[`${prefix}_end`]) || text(row[`${prefix}_endereco`]);
   const number = text(row[`${prefix}_end_num`]);
   const complement = text(row[`${prefix}_end_compl`]) || text(row[`${prefix}_end_comp`]);
   const neighborhood = text(row[`${prefix}_bairro`]);
-  let city: string | null = text(row[`${prefix}_cidade`]) || null;
+  const city = legacyCity(row, prefix, issueContext);
   const state = text(row[`${prefix}_uf`]) || null;
   const postalCode = text(row[`${prefix}_cep`]).replace(/\D/g, "") || null;
   if (!street && !number && !neighborhood && !city && !postalCode) return null;
-  if (prefix === "ve_proc" && !LEGACY_VE_PROC_CIDADE_REMEDIADA && hasText(row.ve_obs_entrada)) city = null;
   const validFrom = parseLegacyEntryDate(row[dateColumn]);
   const normalizedKey = addressKey(postalCode ?? undefined, number.length > 0 ? number : undefined) ?? null;
   return { kind: "ADDRESS", source: "legacy_import", street: street || null, number: number || null, complement: complement || null, neighborhood: neighborhood || null, city, state, postalCode, validFrom, normalizedKey };
@@ -520,7 +549,7 @@ function personFromPrefix(
   const document = legacyDocument(row[docColumn], row[`${prefix}_estrangeiro`], row[`${prefix}_cod_estrangeiro`]);
   const contacts: PlannedContact[] = [];
   const holds: PlannedHold[] = [];
-  const address = legacyAddress(row, prefix, dateColumn);
+  const address = legacyAddress(row, prefix, dateColumn, { sourceTable, sourceKey, holds });
   if (address) contacts.push(address);
   const phone = legacyPhone(row[`${prefix}_fone`]);
   if (phone.contact) contacts.push(phone.contact);
@@ -789,6 +818,8 @@ export function planLegacyAuthorityContacts(rows: readonly LegacyM08Row[]): Lega
     const document = legacyDocument(null, "N", "");
     const contacts: PlannedContact[] = [];
     const holds: PlannedHold[] = [];
+    // O M09 arquiva au_cidade. A ficha da autoridade fornece cidade sem rua.
+    legacyCity(row, "au", { sourceTable: "autoridades", sourceKey, holds });
     const phone = legacyPhone(row.au_fone);
     if (phone.contact) contacts.push(phone.contact);
     else if (phone.hold) holds.push({ code: phone.hold, severity: "review", reason: "fone_com_texto_no_legado", column: "au_fone", sourceTable: "autoridades", sourceKey });
@@ -899,7 +930,7 @@ export function planLegacyRegistryPeople(rows: readonly LegacyM08Row[]): LegacyR
     const document = legacyDocument(row.pe_cpfcnpj, "N", "");
     const contacts: PlannedContact[] = [];
     const holds: PlannedHold[] = [];
-    const address = legacyAddress(row, "pe", "pe_cadastro");
+    const address = legacyAddress(row, "pe", "pe_cadastro", { sourceTable: "pessoas", sourceKey, holds });
     if (address) contacts.push(address);
     const phone = legacyPhone(row.pe_fone);
     if (phone.contact) contacts.push(phone.contact);
@@ -929,7 +960,7 @@ export function planLegacyYardParties(rows: readonly LegacyM08Row[]): LegacyYard
     const document = legacyDocument(row.pa_cpfcnpj, "N", "");
     const contacts: PlannedContact[] = [];
     const holds: PlannedHold[] = [];
-    const address = legacyAddress(row, "pa", "");
+    const address = legacyAddress(row, "pa", "", { sourceTable: "patios", sourceKey, holds });
     if (address) contacts.push(address);
     const phone = legacyPhone(row.pa_fone);
     if (phone.contact) contacts.push(phone.contact);

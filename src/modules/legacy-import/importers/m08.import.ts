@@ -268,6 +268,8 @@ async function projectParty(target: M08ProjectionTargetTx, party: PlannedParty, 
     await target.putMap({ sourceTable: `${party.sourceTable}.${party.document.documentType}`, sourceKey: party.document.documentKey, targetModel: "Party", targetId: persisted.id, relationType: "1:N" });
   }
   for (const contact of party.contacts) {
+    // O CHECK do contato exige rua e cidade. O retrato ainda leva os dados disponíveis.
+    if (contact.kind === "ADDRESS" && (contact.street == null || contact.city == null)) continue;
     const persistedContact = await target.ensurePartyContact({ ...contact, partyId: persisted.id });
     if (persistedContact.created) result.contacts += 1;
   }

@@ -4,11 +4,13 @@ import test from "node:test";
 
 import { legacyIssueKeyRef, reconcileLegacyImportCounters } from "../src/modules/legacy-import/legacy-import-issues.service.js";
 import { LEGACY_M08_KEY_COLUMNS, type LegacyM08Table } from "../src/modules/legacy-import/importers/m08.js";
+import { compileLegacyM09ColumnPlan } from "../src/modules/legacy-import/importers/m09.js";
 import {
   applyLegacyM08People,
   type M08ProjectionTarget,
   type M08ProjectionTargetTx,
 } from "../src/modules/legacy-import/importers/m08.import.js";
+import { transformLegacyRow } from "../src/modules/legacy-import/legacy-row.transformer.js";
 import { addressKey } from "../src/modules/parties/merge/party-dedup.js";
 import { buildLegM0808Fixture } from "./helpers/leg-m08-08-fixture.js";
 
@@ -18,6 +20,7 @@ function recordingHarness() {
   const parties: Array<{ id: string; organizationCode: string }> = [];
   const contacts: Array<Parameters<M08ProjectionTargetTx["ensurePartyContact"]>[0]> = [];
   const holds: Array<Parameters<M08ProjectionTargetTx["hold"]>[0]> = [];
+  const roles: Array<Parameters<M08ProjectionTargetTx["ensureProcessPartyRole"]>[0]> = [];
   const archives: Array<Parameters<M08ProjectionTargetTx["archive"]>[0]> = [];
   const checkpoints: Array<Parameters<M08ProjectionTargetTx["checkpoint"]>[0]> = [];
   let partySequence = 0;
@@ -42,7 +45,7 @@ function recordingHarness() {
     async ensurePartyDocument() { return { id: "document", created: true }; },
     async ensurePartyContact(input) { contacts.push(input); return { id: `contact-${contacts.length}`, created: true }; },
     async ensurePartyKind() { return { id: "kind", created: true }; },
-    async ensureProcessPartyRole(input) { return { id: `${input.role}:${input.partyId}`, created: true }; },
+    async ensureProcessPartyRole(input) { roles.push(input); return { id: `${input.role}:${input.partyId}`, created: true }; },
     async checkpoint(input) { checkpoints.push(input); },
   };
   const target: M08ProjectionTarget = {
@@ -51,7 +54,7 @@ function recordingHarness() {
     async resolveAuthorityUnitId() { return null; },
     async runTable(_table, _context, work) { return work(tx); },
   };
-  return { target, maps, parties, contacts, holds, archives, checkpoints };
+  return { target, maps, parties, contacts, holds, roles, archives, checkpoints };
 }
 
 function inventoryRows() {
@@ -216,9 +219,79 @@ test("T-R5 observacao e cidade originais ficam no acervo sem gerar espera", asyn
   assert.equal(harness.archives.length, 1);
   assert.equal(harness.archives[0]!.payload.ve_obs_entrada, vehicle.ve_obs_entrada);
   assert.equal(harness.archives[0]!.payload.ve_proc_cidade, vehicle.ve_proc_cidade);
-  const address = harness.contacts.find((contact) => contact.kind === "ADDRESS" && contact.normalizedKey === addressKey("01001000", "5"));
-  assert.ok(address);
-  assert.equal(address.city, null);
+  const key = addressKey("01001000", "5");
+  assert.equal(harness.contacts.find((contact) => contact.kind === "ADDRESS" && contact.normalizedKey === key), undefined);
+  const attorney = harness.roles.find(({ role }) => role === "ATTORNEY");
+  const address = attorney?.snapshot.contacts.find((contact) => contact.kind === "ADDRESS");
+  assert.ok(address, "Endereço parcial deve permanecer no retrato do procurador");
+  assert.equal(address.postalCode, "01001000");
+  assert.equal(address.number, "5");
+  assert.equal(address.city, undefined);
+});
+
+test("T-46 J1-G2 M08 confere cidade por coluna, preserva a ficha e continua a carga", async (t) => {
+  const sourceSystem = "patio_legacy";
+  const inventory = inventoryRows();
+  const base = buildLegM0808Fixture({ organizations: ["EMP1"] }).rows.veiculos![0]!;
+  const authorityArchiveColumns = compileLegacyM09ColumnPlan(
+    readFileSync(new URL("../docs/migracao-legado/inventario-esquema-m09.csv", import.meta.url), "utf8")
+      .trimEnd().split(/\r?\n/).slice(1).map((line) => {
+        const [itemId, , , description, , usage] = line.split(";");
+        return { itemId: itemId!, description: description!, usage: usage! };
+      }),
+  ).filter(({ table }) => table === "autoridades");
+  const fields = [
+    { table: "veiculos", column: "ve_proc_cidade", row: {
+      ...base, ve_obs_entrada: "", ve_tem_procurador: "S", ve_proc_nome: "Procurador Sintético",
+      ve_prop_cpfcnpj: "11144477735", ve_proc_cpfcnpj: "52998224725", ve_proc_end: "Endereço alvo",
+    } },
+    { table: "veiculos", column: "ve_prop_cidade", row: { ...base, ve_prop_end: "Endereço alvo" } },
+    { table: "veiculos_adicional", column: "vea_comprador_cidade", row: {
+      ...Object.fromEntries(csvColumns("veiculos_adicional").map((column) => [column, ""])),
+      vea_id: "1", vea_empresa: "EMP1", vea_comprador_nome: "Comprador Sintético",
+      vea_comprador_cpfcnpj: "52998224725", vea_comprador_end: "Endereço alvo",
+    } },
+    { table: "autoridades", column: "au_cidade", row: {
+      ...Object.fromEntries(authorityArchiveColumns.map(({ column }) => [column, ""])),
+      au_id: "1", au_empresa: "EMP1", au_descricao: "Autoridade Sintética",
+    } },
+  ] as const;
+  const cases = [
+    { name: "vazio", value: "", expected: null, review: false },
+    { name: "só números", value: 123456, expected: null, review: true },
+    { name: "só símbolos", value: "!@#", expected: null, review: true },
+    { name: "normal", value: "Campinas", expected: "Campinas", review: false },
+    { name: "com acento e hífen", value: "São João-del-Rei", expected: "São João-del-Rei", review: false },
+  ] as const;
+
+  for (const { table, column, row } of fields) {
+    for (const { name, value, expected, review } of cases) {
+      await t.test(`${table}.${column} · ${name}`, async () => {
+        const source: Record<string, unknown> = { ...row, [column]: value };
+        const sourceKey = String(source[LEGACY_M08_KEY_COLUMNS[table]]);
+        const harness = recordingHarness();
+        const result = await applyLegacyM08People({
+          sourceSystem, importBatchId: "batch-t-46-cidade", inventory,
+          sourceOrganizationMap: { EMP1: "branch-1" }, rows: { [table]: [source] }, target: harness.target,
+        });
+        const address = harness.contacts.find((contact) => contact.kind === "ADDRESS"
+          && (table === "autoridades" || contact.street === "Endereço alvo"));
+        if (table === "autoridades" || expected === null) assert.equal(address, undefined);
+        else assert.equal(address?.city, expected);
+        assert.deepEqual(harness.holds.filter(({ issueCode }) => issueCode === "MEDICAO_MISTURADA"), review ? [{
+          sourceTable: table, sourceKeyRef: legacyIssueKeyRef(sourceSystem, table, sourceKey),
+          issueCode: "MEDICAO_MISTURADA", severity: "review", reason: `cidade_suspeita_no_legado (${column})`,
+        }] : []);
+        assert.equal(result.byOrganization.EMP1?.byReason.MEDICAO_MISTURADA, review ? 1 : undefined);
+        assert.deepEqual(result.reconciliation, { rowsRead: 1, accounted: 1, closed: true });
+        assert.equal(harness.checkpoints.length, 1);
+        const archive = table === "autoridades"
+          ? transformLegacyRow({ sourceSystem, table, keyColumns: ["au_id"], columns: authorityArchiveColumns }, source).record
+          : harness.archives[0]!;
+        assert.equal(archive.payload[column], value);
+      });
+    }
+  }
 });
 
 test("T-R7 conta corrente aguarda a decisao P-D3 e aparece no relatorio", async () => {
