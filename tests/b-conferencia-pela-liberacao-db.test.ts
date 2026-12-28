@@ -312,9 +312,9 @@ if (!url) {
       return { tenantId: tenantIdActor, userId };
     };
 
-    await withPlatformAdminFixtureLock(admin, async () => {
-      const roleKeys = await admin.$queryRaw<Array<{ key: string }>>`SELECT key FROM roles WHERE tenant_id IS NULL ORDER BY key`;
-    });
+    const roleKeys = await withPlatformAdminFixtureLock(admin, () =>
+      admin.$queryRaw<Array<{ key: string }>>`SELECT key FROM roles WHERE tenant_id IS NULL ORDER BY key`,
+    );
     const byRole: Record<string, Actor> = {};
     for (const row of roleKeys) byRole[row.key] = await actorFor(row.key, tenantId);
 
