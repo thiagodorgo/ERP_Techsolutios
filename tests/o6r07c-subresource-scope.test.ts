@@ -34,6 +34,9 @@ after(() => fs.rmSync(DIR_ANEXOS, { recursive: true, force: true }));
 
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d]);
 const LOTE_OS = "/api/v1/mobile/sync/work-order-actions";
+// D-DONO-2512-APP-ENXUTO-HOJE mantém a chegada pelo guincho (FP-3, CA-3-2).
+// Na implementação de FP-3 (17ce91059), só o técnico atribuído registra sua chegada.
+const CHEGADA_PATIO = `PAR ${LOTE_OS} · work_order.yard_arrival`;
 // B-MATERIAL-REENVIO (Emenda C2.8, E-C28.1(a)): o lote de estoque, cujos pares de material são `OS·07c-a`.
 const LOTE_ESTOQUE = "/api/v1/mobile/sync/inventory-actions";
 
@@ -59,7 +62,9 @@ test("laço G — o instantâneo tem entradas OS·07a e OS·07c-a para o laço (
 });
 
 for (const entrada of ENTRADAS_G) {
-  test(`laço G [${entrada.classe}] ${entrada.chave} — G-NEG 403, G-POS e G-WIDE passam`, async () => {
+  const exigeTecnicoAtribuido = entrada.chave === CHEGADA_PATIO;
+  const resultadoWide = exigeTecnicoAtribuido ? "G-WIDE recusado por atribuição" : "G-WIDE passa";
+  test(`laço G [${entrada.classe}] ${entrada.chave} — G-NEG 403, G-POS passa, ${resultadoWide}`, async () => {
     await withApi(async (ctx) => {
       // G-NEG: o técnico B (mesmo papel, NÃO atribuído) é recusado com `not_assigned_to_actor`.
       const sementeNeg = await semear(ctx);
@@ -82,7 +87,15 @@ for (const entrada of ENTRADAS_G) {
       const sementeWide = await semear(ctx);
       const wide = await executarEntrada(ctx, entrada.chave, ctx.h(ctx.seed.managerA, "manager"), sementeWide);
       assert.notEqual(wide.reason, "permission_required", "G-WIDE vazio — escolha um papel tenant_wide que alcance a via");
-      assert.notEqual(wide.reason, "not_assigned_to_actor", `G-WIDE ${entrada.chave}: o tenant_wide caiu no escopo`);
+      if (exigeTecnicoAtribuido) {
+        assert.deepEqual(
+          [wide.status, wide.acao, wide.reason],
+          [200, "rejected", "not_assigned_to_actor"],
+          "G-WIDE chegada ao pátio: só o técnico atribuído pode registrar",
+        );
+      } else {
+        assert.notEqual(wide.reason, "not_assigned_to_actor", `G-WIDE ${entrada.chave}: o tenant_wide caiu no escopo`);
+      }
     });
   });
 }
