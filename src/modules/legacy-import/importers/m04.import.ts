@@ -5,6 +5,8 @@
 import { createHash } from "node:crypto";
 
 import { planFinancialInstitutionImport } from "../../financial-institutions/financial-institution.importer.js";
+import { parseName } from "../../registry/financial-classifications/financial-classifications.validators.js";
+import { FinancialClassificationError } from "../../registry/financial-classifications/financial-classifications.types.js";
 import type { LegacyImportIssueDraft } from "../legacy-import-issues.types.js";
 import { legacyIssueKeyRef } from "../legacy-import-issues.service.js";
 import type {
@@ -67,10 +69,10 @@ type M04FinancialInstitutionRow = {
   readonly fn_nome?: string | null;
 };
 
-type M04InstitutionHoldMotive = "par_incompleto" | "conflito_de_cadastro";
+type M04CatalogHoldMotive = "par_incompleto" | "conflito_de_cadastro";
 export type M04InstitutionDecision =
   | { readonly name: string }
-  | { readonly motive: M04InstitutionHoldMotive; readonly unprovenKey?: true };
+  | { readonly motive: M04CatalogHoldMotive; readonly unprovenKey?: true };
 
 /** Planeja o cadastro por nome e mantém uma decisão por chave antiga para o mapa ou a espera. */
 export function planM04FinancialInstitutions(rows: readonly M04FinancialInstitutionRow[]) {
@@ -109,6 +111,68 @@ function composeM04InstitutionDecisions(rows: readonly M04SourceRow[]): Readonly
   for (const { sourceKey, row: { fn_id } } of rows) {
     if ((typeof fn_id !== "string" && !Number.isSafeInteger(fn_id)) || String(fn_id) !== sourceKey) {
       decisions.set(sourceKey, { motive: "par_incompleto", unprovenKey: true });
+    }
+  }
+  return decisions;
+}
+
+const M04_CLASSIFICATIONS = {
+  centro_custo: { prefix: "cc", kind: "CostCenter" },
+  historico: { prefix: "ht", kind: "HISTORICO" },
+  origem_conta: { prefix: "oc", kind: "ORIGEM" },
+} as const;
+
+export type M04ClassificationDecision =
+  | { readonly archiveOnly: true }
+  | { readonly motive: M04CatalogHoldMotive }
+  | { readonly kind: "CostCenter" | "HISTORICO" | "ORIGEM"; readonly name: string; readonly common: boolean };
+
+function planM04Classifications(rows: M04ArchiveInput["rows"]) {
+  const decisions = new Map<string, M04ClassificationDecision>();
+  for (const [table, { prefix, kind }] of Object.entries(M04_CLASSIFICATIONS)) {
+    const names = new Map<string, string[]>();
+    const codes = new Map<string, string[]>();
+    for (const { sourceKey, row } of rows[table] ?? []) {
+      const key = m04OriginKey({ table, sourceKey });
+      const deleted = row[`${prefix}_apagado`];
+      const status = typeof deleted === "string" ? deleted.trim().toUpperCase() : "";
+      if (status === "S") {
+        decisions.set(key, { archiveOnly: true });
+        continue;
+      }
+      const company = row[`${prefix}_empresa`];
+      const description = row[`${prefix}_descricao`];
+      const code = kind === "HISTORICO" ? row.ht_cod : undefined;
+      if (status !== "N" || row[`${prefix}_id`] !== sourceKey || typeof company !== "string" || !company.trim()
+          || (kind === "HISTORICO" && (typeof code !== "string" || !code.trim()))
+          || (typeof description === "string" && description.includes("\0"))) {
+        decisions.set(key, { motive: "par_incompleto" });
+        continue;
+      }
+      let name: string;
+      try {
+        name = parseName(description);
+      } catch (error) {
+        if (!(error instanceof FinancialClassificationError)) throw error;
+        decisions.set(key, { motive: "par_incompleto" });
+        continue;
+      }
+      decisions.set(key, { kind, name, common: kind !== "CostCenter" && company.trim() === "1" });
+      const normalizedName = name.normalize("NFKC").toLowerCase();
+      const sameName = names.get(normalizedName) ?? [];
+      sameName.push(key);
+      names.set(normalizedName, sameName);
+      if (typeof code === "string") {
+        const normalizedCode = code.trim();
+        const sameCode = codes.get(normalizedCode) ?? [];
+        sameCode.push(key);
+        codes.set(normalizedCode, sameCode);
+      }
+    }
+    for (const keys of [...names.values(), ...codes.values()]) {
+      if (keys.length > 1) {
+        for (const key of keys) decisions.set(key, { motive: "conflito_de_cadastro" });
+      }
     }
   }
   return decisions;
@@ -172,6 +236,7 @@ export type M04ArchiveEntry = {
   readonly missingReferences: readonly string[];
   readonly yardSourceKey?: string;
   readonly institution?: M04InstitutionDecision;
+  readonly classification?: M04ClassificationDecision;
 };
 
 export type M04ArchiveCheckpoint = {
@@ -318,6 +383,7 @@ export function prepareM04Archive(
     columnsByTable.set(table, columns);
   }
   const entries = new Map<string, { entry: M04ArchiveEntry; pairKey?: string }>();
+  const classifications = input.financialClassifications === true ? planM04Classifications(input.rows) : undefined;
   const institutions = input.financialInstitutions === true
     ? composeM04InstitutionDecisions(input.rows.financeiras ?? [])
     : undefined;
@@ -349,6 +415,7 @@ export function prepareM04Archive(
         entry: {
           origin, record, issues, missingReferences, yardSourceKey: proof.yardSourceKey,
           ...(table === "financeiras" && institutions && { institution: institutions.get(source.sourceKey) }),
+          ...(classifications?.has(m04OriginKey(origin)) && { classification: classifications.get(m04OriginKey(origin)) }),
         },
         pairKey: proof.pair && m04OriginKey(proof.pair),
       });
@@ -371,9 +438,12 @@ export function prepareM04Archive(
   }
   const archiveIdentity = digestM04([sourceSystem, units.map((unit) => unit.map(({ record, yardSourceKey, issues, missingReferences }) =>
     [record.sourceKey, yardSourceKey ?? null, issues, missingReferences]))]);
-  const identity = institutions
+  const institutionIdentity = institutions
     ? digestM04([archiveIdentity, "financeiras", units.flatMap((unit) => unit.flatMap(({ institution }) => institution ? [institution] : []))])
     : archiveIdentity;
+  const identity = classifications
+    ? digestM04([institutionIdentity, "financialClassifications", units.map((unit) => unit.map((entry) => entry.classification))])
+    : institutionIdentity;
   return { units, initial: { identity, nextUnitIndex: 0, applied: 0, replayed: 0, retained: 0, divergent: 0 } };
 }
 
