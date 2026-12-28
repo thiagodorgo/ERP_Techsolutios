@@ -23,28 +23,17 @@ export class PrismaLegacyUserReconciliationRepository {
         where: { tenant_id: tenantId, source_system: LEGACY_ARCHIVE_SOURCE_SYSTEM, source_table: "usuarios", source_key: input.decision.sourceKey },
       });
       if (existing) {
-        // A decisão M11 é única por origem. A pendência da virada pertence ao lote solicitado.
-        await putCutoverHold(tx, tenantId, input, existing);
+        if (await isCutoverBatch(tx, tenantId, input.importBatchId)) {
+          // A primeira decisão só representa os critérios do lote que a gravou.
+          const batchDecision = existing.import_batch_id === input.importBatchId
+            ? existing
+            : await evaluateEmailOwnership(tx, tenantId, input.decision);
+          await putCutoverHold(tx, tenantId, input, batchDecision);
+        }
         return existing;
       }
 
-      let status = input.decision.status;
-      let reason = input.decision.reason;
-      let nextAction = input.decision.nextAction;
-      let targetUserId: string | null = null;
-      if (status === "awaiting_invitation") {
-        targetUserId = deterministicLegacyUserId(tenantId, input.decision.sourceKey);
-        const emailOwner = await tx.user.findFirst({
-          where: { tenant_id: tenantId, email: input.decision.normalizedEmail! },
-          select: { id: true },
-        });
-        if (emailOwner && emailOwner.id !== targetUserId) {
-          status = "identity_pending";
-          reason = "email_conflicts_with_current_user";
-          nextAction = "review_identity";
-          targetUserId = null;
-        }
-      }
+      const { status, reason, nextAction, targetUserId } = await evaluateEmailOwnership(tx, tenantId, input.decision);
 
       const historical = await tx.historicalRecord.upsert({
         where: { tenant_id_source_table_source_key: { tenant_id: tenantId, source_table: "usuarios", source_key: input.decision.sourceKey } },
@@ -101,7 +90,9 @@ export class PrismaLegacyUserReconciliationRepository {
       await putMap(tx, tenantId, input, "HistoricalRecord", historical.id);
       if (userId) await putMap(tx, tenantId, input, "User", userId);
 
-      await putCutoverHold(tx, tenantId, input, reconciliation);
+      if (needsCutoverHold(status) && await isCutoverBatch(tx, tenantId, input.importBatchId)) {
+        await putCutoverHold(tx, tenantId, input, reconciliation);
+      }
       return reconciliation;
     });
   }
@@ -111,6 +102,38 @@ export class PrismaLegacyUserReconciliationRepository {
   }
 }
 
+async function evaluateEmailOwnership(tx: Prisma.TransactionClient, tenantId: string, decision: LegacyUserDecision) {
+  const { status, reason, nextAction } = decision;
+  if (status !== "awaiting_invitation") return { status, reason, nextAction, targetUserId: null };
+
+  const targetUserId = deterministicLegacyUserId(tenantId, decision.sourceKey);
+  const emailOwner = await tx.user.findFirst({
+    where: { tenant_id: tenantId, email: decision.normalizedEmail! },
+    select: { id: true },
+  });
+  if (emailOwner && emailOwner.id !== targetUserId) {
+    return {
+      status: "identity_pending" as const,
+      reason: "email_conflicts_with_current_user",
+      nextAction: "review_identity",
+      targetUserId: null,
+    };
+  }
+  return { status, reason, nextAction, targetUserId };
+}
+
+async function isCutoverBatch(tx: Prisma.TransactionClient, tenantId: string, importBatchId: string): Promise<boolean> {
+  const batch = await tx.legacyImportBatch.findUnique({
+    where: { tenant_id_id: { tenant_id: tenantId, id: importBatchId } },
+    select: { target_yard_legacy_id: true, dry_run: true },
+  });
+  return batch !== null && batch.target_yard_legacy_id !== null && !batch.dry_run;
+}
+
+function needsCutoverHold(status: string): boolean {
+  return status === "identity_pending" || status === "scope_pending" || status === "permission_pending";
+}
+
 async function putCutoverHold(
   tx: Prisma.TransactionClient,
   tenantId: string,
@@ -118,13 +141,7 @@ async function putCutoverHold(
   decision: Pick<LegacyUserReconciliation, "status" | "reason">,
 ): Promise<void> {
   const { status, reason } = decision;
-  if (status !== "identity_pending" && status !== "scope_pending" && status !== "permission_pending") return;
-
-  const batch = await tx.legacyImportBatch.findUnique({
-    where: { tenant_id_id: { tenant_id: tenantId, id: input.importBatchId } },
-    select: { target_yard_legacy_id: true, dry_run: true },
-  });
-  if (!batch || batch.target_yard_legacy_id === null || batch.dry_run) return;
+  if (!needsCutoverHold(status)) return;
 
   await upsertLegacyImportIssuePreservingReasons(tx, {
     tenantId,
