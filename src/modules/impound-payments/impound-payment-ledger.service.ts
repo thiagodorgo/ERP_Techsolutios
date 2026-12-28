@@ -71,6 +71,12 @@ export function buildLedgerSnapshot(input: CreateLedgerInput): ImpoundPaymentLed
     throw new ImpoundPaymentLedgerError(422, "provider_tariff_not_configured", "No provider tariff is effective for this charge.");
   }
 
+  const { yardAmountCents, managerAmountCents, serviceDueCents } = input;
+  if (![yardAmountCents, managerAmountCents, serviceDueCents].every(n => Number.isSafeInteger(n) && n >= 0) ||
+      serviceDueCents === 0 || yardAmountCents + managerAmountCents !== serviceDueCents) {
+    throw new ImpoundPaymentLedgerError(422, "ledger_amount_mismatch", "Yard and manager parts must equal the service due.");
+  }
+
   const platformMarginCents = calculatePlatformMarginCents(input.serviceDueCents, input.platformMarginPercentage);
   const gross = calculateStripeGrossUp({
     serviceDueCents: input.serviceDueCents,
@@ -78,11 +84,16 @@ export function buildLedgerSnapshot(input: CreateLedgerInput): ImpoundPaymentLed
     fixedFeeCents: input.tariff.fixedFeeCents,
     percentageRateMicros: input.tariff.percentageRateMicros,
   });
-  const parts: LedgerPart[] = [
-    { kind: "YARD", amountCents: input.yardAmountCents, recipientRef: requiredServerRef(input.yardRecipientRef) },
-    { kind: "MANAGER", amountCents: input.managerAmountCents, recipientRef: requiredServerRef(input.managerRecipientRef) },
-    ...(platformMarginCents > 0 ? [{ kind: "PLATFORM_MARGIN" as const, amountCents: platformMarginCents, recipientRef: requiredServerRef(input.platformRecipientRef) }] : []),
-  ];
+  const parts: LedgerPart[] = [];
+  if (yardAmountCents > 0) {
+    parts.push({ kind: "YARD", amountCents: yardAmountCents, recipientRef: requiredServerRef(input.yardRecipientRef) });
+  }
+  if (managerAmountCents > 0) {
+    parts.push({ kind: "MANAGER", amountCents: managerAmountCents, recipientRef: requiredServerRef(input.managerRecipientRef) });
+  }
+  if (platformMarginCents > 0) {
+    parts.push({ kind: "PLATFORM_MARGIN", amountCents: platformMarginCents, recipientRef: requiredServerRef(input.platformRecipientRef) });
+  }
   const splitDestinations: readonly SplitDestination[] = parts.map((part) => ({ role: part.kind, recipientRef: part.recipientRef, amountCents: part.amountCents }));
   assertValidSplitChargeInput({
     customerId: "server-resolved-ledger-customer",

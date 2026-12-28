@@ -80,6 +80,35 @@ if (!connectionString) {
     });
   }
 
+  test("T-02B-PARTE-ZERO persiste pátio integral e repete sem parcela da gestora", async () => {
+    const { admin } = await harness();
+    const ids = await seed("zero");
+    const repository = new PrismaImpoundPaymentLedgerRepository(admin);
+    const input = {
+      tenantId: ids.tenant, yardId: ids.yard, intentId: ids.intent, operation: "charge", serviceDueCents: 10000,
+      platformMarginPercentage: "2.5", yardAmountCents: 10000, managerAmountCents: 0,
+      yardRecipientRef: "yard:server", managerRecipientRef: "", platformRecipientRef: "platform:server",
+      tariff: await tariff(), chargeBusinessAt: new Date("2030-01-02T00:00:00.000Z"), createdBy: null,
+    };
+    const first = await repository.createOrReplay(buildLedgerSnapshot(input));
+    assert.equal(first.replay, false);
+    const replay = await repository.createOrReplay(buildLedgerSnapshot(input));
+    const stored = await admin.impoundPaymentLedger.findUniqueOrThrow({ where: { id: first.snapshot.id } });
+    assert.deepEqual(replay, { replay: true, snapshot: {
+      ...first.snapshot, tariff: { ...input.tariff, createdAt: stored.created_at },
+      parts: [...first.snapshot.parts].sort((a, b) => a.kind.localeCompare(b.kind)),
+    } });
+    const where = { tenant_id: ids.tenant, ledger_id: first.snapshot.id };
+    assert.deepEqual(await admin.impoundPaymentLedgerPart.findMany({
+      where, select: { kind: true, amount_cents: true }, orderBy: { kind: "asc" },
+    }), [
+      { kind: "PLATFORM_MARGIN", amount_cents: 250 },
+      { kind: "YARD", amount_cents: 10000 },
+    ]);
+    assert.equal(await admin.patioChargeOutbox.count({ where }), 1);
+    assert.equal(await admin.impoundPaymentLedger.count({ where: { tenant_id: ids.tenant } }), 1);
+  });
+
   test("T-F2-02 replay idempotente reutiliza snapshot referencia e outbox sem duplicar", async () => {
     const h = await harness();
     const ids = await seed("replay");

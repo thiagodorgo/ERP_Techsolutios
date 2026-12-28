@@ -29,10 +29,10 @@ export function frozenParts(ledger: Ledger): readonly LedgerPart[] | undefined {
       ![providerFeeCents, platformMarginCents, serviceDueCents, amountCents].every(n => Number.isSafeInteger(n) && n >= 0) ||
       serviceDueCents <= 0 || amountCents !== serviceDueCents + platformMarginCents + providerFeeCents) return;
   const byKind = new Map(parts.map(part => [part.kind, part.amountCents]));
-  if (byKind.size !== parts.length || parts.length !== (platformMarginCents ? 3 : 2) ||
-      parts.some(part => !part.recipientRef.trim() || !Number.isSafeInteger(part.amountCents) || part.amountCents <= 0) ||
+  if (byKind.size !== parts.length || parts.some(part => part.kind !== "YARD" && part.kind !== "MANAGER" && part.kind !== "PLATFORM_MARGIN") ||
+      parts.some(part => typeof part.recipientRef !== "string" || !part.recipientRef.trim() || !Number.isSafeInteger(part.amountCents) || part.amountCents <= 0) ||
       (byKind.get("YARD") ?? 0) + (byKind.get("MANAGER") ?? 0) !== serviceDueCents ||
-      !byKind.has("YARD") || !byKind.has("MANAGER") || (byKind.get("PLATFORM_MARGIN") ?? 0) !== platformMarginCents) return;
+      (byKind.get("PLATFORM_MARGIN") ?? 0) !== platformMarginCents) return;
   return parts.map(part => ({ ...part }));
 }
 
