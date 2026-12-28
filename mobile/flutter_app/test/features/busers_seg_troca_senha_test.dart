@@ -551,6 +551,21 @@ void main() {
     });
   });
 
+  test('login de usuário inativo mostra mensagem própria', () {
+    final erro = DioException(
+      type: DioExceptionType.badResponse,
+      requestOptions: RequestOptions(path: _loginPath),
+      response: Response(
+        requestOptions: RequestOptions(path: _loginPath),
+        statusCode: 403,
+        data: _erro('FORBIDDEN', reason: 'user_inactive'),
+      ),
+    );
+    expect(
+      mapLoginError(erro).safeMessage,
+      'Seu acesso está desativado. Fale com o administrador da sua organização.',
+    );
+  });
   group('Notificador: a sessão restrita não aciona o resto do app', () {
     test(
       'login restrito: sem APP_CONNECT, sem token para o resto do app, sem usuário de fila; "Sair" sem APP_DISCONNECT',
