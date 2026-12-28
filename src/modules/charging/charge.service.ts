@@ -32,6 +32,7 @@ import {
   computeReleaseChargeState,
   dueRefDates,
   postSettlementMoneyInUnit,
+  stopDailiesIfPostable,
   sumMoney,
   withdrawFromAuctionIfNothingDue,
   type MoneySettlementSelection,
@@ -899,6 +900,9 @@ export class ChargeService {
     const runner = await this.resolveSettlementUnit(this.postDailies);
     const read = await runner.run(actor.tenantId, (unit) => readSettlementPreviewInUnit(unit, actor, normalizedId, now));
     const { state, ledger } = read;
+    const dailyPending = state.dailyShortfall > 0 // PREVIEW_DAILY_PENDING
+      ? (await this.getEntryTariffWarning(actor.tenantId, normalizedId, now)) ?? null
+      : null;
     const settleable = computeSettleable(state, ledger);
     const dueCents = settleable.totalDueCents; // PREVIEW_DUE
     const accountReader = await this.resolveAccountReader();
@@ -918,6 +922,7 @@ export class ChargeService {
       today,
       earliestPaidOn: read.frozenAt ? deriveBusinessDate(read.frozenAt) : today,
       cashSessionOpen: accountProblem === null ? read.cashSessionOpen : null,
+      dailyPending,
     };
   }
 
@@ -1651,6 +1656,7 @@ export type SettlementPreview = {
   readonly earliestPaidOn: string;
   /** Há caixa aberto do pátio nesta conta? `null` quando não há conta para receber. */
   readonly cashSessionOpen: boolean | null;
+  readonly dailyPending: EntryTariffWarning | null;
 };
 
 type SettlementPreviewReading = {
@@ -1987,7 +1993,9 @@ async function runManualSettlementInUnit(
     });
     // Acerto de valor zero só para a conta se já entrou dinheiro neste processo: dispensar tudo não é pagar.
     const moneyAlreadyPaid = ledger.some((line) => line.settledAt !== undefined && dailyNetCents(line.id, ledger) > 0); // ZERO_ACT_NEEDS_MONEY
-    if (stoppedAt && moneyAlreadyPaid) await unit.charges.stopDailiesPaidInFull({ tenantId, processId, stoppedAt, recordedAt: new Date() });
+    if (moneyAlreadyPaid && stoppedAt) await stopDailiesIfPostable( // ZERO_ACT_STOP
+      unit, { tenantId, processId, stoppedAt, recordedAt: new Date(), actorId: actorUserId },
+    );
     // B-LEI-RETIRADA-QUITADO — acerto de valor zero só retira se já entrou dinheiro no processo (mesma condição da diária).
     // AUCTION_WITHDRAW_PAID_IN_FULL (acerto sem dinheiro): a condição exige `moneyAlreadyPaid`.
     const lotIds = moneyAlreadyPaid

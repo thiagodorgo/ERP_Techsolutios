@@ -382,3 +382,90 @@ test("varredura e liberação juntas lançam cada dia uma vez", { timeout: 30_00
   assert.deepEqual(lines.map((line) => [line.period_seq, line.service_catalog_id, line.total_amount.toFixed(2)]),
     [1, 2, 3].map((seq) => [seq, original, "40.00"]));
 });
+
+async function dbSettlementFixture(priced: boolean) {
+  const org = await diaryTestOrg(h, "diaria-quitação", "tenant_admin");
+  const { tenantId, userId } = org;
+  const call = await diaryApi(h, org);
+  const yard = await yardFixture(tenantId);
+  const account = await h.admin.financialAccount.create({ data: {
+    tenant_id: tenantId, name: "Conta de teste", kind: "bank", currency: "BRL", opening_balance: 0,
+    status: "active", is_active: true,
+  } });
+  await h.admin.yard.update({ where: { id: yard.id }, data: { financial_account_id: account.id } });
+  const daily = await seedDbDailyPricing(h.admin, tenantId);
+  const now = new Date();
+  const enteredAt = new Date(now.getTime() - 3 * DAY - 600_000);
+  const setPrice = (is_active: boolean) => h.admin.tariff.updateMany({
+    where: { tenant_id: tenantId, service_catalog_id: daily },
+    data: { is_active, unit_price: "41.00", valid_from: enteredAt },
+  });
+  await setPrice(priced);
+  const profile = await h.admin.jurisdictionProfile.create({ data: {
+    tenant_id: tenantId, name: "Convênio de teste", scope: "PUBLIC_AGREEMENT", daily_model: "ROLLING_24H",
+    release_requirements: [], daily_service_catalog_id: daily,
+  } });
+  const process = await h.admin.impoundProcess.create({ data: {
+    tenant_id: tenantId, yard_id: yard.id, profile_id: profile.id, status: "ACTIVE_CUSTODY",
+    origin_authority: "Autoridade de teste", entered_at: enteredAt,
+    vehicle_plate: "QUI1A23", vehicle_brand: "Marca", vehicle_model: "Modelo", vehicle_color: "Prata",
+    regime_scope: "PUBLIC_AGREEMENT", regime_owner_notif_days: 10, regime_notice_edict_day: 30,
+    regime_auction_eligible_day: 60, regime_auction_edict_business_days: 15, regime_daily_model: "ROLLING_24H",
+    regime_daily_cap: "SIX_MONTHS", regime_release_requirements: [],
+  } });
+  await h.admin.processCharge.create({ data: {
+    tenant_id: tenantId, process_id: process.id, kind: "REMOVAL", unit_amount: "210.00", total_amount: "210.00",
+  } });
+  return {
+    tenantId, userId, process, now, setPrice,
+    preview: () => call("GET", `/impound-processes/${process.id}/charges/settlement-preview`),
+    pay: () => call("POST", `/impound-processes/${process.id}/charges/settle`, {
+      client_action_id: randomUUID(), amount: "210.00", account_id: account.id, payment_method: "pix",
+    }),
+    receipt: (id: string) => call("GET", `/impound-processes/${process.id}/settlement-receipt/${id}`),
+    dailyLines: () => h.admin.processCharge.findMany({ where: { tenant_id: tenantId, process_id: process.id, kind: "DAILY" } }),
+    stoppedAt: async () => (await h.admin.impoundProcess.findUniqueOrThrow({ where: { id: process.id } })).daily_paid_stop_at,
+  };
+}
+
+test("CA-1a e CA-1b: quita a remoção sem parar a conta e a liberação lança quatro diárias após cadastro", async (t) => {
+  const f = await dbSettlementFixture(false);
+  const preview = await f.preview();
+  assert.equal(preview.status, 200, JSON.stringify(preview.json));
+  assert.equal(preview.json.data.dailyPending.code, "NO_CURRENT_TARIFF");
+  const paid = await f.pay();
+  assert.equal(paid.status, 200, JSON.stringify(paid.json));
+  assert.equal(paid.json.data.settlement.amount, "210.00");
+  assert.equal(await f.stoppedAt(), null);
+
+  await f.setPrice(true);
+  const { createDefaultReleaseService } = await import("../src/modules/release/release.service.js");
+  const { RlsPrismaReleaseRepository } = await import("../src/modules/release/release-prisma.repository.js");
+  const later = new Date(f.now.getTime() + DAY);
+  t.mock.timers.enable({ apis: ["Date"], now: later.getTime() });
+  const release = await createDefaultReleaseService();
+  const actor = { tenantId: f.tenantId, userId: f.userId };
+  const started = await release.start(actor, f.process.id, recipientForStart);
+  const dailies = await f.dailyLines();
+  assert.deepEqual(dailies.map((line) => line.total_amount.toFixed(2)), Array(4).fill("41.00"));
+  assert.ok(dailies.every((line) => line.settled_at === null));
+  await new RlsPrismaReleaseRepository(h.client).approve({
+    tenantId: f.tenantId, releaseId: started.release.id, actorId: f.userId,
+  });
+  await assert.rejects(release.consume(actor, f.process.id), { statusCode: 409, reason: "release_debts_unsettled" });
+});
+
+test("CA-1c: quitação com tarifa lança o atraso sem alterar recibo e para a conta", async () => {
+  const f = await dbSettlementFixture(true);
+  const paid = await f.pay();
+  assert.equal(paid.status, 200, JSON.stringify(paid.json));
+  assert.equal(paid.json.data.settledTotal, "210.00");
+  const receipt = await f.receipt(paid.json.data.settlement.id);
+  assert.equal(receipt.status, 200, JSON.stringify(receipt.json));
+  assert.deepEqual(receipt.json.data.lines.map(({ kind, amount }: { kind: string; amount: string }) => [kind, amount]), [["REMOVAL", "210.00"]]);
+  assert.ok(await f.stoppedAt());
+  assert.deepEqual((await f.dailyLines()).map((line) => line.total_amount.toFixed(2)), Array(3).fill("41.00"));
+  const { createDefaultChargeService } = await import("../src/modules/charging/charge.service.js");
+  const charge = await createDefaultChargeService();
+  assert.equal((await charge.accrueProcess(f.tenantId, f.process.id, new Date(f.now.getTime() + DAY))).accrued, 0);
+});

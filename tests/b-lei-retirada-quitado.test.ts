@@ -266,7 +266,9 @@ for (const missingDay of [true, false]) {
     const act = await w.service.settle(w.who, w.processId, { client_action_id: randomUUID(), amount: "0.00", occurred_at: when.toISOString() }, when);
     assert.equal(act.kind, "reconciliation");
     assert.equal(await hasActiveLot(w.tenantId, w.processId), missingDay);
-    assert.equal((await w.service.accrueProcess(w.tenantId, w.processId, when)).accrued, missingDay ? 1 : 0);
+    const dailies = (await repo.listCharges({ tenantId: w.tenantId, processId: w.processId })).filter((line) => line.kind === "DAILY");
+    assert.equal(dailies.length, missingDay ? 2 : 1, "o acerto lança no próprio ato a diária devida com tarifa");
+    assert.equal((await w.service.accrueProcess(w.tenantId, w.processId, when)).accrued, 0, "a varredura não duplica a diária do acerto");
   });
 }
 

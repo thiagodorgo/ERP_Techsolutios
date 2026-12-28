@@ -6,6 +6,13 @@ import { describeCoverageGaps, matchesDailyFilter } from "../frontend/src/module
 import { adaptDailyServicesResponse, adaptProfileDetailResponse, adaptProfilesResponse } from "../frontend/src/modules/patios/profiles/profiles.adapter.js";
 import { getMemoryBranchRepositoryForTests } from "../src/modules/branches/branch.service.js";
 import { createMemoryChargeService, getMemoryChargeRepositoryForTests } from "../src/modules/charging/charge.service.js";
+import { getMemoryFinancialAccountRepositoryForTests } from "../src/modules/financial-accounts/financial-account.service.js";
+import { createMemoryReleaseService, getMemoryReleaseRepositoryForTests } from "../src/modules/release/release.service.js";
+import { recipientForStart } from "./helpers/release-recipient-start.js";
+import { deriveBusinessDate, deriveCompetencia } from "../src/config/business-time.js";
+import { createMemorySettlementUnitRunner } from "../src/modules/charging/charge.repository.js";
+import { postSettlementMoneyInUnit } from "../src/modules/charging/charge.settlement-core.js";
+import { registerOnlineIngressInUnit } from "../src/modules/impound-payments/impound-payment.online-money.js";
 import { resolveBillableFiscalKeys } from "../src/modules/fiscal/fiscal-charge-link.js";
 import { ImpoundService, getMemoryImpoundRepositoryForTests } from "../src/modules/impound/impound.service.js";
 import { JurisdictionController } from "../src/modules/jurisdiction/jurisdiction.controller.js";
@@ -72,7 +79,7 @@ function actor(): JurisdictionActorContext {
     tenantId: randomUUID(),
     userId: randomUUID(),
     roles: ["tenant_admin"],
-    permissions: ["jurisdiction:read", "jurisdiction:create", "jurisdiction:update", "impound:create", "impound:read", "charging:read", "charging:project"],
+    permissions: ["jurisdiction:read", "jurisdiction:create", "jurisdiction:update", "impound:create", "impound:read", "charging:read", "charging:project", "charging:create", "charging:settle"],
   };
 }
 
@@ -393,4 +400,135 @@ test("PATCH decide com o perfil relido na unidade de escrita", async () => {
   });
   const subject = new JurisdictionService(wrapped, { listByUserForTenant: async () => [{ scope_type: "ORGANIZATION" }] });
   assert.equal((await subject.update(who, created.id, { owner_notif_days: 14 })).ownerNotifDays, 14);
+});
+
+async function settlementFixture() {
+  const who = actor();
+  const daily = await service(who.tenantId, "Guarda");
+  const yard = await getMemoryYardRepositoryForTests().createYard({ tenantId: who.tenantId, name: "Patio de teste", address: "Rua Um", timezone: "UTC" });
+  const flow = await entered(who.tenantId, daily.id, undefined, yard.id);
+  const current = (await flow.repo.findProcessById(who.tenantId, flow.processId))!;
+  flow.repo.seedProcessForTests({ ...current, status: "ACTIVE_CUSTODY" });
+  getMemoryReleaseRepositoryForTests().setProfileRequirementsForTests(who.tenantId, flow.profileId, []);
+  const ledger = getMemoryChargeRepositoryForTests();
+  const removal = await ledger.createManualCharge({
+    tenantId: who.tenantId, processId: flow.processId, kind: "REMOVAL",
+    quantity: "1.00", unitAmount: "210.00", totalAmount: "210.00", currency: "BRL", occurredAt: enteredAt,
+  });
+  const account = await getMemoryFinancialAccountRepositoryForTests().create({
+    tenantId: who.tenantId, name: "Conta de teste", kind: "bank", currency: "BRL", openingBalance: 0, status: "active",
+  });
+  await getMemoryYardRepositoryForTests().updateYard({ tenantId: who.tenantId, yardId: yard.id, financialAccountId: account.id });
+  const charging = createMemoryChargeService();
+  const pay = (at: Date, amount: string, chargeIds?: string[]) =>
+    charging.settle(who, flow.processId, {
+      client_action_id: randomUUID(), amount, occurred_at: at.toISOString(),
+      ...(amount === "0.00" ? {} : { account_id: account.id, payment_method: "pix" }),
+      ...(chargeIds ? { charge_ids: chargeIds } : {}),
+    }, at);
+  return {
+    who, daily, flow, charging, removal, pay, account, ledger,
+    context: () => ledger.loadAccrualContext(who.tenantId, flow.processId),
+    lines: () => ledger.listCharges({ tenantId: who.tenantId, processId: flow.processId }),
+  };
+}
+
+const settlementNow = new Date(enteredAt.getTime() + 3 * DAY + 3_600_000);
+
+test("CA-1a: a prévia avisa quando falta tarifa e a quitação da remoção conserva a conta de diárias", async () => {
+  const f = await settlementFixture();
+  const preview = await f.charging.getSettlementPreview(f.who, f.flow.processId, settlementNow);
+  assert.equal(preview.amount, "210.00");
+  const paid = await f.pay(settlementNow, "210.00");
+  assert.equal(paid.kind, "settlement");
+  assert.equal(paid.receipt.amount, "210.00");
+  assert.equal((await f.context())?.dailyPaidStopAt, undefined, "sem tarifa, o pagamento não encerra a conta das diárias");
+  assert.equal(preview.dailyPending?.code, "NO_CURRENT_TARIFF");
+});
+
+test("CA-1b: após cadastrar tarifa, a abertura da liberação lança quatro períodos e o consumo exige a quitação", async (t) => {
+  const f = await settlementFixture();
+  await f.pay(settlementNow, "210.00");
+  await price(f.who.tenantId, f.daily.id, 41, { validFrom: enteredAt });
+  const later = new Date(settlementNow.getTime() + DAY);
+  t.mock.timers.enable({ apis: ["Date"], now: later.getTime() });
+  const release = createMemoryReleaseService();
+  const started = await release.start(f.who, f.flow.processId, recipientForStart);
+  const outstanding = (await f.lines()).filter((line) => line.kind === "DAILY" && !line.settledAt);
+  assert.deepEqual(outstanding.map((line) => line.totalAmount), Array(4).fill("41.00"));
+  assert.equal((await f.charging.getSettleableDueCents(f.who.tenantId, f.flow.processId, later))?.dueCents, 16_400);
+  await getMemoryReleaseRepositoryForTests().approve({
+    tenantId: f.who.tenantId, releaseId: started.release.id, actorId: randomUUID(),
+  });
+  await assert.rejects(release.consume(f.who, f.flow.processId), rejected(409, "release_debts_unsettled"));
+});
+
+test("CA-1c: quitação com tarifa lança o atraso fora do recibo e encerra as diárias posteriores", async () => {
+  const f = await settlementFixture();
+  await price(f.who.tenantId, f.daily.id, 41, { validFrom: enteredAt });
+  const paid = await f.pay(settlementNow, "210.00");
+  assert.equal(paid.kind, "settlement");
+  assert.equal(paid.receipt.settledTotal, "210.00");
+  assert.deepEqual(paid.receipt.lines.map(({ kind, amount }) => [kind, amount]), [["REMOVAL", "210.00"]]);
+  assert.ok((await f.context())?.dailyPaidStopAt);
+  assert.deepEqual((await f.lines()).filter((line) => line.kind === "DAILY").map((line) => line.totalAmount), Array(3).fill("41.00"));
+  assert.equal((await f.charging.accrueProcess(f.who.tenantId, f.flow.processId, new Date(settlementNow.getTime() + DAY))).accrued, 0);
+});
+
+test("CA-1d: acerto de valor zero com dinheiro anterior conserva a conta quando falta tarifa", async () => {
+  const f = await settlementFixture();
+  const { tariff } = await price(f.who.tenantId, f.daily.id, 41, { validFrom: enteredAt });
+  const firstDay = new Date(enteredAt.getTime() + DAY + 3_600_000);
+  assert.equal((await f.charging.accrueProcess(f.who.tenantId, f.flow.processId, firstDay)).accrued, 1);
+  const daily = (await f.lines()).find((line) => line.kind === "DAILY");
+  assert.ok(daily);
+  await f.pay(firstDay, "210.00", [f.removal.id]);
+  await f.charging.createManual(f.who, f.flow.processId, {
+    kind: "ADJUSTMENT", unit_amount: "41.00", total_amount: "-41.00", adjustment_of_charge_id: daily.id, description: "Dispensa autorizada",
+  });
+  await tariffs.update({ tenantId: f.who.tenantId, tariffId: tariff.id, isActive: false });
+  const act = await f.pay(settlementNow, "0.00");
+  assert.equal(act.kind, "reconciliation");
+  assert.equal((await f.context())?.dailyPaidStopAt, undefined, "sem tarifa, o acerto zero não encerra a conta das diárias");
+});
+
+test("CA-1e: o miolo da baixa on-line aplica o dinheiro com tarifa desativada e conserva a conta", async () => {
+  const f = await settlementFixture();
+  const { tariff } = await price(f.who.tenantId, f.daily.id, 41, { validFrom: enteredAt });
+  await tariffs.update({ tenantId: f.who.tenantId, tariffId: tariff.id, isActive: false });
+  const { tenantId, userId } = f.who;
+  const { processId } = f.flow;
+  const postingDate = deriveBusinessDate(settlementNow);
+  const competencia = deriveCompetencia(settlementNow);
+  const paymentIntentId = randomUUID();
+  const receiptId = randomUUID();
+  const runner = createMemorySettlementUnitRunner(f.ledger, f.flow.repo, (t, p, at, actorId) => f.charging.accrueProcess(t, p, at, actorId));
+  const { result } = await runner.run(tenantId, async (unit) => {
+    const process = await unit.findProcessForUpdate(tenantId, processId);
+    const accrual = await unit.charges.loadAccrualContext(tenantId, processId);
+    assert.ok(process && accrual);
+    const { event } = await registerOnlineIngressInUnit(unit, {
+      tenantId, processId, paymentIntentId, receiptId,
+      fact: { kind: "capture", providerFactKey: receiptId, grossCents: 21_000, occurredAt: settlementNow },
+      yardAccountId: f.account.id, actorUserId: userId, currency: "BRL", paymentMethod: "pix",
+      serviceCents: 21_000, resolved: { kind: "open", postingDate, competencia },
+    });
+    return postSettlementMoneyInUnit(unit, {
+      tenantId, processId, process, accrual,
+      selection: {
+        kind: "settlement", coversAll: true, currency: "BRL", totalDueCents: 21_000,
+        lines: [{ charge: f.removal, amountCents: 21_000 }], stampChargeIds: [f.removal.id],
+      },
+      registeredAt: settlementNow, suspendedFrom: undefined, stoppedAt: settlementNow, estornos: [],
+      account: { ...f.account, isActive: true }, competencia, actorUserId: userId,
+      occurredAt: settlementNow, paymentMethod: "pix", clientActionId: `online:${receiptId}:1`, requestFingerprint: "a".repeat(64),
+      amount: "210.00", amountCents: 21_000, titleDescription: "Quitação on-line",
+      origin: "online", paymentIntentId, receiptId, actNumber: 1, postingDate,
+      allocations: [{ moneyEventId: event.id, serviceCents: 21_000 }],
+    });
+  });
+  assert.equal(result.receipt.amount, "210.00");
+  assert.equal(result.receipt.origin, "online");
+  assert.ok((await f.lines()).find((line) => line.id === f.removal.id)?.settledAt);
+  assert.equal((await f.context())?.dailyPaidStopAt, undefined);
 });

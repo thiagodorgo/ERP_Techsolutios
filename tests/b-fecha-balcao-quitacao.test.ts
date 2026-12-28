@@ -503,7 +503,7 @@ test("previa: o valor mostrado e o valor aceito", async (t) => {
     assert.deepEqual(await w.preview(), {
       kind: "payment", amount: "300.00", currency: "BRL", chargeCount: 3, reversedDailyCount: 0,
       account: { id: w.accountId, name: "Conta do pátio" }, accountProblem: null,
-      today: "2026-12-22", earliestPaidOn: "2026-12-22", cashSessionOpen: null,
+      today: "2026-12-22", earliestPaidOn: "2026-12-22", cashSessionOpen: null, dailyPending: null,
     });
     assert.equal(receiptOf(await w.pay("300.00")).amount, "300.00");
     const done = await w.preview();
