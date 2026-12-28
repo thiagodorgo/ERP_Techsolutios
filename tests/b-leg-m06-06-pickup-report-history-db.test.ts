@@ -5,10 +5,12 @@ import test from "node:test";
 import type { Prisma } from "@prisma/client";
 import express from "express";
 
+import type { AuthenticatedActor } from "../src/modules/core-saas/types/core-saas.types.js";
+
 const sourceSystem = "patio_legacy";
 const cutover = "2026-12-27";
 
-test("T-ADB03 e T-ADB04 histórico — GET recorta a saída física antes de contar e paginar", async () => {
+test("T-ADB03 e T-ADB04 histórico — GET recorta a saída física antes de contar e paginar", async (t) => {
   const databaseUrl = process.env.DATABASE_URL;
   assert.ok(databaseUrl, "Esta prova exige o PostgreSQL de teste do backend-postgres.");
   const { createPrismaClient } = await import("../src/database/pg-connection.js");
@@ -112,6 +114,55 @@ test("T-ADB03 e T-ADB04 histórico — GET recorta a saída física antes de con
       } finally {
         await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
       }
+
+      await t.test("T-EXP-ADB01 — geração interna de atuais e acervo igual à lista e com trilha", async () => {
+        const { buildAuctionPickupExport } = await import("../src/modules/auction/auction-pickup-report.export.js");
+        const { AuctionPickupExportJobs, recordPrismaAuctionPickupExport } = await import("../src/modules/auction/auction-pickup-report.jobs.js");
+        const actor: AuthenticatedActor = {
+          tenantId: org.tenantId, userId: org.yardUser, roles: ["legacy_yard_supervisor"],
+          explicitPermissions: true, permissions: ["impound:read", "screen:patios.auctions"],
+        };
+        const withMoney: AuthenticatedActor = { ...actor, permissions: [...actor.permissions, "reports:money:read"] };
+        const period = { released_from: "2024-05-10", released_to_exclusive: "2024-05-11" };
+        for (const [reader, query, format, plates, amount] of [
+          [actor, { ...period, source: "current", yard_id: org.yard.id, plate: "ABC-1D23" }, "csv", ["ABC1D23"], null],
+          [withMoney, { ...period, source: "current", yard_id: org.yard.id, plate: "ABC-1D23" }, "xlsx", ["ABC1D23"], "12.34"],
+          [actor, { ...period, source: "legacy", yard_id: org.yard.id, dfe: "000123" }, "xlsx", ["ABC1D23"], null],
+          [withMoney, { ...period, source: "legacy", yard_id: org.yard.id, status: "dfe_missing" }, "csv", ["ABC1D23"], null],
+        ] as const) {
+          const tasks: Array<() => Promise<void>> = [];
+          const jobs = new AuctionPickupExportJobs(
+            report, { async resolve() { return { actor: reader, key: "exportacao-teste" }; } },
+            (event) => recordPrismaAuctionPickupExport(role.client, event),
+            undefined, { schedule(task) { tasks.push(task); } },
+          );
+          const list = await report.list(reader, query);
+          assert.equal(list.total, plates.length);
+          assert.deepEqual(list.items.map((row) => row.plate), plates);
+          assert.deepEqual(list.items.map((row) => row.sold_amount), [amount]);
+          const { jobId } = await jobs.requestExport(reader, { ...query, limit: "1", offset: "1" }, format);
+          const task = tasks.shift();
+          assert.ok(task);
+          await task();
+
+          const result = await jobs.getExport(reader, jobId);
+          assert.ok(result?.status === "ready");
+          assert.deepEqual(result.file, buildAuctionPickupExport(format, list));
+          const audit = await withTenantRls(admin, org.tenantId, (tx) => tx.auditLog.findMany({
+            where: { tenant_id: org.tenantId, entity: "auction_pickups", entity_id: jobId },
+          }));
+          assert.equal(audit.length, 1);
+          assert.equal(audit[0].actor_user_id, reader.userId);
+          assert.equal(audit[0].action, "auction_pickup_export");
+          assert.deepEqual(audit[0].metadata, {
+            source: query.source, format, record_count: plates.length, money_restricted: list.money_restricted,
+            personal_data: false, yard_id: org.yard.id, branch_id: null,
+            released_from: "2024-05-10T03:00:00.000Z", released_to_exclusive: "2024-05-11T03:00:00.000Z",
+            plate_filtered: "plate" in query, dfe_filtered: "dfe" in query,
+            status: "status" in query ? query.status : "all", sort: "released_at", order: "desc",
+          });
+        }
+      });
     } finally {
       await role.drop();
     }
