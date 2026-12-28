@@ -60,14 +60,17 @@ test("T-22 aplicativo completo mantém a Frota fechada para operador", async () 
     import("../src/app.js"), import("../src/modules/core-saas/services/core-saas.service.js"),
     import("../src/modules/core-saas/services/memory-core-saas.adapter.js"), import("../src/modules/core-saas/store/core-saas.store.js"),
   ]);
+  const { signAccessToken } = await import("../src/modules/auth/services/jwt.service.js");
   const core = new CoreSaasRegistry(new InMemoryCoreSaasStore());
   for (const modules of [["work_orders"], ["work_orders", "fleet"]]) {
     const tenant = core.createTenant({ name: "Organizacao teste", modules });
-    const person = core.createUser({ tenantId: tenant.id, name: "Operador", email: `${randomUUID()}@example.test`, roles: ["operator"] });
+    const email = `${randomUUID()}@example.test`;
+    const person = core.createUser({ tenantId: tenant.id, name: "Operador", email, roles: ["operator"] });
     const fullServer = createApp(new MemoryCoreSaasAdapter(core)).listen(0, "127.0.0.1");
     await new Promise<void>((resolve) => fullServer.once("listening", resolve));
     const url = `http://127.0.0.1:${(fullServer.address() as AddressInfo).port}/api/v1`;
-    const auth = { "x-tenant-id": tenant.id, "x-user-id": person.id, "x-role": "operator" };
+    const token = await signAccessToken({ user_id: person.id, tenant_id: tenant.id, email, roles: ["operator"] });
+    const auth = { authorization: `Bearer ${token}` };
     try {
       const options = await fetch(`${url}/work-orders/vehicle-options`, { headers: auth });
       assert.equal(options.status, 200);
