@@ -1,11 +1,13 @@
 import type { CSSProperties, FormEvent } from "react";
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import { Alert, Button, Checkbox, Input, Modal, Select } from "../../../../components/ui";
 import { PayableToggle, launchPayable } from "../../../finance/payable-source";
 import { useSuppliers } from "../../../registry/suppliers/useSuppliers";
 import type { SuppliersFilters } from "../../../registry/suppliers/suppliers.types";
 import type { Vehicle } from "../../../registry/vehicles/vehicles.types";
+import { listUserOptions } from "../../../users/users.service";
+import type { UserOptionsData } from "../../../users/users.types";
 import {
   FUEL_TYPE_OPTIONS,
   STATION_TYPE_OPTIONS,
@@ -21,6 +23,7 @@ import type { FuelLog, FuelLogCreatePayload, FuelLogDraft, FuelLogField, FuelLog
 
 const FIELD_ID: Record<string, string> = {
   vehicleId: "fuel-field-vehicle",
+  operatorId: "fuel-field-operator",
   fueledAt: "fuel-field-fueled-at",
   fuelType: "fuel-field-type",
   liters: "fuel-field-liters",
@@ -77,6 +80,7 @@ export function FuelLogFormModal({
   log,
   vehicles,
   context,
+  canReadUsers = false,
   canLaunchPayable = false,
   canRemovePayable = false,
   onClose,
@@ -85,6 +89,7 @@ export function FuelLogFormModal({
   readonly log: FuelLog | null;
   readonly vehicles: readonly Vehicle[];
   readonly context: FuelLogsApiContext;
+  readonly canReadUsers?: boolean;
   readonly canLaunchPayable?: boolean;
   readonly canRemovePayable?: boolean;
   readonly onClose: () => void;
@@ -102,6 +107,8 @@ export function FuelLogFormModal({
   if (!log && actionIdRef.current === undefined) actionIdRef.current = actionKeys.take();
   const isEdit = Boolean(activeLog);
   const [vehicleId, setVehicleId] = useState(log?.vehicleId ?? "");
+  const [operatorId, setOperatorId] = useState("");
+  const [operatorOptions, setOperatorOptions] = useState<UserOptionsData | null>(null);
   const [fueledAt, setFueledAt] = useState(toDateTimeLocalValue(log?.fueledAt));
   const [fuelType, setFuelType] = useState(log?.fuelType && FUEL_TYPE_OPTIONS.some((o) => o.value === log.fuelType) ? log.fuelType : "gasolina");
   const [liters, setLiters] = useState(log?.liters != null ? log.liters.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : "");
@@ -118,6 +125,16 @@ export function FuelLogFormModal({
   const [fieldErrors, setFieldErrors] = useState<Partial<Record<FuelLogField, string>>>({});
   const [serverError, setServerError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    if (isEdit || !canReadUsers) return;
+    let current = true;
+    setOperatorOptions(null);
+    void listUserOptions(context).then((options) => {
+      if (current) setOperatorOptions(options);
+    });
+    return () => { current = false; };
+  }, [canReadUsers, context, isEdit]);
 
   const { items: suppliers } = useSuppliers(SUPPLIER_FILTERS);
   // Opções do seletor de fornecedor: ativos do tenant + o fornecedor já vinculado (se estiver inativo/fora
@@ -165,6 +182,9 @@ export function FuelLogFormModal({
 
     const draft = buildDraft();
     const errors = validateFuelLog(draft);
+    if (!isEdit && !operatorId.trim()) {
+      errors.push({ field: "operatorId", message: "Informe quem realizou o abastecimento." });
+    }
     if (errors.length > 0) {
       setFieldErrors(Object.fromEntries(errors.map((error) => [error.field, error.message])) as Partial<Record<FuelLogField, string>>);
       focusField(errors[0].field);
@@ -197,6 +217,7 @@ export function FuelLogFormModal({
       } else {
         const createPayload: FuelLogCreatePayload = {
           ...payload,
+          operatorId: operatorId.trim(),
           clientActionId: actionIdRef.current,
         };
         const created = await createFuelLog(context, createPayload);
@@ -278,6 +299,42 @@ export function FuelLogFormModal({
               </small>
             ) : null}
           </div>
+
+          {!isEdit && (canReadUsers ? (
+            <div style={fullWidth}>
+              <Select
+                id={FIELD_ID.operatorId}
+                label="Operador *"
+                value={operatorId}
+                required
+                aria-invalid={fieldErrors.operatorId ? true : undefined}
+                aria-describedby={fieldErrors.operatorId ? `${FIELD_ID.operatorId}-error` : undefined}
+                onChange={(event) => setOperatorId(event.target.value)}
+              >
+                <option value="">Selecione quem abasteceu…</option>
+                {operatorOptions?.items.filter((option) => option.active).map((option) => (
+                  <option key={option.id} value={option.id}>{option.name}</option>
+                ))}
+              </Select>
+              {operatorOptions === null && <small role="status">Carregando operadores…</small>}
+              {operatorOptions?.source === "fallback" || operatorOptions?.source === "forbidden" ? (
+                <small role="alert">Não foi possível consultar os operadores.</small>
+              ) : null}
+              {fieldErrors.operatorId && (
+                <small className="form-error" id={`${FIELD_ID.operatorId}-error`}>{fieldErrors.operatorId}</small>
+              )}
+            </div>
+          ) : (
+            <Field
+              id={FIELD_ID.operatorId}
+              label="ID do operador"
+              required
+              value={operatorId}
+              onChange={setOperatorId}
+              error={fieldErrors.operatorId}
+              maxLength={36}
+            />
+          ))}
 
           <Field
             id={FIELD_ID.fueledAt}

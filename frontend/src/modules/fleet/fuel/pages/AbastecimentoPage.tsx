@@ -554,10 +554,11 @@ export function AbastecimentoPage() {
 
       {modalOpen ? (
         <FuelLogFormModal
-          key={editing?.id ?? "new"}
+          key={`${scope}|${editing?.id ?? "new"}`}
           log={editing}
           vehicles={vehicles}
           context={context}
+          canReadUsers={can("users.read")}
           canLaunchPayable={can("financial_titles:create")}
           canRemovePayable={can("financial_titles:update")}
           onClose={closeModal}

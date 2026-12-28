@@ -104,7 +104,7 @@ export type FuelLogCreatePayload = {
 
 export type FuelLogUpdatePayload = Partial<FuelLogCreatePayload>;
 
-export type FuelLogField = keyof FuelLogDraft;
+export type FuelLogField = keyof FuelLogDraft | "operatorId";
 
 export type FuelLogFieldError = {
   readonly field: FuelLogField;
