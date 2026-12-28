@@ -258,6 +258,16 @@ export async function withdrawSettled(context: AuctionApiContext, processId: str
   }
 }
 
+// POST /auction-events/:eventId/lots/:lotId/withdraw (tela de eventos + auction:manage + impound:transition) — tira o
+// veículo do leilão a que está ligado. O motivo é obrigatório no servidor.
+export async function withdrawAuctionLot(context: AuctionApiContext, eventId: string, lotId: string, reason: string): Promise<void> {
+  try {
+    await apiRequest<unknown>(`/auction-events/${encodeURIComponent(eventId)}/lots/${encodeURIComponent(lotId)}/withdraw`, { ...context, method: "POST", body: { reason } });
+  } catch (error) {
+    rethrow(error);
+  }
+}
+
 // ── B-LEG-M06-05 (F2) — retirada pelo arrematante ─────────────────────────────────────────────────────────────
 // Só os campos do contrato: organização, autor e hora são do servidor e nunca saem daqui.
 function buildPickupAuthorizationBody(input: AuctionPickupAuthorizationInput): Record<string, unknown> {
