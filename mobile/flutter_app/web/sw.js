@@ -1,7 +1,9 @@
 const scope = new URL(self.registration.scope);
 // O montador troca a versão em cada publicação que muda o pacote.
 const cachePrefix = `fp9-autoridade-${encodeURIComponent(scope.pathname)}:`;
-const cacheName = `${cachePrefix}v1`;
+const cacheName = `${cachePrefix}v2`;
+const flutterAssets = new URL("assets/", scope);
+const fontManifestPath = "assets/FontManifest.json";
 const shellAssets = new Set([
   "index.html",
   "manifest.json",
@@ -12,8 +14,7 @@ const shellAssets = new Set([
   "canvaskit/canvaskit.js",
   "canvaskit/canvaskit.wasm",
   "assets/AssetManifest.bin.json",
-  "assets/FontManifest.json",
-  "assets/fonts/MaterialIcons-Regular.otf",
+  fontManifestPath,
   "assets/assets/brand/patiosul-icone.png",
   "fonts/roboto/v32/KFOmCnqEu92Fr1Me4GZLCzYlKw.woff2",
 ].map((path) => new URL(path, scope).href));
@@ -23,8 +24,36 @@ function isShellAsset(url) {
   return shellAssets.has(url.href);
 }
 
+function isFlutterFont(url) {
+  if (!url.href.startsWith(flutterAssets.href) || url.search || url.hash) return false;
+  if (!/\.(?:ttf|ttc|otf|woff2?)$/i.test(url.pathname) || /%(?:25|2f|5c)/i.test(url.pathname)) {
+    return false;
+  }
+  try {
+    return !/\/(?:portal|api)\//i.test(decodeURIComponent(url.pathname));
+  } catch {
+    return false;
+  }
+}
+
+async function installShell() {
+  const cache = await caches.open(cacheName);
+  await cache.addAll([...shellAssets]);
+
+  const manifest = await cache.match(new URL(fontManifestPath, scope).href);
+  const fontUrls = new Set();
+  for (const { fonts } of await manifest.json()) {
+    for (const { asset } of fonts) {
+      const url = new URL(asset, flutterAssets);
+      if (isFlutterFont(url)) fontUrls.add(url.href);
+    }
+  }
+
+  await cache.addAll([...fontUrls].map((url) => new Request(url, { redirect: "error" })));
+}
+
 self.addEventListener("install", (event) => {
-  event.waitUntil(caches.open(cacheName).then((cache) => cache.addAll([...shellAssets])));
+  event.waitUntil(installShell());
 });
 
 self.addEventListener("activate", (event) => {
@@ -61,6 +90,12 @@ async function serveShellAsset(request) {
   return response;
 }
 
+async function serveFlutterFont(request) {
+  // Só a instalação, a partir do manifesto, pode incluir fontes do Flutter no cache.
+  const cache = await caches.open(cacheName);
+  return (await cache.match(request)) ?? fetch(request);
+}
+
 self.addEventListener("fetch", (event) => {
   const { request } = event;
   if (request.method !== "GET") return;
@@ -70,6 +105,11 @@ self.addEventListener("fetch", (event) => {
 
   if (request.mode === "navigate") {
     event.respondWith(navigate(request));
+    return;
+  }
+
+  if (isFlutterFont(url)) {
+    event.respondWith(serveFlutterFont(request));
     return;
   }
 
