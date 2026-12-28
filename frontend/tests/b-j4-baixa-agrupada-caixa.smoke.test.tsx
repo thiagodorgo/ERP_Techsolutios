@@ -326,7 +326,7 @@ after(() => {
 const TENANT_ID = "org-baixa";
 const CASH_READ = ["charging:settle", "screen:impound_settlement", "screen:patios.cash"];
 const BASE = ["financial_entries:read", "financial_titles:read", "financial_accounts:read"];
-const FULL = [...BASE, "financial_entries:create", "financial_entries:reverse", "cheques:read", "cheques:create", "yard:read", ...CASH_READ];
+const FULL = [...BASE, "financial_entries:create", "financial_entries:reverse", "financial_categories:read", "cheques:read", "cheques:create", "yard:read", ...CASH_READ];
 
 const ACCOUNTS = {
   items: [
@@ -813,6 +813,17 @@ test("baixas feitas: agrupa os lançamentos do lote e estorna um a um só com a 
     } finally {
       await unmount();
     }
+  }
+});
+
+test("J1-02 · histórico bancário exige leitura de categorias", async () => {
+  for (const read of [false, true]) {
+    const page = await mount({ permissions: FULL.filter((p) => read || p !== "financial_categories:read") });
+    try {
+      assert.equal(calls.some((call) => call.url.startsWith("/financial-categories")), read);
+      await openWith(["NF 101"]);
+      assert.equal(Boolean(byName(dialog(), "historico")), read);
+    } finally { await page.unmount(); }
   }
 });
 

@@ -3,6 +3,7 @@ import { useState } from "react";
 import { DenseTable } from "../../../components/dense-list";
 import type { DenseColumn } from "../../../components/dense-list/types";
 import { StatusPill } from "../../../components/patterns";
+import { usePermissions } from "../../../providers/PermissionProvider";
 import type { FinancialAccount } from "../accounts/financial-accounts.types";
 import type { HistoryCategory } from "../classifications/financial-categories.types";
 import { BAIXA_PAYMENT_METHODS, paymentMethodLabel } from "../entries/useFinanceActions";
@@ -66,6 +67,7 @@ export function BaixaAgrupadaDistribuir({
   readonly onCommon: (next: CommonDraft) => void;
   readonly onLine: (titleId: string, next: LineDraft) => void;
 }) {
+  const { can } = usePermissions();
   const [openId, setOpenId] = useState<string | null>(null);
   const lineOf = (title: FinancialTitle) => lines[title.id] ?? EMPTY_LINE;
   const howPaid = (title: FinancialTitle): string => {
@@ -98,7 +100,7 @@ export function BaixaAgrupadaDistribuir({
       <div className="baixa-agrupada__campos">
         <MethodSelect label="Meio de pagamento" name="meio" value={common.method} onChange={(method) => onCommon({ ...common, method })} />
         <AccountSelect label={incoming ? "Conta que recebeu" : "Conta de saída"} name="conta" value={common.accountId} accounts={accounts} onChange={(accountId) => onCommon({ ...common, accountId })} />
-        <label className="ui-field">
+        {can("financial_categories:read") ? <label className="ui-field">
           <span>Histórico bancário</span>
           <select className="ui-input" name="historico" value={common.categoryId} disabled={history.loading} onChange={(event) => onCommon({ ...common, categoryId: event.target.value })}>
             <option value="">{history.loading ? "Carregando…" : "Escolha o histórico"}</option>
@@ -109,7 +111,7 @@ export function BaixaAgrupadaDistribuir({
             ))}
           </select>
           {history.forbidden ? <small>Seu perfil não pode consultar os históricos.</small> : history.error ? <small>{history.error}</small> : null}
-        </label>
+        </label> : null}
         <label className="ui-field">
           <span>{incoming ? "Data do recebimento" : "Data do pagamento"}</span>
           <input className="ui-input" type="date" name="data" value={common.date} onChange={(event) => onCommon({ ...common, date: event.target.value })} />

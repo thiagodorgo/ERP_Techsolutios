@@ -120,7 +120,7 @@ export function FinanceiroPage() {
     receivables.context,
     canClassify("receivable") || canClassify("payable") || filterKind === "costCenter" || filterKind === "origin",
   );
-  const historyCategories = useFinancialCategories({ enabled: can("financial_entries:create") });
+  const historyCategories = useFinancialCategories({ enabled: can("financial_entries:create") && can("financial_categories:read") });
   const effectiveAccountId = useMemo(() => {
     if (appearance !== "B") return state.accountId;
     const requested = accounts.items.find((account) => account.id === state.accountId);
