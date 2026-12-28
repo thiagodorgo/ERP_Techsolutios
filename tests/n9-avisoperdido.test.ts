@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import type { Prisma } from "@prisma/client";
+import { assertChargeProcessInScopeInTx } from "../src/modules/charging/charge.process-access.js";
 import { runPatioChargeDispatch } from "../src/modules/impound-payments/patio-charge.dispatch.js";
 import { InMemoryPatioChargeRepository } from "../src/modules/impound-payments/patio-charge.repository.js";
 import { BillingHttpClient, type BillingHttpRequest } from "../src/modules/subscription-billing/providers/http/billing-http.client.js";
@@ -11,6 +13,45 @@ const minute = 60_000;
 const at = (minutes: number) => new Date(+now + minutes * minute);
 const client = () => new BillingHttpClient({
   provider: "stripe", environment: "sandbox", channelEnabled: false, allowLocalHosts: false, nodeEnv: "test",
+});
+
+test("J3-1 · guarda do E8 aceita concessão nominal e devolve 404 para outro pátio", async () => {
+  const tenantId = "10000000-0000-4000-8000-000000000001";
+  const userId = "10000000-0000-4000-8000-000000000002";
+  const otherUserId = "10000000-0000-4000-8000-000000000003";
+  const yardId = "10000000-0000-4000-8000-000000000004";
+  const otherYardId = "10000000-0000-4000-8000-000000000005";
+  const accountId = "10000000-0000-4000-8000-000000000006";
+  const profileId = "10000000-0000-4000-8000-000000000007";
+  const grants = new Map([[otherUserId, otherYardId]]);
+  const tx = {
+    async $queryRaw(sql: TemplateStringsArray, organization: string, id: string) {
+      assert.equal(organization, tenantId);
+      if (sql[0].includes("FROM yards")) {
+        assert.equal(id, yardId);
+        return [{ id, financial_account_id: accountId }];
+      }
+      assert.match(sql[0], /FROM users/);
+      assert.ok(id === userId || id === otherUserId);
+      return [{ id }];
+    },
+    userAccessScope: {
+      async findMany({ where }: { where: { tenant_id: string; user_id: string } }) {
+        assert.equal(where.tenant_id, tenantId);
+        const grantedYard = grants.get(where.user_id);
+        return grantedYard ? [{ scope_type: "YARD", yard_id: grantedYard }] : [];
+      },
+    },
+    user: { findFirst: async () => ({ branch_id: null }) },
+  } as unknown as Prisma.TransactionClient;
+  const actor = { tenantId, userId, roles: ["tenant_admin"], permissions: [] };
+  const process = { yard_id: yardId, profile_id: profileId };
+  const notFound = { statusCode: 404, code: "CHARGE_PROCESS_NOT_FOUND" };
+
+  await assert.rejects(() => assertChargeProcessInScopeInTx(tx, actor, process), notFound);
+  await assert.rejects(() => assertChargeProcessInScopeInTx(tx, { ...actor, userId: otherUserId }, process), notFound);
+  grants.set(userId, yardId);
+  assert.deepEqual(await assertChargeProcessInScopeInTx(tx, actor, process), { yardFinancialAccountId: accountId });
 });
 
 test("T-1 F1a · despacho real, seleção vencida, A e B, rearme e espera crescente", async t => {

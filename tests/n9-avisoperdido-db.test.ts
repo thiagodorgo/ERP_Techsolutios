@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
 
+import type { Prisma } from "@prisma/client";
 import { createPrismaClient } from "../src/database/pg-connection.js";
 import { withTenantRls } from "../src/database/rls.js";
 import { PrismaSettlementUnitRunner } from "../src/modules/charging/charge-prisma.repository.js";
@@ -24,14 +25,25 @@ const expiresAt = new Date("2027-02-02T13:00:00Z");
 const before = new Date("2027-02-02T11:30:00Z");
 const after = new Date("2027-02-02T12:30:00Z");
 
+async function seedYardOperator(tx: Prisma.TransactionClient, tenantId: string, yardId: string) {
+  const actor = await tx.user.create({
+    data: { tenant_id: tenantId, name: "Operador", email: `${randomUUID()}@example.invalid`, status: "active" },
+    select: { id: true },
+  });
+  await tx.userAccessScope.create({
+    data: {
+      tenant_id: tenantId, user_id: actor.id, scope_type: "YARD", yard_id: yardId,
+      created_by: actor.id, updated_by: actor.id,
+    },
+  });
+  return actor;
+}
+
 async function fixture(due: Date | null, existingTenant?: { id: string }) {
   const mark = randomUUID();
   const tenant = existingTenant ?? (await db.$queryRaw<Array<{ id: string }>>`INSERT INTO tenants (name, slug) VALUES (${mark}, ${mark}) RETURNING id`)[0];
   const tenantId = tenant.id;
   const fixtures = await withTenantRls(db, tenantId, async tx => {
-    const [actor] = await tx.$queryRaw<Array<{ id: string }>>`
-      INSERT INTO users (tenant_id, name, email, status) VALUES (${tenantId}::uuid, 'Operador', ${mark + "@example.invalid"}, 'active') RETURNING id
-    `;
     const [account] = await tx.$queryRaw<Array<{ id: string }>>`
       INSERT INTO financial_accounts (tenant_id, name) VALUES (${tenantId}::uuid, ${mark}) RETURNING id
     `;
@@ -39,6 +51,7 @@ async function fixture(due: Date | null, existingTenant?: { id: string }) {
       INSERT INTO yards (tenant_id, name, address, financial_account_id)
       VALUES (${tenantId}::uuid, ${mark}, 'Rua', ${account.id}::uuid) RETURNING id
     `;
+    const actor = await seedYardOperator(tx, tenantId, yard.id);
     const [profile] = await tx.$queryRaw<Array<{ id: string }>>`
       INSERT INTO jurisdiction_profiles (tenant_id, name, scope, daily_model, daily_cap)
       VALUES (${tenantId}::uuid, ${mark}, 'PUBLIC_AGREEMENT', 'ROLLING_24H', 'SIX_MONTHS') RETURNING id
@@ -206,14 +219,25 @@ test("T-1-db F1a · B usa ato vigente, alocação e ch_ do recibo, inclusive ap�
       const paid = await applyOnlinePayment(writer, f.input);
       assert.equal(paid.outcome, "applied");
       if (held) {
+        const intent = await new RlsPrismaImpoundPaymentRepository(db).findById(f.tenantId, f.intent.id);
+        assert.ok(intent);
+        const otherOperator = await withTenantRls(db, f.tenantId, async tx => {
+          const otherYard = await tx.yard.create({
+            data: { tenant_id: f.tenantId, name: "Outro pátio", address: "Rua", financial_account_id: f.account.id },
+            select: { id: true },
+          });
+          return seedYardOperator(tx, f.tenantId, otherYard.id);
+        });
+        const actor = { tenantId: f.tenantId, userId: f.actor.id, roles: ["tenant_admin"], permissions: [] };
+        await assert.rejects(() => applyHeldPayment(writer, {
+          actor: { ...actor, userId: otherOperator.id }, intent, clientActionId: randomUUID(), confirmedAt: registeredAt,
+        }), { statusCode: 404, code: "CHARGE_PROCESS_NOT_FOUND" });
+
         const heldClaim = await repo.claimNext(f.tenantId);
         assert.equal(heldClaim?.kind, "A");
         assert.ok(await repo.finish(heldClaim, { kind: "release" }));
-        const intent = await new RlsPrismaImpoundPaymentRepository(db).findById(f.tenantId, f.intent.id);
-        assert.ok(intent);
         await applyHeldPayment(writer, {
-          actor: { tenantId: f.tenantId, userId: f.actor.id, roles: ["tenant_admin"], permissions: [] },
-          intent, clientActionId: randomUUID(), confirmedAt: registeredAt,
+          actor, intent, clientActionId: randomUUID(), confirmedAt: registeredAt,
         });
       }
       const repair = await repo.claimNext(f.tenantId);
