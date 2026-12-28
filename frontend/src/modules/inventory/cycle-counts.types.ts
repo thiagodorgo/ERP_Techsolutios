@@ -38,6 +38,8 @@ export type CycleCountsData = {
   readonly pagination: InventoryPagination;
   readonly source: InventorySource;
   readonly fallbackReason?: string;
+  /** O servidor recusou a consulta (401/403). */
+  readonly refused?: boolean;
 };
 
 export type CycleCountStatusFilter = "all" | CycleCountStatus;
