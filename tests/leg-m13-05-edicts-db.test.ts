@@ -326,6 +326,32 @@ if (!connectionString) {
     assert.deepEqual(otherRows.map((row) => row.occurrenceNumber), ["DRV-OUTRO"]);
   });
 
+  test("T-ED-db-04 ERP aplica o mês semiaberto ao fuso de cada processo", async () => {
+    assert.ok(db && role);
+    const tenantId = await seedTenant(db, "ed-mes-local");
+    const profileId = await seedProfile(db, tenantId, "Perfil edital");
+    const branchId = await seedBranch(db, tenantId, "Filial edital");
+    const yardId = await seedYard(db, tenantId, "Pátio Manaus", branchId);
+    await db.$executeRaw`UPDATE yards SET timezone = 'America/Manaus' WHERE tenant_id = ${tenantId}::uuid AND id = ${yardId}::uuid`;
+
+    const boundaries = [
+      ["MAN0001", "2026-11-01T03:59:59.999Z", yardId],
+      ["MAN0002", "2026-11-01T04:00:00.000Z", yardId],
+      ["MAN0003", "2026-12-01T03:59:59.999Z", yardId],
+      ["MAN0004", "2026-12-01T04:00:00.000Z", yardId],
+      ["SPO0001", "2026-11-01T03:00:00.000Z", null],
+      ["SPO0002", "2026-12-01T03:00:00.000Z", null],
+    ] as const;
+    for (const [plate, dueAt, processYardId] of boundaries) {
+      await seedVivo(db, { tenantId, profileId, plate, dueAt: new Date(dueAt), yardId: processYardId });
+    }
+
+    const repository = new PrismaNotificationEdictRepository(role.client);
+    const result = await repository.list(query(tenantId, { useProcessTimezone: true }));
+    assert.equal(result.total, 3);
+    assert.deepEqual(result.rows.map((row) => row.plate), ["MAN0003", "MAN0002", "SPO0001"]);
+  });
+
   test("T-03 T-12c prévia usa o DRV e preserva linhas incompletas", async () => {
     assert.ok(db && role);
     const tenant = await seedTenant(db, "m0507-drv");

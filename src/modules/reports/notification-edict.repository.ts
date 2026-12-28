@@ -6,9 +6,10 @@ import type { NotificationChannel, NotificationStatus } from "../impound/impound
 import { PROMOTION_LINK_RELATION, PROMOTION_TARGET_ENTITY_TYPE } from "../legacy-archive/legacy-archive-promotion.types.js";
 import { LEGACY_ARCHIVE_SOURCE_SYSTEM } from "../legacy-archive/legacy-archive.types.js";
 import type { NotificationEdictDataset, NotificationEdictQuery, NotificationEdictRow } from "./notification-edict.types.js";
+import { civilMonthRangeUtc } from "./report.validators.js";
 
-// B-LEG-M13-05a — repositório do edital mensal (leitura pura). Funde DOIS braços sob a MESMA janela de
-// competência [from, toExclusive):
+// B-LEG-M13-05a — repositório do edital mensal (leitura pura). Funde dois braços da mesma competência civil.
+// No ERP, o braço vivo usa o fuso do processo e o histórico usa o da organização.
 //   - vivo      → notificações COMPLEMENTARY_EDICT (projeção lean em impound.notifications-prisma.repository);
 //   - histórico → registros do arquivo antigo (historical_records, tabela `veiculos`), MENOS os já promovidos
 //                 a processo vivo (anti-duplicação via historical_links relation=promoted_to_work) e MENOS os
@@ -40,6 +41,7 @@ export class PrismaNotificationEdictRepository implements NotificationEdictRepos
         kind: input.kind,
         from: input.from,
         toExclusive: input.toExclusive,
+        ...(input.useProcessTimezone ? { processMonth: input.month } : {}),
         status: input.status,
         allowedBranchIds: input.allowedBranchIds,
         allowedYardIds: input.allowedYardIds,
@@ -230,6 +232,7 @@ export type NotificationEdictVivoSeed = {
   readonly model: string | null;
   readonly color: string | null;
   readonly dueAt: Date;
+  readonly timeZone?: string;
   readonly status: NotificationStatus;
   readonly channel: NotificationChannel | null;
   readonly branchId?: string;
@@ -281,7 +284,12 @@ export class InMemoryNotificationEdictRepository implements NotificationEdictRep
   async list(input: NotificationEdictQuery): Promise<NotificationEdictDataset> {
     this.lastQuery = input;
     const vivoRows = (this.vivo.get(input.tenantId) ?? [])
-      .filter((seed) => seed.dueAt.getTime() >= input.from.getTime() && seed.dueAt.getTime() < input.toExclusive.getTime())
+      .filter((seed) => {
+        const { from, toExclusive } = input.useProcessTimezone && seed.timeZone
+          ? civilMonthRangeUtc(input.month, seed.timeZone)
+          : input;
+        return seed.dueAt >= from && seed.dueAt < toExclusive;
+      })
       .filter((seed) => input.status === undefined || seed.status === input.status)
       .filter((seed) => seedInScope(seed, input))
       .sort((left, right) => right.dueAt.getTime() - left.dueAt.getTime() || left.processId.localeCompare(right.processId))

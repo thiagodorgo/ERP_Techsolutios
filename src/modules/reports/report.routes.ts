@@ -64,7 +64,10 @@ export function createReportRouter(resolveService?: ReportServiceResolver, resol
     }
     sendExport(response, result);
   }));
-  router.get("/reports/notification-edicts", requirePermission(REPORT_PERMISSIONS.read), handleAsyncRoute(async (request, response) => sendJson(response, await edictController.listNotificationEdicts(request))));
+  router.get("/reports/notification-edicts", requirePermission(REPORT_PERMISSIONS.read), handleAsyncRoute(async (request, response) => {
+    setEdictResponseHeaders(response);
+    sendJson(response, await edictController.listNotificationEdicts(request));
+  }));
   router.get("/reports/notification-edicts/print", requirePermission(REPORT_PERMISSIONS.read), requirePermission(REPORT_PERMISSIONS.export), handleAsyncRoute(async (request, response) => sendEdictPrint(response, await edictController.printNotificationEdicts(request))));
   return router;
 }
@@ -81,14 +84,18 @@ function sendExport(response: Response, result: { status: number; file?: ReportE
   response.status(result.status).setHeader("Content-Type", result.file.contentType); response.setHeader("Content-Disposition", `attachment; filename="${result.file.fileName}"`); response.setHeader("Cache-Control", "private, no-store"); response.setHeader("X-Content-Type-Options", "nosniff"); response.send(result.file.body);
 }
 
+function setEdictResponseHeaders(response: Response): void {
+  response.setHeader("Cache-Control", "private, no-store")
+    .setHeader("X-Content-Type-Options", "nosniff");
+}
+
 // Documento de impressão do edital: corpo HTML INERTE servido como anexo, com CSP `sandbox` desligando
 // script/form/link e os mesmos cabeçalhos anti-cache/anti-sniff das rotas de arquivo.
 function sendEdictPrint(response: Response, result: { status: number; file: ReportExportFile }): void {
+  setEdictResponseHeaders(response);
   response.status(result.status)
     .setHeader("Content-Type", result.file.contentType)
     .setHeader("Content-Disposition", `attachment; filename="${result.file.fileName}"`)
-    .setHeader("Cache-Control", "private, no-store")
-    .setHeader("X-Content-Type-Options", "nosniff")
     .setHeader("Content-Security-Policy", "sandbox")
     .send(result.file.body);
 }
