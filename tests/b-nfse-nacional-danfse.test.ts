@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import test from "node:test";
-import {
+import * as danfse from "../src/modules/fiscal/providers/national/national-danfse.renderer.js";
+
+const {
   renderNationalDanfseFiscalForDrawing,
   renderNationalDanfseForDrawing,
-} from "../src/modules/fiscal/providers/national/national-danfse.renderer.js";
+  renderNationalDanfsePdf,
+} = danfse;
 
 const xml = Buffer.from('<NFSe versao="1.02"><numero>123</numero></NFSe>');
 const digest = createHash("sha256").update(xml).digest("hex");
@@ -100,6 +103,110 @@ function fiscalInput(source = fiscalXml, status = "CONFIRMED") {
   const xmlBytes = Buffer.from(source);
   return { xmlBytes, persistedSha256: createHash("sha256").update(xmlBytes).digest("hex"), status };
 }
+
+function readDanfsePdf(bytes: Buffer) {
+  assert.ok(Buffer.isBuffer(bytes));
+  assert.ok(bytes.length <= 10_485_760, "limite da entrega fiscal de PDF");
+  const pdf = bytes.toString("latin1");
+  assert.match(pdf, /^%PDF-1\.[4-7]\n/);
+  const trailer = /\nstartxref\n(\d+)\n%%EOF\n$/.exec(pdf);
+  assert.ok(trailer);
+  const crossReference = /^xref\n0 (\d+)\n0000000000 65535 f \n((?:\d{10} 00000 n \n)+)trailer\n/.exec(
+    pdf.slice(Number(trailer[1])),
+  );
+  assert.ok(crossReference);
+  const offsets = crossReference[2].trimEnd().split("\n");
+  assert.equal(offsets.length + 1, Number(crossReference[1]));
+  offsets.forEach((entry, i) => assert.ok(pdf.startsWith(`${i + 1} 0 obj\n`, Number(entry.slice(0, 10)))));
+  assert.doesNotMatch(pdf, /<\?xml|<NFSe|<infDPS|metadata-ignorada|c2ludGV0aWNv|\/Metadata\b|\/Info\b|\/EmbeddedFiles\b/);
+
+  assert.match(pdf, /\/Encoding \/WinAnsiEncoding/);
+  const pages = Array.from(pdf.matchAll(/<< \/Length (\d+) >>\nstream\n([\s\S]*?)endstream\n/g), (stream) => {
+    assert.equal(stream[2].length, Number(stream[1]));
+    return Array.from(stream[2].matchAll(/<([0-9A-Fa-f]+)> Tj/g), (text) =>
+      // O euro é o único glifo fora de Latin-1 usado por este golden WinAnsi.
+      Buffer.from(text[1], "hex").toString("latin1").replace(/\x80/g, "€"));
+  });
+  assert.ok(pages.length > 0);
+  assert.equal(pages.length, [...pdf.matchAll(/\/Type \/Page\b/g)].length);
+  return pages;
+}
+
+test("[CA-04] T-NAC-04 extrai o golden fiscal do PDF v1.02 e a marca CANCELADA", () => {
+  const source = fiscalXml.replace("<verAplic>metadata-ignorada</verAplic>",
+    "<verAplic>metadata-ignorada</verAplic><!-- tenant-id-sintetico -->");
+  const cancelledInput = fiscalInput(source, "CANCELLED");
+  const cancelled = renderNationalDanfsePdf(cancelledInput);
+  const pages = readDanfsePdf(cancelled);
+  const [firstPage] = pages;
+  assert.ok(firstPage.includes("CANCELADA"), "a primeira página deve exibir a marca CANCELADA");
+  for (const line of [
+    "DANFSE-NATIONAL-1.02",
+    "Situação: Cancelada",
+    "Chave de acesso: 355030812000000000000010000000000042261200001ABCD0",
+    "Número da NFS-e: 42",
+    "Emissão: 2026-12-26T09:00:00-03:00",
+    "Processamento: 2026-12-26T09:04:05-03:00",
+    "Competência: 2026-12-25",
+    "EMITENTE",
+    "Nome: Emitente & Serviços",
+    "CNPJ: 00000000000001",
+    "Inscrição municipal: 12345",
+    "Logradouro: Rua Alfa, 10",
+    "TOMADOR",
+    "Nome: Tomador Sintético",
+    "CPF: 00000000002",
+    "Logradouro: Rua Beta, 20, Sala 1",
+    "Município (IBGE): 3550308",
+    "CEP: 01002000",
+    "SERVIÇO",
+    "Descrição: Guarda & remoção",
+    "Tributação nacional: 110101 - Serviço sintético",
+    "Código municipal: 101",
+    "Local da prestação: São Paulo",
+    "VALORES E ISS",
+    "Valor do serviço (R$): 499.10",
+    "Valor líquido (R$): 467.00",
+    "Total retido (R$): 32.10",
+    "Base do ISS (R$): 499.10",
+    "Alíquota do ISS (%): 5.00",
+    "Valor do ISS (R$): 24.96",
+  ]) assert.ok(firstPage.includes(line), `campo ausente: ${line}`);
+  const confirmed = readDanfsePdf(renderNationalDanfsePdf(fiscalInput(source))).flat();
+  assert.ok(confirmed.includes("Situação: Confirmada"));
+  assert.ok(!confirmed.includes("CANCELADA"));
+  const privateValues = ["tenant-id-sintetico", "metadata-ignorada", "c2ludGV0aWNv", cancelledInput.persistedSha256];
+  const cancelledPdf = cancelled.toString("latin1");
+  const cancelledText = pages.flat().join("\n");
+  for (const value of privateValues) {
+    assert.ok(!cancelledPdf.includes(value));
+    assert.ok(!cancelledPdf.includes(Buffer.from(value).toString("hex")));
+    assert.ok(!cancelledText.includes(value));
+  }
+  assert.deepEqual(renderNationalDanfsePdf(cancelledInput), cancelled);
+});
+
+test("[CA-04] T-NAC-04 valida status, digest e XML na entrada do PDF", () => {
+  assert.throws(() => renderNationalDanfsePdf(fiscalInput(fiscalXml, "PROCESSING")),
+    { message: "DANFSE_STATUS_INVALID" });
+  assert.throws(() => renderNationalDanfsePdf({ ...fiscalInput(), persistedSha256: "0".repeat(64) }),
+    { message: "DANFSE_INTEGRITY_INVALID" });
+  assert.throws(() => renderNationalDanfsePdf(fiscalInput(fiscalXml.replace("</NFSe>", ""))),
+    { message: "DANFSE_XML_INVALID" });
+});
+
+test("[CA-04] T-NAC-04 pagina a descrição e mantém a marca de cancelamento", () => {
+  const description = `${"Ficha sintética de guarda. ".repeat(85)}(fim) / ã €`;
+  const source = fiscalXml.replace("Guarda &#x26; remoção", description);
+  const pages = readDanfsePdf(renderNationalDanfsePdf(fiscalInput(source, "CANCELLED")));
+  assert.ok(pages.length > 1);
+  assert.ok(pages.every((page) => page.includes("CANCELADA")));
+  const headers = ["DANFSe - Documento Auxiliar da NFS-e", "DANFSE-NATIONAL-1.02", "CANCELADA"];
+  const content = pages.flat().filter((line) => !headers.includes(line)).join(" ");
+  assert.equal(content.match(/Ficha sintética de guarda\./g)?.length, 85);
+  assert.ok(content.includes("(fim) / ã €"));
+  assert.ok(content.includes("Valor do ISS (R$): 24.96"));
+});
 
 test("[CA-04] T-NAC-04 projeta somente os campos fiscais do DANFSe v1.02", () => {
   assert.deepEqual(renderNationalDanfseFiscalForDrawing(fiscalInput(), (model) => model), {

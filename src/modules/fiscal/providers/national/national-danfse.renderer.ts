@@ -1,4 +1,5 @@
 import { createHash, timingSafeEqual } from "node:crypto";
+import { drawNationalDanfsePdf } from "./national-danfse.template.js";
 import {
   assertContractVersion,
   assertSupportedContractDocument,
@@ -339,4 +340,9 @@ export function renderNationalDanfseFiscalForDrawing<T>(
   draw: (model: NationalDanfseFiscalDrawingModel) => T,
 ): T {
   return renderNationalDanfseForDrawing(input, (verified) => draw(projectFiscalDrawing(verified)));
+}
+
+/** Gera o DANFSe local em memória a partir dos campos fiscais verificados. */
+export function renderNationalDanfsePdf(input: NationalDanfseInput): Buffer {
+  return renderNationalDanfseFiscalForDrawing(input, drawNationalDanfsePdf);
 }
