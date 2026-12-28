@@ -55,8 +55,10 @@ export function LegacyArchiveCounters({ record, context }: { readonly record: Le
   }
   if (state.counters.length === 0) return <p className="pat-ab-detail-note">Sem contagem de arquivos do sistema antigo para este registro.</p>;
   return (
-    <ul className="pat-ab-detail-note" aria-label="Arquivos declarados e achados">
-      {state.counters.map((counter, index) => <li key={index}>{legacyCounterText(counter)}</li>)}
-    </ul>
+    <div className="pat-ab-detail-grid">
+      <div className="pat-ab-detail-col" role="list" aria-label="Arquivos declarados e achados">
+        {state.counters.map((counter, index) => <div key={index} role="listitem" className="pat-ab-detail-field"><span className="pat-ab-detail-val">{legacyCounterText(counter)}</span></div>)}
+      </div>
+    </div>
   );
 }
