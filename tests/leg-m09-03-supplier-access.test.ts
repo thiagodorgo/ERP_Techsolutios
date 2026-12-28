@@ -600,12 +600,16 @@ async function withSupplierRoutes(callback: (seed: RouteSeed) => Promise<void>):
   resetFuelLogRuntimeForTests();
   resetVehicleRuntimeForTests();
   resetSupplierRuntimeForTests();
-  const core = new CoreSaasRegistry(new InMemoryCoreSaasStore());
+  const store = new InMemoryCoreSaasStore();
+  const core = new CoreSaasRegistry(store);
   const tenant = core.createTenant({ name: "Org Rotas M09-03", modules: ["dashboard", "work_orders"] });
   const mk = (name: string, roles: string[]) =>
     core.createUser({ tenantId: tenant.id, name, email: `${randomUUID()}@example.com`, roles });
   const orgManager = mk("Gestor Org", ["manager"]);
-  const restrictedManager = mk("Gestor Restrito", ["manager"]);
+  const restrictedManager = store.saveUser({
+    id: randomUUID(), tenantId: tenant.id, name: "Gestor Restrito", email: "restrito@example.com",
+    roles: ["manager"], branchIds: [], teams: [], status: "active", createdAt: new Date(),
+  });
   const viewer = mk("Consulta", ["viewer"]);
   const branchVisible = randomUUID();
   const branchOther = randomUUID();
@@ -670,7 +674,7 @@ test("T-05-volta-fuel-consumidor: referência invisível → 400 invalid_supplie
     const vehicle = await call(seed, seed.orgManagerId, "manager", "POST", "/api/v1/vehicles", { base_yard_id: "00000000-0000-4000-8000-0000000000b1", plate: "MNO9P03", model: "Guincho" });
     assert.equal(vehicle.status, 201, JSON.stringify(vehicle.body));
     const vehicleId = vehicle.body.data.id as string;
-    const base = { vehicle_id: vehicleId, operator_id: randomUUID(), station_type: "external", liters: 10, total_value: 50, odometer: 1000 };
+    const base = { vehicle_id: vehicleId, operator_id: seed.restrictedManagerId, station_type: "external", liters: 10, total_value: 50, odometer: 1000 };
 
     const before = await call(seed, seed.orgManagerId, "manager", "GET", "/api/v1/fuel-logs");
     const denied = await call(seed, seed.restrictedManagerId, "manager", "POST", "/api/v1/fuel-logs", { ...base, supplier_id: hidden });

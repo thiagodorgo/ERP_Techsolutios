@@ -4,6 +4,7 @@ import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import test from "node:test";
 
+import type { InMemoryCoreSaasStore } from "../src/modules/core-saas/store/core-saas.store.js";
 import type { Tenant, User } from "../src/modules/core-saas/types/core-saas.types.js";
 import { grantFleetScreensForRouteTests } from "./helpers/fleet-screen-test-grants.js";
 
@@ -219,7 +220,7 @@ test("[R1.2] odometro regressivo cruzado com fuel_log retorna 422 odometer_regre
     const fuel = await requestJson(baseUrl, "/api/v1/fuel-logs", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
-      body: { vehicle_id: vehicleId, operator_id: randomUUID(), liters: 40, total_value: 300, odometer: 5000 },
+      body: { vehicle_id: vehicleId, operator_id: seed.managerA.id, liters: 40, total_value: 300, odometer: 5000 },
     });
     assert.equal(fuel.status, 201, JSON.stringify(fuel.body));
 
@@ -500,7 +501,7 @@ test("[MANUT-04] GET /maintenance-orders/odometer-suggestion = max(fuel, mainten
     const fuel = await requestJson(baseUrl, "/api/v1/fuel-logs", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
-      body: { vehicle_id: vehicleId, operator_id: randomUUID(), liters: 40, total_value: 300, odometer: 15500 },
+      body: { vehicle_id: vehicleId, operator_id: seed.managerA.id, liters: 40, total_value: 300, odometer: 15500 },
     });
     assert.equal(fuel.status, 201, JSON.stringify(fuel.body));
 
@@ -559,8 +560,9 @@ async function withMaintenanceApi(callback: (context: MaintenanceApiContext) => 
   resetVehicleRuntimeForTests();
   resetWorkOrderRuntimeForTests();
 
-  const core = new CoreSaasRegistry(new InMemoryCoreSaasStore());
-  const seed = seedCoreSaas(core);
+  const store = new InMemoryCoreSaasStore();
+  const core = new CoreSaasRegistry(store);
+  const seed = seedCoreSaas(core, store);
   const app = createApp(new MemoryCoreSaasAdapter(core));
   const server = app.listen(0);
   const baseUrl = await getBaseUrl(server);
@@ -579,10 +581,13 @@ async function withMaintenanceApi(callback: (context: MaintenanceApiContext) => 
 function seedCoreSaas(service: {
   createTenant(input: { readonly name: string; readonly modules?: readonly string[] }): Tenant;
   createUser(input: { readonly tenantId: string; readonly name: string; readonly email: string; readonly roles: readonly string[] }): User;
-}): SeedData {
+}, store: InMemoryCoreSaasStore): SeedData {
   const tenantA = service.createTenant({ name: "Tenant Maint A", modules: ["dashboard", "work_orders"] });
   const tenantB = service.createTenant({ name: "Tenant Maint B", modules: ["dashboard", "work_orders"] });
-  const managerA = service.createUser({ tenantId: tenantA.id, name: "Manager A", email: "maint-manager-a@example.com", roles: ["manager"] });
+  const managerA = store.saveUser({
+    id: randomUUID(), tenantId: tenantA.id, name: "Manager A", email: "maint-manager-a@example.com",
+    roles: ["manager"], branchIds: [], teams: [], status: "active", createdAt: new Date(),
+  });
   const managerB = service.createUser({ tenantId: tenantB.id, name: "Manager B", email: "maint-manager-b@example.com", roles: ["manager"] });
   const operatorA = service.createUser({ tenantId: tenantA.id, name: "Operator A", email: "maint-operator-a@example.com", roles: ["operator"] });
   const financeA = service.createUser({ tenantId: tenantA.id, name: "Finance A", email: "maint-finance-a@example.com", roles: ["finance"] });

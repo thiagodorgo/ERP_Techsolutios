@@ -43,6 +43,7 @@ function buildHarness(): Harness {
   const inventory = new InventoryService(inventoryRepo, {});
 
   const fuelReferences: FuelLogReferenceResolvers = {
+    isActiveOperator: async (actor, id) => id === actor.userId,
     resolveVehicle: async () => true,
     // Direção consumidor→inventory (mesma do createDefaultReferenceResolvers, sem permissão nova). O erro do seam
     // PROPAGA (não é engolido) — a rejeição precisa abortar o create.

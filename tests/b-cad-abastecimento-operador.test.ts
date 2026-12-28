@@ -20,7 +20,11 @@ async function setup(t: TestContext) {
   const { createMemoryInventoryService, getMemoryInventoryRepositoryForTests, resetInventoryRuntimeForTests } =
     await import("../src/modules/inventory/inventory.service.js");
 
+  const { getMemoryFinancialTitleRepositoryForTests, resetFinancialTitleRuntimeForTests } =
+    await import("../src/modules/financial-titles/financial-title.service.js");
+
   t.after(() => {
+    resetFinancialTitleRuntimeForTests();
     resetVehicleRuntimeForTests();
     resetFuelLogRuntimeForTests();
     resetInventoryRuntimeForTests();
@@ -28,21 +32,21 @@ async function setup(t: TestContext) {
 
   const store = new InMemoryCoreSaasStore();
   const core = new CoreSaasRegistry(store);
-  const tenant = core.createTenant({ name: "Frota T-33", modules: ["dashboard", "work_orders"] });
-  const manager = core.createUser({
-    tenantId: tenant.id, name: "Gestor de frota", email: "gestor@example.com", roles: ["manager"],
-  });
-  const operator = store.saveUser({
-    id: randomUUID(),
-    tenantId: tenant.id,
-    name: "Operador",
-    email: "operador@example.com",
-    roles: ["operator"],
-    branchIds: [],
-    teams: [],
-    status: "active",
-    createdAt: new Date(),
-  });
+  const tenant = core.createTenant({ name: "Frota T-33", modules: ["dashboard", "work_orders", "vehicles", "finance"] });
+  const otherTenant = core.createTenant({ name: "Outra frota T-33", modules: ["dashboard"] });
+  function seedUser(name: string, tenantId: string, status: "active" | "inactive" = "active") {
+    return store.saveUser({
+      id: randomUUID(), tenantId, name, email: `${randomUUID()}@example.com`,
+      roles: ["manager"], branchIds: [], teams: [], status, createdAt: new Date(),
+    });
+  }
+  const manager = seedUser("Gestor de frota", tenant.id);
+  const operator = seedUser("Operador", tenant.id);
+  const invalidOperatorIds = {
+    inexistente: randomUUID(),
+    inativo: seedUser("Operador inativo", tenant.id, "inactive").id,
+    "de outra organização": seedUser("Operador de outra frota", otherTenant.id).id,
+  };
   const actor = { tenantId: tenant.id, userId: manager.id, roles: [], permissions: [] };
   const vehicle = await getMemoryVehicleRepositoryForTests().create({
     tenantId: tenant.id, plate: "ABC1D23", model: "Caminhão", status: "active",
@@ -52,16 +56,16 @@ async function setup(t: TestContext) {
   await inventory.createMovement(actor, { item_id: item.id, type: "entrada", quantidade: 100, unit_cost: 5 });
 
   const fuelLogs = getMemoryFuelLogRepositoryForTests();
-  const payload = {
+  const externalPayload = {
     vehicle_id: vehicle.id,
-    station_type: "internal",
-    stock_item_id: item.id,
     fueled_at: "2026-07-01T10:00:00.000Z",
     fuel_type: "diesel",
     liters: 20,
     total_value: 100,
     odometer: 200,
   };
+
+  const payload = { ...externalPayload, station_type: "internal", stock_item_id: item.id };
 
   const server = createApp(new MemoryCoreSaasAdapter(core)).listen(0, "127.0.0.1");
   t.after(() => new Promise<void>((resolve, reject) => {
@@ -73,7 +77,7 @@ async function setup(t: TestContext) {
 
   const baseUrl = `http://127.0.0.1:${address.port}`;
 
-  async function post(body: Record<string, unknown>) {
+  async function post(body: Record<string, unknown>, selfOnly = false) {
     const response = await fetch(`${baseUrl}/api/v1/fuel-logs`, {
       method: "POST",
       headers: {
@@ -81,6 +85,7 @@ async function setup(t: TestContext) {
         "x-tenant-id": tenant.id,
         "x-user-id": manager.id,
         "x-role": "manager",
+        ...(selfOnly ? { "x-permissions": "fuel_logs:create,screen:fleet.fuel" } : {}),
       },
       body: JSON.stringify(body),
     });
@@ -97,7 +102,14 @@ async function setup(t: TestContext) {
     return { lancamentos, baixas, saldo: (await inventory.getItem(actor, item.id)).saldo };
   }
 
-  return { actor, fuelLogs, operatorId: operator.id, payload, post, state };
+  async function fuelTitles() {
+    const { items } = await getMemoryFinancialTitleRepositoryForTests().list({
+      tenantId: tenant.id, includeDeleted: false, limit: 10, offset: 0,
+    });
+    return items.filter((title) => title.sourceType === "fuel_log");
+  }
+
+  return { actor, fuelLogs, operatorId: operator.id, invalidOperatorIds, payload, externalPayload, post, state, fuelTitles };
 }
 
 test("T-33 operador: POST novo sem operador devolve 422 sem lançamento nem baixa", async (t) => {
@@ -116,6 +128,43 @@ test("T-33 operador: POST novo com operador grava o lançamento e baixa o estoqu
 
   assert.equal(result.status, 201, JSON.stringify(result.body));
   assert.equal(result.body.data.operatorId, operatorId);
+  assert.deepEqual(await state(), { lancamentos: 1, baixas: 1, saldo: 80 });
+});
+
+for (const scenario of ["inexistente", "inativo", "de outra organização"] as const) {
+  test(`J1-2: POST com operador ${scenario} recusa sem lançar nem baixar estoque`, async (t) => {
+    const { invalidOperatorIds, payload, externalPayload, post, state, fuelTitles } = await setup(t);
+    for (const body of [payload, externalPayload]) {
+      const result = await post({ ...body, operator_id: invalidOperatorIds[scenario] });
+      assert.deepEqual(
+        { status: result.status, motivo: result.body.error?.reason, ...await state(), titulos: (await fuelTitles()).length },
+        { status: 422, motivo: "fuel_operator_invalid", lancamentos: 0, baixas: 0, saldo: 100, titulos: 0 },
+      );
+    }
+  });
+}
+
+test("J1-2: abastecimento externo com operador ativo gera um título vinculado", async (t) => {
+  const { operatorId, externalPayload, post, state, fuelTitles } = await setup(t);
+  const created = await post({ ...externalPayload, operator_id: operatorId });
+
+  assert.equal(created.status, 201, JSON.stringify(created.body));
+  assert.equal(created.body.data.operatorId, operatorId);
+  assert.deepEqual(await state(), { lancamentos: 1, baixas: 0, saldo: 100 });
+  assert.deepEqual((await fuelTitles()).map((title) => title.sourceId), [created.body.data.id]);
+});
+
+test("J1-2: criador sem users.read só pode registrar a si mesmo como operador", async (t) => {
+  const { actor, operatorId, payload, post, state } = await setup(t);
+  const other = await post({ ...payload, operator_id: operatorId }, true);
+  assert.deepEqual(
+    { status: other.status, motivo: other.body.error?.reason, ...await state() },
+    { status: 422, motivo: "fuel_operator_invalid", lancamentos: 0, baixas: 0, saldo: 100 },
+  );
+
+  const own = await post({ ...payload, operator_id: actor.userId.toUpperCase() }, true);
+  assert.equal(own.status, 201, JSON.stringify(own.body));
+  assert.equal(own.body.data.operatorId, actor.userId);
   assert.deepEqual(await state(), { lancamentos: 1, baixas: 1, saldo: 80 });
 });
 

@@ -81,6 +81,7 @@ export function FuelLogFormModal({
   vehicles,
   context,
   canReadUsers = false,
+  currentUser,
   canLaunchPayable = false,
   canRemovePayable = false,
   onClose,
@@ -90,6 +91,7 @@ export function FuelLogFormModal({
   readonly vehicles: readonly Vehicle[];
   readonly context: FuelLogsApiContext;
   readonly canReadUsers?: boolean;
+  readonly currentUser?: { readonly id: string; readonly name: string };
   readonly canLaunchPayable?: boolean;
   readonly canRemovePayable?: boolean;
   readonly onClose: () => void;
@@ -107,7 +109,8 @@ export function FuelLogFormModal({
   if (!log && actionIdRef.current === undefined) actionIdRef.current = actionKeys.take();
   const isEdit = Boolean(activeLog);
   const [vehicleId, setVehicleId] = useState(log?.vehicleId ?? "");
-  const [operatorId, setOperatorId] = useState("");
+  const [selectedOperatorId, setOperatorId] = useState("");
+  const operatorId = canReadUsers ? selectedOperatorId : currentUser?.id ?? "";
   const [operatorOptions, setOperatorOptions] = useState<UserOptionsData | null>(null);
   const [fueledAt, setFueledAt] = useState(toDateTimeLocalValue(log?.fueledAt));
   const [fuelType, setFuelType] = useState(log?.fuelType && FUEL_TYPE_OPTIONS.some((o) => o.value === log.fuelType) ? log.fuelType : "gasolina");
@@ -244,7 +247,6 @@ export function FuelLogFormModal({
         onSaved(created ?? undefined);
       }
     } catch (error) {
-      // R1.2 — 422 odometer_regressive: mensagem sob o campo Odômetro + Alerta de perigo.
       const feedback = interpretFuelLogSubmitError(error);
       if (feedback.field) {
         setFieldErrors((prev) => ({ ...prev, [feedback.field as FuelLogField]: feedback.message }));
@@ -325,15 +327,19 @@ export function FuelLogFormModal({
               )}
             </div>
           ) : (
-            <Field
-              id={FIELD_ID.operatorId}
-              label="ID do operador"
-              required
-              value={operatorId}
-              onChange={setOperatorId}
-              error={fieldErrors.operatorId}
-              maxLength={36}
-            />
+            <div>
+              <Input
+                id={FIELD_ID.operatorId}
+                label="Operador"
+                value={currentUser?.name ?? ""}
+                readOnly
+                aria-invalid={fieldErrors.operatorId ? true : undefined}
+                aria-describedby={fieldErrors.operatorId ? `${FIELD_ID.operatorId}-error` : undefined}
+              />
+              {fieldErrors.operatorId && (
+                <small className="form-error" id={`${FIELD_ID.operatorId}-error`}>{fieldErrors.operatorId}</small>
+              )}
+            </div>
           ))}
 
           <Field

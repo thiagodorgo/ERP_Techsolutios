@@ -11,6 +11,8 @@ import type { FinancialUowContext } from "../src/modules/financial-uow/financial
 import type { FuelLogActorContext } from "../src/modules/fuel-logs/fuel-log.types.js";
 
 const actor: FuelLogActorContext = { tenantId: randomUUID(), userId: randomUUID(), roles: [], permissions: [] };
+const isActiveOperator = async (requester: FuelLogActorContext, id: string) =>
+  requester.tenantId === actor.tenantId && id === actor.userId;
 const vehicle = randomUUID();
 const supplier = randomUUID();
 
@@ -41,7 +43,7 @@ function fixture(scope?: typeof NO_FINANCIAL_REACH) {
     } as Parameters<typeof work>[0]),
   };
   const service = new FuelLogService(fuelLogs, {
-    unit, resolveVehicle: async () => true,
+    unit, resolveVehicle: async () => true, isActiveOperator,
     resolveSupplier: async () => ({ id: supplier, name: "Fornecedor de teste" }),
   });
   return { service, fuelLogs, titles, changes, periods, flags, events };
@@ -159,7 +161,7 @@ test("[FI-03] corrigir o vencimento atualiza gasto e conta", async () => {
 });
 
 test("[FI-06] abastecimento gerado pelo RDV guarda a forma reservada", async () => {
-  const service = new FuelLogService(new InMemoryFuelLogRepository(), { resolveVehicle: async () => true });
+  const service = new FuelLogService(new InMemoryFuelLogRepository(), { resolveVehicle: async () => true, isActiveOperator });
   const created = await service.createFromExpenseReport(actor, {
     vehicle_id: vehicle, fueled_at: "2026-07-10T12:00:00Z", liters: 30, total_value: 123.45, odometer: 1000,
   });
@@ -214,7 +216,7 @@ test("[FI-01] modo interno não pode esconder gasto de posto externo", async () 
 });
 
 test("[FI-06] forma reservada de gasto do RDV não pode ser alterada pela Frota", async () => {
-  const service = new FuelLogService(new InMemoryFuelLogRepository(), { resolveVehicle: async () => true });
+  const service = new FuelLogService(new InMemoryFuelLogRepository(), { resolveVehicle: async () => true, isActiveOperator });
   const created = await service.createFromExpenseReport(actor, {
     vehicle_id: vehicle, fueled_at: "2026-07-10T12:00:00Z", liters: 30, total_value: 123.45, odometer: 1000,
   });
@@ -243,7 +245,7 @@ test("[FI-03] corrigir a data do abastecimento atualiza emissão e competência"
 
 test("[FI-06] observação não cria retroativamente conta ausente", async () => {
   const { service, fuelLogs, titles } = fixture();
-  const withoutFinance = new FuelLogService(fuelLogs, { resolveVehicle: async () => true });
+  const withoutFinance = new FuelLogService(fuelLogs, { resolveVehicle: async () => true, isActiveOperator });
   const first = await withoutFinance.create(actor, {
     vehicle_id: vehicle, operator_id: actor.userId, fueled_at: "2026-07-10T12:00:00Z", liters: 30, total_value: 123.45, odometer: 1000,
   });

@@ -4,6 +4,7 @@ import type { AddressInfo } from "node:net";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
 
+import type { InMemoryCoreSaasStore } from "../src/modules/core-saas/store/core-saas.store.js";
 import type { Tenant, User } from "../src/modules/core-saas/types/core-saas.types.js";
 import { grantFleetScreensForRouteTests } from "./helpers/fleet-screen-test-grants.js";
 
@@ -18,7 +19,7 @@ test("POST /fuel-logs cria abastecimento e retorna 201 com objeto completo", asy
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
       body: {
         vehicle_id: vehicleId,
-        operator_id: randomUUID(),
+        operator_id: seed.managerA.id,
         fueled_at: "2026-07-01T10:00:00.000Z",
         fuel_type: "diesel_s10",
         liters: 40,
@@ -171,12 +172,12 @@ test("[R1.1] km/L e distancia sao derivados entre abastecimentos consecutivos (n
     const first = await requestJson(baseUrl, "/api/v1/fuel-logs", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
-      body: { vehicle_id: vehicleId, operator_id: randomUUID(), fueled_at: "2026-07-01T08:00:00.000Z", liters: 40, total_value: 200, odometer: 1000 },
+      body: { vehicle_id: vehicleId, operator_id: seed.managerA.id, fueled_at: "2026-07-01T08:00:00.000Z", liters: 40, total_value: 200, odometer: 1000 },
     });
     const second = await requestJson(baseUrl, "/api/v1/fuel-logs", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
-      body: { vehicle_id: vehicleId, operator_id: randomUUID(), fueled_at: "2026-07-05T08:00:00.000Z", liters: 40, total_value: 200, odometer: 1400 },
+      body: { vehicle_id: vehicleId, operator_id: seed.managerA.id, fueled_at: "2026-07-05T08:00:00.000Z", liters: 40, total_value: 200, odometer: 1400 },
     });
 
     // Baseline log carries no efficiency.
@@ -268,7 +269,7 @@ test("[isolamento] POST forjando tenant_id no corpo e ignorado; o registro perte
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
       body: {
         vehicle_id: vehicleId,
-        operator_id: randomUUID(),
+        operator_id: seed.managerA.id,
         liters: 10,
         total_value: 50,
         odometer: 100,
@@ -313,7 +314,7 @@ test("[rbac] operador lanca (fuel_logs:create); papel sem create e anonimo retor
     const asOperator = await requestJson(baseUrl, "/api/v1/fuel-logs", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.operatorA, "operator"),
-      body: { vehicle_id: vehicleId, operator_id: randomUUID(), liters: 10, total_value: 50, odometer: 100 },
+      body: { vehicle_id: vehicleId, operator_id: seed.operatorA.id, liters: 10, total_value: 50, odometer: 100 },
     });
     // viewer only reads (no fuel_logs:create).
     const asViewer = await requestJson(baseUrl, "/api/v1/fuel-logs", {
@@ -377,7 +378,7 @@ test("[RN-ABA-01] EXTERNO com fornecedor do MESMO tenant retorna 201 com supplie
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
       body: {
         vehicle_id: vehicleId,
-        operator_id: randomUUID(),
+        operator_id: seed.managerA.id,
         station_type: "external",
         supplier_id: supplierId,
         liters: 40,
@@ -433,7 +434,7 @@ test("[RN-ABA-01] INTERNO com fornecedor retorna 422 supplier_not_allowed_for_in
     const internalOk = await requestJson(baseUrl, "/api/v1/fuel-logs", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
-      body: { vehicle_id: vehicleId, operator_id: randomUUID(), station_type: "internal", liters: 40, total_value: 200, odometer: 200 },
+      body: { vehicle_id: vehicleId, operator_id: seed.managerA.id, station_type: "internal", liters: 40, total_value: 200, odometer: 200 },
     });
 
     assert.equal(internalWithSupplier.status, 422);
@@ -491,7 +492,7 @@ test("[RN-ABA-05] ignore_previous_odometer bypassa 422 na stack HTTP; KM/L fica 
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
       body: {
         vehicle_id: vehicleId,
-        operator_id: randomUUID(),
+        operator_id: seed.managerA.id,
         fueled_at: "2026-07-05T00:00:00.000Z",
         ignore_previous_odometer: true,
         liters: 40,
@@ -552,8 +553,9 @@ async function withFuelLogApi(callback: (context: FuelLogApiContext) => Promise<
   resetVehicleRuntimeForTests();
   resetSupplierRuntimeForTests();
 
-  const core = new CoreSaasRegistry(new InMemoryCoreSaasStore());
-  const seed = seedCoreSaas(core);
+  const store = new InMemoryCoreSaasStore();
+  const core = new CoreSaasRegistry(store);
+  const seed = seedCoreSaas(core, store);
   // B-LEG-M09-03a-v (R3): concessão ORGANIZATION explícita semeada no arranjo (memória é fail-closed, R4).
   for (const user of [seed.managerA, seed.managerB, seed.managerC, seed.operatorA, seed.viewerA]) {
     getMemorySupplierRepositoryForTests().accessDirectory.grant(user.tenantId, user.id, { type: "ORGANIZATION", resourceId: null });
@@ -574,37 +576,39 @@ async function withFuelLogApi(callback: (context: FuelLogApiContext) => Promise<
 
 function seedCoreSaas(service: {
   createTenant(input: { readonly name: string; readonly modules?: readonly string[] }): Tenant;
-  createUser(input: { readonly tenantId: string; readonly name: string; readonly email: string; readonly roles: readonly string[] }): User;
-}): SeedData {
+}, store: InMemoryCoreSaasStore): SeedData {
+  const createUser = (input: Pick<User, "tenantId" | "name" | "email" | "roles">) => store.saveUser({
+    ...input, id: randomUUID(), status: "active", branchIds: [], teams: [], createdAt: new Date(),
+  });
   const tenantA = service.createTenant({ name: "Tenant FuelLogs A", modules: ["dashboard", "work_orders"] });
   const tenantB = service.createTenant({ name: "Tenant FuelLogs B", modules: ["dashboard", "work_orders"] });
   // 3º tenant EFÊMERO (nunca seed) — prova o isolamento multi-tenant do fornecedor com 3 organizações.
   const tenantC = service.createTenant({ name: "Tenant FuelLogs C", modules: ["dashboard", "work_orders"] });
-  const managerA = service.createUser({
+  const managerA = createUser({
     tenantId: tenantA.id,
     name: "Manager A",
     email: "fuel-manager-a@example.com",
     roles: ["manager"],
   });
-  const managerB = service.createUser({
+  const managerB = createUser({
     tenantId: tenantB.id,
     name: "Manager B",
     email: "fuel-manager-b@example.com",
     roles: ["manager"],
   });
-  const managerC = service.createUser({
+  const managerC = createUser({
     tenantId: tenantC.id,
     name: "Manager C",
     email: "fuel-manager-c@example.com",
     roles: ["manager"],
   });
-  const operatorA = service.createUser({
+  const operatorA = createUser({
     tenantId: tenantA.id,
     name: "Operator A",
     email: "fuel-operator-a@example.com",
     roles: ["operator"],
   });
-  const viewerA = service.createUser({
+  const viewerA = createUser({
     tenantId: tenantA.id,
     name: "Viewer A",
     email: "fuel-viewer-a@example.com",
@@ -651,7 +655,7 @@ async function createFuelLog(
   const created = await requestJson(baseUrl, "/api/v1/fuel-logs", {
     method: "POST",
     headers: authHeaders(tenant, user, "manager"),
-    body: { operator_id: randomUUID(), ...body },
+    body: { operator_id: user.id, ...body },
   });
 
   assert.equal(created.status, 201, `fuel-log creation failed: ${JSON.stringify(created.body)}`);

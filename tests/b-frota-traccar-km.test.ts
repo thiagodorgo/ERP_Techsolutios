@@ -87,6 +87,7 @@ test("[CA-06] FuelLog e MaintenanceOrder preservam manual sem telemetria e recus
   const fuelRepository = new InMemoryFuelLogRepository();
   const fuelReferences = {
     resolveVehicle: resolveFuelVehicle,
+    isActiveOperator: async (actor, id) => actor.tenantId === OPERATOR.tenantId && id === OPERATOR.id,
     maxTraccarOdometer: traccarMaximum,
   };
   const fuel = new FuelLogService(fuelRepository, fuelReferences);
@@ -108,6 +109,7 @@ test("[CA-06] FuelLog e MaintenanceOrder preservam manual sem telemetria e recus
 
   const manualOnlyReferences = {
     resolveVehicle: resolveFuelVehicle,
+    isActiveOperator: async (actor, id) => actor.tenantId === OPERATOR.tenantId && id === OPERATOR.id,
     maxTraccarOdometer: async () => undefined,
   };
   const manualFuelRepository = new InMemoryFuelLogRepository();
@@ -151,6 +153,7 @@ test("[CA-06] editar abastecimento antigo sem telemetria preserva o odômetro ma
   const repository = new InMemoryFuelLogRepository();
   const service = new FuelLogService(repository, {
     resolveVehicle: resolveFuelVehicle,
+    isActiveOperator: async (actor, id) => actor.tenantId === OPERATOR.tenantId && id === OPERATOR.id,
     maxTraccarOdometer: async () => undefined,
   });
   const older = await service.create(ACTOR, {
