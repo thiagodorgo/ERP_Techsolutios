@@ -6,7 +6,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import '../../../core/config/server_config.dart';
-import '../../../core/evidence/evidence_blob_store.dart';
+import '../../../core/evidence/evidence_blob_store.dart'
+    if (dart.library.js_interop) '../../../core/evidence/evidence_blob_store_web.dart'
+    show evidenceBlobStoreProvider;
 import '../../../core/network/api_error.dart';
 import '../../../core/network/http_client.dart';
 import '../data/authority_codec.dart';

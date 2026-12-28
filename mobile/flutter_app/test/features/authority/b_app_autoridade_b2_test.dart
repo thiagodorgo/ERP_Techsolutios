@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
+import 'package:flutter/services.dart' show MethodChannel;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -184,6 +185,8 @@ Future<SyncAction> _photo(AuthorityRemovalStore store, String owner) async =>
 String _blob(SyncAction photo) => photo.payload['blob_ref'] as String;
 
 void main() {
+  final binding = TestWidgetsFlutterBinding.ensureInitialized();
+
   test('T-B2-03: recibo unido com request nulo entrega a referência', () async {
     final server = _Server();
     final receipt = await server.repository.sendRemoval('session-a', {
@@ -195,6 +198,43 @@ void main() {
       (await server.repository.sendRemoval('session-a', {})).photoTargetRef,
       isNull,
     );
+  });
+
+  test('a fila do app usa o cofre real por padrão', () async {
+    final dir = await Directory.systemTemp.createTemp('authority-app-blob-');
+    addTearDown(() => dir.delete(recursive: true));
+    const channel = MethodChannel('plugins.flutter.io/path_provider');
+    binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
+      call,
+    ) async {
+      expect(call.method, 'getApplicationDocumentsDirectory');
+      return dir.path;
+    });
+    addTearDown(
+      () => binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        channel,
+        null,
+      ),
+    );
+
+    final store = FileAuthorityRemovalStore(directory: () async => dir);
+    ProviderContainer app() => ProviderContainer.test(
+      overrides: [authorityRemovalStoreProvider.overrideWithValue(store)],
+    );
+
+    final appBeforeRestart = app();
+    await appBeforeRestart
+        .read(authorityRemovalQueueProvider)
+        .enqueue('a', _draft, photos: [_capture()]);
+    final blob = _blob(await _photo(store, 'a'));
+    final disk = FileEvidenceBlobStore(rootPath: dir.path);
+    expect(await disk.load(blob), [1, 2, 3]);
+
+    final server = _Server();
+    final reopenedQueue = app().read(authorityRemovalQueueProvider);
+    expect(await server.drain(reopenedQueue), isNull);
+    expect(server.photos.single.bytes, [1, 2, 3]);
+    expect(await disk.load(blob), isNull);
   });
 
   test(

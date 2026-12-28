@@ -9,8 +9,9 @@ import '../sync/sync_queue_repository.dart';
 import '../sync/sync_replay_service.dart';
 import '../sync/sync_session_changed.dart';
 import '../sync/sync_session_expired.dart';
+import 'evidence_blob_store_contract.dart';
 
-const evidenceMaxFileSizeBytes = 10 * 1024 * 1024;
+export 'evidence_blob_store_contract.dart' show evidenceMaxFileSizeBytes;
 
 enum EvidenceSyncItemStatus { accepted, rejected, conflict, alreadyApplied }
 

@@ -3,7 +3,7 @@ import 'dart:typed_data';
 
 import 'package:uuid/uuid.dart';
 
-import '../../../core/evidence/evidence_blob_store.dart';
+import '../../../core/evidence/evidence_blob_store_contract.dart';
 import '../../../core/network/api_error.dart';
 import '../../../core/sync/sync_models.dart';
 import '../domain/authority_removal.dart';
@@ -16,9 +16,9 @@ import 'authority_removal_store.dart';
 class AuthorityRemovalQueue {
   AuthorityRemovalQueue(
     this.store, {
-    EvidenceBlobStore? blobStore,
+    required EvidenceBlobStore blobStore,
     Uuid uuid = const Uuid(),
-  }) : _blobStore = blobStore ?? FileEvidenceBlobStore(),
+  }) : _blobStore = blobStore,
        _uuid = uuid;
 
   final AuthorityRemovalStore store;

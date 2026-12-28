@@ -19,7 +19,9 @@ void main() {
       final file = pending.removeLast();
       if (!visited.add(file)) continue;
       final relative = file.toString().substring(root.toString().length);
-      if (relative == 'main.dart' || relative.startsWith('app/')) {
+      if (relative == 'main.dart' ||
+          relative.startsWith('app/') ||
+          relative == 'core/evidence/evidence_blob_store.dart') {
         violations.add(relative);
       }
       final source = File.fromUri(file);

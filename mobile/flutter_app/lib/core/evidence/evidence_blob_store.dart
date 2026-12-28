@@ -5,13 +5,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:uuid/uuid.dart';
 
-import 'evidence_sync.dart';
+import 'evidence_blob_store_contract.dart';
 
-abstract class EvidenceBlobStore {
-  Future<String> save(Uint8List bytes, {required String contentType});
-  Future<Uint8List?> load(String localBlobRef);
-  Future<void> delete(String localBlobRef);
-}
+export 'evidence_blob_store_contract.dart' show EvidenceBlobStore;
 
 class FileEvidenceBlobStore implements EvidenceBlobStore {
   FileEvidenceBlobStore({String? rootPath, Uuid? uuid})
