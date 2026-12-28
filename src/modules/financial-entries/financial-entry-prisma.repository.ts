@@ -162,7 +162,11 @@ export class PrismaFinancialEntryRepository implements FinancialEntryRepository,
       }
       // O PUT pode ter confirmado a retirada enquanto a reserva esperava. Releia na mesma transação,
       // inclusive para as portas que já reservaram a conta antes de chamar create.
-      if (input.yardId !== undefined) {
+      // G-03 (D-DONO-2712-SAIDA-ERRADA-GAVETA-FECHADA): a CORREÇÃO de lançamento existente (undo —
+      // contrapartida de estorno, devolução de cheque e correção de gaveta fechada) usa a conta e o
+      // pátio do ORIGINAL e não exige vínculo atual; sem isso, conta desvinculada depois do
+      // fechamento deixaria o Financeiro sem correção. Dinheiro novo (sem undo) segue exigindo.
+      if (input.yardId !== undefined && !input.undo) {
         const linked = await linkedYardIdsTx(this.client, input.tenantId, input.accountId);
         assertEntryYardLinked(linked.includes(input.yardId.toLowerCase()));
       }

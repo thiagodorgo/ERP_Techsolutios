@@ -345,7 +345,10 @@ export class InMemoryFinancialEntryRepository implements FinancialEntryRepositor
 
   async create(input: CreateFinancialEntryInput): Promise<FinancialEntry> {
     // A consulta e a gravação são síncronas para que o PUT não possa intercalar outra edição.
-    if (input.yardId !== undefined) {
+    // G-03 (D-DONO-2712-SAIDA-ERRADA-GAVETA-FECHADA): a correção de lançamento existente (undo —
+    // contrapartida de estorno/devolução) usa a conta e o pátio do ORIGINAL e não exige vínculo
+    // atual; dinheiro novo (sem undo) segue exigindo. Espelho do repositório prisma.
+    if (input.yardId !== undefined && !input.undo) {
       assertEntryYardLinked(this.hasLinkedYard(input.tenantId, input.accountId.toLowerCase(), input.yardId.toLowerCase()));
     }
     // SIMULA o índice PARCIAL do Postgres (unique (tenant_id, title_id, client_action_id) WHERE

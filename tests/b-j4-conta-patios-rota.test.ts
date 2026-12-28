@@ -216,6 +216,52 @@ test("T-CP-11 PUT aceita o UUID da conta em maiúsculas e responde com o ID can�
   });
 });
 
+test("T-CP-12 G-03: correção de lançamento existente não exige vínculo atual; lançamento novo segue recusado", async () => {
+  // D-DONO-2712-SAIDA-ERRADA-GAVETA-FECHADA — a contrapartida de correção usa a conta e o pátio do
+  // ORIGINAL: se a conta foi desvinculada depois do fechamento, o Financeiro ainda consegue corrigir.
+  // Em memória a gaveta fechada não existe (a porta de correção sobre caixa fechado é só prisma; o
+  // cenário completo com fechamento fica no T-CP-DB-10, GitHub). Aqui vale a propriedade do
+  // repositório em memória: estorno (undo) sem vínculo atual grava; dinheiro novo sem vínculo segue 422.
+  await withApi(async ({ baseUrl, seed }) => {
+    const { getMemoryFinancialEntryRepositoryForTests } = await import("../src/modules/financial-entries/financial-entry.service.js");
+    const entries = getMemoryFinancialEntryRepositoryForTests();
+    const headers = authHeaders(seed.tenantA, "finance");
+    const accountId = await createAccount(baseUrl, headers, "Conta G-03");
+    const yardId = randomUUID();
+    assert.equal((await putYards(baseUrl, headers, accountId, [yardId])).status, 200);
+
+    const saida = await requestJson(baseUrl, "/api/v1/financial-entries", {
+      method: "POST", headers, body: { account_id: accountId, yard_id: yardId, direction: "out", amount: 25, payment_method: "pix" },
+    });
+    assert.equal(saida.status, 201, JSON.stringify(saida.body));
+    const entryId = saida.body.data.id as string;
+
+    // Desvincula (no caso real, depois de fechar a gaveta) e corrige: a contrapartida nasce com a
+    // conta e o pátio do original, SEM exigir vínculo atual.
+    assert.equal((await putYards(baseUrl, headers, accountId, [])).status, 200);
+    const correcao = await requestJson(baseUrl, `/api/v1/financial-entries/${entryId}/reverse`, {
+      method: "POST", headers, body: { reason: "Saída errada" },
+    });
+    assert.equal(correcao.status, 201, JSON.stringify(correcao.body));
+
+    const snapshot = entries.snapshotTenantForUow(seed.tenantA.id);
+    assert.equal(snapshot.length, 2, "a contrapartida foi gravada");
+    const counter = snapshot.find((row) => row.id !== entryId);
+    assert.ok(counter, "o original e a contrapartida convivem");
+    assert.equal(counter.id, correcao.body.data.id);
+    assert.equal(counter.accountId, accountId, "a contrapartida usa a conta do original");
+    assert.equal(counter.yardId, yardId, "a contrapartida mantém o pátio do original");
+    assert.equal(counter.direction, "in");
+
+    // Lançamento NOVO na conta desvinculada segue recusado (G-01 intacto) e não grava nada.
+    const novo = await requestJson(baseUrl, "/api/v1/financial-entries", {
+      method: "POST", headers, body: { account_id: accountId, yard_id: yardId, direction: "in", amount: 10, payment_method: "pix" },
+    });
+    assert.deepEqual([novo.status, novo.body?.error?.reason ?? novo.body?.reason], [422, "account_not_linked_to_yard"]);
+    assert.equal(entries.snapshotTenantForUow(seed.tenantA.id).length, 2, "o recusado não gravou nada");
+  });
+});
+
 // ---------- harness (espelho de tests/financial-accounts-routes.test.ts) ----------
 
 type SeedData = { readonly tenantA: Tenant; readonly tenantB: Tenant };

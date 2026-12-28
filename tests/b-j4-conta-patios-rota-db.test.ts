@@ -47,10 +47,11 @@ if (!connectionString) {
     (globalThis as { prisma?: unknown }).prisma = role.client;
     const posture = await admin.$queryRawUnsafe<unknown[]>("SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = $1", role.roleName);
     assert.deepEqual(posture, [{ rolsuper: false, rolbypassrls: false }]);
-    const [{ default: express }, entries, cash, accounts] = await Promise.all([
+    const [{ default: express }, entries, cash, cashOut, accounts] = await Promise.all([
       import("express"),
       import("../src/modules/financial-entries/index.js"),
       import("../src/modules/financial-cash-sessions/index.js"),
+      import("../src/modules/financial-cash-sessions/cash-out.routes.js"),
       import("../src/modules/financial-accounts/index.js"),
     ]);
     const app = express();
@@ -62,6 +63,7 @@ if (!connectionString) {
     });
     app.use("/api/v1", entries.createFinancialEntryRouter());
     app.use("/api/v1", cash.createFinancialCashSessionRouter());
+    app.use("/api/v1", cashOut.createCashOutRouter()); // T-CP-DB-10: correção do Financeiro (finance-reverse)
     app.use("/api/v1", accounts.createFinancialAccountRouter());
     server = app.listen(0, "127.0.0.1");
     await new Promise<void>((resolve) => server.once("listening", resolve));
@@ -102,12 +104,12 @@ if (!connectionString) {
     const slug = `cp-${randomUUID()}`;
     const tenantId = (await admin.tenant.create({ data: { name: slug, slug, modules: ["finance"] } })).id;
     tenants.push(tenantId);
-    const user = async (scopes: "org" | string[], permissions = FULL): Promise<Actor> => {
+    const user = async (scopes: "org" | string[], permissions = FULL, roleKey = "auditor"): Promise<Actor> => {
       const userId = (await admin.user.create({ data: { tenant_id: tenantId, name: "C", email: `${randomUUID()}@example.invalid` } })).id;
-      // Papel só para o portão reconhecer um perfil: as permissões vêm por concessão individual (chave canônica "auditor";
-      // fora da lista canônica cairia em role_required — lição iso997).
-      const roleRow = await admin.role.create({ data: { tenant_id: tenantId, key: "auditor", name: `C ${userId}`, scope: "tenant" } }).catch(async () =>
-        admin.role.findFirstOrThrow({ where: { tenant_id: tenantId, key: "auditor" } }),
+      // Papel só para o portão reconhecer um perfil: as permissões vêm por concessão individual (chave canônica —
+      // fora da lista canônica cairia em role_required, lição iso997; T-CP-DB-10 usa "finance", o perfil da correção).
+      const roleRow = await admin.role.create({ data: { tenant_id: tenantId, key: roleKey, name: `C ${userId}`, scope: "tenant" } }).catch(async () =>
+        admin.role.findFirstOrThrow({ where: { tenant_id: tenantId, key: roleKey } }),
       );
       await admin.userRoleAssignment.create({ data: { tenant_id: tenantId, user_id: userId, role_id: roleRow.id } });
       for (const key of permissions) {
@@ -265,7 +267,7 @@ if (!connectionString) {
 
     // Fecha o caixa por SQL (espelho de b-j4-baixa-agrupada-caixa-db.test.ts:510) e a retirada passa.
     await admin.$executeRawUnsafe(
-      `UPDATE financial_cash_sessions SET status = 'closed', closed_by = $2::uuid, closed_at = now(), closing_amount = 0 WHERE tenant_id = $1::uuid AND id = $3::uuid`,
+      `UPDATE financial_cash_sessions SET status = 'closed', closed_by = $2::uuid, closed_at = now(), expected_amount = 0, counted_amount = 0, difference_amount = 0 WHERE tenant_id = $1::uuid AND id = $3::uuid`,
       o.tenantId, wide.userId, caixa.body.data.id,
     );
     const liberado = await o.putYards(wide, conta, []);
@@ -379,5 +381,55 @@ if (!connectionString) {
     // Duas edições seguidas do mesmo ator: a segunda substitui a primeira (serializadas na mesma trava).
     assert.equal((await o.putYards(wide, conta, [])).status, 200);
     assert.deepEqual(await o.links(conta), []);
+  });
+
+  test("T-CP-DB-10 G-03: gaveta fechada e conta desvinculada — a correção do Financeiro grava a contrapartida; lançamento novo segue recusado", async () => {
+    // D-DONO-2712-SAIDA-ERRADA-GAVETA-FECHADA: a correção de lançamento existente usa a conta e o pátio
+    // do ORIGINAL e não exige vínculo atual (isenção `undo` da guarda do G-01); dinheiro novo segue exigindo.
+    const o = await organization();
+    // Papel canônico "finance" para o portão de perfil da rota de correção; as chaves vêm por concessão individual.
+    const fin = await o.user("org", [...FULL, "charging:settle", "screen:impound_settlement", "charging:cash_out", "financial_entries:reverse"], "finance");
+    const y1 = await o.yard();
+    const conta = await o.account([y1]);
+
+    // Gaveta aberta com R$100; saída de R$10 em dinheiro paga direto (limite padrão R$50 por destino/dia).
+    const caixa = await call(fin, "POST", "/financial-cash-sessions/open", { yard_id: y1, account_id: conta, opening_amount: 100 });
+    assert.equal(caixa.status, 201, JSON.stringify(caixa.body));
+    const saida = await call(fin, "POST", `/yard-cash-sessions/${caixa.body.data.id}/cash-outs`, {
+      kind: "withdrawal", amount: "10.00", destination: "Banco", responsible_name: "Responsavel", client_action_id: randomUUID(),
+    });
+    assert.equal(saida.status, 201, JSON.stringify(saida.body));
+    assert.equal(saida.body.data.status, "paid");
+    const entryId = saida.body.data.entry.id as string;
+
+    // Fecha a gaveta (mesmas colunas reais do espelho de T-CP-DB-04) e DESVINCULA o pátio da conta.
+    await admin.$executeRawUnsafe(
+      `UPDATE financial_cash_sessions SET status = 'closed', closed_by = $2::uuid, closed_at = now(), expected_amount = 0, counted_amount = 0, difference_amount = 0 WHERE tenant_id = $1::uuid AND id = $3::uuid`,
+      o.tenantId, fin.userId, caixa.body.data.id,
+    );
+    assert.equal((await o.putYards(fin, conta, [])).status, 200);
+    assert.deepEqual(await o.links(conta), []);
+
+    // A correção da saída errada passa: contrapartida SEM sessão (o fechamento congelado não muda),
+    // com a conta e o pátio do original, direção invertida e mesmo valor.
+    const correcao = await call(fin, "POST", `/yard-cash-sessions/cash-outs/${saida.body.data.id}/finance-reverse`, { reason: "Saída errada" });
+    assert.equal(correcao.status, 200, JSON.stringify(correcao.body));
+    const counterId = correcao.body.data.counterEntryId as string;
+    assert.ok(counterId, "a correção devolve o lançamento contraparte");
+    const [original, counter] = await Promise.all([
+      admin.financialEntry.findUniqueOrThrow({ where: { id: entryId } }),
+      admin.financialEntry.findUniqueOrThrow({ where: { id: counterId } }),
+    ]);
+    assert.equal(counter.account_id, original.account_id, "a contrapartida usa a conta do original");
+    assert.equal(counter.yard_id, y1, "a contrapartida mantém o pátio do original");
+    assert.equal(counter.direction, "in");
+    assert.equal(Number(counter.amount), Number(original.amount));
+    assert.equal(counter.cash_session_id, null, "a contrapartida nasce sem sessão");
+    assert.equal(counter.reversal_of, original.id);
+    assert.equal(await admin.financialEntry.count({ where: { tenant_id: o.tenantId, account_id: conta } }), 2);
+
+    // Dinheiro NOVO segue exigindo o vínculo: avulso na conta desvinculada → 422 e nada grava (G-01 intacto).
+    assert.deepEqual(reason(await o.entry(fin, y1, conta)), [422, "account_not_linked_to_yard"]);
+    assert.equal(await admin.financialEntry.count({ where: { tenant_id: o.tenantId, account_id: conta } }), 2);
   });
 }
