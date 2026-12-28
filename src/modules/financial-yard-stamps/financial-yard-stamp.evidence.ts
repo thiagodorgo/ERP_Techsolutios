@@ -28,11 +28,14 @@ export type ManualFamilyMember = Pick<StampRecordRef, "type" | "recordId"> & {
   readonly decided: boolean;
 };
 
-/** Aplicado, ou preservado por um desfazer que constatou uso posterior. */
-export function companyDecision(tenantId: string, type: Prisma.Sql, recordId: Prisma.Sql): Prisma.Sql {
+/** Aplicado ou preservado. Na fila, o estorno também consulta a decisão do original. */
+export function companyDecision(
+  tenantId: string, type: Prisma.Sql, recordId: Prisma.Sql, reversalOf?: Prisma.Sql,
+): Prisma.Sql {
+  const recordIds = reversalOf ? Prisma.join([recordId, reversalOf]) : recordId;
   return Prisma.sql`EXISTS (
     SELECT 1 FROM financial_yard_stamp_items stamp
-    WHERE stamp.tenant_id = ${tenantId}::uuid AND stamp.type = ${type} AND stamp.record_id = ${recordId}
+    WHERE stamp.tenant_id = ${tenantId}::uuid AND stamp.type = ${type} AND stamp.record_id IN (${recordIds})
       AND stamp.proposed_yard_id IS NULL AND stamp.status IN ('applied', 'kept')
   )`;
 }

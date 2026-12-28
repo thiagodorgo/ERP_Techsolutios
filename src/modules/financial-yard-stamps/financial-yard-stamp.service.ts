@@ -241,7 +241,9 @@ export class FinancialYardStampService {
     family: StampFamily,
     linkedAfter: boolean,
   ): Promise<UndoOutcome> {
-    const used = linkedAfter ? "linked_record_after" : await this.repository.usedAfter(tx, family, batch.createdAt, batch.appliedAt);
+    const used = linkedAfter ? "linked_record_after" : await this.repository.usedAfter(
+      tx, family, batch.createdAt, batch.appliedAt, { ignoreOwnReversals: family.yardId === null },
+    );
     if (used) return { kind: "kept", family, reason: used }; // usado depois
     for (const type of ["title", "cheque", "entry"] as const) {
       await this.repository.undoRecords(tx, tenantId, type, recordsOf(family, type));
@@ -503,10 +505,11 @@ function pendingTypes(type: unknown): readonly StampItemType[] {
 }
 
 function pendingSource(tenantId: string, type: StampItemType): Prisma.Sql {
+  const reversalOf = type === "entry" ? Prisma.sql`record.reversal_of` : undefined;
   return Prisma.sql`
     FROM ${PENDING_TABLES[type]} record
     WHERE record.tenant_id = ${tenantId}::uuid AND record.deleted_at IS NULL AND record.yard_id IS NULL
-      AND NOT ${companyDecision(tenantId, Prisma.sql`${type}::text`, Prisma.sql`record.id`)}
+      AND NOT ${companyDecision(tenantId, Prisma.sql`${type}::text`, Prisma.sql`record.id`, reversalOf)}
   `;
 }
 

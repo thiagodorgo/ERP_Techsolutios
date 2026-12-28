@@ -20,7 +20,7 @@ const APP = buildApplicationName("fin-carimbo");
 // As rotas do carimbo exigem só as duas primeiras; as outras são das rotas reais de cheque e de pagamento; o alcance de organização inteira vem do serviço.
 const PERMISSIONS = [
   "financial_titles:update", "financial_entries:update", "cheques:update", "financial_entries:create",
-  "financial_titles:read", "financial_entries:read", "cheques:read", "cheques:create", "cheques:unlink_title",
+  "financial_titles:read", "financial_entries:read", "financial_entries:reverse", "cheques:read", "cheques:create", "cheques:unlink_title",
 ] as const;
 
 if (!connectionString) {
@@ -529,6 +529,53 @@ if (!connectionString) {
     assert.deepEqual(await totals(), [1, 1, 0]);
     assert.deepEqual(await queue("&type=title"), { records: [{ type: "title", recordId: titleId }], nextOffset: null });
   });
+
+  for (const withTitle of [false, true]) {
+    for (const timing of ["antes", "depois"]) {
+      test(`G3 estorno ${timing} do Geral da empresa, ${withTitle ? "com título e cheque" : "avulso"}`, async () => {
+        const org = await organization();
+        const actor = await org.user("org");
+        const reader = await org.user("org");
+        const yardId = await org.yard();
+        const accountId = await org.account([yardId]);
+        const titleId = withTitle ? await org.title(null, { paid_amount: 100, status: "paid" }) : null;
+        const entryId = await org.entry(null, accountId, { title_id: titleId });
+        const chequeId = titleId ? await org.cheque(null, accountId, { title_id: titleId }) : null;
+        const reverse = async () => ok(await call(actor, "POST", `/financial-entries/${entryId}/reverse`, {}), 201).id as string;
+        const draft = async (recordId: string, yard: string | null) => ok(await call(actor, "POST", "/financial-yard-stamps/batches", {
+          mode: "manual", records: [{ type: "entry", record_id: recordId, yard_id: yard }],
+        }), 201);
+        const pending = async () => ok(await call(reader, "GET", "/financial-yard-stamps/pending?view=records"));
+        let reversalId = timing === "antes" ? await reverse() : null;
+        const batch = await draft(entryId, null);
+        const path = `/financial-yard-stamps/batches/${batch.batchId}`;
+        ok(await call(actor, "POST", `${path}/apply`, {}));
+        reversalId ??= await reverse();
+
+        const entryIds = [entryId, reversalId].sort();
+        const expected = [
+          ...(chequeId ? [{ type: "cheque", recordId: chequeId }] : []),
+          ...entryIds.map((recordId) => ({ type: "entry", recordId })),
+          ...(titleId ? [{ type: "title", recordId: titleId }] : []),
+        ];
+        assert.deepEqual(await pending(), { records: [], nextOffset: null });
+        const totals = async () => (await listOf(reader)).map((row: { count: number }) => row.count);
+        assert.deepEqual(await totals(), [0, 0, 0]);
+        const undo = ok(await call(reader, "POST", `${path}/undo`, { reason: "rever a família estornada" }));
+        assert.deepEqual(undo.undone, [batch.families[0].familyId]);
+        assert.deepEqual(undo.kept, []);
+        assert.deepEqual(await pending(), { records: expected, nextOffset: null });
+        assert.deepEqual(await totals(), [titleId ? 1 : 0, 2, chequeId ? 1 : 0]);
+
+        const next = await draft(reversalId, yardId);
+        ok(await call(actor, "POST", `/financial-yard-stamps/batches/${next.batchId}/apply`, {}));
+        const entries = await admin.financialEntry.findMany({ where: { id: { in: entryIds } } });
+        assert.deepEqual(entries.map((entry) => entry.yard_id), [yardId, yardId]);
+        if (titleId) assert.equal(await yardsOfTitle(titleId), yardId);
+        if (chequeId) assert.equal((await admin.cheque.findUniqueOrThrow({ where: { id: chequeId } })).yard_id, yardId);
+      });
+    }
+  }
 
   test("T-CB-08 só quem vê a organização inteira", async () => {
     const org = await organization();
