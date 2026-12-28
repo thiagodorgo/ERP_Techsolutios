@@ -110,6 +110,7 @@ import { resolveTransition } from "../impound/impound.transitions.js";
 import { AUCTION_PICKUP_EXIT_DESTINATION_LABEL, AUCTION_PICKUP_EXIT_DESTINATION_TYPE, type ImpoundProcess } from "../impound/impound.types.js";
 
 import { assertSameSale } from "./auction-result-compare.js";
+import { enqueueAuctionLotManualWithdrawalNotice } from "./auction-lot-manual-withdrawal-outbox.js";
 import {
   PrismaAuctionSettledWithdrawal,
   dateOnly,
@@ -1137,6 +1138,7 @@ export class PrismaAuctionRepository extends PrismaAuctionSettledWithdrawal impl
         updated_by: input.actorId,
       },
     });
+    await enqueueAuctionLotManualWithdrawalNotice(this.client, input);
     return mapLot(updated);
   }
 

@@ -23,9 +23,33 @@ export async function enqueueAuctionLotRestrictionNotice(
   const event = RESTRICTION_NOTICE_EVENTS[type];
   if (!event) return;
 
+  const latestItems = await findLatestDeliveredLotDispatchItems(tx, { tenantId, processId });
+  if (latestItems.length === 0) return;
+
+  await tx.auctionLotDispatchOutbox.createMany({
+    data: latestItems.map(({ dispatch_id, lot_id, lot }) => ({
+      tenant_id: tenantId,
+      dispatch_id,
+      idempotency_key: `${dispatch_id}:restriction-created:${restrictionId}`,
+      event_type: "auction.lot_dispatch.restriction_notice_requested",
+      status: "PENDING",
+      payload: {
+        lot_id,
+        ...buildAuctionLotWithdrawalNotice({ event, plate: lot.process.vehicle_plate, lotNumber: lot.lot_number }),
+      },
+    })),
+    skipDuplicates: true,
+  });
+}
+
+export async function findLatestDeliveredLotDispatchItems(
+  tx: Prisma.TransactionClient,
+  { tenantId, processId, lotId }: { tenantId: string; processId: string; lotId?: string },
+) {
   const items = await tx.auctionLotDispatchItem.findMany({
     where: {
       tenant_id: tenantId,
+      lot_id: lotId,
       lot: { tenant_id: tenantId, process_id: processId },
       dispatch: {
         tenant_id: tenantId,
@@ -45,29 +69,13 @@ export async function enqueueAuctionLotRestrictionNotice(
       lot: { select: { lot_number: true, process: { select: { vehicle_plate: true } } } },
     },
   });
-  if (items.length === 0) return;
 
   // Por lote e leiloeiro, a versão entregue mais recente substitui as anteriores.
   const noticedLots = new Set<string>();
-  const latestItems = items.filter(({ lot_id, dispatch }) => {
+  return items.filter(({ lot_id, dispatch }) => {
     const key = JSON.stringify([lot_id, dispatch.auctioneer_id]);
     if (noticedLots.has(key)) return false;
     noticedLots.add(key);
     return true;
-  });
-
-  await tx.auctionLotDispatchOutbox.createMany({
-    data: latestItems.map(({ dispatch_id, lot_id, lot }) => ({
-      tenant_id: tenantId,
-      dispatch_id,
-      idempotency_key: `${dispatch_id}:restriction-created:${restrictionId}`,
-      event_type: "auction.lot_dispatch.restriction_notice_requested",
-      status: "PENDING",
-      payload: {
-        lot_id,
-        ...buildAuctionLotWithdrawalNotice({ event, plate: lot.process.vehicle_plate, lotNumber: lot.lot_number }),
-      },
-    })),
-    skipDuplicates: true,
   });
 }
