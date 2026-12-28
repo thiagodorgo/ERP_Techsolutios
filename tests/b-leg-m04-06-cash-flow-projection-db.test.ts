@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
 import { createPrismaClient } from "../src/database/pg-connection.js";
+import { withTenantRls } from "../src/database/rls.js";
+import { queryCashFlowProjection, queryCashFlowProjectionItems } from "../src/modules/reports/report.cash-flow.repository.js";
 import { PrismaReportRepository } from "../src/modules/reports/report.repository.js";
 import { ReportService } from "../src/modules/reports/report.service.js";
 import { ReportError, type ReportActor } from "../src/modules/reports/report.types.js";
@@ -97,5 +99,75 @@ if (!url) {
     const future = await restricted.listCashFlowProjectionItems(actor, { ...day, from: "2026-12-28", to: "2026-12-28" }, { limit: 50, offset: 0 }, now);
     assert.deepEqual(future.items.map((item) => item.amount), ["0.20"]);
     assert.equal(future.totalAmount, "0.20");
+  });
+
+  // B-LEG-M04-06 06a (d1nm0406provas-2712, T-12 · CA A-02/A-11) — DUAS organizações no mesmo
+  // PostgreSQL, ator da organização A sob o papel efêmero SEM bypass (rolsuper=false e
+  // rolbypassrls=false, medidos no before): série, detalhe e totais de A nunca cruzam para B,
+  // organização forjada no filtro é ignorada (a autoridade mora no ator) e, sob o GUC de A,
+  // consulta direta nas tabelas com política RLS não enxerga nenhuma linha de B.
+  test("T-12-db isola organizações na série no detalhe e nos totais", async (t) => {
+    const tenantB = randomUUID(); const yardBorg = randomUUID(); const accountBorg = randomUUID();
+    const entryBorg = randomUUID(); const titleBorg = randomUUID();
+    await admin.tenant.create({ data: { id: tenantB, name: "Org B", slug: `projection-b-${tenantB}` } });
+    await admin.yard.create({ data: { id: yardBorg, tenant_id: tenantB, name: "Pátio B", address: "B" } });
+    await admin.financialAccount.create({ data: { id: accountBorg, tenant_id: tenantB, name: "Conta B", currency: "BRL", opening_balance: "777.00" } });
+    await admin.financialAccountYard.create({ data: { tenant_id: tenantB, account_id: accountBorg, yard_id: yardBorg } });
+    await admin.financialEntry.create({ data: { id: entryBorg, description: "Movimento B", tenant_id: tenantB, account_id: accountBorg, yard_id: yardBorg, direction: "in", amount: "123.00", currency: "BRL", payment_method: "pix", occurred_at: new Date("2026-12-26T15:00:00Z"), competencia: "2026-12" } });
+    await admin.financialTitle.create({ data: { id: titleBorg, description: "Título B", tenant_id: tenantB, yard_id: yardBorg, party_type: "other", party_name: "Parte B", currency: "BRL", competencia: "2026-12", issue_date: new Date("2026-12-01T12:00:00Z"), direction: "receivable", amount: "456.00", paid_amount: "0.00", status: "open", due_date: new Date("2026-12-26T12:00:00Z") } });
+    t.after(async () => {
+      await admin.financialTitle.deleteMany({ where: { tenant_id: tenantB } });
+      await admin.financialEntry.deleteMany({ where: { tenant_id: tenantB } });
+      await admin.financialAccountYard.deleteMany({ where: { tenant_id: tenantB } });
+      await admin.financialAccount.deleteMany({ where: { tenant_id: tenantB } });
+      await admin.yard.deleteMany({ where: { tenant_id: tenantB } });
+      await admin.tenant.deleteMany({ where: { id: tenantB } });
+    });
+    const day = { from: "2026-12-26", to: "2026-12-26", currency: "BRL" };
+    const pagination = { limit: 50, offset: 0 };
+    const series = await org.listCashFlowProjection(actor, day, now);
+    const items = await org.listCashFlowProjectionItems(actor, day, pagination, now);
+    assert.equal(series.openingConfirmedBalance, "105.00");
+    assert.equal(series.totals.confirmedIn, "5.00");
+    assert.deepEqual(series.overdueOpen, { receivable: "0.00", payable: "5.00", count: 1 });
+    const restrictedSeries = await restricted.listCashFlowProjection(actor, day, now);
+    assert.deepEqual(restrictedSeries.totals, { confirmedIn: "5.00", confirmedOut: "0.00", forecastIn: "7.00", forecastOut: "0.00" });
+    const restrictedItems = await restricted.listCashFlowProjectionItems(actor, day, pagination, now);
+    assert.equal(restrictedItems.total, 2);
+    assert.deepEqual(restrictedItems.items.map((item) => item.sourceId).sort(), [entryId, partialId].sort());
+    // A organização B (uuids e valores distintos: 777/123/456/"Parte B") NUNCA aparece na série,
+    // no detalhe nem nos totais de A — em nenhum dos dois recortes (inteira e pátio único).
+    const serialized = JSON.stringify({ series, items, restrictedSeries, restrictedItems });
+    for (const forbidden of [tenantB, yardBorg, accountBorg, entryBorg, titleBorg, "777.00", "123.00", "456.00", "Parte B", "Movimento B", "Título B"]) {
+      assert.equal(serialized.includes(forbidden), false, `vazou: ${forbidden}`);
+    }
+    // Organização forjada na consulta é ignorada: resultado IDÊNTICO ao da consulta sem o forge.
+    const forgedSeries = await org.listCashFlowProjection(actor, { ...day, tenant_id: tenantB } as never, now);
+    assert.deepEqual(forgedSeries, series);
+    const forgedItems = await org.listCashFlowProjectionItems(actor, { ...day, tenant_id: tenantB } as never, pagination, now);
+    assert.deepEqual(forgedItems, items);
+    // Papel sem bypass + GUC do tenant A: consulta DIRETA nas tabelas de política RLS
+    // (financial_titles_tenant_isolation / financial_entries_tenant_isolation) não vê linha de B.
+    const leaked = await withTenantRls(role.client, tenant, (tx) => tx.$queryRaw<Array<{ tenant_id: string }>>`
+      SELECT tenant_id::text FROM financial_titles WHERE tenant_id = ${tenantB}::uuid
+      UNION ALL
+      SELECT tenant_id::text FROM financial_entries WHERE tenant_id = ${tenantB}::uuid
+    `);
+    assert.deepEqual(leaked, []);
+    // Camada do PREDICADO provada sem a proteção da RLS (o admin ignora as políticas): aqui só o
+    // `tenant_id = input.tenantId` das consultas separa as organizações. É a sonda que derruba a
+    // mutação M-02 do plano (ausência do predicado tenant no helper projectionScope) mesmo quando
+    // a RLS mascararia o vazamento no fluxo do serviço.
+    const input = { tenantId: tenant, today: "2026-12-26", from: "2026-12-26", to: "2026-12-26", currency: "BRL", organizationWide: true, allowedBranchIds: [], allowedYardIds: [] };
+    const rawSeries = await queryCashFlowProjection(admin, input);
+    const rawItems = await queryCashFlowProjectionItems(admin, { ...input, limit: 50, offset: 0 });
+    assert.equal(rawSeries.consolidated, true);
+    assert.equal(rawSeries.openingConfirmedBalance, "105.00");
+    assert.equal(rawItems.total, 3);
+    assert.equal(rawItems.totalAmount, "1011.00");
+    const rawSerialized = JSON.stringify({ rawSeries, rawItems });
+    for (const forbidden of [tenantB, yardBorg, accountBorg, entryBorg, titleBorg, "777.00", "123.00", "456.00", "Parte B", "Movimento B", "Título B"]) {
+      assert.equal(rawSerialized.includes(forbidden), false, `predicado vazou: ${forbidden}`);
+    }
   });
 }

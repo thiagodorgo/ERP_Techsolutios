@@ -269,3 +269,114 @@ test("T-PROJ-ITENS-01 reconcilia o detalhe HTTP com a série em páginas curtas 
     assert.equal((await get("/items", invalid)).status, 400);
   }
 });
+
+// B-LEG-M04-06 06a (d1nm0406provas-2712) — harness HTTP mínimo partilhado por T-02/T-03: app em
+// memória na porta 0, semente do tenant do claim com valores distintos e limpeza do runtime no fim.
+async function projectionHttpHarness(t: { after(hook: () => unknown): void }, seedTenant: string) {
+  const { createApp } = await import("../src/app.js");
+  const { CoreSaasRegistry } = await import("../src/modules/core-saas/services/core-saas.service.js");
+  const { MemoryCoreSaasAdapter } = await import("../src/modules/core-saas/services/memory-core-saas.adapter.js");
+  const { InMemoryCoreSaasStore } = await import("../src/modules/core-saas/store/core-saas.store.js");
+  const { getMemoryReportRepositoryForTests, resetReportRuntimeForTests } = await import("../src/modules/reports/report.service.js");
+  const { deriveBusinessDate } = await import("../src/config/business-time.js");
+  const instant = new Date();
+  const today = deriveBusinessDate(instant);
+  resetReportRuntimeForTests();
+  getMemoryReportRepositoryForTests().setProjectionData(seedTenant, {
+    yards: [{ id: yardA, branchId: branch }],
+    accounts: [{ id: "active", currency: "BRL", openingBalance: "100.00", yardIds: [yardA] }],
+    entries: [{ id: "z", accountId: "active", yardId: yardA, occurredAt: instant, direction: "in", amount: "5.00", currency: "BRL" }],
+    titles: [
+      { id: "a", yardId: yardA, dueDate: today, direction: "receivable", amount: "9.00", paidAmount: "2.00", currency: "BRL", status: "partially_paid", description: "Parcela-T02", partyName: "Parte-T02" },
+      { id: "b", yardId: yardA, dueDate: today, direction: "payable", amount: "0.10", paidAmount: "0.00", currency: "BRL", status: "open" },
+    ],
+  });
+  const server = createApp(new MemoryCoreSaasAdapter(new CoreSaasRegistry(new InMemoryCoreSaasStore()))).listen(0, "127.0.0.1");
+  await new Promise<void>((resolve) => server.once("listening", resolve));
+  t.after(() => {
+    resetReportRuntimeForTests();
+    return new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+  });
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  return {
+    today,
+    baseUrl: `http://127.0.0.1:${address.port}/api/v1/reports/cash-flow-projection`,
+    headers: { "x-tenant-id": seedTenant, "x-user-id": actor.userId, "x-role": "manager" },
+  };
+}
+
+test("T-02 bloqueia o detalhe sem reports:read e reports:money:read", async (t) => {
+  const { today, baseUrl, headers } = await projectionHttpHarness(t, tenant);
+  const url = `${baseUrl}/items?from=${today}&to=${today}&limit=10`;
+  // Caso a caso: falta UMA das duas chaves → 403 e NADA devolvido (sem data, sem valor semeado),
+  // e a mensagem nomeia a permissão que faltou (o guarda certo bloqueou).
+  for (const [held, missing] of [["reports:read", "reports:money:read"], ["reports:money:read", "reports:read"]] as const) {
+    const response = await fetch(url, { headers: { ...headers, "x-permissions": held } });
+    assert.equal(response.status, 403, `segurando só ${held}`);
+    const body = await response.json() as { data?: unknown; error?: { code: string; reason: string; message: string } };
+    assert.deepEqual(Object.keys(body), ["error"]);
+    assert.equal(body.data, undefined);
+    assert.equal(body.error?.code, "FORBIDDEN");
+    assert.equal(body.error?.reason, "permission_required");
+    assert.equal(body.error?.message.includes(missing), true, `mensagem devia nomear ${missing}`);
+    const serialized = JSON.stringify(body);
+    for (const forbidden of ["Parcela-T02", "Parte-T02", "5.00", "7.00", "0.10", "12.10", "items", "amount"]) assert.equal(serialized.includes(forbidden), false, forbidden);
+  }
+  // Com as DUAS: 200 e o detalhe vem — prova que o 403 acima é dos guardas, não de rota inexistente.
+  const allowed = await fetch(url, { headers: { ...headers, "x-permissions": "reports:read,reports:money:read" } });
+  assert.equal(allowed.status, 200);
+  const data = ((await allowed.json()) as { data: { items: readonly { sourceId: string }[]; total: number; totalAmount: string } }).data;
+  assert.equal(data.total, 3);
+  assert.equal(data.totalAmount, "12.10");
+  assert.deepEqual(data.items.map((item) => item.sourceId).sort(), ["a", "b", "z"]);
+});
+
+// Coletor recursivo de chaves — a allowlist pública é o conjunto EXATO: qualquer chave a mais
+// (tenant_id, conta, documento, token, chave técnica) ou a menos derruba T-03.
+function collectKeys(value: unknown, into: Set<string>): Set<string> {
+  if (Array.isArray(value)) { for (const entry of value) collectKeys(entry, into); return into; }
+  if (value !== null && typeof value === "object") {
+    for (const [key, child] of Object.entries(value as Record<string, unknown>)) { into.add(key); collectKeys(child, into); }
+  }
+  return into;
+}
+
+test("T-03 ignora tenant_id da query e aplica allowlist pública", async (t) => {
+  const { today, baseUrl, headers } = await projectionHttpHarness(t, tenant);
+  const foreign = "22222222-2222-4222-8222-222222222222";
+  const authed = { ...headers, "x-permissions": "reports:read,reports:money:read" };
+  const seriesResponse = await fetch(`${baseUrl}?from=${today}&to=${today}&tenant_id=${foreign}`, { headers: authed });
+  assert.equal(seriesResponse.status, 200);
+  const seriesBody = await seriesResponse.json() as { data: Record<string, unknown> };
+  assert.deepEqual(Object.keys(seriesBody), ["data"]);
+  const itemsResponse = await fetch(`${baseUrl}/items?from=${today}&to=${today}&tenant_id=${foreign}&limit=10`, { headers: authed });
+  assert.equal(itemsResponse.status, 200);
+  const itemsBody = await itemsResponse.json() as { data: Record<string, unknown> };
+  assert.deepEqual(Object.keys(itemsBody), ["data"]);
+  // Tenant forjado não altera nem aparece: só o tenant do claim (os valores semeados estão presentes;
+  // a organização forjada não tem dado nenhum — se fosse honrada, tudo sairia zerado/vazio).
+  for (const serialized of [JSON.stringify(seriesBody), JSON.stringify(itemsBody)]) {
+    assert.equal(serialized.includes("tenant_id"), false);
+    assert.equal(serialized.includes(foreign), false);
+  }
+  const series = seriesBody.data as { period: object; currency: string; consolidated: boolean; openingConfirmedBalance: string | null; totals: object; overdueOpen: object; days: object[] };
+  assert.deepEqual(series.totals, { confirmedIn: "5.00", confirmedOut: "0.00", forecastIn: "7.00", forecastOut: "0.10" });
+  const items = itemsBody.data as { items: object[]; total: number; totalAmount: string; limit: number; offset: number };
+  assert.equal(items.total, 3);
+  assert.equal(items.totalAmount, "12.10");
+  assert.deepEqual((items.items as { sourceId: string }[]).map((item) => item.sourceId).sort(), ["a", "b", "z"]);
+  // Conjunto EXATO de chaves da resposta da série.
+  assert.deepEqual(Object.keys(series).sort(), ["consolidated", "currency", "days", "openingConfirmedBalance", "overdueOpen", "period", "totals"]);
+  assert.deepEqual(Object.keys(series.period).sort(), ["from", "timezone", "to"]);
+  assert.deepEqual(Object.keys(series.totals).sort(), ["confirmedIn", "confirmedOut", "forecastIn", "forecastOut"]);
+  assert.deepEqual(Object.keys(series.overdueOpen).sort(), ["count", "payable", "receivable"]);
+  assert.equal(series.days.length, 1);
+  assert.deepEqual(Object.keys(series.days[0] as object).sort(), ["confirmedBalance", "confirmedIn", "confirmedOut", "date", "forecastIn", "forecastOut", "projectedBalance"]);
+  // Conjunto EXATO de chaves da resposta dos itens.
+  assert.deepEqual(Object.keys(items).sort(), ["items", "limit", "offset", "total", "totalAmount"]);
+  for (const item of items.items) assert.deepEqual(Object.keys(item).sort(), ["amount", "currency", "date", "description", "direction", "kind", "partyName", "source", "sourceId"]);
+  // União recursiva de TODAS as chaves das duas respostas = allowlist pública exata (plano §3.4).
+  const union = collectKeys(itemsBody.data, collectKeys(seriesBody.data, new Set<string>()));
+  assert.deepEqual([...union].sort(), ["amount", "confirmedBalance", "confirmedIn", "confirmedOut", "consolidated", "count", "currency", "date", "days", "description", "direction", "forecastIn", "forecastOut", "from", "items", "kind", "limit", "offset", "openingConfirmedBalance", "overdueOpen", "partyName", "payable", "period", "projectedBalance", "receivable", "source", "sourceId", "timezone", "to", "total", "totalAmount", "totals"]);
+});
