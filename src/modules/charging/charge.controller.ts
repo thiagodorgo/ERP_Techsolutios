@@ -217,6 +217,13 @@ export class ChargeController {
     };
   }
 
+  async listSettlementReversalSpots(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    const processId = readRouteParam(request.params.processId);
+    const settlementId = readRouteParam(request.params.id);
+    return { data: await service.listSettlementReversalSpots(actor, processId, settlementId) };
+  }
+
   // B-LEG-M03-04d — lista de recibos do processo. Auditoria por allowlist: só a contagem.
   async listSettlementReceipts(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);

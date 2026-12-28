@@ -16,6 +16,7 @@ import { PROMOTION_LINK_RELATION, PROMOTION_TARGET_ENTITY_TYPE } from "../legacy
 import { PrismaPriceTableRepository } from "../price-tables/price-table-prisma.repository.js";
 import { resolvePublishedPriceTableIdsScoped } from "../price-tables/price-table-resolution.js";
 import { PrismaTariffRepository } from "../tariffs/tariff-prisma.repository.js";
+import { PrismaYardRepository } from "../yard/yard-prisma.repository.js";
 import { assertSettlementBeforeAuctionList } from "./charge.settlement-cutoff.js";
 import { buildAccrualParams, computeDuePeriods, effectiveAsOf, summarizeAccrual, type AccrualSuspension } from "./charge.accrual.js";
 import { centsToMoney, moneyToCents, toMoneyString } from "./charge.validators.js";
@@ -1236,6 +1237,8 @@ export class RlsPrismaChargeRepository implements ChargeRepository {
         // B-GRV-PATIO-INTEGRACOES — a leitura de dinheiro não usa a conta do pátio: aguarda a guarda e descarta o retorno.
         return work({
           charges,
+          yard: { id: locked.yard_id, spots: new PrismaYardRepository(tx) },
+          settlements: new PrismaManualSettlementStore(tx),
           assertActorInScope: async () => {
             await assertChargeProcessInScopeInTx(tx, actor, locked, notFound);
           },

@@ -6,6 +6,7 @@ import type { RemovalCatalogResolver } from "../authority/authority-removal.repo
 import type { TariffRepository } from "../tariffs/tariff.repository.js";
 import type { ScopedPublishedResolver } from "../tariffs/tariff-resolution.js";
 import type { RemovalTariffTieBreakRecorder } from "./charge-removal-tariff.js";
+import type { YardRepository } from "../yard/yard.repository.js";
 
 export type ChargeActorContext = {
   readonly tenantId: string;
@@ -891,6 +892,8 @@ export interface ChargeLedgerReadPort {
 
 export type ChargeActorReadScope = {
   readonly charges: ChargeLedgerReadPort;
+  readonly yard?: { readonly id: string | null; readonly spots: Pick<YardRepository, "listSpotsByYard"> };
+  readonly settlements?: Pick<ManualSettlementStore, "findById">;
   /** Decide o recorte de pátio do ator sobre o processo travado (404 uniforme fora dele). */
   assertActorInScope(): Promise<void>;
 };

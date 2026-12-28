@@ -177,6 +177,14 @@ export function createChargeRouter(
       sendResult(response, await controller.reverseSettlement(request));
     }),
   );
+  router.get(
+    "/impound-processes/:processId/settlement-receipt/:id/reverse/spots",
+    requirePermission(M03_POWER_PERMISSIONS.reverseSettlement),
+    requirePermission(M03_SCREEN_PERMISSIONS.settlement),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await controller.listSettlementReversalSpots(request));
+    }),
+  );
   // B-LEG-M03-04b (F2b) — logo CONGELADO do recibo: os mesmos dois guards de leitura, sem permissão nova; entrega
   // pelo egresso endurecido do logo (stream verificado, sem URL assinada nem storage key).
   router.get(
