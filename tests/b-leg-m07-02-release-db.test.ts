@@ -107,6 +107,27 @@ test("T-10A/B · PostgreSQL projeta o ato real, separa evento divergente e prese
       await seedCompleted("RELEASED", "STANDARD", yardId, "none");
       await seedCompleted("RELEASED", "STANDARD", otherYardId, "match");
       const inconclusive = await seedCompleted("RELEASED", "STANDARD", yardId, "missing-id");
+      // Após estorno com retorno ao pátio, a passagem original permanece RELEASED/COMPLETED.
+      const revoked = await seedCompleted("RELEASED", "STANDARD", yardId, "match");
+      const credential = await tx.authorityCredential.create({
+        data: {
+          tenant_id: tenantId, username: "autoridade-teste", authority_name: "Autoridade de teste",
+          password_hash: "fixture-sem-login",
+        },
+      });
+      const decision = await tx.releaseAuthorityDecision.create({
+        data: {
+          tenant_id: tenantId, release_id: revoked.releaseId, credential_id: credential.id,
+          decision: "APPROVED", reference: "OFICIO-SINTETICO", decided_at: now,
+        },
+      });
+      await tx.releaseAuthorityReversal.create({
+        data: {
+          tenant_id: tenantId, release_id: revoked.releaseId, reverses_decision_id: decision.id,
+          actor_user_id: userId, client_action_id: randomUUID(), request_hash: "0".repeat(64),
+          reason: "Retorno por estorno", decided_at: now,
+        },
+      });
       const balance = async () => ({
         documents: await tx.fiscalDocument.count({ where: { tenant_id: tenantId } }),
         events: await tx.fiscalDocumentEvent.count({ where: { tenant_id: tenantId } }),

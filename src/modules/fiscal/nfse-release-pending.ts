@@ -105,7 +105,14 @@ export async function readNfseReleasePending(
         where: { tenant_id: tenantId },
         orderBy: [{ created_at: "desc" }, { id: "desc" }],
         take: 1,
-        select: { id: true, kind: true, status: true, released_at: true },
+        select: {
+          id: true, kind: true, status: true, released_at: true,
+          authority_reversals: {
+            where: { tenant_id: tenantId, decision: "REVOKED" },
+            take: 1,
+            select: { id: true },
+          },
+        },
       },
       events: {
         where: { tenant_id: tenantId, type: "RELEASE" },
@@ -124,6 +131,7 @@ export async function readNfseReleasePending(
   const candidates = rows.flatMap((row) => {
     if (row.yard_id === null) return [];
     const release = row.releases[0];
+    if (release?.authority_reversals.length) return [];
     const event = row.events[0];
     const payload = event?.payload;
     const releaseId = payload && typeof payload === "object" && !Array.isArray(payload)

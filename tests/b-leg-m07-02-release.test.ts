@@ -16,6 +16,22 @@ const common = {
   charges: [eligible],
 };
 
+test("T-10A · revogação após saída retira a pendência histórica da restituição", async () => {
+  const reader = {
+    impoundProcess: {
+      findMany: async () => [{
+        id: common.processId, yard_id: common.yardId, status: common.status,
+        releases: [{ ...common.release, released_at: now, authority_reversals: [{ id: "revocation" }] }],
+        events: [{ payload: common.releaseEvent }],
+        charges: [{ id: eligible.id, kind: eligible.kind, total_amount: { toFixed: () => "1.01" }, settled_at: now }],
+      }],
+    },
+  } as unknown as ReadClient;
+  assert.deepEqual(await readNfseReleasePending(reader, { tenantId: "tenant", yardIds: ["yard"] }, now), {
+    pending: [], inconclusive: [],
+  });
+});
+
 test("T-10A · saída judicial antiga com status RELEASED não vira restituição comum", () => {
   const judicial = { ...common, processId: "judicial-legacy", release: null, releaseEvent: null };
   assert.deepEqual(projectNfseReleasePending([judicial], now), { pending: [], inconclusive: [] });
@@ -139,11 +155,11 @@ test("T-10C · POST fiscal aplica as duas permissões e o pátio antes de reserv
 
 import { recipientForStart } from "./helpers/release-recipient-start.js";
 import { attachReleaseDocument } from "./helpers/release-approval-document.js";
-import { setProcessYardAccount } from "./helpers/grv-patio-conta-fixture.js";
+import { resolveActorAccessScope } from "../src/modules/core-saas/access-scope/user-access-scope.js";
 import type { NfseIssuerPort } from "../src/modules/fiscal/nfse-issuer.port.js";
 
 const canIssue = ["fiscal_documents:issue", "screen:patios:processo:nfse"];
-const canRelease = ["impound:read", "impound:transition", "release:process", "release:approve", "charging:settle"];
+const canRelease = ["impound:read", "impound:transition", "release:process", "release:approve", "charging:settle"] as const;
 
 async function makeFixture() {
   process.env.LOG_LEVEL = "silent";
@@ -208,8 +224,9 @@ async function makeFixture() {
       event: { type: "STATUS_CHANGE", payload: { from, to, reason: null }, occurredAt: new Date(), actorId: undefined },
     });
   }
-  const yard = await yards.createYard({ tenantId, name: "Pátio Central", address: "Rua X, 1", timezone: "America/Sao_Paulo", cityIbgeCode: "3550308" });
-  const otherYard = await yards.createYard({ tenantId, name: "Pátio Sul", address: "Rua Y, 1", timezone: "America/Sao_Paulo", cityIbgeCode: "3550308" });
+  const branchId = randomUUID();
+  const yard = await yards.createYard({ tenantId, branchId, name: "Pátio Central", address: "Rua X, 1", timezone: "America/Sao_Paulo", cityIbgeCode: "3550308" });
+  const otherYard = await yards.createYard({ tenantId, branchId, name: "Pátio Sul", address: "Rua Y, 1", timezone: "America/Sao_Paulo", cityIbgeCode: "3550308" });
   const area = await yards.createArea({ tenantId, yardId: yard.id, kind: "BLOCK", name: "Q1" });
   const spot = await yards.createSpot({ tenantId, areaId: area.id, code: "S-1" });
   await impound.assignSpotAtomic({ tenantId, processId, spotId: spot.id, occurredAt: new Date() });
@@ -234,7 +251,7 @@ async function makeFixture() {
   const account = await accountsModule.getMemoryFinancialAccountRepositoryForTests().create({
     tenantId, name: `Caixa ${randomUUID()}`, kind: "cash", currency: "BRL", openingBalance: 0, status: "active",
   });
-  await setProcessYardAccount(tenantId, processId, account.id);
+  await yards.updateYard({ tenantId, yardId: yard.id, financialAccountId: account.id });
   await chargeService.settle(actor, processId, {
     account_id: account.id, payment_method: "cash", amount: "200.00", client_action_id: randomUUID(),
   });
@@ -291,6 +308,7 @@ async function makeFixture() {
   };
   const yardScope = new documentsModule.FiscalPersonalYardScope(scopes);
   const documentService = new documentsModule.FiscalDocumentService(documents, fiscal, partyRoles, {
+    resolveAccessScope: (fiscalActor) => resolveActorAccessScope(scopes, fiscalActor),
     assertAccess: async (fiscalActor, yardId) => {
       if (!await yardScope.canActInYard(fiscalActor, yardId)) throw new Error("pátio fora do alcance");
     },
@@ -323,7 +341,7 @@ async function makeFixture() {
       }
       return [{
         id: processId, yard_id: current.yardId, status: current.status,
-        releases: release ? [{ ...release, released_at: release.releasedAt }] : [],
+        releases: release ? [{ ...release, released_at: release.releasedAt, authority_reversals: [] }] : [],
         events: (await releaseEvents()).slice(-1), charges: pendingCharges,
       }];
     };
@@ -394,7 +412,7 @@ function releaseHttp(baseUrl: string, fixture: Pick<Awaited<ReturnType<typeof ma
       }
       return request("POST", "/release/consume", canRelease, fixture.userId, { expected_version: releaseVersion });
     },
-    post: (path: string, body = {}, permissions: readonly string[] = path.startsWith("/release") ? canRelease : canIssue, actorId = fixture.userId) =>
+    post: (path: string, body = {}, permissions: readonly string[] = canIssue, actorId: string = fixture.userId) =>
       request("POST", path, permissions, actorId, body),
     getEligibility: (chargeId: string) => request("GET", `/charges/${chargeId}/nfse/eligibility`, canIssue, fixture.userId),
   };
