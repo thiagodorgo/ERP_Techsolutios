@@ -760,9 +760,12 @@ export class StripePaymentAdapter implements PaymentProviderPort, SplitPaymentPr
       headers: await this.authHeaders(),
     });
     if (page.has_more === true) throw new ProviderUnavailableError("The provider list did not prove it is complete.");
-    // Página sem lista ou com valor inválido não prova ausência de cobrança: falha inteira, para não liberar outra.
+    // Uma página inválida não prova ausência de cobrança: falha inteira, para não liberar outra.
     if (!Array.isArray(page.data)) throw new ProviderUnavailableError("The provider returned an invalid charge list.");
     return (page.data as readonly StripeIntent[]).map((intent) => {
+      if (!isResourceId(intent?.id, "pi_") || intent.currency !== "brl") {
+        throw new ProviderUnavailableError("The provider returned an invalid charge identity or currency.");
+      }
       if (!isPositiveCents(intent.amount)) {
         throw new ProviderUnavailableError("The provider returned an invalid charge amount.");
       }
