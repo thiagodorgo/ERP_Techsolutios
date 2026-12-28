@@ -11,6 +11,7 @@ import {
 } from "./reception-documents.rules.js";
 import { CUSTODY_DOCUMENT_ENTITY_TYPE } from "../attachments/attachment.types.js";
 
+import { assertNonEmptyString } from "./impound.validators.js";
 import { endOfBusinessDay } from "../../config/business-time.js";
 import { centsToMoney } from "../charging/charge.validators.js";
 import { normalizeChassisKey, normalizePlateKey, normalizeRenavamKey } from "../portal-shared/portal-crypto.js";
@@ -112,6 +113,7 @@ import type {
   ImpoundExitAggregates,
   ImpoundProcessDelivery,
   ImpoundProcessListRow,
+  ReceptionPending,
   JudicialExitInput,
   ProcessExit,
   ListImpoundProcessInput,
@@ -538,7 +540,29 @@ export function pageServiceOrderLinkOptions(
   return { items: eligible.slice(input.offset, input.offset + input.limit), total: eligible.length };
 }
 
+export const RECEPTION_PENDING_ACTION = "impound.reception_pending";
+
+export type RecordReceptionPendingInput = {
+  readonly tenantId: string;
+  readonly processId: string;
+  readonly scope: EffectiveUserAccessScope;
+  readonly actorId: string;
+  readonly reason: unknown;
+};
+
+export function receptionPendingReason(process: ImpoundProcess | undefined, input: RecordReceptionPendingInput): string {
+  if (!process || !canAccessRequiredYard(input.scope, process.yardId)) {
+    throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "not_found", "Custody process was not found.");
+  }
+  if (process.status !== "RECEPTION") {
+    throw new ImpoundError(409, "IMPOUND_CONFLICT", "reception_required", "O processo deve estar em recepção.");
+  }
+  return assertNonEmptyString(input.reason, "reason", 500);
+}
+
 export interface ImpoundRepository {
+  recordReceptionPending(input: RecordReceptionPendingInput): Promise<void>;
+  listLatestReceptionPending(tenantId: string, processIds: readonly string[]): Promise<ReadonlyMap<string, ReceptionPending>>;
   readReceptionDocuments(input: ReceptionDocumentScope): Promise<ReceptionDocumentsView>;
   confirmReceptionDocuments(input: ConfirmReceptionDocuments): Promise<ReceptionDocumentsView>;
   linkServiceOrder(input: ServiceOrderLinkInput): Promise<ServiceOrderLinkResult>;
@@ -691,6 +715,7 @@ type MemoryYardTransferHistory = {
 
 export class InMemoryImpoundRepository implements ImpoundRepository {
   private readonly processes = new Map<string, ImpoundProcess>();
+  private readonly receptionPendingByProcess = new Map<string, ReceptionPending[]>();
   private readonly receptionDocumentConfirmations = new Map<string, ReceptionDocumentConfirmation>();
   // B-GRV-PROCESSO-ENTRADA-REENVIO — chave do envio por processo; espelha o índice único parcial do banco.
   private readonly openActions = new Map<string, ImpoundOpenAction>();
@@ -1209,6 +1234,25 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
     const next = nextReceptionDocumentConfirmation(input, process, current, attachments);
     if (next !== current) this.receptionDocumentConfirmations.set(input.processId, next);
     return receptionDocumentsView(next, next.present);
+  }
+
+  async recordReceptionPending(input: RecordReceptionPendingInput): Promise<void> {
+    const candidate = this.processes.get(input.processId);
+    const process = candidate?.tenantId === input.tenantId ? candidate : undefined;
+    const reason = receptionPendingReason(process, input);
+    const key = `${input.tenantId}:${input.processId}`;
+    const records = this.receptionPendingByProcess.get(key) ?? [];
+    records.push({ reason, actorId: input.actorId, recordedAt: new Date() });
+    this.receptionPendingByProcess.set(key, records);
+  }
+
+  async listLatestReceptionPending(tenantId: string, processIds: readonly string[]): Promise<ReadonlyMap<string, ReceptionPending>> {
+    const latest = new Map<string, ReceptionPending>();
+    for (const processId of processIds) {
+      const pending = this.receptionPendingByProcess.get(`${tenantId}:${processId}`)?.at(-1);
+      if (pending) latest.set(processId, pending);
+    }
+    return latest;
   }
 
   private async listReceptionDocumentTypes(input: ReceptionDocumentScope): Promise<string[]> {
@@ -2913,6 +2957,7 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
     this.entryCorrectionQueue.clear();
     this.processes.clear();
     this.receptionDocumentConfirmations.clear();
+    this.receptionPendingByProcess.clear();
     this.openActions.clear();
     this.events.length = 0;
     this.anchors.length = 0;
