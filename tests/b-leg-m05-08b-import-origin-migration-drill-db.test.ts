@@ -48,6 +48,7 @@ function deployPrefix(url: string, target: string) {
 }
 
 const MIGRATION = "20261230120100_m05_presentation_import_origin";
+const PERSIST_LEGACY_ACTS = "20270107044300_persist_presentation_legacy_acts";
 const sql = readFileSync(path.join("prisma/migrations", MIGRATION, "migration.sql"), "utf8").replaceAll("\r\n", "\n");
 const executable = sql.split("\n").filter((line) => !line.trimStart().startsWith("--")).join("\n");
 
@@ -413,5 +414,141 @@ test("A14.3 DDL", () => {
       + "REFERENCES impound_presentation_versions (tenant_id, presentation_id, id) ON DELETE RESTRICT ON UPDATE RESTRICT"));
     assert.ok(schema.includes(`${column} String? @db.Uuid`));
     assert.ok(schema.includes(`fields: [tenant_id, id, ${column}], references: [tenant_id, presentation_id, id], onDelete: Restrict, onUpdate: Restrict, map: "${name}"`));
+  }
+});
+
+test("M05-08b A14.3: prefixo preserva triggers e qualifica a baixa pela versão do próprio processo", async () => {
+  const sourceUrl = process.env.DATABASE_URL;
+  assert.ok(sourceUrl, "o drill exige DATABASE_URL do backend-postgres");
+  const admin = createPrismaClient(sourceUrl);
+  const databaseName = `m05_08b_acts_${randomUUID().replaceAll("-", "").slice(0, 12)}`;
+  const url = new URL(sourceUrl);
+  url.pathname = `/${databaseName}`;
+  let client: Client | undefined;
+  try {
+    await admin.$executeRawUnsafe(`CREATE DATABASE "${databaseName}" TEMPLATE template0 ENCODING 'UTF8' LC_COLLATE 'C' LC_CTYPE 'C'`);
+    deployPrefix(url.toString(), PERSIST_LEGACY_ACTS);
+    const db = new Client({ connectionString: url.toString() });
+    await db.connect();
+    client = db;
+    const ddl = readFileSync(path.join(migrationsRoot, PERSIST_LEGACY_ACTS, "migration.sql"), "utf8").replaceAll("\r\n", "\n");
+    assert.ok(ddl.startsWith("BEGIN;"));
+    assert.ok(ddl.trimEnd().endsWith("COMMIT;"));
+    const triggerDefs = async () => (await db.query(`
+      SELECT t.tgname, t.oid::text, p.oid::text AS function_oid, pg_get_triggerdef(t.oid) AS definition
+      FROM pg_trigger t JOIN pg_proc p ON p.oid = t.tgfoid
+      WHERE t.tgrelid IN ('impound_presentations'::regclass, 'impound_presentation_versions'::regclass)
+        AND t.tgname IN ('impound_presentations_record_original', 'impound_presentations_require_closure_evidence',
+          'impound_presentations_validate_legacy_acts', 'impound_presentation_versions_block_mutation')
+      ORDER BY t.tgname
+    `)).rows;
+    const before = await triggerDefs();
+    assert.equal(before.length, 4);
+    await db.query(ddl);
+    assert.deepEqual(await triggerDefs(), before);
+    const functions = (await db.query<{ proname: string; prosrc: string }>(`
+      SELECT proname, prosrc FROM pg_proc
+      WHERE pronamespace = 'public'::regnamespace
+        AND proname IN ('impound_presentations_record_original', 'impound_presentations_require_closure_evidence')
+      ORDER BY proname
+    `)).rows;
+    assert.deepEqual(functions, [
+      { proname: "impound_presentations_record_original", prosrc: ddl.split("$$")[1] },
+      { proname: "impound_presentations_require_closure_evidence", prosrc: ddl.split("$$")[3] },
+    ]);
+
+    async function seedTenant() {
+      const tenant = randomUUID();
+      const profile = randomUUID();
+      const yard = randomUUID();
+      await db.query("INSERT INTO tenants (id, name, slug) VALUES ($1, $2, $2)", [tenant, tenant]);
+      await db.query("INSERT INTO jurisdiction_profiles (id, tenant_id, name, scope) VALUES ($1, $2, 'Perfil', 'PUBLIC_AGREEMENT')", [profile, tenant]);
+      await db.query("INSERT INTO yards (id, tenant_id, name, address) VALUES ($1, $2, 'Pátio', 'Endereço')", [yard, tenant]);
+      return { tenant, profile, yard };
+    }
+    const org = await seedTenant();
+    const other = await seedTenant();
+    const dueAt = "2026-12-30T15:00:00.000Z";
+    const occurredAt = "2026-12-17T13:00:00.000Z";
+    async function seedPresentation({ tenant, profile, yard }: typeof org, plate: string, sourceKey: string | null) {
+      const process = randomUUID();
+      const release = randomUUID();
+      const id = randomUUID();
+      await db.query(`
+        INSERT INTO impound_processes (id, tenant_id, profile_id, yard_id, vehicle_plate, origin_authority,
+                                      vehicle_unidentified, status, entered_at)
+        VALUES ($1, $2, $3, $4, $5, 'Autoridade', false, 'RELEASED_FOR_REPAIR', '2026-12-01')
+      `, [process, tenant, profile, yard, plate]);
+      await db.query(`
+        INSERT INTO impound_releases (id, tenant_id, process_id, kind, status, released_at, repair_deadline)
+        VALUES ($1, $2, $3, 'FOR_REPAIR', 'AUTHORIZED', '2026-12-02', $4)
+      `, [release, tenant, process, dueAt]);
+      await db.query(`
+        INSERT INTO impound_presentations (id, tenant_id, process_id, release_id, due_at, origin, legacy_source_key)
+        VALUES ($1, $2, $3, $4, $5, $6, $7)
+      `, [id, tenant, process, release, dueAt, sourceKey === null ? "MANUAL" : "LEGACY_IMPORT", sourceKey]);
+      return { id, tenant, process, sourceKey };
+    }
+    async function seedProof(row: Awaited<ReturnType<typeof seedPresentation>>, closure: "PRESENTED" | "VOIDED" | null, notified = false) {
+      const id = randomUUID();
+      const snapshot = {
+        origin: "LEGACY_IMPORT", legacySourceKey: row.sourceKey, originLabel: "importado do sistema antigo",
+        closure, presentedAt: closure === "PRESENTED" ? occurredAt : null,
+        voidedAt: closure === "VOIDED" ? occurredAt : null, notified, notifiedAt: null, noticeProofId: null,
+      };
+      await db.query(`
+        INSERT INTO impound_presentation_versions (id, tenant_id, presentation_id, process_id, version, kind,
+                                                   snapshot, previous_due_at, due_at)
+        VALUES ($1, $2, $3, $4, 1, 'LEGACY_IMPORT', $5, $6, $6)
+      `, [id, row.tenant, row.id, row.process, snapshot, dueAt]);
+      return { id, snapshot };
+    }
+    const original = await seedPresentation(org, "AAA1A11", "closure");
+    const differentProcess = await seedPresentation(org, "AAA1A12", "other-process");
+    const differentTenant = await seedPresentation(other, "AAA1A11", "closure");
+    const manual = await seedPresentation(org, "AAA1A13", null);
+    const notice = await seedPresentation(org, "AAA1A14", "notice");
+    const cancelled = await seedPresentation(org, "AAA1A15", "void");
+    const originalProof = await seedProof(original, "PRESENTED", true);
+    const processProof = await seedProof(differentProcess, "PRESENTED");
+    const tenantProof = await seedProof(differentTenant, "PRESENTED");
+    const noticeProof = await seedProof(notice, null, true);
+    const cancelledProof = await seedProof(cancelled, "VOIDED");
+    const closureError = { code: "23514", message: "Presentation closure requires an author, reason and stored proof" };
+    const close = (row: typeof original, proof: string, at = occurredAt) => db.query(`
+      UPDATE impound_presentations SET presented_at = $3, legacy_closure_version_id = $4
+      WHERE tenant_id = $1 AND id = $2
+    `, [row.tenant, row.id, at, proof]);
+
+    await assert.rejects(close(original, processProof.id), closureError);
+    await assert.rejects(close(original, tenantProof.id), closureError);
+    await assert.rejects(close(original, randomUUID()), closureError);
+    await assert.rejects(close(original, originalProof.id, dueAt), closureError);
+    await assert.rejects(close(manual, originalProof.id), closureError);
+    await db.query(`
+      UPDATE impound_presentations SET legacy_notice_version_id = $3 WHERE tenant_id = $1 AND id = $2
+    `, [notice.tenant, notice.id, noticeProof.id]);
+    await assert.rejects(db.query(`
+      UPDATE impound_presentations SET presented_at = $3 WHERE tenant_id = $1 AND id = $2
+    `, [notice.tenant, notice.id, occurredAt]), closureError);
+    assert.equal((await close(original, originalProof.id)).rowCount, 1);
+    assert.equal((await db.query(`
+      UPDATE impound_presentations SET legacy_notice_version_id = $3 WHERE tenant_id = $1 AND id = $2
+    `, [original.tenant, original.id, originalProof.id])).rowCount, 1);
+    assert.equal((await db.query(`
+      UPDATE impound_presentations SET voided_at = $3, legacy_closure_version_id = $4 WHERE tenant_id = $1 AND id = $2
+    `, [cancelled.tenant, cancelled.id, occurredAt, cancelledProof.id])).rowCount, 1);
+    assert.deepEqual((await db.query(`
+      SELECT id, version, kind, snapshot FROM impound_presentation_versions WHERE tenant_id = $1 AND presentation_id = $2
+    `, [original.tenant, original.id])).rows, [
+      { id: originalProof.id, version: 1, kind: "LEGACY_IMPORT", snapshot: originalProof.snapshot },
+    ]);
+    assert.deepEqual((await db.query(`
+      SELECT kind FROM impound_presentation_versions WHERE tenant_id = $1 AND presentation_id = $2 AND version = 1
+    `, [manual.tenant, manual.id])).rows, [{ kind: "ORIGINAL" }]);
+  } finally {
+    await client?.end();
+    await admin.$executeRawUnsafe(`DROP DATABASE IF EXISTS "${databaseName}" WITH (FORCE)`);
+    await admin.$disconnect();
   }
 });
