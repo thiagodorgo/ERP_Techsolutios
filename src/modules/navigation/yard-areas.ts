@@ -315,6 +315,14 @@ export const YARD_AREAS: readonly YardArea[] = [
     "POST /authority-removals/:callId/merge",
   ]),
   ...area({
+    area: "pedidos-de-remocao", class: "SEPARA", owner: null,
+    reach: ["work_orders:claim"],
+    evidence: "tests/leg-m09-04c-claim-race-db.test.ts",
+  }, [
+    "GET /authority-removals/claims",
+    "POST /authority-removals/:callId/claim",
+  ]),
+  ...area({
     area: "alcance-e-convite", class: "SEPARA", owner: null,
     reach: ["users.manage"],
     evidence: "tests/b-grv-usuario-alvo-escopo-db.test.ts",
