@@ -149,16 +149,6 @@
       "vazio",
       "erro"
     ],
-    "/cadastros/servicos": [
-      "header-ausente",
-      "header-proprio",
-      "acoes-na-linha",
-      "sem-acesso",
-      "desatualizado",
-      "vazio",
-      "erro",
-      "lista-sem-detalhe"
-    ],
     "/cadastros/tabelas-valores": [
       "header-ausente",
       "header-proprio",

@@ -1,5 +1,5 @@
 import { isMockMode } from "../../../config/env";
-import { apiRequest } from "../../../services/api/client";
+import { ApiError, apiRequest } from "../../../services/api/client";
 import { adaptServiceCatalogResponse, adaptServiceItemResponse } from "./service-catalog.adapter";
 import type {
   ServiceCatalogApiContext,
@@ -24,13 +24,14 @@ export async function listServiceCatalogFromApi(
   try {
     const response = await apiRequest<unknown>(`/service-catalog${buildQuery(params)}`, context);
     return adaptServiceCatalogResponse(response, "api");
-  } catch {
+  } catch (error) {
     return {
       items: [],
       pagination: { ...EMPTY_PAGINATION },
       hasActiveCustodyLink: false,
       source: "fallback",
       fallbackReason: "Não foi possível consultar o Catálogo de Serviços.",
+      ...(error instanceof ApiError && (error.status === 401 || error.status === 403) ? { refused: true } : {}),
     };
   }
 }

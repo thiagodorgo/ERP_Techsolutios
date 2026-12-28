@@ -41,6 +41,8 @@ test("reativar serviço antigo incompleto diz o que falta e abre a edição", as
   try {
     await act(async () => root.render(h(MemoryRouter, null, h(AuthProvider, null, h(TenantProvider, null, h(PermissionProvider, null, h(ServicosPage)))))));
     await settle();
+    // A ação fica no detalhe da linha.
+    await act(async () => elements(container, (el) => el.getAttribute("data-row-key") === "service-1")[0]!.click());
     const button = elements(container, (el) => el.getAttribute("aria-label") === "Reativar Guincho antigo")[0];
     assert.ok(button, text(container));
     await act(async () => button.click());
