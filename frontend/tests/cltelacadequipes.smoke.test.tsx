@@ -123,10 +123,13 @@ const SCREENS: Record<string, Screen> = {
 };
 
 async function montar(screen: Screen, cenario: { permissions?: readonly string[]; mode?: Mode; empty?: boolean } = {}) {
-  const server = { mode: cenario.mode ?? ("ok" as Mode) };
+  const server = { mode: cenario.mode ?? ("ok" as Mode), writes: 0 };
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input), "http://local");
-    if ((init?.method ?? "GET") !== "GET") return json({ data: null });
+    if ((init?.method ?? "GET") !== "GET") {
+      server.writes += 1;
+      return json({ data: null });
+    }
     if (screen.list.test(url.pathname + url.search)) {
       if (server.mode === "hang") return new Promise<Response>(() => {});
       if (server.mode === "refused") return json({ error: { message: "sem acesso" } }, 403);
@@ -343,3 +346,24 @@ test("pessoas: 500 na consulta seguinte mantém os dados com o aviso; 403 tira l
   assert.equal(tela.detail() !== undefined, false, "não devia existir");
   await tela.fechar();
 });
+
+for (const [nome, botao] of [["equipes", "Desativar"], ["financeiras", "Inativar"]] as const) {
+  test(`${nome}: ${botao} pede confirmação e o clique duplo envia uma vez só`, async () => {
+    const screen = SCREENS[nome]!;
+    const tela = await montar(screen);
+    await tela.clicar(tela.row(screen.firstRow));
+    let resposta = false;
+    let perguntas = 0;
+    (window as unknown as { confirm: () => boolean }).confirm = () => { perguntas += 1; return resposta; };
+    await tela.clicar(tela.botao(botao));
+    assert.equal(perguntas, 1);
+    assert.equal(tela.server.writes, 0);
+    resposta = true;
+    const alvo = tela.botao(botao)!;
+    const { act } = await import("react");
+    await act(async () => { alvo.click(); alvo.click(); });
+    await tela.clicar(tela.row(screen.firstRow));
+    assert.equal(tela.server.writes, 1);
+    await tela.fechar();
+  });
+}

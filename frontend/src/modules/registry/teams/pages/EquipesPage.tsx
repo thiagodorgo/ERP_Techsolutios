@@ -65,6 +65,7 @@ function EquipesContent() {
   const [editing, setEditing] = useState<Team | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const sending = useRef(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [users, setUsers] = useState<TenantUser[]>([]);
   const [showUsersWithoutTeam, setShowUsersWithoutTeam] = useState(false);
@@ -159,6 +160,9 @@ function EquipesContent() {
   }
 
   async function toggleActive(team: Team) {
+    if (sending.current) return;
+    if (team.isActive && !window.confirm(`Desativar ${team.name}?`)) return;
+    sending.current = true;
     setBusyId(team.id);
     setActionError(null);
     try {
@@ -167,6 +171,7 @@ function EquipesContent() {
     } catch {
       setActionError(`Não foi possível ${team.isActive ? "desativar" : "reativar"} a equipe ${team.name}. Tente novamente.`);
     } finally {
+      sending.current = false;
       setBusyId(null);
     }
   }

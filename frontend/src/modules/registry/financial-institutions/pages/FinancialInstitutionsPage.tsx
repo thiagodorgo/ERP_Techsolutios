@@ -1,6 +1,6 @@
 import { Car, CheckCircle2, Landmark, Lock, Pencil, Plus, Tags } from "lucide-react";
 import type { CSSProperties } from "react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 
 import { ProportionBars } from "../../../../components/charts/ProportionBars";
@@ -102,13 +102,19 @@ function FinancialInstitutionsContent() {
   }
   function openCreate() { setEditing(null); setModalOpen(true); }
   function openEdit(item: FinancialInstitutionItem) { if (!item.isGlobal) { setEditing(item); setModalOpen(true); } }
+  const sending = useRef(false);
   async function toggleActive(item: FinancialInstitutionItem) {
+    if (sending.current) return;
+    if (item.isActive && !window.confirm(`Inativar ${item.name}?`)) return;
+    sending.current = true;
     setActionError(null);
     try {
       await updateFinancialInstitution(context, item.id, { name: item.name, aliases: item.aliases, is_active: !item.isActive });
       await refresh();
     } catch (cause) {
       setActionError(describeFinancialInstitutionError(cause, "Não foi possível alterar a situação."));
+    } finally {
+      sending.current = false;
     }
   }
 
