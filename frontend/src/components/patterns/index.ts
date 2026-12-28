@@ -26,3 +26,5 @@ export { DetailProp } from "./DetailProp";
 export type { DetailPropProps } from "./DetailProp";
 export { FilterChip } from "./FilterChip";
 export type { FilterChipProps } from "./FilterChip";
+
+export { ActivePill } from "./ActivePill";
