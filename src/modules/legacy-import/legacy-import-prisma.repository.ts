@@ -29,6 +29,8 @@ import { setTenantRlsContext, withTenantRls, withTenantRlsBudget } from "../../d
 import { readEffectiveReachInTx } from "../core-saas/access-scope/effective-reach.js";
 import { RlsUserAccessScopeRepository } from "../core-saas/repositories/user-access-scope.repository.js";
 import { applyLegacyM08People } from "./importers/m08.import.js";
+import { LEGACY_M08_BUYER_AUCTION_EXITED_REPORT } from "./importers/m08.js";
+import { issueSeverity } from "./contracts/legacy-issue-policy.js";
 import { assertPersistedM08RoleCoverage, createPrismaM08PeopleTarget, persistM08ProcessRoles } from "./importers/m08-prisma.target.js";
 import {
   LegacyImportInProgressError,
@@ -66,7 +68,7 @@ import {
 } from "./legacy-import.types.js";
 import { applyLegacyDepartmentTeams } from "./importers/departments.import.js";
 import { planLegacyDepartmentTeams, type LegacyDepartmentRow, type LegacyDepartmentUserRow } from "./importers/departments.js";
-import { legacyIssueKeyRef, upsertLegacyImportIssuePreservingReasons, type LegacyImportRowOutcome } from "./legacy-import-issues.service.js";
+import { legacyIssueKeyRef, readLegacyBatchIssueSummary, upsertLegacyImportIssuePreservingReasons, type LegacyImportRowOutcome } from "./legacy-import-issues.service.js";
 import type { LegacyImportIssueDraft } from "./legacy-import-issues.types.js";
 import { planLegacyBranches, type LegacySectorRow, type LegacyUopRow } from "./importers/branches.js";
 import { persistLegacyGeographicProjection } from "./importers/geographic.import.js";
@@ -568,13 +570,20 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
           "snapshot_or_version_or_scope_changed",
         );
       }
+      let checkpoint = input.checkpoint;
       if (input.state === "done") {
         await assertPersistedM08RoleCoverage(tx, batch, input.m08LinkPassRan === true, input.actorUserId, input.checkpoint.m01 !== undefined);
+        if (input.m08LinkPassRan) {
+          // A conferência da cobertura pode gravar os últimos motivos de revisão sob a lease.
+          const summary = await readLegacyBatchIssueSummary(tx, tenantId, batchId, readM08Checkpoint(checkpoint)?.buyerAuctionExited);
+          if (summary.openBlocking) throw new Error("legacy_import_blocking_issues_open");
+          if (summary.reasons.length) checkpoint = { ...checkpoint, issueSummary: summary };
+        }
       }
       const updated = await tx.legacyImportBatch.update({
         where: { tenant_id_id: { tenant_id: tenantId, id: batchId } },
         data: {
-          checkpoint: input.checkpoint as Prisma.InputJsonValue,
+          checkpoint: checkpoint as Prisma.InputJsonValue,
           rows_read: input.counters.rowsRead,
           rows_written: input.counters.rowsWritten,
           rows_held: input.counters.rowsHeld,
@@ -809,6 +818,11 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
       }
       return outcomes;
     });
+
+  readBatchIssueSummary(tenantId: string, batchId: string, buyerAuctionExited?: number) {
+    return withTenantRls(this.client, tenantId, (tx) =>
+      readLegacyBatchIssueSummary(tx, tenantId, batchId, buyerAuctionExited));
+  }
 
   commitTable(
     tenantId: string,
@@ -2297,16 +2311,12 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
           const keys = issueKeys.get(issue.issueCode) ?? new Set<string>();
           keys.add(JSON.stringify([issue.sourceTable, issue.sourceKeyRef]));
           issueKeys.set(issue.issueCode, keys);
-          await tx.legacyImportIssue.upsert({
-            where: { tenant_id_import_batch_id_source_table_source_key_ref_issue_code: {
-              tenant_id: tenantId, import_batch_id: input.importBatchId, source_table: issue.sourceTable,
-              source_key_ref: issue.sourceKeyRef, issue_code: issue.issueCode,
-            } },
-            create: {
-              tenant_id: tenantId, import_batch_id: input.importBatchId, source_table: issue.sourceTable,
-              source_key_ref: issue.sourceKeyRef, issue_code: issue.issueCode, severity: issue.severity,
-              reason: issue.reason, created_by: actor, updated_by: actor,
-            }, update: {},
+          if (issue.issueCode !== "PATIO_FILIAL_DIVERGENTE" &&
+              issueSeverity("m05", issue.issueCode, issue.reason) !== issue.severity) {
+            throw new Error("legacy_issue_severity_mismatch");
+          }
+          await upsertLegacyImportIssuePreservingReasons(tx, {
+            tenantId, importBatchId: input.importBatchId, issue, actorUserId: actor,
           });
         },
       };
@@ -2944,7 +2954,11 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
   async projectM08People(tenantId: string, input: ProjectLegacyM08PeopleInput, lease: LegacyImportLeaseIdentity) {
     const target = await this.m08PeopleTarget(tenantId, input, lease);
     const result = await applyLegacyM08People({ ...input, actorUserId: input.actor.userId, mode: "primary-pass", target });
-    await this.confirmM08Pass(tenantId, input.actor.userId, lease, result.counters);
+    const buyerAuctionExited = Object.values(result.byOrganization).reduce((total, metrics) =>
+      total + (metrics.byReason[LEGACY_M08_BUYER_AUCTION_EXITED_REPORT] ?? 0), 0);
+    await this.confirmM08Pass(tenantId, input.actor.userId, lease, {
+      ...result.counters, ...(buyerAuctionExited > 0 ? { buyerAuctionExited } : {}),
+    });
     return result;
   }
 

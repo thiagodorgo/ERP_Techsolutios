@@ -592,8 +592,13 @@ export class LegacyImportBatchRunner {
       const countsByType = archivePlan && await reconcileYardRun(
         this.repository, safeInput, batch.id, archivePlan, yardInput, projectedYards, users, userOutcomes,
       );
+      const issueSummary = await this.repository.readBatchIssueSummary?.(
+        safeInput.tenantId, batch.id, readM08Checkpoint(batch.checkpoint)?.buyerAuctionExited,
+      );
       const closingSnapshot = m01Result ? batch.source_snapshot : undefined;
-      if (await this.repository.countOpenBlockingIssues(safeInput.tenantId, batch.id, closingSnapshot)) {
+      const openBlocking = await this.repository.countOpenBlockingIssues(safeInput.tenantId, batch.id, closingSnapshot)
+        || issueSummary?.openBlocking;
+      if (openBlocking) {
         throw new Error("legacy_import_blocking_issues_open");
       }
       if (m06Snapshot && m06Reconciliation) {
@@ -617,6 +622,7 @@ export class LegacyImportBatchRunner {
         geographic?: LegacyGeographyCounters;
         departments?: LegacyDepartmentProjectionCounters;
         users?: Record<string, LegacyCutoverUserOutcome>;
+        issueSummary?: NonNullable<typeof issueSummary>;
       } = {
         ...checkpointData,
         ...(countsByType && { countsByType }),
@@ -625,6 +631,7 @@ export class LegacyImportBatchRunner {
       };
       if (userOutcomes) nextCheckpoint.users = Object.fromEntries(userOutcomes);
       const m03Checkpoint = m03CheckpointOf(batch.checkpoint);
+      if (issueSummary?.reasons.length) nextCheckpoint.issueSummary = issueSummary;
       if (m03Checkpoint) nextCheckpoint.m03 = m03Checkpoint;
       if (departmentResult) nextCheckpoint.departments = departmentResult;
       else if (previousDepartments) nextCheckpoint.departments = previousDepartments;

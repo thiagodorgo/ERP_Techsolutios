@@ -4,6 +4,9 @@ import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import type { PrismaClient } from "@prisma/client";
+import { RlsYardBranchReader } from "../src/modules/core-saas/access-scope/branch-resource-scope.js";
+import { RlsUserAccessScopeRepository } from "../src/modules/core-saas/repositories/user-access-scope.repository.js";
+import { LEGACY_ARCHIVE_PAYLOAD_SCHEMAS } from "../src/modules/legacy-archive/legacy-archive.types.js";
 import { planM01Projection } from "../src/modules/legacy-import/importers/m01-projection.js";
 import { cpfDeTeste } from "./helpers/cpf-de-teste.js";
 import { withTenantRls } from "../src/database/rls.js";
@@ -11,12 +14,20 @@ import { LegacyImportBatchRunner } from "../src/modules/legacy-import/import-bat
 import { LegacyImportService } from "../src/modules/legacy-import/legacy-import.service.js";
 import { PrismaLegacyImportRepository } from "../src/modules/legacy-import/legacy-import-prisma.repository.js";
 import type { LegacyImportLeaseIdentity, LegacyM01LinkPlan, ProjectLegacyM01ProcessesInput, ProjectLegacyM08PeopleInput } from "../src/modules/legacy-import/legacy-import.types.js";
-import { legacyIssueKeyRef } from "../src/modules/legacy-import/legacy-import-issues.service.js";
+import { LegacyImportIssuesService, legacyIssueKeyRef } from "../src/modules/legacy-import/legacy-import-issues.service.js";
+import { PrismaLegacyImportIssueRepository } from "../src/modules/legacy-import/legacy-import-issues-prisma.repository.js";
+import { LegacyReconciliationService } from "../src/modules/legacy-import/reconciliation.service.js";
+import { PrismaLegacyReconciliationRepository } from "../src/modules/legacy-import/reconciliation-prisma.repository.js";
 import { createWorld, prepareLoad, readLoad, sourceSystem, type Organization } from "./fixtures/legacy-m01/world.js";
 import { m08Input } from "./helpers/legacy-m08-input.js";
-import { additional } from "./fixtures/legacy-m01/rows.js";
+import { additional, inspections } from "./fixtures/legacy-m01/rows.js";
 import { createPrismaClient } from "../src/database/pg-connection.js";
-import { LEGACY_M08_KEY_COLUMNS, type LegacyM08Table } from "../src/modules/legacy-import/importers/m08.js";
+import type { AuthenticatedActor } from "../src/modules/core-saas/types/core-saas.types.js";
+import { LEGACY_M08_KEY_COLUMNS, LEGACY_VE_PROC_CIDADE_REMEDIADA, planLegacyEntryParties, type LegacyM08Table } from "../src/modules/legacy-import/importers/m08.js";
+import { LEGACY_M05_KEY_COLUMNS, LEGACY_M05_TABLES, type LegacyM05Table } from "../src/modules/legacy-import/importers/m05.js";
+import { planLegacyGeography } from "../src/modules/legacy-import/importers/geographic.js";
+import { RlsPrismaPayoutRepository } from "../src/modules/payouts/payout-prisma.repository.js";
+import { PayoutService } from "../src/modules/payouts/payout.service.js";
 import { applyLegacyM08People } from "../src/modules/legacy-import/importers/m08.import.js";
 import { createPrismaM08PeopleTarget } from "../src/modules/legacy-import/importers/m08-prisma.target.js";
 import { cleanupIdentityFixture, createOrgWithUser } from "./helpers/auth-identity-fixture.js";
@@ -47,6 +58,170 @@ function syntheticRow(table: LegacyM08Table, overrides: Readonly<Record<string, 
   }
   return { ...row, ...overrides };
 }
+
+test("T-46 ordem: razões por classe, travas financeiras e retomada do mesmo lote", async (t) => {
+  const world = await createWorld(t);
+  const { h, a } = world;
+  const fixture = await prepareOrderFixture(world);
+  const sourceSnapshot = `t46-${randomUUID()}`;
+  const bankSentinel = "89764521";
+  const citySentinel = "764913";
+  const namesSentinel = "Nome Sintético T46";
+  const ownerAndDriver = {
+    ...fixture.vehicle, ve_prop_nome: namesSentinel, ve_prop_cpfcnpj: "",
+    ve_condutor_nome: "Condutor Sintético T46", ve_condutor_cpf: "",
+    ve_tem_procurador: "S", ve_proc_nome: "Procurador Sintético T46", ve_proc_cpfcnpj: cpfDeTeste(),
+    ve_proc_cidade: citySentinel, ve_proc_end: "Rua Sintética", ve_proc_end_num: "45",
+    ve_proc_cep: "01001000", ve_proc_uf: "SP", ve_obs_entrada: "Observação sintética",
+  };
+  const vehicleRows = fixture.rows.map((row) => row.ve_id === fixture.vehicle.ve_id ? ownerAndDriver
+    : row.ve_id === "6" ? { ...row, ve_leilao_num: "10" } : row);
+  const buyerRows = ["5", "6", "8", "999"].map((key, index) => ({
+    ...additional[0], vea_id: String(201 + index), vea_id_veic: key,
+    vea_comprador_nome: "", vea_comprador_cpfcnpj: "", vea_bloqueio: "",
+  }));
+  const bankYard = { ...fixture.localPatios[0]!, pa_conta_num: bankSentinel };
+  const payoutYardKey = "P2";
+  const payoutYardId = a.yards.get(payoutYardKey)!;
+  const m05Fields = (table: LegacyM05Table) => [
+    ...LEGACY_ARCHIVE_PAYLOAD_SCHEMAS[table].payloadFields, ...LEGACY_ARCHIVE_PAYLOAD_SCHEMAS[table].redactedFields,
+  ];
+  const m05Row = (table: LegacyM05Table, key: string, fields: Readonly<Record<string, unknown>>) => ({
+    ...Object.fromEntries(m05Fields(table).map((field) => [field, null])),
+    [LEGACY_M05_KEY_COLUMNS[table]]: key, ...fields,
+  });
+  const accessScopes = new RlsUserAccessScopeRepository(h.client);
+  const issuesService = new LegacyImportIssuesService(new PrismaLegacyImportIssueRepository(h.client), accessScopes, new RlsYardBranchReader(h.client));
+  const reconciliation = new LegacyReconciliationService(new PrismaLegacyReconciliationRepository(h.client), accessScopes);
+  const actor: AuthenticatedActor = { ...fixture.actor, permissions: [
+    ...fixture.actor.permissions, "legacy_import:read", "legacy_import:read_holds",
+    "legacy_import:hold_resolve", "legacy_import:read_reconciliation", "payouts:reconcile",
+  ] };
+  const approvedAt = new Date("2026-01-01T00:00:00Z");
+  const repository = new PrismaLegacyImportRepository(h.client, () => new Date("2026-11-18T12:00:00Z"), {
+    businessDay: (today) => today,
+    async readTaxRules() {
+      const common = { yardId: payoutYardId, scopeType: "YARD", status: "ACTIVE", approvedBy: a.userId, approvedAt };
+      return [{ ...common, taxLevel: "MUNICIPAL", ratePercent: "5" }, { ...common, taxLevel: "STATE", ratePercent: "12" }];
+    },
+  });
+  const service = new LegacyImportService(new LegacyImportBatchRunner(repository, () => fixture.cutover));
+  const input = {
+    ...fixture.input, sourceSnapshot,
+    tables: fixture.input.tables.map((table) => table.name === "teste" ? {
+      ...table, keyColumns: ["te_id"], businessDateColumn: "te_inicio",
+      cleanup: { stateColumn: "te_fim", ambiguousStates: ["?"] },
+      rows: [{ te_id: "1", te_inicio: "2026-02-30", te_fim: "?" }],
+    } : table),
+    manifest: { ...fixture.input.manifest, teste: 1 },
+    m08People: m08Input({ patios: [bankYard], veiculos: vehicleRows, veiculos_adicional: buyerRows }),
+    m02Projection: { snapshotDate: fixture.cutover, tables: [{ name: "vistoria", rows: [
+      { ...inspections[0]!, vev_data_vistoria: "2026-02-30", vev_es: "X", vev_km: "texto" },
+      { ...inspections[0]!, vev_id: "3", vev_id_veiculo: "" },
+    ] }] },
+    geographicProjection: planLegacyGeography({
+      sourceSystem, version: sourceSnapshot,
+      cidades: [
+        { cid_id: "1", cid_cod: "", cid_nome: "Cidade Alfa", cid_uf: "SP", cid_apagado: "N" },
+        { cid_id: "2", cid_cod: "1234567", cid_nome: "Cidade Beta", cid_uf: "SP", cid_apagado: "N" },
+      ],
+      cidadesIbge: [], ufAtendida: [{ uf_id: "1", uf_sigla: "XX", uf_apagado: "N" }], unidFed: [], tabelaServicos: [],
+    }),
+    m05Projection: {
+      inventory: LEGACY_M05_TABLES.flatMap((table) => m05Fields(table).map((column) =>
+        ({ itemId: `${table}.${column}`, description: "historico → HistoricalRecord", usage: "" }))),
+      rows: {
+        patios: [m05Row("patios", payoutYardKey, { pa_perc: "20", pa_apagado: "N", pa_empresa: "E1" })],
+        patio_split: [m05Row("patio_split", "91", { ps_patio: "991", ps_id_pessoa: "992", ps_nome_pessoa: "Teste" })],
+        pessoas: [m05Row("pessoas", "92", { pe_percentual: "25" })],
+      },
+    },
+    m10Projection: { payments: [{
+      pag_id: "1", pag_processo: "PRC-SINTETICO", pag_conta: "teste", pag_mes: "2026-05",
+      pag_beneficiario: "52998224725", pag_calculado: "150.00", pag_cobrado: "150.00",
+      pag_pago: "150.00", pag_liquido: "150.00", pag_estornado: "0.00", pag_saldo: "0.00",
+      pag_data: "2026-05-10", pag_gateway_token: "token-sintetico-t46",
+    }] },
+  };
+  // A marca vigente mantém o valor suspeito fora do endereço; a evidência da coluna fica na trilha.
+  assert.equal(LEGACY_VE_PROC_CIDADE_REMEDIADA, false);
+  const attorney = planLegacyEntryParties([ownerAndDriver]).parties.find(({ roles }) => roles.some(({ role }) => role === "ATTORNEY"));
+  assert.ok(attorney);
+  assert.doesNotMatch(JSON.stringify(attorney.snapshots), new RegExp(citySentinel));
+  await assert.rejects(service.run(actor, input), /legacy_import_blocking_issues_open/);
+  const batch = await h.admin.legacyImportBatch.findFirstOrThrow({ where: { tenant_id: a.tenantId, source_snapshot: sourceSnapshot } });
+  const readIssues = (code?: string) => h.admin.legacyImportIssue.findMany({
+    where: { tenant_id: a.tenantId, import_batch_id: batch.id, issue_code: code }, orderBy: { id: "asc" },
+  });
+  const blocked = await reconciliation.get(actor, batch.id);
+  assert.equal(blocked.status, "blocked");
+  assert.equal(blocked.issueSummary?.openBlocking, 2);
+  const allIssues = await readIssues();
+  assert.deepEqual(allIssues.filter(({ severity }) => severity === "blocking").map(({ issue_code }) => issue_code).sort(),
+    ["CONTA_BANCARIA_A_CONFIRMAR", "M05_E07"]);
+  const town = allIssues.find(({ issue_code }) => issue_code === "MEDICAO_MISTURADA");
+  assert.match(town?.reason ?? "", /cidade_suspeita_no_legado \(ve_proc_cidade\)/);
+  const documents = allIssues.find(({ issue_code, source_key_ref }) => issue_code === "DOCUMENTO_INVALIDO" &&
+    source_key_ref === legacyIssueKeyRef(sourceSystem, "veiculos", fixture.vehicle.ve_id));
+  assert.match(documents?.reason ?? "", /documento_vazio_no_legado \(ve_prop_cpfcnpj\)/);
+  assert.match(documents?.reason ?? "", /documento_vazio_no_legado \(ve_condutor_cpf\)/);
+  assert.ok(!allIssues.some(({ source_key_ref }) => source_key_ref === legacyIssueKeyRef(sourceSystem, "veiculos_adicional", "201")));
+  assert.ok(!allIssues.some(({ source_key_ref }) => source_key_ref === legacyIssueKeyRef(sourceSystem, "veiculos_adicional", "202")));
+  const reasonCounts = new Map(blocked.issueSummary?.reasons.map(({ reason, severity, count }) => [reason, [severity, count]]));
+  for (const [reason, severity, count] of [
+    ["documento_vazio_no_legado", "review", 2], ["cidade_suspeita_no_legado", "review", 1],
+    ["comprador_em_branco_leilao_com_saida_no_legado", "info", 1],
+    ["comprador_em_branco_leilao_sem_saida_no_legado", "review", 1],
+    ["ficha_adicional_sem_veiculo_no_legado", "review", 1],
+    ["patio_nao_mapeado", "review", 1],
+    ["data_vistoria_invalida", "review", 1], ["sentido_vistoria_invalido", "review", 1],
+    ["quilometragem_invalida", "review", 1], ["veiculo_ausente", "review", 1],
+    ["Correspondência de pátio ausente.", "review", 1], ["Correspondência de pessoa ausente.", "review", 2],
+    ["Percentual de pessoa é apenas histórico.", "review", 1],
+    ["Linha de teste preservada no acervo e fora dos totais financeiros.", "info", 1],
+    ["Credencial de pagamento antigo removida do acervo; o valor original não é preservado no arquivo.", "info", 1],
+    ["Linha de teste preservada e excluída dos totais.", "info", 1],
+    ["Data inválida preservada para decisão humana.", "review", 1],
+    ["Situação de abertura ambígua preservada para revisão.", "review", 1],
+    ["conta_bancaria_legado_a_confirmar", "blocking", 1],
+    ["Falta definir recebedor: regra de repasse do pátio não cadastrada.", "blocking", 1],
+  ] as const) assert.deepEqual(reasonCounts.get(reason), [severity, count], reason);
+  for (const code of ["GEOGRAPHIC_EMPTY_CODE", "GEOGRAPHIC_NAME_MISMATCH", "GEOGRAPHIC_EXTRA_UF"]) {
+    assert.ok(blocked.issueSummary?.reasons.some((reason) => reason.code === code && reason.severity === "review" && reason.count === 1), code);
+  }
+  for (const privateValue of [bankSentinel, citySentinel, namesSentinel, "ve_proc_cidade", "ve_prop_cpfcnpj", "\"XX\"", "token-sintetico-t46"]) {
+    assert.ok(!JSON.stringify(blocked).includes(privateValue), privateValue);
+  }
+  const bank = allIssues.find(({ issue_code }) => issue_code === "CONTA_BANCARIA_A_CONFIRMAR")!;
+  const payout = allIssues.find(({ issue_code }) => issue_code === "M05_E07")!;
+  const decision = { state: "resolved", resolutionNote: "Conferência sintética do financeiro" } as const;
+  await assert.rejects(issuesService.resolve(actor, payout.id, decision), { reason: "payout_profile_missing" });
+  await issuesService.resolve(actor, bank.id, decision);
+  await assert.rejects(service.run(actor, { ...input, existingBatchId: batch.id }), /legacy_import_blocking_issues_open/);
+  assert.equal((await reconciliation.get(actor, batch.id)).issueSummary?.openBlocking, 1);
+
+  const payouts = new PayoutService(new RlsPrismaPayoutRepository(h.client), () => approvedAt, accessScopes);
+  const recipient = await payouts.createRecipient(actor, {
+    effectiveFrom: approvedAt.toISOString(), yardId: payoutYardId, displayName: "Recebedor Sintético", paymentAccountRef: "conta-ficticia",
+  });
+  await payouts.confirmRecipientAccount(actor, recipient.id);
+  await payouts.publishYardPayoutProfile(actor, { yardId: payoutYardId, receiptMode: "PLATFORM_ACCOUNT", shares: [
+    { recipientId: recipient.id, percentage: "100" },
+  ] });
+  await issuesService.resolve(actor, payout.id, decision);
+  const closed = await service.run(actor, { ...input, existingBatchId: batch.id });
+  assert.equal(closed.id, batch.id);
+  assert.equal(closed.state, "done");
+  assert.equal(closed.rows_read, closed.rows_written + closed.rows_held + closed.rows_skipped_structure_only);
+  const finalReport = await reconciliation.get(actor, batch.id);
+  assert.equal(finalReport.status, "ready");
+  assert.equal(finalReport.issueSummary?.openBlocking, 0);
+  assert.deepEqual((closed.checkpoint as { issueSummary: unknown }).issueSummary, finalReport.issueSummary);
+  const finalIssuesById = new Map((await readIssues()).map(({ id, reason }) => [id, new Set(reason.split(";"))]));
+  for (const { id, reason } of allIssues) {
+    for (const part of reason.split(";")) assert.ok(finalIssuesById.get(id)?.has(part));
+  }
+});
 
 test("T-49 ordem: pessoa ligada ao veiculo da propria ficha e replay", async () => {
   assert.ok(connectionString, "DATABASE_URL obrigatório");

@@ -445,16 +445,15 @@ export async function applyLegacyM08People(input: ApplyLegacyM08PeopleInput): Pr
       const mappedBranchId = branchCode && !isZeroOrganization ? organizationMap[branchCode] ?? null : null;
       const branchId = mappedBranchId ? await input.target.resolveBranchId(mappedBranchId) : null;
       const organizationIssueCode = "ORPHAN_PARENT" as const;
-      const persistedOrganizationReason = "organizacao_sem_depara_aprovado";
       // O código zero e a ausência de de-para vão à conferência. Um de-para fornecido
       // cuja filial não resolve mantém a recusa antes de abrir a partição.
       const organizationReason = isZeroOrganization
         ? "organizacao_codigo_zero"
-        : mappedBranchId ? persistedOrganizationReason : "organizacao_sem_depara_informado";
+        : mappedBranchId ? "organizacao_sem_depara_aprovado" : "organizacao_sem_depara_informado";
       const organizationHold = branchCode && branchId === null ? {
         issueCode: organizationIssueCode,
         severity: classifyHold(organizationIssueCode, organizationReason),
-        reason: isZeroOrganization ? organizationReason : persistedOrganizationReason,
+        reason: organizationReason,
       } : null;
       // Valide todos os motivos da partição antes da escrita. A coluna só compõe o texto exibido.
       const classifiedHolds = new Map<string, M08RowHold[]>();
