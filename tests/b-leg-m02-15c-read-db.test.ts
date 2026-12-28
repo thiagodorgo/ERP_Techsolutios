@@ -106,7 +106,7 @@ async function seedRecord(tx: Prisma.TransactionClient, tenantId: string, input:
 
 async function seedOrganization(admin: PrismaClient, label: string, multipleYards: boolean) {
   const { id: tenantId } = await admin.tenant.create({
-    data: { name: `Acervo sintético ${label}`, slug: `acervo-${label}-${randomUUID()}`, modules: ["patios"] },
+    data: { name: `Acervo sintético ${label}`, slug: `acervo-${label}-${randomUUID()}`, modules: ["patios", "approvals"] },
   });
   tenants.push(tenantId);
 
