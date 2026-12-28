@@ -33,7 +33,7 @@ function chargeActor(tenantId: string): ChargeActorContext {
 // ImpoundService.update) para que a reconciliação da data ANTERIOR consiga acumular as diárias faltantes.
 async function seedDailyTariff(tenantId: string, serviceCatalogId: string, unitPrice: number): Promise<void> {
   const priceTable = await getMemoryPriceTableRepositoryForTests().create({ tenantId, name: `Tabela ${serviceCatalogId}`, currency: "BRL", version: 1, status: "published" });
-  await getMemoryTariffRepositoryForTests().create({ tenantId, priceTableId: priceTable.id, serviceCatalogId, name: "Diária", unitPrice, currency: "BRL", origin: "test", status: "active" });
+  await getMemoryTariffRepositoryForTests().create({ tenantId, priceTableId: priceTable.id, serviceCatalogId, name: "Diária", billingMode: "DAILY", unitPrice, currency: "BRL", origin: "test", status: "active" });
 }
 
 // SEG-7-12-01 (VOLTA · dinheiro): a correção da data de entrada DEVE reconciliar as diárias já persistidas.
@@ -655,7 +655,7 @@ async function seedRetroTariffTable(input: {
     priceTableId: priceTable.id,
     serviceCatalogId: "svc-daily",
     name: "Diária",
-    unitPrice: input.unitPrice,
+    billingMode: "DAILY", unitPrice: input.unitPrice,
     currency: "BRL",
     origin: "test",
     status: "active",

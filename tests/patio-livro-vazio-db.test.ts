@@ -147,7 +147,7 @@ if (!connectionString) {
         price_table_id: table.id,
         service_catalog_id: service.id,
         name: "Diária",
-        unit_price: unitPrice,
+        billing_mode: "DAILY", unit_price: unitPrice,
         currency: "BRL",
         origin: "test",
         status: "active",

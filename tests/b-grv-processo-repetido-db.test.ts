@@ -99,7 +99,7 @@ if (!connectionString) {
     const table = await admin.priceTable.create({ data: { tenant_id, name: `Tabela ${tag}`, currency: "BRL", status: "published", is_active: true } });
     const price = (service_catalog_id: string, unit_price: string, billing: Json = {}) => admin.tariff.create({ data: { tenant_id, price_table_id: table.id, service_catalog_id, name: null, unit_price, currency: "BRL", origin: "test", status: "active", is_active: true, ...billing } });
     const tariff = await price(service.id, "180.00", { billing_mode: "AMOUNT" });
-    await price(daily.id, "50.00");
+    await price(daily.id, "50.00", { billing_mode: "DAILY" });
     const profile = await admin.jurisdictionProfile.create({ data: { tenant_id, name: `Perfil ${label}`, scope: "PUBLIC_AGREEMENT", daily_model: "ROLLING_24H", daily_cap: "SIX_MONTHS", daily_service_catalog_id: daily.id } });
     const type = await admin.vehicleType.create({ data: { tenant_id, name: `Automóvel ${label}`, category: "CAR" } });
     const free = await admin.jurisdictionProfile.create({ data: { tenant_id, name: `Perfil ${label} sem remoção`, scope: "PUBLIC_AGREEMENT", daily_model: "ROLLING_24H", daily_cap: "SIX_MONTHS" } });

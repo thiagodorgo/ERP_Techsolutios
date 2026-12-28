@@ -25,6 +25,7 @@ import type {
   SettlementOnlineAllocation,
   SettlementReceiptSources,
   SettlementUnitContext,
+  StopDailiesPaidInFullInput,
 } from "./charge.types.js";
 import { toMoneyString, type SettlementPaymentMethod } from "./charge.validators.js";
 
@@ -252,8 +253,17 @@ export async function postSettlementMoneyInUnit(
       ...(online ? { allocations: online.allocations } : {}),
     } : { origin: input.origin }),
   });
-  if (stoppedAt) await unit.charges.stopDailiesPaidInFull({ tenantId, processId, stoppedAt, recordedAt: issuedAt });
+  if (stoppedAt) await stopDailiesIfPostable(unit, { tenantId, processId, stoppedAt, recordedAt: issuedAt, actorId: actorUserId });
   return { result: { kind: "settlement", replayed: false, receipt }, lotIds };
+}
+
+export async function stopDailiesIfPostable(
+  unit: SettlementUnitContext,
+  { tenantId, processId, stoppedAt, recordedAt, actorId }: StopDailiesPaidInFullInput & { readonly actorId: string },
+): Promise<void> {
+  const posted = await unit.postDueDailies(tenantId, processId, stoppedAt, actorId); // POST_UNTIL_STOP
+  if (posted.errors > 0) return; // STOP_NEEDS_PRICED_DAYS
+  await unit.charges.stopDailiesPaidInFull({ tenantId, processId, stoppedAt, recordedAt });
 }
 
 function invalidOnlineAllocation(reason = "online_ingress_mismatch"): ChargeError {

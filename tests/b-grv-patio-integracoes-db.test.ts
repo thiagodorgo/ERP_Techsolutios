@@ -352,8 +352,8 @@ if (!connectionString) {
     await admin.$executeRawUnsafe(`UPDATE jurisdiction_profiles SET daily_service_catalog_id = $1::uuid WHERE tenant_id = $2::uuid AND id = $3::uuid`, service, w.tenantId, w.profile);
     const table = await one(`INSERT INTO price_tables (tenant_id, name, currency, status, is_active) VALUES ($1::uuid, 'Tabela', 'BRL', 'published', true) RETURNING id`, w.tenantId);
     await admin.$executeRawUnsafe(
-      `INSERT INTO tariffs (tenant_id, price_table_id, service_catalog_id, name, unit_price, currency, origin, status, is_active)
-       VALUES ($1::uuid, $2::uuid, $3::uuid, 'Diária', 40.00, 'BRL', 'test', 'active', true)`,
+      `INSERT INTO tariffs (tenant_id, price_table_id, service_catalog_id, name, unit_price, currency, origin, status, is_active, billing_mode)
+       VALUES ($1::uuid, $2::uuid, $3::uuid, 'Diária', 40.00, 'BRL', 'test', 'active', true, 'DAILY')`,
       w.tenantId,
       table,
       service,

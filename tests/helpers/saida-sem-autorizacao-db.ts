@@ -161,8 +161,8 @@ export function registerExitTests(group: "fluxos" | "disputas") {
     const table = await one(
       `INSERT INTO price_tables (tenant_id, name, currency, status, is_active) VALUES ($1::uuid, 'Tabela', 'BRL', 'published', true) RETURNING id`, tenantId);
     await run(
-      `INSERT INTO tariffs (tenant_id, price_table_id, service_catalog_id, name, unit_price, currency, origin, status, is_active)
-       VALUES ($1::uuid, $2::uuid, $3::uuid, 'Diária', 100, 'BRL', 'teste', 'active', true)`, tenantId, table, daily);
+      `INSERT INTO tariffs (tenant_id, price_table_id, service_catalog_id, name, unit_price, currency, origin, status, is_active, billing_mode)
+       VALUES ($1::uuid, $2::uuid, $3::uuid, 'Diária', 100, 'BRL', 'teste', 'active', true, 'DAILY')`, tenantId, table, daily);
     const profile = (name: string, service: string) => one(
       `INSERT INTO jurisdiction_profiles (tenant_id, name, scope, daily_model, daily_cap, daily_service_catalog_id)
        VALUES ($1::uuid, $2, 'PUBLIC_AGREEMENT', 'ROLLING_24H', 'SIX_MONTHS', $3::uuid) RETURNING id`, tenantId, name, service);
@@ -794,8 +794,8 @@ export function registerExitTests(group: "fluxos" | "disputas") {
           WHERE tenant_id = $1::uuid AND id = $2::uuid`, a.tenantId, a.profile))[0]!.daily_service_catalog_id;
         const table = await one(`INSERT INTO price_tables (tenant_id, branch_id, name, currency, version, status, is_active)
           VALUES ($1::uuid, $2::uuid, $3, 'BRL', 1, 'published', true) RETURNING id`, a.tenantId, branchId, `Tabela ${suffix}`);
-        await run(`INSERT INTO tariffs (tenant_id, price_table_id, service_catalog_id, name, unit_price, currency, origin, status, is_active)
-          VALUES ($1::uuid, $2::uuid, $3::uuid, 'Diária', $4, 'BRL', 'test', 'active', true)`, a.tenantId, table, serviceId, value);
+        await run(`INSERT INTO tariffs (tenant_id, price_table_id, service_catalog_id, name, unit_price, currency, origin, status, is_active, billing_mode)
+          VALUES ($1::uuid, $2::uuid, $3::uuid, 'Diária', $4, 'BRL', 'test', 'active', true, 'DAILY')`, a.tenantId, table, serviceId, value);
         return { branchId, yardId };
       };
       const origin = await makeYard(11);

@@ -46,7 +46,7 @@ Validacao minima nesta fase:
 - senha nao pode ser vazia;
 - senha nao pode ser igual ao email normalizado.
 
-Politicas como bloqueio progressivo, recuperacao de senha, rotacao obrigatoria e MFA ficam fora deste bloco.
+Politicas como bloqueio progressivo, recuperacao de senha, rotacao obrigatoria e MFA ficam fora deste bloco. O segundo fator entrou depois: ver `docs/acesso-segundo-fator.md`.
 
 ## Admin demo local
 
@@ -520,7 +520,7 @@ Continuam fora deste bloco:
 - tornar JWT obrigatorio globalmente;
 - Redis runtime;
 - cookie httpOnly;
-- MFA, OAuth/social login e recuperacao de senha;
+- OAuth/social login (o segundo fator ja existe: ver `docs/acesso-segundo-fator.md`);
 - revogacao imediata de access token ja emitido antes da expiracao;
 
 ## Proximos passos

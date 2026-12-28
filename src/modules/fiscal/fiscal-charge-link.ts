@@ -2,7 +2,7 @@ import { CHARGE_KINDS, type ChargeKind } from "../charging/charge.types.js";
 import { canWriteBranchResource } from "../core-saas/access-scope/branch-resource-scope.js";
 import { canAccessScopedResource, type EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
 import { todayBusinessDate } from "../subscription-billing/economic-groups/membership.rules.js";
-import type { ResolveTariffInput, TariffResolver } from "../tariffs/tariff-resolution.js";
+import { resolveDailyTariff, type ResolveTariffInput, type TariffResolver } from "../tariffs/tariff-resolution.js";
 import { toServiceDto } from "./fiscal.dto.js";
 import { FiscalError, type FiscalActor, type FiscalServiceClassification } from "./fiscal.types.js";
 import { isIsoCalendarDate } from "./fiscal.validators.js";
@@ -129,7 +129,9 @@ export async function resolveBillableFiscalKeys(
     if (!yard.active || !item.active) continue;
     for (const { dailyServiceCatalogId, ...context } of inputs.contexts) {
       if (key.kind === "DAILY" && dailyServiceCatalogId !== item.id) continue;
-      const tariff = await inputs.resolveTariff({ ...context, tenantId, serviceCatalogId: item.id, date });
+      const tariff = key.kind === "DAILY"
+        ? await resolveDailyTariff(inputs.resolveTariff, { ...context, tenantId, dailyServiceCatalogId: item.id, date })
+        : await inputs.resolveTariff({ ...context, tenantId, serviceCatalogId: item.id, date });
       if (billingModeMatches(key.kind, tariff?.billingMode)) {
         billable.push(key);
         break;

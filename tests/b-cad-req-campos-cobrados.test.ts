@@ -5,6 +5,7 @@
 // que o servidor passou a cobrar também reprova. O que não se mede por POST fica em NAO_MEDIDOS, por nome e motivo.
 //
 // Limite declarado: persistência em memória (rota, validação e serviço reais; sem as restrições do banco).
+import { seedMemoryDailyPricing } from "./helpers/daily-pricing.js";
 import assert from "node:assert/strict";
 import { completeQuoteFields } from "./helpers/service-quote-complete.js";
 import { recipientForStart } from "./helpers/f22-contract.js";
@@ -345,8 +346,14 @@ const CASOS: Record<string, Caso> = {
   costCenter: { monta: async () => ({ rota: "/cost-centers", corpo: { name: `Centro ${n()}` } }), campos: { name: ["name"] } },
   financialCategory: { monta: async () => ({ rota: "/financial-categories", corpo: { name: `Categoria ${n()}`, kind: "ORIGEM" } }), campos: { name: ["name"] } },
   jurisdictionProfile: {
-    monta: async () => ({ rota: "/jurisdiction-profiles", corpo: { scope: "PRIVATE_CONTRACT", name: `Perfil ${n()}`, appliesToAllYards: true } }),
-    campos: { aplicacao: ["appliesToAllYards"] },
+    monta: async () => {
+      const daily = await seedMemoryDailyPricing(tenantId, "Diária A do cadastro");
+      await seedMemoryDailyPricing(tenantId, "Diária B do cadastro");
+      return { rota: "/jurisdiction-profiles", corpo: {
+        scope: "PRIVATE_CONTRACT", name: `Perfil ${n()}`, appliesToAllYards: true, daily_service_catalog_id: daily,
+      } };
+    },
+    campos: { aplicacao: ["appliesToAllYards"], daily_service_catalog_id: ["daily_service_catalog_id"] },
   },
   serviceQuote: {
     monta: async () => ({

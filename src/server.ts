@@ -7,6 +7,7 @@ import { assertDatabaseSessionTimezoneUtc } from "./database/session-timezone.bo
 import { startJobWorkerIfEnabled } from "./infra/jobs/job-worker.bootstrap.js";
 import { startTraccarIngestListenerIfEnabled } from "./integrations/traccar/traccar-ingest.bootstrap.js";
 import { createCoreSaasService } from "./modules/core-saas/index.js";
+import { readCreationRequirements } from "./modules/creation-requirements/creation-requirements.js";
 
 const logger = createLogger();
 
@@ -15,6 +16,7 @@ const logger = createLogger();
 // importado). Os imports dinâmicos continuam lá dentro: quem importa `app.ts` não puxa o worker.
 
 async function main(): Promise<void> {
+  readCreationRequirements();
   await assertRuntimeDatabaseRoleIfEnforced({ logger });
   await assertDatabaseSessionTimezoneUtc({ logger });
   const coreSaasRuntime = await createCoreSaasService();

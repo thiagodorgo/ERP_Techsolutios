@@ -1,4 +1,5 @@
 import { canReadNonDebtMoney } from "../core-saas/permissions/money-visibility.js";
+import type { EntryTariffWarning } from "../charging/charge.types.js";
 import type { Request } from "express";
 import { resolveUserNames, type UserNameResolver } from "../core-saas/users/user-name-resolver.js";
 
@@ -353,7 +354,7 @@ const showReasons = actor.permissions.includes("release:approve") || actor.permi
   async transition(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
     const body = (request.body ?? {}) as Record<string, unknown>;
-    let entryTariffWarning: { readonly code: "NO_CURRENT_TARIFF"; readonly message: string } | undefined;
+    let entryTariffWarning: EntryTariffWarning | undefined;
     if (typeof body.to === "string" && body.to.trim().toUpperCase() === "ACTIVE_CUSTODY") {
       const { createDefaultChargeService } = await import("../charging/charge.service.js");
       entryTariffWarning = await (await createDefaultChargeService()).getEntryTariffWarning(

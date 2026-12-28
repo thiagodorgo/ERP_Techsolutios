@@ -95,6 +95,11 @@ export class InMemoryServiceCatalogRepository implements ServiceCatalogRepositor
     const nextCustodyProfileId =
       input.custodyProfileId === undefined ? current.custodyProfileId : (input.custodyProfileId ?? undefined);
     const nextIsActive = input.isActive ?? current.isActive;
+    if (input.isActive === false || (input.status !== undefined && input.status !== "active")) {
+      const { assertDailyServiceCanDeactivate } = await import("./service-catalog.service.js");
+      const { getMemoryJurisdictionRepositoryForTests } = await import("../jurisdiction/jurisdiction.service.js");
+      assertDailyServiceCanDeactivate(getMemoryJurisdictionRepositoryForTests().profilesUsingDaily(input.tenantId, input.serviceId), input.dailyProfileReach);
+    }
 
     let custodyProfileName = current.custodyProfileName;
     if (nextCustodyProfileId) {
@@ -140,7 +145,7 @@ export class InMemoryServiceCatalogRepository implements ServiceCatalogRepositor
     return { ...service, custodyProfileName: profile?.name };
   }
 
-  private async withTenantLock<T>(tenantId: string, operation: () => Promise<T>): Promise<T> {
+  async withTenantLock<T>(tenantId: string, operation: () => Promise<T>): Promise<T> {
     const previous = this.tenantLocks.get(tenantId) ?? Promise.resolve();
     let release!: () => void;
     const next = new Promise<void>((resolve) => { release = resolve; });

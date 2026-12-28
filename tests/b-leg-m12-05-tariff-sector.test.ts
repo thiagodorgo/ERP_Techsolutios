@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { Request } from "express";
 
-import { ChargeService, resetChargeRuntimeForTests } from "../src/modules/charging/charge.service.js";
+import { ChargeService, getMemoryChargeRepositoryForTests, resetChargeRuntimeForTests } from "../src/modules/charging/charge.service.js";
 import { ImpoundController } from "../src/modules/impound/impound.controller.js";
 import {
   createMemoryImpoundService,
@@ -128,8 +128,12 @@ test("B-LEG-M12-05: controller devolve warnings ao entrar em custódia ativa sem
     roles: ["manager"],
     permissions: ["impound:read", "impound:create", "impound:transition"],
   } as const;
+  const profileId = "70000000-0000-4000-8000-000000000001";
+  getMemoryChargeRepositoryForTests().setProfileForTests(TENANT, profileId, {
+    scope: "PUBLIC_AGREEMENT", model: "ROLLING_24H", cap: "SIX_MONTHS", dailyServiceCatalogId: SERVICE,
+  });
   const process = await impoundService.create(actor, withVehicleType(actor, {
-    profile_id: "70000000-0000-4000-8000-000000000001",
+    profile_id: profileId,
     origin_authority: "Autoridade de teste",
     vehicle_plate: "ABC1D23",
     vehicle_category: "MOTORCYCLE",

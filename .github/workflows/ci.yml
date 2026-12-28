@@ -810,6 +810,12 @@ jobs:
             GIT_COMMIT=${{ github.sha }}
           cache-from: type=gha
 
+      - name: Verify creation requirements inside built image
+        run: |
+          set -eo pipefail
+          docker run --rm erp-techsolutions-api:ci-smoke node --input-type=module -e \
+            "import { readCreationRequirements } from './dist/modules/creation-requirements/creation-requirements.js'; readCreationRequirements();"
+
       - name: Verify metering census inside built image
         run: |
           set -o pipefail
