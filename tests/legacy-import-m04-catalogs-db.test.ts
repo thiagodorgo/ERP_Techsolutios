@@ -13,6 +13,17 @@ import { createEphemeralRole } from "./helpers/auth-identity-fixture.js";
 const url = process.env.DATABASE_URL ?? "";
 assert.ok(url, "M04 catalogs exige DATABASE_URL do backend-postgres.");
 
+function catalogFixture() {
+  const inventory = readFileSync(new URL("../docs/migracao-legado/inventario-esquema-m04.csv", import.meta.url), "utf8")
+    .trimEnd().split(/\r?\n/).slice(1).map((line) => {
+      const [itemId, , origin, description, , usage] = line.split(";");
+      return { itemId: itemId!, origin: origin!, description: description!, usage: usage! };
+    });
+  const sources = [...new Set(inventory.map(({ itemId }) => itemId.split(".")[0]!))];
+  const rows: Record<string, M04SourceRow[]> = Object.fromEntries(sources.map((table) => [table, []]));
+  return { inventory, sources, rows };
+}
+
 test("T-10/T-11 · financeiras por fn_id com conflitos locais, globais e no pacote; replay sem dinheiro", async (t) => {
   const admin = createPrismaClient(url);
   const role = await createEphemeralRole(admin, url);
@@ -37,13 +48,7 @@ test("T-10/T-11 · financeiras por fn_id com conflitos locais, globais e no paco
   await admin.financialInstitution.create({ data: { ...where, name: localName } });
   await admin.financialInstitution.create({ data: { id: globalId, name: globalName } });
 
-  const inventory = readFileSync(new URL("../docs/migracao-legado/inventario-esquema-m04.csv", import.meta.url), "utf8")
-    .trimEnd().split(/\r?\n/).slice(1).map((line) => {
-      const [itemId, , origin, description, , usage] = line.split(";");
-      return { itemId: itemId!, origin: origin!, description: description!, usage: usage! };
-    });
-  const sources = [...new Set(inventory.map(({ itemId }) => itemId.split(".")[0]!))];
-  const rows: Record<string, M04SourceRow[]> = Object.fromEntries(sources.map((table) => [table, []]));
+  const { inventory, sources, rows } = catalogFixture();
   rows.financeiras = [
     { sourceKey: "001", row: { fn_id: "001", fn_nome: " Financeira sintética " } },
     { sourceKey: "002", row: { fn_id: "002", fn_nome: "Nome repetido" } },
@@ -115,4 +120,125 @@ test("T-10/T-11 · financeiras por fn_id com conflitos locais, globais e no paco
     admin.financialAccount.count({ where }), admin.financialTitleLaunch.count({ where }),
     admin.financialTitle.count({ where }), admin.financialEntry.count({ where }),
   ]), [0, 0, 0, 0]);
+});
+
+test("T-13/T-14/T-16 · classificação por organização e tipo, replay e recusa de conteúdo divergente", async (t) => {
+  const admin = createPrismaClient(url);
+  const role = await createEphemeralRole(admin, url);
+  const tenantId = randomUUID();
+  const where = { tenant_id: tenantId };
+  const other = { tenant_id: randomUUID() };
+  const common = randomUUID();
+  t.after(async () => {
+    try {
+      await admin.legacyRecordMap.deleteMany({ where });
+      await admin.legacyImportIssue.deleteMany({ where });
+      await admin.historicalRecord.deleteMany({ where });
+      await admin.legacyImportBatch.deleteMany({ where });
+      await admin.costCenter.deleteMany({ where: { OR: [where, other] } });
+      await admin.financialCategory.deleteMany({ where: { OR: [where, { tenant_id: null, id: common }] } });
+      await admin.branch.deleteMany({ where: other });
+      await admin.tenant.deleteMany({ where: { id: { in: [tenantId, other.tenant_id] } } });
+    } finally {
+      try { await role.drop(); } finally { await admin.$disconnect(); }
+    }
+  });
+  for (const id of [tenantId, other.tenant_id]) {
+    await admin.tenant.create({ data: { id, name: "Classificações M04", slug: `m04-class-${id}` } });
+  }
+  const branch = await admin.branch.create({ data: { ...other, name: "Filial sintética", code: "M04C", kind: "FILIAL" } });
+  const otherCenter = await admin.costCenter.create({ data: { ...other, name: "Oficina" } });
+  const local = await admin.financialCategory.create({ data: { ...where, name: "Serviço", kind: "HISTORICO" } });
+  const commonName = `Comum ${common}`;
+  await admin.financialCategory.create({ data: { id: common, name: commonName, kind: "ORIGEM" } });
+
+  const { inventory, sources, rows } = catalogFixture();
+  rows.centro_custo = [
+    { sourceKey: "001", row: { cc_id: "001", cc_empresa: "2", cc_descricao: " Oficina ", cc_apagado: "N" } },
+    { sourceKey: "002", row: { cc_id: "002", cc_empresa: "2", cc_descricao: "Repetido", cc_apagado: "N" } },
+    { sourceKey: "003", row: { cc_id: "003", cc_empresa: "2", cc_descricao: "REPETIDO", cc_apagado: "N" } },
+    { sourceKey: "004", row: { cc_id: "004", cc_empresa: "2", cc_descricao: "Inativo", cc_apagado: "S" } },
+  ];
+  rows.historico = [
+    { sourceKey: "001", row: { ht_id: "001", ht_empresa: "2", ht_cod: "8", ht_descricao: "Serviço", ht_apagado: "N" } },
+    { sourceKey: "002", row: { ht_id: "002", ht_empresa: "2", ht_cod: "9", ht_descricao: "Cobrança", ht_apagado: "N" } },
+    { sourceKey: "003", row: { ht_id: "003", ht_empresa: "2", ht_descricao: "Sem código", ht_apagado: "N" } },
+  ];
+  rows.origem_conta = [
+    { sourceKey: "001", row: { oc_id: "001", oc_empresa: "2", oc_descricao: "Serviço", oc_apagado: "N" } },
+    { sourceKey: "002", row: { oc_id: "002", oc_empresa: "1", oc_descricao: commonName, oc_apagado: "N" } },
+    { sourceKey: "003", row: { oc_id: "003", oc_empresa: "1", oc_descricao: "Sem padrão", oc_apagado: "N" } },
+  ];
+  const input = {
+    tenantId, sourceSystem: "synthetic-m04-class", sourceSnapshot: "first", actorUserId: randomUUID(),
+    extractorVersion: "fixture", transformerVersion: "fixture", dictionaryVersion: "fixture",
+    scope: "finance", manifest: {}, tables: [], columns: [],
+    m04Projection: {
+      financialClassifications: true, inventory, rows,
+      manifest: Object.fromEntries(sources.map((table) => [table, rows[table]!.length])),
+    },
+  } satisfies RunLegacyImportInput;
+  const repository = new PrismaLegacyImportRepository(role.client, undefined, undefined, undefined, undefined, undefined, () => ({}));
+  const runner = new LegacyImportBatchRunner(repository);
+  await assert.rejects(runner.run({ ...input, sourceOrganizationMap: { "2": branch.id },
+    sourceOrganizationMapVersion: "fixture" }), /legacy_import_branch_outside_tenant/);
+  assert.equal(await admin.legacyImportBatch.count({ where }), 0);
+  const first = await runner.run(input);
+  assert.equal(first.rows_read, 10n);
+  assert.equal(first.rows_held, 4n);
+  const snapshot = async () => ({
+    centers: await admin.costCenter.findMany({ where, orderBy: { id: "asc" } }),
+    categories: await admin.financialCategory.findMany({ where, orderBy: { id: "asc" } }),
+    maps: await admin.legacyRecordMap.findMany({ where, orderBy: { id: "asc" } }),
+    archive: await admin.historicalRecord.findMany({ where, orderBy: { id: "asc" } }),
+    issues: await admin.legacyImportIssue.findMany({ where, orderBy: { id: "asc" } }),
+  });
+  const confirmed = await snapshot();
+  assert.equal(confirmed.centers.length, 1);
+  assert.notEqual(confirmed.centers[0]?.id, otherCenter.id);
+  assert.equal(confirmed.centers[0]?.name, "Oficina");
+  assert.equal(confirmed.categories.length, 3);
+  assert.equal(confirmed.archive.length, 10);
+  assert.equal(confirmed.issues.length, 4);
+  const targets = confirmed.maps.filter(({ relation_type }) => relation_type === "1:1");
+  assert.equal(targets.length, 5);
+  const mapped = (table: string, key: string) =>
+    targets.find(({ source_table, source_key }) => source_table === table && source_key === key)?.target_id;
+  assert.equal(mapped("centro_custo", "001"), confirmed.centers[0]?.id);
+  assert.equal(mapped("historico", "001"), local.id);
+  assert.equal(mapped("historico", "002"), confirmed.categories.find(({ name }) => name === "Cobrança")?.id);
+  assert.equal(mapped("origem_conta", "001"), confirmed.categories.find(({ kind }) => kind === "ORIGEM")?.id);
+  assert.equal(mapped("origem_conta", "002"), common);
+  const second = await runner.run({ ...input, sourceSnapshot: "second", actorUserId: randomUUID() });
+  assert.notEqual(second.id, first.id);
+  assert.equal(m04CheckpointOf(second.checkpoint)?.replayed, 6);
+  assert.deepEqual(await snapshot(), confirmed);
+  rows.centro_custo[0] = { sourceKey: "001", row: { ...rows.centro_custo[0]!.row, cc_descricao: "Divergente" } };
+  await assert.rejects(runner.run({ ...input, sourceSnapshot: "third" }), /legacy_m04_source_conflict/);
+  assert.deepEqual(await snapshot(), confirmed);
+  assert.deepEqual(await Promise.all([
+    admin.financialAccount.count({ where }), admin.financialTitleLaunch.count({ where }),
+    admin.financialTitle.count({ where }), admin.financialEntry.count({ where }),
+  ]), [0, 0, 0, 0]);
+});
+
+test("T-19 · índices integrais dos cadastros, mapa, acervo e espera", async (t) => {
+  const admin = createPrismaClient(url);
+  t.after(() => admin.$disconnect());
+  const expected = {
+    cost_centers_tenant_id_name_key: "cost_centers USING btree (tenant_id, name)",
+    financial_categories_tenant_kind_name_active_key:
+      "financial_categories USING btree (tenant_id, kind, name) WHERE ((is_active = true) AND (tenant_id IS NOT NULL))",
+    legacy_record_maps_origin_target_key:
+      "legacy_record_maps USING btree (tenant_id, source_system, source_table, source_key, target_model, target_id)",
+    historical_records_origin_key: "historical_records USING btree (tenant_id, source_table, source_key)",
+    legacy_import_issues_origin_code_key:
+      "legacy_import_issues USING btree (tenant_id, import_batch_id, source_table, source_key_ref, issue_code)",
+  };
+  for (const [name, definition] of Object.entries(expected)) {
+    const indexes = await admin.$queryRaw<{ indexdef: string }[]>`
+      SELECT indexdef FROM pg_indexes WHERE schemaname = 'public' AND indexname = ${name}`;
+    assert.deepEqual(indexes.map(({ indexdef }) => indexdef.replace(/\s+/g, " ").trim()),
+      [`CREATE UNIQUE INDEX ${name} ON public.${definition}`]);
+  }
 });

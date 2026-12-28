@@ -41,6 +41,8 @@ export type LegacyM04ProjectionInput = Omit<
   readonly manifest: Readonly<Record<string, number>>;
   /** Capacidade interna da fatia B. Lotes de acervo A não habilitam cadastro. */
   readonly financialInstitutions?: true;
+  /** Habilita centro_custo, historico e origem_conta no executor cadastral M04. */
+  readonly financialClassifications?: true;
 };
 
 export type LegacyImportBatchIdentity = {

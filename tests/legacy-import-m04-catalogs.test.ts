@@ -1,5 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { readFileSync } from "node:fs";
+import type { PrismaClient } from "@prisma/client";
+
+import { LegacyImportBatchRunner } from "../src/modules/legacy-import/import-batch.runner.js";
+import { m04CheckpointOf, type M04SourceRow } from "../src/modules/legacy-import/importers/m04.import.js";
+import { PrismaLegacyImportRepository } from "../src/modules/legacy-import/legacy-import-prisma.repository.js";
 
 import { planM04FinancialInstitutions } from "../src/modules/legacy-import/importers/m04.import.js";
 
@@ -44,4 +50,158 @@ test("T-11 conserva fn_id textual com zeros, mesmo quando outro id tem a mesma f
     { sourceKey: "7", name: "Instituição Dois" },
   ]);
   assert.deepEqual(plan.hold, []);
+});
+
+type Row = Record<string, unknown>;
+type Query = { where: Row };
+
+function classificationExecutor() {
+  const tenantId = "00000000-0000-4000-8000-000000000001";
+  const records: Row[] = [];
+  const maps: Row[] = [];
+  const issues: Row[] = [];
+  const centers: Row[] = [{ id: "other", tenant_id: "other", name: "Oficina", is_active: true }];
+  const categories: Row[] = [
+    { id: "common", tenant_id: null, kind: "HISTORICO", name: "Serviço", is_active: true },
+    { id: "local", tenant_id: tenantId, kind: "HISTORICO", name: "Serviço", is_active: true },
+  ];
+  const matches = (item: Row, where: Row) => Object.entries(where).every(([key, value]) => {
+    if (key === "OR") return (value as Row[]).some((part) => matches(item, part));
+    if (key === "name" && typeof value === "object") {
+      return String(item.name).toLowerCase() === (value as { equals: string }).equals.toLowerCase();
+    }
+    return item[key] === value;
+  });
+  const delegate = (store: Row[], prefix: string) => ({
+    findMany: async ({ where }: Query) => store.filter((item) => matches(item, where)),
+    findFirst: async ({ where }: Query) => store.find((item) => matches(item, where)) ?? null,
+    create: async ({ data }: { data: Row }) => {
+      const item = { id: prefix + store.length, created_at: new Date(0), updated_at: new Date(0), ...data };
+      store.push(item);
+      return item;
+    },
+  });
+  let batch: Row;
+  const client = {
+    async $transaction(work: (tx: unknown) => Promise<unknown>) {
+      return work({
+        $executeRaw: async () => 0,
+        $queryRaw: async () => [{ locked: 1 }],
+        legacyImportBatch: {
+          findFirst: async () => batch,
+          update: async ({ data }: { data: Row }) => (batch = { ...batch, ...data }),
+        },
+        historicalRecord: {
+          ...delegate(records, "archive"),
+          findUnique: async ({ where }: Query) => {
+            const item = records.find((record) => matches(record, where.tenant_id_source_table_source_key as Row));
+            return item ? { ...item, links: [] } : null;
+          },
+        },
+        legacyRecordMap: {
+          ...delegate(maps, "map"),
+          findUnique: async ({ where }: Query) => maps.find((item) =>
+            matches(item, where.tenant_id_source_system_source_table_source_key_target_model_target_id as Row)) ?? null,
+        },
+        legacyImportIssue: delegate(issues, "issue"),
+        costCenter: delegate(centers, "center"),
+        financialCategory: delegate(categories, "category"),
+      });
+    },
+  };
+  const prove = () => ({});
+  const repository = new PrismaLegacyImportRepository(client as unknown as PrismaClient,
+    undefined, undefined, undefined, undefined, undefined, prove);
+  repository.findBatch = async () => batch as unknown as Awaited<ReturnType<typeof repository.findBatch>>;
+  const inventory = readFileSync(new URL("../docs/migracao-legado/inventario-esquema-m04.csv", import.meta.url), "utf8")
+    .trimEnd().split(/\r?\n/).slice(1).map((line) => {
+      const [itemId, , origin, description, , usage] = line.split(";");
+      return { itemId: itemId!, origin: origin!, description: description!, usage: usage! };
+    });
+  const project = repository.projectM04Archive.bind(repository);
+  let calls = 0;
+  repository.projectM04Archive = (...args) => {
+    calls++;
+    return project(...args);
+  };
+  repository.createBatchAndAcquireLease = async (_, input) => {
+    const batchId = input.sourceSnapshot;
+    batch = {
+      id: batchId, tenant_id: tenantId, source_snapshot: input.sourceSnapshot,
+      extractor_version: input.extractorVersion, transformer_version: input.transformerVersion,
+      dictionary_version: input.dictionaryVersion, source_organization_map_version: null,
+      target_yard_legacy_id: null, scope: input.scope, checkpoint: { m04: input.m04Checkpoint },
+      rows_read: 0n, rows_written: 0n, rows_held: 0n, rows_skipped_structure_only: 0n,
+    };
+    return { batch: (await repository.findBatch(tenantId, batchId))!, lease: { batchId, ownerToken: "owner", generation: 1n } };
+  };
+  repository.finishBatchAndReleaseLease = async (_, id) => (await repository.findBatch(tenantId, id))!;
+  repository.failBatchAndReleaseLease = async (_, id) => (await repository.findBatch(tenantId, id))!;
+  const runner = new LegacyImportBatchRunner(repository);
+  async function run(importBatchId: string, name = "Oficina") {
+    const rows: Record<string, M04SourceRow[]> = {
+      ...Object.fromEntries(inventory.map(({ itemId }) => [itemId.split(".")[0]!, []])),
+      centro_custo: [
+        { sourceKey: "001", row: { cc_id: "001", cc_empresa: "2", cc_descricao: name, cc_apagado: "N" } },
+        { sourceKey: "002", row: { cc_id: "002", cc_empresa: "2", cc_descricao: "  ", cc_apagado: "N" } },
+      ],
+      historico: [
+        { sourceKey: "001", row: { ht_id: "001", ht_empresa: "2", ht_cod: "7", ht_descricao: "Serviço", ht_apagado: "N" } },
+        { sourceKey: "002", row: { ht_id: "002", ht_empresa: "2", ht_descricao: "Sem código", ht_apagado: "N" } },
+      ],
+      origem_conta: [
+        { sourceKey: "001", row: { oc_id: "001", oc_empresa: "2", oc_descricao: "Serviço", oc_apagado: "N" } },
+        { sourceKey: "002", row: { oc_id: "002", oc_empresa: "2", oc_descricao: "Indefinida" } },
+      ],
+    };
+    return runner.run({
+      tenantId, sourceSystem: "synthetic-m04-classifications", sourceSnapshot: importBatchId,
+      extractorVersion: "fixture", transformerVersion: "fixture", dictionaryVersion: "fixture",
+      scope: "finance", manifest: {}, tables: [], columns: [],
+      m04Projection: {
+        inventory, rows, financialClassifications: true,
+        manifest: Object.fromEntries(Object.entries(rows).map(([table, items]) => [table, items.length])),
+      },
+    });
+  }
+  return { run, centers, categories, records, issues, maps, get calls() { return calls; } };
+}
+
+test("T-10/T-20 · três classificações, três esperas privadas e replay por chave exata", async () => {
+  const memory = classificationExecutor();
+  const first = await memory.run("first");
+  assert.equal(memory.calls, 1);
+  assert.equal(first.rows_held, 3n);
+  assert.equal(first.rows_written, 3n);
+  assert.equal(memory.records.length, 6);
+  assert.deepEqual(memory.issues.map(({ source_table, reason }) => [source_table, reason]), [
+    ["m04fin__centro_custo", "m04_par_incompleto"],
+    ["m04fin__historico", "m04_par_incompleto"],
+    ["m04fin__origem_conta", "m04_par_incompleto"],
+  ]);
+  assert.deepEqual(memory.centers.slice(1).map(({ name }) => name), ["Oficina"]);
+  assert.deepEqual(memory.categories.slice(2).map(({ kind, name }) => [kind, name]), [["ORIGEM", "Serviço"]]);
+  const targets = memory.maps.filter(({ relation_type }) => relation_type === "1:1");
+  assert.deepEqual(targets.map(({ source_table, source_key, target_model, target_id }) =>
+    [source_table, source_key, target_model, target_id]), [
+    ["centro_custo", "001", "CostCenter", memory.centers[1]?.id],
+    ["historico", "001", "FinancialCategory", "local"],
+    ["origem_conta", "001", "FinancialCategory", memory.categories[2]?.id],
+  ]);
+  const before = structuredClone(memory.maps);
+  const second = await memory.run("second");
+  assert.equal(memory.calls, 2);
+  assert.equal(m04CheckpointOf(second.checkpoint)?.replayed, 3);
+  assert.deepEqual(memory.maps, before);
+  assert.equal(memory.issues.length, 3);
+  assert.equal(memory.centers.length, 2);
+  assert.equal(memory.categories.length, 3);
+});
+
+test("T-14 · conteúdo divergente na mesma origem recusa a unidade antes de gravar", async () => {
+  const memory = classificationExecutor();
+  await memory.run("first");
+  const before = structuredClone([memory.records, memory.maps, memory.centers, memory.categories, memory.issues]);
+  await assert.rejects(memory.run("second", "Outra oficina"), /legacy_m04_source_conflict/);
+  assert.deepEqual([memory.records, memory.maps, memory.centers, memory.categories, memory.issues], before);
 });
