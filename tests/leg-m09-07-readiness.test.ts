@@ -41,3 +41,10 @@ test("T-07A-02 seis colunas compartilhadas têm projeção e dono do acervo", ()
   const owner = read("src/modules/legacy-import/importers/m08.ts").join("\n");
   for (const id of shared) { const col = id.split(".")[1]!; assert.ok(importer.includes(`row.${col}`), id); assert.ok(owner.includes(`"${col}"`), id); }
 });
+
+test("T-07A-02 rejeita troca de coluna compartilhada por duplicata", () => {
+  const changed = [...shared];
+  changed[0] = changed[1]!;
+  assert.throws(() => uniqueExact(changed, shared), /ids duplicados/);
+  assert.throws(() => assert.deepEqual([...new Set(changed)].sort(), [...shared].sort()), /Expected values/);
+});
