@@ -191,7 +191,7 @@ test("T-23/T-30/T-49/T-50/T-58/T-64: contas e baixas atravessam a unidade real e
   assert.equal(target.amount.toFixed(2), "150.00", "T-62: correção preserva o destino e atualiza o valor");
   const changes = await admin.financialTitleChange.findMany({ where: { ...where, title_id: target.id, kind: "updated" } });
   assert.equal(changes.length, 1);
-  assert.deepEqual((changes[0]!.changes as { amount: unknown }).amount, { from: 125.12, to: 150 });
+  assert.deepEqual((changes[0]!.changes as { amount: unknown }).amount, { from: 125.12, to: 150, deltaCents: "2488" });
   const revisionLink = await admin.legacyRecordMap.findFirst({ where: {
     ...where, target_model: "FinancialTitleChange", target_id: changes[0]!.id,
   } });
@@ -205,4 +205,20 @@ test("T-23/T-30/T-49/T-50/T-58/T-64: contas e baixas atravessam a unidade real e
   assert.deepEqual(await admin.financialAccount.findUniqueOrThrow({ where: { id: neighborAccount.id } }), neighborAccount);
   assert.equal(await admin.financialTitle.count({ where: { tenant_id: neighbor.id } }), 0);
   assert.equal(await admin.financialEntry.count({ where: { tenant_id: neighbor.id } }), 0);
+  const exactRows = { ...rows, contas: [row(" 7", "R", false), row("7", "R", false)] };
+  const exactInput = {
+    ...input, sourceSnapshot: "chaves-exatas",
+    m04Projection: { ...input.m04Projection, rows: exactRows, manifest: { ...input.m04Projection.manifest, contas: 2 } },
+  };
+  await service.run(actor(operator.id), exactInput);
+  const exactMaps = () => admin.legacyRecordMap.findMany({
+    where: { ...where, target_model: "FinancialTitle", source_key: { in: [" 7", "7"] } },
+    orderBy: { source_key: "asc" },
+  });
+  const exactBeforeReplay = await exactMaps();
+  assert.equal(exactBeforeReplay.length, 2);
+  assert.equal(new Set(exactBeforeReplay.map(({ source_key_normalized }) => source_key_normalized)).size, 1);
+  assert.equal(new Set(exactBeforeReplay.map(({ target_id }) => target_id)).size, 2, "T-52: o auxiliar não identifica o título");
+  await service.run(actor(replayOperator.id), { ...exactInput, sourceSnapshot: "chaves-exatas-replay" });
+  assert.deepEqual(await exactMaps(), exactBeforeReplay);
 });

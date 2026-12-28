@@ -46,7 +46,10 @@ export async function applyM04OriginAdjustment(
   if (result.outcome !== "updated") return undefined;
   const change = await ctx.titleChanges.record({
     tenantId: input.tenantId, titleId: locked.id, kind: "updated", actorUserId: input.actorUserId,
-    changes: updatedChanges(locked, result.title),
+    changes: {
+      ...updatedChanges(locked, result.title),
+      amount: { from: locked.amount, to: result.title.amount, deltaCents: (input.next - input.previous).toString() },
+    },
   });
   return { titleId: locked.id, changeId: change.id };
 }

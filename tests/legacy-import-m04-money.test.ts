@@ -225,7 +225,7 @@ test("identidade financeira M04 conserva a chave exata, o tipo de efeito e a ord
 test("T-21/T-30: uma obrigação cria um título e o mesmo destino volta em outro retrato", async () => {
   const { randomUUID } = await import("node:crypto");
   const { createDefaultFinancialUnitOfWork } = await import("../src/modules/financial-uow/financial-uow.js");
-  const { applyLegacyM04Finance, buildM04MoneyProjection, decideM04AccountCandidate } =
+  const { applyLegacyM04Finance, buildM04ClaimInput, buildM04MoneyProjection, decideM04AccountCandidate } =
     await import("../src/modules/legacy-import/importers/m04.import.js");
   const { legacyM04RowOrigin } = await import("../src/modules/legacy-import/importers/m04.js");
   const { seedMemoryTitleAccount } = await import("./financial-title-account-fixture.js");
@@ -241,6 +241,25 @@ test("T-21/T-30: uma obrigação cria um título e o mesmo destino volta em outr
     sourceSnapshot: "retrato-um", transformerVersion: "1", projection, account,
     party: { id: randomUUID(), name: "Contraparte sintética" },
   };
+  const { getMemoryFinancialPeriodCloseRepositoryForTests } =
+    await import("../src/modules/financial-titles/financial-title.service.js");
+  getMemoryFinancialPeriodCloseRepositoryForTests().setPeriodStatus(tenantId, "2020-03", "closed");
+  const closed = {
+    ...facts, origin: legacyM04RowOrigin("contas", "period-closed", "legacy"),
+    projection: { ...projection, issueDate: "2020-03-01", dueDate: "2020-04-01" },
+  };
+  const overpaid = {
+    ...facts, origin: legacyM04RowOrigin("contas", "overpaid", "legacy"),
+    settlement: { cents: projection.cents + 1n, paidOn: "2020-02-01", historicalAuthorId: randomUUID(), paymentMethod: "pix" as const },
+  };
+  await uow.run(tenantId, async (ctx) => {
+    assert.deepEqual(await applyLegacyM04Finance(ctx, closed, undefined), { kind: "hold", motive: "periodo_fechado" });
+    assert.deepEqual(await applyLegacyM04Finance(ctx, overpaid, undefined), { kind: "hold", motive: "sobrepagamento" });
+    for (const rejected of [closed, overpaid]) {
+      const { claimActorId, actionId } = buildM04ClaimInput({ ...rejected, effect: "obligation" });
+      assert.equal(await ctx.launches.findByKey(tenantId, claimActorId, actionId), undefined);
+    }
+  });
   const created = await uow.run(tenantId, (ctx) => applyLegacyM04Finance(ctx, facts, undefined));
   assert.ok(created.kind === "applied", JSON.stringify(created));
   const replay = await uow.run(tenantId, (ctx) => applyLegacyM04Finance(ctx, {
@@ -281,7 +300,7 @@ test("T-21/T-30: uma obrigação cria um título e o mesmo destino volta em outr
     const changes = await ctx.titleChanges.listByTitle(tenantId, created.titleId, 10);
     assert.equal(title?.paidAmount, 1500);
     assert.equal(changes.length, 2);
-    assert.deepEqual(changes.find(({ id }) => id === adjustment.changeId)?.changes.amount, { from: 1234.56, to: 1500 });
+    assert.deepEqual(changes.find(({ id }) => id === adjustment.changeId)?.changes.amount, { from: 1234.56, to: 1500, deltaCents: "26544" });
   });
 });
 
