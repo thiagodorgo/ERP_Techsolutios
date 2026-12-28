@@ -37,7 +37,9 @@ try {
       assert.equal((await get("/work-orders/vehicle-options?offset=100", role)).body.items[0].plate, "AAA0101");
       assert.equal((await get("/work-orders/vehicle-options?search=AAA0101", role)).body.items[0].plate, "AAA0101");
     }
-    assert.equal(classifyYardArea("GET", "/api/v1/work-orders/vehicle-options").class, "DA_ORGANIZACAO");
+    const area = classifyYardArea("GET", "/api/v1/work-orders/vehicle-options");
+    assert.equal(area.class, "DA_ORGANIZACAO");
+    assert.deepEqual(area.reach, ["work_orders:create", "work_orders:assign", "field_dispatch:create"]);
   });
   test("T-22 a lista de veículos não abre mais nada da Frota", async () => {
     await repository.create({ tenantId, plate: "ZZZ0001", model: "Inativa", status: "active", isActive: false });

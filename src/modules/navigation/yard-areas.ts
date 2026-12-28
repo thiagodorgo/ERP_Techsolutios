@@ -50,7 +50,7 @@ export const YARD_AREAS: readonly YardArea[] = [
   // ---- Rotas que chegam em outro PR e já têm classe, para não nascerem trancadas ----
   // A lista mínima de veículos para alocar a OS (F3 deste bloco).
   { method: "GET", pattern: "/work-orders/vehicle-options", area: "viaturas-da-os", class: "DA_ORGANIZACAO",
-    owner: "B-DEPLOY-ACESSOS-INICIAIS F3", reach: ["work_orders:assign"], evidence: null },
+    owner: "B-DEPLOY-ACESSOS-INICIAIS F3", reach: ["work_orders:create", "work_orders:assign", "field_dispatch:create"], evidence: null },
 
   { method: "PATCH", pattern: "/users/me/personal-data", area: "dados-pessoais-proprios", class: "DA_ORGANIZACAO",
     owner: null, reach: ANY_SIGNED_IN, evidence: null },
