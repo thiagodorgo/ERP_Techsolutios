@@ -40,6 +40,8 @@ export type AuthorityRemovalResult =
   | { readonly kind: "session_invalid" }
   | { readonly kind: "rate_limited" };
 
+type AuthorityMobileRemovalResult = AuthorityRemovalResult | { readonly kind: "missing_client_action_id" };
+
 type RemovalRequestContext = {
   readonly body: RemovalRequestBody;
   readonly ip: string;
@@ -71,14 +73,24 @@ export class AuthorityRemovalService {
   // (`undefined` = sessão inválida). Principal de outra organização vale como sessão inválida.
   async requestRemovalFromApp(
     ctx: RemovalRequestContext & { principal: { readonly tenantId: string; readonly credentialId: string } | undefined },
-  ): Promise<AuthorityRemovalResult> {
-    return this.submit(ctx, async () => (ctx.principal?.tenantId === this.deps.tenantId ? ctx.principal : undefined));
+  ): Promise<AuthorityMobileRemovalResult> {
+    return this.submit(ctx, async () => (ctx.principal?.tenantId === this.deps.tenantId ? ctx.principal : undefined), true);
   }
 
+  private submit(
+    ctx: RemovalRequestContext,
+    resolveSession: () => Promise<{ readonly credentialId: string } | undefined>,
+  ): Promise<AuthorityRemovalResult>;
+  private submit(
+    ctx: RemovalRequestContext,
+    resolveSession: () => Promise<{ readonly credentialId: string } | undefined>,
+    requireClientActionId: true,
+  ): Promise<AuthorityMobileRemovalResult>;
   private async submit(
     ctx: RemovalRequestContext,
     resolveSession: () => Promise<{ readonly credentialId: string } | undefined>,
-  ): Promise<AuthorityRemovalResult> {
+    requireClientActionId = false,
+  ): Promise<AuthorityMobileRemovalResult> {
     const startMs = this.clock();
     const ip = ipHash(this.deps.logSecret, ctx.ip);
     const ua = truncateUa(ctx.userAgent);
@@ -109,6 +121,10 @@ export class AuthorityRemovalService {
     if (!consumption || consumption.status !== "ACTIVE") {
       await this.log("SESSION_INVALID", { ip, ua, credKey });
       return this.settle(startMs, { kind: "session_invalid" });
+    }
+
+    if (requireClientActionId && !ctx.body.clientActionId) {
+      return this.settle(startMs, { kind: "missing_client_action_id" });
     }
 
     // (4) Escrita ATÔMICA: grava o pedido, ou junta o conteúdo ao pedido vivo da mesma placa. Nunca é recusado por falta de

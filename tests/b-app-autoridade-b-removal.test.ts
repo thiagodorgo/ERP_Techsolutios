@@ -37,6 +37,7 @@ async function cenario(
     h: ReturnType<typeof buildMobileHarness>;
   }) => Promise<void>,
   limites: Partial<AntiAbuseConfig> = {},
+  falharLeituraRecibo = false,
 ): Promise<void> {
   const h = buildMobileHarness({ minLatencyMs: 0 });
   const workOrders = new InMemoryWorkOrderRepository();
@@ -47,7 +48,19 @@ async function cenario(
     ...comum, removals, antiAbuse: abuso(), sessionSecret: "segredo-do-portal-web", minLatencyMs: 0,
     consumption: new AuthorityRemovalConsumptionAdapter(h.repo, async () => randomUUID()),
   });
-  const meus = new AuthorityMyRequestsService({ ...comum, credentials: h.repo, antiAbuse: abuso(), requests: new InMemoryAuthorityMyRequestsRepository(removals, workOrders) });
+  const requests = new InMemoryAuthorityMyRequestsRepository(removals, workOrders);
+  const meus = new AuthorityMyRequestsService({
+    ...comum, credentials: h.repo, antiAbuse: abuso(),
+    requests: {
+      async findRows(query) {
+        if (falharLeituraRecibo && query.requestId) {
+          falharLeituraRecibo = false;
+          throw new Error("Falha simulada na leitura do recibo");
+        }
+        return requests.findRows(query);
+      },
+    },
+  });
   const deps = { ...h.deps, resolveRemovalService: async () => pedidos, resolveMyRequestsService: async () => meus };
   await withComposedApps(deps, async ({ portal }) => {
     const headers = (sessao: string | undefined): Record<string, string> => (sessao ? { "x-authority-session": sessao } : {});
@@ -85,16 +98,43 @@ test("AUTB pedir: 200 com o pedido, só os campos do contrato, e o reenvio da me
   });
 });
 
+test("AUTB G1: falha na leitura do recibo após gravar devolve sucesso e reenvio não duplica", async () => {
+  await cenario(async ({ entrar, pedir, listar, removals }) => {
+    const { sessao } = await entrar("orgao.um");
+    const corpo = { client_action_id: randomUUID(), reason: "Art. 230" };
+    const primeiro = await pedir(sessao, corpo);
+    const gravados = removals.readForTests().length;
+    const segundo = await pedir(sessao, corpo);
+    assert.deepEqual(
+      [primeiro.status, primeiro.body.data, gravados, segundo.status, segundo.body.data?.result, removals.readForTests().length],
+      [200, { received: true, result: "applied", joined: false, request: null }, 1, 200, "already_applied", 1],
+    );
+    assert.equal((await listar(sessao)).body.data.items[0].client_action_id, corpo.client_action_id);
+  }, {}, true);
+});
+
+test("AUTB G1: ação sem identificador utilizável recebe 400 sem gravar", async () => {
+  await cenario(async ({ entrar, pedir, removals }) => {
+    const { sessao } = await entrar("orgao.um");
+    for (const chave of [{}, { client_action_id: null }, { client_action_id: "  " }, { client_action_id: 123 }, { client_action_id: "x".repeat(101) }, { clientActionId: randomUUID() }]) {
+      const r = await pedir(sessao, { ...chave, reason: "Art. 230" });
+      assert.deepEqual(
+        [r.status, r.body.error?.code, r.body.error?.message, removals.readForTests().length],
+        [400, "BAD_REQUEST", "Informe client_action_id com até 100 caracteres.", 0],
+      );
+    }
+  });
+});
+
 test("AUTB pedir: falta e formato nunca recusam; entram e aparecem em missing_fields", async () => {
   await cenario(async ({ entrar, pedir }) => {
     const { sessao } = await entrar("orgao.um");
     const casos: ReadonlyArray<readonly [unknown, string | null, readonly string[]]> = [
-      [{}, null, ["owner_name", "plate", "vehicle_model", "vehicle_color", "location"]],
-      [{ ...COMPLETO, plate: "A1" }, "A1", ["plate"]],
-      [{ ...COMPLETO, plate: "AAA0A01", ownerName: "á".repeat(5000) }, "AAA0A01", ["owner_name"]],
-      [{ ...COMPLETO, plate: "AAA0A02", vehicle: "gol prata" }, "AAA0A02", ["vehicle_model", "vehicle_color"]],
-      [{ ...COMPLETO, plate: "AAA0A03", location: { lat: -23.5, lng: -46.6 } }, "AAA0A03", []],
-      [{ ...COMPLETO, plate: "AAA0A04", client_action_id: "x".repeat(300) }, "AAA0A04", []],
+      [{ client_action_id: randomUUID() }, null, ["owner_name", "plate", "vehicle_model", "vehicle_color", "location"]],
+      [{ ...COMPLETO, client_action_id: randomUUID(), plate: "A1" }, "A1", ["plate"]],
+      [{ ...COMPLETO, client_action_id: randomUUID(), plate: "AAA0A01", ownerName: "á".repeat(5000) }, "AAA0A01", ["owner_name"]],
+      [{ ...COMPLETO, client_action_id: randomUUID(), plate: "AAA0A02", vehicle: "gol prata" }, "AAA0A02", ["vehicle_model", "vehicle_color"]],
+      [{ ...COMPLETO, client_action_id: randomUUID(), plate: "AAA0A03", location: { lat: -23.5, lng: -46.6 } }, "AAA0A03", []],
     ];
     for (const [corpo, placa, falta] of casos) {
       const r = await pedir(sessao, corpo);
@@ -156,7 +196,7 @@ test("AUTB meus pedidos: Recebido depois do aceite, sem OS nem pátio; a credenc
 });
 
 test("AUTB meus pedidos: páginas sem repetir nem pular, limite ajustado e cursor inválido 400", async () => {
-  await cenario(async ({ entrar, pedir, listar }) => {
+  await cenario(async ({ entrar, pedir, listar, removals }) => {
     const { sessao } = await entrar("orgao.um");
     for (let i = 0; i < 5; i += 1) await pedir(sessao, { client_action_id: `acao-${i}`, plate: `AAA0A0${i}` });
     const vistos: string[] = [];
@@ -165,6 +205,12 @@ test("AUTB meus pedidos: páginas sem repetir nem pular, limite ajustado e curso
       const { data } = (await listar(sessao, `?limit=2&cursor=${cursor}`)).body;
       vistos.push(...data.items.map((item: any) => item.client_action_id));
       cursor = data.next_cursor ?? "";
+      if (cursor) {
+        const partes = cursor.split(".").map((parte) => Buffer.from(parte, "base64url").toString("utf8"));
+        for (const { id } of removals.readForTests()) {
+          assert.ok(!partes.some((parte) => parte.includes(id)), "cursor expôs o identificador interno");
+        }
+      }
     }
     assert.equal(cursor, "");
     assert.deepEqual([...vistos].sort(), ["acao-0", "acao-1", "acao-2", "acao-3", "acao-4"]);
@@ -203,7 +249,7 @@ test("AUTB acesso: sem sessão, sessão no header do ERP, sessão encerrada e cr
 test("AUTB acesso: identidade no corpo é ignorada; vale a da sessão", async () => {
   await cenario(async ({ entrar, pedir, removals, h }) => {
     const [a, b] = [await entrar("orgao.um"), await entrar("orgao.dois")];
-    const r = await pedir(a.sessao, { ...COMPLETO, tenant_id: randomUUID(), credential_id: b.id, credentialId: b.id, yardId: randomUUID(), authority_unit_id: randomUUID() });
+    const r = await pedir(a.sessao, { ...COMPLETO, client_action_id: randomUUID(), tenant_id: randomUUID(), credential_id: b.id, credentialId: b.id, yardId: randomUUID(), authority_unit_id: randomUUID() });
     assert.equal(r.status, 200);
     const [row] = removals.readForTests();
     assert.deepEqual([row!.tenantId, row!.credentialId, row!.yardId, row!.authorityUnitId], [h.tenantId, a.id, null, null]);
@@ -213,8 +259,8 @@ test("AUTB acesso: identidade no corpo é ignorada; vale a da sessão", async ()
 test("AUTB acesso: excesso de envios dá 429 sem gravar, e a lista tem contagem própria", async () => {
   await cenario(async ({ entrar, pedir, listar, removals }) => {
     const { sessao } = await entrar("orgao.um");
-    for (let i = 0; i < 2; i += 1) assert.equal((await pedir(sessao, { plate: `AAA0A0${i}` })).status, 200);
-    const r = await pedir(sessao, { plate: "AAA0A09" });
+    for (let i = 0; i < 2; i += 1) assert.equal((await pedir(sessao, { client_action_id: randomUUID(), plate: `AAA0A0${i}` })).status, 200);
+    const r = await pedir(sessao, { client_action_id: randomUUID(), plate: "AAA0A09" });
     assert.deepEqual([r.status, r.body.error.code, removals.readForTests().length], [429, "RATE_LIMITED", 2]);
     assert.equal((await listar(sessao)).status, 200);
   }, { readBucket: { capacity: 2, refillTokens: 2, refillIntervalMs: 60_000 } });

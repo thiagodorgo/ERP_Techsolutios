@@ -1,7 +1,8 @@
 import { Router, type NextFunction, type Request, type Response } from "express";
 
+import { createLogger } from "../../infra/logging/logger.js";
 import type { AuthorityMobileAuthService } from "./authority-mobile-auth.js";
-import { createDefaultAuthorityMyRequestsService, type AuthorityMyRequestsService } from "./authority-mobile-my-requests.js";
+import { createDefaultAuthorityMyRequestsService, type AuthorityMyRequestsService, type MyRequestDto } from "./authority-mobile-my-requests.js";
 import { AuthorityPortalBadRequestError } from "./authority-portal.validators.js";
 import { createDefaultAuthorityRemovalService } from "./authority-removal.runtime.js";
 import type { AuthorityRemovalService } from "./authority-removal.service.js";
@@ -37,6 +38,8 @@ function readUserAgent(request: Request): string | undefined {
   return undefined;
 }
 
+const logger = createLogger();
+
 const SESSION_INVALID_BODY = { error: { code: "SESSION_INVALID" } };
 const RATE_LIMITED_BODY = { error: { code: "RATE_LIMITED", message: "Muitas tentativas. Tente novamente mais tarde." } };
 
@@ -44,7 +47,7 @@ const RATE_LIMITED_BODY = { error: { code: "RATE_LIMITED", message: "Muitas tent
 function parseMobileRemoval(input: unknown): RemovalRequestBody | undefined {
   try {
     const body = input && typeof input === "object" && !Array.isArray(input) ? (input as Record<string, unknown>) : undefined;
-    return parseRemovalRequest(body ? { ...body, clientActionId: body.client_action_id ?? body.clientActionId } : input);
+    return parseRemovalRequest(body ? { ...body, clientActionId: body.client_action_id } : input);
   } catch (error) {
     if (error instanceof AuthorityPortalBadRequestError) return undefined;
     throw error;
@@ -114,7 +117,7 @@ export function createAuthorityMobileRouter(
     response.status(200).json({ data: { revoked: result.kind === "revoked" } });
   });
 
-  // Pedir remoção: nada do corpo recusa o pedido, e o reenvio da mesma ação devolve o mesmo pedido.
+  // O app sempre envia a chave da ação; os dados do pedido continuam opcionais para a triagem.
   router.post("/removals", async (request: Request, response: Response) => {
     const service = await resolveService(response);
     if (!service) return;
@@ -134,7 +137,17 @@ export function createAuthorityMobileRouter(
       response.status(401).json(SESSION_INVALID_BODY);
       return;
     }
-    const own = await (await resolveMyRequestsService()).findOwn(principal, result.requestId);
+    if (result.kind === "missing_client_action_id") {
+      response.status(400).json({ error: { code: "BAD_REQUEST", message: "Informe client_action_id com até 100 caracteres." } });
+      return;
+    }
+    // A gravação já confirmou o pedido. A consulta só enriquece o recibo.
+    let own: MyRequestDto | undefined;
+    try {
+      own = await (await resolveMyRequestsService()).findOwn(principal, result.requestId);
+    } catch (error) {
+      logger.warn({ error: error instanceof Error ? error.name : "unknown" }, "Pedido de remoção confirmado sem os detalhes do recibo.");
+    }
     response.status(200).json({
       data: { received: true, result: result.changed ? "applied" : "already_applied", joined: result.joined, request: own ?? null },
     });

@@ -11,10 +11,12 @@ import {
   sessionRateKey,
   type PortalAccessLogRepository,
 } from "../portal-shared/index.js";
+import { decryptPortalSessionToken, encryptPortalSessionToken } from "../portal-shared/portal-session.js";
 import type { InMemoryWorkOrderRepository } from "../work-orders/work-order.repository.js";
 import { getMemoryWorkOrderRepositoryForTests } from "../work-orders/work-order.service.js";
 import { getMemoryAuthorityCredentialRepository } from "./authority-credential.repository.js";
 import type { AuthorityMobilePrincipal } from "./authority-mobile-auth.js";
+import { AUTHORITY_MOBILE_SESSION_TTL_SECONDS } from "./authority-mobile.session.js";
 import { pendingFieldsOf } from "./authority-removal-queue.dto.js";
 import { getMemoryAuthorityRemovalRepository, type InMemoryAuthorityRemovalRepository } from "./authority-removal.repository.js";
 import { readRemovalPlate } from "./authority-removal.validators.js";
@@ -168,11 +170,22 @@ export type MyRequestsResult =
   | { readonly kind: "session_invalid" }
   | { readonly kind: "rate_limited" };
 
+const CURSOR_AUDIENCE = "erp-authority-mobile-my-requests-cursor";
 const CURSOR_RE = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3,6}Z)\|([0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})$/;
 
-function readCursor(value: string): { readonly at: string; readonly id: string } | undefined {
-  const match = CURSOR_RE.exec(Buffer.from(value, "base64url").toString("utf8"));
-  return match && !Number.isNaN(Date.parse(match[1]!)) ? { at: match[1]!, id: match[2]! } : undefined;
+async function readCursor(
+  value: string,
+  principal: AuthorityMobilePrincipal,
+  secret: string,
+): Promise<MyRequestsQuery["before"]> {
+  try {
+    const { tenantId, credentialId, position } = await decryptPortalSessionToken(value, { secret, audience: CURSOR_AUDIENCE });
+    if (tenantId !== principal.tenantId || credentialId !== principal.credentialId || typeof position !== "string") return undefined;
+    const match = CURSOR_RE.exec(position);
+    return match && !Number.isNaN(Date.parse(match[1]!)) ? { at: match[1]!, id: match[2]! } : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 function readLimit(value: unknown): number {
@@ -220,18 +233,26 @@ export class AuthorityMyRequestsService {
       return { kind: "session_invalid" };
     }
 
-    const before = typeof input.cursor === "string" && input.cursor !== "" ? readCursor(input.cursor) : undefined;
+    const before = typeof input.cursor === "string" && input.cursor !== ""
+      ? await readCursor(input.cursor, principal, this.deps.logSecret)
+      : undefined;
     if (input.cursor !== undefined && input.cursor !== "" && !before) return { kind: "invalid_cursor" };
     const limit = readLimit(input.limit);
     const rows = await this.deps.requests.findRows({ ...principal, before, take: limit + 1 });
     const page = rows.slice(0, limit);
     const last = page.at(-1);
+    const nextCursor = rows.length > limit && last
+      ? await encryptPortalSessionToken(
+        { tenantId: principal.tenantId, credentialId: principal.credentialId, position: `${last.cursorAt}|${last.id}` },
+        { secret: this.deps.logSecret, audience: CURSOR_AUDIENCE, ttlSeconds: AUTHORITY_MOBILE_SESSION_TTL_SECONDS },
+      )
+      : null;
     await log("AUTHORIZED");
     return {
       kind: "ok",
       value: {
         items: page.map(toMyRequestDto),
-        next_cursor: rows.length > limit && last ? Buffer.from(`${last.cursorAt}|${last.id}`).toString("base64url") : null,
+        next_cursor: nextCursor,
       },
     };
   }
