@@ -60,7 +60,7 @@ async function open(entry: string, options: Options = {}) {
   getMemoryReleaseRepositoryForTests().setProfileRequirementsForTests(tenantId, profileId, []);
   const table = await getMemoryPriceTableRepositoryForTests().create({ tenantId, name: "Tabela", currency: "BRL", version: 1, status: "published" });
   const tariff = await getMemoryTariffRepositoryForTests().create({
-    tenantId, priceTableId: table.id, serviceCatalogId: catalogId, name: "Diária", unitPrice: 50, currency: "BRL", origin: "test", status: "active",
+    tenantId, priceTableId: table.id, serviceCatalogId: catalogId, name: "Diária", billingMode: "DAILY", unitPrice: 50, currency: "BRL", origin: "test", status: "active",
   });
   const accountId = (await getMemoryFinancialAccountRepositoryForTests().create({
     tenantId, name: "Conta do pátio", kind: "bank", currency: "BRL", openingBalance: 0, status: "active",

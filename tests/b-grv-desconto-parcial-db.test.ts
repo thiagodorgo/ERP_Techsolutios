@@ -83,7 +83,7 @@ if (!connectionString) {
     const catalogId = await one(`INSERT INTO service_catalog (tenant_id, name) VALUES ($1::uuid, 'Diária') RETURNING id`, tenantId);
     const tableId = await one(`INSERT INTO price_tables (tenant_id, name, status) VALUES ($1::uuid, 'Tabela', 'published') RETURNING id`, tenantId);
     tariffId = await one(
-      `INSERT INTO tariffs (tenant_id, price_table_id, service_catalog_id, name, unit_price, origin) VALUES ($1::uuid, $2::uuid, $3::uuid, 'Diária', 50, 'test') RETURNING id`, tenantId, tableId, catalogId);
+      `INSERT INTO tariffs (tenant_id, price_table_id, service_catalog_id, name, unit_price, origin, billing_mode) VALUES ($1::uuid, $2::uuid, $3::uuid, 'Diária', 50, 'test', 'DAILY') RETURNING id`, tenantId, tableId, catalogId);
     profileId = await one(
       `INSERT INTO jurisdiction_profiles (tenant_id, name, scope, daily_model, daily_cap, daily_service_catalog_id)
        VALUES ($1::uuid, 'Perfil', 'PUBLIC_AGREEMENT', 'ROLLING_24H', 'SIX_MONTHS', $2::uuid) RETURNING id`, tenantId, catalogId);

@@ -1,0 +1,33 @@
+{
+  "schemaVersion": 1,
+  "id": "b-diaria-servico-perfil-f1a-t13",
+  "reason": "Registra as leituras em lote do catálogo de preços para o serviço de diária do perfil.",
+  "decisionRef": "D-DONO-2612-ACESSOS-BANCO-62-E-DELEGACAO",
+  "operations": [
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/tariffs/daily-coverage.ts\t-.loadDailyPricing\ttx.branch\tbranch.findMany\tbranches\tPARAMETRO(tx)\t×1",
+      "reason": "Autorização do orquestrador em 28/12, §8 do plano v2. Leitura com tenant_id explícito no executor de withTenantRls, para avaliar vigência, modalidade, serviço e cobertura do perfil."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/tariffs/daily-coverage.ts\t-.loadDailyPricing\ttx.priceTable\tpriceTable.findMany\tprice_tables\tPARAMETRO(tx)\t×1",
+      "reason": "Autorização do orquestrador em 28/12, §8 do plano v2. Leitura com tenant_id explícito no executor de withTenantRls, para avaliar vigência, modalidade, serviço e cobertura do perfil."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/tariffs/daily-coverage.ts\t-.loadDailyPricing\ttx.serviceCatalog\tserviceCatalog.findMany\tservice_catalog\tPARAMETRO(tx)\t×1",
+      "reason": "Autorização do orquestrador em 28/12, §8 do plano v2. Leitura com tenant_id explícito no executor de withTenantRls, para avaliar vigência, modalidade, serviço e cobertura do perfil."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/tariffs/daily-coverage.ts\t-.loadDailyPricing\ttx.tariff\ttariff.findMany\ttariffs\tPARAMETRO(tx)\t×1",
+      "reason": "Autorização do orquestrador em 28/12, §8 do plano v2. Leitura com tenant_id explícito no executor de withTenantRls, para avaliar vigência, modalidade, serviço e cobertura do perfil."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/tariffs/daily-coverage.ts\t-.loadDailyPricing\ttx.yard\tyard.findMany\tyards\tPARAMETRO(tx)\t×1",
+      "reason": "Autorização do orquestrador em 28/12, §8 do plano v2. Leitura com tenant_id explícito no executor de withTenantRls, para avaliar vigência, modalidade, serviço e cobertura do perfil."
+    }
+  ]
+}

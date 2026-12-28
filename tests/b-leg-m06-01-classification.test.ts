@@ -38,7 +38,7 @@ async function seedTariff(tenantId: string, serviceCatalogId: string): Promise<v
     tenantId, name: `Tabela ${randomUUID().slice(0, 6)}`, currency: "BRL", version: 1, status: "published",
   });
   await getMemoryTariffRepositoryForTests().create({
-    tenantId, priceTableId: table.id, serviceCatalogId, name: "Diária", unitPrice: 40,
+    tenantId, priceTableId: table.id, serviceCatalogId, name: "Diária", billingMode: "DAILY", unitPrice: 40,
     currency: "BRL", origin: "test", status: "active",
   });
 }

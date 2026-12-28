@@ -1,5 +1,20 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { randomUUID } from "node:crypto";
+import type { Request } from "express";
+import { getMemoryBranchRepositoryForTests } from "../src/modules/branches/branch.service.js";
+import { createMemoryChargeService, getMemoryChargeRepositoryForTests } from "../src/modules/charging/charge.service.js";
+import { resolveBillableFiscalKeys } from "../src/modules/fiscal/fiscal-charge-link.js";
+import { ImpoundService, getMemoryImpoundRepositoryForTests } from "../src/modules/impound/impound.service.js";
+import { JurisdictionController } from "../src/modules/jurisdiction/jurisdiction.controller.js";
+import { createMemoryJurisdictionService, getMemoryJurisdictionRepositoryForTests, JurisdictionService } from "../src/modules/jurisdiction/jurisdiction.service.js";
+import type { JurisdictionActorContext } from "../src/modules/jurisdiction/jurisdiction.types.js";
+import { getMemoryPriceTableRepositoryForTests } from "../src/modules/price-tables/price-table.service.js";
+import { createMemoryServiceCatalogService, getMemoryServiceCatalogRepositoryForTests } from "../src/modules/service-catalog/service-catalog.service.js";
+import { getMemoryTariffRepositoryForTests } from "../src/modules/tariffs/tariff.service.js";
+import type { PriceTable } from "../src/modules/price-tables/price-table.types.js";
+import { getMemoryYardRepositoryForTests } from "../src/modules/yard/yard.service.js";
+import type { TariffBillingMode } from "../src/modules/tariffs/tariff.types.js";
 import { InMemoryTariffRepository } from "../src/modules/tariffs/tariff.repository.js";
 import { resolveTariff, type ResolveTariffInput } from "../src/modules/tariffs/tariff-resolution.js";
 
@@ -39,4 +54,260 @@ test("preço por unidade ou valor nunca vira diária", async () => {
   }
   await repo.update({ tenantId: "org", tariffId: daily.id, isActive: false });
   assert.equal(await resolve({ ...input, billingMode: "DAILY" }), undefined);
+});
+
+const profileBody = { name: "Convênio de teste", scope: "PUBLIC_AGREEMENT", applies_to_all_yards: true };
+const catalog = getMemoryServiceCatalogRepositoryForTests();
+const tables = getMemoryPriceTableRepositoryForTests();
+const tariffs = getMemoryTariffRepositoryForTests();
+const profiles = createMemoryJurisdictionService();
+const DAY = 86_400_000;
+const enteredAt = new Date("2026-12-20T12:00:00Z");
+
+function actor(): JurisdictionActorContext {
+  return {
+    tenantId: randomUUID(),
+    userId: randomUUID(),
+    roles: ["tenant_admin"],
+    permissions: ["jurisdiction:read", "jurisdiction:create", "jurisdiction:update", "impound:create", "impound:read", "charging:read", "charging:project"],
+  };
+}
+
+function service(tenantId: string, name: string, isActive = true) {
+  return catalog.create({ tenantId, name, requiresDestination: false, status: "active", isActive });
+}
+
+async function price(
+  tenantId: string,
+  serviceCatalogId: string,
+  unitPrice: number,
+  fields: Partial<Pick<PriceTable, "status" | "scope" | "branchId" | "vehicleCategory" | "validFrom" | "validTo">> = {},
+  billingMode: TariffBillingMode = "DAILY",
+  isActive = true,
+) {
+  const table = await tables.create({ tenantId, name: randomUUID(), version: 1, currency: "BRL", status: "published", ...fields });
+  const tariff = await tariffs.create({ tenantId, priceTableId: table.id, serviceCatalogId, unitPrice, billingMode, isActive, status: "active", currency: "BRL", origin: "test" });
+  return { table, tariff };
+}
+
+function rejected(statusCode: number, reason: string, message?: string) {
+  return (error: unknown) => {
+    assert.ok(error instanceof Error);
+    assert.equal((error as Error & { statusCode: number }).statusCode, statusCode);
+    assert.equal((error as Error & { reason: string }).reason, reason);
+    if (message !== undefined) assert.equal(error.message, message);
+    return true;
+  };
+}
+
+async function entered(tenantId: string, dailyServiceCatalogId?: string) {
+  const repo = getMemoryImpoundRepositoryForTests();
+  const profileId = randomUUID();
+  const yardId = randomUUID();
+  getMemoryBranchRepositoryForTests().registerYardForTests(tenantId, yardId);
+  repo.setEntryPricingProfileForTests(tenantId, profileId, { scope: "PUBLIC_AGREEMENT", dailyServiceCatalogId });
+  const process = await repo.openFromRemovalAtomic({
+    tenantId, profileId, serviceOrderId: randomUUID(), originAuthority: "Autoridade de teste",
+    unidentifiedReason: "Aguardando vistoria", completedAt: enteredAt,
+  });
+  await repo.applyTransition({
+    tenantId, processId: process.id, expectedFrom: "IN_REMOVAL", to: "RECEPTION",
+    setEnteredAt: true, setFrozenAt: false,
+    event: { type: "STATUS_CHANGE", payload: { from: "IN_REMOVAL", to: "RECEPTION", reason: null }, occurredAt: enteredAt, actorId: undefined },
+  });
+  const charges = getMemoryChargeRepositoryForTests();
+  charges.setProfileForTests(tenantId, profileId, { scope: "PUBLIC_AGREEMENT", model: "ROLLING_24H", cap: "SIX_MONTHS", dailyServiceCatalogId });
+  charges.setTimezoneForTests(tenantId, process.id, "UTC");
+  return { processId: process.id, profileId, yardId, repo };
+}
+
+test("todo consumidor da diária usa o seletor", async () => {
+  const who = actor();
+  const daily = await service(who.tenantId, "Serviço");
+  const { tariff } = await price(who.tenantId, daily.id, 40);
+  await price(who.tenantId, daily.id, 95, { scope: "PUBLIC_AGREEMENT" }, "UNIT");
+  const flow = await entered(who.tenantId, daily.id);
+  const charging = createMemoryChargeService();
+  const now = new Date(enteredAt.getTime() + 3 * DAY);
+  const preview = await new ImpoundService(flow.repo).previewEntryCharges(who, {
+    profile_id: flow.profileId, yard_id: flow.yardId, vehicle_category: "CAR",
+  });
+  assert.equal(preview.daily?.unitAmount, "40.00");
+  assert.equal(preview.daily?.tariffId, tariff.id);
+  const statement = await charging.getStatement(who, flow.processId, now, "2026-12-23");
+  assert.equal(statement.projection?.lines[0]?.unitAmount, "40.00");
+  assert.equal(await charging.getEntryTariffWarning(who.tenantId, flow.processId, now), undefined);
+  const accrued = await charging.accrueProcess(who.tenantId, flow.processId, now);
+  assert.equal(accrued.accrued, 3);
+  const lines = await getMemoryChargeRepositoryForTests().listCharges({ tenantId: who.tenantId, processId: flow.processId });
+  assert.deepEqual(lines.map((line) => line.unitAmount), ["40.00", "40.00", "40.00"]);
+  const { createMemoryResolveTariff } = await import("../src/modules/tariffs/tariff-resolution.js");
+  const keys = await resolveBillableFiscalKeys(who.tenantId, {
+    id: flow.yardId, name: "Pátio", branchId: null, cityIbgeCode: null, active: true,
+  }, {
+    items: [{ id: daily.id, name: daily.name, active: true }],
+    contexts: [{ dailyServiceCatalogId: daily.id, scope: "PUBLIC_AGREEMENT", vehicleCategory: "CAR" }],
+    historical: [],
+    resolveTariff: createMemoryResolveTariff(),
+  }, enteredAt);
+  assert.deepEqual(keys.filter((key) => key.serviceCatalogId === daily.id).map((key) => key.kind), ["REMOVAL", "DAILY", "ADDITIONAL"]);
+  for (const [path, count] of [
+    ["charging/charge.service.ts", 4],
+    ["impound/impound.service.ts", 1],
+    ["release/legacy-billed-period-check.service.ts", 1],
+    ["fiscal/fiscal-charge-link.ts", 1],
+  ] as const) {
+    const { readFileSync } = await import("node:fs");
+    const source = readFileSync(new URL(`../src/modules/${path}`, import.meta.url), "utf8");
+    assert.equal([...source.matchAll(/\bresolveDailyTariff\(/g)].length, count, path);
+  }
+});
+
+test("perfil grava e devolve o serviço de diária", async () => {
+  const who = actor();
+  const daily = await service(who.tenantId, "Diária");
+  await price(who.tenantId, daily.id, 40);
+  const selected = await profiles.create(who, profileBody);
+  const explicit = await profiles.create(who, { ...profileBody, name: "Outro convênio", dailyServiceCatalogId: daily.id });
+  assert.equal(selected.dailyServiceCatalogId, daily.id);
+  assert.equal(explicit.dailyServiceCatalogId, daily.id);
+  const read = await profiles.get(who, selected.id, false);
+  assert.equal(read.dailyServiceName, daily.name);
+  assert.equal(read.dailyServiceCatalogId, daily.id);
+});
+
+test("sem serviço de diária o perfil não nasce", async () => {
+  const who = actor();
+  const required = "daily_service_required";
+  await assert.rejects(profiles.create(who, profileBody), rejected(422, required, "Cadastre um serviço com tarifa por diária antes de salvar o perfil."));
+  await assert.rejects(profiles.create(who, { ...profileBody, active: false }), rejected(422, required));
+  for (const name of ["Diária A", "Diária B"]) {
+    await price(who.tenantId, (await service(who.tenantId, name)).id, 40);
+  }
+  await assert.rejects(profiles.create(who, profileBody), rejected(422, required, "Escolha o serviço de diária deste perfil."));
+  await assert.rejects(profiles.create(who, { ...profileBody, daily_service_catalog_id: null }), rejected(422, required));
+  assert.equal((await profiles.list(who, {})).total, 0);
+});
+
+test("serviço inelegível é recusado", async () => {
+  const who = actor();
+  const inactive = await service(who.tenantId, "Inativo", false);
+  await price(who.tenantId, inactive.id, 40);
+  const byStatus = await service(who.tenantId, "Status inativo");
+  await catalog.update({ tenantId: who.tenantId, serviceId: byStatus.id, status: "inactive" });
+  await price(who.tenantId, byStatus.id, 40);
+  const wrongMode = await service(who.tenantId, "Unitário");
+  await price(who.tenantId, wrongMode.id, 90, {}, "UNIT");
+  const draft = await service(who.tenantId, "Rascunho");
+  await price(who.tenantId, draft.id, 40, { status: "draft" });
+  const wrongScope = await service(who.tenantId, "Escopo incompatível");
+  await price(who.tenantId, wrongScope.id, 40, { scope: "PRIVATE_CONTRACT" });
+  const inactivePrice = await service(who.tenantId, "Tarifa inativa");
+  await price(who.tenantId, inactivePrice.id, 40, {}, "DAILY", false);
+  for (const id of [randomUUID(), inactive.id, byStatus.id, wrongMode.id, draft.id, wrongScope.id, inactivePrice.id]) {
+    await assert.rejects(profiles.create(who, { ...profileBody, daily_service_catalog_id: id }),
+      rejected(422, "daily_service_invalid", "Escolha um serviço ativo com tarifa por diária para este perfil."));
+  }
+});
+
+test("lacunas de preço aparecem por filial e categoria", async () => {
+  const who = actor();
+  const daily = await service(who.tenantId, "Diária");
+  const branchId = randomUUID();
+  const otherBranch = randomUUID();
+  for (const id of [branchId, otherBranch]) {
+    await getMemoryYardRepositoryForTests().createYard({
+      tenantId: who.tenantId, branchId: id, name: id, address: "Endereço de teste", timezone: "UTC",
+    });
+  }
+  const { table } = await price(who.tenantId, daily.id, 40, { branchId, vehicleCategory: "CAR" });
+  const created = await profiles.create(who, profileBody);
+  const before = await profiles.get(who, created.id, true);
+  assert.equal(before.dailyCoverageGaps?.length, 7);
+  assert.ok(before.dailyCoverageGaps?.some((gap) => gap.branchId === otherBranch && gap.vehicleCategory === "CAR"));
+  assert.ok(!before.dailyCoverageGaps?.some((gap) => gap.branchId === branchId && gap.vehicleCategory === "CAR"));
+  await tables.update({ tenantId: who.tenantId, priceTableId: table.id, status: "archived" }, branchId);
+  assert.equal((await profiles.get(who, created.id, true)).dailyCoverageGaps?.length, 8);
+});
+
+test("reativar perfil confere o serviço de novo", async () => {
+  const who = actor();
+  const daily = await service(who.tenantId, "Diária");
+  const { tariff } = await price(who.tenantId, daily.id, 40);
+  const profile = await profiles.create(who, profileBody);
+  await tariffs.update({ tenantId: who.tenantId, tariffId: tariff.id, isActive: false });
+  assert.equal((await profiles.update(who, profile.id, { owner_notif_days: 15 })).ownerNotifDays, 15);
+  assert.equal((await profiles.update(who, profile.id, { active: false })).active, false);
+  await assert.rejects(profiles.update(who, profile.id, { active: true }), rejected(422, "daily_service_invalid"));
+  assert.equal((await profiles.get(who, profile.id)).active, false);
+  await tariffs.update({ tenantId: who.tenantId, tariffId: tariff.id, isActive: true });
+  assert.equal((await profiles.update(who, profile.id, { active: true })).active, true);
+});
+
+test("serviço usado como diária não é desativado", async () => {
+  const who = actor();
+  const daily = await service(who.tenantId, "Diária");
+  await price(who.tenantId, daily.id, 40);
+  const profile = await profiles.create(who, profileBody);
+  const error = rejected(409, "service_used_as_daily", "Troque o serviço de diária antes de desativá-lo. Perfis: Convênio de teste.");
+  const services = createMemoryServiceCatalogService();
+  await assert.rejects(services.update(who, daily.id, { is_active: false }), error);
+  await profiles.update(who, profile.id, { active: false });
+  await assert.rejects(services.update(who, daily.id, { is_active: false }), error);
+  await assert.rejects(services.update(who, daily.id, { status: "inactive" }), error);
+  const stored = await services.get(who, daily.id);
+  assert.equal(stored.isActive, true);
+  assert.equal(stored.status, "active");
+});
+
+test("entrada sempre passa e avisa o cadastro certo", async () => {
+  const who = actor();
+  const daily = await service(who.tenantId, "Diária");
+  const charging = createMemoryChargeService();
+  for (const [id, expected] of [[undefined, "NO_DAILY_SERVICE"], [daily.id, "NO_CURRENT_TARIFF"]] as const) {
+    const flow = await entered(who.tenantId, id);
+    const warning = await charging.getEntryTariffWarning(who.tenantId, flow.processId);
+    assert.equal(warning?.code, expected);
+    const preview = await new ImpoundService(flow.repo).previewEntryCharges(who, { profile_id: flow.profileId, yard_id: flow.yardId });
+    assert.equal(preview.daily, null);
+    assert.ok(preview.warnings.some((item) => item.code === expected && item.message === warning.message));
+  }
+});
+
+test("tarifa retroativa lança os dias que faltavam uma vez", async () => {
+  const who = actor();
+  const daily = await service(who.tenantId, "Diária");
+  const flow = await entered(who.tenantId, daily.id);
+  const charging = createMemoryChargeService();
+  const now = new Date(enteredAt.getTime() + 3 * DAY);
+  await price(who.tenantId, daily.id, 55, { scope: "PUBLIC_AGREEMENT", validFrom: new Date(enteredAt.getTime() + DAY) });
+  assert.equal((await charging.accrueProcess(who.tenantId, flow.processId, now)).accrued, 0);
+  const { tariff } = await price(who.tenantId, daily.id, 40, { validFrom: enteredAt });
+  assert.equal((await charging.accrueProcess(who.tenantId, flow.processId, now)).accrued, 3);
+  assert.equal((await charging.accrueProcess(who.tenantId, flow.processId, now)).accrued, 0);
+  const lines = await getMemoryChargeRepositoryForTests().listCharges({ tenantId: who.tenantId, processId: flow.processId });
+  assert.deepEqual(lines.map(({ tariffId, totalAmount }) => [tariffId, totalAmount]), Array.from({ length: 3 }, () => [tariff.id, "40.00"]));
+});
+
+test("opções de diária só para quem edita, e a troca é auditada", async () => {
+  const who = actor();
+  const oldService = await service(who.tenantId, "Diária A");
+  await price(who.tenantId, oldService.id, 40);
+  const created = await profiles.create(who, profileBody);
+  const controller = new JurisdictionController(async () => profiles);
+  const request = (context: JurisdictionActorContext) =>
+    ({ tenantContext: context, query: { scope: profileBody.scope }, params: { profileId: created.id } }) as unknown as Request;
+  const viewer = { ...who, permissions: ["jurisdiction:read"] as const };
+  assert.ok(!("dailyServiceOptions" in (await controller.defaults(request(viewer))).data));
+  assert.ok(!("dailyCoverageGaps" in (await controller.get(request(viewer))).data));
+  const options = (await controller.defaults(request(who))).data;
+  assert.deepEqual(Reflect.get(options, "dailyServiceOptions"), [{ id: oldService.id, name: oldService.name }]);
+  assert.equal(Reflect.get(options, "suggestedDailyServiceId"), oldService.id);
+  assert.ok("dailyCoverageGaps" in (await controller.get(request(who))).data);
+  const newService = await service(who.tenantId, "Diária B");
+  await price(who.tenantId, newService.id, 45);
+  const limited = new JurisdictionService(getMemoryJurisdictionRepositoryForTests(), { listByUserForTenant: async () => [{ scope_type: "YARD", yard_id: randomUUID() }] });
+  await assert.rejects(limited.update(who, created.id, { daily_service_catalog_id: newService.id }), rejected(403, "org_scope_forbidden"));
+  const updated = await profiles.updateWithChanges(who, created.id, { daily_service_catalog_id: newService.id });
+  assert.deepEqual(updated.changes.daily_service_catalog_id, { from: oldService.id, to: newService.id });
 });

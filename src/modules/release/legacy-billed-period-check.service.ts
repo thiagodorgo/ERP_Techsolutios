@@ -77,7 +77,7 @@ export class LegacyBilledPeriodCheckService {
         tenantId: actor.tenantId,
         dailyServiceCatalogId: context.dailyServiceCatalogId,
         scope: context.scope,
-        branchId: context.entryBranchId === undefined ? context.branchId : context.entryBranchId ?? undefined,
+        branchId: context.branchId,
         vehicleCategory: context.vehicleCategory,
         date: context.enteredAt, // a mesma data que o motor usa: a tarifa vigente na entrada
       })

@@ -1,3 +1,4 @@
+import { seedDbDailyPricing } from "./helpers/daily-pricing.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -16,6 +17,7 @@ test("T-64: falha ao vincular pátio desfaz o perfil inteiro", async () => {
     const tag = randomUUID();
     const rows = await db.$queryRaw<Array<{ id: string }>>`INSERT INTO tenants (name, slug, modules) VALUES (${tag}, ${tag}, ARRAY['patios']) RETURNING id::text`;
     const tenantId = rows[0]!.id;
+    await seedDbDailyPricing(db, tenantId);
     const users = await db.$queryRaw<Array<{ id: string }>>`INSERT INTO users (tenant_id, name, email, status) VALUES (${tenantId}::uuid, ${tag}, ${`${tag}@example.com`}, 'active') RETURNING id::text`;
     const yards = await db.$queryRaw<Array<{ id: string }>>`INSERT INTO yards (tenant_id, name, address) VALUES (${tenantId}::uuid, ${tag}, 'Rua de teste') RETURNING id::text`;
     const userId = users[0]!.id;

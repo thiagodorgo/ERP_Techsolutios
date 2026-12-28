@@ -53,7 +53,7 @@ if (!connectionString) {
     const catalogId = await one(`INSERT INTO service_catalog (tenant_id, name) VALUES ($1::uuid, 'Diária') RETURNING id`, tenantId);
     const tableId = await one(`INSERT INTO price_tables (tenant_id, name, status) VALUES ($1::uuid, 'Tabela', 'published') RETURNING id`, tenantId);
     await admin.$executeRawUnsafe(
-      `INSERT INTO tariffs (tenant_id, price_table_id, service_catalog_id, name, unit_price, origin) VALUES ($1::uuid, $2::uuid, $3::uuid, 'Diária', 50, 'test')`,
+      `INSERT INTO tariffs (tenant_id, price_table_id, service_catalog_id, name, unit_price, origin, billing_mode) VALUES ($1::uuid, $2::uuid, $3::uuid, 'Diária', 50, 'test', 'DAILY')`,
       tenantId, tableId, catalogId);
     const profile = (model: string) => one(
       `INSERT INTO jurisdiction_profiles (tenant_id, name, scope, daily_model, daily_cap, daily_service_catalog_id)

@@ -1,3 +1,4 @@
+import { seedDbDailyPricing } from "./helpers/daily-pricing.js";
 import "dotenv/config";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -45,8 +46,10 @@ if (!connectionString) {
     const otherTenant = await one("INSERT INTO tenants (name,slug) VALUES ($1,$1) RETURNING id::text", `f10d-outra-${tag}`);
     const branch = await one("INSERT INTO branches (tenant_id,name,code) VALUES ($1::uuid,'Filial F10d',$2) RETURNING id::text", tenant, `B${tag}`);
     const yardA = await one("INSERT INTO yards (tenant_id,branch_id,name,address) VALUES ($1::uuid,$2::uuid,'Pátio A','Rua A') RETURNING id::text", tenant, branch);
+    const daily = await seedDbDailyPricing(admin, tenant);
+    const otherDaily = await seedDbDailyPricing(admin, otherTenant);
     const profile = (tenantId: string, name: string) =>
-      one("INSERT INTO jurisdiction_profiles (tenant_id,name,scope) VALUES ($1::uuid,$2,'PUBLIC_AGREEMENT') RETURNING id::text", tenantId, name);
+      one("INSERT INTO jurisdiction_profiles (tenant_id,name,scope,daily_service_catalog_id) VALUES ($1::uuid,$2,'PUBLIC_AGREEMENT',$3::uuid) RETURNING id::text", tenantId, name, tenantId === tenant ? daily : otherDaily);
     const authority1 = await profile(tenant, "Autoridade 1");
     const authority2 = await profile(tenant, "Autoridade 2");
     const otherProfile = await profile(otherTenant, "Autoridade 2");

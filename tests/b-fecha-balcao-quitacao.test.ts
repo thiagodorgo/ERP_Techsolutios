@@ -591,7 +591,7 @@ async function live(ago: number, input: OpenInput = {}): Promise<World> {
   const w = await open(new Date(Date.now() - ago), input, createMemoryChargeService());
   const table = await getMemoryPriceTableRepositoryForTests().create({ tenantId: w.tenantId, name: "Tabela", currency: "BRL", version: 1, status: "published" });
   await getMemoryTariffRepositoryForTests().create({
-    tenantId: w.tenantId, priceTableId: table.id, serviceCatalogId: w.catalogId, name: "Diária", unitPrice: 50, currency: "BRL", origin: "test", status: "active",
+    tenantId: w.tenantId, priceTableId: table.id, serviceCatalogId: w.catalogId, name: "Diária", billingMode: "DAILY", unitPrice: 50, currency: "BRL", origin: "test", status: "active",
   });
   assert.equal((await w.sweep(new Date())).errors, 0);
   return w;
