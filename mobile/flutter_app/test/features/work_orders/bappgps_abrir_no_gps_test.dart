@@ -441,7 +441,13 @@ void main() {
             routes: [
               GoRoute(
                 path: '/',
-                builder: (_, _) => const ErpScaffold(body: SizedBox.shrink()),
+                builder: (_, _) => const ErpScaffold(
+                  permissions: PermissionSet({
+                    'work_orders:read',
+                    'expense_report:read',
+                  }),
+                  body: SizedBox.shrink(),
+                ),
               ),
             ],
           ),
