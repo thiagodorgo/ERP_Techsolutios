@@ -36,6 +36,7 @@ import { SettlementsPage, settlementViewOf } from "../settlements/SettlementsPag
 import { TitleHistory } from "../titles/TitleHistory";
 import { BATCH_SIDES, canOpenBatch } from "../settlement-batch/settlement-batch.logic";
 import type { FinancialTitle } from "../titles/financial-titles.types";
+import { NovoTituloModal } from "../titles/components/NovoTituloModal";
 import { useFinancialTitles, useTitleClassificationOptions } from "../titles/useFinancialTitles";
 import { canOpenFinanceStatement, financeReadAccess } from "./financeiro.access";
 import { classificationKind, entriesFiltersFor, financeStateSearch, focusedStatementEntryId, focusedTitleId, fourteenDayRange, pendingAgeRange, readFinanceState, sixMonthRange, useLastGood, type FinanceState, type PendingAgeKey } from "./financeiro.state";
@@ -154,12 +155,13 @@ function FinanceiroTabs() {
     },
   };
   const canOpenSettlementBatch = BATCH_SIDES.some((side) => canOpenBatch(batchAccess, side));
+  const canCreatePayable = can("financial_titles:create") || can("financial_payables:create");
   // A escrita segue a chave geral ou a do lado do título (a mesma regra da rota); quem decide é o servidor.
   const canClassify = (direction: FinancialTitle["direction"]) =>
     can("financial_titles:update") || can(direction === "receivable" ? "financial_receivables:update" : "financial_payables:update");
   const classificationOptions = useTitleClassificationOptions(
     receivables.context,
-    canClassify("receivable") || canClassify("payable") || filterKind === "costCenter" || filterKind === "origin",
+    canClassify("receivable") || canClassify("payable") || canCreatePayable || filterKind === "costCenter" || filterKind === "origin",
   );
   const historyCategories = useFinancialCategories({ enabled: can("financial_entries:create") && can("financial_categories:read") });
   const effectiveAccountId = useMemo(() => {
@@ -251,6 +253,7 @@ function FinanceiroTabs() {
   const [payInitialAccountId, setPayInitialAccountId] = useState<string | null>(null);
   const [reconcileOp, setReconcileOp] = useState<{ readonly entry: FinancialEntry; readonly done: (() => void) | null; readonly inline: boolean } | null>(null);
   const [newAccountOpen, setNewAccountOpen] = useState(false);
+  const [newPayableOpen, setNewPayableOpen] = useState(false);
   const [newEntryOpen, setNewEntryOpen] = useState(false);
   const [entryBusyId, setEntryBusyId] = useState<string | null>(null);
   const [entryMessage, setEntryMessage] = useState<FinanceiroEntryMessage | null>(null);
@@ -471,7 +474,7 @@ function FinanceiroTabs() {
     ...(FINANCIAL_ARCHIVE_PERMISSIONS.every((permission) => can(permission)) ? [{ to: "/finance?aba=arquivo", label: "Financeiro antigo" }] : []),
   ];
   const model: FinanceiroViewModel = {
-    shortcuts: <FinanceiroAtalhos board={cashBoard} onCash={openCash} links={shortcutLinks} onBatch={canOpenSettlementBatch ? () => setBatchOpen(true) : undefined} />,
+    shortcuts: <FinanceiroAtalhos board={cashBoard} onCash={openCash} links={shortcutLinks} onNewPayable={canCreatePayable && access.readAccounts ? () => setNewPayableOpen(true) : undefined} onBatch={canOpenSettlementBatch ? () => setBatchOpen(true) : undefined} />,
     classificationChips,
     classificationNotice,
     titleFilterActive,
@@ -579,6 +582,20 @@ function FinanceiroTabs() {
         <Modal title="Conciliar com o extrato do banco" open onClose={() => setReconcileOp(null)}>
           {reconcileForm}
         </Modal>
+      ) : null}
+
+      {newPayableOpen ? (
+        <NovoTituloModal
+          key={JSON.stringify([accounts.context.tenantId, session?.user.id])}
+          context={accounts.context}
+          accounts={accounts.items}
+          options={classificationOptions}
+          history={historyCategories.items}
+          access={{ readSuppliers: can("suppliers:read"), createSuppliers: can("suppliers:read") && can("suppliers:create"), manageWorkshop: can("suppliers:workshop"), readYards: can("yard:read") }}
+          onCreated={() => void Promise.all([refreshPayables(true), refreshSummary(true)])}
+          onUncertain={() => void Promise.all([refreshPayables(true), refreshSummary(true)])}
+          onClose={() => setNewPayableOpen(false)}
+        />
       ) : null}
 
       {newEntryOpen ? (

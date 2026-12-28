@@ -7,6 +7,7 @@ import type {
   FinancialTitlesData,
   FinancialTitlesPagination,
   FinancialTitleStatus,
+  InstallmentPreview,
 } from "./financial-titles.types";
 
 // Reexport do formatador de moeda do repo (fonte única — Catálogo de Serviço). "R$ 1.234,56".
@@ -156,6 +157,26 @@ function adaptFinancialTitle(input: unknown): FinancialTitle | null {
     overdue: readBoolean(item, ["overdue"]) ?? false,
     active: readBoolean(item, ["active"]) ?? true,
     createdAt: readString(item, ["createdAt", "created_at"]) ?? new Date().toISOString(),
+  };
+}
+
+/** Prévia das parcelas: linha sem número, vencimento ou valor é erro, nunca uma parcela completada pela tela. */
+export function adaptInstallmentPreview(response: unknown): InstallmentPreview {
+  const data = readRecord(readRecord(response)?.data);
+  const items = readArray(data?.installments);
+  const totalAmount = readNumber(data ?? {}, ["totalAmount"]);
+  if (!items || items.length === 0 || totalAmount === undefined) throw new Error("invalid_installment_preview_response");
+  return {
+    totalAmount,
+    installments: items.map((value) => {
+      const item = readRecord(value) ?? {};
+      const number = readNumber(item, ["number"]);
+      const label = readString(item, ["label"]);
+      const dueDate = readString(item, ["dueDate"]);
+      const amount = readNumber(item, ["amount"]);
+      if (number === undefined || !label || !dueDate || amount === undefined) throw new Error("invalid_installment_preview_response");
+      return { number, label, dueDate, amount };
+    }),
   };
 }
 
