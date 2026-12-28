@@ -68,11 +68,43 @@ test("T-10A · só o ato comum consumado dá pendência por encargo; evento dive
 
 type ReadClient = Parameters<typeof readNfseReleasePending>[0];
 
+test("T-10A · a fila do resumo só conta encargo sem documento comprovado pelo ato de restituição", async () => {
+  const { buildNfseSummary } = await import("../src/modules/fiscal/nfse-read.service.js");
+  const releasedAt = new Date("2026-12-27T12:00:00Z");
+  const source = (pending: readonly { processId: string; chargeId: string }[]) => ({
+    yards: [{ yardId: "yard", yardName: "Pátio" }],
+    processes: [{
+      processId: "process", yardId: "yard", releasedAt,
+      charges: [{
+        charge: { id: "charge", kind: "ADDITIONAL", totalAmount: "10.00", settledAt: releasedAt, currency: "BRL", description: null, refDate: null },
+        isCte: false,
+      }],
+      documents: [],
+    }],
+    lockedYards: 0,
+    pending,
+  });
+  // Ato não comprovado (fila vazia): o encargo sem documento fica FORA da fila "A emitir".
+  assert.deepEqual(buildNfseSummary(source([]), now).kpis.toIssue, { processes: 0, notes: 0 });
+  // Ato comprovado pelo leitor canônico: o encargo entra uma vez.
+  assert.deepEqual(
+    buildNfseSummary(source([{ processId: "process", chargeId: "charge" }]), now).kpis.toIssue,
+    { processes: 1, notes: 1 },
+  );
+});
+
 test("T-10A · consume pela rota; a falha de leitura e a repetição preservam o ato e os encargos", async () => {
-  await withFiscalRelease(async ({ consume, readPending, releaseEvents, chargeIds }) => {
+  await withFiscalRelease(async ({ consume, readPending, releaseEvents, chargeIds, summary }) => {
     assert.deepEqual((await readPending()).pending, []);
+    assert.deepEqual((await summary()).body.data.kpis.toIssue, { processes: 0, notes: 0 });
     const consumed = await consume();
     assert.equal(consumed.status, 200, JSON.stringify(consumed.body));
+
+    // A fila "A emitir" exposta na rota de leitura vem do leitor canônico: uma linha por encargo elegível.
+    const exposed = await summary();
+    assert.equal(exposed.status, 200, JSON.stringify(exposed.body));
+    assert.deepEqual(exposed.body.data.kpis.toIssue, { processes: 1, notes: chargeIds.length });
+    assert.deepEqual((await summary()).body.data.kpis.toIssue, exposed.body.data.kpis.toIssue);
 
     const first = await readPending();
     assert.deepEqual(first.pending.map((line) => line.chargeId).sort(), [...chargeIds].sort());
@@ -414,6 +446,17 @@ function releaseHttp(baseUrl: string, fixture: Pick<Awaited<ReturnType<typeof ma
     },
     post: (path: string, body = {}, permissions: readonly string[] = canIssue, actorId: string = fixture.userId) =>
       request("POST", path, permissions, actorId, body),
+    summary: async () => {
+      const response = await fetch(`${baseUrl}/api/v1/impound-nfse/summary`, {
+        headers: {
+          "x-tenant-id": fixture.tenantId, "x-user-id": fixture.userId,
+          "x-role": "manager", "x-permissions": "fiscal_documents:read",
+        },
+        signal: AbortSignal.timeout(15_000),
+      });
+      const body = await response.json() as { data: { kpis: { toIssue: { processes: number; notes: number } } } };
+      return { status: response.status, body };
+    },
     getEligibility: (chargeId: string) => request("GET", `/charges/${chargeId}/nfse/eligibility`, canIssue, fixture.userId),
   };
 }

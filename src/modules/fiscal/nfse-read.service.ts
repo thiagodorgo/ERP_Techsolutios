@@ -142,7 +142,11 @@ function startOfMonthInZone(now: Date, zone: "America/Sao_Paulo" | "UTC"): Date 
 }
 
 export function buildNfseSummary(source: NfseSummarySource, now: Date) {
+  // Fila derivada "A emitir" (B-LEG-M07-02 02b): encargo SEM nenhum documento só entra na contagem
+  // quando o ato de restituição comum foi comprovado pelo leitor canônico (nfse-release-pending).
+  // Encargo com documento explícito segue o próprio estado fiscal (classifyNfseLine).
   const monthStart = startOfMonthInZone(now, "America/Sao_Paulo");
+  const pendingCharges = new Set(source.pending.map(({ processId, chargeId }) => `${processId}:${chargeId}`));
   const inMonth = (at: Date) => at >= monthStart && at <= now;
   const today = deriveBusinessDate(now);
   const isToday = (at: Date) => at <= now && deriveBusinessDate(at) === today;
@@ -169,6 +173,8 @@ export function buildNfseSummary(source: NfseSummarySource, now: Date) {
     const historicalLines: (typeof history)[number]["lines"][number][] = [];
     for (const { charge, isCte } of charges) {
       const selected = currentByCharge.get(charge.id);
+      // Sem documento e sem ato comprovado → fora da fila e das contagens (leitor canônico, 02b).
+      if (!documentsByCharge.has(charge.id) && !pendingCharges.has(`${processId}:${charge.id}`)) continue;
       const input = toNfseLineInput(charge, isCte, selected ?? null);
       currentLines.push({ ...input, confirmedAt: selected?.confirmedAt ?? null });
       const attempts = documentsByCharge.get(charge.id) ?? [];

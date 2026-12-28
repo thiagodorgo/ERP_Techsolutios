@@ -1,3 +1,4 @@
+import { projectNfseReleasePending } from "./nfse-release-pending.js";
 // B-LEG-M07-02a — repositório do documento fiscal: reserva atômica (valida ledger + grava documento + intenção
 // durável de despacho numa transação só), idempotência (tenant_id, actor_id, client_action_id) com digest privado
 // e exclusividade (tenant_id, charge_id, document_type). A chamada externa NUNCA acontece aqui.
@@ -968,13 +969,27 @@ export class InMemoryFiscalDocumentRepository implements FiscalDocumentRepositor
         });
       });
       const processes = await Promise.all(processesByYard.flatMap(({ yard, processes }) => processes.map(async ({ id }) => {
-        const [ledger, release] = await Promise.all([
+        const [ledger, release, events] = await Promise.all([
           charges.listCharges({ tenantId, processId: id }),
           releases.findLatestReleaseByProcess(tenantId, id),
+          impound.listEvents(tenantId, id),
         ]);
         const rows = ledger.map(toFiscalLedgerCharge);
         const classifications = await classify(yard, rows);
+        const event = events.filter((item) => item.type === "RELEASE").at(-1);
+        const documented = new Set(documentsByProcess.get(id)?.map((doc) => doc.chargeId));
+        const { pending } = projectNfseReleasePending([{
+          processId: id, yardId: yard.id, status: "RELEASED",
+          release: release ? { ...release, releasedAt: release.releasedAt ?? null } : null,
+          releaseEvent: event ? { releaseId: event.payload && typeof event.payload === "object" && "releaseId" in event.payload
+            ? event.payload.releaseId : undefined } : null,
+          charges: rows.filter((row) => !documented.has(row.id)).map((row) => ({
+            id: row.id, kind: row.kind as import("../charging/charge.types.js").ChargeKind, amountCents: parseCanonicalAmountCents(row.totalAmount),
+            settled: row.settledAt !== null,
+          })),
+        }], now);
         return {
+          pending,
           processId: id,
           yardId: yard.id,
           releasedAt: release?.status === "COMPLETED" ? release.releasedAt ?? null : null,
@@ -989,6 +1004,7 @@ export class InMemoryFiscalDocumentRepository implements FiscalDocumentRepositor
       return {
         yards: yards.map(({ id, name }) => ({ yardId: id, yardName: name })),
         processes,
+        pending: processes.flatMap((process) => process.pending),
         lockedYards: yards.filter(({ id }) => this.countStuckNfse(tenantId, id, now) > 0).length,
       };
     });

@@ -1,3 +1,4 @@
+import { readNfseReleasePending } from "./nfse-release-pending.js";
 // B-LEG-M07-02a — repositório Prisma do documento fiscal. Toda operação roda sob withTenantRls (GUC de
 // tenant; RLS FORCE na tabela). A reserva valida o ledger E grava o documento + a intenção de despacho numa
 // ÚNICA transação; a corrida entre requisições concorrentes termina no índice único e é reconciliada pelo
@@ -986,10 +987,11 @@ export class PrismaFiscalDocumentRepository implements FiscalDocumentRepository 
         orderBy: [{ name: "asc" }, { id: "asc" }],
       });
       assertNfseSummaryYard(input, yards);
-      if (yards.length === 0) return { yards: [], processes: [], lockedYards: 0 };
+      if (yards.length === 0) return { yards: [], processes: [], pending: [], lockedYards: 0 };
 
       const yardsById = new Map(yards.map((yard) => [yard.id, yard]));
       const yardIds = [...yardsById.keys()];
+      const { pending } = await readNfseReleasePending(tx, { tenantId, yardIds }, now);
       const processScope = { tenant_id: tenantId, yard_id: { in: yardIds }, status: "RELEASED" } as const;
       const [processRows, documentRows, lockCandidates] = await Promise.all([
         tx.impoundProcess.findMany({
@@ -1064,7 +1066,7 @@ export class PrismaFiscalDocumentRepository implements FiscalDocumentRepository 
       const lockedYards = new Set(lockCandidates
         .filter(({ issued_at }) => isStuckFiscalDocument("PROCESSING", issued_at, now))
         .map(({ yard_id }) => yard_id));
-      return { yards: yards.map(({ id, name }) => ({ yardId: id, yardName: name })), processes, lockedYards: lockedYards.size };
+      return { yards: yards.map(({ id, name }) => ({ yardId: id, yardName: name })), processes, pending, lockedYards: lockedYards.size };
     }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
   }
 

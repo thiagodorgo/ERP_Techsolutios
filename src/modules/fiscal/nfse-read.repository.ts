@@ -49,10 +49,14 @@ export type NfseSummaryProcess = {
   readonly documents: readonly NfseSummaryDocument[];
 };
 
+/** Encargo sem documento fiscal comprovado pelo leitor canônico do ato de restituição comum (B-LEG-M07-02 02b). */
+export type NfsePendingChargeRef = { readonly processId: string; readonly chargeId: string };
+
 export type NfseSummarySource = {
   readonly yards: readonly NfseKpiYard[];
   readonly processes: readonly NfseSummaryProcess[];
   readonly lockedYards: number;
+  readonly pending: readonly NfsePendingChargeRef[];
 };
 
 export function assertNfseSummaryYard(input: NfseSummaryInput, yards: readonly { id: string }[]) {
