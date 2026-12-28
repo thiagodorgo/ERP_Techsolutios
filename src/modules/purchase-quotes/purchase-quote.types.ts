@@ -17,6 +17,15 @@ export type PurchaseQuoteStatus = (typeof PURCHASE_QUOTE_STATUSES)[number];
 
 export const PURCHASE_QUOTE_VOIDABLE_FROM: readonly PurchaseQuoteStatus[] = ["draft", "approved", "rejected"];
 
+export type PurchaseQuoteShareLink = {
+  readonly status: "active" | "used" | "revoked" | "expired";
+  readonly expiresAt: string;
+};
+
+export type PurchaseQuoteDetail = PurchaseQuote & {
+  readonly shareLink?: PurchaseQuoteShareLink | null;
+};
+
 export type PurchaseQuoteActorContext = {
   readonly tenantId: string;
   readonly userId: string;
