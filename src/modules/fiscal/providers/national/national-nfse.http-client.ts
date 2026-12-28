@@ -6,6 +6,7 @@ import {
   NATIONAL_MAX_REQUEST_BODY_BYTES,
   NationalContractError,
   assertPayloadWithinLimit,
+  assertValidAccessKey,
 } from "./national-nfse.contract.js";
 
 // Ambiente 2 · leiaute 1.02. Caminhos verificados no Swagger da Sefin Nacional.
@@ -24,7 +25,7 @@ export type NationalNfseTransportRequest = {
 export type NationalNfseTransport = (request: NationalNfseTransportRequest) => Promise<Response>;
 
 export type NationalNfseHttpLogEntry = {
-  readonly operation: "issue" | "lookup";
+  readonly operation: "issue" | "lookup" | "lookup_nfse" | "lookup_events";
   readonly status: number | null;
   readonly latencyMs: number;
   readonly requestId: string;
@@ -100,6 +101,16 @@ export class NationalNfseHttpClient {
       throw new NationalContractError("malformed_dps_identifier", "Emissor nacional: segmento DPS inválido");
     }
     return this.#send("lookup", "GET", "/dps/" + encodeURIComponent(dpsId));
+  }
+
+  async lookupByAccessKey(key: string): Promise<NationalNfseHttpResult> {
+    assertValidAccessKey(key);
+    return this.#send("lookup_nfse", "GET", "/nfse/" + key);
+  }
+
+  async lookupEventsByAccessKey(key: string): Promise<NationalNfseHttpResult> {
+    assertValidAccessKey(key);
+    return this.#send("lookup_events", "GET", "/nfse/" + key + "/eventos");
   }
 
   async #send(
