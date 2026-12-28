@@ -277,13 +277,13 @@ function validFlowResults(expected: readonly string[], results: readonly Cutover
   return seen.size === roster.size && results.every(({ flow_id, outcome }) => outcome === "passed" && roster.has(flow_id));
 }
 
-function hasValidRollbackProofs(proofs: unknown, identity: { readonly snapshot_sha256?: unknown; readonly approved_head?: unknown; readonly batch_ref?: unknown }): proofs is unknown[] {
+function hasValidRollbackProofs(proofs: unknown, identity: { readonly snapshot_sha256?: unknown; readonly approved_head?: unknown; readonly batch_ref?: unknown; readonly contract_version: unknown }): proofs is unknown[] {
   const requiredRollbackModes = ["pre_open", "post_open"] as const;
   return Array.isArray(proofs) && proofs.length === 2 && requiredRollbackModes.every((mode) => {
     const matches = proofs.filter((proof) => isRecord(proof) && proof.mode === mode);
     const proof = matches[0];
     return matches.length === 1 && isRecord(proof) && validateRollbackProof(proof, mode).status === "passed"
-      && proof.snapshot_sha256 === identity.snapshot_sha256 && proof.approved_head === identity.approved_head && proof.batch_ref === identity.batch_ref;
+      && proof.snapshot_sha256 === identity.snapshot_sha256 && proof.approved_head === identity.approved_head && proof.batch_ref === identity.batch_ref && proof.contract_version === identity.contract_version;
   });
 }
 
@@ -404,7 +404,7 @@ export function inspectRehearsalMeasurements(input: unknown): { readonly consist
   if (!Number.isSafeInteger(input.approved_flow_count) || (input.approved_flow_count as number) < 89) blockers.push("approved_flow_count");
   if (!hasAcceptedPending(input, "optional_media_pending", "optional_media_ids", "optional_media_approvals")) blockers.push("optional_media_pending");
   if (!hasAcceptedPending(input, "non_blocking_issues", "non_blocking_issue_ids", "non_blocking_approvals")) blockers.push("non_blocking_issues");
-  if (!hasValidRollbackProofs(input.rollback_proofs, { snapshot_sha256: input.snapshot_sha256, approved_head: input.approved_head, batch_ref: input.batch_ref })) blockers.push("rollback_proofs");
+  if (!hasValidRollbackProofs(input.rollback_proofs, { snapshot_sha256: input.snapshot_sha256, approved_head: input.approved_head, batch_ref: input.batch_ref, contract_version: input.contract_version })) blockers.push("rollback_proofs");
   if (!countKeys.every((key) => typeof input[key] === "string" && /^(0|[1-9][0-9]*)$/.test(input[key] as string))) {
     blockers.push("invalid_counts");
   } else if (BigInt(input.source_count as string) !== BigInt(input.target_count as string) + BigInt(input.held_count as string) + BigInt(input.structure_only_count as string)) {
