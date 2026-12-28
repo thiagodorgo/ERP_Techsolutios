@@ -1951,7 +1951,7 @@ export class AuctionEventService {
         ? Math.floor((now.getTime() - c.enteredAt.getTime()) / 86_400_000)
         : 0;
 
-      let balanceFields: { balance?: string; balance_as_of?: string; balance_restricted?: true } = {};
+      let balanceFields: { balance?: string; balance_as_of?: string; balance_snapshot?: string; balance_restricted?: true } = {};
       let projectionReason: string | undefined;
       try {
         const projection = await this.balanceSnapshot!(actor.tenantId, c.processId, auctionOnStr, actor);
@@ -1959,7 +1959,7 @@ export class AuctionEventService {
           projectionReason = projection.blockedBy === "legacy_billed_period_unconfirmed"
             ? projection.blockedBy : AUCTION_ELIGIBILITY_REASONS.noCurrentTariff;
         } else if (hasCharging && projection) {
-          balanceFields = { balance: projection.projectionBalance, balance_as_of: projection.asOf };
+          balanceFields = { balance: projection.projectionBalance, balance_as_of: projection.asOf, balance_snapshot: projection.projectionBalance };
         }
       } catch (error) {
         if (error instanceof AuctionError && error.reason === "as_of_in_past") {
