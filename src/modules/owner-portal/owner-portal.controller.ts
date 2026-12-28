@@ -84,7 +84,7 @@ export class OwnerPortalController {
           body: { data: { found: true, process: result.process, session: result.session } },
         };
       case "not_found":
-        // RESPOSTA UNIFORME: não-encontrado × Renavam-errado × não-autorizado → constante IDÊNTICA.
+        // RESPOSTA UNIFORME: não-encontrado × documento incorreto × não-autorizado → constante IDÊNTICA.
         return { status: 200, body: { data: { found: false, process: null, session: null } } };
       case "rate_limited":
         return {

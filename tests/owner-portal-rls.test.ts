@@ -13,31 +13,33 @@ if (!connectionString) {
     skip: "Set DATABASE_URL, start PostgreSQL and run migrations to execute this test.",
   });
 } else {
-  test("binding tenant A NUNCA lê o processo de B; lê o próprio; toda tentativa vira 1 linha no PortalAccessLog", async () => {
+  test("T-14: binding tenant A NUNCA lê o processo de B; lê o próprio; toda tentativa vira 1 linha no PortalAccessLog", async () => {
     const { client, buildService } = await bootstrap(connectionString);
     const suffix = uniq();
     const ctxA = await seedTenant(client, `A-${suffix}`);
     const ctxB = await seedTenant(client, `B-${suffix}`);
     const plate = "XYZ1A11";
-    const renavam = "98765432100";
+    const ownerDocument = "52998224725";
+    const otherDocument = "11222333000";
     try {
-      // MESMA placa+Renavam em A e B, com entered_at distinto (para distinguir qual linha foi lida).
-      await insertProcess(client, ctxA, { plate, renavam, enteredAt: new Date("2026-05-01T10:00:00.000Z") });
-      await insertProcess(client, ctxB, { plate, renavam, enteredAt: new Date("2026-09-09T09:00:00.000Z") });
+      // Mesma placa e documento, com data de entrada e iniciais distintas.
+      await insertProcess(client, ctxA, { plate, ownerDocument, ownerName: "Pessoa Exemplo", enteredAt: new Date("2026-05-01T10:00:00.000Z") });
+      await insertProcess(client, ctxB, { plate, ownerDocument, ownerName: "Outro Cadastro", enteredAt: new Date("2026-09-09T09:00:00.000Z") });
       // Processo só em B, placa distinta — o portal de A não pode enxergá-lo.
-      await insertProcess(client, ctxB, { plate: "BON1B11", renavam: "11111111111", enteredAt: new Date() });
+      await insertProcess(client, ctxB, { plate: "BON1B11", ownerDocument: otherDocument, ownerName: "Outro Processo", enteredAt: new Date() });
 
       const { service, accessLog } = buildService(ctxA.tenantId);
 
       // (1) A-bound lê o PRÓPRIO processo (entered_at de A), nunca o de B.
-      const found = await runLookup(service, { plate, renavam });
+      const found = await runLookup(service, { plate, ownerDocument });
       assert.equal(found.kind, "found");
       if (found.kind === "found") {
+        assert.equal(found.process.ownerNameMasked, "P. E.");
         assert.equal(found.process.enteredAt, "2026-05-01T10:00:00.000Z", "leu o processo de A (não o de B)");
       }
 
       // (2) Placa que só existe em B → NOT_FOUND para o portal de A (RLS esconde B por completo).
-      const miss = await runLookup(service, { plate: "BON1B11", renavam: "11111111111" });
+      const miss = await runLookup(service, { plate: "BON1B11", ownerDocument: otherDocument });
       assert.equal(miss.kind, "not_found");
 
       // (3) PortalAccessLog: as tentativas viraram linhas sob o tenant A (RLS), sem PII crua.
@@ -46,7 +48,7 @@ if (!connectionString) {
       assert.ok(rows.every((r) => r.tenant_id === ctxA.tenantId), "toda linha é do tenant A");
       const blob = JSON.stringify(rows);
       assert.equal(blob.includes(plate), false, "placa crua não persiste");
-      assert.equal(blob.includes(renavam), false, "Renavam cru não persiste");
+      assert.equal(blob.includes(ownerDocument), false, "documento cru não persiste");
       assert.ok(
         rows.filter((r) => r.process_id).every((r) => r.outcome === "FOUND"),
         "process_id só em FOUND (CHECK)",
@@ -78,6 +80,8 @@ async function bootstrap(connection: string) {
   const [{ PrismaPg }, { PrismaClient }] = await Promise.all([import("@prisma/adapter-pg"), import("@prisma/client")]);
   const { RlsPrismaImpoundRepository } = await import("../src/modules/impound/impound-prisma.repository.js");
   const { ImpoundService } = await import("../src/modules/impound/impound.service.js");
+  const { RlsPrismaPartyRepository } = await import("../src/modules/parties/party-prisma.repository.js");
+  const { RlsPrismaProcessPartyRoleRepository } = await import("../src/modules/parties/process-party-prisma.repository.js");
   const { PrismaPortalAccessLogRepository } = await import("../src/modules/portal-shared/index.js");
   const { OwnerPortalService } = await import("../src/modules/owner-portal/owner-portal.service.js");
   const { AntiAbuse, InMemoryChallengeStore } = await import("../src/modules/portal-shared/index.js");
@@ -88,7 +92,9 @@ async function bootstrap(connection: string) {
     const service = new OwnerPortalService({
       tenantId,
       impound,
-      // stubs — o teste foca no isolamento do read de custódia + no log (a fronteira cross-tenant é o impound).
+      parties: new RlsPrismaPartyRepository(client),
+      ownerRoles: new RlsPrismaProcessPartyRoleRepository(client),
+      // Stubs para os detalhes públicos que não participam da identificação do proprietário.
       charge: {
         getPublicSummary: async () => ({ totalDueCents: 0, currency: "BRL" }),
         getPublicItemizedSummary: async () => ({ currency: "BRL", items: [], capReached: false, totalDueCents: 0 }),
@@ -141,23 +147,51 @@ async function seedTenant(client: BootstrapClient, suffix: string): Promise<Tena
 async function insertProcess(
   client: BootstrapClient,
   ctx: TenantCtx,
-  input: { plate: string; renavam: string; enteredAt: Date },
+  input: { plate: string; ownerDocument: string; ownerName: string; enteredAt: Date },
 ): Promise<void> {
   const { withTenantRls } = await import("../src/database/rls.js");
-  await withTenantRls(client, ctx.tenantId, (tx) =>
-    tx.$executeRaw`
+  await withTenantRls(client, ctx.tenantId, async (tx) => {
+    const [process] = await tx.$queryRaw<Array<{ id: string }>>`
       INSERT INTO impound_processes
         (tenant_id, vehicle_plate, vehicle_renavam, vehicle_unidentified, profile_id, status, origin_authority, entered_at)
       VALUES
-        (${ctx.tenantId}::uuid, ${input.plate}, ${input.renavam}, false, ${ctx.profileId}::uuid, 'ACTIVE_CUSTODY', 'Órgão de Teste', ${input.enteredAt})
-    `,
-  );
+        (${ctx.tenantId}::uuid, ${input.plate}, '98765432100', false, ${ctx.profileId}::uuid, 'ACTIVE_CUSTODY', 'Órgão de Teste', ${input.enteredAt})
+      RETURNING id
+    `;
+    const party = await tx.party.create({
+      data: {
+        tenant_id: ctx.tenantId,
+        kind: "PERSON",
+        display_name: input.ownerName,
+        document_type: "CPF",
+        document_key: input.ownerDocument,
+        identity_confidence: "CONFIRMED",
+      },
+    });
+    await tx.processPartyRole.create({
+      data: {
+        tenant_id: ctx.tenantId,
+        process_id: process.id,
+        party_id: party.id,
+        role: "OWNER",
+        source: "manual",
+        snapshot: {
+          displayName: "Nome Histórico",
+          documentType: "CPF",
+          documentKey: input.ownerDocument,
+          documents: [],
+          contacts: [],
+          recordedAt: new Date().toISOString(),
+        },
+      },
+    });
+  });
 }
 
 // Executa 1 lookup completo (emite desafio no store do serviço, resolve, chama lookup).
 async function runLookup(
   service: import("../src/modules/owner-portal/owner-portal.service.js").OwnerPortalService,
-  input: { plate: string; renavam: string },
+  input: { plate: string; ownerDocument: string },
 ) {
   const { solveChallenge } = await import("../src/modules/portal-shared/index.js");
   const issued = await service.challenge({ ip: "203.0.113.7" });
@@ -169,8 +203,13 @@ async function runLookup(
   return service.lookup({ ...input, challengeId: challenge.challengeId, solution, ip: "203.0.113.7" });
 }
 
-// Teardown FK-safe: portal_access_logs (trigger append-only → replica) → impound_processes → jurisdiction_profiles → tenant.
+// Teardown FK-safe: portal_access_logs → papéis e pessoas → impound_processes → jurisdiction_profiles → tenant.
 async function teardown(client: BootstrapClient, tenantId: string): Promise<void> {
+  const { withTenantRls } = await import("../src/database/rls.js");
+  await withTenantRls(client, tenantId, async (tx) => {
+    await tx.processPartyRole.deleteMany({ where: { tenant_id: tenantId } });
+    await tx.party.deleteMany({ where: { tenant_id: tenantId } });
+  });
   await client.$transaction(async (tx) => {
     await tx.$executeRawUnsafe("SET LOCAL session_replication_role = 'replica'");
     await tx.$executeRawUnsafe(`DELETE FROM portal_access_logs WHERE tenant_id = '${tenantId}'::uuid`);
