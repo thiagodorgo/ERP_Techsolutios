@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 1,
+  "id": "zzzzz-b-leg-m05-10-payouts-screen-rbac",
+  "reason": "Tela Repasse (B-LEG-M05-10, F1): a chave da tela nasce para os quatro perfis de organização que já leem o repasse (payouts:read); super_admin e platform_admin ficam sem ela.",
+  "decisionRef": "decisoes-dono.md:1186",
+  "operations": [
+    { "kind": "catalog-only", "key": "screen:finance.payouts", "after": "screen:patios.yardPayoutRules" },
+    { "kind": "grant", "role": "tenant_admin", "permission": "screen:finance.payouts", "after": "screen:patios.yardPayoutRules" },
+    { "kind": "grant", "role": "manager", "permission": "screen:finance.payouts", "after": "payouts:read" },
+    { "kind": "grant", "role": "finance", "permission": "screen:finance.payouts", "after": "screen:patios.yardPayoutRules" },
+    { "kind": "grant", "role": "auditor", "permission": "screen:finance.payouts", "after": "payouts:read" }
+  ]
+}

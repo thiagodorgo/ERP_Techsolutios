@@ -140,6 +140,7 @@ test("B-LEG-M05-10 (F1): o livro só conta o que foi pago, com organização e p
   assert.deepEqual([await totals("to_pay"), await totals("settled"), await totals("retained"), await totals("month_fees"), await totals("month_taxes")], [1, 0, 3, 0, 3]);
   assert.equal(await totals("retained", { yardId: south }), 1);
   assert.equal(await totals(undefined, { plate: "C1D" }), 3);
+  assert.deepEqual([await totals(undefined, { month: "2026-06" }), await totals(undefined, { month: "2026-07" })], [1, 3], "o mês é o do pátio");
 
   const summary = await reader.summary(whole, now);
   assert.deepEqual([summary.toPay, summary.settled, summary.retained], [{ amount: "46.50", count: 1 }, { amount: "0.00", count: 0 }, { amount: "139.50", count: 3 }]);

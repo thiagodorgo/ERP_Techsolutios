@@ -92,7 +92,8 @@ export class RlsPrismaPayoutLedgerReader implements PayoutLedgerReader {
       WHERE ${OPEN_PART}
         ${filter.view ? VIEW_SQL[filter.view] : Prisma.empty}
         ${filter.yardId ? Prisma.sql`AND paid."yard_id" = ${filter.yardId}::uuid` : Prisma.empty}
-        ${filter.plate ? Prisma.sql`AND strpos(upper(regexp_replace(COALESCE(paid."vehicle_plate", ''), '[^A-Za-z0-9]', '', 'g')), ${filter.plate}) > 0` : Prisma.empty}`;
+        ${filter.plate ? Prisma.sql`AND strpos(upper(regexp_replace(COALESCE(paid."vehicle_plate", ''), '[^A-Za-z0-9]', '', 'g')), ${filter.plate}) > 0` : Prisma.empty}
+        ${filter.month ? Prisma.sql`AND to_char(paid."month", 'YYYY-MM') = ${filter.month}` : Prisma.empty}`;
     return withTenantRls(this.client, reach.tenantId, async (tx) => {
       const [count] = await tx.$queryRaw<{ total: number }[]>(Prisma.sql`SELECT count(*)::int AS "total" ${from}`);
       const rows = await tx.$queryRaw<RowRecord[]>(Prisma.sql`

@@ -85,14 +85,16 @@ function positiveInteger(value: unknown, fallback: number, max: number): number 
 }
 
 export function parseLedgerQuery(query: unknown): PayoutLedgerFilter {
-  const value = validatedObject(query, ["view", "yardId", "plate", "page", "pageSize"]);
+  const value = validatedObject(query, ["view", "yardId", "plate", "month", "page", "pageSize"]);
   const view = optionalText(value.view);
   if (view !== undefined && !(PAYOUT_LEDGER_VIEWS as readonly string[]).includes(view)) return invalid();
   const yardId = optionalText(value.yardId);
   if (yardId !== undefined && !UUID.test(yardId)) return invalid();
   const plate = optionalText(value.plate)?.toUpperCase().replace(/[^A-Z0-9]/g, "");
   if (plate !== undefined && (plate.length === 0 || plate.length > 10)) return invalid();
-  return { view: view as PayoutLedgerView | undefined, yardId, plate, page: positiveInteger(value.page, 1, 100_000), pageSize: positiveInteger(value.pageSize, 25, 100) };
+  const month = optionalText(value.month);
+  if (month !== undefined && !/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) return invalid();
+  return { view: view as PayoutLedgerView | undefined, yardId, plate, month, page: positiveInteger(value.page, 1, 100_000), pageSize: positiveInteger(value.pageSize, 25, 100) };
 }
 
 /** Identificador fora do formato responde como repasse inexistente. */

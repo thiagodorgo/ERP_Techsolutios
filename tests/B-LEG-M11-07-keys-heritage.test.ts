@@ -111,7 +111,7 @@ const NOTICE_EDICT_TENANT_ONLY: readonly string[] = ["impound:notice_edict"];
 const AUTHORITY_REMOVALS_TENANT_ONLY: readonly string[] = ["authority_removals:read", "authority_removals:receive"];
 // B-LEG-M05-01 (decisoes-dono.md:1186, RBAC_MATRIX.md) — repasse do pátio: dos três administradores, só tenant_admin.
 // B-LEG-M05-05 (decisoes-dono.md:1217) — a mesma regra em decidir a pendência de repasse.
-const PAYOUTS_TENANT_ONLY: readonly string[] = ["payouts:read", "payouts:manage_rules", "payouts:reconcile", "screen:patios.yardPayoutRules"];
+const PAYOUTS_TENANT_ONLY: readonly string[] = ["payouts:read", "payouts:manage_rules", "payouts:reconcile", "screen:patios.yardPayoutRules", "screen:finance.payouts"];
 
 const expectedSuperAdmin = withoutFleetScreens(
   withoutBlocked([...catalog()]).filter(

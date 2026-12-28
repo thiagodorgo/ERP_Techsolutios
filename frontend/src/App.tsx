@@ -150,6 +150,7 @@ const FiscalDocumentsPage = lazy(() => import("./modules/finance/pages/InvoicesP
 const RemuneracoesPage = lazy(() => import("./modules/finance/commissions/pages/RemuneracoesPage").then((m) => ({ default: m.RemuneracoesPage })));
 const ChequesPage = lazy(() => import("./modules/finance/cheques/ChequesPage").then((m) => ({ default: m.ChequesPage })));
 const FechamentoPage = lazy(() => import("./modules/finance/period-closes/FechamentoPage").then((m) => ({ default: m.FechamentoPage })));
+const PayoutsPage = lazy(() => import("./modules/finance/payouts/pages/PayoutsPage").then((m) => ({ default: m.PayoutsPage })));
 const FiscalConfigurationPage = lazy(() => import("./modules/finance/fiscal-configuration/pages/FiscalConfigurationPage"));
 const MySubscriptionPage = lazy(() => import("./modules/settings/subscription/MySubscriptionPage").then((m) => ({ default: m.MySubscriptionPage })));
 const LegacyArchivePage = lazy(() => import("./modules/legacy-archive/pages/LegacyArchivePage").then((m) => ({ default: m.LegacyArchivePage })));
@@ -1038,6 +1039,17 @@ export function App() {
               element={
                 <PermissionGuard permissions={["financial_period:read"]}>
                   <FechamentoPage />
+                </PermissionGuard>
+              }
+            />
+            {/* B-LEG-M05-10 (F1) — Repasse: a leitura dos repasses e a chave da tela; o servidor recorta os pátios. */}
+            <Route
+              path="/finance/repasses"
+              element={
+                <PermissionGuard permissions={["payouts:read"]}>
+                  <PermissionGuard permissions={["screen:finance.payouts"]}>
+                    <PayoutsPage />
+                  </PermissionGuard>
                 </PermissionGuard>
               }
             />

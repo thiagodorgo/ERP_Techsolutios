@@ -474,6 +474,24 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
     requiredModules: ["finance"],
     tenantOnly: true,
   },
+  // B-LEG-M05-10 (F1) — Repasse: a leitura dos repasses da organização. A chave da tela só nasce por concessão: derivada de
+  // `payouts:read`, tirar a tela de alguém não a tiraria.
+  {
+    id: "finance.payouts",
+    label: "Repasse",
+    description: "Repasses dos pátios: a repassar, repassado, retido, tarifas e impostos.",
+    path: "/finance/repasses",
+    icon: "Split",
+    group: "finance",
+    order: 455,
+    status: "implemented",
+    requiredPermissions: ["payouts:read"],
+    actionPermissions: ["screen:finance.payouts"],
+    requiredScreenPermissions: ["screen:finance.payouts"],
+    requiredModules: ["finance"],
+    tenantOnly: true,
+    relatedEndpoints: ["GET /api/v1/payouts", "GET /api/v1/payouts/summary", "GET /api/v1/payouts/:payoutId"],
+  },
   // B-GRUPO-GESTOR-1b — Painel do grupo (`/group`), só de leitura. A porta REAL é a marca de gestor do grupo, conferida
   // no servidor pelo `/group-panel/*` (403 `not_group_manager` sem ela); aqui o item usa o mesmo gate do `PermissionGuard`
   // da rota no App.tsx (`financial_entries:read`) e o módulo da classe do Painel em `route-modules.ts` (`finance`). SEM

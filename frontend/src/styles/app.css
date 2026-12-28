@@ -10304,3 +10304,8 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
   .baixa-agrupada .ui-alert--warning { flex-direction: column; gap: var(--space-4); }
   .baixa-agrupada__acoes { flex-wrap: wrap; }
 }
+
+/* Repasse: situação na altura do texto (a linha densa usa line-height 40px), as quatro barras do mês com a mesma largura e as 12 colunas legíveis. */
+[data-screen="payouts"] .ui-chip { line-height: 1.2; }
+[data-screen="payouts"] .ui-column-bars__bar { width: 18%; max-width: 20px; }
+[data-screen="payouts"] .process-report-table > .pat-ab-table { min-width: 1060px; }

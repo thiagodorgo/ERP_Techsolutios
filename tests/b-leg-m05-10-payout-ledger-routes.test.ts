@@ -43,13 +43,13 @@ test("B-LEG-M05-10 (F1): a organização vem da sessão e quem é de um pátio s
   for (const [scopes, yardIds] of [[[{ scopeType: "YARD", resourceId: yardId }], [yardId]], [[{ scopeType: "ORGANIZATION" }], undefined], [[], []]] as [Scope[], string[] | undefined][]) {
     const h = await setup(scopes);
     try {
-      const list = await h.get("finance", `?view=retained&yardId=${other}&plate=abc-1d23&page=2&pageSize=10`);
+      const list = await h.get("finance", `?view=retained&yardId=${other}&plate=abc-1d23&month=2026-07&page=2&pageSize=10`);
       assert.deepEqual([list.status, list.body], [200, { items: [], page: 2, pageSize: 10, total: 0 }]);
       assert.equal((await h.get("finance", "/summary")).status, 200);
       assert.equal((await h.get("finance", `/${randomUUID()}`)).status, 404);
       assert.equal(h.reads.length, 3);
       for (const { reach } of h.reads) assert.deepEqual([reach.tenantId, reach.yardIds], [h.tenantId, yardIds]);
-      assert.deepEqual(h.reads[0]!.filter, { view: "retained", yardId: other, plate: "ABC1D23", page: 2, pageSize: 10 });
+      assert.deepEqual(h.reads[0]!.filter, { view: "retained", yardId: other, plate: "ABC1D23", month: "2026-07", page: 2, pageSize: 10 });
     } finally { await h.close(); }
   }
 });
@@ -59,6 +59,8 @@ test("B-LEG-M05-10 (F1): papel sem a permissão e identidade de plataforma são 
   try {
     for (const path of ["", "/summary", `/${randomUUID()}`]) {
       for (const role of ["operator", "field_technician", "inventory", "super_admin", "platform_admin"]) assert.equal((await h.get(role, path)).status, 403, `${role} ${path}`);
+      // A recusa da plataforma é pela identidade, não só pela falta da permissão: conceder a chave por engano não abre a leitura.
+      for (const role of ["super_admin", "platform_admin"]) assert.equal((await h.get(role, path)).body.error.reason, "platform_identity_forbidden", `${role} ${path}`);
     }
     assert.equal(h.reads.length, 0);
     for (const role of ["tenant_admin", "finance", "manager", "auditor"]) assert.equal((await h.get(role, "/summary")).status, 200, role);
@@ -68,7 +70,7 @@ test("B-LEG-M05-10 (F1): papel sem a permissão e identidade de plataforma são 
 test("B-LEG-M05-10 (F1): filtro desconhecido ou fora do formato é recusado, nunca ignorado", async () => {
   const h = await setup([{ scopeType: "ORGANIZATION" }]);
   try {
-    for (const query of ["view=tudo", "yardId=1", "plate=---", "page=0", "pageSize=101", `tenantId=${randomUUID()}`]) assert.equal((await h.get("finance", `?${query}`)).status, 422, query);
+    for (const query of ["view=tudo", "yardId=1", "plate=---", "month=2026-13", "page=0", "pageSize=101", `tenantId=${randomUUID()}`]) assert.equal((await h.get("finance", `?${query}`)).status, 422, query);
     assert.equal((await h.get("finance", "/summary?view=retained")).status, 422);
     assert.equal((await h.get("finance", "/nao-e-um-id")).status, 404);
     assert.equal(h.reads.length, 0);

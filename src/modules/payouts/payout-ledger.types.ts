@@ -11,6 +11,8 @@ export type PayoutLedgerFilter = {
   readonly yardId?: string;
   /** Placa, já em maiúsculas e só com letras e números. */
   readonly plate?: string;
+  /** Mês do pagamento no fuso do pátio, `AAAA-MM`. */
+  readonly month?: string;
   readonly page: number;
   readonly pageSize: number;
 };

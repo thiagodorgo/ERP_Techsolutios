@@ -60,7 +60,7 @@ Baseline authorization matrix for the ERP Techsolutions multi-tenant SaaS ERP. T
 | Payout rules (yard) | none | full | read | none | full | none | none | read | none |
 | Payout issue decision (M05_E07) | none | with M14 authorization | none | none | with M14 authorization | none | none | none | none |
 
-Para regras de repasse, `super_admin` e `platform_admin` não recebem `payouts:read` nem `payouts:manage_rules`. A seção "Repasse do pátio" da ficha do pátio usa a chave própria `screen:patios.yardPayoutRules`, só de `tenant_admin` e `finance`: `manager` e `auditor` consultam o repasse sem ver a seção.
+Para regras de repasse, `super_admin` e `platform_admin` não recebem `payouts:read` nem `payouts:manage_rules`. A seção "Repasse do pátio" da ficha do pátio usa a chave própria `screen:patios.yardPayoutRules`, só de `tenant_admin` e `finance`: `manager` e `auditor` consultam o repasse sem ver a seção. A tela Repasse (Financeiro, B-LEG-M05-10) usa `screen:finance.payouts`, que nasce para os quatro perfis que já têm `payouts:read` (`tenant_admin`, `finance`, `manager` e `auditor`) e fica bloqueada para `super_admin` e `platform_admin`. Sozinha não abre dado: a leitura exige `payouts:read`, só lê, e o servidor recorta os pátios da pessoa.
 
 Apenas `tenant_admin` e `finance` recebem `payouts:reconcile`, conforme `PP-R3-M0510-RECONCILE-ADMIN`. `super_admin` e `platform_admin` ficam sem a chave. Decidir M05_E01, M05_E02, M05_E03, M05_E05, M05_E06 ou M05_E07 exige também `legacy_import:read`, `legacy_import:read_holds` e `legacy_import:hold_resolve`. A decisão de M05_E02 continua suspensa até D10. M05_E07 exige ainda um perfil de repasse válido no pátio. M05_E04 segue o fluxo geral do M14.
 
