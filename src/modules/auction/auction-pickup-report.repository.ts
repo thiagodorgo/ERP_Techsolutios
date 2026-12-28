@@ -1,6 +1,6 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
 
-import { withTenantRls } from "../../database/rls.js";
+import { setTenantRlsContext, withTenantRls } from "../../database/rls.js";
 import type { BranchRepository } from "../branches/branch.repository.js";
 import type { EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
 import type { FiscalDocumentRepository } from "../fiscal/fiscal-document.repository.js";
@@ -14,7 +14,10 @@ import type { AuctionPickupReportFilters, AuctionPickupReportPage, AuctionPickup
 import { normalizePickupPlate } from "./auction-pickup-report.validators.js";
 import { canReadPickupProcess, pickupScopeSql } from "./auction-pickup-scope.js";
 
+type ReadPickupPages<T> = (page: (limit: number, offset: number) => Promise<AuctionPickupReportPage>) => Promise<T>;
+
 export interface AuctionPickupReportRepository {
+  withExportPages<T>(tenantId: string, scope: EffectiveUserAccessScope, filters: AuctionPickupReportFilters, read: ReadPickupPages<T>): Promise<T>;
   list(tenantId: string, scope: EffectiveUserAccessScope, filters: AuctionPickupReportFilters): Promise<AuctionPickupReportPage>;
 }
 
@@ -43,20 +46,38 @@ export class PrismaAuctionPickupReportRepository implements AuctionPickupReportR
   list(tenantId: string, scope: EffectiveUserAccessScope, filters: AuctionPickupReportFilters): Promise<AuctionPickupReportPage> {
     return withTenantRls(this.client, tenantId, async (tx) => {
       if (filters.source === "legacy") {
-        const { rows, pendingReviewCount } = await listHistoricalPickups(tx, tenantId, scope, filters, this.historicalCutoverDate);
-        return {
-          total: rows.length,
-          summary: { exactTotal: null, pendingReviewCount },
-          items: rows.sort((left, right) => comparePickupRows(left, right, filters))
-            .slice(filters.offset, filters.offset + filters.limit),
-        };
+        return slicePickupPage(await this.listLegacySelection(tx, tenantId, scope, filters), filters);
       }
+      return this.listCurrentPage(tx, tenantId, scope, filters);
+    });
+  }
 
-      const scopePredicate = pickupScopeSql(scope);
-      const sortDirection = filters.order === "asc" ? Prisma.sql`ASC` : Prisma.sql`DESC`;
-      const order = Prisma.sql`${SQL_SORT_COLUMN[filters.sort]} ${sortDirection} NULLS LAST, page.id ASC`;
+  async withExportPages<T>(tenantId: string, scope: EffectiveUserAccessScope, filters: AuctionPickupReportFilters, read: ReadPickupPages<T>): Promise<T> {
+    return this.client.$transaction(async (tx) => {
+      await setTenantRlsContext(tx, tenantId);
+      if (filters.source === "legacy") {
+        const selection = await this.listLegacySelection(tx, tenantId, scope, filters);
+        return read(async (limit, offset) => slicePickupPage(selection, { limit, offset }));
+      }
+      return read((limit, offset) => this.listCurrentPage(tx, tenantId, scope, { ...filters, limit, offset }));
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead, timeout: 60_000 });
+  }
 
-      const rows = await tx.$queryRaw<SqlRow[]>`
+  private async listLegacySelection(tx: Prisma.TransactionClient, tenantId: string, scope: EffectiveUserAccessScope, filters: AuctionPickupReportFilters): Promise<AuctionPickupReportPage> {
+    const { rows, pendingReviewCount } = await listHistoricalPickups(tx, tenantId, scope, filters, this.historicalCutoverDate);
+    return {
+      total: rows.length,
+      summary: { exactTotal: null, pendingReviewCount },
+      items: rows.sort((left, right) => comparePickupRows(left, right, filters)),
+    };
+  }
+
+  private async listCurrentPage(tx: Prisma.TransactionClient, tenantId: string, scope: EffectiveUserAccessScope, filters: AuctionPickupReportFilters): Promise<AuctionPickupReportPage> {
+    const scopePredicate = pickupScopeSql(scope);
+    const sortDirection = filters.order === "asc" ? Prisma.sql`ASC` : Prisma.sql`DESC`;
+    const order = Prisma.sql`${SQL_SORT_COLUMN[filters.sort]} ${sortDirection} NULLS LAST, page.id ASC`;
+
+    const rows = await tx.$queryRaw<SqlRow[]>`
         WITH requested_yards AS (
           SELECT y.id, y.branch_id
           FROM yards y
@@ -155,18 +176,17 @@ export class PrismaAuctionPickupReportRepository implements AuctionPickupReportR
         LEFT JOIN auction_attempts lot
           ON lot.tenant_id = a.tenant_id AND lot.process_id = a.process_id AND lot.round_number = a.sold_round AND lot.outcome = 'SOLD'
         ORDER BY ${order}
-      `;
+    `;
 
-      if (!rows[0].allowed) throw pickupFilterNotFound();
-      return {
-        total: Number(rows[0].total),
-        summary: { exactTotal: rows[0].exact_total?.toFixed(2) ?? null },
-        items: rows.filter((row) => row.id !== null).map(({ allowed, total, exact_total, dfeType, dfeNumber, dfeIssuedAt, dfeStatus, ...row }) => ({
-          ...row,
-          dfe: dfeType && dfeStatus ? { type: dfeType, number: dfeNumber, issuedAt: dfeIssuedAt, status: dfeStatus } : null,
-        })),
-      };
-    });
+    if (!rows[0].allowed) throw pickupFilterNotFound();
+    return {
+      total: Number(rows[0].total),
+      summary: { exactTotal: rows[0].exact_total?.toFixed(2) ?? null },
+      items: rows.filter((row) => row.id !== null).map(({ allowed, total, exact_total, dfeType, dfeNumber, dfeIssuedAt, dfeStatus, ...row }) => ({
+        ...row,
+        dfe: dfeType && dfeStatus ? { type: dfeType, number: dfeNumber, issuedAt: dfeIssuedAt, status: dfeStatus } : null,
+      })),
+    };
   }
 }
 
@@ -180,6 +200,15 @@ export class MemoryAuctionPickupReportRepository implements AuctionPickupReportR
   ) {}
 
   async list(tenantId: string, scope: EffectiveUserAccessScope, filters: AuctionPickupReportFilters): Promise<AuctionPickupReportPage> {
+    return slicePickupPage(await this.listSelection(tenantId, scope, filters), filters);
+  }
+
+  async withExportPages<T>(tenantId: string, scope: EffectiveUserAccessScope, filters: AuctionPickupReportFilters, read: ReadPickupPages<T>): Promise<T> {
+    const selection = await this.listSelection(tenantId, scope, filters);
+    return read(async (limit, offset) => slicePickupPage(selection, { limit, offset }));
+  }
+
+  private async listSelection(tenantId: string, scope: EffectiveUserAccessScope, filters: AuctionPickupReportFilters): Promise<AuctionPickupReportPage> {
     if (filters.source === "legacy") {
       throw new AuctionError(503, "SERVICE_UNAVAILABLE", "legacy_pickup_report_unavailable", "Acervo histórico indisponível.");
     }
@@ -246,9 +275,13 @@ export class MemoryAuctionPickupReportRepository implements AuctionPickupReportR
     return {
       total: rows.length,
       summary: { exactTotal },
-      items: rows.sort((left, right) => comparePickupRows(left, right, filters)).slice(filters.offset, filters.offset + filters.limit),
+      items: rows.sort((left, right) => comparePickupRows(left, right, filters)),
     };
   }
+}
+
+function slicePickupPage(selection: AuctionPickupReportPage, { limit, offset }: Pick<AuctionPickupReportFilters, "limit" | "offset">): AuctionPickupReportPage {
+  return { ...selection, items: selection.items.slice(offset, offset + limit) };
 }
 
 function comparePickupRows(left: AuctionPickupReportRow, right: AuctionPickupReportRow, filters: AuctionPickupReportFilters): number {
