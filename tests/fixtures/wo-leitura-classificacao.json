@@ -63,6 +63,9 @@
   "GET /api/v1/authority-removals/:callId/photos/:photoRef": {
     "classe": "NAO-ALCANCADA"
   },
+  "GET /api/v1/authority-removals/claims": {
+    "classe": "SEM-DADO-DE-OS"
+  },
   "GET /api/v1/authority-removals/preferences": {
     "classe": "NAO-ALCANCADA"
   },

@@ -433,6 +433,10 @@ export function classificar(c3: any, s3: any, snap: Instantaneo | null): Classif
   const IN_PROP = new Set(["OS·07a", "OS·07c-a", "VISTORIA·07c-b", "DESPACHO·07c-b", "EVIDENCIA-OS·07c-b", "VISTORIA·ESCOPO", "DESPACHO·ALVO", "EVIDENCIA-OS·ESCOPO", "OS·SEM-ALCANCE", "LOTE"]);
   const G07A = new Set(["ROTA PATCH /api/v1/work-orders/:workOrderId", "ROTA PATCH /api/v1/work-orders/:workOrderId/status", "PAR /api/v1/mobile/sync/work-order-actions · work_order.status_change"]);
   const R = new Set(["ROTA POST /api/v1/mobile/telemetry", "ROTA POST /api/v1/fuel-logs", "ROTA PATCH /api/v1/fuel-logs/:fuelLogId", "ROTA POST /api/v1/damages", "ROTA POST /api/v1/expense-reports", "ROTA PATCH /api/v1/expense-reports/:reportId", "ROTA POST /api/v1/expense-reports/:reportId/items", "ROTA POST /api/v1/expense-reports/:reportId/items/:itemId/receipt", "ROTA POST /api/v1/impound-processes/:processId/checklist-runs", "ROTA POST /api/v1/impound-processes/:processId/inspection/photos"]); // B-RDV-COMPROVANTE: upload do comprovante — mesma família R (RDV escrito pelo campo). B-LEG-M02-01: vistoria do pátio por capacidade dedicada, tenant/process-scoped. B-LEG-M02-06b: foto da custódia escrita pelo campo, com tenant/processo e impound:inspect validados no serviço.
+  // B-LEG-M09-04c — a tomada do chamado entra em R: escrita do campo por capacidade dedicada (`work_orders:claim`), fora do
+  // caminho `/work-orders/:id`. O serviço recorta por organização, motorista vinculado e pátios dele (fora disso, 404), só
+  // aceita chamado sem despacho ativo e atribui a OS ao próprio ator, nunca a outro (runRemovalClaimUnit).
+  R.add("ROTA POST /api/v1/authority-removals/:callId/claim");
   // B-USERS-ACESSO-SEG (S7): "ROTA POST /api/v1/auth/password" entra em N — o campo alcança (todo usuário troca a
   // PRÓPRIA senha, só com o JWT), e a rota não toca OS, vistoria, despacho nem evidência.
   // B-ASS-08b — o webhook de cobrança entra em N (infra, sem módulo — S7 do plano): router próprio montado sob /api/v1

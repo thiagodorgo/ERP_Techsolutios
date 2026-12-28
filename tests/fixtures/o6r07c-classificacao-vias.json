@@ -363,6 +363,10 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/authority-removals/claims": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/authority-removals/preferences": {
   "classe": "LEITURA",
   "n": 1
@@ -2549,6 +2553,10 @@
  },
  "ROTA POST /api/v1/authority-credentials/:credentialId/suspend": {
   "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/authority-removals/:callId/claim": {
+  "classe": "R",
   "n": 1
  },
  "ROTA POST /api/v1/authority-removals/:callId/merge": {

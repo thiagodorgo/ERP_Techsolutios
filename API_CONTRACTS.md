@@ -855,6 +855,14 @@ Toda OS nasce com um **pátio responsável**: o que atende e responde por ela, m
   - `POST /authority-removals/:callId/receive` (`receive`) aceita `{ expectedUpdatedAt? }` e responde `{ data: Detalhe }`. O aceite cria a OS na mesma transação quando aplicável.
   - `POST /authority-removals/:callId/merge` (`receive`) aceita `{ targetCallId, expectedUpdatedAt?, targetExpectedUpdatedAt? }` e responde `{ data: Detalhe }` do destino.
     - Envie em cada campo de versão opcional o `updatedAt` do detalhe correspondente, em ISO 8601. A comparação ocorre em milissegundos sob a trava. Valor inválido retorna 400. Versão divergente retorna 409 `request_changed` sem escrita nem criação de OS. O alcance continua retornando 404 antes da comparação. No aceite, pedido já recebido retorna 409 `call_already_received` antes da comparação.
+  - `GET /authority-removals/claims` (`work_orders:claim`) `?limit&offset` → `{ data: [{ id, workOrderId, plate, city, state,
+    address, requestedAt }], pagination: { total, limit, offset } }`. Chamados com OS e sem despacho ativo, nos pátios do
+    motorista vinculado à pessoa; sem vínculo ou sem pátio, lista vazia.
+  - `POST /authority-removals/:callId/claim` (`work_orders:claim`) aceita `{ estimatedKm?, estimatedMinutes?,
+    client_action_id? }` e responde `{ data: { callId, workOrderId, dispatchId, acceptedAt, kind } }`, com `kind`
+    `accepted` ou `already_applied` (repetição de quem já tomou). Cria o despacho aceito e atribui a OS na mesma transação.
+    Recusas: 400 `invalid_claim_input`; 403 `driver_not_found`; 404 fora do alcance; 409 `assignment_mode_assign`,
+    `call_already_taken`, `call_cancelled`, `work_order_busy` ou `client_action_already_used`.
   - `GET` e `PUT /authority-removals/preferences` (`read`) `{ alarmSound }`.
   - **Item:** `id`, `plate`, `ownerName` (mascarado para quem não aceita nem tem `parties:read_personal`), `vehicleModel`,
     `vehicleColor`, `status`, `pendingFields` (`owner_name`, `plate`, `vehicle_model`, `vehicle_color`, `yard`, `service`, e

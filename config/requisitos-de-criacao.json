@@ -1980,6 +1980,21 @@
       "falta": null,
       "motivo": "junção e aceite de um pedido do órgão que já existe; a OS do aceite só nasce com proprietário, placa, modelo, cor, pátio e serviço (422 triage_incomplete, provado em tests/b-triagem-aceite-db.test.ts)"
     },
+    "authorityRemovalClaim": {
+      "classe": "INTERNO",
+      "exige": [],
+      "conferidoEm": {
+        "arquivo": "src/modules/authority/authority-removal-queue.service.ts",
+        "funcao": "claim"
+      },
+      "tela": null,
+      "teste": "tests/leg-m09-04c-claim-service.test.ts",
+      "rotas": [
+        "POST /api/v1/authority-removals/:callId/claim"
+      ],
+      "falta": null,
+      "motivo": "tomada de um chamado que já existe e já tem OS, não cadastro: exige motorista ativo vinculado à pessoa e chamado no alcance dele, sem despacho ativo; as estimativas de distância e tempo são opcionais"
+    },
     "auctionSamePersonException": {
       "classe": "INTERNO",
       "exige": [],

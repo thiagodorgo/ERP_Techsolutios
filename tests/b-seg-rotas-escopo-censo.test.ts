@@ -206,7 +206,9 @@ test("SEG-ROTAS C03 · forma por classe, âncora PATIO, NA PLATAFORMA só em cam
     "GET /api/v1/authority-removals/:callId",
     "GET /api/v1/authority-removals/:callId/handoff",
     "GET /api/v1/authority-removals/:callId/options",
+    "GET /api/v1/authority-removals/claims",
     "PATCH /api/v1/authority-removals/:callId/triage",
+    "POST /api/v1/authority-removals/:callId/claim",
     "POST /api/v1/authority-removals/:callId/merge",
     "POST /api/v1/authority-removals/:callId/receive",
   ]) assert.equal(instantaneo[rota]?.escopo, "PATIO", `${rota}: escopo de pátio`);
