@@ -1,5 +1,4 @@
 import type { PrismaClient } from "@prisma/client";
-import { S3Client } from "@aws-sdk/client-s3";
 import { createWriteStream } from "node:fs";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import path from "node:path";
@@ -16,7 +15,8 @@ import { LegacyProcessPhotoGateway } from "../legacy-archive/legacy-process-phot
 import { standardizePhoto } from "../owner-portal/photo-standardizer.js";
 import {
   LocalAuctionLotArtifactStore,
-  S3AuctionLotArtifactStore,
+  createDefaultAuctionLotArtifactStore,
+  matchesAuctionLotArtifact,
   type AuctionLotArtifact,
   type AuctionLotArtifactStore,
 } from "./auction-lot-artifact-store.js";
@@ -174,26 +174,6 @@ async function standardizeLotPhoto(photo: Buffer): Promise<Buffer> {
   })).bytes;
 }
 
-function createDefaultArtifactStore(): AuctionLotArtifactStore {
-  if (env.CHECKLIST_STORAGE_PROVIDER === "s3") {
-    const credentials = env.CHECKLIST_STORAGE_S3_ACCESS_KEY_ID && env.CHECKLIST_STORAGE_S3_SECRET_ACCESS_KEY
-      ? { accessKeyId: env.CHECKLIST_STORAGE_S3_ACCESS_KEY_ID, secretAccessKey: env.CHECKLIST_STORAGE_S3_SECRET_ACCESS_KEY }
-      : undefined;
-    const client = new S3Client({
-      region: env.CHECKLIST_STORAGE_S3_REGION,
-      endpoint: env.CHECKLIST_STORAGE_S3_ENDPOINT || undefined,
-      forcePathStyle: env.CHECKLIST_STORAGE_S3_FORCE_PATH_STYLE,
-      credentials,
-    });
-    return new S3AuctionLotArtifactStore(
-      client,
-      env.CHECKLIST_STORAGE_S3_BUCKET,
-      `${env.CHECKLIST_STORAGE_S3_PREFIX}/${env.AUCTION_LOT_ARTIFACT_PREFIX}`,
-    );
-  }
-  return new LocalAuctionLotArtifactStore(path.resolve(env.CHECKLIST_STORAGE_LOCAL_DIR, env.AUCTION_LOT_ARTIFACT_PREFIX));
-}
-
 class LotPrepareScopeChanged extends Error {
   constructor() {
     super("lot_prepare_scope_changed");
@@ -230,7 +210,7 @@ export function createAuctionLotDispatchPrepareJobHandler(dependencies?: {
     try {
       const { version, snapshot } = await loadPrepareSnapshot(client, tenantId, dispatchId, accessScopes);
       failureReason = "lot_prepare_artifact_failed";
-      const store = dependencies?.store ?? createDefaultArtifactStore();
+      const store = dependencies?.store ?? createDefaultAuctionLotArtifactStore();
       if (env.NODE_ENV === "production") await store.assertPermanentRetention({ prefix: tenantId });
       await writePreparedArtifact(client, store, tenantId, dispatchId, version, snapshot);
     } catch (error) {
@@ -280,7 +260,7 @@ async function writePreparedArtifact(
         artifact = await store.replaceUnpublished(input);
       }
       if (!artifact) throw new Error("artifact_verification_failed");
-      const { sha256, bytes } = artifact.persisted ?? input;
+      const { sha256, bytes } = input;
       await assertPreparedArtifact(store, { tenantId, ref: artifact.ref }, bytes);
       const changed = await tx.$executeRaw`
         UPDATE auction_lot_dispatches
@@ -296,6 +276,7 @@ async function writePreparedArtifact(
 
 type SendRow = {
   dispatch_id: string; recipient_email: string; artifact_ref: string; attempt_id: string;
+  artifact_sha256: string | null; artifact_bytes: bigint | null;
   sender_email: string; cc_emails: string[]; subject: string;
   download_id: string; download_hash: string; download_expires_at: Date;
   confirm_id: string; confirm_hash: string; confirm_expires_at: Date;
@@ -305,7 +286,7 @@ type SendRow = {
 async function loadSend(client: PrismaClient, tenantId: string, attemptId: string): Promise<SendRow | null> {
   return withTenantRls(client, tenantId, async (tx) => {
     const rows = await tx.$queryRaw<SendRow[]>`
-      SELECT d.id::text AS dispatch_id,d.recipient_email,d.artifact_ref,a.id::text AS attempt_id,
+      SELECT d.id::text AS dispatch_id,d.recipient_email,d.artifact_ref,d.artifact_sha256,d.artifact_bytes,a.id::text AS attempt_id,
              a.sender_email,a.cc_emails,a.subject,
              dt.id::text AS download_id,dt.token_hash AS download_hash,dt.expires_at AS download_expires_at,
              ct.id::text AS confirm_id,ct.token_hash AS confirm_hash,ct.expires_at AS confirm_expires_at,
@@ -415,6 +396,7 @@ async function markOutcome(
 export function createAuctionLotDispatchSendJobHandler(dependencies?: {
   client: PrismaClient;
   mailer: { send(message: ReturnType<typeof buildLotMail>): Promise<{ messageId: string }> };
+  store?: Pick<AuctionLotArtifactStore, "open">;
   reserveDelivery?: (tenantId: string, outboxId: string, dispatchId: string, attemptId: string) => Promise<boolean>;
 }) {
   return async (payload: JobPayload, job: JobEnvelope): Promise<void> => {
@@ -435,6 +417,11 @@ export function createAuctionLotDispatchSendJobHandler(dependencies?: {
     let accepted: { messageId: string };
     try {
       const links = await loadRetryLinks(prisma, tenantId, row, (env.PORTAL_CORS_ORIGINS[0] ?? "").replace(/\/$/, ""));
+      const store = dependencies.store ?? createDefaultAuctionLotArtifactStore();
+      const expected = { sha256: row.artifact_sha256 ?? "", bytes: Number(row.artifact_bytes) };
+      if (!await matchesAuctionLotArtifact(store, { tenantId, ref: row.artifact_ref }, expected)) {
+        throw new Error("artifact_verification_failed");
+      }
       const message = buildLotMail({
         from: row.sender_email, to: row.recipient_email, cc: row.cc_emails, subject: row.subject,
         text: `O lote está disponível por 7 dias.\nDownload: ${links.base}/portal/v1/auctioneer/links/${links.download}\nConfirmação: ${links.base}/portal/v1/auctioneer/links/${links.confirm}`,

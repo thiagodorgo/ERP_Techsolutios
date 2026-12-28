@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import { Readable } from "node:stream";
 import test from "node:test";
 
 import { withTenantRls } from "../src/database/rls.js";
+import type { AuctionLotArtifactStore } from "../src/modules/auction/auction-lot-artifact-store.js";
 import {
   AUCTION_LOT_OUTBOX_LEASE_MS,
   createAuctionLotOutboxConsumer,
@@ -47,31 +49,30 @@ test("T-P10 · fila: preparo e envio uma vez, com retomada após o efeito persis
     // O driver trunca microssegundos ao converter o carimbo do produtor em Date.
     let now = new Date(original.created_at.getTime() + 1);
     let writes = 0;
-    let bytes = 0;
+    let content = Buffer.alloc(0);
     const writing = deferred();
     const release = deferred();
-    const prepare = createAuctionLotDispatchPrepareJobHandler({
-      client,
-      store: {
-        retention: "permanent",
-        async put(input) {
-          writes += 1;
-          bytes = input.bytes;
-          writing.resolve();
-          await release.promise;
-          return { ref: `${input.dispatchId}/v${input.version}.zip` };
-        },
-        async head() { return { bytes }; },
-        async open() { return Readable.from([]); },
-        async assertPermanentRetention() {},
+    const store: AuctionLotArtifactStore = {
+      retention: "permanent",
+      async put(input) {
+        writes += 1;
+        content = await readFile(input.filePath);
+        writing.resolve();
+        await release.promise;
+        return { ref: `${input.dispatchId}/v${input.version}.zip` };
       },
-    });
+      async head() { return { bytes: content.length }; },
+      async open() { return Readable.from([content]); },
+      async assertPermanentRetention() {},
+    };
+    const prepare = createAuctionLotDispatchPrepareJobHandler({ client, store });
     const mailer = new FakeAuctionLotMailer();
     const outbox = new PrismaAuctionLotOutboxRepository(client);
     let failNextReservation = true;
     let loseProviderResponse = false;
     const send = createAuctionLotDispatchSendJobHandler({
       client,
+      store,
       async reserveDelivery(...args) {
         if (failNextReservation) {
           failNextReservation = false;

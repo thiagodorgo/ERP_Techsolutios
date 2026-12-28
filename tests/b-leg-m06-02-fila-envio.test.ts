@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { Readable, Writable } from "node:stream";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { HeadObjectCommand, PutObjectCommand, S3ServiceException, type S3Client } from "@aws-sdk/client-s3";
+import { GetObjectCommand, HeadObjectCommand, PutObjectCommand, S3ServiceException, type S3Client } from "@aws-sdk/client-s3";
 
 import {
   startJobWorkerIfEnabled, type JobWorkerModules,
@@ -151,30 +153,84 @@ test("T-P10 · reagenda falhas vencidas até três tentativas e registra a falha
   assert.equal(entry.lastErrorCode, "lot_send_failed");
 });
 
-test("T-P10 · replay após o upload mantém o ZIP já gravado para a versão", async () => {
-  const commands: Array<HeadObjectCommand | PutObjectCommand> = [];
-  const persisted = { sha256: "a".repeat(64), bytes: 2_048 };
+function artifactIntegrity(body: Buffer) {
+  return { bytes: body.length, sha256: createHash("sha256").update(body).digest("hex") };
+}
+
+function objectStorage(orphan: Buffer, current: Buffer) {
+  const originalRef = "dispatch/v1.zip";
+  const originalKey = `lotes/${tenantId}/${originalRef}`;
+  const objects = new Map([[originalKey, orphan]]);
   const client = {
-    async send(command: HeadObjectCommand | PutObjectCommand) {
-      commands.push(command);
+    async send(command: GetObjectCommand | HeadObjectCommand | PutObjectCommand) {
+      const key = command.input.Key!;
       if (command instanceof PutObjectCommand) {
-        throw new S3ServiceException({ name: "PreconditionFailed", $fault: "client", $metadata: { httpStatusCode: 412 } });
+        assert.equal(command.input.IfNoneMatch, "*");
+        if (objects.has(key)) {
+          throw new S3ServiceException({ name: "PreconditionFailed", $fault: "client", $metadata: { httpStatusCode: 412 } });
+        }
+        assert.equal(command.input.ContentLength, current.length);
+        objects.set(key, current);
+        return {};
       }
-      return { Metadata: { sha256: persisted.sha256 }, ContentLength: persisted.bytes };
+      const body = objects.get(key);
+      assert.ok(body, key);
+      if (command instanceof GetObjectCommand) return { Body: Readable.from([body]) };
+      const { sha256, bytes } = artifactIntegrity(body);
+      return { Metadata: { sha256 }, ContentLength: bytes };
     },
   } as unknown as S3Client;
   const store = new S3AuctionLotArtifactStore(client, "bucket-ficticio", "lotes");
-  const artifact = await store.put({
+  const put = () => store.put({
     tenantId, dispatchId: "dispatch", version: 1, filePath: fileURLToPath(import.meta.url),
-    bytes: 1024, sha256: "b".repeat(64),
+    ...artifactIntegrity(current),
   });
-  assert.deepEqual(artifact, { ref: "dispatch/v1.zip", persisted });
-  const [put, head] = commands;
-  assert.ok(put instanceof PutObjectCommand);
-  assert.equal(put.input.IfNoneMatch, "*");
-  assert.ok(head instanceof HeadObjectCommand);
-  assert.equal(put.input.Key, head.input.Key);
+  return { put, objects, originalKey, originalRef, keyFor: (ref: string) => `lotes/${tenantId}/${ref}` };
+}
+
+test("J1-03 · reaproveita órfão com os mesmos bytes da seleção atual", async () => {
+  const body = Buffer.from("ZIP atual");
+  const s3 = objectStorage(body, body);
+  assert.equal((await s3.put()).ref, s3.originalRef);
+  assert.equal(s3.objects.size, 1);
 });
+
+test("J1-03 · órfão diferente fica intacto e a referência aponta para o ZIP atual", async () => {
+  const orphan = Buffer.from("ZIP antigo");
+  const current = Buffer.from("ZIP novo!!");
+  assert.equal(orphan.length, current.length, "o tamanho sozinho não distingue os pacotes");
+  const s3 = objectStorage(orphan, current);
+  const { ref } = await s3.put();
+  assert.notEqual(ref, s3.originalRef);
+  assert.deepEqual(s3.objects.get(s3.originalKey), orphan);
+  assert.deepEqual(s3.objects.get(s3.keyFor(ref)), current);
+});
+
+test("J1-03 · replay após retirada de foto mantém apenas a seleção atual na referência publicada", async () => {
+  const { buildLotPackage } = await import("../src/modules/auction/auction-lot-package.js");
+  async function zip(photoRefs: string[]) {
+    const chunks: Buffer[] = [];
+    const destination = new Writable({
+      write(chunk: Buffer, _encoding, done) { chunks.push(chunk); done(); },
+    });
+    const result = await buildLotPackage({
+      eventPublicId: "evento", vehicles: [{ publicId: "abcd1234", data: { lotNumber: "1" }, photoRefs }],
+    }, async () => Buffer.from("foto retirada"), destination);
+    return { ...result, body: Buffer.concat(chunks) };
+  }
+  const orphan = await zip(["foto"]);
+  const current = await zip([]);
+  assert.ok(orphan.entries.includes("1-abcd1234/fotos/001.jpg"));
+  assert.ok(!current.entries.some((entry) => entry.includes("/fotos/")));
+  const s3 = objectStorage(orphan.body, current.body);
+  const { ref } = await s3.put();
+  assert.notEqual(ref, s3.originalRef);
+  assert.deepEqual(s3.objects.get(s3.originalKey), orphan.body);
+  assert.deepEqual(s3.objects.get(s3.keyFor(ref)), current.body);
+});
+
+const readyArtifact = Buffer.from("ZIP pronto");
+const readyIntegrity = artifactIntegrity(readyArtifact);
 
 class SendOutboxFixture {
   readonly entry: Row;
@@ -183,6 +239,7 @@ class SendOutboxFixture {
   error: string | null = null;
   revoked = false;
   protectedLinks: string | null = null;
+  artifactBody = readyArtifact;
   providerCalls = 0;
   now = initialTime;
 
@@ -225,6 +282,7 @@ class SendOutboxFixture {
         fault("loadSend");
         return [{
           dispatch_id: this.entry.dispatchId, recipient_email: "recipient@example.invalid", artifact_ref: "zip",
+          artifact_sha256: readyIntegrity.sha256, artifact_bytes: BigInt(readyIntegrity.bytes),
           attempt_id: this.entry.attemptId, sender_email: "sender@example.invalid", cc_emails: [], subject: "Lote",
           download_id: "download", download_hash: download.nonceHash, download_expires_at: download.expiresAt,
           confirm_id: "confirm", confirm_hash: confirm.nonceHash, confirm_expires_at: confirm.expiresAt, has_withdrawn_lot: false,
@@ -314,6 +372,7 @@ class SendOutboxFixture {
     const repository = new PrismaAuctionLotOutboxRepository(client);
     const send = createAuctionLotDispatchSendJobHandler({
       client,
+      store: { open: async () => Readable.from([this.artifactBody]) },
       reserveDelivery: repository.reserveDelivery.bind(repository),
       mailer: {
         send: async () => {
@@ -326,6 +385,17 @@ class SendOutboxFixture {
     await createAuctionLotOutboxConsumer({ repository, send, prepare: async () => {}, now: () => this.now })(tenantId);
   }
 }
+
+test("J1-03 · troca de bytes entre READY e envio impede chamada ao provedor", async () => {
+  const fixture = new SendOutboxFixture(AUCTION_LOT_OUTBOX_MAX_ATTEMPTS - 1);
+  fixture.artifactBody = Buffer.from("ZIP trocou");
+  assert.equal(fixture.artifactBody.length, readyArtifact.length);
+  await fixture.scan(() => {});
+  assert.equal(fixture.providerCalls, 0);
+  assert.equal(fixture.dispatch, "FAILED");
+  assert.equal(fixture.entry.status, "FAILED");
+  assert.equal(fixture.revoked, true);
+});
 
 const beforeProvider = ["initial outcome", "loadSend", "loadRetryLinks", "save links", "reserve provider"];
 const afterProvider = ["provider", "missing receipt", "write dispatch", "write attempt", "clear links"];
