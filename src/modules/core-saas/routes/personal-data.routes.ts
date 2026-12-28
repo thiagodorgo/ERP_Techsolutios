@@ -10,7 +10,17 @@ export function registerPersonalDataRoutes(router: Router): void {
     "/personal-data-status",
     requirePermission("users.read"),
     handleAsyncRoute(async (request, response) => {
-      const data = await personalDataStatusWithinReach(requireTenantContext(request));
+      const context = requireTenantContext(request);
+      // CA-F11-6-Y5 · alçada real de escrita: as MESMAS pré-condições do PATCH abaixo (sessão JWT irrestrita,
+      // identidade do contexto autenticado e `users.manage` pela permissão que esta requisição resolveu).
+      // Não provou tudo → falso: a aptidão nunca substitui a conferência da escrita.
+      const actor = request.actor;
+      const writeAuthority = Boolean(
+        actor && actor.authType === "jwt" && !actor.sessionScope
+        && actor.tenantId === context.tenantId && actor.userId === context.userId
+        && context.permissions.includes("users.manage"),
+      );
+      const data = await personalDataStatusWithinReach(context, writeAuthority);
       response.status(200).json({ data });
     }),
   );
