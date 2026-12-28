@@ -1,14 +1,20 @@
-import { RefreshCw } from "lucide-react";
+import { Crosshair, HelpCircle, MapPin } from "lucide-react";
 import type { CSSProperties } from "react";
-import { useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import { Alert, Button, Card, EmptyState, ErrorState, Skeleton } from "../../../components/ui";
+import { ProportionBars } from "../../../components/charts/ProportionBars";
+import type { DenseColumn } from "../../../components/dense-list";
+import { DenseListPagination, DenseTable, useDenseList } from "../../../components/dense-list";
+import { DetailProp, FilterChip, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction } from "../../../components/patterns";
+import { Card, Skeleton } from "../../../components/ui";
+import { useTenantContext } from "../../../providers/TenantProvider";
 import { ProfessionalPicker } from "../components/ProfessionalPicker";
 import { TELEMETRY_PERIOD_NOTE, TelemetryPeriodFilter } from "../components/TelemetryPeriodFilter";
 import { TrackMapCanvas } from "../components/TrackMapCanvas";
-import { summarizeTrack } from "../map/trackGeometry";
+import { orderTrackPoints, summarizeTrack } from "../map/trackGeometry";
+import { formatLastSeen } from "../telemetry.adapter";
 import { DEFAULT_TELEMETRY_PERIOD } from "../telemetry.types";
-import type { TelemetryPeriod, TelemetrySource } from "../telemetry.types";
+import type { TelemetryPeriod, TelemetrySource, TrackView } from "../telemetry.types";
 import { useTelemetryTrack } from "../useTelemetryTrack";
 
 const filterRowStyle: CSSProperties = { display: "flex", alignItems: "flex-end", gap: "var(--space-8)", flexWrap: "wrap" };
@@ -23,7 +29,7 @@ const emptyOverlayStyle: CSSProperties = {
   display: "flex",
   alignItems: "center",
   justifyContent: "center",
-  color: "#e2e8f0",
+  color: "var(--text-inverse)",
   fontSize: "var(--text-sm)",
   fontWeight: 600,
   background: "rgba(15, 23, 34, 0.55)",
@@ -69,71 +75,176 @@ function describePeriod(period: TelemetryPeriod): string {
   return "últimas 24 horas";
 }
 
+// O cartão ligado fica marcado à vista: borda e selo (a biblioteca só publica `aria-pressed`).
+const PRESSED_BORDER = "var(--color-status-info)";
+const PRESSED_TAG = { label: "Filtro ligado", bg: "var(--surface-panel-muted)", fg: "var(--color-status-info)" };
+
+type PointRow = TrackView & { readonly key: string; readonly day: string };
+
+const DAY_PREFIX = "dia:";
+const NO_ACCURACY = "sem-precisao";
+const LESS_ACCURATE = "menos-precisos";
+
+// A posição não vem para a linha (LGPD: coordenada só no mapa). Duas leituras no mesmo instante ganham chaves diferentes.
+function toRows(points: readonly TrackView[]): PointRow[] {
+  const repeated = new Map<string, number>();
+  return orderTrackPoints(points).map((point) => {
+    const occurrence = (repeated.get(point.capturedAt) ?? 0) + 1;
+    repeated.set(point.capturedAt, occurrence);
+    return { ...point, key: `${point.capturedAt}·${occurrence}`, day: formatLastSeen(point.capturedAt).split(" ")[0] };
+  });
+}
+
+function matchesFilter(row: PointRow, filter: string | null, average: number | null): boolean {
+  if (filter === null) return true;
+  if (filter === NO_ACCURACY) return row.accuracyM === null;
+  if (filter === LESS_ACCURATE) return row.accuracyM !== null && average !== null && row.accuracyM > average;
+  return filter === `${DAY_PREFIX}${row.day}`;
+}
+
 // Ω4C PR-15 (Junta de Mapas J-MAPAS-9) — Rastreamento: trajeto (polyline) dos pontos brutos de um profissional
 // no período, consumindo GET /telemetry/track (ÚNICO endpoint com coordenada crua, gated telemetry:read +
 // consent na origem). §2.8/LGPD: a coordenada crua É exibida (é o propósito) SÓ na polyline/markers do mapa;
-// a caption e o resto da tela NUNCA carregam lat/lng; sem CSV de coordenada; sem cor por velocidade (diferida).
+// a caption, a lista e o resto da tela NUNCA carregam lat/lng; sem CSV de coordenada; sem cor por velocidade (diferida).
 export function RastreamentoPage() {
+  const { activeContext } = useTenantContext();
   const [professionalId, setProfessionalId] = useState("");
   const [period, setPeriod] = useState(DEFAULT_TELEMETRY_PERIOD);
-  const { data, loading, isRefreshing, refresh } = useTelemetryTrack(professionalId, period);
-  const { items, source } = data;
-
-  const summary = useMemo(() => summarizeTrack(items), [items]);
-  const display = classifyTrackDisplay(source, summary.count, loading);
-
-  if (display === "forbidden") {
-    return (
-      <section className="page-stack">
-        <header className="page-heading">
-          <span>Controle · Telemetria</span>
-          <h1>Rastreamento</h1>
-        </header>
-        <ErrorState
-          title="Acesso não permitido"
-          detail="Seu perfil não tem permissão para consultar o rastreamento desta organização. Fale com um administrador se precisar deste acesso."
-        />
-      </section>
-    );
-  }
-
-  const showMap = display === "track" || display === "empty";
+  const [forbidden, setForbidden] = useState(false);
+  // Cada consulta tem o seu resultado: ao trocar, a resposta anterior (mesmo atrasada) não aparece sob o filtro novo.
+  const queryKey = [activeContext?.tenantId, activeContext?.branchId, professionalId, period.from, period.to].join("|");
 
   return (
     <section className="page-stack work-orders-page">
-      <header className="page-heading page-heading--row">
-        <div>
-          <span>Controle · Telemetria</span>
-          <h1>Rastreamento</h1>
-          <p>Trajeto percorrido por um profissional no período, traçado a partir das leituras de localização consentidas do app de campo.</p>
-        </div>
-      </header>
+      <PageHeader
+        kicker="Controle · Telemetria"
+        title="Rastreamento"
+        subtitle="Trajeto percorrido por um profissional no período, traçado a partir das leituras de localização consentidas do app de campo."
+      />
 
-      <Card title="Filtros">
-        <div style={filterRowStyle}>
-          <div style={fieldStyle}>
-            <ProfessionalPicker value={professionalId} onChange={setProfessionalId} />
+      {forbidden ? null : (
+        <Card title="Filtros">
+          <div style={filterRowStyle}>
+            <div style={fieldStyle}>
+              <ProfessionalPicker value={professionalId} onChange={setProfessionalId} />
+            </div>
+            <TelemetryPeriodFilter period={period} onChange={setPeriod} />
           </div>
-          <TelemetryPeriodFilter period={period} onChange={setPeriod} />
-        </div>
-        <p style={noteStyle}>{TELEMETRY_PERIOD_NOTE}</p>
-      </Card>
+          <p style={noteStyle}>{TELEMETRY_PERIOD_NOTE}</p>
+        </Card>
+      )}
 
-      {display === "invalid_window" ? (
-        <Alert title="Período muito longo" tone="warning">
-          O intervalo selecionado é maior do que o permitido para esta consulta. Reduza o período de De/Até e tente novamente — nenhum trajeto é exibido enquanto isso para não apresentar posição incompleta.
-        </Alert>
-      ) : null}
+      <TrackResult key={queryKey} professionalId={professionalId} period={period} onForbidden={setForbidden} />
+    </section>
+  );
+}
 
-      {display === "fallback" ? (
-        <Alert title="Não foi possível carregar o rastreamento" tone="warning">
-          Houve uma falha ao buscar o trajeto. A tela volta a tentar automaticamente em alguns instantes — nenhuma posição é exibida enquanto isso para não apresentar informação que ainda não existe.
-        </Alert>
-      ) : null}
+function TrackResult({
+  professionalId,
+  period,
+  onForbidden,
+}: {
+  readonly professionalId: string;
+  readonly period: TelemetryPeriod;
+  readonly onForbidden: (forbidden: boolean) => void;
+}) {
+  const { data, loading, isRefreshing, refresh } = useTelemetryTrack(professionalId, period);
+  const { source } = data;
+  const [listFilter, setListFilter] = useState<string | null>(null);
+  const [expandedKey, setExpandedKey] = useState<string | null>(null);
 
-      {display === "needs_professional" ? (
-        <Card title="Rastreamento">
-          <EmptyState title="Selecione um profissional" detail="Escolha um profissional no filtro acima para consultar o trajeto do período." />
+  // A falha devolve lista vazia: a tela mantém a última resposta boa desta mesma consulta e avisa.
+  const failed = source === "fallback";
+  const forbidden = source === "forbidden";
+  const lastGood = useRef<{ items: readonly TrackView[]; at: string } | null>(null);
+  if (source === "api" && data.items.length > 0 && lastGood.current?.items !== data.items) {
+    lastGood.current = { items: data.items, at: new Date().toISOString() };
+  } else if (forbidden || (source === "api" && !loading && data.items.length === 0)) {
+    lastGood.current = null;
+  }
+  const kept = failed ? lastGood.current : null;
+  const items = kept ? kept.items : data.items;
+
+  useEffect(() => {
+    onForbidden(forbidden);
+  }, [forbidden, onForbidden]);
+
+  const summary = useMemo(() => summarizeTrack(items), [items]);
+  const display = classifyTrackDisplay(kept ? "api" : source, summary.count, loading);
+  const average = summary.averageAccuracyM;
+  const rows = useMemo(() => toRows(items), [items]);
+  const filteredRows = useMemo(() => rows.filter((row) => matchesFilter(row, listFilter, average)), [rows, listFilter, average]);
+
+  const columns: DenseColumn<PointRow>[] = [
+    { key: "when", header: "Quando", tabular: true, sortable: true, sortValue: (item) => Date.parse(item.capturedAt), render: (item) => <strong>{formatLastSeen(item.capturedAt)}</strong> },
+    { key: "accuracy", header: "Precisão", align: "right", tabular: true, sortable: true, sortValue: (item) => item.accuracyM, render: (item) => formatAccuracy(item.accuracyM) },
+  ];
+
+  const denseFilter = useCallback((list: readonly PointRow[]) => [...list], []);
+
+  const dense = useDenseList<PointRow>({ items: filteredRows, columns, filter: denseFilter, defaultSort: { key: "when", dir: "asc" } });
+
+  if (display === "forbidden") {
+    return (
+      <StatePanel
+        tone="forbidden"
+        title="Acesso não permitido"
+        detail="Seu perfil não tem permissão para consultar o rastreamento desta organização. Fale com um administrador se precisar deste acesso."
+      />
+    );
+  }
+
+  if (display === "needs_professional") {
+    return <StatePanel tone="empty" title="Selecione um profissional" detail="Escolha um profissional no filtro acima para consultar o trajeto do período." />;
+  }
+
+  if (display === "invalid_window") {
+    return (
+      <StatePanel
+        tone="error"
+        title="Período muito longo"
+        detail="O intervalo selecionado é maior do que o permitido para esta consulta. Reduza o período de De/Até e tente novamente."
+      />
+    );
+  }
+
+  const noData = rows.length === 0 && (loading || failed);
+  const dayCounts = new Map<string, number>();
+  for (const row of rows) dayCounts.set(row.day, (dayCounts.get(row.day) ?? 0) + 1);
+
+  function applyFilter(next: string | null) {
+    setListFilter(next);
+    setExpandedKey(null);
+    dense.setPage(1);
+  }
+
+  const toggleFilter = (next: string) => applyFilter(listFilter === next ? null : next);
+  const shown = (value: number) => (noData ? "—" : value);
+  const hint = (text: string) => (noData ? "sem dado agora" : text);
+  const marked = (value: string) => (listFilter === value ? { pressed: true, border: PRESSED_BORDER, tag: PRESSED_TAG } : { pressed: false });
+  const lessAccurate = rows.filter((row) => matchesFilter(row, LESS_ACCURATE, average)).length;
+
+  const filterLabel =
+    listFilter === null ? null : listFilter === NO_ACCURACY ? "Sem precisão informada" : listFilter === LESS_ACCURATE ? "Menos precisos que a média" : `Dia ${listFilter.slice(DAY_PREFIX.length)}`;
+
+  return (
+    <>
+      {kept ? <StaleDataBanner lastUpdatedAt={kept.at} onRetry={() => void refresh()} /> : null}
+
+      <div className="pat-kpi-row pat-kpi-row--3" aria-busy={loading || undefined}>
+        <KpiStatCard icon={MapPin} iconBg="var(--surface-panel-muted)" iconColor="var(--color-status-info)" value={shown(rows.length)} label="Pontos no período" hint={hint(`precisão média ${formatAccuracy(average)}`)} pressed={listFilter === null} onClick={() => applyFilter(null)} />
+        <KpiStatCard icon={Crosshair} iconBg="var(--ps-aviso-fundo)" iconColor="var(--ps-aviso)" value={shown(lessAccurate)} label="Menos precisos que a média" hint={hint("margem de erro acima da média")} {...marked(LESS_ACCURATE)} onClick={() => toggleFilter(LESS_ACCURATE)} />
+        <KpiStatCard icon={HelpCircle} iconBg="var(--ps-superficie-2)" iconColor="var(--text-secondary)" value={shown(rows.filter((row) => row.accuracyM === null).length)} label="Sem precisão informada" hint={hint("leitura sem margem de erro")} {...marked(NO_ACCURACY)} onClick={() => toggleFilter(NO_ACCURACY)} />
+      </div>
+
+      {rows.length > 0 ? (
+        <Card title="Pontos por dia">
+          <ProportionBars
+            ariaLabel="Pontos por dia"
+            pressedKey={listFilter}
+            onSelect={toggleFilter}
+            items={[...dayCounts].map(([day, count]) => ({ key: `${DAY_PREFIX}${day}`, label: day, value: count, displayValue: String(count), color: "var(--color-status-info)" }))}
+          />
         </Card>
       ) : null}
 
@@ -143,7 +254,16 @@ export function RastreamentoPage() {
         </Card>
       ) : null}
 
-      {showMap ? (
+      {display === "fallback" ? (
+        <StatePanel
+          tone="error"
+          title="Não foi possível carregar o rastreamento"
+          detail="Houve uma falha ao buscar o trajeto. A tela volta a tentar automaticamente em alguns instantes."
+          actions={<StatePanelAction label="Tentar de novo" onClick={() => void refresh()} />}
+        />
+      ) : null}
+
+      {display === "track" || display === "empty" ? (
         <Card
           title="Trajeto"
           action={
@@ -154,7 +274,7 @@ export function RastreamentoPage() {
         >
           {display === "track" ? (
             <p style={captionStyle}>
-              {summary.count} ponto(s) · {describePeriod(period)} · precisão média {formatAccuracy(summary.averageAccuracyM)}
+              {summary.count} ponto(s) · {describePeriod(period)} · precisão média {formatAccuracy(average)}
             </p>
           ) : null}
           <div style={mapWrapStyle}>
@@ -168,14 +288,51 @@ export function RastreamentoPage() {
         </Card>
       ) : null}
 
-      {display === "fallback" ? (
-        <div style={{ marginTop: "var(--space-10)" }}>
-          <Button type="button" size="sm" variant="secondary" onClick={() => void refresh()}>
-            <RefreshCw size={14} aria-hidden /> Tentar novamente
-          </Button>
-        </div>
+      <FilterChip label={filterLabel} onClear={() => applyFilter(null)} />
+
+      {rows.length > 0 ? (
+        <Card title="Pontos do trajeto" action={<span style={countStyle}>{dense.total} ponto(s)</span>}>
+          {dense.total === 0 ? (
+            <StatePanel tone="empty" embedded title="Nenhum ponto neste filtro" detail="Tire o filtro para ver os outros pontos do período." />
+          ) : (
+            <>
+              <DenseTable
+                rows={dense.visibleItems}
+                keyForRow={(item) => item.key}
+                columns={columns}
+                sort={dense.sort}
+                onSort={dense.toggleSort}
+                onRowClick={(item) => setExpandedKey((current) => (current === item.key ? null : item.key))}
+                expandedKey={expandedKey}
+                renderDetail={(item) => (
+                  <div className="pat-ab-detail-content">
+                    <div className="pat-ab-detail-grid pat-ab-detail-grid--2">
+                      <div className="pat-ab-detail-col">
+                        <DetailProp label="Quando">{formatLastSeen(item.capturedAt)}</DetailProp>
+                      </div>
+                      <div className="pat-ab-detail-col">
+                        <DetailProp label="Precisão">{formatAccuracy(item.accuracyM)}</DetailProp>
+                      </div>
+                    </div>
+                  </div>
+                )}
+              />
+              <DenseListPagination
+                page={dense.page}
+                pageSize={dense.pageSize}
+                pageSizeOptions={dense.pageSizeOptions}
+                total={dense.total}
+                totalPages={dense.totalPages}
+                pageStart={dense.pageStart}
+                pageEnd={dense.pageEnd}
+                onPageChange={dense.setPage}
+                onPageSizeChange={dense.setPageSize}
+              />
+            </>
+          )}
+        </Card>
       ) : null}
-    </section>
+    </>
   );
 }
 

@@ -1496,9 +1496,6 @@
       "#f97316": 1,
       "#38bdf8": 1
     },
-    "frontend/src/modules/telemetry/pages/RastreamentoPage.tsx": {
-      "#e2e8f0": 1
-    },
     "frontend/src/modules/users/components/UsersAccessPanels.tsx": {
       "#dcfce7": 1,
       "#15803d": 4,
