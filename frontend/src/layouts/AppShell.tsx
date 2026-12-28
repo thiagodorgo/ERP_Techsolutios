@@ -5,7 +5,7 @@ import { PATIOSUL_MARCA_CURTA } from "../brand/patiosul";
 import { CommandPalette, useCommandPalette } from "../components/command-palette";
 import { ScreenRefusalBanner } from "../components/patterns";
 import { RecordBoundary, Sidebar, activeSidebarPath, type SidebarCount } from "../components/shell";
-import { ACCOUNT_PATH, useAccountShell } from "../modules/account";
+import { ACCOUNT_PATH, useAccountShell, TextSizeFrame } from "../modules/account";
 import { AppearanceMenu } from "../modules/appearance";
 import type { ReportNavigationOutletContext } from "../modules/navigation/report-navigation.access";
 import { useGroupPanelMenuScope } from "../modules/group-panel/useGroupPanelMenuScope";
@@ -137,7 +137,7 @@ export function AppShell() {
   };
 
   return (
-    <div className="ps-palco" style={textSize === "large" ? { zoom: 1.15 } : undefined}>
+    <TextSizeFrame textSize={textSize}>
       <div className="ps-shell">
         <Sidebar
           navLabel="Menu principal"
@@ -169,6 +169,6 @@ export function AppShell() {
       </div>
 
       <CommandPalette open={paletteOpen} onClose={closePalette} reportSession={reportSession} />
-    </div>
+    </TextSizeFrame>
   );
 }

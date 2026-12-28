@@ -6,7 +6,7 @@ import { PATIOSUL_MARCA_CURTA } from "../brand/patiosul";
 import { CommandPalette, useCommandPalette, type CommandDestination } from "../components/command-palette";
 import { RecordBoundary, Sidebar, activeSidebarPath, type SidebarGroup } from "../components/shell";
 import { PlatformGuard } from "../guards/PlatformGuard";
-import { ACCOUNT_PAGE_TITLE, PLATFORM_ACCOUNT_PATH, useAccountShell } from "../modules/account";
+import { ACCOUNT_PAGE_TITLE, PLATFORM_ACCOUNT_PATH, useAccountShell, TextSizeFrame } from "../modules/account";
 import { AppearanceMenu } from "../modules/appearance";
 import { useAuth } from "../providers/AuthProvider";
 import { PlatformPermissionScope, usePermissions } from "../providers/PermissionProvider";
@@ -48,7 +48,7 @@ export function PlatformLayout() {
 
   return (
     <PlatformGuard>
-      <div className="ps-palco" style={textSize === "large" ? { zoom: 1.15 } : undefined}>
+      <TextSizeFrame textSize={textSize}>
         <div className="ps-shell">
           {/* Sem sino na sidebar do console: ele não tem central de notificações. A busca abre a paleta com os destinos do console. */}
           <Sidebar
@@ -102,7 +102,7 @@ export function PlatformLayout() {
             </div>
           </div>
         </div>
-      </div>
+      </TextSizeFrame>
       <CommandPalette open={paletteOpen} onClose={closePalette} destinations={destinations} />
     </PlatformGuard>
   );
