@@ -75,6 +75,7 @@ export type StoredStampBatch = {
   readonly id: string;
   readonly mode: "certain" | "manual";
   readonly status: StampStatus;
+  readonly manualReason: string | null;
   /** Criação do rascunho, no relógio do banco: corte do "registro novo ligado à família". */
   readonly createdAt: Date;
   /** Carimbo da aplicação (null enquanto em rascunho); usado pelo desfazer como corte de "usado depois". */
@@ -83,10 +84,15 @@ export type StoredStampBatch = {
 };
 
 /** Resumo histórico. A contagem conserva todos os registros que chegaram a ser aplicados. */
-export type AppliedStampBatchSummary = Pick<StoredStampBatch, "id" | "mode" | "appliedAt"> & {
+export type AppliedStampBatchSummary = Pick<StoredStampBatch, "id" | "mode" | "appliedAt" | "manualReason"> & {
   readonly status: Exclude<StampStatus, "draft">;
   readonly appliedBy: string | null;
   readonly countsByYard: ReadonlyArray<{ readonly yardId: string | null; readonly count: number }>;
+};
+
+export type StampDraftReplay = {
+  readonly actionId: string;
+  readonly fingerprint: string;
 };
 
 /** Resultado do POST /batches (rascunho criado). */

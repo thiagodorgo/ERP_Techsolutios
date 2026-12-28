@@ -35,7 +35,7 @@ function downStatements(name: string = M): string[] {
   assert.ok(start >= 0, `${name} contém o runbook down`);
   return lines
     .slice(start + 1)
-    .filter((line) => /^--\s{3}(DROP|DELETE)/.test(line))
+    .filter((line) => /^--\s{3}(ALTER|DROP|DELETE)/.test(line))
     .map((line) => line.replace(/^--\s{3}/, "").replace(/;\s*$/, ""));
 }
 
@@ -100,6 +100,47 @@ if (!connectionString) {
       `SELECT count(*)::int AS n FROM pg_indexes WHERE tablename = 'financial_yard_stamp_items' AND indexname = 'financial_yard_stamp_items_tenant_type_record_applied_key'`,
     )) as Array<{ n: number }>;
     assert.equal(partial[0]!.n, 1, "índice parcial um registro aplicado uma vez");
+  });
+
+  test("T-MOTIVO-03 · migração aditiva, reversível e atômica após cada prefixo", async () => {
+    assert.ok(db, "depende do deploy");
+    const migration = "20270107035500_financial_yard_stamp_manual_reason";
+    const indexName = "financial_yard_stamp_batches_draft_action_key";
+    const readColumns = () => db.$queryRaw`
+      SELECT column_name, is_nullable, data_type FROM information_schema.columns
+      WHERE table_schema = 'public' AND table_name = 'financial_yard_stamp_batches'
+        AND column_name IN ('manual_reason', 'client_action_id', 'draft_receipt')
+      ORDER BY column_name
+    `;
+    const readIndex = () => db.$queryRaw`
+      SELECT indexdef FROM pg_indexes
+      WHERE schemaname = 'public' AND tablename = 'financial_yard_stamp_batches' AND indexname = ${indexName}
+    `;
+    const assertUp = async () => {
+      assert.deepEqual(await readColumns(), [
+        { column_name: "client_action_id", is_nullable: "YES", data_type: "character varying" },
+        { column_name: "draft_receipt", is_nullable: "YES", data_type: "jsonb" },
+        { column_name: "manual_reason", is_nullable: "YES", data_type: "text" },
+      ]);
+      assert.deepEqual(await readIndex(), [{
+        indexdef: "CREATE UNIQUE INDEX financial_yard_stamp_batches_draft_action_key ON public.financial_yard_stamp_batches USING btree (tenant_id, created_by, client_action_id)",
+      }]);
+    };
+    await assertUp();
+    const statements = bodyStatements(migration);
+    assert.equal(statements.length, 2);
+    const down = downStatements(migration);
+    assert.equal(down.length, 2);
+    await db.$transaction(down.map((sql) => db.$executeRawUnsafe(sql)));
+    for (let k = 1; k <= statements.length; k += 1) {
+      const prefix = statements.slice(0, k).map((sql) => db.$executeRawUnsafe(sql));
+      await assert.rejects(db.$transaction([...prefix, db.$queryRaw`SELECT 1 / 0`]), /division by zero/i);
+      assert.deepEqual(await readColumns(), [], `colunas após prefixo ${k}`);
+      assert.deepEqual(await readIndex(), [], `índice após prefixo ${k}`);
+    }
+    await db.$transaction(statements.map((sql) => db.$executeRawUnsafe(sql)));
+    await assertUp();
+    assert.deepEqual(await catalog(db), { tables: 2, forced: 2, policies: 2 });
   });
 
   test("T-CB-09 volta: down em transação única e re-up converge", async () => {

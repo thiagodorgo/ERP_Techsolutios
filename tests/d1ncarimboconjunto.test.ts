@@ -66,10 +66,10 @@ function fixture(members: ReadonlyArray<{ type: StampItemType; recordId: string 
   };
   const repository = {
     withBudget: async (_tenant: string, work: (client: typeof tx) => Promise<unknown>) => work(tx),
-    saveDraft: async (_actor: typeof actor, families: StampFamily[]) => {
+    saveDraft: async (_tx: unknown, _actor: typeof actor, mode: StoredStampBatch["mode"], families: StampFamily[], manualReason: string | null) => {
       const id = String(history.size + 1);
       history.set(id, {
-        id, status: "draft", mode: "manual", createdAt: new Date(Number(id)), appliedAt: null,
+        id, status: "draft", mode, manualReason, createdAt: new Date(Number(id)), appliedAt: null,
         items: families.flatMap((family) => family.items.map((item) => ({
           id: stampRecordKey(item), batchId: id, familyId: family.familyId, type: item.type, recordId: item.recordId,
           proposedYardId: family.yardId, origin: family.origin, status: "proposed",
@@ -102,7 +102,7 @@ function fixture(members: ReadonlyArray<{ type: StampItemType; recordId: string 
 
 test("G1 · a seleção manual do título completa e grava o pagamento vinculado", async () => {
   const { service, records } = fixture();
-  const draft = await service.createBatch(actor, { mode: "manual", records: [{ ...title, yardId }] });
+  const draft = await service.createBatch(actor, { mode: "manual", manual_reason: "Conferência do pátio", records: [{ ...title, yardId }] });
   assert.deepEqual(draft.families.map((family) => family.items.map(stampRecordKey).sort()), [["entry:payment-id", "title:title-id"]]);
   await service.apply(actor, draft.batchId, {});
   assert.deepEqual(records.map((row) => row.yard_id), [yardId, yardId]);
@@ -111,7 +111,7 @@ test("G1 · a seleção manual do título completa e grava o pagamento vinculado
 test("G2 · geral da empresa sai da fila de outra sessão e o lote pode desfazer", async () => {
   const { service, anotherReader } = fixture();
   const otherActor = { ...actor, userId: "b" };
-  const draft = await service.createBatch(actor, { mode: "manual", records: [title, payment] });
+  const draft = await service.createBatch(actor, { mode: "manual", manual_reason: "Conferência do pátio", records: [title, payment] });
   await service.apply(actor, draft.batchId, {});
   const count = async () => (await anotherReader.listPending(otherActor)).reduce((sum, row) => sum + row.count, 0);
   assert.equal(await count(), 0);
@@ -126,7 +126,7 @@ test("G2 · geral da empresa sai da fila de outra sessão e o lote pode desfazer
 test("G1 · aplicar recusa o vínculo ausente do rascunho e mantém todas as linhas sem pátio", async () => {
   const { service, records, history } = fixture();
   records[1]!.linked = false;
-  const draft = await service.createBatch(actor, { mode: "manual", records: [{ ...title, yardId }] });
+  const draft = await service.createBatch(actor, { mode: "manual", manual_reason: "Conferência do pátio", records: [{ ...title, yardId }] });
   records[1]!.linked = true;
 
   await assert.rejects(service.apply(actor, draft.batchId, {}), {
@@ -142,7 +142,7 @@ for (const family of [[payment], [title, cheque, payment]]) {
     test(`G3 · estorno ${timing} do Geral, com ${family.length} membro(s) na origem`, async () => {
       const { service, anotherReader, addReversal, records } = fixture(family);
       if (timing === "antes") addReversal(new Date(0));
-      const draft = await service.createBatch(actor, { mode: "manual", records: [payment] });
+      const draft = await service.createBatch(actor, { mode: "manual", manual_reason: "Conferência do pátio", records: [payment] });
       await service.apply(actor, draft.batchId, {});
       if (timing === "depois") addReversal(new Date(2));
 
@@ -156,7 +156,7 @@ for (const family of [[payment], [title, cheque, payment]]) {
         { hidden: { records: [], count: 0 }, kept: [], undone: [family[0]!.recordId], returned: expected, count: expected.length },
       );
 
-      const next = await service.createBatch(actor, { mode: "manual", records: [{ ...reversal, yardId }] });
+      const next = await service.createBatch(actor, { mode: "manual", manual_reason: "Conferência do pátio", records: [{ ...reversal, yardId }] });
       assert.deepEqual(next.families[0]!.items.map(stampRecordKey).sort(), expected);
       await service.apply(actor, next.batchId, {});
       assert.deepEqual(records.map((row) => row.yard_id), expected.map(() => yardId));
