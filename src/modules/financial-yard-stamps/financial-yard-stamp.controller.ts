@@ -19,6 +19,11 @@ export class FinancialYardStampController {
     return { status: 200, data: await service.listPending(await this.actor(request), request.query.type) };
   }
 
+  async list(request: Request) {
+    const service = await this.resolveService();
+    return { status: 200, data: await service.listAppliedBatches(await this.actor(request), request.query) };
+  }
+
   async create(request: Request) {
     const service = await this.resolveService();
     const result = await service.createBatch(await this.actor(request), (request.body ?? {}) as Record<string, unknown>);
