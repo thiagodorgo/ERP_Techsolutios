@@ -315,6 +315,12 @@ export function parseFilterToken(value: unknown): string | undefined {
   return optionalString(value)?.toLowerCase();
 }
 
+export function parseListSourceTypes(value: unknown): readonly string[] | undefined {
+  const group = parseFilterToken(value);
+  if (group === undefined) return undefined;
+  return group === "fleet" ? FINANCIAL_TITLE_SOURCE_TYPES : [];
+}
+
 // Filtro de data (from/to do due_date) — LENIENTE: data inválida vira undefined (não 400).
 export function parseOptionalFilterDate(value: unknown): Date | undefined {
   if (value === undefined || value === null || value === "") return undefined;
