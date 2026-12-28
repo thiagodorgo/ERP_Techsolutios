@@ -244,6 +244,7 @@ after(async () => {
       await db.user.deleteMany({ where });
       await db.yard.deleteMany({ where });
       await db.branch.deleteMany({ where });
+      await db.cloudUsageEvent.deleteMany({ where });
       await db.tenant.delete({ where: { id: tenantId } });
     }
   } finally {
