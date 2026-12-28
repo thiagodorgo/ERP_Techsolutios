@@ -170,6 +170,11 @@ export type PatioEventPage = Readonly<{
   nextCursor?: string;
 }>;
 
+/** Observação de captura para reconsulta. A aplicação usa o evt_ original pelo recibo comum. */
+export type PatioPaymentObservation =
+  | { readonly status: "pending" }
+  | { readonly status: "confirmed"; readonly event: PatioProviderEvent; readonly charge: ChargeLookup };
+
 export interface PaymentProviderPort {
   ensureCustomer(profile: CustomerProfile): Promise<{ readonly customerId: string }>;
   createCharge(input: CreateChargeInput): Promise<ChargeResult>;
@@ -177,6 +182,7 @@ export interface PaymentProviderPort {
   listChargesByExternalReference(ref: string): Promise<readonly ExternalChargeCandidate[]>;
   listPatioEvents?(input: PatioEventSearch): Promise<PatioEventPage>;
   readPatioEvent?(target: PatioEventTarget, eventId: string): Promise<PatioProviderEvent | null>;
+  observePatioPayment?(target: PatioEventTarget, eventId?: string): Promise<PatioPaymentObservation>;
   cancelCharge(chargeId: string): Promise<{ readonly chargeId: string; readonly status: ChargeStatus }>;
   /** No Stripe, um valor explícito exige a mesma chave da operação original a cada nova tentativa. */
   refund(
