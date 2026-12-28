@@ -88,6 +88,30 @@ export function projectYardCreation(input: LegacyYardCreationInput): readonly Le
   });
 }
 
+export type LegacyYardCreationPreview = {
+  readonly sourceTable: "patios";
+  readonly sourceCount: number;
+  readonly wouldCreateCount: number;
+  readonly holdCount: number;
+  readonly holds: readonly Readonly<LegacyYardSource & { field: string }>[];
+};
+
+/** Resume as decisões do lote selecionado sem expor os payloads de criação. */
+export function projectYardCreationPreview(input: LegacyYardCreationInput): LegacyYardCreationPreview {
+  const decisions = projectYardCreation(input);
+  const holds = decisions
+    .filter((decision) => decision.kind === "hold_missing_criteria")
+    .map(({ sourceTable, sourceKey, field }) => ({ sourceTable, sourceKey, field }));
+
+  return {
+    sourceTable: "patios",
+    sourceCount: input.patios.length,
+    wouldCreateCount: decisions.length - holds.length,
+    holdCount: holds.length,
+    holds,
+  };
+}
+
 function legacyText(value: unknown): string | undefined {
   return typeof value === "string" ? value.trim() || undefined : undefined;
 }
