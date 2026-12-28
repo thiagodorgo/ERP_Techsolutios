@@ -1,4 +1,4 @@
-import type { M03ArchiveInput } from "./importers/m03.import.js";
+import type { M03ArchiveInput, M03WorkInput } from "./importers/m03.import.js";
 import type { M06ArchiveInput, M06ArchiveCounters } from "./importers/m06.import.js";
 import type { HistoricalRecord, LegacyImportBatch, LegacyRecordMap } from "@prisma/client";
 
@@ -7,6 +7,10 @@ import type { LegacyImportIssueDraft } from "./legacy-import-issues.types.js";
 import type { M05ArchiveInput, M05ArchiveCounters } from "./importers/m05.import.js";
 import type { M04ArchiveInput, M04ArchiveCounters } from "./importers/m04.import.js";
 import type { LegacyM05PresentationCounters } from "./importers/m05.presentations.js";
+import type { AuthenticatedActor } from "../core-saas/types/core-saas.types.js";
+import type { M01ProjectionStep } from "./importers/m01-projection.js";
+import type { ApplyLegacyM08PeopleInput, ApplyLegacyM08PeopleResult, ApplyLegacyM08ProcessLinksResult } from "./importers/m08.import.js";
+import type { LegacyImportIssueCode } from "./legacy-import-issues.types.js";
 import type { M01StatusEntry } from "./contracts/m01-load-contract.js";
 import type { LegacyGeographyCounters, LegacyGeographyProjection } from "./importers/geographic.js";
 
@@ -29,6 +33,14 @@ export type LegacyImportState = (typeof LEGACY_IMPORT_STATES)[number];
 export const LEGACY_MAP_RELATIONS = ["1:1", "1:N"] as const;
 export type LegacyMapRelation = (typeof LEGACY_MAP_RELATIONS)[number];
 
+export type LegacyM04ProjectionInput = Omit<
+  M04ArchiveInput,
+  "sourceSystem" | "importBatchId" | "actorUserId" | "sourceOrganizationMap"
+> & {
+  /** Contagem do extrator por fonte M04, inclusive as fontes vazias. */
+  readonly manifest: Readonly<Record<string, number>>;
+};
+
 export type LegacyImportBatchIdentity = {
   readonly sourceSnapshot: string;
   readonly extractorVersion: string;
@@ -45,9 +57,17 @@ export type LegacyImportLeaseIdentity = {
   readonly generation: bigint;
 };
 
+export type LegacyImportYardSelectionCheckpoint = {
+  readonly sourceSystem: string;
+  readonly organizationMapDigest: string;
+  readonly tables: readonly string[];
+};
+
 export type CreateLegacyImportBatchInput = LegacyImportBatchIdentity & {
   /** `patios.pa_id` do recorte. Ausente ou nulo identifica um lote sem recorte. */
   readonly targetYardLegacyId?: string | null;
+  /** Ordem efetiva do recorte, gravada junto com a identidade antes de processar tabelas. */
+  readonly yardSelection?: LegacyImportYardSelectionCheckpoint;
   readonly operatorId?: string | null;
   readonly actorUserId?: string | null;
   /** Versão aprovada do de-para empresa antiga → filial (D-M02-7). */
@@ -60,6 +80,31 @@ export type LegacyImportCounters = {
   readonly rowsHeld: bigint;
   readonly rowsSkippedStructureOnly: bigint;
 };
+
+export type LegacyM08Checkpoint = {
+  readonly total: number;
+  readonly written: number;
+  readonly held: number;
+  readonly skipped: number;
+  readonly links: number;
+};
+
+export function readM08Checkpoint(checkpoint: unknown): LegacyM08Checkpoint | undefined {
+  if (!checkpoint || typeof checkpoint !== "object" || !("m08" in checkpoint)) return undefined;
+  return checkpoint.m08 as LegacyM08Checkpoint | undefined;
+}
+
+export function m08CounterDelta(
+  m08Result: LegacyM08Checkpoint,
+  previousM08: LegacyM08Checkpoint | undefined,
+): LegacyImportCounters {
+  return {
+    rowsRead: BigInt(m08Result.total - (previousM08?.total ?? 0)),
+    rowsWritten: BigInt(m08Result.written - (previousM08?.written ?? 0)),
+    rowsHeld: BigInt(m08Result.held - (previousM08?.held ?? 0)),
+    rowsSkippedStructureOnly: BigInt(m08Result.skipped - (previousM08?.skipped ?? 0)),
+  };
+}
 
 export type ResumeLegacyImportBatchInput = LegacyImportBatchIdentity & {
   readonly checkpoint: Readonly<Record<string, unknown>>;
@@ -242,6 +287,18 @@ export type LegacyM01ProjectionSource = {
   readonly excludedSignals: ReadonlyMap<string, readonly M01ExcludedSignal[]>;
 };
 
+export type LegacyM08PeopleSource = Pick<ApplyLegacyM08PeopleInput, "inventory" | "rows">;
+
+export type ProjectLegacyM08PeopleInput = LegacyM08PeopleSource &
+  Pick<ApplyLegacyM08PeopleInput, "sourceSystem" | "importBatchId" | "sourceOrganizationMap"> & {
+    readonly actor: AuthenticatedActor;
+  };
+
+export type LegacyM01LinkPlan = {
+  readonly steps: readonly M01ProjectionStep[];
+  readonly holds: ReadonlyMap<string, { readonly issueCode: LegacyImportIssueCode; readonly reason: string }>;
+};
+
 export type ProjectLegacyM01ProcessesInput = LegacyM01ProjectionSource & {
   readonly sourceSystem: string;
   readonly importBatchId: string;
@@ -344,6 +401,7 @@ export interface LegacyImportRepository {
   readonly m06Reconciliation?: Pick<import("./reconciliation.service.js").LegacyReconciliationService, "generate">;
   /** Acervo M05 adicional ao manifesto fechado M14; nunca cria regra de pagamento. */
   projectM03Archive?(tenantId: string, input: M03ArchiveInput, lease?: LegacyImportLeaseIdentity): Promise<LegacyImportBatch>;
+  projectM03Work?(tenantId: string, input: M03WorkInput, lease?: LegacyImportLeaseIdentity): Promise<LegacyImportBatch>;
   projectM05Archive?(tenantId: string, input: M05ArchiveInput, lease?: LegacyImportLeaseIdentity): Promise<M05ArchiveCounters>;
   /** B-LEG-M04-08 F1 — acervo financeiro privado `m04fin__*` + espera de linha sem referência mínima. Não grava dinheiro. */
   projectM04Archive?(tenantId: string, input: M04ArchiveInput, lease?: LegacyImportLeaseIdentity): Promise<M04ArchiveCounters>;
@@ -352,7 +410,14 @@ export interface LegacyImportRepository {
   /** Resumo financeiro F6, sempre sob a organização e o lote da execução. */
   projectM03ConferenceEvidence?(tenantId: string, input: import("./importers/m03-conference-evidence.import.js").M03ConferenceProjectionInput, lease?: LegacyImportLeaseIdentity): Promise<void>;
   /** B-LEG-M14-PROJETOR-M01 — projeta o acervo veiculos@2 em processos genesis. */
-  projectM01Processes?(tenantId: string, input: ProjectLegacyM01ProcessesInput, lease: LegacyImportLeaseIdentity): Promise<LegacyM01ProjectionCounters>;
+  projectM08People?(tenantId: string, input: ProjectLegacyM08PeopleInput, lease: LegacyImportLeaseIdentity): Promise<ApplyLegacyM08PeopleResult>;
+  projectM01Processes?(
+    tenantId: string, input: ProjectLegacyM01ProcessesInput, lease: LegacyImportLeaseIdentity,
+    onLinkPlan?: (plan: LegacyM01LinkPlan) => void,
+  ): Promise<LegacyM01ProjectionCounters>;
+  linkM08ProcessRoles?(
+    tenantId: string, input: ProjectLegacyM08PeopleInput & { readonly plan: LegacyM01LinkPlan }, lease: LegacyImportLeaseIdentity,
+  ): Promise<ApplyLegacyM08ProcessLinksResult>;
   /** Lê módulos sem alterá-los; a guarda M01 exige somente patios. */
   readTenantModules?(tenantId: string): Promise<readonly string[]>;
   /** B-LEG-M02-15a — projetor de vistorias históricas: planeja e grava ChecklistRun + LegacyInspectionMap em transação única. */

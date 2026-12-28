@@ -4,6 +4,7 @@
 // resposta do dono (plano §11): estrangeiro ⇒ 422 revisão fiscal; nenhum grant novo (rota fail-closed pela
 // permissão). O vínculo explícito do encargo determina a classificação. O emissor de produção permanece FECHADO.
 import { env } from "../../config/env.js";
+import { buildNfseProcessRead } from "./nfse-read.service.js";
 import { sniffMimeType } from "../evidence/content-sniff.js";
 import type { VerifiedFileToSend } from "../evidence/serve-verified-file.js";
 import type { ProcessPartyRoleRepository } from "../parties/process-party.repository.js";
@@ -36,7 +37,7 @@ import {
   type NfseDispatchRunResult,
 } from "./nfse-dispatch.jobs.js";
 import { refreshNextFiscalDocument, type FiscalStatusJobResult } from "./fiscal-status.jobs.js";
-import { resolveStalledNfseCancel, type FiscalCancelJobResult } from "./fiscal-cancel.jobs.js";
+import { resolveStalledNfseCancel, type FiscalCancelJobOptions, type FiscalCancelJobResult } from "./fiscal-cancel.jobs.js";
 import { ClosedNfseIssuer, NfseDispatchClosedError, type NfseIssueRequest, type NfseIssuerPort, type NfseStatusResult, type NfseStatusTarget } from "./nfse-issuer.port.js";
 import { renderNationalDanfsePdf } from "./providers/national/national-danfse.renderer.js";
 import { applyFiscalCancellationStatus } from "./providers/national/national-nfse.contract.js";
@@ -304,7 +305,7 @@ export class FiscalDocumentService {
     return { document: result.document, replayed: result.replayed };
   }
 
-  resolveStalledCancel(tenantId: string, options: { now?: Date; leaseMs?: number } = {}): Promise<FiscalCancelJobResult> {
+  resolveStalledCancel(tenantId: string, options: FiscalCancelJobOptions = {}): Promise<FiscalCancelJobResult> {
     return resolveStalledNfseCancel(tenantId, { actions: this.actions, fiscal: this.fiscal, issuer: this.issuer }, options);
   }
 
@@ -424,7 +425,13 @@ export class FiscalDocumentService {
       ...target,
       attempt,
       assertYard: (yardId) => this.assertYardScope(actor, yardId, processNotFound),
-      findRecipient: async (role) => mostRecentRecipient(await this.partyRoles.findActiveByRole(actor.tenantId, target.processId, role)),
+      ...this.nfseIssueReaders(actor, target.processId),
+    };
+  }
+
+  private nfseIssueReaders(actor: FiscalActor, processId: string): Pick<ScopedNfseIssue, "findRecipient" | "resolveSettings"> {
+    return {
+      findRecipient: async (role) => mostRecentRecipient(await this.partyRoles.findActiveByRole(actor.tenantId, processId, role)),
       resolveSettings: async (yardId, now, inTransaction) => {
         const configuration = inTransaction ?? await this.fiscal.list(actor);
         const businessDate = isoBusinessDateUtc(now);
@@ -609,6 +616,26 @@ export class FiscalDocumentService {
       throw new FiscalDocumentError(422, "FISCAL_SETTING_PENDING", "issuer_setting_not_active", "An ACTIVE, effective issuer setting with a credential reference is required.");
     }
     return setting;
+  }
+
+  async readNfseForProcess(actor: FiscalActor, processId: string) {
+    if (!UUID.test(processId)) throw processNotFound();
+    const process = await this.documents.loadProcessContext(actor.tenantId, processId);
+    if (!process) throw processNotFound();
+    if (!process.yardId) throw processNotFound();
+    await this.assertYardScope(actor, process.yardId, processNotFound);
+
+    const now = new Date();
+    const source = await this.documents.readNfseForProcess({
+      ...this.nfseIssueReaders(actor, processId),
+      actor,
+      processId,
+      yardId: process.yardId,
+      now,
+      providerConfigured: !(this.issuer instanceof ClosedNfseIssuer),
+    });
+    if (!source) throw processNotFound();
+    return buildNfseProcessRead(source, now);
   }
 }
 

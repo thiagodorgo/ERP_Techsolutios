@@ -1,6 +1,10 @@
 import { Router, type Response } from "express";
 
-import { createPersistentRbacContextMiddleware } from "../core-saas/middleware/persistent-rbac-context.middleware.js";
+import { getAuthenticatedActor } from "../auth/middleware/authenticated-actor.middleware.js";
+import {
+  createPersistentRbacContextMiddleware,
+  type PersistentAuthorizationResolver,
+} from "../core-saas/middleware/persistent-rbac-context.middleware.js";
 import { requirePermission } from "../core-saas/middleware/rbac.middleware.js";
 import { tenantContextMiddleware } from "../core-saas/middleware/tenant-context.middleware.js";
 import type { Permission } from "../core-saas/permissions/catalog.js";
@@ -9,6 +13,8 @@ import {
   LegacyImportIssuesController,
   type LegacyImportIssuesServiceResolver,
 } from "./legacy-import-issues.controller.js";
+import { requireLegacyImportRun } from "./legacy-import-run.routes.js";
+import { isUuid } from "./reconciliation.service.js";
 
 export const LEGACY_IMPORT_ISSUE_PERMISSIONS = {
   read: "legacy_import:read",
@@ -16,9 +22,30 @@ export const LEGACY_IMPORT_ISSUE_PERMISSIONS = {
   screen: "legacy_import:read_holds",
 } as const satisfies Record<string, Permission>;
 
-export function createLegacyImportIssuesRouter(resolveService?: LegacyImportIssuesServiceResolver): Router {
+export function createLegacyImportIssuesRouter(
+  resolveService?: LegacyImportIssuesServiceResolver,
+  resolveAuthorization?: PersistentAuthorizationResolver,
+): Router {
   const router = Router();
   const controller = new LegacyImportIssuesController(resolveService);
+  router.post(
+    "/legacy-import/holds/:issueId/complete",
+    (request, response, next) => {
+      const actor = getAuthenticatedActor(request);
+      if (!actor || !isUuid(actor.tenantId)) {
+        response.status(403).json({
+          error: { code: "FORBIDDEN", reason: "legacy_import_organization_required", message: "Acesso não permitido." },
+        });
+        return;
+      }
+      next();
+    },
+    tenantContextMiddleware,
+    createPersistentRbacContextMiddleware({ resolveAuthorization }),
+    requireLegacyImportRun,
+    requirePermission(LEGACY_IMPORT_ISSUE_PERMISSIONS.resolve),
+    handleAsyncRoute(async (request, response) => sendResult(response, await controller.completeYard(request))),
+  );
   router.use(tenantContextMiddleware);
   router.use(createPersistentRbacContextMiddleware());
   router.get(

@@ -83,6 +83,21 @@ export function titleFocusHref(titleId: string | null | undefined): string | nul
   return `/finance?aba=rec&filtro=${TITLE_FOCUS_PREFIX}${encodeURIComponent(titleId)}`;
 }
 
+/** O endereço que abre o extrato de uma conta em um dia ("2026-12-22"). Sem conta, ou com dia fora do formato, não vira link. */
+export function accountDayHref(accountId: string | null | undefined, day: string | null | undefined, entryId?: string | null): string | null {
+  const target = `dia:${day ?? ""}`;
+  if (!accountId || !isFinanceTarget(target)) return null;
+  const params = new URLSearchParams(financeStateSearch({ tab: "ext", accountId, target }));
+  if (entryId && UUID.test(entryId)) params.set("lancamento", entryId);
+  return `/finance?${params}`;
+}
+
+export function focusedStatementEntryId(state: FinanceState, search: string): string | null {
+  if (state.tab !== "ext" || !state.accountId || !state.target?.startsWith("dia:")) return null;
+  const entryId = new URLSearchParams(search).get("lancamento");
+  return entryId && UUID.test(entryId) ? entryId.toLowerCase() : null;
+}
+
 export function financeStateSearch(state: FinanceState): string {
   const params = new URLSearchParams({ aba: state.tab });
   if (state.accountId) params.set("conta", state.accountId);

@@ -10,7 +10,7 @@ import {
 import { computePayloadDigest, type FiscalLedgerCharge, type ReserveFiscalDocumentInput } from "./fiscal-document.repository.js";
 import { FISCAL_DOCUMENT_TYPE, FiscalDocumentError, type FiscalDocument, type FiscalRecipientRole } from "./fiscal-document.types.js";
 import { buildRecipientFromRole } from "./fiscal-document.validators.js";
-import type { FiscalActor, FiscalConfiguration } from "./fiscal.types.js";
+import type { FiscalActor, FiscalConfiguration, FiscalServiceClassification } from "./fiscal.types.js";
 
 export type NfseIssueAttempt = {
   clientActionId: string;
@@ -90,6 +90,7 @@ export async function resolveIssueClassification(
   yard: FiscalLinkYard,
   charge: HistoricalCharge | undefined,
   lock: boolean,
+  inspection?: { now: Date; onClassification: (classification: FiscalServiceClassification) => void },
 ) {
   if (!charge) throw missingFiscalChargeService();
   const key = { kind: charge.kind, serviceCatalogId: charge.serviceCatalogId };
@@ -98,14 +99,15 @@ export async function resolveIssueClassification(
   const billable = isHistoricalFiscalCharge(charge)
     && (charge.serviceCatalogId === null || await session.hasCatalogItem(charge.serviceCatalogId));
   if (!classification) throw missingFiscalChargeService();
+  inspection?.onClassification(classification);
   const reason = resolveChargeFiscalEligibility(yard, key, {
     classification,
     billableKeys: billable ? [key] : [],
-  }, todayBusinessDate(new Date()));
+  }, todayBusinessDate(inspection?.now ?? new Date()));
   if (reason) {
     // O POST conserva os reasons do K para recusas que já existiam.
-    if (lock && reason === "classification_cte") throw missingFiscalChargeService("cte_document_not_supported");
-    if (lock && (reason === "classification_not_active" || reason === "classification_not_effective")) {
+    if ((lock || inspection) && reason === "classification_cte") throw missingFiscalChargeService("cte_document_not_supported");
+    if ((lock || inspection) && (reason === "classification_not_active" || reason === "classification_not_effective")) {
       throw missingFiscalChargeService("fiscal_classification_missing");
     }
     throw missingFiscalChargeService();

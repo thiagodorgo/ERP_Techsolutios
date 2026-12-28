@@ -338,6 +338,15 @@ export async function propagationByTitle(
 
 /** Carrega somente os membros já escolhidos pela prova ou gravados no lote. */
 export async function stampAmountProjection({ tx, tenantId }: YardStampEvidenceContext, items: readonly StampRecordRef[]) {
+  const amounts = await stampAmountsInCents({ tx, tenantId }, items);
+  return <T extends StampRecordRef>(item: T) => {
+    const cents = amounts.get(stampRecordKey(item));
+    return { ...item, amountCents: cents === undefined ? null : Number(cents) };
+  };
+}
+
+/** A soma dos cartões conserva os centavos inteiros até a conversão para a resposta JSON. */
+export async function stampAmountsInCents({ tx, tenantId }: YardStampEvidenceContext, items: readonly StampRecordRef[]) {
   const byType = groupStampItemsByType(items);
   const idsOf = (type: StampItemType) => [...new Set(byType.get(type)?.map((item) => item.recordId))];
   const rows = items.length === 0 ? [] : await tx.$queryRaw<Array<{
@@ -355,10 +364,9 @@ export async function stampAmountProjection({ tx, tenantId }: YardStampEvidenceC
     FROM cheques
     WHERE tenant_id = ${tenantId}::uuid AND deleted_at IS NULL AND id = ANY(${idsOf("cheque")}::uuid[])
   `;
-  const amounts = new Map(rows.map((row) => [
-    stampRecordKey({ type: row.type, recordId: row.record_id }), Number(row.amount_cents),
+  return new Map(rows.map((row) => [
+    stampRecordKey({ type: row.type, recordId: row.record_id }), row.amount_cents,
   ]));
-  return <T extends StampRecordRef>(item: T) => ({ ...item, amountCents: amounts.get(stampRecordKey(item)) ?? null });
 }
 
 type RecordPicture = { readonly state: string; readonly yardId: string | null; readonly companyDecided: boolean; readonly links: string[] };

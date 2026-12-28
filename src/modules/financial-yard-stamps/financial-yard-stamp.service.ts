@@ -20,6 +20,7 @@ import {
   reversalFamilies,
   closedFamilies,
   stampAmountProjection,
+  stampAmountsInCents,
   withRecordStates,
   workOrderTitleFamilies,
   yardsOfAccount,
@@ -35,6 +36,7 @@ import {
   familyYardMismatch,
   groupStampItemsByType,
   organizationScopeRequired,
+  STAMP_PENDING_CATEGORIES,
   stampError,
   stampRecordKey,
   summarizeStampAmounts,
@@ -46,6 +48,7 @@ import {
   type StampBatchDetail,
   type StampFamily,
   type StampItemType,
+  type StampPendingCategory,
   type StampRecordRef,
   type StampReviewFamily,
   type StampUsedReason,
@@ -74,6 +77,11 @@ type PendingFilters = {
   readonly to: string | undefined;
   readonly partyId: string | undefined;
   readonly accountId: string | undefined;
+};
+
+type PendingCategoryRecord = Pick<StampRecordRef, "type" | "recordId"> & {
+  readonly category: StampPendingCategory;
+  readonly unlinkedAccountId: string | null;
 };
 
 type UndoOutcome =
@@ -111,6 +119,16 @@ export class FinancialYardStampService {
     await this.assertOrganization(actor);
     const offset = pendingPageNumber(query.offset, 0, 0, 1_000_000);
     const limit = pendingPageNumber(query.limit, 50, 1, 100);
+    const category = pendingCategory(query.category);
+    if (category !== undefined) {
+      return this.repository.withBudget(actor.tenantId, async (tx) => {
+        const ctx = { tx, tenantId: actor.tenantId };
+        const matching = await this.readCategorizedPending(ctx, query, category);
+        const page = matching.slice(offset, offset + limit);
+        const project = await stampAmountProjection(ctx, page);
+        return { records: page.map(project), nextOffset: matching.length > offset + limit ? offset + limit : null };
+      });
+    }
     const types = pendingTypes(query.type);
     const filters = readPendingFilters(query);
     const sources = types.map((type) => Prisma.sql`
@@ -125,6 +143,58 @@ export class FinancialYardStampService {
       `),
     );
     return { records: rows.slice(0, limit), nextOffset: rows.length > limit ? offset + limit : null };
+  }
+
+  async listPendingCategories(actor: StampActor, query: Record<string, unknown>) {
+    await this.assertOrganization(actor);
+    const category = pendingCategory(query.category);
+    return this.repository.withBudget(actor.tenantId, async (tx) => {
+      const ctx = { tx, tenantId: actor.tenantId };
+      const records = await this.readCategorizedPending(ctx, query, category);
+      const amounts = await stampAmountsInCents(ctx, records);
+      const totals = {
+        certain: { count: 0, cents: 0n },
+        to_decide: { count: 0, cents: 0n },
+        company: { count: 0, cents: 0n },
+      };
+      for (const record of records) {
+        const total = totals[record.category];
+        total.count += 1;
+        total.cents += amounts.get(stampRecordKey(record)) ?? 0n;
+      }
+      return { categories: (category ? [category] : STAMP_PENDING_CATEGORIES).map((key) => ({
+        category: key, count: totals[key].count, amountCents: Number(totals[key].cents),
+      })) };
+    });
+  }
+
+  private async readCategorizedPending(
+    ctx: YardStampEvidenceContext, query: Record<string, unknown>, category: StampPendingCategory | undefined,
+  ): Promise<PendingCategoryRecord[]> {
+    const { tx, tenantId } = ctx;
+    const types = pendingTypes(query.type);
+    const filters = readPendingFilters(query);
+    const sources = types.map((type) => Prisma.sql`
+      SELECT ${type}::text AS type, record.id AS "recordId",
+             ${pendingCompanyDecision(tenantId, type)} AS "companyDecided"
+      ${pendingSource(tenantId, type, filters, true)}
+    `);
+    const rows = await tx.$queryRaw<Array<Pick<StampRecordRef, "type" | "recordId"> & { companyDecided: boolean }>>(
+      Prisma.sql`SELECT * FROM (${Prisma.join(sources, " UNION ALL ")}) pending ORDER BY pending.type, pending."recordId"`,
+    );
+    // Classifica a família inteira pela mesma prova do lote, mesmo se o filtro só mostra um de seus membros.
+    const familiesByRecord = new Map<string, StampFamily>();
+    if (category !== "company" && rows.some((row) => !row.companyDecided)) {
+      for (const family of await this.assembleFamilies(ctx)) {
+        for (const item of family.items) familiesByRecord.set(stampRecordKey(item), family);
+      }
+    }
+    return rows.flatMap(({ companyDecided, ...record }) => {
+      const family = companyDecided ? undefined : familiesByRecord.get(stampRecordKey(record));
+      const actual: StampPendingCategory = companyDecided ? "company" : family?.certain ? "certain" : "to_decide";
+      if (category !== undefined && actual !== category) return [];
+      return [{ ...record, category: actual, unlinkedAccountId: family?.unlinkedAccountId ?? null }];
+    });
   }
 
   // -------------------------------------------------------------------------
@@ -604,7 +674,19 @@ function pendingPartyPredicate(type: StampItemType, partyId: string): Prisma.Sql
   )`;
 }
 
-function pendingSource(tenantId: string, type: StampItemType, { from, to, partyId, accountId }: PendingFilters): Prisma.Sql {
+function pendingCategory(value: unknown): StampPendingCategory | undefined {
+  if (value === undefined || value === "certain" || value === "to_decide" || value === "company") return value;
+  throw stampError(400, "invalid_pending_category", "Informe uma única categoria: certain, to_decide ou company.");
+}
+
+function pendingCompanyDecision(tenantId: string, type: StampItemType): Prisma.Sql {
+  const reversalOf = type === "entry" ? Prisma.sql`record.reversal_of` : undefined;
+  return companyDecision(tenantId, Prisma.sql`${type}::text`, Prisma.sql`record.id`, reversalOf);
+}
+
+function pendingSource(
+  tenantId: string, type: StampItemType, { from, to, partyId, accountId }: PendingFilters, includeCompany = false,
+): Prisma.Sql {
   const date = PENDING_ACTIVITY_DATES[type];
   const fromFilter = from === undefined ? Prisma.empty
     : Prisma.sql`AND ${date} >= (${from}::date::timestamp AT TIME ZONE ${BUSINESS_TIMEZONE})`;
@@ -613,12 +695,11 @@ function pendingSource(tenantId: string, type: StampItemType, { from, to, partyI
   const partyFilter = partyId === undefined ? Prisma.empty : Prisma.sql`AND ${pendingPartyPredicate(type, partyId)}`;
 
   const accountFilter = accountId === undefined ? Prisma.empty : Prisma.sql`AND record.account_id = ${accountId}::uuid`;
-  const reversalOf = type === "entry" ? Prisma.sql`record.reversal_of` : undefined;
+  const companyFilter = includeCompany ? Prisma.empty : Prisma.sql`AND NOT ${pendingCompanyDecision(tenantId, type)}`;
   return Prisma.sql`
     FROM ${PENDING_TABLES[type]} record
     WHERE record.tenant_id = ${tenantId}::uuid AND record.deleted_at IS NULL AND record.yard_id IS NULL
-      AND NOT ${companyDecision(tenantId, Prisma.sql`${type}::text`, Prisma.sql`record.id`, reversalOf)}
-      ${fromFilter} ${toFilter} ${partyFilter} ${accountFilter}
+      ${companyFilter} ${fromFilter} ${toFilter} ${partyFilter} ${accountFilter}
   `;
 }
 

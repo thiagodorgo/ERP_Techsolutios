@@ -1387,9 +1387,8 @@ export class ImpoundService {
   }
 
   // Ω5P PR-16 — READ-PORT do owner-portal (BFF público, ator de SISTEMA escopado ao tenant vinculado; SEM RBAC
-  // HTTP, SEM attachAuthenticatedActor). Resolve o processo pelo 1º fator (placa normalizada). O 2º fator
-  // (Renavam) é confrontado em TEMPO CONSTANTE na camada de segurança do portal — NÃO aqui e NÃO no banco: assim
-  // o banco não vira oráculo de Renavam e o log I10 distingue NOT_FOUND×FACTOR_MISMATCH sem vazar na resposta.
+  // HTTP, SEM attachAuthenticatedActor). Resolve o processo pela placa normalizada. O portal confere o
+  // documento do proprietário e registra o resultado no log I10.
   async findByIdentity(tenantId: string, plate: string): Promise<ImpoundProcess | undefined> {
     const normalized = parsePlate(plate);
     if (!normalized) return undefined;
@@ -2368,7 +2367,7 @@ export class ImpoundService {
   private async resolveInspectionComplete(process: ImpoundProcess): Promise<boolean> {
     const state = await this.repository.getIntakeState(process.tenantId, process.id);
     if (!state) return false;
-    const requiredSets = resolveRequiredPhotoSets(state.profileRequiredSets);
+    const requiredSets = resolveRequiredPhotoSets(state.profileRequiredSets, state.vehicleInspectionType);
     return isIntakeComplete(state.inspection, state.storedSets, requiredSets);
   }
 
@@ -2379,7 +2378,7 @@ export class ImpoundService {
       throw new ImpoundError(404, "IMPOUND_INSPECTION_NOT_FOUND", "inspection_not_found", "No intake inspection registered for this process.");
     }
     const photos = await this.repository.listInspectionPhotos(actor.tenantId, state.inspection.id);
-    const requiredSets = resolveRequiredPhotoSets(state.profileRequiredSets);
+    const requiredSets = resolveRequiredPhotoSets(state.profileRequiredSets, state.vehicleInspectionType);
     return {
       inspection: state.inspection,
       photos,
@@ -2684,7 +2683,7 @@ export class ImpoundService {
     if (!state?.inspection) {
       throw new ImpoundError(404, "IMPOUND_INSPECTION_NOT_FOUND", "inspection_not_found", "No intake inspection registered for this process.");
     }
-    const requiredSets = resolveRequiredPhotoSets(state.profileRequiredSets);
+    const requiredSets = resolveRequiredPhotoSets(state.profileRequiredSets, state.vehicleInspectionType);
     const gaps = intakeCompletenessGaps(state.inspection, state.storedSets, requiredSets);
     if (gaps.length > 0) {
       throw new ImpoundError(

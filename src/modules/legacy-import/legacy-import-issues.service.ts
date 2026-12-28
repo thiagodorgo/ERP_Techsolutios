@@ -9,6 +9,7 @@ import type {
   LegacyImportIssueListFilters,
   LegacyImportIssueRepository,
   LegacyImportIssueScope,
+  LegacyImportYardCompletionAnswers,
   ResolveLegacyImportIssueInput,
 } from "./legacy-import-issues.repository.js";
 import { LegacyImportIssueRepositoryError } from "./legacy-import-issues.repository.js";
@@ -94,6 +95,23 @@ export class LegacyImportIssuesService {
       }
       throw error;
     }
+  }
+
+  async completeYard(
+    actor: AuthenticatedActor,
+    issueId: string,
+    input: LegacyImportYardCompletionAnswers,
+  ): Promise<{ readonly yardId: string }> {
+    requirePermission(actor, "legacy_import:hold_resolve");
+    if (!isUuid(issueId)) throw new LegacyImportIssueError(400, "issue_id_invalid");
+    const scope = await this.resolveScope(actor);
+    if (!scope.access.organizationWide) throw new LegacyImportIssueError(403, "legacy_import_yard_complete_forbidden");
+    if (!this.repository.completeYard) throw new LegacyImportIssueError(503, "legacy_import_yard_complete_unavailable");
+
+    const result = await this.repository.completeYard(actor, issueId, input, scope);
+    // A tentativa posterior à decisão tem auditoria própria que precisa estar confirmada antes do 409.
+    if (result.yardId === null) throw new LegacyImportIssueError(409, "issue_already_decided");
+    return { yardId: result.yardId };
   }
 
   private async resolveScope(actor: AuthenticatedActor): Promise<LegacyImportIssueScope> {

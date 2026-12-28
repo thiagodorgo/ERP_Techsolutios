@@ -88,6 +88,12 @@ export const YARD_AREAS: readonly YardArea[] = [
   // ---- O caixa do pátio e a baixa agrupada (B-J4): cada rota confere o pátio pedido e responde 404 fora do alcance ----
   { method: "POST", pattern: "/financial-title-settlement-batches", area: "baixa-agrupada", class: "SEPARA",
     owner: null, reach: ["financial_entries:create"], evidence: "tests/b-j4-baixa-agrupada-caixa-db.test.ts" },
+  { method: "POST", pattern: "/financial-title-settlement-batches/preview", area: "baixa-agrupada", class: "SEPARA",
+    owner: null, reach: ["financial_entries:create"], evidence: "tests/b-j4-baixa-agrupada-caixa-db.test.ts" },
+  { method: "GET", pattern: "/financial-title-settlement-batches", area: "baixa-agrupada", class: "SEPARA",
+    owner: null, reach: ["financial_entries:read"], evidence: "tests/b-j4-baixa-agrupada-caixa-db.test.ts" },
+  { method: "GET", pattern: "/financial-title-settlement-batches/:settlementBatchId", area: "baixa-agrupada", class: "SEPARA",
+    owner: null, reach: ["financial_entries:read"], evidence: "tests/b-j4-baixa-agrupada-caixa-db.test.ts" },
   // Os pátios em que a pessoa pode abrir OS: a mesma conta da criação, só id e nome.
   { method: "GET", pattern: "/work-orders/options/yards", area: "patios-da-os", class: "SEPARA",
     owner: null, reach: ["work_orders:create", "service_quotes:approve", "service_quotes:create", "service_quotes:update"], evidence: "tests/b-requisitos-os-patio-opcoes-db.test.ts" },
@@ -518,6 +524,7 @@ export const YARD_AREAS: readonly YardArea[] = [
     "GET /impound-processes/:processId/settlement-receipt/:id",
     "GET /impound-processes/:processId/settlement-receipt/:id/logo",
     "POST /impound-processes/:processId/settlement-receipt/:id/reverse",
+    "GET /impound-processes/:processId/settlement-receipt/:id/reverse/spots",
   ]),
   // A Visão da organização (B-USERS-CONCESSAO-PAINEL): só dá ou tira de quem está no alcance de quem age.
   ...area({
@@ -722,6 +729,13 @@ export const YARD_AREAS: readonly YardArea[] = [
     "POST /fiscal/documents/:documentId/refresh",
     "POST /fiscal/documents/:documentId/cancel",
     "POST /fiscal/documents/:documentId/archive",
+  ]),
+  ...area({
+    area: "notas-fiscais", class: "SEPARA", owner: null,
+    reach: ["fiscal_documents:read", "screen:patios:processo:nfse"],
+    evidence: "tests/b-leg-m07-02c0-nfse-read-db.test.ts",
+  }, [
+    "GET /impound-processes/:processId/nfse",
   ]),
   ...area({
     area: "notas-fiscais", class: "SEPARA", owner: null,
@@ -1212,12 +1226,14 @@ export const YARD_AREAS: readonly YardArea[] = [
     area: "importacao-do-antigo", class: "FECHADA", owner: "B-SEG-RECORTE-PATIO F13",
     reach: [
       "legacy_import:hold_resolve", "legacy_import:media_upload", "legacy_import:read",
+      "legacy_import:run", "platform:legacy-import:run",
       "legacy_import:read_holds", "legacy_import:read_reconciliation", "legacy_import:write",
     ],
     evidence: null,
   }, [
     "GET /legacy-import/issues",
     "POST /legacy-import/issues/:issueId/resolve",
+    "POST /legacy-import/holds/:issueId/complete",
     "GET /legacy-import/batches/:batchId/reconciliation",
     "POST /legacy-import/batches/:batchId/reconciliation/m10",
     "POST /legacy-import/media-uploads",

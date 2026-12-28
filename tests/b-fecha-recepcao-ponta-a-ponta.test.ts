@@ -213,6 +213,8 @@ if (!connectionString) {
     const alheios = [await pessoa(seed.orgA, "legacy_yard_operator", seed.outroPatio), await pessoa(seed.orgB, "legacy_yard_operator")];
     for (const [indice, papel] of PERFIS_DE_PATIO.entries()) {
       await t.test(papel, async (perfilTest) => {
+        // Várias pessoas entram do mesmo endereço; o servidor novo zera a contagem, e o limite do login tem teste próprio.
+        await h!.religarServidor();
         const quem = await pessoa(seed.orgA, papel, seed.patio);
         const operador = await pessoa(seed.orgA, "legacy_release_operator", seed.patio);
         const supervisor = await pessoa(seed.orgA, "legacy_yard_supervisor", seed.patio);
@@ -307,6 +309,7 @@ if (!connectionString) {
   });
 
   test("T-REC-05b negação individual gravada no banco: o perfil tem a chave, a pessoa não abre o processo e nada é gravado", async () => {
+    await h!.religarServidor();
     // O mesmo perfil, sem a negação, faz a mesma leitura: a diferença é só a linha gravada para a pessoa.
     exigir(await chamar("opcoes", await pessoa(seed.orgA, "legacy_yard_operator", seed.patio)), 200);
     const negada = await pessoa(seed.orgA, "legacy_yard_operator", seed.patio, "impound:create");

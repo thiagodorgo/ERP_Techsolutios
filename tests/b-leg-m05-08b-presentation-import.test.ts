@@ -44,7 +44,7 @@ function payload29(overrides: Partial<Record<(typeof PAYLOAD_29_KEYS)[number], s
 }
 
 function record(sourceKey: string, payload: Record<string, string | null>, payloadHash = `sha-${sourceKey}`): LegacyM05PresentationSourceRecord {
-  return { sourceKey, payloadHash, payload };
+  return { id: `archive-${sourceKey}`, sourceKey, payloadHash, payload };
 }
 
 type FakeTargetState = {
@@ -75,10 +75,8 @@ function fakeTarget(state?: Partial<FakeTargetState>): FakeTargetState & { targe
       full.persisted.push(projection);
       const presentationId = `pres-${projection.sourceKey}`;
       full.existingBySourceKey.set(projection.sourceKey, { presentationId, payloadHash: projection.payloadHash });
+      full.maps.push({ sourceKey: projection.sourceKey, targetId: presentationId, relationType: "1:1" });
       return { presentationId };
-    },
-    putMap: async (input) => {
-      full.maps.push({ sourceKey: input.sourceKey, targetId: input.targetId, relationType: input.relationType });
     },
     hold: async (issue) => {
       full.issues.push(issue);
@@ -111,7 +109,8 @@ test("M05-08b A14.2: a retomada do runner recupera as identidades do manifesto a
   let batch = {
     id: "00000000-0000-4000-8000-000000000002", checkpoint: {} as Record<string, unknown>,
     rows_read: 0n, rows_written: 0n, rows_held: 0n, rows_skipped_structure_only: 0n,
-    source_organization_map_version: "1",
+    target_yard_legacy_id: null, source_organization_map_version: "1",
+    scope: "archive", source_snapshot: "synthetic", extractor_version: "1", transformer_version: "1", dictionary_version: "1",
   };
   const received: ProjectLegacyM05PresentationsInput[] = [];
   let commits = 0;
@@ -214,6 +213,80 @@ test("M05-08b A14.2: só a origem do lote entra na leitura, inclusive em replay"
   }), /legacy_m05_presentation_projection_failed/);
   const empty = await repository.projectM05Presentations(tenantId, { ...input, sourceRecords: [] });
   assert.equal(empty.read, 0);
+});
+
+test("M05-08b A14.2/A14.3: vínculos separam aviso, fechamento e obrigação aberta", async () => {
+  const dueAt = CANDIDATE.dueAt;
+  const cases = [
+    { key: "1", plate: "ABC1D21", payload: { ve_status: "Notificado" }, closure: null, notified: true },
+    { key: "2", plate: "ABC1D22", payload: { ve_status: "Apresentado", ve_data_apresentacao: "2020-03-05" }, closure: "PRESENTED", notified: false },
+    { key: "3", plate: "ABC1D23", payload: { ve_status: "Aberto" }, closure: null, notified: false },
+    { key: "4", plate: "ABC1D24", payload: { ve_apagado: "S", ve_data_baixa: "2020-03-07", ve_notificado: "S" }, closure: "VOIDED", notified: true },
+  ] as const;
+  const archive = cases.map(({ key, plate, payload }) => ({
+    id: `archive-${key}`, source_key: key, integrity_sha256: `hash-${key}`,
+    payload: payload29({ ve_id: key, ve_veic_placa: plate, ...payload }),
+  }));
+  const masters: Array<Record<string, unknown>> = [];
+  const versions: Array<Record<string, unknown>> = [];
+  const links: Array<Record<string, unknown>> = [];
+  const tx = {
+    $executeRaw: async () => 1,
+    historicalRecord: { findMany: async () => archive },
+    impoundRelease: {
+      findMany: async ({ where }: { where: { process: { vehicle_plate: { equals: string } } } }) => {
+        const { key } = cases.find((row) => row.plate === where.process.vehicle_plate.equals)!;
+        return [{ id: `release-${key}`, process_id: `process-${key}`, repair_deadline: dueAt }];
+      },
+    },
+    legacyRecordMap: { findFirst: async () => null, upsert: async () => ({}) },
+    impoundPresentation: {
+      create: async ({ data }: { data: Record<string, unknown> }) => {
+        masters.push(data);
+        return { id: `presentation-${data.legacy_source_key}` };
+      },
+      update: async ({ data }: { data: Record<string, unknown> }) => { links.push(data); },
+    },
+    impoundPresentationVersion: {
+      create: async ({ data }: { data: Record<string, unknown> }) => {
+        versions.push(data);
+        return { id: `version-${data.presentation_id}` };
+      },
+    },
+  };
+  const repository = new PrismaLegacyImportRepository({
+    $transaction: async (work: (client: typeof tx) => Promise<unknown>) => work(tx),
+  } as never);
+  const result = await repository.projectM05Presentations("tenant", {
+    ...INPUT,
+    actorUserId: "batch-actor",
+    sourceRecords: archive.map((row) => ({ sourceKey: row.source_key, integritySha256: row.integrity_sha256 })),
+    saveReconciliation: false,
+  });
+  assert.equal(result.projected, 4);
+  assert.deepEqual(masters.map(({ presented_at, voided_at }) => [presented_at ?? null, voided_at ?? null]),
+    [[null, null], [null, null], [null, null], [null, null]], "o mestre nasce aberto");
+  assert.equal(versions.length, 4);
+  for (const [index, expected] of cases.entries()) {
+    const version = versions[index]!;
+    const snapshot = version.snapshot as Record<string, unknown>;
+    assert.equal(version.kind, "LEGACY_IMPORT");
+    assert.equal(version.recorded_by ?? null, null);
+    assert.equal(snapshot.historicalRecordId, `archive-${expected.key}`);
+    assert.equal(snapshot.originLabel, "importado do sistema antigo");
+    assert.equal(snapshot.closure, expected.closure);
+    assert.equal(snapshot.notified, expected.notified);
+    assert.equal(snapshot.notifiedAt, null);
+    assert.equal(snapshot.noticeProofId, null);
+    assert.deepEqual(snapshot.payload, archive[index]!.payload);
+  }
+  const acts = ["version-presentation-1", "version-presentation-2", "version-presentation-4"];
+  const expectedLinks = [[null, acts[0]], [acts[1], null], [acts[2], acts[2]]];
+  const pairs = links.map(({ legacy_closure_version_id, legacy_notice_version_id }) =>
+    [legacy_closure_version_id ?? null, legacy_notice_version_id ?? null]);
+  assert.deepEqual(pairs, expectedLinks);
+  assert.throws(() => assert.deepEqual(pairs.map(([closure, notice]) => [notice, closure]), expectedLinks),
+    { code: "ERR_ASSERTION" }, "o controle rejeita a troca nas duas linhas com atos exclusivos");
 });
 
 test("M05-08b T-B01: projetor lê HistoricalRecord e preserva as 29 colunas", async () => {

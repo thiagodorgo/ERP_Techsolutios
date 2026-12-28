@@ -936,8 +936,10 @@ test("R-B: clicar no mês filtra o extrato no servidor, na conta em foco, e o fi
     assert.equal(column.getAttribute("aria-pressed"), "true");
     const last = calls.filter((call) => call.method === "GET" && call.url.startsWith("/financial-entries?")).at(-1)?.url ?? "";
     assert.match(last, /account_id=acc-banco/);
-    assert.match(last, new RegExp(`from=${month}-01`));
-    assert.match(last, new RegExp(`to=${sixMonthRange().to}`));
+    // O mês é o de São Paulo: do primeiro instante do dia 1 ao último do dia final.
+    const range = new URL(last, "http://erp.local").searchParams;
+    assert.equal(range.get("from"), new Date(`${month}-01T00:00:00.000-03:00`).toISOString());
+    assert.equal(range.get("to"), new Date(`${sixMonthRange().to}T23:59:59.999-03:00`).toISOString());
     assert.match(text(probe.container), /Filtro: Lançamentos de/);
     await press(byLabel(probe.container, "Remover o filtro Lançamentos de"));
     const cleared = calls.filter((call) => call.method === "GET" && call.url.startsWith("/financial-entries?")).at(-1)?.url ?? "";

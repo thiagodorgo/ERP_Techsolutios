@@ -63,6 +63,8 @@ const PRESIGN_ONLY: Readonly<Record<string, readonly string[]>> = {
 const GENERATED_ARTIFACT_WRITES: Readonly<Record<string, readonly string[]>> = {
   "modules/auction/auction-lot-artifact-store.ts": ["createWriteStream(", "PutObjectCommand"],
   "modules/auction/auction-lot-send.job.ts": ["createWriteStream("],
+  // Recibo do ensaio da carga: JSON gerado pelo servidor, já sem dado pessoal, e com `wx` (nunca sobrescreve).
+  "modules/legacy-import/rehearsal-receipt.ts": ["writeFile("],
 };
 
 const WRITE_PATTERNS = [
@@ -215,12 +217,13 @@ test("C5b censo: a allowlist de escritores tem exatamente 3 arquivos, e todos ex
   }
 });
 
-test("C5d censo: a exceção do ZIP gerado é nominal e só cobre staging + store", async () => {
+test("C5d censo: a exceção do arquivo gerado é nominal e só cobre staging, store e recibo do ensaio", async () => {
   const files = await sourceFiles();
   const known = new Map(files.map((file) => [file.relativePath, file.code]));
   assert.deepEqual(Object.keys(GENERATED_ARTIFACT_WRITES).sort(), [
     "modules/auction/auction-lot-artifact-store.ts",
     "modules/auction/auction-lot-send.job.ts",
+    "modules/legacy-import/rehearsal-receipt.ts",
   ]);
   for (const [file, patterns] of Object.entries(GENERATED_ARTIFACT_WRITES)) {
     const code = known.get(file);

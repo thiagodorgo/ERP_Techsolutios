@@ -6,6 +6,7 @@ import { readEffectiveReachInTx } from "../core-saas/access-scope/effective-reac
 import type { EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
 import { originateSystemRemovalWorkOrder } from "../work-orders/work-order.repository.js";
 import type { SystemRemovalWorkOrderInput } from "../work-orders/work-order.types.js";
+import { lockRemovalAlarmCreation } from "./authority-removal-queue-alarm.js";
 import { resolveCallYardCandidatesInTx } from "./authority-removal-queue.service.js";
 import type { CreateAuthorityRemovalInput, JoinedRemovalEntry } from "./authority-removal.types.js";
 import type { RemovalRawInput } from "./authority-removal.validators.js";
@@ -235,11 +236,12 @@ export async function runRemovalUnit<T>(
       },
       async insert(input) {
         const raw = input.rawInput ? JSON.stringify({ ...input.rawInput, clientActionId: input.sourceActionId ?? input.clientActionId ?? null }) : null;
+        await lockRemovalAlarmCreation(tx, tenantId, "shared");
         const rows = await tx.$queryRaw<Array<{ id: string }>>`
           INSERT INTO authority_removal_requests
             (tenant_id, credential_id, plate, owner_name, vehicle_model, vehicle_color, service_catalog_id, raw_input,
              client_action_id, merged_into_id, photo_target_ref, legal_basis, location_note, address, latitude, longitude, tow_type,
-             occurrence_type, city, state, vehicle_quantity, vehicle_detail, authority_unit_id, yard_id, status, session_ref, requested_at)
+             occurrence_type, city, state, vehicle_quantity, vehicle_detail, authority_unit_id, yard_id, status, session_ref, requested_at, created_at)
           VALUES (
             ${tenantId}::uuid, ${input.credentialId}::uuid, ${input.plate ?? null}, ${input.ownerName ?? null},
             ${input.vehicleModel ?? null}, ${input.vehicleColor ?? null}, ${input.removalServiceCatalogId}::uuid, ${raw}::jsonb,
@@ -248,7 +250,7 @@ export async function runRemovalUnit<T>(
             ${input.towType ?? null}, ${input.occurrenceType ?? null}, ${input.city ?? null}, ${input.state ?? null},
             ${input.vehicleQuantity ?? null}, ${input.vehicleDetail ? JSON.stringify(input.vehicleDetail) : null}::jsonb,
             ${input.authorityUnitId ?? null}::uuid, ${input.yardId /* CHAMADO-PATIO:grava */}::uuid,
-            ${input.mergedIntoId ? "CANCELLED" : "OPEN"}, ${input.sessionRef ?? null}, ${input.requestedAt})
+            ${input.mergedIntoId ? "CANCELLED" : "OPEN"}, ${input.sessionRef ?? null}, ${input.requestedAt}, clock_timestamp())
           RETURNING id`;
         return rows[0].id;
       },

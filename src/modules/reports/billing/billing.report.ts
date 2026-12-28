@@ -1,7 +1,7 @@
 import { buildXlsx } from "../report.export.js";
-import { sumCanonicalMoney } from "./billing.money.js";
+import { formatCents, parseCents, sumCanonicalMoney } from "./billing.money.js";
 import type { BillingRow } from "./billing.types.js";
-import type { BillingVehiclesQuery } from "./billing.validators.js";
+import type { BillingReportQuery, BillingVehiclesQuery } from "./billing.validators.js";
 
 export const BILLING_HISTORY_NOTICE = "Há registros históricos a conferir. Seus valores ficam fora do total.";
 
@@ -69,10 +69,32 @@ function buildGroups(rows: readonly BillingRow[], group: GroupBy): BillingItem[]
   });
 }
 
+function sumServiceQuantity(rows: readonly BillingRow[]): string {
+  const movements = new Set<string>();
+  const charges = new Map<string, { quantity: string; netReceipts: number }>();
+  for (const { eventKind, quantity, serviceQuantityFact } of rows) {
+    if (!serviceQuantityFact || quantity === undefined || !eventKind) continue;
+    const { chargeId, receiptId } = serviceQuantityFact;
+    const movement = `${chargeId}:${receiptId}:${eventKind}`;
+    if (movements.has(movement)) continue;
+    movements.add(movement);
+    const charge = charges.get(chargeId) ?? { quantity, netReceipts: 0 };
+    charge.netReceipts += eventKind === "receipt" ? 1 : -1;
+    charges.set(chargeId, charge);
+  }
+  let hundredths = 0n;
+  for (const { quantity, netReceipts } of charges.values()) {
+    // Há uma baixa vigente por encargo. Baixa e estorno do mesmo encargo se compensam na janela.
+    const [whole, fraction = ""] = quantity.split(".");
+    hundredths += BigInt(Math.sign(netReceipts)) * parseCents(`${whole}.${fraction.padEnd(2, "0")}`);
+  }
+  return formatCents(hundredths);
+}
+
 export function buildBillingReport(
   rows: readonly BillingRow[],
   pagination?: { limit: number; offset: number },
-  options?: { groupBy?: GroupBy; pendingReviewCount?: number },
+  options?: { view?: BillingReportQuery["view"]; groupBy?: GroupBy; pendingReviewCount?: number },
 ) {
   if (pagination && (!Number.isSafeInteger(pagination.limit) || pagination.limit < 1 || !Number.isSafeInteger(pagination.offset) || pagination.offset < 0)) throw new Error("INVALID_BILLING_QUERY");
   const totals = sumCanonicalMoney(rows);
@@ -88,6 +110,7 @@ export function buildBillingReport(
     total: items.length,
     totals: {
       ...totals,
+      ...(options?.view === "services" ? { quantity: sumServiceQuantity(rows) } : {}),
       days: publicRows.reduce((count, row) => count + (row.days ?? 0), 0),
       yardCount: new Set(publicRows.flatMap((row) => row.yardId ? [row.yardId] : [])).size,
       adjustedProcessCount: new Set(publicRows.filter((row) => row.adjusted).map((row) => row.processId)).size,
@@ -100,6 +123,10 @@ const columns = [
   "Processo", "Origem", "Data", "Placa", "Pátio", "Filial", "Item", "DF-e",
   "Diárias", "Movimentos", "Itens do legado", "Moeda", "Valor",
 ];
+
+function exportColumns(report: BillingReport): string[] {
+  return report.totals.quantity === undefined ? columns : [...columns, "Quantidade"];
+}
 
 function exportRows(report: BillingReport): string[][] {
   if (report.items.length !== report.total) throw new Error("INCOMPLETE_BILLING_EXPORT");
@@ -126,14 +153,16 @@ function exportRows(report: BillingReport): string[][] {
   const summary = (label: string, currency = "", amount = "") => [label, ...Array<string>(10).fill(""), currency, amount];
   if (report.notice) rows.push(summary(`${report.notice} Registros: ${report.pendingReviewCount}`));
   rows.push(summary("Total", report.totals.currency ?? "", report.totals.total));
+  const { quantity } = report.totals;
+  if (quantity !== undefined) return rows.map((row, index) => [...row, index === rows.length - 1 ? quantity : ""]);
   return rows;
 }
 
 export function exportBillingCsv(report: BillingReport): string {
   const cell = (value: string) => `"${(/^[=+@\-\t\r]/.test(value) && !/^-\d+\.\d{2}$/.test(value) ? "'" + value : value).replace(/"/g, '""')}"`;
-  return [columns, ...exportRows(report)].map((row) => row.map(cell).join(",")).join("\r\n") + "\r\n";
+  return [exportColumns(report), ...exportRows(report)].map((row) => row.map(cell).join(",")).join("\r\n") + "\r\n";
 }
 
 export function exportBillingXlsx(report: BillingReport) {
-  return { body: buildXlsx(columns, exportRows(report)), contentType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", fileName: "faturamento.xlsx", rowCount: report.items.length };
+  return { body: buildXlsx(exportColumns(report), exportRows(report)), contentType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", fileName: "faturamento.xlsx", rowCount: report.items.length };
 }

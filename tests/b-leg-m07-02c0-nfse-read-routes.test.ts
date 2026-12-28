@@ -1,0 +1,220 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { once } from "node:events";
+import type { AddressInfo } from "node:net";
+import test from "node:test";
+import { attachReleaseDocument } from "./helpers/release-approval-document.js";
+import { setProcessYardAccount } from "./helpers/grv-patio-conta-fixture.js";
+import { recipientForStart } from "./helpers/release-recipient-start.js";
+
+test("T-21–26 · GET da ficha fiscal concilia a guia e usa a fonte fiscal", async () => {
+  const { createApp } = await import("../src/app.js");
+  const { CoreSaasRegistry } = await import("../src/modules/core-saas/services/core-saas.service.js");
+  const { MemoryCoreSaasAdapter } = await import("../src/modules/core-saas/services/memory-core-saas.adapter.js");
+  const { InMemoryCoreSaasStore } = await import("../src/modules/core-saas/store/core-saas.store.js");
+  const { getMemoryImpoundRepositoryForTests } = await import("../src/modules/impound/impound.service.js");
+  const { getMemoryYardRepositoryForTests } = await import("../src/modules/yard/yard.service.js");
+  const { createMemoryChargeService, getMemoryChargeRepositoryForTests } = await import("../src/modules/charging/charge.service.js");
+  const { createMemoryReleaseService, getMemoryReleaseRepositoryForTests } = await import("../src/modules/release/release.service.js");
+  const { getMemoryFinancialAccountRepositoryForTests } = await import("../src/modules/financial-accounts/financial-account.service.js");
+  const { getMemoryFiscalLinkStore, getMemoryFiscalRepositoryForTests } = await import("../src/modules/fiscal/fiscal.service.js");
+  const { getMemoryFiscalDocumentRepositoryForTests, setMemoryNfseIssuerForTests } = await import("../src/modules/fiscal/fiscal-document.service.js");
+  const { getMemoryProcessPartyRoleRepositoryForTests } = await import("../src/modules/parties/process-party.service.js");
+
+  const core = new CoreSaasRegistry(new InMemoryCoreSaasStore());
+  const tenant = core.createTenant({ name: "Fiscal", modules: ["patios"] });
+  const { id: tenantId } = tenant;
+  const userId = randomUUID();
+  const actor = {
+    tenantId, userId, roles: ["manager"],
+    permissions: ["impound:read", "impound:transition", "release:process", "release:approve", "charging:settle"],
+  };
+  const impound = getMemoryImpoundRepositoryForTests();
+  const yards = getMemoryYardRepositoryForTests();
+  const charges = getMemoryChargeRepositoryForTests();
+  const release = createMemoryReleaseService();
+  const yard = await yards.createYard({ tenantId, name: "Pátio fiscal", address: "Rua Um", timezone: "America/Sao_Paulo", cityIbgeCode: "3550308" });
+  const area = await yards.createArea({ tenantId, yardId: yard.id, kind: "BLOCK", name: "Quadra" });
+  const fiscal = getMemoryFiscalRepositoryForTests();
+  const classification = await fiscal.createServiceClassification({
+    tenantId, createdBy: userId, serviceCode: "06.04", description: "Estadia", isWithheld: false,
+    isCte: false, allBranches: true, effectiveFrom: "2020-01-01",
+  });
+  Object.assign(classification, {
+    status: "ACTIVE", serviceMunicipalityCode: "3550308", municipalServiceCode: "14.01",
+    municipalSourceRef: "https://municipio.example/diario/2026-01/lei-1#14.01",
+  });
+  const cte = await fiscal.createServiceClassification({
+    tenantId, createdBy: userId, serviceCode: "08.01", description: "Transporte", isWithheld: false,
+    isCte: true, allBranches: true, effectiveFrom: "2020-01-01",
+  });
+  await getMemoryFiscalLinkStore().run(actor, async (session) => {
+    await session.saveLink(yard.id, { kind: "ADDITIONAL", serviceCatalogId: null }, classification.id);
+    await session.saveLink(yard.id, { kind: "REMOVAL", serviceCatalogId: null }, cte.id);
+  });
+
+  async function seed(withNote: string, withoutNote: string, complete: boolean) {
+    const profileId = randomUUID();
+    const process = await impound.openFromRemovalAtomic({
+      tenantId, serviceOrderId: randomUUID(), profileId, originAuthority: "Autoridade",
+      unidentifiedReason: "Vistoria", completedAt: new Date(), actorId: undefined,
+    });
+    for (const [from, to] of [["IN_REMOVAL", "RECEPTION"], ["RECEPTION", "ACTIVE_CUSTODY"]] as const) {
+      await impound.applyTransition({
+        tenantId, processId: process.id, expectedFrom: from, to, setEnteredAt: to === "RECEPTION", setFrozenAt: false,
+        event: { type: "STATUS_CHANGE", payload: { from, to, reason: null }, occurredAt: new Date(), actorId: undefined },
+      });
+    }
+    const spot = await yards.createSpot({ tenantId, areaId: area.id, code: randomUUID() });
+    await impound.assignSpotAtomic({ tenantId, processId: process.id, spotId: spot.id, occurredAt: new Date() });
+    charges.setProfileForTests(tenantId, profileId, {
+      scope: "PUBLIC_AGREEMENT", model: "ROLLING_24H", cap: "SIX_MONTHS", dailyServiceCatalogId: randomUUID(),
+    });
+    getMemoryReleaseRepositoryForTests().setProfileRequirementsForTests(tenantId, profileId, []);
+    const [service, transport] = await Promise.all([
+      charges.createManualCharge({
+        tenantId, processId: process.id, kind: "ADDITIONAL", description: "Estadia",
+        quantity: "1.00", unitAmount: withNote, totalAmount: withNote, currency: "BRL", occurredAt: new Date(),
+      }),
+      charges.createManualCharge({
+        tenantId, processId: process.id, kind: "REMOVAL", description: "Transporte",
+        quantity: "1.00", unitAmount: withoutNote, totalAmount: withoutNote, currency: "BRL", occurredAt: new Date(),
+      }),
+    ]);
+    if (complete) {
+      const account = await getMemoryFinancialAccountRepositoryForTests().create({
+        tenantId, name: "Caixa fiscal " + process.id, kind: "cash", currency: "BRL", openingBalance: 0, status: "active",
+      });
+      await setProcessYardAccount(tenantId, process.id, account.id);
+      await release.start(actor, process.id, recipientForStart);
+      await release.setRecipient(actor, process.id, { recipient_phone: "11987654321", recipient_street: "Rua Um" });
+      const chargeService = createMemoryChargeService();
+      const due = await chargeService.getSettleableDueCents(tenantId, process.id);
+      assert.ok(due);
+      await chargeService.settle(actor, process.id, {
+        account_id: account.id, payment_method: "cash", amount: (due.dueCents / 100).toFixed(2), client_action_id: randomUUID(),
+      });
+      await release.approve(actor, process.id, { authority_reference: "OFICIO-1", ...(await attachReleaseDocument(actor, process.id)) });
+      await release.consume(actor, process.id);
+    }
+    return { processId: process.id, service, transport };
+  }
+
+  const example = await seed("848.02", "86.42", true);
+  const exact = await seed("50.10", "49.90", true);
+  const unpaid = await seed("1.00", "2.00", false);
+  const parties = getMemoryProcessPartyRoleRepositoryForTests();
+  const snapshot = {
+    displayName: "Tomador Sintético", documentType: "CPF" as const, documentKey: "39053344705",
+    documents: [], contacts: [{ kind: "ADDRESS" as const, source: "test", street: "Rua Sintética",
+      neighborhood: "Centro", city: "São Paulo", state: "SP", postalCode: "01310000", ibgeCode: "3550308" }],
+    recordedAt: new Date().toISOString(),
+  };
+  for (const [role, data] of [
+    ["OWNER", snapshot],
+    ["ATTORNEY", { ...snapshot, contacts: [{ ...snapshot.contacts[0]!, postalCode: "", ibgeCode: "" }] }],
+    ["DRIVER", { ...snapshot, documentType: "FOREIGN" as const }],
+  ] as const) {
+    await parties.create({ tenantId, processId: example.processId, partyId: randomUUID(), role, source: "test", snapshot: data });
+  }
+
+  const server = createApp(new MemoryCoreSaasAdapter(core)).listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/v1/impound-processes`;
+  async function request(processId: string, role = "auditor", organization = tenantId, chargeId?: string, recipientRole = "OWNER") {
+    const path = chargeId ? `/charges/${chargeId}/nfse` : "/nfse";
+    const response = await fetch(`${baseUrl}/${processId}${path}`, {
+      method: chargeId ? "POST" : "GET",
+      headers: { "x-tenant-id": organization, "x-user-id": userId, "x-role": role, "content-type": "application/json" },
+      body: chargeId ? JSON.stringify({ recipientRole, client_action_id: randomUUID() }) : undefined,
+      signal: AbortSignal.timeout(15000),
+    });
+    return { status: response.status, body: await response.json() };
+  }
+  try {
+    const result = await request(example.processId);
+    assert.equal(result.status, 200, JSON.stringify(result.body));
+    const { data } = result.body;
+    assert.deepEqual([data.withNoteTotal, data.withoutNoteTotal, data.settledTotal, data.reconciled], ["848.02", "86.42", "934.44", true], "T-21 exemplo de reconciliação");
+    assert.deepEqual(data.emission, { enabled: false, reason: "provider_not_configured" });
+    const serviceLine = data.lines.find((line: { chargeId: string }) => line.chargeId === example.service.id);
+    assert.equal(serviceLine.situation, "to_issue");
+    assert.equal(serviceLine.fiscalServiceLabel, "Estadia");
+    assert.equal(serviceLine.document, null);
+    assert.equal(data.lines.find((line: { chargeId: string }) => line.chargeId === example.transport.id).notEligibleReason, "cte");
+    assert.deepEqual(data.recipients, [
+      { role: "OWNER", present: true, foreign: false, missing: [] },
+      { role: "ATTORNEY", present: true, foreign: false, missing: ["postalCode", "ibgeCode"] },
+      { role: "DRIVER", present: true, foreign: true, missing: [] },
+    ]);
+    assert.doesNotMatch(JSON.stringify(data), /Tomador Sintético|Rua Sintética|39053344705|01310000|externalId|failure_code|tenant_id/);
+    assert.deepEqual(Object.keys(data).sort(), ["asOf", "counts", "emission", "lines", "recipients", "reconciled", "settledTotal", "withNoteTotal", "withoutNoteTotal"].sort());
+
+    const whole = (await request(exact.processId)).body.data;
+    assert.deepEqual([whole.withNoteTotal, whole.withoutNoteTotal, whole.settledTotal, whole.reconciled], ["50.10", "49.90", "100.00", true]);
+    const open = (await request(unpaid.processId)).body.data;
+    assert.deepEqual([open.settledTotal, open.reconciled, open.withNoteTotal, open.withoutNoteTotal], [null, false, "0.00", "3.00"]);
+    assert.equal(open.lines.find((line: { chargeId: string }) => line.chargeId === unpaid.service.id).notEligibleReason, "not_settled");
+    assert.ok(open.recipients.every((recipient: { present: boolean }) => recipient.present === false));
+    assert.equal((await request(example.processId, "viewer")).status, 403);
+
+    const documents = getMemoryFiscalDocumentRepositoryForTests();
+    assert.deepEqual(await documents.listByProcessIds(tenantId, [example.processId]), []);
+    const unexpected = async (): Promise<never> => { throw new Error("Leitura chamou o emissor"); };
+    setMemoryNfseIssuerForTests({ issue: unexpected, lookup: unexpected, fetchPdf: unexpected });
+    assert.deepEqual((await request(unpaid.processId)).body.data.emission, { enabled: false, reason: "process_not_released" });
+    async function comparePostReason(expected: string) {
+      const read = await request(example.processId);
+      const post = await request(example.processId, "manager", tenantId, example.service.id);
+      assert.equal(post.status, 422, JSON.stringify(post.body));
+      assert.equal(post.body.error.reason, expected);
+      assert.deepEqual(read.body.data.emission, { enabled: false, reason: post.body.error.reason });
+    }
+    await comparePostReason("approved_rule_required");
+    const taxRule = await fiscal.createTaxRule({
+      tenantId, createdBy: userId, scopeType: "YARD", yardId: yard.id, taxLevel: "MUNICIPAL",
+      taxCode: "ISS", ratePercent: "5", regime: "1",
+    });
+    Object.assign(taxRule, { status: "ACTIVE", approvedBy: userId, approvedAt: new Date() });
+    const issuer = await fiscal.createIssuerSetting({
+      tenantId, createdBy: userId, scopeType: "TENANT", issuerDocument: "12345678000190", dpsSeries: "00001",
+      issuerMunicipalityCode: "3550308", credentialSecretRef: "secret://test/fiscal",
+    });
+    await comparePostReason("issuer_setting_not_active");
+    Object.assign(issuer, { status: "ACTIVE" });
+    const incomplete = await request(example.processId, "manager", tenantId, example.service.id, "ATTORNEY");
+    assert.equal(incomplete.body.error.reason, "recipient_fields_missing");
+    assert.match(incomplete.body.error.message, /postalCode, ibgeCode/);
+    assert.deepEqual((await request(example.processId)).body.data.emission, { enabled: true, reason: null });
+    assert.deepEqual(await documents.listByProcessIds(tenantId, [example.processId]), []);
+
+    const issued = await request(example.processId, "manager", tenantId, example.service.id);
+    assert.equal(issued.status, 202, JSON.stringify(issued.body));
+    const document = await documents.findById(tenantId, issued.body.data.id);
+    assert.ok(document);
+    documents.reset();
+    documents.seedDocumentForTests({
+      ...document, status: "REJECTED", failureCode: "PROVIDER_RAW_SENTINEL", externalId: "EXTERNAL_SENTINEL",
+      rejectionMessage: `CPF 39053344705, CEP 01310-000, teste@example.invalid. ${"Detalhe ".repeat(35)}`,
+    });
+    const projected = (await request(example.processId)).body.data.lines.find((line: { chargeId: string }) => line.chargeId === example.service.id);
+    assert.equal(projected.situation, "rejected");
+    assert.deepEqual(Object.keys(projected.document).sort(), [
+      "id", "recipientRole", "number", "competence", "readyAt", "sentAt", "confirmedAt",
+      "daysInProcessing", "rejectionReason", "cancellationRequestedAt",
+    ].sort());
+    assert.match(projected.document.competence, /^\d{2}\/\d{4}$/);
+    assert.doesNotMatch(JSON.stringify(projected), /PROVIDER_RAW_SENTINEL|EXTERNAL_SENTINEL/);
+    assert.equal(projected.document.rejectionReason.length, 200);
+    assert.doesNotMatch(projected.document.rejectionReason, /39053344705|01310-000|teste@example.invalid/);
+
+    Object.assign(classification, { status: "DRAFT" });
+    await comparePostReason("fiscal_classification_missing");
+    await getMemoryFiscalLinkStore().run(actor, (session) =>
+      session.saveLink(yard.id, { kind: "ADDITIONAL", serviceCatalogId: null }, null),
+    );
+    await comparePostReason("fiscal_charge_service_required");
+  } finally {
+    await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+  }
+});

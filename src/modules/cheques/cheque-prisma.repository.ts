@@ -23,6 +23,20 @@ import type {
 
 type PrismaExecutor = PrismaClient | Prisma.TransactionClient;
 
+export async function chequeNumberInUseTx(
+  client: Prisma.TransactionClient,
+  tenantId: string,
+  accountId: string,
+  chequeNumber: string,
+  exceptId?: string,
+): Promise<boolean> {
+  const duplicate = await client.cheque.findFirst({
+    where: { tenant_id: tenantId, account_id: accountId, cheque_number: chequeNumber, ...(exceptId ? { id: { not: exceptId } } : {}) },
+    select: { id: true },
+  });
+  return duplicate !== null;
+}
+
 export class PrismaChequeRepository implements ChequeRepository, ChequeTitleUnlinker {
   constructor(private readonly client: PrismaExecutor) {}
 
@@ -58,8 +72,7 @@ export class PrismaChequeRepository implements ChequeRepository, ChequeTitleUnli
 
   private async assertUniqueNumber(tenantId: string, accountId: string, number: string, exceptId?: string): Promise<void> {
     await acquireScopedTransactionLock(this.client, `${tenantId}:${accountId}`, "exclusive");
-    const duplicate = await this.client.cheque.findFirst({ where: { tenant_id: tenantId, account_id: accountId, cheque_number: number, ...(exceptId ? { id: { not: exceptId } } : {}) }, select: { id: true } });
-    if (duplicate) throw chequeNumberExistsError();
+    if (await chequeNumberInUseTx(this.client, tenantId, accountId, number, exceptId)) throw chequeNumberExistsError();
   }
 
   async list(input: ListChequeInput): Promise<ListChequeResult> {

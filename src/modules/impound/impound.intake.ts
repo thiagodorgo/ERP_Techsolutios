@@ -21,7 +21,17 @@ export const DEFAULT_REQUIRED_PHOTO_SETS: readonly PhotoSetCode[] = [...PHOTO_SE
 
 // Resolve os conjuntos OBRIGATÓRIOS de um processo: o array configurado no perfil (validado contra os SET codes
 // conhecidos) ou, se ausente/vazio/nulo, o default federal completo. Nunca hardcode no ponto de guarda.
-export function resolveRequiredPhotoSets(configured: readonly string[] | null | undefined): readonly PhotoSetCode[] {
+export function resolveRequiredPhotoSets(configured: readonly string[] | null | undefined, vehicleType?: string | null): readonly PhotoSetCode[] {
+  const required = resolveProfilePhotoSets(configured);
+  const excluded: readonly PhotoSetCode[] = vehicleType === "MOTORCYCLE"
+    ? ["ROOF", "INNER_OBJECTS"]
+    : vehicleType === "TRAILER"
+      ? ["DASH_PANEL", "ENGINE", "ODOMETER", "INNER_OBJECTS"]
+      : [];
+  return required.filter((code) => !excluded.includes(code));
+}
+
+function resolveProfilePhotoSets(configured: readonly string[] | null | undefined): readonly PhotoSetCode[] {
   if (!configured || configured.length === 0) {
     return DEFAULT_REQUIRED_PHOTO_SETS;
   }
@@ -47,8 +57,9 @@ export type YardPhotoRequirement = {
 
 export function buildYardPhotoRequirements(
   profileRequiredSets: readonly string[] | null | undefined,
+  vehicleType?: string | null,
 ): readonly YardPhotoRequirement[] {
-  const required = new Set<string>(resolveRequiredPhotoSets(profileRequiredSets));
+  const required = new Set<string>(resolveRequiredPhotoSets(profileRequiredSets, vehicleType));
   return PHOTO_POSITION_DESCRIPTORS
     .filter((descriptor) => descriptor.stage === "ENTRY")
     .map((descriptor) => ({

@@ -294,6 +294,39 @@ function isChecklistError(statusCode: number, reason: string) {
   };
 }
 
+test("T04C-13-MEM: ciência da saída divergente exige motivo e fecha a vistoria", async () => {
+  const h = await createExitHarness();
+  await setExitState(h, h.exitRunId, "N");
+  await signExitRun(h, h.exitRunId);
+
+  const initial = await h.checklists.getRun(h.actor, h.exitRunId);
+  assert.equal(initial.run.status, "in_progress");
+  const divergence = await h.checklists.registerDivergence(h.actor, h.exitRunId, {
+    componentId: h.estadoComponentId,
+    observation: "Avaria na lateral",
+    metadata: {},
+  });
+  assert.equal(divergence.run.status, "pending_acknowledgement");
+  assert.deepEqual(divergence.acknowledgements, []);
+
+  const acknowledgement = {
+    message: "Ciente",
+    metadata: { recipientPartyId: h.recipientPartyId, recipientVersion: 0 },
+  };
+  const pending = await h.checklists.getRun(h.actor, h.exitRunId);
+  await assert.rejects(
+    () => h.checklists.acknowledgeRun(h.actor, h.exitRunId, acknowledgement),
+    isChecklistError(422, "divergence_observation_required"),
+  );
+  assert.deepEqual(await h.checklists.getRun(h.actor, h.exitRunId), pending);
+
+  const observation = "Avaria apresentada a quem retira";
+  const closed = await h.checklists.acknowledgeRun(h.actor, h.exitRunId, { ...acknowledgement, observation });
+  assert.equal(closed.run.run.status, "completed_with_divergence");
+  assert.equal(closed.acknowledgement.observation, observation);
+  assert.deepEqual(closed.run.acknowledgements.map(({ id }) => id), [closed.acknowledgement.id]);
+});
+
 test("T-14 saída ligada exige assinatura de quem retira e sempre passa pela ciência", async () => {
   // (a) sem a resposta responsible: 422 na conclusão (E2.3, A-11).
   const h = await createExitHarness();

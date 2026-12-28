@@ -1,14 +1,15 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
 
 import { withTenantRlsBudget, type TenantRlsBudget } from "../../database/rls.js";
-import { canAccessRequiredYard } from "../core-saas/access-scope/user-access-scope.js";
+import { chequeNumberInUseTx } from "../cheques/cheque-prisma.repository.js";
+import { canAccessRequiredYard, type EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
 import { NO_FINANCIAL_REACH } from "./financial-yard-scope.js";
 import { createFinancialUowContextForTx } from "../financial-uow/financial-uow-prisma.js";
 import type { FinancialUowContext } from "../financial-uow/financial-uow.js";
 import { linkedYardIdsTx, lockOpenCashSessionsTx } from "./financial-entry-prisma.repository.js";
 import { accountInactiveError, currencyMismatchError } from "./financial-entry.repository.js";
 import type { FinancialSettlementBatchUow, SettlementBatchTransaction } from "./financial-settlement-batch.repository.js";
-import { clientActionCollisionError, settlementBatchTimeoutError, type SettlementBatchStatus } from "./financial-settlement-batch.types.js";
+import { clientActionCollisionError, settlementBatchTimeoutError, type SettlementBatchActor, type SettlementBatchDetails, type SettlementBatchLine, type SettlementBatchStatus } from "./financial-settlement-batch.types.js";
 
 // EC-3 — 100 pagamentos medidos em 2,8 a 2,9 s; os 5 s padrão da transação não cobrem a espera por trava.
 const SETTLEMENT_BATCH_BUDGET: TenantRlsBudget = { maxWait: 5_000, timeout: 20_000, lockTimeoutMs: 10_000, statementTimeoutMs: 15_000 };
@@ -68,6 +69,52 @@ export class PrismaFinancialSettlementBatchUow implements FinancialSettlementBat
         if (accounts.some((account) => !account.is_active)) throw accountInactiveError();
         if (accounts.some((account) => account.currency !== currency)) throw currencyMismatchError();
       },
+      chequeNumberInUse: (tenantId, accountId, number) => chequeNumberInUseTx(tx, tenantId, accountId, number),
+      listAccounts: (tenantId, yardId, currency) => tx.financialAccount.findMany({
+        where: {
+          tenant_id: tenantId,
+          currency,
+          is_active: true,
+          // Mesmo alcance de linkedYardIdsTx: vínculo N:N ou conta de recebimento cadastrada no pátio.
+          OR: [
+            { yard_links: { some: { tenant_id: tenantId, yard_id: yardId } } },
+            { yards: { some: { tenant_id: tenantId, id: yardId } } },
+          ],
+        },
+        select: { id: true, name: true, kind: true },
+        orderBy: [{ name: "asc" }, { id: "asc" }],
+      }),
+      listBatches: async (actor, query) => {
+        const { tenantId } = actor;
+        const scope = await fin.lockActorYardScope(actor.userId) ?? NO_FINANCIAL_REACH;
+        if (query.yardId !== undefined) {
+          if (!canAccessRequiredYard(scope, query.yardId)) return undefined;
+          const yard = await tx.yard.findFirst({ where: { tenant_id: tenantId, id: query.yardId }, select: { id: true } });
+          if (!yard) return undefined;
+        }
+        const where: Prisma.FinancialSettlementBatchWhereInput = {
+          ...batchScope(actor, scope),
+          ...(query.yardId === undefined ? {} : { yard_id: query.yardId }),
+          direction: query.direction,
+          occurred_at: { gte: query.from, lte: query.to },
+        };
+        const rows = await tx.financialSettlementBatch.findMany({
+          where,
+          include: batchLines,
+          orderBy: [{ occurred_at: "desc" }, { id: "desc" }],
+          take: query.limit,
+          skip: query.offset,
+        });
+        const total = await tx.financialSettlementBatch.count({ where });
+        return { items: await describeBatches(tx, tenantId, rows), total, limit: query.limit, offset: query.offset };
+      },
+      getBatch: async (actor, id) => {
+        const scope = await fin.lockActorYardScope(actor.userId) ?? NO_FINANCIAL_REACH;
+        const row = await tx.financialSettlementBatch.findFirst({ where: { ...batchScope(actor, scope), id }, include: batchLines });
+        if (!row) return undefined;
+        const [detail] = await describeBatches(tx, actor.tenantId, [row]);
+        return detail;
+      },
       createBatch: async (input) => {
         try {
           return await tx.financialSettlementBatch.create({
@@ -94,6 +141,81 @@ export class PrismaFinancialSettlementBatchUow implements FinancialSettlementBat
   }
 }
 
+function batchScope(actor: SettlementBatchActor, scope: EffectiveUserAccessScope): Prisma.FinancialSettlementBatchWhereInput {
+  return {
+    tenant_id: actor.tenantId,
+    ...(scope.organizationWide ? {} : { yard_id: { in: [...scope.yardIds] } }),
+  };
+}
+
+const batchLines = {
+  entries: {
+    where: { reversal_of: null },
+    orderBy: { id: "asc" },
+    select: { id: true, yard_id: true, title_id: true, account_id: true, payment_method: true, amount: true, deleted_at: true },
+  },
+  cheques: {
+    orderBy: { id: "asc" },
+    select: { id: true, yard_id: true, title_id: true, account_id: true, amount: true, status: true, cleared_entry_id: true, deleted_at: true },
+  },
+} satisfies Prisma.FinancialSettlementBatchInclude;
+
+type BatchWithLines = Prisma.FinancialSettlementBatchGetPayload<{ include: typeof batchLines }>;
+
+async function describeBatches(
+  tx: Prisma.TransactionClient,
+  tenantId: string,
+  rows: readonly BatchWithLines[],
+): Promise<SettlementBatchDetails[]> {
+  const entryIds = rows.flatMap((row) => [
+    ...row.entries.filter((entry) => entry.yard_id === row.yard_id).map((entry) => entry.id),
+    ...row.cheques.flatMap((cheque) => cheque.yard_id === row.yard_id && cheque.cleared_entry_id ? [cheque.cleared_entry_id] : []),
+  ]);
+  const reversals = entryIds.length === 0 ? [] : await tx.financialEntry.findMany({
+    where: { tenant_id: tenantId, yard_id: { in: [...new Set(rows.map((row) => row.yard_id))] }, reversal_of: { in: entryIds }, deleted_at: null },
+    select: { yard_id: true, reversal_of: true },
+  });
+  const reversed = new Set(reversals.map((row) => [row.yard_id, row.reversal_of].join(":")));
+  return rows.map((row) => {
+    const chequeEntries = new Set(row.cheques.map((cheque) => cheque.cleared_entry_id));
+    const lines: SettlementBatchLine[] = row.entries
+      .filter((entry) => entry.yard_id === row.yard_id && !chequeEntries.has(entry.id))
+      .map((entry) => ({
+        id: entry.id,
+        financialTitleId: entry.title_id,
+        accountId: entry.account_id,
+        paymentMethod: entry.payment_method,
+        amount: Number(entry.amount),
+        reversed: entry.deleted_at !== null || reversed.has([row.yard_id, entry.id].join(":")),
+      }));
+    for (const cheque of row.cheques) {
+      if (cheque.yard_id !== row.yard_id) continue;
+      lines.push({
+        id: cheque.id,
+        financialTitleId: cheque.title_id,
+        accountId: cheque.account_id,
+        paymentMethod: "check",
+        amount: Number(cheque.amount),
+        reversed: cheque.deleted_at !== null || cheque.status === "bounced" || cheque.status === "cancelled" ||
+          reversed.has([row.yard_id, cheque.cleared_entry_id].join(":")),
+        chequeStatus: cheque.status,
+        clearedEntryId: cheque.cleared_entry_id,
+      });
+    }
+    const reversedCount = lines.filter((line) => line.reversed).length;
+    return {
+      id: row.id,
+      yardId: row.yard_id,
+      actorUserId: row.actor_user_id,
+      occurredAt: row.occurred_at,
+      direction: row.direction,
+      currency: row.currency,
+      total: lines.reduce((sum, line) => sum + Math.round(line.amount * 100), 0) / 100,
+      status: reversedCount === 0 ? "registered" : reversedCount === lines.length ? "reversed" : "partially_reversed",
+      lines,
+    };
+  });
+}
 function codesOf(error: unknown): readonly string[] {
   // O comando cru traz o código em `cause`; o tipado, em `meta.driverAdapterError.cause`.
   type Cause = { originalCode?: unknown; code?: unknown };

@@ -1,3 +1,5 @@
+import { derivePresentationState, isPresentationOverdue } from "./impound.presentation.repository.js";
+import { LEGACY_PRESENTATION_ORIGIN_LABEL } from "./impound.presentation.types.js";
 import type {
   ImpoundPresentation,
   PresentationHistory,
@@ -22,12 +24,13 @@ export function toPresentationDto(row: ImpoundPresentation) {
 export function toPresentationDetailDto(history: PresentationHistory, now = new Date()) {
   const row = history.presentation;
   const notice = history.notification;
-  const overdue = !row.voidedAt && !row.presentedAt && row.dueAt < now;
+  const closure = history.legacyClosure;
   return {
     ...toPresentationDto(row),
-    state: row.voidedAt ? "VOIDED" : row.presentedAt ? "PRESENTED"
-      : notice?.status === "ISSUED" ? "NOTIFIED" : overdue ? "OVERDUE" : "OPEN",
-    overdue,
+    ...(closure?.kind === "PRESENTED" ? { presentedAt: closure.occurredAt } : {}),
+    ...(closure?.kind === "VOIDED" ? { voidedAt: closure.occurredAt, voidReason: closure.reason } : {}),
+    state: derivePresentationState(row, now, notice?.status === "ISSUED" || Boolean(history.legacyNotice)),
+    overdue: isPresentationOverdue(row, now),
     snapshot: history.versions.at(-1)?.snapshot ?? null,
     notification: toPresentationNotificationDto(notice),
     acts: toPresentationActs(history),
@@ -50,7 +53,7 @@ export function toPresentationHistoryDto(history: PresentationHistory) {
   };
 }
 
-function toPresentationActs(history: PresentationHistory) {
+export function toPresentationActs(history: PresentationHistory) {
   const row = history.presentation;
   const notice = history.notification;
   const acts = [];
@@ -58,11 +61,18 @@ function toPresentationActs(history: PresentationHistory) {
     kind: "NOTIFIED", occurredAt: notice.issuedAt?.toISOString() ?? null,
     actorId: notice.issuedBy ?? null, reason: notice.note ?? null, proofId: notice.proofId ?? null,
   });
-  if (row.presentedAt) acts.push({
+  else if (history.legacyNotice) acts.push({
+    kind: "NOTIFIED", occurredAt: history.legacyNotice.occurredAt, actorId: null, reason: null, proofId: null,
+    originLabel: LEGACY_PRESENTATION_ORIGIN_LABEL,
+  });
+  if (history.legacyClosure) acts.push({
+    ...history.legacyClosure, proofId: null, originLabel: LEGACY_PRESENTATION_ORIGIN_LABEL,
+  });
+  else if (row.presentedAt) acts.push({
     kind: "PRESENTED", occurredAt: row.presentedAt.toISOString(),
     actorId: row.presentedBy ?? null, reason: row.presentedReason ?? null, proofId: row.closureProofId ?? null,
   });
-  if (row.voidedAt) acts.push({
+  else if (row.voidedAt) acts.push({
     kind: "VOIDED", occurredAt: row.voidedAt.toISOString(),
     actorId: row.voidedBy ?? null, reason: row.voidReason ?? null, proofId: row.closureProofId ?? null,
   });

@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 1,
+  "id": "trem-x-2812-metering",
+  "reason": "Confirmação do CT-e e estado da virada têm isolamento por organização e entram no medidor",
+  "decisionRef": "D-DONO-2612-ACESSOS-BANCO-62-E-DELEGACAO",
+  "operations": [
+    {
+      "kind": "include",
+      "table": "fiscal_cte_transport_confirmations"
+    },
+    {
+      "kind": "include",
+      "table": "legacy_cutover_states"
+    }
+  ]
+}

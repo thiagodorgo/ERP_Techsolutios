@@ -9,6 +9,8 @@ import type { YardPayoutProfile } from "../../payouts/payout.types.js";
 import { assertPayoutProfileShares } from "../../payouts/payout-shares.js";
 import { compileLegacyM05ColumnPlan, LEGACY_M05_KEY_COLUMNS, LEGACY_M05_TABLES, legacyM05Percent, type LegacyM05Table } from "./m05.js";
 
+import { m05YardSourceKey, type M05RecordYard } from "./m05-yard-link.js";
+
 export type M05ArchiveInput = {
   readonly sourceSystem: string;
   readonly importBatchId: string;
@@ -21,7 +23,9 @@ export type M05ArchiveInput = {
 };
 
 export type M05ArchiveTarget = {
-  archive(record: LegacyHistoricalRecordInput): Promise<void>;
+  archive(record: LegacyHistoricalRecordInput, yard?: M05RecordYard): Promise<void | "yard_conflict">;
+  /** Um elemento por mapa exato. Um destino ausente conta para detectar ambiguidade. */
+  resolveRecordYards?(sourceKey: string): Promise<readonly (M05RecordYard | null)[]>;
   hold(issue: LegacyImportIssueDraft): Promise<void>;
   hasMap(sourceTable: string, sourceKey: string): Promise<boolean>;
   /** Resolve a chave legada do pátio no UUID do Yard mapeado (target_model = 'Yard'), ou null. */
@@ -101,6 +105,7 @@ export async function archiveLegacyM05(input: M05ArchiveInput, target: M05Archiv
         recordMaps: [{ sourceTable: table, sourceKey, relationType: "1:1" }, ...transformed.record.recordMaps],
       };
       if (isTest) issues.push(draft(table, sourceKeyRef, "M05_E02", "info", "Linha de teste preservada no acervo e fora dos totais financeiros."));
+      let divergent = false;
       if (table === "patios") {
         const rate = legacyM05Percent(row.pa_perc);
         const oldSubaccount = nonZero(row.pa_s2p_id);
@@ -115,7 +120,6 @@ export async function archiveLegacyM05(input: M05ArchiveInput, target: M05Archiv
         if (!isDeletedYard(row.pa_apagado)) {
           const yardId = await target.resolveYardId(sourceKey);
           // B-PATIO-FILIAL-OBRIGATORIA: pátio cuja filial não é a do de-para não decide repasse nenhum.
-          let divergent = false;
           if (yardId) {
             const yardBranchId = (await target.resolveYardBranchId?.(yardId))?.toLowerCase() ?? null;
             if (yardBranchId !== branchId) {
@@ -165,7 +169,23 @@ export async function archiveLegacyM05(input: M05ArchiveInput, target: M05Archiv
         }
       }
       // A escrita do original vem primeiro. O alvo persistente envolve toda a projeção numa transação.
-      await target.archive(record);
+      const linkKey = m05YardSourceKey(table, row);
+      let yard: M05RecordYard | undefined;
+      let yardNeedsReview = false;
+      if (linkKey !== null && !divergent && target.resolveRecordYards) {
+        const matches = await target.resolveRecordYards(linkKey);
+        const match = matches.length === 1 ? matches[0] : null;
+        if (match && (!branchId || !match.branchId || branchId === match.branchId)) {
+          yard = match;
+        } else {
+          yardNeedsReview = true;
+        }
+      }
+      const archiveResult = await target.archive(record, yard);
+      if ((yardNeedsReview || archiveResult === "yard_conflict")
+        && !issues.some((issue) => issue.reason === "Correspondência de pátio ausente.")) {
+        issues.unshift(draft(table, sourceKeyRef, "M05_E04", "review", "Correspondência de pátio ausente."));
+      }
       archived += 1;
       for (const issue of issues) { await target.hold(issue); held += 1; }
       const tableCounts = tables.find((item) => item.sourceTable === table)!;

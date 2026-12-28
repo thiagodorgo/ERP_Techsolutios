@@ -460,6 +460,14 @@ test("T-12B-10: transporte reimprime retrato original e audita cada leitura pess
     isActive: true, notes: "Nota fora da allowlist", documents: [], kinds: ["AUTHORIZED_TRANSPORTER"],
     contacts: [{ kind: "PHONE", phone: "11912345678", source: "MANUAL" }],
   });
+  const { getMemoryProviderVehicleRepositoryForTests } = await import("../src/modules/provider-vehicles/provider-vehicle.service.js");
+  const { getMemorySupplierRepositoryForTests } = await import("../src/modules/suppliers/supplier.service.js");
+  getMemorySupplierRepositoryForTests().accessDirectory.grant(f.tenantId, f.actor.userId, { type: "ORGANIZATION", resourceId: null });
+  const vehicles = getMemoryProviderVehicleRepositoryForTests();
+  vehicles.seedLegacyForTests({
+    tenantId: f.tenantId, yardId: f.source.yardId, plate: "SYN2A12", kind: "RAMPA",
+    transporterPartyId: party.id, authorizedUntil: new Date(Date.now() + 7 * 86_400_000),
+  });
   const type = "TRANSPORT_AUTHORIZATION";
   const actor = { ...f.actor, permissions: [...f.actor.permissions, "parties:read_personal"] };
   const { document, print } = await f.service.issueAndRegisterDocumentPrint(actor, f.id, type, { partyId: party.id });
@@ -480,6 +488,7 @@ test("T-12B-10: transporte reimprime retrato original e audita cada leitura pess
     tenantId: f.tenantId, partyId: party.id, updatedBy: actor.userId,
     displayName: "Cadastro alterado", isActive: false, kinds: [],
   });
+  vehicles.reset();
   const reprint = await f.service.issueAndRegisterDocumentPrint(actor, f.id, type, selectors);
   assert.deepEqual(reprint.document, document);
   assert.equal(reprint.print.partyId, party.id);

@@ -8,6 +8,7 @@ import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync }
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test, { after, before } from "node:test";
+import { m08Input } from "./helpers/legacy-m08-input.js";
 
 import type { PrismaClient } from "@prisma/client";
 import pg from "pg";
@@ -57,6 +58,7 @@ if (!connectionString) {
     await admin.legacyImportTenantLease.deleteMany(where);
     await admin.legacyImportIssue.deleteMany(where);
     await admin.legacyRecordMap.deleteMany(where);
+    await admin.historicalLink.deleteMany(where);
     await admin.historicalRecord.deleteMany(where);
     await admin.impoundProcess.deleteMany(where);
     await admin.legacyImportBatch.deleteMany(where);
@@ -213,7 +215,8 @@ if (!connectionString) {
     const batch = await batchOf(org.id);
     const rows = ["1", "2", "3"].map((pa_id) => ({ pa_id, pa_empresa: "2", pa_perc: "10" }));
     const input = m05Input(batch.id, { "2": org.a }, rows);
-    await patioMap(org.id, input.sourceSystem, "1", await yard(org.id, org.a), batch.id);
+    const matchingYard = await yard(org.id, org.a);
+    await patioMap(org.id, input.sourceSystem, "1", matchingYard, batch.id);
     await patioMap(org.id, input.sourceSystem, "2", await yard(org.id, org.b), batch.id);
     await patioMap(org.id, input.sourceSystem, "3", await yard(other.id, other.a), batch.id);
     await new PrismaLegacyImportRepository(db).projectM05Archive(org.id, input);
@@ -221,11 +224,21 @@ if (!connectionString) {
       tenant_id: org.id, issue_code: "PATIO_FILIAL_DIVERGENTE", source_key_ref: legacyIssueKeyRef(input.sourceSystem, "patios", key),
     } });
     assert.deepEqual([await divergent("1"), await divergent("2"), await divergent("3")], [0, 1, 1]);
+    const matchingRecord = await admin.historicalRecord.findFirstOrThrow({
+      where: { tenant_id: org.id, source_table: "patios", source_key: "1" },
+    });
+    const links = await admin.historicalLink.findMany({
+      where: { tenant_id: org.id, relation: "record_yard", target_entity_type: "Yard" },
+      select: { historical_record_id: true, target_entity_id: true },
+    });
+    assert.deepEqual(links, [{ historical_record_id: matchingRecord.id, target_entity_id: matchingYard }]);
   });
 
   test("T-M01a · CA-09 · 2ª carga com outra filial no M01 é recusada sem processo", async () => {
     const org = await organization();
     const runner = new LegacyImportBatchRunner(new PrismaLegacyImportRepository(db), () => "2026-11-18");
+    const actor = { tenantId: org.id, userId: randomUUID(), roles: ["tenant_admin"], permissions: ["legacy_import:run"], explicitPermissions: true } as const;
+    const people = { sourceSystem: "patio_legacy", m08People: m08Input() };
     const m01 = (branchId: string): NonNullable<RunLegacyImportInput["m01Projection"]> => ({
       statusMap: new Map(), yardMap: new Map(), testYardKeys: new Set<string>(), branchMap: new Map([["2", branchId]]),
       profileByYardMap: new Map(), originAuthorityMap: new Map(), excludedSignals: new Map(),
@@ -240,11 +253,11 @@ if (!connectionString) {
     const before = await snapshot();
     assert.deepEqual(before.binding, [org.a]);
     await assert.rejects(
-      runner.run({ ...runnerInput(org.id, { "2": org.a }, "2"), m01Projection: m01(org.b) }),
+      runner.run({ ...runnerInput(org.id, { "2": org.a }, "2"), ...people, m01Projection: m01(org.b) }, actor),
       /legacy_import_branch_binding_mismatch/,
     );
     await assert.rejects(
-      runner.run({ ...runnerInput(org.id, {}, ""), m01Projection: m01(org.b) }),
+      runner.run({ ...runnerInput(org.id, {}, ""), ...people, m01Projection: m01(org.b) }, actor),
       /legacy_import_branch_binding_mismatch/,
     );
     assert.deepEqual(await snapshot(), before);

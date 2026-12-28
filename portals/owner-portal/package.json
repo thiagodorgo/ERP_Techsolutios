@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Owner-portal (PWA público ISOLADO do módulo Pátios) — consulta placa+Renavam. Build separado, zero backend embutido.",
+  "description": "Owner-portal (PWA público ISOLADO do módulo Pátios) — consulta placa e CPF ou CNPJ do proprietário. Build separado, zero backend embutido.",
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",

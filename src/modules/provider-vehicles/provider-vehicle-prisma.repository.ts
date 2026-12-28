@@ -12,6 +12,7 @@ import type {
 } from "./provider-vehicle.types.js";
 import {
   AUTHORIZATION_EXPIRING_DAYS,
+  AUTHORIZATION_MAX_UNTIL_MS,
   ProviderVehicleError,
   addBusinessDays,
   providerVehicleNotFoundError,
@@ -306,11 +307,16 @@ function buildWhere(input: ListProviderVehicleInput): Prisma.ProviderVehicleWher
   return {
     tenant_id: input.tenantId,
     ...(input.supplierId !== undefined ? { supplier_id: input.supplierId } : {}),
+    ...(input.transporterPartyId !== undefined ? { transporter_party_id: input.transporterPartyId } : {}),
     ...(input.isActive !== undefined ? { is_active: input.isActive } : {}),
     ...(input.kind !== undefined ? { kind: input.kind } : {}),
     // Cada condição composta fica no seu próprio AND: nenhuma chave `OR` sobrescreve a outra.
     AND: [
       authorizationWhere(input),
+      ...(input.authorization === "CURRENT" ? [{
+        is_active: true,
+        transporter_party: { is: { is_active: true, canonical_party_id: null, kinds: { some: { kind: "AUTHORIZED_TRANSPORTER" } } } },
+      }] : []),
       ...(input.search
         ? [
             {
@@ -361,6 +367,8 @@ function authorizationWhere(input: ListProviderVehicleInput): Prisma.ProviderVeh
       return { AND: [hasDate, { NOT: beforeToday }, beforeAfterExpiring] };
     case "VALID":
       return { AND: [hasDate, { NOT: beforeAfterExpiring }] };
+    case "CURRENT":
+      return { AND: [{ authorized_until: { lte: new Date(AUTHORIZATION_MAX_UNTIL_MS) } }, { NOT: beforeToday }] };
   }
 }
 

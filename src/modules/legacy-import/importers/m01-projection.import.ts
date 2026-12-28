@@ -10,6 +10,7 @@ import type { LegacyImportIssueCode } from "../legacy-import-issues.types.js";
 import type {
   LegacyImportLeaseIdentity,
   LegacyM01ProjectionCounters,
+  LegacyM01LinkPlan,
   M01ExcludedSignal,
   ProjectLegacyM01ProcessesInput,
 } from "../legacy-import.types.js";
@@ -83,6 +84,7 @@ export async function applyLegacyM01Projection(
   input: ProjectLegacyM01ProcessesInput,
   lease: LegacyImportLeaseIdentity,
   saleWriter?: LegacySaleWriter,
+  onLinkPlan?: (plan: LegacyM01LinkPlan) => void,
 ): Promise<LegacyM01ProjectionCounters> {
   assertM01ExcludedSignals(input.excludedSignals);
   const archived = await withTenantRls(client, tenantId, (tx) =>
@@ -127,6 +129,7 @@ export async function applyLegacyM01Projection(
   }
 
   const totals = emptyCounters();
+  const holds = new Map<string, { issueCode: LegacyImportIssueCode; reason: string }>();
   for (let start = 0; start < records.length; start += LEGACY_M01_SLICE_SIZE) {
     const slice = records.slice(start, start + LEGACY_M01_SLICE_SIZE).map((record, index) => ({
       record,
@@ -145,13 +148,14 @@ export async function applyLegacyM01Projection(
       });
       const yardsById = new Map(yards.map((yard) => [yard.id.toLowerCase(), yard]));
       return applySlice(
-        tx, tenantId, input, lease, slice, new Set(promoted.map((link) => link.historical_record_id)), yardsById, restrictionsByVehicle, saleWriter);
+        tx, tenantId, input, lease, slice, new Set(promoted.map((link) => link.historical_record_id)), yardsById, restrictionsByVehicle, saleWriter, onLinkPlan ? holds : undefined);
     });
     for (const field of ["total", "projected", "held", "alreadyLoaded", "excluded"] as const) totals[field] += current[field];
     for (const field of ["pendingByReason", "excludedByReason", "noticesByReason"] as const) {
       for (const [reason, count] of Object.entries(current[field])) addReason(totals[field], reason, count);
     }
   }
+  onLinkPlan?.({ steps, holds });
   return totals;
 }
 
@@ -186,6 +190,7 @@ async function applySlice(
   yardsById: ReadonlyMap<string, { readonly branch_id: string | null; readonly timezone: string }>,
   restrictionsByVehicle: ReturnType<typeof planM01Restrictions>,
   saleWriter: LegacySaleWriter | undefined,
+  holds?: Map<string, { issueCode: LegacyImportIssueCode; reason: string }>,
 ): Promise<LegacyM01ProjectionCounters> {
   await lockAndAssertLegacyImportLease(tx, tenantId, lease);
   const sliceKeys = slice.map(({ record }) => record.sourceKey);
@@ -236,6 +241,7 @@ async function applySlice(
   };
   const hold = async (sourceKey: string, issueCode: LegacyImportIssueCode, reason: string) => {
     await recordIssue(sourceKey, issueCode, "review", reason);
+    holds?.set(sourceKey, { issueCode, reason });
     counters.held += 1;
     addReason(counters.pendingByReason, reason);
   };

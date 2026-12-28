@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import { m08Input } from "./helpers/legacy-m08-input.js";
 
 import type { LegacyImportBatch } from "@prisma/client";
 
@@ -23,6 +24,7 @@ import type {
 } from "../src/modules/legacy-import/legacy-import.types.js";
 
 const tenantId = randomUUID();
+const m01Actor = { tenantId, userId: randomUUID(), roles: ["tenant_admin"], permissions: ["legacy_import:run"], explicitPermissions: true } as const;
 const branchA = randomUUID();
 const branchB = randomUUID();
 const identity = { sourceSnapshot: "synthetic-sha256", extractorVersion: "v1", transformerVersion: "v1", dictionaryVersion: "v1", scope: "archive" as const };
@@ -52,6 +54,8 @@ class BindingRepository {
     this.batches += 1;
     this.batch = {
       id: randomUUID(), tenant_id: tenantId, source_organization_map_version: input.sourceOrganizationMapVersion ?? null,
+      target_yard_legacy_id: input.targetYardLegacyId ?? null, source_snapshot: input.sourceSnapshot, extractor_version: input.extractorVersion,
+      transformer_version: input.transformerVersion, dictionary_version: input.dictionaryVersion, scope: input.scope,
       state: "planned", checkpoint: null, rows_read: 0n, rows_written: 0n, rows_held: 0n, rows_skipped_structure_only: 0n,
     } as LegacyImportBatch;
     return this.batch;
@@ -133,7 +137,7 @@ test("F2: de-para com destino que não é Filial falha antes de criar o lote", a
   await assert.rejects(runner.run(runnerInput({ "2": "nao-e-uuid" }, "2")), /legacy_import_invalid_branch_id:2$/);
   await assert.rejects(runner.run(runnerInput({ "2": foreign }, "2")), /legacy_import_branch_outside_tenant:2$/);
   await assert.rejects(
-    runner.run({ ...runnerInput({ "2": branchA }, "2"), m01Projection: m01Source(new Map([["2", foreign]])) }),
+    runner.run({ ...m01RunnerInput({ "2": branchA }, "2"), m01Projection: m01Source(new Map([["2", foreign]])) }, m01Actor),
     /legacy_import_branch_outside_tenant:2$/,
   );
   assert.deepEqual({ batches: repository.batches, writes: repository.writes }, { batches: 0, writes: 0 });
@@ -145,11 +149,11 @@ test("T-09b · CA-09 · recusa os 23 códigos repartidos entre duas filiais da o
   const runner = new LegacyImportBatchRunner(repository.as());
   await assert.rejects(runner.run(runnerInput(map, "2")), /^Error: legacy_import_branch_map_multiple_targets$/);
   await assert.rejects(
-    runner.run({ ...runnerInput({}, ""), m01Projection: m01Source(new Map([["1", branchA], ["2", branchB]])) }),
+    runner.run({ ...m01RunnerInput({}, ""), m01Projection: m01Source(new Map([["1", branchA], ["2", branchB]])) }, m01Actor),
     /^Error: legacy_import_branch_map_multiple_targets$/,
   );
   await assert.rejects(
-    runner.run({ ...runnerInput({ "2": branchA }, "2"), m01Projection: m01Source(new Map([["2", branchB]])) }),
+    runner.run({ ...m01RunnerInput({ "2": branchA }, "2"), m01Projection: m01Source(new Map([["2", branchB]])) }, m01Actor),
     /^Error: legacy_import_branch_binding_mismatch$/,
   );
   assert.deepEqual({ batches: repository.batches, writes: repository.writes, binding: repository.binding }, { batches: 0, writes: 0, binding: null });
@@ -168,7 +172,7 @@ test("T-09c · CA-09 · recusa retomada e lote novo da organização com filial 
   );
   // M01 (emenda): a segunda filial chega só pelos processos.
   await assert.rejects(
-    runner.run({ ...runnerInput({}, ""), m01Projection: m01Source(new Map([["2", branchB]])) }),
+    runner.run({ ...m01RunnerInput({}, ""), m01Projection: m01Source(new Map([["2", branchB]])) }, m01Actor),
     /^Error: legacy_import_branch_binding_mismatch$/,
   );
   assert.deepEqual({ batches: repository.batches, writes: repository.writes }, before);
@@ -274,6 +278,10 @@ function runnerInput(sourceOrganizationMap: Record<string, string>, company: str
     manifest: Object.fromEntries(tables.map((table) => [table.name, table.rows.length])),
     sourceOrganizationMapVersion: "synthetic-approved-map-v1", sourceOrganizationMap,
   };
+}
+
+function m01RunnerInput(sourceOrganizationMap: Record<string, string>, company: string) {
+  return { ...runnerInput(sourceOrganizationMap, company), sourceSystem: "patio_legacy", m08People: m08Input() };
 }
 
 function m01Source(branchMap: ReadonlyMap<string, string>): NonNullable<RunLegacyImportInput["m01Projection"]> {

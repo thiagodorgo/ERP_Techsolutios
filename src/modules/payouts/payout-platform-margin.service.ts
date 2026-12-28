@@ -41,3 +41,34 @@ export function resolvePlatformMarginSnapshot(
     platformMarginRuleVersion: rule?.version ?? null,
   };
 }
+
+export type PayoutPlatformMarginRuleView = Omit<PayoutPlatformMarginRule, "validFrom" | "validTo"> & {
+  readonly effectiveFrom: Date;
+  readonly effectiveTo: Date | null;
+  readonly reason: string;
+};
+
+export type ReadPublishedPlatformMarginRules = (
+  organizationId: string,
+) => Promise<readonly PayoutPlatformMarginRuleView[] | null>;
+
+export function createPayoutPlatformMarginReader(
+  readPublishedRules: ReadPublishedPlatformMarginRules,
+  now: () => Date = () => new Date(),
+) {
+  return async (organizationId: string): Promise<readonly PayoutPlatformMarginRuleView[]> => {
+    const asOf = now();
+    const rules = await readPublishedRules(organizationId);
+    if (rules === null) {
+      throw new PayoutError(404, "organization_not_found", "Organization not found.");
+    }
+
+    const snapshot = resolvePlatformMarginSnapshot(rules.map((rule) => ({
+      ...rule,
+      validFrom: rule.effectiveFrom,
+      validTo: rule.effectiveTo,
+    })), asOf);
+    const current = rules.find((rule) => rule.id === snapshot.platformMarginRuleId);
+    return current ? [{ ...current, percentage: snapshot.platformMarginRate }] : [];
+  };
+}

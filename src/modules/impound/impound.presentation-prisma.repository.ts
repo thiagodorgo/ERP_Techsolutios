@@ -14,6 +14,8 @@ import {
 } from "./impound.presentation.repository.js";
 import {
   PresentationError,
+  readLegacyPresentationClosure,
+  readLegacyPresentationNotice,
   type CompletePresentationInput,
   type CorrectPresentationInput,
   type CreatePresentationInput,
@@ -61,8 +63,11 @@ type PresentationStoredRow = {
   updated_by: string | null;
   created_at: Date;
   updated_at: Date;
+  notification_id: string | null;
   presented_reason?: string | null;
   closure_proof_id?: string | null;
+  legacy_notice_version_id?: string | null;
+  legacy_closure_version_id?: string | null;
 };
 
 type PresentationListRow = PresentationStoredRow & {
@@ -165,9 +170,7 @@ export class PrismaPresentationRepository implements PresentationRepository {
                CASE WHEN v.snapshot ? 'vehicleBrand' THEN v.snapshot->>'vehicleBrand' ELSE pr.vehicle_brand END AS brand,
                CASE WHEN v.snapshot ? 'vehicleModel' THEN v.snapshot->>'vehicleModel' ELSE pr.vehicle_model END AS model,
                CASE WHEN v.snapshot ? 'vehicleColor' THEN v.snapshot->>'vehicleColor' ELSE pr.vehicle_color END AS color,
-               COALESCE(pn.status = 'ISSUED'
-                 OR btrim(archive.payload->>'ve_notificado', E' \t\r\n') = 'S'
-                 OR lower(btrim(archive.payload->>'ve_status', E' \t\r\n')) = 'notificado', false) AS is_notified,
+               (COALESCE(pn.status = 'ISSUED', false) OR notice_version.id IS NOT NULL) AS is_notified,
                pn.id AS notif_id,
                pn.status AS notif_status,
                pn.issued_at AS notif_issued_at,
@@ -182,10 +185,10 @@ export class PrismaPresentationRepository implements PresentationRepository {
             ON pn.tenant_id = p.tenant_id AND pn.process_id = p.process_id
            AND pn.kind = 'REPAIR_PRESENTATION_OVERDUE'
            AND pn.id = p.notification_id
-          LEFT JOIN historical_records archive
-            ON archive.tenant_id = p.tenant_id AND p.origin = 'LEGACY_IMPORT'
-           AND archive.source_table = 'veiculos_apresentar' AND archive.source_key = p.legacy_source_key
-           AND archive.integrity_sha256 = p.legacy_payload_hash
+          LEFT JOIN impound_presentation_versions notice_version
+            ON notice_version.tenant_id = p.tenant_id AND notice_version.presentation_id = p.id
+           AND notice_version.id = p.legacy_notice_version_id AND notice_version.kind = 'LEGACY_IMPORT'
+           AND notice_version.snapshot @> '{"notified":true}'
          CROSS JOIN params
          WHERE p.tenant_id = params.tenant_id
            AND (params.organization_wide
@@ -216,10 +219,15 @@ export class PrismaPresentationRepository implements PresentationRepository {
   }
 
   async history(tenantId: string, processId: string, presentationId: string): Promise<PresentationHistory | undefined> {
-    const presentation = await this.findById(tenantId, processId, presentationId);
-    if (!presentation) return undefined;
+    const row = await this.findStoredPresentation(tenantId, processId, presentationId);
+    if (!row) return undefined;
+    const presentation = mapPresentation(row);
     const versions = await this.listVersions(presentation);
-    const notices = presentation.notificationId ? await this.client.$queryRaw<Array<{
+    const noticeVersion = versions.find(version =>
+      version.id === row.legacy_notice_version_id && version.kind === "LEGACY_IMPORT");
+    const closureVersion = versions.find(version =>
+      version.id === row.legacy_closure_version_id && version.kind === "LEGACY_IMPORT");
+    const notices = row.notification_id ? await this.client.$queryRaw<Array<{
       id: string; status: NotificationStatus; issued_at: Date | null; channel: NotificationChannel | null;
       issue_note: string | null; issue_proof_id: string | null; issued_by: string | null;
     }>>`
@@ -232,12 +240,14 @@ export class PrismaPresentationRepository implements PresentationRepository {
         ORDER BY e.seq LIMIT 1
       ) event ON true
       WHERE n.tenant_id = ${tenantId}::uuid AND n.process_id = ${processId}::uuid
-        AND n.id = ${presentation.notificationId}::uuid AND n.kind = 'REPAIR_PRESENTATION_OVERDUE'
+        AND n.id = ${row.notification_id}::uuid AND n.kind = 'REPAIR_PRESENTATION_OVERDUE'
     ` : [];
     const notice = notices[0];
     return {
       presentation,
       versions,
+      legacyNotice: readLegacyPresentationNotice(noticeVersion?.snapshot),
+      legacyClosure: readLegacyPresentationClosure(closureVersion?.snapshot),
       notification: notice && {
         id: notice.id, status: notice.status, issuedAt: notice.issued_at ?? undefined,
         channel: notice.channel ?? undefined, note: notice.issue_note ?? undefined,
@@ -263,11 +273,16 @@ export class PrismaPresentationRepository implements PresentationRepository {
   }
 
   async findById(tenantId: string, processId: string, presentationId: string): Promise<ImpoundPresentation | undefined> {
+    const row = await this.findStoredPresentation(tenantId, processId, presentationId);
+    return row ? mapPresentation(row) : undefined;
+  }
+
+  private async findStoredPresentation(tenantId: string, processId: string, presentationId: string): Promise<PresentationStoredRow | undefined> {
     const [row] = await this.client.$queryRaw<PresentationStoredRow[]>`
       SELECT * FROM impound_presentations
       WHERE tenant_id = ${tenantId}::uuid AND process_id = ${processId}::uuid AND id = ${presentationId}::uuid
     `;
-    return row ? mapPresentation(row) : undefined;
+    return row;
   }
 
   async createFromForRepairRelease(input: CreatePresentationInput): Promise<ImpoundPresentation> {

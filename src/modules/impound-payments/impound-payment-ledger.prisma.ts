@@ -22,6 +22,10 @@ export async function writeLedgerInTx(
   tx: Prisma.TransactionClient,
   snapshot: ImpoundPaymentLedgerSnapshot,
 ): Promise<{ snapshot: ImpoundPaymentLedgerSnapshot; replay: boolean }> {
+  // PostgreSQL can reject out-of-range values before checking ON CONFLICT.
+  const existing = await readSnapshot(tx, snapshot.tenantId, snapshot.yardId, snapshot.intentId, snapshot.operation);
+  if (existing) return replaySnapshot(existing, snapshot);
+
   const inserted = await tx.$executeRaw`
     INSERT INTO impound_payment_ledgers (
       id, tenant_id, yard_id, intent_id, operation, provider, external_reference, status, currency,
@@ -40,11 +44,8 @@ export async function writeLedgerInTx(
     ) ON CONFLICT ("tenant_id", "yard_id", "intent_id", "operation") DO NOTHING
   `;
   if (inserted === 0) {
-    const existing = await readSnapshot(tx, snapshot.tenantId, snapshot.yardId, snapshot.intentId, snapshot.operation);
-    if (!existing || !sameReplayInput(existing, snapshot)) {
-      throw new ImpoundPaymentLedgerError(409, "ledger_replay_conflict", "The operation was replayed with a different payload.");
-    }
-    return { snapshot: existing, replay: true };
+    const concurrent = await readSnapshot(tx, snapshot.tenantId, snapshot.yardId, snapshot.intentId, snapshot.operation);
+    return replaySnapshot(concurrent, snapshot);
   }
   for (const part of snapshot.parts) {
     await tx.impoundPaymentLedgerPart.create({ data: {
@@ -62,6 +63,13 @@ export async function writeLedgerInTx(
     reference: snapshot.externalReference,
   } });
   return { snapshot, replay: false };
+}
+
+function replaySnapshot(existing: ImpoundPaymentLedgerSnapshot | null, requested: ImpoundPaymentLedgerSnapshot) {
+  if (!existing || !sameReplayInput(existing, requested)) {
+    throw new ImpoundPaymentLedgerError(409, "ledger_replay_conflict", "The operation was replayed with a different payload.");
+  }
+  return { snapshot: existing, replay: true };
 }
 
 function sameReplayInput(existing: ImpoundPaymentLedgerSnapshot, requested: ImpoundPaymentLedgerSnapshot): boolean {

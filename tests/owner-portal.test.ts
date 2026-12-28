@@ -41,9 +41,14 @@ import {
 } from "../src/modules/jurisdiction/jurisdiction.service.js";
 import { InMemoryPortalReleaseRequestRepository } from "../src/modules/owner-portal/index.js";
 import type { ImpoundActorContext, ImpoundProcess } from "../src/modules/impound/impound.types.js";
+import { InMemoryPartyRepository } from "../src/modules/parties/party.repository.js";
+import { InMemoryProcessPartyRoleRepository } from "../src/modules/parties/process-party.repository.js";
 import { withVehicleType } from "./helpers/tipo-de-veiculo.js";
 
 const TENANT = randomUUID();
+const parties = new InMemoryPartyRepository();
+const ownerRoles = new InMemoryProcessPartyRoleRepository();
+const VEHICLE_RENAVAM = "98765432109";
 const LOG_SECRET = "test-portal-log-secret";
 const SESSION_SECRET = "test-portal-session-secret";
 const UUID_RE = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
@@ -103,6 +108,8 @@ type Harness = {
 };
 
 function buildHarness(overrides: { antiAbuse?: Partial<AntiAbuseConfig>; minLatencyMs?: number; tenantId?: string } = {}): Harness {
+  parties.reset();
+  ownerRoles.reset();
   resetImpoundRuntimeForTests();
   resetChargeRuntimeForTests();
   resetYardRuntimeForTests();
@@ -113,6 +120,8 @@ function buildHarness(overrides: { antiAbuse?: Partial<AntiAbuseConfig>; minLate
   const service = new OwnerPortalService({
     tenantId: overrides.tenantId ?? TENANT,
     impound: createMemoryImpoundService(),
+    parties,
+    ownerRoles,
     charge: createMemoryChargeService(),
     yard: createMemoryYardService(),
     jurisdiction: createMemoryJurisdictionService(),
@@ -128,13 +137,13 @@ function buildHarness(overrides: { antiAbuse?: Partial<AntiAbuseConfig>; minLate
   return { accessLog, antiAbuse, service, challengeStore };
 }
 
-async function seedProcess(input: { plate: string; renavam: string; yardId?: string; originAuthority?: string }): Promise<ImpoundProcess> {
+async function seedProcess(input: { plate: string; ownerDocument?: string; yardId?: string; originAuthority?: string }): Promise<ImpoundProcess> {
   const impound = createMemoryImpoundService();
-  return impound.create(actor(), withVehicleType(actor(), {
+  const process = await impound.create(actor(), withVehicleType(actor(), {
     profile_id: randomUUID(),
     origin_authority: input.originAuthority ?? "Órgão Autuante XPTO",
     vehicle_plate: input.plate,
-    vehicle_renavam: input.renavam,
+    vehicle_renavam: VEHICLE_RENAVAM,
     // B-LEG-M12-12 — mínimo da entrada manual (RN-PP-016) exigido pelo servidor.
     vehicle_brand: "VW",
     vehicle_model: "Gol",
@@ -142,6 +151,34 @@ async function seedProcess(input: { plate: string; renavam: string; yardId?: str
     removal_document_number: "REM-2026-0001",
     yard_id: input.yardId ?? randomUUID(),
   }));
+  const party = await parties.create({
+    tenantId: TENANT,
+    kind: "PERSON",
+    displayName: "Pessoa Teste",
+    documentType: input.ownerDocument ? "CPF" : "NONE",
+    documentKey: input.ownerDocument,
+    identityConfidence: input.ownerDocument ? "CONFIRMED" : "PROVISIONAL",
+    isActive: true,
+    documents: [],
+    contacts: [],
+    kinds: [],
+  });
+  await ownerRoles.create({
+    tenantId: TENANT,
+    processId: process.id,
+    partyId: party.id,
+    role: "OWNER",
+    source: "manual",
+    snapshot: {
+      displayName: party.displayName,
+      documentType: party.documentType,
+      documentKey: party.documentKey,
+      documents: [],
+      contacts: [],
+      recordedAt: new Date().toISOString(),
+    },
+  });
+  return process;
 }
 
 async function seedYard(name: string, address: string): Promise<string> {
@@ -181,25 +218,25 @@ async function postRaw(baseUrl: string, path: string, body: unknown): Promise<{ 
 }
 
 // Um fluxo completo: /challenge → resolve o PoW → /lookup.
-async function lookupFlow(baseUrl: string, input: { plate: string; renavam: string }): Promise<{ status: number; text: string }> {
+async function lookupFlow(baseUrl: string, input: { plate: string; ownerDocument: string }): Promise<{ status: number; text: string }> {
   const ch = await postRaw(baseUrl, "/portal/v1/owner/challenge", {});
   const challenge = JSON.parse(ch.text).data as { challengeId: string; salt: string; difficulty: number };
   const solution = solveChallenge(challenge.salt, challenge.difficulty);
   return postRaw(baseUrl, "/portal/v1/owner/lookup", {
     plate: input.plate,
-    renavam: input.renavam,
+    ownerDocument: input.ownerDocument,
     challengeId: challenge.challengeId,
     solution,
   });
 }
 
-// ── (1) ANTI-ENUMERAÇÃO: placa-existe+Renavam-errado ≡ placa-inexistente (byte-idêntico) ────────────────────────
-test("enumeração: placa existente + Renavam errado devolve resposta BYTE-IDÊNTICA a placa inexistente", async () => {
+// ── (1) ANTI-ENUMERAÇÃO: placa-existe+documento do proprietário-errado ≡ placa-inexistente (byte-idêntico) ────────────────────────
+test("enumeração: placa existente + documento do proprietário errado devolve resposta BYTE-IDÊNTICA a placa inexistente", async () => {
   const { service } = buildHarness();
-  await seedProcess({ plate: "ABC1D23", renavam: "12345678901" });
+  await seedProcess({ plate: "ABC1D23", ownerDocument: "12345678901" });
   await withApp(service, async (baseUrl) => {
-    const mismatch = await lookupFlow(baseUrl, { plate: "ABC1D23", renavam: "00000000000" }); // existe, Renavam errado
-    const absent = await lookupFlow(baseUrl, { plate: "ZZZ9Z99", renavam: "00000000000" }); // não existe
+    const mismatch = await lookupFlow(baseUrl, { plate: "ABC1D23", ownerDocument: "00000000000" }); // existe, documento do proprietário errado
+    const absent = await lookupFlow(baseUrl, { plate: "ZZZ9Z99", ownerDocument: "00000000000" }); // não existe
     assert.equal(mismatch.status, 200);
     assert.equal(absent.status, 200);
     assert.equal(mismatch.text, absent.text, "os dois desfechos negativos devem ser byte-idênticos");
@@ -211,13 +248,13 @@ test("enumeração: placa existente + Renavam errado devolve resposta BYTE-IDÊN
 test("timing: lookup FOUND e NOT_FOUND respeitam o piso mínimo de latência (normaliza o oráculo de timing)", async () => {
   const floor = 160;
   const { service } = buildHarness({ minLatencyMs: floor });
-  await seedProcess({ plate: "TIM1I11", renavam: "22222222222" });
+  await seedProcess({ plate: "TIM1I11", ownerDocument: "22222222222" });
   await withApp(service, async (baseUrl) => {
     const t0 = Date.now();
-    const found = await lookupFlow(baseUrl, { plate: "TIM1I11", renavam: "22222222222" });
+    const found = await lookupFlow(baseUrl, { plate: "TIM1I11", ownerDocument: "22222222222" });
     const foundMs = Date.now() - t0;
     const t1 = Date.now();
-    const miss = await lookupFlow(baseUrl, { plate: "NOP0Q00", renavam: "22222222222" });
+    const miss = await lookupFlow(baseUrl, { plate: "NOP0Q00", ownerDocument: "22222222222" });
     const missMs = Date.now() - t1;
     assert.equal(JSON.parse(found.text).data.found, true);
     assert.equal(JSON.parse(miss.text).data.found, false);
@@ -232,9 +269,9 @@ test("rate-limit por IP: estourar o balde do IP → 429 genérico + RATE_LIMITED
     antiAbuse: { ipBucket: { capacity: 2, refillTokens: 2, refillIntervalMs: 3_600_000 } },
   });
   await withApp(service, async (baseUrl) => {
-    const r1 = await lookupFlow(baseUrl, { plate: "AAA1A11", renavam: "1" });
-    const r2 = await lookupFlow(baseUrl, { plate: "BBB2B22", renavam: "2" });
-    const r3 = await lookupFlow(baseUrl, { plate: "CCC3C33", renavam: "3" });
+    const r1 = await lookupFlow(baseUrl, { plate: "AAA1A11", ownerDocument: "1" });
+    const r2 = await lookupFlow(baseUrl, { plate: "BBB2B22", ownerDocument: "2" });
+    const r3 = await lookupFlow(baseUrl, { plate: "CCC3C33", ownerDocument: "3" });
     assert.equal(r1.status, 200);
     assert.equal(r2.status, 200);
     assert.equal(r3.status, 429, "o 3º pedido do mesmo IP estoura o balde");
@@ -244,7 +281,7 @@ test("rate-limit por IP: estourar o balde do IP → 429 genérico + RATE_LIMITED
 });
 
 // ── (3b) RATE-LIMIT por PLACA → 429 genérico ────────────────────────────────────────────────────────────────────
-test("rate-limit por PLACA: repetir a MESMA placa → 429 (o brute-force de Renavam numa placa é barrado)", async () => {
+test("rate-limit por PLACA: repetir a MESMA placa → 429 (o brute-force de documento do proprietário numa placa é barrado)", async () => {
   const { service } = buildHarness({
     antiAbuse: {
       ipBucket: { capacity: 1000, refillTokens: 1000, refillIntervalMs: 3_600_000 },
@@ -252,10 +289,10 @@ test("rate-limit por PLACA: repetir a MESMA placa → 429 (o brute-force de Rena
     },
   });
   await withApp(service, async (baseUrl) => {
-    // MESMA placa, Renavam variando (o atacante tentando adivinhar o 2º fator) — a chave de placa é a mesma.
-    const r1 = await lookupFlow(baseUrl, { plate: "DDD4D44", renavam: "1" });
-    const r2 = await lookupFlow(baseUrl, { plate: "DDD-4D44", renavam: "2" }); // hífen → mesma chave normalizada
-    const r3 = await lookupFlow(baseUrl, { plate: "ddd4d44", renavam: "3" }); // caixa → mesma chave
+    // MESMA placa, documento do proprietário variando (o atacante tentando adivinhar o 2º fator) — a chave de placa é a mesma.
+    const r1 = await lookupFlow(baseUrl, { plate: "DDD4D44", ownerDocument: "1" });
+    const r2 = await lookupFlow(baseUrl, { plate: "DDD-4D44", ownerDocument: "2" }); // hífen → mesma chave normalizada
+    const r3 = await lookupFlow(baseUrl, { plate: "ddd4d44", ownerDocument: "3" }); // caixa → mesma chave
     assert.equal(r1.status, 200);
     assert.equal(r2.status, 200);
     assert.equal(r3.status, 429, "3 palpites na mesma placa estouram o balde por-placa");
@@ -313,7 +350,7 @@ test("PoW no lookup: challengeId forjado → 400 CHALLENGE_FAILED + log + dificu
     const before = JSON.parse((await postRaw(baseUrl, "/portal/v1/owner/challenge", {})).text).data.difficulty as number;
     const failed = await postRaw(baseUrl, "/portal/v1/owner/lookup", {
       plate: "EEE5E55",
-      renavam: "9",
+      ownerDocument: "9",
       challengeId: "forged-challenge-id",
       solution: "0",
     });
@@ -327,7 +364,7 @@ test("PoW no lookup: challengeId forjado → 400 CHALLENGE_FAILED + log + dificu
 
 test("PoW reusado no lookup: mesmo challengeId+solução 2× → 2ª vez 400 CHALLENGE_FAILED", async () => {
   const { service } = buildHarness();
-  await seedProcess({ plate: "FFF6F66", renavam: "33333333333" });
+  await seedProcess({ plate: "FFF6F66", ownerDocument: "33333333333" });
   await withApp(service, async (baseUrl) => {
     const ch = JSON.parse((await postRaw(baseUrl, "/portal/v1/owner/challenge", {})).text).data as {
       challengeId: string;
@@ -335,7 +372,7 @@ test("PoW reusado no lookup: mesmo challengeId+solução 2× → 2ª vez 400 CHA
       difficulty: number;
     };
     const solution = solveChallenge(ch.salt, ch.difficulty);
-    const body = { plate: "FFF6F66", renavam: "33333333333", challengeId: ch.challengeId, solution };
+    const body = { plate: "FFF6F66", ownerDocument: "33333333333", challengeId: ch.challengeId, solution };
     const first = await postRaw(baseUrl, "/portal/v1/owner/lookup", body);
     const second = await postRaw(baseUrl, "/portal/v1/owner/lookup", body);
     assert.equal(JSON.parse(first.text).data.found, true);
@@ -345,19 +382,19 @@ test("PoW reusado no lookup: mesmo challengeId+solução 2× → 2ª vez 400 CHA
 });
 
 // ── (5) §2.8 — a resposta do lookup NÃO contém tenant_id/origem/storage_key/UUID; allowlist de campos ────────────
-test("§2.8: resposta FOUND minimizada — allowlist de 6 campos, SEM UUID/origem/Renavam/tenant_id", async () => {
+test("§2.8: resposta FOUND minimizada — allowlist de 7 campos, SEM UUID/origem/documento do proprietário/tenant_id", async () => {
   const { service } = buildHarness();
   const yardId = await seedYard("Pátio Municipal Central", "Av. das Custódias, 1000 - Centro");
-  await seedProcess({ plate: "GGG7G77", renavam: "44444444444", yardId, originAuthority: "Delegacia-Fantasma-SECRETA" });
+  await seedProcess({ plate: "GGG7G77", ownerDocument: "44444444444", yardId, originAuthority: "Delegacia-Fantasma-SECRETA" });
   await withApp(service, async (baseUrl) => {
-    const res = await lookupFlow(baseUrl, { plate: "GGG7G77", renavam: "44444444444" });
+    const res = await lookupFlow(baseUrl, { plate: "GGG7G77", ownerDocument: "44444444444" });
     assert.equal(res.status, 200);
     const parsed = JSON.parse(res.text) as { data: { found: boolean; process: Record<string, unknown>; session: string } };
     assert.equal(parsed.data.found, true);
     // allowlist EXATA dos campos do process minimizado.
     assert.deepEqual(
       Object.keys(parsed.data.process).sort(),
-      ["enteredAt", "statusLabel", "status", "totalDueLabel", "yardPublicAddress", "yardPublicName"].sort(),
+      ["enteredAt", "ownerNameMasked", "statusLabel", "status", "totalDueLabel", "yardPublicAddress", "yardPublicName"].sort(),
     );
     assert.equal(parsed.data.process.yardPublicName, "Pátio Municipal Central");
     const { session, ...publicData } = parsed.data;
@@ -365,7 +402,9 @@ test("§2.8: resposta FOUND minimizada — allowlist de 6 campos, SEM UUID/orige
     const publicText = JSON.stringify({ data: publicData });
     // A sessão JWE é aleatória e foi provada opaca acima; o restante do corpo não pode conter UUID interno.
     assert.equal(UUID_RE.test(publicText), false, "a resposta pública fora da sessão não pode conter UUID");
-    // origem/Renavam/tenant_id NUNCA vazam.
+    assert.equal(parsed.data.process.ownerNameMasked, "P. T.");
+    assert.equal(res.text.includes(VEHICLE_RENAVAM), false);
+    // Origem, documento do proprietário e tenant_id ficam fora da resposta.
     assert.equal(res.text.includes("Delegacia-Fantasma-SECRETA"), false);
     assert.equal(res.text.includes("44444444444"), false);
     assert.equal(publicText.toLowerCase().includes("tenant"), false);
@@ -377,11 +416,11 @@ test("T-13: lookup e dossie publicos rotulam TRANSFERRED_OUT sem expor o ato pri
   const { service } = buildHarness();
   const privateRef = "DESTINO-PRIVADO-NAO-PODE-VAZAR";
   const privateReason = "Motivo privado da transferencia";
-  const process = await seedProcess({ plate: "TRF1A23", renavam: "12345678901" });
+  const process = await seedProcess({ plate: "TRF1A23", ownerDocument: "12345678901" });
   getMemoryImpoundRepositoryForTests().seedProcessForTests({ ...process, status: "TRANSFERRED_OUT" });
 
   await withApp(service, async (baseUrl) => {
-    const lookup = await lookupFlow(baseUrl, { plate: "TRF1A23", renavam: "12345678901" });
+    const lookup = await lookupFlow(baseUrl, { plate: "TRF1A23", ownerDocument: "12345678901" });
     assert.equal(lookup.status, 200, lookup.text);
     const found = JSON.parse(lookup.text) as {
       data: { found: boolean; process: Record<string, unknown>; session: string };
@@ -391,7 +430,7 @@ test("T-13: lookup e dossie publicos rotulam TRANSFERRED_OUT sem expor o ato pri
     assert.equal(found.data.process.statusLabel, "Transferido");
     assert.deepEqual(
       Object.keys(found.data.process).sort(),
-      ["enteredAt", "statusLabel", "status", "totalDueLabel", "yardPublicAddress", "yardPublicName"].sort(),
+      ["enteredAt", "ownerNameMasked", "statusLabel", "status", "totalDueLabel", "yardPublicAddress", "yardPublicName"].sort(),
     );
 
     const dossierResponse = await fetch(`${baseUrl}/portal/v1/owner/dossier`, {
@@ -421,11 +460,11 @@ test("T-13: lookup e dossie publicos rotulam RELEASED_BY_COURT sem expor o ato j
   const privateCourt = "0009999-88.2026.8.26.0100";
   const privateOfficer = "Oficial Sigiloso de Justica";
   const privateOrder = "Oficio Sigiloso 999/2026";
-  const process = await seedProcess({ plate: "JUD1A23", renavam: "22345678901" });
+  const process = await seedProcess({ plate: "JUD1A23", ownerDocument: "22345678901" });
   getMemoryImpoundRepositoryForTests().seedProcessForTests({ ...process, status: "RELEASED_BY_COURT" });
 
   await withApp(service, async (baseUrl) => {
-    const lookup = await lookupFlow(baseUrl, { plate: "JUD1A23", renavam: "22345678901" });
+    const lookup = await lookupFlow(baseUrl, { plate: "JUD1A23", ownerDocument: "22345678901" });
     assert.equal(lookup.status, 200, lookup.text);
     const found = JSON.parse(lookup.text) as {
       data: { found: boolean; process: Record<string, unknown>; session: string };
@@ -435,7 +474,7 @@ test("T-13: lookup e dossie publicos rotulam RELEASED_BY_COURT sem expor o ato j
     assert.equal(found.data.process.statusLabel, "Ordem judicial");
     assert.deepEqual(
       Object.keys(found.data.process).sort(),
-      ["enteredAt", "statusLabel", "status", "totalDueLabel", "yardPublicAddress", "yardPublicName"].sort(),
+      ["enteredAt", "ownerNameMasked", "statusLabel", "status", "totalDueLabel", "yardPublicAddress", "yardPublicName"].sort(),
     );
 
     const dossierResponse = await fetch(`${baseUrl}/portal/v1/owner/dossier`, {
@@ -460,21 +499,22 @@ test("T-13: lookup e dossie publicos rotulam RELEASED_BY_COURT sem expor o ato j
   });
 });
 
-// ── (6) PortalAccessLog — 1 linha/tentativa, sem placa/Renavam/IP crus (só fingerprint/hash) ────────────────────
-test("PortalAccessLog: 1 linha por tentativa; NUNCA placa/Renavam/IP crus (só HMAC fingerprint/ip_hash)", async () => {
+// ── (6) PortalAccessLog — 1 linha/tentativa, sem placa/documento do proprietário/IP crus (só fingerprint/hash) ────────────────────
+test("PortalAccessLog: 1 linha por tentativa; NUNCA placa/documento do proprietário/IP crus (só HMAC fingerprint/ip_hash)", async () => {
   const { service, accessLog } = buildHarness();
-  await seedProcess({ plate: "HHH8H88", renavam: "55555555555" });
+  await seedProcess({ plate: "HHH8H88", ownerDocument: "55555555555" });
   await withApp(service, async (baseUrl) => {
-    await lookupFlow(baseUrl, { plate: "HHH8H88", renavam: "55555555555" }); // 1 CHALLENGE_ISSUED + 1 LOOKUP(FOUND)
-    await lookupFlow(baseUrl, { plate: "HHH8H88", renavam: "00000000000" }); // 1 CHALLENGE_ISSUED + 1 LOOKUP(FACTOR_MISMATCH)
+    await lookupFlow(baseUrl, { plate: "HHH8H88", ownerDocument: "55555555555" }); // 1 CHALLENGE_ISSUED + 1 LOOKUP(FOUND)
+    await lookupFlow(baseUrl, { plate: "HHH8H88", ownerDocument: "00000000000" }); // 1 CHALLENGE_ISSUED + 1 LOOKUP(FACTOR_MISMATCH)
   });
   const rows = accessLog.readForTests();
   assert.equal(rows.length, 4, "2 fluxos = 2 challenge + 2 lookup = 4 linhas");
   const outcomes = rows.map((r) => r.outcome).sort();
   assert.deepEqual(outcomes, ["FACTOR_MISMATCH", "FOUND", "ISSUED", "ISSUED"]);
   const blob = JSON.stringify(rows);
+  assert.equal(blob.includes(VEHICLE_RENAVAM), false, "Renavam cru não pode aparecer no log");
   assert.equal(blob.includes("HHH8H88"), false, "placa crua não pode aparecer no log");
-  assert.equal(blob.includes("55555555555"), false, "Renavam cru não pode aparecer no log");
+  assert.equal(blob.includes("55555555555"), false, "documento do proprietário cru não pode aparecer no log");
   assert.equal(blob.includes("127.0.0.1"), false, "IP cru não pode aparecer no log");
   // toda linha tem ip_hash (HMAC hex 64); os LOOKUP têm query_fingerprint HMAC hex 64.
   for (const row of rows) {
@@ -486,35 +526,23 @@ test("PortalAccessLog: 1 linha por tentativa; NUNCA placa/Renavam/IP crus (só H
   assert.equal(rows.find((r) => r.processId)?.outcome, "FOUND");
 });
 
-// ── (7) CRÍTICO-1 — bypass do 2º fator por normalização vazia (PoC do ciclo 1) ──────────────────────────────────
-// PoC ciclo 1: processo com Renavam SEM dígito ("N/A" → stored "") + lookup com Renavam sem dígito ("zzz" → "") →
-// `constantTimeEqual("","")===true` emitia FOUND + sessão só com a placa. Agora a guarda de comprimento no serviço
-// (provided.length>0 && stored.length>0) força NOT_FOUND. Testado NO SERVIÇO (defesa em profundidade — vale mesmo
-// se o dado sujo já estiver na base e o validador HTTP for contornado).
-test("CRÍTICO-1: registro sem Renavam-dígito + lookup Renavam sem dígito → not_found (nunca FOUND/sessão)", async () => {
-  const { service, challengeStore } = buildHarness();
-  await seedProcess({ plate: "PWN1E11", renavam: "N/A" }); // stored normaliza para "" (o exato registro do PoC)
-  const nowMs = Date.now();
-  const ch = issueChallenge(challengeStore, BASE_ANTI_ABUSE.baseDifficulty, 120_000, nowMs);
-  const solution = solveChallenge(ch.salt, ch.difficulty);
-  const result = await service.lookup({
-    plate: "PWN1E11",
-    renavam: "zzz", // provided normaliza para "" — antes casava com o stored vazio
-    challengeId: ch.challengeId,
-    solution,
-    ip: "203.0.113.9",
+test("cadastro do proprietário sem documento não autentica", async () => {
+  const { service } = buildHarness();
+  await seedProcess({ plate: "PWN1E11" });
+  await withApp(service, async (baseUrl) => {
+    const res = await lookupFlow(baseUrl, { plate: "PWN1E11", ownerDocument: "52998224725" });
+    assert.equal(res.status, 200);
+    assert.deepEqual(JSON.parse(res.text), { data: { found: false, process: null, session: null } });
   });
-  assert.equal(result.kind, "not_found", "digitless×digitless NÃO pode autenticar (era o bypass do PoC)");
-  assert.equal("session" in result, false, "nenhuma sessão pode ser emitida");
 });
 
-test("CRÍTICO-1: HTTP — lookup com Renavam SEM dígito → 400 genérico (validador rejeita formato); nunca sessão", async () => {
+test("consulta com documento ausente rejeita formato e não emite sessão", async () => {
   const { service } = buildHarness();
-  await seedProcess({ plate: "PWN1E11", renavam: "N/A" });
+  await seedProcess({ plate: "PWN1E11" });
   await withApp(service, async (baseUrl) => {
     const res = await postRaw(baseUrl, "/portal/v1/owner/lookup", {
       plate: "PWN1E11",
-      renavam: "N/A", // sem dígito → rejeitado no validador ANTES de qualquer resolução
+      ownerDocument: "N/A",
       challengeId: "any-non-empty-id",
       solution: "0",
     });

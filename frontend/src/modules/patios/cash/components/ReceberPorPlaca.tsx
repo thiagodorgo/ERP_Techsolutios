@@ -3,6 +3,7 @@ import { useRef, useState, type FormEvent } from "react";
 import { Button } from "../../../../components/ui";
 import { usePermissions } from "../../../../providers/PermissionProvider";
 import { normalizePlate } from "../../../stock-custody/stock-custody.service";
+import { useFinanceStatementAccess } from "../../../finance/pages/financeiro.access";
 import { getProcess, listProcessesFromApi } from "../../processes/processes.service";
 import type { ProcessDetail, ProcessListItem } from "../../processes/processes.types";
 import { QuitacaoModal } from "../../release/components/QuitacaoModal";
@@ -24,6 +25,7 @@ export function ReceberPorPlaca({ context, yardId, yardNames, onRegistered, onCl
   readonly onClose: () => void;
 }) {
   const { can } = usePermissions();
+  const canOpenStatement = useFinanceStatementAccess();
   const [plate, setPlate] = useState("");
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
@@ -77,6 +79,7 @@ export function ReceberPorPlaca({ context, yardId, yardNames, onRegistered, onCl
     return (
       <QuitacaoModal
         process={process} context={context}
+        canOpenStatement={canOpenStatement}
         canViewReceipt={can("financial_titles:read") && (can("financial_entries:read") || can("finance:read"))}
         canSeeOnlinePayment={can("impound_payments:read") && can("screen:impound_online_payment")}
         onChanged={handleRegistered} // REREAD_AFTER_SETTLE

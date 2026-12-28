@@ -1,3 +1,4 @@
+import type { LegacyImportYardCompletionAnswers } from "./legacy-import-issues.repository.js";
 import {
   LEGACY_IMPORT_ISSUE_CODES,
   LEGACY_IMPORT_ISSUE_STATES,
@@ -20,6 +21,22 @@ export function parseLegacyImportIssueResolution(body: unknown) {
     throw new LegacyImportIssueValidationError("resolution_note_required");
   }
   return { state, resolutionNote: value.resolution_note.trim() };
+}
+
+export function parseLegacyImportYardCompletion(body: unknown): LegacyImportYardCompletionAnswers {
+  if (!isObject(body) || !isObject(body.answers) ||
+      Object.keys(body).some((key) => key !== "answers" && key !== "confirmSharedAccount")) {
+    throw new LegacyImportIssueValidationError("yard_completion_answers_invalid");
+  }
+  const { answers, confirmSharedAccount } = body;
+  if (confirmSharedAccount !== undefined && typeof confirmSharedAccount !== "boolean") {
+    throw new LegacyImportIssueValidationError("shared_account_confirmation_invalid");
+  }
+  return { answers, confirmSharedAccount: confirmSharedAccount === true };
+}
+
+function isObject(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
 export class LegacyImportIssueValidationError extends Error {

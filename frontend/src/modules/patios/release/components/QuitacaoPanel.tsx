@@ -1,9 +1,9 @@
-import { BadgeCheck, Coins, ReceiptText } from "lucide-react";
+import { BadgeCheck, Coins, Landmark, ReceiptText } from "lucide-react";
 import type { CSSProperties } from "react";
 import { Link } from "react-router-dom";
 
 import { Alert, Badge, Button, Card, EmptyState } from "../../../../components/ui";
-import { titleFocusHref } from "../../../finance/pages/financeiro.state";
+import { accountDayHref, titleFocusHref } from "../../../finance/pages/financeiro.state";
 import { formatMoney } from "../../charges/charges.adapter";
 import type { ChargeStatementView } from "../../charges/charges.types";
 import { AMOUNT_NOT_AVAILABLE_MESSAGE, hasEarlierPayments } from "../release.adapter";
@@ -21,6 +21,7 @@ export function QuitacaoPanel({
   settleResult,
   canSettle,
   canViewReceipt = false,
+  canOpenStatement = false,
   canSeeAmounts = true,
   unanswered = false,
   busy,
@@ -31,6 +32,8 @@ export function QuitacaoPanel({
   readonly canSettle: boolean;
   /** B-LEG-M04-10 — a sessão pode abrir o destino (`/finance`, aba A receber). Sem isso, nenhuma ação de abrir o recebimento. */
   readonly canViewReceipt?: boolean;
+  /** B-LEG-M04-05 — a sessão pode abrir o extrato na aparência atual do Financeiro. */
+  readonly canOpenStatement?: boolean;
   /** Sem `charging:read` o servidor não manda valor: a tela diz isso, nunca R$ 0,00. */
   readonly canSeeAmounts?: boolean;
   /** Há um envio desta pessoa ainda sem resposta: abrir a janela confere no servidor antes de qualquer outro. */
@@ -43,6 +46,7 @@ export function QuitacaoPanel({
   // B-LEG-M04-10 — o recebimento que a quitação criou, aberto no Financeiro já reduzido a ele. Só existe com o id do
   // recebimento (a conciliação não cria) E com a leitura do destino; o predicado é o mesmo da rota e da aba.
   const receiptHref = settleResult && canViewReceipt ? titleFocusHref(settleResult.titleId) : null;
+  const statementHref = settleResult && canOpenStatement ? accountDayHref(settleResult.accountId, settleResult.paidOn, settleResult.entryId) : null;
 
   return (
     <Card title="Quitação">
@@ -98,11 +102,18 @@ export function QuitacaoPanel({
               {`${settleResult.estornoCount} ${settleResult.estornoCount === 1 ? "estorno de reconciliação lançado" : "estornos de reconciliação lançados"} (diárias acumuladas além do congelamento).`}
             </p>
           ) : null}
-          {receiptHref ? (
-            <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 8 }}>
-              <Link to={receiptHref} className="ui-button ui-button--secondary ui-button--sm" style={{ textDecoration: "none" }} aria-label="Ver o recebimento desta quitação no Financeiro">
-                <ReceiptText size={14} aria-hidden /> Ver recebimento
-              </Link>
+          {receiptHref || statementHref ? (
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 8, justifyContent: "flex-end", marginTop: 8 }}>
+              {receiptHref ? (
+                <Link to={receiptHref} className="ui-button ui-button--secondary ui-button--sm" style={{ textDecoration: "none" }} aria-label="Ver o recebimento desta quitação no Financeiro">
+                  <ReceiptText size={14} aria-hidden /> Ver recebimento
+                </Link>
+              ) : null}
+              {statementHref ? (
+                <Link to={statementHref} className="ui-button ui-button--secondary ui-button--sm" style={{ textDecoration: "none" }} aria-label="Ver no extrato da conta, no dia do pagamento">
+                  <Landmark size={14} aria-hidden /> Ver no extrato
+                </Link>
+              ) : null}
             </div>
           ) : null}
         </div>

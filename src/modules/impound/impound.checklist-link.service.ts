@@ -335,7 +335,7 @@ export class ImpoundChecklistLinkService {
       role,
       vehicleInspectionType,
       template,
-      photoRequirements: buildYardPhotoRequirements(profileRequiredSets),
+      photoRequirements: buildYardPhotoRequirements(profileRequiredSets, requestedPhase === "entry" ? vehicleInspectionType : undefined),
       ...(current ? { currentRun: { id: current.id, status: current.status } } : {}),
     };
   }

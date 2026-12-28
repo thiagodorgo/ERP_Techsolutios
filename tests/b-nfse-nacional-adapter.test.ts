@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import test from "node:test";
+import { gzipSync } from "node:zlib";
 
 import {
   NationalNfseAdapter,
@@ -10,7 +12,9 @@ import {
   NATIONAL_ERROR_CODE_UNKNOWN,
   NATIONAL_MAX_REQUEST_BODY_BYTES,
 } from "../src/modules/fiscal/providers/national/national-nfse.contract.js";
+import { renderNationalDanfseFiscalForDrawing } from "../src/modules/fiscal/providers/national/national-danfse.renderer.js";
 import { NationalNfseHttpClient } from "../src/modules/fiscal/providers/national/national-nfse.http-client.js";
+import type { NationalQueryIssuer } from "../src/modules/fiscal/providers/national/national-nfse.query-envelope.js";
 import {
   FIXTURE_ACCESS_KEY_V102,
   FIXTURE_DPS_V102,
@@ -109,4 +113,202 @@ test("T-NAC-F2-REJEICAO | somente a rejeição definitiva devolve o código segu
     kind: "rejected",
     code: NATIONAL_ERROR_CODE_REJECTED,
   });
+});
+
+const consultaKey = "355030812000000000000010000000000042261200001ABCD0";
+const outraNotaKey = "355030812000000000000010000000000043261200001ABCD1";
+
+function fiscalXml(chave: string, numero: string): string {
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<NFSe xmlns="${NS}" versao="1.02">
+  <infNFSe Id="NFS${chave}">
+    <xLocEmi>Município sintético</xLocEmi><xLocPrestacao>Município sintético</xLocPrestacao>
+    <nNFSe>${numero}</nNFSe><xTribNac>Serviço sintético</xTribNac>
+    <verAplic>fixture</verAplic><ambGer>1</ambGer><tpEmis>1</tpEmis>
+    <cStat>100</cStat><dhProc>2026-12-26T09:04:05-03:00</dhProc><nDFSe>973</nDFSe>
+    <emit>
+      <CNPJ>00000000000001</CNPJ><xNome>Emitente sintético</xNome>
+      <enderNac><xLgr>Rua Alfa</xLgr><nro>10</nro><xBairro>Centro</xBairro><cMun>3550308</cMun><UF>SP</UF><CEP>01001000</CEP></enderNac>
+    </emit>
+    <valores><vLiq>467.00</vLiq></valores>
+    <DPS versao="1.02">
+      <infDPS Id="DPS355030820000000000000100001000000000000123">
+        <tpAmb>2</tpAmb><dhEmi>2026-12-26T09:00:00-03:00</dhEmi><verAplic>fixture</verAplic>
+        <serie>1</serie><nDPS>123</nDPS><dCompet>2026-12-25</dCompet><tpEmit>1</tpEmit>
+        <finNFSe>0</finNFSe><cLocEmi>3550308</cLocEmi>
+        <prest><CNPJ>00000000000001</CNPJ><regTrib><opSimpNac>1</opSimpNac><regEspTrib>0</regEspTrib></regTrib></prest>
+        <indDest>0</indDest>
+        <serv><locPrest><cLocPrestacao>3550308</cLocPrestacao></locPrest>
+          <cServ><cTribNac>110101</cTribNac><xDescServ>Serviço sintético</xDescServ></cServ>
+        </serv>
+        <valores>
+          <vServPrest><vServ>467.00</vServ></vServPrest>
+          <trib><tribMun><tribISSQN>1</tribISSQN><tpRetISSQN>1</tpRetISSQN></tribMun><totTrib><indTotTrib>0</indTotTrib></totTrib></trib>
+        </valores>
+      </infDPS>
+    </DPS>
+  </infNFSe>
+  <Signature xmlns="http://www.w3.org/2000/09/xmldsig#">
+    <SignedInfo>
+      <CanonicalizationMethod Algorithm="http://www.w3.org/2001/10/xml-exc-c14n#"/>
+      <SignatureMethod Algorithm="http://www.w3.org/2001/04/xmldsig-more#rsa-sha256"/>
+      <Reference URI="#NFS${chave}">
+        <DigestMethod Algorithm="http://www.w3.org/2001/04/xmlenc#sha256"/>
+        <DigestValue>c2ludGV0aWNv</DigestValue>
+      </Reference>
+    </SignedInfo>
+    <SignatureValue>c2ludGV0aWNv</SignatureValue>
+  </Signature>
+</NFSe>`;
+}
+
+const consultaXml = fiscalXml(consultaKey, "42");
+
+function consultaEnvelope(chaveAcesso = consultaKey, xml = consultaXml) {
+  return { chaveAcesso, nfseXmlGZipB64: gzipSync(xml).toString("base64") };
+}
+
+const originalIssuer = { documentType: "CNPJ", documentKey: "00000000000001" } as const;
+
+async function query(
+  reply: Response | Error,
+  accessKey = consultaKey,
+  issuer: NationalQueryIssuer = originalIssuer,
+) {
+  const calls: Array<{ method: string; url: string; body?: string }> = [];
+  const client = new NationalNfseHttpClient(async ({ method, url, body }) => {
+    calls.push({ method, url, body });
+    if (reply instanceof Error) throw reply;
+    return reply;
+  });
+  const result = await new NationalNfseAdapter(client, fakeEnvelope).query(accessKey, issuer);
+  assert.deepEqual(calls, [{
+    method: "GET",
+    url: "https://sefin.nfse.gov.br/v2/nfse/" + accessKey,
+    body: undefined,
+  }]);
+  return result;
+}
+
+test("T-NAC-03 | consulta confirma a NFS-e v1.02 e devolve os dados do XML fiscal", async () => {
+  assert.deepEqual(await query(Response.json(consultaEnvelope())), {
+    kind: "confirmed", accessKey: consultaKey, number: "42", xml: consultaXml,
+  });
+});
+
+test("T-NAC-03 | consulta recusa outra nota válida devolvida pelo emissor", async () => {
+  const outraNota = fiscalXml(outraNotaKey, "43");
+  const envelope = consultaEnvelope(outraNotaKey, outraNota);
+  assert.deepEqual(await query(Response.json(envelope), outraNotaKey), {
+    kind: "confirmed", accessKey: outraNotaKey, number: "43", xml: outraNota,
+  });
+  assert.deepEqual(await query(Response.json(envelope)), unknown);
+});
+
+test("T-NAC-03 | consulta exige XML fiscal válido e vinculado à chave do envelope", async () => {
+  for (const [cenario, xml] of [
+    ["Id de outra nota", fiscalXml(outraNotaKey, "43")],
+    ["número incoerente com a chave", fiscalXml(consultaKey, "43")],
+    ["truncado", consultaXml.replace("</NFSe>", "")],
+    ["namespace divergente", consultaXml.replace(NS, "urn:outro")],
+    ["versão divergente", consultaXml.replace('versao="1.02"', 'versao="1.01"')],
+    ["número ambíguo", consultaXml.replace("</nNFSe>", "</nNFSe><nNFSe>43</nNFSe>")],
+    ["status desconhecido", consultaXml.replace("<cStat>100</cStat>", "<cStat>999</cStat>")],
+  ]) {
+    assert.deepEqual(await query(Response.json(consultaEnvelope(consultaKey, xml))), unknown, cenario);
+  }
+});
+
+test("T-NAC-03 | consulta exige vLiq fiscal não negativo e aceita zero", async () => {
+  const withValue = (value: string) => consultaXml.replace("<vLiq>467.00</vLiq>", value);
+  for (const value of ["", "<vLiq/>", "<vLiq>-1.00</vLiq>", "<vLiq>1,00</vLiq>",
+    "<vLiq>1.001</vLiq>", "<vLiq>1000000000000000.00</vLiq>", "<vLiq>1</vLiq><vLiq>2</vLiq>"]) {
+    const xml = withValue(value);
+    assert.equal((await query(Response.json(consultaEnvelope(consultaKey, xml)))).kind, "unknown", value || "valores vazio");
+  }
+  const xml = withValue("<vLiq>0.00</vLiq>");
+  assert.equal((await query(Response.json(consultaEnvelope(consultaKey, xml)))).kind, "confirmed");
+});
+
+test("T-NAC-03 | consulta exige emitente e prestador da DPS iguais ao emissor original", async () => {
+  const document = "<CNPJ>00000000000001</CNPJ>";
+  const other = "<CNPJ>00000000000002</CNPJ>";
+  const registration = "<IM>123</IM>";
+  const registered = { ...originalIssuer, municipalRegistration: "123" };
+  const xml = consultaXml.replaceAll(document, document + registration);
+  const lookup = (note: string) =>
+    query(Response.json(consultaEnvelope(consultaKey, note)), consultaKey, registered);
+
+  assert.equal((await lookup(xml)).kind, "confirmed");
+  for (const invalid of [
+    xml.replaceAll(document, other),
+    xml.replace(document, other),
+    xml.replace("<prest>" + document, "<prest>" + other),
+    xml.replace(document, ""),
+    xml.replace(document, document + "<CPF>00000000001</CPF>"),
+    xml.replace(registration, "<IM>456</IM>"),
+    xml.replaceAll(registration, ""),
+    xml.replace("<prest>" + document + registration, "<prest>" + document),
+  ]) {
+    assert.equal((await lookup(invalid)).kind, "unknown");
+  }
+  assert.equal((await query(Response.json(consultaEnvelope(consultaKey, xml)))).kind, "unknown");
+  const cpf = { documentType: "CPF", documentKey: "00000000001" } as const;
+  const cpfXml = consultaXml.replaceAll(document, "<CPF>00000000001</CPF>");
+  const reply = () => Response.json(consultaEnvelope(consultaKey, cpfXml));
+  assert.equal((await query(reply(), consultaKey, cpf)).kind, "confirmed");
+  assert.equal((await query(reply(), consultaKey, { ...cpf, documentKey: "00000000002" })).kind, "unknown");
+});
+
+for (const [scenario, xml, accepted] of [
+  ["XML íntegro", consultaXml, true],
+  ["vServ ausente", consultaXml.replace("<vServ>467.00</vServ>", ""), false],
+  ["vServ negativo", consultaXml.replace("<vServ>467.00</vServ>", "<vServ>-1.00</vServ>"), false],
+  ["vServ vazio", consultaXml.replace("<vServ>467.00</vServ>", "<vServ/>"), false],
+  ["serv ausente", consultaXml.replace(/<serv>[\s\S]*?<\/serv>/, ""), false],
+  ["vLiq vazio", consultaXml.replace("<vLiq>467.00</vLiq>", "<vLiq/>"), false],
+  ["emitente divergente", consultaXml.replace("<CNPJ>00000000000001</CNPJ>", "<CNPJ>00000000000002</CNPJ>"), false],
+  ["assinatura vazia", consultaXml.replace(/(<Signature xmlns="[^"]+">)[\s\S]*?(<\/Signature>)/, "$1$2"), false],
+  ["SignatureValue vazio", consultaXml.replace("<SignatureValue>c2ludGV0aWNv</SignatureValue>", "<SignatureValue/>"), false],
+  ["DigestValue vazio", consultaXml.replace("<DigestValue>c2ludGV0aWNv</DigestValue>", "<DigestValue/>"), false],
+  ["chave divergente", fiscalXml(outraNotaKey, "43"), false],
+] as const) {
+  test("T-NAC-03 | consulta e projeção fiscal · " + scenario, async () => {
+    const xmlBytes = Buffer.from(xml);
+    const input = {
+      xmlBytes,
+      persistedSha256: createHash("sha256").update(xmlBytes).digest("hex"),
+      status: "CONFIRMED",
+      expectedIdentity: { accessKey: consultaKey, originalIssuer },
+    };
+    let projection = "accepted";
+    try {
+      renderNationalDanfseFiscalForDrawing(input, (model) => model);
+    } catch (error) {
+      assert.equal((error as Error).message, "DANFSE_XML_INVALID");
+      projection = "refused";
+    }
+    const lookup = await query(Response.json(consultaEnvelope(consultaKey, xml)));
+    assert.deepEqual(
+      { lookup: lookup.kind, projection },
+      accepted ? { lookup: "confirmed", projection: "accepted" } : { lookup: "unknown", projection: "refused" },
+    );
+    if (accepted) assert.deepEqual(lookup, { kind: "confirmed", accessKey: consultaKey, number: "42", xml });
+    else assert.deepEqual(lookup, unknown);
+  });
+}
+
+test("T-NAC-03 | consulta mantém transporte, ausência e resposta desconhecida recuperáveis", async () => {
+  for (const [cenario, reply] of [
+    ["falha de transporte", new Error("falha privada do transporte")],
+    ["sem corpo", new Response(null, { status: 204 })],
+    ["JSON inválido", new Response("{")],
+    ["resposta de erro", Response.json(consultaEnvelope(), { status: 404 })],
+    ["envelope sem chave", Response.json({ nfseXmlGZipB64: consultaEnvelope().nfseXmlGZipB64 })],
+    ["envelope de evento", Response.json({ chaveAcesso: consultaKey, eventoXmlGZipB64: consultaEnvelope().nfseXmlGZipB64 })],
+    ["Base64 inválido", Response.json({ ...consultaEnvelope(), nfseXmlGZipB64: "!!!!" })],
+    ["sem GZip", Response.json({ ...consultaEnvelope(), nfseXmlGZipB64: Buffer.from(consultaXml).toString("base64") })],
+  ] as const) {
+    assert.deepEqual(await query(reply), unknown, cenario);
+  }
 });
