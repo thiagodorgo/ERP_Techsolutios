@@ -20,6 +20,10 @@ import type {
   PaymentMethod,
   PaymentProviderPort,
   PatioChargeLookupContext,
+  PatioEventPage,
+  PatioEventSearch,
+  PatioEventTarget,
+  PatioProviderEvent,
   ProviderDescription,
   ProviderDisputeMovement,
   ProviderRefundFact,
@@ -116,6 +120,12 @@ type StripeEvent = {
     readonly previous_attributes?: { readonly amount_captured?: number };
   };
 };
+
+const PATIO_EVENT_TYPES: ReadonlySet<string> = new Set([
+  "payment_intent.succeeded", "charge.succeeded", "charge.captured", "charge.updated", "charge.refunded",
+  "charge.dispute.created", "charge.dispute.closed", "charge.dispute.updated",
+  "charge.dispute.funds_withdrawn", "charge.dispute.funds_reinstated",
+]);
 
 type CheckoutSession = {
   id: string;
@@ -305,6 +315,119 @@ export class StripePaymentAdapter implements PaymentProviderPort, SplitPaymentPr
     });
     if (session.id !== id) throw new ProviderValidationError("Unexpected Checkout Session.");
     return session;
+  }
+
+  async listPatioEvents(input: PatioEventSearch): Promise<PatioEventPage> {
+    // Stripe timestamps têm resolução de segundos. Inclua o segundo em que a cobrança nasceu.
+    const from = Math.floor(+input.from / 1000);
+    const through = Math.floor(+input.through / 1000);
+    if (!Number.isSafeInteger(from) || !Number.isSafeInteger(through) || from <= 0 || input.from > input.through ||
+        through > Math.floor(+this.clock() / 1000) ||
+        (input.cursor !== undefined && !isResourceId(input.cursor, "evt_"))) {
+      throw new ProviderValidationError("Invalid Stripe event scan window.");
+    }
+    const headers = await this.authHeaders();
+    const intent = await this.resolvePatioEventTarget(input, headers);
+    const params = new URLSearchParams({ limit: "100", "created[gte]": String(from), "created[lte]": String(through) });
+    for (const kind of PATIO_EVENT_TYPES) params.append("types[]", kind);
+    if (input.cursor) params.set("starting_after", input.cursor);
+    const page = await this.call<{ data?: StripeEvent[]; has_more?: boolean }>({
+      op: "listPatioEvents", method: "GET", path: `/events?${params}`, headers,
+    });
+    if (!Array.isArray(page?.data) || page.data.length > 100 || typeof page.has_more !== "boolean" ||
+        (page.has_more && !page.data.length)) {
+      throw new ProviderValidationError("Incomplete Stripe event page.");
+    }
+    const seen = new Set(input.cursor ? [input.cursor] : []);
+    const events: PatioProviderEvent[] = [];
+    for (const event of page.data) {
+      if (!isResourceId(event?.id, "evt_") || !isPositiveCents(event.created) ||
+          event.created < from || event.created > through || seen.has(event.id)) {
+        throw new ProviderValidationError("Invalid event in Stripe page.");
+      }
+      seen.add(event.id);
+      const candidate = this.patioEventCandidate(event, input, intent.id);
+      if (candidate) events.push(candidate);
+    }
+    return { events, ...(page.has_more ? { nextCursor: page.data.at(-1)!.id! } : {}) };
+  }
+
+  async readPatioEvent(target: PatioEventTarget, eventId: string): Promise<PatioProviderEvent | null> {
+    if (!isResourceId(eventId, "evt_")) throw new ProviderValidationError("Invalid Stripe event identity.");
+    const headers = await this.authHeaders();
+    const intent = await this.resolvePatioEventTarget(target, headers);
+    const response = await this.client.request({
+      op: "readPatioEvent", method: "GET", path: `/events/${pathId(eventId)}`, headers,
+    });
+    if (response.status === 404) return null;
+    if (response.status === 429) throw new ProviderRateLimitedError(response.retryAfterMs ?? 0);
+    if (response.status === 401 || response.status === 403) throw new ProviderNotConfiguredError("Stripe rejected the configured credential.");
+    if (response.status < 200 || response.status >= 300) throw new ProviderUnavailableError("Stripe event could not be retrieved.");
+    const event = await response.json<StripeEvent>();
+    if (event?.id !== eventId) throw new ProviderValidationError("Unexpected Stripe event identity.");
+
+    const candidate = this.patioEventCandidate(event, target, intent.id);
+    if (!candidate) return null;
+    if (isPatioAdjustmentEvent(event)) {
+      const binding = await this.lookupAdjustmentBinding(event, headers, intent);
+      return binding.charge.id === candidate.providerChargeId && binding.reference === target.externalReference ? candidate : null;
+    }
+    const charge = await this.readStripeCharge(candidate.providerChargeId, headers);
+    if (charge.payment_intent !== intent.id || charge.currency !== intent.currency || !this.captureEvidence(event, target, intent, charge)) {
+      return null;
+    }
+    return candidate;
+  }
+
+  private async resolvePatioEventTarget(target: PatioEventTarget, headers: Readonly<Record<string, string>>): Promise<StripeIntent> {
+    if (!/^patio:[A-Za-z0-9_-]+$/.test(target.externalReference) ||
+        (target.providerChargeId !== undefined && !isResourceId(target.providerChargeId, "ch_")) ||
+        (target.providerIntentId !== undefined && !isResourceId(target.providerIntentId, "pi_"))) {
+      throw new ProviderValidationError("Invalid Stripe patio event target.");
+    }
+    const session = isResourceId(target.resourceId, "cs_") ? await this.call<CheckoutSession>({
+      op: "readPatioEventSession", method: "GET", path: `/checkout/sessions/${pathId(target.resourceId)}`, headers,
+    }) : undefined;
+    const intentId = session ? session.payment_intent : target.resourceId;
+    if (!isResourceId(intentId, "pi_") ||
+        (target.providerIntentId !== undefined && target.providerIntentId !== intentId) ||
+        (session && (session.id !== target.resourceId || session.currency !== "brl" ||
+          session.metadata?.external_reference !== target.externalReference))) {
+      throw new ProviderValidationError("Unexpected Stripe patio session binding.");
+    }
+
+    const intent = await this.call<StripeIntent>({
+      op: "readPatioEventIntent", method: "GET", path: `/payment_intents/${pathId(intentId)}`, headers,
+    });
+    const reference = intent?.metadata?.external_reference;
+    if (intent?.id !== intentId || intent.currency !== "brl" || (session && session.amount_total !== intent.amount) ||
+        (reference !== target.externalReference && (!session || reference !== undefined))) {
+      throw new ProviderValidationError("Unexpected Stripe patio PaymentIntent binding.");
+    }
+    return intent;
+  }
+
+  private patioEventCandidate(event: StripeEvent, target: PatioEventTarget, intentId: string): PatioProviderEvent | null {
+    const occurredAt = timestampOf(event.created);
+    const object = event.data?.object;
+    const live = this.expectedWebhookLivemode ?? this.client.environment === "production";
+    if (!isResourceId(event.id, "evt_") || !occurredAt || !event.type || !PATIO_EVENT_TYPES.has(event.type) ||
+        event.account !== undefined || event.livemode !== live || !object) return null;
+    const adjustment = isPatioAdjustmentEvent(event);
+    const chargeId = adjustment
+      ? isDisputeEvent(event) ? object.charge : object.id
+      : this.captureEventChargeId(event, intentId);
+    if (!isResourceId(chargeId, "ch_") || (target.providerChargeId !== undefined && chargeId !== target.providerChargeId)) return null;
+    if (adjustment && object.payment_intent !== intentId &&
+        (object.payment_intent != null || target.providerChargeId !== chargeId)) return null;
+    if (event.type === "charge.updated") {
+      const before = event.data?.previous_attributes?.amount_captured;
+      if (!isPositiveCents(before) || !isPositiveCents(object.amount_captured) || before >= object.amount_captured) return null;
+    }
+    return {
+      eventId: event.id, kind: event.type, occurredAt, externalReference: target.externalReference,
+      chargeId: target.resourceId, providerIntentId: intentId, providerChargeId: chargeId,
+    };
   }
 
   async getCharge(chargeId: string, patio?: PatioChargeLookupContext): Promise<ChargeLookup> {
