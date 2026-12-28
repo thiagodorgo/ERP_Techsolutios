@@ -286,7 +286,10 @@ if (!connectionString) {
       "GET /auction-events/:eventId/lots", "POST /auction-events/:eventId/lots",
     ]);
     assert.deepEqual(leilao("FECHADA"), ["PATCH /auction-events/:eventId", "POST /auction-events", "POST /auction-events/:eventId/cancel"]);
-    assert.equal(fechadas.length, 115, "quantidade de rotas trancadas registrada para o trem M");
+    // F10c: concluir o pátio em espera exige alcance da organização inteira.
+    const concluirPatio = fechadas.find((linha) => linha.method === "POST" && linha.pattern === "/legacy-import/holds/:issueId/complete");
+    assert.equal(concluirPatio?.area, "importacao-do-antigo");
+    assert.equal(fechadas.length, 116, "quantidade de rotas trancadas registrada para o trem X");
 
     await t.test("toda rota trancada dá a mesma recusa a pátio, filial e sem pátio, exista ou não o recurso, e nada é gravado", async () => {
       const antes = await retrato();

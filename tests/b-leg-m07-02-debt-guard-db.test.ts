@@ -46,6 +46,8 @@ test("T-11 DB: projeção, prévia e quitação aplicam 48 h inclusive no pátio
   }
   const headers = portador((await entrar(h, { tenantId, email, password })).accessToken);
   const now = new Date();
+  // A projeção em dois dias deve manter a fração de segundo da entrada.
+  now.setUTCMilliseconds(437);
   t.mock.timers.enable({ apis: ["Date"], now });
 
   const catalog = await db.serviceCatalog.create({ data: { ...tenant, name: "Diária" } });
