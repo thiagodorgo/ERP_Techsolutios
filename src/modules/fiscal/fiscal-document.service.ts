@@ -4,6 +4,7 @@
 // resposta do dono (plano §11): estrangeiro ⇒ 422 revisão fiscal; nenhum grant novo (rota fail-closed pela
 // permissão). O vínculo explícito do encargo determina a classificação. O emissor de produção permanece FECHADO.
 import { env } from "../../config/env.js";
+import { buildNfseProcessRead } from "./nfse-read.service.js";
 import { sniffMimeType } from "../evidence/content-sniff.js";
 import type { VerifiedFileToSend } from "../evidence/serve-verified-file.js";
 import type { ProcessPartyRoleRepository } from "../parties/process-party.repository.js";
@@ -424,7 +425,13 @@ export class FiscalDocumentService {
       ...target,
       attempt,
       assertYard: (yardId) => this.assertYardScope(actor, yardId, processNotFound),
-      findRecipient: async (role) => mostRecentRecipient(await this.partyRoles.findActiveByRole(actor.tenantId, target.processId, role)),
+      ...this.nfseIssueReaders(actor, target.processId),
+    };
+  }
+
+  private nfseIssueReaders(actor: FiscalActor, processId: string): Pick<ScopedNfseIssue, "findRecipient" | "resolveSettings"> {
+    return {
+      findRecipient: async (role) => mostRecentRecipient(await this.partyRoles.findActiveByRole(actor.tenantId, processId, role)),
       resolveSettings: async (yardId, now, inTransaction) => {
         const configuration = inTransaction ?? await this.fiscal.list(actor);
         const businessDate = isoBusinessDateUtc(now);
@@ -609,6 +616,26 @@ export class FiscalDocumentService {
       throw new FiscalDocumentError(422, "FISCAL_SETTING_PENDING", "issuer_setting_not_active", "An ACTIVE, effective issuer setting with a credential reference is required.");
     }
     return setting;
+  }
+
+  async readNfseForProcess(actor: FiscalActor, processId: string) {
+    if (!UUID.test(processId)) throw processNotFound();
+    const process = await this.documents.loadProcessContext(actor.tenantId, processId);
+    if (!process) throw processNotFound();
+    if (!process.yardId) throw processNotFound();
+    await this.assertYardScope(actor, process.yardId, processNotFound);
+
+    const now = new Date();
+    const source = await this.documents.readNfseForProcess({
+      ...this.nfseIssueReaders(actor, processId),
+      actor,
+      processId,
+      yardId: process.yardId,
+      now,
+      providerConfigured: !(this.issuer instanceof ClosedNfseIssuer),
+    });
+    if (!source) throw processNotFound();
+    return buildNfseProcessRead(source, now);
   }
 }
 

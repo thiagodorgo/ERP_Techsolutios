@@ -14,8 +14,8 @@ export type NfseSituation =
   | { readonly situation: IssuableSituation; readonly notEligibleReason: null };
 
 type LineDocument =
-  | { readonly status: "DRAFT"; readonly dispatchState: Extract<FiscalDocumentDispatchState, "PENDING" | "LEASED" | "SENT"> }
-  | { readonly status: "PROCESSING"; readonly issuedAt: Date }
+  | { readonly status: "DRAFT"; readonly dispatchState: FiscalDocumentDispatchState }
+  | { readonly status: "PROCESSING"; readonly issuedAt: Date | null }
   | { readonly status: "REJECTED"; readonly archivedAt: Date | null }
   | { readonly status: Exclude<FiscalDocumentStatus, "DRAFT" | "PROCESSING" | "REJECTED"> };
 
