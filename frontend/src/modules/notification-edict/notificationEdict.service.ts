@@ -11,8 +11,8 @@ export function buildEdictPreviewPath(month: string): string {
   return `${EDICT_API_PATH}?month=${encodeURIComponent(month)}`;
 }
 
-export function buildEdictPdfPath(month: string): string {
-  return `${EDICT_API_PATH}/pdf?month=${encodeURIComponent(month)}`;
+export function buildEdictPdfPath(month: string, conferenceMark: string): string {
+  return `${EDICT_API_PATH}/pdf?month=${encodeURIComponent(month)}&conference_mark=${encodeURIComponent(conferenceMark)}`;
 }
 
 export async function fetchNotificationEdictPreview(month: string, context?: EdictApiContext): Promise<EdictPreview> {
@@ -20,8 +20,8 @@ export async function fetchNotificationEdictPreview(month: string, context?: Edi
 }
 
 /** O arquivo é o do servidor: a tela nunca monta o edital. */
-export async function downloadNotificationEdictPdf(month: string, context?: EdictApiContext): Promise<ReportFile> {
-  const response = await apiBlobRequest(buildEdictPdfPath(month), context);
+export async function downloadNotificationEdictPdf(month: string, conferenceMark: string, context?: EdictApiContext): Promise<ReportFile> {
+  const response = await apiBlobRequest(buildEdictPdfPath(month, conferenceMark), context);
   if (!response.contentType?.includes("application/pdf")) throw new Error("O servidor não devolveu o PDF do edital.");
   return { blob: response.blob, fileName: response.fileName ?? `edital-${month}.pdf` };
 }
@@ -34,11 +34,12 @@ export function adaptNotificationEdictPreview(input: unknown, month: string): Ed
   const items = Array.isArray(data.items) ? data.items.map(adaptItem) : fail();
   const totalRecords = count(data.totalRecords);
   const incompleteRows = count(data.incompleteRows);
-  const { hasIncompleteRequiredFields } = data;
+  const { hasIncompleteRequiredFields, conferenceMark } = data;
+  if (typeof conferenceMark !== "string" || !/^[0-9a-f]{64}$/.test(conferenceMark)) return fail();
   if (typeof hasIncompleteRequiredFields !== "boolean" || data.month !== month) return fail();
   if (items.length !== totalRecords || items.filter((item) => item.missingFields.length > 0).length !== incompleteRows) return fail();
   if (hasIncompleteRequiredFields !== incompleteRows > 0) return fail();
-  return { month, items, totalRecords, incompleteRows, hasIncompleteRequiredFields, previousMonthTotal: count(data.previousMonthTotal) };
+  return { month, items, totalRecords, incompleteRows, hasIncompleteRequiredFields, previousMonthTotal: count(data.previousMonthTotal), conferenceMark };
 }
 
 function adaptItem(input: unknown, index: number): EdictItem {

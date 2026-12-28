@@ -7,6 +7,7 @@ import { saveReportFile } from "../process-reports/process-reports.service";
 import { downloadNotificationEdictPdf, fetchNotificationEdictPreview } from "./notificationEdict.service";
 import type { EdictDownloadState, EdictPreview, EdictStatus } from "./notificationEdict.types";
 
+const CHANGED = "changed_after_conference";
 const IDLE: EdictDownloadState = { busy: false, error: null };
 
 /**
@@ -29,33 +30,39 @@ export function useNotificationEdict(month: string) {
   const currentKey = useRef<string | null>(null);
   useEffect(() => { currentKey.current = key; return () => { currentKey.current = null; }; }, [key]);
 
-  const refresh = useCallback(async () => {
+  /** Devolve false só quando a releitura falhou. */
+  const refresh = useCallback(async (): Promise<boolean> => {
     const current = ++sequence.current;
     try {
       const preview = await fetchNotificationEdictPreview(month, context);
-      if (current !== sequence.current) return;
+      if (current !== sequence.current) return true;
       setLoaded({ key, preview, at: new Date().toISOString() });
       setFailure(null);
+      return true;
     } catch (cause) {
-      if (current !== sequence.current) return;
+      if (current !== sequence.current) return true;
       setFailure({ key, forbidden: cause instanceof ApiError && cause.status === 403 });
+      return false;
     }
   }, [key, month, context]);
   useEffect(() => { void refresh(); return () => { sequence.current += 1; }; }, [refresh]);
 
   // A trava é a chave do pedido em curso: o clique duplo chega antes de o botão desligar.
   const inFlight = useRef<string | null>(null);
-  const downloadPdf = useCallback(async () => {
+  const downloadPdf = useCallback(async (conferenceMark: string) => {
     if (inFlight.current === key) return;
     inFlight.current = key;
     setDownload({ key, state: { busy: true, error: null } });
     let error: string | null = null;
     try {
-      const file = await downloadNotificationEdictPdf(month, context);
+      const file = await downloadNotificationEdictPdf(month, conferenceMark, context);
       if (currentKey.current === key) saveReportFile(file);
     } catch (cause) {
       error = downloadError(cause);
-      if (currentKey.current === key && cause instanceof ApiError && cause.reason === "incomplete_rows") void refresh();
+      const reason = cause instanceof ApiError ? cause.reason : undefined;
+      if (currentKey.current === key && reason === "incomplete_rows") void refresh();
+      // Espera a lista nova antes de soltar o botão: o próximo pedido leva a marca do que está à vista.
+      if (currentKey.current === key && reason === CHANGED && !(await refresh())) error = "A relação mudou depois da conferência e a lista não pôde ser atualizada. Volte e tente atualizar.";
     }
     if (inFlight.current === key) inFlight.current = null;
     if (currentKey.current === key) setDownload({ key, state: { busy: false, error } });
@@ -73,6 +80,7 @@ export function useNotificationEdict(month: string) {
 }
 
 function downloadError(cause: unknown): string {
+  if (cause instanceof ApiError && cause.reason === CHANGED) return "A relação mudou depois da conferência. A lista foi atualizada: confira de novo antes de baixar o PDF.";
   if (cause instanceof ApiError && cause.reason === "incomplete_rows") return "O PDF não foi gerado: há veículos com dados faltando. A lista foi atualizada; complete o cadastro e tente de novo.";
   if (cause instanceof ApiError && cause.status === 403) return "Seu perfil não pode baixar o edital.";
   return "Não foi possível baixar o PDF. Tente de novo.";

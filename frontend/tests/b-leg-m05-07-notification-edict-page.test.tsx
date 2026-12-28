@@ -33,9 +33,10 @@ const act = (React as unknown as { act: (run: () => Promise<void> | void) => Pro
 const settle = async () => { for (let round = 0; round < 8; round += 1) await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); }); };
 
 const row = (change: Record<string, unknown> = {}) => ({ occurrenceNumber: "DRV-001", owner: "Pessoa Um", creditor: "não se aplica", plate: "TST7B81", chassis: "9BWZZZ377VT004251", brand: "Ford", model: "Ka SE", color: "Prata", missingFields: [], ...change });
+const MARK = "a".repeat(64);
 const preview = (month: string, items: readonly unknown[], change: Record<string, unknown> = {}) => {
   const incompleteRows = items.filter((item) => (item as { missingFields: string[] }).missingFields.length > 0).length;
-  return { data: { month, items, totalRecords: items.length, incompleteRows, hasIncompleteRequiredFields: incompleteRows > 0, previousMonthTotal: 7, ...change } };
+  return { data: { month, items, totalRecords: items.length, incompleteRows, hasIncompleteRequiredFields: incompleteRows > 0, previousMonthTotal: 7, conferenceMark: MARK, ...change } };
 };
 const INCOMPLETE = row({ occurrenceNumber: "DRV-002", plate: "DEM0X33", chassis: null, creditor: "Banco Exemplo", missingFields: ["chassi"] });
 const json = (status: number, value: unknown) => new Response(JSON.stringify(value), { status, headers: { "content-type": "application/json" } });
@@ -231,6 +232,57 @@ test("T-15 incompletos bloqueiam o PDF, comparação e filtros clicáveis", asyn
   assert.deepEqual(saved, []);
   assert.equal(propsOf(button(dialog(changed.container)!, /Baixar PDF/)).disabled, true);
   await changed.unmount();
+});
+
+test("T-14d relação que mudou depois da conferência: nenhum arquivo, lista nova e nova conferência", async () => {
+  const NEW = "b".repeat(64);
+  const refused = () => json(409, { error: { code: "NOTICE_EDICT_CHANGED", reason: "changed_after_conference", message: "x" } });
+  const reload = deferred();
+  let reads = 0;
+  answer = (url) => {
+    if (url.includes("/pdf")) return url.endsWith(`conference_mark=${NEW}`) ? pdf("edital-2026-11.pdf") : refused();
+    reads += 1;
+    return reads === 1 ? json(200, preview("2026-11", [row(), row({ plate: "TST0A11" })])) : reload.promise;
+  };
+  const page = await mount();
+  await click(button(page.container, /Conferir e baixar/));
+  await click(button(dialog(page.container)!, /Baixar PDF/));
+  await settle();
+  assert.match(pdfCalls()[0]!, new RegExp(`conference_mark=${MARK}$`), "vai a marca do que está à vista");
+  assert.equal(propsOf(button(dialog(page.container)!, /Gerando/)).disabled, true, "sem lista nova não há novo pedido");
+  await act(async () => reload.resolve(json(200, preview("2026-11", [row()], { conferenceMark: NEW }))));
+  await settle();
+  assert.deepEqual(saved, []);
+  const janela = dialog(page.container)!;
+  assert.match(text(find(janela, (el) => el.getAttribute("role") === "alert")!), /A relação mudou depois da conferência.*confira de novo/);
+  assert.doesNotMatch(text(janela), /TST0A11/, "a janela mostra a relação nova");
+  await click(button(janela, /Baixar PDF/));
+  await settle();
+  assert.deepEqual(saved, ["edital-2026-11.pdf"], "conferida de novo, baixa");
+  assert.equal(find(dialog(page.container)!, (el) => el.getAttribute("role") === "alert"), undefined);
+  await page.unmount();
+
+  // O mês ficou vazio: a janela fecha e o aviso continua à vista na página.
+  reads = 0;
+  answer = (url) => (url.includes("/pdf") ? refused() : json(200, preview("2026-11", reads++ ? [] : [row()])));
+  const emptied = await mount();
+  await click(button(emptied.container, /Conferir e baixar/));
+  await click(button(dialog(emptied.container)!, /Baixar PDF/));
+  await settle();
+  assert.equal(dialog(emptied.container), undefined);
+  assert.match(text(find(emptied.container, (el) => el.getAttribute("role") === "alert")!), /A relação mudou depois da conferência/);
+  await emptied.unmount();
+
+  // A releitura falhou: a mensagem não diz que a lista foi atualizada.
+  reads = 0;
+  answer = (url) => (url.includes("/pdf") ? refused() : reads++ ? json(500, { error: { code: "X", message: "x" } }) : json(200, preview("2026-11", [row()])));
+  const failed = await mount();
+  await click(button(failed.container, /Conferir e baixar/));
+  await click(button(dialog(failed.container)!, /Baixar PDF/));
+  await settle();
+  assert.match(text(find(dialog(failed.container)!, (el) => el.getAttribute("role") === "alert")!), /não pôde ser atualizada/);
+  await failed.unmount();
+  assert.equal(saved.length, 1);
 });
 
 test("T-15b mês anterior leva ao mês anterior e o seletor consulta o mês escolhido", async () => {

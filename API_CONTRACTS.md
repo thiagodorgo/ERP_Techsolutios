@@ -3144,7 +3144,15 @@ Superfície tenant sob `/api/v1/payouts/yards/:yardId`. O módulo `patios` deve 
 
 `GET /portal/v1/authority/notification-edicts?month=YYYY-MM` exige sessão de autoridade ativa e limita os itens à unidade e descendentes; não retorna o total do mês anterior.
 
-A resposta vem em `data`: `month`, `items`, `totalRecords`, `incompleteRows` e `hasIncompleteRequiredFields`; somente no console vem `previousMonthTotal`. Cada item contém `occurrenceNumber` (número do DRV em `impound_processes.removal_document_number`), `owner`, `creditor`, `plate`, `chassis`, `brand`, `model`, `color` e `missingFields`, sem identificadores internos. A competência usa o vencimento no fuso de cada pátio e inclui notificações `COMPLEMENTARY_EDICT` nos estados `DUE` e `ISSUED`. As linhas incompletas permanecem na prévia.
+`GET /api/v1/reports/notification-edicts/monthly/pdf?month=YYYY-MM&conference_mark=<marca>` (`impound:notice_edict`) e `GET /portal/v1/authority/notification-edicts/pdf?month=YYYY-MM&conference_mark=<marca>` (sessão de autoridade ativa) devolvem o PDF da relação conferida. `conference_mark` é o `conferenceMark` da prévia: SHA-256 (64 hexadecimais) do mês, do recorte de quem pede e das linhas impressas, na ordem do papel; não traz dado pessoal nem identificador. O servidor relê o mês e compara:
+
+- sem marca ou com marca malformada: 400 (`conference_mark_required` no console; `BAD_REQUEST` no portal), sem ler a relação;
+- relação, mês ou recorte diferente do conferido: 409 `NOTICE_EDICT_CHANGED`, motivo `changed_after_conference`, sem arquivo. O cliente recarrega a prévia e pede nova conferência;
+- relação igual com dado faltando: 422 `NOTICE_EDICT_INCOMPLETE`, motivo `incomplete_rows`.
+
+A impressão anterior (`/reports/notification-edicts/print`, no console e no portal) não usa a marca: é outro documento, com filtros próprios, e não parte desta prévia.
+
+A resposta da prévia vem em `data`: `month`, `items`, `totalRecords`, `incompleteRows`, `hasIncompleteRequiredFields` e `conferenceMark`; somente no console vem `previousMonthTotal`. Cada item contém `occurrenceNumber` (número do DRV em `impound_processes.removal_document_number`), `owner`, `creditor`, `plate`, `chassis`, `brand`, `model`, `color` e `missingFields`, sem identificadores internos. A competência usa o vencimento no fuso de cada pátio e inclui notificações `COMPLEMENTARY_EDICT` nos estados `DUE` e `ISSUED`. As linhas incompletas permanecem na prévia.
 
 ### Conexões de provedores
 

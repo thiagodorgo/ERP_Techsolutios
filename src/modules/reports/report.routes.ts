@@ -5,7 +5,7 @@ import { requireAnyPermission, requirePermission } from "../core-saas/middleware
 import { tenantContextMiddleware } from "../core-saas/middleware/tenant-context.middleware.js";
 import type { Permission } from "../core-saas/permissions/catalog.js";
 import { handleAsyncRoute } from "../core-saas/routes/http.js";
-import { buildNoticeEdictPdf, loadActorNoticeEdictPreview } from "../impound/impound.notification-edict.service.js";
+import { buildNoticeEdictPdf, loadActorNoticeEdictPreview, parseNoticeEdictConferenceMark } from "../impound/impound.notification-edict.service.js";
 import { requireTenantContext } from "../core-saas/middleware/rbac.middleware.js";
 import { parseNotificationEdictMonth } from "../impound/impound.notification-edict.validators.js";
 import { NotificationEdictController, type NotificationEdictServiceResolver } from "./notification-edict.controller.js";
@@ -57,8 +57,10 @@ export function createReportRouter(resolveService?: ReportServiceResolver, resol
     sendJson(response, { data: await loadMonthlyEdict(request, true) });
   }));
   router.get("/reports/notification-edicts/monthly/pdf", requirePermission("impound:notice_edict"), handleAsyncRoute(async (request, response) => {
-    const result = buildNoticeEdictPdf(await loadMonthlyEdict(request, false));
-    if (result.status === 422) {
+    const mark = parseNoticeEdictConferenceMark(request.query.conference_mark);
+    if (!mark) throw new ReportError(400, "REPORT_INVALID_REQUEST", "conference_mark_required", "Confira a relação do mês antes de baixar o edital.");
+    const result = buildNoticeEdictPdf(await loadMonthlyEdict(request, false, ["month", "conference_mark"]), mark);
+    if (result.status !== 200) {
       response.status(result.status).json(result.body);
       return;
     }
@@ -72,8 +74,8 @@ export function createReportRouter(resolveService?: ReportServiceResolver, resol
   return router;
 }
 
-function loadMonthlyEdict(request: Request, includePreviousMonth: boolean) {
-  if (Object.keys(request.query).some((key) => key !== "month")) throw new ReportError(400, "REPORT_INVALID_REQUEST", "unexpected_filter", "Os filtros do relatório são inválidos.");
+function loadMonthlyEdict(request: Request, includePreviousMonth: boolean, accepted: readonly string[] = ["month"]) {
+  if (Object.keys(request.query).some((key) => !accepted.includes(key))) throw new ReportError(400, "REPORT_INVALID_REQUEST", "unexpected_filter", "Os filtros do relatório são inválidos.");
   const { month } = parseNotificationEdictMonth(request.query.month);
   return loadActorNoticeEdictPreview(requireTenantContext(request), month, includePreviousMonth);
 }

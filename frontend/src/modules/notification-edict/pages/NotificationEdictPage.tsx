@@ -68,6 +68,7 @@ function NotificationEdictReport() {
       {status === "forbidden" ? <Forbidden /> : (
         <>
           {edict.stale ? <StaleDataBanner lastUpdatedAt={edict.updatedAt} onRetry={() => void edict.refresh()} /> : <UpdatedLine at={edict.updatedAt} onRefresh={() => void edict.refresh()} />}
+          {status !== "ready" && edict.download.error ? <div role="alert" className="pat-banner pat-banner--error">{edict.download.error}</div> : null}
           <Indicators month={month} preview={preview} view={filter.view} onView={onView} onMonth={onMonth} />
           {preview?.hasIncompleteRequiredFields ? <MissingData items={preview.items} view={filter.view} onView={onView} /> : null}
           <FilterChip label={viewLabel(filter.view)} onClear={() => go({ filtro: "all" })} />
@@ -76,7 +77,7 @@ function NotificationEdictReport() {
           {status === "empty" ? <StatePanel tone="empty" title={`Nenhum veículo no edital de ${monthLabel(month)}`} detail="Escolha outro mês para consultar." /> : null}
           {status === "ready" && preview ? <EdictList key={`${edict.key}|${edict.updatedAt}`} items={filterEdictItems(preview.items, filter)} plate={filter.plate} onPlate={(placa) => go({ placa })} /> : null}
           {status === "ready" && preview && dialogKey === edict.key ? (
-            <NotificationEdictPreviewDialog preview={preview} download={edict.download} comparison={comparison(preview)} onDownload={() => void edict.downloadPdf()} onClose={() => setDialogKey(null)} />
+            <NotificationEdictPreviewDialog preview={preview} download={edict.download} comparison={comparison(preview)} onDownload={() => void edict.downloadPdf(preview.conferenceMark)} onClose={() => setDialogKey(null)} />
           ) : null}
         </>
       )}

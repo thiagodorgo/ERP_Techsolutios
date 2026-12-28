@@ -25,6 +25,8 @@ export type EdictPreview = {
   readonly incompleteRows: number;
   readonly hasIncompleteRequiredFields: boolean;
   readonly previousMonthTotal: number;
+  /** Marca da relação conferida: o servidor só entrega o PDF se ela ainda valer. */
+  readonly conferenceMark: string;
 };
 
 export type EdictView = "all" | "complete" | "incomplete" | `missing:${EdictField}`;
