@@ -1,17 +1,22 @@
-import { Bell, CalendarClock, CheckCheck, Plus, Sparkles, Trash2 } from "lucide-react";
-import type { CSSProperties } from "react";
+import { AlertTriangle, Bell, CheckCheck, Mail, Plus, Siren, Sparkles, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 
-import { Alert, Badge, Button, Card, EmptyState, ErrorState, Skeleton, Tabs } from "../../../components/ui";
+import { ProportionBars } from "../../../components/charts/ProportionBars";
+import { DenseTable } from "../../../components/dense-list";
+import type { DenseColumn } from "../../../components/dense-list";
+import { DetailProp, FilterChip, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction } from "../../../components/patterns";
+import { Alert, Badge, Button, Card, Skeleton, Tabs } from "../../../components/ui";
 import { useAutoRefresh } from "../../../hooks/useAutoRefresh";
 import { useAuth } from "../../../providers/AuthProvider";
 import { usePermissions } from "../../../providers/PermissionProvider";
 import { useTenantContext } from "../../../providers/TenantProvider";
+import { ApiError } from "../../../services/api/client";
 import { CreateNotificationDialog } from "../components/CreateNotificationDialog";
 import { NotificationList } from "../components/NotificationList";
 import {
   filterNotificationsByCategory,
+  getNotificationCategory,
   isNotificationCategory,
   NOTIFICATION_CATEGORY_LABELS,
   NOTIFICATION_CATEGORY_ORDER,
@@ -49,21 +54,37 @@ function isFilterTab(value: string | null): value is FilterTab {
   return value === "all" || value === "unread" || value === "read" || value === "archived";
 }
 
-// Estilos inline da lista de agendadas (sem depender de CSS ainda não presente no design system).
-const scheduledListStyle: CSSProperties = { listStyle: "none", margin: 0, padding: 0, display: "flex", flexDirection: "column", gap: "var(--space-8)" };
-const scheduledItemStyle: CSSProperties = {
-  display: "flex",
-  alignItems: "center",
-  justifyContent: "space-between",
-  gap: "var(--space-12)",
-  flexWrap: "wrap",
-  padding: "var(--space-10) 0",
-  borderBottom: "1px solid var(--border-subtle)",
-};
-const scheduledInfoStyle: CSSProperties = { display: "flex", flexDirection: "column", gap: "var(--space-4)" };
-const scheduledMetaStyle: CSSProperties = { display: "inline-flex", alignItems: "center", gap: "var(--space-6)", fontSize: "var(--text-xs)", color: "var(--text-secondary)" };
-const scheduledActionsStyle: CSSProperties = { display: "inline-flex", alignItems: "center", gap: "var(--space-8)", flexWrap: "wrap" };
-const scheduledStatusStyle: CSSProperties = { fontSize: "var(--text-sm)", color: "var(--text-secondary)", margin: 0 };
+const NOOP_SORT = () => {};
+const PRESSED_BORDER = "var(--color-status-info)";
+const PRESSED_TAG = { label: "Filtro ligado", bg: "var(--surface-panel-muted)", fg: "var(--color-status-info)" };
+// Tetos do servidor por consulta: a caixa devolve até 50; as agendadas, até 20.
+const INBOX_LIMIT = 50;
+const SCHEDULED_LIMIT = 20;
+const LOAD_ERROR = "Não foi possível carregar suas notificações.";
+const SCHEDULED_ERROR = "Não foi possível carregar as notificações agendadas.";
+
+type CardFilter = "unread" | "critical" | "warning";
+type Loaded<T> = { readonly key: string; readonly items: T[]; readonly at: string };
+
+function isRefusal(error: unknown): boolean {
+  return error instanceof ApiError && (error.status === 401 || error.status === 403);
+}
+
+function matchesCard(item: NotificationItem, filter: CardFilter): boolean {
+  return filter === "unread" ? item.status === "unread" : item.severity === filter;
+}
+
+const scheduledColumns: DenseColumn<ScheduledNotificationView>[] = [
+  { key: "title", header: "Título", width: "46%", render: (item) => <strong>{item.title}</strong> },
+  { key: "notifyAt", header: "Data-alvo", width: "18%", tabular: true, render: (item) => formatNotifyAt(item.notifyAt) },
+  { key: "visibility", header: "Tipo", width: "16%", render: (item) => getVisibilityLabel(item.visibility) },
+  {
+    key: "status",
+    header: "Situação",
+    width: "16%",
+    render: (item) => <Badge tone={getScheduledStatusTone(item.status)}>{getScheduledStatusLabel(item.status)}</Badge>,
+  },
+];
 
 export function NotificationsPage() {
   const navigate = useNavigate();
@@ -71,7 +92,11 @@ export function NotificationsPage() {
   const { activeContext } = useTenantContext();
   const { can } = usePermissions();
   const [searchParams, setSearchParams] = useSearchParams();
-  const [notifications, setNotifications] = useState<NotificationItem[]>([]);
+  const [loaded, setLoaded] = useState<Loaded<NotificationItem> | null>(null);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [refused, setRefused] = useState(false);
+  const [cardFilter, setCardFilter] = useState<CardFilter | null>(null);
+  const [expanded, setExpanded] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [actionLoading, setActionLoading] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -83,7 +108,8 @@ export function NotificationsPage() {
 
   // ── Notificações agendadas (motor Ω4C PR-04) — fundação do criador; central tenant-wide é PR-20 ──
   const [dialogOpen, setDialogOpen] = useState(false);
-  const [scheduled, setScheduled] = useState<ScheduledNotificationView[]>([]);
+  const [scheduledData, setScheduledData] = useState<Loaded<ScheduledNotificationView> | null>(null);
+  const [scheduledFailed, setScheduledFailed] = useState(false);
   const [scheduledLoading, setScheduledLoading] = useState(false);
   const [scheduledForbidden, setScheduledForbidden] = useState(false);
   const [scheduledError, setScheduledError] = useState<string | null>(null);
@@ -95,6 +121,26 @@ export function NotificationsPage() {
   const activeTab: FilterTab = isFilterTab(statusParam) ? statusParam : "all";
   const categoryParam = searchParams.get("categoria");
   const activeCategory: CategoryFilter = isNotificationCategory(categoryParam) ? categoryParam : "all";
+
+  // O dado só vale para a organização (e a aba) em que foi lido.
+  const scope = `${activeContext?.tenantId ?? ""}|${activeContext?.branchId ?? ""}`;
+  const listKey = `${scope}|${activeTab}`;
+  const current = loaded?.key === listKey ? loaded : null;
+  const notifications = current?.items ?? [];
+  const scheduledGood = scheduledData?.key === scope ? scheduledData : null;
+  const scheduled = scheduledGood?.items ?? [];
+
+  const refuse = useCallback(() => {
+    setRefused(true);
+    setLoaded(null);
+    setScheduledData(null);
+    setDialogOpen(false);
+    setExpanded(null);
+  }, []);
+
+  function setNotifications(update: (items: NotificationItem[]) => NotificationItem[]) {
+    setLoaded((previous) => (previous ? { ...previous, items: update(previous.items) } : previous));
+  }
 
   const setParam = useCallback(
     (key: "status" | "categoria", value: string) => {
@@ -116,22 +162,25 @@ export function NotificationsPage() {
 
     try {
       const status = activeTab === "all" ? undefined : activeTab;
-      setNotifications(await listNotifications(context, { status }));
-    } catch {
-      // D-007: falha real degrada para lista vazia — nunca fabrica notificações.
-      setNotifications([]);
-      setError("Não foi possível carregar suas notificações.");
+      const items = await listNotifications(context, { status });
+      setLoaded({ key: listKey, items, at: new Date().toISOString() });
+      setLoadFailed(false);
+      setRefused(false);
+    } catch (err) {
+      // D-007: nunca fabrica notificações. Recusa apaga o que havia; queda mantém o último dado, com aviso.
+      if (isRefusal(err)) refuse();
+      else setLoadFailed(true);
     } finally {
       setLoading(false);
     }
-  }, [activeTab, context]);
+  }, [activeTab, context, listKey, refuse]);
 
   useEffect(() => {
     void loadNotifications();
   }, [loadNotifications]);
 
   // WS-UI-REFRESH — o sistema recarrega sozinho em segundo plano (sem botão "Atualizar").
-  useAutoRefresh(loadNotifications, { enabled: Boolean(context) });
+  useAutoRefresh(loadNotifications, { enabled: Boolean(context) && !refused });
 
   // Carrega as notificações agendadas do próprio criador (só quem tem `notifications:create`).
   const loadScheduled = useCallback(async () => {
@@ -141,18 +190,17 @@ export function NotificationsPage() {
     setScheduledError(null);
     try {
       const result = await listScheduledNotifications(context);
-      setScheduled(result.items);
+      const failed = result.source === "fallback" && !result.forbidden;
       setScheduledForbidden(result.forbidden);
-      if (result.source === "fallback" && !result.forbidden) {
-        setScheduledError("Não foi possível carregar as notificações agendadas.");
-      }
+      setScheduledFailed(failed);
+      if (result.forbidden) setScheduledData(null);
+      else if (!failed) setScheduledData({ key: scope, items: result.items, at: new Date().toISOString() });
     } catch {
-      setScheduled([]);
-      setScheduledError("Não foi possível carregar as notificações agendadas.");
+      setScheduledFailed(true);
     } finally {
       setScheduledLoading(false);
     }
-  }, [context, canCreate]);
+  }, [context, canCreate, scope]);
 
   useEffect(() => {
     void loadScheduled();
@@ -184,13 +232,29 @@ export function NotificationsPage() {
     }
   }
 
-  // Categoria é filtrada client-side sobre a janela já carregada (a situação vai ao endpoint).
-  const visibleNotifications = useMemo(
+  // Categoria e cartão são filtrados client-side sobre a janela já carregada (a situação vai ao endpoint).
+  const byCategory = useMemo(
     () => filterNotificationsByCategory(notifications, activeCategory),
     [notifications, activeCategory],
   );
+  const visibleNotifications = cardFilter ? byCategory.filter((item) => matchesCard(item, cardFilter)) : byCategory;
   const loadedUnread = notifications.filter((notification) => notification.status === "unread").length;
-  const visibleUnread = visibleNotifications.filter((notification) => notification.status === "unread").length;
+
+  function selectCategory(value: CategoryFilter) {
+    setCardFilter(null);
+    setExpanded(null);
+    setParam("categoria", value);
+  }
+
+  function selectCard(value: CardFilter | null) {
+    setCardFilter(value);
+    setExpanded(null);
+    if (activeCategory !== "all") setParam("categoria", "all");
+  }
+
+  function toggle(id: string) {
+    setExpanded((open) => (open === id ? null : id));
+  }
 
   async function handleMarkRead(notification: NotificationItem) {
     if (!context) return;
@@ -198,7 +262,7 @@ export function NotificationsPage() {
     setActionLoading(notification.id);
     try {
       const updated = await markNotificationAsRead(context, notification.id);
-      setNotifications((current) => current.map((item) => (item.id === updated.id ? updated : item)));
+      setNotifications((items) => items.map((item) => (item.id === updated.id ? updated : item)));
       notifyCounterChanged();
     } catch {
       setError("Não foi possível marcar a notificação como lida.");
@@ -228,10 +292,10 @@ export function NotificationsPage() {
     setActionLoading(notification.id);
     try {
       const updated = await archiveNotification(context, notification.id);
-      setNotifications((current) =>
+      setNotifications((items) =>
         activeTab === "all" || activeTab === "archived"
-          ? current.map((item) => (item.id === updated.id ? updated : item))
-          : current.filter((item) => item.id !== updated.id),
+          ? items.map((item) => (item.id === updated.id ? updated : item))
+          : items.filter((item) => item.id !== updated.id),
       );
       notifyCounterChanged();
     } catch {
@@ -264,131 +328,79 @@ export function NotificationsPage() {
     navigate(notification.actionUrl);
   }
 
-  if (!context) {
-    return <ErrorState title="Contexto indisponível" detail="Selecione uma organização ativa antes de consultar notificações." />;
+  const busy = loading || Boolean(actionLoading);
+  const noData = !current && (loading || loadFailed);
+  const truncated = notifications.length >= INBOX_LIMIT;
+  const stale = loadFailed && current;
+  const scheduledStale = scheduledFailed && scheduledGood;
+
+  const byKind = new Map<NotificationCategory, number>();
+  for (const item of notifications) {
+    const category = getNotificationCategory(item.type, item.sourceType);
+    byKind.set(category, (byKind.get(category) ?? 0) + 1);
   }
 
-  const busy = loading || Boolean(actionLoading);
+  const cards = [
+    { filter: null, label: "Notificações", hint: "na aba atual", icon: Bell, count: notifications.length },
+    { filter: "unread", label: "Não lidas", hint: "aguardando leitura", icon: Mail },
+    { filter: "critical", label: "Críticas", hint: "severidade crítica", icon: Siren },
+    { filter: "warning", label: "Atenção", hint: "severidade atenção", icon: AlertTriangle },
+  ] as const;
+
+  const chipLabel = cardFilter
+    ? cards.find((card) => card.filter === cardFilter)!.label
+    : activeCategory !== "all"
+      ? NOTIFICATION_CATEGORY_LABELS[activeCategory]
+      : null;
+
+  const header = (
+    <PageHeader
+      kicker="Operação"
+      title="Notificações"
+      subtitle="Avisos e eventos operacionais do seu usuário na organização."
+      actions={
+        refused ? undefined : (
+          <>
+            {canCreate ? (
+              <Button type="button" onClick={() => setDialogOpen(true)}>
+                <Plus size={16} aria-hidden />
+                Nova notificação
+              </Button>
+            ) : null}
+            {canManage ? (
+              <Button type="button" variant="secondary" onClick={handleRunAlerts} disabled={busy}>
+                <Sparkles size={16} aria-hidden />
+                Gerar alertas
+              </Button>
+            ) : null}
+            <Button type="button" variant="secondary" onClick={handleMarkAllRead} disabled={loadedUnread === 0 || Boolean(actionLoading)}>
+              <CheckCheck size={16} aria-hidden />
+              Marcar todas como lidas
+            </Button>
+          </>
+        )
+      }
+    />
+  );
+
+  if (refused) {
+    return (
+      <section className="page-stack work-orders-page notifications-page">
+        {header}
+        <StatePanel tone="forbidden" title="Acesso não permitido" detail="Seu perfil não tem permissão para consultar as notificações desta organização." />
+      </section>
+    );
+  }
+
+  if (!context) {
+    return <StatePanel tone="error" title="Contexto indisponível" detail="Selecione uma organização ativa antes de consultar notificações." />;
+  }
 
   return (
-    <div className="page-stack notifications-page">
-      <header className="page-heading page-heading--row">
-        <div>
-          <span>Operação</span>
-          <h1>Notificações</h1>
-          <p>Avisos e eventos operacionais do seu usuário na organização.</p>
-        </div>
-        <div className="notification-page-actions">
-          {canCreate ? (
-            <Button type="button" onClick={() => setDialogOpen(true)}>
-              <Plus size={16} aria-hidden />
-              Nova notificação
-            </Button>
-          ) : null}
-          {canManage ? (
-            <Button type="button" variant="secondary" onClick={handleRunAlerts} disabled={busy}>
-              <Sparkles size={16} aria-hidden />
-              Gerar alertas
-            </Button>
-          ) : null}
-          <Button type="button" variant="secondary" onClick={handleMarkAllRead} disabled={loadedUnread === 0 || Boolean(actionLoading)}>
-            <CheckCheck size={16} aria-hidden />
-            Marcar todas como lidas
-          </Button>
-        </div>
-      </header>
+    <section className="page-stack work-orders-page notifications-page">
+      {header}
 
-      <Card>
-        <div className="notification-summary">
-          <Bell size={22} aria-hidden />
-          <div>
-            <strong>{visibleUnread} não lidas</strong>
-            <span>{visibleNotifications.length} itens no filtro atual</span>
-          </div>
-        </div>
-      </Card>
-
-      {canCreate ? (
-        <Card title="Notificações agendadas">
-          {scheduledFeedback ? (
-            <Alert title="Tudo certo" tone="info">
-              {scheduledFeedback}
-            </Alert>
-          ) : null}
-          {scheduledError ? (
-            <Alert title="Falha nas notificações agendadas" tone="warning">
-              {scheduledError}
-            </Alert>
-          ) : null}
-
-          {scheduledForbidden ? (
-            <p style={scheduledStatusStyle} role="status">
-              Acesso não permitido: você não tem permissão para ver as notificações agendadas.
-            </p>
-          ) : scheduledLoading && scheduled.length === 0 ? (
-            <Skeleton lines={3} />
-          ) : scheduled.length === 0 ? (
-            <EmptyState
-              title="Sem notificações agendadas"
-              detail="Use “Nova notificação” para avisar você mesmo ou a organização em uma data e hora."
-            />
-          ) : (
-            <ul style={scheduledListStyle}>
-              {scheduled.map((item) => (
-                <li key={item.id} style={scheduledItemStyle}>
-                  <div style={scheduledInfoStyle}>
-                    <strong>{item.title}</strong>
-                    <span style={scheduledMetaStyle}>
-                      <CalendarClock size={13} aria-hidden /> {formatNotifyAt(item.notifyAt)} · {getVisibilityLabel(item.visibility)}
-                    </span>
-                  </div>
-                  <div style={scheduledActionsStyle}>
-                    <Badge tone={getScheduledStatusTone(item.status)}>{getScheduledStatusLabel(item.status)}</Badge>
-                    {item.status === "pending" ? (
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="ghost"
-                        disabled={cancelingId === item.id}
-                        onClick={() => void handleCancelScheduled(item)}
-                        aria-label={`Cancelar notificação agendada: ${item.title}`}
-                      >
-                        <Trash2 size={14} aria-hidden /> Cancelar
-                      </Button>
-                    ) : null}
-                  </div>
-                </li>
-              ))}
-            </ul>
-          )}
-        </Card>
-      ) : null}
-
-      <div className="notification-category-filter" role="group" aria-label="Filtrar notificações por categoria">
-        <Button
-          type="button"
-          size="sm"
-          variant={activeCategory === "all" ? "primary" : "ghost"}
-          aria-pressed={activeCategory === "all"}
-          onClick={() => setParam("categoria", "all")}
-        >
-          Todas
-        </Button>
-        {NOTIFICATION_CATEGORY_ORDER.map((category) => (
-          <Button
-            key={category}
-            type="button"
-            size="sm"
-            variant={activeCategory === category ? "primary" : "ghost"}
-            aria-pressed={activeCategory === category}
-            onClick={() => setParam("categoria", category)}
-          >
-            {NOTIFICATION_CATEGORY_LABELS[category]}
-          </Button>
-        ))}
-      </div>
-
-      <Tabs tabs={tabs} active={activeTab} onChange={(id) => setParam("status", id)} />
+      {stale ? <StaleDataBanner lastUpdatedAt={stale.at} onRetry={() => void loadNotifications()} /> : null}
 
       {alertMessage ? (
         <Alert title={alertMessage} tone="info">
@@ -400,14 +412,171 @@ export function NotificationsPage() {
           {error}
         </Alert>
       ) : null}
-      {loading ? <Skeleton lines={5} /> : null}
-      {!loading ? (
-        <NotificationList
-          notifications={visibleNotifications}
-          onArchive={handleArchive}
-          onMarkRead={handleMarkRead}
-          onOpen={handleOpen}
-        />
+
+      <div className="pat-kpi-row pat-kpi-row--4" aria-busy={loading || undefined}>
+        {cards.map((card) => {
+          const pressed = card.filter === null ? cardFilter === null && activeCategory === "all" : cardFilter === card.filter;
+          const marked = pressed && card.filter !== null;
+          const count = card.filter === null ? notifications.length : notifications.filter((item) => matchesCard(item, card.filter)).length;
+          return (
+            <KpiStatCard
+              key={card.label}
+              icon={card.icon}
+              iconBg="var(--surface-panel-muted)"
+              iconColor="var(--color-status-info)"
+              value={noData ? "—" : count.toLocaleString("pt-BR")}
+              label={card.label}
+              hint={noData ? "sem dado agora" : truncated ? `nos primeiros ${notifications.length}` : card.hint}
+              pressed={pressed}
+              border={marked ? PRESSED_BORDER : undefined}
+              tag={marked ? PRESSED_TAG : undefined}
+              onClick={() => selectCard(card.filter === null || cardFilter === card.filter ? null : card.filter)}
+            />
+          );
+        })}
+      </div>
+
+      {byKind.size > 0 ? (
+        <Card title="Por categoria">
+          <ProportionBars
+            ariaLabel="Por categoria"
+            pressedKey={activeCategory === "all" ? null : activeCategory}
+            onSelect={(key) => selectCategory(activeCategory === key ? "all" : (key as NotificationCategory))}
+            items={NOTIFICATION_CATEGORY_ORDER.filter((category) => byKind.has(category)).map((category) => ({
+              key: category,
+              label: NOTIFICATION_CATEGORY_LABELS[category],
+              value: byKind.get(category)!,
+              displayValue: byKind.get(category)!.toLocaleString("pt-BR"),
+              color: "var(--color-status-info)",
+            }))}
+          />
+        </Card>
+      ) : null}
+
+      <div className="notification-category-filter" role="group" aria-label="Filtrar notificações por categoria">
+        <Button
+          type="button"
+          size="sm"
+          variant={activeCategory === "all" ? "primary" : "ghost"}
+          aria-pressed={activeCategory === "all"}
+          onClick={() => selectCategory("all")}
+        >
+          Todas
+        </Button>
+        {NOTIFICATION_CATEGORY_ORDER.map((category) => (
+          <Button
+            key={category}
+            type="button"
+            size="sm"
+            variant={activeCategory === category ? "primary" : "ghost"}
+            aria-pressed={activeCategory === category}
+            onClick={() => selectCategory(category)}
+          >
+            {NOTIFICATION_CATEGORY_LABELS[category]}
+          </Button>
+        ))}
+      </div>
+
+      <Tabs tabs={tabs} active={activeTab} onChange={(id) => { setExpanded(null); setParam("status", id); }} />
+
+      <FilterChip label={chipLabel} onClear={() => selectCard(null)} />
+
+      <Card title="Caixa de entrada" action={noData ? undefined : <span>{visibleNotifications.length} itens no filtro atual{truncated ? ` · nos primeiros ${notifications.length}` : ""}</span>}>
+        {loading && !current ? <Skeleton lines={5} /> : null}
+        {!loading && loadFailed && !current ? (
+          <StatePanel
+            tone="error"
+            embedded
+            title={LOAD_ERROR}
+            detail="Nenhuma notificação é exibida para não apresentar informação que ainda não existe."
+            actions={<StatePanelAction label="Tentar de novo" onClick={() => void loadNotifications()} />}
+          />
+        ) : null}
+        {!noData ? (
+          <NotificationList
+            notifications={visibleNotifications}
+            expandedId={expanded}
+            onToggle={(item) => toggle(item.id)}
+            onArchive={handleArchive}
+            onMarkRead={handleMarkRead}
+            onOpen={handleOpen}
+          />
+        ) : null}
+      </Card>
+
+      {canCreate ? (
+        <Card
+          title="Notificações agendadas"
+          action={scheduled.length >= SCHEDULED_LIMIT ? <span>nos primeiros {scheduled.length}</span> : undefined}
+        >
+          {scheduledFeedback ? (
+            <Alert title="Tudo certo" tone="info">
+              {scheduledFeedback}
+            </Alert>
+          ) : null}
+          {scheduledError ? (
+            <Alert title="Falha nas notificações agendadas" tone="warning">
+              {scheduledError}
+            </Alert>
+          ) : null}
+          {scheduledStale ? <StaleDataBanner lastUpdatedAt={scheduledStale.at} onRetry={() => void loadScheduled()} /> : null}
+
+          {scheduledForbidden ? (
+            <StatePanel tone="forbidden" embedded title="Acesso não permitido" detail="Você não tem permissão para ver as notificações agendadas." />
+          ) : scheduledLoading && !scheduledGood ? (
+            <Skeleton lines={3} />
+          ) : scheduledFailed && !scheduledGood ? (
+            <StatePanel
+              tone="error"
+              embedded
+              title={SCHEDULED_ERROR}
+              detail="Verifique a conexão e tente de novo."
+              actions={<StatePanelAction label="Tentar de novo" onClick={() => void loadScheduled()} />}
+            />
+          ) : scheduled.length === 0 ? (
+            <StatePanel
+              tone="empty"
+              embedded
+              title="Sem notificações agendadas"
+              detail="Use “Nova notificação” para avisar você mesmo ou a organização em uma data e hora."
+            />
+          ) : (
+            <DenseTable
+              rows={scheduled}
+              keyForRow={(item) => item.id}
+              columns={scheduledColumns}
+              cellTitle={(item, key) => (key === "title" ? item.title : undefined)}
+              sort={null}
+              onSort={NOOP_SORT}
+              onRowClick={(item) => toggle(item.id)}
+              expandedKey={expanded}
+              renderDetail={(item) => (
+                <div className="pat-ab-detail-content">
+                  <div className="pat-ab-detail-grid pat-ab-detail-grid--2">
+                    <DetailProp label="Título">{item.title}</DetailProp>
+                    <DetailProp label="Mensagem">{item.message || "—"}</DetailProp>
+                    <DetailProp label="Data-alvo">{formatNotifyAt(item.notifyAt)}</DetailProp>
+                    <DetailProp label="Visibilidade">{getVisibilityLabel(item.visibility)}</DetailProp>
+                    <DetailProp label="Situação">{getScheduledStatusLabel(item.status)}</DetailProp>
+                  </div>
+                  {item.status === "pending" ? (
+                    <div className="pat-ab-detail-actions">
+                      <button
+                        type="button"
+                        className="pat-btn"
+                        disabled={cancelingId === item.id}
+                        onClick={() => void handleCancelScheduled(item)}
+                        aria-label={`Cancelar notificação agendada: ${item.title}`}
+                      >
+                        <Trash2 size={14} aria-hidden /> Cancelar
+                      </button>
+                    </div>
+                  ) : null}
+                </div>
+              )}
+            />
+          )}
+        </Card>
       ) : null}
 
       {canCreate && context ? (
@@ -418,7 +587,7 @@ export function NotificationsPage() {
           onCreated={handleScheduledCreated}
         />
       ) : null}
-    </div>
+    </section>
   );
 }
 

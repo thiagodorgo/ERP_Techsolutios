@@ -27,14 +27,6 @@
     "/confirm-email-change": [
       "desatualizado"
     ],
-    "/select-context": [
-      "header-ausente",
-      "sem-acesso",
-      "desatualizado",
-      "vazio",
-      "erro",
-      "carregando"
-    ],
     "/platform/plans-modules": [
       "header-ausente",
       "sem-acesso",
@@ -153,12 +145,7 @@
       "erro"
     ],
     "/patios/processos/qr/:code": [
-      "header-ausente",
-      "sem-acesso",
-      "desatualizado",
-      "vazio",
-      "erro",
-      "carregando"
+      "desatualizado"
     ],
     "/patios/liberacoes": [
       "header-ausente",
@@ -206,25 +193,6 @@
       "desatualizado",
       "vazio",
       "erro"
-    ],
-    "/controle/usuarios/acessos": [
-      "header-ausente",
-      "header-proprio",
-      "sem-acesso",
-      "desatualizado",
-      "vazio",
-      "erro",
-      "lista-sem-detalhe"
-    ],
-    "/controle/usuarios/sessoes": [
-      "header-ausente",
-      "header-proprio",
-      "acoes-na-linha",
-      "sem-acesso",
-      "desatualizado",
-      "vazio",
-      "erro",
-      "lista-sem-detalhe"
     ],
     "/field-operators": [
       "header-ausente",
@@ -302,24 +270,6 @@
       "desatualizado",
       "vazio",
       "erro"
-    ],
-    "/notifications": [
-      "header-ausente",
-      "header-proprio",
-      "sem-acesso",
-      "desatualizado",
-      "vazio",
-      "erro"
-    ],
-    "/controle/notificacoes": [
-      "header-ausente",
-      "header-proprio",
-      "acoes-na-linha",
-      "sem-acesso",
-      "desatualizado",
-      "vazio",
-      "erro",
-      "lista-sem-detalhe"
     ]
   }
 }

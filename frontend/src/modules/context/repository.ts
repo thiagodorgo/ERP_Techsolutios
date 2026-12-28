@@ -37,17 +37,24 @@ type ActiveTenantResponse = {
   };
 };
 
+// "forbidden" = o servidor recusou (401/403); "fallback" = falhou por outro motivo e só resta a organização da sessão.
+export type AvailableContexts = { readonly contexts: TenantContext[]; readonly source: "api" | "fallback" | "forbidden" };
+
 export async function listAvailableContexts(): Promise<TenantContext[]> {
+  return (await loadAvailableContexts()).contexts;
+}
+
+export async function loadAvailableContexts(): Promise<AvailableContexts> {
   await new Promise((resolve) => window.setTimeout(resolve, 250));
 
   if (isMockMode()) {
-    return mockTenantContexts;
+    return { contexts: mockTenantContexts, source: "api" };
   }
 
   const token = getStoredToken();
 
   if (!token) {
-    return [];
+    return { contexts: [], source: "api" };
   }
 
   const response = await fetch(`${apiBaseUrl()}/me/tenants`, {
@@ -55,14 +62,15 @@ export async function listAvailableContexts(): Promise<TenantContext[]> {
   });
 
   if (!response.ok) {
+    const source = response.status === 401 || response.status === 403 ? "forbidden" : "fallback";
     const session = getStoredAuthSession();
-    if (!session?.tenant) return [];
-    return [sessionToContext(session)];
+    if (!session?.tenant) return { contexts: [], source };
+    return { contexts: [sessionToContext(session)], source };
   }
 
   const payload = (await response.json()) as { data: MeTenantsMembership[] };
 
-  return payload.data.map(membershipToContext);
+  return { contexts: payload.data.map(membershipToContext), source: "api" };
 }
 
 export async function switchTenantContext(tenantId: string): Promise<AuthSession> {
