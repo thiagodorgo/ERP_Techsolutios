@@ -148,7 +148,9 @@ ChecklistRepository _repo({
 }) => ChecklistRepository(
   session: devBootstrapSession,
   syncQueue: queue,
-  actionFactory: SyncActionFactory(currentUserId: () => devBootstrapSession.user.userId),
+  actionFactory: SyncActionFactory(
+    currentUserId: () => devBootstrapSession.user.userId,
+  ),
   localStore: store,
   remoteApi: remote,
   blobStore: blobStore,
