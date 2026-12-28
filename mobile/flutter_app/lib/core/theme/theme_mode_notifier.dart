@@ -5,7 +5,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import '../../features/authority/state/authority_auth_notifier.dart';
 import '../../shared/theme/erp_mobile_theme.dart';
-import '../sync/sync_providers.dart';
+import 'theme_owner.dart';
 import 'theme_mode_store.dart';
 
 /// B-APP-TEMAS — o tema pessoal de quem está logado.
@@ -52,8 +52,7 @@ class ThemeModeNotifier extends AsyncNotifier<ThemePreferenceState> {
       ),
     );
     final sub =
-        ref.watch(currentSyncUserIdProvider) ??
-        (authority == null ? null : 'authority:$authority');
+        themeOwner(ref) ?? (authority == null ? null : 'authority:$authority');
     _sub = sub;
     if (sub == null) {
       return const ThemePreferenceState(
