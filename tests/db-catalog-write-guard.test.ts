@@ -251,6 +251,13 @@ const FROZEN_ALLOWLIST: ReadonlyMap<string, { readonly count: number; readonly r
       },
     ],
     [
+      "b-leg-m06-06-document-version-db.test.ts",
+      {
+        count: 5,
+        reason: "T-BDB05: duas retiradas e duas reposições de INSERT no papel efêmero, cada uma sob withRoleCatalogLock; reposições em finally. A quinta ocorrência está no comentário que identifica o cenário vizinho.",
+      },
+    ],
+    [
       "b-leg-m08-06-print-atomicity-db.test.ts",
       {
         count: 12,

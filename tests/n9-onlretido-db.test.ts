@@ -118,7 +118,10 @@ async function fixture() {
 }
 
 
-test("T-7 CA-7 DB: portões de módulo e pátio, permissões e aplicação em A sem novo caixa", async () => {
+test("T-7 CA-7 DB: portões de módulo e pátio, permissões e aplicação em A sem novo caixa", async (t) => {
+  const originalPersistence = env.CORE_SAAS_PERSISTENCE;
+  t.after(() => { env.CORE_SAAS_PERSISTENCE = originalPersistence; });
+  env.CORE_SAAS_PERSISTENCE = "prisma";
   assert.equal(env.CORE_SAAS_PERSISTENCE, "prisma", "O portão de pátio deve estar ativo");
   const w = await fixture();
   const outside = await fixture();

@@ -343,7 +343,12 @@ test("TB-09 censo de chamadores", () => {
     new URL("../src/modules/core-saas/services/memory-core-saas.adapter.ts", import.meta.url),
     "utf8",
   );
-  assert.equal(countOccurrences(adapterSource, "return this.registry.createUser(input, actor);"), 1);
+  const createUserBody = adapterSource.slice(
+    adapterSource.indexOf("async createUser("),
+    adapterSource.indexOf("async updateUser("),
+  );
+  const adapterCreateCalls = argumentBlocks(createUserBody, /\.registry\.createUser\s*\(/);
+  assert.deepEqual(adapterCreateCalls, ["input, actor", "input, actor"], "as duas ramificações repassam o ator ao registry");
   assert.equal(countOccurrences(adapterSource, "return this.registry.updateUser(input, actor);"), 1);
 
   const prismaServiceSource = readFileSync(

@@ -23,6 +23,21 @@
       "kind": "add",
       "key": "L1\tsrc/modules/core-saas/services/group-manager-guard.ts\t-.liveGroupIdOf\ttx\tRAW-SQL($queryRaw)\teconomic_group_members\tPARAMETRO(tx)\t×1",
       "reason": "CONVITEALCANCE: a leitura do grupo vigente e da marca de gestor saiu para função própria, usada também pela lista de usuários; mesma organização, mesmo contexto de identidade e resultado conferido. Autorizado em 27/12. Substitui a mesma leitura que ficava em assertNotLiveGroupManager, baixada da lista NOVAS_APOS_CONVERSAO."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-import-issues-prisma.repository.ts\t-.listIssues\ttx\tRAW-SQL($queryRaw)\thistorical_records\tPARAMETRO(tx)\t×1",
+      "reason": "CARGAEXCLUIDOS F5: a lista de pendências da importação mostra o vínculo com o acervo histórico; organização e pendências já filtradas fixadas na consulta, dentro da mesma transação protegida. Autorizado em 27/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-import-issues-prisma.repository.ts\t-.listIssues\ttx\tRAW-SQL($queryRaw)\tlegacy_import_issues\tPARAMETRO(tx)\t×1",
+      "reason": "CARGAEXCLUIDOS F5: a lista de pendências da importação mostra o vínculo com o acervo histórico; organização e pendências já filtradas fixadas na consulta, dentro da mesma transação protegida. Autorizado em 27/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-import-issues-prisma.repository.ts\t-.summarize\ttx.legacyImportBatch\tlegacyImportBatch.findFirst\tlegacy_import_batches\tPARAMETRO(tx)\t×1",
+      "reason": "CARGAEXCLUIDOS F5: o resumo lê a última carga concluída da própria organização, dentro da mesma transação protegida; quem tem recorte de pátio não recebe os números da organização. Autorizado em 27/12."
     }
   ]
 }

@@ -1,7 +1,7 @@
+import { auctionSaleFixture } from "./helpers/auction-sale-calendar-fixture.js";
 // B-LEI-RETIRADA-QUITADO — T-01/T-04/T-05/T-06/T-09 (banco): quem quitou tudo sai do lote.
 // Núcleo `withdrawAfterFullSettlementAtomic` (porta da quitação) e `withdrawSettledAtomic` (retirada à mão),
 // mais a trava de inclusão (`addLot`/`addLots` recusam quitado) e os leitores de lote ativo.
-import { localDateStr } from "../src/modules/charging/charge.accrual.js";
 import "dotenv/config";
 
 import assert from "node:assert/strict";
@@ -82,11 +82,11 @@ if (!connectionString) {
     return rows[0].id;
   }
 
-  async function createEvent(tenantId: string, userId: string, auctionOnExpr: string): Promise<string> {
+  async function createEvent(tenantId: string, userId: string, auctionOnExpr: string, ...dateParams: string[]): Promise<string> {
     const rows = await admin.$queryRawUnsafe<Array<{ id: string }>>(
       `INSERT INTO auction_events (tenant_id, name, auction_on, status, version, client_action_id, created_by, updated_by)
        VALUES ($1::uuid, $2, ${auctionOnExpr}, 'DRAFT', 1, gen_random_uuid(), $3::uuid, $3::uuid) RETURNING id`,
-      tenantId, `Leilão ${randomUUID().slice(0, 8)}`, userId,
+      tenantId, `Leilão ${randomUUID().slice(0, 8)}`, userId, ...dateParams,
     );
     return rows[0].id;
   }
@@ -357,11 +357,10 @@ if (!connectionString) {
       const tenantId = await createTenant();
       const userId = await createUser(tenantId);
       const processId = await createProcess(tenantId, await createProfile(tenantId), "LOTTED");
-      // Entrada há 2 h: nenhuma diária devida, então o registro do arremate não depende de cobrança em atraso.
-      const [{ entered_at: enteredAt }] = await admin.$queryRawUnsafe<Array<{ entered_at: Date }>>(
-        "UPDATE impound_processes SET entered_at = date_trunc('milliseconds', now() - interval '2 hour') WHERE id = $1::uuid RETURNING entered_at", processId,
-      );
-      const eventId = await createEvent(tenantId, userId, "(now() AT TIME ZONE 'America/Sao_Paulo')::date");
+      // Entrada no próprio dia do leilão: zero períodos completos de 24 h.
+      const { enteredAt, auctionOn, asOf: now } = auctionSaleFixture(0);
+      await admin.$executeRawUnsafe("UPDATE impound_processes SET entered_at = $2 WHERE id = $1::uuid", processId, enteredAt);
+      const eventId = await createEvent(tenantId, userId, "$4::date", auctionOn);
       const lotId = await createLot(tenantId, eventId, processId, userId);
       await admin.$executeRawUnsafe(
         `INSERT INTO process_charges (tenant_id, process_id, kind, quantity, unit_amount, total_amount, settled_at, created_by, updated_by)
@@ -371,10 +370,9 @@ if (!connectionString) {
         `INSERT INTO auction_edicts (tenant_id, process_id, round_number, classification, appraisal_amount, min_bid_amount, edict_reference, published_at, business_days, status)
          VALUES ($1::uuid, $2::uuid, 1, 'CONSERVED', 200, 100, 'EDITAL-T12', now(), 15, 'LOTTED')`, tenantId, processId,
       );
-      const now = new Date();
       const sell = (tx: Tx) => new PrismaAuctionRepository(tx).recordSaleAtomic({
         tenantId, processId, eventId, expectedFrom: "LOTTED", roundNumber: 1, winnerRef: "Arrematante", soldAmount: "150.00",
-        saleNoteReference: "NOTA-T12", actorId: userId, occurredAt: now, auctionOn: localDateStr(now, "America/Sao_Paulo"),
+        saleNoteReference: "NOTA-T12", actorId: userId, occurredAt: now, auctionOn,
         chargeBasis: { expectedDailyCount: 0, enteredAt, frozenAt: now },
       });
       const withdraw = (tx: Tx) => new PrismaAuctionRepository(tx).withdrawAfterFullSettlementAtomic({ tenantId, processId, actorId: userId, occurredAt: now });

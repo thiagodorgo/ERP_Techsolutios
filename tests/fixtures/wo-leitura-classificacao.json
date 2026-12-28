@@ -363,10 +363,10 @@
   "GET /api/v1/impound-notifications/to-notify": {
     "classe": "SEM-DADO-DE-OS"
   },
-  "GET /api/v1/impound-presentations": {
+  "GET /api/v1/impound-payments/held": {
     "classe": "NAO-ALCANCADA"
   },
-  "GET /api/v1/impound-payments/held": {
+  "GET /api/v1/impound-presentations": {
     "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/impound-processes": {
