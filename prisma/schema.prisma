@@ -8019,6 +8019,10 @@ model AuctionLotDispatchOutbox {
   payload         Json?
   status          String   @default("PENDING")
   created_at      DateTime @default(now()) @db.Timestamptz(6)
+  attempts        Int       @default(0)
+  next_attempt_at DateTime? @db.Timestamptz(6)
+  processed_at    DateTime? @db.Timestamptz(6)
+  last_error_code String?
   tenant          Tenant   @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
   dispatch        AuctionLotDispatch @relation(fields: [tenant_id, dispatch_id], references: [tenant_id, id], onDelete: Restrict)
 
