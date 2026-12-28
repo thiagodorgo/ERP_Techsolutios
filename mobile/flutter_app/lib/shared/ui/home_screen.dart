@@ -11,9 +11,11 @@ import '../../core/config/app_config.dart';
 import '../../core/navigation/navigation_launcher.dart';
 import '../../core/network/api_error.dart';
 import '../../core/network/connectivity_repository.dart';
+import '../../core/permissions/mobile_gates.dart';
 import '../../core/permissions/permission_resolver.dart';
 import '../../core/sync/sync_models.dart';
 import '../../core/sync/unsent_provider.dart';
+import '../../features/campo/domain/field_vehicle_qr.dart';
 import '../../features/expenses/data/expense_repository.dart';
 import '../../features/work_orders/data/work_order_repository.dart';
 import '../../features/work_orders/domain/work_order_models.dart';
@@ -163,6 +165,7 @@ class _HomeContentState extends ConsumerState<_HomeContent> {
       'expense_report:create',
     );
     final podeAtender = resolver.has(session.permissions, 'work_orders:status');
+    final podeLerQr = canReadFieldVehicleQr(session);
     final modoDev = widget.modoDev;
 
     final now = widget.clock();
@@ -341,7 +344,7 @@ class _HomeContentState extends ConsumerState<_HomeContent> {
                           ),
                         ],
                       ),
-                      if (canCreatePc || modoDev) ...[
+                      if (canCreatePc || podeLerQr || modoDev) ...[
                         const PsSectionTitle(
                           'Atalhos',
                           padding: EdgeInsets.only(
@@ -351,6 +354,16 @@ class _HomeContentState extends ConsumerState<_HomeContent> {
                             right: 4,
                           ),
                         ),
+                        if (podeLerQr) ...[
+                          _HomeShortcut(
+                            key: const Key('home-ler-qr'),
+                            icon: Icons.qr_code_scanner,
+                            label: 'Ler QR da etiqueta',
+                            onTap: () => context.push(fieldVehicleQrRoutePath),
+                          ),
+                          if (canCreatePc || modoDev)
+                            const SizedBox(height: 10),
+                        ],
                         Row(
                           children: [
                             if (canCreatePc) ...[
