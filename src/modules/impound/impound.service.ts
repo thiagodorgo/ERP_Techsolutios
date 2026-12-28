@@ -23,6 +23,11 @@ import {
 } from "../charging/charge.validators.js";
 import { readChecklistStorageConfig } from "../checklists/storage/checklist-storage.factory.js";
 import {
+  canReadBranchResource,
+  resolveReadableBranchResourceScope,
+  RlsYardBranchReader,
+} from "../core-saas/access-scope/branch-resource-scope.js";
+import {
   canAccessRequiredYard,
   canAccessScopedResource,
   canManageUserTarget,
@@ -787,9 +792,7 @@ export class ImpoundService {
     return items.map((item) => ({ ...item, restrictionAlerts: byProcess.get(item.id) ?? [] }));
   }
 
-  // B-LEG-M12-12b — setores e UOPs do modal de entrada manual e do filtro da lista, lidos sob `impound:read`: o
-  // operador de pátio lança processo sem ter `branches:read`. O recorte é a MESMA regra com que `create` aceita o
-  // setor (resolveEntryBranchId) e a UOP (resolveEntryUopId); os padrões são os que o servidor herdaria.
+  // B-LEG-M12-12b — opções do modal de entrada e do filtro da lista, lidas sob `impound:read`.
   async listBranchOptions(actor: ImpoundActorContext, query: RawRecord): Promise<EntryBranchOptions> {
     const scope = await this.resolveScope(actor);
     const reader = await this.entryBranchReader();
@@ -800,12 +803,25 @@ export class ImpoundService {
         throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "not_found", "Yard was not found.");
       }
     }
-    const sectorRows = [
+    const readable = await resolveReadableBranchResourceScope(scope, {
+      listYardBranches: async (yardIds, tenantId) => {
+        if (!this.entryBranches && env.CORE_SAAS_PERSISTENCE === "prisma") {
+          const { prisma } = await import("../../database/prisma.js");
+          return new RlsYardBranchReader(prisma).listYardBranches(yardIds, tenantId);
+        }
+        const yards = await Promise.all(yardIds.map(async (id) => {
+          const branchId = await reader.findYardBranchId(tenantId, id);
+          return branchId === undefined ? [] : [{ yardId: id, branchId: branchId || null }];
+        }));
+        return yards.flat();
+      },
+    }, actor.tenantId);
+    const sectorRows = readable.organizationWide || readable.branchIds.size > 0 ? [
       ...(await listAllEntryBranches(reader, { tenantId: actor.tenantId, kind: "SETOR", status: "active" })),
       ...(await listAllEntryBranches(reader, { tenantId: actor.tenantId, kind: "FILIAL", status: "active" })),
-    ];
+    ] : [];
     const sectors = sectorRows
-      .filter((branch) => !restrictsEntryBranch(scope) || scope.branchIds.has(branch.id))
+      .filter((branch) => canReadBranchResource(readable, branch.id))
       .map(toEntryBranchOption)
       .sort(byEntryBranchName);
     const uops = yardId
@@ -814,9 +830,11 @@ export class ImpoundService {
           .sort(byEntryBranchName)
       : [];
     const inherited = yardId ? await this.inheritedEntryBranchId(actor.tenantId, scope, yardId) : undefined;
-    const defaultBranchId = inherited && sectors.some((sector) => sector.id === inherited)
+    // O modal envia o setor sugerido como campo explícito da entrada.
+    const defaultCandidates = restrictsEntryBranch(scope) ? sectors.filter((sector) => scope.branchIds.has(sector.id)) : sectors;
+    const defaultBranchId = inherited && defaultCandidates.some((sector) => sector.id === inherited)
       ? inherited
-      : sectors.length === 1 ? sectors[0].id : undefined;
+      : defaultCandidates.length === 1 ? defaultCandidates[0].id : undefined;
     return {
       yardId,
       sectors,

@@ -22,7 +22,7 @@ import { memoryVehicleTypeId, withVehicleType } from "./helpers/tipo-de-veiculo.
 
 // B-LEG-M12-12b — modal de entrada manual com setor e UOP (Tela 4 do lote Cadastros, aprovada pelo dono em 03/12).
 // O servidor entrega, aditivo: o campo do erro, lacre/motor/dados da remoção, nomes e filtro de setor/UOP e as listas
-// do modal recortadas pela regra do `create`. Dados sintéticos (nenhum dado real do sistema velho).
+// do modal recortadas pelo alcance de leitura. Dados sintéticos (nenhum dado real do sistema velho).
 
 function actor(tenantId = randomUUID()): ImpoundActorContext {
   return {
@@ -172,7 +172,7 @@ test("B-LEG-M12-12b: as listas do modal trazem só os setores do recorte e só a
   await seedBranch(b.tenantId, "UOP", "UOP de Outra Organização", { yardId });
   getMemoryBranchRepositoryForTests().registerYardForTests(a.tenantId, yardId, setorMeu);
 
-  // Recorte por filial: só as filiais concedidas (a mesma regra com que o create aceita o setor).
+  // As duas filiais concedidas ficam visíveis e a filial do pátio é o padrão.
   const recortado = scopedService([
     { scope_type: "BRANCH", branch_id: setorMeu },
     { scope_type: "BRANCH", branch_id: filialMinha },
@@ -193,12 +193,89 @@ test("B-LEG-M12-12b: as listas do modal trazem só os setores do recorte e só a
   const amplo = scopedService([{ scope_type: "ORGANIZATION", resource_id: null }]);
   const todas = await amplo.listBranchOptions(a, {});
   assert.deepEqual(todas.sectors.map((sector) => sector.name), ["Filial Minha", "Setor Fora do Recorte", "Setor Meu"]);
+  assert.deepEqual(todas.sectors.map((sector) => sector.id), [filialMinha, setorAlheio, setorMeu]);
   assert.deepEqual(todas.uops, [], "sem pátio, nenhuma UOP");
   assert.equal(todas.defaultBranchId, undefined, "mais de um setor e nenhum pátio: nada vem escolhido");
+  assert.equal(todas.defaultUopId, undefined);
+  const todasNoPatio = await amplo.listBranchOptions(a, { yard_id: yardId });
+  assert.deepEqual(todasNoPatio.sectors, todas.sectors);
+  assert.equal(todasNoPatio.defaultBranchId, setorMeu);
+  assert.deepEqual(todasNoPatio.uops.map((uop) => uop.id), [uop1]);
+  assert.equal(todasNoPatio.defaultUopId, uop1);
 
   // Um setor só no recorte: ele vem escolhido.
   const umSo = scopedService([{ scope_type: "BRANCH", branch_id: filialMinha }]);
-  assert.equal((await umSo.listBranchOptions(a, {})).defaultBranchId, filialMinha);
+  const opcoesPorFilial = await umSo.listBranchOptions(a, {});
+  assert.deepEqual(opcoesPorFilial.sectors.map((sector) => sector.id), [filialMinha]);
+  assert.equal(opcoesPorFilial.defaultBranchId, filialMinha);
+  assert.deepEqual(opcoesPorFilial.uops, []);
+  assert.equal(opcoesPorFilial.defaultUopId, undefined);
+});
+
+test("B-LEG-M12-12b: o pátio concedido dá leitura da sua filial com ou sem pátio selecionado", async () => {
+  freshService();
+  const a = actor();
+  const yardId = randomUUID();
+  const filialDoPatio = await seedBranch(a.tenantId, "FILIAL", "Filial do Pátio");
+  const outroSetor = await seedBranch(a.tenantId, "SETOR", "Outro Setor");
+  await seedBranch(a.tenantId, "FILIAL", "Filial Fora do Recorte");
+  const uopId = await seedBranch(a.tenantId, "UOP", "UOP do Pátio", { yardId });
+  getMemoryBranchRepositoryForTests().registerYardForTests(a.tenantId, yardId, filialDoPatio);
+  const porPatio = scopedService([{ scope_type: "YARD", yard_id: yardId }]);
+
+  const semPatio = await porPatio.listBranchOptions(a, {});
+  assert.deepEqual(semPatio.sectors.map(({ id }) => id), [filialDoPatio]);
+  assert.equal(semPatio.defaultBranchId, filialDoPatio);
+  assert.deepEqual(semPatio.uops, []);
+  assert.equal(semPatio.defaultUopId, undefined);
+
+  const comPatio = await porPatio.listBranchOptions(a, { yardId });
+  assert.equal(comPatio.yardId, yardId);
+  assert.deepEqual(comPatio.sectors.map(({ id }) => id), [filialDoPatio]);
+  assert.equal(comPatio.defaultBranchId, filialDoPatio);
+  assert.deepEqual(comPatio.uops.map(({ id }) => id), [uopId]);
+  assert.equal(comPatio.defaultUopId, uopId);
+
+  const misto = scopedService([
+    { scope_type: "BRANCH", branch_id: outroSetor },
+    { scope_type: "YARD", yard_id: yardId },
+  ]);
+  const opcoesMistas = await misto.listBranchOptions(a, { yard_id: yardId });
+  assert.deepEqual(opcoesMistas.sectors.map(({ id }) => id), [filialDoPatio, outroSetor]);
+  assert.equal(opcoesMistas.defaultBranchId, outroSetor);
+  assert.deepEqual(opcoesMistas.uops.map(({ id }) => id), [uopId]);
+
+  const maisUmSetor = await seedBranch(a.tenantId, "SETOR", "Terceiro Setor");
+  const mistoComDuasFiliais = scopedService([
+    { scope_type: "BRANCH", branch_id: outroSetor },
+    { scope_type: "BRANCH", branch_id: maisUmSetor },
+    { scope_type: "YARD", yard_id: yardId },
+  ]);
+  const semPreenchimento = await mistoComDuasFiliais.listBranchOptions(a, { yard_id: yardId });
+  assert.deepEqual(semPreenchimento.sectors.map(({ id }) => id), [filialDoPatio, outroSetor, maisUmSetor]);
+  assert.equal(semPreenchimento.defaultBranchId, undefined, "o modal envia o setor preenchido como valor explícito");
+});
+
+test("B-LEG-M12-12b: alcance de filial vazio não lista setores ou sugere um setor", async () => {
+  freshService();
+  const a = actor();
+  const yardId = randomUUID();
+  await seedBranch(a.tenantId, "SETOR", "Setor da Organização");
+  const uopId = await seedBranch(a.tenantId, "UOP", "UOP do Pátio", { yardId });
+  getMemoryBranchRepositoryForTests().registerYardForTests(a.tenantId, yardId);
+
+  const semConcessao = await scopedService([]).listBranchOptions(a, {});
+  assert.deepEqual(semConcessao.sectors, []);
+  assert.equal(semConcessao.defaultBranchId, undefined);
+  assert.deepEqual(semConcessao.uops, []);
+  assert.equal(semConcessao.defaultUopId, undefined);
+
+  const porPatio = scopedService([{ scope_type: "YARD", yard_id: yardId }]);
+  const comPatio = await porPatio.listBranchOptions(a, { yard_id: yardId });
+  assert.deepEqual(comPatio.sectors, []);
+  assert.equal(comPatio.defaultBranchId, undefined);
+  assert.deepEqual(comPatio.uops.map(({ id }) => id), [uopId]);
+  assert.equal(comPatio.defaultUopId, uopId);
 });
 
 test("B-LEG-M12-12b: as listas do modal não abrem pátio fora do recorte", async () => {
