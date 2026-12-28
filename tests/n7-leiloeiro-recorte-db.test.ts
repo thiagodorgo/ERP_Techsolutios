@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { randomUUID } from "node:crypto";
 import { createPrismaClient } from "../src/database/pg-connection.js";
+import { PrismaAuthorityUnitRepository } from "../src/modules/authority/authority-unit.repository.js";
 import { resolveUserAccessScope } from "../src/modules/core-saas/access-scope/user-access-scope.js";
 import { RlsYardBranchReader } from "../src/modules/core-saas/access-scope/branch-resource-scope.js";
 import { PrismaLetterCadastrosRepository } from "../src/modules/letter-cadastros/letter-cadastros-prisma.repository.js";
@@ -19,18 +20,20 @@ test("pátio confirmado pelo banco lê a filial e o geral sem alterar registros"
     const a = await branch("A"), b = await branch("B");
     const yard = await db.yard.create({ data: { tenant_id: tenantId, branch_id: a.id, name: "Pátio", address: "Rua" } });
     const repo = new PrismaLetterCadastrosRepository(db);
-    const admin = new LetterCadastrosService(repo, undefined, async () => resolveUserAccessScope([{ type: "ORGANIZATION", resourceId: null }]));
+    const units = new PrismaAuthorityUnitRepository(db);
+    const unit = await units.create({ tenantId, kind: "ORGAO", name: "Unidade N7", parentUnitId: null, defaultYardId: yard.id, createdBy: userId });
+    const admin = new LetterCadastrosService(repo, undefined, async () => resolveUserAccessScope([{ type: "ORGANIZATION", resourceId: null }]), undefined, units);
     const reader = new LetterCadastrosService(repo, undefined, async () => resolveUserAccessScope([{ type: "YARD", resourceId: yard.id }]), new RlsYardBranchReader(db));
-    const local = await admin.createAuctioneer(actor, { branch_id: a.id, name: "Local" });
-    const general = await admin.createAuctioneer(actor, { name: "Geral" });
-    const foreign = await admin.createAuctioneer(actor, { branch_id: b.id, name: "Outro" });
+    const local = await admin.createAuctioneer(actor, { branch_id: a.id, name: "Local", registration_number: "REG-N7" });
+    const general = await repo.createAuctioneer({ tenantId, actorUserId: userId, branchId: null, name: "Geral", registrationNumber: null, status: "ACTIVE" });
+    const foreign = await admin.createAuctioneer(actor, { branch_id: b.id, name: "Outro", registration_number: "REG-N7" });
     assert.deepEqual((await reader.listAuctioneers(actor)).map(x => x.id), [general.id, local.id]);
     for (const row of [local, general, foreign]) {
       await assert.rejects(reader.updateAuctioneer(actor, row.id, { name: "Outro nome" }), { statusCode: 404 });
       await assert.rejects(reader.deleteAuctioneer(actor, row.id), { statusCode: 404 });
       assert.deepEqual(await repo.findAuctioneer(tenantId, row.id), row);
     }
-    const sign = { branch_id: a.id, role: "REPRESENTATIVE", full_name: "Representante", position: "Gestão",
+    const sign = { branch_id: a.id, authority_unit_id: unit.id, role: "REPRESENTATIVE", full_name: "Representante", position: "Gestão",
       valid_from: "2026-01-01", valid_until: "2027-01-01" };
     const localSign = await admin.createSignatory(actor, sign);
     const otherSign = await admin.createSignatory(actor, { ...sign, branch_id: b.id });
