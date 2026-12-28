@@ -824,6 +824,85 @@ void main() {
       ],
     );
     await terrain.expectSent(a);
+
+    h.server.routes[ChecklistApiEndpoints.runs()] = [_semRede];
+    const sameOrder = 'os-vistoria-offline';
+    ChecklistRepository repo() => h.container.read(checklistRepositoryProvider);
+    Future<ChecklistRunResolution> openOffline() =>
+        repo().resolveRunForWorkOrder(
+          checklistId: 'template-offline',
+          workOrderId: sameOrder,
+          schemaVersion: '1',
+        );
+    Future<void> saveCondition(String runId, String value) => repo().saveAnswer(
+      runId: runId,
+      answer: MobileChecklistAnswer(
+        fieldId: 'condition',
+        answeredAt: DateTime.utc(2026, 12, 27),
+        textValue: value,
+      ),
+    );
+
+    final original = (await openOffline()).run!;
+    await saveCondition(original.localId, 'Condição de A');
+    await terrain.checklists.saveRun(
+      MobileChecklistRun(
+        localId: 'legacy-no-owner',
+        tenantId: _orgA,
+        checklistId: original.checklistId,
+        workOrderId: sameOrder,
+        schemaVersion: original.schemaVersion,
+        status: MobileChecklistRunStatus.inProgress,
+        executedByUserId: '',
+        startedAt: original.startedAt,
+        syncStatus: SyncStatus.pending,
+        answers: (await terrain.checklists.loadRun(original.localId))!.answers,
+      ),
+    );
+
+    await h.auth.logout();
+    await login('tok-c', 'u-c');
+    final otherPerson = (await openOffline()).run!;
+    expect(otherPerson.answers, isEmpty);
+    expect(otherPerson.localId, isNot(original.localId));
+    await saveCondition(otherPerson.localId, 'Condição de C');
+    expect(
+      (await repo().getRunsForWorkOrder(sameOrder)).map((run) => run.localId),
+      [otherPerson.localId],
+    );
+
+    await h.auth.logout();
+    await login('tok-a3', 'u-a');
+    final resumed = (await openOffline()).run!;
+    expect(resumed.localId, original.localId);
+    expect(resumed.answers['condition']?.textValue, 'Condição de A');
+    expect(
+      (await repo().getRunsForWorkOrder(sameOrder)).map((run) => run.localId),
+      [original.localId],
+    );
+    expect(
+      (await terrain.checklists.loadRun(
+        'legacy-no-owner',
+      ))?.answers['condition']?.textValue,
+      'Condição de A',
+    );
+
+    h.server.routes[_activeTenant] = [
+      (_) => (200, _trocou(tenantId: _orgB, access: 'tok-b2', sub: 'u-a')),
+    ];
+    await h.troca(_orgB);
+    final bootstrap = await h.container.read(bootstrapSessionProvider.future);
+    expect(bootstrap.activeTenant.tenantId, _orgB);
+    expect(bootstrap.user.userId, 'u-a');
+    final otherOrg = (await openOffline()).run!;
+    expect(otherOrg.answers, isEmpty);
+    expect(otherOrg.localId, isNot(original.localId));
+    expect(
+      (await terrain.checklists.loadRun(
+        original.localId,
+      ))?.answers['condition']?.textValue,
+      'Condição de A',
+    );
   });
 
   // ── Emenda 1.3 (D-A2-3): a troca com o coordenador REAL ──────────────────

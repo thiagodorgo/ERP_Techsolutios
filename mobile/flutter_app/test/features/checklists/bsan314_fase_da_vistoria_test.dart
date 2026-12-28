@@ -189,7 +189,7 @@ MobileChecklistRun _local(
   schemaVersion: 'v1',
   status: MobileChecklistRunStatus.inProgress,
   kind: kind,
-  executedByUserId: 'u-bsan314',
+  executedByUserId: devBootstrapSession.user.userId,
   startedAt: DateTime.utc(2026, 11, 11),
   syncStatus: SyncStatus.pending,
   answers: answers,
