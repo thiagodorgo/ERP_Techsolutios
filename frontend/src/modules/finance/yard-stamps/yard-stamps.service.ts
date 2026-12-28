@@ -146,9 +146,26 @@ export async function simulateManual(context: YardStampsApiContext, records: rea
   return toDraft(await apiData<unknown>(`${BASE}/batches`, { ...context, method: "POST", body }));
 }
 
-export async function excludeFamilies(context: YardStampsApiContext, draft: StampDraft, familyIds: readonly string[]): Promise<StampDraft> {
-  await apiRequest<unknown>(`${BASE}/batches/${encodeURIComponent(draft.batchId)}/exclude`, { ...context, method: "POST", body: { family_ids: familyIds } });
-  const families = draft.families.filter((family) => !familyIds.includes(family.familyId));
+export async function excludeFamilies(context: YardStampsApiContext, batchId: string, familyIds: readonly string[]): Promise<void> {
+  await apiData<unknown>(`${BASE}/batches/${encodeURIComponent(batchId)}/exclude`, { ...context, method: "POST", body: { family_ids: familyIds } });
+}
+
+/** O detalhe inclui itens excluídos. A conferência só pode usar os que o servidor ainda propõe. */
+export function reconcileStampDraft(draft: StampDraft, batch: StampBatch): StampDraft {
+  const proposed = new Map<string, StampBatchItem[]>();
+  for (const item of batch.items) {
+    if (item.status !== "proposed") continue;
+    const items = proposed.get(item.familyId) ?? [];
+    items.push(item);
+    proposed.set(item.familyId, items);
+  }
+  const metadata = new Map(draft.families.map((family) => [family.familyId, family]));
+  const families = [...proposed].map(([familyId, items]) => {
+    const family = metadata.get(familyId);
+    if (!family) throw new Error("unrecognized_stamp_family");
+    const main = items.find((item) => item.recordId === familyId);
+    return { ...family, yardId: items[0].yardId, items, amount: money(main?.amountCents) };
+  });
   const totals = {
     title: { amountCents: 0, unavailable: 0, count: 0 },
     entry: { amountCents: 0, unavailable: 0, count: 0 },
@@ -169,7 +186,7 @@ export async function excludeFamilies(context: YardStampsApiContext, draft: Stam
     unavailable: totals[type].unavailable,
     amount: totals[type].amountCents / 100,
   });
-  return { ...draft, families, amounts: { title: amountOf("title"), entry: amountOf("entry"), cheque: amountOf("cheque") } };
+  return { batchId: batch.id, families, amounts: { title: amountOf("title"), entry: amountOf("entry"), cheque: amountOf("cheque") } };
 }
 
 export async function applyBatch(context: YardStampsApiContext, batchId: string, formerAccountReason: string | null): Promise<ApplyResult> {
@@ -213,17 +230,23 @@ export async function listStampBatches(context: YardStampsApiContext, offset: nu
 export async function getStampBatch(context: YardStampsApiContext, batchId: string): Promise<StampBatch> {
   const data = raw(await apiData<unknown>(`${BASE}/batches/${encodeURIComponent(batchId)}`, context));
   const id = str(data.id);
-  if (!id) throw new Error("invalid_stamp_batch_response");
+  if (id !== batchId || !Array.isArray(data.items) || (data.status !== "draft" && data.status !== "applied" && data.status !== "undone")) {
+    throw new Error("invalid_stamp_batch_response");
+  }
   const items = list(data.items).flatMap((item): StampBatchItem[] => {
     const row = raw(item);
     const recordId = str(row.recordId);
-    if (!isType(row.type) || !recordId) return [];
-    return [{ type: row.type, recordId, familyId: str(row.familyId) ?? recordId, yardId: str(row.proposedYardId), status: row.status as StampBatchItem["status"] }];
+    const status = row.status;
+    if (!isType(row.type) || !recordId || (status !== "proposed" && status !== "excluded" && status !== "applied" && status !== "changed" && status !== "undone" && status !== "kept")) {
+      throw new Error("invalid_stamp_item_response");
+    }
+    const amountCents = typeof row.amountCents === "number" && Number.isSafeInteger(row.amountCents) ? row.amountCents : null;
+    return [{ type: row.type, recordId, familyId: str(row.familyId) ?? recordId, yardId: str(row.proposedYardId), status, amountCents }];
   });
   return {
     id,
     mode: data.mode === "manual" ? "manual" : "certain",
-    status: data.status === "applied" || data.status === "undone" ? data.status : "draft",
+    status: data.status,
     appliedAt: str(data.appliedAt),
     manualReason: str(data.manualReason),
     amounts: toAmounts(data.amountsByType, items),

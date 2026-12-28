@@ -41,6 +41,7 @@ export type StampDraft = { readonly batchId: string; readonly families: readonly
 
 export type StampItemStatus = "proposed" | "excluded" | "applied" | "changed" | "undone" | "kept";
 export type StampBatchItem = StampRecordRef & {
+  readonly amountCents: number | null;
   readonly familyId: string;
   readonly yardId: string | null;
   readonly status: StampItemStatus;

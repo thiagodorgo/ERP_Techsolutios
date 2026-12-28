@@ -66,7 +66,7 @@ const calls: Call[] = [];
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 const refuse = (status: number, reason: string) => json(status, { error: { code: "FINANCIAL_YARD_STAMP_ERROR", reason, message: "corpo cru" } });
 
-type Batch = { id: string; mode: string; status: string; appliedAt: string | null; manualReason: string | null; actionId?: string; items: any[] };
+type Batch = { id: string; mode: string; status: string; appliedAt: string | null; manualReason: string | null; actionId?: string; items: any[]; families: ReturnType<typeof closeFamilies> };
 
 /** As somas por tipo como o servidor devolve. */
 function amountsOf(items: readonly any[]) {
@@ -142,12 +142,11 @@ function respond(call: Call, whole: boolean): Response {
   if (method === "POST" && path === "/financial-yard-stamps/batches") {
     if (body.mode === "manual" && (typeof body.manual_reason !== "string" || /\p{Cc}/u.test(body.manual_reason) || body.manual_reason.trim().length < 10)) return refuse(422, "manual_reason_required");
     const replay = [...batches.values()].find((batch) => batch.actionId === body.client_action_id);
-    if (replay) return json(201, { data: { batchId: replay.id, mode: replay.mode, families: [], amountsByType: amountsOf(replay.items) } });
+    if (replay) return json(201, { data: { batchId: replay.id, mode: replay.mode, families: replay.families, amountsByType: amountsOf(replay.items) } });
     const id = uuid(900 + batches.size);
     const families = body.mode === "manual"
       ? closeFamilies(body.records)
       : [family(T_CERTO, "title", "work_order_title", false), family(E_ANTIGA, "entry", "manual_settlement", true)];
-    batches.set(id, { id, mode: body.mode, status: "draft", appliedAt: null, manualReason: body.mode === "manual" ? body.manual_reason.trim() : null, actionId: body.client_action_id, items: families.flatMap((f: any) => f.items.map((item: any) => ({ ...item, familyId: f.familyId, proposedYardId: f.yardId, former: f.unlinkedAccountId !== null, status: "proposed" }))) });
     const reviewedFamilies = families.map((group) => ({
       ...group,
       items: group.items.map((item: { type: string; recordId: string }) => {
@@ -155,6 +154,7 @@ function respond(call: Call, whole: boolean): Response {
         return { ...item, amountCents: record ? Math.round(record.amount * 100) : null };
       }),
     }));
+    batches.set(id, { id, mode: body.mode, status: "draft", appliedAt: null, manualReason: body.mode === "manual" ? body.manual_reason.trim() : null, actionId: body.client_action_id, families: reviewedFamilies, items: reviewedFamilies.flatMap((f) => f.items.map((item: { type: string; recordId: string; amountCents: number | null }) => ({ ...item, familyId: f.familyId, proposedYardId: f.yardId, former: f.unlinkedAccountId !== null, status: "proposed" }))) });
     return json(201, { data: { batchId: id, mode: body.mode, families: reviewedFamilies, amountsByType: amountsOf(batches.get(id)!.items) } });
   }
   const match = /^\/financial-yard-stamps\/batches\/([^/]+)(?:\/(\w+))?$/.exec(path);
@@ -364,6 +364,138 @@ test("J1-01 tirar do lote atualiza a soma; se o servidor recusar, nada é dado c
   }
 });
 
+test("J1-03 exclusão aceita com resposta perdida atualiza lista, soma e contagem", async () => {
+  const { container, unmount } = await mount({ override: (call) => {
+    if (!call.path.endsWith("/exclude")) return null;
+    assert.equal(respond(call, true).status, 200);
+    return json(502, {});
+  } });
+  try {
+    await press(button(container, "Simular lote"));
+    await press(row(container, E_ANTIGA));
+    await press(button(container, "Tirar do lote"));
+    const batch = [...batches.values()][0];
+    assert.equal(batch.items.find((item) => item.recordId === E_ANTIGA)?.status, "excluded");
+    const remaining = rows(container);
+    await press(button(container, "Conferir e aplicar"));
+    const modal = dialog(container)!;
+    const review = text(modal);
+    if (all(modal, "input").length) {
+      await change(all(modal, "input")[0], { checked: true });
+      await change(all(modal, "textarea")[0], { value: "Conta conferida no extrato" });
+    }
+    await press(button(modal, "Aplicar lote"));
+    assert.deepEqual(batch.items.filter((item) => item.status === "applied").map((item) => item.recordId), [T_CERTO]);
+    assert.doesNotMatch(review, /R\$\s?120,00/, "conferência mostra R$ 120 de registro já excluído");
+    assert.match(review, /1 registro para 1 pátio.*R\$\s?300,00/);
+    assert.deepEqual(remaining, [T_CERTO]);
+    assert.match(text(container), /Lote aplicado: 1 registro em 1 pátio\./);
+  } finally {
+    await unmount();
+  }
+});
+
+test("J1-03 aplicação efetivada sem resposta é confirmada pela leitura do lote", async () => {
+  const { container, unmount } = await mount({ override: (call) => {
+    if (!call.path.endsWith("/apply")) return null;
+    const batch = [...batches.values()][0];
+    batch.items.find((item) => item.recordId === E_ANTIGA).status = "excluded";
+    assert.equal(respond(call, true).status, 200);
+    throw new TypeError("Resposta perdida");
+  } });
+  try {
+    await press(button(container, "Simular lote"));
+    await press(button(container, "Conferir e aplicar"));
+    await change(all(dialog(container)!, "input")[0], { checked: true });
+    await change(all(dialog(container)!, "textarea")[0], { value: "Conta conferida no extrato" });
+    await press(button(dialog(container)!, "Aplicar lote"));
+    assert.equal([...batches.values()][0].status, "applied");
+    assert.match(text(container), /Lote aplicado: 1 registro em 1 pátio\./);
+    assert.equal(dialog(container), undefined);
+    assert.equal(writes().filter((call) => call.path.endsWith("/apply")).length, 1);
+  } finally {
+    await unmount();
+  }
+});
+
+test("J1-03 desfazimento efetivado com 502 usa quantos conjuntos ficaram no lote relido", async () => {
+  const { container, unmount } = await mount({ override: (call) => {
+    if (!call.path.endsWith("/undo")) return null;
+    assert.equal(respond(call, true).status, 200);
+    return json(502, {});
+  } });
+  try {
+    await press(button(container, "Simular lote"));
+    await press(button(container, "Conferir e aplicar"));
+    await change(all(dialog(container)!, "input")[0], { checked: true });
+    await change(all(dialog(container)!, "textarea")[0], { value: "Conta conferida no extrato" });
+    await press(button(dialog(container)!, "Aplicar lote"));
+    const batch = [...batches.values()][0];
+    await press(row(container, batch.id));
+    await press(button(container, "Desfazer lote"));
+    await change(all(dialog(container)!, "textarea")[0], { value: "Lote conferido errado" });
+    await press(button(dialog(container)!, "Desfazer lote"));
+    assert.deepEqual(batch.items.map((item) => item.status), ["kept", "undone"]);
+    assert.match(text(container), /Lote desfeito em parte: 1 conjunto continuou marcado/);
+    assert.equal(dialog(container), undefined);
+  } finally {
+    await unmount();
+  }
+});
+
+test("J1-03 decisão efetivada sem resposta usa os registros ligados do lote relido", async () => {
+  const { container, unmount } = await mount({ override: (call) => {
+    if (!call.path.endsWith("/apply")) return null;
+    assert.equal(respond(call, true).status, 200);
+    return json(503, {});
+  } });
+  try {
+    await press(button(container, /^Para decidir/));
+    await press(row(container, `title:${T_DUVIDA}`));
+    await press(button(container, "Decidir este registro"));
+    await change(all(dialog(container)!, "select")[0], { value: SUL });
+    await change(all(dialog(container)!, "textarea")[0], { value: "Conferido no recibo" });
+    await press(button(dialog(container)!, "Conferir"));
+    await press(button(dialog(container)!, "Marcar"));
+    assert.deepEqual([...batches.values()][0].items.map((item) => item.status), ["applied", "applied"]);
+    assert.match(text(container), /Lote aplicado: 2 registros em 1 pátio\./);
+    assert.equal(dialog(container), undefined);
+  } finally {
+    await unmount();
+  }
+});
+
+test("J1-03 releitura indisponível bloqueia novas escritas até confirmar o lote", async () => {
+  let unavailable = false;
+  const { container, unmount } = await mount({ override: (call) => {
+    if (call.path.endsWith("/exclude")) {
+      assert.equal(respond(call, true).status, 200);
+      unavailable = true;
+      return json(502, {});
+    }
+    if (unavailable && call.method === "GET" && /\/batches\/[^/]+$/.test(call.path)) return json(503, {});
+    return null;
+  } });
+  try {
+    await press(button(container, "Simular lote"));
+    await press(row(container, E_ANTIGA));
+    await press(button(container, "Tirar do lote"));
+    assert.match(text(container), /O resultado ainda não foi confirmado/);
+    assert.equal(button(container, "Conferir e aplicar"), undefined);
+    assert.equal(button(container, "Simular lote")?.hasAttribute("disabled"), true);
+    await press(button(container, /^Para decidir/));
+    await press(row(container, `title:${T_DUVIDA}`));
+    assert.equal(button(container, "Decidir este registro")?.hasAttribute("disabled"), true);
+    unavailable = false;
+    await press(button(container, "Reler lote"));
+    assert.equal(writes().length, 2, "a recuperação faz apenas leitura");
+    assert.deepEqual(rows(container), [T_CERTO]);
+    assert.doesNotMatch(text(container), /O resultado ainda não foi confirmado/);
+  } finally {
+    await unmount();
+  }
+});
+
 test("sem permissão, sem alcance da organização ou com o servidor recusando: nem entrada nem tela", async () => {
   const one = FULL.filter((permission) => permission !== "financial_entries:update");
   const whole403: Override = (call) => (call.path.endsWith("/pending") ? refuse(403, "organization_scope_required") : null);
@@ -520,7 +652,12 @@ test("período e pessoa vão ao servidor; período invertido avisa e não vai", 
 
 test("a chave de repetição fica até a resposta definitiva; o motivo segue a regra do servidor", async () => {
   let lost = true;
-  const { container, unmount } = await mount({ override: (call) => (lost && call.method === "POST" && call.path.endsWith("/batches") ? json(500, {}) : null) });
+  const { container, unmount } = await mount({ override: (call) => {
+    if (!lost || call.method !== "POST" || !call.path.endsWith("/batches")) return null;
+    lost = false;
+    assert.equal(respond(call, true).status, 201);
+    return json(500, {});
+  } });
   try {
     await press(button(container, /^Para decidir/));
     await press(row(container, `cheque:${C_AVULSO}`));
@@ -530,12 +667,13 @@ test("a chave de repetição fica até a resposta definitiva; o motivo segue a r
     assert.equal(button(dialog(container)!, "Conferir")!.hasAttribute("disabled"), true);
     await change(all(dialog(container)!, "textarea")[0], { value: "Conferido\nno recibo" });
     await press(button(dialog(container)!, "Conferir"));
-    lost = false;
-    await press(button(dialog(container)!, "Conferir"));
     const sent = writes().filter((call) => call.path.endsWith("/batches")).map((call) => call.body);
     assert.equal(sent.length, 2);
     assert.equal(sent[0].client_action_id, sent[1].client_action_id);
     assert.equal(sent[1].manual_reason, "Conferido no recibo", "a quebra de linha vira espaço, como o servidor exige");
+    assert.equal(batches.size, 1);
+    assert.ok(calls.some((call) => call.method === "GET" && call.path.endsWith(`/batches/${[...batches.keys()][0]}`)));
+    assert.match(text(dialog(container)!), /Confira antes de marcar.*R\$\s?80,00/);
   } finally {
     await unmount();
   }
@@ -572,8 +710,9 @@ test("J1-02 revogar a leitura do cadastro fecha a busca e descarta seus dados", 
 });
 
 test("403 do detalhe do lote mostra acesso não permitido", async () => {
+  let accessRevoked = false;
   const { container, unmount } = await mount({
-    override: (call) => call.method === "GET" && call.path === `/financial-yard-stamps/batches/${uuid(900)}` ? refuse(403, "forbidden") : null,
+    override: (call) => accessRevoked && call.method === "GET" && call.path === `/financial-yard-stamps/batches/${uuid(900)}` ? refuse(403, "forbidden") : null,
   });
   try {
     await press(button(container, "Simular lote"));
@@ -581,6 +720,7 @@ test("403 do detalhe do lote mostra acesso não permitido", async () => {
     await press(button(container, "Tirar do lote"));
     await press(button(container, "Conferir e aplicar"));
     await press(button(dialog(container)!, "Aplicar lote"));
+    accessRevoked = true;
     await press(row(container, uuid(900)));
     assert.match(text(container), /Acesso não permitido/);
   } finally {
@@ -588,7 +728,7 @@ test("403 do detalhe do lote mostra acesso não permitido", async () => {
   }
 });
 
-test("um pedido diferente não substitui a chave de uma simulação com resposta inconclusiva", async () => {
+test("uma nova escolha espera a confirmação da simulação e usa sua própria chave", async () => {
   let failCertain = true;
   const { container, unmount } = await mount({
     override: (call) => failCertain && call.method === "POST" && call.path.endsWith("/batches") && call.body.mode === "certain" ? json(500, {}) : null,
@@ -597,18 +737,22 @@ test("um pedido diferente não substitui a chave de uma simulação com resposta
     await press(button(container, "Simular lote"));
     await press(button(container, /^Para decidir/));
     await press(row(container, `cheque:${C_AVULSO}`));
+    assert.equal(button(container, "Decidir este registro")?.hasAttribute("disabled"), true);
+    failCertain = false;
+    await press(button(container, "Reler lote"));
+    await press(button(container, /^Para decidir/));
+    await press(row(container, `cheque:${C_AVULSO}`));
     await press(button(container, "Decidir este registro"));
     await change(all(dialog(container)!, "select")[0], { value: SUL });
     await change(all(dialog(container)!, "textarea")[0], { value: "Conferido no recibo" });
     await press(button(dialog(container)!, "Conferir"));
     await press(button(dialog(container)!, "Marcar"));
 
-    failCertain = false;
-    await press(button(container, "Simular lote"));
     const sent = writes().filter((call) => call.path.endsWith("/batches")).map((call) => call.body);
-    assert.deepEqual(sent.map(({ mode }) => mode), ["certain", "manual", "certain"]);
-    assert.notEqual(sent[0].client_action_id, sent[1].client_action_id);
+    assert.deepEqual(sent.map(({ mode }) => mode), ["certain", "certain", "certain", "manual"]);
+    assert.equal(sent[0].client_action_id, sent[1].client_action_id);
     assert.equal(sent[0].client_action_id, sent[2].client_action_id);
+    assert.notEqual(sent[0].client_action_id, sent[3].client_action_id);
   } finally {
     await unmount();
   }
