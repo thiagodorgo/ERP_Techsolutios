@@ -6810,7 +6810,8 @@ model AuthorityCredential {
   tenant             Tenant                     @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
   authority_unit     AuthorityUnit?             @relation(fields: [tenant_id, authority_unit_id], references: [tenant_id, id], onDelete: Restrict)
   access_links       AuthorityCredentialAccessLink[]
-  removal_requests   AuthorityRemovalRequest[]
+  removal_requests   AuthorityRemovalRequest[] @relation("AuthorityRemovalRequester")
+  arrival_confirmations AuthorityRemovalRequest[] @relation("AuthorityRemovalArrivalConfirmer")
   release_approvals  ImpoundRelease[]           @relation("ReleaseAuthorityApprover") // Ω5P PR-19 — proveniência do ATO (authority_credential_id)
   release_decisions  ReleaseAuthorityDecision[] // Ω5P PR-19 — decisões APPROVED|REJECTED registradas por esta credencial
   release_reversals  ReleaseAuthorityReversal[]
@@ -6928,7 +6929,10 @@ model AuthorityRemovalRequest {
   created_at    DateTime            @default(now()) @db.Timestamptz(6)
   updated_at    DateTime            @default(now()) @updatedAt @db.Timestamptz(6)
   tenant        Tenant              @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
-  credential    AuthorityCredential @relation(fields: [tenant_id, credential_id], references: [tenant_id, id], onDelete: Restrict)
+  credential    AuthorityCredential @relation("AuthorityRemovalRequester", fields: [tenant_id, credential_id], references: [tenant_id, id], onDelete: Restrict)
+  authority_arrival_confirmed_at DateTime? @db.Timestamptz(6)
+  authority_arrival_confirmed_by String? @db.Uuid
+  arrival_confirmer AuthorityCredential? @relation("AuthorityRemovalArrivalConfirmer", fields: [tenant_id, authority_arrival_confirmed_by], references: [tenant_id, id], onDelete: Restrict, map: "authority_removal_requests_arrival_confirmer_fk")
   work_order    WorkOrder?          @relation(fields: [tenant_id, work_order_id], references: [tenant_id, id], onDelete: Restrict)
   authority_unit AuthorityUnit?     @relation(fields: [tenant_id, authority_unit_id], references: [tenant_id, id], onDelete: Restrict)
   received_by_user User?            @relation("AuthorityRemovalReceivedBy", fields: [tenant_id, received_by], references: [tenant_id, id], onDelete: Restrict)
