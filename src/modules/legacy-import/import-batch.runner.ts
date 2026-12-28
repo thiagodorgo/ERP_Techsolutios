@@ -25,6 +25,7 @@ import {
   type LegacyM10Source,
 } from "./importers/m10.import.js";
 import { reconcileLegacySnapshot } from "./reconciliation.engine.js";
+import { inspectM05PayoutSummary } from "./reconciliation.service.js";
 import type { LegacyReconciliationSnapshot } from "./reconciliation.types.js";
 import { transformLegacyRow, type LegacySourceRow } from "./legacy-row.transformer.js";
 import type { LegacyGeographyCounters, LegacyGeographyProjection } from "./importers/geographic.js";
@@ -337,6 +338,10 @@ export class LegacyImportBatchRunner {
         await m06Reconciliation.generate(safeInput.tenantId, safeInput.actorUserId ?? null, m06Snapshot);
       }
       batch = await this.requireBatch(safeInput.tenantId, batch.id);
+      const checkpointData = checkpointFields(batch.checkpoint);
+      if (inspectM05PayoutSummary(checkpointData.m05PayoutSummary).blocked) {
+        throw new Error("legacy_m05_archive_count_mismatch");
+      }
       const nextCheckpoint: {
         nextTableIndex: number;
         complete: boolean;
@@ -347,7 +352,7 @@ export class LegacyImportBatchRunner {
         geographic?: LegacyGeographyCounters;
         departments?: LegacyDepartmentProjectionCounters;
       } = {
-        ...checkpointFields(batch.checkpoint),
+        ...checkpointData,
         nextTableIndex: safeInput.tables.length,
         complete: true,
       };

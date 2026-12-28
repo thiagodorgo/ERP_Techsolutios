@@ -12,7 +12,7 @@ import { PrismaLegacyReconciliationRepository } from "../src/modules/legacy-impo
 import { LegacyReconciliationService } from "../src/modules/legacy-import/reconciliation.service.js";
 import { syntheticReconciliationSnapshot } from "./legacy-reconcile-test-support.js";
 
-test("M05 relatório: checkpoint é lido do lote da organização e projetado", async () => {
+test("B-LEG-M05-05 T-09 -db: GET publica o resumo e bloqueia diferença de uma linha", async () => {
   assert.ok(process.env.DATABASE_URL, "DATABASE_URL é obrigatório");
   const client = createPrismaClient(process.env.DATABASE_URL);
   const tenantIds: string[] = [];
@@ -39,19 +39,36 @@ test("M05 relatório: checkpoint é lido do lote da organização e projetado", 
     const repository = new PrismaLegacyReconciliationRepository(client);
     assert.equal(await repository.payoutSummary(other.id, batch.id), undefined);
     assert.equal(await repository.payoutSummary(tenant.id, randomUUID()), undefined);
-    await repository.save(tenant.id, null, reconcileLegacySnapshot({ ...syntheticReconciliationSnapshot(), batchId: batch.id }));
+    const report = reconcileLegacySnapshot({ ...syntheticReconciliationSnapshot(), batchId: batch.id });
+    assert.equal(report.status, "ready");
+    await repository.save(tenant.id, null, report);
     const service = new LegacyReconciliationService(repository, { listByUserForTenant: async () => [{ scope_type: "ORGANIZATION" }] });
     const app = createApp(new MemoryCoreSaasAdapter(core), { resolveLegacyReconciliationService: async () => service });
     const server = app.listen(0);
     await new Promise<void>((resolve) => server.once("listening", resolve));
     try {
-      const response = await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/api/v1/legacy-import/batches/${batch.id}/reconciliation`, { headers: {
-        "x-tenant-id": tenant.id, "x-user-id": user.id, "x-role": "finance", "x-permissions": "legacy_import:read,legacy_import:read_reconciliation",
-      } });
-      assert.equal(response.status, 200);
-      const body = await response.json() as { data: { m05PayoutSummary: unknown } };
-      assert.deepEqual(body.data.m05PayoutSummary, summary);
-      assert.equal(JSON.stringify(body).includes("private-marker"), false);
+      const endpoint = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/v1/legacy-import/batches/${batch.id}/reconciliation`;
+      const read = async (query: string) => {
+        const response = await fetch(`${endpoint}${query}`, { headers: {
+          "x-tenant-id": tenant.id, "x-user-id": user.id, "x-role": "finance", "x-permissions": "legacy_import:read,legacy_import:read_reconciliation",
+        } });
+        assert.equal(response.status, 200);
+        const body = await response.json() as { data: { status: string; version: string; m05PayoutSummary: unknown } };
+        assert.equal(JSON.stringify(body).includes("private-marker"), false);
+        assert.equal(body.data.version, report.version);
+        return body.data;
+      };
+      const versionQuery = `?version=${encodeURIComponent(report.version)}`;
+      for (const query of ["", versionQuery]) {
+        const data = await read(query);
+        assert.deepEqual(data.m05PayoutSummary, summary);
+        assert.equal(data.status, "blocked");
+      }
+      const balanced = { ...summary, rowsArchived: 8 };
+      await client.legacyImportBatch.update({ where: { id: batch.id }, data: { checkpoint: { m05PayoutSummary: balanced } } });
+      const data = await read(versionQuery);
+      assert.deepEqual(data.m05PayoutSummary, balanced);
+      assert.equal(data.status, "ready");
     } finally {
       await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
     }
