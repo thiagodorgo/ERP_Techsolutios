@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-leg-m10-04c-yard-exit-gates-db.test.ts",
+  "destination": "postgres",
+  "reason": "Travas da saída pelas rotas: recusa sem efeito e liberação completa sob PostgreSQL e RLS reais."
+}

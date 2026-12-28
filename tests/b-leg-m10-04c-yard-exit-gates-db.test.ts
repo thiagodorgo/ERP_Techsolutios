@@ -1,0 +1,286 @@
+// B-LEG-M10-04c (servidor) no PostgreSQL, sob papel NOSUPERUSER NOBYPASSRLS: a saída do veículo percorrida pelas ROTAS, com
+// sessão viva. Cada trava (vistoria, documento, liberação, cobrança) recusa com o motivo, sem efeito nenhum, e só o percurso
+// completo tira o veículo do pátio.
+import "dotenv/config";
+
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { mkdtempSync, rmSync } from "node:fs";
+import type { Server } from "node:http";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import test, { after, before } from "node:test";
+
+import type { PrismaClient } from "@prisma/client";
+
+import { closeServer, createEphemeralRole, getBaseUrl, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
+import { ensurePermission } from "./helpers/db-permissions.js";
+import { attachReleaseDocument } from "./helpers/release-approval-document.js";
+import { recipientForStart } from "./helpers/release-recipient-start.js";
+import { TODOS_OS_MODULOS } from "./helpers/san3-18-modulos.js";
+import { sweepTenant } from "./helpers/sweep-tenant.js";
+
+const connectionString = process.env.DATABASE_URL;
+const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhWpK8AAAAABJRU5ErkJggg==", "base64");
+
+type Json = Record<string, any>;
+type Reply = { readonly status: number; readonly body: Json };
+type Actor = { readonly token: string; readonly userId: string; readonly tenantId: string };
+
+if (!connectionString) {
+  test("B-LEG-M10-04c travas da saída no PostgreSQL requer DATABASE_URL", { skip: "backend-postgres fornece banco migrado" });
+} else {
+  const storage = mkdtempSync(path.join(tmpdir(), "gates-saida-"));
+  let admin: PrismaClient;
+  let role: EphemeralRole | undefined;
+  let server: Server | undefined;
+  let baseUrl = "";
+  let signAccessToken: typeof import("../src/modules/auth/services/jwt.service.js").signAccessToken;
+  let permissions: readonly string[] = [];
+  const tenants: string[] = [];
+
+  before(async () => {
+    Object.assign(process.env, {
+      NODE_ENV: "test", LOG_LEVEL: "silent", JWT_SECRET: "dev-only-change-me", JWT_EXPIRES_IN: "15m", CORE_SAAS_PERSISTENCE: "prisma",
+      CHECKLIST_STORAGE_PROVIDER: "local", CHECKLIST_STORAGE_LOCAL_DIR: storage,
+    });
+    const { createPrismaClient } = await import("../src/database/pg-connection.js");
+    admin = createPrismaClient(connectionString);
+    role = await createEphemeralRole(admin, connectionString, createPrismaClient);
+    const [posture] = await role.client.$queryRaw<Json[]>`SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user`;
+    assert.deepEqual(posture, { rolsuper: false, rolbypassrls: false });
+    (globalThis as { prisma?: unknown }).prisma = role.client;
+    const [{ createApp }, { PrismaCoreSaasService }, { PrismaCoreSaasStore }, catalog, jwt] = await Promise.all([
+      import("../src/app.js"),
+      import("../src/modules/core-saas/services/prisma-core-saas.service.js"),
+      import("../src/modules/core-saas/store/prisma-core-saas.store.js"),
+      import("../src/modules/core-saas/permissions/catalog.js"),
+      import("../src/modules/auth/services/jwt.service.js"),
+    ]);
+    signAccessToken = jwt.signAccessToken;
+    permissions = catalog.ROLE_PERMISSIONS.tenant_admin as readonly string[];
+    server = createApp(new PrismaCoreSaasService(new PrismaCoreSaasStore(role.client), role.client)).listen(0, "127.0.0.1");
+    baseUrl = await getBaseUrl(server);
+  });
+
+  after(async () => {
+    if (server) await closeServer(server);
+    const { drainCloudUsageBestEffortForTests } = await import("../src/modules/cloud-usage/cloud-usage.service.js");
+    await drainCloudUsageBestEffortForTests();
+    await role?.drop();
+    for (const tenantId of tenants) {
+      await admin.$transaction(async (tx) => {
+        // A trilha de custódia é só-inserção (gatilho): a limpeza roda em modo réplica, só nesta transação.
+        await tx.$executeRawUnsafe("SET LOCAL session_replication_role = 'replica'");
+        await sweepTenant(tx as never, tenantId, []);
+      }, { timeout: 60_000 });
+    }
+    await admin?.$disconnect();
+    delete (globalThis as { prisma?: unknown }).prisma;
+    rmSync(storage, { recursive: true, force: true });
+  });
+
+  async function call(actor: Actor, method: string, route: string, body?: Json | FormData): Promise<Reply> {
+    const form = body instanceof FormData;
+    const response = await fetch(`${baseUrl}/api/v1/${route}`, {
+      method,
+      headers: { authorization: `Bearer ${actor.token}`, ...(form ? {} : { "content-type": "application/json" }) },
+      ...(body ? { body: form ? body : JSON.stringify(body) } : {}),
+    });
+    return { status: response.status, body: (await response.json()) as Json };
+  }
+  const ok = async (reply: Promise<Reply>): Promise<Json> => {
+    const { status, body } = await reply;
+    assert.ok(status === 200 || status === 201, `${status} ${JSON.stringify(body)}`);
+    return body.data;
+  };
+  const refused = async (reply: Promise<Reply>, status: number, code: string, reason: string): Promise<void> => {
+    const got = await reply;
+    assert.deepEqual([got.status, got.body.error?.code, got.body.error?.reason], [status, code, reason], JSON.stringify(got.body));
+  };
+
+  /** Organização com pátio, tarifa de diária, modelo publicado de vistoria de saída e um veículo em custódia com remoção em aberto. */
+  async function seed() {
+    const tag = randomUUID().slice(0, 8);
+    const { id: tenant_id } = await admin.tenant.create({ data: { name: `Saida ${tag}`, slug: `gates-saida-${tag}`, modules: [...TODOS_OS_MODULOS] } });
+    tenants.push(tenant_id);
+    const account = await admin.financialAccount.create({ data: { tenant_id, name: "Conta do pátio", kind: "bank", currency: "BRL", opening_balance: 0, status: "active", is_active: true } });
+    const branch = await admin.branch.create({ data: { tenant_id, name: "Filial", code: "F1" } });
+    const yard = await admin.yard.create({ data: { tenant_id, branch_id: branch.id, name: "Pátio", address: "Rua Exemplo, 1", city_ibge_code: "3550308", financial_account_id: account.id } });
+    const service = await admin.serviceCatalog.create({ data: { tenant_id, name: "Diária" } });
+    const table = await admin.priceTable.create({ data: { tenant_id, name: "Tabela", currency: "BRL", status: "published", is_active: true } });
+    await admin.tariff.create({ data: { tenant_id, price_table_id: table.id, service_catalog_id: service.id, name: "Diária", unit_price: "50.00", currency: "BRL", origin: "test", status: "active", is_active: true } });
+    const requirements = [{ code: "YARD_EXIT_INSPECTION", label: "Vistoria de saída", required: true }];
+    const profile = await admin.jurisdictionProfile.create({ data: { tenant_id, name: "Perfil", scope: "PUBLIC_AGREEMENT", daily_model: "ROLLING_24H", daily_cap: "SIX_MONTHS", daily_service_catalog_id: service.id, release_requirements: requirements } });
+    const vehicleType = await admin.vehicleType.create({ data: { tenant_id, name: `Carro ${tag}`, category: "CAR" } });
+
+    const user = await admin.user.create({ data: { tenant_id, name: "Operação", email: `op-${tag}@gates-saida.test`, status: "active" } });
+    const roleRow = await admin.role.create({ data: { tenant_id, key: "tenant_admin", name: "Administrador", scope: "tenant" } });
+    const ids: string[] = [];
+    for (const key of permissions) ids.push((await ensurePermission(admin as never, key)).id);
+    await admin.rolePermission.createMany({ data: ids.map((permission_id) => ({ role_id: roleRow.id, permission_id })), skipDuplicates: true });
+    const signIn = async (who: { id: string; email: string }, yardId?: string): Promise<Actor> => {
+      await admin.userRoleAssignment.create({ data: { tenant_id, user_id: who.id, role_id: roleRow.id } });
+      await admin.userAccessScope.create({ data: { tenant_id, user_id: who.id, created_by: who.id, updated_by: who.id, ...(yardId ? { scope_type: "YARD", yard_id: yardId } : { scope_type: "ORGANIZATION" }) } });
+      const session = await admin.authSession.create({ data: { tenant_id, user_id: who.id, refresh_token_hash: randomUUID(), expires_at: new Date(Date.now() + 3_600_000) } });
+      return { tenantId: tenant_id, userId: who.id, token: await signAccessToken({ user_id: who.id, tenant_id, email: who.email, roles: ["tenant_admin"], session_id: session.id }) };
+    };
+    const actor = await signIn(user);
+    // Mesma filial, mesmo perfil e as mesmas chaves: só o pátio muda.
+    const otherYard = await admin.yard.create({ data: { tenant_id, branch_id: branch.id, name: "Outro pátio", address: "Rua Exemplo, 2", city_ibge_code: "3550308", financial_account_id: account.id } });
+    const scoped = async (name: string, yardId: string) => signIn(await admin.user.create({ data: { tenant_id, name, email: `${name}-${tag}@gates-saida.test`, status: "active" } }), yardId);
+    const sameYard = await scoped("mesmopatio", yard.id);
+    const elsewhere = await scoped("outropatio", otherYard.id);
+
+    const [template] = await admin.$queryRaw<Json[]>`
+      INSERT INTO checklist_templates (tenant_id, name, type, status, version, schema, published_at)
+      VALUES (${tenant_id}::uuid, 'Vistoria de saída', 'custom', 'published', 1, '{}'::jsonb, now()) RETURNING id`;
+    const [component] = await admin.$queryRaw<Json[]>`
+      INSERT INTO checklist_template_components (tenant_id, template_id, component_key, type, label, required, order_index, config, validation_rules, visibility_rules)
+      VALUES (${tenant_id}::uuid, ${template!.id}::uuid, 'vi_assinatura_responsavel', 'signature', 'Assinatura de quem retira', false, 0, '{"signatureRole":"responsible"}'::jsonb, '{}'::jsonb, '{}'::jsonb) RETURNING id`;
+    await admin.$executeRaw`
+      INSERT INTO checklist_applicability_rules (tenant_id, template_id, vehicle_inspection_type, role, is_active)
+      VALUES (${tenant_id}::uuid, ${template!.id}::uuid, 'CAR', 'custody_exit', true)`;
+    const party = await admin.$queryRaw<Json[]>`
+      INSERT INTO parties (tenant_id, kind, display_name, document_type, identity_confidence)
+      VALUES (${tenant_id}::uuid, 'PERSON', 'Quem Retira', 'NONE', 'PROVISIONAL') RETURNING id`;
+
+    const process = await admin.impoundProcess.create({ data: {
+      tenant_id, profile_id: profile.id, yard_id: yard.id, vehicle_type_id: vehicleType.id, origin_authority: "Autoridade",
+      vehicle_plate: `G${tag.slice(0, 6).toUpperCase()}`, status: "ACTIVE_CUSTODY", entered_at: new Date(Date.now() - 2 * 3_600_000),
+      regime_scope: "PUBLIC_AGREEMENT", regime_owner_notif_days: 10, regime_notice_edict_day: 30, regime_auction_eligible_day: 60,
+      regime_auction_edict_business_days: 15, regime_daily_model: "ROLLING_24H", regime_daily_cap: "SIX_MONTHS",
+      regime_release_requirements: requirements, regime_daily_service_catalog_id: service.id,
+    } });
+    await admin.processCharge.create({ data: { tenant_id, process_id: process.id, kind: "REMOVAL", quantity: 1, unit_amount: "290.00", total_amount: "290.00", currency: "BRL" } });
+    return { tenantId: tenant_id, actor, sameYard, elsewhere, processId: process.id, accountId: account.id, partyId: party[0]!.id as string, componentId: component!.id as string };
+  }
+
+  /** Tudo o que uma recusa não pode mexer. */
+  async function snapshot(processId: string): Promise<Json> {
+    const process = await admin.impoundProcess.findUniqueOrThrow({ where: { id: processId }, select: { status: true } });
+    const release = await admin.impoundRelease.findFirstOrThrow({ where: { process_id: processId }, select: { status: true, released_at: true, authority_approved_at: true } });
+    const charges = await admin.processCharge.findMany({ where: { process_id: processId }, orderBy: { id: "asc" }, select: { id: true, settled_at: true } });
+    const events = await admin.custodyEvent.count({ where: { process_id: processId } });
+    return { process, release, charges, events };
+  }
+
+  /** Pátio alheio da mesma organização recebe, em cada porta da saída, o mesmo 404 de um identificador inexistente, sem efeito. */
+  async function assertYardScope(own: Awaited<ReturnType<typeof seed>>, runId: string, attachmentId: string, stamp: Json): Promise<void> {
+    const doors = (processId: string, run: string): ReadonlyArray<readonly [string, string, Json?]> => [
+      ["GET", `impound-processes/${processId}/checklist-runs`],
+      ["GET", `impound-processes/${processId}/yard-checklist-comparison`],
+      ["GET", `impound-processes/${processId}/charges/statement`],
+      ["GET", `impound-processes/${processId}/exit-documents/transport-authorization`],
+      ["GET", `impound-processes/${processId}/exit-documents/prints`],
+      ["POST", `impound-processes/${processId}/exit-documents/transport-authorization/prints`, {}],
+      ["GET", `impound-processes/${processId}/release`],
+      ["GET", `mobile/checklist-runs/${run}/comparison`],
+      ["GET", `mobile/checklist-runs/${run}/attachments/${attachmentId}/download`],
+      ["POST", `mobile/checklist-runs/${run}/acknowledgement`, { message: "Ciente", metadata: stamp }],
+    ];
+    const effects = async () => ({
+      ...(await snapshot(own.processId)),
+      prints: await admin.processDocumentPrint.count({ where: { tenant_id: own.tenantId } }),
+      acknowledgements: await admin.checklistAcknowledgement.count({ where: { tenant_id: own.tenantId } }),
+      run: await admin.checklistRun.findUniqueOrThrow({ where: { id: runId }, select: { status: true } }),
+    });
+    const before_ = await effects();
+    const unknown = doors(randomUUID(), randomUUID());
+    for (const [index, [method, route, body]] of doors(own.processId, runId).entries()) {
+      const denied = await call(own.elsewhere, method, route, body);
+      const missing = await call(own.elsewhere, method, unknown[index]![1], body);
+      const shape = (reply: Reply) => [reply.status, reply.body.error?.code, reply.body.error?.reason, reply.body.error?.message];
+      assert.equal(denied.status, 404, `${method} ${route} ${JSON.stringify(denied.body)}`);
+      assert.deepEqual(shape(denied), shape(missing), `${method} ${route}: alheio e inexistente têm de ser iguais`);
+      // Controle: a mesma porta atende quem é do pátio (a ciência fica para o percurso principal).
+      if (method === "GET") {
+        const allowed = await fetch(`${baseUrl}/api/v1/${route}`, { headers: { authorization: `Bearer ${own.sameYard.token}` } });
+        assert.equal(allowed.status, 200, `controle ${route}`);
+        await allowed.arrayBuffer();
+      }
+    }
+    assert.deepEqual(await effects(), before_, "pátio alheio não pode deixar efeito");
+  }
+
+  test("saída pelas rotas: cada trava recusa com o motivo, sem efeito, e o percurso completo libera o veículo", { timeout: 600_000 }, async () => {
+    const own = await seed();
+    const stranger = await seed();
+    const { actor, processId } = own;
+    const release = `impound-processes/${processId}/release`;
+    const consume = async (who: Actor = actor): Promise<Reply> => {
+      const current = await call(actor, "GET", release);
+      return call(who, "POST", `${release}/consume`, { expected_version: current.body.data.version });
+    };
+    const trava = async (code: string, reason: string): Promise<void> => {
+      const before_ = await snapshot(processId);
+      await refused(consume(), 409, code, reason);
+      assert.deepEqual(await snapshot(processId), before_, `${reason}: a recusa não pode deixar efeito`);
+    };
+    const comparison = () => ok(call(actor, "GET", `impound-processes/${processId}/yard-checklist-comparison`));
+
+    await ok(call(actor, "POST", `${release}/start`, { ...recipientForStart, recipient_party_id: own.partyId, recipient_authorization: "Autorização escrita do proprietário" }));
+    const started = await ok(call(actor, "GET", release));
+
+    // 1. VISTORIA — sem vistoria, aberta, assinada sem ciência: o veículo não sai em nenhum dos três estados.
+    await trava("IMPOUND_GUARD_FAILED", "release_requirement_unmet");
+    assert.equal((await comparison()).exitProofStatus, "missing_exit");
+
+    const run = await ok(call(actor, "POST", `impound-processes/${processId}/checklist-runs`, { phase: "exit" }));
+    const runRoute = `mobile/checklist-runs/${run.id}`;
+    await trava("IMPOUND_GUARD_FAILED", "release_requirement_unmet");
+    await refused(call(actor, "POST", `${runRoute}/complete`, {}), 422, "YARD_EXIT_RECIPIENT_SIGNATURE_REQUIRED", "yard_exit_recipient_signature_required");
+
+    const recipient = await comparison();
+    const stamp = { recipientPartyId: recipient.recipientPartyId, recipientVersion: recipient.recipientVersion };
+    const form = new FormData();
+    form.set("componentId", own.componentId);
+    form.set("metadata", JSON.stringify({ signatureRole: "responsible", signerName: "Quem Retira", signatureStatus: "signed" }));
+    form.set("file", new Blob([PNG], { type: "image/png" }), "assinatura.png");
+    const attachment = await ok(call(actor, "POST", `${runRoute}/attachments`, form));
+    await ok(call(actor, "PATCH", runRoute, { answers: [{ componentId: own.componentId, value: { status: "signed", role: "responsible", name: "Quem Retira", attachmentId: attachment.id }, metadata: stamp }] }));
+    await ok(call(actor, "POST", `${runRoute}/complete`, {}));
+    await trava("IMPOUND_GUARD_FAILED", "release_requirement_unmet");
+    assert.equal((await comparison()).exitProofStatus, "not_final", "sem a ciência a vistoria não é final");
+
+    await assertYardScope(own, run.id, attachment.id, stamp);
+    await trava("IMPOUND_GUARD_FAILED", "release_requirement_unmet");
+
+    await ok(call(actor, "POST", `${runRoute}/acknowledgement`, { message: "Ciente", metadata: stamp }));
+    assert.equal((await comparison()).exitProofStatus, "satisfied");
+
+    // 2. DOCUMENTO — a vistoria passou; sem o documento que autoriza, a saída não é autorizada e não sai.
+    await trava("IMPOUND_GUARD_FAILED", "release_authority_missing");
+    const wrong = await attachReleaseDocument({ tenantId: own.tenantId }, processId, admin, "crlv");
+    for (const document_id of [randomUUID(), wrong.document_id]) {
+      const before_ = await snapshot(processId);
+      await refused(call(actor, "POST", `${release}/approve`, { authority_reference: "AUT-1", document_id }), 422, "RELEASE_INVALID", "release_document_required");
+      assert.deepEqual(await snapshot(processId), before_, "documento recusado não autoriza");
+    }
+    await trava("IMPOUND_GUARD_FAILED", "release_authority_missing");
+    await ok(call(actor, "POST", `${release}/approve`, { authority_reference: "AUT-1", ...(await attachReleaseDocument({ tenantId: own.tenantId }, processId, admin)) }));
+
+    // 3. COBRANÇA — autorizada, com a remoção em aberto: a diária lançada dentro da tentativa também é desfeita.
+    await trava("RELEASE_GUARD_FAILED", "release_debts_unsettled");
+    const preview = await ok(call(actor, "GET", `impound-processes/${processId}/charges/settlement-preview`));
+    await ok(call(actor, "POST", `impound-processes/${processId}/charges/settle`, { client_action_id: randomUUID(), amount: preview.amount, account_id: own.accountId, payment_method: "pix" }));
+
+    // Outra organização não alcança a liberação, nem com tudo pronto.
+    const ready = await snapshot(processId);
+    await refused(consume(stranger.actor), 404, "RELEASE_PROCESS_NOT_FOUND", "process_not_found");
+    assert.deepEqual(await snapshot(processId), ready);
+
+    // 4. LIBERAÇÃO — com tudo certo, o documento de transporte sai e o veículo é liberado uma única vez.
+    await ok(call(actor, "GET", `impound-processes/${processId}/exit-documents/transport-authorization`));
+    await ok(call(actor, "POST", `impound-processes/${processId}/exit-documents/transport-authorization/prints`, {}));
+    const done = await ok(consume());
+    assert.equal(done.id, started.id);
+    assert.equal(done.status, "COMPLETED");
+    const out = await snapshot(processId);
+    assert.equal(out.process.status, "RELEASED");
+    assert.ok(out.charges.length > 0 && out.charges.every((charge: Json) => charge.settled_at !== null), "nada fica em aberto");
+    assert.equal(await admin.custodyEvent.count({ where: { process_id: processId, type: "RELEASE" } }), 1);
+    assert.equal((await call(actor, "POST", `${release}/consume`, { expected_version: started.version })).status, 404);
+    assert.equal(await admin.custodyEvent.count({ where: { process_id: processId, type: "RELEASE" } }), 1);
+  });
+}
