@@ -184,6 +184,8 @@ test("T-15 incompletos bloqueiam o PDF, comparação e filtros clicáveis", asyn
   assert.match(serialize(page.container), /data-filtro-ativo/);
   await click(button(page.container, /Limpar filtro/));
   assert.equal(rows(page.container).length, 2);
+  await click(button(page.container, /^Ordenar por Placa/));
+  assert.match(text(rows(page.container)[0]!), /DEM0X33/, "ordenar pela placa");
   await click(button(page.container, /^Chassi: 1/));
   assert.equal(rows(page.container).length, 1);
 

@@ -3,7 +3,7 @@ import { useState } from "react";
 import { Link, useOutletContext, useSearchParams } from "react-router-dom";
 
 import { ProportionBars } from "../../../../components/charts/ProportionBars";
-import { DenseTable, type DenseColumn } from "../../../../components/dense-list";
+import { DenseTable, sortItems, type DenseColumn, type DenseListSort } from "../../../../components/dense-list";
 import { DetailProp, FilterChip, formatClockTime, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction, StatusPill, TablePager } from "../../../../components/patterns";
 import { Skeleton } from "../../../../components/ui";
 import { usePermissions } from "../../../../providers/PermissionProvider";
@@ -130,11 +130,11 @@ function MissingData({ items, view, onView }: { readonly items: readonly EdictIt
 }
 
 const COLUMNS: readonly DenseColumn<EdictItem>[] = [
-  { key: "plate", header: "Placa", width: "92px", render: (row) => <span className="pat-mono">{row.plate ?? "—"}</span> },
-  { key: "occurrenceNumber", header: "Registro", width: "19%", render: (row) => row.occurrenceNumber ?? "—" },
-  { key: "owner", header: "Proprietário", render: (row) => row.owner ?? "—" },
-  { key: "vehicle", header: "Marca / modelo", width: "21%", render: vehicleOf },
-  { key: "status", header: "Situação", width: "124px", render: (row) => (row.missingFields.length === 0 ? <StatusPill sm label="Completo" bg="var(--surface-subtle)" fg="var(--color-status-success)" /> : <StatusPill sm label={missingCount(row)} bg="var(--surface-subtle)" fg="var(--color-status-danger)" />) },
+  { key: "plate", header: "Placa", width: "92px", sortable: true, sortValue: (row) => row.plate, render: (row) => <span className="pat-mono">{row.plate ?? "—"}</span> },
+  { key: "occurrenceNumber", header: "Registro", width: "19%", sortable: true, sortValue: (row) => row.occurrenceNumber, render: (row) => row.occurrenceNumber ?? "—" },
+  { key: "owner", header: "Proprietário", sortable: true, sortValue: (row) => row.owner, render: (row) => row.owner ?? "—" },
+  { key: "vehicle", header: "Marca / modelo", width: "21%", sortable: true, sortValue: vehicleOf, render: vehicleOf },
+  { key: "status", header: "Situação", width: "124px", sortable: true, sortValue: (row) => row.missingFields.length, render: (row) => (row.missingFields.length === 0 ? <StatusPill sm label="Completo" bg="var(--surface-subtle)" fg="var(--color-status-success)" /> : <StatusPill sm label={missingCount(row)} bg="var(--surface-subtle)" fg="var(--color-status-danger)" />) },
 ];
 
 function EdictList({ items, plate, onPlate }: { readonly items: readonly EdictItem[]; readonly plate: string; readonly onPlate: (plate: string) => void }) {
@@ -142,6 +142,9 @@ function EdictList({ items, plate, onPlate }: { readonly items: readonly EdictIt
   const [expanded, setExpanded] = useState<string | null>(null);
   const [pageSize, setPageSize] = useState(20);
   const [page, setPage] = useState(0);
+  // Sem ordenação escolhida, vale a ordem do edital.
+  const [sort, setSort] = useState<DenseListSort | null>(null);
+  const onSort = (key: string) => { setSort({ key, dir: sort?.key === key && sort.dir === "asc" ? "desc" : "asc" }); setPage(0); };
   // O filtro pode encolher a lista: a página nunca passa da última.
   const start = Math.min(page, Math.max(0, Math.ceil(items.length / pageSize) - 1)) * pageSize;
   const end = Math.min(start + pageSize, items.length);
@@ -155,7 +158,7 @@ function EdictList({ items, plate, onPlate }: { readonly items: readonly EdictIt
       {items.length === 0 ? <StatePanel embedded tone="empty" title="Nenhum veículo com estes filtros" detail="Ajuste o filtro ou a busca para ver os outros veículos do edital." /> : (
         <>
           <DenseTable
-            rows={items.slice(start, end)} columns={COLUMNS} keyForRow={(row) => String(row.position)} sort={null} onSort={() => undefined} expandedKey={expanded}
+            rows={sortItems(items, COLUMNS, sort).slice(start, end)} columns={COLUMNS} keyForRow={(row) => String(row.position)} sort={sort} onSort={onSort} expandedKey={expanded}
             onRowClick={(row) => setExpanded((current) => (current === String(row.position) ? null : String(row.position)))} cellTitle={cellTitle}
             renderDetail={(row) => <EdictDetail row={row} canOpenProcess={permissions.includes("impound:read")} />}
           />
