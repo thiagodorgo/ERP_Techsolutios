@@ -557,21 +557,24 @@ function accountCheckMissing(): YardError {
   return new YardError(500, "YARD_ACCOUNT_CHECK_MISSING", "account_check_missing", "The yard financial account cannot be written without its check.");
 }
 
+/** Cria com as conferências e a auditoria do pátio na transação do chamador. */
+export async function createYardInTransaction(tx: Prisma.TransactionClient, input: CreateYardInput): Promise<Yard> {
+  // A trava dura até o INSERT (e eventual auditoria) terminar na mesma transação.
+  if (input.yardGroupId) {
+    const groups = await tx.$queryRaw<Array<{ active: boolean }>>`
+      SELECT active FROM yard_groups WHERE tenant_id = ${input.tenantId}::uuid AND id = ${input.yardGroupId}::uuid FOR SHARE`;
+    if (!groups[0]?.active) throw new YardError(422, "YARD_GROUP_NOT_AVAILABLE", "yard_group_not_available", "The yard group is not available.");
+  }
+  return withAccountCheck(tx, input, { branchId: input.branchId }, () => new PrismaYardRepository(tx).createYard(input));
+}
+
 // Wrapper RLS: cada método abre uma transação com o contexto app.current_tenant_id (setTenantRlsContext).
 // A ocupação (allocate/vacate/move) roda TODO o fluxo transacional (FOR UPDATE + guarda + update) numa só tx.
 export class RlsPrismaYardRepository implements YardRepository {
   constructor(private readonly prismaClient: PrismaClient) {}
 
   createYard(input: CreateYardInput): Promise<Yard> {
-    return withTenantRls(this.prismaClient, input.tenantId, async (tx) => {
-      // A trava dura até o INSERT (e eventual auditoria) terminar na mesma transação.
-      if (input.yardGroupId) {
-        const groups = await tx.$queryRaw<Array<{ active: boolean }>>`
-          SELECT active FROM yard_groups WHERE tenant_id = ${input.tenantId}::uuid AND id = ${input.yardGroupId}::uuid FOR SHARE`;
-        if (!groups[0]?.active) throw new YardError(422, "YARD_GROUP_NOT_AVAILABLE", "yard_group_not_available", "The yard group is not available.");
-      }
-      return withAccountCheck(tx, input, { branchId: input.branchId }, () => new PrismaYardRepository(tx).createYard(input));
-    });
+    return withTenantRls(this.prismaClient, input.tenantId, (tx) => createYardInTransaction(tx, input));
   }
 
   listYards(input: ListYardInput): Promise<ListYardResult> {
