@@ -21,6 +21,7 @@ import {
   displayCashIn,
   mountHistory,
   mountMovements,
+  openDrawerCents,
   reviewDto,
   parseHistoryQuery,
   parseMovementsQuery,
@@ -372,7 +373,9 @@ function receivedCents(openingCents: bigint, expectedCents: bigint, flows: CashS
 }
 
 function openTotals(openingCents: bigint, flows: CashSessionFlows): { readonly received: string; readonly expected: string } {
-  const expectedCents = openingCents + flows.inflowCents - flows.outflowCents;
+  // B-PAGINA-DO-CAIXA f2 — fonte única da regra da gaveta: o cartão do quadro e o total consolidado
+  // (`totals.drawer`) somam o MESMO `openDrawerCents` (yard-cash-movements.ts).
+  const expectedCents = openDrawerCents(openingCents, flows);
   return { received: money(receivedCents(openingCents, expectedCents, flows)), expected: money(expectedCents) };
 }
 
