@@ -762,6 +762,7 @@
  "POST /api/v1/legacy-import/media-uploads/:uploadId/abort": "NUCLEO",
  "POST /api/v1/legacy-import/media-uploads/:uploadId/complete": "NUCLEO",
  "POST /api/v1/legacy-import/media-uploads/:uploadId/parts/:partNumber/presign": "NUCLEO",
+ "POST /api/v1/legacy-import/run": "NUCLEO",
  "POST /api/v1/letter-cadastros/auctioneers": "{patios}",
  "POST /api/v1/letter-cadastros/authority-seals": "{patios}",
  "POST /api/v1/letter-cadastros/signatories": "{patios}",
