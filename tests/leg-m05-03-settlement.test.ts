@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import test from "node:test";
 import type { LegacyObligationConfirmationPort } from "../src/modules/payouts/payout-legacy-confirmation.port.js";
 import type {
@@ -200,4 +201,53 @@ test("T-08 chave ausente ou de baixa e confirmação sem proveniência ficam em 
     reason: "UNVERIFIED_PAYMENT",
   });
   assert.deepEqual(fixture.receipts, []);
+});
+
+// G-01: o parser plpgsql (expr_until_then) corta a condição de IF/ELSIF no primeiro THEN em
+// profundidade zero de parênteses; um CASE sem parênteses dentro da condição faz o corpo do
+// ramo começar no meio da expressão e o CREATE FUNCTION falha — como a migração é um
+// BEGIN/COMMIT único, o deploy inteiro aborta. Varredura estática: a condição começa após
+// IF/ELSIF (exceto "END IF") e termina no primeiro THEN em profundidade 0; ";" em
+// profundidade 0 encerra sem violação (IF de SQL, que não tem condição plpgsql). Qualquer
+// CASE em profundidade 0 nesse trecho é violação.
+function casosSemParentesesEmCondicoes(sql: string): string[] {
+  const pattern = /--[^\n]*|'(?:[^']|'')*'|\$\$|[A-Za-z_][A-Za-z0-9_]*|[();]/g;
+  const tokens: { text: string; line: number }[] = [];
+  let line = 1;
+  let scanned = 0;
+  for (let match = pattern.exec(sql); match !== null; match = pattern.exec(sql)) {
+    for (let i = scanned; i < match.index; i += 1) if (sql[i] === "\n") line += 1;
+    scanned = match.index + match[0].length;
+    if (/^[A-Za-z();]/.test(match[0])) tokens.push({ text: match[0], line });
+  }
+  const violations: string[] = [];
+  for (let i = 0; i < tokens.length; i += 1) {
+    const keyword = tokens[i].text.toUpperCase();
+    if (keyword !== "IF" && keyword !== "ELSIF") continue;
+    if (keyword === "IF" && tokens[i - 1]?.text.toUpperCase() === "END") continue;
+    let depth = 0;
+    let caseLine: number | undefined;
+    for (let j = i + 1; j < tokens.length; j += 1) {
+      const { text } = tokens[j];
+      if (text === "(") { depth += 1; continue; }
+      if (text === ")") { depth -= 1; continue; }
+      if (depth > 0) continue;
+      const word = text.toUpperCase();
+      if (word === "THEN") break;
+      if (text === ";") { caseLine = undefined; break; }
+      if (word === "CASE" && caseLine === undefined) caseLine = tokens[j].line;
+    }
+    if (caseLine !== undefined) {
+      violations.push(`${keyword} na linha ${tokens[i].line}: CASE sem parênteses na linha ${caseLine}`);
+    }
+  }
+  return violations;
+}
+
+test("T-23 estático · G-01: nenhuma condição de IF/ELSIF da migração embute CASE sem parênteses", async () => {
+  const sql = await readFile(
+    new URL("../prisma/migrations/20270110074000_m05_03_receipt/migration.sql", import.meta.url),
+    "utf8",
+  );
+  assert.deepEqual(casosSemParentesesEmCondicoes(sql), []);
 });

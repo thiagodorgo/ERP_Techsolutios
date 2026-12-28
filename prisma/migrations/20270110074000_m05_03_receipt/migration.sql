@@ -93,7 +93,7 @@ BEGIN
       RAISE EXCEPTION 'payout_primary_has_case' USING ERRCODE = '23514';
     END IF;
   ELSIF case_status IS DISTINCT FROM
-      CASE WHEN jsonb_array_length(receipt.recipient_credits) = 0 THEN 'OPEN' ELSE 'RECOVERY_REQUIRED' END
+      (CASE WHEN jsonb_array_length(receipt.recipient_credits) = 0 THEN 'OPEN' ELSE 'RECOVERY_REQUIRED' END)
     OR NOT EXISTS (
       SELECT 1 FROM payout_obligation_receipts
       WHERE tenant_id = receipt.tenant_id AND obligation_key = receipt.obligation_key
