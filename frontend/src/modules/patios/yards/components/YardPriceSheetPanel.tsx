@@ -1,12 +1,82 @@
 import { Plus } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
+import { useNavigate } from "react-router-dom";
 
-import { Alert, Button, Card, EmptyState, Input, Select, Skeleton } from "../../../../components/ui";
+import { Alert, Button, Card, EmptyState, Input, Modal, Select, Skeleton } from "../../../../components/ui";
 import { parseDecimalBr, validateSheetItemValue } from "../yards.adapter";
 import { listYardPriceSheetItems, listYardPriceSheets, createYardPriceSheet, createYardPriceSheetItem, updateYardPriceSheetItem } from "../yards.service";
 import type { YardPriceSheet, YardPriceSheetItem, YardsApiContext } from "../yards.types";
 
 const rowStyle = { display: "flex", alignItems: "center", gap: 8, padding: "6px 0", borderBottom: "1px solid #E2E8F0", flexWrap: "wrap" as const };
+
+// Texto digitado e ainda não salvo, por organização e pátio: só em memória, e só volta no pátio de origem.
+const drafts = new Map<string, string>();
+const hasDraft = (prefix: string) => [...drafts.keys()].some((key) => key.startsWith(prefix));
+const dropDrafts = (prefix: string) => [...drafts.keys()].filter((key) => key.startsWith(prefix)).forEach((key) => drafts.delete(key));
+
+function useDraft(key: string) {
+  const [value, setValue] = useState(() => drafts.get(key) ?? "");
+  const update = useCallback(
+    (next: string) => {
+      if (next) drafts.set(key, next);
+      else drafts.delete(key);
+      setValue(next);
+    },
+    [key],
+  );
+  return [value, update] as const;
+}
+
+// Sair por link com texto digitado pergunta antes (mesma interceptação do editor de checklist: sem roteador de dados não há
+// bloqueio do "voltar" nem da navegação por código; nesses casos o rascunho acima guarda o texto).
+function LeaveGuard({ prefix }: { readonly prefix: string }) {
+  const navigate = useNavigate();
+  const [leavingTo, setLeavingTo] = useState<string | null>(null);
+
+  useEffect(() => {
+    function onClickCapture(event: MouseEvent) {
+      if (!hasDraft(prefix) || event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      const anchor = (event.target as Element | null)?.closest?.("a[href]");
+      const href = anchor?.getAttribute("href");
+      if (!href || anchor?.getAttribute("target") === "_blank" || !href.startsWith("/") || href.startsWith("//")) return;
+      event.preventDefault();
+      event.stopPropagation();
+      setLeavingTo(href);
+    }
+    function onBeforeUnload(event: BeforeUnloadEvent) {
+      if (!hasDraft(prefix)) return;
+      event.preventDefault();
+      event.returnValue = "";
+    }
+    document.addEventListener("click", onClickCapture, true);
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => {
+      document.removeEventListener("click", onClickCapture, true);
+      window.removeEventListener("beforeunload", onBeforeUnload);
+    };
+  }, [prefix]);
+
+  return (
+    <Modal title="Sair sem salvar?" open={leavingTo !== null} onClose={() => setLeavingTo(null)}>
+      <p>O que você digitou na planilha de custos deste pátio ainda não foi salvo.</p>
+      <div className="cfg__acoes">
+        <button type="button" className="pat-btn" autoFocus onClick={() => setLeavingTo(null)}>Continuar aqui</button>
+        <button
+          type="button"
+          className="pat-btn"
+          onClick={() => {
+            const to = leavingTo!;
+            dropDrafts(prefix);
+            setLeavingTo(null);
+            navigate(to);
+          }}
+        >
+          Descartar
+        </button>
+      </div>
+    </Modal>
+  );
+}
 
 // B-LEG-M01-10 (achado 4) — a planilha é do módulo de planilhas/tarifas: a tela molda pelas permissões
 // price_tables:read|create|update (as mesmas que o backend exige), nunca pelas do pátio. Criar planilha e criar
@@ -27,7 +97,9 @@ export function YardPriceSheetPanel({
   const [sheets, setSheets] = useState<YardPriceSheet[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [category, setCategory] = useState("");
+  const prefix = `${context.tenantId ?? ""}|${yardId}|`;
+  const [recovered] = useState(() => hasDraft(prefix));
+  const [category, setCategory] = useDraft(`${prefix}tipo`);
   const [creating, setCreating] = useState(false);
 
   const load = useCallback(async () => {
@@ -94,6 +166,9 @@ export function YardPriceSheetPanel({
         Precificação por tipo de veículo com itens de Valor ou Percentual. O motor de preços que consome estes itens é o módulo de planilhas/tarifas.
       </p>
 
+      <LeaveGuard prefix={prefix} />
+      {recovered && hasDraft(prefix) ? <p role="status" style={{ fontSize: 13, marginTop: 0 }}>O texto que você digitou ainda não foi salvo e foi recuperado.</p> : null}
+
       {canCreate ? (
         <div style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 12 }}>
           <Input label="Tipo de veículo" value={category} onChange={(event) => setCategory(event.target.value)} maxLength={40} placeholder="Ex.: CARRO, MOTO, PESADO" />
@@ -108,7 +183,7 @@ export function YardPriceSheetPanel({
       ) : (
         <div>
           {sheets.map((sheet) => (
-            <SheetRow key={sheet.id} sheet={sheet} context={context} canCreate={canCreate} canUpdate={canUpdate} />
+            <SheetRow key={sheet.id} draftPrefix={prefix} sheet={sheet} context={context} canCreate={canCreate} canUpdate={canUpdate} />
           ))}
         </div>
       )}
@@ -116,12 +191,12 @@ export function YardPriceSheetPanel({
   );
 }
 
-function SheetRow({ sheet, context, canCreate, canUpdate }: { readonly sheet: YardPriceSheet; readonly context: YardsApiContext; readonly canCreate: boolean; readonly canUpdate: boolean }) {
+function SheetRow({ draftPrefix, sheet, context, canCreate, canUpdate }: { readonly draftPrefix: string; readonly sheet: YardPriceSheet; readonly context: YardsApiContext; readonly canCreate: boolean; readonly canUpdate: boolean }) {
   const [items, setItems] = useState<YardPriceSheetItem[]>([]);
   const [loadingItems, setLoadingItems] = useState(false);
-  const [name, setName] = useState("");
+  const [name, setName] = useDraft(`${draftPrefix}${sheet.id}|item`);
   const [mode, setMode] = useState<"VALUE" | "PERCENT">("VALUE");
-  const [value, setValue] = useState("");
+  const [value, setValue] = useDraft(`${draftPrefix}${sheet.id}|valor`);
   const [busy, setBusy] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
 
