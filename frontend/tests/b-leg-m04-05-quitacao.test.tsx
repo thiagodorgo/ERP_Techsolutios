@@ -6,7 +6,8 @@ import { elements, hasClass, installMiniDom, propsOf, text, type MiniDomElement,
 
 // B-LEG-M04-05 (05b) — aceite da janela de quitação: o que faltava provar. O corpo enviado, as recusas e o reenvio (T-B-01,
 // T-B-05 e T-B-06) já têm prova em `b-fecha-balcao-quitacao.test.tsx`; o adaptador e as aparências (T-B-02 e T-B-08), em
-// `leg-quitacao-recebimento.test.tsx`. Aqui: a moldura e o foco, o valor que envelheceu e a chave de cada abertura.
+// `leg-quitacao-recebimento.test.tsx`. Aqui: a moldura e o foco, o valor que envelheceu, a chave de cada abertura, as portas
+// (T-B-03) e o caminho até o recibo e o extrato do Financeiro (T-B-07).
 // Monta a janela REAL no DOM mínimo; o `fetch` é o único dublê. Dados fictícios (repositório público).
 
 process.env.VITE_USE_MOCKS = "false";
@@ -54,6 +55,10 @@ const { PermissionProvider } = await import("../src/providers/PermissionProvider
 const { setStoredAuthSession } = await import("../src/modules/auth/auth.storage");
 const { mockSession } = await import("../src/mocks/auth/context");
 const { QuitacaoModal } = await import("../src/modules/patios/release/components/QuitacaoModal");
+const { LiberacaoPanel } = await import("../src/modules/patios/release/components/LiberacaoPanel");
+const { entriesFiltersFor, readFinanceState } = await import("../src/modules/finance/pages/financeiro.state");
+const { entriesListPath } = await import("../src/modules/finance/entries/financial-entries.service");
+const { parseOptionalFilterDate } = await import("../../src/modules/financial-entries/financial-entry.validators");
 
 const h = React.createElement;
 const act = (React as unknown as { act: (callback: () => Promise<void> | void) => Promise<void> }).act;
@@ -83,9 +88,19 @@ let previews: Reply[] = [];
 let settles: Reply[] = [];
 let sent: Record<string, unknown>[] = [];
 let reads = 0;
+let calls: string[] = [];
+
+const RECEIPT = {
+  version: 1, id: "s-1", processId: PID, titleId: "t-1", entryId: "e-1", originalAmount: "300.00", paidAmount: "300.00", paidAt: "2026-12-22T13:05:00.000Z",
+  paymentMethod: "pix", accountId: "acc-1", currency: "BRL", partyName: "PESSOA FICTÍCIA", note: null, settledTotal: "300.00",
+  lines: [{ chargeId: "c-1", kind: "REMOVAL", kindLabel: "Remoção", refDate: null, description: "Remoção do veículo", amount: "300.00" }],
+  reversal: null,
+};
+const RELEASE = { id: "rel-1", processId: PID, kind: "STANDARD", status: "IN_PROGRESS", createdAt: "2026-12-20T10:00:00.000Z", updatedAt: "2026-12-20T10:00:00.000Z" };
 
 globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   const path = new URL(String(input).replace(/^.*\/api\/v1/, ""), "http://x").pathname;
+  calls.push(`${init?.method ?? "GET"} ${path}`);
   let queue: Reply[] = [];
   if (path.endsWith("/charges/settlement-preview")) {
     reads++;
@@ -93,7 +108,10 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   } else if (path.endsWith("/charges/settle")) {
     sent.push(JSON.parse(String(init?.body)));
     queue = settles;
-  }
+  } else if (path.endsWith("/release")) queue = [ok({ data: RELEASE, checks: [] })];
+  else if (path.endsWith("/settlement-receipts")) queue = [ok({ data: [] })];
+  else if (path.endsWith("/settlement-receipt/s-1")) queue = [ok({ data: RECEIPT })];
+  else queue = [{ status: 404, body: { error: { code: "NOT_FOUND", reason: "not_found" } } }];
   const reply = await (queue.length > 1 ? queue.shift() : queue[0]);
   if (!reply) throw new Error(`sem resposta prevista: ${path}`);
   if (reply === "offline") throw new TypeError("Failed to fetch");
@@ -109,21 +127,30 @@ function Page() {
     open ? h(QuitacaoModal, { process: PROCESS as never, context: {}, canViewReceipt: false, canSeeOnlinePayment: false, onChanged: () => undefined, onClose: () => setOpen(false) }) : null);
 }
 
-async function mount(options: { previews: Reply[]; settles?: Reply[] }) {
+/** O painel de Liberação de verdade, com as portas dele. */
+const Panel = () => h(LiberacaoPanel, {
+  process: { ...PROCESS, profileId: "p-1", status: "RELEASE_IN_PROGRESS", statusLabel: "Em liberação", enteredAt: "2026-12-10T10:00:00.000Z", createdAt: "2026-12-10T10:00:00.000Z", updatedAt: "2026-12-19T13:00:00.000Z" } as never,
+  statement: null, context: {}, onDone: () => undefined,
+});
+
+async function mount(options: { previews: Reply[]; settles?: Reply[]; permissions?: readonly string[]; panel?: boolean }) {
+  const permissions = options.permissions ?? PERMISSIONS;
   previews = options.previews;
   settles = options.settles ?? [];
   sent = [];
   reads = 0;
+  calls = [];
   tab.clear();
   dom.storage.clear();
-  setStoredAuthSession({ ...mockSession, user: { ...mockSession.user, id: "user-1", roles: ["manager" as never], permissions: [...PERMISSIONS] as never } });
+  setStoredAuthSession({ ...mockSession, user: { ...mockSession.user, id: "user-1", roles: ["manager" as never], permissions: [...permissions] as never } });
   dom.storage.set("erp-techsolutions.active-context", JSON.stringify({
-    tenantId: "org-1", tenantName: "Organização de Teste", tenantStatus: "active", branchId: "fil-1", branchName: "Matriz", role: "manager", permissions: PERMISSIONS, enabledModules: ["patios"], scope: "tenant",
+    tenantId: "org-1", tenantName: "Organização de Teste", tenantStatus: "active", branchId: "fil-1", branchName: "Matriz", role: "manager", permissions, enabledModules: ["patios"], scope: "tenant",
   }));
   const container = dom.doc.body.appendChild(dom.doc.createElement("div"));
   const root = createRoot(container as unknown as Element);
-  await act(async () => root.render(h(MemoryRouter, null, h(AuthProvider, null, h(TenantProvider, null, h(PermissionProvider, null, h(Page)))))));
-  await openWindow(container);
+  await act(async () => root.render(h(MemoryRouter, null, h(AuthProvider, null, h(TenantProvider, null, h(PermissionProvider, null, h(options.panel ? Panel : Page)))))));
+  await idle();
+  if (!options.panel) await openWindow(container);
   return {
     container,
     unmount: async () => {
@@ -340,4 +367,128 @@ test("T-B-06: mesma abertura reutiliza client_action_id no erro/reenvio e nova a
   assert.match(String(keys[0]), /^[0-9a-f-]{36}$/);
   assert.notEqual(keys[0], keys[1], "nova abertura, outra chave");
   await again.unmount();
+});
+
+// O servidor é a autoridade: as portas saem da rota do ato, lida no código dele.
+const ROUTES = readFileSync(new URL("../../src/modules/charging/charge.routes.ts", import.meta.url), "utf8");
+const settleRoute = ROUTES.slice(ROUTES.indexOf('"/impound-processes/:processId/charges/settle"'));
+const settleGates = [...settleRoute.slice(0, settleRoute.indexOf("handleAsyncRoute")).matchAll(/requirePermission\(([\w.]+)\)/g)].map((match) => match[1]);
+
+const PAGE_LINKS = /Ver recebimento|Ver no extrato/;
+const links = (root: MiniDomNode, label: RegExp) => elements(root, (el) => el.localName === "a" && label.test(text(el)));
+const settleButton = (root: MiniDomNode) => elements(root, (el) => el.localName === "button" && el.getAttribute("aria-label") === "Registrar quitação")[0];
+const TITLE = "0f9b2c1d-1111-4222-8333-444455556666";
+const ACCOUNT = "7d5b1f0e-0000-4000-8000-000000000001";
+const settledWith = (over: Record<string, unknown>) => ok({ data: { ...SETTLED.data, settlement: { ...SETTLED.data.settlement, titleId: TITLE, accountId: ACCOUNT, ...over } } });
+const EXTRATO = `/finance?aba=ext&conta=${ACCOUNT}&filtro=dia%3A2026-12-22`;
+
+/** Do cartão Quitação até a etapa final, pelo painel. */
+async function settleFromPanel(permissions: readonly string[], reply: Reply = settledWith({}), first: Reply = preview({ account: { id: ACCOUNT, name: "Conta do pátio" } })) {
+  const view = await mount({ previews: [first, preview({ kind: "nothing_due", amount: "0.00", chargeCount: 0 })], settles: [reply], permissions, panel: true });
+  await press(settleButton(view.container));
+  if (field(view.container, "meio")[0]) await choosePix(view.container);
+  await submit(view.container);
+  assert.match(said(view.container), /Quitação registrada|Acerto registrado/);
+  return view;
+}
+
+test("T-B-03: gate exige as portas do servidor e conta legível; link exige leitura do livro", async (t) => {
+  // O plano pedia uma terceira porta (financial_entries:create). A decisão D-DONO-2612-BALCAO-QUITA a tirou do servidor:
+  // quem atende também quita. A tela segue o servidor.
+  assert.deepEqual(settleGates, ["CHARGING_PERMISSIONS.settle", "M03_SCREEN_PERMISSIONS.settlement"], "se a rota mudar, a tela muda junto");
+
+  await t.test("as duas portas bastam; sem qualquer uma, nem botão nem leitura do valor", async () => {
+    for (const missing of [null, "charging:settle", "screen:impound_settlement"]) {
+      const view = await mount({ previews: [preview()], permissions: PERMISSIONS.filter((key) => key !== missing), panel: true });
+      assert.equal(settleButton(view.container) !== undefined, missing === null, `sem ${missing}`);
+      assert.equal(reads, 0);
+      await view.unmount();
+    }
+  });
+
+  await t.test("escrita no Financeiro não dá nem tira a quitação", async () => {
+    const view = await mount({ previews: [preview()], permissions: ["impound:read", "charging:read", "financial_entries:create", "financial_entries:read"], panel: true });
+    assert.equal(settleButton(view.container), undefined);
+    await view.unmount();
+  });
+
+  await t.test("sem conta que receba, não há como confirmar", async () => {
+    const view = await mount({ previews: [preview({ account: null, accountProblem: "yard_account_missing" })], panel: true });
+    await press(settleButton(view.container));
+    await choosePix(view.container);
+    await submit(view.container);
+    assert.equal(propsOf(button(view.container, /^Registrar R\$/)!).disabled, true);
+    assert.equal(sent.length, 0);
+    await view.unmount();
+  });
+
+  await t.test("quitar não abre o livro: cada atalho pede a leitura do seu destino", async () => {
+    const cases: readonly (readonly [string, readonly string[], number, number])[] = [
+      ["só quitar", [], 0, 0],
+      ["escreve e não lê", ["financial_entries:create"], 0, 0],
+      ["lê títulos, não lê o livro", ["financial_titles:read"], 0, 0],
+      ["só a leitura antiga da página", ["finance:read"], 0, 0],
+      ["lê o livro", ["financial_entries:read"], 0, 1],
+      ["lê os dois", ["financial_entries:read", "financial_titles:read"], 1, 1],
+    ];
+    for (const [name, extra, receivable, statement] of cases) {
+      const view = await settleFromPanel([...PERMISSIONS, ...extra]);
+      const count = (root: MiniDomNode) => [links(root, /Ver recebimento/).length, links(root, /Ver no extrato/).length];
+      assert.deepEqual(count(dialog(view.container)!), [receivable, statement], `${name}: na janela`);
+      await press(button(view.container, /^Fechar$/));
+      assert.deepEqual(count(view.container), [receivable, statement], `${name}: no cartão`);
+      await view.unmount();
+    }
+  });
+});
+
+test("T-B-07: sucesso usa settlement.id no GET detalhado e só oferece extrato da conta/data com leitura financeira", async (t) => {
+  const ALL = [...PERMISSIONS, "screen:financial_receipt_detail", "financial_entries:read"];
+  const receiptReads = () => calls.filter((call) => call.includes("/settlement-receipt/"));
+
+  await t.test("o recibo é o do ato, com pagador e item; o extrato abre na conta e no dia do pagamento", async () => {
+    const view = await settleFromPanel(ALL);
+    assert.deepEqual(links(dialog(view.container)!, /Ver no extrato/).map((el) => el.getAttribute("href")), [EXTRATO]);
+    assert.deepEqual(receiptReads(), [], "nada é lido antes do pedido");
+    await press(button(view.container, /^\s*Abrir recibo$/));
+    assert.deepEqual(receiptReads(), [`GET /impound-processes/${PID}/settlement-receipt/s-1`]);
+    assert.match(text(dom.doc.body), /PESSOA FICTÍCIA/);
+    assert.match(text(dom.doc.body), /Remoção do veículo/);
+    await view.unmount();
+  });
+
+  await t.test("o dia é o do servidor no fuso do negócio, não o do relógio universal", async () => {
+    const view = await settleFromPanel(ALL, settledWith({ paidAt: "2026-12-23T02:59:59.999Z" }));
+    assert.deepEqual(links(dialog(view.container)!, /Ver no extrato/).map((el) => el.getAttribute("href")), [EXTRATO]);
+    await view.unmount();
+  });
+
+  await t.test("o extrato aberto pelo atalho inclui o lançamento, do primeiro ao último instante do dia", () => {
+    const query = new URL(entriesListPath(entriesFiltersFor(readFinanceState(EXTRATO.slice(EXTRATO.indexOf("?"))))), "http://x").searchParams;
+    assert.equal(query.get("account_id"), ACCOUNT);
+    const from = parseOptionalFilterDate(query.get("from"))!; // o leitor do servidor
+    const to = parseOptionalFilterDate(query.get("to"))!;
+    const inside = (iso: string) => new Date(iso) >= from && new Date(iso) <= to;
+    for (const iso of ["2026-12-22T03:00:00.000Z", "2026-12-22T13:05:00.000Z", "2026-12-23T02:59:59.999Z"]) assert.ok(inside(iso), `${iso} é do dia 22`);
+    for (const iso of ["2026-12-22T02:59:59.999Z", "2026-12-23T03:00:00.000Z"]) assert.ok(!inside(iso), `${iso} é de outro dia`);
+  });
+
+  await t.test("acerto sem dinheiro: nem recibo, nem atalho, nem leitura", async () => {
+    const zero = ok({ data: { settledTotal: "0.00", settledCount: 1, estornoCount: 1, chargeIds: ["c-1"], replayed: false, settlement: null } });
+    const view = await settleFromPanel([...ALL, "financial_titles:read"], zero, preview({ kind: "reconciliation", amount: "0.00", chargeCount: 0, reversedDailyCount: 1 }));
+    assert.equal(links(view.container, PAGE_LINKS).length, 0);
+    assert.equal(button(view.container, /^\s*Abrir recibo$/), undefined);
+    await press(button(view.container, /^Fechar$/));
+    assert.equal(links(view.container, PAGE_LINKS).length, 0);
+    assert.deepEqual(receiptReads(), []);
+    await view.unmount();
+  });
+
+  await t.test("resposta sem conta ou com data ilegível: sem atalho, nunca um extrato errado", async () => {
+    for (const over of [{ accountId: undefined }, { paidAt: "ontem" }, { paidAt: undefined }]) {
+      const view = await settleFromPanel(ALL, settledWith(over));
+      assert.equal(links(view.container, /Ver no extrato/).length, 0);
+      await view.unmount();
+    }
+  });
 });

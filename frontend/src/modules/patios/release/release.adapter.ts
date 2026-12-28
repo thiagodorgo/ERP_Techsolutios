@@ -558,9 +558,17 @@ export function adaptSettleResult(response: unknown): SettleResult {
     chargeIds,
     titleId: readString(settlement, ["titleId", "title_id"]) ?? null,
     settlementId: readString(settlement, ["id"]) ?? null, // RECEIPT_OF_THIS_ACT
+    accountId: readString(settlement, ["accountId"]) ?? null,
+    paidOn: businessDay(readString(settlement, ["paidAt"])),
     amount: amount ?? null,
     replayed: record.replayed === true,
   };
+}
+
+/** O dia civil do instante no fuso do negócio ("2026-12-22"), o mesmo que o servidor usa. */
+function businessDay(instant: string | undefined): string | null {
+  const date = new Date(instant ?? "");
+  return Number.isNaN(date.getTime()) ? null : new Intl.DateTimeFormat("en-CA", { timeZone: RECEIPT_DEFAULT_TIMEZONE, year: "numeric", month: "2-digit", day: "2-digit" }).format(date);
 }
 
 /** O livro do processo soma mais do que entrou neste ato: houve pagamento antes, e ele tem rótulo próprio. */
