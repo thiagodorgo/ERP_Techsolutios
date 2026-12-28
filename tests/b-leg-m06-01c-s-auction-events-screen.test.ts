@@ -300,7 +300,10 @@ test("T-01c-S-02 legado sem tela: 403 nas 13 rotas e estado intacto; com tela (c
 });
 
 // T-01c-S-04 — matriz 32 papéis × 13 rotas contra o mapa aprovado: leitura 17, escrita 9, ninguém perde.
-test("T-01c-S-04 matriz 32x13: leituras 17, escritas 9, nenhuma regressão (PERDEM=0)", async () => {
+test("T-01c-S-04 matriz 32x13: leituras 17, escritas 9, nenhuma regressão (PERDEM=0)", async (t) => {
+  const original = env.AUCTION_INTERNAL_CONDUCT_ENABLED;
+  t.after(() => { env.AUCTION_INTERNAL_CONDUCT_ENABLED = original; });
+  env.AUCTION_INTERNAL_CONDUCT_ENABLED = true;
   const allRoles = Object.keys(ROLE_PERMISSIONS).sort();
   assert.equal(allRoles.length, 32);
 
