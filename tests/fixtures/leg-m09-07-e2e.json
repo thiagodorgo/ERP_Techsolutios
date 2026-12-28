@@ -1,0 +1,33 @@
+{
+  "atendimentoRows": [
+    { "at_id": 1, "at_empresa": 8, "at_data": "2026-01-15", "at_hora": "10:30", "at_aberto": "S", "at_autoridade": 8, "at_motorista": 1, "at_tipo_ocorrencia": "Sintetica", "at_endereco": "Rua Sintetica, 100", "at_motorista_latitude": "-23.5500", "at_motorista_longitude": "-46.6300", "at_motorista_latitude_atual": "-23.5600", "at_motorista_longitude_atual": "-46.6400", "at_km_ate_chegada": "12.5" },
+    { "at_id": 2, "at_empresa": 8, "at_data": "2026-01-16", "at_hora": "09:30", "at_aberto": "N", "at_autoridade": 8 }
+  ],
+  "atendimentoSeguradoraRows": [
+    { "at_id": 1, "at_empresa": 8, "at_data": "2026-01-15", "at_hora": "09:00", "at_status": "Em Aberto" },
+    { "at_id": 2, "at_empresa": 8, "at_data": "2026-01-16", "at_hora": "09:00", "at_status": "Encerrado" },
+    { "at_id": 3, "at_empresa": 8, "at_data": "2026-01-17", "at_hora": "09:00", "at_status": "Encerrado" }
+  ],
+  "autoridadeRows": [
+    { "au_id": 8, "au_empresa": 8, "au_descricao": "Agente sintetico", "au_uop": 5, "au_liberado": "S", "au_apagado": "N" }
+  ],
+  "departamentoRows": [
+    { "dt_id": 7, "dt_empresa": 8, "dt_descricao": "Departamento sintetico", "dt_apagado": "N" }
+  ],
+  "motoristaRows": [
+    { "mt_id": 1, "mt_empresa": 8, "mt_auto_socorro": 26, "mt_apagado": "N" }
+  ],
+  "userRows": [
+    { "us_id": 1, "us_motorista": 1 }
+  ],
+  "reboqueRows": [
+    { "rb_id": 1, "rb_empresa": 8, "rb_auto_socorro": 26, "rb_placa": "ABC1234", "rb_tipo": "Rampa", "rb_apagado": "N" }
+  ],
+  "veiculoRows": [
+    { "ve_id": 1, "ve_motivo_chamado": "Remocao sintetica", "ve_cid_origem": "Origem", "ve_cid_destino": "Destino", "ve_uf_origem": "SP", "ve_uf_destino": "PR" }
+  ],
+  "veiculoAutorizadoRows": [
+    { "va_id": 1, "va_empresa": 8, "va_placa_reboque": "ABC1234", "va_liberado_ate": "2026-02-01", "va_apagado": "N" }
+  ],
+  "testRows": [{ "te_id": 1 }]
+}
