@@ -417,7 +417,8 @@ test("B-LEG-M05-05 T-09 / T-REP-RESUMO-REPLAY: resumo íntegro fecha, uma linha 
     id: batchId, source_organization_map_version: null, checkpoint: { nextTableIndex: 27, marker: 42 },
     rows_read: 0n, rows_written: 0n, rows_held: 0n, rows_skipped_structure_only: 0n };
   const repository = {
-    findBatch: async () => ({ ...batch }),
+    findBatch: async () => ({ ...batch, target_yard_legacy_id: null, source_snapshot: "snapshot", extractor_version: "1",
+      transformer_version: "1", dictionary_version: "1", scope: "archive" }),
     projectM05Archive: async () => { batch = { ...batch, checkpoint: { ...batch.checkpoint, m05PayoutSummary: projectedSummary } }; },
     countOpenBlockingIssues: async () => 0,
     resumeBatch: async (_tenant: string, _batch: string, input: { checkpoint: typeof batch.checkpoint; state: string }) => {
