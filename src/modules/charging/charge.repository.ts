@@ -8,7 +8,7 @@ import type { InMemoryImpoundPaymentRepository } from "../impound-payments/impou
 import { InMemoryOnlineIngressStore } from "../impound-payments/impound-payment.online-money.js";
 import { createDefaultFinancialUnitOfWork } from "../financial-uow/index.js";
 import { entryCorrectedNotice } from "../impound/impound-billing-entry.js";
-import type { CanonicalValue, CustodyEventType } from "../impound/impound.types.js";
+import type { CanonicalValue, CustodyEventType, ProcessRegime } from "../impound/impound.types.js";
 import type { ImpoundRepository, InMemoryImpoundRepository, MemoryImpoundAuctionDep } from "../impound/impound.repository.js";
 import type { YardRepository } from "../yard/yard.repository.js";
 import type { DailyCap, DailyModel, ProfileScope } from "../jurisdiction/jurisdiction.types.js";
@@ -1040,7 +1040,9 @@ export class InMemoryChargeRepository implements ChargeRepository {
     const process = await this.impound.findProcessById(tenantId, processId);
     if (!process) return undefined;
     const key = `${tenantId}:${processId}`;
-    const regime = this.regimeByProcess.get(key) ?? this.captureRegime(key, await this.readMemoryProfile(tenantId, process.profileId));
+    const regime = process.regime
+      ? await this.readAccrualRegime(tenantId, process.profileId, process.regime)
+      : this.regimeByProcess.get(key) ?? this.captureRegime(key, await this.readAccrualRegime(tenantId, process.profileId));
     const branchId = process.yardId
       ? await getMemoryBranchRepositoryForTests().findYardBranchId(tenantId, process.yardId)
       : undefined;
@@ -1080,11 +1082,24 @@ export class InMemoryChargeRepository implements ChargeRepository {
     };
   }
 
-  private async readMemoryProfile(tenantId: string, profileId: string): Promise<StoredProfile> {
+  private async readAccrualRegime(tenantId: string, profileId: string, snapshot?: ProcessRegime): Promise<StoredProfile> {
     const fixture = this.profiles.get(`${tenantId}:${profileId}`);
+    if (snapshot) {
+      const dailyServiceCatalogId = snapshot.dailyServiceCatalogId
+        ?? (fixture ? fixture.dailyServiceCatalogId : (await this.findLiveProfile(tenantId, profileId))?.dailyServiceCatalogId);
+      return {
+        scope: snapshot.scope,
+        model: snapshot.dailyModel,
+        cap: snapshot.dailyCap,
+        dailyServiceCatalogId,
+        dailyDateMidnightRule: snapshot.dailyDateMidnightRule,
+        dailyDateOvernightRule: snapshot.dailyDateOvernightRule,
+        dailyFreeAllowance: snapshot.dailyFreeAllowance === undefined ? null : Number(snapshot.dailyFreeAllowance),
+        dailyItemCap: snapshot.dailyQuantityCap === undefined ? null : Number(snapshot.dailyQuantityCap),
+      };
+    }
     if (fixture) return fixture;
-    const { getMemoryJurisdictionRepositoryForTests } = await import("../jurisdiction/jurisdiction.service.js");
-    const profile = await getMemoryJurisdictionRepositoryForTests().findProfileById(tenantId, profileId);
+    const profile = await this.findLiveProfile(tenantId, profileId);
     if (!profile) return { scope: "PUBLIC_AGREEMENT", model: "ROLLING_24H", cap: "SIX_MONTHS" };
     const { getMemoryServiceCatalogRepositoryForTests } = await import("../service-catalog/service-catalog.service.js");
     const service = profile.dailyServiceCatalogId
@@ -1102,8 +1117,12 @@ export class InMemoryChargeRepository implements ChargeRepository {
     };
   }
 
-  // B-O6R-12 — a memória guarda o regime na PRIMEIRA leitura, como o gatilho do banco faz na abertura.
-  // Divergência declarada: aqui não há gatilho, então o retrato nasce no 1º acúmulo, não no INSERT.
+  private async findLiveProfile(tenantId: string, profileId: string) {
+    const { getMemoryJurisdictionRepositoryForTests } = await import("../jurisdiction/jurisdiction.service.js");
+    return getMemoryJurisdictionRepositoryForTests().findProfileById(tenantId, profileId);
+  }
+
+  // B-O6R-12 — quando o processo em memória não traz retrato, congela na primeira leitura.
   private captureRegime(key: string, profile: StoredProfile): StoredProfile {
     const captured = this.regimeByProcess.get(key);
     if (captured) return captured;
