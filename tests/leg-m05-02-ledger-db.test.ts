@@ -4,7 +4,8 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test, { after, before } from "node:test";
 import type { Prisma } from "@prisma/client";
-import { createPrismaClient } from "../src/database/pg-connection.js";
+import { Client } from "pg";
+import { createPrismaClient, withUtcSessionTimezone } from "../src/database/pg-connection.js";
 import { withTenantRls } from "../src/database/rls.js";
 import { RlsPrismaPayoutRepository } from "../src/modules/payouts/payout-store.prisma.js";
 import { calculatePayoutPlan } from "../src/modules/payouts/payout-allocation.engine.js";
@@ -17,10 +18,15 @@ const connectionString = process.env.DATABASE_URL;
 assert.ok(connectionString, "DATABASE_URL é obrigatória em backend-postgres");
 const admin = createPrismaClient(connectionString);
 const effectiveFrom = new Date("2025-01-01T00:00:00Z");
+const ruleBusinessAt = new Date("2026-06-01T00:00:00Z");
 let role: EphemeralRole | undefined;
+let roleConnectionString: string;
 
 before(async () => {
-  role = await createEphemeralRole(admin, connectionString);
+  role = await createEphemeralRole(admin, connectionString, (url) => {
+    roleConnectionString = url;
+    return createPrismaClient(url);
+  });
   const privileges = await role.client.$queryRaw<Array<{ rolsuper: boolean; rolbypassrls: boolean }>>`
     SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user
   `;
@@ -41,13 +47,22 @@ async function seedOrganization() {
   return admin.tenant.create({ data: { name: slug, slug } });
 }
 
-async function seedBase() {
+type SeedOptions = {
+  amount?: string;
+  invoice?: string;
+  municipal?: string;
+  yardActive?: boolean;
+  intentStatus?: string;
+  paidAmount?: string;
+};
+
+async function seedBase(options: SeedOptions = {}) {
   const { id: tenantId } = await seedOrganization();
   const { id: actorId } = await admin.user.create({
     data: { tenant_id: tenantId, name: "Operador", email: `${tenantId}@example.invalid` },
   });
   const { id: yardId } = await admin.yard.create({
-    data: { tenant_id: tenantId, name: "Pátio do teste", address: "Rua 1" },
+    data: { tenant_id: tenantId, name: "Pátio do teste", address: "Rua 1", active: options.yardActive ?? true },
   });
   const { id: jurisdictionId } = await admin.jurisdictionProfile.create({
     data: { tenant_id: tenantId, name: "Perfil", scope: "PUBLIC_AGREEMENT" },
@@ -64,15 +79,20 @@ async function seedBase() {
   const process = await createProcess();
   const createIntent = (processId: string) => admin.impoundPaymentIntent.create({
     data: {
-      tenant_id: tenantId, process_id: processId, amount: "100.00", methods: ["pix"],
+      tenant_id: tenantId, process_id: processId, amount: options.amount ?? "100.00", methods: ["pix"],
+      status: options.intentStatus ?? "pending", paid_amount: options.paidAmount ?? "0.00", created_at: ruleBusinessAt,
       payer_name: "Pagador sintético", payer_document: "00000000000", provider: "asaas",
       payment_connection_id: randomUUID(), expires_at: new Date("2030-01-01T00:00:00Z"), settled_charge_ids: [],
     },
   });
   const intent = await createIntent(process.id);
+  const tax = await admin.tenantPayoutSetting.create({ data: {
+    tenant_id: tenantId, invoice_tax_rate: options.invoice ?? "5", municipal_tax_rate: options.municipal ?? "2",
+    valid_from: effectiveFrom,
+  } });
   return {
     tenantId, yardId, actorId, chargeId: randomUUID(), intentId: intent.id, processId: process.id,
-    createProcess, createIntent,
+    createProcess, createIntent, tax,
   };
 }
 
@@ -86,21 +106,56 @@ function recipientData(base: Base, kind: string, yardId: string | null, displayN
 }
 
 type ChargeSnapshot = Partial<Pick<Prisma.PayoutChargeUncheckedCreateInput,
-  "profile_id" | "rule_id" | "fallback_recipient_id" | "yard_active" | "rule_business_at" | "rule_price_sheet_item_id" |
+  "profile_id" | "rule_id" | "yard_id" | "process_id" | "yard_active" | "rule_business_at" |
   "gateway_fee_amount" | "distributable_base_amount" | "service_due_amount" | "gross_amount" |
   "tax_invoice_amount" | "tax_municipal_amount" | "platform_margin_amount"
 >>;
 
+function chargeData(base: Base, snapshot: ChargeSnapshot): Prisma.PayoutChargeUncheckedCreateInput {
+  return {
+    id: base.chargeId, tenant_id: base.tenantId, intent_id: base.intentId, process_id: base.processId,
+    yard_id: base.yardId, service_due_amount: 100, platform_margin_amount: 0, gross_amount: 100,
+    gateway_fee_amount: 0, tax_invoice_amount: 5, tax_municipal_amount: 2,
+    distributable_base_amount: 93, yard_active: true, rule_business_at: ruleBusinessAt,
+    ...snapshot,
+  };
+}
+
 function createCharge(tx: Prisma.TransactionClient, base: Base, snapshot: ChargeSnapshot = {}) {
-  return tx.payoutCharge.create({
-    data: {
-      id: base.chargeId, tenant_id: base.tenantId, intent_id: base.intentId, process_id: base.processId,
-      yard_id: base.yardId, service_due_amount: 100, platform_margin_amount: 0, gross_amount: 100,
-      gateway_fee_amount: 0, tax_invoice_amount: 5, tax_municipal_amount: 2,
-      distributable_base_amount: 93, yard_active: true, rule_business_at: effectiveFrom,
-      ...snapshot,
-    },
-  });
+  return tx.payoutCharge.create({ data: chargeData(base, snapshot) });
+}
+
+function holdData(base: Base, recipientId: string | null, reason: string, amount: number) {
+  return { ...partKey(base), due_recipient_id: recipientId, reason, amount, remaining_amount: amount };
+}
+
+async function asTenantPg<T>(tenantId: string, work: (client: Client) => Promise<T>): Promise<T> {
+  const client = new Client({ connectionString: withUtcSessionTimezone(roleConnectionString) });
+  await client.connect();
+  try {
+    await client.query("BEGIN");
+    await client.query("SELECT set_config('app.current_tenant_id', $1, true)", [tenantId]);
+    const result = await work(client);
+    await client.query("COMMIT");
+    return result;
+  } finally {
+    // Closing the session also rolls back a transaction if a query failed.
+    await client.end();
+  }
+}
+
+function insertChargePg(client: Client, base: Base, snapshot: ChargeSnapshot) {
+  const data = chargeData(base, snapshot);
+  return client.query(
+    `INSERT INTO payout_charges
+       (id, tenant_id, intent_id, process_id, yard_id, service_due_amount, platform_margin_amount,
+        gross_amount, gateway_fee_amount, tax_invoice_amount, tax_municipal_amount,
+        distributable_base_amount, yard_active, rule_business_at)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
+    [data.id, data.tenant_id, data.intent_id, data.process_id, data.yard_id, data.service_due_amount,
+      data.platform_margin_amount, data.gross_amount, data.gateway_fee_amount, data.tax_invoice_amount,
+      data.tax_municipal_amount, data.distributable_base_amount, data.yard_active, data.rule_business_at],
+  );
 }
 
 function partKey(base: Base) {
@@ -155,7 +210,8 @@ test("T-07 · cabeça que não fecha é aceita no INSERT e recusada no COMMIT", 
   let reachedCommit = false;
   await assert.rejects(asTenant(base.tenantId, async (tx) => {
     await createCharge(tx, base);
-    await tx.payoutAllocation.create({ data: residual(base, organization.id, 99) });
+    await tx.payoutAllocation.create({ data: residual(base, organization.id, 6) });
+    await tx.payoutHold.create({ data: holdData(base, null, "NO_RULE", 93) });
     reachedCommit = true;
   }), /payout_charge_unbalanced/);
   assert.equal(reachedCommit, true);
@@ -225,13 +281,12 @@ test("T-09 · papel de aplicação lê zero linhas de outra organização e tem 
   const base = await seedBase();
   const other = await seedOrganization();
   const org = await admin.payoutRecipient.create({ data: recipientData(base, "ORGANIZATION", null) });
-  const yard = await admin.payoutRecipient.create({ data: recipientData(base, "YARD", base.yardId) });
   const platform = await admin.payoutRecipient.create({ data: recipientData(base, "PLATFORM", null) });
   await asTenant(base.tenantId, async (tx) => {
-    await createCharge(tx, base, { fallback_recipient_id: yard.id });
+    await createCharge(tx, base);
     await tx.payoutAllocation.create({ data: residual(base, org.id, 7) });
     await tx.payoutHold.create({
-      data: { ...partKey(base), due_recipient_id: yard.id, reason: "NO_RULE", amount: 93, remaining_amount: 93 },
+      data: { ...partKey(base), due_recipient_id: null, reason: "NO_RULE", amount: 93, remaining_amount: 93 },
     });
   });
   const counts = (tenantId: string) => asTenant(tenantId, async (tx) => [
@@ -297,9 +352,9 @@ test("T-23-db · FK composta rejeita intenção de outro processo da mesma organ
       definition: "FOREIGN KEY (tenant_id, intent_id, process_id) REFERENCES impound_payment_intents(tenant_id, id, process_id) ON DELETE RESTRICT",
     },
   ]);
-  await assert.rejects(asTenant(base.tenantId, (tx) =>
-    createCharge(tx, { ...base, processId: anotherProcess.id }),
-  ), /payout_charges_intent_process_fkey/);
+  await assert.rejects(asTenantPg(base.tenantId, (client) =>
+    insertChargePg(client, base, { process_id: anotherProcess.id }),
+  ), { code: "23514", message: "payout_charge_fact_incoherent", detail: "process_id" });
   assert.equal(await admin.payoutCharge.count({ where: { id: base.chargeId } }), 0);
 });
 
@@ -375,7 +430,7 @@ test("G1 · COMMIT recusa R$ 10 desviados dos sócios com o total global intacto
 });
 
 test("G1 · perfil com todos os valores em reserva confere cada sócio até o centavo", async () => {
-  const base = await seedBase();
+  const base = await seedBase({ yardActive: false });
   const { profile, rule, shares } = await seedProfile(base, 0);
   const org = await admin.payoutRecipient.create({ data: recipientData(base, "ORGANIZATION", null) });
   const other = await admin.payoutRecipient.create({ data: recipientData(base, "YARD", base.yardId, "Outro") });
@@ -408,28 +463,74 @@ async function expectCommitRejection(
   assert.equal(await admin.payoutCharge.count({ where: { id: base.chargeId } }), 0);
 }
 
+async function seedEligibleRecipient(base: Base, name: string) {
+  return admin.payoutRecipient.create({ data: {
+    ...recipientData(base, "YARD", base.yardId, name),
+    status: "ACTIVE", payment_account_ref: accountRef, account_confirmed_at: effectiveFrom,
+  } });
+}
+
 for (const yardActive of [true, false]) {
-  test(`G1 · sem regra, reserva usa o recebedor congelado com pátio ${yardActive ? "ativo" : "inativo"}`, async () => {
-    const base = await seedBase();
+  test(`T-E5 · sem regra, reserva integral sem destinatário com pátio ${yardActive ? "ativo" : "inativo"}`, async () => {
+    const base = await seedBase({ yardActive });
     const org = await admin.payoutRecipient.create({ data: recipientData(base, "ORGANIZATION", null) });
-    const due = await admin.payoutRecipient.create({ data: recipientData(base, "YARD", base.yardId, "Beneficiário") });
-    const other = await admin.payoutRecipient.create({ data: recipientData(base, "YARD", base.yardId, "Outro") });
-    const reserve = (recipientId: string) => async (tx: Prisma.TransactionClient) => {
-      await createCharge(tx, base, { fallback_recipient_id: due.id, yard_active: yardActive });
+    const first = await seedEligibleRecipient(base, "Primeiro recebedor");
+    const second = await seedEligibleRecipient(base, "Segundo recebedor");
+    const reason = yardActive ? "NO_RULE" : "YARD_INACTIVE";
+    const reserve = (recipientId: string | null, amount = 93) => async (tx: Prisma.TransactionClient) => {
+      await createCharge(tx, base, { yard_active: yardActive });
       await tx.payoutAllocation.create({ data: residual(base, org.id, 7) });
-      await tx.payoutHold.create({ data: {
-        ...partKey(base), due_recipient_id: recipientId, reason: yardActive ? "NO_RULE" : "YARD_INACTIVE",
-        amount: 93, remaining_amount: 93,
-      } });
+      await tx.payoutHold.create({ data: holdData(base, recipientId, reason, amount) });
     };
-    await expectCommitRejection(base, reserve(other.id));
-    await asTenant(base.tenantId, reserve(due.id));
+    for (const recipient of [first, second]) {
+      await expectCommitRejection(base, reserve(recipient.id));
+    }
+    // The designation check must run first, even when the total also differs (ME7).
+    await expectCommitRejection(base, reserve(first.id, 92));
+
+    await assert.rejects(asTenant(base.tenantId, async (tx) => {
+      await createCharge(tx, base, { yard_active: yardActive });
+      await tx.payoutAllocation.create({ data: residual(base, org.id, 7) });
+      await tx.$executeRaw`
+        INSERT INTO payout_holds (tenant_id, charge_id, intent_id, process_id, reason, amount, remaining_amount)
+        VALUES
+          (${base.tenantId}::uuid, ${base.chargeId}::uuid, ${base.intentId}::uuid, ${base.processId}::uuid, ${reason}, 40, 40),
+          (${base.tenantId}::uuid, ${base.chargeId}::uuid, ${base.intentId}::uuid, ${base.processId}::uuid, ${reason}, 53, 53)
+      `;
+    }), /payout_holds_tenant_charge_undesignated_key/);
+
+    await asTenant(base.tenantId, reserve(null));
+    const holds = await admin.payoutHold.findMany({ where: partKey(base) });
+    assert.deepEqual(holds.map((hold) => [
+      hold.due_recipient_id, hold.reason, hold.amount.toNumber(), hold.remaining_amount.toNumber(),
+    ]), [[null, reason, 93, 93]]);
   });
 }
 
+test("T-E5 · perfil com regra exige recebedor em toda reserva", async () => {
+  const base = await seedBase();
+  const { profile, rule, shares } = await seedProfile(base, 0);
+  const org = await admin.payoutRecipient.create({ data: recipientData(base, "ORGANIZATION", null) });
+  const reserve = (firstRecipientId: string | null, firstAmount = 46.5) => async (tx: Prisma.TransactionClient) => {
+    await createCharge(tx, base, { profile_id: profile.id, rule_id: rule.id });
+    await tx.payoutAllocation.create({ data: residual(base, org.id, 7) });
+    const amounts = [firstAmount, 27.9, 18.6];
+    await tx.payoutHold.createMany({ data: shares.map((share, index) => holdData(
+      base, index === 0 ? firstRecipientId : share.recipient_id, "PENDING_ACCOUNT", amounts[index]!,
+    )) });
+  };
+  await expectCommitRejection(base, reserve(null));
+  // A second invalid total distinguishes the explicit guard from the later per-share balance check (ME6).
+  await expectCommitRejection(base, reserve(null, 46.49));
+  await asTenant(base.tenantId, reserve(shares[0]!.recipient_id));
+  const holds = await admin.payoutHold.findMany({ where: partKey(base) });
+  assert.deepEqual(holds.map(({ due_recipient_id }) => due_recipient_id).sort(),
+    shares.map(({ recipient_id }) => recipient_id).sort());
+});
+
 for (const path of ["RULE", "PENDING_ACCOUNT", "YARD_INACTIVE"] as const) {
   test(`G1 · regra direta mantém o recebedor da regra em ${path}`, async () => {
-    const base = await seedBase();
+    const base = await seedBase({ yardActive: path !== "YARD_INACTIVE" });
     const org = await admin.payoutRecipient.create({ data: recipientData(base, "ORGANIZATION", null) });
     const due = await admin.payoutRecipient.create({ data: {
       ...recipientData(base, "YARD", base.yardId, "Beneficiário"),
@@ -494,23 +595,19 @@ test("G1 · perfil misto valida os destinos no COMMIT e o saldo de cada sócio",
   await asTenant(base.tenantId, write(partnerA.recipient_id, partnerB.recipient_id));
 });
 
-test("G1 · base zero fecha sem gravar a reserva NO_RULE de zero", async () => {
-  const base = await seedBase();
+test("T-E8 · base zero por imposto de 100% fecha sem gravar reserva de zero", async () => {
+  const base = await seedBase({ invoice: "100", municipal: "0" });
   const org = await admin.payoutRecipient.create({ data: recipientData(base, "ORGANIZATION", null) });
-  const due = await admin.payoutRecipient.create({ data: recipientData(base, "YARD", base.yardId) });
   const plan = calculatePayoutPlan({
-    rule: null, yardActive: true, dueRecipientId: due.id, profileShares: [],
-    serviceDueCents: 10000n, gatewayFeeCents: 9300n, invoiceRate: "5", municipalRate: "2", platformMarginRate: "0",
+    rule: null, yardActive: true, profileShares: [],
+    serviceDueCents: 10000n, gatewayFeeCents: 0n, invoiceRate: "100", municipalRate: "0", platformMarginRate: "0",
   });
   assert.deepEqual(plan.holds.map(({ reason, amountCents }) => [reason, amountCents]), [["NO_RULE", 0n]]);
-  await asTenant(base.tenantId, async (tx) => {
-    await createCharge(tx, base, { gateway_fee_amount: 93, distributable_base_amount: 0 });
-    await tx.payoutAllocation.create({ data: residual(base, org.id, 7) });
-  });
+  await asTenant(base.tenantId, (tx) => writeMotorPlan(tx, base, org.id, {}, plan));
   assert.equal(await admin.payoutHold.count({ where: partKey(base) }), 0);
-  await assert.rejects(asTenant(base.tenantId, (tx) => tx.payoutHold.create({ data: {
-    ...partKey(base), due_recipient_id: due.id, reason: "NO_RULE", amount: 0, remaining_amount: 0,
-  } })), /payout_holds_amount_check/);
+  await assert.rejects(asTenant(base.tenantId, (tx) => tx.payoutHold.create({
+    data: holdData(base, null, "NO_RULE", 0),
+  })), /payout_holds_amount_check/);
 });
 
 const accountRef = "fixture-motor-direta";
@@ -522,6 +619,7 @@ async function writeMotorPlan(
   organizationId: string,
   snapshot: ChargeSnapshot,
   plan: PayoutPlan,
+  platformId?: string,
 ) {
   await createCharge(tx, base, {
     ...snapshot,
@@ -533,14 +631,16 @@ async function writeMotorPlan(
     tax_municipal_amount: centavos(plan.municipalTaxCents),
     distributable_base_amount: centavos(plan.distributableBaseCents),
   });
-  await tx.payoutAllocation.createMany({ data: plan.allocations.map((part) => ({
-    ...partKey(base), kind: part.kind,
-    recipient_id: part.recipientId ?? organizationId,
-    payment_account_ref: part.paymentAccountRef,
-    amount: centavos(part.amountCents),
-    rate: part.rate, rule_id: part.ruleId, rule_version: part.ruleVersion,
-    profile_id: part.profileId, profile_version: part.profileVersion,
-  })) });
+  await tx.payoutAllocation.createMany({ data: plan.allocations.map((part) => {
+    const recipientId = part.kind === "PLATFORM_MARGIN" ? platformId : part.recipientId ?? organizationId;
+    assert.ok(recipientId, `Recebedor da parte ${part.kind}`);
+    return {
+      ...partKey(base), kind: part.kind, recipient_id: recipientId,
+      payment_account_ref: part.paymentAccountRef, amount: centavos(part.amountCents),
+      rate: part.rate, rule_id: part.ruleId, rule_version: part.ruleVersion,
+      profile_id: part.profileId, profile_version: part.profileVersion,
+    };
+  }) });
   const positiveHolds = plan.holds.filter((hold) => hold.amountCents > 0n);
   if (positiveHolds.length > 0) {
     await tx.payoutHold.createMany({ data: positiveHolds.map((hold) => ({
@@ -550,6 +650,179 @@ async function writeMotorPlan(
   }
 }
 
+async function assertStoredMotorPlan(
+  base: Base, organizationId: string, plan: PayoutPlan, basis?: string, platformId?: string,
+) {
+  const [parts, holds] = await asTenant(base.tenantId, async (tx) => [
+    await tx.payoutAllocation.findMany({ where: partKey(base) }),
+    await tx.payoutHold.findMany({ where: partKey(base) }),
+  ] as const);
+  assert.deepEqual(
+    parts.map((row) => [row.kind, row.recipient_id, row.amount.toNumber(), row.payment_account_ref]).sort(),
+    plan.allocations.map((part) => [
+      part.kind, part.kind === "PLATFORM_MARGIN" ? platformId : part.recipientId ?? organizationId,
+      centavos(part.amountCents), part.paymentAccountRef ?? null,
+    ]).sort(),
+  );
+  assert.deepEqual(
+    holds.map((row) => [row.due_recipient_id, row.reason, row.amount.toNumber(), row.remaining_amount.toNumber()]).sort(),
+    plan.holds.filter(({ amountCents }) => amountCents > 0n).map((hold) => [
+      hold.dueRecipientId, hold.reason, centavos(hold.amountCents), centavos(hold.remainingCents),
+    ]).sort(),
+  );
+  if (basis) {
+    assert.deepEqual(parts.map(({ basis_reason }) => basis_reason), plan.allocations.map(() => basis));
+    assert.deepEqual(holds.map(({ basis_reason }) => basis_reason), plan.holds.map(() => basis));
+  }
+}
+
+function seedMargin(base: Base, percentage: string, approved = true) {
+  return admin.payoutPlatformMarginRule.create({ data: {
+    tenant_id: base.tenantId, version: approved ? 1 : 2, percentage, status: "ACTIVE",
+    effective_from: effectiveFrom, reason: "Margem do teste",
+    contract_approved_at: approved ? effectiveFrom : null, contract_approved_by: approved ? base.actorId : null,
+    created_by: base.actorId, updated_by: base.actorId,
+  } });
+}
+
+type SourceFactCase = {
+  field: keyof ChargeSnapshot;
+  yardActive?: boolean;
+  prepare: (base: Base) => Promise<ChargeSnapshot>;
+};
+
+const sourceFactCases: SourceFactCase[] = [
+  { field: "process_id", prepare: async (base) => ({ process_id: (await base.createProcess("ABC1D24")).id }) },
+  { field: "yard_id", prepare: async (base) => ({
+    yard_id: (await admin.yard.create({ data: { tenant_id: base.tenantId, name: "Outro pátio", address: "Rua 2" } })).id,
+  }) },
+  { field: "service_due_amount", prepare: async () => ({ service_due_amount: 101 }) },
+  { field: "rule_business_at", prepare: async () => ({ rule_business_at: new Date(ruleBusinessAt.getTime() + 1) }) },
+  { field: "yard_active", yardActive: false, prepare: async () => ({ yard_active: true }) },
+  { field: "yard_active", yardActive: true, prepare: async () => ({ yard_active: false }) },
+  { field: "tax_invoice_amount", prepare: async () => ({ tax_invoice_amount: 6 }) },
+  { field: "tax_municipal_amount", prepare: async (base) => {
+    await admin.yardPayoutTaxSetting.create({ data: {
+      tenant_id: base.tenantId, yard_id: base.yardId, municipal_tax_rate: 3, valid_from: ruleBusinessAt,
+    } });
+    return { tax_municipal_amount: 2 }; // Tenant rate is 2%, but the yard's inclusive start selects 3%.
+  } },
+  { field: "platform_margin_amount", prepare: async (base) => {
+    await seedMargin(base, "3");
+    return { platform_margin_amount: 0 };
+  } },
+];
+
+for (const { field, yardActive, prepare } of sourceFactCases) {
+  const direction = yardActive === undefined ? "" : ` (fonte ${yardActive})`;
+  test(`T-E4 · INSERT recusa divergência em ${field}${direction} com DETAIL da coluna`, async () => {
+    const base = await seedBase({ yardActive });
+    const org = await admin.payoutRecipient.create({ data: recipientData(base, "ORGANIZATION", null) });
+    const changed = await prepare(base);
+    const serviceDue = Number(changed.service_due_amount ?? 100);
+    const margin = Number(changed.platform_margin_amount ?? 0);
+    const invoiceTax = Number(changed.tax_invoice_amount ?? 5);
+    const municipalTax = Number(changed.tax_municipal_amount ?? 2);
+    const baseAmount = serviceDue - invoiceTax - municipalTax;
+    await assert.rejects(asTenantPg(base.tenantId, async (client) => {
+      await insertChargePg(client, base, {
+        yard_active: yardActive ?? true, ...changed,
+        gross_amount: serviceDue + margin, distributable_base_amount: baseAmount,
+      });
+      // Keep post-INSERT totals valid if the fact comparison is removed.
+      await client.query(
+        `INSERT INTO payout_allocations (tenant_id, charge_id, intent_id, process_id, kind, recipient_id, amount)
+         VALUES ($1, $2, $3, $4, 'RESIDUAL', $5, $6)`,
+        [base.tenantId, base.chargeId, base.intentId, base.processId, org.id, invoiceTax + municipalTax],
+      );
+      await client.query(
+        `INSERT INTO payout_holds (tenant_id, charge_id, intent_id, process_id, reason, amount, remaining_amount)
+         VALUES ($1, $2, $3, $4, $5, $6, $6)`,
+        [base.tenantId, base.chargeId, base.intentId, base.processId,
+          (changed.yard_active ?? yardActive ?? true) ? "NO_RULE" : "YARD_INACTIVE", baseAmount],
+      );
+    }), { code: "23514", message: "payout_charge_fact_incoherent", detail: field });
+    assert.equal(await admin.payoutCharge.count({ where: { id: base.chargeId } }), 0);
+  });
+}
+
+test("T-E7 · livro conserva os fatos após alteração de pátio, tributos, margem e conta", async () => {
+  const base = await seedBase();
+  const org = await admin.payoutRecipient.create({ data: recipientData(base, "ORGANIZATION", null) });
+  const platform = await admin.payoutRecipient.create({ data: recipientData(base, "PLATFORM", null) });
+  const partner = await seedEligibleRecipient(base, "Parceiro");
+  const margin = await seedMargin(base, "3");
+  const yardTax = await admin.yardPayoutTaxSetting.create({ data: {
+    tenant_id: base.tenantId, yard_id: base.yardId, municipal_tax_rate: 4, valid_from: effectiveFrom,
+  } });
+  const rule = await admin.payoutRule.create({ data: {
+    tenant_id: base.tenantId, yard_id: base.yardId, scope: "YARD", recipient_id: partner.id, percentage: 80,
+    status: "ACTIVE", version: 1, reason: "Fixture de histórico", confirmed_at: effectiveFrom,
+    confirmed_by: base.actorId, effective_from: effectiveFrom, created_by: base.actorId, updated_by: base.actorId,
+  } });
+  const plan = calculatePayoutPlan({
+    serviceDueCents: 10000n, gatewayFeeCents: 0n, invoiceRate: "5", municipalRate: "4", platformMarginRate: "3",
+    yardActive: true, profileShares: [],
+    rule: { kind: "DIRECT", id: rule.id, version: rule.version, recipientId: partner.id, percentage: "80",
+      recipient: { status: "ACTIVE", accountConfirmed: true, paymentAccountRef: accountRef } },
+  });
+  await asTenant(base.tenantId, (tx) => writeMotorPlan(tx, base, org.id, { rule_id: rule.id }, plan, platform.id));
+  const readCharge = () => asTenant(base.tenantId, (tx) => tx.payoutCharge.findUniqueOrThrow({
+    where: { id: base.chargeId },
+    select: {
+      yard_active: true, rule_business_at: true, tax_invoice_amount: true, tax_municipal_amount: true,
+      platform_margin_amount: true, rule_snapshot: true, rule_accounts: true, status: true,
+    },
+  }));
+  const before = await readCharge();
+  await admin.$transaction(async (tx) => {
+    await tx.yard.update({ where: { id: base.yardId }, data: { active: false } });
+    await tx.tenantPayoutSetting.update({ where: { id: base.tax.id }, data: { valid_to: ruleBusinessAt } });
+    await tx.yardPayoutTaxSetting.update({ where: { id: yardTax.id }, data: { valid_to: ruleBusinessAt } });
+    await tx.payoutPlatformMarginRule.update({
+      where: { tenant_id_id: { tenant_id: base.tenantId, id: margin.id } },
+      data: { status: "ARCHIVED", effective_to: ruleBusinessAt },
+    });
+    await tx.payoutRecipient.update({ where: { id: partner.id }, data: {
+      status: "PENDING_ACCOUNT", payment_account_ref: null, account_confirmed_at: null,
+    } });
+  });
+  await asTenant(base.tenantId, (tx) => tx.payoutCharge.update({
+    where: { id: base.chargeId }, data: { status: "SENT" },
+  }));
+  assert.equal(before.status, "CALCULATED");
+  assert.deepEqual(await readCharge(), { ...before, status: "SENT" });
+  await assertStoredMotorPlan(base, org.id, plan, undefined, platform.id);
+});
+
+test("T-E8 · margem positiva aprovada é arredondada e ignora margem zero sem aprovação", async () => {
+  const base = await seedBase();
+  const org = await admin.payoutRecipient.create({ data: recipientData(base, "ORGANIZATION", null) });
+  const platform = await admin.payoutRecipient.create({ data: recipientData(base, "PLATFORM", null) });
+  await seedMargin(base, "2.345");
+  await seedMargin(base, "0", false);
+  const plan = calculatePayoutPlan({
+    serviceDueCents: 10000n, gatewayFeeCents: 0n, invoiceRate: "5", municipalRate: "2", platformMarginRate: "2.345",
+    yardActive: true, profileShares: [], rule: null,
+  });
+  assert.equal(plan.platformMarginCents, 235n);
+  await asTenant(base.tenantId, (tx) => writeMotorPlan(tx, base, org.id, {}, plan, platform.id));
+  await assertStoredMotorPlan(base, org.id, plan, undefined, platform.id);
+});
+
+for (const [name, options] of [
+  ["cancelada", { intentStatus: "cancelled" }],
+  ["pendente com valor pago", { paidAmount: "1.00" }],
+] as const) {
+  test(`T-E9 · INSERT recusa intenção ${name}`, async () => {
+    const base = await seedBase(options);
+    await assert.rejects(asTenantPg(base.tenantId, (client) => insertChargePg(client, base, {})), {
+      code: "23514", message: "payout_intent_not_reservable",
+    });
+    assert.equal(await admin.payoutCharge.count({ where: { id: base.chargeId } }), 0);
+  });
+}
+
 for (const scenario of [
   { name: "apta", status: "ACTIVE", ref: accountRef, ruleRate: "100", invoice: "5", municipal: "2", due: 10000n, basis: "ELIGIBLE" },
   { name: "inapta", status: "INACTIVE", ref: accountRef, ruleRate: "80", invoice: "5", municipal: "2", due: 10000n, basis: "ACCOUNT_INACTIVE" },
@@ -557,10 +830,15 @@ for (const scenario of [
   { name: "sem regra", status: "ACTIVE", ref: accountRef, ruleRate: null, invoice: "5", municipal: "2", due: 10000n, basis: "NO_RULE" },
   { name: "regra parcial", status: "ACTIVE", ref: accountRef, ruleRate: "80", invoice: "5", municipal: "2", due: 10000n, basis: "ELIGIBLE" },
   { name: "tributo zero", status: "ACTIVE", ref: accountRef, ruleRate: "0", invoice: "0", municipal: "0", due: 10000n, basis: "ELIGIBLE" },
+  { name: "pátio inativo", status: "ACTIVE", ref: accountRef, ruleRate: "80", invoice: "5", municipal: "2", due: 10000n,
+    basis: "YARD_INACTIVE", yardActive: false },
   { name: "serviço líquido após ADJUSTMENT", status: "ACTIVE", ref: accountRef, ruleRate: "80", invoice: "5", municipal: "2", due: 9000n, basis: "ELIGIBLE" },
 ] as const) {
-  test(`G1 07:18 · o livro reproduz o motor com ${scenario.name} e recusa a alternativa`, async () => {
-    const base = await seedBase();
+  test(`T-E8 · o livro reproduz o motor com ${scenario.name} e recusa a alternativa`, async () => {
+    const yardActive = !("yardActive" in scenario);
+    const base = await seedBase({
+      amount: centavos(scenario.due).toFixed(2), invoice: scenario.invoice, municipal: scenario.municipal, yardActive,
+    });
     const org = await admin.payoutRecipient.create({ data: recipientData(base, "ORGANIZATION", null) });
     const due = await admin.payoutRecipient.create({ data: {
       ...recipientData(base, "YARD", base.yardId, "Beneficiário"),
@@ -580,25 +858,23 @@ for (const scenario of [
     }
     const input: PayoutCalculationInput = {
       serviceDueCents: scenario.due, gatewayFeeCents: 0n, platformMarginRate: "0",
-      invoiceRate: scenario.invoice, municipalRate: scenario.municipal, yardActive: true,
-      dueRecipientId: due.id, profileShares: [],
+      invoiceRate: scenario.invoice, municipalRate: scenario.municipal, yardActive,
+      profileShares: [],
       rule: rule && { kind: "DIRECT", id: rule.id, version: rule.version, recipientId: due.id,
         percentage: scenario.ruleRate!, recipient: { status: scenario.status,
           accountConfirmed: scenario.ref !== null, paymentAccountRef: scenario.ref ?? undefined } },
     };
     const plan = calculatePayoutPlan(input);
-    const snapshot = rule ? { rule_id: rule.id } : { fallback_recipient_id: due.id };
+    const snapshot = { rule_id: rule?.id, yard_active: yardActive };
     const write = (candidate: PayoutPlan) => (tx: Prisma.TransactionClient) => writeMotorPlan(tx, base, org.id, snapshot, candidate);
     const paid = plan.allocations.find(({ kind }) => kind === "RULE");
     if (paid) {
-      for (const [reference, error] of [
-        [undefined, /payout_allocations_kind_coherence_check/],
-        ["outra-conta", /payout_rule_account_incoherent/],
-      ] as const) {
-        const wrongAccount = { ...plan, allocations: plan.allocations.map((part) =>
-          part.kind === "RULE" ? { ...part, paymentAccountRef: reference } : part) };
-        await assert.rejects(asTenant(base.tenantId, write(wrongAccount)), error);
-      }
+      const withAccount = (paymentAccountRef: string | undefined): PayoutPlan => ({
+        ...plan, allocations: plan.allocations.map((part) =>
+          part.kind === "RULE" ? { ...part, paymentAccountRef } : part),
+      });
+      await assert.rejects(asTenant(base.tenantId, write(withAccount(undefined))), /payout_allocations_kind_coherence_check/);
+      await expectCommitRejection(base, write(withAccount("outra-conta")), /payout_rule_account_incoherent/);
       const missingRule: PayoutPlan = {
         ...plan, allocations: [{ kind: "RESIDUAL", status: "CALCULATED", amountCents: scenario.due }],
         holds: [],
@@ -613,10 +889,11 @@ for (const scenario of [
       await expectCommitRejection(base, write(heldInstead), /payout_charge_base_unbalanced|payout_rule_account_incoherent/);
     } else if (input.rule?.kind === "DIRECT") {
       // Use the motor's payable shape while the authoritative account remains ineligible.
-      const fabricated = calculatePayoutPlan({ ...input, rule: { ...input.rule, recipient: {
+      const fabricated = calculatePayoutPlan({ ...input, yardActive: true, rule: { ...input.rule, recipient: {
         status: "ACTIVE", accountConfirmed: true, paymentAccountRef: accountRef,
       } } });
-      await expectCommitRejection(base, write(fabricated), /payout_charge_base_unbalanced/);
+      await expectCommitRejection(base, write(fabricated),
+        yardActive ? /payout_charge_base_unbalanced/ : /inactive_yard_has_rule/);
       await expectCommitRejection(base, write({
         ...plan, holds: [], allocations: [{ kind: "RESIDUAL", status: "CALCULATED", amountCents: scenario.due }],
       }), /payout_charge_base_unbalanced/);
@@ -635,32 +912,17 @@ for (const scenario of [
       }), /payout_allocations_kind_coherence_check/);
     }
     await asTenant(base.tenantId, write(plan));
-    const parts = await asTenant(base.tenantId, (tx) => tx.payoutAllocation.findMany({ where: partKey(base) }));
-    assert.deepEqual(parts.map(({ basis_reason }) => basis_reason), plan.allocations.map(() => scenario.basis));
-    const holds = await asTenant(base.tenantId, (tx) => tx.payoutHold.findMany({ where: partKey(base) }));
-    assert.deepEqual(holds.map(({ basis_reason }) => basis_reason), plan.holds.map(() => scenario.basis));
-    if (paid) {
-      await admin.payoutRecipient.update({ where: { id: due.id }, data: {
-        status: "PENDING_ACCOUNT", payment_account_ref: null, account_confirmed_at: null,
-      } });
-      await asTenant(base.tenantId, (tx) => tx.payoutCharge.update({
-        where: { id: base.chargeId }, data: { status: "SENT" },
-      }));
-      const frozen = await asTenant(base.tenantId, (tx) => tx.payoutCharge.findUniqueOrThrow({ where: { id: base.chargeId } }));
-      const accounts = frozen.rule_accounts as Record<string, { reason: string; paymentAccountRef: string }>;
-      assert.equal(accounts[due.id]?.reason, "ELIGIBLE");
-      assert.equal(accounts[due.id]?.paymentAccountRef, accountRef);
-    }
+    await assertStoredMotorPlan(base, org.id, plan, scenario.basis);
   });
 }
 
-test("G1 07:18 · o perfil misto paga só o sócio apto e conserva o motivo de cada reserva", async () => {
+test("T-E8 · o perfil misto paga só o sócio apto e conserva o motivo de cada reserva", async () => {
   const base = await seedBase();
   const org = await admin.payoutRecipient.create({ data: recipientData(base, "ORGANIZATION", null) });
   const { rule, profile, shares } = await seedProfile(base);
   const input: PayoutCalculationInput = {
     serviceDueCents: 10000n, gatewayFeeCents: 0n, platformMarginRate: "0", invoiceRate: "5",
-    municipalRate: "2", yardActive: true, dueRecipientId: shares[0]!.recipient_id,
+    municipalRate: "2", yardActive: true,
     rule: { kind: "PROFILE", id: rule.id, version: rule.version, profileId: profile.id, profileVersion: profile.version },
     profileShares: shares.map((share, index) => ({
       recipientId: share.recipient_id, percentage: String(share.percentage),
@@ -688,6 +950,7 @@ test("G1 07:18 · o perfil misto paga só o sócio apto e conserva o motivo de c
   });
   await expectCommitRejection(base, write(allHeld), /payout_hold_account_eligible/);
   await asTenant(base.tenantId, write(plan));
+  await assertStoredMotorPlan(base, org.id, plan);
 
   const stored = await asTenant(base.tenantId, async (tx) => [
     await tx.payoutAllocation.findMany({ where: partKey(base), orderBy: { kind: "asc" } }),
@@ -698,13 +961,12 @@ test("G1 07:18 · o perfil misto paga só o sócio apto e conserva o motivo de c
   assert.deepEqual(stored[1].map(({ basis_reason }) => basis_reason), ["MISSING_ACCOUNT", "MISSING_ACCOUNT"]);
 });
 
-const ruleBusinessAt = new Date("2026-06-01T00:00:00Z");
 const beforeBusinessAt = new Date(ruleBusinessAt.getTime() - 1);
 const afterBusinessAt = new Date(ruleBusinessAt.getTime() + 1);
 
 const selectionScenarios: readonly {
   name: string; accepted: boolean; archived?: boolean; start?: Date; end?: Date; otherYard?: boolean;
-  scope?: "YARD_ITEM"; item?: "match" | "other"; competingItem?: boolean;
+  scope?: "YARD_ITEM"; competingItem?: boolean;
 }[] = [
   { name: "ACTIVE no início inclusivo", accepted: true },
   { name: "ACTIVE um milissegundo antes do fim", end: afterBusinessAt, accepted: true },
@@ -712,16 +974,14 @@ const selectionScenarios: readonly {
   { name: "início um milissegundo após a cobrança", start: afterBusinessAt, accepted: false },
   { name: "fim igual ao instante da cobrança", start: beforeBusinessAt, end: ruleBusinessAt, accepted: false },
   { name: "pátio diferente", otherYard: true, accepted: false },
-  { name: "item verificado", scope: "YARD_ITEM", item: "match", accepted: true },
-  { name: "item diferente", scope: "YARD_ITEM", item: "other", accepted: false },
-  { name: "item não informado", scope: "YARD_ITEM", accepted: false },
-  { name: "item vence regra do pátio", competingItem: true, item: "match", accepted: false },
+  { name: "YARD_ITEM ativa sem regra do pátio", scope: "YARD_ITEM", accepted: false },
+  { name: "YARD_ITEM ativa junto da regra do pátio", competingItem: true, accepted: true },
 ];
 for (const scenario of selectionScenarios) {
-  test(`G1 07:38 · SQL e resolvedor concordam em ${scenario.name}`, async () => {
+  const testId = scenario.scope === "YARD_ITEM" || scenario.competingItem ? "T-E6" : "G1 07:38";
+  test(`${testId} · SQL e resolvedor concordam em ${scenario.name}`, async () => {
     const base = await seedBase();
     const manager = await admin.payoutRecipient.create({ data: recipientData(base, "ORGANIZATION", null) });
-    const due = await admin.payoutRecipient.create({ data: recipientData(base, "YARD", base.yardId) });
     const ruleYard = scenario.otherYard ? (await admin.yard.create({ data: {
       tenant_id: base.tenantId, name: "Outro pátio", address: "Rua 2",
     } })).id : base.yardId;
@@ -732,12 +992,9 @@ for (const scenario of selectionScenarios) {
     const sheet = await admin.yardPriceSheet.create({ data: {
       tenant_id: base.tenantId, yard_id: ruleYard, vehicle_category: "CAR",
     } });
-    const createItem = (name: string) => admin.yardPriceSheetItem.create({ data: {
-      tenant_id: base.tenantId, yard_price_sheet_id: sheet.id, name, pricing_mode: "VALUE", value: 100,
+    const item = await admin.yardPriceSheetItem.create({ data: {
+      tenant_id: base.tenantId, yard_price_sheet_id: sheet.id, name: "Encargo", pricing_mode: "VALUE", value: 100,
     } });
-    const item = await createItem("Encargo");
-    const verifiedItem = scenario.item === "match" ? item.id :
-      scenario.item === "other" ? (await createItem("Outro encargo")).id : null;
     const createRule = (scope: "YARD" | "YARD_ITEM", percentage: string) => admin.payoutRule.create({ data: {
       tenant_id: base.tenantId, yard_id: ruleYard, recipient_id: partner.id, scope, percentage,
       yard_price_sheet_id: scope === "YARD_ITEM" ? sheet.id : null,
@@ -755,7 +1012,7 @@ for (const scenario of selectionScenarios) {
       effectiveFrom: rule.effective_from ?? undefined, effectiveTo: rule.effective_to ?? undefined,
       createdBy: base.actorId, updatedBy: base.actorId, createdAt: rule.created_at, updatedAt: rule.updated_at,
     }));
-    const winner = resolveEffectivePayoutRule(candidates, base.yardId, verifiedItem, ruleBusinessAt);
+    const winner = resolveEffectivePayoutRule(candidates, base.yardId, null, ruleBusinessAt);
     assert.equal(winner?.id === requested.id, scenario.accepted);
     const direct = (rule: Pick<PayoutRule, "id" | "version" | "recipientId" | "percentage">) => ({
       kind: "DIRECT" as const, id: rule.id, version: rule.version, recipientId: rule.recipientId!,
@@ -763,18 +1020,18 @@ for (const scenario of selectionScenarios) {
     });
     const input: PayoutCalculationInput = {
       serviceDueCents: 10000n, gatewayFeeCents: 0n, invoiceRate: "5", municipalRate: "2", platformMarginRate: "0",
-      yardActive: true, dueRecipientId: due.id, profileShares: [], rule: winner ? direct(winner) : null,
+      yardActive: true, profileShares: [], rule: winner ? direct(winner) : null,
     };
-    const context = { rule_business_at: ruleBusinessAt, rule_price_sheet_item_id: verifiedItem };
-    if (!scenario.accepted) {
-      const invalidPlan = calculatePayoutPlan({ ...input, rule: direct(candidates[0]!) });
+    if (!scenario.accepted || scenario.competingItem) {
+      const rejectedRule = candidates.at(-1)!;
+      const invalidPlan = calculatePayoutPlan({ ...input, rule: direct(rejectedRule) });
       await assert.rejects(asTenant(base.tenantId, (tx) => writeMotorPlan(
-        tx, base, manager.id, { ...context, rule_id: requested.id }, invalidPlan,
+        tx, base, manager.id, { rule_id: rejectedRule.id }, invalidPlan,
       )), /payout_rule_selection_incoherent/);
       assert.equal(await admin.payoutCharge.count({ where: { id: base.chargeId } }), 0);
     }
     const plan = calculatePayoutPlan(input);
-    const snapshot = winner ? { ...context, rule_id: winner.id } : { ...context, fallback_recipient_id: due.id };
+    const snapshot = { rule_id: winner?.id };
     if (scenario.name === "ACTIVE no início inclusivo") {
       const variants = [
         [{ ruleVersion: 2 }, /payout_charge_beneficiary_unbalanced/],
@@ -793,9 +1050,10 @@ for (const scenario of selectionScenarios) {
       holds: await tx.payoutHold.findMany({ where: partKey(base) }),
       residual: await tx.payoutAllocation.findFirstOrThrow({ where: { ...partKey(base), kind: "RESIDUAL" } }),
     }));
-    assert.deepEqual(stored.paid.map(({ amount }) => amount.toNumber()), winner ? [scenario.competingItem ? 55.8 : 74.4] : []);
-    assert.deepEqual(stored.holds.map(({ amount, reason }) => [amount.toNumber(), reason]), winner ? [] : [[93, "NO_RULE"]]);
-    assert.equal(stored.residual.amount.toNumber(), winner ? scenario.competingItem ? 44.2 : 25.6 : 7);
+    assert.deepEqual(stored.paid.map(({ amount }) => amount.toNumber()), winner ? [74.4] : []);
+    assert.deepEqual(stored.holds.map(({ amount, reason, due_recipient_id }) => [amount.toNumber(), reason, due_recipient_id]),
+      winner ? [] : [[93, "NO_RULE", null]]);
+    assert.equal(stored.residual.amount.toNumber(), winner ? 25.6 : 7);
     if (scenario.name === "ACTIVE no início inclusivo") {
       await admin.payoutRule.update({ where: { id: requested.id }, data: { status: "ARCHIVED", effective_to: afterBusinessAt } });
       await asTenant(base.tenantId, async (tx) => {

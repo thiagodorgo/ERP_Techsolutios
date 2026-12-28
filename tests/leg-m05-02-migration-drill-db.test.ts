@@ -8,6 +8,7 @@ import { Client } from "pg";
 import { withUtcSessionTimezone } from "../src/database/pg-connection.js";
 
 const migrationName = "20270110071800_leg_m05_02_payout_allocation";
+const marginMigrationName = "20270108085500_payout_platform_margin_rules";
 const migrations = new URL("../prisma/migrations/", import.meta.url);
 const readMigration = (name: string) => readFileSync(new URL(`${name}/migration.sql`, migrations), "utf8");
 const migration = readMigration(migrationName);
@@ -26,6 +27,7 @@ async function applyPrefix(db: Client) {
     .filter((entry) => entry.isDirectory() && entry.name < migrationName)
     .map((entry) => entry.name)
     .sort();
+  assert.ok(prefix.includes(marginMigrationName), "A migração de margem deve preceder a do livro");
   // Send each complete script in its own query so explicit transactions and function bodies stay intact.
   for (const name of prefix) {
     try {
@@ -78,6 +80,11 @@ test("T-11 · aplica, desfaz e reaplica a migração do livro, preservando receb
       [tenantId, recipientId, yardId, actorId, effectiveFrom],
     );
 
+    const assertMarginPresent = async () => {
+      const result = await db.query("SELECT to_regclass('public.payout_platform_margin_rules') IS NOT NULL AS present");
+      assert.deepEqual(result.rows, [{ present: true }]);
+    };
+    await assertMarginPresent();
     const ledgerTables = () => db.query(
       "SELECT tablename FROM pg_tables WHERE schemaname = 'public' AND tablename = ANY($1::text[]) ORDER BY tablename",
       [tables],
@@ -90,6 +97,7 @@ test("T-11 · aplica, desfaz e reaplica a migração do livro, preservando receb
       ], step);
       if (step === "apply") {
         await db.query(backward);
+        await assertMarginPresent();
         assert.equal((await ledgerTables()).rowCount, 0);
         assert.deepEqual((await db.query("SELECT id, yard_id, effective_from FROM payout_recipients WHERE id = $1", [recipientId])).rows, [
           { id: recipientId, yard_id: yardId, effective_from: effectiveFrom },
