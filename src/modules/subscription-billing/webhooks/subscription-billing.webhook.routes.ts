@@ -10,7 +10,7 @@
 //   (2) parser LOCAL `express.raw({ type: "*/*", limit: "256kb" })` → corpo > 256 KB → 413.
 //   (3) bloqueio por IP com excesso de falhas e, depois, teto global do provedor (600/min) → 429 (ordem do B-ASS-08c-wh, P26).
 //   (4) `verifyWebhook` do adaptador — falha → 401 sem motivo (e conta a falha do IP).
-//   (5) `INSERT billing_webhook_events ON CONFLICT DO NOTHING` — conflito → 200 (replay ignorado).
+//   (5) `INSERT billing_webhook_events ON CONFLICT DO NOTHING` — replay → 200, vínculo incompatível com consulta → 409.
 //   (6) enfileira `billing.reconcile-webhook` → 200 `{}` em < 2 s. NENHUMA decisão de dinheiro acontece aqui (R-WH-4).
 
 import { createHash } from "node:crypto";
@@ -19,6 +19,7 @@ import { isIP } from "node:net";
 import express, { type NextFunction, type Request, type Response, type Router } from "express";
 
 import type { WebhookEventRepository } from "./webhook-events.repository.js";
+import { stripeRecoveryReplayMatches } from "./webhook-events.types.js";
 import type { WebhookRateLimiter } from "./webhook.rate-limit.js";
 
 /** O corpo 404 PADRÃO da casa (o handler final de `/api/v1` em `src/app.ts`). O router NÃO o emite: com a decisão negativa ele
@@ -203,6 +204,11 @@ export function createSubscriptionBillingWebhookRouter(deps: WebhookRouterDeps):
         at,
       );
       if (!inserted.created) {
+        if (inserted.event.provenance === "stripe_api" &&
+            !stripeRecoveryReplayMatches(inserted.event, verification.externalReference, verification.externalResourceId)) {
+          res.status(409).json({ error: { code: "event_conflict" } });
+          return;
+        }
         res.status(200).json({});
         return;
       }

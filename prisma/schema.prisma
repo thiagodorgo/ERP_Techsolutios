@@ -8686,6 +8686,7 @@ model BillingWebhookEvent {
   received_at           DateTime @default(now()) @db.Timestamptz(6)
   body_digest           String // SHA-256 hex; o corpo NUNCA é guardado
   signature_ok          Boolean
+  provenance            String   @default("webhook") // webhook | stripe_api (CHECK)
   external_resource_id  String?
   external_reference    String?
   status                String   @default("received") // received | processed | ignored | rejected | stale (CHECK)
