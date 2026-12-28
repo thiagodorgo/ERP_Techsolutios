@@ -6,7 +6,11 @@ import { requireTenantContext } from "../core-saas/middleware/rbac.middleware.js
 import { readRouteParam } from "../core-saas/routes/http.js";
 import { PrismaLegacyImportIssueRepository } from "./legacy-import-issues-prisma.repository.js";
 import { LegacyImportIssuesService } from "./legacy-import-issues.service.js";
-import { parseLegacyImportIssueFilters, parseLegacyImportIssueResolution } from "./legacy-import-issues.validators.js";
+import {
+  parseLegacyImportIssueFilters,
+  parseLegacyImportIssueResolution,
+  parseLegacyImportYardCompletion,
+} from "./legacy-import-issues.validators.js";
 
 export type LegacyImportIssuesServiceResolver = () => Promise<LegacyImportIssuesService>;
 
@@ -26,6 +30,17 @@ export class LegacyImportIssuesController {
         actor,
         readRouteParam(request.params.issueId),
         parseLegacyImportIssueResolution(request.body),
+      ),
+    };
+  }
+
+  async completeYard(request: Request) {
+    const [service, actor] = await this.resolve(request);
+    return {
+      data: await service.completeYard(
+        actor,
+        readRouteParam(request.params.issueId),
+        parseLegacyImportYardCompletion(request.body),
       ),
     };
   }
