@@ -1169,6 +1169,8 @@ export const YARD_AREAS: readonly YardArea[] = [
   ]),
   { method: "GET", pattern: "/users/personal-data-status", area: "usuarios", class: "SEPARA", owner: null,
     reach: ["users.read"], evidence: "tests/b-cad-pessoal-gestor-leitura-db.test.ts" },
+  { method: "PATCH", pattern: "/users/:userId/personal-data", area: "usuarios", class: "SEPARA", owner: null,
+    reach: ["users.manage"], evidence: "tests/b-cad-pessoal-gestor-auditoria-db.test.ts" },
   ...area({
     area: "usuarios", class: "SEPARA", owner: null,
     reach: ["users.read"],

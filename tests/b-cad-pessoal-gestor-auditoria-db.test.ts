@@ -47,6 +47,7 @@ test("T-26 · lista pelo alcance e completa os dados de funcionário sem login c
       return funcionario;
     };
     const semLogin = await criarFuncionario("sem-login", patioA.id);
+    await h.admin.user.update({ where: { id: semLogin.id }, data: { document_key: "00000000000" } });
     const foraB = await criarFuncionario("fora-b", patioB.id);
     const { userId: aguardandoA, email: emailComCredencial } = await novoUsuario(h, tenantId, "aguardando-a");
     await comAlcance(aguardandoA, patioA.id);
@@ -85,7 +86,7 @@ test("T-26 · lista pelo alcance e completa os dados de funcionário sem login c
       name: "Colaborador confirmado",
       email: semLogin.email.toUpperCase(),
     };
-    const completar = async (userId: string, authHeaders = patioHeaders, body = dados) => {
+    const completar = async (userId: string, authHeaders = patioHeaders, body: Partial<typeof dados> = dados) => {
       const response = await fetch(h.baseUrl + "/api/v1/users/" + userId + "/personal-data", {
         method: "PATCH",
         headers: { ...authHeaders, "Content-Type": "application/json" },
@@ -115,7 +116,13 @@ test("T-26 · lista pelo alcance e completa os dados de funcionário sem login c
     assert.deepEqual([outroEmail.status, outroEmail.body.error?.reason], [422, "email_confirmation_mismatch"]);
     assert.deepEqual(await retrato(), antes, "recusas preservam dados e eventos de dados pessoais");
 
-    const salvo = await completar(semLogin.id.toUpperCase());
+    const parcial = await completar(semLogin.id, patioHeaders, { name: dados.name, phone: dados.phone, email: dados.email });
+    assert.deepEqual(parcial, {
+      status: 200,
+      body: { data: { completed: false, personalData: { falta: ["cpf"], prazoEm: null, bloqueado: false } } },
+    });
+
+    const salvo = await completar(semLogin.id.toUpperCase(), patioHeaders, { cpf: dados.cpf });
     assert.deepEqual(salvo, {
       status: 200,
       body: { data: { completed: true, personalData: { falta: [], prazoEm: null, bloqueado: false } } },
@@ -137,15 +144,26 @@ test("T-26 · lista pelo alcance e completa os dados de funcionário sem login c
       where: { tenant_id: tenantId, entity: "user", entity_id: semLogin.id, action: { startsWith: "account.personal_data_" } },
       select: { action: true, actor_user_id: true, entity_id: true, metadata: true },
     });
-    assert.deepEqual(eventos, [{
-      action: "account.personal_data_updated",
-      actor_user_id: gestorPatio.userId,
-      entity_id: semLogin.id,
-      metadata: { completed: true },
-    }]);
+    assert.deepEqual(eventos.sort((a, b) => JSON.stringify(a.metadata).localeCompare(JSON.stringify(b.metadata))),
+      [false, true].map((completed) => ({
+        action: "account.personal_data_updated",
+        actor_user_id: gestorPatio.userId,
+        entity_id: semLogin.id,
+        metadata: { completed },
+      })));
 
     assert.deepEqual(await lerPendencias(patioHeaders), [pendencia(aguardandoA)]);
     assert.deepEqual(await lerPendencias(empresaHeaders), [aguardandoA, foraB.id].sort().map(pendencia));
+
+    const repetido = await completar(semLogin.id);
+    assert.deepEqual([repetido.status, repetido.body.error?.reason], [409, "personal_data_not_pending"]);
+
+    await h.admin.user.update({
+      where: { id: gestorEmpresa.userId },
+      data: { personal_data_origin: "legacy", personal_data_clock_started_at: new Date(Date.now() - 72 * 60 * 60 * 1000) },
+    });
+    const restrito = await completar(foraB.id, empresaHeaders, { ...dados, email: foraB.email });
+    assert.deepEqual([restrito.status, restrito.body.error?.code], [403, "personal_data_restricted"]);
   } finally {
     await desmontarSessaoReal(h);
   }

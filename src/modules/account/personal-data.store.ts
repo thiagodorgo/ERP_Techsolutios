@@ -2,6 +2,7 @@ import type { Prisma, PrismaClient } from "@prisma/client";
 import { withTenantRls } from "../../database/rls.js";
 import { personalDataDeadline } from "../core-saas/services/personal-data.js";
 import { acquireNamedLockExclusive } from "../../database/financial-period-lock.js";
+import { isValidCpf } from "../parties/party.validators.js";
 
 export type PersonalScope = { tenantId: string; userId: string };
 export type PersonalPatch = { cpf?: string; phone?: string; name?: string; email?: string };
@@ -9,6 +10,10 @@ export type PersonalRecord = PersonalScope & { name: string; email: string; orig
 export type PersonalSession = { accessToken: string; access_token: string; expiresIn: number; roles: string[]; permissions: string[]; must_change_password: boolean };
 export type PersonalFinalize = (record: PersonalRecord, tx?: Prisma.TransactionClient) => Promise<PersonalSession>;
 export type SavedPersonalRecord = PersonalRecord & { session?: PersonalSession };
+export type PersonalDataManager = {
+  readonly userId: string;
+  readonly assertManages: (tx: Prisma.TransactionClient, targetUserId: string) => Promise<void>;
+};
 export interface PersonalDataStore {
   patch(scope: PersonalScope, patch: PersonalPatch, finalize?: PersonalFinalize): Promise<SavedPersonalRecord | null>;
 }
@@ -55,17 +60,38 @@ export class MemoryPersonalDataStore implements PersonalDataStore {
 export class PrismaPersonalDataStore implements PersonalDataStore {
   constructor(private readonly prisma: PrismaClient) {}
   async patch(scope: PersonalScope, patch: PersonalPatch, finalize?: PersonalFinalize): Promise<SavedPersonalRecord | null> {
+    return this.save(scope, patch, { finalize });
+  }
+
+  async patchAsManager(scope: PersonalScope, patch: PersonalPatch, manager: PersonalDataManager): Promise<SavedPersonalRecord | null> {
+    return this.save(scope, patch, { manager });
+  }
+
+  private async save(
+    scope: PersonalScope,
+    patch: PersonalPatch,
+    { finalize, manager }: { finalize?: PersonalFinalize; manager?: PersonalDataManager },
+  ): Promise<SavedPersonalRecord | null> {
+    const audit = { tenant_id: scope.tenantId, actor_user_id: manager?.userId ?? scope.userId, entity: "user", entity_id: scope.userId };
     const result = await withTenantRls(this.prisma, scope.tenantId, async tx => {
       await acquireNamedLockExclusive(tx, `personal-data:${scope.tenantId}`);
       // Antes de ler a pessoa: a linha fica travada, e a conferência vale para o que será gravado.
       const confirmations = await tx.$queryRaw<Array<{ name_at: Date | null; email_at: Date | null }>>`SELECT personal_data_name_confirmed_at AS name_at, personal_data_email_confirmed_at AS email_at FROM users WHERE tenant_id = ${scope.tenantId}::uuid AND id = ${scope.userId}::uuid FOR UPDATE`;
       const row = await tx.user.findFirst({ where: { id: scope.userId, tenant_id: scope.tenantId }, select: { id: true, tenant_id: true, name: true, email: true, document_key: true, phone: true, personal_data_origin: true, personal_data_clock_started_at: true, personal_data_completed_at: true } });
       if (!row) return null;
+      if (manager) {
+        await manager.assertManages(tx, row.id);
+        const credential = await tx.localAuthCredential.findFirst({
+          where: { tenant_id: scope.tenantId, user_id: row.id },
+          select: { id: true },
+        });
+        if (credential) throw new Error("personal_data_login_already_configured");
+      }
       assertMayPatch({ origin: row.personal_data_origin, completedAt: row.personal_data_completed_at, email: row.email }, patch);
       if (patch.cpf) {
         const duplicate = await tx.user.findFirst({ where: { tenant_id: scope.tenantId, document_key: patch.cpf, id: { not: scope.userId } }, select: { id: true } });
         if (duplicate) {
-          await tx.auditLog.create({ data: { tenant_id: scope.tenantId, actor_user_id: scope.userId, action: "account.personal_data_duplicate_cpf", entity: "user", entity_id: scope.userId, metadata: {} } });
+          await tx.auditLog.create({ data: { ...audit, action: "account.personal_data_duplicate_cpf", metadata: {} } });
           return "duplicate" as const;
         }
       }
@@ -73,16 +99,30 @@ export class PrismaPersonalDataStore implements PersonalDataStore {
       const emailConfirmedAt = patch.email ? new Date() : confirmations[0]?.email_at ?? null;
       const cpf = patch.cpf ?? row.document_key;
       const phone = patch.phone ?? row.phone;
-      const completedAt = cpf && phone && nameConfirmedAt && emailConfirmedAt ? new Date() : null;
+      const validCpf = manager ? isValidCpf(cpf?.replace(/[. -]/g, "") ?? "") : Boolean(cpf);
+      const validPhone = manager ? Boolean(phone?.trim()) : Boolean(phone);
+      const completedAt = validCpf && validPhone && nameConfirmedAt && emailConfirmedAt ? new Date() : null;
       const saved = await tx.user.update({ where: { id: row.id }, data: { document_key: cpf, phone, name: patch.name ?? row.name, personal_data_completed_at: completedAt } });
       await tx.$executeRaw`UPDATE users SET personal_data_name_confirmed_at = ${nameConfirmedAt}, personal_data_email_confirmed_at = ${emailConfirmedAt} WHERE tenant_id = ${scope.tenantId}::uuid AND id = ${scope.userId}::uuid`;
-      await tx.auditLog.create({ data: { tenant_id: scope.tenantId, actor_user_id: scope.userId, action: "account.personal_data_updated", entity: "user", entity_id: scope.userId, metadata: { completed: !!completedAt } } });
-      const record: PersonalRecord = { tenantId: saved.tenant_id, userId: saved.id, name: saved.name, email: saved.email, origin: saved.personal_data_origin, cpf: saved.document_key, phone: saved.phone, clockStartedAt: saved.personal_data_clock_started_at, completedAt: saved.personal_data_completed_at, nameConfirmedAt, emailConfirmedAt };
+      await tx.auditLog.create({ data: { ...audit, action: "account.personal_data_updated", metadata: { completed: !!completedAt } } });
+      const record: PersonalRecord = {
+        tenantId: saved.tenant_id,
+        userId: saved.id,
+        name: saved.name,
+        email: saved.email,
+        origin: saved.personal_data_origin,
+        cpf: manager && !validCpf ? null : saved.document_key,
+        phone: manager && !validPhone ? null : saved.phone,
+        clockStartedAt: saved.personal_data_clock_started_at,
+        completedAt: saved.personal_data_completed_at,
+        nameConfirmedAt,
+        emailConfirmedAt,
+      };
       const session = completedAt && finalize ? await finalize(record, tx) : undefined;
       return { ...record, ...(session ? { session } : {}) };
     }).catch(async (error: unknown) => {
       if (!isCpfUniqueViolation(error)) throw error;
-      await withTenantRls(this.prisma, scope.tenantId, tx => tx.auditLog.create({ data: { tenant_id: scope.tenantId, actor_user_id: scope.userId, action: "account.personal_data_duplicate_cpf", entity: "user", entity_id: scope.userId, metadata: {} } }));
+      await withTenantRls(this.prisma, scope.tenantId, tx => tx.auditLog.create({ data: { ...audit, action: "account.personal_data_duplicate_cpf", metadata: {} } }));
       return "duplicate" as const;
     });
     if (result === "duplicate") throw new Error("cpf_already_used");

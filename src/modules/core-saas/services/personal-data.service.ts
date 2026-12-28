@@ -1,9 +1,42 @@
 import { env } from "../../../config/env.js";
 import { withTenantRls } from "../../../database/rls.js";
+import { AccountError } from "../../account/account-preferences.js";
+import { patchManagedPersonalData } from "../../account/personal-data.service.js";
 import { isValidCpf } from "../../parties/party.validators.js";
-import { canReadUserTarget, isSamePerson } from "../access-scope/user-access-scope.js";
+import { canManageUserTarget, canReadUserTarget, isSamePerson } from "../access-scope/user-access-scope.js";
 import { resolveUsersReach } from "../access-scope/user-target-reach.js";
+import { CoreSaasError } from "../types/core-saas.types.js";
 import { personalDataDeadline } from "./personal-data.js";
+import { targetNotManageableError } from "./tenant-admin-guard.js";
+
+const USER_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export async function completePersonalDataWithinReach(
+  actor: { tenantId: string; userId: string },
+  userId: string,
+  input: unknown,
+) {
+  const notFound = () => new CoreSaasError(404, "NOT_FOUND", "user_not_found", "User was not found for this organization.");
+  if (env.CORE_SAAS_PERSISTENCE !== "prisma" || !USER_UUID.test(userId)) throw notFound();
+
+  try {
+    return await patchManagedPersonalData({ tenantId: actor.tenantId, userId: userId.toLowerCase() }, input, {
+      userId: actor.userId,
+      assertManages: async (tx, targetUserId) => {
+        const reach = await resolveUsersReach({
+          tenantId: actor.tenantId, actorUserId: actor.userId, userIds: [targetUserId],
+        }, tx);
+        const targetScope = reach.scopeOf(targetUserId);
+        const sameUser = isSamePerson(targetUserId, actor.userId);
+        if (!canReadUserTarget(reach.actorScope, targetScope, sameUser)) throw notFound();
+        if (!canManageUserTarget(reach.actorScope, targetScope, sameUser)) throw targetNotManageableError();
+      },
+    });
+  } catch (error) {
+    if (error instanceof AccountError && error.reason === "account_not_found") throw notFound();
+    throw error;
+  }
+}
 
 export async function personalDataStatusWithinReach(actor: { tenantId: string; userId: string }) {
   // A marca de pendência do legado é persistida apenas no Prisma.
