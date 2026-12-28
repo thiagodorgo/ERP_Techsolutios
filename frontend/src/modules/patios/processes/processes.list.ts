@@ -1,5 +1,5 @@
 import type { ColumnOption, DenseListSort } from "../../../components/dense-list";
-import type { ImpoundQueueFilter, ImpoundStatus, LegalRestrictionType, PersonGap, ProcessesFilters, ProcessRestrictionFilter, ProcessSortField, ProcessStatusFilter } from "./processes.types";
+import type { ImpoundQueueFilter, LegalRestrictionType, PersonGap, ProcessesFilters, ProcessRestrictionFilter, ProcessSortField, ProcessStatusFilter } from "./processes.types";
 
 // B-LEG-M01-02 — estado da lista de Processos (lógica pura, testável sem DOM). A página monta os filtros que vão ao
 // SERVIDOR a partir daqui: a página escolhida vira offset, a coluna clicada vira sort_by/sort_dir, e a fila de
@@ -194,10 +194,7 @@ export const DELIVERED_BY_UNKNOWN = "Não registrado";
 export const AWAITING_RECEIPT_REPLACED_COLUMNS: ReadonlySet<string> = new Set(["enteredAt", "days"]);
 
 /** Seção da ficha com o próximo ato do recebimento: a chegada (custódia) ou a vistoria que ativa a custódia. */
-export function receiptSection(status: ImpoundStatus): "custodia" | "vistoria" | null {
-  if (status === "IN_REMOVAL") return "custodia";
-  return status === "RECEPTION" ? "vistoria" : null;
-}
+export { receiptSection } from "./recepcao.logic";
 
 /**
  * Foco da lista (indicador, bloco, barra ou pátio clicado): a lista mostra o universo DAQUELA consulta. Fila, situação,

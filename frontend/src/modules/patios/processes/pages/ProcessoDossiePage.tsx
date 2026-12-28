@@ -50,7 +50,7 @@ import type { DossieSections, ProcessoDossieViewProps } from "../components/apar
 import { ProcessoDossieViewB } from "../components/aparencias/ProcessoDossieViewB";
 import { ProcessoDossieViewC } from "../components/aparencias/ProcessoDossieViewC";
 import { deriveActiveHold, deriveDuplicateOf, deriveReturnProcess, getVehicleLabel } from "../processes.adapter";
-import { receiptSection } from "../processes.list";
+import { receiptSection } from "../recepcao.logic";
 import type { ImpoundStatus, ProcessExitAct } from "../processes.types";
 import { useCustodyHistory } from "../useCustodyHistory";
 import { useVehicleType } from "../useVehicleType";

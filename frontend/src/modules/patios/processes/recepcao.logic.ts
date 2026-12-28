@@ -1,5 +1,5 @@
 import { entryDateInputValue, entryDateToIso } from "./processes.adapter";
-import type { EntrySuggestion, InspectionData, InspectionPhotoPositionDescriptor, InspectionPhotoStage, InspectionView, SignatureStatus } from "./processes.types";
+import type { EntrySuggestion, ImpoundStatus, InspectionData, InspectionPhotoPositionDescriptor, InspectionPhotoStage, InspectionView, SignatureStatus } from "./processes.types";
 
 // B-FECHA-RECEPCAO-TELA (F1b) — regras puras do painel "Recepção do veículo". O servidor é a autoridade: aqui só se diz o
 // que falta (a mesma regra de `hasMinimumIntakeData` e das posições obrigatórias que ele devolve), o que mudou no
@@ -307,4 +307,9 @@ export function sameAsSuggestion(key: ReceptionField, current: string, suggested
 /** Campos vazios que "usar todas" preenche. Campo preenchido nunca entra. */
 export function emptyFieldsWithSuggestion(values: ReceptionValues, suggestions: Readonly<Partial<Record<ReceptionField, FieldSuggestion>>>): ReceptionField[] {
   return RECEPTION_FIELDS.map((field) => field.key).filter((key) => !values[key].trim() && suggestions[key] !== undefined && !suggestions[key]?.blocked);
+}
+
+export function receiptSection(status: ImpoundStatus): "custodia" | "vistoria" | null {
+  if (status === "IN_REMOVAL") return "custodia";
+  return status === "RECEPTION" ? "vistoria" : null;
 }
