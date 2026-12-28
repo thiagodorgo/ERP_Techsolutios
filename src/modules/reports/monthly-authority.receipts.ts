@@ -112,19 +112,37 @@ function collectFacts(receipt: MonthlyOnlineReceipt): Fact[] | undefined {
     else disputeUnlinks.set(unlink.occurredAt.getTime(), key);
   }
 
+  const acts = [...receipt.acts].sort((a, b) => a.actNumber - b.actNumber);
+  const captureIds = new Set(receipt.events.filter(event => event.kind === "capture").map(event => event.id));
+
   for (const event of receipt.events) {
-    if (event.effectiveAt === null) continue;
-    const { id, kind, occurredAt, serviceCents } = event;
+    const { id, kind, occurredAt, serviceCents, effectiveAt } = event;
+    if (effectiveAt === null) continue;
     if (!hasDate(occurredAt) || serviceCents === null || serviceCents < 0n) return;
     let previous: string | undefined;
     if (kind === "dispute_credit") previous = `event:${event.disputeDebitEventId}`;
     if (kind === "dispute_debit") previous = disputeUnlinks.get(occurredAt.getTime());
-    if (kind === "refund") previous = refundUnlinks.get(id);
+    if (kind === "refund") {
+      previous = refundUnlinks.get(id);
+      if (!previous) {
+        // Sem desvinculação, a devolução pode consumir saldo de um ato já emitido no mesmo instante de negócio.
+        const appliedAct = acts.filter(act => {
+          const held = act.clientActionId.startsWith("held:");
+          const appliedAt = held ? act.createdAt : act.paidAt;
+          if (appliedAt?.getTime() !== occurredAt.getTime()) return false;
+          if (hasDate(act.createdAt) && act.createdAt.getTime() !== effectiveAt.getTime()) {
+            return act.createdAt < effectiveAt;
+          }
+          // O primeiro ato automático financiado por capturas é emitido antes do lote de ajuste.
+          return !held && act.actNumber === 1 && act.allocations.every(row => captureIds.has(row.moneyEventId));
+        }).at(-1);
+        if (appliedAct) previous = `act:${appliedAct.id}`;
+      }
+    }
     facts.push({ kind, key: `event:${id}`, id, at: occurredAt, serviceCents, after: previous ? [previous] : [] });
   }
 
   let previousActId: string | undefined;
-  const acts = [...receipt.acts].sort((a, b) => a.actNumber - b.actNumber);
   for (const act of acts) {
     const appliedAt = act.clientActionId.startsWith("held:") ? act.createdAt : act.paidAt;
     if (!hasDate(appliedAt)) return;

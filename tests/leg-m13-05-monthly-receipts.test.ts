@@ -143,6 +143,27 @@ test("T-MO-13 ORQ-2: crédito de 400 empatado restaura o débito vinculado de 80
   assert.deepEqual(totals(input), [1_000n, -800n, 0n]);
 });
 
+for (const refundFirst of [false, true]) {
+  test(`T-MO-13 J1-1 ORQ-2: baixa precede devolução empatada (${refundFirst ? "devolução primeiro na entrada" : "captura primeiro na entrada"})`, () => {
+    const capture = event("capture", "z-capture", november, 1_000n);
+    const refund = {
+      ...event("refund", "a-refund", november, 150n),
+      effectiveAt: new Date(november.getTime() + 2),
+    };
+    for (const createdAt of [new Date(november.getTime() + 1), null]) {
+      const closed = receipt({
+        appliedServiceCents: 850n,
+        events: refundFirst ? [refund, capture] : [capture, refund],
+        acts: [act(capture.id, 1_000n, { createdAt })],
+      });
+      const result = project({ onlineReceipts: [closed] }, "2026-11");
+      assert.equal(result.totalCents, 850n);
+      assert.deepEqual(result.contributions.map(row => row.amountCents), [1_000n, -150n]);
+      assert.deepEqual(result.coverage, { partial: false, receiptCount: 0, counterSettlementCount: 0 });
+    }
+  });
+}
+
 test("T-MO-13 R7: balcão estorna integralmente a baixa original e inclui a nova baixa", () => {
   const first = { ...counter("first", new Date("2026-11-20T15:00:00Z"), "100.00"),
     reversal: { occurredAt: new Date("2026-12-03T15:00:00Z") } };
