@@ -163,7 +163,7 @@ class AuthorityWebRemovalsController extends AuthorityRemovalsController {
           stillCurrent()) {
         final items = await ref
             .read(authorityRepositoryProvider)
-            .myRequests(session.token);
+            .myRequests(session.token, stillCurrent: stillCurrent);
         if (!stillCurrent()) return;
         state = state.copyWith(
           refreshing: false,

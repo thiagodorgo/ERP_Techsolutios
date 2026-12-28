@@ -241,6 +241,8 @@ class _OfflineRepository extends AuthorityRepository {
   _OfflineRepository() : super(erpDio: Dio(), portalDio: Dio());
 
   @override
-  Future<List<AuthorityRequestItem>> myRequests(String token) async =>
-      throw const AuthoritySendError(AuthoritySendFailure.transient);
+  Future<List<AuthorityRequestItem>> myRequests(
+    String token, {
+    bool Function()? stillCurrent,
+  }) async => throw const AuthoritySendError(AuthoritySendFailure.transient);
 }
