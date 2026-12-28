@@ -202,7 +202,7 @@ test("T-MO-11 · leitura real: pessoas, pares, obs, fiscal por vínculo forte, t
       table: "veiculos_itens", version: "veiculos_itens@1", sourceKey: "it-1",
       payload: {
         vei_id: "it-1", vei_id_veic: "ve-100", vei_empresa: "1", vei_item: "22",
-        vei_quant_cobrada: "2", vei_valtotal: "1500", vei_obs: "obs arquivada", vei_apagado: "N",
+        vei_quant_cobrada: "2", vei_valtotal: "15.00", vei_obs: "obs arquivada", vei_apagado: "N",
       },
     });
     await archiveRecord(tx, a, {

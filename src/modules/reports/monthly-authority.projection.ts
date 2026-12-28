@@ -12,6 +12,7 @@ import {
   mapLegacyFiscalStatus,
 } from "../legacy-import/importers/fiscal-documents.js";
 import { parseM01LegacyDate } from "../legacy-import/contracts/m01-load-contract.js";
+import { decimalToCents } from "../legacy-import/legacy-row.transformer.js";
 import { maskName } from "../parties/party.dto.js";
 import { parseCents } from "./billing/billing.money.js";
 import type { MonthlyAuthorityHistoricalIdentity } from "./monthly-authority.history.js";
@@ -133,8 +134,10 @@ export type MonthlyProjectionArchiveItemRow = {
   readonly companyKey: string | null;
   readonly itemCode: string | null;
   readonly quantity: string | null;
-  /** Centavos em texto (money_transport do carregador do acervo). */
-  readonly amountCents: string | null;
+  /** Valor na unidade da fonte: veiculos_itens.vei_valtotal em REAIS (texto cru, como o acervo
+   * grava; mesma convenção do leitor irmão billing-history.adapter legacyMoney). Convertido
+   * UMA vez em centavos na leitura da projeção (parseArchiveAmountCents). */
+  readonly amount: string | null;
   readonly notes: string | null;
   readonly deleted: boolean;
 };
@@ -243,13 +246,22 @@ function parseLiveAmountCents(text: string | null | undefined): bigint | null {
   return parseCents(value);
 }
 
-const ARCHIVE_AMOUNT_TEXT = /^-?\d+$/;
+/** Campo de origem do valor arquivado, para a mensagem do conversor do carregador. */
+const ARCHIVE_AMOUNT_SOURCE_FIELD = "veiculos_itens.vei_valtotal";
 
-/** Valor arquivado: o carregador do acervo já transportou em centavos (money_transport). */
+/** Valor arquivado na unidade da fonte (veiculos_itens.vei_valtotal: REAIS em texto) → centavos,
+ * UMA vez, com o conversor exato do módulo de carga (decimalToCents, legacy-row.transformer:
+ * regex + BigInt, sem ponto flutuante). "25", "25.00" e "25,00" dão os mesmos 2500 centavos.
+ * Ilegível na fonte → null: o par fica vazio com cobertura parcial, sem valor inventado. */
 function parseArchiveAmountCents(text: string | null | undefined): bigint | null {
   const value = nonBlank(text);
-  if (value === null || !ARCHIVE_AMOUNT_TEXT.test(value)) return null;
-  return BigInt(value);
+  if (value === null) return null;
+  try {
+    const cents = decimalToCents(value, ARCHIVE_AMOUNT_SOURCE_FIELD);
+    return cents === null ? null : BigInt(cents);
+  } catch {
+    return null;
+  }
 }
 
 /** Texto livre elegível: política de dado livre + mascaramento de cartão da rodada financeira. */
@@ -413,7 +425,7 @@ function projectPairs(
   for (const row of archiveItems) {
     const claims = index.archive.get(`${row.companyKey ?? ""}|${row.itemCode ?? ""}`) ?? EMPTY_CLAIMS;
     accumulateClassification(claims, historical, (group, pair) => {
-      const cents = parseArchiveAmountCents(row.amountCents);
+      const cents = parseArchiveAmountCents(row.amount);
       const quantity = parseQuantity(row.quantity);
       if (cents === null || quantity === null) {
         pair.incomplete = true;
@@ -1007,7 +1019,7 @@ export async function readMonthlyAuthorityProjection(
         companyKey: nonBlank(payloadText(row.payload, "vei_empresa")),
         itemCode: nonBlank(payloadText(row.payload, "vei_item")),
         quantity: nonBlank(payloadText(row.payload, "vei_quant_cobrada")),
-        amountCents: nonBlank(payloadText(row.payload, "vei_valtotal")),
+        amount: nonBlank(payloadText(row.payload, "vei_valtotal")),
         notes: payloadText(row.payload, "vei_obs"),
         deleted: nonBlank(payloadText(row.payload, "vei_apagado")) === "S",
       });
