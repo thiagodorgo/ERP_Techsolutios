@@ -54,6 +54,7 @@ class _Server implements HttpClientAdapter {
 
 TelemetryEvent _event(String id, int second) => TelemetryEvent(
   localId: id,
+  userId: 'operator',
   tenantId: _tenant,
   clientActionId: id,
   eventType: TelemetryEventType.heartbeat,
@@ -71,6 +72,7 @@ Future<(InMemoryTelemetryLocalStore, TelemetryFlushSummary)> _flush(
     await store.enqueue(
       TelemetryEvent(
         localId: id,
+        userId: 'operator',
         tenantId: _tenant,
         clientActionId: id,
         eventType: TelemetryEventType.heartbeat,
@@ -84,6 +86,7 @@ Future<(InMemoryTelemetryLocalStore, TelemetryFlushSummary)> _flush(
   final dio = Dio(BaseOptions(baseUrl: 'http://teste.invalid'))
     ..httpClientAdapter = server;
   final summary = await TelemetrySyncService(
+    userId: 'operator',
     store: store,
     api: DioTelemetryApi(dio),
   ).flushTenant(_tenant);
@@ -185,6 +188,7 @@ void main() {
             : null,
       );
       final service = TelemetrySyncService(
+        userId: 'operator',
         store: store,
         api: DioTelemetryApi(
           Dio(BaseOptions(baseUrl: 'http://teste.invalid'))

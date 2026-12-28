@@ -8,7 +8,7 @@ class AppDatabase extends GeneratedDatabase {
   AppDatabase(super.e);
 
   @override
-  int get schemaVersion => 22;
+  int get schemaVersion => 23;
 
   @override
   Iterable<TableInfo<Table, dynamic>> get allTables => const [];
@@ -322,6 +322,20 @@ class AppDatabase extends GeneratedDatabase {
         // B-APP-TELA-AVISOS — os avisos guardados para ler sem internet, por (organização, usuário).
         // Migração ADITIVA: só CREATE TABLE IF NOT EXISTS; a fila não enviada fica intacta.
         await m.database.customStatement(_kNoticesCache);
+      }
+      if (from >= 12 && from < 23) {
+        await m.database.customStatement(_kTelemetryEvents);
+        final columns = await m.database
+            .customSelect('PRAGMA table_info(telemetry_events)')
+            .get();
+        if (!columns.any(
+          (column) => column.read<String>('name') == 'user_id',
+        )) {
+          // A identidade de uma posição antiga não pode ser deduzida do login.
+          await m.database.customStatement(
+            'ALTER TABLE telemetry_events ADD COLUMN user_id TEXT',
+          );
+        }
       }
     },
   );
@@ -660,6 +674,7 @@ const _kTelemetryEvents = '''
 CREATE TABLE IF NOT EXISTS telemetry_events (
   local_id TEXT NOT NULL PRIMARY KEY,
   tenant_id TEXT NOT NULL,
+  user_id TEXT,
   client_action_id TEXT NOT NULL,
   event_type TEXT NOT NULL,
   captured_at INTEGER NOT NULL,

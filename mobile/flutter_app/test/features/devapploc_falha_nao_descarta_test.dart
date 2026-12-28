@@ -89,6 +89,7 @@ class _AppWorld extends GateWorld {
 
 TelemetryEvent _event(String id, {bool refusal = false}) => TelemetryEvent(
   localId: id,
+  userId: gateUser,
   tenantId: gateTenant,
   clientActionId: id,
   eventType: refusal
@@ -136,7 +137,11 @@ void main() {
       const ApiSessionChangedError(),
     ]) {
       api.error = failure;
-      final service = TelemetrySyncService(store: store, api: api);
+      final service = TelemetrySyncService(
+        userId: gateUser,
+        store: store,
+        api: api,
+      );
       for (var i = 0; i < 6; i++) {
         await service.flushTenant(gateTenant);
       }
@@ -152,7 +157,11 @@ void main() {
     addTearDown(() => db.close());
     store = DriftTelemetryLocalStore(db);
     api.error = null;
-    final service = TelemetrySyncService(store: store, api: api);
+    final service = TelemetrySyncService(
+      userId: gateUser,
+      store: store,
+      api: api,
+    );
     await service.flushTenant(gateTenant);
     await service.flushTenant(gateTenant);
     expect(api.sent, unorderedEquals(['posicao', 'recusa']));
@@ -174,7 +183,11 @@ void main() {
       ],
     });
     final api = _Api()..responder = (_) => answer;
-    final service = TelemetrySyncService(store: store, api: api);
+    final service = TelemetrySyncService(
+      userId: gateUser,
+      store: store,
+      api: api,
+    );
     for (var i = 0; i < 8; i++) {
       await service.flushTenant(gateTenant);
     }

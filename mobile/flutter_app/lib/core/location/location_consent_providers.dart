@@ -47,14 +47,17 @@ final locationConsentSyncProvider = Provider<LocationConsentSync>((ref) {
   final store = ref.read(locationConsentStoreProvider);
   return LocationConsentSync(
     store: store,
-    currentOwner: () => locationConsentOwnerOf(ref),
+    currentOwner: () => ref.mounted ? locationConsentOwnerOf(ref) : null,
     api: () => ref.read(locationConsentApiProvider),
     fieldLocationStore: () => ref.read(fieldLocationStoreProvider),
     telemetryStore: () => ref.read(telemetryLocalStoreProvider),
     bufferOwner: store is LocationBufferOwnerStore
         ? store as LocationBufferOwnerStore
         : null,
-    currentSession: () => ref.read(bootstrapSessionProvider).asData?.value,
+    currentSession: () => (
+      ref.read(authStateProvider.notifier).epoch,
+      ref.read(bootstrapSessionProvider).asData?.value,
+    ),
   );
 });
 

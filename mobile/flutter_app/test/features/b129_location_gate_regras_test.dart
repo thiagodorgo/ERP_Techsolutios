@@ -237,7 +237,8 @@ void main() {
       final world = GateWorld(accepted: true);
       final c = await _gate(world);
       expect(_status(c), LocationGateStatus.aberto);
-      await world.sync.resetAfterServerRefusal(gateTenant);
+      final session = world.sync.captureSession(gateTenant)!;
+      await world.sync.resetAfterServerRefusal(session);
       await _drain();
       expect(_status(c), LocationGateStatus.avisoPendente);
     });
