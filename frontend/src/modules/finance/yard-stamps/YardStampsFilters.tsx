@@ -25,7 +25,7 @@ export function PeriodFields({ value, onChange }: { readonly value: Period; read
   );
 }
 
-type Found = { readonly people: readonly PersonOption[]; readonly more: boolean };
+type Found = { readonly people: readonly PersonOption[]; readonly more: boolean; readonly unavailable: boolean };
 export type PeopleAccess = { readonly customers: boolean; readonly suppliers: boolean };
 
 export function PersonDialog({
@@ -73,6 +73,7 @@ export function PersonDialog({
         </button>
       </form>
       <p className="sem-patio__note">Entram os títulos da pessoa e os lançamentos e cheques ligados a eles.</p>
+      {found && found !== "loading" && found !== "failed" && found.unavailable ? <p role="alert" className="sem-patio__note">Parte dos cadastros não pôde ser consultada.</p> : null}
       <div className="sem-patio__people">
         {found === "failed" ? (
           <p role="alert" className="pat-banner pat-banner--error">

@@ -1004,3 +1004,15 @@ for (const [permission, path] of [
     } finally { await unmount(); }
   });
 }
+
+// J1-06: uma fonte indisponível não pode apagar os resultados da outra.
+test("J1-06 · busca preserva fornecedores quando clientes recusam", async () => {
+  const { searchPeople } = await import("../src/modules/finance/yard-stamps/yard-stamps.service");
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const path = String(input);
+    if (path.includes("/customers")) return refuse(403, "forbidden");
+    return json(200, { items: [{ id: PESSOA, name: "Fornecedor Beta", document: "123", isActive: true, createdAt: "2024-01-01T00:00:00.000Z", updatedAt: "2024-01-01T00:00:00.000Z" }], pagination: { limit: 20, offset: 0, total: 1 } });
+  }) as typeof fetch;
+  const result = await searchPeople({ tenantId: TENANT_ID }, "Beta", { customers: true, suppliers: true });
+  assert.equal(result.people[0]?.name, "Fornecedor Beta");
+});

@@ -338,16 +338,17 @@ export async function searchPeople(
   context: YardStampsApiContext,
   search: string,
   allowed: { readonly customers: boolean; readonly suppliers: boolean },
-): Promise<{ readonly people: readonly PersonOption[]; readonly more: boolean }> {
+): Promise<{ readonly people: readonly PersonOption[]; readonly more: boolean; readonly unavailable: boolean }> {
   const filters = { search, isActive: "all" as const, limit: PERSON_SEARCH_LIMIT };
   const [customers, suppliers] = await Promise.all([
     allowed.customers ? listCustomersFromApi(context, filters) : null,
     allowed.suppliers ? listSuppliersFromApi(context, filters) : null,
   ]);
-  if (customers?.source === "fallback" || suppliers?.source === "fallback") throw new Error("people_unavailable");
+  const unavailable = customers?.source === "fallback" || suppliers?.source === "fallback";
   const option = (kind: PersonOption["kind"]) => (item: { readonly id: string; readonly name: string; readonly document: string | null }) => ({ id: item.id, name: item.name, kind, document: item.document });
   return {
-    people: [...(customers?.items ?? []).map(option("Cliente")), ...(suppliers?.items ?? []).map(option("Fornecedor"))],
+    people: [...(customers?.source === "fallback" ? [] : customers?.items ?? []).map(option("Cliente")), ...(suppliers?.source === "fallback" ? [] : suppliers?.items ?? []).map(option("Fornecedor"))],
+    unavailable,
     more: (customers?.pagination.total ?? 0) > PERSON_SEARCH_LIMIT || (suppliers?.pagination.total ?? 0) > PERSON_SEARCH_LIMIT,
   };
 }
