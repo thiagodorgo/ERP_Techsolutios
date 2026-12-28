@@ -20,7 +20,7 @@ function groups(value: unknown, key: string): QueueStatusTotals["byYard"] | null
     const row = record(item);
     const total = count(row?.count);
     const id = row?.[key];
-    return total === null || (id !== null && typeof id !== "string") ? null : { key: id || null, count: total };
+    return total === null || (id !== null && typeof id !== "string") ? null : { key: typeof id === "string" && id ? id : null, count: total };
   });
   return rows.some((row) => row === null) ? null : (rows as QueueStatusTotals["byYard"]);
 }
