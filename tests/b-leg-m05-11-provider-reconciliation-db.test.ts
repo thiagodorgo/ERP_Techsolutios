@@ -303,6 +303,8 @@ if (!connectionString) {
     const app = express();
     const path = "/api/v1/platform/billing";
     app.use(express.json());
+    const { attachAuthenticatedActor, signAccessToken } = await import("../src/modules/auth/index.js");
+    app.use(attachAuthenticatedActor());
     app.use(path, createProviderReconciliationPlatformRouter());
     const server = app.listen(0, "127.0.0.1");
     t.after(() => {
@@ -312,15 +314,26 @@ if (!connectionString) {
     await once(server, "listening");
     const address = server.address();
     assert.ok(address && typeof address !== "string");
+    const db = await admin();
+    const tenant_id = ledgerA.tenantId;
     const actorId = randomUUID();
+    const email = actorId + "@console.test";
+    await db.user.create({ data: { id: actorId, tenant_id, name: "Console", email } });
+    const session = await db.authSession.create({ data: {
+      tenant_id, user_id: actorId, refresh_token_hash: randomUUID(), expires_at: new Date(Date.now() + 3_600_000),
+    } });
+    const token = await signAccessToken({
+      tenant_id, user_id: actorId, email, roles: ["platform_admin"], session_id: session.id,
+    });
     const read = "platform:billing:read";
     const settle = "platform:billing:settle";
     const note = "Tarifa real conferida no extrato.";
     const request = async (suffix: string, permission = read, method = "GET") => {
       const response = await fetch(`http://127.0.0.1:${address.port}${path}/reconciliations${suffix}`, {
         method,
-        headers: { "x-role": "platform_admin", "x-user-id": actorId, "x-tenant-id": ledgerA.tenantId,
-          "x-permissions": permission, "content-type": "application/json" },
+        headers: method === "POST" && permission === read ? { "x-role": "platform_admin", "x-user-id": actorId, "x-tenant-id": ledgerA.tenantId,
+          "x-permissions": permission, "content-type": "application/json" }
+          : { authorization: "Bearer " + token, "content-type": "application/json" },
         body: method === "POST" ? JSON.stringify({ note }) : undefined,
       });
       return { status: response.status, body: await response.json() };
@@ -349,10 +362,15 @@ if (!connectionString) {
       tx.billingProviderReconciliationDecision.findMany({ where: { reconciliation_id: projected.id } }));
     assert.equal(decisions.length, 1);
     assert.deepEqual([decisions[0].actor_id, decisions[0].note], [actorId, note]);
+    const parentsInA = await withTenantRls(client, ledgerA.tenantId, (tx) =>
+      tx.billingProviderReconciliation.findMany({ where: { id: projected.id } }));
+    assert.deepEqual(parentsInA, []);
     const decisionsInA = await withTenantRls(client, ledgerA.tenantId, (tx) =>
       tx.billingProviderReconciliationDecision.findMany({ where: { reconciliation_id: projected.id } }));
     assert.deepEqual(decisionsInA, []);
     assert.equal((await service.get(pendingA.id)).status, "OPEN");
+    await db.authSession.update({ where: { id: session.id }, data: { revoked_at: new Date() } });
+    assert.equal((await request(detailPath)).status, 401);
     assert.deepEqual(await snapshot(), before);
   });
 }

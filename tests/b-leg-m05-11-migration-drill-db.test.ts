@@ -24,13 +24,27 @@ if (!connectionString) {
     assert.equal(/INSERT INTO\s+"billing_provider_tariffs"/i.test(sql), false, "migração não semeia preço");
     assert.equal((sql.match(/"percentage_rate_micros" < 100000000/g) ?? []).length, 1, "o CHECK nominal mantém taxa estritamente menor que 100%");
     assert.match(sql, /UNIQUE INDEX "billing_provider_reconciliations_ledger_id_key" ON "billing_provider_reconciliations"\("ledger_id"\)/);
+    // O prefixo histórico cria a fila sem política. O catálogo abaixo já inclui F3.
+    assert.doesNotMatch(sql, /(?:ALTER TABLE\s+(?:public\.)?"?billing_provider_reconciliations"?\s+(?:ENABLE|FORCE) ROW LEVEL SECURITY|CREATE POLICY[^;]+ON\s+(?:public\.)?"?billing_provider_reconciliations"?\b)/i);
     const db = await client();
+    const ddl = sql.match(/CREATE TABLE "billing_provider_reconciliations" [\s\S]*?\n\);/)?.[0];
+    assert.ok(ddl);
+    await db.$transaction(async (tx) => {
+      await tx.$executeRawUnsafe("CREATE TEMP TABLE impound_payment_ledgers (id uuid PRIMARY KEY) ON COMMIT DROP");
+      await tx.$executeRawUnsafe(ddl.replace("CREATE TABLE", "CREATE TEMP TABLE").replace(/;$/, " ON COMMIT DROP"));
+      const historical = await tx.$queryRaw`
+        SELECT relrowsecurity, relforcerowsecurity,
+          ARRAY(SELECT polname::text FROM pg_policy WHERE polrelid = pg_class.oid) AS policies
+        FROM pg_class WHERE oid = 'pg_temp.billing_provider_reconciliations'::regclass
+      `;
+      assert.deepEqual(historical, [{ relrowsecurity: false, relforcerowsecurity: false, policies: [] }]);
+    });
     const tables = await db.$queryRawUnsafe<Array<{ relname: string; relrowsecurity: boolean; relforcerowsecurity: boolean }>>(
       `SELECT relname, relrowsecurity, relforcerowsecurity FROM pg_class
        WHERE relname = ANY(ARRAY['billing_provider_tariffs','billing_provider_reconciliations','impound_payment_ledgers','impound_payment_ledger_parts','patio_charge_outbox']) ORDER BY relname`,
     );
     assert.deepEqual(tables.map((row) => [row.relname, row.relrowsecurity, row.relforcerowsecurity]), [
-      ["billing_provider_reconciliations", false, false],
+      ["billing_provider_reconciliations", true, true],
       ["billing_provider_tariffs", false, false],
       ["impound_payment_ledger_parts", true, true],
       ["impound_payment_ledgers", true, true],
