@@ -79,7 +79,7 @@ export function useProcesses(filters: ProcessesFilters) {
  * B-LEG-M01-04 (04b, E-M.3) — contagens dos indicadores: cada chave é UMA consulta (`countProcesses`, limit=1) e o número
  * é o `pagination.total` dela. Nada de somar chaves. Enquanto carrega, a chave falta (undefined); erro/negado → null.
  */
-export function useProcessCounts<K extends string>(specs: Readonly<Record<K, Partial<ProcessesFilters>>>, enabled = true) {
+export function useProcessCounts<K extends string>(specs: Readonly<Record<K, Partial<ProcessesFilters>>>, enabled = true, revision = 0) {
   const { session } = useAuth();
   const { activeContext } = useTenantContext();
   const [counts, setCounts] = useState<Partial<Record<K, number | null>>>({});
@@ -111,7 +111,7 @@ export function useProcessCounts<K extends string>(specs: Readonly<Record<K, Par
     return () => {
       active = false;
     };
-  }, [activeContext, context, enabled, signature]);
+  }, [activeContext, context, enabled, signature, revision]);
 
   return { counts, loading };
 }

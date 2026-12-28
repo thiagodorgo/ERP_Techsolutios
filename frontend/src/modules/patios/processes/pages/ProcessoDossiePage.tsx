@@ -75,6 +75,11 @@ export function ProcessoDossiePage() {
   const { can } = usePermissions();
   const { appearance } = useScreenAppearance("processo-dossie");
   const location = useLocation();
+  // O endereço da lista de onde a ficha foi aberta (com os filtros); aberta direto, o voltar leva à lista limpa.
+  const [listSearch] = useState(() => {
+    const value = (location.state as { lista?: unknown } | null)?.lista;
+    return typeof value === "string" && value.startsWith("?") ? value : "";
+  });
   const [searchParams] = useSearchParams();
 
   // Escolher vaga lê o mapa do pátio (yard:read): sem essa leitura a janela só daria erro, então a ação não aparece.
@@ -173,7 +178,7 @@ export function ProcessoDossiePage() {
   const { items: historyItems, loading: historyLoading, error: historyError, reload: reloadHistory } = useCustodyHistory(processId);
 
   const backLink = (
-    <Link to="/patios/processos" style={backLinkStyle}>
+    <Link to={`/patios/processos${listSearch}`} style={backLinkStyle}>
       <ArrowLeft size={16} aria-hidden /> Voltar aos processos
     </Link>
   );

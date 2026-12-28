@@ -1,0 +1,181 @@
+import assert from "node:assert/strict";
+import test, { after } from "node:test";
+
+import { elements, installMiniDom, propsOf, text, type MiniDomElement, type MiniDomNode } from "./helpers/mini-dom";
+
+// Processos: o que estava filtrado fica no endereço, volta da ficha e os números dos cartões são relidos.
+process.env.VITE_USE_MOCKS = "false";
+process.env.TZ = "America/Sao_Paulo";
+
+const dom = installMiniDom();
+
+const consoleErrors: string[] = [];
+const originalConsoleError = console.error;
+console.error = (...args: unknown[]) => {
+  consoleErrors.push(args.map((arg) => (arg instanceof Error ? (arg.stack ?? arg.message) : String(arg))).join(" "));
+};
+after(() => {
+  console.error = originalConsoleError;
+  assert.deepEqual(consoleErrors, [], "nenhum console.error em todo o arquivo");
+});
+
+const React = await import("react");
+const { createRoot } = await import("react-dom/client");
+const { MemoryRouter } = await import("react-router-dom");
+const { ProcessosPage } = await import("../src/modules/patios/processes/pages/ProcessosPage");
+const { ProcessoDossiePage } = await import("../src/modules/patios/processes/pages/ProcessoDossiePage");
+const { AuthProvider } = await import("../src/providers/AuthProvider");
+const { TenantProvider } = await import("../src/providers/TenantProvider");
+const { PermissionProvider } = await import("../src/providers/PermissionProvider");
+const { setStoredAuthSession } = await import("../src/modules/auth/auth.storage");
+const { mockSession } = await import("../src/mocks/auth/context");
+const { Route, Routes, useLocation, useNavigate } = await import("react-router-dom");
+
+const h = React.createElement;
+type ActFn = (callback: () => Promise<void> | void) => Promise<void>;
+const act = (React as unknown as { act: ActFn }).act;
+const settle = async () => {
+  for (let i = 0; i < 8; i++) await act(async () => void (await new Promise((resolve) => setTimeout(resolve, 0))));
+};
+
+const YARD = "11111111-1111-4111-8111-000000000001";
+const row = {
+  id: "proc-1", vehiclePlate: "ABC1D23", vehicleBrand: "Fiat", vehicleModel: "Strada", vehicleColor: "Branca", restrictionAlerts: [], vehicleUnidentified: false,
+  yardId: YARD, profileId: "prof-1", status: "ACTIVE_CUSTODY", statusLabel: "Custódia ativa", enteredAt: "2026-10-01T12:00:00.000Z", releasedAt: null,
+  originAuthority: "Departamento de Trânsito", custodySeqHead: 1, createdAt: "2026-10-01T12:00:00.000Z", delivery: null,
+};
+let waiting = 2;
+const calls: URLSearchParams[] = [];
+const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+globalThis.fetch = (async (input: RequestInfo | URL) => {
+  const url = new URL(`http://x${String(input).replace(/^.*\/api\/v1/, "")}`);
+  if (url.pathname === "/impound-processes") {
+    const params = url.searchParams;
+    calls.push(params);
+    if (params.get("limit") === "1") return json(200, { items: [], pagination: { limit: 1, offset: 0, total: params.get("queue") === "awaiting_receipt" ? waiting : 9 } });
+    return json(200, { items: [row], pagination: { limit: 25, offset: Number(params.get("offset") ?? 0), total: 120 } });
+  }
+  if (url.pathname === "/yards") return json(200, { items: [{ id: YARD, name: "Pátio Central", active: true, createdAt: "2026-01-01T00:00:00.000Z" }], pagination: { limit: 100, offset: 0, total: 1 } });
+  return json(404, { error: { code: "NOT_FOUND", reason: "not_found", message: "não previsto no teste" } });
+}) as typeof fetch;
+
+let where = { pathname: "", search: "" };
+let go: (to: number) => void = () => undefined;
+function Probe() {
+  const location = useLocation();
+  const navigate = useNavigate();
+  where = location;
+  go = (to) => navigate(to);
+  return null;
+}
+
+const PERMISSIONS = ["impound:read", "impound:transition", "impound:update"];
+async function mount(initial: string | { pathname: string; state: unknown }) {
+  dom.storage.clear();
+  calls.length = 0;
+  dom.intervals.length = 0;
+  setStoredAuthSession({ ...mockSession, user: { ...mockSession.user, roles: ["Operador Logistico"], permissions: [...PERMISSIONS] } });
+  dom.storage.set("erp-techsolutions.active-context", JSON.stringify({ tenantId: "org-1", tenantName: "Organização de Teste", tenantStatus: "active", branchId: "fil-1", branchName: "Matriz", role: "Operação", permissions: PERMISSIONS, enabledModules: ["dashboard", "patios"], scope: "tenant" }));
+  const container = dom.doc.body.appendChild(dom.doc.createElement("div"));
+  const root = createRoot(container as unknown as Element);
+  const tree = h(Routes, null, h(Route, { path: "/patios/processos", element: h(ProcessosPage) }), h(Route, { path: "/patios/processos/:processId", element: h(ProcessoDossiePage) }));
+  await act(async () => root.render(h(MemoryRouter, { initialEntries: [initial] }, h(AuthProvider, null, h(TenantProvider, null, h(PermissionProvider, null, h(Probe), tree))))));
+  await settle();
+  return { container, unmount: async () => { await act(async () => root.unmount()); dom.doc.body.removeChild(container); } };
+}
+
+const byLabel = (root: MiniDomNode, label: string) => elements(root, (el) => el.localName === "button" && el.getAttribute("aria-label") === label)[0];
+const links = (root: MiniDomNode, label: string) => elements(root, (el) => el.localName === "a" && text(el).trim() === label);
+const lastList = () => calls.filter((params) => params.get("limit") !== "1").at(-1)!;
+const query = () => Object.fromEntries(new URLSearchParams(where.search));
+async function press(el: MiniDomElement | undefined) {
+  assert.ok(el, "elemento a acionar não encontrado");
+  await act(async () => (propsOf(el).onClick as (ev: unknown) => void)({ button: 0, preventDefault() {}, stopPropagation() {}, target: el, currentTarget: el }));
+  await settle();
+}
+async function change(el: MiniDomElement | undefined, value: string) {
+  assert.ok(el, "campo não encontrado");
+  await act(async () => (propsOf(el).onChange as (ev: unknown) => void)({ target: { value }, currentTarget: { value } }));
+  await settle();
+}
+const field = (root: MiniDomNode, placeholder: RegExp) => elements(root, (el) => el.localName === "input" && placeholder.test(el.getAttribute("placeholder") ?? ""))[0];
+const lines = (root: MiniDomNode) => elements(root, (el) => el.localName === "tr" && el.hasAttribute("data-row-key"));
+const CARD = "Chegou, aguardando recebimento";
+const SAVED = `?cartao=awaitingReceipt&q=ABC&patio=${YARD}&ordem=vehicle.asc&pagina=3`;
+
+test("cartão, filtro, busca e página vão para o endereço", async () => {
+  const { container, unmount } = await mount("/patios/processos");
+  try {
+    assert.equal(where.search, "", "sem filtro, endereço limpo");
+    await change(field(container, /Buscar por placa/), "ABC");
+    await press(byLabel(container, CARD));
+    await press(elements(container, (el) => el.localName === "button" && /Próxima/.test(`${el.getAttribute("aria-label") ?? ""}${text(el)}`))[0]);
+    assert.deepEqual(query(), { q: "ABC", cartao: "awaitingReceipt", pagina: "2" });
+  } finally {
+    await unmount();
+  }
+});
+
+test("o endereço salvo restaura a lista: cartão, filtro, busca, ordem e página", async () => {
+  const { container, unmount } = await mount(`/patios/processos${SAVED}`);
+  try {
+    const params = lastList();
+    assert.deepEqual([params.get("queue"), params.get("yard_id"), params.get("search"), params.get("sort_by"), params.get("sort_dir"), params.get("offset")], ["awaiting_receipt", YARD, "ABC", "vehicle_plate", "asc", "40"]);
+    assert.equal(byLabel(container, CARD)!.getAttribute("aria-pressed"), "true");
+    assert.equal(where.search, SAVED);
+  } finally {
+    await unmount();
+  }
+});
+
+test("abrir a ficha e voltar, pelo link e pelo navegador, restaura o mesmo endereço", async () => {
+  const { container, unmount } = await mount(`/patios/processos${SAVED}`);
+  try {
+    for (const back of ["link", "navegador"] as const) {
+      await press(lines(container)[0]);
+      await press(links(container, "Abrir ficha do processo")[0]);
+      assert.equal(where.pathname, "/patios/processos/proc-1");
+      if (back === "link") await press(links(container, "Voltar aos processos")[0]);
+      else {
+        await act(async () => go(-1));
+        await settle();
+      }
+      assert.equal(where.pathname, "/patios/processos", back);
+      assert.equal(where.search, SAVED, back);
+      assert.equal(lastList().get("offset"), "40", back);
+    }
+  } finally {
+    await unmount();
+  }
+});
+
+test("os números dos cartões são lidos de novo junto com a lista", async () => {
+  waiting = 2;
+  const { container, unmount } = await mount("/patios/processos");
+  try {
+    const value = () => text(elements(byLabel(container, CARD)!, (el) => (el.getAttribute("class") ?? "").split(/\s+/).includes("pat-kpi__value"))[0]!).trim();
+    assert.equal(value(), "2");
+    waiting = 1; // a chegada foi registrada em outro lugar
+    calls.length = 0;
+    await act(async () => dom.intervals.forEach((entry) => entry.fn?.()));
+    await settle();
+    assert.ok(lastList(), "a lista foi relida");
+    assert.equal(value(), "1");
+  } finally {
+    await unmount();
+    waiting = 2;
+  }
+});
+
+test("valor inválido no endereço é ignorado e sai dele", async () => {
+  const { container, unmount } = await mount("/patios/processos?fila=xyz&situacao=HACK&restricao=nao&patio=%3Cx%3E&periodo_de=ontem&ordem=seal.asc&pagina=-3&por_pagina=9999&cartao=nada&pessoa=fulano&nome=Fulano");
+  try {
+    const params = lastList();
+    assert.deepEqual(["queue", "status", "restriction_type", "yard_id", "period_start", "person_gap", "offset"].map((key) => params.get(key)), [null, null, null, null, null, null, params.get("offset") === "0" ? "0" : null]);
+    assert.equal(params.get("sort_by"), "entered_at");
+    assert.equal(where.search, "");
+    assert.equal(lines(container).length, 1);
+  } finally {
+    await unmount();
+  }
+});
