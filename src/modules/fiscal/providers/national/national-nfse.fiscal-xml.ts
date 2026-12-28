@@ -174,6 +174,15 @@ function child(parent: XmlElement, name: string, namespace = NFS_E_NATIONAL_V102
   return element;
 }
 
+/** Lê o identificador do XML que será enviado, sem reconstruir a DPS assinada. */
+export function readNationalDpsXmlId(xml: string): string {
+  assertSupportedContractDocument(xml);
+  const root = readXmlRoot(xml);
+  if (root.name !== "DPS" || root.namespace !== NFS_E_NATIONAL_V102_NAMESPACE) return invalidXml();
+  const id = requiredChild(root, "infDPS").attributes.get("Id");
+  return id || invalidXml();
+}
+
 function requiredChild(parent: XmlElement, name: string, namespace?: string): XmlElement {
   return child(parent, name, namespace) ?? invalidXml();
 }
@@ -284,22 +293,18 @@ function assertSignatureContent(signature: XmlElement): void {
   for (const reference of references) requiredText(reference, "DigestValue", XML_SIGNATURE_NAMESPACE);
 }
 
-function assertExpectedIdentity(
-  nfse: XmlElement,
-  issuer: XmlElement,
-  dps: XmlElement,
-  id: string,
-  expected: NationalFiscalIdentity,
-): void {
+function assertNfseIdentity(nfse: XmlElement, id: string, accessKey: string): void {
   const identity = NFSE_ID.exec(id);
   const number = fiscalText(nfse, "nNFSe");
   const status = fiscalText(nfse, "cStat");
-  if (id !== "NFS" + expected.accessKey || identity?.[0] !== id ||
+  if (id !== "NFS" + accessKey || identity?.[0] !== id ||
       !number || !/^[1-9][0-9]{0,12}$/.test(number) || number.padStart(13, "0") !== identity[1] ||
       !status || !AUTHORIZED_STATUS.has(status)) return invalidXml();
+}
 
+function assertExpectedIssuer(issuer: XmlElement, dps: XmlElement, originalIssuer: NationalQueryIssuer): void {
   const provider = child(dps, "prest");
-  if (!provider || !matchesIssuer(issuer, expected.originalIssuer) || !matchesIssuer(provider, expected.originalIssuer)) {
+  if (!provider || !matchesIssuer(issuer, originalIssuer) || !matchesIssuer(provider, originalIssuer)) {
     return invalidXml();
   }
 }
@@ -307,7 +312,7 @@ function assertExpectedIdentity(
 /** Lê os bytes fiscais v1.02 para a consulta e a projeção do DANFSe. */
 export function readNationalFiscalXml(
   xmlBytes: Uint8Array,
-  expectedIdentity?: NationalFiscalIdentity,
+  expectedIdentity?: NationalFiscalIdentity | { readonly accessKey: string; readonly dpsId: string },
 ): { readonly xml: string; readonly fiscal: NationalNfseFiscalFields } {
   try {
     if (xmlBytes.byteLength > NATIONAL_MAX_REQUEST_BODY_BYTES) return invalidXml();
@@ -329,7 +334,12 @@ export function readNationalFiscalXml(
     const dps = requiredChild(dpsEnvelope, "infDPS");
     const issuer = requiredChild(nfse, "emit");
     if (expectedIdentity) {
-      assertExpectedIdentity(nfse, issuer, dps, id, expectedIdentity);
+      assertNfseIdentity(nfse, id, expectedIdentity.accessKey);
+      if ("dpsId" in expectedIdentity) {
+        if (!expectedIdentity.dpsId || dps.attributes.get("Id") !== expectedIdentity.dpsId) return invalidXml();
+      } else {
+        assertExpectedIssuer(issuer, dps, expectedIdentity.originalIssuer);
+      }
     }
 
     const recipient = child(dps, "toma");
