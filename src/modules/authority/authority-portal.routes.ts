@@ -220,6 +220,11 @@ export function createAuthorityPortalRouter(
   );
   router.get(
     "/reports/notification-edicts",
+    (_request, response, next) => {
+      response.setHeader("Cache-Control", "private, no-store");
+      response.setHeader("X-Content-Type-Options", "nosniff");
+      next();
+    },
     handle((request) => reportController.listEdicts(request)),
   );
   router.get(
