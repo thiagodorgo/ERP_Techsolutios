@@ -67,6 +67,9 @@ function classificationExecutor() {
   ];
   const matches = (item: Row, where: Row) => Object.entries(where).every(([key, value]) => {
     if (key === "OR") return (value as Row[]).some((part) => matches(item, part));
+    if (key === "reason" && typeof value === "object") {
+      return String(item.reason).startsWith((value as { startsWith: string }).startsWith);
+    }
     if (key === "name" && typeof value === "object") {
       return String(item.name).toLowerCase() === (value as { equals: string }).equals.toLowerCase();
     }
@@ -103,7 +106,10 @@ function classificationExecutor() {
           findUnique: async ({ where }: Query) => maps.find((item) =>
             matches(item, where.tenant_id_source_system_source_table_source_key_target_model_target_id as Row)) ?? null,
         },
-        legacyImportIssue: delegate(issues, "issue"),
+        legacyImportIssue: {
+          ...delegate(issues, "issue"),
+          create: ({ data }: { data: Row }) => delegate(issues, "issue").create({ data: { state: "open", ...data } }),
+        },
         costCenter: delegate(centers, "center"),
         financialCategory: delegate(categories, "category"),
       });
