@@ -101,7 +101,7 @@ test("T-7-2 memória · motivo obrigatório, normalizado e visível só na fila 
   const tenantId = randomUUID();
   const operator = { ...actor(tenantId), permissions: ["impound:read", "impound:transition"] };
   const orderId = await newOrder(orders, tenantId);
-  assert.ok(await deliver(orders, tenantId, orderId, operator.userId));
+  assert.ok(await deliver(orders, tenantId, orderId, randomUUID()));
   const process = processOf(tenantId, "REC0001", "RECEPTION", orderId);
   const removal = processOf(tenantId, "REC0002", "IN_REMOVAL");
   const received = processOf(tenantId, "REC0003", "ACTIVE_CUSTODY");

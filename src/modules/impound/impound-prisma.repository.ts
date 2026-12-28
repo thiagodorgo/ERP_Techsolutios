@@ -206,7 +206,7 @@ import type {
   VacateSpotAtomicInput,
 } from "./impound.types.js";
 import { IMPOUND_EXIT_DESTINATION_LABELS, ImpoundError, OPEN_PROCESS_STATUSES, OTHER_DESTINATION_EXIT_ORIGINS, REENTRY_ORIGIN_STATUSES, assertJudicialExitOrigin, assertOtherDestinationExitOrigin } from "./impound.types.js";
-import { assertHoldableOrigin } from "./impound.transitions.js";
+import { assertDistinctReceptionActor, assertHoldableOrigin } from "./impound.transitions.js";
 import { assertSafeDocumentPayload } from "./impound.document.types.js";
 
 type PrismaExecutor = PrismaClient | Prisma.TransactionClient;
@@ -966,6 +966,13 @@ export class PrismaImpoundRepository implements ImpoundRepository {
   async recordReceptionPending(input: RecordReceptionPendingInput): Promise<void> {
     const process = await this.findProcessByIdForUpdate(input.tenantId, input.processId);
     const reason = receptionPendingReason(process, input);
+    if (process?.serviceOrderId) {
+      const order = await this.client.workOrder.findFirst({
+        where: { tenant_id: input.tenantId, id: process.serviceOrderId, status: "completed" },
+        select: { completed_by: true },
+      });
+      assertDistinctReceptionActor(order?.completed_by ?? undefined, input.actorId);
+    }
     await this.client.auditLog.create({
       data: {
         tenant_id: input.tenantId,

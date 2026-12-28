@@ -3,8 +3,10 @@ import { randomUUID } from "node:crypto";
 import type { Server } from "node:http";
 import test, { after, before } from "node:test";
 import { createPrismaClient } from "../src/database/pg-connection.js";
+import { InMemoryImpoundRepository } from "../src/modules/impound/impound.repository.js";
 import { resolveTransition } from "../src/modules/impound/impound.transitions.js";
 import { ImpoundError, type ImpoundProcess } from "../src/modules/impound/impound.types.js";
+import { getMemoryWorkOrderRepositoryForTests } from "../src/modules/work-orders/work-order.service.js";
 import { closeServer, createEphemeralRole, getBaseUrl, requestJson, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
 import { ensurePermission } from "./helpers/db-permissions.js";
 
@@ -28,6 +30,47 @@ test("FP-7 guarda pura recusa autoria coincidente e aceita autor ausente", () =>
     isGuardFailure("reception_deliverer_cannot_receive"),
   );
   assert.equal(resolveTransition(reception, "ACTIVE_CUSTODY", inputs).to, "ACTIVE_CUSTODY");
+});
+
+test("T-7-2-SEG memória · recusa o entregador e registra a pendência de outro operador", async () => {
+  const repository = new InMemoryImpoundRepository();
+  const orders = getMemoryWorkOrderRepositoryForTests();
+  const [tenantId, yardId, processId, delivererId, receiverId] = Array.from({ length: 5 }, () => randomUUID());
+  const order = await orders.create({
+    tenantId, yardId, code: `OS-${randomUUID()}`, title: "Remoção", priority: "medium", status: "in_progress",
+  });
+  const completed = await orders.changeStatus({
+    tenantId, workOrderId: order.id, expectedStatus: "in_progress", status: "completed",
+    message: "Entrega concluída", actorUserId: delivererId,
+  });
+  assert.equal(completed?.completedBy, delivererId);
+  const now = new Date();
+  repository.seedProcessForTests({
+    id: processId, tenantId, yardId, serviceOrderId: order.id, profileId: randomUUID(),
+    vehicleUnidentified: false, vehiclePlate: "REC0001", originAuthority: "Órgão de teste",
+    status: "RECEPTION", custodySeqHead: 0, createdAt: now, updatedAt: now,
+  });
+  const input = {
+    tenantId, processId, reason: "Aguardando conferência",
+    scope: {
+      organizationWide: false, yardIds: new Set([yardId]),
+      branchIds: new Set<string>(), teamIds: new Set<string>(), authorityIds: new Set<string>(),
+    },
+  };
+  const before = await repository.findProcessById(tenantId, processId);
+  const events = await repository.listEvents(tenantId, processId);
+  await assert.rejects(
+    () => repository.recordReceptionPending({ ...input, actorId: delivererId }),
+    isGuardFailure("reception_deliverer_cannot_receive"),
+  );
+  assert.equal((await repository.listLatestReceptionPending(tenantId, [processId])).size, 0);
+
+  await repository.recordReceptionPending({ ...input, actorId: receiverId });
+  const pending = (await repository.listLatestReceptionPending(tenantId, [processId])).get(processId);
+  assert.equal(pending?.actorId, receiverId);
+  assert.equal(pending?.reason, input.reason);
+  assert.deepEqual(await repository.findProcessById(tenantId, processId), before);
+  assert.deepEqual(await repository.listEvents(tenantId, processId), events);
 });
 
 if (!databaseUrl) {
@@ -243,7 +286,7 @@ if (!databaseUrl) {
   });
 
   test("T-7-2-db grava motivo em RECEPTION, projeta a auditoria mais recente e permite receber depois", async () => {
-    const id = await seedReception({ deliveredBy: deliverer.id });
+    const id = await seedReception({ deliveredBy: null });
     const before = await state(id);
     assert.equal((await receptionQueueRow(id))?.receptionPending, null);
 
@@ -287,6 +330,47 @@ if (!databaseUrl) {
     assert.equal((await late.json()).error.reason, "reception_required");
     assert.deepEqual(await state(id), received);
     assert.equal((await pendingAudit(id)).length, 2);
+  });
+
+  test("T-7-2-SEG-db recusa o entregador sem alterar a fila e aceita outro operador", async () => {
+    const id = await seedReception({ complete: false, deliveredBy: deliverer.id });
+    const before = await state(id);
+    const reviewBefore = await documents(id);
+    assert.equal(reviewBefore.status, 200, JSON.stringify(reviewBefore.body));
+    assert.equal((reviewBefore.body.data as { version: number }).version, 0);
+    const countEvents = () => admin.custodyEvent.count({ where: { tenant_id: tenantId, process_id: id } });
+    const eventsBefore = await countEvents();
+    const queueBefore = await receptionQueueRow(id);
+    assert.ok(queueBefore);
+    assert.equal(queueBefore.receptionPending, null);
+
+    const refused = await recordPending(id, { reason: "Aguardando vistoria", actorId: receiver.id }, deliverer);
+    const errorText = await refused.text();
+    assert.equal(refused.status, 409, errorText);
+    const errorBody = JSON.parse(errorText);
+    assert.equal(errorBody.error.code, "IMPOUND_GUARD_FAILED");
+    assert.equal(errorBody.error.reason, "reception_deliverer_cannot_receive");
+    assert.equal(errorBody.error.message, "Quem concluiu a entrega não pode receber o mesmo veículo.");
+    assert.deepEqual(await receptionQueueRow(id), queueBefore);
+    assert.deepEqual(await pendingAudit(id), []);
+    assert.deepEqual(await state(id), before);
+    assert.deepEqual(await documents(id), reviewBefore);
+    assert.equal(await countEvents(), eventsBefore);
+
+    const accepted = await recordPending(id, { reason: "Aguardando vistoria" });
+    assert.equal(accepted.status, 204, await accepted.text());
+    const audits = await pendingAudit(id);
+    assert.deepEqual(audits.map(({ actor_user_id, metadata }) => [actor_user_id, metadata]), [
+      [receiver.id, { reason: "Aguardando vistoria" }],
+    ]);
+    assert.deepEqual((await receptionQueueRow(id))?.receptionPending, {
+      reason: "Aguardando vistoria",
+      actorName: "Operador do recebimento",
+      recordedAt: audits[0]!.created_at.toISOString(),
+    });
+    assert.deepEqual(await state(id), before);
+    assert.deepEqual(await documents(id), reviewBefore);
+    assert.equal(await countEvents(), eventsBefore);
   });
 
   test("T-7-2-db respeita a permissão de transição e o pátio do ator", async () => {
