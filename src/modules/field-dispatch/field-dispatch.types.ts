@@ -134,6 +134,7 @@ export type CreateFieldDispatchInput = {
   readonly operatorUserId: string;
   readonly towVehicleId?: string;
   readonly status: FieldDispatchStatus;
+  readonly acceptedAt?: Date;
   readonly observation?: string;
   readonly reason?: string;
   readonly createdBy?: string;

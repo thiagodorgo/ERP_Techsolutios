@@ -7,7 +7,18 @@ import type { EffectiveUserAccessScope } from "../core-saas/access-scope/user-ac
 import { originateSystemRemovalWorkOrder } from "../work-orders/work-order.repository.js";
 import type { SystemRemovalWorkOrderInput } from "../work-orders/work-order.types.js";
 import { lockRemovalAlarmCreation } from "./authority-removal-queue-alarm.js";
-import { resolveCallYardCandidatesInTx } from "./authority-removal-queue.service.js";
+import { PrismaTenantSettingRepository } from "../tenant-settings/tenant-setting-prisma.repository.js";
+import { TenantSettingService } from "../tenant-settings/tenant-setting.service.js";
+import type { TenantSettingActorContext } from "../tenant-settings/tenant-setting.types.js";
+import { listRemovalClaimsInTx, readRemovalClaimInTx } from "./authority-removal-queue.repository.js";
+import { readRemovalClaimDriverInTx } from "./authority-removal-queue-scope.js";
+import { readRemovalAssignmentMode, resolveCallYardCandidatesInTx } from "./authority-removal-queue.service.js";
+import type {
+  AuthorityRemovalClaimReceipt, AuthorityRemovalClaimsFilter, AuthorityRemovalClaimsPage,
+  RemovalAssignmentMode, RemovalClaimDriver,
+} from "./authority-removal-queue.types.js";
+import { AuthorityRemovalQueueError } from "./authority-removal-queue.types.js";
+import type { ClaimInput } from "./authority-removal-queue.validators.js";
 import type { CreateAuthorityRemovalInput, JoinedRemovalEntry } from "./authority-removal.types.js";
 import type { RemovalRawInput } from "./authority-removal.validators.js";
 
@@ -16,6 +27,141 @@ import type { RemovalRawInput } from "./authority-removal.validators.js";
 //   1. placa (trava consultiva, em ordem alfabética) · 2. pedidos (FOR UPDATE, numa consulta, por id) · 3. processo ·
 //   4. pátios (FOR SHARE, numa consulta, por id) · 5. usuário · 6. escrita.
 // Trocar a ordem num só caminho faz a entrada do policial e o aceite do operador travarem um ao outro.
+
+export interface RemovalClaimUnit {
+  resolveDriver(): Promise<RemovalClaimDriver | undefined>;
+  readMode(): Promise<RemovalAssignmentMode>;
+  list(where: Prisma.AuthorityRemovalRequestWhereInput, filter: AuthorityRemovalClaimsFilter): Promise<AuthorityRemovalClaimsPage>;
+  markClaimed(id: string, where: Prisma.AuthorityRemovalRequestWhereInput): Promise<string | undefined>;
+  findCurrent(id: string, scope: Prisma.AuthorityRemovalRequestWhereInput): Promise<{
+    readonly status: string;
+    readonly workOrderStatus: string | null;
+    readonly activeDispatch?: {
+      readonly operatorUserId: string;
+      readonly operatorName: string;
+      readonly receipt: Omit<AuthorityRemovalClaimReceipt, "acceptedAt"> & { readonly acceptedAt: Date | null };
+    };
+  } | undefined>;
+  createAcceptedDispatch(input: {
+    readonly callId: string;
+    readonly workOrderId: string;
+    readonly clientActionId?: string;
+    readonly metadata: ClaimInput & {
+      readonly towDriverId: string;
+      readonly towDriverName: string | null;
+      readonly towVehiclePlate: string | null;
+    };
+  }): Promise<AuthorityRemovalClaimReceipt>;
+}
+
+export type RunRemovalClaimUnit = <T>(
+  actor: TenantSettingActorContext,
+  run: (unit: RemovalClaimUnit) => Promise<T>,
+  consistentRead?: boolean,
+) => Promise<T>;
+
+export function runRemovalClaimUnit<T>(
+  prisma: PrismaClient,
+  actor: TenantSettingActorContext,
+  run: (unit: RemovalClaimUnit) => Promise<T>,
+  consistentRead = false,
+): Promise<T> {
+  return withTenantRls(prisma, actor.tenantId, (tx) => run({
+    resolveDriver: () => readRemovalClaimDriverInTx(tx, actor),
+    readMode: () => readRemovalAssignmentMode(actor, new TenantSettingService(new PrismaTenantSettingRepository(tx))),
+    list: (where, filter) => listRemovalClaimsInTx(tx, where, filter),
+    async markClaimed(id, where) {
+      const [claimed] = await tx.authorityRemovalRequest.updateManyAndReturn({
+        where: { tenant_id: actor.tenantId, id, AND: [where] },
+        data: { status: "DISPATCHED" },
+        select: { work_order_id: true },
+      });
+      if (!claimed) return undefined;
+      if (!claimed.work_order_id) throw new Error("Claimed removal has no work order.");
+      return claimed.work_order_id;
+    },
+    async findCurrent(id, scope) {
+      const row = await readRemovalClaimInTx(tx, id, scope);
+      if (!row) return undefined;
+      const order = row.work_order;
+      const active = order?.field_dispatches[0];
+      const current = { status: row.status, workOrderStatus: order?.status ?? null };
+      if (!order || !active) return current;
+
+      const metadata = active.metadata;
+      const claimAcceptedAt = active.created_by === actor.userId
+        && metadata && typeof metadata === "object" && !Array.isArray(metadata)
+        && metadata.authorityRemovalClaimId === id && typeof metadata.authorityRemovalClaimAcceptedAt === "string"
+        ? new Date(metadata.authorityRemovalClaimAcceptedAt)
+        : undefined;
+      const acceptedAt = claimAcceptedAt && Number.isFinite(claimAcceptedAt.getTime())
+        ? claimAcceptedAt : active.accepted_at;
+      return {
+        ...current,
+        activeDispatch: {
+          operatorUserId: active.operator_user_id,
+          operatorName: active.operator_user.name,
+          receipt: { callId: id, workOrderId: order.id, dispatchId: active.id, acceptedAt },
+        },
+      };
+    },
+    async createAcceptedDispatch(input) {
+      // Cancelamento de OS trava a OS antes de atualizar o chamado. Se a OS já
+      // estiver ocupada, devolve a tomada inteira sem esperar com o chamado travado.
+      const [order] = await tx.$queryRaw<Array<{ status: string }>>`
+        SELECT status FROM work_orders
+        WHERE tenant_id = ${actor.tenantId}::uuid AND id = ${input.workOrderId}::uuid
+        FOR UPDATE SKIP LOCKED
+      `;
+      if (!order) {
+        throw new AuthorityRemovalQueueError(409, "AUTHORITY_REMOVAL_CONFLICT", "work_order_busy", "The removal work order is changing.");
+      }
+      if (order.status === "cancelled") {
+        throw new AuthorityRemovalQueueError(409, "AUTHORITY_REMOVAL_CONFLICT", "call_cancelled", "The removal call is cancelled.");
+      }
+      const { PrismaWorkOrderRepository } = await import("../work-orders/work-order-prisma.repository.js");
+      const { PrismaOperatorProfileRepository } = await import("../operator-profiles/operator-profile-prisma.repository.js");
+      const { createFieldDispatchWithEventInTx } = await import("../field-dispatch/field-dispatch-prisma.repository.js");
+      const orders = new PrismaWorkOrderRepository(tx);
+      const profile = await new PrismaOperatorProfileRepository(tx).findByUserId(actor.tenantId, actor.userId);
+      const { WorkOrderService } = await import("../work-orders/work-order.service.js");
+      const { hasActiveDispatchAtSiteIn } = await import("../field-dispatch/field-dispatch.service.js");
+      const orderService = new WorkOrderService(orders);
+      const acceptedAt = new Date();
+      const metadata = {
+        ...input.metadata,
+        authorityRemovalClaimId: input.callId,
+        authorityRemovalClaimAcceptedAt: acceptedAt.toISOString(),
+      };
+
+      const { dispatch } = await createFieldDispatchWithEventInTx(tx, {
+        dispatch: {
+          tenantId: actor.tenantId, workOrderId: input.workOrderId, operatorUserId: actor.userId,
+          createdBy: actor.userId, updatedBy: actor.userId, status: "accepted", acceptedAt, metadata,
+        },
+        event: {
+          eventType: "field_dispatch_created", toStatus: "accepted", actorUserId: actor.userId,
+          message: "Despacho operacional criado pela tomada do chamado.", metadata,
+        },
+        idempotencyKey: input.clientActionId,
+      }, {
+        beforeCommit: async (created, scope) => {
+          await orderService.assignFromDispatch(actor, {
+            workOrderId: created.workOrderId, operatorUserId: actor.userId, dispatchId: created.id, source: "field_dispatch",
+          }, {
+            repository: scope.workOrders,
+            operatorId: profile?.id ?? actor.userId,
+            hasActiveDispatchAtSite: (tenantId, workOrderId) => hasActiveDispatchAtSiteIn(scope.dispatches, tenantId, workOrderId),
+          });
+          await orders.acceptRemovalClaimAssignment({
+            tenantId: actor.tenantId, workOrderId: created.workOrderId, userId: actor.userId, dispatchId: created.id, acceptedAt,
+          });
+        },
+      });
+      return { callId: input.callId, workOrderId: input.workOrderId, dispatchId: dispatch.id, acceptedAt };
+    },
+  }), consistentRead ? { isolationLevel: "RepeatableRead" } : undefined);
+}
 
 export type LockedRemoval = {
   readonly id: string;
