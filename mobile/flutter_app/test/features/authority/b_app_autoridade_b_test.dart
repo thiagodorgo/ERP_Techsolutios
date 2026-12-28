@@ -65,7 +65,10 @@ class _Servidor extends AuthorityRepository {
   bool perdeResposta = false;
 
   @override
-  Future<void> sendRemoval(String token, Map<String, Object?> body) async {
+  Future<AuthorityRemovalReceipt> sendRemoval(
+    String token,
+    Map<String, Object?> body,
+  ) async {
     if (falha != null) throw AuthoritySendError(falha!);
     envios.add((token: token, body: Map.of(body)));
     if (perdeResposta) {
@@ -82,6 +85,7 @@ class _Servidor extends AuthorityRepository {
         ),
       );
     }
+    return const AuthorityRemovalReceipt();
   }
 
   @override
@@ -186,9 +190,9 @@ void main() {
     final servidor = _Servidor();
     final fila = AuthorityRemovalQueue(InMemoryAuthorityRemovalStore());
     await fila.enqueue('a', _pedido);
-    Future<void> envia(Map<String, Object?> body) async {
+    Future<AuthorityRemovalReceipt> envia(Map<String, Object?> body) async {
       await _assenta();
-      await servidor.sendRemoval('jwe-a', body);
+      return servidor.sendRemoval('jwe-a', body);
     }
 
     await Future.wait([

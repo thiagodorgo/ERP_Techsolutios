@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 // B-APP-AUTORIDADE-b — pedido de remoção: o que a pessoa escreveu, o que o
 // servidor devolve em "Meus pedidos" e o que a tela mostra. Nada aqui recusa um
 // pedido por falta de dado (decisão do dono): o que falta é só AVISADO.
@@ -27,6 +29,21 @@ class AuthorityRemovalDraft {
     if (location.trim().isNotEmpty) 'location': location.trim(),
     if (reason.trim().isNotEmpty) 'reason': reason.trim(),
   };
+}
+
+class AuthorityRemovalPhotoInput {
+  const AuthorityRemovalPhotoInput(this.bytes, this.fileName, this.contentType);
+
+  final Uint8List bytes;
+  final String fileName;
+  final String contentType;
+}
+
+/// Recibo confirmado. Servidores v2 legados podem omitir a referência.
+class AuthorityRemovalReceipt {
+  const AuthorityRemovalReceipt({this.photoTargetRef});
+
+  final String? photoTargetRef;
 }
 
 /// As situações da tela. `waiting` e `failed` são só do app.

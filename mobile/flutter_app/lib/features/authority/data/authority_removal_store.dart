@@ -9,6 +9,7 @@ import '../domain/authority_removal.dart';
 
 /// O tipo da ação na fila própria da autoridade.
 const String kAuthorityRemovalActionType = 'authority.removal.create';
+const String kAuthorityRemovalPhotoActionType = 'authority.removal.photo';
 
 /// O último "Meus pedidos" que o servidor devolveu a UMA credencial.
 class AuthoritySnapshot {
