@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../core/bootstrap/bootstrap_repository.dart';
 
 import 'mobile_kit.dart';
 
@@ -11,7 +14,7 @@ import 'mobile_kit.dart';
 ///
 /// Quando [showAppBar] é `false`, a tela desenha o próprio header (ex.: header
 /// navy da Home ou [MobileScreenHeader] branco das telas internas).
-class ErpScaffold extends StatelessWidget {
+class ErpScaffold extends ConsumerWidget {
   const ErpScaffold({
     required this.body,
     this.title,
@@ -28,8 +31,16 @@ class ErpScaffold extends StatelessWidget {
   final bool showAppBar;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final location = GoRouterState.of(context).uri.path;
+    final permissions = ref
+        .watch(bootstrapSessionProvider)
+        .asData
+        ?.value
+        .permissions;
+    final showExpenses =
+        permissions?.contains('expense_report:read') == true ||
+        permissions?.contains('expense_report:read_own') == true;
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value:
           Theme.of(context).appBarTheme.systemOverlayStyle ??
@@ -44,6 +55,7 @@ class ErpScaffold extends StatelessWidget {
         body: body,
         bottomNavigationBar: MobileBottomNav(
           currentIndex: _selectedIndex(location),
+          showExpenses: showExpenses,
           onTap: (index) => context.go(_pathForIndex(index)),
         ),
       ),
