@@ -892,23 +892,40 @@ async function planHeldAct(unit: SettlementUnitContext, intent: ImpoundPaymentIn
   const accrual = await unit.charges.loadAccrualContext(tenantId, processId);
   if (!accrual) throw heldProcessNotFound();
   const lines = await unit.charges.listCharges({ tenantId, processId });
-  const state = computeReleaseChargeState(accrual, lines, settlementStateAsOf(accrual, confirmedAt));
-  const due = computeSettleable(state, lines).totalDueCents;
   const receipt = read.receipts.find(row => row.id === id);
+  const scope = { tenantId, processId, paymentIntentId: intent.id, receiptId: receipt?.id ?? noReceipt };
+  const blocked = !receipt || receipt.providerAdjustmentPending ||
+    (receipt.refundedObservedCents ?? 0) > (receipt.refundedGrossCents ?? 0) ||
+    (receipt.pendingCode && !ingressPendingCodes.has(receipt.pendingCode));
+  const originAccountId = receipt?.originAccountId;
+  const available = !blocked && originAccountId
+    ? (await unit.onlineMoney.listAvailable(scope)).filter(row => row.event.accountId === originAccountId)
+    : [];
+  const dueAt = (date: Date) => computeSettleable(
+    computeReleaseChargeState(accrual, lines, settlementStateAsOf(accrual, date)), lines,
+  ).totalDueCents;
+  // Each possible last source is considered once; accept only a self-consistent allocation.
+  let due = dueAt(available.at(-1)?.event.occurredAt ?? confirmedAt);
+  let allocations = allocateOnlineIngress(available, due);
+  let consistent = false;
+  for (const source of available) {
+    if (source.availableCents <= 0) continue;
+    const candidate = dueAt(source.event.occurredAt);
+    const selected = allocateOnlineIngress(available, candidate);
+    if (selected.at(-1)?.moneyEventId === source.event.id &&
+      selected.reduce((sum, row) => sum + row.serviceCents, 0) === candidate) {
+      due = candidate;
+      allocations = selected;
+      consistent = true;
+      break;
+    }
+  }
   if (!due) return { read, due, kind: "nothing_due" } as const;
   if (!receipt?.heldReason || !e8Reasons.includes(receipt.heldReason) ||
     (receipt.disputeId && !receipt.disputeResult) || receipt.heldCents < due) {
     return { read, due, kind: "held_amount_short" } as const;
   }
-  const scope = { tenantId, processId, paymentIntentId: intent.id, receiptId: receipt.id };
-  const blocked = receipt.providerAdjustmentPending ||
-    (receipt.refundedObservedCents ?? 0) > (receipt.refundedGrossCents ?? 0) ||
-    (receipt.pendingCode && !ingressPendingCodes.has(receipt.pendingCode));
-  const available = !blocked && receipt.originAccountId
-    ? (await unit.onlineMoney.listAvailable(scope)).filter(row => row.event.accountId === receipt.originAccountId)
-    : [];
-  const allocations = allocateOnlineIngress(available, due);
-  if (allocations.reduce((sum, row) => sum + row.serviceCents, 0) !== due) {
+  if (!consistent || allocations.reduce((sum, row) => sum + row.serviceCents, 0) !== due) {
     return { read, due, kind: "online_ingress_pending" } as const;
   }
   const floor = allocations.map(row => row.postingDate).sort().at(-1)!;

@@ -225,6 +225,7 @@ test("FT7-admin abre o complemento do administrador pela tela real e relê o set
     await React.act(async () => {
       (propsOf(inputs[0]!).onChange as (event: { currentTarget: { value: string } }) => void)({ currentTarget: { value: "Administrador Teste" } });
       (propsOf(inputs[1]!).onChange as (event: { currentTarget: { value: string } }) => void)({ currentTarget: { value: "admin@example.invalid" } });
+      (propsOf(inputs[2]!).onChange as () => void)();
     });
     await settle();
     await React.act(async () => button(page.container, "Criar administrador").click()); await settle();

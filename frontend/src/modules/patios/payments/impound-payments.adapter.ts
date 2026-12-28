@@ -29,6 +29,9 @@ const HELD_REASON_LABELS: Readonly<Record<string, string>> = {
   refund_requested: "Devolução solicitada",
   refund_unclassified: "Devolução aguardando classificação",
   chargeback_disputed: "Pagamento em contestação",
+  yard_account_unavailable: "Pátio sem conta de recebimento na hora do pagamento",
+  period_closed: "Mês fechado no Financeiro na hora do pagamento",
+  settlement_blocked: "A quitação estava impedida na hora do pagamento",
 };
 
 function asRecord(value: unknown): Record<string, unknown> {

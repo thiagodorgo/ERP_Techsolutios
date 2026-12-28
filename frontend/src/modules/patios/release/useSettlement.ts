@@ -15,10 +15,14 @@ import type { RegisteredSettlement, ReleaseApiContext, SettlementForm, Settlemen
 //   • sem uma decisão do servidor, a tela não diz que registrou nem que falhou: relê a prévia e mostra o que consta;
 //   • a pessoa pode deixar de lado um envio sem resposta cujo débito segue em aberto. O envio seguinte leva a MESMA chave
 //     com o corpo novo: o servidor só aceita uma das duas, mesmo que o pedido antigo chegue atrasado. O corpo deixado de
-//     lado fica guardado nesta aba, e é com ele que a tela pergunta se o antigo entrou.
+//     lado fica guardado nesta aba, e é com ele que a tela pergunta se o antigo entrou;
+//   • o valor lido tem prazo: passados 5 minutos, a tela diz que ele está desatualizado e só registra depois de reler.
 
 /** Sem resposta neste prazo, a tela para de esperar e confere no servidor. */
 const SEND_TIMEOUT_MS = 30_000;
+
+/** Depois deste prazo o valor lido pode não ser mais o devido: relê antes de registrar. */
+const PREVIEW_MAX_AGE_MS = 5 * 60_000;
 
 export type SettlementBody = Record<string, unknown> & { readonly client_action_id: string; readonly amount: string };
 
@@ -111,6 +115,8 @@ export function useSettlement({
   const storageKey = pendingSettlementKey(activeContext?.tenantId, session?.user.id, processId);
 
   const [preview, setPreview] = useState<SettlementPreview | null>(null);
+  const [readAt, setReadAt] = useState<number | null>(null);
+  const [stale, setStale] = useState(false);
   const [phase, setPhase] = useState<SettlementPhase>({ name: "loading" });
   const [notice, setNotice] = useState<SettlementNotice | null>(null);
   const [remaining, setRemaining] = useState<SettlementPreview | null>(null);
@@ -125,6 +131,13 @@ export function useSettlement({
   const lost = useRef(false);
   const alive = useRef(false);
   const started = useRef(false);
+  const reading = useRef(false);
+
+  useEffect(() => {
+    if (readAt === null) return undefined;
+    const timer = globalThis.setTimeout(() => setStale(true), PREVIEW_MAX_AGE_MS); // PREVIEW_EXPIRES
+    return () => globalThis.clearTimeout(timer);
+  }, [readAt]);
 
   const patchForm = useCallback((patch: Partial<Omit<SettlementForm, "clientActionId">>) => {
     setForm((current) => ({ ...current, ...patch }));
@@ -144,6 +157,8 @@ export function useSettlement({
 
   function applyPreview(next: SettlementPreview): void {
     setPreview(next);
+    setReadAt(Date.now());
+    setStale(false);
     setForm((current) => ({
       ...current,
       // Dinheiro entra no caixa de agora: se o dia virou com a janela aberta, a data acompanha.
@@ -368,13 +383,25 @@ export function useSettlement({
     onChanged(null);
   }
 
-  async function load(): Promise<void> {
+  /** Relê o valor. Se ele mudou desde a última leitura, a tela diz de quanto para quanto. */
+  async function load(refreshing = false): Promise<void> {
+    if (reading.current) return;
+    reading.current = true;
+    const before = preview;
     setPhase({ name: "loading" });
     setNotice(null);
     try {
       const fresh = await getSettlementPreview(context, processId);
       if (!alive.current) return;
       applyPreview(fresh);
+      const moved = before !== null && before.amount !== fresh.amount;
+      if (moved) onChanged(null); // quem abriu relê a guia
+      const changed =
+        moved && fresh.kind === "payment"
+          ? `O valor mudou de ${formatMoney(before.amount, before.currency)} para ${formatMoney(fresh.amount, fresh.currency)}. Confira com quem está pagando.`
+          : null;
+      if (changed) setNotice({ tone: "warning", title: "O valor mudou", text: changed });
+      else if (refreshing && fresh.kind === "payment") setNotice({ tone: "info", title: "Valor atualizado", text: `O total continua em ${formatMoney(fresh.amount, fresh.currency)}. Já pode registrar.` });
       if (aside.current.length > 0) {
         const answer = await askAside(fresh);
         if (answer === "shown" || !alive.current) return;
@@ -382,17 +409,21 @@ export function useSettlement({
           answer === "unknown"
             ? "Não foi possível conferir agora se ele entrou. Confira os recebimentos antes de receber de novo."
             : "O débito segue em aberto. Se ele ainda chegar ao servidor, só um dos dois fica registrado.";
-        setNotice({ tone: answer === "unknown" ? "warning" : "info", title: "Há um envio anterior que você deixou de lado", text });
+        setNotice({ tone: answer === "unknown" ? "warning" : "info", title: "Há um envio anterior que você deixou de lado", text: changed ? `${changed} ${text}` : text });
       }
       setPhase({ name: "form" });
     } catch (error) {
       if (alive.current) showLoadError(error);
+    } finally {
+      reading.current = false;
     }
   }
 
   async function submit(): Promise<void> {
     if (!preview) return;
     if (inFlight.current) return; // SINGLE_FLIGHT
+    // O pedido já enviado se repete igual; um pedido novo só sai de um valor recém-lido, ainda que o computador tenha dormido.
+    if (!frozen.current && (stale || readAt === null || Date.now() - readAt >= PREVIEW_MAX_AGE_MS)) return setStale(true); // STALE_NEVER_SENDS
     const sent = frozen.current ?? { body: buildSettlementBody(form, preview), chargeCount: preview.chargeCount }; // SAME_BODY_ON_RETRY
     if (!sent.body.client_action_id) {
       setNotice({ tone: "danger", title: "Nada foi enviado", text: "Este navegador não conseguiu identificar o envio com segurança. Atualize o navegador e tente de novo." });
@@ -440,5 +471,5 @@ export function useSettlement({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  return { preview, phase, notice, remaining, form, patchForm, submit, check, reload: load };
+  return { preview, stale, phase, notice, remaining, form, patchForm, submit, check, reload: () => load(), refresh: () => load(true) };
 }

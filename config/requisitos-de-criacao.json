@@ -1487,7 +1487,7 @@
       },
       "tela": null,
       "teste": "tests/n9-onlbaixa-db.test.ts",
-      "rotas": [],
+      "rotas": ["POST /api/v1/impound-processes/:id/online-payments/:intentId/apply-held"],
       "falta": null,
       "motivo": "Grava o comprovante do pagamento do provedor associado a uma intenção existente."
     },

@@ -76,6 +76,7 @@ export type LegacyImportIssueDraft = {
 
 export type LegacyImportIssueDto = {
   readonly id: string;
+  readonly archiveRecordId: string | null;
   readonly importBatchId: string;
   readonly sourceTable: string;
   readonly issueCode: LegacyImportIssueCode;

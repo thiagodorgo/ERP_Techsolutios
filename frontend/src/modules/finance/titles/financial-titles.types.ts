@@ -29,6 +29,10 @@ export type FinancialTitle = {
   readonly status: FinancialTitleStatus;
   readonly competencia: string; // 'YYYY-MM'
   readonly accountId: string | null;
+  // B-LEG-M12-08bc — classificação do título (centro de custo e origem) e a pessoa, para a sugestão.
+  readonly costCenterId?: string | null;
+  readonly originCategoryId?: string | null;
+  readonly partyId?: string | null;
   // B-SAN3-12a (§4.7) — a LISTA passa a trazer a OS de origem; opcional para quem monta título à mão (mock, testes).
   readonly workOrderId?: string | null;
   // B-LEG-M04-10 — a ORIGEM do título (lista e detalhe). `impound_process` = recebimento criado pela quitação do pátio; o
@@ -63,6 +67,16 @@ export type FinancialTitlesApiContext = {
   readonly permissions?: string[];
 };
 
+// B-LEG-M12-08bc — POST /financial-titles/:id/classification. O servidor exige os dois vínculos.
+export type ClassifyFinancialTitlePayload = {
+  readonly cost_center_id: string;
+  readonly origin_category_id: string;
+  readonly client_action_id: string;
+};
+
+export type ClassificationRef = { readonly id: string; readonly name: string };
+export type ClassificationSuggestion = { readonly costCenter: ClassificationRef | null; readonly originCategory: ClassificationRef | null };
+
 // direction é SEMPRE fixado pela tela (receivable → Cobranças, payable → Pagamentos). Os demais
 // filtros são opcionais e viram query string (?status=&overdue=&party_type=&from=&to=).
 export type FinancialTitlesFilters = {
@@ -70,6 +84,10 @@ export type FinancialTitlesFilters = {
   readonly status?: FinancialTitleStatus;
   readonly partyType?: FinancialTitlePartyType;
   readonly overdue?: boolean;
+  // B-LEG-M12-08bc — filtros de classificação, sempre aplicados no servidor.
+  readonly costCenterId?: string;
+  readonly originCategoryId?: string;
+  readonly withoutCostCenter?: boolean;
   readonly from?: string;
   readonly to?: string;
   // Janela de busca (parâmetro `limit` do backend, 1..100). Mitiga a subcontagem dos KPIs/tabs (P-Ω4-2B-KPI-AGREGADO).

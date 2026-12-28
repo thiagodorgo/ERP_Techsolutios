@@ -11,7 +11,7 @@ import { formatBRL, formatCompactBRL, formatDueDate } from "../../titles/financi
 import type { FinancialTitle } from "../../titles/financial-titles.types";
 import { daysUntil, fourteenDayDates, isOpenTitle, isTitleFocusTarget, localIsoDate, targetLabel, titleMatchesTarget, type PendingAgeKey } from "../financeiro.state";
 import { AGGREGATE_KEYS, EntriesTable, FilterChips, TitlesTable, entryMatchesSearch, titleMatchesSearch, type FilterChipItem, type FinanceiroViewModel } from "./FinanceiroViewA";
-import { AnalyticCard, EntryPanel, FilterBlock, FinanceToolbar, PagedRows, PaymentMethodSettlementBlocks } from "./financeiro.shared";
+import { AnalyticCard, ClassificationNotice, EntryPanel, FilterBlock, FinanceToolbar, PagedRows, PaymentMethodSettlementBlocks } from "./financeiro.shared";
 
 // B-SAN3-12c — APARÊNCIA C "Conferência do caixa" (referência aprovada: `financeiro-baixa-conta-conciliacao-3opcoes.reference.html`,
 // `renderC`; tela-modelo imediata: FinanceiroViewA). Cabeçalho com "Começar a conferência" · 4 indicadores (3 passos + cheques) ·
@@ -279,7 +279,7 @@ export function FinanceiroViewC(model: FinanceiroViewModel) {
   });
   const agesUnavailable = ageItems.every((item) => item.value === null);
 
-  const chips: FilterChipItem[] = [];
+  const chips: FilterChipItem[] = step === "baixar" ? [...(model.classificationChips ?? [])] : [];
   const selectedName = accountId ? (accountName(accountId) ?? "Conta selecionada") : null;
   if (selectedName && step !== "baixar") chips.push({ key: "account", label: `Conta: ${selectedName}`, clearLabel: "Remover o filtro de conta", onClear: () => go({ accountId: null }) });
   if (state.target && state.target !== "conc:pendente" && state.target !== "conc:valor" && state.target !== "conc:data") {
@@ -343,7 +343,7 @@ export function FinanceiroViewC(model: FinanceiroViewModel) {
     ) : model.receivables.failed || model.payables.failed ? (
       <StatePanel tone="error" embedded title="Não foi possível carregar os títulos" detail="A consulta falhou. Nada foi alterado." actions={<StatePanelAction label="Tentar novamente" onClick={model.onRetry} />} />
     ) : visibleTitles.length === 0 ? (
-      <StatePanel tone="empty" embedded title={routineTitles.length ? "Nada para este filtro" : "Nada para baixar"} detail={routineTitles.length ? "Remova o filtro ou ajuste a busca para ver mais." : titlesComplete ? "Nenhum título vence até a próxima semana." : "Nenhum título carregado vence até a próxima semana; carregue a próxima página antes de concluir."} />
+      <StatePanel tone="empty" embedded title={routineTitles.length || model.titleFilterActive ? "Nada para este filtro" : "Nada para baixar"} detail={routineTitles.length || model.titleFilterActive ? "Remova o filtro ou ajuste a busca para ver mais." : titlesComplete ? "Nenhum título vence até a próxima semana." : "Nenhum título carregado vence até a próxima semana; carregue a próxima página antes de concluir."} />
     ) : (
       <PagedRows
         rows={visibleTitles}
@@ -374,6 +374,7 @@ export function FinanceiroViewC(model: FinanceiroViewModel) {
                             onUpdate={() => model.onUpdateTitle(title)}
                             onDelete={() => model.onDeleteTitle(title)}
                           />
+                          {model.classificationPanel?.(title)}
                           {model.editTitlePanel?.titleId === title.id ? <div className="financeiro-bc__inline-form">{model.editTitlePanel.node}</div> : null}
                         </div>
                       )} />
@@ -565,6 +566,14 @@ export function FinanceiroViewC(model: FinanceiroViewModel) {
           count={step === "baixar" ? plural(visibleTitles.length, "título", "títulos") : plural(queue.length, "lançamento", "lançamentos")}
         />
         {intro}
+        {step === "baixar" ? (
+          <>
+            <div className="financeiro-bc__blocks" role="group" aria-label="Classificação — clique para filtrar">
+              <FilterBlock label="Sem centro de custo" count={null} unavailableLabel="títulos a classificar" pressed={Boolean(state.withoutCostCenter)} onClick={() => go({ withoutCostCenter: !state.withoutCostCenter, classification: null })} />
+            </div>
+            <ClassificationNotice text={model.classificationNotice} />
+          </>
+        ) : null}
         {chips.length > 0 ? <FilterChips items={chips} /> : null}
         {step === "baixar" ? titlesBody : entriesBody}
         {(step === "baixar" && !titlesComplete) || (step !== "baixar" && model.entries.total > model.entries.items.length) ? (

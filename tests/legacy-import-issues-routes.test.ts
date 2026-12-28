@@ -39,13 +39,13 @@ test("B-LEG-M14-06 HTTP: lista exige as duas chaves e não expõe payload nem ch
     const response = await fetch(`${base}/api/v1/legacy-import/issues`, { headers });
     assert.equal(response.status, 200);
     const body = await response.json();
-    assert.deepEqual(body.summary, { total: 1, byCode: [{ issueCode: "DATE_IMPOSSIBLE", count: 1 }], unidentifiedVehicles: 0 });
+    assert.deepEqual(body.summary, { total: 1, byCode: [{ issueCode: "DATE_IMPOSSIBLE", count: 1 }], unidentifiedVehicles: 0, lastLoad: null });
     assert.equal(body.data.length, 1);
     const filtered = await fetch(`${base}/api/v1/legacy-import/issues?issue_code=TEST_ROW`, { headers });
     assert.equal(filtered.status, 200);
     const filteredBody = await filtered.json();
     assert.deepEqual(filteredBody.data, []);
-    assert.deepEqual(filteredBody.summary, { total: 0, byCode: [], unidentifiedVehicles: 0 });
+    assert.deepEqual(filteredBody.summary, { total: 0, byCode: [], unidentifiedVehicles: 0, lastLoad: null });
     const serialized = JSON.stringify(body);
     assert.doesNotMatch(serialized, /opaque-reference|sourceKeyRef/);
     for (const forbidden of ["payload", "source_key\"", "tenant_id", "base64", "storage_key"]) {
@@ -125,6 +125,12 @@ test("T-REP-F3-GATE HTTP E01 com conciliação não consulta perfil", async () =
   await exercisePayoutDecision("M05_E01", true, 200);
 });
 
+for (const state of ["resolved", "accepted"] as const) {
+  test(`T-05 HTTP E02 ${state} permanece aberta até D10`, async () => {
+    await exercisePayoutDecision("M05_E02", true, 409, state);
+  });
+}
+
 test("T-REP-F3-GATE HTTP E07 com perfil inválido recusa", async () => {
   await exercisePayoutDecision("M05_E07", true, 409);
 });
@@ -133,7 +139,7 @@ test("T-REP-F3-GATE HTTP código comum usa apenas gate genérico", async () => {
   await exercisePayoutDecision("DATE_IMPOSSIBLE", false, 200);
 });
 
-async function exercisePayoutDecision(code: LegacyImportIssueCode, reconcile: boolean, expected: number) {
+async function exercisePayoutDecision(code: LegacyImportIssueCode, reconcile: boolean, expected: number, state: "resolved" | "accepted" = "resolved") {
   process.env.LOG_LEVEL = "silent";
   process.env.CORE_SAAS_PERSISTENCE = "memory";
   const core = new CoreSaasRegistry(new InMemoryCoreSaasStore());
@@ -160,12 +166,12 @@ async function exercisePayoutDecision(code: LegacyImportIssueCode, reconcile: bo
     const response = await fetch(`${server.base}/api/v1/legacy-import/issues/${issue.id}/resolve`, {
       method: "POST",
       headers: { "x-tenant-id": tenant.id, "x-user-id": user.id, "x-role": "tenant_admin", "x-permissions": `legacy_import:read,legacy_import:hold_resolve,legacy_import:read_holds${reconcile ? ",payouts:reconcile" : ""}`, "content-type": "application/json" },
-      body: JSON.stringify({ state: "resolved", resolution_note: "Decisão sintética." }),
+      body: JSON.stringify({ state, resolution_note: "Decisão sintética." }),
     });
     assert.equal(response.status, expected, code);
     if (expected !== 200) {
       const payload = await response.json();
-      assert.equal(payload.error.reason, code === "M05_E07" ? "payout_profile_missing" : "payouts_reconcile_required");
+      assert.equal(payload.error.reason, code === "M05_E07" ? "payout_profile_missing" : code === "M05_E02" && reconcile ? "test_recipient_decision_pending" : "payouts_reconcile_required");
       assert.deepEqual(issue, original);
       assert.equal(audits, 0);
     } else {
@@ -202,7 +208,7 @@ class RouteIssueRepository implements LegacyImportIssueRepository {
       (!filters.batchId || issue.import_batch_id === filters.batchId) &&
       (!filters.issueCode || issue.issue_code === filters.issueCode) &&
       (!filters.state || issue.state === filters.state));
-    return { total: selected.length, byCode: selected.length ? [{ issueCode: this.issueCode, count: selected.length }] : [], unidentifiedVehicles: 0 };
+    return { total: selected.length, byCode: selected.length ? [{ issueCode: this.issueCode, count: selected.length }] : [], unidentifiedVehicles: 0, lastLoad: null };
   }
   async listWithSummary(tenantId: string, filters: import("../src/modules/legacy-import/legacy-import-issues.repository.js").LegacyImportIssueListFilters) {
     return { data: await this.list(tenantId, filters), summary: await this.summary(tenantId, filters) };

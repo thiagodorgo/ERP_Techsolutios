@@ -105,6 +105,62 @@ function profileMap(...entries: Mapping.LegacyProfileMapInput["entries"]): Mappi
   return { version: " mapa-d1-v1 ", approvedByRole: "group_admin", entries };
 }
 
+test("B-LEG-M11-09 T-02: perfil sem par, mapa nulo ou não validado fica pendente sem papel", () => {
+  const map = Mapping.parseLegacyProfileMap(profileMap(
+    validEntry, { ...validEntry, legacyProfileKey: "portal", userKind: "authority", categories: "AUT", undetermined: ["F10", "F11"] },
+  ));
+  const user = row({ us_nivel: "perfil-sintetico" });
+  const cases = [
+    [Mapping.resolveLegacyPermissionMapping(user, undefined), "map_missing"],
+    [Mapping.resolveLegacyPermissionMapping(user, { ...map }), "map_not_validated"],
+    [Mapping.resolveLegacyPermissionMapping(row({ us_nivel: null }), map), "legacy_profile_missing"],
+    [Mapping.resolveLegacyPermissionMapping(row({ us_nivel: "outro" }), map), "legacy_profile_unmapped"],
+    [Mapping.resolveLegacyPermissionMapping(row({ us_nivel: "portal", us_autoridade: 42 }), map), "authority_portal_only"],
+  ] as const;
+  for (const [result, issue] of cases) {
+    assert.equal(result.resolved, false);
+    assert.equal(result.issue, issue);
+    assert.deepEqual(result.roleKeys, []);
+    assert.deepEqual(result.permissionKeys, []);
+    assert.equal(Mapping.isIssuedLegacyPermissionMapping(result), true);
+    assert.equal(Object.isFrozen(result), true);
+    assert.equal(Object.isFrozen(result.roleKeys), true);
+    assert.equal(Object.isFrozen(result.permissionKeys), true);
+    assert.equal(Object.isFrozen(result.withheldCapabilities), true);
+  }
+  assert.deepEqual(cases[4][0].withheldCapabilities, ["F10", "F11"]);
+  assert.equal(cases[4][0].portalSuggested, true);
+  assert.equal(Mapping.isIssuedLegacyPermissionMapping({ ...cases[0][0] }), false);
+  assert.equal(Mapping.isIssuedLegacyPermissionMapping(null), false);
+});
+
+test("B-LEG-M11-09 T-04: o mesmo perfil dá papéis diferentes para autoridade e empresa", () => {
+  const map = Mapping.parseLegacyProfileMap(profileMap(
+    { ...validEntry, legacyProfileKey: 12, categories: "OPER+CONS+CONS+PAGAR+PAGAR", capabilities: ["P08", "F06", "F07"], undetermined: ["F10", "F11"] },
+    { ...validEntry, legacyProfileKey: "12", userKind: "authority", categories: "AUT+CONS", capabilities: ["F11"] },
+  ));
+  const company = Mapping.resolveLegacyPermissionMapping(row({ us_id: " conta-1 ", us_nivel: " 12 " }), map);
+  const authority = Mapping.resolveLegacyPermissionMapping(row({ us_id: "conta-2", us_nivel: 12, us_autoridade: "42" }), map);
+  assert.equal(company.resolved, true);
+  assert.equal(company.sourceKey, "conta-1");
+  assert.equal(company.legacyProfileKey, "12");
+  assert.equal(company.version, "mapa-d1-v1");
+  assert.equal(company.userKind, "company");
+  assert.deepEqual(company.roleKeys, ["legacy_consultation", "legacy_yard_operator"]);
+  assert.deepEqual(company.permissionKeys, Mapping.LEGACY_PROFILE_CATEGORY_PERMISSIONS.PAGAR);
+  assert.deepEqual(company.withheldCapabilities, ["F10", "F11"]);
+  assert.equal(company.portalSuggested, false);
+  assert.equal(authority.sourceKey, "conta-2");
+  assert.equal(authority.userKind, "authority");
+  assert.deepEqual(authority.roleKeys, ["legacy_consultation"]);
+  assert.deepEqual(authority.permissionKeys, []);
+  assert.deepEqual(authority.withheldCapabilities, ["F11"]);
+  assert.equal(authority.portalSuggested, true);
+  assert.equal(Mapping.isIssuedLegacyPermissionMapping(company), true);
+  assert.equal(Mapping.isIssuedLegacyPermissionMapping({ ...company }), false);
+  assert.throws(() => (company.roleKeys as string[]).push("tenant_admin"));
+});
+
 const invalidMaps = [
   ["versão em branco", { ...profileMap(validEntry), version: " " }, "unapproved"],
   ["aprovador fora do grupo", { ...profileMap(validEntry), approvedByRole: "tenant_admin" }, "unapproved"],
@@ -286,5 +342,27 @@ test("B-LEG-M11-09 T-10: catálogo usa letras de origem ou a lista fechada do si
       Object.hasOwn(withoutLegacyOrigin, permission),
       permission,
     );
+  }
+});
+
+test("B-LEG-M11-09 T-04: resolve as 23 combinações do estudo", () => {
+  const combinations = [
+    "CONS+FISCV+USR+NOT+VEIC", "GEST+FIN+FISCV", "SUP+NFE+FISCV", "CONS", "LIB+NFE",
+    "SUP+ANUL+NFE+FISCV", "CONS+FISCV+NOT", "CONS+NOT+VEIC", "OPER+NOT+VEIC+REL",
+    "LIB+EST+TIT+REL", "OPER+FISCV+NOT+VEIC", "LIB+EST+NFE+FISCV+NOT", "SUP+NFE+FISCV+USR",
+    "GEST", "GEST+FIN", "CONS+FISCV+NOT+REL", "LIB", "CONS+FISCV+NOT+VEIC", "OPER",
+    "GEST+FIN+FISC", "CGER", "SUP+ANUL+NFE+FISCV+USR", "OPER+EST",
+  ];
+  const capabilities = [...new Set([...financeLetters, ...authorityManagerLetters, ...supervisorLetters, "P15"])];
+  const map = Mapping.parseLegacyProfileMap(profileMap(...combinations.map((categories, index) => ({
+    ...validEntry, legacyProfileKey: String(index), categories, capabilities,
+  }))));
+  for (const [index, categories] of combinations.entries()) {
+    const result = Mapping.resolveLegacyPermissionMapping(row({ us_nivel: String(index) }), map);
+    const expected = LEGACY_ACCESS_ROLE_KEYS.filter((role) => categories.split("+").some(
+      (code) => Mapping.LEGACY_PROFILE_CATEGORY_ROLES[code as keyof typeof Mapping.LEGACY_PROFILE_CATEGORY_ROLES] === role,
+    ));
+    assert.equal(result.resolved, true, categories);
+    assert.deepEqual(result.roleKeys, expected, categories);
   }
 });

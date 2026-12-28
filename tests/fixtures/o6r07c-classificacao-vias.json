@@ -755,11 +755,11 @@
   "classe": "LEITURA",
   "n": 1
  },
- "ROTA GET /api/v1/impound-presentations": {
+ "ROTA GET /api/v1/impound-payments/held": {
   "classe": "LEITURA",
   "n": 1
  },
- "ROTA GET /api/v1/impound-payments/held": {
+ "ROTA GET /api/v1/impound-presentations": {
   "classe": "LEITURA",
   "n": 1
  },
@@ -1076,6 +1076,14 @@
   "n": 1
  },
  "ROTA GET /api/v1/legacy-archive/processes/:processId/inspections": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/legacy-archive/processes/:processId/media": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/legacy-archive/processes/:processId/media/:attachmentId/file": {
   "classe": "LEITURA",
   "n": 1
  },
@@ -2711,11 +2719,11 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
- "ROTA POST /api/v1/impound-processes/:id/online-payments/:intentId/apply-held": {
+ "ROTA POST /api/v1/impound-processes": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
- "ROTA POST /api/v1/impound-processes": {
+ "ROTA POST /api/v1/impound-processes/:id/online-payments/:intentId/apply-held": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },

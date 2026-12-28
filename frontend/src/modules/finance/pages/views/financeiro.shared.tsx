@@ -1,12 +1,16 @@
 import { Search } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 
 import { TablePager } from "../../../../components/patterns";
 import { SETTLED_PAYMENT_METHOD_OTHER, type PaymentMethodSettlement } from "../../dashboard/financial-summary.types";
 import { EntryDetail } from "../../entries/components/EntryDetail";
 import type { FinancialEntry } from "../../entries/financial-entries.types";
-import { paymentMethodLabel } from "../../entries/useFinanceActions";
+import { financeErrorMessage } from "../../entries/finance-errors";
+import { newClientActionId, paymentMethodLabel } from "../../entries/useFinanceActions";
 import { formatBRL } from "../../titles/financial-titles.adapter";
+import { classifyFinancialTitle, getClassificationSuggestion } from "../../titles/financial-titles.service";
+import type { ClassificationSuggestion, FinancialTitle, FinancialTitlesApiContext } from "../../titles/financial-titles.types";
+import type { TitleClassificationOption, TitleClassificationOptions } from "../../titles/useFinancialTitles";
 import type { FinanceiroViewModel } from "./FinanceiroViewA";
 
 // B-SAN3-12c — peças das aparências B e C (`financeiro-baixa-conta-conciliacao-3opcoes.reference.html`): a barra de
@@ -205,6 +209,161 @@ export function EntryPanel({
       />
       {panel ? <div className="financeiro-bc__inline-form">{panel}</div> : null}
       {children}
+    </div>
+  );
+}
+
+export function ClassificationNotice({ text }: { readonly text?: string | null }) {
+  return text ? (
+    <p className="financeiro-bc__unavailable" role="status">
+      {text}
+    </p>
+  ) : null;
+}
+
+// B-LEG-M12-08bc — centro de custo e origem no detalhe do título (só para quem pode escrever; o servidor decide). Os dois
+// são obrigatórios e não há opção de limpar. Só oferece itens ativos; o vínculo antigo inativo aparece escrito. A sugestão
+// apenas preenche os seletores: nada é gravado sem o clique em salvar. Em erro, a escolha fica na tela e o reenvio do
+// mesmo pedido repete a identificação.
+export function TitleClassification({
+  title,
+  context,
+  options,
+  onSaved,
+}: {
+  readonly title: FinancialTitle;
+  readonly context: FinancialTitlesApiContext;
+  readonly options: TitleClassificationOptions;
+  readonly onSaved: () => void;
+}) {
+  const [picked, setPicked] = useState<{ readonly costCenter?: string; readonly origin?: string }>({});
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [saved, setSaved] = useState(false);
+  const [suggestion, setSuggestion] = useState<ClassificationSuggestion | null>(null);
+  const attempt = useRef<{ readonly signature: string; readonly id: string } | null>(null);
+
+  const { partyId, partyType, direction } = title;
+  useEffect(() => {
+    let current = true;
+    void getClassificationSuggestion(context, { partyId, partyType, direction }).then(
+      (value) => {
+        if (current) setSuggestion(value);
+      },
+      () => undefined, // sem sugestão a classificação continua manual
+    );
+    return () => {
+      current = false;
+    };
+  }, [context, partyId, partyType, direction]);
+
+  const activeOrEmpty = (list: readonly TitleClassificationOption[], id: string | null | undefined) => (list.some((item) => item.id === id && item.isActive) ? (id as string) : "");
+  const costCenter = picked.costCenter ?? activeOrEmpty(options.costCenters, title.costCenterId);
+  const origin = picked.origin ?? activeOrEmpty(options.origins, title.originCategoryId);
+  const inactiveName = (list: readonly TitleClassificationOption[], id: string | null | undefined) => list.find((item) => item.id === id && !item.isActive)?.name;
+  const oldCenter = inactiveName(options.costCenters, title.costCenterId);
+  const oldOrigin = inactiveName(options.origins, title.originCategoryId);
+  const suggestedCenter = activeOrEmpty(options.costCenters, suggestion?.costCenter?.id);
+  const suggestedOrigin = activeOrEmpty(options.origins, suggestion?.originCategory?.id);
+  const hasSuggestion = (suggestedCenter && suggestedCenter !== costCenter) || (suggestedOrigin && suggestedOrigin !== origin);
+  const unchanged = costCenter === title.costCenterId && origin === title.originCategoryId;
+
+  const pick = (next: { readonly costCenter?: string; readonly origin?: string }) => {
+    setSaved(false);
+    setPicked((current) => ({ ...current, ...next }));
+  };
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    if (saving || !costCenter || !origin) return;
+    const signature = `${costCenter}|${origin}`;
+    if (attempt.current?.signature !== signature) attempt.current = { signature, id: newClientActionId() };
+    setSaving(true);
+    setError(null);
+    setSaved(false);
+    try {
+      await classifyFinancialTitle(context, title.id, { cost_center_id: costCenter, origin_category_id: origin, client_action_id: attempt.current.id });
+      attempt.current = null;
+      setPicked({ costCenter, origin });
+      setSaved(true);
+      onSaved();
+    } catch (caught) {
+      setError(financeErrorMessage(caught));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  const select = (label: string, name: string, value: string, list: readonly TitleClassificationOption[], onChange: (next: string) => void) => (
+    <label className="ui-field">
+      <span>{label}</span>
+      <select className="ui-input" name={name} value={value} disabled={saving} onChange={(event) => onChange(event.currentTarget.value)}>
+        <option value="" disabled>
+          Selecione
+        </option>
+        {list
+          .filter((item) => item.isActive)
+          .map((item) => (
+            <option key={item.id} value={item.id}>
+              {item.name}
+            </option>
+          ))}
+      </select>
+    </label>
+  );
+
+  return (
+    <div className="pat-ab-detail-grid pat-ab-detail-grid--2" role="group" aria-label="Classificação do título" style={{ marginTop: 12 }}>
+      <h4 style={{ gridColumn: "1 / -1", margin: 0, fontSize: 11, fontWeight: 800, color: "var(--color-status-draft)", letterSpacing: ".06em", textTransform: "uppercase" }}>Classificação</h4>
+      {options.loading ? (
+        <span className="pat-skel" aria-busy="true" aria-label="Carregando as classificações" style={{ display: "block", height: 44, gridColumn: "1 / -1" }} />
+      ) : options.forbidden ? (
+        <p className="financeiro-bc__unavailable">Seu perfil não inclui as listas de centros de custo e origens.</p>
+      ) : options.failed ? (
+        <p className="financeiro-bc__unavailable" role="alert">
+          Não foi possível carregar as classificações.{" "}
+          <button type="button" className="pat-link" onClick={options.refresh}>
+            Tentar novamente
+          </button>
+        </p>
+      ) : (
+        <form onSubmit={submit} className="pat-ab-detail-content" style={{ gridColumn: "1 / -1" }}>
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16 }}>
+            {select("Centro de custo", "centro-de-custo", costCenter, options.costCenters, (next) => pick({ costCenter: next }))}
+            {select("Origem", "origem", origin, options.origins, (next) => pick({ origin: next }))}
+          </div>
+          {oldCenter ? <p className="pat-cell-muted">{`Centro de custo atual (inativo): ${oldCenter}`}</p> : null}
+          {oldOrigin ? <p className="pat-cell-muted">{`Origem atual (inativa): ${oldOrigin}`}</p> : null}
+          {options.costCenters.every((item) => !item.isActive) || options.origins.every((item) => !item.isActive) ? (
+            <p className="pat-cell-muted">Cadastre ao menos um centro de custo e uma origem ativos para classificar.</p>
+          ) : null}
+          <div className="pat-ab-detail-actions">
+            <button
+              type="submit"
+              className={saving || !costCenter || !origin || unchanged ? "pat-btn" : "pat-btn pat-btn--primary"}
+              style={saving || !costCenter || !origin || unchanged ? { opacity: 0.55, cursor: "not-allowed" } : undefined}
+              disabled={saving || !costCenter || !origin || unchanged}
+            >
+              {saving ? "Salvando…" : "Salvar classificação"}
+            </button>
+            {hasSuggestion ? (
+              <button type="button" className="pat-btn" disabled={saving} onClick={() => pick({ ...(suggestedCenter ? { costCenter: suggestedCenter } : {}), ...(suggestedOrigin ? { origin: suggestedOrigin } : {}) })}>
+                {`Usar sugestão: ${[suggestedCenter ? suggestion?.costCenter?.name : null, suggestedOrigin ? suggestion?.originCategory?.name : null].filter(Boolean).join(" · ")}`}
+              </button>
+            ) : null}
+            {saved ? (
+              <span role="status" className="pat-cell-muted">
+                Classificação salva.
+              </span>
+            ) : null}
+          </div>
+          {error ? (
+            <p className="aparos-row-error" role="alert" style={{ margin: 0 }}>
+              {error}
+            </p>
+          ) : null}
+        </form>
+      )}
     </div>
   );
 }

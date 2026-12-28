@@ -38,7 +38,7 @@ const REQUIRED_FIXTURES = (readJson(contractPaths.t13RequiredFixtures) as { fixt
 const T13_APROVADO = buildT13Contract(contractPaths.t13Base, contractPaths.t13History, contractPaths.t13Changes);
 // Eventos posteriores ao congelado escrito neste arquivo: a comparação inicial os deixa de fora e cada um entra uma vez
 // só, adiante. A soma dos dois passos é conferida contra o contrato inteiro (T13_APROVADO).
-const T13_EVENTOS_APOS_CONVERSAO = ["trem-h-2712-t13.json", "trem-j-2712-t13.json", "trem-k-2712-t13.json", "trem-l-2712-t13.json", "trem-m-2712-t13.json", "trem-o-2712-t13.json", "trem-p-2712-t13.json", "trem-q-2712-t13.json"] as const;
+const T13_EVENTOS_APOS_CONVERSAO = ["trem-h-2712-t13.json", "trem-j-2712-t13.json", "trem-k-2712-t13.json", "trem-l-2712-t13.json", "trem-m-2712-t13.json", "trem-o-2712-t13.json", "trem-p-2712-t13.json", "trem-q-2712-t13.json", "trem-s-2712-t13.json"] as const;
 const T13_CONVERSAO = buildT13Contract(contractPaths.t13Base, contractPaths.t13History, contractPaths.t13Changes, {
   exceto: [...T13_EVENTOS_APOS_CONVERSAO],
 });
@@ -1755,8 +1755,6 @@ const NOVAS_APOS_CONVERSAO: ReadonlyMap<string, string> = new Map([
   [k("L1", "src/modules/financial-entries/financial-entry-prisma.repository.ts", "-.readAccountReachInTx", "tx", "RAW-SQL($queryRaw)", "financial_account_yards", "PARAMETRO(tx)", "×1"), "Acesso autorizado em acessos-autorizados-2712, voto clcontacorr-2712, limitado ao escopo da operação."],
   [k("L1", "src/modules/financial-entries/financial-entry-prisma.repository.ts", "-.readAccountReachInTx", "tx", "RAW-SQL($queryRaw)", "yards", "PARAMETRO(tx)", "×1"), "Acesso autorizado em acessos-autorizados-2712, voto clcontacorr-2712, limitado ao escopo da operação."],
   [k("L1", "src/modules/financial-entries/financial-entry-prisma.repository.ts", "-.readAccountReachInTx", "tx.financialEntry", "financialEntry.groupBy", "financial_entries", "PARAMETRO(tx)", "×1"), "Acesso autorizado em acessos-autorizados-2712, voto clcontacorr-2712, limitado ao escopo da operação."],
-  [k("L1", "src/modules/core-saas/services/group-manager-guard.ts", "-.assertNotLiveGroupManager", "tx", "RAW-SQL($queryRaw)", "economic_group_members", "PARAMETRO(tx)", "×1"), "Acesso autorizado em acessos-autorizados-2712, voto jgestorprot-2712, limitado ao escopo da operação."],
-  [k("L1", "src/modules/core-saas/services/group-manager-guard.ts", "-.assertNotLiveGroupManager", "tx", "RAW-SQL($queryRaw)", "economic_group_managers", "PARAMETRO(tx)", "×1"), "Acesso autorizado em acessos-autorizados-2712, voto jgestorprot-2712, limitado ao escopo da operação."],
   [k("L1", "src/modules/fiscal/fiscal.service.ts", "-.lockFiscalActorScope", "tx", "RAW-SQL($queryRaw)", "yards", "PARAMETRO(tx)", "×1"), "Acesso autorizado em acessos-autorizados-2712, voto n9jnotamao2-2612, limitado ao escopo da operação."],
   [k("L1", "src/modules/fiscal/fiscal.service.ts", "-.lockFiscalActorScope", "tx", "RAW-SQL($queryRaw)", "users", "PARAMETRO(tx)", "×1"), "Acesso autorizado em acessos-autorizados-2712, voto n9jnotamao2-2612, limitado ao escopo da operação."],
   [k("L1", "src/modules/fiscal/fiscal.service.ts", "PrismaFiscalYardAuthorizer.readGroupReach", "client.yard", "yard.findMany", "yards", "PARAMETRO(client)", "×1"), "Acesso autorizado em acessos-autorizados-2712, voto n9jnotamao2-2612, limitado ao escopo da operação."],

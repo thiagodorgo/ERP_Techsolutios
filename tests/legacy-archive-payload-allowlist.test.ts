@@ -34,6 +34,7 @@ test("B-LEG-M14-03 P1: DTO expõe somente a allowlist pública", () => {
 
   assert.deepEqual(Object.keys(dto).sort(), [
     "businessDate",
+    "deletedInSource",
     "id",
     "importedAt",
     "payload",
@@ -110,3 +111,11 @@ test("B-LEG-M14-03 P5: versão de payload divergente falha antes de serializar",
     (error: unknown) => error instanceof LegacyArchiveDtoError && error.reason === "payload_schema_version_mismatch",
   );
 });
+
+test("CA-14: arquivo informa exclusão na origem", () => {
+  const vehicle = { ...baseRecord, source_table: "veiculos", payload_schema_version: "veiculos@2", payload: { ve_apagado: "S" } };
+  assert.equal(toLegacyArchiveRecordDto(vehicle).deletedInSource, true);
+  assert.equal(toLegacyArchiveRecordDto({ ...vehicle, payload: { ve_apagado: "N" } }).deletedInSource, false);
+});
+
+// Continuação: cobertura de exclusão no detalhe e do recorte de pátio está neste arquivo e em legacy-import-issues-summary.test.ts.

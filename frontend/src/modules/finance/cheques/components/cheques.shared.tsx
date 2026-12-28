@@ -99,6 +99,11 @@ function dueTag(cheque: Cheque): { readonly text: string; readonly color: string
   return { text: `em ${days} d`, color: "#334155" };
 }
 
+// Cheque antigo pode não ter "bom para" nem a marca de à vista. O servidor não filtra nem conta esses: só a marca na linha.
+function MissingSettlement() {
+  return <StatusPill sm label="Sem bom-para" bg="var(--ps-aviso-fundo)" fg="var(--ps-aviso)" />;
+}
+
 export function StatusChip({ status }: { readonly status: ChequeStatus }) {
   const tone = CHEQUE_STATUS_TONES[status];
   return <StatusPill sm label={CHEQUE_STATUS_LABELS[status]} bg={tone.bg} fg={tone.fg} />;
@@ -168,7 +173,7 @@ export function ChequesTable({
         const tag = dueTag(c);
         return (
           <>
-            {c.isSight ? "À vista" : formatDay(c.dueDate)}
+            {c.isSight ? "À vista" : c.dueDate ? formatDay(c.dueDate) : <MissingSettlement />}
             {tag ? <span style={{ fontSize: 10.5, fontWeight: 800, color: tag.color, marginLeft: 6 }}>{tag.text}</span> : null}
           </>
         );
@@ -228,7 +233,7 @@ export function ChequeDetail({ model, cheque }: { readonly model: ChequesViewMod
           <Prop label="Conta">
             <AccountName accounts={model.accounts} id={fresh.accountId} loading={model.accountsLoading} />
           </Prop>
-          <Prop label="Bom para">{fresh.isSight ? "À vista" : fresh.dueDate ? formatDay(fresh.dueDate) : "sem data"}</Prop>
+          <Prop label="Bom para">{fresh.isSight ? "À vista" : fresh.dueDate ? formatDay(fresh.dueDate) : <MissingSettlement />}</Prop>
         </div>
         <div className="pat-ab-detail-col">
           <Prop label="Situação">

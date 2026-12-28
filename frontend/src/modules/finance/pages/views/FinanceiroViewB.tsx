@@ -11,7 +11,7 @@ import type { FinancialAccount } from "../../accounts/financial-accounts.types";
 import { formatBRL, formatCompactBRL } from "../../titles/financial-titles.adapter";
 import { isOpenTitle, isTitleFocusTarget, monthName, sixMonthCompetencias, targetLabel, titleMatchesTarget } from "../financeiro.state";
 import { AGGREGATE_KEYS, EntriesTable, FilterChips, TitlesTable, entryMatchesSearch, titleMatchesSearch, type FilterChipItem, type FinanceiroViewModel } from "./FinanceiroViewA";
-import { AnalyticCard, EntryPanel, FilterBlock, FinanceToolbar, PagedRows, PaymentMethodSettlementBlocks } from "./financeiro.shared";
+import { AnalyticCard, ClassificationNotice, EntryPanel, FilterBlock, FinanceToolbar, PagedRows, PaymentMethodSettlementBlocks } from "./financeiro.shared";
 
 // B-SAN3-12c — APARÊNCIA B "Conta em foco" (referência aprovada: `financeiro-baixa-conta-conciliacao-3opcoes.reference.html`,
 // `renderB`; tela-modelo imediata: FinanceiroViewA). Cabeçalho · trilho vertical de contas (total + cartões + Nova conta) ·
@@ -180,7 +180,7 @@ export function FinanceiroViewB(model: FinanceiroViewModel) {
   const openTitlesCount = model.summaryLoading ? null : model.summary.receivable.openCount + model.summary.payable.openCount;
   const hasFilter = Boolean(model.state.target || search.trim());
 
-  const chips: FilterChipItem[] = [];
+  const chips: FilterChipItem[] = titlesMode ? [...(model.classificationChips ?? [])] : [];
   if (model.state.target) {
     const label = targetLabel(model.state.target);
     chips.push({ key: "target", label, clearLabel: `Remover o filtro ${label}`, onClear: () => go({ target: null }) });
@@ -244,7 +244,7 @@ export function FinanceiroViewB(model: FinanceiroViewModel) {
       <div className="financeiro-bc__blocks" role="group" aria-label="Blocos de resumo — clique para filtrar">
         {(
           [
-            ["venc", "Vencidos", model.summaryLoading ? null : model.summary.receivable.overdueCount + model.summary.payable.overdueCount],
+            ["venc", "Vencidos", model.titleFilterActive ? (titlesComplete ? loadedTitles.filter((title) => titleMatchesTarget(title, "venc")).length : null) : model.summaryLoading ? null : model.summary.receivable.overdueCount + model.summary.payable.overdueCount],
             ["hoje", "Vencem hoje", titlesComplete ? loadedTitles.filter((title) => titleMatchesTarget(title, "hoje")).length : null],
             ["sem7", "Próximos 7 dias", titlesComplete ? loadedTitles.filter((title) => titleMatchesTarget(title, "sem7")).length : null],
             ["parcial", "Recebidos ou pagos em parte", titlesComplete ? loadedTitles.filter((title) => titleMatchesTarget(title, "parcial")).length : null],
@@ -259,10 +259,12 @@ export function FinanceiroViewB(model: FinanceiroViewModel) {
             onClick={() => go({ target: model.state.target === target ? null : target })}
           />
         ))}
+        <FilterBlock label="Sem centro de custo" count={null} unavailableLabel="títulos a classificar" pressed={Boolean(model.state.withoutCostCenter)} onClick={() => go({ withoutCostCenter: !model.state.withoutCostCenter, classification: null })} />
       </div>
+      <ClassificationNotice text={model.classificationNotice} />
       {chips.length > 0 ? <FilterChips items={chips} /> : null}
       {visibleTitles.length === 0 ? (
-        <StatePanel tone="empty" embedded title={loadedTitles.length ? "Nada para este filtro" : "Nenhum título em aberto"} detail={loadedTitles.length ? "Remova o filtro ou ajuste a busca para ver mais." : "Tudo baixado por enquanto."} />
+        <StatePanel tone="empty" embedded title={loadedTitles.length || model.titleFilterActive ? "Nada para este filtro" : "Nenhum título em aberto"} detail={loadedTitles.length || model.titleFilterActive ? "Remova o filtro ou ajuste a busca para ver mais." : "Tudo baixado por enquanto."} />
       ) : (
         <PagedRows rows={visibleTitles} resetKey={`${model.state.target}|${search}`} onPageChange={() => setOpenKey(null)} rangeLabel={(start, end, total) => `${start}–${end} de ${total} ${titlesComplete ? "títulos" : "resultados carregados"}`}>
           {(rows) => (
@@ -282,6 +284,7 @@ export function FinanceiroViewB(model: FinanceiroViewModel) {
                     onUpdate={() => model.onUpdateTitle(title)}
                     onDelete={() => model.onDeleteTitle(title)}
                   />
+                  {model.classificationPanel?.(title)}
                   {model.payPanel?.titleId === title.id ? <div className="financeiro-bc__inline-form">{model.payPanel.node}</div> : null}
                   {model.editTitlePanel?.titleId === title.id ? <div className="financeiro-bc__inline-form">{model.editTitlePanel.node}</div> : null}
                 </div>

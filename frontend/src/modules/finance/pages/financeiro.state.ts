@@ -17,7 +17,20 @@ export type FinanceState = {
   readonly tab: FinanceTab;
   readonly accountId: string | null;
   readonly target: string | null;
+  // B-LEG-M12-08bc — o link do cadastro (`?classification=…&classification_id=…`) e o bloco "Sem centro de custo".
+  readonly classification?: { readonly type: string; readonly id: string } | null;
+  readonly withoutCostCenter?: boolean;
 };
+
+export type ClassificationFilterKind = "costCenter" | "origin" | "history" | "invalid";
+
+/** O que o endereço pede. Endereço incompleto, tipo desconhecido ou identificador malformado é "invalid". */
+export function classificationKind(classification: FinanceState["classification"]): ClassificationFilterKind | null {
+  if (!classification) return null;
+  const { type, id } = classification;
+  if ((type === "costCenter" || type === "origin" || type === "history") && UUID.test(id)) return type;
+  return "invalid";
+}
 
 const TABS: readonly FinanceTab[] = ["rec", "pag", "ext", "conc"];
 // B-LEG-M13-08 (08a, R-1850.1) — `meio:<token>` filtra o extrato por MEIO DE PAGAMENTO; só os SEIS do allowlist são alvo
@@ -41,7 +54,15 @@ export function readFinanceState(search: string): FinanceState {
   const conta = params.get("conta");
   const filtro = params.get("filtro");
   const target = isFinanceTarget(filtro) && (!isTitleFocusTarget(filtro) || tab === "rec" || tab === "pag") ? filtro : null;
-  return { tab, accountId: conta && conta.trim() !== "" ? conta : null, target };
+  const type = params.get("classification");
+  const classificationId = params.get("classification_id");
+  return {
+    tab,
+    accountId: conta && conta.trim() !== "" ? conta : null,
+    target,
+    ...(type !== null || classificationId !== null ? { classification: { type: type ?? "", id: classificationId ?? "" } } : {}),
+    ...(params.get("sem_centro") === "1" ? { withoutCostCenter: true } : {}),
+  };
 }
 
 /** O alvo foca um título só (`titulo:<UUID>`)? */
@@ -66,6 +87,9 @@ export function financeStateSearch(state: FinanceState): string {
   const params = new URLSearchParams({ aba: state.tab });
   if (state.accountId) params.set("conta", state.accountId);
   if (state.target) params.set("filtro", state.target);
+  if (state.classification) params.set("classification", state.classification.type);
+  if (state.classification) params.set("classification_id", state.classification.id);
+  if (state.withoutCostCenter) params.set("sem_centro", "1");
   return `?${params}`;
 }
 
@@ -211,9 +235,9 @@ export function titleMatchesTarget(title: FinancialTitle, target: string | null,
  * Último valor BOM visto (estado §7 "dados desatualizados"): quando a atualização em 2º plano falha e já houve dado bom,
  * a tela continua mostrando o dado bom e `stale` liga. Antes do primeiro dado bom, devolve o valor atual (que é o erro).
  */
-export function useLastGood<T>(value: T, good: boolean): { readonly value: T; readonly stale: boolean } {
-  const last = useRef<{ value: T } | null>(null);
-  if (good) last.current = { value };
-  if (!good && last.current) return { value: last.current.value, stale: true };
+export function useLastGood<T>(value: T, good: boolean, scope = ""): { readonly value: T; readonly stale: boolean } {
+  const last = useRef<{ value: T; scope: string } | null>(null);
+  if (good) last.current = { value, scope };
+  if (!good && last.current && last.current.scope === scope) return { value: last.current.value, stale: true };
   return { value, stale: false };
 }

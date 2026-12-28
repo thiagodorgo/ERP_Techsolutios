@@ -59,13 +59,16 @@ test("T-04b-06: serviços selecionam UUID e somam apenas a alocação recebida",
   assert.deepEqual(empty, []);
 });
 
-test("T-04b-08: diária e serviço usam o mesmo total e ordem na página e no CSV", async () => {
+test("T-04b-08: diária e serviço usam o mesmo total e ordem na página, no CSV e no XLSX", async () => {
   const { BillingReportService } = await import("../src/modules/reports/billing/billing.service.js");
+  const { readXlsx } = await import("../src/modules/auction/auction-result-xlsx.js");
+  const reads: { tenant: string; yards: string[]; query: unknown }[] = [];
   const service = new BillingReportService({
-    async list() {
+    async list(tenant: string, scope: { yardIds: ReadonlySet<string> }, query: unknown) {
+      reads.push({ tenant, yards: [...scope.yardIds], query });
       return [
-        { processId: "p", yardId: "y", amount: "10.00", currency: "BRL" },
-        { processId: "q", yardId: "y", amount: "20.00", currency: "BRL" },
+        { processId: "p", yardId: "y", amount: "10.13", currency: "BRL" },
+        { processId: "q", yardId: "y", amount: "20.47", currency: "BRL" },
       ];
     },
     async listMonthlySeries() { return []; },
@@ -83,8 +86,21 @@ test("T-04b-08: diária e serviço usam o mesmo total e ordem na página e no CS
     assert.ok(exported.file);
     const csvLines = exported.file.body.toString("utf8").trim().split("\r\n");
     assert.deepEqual(csvLines.slice(1, -1).map((line) => line.split(",")[0]), report.items.map((item) => `"${item.processId}"`));
-    assert.equal(report.totals.total, "30.00");
+    assert.equal(report.totals.total, "30.60");
     assert.ok(csvLines.at(-1)?.endsWith(`"${report.totals.total}"`));
+
+    const xlsx = await service.requestExport(actor, query, "xlsx");
+    assert.equal(xlsx.status, 200);
+    assert.ok(xlsx.file);
+    assert.equal(xlsx.file.contentType, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+    assert.equal(xlsx.file.rowCount, report.items.length);
+    const rows = readXlsx(xlsx.file.body).rows;
+    const cell = (row: typeof rows[number], column: string) => row.cells.find((entry) => entry.column === column)?.text;
+    assert.equal(rows.length, report.items.length + 2);
+    assert.deepEqual(rows.slice(1, -1).map((row) => [cell(row, "A"), cell(row, "M")]), report.items.map((item) => [item.processId, item.amount]));
+    assert.equal(cell(rows[rows.length - 1], "A"), "Total");
+    assert.equal(cell(rows[rows.length - 1], "M"), report.totals.total);
+    assert.deepEqual(reads.splice(0), Array.from({ length: 3 }, () => ({ tenant: "org", yards: ["y"], query })));
   }
 });
 

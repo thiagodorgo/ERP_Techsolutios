@@ -1,0 +1,28 @@
+{
+  "schemaVersion": 1,
+  "id": "trem-s-2712-t13",
+  "reason": "Acessos autorizados dos vagões do trem S de 27/12.",
+  "decisionRef": "D-DONO-2612-ACESSOS-BANCO-62-E-DELEGACAO",
+  "operations": [
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/auction/auction-lot-dispatch-prisma.repository.ts\t-.hasWithdrawnLots\ttx\tRAW-SQL($queryRaw)\tauction_lot_dispatch_items\tPARAMETRO(tx)\t×1",
+      "reason": "LOTESUBSTITUI: antes de substituir o envio de um lote, o servidor confere se algum veículo dele foi retirado; organização e envio fixados na consulta, dentro da mesma transação protegida. Autorizado em 27/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/auction/auction-lot-dispatch-prisma.repository.ts\t-.hasWithdrawnLots\ttx\tRAW-SQL($queryRaw)\tauction_lots\tPARAMETRO(tx)\t×1",
+      "reason": "LOTESUBSTITUI: antes de substituir o envio de um lote, o servidor confere se algum veículo dele foi retirado; organização e envio fixados na consulta, dentro da mesma transação protegida. Autorizado em 27/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/core-saas/services/group-manager-guard.ts\t-.holdsLiveManagerMark\ttx\tRAW-SQL($queryRaw)\teconomic_group_managers\tPARAMETRO(tx)\t×1",
+      "reason": "CONVITEALCANCE: a leitura do grupo vigente e da marca de gestor saiu para função própria, usada também pela lista de usuários; mesma organização, mesmo contexto de identidade e resultado conferido. Autorizado em 27/12. Substitui a mesma leitura que ficava em assertNotLiveGroupManager, baixada da lista NOVAS_APOS_CONVERSAO."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/core-saas/services/group-manager-guard.ts\t-.liveGroupIdOf\ttx\tRAW-SQL($queryRaw)\teconomic_group_members\tPARAMETRO(tx)\t×1",
+      "reason": "CONVITEALCANCE: a leitura do grupo vigente e da marca de gestor saiu para função própria, usada também pela lista de usuários; mesma organização, mesmo contexto de identidade e resultado conferido. Autorizado em 27/12. Substitui a mesma leitura que ficava em assertNotLiveGroupManager, baixada da lista NOVAS_APOS_CONVERSAO."
+    }
+  ]
+}

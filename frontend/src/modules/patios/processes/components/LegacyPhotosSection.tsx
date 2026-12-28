@@ -8,6 +8,7 @@ import type { ProcessesApiContext } from "../processes.types";
 import { useInspectionPhoto } from "../useInspectionPhoto";
 import { useLegacyPhotos } from "../useLegacyPhotos";
 import { PhotoGallery, type GalleryPhoto } from "./InspectionPhotosPanel";
+import { LegacyMediaSection } from "./LegacyMediaSection";
 
 // B-LEILAO-ENVIO-E-RETORNO FA2 — "Fotos do sistema antigo" na aba Fotos do dossiê: só leitura, no visualizador das
 // fotos da vistoria. Sem foto do antigo a seção some.
@@ -18,7 +19,12 @@ export function LegacyPhotosSection({ processId, context }: { readonly processId
   const { state, retry } = useLegacyPhotos(processId, context);
   const [galleryId, setGalleryId] = useState<string | null>(null);
 
-  if (state.status === "ready" && state.photos.length === 0) return null;
+  // Fotos e documentos da vistoria antiga vêm logo abaixo, sem repetir o que já está aqui.
+  const shownIds = state.status === "loading" ? null : new Set(state.status === "ready" ? state.photos.map((photo) => photo.id) : []);
+  const media = <LegacyMediaSection processId={processId} context={context} shownIds={shownIds} />;
+
+  // Sem foto do antigo o cartão some. A árvore não muda de forma: a seção de baixo não é montada duas vezes.
+  const empty = state.status === "ready" && state.photos.length === 0;
 
   const photos = state.status === "ready" ? state.photos : [];
   // Uma legenda só para a miniatura e para o visualizador: a posição, com número quando se repete na etapa.
@@ -39,34 +45,37 @@ export function LegacyPhotosSection({ processId, context }: { readonly processId
   const stages = (Object.keys(LEGACY_PHOTO_STAGE_LABELS) as LegacyPhotoStage[]).filter((stage) => photos.some((photo) => photo.stage === stage));
 
   return (
-    <Card title="Fotos do sistema antigo" action={state.status === "ready" ? <Chip tone="info">{ORIGIN}</Chip> : undefined}>
-      {state.status === "loading" ? (
-        <div role="status" aria-label="Carregando fotos do sistema antigo"><Skeleton lines={3} /></div>
-      ) : state.status === "denied" ? (
-        <EmptyState title="Sem acesso às fotos do sistema antigo" detail="Seu perfil não tem permissão para consultar as fotos deste processo." />
-      ) : state.status === "error" ? (
-        <div className="inspection-photos">
-          <Alert title="Não foi possível carregar as fotos do sistema antigo" tone="danger">Confira a conexão e tente de novo.</Alert>
-          <div className="inspection-photos__actions"><Button type="button" size="sm" variant="secondary" onClick={retry}>Tentar de novo</Button></div>
-        </div>
-      ) : (
-        <div className="inspection-photos">
-          {stages.map((stage) => (
-            <div key={stage}>
-              <h4>{LEGACY_PHOTO_STAGE_LABELS[stage]}</h4>
-              <div className="inspection-photos__thumbs">
-                {photos.filter((photo) => photo.stage === stage).map((photo) => (
-                  <LegacyThumb key={photo.id} photo={photo} label={labels.get(photo.id)!} processId={processId} context={context} onOpen={() => setGalleryId(photo.id)} />
-                ))}
+    <>
+      {empty ? null : <Card title="Fotos do sistema antigo" action={state.status === "ready" ? <Chip tone="info">{ORIGIN}</Chip> : undefined}>
+        {state.status === "loading" ? (
+          <div role="status" aria-label="Carregando fotos do sistema antigo"><Skeleton lines={3} /></div>
+        ) : state.status === "denied" ? (
+          <EmptyState title="Sem acesso às fotos do sistema antigo" detail="Seu perfil não tem permissão para consultar as fotos deste processo." />
+        ) : state.status === "error" ? (
+          <div className="inspection-photos">
+            <Alert title="Não foi possível carregar as fotos do sistema antigo" tone="danger">Confira a conexão e tente de novo.</Alert>
+            <div className="inspection-photos__actions"><Button type="button" size="sm" variant="secondary" onClick={retry}>Tentar de novo</Button></div>
+          </div>
+        ) : (
+          <div className="inspection-photos">
+            {stages.map((stage) => (
+              <div key={stage}>
+                <h4>{LEGACY_PHOTO_STAGE_LABELS[stage]}</h4>
+                <div className="inspection-photos__thumbs">
+                  {photos.filter((photo) => photo.stage === stage).map((photo) => (
+                    <LegacyThumb key={photo.id} photo={photo} label={labels.get(photo.id)!} processId={processId} context={context} onOpen={() => setGalleryId(photo.id)} />
+                  ))}
+                </div>
               </div>
-            </div>
-          ))}
-        </div>
-      )}
-      {galleryIndex >= 0 ? (
-        <PhotoGallery photos={gallery} index={galleryIndex} context={context} onIndex={(index) => setGalleryId(gallery[index]!.id)} onClose={() => setGalleryId(null)} />
-      ) : null}
-    </Card>
+            ))}
+          </div>
+        )}
+        {galleryIndex >= 0 ? (
+          <PhotoGallery photos={gallery} index={galleryIndex} context={context} onIndex={(index) => setGalleryId(gallery[index]!.id)} onClose={() => setGalleryId(null)} />
+        ) : null}
+      </Card>}
+      {media}
+    </>
   );
 }
 
