@@ -2,6 +2,8 @@
 // tenant; RLS FORCE na tabela). A reserva valida o ledger E grava o documento + a intenção de despacho numa
 // ÚNICA transação; a corrida entre requisições concorrentes termina no índice único e é reconciliada pelo
 // digest (replay) ou 409 (payload diferente). O worker usa FOR UPDATE SKIP LOCKED para o lease.
+import { createHash } from "node:crypto";
+
 import { Prisma, type PrismaClient } from "@prisma/client";
 
 import { PrismaProcessPartyRoleRepository } from "../parties/process-party-prisma.repository.js";
@@ -40,6 +42,7 @@ import {
   type FiscalDocumentListQuery,
   type FiscalDocumentRepository,
   type FiscalDocumentTransitionEvent,
+  type NationalFiscalDocumentConfirmation,
   type ReserveFiscalDocumentInput,
   type ReserveFiscalDocumentResult,
 } from "./fiscal-document.repository.js";
@@ -772,6 +775,63 @@ export class PrismaFiscalDocumentRepository implements FiscalDocumentRepository 
         RETURNING *`,
     );
     return rows[0] ? mapDocumentRow(rows[0]) : undefined;
+  }
+
+  async markNationalConfirmed(
+    tenantId: string,
+    documentId: string,
+    { expectedGeneration, expectedDpsId, accessKey, number, xml, at }: NationalFiscalDocumentConfirmation,
+  ): Promise<FiscalDocument | undefined> {
+    const bytes = new TextEncoder().encode(xml);
+    const digest = createHash("sha256").update(bytes).digest("hex");
+    try {
+      return await withTenantRls(this.prisma, tenantId, async (tx) => {
+        const [previous] = await tx.$queryRaw<Array<Pick<DocumentRow, "status" | "issued_at">>>`
+          SELECT status, issued_at
+            FROM fiscal_documents
+           WHERE tenant_id = ${tenantId}::uuid AND id = ${documentId}::uuid
+             AND provider_code = 'NATIONAL' AND dps_id = ${expectedDpsId}
+             AND dispatch_lease_until IS NOT NULL
+             AND ${canApplyDispatchOutcome(expectedGeneration)}
+           FOR UPDATE`;
+        if (!previous) return undefined;
+
+        const confirmed = await tx.fiscalDocument.update({
+          where: { tenant_id_id: { tenant_id: tenantId, id: documentId } },
+          data: {
+            status: "CONFIRMED",
+            dispatch_state: "DONE",
+            dispatch_lease_until: null,
+            dispatch_generation: { increment: 1 },
+            access_key: accessKey,
+            number,
+            provider_xml: bytes,
+            provider_xml_sha256: digest,
+            issued_at: previous.issued_at ?? at,
+            confirmed_at: at,
+            updated_at: at,
+            next_refresh_at: null,
+            failure_code: null,
+            rejection_message: null,
+          },
+          omit: { provider_xml: true, provider_xml_sha256: true },
+        });
+        await tx.fiscalDocumentEvent.create({
+          data: {
+            tenant_id: tenantId,
+            document_id: documentId,
+            action: "national_confirmation",
+            from_status: previous.status,
+            to_status: "CONFIRMED",
+            occurred_at: at,
+          },
+        });
+        return mapDocumentRow(confirmed);
+      });
+    } catch {
+      // Erros do banco podem incluir valores da linha. Não propagar detalhes do XML.
+      throw new Error("Falha ao persistir a confirmação da NFS-e nacional.");
+    }
   }
 
   async markRejected(tenantId: string, documentId: string, code: string, at: Date, expectedGeneration: number): Promise<FiscalDocument | undefined> {
