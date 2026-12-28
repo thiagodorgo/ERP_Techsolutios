@@ -1,4 +1,9 @@
+import { useEffect, useState } from "react";
+
 import { canAccessExitQueue } from "../../layouts/appSidebarNav";
+import { ApiError, type ApiReadOptions } from "../../services/api/client";
+import { getNavigationMenu } from "../navigation/navigation.service";
+import type { UsersApiContext } from "./users.types";
 
 type TowDriverRequestAccess = {
   readonly required: boolean;
@@ -27,6 +32,40 @@ export function hasTowDriverRequestPermissions(
     : request.allPermissions.every((permission) => permissions.includes(permission));
 }
 
-export function hasTowDriverRequestModule(request: TowDriverRequestAccess, enabledModules: readonly string[]): boolean {
-  return !request.anyOfModules.length || request.anyOfModules.some((module) => enabledModules.includes(module));
+export async function readTowDriverPatiosModule(context: UsersApiContext, options: ApiReadOptions): Promise<boolean> {
+  const menu = await getNavigationMenu(undefined, { ...context, ...options });
+  // A entrada Pátios no menu do servidor exige patios e yard:read.
+  return (menu.data ?? menu.items ?? []).some((item) => item.id === "patios.yards");
+}
+
+type TowDriverRead<T> =
+  | { status: "loading" | "denied" | "unavailable" }
+  | { status: "ready"; data: T };
+
+export function useTowDriverRead<T>(
+  context: UsersApiContext,
+  enabled: boolean,
+  read: (context: UsersApiContext, options: ApiReadOptions) => Promise<T>,
+): TowDriverRead<T> & { retry: () => void } {
+  const [attempt, setAttempt] = useState(0);
+  const [loaded, setLoaded] = useState<{ context: UsersApiContext; attempt: number; result: TowDriverRead<T> }>();
+
+  useEffect(() => {
+    if (!enabled) return;
+    const controller = new AbortController();
+    const options: ApiReadOptions = { signal: controller.signal, expectedStatus: 200, suppressScreenRefusal: true };
+    const complete = (result: TowDriverRead<T>) => {
+      if (!controller.signal.aborted) setLoaded({ context, attempt, result });
+    };
+    void read(context, options).then(
+      (data) => complete({ status: "ready", data }),
+      (error: unknown) => complete({ status: error instanceof ApiError && error.status === 403 ? "denied" : "unavailable" }),
+    );
+    return () => controller.abort();
+  }, [attempt, context, enabled, read]);
+
+  const result = enabled && loaded?.context === context && loaded.attempt === attempt
+    ? loaded.result
+    : { status: "loading" } as const;
+  return { ...result, retry: () => setAttempt((value) => value + 1) };
 }

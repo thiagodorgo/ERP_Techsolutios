@@ -19,6 +19,8 @@ const React = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { MemoryRouter, Route, Routes } = await import("react-router-dom");
 const { PermissionGuard } = await import("../src/guards/PermissionGuard");
+const { ScreenRefusalBanner } = await import("../src/components/patterns/ScreenRefusalBanner");
+const { currentPage } = await import("../src/services/api/screen-refusal");
 const { UsersPage } = await import("../src/modules/users/pages/UsersPage");
 const { AuthProvider } = await import("../src/providers/AuthProvider");
 const { TenantProvider } = await import("../src/providers/TenantProvider");
@@ -43,11 +45,12 @@ const list = (items: unknown[]) => json(200, { items, pagination: { limit: 100, 
 
 type Scenario = {
   legacy?: boolean;
-  catalog403?: boolean;
   permissions?: string[];
   patios?: boolean;
   wholeCompany?: boolean;
   failedOpeningRequest?: "/me" | "/navigation/menu";
+  response?: { operation: string; status: number | "rede"; reason?: string };
+  waitForEquipment?: Promise<void>;
   refuse?: { status: number; reason: string };
 };
 
@@ -61,12 +64,23 @@ async function mount(scenario: Scenario = {}) {
   dom.storage.set("erp-techsolutions.active-context", JSON.stringify({ tenantId: ORG, tenantName: "Organização de Teste", tenantStatus: "active", branchId: "fil-1", branchName: "Matriz", role: "Gestor Operacional", permissions, enabledModules: ["users"], scope: "tenant" }));
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input).replace(/^.*\/api\/v1/, "");
-    requests.push(`${init?.method ?? "GET"} ${url.split("?")[0]}`);
+    const operation = `${init?.method ?? "GET"} ${url.split("?")[0]}`;
+    requests.push(operation);
+    if (url.startsWith("/provider-vehicles")) {
+      vehicleRequests.push(url);
+      await scenario.waitForEquipment;
+    }
+    const response = scenario.response;
+    if (response?.operation === operation && response.status !== 200) {
+      if (init?.method === "POST") posts.push(JSON.parse(String(init.body)));
+      if (response.status === "rede") throw new TypeError("Falha de rede");
+      return json(response.status, { error: { code: "X", reason: response.reason } });
+    }
     if (url === "/tow-drivers/from-user" && init?.method === "POST") {
       posts.push(JSON.parse(String(init.body)));
       const refuse = scenario.refuse;
       if (refuse) return json(refuse.status, { error: { code: "X", reason: refuse.reason, message: "recusa do servidor" } });
-      return json(201, { data: { id: "td-1", fullName: "Ana Ativa", userId: "u-ana", supplierId: "sup-1", yardId: "yard-1", isActive: true, createdAt: "2026-12-28T00:00:00.000Z" } });
+      return json(response?.operation === operation ? 200 : 201, { data: { id: "td-1", fullName: "Ana Ativa", userId: "u-ana", supplierId: "sup-1", yardId: "yard-1", isActive: true, createdAt: "2026-12-28T00:00:00.000Z" } });
     }
     if (url === scenario.failedOpeningRequest) return json(503, {});
     if (url === "/me") return json(200, { data: { accessScope: { organizationWide: scenario.wholeCompany ?? true } } });
@@ -75,11 +89,9 @@ async function mount(scenario: Scenario = {}) {
       return json(200, { data: scenario.patios !== false && permissions.includes("yard:read") ? [yards] : [] });
     }
     if (/^\/users(\?|$)/.test(url)) return list(USERS);
-    if (scenario.catalog403 && (url.startsWith("/suppliers") || url.startsWith("/yards"))) return json(403, { error: { code: "FORBIDDEN", reason: "permission_denied", message: "Recusado" } });
     if (url.startsWith("/suppliers")) return list([{ id: "sup-1", name: "Prestador Um", isActive: true }, { id: "sup-2", name: "Prestador Dois", isActive: true }]);
     if (url.startsWith("/yards")) return list([{ id: "yard-1", name: "Pátio Central", isActive: true }]);
     if (url.startsWith("/provider-vehicles")) {
-      vehicleRequests.push(url);
       return list([{ id: "veh-1", plate: "AAA1A11", kind: "RAMPA", supplierId: "sup-1", isActive: true }, { id: "veh-2", plate: "BBB2B22", kind: "MUNK", supplierId: "sup-2", isActive: true }]);
     }
     return json(404, { error: { code: "NOT_FOUND", reason: "not_found", message: "não previsto no teste" } });
@@ -92,7 +104,7 @@ async function mount(scenario: Scenario = {}) {
       h(MemoryRouter, { initialEntries: ["/users"] },
         h(AuthProvider, null, h(TenantProvider, null, h(PermissionProvider, null,
           h(Routes, null,
-            h(Route, { path: "/users", element: h(UsersPage) }),
+            h(Route, { path: "/users", element: h(React.Fragment, null, h(ScreenRefusalBanner, { page: currentPage() }), h(UsersPage)) }),
             h(Route, { path: "/cadastros/guincheiros", element: h(PermissionGuard, { permissions: ["tow_drivers:read"], children: h("p", null, "TELA GUINCHEIROS") }) })))))),
     );
   });
@@ -372,16 +384,115 @@ test("cada recusa do servidor tem mensagem própria e a janela fica aberta", asy
 });
 
 
-test("catálogo recusado depois de abrir informa falta de acesso", async () => {
-  const page = await mount({ catalog403: true });
+const responses = [
+  { status: 200, name: "200" },
+  { status: 403, name: "403 permissão", reason: "permission_denied" },
+  { status: 403, name: "403 tela nominal", reason: "screen_permission_required" },
+  { status: 403, name: "403 módulo", reason: "module_not_enabled" },
+  { status: 500, name: "500" },
+  { status: "rede", name: "rede" },
+] as const;
+
+test("G6 Equipamento usual aguarda a resposta do servidor", async () => {
+  let releaseEquipment!: () => void;
+  const waitForEquipment = new Promise<void>((resolve) => { releaseEquipment = resolve; });
+  const page = await mount({ waitForEquipment });
   try {
     await page.openRow("Ana Ativa");
     await page.fire(page.button(ACTION), "onClick");
-    assert.match(page.content(), /Falta acesso ao catálogo de prestadores/i);
-    assert.match(page.content(), /Falta acesso ao catálogo de pátios/i);
-    assert.equal(page.posts.length, 0);
-  } finally { await page.unmount(); }
+    assert.equal(page.vehicleRequests.length, 1);
+    assert.equal(page.field("tow-user-vehicle"), undefined);
+    await act(async () => { releaseEquipment(); });
+    await settle();
+    assert.ok(page.field("tow-user-vehicle"));
+  } finally {
+    releaseEquipment();
+    await page.unmount();
+  }
 });
+
+for (const request of serverRequests) {
+  for (const result of responses) {
+    test(`G6 ${request.operation} × ${result.name}`, async () => {
+      // Legado com Detalhe do Pátio: o navegador admite Reboques por essa tela,
+      // mesmo quando o servidor devolve uma negação nominal.
+      const permissions = ["users.read", "tow_drivers:read", ...requestKeys,
+        ...screenKeys.filter((key) => key !== "screen:registry.providerVehicles")];
+      const response: NonNullable<Scenario["response"]> = { ...result, operation: request.operation };
+      const page = await mount({ legacy: true, permissions, response });
+      const equipment = request.path === "/provider-vehicles";
+      const preflight = request.path === "/me" || request.path === "/navigation/menu";
+      const failedRead = result.status === 500 || result.status === "rede";
+      const assertSilent = () => {
+        assert.doesNotMatch(page.content(), /parte desta tela não carregou|falta acesso|peça ao administrador/i);
+        assert.equal(page.button("Tentar de novo"), undefined);
+      };
+      try {
+        await page.openRow("Ana Ativa");
+        if (preflight && result.status !== 200) {
+          assert.ok(page.requests.includes(request.operation));
+          assert.equal(page.button(ACTION), undefined);
+          if (!failedRead) {
+            assertSilent();
+            return;
+          }
+          response.status = 200;
+          await page.fire(page.button("Tentar de novo"), "onClick");
+          assert.ok(page.button(ACTION));
+          return;
+        }
+
+        assert.equal(page.requests.includes("GET /provider-vehicles"), false);
+        await page.fire(page.button(ACTION), "onClick");
+        if (request.method === "POST") {
+          await page.change("tow-user-supplier", "sup-1");
+          await page.change("tow-user-yard", "yard-1");
+          await page.submit();
+          assert.ok(page.requests.includes(request.operation));
+          if (result.status === 200) {
+            assert.match(page.content(), /TELA GUINCHEIROS/);
+          } else {
+            assert.ok(page.dialog());
+            assert.match(page.content(), result.status === 403 ? /seu acesso não permite cadastrar/ : /Confira a conexão e tente novamente/);
+          }
+          return;
+        }
+
+        assert.ok(page.requests.includes(request.operation));
+        if (result.status === 403) {
+          if (equipment) {
+            assert.equal(page.field("tow-user-vehicle"), undefined, "403 deve ocultar Equipamento usual");
+            assertSilent();
+            await page.change("tow-user-supplier", "sup-1");
+            await page.change("tow-user-yard", "yard-1");
+            await page.submit();
+            assert.deepEqual(page.posts, [{ userId: "u-ana", fullName: "Ana Ativa", supplierId: "sup-1", yardId: "yard-1" }]);
+          } else {
+            assert.equal(page.dialog(), undefined);
+            assert.equal(page.button(ACTION), undefined);
+            assertSilent();
+          }
+          return;
+        }
+
+        assert.ok(page.dialog());
+        if (failedRead) {
+          const fieldId = equipment ? "tow-user-vehicle" : request.path === "/suppliers" ? "tow-user-supplier" : "tow-user-yard";
+          assert.equal(propsOf(page.field(fieldId)!).disabled, true);
+          assert.match(text(page.field(fieldId)!), /indisponível/i);
+          assert.equal(propsOf(page.button("Registrar guincheiro")!).disabled, !equipment);
+          const previousRequests = page.requests.filter((operation) => operation === request.operation).length;
+          response.status = 200;
+          await page.fire(page.button("Tentar de novo"), "onClick");
+          assert.equal(page.requests.filter((operation) => operation === request.operation).length, previousRequests + 1);
+          assert.equal(page.button("Tentar de novo"), undefined);
+        }
+        await page.change("tow-user-supplier", "sup-1");
+        assert.match(text(page.field("tow-user-vehicle")!), /AAA1A11/);
+      } finally { await page.unmount(); }
+    });
+  }
+}
 
 test("sem leitura de guincheiros confirma e permanece em Usuários", async () => {
   const page = await mount({ permissions: ["users.read", "tow_drivers:create", "suppliers:read", "yard:read"] });

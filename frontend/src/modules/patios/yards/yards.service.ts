@@ -1,5 +1,5 @@
 import { isMockMode } from "../../../config/env";
-import { ApiError, apiRequest } from "../../../services/api/client";
+import { ApiError, apiRequest, type ApiReadOptions } from "../../../services/api/client";
 import {
   adaptYardAreaResponse,
   adaptYardAreasResponse,
@@ -48,8 +48,7 @@ export async function listYardsFromApi(context: YardsApiContext, params: Partial
   }
 
   try {
-    const response = await apiRequest<unknown>(`/yards${buildQuery(params)}`, context);
-    return adaptYardsResponse(response, "api");
+    return await readYardsCatalog(context, params);
   } catch (error) {
     return {
       items: [],
@@ -58,6 +57,11 @@ export async function listYardsFromApi(context: YardsApiContext, params: Partial
       fallbackReason: error instanceof ApiError && error.status === 403 ? "Falta acesso ao catálogo de pátios." : "Não foi possível consultar os Pátios.",
     };
   }
+}
+
+export async function readYardsCatalog(context: YardsApiContext, params: Partial<YardsFilters>, options?: ApiReadOptions): Promise<YardsData> {
+  const response = await apiRequest<unknown>(`/yards${buildQuery(params)}`, { ...context, ...options });
+  return adaptYardsResponse(response, "api");
 }
 
 export async function getYard(context: YardsApiContext, yardId: string): Promise<YardItem | null> {

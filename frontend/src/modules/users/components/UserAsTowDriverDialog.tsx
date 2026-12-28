@@ -2,23 +2,25 @@ import { type CSSProperties, type FormEvent, useEffect, useRef, useState } from 
 
 import { DENSE_LIST_FETCH_LIMIT } from "../../../components/dense-list";
 import { Alert, Button, Input, Modal, Select } from "../../../components/ui";
-import { ApiError } from "../../../services/api/client";
+import { ApiError, type ApiReadOptions } from "../../../services/api/client";
 import { linkUserAsGuincheiro } from "../../fleet/guincheiros/guincheiros.service";
-import { getProviderVehicleKindLabel, type ReboquesFilters } from "../../fleet/reboques/reboques.types";
-import { useReboques } from "../../fleet/reboques/useReboques";
-import type { YardsFilters } from "../../patios/yards/yards.types";
-import { useYards } from "../../patios/yards/useYards";
-import type { SuppliersFilters } from "../../registry/suppliers/suppliers.types";
-import { useSuppliers } from "../../registry/suppliers/useSuppliers";
+import { readReboquesCatalog } from "../../fleet/reboques/reboques.service";
+import { getProviderVehicleKindLabel } from "../../fleet/reboques/reboques.types";
+import { readYardsCatalog } from "../../patios/yards/yards.service";
+import { readSuppliersCatalog } from "../../registry/suppliers/suppliers.service";
+import { useTowDriverRead } from "../user-as-tow-driver-access";
 import type { User, UsersApiContext } from "../users.types";
 
 // B-LEG-M09-06d — "Usar como guincheiro". Pop-up em PAISAGEM: campos em colunas, botões à vista sem rolar. Nome,
 // prestador e pátio são obrigatórios; o equipamento usual é opcional e só do prestador escolhido. Nada é inferido.
 const fields: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))", gap: "var(--space-16)", alignItems: "start" };
 
-const SUPPLIER_FILTERS: SuppliersFilters = { search: "", isActive: "all", limit: DENSE_LIST_FETCH_LIMIT };
-const YARD_FILTERS: YardsFilters = { search: "", isActive: "all", limit: DENSE_LIST_FETCH_LIMIT };
-const VEHICLE_FILTERS: ReboquesFilters = { search: "", isActive: true, limit: DENSE_LIST_FETCH_LIMIT };
+const readSuppliers = (context: UsersApiContext, options: ApiReadOptions) =>
+  readSuppliersCatalog(context, { limit: DENSE_LIST_FETCH_LIMIT }, options);
+const readYards = (context: UsersApiContext, options: ApiReadOptions) =>
+  readYardsCatalog(context, { limit: DENSE_LIST_FETCH_LIMIT }, options);
+const readEquipment = (context: UsersApiContext, options: ApiReadOptions) =>
+  readReboquesCatalog(context, { isActive: true, limit: DENSE_LIST_FETCH_LIMIT }, options);
 
 const REFUSAL_BY_REASON: Readonly<Record<string, string>> = {
   missing_required_fields: "Preencha o nome completo, o prestador e o pátio.",
@@ -40,16 +42,30 @@ function refusalText(failure: unknown): string {
   return "Não foi possível cadastrar o guincheiro. Confira a conexão e tente novamente.";
 }
 
-export function UserAsTowDriverDialog({ user, context, canReadVehicles, onClose, onLinked }: {
+function UnavailableCatalog({ id, label, retry }: { id: string; label: string; retry: () => void }) {
+  return (
+    <div>
+      <Select id={id} label={label} disabled>
+        <option>Lista indisponível</option>
+      </Select>
+      <Button type="button" variant="ghost" onClick={retry}>Tentar de novo</Button>
+    </div>
+  );
+}
+
+export function UserAsTowDriverDialog({ user, context, mayRequestVehicles, onCatalogDenied, onClose, onLinked }: {
   readonly user: User;
   readonly context: UsersApiContext;
-  readonly canReadVehicles: boolean;
+  readonly mayRequestVehicles: boolean;
+  readonly onCatalogDenied: () => void;
   readonly onClose: () => void;
   readonly onLinked: () => void;
 }) {
-  const suppliers = useSuppliers(SUPPLIER_FILTERS);
-  const yards = useYards(YARD_FILTERS);
-  const vehicles = useReboques(VEHICLE_FILTERS, { enabled: canReadVehicles });
+  const suppliers = useTowDriverRead(context, true, readSuppliers);
+  const yards = useTowDriverRead(context, true, readYards);
+  const vehicles = useTowDriverRead(context, mayRequestVehicles, readEquipment);
+  const catalogDenied = suppliers.status === "denied" || yards.status === "denied";
+  const catalogsReady = suppliers.status === "ready" && yards.status === "ready";
 
   const [fullName, setFullName] = useState(user.name);
   const [supplierId, setSupplierId] = useState("");
@@ -62,16 +78,21 @@ export function UserAsTowDriverDialog({ user, context, canReadVehicles, onClose,
 
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   useEffect(() => {
+    if (catalogDenied) onCatalogDenied();
+  }, [catalogDenied, onCatalogDenied]);
+  useEffect(() => {
     const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     root.current?.querySelector<HTMLInputElement>("input")?.focus();
     return () => { previous?.focus(); };
   }, []);
 
-  const supplierVehicles = supplierId ? vehicles.items.filter((vehicle) => vehicle.supplierId === supplierId && vehicle.isActive) : [];
-  const listsFailed = Boolean(suppliers.error || yards.error);
+  const supplierVehicles = supplierId && vehicles.status === "ready"
+    ? vehicles.data.items.filter((vehicle) => vehicle.supplierId === supplierId && vehicle.isActive)
+    : [];
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (!catalogsReady || saving) return;
     setError(null);
     if (!fullName.trim() || !supplierId || !yardId) {
       setError("Preencha o nome completo, o prestador e o pátio.");
@@ -79,7 +100,7 @@ export function UserAsTowDriverDialog({ user, context, canReadVehicles, onClose,
     }
     setSaving(true);
     try {
-      await linkUserAsGuincheiro(context, { userId: user.id, fullName: fullName.trim(), supplierId, yardId, usualVehicleId: (canReadVehicles && vehicleId) || undefined });
+      await linkUserAsGuincheiro(context, { userId: user.id, fullName: fullName.trim(), supplierId, yardId, usualVehicleId: (vehicles.status === "ready" && vehicleId) || undefined });
       if (mounted.current) onLinked();
     } catch (failure) {
       if (mounted.current) setError(refusalText(failure));
@@ -87,6 +108,8 @@ export function UserAsTowDriverDialog({ user, context, canReadVehicles, onClose,
       if (mounted.current) setSaving(false);
     }
   }
+
+  if (catalogDenied) return null;
 
   return (
     <div ref={root} onKeyDown={(event) => { if (event.key === "Escape" && !saving) onClose(); }}>
@@ -98,41 +121,44 @@ export function UserAsTowDriverDialog({ user, context, canReadVehicles, onClose,
               <Alert title="Não foi possível cadastrar" tone="danger">{error}</Alert>
             </div>
           ) : null}
-          {listsFailed ? (
-            <div role="alert">
-              <Alert title="Não foi possível carregar as opções" tone="danger">
-                {suppliers.error ? `${suppliers.error} ` : ""}
-                {yards.error ? `${yards.error} ` : ""}
-                Confira seu acesso com o administrador ou tente novamente.
-              </Alert>
-            </div>
-          ) : null}
           <div style={fields}>
             <Input id="tow-user-name" label="Nome completo *" value={fullName} autoComplete="off" onChange={(event) => setFullName(event.target.value)} />
-            <Select
-              id="tow-user-supplier"
-              label="Prestador *"
-              value={supplierId}
-              onChange={(event) => {
-                setSupplierId(event.target.value);
-                setVehicleId("");
-              }}
-            >
-              <option value="">{suppliers.loading ? "Carregando…" : "Escolha o prestador"}</option>
-              {suppliers.items.map((supplier) => (
-                <option key={supplier.id} value={supplier.id}>{supplier.name}</option>
-              ))}
-            </Select>
-            <Select id="tow-user-yard" label="Pátio *" value={yardId} onChange={(event) => setYardId(event.target.value)}>
-              <option value="">{yards.loading ? "Carregando…" : "Escolha o pátio"}</option>
-              {yards.items.map((yard) => (
-                <option key={yard.id} value={yard.id}>{yard.name}</option>
-              ))}
-            </Select>
-            {canReadVehicles ? (
+            {suppliers.status === "unavailable" ? (
+              <UnavailableCatalog id="tow-user-supplier" label="Prestador *" retry={suppliers.retry} />
+            ) : (
+              <Select
+                id="tow-user-supplier"
+                label="Prestador *"
+                value={supplierId}
+                disabled={suppliers.status !== "ready"}
+                onChange={(event) => {
+                  setSupplierId(event.target.value);
+                  setVehicleId("");
+                }}
+              >
+                <option value="">{suppliers.status === "loading" ? "Carregando…" : "Escolha o prestador"}</option>
+                {suppliers.status === "ready" && suppliers.data.items.map((supplier) => (
+                  <option key={supplier.id} value={supplier.id}>{supplier.name}</option>
+                ))}
+              </Select>
+            )}
+            {yards.status === "unavailable" ? (
+              <UnavailableCatalog id="tow-user-yard" label="Pátio *" retry={yards.retry} />
+            ) : (
+              <Select id="tow-user-yard" label="Pátio *" value={yardId} disabled={yards.status !== "ready"} onChange={(event) => setYardId(event.target.value)}>
+                <option value="">{yards.status === "loading" ? "Carregando…" : "Escolha o pátio"}</option>
+                {yards.status === "ready" && yards.data.items.map((yard) => (
+                  <option key={yard.id} value={yard.id}>{yard.name}</option>
+                ))}
+              </Select>
+            )}
+            {vehicles.status === "unavailable" ? (
+              <UnavailableCatalog id="tow-user-vehicle" label="Equipamento usual (opcional)" retry={vehicles.retry} />
+            ) : null}
+            {vehicles.status === "ready" ? (
               <Select id="tow-user-vehicle" label="Equipamento usual (opcional)" value={vehicleId} disabled={!supplierId} onChange={(event) => setVehicleId(event.target.value)}>
                 <option value="">
-                  {!supplierId ? "Escolha antes o prestador" : vehicles.error ? "Lista indisponível" : supplierVehicles.length === 0 ? "Nenhum deste prestador" : "Sem equipamento usual"}
+                  {!supplierId ? "Escolha antes o prestador" : supplierVehicles.length === 0 ? "Nenhum deste prestador" : "Sem equipamento usual"}
                 </option>
                 {supplierVehicles.map((vehicle) => (
                   <option key={vehicle.id} value={vehicle.id}>{`${vehicle.plate} · ${getProviderVehicleKindLabel(vehicle.kind)}`}</option>
@@ -142,7 +168,7 @@ export function UserAsTowDriverDialog({ user, context, canReadVehicles, onClose,
           </div>
           <div className="pat-ab-detail-actions">
             <Button type="button" variant="ghost" onClick={onClose} disabled={saving}>Cancelar</Button>
-            <Button type="submit" disabled={saving}>{saving ? "Salvando…" : "Registrar guincheiro"}</Button>
+            <Button type="submit" disabled={saving || !catalogsReady}>{saving ? "Salvando…" : "Registrar guincheiro"}</Button>
           </div>
         </form>
       </Modal>
