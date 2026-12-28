@@ -204,11 +204,11 @@ async function withProfileApi(callback: (context: ProfileApiContext) => Promise<
   const core = new CoreSaasRegistry(new InMemoryCoreSaasStore());
   const tenantA = core.createTenant({ name: "Organização M03 03a A", modules: ["dashboard"] });
   const tenantB = core.createTenant({ name: "Organização M03 03a B", modules: ["dashboard"] });
+  await seedMemoryDailyPricing(tenantA.id);
+  await seedMemoryDailyPricing(tenantB.id);
   const server = createApp(new MemoryCoreSaasAdapter(core)).listen(0);
 
   try {
-    await seedMemoryDailyPricing(tenantA.id);
-    await seedMemoryDailyPricing(tenantB.id);
     await callback({ baseUrl: await getBaseUrl(server), tenantA, tenantB });
   } finally {
     await closeServer(server);
