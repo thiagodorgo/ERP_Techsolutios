@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "id": "b-leg-m05-07-notice-edict-screen",
+  "reason": "Tela Edital mensal de notificacao (B-LEG-M05-07, fatia 07b): a chave de tela entra para administrador da organizacao e gestor, os dois perfis que ja tem impound:notice_edict. Nenhum perfil ganha acao nova.",
+  "decisionRef": "B-LEG-M05-07",
+  "operations": [
+    { "kind": "catalog-only", "key": "screen:reports.noticeEdict", "after": "screen:reports.billing" },
+    { "kind": "grant", "role": "tenant_admin", "permission": "screen:reports.noticeEdict", "after": "screen:reports.billing" },
+    { "kind": "grant", "role": "manager", "permission": "screen:reports.noticeEdict", "after": "screen:reports.billing" }
+  ]
+}

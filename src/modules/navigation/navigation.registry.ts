@@ -836,6 +836,23 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
     tenantOnly: true,
     relatedEndpoints: ["GET /api/v1/reports/billing", "GET /api/v1/reports/billing/export", "GET /api/v1/reports/billing/exports/:exportJobId"],
   },
+  // B-LEG-M05-07 (07b) — Edital mensal de notificação: a permissão da rota mais a chave da tela, no módulo Pátios.
+  {
+    id: "reports.noticeEdict",
+    label: "Edital de notificação",
+    description: "Veículos com notificação por edital que vence no mês, com o que falta completar.",
+    path: "/relatorios/edital-notificacao",
+    icon: "ScrollText",
+    group: "tenant",
+    order: 277,
+    status: "implemented",
+    requiredPermissions: ["impound:notice_edict"],
+    actionPermissions: ["screen:reports.noticeEdict"],
+    requiredScreenPermissions: ["screen:reports.noticeEdict"],
+    requiredModules: ["patios"],
+    tenantOnly: true,
+    relatedEndpoints: ["GET /api/v1/reports/notification-edicts/monthly", "GET /api/v1/reports/notification-edicts/monthly/pdf"],
+  },
   // Ω5P PR-15a + B-LEG-M06-01 01c-R — Leilões: a VISIBILIDADE do menu volta a impound:read puro (paridade byte a byte
   // com a main — D-DONO-1512-GESTOR-VE-LEILOES: nenhum dos 17 papéis perde a tela). Papéis ERP entram por
   // impound:read; a chave screen:patios.auctions só é exigida dos perfis legacy_* e essa distinção mora no predicado

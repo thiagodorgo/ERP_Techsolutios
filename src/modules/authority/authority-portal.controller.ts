@@ -1,4 +1,4 @@
-import { buildNoticeEdictPdf } from "../impound/impound.notification-edict.service.js";
+import { buildNoticeEdictPdf, parseNoticeEdictConferenceMark } from "../impound/impound.notification-edict.service.js";
 import { parseNotificationEdictMonth } from "../impound/impound.notification-edict.validators.js";
 import type { Request } from "express";
 
@@ -380,8 +380,11 @@ export class AuthorityReportController {
   constructor(private readonly resolveReportService: AuthorityReportServiceResolver) {}
 
   async monthlyEdicts(request: Request, pdf = false): Promise<AuthorityEdictPrintResult> {
+    // O PDF só sai para a relação conferida: o pedido leva a marca que veio na prévia.
+    const mark = pdf ? parseNoticeEdictConferenceMark(request.query.conference_mark) : null;
     try {
-      if (Object.keys(request.query).some((key) => key !== "month")) throw new AuthorityPortalBadRequestError();
+      if (Object.keys(request.query).some((key) => key !== "month" && !(pdf && key === "conference_mark"))) throw new AuthorityPortalBadRequestError();
+      if (pdf && !mark) throw new AuthorityPortalBadRequestError();
       parseNotificationEdictMonth(request.query.month);
     } catch {
       return { status: 400, body: { error: { code: "BAD_REQUEST", message: "Requisição inválida." } } };
@@ -390,7 +393,7 @@ export class AuthorityReportController {
     if (isControllerResult(ctx)) return ctx;
     const result = await (await this.resolveReportService()).monthlyEdicts(ctx);
     if (result.kind !== "ok") return this.deny(result.kind);
-    if (pdf) return buildNoticeEdictPdf(result.value);
+    if (mark) return buildNoticeEdictPdf(result.value, mark);
     return { status: 200, body: { data: result.value } };
   }
 

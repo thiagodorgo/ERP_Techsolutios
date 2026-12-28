@@ -13,7 +13,14 @@ export const STOCK_CUSTODY_NAVIGATION = {
   permissions: ["reports:read", "reports:money:read", "screen:reports.stock"],
 } as const;
 
-export const REPORT_NAVIGATION_ITEMS = [BILLING_REPORT_NAVIGATION, STOCK_CUSTODY_NAVIGATION] as const;
+// B-LEG-M05-07 (07b): a permissão da rota do servidor, a chave da tela e o módulo Pátios.
+export const NOTICE_EDICT_NAVIGATION = {
+  path: "/relatorios/edital-notificacao",
+  module: "patios",
+  permissions: ["impound:notice_edict", "screen:reports.noticeEdict"],
+} as const;
+
+export const REPORT_NAVIGATION_ITEMS = [BILLING_REPORT_NAVIGATION, STOCK_CUSTODY_NAVIGATION, NOTICE_EDICT_NAVIGATION] as const;
 
 type ReportNavigationItem = {
   readonly path: string;

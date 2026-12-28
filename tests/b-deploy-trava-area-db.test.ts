@@ -264,12 +264,12 @@ if (!connectionString) {
     ]) {
       const previa = await chamar(pessoa, "GET", path);
       assert.equal(previa.status, 200, previa.texto);
-      const data = previa.corpo.data as Parameters<typeof renderNoticeEdictPdf>[0];
+      const data = previa.corpo.data as Parameters<typeof renderNoticeEdictPdf>[0] & { conferenceMark: string };
       assert.deepEqual(data.items.map((item) => item.plate), placas);
       assert.equal(data.totalRecords, placas.length);
       assert.ok(data.items.every((item) => item.creditor === "não se aplica"));
 
-      const pdf = await fetch(`${h!.baseUrl}/api/v1/reports/notification-edicts/monthly/pdf?month=2026-11`, {
+      const pdf = await fetch(`${h!.baseUrl}/api/v1/reports/notification-edicts/monthly/pdf?month=2026-11&conference_mark=${data.conferenceMark}`, {
         headers: pessoa.headers,
       });
       assert.equal(pdf.status, 200);
