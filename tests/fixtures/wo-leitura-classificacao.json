@@ -281,6 +281,9 @@
   "GET /api/v1/financial-titles/next-document": {
     "classe": "NAO-ALCANCADA"
   },
+  "GET /api/v1/financial-yard-stamps/batches": {
+    "classe": "NAO-ALCANCADA"
+  },
   "GET /api/v1/financial-yard-stamps/batches/:batchId": {
     "classe": "NAO-ALCANCADA"
   },
@@ -318,6 +321,9 @@
     "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/fuel-logs/:id/payable": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/fuel-logs/summary": {
     "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/geo/address-suggestions": {
@@ -670,6 +676,9 @@
     "classe": "SEM-DADO-DE-OS"
   },
   "GET /api/v1/me/account": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/me/phone": {
     "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/me/photo": {
