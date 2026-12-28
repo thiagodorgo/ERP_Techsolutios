@@ -298,7 +298,9 @@ export function getApprovalAuditEventsForTests(): readonly ApprovalAuditEvent[] 
 
 // B-APROVACOES-DURAVEIS — a escolha por `CORE_SAAS_PERSISTENCE`, como o serviço de OS: `prisma` grava na tabela
 // `operational_approvals` (isolada por organização); qualquer outro valor usa a memória do processo.
-async function createRuntimeApprovalService(): Promise<ApprovalService> {
+export async function createRuntimeApprovalService(
+  allowInclusion?: AllowLegacyInclusionSelfApproval,
+): Promise<ApprovalService> {
   const repository: ApprovalRepository =
     env.CORE_SAAS_PERSISTENCE === "prisma" ? await (await import("./approval-prisma.repository.js")).createPrismaApprovalRepository() : memoryRepository; // B-APROV:fabrica-runtime
   return new ApprovalService(
@@ -308,6 +310,7 @@ async function createRuntimeApprovalService(): Promise<ApprovalService> {
     env.CORE_SAAS_PERSISTENCE === "prisma" ? async (actor, approval) => {
       const { readLegacyArchiveInclusionApprovalReference } = await import("../legacy-archive/legacy-archive.audit.js");
       if (!readLegacyArchiveInclusionApprovalReference(approval.entityId)) return false;
+      if (allowInclusion) return allowInclusion(actor, approval);
       const { createDefaultLegacyArchivePromotionService } = await import("../legacy-archive/legacy-archive-promotion.service.js");
       return (await createDefaultLegacyArchivePromotionService()).canSelfApproveInclusion(actor, approval);
     } : undefined,

@@ -47,6 +47,8 @@ import {
 import { transformLegacyRow, type LegacySourceRow } from "./legacy-row.transformer.js";
 import type { LegacyGeographyCounters, LegacyGeographyProjection } from "./importers/geographic.js";
 import { assertM01ExcludedSignals } from "./importers/m01-projection.js";
+import { legacyImportBatchIdentityMismatch, requireApprovedM01Projection } from "./legacy-import-approved-source.js";
+import type { LegacyImportApprovedM01Projection } from "./legacy-import-approved-source.port.js";
 import { assertAndClaimLegacyImportBranch } from "./legacy-import-branch-binding.js";
 import type { LegacyYardCreationInput } from "./importers/yard-creation.js";
 import type { LegacyImportRunInput } from "./legacy-import-run-input.js";
@@ -133,7 +135,7 @@ export type RunLegacyImportInput = LegacyImportBatchIdentity & Pick<CreateLegacy
   };
   readonly m03ConferenceProjection?: Omit<import("./importers/m03-conference-evidence.import.js").M03ConferenceProjectionInput, "sourceSystem" | "importBatchId" | "actorUserId">;
   /** B-LEG-M14-PROJETOR-M01 — de-paras aprovados; a data de corte vem somente da configuração. */
-  readonly m01Projection?: import("./legacy-import.types.js").LegacyM01ProjectionSource;
+  readonly m01Projection?: import("./legacy-import.types.js").LegacyM01ProjectionSource | LegacyImportApprovedM01Projection;
   readonly m08People?: LegacyM08PeopleSource;
   /** B-LEG-M02-15a — projetor de vistorias históricas: entrada por tabela + data do original (E2.3-D2). */
   readonly m02Projection?: {
@@ -832,6 +834,7 @@ export class LegacyImportBatchRunner {
   private async assertM01Preconditions(input: RunLegacyImportInput): Promise<string | null> {
     if (!input.m01Projection) return null;
     const cutoverDate = requireLegacyM14CutoverDate(this.readCutoverDate());
+    if ("contractVersion" in input.m01Projection) requireApprovedM01Projection(input.m01Projection, cutoverDate);
     if (!this.repository.readTenantModules) throw new Error("legacy_m01_modules_reader_missing");
     const modules = normalizeModuleKeys(await this.repository.readTenantModules(input.tenantId));
     const required = ["patios"];
@@ -1021,18 +1024,8 @@ function checkpointIndex(value: unknown): number {
 }
 
 function assertResumeIdentity(batch: LegacyImportBatch, input: RunLegacyImportInput): void {
-  const fields = {
-    target_yard_legacy_id: input.targetYardLegacyId ?? null,
-    source_organization_map_version: input.sourceOrganizationMapVersion ?? null,
-    source_snapshot: input.sourceSnapshot,
-    extractor_version: input.extractorVersion,
-    transformer_version: input.transformerVersion,
-    dictionary_version: input.dictionaryVersion,
-    scope: input.scope,
-  } as const;
-  for (const field of Object.keys(fields) as (keyof typeof fields)[]) {
-    if (batch[field] !== fields[field]) throw new Error(`legacy_import_checkpoint_identity_mismatch:${field}`);
-  }
+  const field = legacyImportBatchIdentityMismatch(batch, input);
+  if (field) throw new Error(`legacy_import_checkpoint_identity_mismatch:${field}`);
 }
 
 function departmentCheckpointOf(value: unknown): LegacyDepartmentProjectionCounters | null {

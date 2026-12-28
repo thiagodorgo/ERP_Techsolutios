@@ -16,13 +16,13 @@ import test from "node:test";
 import { CoreSaasRegistry } from "../src/modules/core-saas/services/core-saas.service.js";
 import { MemoryCoreSaasAdapter } from "../src/modules/core-saas/services/memory-core-saas.adapter.js";
 import { InMemoryCoreSaasStore } from "../src/modules/core-saas/store/core-saas.store.js";
-import type { HistoricalRecord } from "@prisma/client";
+import type { HistoricalRecord, LegacyImportBatch } from "@prisma/client";
+import { createApprovedLegacyArchiveInclusionContext } from "../src/modules/legacy-archive/legacy-archive-approved-inclusion-context.js";
 import { legacyArchiveInclusionApprovalReference, legacyArchiveInclusionHash } from "../src/modules/legacy-archive/legacy-archive.audit.js";
 import { ApprovalService } from "../src/modules/work-orders/approval.service.js";
 import { InMemoryApprovalRepository } from "../src/modules/work-orders/approval.repository.js";
 import type {
   InclusionExecutionInput,
-  LegacyArchiveInclusionContextReader,
   LegacyArchiveInclusionFactsReader,
   LegacyArchiveInclusionRepository,
   LegacyArchivePromotionRepository,
@@ -35,9 +35,12 @@ import { parseLegacyIncludeInYardRequest } from "../src/modules/legacy-archive/l
 import { LegacyArchiveService } from "../src/modules/legacy-archive/legacy-archive.service.js";
 import {
   M01_STATUS_CSV_HEADER,
+  M01_LOAD_CONTRACT_VERSION,
+  M01_STATUS_MAP_VERSION,
   compileM01StatusMap,
   parseM01Delimited,
 } from "../src/modules/legacy-import/contracts/m01-load-contract.js";
+import type { LegacyImportApprovedM01Projection, LegacyImportSourceApproval } from "../src/modules/legacy-import/legacy-import-approved-source.port.js";
 import { FakeLegacyArchiveRepository, historicalRecord } from "./legacy-archive-test-support.js";
 
 const ALL_KEYS = "legacy_archive:read,legacy_archive:read_yard,legacy_archive:promote,impound:create";
@@ -155,10 +158,20 @@ test("T-16 incluir: só outro administrador aprova", async (t) => {
   const secondExcludedRecordId = randomUUID();
   const closedRecordId = randomUUID();
   const waitingWithExitRecordId = randomUUID();
+  const testYardRecordId = randomUUID();
+  const activeRecordId = randomUUID();
   const read = new FakeLegacyArchiveRepository();
   read.records = [
     inclusionRecord(excludedRecordId, tenant.id, { source_key: "42" }),
     inclusionRecord(secondExcludedRecordId, tenant.id, { source_key: "24" }),
+    inclusionRecord(testYardRecordId, tenant.id, {
+      source_key: "25",
+      payload: { ve_apagado: "S", ve_patio: "2", ve_empresa: "1" },
+    }),
+    inclusionRecord(activeRecordId, tenant.id, {
+      source_key: "26",
+      payload: { ve_apagado: "N", ve_status: "1", ve_confirmado: "S", ve_data_entrada: ENTRY_DATE, ve_patio: "1", ve_empresa: "1" },
+    }),
     inclusionRecord(waitingWithExitRecordId, tenant.id, {
       source_key: "51",
       period_state: "closed",
@@ -200,27 +213,47 @@ test("T-16 incluir: só outro administrador aprova", async (t) => {
     readFileSync(new URL("../docs/migracao-legado/m01/estados.csv", import.meta.url), "utf8"),
     M01_STATUS_CSV_HEADER,
   ));
-  const contextReader: LegacyArchiveInclusionContextReader = {
-    load: async () => ({
-      decisionContext: {
-        statusMap,
-        yardMap: new Map([["1", YARD_ID]]),
-        testYardKeys: new Set(["2"]),
-        branchMap: new Map([["1", randomUUID()]]),
-        ceiling: "2026-12-27",
-      },
-      projectionContext: {
-        statusMap,
-        yardMap: new Map([["1", YARD_ID]]),
-        testYardKeys: new Set(["2"]),
-        branchMap: new Map(),
-        profileByYardMap: new Map(),
-        originAuthorityMap: new Map(),
-        excludedSignals: new Map(),
-        cutoverDate: "2026-12-27",
-      },
-    }),
+  const branchId = randomUUID();
+  const projection: LegacyImportApprovedM01Projection = {
+    contractVersion: M01_LOAD_CONTRACT_VERSION, statusMapVersion: M01_STATUS_MAP_VERSION, cutoverDate: "2026-12-27",
+    statusMap, yardMap: new Map([["1", YARD_ID]]), branchMap: new Map([["1", branchId]]), testYardKeys: new Set(["2"]),
+    unmappedYardKeys: new Set(), unmappedBranchKeys: new Set(),
+    profileByYardMap: new Map([["1", PROFILE_ID]]), originAuthorityMap: new Map(),
+    excludedSignals: new Map([["42", []], ["24", []], ["25", []]]),
   };
+  const approved: LegacyImportSourceApproval = {
+    tenantId: tenant.id, reference: "f6-sintetico-aprovado", sourceSystem: "patio_legacy", sourceSnapshot: "f6-sintetico",
+    extractorVersion: "v1", transformerVersion: "v1", dictionaryVersion: "v1", scope: "archive",
+    sourceOrganizationMapVersion: "filiais@1", sourceOrganizationMap: { "1": branchId },
+    m01Projection: projection,
+  };
+  let approval: LegacyImportSourceApproval | null = approved;
+  const doneBatch: LegacyImportBatch = {
+    id: BATCH_ID, tenant_id: tenant.id, source_snapshot: approved.sourceSnapshot, extractor_version: approved.extractorVersion,
+    transformer_version: approved.transformerVersion, dictionary_version: approved.dictionaryVersion, scope: approved.scope,
+    source_organization_map_version: approved.sourceOrganizationMapVersion, target_yard_legacy_id: null, dry_run: false, state: "done",
+    checkpoint: null, rows_read: 0n, rows_written: 0n, rows_held: 0n, rows_skipped_structure_only: 0n,
+    started_at: null, finished_at: null, operator_id: null, created_by: null, updated_by: null,
+    created_at: new Date(0), updated_at: new Date(0),
+  };
+  let batch: LegacyImportBatch | null = doneBatch;
+  let batchReads = 0;
+  let snapshotReads = 0;
+  const contextReader = createApprovedLegacyArchiveInclusionContext({
+    async findApproval(organization) {
+      assert.equal(organization, tenant.id);
+      return approval;
+    },
+    async readSnapshot() {
+      snapshotReads++;
+      return null;
+    },
+  }, async (organization, batchId) => {
+    assert.equal(organization, tenant.id);
+    assert.equal(batchId, BATCH_ID);
+    batchReads++;
+    return batch;
+  }, () => projection.cutoverDate);
 
   let approverHasYardScope = true;
   const promotionService = new LegacyArchivePromotionService(
@@ -275,6 +308,81 @@ test("T-16 incluir: só outro administrador aprova", async (t) => {
     const requestPath = "/api/v1/approvals/legacy-archive-promotions";
     const executePath = (recordId: string) => `/api/v1/legacy-archive/records/${recordId}/promotions`;
 
+    const refusals: readonly {
+      name: string;
+      approval: LegacyImportSourceApproval | null;
+      batch?: LegacyImportBatch | null;
+      reason: string;
+      readsBatch?: false;
+    }[] = [
+      { name: "sem lote aprovado", approval: null, reason: "inclusion_source_unavailable", readsBatch: false },
+      { name: "aprovação de outra organização", approval: { ...approved, tenantId: randomUUID() }, reason: "inclusion_source_mismatch", readsBatch: false },
+      { name: "lote da ficha indisponível", approval: approved, batch: null, reason: "inclusion_source_unavailable" },
+      { name: "lote da ficha em andamento", approval: approved, batch: { ...doneBatch, state: "running" }, reason: "inclusion_source_mismatch" },
+      { name: "retrato divergente", approval: { ...approved, sourceSnapshot: "outro-retrato" }, reason: "inclusion_source_mismatch" },
+      { name: "versão do transformador divergente", approval: { ...approved, transformerVersion: "v2" }, reason: "inclusion_source_mismatch" },
+      { name: "versão do lote de filiais divergente", approval: { ...approved, sourceOrganizationMapVersion: "filiais@2" }, reason: "inclusion_source_mismatch" },
+      { name: "versão do contrato M01 divergente", approval: { ...approved, m01Projection: { ...projection, contractVersion: "m01_load@0" } }, reason: "inclusion_m01_version_mismatch" },
+      { name: "versão da situação divergente", approval: { ...approved, m01Projection: { ...projection, statusMapVersion: "ve_status@0" } }, reason: "inclusion_m01_version_mismatch" },
+      { name: "data da virada divergente", approval: { ...approved, m01Projection: { ...projection, cutoverDate: "2026-12-28" } }, reason: "inclusion_m01_version_mismatch" },
+      { name: "metadados do M01 ausentes", approval: { ...approved, m01Projection: undefined }, reason: "inclusion_m01_maps_incomplete" },
+      {
+        name: "lista de pátios de teste ausente",
+        approval: { ...approved, m01Projection: { ...projection, testYardKeys: undefined! } },
+        reason: "inclusion_m01_maps_incomplete",
+      },
+      {
+        name: "mapa de pátios ausente",
+        approval: { ...approved, m01Projection: { ...projection, yardMap: undefined!, unmappedYardKeys: new Set(["1"]) } },
+        reason: "inclusion_m01_maps_incomplete",
+      },
+      {
+        name: "situação 23 sumiu do mapa",
+        approval: { ...approved, m01Projection: { ...projection, statusMap: new Map([...statusMap].filter(([key]) => key !== "23")) } },
+        reason: "inclusion_m01_maps_incomplete",
+      },
+      {
+        name: "pátio da ficha ausente dos de-paras e das esperas aprovadas",
+        approval: { ...approved, m01Projection: { ...projection, yardMap: new Map([["3", YARD_ID]]) } },
+        reason: "inclusion_m01_maps_incomplete",
+      },
+    ];
+    for (const refusal of refusals) {
+      await t.test(`fonte aprovada recusa ${refusal.name}`, async () => {
+        approval = refusal.approval;
+        batch = refusal.batch === undefined ? doneBatch : refusal.batch;
+        const readsBefore = batchReads;
+        try {
+          const response = await post(requestPath, includeBody());
+          const payload = await response.json() as { error?: { reason: string } };
+          assert.equal(response.status, 503, JSON.stringify(payload));
+          assert.equal(payload.error?.reason, refusal.reason);
+          assert.equal(batchReads - readsBefore, refusal.readsBatch === false ? 0 : 1);
+          assert.equal(repo.executions.length, 0);
+        } finally {
+          approval = approved;
+          batch = doneBatch;
+        }
+      });
+    }
+
+    await t.test("o lote distingue pátio de teste, pátio ativo e pátio deliberadamente sem de-para", async () => {
+      const testYard = await post(requestPath, includeBody({ record_id: testYardRecordId }));
+      assert.equal(testYard.status, 422);
+      assert.equal((await testYard.json() as { error: { reason: string } }).error.reason, "registro_de_teste");
+      const active = await post(requestPath, includeBody({ record_id: activeRecordId }));
+      assert.equal(active.status, 422);
+      assert.equal((await active.json() as { error: { reason: string } }).error.reason, "registro_em_trabalho");
+
+      approval = { ...approved, m01Projection: { ...projection, yardMap: new Map(), unmappedYardKeys: new Set(["1"]) } };
+      try {
+        const waiting = await post(requestPath, includeBody({ record_id: activeRecordId }));
+        assert.equal(waiting.status, 201, await waiting.text());
+      } finally {
+        approval = approved;
+      }
+    });
+
     await t.test("as quatro chaves fecham as duas entradas antes do serviço (plano :322)", async () => {
       for (const permissions of MISSING_ONE_KEY) {
         const headers = { ...adminHeaders, "x-permissions": permissions };
@@ -306,6 +414,7 @@ test("T-16 incluir: só outro administrador aprova", async (t) => {
       const requested = await post(requestPath, includeBody());
       const requestedBody = (await requested.json()) as { data: { approval: { id: string; entity_type: string; status: string } } };
       assert.equal(requested.status, 201, JSON.stringify(requestedBody));
+      assert.equal(snapshotReads, 0, "A F6 consulta metadados sem abrir as tabelas da fonte.");
       assert.equal(requestedBody.data.approval.entity_type, "legacy_archive_promotion");
       assert.equal(requestedBody.data.approval.status, "pending_approval");
       const approvalId = requestedBody.data.approval.id;
