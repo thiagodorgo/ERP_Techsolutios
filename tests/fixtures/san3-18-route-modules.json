@@ -723,6 +723,7 @@
  "POST /api/v1/impound-processes/:processId/received-documents": "{patios}",
  "POST /api/v1/impound-processes/:processId/received-documents/:documentId/void": "{patios}",
  "POST /api/v1/impound-processes/:processId/reception-documents/confirm": "{patios}",
+ "POST /api/v1/impound-processes/:processId/reception-pending": "{patios}",
  "POST /api/v1/impound-processes/:processId/reentry": "{patios}",
  "POST /api/v1/impound-processes/:processId/release/approve": "{patios}",
  "POST /api/v1/impound-processes/:processId/release/approve/undo": "{patios}",

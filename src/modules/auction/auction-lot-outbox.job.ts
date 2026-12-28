@@ -363,7 +363,7 @@ export function createAuctionLotOutboxWorkerJobs(queue: Pick<JobQueue, "enqueue"
   return {
     ...scheduler,
     handler: createAuctionLotOutboxScanJobHandler(undefined, scheduler.schedule, scan),
-    name: AUCTION_LOT_OUTBOX_JOB,
+    name: AUCTION_LOT_OUTBOX_JOB as typeof AUCTION_LOT_OUTBOX_JOB,
   };
 }
 
