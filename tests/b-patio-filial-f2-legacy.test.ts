@@ -54,6 +54,8 @@ class BindingRepository {
     this.batches += 1;
     this.batch = {
       id: randomUUID(), tenant_id: tenantId, source_organization_map_version: input.sourceOrganizationMapVersion ?? null,
+      target_yard_legacy_id: input.targetYardLegacyId ?? null, source_snapshot: input.sourceSnapshot, extractor_version: input.extractorVersion,
+      transformer_version: input.transformerVersion, dictionary_version: input.dictionaryVersion, scope: input.scope,
       state: "planned", checkpoint: null, rows_read: 0n, rows_written: 0n, rows_held: 0n, rows_skipped_structure_only: 0n,
     } as LegacyImportBatch;
     return this.batch;
