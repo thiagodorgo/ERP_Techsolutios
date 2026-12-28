@@ -137,7 +137,7 @@ class AuthorityRepository {
       }
     } on DioException catch (error) {
       final apiError = mapDioError(error);
-      if (apiError is ApiSessionChangedError) throw apiError;
+      if (apiError is ApiReplayDeferredError) throw apiError;
       throw mapAuthorityRemovalError(error);
     }
   }

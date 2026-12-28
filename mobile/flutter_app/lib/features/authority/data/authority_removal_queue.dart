@@ -100,7 +100,7 @@ class AuthorityRemovalQueue {
         if (!stillOwner()) return null;
         try {
           await send(action.payload);
-        } on ApiSessionChangedError {
+        } on ApiReplayDeferredError {
           return null;
         } on AuthoritySendError catch (error) {
           if (!stillOwner()) return null;

@@ -219,21 +219,19 @@ class DioFieldDispatchSyncBatchApi implements FieldDispatchSyncBatchApi {
   static const _codec = FieldDispatchSyncCodec();
 
   @override
-  Future<List<SyncActionResult>> sendBatch(List<SyncAction> actions) async {
-    final results = <SyncActionResult>[];
-    for (var start = 0; start < actions.length; start += batchSize) {
-      final end = (start + batchSize).clamp(0, actions.length);
-      try {
-        final response = await _client.post<Object?>(
-          FieldDispatchApiEndpoints.sync,
-          data: _codec.encodeRequest(actions.sublist(start, end)),
-        );
-        results.addAll(_codec.decodeResponse(response.data));
-      } on DioException catch (error) {
-        throw mapDioError(error);
-      }
+  Future<List<SyncActionResult>> sendBatch(List<SyncAction> actions) =>
+      sendSyncChunks(actions, batchSize, _sendChunk);
+
+  Future<List<SyncActionResult>> _sendChunk(List<SyncAction> actions) async {
+    try {
+      final response = await _client.post<Object?>(
+        FieldDispatchApiEndpoints.sync,
+        data: _codec.encodeRequest(actions),
+      );
+      return _codec.decodeResponse(response.data);
+    } on DioException catch (error) {
+      throw mapDioError(error);
     }
-    return results;
   }
 }
 

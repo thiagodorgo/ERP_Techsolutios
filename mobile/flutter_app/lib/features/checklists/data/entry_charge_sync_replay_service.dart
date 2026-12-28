@@ -36,7 +36,11 @@ class EntryChargeSyncReplayService {
             (value.status == SyncStatus.pending ||
                 value.status == SyncStatus.failed),
       )) {
-        outcomes.add(await _replay(action));
+        try {
+          outcomes.add(await _replay(action));
+        } on ApiPersonalDataRestrictedError {
+          break;
+        }
       }
       return outcomes;
     } finally {
@@ -82,6 +86,9 @@ class EntryChargeSyncReplayService {
       );
       await _queue.update(synced);
       return EntryChargeReplayOutcome(action: synced, receipt: result.receipt);
+    } on ApiPersonalDataRestrictedError {
+      await _queue.update(action.copyWith(status: SyncStatus.pending));
+      rethrow;
       // dart format off
     } on ApiSessionExpiredError { // sessão morta: itens de cobrança
       // dart format on

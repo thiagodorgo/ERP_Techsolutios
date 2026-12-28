@@ -1010,11 +1010,10 @@ class DioAuthRepository implements AuthRepository {
           ? session.withPersonalData(status)
           : session;
     } on DioException catch (error) {
-      final data = error.response?.data;
-      final envelope = data is Map ? data['error'] : null;
-      if (error.response?.statusCode != 403 ||
-          envelope is! Map ||
-          envelope['code'] != 'personal_data_restricted') {
+      if (!isPersonalDataRestriction(
+        error.response?.statusCode,
+        error.response?.data,
+      )) {
         return session;
       }
       // O servidor veda GET /me à sessão restrita. O 403 confirma o

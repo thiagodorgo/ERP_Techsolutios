@@ -15,3 +15,10 @@ SyncAction backToPendingSessionChanged(SyncAction action) {
     lastSafeError: kSessionChangedMessage,
   );
 }
+
+SyncAction backToPendingDeferred(
+  SyncAction action,
+  ApiReplayDeferredError error,
+) => error is ApiPersonalDataRestrictedError
+    ? action.copyWith(status: SyncStatus.pending)
+    : backToPendingSessionChanged(action);

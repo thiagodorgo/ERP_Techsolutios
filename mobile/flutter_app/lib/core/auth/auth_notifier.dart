@@ -107,6 +107,9 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
   /// ou `null` sem sessão autenticada. O cliente HTTP guarda a do nascimento.
   String? get liveSessionKey => _sessionKey(state.asData?.value);
 
+  bool get isPersonalDataRestricted =>
+      state.asData?.value.isPersonalDataRestricted ?? false;
+
   /// B-APP-ORG (69): as organizações que o 409 do último login ofereceu, ou
   /// vazio. A lista vive só no erro do login ([TenantSelectionRequiredError]):
   /// nada é gravado, e a senha fica só no formulário. Some quando outro login
@@ -179,6 +182,38 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
     final release = await _enterSessionLock();
     try {
       if (epoch != _epoch || state.asData?.value.session != session) return;
+      state = AsyncData(AuthState.forSession(checked));
+      await _savePersonalDataStatus(repo, checked);
+    } finally {
+      release();
+    }
+  }
+
+  /// Uma rota comum pode detectar o bloqueio antes da próxima leitura de ME.
+  /// Vincula o 403 ao token e à época do pedido que saiu.
+  Future<void> restrictPersonalDataForRequest(
+    String? accessToken,
+    int requestEpoch,
+  ) async {
+    final release = await _enterSessionLock();
+    try {
+      if (!ref.mounted || requestEpoch != _epoch || accessToken == null) return;
+      final current = state.asData?.value;
+      final session = current?.session;
+      if (current?.isAuthenticated != true ||
+          session == null ||
+          session.tokens.accessToken != accessToken) {
+        return;
+      }
+      final checked = session.withPersonalData(
+        PersonalDataStatus(
+          missingFields: session.personalData?.missingFields ?? const [],
+          deadline: session.personalData?.deadline,
+          blocked: true,
+        ),
+      );
+      final repo = ref.read(authRepositoryProvider);
+      _bumpEpoch();
       state = AsyncData(AuthState.forSession(checked));
       await _savePersonalDataStatus(repo, checked);
     } finally {

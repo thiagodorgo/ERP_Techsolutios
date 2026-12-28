@@ -64,9 +64,7 @@ class TelemetrySyncService {
     try {
       return await _apply(pending, await _api.sendBatch(pending));
     } catch (error) {
-      // dart format off
-      if (error is ApiSessionChangedError) return const TelemetryFlushSummary(); // sessão trocou: telemetria
-      // dart format on
+      if (error is ApiReplayDeferredError) return const TelemetryFlushSummary();
       if (_refusesContent(error)) return _flushOneByOne(pending);
       await _markAllFailed(pending, error);
       return TelemetryFlushSummary(failed: pending.length);
@@ -85,7 +83,7 @@ class TelemetrySyncService {
       try {
         total += await _apply([event], await _api.sendBatch([event]));
       } catch (error) {
-        if (error is ApiSessionChangedError) return total;
+        if (error is ApiReplayDeferredError) return total;
         if (_isDefinitiveRefusal(error)) {
           await _store.remove(event.localId);
           total += const TelemetryFlushSummary(rejected: 1);

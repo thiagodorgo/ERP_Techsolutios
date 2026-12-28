@@ -132,8 +132,7 @@ class AutoSyncCoordinator extends Notifier<AutoSyncState> {
     await _passForLiveSession();
   }
 
-  /// D8: a sessão morreu (`expired`) desde o último login.
-  bool _sessionDiedThisRun = false;
+  bool _resumeWhenAuthenticated = false;
 
   /// A passada leve (só posições) está em curso.
   bool _sendingPositions = false;
@@ -258,10 +257,13 @@ class AutoSyncCoordinator extends Notifier<AutoSyncState> {
     ref.listen<AuthStatus?>(
       authStateProvider.select((async) => async.asData?.value.status),
       (prev, next) {
-        if (next == AuthStatus.expired) _sessionDiedThisRun = true;
-        // dart format off
-      if (_sessionDiedThisRun && next == AuthStatus.authenticated) _triggerAfterRelogin(); // novo login depois de sessão morta
-        // dart format on
+        if (next == AuthStatus.expired ||
+            next == AuthStatus.personalDataRestricted) {
+          _resumeWhenAuthenticated = true;
+        }
+        if (_resumeWhenAuthenticated && next == AuthStatus.authenticated) {
+          unawaited(_resumeAfterAuthentication());
+        }
       },
     );
     return const AutoSyncState();
@@ -287,11 +289,14 @@ class AutoSyncCoordinator extends Notifier<AutoSyncState> {
         : state.copyWith(isRunning: false, clearError: true);
   }
 
-  /// D8 (C2): o novo login depois de uma sessão morta roda uma passada, com
-  /// rede, depois do bootstrap da sessão nova. As ações de outro dono seguem
-  /// com o dono delas (a fila por usuário não muda).
-  Future<void> _triggerAfterRelogin() async {
-    _sessionDiedThisRun = false;
+  /// Espera a passada antiga devolver à fila o que a sessão não pôde enviar.
+  Future<void> _resumeAfterAuthentication() async {
+    _resumeWhenAuthenticated = false;
+    final epoch = _currentEpoch();
+    if (_running) {
+      await (_passEnded ??= Completer<void>()).future;
+    }
+    if (!ref.mounted || !_passStillValid(epoch)) return;
     await _passForLiveSession();
   }
 
