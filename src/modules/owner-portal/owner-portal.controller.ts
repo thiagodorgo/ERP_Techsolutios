@@ -1,6 +1,6 @@
 import type { Request } from "express";
 
-import { OwnerPortalBadRequestError, parseLookupRequest, parseReleaseRequestNote } from "./owner-portal.validators.js";
+import { OwnerPortalBadRequestError, parseLookupRequest, parsePayerRequest, parseReleaseRequestNote } from "./owner-portal.validators.js";
 import type { OwnerPortalService } from "./owner-portal.service.js";
 
 export type OwnerPortalServiceResolver = () => Promise<OwnerPortalService>;
@@ -31,6 +31,10 @@ function authorization(request: Request): string | undefined {
   const value = request.headers["authorization"];
   return typeof value === "string" ? value : undefined;
 }
+
+export const PORTAL_ERROR_BODY = {
+  error: { code: "PORTAL_ERROR", message: "Não foi possível processar a solicitação." },
+};
 
 // 401 uniforme p/ sessão ausente/expirada/forjada/audience-errada (sem oráculo — nenhuma razão vaza).
 const SESSION_INVALID_BODY = {
@@ -147,6 +151,36 @@ export class OwnerPortalController {
         return { status: 404, body: PHOTO_NOT_FOUND_BODY };
       case "saturated":
         return { status: 503, body: PHOTO_SATURATED_BODY };
+    }
+  }
+
+  async payer(request: Request): Promise<ControllerResult> {
+    let payer;
+    try {
+      payer = parsePayerRequest(request.body);
+    } catch (error) {
+      if (error instanceof OwnerPortalBadRequestError) {
+        return { status: 400, body: { error: { code: "BAD_REQUEST", message: "Requisição inválida." } } };
+      }
+      throw error;
+    }
+
+    const service = await this.resolveService();
+    const result = await service.recordPayer({
+      authorization: authorization(request),
+      payer,
+      ip: clientIp(request),
+      userAgent: userAgent(request),
+    });
+    switch (result) {
+      case "received":
+        return { status: 200, body: { data: { received: true } } };
+      case "session_invalid":
+        return { status: 401, body: SESSION_INVALID_BODY };
+      case "rate_limited":
+        return { status: 429, body: RATE_LIMITED_BODY };
+      case "refused":
+        return { status: 409, body: PORTAL_ERROR_BODY };
     }
   }
 

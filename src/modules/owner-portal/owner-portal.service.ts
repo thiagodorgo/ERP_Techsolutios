@@ -27,6 +27,7 @@ import { formatDateLabelPtBr, toOwnerDossierDto, toOwnerPortalProcessDto, type O
 import { PhotoConcurrencySaturatedError, type PhotoConcurrencyGuard } from "./photo-concurrency-guard.js";
 import { runPipeline as runPhotoPipeline, withTimeout as withPhotoPipelineTimeout, PHOTO_PIPELINE_TIMEOUT_MS } from "./owner-portal.photo-pipeline.js";
 import type { PhotoLruCache } from "./owner-portal.photo-cache.js";
+import type { OwnerPortalPartyRepository, OwnerPortalPayer, OwnerPortalPayerWriteResult } from "./owner-portal.party.types.js";
 import { resolveOwnerSession } from "./owner-portal.session.js";
 import type { PortalReleaseRequestRepository } from "./portal-release-request.types.js";
 import { normalizeOwnerDocument, type LookupRequest } from "./owner-portal.validators.js";
@@ -105,6 +106,7 @@ export type OwnerPortalDeps = {
   readonly charge: OwnerPortalChargePort;
   readonly yard: OwnerPortalYardPort;
   readonly jurisdiction: OwnerPortalJurisdictionPort; // Ω5P PR-17 — prazos/exigências do dossiê
+  readonly payerRepository?: OwnerPortalPartyRepository;
   readonly releaseRequests: PortalReleaseRequestRepository; // Ω5P PR-17 — intenção de liberação
   readonly accessLog: PortalAccessLogRepository;
   readonly antiAbuse: AntiAbuse;
@@ -473,6 +475,32 @@ export class OwnerPortalService {
       await this.logPortal("PHOTO_VIEWED", "NOT_FOUND", { ip, ua });
       return this.settle(startMs, { kind: "not_found" });
     }
+  }
+
+  async recordPayer(ctx: {
+    authorization?: string;
+    payer: OwnerPortalPayer;
+    ip: string;
+    userAgent?: string;
+  }): Promise<OwnerPortalPayerWriteResult | "session_invalid" | "rate_limited"> {
+    const startMs = this.clock();
+    const ip = ipHash(this.deps.logSecret, ctx.ip);
+    const session = await resolveOwnerSession(ctx.authorization, this.deps.sessionSecret);
+    const readKey = session ? sessionRateKey(this.deps.logSecret, session.processId) : "anon";
+    if (this.deps.antiAbuse.checkReadRate(readKey, ip, this.clock()).limited) {
+      return this.settle(startMs, "rate_limited");
+    }
+    if (!session) return this.settle(startMs, "session_invalid");
+    if (!this.deps.payerRepository) throw new Error("Owner portal payer repository is unavailable.");
+
+    const result = await this.deps.payerRepository.record({
+      tenantId: this.deps.tenantId,
+      processId: session.processId,
+      payer: ctx.payer,
+      ipHash: ip,
+      userAgent: truncateUa(ctx.userAgent),
+    });
+    return this.settle(startMs, result);
   }
 
   // POST /portal/v1/owner/release-request — registra a INTENÇÃO de liberação (nota curta opcional; SEM upload). O
