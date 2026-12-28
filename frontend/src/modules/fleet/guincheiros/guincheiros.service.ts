@@ -3,6 +3,7 @@ import { apiData, apiRequest } from "../../../services/api/client";
 import { adaptGuincheiroResponse, adaptGuincheirosResponse } from "./guincheiros.adapter";
 import type {
   GuincheiroCreatePayload,
+  GuincheiroFromUserPayload,
   GuincheiroItem,
   GuincheiroUpdatePayload,
   GuincheirosApiContext,
@@ -54,6 +55,16 @@ export async function createGuincheiro(context: GuincheirosApiContext, payload: 
     ...context,
     method: "POST",
     body: { fullName, supplierId, yardId, isActive },
+  });
+  return adaptGuincheiroResponse(response);
+}
+
+export async function linkUserAsGuincheiro(context: GuincheirosApiContext, payload: GuincheiroFromUserPayload): Promise<GuincheiroItem | null> {
+  const { userId, fullName, supplierId, yardId, usualVehicleId } = payload;
+  const response = await apiRequest<unknown>("/tow-drivers/from-user", {
+    ...context,
+    method: "POST",
+    body: { userId, fullName, supplierId, yardId, ...(usualVehicleId ? { usualVehicleId } : {}) },
   });
   return adaptGuincheiroResponse(response);
 }

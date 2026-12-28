@@ -1,6 +1,6 @@
-import { AlertTriangle, Ban, CheckCircle2, ChevronDown, ChevronUp, Eye, Mail, Monitor, Pencil, Plus, RotateCcw, ScrollText, Search } from "lucide-react";
+import { AlertTriangle, Ban, CheckCircle2, ChevronDown, ChevronUp, Eye, Mail, Monitor, Pencil, Plus, RotateCcw, ScrollText, Search, Truck } from "lucide-react";
 import { Fragment, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 
 import { DENSE_LIST_FETCH_LIMIT } from "../../../components/dense-list";
 import { InitialsAvatar, PageHeader, StatusPill, TablePager } from "../../../components/patterns";
@@ -10,6 +10,7 @@ import { useAuth } from "../../../providers/AuthProvider";
 import { usePermissions } from "../../../providers/PermissionProvider";
 import { useTenantContext } from "../../../providers/TenantProvider";
 import { useScreenAppearance } from "../../appearance/useScreenAppearance";
+import { readsWholeCompany } from "../../fleet/guincheiros/guincheiros.service";
 import { StaleDataBanner } from "../../../components/patterns/StaleDataBanner";
 import { isAdministrativeTeam } from "../../registry/teams/teams.adapter";
 import { useAccessHistory } from "../../sessions/useAccessHistory";
@@ -20,6 +21,7 @@ import { InvitationResultDialog } from "../components/InvitationResultDialog";
 import { OrganizationViewBadge, OrganizationViewControl } from "../components/OrganizationViewControl";
 import { ResendInvitationFlow } from "../components/ResendInvitationFlow";
 import { TemporaryPasswordDialog } from "../components/TemporaryPasswordDialog";
+import { UserAsTowDriverDialog } from "../components/UserAsTowDriverDialog";
 import { UserFormModal } from "../components/UserFormModal";
 import {
   type ActiveFilterChip,
@@ -289,6 +291,26 @@ export function UsersPage() {
     }),
     [activeContext, session?.accessToken],
   );
+
+  // B-LEG-M09-06d — "Usar como guincheiro": a rota exige criar guincheiro e só grava para quem vê a empresa inteira
+  // (mesma régua da tela Guincheiros). A resposta de outra organização nunca vale; quem decide é o servidor.
+  const navigate = useNavigate();
+  const canCreateTowDriver = can("tow_drivers:create");
+  const [wholeCompany, setWholeCompany] = useState<{ readonly tenantId: string; readonly value: boolean } | null>(null);
+  useEffect(() => {
+    if (!activeContext || !canCreateTowDriver) return;
+    let alive = true;
+    const askedFor = activeContext.tenantId;
+    void readsWholeCompany(context).then((value) => {
+      if (alive) setWholeCompany({ tenantId: askedFor, value });
+    });
+    return () => {
+      alive = false;
+    };
+  }, [activeContext, canCreateTowDriver, context]);
+  const canUseAsTowDriver = canCreateTowDriver && wholeCompany?.tenantId === activeContext?.tenantId && wholeCompany?.value === true;
+  const [towTargetId, setTowTargetId] = useState<{ id: string; tenantId: string } | null>(null);
+  const towTarget = towTargetId && towTargetId.tenantId === activeContext?.tenantId ? items.find((user) => user.id === towTargetId.id) ?? null : null;
 
   function openCreate() {
     setNotice(null);
@@ -563,6 +585,15 @@ export function UsersPage() {
                   {user.status === "active" ? "Desativar acesso" : "Reativar acesso"}
                 </button>
               ) : null}
+              {canUseAsTowDriver && activeContext ? (
+                <>
+                  <button type="button" className="pat-btn" disabled={user.status !== "active"} onClick={() => setTowTargetId({ id: user.id, tenantId: activeContext.tenantId })}>
+                    <Truck size={14} aria-hidden="true" />
+                    Usar como guincheiro
+                  </button>
+                  {user.status !== "active" ? <span className="pat-ab-detail-note">Só um usuário ativo pode ser guincheiro.</span> : null}
+                </>
+              ) : null}
               {canGrantView ? (
                 <button type="button" className="pat-btn" aria-label={`Visão da organização de ${user.name}`} onClick={() => setViewTargetId(user.id)}>
                   <Eye size={14} aria-hidden="true" />
@@ -575,7 +606,7 @@ export function UsersPage() {
                   Ver auditoria deste usuário
                 </Link>
               ) : null}
-              {!canManage && !canGrantView && !canSeeAudit ? <span className="pat-ab-detail-note">Seu perfil só consulta os usuários.</span> : null}
+              {!canManage && !canGrantView && !canSeeAudit && !canUseAsTowDriver ? <span className="pat-ab-detail-note">Seu perfil só consulta os usuários.</span> : null}
             </div>
           </div>
         </td>
@@ -867,6 +898,11 @@ export function UsersPage() {
         <WorkOrderCreateGrantDialog key={`${activeContext.tenantId}:${workOrderTarget.id}`} user={workOrderTarget} context={context}
           baseAllowed={rolesData.roles.some((definition) => workOrderTarget.roles.includes(definition.role) && definition.permissions.includes("work_orders:create"))}
           onClose={() => setWorkOrderTargetId(null)} />
+      ) : null}
+
+      {towTarget && activeContext && canUseAsTowDriver ? (
+        <UserAsTowDriverDialog key={`${activeContext.tenantId}:${towTarget.id}`} user={towTarget} context={context}
+          onClose={() => setTowTargetId(null)} onLinked={() => { setTowTargetId(null); navigate("/cadastros/guincheiros"); }} />
       ) : null}
 
       {viewTarget ? (
