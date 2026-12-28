@@ -71,7 +71,7 @@ test("T-22 aplicativo completo mantém a Frota fechada para operador", async () 
     try {
       const options = await fetch(`${url}/work-orders/vehicle-options`, { headers: auth });
       assert.equal(options.status, 200);
-      for (const path of ["/vehicles", "/vehicles/00000000-0000-4000-8000-000000000001", "/fuel-logs", "/maintenance-orders", "/fines", "/insurance-policies", "/vehicle-damages", "/purchase-orders"]) {
+      for (const path of ["/vehicles", "/vehicles/00000000-0000-4000-8000-000000000001", "/fuel-logs", "/maintenance-orders", "/fines", "/insurance-policies", "/damages", "/purchase-orders"]) {
         const response = await fetch(`${url}${path}`, { headers: auth });
         assert.equal(response.status, 403, path);
       }
@@ -80,3 +80,4 @@ test("T-22 aplicativo completo mantém a Frota fechada para operador", async () 
     }
   }
 });
+
