@@ -143,6 +143,12 @@ export type ProjectLegacyDepartmentTeamsInput = {
   readonly userRows: readonly Readonly<Record<string, unknown>>[];
 };
 
+export type ProjectLegacyYardsInput = import("./importers/yard-creation.js").LegacyYardCreationInput & {
+  readonly sourceSystem: string;
+  readonly importBatchId: string;
+  readonly actorUserId?: string | null;
+};
+
 export type ProjectLegacyBranchesInput = {
   readonly sourceSystem: string;
   readonly importBatchId: string;
@@ -319,6 +325,12 @@ export interface LegacyImportRepository {
   projectDepartmentTeams?(tenantId: string, input: ProjectLegacyDepartmentTeamsInput, lease?: LegacyImportLeaseIdentity): Promise<LegacyDepartmentProjectionCounters>;
   /** Projeta setor/UOP em Branch; dependências sem de-para permanecem no acervo/área de espera. */
   projectBranches?(tenantId: string, input: ProjectLegacyBranchesInput, lease?: LegacyImportLeaseIdentity): Promise<void>;
+  /** Persiste pátios e esperas depois do acervo, devolvendo o destino (ou espera) por chave de origem. */
+  projectYards?(
+    tenantId: string,
+    input: ProjectLegacyYardsInput,
+    lease: LegacyImportLeaseIdentity,
+  ): Promise<ReadonlyMap<string, string | null>>;
   /** B-LEG-M12-01b — catálogo, acervo, mapas e issues na mesma transação tenant-scoped. */
   projectGeographicCatalog?(
     tenantId: string,
