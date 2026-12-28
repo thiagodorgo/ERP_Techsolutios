@@ -184,4 +184,37 @@ if (!url) {
     assert.equal(volta.status, 200);
     assert.equal(volta.json.data.defaultYard, yardX2);
   });
+
+  test("B-CONFIG F6 T-F6-COLUNAS-db: listColumns ida e volta no JSONB, lista fechada e leitura sanitizada", async () => {
+    const { xR } = people;
+    const gravou = await call(xR, "PATCH", "/me/preferences", {
+      listColumns: { "patios-processos": ["seal", "chassis"], "patios-saidas-judicial": ["courtCase", "term", "exitAt", "days"] },
+    });
+    assert.equal(gravou.status, 200);
+    assert.deepEqual(gravou.json.data.listColumns, { "patios-processos": ["seal", "chassis"], "patios-saidas-judicial": ["courtCase", "term", "exitAt", "days"] });
+    assert.equal((await call(xR, "GET", "/me/preferences")).json.data.listColumns["patios-processos"].length, 2);
+    assert.deepEqual((await stored(xR.id))?.account?.listColumns?.["patios-saidas-judicial"], ["courtCase", "term", "exitAt", "days"], "as outras chaves da conta sobrevivem à gravação parcial");
+
+    for (const corpo of [
+      { listColumns: { "lista-fantasma": [] } },
+      { listColumns: { "patios-processos": ["coluna-fantasma"] } },
+      { listColumns: { "patios-processos": ["courtCase"] } },
+      { listColumns: { "patios-processos": Array.from({ length: 25 }, () => "seal") } },
+    ]) {
+      const recusa = await call(xR, "PATCH", "/me/preferences", corpo);
+      assert.equal(recusa.status, 422, JSON.stringify(corpo));
+      assert.equal(recusa.json.error.reason, "invalid_preference");
+    }
+
+    // Dado editado à mão: a leitura devolve só o que está nas listas fechadas.
+    await admin.$executeRaw`UPDATE users SET ui_preferences = jsonb_set(ui_preferences, '{account,listColumns}', '{"lista-fantasma":["x"],"acervo-legado":["nome","hack","nome"]}'::jsonb) WHERE id = ${xR.id}::uuid`;
+    const read = await call(xR, "GET", "/me/preferences");
+    assert.deepEqual(read.json.data.listColumns, { "acervo-legado": ["nome"] });
+
+    const reset = await call(xR, "PATCH", "/me/preferences", { listColumns: null });
+    assert.equal(reset.status, 200);
+    assert.equal(reset.json.data.listColumns, undefined);
+    assert.equal((await stored(xR.id))?.account?.listColumns, undefined);
+    assert.equal((await stored(xR.id))?.account?.defaultYard, yardX2, "null reseta só a chave pedida");
+  });
 }

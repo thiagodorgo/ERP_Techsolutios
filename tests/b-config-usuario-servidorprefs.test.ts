@@ -286,3 +286,102 @@ test("B-CONFIG F6 T-F6-PATIO-6: defaultYard fora do formato UUID dá 422; null v
     ctx.server.close();
   }
 });
+
+// ========================================================================== ITEM 2 — listColumns
+
+test("B-CONFIG F6 T-F6-COLUNAS-1: listColumns grava colunas válidas por lista e o GET devolve", async () => {
+  const ctx = await montar();
+  try {
+    const patched = await ctx.call(ctx.ana, "PATCH", "/me/preferences", {
+      listColumns: { "patios-processos": ["seal", "chassis", "yard"], "acervo-legado": ["lotacao"] },
+    });
+    assert.equal(patched.status, 200);
+    assert.deepEqual(patched.json.data.listColumns, { "patios-processos": ["seal", "chassis", "yard"], "acervo-legado": ["lotacao"] });
+    const read = await ctx.call(ctx.ana, "GET", "/me/preferences");
+    assert.deepEqual(read.json.data.listColumns, { "patios-processos": ["seal", "chassis", "yard"], "acervo-legado": ["lotacao"] });
+  } finally {
+    ctx.server.close();
+  }
+});
+
+test("B-CONFIG F6 T-F6-COLUNAS-2: nome de lista fora da lista fechada dá 422 e o gravado não muda", async () => {
+  const ctx = await montar();
+  try {
+    const base = await ctx.call(ctx.ana, "PATCH", "/me/preferences", { listColumns: { "patios-processos": ["seal"] } });
+    assert.equal(base.status, 200);
+    const patched = await ctx.call(ctx.ana, "PATCH", "/me/preferences", { listColumns: { "lista-fantasma": ["x"] } });
+    assert.equal(patched.status, 422);
+    assert.equal(patched.json.error?.reason ?? patched.json.reason, "invalid_preference");
+    assert.deepEqual((await ctx.call(ctx.ana, "GET", "/me/preferences")).json.data.listColumns, { "patios-processos": ["seal"] }, "a recusa não apaga o gravado");
+  } finally {
+    ctx.server.close();
+  }
+});
+
+test("B-CONFIG F6 T-F6-COLUNAS-3: coluna fora da lista da tela (inclusive válida em OUTRA lista) dá 422", async () => {
+  const ctx = await montar();
+  try {
+    const fantasma = await ctx.call(ctx.ana, "PATCH", "/me/preferences", { listColumns: { "patios-processos": ["seal", "coluna-fantasma"] } });
+    assert.equal(fantasma.status, 422);
+    const deOutraLista = await ctx.call(ctx.ana, "PATCH", "/me/preferences", { listColumns: { "patios-processos": ["courtCase"] } });
+    assert.equal(deOutraLista.status, 422, "courtCase existe só em patios-saidas-judicial");
+    assert.equal((await ctx.call(ctx.ana, "GET", "/me/preferences")).json.data.listColumns, undefined);
+    // Na lista certa, courtCase vale.
+    const certa = await ctx.call(ctx.ana, "PATCH", "/me/preferences", { listColumns: { "patios-saidas-judicial": ["courtCase", "term"] } });
+    assert.equal(certa.status, 200);
+  } finally {
+    ctx.server.close();
+  }
+});
+
+test("B-CONFIG F6 T-F6-COLUNAS-4: tamanho máximo por lista; formatos inválidos dão 422", async () => {
+  const ctx = await montar();
+  try {
+    const grande = await ctx.call(ctx.ana, "PATCH", "/me/preferences", {
+      listColumns: { "patios-processos": Array.from({ length: 25 }, () => "seal") },
+    });
+    assert.equal(grande.status, 422, "25 entradas excedem o máximo de 24");
+    for (const bad of [["patios-processos"], "patios-processos", { "patios-processos": "seal" }, { "patios-processos": [1, 2] }]) {
+      const patched = await ctx.call(ctx.ana, "PATCH", "/me/preferences", { listColumns: bad });
+      assert.equal(patched.status, 422, `listColumns ${JSON.stringify(bad)} deve dar 422`);
+    }
+    // Vazio por lista é válido (só as travadas aparecem) e null reseta.
+    const vazia = await ctx.call(ctx.ana, "PATCH", "/me/preferences", { listColumns: { "patios-saidas-outros": [] } });
+    assert.equal(vazia.status, 200);
+    assert.deepEqual(vazia.json.data.listColumns, { "patios-saidas-outros": [] });
+    const reset = await ctx.call(ctx.ana, "PATCH", "/me/preferences", { listColumns: null });
+    assert.equal(reset.status, 200);
+    assert.equal(reset.json.data.listColumns, undefined);
+  } finally {
+    ctx.server.close();
+  }
+});
+
+test("B-CONFIG F6 T-F6-COLUNAS-5: leitura sanitiza dado guardado fora da lista (editado à mão/antigo)", async () => {
+  const ctx = await montar();
+  try {
+    ctx.ana.account.listColumns = {
+      "lista-fantasma": ["x"],
+      "acervo-legado": ["nome", "hack", "nome", 42],
+      "patios-processos": "não-é-array",
+    };
+    const read = await ctx.call(ctx.ana, "GET", "/me/preferences");
+    assert.equal(read.status, 200);
+    assert.deepEqual(read.json.data.listColumns, { "acervo-legado": ["nome"] });
+  } finally {
+    ctx.server.close();
+  }
+});
+
+test("B-CONFIG F6 T-F6-COLUNAS-6: repetidas são deduplicadas e a ordem enviada é preservada", async () => {
+  const ctx = await montar();
+  try {
+    const patched = await ctx.call(ctx.ana, "PATCH", "/me/preferences", {
+      listColumns: { "patios-saidas-judicial": ["term", "courtCase", "term", "exitAt"] },
+    });
+    assert.equal(patched.status, 200);
+    assert.deepEqual(patched.json.data.listColumns, { "patios-saidas-judicial": ["term", "courtCase", "exitAt"] });
+  } finally {
+    ctx.server.close();
+  }
+});
