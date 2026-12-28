@@ -164,6 +164,7 @@ import type {
   ImpoundProcessExitResult,
   ImpoundExitAggregateQuery,
   ImpoundExitAggregates,
+  ImpoundProcessDelivery,
   ImpoundProcessListRow,
   ImpoundProcessExitSummary,
   ImpoundProcessSummary,
@@ -595,7 +596,7 @@ export class PrismaImpoundRepository implements ImpoundRepository {
     }
     const where: Prisma.ImpoundProcessWhereInput = { AND: conditions };
     const [items, total] = await Promise.all([
-      this.client.impoundProcess.findMany({ where, orderBy: buildOrderBy(input), take: input.limit, skip: input.offset, include: { financial_institution: { select: { id: true, name: true } } } }),
+      this.client.impoundProcess.findMany({ where, orderBy: buildOrderBy(input), take: input.limit, skip: input.offset, include: { financial_institution: { select: { id: true, name: true } }, service_order: { select: { status: true, completed_at: true, completed_by: true } } } }),
       this.client.impoundProcess.count({ where }),
     ]);
     const processes = items.map(mapProcess);
@@ -610,7 +611,9 @@ export class PrismaImpoundRepository implements ImpoundRepository {
       this.vehicleTypeNames(input.tenantId, processes),
       this.exitSummariesByProcess(input.tenantId, processIds),
     ]);
+    const deliveryById = new Map(items.map((item) => [item.id, mapDelivery(item.service_order)]));
     const rows: ImpoundProcessListRow[] = processes.map((process) => {
+      const delivery = deliveryById.get(process.id);
       const releasedAt = releasedAtById.get(process.id);
       const exit = exitSummariesById.get(process.id);
       return {
@@ -618,6 +621,7 @@ export class PrismaImpoundRepository implements ImpoundRepository {
         entryCount: process.identityId === undefined ? 1 : entryCountByIdentity.get(process.identityId) ?? 1,
         vehicleTypeName: process.vehicleTypeId ? typeNamesById.get(process.vehicleTypeId) ?? null : null,
         activeAuctionEvent: activeAuctionById.get(process.id) ?? null,
+        ...(delivery !== undefined ? { delivery } : {}),
         ...(releasedAt !== undefined ? { releasedAt } : {}),
         ...(exit !== undefined ? { exit, termIssued: exit.termIssued } : {}),
       };
@@ -3606,6 +3610,7 @@ function buildWhere(input: ListImpoundProcessInput): Prisma.ImpoundProcessWhereI
       {
         tenant_id: input.tenantId,
         ...(input.personGap !== undefined ? { party_roles: personGapWhere(input.personGap) } : {}),
+        ...(input.delivered === true ? { service_order: { is: { status: "completed" } } } : {}),
         ...(input.statuses !== undefined ? { status: { in: [...input.statuses] } } : {}),
         ...(input.yardId !== undefined ? { yard_id: input.yardId } : {}),
         ...(input.profileId !== undefined ? { profile_id: input.profileId } : {}),
@@ -3623,6 +3628,14 @@ function buildWhere(input: ListImpoundProcessInput): Prisma.ImpoundProcessWhereI
       ...(searchOr ? [{ OR: searchOr }] : []),
     ],
   };
+}
+
+// FP-5a — a entrega é a conclusão da OS vinculada; OS aberta ou cancelada não é entrega.
+function mapDelivery(
+  order: { readonly status: string; readonly completed_at: Date | null; readonly completed_by: string | null } | null,
+): ImpoundProcessDelivery | undefined {
+  if (order?.status !== "completed") return undefined;
+  return { deliveredAt: order.completed_at ?? undefined, deliveredBy: order.completed_by ?? undefined };
 }
 
 function needsExitPredicate(input: ListImpoundProcessInput): boolean {

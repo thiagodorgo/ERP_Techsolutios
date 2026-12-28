@@ -309,6 +309,8 @@ export type WorkOrder = {
   readonly startedAt?: Date;
   readonly arrivedAt?: Date;
   readonly completedAt?: Date;
+  /** Quem concluiu, gravado junto com `completedAt`; ausente na OS concluída antes da coluna. */
+  readonly completedBy?: string;
   readonly cancelledAt?: Date;
   readonly cancellationReason?: string;
   // Ω3F-6 (D-Ω3F-6-CANCEL) — decisão financeira do cancelamento. undefined = OS nunca cancelada por

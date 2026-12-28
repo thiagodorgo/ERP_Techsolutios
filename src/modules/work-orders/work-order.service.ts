@@ -2211,7 +2211,8 @@ export class WorkOrderService {
       updated = await this.repository.changeStatus(write);
       if (!updated) throw await this.statusWriteMissError(actor, current.id, nextStatus); // B-SAN3-23:segunda-falha-status
     }
-    if (!write.checkinEvent) {
+    // A conclusão e a chegada já gravaram o evento na transação do status.
+    if (!write.checkinEvent && nextStatus !== "completed") {
       await this.repository.createEvent(statusEvent(fromStatus, write.message, checkin));
     }
 

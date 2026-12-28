@@ -325,6 +325,9 @@ function statusesForQueue(queue: ImpoundQueue): readonly ImpoundStatus[] {
       return ["RELEASED_BY_COURT"];
     case "auction":
       return AUCTION_FUNNEL_STATUSES;
+    // FP-5a — "receber" termina em ACTIVE_CUSTODY; até lá o veículo entregue continua à vista do operador do pátio.
+    case "awaiting_receipt":
+      return ["IN_REMOVAL", "RECEPTION"];
   }
 }
 
@@ -685,6 +688,7 @@ export class ImpoundService {
       ...(restrictionType === undefined ? {} : { restrictionType }),
       ...(withoutActiveAuctionLot === undefined ? {} : { withoutActiveAuctionLot }),
       ...(personGap === undefined ? {} : { personGap }),
+      ...(queue === "awaiting_receipt" ? { delivered: true } : {}),
       ...(scope.organizationWide
         ? {}
         : {
