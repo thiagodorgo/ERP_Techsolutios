@@ -67,3 +67,27 @@ test("CA-14: mapeia scanner indisponível para o erro de anexo", async () => {
     (error: unknown) => error instanceof AttachmentError && error.statusCode === 503 && error.reason === "scan_unavailable",
   );
 });
+
+test("C-42: a rota HTTP de fotos exige sessão antes de interpretar o multipart", async () => {
+  const { buildMobileHarness } = await import("./b-app-autoridade-a-harness.js");
+  const { closeServer, getBaseUrl } = await import("./helpers/auth-identity-fixture.js");
+  const { composeRuntimeApps } = await import("../src/runtime-apps.js");
+  const { CoreSaasRegistry } = await import("../src/modules/core-saas/services/core-saas.service.js");
+  const { MemoryCoreSaasAdapter } = await import("../src/modules/core-saas/services/memory-core-saas.adapter.js");
+  const { InMemoryCoreSaasStore } = await import("../src/modules/core-saas/store/core-saas.store.js");
+  const { portalApp } = composeRuntimeApps(
+    new MemoryCoreSaasAdapter(new CoreSaasRegistry(new InMemoryCoreSaasStore())),
+    buildMobileHarness().deps,
+  );
+  const server = portalApp.listen(0);
+  try {
+    const url = await getBaseUrl(server);
+    const response = await fetch(
+      `${url}/portal/v1/authority-mobile/removals/9c303d55-fdd0-47a3-a94f-f98873e40548/photos`,
+      { method: "POST", headers: { "content-type": "multipart/form-data" }, body: "corpo sem boundary" },
+    );
+    assert.deepEqual([response.status, await response.json()], [401, { error: { code: "SESSION_INVALID" } }]);
+  } finally {
+    await closeServer(server);
+  }
+});

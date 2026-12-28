@@ -358,6 +358,14 @@ export function createImpoundRouter(
       sendResult(response, await controller.confirmReceptionDocuments(request));
     }),
   );
+  router.post(
+    "/impound-processes/:processId/reception-pending",
+    requirePermission(IMPOUND_PERMISSIONS.transition),
+    handleAsyncRoute(async (request, response) => {
+      await controller.recordReceptionPending(request);
+      response.status(204).end();
+    }),
+  );
   router.patch(
     "/impound-processes/:processId",
     requirePermission(IMPOUND_PERMISSIONS.update),

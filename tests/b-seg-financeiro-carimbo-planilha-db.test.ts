@@ -7,7 +7,7 @@ import express, { type Router } from "express";
 
 import { readXlsx } from "../src/modules/auction/auction-result-xlsx.js";
 import type { FinancialYardStampService } from "../src/modules/financial-yard-stamps/financial-yard-stamp.service.js";
-import type { StoredStampItem } from "../src/modules/financial-yard-stamps/financial-yard-stamp.types.js";
+import type { StampBatchDetail, StoredStampItem } from "../src/modules/financial-yard-stamps/financial-yard-stamp.types.js";
 import { closeServer, createEphemeralRole } from "./helpers/auth-identity-fixture.js";
 import { ensurePermission } from "./helpers/db-permissions.js";
 
@@ -79,9 +79,17 @@ if (!connectionString) {
       import("../src/modules/auth/services/jwt.service.js"),
     ]);
     const id = randomUUID();
-    const items = batchItems(id, randomUUID(), randomUUID(), randomUUID(), randomUUID());
+    const items = batchItems(id, randomUUID(), randomUUID(), randomUUID(), randomUUID())
+      .map((item) => ({ ...item, amountCents: 10000 }));
     const service = {
-      getBatch: async () => ({ id, status: "draft", mode: "certain", createdAt: new Date(), appliedAt: null, items }),
+      getBatch: async (): Promise<StampBatchDetail> => ({
+        id, status: "draft", mode: "certain", createdAt: new Date(), appliedAt: null, manualReason: null, items,
+        amountsByType: {
+          title: { amountCents: 10000, unavailableCount: 0 },
+          entry: { amountCents: 10000, unavailableCount: 0 },
+          cheque: { amountCents: 10000, unavailableCount: 0 },
+        },
+      }),
     } satisfies Pick<FinancialYardStampService, "getBatch">;
     const base = await serve(t, createFinancialYardStampRouter(async () => service as FinancialYardStampService));
     const token = await signAccessToken({
@@ -179,7 +187,8 @@ if (!connectionString) {
     const before = await snapshot();
 
     const [titleItem, entryItem, chequeItem] = items;
-    await assertWorkbook(base + batch.id, organizationToken, batch.id, [chequeItem!, entryItem!, titleItem!]);
+    await assertWorkbook(base + batch.id, organizationToken, batch.id,
+      [chequeItem!, entryItem!, titleItem!].map((item) => ({ ...item, amountCents: 10000 })));
     for (const { id, token, status, reason } of [
       { id: batch.id, token: yardToken, status: 403, reason: "organization_scope_required" },
       { id: randomUUID(), token: organizationToken, status: 404, reason: "batch_not_found" },

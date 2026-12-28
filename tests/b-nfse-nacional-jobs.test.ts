@@ -11,6 +11,11 @@ import type { JobWorkerOptions } from "../src/infra/jobs/job.worker.js";
 import { JOB_NAMES, type JobEnvelope } from "../src/infra/jobs/job.types.js";
 import { RedisClient } from "../src/infra/redis/redis.client.js";
 import {
+  NATIONAL_NFSE_CANCEL_INTERVAL_MS,
+  NATIONAL_NFSE_CANCEL_JOB_NAME,
+  type NationalNfseCancelPorts,
+} from "../src/modules/fiscal/national-nfse-cancel.job.js";
+import {
   NATIONAL_NFSE_REFRESH_INTERVAL_MS,
   NATIONAL_NFSE_REFRESH_JOB_NAME,
   type NationalNfseRefreshPorts,
@@ -18,7 +23,7 @@ import {
 
 // O registry compartilhado importa Prisma. A URL sintática permite instanciá-lo sem servidor.
 process.env.DATABASE_URL ??= "postgresql://unused:unused@127.0.0.1:1/unused";
-const { getDefaultJobRegistry } = await import("../src/infra/jobs/job.registry.js");
+const { getDefaultJobRegistry, JobRegistry } = await import("../src/infra/jobs/job.registry.js");
 const { JobWorker } = await import("../src/infra/jobs/job.worker.js");
 
 class RecordingRedis extends RedisClient {
@@ -56,7 +61,11 @@ function setup() {
   const modules: JobWorkerModules = {
     startWorker: (options: JobWorkerOptions = {}) => {
       starts.push(options);
-      return new JobWorker({ ...options, queue });
+      return new JobWorker({
+        ...options,
+        queue,
+        logger: { info() {}, warn() {}, error() {} },
+      });
     },
     enqueueInitialScheduledNotificationScan: skip,
     enqueueInitialImpoundReconcileScan: skip,
@@ -151,3 +160,121 @@ test("T-NAC-05 · ON registra no worker, enfileira o primeiro tick e executa o c
   assert.deepEqual(calls, ["availability", "availability", "list", "org-fake", "availability"]);
   assert.equal(redis.jobs.length, 2);
 });
+
+function setupCancel() {
+  const harness = setup();
+  const calls: string[] = [];
+  const nationalNfseCancel: Omit<NationalNfseCancelPorts, "scheduleNextCycle"> = {
+    channelEnabled: () => {
+      calls.push("availability");
+      return true;
+    },
+    listActiveOrganizations: async () => {
+      calls.push("list");
+      return ["org-fake"];
+    },
+    reconcileNextNationalCancel: async (tenantId) => {
+      calls.push(tenantId);
+      return { outcome: "idle" };
+    },
+  };
+  return {
+    ...harness,
+    calls,
+    options: { ...harness.options, nationalNfseRefresh: undefined, nationalNfseCancel },
+  };
+}
+
+for (const { label, overrides, availabilityCalls } of [
+  { label: "OFF", overrides: { nationalNfseEnabled: false }, availabilityCalls: [] },
+  { label: "memória", overrides: { coreSaasPersistence: "memory" }, availabilityCalls: [] },
+  { label: "worker desligado", overrides: { jobsWorkerEnabled: false }, availabilityCalls: [] },
+  { label: "sem porta", overrides: { nationalNfseCancel: undefined }, availabilityCalls: [] },
+  { label: "inapto", overrides: {}, availabilityCalls: ["availability"] },
+]) {
+  test(`T-NAC-05 · cancelamento ${label} não registra, enumera nem enfileira`, async (t) => {
+    const { options, starts, redis, calls } = setupCancel();
+    if (label === "inapto") {
+      const check = options.nationalNfseCancel.channelEnabled;
+      t.mock.method(options.nationalNfseCancel, "channelEnabled", () => {
+        check();
+        return false;
+      });
+    }
+
+    await startJobWorkerIfEnabled({ ...options, ...overrides });
+
+    const registry = starts[0]?.registry ?? getDefaultJobRegistry();
+    assert.equal(registry.get(NATIONAL_NFSE_CANCEL_JOB_NAME), undefined);
+    assert.deepEqual(calls, availabilityCalls);
+    assert.deepEqual(redis.commands, []);
+  });
+}
+
+for (const scenario of ["sucesso", "falha de enumeração", "controle sem registro"]) {
+  test(`T-NAC-05 · primeiro tick de cancelamento no worker: ${scenario}`, async (t) => {
+    const { options, starts, redis, calls } = setupCancel();
+    const name = NATIONAL_NFSE_CANCEL_JOB_NAME;
+    if (scenario === "falha de enumeração") {
+      t.mock.method(options.nationalNfseCancel, "listActiveOrganizations", async () => {
+        calls.push("list");
+        throw new Error("enumeração indisponível");
+      });
+    }
+    if (scenario === "controle sem registro") {
+      const register = JobRegistry.prototype.register;
+      type Registry = InstanceType<typeof JobRegistry>;
+      t.mock.method(JobRegistry.prototype, "register", function (
+        this: Registry,
+        ...args: Parameters<Registry["register"]>
+      ) {
+        if (args[0] !== name) register.call(this, ...args);
+      });
+    }
+
+    const { worker } = await startJobWorkerIfEnabled(options);
+    assert.ok(worker);
+    assert.equal(starts[0]?.queue, options.queue);
+    assert.deepEqual(redis.commands, ["SET", "RPUSH"], "o boot deve enfileirar o primeiro tick de cancelamento");
+    const [firstTick] = redis.jobs;
+    assert.ok(firstTick);
+    assert.equal(firstTick.name, name);
+    assert.deepEqual(firstTick.payload, {});
+    assert.equal(firstTick.status, "queued");
+    assert.equal(firstTick.runAfter, firstTick.createdAt);
+    assert.equal(firstTick.maxAttempts, 1);
+    assert.ok(JOB_NAMES.includes(name));
+    assert.equal(getDefaultJobRegistry().get(name), undefined);
+    assert.deepEqual(calls, ["availability"]);
+
+    t.mock.method(options.queue, "dequeue", async () => firstTick);
+
+    assert.equal(await worker.processNextJob(), true);
+
+    if (scenario === "controle sem registro") {
+      assert.deepEqual(calls, ["availability"]);
+      assert.equal(redis.jobs.length, 2);
+      assert.equal(redis.jobs[1]?.id, firstTick.id);
+      assert.equal(redis.jobs[1]?.status, "failed");
+      assert.equal(redis.jobs[1]?.lastError, `No handler registered for job ${name}.`);
+      assert.deepEqual(redis.commands, ["SET", "RPUSH", "SET", "RPUSH"]);
+      return;
+    }
+
+    const cycleCalls = ["availability", "availability", "list"];
+    if (scenario === "sucesso") cycleCalls.push("org-fake");
+    assert.deepEqual(calls, [...cycleCalls, "availability"], "o primeiro tick deve chegar ao handler");
+    const nextTick = redis.jobs.find((job) => job.id !== firstTick.id);
+    assert.ok(nextTick);
+    assert.equal(nextTick.name, name);
+    assert.equal(nextTick.maxAttempts, 1);
+    assert.equal(Date.parse(nextTick.runAfter) - Date.parse(nextTick.createdAt), NATIONAL_NFSE_CANCEL_INTERVAL_MS);
+    if (scenario === "falha de enumeração") {
+      assert.deepEqual(redis.commands, ["SET", "RPUSH", "SET", "ZADD", "SET", "RPUSH"]);
+      assert.equal(redis.jobs[2]?.id, firstTick.id);
+      assert.equal(redis.jobs[2]?.status, "failed");
+    } else {
+      assert.deepEqual(redis.commands, ["SET", "RPUSH", "SET", "ZADD", "DEL"]);
+    }
+  });
+}

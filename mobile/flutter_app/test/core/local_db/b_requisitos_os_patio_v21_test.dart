@@ -66,7 +66,7 @@ void main() {
         final (path, before) = await bancoDaVersao20(keepTable: keepTable);
         final db = AppDatabase(NativeDatabase(File(path)));
         addTearDown(db.close);
-        expect(await _version(db), 22);
+        expect(await _version(db), 23);
         expect(await _rows(db, 'sync_actions'), before[0]);
         expect(before[0] as List, hasLength(3));
         expect(await _rows(db, 'work_orders'), before[1]);

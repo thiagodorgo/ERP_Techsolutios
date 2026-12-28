@@ -36,6 +36,13 @@ export function assertLotDispatchSendStatus(status: string, resend: boolean): vo
   }
 }
 
+export function projectLotDispatchStatus(status: string, confirmationExpiresAt: Date | null, now: Date): string {
+  if (status === "SENT" && confirmationExpiresAt !== null && now.getTime() >= confirmationExpiresAt.getTime()) {
+    return "EXPIRED";
+  }
+  return status;
+}
+
 export type AuctionLotDispatchCreateInput = {
   readonly tenantId: string;
   readonly branchId: string | null; // snapshot da filial do evento

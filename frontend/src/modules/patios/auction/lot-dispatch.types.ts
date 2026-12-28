@@ -2,7 +2,7 @@
 // `/auction-events/:id/lot-dispatches` e a lista de leiloeiros do cadastro.
 
 /** As situações que o servidor grava. Valor novo vira "UNKNOWN": a tela não adivinha nem oferece ação. */
-export type LotDispatchStatus = "PREPARING" | "READY" | "SENDING" | "SENT" | "CONFIRMED" | "FAILED" | "UNKNOWN";
+export type LotDispatchStatus = "PREPARING" | "READY" | "SENDING" | "SENT" | "EXPIRED" | "CONFIRMED" | "FAILED" | "UNKNOWN";
 
 export type LotDispatch = {
   readonly id: string;

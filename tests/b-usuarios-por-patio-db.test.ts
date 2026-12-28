@@ -570,6 +570,12 @@ if (!connectionString) {
   test("T-08 segundo administrador sem alcance gravado", async () => {
     const { segundo } = autores;
     assert.deepEqual(await linhas(segundo.userId), []);
+    const edicao = await chamar(segundo, "PATCH", `/users/${segundo.userId}`, {
+      name: "Administrador legado renomeado",
+      roles: ["tenant_admin"],
+    });
+    assert.equal(edicao.status, 200, edicao.texto);
+    assert.deepEqual(await linhas(segundo.userId), []);
     const alvo = await conta("alvo-segundo", ["operator"], emB());
     assert.ok(((await chamar(segundo, "GET", "/users")).corpo.data as Json[]).some((pessoa) => pessoa.id === alvo.userId));
     assert.equal((await chamar(segundo, "PATCH", `/users/${alvo.userId}`, { name: "Pelo segundo" })).status, 200);
@@ -600,6 +606,36 @@ if (!connectionString) {
     const esvaziarComum = await chamar(amplo, "PUT", `/users/${comum.userId}/access-scope`, corpoDe());
     assert.equal(esvaziarComum.status, 200, esvaziarComum.texto);
     assert.deepEqual(await linhas(comum.userId), []);
+  });
+
+  test("T-PROMOCAO-ALCANCE: promover a administrador exige alcance gravado", async () => {
+    const alvo = await conta("promocao-alcance", ["operator"]);
+    // A filial do cadastro dá alcance efetivo, mas ainda não há uma linha em user_access_scopes.
+    await admin.user.update({ where: { id: alvo.userId }, data: { branch_id: filial } });
+    const { sessao } = await entrou(alvo);
+    const sessaoGravada = () => admin.authSession.findUniqueOrThrow({
+      where: { id: sessao.sessionId },
+      select: { revoked_at: true },
+    });
+    assert.deepEqual(await perfisDe(alvo.userId), ["operator"]);
+    assert.deepEqual(await linhas(alvo.userId), []);
+    assert.equal((await sessaoGravada()).revoked_at, null);
+
+    const promover = () => chamar(autores.amplo, "PATCH", `/users/${alvo.userId}`, {
+      name: "Pessoa promovida",
+      roles: ["tenant_admin"],
+    });
+    const antes = await retrato();
+    const recusada = await promover();
+    assert.deepEqual([recusada.status, motivo(recusada)], [422, "access_scope_required"], recusada.texto);
+    assert.deepEqual(await retrato(), antes, "a recusa preserva pessoa, papéis, alcance, sessão e auditoria");
+
+    await gravarAlcance(admin, alvo.userId, [emA()]);
+    const aceita = await promover();
+    assert.equal(aceita.status, 200, aceita.texto);
+    assert.deepEqual(await perfisDe(alvo.userId), ["tenant_admin"]);
+    assert.deepEqual(await linhas(alvo.userId), chaves(emA()));
+    assert.notEqual((await sessaoGravada()).revoked_at, null);
   });
 
   test("T-10 leitura em lote igual a individual", async () => {

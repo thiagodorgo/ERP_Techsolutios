@@ -5,7 +5,7 @@ import { useTenantContext } from "../../providers/TenantProvider";
 import { ApiError } from "../../services/api/client";
 import { saveReportFile } from "../process-reports/process-reports.service";
 import type { ReportActionState } from "../process-reports/process-reports.types";
-import { buildBillingPath, chartFilters, downloadBilling, fetchBillingReport, fetchBillingScopes, summaryFilters } from "./billing-report.service";
+import { buildBillingPath, chartFilters, downloadBilling, fetchBillingReport, fetchBillingScopes, refusalMessageFor, summaryFilters } from "./billing-report.service";
 import type { BillingFilters, BillingReport, BillingScopes, BillingStatus } from "./billing-report.types";
 
 type Loaded = { readonly key: string; readonly summaryKey: string; readonly chartKey: string; readonly list: BillingReport; readonly chart: BillingReport; readonly at: string };
@@ -52,7 +52,7 @@ export function useBillingReport(filters: BillingFilters, today: string) {
       if (current !== sequence.current) return;
       const status = cause instanceof ApiError ? cause.status : 0;
       if (status >= 400 && status < 500 && status !== 408 && status !== 429) setLoaded(null);
-      setFailure({ key, forbidden: status === 401 || status === 403, message: refusalMessage(cause) });
+      setFailure({ key, forbidden: status === 401 || status === 403, message: refusalMessageFor(cause) });
     }
     // `key` resume os filtros e a organização.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -98,17 +98,8 @@ export function useBillingReport(filters: BillingFilters, today: string) {
   };
 }
 
-/** O servidor recusa somar o que não fecha; a tela diz o que fazer, sem código nem termo técnico. */
-export function refusalMessage(cause: unknown): string | null {
-  if (!(cause instanceof ApiError)) return null;
-  if (cause.reason === "mixed_currency") return "Os valores deste período estão em mais de uma moeda e não podem ser somados. Escolha um pátio ou um período menor.";
-  if (cause.reason === "billing_allocation_mismatch") return "Há um recebimento cujo valor não bate com os itens dele. O relatório não soma valores que não fecham: confira os recebimentos do período.";
-  if (cause.reason === "scope_not_found") return "O pátio ou a filial escolhida não está no seu acesso. Tire esse filtro para continuar.";
-  return null;
-}
-
 function exportMessage(cause: unknown): string {
   if (cause instanceof ApiError && (cause.status === 401 || cause.status === 403)) return "Seu perfil não pode gerar este arquivo.";
   if (cause instanceof Error && /preparado/.test(cause.message)) return cause.message;
-  return refusalMessage(cause) ?? "Não foi possível gerar o arquivo. Tente de novo.";
+  return refusalMessageFor(cause) ?? "Não foi possível gerar o arquivo. Tente de novo.";
 }

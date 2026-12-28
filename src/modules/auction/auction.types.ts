@@ -11,6 +11,8 @@ export type AuctionActorContext = {
   readonly permissions: readonly Permission[];
 };
 
+export type AuctionDebtsSettledPort = (tenantId: string, processId: string) => Promise<boolean>;
+
 export type AuctionEventRecord = {
   id: string; tenantId: string; branchId: string | null; branchName?: string | null; name: string;
   auctionOn: Date; edictOn: Date | null; classification: AuctionClassification | null;

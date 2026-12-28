@@ -58,6 +58,24 @@ void main() {
     }
   });
 
+  test('T-ORIG-01: provider valida origem da API no build de produção', () {
+    if (kIsDevMode || !kIsRemoteAuth) return;
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+    final address = kDefaultApiBaseUrl;
+    if (address == 'https://api.exemplo.com.br' ||
+        address == 'https://api.exemplo.com.br/') {
+      expect(container.read(serverConfigurationErrorProvider), isNull);
+    } else if (address == 'http://api.exemplo.com.br' ||
+        address == 'https://api.exemplo.com.br/api/v1' ||
+        address == 'https://api.exemplo.com.br/api/v1/') {
+      expect(
+        container.read(serverConfigurationErrorProvider),
+        kServerAddressError,
+      );
+    }
+  });
+
   test('configuração real não aceita API http em produção', () {
     final container = ProviderContainer();
     addTearDown(container.dispose);
@@ -125,7 +143,9 @@ void main() {
     () async {
       final apiValida =
           kDefaultApiBaseUrl.startsWith('https://') &&
-          !locais.contains(kDefaultApiBaseUrl);
+          !locais.contains(kDefaultApiBaseUrl) &&
+          (Uri.parse(kDefaultApiBaseUrl).path.isEmpty ||
+              Uri.parse(kDefaultApiBaseUrl).path == '/');
       final portal = Uri.tryParse(kDefaultPortalBaseUrl);
       final portalInvalido =
           locais.contains(kDefaultPortalBaseUrl) ||
@@ -202,7 +222,7 @@ void main() {
     tester,
   ) async {
     if (kIsDevMode ||
-        kDefaultApiBaseUrl != 'https://api.exemplo.com.br/api/v1' ||
+        kDefaultApiBaseUrl != 'https://api.exemplo.com.br' ||
         kDefaultPortalBaseUrl.isNotEmpty) {
       return;
     }
@@ -244,7 +264,7 @@ void main() {
     () async {
       final producaoValida =
           !kIsDevMode &&
-          kDefaultApiBaseUrl == 'https://api.exemplo.com.br/api/v1' &&
+          kDefaultApiBaseUrl == 'https://api.exemplo.com.br' &&
           kDefaultPortalBaseUrl == 'https://portal.exemplo.com.br';
       final devLocal =
           kIsDevMode &&

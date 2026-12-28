@@ -67,7 +67,7 @@ test("T-B2-01 drill: backfill, default, NOT NULL, unicidade composta e rollback"
     assert.deepEqual((await colunas()).find((col) => col.column_name === "photo_target_ref"), {
       column_name: "photo_target_ref", data_type: "uuid", is_nullable: "NO", column_default: "gen_random_uuid()",
     });
-    assert.deepEqual((await indice(schema)).map(({ indexdef }) => indexdef.replace(/\s+/g, " ")), [esperado(schema)]);
+    assert.deepEqual((await indice(schema)).map(({ indexdef }) => indexdef.replace(" ON pg_temp.", ` ON ${schema}.`).replace(/\s+/g, " ")), [esperado(schema)]);
     const migrados = (await db.query<{ id: string; plate: string; status: string; photo_target_ref: string }>(`
       SELECT id, plate, status, photo_target_ref FROM authority_removal_requests ORDER BY plate`)).rows;
     assert.deepEqual(migrados.map(({ id, plate, status }) => ({ id, plate, status })), antigos);

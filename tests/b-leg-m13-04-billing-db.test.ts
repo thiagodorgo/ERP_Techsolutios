@@ -27,7 +27,7 @@ test("T-04a-08/09: usa o valor guardado no pré-virada e conta separadamente o v
         { ...base, source_table: "veiculos_itens", source_key: "3", payload_schema_version: "veiculos_itens@1", payload: { ...item, vei_id_veic: 8, vei_valtotal: "6.00" } },
       ] });
     });
-    const result = await service.list({ tenantId, userId: randomUUID() }, { view: "vehicles", from: "2026-01-01", to: "2026-01-31" });
+    const result = await service.list({ tenantId, userId: randomUUID(), roles: ["manager"] }, { view: "vehicles", from: "2026-01-01", to: "2026-01-31" });
     assert.equal(result.totals.total, "6.00");
     assert.equal(result.pendingReviewCount, 1);
     assert.equal(result.total, 1);

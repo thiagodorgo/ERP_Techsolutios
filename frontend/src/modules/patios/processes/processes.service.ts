@@ -17,6 +17,7 @@ import {
   adaptProcessCreateResponse,
   adaptProcessDetailResponse,
   adaptProcessesResponse,
+  adaptReceptionDocumentsResponse,
   adaptRepairPresentationPage,
   adaptVerifyResponse,
   adaptVehicleLookupPage,
@@ -58,6 +59,8 @@ import type {
   PartyRegistrySearchResult,
   PersonGap,
   ProcessFiltersPreference,
+  ReceptionDocuments,
+  ReceptionDocumentType,
   RegisterProcessPartyBody,
   ProcessUpdatePayload,
   ProcessesApiContext,
@@ -289,6 +292,24 @@ export async function getInspection(context: ProcessesApiContext, processId: str
     if (error instanceof ApiError && error.status === 404) return null;
     throw error;
   }
+}
+
+// FP-6 — conferência dos documentos de entrada. Mock → null; o servidor decide quem confirma e a versão.
+export async function getReceptionDocuments(context: ProcessesApiContext, processId: string): Promise<ReceptionDocuments | null> {
+  if (isMockMode()) return null;
+  const response = await apiRequest<unknown>(`/impound-processes/${encodeURIComponent(processId)}/reception-documents`, context);
+  return adaptReceptionDocumentsResponse(response);
+}
+
+export async function confirmReceptionDocuments(
+  context: ProcessesApiContext,
+  processId: string,
+  input: { readonly version: number; readonly paper: readonly ReceptionDocumentType[] },
+): Promise<ReceptionDocuments> {
+  const response = await apiRequest<unknown>(`/impound-processes/${encodeURIComponent(processId)}/reception-documents/confirm`, { ...context, method: "POST", body: input });
+  const result = adaptReceptionDocumentsResponse(response);
+  if (!result) throw new Error("Resposta da conferência sem dados.");
+  return result;
 }
 
 // F2 — o que o guincheiro respondeu no app. Só leitura: `suggestion: null` = não há vistoria concluída no app. Erros

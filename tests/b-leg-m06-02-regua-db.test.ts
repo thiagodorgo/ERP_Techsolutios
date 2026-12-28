@@ -266,14 +266,69 @@ test("T-P15: regua: furto bloqueio e processo judicial param em todo ato", async
     const changed = before.filter(([key, value]) => !isDeepStrictEqual(after.get(key), value)).map(([key]) => key);
     const error = result.body.error;
     assert.deepEqual(
-      { status: result.status, reason: error?.reason, message: inclusion ? error?.message : undefined, changed },
+      { status: result.status, reason: error?.reason, items: inclusion ? error?.items : undefined, message: inclusion ? error?.message : undefined, changed },
       {
         status: expectedStatus, reason: inclusion ? "process_not_eligible" : reason,
-        message: inclusion ? `Process ${id} is not eligible: ${reason}.` : undefined, changed: [],
+        items: inclusion ? [{ process_id: id, reasons: [reason] }] : undefined,
+        message: inclusion ? "One or more processes are not eligible for lotting." : undefined, changed: [],
       },
       `POST ${result.route} respondeu HTTP ${result.status}: ${JSON.stringify(error ?? result.body.data?.status ?? result.body.status)}`,
     );
   }
+
+  await t.test("T-P04: quitação muda página e total da régua e recusa a massa inteira", async () => {
+    const apt = await seed();
+    const settled = await seed();
+    const settlesAfterListing = await seed();
+    const settle = (id: string) => withTenantRls(h.admin, tenantId, (tx) => tx.processCharge.updateMany({
+      where: { tenant_id: tenantId, process_id: id, kind: "REMOVAL" },
+      data: { settled_at: now, updated_by: userId },
+    }));
+    assert.equal((await settle(settled)).count, 1);
+
+    async function readPage(query: string, total: number, ids?: string[]) {
+      const result = await request(`${eventPath}/eligible?${query}`);
+      assert.equal(result.status, 200, JSON.stringify(result));
+      assert.equal(result.body.total, total);
+      if (ids) {
+        assert.deepEqual(result.body.items.map((item: { process_id: string }) => item.process_id).sort(), [...ids].sort());
+      } else {
+        assert.equal(result.body.items.length, 1);
+      }
+      return result.body.items;
+    }
+
+    const [first] = await readPage("limit=1", 2);
+    const [second] = await readPage("limit=1&offset=1", 2);
+    assert.deepEqual(new Set([first.process_id, second.process_id]), new Set([apt, settlesAfterListing]));
+    await readPage("limit=1&offset=2", 2, []);
+    const [pending] = await readPage("situation=pending&limit=1", 1, [settled]);
+    assert.equal(pending.eligible, false);
+    assert.deepEqual(pending.reasons, ["debts_settled"]);
+    assert.equal(pending.balance_restricted, true);
+    assert.equal("balance" in pending, false);
+    assert.equal("balance_as_of" in pending, false);
+    await readPage("situation=pending&limit=1&offset=1", 1, []);
+    const [byProcess] = await readPage(`process_id=${settled}`, 1, [settled]);
+    assert.deepEqual(byProcess, pending);
+
+    assert.equal((await settle(settlesAfterListing)).count, 1);
+    const rejected = await request(`${eventPath}/lots`, { process_ids: [apt, settlesAfterListing] });
+    assert.equal(rejected.status, 422, JSON.stringify(rejected));
+    assert.equal(rejected.body.error.code, "AUCTION_INVALID");
+    assert.equal(rejected.body.error.reason, "process_not_eligible");
+    assert.deepEqual(rejected.body.error.items, [{ process_id: settlesAfterListing, reasons: ["debts_settled"] }]);
+
+    const single = await request(`${eventPath}/lots`, { process_id: settlesAfterListing });
+    assert.equal(single.status, 422, JSON.stringify(single));
+    assert.equal(single.body.error.code, "AUCTION_INVALID");
+    assert.equal(single.body.error.reason, "process_not_eligible");
+    assert.equal(single.body.error.message, `Process ${settlesAfterListing} debts are already settled.`);
+    assert.equal("items" in single.body.error, false);
+    assert.equal(await h.admin.auctionLot.count({ where: { tenant_id: tenantId, event_id: event.id } }), 0);
+    await readPage("limit=1", 1, [apt]);
+    await readPage("situation=pending", 2, [settled, settlesAfterListing]);
+  });
 
   for (const [type, expectedReason] of [
     ["THEFT", "theft_restriction"],

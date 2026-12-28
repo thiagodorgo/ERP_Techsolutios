@@ -17,6 +17,7 @@ import { createDefaultAuthorityAccessLinkRedeemService } from "./authority-acces
 import { createDefaultAuthorityPortalQueueService } from "./authority-portal-queue.service.js";
 import { createDefaultAuthorityReportService } from "./authority-report.runtime.js";
 import { createDefaultAuthorityPortalService } from "./authority-portal.runtime.js";
+import { authorPhotoReadHandler } from "./authority-removal-photo-read.js";
 import { createDefaultAuthorityRemovalService } from "./authority-removal.runtime.js";
 import { createDefaultAuthorityRemovalTrackingService } from "./authority-removal-tracking.service.js";
 import {
@@ -95,7 +96,7 @@ export function createAuthorityPortalRouter(
     handle((request) => controller.acceptLocationNotice(request)),
   );
 
-  // B-GRAVE-LOC-GATE-AUTORIDADE — CENSO 403: depois do login + das 2 rotas do aviso, TODAS as 16 rotas de negócio
+  // B-GRAVE-LOC-GATE-AUTORIDADE — CENSO 403: depois do login + das 2 rotas do aviso, TODAS as rotas de negócio
   // passam pelo gate. JWE válida + credencial ACTIVE + aceite NÃO vigente ⇒ 403 LOCATION_NOTICE_REQUIRED. Sessão
   // ausente/inválida ou credencial ausente/não-ACTIVE ⇒ next() (a rota responde o próprio 401 uniforme). Ordem
   // proposital: as 6 rotas pré-login (3 custody-documents + 3 repair-photos) migraram PARA DEPOIS do gate.
@@ -135,6 +136,19 @@ export function createAuthorityPortalRouter(
     "/removals",
     handle((request) => controller.requestRemoval(request)),
   );
+  const readPhoto = authorPhotoReadHandler(async (request, response) => {
+    const service = await resolveService();
+    const principal = await service.authenticatePhotoAuthor(request.get("authorization"));
+    if (!principal) {
+      response.status(401).json({
+        error: { code: "SESSION_INVALID", message: "Sua sessão expirou por segurança. Entre novamente." },
+      });
+      return undefined;
+    }
+    return principal;
+  });
+  router.get("/removals/:photoTargetRef/photos", readPhoto);
+  router.get("/removals/:photoTargetRef/photos/:photoRef", readPhoto);
   router.get(
     "/removals/:id/tracking",
     handle((request) => controller.removalTracking(request)),

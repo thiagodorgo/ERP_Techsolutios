@@ -80,4 +80,3 @@ test("T-REC-07 sugestão vigente, ausência, recorte e DTO mínimo", async () =>
     await admin.$disconnect();
   }
 });
-

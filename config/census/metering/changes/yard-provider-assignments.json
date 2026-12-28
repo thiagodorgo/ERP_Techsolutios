@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": "yard-provider-assignments",
+  "reason": "Vínculos de prestadores por pátio com organização obrigatória e RLS forçada.",
+  "decisionRef": "prisma/migrations/20270107233100_yard_provider_assignments/migration.sql",
+  "operations": [
+    { "kind": "include", "table": "yard_provider_assignments" }
+  ]
+}

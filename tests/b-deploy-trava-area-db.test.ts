@@ -286,7 +286,10 @@ if (!connectionString) {
       "GET /auction-events/:eventId/lots", "POST /auction-events/:eventId/lots",
     ]);
     assert.deepEqual(leilao("FECHADA"), ["PATCH /auction-events/:eventId", "POST /auction-events", "POST /auction-events/:eventId/cancel"]);
-    assert.equal(fechadas.length, 115, "quantidade de rotas trancadas registrada para o trem M");
+    // F10c: concluir o pátio em espera exige alcance da organização inteira.
+    const concluirPatio = fechadas.find((linha) => linha.method === "POST" && linha.pattern === "/legacy-import/holds/:issueId/complete");
+    assert.equal(concluirPatio?.area, "importacao-do-antigo");
+    assert.equal(fechadas.length, 116, "quantidade de rotas trancadas registrada para o trem X");
 
     await t.test("toda rota trancada dá a mesma recusa a pátio, filial e sem pátio, exista ou não o recurso, e nada é gravado", async () => {
       const antes = await retrato();
@@ -854,6 +857,9 @@ if (!connectionString) {
       const alvo = await cadastrar("sem-alcance-perfil", "operator", ROLE_PERMISSIONS.operator);
       await assert.rejects(servico.updateUser({ userId: alvo.userId, tenantId: org, roles: ["operator", "tenant_admin"] }, comoAtor(autorA)), (erro: Json) => erro.statusCode === 404 && erro.reason === "user_not_found", "promover sem alcance");
       assert.deepEqual(await perfis(alvo.userId), ["operator"]);
+      await admin.userAccessScope.create({
+        data: { tenant_id: org, user_id: alvo.userId, scope_type: "YARD", yard_id: a.patio, created_by: alvo.userId, updated_by: alvo.userId },
+      });
       await servico.updateUser({ userId: alvo.userId, tenantId: org, roles: ["operator", "tenant_admin"] }, comoAtor(amplo));
       assert.deepEqual(await perfis(alvo.userId), ["operator", "tenant_admin"]);
     });

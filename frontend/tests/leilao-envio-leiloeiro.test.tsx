@@ -256,6 +256,17 @@ test("[EL-04] reenvio de lote desatualizado: explica, relê e não promete o que
   });
 });
 
+test("T-2812-EXP · mostra Prazo vencido, permite reenviar e mantém o lote ativo", async () => {
+  await withPage(SEND, async (container) => {
+    await open(container);
+    assert.match(text(panel(container)), /Prazo vencido/);
+    assert.deepEqual(labels(container), ["Reenviar ao leiloeiro"]);
+    await press(button(container, "Reenviar ao leiloeiro"), "Reenviar");
+    await submit(container);
+    assert.deepEqual(posts().map((call) => call.url), ["/auction-events/evt-draft/lot-dispatches/envio-1/resend"]);
+  }, () => { listDispatches = () => json(200, { items: [dispatch("EXPIRED")] }); });
+});
+
 test("[EL-05] cada situação oferece só o que o servidor aceita", async () => {
   const cases: readonly (readonly [string, readonly Record<string, unknown>[], readonly string[]])[] = [
     ["montando", [dispatch("PREPARING")], []],

@@ -11,6 +11,7 @@ import {
   assertDispatchAuctioneerActive,
   assertLotDispatchSendStatus,
   auctioneerNotFound,
+  projectLotDispatchStatus,
   type AuctionLotDispatchCreateInput,
   type AuctionLotDispatchCreateResult,
   type AuctionLotDispatchListItem,
@@ -218,7 +219,12 @@ export class PrismaAuctionLotDispatchRepository implements AuctionLotDispatchRep
     }).catch(rethrowActiveDispatchConflict);
   }
 
-  async listDispatches(tenantId: string, eventId: string, scope: EffectiveUserAccessScope): Promise<readonly AuctionLotDispatchListItem[]> {
+  async listDispatches(
+    tenantId: string,
+    eventId: string,
+    scope: EffectiveUserAccessScope,
+    now = new Date(),
+  ): Promise<readonly AuctionLotDispatchListItem[]> {
     const scopeFilter = scope.organizationWide ? Prisma.empty : Prisma.sql`
       AND d.branch_id = ANY(${[...scope.branchIds]}::uuid[])
       AND NOT EXISTS (
@@ -228,7 +234,11 @@ export class PrismaAuctionLotDispatchRepository implements AuctionLotDispatchRep
     `;
     return withTenantRls(this.client, tenantId, async (tx) => {
       const rows = await tx.$queryRaw<
-        Array<{ id: string; event_id: string; auctioneer_id: string; recipient_email: string; status: string; item_count: number; prepare_error: string | null; created_at: Date; updated_at: Date; confirmed_at: Date | null; attempts: AuctionLotDispatchListItem["attempts"] }>
+        Array<{
+          id: string; event_id: string; auctioneer_id: string; recipient_email: string; status: string;
+          item_count: number; prepare_error: string | null; created_at: Date; updated_at: Date;
+          confirmed_at: Date | null; confirmation_expires_at: Date | null; attempts: AuctionLotDispatchListItem["attempts"];
+        }>
       >`
         SELECT d.id::text AS id,
                d.event_id::text AS event_id,
@@ -241,6 +251,18 @@ export class PrismaAuctionLotDispatchRepository implements AuctionLotDispatchRep
                    AND o.event_type='auction.lot_dispatch.created' AND o.status='FAILED'
                  LIMIT 1) AS prepare_error,
                d.confirmed_at AS confirmed_at,
+               CASE WHEN d.status = 'SENT' THEN (
+                 SELECT max(t.expires_at)
+                 FROM auction_lot_dispatch_tokens t
+                 WHERE t.tenant_id = d.tenant_id AND t.dispatch_id = d.id AND t.kind = 'CONFIRM'
+                   AND t.attempt_id = (
+                     SELECT latest.id
+                     FROM auction_lot_dispatch_attempts latest
+                     WHERE latest.tenant_id = d.tenant_id AND latest.dispatch_id = d.id
+                     ORDER BY latest.attempt_no DESC
+                     LIMIT 1
+                   )
+               ) END AS confirmation_expires_at,
                COALESCE((SELECT jsonb_agg(jsonb_build_object(
                  'attemptNo', a.attempt_no, 'status', a.status,
                  'startedAt', a.started_at, 'completedAt', a.completed_at, 'createdAt', a.created_at
@@ -269,7 +291,7 @@ export class PrismaAuctionLotDispatchRepository implements AuctionLotDispatchRep
         eventId: row.event_id,
         auctioneerId: row.auctioneer_id,
         recipientEmail: row.recipient_email,
-        status: row.status,
+        status: projectLotDispatchStatus(row.status, row.confirmation_expires_at, now),
         itemCount: row.item_count,
         confirmedAt: row.confirmed_at,
         attempts: row.attempts,

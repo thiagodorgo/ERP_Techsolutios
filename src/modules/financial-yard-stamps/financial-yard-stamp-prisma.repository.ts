@@ -6,8 +6,9 @@ import { Prisma, type PrismaClient } from "@prisma/client";
 
 import { acquireScopedTransactionLock } from "../../database/financial-period-lock.js";
 import { withTenantRls, withTenantRlsBudget, type TenantRlsBudget } from "../../database/rls.js";
-import { batchNotFound, groupStampItemsByType, stampError, stampTimeoutError } from "./financial-yard-stamp.types.js";
-import type { AppliedStampBatchSummary, CreateBatchResult, StampActor, StampDraftReplay, StampFamily, StampOrigin, StampRecordRef, StampUsedReason, StoredStampBatch, StoredStampItem } from "./financial-yard-stamp.types.js";
+import { stampAmountProjection } from "./financial-yard-stamp.evidence.js";
+import { batchNotFound, groupStampItemsByType, stampError, stampTimeoutError, summarizeStampAmounts } from "./financial-yard-stamp.types.js";
+import type { AppliedStampBatchSummary, CreateBatchResult, StampActor, StampBatchDetail, StampDraftReplay, StampFamily, StampOrigin, StampRecordRef, StampUsedReason, StoredStampBatch, StoredStampItem } from "./financial-yard-stamp.types.js";
 
 const STAMP_BATCH_BUDGET: TenantRlsBudget = { maxWait: 5_000, timeout: 20_000, lockTimeoutMs: 10_000, statementTimeoutMs: 15_000 };
 
@@ -26,7 +27,7 @@ export class FinancialYardStampPrismaRepository {
     });
   }
 
-  async readDraftReplay(tx: Prisma.TransactionClient, actor: StampActor, replay: StampDraftReplay): Promise<CreateBatchResult | null> {
+  async readDraftReplay(tx: Prisma.TransactionClient, actor: StampActor, replay: StampDraftReplay): Promise<Pick<CreateBatchResult, "batchId" | "mode"> & { families: readonly StampFamily[] } | null> {
     await acquireScopedTransactionLock(tx, `financial_yard_stamp_draft:${actor.tenantId}:${actor.userId}:${replay.actionId}`, "exclusive");
     const previous = await tx.financialYardStampBatch.findFirst({
       where: { tenant_id: actor.tenantId, created_by: actor.userId, client_action_id: replay.actionId },
@@ -93,7 +94,7 @@ export class FinancialYardStampPrismaRepository {
   }
 
   /** Lote para conferir, com a lista de linhas. */
-  async getBatch(tenantId: string, batchId: string): Promise<StoredStampBatch | null> {
+  async getBatch(tenantId: string, batchId: string): Promise<StampBatchDetail | null> {
     return withTenantRls(this.prisma, tenantId, async (tx) => {
       const batch = await tx.financialYardStampBatch.findFirst({
         where: { tenant_id: tenantId, id: batchId },
@@ -104,6 +105,19 @@ export class FinancialYardStampPrismaRepository {
         where: { tenant_id: tenantId, batch_id: batchId },
         orderBy: [{ family_id: "asc" }, { type: "asc" }, { record_id: "asc" }],
       });
+      const items: StoredStampItem[] = rows.map((row) => ({
+        id: row.id,
+        batchId: row.batch_id,
+        familyId: row.family_id,
+        type: row.type as StoredStampItem["type"],
+        recordId: row.record_id,
+        proposedYardId: row.proposed_yard_id,
+        origin: row.origin as StampOrigin,
+        proof: (row.proof ?? {}) as Record<string, string>,
+        status: row.status as StoredStampItem["status"],
+      }));
+      const project = await stampAmountProjection({ tx, tenantId }, items);
+      const reviewedItems = items.map(project);
       return {
         id: batch.id,
         mode: batch.mode as "certain" | "manual",
@@ -111,17 +125,8 @@ export class FinancialYardStampPrismaRepository {
         createdAt: batch.created_at,
         appliedAt: batch.applied_at,
         manualReason: batch.manual_reason,
-        items: rows.map((row) => ({
-          id: row.id,
-          batchId: row.batch_id,
-          familyId: row.family_id,
-          type: row.type as StoredStampItem["type"],
-          recordId: row.record_id,
-          proposedYardId: row.proposed_yard_id,
-          origin: row.origin as StampOrigin,
-          proof: (row.proof ?? {}) as Record<string, string>,
-          status: row.status as StoredStampItem["status"],
-        })),
+        items: reviewedItems,
+        amountsByType: summarizeStampAmounts(reviewedItems),
       };
     });
   }

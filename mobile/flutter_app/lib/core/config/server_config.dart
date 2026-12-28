@@ -68,7 +68,9 @@ final serverConfigurationErrorProvider = Provider<String?>((ref) {
   if (!isValidServerAddress(kDefaultApiBaseUrl)) return kServerAddressError;
   if (!kIsDevMode) {
     final api = Uri.parse(kDefaultApiBaseUrl);
-    if (api.scheme != 'https' || isLocalServerHost(api.host)) {
+    if (api.scheme != 'https' ||
+        isLocalServerHost(api.host) ||
+        (api.path.isNotEmpty && api.path != '/')) {
       return kServerAddressError;
     }
   }

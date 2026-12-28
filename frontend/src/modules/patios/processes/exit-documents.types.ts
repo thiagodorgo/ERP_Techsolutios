@@ -7,7 +7,7 @@
 export type ExitDocumentType = "TRANSPORT_AUTHORIZATION" | "DRIVER_TERM" | "REPAIR_SHOP_TERM";
 
 /** Documentos que o servidor guarda ao emitir: a folha sai sempre do retrato guardado. */
-export type VersionedExitDocumentType = Exclude<ExitDocumentType, "TRANSPORT_AUTHORIZATION">;
+export type VersionedExitDocumentType = ExitDocumentType;
 
 /** Segmento da rota de cada documento. */
 export type ExitDocumentSlug = "transport-authorization" | "driver-term" | "repair-shop-term";
@@ -74,15 +74,18 @@ export type ExitDocumentPrintRecord = {
   readonly printedAt: string;
 };
 
-/** Um termo já emitido, com o retrato que o servidor guardou. */
+/** Uma emissão no histórico. O transporte é listado só com metadados. */
 export type ExitDocumentIssue = {
   readonly documentId: string;
   readonly documentType: VersionedExitDocumentType;
   readonly issuedAt: string;
-  readonly payload: ExitDocumentPayload;
+  readonly payload: ExitDocumentPayload | null;
 };
 
-export type IssuedExitDocument = { readonly issue: ExitDocumentIssue; readonly record: ExitDocumentPrintRecord };
+export type IssuedExitDocument = {
+  readonly issue: ExitDocumentIssue & { readonly payload: ExitDocumentPayload };
+  readonly record: ExitDocumentPrintRecord;
+};
 
 export type ExitDocumentPrintList = {
   readonly items: readonly ExitDocumentPrintRecord[];

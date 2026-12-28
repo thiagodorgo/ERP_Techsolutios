@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 
-import { isVersionedExitDocument } from "./exit-documents.adapter";
 import { ExitDocumentError, getExitDocument, listExitDocumentPrints, listIssuedExitDocuments } from "./exit-documents.service";
+import { listProcessParties } from "./processes.service";
 import type { ExitDocumentIssue, ExitDocumentPayload, ExitDocumentPrintRecord, ExitDocumentType, ExitDocumentsApiContext } from "./exit-documents.types";
 
 // B-LEG-M08-06b — leituras do painel e da folha dos documentos de saída. Estados §7: carregando, pronto (lista vazia é
@@ -46,20 +46,21 @@ export function useExitDocumentPrints(context: ExitDocumentsApiContext | undefin
 
 export type ExitDocumentLoad =
   | { readonly status: "loading" }
-  /** `issues`: os termos já emitidos (o mais recente primeiro). Vazio → `payload` é a prévia com os dados de hoje. */
-  | { readonly status: "ready"; readonly payload: ExitDocumentPayload; readonly issues: readonly ExitDocumentIssue[] }
+  /** `issues`: emissões da mais recente à mais antiga. `payload` é a folha inicial quando a lista está vazia. */
+  | { readonly status: "ready"; readonly payload: ExitDocumentPayload | null; readonly issues: readonly ExitDocumentIssue[] }
   | { readonly status: "forbidden" }
   | { readonly status: "error"; readonly message: string };
 
-/** Termo já emitido → o retrato guardado, sem ler os dados de hoje. Ainda não emitido → a prévia. */
-async function loadExitDocument(context: ExitDocumentsApiContext, processId: string, documentType: ExitDocumentType) {
-  const issues = isVersionedExitDocument(documentType) ? await listIssuedExitDocuments(context, processId, documentType) : [];
-  const payload = issues.length > 0 ? issues[0].payload : await getExitDocument(context, processId, documentType);
+/** Emissões existentes são selecionadas pelo histórico. A prévia só é carregada com a lista vazia. */
+async function loadExitDocument(context: ExitDocumentsApiContext, processId: string, documentType: ExitDocumentType, versioned: boolean) {
+  const issues = versioned ? await listIssuedExitDocuments(context, processId, documentType) : [];
+  if (issues.length > 0) return { payload: null, issues };
+  const payload = await getExitDocument(context, processId, documentType);
   return payload ? { payload, issues } : null;
 }
 
 /** A carga de um documento de saída (o que a folha imprime). */
-export function useExitDocumentLoad(context: ExitDocumentsApiContext | undefined, processId: string, documentType: ExitDocumentType) {
+export function useExitDocumentLoad(context: ExitDocumentsApiContext | undefined, processId: string, documentType: ExitDocumentType, versioned: boolean) {
   const [load, setLoad] = useState<ExitDocumentLoad>({ status: "loading" });
   const [attempt, setAttempt] = useState(0);
 
@@ -70,7 +71,7 @@ export function useExitDocumentLoad(context: ExitDocumentsApiContext | undefined
     }
     let cancelled = false;
     setLoad({ status: "loading" });
-    loadExitDocument(context, processId, documentType)
+    loadExitDocument(context, processId, documentType, versioned)
       .then((loaded) => {
         if (cancelled) return;
         setLoad(loaded ? { status: "ready", ...loaded } : { status: "error", message: "O documento não está disponível neste ambiente." });
@@ -88,7 +89,59 @@ export function useExitDocumentLoad(context: ExitDocumentsApiContext | undefined
     return () => {
       cancelled = true;
     };
-  }, [context, processId, documentType, attempt]);
+  }, [context, processId, documentType, versioned, attempt]);
+
+  const retry = useCallback(() => setAttempt((current) => current + 1), []);
+  return { load, retry };
+}
+
+export type TransporterChoice = {
+  readonly partyId: string;
+  readonly name: string;
+  /** Como o servidor devolve: mascarado para quem não pode ler dado pessoal. */
+  readonly document: string | null;
+};
+
+export type TransporterChoicesLoad =
+  | { readonly status: "loading" }
+  | { readonly status: "ready"; readonly items: readonly TransporterChoice[] }
+  | { readonly status: "forbidden" }
+  | { readonly status: "error" };
+
+/** Os transportadores do processo, para escolher quem vai na autorização. O servidor confere de novo na emissão. */
+export function useTransporterChoices(context: ExitDocumentsApiContext | undefined, processId: string, enabled: boolean) {
+  const [load, setLoad] = useState<TransporterChoicesLoad>({ status: "loading" });
+  const [attempt, setAttempt] = useState(0);
+
+  useEffect(() => {
+    if (!enabled || !context) return;
+    let cancelled = false;
+    setLoad({ status: "loading" });
+    listProcessParties(context, processId)
+      .then((entries) => {
+        if (cancelled) return;
+        const byParty = new Map<string, TransporterChoice>();
+        for (const entry of entries) {
+          if (entry.processId !== processId || entry.role !== "TRANSPORTER" || entry.endedAt) continue;
+          const party = entry.party as typeof entry.party & { readonly isActive?: boolean; readonly kinds?: readonly string[] };
+          if (party.isActive === false || (party.kinds && !party.kinds.includes("AUTHORIZED_TRANSPORTER"))) continue;
+          byParty.set(entry.partyId, {
+            partyId: entry.partyId,
+            name: party.displayName || entry.snapshot.displayName,
+            document: party.document ?? null,
+          });
+        }
+        setLoad({ status: "ready", items: [...byParty.values()] });
+      })
+      .catch((error: unknown) => {
+        if (cancelled) return;
+        const status = error && typeof error === "object" && "status" in error ? (error as { status?: number }).status : undefined;
+        setLoad(status === 403 ? { status: "forbidden" } : { status: "error" });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [context, processId, enabled, attempt]);
 
   const retry = useCallback(() => setAttempt((current) => current + 1), []);
   return { load, retry };

@@ -112,6 +112,19 @@ test("SEG-ROTAS C03 · forma por classe, âncora PATIO, NA PLATAFORMA só em cam
     motivo: "SESSAO_PROPRIA: telefone do usuário da sessão",
   });
   const rotasPatioDosTrens = [
+    // Y: motivo da recepção pendente, no alcance de pátio do processo.
+    "POST /api/v1/impound-processes/:processId/reception-pending",
+    "POST /api/v1/impound-processes/:processId/online-payment/requery",
+    // Fotos da triagem: o chamado e cada origem da foto respeitam o alcance por pátio.
+    "GET /api/v1/authority-removals/:callId/photos",
+    "GET /api/v1/authority-removals/:callId/photos/:photoRef",
+    // X: prévia e leitura dos lotes de baixa e lista de vagas para estorno.
+    "GET /api/v1/financial-title-settlement-batches",
+    "GET /api/v1/financial-title-settlement-batches/:settlementBatchId",
+    "POST /api/v1/financial-title-settlement-batches/preview",
+    "GET /api/v1/impound-processes/:processId/settlement-receipt/:id/reverse/spots",
+    // W: edição de dados pessoais exige alcance e gestão efetiva do alvo.
+    "PATCH /api/v1/users/:userId/personal-data",
     // V: o acervo recorta as fontes de vistoria e financeiro por organização, filial e pátio.
     "GET /api/v1/legacy-archive/export",
     "GET /api/v1/legacy-archive/records",
@@ -147,6 +160,8 @@ test("SEG-ROTAS C03 · forma por classe, âncora PATIO, NA PLATAFORMA só em cam
     "GET /api/v1/impound-processes/:processId/manual-fiscal-documents",
     "POST /api/v1/impound-processes/:processId/manual-fiscal-documents",
     "POST /api/v1/impound-processes/:processId/manual-fiscal-documents/:documentId/void",
+    // Ficha da nota por processo (X), com organização e pátio persistidos em tests/b-leg-m07-02c0-nfse-read-db.test.ts.
+    "GET /api/v1/impound-processes/:processId/nfse",
     "GET /api/v1/service-quotes/options/work-order-yard",
     "POST /api/v1/service-quotes/:serviceQuoteId/reject",
     // NOTAMAO3 (H): anexos da nota no mesmo recorte de processo e pátio.

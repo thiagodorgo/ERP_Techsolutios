@@ -1,3 +1,4 @@
+import { withPlatformAdminFixtureLock } from "./helpers/shared-global-roles.js";
 import "dotenv/config";
 
 import assert from "node:assert/strict";
@@ -111,173 +112,175 @@ test("os grants do papel GLOBAL batem exatamente com ROLE_PERMISSIONS (nas duas 
 
   const { client } = await conectar();
   try {
-    const { ROLE_PERMISSIONS } = await import("../src/modules/core-saas/permissions/catalog.js");
+    await withPlatformAdminFixtureLock(client, async () => {
+      const { ROLE_PERMISSIONS } = await import("../src/modules/core-saas/permissions/catalog.js");
 
-    // SÓ `tenant_id IS NULL`. A versão anterior agrupava por `r.key` ignorando o tenant e unia o
-    // papel global aos homônimos por organização — o que MASCARA a família de bug que este guard
-    // existe para pegar: um papel global SEM o grant fica coberto por um homônimo de organização
-    // QUE TEM o grant, e a asserção passa.
-    //
-    // Medido na base de desenvolvimento: existem 9 linhas `field_technician` (1 global + 8 por
-    // organização) e as por-organização carregam `checklist_runs:create`, que o catálogo NEGA a
-    // esse papel (D-CHK-DISPATCH-CREATE). Unidas, ninguém via nada.
-    //
-    // DECISÃO — os papéis POR ORGANIZAÇÃO ficam FORA desta comparação. Motivo: são objetos da
-    // organização, criados pela API de papéis (`POST /roles`), e podem divergir do catálogo por
-    // customização legítima do cliente; além disso, num banco compartilhado eles carregam entulho
-    // de teste. Compará-los produziria ruído, não achado.
-    // O QUE OS COBRE, HONESTAMENTE: nada aqui. O único freio existente é
-    // `PersistentAuthorizationService`, que filtra por `isValidPermission` e portanto impede um papel
-    // de organização de inventar uma chave FORA do catálogo — mas NÃO o impede de carregar uma chave
-    // válida que aquele papel não deveria ter (o `checklist_runs:create` acima é exatamente isso).
-    // É lacuna real, declarada e não coberta.
-    const linhas: Array<{ role: string; permission: string | null }> = await client.$queryRawUnsafe(
-      `select r.key as role, p.key as permission
-         from roles r
-         left join role_permissions rp on rp.role_id = r.id
-         left join permissions p on p.id = rp.permission_id
-        where r.tenant_id is null`,
-    );
+      // SÓ `tenant_id IS NULL`. A versão anterior agrupava por `r.key` ignorando o tenant e unia o
+      // papel global aos homônimos por organização — o que MASCARA a família de bug que este guard
+      // existe para pegar: um papel global SEM o grant fica coberto por um homônimo de organização
+      // QUE TEM o grant, e a asserção passa.
+      //
+      // Medido na base de desenvolvimento: existem 9 linhas `field_technician` (1 global + 8 por
+      // organização) e as por-organização carregam `checklist_runs:create`, que o catálogo NEGA a
+      // esse papel (D-CHK-DISPATCH-CREATE). Unidas, ninguém via nada.
+      //
+      // DECISÃO — os papéis POR ORGANIZAÇÃO ficam FORA desta comparação. Motivo: são objetos da
+      // organização, criados pela API de papéis (`POST /roles`), e podem divergir do catálogo por
+      // customização legítima do cliente; além disso, num banco compartilhado eles carregam entulho
+      // de teste. Compará-los produziria ruído, não achado.
+      // O QUE OS COBRE, HONESTAMENTE: nada aqui. O único freio existente é
+      // `PersistentAuthorizationService`, que filtra por `isValidPermission` e portanto impede um papel
+      // de organização de inventar uma chave FORA do catálogo — mas NÃO o impede de carregar uma chave
+      // válida que aquele papel não deveria ter (o `checklist_runs:create` acima é exatamente isso).
+      // É lacuna real, declarada e não coberta.
+      const linhas: Array<{ role: string; permission: string | null }> = await client.$queryRawUnsafe(
+        `select r.key as role, p.key as permission
+           from roles r
+           left join role_permissions rp on rp.role_id = r.id
+           left join permissions p on p.id = rp.permission_id
+          where r.tenant_id is null`,
+      );
 
-    // `@@unique([key, tenant_id])` NÃO impede duas linhas globais com a mesma chave: no PostgreSQL
-    // dois NULL são distintos para efeito de UNIQUE. Se houvesse duplicata, a união abaixo repetiria
-    // o mascaramento que acabamos de eliminar — só que dentro do próprio escopo global.
-    const duplicadas: Array<{ role: string; n: number }> = await client.$queryRawUnsafe(
-      `select key as role, count(*)::int as n
-         from roles where tenant_id is null group by key having count(*) > 1`,
-    );
-    assert.deepEqual(
-      duplicadas,
-      [],
-      `Papel global duplicado no banco: ${duplicadas.map((d) => `${d.role} (${d.n} linhas)`).join(", ")}. ` +
-        "Cada usuário é atribuído a UMA delas, então a que ele usa pode não ser a que tem o grant.",
-    );
+      // `@@unique([key, tenant_id])` NÃO impede duas linhas globais com a mesma chave: no PostgreSQL
+      // dois NULL são distintos para efeito de UNIQUE. Se houvesse duplicata, a união abaixo repetiria
+      // o mascaramento que acabamos de eliminar — só que dentro do próprio escopo global.
+      const duplicadas: Array<{ role: string; n: number }> = await client.$queryRawUnsafe(
+        `select key as role, count(*)::int as n
+           from roles where tenant_id is null group by key having count(*) > 1`,
+      );
+      assert.deepEqual(
+        duplicadas,
+        [],
+        `Papel global duplicado no banco: ${duplicadas.map((d) => `${d.role} (${d.n} linhas)`).join(", ")}. ` +
+          "Cada usuário é atribuído a UMA delas, então a que ele usa pode não ser a que tem o grant.",
+      );
 
-    // B-SAN3-07 — P2 e P3 vivem DENTRO deste teste, e não num `test()` próprio, de propósito: o job
-    // `backend` roda `npm test` com DATABASE_URL e sem RBAC_DB_PARITY, e cada `test()` deste arquivo é um
-    // pulo. O orçamento de pulos de `scripts/run-backend-tests.mjs` (SKIP_BUDGET_DB = 2) cita NOMINALMENTE
-    // os dois testes deste arquivo; um terceiro estouraria o orçamento. Não renomeie os dois testes.
+      // B-SAN3-07 — P2 e P3 vivem DENTRO deste teste, e não num `test()` próprio, de propósito: o job
+      // `backend` roda `npm test` com DATABASE_URL e sem RBAC_DB_PARITY, e cada `test()` deste arquivo é um
+      // pulo. O orçamento de pulos de `scripts/run-backend-tests.mjs` (SKIP_BUDGET_DB = 2) cita NOMINALMENTE
+      // os dois testes deste arquivo; um terceiro estouraria o orçamento. Não renomeie os dois testes.
 
-    // P2 — plataforma fora do banco. A isenção de PAPEIS_SEM_LINHA_GLOBAL só cobre a AUSÊNCIA; um
-    // `platform_admin` presente seria comparado com o catálogo inteiro (que ele recebe) e passaria.
-    const plataforma: Array<{ n: number }> = await client.$queryRawUnsafe(
-      `select count(*)::int as n from roles where key = 'platform_admin' and tenant_id is null`,
-    );
-    assert.equal(
-      plataforma[0]?.n,
-      0,
-      "P2: o papel platform_admin tem linha global no banco. Ele é pseudo-papel do plano de controle (claims " +
-        "do JWT); com a linha, findByKeyForTenant o resolve para qualquer organização e um tenant_admin " +
-        "poderia atribuí-lo por POST /users. O seed exclui platform_admin, como scripts/provision-rbac.ts.",
-    );
-
-    // P3 — nome de negócio na organização que o seed cria (item 47, `P-CHK-SEED-DEMO-SUJO`). Vale SÓ em base
-    // SEMEADA: este arquivo também roda contra base provisionada sem seed (os drills de migração montam a base com
-    // `migrate deploy` + `db:provision-rbac` e rodam esta paridade), e lá não existe organização nenhuma.
-    //
-    // A SENTINELA de "a base foi semeada" é o registro de auditoria `seed.initialized` que o `prisma/seed.ts`
-    // grava (uma vez, idempotente) e que nenhum outro código cria. Não é a própria `demo`, de propósito: um seed
-    // que deixasse de criar a `demo` e continuasse gravando a sentinela tem de ficar VERMELHO, não passar em vazio.
-    //
-    // `audit_logs` tem RLS forçado e a política só mostra linha com o GUC da organização. Por isso a sentinela é
-    // medida de um jeito que vale para QUALQUER papel (PRE535-01, pré-revisão do PR #535): papel superusuário ou
-    // BYPASSRLS conta direto; papel sem bypass (a forma do papel de runtime de produção) conta organização por
-    // organização, com o GUC da política fixado na transação. A lista de organizações vem de `tenants`, que não tem
-    // RLS. Assim a base sem seed passa com qualquer papel, como passava antes do B-SAN3-07, e a base semeada aplica o
-    // P3 também com o papel sem bypass. Antes de contar sem bypass, confere que a política de `audit_logs` é mesmo
-    // a do GUC `app.current_tenant_id`; se não for, falha, porque contar sob outro GUC devolveria 0 em silêncio.
-    //
-    // Filtra a organização por `slug = 'demo'` porque na CI as suítes paralelas criam outras organizações na
-    // mesma base; o critério literal "nenhum nome de `tenants` contém Tenant" vale numa base só do seed.
-    const sentinela = await medirSentinelaDoSeed(client);
-    if (sentinela.n > 0) {
-      t.diagnostic(`P3 aplicado: a base foi semeada (sentinela seed.initialized = ${sentinela.n}; ${sentinela.forma})`);
-      const demo: Array<{ name: string }> = await client.$queryRawUnsafe(
-        `select name from tenants where slug = 'demo'`,
+      // P2 — plataforma fora do banco. A isenção de PAPEIS_SEM_LINHA_GLOBAL só cobre a AUSÊNCIA; um
+      // `platform_admin` presente seria comparado com o catálogo inteiro (que ele recebe) e passaria.
+      const plataforma: Array<{ n: number }> = await client.$queryRawUnsafe(
+        `select count(*)::int as n from roles where key = 'platform_admin' and tenant_id is null`,
       );
       assert.equal(
-        demo.length,
-        1,
-        "P3: a base foi semeada (há o registro seed.initialized), mas a organização demonstração (slug = 'demo') " +
-          "não está nela. O seed base está incompleto.",
+        plataforma[0]?.n,
+        0,
+        "P2: o papel platform_admin tem linha global no banco. Ele é pseudo-papel do plano de controle (claims " +
+          "do JWT); com a linha, findByKeyForTenant o resolve para qualquer organização e um tenant_admin " +
+          "poderia atribuí-lo por POST /users. O seed exclui platform_admin, como scripts/provision-rbac.ts.",
       );
-      assert.doesNotMatch(
-        demo[0]!.name,
-        /tenant/i,
-        `P3: a organização demonstração tem nome técnico: "${demo[0]!.name}". Na tela é "organização", nunca ` +
-          "Tenant (CLAUDE.md, Parte B §3 e §11.1).",
+
+      // P3 — nome de negócio na organização que o seed cria (item 47, `P-CHK-SEED-DEMO-SUJO`). Vale SÓ em base
+      // SEMEADA: este arquivo também roda contra base provisionada sem seed (os drills de migração montam a base com
+      // `migrate deploy` + `db:provision-rbac` e rodam esta paridade), e lá não existe organização nenhuma.
+      //
+      // A SENTINELA de "a base foi semeada" é o registro de auditoria `seed.initialized` que o `prisma/seed.ts`
+      // grava (uma vez, idempotente) e que nenhum outro código cria. Não é a própria `demo`, de propósito: um seed
+      // que deixasse de criar a `demo` e continuasse gravando a sentinela tem de ficar VERMELHO, não passar em vazio.
+      //
+      // `audit_logs` tem RLS forçado e a política só mostra linha com o GUC da organização. Por isso a sentinela é
+      // medida de um jeito que vale para QUALQUER papel (PRE535-01, pré-revisão do PR #535): papel superusuário ou
+      // BYPASSRLS conta direto; papel sem bypass (a forma do papel de runtime de produção) conta organização por
+      // organização, com o GUC da política fixado na transação. A lista de organizações vem de `tenants`, que não tem
+      // RLS. Assim a base sem seed passa com qualquer papel, como passava antes do B-SAN3-07, e a base semeada aplica o
+      // P3 também com o papel sem bypass. Antes de contar sem bypass, confere que a política de `audit_logs` é mesmo
+      // a do GUC `app.current_tenant_id`; se não for, falha, porque contar sob outro GUC devolveria 0 em silêncio.
+      //
+      // Filtra a organização por `slug = 'demo'` porque na CI as suítes paralelas criam outras organizações na
+      // mesma base; o critério literal "nenhum nome de `tenants` contém Tenant" vale numa base só do seed.
+      const sentinela = await medirSentinelaDoSeed(client);
+      if (sentinela.n > 0) {
+        t.diagnostic(`P3 aplicado: a base foi semeada (sentinela seed.initialized = ${sentinela.n}; ${sentinela.forma})`);
+        const demo: Array<{ name: string }> = await client.$queryRawUnsafe(
+          `select name from tenants where slug = 'demo'`,
+        );
+        assert.equal(
+          demo.length,
+          1,
+          "P3: a base foi semeada (há o registro seed.initialized), mas a organização demonstração (slug = 'demo') " +
+            "não está nela. O seed base está incompleto.",
+        );
+        assert.doesNotMatch(
+          demo[0]!.name,
+          /tenant/i,
+          `P3: a organização demonstração tem nome técnico: "${demo[0]!.name}". Na tela é "organização", nunca ` +
+            "Tenant (CLAUDE.md, Parte B §3 e §11.1).",
+        );
+      } else {
+        t.diagnostic(`P3 não se aplica: a base não tem a sentinela do seed (provisionada sem db:seed; ${sentinela.forma})`);
+      }
+
+      // LEFT JOIN acima: um papel global existente porém SEM nenhum grant precisa aparecer no mapa,
+      // senão seria confundido com papel inexistente e cairia na isenção de PAPEIS_SEM_LINHA_GLOBAL.
+      const noBanco = new Map<string, Set<string>>();
+      for (const linha of linhas) {
+        if (!noBanco.has(linha.role)) noBanco.set(linha.role, new Set());
+        if (linha.permission) noBanco.get(linha.role)!.add(linha.permission);
+      }
+
+      const divergencias: string[] = [];
+
+      for (const [role, permissions] of Object.entries(
+        ROLE_PERMISSIONS as Record<string, readonly string[]>,
+      )) {
+        const efetivas = noBanco.get(role);
+
+        if (!efetivas) {
+          // Papel do catálogo ausente do banco REPROVA — antes era registrado e depois filtrado para
+          // fora da asserção (`divergencias.filter(item => !item.includes("não existe no banco"))`),
+          // o que tornava impossível reprovar por papel faltando. A isenção agora é nominal e
+          // justificada, não uma exclusão silenciosa no momento da asserção.
+          if (!PAPEIS_SEM_LINHA_GLOBAL.has(role)) {
+            divergencias.push(
+              `papel "${role}" não tem linha global no banco, e o catálogo lhe dá ${permissions.length} permissões`,
+            );
+          }
+          continue;
+        }
+
+        for (const permission of permissions) {
+          if (!efetivas.has(permission)) {
+            divergencias.push(`"${role}" deveria ter "${permission}" e não tem no banco`);
+          }
+        }
+
+        // A DIREÇÃO QUE FALTAVA. O teste prometia "nenhum a mais, nenhum a menos" e só olhava "a
+        // menos". Grant no banco que o catálogo não concede é privilégio efetivo que ninguém revisou:
+        // em modo prisma quem manda é o banco, então o papel PODE o que o código diz que ele não pode.
+        const naoConcedidas = new Set(permissions);
+        for (const permission of efetivas) {
+          if (!naoConcedidas.has(permission)) {
+            divergencias.push(`"${role}" tem "${permission}" no banco e o catálogo NÃO concede`);
+          }
+        }
+      }
+
+      for (const role of noBanco.keys()) {
+        if (!(role in ROLE_PERMISSIONS)) {
+          divergencias.push(`papel global "${role}" existe no banco e não existe no catálogo`);
+        }
+      }
+
+      const orfaos = [...PAPEIS_SEM_LINHA_GLOBAL].filter((role) => !(role in ROLE_PERMISSIONS));
+      assert.deepEqual(
+        orfaos,
+        [],
+        `Papel isento em PAPEIS_SEM_LINHA_GLOBAL que não existe mais no catálogo: ${orfaos.join(", ")}. ` +
+          "Remova a linha: isenção órfã vira esconderijo para um papel futuro de mesmo nome.",
       );
-    } else {
-      t.diagnostic(`P3 não se aplica: a base não tem a sentinela do seed (provisionada sem db:seed; ${sentinela.forma})`);
-    }
 
-    // LEFT JOIN acima: um papel global existente porém SEM nenhum grant precisa aparecer no mapa,
-    // senão seria confundido com papel inexistente e cairia na isenção de PAPEIS_SEM_LINHA_GLOBAL.
-    const noBanco = new Map<string, Set<string>>();
-    for (const linha of linhas) {
-      if (!noBanco.has(linha.role)) noBanco.set(linha.role, new Set());
-      if (linha.permission) noBanco.get(linha.role)!.add(linha.permission);
-    }
-
-    const divergencias: string[] = [];
-
-    for (const [role, permissions] of Object.entries(
-      ROLE_PERMISSIONS as Record<string, readonly string[]>,
-    )) {
-      const efetivas = noBanco.get(role);
-
-      if (!efetivas) {
-        // Papel do catálogo ausente do banco REPROVA — antes era registrado e depois filtrado para
-        // fora da asserção (`divergencias.filter(item => !item.includes("não existe no banco"))`),
-        // o que tornava impossível reprovar por papel faltando. A isenção agora é nominal e
-        // justificada, não uma exclusão silenciosa no momento da asserção.
-        if (!PAPEIS_SEM_LINHA_GLOBAL.has(role)) {
-          divergencias.push(
-            `papel "${role}" não tem linha global no banco, e o catálogo lhe dá ${permissions.length} permissões`,
-          );
-        }
-        continue;
-      }
-
-      for (const permission of permissions) {
-        if (!efetivas.has(permission)) {
-          divergencias.push(`"${role}" deveria ter "${permission}" e não tem no banco`);
-        }
-      }
-
-      // A DIREÇÃO QUE FALTAVA. O teste prometia "nenhum a mais, nenhum a menos" e só olhava "a
-      // menos". Grant no banco que o catálogo não concede é privilégio efetivo que ninguém revisou:
-      // em modo prisma quem manda é o banco, então o papel PODE o que o código diz que ele não pode.
-      const naoConcedidas = new Set(permissions);
-      for (const permission of efetivas) {
-        if (!naoConcedidas.has(permission)) {
-          divergencias.push(`"${role}" tem "${permission}" no banco e o catálogo NÃO concede`);
-        }
-      }
-    }
-
-    for (const role of noBanco.keys()) {
-      if (!(role in ROLE_PERMISSIONS)) {
-        divergencias.push(`papel global "${role}" existe no banco e não existe no catálogo`);
-      }
-    }
-
-    const orfaos = [...PAPEIS_SEM_LINHA_GLOBAL].filter((role) => !(role in ROLE_PERMISSIONS));
-    assert.deepEqual(
-      orfaos,
-      [],
-      `Papel isento em PAPEIS_SEM_LINHA_GLOBAL que não existe mais no catálogo: ${orfaos.join(", ")}. ` +
-        "Remova a linha: isenção órfã vira esconderijo para um papel futuro de mesmo nome.",
-    );
-
-    assert.deepEqual(
-      divergencias,
-      [],
-      `Divergência entre o catálogo em código e os grants persistidos no papel GLOBAL:\n  ${divergencias.join("\n  ")}\n` +
-        "O que vale em runtime é o BANCO. Provisione com migração de dados idempotente (padrão: " +
-        "prisma/migrations/20260861000000_grant_checklist_run_reopen_permission); para RETIRAR um grant, " +
-        "a migração precisa do DELETE correspondente — tirar do catálogo em código não tira do banco.",
-    );
+      assert.deepEqual(
+        divergencias,
+        [],
+        `Divergência entre o catálogo em código e os grants persistidos no papel GLOBAL:\n  ${divergencias.join("\n  ")}\n` +
+          "O que vale em runtime é o BANCO. Provisione com migração de dados idempotente (padrão: " +
+          "prisma/migrations/20260861000000_grant_checklist_run_reopen_permission); para RETIRAR um grant, " +
+          "a migração precisa do DELETE correspondente — tirar do catálogo em código não tira do banco.",
+      );
+    });
   } finally {
     await client.$disconnect();
   }

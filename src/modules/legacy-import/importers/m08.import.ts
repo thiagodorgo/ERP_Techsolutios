@@ -1,9 +1,10 @@
 // B-LEG-M08-08 F2 — executor determinístico das pessoas do M08.
 // O executor não conhece Prisma: o alvo concreto prende todas as operações de uma tabela ao mesmo tx/RLS.
 
+import { issueSeverity } from "../contracts/legacy-issue-policy.js";
 import { LEGACY_CARD_POLICY, sanitizeLegacyCardTable } from "../card-sanitizer.js";
 import type { LegacyColumnInventoryRow } from "../legacy-column-plan.js";
-import type { LegacyHistoricalRecordInput, LegacyImportCounters } from "../legacy-import.types.js";
+import type { LegacyHistoricalRecordInput, LegacyImportCounters, LegacyM08Checkpoint } from "../legacy-import.types.js";
 import type { LegacyImportIssueDraft } from "../legacy-import-issues.types.js";
 import { legacyIssueKeyRef, reconcileLegacyImportCounters } from "../legacy-import-issues.service.js";
 import { transformLegacyRow, type LegacySourceRow } from "../legacy-row.transformer.js";
@@ -45,6 +46,7 @@ export type M08ProjectionTargetTx = {
 };
 
 export type M08ProjectionTarget = {
+  readonly checkpointManagedByRunner?: boolean;
   resolveBranchId(branchId: string): Promise<string | null>;
   resolveYardId(sourceKey: string): Promise<string | null>;
   resolveAuthorityUnitId(sourceKey: string): Promise<string | null>;
@@ -69,6 +71,7 @@ export const LEGACY_M08_COUNTER_DIRTY_EXPLAINED: readonly LegacyM08CounterDirtyE
 
 export type ApplyLegacyM08PeopleResult = {
   readonly rowsRead: number; readonly archived: number; readonly held: number; readonly structureOnly: number;
+  readonly counters: Omit<LegacyM08Checkpoint, "links">;
   readonly partiesCreated: number; readonly partiesReused: number; readonly documents: number; readonly contacts: number;
   readonly kinds: number; readonly roles: number; readonly bankAccountHolds: number; readonly autoMerges: number;
   readonly suggestions: number; readonly byOrganization: Readonly<Record<string, LegacyDeduplicationMetrics>>;
@@ -91,6 +94,8 @@ type MutableOrganizationMetrics = {
 export type LegacyM08RowDestination = "estrutura" | "historico" | "trabalho" | "espera";
 const DESTINATION_PRECEDENCE: readonly LegacyM08RowDestination[] = ["estrutura", "historico", "trabalho", "espera"];
 type RowLedger = Map<string, Set<LegacyM08RowDestination>>;
+type WriteM08Slice = (work: (target: M08ProjectionTargetTx) => Promise<void>) => Promise<void>;
+export const LEGACY_M08_SLICE_SIZE = 50;
 export const LEGACY_M08_NO_ORGANIZATION = "(sem empresa)";
 export const LEGACY_M08_CONTA_CORRENTE_DESTINO_DECIDIDO = false;
 const ARCHIVED = new Set<LegacyM08Table>(LEGACY_M08_ARCHIVED_TABLES);
@@ -99,6 +104,10 @@ const STRUCTURE_ONLY = new Set<LegacyM08Table>(
     compileLegacyM08ArchivePlan(table).every((column) => column.destination === "structure_only"),
   ),
 );
+
+function* sliceRows<T>(rows: readonly T[], size: number): Iterable<readonly T[]> {
+  for (let start = 0; start < rows.length; start += size) yield rows.slice(start, start + size);
+}
 
 function text(value: unknown): string {
   if (typeof value === "string") return value;
@@ -320,10 +329,18 @@ type PartitionContext = {
   readonly organization: MutableOrganizationMetrics; readonly result: MutableResult;
 };
 
-async function writeRowHold(ctx: PartitionContext, hold: {
+function classifyHold(code: string, reason: string) {
+  const severity = issueSeverity("m08", code, reason);
+  if (severity === "reject") throw new Error("legacy_issue_rejected");
+  return severity;
+}
+
+type M08RowHold = {
   readonly sourceTable: string; readonly sourceKey: string; readonly issueCode: LegacyImportIssueDraft["issueCode"];
   readonly severity: "blocking" | "review" | "info"; readonly reason: string; readonly counter?: boolean;
-}): Promise<void> {
+};
+
+async function writeRowHold(ctx: PartitionContext, hold: M08RowHold): Promise<void> {
   const issue: LegacyImportIssueDraft = {
     sourceTable: hold.sourceTable,
     sourceKeyRef: legacyIssueKeyRef(ctx.sourceSystem, hold.sourceTable, hold.sourceKey),
@@ -352,6 +369,8 @@ async function projectParty(target: M08ProjectionTargetTx, party: PlannedParty, 
     await target.putMap({ sourceTable: `${party.sourceTable}.${party.document.documentType}`, sourceKey: party.document.documentKey, targetModel: "Party", targetId: persisted.id, relationType: "1:N" });
   }
   for (const contact of party.contacts) {
+    // O CHECK do contato exige rua e cidade. O retrato ainda leva os dados disponíveis.
+    if (contact.kind === "ADDRESS" && (contact.street == null || contact.city == null)) continue;
     const persistedContact = await target.ensurePartyContact({ ...contact, partyId: persisted.id });
     if (persistedContact.created) result.contacts += 1;
   }
@@ -422,93 +441,146 @@ export async function applyLegacyM08People(input: ApplyLegacyM08PeopleInput): Pr
       const plan = planFor(table, projectedRows.filter((row) => !isClosedEntry(table, row)), vehicleIndex);
       organization.plannedParties.push(...plan.parties);
       organization.suggestions = summarizePartyDeduplication(organization.plannedParties).suggestions;
-      const mappedBranchId = branchCode ? organizationMap[branchCode] ?? null : null;
+      const isZeroOrganization = branchCode === "0";
+      const mappedBranchId = branchCode && !isZeroOrganization ? organizationMap[branchCode] ?? null : null;
       const branchId = mappedBranchId ? await input.target.resolveBranchId(mappedBranchId) : null;
+      const organizationIssueCode = "ORPHAN_PARENT" as const;
+      const persistedOrganizationReason = "organizacao_sem_depara_aprovado";
+      // O código zero e a ausência de de-para vão à conferência. Um de-para fornecido
+      // cuja filial não resolve mantém a recusa antes de abrir a partição.
+      const organizationReason = isZeroOrganization
+        ? "organizacao_codigo_zero"
+        : mappedBranchId ? persistedOrganizationReason : "organizacao_sem_depara_informado";
+      const organizationHold = branchCode && branchId === null ? {
+        issueCode: organizationIssueCode,
+        severity: classifyHold(organizationIssueCode, organizationReason),
+        reason: isZeroOrganization ? organizationReason : persistedOrganizationReason,
+      } : null;
+      // Valide todos os motivos da partição antes da escrita. A coluna só compõe o texto exibido.
+      const classifiedHolds = new Map<string, M08RowHold[]>();
+      for (const hold of [...plan.holds, ...plan.bankAccountHolds]) {
+        const classified = {
+          sourceTable: hold.sourceTable,
+          sourceKey: hold.sourceKey,
+          issueCode: hold.code as LegacyImportIssueDraft["issueCode"],
+          severity: classifyHold(hold.code, hold.reason),
+          reason: "column" in hold && hold.column ? `${hold.reason} (${hold.column})` : hold.reason,
+        };
+        const rowHolds = classifiedHolds.get(hold.sourceKey);
+        if (rowHolds) rowHolds.push(classified);
+        else classifiedHolds.set(hold.sourceKey, [classified]);
+      }
+      const unusedTableCode = "TABELA_SEM_USO_NO_CODIGO" as const;
+      const unusedTableReason = "tabela_sem_uso_no_codigo";
+      const unusedTableHold = table === "atendimento_seguradora"
+        ? { issueCode: unusedTableCode, severity: classifyHold(unusedTableCode, unusedTableReason), reason: unusedTableReason }
+        : null;
       const yardId = table === "patios" ? await input.target.resolveYardId(sourceKey(table, partitionRows[0]!)) : null;
       const authorityId = table === "autoridades" ? await input.target.resolveAuthorityUnitId(sourceKey(table, partitionRows[0]!)) : null;
 
-      await input.target.runTable(table, { branchId, yardId, authorityId }, async (txTarget) => {
-      const ledger: RowLedger = new Map();
-      const ctx: PartitionContext = { sourceSystem: input.sourceSystem, target: txTarget, ledger, organization, result };
-      if (STRUCTURE_ONLY.has(table)) {
-        for (const row of partitionRows) mark(ledger, sourceKey(table, row), "estrutura");
-      }
-      if (ARCHIVED.has(table) && !STRUCTURE_ONLY.has(table)) {
-        const archivePlan = compileLegacyM08ArchivePlan(table as (typeof LEGACY_M08_ARCHIVED_TABLES)[number]);
-        for (const row of partitionRows) {
-          const dirtyColumn = table === "veiculos" ? dirtyVehicleCounter(row) : null;
-          if (dirtyColumn !== null) {
+      const context = { branchId, yardId, authorityId };
+      const writePartition = async (write: WriteM08Slice): Promise<LegacyImportCounters> => {
+        const ledger: RowLedger = new Map();
+        const contextFor = (target: M08ProjectionTargetTx): PartitionContext =>
+          ({ sourceSystem: input.sourceSystem, target, ledger, organization, result });
+        async function writeSlices<T>(items: readonly T[], persist: (item: T, ctx: PartitionContext) => Promise<void>) {
+          for (const slice of sliceRows(items, LEGACY_M08_SLICE_SIZE)) {
+            await write(async (target) => {
+              const ctx = contextFor(target);
+              for (const item of slice) await persist(item, ctx);
+            });
+          }
+        }
+        if (STRUCTURE_ONLY.has(table)) {
+          for (const row of partitionRows) mark(ledger, sourceKey(table, row), "estrutura");
+        }
+        const archivePlan = ARCHIVED.has(table) && !STRUCTURE_ONLY.has(table)
+          ? compileLegacyM08ArchivePlan(table as (typeof LEGACY_M08_ARCHIVED_TABLES)[number])
+          : null;
+        if (archivePlan !== null || organizationHold !== null || classifiedHolds.size > 0 || unusedTableHold !== null) {
+          // Acervo e pendências da ficha são confirmados na mesma fatia.
+          await writeSlices(partitionRows, async (row, ctx) => {
             const key = sourceKey(table, row);
-            const explanation = (input.counterDirtyExplained ?? LEGACY_M08_COUNTER_DIRTY_EXPLAINED).find((entry) => entry.sourceKey === key);
-            if (explanation === undefined) throw new Error("legacy_counter_dirty_unexplained");
-            await writeRowHold(ctx, { sourceTable: table, sourceKey: key, issueCode: "UNKNOWN_CODE", severity: "blocking", reason: explanation.reason, counter: true });
-          }
-          const transformed = transformLegacyRow({ sourceSystem: input.sourceSystem, table, keyColumns: [LEGACY_M08_KEY_COLUMNS[table]], columns: archivePlan }, row as LegacySourceRow);
-          const archiveRecord = isClosedEntry(table, row)
-            ? {
-                ...transformed.record,
-                branchId,
-                periodState: "closed" as const,
-                recordMaps: [...transformed.record.recordMaps, ...closedEntryDocumentMaps(table, row)],
+            if (archivePlan !== null) {
+              const dirtyColumn = table === "veiculos" ? dirtyVehicleCounter(row) : null;
+              if (dirtyColumn !== null) {
+                const explanation = (input.counterDirtyExplained ?? LEGACY_M08_COUNTER_DIRTY_EXPLAINED).find((entry) => entry.sourceKey === key);
+                if (explanation === undefined) throw new Error("legacy_counter_dirty_unexplained");
+                await writeRowHold(ctx, { sourceTable: table, sourceKey: key, issueCode: "UNKNOWN_CODE", severity: "blocking", reason: explanation.reason, counter: true });
               }
-            : { ...transformed.record, branchId };
-          await txTarget.archive(archiveRecord);
-          result.archived += 1;
-          mark(ledger, sourceKey(table, row), "historico");
-          for (const issue of transformed.issues) {
-            await writeRowHold(ctx, { sourceTable: table, sourceKey: sourceKey(table, row), issueCode: issue.issueCode, severity: issue.severity, reason: issue.reason });
+              const transformed = transformLegacyRow({ sourceSystem: input.sourceSystem, table, keyColumns: [LEGACY_M08_KEY_COLUMNS[table]], columns: archivePlan }, row as LegacySourceRow);
+              const archiveRecord = isClosedEntry(table, row)
+                ? {
+                    ...transformed.record,
+                    branchId,
+                    periodState: "closed" as const,
+                    recordMaps: [...transformed.record.recordMaps, ...closedEntryDocumentMaps(table, row)],
+                  }
+                : { ...transformed.record, branchId };
+              await ctx.target.archive(archiveRecord);
+              result.archived += 1;
+              mark(ledger, key, "historico");
+              for (const issue of transformed.issues) {
+                await writeRowHold(ctx, { sourceTable: table, sourceKey: key, issueCode: issue.issueCode, severity: issue.severity, reason: issue.reason });
+              }
+            }
+            if (organizationHold !== null) {
+              await writeRowHold(ctx, { ...organizationHold, sourceTable: table, sourceKey: key });
+            }
+            for (const hold of classifiedHolds.get(key) ?? []) {
+              await writeRowHold(ctx, hold);
+              if (hold.issueCode === "CONTA_BANCARIA_A_CONFIRMAR") result.bankAccountHolds += 1;
+            }
+            if (unusedTableHold !== null) {
+              await writeRowHold(ctx, { ...unusedTableHold, sourceTable: table, sourceKey: key });
+            }
+          });
+        }
+        // `autoridades` e `motoristas` são arquivadas pelo M09: a linha excluída já tem destino, só não cria pessoa.
+        for (const row of partitionRows) if (isLegacyRowDeleted(table, row)) mark(ledger, sourceKey(table, row), "historico");
+        if (organizationHold === null) {
+          await writeSlices(plan.parties, async (party, ctx) => {
+            const persisted = await projectParty(ctx.target, party, result, mode);
+            organization.partyIds.add(persisted.id);
+            if (persisted.created) organization.partiesCreated += 1;
+            else organization.partiesReused += 1;
+            const mergedByDocument = (party.document.documentKey !== null ? party.snapshots.length - 1 : 0) + (persisted.reusedBy === "document" ? 1 : 0);
+            organization.autoMerges += mergedByDocument;
+            for (const key of party.sourceKeys) mark(ledger, key, "trabalho");
+          });
+        }
+        // CA-46 — caso só contado no relatório por organização e motivo (comprador em branco que foi a
+        // leilão e já saiu): não gera espera, não toca o total de fichas nem o arquivamento.
+        for (const report of plan.reports) organization.byReason[report.reason] = (organization.byReason[report.reason] ?? 0) + 1;
+        if (table === "conta_corrente" && !LEGACY_M08_CONTA_CORRENTE_DESTINO_DECIDIDO) {
+          for (const row of partitionRows) {
+            const key = sourceKey(table, row);
+            if (primaryLegacyM08Destination(ledger.get(key)) !== "sem_destino") continue;
+            mark(ledger, key, "espera");
+            result.awaitingOwnerDecision += 1;
           }
         }
-      }
-      // `autoridades` e `motoristas` são arquivadas pelo M09: a linha excluída já tem destino, só não cria pessoa.
-      for (const row of partitionRows) if (isLegacyRowDeleted(table, row)) mark(ledger, sourceKey(table, row), "historico");
-      if (branchCode && branchId === null) {
-        for (const row of partitionRows) {
-          await writeRowHold(ctx, { sourceTable: table, sourceKey: sourceKey(table, row), issueCode: "ORPHAN_PARENT", severity: "blocking", reason: "organizacao_sem_depara_aprovado" });
-        }
-      } else {
-        for (const party of plan.parties) {
-          const persisted = await projectParty(txTarget, party, result, mode);
-          organization.partyIds.add(persisted.id);
-          if (persisted.created) organization.partiesCreated += 1;
-          else organization.partiesReused += 1;
-          const mergedByDocument = (party.document.documentKey !== null ? party.snapshots.length - 1 : 0) + (persisted.reusedBy === "document" ? 1 : 0);
-          organization.autoMerges += mergedByDocument;
-          for (const key of party.sourceKeys) mark(ledger, key, "trabalho");
-        }
-      }
-      for (const hold of plan.holds) await writeRowHold(ctx, { sourceTable: hold.sourceTable, sourceKey: hold.sourceKey, issueCode: hold.code as LegacyImportIssueDraft["issueCode"], severity: hold.severity, reason: hold.column ? `${hold.reason} (${hold.column})` : hold.reason });
-      // CA-46 — caso só contado no relatório por organização e motivo (comprador em branco que foi a
-      // leilão e já saiu): não gera espera, não toca o total de fichas nem o arquivamento.
-      for (const report of plan.reports) organization.byReason[report.reason] = (organization.byReason[report.reason] ?? 0) + 1;
-      for (const hold of plan.bankAccountHolds) {
-        await writeRowHold(ctx, { sourceTable: hold.sourceTable, sourceKey: hold.sourceKey, issueCode: hold.code as LegacyImportIssueDraft["issueCode"], severity: hold.severity, reason: hold.reason });
-        result.bankAccountHolds += 1;
-      }
-      if (table === "atendimento_seguradora") {
-        for (const row of partitionRows) await writeRowHold(ctx, { sourceTable: table, sourceKey: sourceKey(table, row), issueCode: "TABELA_SEM_USO_NO_CODIGO", severity: "info", reason: "tabela_sem_uso_no_codigo" });
-      }
-      if (table === "conta_corrente" && !LEGACY_M08_CONTA_CORRENTE_DESTINO_DECIDIDO) {
-        for (const row of partitionRows) {
-          const key = sourceKey(table, row);
-          if (primaryLegacyM08Destination(ledger.get(key)) !== "sem_destino") continue;
-          mark(ledger, key, "espera");
-          result.awaitingOwnerDecision += 1;
-        }
-      }
-      const tableCounters = tableCountersFromLedger(table, partitionRows, ledger, keysSeenInTable);
-      reconcileLegacyImportCounters(tableCounters);
+        const counters = tableCountersFromLedger(table, partitionRows, ledger, keysSeenInTable);
+        reconcileLegacyImportCounters(counters);
+        return counters;
+      };
+
+      const tableCounters = input.target.checkpointManagedByRunner
+        ? await writePartition((work) => input.target.runTable(table, context, work))
+        : await input.target.runTable(table, context, async (txTarget) => {
+            const counters = await writePartition((work) => work(txTarget));
+            await txTarget.checkpoint({
+              table,
+              rowsRead: Number(counters.rowsRead),
+              rowsWritten: Number(counters.rowsWritten),
+              rowsHeld: Number(counters.rowsHeld),
+              rowsSkippedStructureOnly: Number(counters.rowsSkippedStructureOnly),
+            });
+            return counters;
+          });
       reconciliationWritten += Number(tableCounters.rowsWritten);
       reconciliationHeld += Number(tableCounters.rowsHeld);
       reconciliationSkippedStructureOnly += Number(tableCounters.rowsSkippedStructureOnly);
-      await txTarget.checkpoint({
-        table,
-        rowsRead: Number(tableCounters.rowsRead),
-        rowsWritten: Number(tableCounters.rowsWritten),
-        rowsHeld: Number(tableCounters.rowsHeld),
-        rowsSkippedStructureOnly: Number(tableCounters.rowsSkippedStructureOnly),
-      });
-      });
     }
   }
 
@@ -538,5 +610,9 @@ export async function applyLegacyM08People(input: ApplyLegacyM08PeopleInput): Pr
   };
   reconcileLegacyImportCounters(reconciliationCounters);
   const accounted = reconciliationCounters.rowsWritten + reconciliationCounters.rowsHeld + reconciliationCounters.rowsSkippedStructureOnly;
-  return { ...result, byOrganization: metricsByOrganization, deletedInSource, reconciliation: { rowsRead: result.rowsRead, accounted: Number(accounted), closed: true } };
+  return {
+    ...result, byOrganization: metricsByOrganization, deletedInSource,
+    counters: { total: result.rowsRead, written: reconciliationWritten, held: reconciliationHeld, skipped: reconciliationSkippedStructureOnly },
+    reconciliation: { rowsRead: result.rowsRead, accounted: Number(accounted), closed: true },
+  };
 }

@@ -198,7 +198,7 @@ async function listCashEvents(
       OR: [{ paid_at: window }, { reversal: { is: { occurred_at: window } } }],
     },
     select: {
-      process_id: true, amount: true, paid_at: true, receipt_snapshot: true,
+      id: true, process_id: true, amount: true, paid_at: true, receipt_snapshot: true,
       reversal: { select: { occurred_at: true } },
       process: { select: processDetailsSelect },
       lines: {
@@ -221,7 +221,12 @@ async function listCashEvents(
       const allocation = {
         processId: receipt.process_id, yardId: receipt.process.yard_id, amount: line.amount.toFixed(2), currency,
         paidAt: receipt.paid_at, reversalAt: receipt.reversal?.occurred_at ?? null,
-        details: { ...vehicle, ...chargeDetails(line.charge) },
+        details: {
+          ...vehicle, ...chargeDetails(line.charge),
+          ...(serviceCatalogId && line.charge.kind !== "ADJUSTMENT"
+            ? { serviceQuantityFact: { chargeId: line.charge_id, receiptId: receipt.id } }
+            : {}),
+        },
       };
       const credit = credits.get(line.charge_id);
       return credit ? [allocation, {

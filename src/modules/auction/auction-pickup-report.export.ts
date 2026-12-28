@@ -1,11 +1,12 @@
 import { buildXlsx, csvCell, moneyFromDecimalStrings } from "../reports/report.export.js";
 import type { ReportExportFile } from "../reports/report.types.js";
+import { buildPickupPdf, type PickupPrintOptions } from "./auction-pickup-report.pdf.js";
 import type { AuctionPickupReportService } from "./auction-pickup-report.service.js";
 
-type PickupProjection = Pick<
+export type PickupProjection = Pick<
   Awaited<ReturnType<AuctionPickupReportService["list"]>>,
   "items" | "money_restricted"
->;
+> & { readonly print?: PickupPrintOptions };
 type PickupRow = PickupProjection["items"][number];
 
 const columns = [
@@ -28,7 +29,16 @@ const columns = [
   { label: "Moeda", value: (row: PickupRow) => row.currency },
 ];
 
-export function buildAuctionPickupExport(format: "csv" | "xlsx", projection: PickupProjection): ReportExportFile {
+export function buildAuctionPickupExport(format: "csv" | "xlsx" | "pdf", projection: PickupProjection): ReportExportFile {
+  if (format === "pdf") {
+    return {
+      body: buildPickupPdf(projection),
+      contentType: "application/pdf",
+      fileName: "retirados-leilao.pdf",
+      rowCount: projection.items.length,
+    };
+  }
+
   const headers = columns.map((column) => column.label);
   const rows = projection.items.map((item) => columns.map((column) => {
     if (column.total && projection.money_restricted) return "";

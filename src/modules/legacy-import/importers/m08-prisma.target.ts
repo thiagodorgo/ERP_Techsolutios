@@ -4,7 +4,7 @@ import { withTenantRls } from "../../../database/rls.js";
 import { lockPartyTx } from "../../../database/party-lock.js";
 import type { AuthenticatedActor } from "../../auth/types/auth.types.js";
 import {
-  applyLegacyM08ProcessLinks, partitionRowsByOrganization, planLegacyM08ProcessLinkFiches,
+  applyLegacyM08ProcessLinks, LEGACY_M08_SLICE_SIZE, partitionRowsByOrganization, planLegacyM08ProcessLinkFiches,
   type ApplyLegacyM08ProcessLinksResult, type M08ProjectionTarget, type M08ProjectionTargetTx,
 } from "./m08.import.js";
 import {
@@ -272,6 +272,7 @@ export async function createPrismaM08PeopleTarget(
     });
 
   return {
+    checkpointManagedByRunner: lease !== undefined,
     async resolveBranchId(branchId) {
       return withTenantRls(client, actor.tenantId, async (tx) => {
         const row = await tx.branch.findFirst({ where: { tenant_id: actor.tenantId, id: branchId }, select: { id: true } });
@@ -457,13 +458,13 @@ export async function createPrismaM08PeopleTarget(
             } });
           },
         };
-        return work(target, tx);
+        const result = await work(target, tx);
+        if (lease) await lockAndAssertLegacyImportLease(tx, tenantId, lease);
+        return result;
       });
     },
   };
 }
-
-const M08_LINK_SLICE_SIZE = 50;
 
 export async function persistM08ProcessRoles(
   input: ProjectLegacyM08PeopleInput & { readonly plan: LegacyM01LinkPlan },
@@ -482,8 +483,8 @@ export async function persistM08ProcessRoles(
       if (fiches.length === 0) continue;
       const mappedBranchId = code ? input.sourceOrganizationMap?.[code] : undefined;
       const branchId = mappedBranchId ? await target.resolveBranchId(mappedBranchId) : null;
-      for (let start = 0; start < fiches.length; start += M08_LINK_SLICE_SIZE) {
-        const slice = fiches.slice(start, start + M08_LINK_SLICE_SIZE);
+      for (let start = 0; start < fiches.length; start += LEGACY_M08_SLICE_SIZE) {
+        const slice = fiches.slice(start, start + LEGACY_M08_SLICE_SIZE);
         const keys = [...new Set(slice.flatMap(({ vehicleKey }) => vehicleKey === null ? [] : [vehicleKey]))];
         const steps = keys.flatMap((key) => {
           const step = stepsByKey.get(key);

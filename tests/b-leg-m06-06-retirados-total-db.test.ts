@@ -11,7 +11,7 @@ test("T-ADB05 (PostgreSQL) — venda efetiva e soma Decimal no recorte completo"
   skip: databaseUrl ? false : "DATABASE_URL do PostgreSQL de teste é necessária.",
 }, async () => {
   const { createPrismaClient } = await import("../src/database/pg-connection.js");
-  const { setTenantRlsContext } = await import("../src/database/rls.js");
+  const { setTenantRlsContext, withTenantRls } = await import("../src/database/rls.js");
   const { PrismaAuctionPickupReportRepository } = await import("../src/modules/auction/auction-pickup-report.repository.js");
   const { AuctionPickupReportService } = await import("../src/modules/auction/auction-pickup-report.service.js");
 
@@ -27,8 +27,9 @@ test("T-ADB05 (PostgreSQL) — venda efetiva e soma Decimal no recorte completo"
       await setTenantRlsContext(tx, tenantId);
       return seed(tx, tenantId);
     }, { timeout: 60_000 });
+    const repository = new PrismaAuctionPickupReportRepository(client);
     const report = new AuctionPickupReportService(
-      new PrismaAuctionPickupReportRepository(client),
+      repository,
       { async listByUserForTenant() { return [{ scope_type: "YARD", yard_id: yardId }]; } },
     );
     const reader: AuthenticatedActor = {
@@ -58,6 +59,45 @@ test("T-ADB05 (PostgreSQL) — venda efetiva e soma Decimal no recorte completo"
       [restricted.total, restricted.items[0]?.sold_amount, restricted.total_sold_amount, restricted.money_restricted],
       [1001, null, null, true],
     );
+
+    // T-EXP-ADB02: duas páginas reais do PostgreSQL pelo caminho de geração.
+    const { AuctionPickupExportJobs, recordPrismaAuctionPickupExport } = await import("../src/modules/auction/auction-pickup-report.jobs.js");
+    const tasks: Array<() => Promise<void>> = [];
+    const jobs = new AuctionPickupExportJobs(
+      report, { async resolve() { return { actor: moneyReader, key: "exportacao-teste" }; } },
+      (event) => recordPrismaAuctionPickupExport(client, event),
+      undefined, { schedule(task) { tasks.push(task); } },
+    );
+    const { jobId } = await jobs.requestExport(moneyReader, { sort: "plate", order: "asc" }, "csv");
+    const task = tasks.shift();
+    assert.ok(task);
+    await task();
+    const exported = await jobs.getExport(moneyReader, jobId);
+    assert.ok(exported?.status === "ready");
+    assert.equal(exported.file.rowCount, 1_001);
+    const lines = exported.file.body.toString("utf8").split("\r\n");
+    assert.equal(lines.length, 1_003);
+    assert.equal(lines[1].split(";")[2], "AAAA000");
+    assert.equal(lines[1_001].split(";")[2], "ZZZ9Z99");
+    assert.equal(lines[1_002].split(";")[15], "9999999999990.00");
+
+    // T-EXP-ADB03: a segunda página conserva o nome do pátio do mesmo retrato.
+    const { parseAuctionPickupReportFilters } = await import("../src/modules/auction/auction-pickup-report.validators.js");
+    const { scope } = await report.resolveAccess(moneyReader);
+    const filters = parseAuctionPickupReportFilters({ sort: "plate", order: "asc" });
+    await repository.withExportPages(tenantId, scope, filters, async (read) => {
+      const start = await read(1_000, 0);
+      assert.equal(start.items[0]?.yardName, "Pátio A");
+      const changed = await withTenantRls(client, tenantId, (tx) => tx.yard.updateMany({
+        where: { id: yardId, tenant_id: tenantId },
+        data: { name: "Pátio renomeado" },
+      }));
+      assert.equal(changed.count, 1);
+      const end = await read(1, 1_000);
+      assert.equal(end.items[0]?.yardName, "Pátio A");
+    });
+    const refreshed = await report.list(moneyReader, { limit: "1" });
+    assert.equal(refreshed.items[0]?.yard_name, "Pátio renomeado");
   } finally {
     await client.$disconnect();
   }

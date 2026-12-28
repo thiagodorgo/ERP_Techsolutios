@@ -5,6 +5,52 @@ import test from "node:test";
 import { ProviderUnavailableError, ProviderValidationError } from "../src/modules/subscription-billing/providers/http/billing-errors.js";
 import { chargeId, fakeStripe, received } from "./helpers/n8-stripe-refund-server.js";
 
+test("T-REFUND-DISPUTE disputa aberta confirmada recusa sem POST", async (t) => {
+  const stripe = await fakeStripe(t);
+  stripe.setDispute(true, "needs_response");
+  const [result] = await Promise.allSettled([
+    stripe.newAdapter().refund(chargeId, 3_000, { idempotencyKey: "open-dispute" }),
+  ]);
+  assert.equal(stripe.posts.length, 0, "A disputa aberta deve impedir o POST");
+  assert.equal(result.status, "rejected");
+  assert.ok(result.reason instanceof ProviderValidationError);
+  assert.equal(result.reason.message, "The charge has an open Stripe dispute.");
+  assert.ok(stripe.requests.includes("/disputes?charge=ch_refund"));
+});
+
+test("T-REFUND-DISPUTE-INCONCLUSIVA exige prova antes de enviar POST", async (t) => {
+  const stripe = await fakeStripe(t);
+  const opts = { idempotencyKey: "unknown-dispute" };
+  for (const [flag, status] of [[undefined, undefined], [true, undefined], [true, "unknown"]] as const) {
+    stripe.setDispute(flag, status);
+    await assert.rejects(stripe.newAdapter().refund(chargeId, 3_000, opts), ProviderValidationError);
+    assert.equal(stripe.posts.length, 0);
+  }
+});
+
+test("T-REFUND-DISPUTE-ENCERRADA consulta o estado quando a cobrança segue marcada", async (t) => {
+  const stripe = await fakeStripe(t);
+  stripe.setDispute(true, "warning_closed");
+  const receipt = await stripe.newAdapter().refund(chargeId, 3_000, { idempotencyKey: "closed-warning" });
+  assert.deepEqual(receipt, { chargeId, status: "partially_refunded" });
+  assert.deepEqual(stripe.requests.slice(-2), ["/disputes?charge=ch_refund", "/refunds"]);
+  assert.equal(stripe.posts.length, 1);
+});
+
+test("T-REFUND-DISPUTE-REPLAY reaproveita recibo confirmado sem consultar a disputa", async (t) => {
+  const stripe = await fakeStripe(t);
+  const opts = { idempotencyKey: "confirmed-before-dispute" };
+  const receipt = await stripe.newAdapter().refund(chargeId, 3_000, opts);
+  assert.deepEqual(receipt, { chargeId, status: "partially_refunded" });
+  stripe.forgetKeys();
+  for (const [flag, status] of [[true, "needs_response"], [undefined, undefined]] as const) {
+    stripe.setDispute(flag, status);
+    assert.deepEqual(await stripe.newAdapter().refund(chargeId, 3_000, opts), receipt);
+  }
+  assert.equal(stripe.posts.length, 1);
+  assert.ok(!stripe.requests.some((path) => path.startsWith("/disputes?")));
+});
+
 test("T-N9-G3-01 chave descartada pelo Stripe mantém uma devolução de 3000", async (t) => {
   const stripe = await fakeStripe(t);
   const opts = { idempotencyKey: "expired-key" };

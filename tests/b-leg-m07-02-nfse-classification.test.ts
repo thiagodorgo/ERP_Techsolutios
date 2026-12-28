@@ -322,7 +322,7 @@ test("T-15-P3-L: PUT vínculo e POST emissão congelam a classificação; víncu
     await invalid(2, "fiscal_classification_missing");
     mutable.effectiveTo = null;
     mutable.isCte = true;
-    await invalid(3, "cte_document_not_supported");
+    await invalid(3, "cte_route_confirmation_required");
     mutable.isCte = false;
     const issued = await post(4);
     assert.equal(issued.status, 202);

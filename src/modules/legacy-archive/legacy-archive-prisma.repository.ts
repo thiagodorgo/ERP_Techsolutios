@@ -2,7 +2,7 @@ import type { HistoricalAttachment, HistoricalRecord, Prisma, PrismaClient } fro
 
 import { acquireNamedLockExclusive } from "../../database/financial-period-lock.js";
 import { prisma } from "../../database/prisma.js";
-import { hasM03YardCarrier, M03_ARCHIVE_FINANCIAL_SOURCES, M03_YARD_CARRIERS, type M03SourceTable } from "../legacy-import/importers/m03.js";
+import { hasM03YardCarrier, M03_ARCHIVE_FINANCIAL_SOURCES } from "../legacy-import/importers/m03.js";
 import { withTenantRls } from "../../database/rls.js";
 import { YARD_CHECKLIST_SOURCE_TABLES } from "../checklists/yard-checklist.catalog.js";
 import type { EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
@@ -13,6 +13,8 @@ import type { LegacyPhotoProcess, LegacyProcessPhotoReader } from "./legacy-proc
 import {
   FINANCIAL_LEGACY_SOURCES,
   isLegacyM02InspectionSource,
+  isScopedFinancialArchiveSource,
+  LEGACY_ARCHIVE_F08B_LINKED_SOURCES,
   LEGACY_M02_INSPECTION_SOURCES,
   type LegacyArchiveFilters,
   type LegacyArchiveListInput,
@@ -96,6 +98,7 @@ export interface LegacyArchiveReadRepository {
   listAll(tenantId: string, filters: LegacyArchiveFilters, scope?: LegacyArchiveReadScope): Promise<readonly HistoricalRecord[]>;
   findById(tenantId: string, recordId: string, sourceTable?: LegacyArchiveSourceTable, scope?: LegacyArchiveReadScope): Promise<HistoricalRecord | null>;
   mediaCounters(tenantId: string, input: LegacyM02MediaCounterQuery, scope: EffectiveUserAccessScope): Promise<readonly LegacyM02MediaCounterRow[]>;
+  mediaCountersForRecord?(tenantId: string, recordId: string, scope: EffectiveUserAccessScope): Promise<readonly LegacyM02CounterRow[]>;
   findBranchIdsForYards?(tenantId: string, yardIds: readonly string[]): Promise<readonly string[]>;
   listAttachments(tenantId: string, recordId: string): Promise<readonly HistoricalAttachment[]>;
   findAttachment(tenantId: string, recordId: string, attachmentId: string): Promise<HistoricalAttachment | null>;
@@ -136,7 +139,7 @@ export class PrismaLegacyArchiveReadRepository implements LegacyArchiveReadRepos
   countBySource(tenantId: string, sources: readonly LegacyArchiveSourceTable[], scope?: LegacyArchiveReadScope): Promise<readonly LegacyArchiveSourceCount[]> {
     return withTenantRls(this.client, tenantId, async (tx) => {
       const visibleSources = scope?.organizationWide === false
-        ? sources.filter((source) => hasM03YardCarrier(source) || !FINANCIAL_LEGACY_SOURCES.includes(source))
+        ? sources.filter((source) => isScopedFinancialArchiveSource(source) || !FINANCIAL_LEGACY_SOURCES.includes(source))
         : sources;
       const grouped = await tx.historicalRecord.groupBy({
         by: ["source_table"],
@@ -145,10 +148,13 @@ export class PrismaLegacyArchiveReadRepository implements LegacyArchiveReadRepos
           source_table: { in: [...visibleSources] },
           OR: [
             {
-              source_table: { in: visibleSources.filter((source) => !isM03Source(source) && !isLegacyM02InspectionSource(source)) },
+              source_table: { in: visibleSources.filter((source) => !FINANCIAL_LEGACY_SOURCES.includes(source) && !isLegacyM02InspectionSource(source)) },
               ...branchScopeWhere(scope),
             },
-            { source_table: { in: visibleSources.filter(isM03Source) }, ...legacyArchiveScopeWhere(scope) },
+            {
+              source_table: { in: visibleSources.filter((source) => FINANCIAL_LEGACY_SOURCES.includes(source)) },
+              AND: [legacyArchiveScopeWhere(scope)],
+            },
             { source_table: { in: visibleSources.filter(isLegacyM02InspectionSource) }, ...legacyM02RecordScopeWhere(scope) },
           ],
         },
@@ -172,14 +178,12 @@ export class PrismaLegacyArchiveReadRepository implements LegacyArchiveReadRepos
         tenant_id: tenantId,
         id: recordId,
         ...(sourceTable ? { source_table: sourceTable } : {}),
-        AND: sourceTable ? [scopeWhereForSource(sourceTable, scope)] : [{
+        AND: sourceTable ? [scopeWhereForSource(sourceTable, scope)] : scope?.organizationWide === false ? [{
           OR: [
-            { source_table: { notIn: [...FINANCIAL_LEGACY_SOURCES, ...LEGACY_M02_INSPECTION_SOURCES] }, ...branchScopeWhere(scope) },
+            legacyArchiveScopeWhere(scope, { includePromotionSources: true }),
             { source_table: { in: [...LEGACY_M02_INSPECTION_SOURCES] }, ...legacyM02RecordScopeWhere(scope) },
-            { source_table: { in: [...M03_ARCHIVE_FINANCIAL_SOURCES] }, ...legacyArchiveScopeWhere(scope) },
-            ...(scope?.organizationWide === false ? [] : [{ source_table: { in: [...FINANCIAL_LEGACY_SOURCES] } }]),
           ],
-        }],
+        }] : undefined,
       },
     }));
   }
@@ -218,6 +222,24 @@ export class PrismaLegacyArchiveReadRepository implements LegacyArchiveReadRepos
         },
       });
     });
+  }
+
+  mediaCountersForRecord(tenantId: string, recordId: string, scope: EffectiveUserAccessScope): Promise<readonly LegacyM02CounterRow[]> {
+    return withTenantRls(this.client, tenantId, async (tx) => {
+      const counterScope = legacyM02CounterScopeWhere(scope);
+      // A custódia gravada prova a origem da mídia, mesmo quando a vistoria e a mídia vieram de tabelas diferentes.
+      const origins = await tx.legacyM02MediaCounter.groupBy({
+        by: ["source_system", "source_table", "source_key"],
+        where: { tenant_id: tenantId, historical_record_id: recordId, ...counterScope },
+      });
+      if (origins.length === 0) return [];
+
+      return tx.legacyM02MediaCounter.findMany({
+        where: { tenant_id: tenantId, ...counterScope, AND: [{ OR: origins }] },
+        orderBy: [{ counter_column: "asc" }, { source_system: "asc" }, { source_table: "asc" }, { source_key: "asc" }],
+        select: { counter_column: true, declared_count: true, found_count: true },
+      });
+    }, { isolationLevel: "RepeatableRead" });
   }
 
   listAttachments(tenantId: string, recordId: string): Promise<readonly HistoricalAttachment[]> {
@@ -439,28 +461,33 @@ function buildWhere(
   return where;
 }
 
-function isM03Source(source: LegacyArchiveSourceTable): source is M03SourceTable {
-  return Object.hasOwn(M03_YARD_CARRIERS, source);
-}
-
 function scopeWhereForSource(source: LegacyArchiveSourceTable, scope?: LegacyArchiveReadScope): Prisma.HistoricalRecordWhereInput {
   if (isLegacyM02InspectionSource(source)) return legacyM02RecordScopeWhere(scope);
-  if (isM03Source(source)) return legacyArchiveScopeWhere(scope);
-  if (FINANCIAL_LEGACY_SOURCES.includes(source) && scope?.organizationWide === false) return { id: { in: [] } };
+  if (FINANCIAL_LEGACY_SOURCES.includes(source)) return legacyArchiveScopeWhere(scope);
   return branchScopeWhere(scope);
 }
 
-export function legacyArchiveScopeWhere(scope?: LegacyArchiveReadScope): Prisma.HistoricalRecordWhereInput {
+export function legacyArchiveScopeWhere(
+  scope?: LegacyArchiveReadScope,
+  { includePromotionSources = false } = {},
+): Prisma.HistoricalRecordWhereInput {
   if (scope?.organizationWide) return {};
   const link = { target_entity_type: "Yard", relation: "record_yard" };
+  const linkedYard = { links: { some: { ...link, target_entity_id: { in: [...(scope?.yardIds ?? [])] } } } };
+  const grantedBranch = { branch_id: { in: [...(scope?.financialBranchIds ?? scope?.branchIds ?? [])] } };
   return {
-    AND: [
-      { source_table: { in: M03_ARCHIVE_FINANCIAL_SOURCES.filter(hasM03YardCarrier) } },
-      { links: { some: link } },
-      { OR: [
-        { branch_id: { in: [...(scope?.financialBranchIds ?? scope?.branchIds ?? [])] } },
-        { links: { some: { ...link, target_entity_id: { in: [...(scope?.yardIds ?? [])] } } } },
-      ] },
+    OR: [
+      {
+        source_table: { in: M03_ARCHIVE_FINANCIAL_SOURCES.filter(hasM03YardCarrier) },
+        links: { some: link },
+        OR: [grantedBranch, linkedYard],
+      },
+      // F08b: estas fontes têm caminho de pátio comprovado. A filial não substitui o vínculo.
+      { source_table: { in: [...LEGACY_ARCHIVE_F08B_LINKED_SOURCES] }, ...linkedYard },
+      ...(includePromotionSources ? [{
+        source_table: { notIn: [...FINANCIAL_LEGACY_SOURCES, ...LEGACY_M02_INSPECTION_SOURCES] },
+        OR: [linkedYard, { links: { none: link }, ...grantedBranch }],
+      }] : []),
     ],
   };
 }

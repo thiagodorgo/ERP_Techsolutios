@@ -240,7 +240,7 @@ after(async () => {
       await db.userAccessScope.deleteMany({ where });
       await db.userRoleAssignment.deleteMany({ where });
       await db.rolePermission.deleteMany({ where: { role: where } });
-      await db.role.deleteMany({ where });
+      await db.role.deleteMany({ where: { tenant_id: tenantId } });
       await db.user.deleteMany({ where });
       await db.yard.deleteMany({ where });
       await db.branch.deleteMany({ where });

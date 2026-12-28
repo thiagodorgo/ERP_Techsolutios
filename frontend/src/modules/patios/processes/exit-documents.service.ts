@@ -87,7 +87,7 @@ function documentsPath(processId: string): string {
   return `/impound-processes/${encodeURIComponent(processId)}/documents`;
 }
 
-// B-LEG-M02-12 — GET …/documents (impound:read): os termos já emitidos deste tipo, com o retrato guardado.
+// B-LEG-M02-12 — GET …/documents (impound:read): emissões deste tipo. Transporte traz só metadados.
 export async function listIssuedExitDocuments(
   context: ExitDocumentsApiContext,
   processId: string,
@@ -105,19 +105,22 @@ export async function listIssuedExitDocuments(
 
 // B-LEG-M02-12 — POST …/documents/:documentType/issue-and-print (release:process). Sem
 // `documentId`, o servidor guarda um retrato novo e registra a impressão na mesma transação; com ele, registra a
-// reimpressão do retrato que já existe. A folha imprime o que voltou daqui.
+// reimpressão do retrato que já existe. A folha imprime o que voltou daqui. `partyId` é o transportador escolhido na
+// autorização de transporte; na reimpressão ele não vai (o retrato guardado já tem o dele).
 export async function issueAndPrintExitDocument(
   context: ExitDocumentsApiContext,
   processId: string,
   documentType: VersionedExitDocumentType,
   documentId?: string,
+  partyId?: string,
 ): Promise<IssuedExitDocument> {
   if (isMockMode()) throw new ExitDocumentError(503, "mock_mode");
   try {
     const response = await apiRequest<unknown>(`${documentsPath(processId)}/${documentType}/issue-and-print`, {
       ...context,
       method: "POST",
-      body: documentId ? { documentId } : {},
+      expectedStatus: 201,
+      body: documentId ? { documentId } : partyId ? { partyId } : {},
     });
     const issued = adaptIssuedPrint(response, documentType);
     if (!issued || (documentId && issued.issue.documentId !== documentId)) throw new ExitDocumentError(502, "issue_contract_invalid");

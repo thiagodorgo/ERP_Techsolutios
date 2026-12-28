@@ -23,6 +23,16 @@ export async function listFinancialAccounts(context: FinancialAccountsApiContext
   }
 }
 
+export async function getFinancialAccount(context: FinancialAccountsApiContext, accountId: string): Promise<FinancialAccount | null> {
+  if (isMockMode()) return null;
+  try {
+    const account = adaptFinancialAccountResponse(await apiRequest<unknown>(`/financial-accounts/${encodeURIComponent(accountId)}`, context));
+    return account?.id === accountId ? account : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Saldo de UMA conta, somado no servidor. Falha → null (a tela mostra "saldo indisponível"). */
 export async function getFinancialAccountBalance(context: FinancialAccountsApiContext, accountId: string): Promise<FinancialAccountBalance | null> {
   if (isMockMode()) return null;

@@ -510,7 +510,7 @@ test("contador distingue duas esperas por pátio de uma por motorista", async ()
   assert.equal(result.callsHeldWithoutYard, 2);
 });
 
-test("pátio inativo retém aberta, admite encerrada e preserva OS mapeada", async () => {
+test("pátio inativo retém aberta, arquiva encerrada e preserva OS mapeada", async () => {
   const target = new MemoryTarget();
   const input = baseInput(target);
   input.autoridadeRows = [];
@@ -527,8 +527,26 @@ test("pátio inativo retém aberta, admite encerrada e preserva OS mapeada", asy
   const result = await applyLegacyM09Foundation(input);
   assert.equal(result.held, 1);
   assert.equal(result.callsHeldWithoutYard, 1);
-  assert.equal(result.removalCalls, 2);
+  assert.equal(result.removalCalls, 1);
+  assert.ok(target.archived.has("atendimento|202"));
+  assert.equal(await target.resolveMap("atendimento", "202", "WorkOrder"), null);
   assert.equal(await target.resolveMap("atendimento", "203", "WorkOrder"), "existing-203");
+});
+
+test("chamado encerrado em pátio ativo permanece somente no acervo no replay", async () => {
+  const target = new MemoryTarget();
+  const input = baseInput(target);
+  const open = input.atendimentoRows[0]!;
+  input.atendimentoRows = [open, { ...open, at_id: 202, at_aberto: "N", at_em_atendimento: "N", at_chegou: "C" }];
+
+  for (const run of [await applyLegacyM09Foundation(input), await applyLegacyM09Foundation(input)]) {
+    assert.equal(run.removalCalls, 1);
+    assert.equal(run.held, 0);
+  }
+  assert.ok(target.archived.has("atendimento|202"));
+  assert.equal(await target.resolveMap("atendimento", "202", "WorkOrder"), null);
+  assert.equal(await target.resolveMap("atendimento", "202", "FieldDispatchEvent"), null);
+  assert.ok(await target.resolveMap("atendimento", String(open.at_id), "WorkOrder"));
 });
 
 test("esperas por autoridade, motorista, data e filial não contam como falta de pátio", async () => {

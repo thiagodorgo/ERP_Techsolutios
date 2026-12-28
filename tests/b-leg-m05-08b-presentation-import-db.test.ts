@@ -119,7 +119,10 @@ if (!connectionString) {
       await seedBatch(tenantA, batchA);
       await seedBatch(tenantB, batchB);
       const repository = new PrismaLegacyImportRepository(role.client as never);
-      const payloadA = payload29({ ve_id: "9001", ve_veic_placa: "AAA1A11", ve_data_saida: "2026-12-05" });
+      const payloadA = payload29({
+        ve_id: "9001", ve_veic_placa: "AAA1A11", ve_data_saida: "2026-12-05",
+        ve_status: "Apresentado", ve_data_apresentacao: "2026-12-17", ve_notificado: "S",
+      });
       const table = "veiculos_apresentar";
       const { record } = transformLegacyRow({
         table, sourceSystem: "legacy-erp", keyColumns: ["ve_id"],
@@ -143,7 +146,7 @@ if (!connectionString) {
       await seedBatch(tenantA, siblingBatch);
       await seedRelease(tenantA, profileA, yardA, siblingProcess, randomUUID(), "BBB2B22");
       const sibling = await seedArchive(tenantA, siblingBatch, "9002",
-        payload29({ ve_id: "9002", ve_veic_placa: "BBB2B22", ve_data_saida: "2026-12-05" }), "e".repeat(64));
+        payload29({ ve_id: "9002", ve_veic_placa: "BBB2B22", ve_data_saida: "2026-12-05", ve_status: "Notificado" }), "e".repeat(64));
       const siblingState = async () => ({
         batch: await admin.legacyImportBatch.findUniqueOrThrow({
           where: { tenant_id_id: { tenant_id: tenantA, id: siblingBatch } },
@@ -172,6 +175,34 @@ if (!connectionString) {
         { processId: rowsA[0]!.processId, origin: rowsA[0]!.origin, sourceKey: rowsA[0]!.sourceKey },
         { processId: processA, origin: "LEGACY_IMPORT", sourceKey: "9001" },
       );
+      const proofState = async (tenantId: string, processId: string) => ({
+        obligations: await admin.impoundPresentation.findMany({ where: { tenant_id: tenantId, process_id: processId } }),
+        versions: await admin.impoundPresentationVersion.findMany({
+          where: { tenant_id: tenantId, process_id: processId }, orderBy: { version: "asc" },
+        }),
+        notices: await admin.processNotification.count({ where: { tenant_id: tenantId, process_id: processId } }),
+      });
+      const firstProof = await proofState(tenantA, processA);
+      assert.equal(firstProof.versions.length, 1);
+      const [proof] = firstProof.versions;
+      const [obligation] = firstProof.obligations;
+      assert.deepEqual(
+        [obligation!.legacy_closure_version_id, obligation!.legacy_notice_version_id, obligation!.presented_at?.toISOString(),
+          obligation!.presented_by, obligation!.presented_reason, obligation!.closure_proof_id, obligation!.notification_id, firstProof.notices],
+        [proof!.id, proof!.id, "2026-12-17T00:00:00.000Z", null, null, null, null, 0],
+      );
+      assert.deepEqual([proof!.version, proof!.kind, proof!.recorded_by, proof!.reason], [1, "LEGACY_IMPORT", null, null]);
+      assert.deepEqual(
+        Object.fromEntries(Object.entries(proof!.snapshot as object).filter(([key]) => [
+          "historicalRecordId", "origin", "originLabel", "legacySourceKey", "presentedAt",
+          "closure", "notified", "notifiedAt", "noticeProofId", "payload",
+        ].includes(key))),
+        {
+          historicalRecordId: first.records[0]!.id, origin: "LEGACY_IMPORT", originLabel: "importado do sistema antigo",
+          legacySourceKey: "9001", presentedAt: "2026-12-17T00:00:00.000Z", closure: "PRESENTED",
+          notified: true, notifiedAt: null, noticeProofId: null, payload: first.records[0]!.payload,
+        },
+      );
       const rowsB = await admin.$queryRawUnsafe<Array<{ id: string }>>(
         "SELECT id::text FROM impound_presentations WHERE tenant_id = $1::uuid", tenantB,
       );
@@ -193,6 +224,14 @@ if (!connectionString) {
       const projectedSibling = await siblingState();
       assert.equal(projectedSibling.obligations.length, 1);
       assert.equal(projectedSibling.obligations[0]!.legacy_source_key, "9002");
+      const siblingProof = await proofState(tenantA, siblingProcess);
+      assert.equal(siblingProof.versions.length, 1);
+      assert.deepEqual(
+        [projectedSibling.obligations[0]!.legacy_closure_version_id,
+          projectedSibling.obligations[0]!.legacy_notice_version_id,
+          projectedSibling.obligations[0]!.presented_at, siblingProof.notices],
+        [null, siblingProof.versions[0]!.id, null, 0],
+      );
 
       // T-BD03 — replay idêntico grava ZERO: mesmos IDs, mesma cardinalidade, contadores de repetição.
       const replay = await repository.projectM05Presentations(tenantA, inputA);
@@ -209,6 +248,8 @@ if (!connectionString) {
         where: { tenant_id: tenantA, process_id: processA },
       });
       assert.equal(sameObligation.id, rowsA[0]!.id);
+      assert.deepEqual(await proofState(tenantA, processA), firstProof);
+      assert.deepEqual(await proofState(tenantA, siblingProcess), siblingProof);
       const mapsAfterReplay = await admin.$queryRawUnsafe<Array<{ n: number }>>(
         `SELECT count(*)::int AS n FROM legacy_record_maps
           WHERE tenant_id = $1::uuid AND source_table = 'veiculos_apresentar' AND target_model = 'ImpoundPresentation'`, tenantA,
@@ -238,14 +279,19 @@ if (!connectionString) {
         "SELECT count(*)::int AS n FROM impound_presentations WHERE tenant_id = $1::uuid", tenantA,
       );
       assert.equal(afterConcurrent[0]!.n, 2, "replay concorrente preserva as duas projeções");
+      assert.deepEqual(await proofState(tenantA, processA), firstProof);
 
       // T-BD02/T-E15-02 — a divergência de hash da segunda linha reverte a primeira projeção
       // no mesmo tx. O arquivo M14 confirmado e as obrigações preexistentes permanecem íntegros.
       const batchD = randomUUID();
+      const processD = randomUUID();
       await seedBatch(tenantA, batchD);
-      await seedRelease(tenantA, profileA, yardA, randomUUID(), randomUUID(), "CCC3C33");
+      await seedRelease(tenantA, profileA, yardA, processD, randomUUID(), "CCC3C33");
       const sourceD = await seedArchive(tenantA, batchD, "9000",
-        payload29({ ve_id: "9000", ve_veic_placa: "CCC3C33", ve_data_saida: "2026-12-05" }), "c".repeat(64));
+        payload29({
+          ve_id: "9000", ve_veic_placa: "CCC3C33", ve_data_saida: "2026-12-05",
+          ve_apagado: "S", ve_data_baixa: "2026-12-18",
+        }), "c".repeat(64));
       const occupiedRelease = randomUUID();
       const processA3 = randomUUID();
       await seedRelease(tenantA, profileA, yardA, processA3, occupiedRelease, "EEE5E55");
@@ -301,6 +347,22 @@ if (!connectionString) {
           WHERE tenant_id = $1::uuid AND source_table = 'veiculos_apresentar' AND integrity_sha256 = $2`, tenantA, sourceA.integritySha256,
       );
       assert.equal(archiveIntact[0]!.n, 1, "o arquivo M14 confirmado permanece íntegro");
+      assert.deepEqual(await proofState(tenantA, processD), { obligations: [], versions: [], notices: 0 });
+
+      // Um retrato válido e divergente do mesmo lote força o erro no gravador final de reconciliação.
+      const inputD = { ...inputA, importBatchId: batchD, sourceRecords: [sourceD] };
+      await repository.projectM05Presentations(tenantA, { ...inputD, sourceRecords: [] });
+      const finalState = async () => ({
+        ...(await proofState(tenantA, processD)),
+        maps: await admin.legacyRecordMap.findMany({ where: { tenant_id: tenantA, import_batch_id: batchD } }),
+        reports: await admin.legacyReconciliationResult.findMany({
+          where: { tenant_id: tenantA, import_batch_id: batchD }, orderBy: { dimension: "asc" },
+        }),
+      });
+      const beforeFinalError = await finalState();
+      assert.ok(beforeFinalError.reports.length > 0);
+      await assert.rejects(repository.projectM05Presentations(tenantA, inputD), /reconciliation_integrity_mismatch/);
+      assert.deepEqual(await finalState(), beforeFinalError, "erro final reverte obrigação, versão, vínculos e mapa");
     } finally {
       await admin.$transaction(async (tx) => {
         await tx.$executeRawUnsafe("SET LOCAL session_replication_role = 'replica'");

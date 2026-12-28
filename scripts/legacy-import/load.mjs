@@ -1,5 +1,6 @@
 /** Adaptador estreito para o executor autenticado, sem conexão global nem leitura de segredos. */
 import { readFile } from "node:fs/promises";
+import { pathToFileURL } from "node:url";
 
 /**
  * Com rehearsal, devolve somente o diagnóstico agregado da extração.
@@ -45,6 +46,6 @@ export async function loadLegacySnapshot(service, actor, input, receiptPath, { r
   } });
 }
 
-if (import.meta.url === `file://${process.argv[1]?.replaceAll("\\", "/")}`) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   throw new Error("legacy_load_direct_execution_forbidden:use_authenticated_service");
 }

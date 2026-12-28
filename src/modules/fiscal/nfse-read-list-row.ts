@@ -9,6 +9,7 @@ export function projectNfseListRow(lines: readonly NfseLineInput[], now: Date) {
   if (counts.stuck > 0) {
     for (const line of lines) {
       if (line.document?.status !== "PROCESSING" || classifyNfseLine(line, now).situation !== "stuck") continue;
+      if (!line.document.issuedAt) continue; // sem data de envio não há idade a contar
       const days = Math.floor((now.getTime() - line.document.issuedAt.getTime()) / 86_400_000);
       stuckDays = Math.max(stuckDays ?? 0, days);
     }

@@ -117,8 +117,9 @@ if (!databaseUrl) {
     const id = await processIn();
     const saved = await confirm(id);
     assert.equal(saved.status, 200, JSON.stringify(saved.body));
-    const data = saved.body.data as { items: unknown; missing: unknown; missingCount: number; checkedBy: string; checkedAt: string; version: number };
+    const data = saved.body.data as { items: unknown; paper: unknown; missing: unknown; missingCount: number; checkedBy: string; checkedAt: string; version: number };
     assert.deepEqual(data.items, [{ type: "crlv", present: false }, { type: "trv", present: true }]);
+    assert.deepEqual(data.paper, ["trv"]);
     assert.deepEqual(data.missing, ["crlv"]);
     assert.equal(data.missingCount, 1);
     assert.equal(data.checkedBy, "Operador Um");
@@ -151,7 +152,7 @@ if (!databaseUrl) {
     assert.equal(found.status, 200, JSON.stringify(found.body));
     assert.deepEqual(found.body.data, {
       items: [{ type: "crlv", present: false }, { type: "trv", present: true }],
-      missing: ["crlv"], missingCount: 1, checkedBy: null, checkedAt: null, version: 0,
+      paper: [], missing: ["crlv"], missingCount: 1, checkedBy: null, checkedAt: null, version: 0,
     });
     assert.equal((await confirm(id, reader)).status, 403);
     assert.equal((await confirm(id, first, { paper: ["oficio"], version: 0 })).status, 400);

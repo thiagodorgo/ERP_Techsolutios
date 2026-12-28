@@ -8,10 +8,8 @@ import type { ProcessExportKind } from "./report.process.types.js";
 // B-LEG-M13-02 — loja de jobs de exportacao DOS RELATORIOS NOVOS. O TTL e reusado do M13-01 e o dono
 // do job e a tripla tenant+usuario+tipo (kind). Um id de job do relatorio financeiro NAO baixa por
 // aqui (T-14), e um job de outro tenant/usuario retorna null antes de expor qualquer arquivo (M13).
-export type ExportJobKind = ProcessExportKind | "financial_titles" | "billing";
-// B-LEG-M13-04 (D-DONO-2712-FATURAMENTO-QUEM-VE) — visão do relatório de faturamento gravada com o job no
-// enfileiramento: o download aplica a elegibilidade de papéis da visão por esta cópia PERSISTIDA, jamais por
-// parâmetro do pedido de download.
+export type ExportJobKind = ProcessExportKind | "financial_titles" | "billing" | "auction_pickups";
+// B-LEG-M13-04 — visão do Faturamento gravada ao enfileirar. Jobs antigos sem visão exigem nova exportação.
 export type ExportJobView = BillingReportQuery["view"];
 export type ExportJob = {
   readonly tenantId: string;

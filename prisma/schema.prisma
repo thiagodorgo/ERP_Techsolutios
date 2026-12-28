@@ -73,6 +73,7 @@ model Tenant {
   yard_price_sheet_items        YardPriceSheetItem[]
   payout_recipients             PayoutRecipient[]
   payout_rules                  PayoutRule[]
+  payout_platform_margin_rules  PayoutPlatformMarginRule[]
   impound_payment_ledgers       ImpoundPaymentLedger[]
   yard_payout_profiles         YardPayoutProfile[]
   yard_payout_profile_shares    YardPayoutProfileShare[]
@@ -219,6 +220,7 @@ model Tenant {
   historical_links                          HistoricalLink[]
   legacy_retention_orders                   LegacyRetentionOrder[]
   legacy_import_batches                     LegacyImportBatch[]
+  legacy_cutover_events                     LegacyCutoverEvent[]
   legacy_import_issues                      LegacyImportIssue[]
   legacy_import_tenant_lease                LegacyImportTenantLease?
   legacy_media_uploads                      LegacyMediaUpload[]
@@ -5152,6 +5154,30 @@ model PayoutRule {
   @@map("payout_rules")
 }
 
+// B-LEG-M05-02a — uma versão por organização, com vigência [effective_from, effective_to).
+model PayoutPlatformMarginRule {
+  tenant_id            String    @db.Uuid
+  id                   String    @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  version              Int
+  percentage           Decimal   @db.Decimal(9, 6)
+  status               String    @default("DRAFT")
+  effective_from       DateTime  @db.Timestamptz(6)
+  effective_to         DateTime? @db.Timestamptz(6)
+  reason               String
+  contract_approved_at DateTime? @db.Timestamptz(6)
+  contract_approved_by String?   @db.Uuid
+  created_by           String    @db.Uuid
+  updated_by           String    @db.Uuid
+  created_at           DateTime  @default(now()) @db.Timestamptz(6)
+  updated_at           DateTime  @default(now()) @updatedAt @db.Timestamptz(6)
+  tenant               Tenant    @relation(fields: [tenant_id], references: [id], onDelete: Restrict, map: "payout_platform_margin_rules_tenant_id_fkey")
+
+  @@id([tenant_id, id], map: "payout_platform_margin_rules_pkey")
+  @@unique([tenant_id, version], map: "payout_platform_margin_rules_tenant_version_key")
+  @@index([tenant_id, status, effective_from], map: "payout_platform_margin_rules_tenant_status_from_idx")
+  @@map("payout_platform_margin_rules")
+}
+
 // B-LEG-M05-05 F2 — Perfil de repasse do pátio: a versão publicada (ACTIVE) é imutável e a soma das
 // partes é conferida no COMMIT (gatilho de restrição deferido). PLATFORM_ACCOUNT exige soma exata de
 // 100.000000; CARD_MACHINE_MANUAL exige zero partes. `version` começa em 0 no DRAFT e só ACTIVE
@@ -5760,7 +5786,27 @@ model ExternalLookupCall {
   @@map("external_lookup_calls")
 }
 
+model FiscalCteTransportConfirmation {
+  id                   String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id            String   @db.Uuid
+  process_id           String   @db.Uuid
+  version              Int
+  confirmed_by_user_id String   @db.Uuid
+  confirmed_at         DateTime @db.Timestamptz(6)
+  origin_city          String
+  origin_uf            String
+  origin_ibge          String
+  destination_city     String
+  destination_uf       String
+  destination_ibge     String
+  process              ImpoundProcess @relation(fields: [tenant_id, process_id], references: [tenant_id, id], onDelete: Restrict, onUpdate: Restrict, map: "fiscal_cte_transport_confirmations_process_fkey")
+
+  @@unique([tenant_id, process_id, version], map: "fiscal_cte_transport_confirmations_process_version_key")
+  @@map("fiscal_cte_transport_confirmations")
+}
+
 model ImpoundProcess {
+  fiscal_cte_transport_confirmations FiscalCteTransportConfirmation[]
   reception_document_confirmation ReceptionDocumentConfirmation?
   legacy_inspection_confirmation LegacyInspectionConfirmation?
   auction_same_person_exceptions AuctionSamePersonException[]
@@ -7202,6 +7248,16 @@ model ImpoundPaymentRef {
   watch                       String    @default("open")
   next_check_at               DateTime? @db.Timestamptz(6)
   watch_until                 DateTime? @db.Timestamptz(6)
+  recovery_attempts           Int       @default(0)
+  recovery_claim_token        String?   @db.Uuid
+  recovery_claim_until        DateTime? @db.Timestamptz(6)
+  recovery_cursor             String?
+  recovery_scan_target        String?
+  recovery_scan_from          DateTime? @db.Timestamptz(6)
+  recovery_scan_through       DateTime? @db.Timestamptz(6)
+  recovery_rearmed_at          DateTime? @db.Timestamptz(6)
+  recovery_closed_at           DateTime? @db.Timestamptz(6)
+  recovery_review_reason       String?
   refund_requested_at         DateTime? @db.Timestamptz(6)
   created_at                  DateTime  @default(now()) @db.Timestamptz(6)
   updated_at                  DateTime  @default(now()) @updatedAt @db.Timestamptz(6)
@@ -8630,6 +8686,7 @@ model BillingWebhookEvent {
   received_at           DateTime @default(now()) @db.Timestamptz(6)
   body_digest           String // SHA-256 hex; o corpo NUNCA é guardado
   signature_ok          Boolean
+  provenance            String   @default("webhook") // webhook | stripe_api (CHECK)
   external_resource_id  String?
   external_reference    String?
   status                String   @default("received") // received | processed | ignored | rejected | stale (CHECK)
@@ -9088,11 +9145,67 @@ model LegacyImportBatch {
   reconciliation_results LegacyReconciliationResult[]
   tenant_lease           LegacyImportTenantLease?
   media_uploads          LegacyMediaUpload[]
+  cutover_events         LegacyCutoverEvent[]
+  cutover_state          LegacyCutoverState?
 
   @@unique([tenant_id, id])
   @@index([tenant_id, state, created_at])
   @@index([tenant_id, source_snapshot, extractor_version, transformer_version, dictionary_version], map: "legacy_import_batches_tenant_id_snapshot_versions_idx")
   @@map("legacy_import_batches")
+}
+
+// Ledger append-only: a fase do corte e independente do estado da carga.
+model LegacyCutoverEvent {
+  id                 String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id          String   @db.Uuid
+  import_batch_id    String   @db.Uuid
+  rollback_id        String   @db.Uuid
+  sequence_no        Int
+  phase              String
+  event_type         String
+  event_ref          String
+  client_action_id   String
+  source_occurred_at DateTime @db.Timestamptz(6)
+  actor_user_id      String   @db.Uuid
+  reason_code        String
+  reason_note        String?
+  metadata           Json     @default("{}")
+  previous_hash      String?
+  integrity_sha256   String
+  created_at         DateTime @default(now()) @db.Timestamptz(6)
+
+  tenant       Tenant            @relation(fields: [tenant_id], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "legacy_cutover_events_tenant_fkey")
+  import_batch LegacyImportBatch @relation(fields: [tenant_id, import_batch_id], references: [tenant_id, id], onDelete: Restrict, onUpdate: Restrict, map: "legacy_cutover_events_batch_fkey")
+
+  @@unique([tenant_id, id])
+  @@unique([tenant_id, rollback_id, sequence_no], map: "legacy_cutover_events_rollback_seq_key")
+  @@unique([tenant_id, rollback_id, client_action_id], map: "legacy_cutover_events_rollback_action_key")
+  @@index([tenant_id, import_batch_id, rollback_id], map: "legacy_cutover_events_batch_rollback_idx")
+  @@index([tenant_id, event_type, source_occurred_at], map: "legacy_cutover_events_type_date_idx")
+  @@index([tenant_id, phase, source_occurred_at], map: "legacy_cutover_events_phase_date_idx")
+  @@map("legacy_cutover_events")
+}
+
+// Estado durável do corte por lote. A migração mantém a unicidade parcial de is_current por tenant.
+model LegacyCutoverState {
+  tenant_id              String  @db.Uuid
+  import_batch_id        String  @db.Uuid
+  batch_ref              String
+  snapshot_sha256        String
+  manifest_sha256        String
+  approved_head          String
+  contract_version       String
+  transformer_version    String
+  phase                  String  @default("BEFORE_OPEN")
+  is_current             Boolean @default(false)
+  // Conserva o valor exato da evidência congelada para validação do ISO UTC pelo serviço.
+  t0                     String?
+  rehearsal_measurement  Json?
+
+  import_batch LegacyImportBatch @relation(fields: [tenant_id, import_batch_id], references: [tenant_id, id], onDelete: Restrict, onUpdate: Restrict, map: "legacy_cutover_states_batch_fkey")
+
+  @@id([tenant_id, import_batch_id], map: "legacy_cutover_states_pkey")
+  @@map("legacy_cutover_states")
 }
 
 // B-GRV-IDEMPOTENCIA D1 — lease tenant-scoped da importação: no máximo UMA carga em execução por

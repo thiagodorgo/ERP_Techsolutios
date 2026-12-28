@@ -43,6 +43,13 @@ export type ImpoundPaymentApiContext = {
   readonly permissions?: string[];
 };
 
+export type CreateImpoundPaymentInput = {
+  readonly payerName: string;
+  readonly payerDocument: string;
+  readonly method: "pix" | "credit_card";
+  readonly clientActionId: string;
+};
+
 export type ImpoundPaymentReadError = {
   readonly title: string;
   readonly message: string;

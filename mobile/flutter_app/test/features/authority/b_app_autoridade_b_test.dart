@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:erp_techsolutions_mobile/core/evidence/evidence_blob_store.dart';
 import 'package:erp_techsolutions_mobile/core/network/connectivity_repository.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_models.dart';
 import 'package:erp_techsolutions_mobile/core/theme/theme_mode_notifier.dart';
@@ -90,7 +91,10 @@ class _Servidor extends AuthorityRepository {
   }
 
   @override
-  Future<List<AuthorityRequestItem>> myRequests(String token) async {
+  Future<List<AuthorityRequestItem>> myRequests(
+    String token, {
+    bool Function()? stillCurrent,
+  }) async {
     if (falha != null) throw AuthoritySendError(falha!);
     return List.of(itens[token] ?? const []);
   }
@@ -144,7 +148,11 @@ void main() {
   test('G4 capacidade ausente preserva fila e retorno envia', () async {
     final servidor = _Servidor()..falha = AuthoritySendFailure.rejected;
     final store = InMemoryAuthorityRemovalStore();
-    final action = await AuthorityRemovalQueue(store).enqueue('a', _pedido);
+    final queue = AuthorityRemovalQueue(
+      store,
+      blobStore: InMemoryEvidenceBlobStore(),
+    );
+    final action = await queue.enqueue('a', _pedido);
     final c = ProviderContainer(
       overrides: [
         authorityAuthStateProvider.overrideWith(
@@ -157,7 +165,7 @@ void main() {
     addTearDown(c.dispose);
     var controller = await _liga(c);
     await controller.sync();
-    var actions = await AuthorityRemovalQueue(store).actionsOf('a');
+    var actions = await queue.actionsOf('a');
     expect(servidor.envios, isEmpty);
     expect(actions.single.clientActionId, action.clientActionId);
     expect(actions.single.status, SyncStatus.pending);
@@ -169,7 +177,7 @@ void main() {
     await _assenta();
     controller = c.read(authorityRemovalsProvider.notifier);
     await controller.sync();
-    actions = await AuthorityRemovalQueue(store).actionsOf('a');
+    actions = await queue.actionsOf('a');
     expect(servidor.envios, hasLength(1));
     expect(
       servidor.envios.single.body['client_action_id'],
@@ -225,7 +233,10 @@ void main() {
 
   test('dois envios ao mesmo tempo mandam uma vez só', () async {
     final servidor = _Servidor();
-    final fila = AuthorityRemovalQueue(InMemoryAuthorityRemovalStore());
+    final fila = AuthorityRemovalQueue(
+      InMemoryAuthorityRemovalStore(),
+      blobStore: InMemoryEvidenceBlobStore(),
+    );
     await fila.enqueue('a', _pedido);
     Future<AuthorityRemovalReceipt> envia(Map<String, Object?> body) async {
       await _assenta();
@@ -245,8 +256,10 @@ void main() {
     FileAuthorityRemovalStore abre() =>
         FileAuthorityRemovalStore(directory: () async => pasta);
 
-    final antes = await AuthorityRemovalQueue(abre()).enqueue('a', _pedido);
-    final depois = await AuthorityRemovalQueue(abre()).actionsOf('a');
+    AuthorityRemovalQueue fila() =>
+        AuthorityRemovalQueue(abre(), blobStore: InMemoryEvidenceBlobStore());
+    final antes = await fila().enqueue('a', _pedido);
+    final depois = await fila().actionsOf('a');
     expect(depois.single.clientActionId, antes.clientActionId);
     expect(depois.single.payload, antes.payload);
     expect(depois.single.status, SyncStatus.pending);
@@ -260,6 +273,7 @@ void main() {
     ).writeAsStringSync('[{cortado');
     final fila = AuthorityRemovalQueue(
       FileAuthorityRemovalStore(directory: () async => pasta),
+      blobStore: InMemoryEvidenceBlobStore(),
     );
     await fila.enqueue('a', _pedido);
     expect(
@@ -321,7 +335,10 @@ void main() {
 
   test('sair apaga o retrato de leitura e mantém a fila', () async {
     final store = InMemoryAuthorityRemovalStore();
-    await AuthorityRemovalQueue(store).enqueue('a', _pedido);
+    await AuthorityRemovalQueue(
+      store,
+      blobStore: InMemoryEvidenceBlobStore(),
+    ).enqueue('a', _pedido);
     await store.writeSnapshot(
       'a',
       AuthoritySnapshot(updatedAt: DateTime.now(), items: const []),

@@ -624,7 +624,7 @@ async function createWorld(label: string) {
   const newBatch = async () => {
     const created = await db.legacyImportBatch.create({ data: {
       tenant_id: tenantId, source_snapshot: suffix, extractor_version: "v1", transformer_version: "v1", dictionary_version: "v1", scope: "archive",
-      source_organization_map_version: "mapa-v1",
+      source_organization_map_version: "mapa-v1", operator_id: org.userId,
     } });
     return { id: created.id };
   };

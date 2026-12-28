@@ -1,10 +1,10 @@
 import { Router, type Request, type Response } from "express";
 
-import { OwnerPortalController, type ControllerResult, type OwnerPortalServiceResolver } from "./owner-portal.controller.js";
+import { OwnerPortalController, PORTAL_ERROR_BODY, type ControllerResult, type OwnerPortalServiceResolver } from "./owner-portal.controller.js";
 import { createDefaultOwnerPortalService } from "./owner-portal.runtime.js";
 
 // Ω5P PR-16 — router do owner-portal, montado em /portal/v1/owner pelo portal-app (D-Ω5P-PORTAL-01). NUNCA sob
-// /api/v1, NUNCA com attachAuthenticatedActor. Só 2 rotas: PoW + consulta. Erro inesperado → 500 GENÉRICO (nunca
+// /api/v1, NUNCA com attachAuthenticatedActor. Erro inesperado → 500 GENÉRICO (nunca
 // vaza stack/PII). Wrapper de erro LOCAL (não importa o middleware do core → isolamento).
 export function createOwnerPortalRouter(
   resolveService: OwnerPortalServiceResolver = createDefaultOwnerPortalService,
@@ -38,6 +38,11 @@ export function createOwnerPortalRouter(
     handle((request) => controller.releaseRequest(request)),
   );
 
+  router.post(
+    "/payer",
+    handle((request) => controller.payer(request)),
+  );
+
   return router;
 }
 
@@ -56,7 +61,7 @@ function handle(
         response.status(result.status).json(result.body);
       })
       .catch(() => {
-        response.status(500).json({ error: { code: "PORTAL_ERROR", message: "Não foi possível processar a solicitação." } });
+        response.status(500).json(PORTAL_ERROR_BODY);
       });
   };
 }

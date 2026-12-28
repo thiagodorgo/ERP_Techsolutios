@@ -87,6 +87,17 @@ test("DenseTable misto: linha estática não recebe foco, eventos, chevron ou de
   assert.doesNotMatch(html, /Detalhe sistema/);
 });
 
+/** Árvore devolvida pela linha dentro de uma renderização de verdade: ela usa hooks e não pode ser chamada como função solta. */
+function renderedTree(props: Parameters<typeof DenseExpandableRow>[0]): ReactNode {
+  let tree: ReactNode = null;
+  function Probe() {
+    tree = DenseExpandableRow(props);
+    return null;
+  }
+  renderToStaticMarkup(<Probe />);
+  return tree;
+}
+
 /** Acha o <tr> da linha na árvore devolvida pelo componente (sem DOM) e devolve as props dele. */
 function rowProps(element: ReactNode): Record<string, unknown> {
   const found: Record<string, unknown>[] = [];
@@ -110,7 +121,7 @@ function keyEvent(key: string) {
 test("DenseExpandableRow: Enter e Espaço alternam (e impedem a rolagem); Escape fecha só a linha aberta; clique alterna", () => {
   const calls: string[] = [];
   const render = (expanded: boolean) =>
-    rowProps(DenseExpandableRow({ rowKey: "a", expanded, colSpan: 3, onToggle: () => calls.push(expanded ? "fechar" : "abrir"), cells: [{ key: "x", content: "x" }, { key: "y", content: "y" }], detail: "d" }));
+    rowProps(renderedTree({ rowKey: "a", expanded, colSpan: 3, onToggle: () => calls.push(expanded ? "fechar" : "abrir"), cells: [{ key: "x", content: "x" }, { key: "y", content: "y" }], detail: "d" }));
 
   const closed = render(false);
   for (const key of ["Enter", " "]) {

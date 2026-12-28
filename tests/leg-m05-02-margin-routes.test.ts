@@ -183,3 +183,54 @@ test("T-06 · ativação exige confirmação contratual booleana explícita", as
   assert.equal(payload.data.contract_approved_at, approvedAt.toISOString());
   assert.deepEqual(calls, [["activate", { organizationId, ruleId, actorId, contractConfirmed: true }]]);
 });
+
+
+test("T-06 · composição do GET devolve só a versão vigente da organização da rota", async () => {
+  const { createPayoutPlatformMarginReader } = await import(
+    "../src/modules/payouts/payout-platform-margin.service.js"
+  );
+  const asOf = new Date("2027-01-01T12:00:00Z");
+  const current = {
+    ...rule,
+    status: "ACTIVE" as const,
+    contractApprovedAt: new Date("2026-12-31T00:00:00Z"),
+    effectiveTo: new Date("2027-02-01T00:00:00Z"),
+  };
+  const next = {
+    ...current,
+    id: "00000000-0000-4000-8000-000000000004",
+    version: 2,
+    effectiveFrom: current.effectiveTo,
+    effectiveTo: null,
+  };
+  const reader = createPayoutPlatformMarginReader(async (id) => {
+    calls.push(["repository", id]);
+    return id === organizationId ? [current, next] : [];
+  }, () => asOf);
+  const originalUrl = baseUrl;
+  const app = express();
+  app.use(mountPath, createPayoutPlatformMarginRouter({
+    createDraft: service.createDraft,
+    activate: service.activate,
+  }, reader));
+  const listener = await new Promise<Server>((resolve, reject) => {
+    const instance = app.listen(0, "127.0.0.1", () => resolve(instance));
+    instance.once("error", reject);
+  });
+  try {
+    baseUrl = `http://127.0.0.1:${(listener.address() as AddressInfo).port}${mountPath}`;
+    const selected = await request(rulesPath, read);
+    assert.equal(selected.status, 200);
+    assert.deepEqual(selected.payload.data.map((entry: { version: number }) => entry.version), [1]);
+    const otherOrganization = "00000000-0000-4000-8000-000000000003";
+    const empty = await request(`/organizations/${otherOrganization}/payout-margin-rules`, read);
+    assert.equal(empty.status, 200);
+    assert.deepEqual(empty.payload.data, []);
+    assert.deepEqual(calls, [["repository", organizationId], ["repository", otherOrganization]]);
+  } finally {
+    baseUrl = originalUrl;
+    await new Promise<void>((resolve, reject) => {
+      listener.close((error) => error ? reject(error) : resolve());
+    });
+  }
+});

@@ -328,7 +328,7 @@ test("T-01: dois encargos positivos elegíveis geram duas notas ligadas ao proce
   await seedActiveFiscalConfiguration(cteTenant, cteContext.yardId, { isCte: true });
   await seedPartyRole(cteTenant, cteContext.processId, "OWNER");
   const cteService = makeService(stub);
-  await expectReason(cteService.issue(actor(cteTenant), { processId: cteContext.processId, chargeId: cteContext.chargeIds[0]! }, { recipientRole: "OWNER", client_action_id: `ca-${randomUUID()}` }), "cte_document_not_supported");
+  await expectReason(cteService.issue(actor(cteTenant), { processId: cteContext.processId, chargeId: cteContext.chargeIds[0]! }, { recipientRole: "OWNER", client_action_id: `ca-${randomUUID()}` }), "cte_route_confirmation_required");
   const cteRun = await cteService.dispatchNextPending(cteTenant);
   assert.equal(cteRun.outcome, "idle");
   assert.equal(stub.requests.length, 2, "zero/CT-e nunca chegam ao duble");

@@ -135,7 +135,7 @@ test("T-02b mes do edital segue o vencimento e nao a emissao", async () => {
 
 test("T-02c edital inclui exigiveis e emitidas e exclui dispensadas e falhas", async () => {
   const rows = await repository.list({ tenantId: tenantIds.manaus, month: "2026-10" });
-  assert.deepEqual(rows.map(({ occurrenceNumber }) => occurrenceNumber).sort(), ["Emitida", "Exigível"]);
+  assert.deepEqual(rows.map(({ occurrenceNumber }) => occurrenceNumber).sort(), ["Emitida", "Exigível", "Microssegundo anterior"]);
 });
 
 test("T-06 cada organização recebe sua própria ocorrência para a mesma placa no mês", async () => {

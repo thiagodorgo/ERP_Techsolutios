@@ -586,6 +586,7 @@ function repairTermPayload(presentation: RepairPresentationDocumentSubject): Doc
   return assertSafeDocumentPayload({
     dueAt: presentation.dueAt.toISOString(),
     presentedAt: presentation.presentedAt?.toISOString() ?? null,
+    ...(presentation.historicalActs?.length ? { historicalActs: presentation.historicalActs } : {}),
     // De qual obrigação, e de qual versão dela, este retrato saiu. Não vai para o papel.
     ...(presentation.id ? { sourceAct: { kind: "REPAIR_PRESENTATION", id: presentation.id, version: presentation.version } } : {}),
   });

@@ -1,6 +1,6 @@
 import { FilePlus2, Printer, X } from "lucide-react";
 import type { CSSProperties } from "react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { Alert, Button, Select, Skeleton } from "../../../../../components/ui";
 import { fetchBranchLogoObjectUrl } from "../../../../registry/branches/branches.service";
@@ -11,6 +11,7 @@ import type { ExitDocumentIssue, ExitDocumentPayload, ExitDocumentPrintRecord, E
 import { formatDateTime } from "../../processes.adapter";
 import { useExitDocumentLoad } from "../../useExitDocuments";
 import { AutorizacaoTransporteDocument } from "./AutorizacaoTransporteDocument";
+import { TransporterChoiceDialog } from "./TransporterChoiceDialog";
 import { TermoCondutorDocument } from "./TermoCondutorDocument";
 import { TermoOficinaDocument } from "./TermoOficinaDocument";
 
@@ -73,22 +74,31 @@ export function ExitDocumentSheet({ payload, logoUrl }: { readonly payload: Exit
   return <TermoOficinaDocument payload={payload} logoUrl={logoUrl} />;
 }
 
-export function ExitDocumentPrint({
-  processId,
-  documentType,
-  context,
-  onClose,
-  onPrinted,
-}: {
+type ExitDocumentPrintProps = {
   readonly processId: string;
   readonly documentType: ExitDocumentType;
+  readonly canVersionTransport: boolean;
   readonly context: ExitDocumentsApiContext | undefined;
   readonly onClose: () => void;
   /** Chamado depois do registro e da impressão (o painel relê a lista). */
   readonly onPrinted?: (record: ExitDocumentPrintRecord) => void;
-}) {
-  const { load, retry } = useExitDocumentLoad(context, processId, documentType);
-  const versioned = isVersionedExitDocument(documentType);
+};
+
+/** Outra organização, outro processo ou outro documento é outra folha: nada do anterior fica, e a resposta atrasada é descartada. */
+export function ExitDocumentPrint(props: ExitDocumentPrintProps) {
+  return <ExitDocumentPrintShell key={`${props.context?.tenantId ?? ""}:${props.processId}:${props.documentType}`} {...props} />;
+}
+
+function ExitDocumentPrintShell({
+  processId,
+  documentType,
+  canVersionTransport,
+  context,
+  onClose,
+  onPrinted,
+}: ExitDocumentPrintProps) {
+  const versioned = documentType !== "TRANSPORT_AUTHORIZATION" || canVersionTransport;
+  const { load, retry } = useExitDocumentLoad(context, processId, documentType, versioned);
   const [returned, setReturned] = useState<readonly ExitDocumentIssue[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [pendingPrint, setPendingPrint] = useState<ExitDocumentPrintRecord | null>(null);
@@ -99,30 +109,37 @@ export function ExitDocumentPrint({
     ...loadedIssues.map((issue) => returned.find((item) => item.documentId === issue.documentId) ?? issue),
   ];
   const current = issues.find((issue) => issue.documentId === selectedId) ?? issues[0] ?? null;
-  const payload = load.status === "ready" ? (current?.payload ?? load.payload) : null;
+  const payload = load.status === "ready" ? (current ?? load).payload : null;
   const logo = useDecodedLogo(context, payload ? logoSource(payload) : null, loadLogo);
   const [registering, setRegistering] = useState(false);
   const [registerError, setRegisterError] = useState<string | null>(null);
+  const [choosing, setChoosing] = useState(false);
+  const [choiceError, setChoiceError] = useState<string | null>(null);
+  // Trava síncrona: dois cliques antes do redesenho não emitem duas vezes.
+  const busy = useRef(false);
   const logoSettled = logo.status !== "loading";
-  const printReady = payload !== null && logoSettled && !registering && pendingPrint === null;
+  const printReady = load.status === "ready" && (current !== null || payload !== null) && logoSettled && !registering && pendingPrint === null;
   const label = EXIT_DOCUMENT_LABELS[documentType];
 
   // O retrato devolvido já está na folha e o logo dele está decidido: só agora o papel sai.
   useEffect(() => {
-    if (!pendingPrint || !logoSettled) return;
+    if (!pendingPrint || !payload || !logoSettled) return;
     setPendingPrint(null);
+    busy.current = false;
     window.print();
     onPrinted?.(pendingPrint);
-  }, [pendingPrint, logoSettled, onPrinted]);
+  }, [pendingPrint, payload, logoSettled, onPrinted]);
 
-  async function handlePrint(reissue = false) {
-    if (!context) return;
+  async function handlePrint(reissue = false, partyId?: string) {
+    if (!context || !printReady || busy.current) return;
+    busy.current = true;
     setRegisterError(null);
+    setChoiceError(null);
     setRegistering(true);
     let record: ExitDocumentPrintRecord;
     try {
-      if (isVersionedExitDocument(documentType)) {
-        const issued = await issueAndPrintExitDocument(context, processId, documentType, reissue ? undefined : current?.documentId);
+      if (versioned) {
+        const issued = await issueAndPrintExitDocument(context, processId, documentType, reissue ? undefined : current?.documentId, partyId);
         setReturned((list) => [issued.issue, ...list.filter((issue) => issue.documentId !== issued.issue.documentId)]);
         setSelectedId(issued.issue.documentId);
         record = issued.record;
@@ -130,13 +147,32 @@ export function ExitDocumentPrint({
         record = await registerPrint(context, processId, documentType);
       }
     } catch (error) {
+      busy.current = false;
       setRegistering(false);
-      setRegisterError(error instanceof ExitDocumentError ? error.message : "Não foi possível registrar a impressão. Tente de novo.");
+      const failure = error instanceof ExitDocumentError ? error : null;
+      // Mais de um transportador autorizado: não é falha, é a escolha que falta.
+      if (failure?.reason === "transporter_choice_required" && partyId === undefined) {
+        setChoosing(true);
+        return;
+      }
+      const message = failure?.message ?? "Não foi possível registrar a impressão. Tente de novo.";
+      // Recusa da escolha fica na janela, para trocar; sem resposta, a janela fecha e a folha relê.
+      if (partyId !== undefined && failure && failure.status >= 400 && failure.status < 500) {
+        setChoiceError(
+          failure.reason === "transporter_not_authorized"
+            ? "O transportador escolhido não tem autorização de transporte dentro da validade. Escolha outro ou atualize o cadastro dele."
+            : message,
+        );
+        return;
+      }
+      setChoosing(false);
+      setRegisterError(message);
       // Sem resposta, a emissão pode ter sido guardada: relê antes de oferecer outra.
       if (versioned && !(error instanceof ExitDocumentError && error.status >= 400 && error.status < 500)) retry();
       return;
     }
     setRegistering(false);
+    setChoosing(false);
     setPendingPrint(record);
   }
 
@@ -236,6 +272,20 @@ export function ExitDocumentPrint({
           ) : null}
         </div>
       </section>
+      {choosing ? (
+        <TransporterChoiceDialog
+          context={context}
+          processId={processId}
+          sending={registering}
+          error={choiceError}
+          onPrint={(partyId) => void handlePrint(true, partyId)}
+          onClose={() => {
+            if (busy.current) return;
+            setChoosing(false);
+            setChoiceError(null);
+          }}
+        />
+      ) : null}
     </div>
   );
 }

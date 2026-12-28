@@ -1,5 +1,6 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
 
+import { forEachTenantRls, withTenantRls } from "../../../database/rls.js";
 import {
   mergeFee,
   type FeeBasis,
@@ -14,23 +15,34 @@ export class PrismaProviderReconciliationRepository implements ProviderReconcili
   constructor(private readonly prisma: PrismaClient) {}
 
   async list({ tenantId, status }: ProviderReconciliationFilters = {}): Promise<readonly ProviderReconciliation[]> {
-    const rows = await this.prisma.billingProviderReconciliation.findMany({
-      where: {
-        ...(tenantId === undefined ? {} : { tenant_id: tenantId }),
-        ...(status === undefined ? {} : { status }),
-      },
-      orderBy: [{ opened_at: "desc" }, { id: "asc" }],
-    });
-    return rows.map(mapRow);
+    const read = async (tx: Prisma.TransactionClient, organizationId: string) =>
+      (await tx.billingProviderReconciliation.findMany({
+        where: { tenant_id: organizationId, ...(status === undefined ? {} : { status }) },
+        orderBy: [{ opened_at: "desc" }, { id: "asc" }],
+      })).map(mapRow);
+
+    if (tenantId !== undefined) return withTenantRls(this.prisma, tenantId, (tx) => read(tx, tenantId));
+
+    const rows = await forEachTenantRls(this.prisma, await this.listConsoleTenantIds(), read);
+    return rows.sort((left, right) =>
+      right.openedAt.getTime() - left.openedAt.getTime() || left.id.localeCompare(right.id));
   }
 
   async get(id: string): Promise<ProviderReconciliation | null> {
-    const row = await this.prisma.billingProviderReconciliation.findUnique({ where: { id } });
-    return row ? mapRow(row) : null;
+    const [row] = await forEachTenantRls(this.prisma, await this.listConsoleTenantIds(), async (tx, tenantId) => {
+      const found = await tx.billingProviderReconciliation.findUnique({ where: { id, tenant_id: tenantId } });
+      return found ? [mapRow(found)] : [];
+    });
+    return row ?? null;
+  }
+
+  private async listConsoleTenantIds(): Promise<string[]> {
+    const tenants = await this.prisma.tenant.findMany({ select: { id: true }, orderBy: { id: "asc" } });
+    return tenants.map(({ id }) => id);
   }
 
   async openOrUpdate(input: OpenProviderReconciliation, now: Date): Promise<ProviderReconciliation> {
-    return retryOnSerializationFailure(() => this.prisma.$transaction(async (tx) => {
+    return retryOnSerializationFailure(() => withTenantRls(this.prisma, input.tenantId, async (tx) => {
       const locked = await tx.$queryRaw<Array<{ id: string; status: string; linked: boolean }>>`
         SELECT id, status, fee_basis IS NOT NULL AS linked FROM billing_provider_reconciliations
         WHERE ledger_id = ${input.ledgerId}::uuid AND tenant_id = ${input.tenantId}::uuid FOR UPDATE
@@ -60,15 +72,20 @@ export class PrismaProviderReconciliationRepository implements ProviderReconcili
   }
 
   async close(id: string, actorId: string, note: string, now: Date): Promise<ProviderReconciliation | null> {
-    return retryOnSerializationFailure(() => this.prisma.$transaction(async (tx) => {
+    const reconciliation = await this.get(id);
+    if (!reconciliation) return null;
+
+    const { tenantId } = reconciliation;
+    return retryOnSerializationFailure(() => withTenantRls(this.prisma, tenantId, async (tx) => {
       const locked = await tx.$queryRaw<Array<{ id: string; status: string }>>`
-        SELECT id, status FROM billing_provider_reconciliations WHERE id = ${id}::uuid FOR UPDATE
+        SELECT id, status FROM billing_provider_reconciliations
+        WHERE id = ${id}::uuid AND tenant_id = ${tenantId}::uuid FOR UPDATE
       `;
       if (!locked[0]) return null;
       if (locked[0].status !== "OPEN") throw Object.assign(new Error("The reconciliation is already closed."), { code: "reconciliation_already_closed" });
       await tx.billingProviderReconciliationDecision.create({ data: { reconciliation_id: id, actor_id: actorId, note, decided_at: now } });
       return mapRow(await tx.billingProviderReconciliation.update({
-        where: { id },
+        where: { id, tenant_id: tenantId },
         data: { status: "CLOSED", closed_at: now, decided_by: actorId, decision_note: note },
       }));
     }, { isolationLevel: "Serializable" }));

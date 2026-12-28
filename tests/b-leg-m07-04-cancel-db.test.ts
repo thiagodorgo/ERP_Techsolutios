@@ -62,7 +62,7 @@ if (!connectionString) {
           VALUES (${tenant.id}::uuid, 'TENANT', '12345678000190', '3550308',
             'secret://fiscal/test', 'ACTIVE', ${user!.id}::uuid, now(), ${user!.id}::uuid) RETURNING id`;
         const documentIds: string[] = [];
-        for (let index = 0; index < 8; index++) {
+        for (let index = 0; index < 10; index++) {
           const targetProcessId = index === 0 ? process!.id : (await tx.$queryRaw<Array<{ id: string }>>`
             INSERT INTO impound_processes (tenant_id, profile_id, origin_authority, vehicle_unidentified,
               unidentified_reason, status, entered_at, yard_id, removal_document_number, custody_seq_head)
@@ -78,12 +78,12 @@ if (!connectionString) {
             INSERT INTO fiscal_documents (id, tenant_id, process_id, charge_id, yard_id, document_type,
               status, number, confirmed_at, total_amount, currency, recipient_role, recipient_snapshot,
               classification_id, tax_rule_id, issuer_setting_id, service_snapshot, actor_id, client_action_id,
-              payload_digest, dispatch_state, external_id, created_by, updated_by)
+              payload_digest, dispatch_state, external_id, created_by, updated_by, provider_code)
             VALUES (${documentId}::uuid, ${tenant.id}::uuid, ${targetProcessId}::uuid, ${charge!.id}::uuid,
               ${yard!.id}::uuid, 'NFSE', ${fiscalStatus}, ${`NF-${index}`}, now(), 150, 'BRL', 'OWNER', '{}'::jsonb,
               ${classification!.id}::uuid, ${tax!.id}::uuid, ${setting!.id}::uuid, '{}'::jsonb,
               ${user!.id}::uuid, ${`cancel-${suffix}-${index}`}, repeat('a',64), 'DONE', ${`ext-${index}`},
-              ${user!.id}::uuid, ${user!.id}::uuid)`;
+              ${user!.id}::uuid, ${user!.id}::uuid, ${index === 9 ? "NATIONAL" : null})`;
           documentIds.push(documentId);
         }
         return { userId: user!.id, otherUserId: otherUser!.id, settingId: setting!.id, documentIds };
@@ -367,6 +367,50 @@ if (!connectionString) {
         const stored = await repository.findById(tenant.id, ids.documentIds[4]!);
         assert.equal(stored?.status, "CANCELLING");
         assert.equal(stored.cancelReason, "Motivo estável");
+      });
+
+      await t.test("T-NAC-05 [CA-05] PostgreSQL filtra NATIONAL antes do lease e conserva a geração", async () => {
+        const requestedAt = new Date("2026-12-28T12:00:00Z");
+        const now = new Date(requestedAt.getTime() + 60_000);
+        const reserve = (documentId: string, leaseMs: number) => actions.reserveAction({
+          tenantId: tenant.id, actorId: ids.userId, documentId, clientActionId: randomUUID(),
+          action: "cancel", reason: "Motivo da conciliação", now: requestedAt, leaseMs,
+        });
+        const legacy = await reserve(ids.documentIds[8]!, 15_000);
+        const national = await reserve(ids.documentIds[9]!, 30_000);
+
+        const claimed = await actions.claimNextStalledCancel(tenant.id, now, 30_000, "NATIONAL");
+        assert.ok(claimed);
+        assert.equal(claimed.document.id, national.document.id);
+        assert.equal(claimed.action.id, national.action.id);
+        assert.equal(claimed.action.generation, national.action.generation + 1);
+        assert.equal(claimed.document.cancelGeneration, claimed.action.generation);
+        assert.equal(claimed.document.cancelDispatchState, "SENT");
+        assert.deepEqual(claimed.document.cancelLeaseUntil, new Date(now.getTime() + 30_000));
+        assert.deepEqual(await repository.findById(tenant.id, legacy.document.id), legacy.document);
+        const untouched = await withTenantRls(role!.client, tenant.id, (tx) => tx.fiscalDocumentAction.findFirst({
+          where: { tenant_id: tenant.id, id: legacy.action.id },
+        }));
+        assert.equal(untouched?.generation, legacy.action.generation);
+        assert.equal(untouched?.state, "PENDING");
+
+        const completed = await actions.completeAction({
+          tenantId: tenant.id, actionId: claimed.action.id, generation: claimed.action.generation,
+          outcome: "accepted", now,
+        });
+        assert.equal(completed?.id, national.document.id);
+        assert.equal(completed.status, "CANCELLING");
+        assert.equal(completed.cancelDispatchState, "DONE");
+        assert.equal(completed.cancelLeaseUntil, null);
+        const updated = await withTenantRls(role!.client, tenant.id, (tx) => tx.fiscalDocumentAction.findFirst({
+          where: { tenant_id: tenant.id, id: national.action.id },
+        }));
+        assert.equal(updated?.state, "COMPLETED");
+        assert.equal(updated?.generation, claimed.action.generation);
+
+        const general = await actions.claimNextStalledCancel(tenant.id, now, 30_000);
+        assert.equal(general?.document.id, legacy.document.id);
+        assert.equal(general?.action.generation, legacy.action.generation + 1);
       });
 
       await t.test("T-05 archive -db: documento e evento na mesma transação, replay sem duplicar", async () => {

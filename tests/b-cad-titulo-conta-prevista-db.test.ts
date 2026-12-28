@@ -81,7 +81,7 @@ if (!connectionString) {
         tx.user.create({ data: { ...where, name: "Tesouraria", email: `${mark}@example.invalid` } }),
       );
       const role = await db.role.create({
-        data: { ...where, key: "finance", name: "Financeiro", scope: "tenant" },
+        data: { tenant_id: tenant.id, key: "finance", name: "Financeiro", scope: "tenant" },
       });
       roleIds.push(role.id);
       for (const key of ["financial_receivables:create", "customers:read", "customers:create"]) {

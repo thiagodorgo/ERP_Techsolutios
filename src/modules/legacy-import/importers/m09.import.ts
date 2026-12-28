@@ -12,7 +12,6 @@ import type { LegacyHistoricalRecordInput } from "../legacy-import.types.js";
 import type { LegacyImportIssueDraft } from "../legacy-import-issues.types.js";
 import { transformLegacyRow, type LegacySourceRow } from "../legacy-row.transformer.js";
 import { legacyIssueKeyRef } from "../legacy-import-issues.service.js";
-import { WORK_ORDER_TERMINAL_STATUSES } from "../../work-orders/work-order.validators.js";
 import {
   LEGACY_M09_KEY_COLUMNS,
   LEGACY_M09_TABLES,
@@ -482,8 +481,8 @@ export async function applyLegacyM09Foundation(input: ApplyLegacyM09FoundationIn
   }
 
   // O pátio do chamado: o padrão da unidade resolvida; se ela não tem, o da primeira unidade da MESMA credencial que tiver (só
-  // a UOP traz pátio do sistema antigo, e a credencial fica ligada ao órgão ou à delegacia quando há). Chamado aberto exige
-  // pátio ativo; o encerrado aceita um hoje desativado, porque é história.
+  // a UOP traz pátio do sistema antigo, e a credencial fica ligada ao órgão ou à delegacia quando há). A projeção exige
+  // pátio ativo para uma nova ordem.
   const unitRefsByAuthority = new Map(credentialPlan.credentials.map((credential) => [credential.sourceKey, credential.unitRefs]));
   const yardIdForCall = async (call: PlannedRemovalCall, authorityUnitId: string | null): Promise<string | null> => {
     let yard = authorityUnitId ? await input.target.resolveUnitYard(authorityUnitId) : null;
@@ -492,7 +491,7 @@ export async function applyLegacyM09Foundation(input: ApplyLegacyM09FoundationIn
       const unit = await input.target.resolveAuthorityUnit(ref.sourceTable, ref.sourceKey);
       yard = unit ? await input.target.resolveUnitYard(unit.id) : null;
     }
-    return yard && (yard.active || WORK_ORDER_TERMINAL_STATUSES.includes(call.status)) ? yard.id : null;
+    return yard?.active ? yard.id : null;
   };
 
   // 7) Chamados → WorkOrder (+ FieldDispatchEvent quando houver conta de motorista resolvida por id).
@@ -501,6 +500,8 @@ export async function applyLegacyM09Foundation(input: ApplyLegacyM09FoundationIn
     await hold("atendimento", item.sourceKey, `Chamado fora do domínio: ${item.reason}.`, item.reason === "date_impossible" ? "DATE_IMPOSSIBLE" : "AMBIGUOUS_OPEN_STATE", item.reason === "date_impossible" ? "review" : "blocking");
   }
   for (const call of callPlan.calls) {
+    // O original encerrado já foi preservado no acervo no passo 1.
+    if (call.status === "completed") continue;
     let authorityCredentialId: string | null = null;
     let authorityUnitId: string | null = null;
     if (call.authoritySourceKey) {

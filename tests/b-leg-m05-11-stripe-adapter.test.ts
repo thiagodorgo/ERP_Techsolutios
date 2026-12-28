@@ -227,7 +227,9 @@ test("T-957-02 reembolso valida centavos e BRL antes do POST", async () => {
         return { payment_intent: "pi_test", amount, status: "succeeded", charge: { id: "ch_test", amount_refunded: previous + amount } };
       },
     });
-  const withRefunded = (amountRefunded: unknown) => ({ ...PAID_INTENT, latest_charge: { id: "ch_test", amount_refunded: amountRefunded } });
+  const withRefunded = (amountRefunded: unknown) => ({
+    ...PAID_INTENT, latest_charge: { id: "ch_test", amount_refunded: amountRefunded, disputed: false },
+  });
 
   const refused: readonly (readonly [string, Record<string, unknown>, number | undefined])[] = [
     ["zero", withRefunded(0), 0],
@@ -296,13 +298,20 @@ test("T-957-02b parciais repetidos somados não passam do recebido", async (t) =
   assert.equal(stripe.posts.length, 6);
 });
 
+function searchLegacyCharges(page: unknown) {
+  return scripted({
+    listCheckoutSessions: () => ({ data: [], has_more: false }),
+    listChargesByExternalReference: () => page,
+  }).adapter.listChargesByExternalReference("opaque-ref");
+}
+
+const VALID_LEGACY_INTENT = {
+  id: "pi_ok", status: "succeeded", amount: 10_616, currency: "brl", created: 1_800_000_000,
+};
+
 test("T-957-03 busca rejeita valor inválido sem zero implícito", async () => {
-  const search = (page: unknown) =>
-    scripted({
-      listCheckoutSessions: () => ({ data: [], has_more: false }),
-      listChargesByExternalReference: () => page,
-    }).adapter.listChargesByExternalReference("opaque-ref");
-  const valid = { id: "pi_ok", status: "succeeded", amount: 10_616, created: 1_800_000_000 };
+  const search = searchLegacyCharges;
+  const valid = VALID_LEGACY_INTENT;
 
   for (const amount of [undefined, null, 0, -1, 10.5, Number.MAX_SAFE_INTEGER + 1, "10616"]) {
     const invalid = { ...valid, id: "pi_invalido", amount };
@@ -315,6 +324,38 @@ test("T-957-03 busca rejeita valor inválido sem zero implícito", async () => {
   assert.deepEqual(await search({ data: [valid], has_more: false }), [
     { chargeId: "pi_ok", status: stripeStatusToOurs("succeeded"), amountCents: 10_616, createdAt: "2027-01-15T08:00:00.000Z" },
   ]);
+});
+
+test("T-STRIPE-ID busca antiga exige identidade de PaymentIntent e BRL", async (t) => {
+  const valid = VALID_LEGACY_INTENT;
+  const cases = [
+    ["ID ausente", { ...valid, id: undefined }],
+    ["ID de outro recurso", { ...valid, id: "cs_outro" }],
+    ["moeda ausente", { ...valid, currency: undefined }],
+    ["moeda divergente", { ...valid, currency: "usd" }],
+  ] as const;
+
+  for (const [label, invalid] of cases) {
+    await t.test(label, async () => {
+      await assert.rejects(
+        searchLegacyCharges({ data: [valid, invalid], has_more: false }),
+        ProviderUnavailableError,
+        "página mista",
+      );
+      await assert.rejects(
+        searchLegacyCharges({ data: [invalid], has_more: false }),
+        ProviderUnavailableError,
+        "só o inválido",
+      );
+    });
+  }
+
+  await t.test("página vazia e PaymentIntent válido em BRL", async () => {
+    assert.deepEqual(await searchLegacyCharges({ data: [], has_more: false }), []);
+    assert.deepEqual(await searchLegacyCharges({ data: [valid], has_more: false }), [
+      { chargeId: "pi_ok", status: "paid", amountCents: 10_616, createdAt: "2027-01-15T08:00:00.000Z" },
+    ]);
+  });
 });
 
 test("T-10 tarifa da porta tem prioridade, preserva zero e ausência", async () => {
@@ -354,7 +395,7 @@ test("A-SERP-01 Checkout local: repetição, consulta, busca, expiração, aviso
   const intent = {
     ...PAID_INTENT,
     metadata: { external_reference: "patio:segunda" },
-    latest_charge: { id: "ch_test", amount_refunded: 0, balance_transaction: { fee: 31, currency: "brl" } },
+    latest_charge: { id: "ch_test", amount_refunded: 0, disputed: false, balance_transaction: { fee: 31, currency: "brl" } },
   };
   type FakeSession = {
     id: string;

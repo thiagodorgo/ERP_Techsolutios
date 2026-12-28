@@ -9,6 +9,7 @@ import {
 import { tenantContextMiddleware } from "../core-saas/middleware/tenant-context.middleware.js";
 import type { ICoreSaasService } from "../core-saas/services/core-saas-service.interface.js";
 import { handleAsyncRoute } from "../core-saas/routes/http.js";
+import { normalizeModuleKeys } from "../platform/platform-modules.service.js";
 import { getGovernedNavigationPaths, getMenuForCurrentUser, isNavigationScope } from "./navigation.service.js";
 import { composeEffectiveScreenPermissions, getAllowedScreenIds } from "./screen-access.registry.js";
 import type { NavigationScope } from "./navigation.types.js";
@@ -72,6 +73,7 @@ export function createNavigationRouter(
           groups: [...new Set(menu.map((item) => item.group))],
           // Ω-ACESSO — conjunto governado pelo registry, para o gating dinâmico do sidebar.
           governedPaths: getGovernedNavigationPaths(),
+          enabledModules: normalizeModuleKeys(enabledModules),
           allowedScreenIds: getAllowedScreenIds(permissions),
         },
       });

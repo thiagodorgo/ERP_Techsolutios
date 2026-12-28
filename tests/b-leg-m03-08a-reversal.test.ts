@@ -12,6 +12,7 @@ import express from "express";
 
 import { deriveCompetencia } from "../src/config/business-time.js";
 import { createChargeRouter } from "../src/modules/charging/charge.routes.js";
+import { setChargeScopeHooksForTests } from "../src/modules/charging/charge.process-access.js";
 import {
   createMemoryChargeService,
   getMemoryChargeRepositoryForTests,
@@ -37,7 +38,7 @@ import {
 } from "../src/modules/financial-titles/financial-title.service.js";
 import { resetFinancialUowRuntimeForTests } from "../src/modules/financial-uow/index.js";
 import { getMemoryFiscalDocumentRepositoryForTests } from "../src/modules/fiscal/fiscal-document.service.js";
-import { getMemoryImpoundRepositoryForTests, resetImpoundRuntimeForTests } from "../src/modules/impound/impound.service.js";
+import { getMemoryImpoundRepositoryForTests, ImpoundService, resetImpoundRuntimeForTests } from "../src/modules/impound/impound.service.js";
 import { getMemoryYardRepositoryForTests } from "../src/modules/yard/yard.service.js";
 import { placeProcessInTenantYard, setTenantYardAccountIfEmpty } from "./helpers/grv-patio-conta-fixture.js";
 
@@ -616,6 +617,73 @@ test("estorno de saída indevida devolve veículo à vaga e retoma cobrança", a
   assert.equal((await yard.findSpotById(w.tenantId, spot.id))?.currentProcessId, w.processId);
   assert.equal(await due(w), 10000);
   assert.equal(await reasonOf(reenter), "409 reentry_origin_not_exited");
+});
+
+test("vagas do estorno respeitam as duas chaves, o processo e o alcance de pátio", async (t) => {
+  const { w, receipt, impound, yard, spot } = await releasedForReversal();
+  const released = (await impound.findProcessById(w.tenantId, w.processId))!;
+  const otherYard = await yard.createYard({ tenantId: w.tenantId, name: "Outro pátio", address: "Rua Y, 1", timezone: "America/Sao_Paulo" });
+  const otherArea = await yard.createArea({ tenantId: w.tenantId, yardId: otherYard.id, kind: "BLOCK", name: "Pátio vizinho" });
+  await yard.createSpot({ tenantId: w.tenantId, areaId: otherArea.id, code: "FORA" });
+  const occupied = await yard.createSpot({ tenantId: w.tenantId, areaId: spot.areaId, code: "OCUPADA" });
+  await yard.allocate({ tenantId: w.tenantId, spotId: occupied.id, processId: randomUUID() });
+  const blocked = await yard.createSpot({ tenantId: w.tenantId, areaId: spot.areaId, code: "BLOQUEADA" });
+  await yard.updateSpot({ tenantId: w.tenantId, spotId: blocked.id, status: "BLOCKED" });
+
+  const otherActorId = randomUUID();
+  const scopedImpound = new ImpoundService(impound, undefined, {
+    async listByUserForTenant(userId) {
+      return [{ scope_type: "YARD", yard_id: userId === otherActorId ? otherYard.id : released.yardId }];
+    },
+  });
+  setChargeScopeHooksForTests({ processReader: (who, id) => scopedImpound.get(who, id) });
+  t.after(() => setChargeScopeHooksForTests());
+
+  const app = express();
+  app.use(express.json());
+  app.use("/api/v1", createChargeRouter());
+  const server = app.listen(0, "127.0.0.1");
+  t.after(() => new Promise<void>((resolve) => server.close(() => resolve())));
+  await new Promise<void>((resolve) => server.once("listening", resolve));
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/v1`;
+  const receiptPath = `/impound-processes/${w.processId}/settlement-receipt/${receipt.settlementId}`;
+  const headers = { "content-type": "application/json", "x-tenant-id": w.tenantId, "x-user-id": w.who.userId, "x-role": "legacy_yard_supervisor" };
+  const request = async (path: string, extraHeaders: Record<string, string> = {}, method = "GET") => {
+    const response = await fetch(`${base}${path}`, {
+      method, headers: { ...headers, ...extraHeaders },
+      body: method === "POST" ? JSON.stringify({ client_action_id: randomUUID(), reason: REASON }) : undefined,
+    });
+    const body: unknown = response.headers.get("content-type")?.includes("application/json")
+      ? await response.json()
+      : await response.text();
+    return { status: response.status, body };
+  };
+
+  await t.test("supervisor sem yard:read recebe só id e rótulo das vagas livres do pátio do processo", async () => {
+    const permissions = resolvePermissionsForRoles(["legacy_yard_supervisor"]);
+    assert.ok(permissions.includes(KEY) && permissions.includes(SCREEN));
+    assert.equal(permissions.includes("yard:read"), false);
+    // O parâmetro extra não muda o pátio selecionado pelo servidor.
+    const visible = await request(`${receiptPath}/reverse/spots?yardId=${otherYard.id}`);
+    assert.equal(visible.status, 200);
+    assert.deepEqual(visible.body, { data: [{ id: spot.id, label: spot.code }] });
+  });
+
+  await t.test("a ausência de qualquer uma das chaves devolve 403", async () => {
+    for (const permission of [KEY, SCREEN]) {
+      const denied = await request(`${receiptPath}/reverse/spots`, { "x-permissions": permission });
+      assert.equal(denied.status, 403, `apenas ${permission}`);
+    }
+  });
+
+  await t.test("outro pátio, outra organização e recibo inexistente devolvem o 404 do estorno", async () => {
+    const nonexistent = `/impound-processes/${w.processId}/settlement-receipt/${randomUUID()}/reverse`;
+    const expected = await request(nonexistent, {}, "POST");
+    assert.equal(expected.status, 404);
+    assert.deepEqual(await request(`${nonexistent}/spots`), expected);
+    assert.deepEqual(await request(`${receiptPath}/reverse/spots`, { "x-user-id": otherActorId }), expected);
+    assert.deepEqual(await request(`${receiptPath}/reverse/spots`, { "x-tenant-id": randomUUID() }), expected);
+  });
 });
 
 test("N9 memória: retorno aberto recusa o estorno integral; OUTSIDE continua permitido", async () => {

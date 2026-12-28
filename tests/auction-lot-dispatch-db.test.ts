@@ -16,10 +16,14 @@ import { AuctionLotDispatchService } from "../src/modules/auction/auction-lot-di
 import { issueLotLink } from "../src/modules/auction/auction-lot-link.js";
 import { FakeAuctionLotMailer } from "../src/modules/auction/auction-lot-mailer.js";
 import { createAuctionLotDispatchPrepareJobHandler, createAuctionLotDispatchSendJobHandler } from "../src/modules/auction/auction-lot-send.job.js";
+import { lotArtifactMetadata, lotArtifactStore } from "./helpers/auction-lot-artifact.fixture.js";
 import {
   cleanupIdentityFixture,
+  closeServer,
   createEphemeralRole,
   createOrgWithUser,
+  getBaseUrl,
+  requestJson,
   type OrgFixture,
 } from "./helpers/auth-identity-fixture.js";
 
@@ -375,9 +379,9 @@ test("SENT só depois do aceite; erro com orçamento segue PENDING e esgotamento
     const auctioneerId = await seedAuctioneer(admin, org.tenantId, org.userId, "Leiloeiro envio", "leiloeiro-send@test.invalid");
     const dispatchRows = await admin.$queryRawUnsafe<Array<{ id: string }>>(
       `INSERT INTO auction_lot_dispatches
-         (tenant_id,event_id,auctioneer_id,recipient_email,status,artifact_ref,created_by,updated_by)
-       VALUES ($1::uuid,$2::uuid,$3::uuid,'leiloeiro-send@test.invalid','READY','opaque/v1.zip',$4::uuid,$4::uuid)
-       RETURNING id`, org.tenantId, eventId, auctioneerId, org.userId,
+         (tenant_id,event_id,auctioneer_id,recipient_email,status,artifact_ref,created_by,updated_by,artifact_sha256,artifact_bytes)
+       VALUES ($1::uuid,$2::uuid,$3::uuid,'leiloeiro-send@test.invalid','READY','opaque/v1.zip',$4::uuid,$4::uuid,$5,$6)
+       RETURNING id`, org.tenantId, eventId, auctioneerId, org.userId, lotArtifactMetadata.artifact_sha256, lotArtifactMetadata.artifact_bytes,
     );
     const dispatchId = dispatchRows[0].id;
     const repository = new PrismaAuctionLotDispatchRepository(role.client);
@@ -400,7 +404,7 @@ test("SENT só depois do aceite; erro com orçamento segue PENDING e esgotamento
 
     const first = await createAttempt(repository, org.tenantId, org.userId, dispatchId, false);
     const successMailer = new FakeAuctionLotMailer();
-    await createAuctionLotDispatchSendJobHandler({ client: role.client, mailer: successMailer })(
+    await createAuctionLotDispatchSendJobHandler({ client: role.client, store: lotArtifactStore, mailer: successMailer })(
       { attempt_id: first.attemptId }, job(org.tenantId, first.attemptId),
     );
     assert.equal(successMailer.messages.length, 1);
@@ -409,7 +413,7 @@ test("SENT só depois do aceite; erro com orçamento segue PENDING e esgotamento
     const second = await createAttempt(repository, org.tenantId, org.userId, dispatchId, true);
     const failureMailer = new FakeAuctionLotMailer(new Error("smtp_rejected_550"));
     await assert.rejects(
-      () => createAuctionLotDispatchSendJobHandler({ client: role.client, mailer: failureMailer })(
+      () => createAuctionLotDispatchSendJobHandler({ client: role.client, store: lotArtifactStore, mailer: failureMailer })(
         { attempt_id: second.attemptId }, job(org.tenantId, second.attemptId),
       ),
       /smtp_rejected_550/,
@@ -421,14 +425,14 @@ test("SENT só depois do aceite; erro com orçamento segue PENDING e esgotamento
     // Momento 2 — última tentativa (attempts=2, maxAttempts=3): orçamento esgotado, o mesmo erro
     // transitório agora finaliza em FAILED com os links revogados.
     await assert.rejects(
-      () => createAuctionLotDispatchSendJobHandler({ client: role.client, mailer: failureMailer })(
+      () => createAuctionLotDispatchSendJobHandler({ client: role.client, store: lotArtifactStore, mailer: failureMailer })(
         { attempt_id: second.attemptId }, { ...job(org.tenantId, second.attemptId), attempts: 2 },
       ),
       /smtp_rejected_550/,
     );
     assert.deepEqual(await attemptState(role.client, org.tenantId, dispatchId), { dispatch: "FAILED", attempt: "FAILED", activeTokens: 0 });
     const third = await createAttempt(repository, org.tenantId, org.userId, dispatchId, true);
-    await createAuctionLotDispatchSendJobHandler({ client: role.client, mailer: successMailer })(
+    await createAuctionLotDispatchSendJobHandler({ client: role.client, store: lotArtifactStore, mailer: successMailer })(
       { attempt_id: third.attemptId }, job(org.tenantId, third.attemptId),
     );
     const confirmedAt = new Date("2026-02-03T04:05:06Z");
@@ -458,6 +462,133 @@ test("SENT só depois do aceite; erro com orçamento segue PENDING e esgotamento
     await cleanupDomain(admin, orgs.map((o) => o.tenantId));
     await cleanupIdentityFixture(admin, orgs.map((o) => o.tenantId));
     await admin.$disconnect();
+  }
+});
+
+test("T-2812-EXP · GET autenticado usa a última tentativa sem alterar lote, recorte ou eventos", async () => {
+  process.env.CORE_SAAS_PERSISTENCE = "prisma";
+  process.env.JWT_SECRET ??= "dev-only-change-me";
+  const [{ createApp }, { PrismaCoreSaasService }, { signAccessToken }, { prisma }] = await Promise.all([
+    import("../src/app.js"),
+    import("../src/modules/core-saas/services/prisma-core-saas.service.js"),
+    import("../src/modules/auth/index.js"),
+    import("../src/database/prisma.js"),
+  ]);
+  const admin = createPrismaClient(connectionString!);
+  const server = createApp(new PrismaCoreSaasService()).listen(0, "127.0.0.1");
+  const tenantIds: string[] = [];
+  try {
+    const tag = randomUUID();
+    const org = await createOrgWithUser(admin, {
+      name: "Leitura de lote", slug: tag, email: `${tag}@test.invalid`,
+      password: "P@ssw0rd-read", roleKey: "tenant_admin",
+    });
+    const { tenantId, userId } = org;
+    tenantIds.push(tenantId);
+    await admin.tenant.update({ where: { id: tenantId }, data: { modules: ["patios"] } });
+    const permission = await admin.permission.upsert({
+      where: { key: "impound:read" },
+      create: { key: "impound:read", description: "Leitura de pátio" },
+      update: {},
+    });
+    await admin.rolePermission.create({ data: { role_id: org.roleId, permission_id: permission.id } });
+
+    const branchId = await seedBranch(admin, tenantId, "A");
+    const profileId = await seedProfile(admin, tenantId);
+    const eventId = await seedEvent(admin, tenantId, userId, branchId, "Leilão com reenvio");
+    const auctioneerId = await seedAuctioneer(admin, tenantId, userId, "Leiloeiro", "leiloeiro@test.invalid");
+    const audit = { tenant_id: tenantId, created_by: userId, updated_by: userId };
+    const dispatchData = {
+      ...audit, branch_id: branchId, event_id: eventId, auctioneer_id: auctioneerId,
+      recipient_email: "leiloeiro@test.invalid",
+    };
+    const current = await admin.auctionLotDispatch.create({ data: { ...dispatchData, status: "SENT" } });
+    const hidden = await admin.auctionLotDispatch.create({ data: { ...dispatchData, status: "SUPERSEDED" } });
+    for (const [index, dispatch] of [current, hidden].entries()) {
+      const processId = await seedProcess(admin, tenantId, profileId);
+      const process = await admin.impoundProcess.findUniqueOrThrow({ where: { id: processId } });
+      await admin.yard.update({ where: { id: process.yard_id! }, data: { branch_id: branchId } });
+      await seedLot(admin, tenantId, eventId, processId, userId, String(index + 1));
+      const lot = await admin.auctionLot.findFirstOrThrow({ where: { tenant_id: tenantId, process_id: processId } });
+      await admin.auctionLotDispatchItem.create({
+        data: { tenant_id: tenantId, dispatch_id: dispatch.id, lot_id: lot.id },
+      });
+      if (dispatch.id === current.id) {
+        const actor = { ...audit, user_id: userId };
+        await admin.userAccessScope.createMany({ data: [
+          { ...actor, scope_type: "BRANCH", branch_id: branchId },
+          { ...actor, scope_type: "YARD", yard_id: process.yard_id },
+        ] });
+      }
+    }
+
+    const where = { tenant_id: tenantId, dispatch_id: current.id };
+    const attempt = (attemptNo: number) => admin.auctionLotDispatchAttempt.create({
+      data: { ...where, attempt_no: attemptNo, status: "SENT" },
+    });
+    const addDeadline = (attemptId: string, kind: "CONFIRM" | "DOWNLOAD", expiresAt: Date) =>
+      admin.auctionLotDispatchToken.create({
+        data: { ...where, attempt_id: attemptId, kind, token_hash: randomUUID(), expires_at: expiresAt },
+      });
+    const expiredAt = new Date("2000-01-01T00:00:00.000Z");
+    const future = new Date("2100-01-01T00:00:00.000Z");
+    const first = await attempt(1);
+    const firstConfirmation = await addDeadline(first.id, "CONFIRM", expiredAt);
+    await addDeadline(first.id, "DOWNLOAD", future);
+    await admin.auctionLotDispatchOutbox.create({
+      data: { ...where, event_type: "auction.lot_dispatch.created", idempotency_key: `${current.id}:created` },
+    });
+
+    const token = await signAccessToken({ user_id: userId, tenant_id: tenantId, email: org.email, roles: ["tenant_admin"] });
+    const baseUrl = await getBaseUrl(server);
+    const snapshot = () => Promise.all([
+      admin.auctionLotDispatch.findUniqueOrThrow({ where: { id: current.id } }),
+      admin.auctionLotDispatchAttempt.findMany({ where, orderBy: { attempt_no: "asc" } }),
+      admin.auctionLotDispatchToken.findMany({ where, orderBy: { id: "asc" } }),
+      admin.auctionLotDispatchOutbox.findMany({ where, orderBy: { id: "asc" } }),
+    ]);
+    const read = async () => {
+      const before = await snapshot();
+      const response = await requestJson(baseUrl, `/api/v1/auction-events/${eventId}/lot-dispatches`, {
+        headers: { authorization: `Bearer ${token}` },
+      });
+      assert.equal(response.status, 200, JSON.stringify(response.body.error));
+      const items = response.body.items as Array<{
+        id: string; status: string; confirmedAt: string | null;
+        attempts: Array<{ attemptNo: number; status: string }>;
+      }>;
+      assert.deepEqual(items.map((item) => item.id), [current.id], "mantém o recorte por pátio");
+      assert.deepEqual(Object.keys(items[0]).sort(), [
+        "attempts", "auctioneerId", "confirmedAt", "createdAt", "downloadedAt", "eventId",
+        "id", "itemCount", "recipientEmail", "status", "updatedAt",
+      ]);
+      assert.deepEqual(await snapshot(), before, "ler não altera o despacho, as tentativas, as chaves ou os eventos");
+      return items[0];
+    };
+
+    assert.equal((await read()).status, "EXPIRED");
+    await admin.auctionLotDispatchToken.update({ where: { id: firstConfirmation.id }, data: { revoked_at: new Date() } });
+    const second = await attempt(2);
+    await addDeadline(second.id, "DOWNLOAD", expiredAt);
+    assert.equal((await read()).status, "SENT", "reenvio sem CONFIRM na última tentativa não herda a expiração anterior");
+    const secondConfirmation = await addDeadline(second.id, "CONFIRM", future);
+    const resent = await read();
+    assert.equal(resent.status, "SENT", "reenvio usa o vencimento vigente da segunda tentativa");
+    assert.deepEqual(resent.attempts.map(({ attemptNo, status }) => [attemptNo, status]), [[1, "SENT"], [2, "SENT"]]);
+
+    const confirmedAt = new Date("2026-12-28T12:00:00.000Z");
+    await admin.auctionLotDispatchToken.update({ where: { id: secondConfirmation.id }, data: { expires_at: expiredAt } });
+    await admin.auctionLotDispatch.update({ where: { id: current.id }, data: { status: "CONFIRMED", confirmed_at: confirmedAt } });
+    const confirmed = await read();
+    assert.equal(confirmed.status, "CONFIRMED");
+    assert.equal(confirmed.confirmedAt, confirmedAt.toISOString());
+    assert.deepEqual(confirmed.attempts, resent.attempts);
+  } finally {
+    await closeServer(server);
+    await cleanupDomain(admin, tenantIds);
+    await cleanupIdentityFixture(admin, tenantIds);
+    await admin.$disconnect();
+    await prisma.$disconnect();
   }
 });
 

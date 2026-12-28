@@ -26,6 +26,10 @@ export type LegacyDeletionMark = {
   readonly importer?: string;
 };
 
+export const M03_CATALOG_DELETION_MARK = {
+  table: "itens_planilha", column: "it_apagado", alive: ["N"], treatment: "fora_do_vivo", importer: "m03",
+} as const satisfies LegacyDeletionMark;
+
 export const LEGACY_DELETION_MARKS: readonly LegacyDeletionMark[] = [
   { table: "atendimento_seguradora", column: "at_apagado", alive: ["N"], treatment: "so_arquivo" },
   { table: "auto_socorro", column: "as_apagado", alive: ["N"], treatment: "so_arquivo" },
@@ -46,8 +50,8 @@ export const LEGACY_DELETION_MARKS: readonly LegacyDeletionMark[] = [
   { table: "historico", column: "ht_apagado", alive: ["N"], treatment: "so_arquivo" },
   { table: "imobilizado_veiculos", column: "iv_apagado", alive: ["N"], treatment: "so_arquivo" },
   // O acervo do M03 (B-LEG-M03-11a) guarda estas planilhas com a marca junto; nenhuma linha vira registro vivo.
-  { table: "itens_planilha", column: "it_apagado", alive: ["N"], treatment: "so_arquivo" },
-  { table: "itens_planilha_setor", column: "its_apagado", alive: ["N"], treatment: "so_arquivo" },
+  M03_CATALOG_DELETION_MARK,
+  { table: "itens_planilha_setor", column: "its_apagado", alive: ["N"], treatment: "fora_do_vivo", importer: "m03" },
   { table: "itens_planilha_setor_antiga", column: "its_apagado", alive: ["N"], treatment: "so_arquivo" },
   { table: "itens_planilha_setor_split", column: "ips_apagado", alive: ["N"], treatment: "so_arquivo" },
   { table: "leilao_classificacao", column: "lc_apagado", alive: ["N"], treatment: "so_arquivo" },

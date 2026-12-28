@@ -1,6 +1,8 @@
 import 'package:dio/dio.dart';
 
 import '../../../core/network/api_contracts.dart';
+import '../../../core/network/api_error.dart';
+import '../../../core/network/http_client.dart';
 import '../domain/entry_charge_models.dart';
 
 Map<String, Object?> entryChargeWireItem(EntryChargeDraftItem item) {
@@ -116,7 +118,9 @@ class DioEntryChargeRemoteApi implements EntryChargeRemoteApi {
     return inner is Map ? Map<String, dynamic>.from(inner) : outer;
   }
 
-  EntryChargeApiException _mapError(DioException error) {
+  Exception _mapError(DioException error) {
+    final mapped = mapDioError(error);
+    if (mapped is ApiPersonalDataRestrictedError) return mapped;
     final status = error.response?.statusCode;
     final body = error.response?.data;
     final outer = body is Map ? Map<String, dynamic>.from(body) : const {};

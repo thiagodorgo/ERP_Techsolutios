@@ -6,6 +6,8 @@ import { DenseTable } from "../../../../components/dense-list";
 import type { DenseColumn } from "../../../../components/dense-list/types";
 import { KpiStatCard, PageHeader, StatusPill, TablePager } from "../../../../components/patterns";
 import { StaleDataBanner } from "../../../../components/patterns/StaleDataBanner";
+import { saoPauloDay } from "../../../../lib/sao-paulo-day";
+import { canOpenFinanceStatement } from "../financeiro.access";
 import { StatePanel, StatePanelAction } from "../../../../components/patterns/StatePanel";
 import { AccountCard } from "../../accounts/components/AccountCard";
 import type { FinancialAccount, FinancialAccountBalance } from "../../accounts/financial-accounts.types";
@@ -19,6 +21,7 @@ import type { FinancialTitle } from "../../titles/financial-titles.types";
 import { daysUntil, isOpenTitle, isTitleFocusTarget, monthName, targetLabel, titleMatchesTarget, type FinanceState, type FinanceTab } from "../financeiro.state";
 import { ClassificationNotice } from "./financeiro.shared";
 import { PaymentMethodSettlementBlocks } from "./financeiro.shared";
+import { YardStampsEntryLink } from "../../yard-stamps/YardStampsAccess";
 
 // B-SAN3-12b — APARÊNCIA A "Abas do Financeiro" (referência aprovada pelo dono, "Aprovo as 3":
 // `docs/claude-code-handoff/screen-refs/financeiro-baixa-conta-conciliacao-3opcoes.reference.html`, opção A; padrão
@@ -51,6 +54,8 @@ export type FinanceiroEntryMessage = {
 };
 
 export type FinanceiroViewModel = {
+  /** B-J4 — faixa logo abaixo do cabeçalho, igual nas três visões: baixa agrupada e caixa do dia. */
+  readonly shortcuts?: ReactNode;
   /** B-LEG-M12-08bc — filtros de classificação (chips, aviso) e o bloco de classificar dentro do detalhe do título. */
   readonly classificationChips?: readonly FilterChipItem[];
   readonly classificationNotice?: string | null;
@@ -65,11 +70,14 @@ export type FinanceiroViewModel = {
   readonly receivables: FinanceTitleListState;
   readonly payables: FinanceTitleListState;
   readonly entries: FinanceListState<FinancialEntry>;
+  readonly focusedEntryId?: string | null;
   readonly aggregates: Readonly<Record<string, EntriesAggregate | null>>;
   readonly policy: ReconciliationPolicy;
   readonly access: {
     readonly readEntries: boolean;
     readonly readTitles: boolean;
+    readonly readReceivables?: boolean;
+    readonly readPayables?: boolean;
     readonly readAccounts: boolean;
     readonly pay: boolean;
     readonly createEntry: boolean;
@@ -226,6 +234,7 @@ export function FinanceiroViewA(model: FinanceiroViewModel) {
   const toggleRow = (key: string) => setOpenKey((current) => (current === key ? null : key));
 
   const header = (
+    <>
     <PageHeader
       kicker="FINANCEIRO"
       title="Baixas, contas e conciliação"
@@ -233,6 +242,7 @@ export function FinanceiroViewA(model: FinanceiroViewModel) {
       actions={
         <>
           {model.onExpenses ? <button type="button" className="pat-btn" onClick={model.onExpenses}>Despesas</button> : null}
+          <YardStampsEntryLink />
           {access.createEntry ? (
             <button type="button" className="pat-btn pat-btn--primary" onClick={model.onNewEntry}>
               <Plus size={15} aria-hidden="true" />
@@ -248,6 +258,8 @@ export function FinanceiroViewA(model: FinanceiroViewModel) {
         </>
       }
     />
+    {model.shortcuts}
+    </>
   );
 
   if (model.failed) {
@@ -480,7 +492,7 @@ export function FinanceiroViewA(model: FinanceiroViewModel) {
       : hasLocalFilter
         ? `${visible.length} resultados entre ${list.items.length} títulos carregados · ${list.total} títulos no servidor (sem este filtro)`
         : `${visible.length} resultados entre ${list.items.length} títulos carregados · ${list.total} títulos no servidor`;
-    if (!access.readTitles) {
+    if (!(receivable ? (access.readReceivables ?? access.readTitles) : (access.readPayables ?? access.readTitles))) {
       body = (
         <StatePanel
           tone="forbidden"
@@ -671,14 +683,16 @@ export function FinanceiroViewA(model: FinanceiroViewModel) {
       );
     }
     counter = plural(model.entries.items.length, "lançamento", "lançamentos");
-    if (state.tab === "ext" && !access.readAccounts) {
+    if (state.tab === "ext" && !canOpenFinanceStatement("A", access)) {
       // E2/R10: sem `financial_accounts:read` a aba das contas é ACESSO NÃO PERMITIDO, nunca um vazio de cadastro.
       body = (
         <StatePanel
           tone="forbidden"
           embedded
           title="Acesso não permitido"
-          detail="Seu perfil não inclui as contas desta organização. Para mais acesso, fale com o administrador da organização."
+          detail={access.readAccounts
+            ? "Seu perfil não inclui os lançamentos desta organização. Para mais acesso, fale com o administrador da organização."
+            : "Seu perfil não inclui as contas desta organização. Para mais acesso, fale com o administrador da organização."}
         />
       );
       counter = "";
@@ -737,6 +751,7 @@ export function FinanceiroViewA(model: FinanceiroViewModel) {
       body = (
         <EntriesTable
           rows={model.entries.items}
+          focusedEntryId={model.focusedEntryId}
           accountName={accountName}
           openKey={openKey}
           onToggle={toggleRow}
@@ -761,7 +776,8 @@ export function FinanceiroViewA(model: FinanceiroViewModel) {
       );
     }
     if (model.entries.total > model.entries.items.length && model.entries.items.length > 0) {
-      counter = `${model.entries.items.length} mais recentes de ${model.entries.total} lançamentos`;
+      const qualifier = model.focusedEntryId ? "carregados" : "mais recentes";
+      counter = `${model.entries.items.length} ${qualifier} de ${model.entries.total} lançamentos`;
     }
   }
 
@@ -820,7 +836,7 @@ export function FinanceiroViewA(model: FinanceiroViewModel) {
       <div className="pat-table">
         <div className="pat-table__topbar">
           <div className="pat-os-tabs" role="tablist" aria-label="Seções do Financeiro">
-            {tabs.map((item) => (
+            {tabs.filter((item) => item.id === "rec" ? (access.readReceivables ?? access.readTitles) : item.id === "pag" ? (access.readPayables ?? access.readTitles) : true).map((item) => (
               <button
                 key={item.id}
                 type="button"
@@ -952,20 +968,33 @@ export function TitlesTable({
 
 export function EntriesTable({
   rows,
+  focusedEntryId,
   accountName,
   openKey,
   onToggle,
   renderDetail,
 }: {
   readonly rows: readonly FinancialEntry[];
+  readonly focusedEntryId?: string | null;
   readonly accountName: (id: string) => string | null;
   readonly openKey: string | null;
   readonly onToggle: (key: string) => void;
   readonly renderDetail: (entry: FinancialEntry) => ReactNode;
 }) {
   const columns: DenseColumn<FinancialEntry>[] = [
-    { key: "date", header: "DATA", width: "11%", render: (e) => formatDueDate(e.occurredAt) },
-    { key: "desc", header: "DESCRIÇÃO", render: (e) => e.description ?? <span className="pat-cell-muted">sem descrição</span> },
+    { key: "date", header: "DATA", width: "11%", render: (e) => formatDueDate(saoPauloDay(e.occurredAt)) },
+    {
+      key: "desc",
+      header: "DESCRIÇÃO",
+      render: (e) => (
+        <>
+          {e.id === focusedEntryId ? (
+            <><StatusPill sm label="Lançamento da quitação" bg="var(--color-neutral-50)" fg="var(--color-core-primary)" />{" "}</>
+          ) : null}
+          {e.description ?? <span className="pat-cell-muted">sem descrição</span>}
+        </>
+      ),
+    },
     { key: "account", header: "CONTA", width: "16%", render: (e) => accountName(e.accountId) ?? <span className="pat-cell-muted">conta não listada</span> },
     { key: "method", header: "MEIO", width: "11%", render: (e) => paymentMethodLabel(e.paymentMethod) },
     {

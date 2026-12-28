@@ -24,12 +24,21 @@ class SyncActionResult {
     this.conflictRetriable,
     this.reopenedFromRunId,
     this.reopenReason,
+    this.deferredByPersonalData = false,
   });
+
+  const SyncActionResult.deferred(String clientActionId)
+    : this(
+        clientActionId: clientActionId,
+        status: 'deferred',
+        deferredByPersonalData: true,
+      );
 
   final String clientActionId;
 
   // 'processed' | 'conflict' | 'error'
   final String status;
+  final bool deferredByPersonalData;
 
   // Server-assigned ID for the created/updated entity (present when processed)
   final String? resultRef;
@@ -55,11 +64,44 @@ class SyncReplayResult {
     required this.synced,
     required this.failed,
     required this.conflicts,
+    this.pausedForPersonalData = false,
   });
 
   final List<SyncAction> synced;
   final List<SyncAction> failed;
   final List<SyncAction> conflicts;
+  final bool pausedForPersonalData;
+}
+
+/// Conserva as respostas dos lotes já aceitos e adia todo o restante quando
+/// a restrição passa a valer entre duas requisições.
+Future<List<SyncActionResult>> sendSyncChunks(
+  List<SyncAction> actions,
+  int batchSize,
+  Future<List<SyncActionResult>> Function(List<SyncAction>) send,
+) async {
+  final results = <SyncActionResult>[];
+  for (var start = 0; start < actions.length; start += batchSize) {
+    final end = (start + batchSize).clamp(0, actions.length);
+    var firstDeferred = start;
+    try {
+      final chunkResults = await send(actions.sublist(start, end));
+      results.addAll(chunkResults);
+      if (!chunkResults.any((result) => result.deferredByPersonalData)) {
+        continue;
+      }
+      firstDeferred = end;
+    } on ApiPersonalDataRestrictedError {
+      // O lote atual também foi recusado.
+    }
+    results.addAll(
+      actions
+          .skip(firstDeferred)
+          .map((action) => SyncActionResult.deferred(action.clientActionId)),
+    );
+    break;
+  }
+  return results;
 }
 
 typedef WorkOrderSyncEntityUpdater =
@@ -116,15 +158,8 @@ class DioExpenseSyncBatchApi implements ExpenseSyncBatchApi {
   final int batchSize;
 
   @override
-  Future<List<SyncActionResult>> sendBatch(List<SyncAction> actions) async {
-    final results = <SyncActionResult>[];
-    for (var start = 0; start < actions.length; start += batchSize) {
-      final end = (start + batchSize).clamp(0, actions.length);
-      final chunk = actions.sublist(start, end);
-      results.addAll(await _sendChunk(chunk));
-    }
-    return results;
-  }
+  Future<List<SyncActionResult>> sendBatch(List<SyncAction> actions) =>
+      sendSyncChunks(actions, batchSize, _sendChunk);
 
   Future<List<SyncActionResult>> _sendChunk(List<SyncAction> actions) async {
     try {
@@ -299,13 +334,14 @@ class SyncReplayService {
     final createdReport = first.synced.any(
       (action) => action.type == ExpenseSyncActionTypes.reportCreate,
     );
-    if (!createdReport) return first;
+    if (first.pausedForPersonalData || !createdReport) return first;
 
     final second = await _replayPass(tenantId, release);
     return SyncReplayResult(
       synced: [...first.synced, ...second.synced],
       failed: [...first.failed, ...second.failed],
       conflicts: [...first.conflicts, ...second.conflicts],
+      pausedForPersonalData: second.pausedForPersonalData,
     );
   }
 
@@ -394,16 +430,15 @@ class SyncReplayService {
         failed: failed,
         conflicts: conflicts,
       );
-      // dart format off
-    } on ApiSessionChangedError { // sessão trocou: lote de despesa
-      // dart format on
+    } on ApiReplayDeferredError catch (error) {
       for (final action in syncing) {
-        await _queue.update(backToPendingSessionChanged(action));
+        await _queue.update(backToPendingDeferred(action, error));
       }
       return SyncReplayResult(
         synced: synced,
         failed: failed,
         conflicts: conflicts,
+        pausedForPersonalData: error is ApiPersonalDataRestrictedError,
       );
     } on ApiServerError catch (error) {
       if (error.statusCode == 503) {
@@ -496,9 +531,22 @@ class SyncReplayService {
     }
 
     final resultMap = {for (final r in results) r.clientActionId: r};
+    final paused = results.any((result) => result.deferredByPersonalData);
+    if (paused) {
+      final originalById = {
+        for (final action in pending) action.clientActionId: action,
+      };
+      for (final action in syncing) {
+        if (resultMap[action.clientActionId]?.deferredByPersonalData == true) {
+          final original = originalById[action.clientActionId]!;
+          await _queue.update(original.copyWith(status: SyncStatus.pending));
+        }
+      }
+    }
 
     for (final action in syncing) {
       final result = resultMap[action.clientActionId];
+      if (result?.deferredByPersonalData == true) continue;
       final SyncAction next;
 
       if (result == null) {
@@ -553,6 +601,7 @@ class SyncReplayService {
         await _entityUpdater?.call(action, result!, next.status);
         await _mapDependentReportActions(
           tenantId: tenantId,
+          userId: action.userId,
           reportLocalId: _readString(action.payload['local_id']),
           serverId: result!.resultRef!,
         );
@@ -576,6 +625,7 @@ class SyncReplayService {
       synced: synced,
       failed: failed,
       conflicts: conflicts,
+      pausedForPersonalData: paused,
     );
   }
 
@@ -681,6 +731,7 @@ class SyncReplayService {
 
   Future<void> _mapDependentReportActions({
     required String tenantId,
+    required String? userId,
     required String? reportLocalId,
     required String serverId,
   }) async {
@@ -689,6 +740,7 @@ class SyncReplayService {
 
     final actions = await _queue.actionsForTenant(tenantId);
     for (final action in actions) {
+      if (action.userId != userId) continue;
       if (action.type != ExpenseSyncActionTypes.itemCreate &&
           action.type != ExpenseSyncActionTypes.reportSubmit) {
         continue;
@@ -1353,6 +1405,7 @@ class WorkOrderSyncReplayService {
       tenantId,
       actionTypes: const {WorkOrderSyncActionTypes.create},
     );
+    if (createResult.pausedForPersonalData) return createResult;
     final dependentResult = await _replayEligible(
       tenantId,
       actionTypes: _dependentWorkOrderActionTypes,
@@ -1361,6 +1414,7 @@ class WorkOrderSyncReplayService {
       synced: [...createResult.synced, ...dependentResult.synced],
       failed: [...createResult.failed, ...dependentResult.failed],
       conflicts: [...createResult.conflicts, ...dependentResult.conflicts],
+      pausedForPersonalData: dependentResult.pausedForPersonalData,
     );
   }
 
@@ -1396,13 +1450,16 @@ class WorkOrderSyncReplayService {
         await _queue.update(backToPendingSessionExpired(a));
       }
       return const SyncReplayResult(synced: [], failed: [], conflicts: []);
-      // dart format off
-    } on ApiSessionChangedError { // sessão trocou: lote de OS
-      // dart format on
+    } on ApiReplayDeferredError catch (error) {
       for (final a in syncing) {
-        await _queue.update(backToPendingSessionChanged(a));
+        await _queue.update(backToPendingDeferred(a, error));
       }
-      return const SyncReplayResult(synced: [], failed: [], conflicts: []);
+      return SyncReplayResult(
+        synced: const [],
+        failed: const [],
+        conflicts: const [],
+        pausedForPersonalData: error is ApiPersonalDataRestrictedError,
+      );
     } catch (_) {
       final failed = <SyncAction>[];
       for (final a in syncing) {
@@ -2360,11 +2417,9 @@ class ChecklistSyncReplayService {
         await _queue.update(backToPendingSessionExpired(a));
       }
       return const SyncReplayResult(synced: [], failed: [], conflicts: []);
-      // dart format off
-    } on ApiSessionChangedError { // sessão trocou: lote de checklist
-      // dart format on
+    } on ApiReplayDeferredError catch (error) {
       for (final a in syncing) {
-        await _queue.update(backToPendingSessionChanged(a));
+        await _queue.update(backToPendingDeferred(a, error));
       }
       return const SyncReplayResult(synced: [], failed: [], conflicts: []);
     } catch (_) {

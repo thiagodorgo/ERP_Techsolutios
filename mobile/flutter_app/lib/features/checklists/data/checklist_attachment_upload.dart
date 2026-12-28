@@ -204,6 +204,7 @@ class ChecklistAttachmentUploadService {
                 : const {},
           ),
         );
+        if (ownsAttachment?.call(run, att) == false) break;
         if (_isStoredStatus(response.status)) {
           final next = att.copyWith(
             serverId: response.attachmentId,
@@ -214,6 +215,7 @@ class ChecklistAttachmentUploadService {
           );
           await _store.saveAttachment(next);
           // §B-108: o blob opaco só é apagado após `stored`. Só aqui, portanto.
+          // A confirmação já gravada deve concluir a limpeza deste blob.
           await _blobStore.delete(blobRef);
           uploaded.add(next);
         } else {
@@ -230,10 +232,10 @@ class ChecklistAttachmentUploadService {
           await _store.saveAttachment(next);
           failed.add(next);
         }
-        // dart format off
-      } on ApiSessionChangedError { break; // sessão trocou: anexo
-        // dart format on
+      } on ApiReplayDeferredError {
+        break;
       } on ApiConflictError {
+        if (ownsAttachment?.call(run, att) == false) break;
         final next = att.copyWith(
           uploadStatus: SyncStatus.conflict,
           uploadErrorCode: 'UPLOAD_CONFLICT',
@@ -241,6 +243,7 @@ class ChecklistAttachmentUploadService {
         await _store.saveAttachment(next);
         conflicts.add(next);
       } on ApiError catch (error) {
+        if (ownsAttachment?.call(run, att) == false) break;
         final next = att.copyWith(
           uploadStatus: SyncStatus.failed,
           uploadErrorCode: _uploadErrorCode(error),
@@ -248,6 +251,7 @@ class ChecklistAttachmentUploadService {
         await _store.saveAttachment(next);
         failed.add(next);
       } catch (_) {
+        if (ownsAttachment?.call(run, att) == false) break;
         final next = att.copyWith(
           uploadStatus: SyncStatus.failed,
           uploadErrorCode: 'UPLOAD_FAILED',

@@ -6,6 +6,7 @@ import { RlsUserAccessScopeRepository } from "../../core-saas/repositories/user-
 import { ExportJobStore, ImmediateExportExecutor, type ExportExecutor } from "../report.export-jobs.js";
 import { SYNC_EXPORT_LIMIT } from "../report.service.js";
 import { ReportError, type ReportExportFormat } from "../report.types.js";
+import { canReadBillingReport } from "./billing.access.js";
 import { buildBillingExport } from "./billing.export.js";
 import { buildBillingReport } from "./billing.report.js";
 import { PrismaBillingSource } from "./billing.repository.js";
@@ -16,16 +17,10 @@ type MonthlyQuery = Extract<BillingReportQuery, { view: "monthly_dailies" }>;
 type BillingActor = { tenantId: string; userId: string; roles?: readonly string[] };
 type BillingSeries = readonly { competence: string; total: string }[];
 
-// B-LEG-M13-04 (D-DONO-2712-FATURAMENTO-QUEM-VE) — o relatório de Faturamento (visão vehicles) é dos quatro
-// perfis que o dono nomeou, os mesmos do Estoque em custódia: administrador da organização, gestor, financeiro
-// e auditor. Predicado ÚNICO: as rotas o aplicam à lista e ao pedido de exportação (report.routes.ts) e o
-// download o aplica pela visão persistida no job (getExport). A política de papel é ADICIONAL às permissões
-// (reports:read, reports:money:read, reports:export) e ao alcance de dados vigentes; as outras visões conservam
-// a política existente.
-const BILLING_VEHICLES_VIEW_ROLES: readonly string[] = ["tenant_admin", "manager", "finance", "auditor"];
-
-export function canReadBillingVehiclesView(roles: readonly string[] | undefined): boolean {
-  return (roles ?? []).some((role) => BILLING_VEHICLES_VIEW_ROLES.includes(role));
+function assertBillingReportAccess(actor: BillingActor): void {
+  if (!canReadBillingReport(actor.roles)) {
+    throw new ReportError(403, "FORBIDDEN", "role_required", "Perfil sem acesso ao relatório de Faturamento.");
+  }
 }
 
 export interface BillingSource {
@@ -46,6 +41,7 @@ export class BillingReportService {
   ) {}
 
   async list(actor: BillingActor, query: BillingReportQuery, pagination?: { limit: number; offset: number }) {
+    assertBillingReportAccess(actor);
     return this.readReport(actor, query, await resolveEffectiveActorAccessScope(this.scopes, actor), pagination);
   }
 
@@ -69,6 +65,7 @@ export class BillingReportService {
           && (!query.branchId || row.branchId === query.branchId))
         .sort((left, right) => (left.date ?? "").localeCompare(right.date ?? "") || left.processId.localeCompare(right.processId));
       const report = buildBillingReport(rows, pagination, {
+        view: query.view,
         groupBy: query.view === "vehicles" ? query.groupBy ?? "vehicle" : "vehicle",
         pendingReviewCount: history?.pendingReviewCount,
       });
@@ -89,6 +86,7 @@ export class BillingReportService {
   }
 
   async requestExport(actor: BillingActor, query: BillingReportQuery, format: ReportExportFormat) {
+    assertBillingReportAccess(actor);
     const scope = await resolveEffectiveActorAccessScope(this.scopes, actor);
     const report = await this.readReport(actor, query, scope);
     const build = async () => {
@@ -110,7 +108,6 @@ export class BillingReportService {
       return file;
     };
     if (report.total <= this.syncExportLimit) return { status: 200, file: await build() };
-    // B-LEG-M13-04 — a visão viaja com o job para o download revalidar a elegibilidade de papéis.
     const jobId = this.jobs.enqueue(actor.tenantId, actor.userId, "billing", billingScopeKey(scope), query.view);
     this.executor.schedule(async () => {
       try {
@@ -125,11 +122,9 @@ export class BillingReportService {
   async getExport(actor: BillingActor, jobId: string) {
     const job = this.jobs.get(jobId, actor, "billing");
     if (!job || job.scopeKey !== billingScopeKey(await resolveEffectiveActorAccessScope(this.scopes, actor))) throw new ReportError(404, "REPORT_EXPORT_NOT_FOUND", "export_not_found", "A exportação não foi encontrada.");
-    // B-LEG-M13-04 — a elegibilidade da visão Faturamento vale também no download, decidida pela visão
-    // PERSISTIDA no job (jamais por parâmetro do pedido). Job de faturamento sem visão gravada devolve o 404
-    // uniforme da exportação para o autor regenerá-lo.
+    // O autor precisa regenerar jobs antigos sem visão.
     if (job.view === undefined) throw new ReportError(404, "REPORT_EXPORT_NOT_FOUND", "export_not_found", "A exportação não foi encontrada.");
-    if (job.view === "vehicles" && !canReadBillingVehiclesView(actor.roles)) throw new ReportError(403, "FORBIDDEN", "role_required", "Perfil sem acesso ao relatório de Faturamento.");
+    assertBillingReportAccess(actor);
     if (job.status === "failed") throw billingUnavailable();
     return job.status === "ready" && job.file ? { status: 200, file: job.file } : { status: 202, jobId };
   }

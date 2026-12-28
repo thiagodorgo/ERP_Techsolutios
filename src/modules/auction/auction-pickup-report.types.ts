@@ -31,6 +31,12 @@ export type AuctionPickupReportRow = {
   readonly brand: string | null;
   readonly model: string | null;
   readonly color: string | null;
+  readonly vehicleType: string | null;
+  readonly removalDocument: string | null;
+  readonly chassis: string | null;
+  readonly processStatus: string | null;
+  readonly ownerName: string | null;
+  readonly uopName: string | null;
   readonly yardId: string | null;
   readonly yardName: string | null;
   readonly branchId: string | null;

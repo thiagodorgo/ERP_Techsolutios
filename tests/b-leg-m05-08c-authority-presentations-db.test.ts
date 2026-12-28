@@ -11,6 +11,10 @@ import { AuthorityPortalQueueService } from "../src/modules/authority/authority-
 import { createAuthorityPortalRouter } from "../src/modules/authority/authority-portal.routes.js";
 import { PrismaAuthorityUnitRepository } from "../src/modules/authority/authority-unit.repository.js";
 import { AntiAbuse, AUTHORITY_ANTI_ABUSE_DEFAULTS, InMemoryPortalAccessLogRepository, signAuthoritySession } from "../src/modules/portal-shared/index.js";
+import { RlsPrismaImpoundDocumentRepository } from "../src/modules/impound/impound.document-prisma.repository.js";
+import { RlsPrismaPresentationRepository } from "../src/modules/impound/impound.presentation-prisma.repository.js";
+import { toPresentationDetailDto, toPresentationHistoryDto } from "../src/modules/impound/impound.presentation.dto.js";
+import { PrismaLegacyImportRepository } from "../src/modules/legacy-import/legacy-import-prisma.repository.js";
 import { createPortalApp } from "../src/portal-app.js";
 import { createEphemeralRole, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
 
@@ -52,7 +56,10 @@ test("M05-08c: apresentações da autoridade no PostgreSQL", { skip: !connection
           await tx.$executeRaw`DELETE FROM authority_credentials WHERE tenant_id = ANY(${tenantIds}::uuid[])`;
           await tx.$executeRaw`DELETE FROM authority_units WHERE tenant_id = ANY(${tenantIds}::uuid[])`;
           await tx.$executeRaw`DELETE FROM jurisdiction_profiles WHERE tenant_id = ANY(${tenantIds}::uuid[])`;
+          await tx.$executeRaw`DELETE FROM legacy_import_issues WHERE tenant_id = ANY(${tenantIds}::uuid[])`;
+          await tx.$executeRaw`DELETE FROM legacy_record_maps WHERE tenant_id = ANY(${tenantIds}::uuid[])`;
           await tx.$executeRaw`DELETE FROM historical_records WHERE tenant_id = ANY(${tenantIds}::uuid[])`;
+          await tx.$executeRaw`DELETE FROM legacy_import_batches WHERE tenant_id = ANY(${tenantIds}::uuid[])`;
           await tx.$executeRaw`DELETE FROM audit_logs WHERE tenant_id = ANY(${tenantIds}::uuid[])`;
           await tx.$executeRaw`DELETE FROM tenants WHERE id = ANY(${tenantIds}::uuid[])`;
         });
@@ -76,21 +83,23 @@ test("M05-08c: apresentações da autoridade no PostgreSQL", { skip: !connection
   }
 
   async function seed(
-    tenantId: string, profileId: string, unitId: string, dueAt: Date, notice: "issued" | "legacy" | "none",
+    tenantId: string, profileId: string, unitId: string, dueAt: Date,
+    notice: "issued" | "legacy" | "archive-only" | "none" | "writer",
   ) {
     const orderId = randomUUID();
     const processId = randomUUID();
     const releaseId = randomUUID();
     const id = randomUUID();
     const noticeId = notice === "issued" ? randomUUID() : null;
-    const sourceKey = notice === "legacy" ? marker + "-ORIGEM" : null;
-    const hash = notice === "legacy" ? "b".repeat(64) : null;
+    const sourceKey = notice === "legacy" || notice === "archive-only" || notice === "writer" ? randomUUID() : null;
+    const plate = notice === "writer" ? "WRT1A01" : "TST0A01";
+    const hash = sourceKey ? "b".repeat(64) : null;
     await admin.$executeRaw`INSERT INTO work_orders (id, tenant_id, code, title, authority_unit_id)
       VALUES (${orderId}::uuid, ${tenantId}::uuid, ${orderId}, ${marker}, ${unitId}::uuid)`;
     await admin.$executeRaw`INSERT INTO impound_processes
       (id, tenant_id, profile_id, service_order_id, origin_authority, vehicle_unidentified, status, entered_at, vehicle_plate)
       VALUES (${processId}::uuid, ${tenantId}::uuid, ${profileId}::uuid, ${orderId}::uuid, ${marker},
-        false, 'RELEASED_FOR_REPAIR', ${due}, 'TST0A01')`;
+        false, 'RELEASED_FOR_REPAIR', ${due}, ${plate})`;
     await admin.$executeRaw`INSERT INTO impound_releases (id, tenant_id, process_id, kind, status, released_at, repair_deadline)
       VALUES (${releaseId}::uuid, ${tenantId}::uuid, ${processId}::uuid, 'FOR_REPAIR', 'AUTHORIZED', ${due}, ${dueAt})`;
     if (noticeId) {
@@ -98,6 +107,33 @@ test("M05-08c: apresentações da autoridade no PostgreSQL", { skip: !connection
         (id, tenant_id, process_id, kind, status, due_at, issued_at, channel, recipient_ref, issue_note)
         VALUES (${noticeId}::uuid, ${tenantId}::uuid, ${processId}::uuid, 'REPAIR_PRESENTATION_OVERDUE',
           'ISSUED', ${dueAt}, ${due}, 'POSTAL', ${marker + "-DESTINATARIO"}, ${marker + "-AVISO"})`;
+    }
+    if (notice === "writer") {
+      assert.ok(sourceKey && hash && role);
+      const batchId = randomUUID();
+      await admin.$executeRaw`INSERT INTO legacy_import_batches
+        (id, tenant_id, source_snapshot, extractor_version, transformer_version, dictionary_version, scope)
+        VALUES (${batchId}::uuid, ${tenantId}::uuid, 'synthetic', '1', '1', '1', 'people')`;
+      const payload = JSON.stringify({
+        ve_id: sourceKey, ve_empresa: "1", ve_status: "Apresentado", ve_apagado: "N", ve_notificado: "S",
+        ve_veic_placa: plate, ve_data_saida: "2026-12-25", ve_data_apresentacao: "2026-12-26",
+        ve_obs: marker + "-OBS", ve_prop_nome: marker + "-NOME",
+      });
+      await admin.$executeRaw`INSERT INTO historical_records
+        (tenant_id, source_system, source_table, source_key, record_class, period_state, payload,
+         payload_schema_version, integrity_sha256, import_batch_id)
+        VALUES (${tenantId}::uuid, 'legacy-erp', 'veiculos_apresentar', ${sourceKey}, 'historical',
+          'closed', ${payload}::jsonb, 'veiculos_apresentar@1', ${hash}, ${batchId}::uuid)`;
+      const writer = new PrismaLegacyImportRepository(role.client);
+      const result = await writer.projectM05Presentations(tenantId, {
+        sourceSystem: "legacy-erp", importBatchId: batchId, actorUserId: null,
+        sourceRecords: [{ sourceKey, integritySha256: hash }], saveReconciliation: false,
+      });
+      assert.equal(result.projected, 1);
+      const projected = await admin.impoundPresentation.findFirstOrThrow({
+        where: { tenant_id: tenantId, release_id: releaseId }, select: { id: true },
+      });
+      return { id: projected.id, processId, orderId, releaseId, noticeId, versionId: null, actorId: null, sourceKey };
     }
     if (sourceKey) {
       const payload = JSON.stringify({ ve_status: " Notificado ", ve_observacao: marker + "-NOTA" });
@@ -110,6 +146,18 @@ test("M05-08c: apresentações da autoridade no PostgreSQL", { skip: !connection
       (id, tenant_id, process_id, release_id, due_at, notification_id, origin, legacy_source_key, legacy_payload_hash, created_at)
       VALUES (${id}::uuid, ${tenantId}::uuid, ${processId}::uuid, ${releaseId}::uuid, ${dueAt}, ${noticeId}::uuid,
         ${sourceKey ? "LEGACY_IMPORT" : "MANUAL"}, ${sourceKey}, ${hash}, ${due})`;
+    if (sourceKey) {
+      const importVersionId = randomUUID();
+      await admin.$executeRaw`INSERT INTO impound_presentation_versions
+        (id, tenant_id, presentation_id, process_id, version, kind, snapshot, previous_due_at, due_at)
+        VALUES (${importVersionId}::uuid, ${tenantId}::uuid, ${id}::uuid, ${processId}::uuid, 1, 'LEGACY_IMPORT',
+          jsonb_build_object('origin', 'LEGACY_IMPORT', 'legacySourceKey', ${sourceKey}::text, 'notified', true,
+            'originLabel', 'importado do sistema antigo', 'dueAt', ${dueAt.toISOString()}::text), ${dueAt}, ${dueAt})`;
+      if (notice === "legacy") {
+        await admin.$executeRaw`UPDATE impound_presentations SET legacy_notice_version_id = ${importVersionId}::uuid
+          WHERE tenant_id = ${tenantId}::uuid AND id = ${id}::uuid`;
+      }
+    }
     const versionId = randomUUID();
     const snapshot = JSON.stringify({
       ownerName: marker + "-NOME", ownerDocument: marker + "-DOCUMENTO", ownerCnh: marker + "-CNH",
@@ -129,7 +177,7 @@ test("M05-08c: apresentações da autoridade no PostgreSQL", { skip: !connection
         AND original.version = 1`;
     await admin.$executeRaw`UPDATE impound_presentations SET version = 2
       WHERE tenant_id = ${tenantId}::uuid AND id = ${id}::uuid`;
-    return { id, processId, orderId, releaseId, noticeId, versionId, actorId };
+    return { id, processId, orderId, releaseId, noticeId, versionId, actorId, sourceKey };
   }
 
   const issued = await seed(organization, profile, root, due, "issued");
@@ -197,6 +245,7 @@ test("M05-08c: apresentações da autoridade no PostgreSQL", { skip: !connection
       assert.equal(history.status, 200);
       assert.equal(print.status, 200);
       assert.deepEqual(Object.keys(detail.data).sort(), allowed);
+      assert.equal(detail.data.state, "NOTIFIED");
       assert.deepEqual(Object.keys(history.data).sort(), ["items"]);
       assert.deepEqual(print.data, history.data);
       for (const item of history.data.items) assert.deepEqual(Object.keys(item).sort(), ["occurredAt", "state", "type"]);
@@ -205,14 +254,14 @@ test("M05-08c: apresentações da autoridade no PostgreSQL", { skip: !connection
         ? { type: "NOTIFIED", state: "NOTIFIED", occurredAt: due.toISOString() }
         : { type: "LEGACY_NOTIFIED", state: "NOTIFIED", occurredAt: null }]);
       for (const response of [list, detail, history, print]) {
-        for (const secret of [marker, organization, other, row.releaseId, row.noticeId, row.versionId, row.actorId]) {
+        for (const secret of [marker, organization, other, row.releaseId, row.noticeId, row.versionId, row.actorId, row.sourceKey]) {
           if (secret !== null) assert.ok(!response.text.includes(secret), secret);
         }
       }
     }
   });
   await t.test("T-08C-LIMITE-DB: prazo igual e um milissegundo depois", async () => {
-    const row = await seed(organization, profile, root, now, "none");
+    const row = await seed(organization, profile, root, now, "archive-only");
     for (const [instant, state, overdue, expectedTotal] of [
       [now, "OPEN", false, 2],
       [new Date(now.getTime() + 1), "OVERDUE", true, 3],
@@ -229,4 +278,41 @@ test("M05-08c: apresentações da autoridade no PostgreSQL", { skip: !connection
     }
   });
 
+  await t.test("M05-08b/08c T-E14-04/T-E14-08: ERP, termo e portal leem os atos do escritor M05", async () => {
+    const row = await seed(organization, profile, child, due, "writer");
+    assert.ok(role);
+    const repo = new RlsPrismaPresentationRepository(role.client);
+    const documents = new RlsPrismaImpoundDocumentRepository(role.client);
+    const facts = await repo.history(organization, row.processId, row.id);
+    assert.ok(facts);
+    const closedAt = "2026-12-26T00:00:00.000Z";
+    const originLabel = "importado do sistema antigo";
+    const expected = [
+      { kind: "NOTIFIED", occurredAt: null, originLabel },
+      { kind: "PRESENTED", occurredAt: closedAt, originLabel },
+    ];
+    const detail = toPresentationDetailDto(facts, now);
+    assert.equal(detail.state, "PRESENTED");
+    assert.equal(detail.presentedAt, closedAt);
+    assert.equal(detail.overdue, false);
+    assert.deepEqual(detail.acts, expected.map(act => ({ ...act, actorId: null, reason: null, proofId: null })));
+    assert.deepEqual(toPresentationHistoryDto(facts).acts, detail.acts);
+    const term = await documents.findRepairPresentationSubject(organization, row.processId, row.id);
+    assert.deepEqual(term?.historicalActs, expected);
+    assert.equal(term?.presentedAt?.toISOString(), closedAt);
+
+    const page = await get("?state=PRESENTED&limit=1");
+    assert.equal(page.status, 200);
+    assert.deepEqual([page.data.total, page.data.items[0]?.presentationId], [1, row.id]);
+    assert.equal((await get(path(row))).data.state, "PRESENTED");
+    const history = await get(path(row) + "/history");
+    const print = await get(path(row) + "/print");
+    assert.equal(history.status, 200);
+    assert.equal(print.status, 200);
+    assert.deepEqual(print.data, history.data);
+    assert.deepEqual(history.data.items, [
+      { type: "LEGACY_PRESENTED", state: "PRESENTED", occurredAt: closedAt },
+      { type: "LEGACY_NOTIFIED", state: "NOTIFIED", occurredAt: null },
+    ]);
+  });
 });

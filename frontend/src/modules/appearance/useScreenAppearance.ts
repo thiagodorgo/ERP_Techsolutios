@@ -24,7 +24,7 @@ export type ScreenAppearance = {
  * B-ASS-10b (T5): tela de escopo "platform" (console da plataforma) usa a chave sem organização
  * (`techsol.aparencia.plataforma.<userId>`) e grava mesmo sem organização ativa; sem usuário, não grava.
  */
-export function useScreenAppearance(screenKey: string): ScreenAppearance {
+function useAppearanceSnapshot(screenKey: string) {
   const { session } = useAuth();
   const { activeContext } = useTenantContext();
   const key = appearanceScopeOf(screenKey) === "platform" ? platformAppearanceStorageKey(session?.user?.id) : appearanceStorageKey(activeContext?.tenantId, session?.user?.id);
@@ -32,6 +32,16 @@ export function useScreenAppearance(screenKey: string): ScreenAppearance {
   const getSnapshot = useCallback(() => readScreenAppearance(key, screenKey), [key, screenKey]);
   const appearance = useSyncExternalStore(subscribeAppearance, getSnapshot, getSnapshot);
 
+  return { appearance, key };
+}
+
+/** Lê a preferência de outra tela para um atalho, sem expor a ação de alterá-la. */
+export function useScreenAppearanceValue(screenKey: string): Appearance {
+  return useAppearanceSnapshot(screenKey).appearance;
+}
+
+export function useScreenAppearance(screenKey: string): ScreenAppearance {
+  const { appearance, key } = useAppearanceSnapshot(screenKey);
   const setAppearance = useCallback(
     (next: Appearance) => {
       writeScreenAppearance(key, screenKey, next);

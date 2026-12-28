@@ -25,10 +25,36 @@ function custodyLinkKey(tenantId: string): string {
 
 const CUSTODY_PROFILE_SELECT = { active: true, name: true } as const;
 
+type PrismaCatalogCreation = Omit<CreateServiceCatalogInput, "freeAllowance" | "quantityCap"> & {
+  readonly freeAllowance?: number | Prisma.Decimal;
+  readonly quantityCap?: number | Prisma.Decimal;
+};
+
+/** Preserva a transação da origem inclusive se outra escrita disputar o nome após a consulta. */
+export async function createImportedCatalogService(tx: Prisma.TransactionClient, input: PrismaCatalogCreation) {
+  const existing = await tx.serviceCatalog.findUnique({
+    where: { tenant_id_name: { tenant_id: input.tenantId, name: input.name } },
+    select: { id: true },
+  });
+  if (existing) return null;
+
+  await tx.$executeRaw`SAVEPOINT import_m03_catalog_name`;
+  let service: ServiceCatalog | null;
+  try {
+    service = await new PrismaServiceCatalogRepository(tx).create(input);
+  } catch (error) {
+    if (!(error instanceof ServiceCatalogError) || error.reason !== "duplicate_name") throw error;
+    await tx.$executeRaw`ROLLBACK TO SAVEPOINT import_m03_catalog_name`;
+    service = null;
+  }
+  await tx.$executeRaw`RELEASE SAVEPOINT import_m03_catalog_name`;
+  return service;
+}
+
 export class PrismaServiceCatalogRepository implements ServiceCatalogRepository {
   constructor(private readonly client: PrismaExecutor) {}
 
-  async create(input: CreateServiceCatalogInput): Promise<ServiceCatalog> {
+  async create(input: PrismaCatalogCreation): Promise<ServiceCatalog> {
     const custodyProfileId = input.custodyProfileId ?? undefined;
     const isActive = input.isActive ?? true;
 

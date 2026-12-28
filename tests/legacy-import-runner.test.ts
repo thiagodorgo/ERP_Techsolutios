@@ -56,7 +56,7 @@ test("B-LEG-M14-05 C1 guarda: lote que omite tabelas do manifesto não fecha", a
   assert.equal(repository.commits.length, 0);
 });
 
-test("F10a: retomada mantém a identidade do pátio e o checkpoint", async () => {
+test("F10a: retomada recusa trocar o pátio ou reaproveitar checkpoint sem seleção comprovada", async () => {
   const repository = new MemoryRepository();
   const runner = new LegacyImportBatchRunner(repository);
   const input = syntheticInput();
@@ -91,9 +91,9 @@ test("F10a: retomada mantém a identidade do pátio e o checkpoint", async () =>
   assert.equal(repository.commits.length, 0);
   assert.strictEqual(repository.batch, original);
 
-  const replay = await resumeForYard("7");
-  assert.deepEqual(replay.checkpoint, checkpoint);
-  assert.equal(replay.target_yard_legacy_id, "7");
+  await assert.rejects(resumeForYard("7"), { message: "legacy_import_checkpoint_identity_mismatch:tables" });
+  assert.strictEqual(repository.batch, original);
+  assert.equal(leaseAcquisitions, 0);
   assert.equal(repository.commits.length, 0);
 
   const oldBatch = await repository.createBatch(tenantId, input);
@@ -705,7 +705,17 @@ test("M14 reserves a shared physical row for the M03 page and resumes from its c
     } };
     return repository.batch = { ...batch, checkpoint, rows_read: batch.rows_read + 1n, rows_written: batch.rows_written + 1n };
   };
-  const runner = new LegacyImportBatchRunner(Object.assign(repository, { projectM03Archive }));
+  const projectM03Work: NonNullable<LegacyImportRepository["projectM03Work"]> = async (_tenantId, input) => {
+    const batch = repository.batch!;
+    assert.equal(input.expected, null);
+    assert.equal(input.row.record.sourceKey, "10");
+    assert.equal(input.complete, true);
+    const checkpoint = { ...batch.checkpoint as object, m03Work: {
+      identity: input.identity, lastKey: input.row.record.sourceKey, created: 0, reused: 0, held: 1, complete: true,
+    } };
+    return repository.batch = { ...batch, checkpoint };
+  };
+  const runner = new LegacyImportBatchRunner(Object.assign(repository, { projectM03Archive, projectM03Work }));
   const input = {
     ...raw, tables, manifest: syntheticManifest(tables),
     m03Projection: { inventory, manifest, rows: { itens_planilha: [{ it_id: "10", it_descricao: "Item sintético", it_apagado: "N" }] } },

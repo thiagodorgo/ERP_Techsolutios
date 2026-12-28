@@ -5,7 +5,7 @@ import { resolveKnownRolePermissions } from "../src/modules/auth/auth-runtime.js
 import { ADMIN_EXPLICIT_GRANTS, isAdminPermissionAllowedForRole, PERMISSION_CATALOG, ROLE_PERMISSIONS } from "../src/modules/core-saas/permissions/catalog.js";
 import { getMenuForCurrentUser } from "../src/modules/navigation/navigation.service.js";
 import { deriveScreenPermissions, SCREEN_ACCESS_CATALOG } from "../src/modules/navigation/screen-access.registry.js";
-import { canReadBillingVehiclesView } from "../src/modules/reports/billing/billing.service.js";
+import { canReadBillingReport } from "../src/modules/reports/billing/billing.access.js";
 
 // B-LEG-M13-04 04c (D-DONO-2712-FATURAMENTO-QUEM-VE): a tela Faturamento abre para administrador da organização, gestor,
 // financeiro e auditor, e para mais ninguém.
@@ -33,7 +33,7 @@ test("[T-04c-07b] tela, menu, sessão de login e rota concordam sobre quem entra
   // A web decide pela sessão; a rota, pelo perfil. As duas portas abrem para os mesmos quatro.
   const session = (role: string) => { const keys = resolveKnownRolePermissions([role]); return ["reports:read", "reports:money:read", SCREEN].every((key) => keys.includes(key)); };
   assert.deepEqual(ROLES.filter(session).sort(), WHO);
-  assert.deepEqual(ROLES.filter((role) => canReadBillingVehiclesView([role])).sort(), WHO);
+  assert.deepEqual(ROLES.filter((role) => canReadBillingReport([role])).sort(), WHO);
 });
 
 // O menu do servidor, a busca (Ctrl+K) e a rota da web pedem as mesmas três chaves, no Faturamento e no Estoque em custódia.

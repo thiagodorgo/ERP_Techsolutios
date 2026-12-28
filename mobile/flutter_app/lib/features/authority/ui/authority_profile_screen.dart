@@ -1,9 +1,14 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../../shared/ui/profile_screen.dart';
+import '../../../shared/ui/theme_selector.dart';
+import '../../../shared/theme/ps_cores.dart';
+import '../../../shared/theme/ps_medidas.dart';
 import '../../../shared/ui/ps_componentes.dart';
 import '../domain/authority_session.dart';
+import '../state/authority_auth_notifier.dart';
 import '../state/authority_removals_controller.dart';
 import 'authority_layout.dart';
 
@@ -63,11 +68,12 @@ class AuthorityProfileScreen extends ConsumerWidget {
     final waiting = ref.watch(
       authorityRemovalsProvider.select((s) => s.waitingCount),
     );
+    final queue = ref.watch(authorityOfflineQueueProvider);
+    void leave() => unawaited(_leave(context, waiting));
     return AuthorityScaffold(
       title: 'Perfil',
       destination: AuthorityDestination.profile,
-      child: ListView(
-        padding: const EdgeInsets.all(16),
+      child: AuthorityPage(
         children: [
           if (session.allows('profile')) ...[
             Card(
@@ -88,7 +94,7 @@ class AuthorityProfileScreen extends ConsumerWidget {
               ),
             ],
             const PsSectionTitle('Aparência'),
-            const ThemeSelector(),
+            ThemeSelector(keptOnDevice: queue),
           ] else
             const PsEmptyState(
               icon: Icons.lock_outline,
@@ -97,10 +103,24 @@ class AuthorityProfileScreen extends ConsumerWidget {
                   'Sua credencial não pode ver o perfil. Fale com o pátio.',
             ),
           const SizedBox(height: 16),
-          PsSecondaryButton(
-            label: 'Sair',
-            icon: Icons.logout,
-            onPressed: () => _leave(context, waiting),
+          if (!queue) ...[
+            Text(
+              'Em computador que outras pessoas usam, toque em Sair ao '
+              'terminar.',
+              style: TextStyle(
+                fontSize: PsMedidas.letra13,
+                color: context.psCores.textoMudo,
+              ),
+            ),
+            const SizedBox(height: 8),
+          ],
+          AuthorityKeyboardAction(
+            onPressed: leave,
+            child: PsSecondaryButton(
+              label: 'Sair',
+              icon: Icons.logout,
+              onPressed: leave,
+            ),
           ),
         ],
       ),

@@ -4,6 +4,8 @@ import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
 import test from "node:test";
 
+import type { PrismaClient } from "@prisma/client";
+
 import type {
   ChargeLookup,
   ChargeResult,
@@ -170,6 +172,23 @@ if (!connectionString) {
       const channel = await createChannelRuntime();
       const repo = channel.patioDispatch?.repo;
       assert.ok(repo instanceof PrismaPatioChargeRepository);
+      // A fila é global e os arquivos rodam em paralelo no mesmo banco: aqui o consumidor só enxerga esta organização.
+      // Sem isto ele reserva a cobrança semeada por outro ensaio, e aquele também perde a dele.
+      const scoped = repo as unknown as { client: PrismaClient };
+      const shared = scoped.client;
+      scoped.client = new Proxy(shared, {
+        get(target, key) {
+          const value = Reflect.get(target, key) as unknown;
+          if (typeof value !== "function") return value;
+          if (key !== "$queryRaw") return value.bind(target);
+          return async (sql: TemplateStringsArray, ...values: unknown[]) => {
+            const rows = await target.$queryRaw<Array<{ tenant_id?: string }>>(sql, ...values);
+            return sql.join("").includes("SELECT DISTINCT tenant_id FROM patio_charge_outbox")
+              ? rows.filter((row) => row.tenant_id === tenant.id)
+              : rows;
+          };
+        },
+      });
       const stripe = channel.patioDispatch?.ports.stripe;
       assert.ok(stripe instanceof StripePaymentAdapter);
       assert.equal(channel.ports.stripe, undefined);

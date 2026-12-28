@@ -42,14 +42,14 @@ function listSourceFiles(dir: string): string[] {
 function findWriters(file: string, prismaModel: string): Array<{ file: string; fn: string }> {
   const text = readFileSync(file, "utf8");
   const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
-  const found: Array<{ file: string; fn: string }> = [];
-  const visit = (node: ts.Node, enclosing: string): void => {
-    const nextEnclosing = nameOf(node) ?? enclosing;
+  const found = new Map<ts.Node, string>();
+  const visit = (node: ts.Node, enclosing: ts.Node): void => {
+    const nextEnclosing = nameOf(node) ? node : enclosing;
     if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) {
       const method = node.expression.name.text;
       const receiver = node.expression.expression;
       if (DML_METHODS.has(method) && ts.isPropertyAccessExpression(receiver) && receiver.name.text === prismaModel) {
-        found.push({ file: path.relative(process.cwd(), file).replaceAll("\\", "/"), fn: nextEnclosing });
+        found.set(nextEnclosing, nameOf(nextEnclosing) ?? "<top>");
       }
     }
     ts.forEachChild(node, (child) => visit(child, nextEnclosing));
@@ -63,8 +63,9 @@ function findWriters(file: string, prismaModel: string): Array<{ file: string; f
     }
     return null;
   };
-  visit(source, "<top>");
-  return found;
+  visit(source, source);
+  const relative = path.relative(process.cwd(), file).replaceAll("\\", "/");
+  return [...found.values()].map((fn) => ({ file: relative, fn }));
 }
 
 test("M05-08b T-E15-01: cada destino de importação tem seu escritor nomeado", () => {

@@ -8,13 +8,21 @@ export type FiscalCancelJobResult = {
   readonly outcome: "idle" | "resolved" | "pending" | "closed" | "superseded";
 };
 
+export type FiscalCancelJobOptions = {
+  readonly now?: Date;
+  readonly leaseMs?: number;
+  readonly providerCode?: "NATIONAL";
+};
+
 export async function resolveStalledNfseCancel(
   tenantId: string,
   dependencies: { readonly actions: FiscalDocumentActionRepository; readonly fiscal: FiscalService; readonly issuer: NfseIssuerPort },
-  options: { now?: Date; leaseMs?: number } = {},
+  options: FiscalCancelJobOptions = {},
 ): Promise<FiscalCancelJobResult> {
   const now = options.now ?? new Date();
-  const claimed = await dependencies.actions.claimNextStalledCancel(tenantId, now, options.leaseMs ?? 30_000);
+  const claimed = await dependencies.actions.claimNextStalledCancel(
+    tenantId, now, options.leaseMs ?? 30_000, options.providerCode,
+  );
   if (!claimed) return { outcome: "idle" };
   const { action, document } = claimed;
   const finish = async (result: NfseCancelOutcome): Promise<FiscalCancelJobResult> => {
@@ -29,7 +37,9 @@ export async function resolveStalledNfseCancel(
     const lookup = await dependencies.issuer.lookupCancel(context, action.stableKey!);
     if (lookup.found) return finish(lookup.outcome === "accepted"
       ? { kind: "accepted" } : { kind: "rejected", code: lookup.code ?? "cancel_refused" });
-    if (!dependencies.issuer.cancelIdempotent || !dependencies.issuer.cancel) return finish({ kind: "unknown" });
+    if (options.providerCode === "NATIONAL" || !dependencies.issuer.cancelIdempotent || !dependencies.issuer.cancel) {
+      return finish({ kind: "unknown" });
+    }
     const result = await dependencies.issuer.cancel({ issuer: context,
       target: document.externalId ? { externalId: document.externalId } : { stableKey: stableNfseDispatchKey(document.id) },
       stableKey: action.stableKey!, reason: action.reason! });

@@ -14,7 +14,7 @@ import type { HistoricalRecord } from "@prisma/client";
 import {
   canAccessScopedResource,
   resolveActorAccessScope,
-  type EffectiveUserAccessScope,
+  resolveEffectiveActorAccessScope,
   type UserAccessScopeReader,
 } from "../core-saas/access-scope/user-access-scope.js";
 import type { AuthenticatedActor } from "../core-saas/types/core-saas.types.js";
@@ -33,20 +33,12 @@ import {
   type LegacyPromotionRequest,
   type LegacyPromotionTarget,
 } from "./legacy-archive-promotion.types.js";
-import { LegacyArchiveError } from "./legacy-archive.service.js";
+import { LegacyArchiveError, legacyArchiveScopeUnavailable } from "./legacy-archive.service.js";
 
 export type LegacyPromotionExecution = {
   readonly processId: string;
   readonly effectiveFrom: Date;
   readonly reused: boolean;
-};
-
-const ORGANIZATION_WIDE_SCOPE: EffectiveUserAccessScope = {
-  organizationWide: true,
-  branchIds: new Set(),
-  yardIds: new Set(),
-  teamIds: new Set(),
-  authorityIds: new Set(),
 };
 
 export class LegacyArchivePromotionService {
@@ -60,8 +52,8 @@ export class LegacyArchivePromotionService {
   async requestPromotionApproval(actor: AuthenticatedActor, recordId: string, request: LegacyPromotionRequest) {
     this.assertTenantActor(actor);
     this.assertPromotePermission(actor);
+    const record = await this.findPromotableRecord(actor, recordId);
     assertPromotionYard(request.target);
-    const record = await this.findPromotableRecord(actor.tenantId, recordId);
     await this.assertTargetInScope(actor, request.target);
     const approval = await (await this.resolveApprovalService()).request({
       tenantId: actor.tenantId,
@@ -76,9 +68,9 @@ export class LegacyArchivePromotionService {
   async executePromotion(actor: AuthenticatedActor, recordId: string, approvalId: string, request: LegacyPromotionRequest): Promise<LegacyPromotionExecution> {
     this.assertTenantActor(actor);
     this.assertPromotePermission(actor);
-    assertPromotionYard(request.target);
     // Permissões e estado do registro são REVALIDADOS na execução (a aprovação não carrega poder antigo).
-    const record = await this.findPromotableRecord(actor.tenantId, recordId);
+    const record = await this.findPromotableRecord(actor, recordId);
+    assertPromotionYard(request.target);
     await this.assertTargetInScope(actor, request.target);
     const requestHash = legacyArchivePromotionHash(recordId, request.motivo, request.target);
     const approval = await this.readRepository.findApproval(actor.tenantId, approvalId);
@@ -125,8 +117,15 @@ export class LegacyArchivePromotionService {
     return { processId: result.processId, effectiveFrom, reused: result.reused };
   }
 
-  private async findPromotableRecord(tenantId: string, recordId: string): Promise<HistoricalRecord> {
-    const record = await this.readRepository.findById(tenantId, recordId);
+  private async findPromotableRecord(actor: AuthenticatedActor, recordId: string): Promise<HistoricalRecord> {
+    const scope = await resolveEffectiveActorAccessScope(this.requireAccessScopes(), actor);
+    const branchIds = [...scope.branchIds];
+    const record = await this.readRepository.findById(actor.tenantId, recordId, undefined, {
+      organizationWide: scope.organizationWide,
+      branchIds,
+      financialBranchIds: branchIds,
+      yardIds: [...scope.yardIds],
+    });
     if (!record || record.source_table.startsWith("m04fin__")) throw promotionNotFound();
     if (!(PROMOTABLE_LEGACY_SOURCES as readonly string[]).includes(record.source_table)) {
       throw promotionNotAllowed("source_not_promotable");
@@ -145,10 +144,15 @@ export class LegacyArchivePromotionService {
   // do escopo responde o MESMO 404 de inexistente (não vira oráculo de recurso alheio).
   private async assertTargetInScope(actor: AuthenticatedActor, target: LegacyPromotionTarget): Promise<void> {
     if (!await this.promotionRepository.yardExists(actor.tenantId, target.yardId!)) throw promotionNotFound();
-    const scope = this.accessScopes ? await resolveActorAccessScope(this.accessScopes, actor) : ORGANIZATION_WIDE_SCOPE;
+    const scope = await resolveActorAccessScope(this.requireAccessScopes(), actor);
     if (!canAccessScopedResource(scope, { yardId: target.yardId, authorityId: target.profileId })) {
       throw promotionNotFound();
     }
+  }
+
+  private requireAccessScopes(): UserAccessScopeReader {
+    if (!this.accessScopes) throw legacyArchiveScopeUnavailable();
+    return this.accessScopes;
   }
 
   private assertTenantActor(actor: AuthenticatedActor): void {
