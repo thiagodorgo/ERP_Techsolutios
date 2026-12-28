@@ -7,6 +7,7 @@ datasource db {
 }
 
 model Tenant {
+  reception_document_confirmations ReceptionDocumentConfirmation[]
   financial_title_classification_actions FinancialTitleClassificationAction[]
   legacy_inspection_confirmations LegacyInspectionConfirmation[]
   provider_connections ProviderConnection[]
@@ -494,6 +495,7 @@ model GeographicCode {
 }
 
 model User {
+  reception_document_confirmations ReceptionDocumentConfirmation[]
   legacy_inspection_confirmations LegacyInspectionConfirmation[]
   auction_same_person_exceptions AuctionSamePersonException[]
   id                               String                     @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
@@ -5750,6 +5752,7 @@ model ExternalLookupCall {
 }
 
 model ImpoundProcess {
+  reception_document_confirmation ReceptionDocumentConfirmation?
   legacy_inspection_confirmation LegacyInspectionConfirmation?
   auction_same_person_exceptions AuctionSamePersonException[]
   id                     String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
@@ -6175,6 +6178,25 @@ model AuctionPickupAuthorizationRevocation {
   @@unique([tenant_id, replacement_authorization_id], map: "auction_pickup_authorization_revocations_replacement_key")
   @@index([tenant_id, process_id], map: "auction_pickup_authorization_revocations_tenant_process_idx")
   @@map("auction_pickup_authorization_revocations")
+}
+
+model ReceptionDocumentConfirmation {
+  tenant_id    String   @db.Uuid
+  process_id   String   @db.Uuid
+  checked_by   String   @db.Uuid
+  checked_at   DateTime @db.Timestamptz(6)
+  version      Int
+  crlv_paper   Boolean
+  trv_paper    Boolean
+  crlv_present Boolean
+  trv_present  Boolean
+
+  tenant  Tenant         @relation(fields: [tenant_id], references: [id], onDelete: Restrict, map: "reception_document_confirmations_tenant_fk")
+  process ImpoundProcess @relation(fields: [tenant_id, process_id], references: [tenant_id, id], onDelete: Restrict, onUpdate: Restrict, map: "reception_document_confirmations_process_fk")
+  author  User           @relation(fields: [tenant_id, checked_by], references: [tenant_id, id], onDelete: Restrict, onUpdate: Restrict, map: "reception_document_confirmations_author_fk")
+
+  @@id([tenant_id, process_id])
+  @@map("reception_document_confirmations")
 }
 
 model LegacyInspectionConfirmation {

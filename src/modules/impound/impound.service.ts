@@ -184,6 +184,7 @@ import {
   parseStatus,
   readOptionalBoolean,
 } from "./impound.validators.js";
+import { RECEPTION_DOCUMENT_TYPES } from "./reception-documents.rules.js";
 
 export type InspectionView = {
   readonly inspection: IntakeInspection;
@@ -1496,6 +1497,33 @@ export class ImpoundService {
     if (!process || !scope || (!scope.organizationWide && !yardProcessInScope(process, toYardScopeFilter(scope)))) {
       throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "not_found", "Custody process was not found.");
     }
+  }
+
+  async readReceptionDocuments(actor: ImpoundActorContext, processId: string) {
+    return this.repository.readReceptionDocuments({
+      tenantId: actor.tenantId,
+      processId: parseRequiredUuid(processId, "processId"),
+      scope: await this.resolveScope(actor),
+    });
+  }
+
+  async confirmReceptionDocuments(actor: ImpoundActorContext, processId: string, body: Record<string, unknown>) {
+    this.assertPermission(actor, "impound:transition", "reception_documents_forbidden", "Confirmar a conferência exige permissão de transição.");
+    const { paper, version } = body;
+    if (!Array.isArray(paper) || paper.some((type) => !RECEPTION_DOCUMENT_TYPES.some((expected) => expected === type))) {
+      throw new ImpoundError(400, "IMPOUND_VALIDATION_ERROR", "invalid_reception_documents", "Informe os documentos em papel.", "paper");
+    }
+    if (typeof version !== "number" || !Number.isSafeInteger(version) || version < 0) {
+      throw new ImpoundError(400, "IMPOUND_VALIDATION_ERROR", "invalid_reception_documents_version", "Informe a versão da conferência.", "version");
+    }
+    return this.repository.confirmReceptionDocuments({
+      tenantId: actor.tenantId,
+      processId: parseRequiredUuid(processId, "processId"),
+      scope: await this.resolveScope(actor),
+      userId: actor.userId,
+      version,
+      paper: RECEPTION_DOCUMENT_TYPES.filter((type) => paper.includes(type)),
+    });
   }
 
   private async getWithScope(

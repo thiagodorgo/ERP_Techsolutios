@@ -41,6 +41,7 @@ import type { YardTransfer } from "./impound-yard-transfer.js";
 import type { ImpoundService } from "./impound.service.js";
 import { createDefaultLegacyInspectionService } from "./impound.legacy-inspection.service.js";
 import { ImpoundError } from "./impound.types.js";
+import type { ReceptionDocumentsView } from "./reception-documents.rules.js";
 
 export type ImpoundServiceResolver = () => Promise<ImpoundService>;
 
@@ -178,6 +179,25 @@ export class ImpoundController {
 
   // B-LEG-M01-04a (A5) — dossiê: processo + restrições legais + perfil operacional. ADITIVO sobre a resposta
   // anterior; caseNumber só aparece aqui, para ator com impound:read (A9/E6).
+  async readReceptionDocuments(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    const view = await service.readReceptionDocuments(actor, readRouteParam(request.params.processId));
+    return { data: await this.receptionDocumentsDto(actor.tenantId, view) };
+  }
+
+  async confirmReceptionDocuments(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    const view = await service.confirmReceptionDocuments(
+      actor, readRouteParam(request.params.processId), (request.body ?? {}) as Record<string, unknown>,
+    );
+    return { data: await this.receptionDocumentsDto(actor.tenantId, view) };
+  }
+
+  private async receptionDocumentsDto(tenantId: string, { checkedById, ...view }: ReceptionDocumentsView) {
+    const names = await resolveUserNames(this.resolveUserName, tenantId, [checkedById]);
+    return { ...view, checkedBy: checkedById ? names.get(checkedById) ?? null : null };
+  }
+
   async get(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
     const detail = await service.getDetail(actor, readRouteParam(request.params.processId));
