@@ -2,10 +2,11 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import type { PrismaClient } from "@prisma/client";
 
 import { createPrismaClient } from "../src/database/pg-connection.js";
 import { LegacyImportBatchRunner, type RunLegacyImportInput } from "../src/modules/legacy-import/import-batch.runner.js";
-import { m04CheckpointOf, type M04SourceRow } from "../src/modules/legacy-import/importers/m04.import.js";
+import { m04CheckpointOf, type M04ProveSource, type M04SourceRow } from "../src/modules/legacy-import/importers/m04.import.js";
 import { legacyIssueKeyRef } from "../src/modules/legacy-import/legacy-import-issues.service.js";
 import { PrismaLegacyImportRepository } from "../src/modules/legacy-import/legacy-import-prisma.repository.js";
 import { createEphemeralRole } from "./helpers/auth-identity-fixture.js";
@@ -222,6 +223,145 @@ test("T-13/T-14/T-16 · classificação por organização e tipo, replay e recus
   ]), [0, 0, 0, 0]);
 });
 
+test("T-13/T-14/T-17 · sete origens pelo runner com segundo operador e zero lançamentos", async (t) => {
+  const admin = createPrismaClient(url);
+  const role = await createEphemeralRole(admin, url);
+  const tenantId = randomUUID();
+  const where = { tenant_id: tenantId };
+  t.after(async () => {
+    try {
+      await admin.legacyImportIssue.deleteMany({ where });
+      await admin.legacyRecordMap.deleteMany({ where });
+      await admin.historicalRecord.deleteMany({ where });
+      await admin.legacyImportBatch.deleteMany({ where });
+      await admin.financialAccount.deleteMany({ where });
+      await admin.financialInstitution.deleteMany({ where });
+      await admin.costCenter.deleteMany({ where });
+      await admin.financialCategory.deleteMany({ where });
+      await admin.customer.deleteMany({ where });
+      await admin.supplier.deleteMany({ where });
+      await admin.tenant.deleteMany({ where: { id: tenantId } });
+    } finally {
+      try { await role.drop(); } finally { await admin.$disconnect(); }
+    }
+  });
+  await admin.tenant.create({ data: { id: tenantId, name: "Sete origens M04", slug: `m04-sete-${tenantId}` } });
+  const { inventory, sources, rows } = catalogFixture();
+  rows.financeiras = [{ sourceKey: "01", row: { fn_id: "01", fn_nome: `Banco sintético ${tenantId}` } }];
+  rows.bancos = [{ sourceKey: "02", row: { bc_id: "02", bc_empresa: "2", bc_descricao: "Banco M04", bc_apagado: "N" } }];
+  rows.centro_custo = [{ sourceKey: "03", row: { cc_id: "03", cc_empresa: "2", cc_descricao: "Centro M04", cc_apagado: "N" } }];
+  rows.historico = [{ sourceKey: "04", row: { ht_id: "04", ht_empresa: "2", ht_descricao: "Histórico M04", ht_cod: "4", ht_apagado: "N" } }];
+  rows.origem_conta = [{ sourceKey: "05", row: { oc_id: "05", oc_empresa: "2", oc_descricao: "Origem M04", oc_apagado: "N" } }];
+  rows.pessoas = [
+    { sourceKey: "06", row: { pe_id: "06", pe_empresa: "2", pe_razao: "Cliente M04", pe_apagado: "N", pe_ativo: "S",
+      pe_cpfcnpj: "123.456.789-09", pe_email: "customer@example.invalid" } },
+    { sourceKey: "08", row: { pe_id: "08", pe_empresa: "2", pe_razao: "Documento inválido", pe_apagado: "N", pe_ativo: "S",
+      pe_cpfcnpj: "111.111.111-11", pe_email: "invalid@example.invalid" } },
+    { sourceKey: "09", row: { pe_id: "09", pe_empresa: "2", pe_razao: "Documento já cadastrado", pe_apagado: "N", pe_ativo: "S",
+      pe_cpfcnpj: "52998224725", pe_email: "duplicate@example.invalid" } },
+    { sourceKey: "10", row: { pe_id: "10", pe_empresa: "2", pe_razao: "Fornecedor financeiro", pe_apagado: "N", pe_ativo: "S",
+      pe_cpfcnpj: "98765432100", pe_email: "supplier@example.invalid" } },
+  ];
+  rows.auto_socorro = [{ sourceKey: "07", row: { as_id: "07", as_empresa: "2", as_razao: "Prestador M04",
+    as_apagado: "N", as_ativo: "S", as_cpfcnpj: "12345678000195", as_email: "provider@example.invalid" } }];
+  const existing = await admin.customer.create({ data: { ...where, name: "Existente", document: "529.982.247-25" } });
+  const prove: M04ProveSource = ({ origin }) => {
+    if (origin.table === "bancos") return { bankAccount: { institutionSourceKey: "01", agency: "0020", accountNumber: "0004-1" } };
+    if (origin.table === "pessoas") return { financialPartyRole: origin.sourceKey === "10" ? "Supplier" : "Customer" };
+    return {};
+  };
+  const input = {
+    tenantId, sourceSystem: "synthetic-m04-seven", sourceSnapshot: "first", actorUserId: randomUUID(),
+    extractorVersion: "fixture", transformerVersion: "fixture", dictionaryVersion: "fixture",
+    scope: "finance", manifest: {}, tables: [], columns: [],
+    m04Projection: {
+      inventory, rows, financialInstitutions: true, financialClassifications: true, financialAccountsAndParties: true,
+      manifest: Object.fromEntries(sources.map((table) => [table, rows[table]!.length])),
+    },
+  } satisfies RunLegacyImportInput;
+  const targetReads: string[] = [];
+  const client = role.client.$extends({
+    query: {
+      customer: { async findFirst({ args, query }) {
+        assert.equal(args.where?.tenant_id, tenantId);
+        targetReads.push("Customer");
+        return query(args);
+      } },
+      supplier: { async findFirst({ args, query }) {
+        assert.equal(args.where?.tenant_id, tenantId);
+        targetReads.push("Supplier");
+        return query(args);
+      } },
+      financialAccount: { async findFirst({ args, query }) {
+        assert.equal(args.where?.tenant_id, tenantId);
+        targetReads.push("FinancialAccount");
+        return query(args);
+      } },
+    },
+  });
+  const runner = new LegacyImportBatchRunner(new PrismaLegacyImportRepository(
+    client as unknown as PrismaClient, undefined, undefined, undefined, undefined, undefined, prove,
+  ));
+  const first = await runner.run(input);
+  assert.equal(first.state, "done");
+  assert.equal(first.rows_read, 10n);
+  assert.equal(first.rows_held, 2n);
+  assert.deepEqual(new Set(targetReads), new Set(["Customer", "Supplier", "FinancialAccount"]));
+  const byId = { where, orderBy: { id: "asc" as const } };
+  const snapshot = async () => ({
+    accounts: await admin.financialAccount.findMany(byId),
+    institutions: await admin.financialInstitution.findMany(byId),
+    centers: await admin.costCenter.findMany(byId),
+    categories: await admin.financialCategory.findMany(byId),
+    customers: await admin.customer.findMany(byId),
+    suppliers: await admin.supplier.findMany(byId),
+    maps: await admin.legacyRecordMap.findMany(byId),
+    archive: await admin.historicalRecord.findMany(byId),
+    issues: await admin.legacyImportIssue.findMany(byId),
+  });
+  const confirmed = await snapshot();
+  const targets = new Map(confirmed.maps.filter(({ relation_type }) => relation_type === "1:1")
+    .map(({ source_table, source_key, target_model, target_id }) => [source_key, [source_table, target_model, target_id]]));
+  assert.deepEqual(targets, new Map([
+    ["01", ["financeiras", "FinancialInstitution", confirmed.institutions[0]?.id]],
+    ["02", ["bancos", "FinancialAccount", confirmed.accounts[0]?.id]],
+    ["03", ["centro_custo", "CostCenter", confirmed.centers[0]?.id]],
+    ["04", ["historico", "FinancialCategory", confirmed.categories.find(({ kind }) => kind === "HISTORICO")?.id]],
+    ["05", ["origem_conta", "FinancialCategory", confirmed.categories.find(({ kind }) => kind === "ORIGEM")?.id]],
+    ["06", ["pessoas", "Customer", confirmed.customers.find(({ name }) => name === "Cliente M04")?.id]],
+    ["07", ["auto_socorro", "Supplier", confirmed.suppliers.find(({ name }) => name === "Prestador M04")?.id]],
+    ["10", ["pessoas", "Supplier", confirmed.suppliers.find(({ name }) => name === "Fornecedor financeiro")?.id]],
+  ]));
+  assert.ok([...targets.values()].every(([, , id]) => id));
+  assert.equal(confirmed.institutions.length, 1);
+  assert.deepEqual(confirmed.accounts.map(({ bank_name, kind, currency, agency, account_number, opening_balance }) =>
+    [bank_name, kind, currency, agency, account_number, opening_balance.toString()]),
+  [[confirmed.institutions[0]?.name, "bank", "BRL", "0020", "0004-1", "0"]]);
+  assert.deepEqual(confirmed.customers.find(({ id }) => id === existing.id), existing);
+  assert.equal(confirmed.archive.length, 10);
+  for (const [key, reason] of [["08", "m04_par_incompleto"], ["09", "m04_conflito_de_cadastro"]]) {
+    const map = confirmed.maps.find((item) => item.source_key === key && item.target_model === "HistoricalRecord");
+    const record = confirmed.archive.find(({ id }) => id === map?.target_id);
+    assert.ok(record);
+    assert.equal(Object.hasOwn(record.payload as object, "pe_cpfcnpj"), false);
+    const ref = legacyIssueKeyRef(input.sourceSystem, record.source_table, record.source_key);
+    assert.deepEqual(confirmed.issues.filter(({ source_key_ref }) => source_key_ref === ref).map((issue) => issue.reason), [reason]);
+  }
+  const secondOperator = randomUUID();
+  const second = await runner.run({ ...input, sourceSnapshot: "second", actorUserId: secondOperator });
+  assert.notEqual(second.id, first.id);
+  assert.equal(first.created_by, input.actorUserId);
+  assert.equal(second.created_by, secondOperator);
+  assert.equal(m04CheckpointOf(second.checkpoint)?.replayed, 8);
+  assert.deepEqual(await snapshot(), confirmed);
+  rows.bancos[0] = { ...rows.bancos[0]!, row: { ...rows.bancos[0]!.row, bc_descricao: "Conta divergente" } };
+  await assert.rejects(runner.run({ ...input, sourceSnapshot: "third" }), /legacy_m04_source_conflict/);
+  assert.deepEqual(await snapshot(), confirmed);
+  assert.deepEqual(await Promise.all([
+    admin.financialTitleLaunch.count({ where }), admin.financialTitle.count({ where }), admin.financialEntry.count({ where }),
+  ]), [0, 0, 0]);
+});
+
 test("T-19 · índices integrais dos cadastros, mapa, acervo e espera", async (t) => {
   const admin = createPrismaClient(url);
   t.after(() => admin.$disconnect());
@@ -229,6 +369,9 @@ test("T-19 · índices integrais dos cadastros, mapa, acervo e espera", async (t
     cost_centers_tenant_id_name_key: "cost_centers USING btree (tenant_id, name)",
     financial_categories_tenant_kind_name_active_key:
       "financial_categories USING btree (tenant_id, kind, name) WHERE ((is_active = true) AND (tenant_id IS NOT NULL))",
+    financial_accounts_tenant_name_active_key: "financial_accounts USING btree (tenant_id, name) WHERE (is_active = true)",
+    customers_tenant_id_document_key: "customers USING btree (tenant_id, document)",
+    suppliers_tenant_id_name_key: "suppliers USING btree (tenant_id, name)",
     legacy_record_maps_origin_target_key:
       "legacy_record_maps USING btree (tenant_id, source_system, source_table, source_key, target_model, target_id)",
     historical_records_origin_key: "historical_records USING btree (tenant_id, source_table, source_key)",

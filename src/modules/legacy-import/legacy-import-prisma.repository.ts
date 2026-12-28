@@ -5,9 +5,11 @@ import { assertM03RecordImage, completeM03Record } from "./importers/m03-physica
 import {
   assertM03TariffSnapshot, m03Cursor, resolveM03Tariff, type M03ArchiveCheckpoint, type M03ArchiveInput, type M03WorkCheckpoint, type M03WorkInput,
 } from "./importers/m03.import.js";
-import { m04CheckpointOf, type M04ArchiveEntry, type M04ArchiveProjectionInput, type M04InstitutionDecision, type M04ClassificationDecision, type M04ProveSource } from "./importers/m04.import.js";
+import { m04CheckpointOf, type M04AccountPartyDecision, type M04ArchiveEntry, type M04ArchiveProjectionInput, type M04InstitutionDecision, type M04ClassificationDecision, type M04ProveSource } from "./importers/m04.import.js";
 import { m04HoldDraft } from "./importers/m04.js";
 import { PrismaFinancialInstitutionRepository } from "../financial-institutions/financial-institution-prisma.repository.js";
+import { documentForms } from "../customers/customer.validators.js";
+import { acquireScopedTransactionLock } from "../../database/financial-period-lock.js";
 import { PrismaCostCenterRepository, PrismaFinancialCategoryRepository } from "../registry/financial-classifications/financial-classifications-prisma.repository.js";
 import { PrismaPriceTableRepository } from "../price-tables/price-table-prisma.repository.js";
 import { parsePriceTableCreation } from "../price-tables/price-table.validators.js";
@@ -205,6 +207,82 @@ async function commitM04CatalogRow(
     data: {
       ...origin, source_key_normalized: normalizeLegacySourceKey(source.sourceKey), target_id: targetId,
       relation_type: "1:1", import_batch_id: input.importBatchId, created_by: actor, updated_by: actor,
+    },
+  });
+  return "created";
+}
+
+async function commitM04AccountParty(
+  tx: Prisma.TransactionClient,
+  tenantId: string,
+  input: M04ArchiveProjectionInput,
+  source: M04ArchiveEntry["origin"],
+  decision: M04AccountPartyDecision,
+): Promise<"created" | "reused" | "par_incompleto" | "conflito_de_cadastro"> {
+  if ("motive" in decision) return decision.motive;
+  const origin = {
+    tenant_id: tenantId, source_system: input.sourceSystem, source_table: source.table, source_key: source.sourceKey,
+  };
+  const { kind, name } = decision;
+  const maps = await tx.legacyRecordMap.findMany({
+    where: { ...origin, target_model: source.table === "pessoas" ? { in: ["Customer", "Supplier"] } : kind },
+    select: { target_id: true, relation_type: true, target_model: true }, take: 2,
+  });
+  const [map] = maps;
+  if (map && (maps.length !== 1 || map.relation_type !== "1:1")) return "conflito_de_cadastro";
+  if (map && map.target_model !== kind) return "conflito_de_cadastro";
+
+  const actor = input.actorUserId ?? null;
+  const base = { tenant_id: tenantId, created_by: actor, updated_by: actor, name };
+  const byName = { equals: name, mode: "insensitive" as const };
+  const select = { id: true };
+  let targetId: string;
+  if (kind === "FinancialAccount") {
+    const { institutionSourceKey, agency, accountNumber } = decision.bank;
+    const institutionMaps = await tx.legacyRecordMap.findMany({
+      where: { ...origin, source_table: "financeiras", source_key: institutionSourceKey, target_model: "FinancialInstitution" },
+      select: { target_id: true, relation_type: true }, take: 2,
+    });
+    const [institutionMap] = institutionMaps;
+    if (!institutionMap) return "par_incompleto";
+    if (institutionMaps.length !== 1 || institutionMap.relation_type !== "1:1") return "conflito_de_cadastro";
+    const institution = await tx.financialInstitution.findFirst({
+      where: { tenant_id: tenantId, id: institutionMap.target_id, is_active: true }, select: { name: true },
+    });
+    if (!institution || institution.name.length > 120) return "par_incompleto";
+    const bank = { bank_name: institution.name, agency, account_number: accountNumber };
+    const active = { tenant_id: tenantId, is_active: true };
+    const account = await tx.financialAccount.findFirst({
+      where: map ? { ...active, id: map.target_id, kind: "bank", ...bank }
+        : { ...active, OR: [{ name: byName }, { kind: "bank", ...bank }] },
+      select,
+    });
+    if (map) return account ? "reused" : "conflito_de_cadastro";
+    if (account) return "conflito_de_cadastro";
+    targetId = (await tx.financialAccount.create({ data: { ...base, kind: "bank", ...bank }, select })).id;
+  } else {
+    const { document, documentInput, email, phone } = decision;
+    const identity = { tenant_id: tenantId, document: { in: documentForms(documentInput) } };
+    const mapped = map ? { ...identity, id: map.target_id, is_active: true } : undefined;
+    const data = { ...base, document, email, phone };
+    if (kind === "Customer") {
+      const customer = await tx.customer.findFirst({ where: mapped ?? identity, select });
+      if (map) return customer ? "reused" : "conflito_de_cadastro";
+      if (customer || await tx.supplier.findFirst({ where: identity, select })) return "conflito_de_cadastro";
+      targetId = (await tx.customer.create({ data, select })).id;
+    } else {
+      const supplier = await tx.supplier.findFirst({
+        where: mapped ?? { tenant_id: tenantId, OR: [{ document: identity.document }, { name: byName }] }, select,
+      });
+      if (map) return supplier ? "reused" : "conflito_de_cadastro";
+      if (supplier || await tx.customer.findFirst({ where: identity, select })) return "conflito_de_cadastro";
+      targetId = (await tx.supplier.create({ data, select })).id;
+    }
+  }
+  await tx.legacyRecordMap.create({
+    data: {
+      ...origin, source_key_normalized: normalizeLegacySourceKey(source.sourceKey), target_model: kind,
+      target_id: targetId, relation_type: "1:1", import_batch_id: input.importBatchId, created_by: actor, updated_by: actor,
     },
   });
   return "created";
@@ -1020,6 +1098,9 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
       batch = await withTenantRlsBudget(this.client, tenantId, {
         maxWait: 5_000, timeout: 30_000, lockTimeoutMs: 1_000, statementTimeoutMs: 10_000,
       }, async (tx) => {
+        if (unit.some(({ accountParty }) => accountParty && "kind" in accountParty)) {
+          await acquireScopedTransactionLock(tx, `legacy_m04_accounts_parties:${tenantId}`, "exclusive");
+        }
         await lockAndAssertLegacyImportLease(tx, tenantId, lease);
         const locked = await requireLockedLegacyImportBatch(tx, tenantId, lease.batchId);
         assertBatchIdentity(locked, input);
@@ -1098,7 +1179,7 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
         const prior = await tx.legacyRecordMap.findMany({ where: originFilter, select: { target_id: true }, take: 1 });
         divergent = prior.length > 0;
       }
-      if (entry.classification && !saved && divergent) throw new Error("legacy_m04_source_conflict");
+      if ((entry.classification || entry.accountParty) && !saved && divergent) throw new Error("legacy_m04_source_conflict");
       if (saved && !mapped) {
         for (const member of unit) {
           const ref = legacyIssueKeyRef(input.sourceSystem, member.record.sourceTable, `m04conflict:${member.origin.sourceKey}`);
@@ -1156,10 +1237,12 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
         issues.push(...m04HoldDraft(origin.table, ref, ["par_recombinado"]));
       }
       const classification = entry.classification && !("archiveOnly" in entry.classification) ? entry.classification : undefined;
-      if ((entry.institution || classification) && issues.length === 0) {
-        const result = classification
-          ? await commitM04CatalogRow(tx, tenantId, input, origin, classification)
-          : await this.persistM04Institution(tx, tenantId, input, origin.sourceKey, entry.institution!);
+      if ((entry.institution || classification || entry.accountParty) && issues.length === 0) {
+        const result = entry.accountParty
+          ? await commitM04AccountParty(tx, tenantId, input, origin, entry.accountParty)
+          : classification
+            ? await commitM04CatalogRow(tx, tenantId, input, origin, classification)
+            : await this.persistM04Institution(tx, tenantId, input, origin.sourceKey, entry.institution!);
         catalogDecided ||= result !== "reused";
         if (result === "par_incompleto" || result === "conflito_de_cadastro") {
           const ref = legacyIssueKeyRef(input.sourceSystem, origin.table, origin.sourceKey);
