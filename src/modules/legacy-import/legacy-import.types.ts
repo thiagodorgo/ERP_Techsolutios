@@ -29,6 +29,14 @@ export type LegacyImportState = (typeof LEGACY_IMPORT_STATES)[number];
 export const LEGACY_MAP_RELATIONS = ["1:1", "1:N"] as const;
 export type LegacyMapRelation = (typeof LEGACY_MAP_RELATIONS)[number];
 
+export type LegacyM04ProjectionInput = Omit<
+  M04ArchiveInput,
+  "sourceSystem" | "importBatchId" | "actorUserId" | "sourceOrganizationMap"
+> & {
+  /** Contagem do extrator por fonte M04, inclusive as fontes vazias. */
+  readonly manifest: Readonly<Record<string, number>>;
+};
+
 export type LegacyImportBatchIdentity = {
   readonly sourceSnapshot: string;
   readonly extractorVersion: string;
