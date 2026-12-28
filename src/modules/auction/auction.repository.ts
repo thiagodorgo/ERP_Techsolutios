@@ -601,11 +601,11 @@ export class InMemoryAuctionEventRepository implements AuctionEventRepository {
     this.lots.length = 0;
   }
 
-  activeAuctionEventFor(tenantId: string, processId: string): { id: string; name: string } | null {
+  activeAuctionEventFor(tenantId: string, processId: string): { id: string; name: string; lotId: string } | null {
     const lot = this.lots.find((row) => row.tenantId === tenantId && row.processId === processId && row.status === "PLANNED" && !row.withdrawnAt);
     if (!lot) return null;
     const event = this.events.find((row) => row.tenantId === tenantId && row.id === lot.eventId);
-    return event ? { id: event.id, name: event.name } : null;
+    return event && event.status !== "CANCELLED" ? { id: event.id, name: event.name, lotId: lot.id } : null;
   }
 
   private plannedLotCount(tenantId: string, eventId: string): number {

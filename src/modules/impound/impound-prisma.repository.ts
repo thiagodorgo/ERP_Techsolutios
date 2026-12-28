@@ -15,6 +15,7 @@ import { CUSTODY_DOCUMENT_ENTITY_TYPE } from "../attachments/attachment.types.js
 import { RECEPTION_DOCUMENT_TYPES } from "./reception-documents.rules.js";
 
 import { endOfBusinessDay } from "../../config/business-time.js";
+import type { ActiveAuctionLot } from "./impound.types.js";
 import { setTenantRlsContext, withTenantRls } from "../../database/rls.js";
 import { canAccessRequiredYard, resolveActorAccessScope, resolveEffectiveActorAccessScope, type EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
 import { resolveCanonicalUserAccessScopes } from "../core-saas/repositories/user-access-scope.repository.js";
@@ -633,11 +634,12 @@ export class PrismaImpoundRepository implements ImpoundRepository {
       const delivery = deliveryById.get(process.id);
       const releasedAt = releasedAtById.get(process.id);
       const exit = exitSummariesById.get(process.id);
+      const auctionLot = activeAuctionById.get(process.id);
       return {
         ...process,
         entryCount: process.identityId === undefined ? 1 : entryCountByIdentity.get(process.identityId) ?? 1,
         vehicleTypeName: process.vehicleTypeId ? typeNamesById.get(process.vehicleTypeId) ?? null : null,
-        activeAuctionEvent: activeAuctionById.get(process.id) ?? null,
+        activeAuctionEvent: auctionLot ? { id: auctionLot.id, name: auctionLot.name } : null,
         ...(delivery !== undefined ? { delivery } : {}),
         ...(releasedAt !== undefined ? { releasedAt } : {}),
         ...(exit !== undefined ? { exit, termIssued: exit.termIssued } : {}),
@@ -751,14 +753,24 @@ export class PrismaImpoundRepository implements ImpoundRepository {
     return groups.map((group) => ({ vehicleTypeId: group.vehicle_type_id, name: group.vehicle_type_id ? nameById.get(group.vehicle_type_id) ?? null : null, count: group._count._all }));
   }
 
-  private async activeAuctionEvents(tenantId: string, processIds: readonly string[]): Promise<Map<string, { id: string; name: string }>> {
-    const map = new Map<string, { id: string; name: string }>();
+  async findActiveAuctionLot(tenantId: string, processId: string): Promise<ActiveAuctionLot | null> {
+    return (await this.activeAuctionEvents(tenantId, [processId])).get(processId) ?? null;
+  }
+
+  private async activeAuctionEvents(tenantId: string, processIds: readonly string[]): Promise<Map<string, ActiveAuctionLot>> {
+    const map = new Map<string, ActiveAuctionLot>();
     if (processIds.length === 0) return map;
     const lots = await this.client.auctionLot.findMany({
-      where: { tenant_id: tenantId, process_id: { in: [...processIds] }, status: "PLANNED", withdrawn_at: null },
-      select: { process_id: true, event: { select: { id: true, name: true } } },
+      where: {
+        tenant_id: tenantId,
+        process_id: { in: [...processIds] },
+        status: "PLANNED",
+        withdrawn_at: null,
+        event: { tenant_id: tenantId, status: { not: "CANCELLED" } },
+      },
+      select: { id: true, process_id: true, event: { select: { id: true, name: true } } },
     });
-    for (const lot of lots) map.set(lot.process_id, { id: lot.event.id, name: lot.event.name });
+    for (const lot of lots) map.set(lot.process_id, { id: lot.event.id, name: lot.event.name, lotId: lot.id });
     return map;
   }
 
@@ -3262,6 +3274,10 @@ export class RlsPrismaImpoundRepository implements ImpoundRepository {
 
   createProcess(input: CreateImpoundProcessInput): Promise<ImpoundProcess> {
     return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaImpoundRepository(tx).createProcess(input));
+  }
+
+  findActiveAuctionLot(tenantId: string, processId: string): Promise<ActiveAuctionLot | null> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaImpoundRepository(tx).findActiveAuctionLot(tenantId, processId));
   }
 
   listProcesses(input: ListImpoundProcessInput): Promise<ListImpoundProcessResult> {

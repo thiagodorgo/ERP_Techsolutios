@@ -1,4 +1,6 @@
 import { randomUUID } from "node:crypto";
+
+import type { ActiveAuctionLot } from "./impound.types.js";
 import { resolveYardVehicleInspectionType } from "../checklists/yard-checklist.types.js";
 import {
   assertReceptionDocumentScope,
@@ -579,6 +581,7 @@ export interface ImpoundRepository {
   // B-LEG-M08-03b — resumo escopado (tenant + filial/pátio/perfil) para o insights; scope undefined = org inteira.
   listScopedProcesses(tenantId: string, scope?: { allowedYardIds: readonly string[]; allowedProfileIds: readonly string[]; allowedBranchIds: readonly string[] }): Promise<readonly ImpoundProcessSummary[]>;
   findExitSummary(tenantId: string, processId: string): Promise<ImpoundProcessExitSummary | undefined>;
+  findActiveAuctionLot(tenantId: string, processId: string): Promise<ActiveAuctionLot | null>;
   findProcessById(tenantId: string, processId: string): Promise<ImpoundProcess | undefined>;
   serviceOrderOf(input: { readonly tenantId: string; readonly processId: string }): Promise<string | null>;
   listLegalRestrictions(tenantId: string, processId: string): Promise<readonly ProcessLegalRestriction[]>;
@@ -751,11 +754,11 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
 
   // yardRepository OPCIONAL: habilita a alocação atômica cross-módulo (I1). Em memória a "atomicidade" é
   // single-thread; a corrida/rollback REAL (1 tx Postgres) roda no teste DB-gated.
-  private auctionEventLookup?: (tenantId: string, processId: string) => { id: string; name: string } | null;
+  private auctionEventLookup?: (tenantId: string, processId: string) => ActiveAuctionLot | null;
   private vehicleTypeNameLookup?: (tenantId: string, vehicleTypeId: string) => string | null | Promise<string | null>;
   constructor(private readonly yardRepository?: YardRepository) {}
 
-  setAuctionEventLookup(lookup: (tenantId: string, processId: string) => { id: string; name: string } | null): void {
+  setAuctionEventLookup(lookup: (tenantId: string, processId: string) => ActiveAuctionLot | null): void {
     this.auctionEventLookup = lookup;
   }
 
@@ -1201,7 +1204,8 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
     const vehicleTypeName = process.vehicleTypeId !== undefined && this.vehicleTypeNameLookup
       ? await this.vehicleTypeNameLookup(process.tenantId, process.vehicleTypeId)
       : null;
-    const activeAuctionEvent = this.auctionEventLookup ? this.auctionEventLookup(process.tenantId, process.id) : null;
+    const lot = await this.findActiveAuctionLot(process.tenantId, process.id);
+    const activeAuctionEvent = lot ? { id: lot.id, name: lot.name } : null;
     const delivery = await this.deliveryOf(process);
     return { ...process, entryCount, vehicleTypeName, activeAuctionEvent, ...(delivery ? { delivery } : {}), ...(releasedAt !== undefined ? { releasedAt } : {}), ...(exitSummary ? { exit: exitSummary, termIssued: exitSummary.termIssued } : {}) };
   }
@@ -1262,6 +1266,10 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
     );
     return items.flatMap(({ status, metadata }) => status === "stored" && typeof metadata.documentType === "string"
       ? [metadata.documentType] : []);
+  }
+
+  async findActiveAuctionLot(tenantId: string, processId: string): Promise<ActiveAuctionLot | null> {
+    return this.auctionEventLookup?.(tenantId, processId) ?? null;
   }
 
   async findProcessById(tenantId: string, processId: string): Promise<ImpoundProcess | undefined> {

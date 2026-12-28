@@ -2266,13 +2266,14 @@ export class ImpoundService {
   async getDetail(actor: ImpoundActorContext, processId: string): Promise<ImpoundProcessDetail> {
     this.assertPermission(actor, "impound:read", "legal_read_forbidden", "A leitura do dossiê exige permissão.");
     const { process } = await this.getWithScope(actor, processId);
-    const [named, legalRestrictions, operationalProfile, [yardTransfer]] = await Promise.all([
+    const [named, legalRestrictions, operationalProfile, [yardTransfer], activeAuctionEvent] = await Promise.all([
       this.withEntryBranchNames(actor.tenantId, process),
       this.repository.listLegalRestrictions(actor.tenantId, process.id),
       this.repository.getOperationalProfile(actor.tenantId, process.id),
       this.repository.listYardTransfersInTransit({ tenantId: actor.tenantId, processId: process.id }),
+      this.repository.findActiveAuctionLot(actor.tenantId, process.id),
     ]);
-    return { process: named, legalRestrictions, operationalProfile, ...(yardTransfer ? { yardTransfer } : {}), ...(await this.exitView(actor, process)) };
+    return { process: named, legalRestrictions, operationalProfile, activeAuctionEvent, ...(yardTransfer ? { yardTransfer } : {}), ...(await this.exitView(actor, process)) };
   }
 
   // O que a ficha mostra da saída a quem a registra (documentos para escolher) e a quem já a vê (o ato gravado). O pátio
