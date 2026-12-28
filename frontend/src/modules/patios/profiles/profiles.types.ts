@@ -15,6 +15,18 @@ export type ReleaseRequirement = {
   readonly required: boolean;
 };
 
+/** Um serviço que pode cobrar a diária do perfil. */
+export type DailyServiceOption = { readonly id: string; readonly name: string };
+
+/** Lugar e categoria de veículo em que o serviço de diária do perfil não tem preço. */
+export type DailyCoverageGap = {
+  /** Nulo = pátio sem filial. */
+  readonly branchId: string | null;
+  readonly branchName: string | null;
+  /** Nulo = veículo sem categoria. */
+  readonly category: string | null;
+};
+
 // Item da lista (o backend expõe um subconjunto na listagem).
 export type ProfileItem = {
   readonly id: string;
@@ -29,6 +41,12 @@ export type ProfileItem = {
   /** A que pátios o convênio se aplica: todos, ou a lista escolhida. */
   readonly appliesToAllYards: boolean;
   readonly yardIds: string[];
+  readonly dailyServiceCatalogId: string | null;
+  readonly dailyServiceName: string | null;
+  /** Só o servidor afirma que falta; sem a informação, nada é acusado. */
+  readonly dailyServiceMissing: boolean;
+  /** O servidor só envia a quem edita. */
+  readonly dailyCoverageGaps: readonly DailyCoverageGap[];
 };
 
 // Detalhe completo (usado no formulário de edição — prazos + exigências).
@@ -96,6 +114,8 @@ export type ProfilesApiContext = {
 // Nome = chave natural (409 JURISDICTION_CONFLICT → msg PT-BR). Prazos/modelo/teto herdam o default do escopo
 // quando omitidos (o backend aplica resolveDefaults).
 export type ProfileCreatePayload = {
+  /** Fora do envio, o servidor escolhe quando há um só. */
+  readonly dailyServiceCatalogId?: string;
   readonly name: string;
   readonly scope: ProfileScope;
   readonly appliesToAllYards: boolean;
@@ -115,6 +135,7 @@ export type ProfileCreatePayload = {
 
 // Nome é chave natural IMUTÁVEL: fica FORA do payload de edição (input desabilitado — lição veto B2).
 export type ProfileUpdatePayload = {
+  readonly dailyServiceCatalogId?: string;
   readonly appliesToAllYards?: boolean;
   readonly yardIds?: string[];
   readonly scope?: ProfileScope;

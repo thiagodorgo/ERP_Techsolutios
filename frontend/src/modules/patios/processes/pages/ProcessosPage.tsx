@@ -38,7 +38,7 @@ import type { ListFocus, ProcessosViewProps } from "../components/aparencias/Pro
 import { ProcessosViewB } from "../components/aparencias/ProcessosViewB";
 import { ProcessosViewC } from "../components/aparencias/ProcessosViewC";
 import { YardTransfersPanel } from "../components/YardTransfersPanel";
-import { formatCount, formatDate, formatDateTime, getVehicleLabel, STATUS_OPTIONS } from "../processes.adapter";
+import { createWarningText, formatCount, formatDate, formatDateTime, getVehicleLabel, STATUS_OPTIONS } from "../processes.adapter";
 import {
   AWAITING_RECEIPT_FILTERS,
   AWAITING_RECEIPT_LABEL,
@@ -529,8 +529,8 @@ export function ProcessosPage() {
   const notices = (
     <>
       {createWarnings.length > 0 ? (
-        <Alert title="Processo criado, sem tarifa vigente" tone="warning">
-          {createWarnings.map((warning) => warning.message).join(" ")} A diária não será calculada até alguém cadastrar a tarifa.{" "}
+        <Alert title={createWarningText(createWarnings).title} tone="warning">
+          {createWarnings.map((warning) => warning.message).join(" ")}{createWarningText(createWarnings).next}{" "}
           <Button type="button" size="sm" variant="ghost" onClick={() => setCreateWarnings([])}>
             Fechar aviso
           </Button>

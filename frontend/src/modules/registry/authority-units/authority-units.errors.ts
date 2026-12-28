@@ -21,6 +21,8 @@ const MESSAGES: Readonly<Record<string, string>> = {
   invalid_yard_reference: "Um pátio escolhido não existe mais. Confira os pátios marcados.",
   daily_date_rules_require_date_model: "A regra por data só vale quando a diária é “Por data”.",
   daily_date_rules_combination_not_supported: "Escolha só uma regra para a diária por data.",
+  daily_service_required: "Falta o serviço de diária. Edite a jurisdição, escolha o serviço e tente de novo.",
+  daily_service_invalid: "O serviço de diária está inativo ou sem preço por diária. Edite a jurisdição, escolha outro e tente de novo.",
   invalid_deadline: "Os prazos precisam ser números de 1 a 3650.",
   required_field: "Preencha os campos obrigatórios.",
   field_too_long: "Um dos textos está longo demais. Encurte e tente de novo.",

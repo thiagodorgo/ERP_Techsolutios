@@ -20,6 +20,8 @@ export type JurisdictionDraft = Readonly<Record<DeadlineKey, string>> & {
   readonly dailyModel: DailyModel;
   readonly dateRule: DateRule;
   readonly dailyCap: DailyCap;
+  /** Vazio = nada escolhido nem gravado. */
+  readonly dailyServiceCatalogId: string;
   readonly entryCompositionRequired: boolean;
   readonly requirements: readonly ReleaseRequirement[];
   readonly notes: string;
@@ -49,6 +51,7 @@ export function toJurisdictionDraft(profile: ProfileDetail | null): Jurisdiction
     scope,
     appliesToAllYards: profile?.appliesToAllYards ?? false,
     yardIds: profile?.yardIds ?? [],
+    dailyServiceCatalogId: profile?.dailyServiceCatalogId ?? "",
     entryCompositionRequired: profile?.entryCompositionRequired ?? false,
     requirements: profile?.releaseRequirements ?? [],
     notes: profile?.notes ?? "",
@@ -87,6 +90,7 @@ export function toJurisdictionPayload(draft: JurisdictionDraft): ProfileCreatePa
     dailyDateMidnightRule: draft.dailyModel === "DATE_BASED" && draft.dateRule === "midnight",
     dailyDateOvernightRule: draft.dailyModel === "DATE_BASED" && draft.dateRule === "overnight",
     dailyCap: draft.dailyCap,
+    ...(draft.dailyServiceCatalogId ? { dailyServiceCatalogId: draft.dailyServiceCatalogId } : {}),
     entryCompositionRequired: draft.entryCompositionRequired,
     releaseRequirements: [...draft.requirements],
     notes: draft.notes.trim(),
