@@ -508,6 +508,8 @@ export type ProcessesFilters = {
   readonly yardId: string;
   // B-LEG-M12-12b — filtro por setor/filial da entrada.
   readonly branchId?: string;
+  // B-LEG-M09-06 — UOP da entrada (vai ao servidor como uop_id).
+  readonly uopId?: string;
   readonly vehicleTypeId?: string;
   readonly financialInstitutionId?: string;
   readonly financed?: boolean;

@@ -54,11 +54,11 @@ export async function getGuincheiro(context: GuincheirosApiContext, id: string):
 }
 
 export async function createGuincheiro(context: GuincheirosApiContext, payload: GuincheiroCreatePayload): Promise<GuincheiroItem | null> {
-  const { fullName, supplierId, yardId, isActive } = payload;
+  const { fullName, supplierId, yardId, isActive, usualVehicleId } = payload;
   const response = await apiRequest<unknown>("/tow-drivers", {
     ...context,
     method: "POST",
-    body: { fullName, supplierId, yardId, isActive },
+    body: { fullName, supplierId, yardId, isActive, ...(usualVehicleId ? { usualVehicleId } : {}) },
   });
   return adaptGuincheiroResponse(response);
 }

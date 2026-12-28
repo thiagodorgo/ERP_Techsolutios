@@ -48,11 +48,17 @@ export type ProcessMovementFilters = {
   readonly limit: number; readonly offset: number;
 };
 
+export type ReportScopeOption = { readonly id: string; readonly name: string };
+/** Setores, UOPs e pátios que a pessoa pode filtrar: o servidor já recorta pelo acesso dela. */
+export type ReportScopes = { readonly sectors: readonly ReportScopeOption[]; readonly uops: readonly ReportScopeOption[]; readonly yards: readonly ReportScopeOption[] };
+/** Onde e em que situação: os campos do Filtrar que vão junto do período. */
+export type ReportPlace = Pick<ProcessMovementFilters, "branchId" | "yardId" | "uopId" | "status">;
+
 export type RemovalFilters = Omit<ProcessMovementFilters, "group" | "status" | "plate">;
 
-/** Listas do servidor para os filtros, já no alcance de quem consulta. */
+/** Listas do servidor para os filtros das Remoções, já no alcance de quem consulta. */
 export type ReportScopeChoice = { readonly id: string; readonly label: string };
-export type ReportScopes = { readonly branches: readonly ReportScopeChoice[]; readonly yards: readonly ReportScopeChoice[]; readonly authorities: readonly ReportScopeChoice[] };
+export type RemovalScopeLists = { readonly branches: readonly ReportScopeChoice[]; readonly yards: readonly ReportScopeChoice[]; readonly authorities: readonly ReportScopeChoice[] };
 /** Setor e pátio não vão juntos: o servidor recusa os dois na mesma consulta. */
 export type RemovalScope = { readonly branchId: string | null; readonly yardId: string | null; readonly profileId: string | null };
 /** Total do servidor de cada delegacia; `null` = o servidor não respondeu. */

@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { ApiError } from "../../services/api/client";
-import { downloadExport, fetchAllProcessMovements, fetchAllRemovals, fetchProcessMovements, fetchRemovals, fetchScopes, saveReportFile } from "./process-reports.service";
-import type { AuthorityCount, ProcessMovementFilters, ProcessMovementsReport, ProcessReportKind, ProcessReportRow, ProcessReportStatus, RemovalFilters, RemovalsReport, ReportActionState, ReportScopeChoice, ReportScopes } from "./process-reports.types";
+import { downloadExport, fetchAllProcessMovements, fetchAllRemovals, fetchProcessMovements, fetchRemovals, fetchRemovalScopes, fetchReportScopes, saveReportFile } from "./process-reports.service";
+import type { AuthorityCount, ProcessMovementFilters, ProcessMovementsReport, ProcessReportKind, ProcessReportRow, ProcessReportStatus, RemovalFilters, RemovalScopeLists, RemovalsReport, ReportActionState, ReportScopeChoice, ReportScopes } from "./process-reports.types";
 
 export function useProcessMovements(filters: ProcessMovementFilters) {
   return useReport<ProcessMovementsReport>(() => fetchProcessMovements(filters), filters);
@@ -12,17 +12,17 @@ export function useRemovals(filters: RemovalFilters) {
   return useReport<RemovalsReport>(() => fetchRemovals(filters), filters);
 }
 
-/** As listas de setor, pátio e delegacia. Quem não pode ler as listas (`enabled` falso ou 403) fica sem esses filtros. */
-export function useReportScopes(enabled: boolean) {
+/** Remoções: as listas de setor, pátio e delegacia. Quem não pode ler as listas (`enabled` falso ou 403) fica sem esses filtros. */
+export function useRemovalScopes(enabled: boolean) {
   const sequence = useRef(0);
-  const [scopes, setScopes] = useState<ReportScopes | null>(null);
+  const [scopes, setScopes] = useState<RemovalScopeLists | null>(null);
   const [failed, setFailed] = useState(false);
   const refresh = useCallback(async () => {
     const current = ++sequence.current;
     setFailed(false);
     if (!enabled) { setScopes(null); return; }
     try {
-      const next = await fetchScopes();
+      const next = await fetchRemovalScopes();
       if (current === sequence.current) setScopes(next);
     } catch (cause) {
       if (current === sequence.current) { setScopes(null); setFailed(!(cause instanceof ApiError && cause.status === 403)); }
@@ -49,6 +49,21 @@ export function useRemovalsByAuthority(filters: Omit<RemovalFilters, "limit" | "
     return () => { active = false; };
   }, [authorities, filters]);
   return counts;
+}
+
+/** Entradas e saídas: listas do Filtrar. `enabled` = a pessoa tem `reports:read`, a permissão da rota; sem ela o pedido nem sai. */
+export function useReportScopes(enabled: boolean) {
+  const [attempt, setAttempt] = useState(0);
+  const [scopes, setScopes] = useState<ReportScopes | null>(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    if (!enabled) return undefined;
+    let alive = true;
+    setFailed(false);
+    fetchReportScopes().then((next) => { if (alive) setScopes(next); }, () => { if (alive) setFailed(true); });
+    return () => { alive = false; };
+  }, [attempt, enabled]);
+  return { scopes, failed, retry: useCallback(() => setAttempt((value) => value + 1), []) };
 }
 
 // Dados desatualizados (§7) = há uma lista na tela e a última atualização falhou. Resposta descartada por uma busca mais

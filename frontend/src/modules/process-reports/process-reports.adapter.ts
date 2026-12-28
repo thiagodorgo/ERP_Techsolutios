@@ -1,4 +1,4 @@
-import type { ProcessMovementsReport, ProcessReportPagination, ProcessReportRow, RemovalsReport, ReportScopeChoice, ReportScopes, VehicleTypeSummary } from "./process-reports.types";
+import type { ProcessMovementsReport, ProcessReportPagination, ProcessReportRow, RemovalScopeLists, RemovalsReport, ReportScopeChoice, ReportScopeOption, ReportScopes, VehicleTypeSummary } from "./process-reports.types";
 
 type UnknownRecord = Record<string, unknown>;
 const record = (value: unknown): UnknownRecord | null => value !== null && typeof value === "object" && !Array.isArray(value) ? value as UnknownRecord : null;
@@ -24,7 +24,8 @@ export function adaptRemovals(input: unknown): RemovalsReport {
   return { items: raw.items.map(adaptRow).filter((item): item is ProcessReportRow => item !== null), pagination: adaptPagination(raw.pagination), totalVehicles: requiredNumber(raw.totalVehicles) };
 }
 
-export function adaptScopes(input: unknown): ReportScopes {
+/** `GET /reports/scopes` para as Remoções: setor, pátio e delegacia. */
+export function adaptRemovalScopes(input: unknown): RemovalScopeLists {
   const raw = unwrap(input);
   if (!Array.isArray(raw.branches) || !Array.isArray(raw.yards) || !Array.isArray(raw.authorities)) throw new Error("Listas de filtro inválidas.");
   return { branches: raw.branches.flatMap(adaptChoice), yards: raw.yards.flatMap(adaptChoice), authorities: raw.authorities.flatMap(adaptChoice) };
@@ -58,6 +59,19 @@ function adaptRow(value: unknown): ProcessReportRow | null {
     uopName: text(raw.uopName), authorityName: text(raw.profileName) ?? text(raw.authorityName), origin: text(raw.originAuthority) ?? text(raw.origin),
     entriesInPeriod: number(raw.entryCount) ?? undefined, driverName: text(raw.driverName),
   };
+}
+
+/** `GET /reports/scopes`: a UOP vem na mesma lista dos setores e das filiais, com `kind` próprio. */
+export function adaptReportScopes(input: unknown): ReportScopes {
+  const raw = record(record(input)?.data);
+  if (!raw || !Array.isArray(raw.branches) || !Array.isArray(raw.yards)) throw new Error("Lista de setores e pátios inválida.");
+  const options = (values: readonly unknown[], accepts: (kind: unknown) => boolean): ReportScopeOption[] => values.flatMap((value) => {
+    const item = record(value);
+    const id = text(item?.id);
+    const name = text(item?.label);
+    return id && name && accepts(item?.kind) ? [{ id, name }] : [];
+  });
+  return { sectors: options(raw.branches, (kind) => kind !== "UOP"), uops: options(raw.branches, (kind) => kind === "UOP"), yards: options(raw.yards, () => true) };
 }
 
 function adaptVehicleType(value: unknown): VehicleTypeSummary | null {
