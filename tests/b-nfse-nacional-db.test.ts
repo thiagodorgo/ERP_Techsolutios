@@ -679,6 +679,7 @@ test("[CA-02/CA-03] PostgreSQL recupera DPS e cancelamento pelo adaptador e grav
   const db = createPrismaClient(connectionString);
   try {
     const [input] = await seed(db, [], 1);
+    assert.ok(input);
     const { tenantId, actorId, issuerSetting } = input;
     const repository = new PrismaFiscalDocumentRepository(db);
     const actions = new PrismaFiscalDocumentActionRepository(db);
