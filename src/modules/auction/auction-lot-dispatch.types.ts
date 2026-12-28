@@ -6,6 +6,8 @@ import type { EffectiveUserAccessScope } from "../core-saas/access-scope/user-ac
 
 import { AuctionError } from "./auction.types.js";
 
+export const AUCTION_LIVE_PAYMENT_INTENT_STATUSES = ["pending", "cancel_requested", "funds_held", "disputed"] as const;
+
 export type DispatchAuctioneer = {
   readonly id: string;
   readonly branchId: string | null;
