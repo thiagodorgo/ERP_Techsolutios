@@ -100,7 +100,8 @@ function rethrow(error: unknown): never {
   throw error;
 }
 
-// GET /impound-processes/:id/release (impound:read). 404 release_not_found → null (EmptyState honesto). D-007:
+// GET /impound-processes/:id/release (impound:read): a liberação em curso ou, depois da saída, a concluída (data e
+// comprovante). 404 release_not_found → null (EmptyState honesto). D-007:
 // modo mock → null (nunca fabrica uma liberação).
 export async function getRelease(context: ReleaseApiContext, processId: string): Promise<ReleaseView | null> {
   if (isMockMode() || !processId) return null;

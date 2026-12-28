@@ -235,7 +235,8 @@ export function useDossieIndicators(processId: string | undefined, context: Proc
     void getRelease(context, processId)
       .then((view) => {
         if (!active) return;
-        setRelease(view);
+        // A concluída vem com a data da saída, mas já não falta nada para liberar: aqui conta como sem liberação aberta.
+        setRelease(view?.data.status === "COMPLETED" ? null : view);
         setReleaseFailed(false);
       })
       .catch(() => {
