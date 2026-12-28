@@ -194,8 +194,10 @@ function checkPartitions(rows: readonly Partition[], organizationRef: string): s
         read !== preserved + held + structureOnly || live > preserved ||
         ((completedAttendance || table === "atendimento_seguradora") && live !== 0)) {
       failure ??= "partition_invalid";
-    } else if (completedAttendance && read !== preserved + held) {
-      failure = "completed_attendance_without_history";
+    } else if (read !== preserved + held) {
+      // Structure-only counts reconcile the input but provide no historical destination.
+      if (completedAttendance) failure = "completed_attendance_without_history";
+      else failure ??= "partition_invalid";
     }
     keys.add(key);
     tables.add(table);

@@ -199,8 +199,8 @@ test("G1 · A-10 atendimento fecha a partição conforme o estado", () => {
     { label: "histórico ou trabalho preservado", counts: [1, 1, 0, 0, 0], completed: [], open: [] },
     { label: "espera com aceite", counts: [1, 0, 1, 0, 0], completed: [], open: [] },
     { label: "preservado mais espera", counts: [2, 1, 1, 0, 0], completed: [], open: [] },
-    { label: "somente estrutura", counts: [1, 0, 0, 1, 0], completed: ["completed_attendance_without_history"], open: [] },
-    { label: "preservado mais estrutura", counts: [2, 1, 0, 1, 0], completed: ["completed_attendance_without_history"], open: [] },
+    { label: "somente estrutura", counts: [1, 0, 0, 1, 0], completed: ["completed_attendance_without_history"], open: ["partition_invalid"] },
+    { label: "preservado mais estrutura", counts: [2, 1, 0, 1, 0], completed: ["completed_attendance_without_history"], open: ["partition_invalid"] },
     { label: "efeito vivo preservado", counts: [1, 1, 0, 0, 1], completed: ["partition_invalid"], open: [] },
     { label: "mais efeitos vivos que preservados", counts: [1, 1, 0, 0, 2], completed: ["partition_invalid"], open: ["partition_invalid"] },
     { label: "faltam destinos", counts: [2, 1, 0, 0, 0], completed: ["partition_invalid"], open: ["partition_invalid"] },
@@ -263,6 +263,62 @@ test("G1 · A-10 atendimento fecha a partição conforme o estado", () => {
       }
     }
   }
+});
+
+const readinessFamilies = rows().flatMap(([id]) => id!.endsWith(".*") ? [id!.slice(0, -2)] : []);
+
+for (const table of readinessFamilies) {
+  test("G2 · A-10 fecha destinos históricos para " + table, async (t) => {
+    const { input, snapshot } = readinessFixture();
+    const cases = [
+      { label: "só preservado", read: 1, preserved: 1, held: 0, structureOnly: 0, expected: "ready" },
+      { label: "só espera", read: 1, preserved: 0, held: 1, structureOnly: 0, expected: "ready" },
+      { label: "soma que não bate", read: 2, preserved: 1, held: 0, structureOnly: 0, expected: "blocked" },
+      { label: "só estrutura", read: 1, preserved: 0, held: 0, structureOnly: 1, expected: "blocked" },
+    ] as const;
+    const state = "preserved";
+    const keys = ["synthetic-source", "synthetic-extra"];
+
+    for (const { label, expected, ...counts } of cases) {
+      await t.test(label, () => {
+        const { read, preserved, held, structureOnly } = counts;
+        const reconciliation = reconcileLegacySnapshot({
+          ...snapshot,
+          tables: snapshot.tables.map((row) => row.sourceTable === table ? {
+            ...row,
+            sourceKeys: keys.slice(0, read),
+            preservedKeys: keys.slice(0, preserved),
+            heldKeys: keys.slice(preserved, preserved + held),
+            structureOnlyKeys: keys.slice(preserved + held, preserved + held + structureOnly),
+          } : row),
+        });
+        if (label !== "soma que não bate") assert.equal(reconciliation.status, "ready");
+        const rehearsals = input.rehearsals.map((receipt) => ({
+          ...receipt,
+          partitions: receipt.partitions.map((row) => row.table === table ? { ...row, ...counts } : row),
+        }));
+        const pending = held === 0 ? [] : [{
+          key: ref("held " + table), table, state, category: "other" as const,
+          acceptanceRef: ref("written approval"), disposition: "accepted" as const,
+        }];
+        const result = evaluateM09CutoverReadiness({ ...input, rehearsals, reconciliation, pending });
+        assert.equal(result.status, expected);
+        if (expected === "blocked") assert.ok(result.blockerCodes.includes("partition_invalid"));
+        else assert.deepEqual(result.blockerCodes, []);
+      });
+    }
+  });
+}
+
+test("G2 · A-10 família desconhecida bloqueia a partição", () => {
+  const { input } = readinessFixture();
+  const rehearsals = input.rehearsals.map((receipt) => ({
+    ...receipt,
+    partitions: receipt.partitions.map((row, index) => index === 0 ? { ...row, table: "tabela_inesperada" } : row),
+  }));
+  const result = evaluateM09CutoverReadiness({ ...input, rehearsals });
+  assert.equal(result.status, "blocked");
+  assert.ok(result.blockerCodes.includes("partition_invalid"));
 });
 
 test("07a preserva bloqueios M14 de dinheiro, fiscal, mídia e dado sem destino", () => {
