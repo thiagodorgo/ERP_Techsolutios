@@ -1,4 +1,4 @@
-import type { Prisma, PrismaClient } from "@prisma/client";
+import type { PayoutRecipient as PrismaPayoutRecipient, Prisma, PrismaClient } from "@prisma/client";
 
 import { withTenantRls } from "../../database/rls.js";
 import { acquireNamedLockExclusive } from "../../database/financial-period-lock.js";
@@ -554,21 +554,6 @@ export class RlsPrismaPayoutRepository implements PayoutRepository {
   }
 }
 
-type PayoutRecipientRecord = {
-  readonly id: string;
-  readonly tenant_id: string;
-  readonly yard_id: string;
-  readonly display_name: string;
-  readonly effective_from?: Date | null;
-  readonly status: string;
-  readonly payment_account_ref: string | null;
-  readonly account_confirmed_at: Date | null;
-  readonly created_by: string;
-  readonly updated_by: string;
-  readonly created_at: Date;
-  readonly updated_at: Date;
-};
-
 type PayoutRuleRecord = {
   readonly id: string;
   readonly tenant_id: string;
@@ -610,7 +595,7 @@ type YardPayoutProfileRecord = {
   readonly shares: readonly YardPayoutProfileShareRecord[];
 };
 
-function mapRecipient(row: PayoutRecipientRecord): PayoutRecipient {
+function mapRecipient(row: PrismaPayoutRecipient): PayoutRecipient {
   if (row.kind !== "YARD" || row.yard_id === null) {
     throw new Error("Expected a payout recipient linked to a yard");
   }

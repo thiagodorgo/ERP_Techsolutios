@@ -80,13 +80,14 @@ function recipientData(base: Base, kind: string, yardId: string | null, displayN
   };
 }
 
-function createCharge(tx: Prisma.TransactionClient, base: Base) {
+function createCharge(tx: Prisma.TransactionClient, base: Base, profileId?: string) {
   return tx.payoutCharge.create({
     data: {
       id: base.chargeId, tenant_id: base.tenantId, intent_id: base.intentId, process_id: base.processId,
       yard_id: base.yardId, service_due_amount: 100, platform_margin_amount: 0, gross_amount: 100,
       gateway_fee_amount: 0, tax_invoice_amount: 5, tax_municipal_amount: 2,
       distributable_base_amount: 93, yard_active: true,
+      profile_id: profileId,
     },
   });
 }
@@ -99,7 +100,7 @@ function residual(base: Base, recipientId: string, amount = 100) {
   return { ...partKey(base), kind: "RESIDUAL", recipient_id: recipientId, amount };
 }
 
-async function seedProfile(base: Base) {
+async function seedProfile(base: Base, eligiblePartners = 1) {
   return admin.$transaction(async (tx) => {
     const shares = [];
     for (const [index, percentage] of [50, 30, 20].entries()) {
@@ -130,7 +131,7 @@ async function seedProfile(base: Base) {
       },
     });
     await tx.payoutRecipient.updateMany({
-      where: { id: { in: shares.slice(1).map((share) => share.recipient_id) } },
+      where: { id: { in: shares.slice(eligiblePartners).map((share) => share.recipient_id) } },
       data: { status: "PENDING_ACCOUNT", payment_account_ref: null, account_confirmed_at: null },
     });
     return { rule, profile, shares };
@@ -283,7 +284,7 @@ test("T-33-db · uma RULE e duas reservas distintas fecham no COMMIT, sem duplic
     ...partKey(base), due_recipient_id: recipientId, reason: "PENDING_ACCOUNT", amount, remaining_amount: amount,
   });
   await asTenant(base.tenantId, async (tx) => {
-    await createCharge(tx, base);
+    await createCharge(tx, base, profile.id);
     await tx.payoutAllocation.createMany({ data: [rulePart(partnerA.recipient_id, 46.5, 50), residual(base, org.id, 7)] });
     await tx.payoutHold.createMany({ data: [hold(partnerB.recipient_id, "27.90"), hold(partnerC.recipient_id, "18.60")] });
   });
@@ -309,4 +310,51 @@ test("T-33-db · uma RULE e duas reservas distintas fecham no COMMIT, sem duplic
     tx.payoutAllocation.create({ data: rulePart(partnerB.recipient_id, 0, 30) }),
   ), /payout_rule_hold_incoherent/);
   assert.deepEqual(await counts(), [1, 2]);
+});
+
+test("G1 · COMMIT recusa R$ 10 desviados dos sócios com o total global intacto", async () => {
+  const base = await seedBase();
+  const { rule, profile, shares: [partnerA, partnerB, partnerC] } = await seedProfile(base);
+  const org = await admin.payoutRecipient.create({ data: recipientData(base, "ORGANIZATION", null) });
+
+  for (const split of [
+    { ruleAmount: 36.5, managerAmount: 17, holds: [27.9, 18.6] },
+    { ruleAmount: 36.5, managerAmount: 7, holds: [37.9, 18.6] },
+    { ruleAmount: 46.5, managerAmount: 7, holds: [17.9, 28.6] },
+  ]) {
+    let reachedCommit = false;
+    await assert.rejects(asTenant(base.tenantId, async (tx) => {
+      await createCharge(tx, base, profile.id);
+      await tx.payoutAllocation.createMany({ data: [
+        residual(base, org.id, split.managerAmount),
+        { ...partKey(base), kind: "RULE", recipient_id: partnerA.recipient_id, amount: split.ruleAmount,
+          rate: 50, rule_id: rule.id, rule_version: rule.version, profile_id: profile.id, profile_version: profile.version },
+      ] });
+      await tx.payoutHold.createMany({ data: [partnerB, partnerC].map(({ recipient_id }, index) => ({
+        ...partKey(base), due_recipient_id: recipient_id, reason: "PENDING_ACCOUNT",
+        amount: split.holds[index]!, remaining_amount: split.holds[index]!,
+      })) });
+      reachedCommit = true;
+    }), /payout_charge_(base|beneficiary)_unbalanced/);
+    assert.equal(reachedCommit, true);
+    assert.equal(await admin.payoutCharge.count({ where: { id: base.chargeId } }), 0);
+  }
+});
+
+test("G1 · perfil com todos os valores em reserva confere cada sócio até o centavo", async () => {
+  const base = await seedBase();
+  const { profile, shares } = await seedProfile(base, 0);
+  const org = await admin.payoutRecipient.create({ data: recipientData(base, "ORGANIZATION", null) });
+  const reserveAll = (amounts: readonly [string, string, string]) => asTenant(base.tenantId, async (tx) => {
+    await createCharge(tx, base, profile.id);
+    await tx.payoutAllocation.create({ data: residual(base, org.id, 7) });
+    await tx.payoutHold.createMany({ data: shares.map(({ recipient_id }, index) => ({
+      ...partKey(base), due_recipient_id: recipient_id, reason: "PENDING_ACCOUNT",
+      amount: amounts[index]!, remaining_amount: amounts[index]!,
+    })) });
+  });
+
+  await assert.rejects(reserveAll(["46.49", "27.91", "18.60"]), /payout_charge_beneficiary_unbalanced/);
+  await reserveAll(["46.50", "27.90", "18.60"]);
+  assert.equal(await admin.payoutHold.count({ where: partKey(base) }), 3);
 });

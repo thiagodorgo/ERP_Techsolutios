@@ -35,3 +35,14 @@ test("o livro exige tipo e pátio compatíveis e não cadastra contas ou margem"
   assert.doesNotMatch(migration, /payout_platform_margin_rules/);
   assert.doesNotMatch(migration, /\bINSERT\s+INTO\s+"?payout_recipients"?\b/i);
 });
+
+test("G1 · saldo adiado confere bases e parcelas individuais do perfil", () => {
+  const balance = migration.match(/CREATE FUNCTION "payout_charge_assert_balance"\(\)[\s\S]*?\$\$;/)?.[0];
+  assert.ok(balance);
+  assert.ok(balance.includes("yard_total <> expected_yard_total"), "base do pátio");
+  assert.ok(balance.includes(
+    'manager_total <> charge_row."service_due_amount" - charge_row."gateway_fee_amount" - expected_yard_total',
+  ), "base da gestora");
+  assert.ok(balance.includes('FULL JOIN posted USING ("recipient_id")'), "destinos esperados e gravados");
+  assert.ok(balance.includes("COALESCE(posted.cents, 0) <> COALESCE(expected.cents, 0)"), "valor por beneficiário");
+});
