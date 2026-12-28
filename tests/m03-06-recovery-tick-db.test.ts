@@ -205,6 +205,8 @@ async function exercisePostgresTick(t: TestContext, partial: boolean) {
       const snapshot = [paidEvent, sameSecond, earlier, later].find(row => url.pathname === "/events/" + row.id);
       assert.ok(snapshot);
       eventLookups.push(snapshot.id);
+      // O orçamento acaba logo após o primeiro ingresso: a posição dele precisa sobreviver à batida.
+      if (!partial && eventLookups.length === 1) now = new Date(+now + RECOVERY_TICK_BUDGET_MS);
       body = snapshot;
     } else if (url.pathname === "/payment_intents/" + f.pi) body = intent;
     else if (url.pathname === "/charges/" + f.ch) body = charge;
@@ -259,17 +261,18 @@ async function exercisePostgresTick(t: TestContext, partial: boolean) {
   if (partial) {
     assert.deepEqual(pageQueries.map(q => q.get("starting_after")), [null, otherId]);
     assert.deepEqual(pageQueries.map(q => q.get("created[lte]")), [String(seconds(started)), String(seconds(started))]);
-    assert.deepEqual(eventLookups, [earlier.id, later.id, earlier.id, later.id]);
+    // Dois ingressos, depois as reconciliações. O predecessor pendente volta assim que o seguinte é aplicado.
+    assert.deepEqual(eventLookups, [earlier.id, later.id, earlier.id, later.id, earlier.id]);
     assert.equal(poll?.outcomes.pending_reconciliation, 1);
-    assert.equal(poll?.outcomes.settled, 1);
-    assert.equal((await events.find("stripe", earlier.id))?.status, "received");
+    assert.equal(poll?.outcomes.settled, 2);
+    assert.equal((await events.find("stripe", earlier.id))?.status, "processed");
     assert.equal((await events.find("stripe", later.id))?.status, "processed");
 
     now = new Date(+started + 31 * 60_000);
     await handler({ patioTenantCursor: poll?.patioTenantCursor }, {} as never);
     assert.deepEqual(poll?.failures, []);
-    assert.equal(poll?.outcomes.settled, 1);
-    assert.equal(poll?.outcomes.no_op, 2);
+    assert.deepEqual(poll?.outcomes, {}, "A já terminou; só B segue agendada e nenhum evento é reaplicado");
+    assert.equal(eventLookups.length, 5);
     assert.equal((await events.find("stripe", earlier.id))?.status, "processed");
     assert.deepEqual(pageQueries.map(q => q.get("starting_after")), [null, otherId]);
   } else {
@@ -286,6 +289,18 @@ async function exercisePostgresTick(t: TestContext, partial: boolean) {
     assert.equal(await events.find("stripe", sameSecond.id), undefined);
 
     now = new Date(+now + 15 * 60_000);
+    await handler({ patioTenantCursor: poll?.patioTenantCursor }, {} as never);
+    assert.deepEqual(poll?.failures, []);
+    assert.deepEqual(poll?.outcomes, {});
+    const position = await db.impoundPaymentRef.findFirstOrThrow({ where: { tenant_id: f.tenant, intent_id: f.intent.id } });
+    assert.equal(position.recovery_cursor, "read|" + JSON.stringify([
+      { eventId, occurredAt: paidAt.toISOString(), received: true },
+      { eventId: sameSecond.id, occurredAt: paidAt.toISOString() },
+    ]), "G5: a posição de aplicação é durável");
+    assert.equal(position.recovery_claim_token, null);
+    assert.equal(position.recovery_closed_at, null);
+    assert.deepEqual(eventLookups, [eventId]);
+
     await handler({ patioTenantCursor: poll?.patioTenantCursor }, {} as never);
     assert.deepEqual(poll?.failures, []);
     assert.equal(poll?.outcomes.settled, 2);

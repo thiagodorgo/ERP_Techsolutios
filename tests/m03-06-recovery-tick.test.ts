@@ -3,7 +3,7 @@ import test from "node:test";
 
 import { runPatioRecoveryTick, type PatioRecoveryTickDeps } from "../src/modules/impound-payments/impound-payment.recovery-tick.js";
 import {
-  RECOVERY_LEASE_MS, RECOVERY_PER_TENANT, RECOVERY_PER_TICK, RECOVERY_SCAN_COMPLETE, RECOVERY_SCAN_READ, RECOVERY_SCAN_START, RECOVERY_TICK_BUDGET_MS, RECOVERY_WINDOW_MS, recoveryCandidate, recoverySchedule,
+  RECOVERY_LEASE_MS, RECOVERY_PER_TENANT, RECOVERY_PER_TICK, RECOVERY_SCAN_COMPLETE, RECOVERY_SCAN_READ, RECOVERY_TICK_BUDGET_MS, RECOVERY_WINDOW_MS, recoveryCandidate, recoverySchedule,
   type RecoveryClaim, type RecoveryOutcome, type RecoveryScan,
 } from "../src/modules/impound-payments/impound-payment.recovery.js";
 import { ProviderRateLimitedError, ProviderTimeoutError } from "../src/modules/subscription-billing/providers/http/billing-errors.js";
@@ -62,7 +62,7 @@ function fixture(claims: readonly RecoveryClaim[]) {
         const row = rows.find(item => item.claim.intentId === claim.intentId)!;
         if (row.token !== claim.token || !row.leaseUntil || row.leaseUntil <= now) return false;
         assert.equal(row.scan?.cursor ?? null, after);
-        if (after === null && scan.cursor === RECOVERY_SCAN_START && scan.through >= claim.watchUntil) row.attempts = 0;
+        row.attempts = claim.attempts;
         row.scan = scan;
         return true;
       },
@@ -561,3 +561,233 @@ for (const losesLease of [false, true]) {
     assert.deepEqual(f.finishes.at(-1)?.[1], { kind: "close" });
   });
 }
+
+// G5 · o tick real contra um modelo de uma linha: todo evento aplicável entra uma vez e o desfecho vem depois.
+const troubles = [
+  "nenhum", "queda na leitura", "queda na aplicação", "rede intermitente",
+  "posse perdida na leitura", "posse perdida no ingresso", "posse perdida após o efeito",
+  "pendente permanente", "erro permanente", "dependência no mesmo instante",
+] as const;
+
+async function exerciseG5(input: { volume: number; position: number; trouble: typeof troubles[number]; limit: number; instances: number }) {
+  const { volume, position, trouble, limit, instances } = input;
+  const a = { ...candidate("org-a", "a"), watchUntil: new Date(+start + limit) };
+  const f = fixture([a]);
+  const row = f.rows[0]!;
+  const chained = trouble === "dependência no mesmo instante";
+  const stuck = trouble === "pendente permanente" || trouble === "erro permanente";
+  // Do mais novo ao mais antigo, como a Stripe lista. O impossível é o mais antigo e chega primeiro à fila.
+  const events = Array.from({ length: volume }, (_, i) => event(a, "evt_" + i, -minute - (chained ? 0 : (volume - i) * 1_000)));
+  const poison = event(a, "evt_poison", -10 * minute);
+  const listed = [...events].reverse().concat(stuck ? [poison] : []);
+  const pageSize = 10;
+  const pages = Math.ceil(listed.length / pageSize);
+  const target = events[position]!.eventId;
+  const receipts = new Map<string, "received" | "processed">();
+  const effects: string[] = [];
+  let failures = trouble.startsWith("queda") ? 2 : 0;
+  let calls = 0;
+  let displaced = false;
+  let lastPage = false;
+  let readThrough = 0;
+
+  const spend = async () => { f.setTime(new Date(+f.deps.now() + 3_000)); await Promise.resolve(); };
+  const network = (here: boolean) => {
+    calls++;
+    if ((here && failures-- > 0) || (trouble === "rede intermitente" && calls % 7 === 0)) throw new ProviderTimeoutError("stripe");
+  };
+  const losePosse = async (at: typeof trouble) => {
+    if (trouble !== at || displaced) return;
+    displaced = true;
+    f.setTime(row.leaseUntil!);
+    await runPatioRecoveryTick(deps, [a.tenantId]);
+  };
+  const deps: PatioRecoveryTickDeps = {
+    ...f.deps,
+    repo: {
+      ...f.deps.repo,
+      async finish(claim, outcome) {
+        if (outcome.kind === "review") {
+          assert.ok(lastPage && readThrough >= +a.watchUntil, "I3: revisão só com a leitura final completa");
+          assert.deepEqual(effects.length, volume, "I3: revisão só com a aplicação completa");
+        }
+        return f.deps.repo.finish(claim, outcome);
+      },
+    },
+    async listEvents({ cursor, through }) {
+      await spend();
+      const from = cursor ? listed.findIndex(item => item.eventId === cursor) + 1 : 0;
+      const rows = listed.slice(from, from + pageSize);
+      const last = from + pageSize >= listed.length;
+      network(trouble === "queda na leitura" && last);
+      if (last) await losePosse("posse perdida na leitura");
+      lastPage = last;
+      readThrough = +through;
+      return { events: rows, ...(last ? {} : { nextCursor: rows.at(-1)!.eventId }) };
+    },
+    async ingest({ externalEventId }) {
+      await spend();
+      network(false);
+      const replay = receipts.has(externalEventId);
+      if (!replay) receipts.set(externalEventId, "received");
+      if (externalEventId === target) await losePosse("posse perdida no ingresso");
+      return { kind: replay ? "replay" : "created", externalEventId };
+    },
+    async reconcile({ externalEventId }) {
+      assert.ok(receipts.has(externalEventId), "o recibo da ingestão vem antes do efeito");
+      if (receipts.get(externalEventId) === "processed") { await spend(); return "no_op"; }
+      await spend();
+      network(trouble === "queda na aplicação" && externalEventId === target);
+      if (externalEventId === poison.eventId) {
+        if (trouble === "erro permanente") throw new Error("evento ilegível");
+        return "pending_reconciliation";
+      }
+      const index = events.findIndex(item => item.eventId === externalEventId);
+      if (chained && index > 0 && !effects.includes(events[index - 1]!.eventId)) return "pending_reconciliation";
+      // A trava do aplicador é atômica com o recibo.
+      if (receipts.get(externalEventId) === "processed") return "no_op";
+      receipts.set(externalEventId, "processed");
+      effects.push(externalEventId);
+      if (externalEventId === target) await losePosse("posse perdida após o efeito");
+      return "settled";
+    },
+    async readIntent() { return { status: effects.includes(target) ? "settled" : "pending", feeConfirmed: true }; },
+  };
+
+  const state = () => JSON.stringify([row.scan, row.due, row.attempts]);
+  // A cadeia inteira invertida é o pior caso: cada volta libera um evento. Os demais são lineares.
+  const allowed = 40 + 4 * pages + (chained ? volume * volume : 3 * volume);
+  let ticks = 0;
+  while (row.due) {
+    assert.ok(++ticks <= allowed, `I5: ${ticks} batidas para ${volume} eventos, ${effects.length} aplicados`);
+    f.setTime(new Date(Math.max(+f.deps.now() + 1, +row.due, +(row.leaseUntil ?? 0))));
+    const before = state();
+    await Promise.all(Array.from({ length: instances }, () => runPatioRecoveryTick(deps, [a.tenantId])));
+    assert.notEqual(state(), before, "I1: toda batida grava progresso ou nova tentativa");
+  }
+
+  assert.deepEqual([...effects].sort(), events.map(item => item.eventId).sort(), "I2/I4: cada evento uma única vez");
+  if (trouble === "nenhum" || chained) assert.deepEqual(effects, events.map(item => item.eventId), "ordem cronológica");
+  assert.deepEqual(f.finishes.at(-1)?.[1], stuck ? { kind: "review", reason: "event_unproven" } : { kind: "close" });
+  if (trouble.startsWith("posse")) assert.ok(displaced);
+  return ticks;
+}
+
+for (const trouble of troubles) {
+  for (const [moment, limit] of [["antes", 10 * minute], ["no", 0], ["depois", -1]] as const) {
+    test(`G5 · ${trouble}, ${moment} do limite: tudo aplicado uma vez em batidas finitas`, async () => {
+      for (const volume of trouble === "dependência no mesmo instante" ? [1, 2, 25] : [1, 2, 31, 120]) {
+        for (const position of new Set([0, volume >> 1, volume - 1])) {
+          for (const instances of [1, 2]) {
+            await exerciseG5({ volume, position, trouble, limit, instances });
+          }
+        }
+      }
+    });
+  }
+}
+
+test("G5 · provedor fora do ar na aplicação final só vai à revisão depois de tentar cada evento", async () => {
+  const a = { ...candidate("org-a", "a"), watchUntil: start };
+  const f = fixture([a]);
+  const facts = Array.from({ length: 5 }, (_, i) => event(a, "evt_" + i, i * 1_000 - minute));
+  const tried = new Set<string>();
+  const deps: PatioRecoveryTickDeps = {
+    ...f.deps,
+    async listEvents() { return { events: facts }; },
+    async ingest({ externalEventId }) { tried.add(externalEventId); throw new ProviderTimeoutError("readPatioEvent"); },
+  };
+  let ticks = 0;
+  for (; f.rows[0]!.due && ticks < 20; ticks++) {
+    f.setTime(f.rows[0]!.due!);
+    await runPatioRecoveryTick(deps, [a.tenantId]);
+    if (f.finishes.at(-1)?.[1].kind === "review") assert.equal(tried.size, facts.length);
+  }
+  assert.ok(ticks <= 8);
+  assert.deepEqual(f.finishes.at(-1)?.[1], { kind: "review", reason: "provider_unavailable" });
+});
+
+test("G5 · evento que o ingresso não comprova não segura o pagamento dos seguintes", async () => {
+  const a = { ...candidate("org-a", "a"), watchUntil: start };
+  const f = fixture([a]);
+  const applied: string[] = [];
+  const deps: PatioRecoveryTickDeps = {
+    ...f.deps,
+    async listEvents() { return { events: [event(a, "evt_capture", -1_000), event(a, "evt_conflict", -2_000)] }; },
+    async ingest({ externalEventId }) {
+      return externalEventId === "evt_conflict" ? { kind: "conflict" } : { kind: "created", externalEventId };
+    },
+    async reconcile({ externalEventId }) { applied.push(externalEventId); return "settled"; },
+    async readIntent() { return { status: applied.length ? "settled" : "pending", feeConfirmed: true }; },
+  };
+  for (let tick = 0; f.rows[0]!.due && tick < 8; tick++) {
+    f.setTime(f.rows[0]!.due!);
+    await runPatioRecoveryTick(deps, [a.tenantId]);
+  }
+  assert.deepEqual(applied, ["evt_capture"]);
+  assert.deepEqual(f.finishes.at(-1)?.[1], { kind: "review", reason: "event_unproven" }, "o evento sem prova fica para conferência");
+});
+
+test("G5 · posse obtida no fim do orçamento ainda grava um passo por batida", async () => {
+  const a = { ...candidate("org-a", "a"), watchUntil: start };
+  const f = fixture([a]);
+  const facts = Array.from({ length: 4 }, (_, i) => event(a, "evt_" + i, i * 1_000 - minute));
+  const applied: string[] = [];
+  const claimNext = f.deps.repo.claimNext.bind(f.deps.repo);
+  const deps: PatioRecoveryTickDeps = {
+    ...f.deps,
+    repo: {
+      ...f.deps.repo,
+      async claimNext(tenantId) {
+        const claim = await claimNext(tenantId);
+        f.setTime(new Date(+f.deps.now() + RECOVERY_TICK_BUDGET_MS));
+        return claim;
+      },
+    },
+    async listEvents() { return { events: facts }; },
+    async reconcile({ externalEventId }) { applied.push(externalEventId); return "settled"; },
+    async readIntent() { return { status: applied.length ? "settled" : "pending", feeConfirmed: true }; },
+  };
+  let ticks = 0;
+  for (; f.rows[0]!.due && ticks < 20; ticks++) {
+    f.setTime(new Date(Math.max(+f.deps.now(), +f.rows[0]!.due!)));
+    await runPatioRecoveryTick(deps, [a.tenantId]);
+  }
+  assert.deepEqual(applied, facts.map(fact => fact.eventId));
+  assert.equal(ticks, 1 + 2 * facts.length + 1, "uma página, dois passos por evento e a decisão");
+  assert.deepEqual(f.finishes.at(-1)?.[1], { kind: "close" });
+});
+
+test("G5 · cada chamada cai uma vez e volta: o avanço renova as tentativas da leitura final", async () => {
+  const a = { ...candidate("org-a", "a"), watchUntil: start };
+  const f = fixture([a]);
+  const facts = Array.from({ length: 4 }, (_, i) => event(a, "evt_" + i, i * 1_000 - minute));
+  const seen = new Set<string>();
+  const applied: string[] = [];
+  const flaky = (call: string) => {
+    if (seen.has(call)) return;
+    seen.add(call);
+    throw new ProviderTimeoutError("stripe");
+  };
+  const deps: PatioRecoveryTickDeps = {
+    ...f.deps,
+    async listEvents({ cursor }) {
+      flaky("page " + cursor);
+      const next = cursor ? facts.findIndex(fact => fact.eventId === cursor) + 1 : 0;
+      return { events: [facts[next]!], ...(next + 1 < facts.length ? { nextCursor: facts[next]!.eventId } : {}) };
+    },
+    async ingest({ externalEventId }) { flaky("ingest " + externalEventId); return { kind: "created", externalEventId }; },
+    async reconcile({ externalEventId }) {
+      flaky("reconcile " + externalEventId);
+      applied.push(externalEventId);
+      return "settled";
+    },
+    async readIntent() { return { status: applied.length === facts.length ? "settled" : "pending", feeConfirmed: true }; },
+  };
+  for (let tick = 0; f.rows[0]!.due && tick < 40; tick++) {
+    f.setTime(f.rows[0]!.due!);
+    await runPatioRecoveryTick(deps, [a.tenantId]);
+  }
+  assert.deepEqual(applied, facts.map(fact => fact.eventId), "quedas isoladas mantêm a ordem cronológica");
+  assert.deepEqual(f.finishes.at(-1)?.[1], { kind: "close" });
+});

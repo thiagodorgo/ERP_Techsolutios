@@ -15,7 +15,17 @@ export const RECOVERY_SCAN_COMPLETE = "complete";
 // A leitura acabou, mas a referência ainda precisa passar pela decisão de A.
 export const RECOVERY_SCAN_READ = "read";
 
-export type RecoveryScanEvent = Readonly<{ eventId: string; occurredAt: string }>;
+/** A posição de aplicação vive no próprio evento, para um pendente não segurar os demais. */
+export type RecoveryScanEvent = Readonly<{
+  eventId: string;
+  occurredAt: string;
+  /** O ingresso já gravou o recibo. */
+  received?: boolean;
+  /** A reconciliação já deu resultado final. */
+  applied?: boolean;
+  /** Quantos eventos estavam aplicados quando este não avançou. */
+  tried?: number;
+}>;
 export type RecoveryScan = Readonly<{
   cursor: string;
   from: Date;
@@ -89,7 +99,7 @@ export interface RecoveryRepository {
   rearm(tenantId: string): Promise<number>;
   /** Posse de uma referência vencida em ordem de prazo/ID. A transação termina antes de qualquer chamada externa. */
   claimNext(tenantId: string): Promise<RecoveryClaim | null>;
-  /** Fixa o início da leitura ou avança uma página entregue, mantendo a posse. */
+  /** Fixa o início da leitura, avança uma página ou grava a posição de um evento, mantendo a posse. Grava também as tentativas da posse. */
   checkpointPage(claim: RecoveryClaim, scan: RecoveryScan, after: string | null): Promise<boolean>;
   /** A orquestração decide o desfecho após reler o produto. Escritas recusam posse antiga ou vencida. */
   finish(claim: RecoveryClaim, outcome: RecoveryOutcome): Promise<boolean>;
