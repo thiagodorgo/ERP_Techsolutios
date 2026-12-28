@@ -816,6 +816,31 @@ test("baixas feitas: agrupa os lançamentos do lote e estorna um a um só com a 
   }
 });
 
+test("J1-02 · matriz de leitura e estorno protege o histórico e a releitura", async () => {
+  for (const read of [false, true]) for (const reverse of [false, true]) {
+    const permissions = FULL.filter((p) => (read || p !== "financial_entries:read") && (reverse || p !== "financial_entries:reverse"));
+    const page = await mount({ permissions });
+    try {
+      await press(buttonHas(page.container, "Baixa agrupada"));
+      assert.equal(Boolean(buttonByText(dialog(), "Baixas feitas")), read, `histórico: read=${read}, reverse=${reverse}`);
+      if (read) {
+        await press(buttonByText(dialog(), "Baixas feitas"));
+        await press(rowFor("Pátio Centro"));
+        await press(rowFor("NF 101"));
+        assert.equal(Boolean(buttonByText(dialog(), "Estornar")), reverse);
+      } else {
+        await pick("patio", "patio-centro");
+        await check("NF 101");
+        await press(buttonByText(dialog(), "Continuar"));
+        await fillCommon();
+        await press(confirm());
+        assert.equal(calls.some((call) => /^\/financial-entries\/e-[12]$/.test(call.url)), false, "sem leitura não consulta lançamentos após gravar");
+        assert.equal(Boolean(buttonByText(dialog(), "Tentar de novo")), false);
+      }
+    } finally { await page.unmount(); }
+  }
+});
+
 test("âncora do plano (M-J4-07): o portão da baixa agrupada é financial_entries:create", () => {
   assert.match(readFileSync(new URL("../src/modules/finance/pages/FinanceiroPage.tsx", import.meta.url), "utf8"), /settlementBatch: can\("financial_entries:create"\)/);
 });

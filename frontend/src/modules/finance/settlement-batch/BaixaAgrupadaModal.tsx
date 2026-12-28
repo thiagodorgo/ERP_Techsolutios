@@ -74,6 +74,7 @@ export function BaixaAgrupadaModal({
   const { session } = useAuth();
   const { can } = usePermissions();
   const canCheque = can("cheques:create");
+  const canReadEntries = can("financial_entries:read");
   const canReadYards = can("yard:read");
   const storageKey = attemptKey(context.tenantId, session?.user.id);
 
@@ -202,6 +203,10 @@ export function BaixaAgrupadaModal({
   }
 
   async function showResult(result: SettlementBatchResult, sent: BatchAttempt) {
+    if (!canReadEntries) {
+      setDone({ result, attempt: sent, entries: [], failed: false });
+      return;
+    }
     setDone({ result, attempt: sent, entries: null, failed: false });
     try {
       const entries = await readBatchEntries(context, result.entryIds);
@@ -375,7 +380,7 @@ export function BaixaAgrupadaModal({
 
   const tabs = (
     <div className="pat-os-tabs" role="group" aria-label="Baixa agrupada">
-      {(["nova", "feitas"] as const).map((key) => (
+      {(["nova", "feitas"] as const).filter((key) => key === "nova" || canReadEntries).map((key) => (
         <button key={key} type="button" aria-pressed={view === key} className={view === key ? "pat-os-tab pat-os-tab--active" : "pat-os-tab"} onClick={() => setView(key)}>
           {key === "nova" ? "Nova baixa" : "Baixas feitas"}
         </button>
@@ -383,7 +388,7 @@ export function BaixaAgrupadaModal({
     </div>
   );
 
-  if (view === "feitas") {
+  if (view === "feitas" && canReadEntries) {
     return shell(
       <>
         {tabs}
