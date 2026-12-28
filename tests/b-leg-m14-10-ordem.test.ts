@@ -257,7 +257,10 @@ test("ordem: ponto de parada e contadores do executor", async () => {
 
   function load() {
     let batch = {
-      id: input.existingBatchId, checkpoint: initialCheckpoint, source_organization_map_version: null,
+      id: input.existingBatchId, checkpoint: initialCheckpoint, operator_id: actor.userId,
+      target_yard_legacy_id: null, source_organization_map_version: null,
+      source_snapshot: input.sourceSnapshot, extractor_version: input.extractorVersion,
+      transformer_version: input.transformerVersion, dictionary_version: input.dictionaryVersion, scope: input.scope,
       rows_read: 4n, rows_written: 4n, rows_held: 0n, rows_skipped_structure_only: 0n,
     } as LegacyImportBatch;
     let activeLease: LegacyImportLeaseIdentity | undefined;
