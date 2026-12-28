@@ -28,7 +28,7 @@ export function WorkSection({ startPage, pageSize, onStartPageChange, onPageSize
         { roles: session?.user?.roles ?? [], permissions, backendRoles: session?.user?.backendRoles },
         menu,
       ),
-    [session?.user?.roles, session?.user?.backendRoles, permissions, menu.items, menu.governedPaths],
+    [session?.user?.roles, session?.user?.backendRoles, permissions, menu.items, menu.governedPaths, menu.enabledModules],
   );
   const listed = groups.some((group) => group.items.some((item) => item.path === startPage));
 

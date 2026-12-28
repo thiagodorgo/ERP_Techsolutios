@@ -19,7 +19,7 @@ after(() => { console.error = originalConsoleError; assert.deepEqual(consoleErro
 
 const React = await import("react");
 const { createRoot } = await import("react-dom/client");
-const { MemoryRouter, useLocation } = await import("react-router-dom");
+const { MemoryRouter, Outlet, Route, Routes, useLocation } = await import("react-router-dom");
 const { AuthProvider } = await import("../src/providers/AuthProvider");
 const { TenantProvider } = await import("../src/providers/TenantProvider");
 const { PermissionProvider } = await import("../src/providers/PermissionProvider");
@@ -91,7 +91,17 @@ async function mount({ permissions = ALL, url = `${PATH}?visao=servicos`, backen
   const app = createRoot(root as unknown as Element);
   let address = "";
   const Address = () => { address = useLocation().search; return null; };
-  await act(async () => app.render(h(MemoryRouter, { initialEntries: [url] }, h(AuthProvider, null, h(TenantProvider, null, h(PermissionProvider, null, h(BillingReportPage), h(Address)))))));
+  const reportSession = {
+    backendRoles: [backendRole],
+    permissions,
+    menu: { items: [{ path: PATH }], governedPaths: [PATH], enabledModules: ["finance"] },
+  };
+  const routes = h(Routes, null,
+    h(Route, { element: h(Outlet, { context: { reportSession, navigationLoading: false } }) },
+      h(Route, { path: PATH, element: h(React.Fragment, null, h(BillingReportPage), h(Address)) }),
+    ),
+  );
+  await act(async () => app.render(h(MemoryRouter, { initialEntries: [url] }, h(AuthProvider, null, h(TenantProvider, null, h(PermissionProvider, null, routes))))));
   await idle();
   return { root, address: () => new URLSearchParams(address), close: async () => { await act(async () => app.unmount()); dom.doc.body.removeChild(root); } };
 }
