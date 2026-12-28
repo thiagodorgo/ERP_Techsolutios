@@ -2790,7 +2790,35 @@
       "teste": "tests/provider-assignments.repository.test.ts",
       "rotas": [],
       "falta": null,
-      "motivo": "vínculo entre um pátio e uma conexão de provedor que já existem, não cadastro: nenhuma rota o cria hoje, e o repositório confere alcance, pátio ativo e conexão antes de gravar"
+      "motivo": "vínculo entre um pátio e uma conexão de provedor que já existem, não cadastro: só a rota de atribuição o grava, e o repositório confere alcance, pátio ativo e conexão antes"
+    },
+    "yardProviderAssignmentStart": {
+      "classe": "INTERNO",
+      "door": "internal",
+      "exige": ["kind", "connectionId", "yardIds", "reason"],
+      "conferidoEm": {
+        "arquivo": "src/modules/provider-connections/provider-connections.validators.ts",
+        "funcao": "parseAssignYards"
+      },
+      "tela": null,
+      "teste": "tests/b-prov-f3-assignments.test.ts",
+      "rotas": ["POST /api/v1/provider-assignments"],
+      "falta": null,
+      "motivo": "Liga pátios existentes a uma conexão de provedor existente, com motivo obrigatório; quem não gere conexões ou não alcança o pátio é recusado."
+    },
+    "yardProviderAssignmentEnd": {
+      "classe": "INTERNO",
+      "door": "internal",
+      "exige": ["kind", "environment", "yardIds", "reason"],
+      "conferidoEm": {
+        "arquivo": "src/modules/provider-connections/provider-connections.validators.ts",
+        "funcao": "parseEndAssignments"
+      },
+      "tela": null,
+      "teste": "tests/b-prov-f3-assignments.test.ts",
+      "rotas": ["POST /api/v1/provider-assignments/end"],
+      "falta": null,
+      "motivo": "Encerra o vínculo vigente entre pátios e conexão de provedor, com motivo obrigatório; não cria cadastro nenhum."
     }
   },
   "semCriterio": [

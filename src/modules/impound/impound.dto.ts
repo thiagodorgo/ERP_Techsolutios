@@ -218,6 +218,7 @@ export function toImpoundProcessListDto(result: ListImpoundProcessResult, option
       enteredAt: process.enteredAt ? process.enteredAt.toISOString() : null,
       declaredEnteredAt: process.declaredEnteredAt ? process.declaredEnteredAt.toISOString() : null,
       releasedAt: process.releasedAt ? process.releasedAt.toISOString() : null,
+      ...(process.nfse === undefined ? {} : { nfse: process.nfse }),
       // FP-5a — entrega no pátio (conclusão da OS vinculada); null = sem OS concluída. Não é a entrada nem início de diária.
       delivery: process.delivery
         ? {
@@ -250,6 +251,7 @@ export function toImpoundProcessListDto(result: ListImpoundProcessResult, option
       offset: result.offset,
       total: result.total,
     },
+    ...(result.queueTotals === undefined ? {} : { queueTotals: result.queueTotals }),
   };
 }
 

@@ -71,3 +71,35 @@ test("M13-02 T-17: remoções e guarda — colunas, UOP e ausência de filtro de
     assert.equal((error as ReportError).reason, "status_invalid");
   }
 });
+
+test("M10-05 T3: remoções somam por delegacia com o filtro completo e fora da página", async () => {
+  const repository = new InMemoryProcessReportRepository();
+  const profileA = "88888888-8888-4888-8888-888888888888";
+  const profileB = "99999999-9999-4999-8999-999999999999";
+  repository.setProcesses(TENANT_A, [
+    seed("a"), seed("b"),
+    seed("c", { profileId: profileB, profileName: "PC" }),
+    seed("d", { profileId: profileB, profileName: "PC", uopId: null }),
+    seed("e", { profileId: profileB, profileName: "PC", enteredAt: new Date("2026-11-06T00:00:00Z") }),
+    seed("f", { profileId: null, profileName: null }),
+  ]);
+  const service = new ProcessReportService(repository);
+  const filters = parseRemovalsFilters({ date_type: "entry", from: "2026-11-05", to: "2026-11-05", uop_id: UOP_A });
+  const result = await service.queryRemovals(actorA, filters, { limit: 1, offset: 5 });
+  assert.deepEqual(result.items, []);
+  assert.equal(result.totalVehicles, 4);
+  assert.deepEqual(result.byAuthority, [
+    { id: profileA, label: "PRF", total: 2 },
+    { id: profileB, label: "PC", total: 1 },
+    { id: null, label: "Sem delegacia informada", total: 1 },
+  ]);
+  const single = await service.queryRemovals(actorA, { ...filters, profileId: profileB }, { limit: 1, offset: 0 });
+  assert.deepEqual(single.byAuthority, [{ id: profileB, label: "PC", total: 1 }]);
+
+  const yardService = new ProcessReportService(repository, {
+    listByUserForTenant: async () => [{ scope_type: "YARD", yard_id: YARD_A }],
+  });
+  const selectedAtYard = await yardService.queryRemovals(actorA, { ...filters, profileId: profileB }, { limit: 1, offset: 0 });
+  assert.deepEqual(selectedAtYard.items.map((item) => item.id), ["c"]);
+  assert.deepEqual(selectedAtYard.byAuthority, [{ id: profileB, label: "PC", total: 1 }]);
+});

@@ -23,8 +23,12 @@ export const STATE_TONES: Record<PresentationState, { readonly bg: string; reado
   VOIDED: { bg: "var(--surface-panel-muted)", fg: "var(--color-status-pending)" },
 };
 
-export function presentationStateTone(item: PresentationItem) {
-  return STATE_TONES[item.overdue ? "OVERDUE" : item.state];
+/** A situação na hora da resposta do servidor: o prazo que virou o dia depois do cálculo dele já está vencido. */
+export function presentationState(item: PresentationItem, serverNow: Date | string | null | undefined): PresentationState {
+  return item.state === "OPEN" && serverNow && daysUntil(item.dueAt, new Date(serverNow)) < 0 ? "OVERDUE" : item.state;
+}
+export function presentationStateTone(item: PresentationItem, serverNow: Date | string | null | undefined) {
+  return STATE_TONES[item.overdue ? "OVERDUE" : presentationState(item, serverNow)];
 }
 
 const asRecord = (value: unknown): Raw | null => value && typeof value === "object" && !Array.isArray(value) ? value as Raw : null;
@@ -100,10 +104,13 @@ export function dueAtFromBusinessDay(day: string): string | null {
 function businessDay(value: Date): string { return new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo", year: "numeric", month: "2-digit", day: "2-digit" }).format(value); }
 export function daysUntil(dueAt: string, now: Date): number { const [ny, nm, nd] = businessDay(now).split("-").map(Number); const [dy, dm, dd] = businessDay(new Date(dueAt)).split("-").map(Number); return Math.round((Date.UTC(dy!, dm! - 1, dd) - Date.UTC(ny!, nm! - 1, nd)) / 86400000); }
 const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`;
-export function presentationDueLabel(item: PresentationItem, now: Date): string {
+/** `serverNow` é a hora do SERVIDOR (`PresentationList.serverNow`). Sem ela, só a situação que ele informou, sem contar dias. */
+export function presentationDueLabel(item: PresentationItem, serverNow: Date | string | null | undefined): string {
   if (item.state === "PRESENTED") return `apresentado em ${formatInstantDate(item.presentedAt)}`;
   if (item.state === "VOIDED") return "anulada";
-  const days = daysUntil(item.dueAt, now);
+  if (!serverNow) return item.overdue ? "vencida" : "no prazo";
+  const days = daysUntil(item.dueAt, new Date(serverNow));
+  if (item.overdue && days >= 0) return "vencida";
   if (days < 0) return `vencida há ${plural(Math.abs(days), "dia")}`;
   if (days === 0) return "vence hoje";
   return `vence em ${plural(days, "dia")}`;

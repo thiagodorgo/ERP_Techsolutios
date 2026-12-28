@@ -524,14 +524,38 @@ export class PrismaImpoundChecklistLinkRepository implements ImpoundChecklistLin
     // termina no primeiro SELECT, sem montar mapa nenhum.
     if (links.length === 0) return [];
 
-    const supersededBy = await this.loadSupersessionChain(
-      tenantId,
-      links.map((link) => link.run.id),
-    );
+    const runIds = links.map((link) => link.run.id);
+    const [supersededBy, historicalRunIds] = await Promise.all([
+      this.loadSupersessionChain(tenantId, runIds),
+      this.findHistoricalRunIds(tenantId, runIds),
+    ]);
 
     return links.map((link) =>
-      mapRun(link.run, link.run.template?.name, supersededBy.get(link.run.id), resolveCurrentRunId(supersededBy, link.run.id)),
+      mapRun(
+        link.run,
+        link.run.template?.name,
+        supersededBy.get(link.run.id),
+        resolveCurrentRunId(supersededBy, link.run.id),
+        historicalRunIds.has(link.run.id),
+      ),
     );
+  }
+
+  /**
+   * B-LEG-M02-15 15cb — quais destas runs são HISTÓRICAS (vindas do sistema antigo). É a MESMA regra
+   * que faz a reabertura responder 409 `legacy_historical_run_read_only` (`isLegacyHistoricalRun`,
+   * checklist-prisma.repository.ts): o mapa do importador (`legacy_inspection_maps`) desta organização
+   * que aponta para a run. Aqui em UMA consulta para a lista inteira (o 409 confere uma run só);
+   * `run_id` é anulável no mapa (linha só de acervo não marca run nenhuma). Select estreito: só o
+   * run_id — nenhuma coluna do acervo sai (§allowlist).
+   */
+  private async findHistoricalRunIds(tenantId: string, runIds: readonly string[]): Promise<ReadonlySet<string>> {
+    if (runIds.length === 0) return new Set();
+    const maps = await this.client.legacyInspectionMap.findMany({
+      where: { tenant_id: tenantId, run_id: { in: [...runIds] } }, // HISTORICAL_SAME_RULE_AS_409
+      select: { run_id: true },
+    });
+    return new Set(maps.map((map) => map.run_id).filter((runId): runId is string => runId !== null));
   }
 
   /**
@@ -799,6 +823,7 @@ function mapRun(
   templateName?: string,
   supersededByRunId?: string,
   currentRunId?: string,
+  historical?: boolean,
 ): ChecklistRunSummary {
   return {
     id: record.id,
@@ -811,6 +836,7 @@ function mapRun(
     reopenedFromRunId: record.reopened_from_run_id ?? undefined,
     supersededByRunId,
     currentRunId,
+    historical,
     relatedEntityType: record.related_entity_type ?? undefined,
     relatedEntityId: record.related_entity_id ?? undefined,
     startedAt: record.started_at,

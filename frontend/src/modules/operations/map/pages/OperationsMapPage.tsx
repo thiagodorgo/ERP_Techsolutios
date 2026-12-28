@@ -2,7 +2,8 @@ import { BellRing, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 
-import { Button, EmptyState, Skeleton } from "../../../../components/ui";
+import { StaleDataBanner, StatePanel, StatePanelAction } from "../../../../components/patterns";
+import { Skeleton } from "../../../../components/ui";
 import { useAuth } from "../../../../providers/AuthProvider";
 import { usePermissions } from "../../../../providers/PermissionProvider";
 import { useTenantContext } from "../../../../providers/TenantProvider";
@@ -70,6 +71,7 @@ export function OperationsMapPage() {
     workOrdersWithoutLocation,
     loading,
     refresh,
+    refreshedAt,
     maintenanceVehicleIds,
     insuredVehicleIds,
   } = useOperationsMap();
@@ -374,6 +376,10 @@ export function OperationsMapPage() {
   const showContextEmptyState =
     !loading && locations.length > 0 && workOrderContextLocations.length === 0 && Boolean(workOrderContextId);
   const panelSkeleton = loading && locations.length === 0;
+  // §7 — a consulta falhou: com dado real na tela, faixa de atraso; sem dado, erro (ou acesso, sem a permissão).
+  const failed = !loading && source === "fallback";
+  const stale = failed && hasMapContent;
+  const denied = failed && !hasMapContent && !can("field_location:read");
 
   return (
     <div className="operations-map-page opmap-page">
@@ -439,10 +445,9 @@ export function OperationsMapPage() {
         {/* Diretiva do dono (2026-08-06): os chips passivos do topo-esquerdo SAÍRAM ("é para
             sair/excluir"). O que resta é o mínimo honesto (D-007/§7): erro de carga com retry e
             o contexto de OS filtrada com saída — e SÓ quando esses estados existem. */}
-        {fallbackReason ? (
-          <div className="opmap-error-banner" role="alert">
-            <span>{fallbackReason}</span>
-            <button type="button" onClick={() => void refresh()}>Tentar novamente</button>
+        {stale ? (
+          <div className="opmap-error-banner">
+            <StaleDataBanner lastUpdatedAt={refreshedAt ?? null} onRetry={() => void refresh()} />
           </div>
         ) : null}
         {workOrderContextId ? (
@@ -459,21 +464,38 @@ export function OperationsMapPage() {
           ✓ Visão do mapa salva
         </div>
 
+        {denied ? (
+          <div className="opmap-empty-overlay">
+            <StatePanel tone="forbidden" title="Acesso não permitido" detail="Seu perfil não pode consultar a localização da equipe de campo." />
+          </div>
+        ) : null}
+        {failed && !hasMapContent && !denied ? (
+          <div className="opmap-empty-overlay">
+            <StatePanel
+              tone="error"
+              title="Não foi possível carregar o mapa"
+              detail={fallbackReason ?? "Não foi possível consultar a API de localização."}
+              actions={<StatePanelAction label="Tentar novamente" onClick={() => void refresh()} />}
+            />
+          </div>
+        ) : null}
         {showEmptyState ? (
           <div className="opmap-empty-overlay">
-            <EmptyState
+            <StatePanel
+              tone="empty"
               title="Nenhum técnico ou chamado no mapa"
               detail="Quando os Técnicos de Campo enviarem localização pelo aplicativo de campo, ou houver ordens de serviço abertas com endereço geolocalizado, os pontos aparecerão aqui automaticamente. Verifique se há despachos ativos — a tela se atualiza sozinha."
             />
           </div>
         ) : null}
         {showContextEmptyState ? (
-          <div className="opmap-empty-overlay" role="alert">
-            <strong>Nenhum técnico ou despacho para esta OS</strong>
-            <p>O mapa não encontrou Técnicos de Campo ou despachos vinculados à OS informada no contexto atual.</p>
-            <Button type="button" variant="secondary" size="sm" onClick={clearWorkOrderContext}>
-              <X size={16} /> Limpar contexto da OS
-            </Button>
+          <div className="opmap-empty-overlay">
+            <StatePanel
+              tone="empty"
+              title="Nenhum técnico ou despacho para esta OS"
+              detail="O mapa não encontrou Técnicos de Campo ou despachos vinculados à OS informada no contexto atual."
+              actions={<StatePanelAction label="Limpar contexto da OS" variant="secondary" onClick={clearWorkOrderContext} />}
+            />
           </div>
         ) : null}
 

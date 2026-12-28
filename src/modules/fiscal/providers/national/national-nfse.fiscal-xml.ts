@@ -5,6 +5,7 @@ import {
   NATIONAL_MAX_REQUEST_BODY_BYTES,
   NFS_E_NATIONAL_V102_NAMESPACE,
 } from "./national-nfse.contract.js";
+import { CANCELLATION_EVENT_TYPE, type DecodedNationalCancelEvidence } from "./national-nfse.cancel-evidence.js";
 import type { NationalDpsIssuer } from "./national-nfse.xml.js";
 
 const XML_SIGNATURE_NAMESPACE = "http://www.w3.org/2000/09/xmldsig#";
@@ -19,7 +20,7 @@ export interface NationalFiscalIdentity {
 }
 
 type NationalDpsEnvironment = "1" | "2";
-type NationalIssueIdentity = {
+export type NationalIssueIdentity = {
   readonly accessKey: string;
   readonly dpsId: string;
   readonly environment: NationalDpsEnvironment;
@@ -229,6 +230,71 @@ function requiredText(parent: XmlElement, name: string, namespace?: string): str
   return optionalText(parent, name, namespace) ?? invalidXml();
 }
 
+export type NationalCancellationIssuer = Pick<NationalQueryIssuer, "documentType" | "documentKey"> & {
+  readonly environment: NationalDpsEnvironment;
+};
+
+function readCancellationRequest(request: XmlElement, issuer: NationalCancellationIssuer) {
+  if (request.name !== "pedRegEvento" || request.namespace !== NFS_E_NATIONAL_V102_NAMESPACE ||
+      request.children.length !== 2) return invalidXml();
+  assertContractVersion(request.attributes.get("versao"));
+  const [info, signature] = request.children;
+  if (info !== requiredChild(request, "infPedReg") ||
+      signature !== requiredChild(request, "Signature", XML_SIGNATURE_NAMESPACE)) return invalidXml();
+  assertSignatureContent(signature);
+  const author = issuer.documentType === "CPF" ? "CPFAutor" : "CNPJAutor";
+  const otherAuthor = author === "CPFAutor" ? "CNPJAutor" : "CPFAutor";
+  const cancellation = requiredChild(info, "e" + CANCELLATION_EVENT_TYPE);
+  if (requiredText(info, author) !== issuer.documentKey || child(info, otherAuthor) ||
+      requiredText(info, "tpAmb") !== issuer.environment ||
+      info.children.length !== 6 || cancellation.children.length !== 3 ||
+      !["1", "2", "9"].includes(requiredText(cancellation, "cMotivo")) ||
+      requiredText(cancellation, "xDesc") !== "Cancelamento de NFS-e") return invalidXml();
+  const accessKey = requiredText(info, "chNFSe");
+  const requestId = info.attributes.get("Id");
+  const reason = requiredText(cancellation, "xMotivo");
+  if (requestId !== "PRE" + accessKey + CANCELLATION_EVENT_TYPE ||
+      reason.length < 15 || reason.length > 255 ||
+      !requiredText(info, "verAplic") || !Number.isFinite(Date.parse(requiredText(info, "dhEvento")))) return invalidXml();
+  return { accessKey, requestId, reason };
+}
+
+export function assertNationalCancellationRequest(
+  xml: string, accessKey: string, issuer: NationalCancellationIssuer, reason: string,
+): void {
+  assertSupportedContractDocument(xml);
+  const request = readCancellationRequest(readXmlRoot(xml), issuer);
+  if (request.accessKey !== accessKey || request.reason !== reason) return invalidXml();
+}
+
+export function readNationalCancellationEvent(
+  bytes: Uint8Array, issuer: NationalCancellationIssuer, expectedReason?: string,
+): Extract<DecodedNationalCancelEvidence, { kind: "accepted" }> {
+  if (bytes.byteLength > NATIONAL_MAX_REQUEST_BODY_BYTES) return invalidXml();
+  const xml = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+  assertSupportedContractDocument(xml);
+  const root = readXmlRoot(xml);
+  if (root.name !== "evento" || root.namespace !== NFS_E_NATIONAL_V102_NAMESPACE ||
+      root.children.length !== 2) return invalidXml();
+  assertContractVersion(root.attributes.get("versao"));
+  const [info, signature] = root.children;
+  if (info !== requiredChild(root, "infEvento") ||
+      signature !== requiredChild(root, "Signature", XML_SIGNATURE_NAMESPACE)) return invalidXml();
+  assertSignatureContent(signature);
+  const eventId = info.attributes.get("Id");
+  const sequence = requiredText(info, "nSeqEvento");
+  const request = readCancellationRequest(requiredChild(info, "pedRegEvento"), issuer);
+  if (!eventId || (expectedReason !== undefined && request.reason !== expectedReason) ||
+      !requiredText(info, "verAplic") ||
+      !/^[1-9][0-9]*$/.test(requiredText(info, "nDFSe")) ||
+      !/^[12]$/.test(requiredText(info, "ambGer")) ||
+      !Number.isFinite(Date.parse(requiredText(info, "dhProc")))) return invalidXml();
+  return {
+    kind: "accepted", eventType: CANCELLATION_EVENT_TYPE, eventId, sequence,
+    accessKey: request.accessKey, requestId: request.requestId,
+  };
+}
+
 function readAddress(address: XmlElement, locality: DanfseAddress["locality"]): DanfseAddress {
   return {
     street: requiredText(address, "xLgr"),
@@ -384,6 +450,15 @@ function sameDpsContent(sent: XmlElement, returned: XmlElement): boolean {
   // Em elementos com filhos, apenas a indentação XML pode variar. Folhas conservam o texto integral.
   if (/[^ \t\r\n]/.test(sent.text) || /[^ \t\r\n]/.test(returned.text)) return false;
   return sent.children.every((node, index) => sameDpsContent(node, returned.children[index]));
+}
+
+/** A porta de assinatura pode complementar a DPS, preservando os dados da reserva. */
+export function assertSignedNationalDps(unsignedXml: string, signedXml: string): void {
+  const unsigned = readNationalDpsXmlRoot(unsignedXml);
+  const signed = readNationalDpsXmlRoot(signedXml);
+  const signature = requiredChild(signed, "Signature", XML_SIGNATURE_NAMESPACE);
+  assertSignatureContent(signature);
+  if (!sameDpsContent(unsignedDps(unsigned), unsignedDps(signed))) return invalidXml();
 }
 
 function assertIssueDpsContent(sent: XmlElement, returned: XmlElement): void {

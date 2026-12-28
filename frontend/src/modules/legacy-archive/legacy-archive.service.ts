@@ -12,7 +12,9 @@ import {
   type LegacyArchiveSummary,
   type LegacyArchiveSummaryData,
   type LegacyHoldsData,
+  type LegacyHoldsFilter,
   type LegacyImportIssue,
+  type LegacyImportIssueSummary,
   type LegacyPeopleFilter,
 } from "./legacy-archive.types";
 
@@ -88,15 +90,51 @@ export async function getLegacyArchiveSummary(context: LegacyArchiveApiContext, 
   }
 }
 
-export async function listLegacyImportIssues(context: LegacyArchiveApiContext): Promise<LegacyHoldsData> {
+// B-GRV-CARGA-EXCLUIDOS F5 — a lista da área de espera com o filtro NO SERVIDOR (`issue_code`, o mesmo predicado do
+// cartão de motivo) e o `summary` da resposta. O resumo só vem para ator de alcance organizacional; sem a chave,
+// `summary` fica `null` e a tela não desenha número algum (D-007: nada é contado nem somado no frontend).
+export async function listLegacyImportIssues(context: LegacyArchiveApiContext, filter: LegacyHoldsFilter = {}): Promise<LegacyHoldsData> {
   if (isMockMode()) return emptyLegacyHoldsData("mock");
 
   try {
-    const payload = await apiRequest<{ data: readonly LegacyImportIssue[] }>("/legacy-import/issues", context);
-    return { issues: payload.data, source: "api" };
+    const query = new URLSearchParams();
+    if (filter.issueCode) query.set("issue_code", filter.issueCode);
+    const qs = query.toString();
+    const payload = await apiRequest<{ data: readonly LegacyImportIssue[]; summary?: LegacyImportIssueSummary | null }>(
+      `/legacy-import/issues${qs ? `?${qs}` : ""}`,
+      context,
+    );
+    return { issues: payload.data, summary: payload.summary ?? null, source: "api" };
   } catch (error) {
     if (error instanceof ApiError && error.status === 403) return emptyLegacyHoldsData("forbidden");
     return emptyLegacyHoldsData("fallback");
+  }
+}
+
+/**
+ * B-GRV-CARGA-EXCLUIDOS F5 — leitura de UM registro do arquivo pelo ID opaco (`archiveRecordId` do DTO da pendência),
+ * o fluxo do "Abrir no arquivo". A rota do servidor exige a tela e a origem na query (`readGates` de
+ * `legacy-archive.routes.ts`); as duas vêm do item da pendência, nunca da chave antiga nem de placa. Falha real →
+ * estado neutro (403 = "forbidden"; o resto = "fallback"), como no restante do módulo.
+ */
+export type LegacyArchiveRecordLookup =
+  | { readonly record: LegacyArchiveRecord; readonly source: "api" }
+  | { readonly record: null; readonly source: "mock" | "forbidden" | "fallback" };
+
+export async function getLegacyArchiveRecord(
+  context: LegacyArchiveApiContext,
+  input: { readonly recordId: string; readonly screen: LegacyArchiveScreen; readonly sourceTable: string },
+): Promise<LegacyArchiveRecordLookup> {
+  if (isMockMode()) return { record: null, source: "mock" };
+  const query = new URLSearchParams({ screen: input.screen, source_table: input.sourceTable });
+  try {
+    const payload = await apiRequest<{ data: LegacyArchiveRecord }>(
+      `/legacy-archive/records/${encodeURIComponent(input.recordId)}?${query.toString()}`,
+      context,
+    );
+    return { record: payload.data, source: "api" };
+  } catch (error) {
+    return { record: null, source: legacySummaryFailureSource(error) };
   }
 }
 

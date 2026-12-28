@@ -15,7 +15,8 @@ const YARD = uuid(72);
 const scopes = { data: { organizationWide: true, branches: [], yards: [{ id: YARD, label: "Pátio Norte", kind: "PATIO" }], authorities: [{ id: ORGAO, label: "Polícia Rodoviária", kind: "AUTORIDADE" }] } };
 const line = (id: string, plate: string) => ({ id, plate, brand: "Fiat", model: "Uno", drv: "1", ownerName: "Dono", status: "Em pátio", yardName: "Pátio Norte", enteredAt: "2026-12-01", exitedAt: null, driverName: "Condutor", uopName: "UOP" });
 const report = (plate: string, totalVehicles: number) => json(200, { items: [line(uuid(81), plate)], pagination: { limit: 50, offset: 0, total: 1 }, totalVehicles });
-const removals = () => calls.filter((call) => call.path === "/reports/removals");
+// Só os pedidos da lista: a comparação entre delegacias pede `limit=1` no mesmo caminho.
+const removals = () => calls.filter((call) => call.path === "/reports/removals" && call.query.get("limit") === "50");
 const server = (over: Respond = () => null): Respond => (call) => over(call) ?? (call.path === "/reports/scopes" ? json(200, scopes) : call.path === "/reports/removals" ? (call.query.get("profile_id") ? report("ORG1A11", 37) : report("ABC1D23", 412)) : null);
 const total = (container: Parameters<typeof plain>[0]) => all(container, "button").find((el) => /Total de veículos/.test(el.getAttribute("aria-label") ?? ""));
 
@@ -29,7 +30,7 @@ test("07f remoções preservam filtro organização órgão e totais", async () 
   assert.equal(removals().at(-1)?.query.get("offset"), "0");
   assert.match(plain(total(container)!), /37/, "o total é o do servidor, não o das linhas");
   assert.match(plain(container), /ORG1A11/);
-  assert.match(plain(container), /Órgão: Polícia Rodoviária/);
+  assert.match(plain(container), /Delegacia: Polícia Rodoviária/);
   await type(field(container, "yardId"), YARD);
   const both = removals().at(-1)!.query;
   assert.deepEqual([both.get("profile_id"), both.get("yard_id")], [ORGAO, YARD]);
@@ -73,19 +74,21 @@ test("07f trocar de órgão tira a lista anterior; atraso e falha nunca aparecem
   await failed.unmount();
 });
 
-test("07f a lista de órgãos: falha visível com nova tentativa, e quem não a lê não a consulta", async () => {
+test("07f a lista de órgãos: falha visível com nova tentativa, e quem não a lê não vê pátio nem delegacia", async () => {
   let broken = true;
   const { container, unmount } = await mount(RemovalsPage, { url: URL_PAGE, permissions: PERMISSIONS, respond: server((call) => (call.path === "/reports/scopes" && broken ? refuse(500, "internal") : null)) });
   await press(button(container, "Filtrar"));
-  assert.match(plain(container), /Não foi possível carregar os órgãos e os pátios/);
+  assert.match(plain(container), /As listas de setor, pátio e delegacia não carregaram/);
   broken = false;
   await press(button(container, "Tentar novamente"));
   assert.ok(field(container, "profileId"));
   await unmount();
 
-  const legacy = await mount(RemovalsPage, { url: URL_PAGE, permissions: ["reports:yard_removals"], respond: server() });
+  // Com só a chave das remoções o servidor manda UOP, tipo de veículo e origem, sem pátios nem delegacias.
+  const legacy = await mount(RemovalsPage, { url: URL_PAGE, permissions: ["reports:yard_removals"], respond: server((call) => (call.path === "/reports/scopes" ? json(200, { data: { uops: [{ id: YARD, label: "UOP Norte", kind: "UOP" }], vehicleTypes: [], origins: [] } }) : null)) });
   await press(button(legacy.container, "Filtrar"));
-  assert.equal(calls.some((call) => call.path === "/reports/scopes"), false);
+  assert.ok(field(legacy.container, "uopId"));
+  assert.equal(field(legacy.container, "yardId"), undefined);
   assert.equal(field(legacy.container, "profileId"), undefined);
   assert.match(plain(legacy.container), /ABC1D23/);
   await legacy.unmount();
@@ -171,7 +174,7 @@ test("07f Exportar exige as duas permissões da rota, e órgão malformado é fa
   await legacy.unmount();
   const odd = await mount(RemovalsPage, { url: URL_PAGE, permissions: PERMISSIONS, respond: server((call) => (call.path === "/reports/scopes" ? json(200, { data: { yards: [], authorities: [{ id: ORGAO }] } }) : null)) });
   await press(button(odd.container, "Filtrar"));
-  assert.match(plain(odd.container), /Não foi possível carregar os órgãos e os pátios/);
+  assert.match(plain(odd.container), /As listas de setor, pátio e delegacia não carregaram/);
   await odd.unmount();
 });
 
@@ -194,7 +197,7 @@ test("07f trocar o recorte descarta o arquivo e a folha anteriores e trava os bo
     let hold = false;
     const respond = server((call) => {
       if (call.path === "/reports/removals/export") return new Promise<Response>((resolve) => { deliverFile = resolve; });
-      if (call.path === "/reports/removals" && call.query.get("limit") !== "200" && hold) return new Promise<Response>((resolve) => { deliverList = resolve; });
+      if (call.path === "/reports/removals" && call.query.get("limit") === "50" && hold) return new Promise<Response>((resolve) => { deliverList = resolve; });
       return null;
     });
     const { container, unmount } = await mount(RemovalsPage, { url: URL_PAGE, permissions: PERMISSIONS, respond });

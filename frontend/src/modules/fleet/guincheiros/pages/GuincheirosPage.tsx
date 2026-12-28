@@ -17,6 +17,8 @@ import type { YardsFilters } from "../../../patios/yards/yards.types";
 import { getGuincheiroStatusLabel, getGuincheiroStatusTone } from "../guincheiros.adapter";
 import { getGuincheiro, readsWholeCompany } from "../guincheiros.service";
 import type { GuincheiroItem, GuincheirosFilters } from "../guincheiros.types";
+import { readTowDriverEquipment, usualEquipmentText, type TowDriverEquipment } from "../equipment";
+import { useTowDriverRead } from "../../../users/user-as-tow-driver-access";
 import { GuincheiroFormModal } from "../components/GuincheiroFormModal";
 import { useGuincheiros } from "../useGuincheiros";
 
@@ -49,6 +51,7 @@ export function GuincheirosPage() {
   const [editing, setEditing] = useState<GuincheiroItem | null>(null);
   const [summaryFilter, setSummaryFilter] = useState<SummaryFilter>("all");
   const [details, setDetails] = useState<Record<string, GuincheiroItem>>({});
+  const [detailFailedId, setDetailFailedId] = useState<string | null>(null);
 
   const [wholeCompany, setWholeCompany] = useState<{ readonly tenantId: string; readonly value: boolean } | null>(() => (isMockMode() ? { tenantId: activeContext?.tenantId ?? "", value: true } : null));
   const [editError, setEditError] = useState<string | null>(null);
@@ -66,6 +69,7 @@ export function GuincheirosPage() {
     setModalOpen(false);
     setEditing(null);
     setDetails({});
+    setDetailFailedId(null);
     setSummaryFilter("all");
     setEditError(null);
     editRequest.invalidate();
@@ -109,6 +113,11 @@ export function GuincheirosPage() {
     }),
     [activeContext, session?.accessToken],
   );
+
+  // Sem `provider_vehicles:read` a consulta nem sai; a recusa do servidor vale o mesmo.
+  const canReadEquipment = can("provider_vehicles:read");
+  const equipmentRead = useTowDriverRead(context, canRead && canReadEquipment && Boolean(activeContext), readTowDriverEquipment);
+  const equipment: TowDriverEquipment = canReadEquipment ? equipmentRead : { status: "denied", retry: equipmentRead.retry };
 
   useEffect(() => {
     if (!activeContext || !(canCreateTowDriver || canUpdate)) return;
@@ -176,10 +185,13 @@ export function GuincheirosPage() {
       return;
     }
     setExpandedId(item.id);
+    setDetailFailedId(null);
+    const startedIn = tenantRef.current;
     try {
       await loadDetail(item);
     } catch {
       // A linha continua utilizável mesmo sem o detalhe carregado.
+      if (tenantRef.current === startedIn) setDetailFailedId(item.id);
     }
   }
 
@@ -285,7 +297,7 @@ export function GuincheirosPage() {
               onSort={dense.toggleSort}
               onRowClick={(item) => void toggleDetail(item)}
               expandedKey={expandedId}
-              renderDetail={(item) => <GuincheiroDetail item={details[item.id] ?? item} supplierName={supplierById.get(item.supplierId ?? "") ?? "—"} yardName={yardById.get(item.yardId ?? "") ?? "—"} canUpdate={canUpdate && reachesAll} onEdit={() => void openEdit(item)} />}
+              renderDetail={(item) => <GuincheiroDetail item={details[item.id] ?? item} pendingText={details[item.id] ? null : detailFailedId === item.id ? "Não foi possível carregar" : "Carregando…"} equipmentText={usualEquipmentText(details[item.id]?.usualVehicleId, equipment)} supplierName={supplierById.get(item.supplierId ?? "") ?? "—"} yardName={yardById.get((details[item.id] ?? item).yardId ?? "") ?? "—"} canUpdate={canUpdate && reachesAll} onEdit={() => void openEdit(item)} />}
             />
             </div>
             <DenseListPagination page={dense.page} pageSize={dense.pageSize} pageSizeOptions={dense.pageSizeOptions} total={dense.total} totalPages={dense.totalPages} pageStart={dense.pageStart} pageEnd={dense.pageEnd} onPageChange={dense.setPage} onPageSizeChange={dense.setPageSize} />
@@ -297,6 +309,7 @@ export function GuincheirosPage() {
           key={`${tenantId}:${editing?.id ?? "novo"}`}
           guincheiro={editing}
           context={context}
+          equipment={equipment}
           onClose={() => setModalOpen(false)}
           onSaved={() => {
             setModalOpen(false);
@@ -312,7 +325,7 @@ export function GuincheirosPage() {
   );
 }
 
-function GuincheiroDetail({ item, supplierName, yardName, canUpdate, onEdit }: { readonly item: GuincheiroItem; readonly supplierName: string; readonly yardName: string; readonly canUpdate: boolean; readonly onEdit: () => void }) {
+function GuincheiroDetail({ item, pendingText, equipmentText, supplierName, yardName, canUpdate, onEdit }: { readonly item: GuincheiroItem; readonly pendingText: string | null; readonly equipmentText: string; readonly supplierName: string; readonly yardName: string; readonly canUpdate: boolean; readonly onEdit: () => void }) {
   // B-CADASTROS-COMPLETOS (F7): os três critérios — nome, fornecedor e pátio — contam para "completo".
   const missingFields = [!item.fullName?.trim() ? "nome" : null, !item.supplierId ? "fornecedor" : null, !item.yardId ? "pátio" : null].filter(Boolean) as string[];
   const missing = missingFields.length > 0;
@@ -322,10 +335,12 @@ function GuincheiroDetail({ item, supplierName, yardName, canUpdate, onEdit }: {
         <div className="pat-ab-detail-col">
           <DetailField label="Nome">{item.fullName ?? "—"}</DetailField>
           <DetailField label="Situação">{getGuincheiroStatusLabel(item.isActive)}</DetailField>
+          <DetailField label="Conta de acesso">{item.userId ? "Ligada a um usuário do sistema" : "Sem usuário ligado"}</DetailField>
         </div>
         <div className="pat-ab-detail-col">
           <DetailField label="Fornecedor">{supplierName}</DetailField>
-          <DetailField label="Pátio">{item.yardId === undefined ? "Carregando…" : yardName}</DetailField>
+          <DetailField label="Pátio">{item.yardId === undefined ? pendingText ?? "—" : yardName}</DetailField>
+          <DetailField label="Equipamento usual">{pendingText ?? equipmentText}</DetailField>
         </div>
       </div>
       {missing ? (

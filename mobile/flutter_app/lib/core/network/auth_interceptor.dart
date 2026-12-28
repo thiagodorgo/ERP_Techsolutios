@@ -1,5 +1,6 @@
 import 'package:dio/dio.dart';
 
+import '../auth/personal_data_completion_client.dart';
 import '../auth/session_renewal.dart';
 import 'api_error.dart';
 
@@ -78,12 +79,19 @@ class AuthRefreshInterceptor extends Interceptor {
     '/api/v1/auth/logout',
   };
 
+  /// Só o PATCH que completa os dados sai com a sessão restrita: caminho e
+  /// método exatos, para nenhuma outra rota pegar carona.
+  static bool _isPersonalDataCompletion(RequestOptions options) =>
+      options.method.toUpperCase() == 'PATCH' &&
+      options.path == kPersonalDataCompletionPath;
+
   static bool _isAuthPath(String path) => _skipPaths.any(path.contains);
 
   @override
   void onRequest(RequestOptions options, RequestInterceptorHandler handler) {
     if (!_isAuthPath(options.path)) {
-      if (personalDataRestricted?.call() == true) {
+      if (personalDataRestricted?.call() == true &&
+          !_isPersonalDataCompletion(options)) {
         return handler.reject(
           DioException(
             requestOptions: options,

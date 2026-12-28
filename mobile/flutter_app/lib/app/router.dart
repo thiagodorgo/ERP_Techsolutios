@@ -398,6 +398,10 @@ final appRouterProvider = Provider<GoRouter>((ref) {
           runId: state.uri.queryParameters['runId'] ?? '',
         ),
       ),
+      GoRoute(
+        path: '/yard-processes',
+        builder: (context, state) => const YardProcessesScreen(),
+      ),
       GoRoute(path: fieldVehicleQrRoutePath, builder: _fieldVehicleQr),
       GoRoute(
         path: '/field-map',

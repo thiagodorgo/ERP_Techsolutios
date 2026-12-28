@@ -11,7 +11,7 @@ import { RlsUserAccessScopeRepository } from "../core-saas/repositories/user-acc
 import { buildReportExport } from "./report.export.js";
 import { ExportJobStore, ImmediateExportExecutor, type ExportExecutor } from "./report.export-jobs.js";
 import { InMemoryReportRepository, PrismaReportRepository, type ReportRepository } from "./report.repository.js";
-import { FINANCIAL_VIEW_PROFILES, type FinancialReportFilters, type FinancialReportSpec, type ReportActor, type ReportExportFile, type ReportExportFormat, type StockAgingBin, type StockAgingTotal, type StockOrder, type StockProcessRow, type StockReportFilters, type StockReportItem, type StockReportResult } from "./report.types.js";
+import { FINANCIAL_VIEW_PROFILES, type FinancialReportFilters, type FinancialReportSpec, type RemovalScopeOptions, type ReportActor, type ReportExportFile, type ReportExportFormat, type ReportScopeOptions, type StockAgingBin, type StockAgingTotal, type StockOrder, type StockProcessRow, type StockReportFilters, type StockReportItem, type StockReportResult } from "./report.types.js";
 import { ReportError } from "./report.types.js";
 
 export const SYNC_EXPORT_LIMIT = 10_000;
@@ -118,9 +118,12 @@ export class ReportService {
     };
   }
 
-  async listScopes(actor: ReportActor) {
+  async listScopes(actor: ReportActor): Promise<ReportScopeOptions | RemovalScopeOptions> {
     const scope = await this.scope(actor);
-    return this.repository.listScopes(actor.tenantId, { organizationWide: scope.organizationWide, branchIds: [...scope.branchIds], yardIds: [...scope.yardIds], authorityIds: [...scope.authorityIds] });
+    const options = await this.repository.listScopes(actor.tenantId, { organizationWide: scope.organizationWide, branchIds: [...scope.branchIds], yardIds: [...scope.yardIds], authorityIds: [...scope.authorityIds] });
+    if (actor.permissions.includes("reports:read")) return options;
+    // Sem `reports:read` saem só as três listas das remoções: nem setores, pátios e delegacias, nem o alcance da pessoa.
+    return { uops: options.uops, vehicleTypes: options.vehicleTypes, origins: options.origins };
   }
 
   async requestExport(actor: ReportActor, filters: FinancialReportFilters, format: ReportExportFormat): Promise<{ status: 200; file: ReportExportFile } | { status: 202; jobId: string }> {

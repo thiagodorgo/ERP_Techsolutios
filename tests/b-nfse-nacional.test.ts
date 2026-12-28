@@ -86,11 +86,14 @@ test("T-NAC-03 [CA-03] repetição e ordem invertida preservam CANCELLED inclusi
   assert.strictEqual(applyNationalCancellationEvent(rejected, accepted, replayAt), rejected);
 });
 
+const cancellationEventId = "EVT" + cancelling.accessKey + "101101001";
 const refreshCases = [
   { name: "confirmação da nota nacional mantém cancelamento pendente", providerCode: "NATIONAL",
     result: { kind: "confirmed", number: "42" }, status: "CANCELLING" },
   { name: "aceite correlacionado cancela a nota nacional", providerCode: "NATIONAL",
-    result: { kind: "cancelled" }, status: "CANCELLED" },
+    result: { kind: "cancelled", providerEventId: cancellationEventId }, status: "CANCELLED" },
+  { name: "aceite sem identificador oficial mantém cancelamento pendente", providerCode: "NATIONAL",
+    result: { kind: "cancelled" }, status: "CANCELLING" },
   { name: "recusa correlacionada restaura nota nacional confirmada", providerCode: "NATIONAL",
     result: { kind: "cancel_refused", code: "cancel_refused" }, status: "CONFIRMED" },
   { name: "evento ainda em processamento mantém cancelamento pendente", providerCode: "NATIONAL",
@@ -137,7 +140,8 @@ for (const { name, providerCode, result, status } of refreshCases) {
       fetchPdf: closed.fetchPdf,
       async queryStatus(context, target) {
         assert.equal(context.issuerSettingId, originalIssuer.id);
-        assert.deepEqual(target, { externalId: document.externalId });
+        assert.equal(context.tenantId, providerCode === "NATIONAL" ? actor.tenantId : undefined);
+        assert.deepEqual(target, { externalId: providerCode === "NATIONAL" ? document.accessKey : document.externalId });
         return result;
       },
     };
@@ -169,7 +173,7 @@ for (const { name, providerCode, result, status } of refreshCases) {
         fromStatus: "CANCELLING",
         toStatus: status,
         reasonCode: result.kind,
-        providerReference: document.externalId,
+        providerReference: result.kind === "cancelled" && providerCode === "NATIONAL" ? cancellationEventId : document.externalId,
         occurredAt: stored.updatedAt,
       }]);
       assert.deepEqual(stored.cancelledAt, status === "CANCELLED" ? stored.updatedAt : document.cancelledAt);

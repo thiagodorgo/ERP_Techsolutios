@@ -1,4 +1,4 @@
-import { BILLING_REPORT_NAVIGATION, STOCK_CUSTODY_NAVIGATION, isReportNavigationVisible, reportNavigationItem, type ReportNavigationSession } from "../modules/navigation/report-navigation.access";
+import { BILLING_REPORT_NAVIGATION, NOTICE_EDICT_NAVIGATION, STOCK_CUSTODY_NAVIGATION, isReportNavigationVisible, reportNavigationItem, type ReportNavigationSession } from "../modules/navigation/report-navigation.access";
 import {
   KeyRound,
   AlertTriangle,
@@ -115,6 +115,7 @@ const ENTRADAS_SAIDAS: NavItem = { label: "Entradas e saídas", path: "/relatori
 const REMOCOES_GUARDA: NavItem = { label: "Remoções e guarda", path: "/relatorios/remocoes", icon: Truck };
 const ESTOQUE_CUSTODIA: NavItem = { label: "Estoque em custódia", path: STOCK_CUSTODY_NAVIGATION.path, icon: CarFront };
 const FATURAMENTO: NavItem = { label: "Faturamento", path: BILLING_REPORT_NAVIGATION.path, icon: ReceiptText };
+const EDITAL_NOTIFICACAO: NavItem = { label: "Edital de notificação", path: NOTICE_EDICT_NAVIGATION.path, icon: ScrollText };
 const TIPOS_VEICULO: NavItem = { label: "Tipos de Veículo", path: "/cadastros/tipos-veiculo", icon: Car };
 const PONTOS_INTERESSE: NavItem = { label: "Pontos de Interesse", path: "/cadastros/pontos-interesse", icon: MapPin };
 const CIDADES: NavItem = { label: "Cidades", path: "/cadastros/cidades", icon: MapPin };
@@ -230,7 +231,7 @@ const G_TELEMETRIA: NavGroup = {
 // Ω5P PR-04 — grupo PÁTIOS (admin/gestor completo; dispatcher/campo tem os 3 reads → vê a leitura; ações
 // Novo/Editar são gated por :create/:update na tela). finance/support não têm as permissões → o esconde-fino oculta.
 const G_PATIOS: NavGroup = { label: "PÁTIOS", items: [PAINEL_PATIOS, PATIOS, PEDIDOS_AUTORIDADES, PROCESSOS_CUSTODIA, CONFERENCIA_VISTORIAS, LIBERACOES, CAIXA_PATIO, OUTROS_DESTINOS, ORDENS_JUDICIAIS, NOTIFICACOES_PATIO, LEILOES, PERFIS_NORMATIVOS, ORGAOS_UNIDADES, TABELA_VALORES_PATIO] };
-const G_RELATORIOS: NavGroup = { label: "RELATÓRIOS", items: [ENTRADAS_SAIDAS, REMOCOES_GUARDA, ESTOQUE_CUSTODIA, FATURAMENTO] };
+const G_RELATORIOS: NavGroup = { label: "RELATÓRIOS", items: [ENTRADAS_SAIDAS, REMOCOES_GUARDA, ESTOQUE_CUSTODIA, FATURAMENTO, EDITAL_NOTIFICACAO] };
 
 // B-USERS-ACESSO-POR-MODULO (V4) — mapa módulo → itens do menu. Os módulos são os grupos do §2.1 do plano;
 // um módulo concedido a um usuário insere os itens correspondentes na sidebar (via buildSidebarNav).
@@ -246,7 +247,7 @@ export const MODULE_NAV: Readonly<Record<string, readonly NavItem[]>> = {
   estoque: [ESTOQUE],
   financeiro: [FINANCEIRO, COBRANCAS, PAGAMENTOS, CHEQUES, FECHAMENTO, ESTOQUE_CUSTODIA],
   remuneracoes: [REMUNERACOES, EXTRATO_PROFISSIONAL],
-  patios: [PAINEL_PATIOS, PATIOS, PEDIDOS_AUTORIDADES, PROCESSOS_CUSTODIA, CONFERENCIA_VISTORIAS, LIBERACOES, CAIXA_PATIO, OUTROS_DESTINOS, ORDENS_JUDICIAIS, NOTIFICACOES_PATIO, LEILOES, PERFIS_NORMATIVOS, ORGAOS_UNIDADES, TABELA_VALORES_PATIO, ENTRADAS_SAIDAS, REMOCOES_GUARDA],
+  patios: [PAINEL_PATIOS, PATIOS, PEDIDOS_AUTORIDADES, PROCESSOS_CUSTODIA, CONFERENCIA_VISTORIAS, LIBERACOES, CAIXA_PATIO, OUTROS_DESTINOS, ORDENS_JUDICIAIS, NOTIFICACOES_PATIO, LEILOES, PERFIS_NORMATIVOS, ORGAOS_UNIDADES, TABELA_VALORES_PATIO, ENTRADAS_SAIDAS, REMOCOES_GUARDA, EDITAL_NOTIFICACAO],
   telemetria: [TELE_QUILOMETRAGEM, TELE_ACESSOS, TELE_RECUSAS, TELE_DISPOSITIVOS, TELE_RASTREAMENTO],
 };
 
@@ -346,6 +347,7 @@ export const MVP_NAV_PATHS = new Set<string>([
   "/relatorios/remocoes",
   "/relatorios/estoque",
   "/relatorios/faturamento",
+  "/relatorios/edital-notificacao",
   "/cadastros/tipos-veiculo",
   "/cadastros/pontos-interesse",
   "/cadastros/cidades",
@@ -434,7 +436,7 @@ export function buildSidebarNav(
   const roleGroups = NAV_BY_ROLE[roleKindFor(roles)];
   // O papel de apresentação escolhe o grupo dos relatórios. A sessão decide o acesso.
   const reportPathsInRole = new Set(roleGroups.flatMap((group) => group.items.map((item) => item.path)));
-  const otherReports = [ESTOQUE_CUSTODIA, FATURAMENTO].filter((item) => !reportPathsInRole.has(item.path));
+  const otherReports = [ESTOQUE_CUSTODIA, FATURAMENTO, EDITAL_NOTIFICACAO].filter((item) => !reportPathsInRole.has(item.path));
   const groups = [...roleGroups, { label: G_RELATORIOS.label, items: otherReports }];
   const isVisible = (item: NavItem) => {
     const report = reportNavigationItem(item.path);

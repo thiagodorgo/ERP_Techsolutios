@@ -58,16 +58,17 @@ function filterQuery(filters: PendingFilters): URLSearchParams {
   return query;
 }
 
-const PENDING_TYPES: readonly StampRecordType[] = ["title", "entry", "cheque"];
+/** Um pedido por tipo e um sem tipo, que devolve o total de todos. */
+const PENDING_TYPES: readonly (StampRecordType | null)[] = [null, "title", "entry", "cheque"];
 const isCategory = (value: unknown): value is PendingCategory => value === "certain" || value === "to_decide" || value === "company";
 
-/** Quantos e quanto há em cada categoria, tipo a tipo, com os filtros pedidos. A classificação, a conta e a soma são do servidor. */
+/** Quantos e quanto há em cada categoria, no total e tipo a tipo, com os filtros pedidos. A classificação, a conta e a soma são do servidor. */
 export async function getPendingTotals(context: YardStampsApiContext, filters: PendingFilters = NO_FILTERS): Promise<readonly PendingTotal[]> {
   const byType = await Promise.all(
     PENDING_TYPES.map(async (type) => {
       const query = filterQuery(filters);
       query.set("view", "categories");
-      query.set("type", type);
+      if (type) query.set("type", type);
       const data = raw(await apiData<unknown>(`${BASE}/pending?${query}`, context));
       if (!Array.isArray(data.categories)) throw new Error("invalid_pending_categories_response");
       return list(data.categories).flatMap((item): PendingTotal[] => {

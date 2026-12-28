@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { isMockMode } from "../../config/env";
 import { useAutoRefresh } from "../../hooks/useAutoRefresh";
@@ -31,6 +31,9 @@ export function useFieldOperators() {
     }),
     [activeContext, session?.accessToken],
   );
+  // A resposta de um contexto que já mudou (filial, organização, sessão) é descartada, mesmo que chegue por último.
+  const currentContext = useRef(context);
+  currentContext.current = context;
 
   // WS-UI-REFRESH — refresh(background): em segundo plano NÃO mostra o skeleton (mantém a lista atual
   // visível, sem flicker no auto-refresh); só a 1ª carga usa `loading`.
@@ -39,6 +42,7 @@ export function useFieldOperators() {
     if (background) setIsRefreshing(true);
     else setLoading(true);
     const map = await getLatestFieldLocations(context);
+    if (currentContext.current !== context) return;
     setData({ operators: adaptFieldOperators(map.locations), source: map.source, fallbackReason: map.fallbackReason });
     setLoading(false);
     setIsRefreshing(false);

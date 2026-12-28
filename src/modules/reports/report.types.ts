@@ -140,7 +140,12 @@ export type FinancialReportResult = {
 };
 
 export type ReportScopeOption = { readonly id: string; readonly label: string; readonly kind: string };
-export type ReportScopeOptions = {
+export type RemovalScopeOptions = {
+  readonly uops: readonly ReportScopeOption[];
+  readonly vehicleTypes: readonly ReportScopeOption[];
+  readonly origins: readonly ReportScopeOption[];
+};
+export type ReportScopeOptions = RemovalScopeOptions & {
   readonly organizationWide: boolean;
   readonly branches: readonly ReportScopeOption[];
   readonly yards: readonly ReportScopeOption[];

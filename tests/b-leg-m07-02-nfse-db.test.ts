@@ -189,7 +189,7 @@ if (!connectionString) {
 
   async function teardown(tenantId: string): Promise<void> {
     const tables = [
-      "fiscal_documents", "process_charges", "process_party_roles", "impound_processes", "custody_events", "audit_logs",
+      "impound_releases", "fiscal_documents", "process_charges", "process_party_roles", "impound_processes", "custody_events", "audit_logs",
       "fiscal_charge_service_links", "fiscal_service_classifications", "fiscal_tax_rules", "fiscal_dps_sequences", "tenant_fiscal_settings",
       "user_access_scopes", "yards", "jurisdiction_profiles", "parties", "users",
     ];
@@ -390,8 +390,33 @@ if (!connectionString) {
 
   test("T-05 db: os estados do despacho ficam no banco — PROCESSING com externo e data, REJECTED com código, UNKNOWN sem perda", async () => {
     const ctx = await seed("t05");
+    const { readNfseReleasePending } = await import("../src/modules/fiscal/nfse-release-pending.js");
+    const queue = () => withTenantRls(client, ctx.tenantId, (tx: any) =>
+      readNfseReleasePending(tx, { tenantId: ctx.tenantId, yardIds: [ctx.yardId] }, new Date()));
+    await withTenantRls(client, ctx.tenantId, async (tx: any) => {
+      const release = await tx.impoundRelease.create({
+        data: {
+          tenant_id: ctx.tenantId, process_id: ctx.processId, kind: "STANDARD",
+          status: "COMPLETED", released_at: new Date(), settled_total: "200.00",
+        },
+      });
+      await tx.custodyEvent.create({
+        data: {
+          tenant_id: ctx.tenantId, process_id: ctx.processId, seq: 1, type: "RELEASE",
+          payload: { releaseId: release.id }, occurred_at: new Date(),
+          prev_hash: "0".repeat(64), hash: "1".repeat(64),
+        },
+      });
+    });
+    for (let cycle = 0; cycle < 2; cycle++) {
+      assert.deepEqual((await queue()).pending.map((line) => line.chargeId).sort(), ctx.chargeIds.slice(0, 2).sort());
+      assert.equal(await repository.leaseNextPending(ctx.tenantId, new Date(), 30_000), undefined);
+      assert.equal(await repository.leaseForResolution(ctx.tenantId, new Date(), 30_000), undefined);
+      assert.equal(await countDocuments(ctx.tenantId), 0);
+    }
     const reserved = await repository.reserve(reserveInput(ctx));
     const id = reserved.document.id;
+    assert.deepEqual((await queue()).pending.map((line) => line.chargeId), [ctx.chargeIds[1]]);
     const readState = async () => {
       const rows = await withTenantRls(client, ctx.tenantId, (tx: any) =>
         tx.$queryRaw<Array<{ status: string; dispatch_state: string; external_id: string | null; issued_at: Date | null; failure_code: string | null }>>`

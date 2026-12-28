@@ -13,6 +13,7 @@ export type UpsertUserPermissionGrantData = {
   readonly expires_at?: Date | null;
   readonly reason: string;
   readonly actor_user_id: string;
+  readonly actor_source?: "platform";
 };
 
 export class UserPermissionGrantRepository {
@@ -29,6 +30,11 @@ export class UserPermissionGrantRepository {
   async upsert(data: UpsertUserPermissionGrantData) {
     await this.assertUserBelongsToTenant(data.user_id, data.tenant_id);
 
+    const platformActor = data.actor_source === "platform";
+    const updater = {
+      updated_by: platformActor ? null : data.actor_user_id,
+      updated_by_platform: platformActor ? data.actor_user_id : null,
+    };
     return this.client.userPermissionGrant.upsert({
       where: {
         tenant_id_user_id_permission_id_effect: {
@@ -46,15 +52,16 @@ export class UserPermissionGrantRepository {
         starts_at: data.starts_at,
         expires_at: data.expires_at ?? null,
         reason: data.reason,
-        created_by: data.actor_user_id,
-        updated_by: data.actor_user_id,
+        created_by: platformActor ? null : data.actor_user_id,
+        created_by_platform: platformActor ? data.actor_user_id : null,
+        ...updater,
       },
       update: {
         starts_at: data.starts_at,
         expires_at: data.expires_at ?? null,
         revoked_at: null,
         reason: data.reason,
-        updated_by: data.actor_user_id,
+        ...updater,
       },
       include: { permission: true },
     });
@@ -63,7 +70,20 @@ export class UserPermissionGrantRepository {
   revoke(id: string, tenantId: string, actorUserId: string, revokedAt: Date) {
     return this.client.userPermissionGrant.updateMany({
       where: { id, tenant_id: tenantId, revoked_at: null },
-      data: { revoked_at: revokedAt, updated_by: actorUserId },
+      data: { revoked_at: revokedAt, updated_by: actorUserId, updated_by_platform: null },
+    });
+  }
+
+  revokePlatformAllows(tenantId: string, userId: string, permissionIds: string[], actorUserId: string, revokedAt: Date) {
+    return this.client.userPermissionGrant.updateMany({
+      where: {
+        tenant_id: tenantId,
+        user_id: userId,
+        permission_id: { in: permissionIds },
+        effect: "allow",
+        revoked_at: null,
+      },
+      data: { revoked_at: revokedAt, updated_by: null, updated_by_platform: actorUserId },
     });
   }
 

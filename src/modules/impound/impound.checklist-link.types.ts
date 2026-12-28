@@ -57,6 +57,12 @@ export type ChecklistRunSummary = {
   readonly reopenedFromRunId?: string;
   readonly supersededByRunId?: string;
   readonly currentRunId?: string;
+  // B-LEG-M02-15 15cb — `historical`: true para vistoria VINDA DO SISTEMA ANTIGO, pela mesma regra que
+  // já faz a reabertura responder 409 `legacy_historical_run_read_only` (o mapa do importador em
+  // `legacy_inspection_maps` aponta para a run — checklist-prisma.repository.ts, `isLegacyHistoricalRun`).
+  // A tela usa para esconder o botão de reabrir sem depender da leitura do acervo. Ausente (undefined)
+  // nos caminhos que não consultam o mapa; o DTO da lista materializa `historical: boolean`.
+  readonly historical?: boolean;
 };
 
 export class ImpoundChecklistLinkError extends Error {

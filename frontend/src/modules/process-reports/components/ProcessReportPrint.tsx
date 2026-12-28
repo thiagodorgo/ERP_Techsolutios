@@ -1,6 +1,7 @@
 import React, { useEffect } from "react";
 import { createPortal } from "react-dom";
 
+import { PRINT_MAX_ROWS } from "../process-reports.service";
 import type { ProcessReportRow, VehicleTypeSummary } from "../process-reports.types";
 
 export const MOVEMENT_PRINT_HEADERS = ["Placa", "Marca", "Modelo", "DRV", "Proprietário", "Status", "Pátio", "Entrada", "Saída"] as const;
@@ -17,6 +18,7 @@ export function ProcessReportPrint(props: { readonly kind: "movements" | "remova
     <section className="process-report-print" aria-label={`Prévia de impressão: ${props.title}`}>
       <h1 style={{ fontSize: 16, margin: "0 0 4px" }}>{props.title}</h1>
       {props.periodLabel ? <p style={{ fontSize: 11, margin: "0 0 10px" }}>{props.periodLabel}</p> : null}
+      {props.rows.length >= PRINT_MAX_ROWS ? <p style={{ fontSize: 11, fontWeight: 700, margin: "0 0 10px" }}>{`Impressão limitada às primeiras ${PRINT_MAX_ROWS.toLocaleString("pt-BR")} linhas. Para o conjunto completo, use Exportar.`}</p> : null}
       <table style={TABLE}><thead><tr>{headers.map((header) => <th key={header} style={HEAD}>{header}</th>)}</tr></thead><tbody>{props.rows.map((row) => <tr key={row.id}>{cells(row, props.kind).map((cell, index) => <td key={`${row.id}-${headers[index]}`} style={CELL}>{cell}</td>)}</tr>)}</tbody></table>
       {props.kind === "movements" ? <table style={{ ...TABLE, width: "auto" }}><thead><tr><th style={HEAD}>Tipo de Veículo</th><th style={HEAD}>Quant.</th><th style={HEAD}>%</th></tr></thead><tbody>{props.byVehicleType?.map((item) => <tr key={item.vehicleTypeId ?? item.name}><td style={CELL}>{item.name}</td><td style={CELL}>{item.quantity}</td><td style={CELL}>{item.percent === null ? "—" : `${item.percent}%`}</td></tr>)}</tbody></table> : null}
       <p style={{ fontSize: 11 }}><strong>Total de Veículos</strong>: {props.totalVehicles}</p>

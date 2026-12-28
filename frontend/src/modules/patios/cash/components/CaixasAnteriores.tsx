@@ -1,3 +1,4 @@
+import { Check } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { DenseTable, type DenseColumn } from "../../../../components/dense-list";
@@ -6,10 +7,11 @@ import { Modal, Skeleton } from "../../../../components/ui";
 import { formatMoney } from "../../charges/charges.adapter";
 import { cashTime } from "../../release/cash/yard-cash-session.adapter";
 import type { ReleaseApiContext } from "../../release/release.types";
-import { cashToday } from "../cash-page.adapter";
+import { cashToday, differenceLabel, isSamePerson } from "../cash-page.adapter";
 import { CASH_PAGE_SIZES } from "../cash-page.service";
 import type { CashHistory, CashHistoryFilters, CashHistoryItem, CashSource } from "../cash-page.types";
 import { useCashHistoryDetail } from "../useCashPage";
+import { ConferirDiferencaModal } from "./ConferirDiferencaModal";
 
 const day = new Intl.DateTimeFormat("pt-BR", { timeZone: "America/Sao_Paulo", dateStyle: "short" });
 const dateOf = (at: string) => day.format(new Date(at));
@@ -18,11 +20,8 @@ const showMoney = (money: string | null) => money === null ? "—" : formatMoney
 const DAY_MS = 86_400_000;
 export const DEFAULT_CASH_HISTORY: CashHistoryFilters = { period: "30", onlyToReview: false, limit: CASH_PAGE_SIZES[0], offset: 0 };
 
-function differenceLabel(value: string | null): string {
-  if (value === null) return "—";
-  if (value === "0.00") return "Bateu";
-  return value.startsWith("-") ? `Faltou ${formatMoney(value.slice(1))}` : `Sobrou ${formatMoney(value)}`;
-}
+/** A linha tem diferença para conferir: valor conhecido e diferente de zero. */
+const hasDifference = (row: CashHistoryItem) => row.difference !== null && row.difference !== "0.00";
 
 type HistoryProps = {
   readonly source: CashSource<CashHistory>;
@@ -31,13 +30,19 @@ type HistoryProps = {
   readonly compact: boolean;
   readonly mobile: boolean;
   readonly context: ReleaseApiContext;
+  /** As permissões da rota de conferência (F4); sem elas a ação não existe na linha. */
+  readonly canReview: boolean;
+  readonly userName: string | undefined;
   readonly onFilters: (filters: CashHistoryFilters) => void;
   readonly onRetry: () => void;
+  /** A marca mudou ou o servidor recusou: o histórico é relido e a tela revalida por ele. */
+  readonly onReviewed: () => void;
 };
 
-export function CaixasAnteriores({ source, filters, showYard, compact, mobile, context, onFilters, onRetry }: HistoryProps) {
+export function CaixasAnteriores({ source, filters, showYard, compact, mobile, context, canReview, userName, onFilters, onRetry, onReviewed }: HistoryProps) {
   const [expanded, setExpanded] = useState<string | null>(null);
   const [movements, setMovements] = useState<CashHistoryItem | null>(null);
+  const [reviewing, setReviewing] = useState<CashHistoryItem | null>(null);
   const [people, setPeople] = useState<CashHistory["people"]>([]);
   const report = source.forbidden ? null : source.data;
   const returnedPeople = report?.people;
@@ -49,6 +54,8 @@ export function CaixasAnteriores({ source, filters, showYard, compact, mobile, c
     setMovements(null);
     onFilters({ ...filters, offset: 0, ...next });
   };
+  /** Linha elegível para conferir: diferença sem marca, permissões da rota e fechamento de outra pessoa (NOT_YOUR_OWN_CLOSE). */
+  const canMark = (row: CashHistoryItem) => canReview && row.review === null && hasDifference(row) && !isSamePerson(row.closedBy, userName);
   return (
     <section aria-label="Caixas anteriores">
       {source.forbidden ? (
@@ -71,7 +78,7 @@ export function CaixasAnteriores({ source, filters, showYard, compact, mobile, c
                 <DenseTable rows={report.items} columns={historyColumns(showYard, compact, mobile)} keyForRow={(row) => row.id}
                   sort={null} onSort={() => undefined} expandedKey={expanded} detailColumnWidth={mobile ? 30 : 40}
                   onRowClick={(row) => setExpanded((id) => id === row.id ? null : row.id)}
-                  renderDetail={(row) => <HistoryDetail row={row} compact={compact} onMovements={() => setMovements(row)} />} />
+                  renderDetail={(row) => <HistoryDetail row={row} compact={compact} canMark={canMark(row)} onMark={() => setReviewing(row)} onMovements={() => setMovements(row)} />} />
               </div>
               <TablePager pageSize={filters.limit} pageSizeOptions={CASH_PAGE_SIZES} onPageSize={(limit) => change({ limit })}
                 rangeLabel={`${filters.offset + 1}–${filters.offset + report.items.length} de ${report.total}`}
@@ -83,6 +90,7 @@ export function CaixasAnteriores({ source, filters, showYard, compact, mobile, c
         </>
       )}
       {movements && !source.forbidden ? <ClosedCashMovements key={movements.id} row={movements} context={context} onClose={() => setMovements(null)} /> : null}
+      {reviewing && !source.forbidden ? <ConferirDiferencaModal key={reviewing.id} row={reviewing} context={context} onReviewed={onReviewed} onClose={() => setReviewing(null)} /> : null}
     </section>
   );
 }
@@ -163,15 +171,19 @@ function historyColumns(showYard: boolean, compact: boolean, mobile: boolean): r
     { key: "counted", header: "Contado", align: "right", tabular: true, render: (row) => <strong>{showMoney(row.counted)}</strong> },
   );
   columns.push(
+    // A conferida fica cinza (§4.4): o valor é o mesmo, só a marca muda de cor.
     { key: "difference", header: "Diferença", render: (row) => row.difference === null ? "—" : <StatusPill sm
-      label={differenceLabel(row.difference)} bg={row.difference === "0.00"
-        ? "color-mix(in srgb, var(--color-status-success) 14%, var(--surface-panel))"
-        : "color-mix(in srgb, var(--color-status-warning) 14%, var(--surface-panel))"} fg={row.difference === "0.00" ? "var(--color-status-success)" : "var(--color-status-escalated)"} /> },
+      label={differenceLabel(row.difference)} bg={row.review
+        ? "color-mix(in srgb, var(--color-status-draft) 14%, var(--surface-panel))"
+        : row.difference === "0.00"
+          ? "color-mix(in srgb, var(--color-status-success) 14%, var(--surface-panel))"
+          : "color-mix(in srgb, var(--color-status-warning) 14%, var(--surface-panel))"}
+      fg={row.review ? "var(--color-status-draft)" : row.difference === "0.00" ? "var(--color-status-success)" : "var(--color-status-escalated)"} /> },
   );
   return columns;
 }
 
-function HistoryDetail({ row, compact, onMovements }: { readonly row: CashHistoryItem; readonly compact: boolean; readonly onMovements: () => void }) {
+function HistoryDetail({ row, compact, canMark, onMark, onMovements }: { readonly row: CashHistoryItem; readonly compact: boolean; readonly canMark: boolean; readonly onMark: () => void; readonly onMovements: () => void }) {
   return (
     <>
       <div className="pat-ab-detail-grid" style={compact ? { gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 160px), 1fr))" } : undefined}>
@@ -193,9 +205,14 @@ function HistoryDetail({ row, compact, onMovements }: { readonly row: CashHistor
           <DetailProp label="Contado">{showMoney(row.counted)}</DetailProp>
           <DetailProp label="Diferença">{differenceLabel(row.difference)}</DetailProp>
           {row.differenceJustification ? <DetailProp label="Motivo escrito no fechamento">{row.differenceJustification}</DetailProp> : null}
+          {row.review ? (
+            // A marca devolvida pelo servidor: etiqueta, autor, data e o que foi apurado.
+            <DetailProp label={`${row.review.label} por ${row.review.by}, em ${dateTime(row.review.at)}`}>{row.review.note}</DetailProp>
+          ) : hasDifference(row) && !canMark ? <p className="quitacao__ajuda">O gestor ainda não conferiu.</p> : null}
         </div>
       </div>
       <div className="pat-ab-detail-actions">
+        {canMark ? <button type="button" className="pat-btn pat-btn--primary" onClick={onMark}><Check size={15} aria-hidden="true" />Marcar como conferida</button> : null}
         <button type="button" className="pat-btn" onClick={onMovements}>Ver as entradas e saídas deste caixa</button>
       </div>
     </>

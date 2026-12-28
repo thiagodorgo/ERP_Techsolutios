@@ -20,7 +20,7 @@ export function useStatement(processId: string | undefined) {
   const canProject = can("charging:project") && canRead;
 
   const [statement, setStatement] = useState<ChargeStatementView | null>(null);
-  const statementIdentity = `${activeContext?.tenantId ?? ""}/${processId ?? ""}`;
+  const statementIdentity = `${activeContext?.tenantId ?? ""}/${activeContext?.branchId ?? ""}/${processId ?? ""}`;
   const loadedIdentity = useRef<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -85,5 +85,8 @@ export function useStatement(processId: string | undefined) {
 
   useAutoRefresh(reload, { enabled: Boolean(processId && activeContext && canRead) });
 
-  return { statement: loadedIdentity.current === statementIdentity ? statement : null, loading, error, denied: denied || !canRead, loaded, reload, stale, lastUpdatedAt, canProject, asOfDate, setAsOfDate };
+  // Leitura concluída da organização, da filial e do processo atuais. Sem isto, `statement: null` é "não se sabe".
+  const read = loadedIdentity.current === statementIdentity && !loading && !error && !stale;
+
+  return { statement: loadedIdentity.current === statementIdentity ? statement : null, read, loading, error, denied: denied || !canRead, loaded, reload, stale, lastUpdatedAt, canProject, asOfDate, setAsOfDate };
 }

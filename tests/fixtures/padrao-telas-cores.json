@@ -1,7 +1,7 @@
 {
   "geradoPor": "scripts/padrao-telas-census.mjs",
   "versao": 2,
-  "arquivosTotal": 1290,
+  "arquivosTotal": 1292,
   "cores": {
     "frontend/src/components/TablePage.tsx": {
       "#ecfdf5": 1,
@@ -288,17 +288,6 @@
     },
     "frontend/src/modules/dashboard/work-order-timeseries.types.ts": {
       "#224455": 1
-    },
-    "frontend/src/modules/dispatch/pages/FieldOperatorsPage.tsx": {
-      "#ffffff": 1,
-      "#e2e8f0": 2,
-      "#0f172a": 4,
-      "#64748b": 1,
-      "#f1f5f9": 1,
-      "#94a3b8": 2,
-      "#059669": 1,
-      "#2563eb": 1,
-      "#d97706": 1
     },
     "frontend/src/modules/finance/accounts/components/AccountCard.tsx": {
       "#93c5fd": 1,
@@ -587,9 +576,6 @@
       "#475569": 1,
       "#999999": 1,
       "#dddddd": 1
-    },
-    "frontend/src/modules/fleet/statement/pages/ExtratoProfissionalPage.tsx": {
-      "#0f172a": 1
     },
     "frontend/src/modules/group-panel/components/GroupPanelCharts.tsx": {
       "#16a34a": 1,

@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 
 import { isActiveRenajud } from "../impound/impound-renajud.js";
 import type { ImpoundRepository, InMemoryImpoundRepository } from "../impound/impound.repository.js";
+import type { ImpoundStatus } from "../impound/impound.types.js";
 import type { YardRepository } from "../yard/yard.repository.js";
 import {
   CUSTODY_DOCUMENT_TYPES,
@@ -88,6 +89,10 @@ export interface ReleaseRepository {
   loadReleaseRequirements(tenantId: string, processId: string): Promise<readonly RequirementSnapshot[] | undefined>;
   // Liberação EM CURSO (IN_PROGRESS|AUTHORIZED) do processo + seus checks.
   getActiveReleaseView(tenantId: string, processId: string): Promise<ReleaseView | undefined>;
+  // SÓ CONSULTA (ficha e termo): a liberação em curso ou, com o processo FORA do pátio agora (RELEASED), a saída vigente:
+  // a última concluída, se não foi revogada. Processo que voltou à custódia não tem saída vigente, e uma revogada nunca
+  // cede o lugar à anterior. Escrita, autoridade, pagamento e documento de saída seguem em getActiveReleaseView.
+  getReleaseViewForReading(tenantId: string, processId: string, processStatus: ImpoundStatus): Promise<ReleaseView | undefined>;
   hasActiveRelease(tenantId: string, processId: string): Promise<boolean>;
   hasActiveRenajud(tenantId: string, processId: string): Promise<boolean>;
   findReleaseById(tenantId: string, releaseId: string): Promise<ImpoundRelease | undefined>;
@@ -301,6 +306,16 @@ export class InMemoryReleaseRepository implements ReleaseRepository {
     );
     if (!release) return undefined;
     return { release, checks: this.checksFor(tenantId, release.id) };
+  }
+
+  async getReleaseViewForReading(tenantId: string, processId: string, processStatus: ImpoundStatus): Promise<ReleaseView | undefined> {
+    const active = await this.getActiveReleaseView(tenantId, processId);
+    if (active || processStatus !== "RELEASED") return active;
+    const completed = this.releases
+      .filter((item) => item.tenantId === tenantId && item.processId === processId && item.status === "COMPLETED")
+      .sort((left, right) => (right.releasedAt?.getTime() ?? 0) - (left.releasedAt?.getTime() ?? 0) || right.createdAt.getTime() - left.createdAt.getTime())[0];
+    const revoked = this.reversals.some((reversal) => reversal.tenantId === tenantId && reversal.releaseId === completed?.id);
+    return completed && !revoked ? { release: completed, checks: this.checksFor(tenantId, completed.id) } : undefined;
   }
 
   async hasActiveRelease(tenantId: string, processId: string): Promise<boolean> {

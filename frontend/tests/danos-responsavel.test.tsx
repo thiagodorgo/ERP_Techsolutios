@@ -255,7 +255,14 @@ test("adapter: disposição 'Lançado no extrato' (verde) / '—'; tipo Interno/
 // ── 8. Impressão: com/sem termo de ciência; Análise interna NUNCA impressa ───────
 test("PrintDamageModal: variante SEM termo de ciência não imprime o parágrafo nem a análise interna", async () => {
   const { PrintDamageModal } = await import("../src/modules/fleet/damages/components/PrintDamageModal");
-  const damage = makeDamage({ id: "dam-1", analiseInterna: ANALISE_SECRET });
+  // O termo de ciência só existe com profissional e desconto lançado (B-LEG-IMPRESSOS-CONF).
+  const damage = makeDamage({
+    id: "dam-1",
+    analiseInterna: ANALISE_SECRET,
+    responsibleOperatorProfileId: "op-1",
+    disposition: "statement",
+    statementDebit: { totalAmount: 250, installmentTotal: 3, firstDueDate: "2026-07-01T00:00:00.000Z", hasSettled: false },
+  });
 
   const html = renderToString(
     <PrintDamageModal damage={damage} vehicleLabel="ABC1D23 — Guincho Pesado" responsibleName="Marcos Guincheiro" onClose={() => {}} />,
@@ -275,7 +282,14 @@ test("PrintDamageModal: variante SEM termo de ciência não imprime o parágrafo
 
 test("PrintDamageModal: variante COM termo de ciência imprime o parágrafo, mas nunca a análise interna", async () => {
   const { PrintDamageModal } = await import("../src/modules/fleet/damages/components/PrintDamageModal");
-  const damage = makeDamage({ id: "dam-1", analiseInterna: ANALISE_SECRET });
+  // O termo de ciência só existe com profissional e desconto lançado (B-LEG-IMPRESSOS-CONF).
+  const damage = makeDamage({
+    id: "dam-1",
+    analiseInterna: ANALISE_SECRET,
+    responsibleOperatorProfileId: "op-1",
+    disposition: "statement",
+    statementDebit: { totalAmount: 250, installmentTotal: 3, firstDueDate: "2026-07-01T00:00:00.000Z", hasSettled: false },
+  });
 
   const html = renderToString(
     <PrintDamageModal

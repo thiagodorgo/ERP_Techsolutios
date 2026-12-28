@@ -249,7 +249,7 @@ const NO_LEGACY_RUNS: ReadonlySet<string> = new Set();
 
 /** Só a vigente concluída reabre (a regra do servidor: concluída, concluída com avarias ou aguardando ciência). */
 export function isReopenableRun(item: ChecklistRunSummaryItem, legacyRunIds: ReadonlySet<string> = NO_LEGACY_RUNS): boolean {
-  if (legacyRunIds.has(item.id)) return false; // vistoria do sistema antigo: o servidor recusa a reabertura
+  if (item.historical || legacyRunIds.has(item.id)) return false; // vistoria do sistema antigo: o servidor recusa a reabertura
   return item.supersededByRunId === null && REOPENABLE_STATUSES.includes(item.status);
 }
 
@@ -643,7 +643,7 @@ export function ChecklistCorrectionPanel({ runs, loading, error, denied, loadedA
   };
 
   // Dossiê só com vistoria antiga: não há gesto a oferecer.
-  const headerAction = canReopen && !runs.every((run) => legacyRunIds.has(run.id)) ? (
+  const headerAction = canReopen && !runs.every((run) => run.historical || legacyRunIds.has(run.id)) ? (
     <Button
       type="button"
       size="sm"

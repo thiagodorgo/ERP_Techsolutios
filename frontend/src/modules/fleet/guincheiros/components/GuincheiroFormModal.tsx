@@ -4,6 +4,8 @@ import { DENSE_LIST_FETCH_LIMIT } from "../../../../components/dense-list";
 import { Alert, Button, Checkbox, Input, Modal, Select } from "../../../../components/ui";
 import { useSuppliers } from "../../../registry/suppliers/useSuppliers";
 import type { SuppliersFilters } from "../../../registry/suppliers/suppliers.types";
+import type { TowDriverEquipment } from "../equipment";
+import { equipmentLabel } from "../equipment";
 import { useYards } from "../../../patios/yards/useYards";
 import type { YardsFilters } from "../../../patios/yards/yards.types";
 import { describeGuincheiroError } from "../guincheiros.adapter";
@@ -21,11 +23,13 @@ const STABLE_YARD_FILTERS: YardsFilters = { search: "", isActive: "all", limit: 
 type Props = {
   readonly guincheiro: GuincheiroItem | null;
   readonly context: GuincheirosApiContext;
+  /** Equipamentos dos fornecedores; `denied` = o perfil não consulta e o campo não aparece. */
+  readonly equipment: TowDriverEquipment;
   readonly onClose: () => void;
   readonly onSaved: (saved?: GuincheiroItem) => void;
 };
 
-export function GuincheiroFormModal({ guincheiro, context, onClose, onSaved }: Props) {
+export function GuincheiroFormModal({ guincheiro, context, equipment, onClose, onSaved }: Props) {
   const isEdit = Boolean(guincheiro);
   const suppliers = useSuppliers(STABLE_SUPPLIER_FILTERS);
   const yards = useYards(STABLE_YARD_FILTERS);
@@ -33,9 +37,23 @@ export function GuincheiroFormModal({ guincheiro, context, onClose, onSaved }: P
   const [fullName, setFullName] = useState(guincheiro?.fullName ?? "");
   const [supplierId, setSupplierId] = useState(guincheiro?.supplierId ?? "");
   const [yardId, setYardId] = useState(guincheiro?.yardId ?? "");
+  const [usualVehicleId, setUsualVehicleId] = useState(guincheiro?.usualVehicleId ?? "");
   const [isActive, setIsActive] = useState<boolean>(guincheiro?.isActive ?? true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const savedVehicleId = guincheiro?.usualVehicleId ?? "";
+  const supplierVehicles = supplierId && equipment.status === "ready"
+    ? equipment.data.items.filter((vehicle) => vehicle.supplierId === supplierId && (vehicle.isActive || vehicle.id === savedVehicleId))
+    : [];
+  const savedVehicle = equipment.status === "ready" ? equipment.data.items.find((vehicle) => vehicle.id === savedVehicleId) : undefined;
+  // O servidor não retira o equipamento usual, só troca: a tela diz o que continua gravado, sem prometer o contrário.
+  const keepsOtherSupplierVehicle = Boolean(savedVehicle && supplierId && savedVehicle.supplierId !== supplierId && !usualVehicleId);
+
+  function chooseSupplier(next: string) {
+    setSupplierId(next);
+    setUsualVehicleId(next === (guincheiro?.supplierId ?? "") ? savedVehicleId : "");
+  }
 
   function buildPayload(): GuincheiroCreatePayload {
     return {
@@ -43,6 +61,7 @@ export function GuincheiroFormModal({ guincheiro, context, onClose, onSaved }: P
       supplierId: supplierId ? supplierId : "",
       yardId: yardId ? yardId : "",
       isActive,
+      ...(usualVehicleId ? { usualVehicleId } : {}),
     };
   }
 
@@ -54,6 +73,7 @@ export function GuincheiroFormModal({ guincheiro, context, onClose, onSaved }: P
       ...(next.supplierId !== (guincheiro?.supplierId ?? "") ? { supplierId: next.supplierId } : {}),
       ...(next.yardId !== (guincheiro?.yardId ?? "") ? { yardId: next.yardId } : {}),
       ...(next.isActive !== (guincheiro?.isActive ?? true) ? { isActive: next.isActive } : {}),
+      ...(next.usualVehicleId && next.usualVehicleId !== savedVehicleId ? { usualVehicleId: next.usualVehicleId } : {}),
     };
   }
 
@@ -108,7 +128,7 @@ export function GuincheiroFormModal({ guincheiro, context, onClose, onSaved }: P
         ) : null}
         <div style={fields}>
           <Input id="guincheiro-full-name" label="Nome do guincheiro *" value={fullName} autoComplete="off" onChange={(event) => setFullName(event.target.value)} />
-          <Select id="guincheiro-supplier" label="Fornecedor *" value={supplierId} onChange={(event) => setSupplierId(event.target.value)}>
+          <Select id="guincheiro-supplier" label="Fornecedor *" value={supplierId} onChange={(event) => chooseSupplier(event.target.value)}>
             <option value="">Escolha o fornecedor</option>
             {suppliers.items.map((supplier) => (
               <option key={supplier.id} value={supplier.id}>
@@ -124,8 +144,28 @@ export function GuincheiroFormModal({ guincheiro, context, onClose, onSaved }: P
               </option>
             ))}
           </Select>
+          {equipment.status === "loading" ? (
+            <Select id="guincheiro-vehicle" label="Equipamento usual" disabled><option>Carregando…</option></Select>
+          ) : null}
+          {equipment.status === "unavailable" ? (
+            <div>
+              <Select id="guincheiro-vehicle" label="Equipamento usual" disabled><option>Lista indisponível</option></Select>
+              <Button type="button" variant="ghost" onClick={equipment.retry}>Tentar de novo</Button>
+            </div>
+          ) : null}
+          {equipment.status === "ready" ? (
+            <Select id="guincheiro-vehicle" label="Equipamento usual" value={usualVehicleId} disabled={!supplierId} onChange={(event) => setUsualVehicleId(event.target.value)}>
+              {savedVehicleId && usualVehicleId && supplierVehicles.some((vehicle) => vehicle.id === savedVehicleId) ? null : (
+                <option value="">{!supplierId ? "Escolha antes o fornecedor" : supplierVehicles.length === 0 ? "Nenhum deste fornecedor" : keepsOtherSupplierVehicle ? "Escolha o equipamento" : "Sem equipamento usual"}</option>
+              )}
+              {supplierVehicles.map((vehicle) => <option key={vehicle.id} value={vehicle.id}>{equipmentLabel(vehicle)}</option>)}
+            </Select>
+          ) : null}
           <Checkbox label="Guincheiro ativo" checked={isActive} onChange={(event) => setIsActive(event.target.checked)} />
         </div>
+        {keepsOtherSupplierVehicle && savedVehicle ? (
+          <p role="note" className="pat-ab-detail-note">O equipamento gravado é de outro fornecedor ({savedVehicle.plate}) e continua ligado até você escolher um deste.</p>
+        ) : null}
         <div className="pat-ab-detail-actions">
           <Button type="button" variant="ghost" onClick={onClose} disabled={saving}>
             Cancelar

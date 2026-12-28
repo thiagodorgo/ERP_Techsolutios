@@ -1,7 +1,7 @@
 import { ArrowDownToLine, CalendarDays, CarFront, Filter, LogIn, LogOut, Printer, Warehouse } from "lucide-react";
 import React from "react";
 import { useCallback, useMemo, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 
 import type { DenseColumn } from "../../../components/dense-list";
 import { ColumnSelector, DenseTable } from "../../../components/dense-list";
@@ -9,16 +9,22 @@ import { ProportionBars } from "../../../components/charts/ProportionBars";
 import { FilterChip, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction, TablePager } from "../../../components/patterns";
 import { Button, Card, SearchBar, Skeleton } from "../../../components/ui";
 import { usePermissions } from "../../../providers/PermissionProvider";
+import { useTenantContext } from "../../../providers/TenantProvider";
+import { STATUS_OPTIONS } from "../../patios/processes/processes.adapter";
 import { formatDate, formatDay, ProcessReportPrintPortal } from "../components/ProcessReportPrint";
-import { canExportProcessReport, periodRange, PRINT_MAX_ROWS, todayIso } from "../process-reports.service";
-import type { PeriodPreset, ProcessGroup, ProcessMovementsReport, ProcessReportRow, ProcessReportStatus, ReportActionState, ReportPeriod } from "../process-reports.types";
-import { useProcessMovements, useReportFileActions } from "../useProcessReport";
+import { canExportProcessReport, movementFiltersFromSearch, periodRange, PRINT_MAX_ROWS, todayIso } from "../process-reports.service";
+import type { PeriodPreset, ProcessGroup, ProcessMovementsReport, ProcessReportRow, ProcessReportStatus, ReportActionState, ReportPeriod, ReportPlace, ReportScopeOption, ReportScopes } from "../process-reports.types";
+import { useProcessMovements, useReportFileActions, useReportScopes } from "../useProcessReport";
 
 const GROUPS: readonly { key: ProcessGroup; label: string; icon: typeof LogIn }[] = [
   { key: "entered", label: "Entraram", icon: LogIn }, { key: "exited", label: "Saíram", icon: LogOut },
   { key: "still_in_yard", label: "Continuam no pátio", icon: Warehouse }, { key: "auction_exit", label: "Saíram por leilão", icon: CarFront },
 ];
 const EMPTY: ProcessMovementsReport = { items: [], pagination: { limit: 50, offset: 0, total: 0 }, groups: { entered: 0, exited: 0, still_in_yard: 0, auction_exit: 0 }, byVehicleType: [], totalVehicles: 0 };
+const NO_PLACE: ReportPlace = {};
+const NO_SCOPES: ReportScopes = { sectors: [], uops: [], yards: [] };
+/** `IN_YARD` é o apelido do servidor para todas as situações de quem ainda está no pátio. */
+const SITUATION_OPTIONS: readonly ReportScopeOption[] = [{ id: "IN_YARD", name: "Em pátio" }, ...STATUS_OPTIONS.map((option) => ({ id: option.value, name: option.label }))];
 const IDLE: ReportActionState = { busy: false, error: null };
 
 export const PERIOD_PRESETS: readonly { key: PeriodPreset; label: string }[] = [
@@ -31,17 +37,29 @@ export function initialPeriod(dateType: string, today: string = todayIso()): Rep
   return { preset: "30d", ...periodRange("30d", today), dateType };
 }
 
+/** Outra organização ou filial na mesma sessão recomeça a tela: nenhum filtro nem lista da anterior fica de pé. */
 export function ProcessMovementsPage() {
+  const { activeContext } = useTenantContext();
+  return <ProcessMovements key={`${activeContext?.tenantId ?? ""}|${activeContext?.branchId ?? ""}`} />;
+}
+
+function ProcessMovements() {
   const { permissions } = usePermissions();
+  // O atalho de Processos traz os filtros da lista no endereço; valem só para abrir a tela.
+  const [searchParams] = useSearchParams();
+  const [initial] = useState(() => movementFiltersFromSearch(searchParams));
   const [plate, setPlate] = useState("");
   const [group, setGroup] = useState<ProcessGroup | null>(null);
-  const [vehicleTypeId, setVehicleTypeId] = useState<string | null>(null);
-  const [period, setPeriod] = useState<ReportPeriod>(() => initialPeriod("auto"));
+  const [vehicleTypeId, setVehicleTypeId] = useState<string | null>(initial.vehicleTypeId);
+  const [period, setPeriod] = useState<ReportPeriod>(() => initial.range ? { ...initialPeriod("auto"), preset: "custom", ...initial.range } : initialPeriod("auto"));
+  const [place, setPlace] = useState<ReportPlace>(initial.place);
+  const scopeOptions = useReportScopes(permissions.includes("reports:read"));
+  const scopes = scopeOptions.scopes ?? NO_SCOPES;
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [offset, setOffset] = useState(0);
   const [expandedId, setExpandedId] = useState<string | null>(null);
   // Com um bloco escolhido, vale a data do bloco: o serviço não manda `date_type` junto de `group` (o servidor recusa).
-  const filters = useMemo(() => ({ plate: plate || undefined, group: group ?? undefined, vehicleTypeId: vehicleTypeId ?? undefined, from: period.from, to: period.to, dateType: period.dateType, limit: 50, offset }), [group, offset, period, plate, vehicleTypeId]);
+  const filters = useMemo(() => ({ ...place, plate: plate || undefined, group: group ?? undefined, vehicleTypeId: vehicleTypeId ?? undefined, from: period.from, to: period.to, dateType: period.dateType, limit: 50, offset }), [group, offset, period, place, plate, vehicleTypeId]);
   const model = useProcessMovements(filters);
   const actions = useReportFileActions("movements", filters);
   const data = model.data ?? EMPTY;
@@ -53,12 +71,13 @@ export function ProcessMovementsPage() {
       <ProcessMovementsContent
         status={model.status} data={data} stale={model.stale} reading={model.reading} permissions={permissions} activeGroup={group} selectedVehicleTypeId={vehicleTypeId} selectedVehicleTypeName={vehicleTypeName} expandedId={expandedId} search={plate}
         period={period} filtersOpen={filtersOpen} onToggleFilters={() => setFiltersOpen((open) => !open)} onPeriod={(next) => reset(() => setPeriod(next))}
-        onClearAll={() => reset(() => { setGroup(null); setVehicleTypeId(null); setPlate(""); setPeriod(initialPeriod("auto")); })}
+        place={place} scopes={scopes} scopesFailed={scopeOptions.failed} onRetryScopes={scopeOptions.retry} onPlace={(next) => reset(() => setPlace(next))}
+        onClearAll={() => reset(() => { setPlace(NO_PLACE); setGroup(null); setVehicleTypeId(null); setPlate(""); setPeriod(initialPeriod("auto")); })}
         onSearch={(value) => reset(() => setPlate(value))} onGroup={(next) => reset(() => setGroup(next as ProcessGroup | null))} onVehicleType={(id) => reset(() => setVehicleTypeId(id))}
         onExpand={(id) => setExpandedId((current) => current === id ? null : id)} onRetry={() => void model.refresh()} onPage={setOffset}
         exportState={actions.exportState} onExport={(format) => void actions.runExport(format)} printState={actions.printState} onPrint={() => void actions.runPrint()}
       />
-      {actions.printRows ? <ProcessReportPrintPortal kind="movements" title="Entradas e saídas" rows={actions.printRows} byVehicleType={data.byVehicleType} totalVehicles={data.totalVehicles} periodLabel={periodLabel(period, group)} onDone={onPrintDone} /> : null}
+      {actions.printRows ? <ProcessReportPrintPortal kind="movements" title="Entradas e saídas" rows={actions.printRows} byVehicleType={data.byVehicleType} totalVehicles={data.totalVehicles} periodLabel={[periodLabel(period, group), ...placeChips(place, scopes).map((chip) => chip.label)].join(" · ")} onDone={onPrintDone} /> : null}
     </>
   );
 }
@@ -67,6 +86,7 @@ export function ProcessMovementsContent(props: {
   readonly status: ProcessReportStatus; readonly data: ProcessMovementsReport; readonly stale: boolean; readonly permissions: readonly string[];
   readonly activeGroup: string | null; readonly selectedVehicleTypeId: string | null; readonly selectedVehicleTypeName?: string | null; readonly expandedId: string | null; readonly search?: string;
   readonly period: ReportPeriod; readonly filtersOpen?: boolean; readonly onToggleFilters?: () => void; readonly onPeriod?: (period: ReportPeriod) => void; readonly onClearAll?: () => void;
+  readonly place?: ReportPlace; readonly scopes?: ReportScopes; readonly scopesFailed?: boolean; readonly onRetryScopes?: () => void; readonly onPlace?: (place: ReportPlace) => void;
   readonly onSearch?: (value: string) => void; readonly onGroup: (group: string | null) => void; readonly onVehicleType: (id: string | null) => void;
   readonly onExpand: (id: string) => void; readonly onRetry: () => void; readonly onPage: (offset: number) => void;
   readonly exportState?: ReportActionState; readonly onExport: (format: "csv" | "xlsx") => void; readonly printState?: ReportActionState; readonly onPrint: () => void;
@@ -78,7 +98,9 @@ export function ProcessMovementsContent(props: {
   const disabled = props.status === "error" || props.status === "forbidden";
   const actionStatus = props.reading && props.status !== "error" && props.status !== "forbidden" ? (props.stale ? "error" : "loading") : props.status;
   const showList = props.status === "ready" || (props.status !== "error" && props.status !== "forbidden" && props.stale && props.data.items.length > 0);
+  const place = props.place ?? NO_PLACE;
   const chips = [
+    ...placeChips(place, props.scopes ?? NO_SCOPES).map((chip) => ({ ...chip, clear: () => props.onPlace?.({ ...place, [chip.key]: undefined }) })),
     ...(props.activeGroup ? [{ key: "group", label: `${GROUPS.find((item) => item.key === props.activeGroup)?.label ?? ""} no período`, clear: () => props.onGroup(null) }] : []),
     ...(props.selectedVehicleTypeId ? [{ key: "type", label: `Tipo: ${props.selectedVehicleTypeName ?? "selecionado"}`, clear: () => props.onVehicleType(null) }] : []),
     ...(props.search ? [{ key: "plate", label: `Placa: ${props.search.toUpperCase()}`, clear: () => props.onSearch?.("") }] : []),
@@ -98,7 +120,9 @@ export function ProcessMovementsContent(props: {
     <section className="page-stack process-reports-page" data-screen="process-movements">
       <ProcessReportStyles />
       <PageHeader kicker="RELATÓRIOS" title="Entradas e saídas" subtitle="Veículos que entraram e saíram do pátio no período." actions={actions} />
-      {props.filtersOpen ? <ReportFilterCard id="rel-filtros-movimentos" period={props.period} dateTypes={["auto", "entry", "exit", "payment"]} lockedByGroup={Boolean(props.activeGroup)} onPeriod={props.onPeriod} onClearAll={props.onClearAll} canClear={chips.length > 0 || props.period.preset !== "30d"} /> : null}
+      {props.filtersOpen ? <ReportFilterCard id="rel-filtros-movimentos" period={props.period} dateTypes={["auto", "entry", "exit", "payment"]} lockedByGroup={Boolean(props.activeGroup)} onPeriod={props.onPeriod} onClearAll={props.onClearAll} canClear={chips.length > 0 || props.period.preset !== "30d"}>
+        <PlaceFilters place={place} scopes={props.scopes ?? NO_SCOPES} failed={Boolean(props.scopesFailed)} onRetry={props.onRetryScopes} onPlace={props.onPlace} />
+      </ReportFilterCard> : null}
       <ActionAlerts exportState={props.exportState} printState={props.printState} />
       {props.stale && !disabled ? <StaleDataBanner lastUpdatedAt={null} onRetry={props.onRetry} /> : null}
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(160px, 1fr))", gap: "var(--space-12)" }}>{GROUPS.map(({ key, label, icon }) => <KpiStatCard key={key} icon={icon} iconColor="var(--color-core-primary)" iconBg="var(--surface-subtle)" value={disabled ? "—" : props.data.groups[key]} label={label} onClick={disabled ? undefined : () => props.onGroup(props.activeGroup === key ? null : key)} pressed={props.activeGroup === key} />)}</div>
@@ -112,6 +136,42 @@ export function ProcessMovementsContent(props: {
         <Card title="Veículos" action={<span>{props.data.pagination.total} registro(s)</span>}><div className="process-report-table"><DenseTable rows={props.data.items} keyForRow={(row) => row.id} columns={columns} sort={null} onSort={() => undefined} expandedKey={props.expandedId} onRowClick={(row) => props.onExpand(row.id)} cellTitle={(row, key) => String(valueFor(row, key) ?? "—")} renderDetail={(row) => <MovementDetail row={row} />} /></div><Pager pagination={props.data.pagination} onPage={props.onPage} /></Card>
       </> : null}
     </section>
+  );
+}
+
+const nameOf = (options: readonly ReportScopeOption[], id: string) => options.find((option) => option.id === id)?.name ?? "escolhido";
+
+function placeChips(place: ReportPlace, scopes: ReportScopes): { key: keyof ReportPlace; label: string }[] {
+  return [
+    ...(place.branchId ? [{ key: "branchId" as const, label: `Setor: ${nameOf(scopes.sectors, place.branchId)}` }] : []),
+    ...(place.yardId ? [{ key: "yardId" as const, label: `Pátio: ${nameOf(scopes.yards, place.yardId)}` }] : []),
+    ...(place.uopId ? [{ key: "uopId" as const, label: `UOP: ${nameOf(scopes.uops, place.uopId)}` }] : []),
+    ...(place.status ? [{ key: "status" as const, label: `Situação: ${nameOf(SITUATION_OPTIONS, place.status)}` }] : []),
+  ];
+}
+
+/** Setor, pátio, UOP e situação. O servidor recusa setor e pátio juntos: escolher um tira o outro, e a UOP recomeça. */
+function PlaceFilters({ place, scopes, failed, onRetry, onPlace }: { readonly place: ReportPlace; readonly scopes: ReportScopes; readonly failed: boolean; readonly onRetry?: () => void; readonly onPlace?: (place: ReportPlace) => void }) {
+  return (
+    <>
+      {scopes.sectors.length > 0 ? <PlaceSelect id="rel-setor" label="Setor" all="Todos os setores" value={place.branchId} options={scopes.sectors} onChange={(branchId) => onPlace?.({ ...place, branchId, yardId: undefined, uopId: undefined })} /> : null}
+      {scopes.yards.length > 0 ? <PlaceSelect id="rel-patio" label="Pátio" all="Todos os seus pátios" value={place.yardId} options={scopes.yards} onChange={(yardId) => onPlace?.({ ...place, yardId, branchId: undefined, uopId: undefined })} /> : null}
+      {scopes.uops.length > 0 ? <PlaceSelect id="rel-uop" label="UOP" all="Todas as UOPs" value={place.uopId} options={scopes.uops} onChange={(uopId) => onPlace?.({ ...place, uopId })} /> : null}
+      <PlaceSelect id="rel-situacao" label="Situação" all="Todas as situações" value={place.status} options={SITUATION_OPTIONS} onChange={(status) => onPlace?.({ ...place, status })} />
+      {failed ? <div role="alert" className="pat-filter-field">Setores, pátios e UOPs não carregaram. <button type="button" className="pat-link" onClick={onRetry}>Tentar de novo</button></div> : null}
+    </>
+  );
+}
+
+function PlaceSelect({ id, label, all, value, options, onChange }: { readonly id: string; readonly label: string; readonly all: string; readonly value: string | undefined; readonly options: readonly ReportScopeOption[]; readonly onChange: (value: string | undefined) => void }) {
+  return (
+    <div className="pat-filter-field">
+      <label htmlFor={id}>{label}</label>
+      <select id={id} value={value ?? ""} onChange={(event) => onChange(event.target.value || undefined)}>
+        <option value="">{all}</option>
+        {options.map((option) => <option key={option.id} value={option.id}>{option.name}</option>)}
+      </select>
+    </div>
   );
 }
 
@@ -138,13 +198,14 @@ export function FiltersButton({ open, onToggle }: { readonly open: boolean; read
   return <button type="button" className={`pat-btn${open ? " pat-btn--engaged" : ""}`} aria-expanded={open} aria-controls="rel-filtros" onClick={onToggle}><Filter size={14} aria-hidden="true" />Filtrar</button>;
 }
 
-/** Card do Filtrar (modelo: card de filtros da Auditoria): data considerada, início e fim do período. */
-export function ReportFilterCard(props: { readonly children?: React.ReactNode; readonly id: string; readonly period: ReportPeriod; readonly dateTypes: readonly string[]; readonly lockedByGroup?: boolean; readonly onPeriod?: (period: ReportPeriod) => void; readonly onClearAll?: () => void; readonly canClear: boolean }) {
+/** Card do Filtrar (modelo: card de filtros da Auditoria): data considerada, início e fim do período. `lead` vem numa grade própria, acima; `children` são campos da mesma grade. */
+export function ReportFilterCard(props: { readonly id: string; readonly period: ReportPeriod; readonly dateTypes: readonly string[]; readonly lockedByGroup?: boolean; readonly onPeriod?: (period: ReportPeriod) => void; readonly onClearAll?: () => void; readonly canClear: boolean; readonly lead?: React.ReactNode; readonly children?: React.ReactNode }) {
   const { period } = props;
   const setRange = (from: string, to: string) => { if (from && to && from <= to) props.onPeriod?.({ ...period, preset: "custom", from, to }); };
   return (
     <div className="pat-filter-card" id="rel-filtros" data-filter-card={props.id} role="group" aria-label="Filtros do relatório">
-      <div className="pat-filter-grid" style={props.children ? { gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))" } : undefined}>
+      {props.lead}
+      <div className="pat-filter-grid" style={props.children ? { gridTemplateColumns: "repeat(auto-fit, minmax(170px, 1fr))" } : undefined}>
         <div className="pat-filter-field">
           <label htmlFor={`${props.id}-data`}>Data considerada</label>
           <select id={`${props.id}-data`} value={period.dateType} disabled={props.lockedByGroup} title={props.lockedByGroup ? "O bloco escolhido já define a data. Tire o bloco para escolher outra." : undefined} onChange={(event) => props.onPeriod?.({ ...period, dateType: event.target.value })}>
@@ -160,7 +221,7 @@ export function ReportFilterCard(props: { readonly children?: React.ReactNode; r
           <input id={`${props.id}-ate`} type="date" value={period.to} min={period.from} onChange={(event) => setRange(period.from, event.target.value)} />
         </div>
         {props.children ?? <div />}
-        <button type="button" className="pat-btn" disabled={!props.canClear} onClick={props.onClearAll}>Limpar filtros</button>
+        <button type="button" className="pat-btn" style={props.children ? { justifySelf: "start" } : undefined} disabled={!props.canClear} onClick={props.onClearAll}>Limpar filtros</button>
       </div>
     </div>
   );

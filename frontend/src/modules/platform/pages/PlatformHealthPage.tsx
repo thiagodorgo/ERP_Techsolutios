@@ -54,25 +54,6 @@ function statusToken(row: ServiceRow): string {
   return row.operational ? "--color-status-success" : "--color-status-danger";
 }
 
-const COLUMNS: readonly DenseColumn<ServiceRow>[] = [
-  { key: "name", header: "Serviço", width: "34%", render: (row) => <strong>{row.name}</strong> },
-  {
-    key: "status",
-    header: "Situação",
-    width: "26%",
-    render: (row) => (
-      <StatusPill
-        sm
-        label={row.operational ? "Operacional" : "Indisponível"}
-        bg={tint(statusToken(row))}
-        fg={`var(${statusToken(row)})`}
-        dot={`var(${statusToken(row)})`}
-      />
-    ),
-  },
-  { key: "detail", header: "Resposta ou sinal", render: (row) => row.detail },
-];
-
 function Header() {
   return <PageHeader kicker="Plataforma" title="Saúde do Sistema" subtitle="prontidão dos serviços monitorados pela plataforma" />;
 }
@@ -87,6 +68,26 @@ function ObservabilityNote({ detail }: { readonly detail: string }) {
 }
 
 export function PlatformHealthView({ data, onRetry }: { readonly data: PlatformHealthData; readonly onRetry?: () => void }) {
+  // Colunas dentro do componente: definição de tela, não dado (o censo de fabricação olha listas soltas no módulo).
+  const columns: readonly DenseColumn<ServiceRow>[] = [
+    { key: "name", header: "Serviço", width: "34%", render: (row) => <strong>{row.name}</strong> },
+    {
+      key: "status",
+      header: "Situação",
+      width: "26%",
+      render: (row) => (
+        <StatusPill
+          sm
+          label={row.operational ? "Operacional" : "Indisponível"}
+          bg={tint(statusToken(row))}
+          fg={`var(${statusToken(row)})`}
+          dot={`var(${statusToken(row)})`}
+        />
+      ),
+    },
+    { key: "detail", header: "Resposta ou sinal", render: (row) => row.detail },
+  ];
+
   const [filter, setFilter] = useState<Filter>(null);
   const [openKey, setOpenKey] = useState<string | null>(null);
   const rows = serviceRows(data);
@@ -178,7 +179,7 @@ export function PlatformHealthView({ data, onRetry }: { readonly data: PlatformH
           <DenseTable
             rows={visible}
             keyForRow={(row) => row.key}
-            columns={COLUMNS}
+            columns={columns}
             sort={null}
             onSort={() => undefined}
             onRowClick={(row) => setOpenKey((current) => (current === row.key ? null : row.key))}

@@ -1,4 +1,4 @@
-import { BRANCH_KINDS, LETTERHEAD_GEOMETRIES, BranchError, type BranchCompanyInput, type BranchKind, type LetterheadGeometry } from "./branch.types.js";
+import { BRANCH_KINDS, LETTERHEAD_GEOMETRIES, TERM_TEMPLATES, BranchError, type BranchCompanyInput, type BranchKind, type LetterheadGeometry, type TermTemplate } from "./branch.types.js";
 
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -52,6 +52,15 @@ export function parseLetterheadGeometry(value: unknown): LetterheadGeometry | un
     throw new BranchError(422, "BRANCH_INVALID", "invalid_letterhead_geometry", "letterhead_geometry is invalid.");
   }
   return normalized as LetterheadGeometry;
+}
+
+/** Ausente = `undefined` (criação usa o padrão, edição não muda). Qualquer outro valor fora da lista → 422. */
+export function parseTermTemplate(value: unknown): TermTemplate | undefined {
+  if (value === undefined) return undefined;
+  if (!TERM_TEMPLATES.includes(value as TermTemplate)) {
+    throw new BranchError(422, "BRANCH_INVALID", "invalid_term_template", "Escolha um modelo do termo de liberação da lista.");
+  }
+  return value as TermTemplate;
 }
 
 export function parseOptionalUuid(value: unknown, field: string): string | undefined {

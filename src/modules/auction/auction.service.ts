@@ -37,7 +37,7 @@ import { auctionReadinessLotError, markAuctionReadinessError } from "./auction-r
 import { custodyDocumentationGap as resolveCustodyDocumentationGap } from "./auction.custody-documentation.js";
 import { assertSameRecordedAuctionDay, auctionDailyStop, requireAuctionOn } from "./auction-daily-stop.js";
 import { readAuctionDate, assertSameSale, resultDiffersError, resultLineCode, RESULT_DIFFERS_LINE_CODE } from "./auction-result-compare.js";
-import { assertSecondPerson, findActiveSale, isSaleAuthor, resolveSecondPerson, LOT_NOT_IN_EVENT_MESSAGE, saleDailiesUnpostable, type AuctionEventLotRef, type AuctionSaleAccrual } from "./auction.repository.js";
+import { allowsAuctioneerSale, requireAuctioneerSaleAmount, assertSecondPerson, findActiveSale, isSaleAuthor, resolveSecondPerson, LOT_NOT_IN_EVENT_MESSAGE, saleDailiesUnpostable, type AuctionEventLotRef, type AuctionSaleAccrual } from "./auction.repository.js";
 import { parseSamePersonReason } from "../release/release-approval.js";
 import { createMemoryNotificationService as createMemoryRecipientNotificationService } from "../notifications/notification.service.js";
 import type { CreateNotificationInput } from "../notifications/notification.types.js";
@@ -60,7 +60,7 @@ import {
   type RegisterEdictResult,
 } from "./auction.types.js";
 import {
-  isBelowMinBid,
+  isBelowInternalSaleMinimum,
   isPositiveMoney,
   parseClassification,
   parseCustodySeq,
@@ -585,11 +585,11 @@ export class AuctionService {
     return this.toView(snapshot);
   }
 
-  // POST .../auction/sale (impound:transition). LOTTED→AUCTIONED (ARREMATE sem congelar; o congelamento é no fechamento). Gate: winner_ref
-  // presente E sold_amount>=min_bid (piso r1>=avaliação/r2>=50% encodado no min_bid pelo avaliador) E nota presente.
-  // eventId só vem do registro pelo evento (nunca do corpo): o repo relê o lote ativo sob a trava.
-  // Grava a linha SOLD (winner/soldAmount/noteRef) + AUCTION_SOLD na cadeia (soldAmount string). Idempotente por round.
-  async recordSale(actor: { tenantId: string; userId?: string }, processId: string, body: RawRecord, eventId?: string): Promise<RecordSaleResult> {
+  // LOTTED→AUCTIONED. O repositório relê a rodada e o lote sob a trava e congela as diárias no arremate.
+  async recordSale(
+    actor: { tenantId: string; userId?: string }, processId: string, body: RawRecord,
+    eventId?: string, { allowExternalSale = false }: { readonly allowExternalSale?: boolean } = {},
+  ): Promise<RecordSaleResult> {
     const normalizedId = parseRequiredUuid(processId, "processId");
     const process = await this.assertAuctionProcessScope(actor, normalizedId);
     const roundNumber = parseRoundNumber(body.round_number ?? body.roundNumber);
@@ -599,6 +599,8 @@ export class AuctionService {
     const winner = parseSaleWinner(body, actor.userId);
     const soldAmount = parseOptionalMoney(body.sold_amount ?? body.soldAmount, "sold_amount");
     const saleNoteReference = parseOptionalLabel(body.sale_note_reference ?? body.saleNoteReference, "sale_note_reference");
+    const edict = await this.readRoundEdict(actor.tenantId, normalizedId, roundNumber);
+    const auctioneerSale = allowsAuctioneerSale(edict, allowExternalSale, eventId);
     // Rodada que já arrematou: a mesma venda, ainda de pé, é repetição; qualquer diferença recusa antes de tocar em
     // congelamento ou diária. O repositório compara de novo sob a trava.
     const saved = await this.repository.getState(actor.tenantId, normalizedId);
@@ -619,17 +621,16 @@ export class AuctionService {
       }
       return { attempt: existing, created: false, status: saved.status };
     }
-    const edict = await this.readRoundEdict(actor.tenantId, normalizedId, roundNumber);
-    // CRÍTICO-1: as flags amarram a venda à rodada LOTADA e repetem PREP+LOT dessa rodada (o repo RE-VERIFICA sob lock).
     const gate = {
-      winnerMissing: winnerRef === undefined,
+      winnerMissing: !auctioneerSale && winnerRef === undefined,
       roundNotLotted: edict?.status !== "LOTTED",
-      roundNotConserved: edict?.classification !== "CONSERVED",
-      roundEdictIncomplete: edict === undefined || !isEdictComplete(edict),
-      belowMinBid: isBelowMinBid(soldAmount, edict?.minBidAmount),
-      noteMissing: saleNoteReference === undefined,
+      roundNotConserved: !auctioneerSale && edict?.classification !== "CONSERVED",
+      roundEdictIncomplete: !auctioneerSale && (edict === undefined || !isEdictComplete(edict)),
+      belowMinBid: !auctioneerSale && isBelowInternalSaleMinimum(soldAmount, edict?.minBidAmount),
+      noteMissing: !auctioneerSale && saleNoteReference === undefined,
     };
     const decision = resolveTransition(process, "AUCTIONED", { auctionSale: gate });
+    if (auctioneerSale) requireAuctioneerSaleAmount(soldAmount);
     const saleCustodyGap = await this.custodyDocumentationGap(actor.tenantId, process);
     if (saleCustodyGap) {
       throw new AuctionError(409, "AUCTION_GUARD_FAILED", saleCustodyGap, "Custody documentation is incomplete for auction sale.");
@@ -661,6 +662,7 @@ export class AuctionService {
       actorId: actor.userId,
       occurredAt: saleOccurredAt,
       checkLegalRestrictions: eventId === undefined,
+      allowExternalSale,
     }, this.closeDailies, (result) => {
       if (result.errors > 0) throw saleDailiesUnpostable();
     });
@@ -1951,7 +1953,7 @@ export class AuctionEventService {
         ? Math.floor((now.getTime() - c.enteredAt.getTime()) / 86_400_000)
         : 0;
 
-      let balanceFields: { balance?: string; balance_as_of?: string; balance_restricted?: true } = {};
+      let balanceFields: { balance?: string; balance_as_of?: string; balance_snapshot?: string; balance_restricted?: true } = {};
       let projectionReason: string | undefined;
       try {
         const projection = await this.balanceSnapshot!(actor.tenantId, c.processId, auctionOnStr, actor);
@@ -1959,7 +1961,7 @@ export class AuctionEventService {
           projectionReason = projection.blockedBy === "legacy_billed_period_unconfirmed"
             ? projection.blockedBy : AUCTION_ELIGIBILITY_REASONS.noCurrentTariff;
         } else if (hasCharging && projection) {
-          balanceFields = { balance: projection.projectionBalance, balance_as_of: projection.asOf };
+          balanceFields = { balance: projection.projectionBalance, balance_as_of: projection.asOf, balance_snapshot: projection.projectionBalance };
         }
       } catch (error) {
         if (error instanceof AuctionError && error.reason === "as_of_in_past") {

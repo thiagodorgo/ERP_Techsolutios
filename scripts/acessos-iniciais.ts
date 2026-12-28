@@ -5,11 +5,17 @@ import { pathToFileURL } from "node:url";
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { createPrismaClient } from "../src/database/pg-connection.js";
 import { setTenantRlsContext } from "../src/database/rls.js";
-import { PersistentAuthorizationService } from "../src/modules/core-saas/services/persistent-authorization.service.js";
+import { createPersistentAuthorizationResolver } from "../src/modules/core-saas/middleware/persistent-rbac-context.middleware.js";
+import { LOCATION_SCREEN_KEYS, PLATFORM_ONLY_SCREEN_KEYS } from "../src/modules/core-saas/permissions/fleet-grant-authority.js";
+import { YARD_AREAS } from "../src/modules/navigation/yard-areas.js";
+import { normalizeModuleKeys } from "../src/modules/platform/platform-modules.service.js";
 import { lastOrgWideAdminError, TENANT_ADMIN_ROLE } from "../src/modules/core-saas/services/tenant-admin-guard.js";
 import { buildImpoundAccessScopeWhere } from "../src/modules/impound/impound-prisma.repository.js";
 import { normalizeLegacySourceKey } from "../src/modules/legacy-import/dictionaries/dictionary.js";
 import { readEffectiveReachInTx } from "../src/modules/core-saas/access-scope/effective-reach.js";
+import {
+  conferInitialAccessAreas, type AreaConferenceResult, type ConferenceGrant, type ConferencePerson,
+} from "../src/modules/core-saas/access-scope/initial-access-areas.js";
 import {
   PLATFORM_ORG_SLUG, buildInitialAccessListing, buildInitialAccessPlan, conferenceDivergences,
   type AccessDecisionLine, type ApprovedLine, type BatchPerson, type CurrentAccess, type PlannedGrant,
@@ -353,6 +359,48 @@ async function conferRecordedAdminAccess(db: PrismaClient, target: DatabaseTarge
   });
 }
 
+async function readAreaConference(
+  tx: Tx, tenantId: string, currentAccess: readonly CurrentAccess[], approvedIds: readonly string[], now: Date,
+) {
+  const tenant = await tx.tenant.findUnique({ where: { id: tenantId }, select: { modules: true } });
+  if (!tenant) throw new Error("organizacao_nao_confirmada");
+  const telemetryEnabled = normalizeModuleKeys(tenant.modules).includes("telemetry");
+  const rolePermissions = telemetryEnabled ? await tx.rolePermission.findMany({
+    where: {
+      role: { OR: [{ tenant_id: tenantId }, { tenant_id: null }] },
+      permission: { key: { in: [...LOCATION_SCREEN_KEYS] } },
+    },
+    select: { permission: { select: { key: true } } },
+  }) : [];
+  const storedGrants = await tx.userPermissionGrant.findMany({
+    where: { tenant_id: tenantId, permission: { key: { in: [...PLATFORM_ONLY_SCREEN_KEYS] } } },
+    select: {
+      user_id: true, effect: true, created_by_platform: true, starts_at: true, expires_at: true,
+      revoked_at: true, permission: { select: { key: true } },
+    },
+  });
+  const grants = storedGrants.map((grant): ConferenceGrant => {
+    if (grant.effect !== "allow" && grant.effect !== "deny") throw new Error("liberacao_ilegivel");
+    return {
+      personId: grant.user_id, permission: grant.permission.key, effect: grant.effect,
+      fromPlatform: grant.created_by_platform !== null,
+      startsAt: grant.starts_at, expiresAt: grant.expires_at, revokedAt: grant.revoked_at,
+    };
+  });
+  const resolveAuthorization = createPersistentAuthorizationResolver(tx);
+  const people: ConferencePerson[] = [];
+  for (const reach of currentAccess) {
+    const permissions = reach.organization ? [] : (
+      await resolveAuthorization({ tenantId, userId: reach.personId })
+    ).permissions;
+    people.push({ id: reach.personId, active: true, wholeOrganization: reach.organization, permissions });
+  }
+  return conferInitialAccessAreas({
+    people, approvedIds, areas: YARD_AREAS, telemetryEnabled,
+    inheritedLocationKeys: rolePermissions.map(({ permission }) => permission.key), grants, now,
+  });
+}
+
 export async function conferInitialAccess(db: PrismaClient, target: DatabaseTarget, files: readonly ApprovedFile[]) {
   const parsed = new Map<string, AccessDecisionLine[]>();
   for (const file of files) {
@@ -364,22 +412,37 @@ export async function conferInitialAccess(db: PrismaClient, target: DatabaseTarg
     if ([...parsed.keys()].some((id) => !tenants.some((org) => org.id === id))) throw new Error("organizacao_invalida");
     const missingOrganizations: string[] = [];
     const divergentPeople: string[] = [];
+    const openAreas: AreaConferenceResult["open"] = [];
+    const closedAreas: AreaConferenceResult["closed"] = [];
+    const staleGrants: AreaConferenceResult["stale"] = [];
+    const telemetryBlockedOrganizations: string[] = [];
+    const now = new Date();
     for (const org of tenants) {
       await setTenantRlsContext(tx, org.id);
-      const existing = await recordedPeople(tx, org.id);
+      const decisions = parsed.get(org.id);
+      const people = (await readPeople(tx, org)).filter((person) => person.active);
+      const currentIds = new Set(people.map((person) => person.id));
+      const currentAccess = await measurements(tx, org, people);
+      const areas = await readAreaConference(tx, org.id, currentAccess,
+        decisions?.map((decision) => decision.personId) ?? [...currentIds], now);
+      if (areas.code === 2) throw new Error("areas_nao_medidas");
+      openAreas.push(...areas.open);
+      closedAreas.push(...areas.closed);
+      staleGrants.push(...areas.stale);
+      divergentPeople.push(...areas.unlisted);
+      if (areas.telemetryBlocked) telemetryBlockedOrganizations.push(org.id);
+
       if (!files.length) {
-        const people = await readPeople(tx, org);
+        const existing = await recordedPeople(tx, org.id);
         divergentPeople.push(...people.filter((person) => person.active && !existing.has(person.id)).map((person) => person.id));
         continue;
       }
-      const decisions = parsed.get(org.id);
       if (!decisions) {
         missingOrganizations.push(org.id);
         continue;
       }
       // Pessoas criadas depois da aprovação são divergência, mesmo quando já têm alcance.
-      const people = (await readPeople(tx, org)).filter((person) => person.active);
-      const currentIds = new Set(people.map((person) => person.id));
+      const existing = await recordedPeople(tx, org.id);
       const decisionIds = new Set(decisions.map((decision) => decision.personId));
       const eligible = people.filter((person) => decisionIds.has(person.id));
       const currentDecisions = decisions.filter((decision) => currentIds.has(decision.personId));
@@ -392,13 +455,19 @@ export async function conferInitialAccess(db: PrismaClient, target: DatabaseTarg
       const names = resourceNamesForTenant(resources);
       for (const decision of measurable) resolveResourceNames(decision, names);
       const expected = measurable.map((decision) => approvedReach(decision, grants.filter((grant) => grant.personId === decision.personId), resources));
-      divergentPeople.push(...conferenceDivergences(await measurements(tx, org, people), expected));
+      divergentPeople.push(...conferenceDivergences(currentAccess, expected));
       for (const decision of expected) {
         if (existing.has(decision.personId) === (decision.reach === "SEM_PATIO")) divergentPeople.push(decision.personId);
       }
     }
     const divergent = [...new Set(divergentPeople)].sort();
-    return { code: missingOrganizations.length || divergent.length ? 1 as const : 0 as const, missingOrganizations, divergentPeople: divergent };
+    const blocked = missingOrganizations.length || divergent.length || openAreas.length ||
+      staleGrants.length || telemetryBlockedOrganizations.length;
+    return {
+      code: blocked ? 1 as const : 0 as const,
+      missingOrganizations, divergentPeople: divergent, openAreas, closedAreas, staleGrants, telemetryBlockedOrganizations,
+      ...(telemetryBlockedOrganizations.length && { telemetryWarning: "a localização abriria sem liberação" }),
+    };
   });
 }
 
@@ -547,20 +616,8 @@ export async function renderInitialAccess(db: PrismaClient, target: DatabaseTarg
     const resources = await resourcesForTenant(tx, org.id);
     const names = resourceNamesForTenant(resources);
     const sections = { RESTRITO: [], ORGANIZACAO: [], SEM_PATIO: [], "": [] } as Record<string, unknown[]>;
-    const authorization = new PersistentAuthorizationService(
-      { listByUserForTenant: (userId, tenantId) => tx.userRoleAssignment.findMany({
-        where: { tenant_id: tenantId, user_id: userId }, select: { role: { select: { id: true, key: true } } },
-      }) },
-      { listPermissionsByRoleId: (roleId) => tx.rolePermission.findMany({
-        where: { role_id: roleId, role: { OR: [{ tenant_id: org.id }, { tenant_id: null }] } },
-        select: { permission: { select: { key: true } } },
-      }) },
-      { findStatusForTenant: async (userId, tenantId) => tenantId === org.id && people.has(userId) ? { status: "active" } : null },
-      { listByUserForTenant: (userId, tenantId) => tx.userPermissionGrant.findMany({
-        where: { tenant_id: tenantId, user_id: userId },
-        select: { effect: true, starts_at: true, expires_at: true, revoked_at: true, permission: { select: { key: true } } },
-      }) },
-    );
+    const resolveAuthorization = createPersistentAuthorizationResolver(tx);
+    const now = new Date();
     const orgWide = decisions.some((decision) => decision.reach === "ORGANIZACAO");
     for (const [index, decision] of decisions.entries()) {
       const person = people.get(decision.personId);
@@ -571,11 +628,18 @@ export async function renderInitialAccess(db: PrismaClient, target: DatabaseTarg
         ? resources.yards.filter((yard) => yard.branch_id === resource.slice(7)).map((yard) => yard.name) : []);
       const wouldSeeTeam = resources.teams.some((team) => team.is_active &&
         (decision.reach === "ORGANIZACAO" || decision.resources.includes(`TEAM:${team.id}`)));
-      const needsTeams = decision.reach !== "" && !wouldSeeTeam &&
-        (await authorization.resolveForActor({ userId: person.id, tenantId: org.id })).permissions.includes("work_orders:assign");
+      const permissions = decision.reach === "" ? [] :
+        (await resolveAuthorization({ userId: person.id, tenantId: org.id })).permissions;
+      const needsTeams = !wouldSeeTeam && permissions.includes("work_orders:assign");
+      const areas = conferInitialAccessAreas({
+        people: [{ id: person.id, active: decision.reach !== "", wholeOrganization: decision.reach === "ORGANIZACAO", permissions }],
+        approvedIds: [person.id], areas: YARD_AREAS, telemetryEnabled: false, inheritedLocationKeys: [], grants: [], now,
+      });
       sections[decision.reach].push({
         pessoa: person.name, perfis: person.profiles, recursos: [...resourceNames, ...branchYards],
         motivo: decision.reason, proposta: raw[index][6].split(",").map((item) => names.get(item) ?? item).join(","),
+        "fica sem": [...new Set(areas.closed.map(({ area }) => area))],
+        "pode ver a mais": [...new Set(areas.open.map(({ area }) => area))],
         avisos: [raw[index][7], person.hasBranch ? "tem filial no cadastro" : "",
           person.profiles.includes(TENANT_ADMIN_ROLE) && decision.reach === "RESTRITO" ? "administrador restrito" : "",
           needsTeams ? "aloca OS e não vê nenhuma equipe" : "",

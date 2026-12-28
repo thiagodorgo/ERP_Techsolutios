@@ -9,7 +9,7 @@ import test from "node:test";
 import { pathToFileURL } from "node:url";
 import { Client } from "pg";
 
-const migration = "20270110072300_add_fiscal_cte_profiles";
+const migration = "20270110134900_add_fiscal_cte_profiles";
 const migrations = path.resolve("prisma/migrations");
 const resolve = createRequire(import.meta.url).resolve;
 const table = "fiscal_cte_profiles";

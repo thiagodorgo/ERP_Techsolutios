@@ -52,6 +52,14 @@ const CLOSED_PORTAL_ROTAS = [
   "POST /portal/v1/owner/release-request",
   // B-CEP-EM-TODO-ENDERECO: busca de CEP da tela "Solicitar remoção"; exige a sessão do portal e não lê a organização.
   "GET /portal/v1/authority/cep/:cep",
+  // Fotos do pedido de remoção (envio pelo app; leitura pelo app e pelo portal): exigem a sessão de quem abriu o pedido.
+  "POST /portal/v1/authority-mobile/removals/:photoTargetRef/photos",
+  "GET /portal/v1/authority-mobile/removals/:photoTargetRef/photos",
+  "GET /portal/v1/authority-mobile/removals/:photoTargetRef/photos/:photoRef",
+  "GET /portal/v1/authority/removals/:photoTargetRef/photos",
+  "GET /portal/v1/authority/removals/:photoTargetRef/photos/:photoRef",
+  // B-LEG-M05-07: PDF da prévia mensal, com o mesmo leitor e a mesma sessão da lista.
+  "GET /portal/v1/authority/notification-edicts/pdf",
 ].sort();
 
 const CLOSED_SET = new Set(CLOSED_PORTAL_ROTAS);
@@ -67,8 +75,8 @@ before(async () => {
   rotas = [...new Set(percurso.rotas.map((route) => `${route.method} ${route.path}`))].sort();
 });
 
-test("B-M2: o portal monta exatamente as 44 rotas fechadas", () => {
-  assert.equal(rotas.length, 44, `rotas enumeradas: ${rotas.length}`);
+test("B-M2: o portal monta exatamente as 50 rotas fechadas", () => {
+  assert.equal(rotas.length, 50, `rotas enumeradas: ${rotas.length}`);
   assert.deepEqual(rotas, CLOSED_PORTAL_ROTAS);
 });
 

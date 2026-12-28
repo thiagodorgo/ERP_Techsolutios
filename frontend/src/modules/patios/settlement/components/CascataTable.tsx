@@ -111,7 +111,7 @@ export function CascataTable({
               <tr>
                 <td style={{ ...cellStyle, borderTop: "2px solid #CBD5E1" }} colSpan={2}>
                   <strong style={{ fontSize: 14 }}>Σ das alocações = arremate</strong>
-                  <span style={{ ...refStyle, display: "block" }}>Soma garantida pelo backend (invariante I7).</span>
+                  <span style={{ ...refStyle, display: "block" }}>Soma conferida pelo sistema.</span>
                 </td>
                 <td style={{ ...numCell, borderTop: "2px solid #CBD5E1" }} />
                 <td style={{ ...numCell, borderTop: "2px solid #CBD5E1", fontWeight: 700, fontSize: 15, color: "#0F172A" }}>

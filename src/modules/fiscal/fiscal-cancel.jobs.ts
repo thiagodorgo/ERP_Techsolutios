@@ -1,5 +1,5 @@
 import type { FiscalDocumentActionRepository } from "./fiscal-document-action.repository.js";
-import { stableNfseDispatchKey } from "./fiscal-document.types.js";
+import { fiscalStatusTarget } from "./fiscal-document.types.js";
 import { NfseDispatchClosedError, type NfseCancelOutcome, type NfseIssuerPort } from "./nfse-issuer.port.js";
 import type { FiscalService } from "./fiscal.service.js";
 
@@ -25,23 +25,30 @@ export async function resolveStalledNfseCancel(
   );
   if (!claimed) return { outcome: "idle" };
   const { action, document } = claimed;
+  const national = document.providerCode === "NATIONAL";
   const finish = async (result: NfseCancelOutcome): Promise<FiscalCancelJobResult> => {
     const updated = await dependencies.actions.completeAction({ tenantId, actionId: action.id,
       generation: action.generation, outcome: result.kind,
-      code: result.kind === "rejected" ? result.code : undefined, now });
-    return { documentId: document.id, outcome: updated ? result.kind === "unknown" ? "pending" : "resolved" : "superseded" };
+      code: result.kind === "rejected" ? result.code : undefined,
+      providerEventId: result.kind === "accepted" ? result.providerEventId : undefined, now });
+    if (!updated) return { documentId: document.id, outcome: "superseded" };
+    const pending = result.kind === "unknown" || updated.cancelDispatchState === "UNKNOWN";
+    return { documentId: document.id, outcome: pending ? "pending" : "resolved" };
   };
   try {
     const context = await dependencies.fiscal.resolveDocumentIssuer(tenantId, document.issuerSettingId);
     if (!dependencies.issuer.lookupCancel) throw new NfseDispatchClosedError();
-    const lookup = await dependencies.issuer.lookupCancel(context, action.stableKey!);
+    const target = fiscalStatusTarget(document);
+    const lookup = national
+      ? await dependencies.issuer.lookupCancel({ ...context, tenantId }, action.stableKey!, target)
+      : await dependencies.issuer.lookupCancel(context, action.stableKey!);
     if (lookup.found) return finish(lookup.outcome === "accepted"
-      ? { kind: "accepted" } : { kind: "rejected", code: lookup.code ?? "cancel_refused" });
-    if (options.providerCode === "NATIONAL" || !dependencies.issuer.cancelIdempotent || !dependencies.issuer.cancel) {
+      ? { kind: "accepted", providerEventId: lookup.providerEventId } : { kind: "rejected", code: lookup.code ?? "cancel_refused" });
+    if (national || options.providerCode === "NATIONAL" || !dependencies.issuer.cancelIdempotent || !dependencies.issuer.cancel) {
       return finish({ kind: "unknown" });
     }
     const result = await dependencies.issuer.cancel({ issuer: context,
-      target: document.externalId ? { externalId: document.externalId } : { stableKey: stableNfseDispatchKey(document.id) },
+      target,
       stableKey: action.stableKey!, reason: action.reason! });
     return finish(result);
   } catch (error) {

@@ -615,6 +615,7 @@ export function buildQuery(params: Partial<ProcessesFilters>): string {
   if (params.queue && params.queue !== "all") query.set("queue", params.queue);
   if (params.yardId?.trim()) query.set("yard_id", params.yardId.trim());
   if (params.branchId?.trim()) query.set("branch_id", params.branchId.trim());
+  if (params.uopId?.trim()) query.set("uop_id", params.uopId.trim());
   if (params.vehicleTypeId?.trim()) query.set("vehicle_type_id", params.vehicleTypeId.trim());
   if (params.financialInstitutionId?.trim()) query.set("financial_institution_id", params.financialInstitutionId.trim());
   if (params.financed !== undefined) query.set("financed", String(params.financed));

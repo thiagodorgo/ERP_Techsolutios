@@ -872,12 +872,6 @@
         {
           "tela": "operations.workOrderCreate",
           "metodo": "GET",
-          "molde": "/api/v1/vehicles",
-          "arquivo": "frontend/src/modules/registry/vehicles/vehicles.service.ts"
-        },
-        {
-          "tela": "operations.workOrderCreate",
-          "metodo": "GET",
           "molde": "/api/v1/yards",
           "arquivo": "frontend/src/modules/patios/yards/yards.service.ts"
         },
@@ -1658,12 +1652,6 @@
         {
           "tela": "patios.releases",
           "metodo": "GET",
-          "molde": "/api/v1/branches",
-          "arquivo": "frontend/src/modules/patios/yards/useYardLinkOptions.ts"
-        },
-        {
-          "tela": "patios.releases",
-          "metodo": "GET",
           "molde": "/api/v1/group-panel/scope",
           "arquivo": "frontend/src/modules/group-panel/group-panel.service.ts"
         },
@@ -1676,30 +1664,6 @@
         {
           "tela": "patios.releases",
           "metodo": "GET",
-          "molde": "/api/v1/pois",
-          "arquivo": "frontend/src/modules/registry/pois/pois.service.ts"
-        },
-        {
-          "tela": "patios.releases",
-          "metodo": "GET",
-          "molde": "/api/v1/yards",
-          "arquivo": "frontend/src/modules/patios/yards/yards.service.ts"
-        },
-        {
-          "tela": "patios.releases",
-          "metodo": "GET",
-          "molde": "/api/v1/yards/:yardId",
-          "arquivo": "frontend/src/modules/patios/yards/yards.service.ts"
-        },
-        {
-          "tela": "patios.releases",
-          "metodo": "PATCH",
-          "molde": "/api/v1/yards/:yardId",
-          "arquivo": "frontend/src/modules/patios/yards/yards.service.ts"
-        },
-        {
-          "tela": "patios.releases",
-          "metodo": "POST",
           "molde": "/api/v1/yards",
           "arquivo": "frontend/src/modules/patios/yards/yards.service.ts"
         },

@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 
 const migrations = new URL("../prisma/migrations/", import.meta.url);
-const migration = "20270110072200_add_platform_payout_share";
+const migration = "20270110134800_add_platform_payout_share";
 const rates = "platform_payout_share_rates";
 const receipts = "platform_payout_share_action_receipts";
 const idempotency = `CONSTRAINT "${receipts}_idempotency_key" UNIQUE ("tenant_id", "actor_user_id", "action_kind", "client_action_id")`;

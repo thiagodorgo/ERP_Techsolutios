@@ -2,6 +2,7 @@
   "DELETE /api/v1/platform/billing/economic-groups/:groupId": "platform:billing:manage",
   "DELETE /api/v1/platform/billing/economic-groups/:groupId/managers/:managerId": "platform:users:create_admin",
   "DELETE /api/v1/platform/billing/tenants/:tenantId/subscription": "platform:billing:manage",
+  "DELETE /api/v1/platform/tenants/:tenantId/fleet-access/:userId": "platform:modules:manage",
   "GET /api/v1/platform/billing/additional-services": "platform:billing:read",
   "GET /api/v1/platform/billing/credits": "platform:billing:read",
   "GET /api/v1/platform/billing/economic-groups": "platform:billing:read",
@@ -43,6 +44,7 @@
   "GET /api/v1/platform/tenants": "platform:tenants:read",
   "GET /api/v1/platform/tenants/:tenantId": "platform:tenants:read",
   "GET /api/v1/platform/tenants/:tenantId/detail": "platform:tenants:read",
+  "GET /api/v1/platform/tenants/:tenantId/fleet-access": "platform:tenants:read",
   "GET /api/v1/platform/tenants/:tenantId/modules": "platform:tenants:read",
   "PATCH /api/v1/platform/billing/additional-services/:code": "platform:billing:manage",
   "PATCH /api/v1/platform/billing/economic-groups/:groupId": "platform:billing:manage",
@@ -87,5 +89,6 @@
   "PUT /api/v1/platform/billing/providers/:provider": "platform:billing-providers:manage",
   "PUT /api/v1/platform/billing/providers/:provider/credentials": "platform:billing-providers:manage",
   "PUT /api/v1/platform/billing/tenants/:tenantId/billing-profile": "platform:billing:manage",
-  "PUT /api/v1/platform/billing/tenants/:tenantId/subscription": "platform:billing:manage"
+  "PUT /api/v1/platform/billing/tenants/:tenantId/subscription": "platform:billing:manage",
+  "PUT /api/v1/platform/tenants/:tenantId/fleet-access/:userId": "platform:modules:manage"
 }

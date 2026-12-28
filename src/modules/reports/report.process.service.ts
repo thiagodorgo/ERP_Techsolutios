@@ -4,7 +4,7 @@ import { RlsUserAccessScopeRepository } from "../core-saas/repositories/user-acc
 import { maskName } from "../parties/party.dto.js";
 import { ExportJobStore } from "./report.export-jobs.js";
 import { buildProcessMovementsExport, buildRemovalsExport } from "./report.process.export.js";
-import { InMemoryProcessReportRepository, PrismaProcessReportRepository, type ProcessReportRepository } from "./report.process.repository.js";
+import { memoryProcessReportRepository, PrismaProcessReportRepository, type InMemoryProcessReportRepository, type ProcessReportRepository } from "./report.process.repository.js";
 import type {
   ExpressedExport,
   ProcessExportKind,
@@ -65,12 +65,13 @@ export class ProcessReportService {
   async queryRemovals(actor: ReportActor, filters: RemovalsFilters, pagination: Pagination): Promise<RemovalsDto> {
     const scope = await this.scope(actor);
     const query = this.removalsQuery(actor, filters, pagination, scope);
-    const list = await this.repository.listRemovals(query);
+    const list = await this.repository.listRemovals({ ...query, includeAuthorityTotals: true });
     const personal = actor.permissions.includes("parties:read_personal");
     return {
       items: list.items.map((row) => this.removalItem(row, personal)),
       pagination: { limit: query.limit, offset: query.offset, total: list.total },
       totalVehicles: list.total,
+      byAuthority: list.byAuthority ?? [],
     };
   }
 
@@ -199,8 +200,15 @@ export class ProcessReportService {
   }
 
   private removalsQuery(actor: ReportActor, filters: RemovalsFilters, pagination: Pagination, scope: Scope): RemovalsQuery {
-    this.assertFiltersInScope(filters, scope);
-    return { tenantId: actor.tenantId, ...filters, ...pagination, ...this.scopeSuffix(scope) };
+    // UOP e delegacia são valores do filtro dentro dos pátios concedidos, inclusive quando
+    // a autorização de pátio veio sem uma concessão direta para cada UOP ou delegacia.
+    this.assertFiltersInScope({ branchId: filters.branchId, yardId: filters.yardId }, scope);
+    return {
+      tenantId: actor.tenantId,
+      ...filters,
+      ...pagination,
+      ...(scope.organizationWide ? {} : { allowedYardIds: [...scope.yardIds] }),
+    };
   }
 
   private baseWhere(actor: ReportActor, filters: ProcessMovementFilters | RemovalsFilters, scope: Scope): ProcessReportBase {
@@ -242,17 +250,16 @@ function forbidden(reason: string): never {
   throw new ReportError(403, "FORBIDDEN", reason, "Acesso não permitido.");
 }
 
-const memoryRepository = new InMemoryProcessReportRepository();
 let defaultServicePromise: Promise<ProcessReportService> | undefined;
 
 export function createMemoryProcessReportService(): ProcessReportService {
-  return new ProcessReportService(memoryRepository);
+  return new ProcessReportService(memoryProcessReportRepository);
 }
 export function getMemoryProcessReportRepositoryForTests(): InMemoryProcessReportRepository {
-  return memoryRepository;
+  return memoryProcessReportRepository;
 }
 export function resetProcessReportRuntimeForTests(): void {
-  memoryRepository.reset();
+  memoryProcessReportRepository.reset();
   defaultServicePromise = undefined;
 }
 export async function createDefaultProcessReportService(): Promise<ProcessReportService> {

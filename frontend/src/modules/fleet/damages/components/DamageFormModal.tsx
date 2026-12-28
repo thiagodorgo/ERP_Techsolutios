@@ -1,8 +1,10 @@
 import { ImagePlus, Printer } from "lucide-react";
 import type { CSSProperties, FormEvent } from "react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
+import type { PrintReading } from "../../../../components/patterns";
 import { Alert, Button, Chip, Input, Modal, Select } from "../../../../components/ui";
+import { getOperatorProfile } from "../../../registry/operator-profiles/operator-profiles.service";
 import type { OperatorProfileItem } from "../../../registry/operator-profiles/operator-profiles.types";
 import type { Vehicle } from "../../../registry/vehicles/vehicles.types";
 import type { WorkOrderListItem } from "../../../work-orders/work-orders.types";
@@ -20,7 +22,7 @@ import {
   validateDamage,
 } from "../damages.adapter";
 import type { DamageDispositionIntent } from "../damages.adapter";
-import { createDamage, updateDamage } from "../damages.service";
+import { createDamage, getDamage, updateDamage } from "../damages.service";
 import type {
   Damage,
   DamageApiContext,
@@ -106,11 +108,67 @@ function resolveResponsibleName(operatorProfiles: readonly OperatorProfileItem[]
   return profile?.fullName?.trim() || null;
 }
 
+/**
+ * B-LEG-IMPRESSOS-CONF (G3) — o que vai para o papel do dano: o detalhe do servidor e o nome do responsável, lidos na
+ * organização e na filial atuais. O que faltar é lido ao abrir a impressão; se falhar, o papel não sai (sem o detalhe não
+ * se sabe do desconto, e sem o nome a folha diria que a empresa absorve).
+ */
+function useDamagePrint({ damage, detailRead, operatorProfiles, context, open }: {
+  readonly damage: Damage | null;
+  readonly detailRead: boolean;
+  readonly operatorProfiles: readonly OperatorProfileItem[];
+  readonly context: DamageApiContext;
+  readonly open: boolean;
+}) {
+  const key = `${context.tenantId ?? ""}/${context.branchId ?? ""}`;
+  const [openedIn] = useState(key);
+  const [detail, setDetail] = useState<{ readonly key: string; readonly damage: Damage } | null>(null);
+  const [profile, setProfile] = useState<{ readonly key: string; readonly item: OperatorProfileItem } | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+
+  const current = detail?.key === key ? detail.damage : detailRead && openedIn === key ? damage : null;
+  const responsibleId = current?.responsibleOperatorProfileId ?? null;
+  const responsibleName =
+    resolveResponsibleName(operatorProfiles, responsibleId) ?? (profile?.key === key ? resolveResponsibleName([profile.item], responsibleId) : null);
+  const damageId = damage?.id;
+  const needsDetail = current === null;
+  const needsName = Boolean(responsibleId && !responsibleName);
+
+  useEffect(() => {
+    if (!open || !damageId || (!needsDetail && !needsName)) return undefined;
+    let active = true;
+    setFailed(false);
+    const reading = needsDetail
+      ? getDamage(context, damageId).then((item) => {
+          if (!item) throw new Error("detalhe do dano indisponível");
+          if (active) setDetail({ key, damage: item });
+        })
+      : getOperatorProfile(context, responsibleId ?? "").then((item) => {
+          if (!item?.fullName?.trim()) throw new Error("nome do responsável indisponível");
+          if (active) setProfile({ key, item });
+        });
+    reading.catch(() => {
+      if (active) setFailed(true);
+    });
+    return () => {
+      active = false;
+    };
+  }, [attempt, context, damageId, key, needsDetail, needsName, open, responsibleId]);
+
+  const reading: PrintReading =
+    needsDetail || needsName
+      ? { state: failed ? "failed" : "reading", missing: needsDetail ? "o dano e o desconto lançado" : "o nome do responsável", onRetry: () => setAttempt((count) => count + 1) }
+      : { state: "read" };
+  return { damage: current, responsibleName, reading };
+}
+
 export function DamageFormModal({
   damage,
   vehicles,
   workOrders,
   operatorProfiles,
+  detailRead = true,
   context,
   onClose,
   onSaved,
@@ -119,6 +177,8 @@ export function DamageFormModal({
   readonly vehicles: readonly Vehicle[];
   readonly workOrders: readonly WorkOrderListItem[];
   readonly operatorProfiles: readonly OperatorProfileItem[];
+  /** `damage` é o detalhe do servidor (e não a linha da lista, que não traz o desconto lançado). */
+  readonly detailRead?: boolean;
   readonly context: DamageApiContext;
   readonly onClose: () => void;
   readonly onSaved: (saved?: Damage) => void;
@@ -273,7 +333,7 @@ export function DamageFormModal({
     }
   }
 
-  const responsibleName = resolveResponsibleName(operatorProfiles, damage?.responsibleOperatorProfileId ?? null);
+  const print = useDamagePrint({ damage, detailRead, operatorProfiles, context, open: printOpen });
   const vehicleLabel = (() => {
     const vehicle = vehicles.find((item) => item.id === damage?.vehicleId);
     return vehicle ? `${vehicle.plate}${vehicle.model ? ` — ${vehicle.model}` : ""}` : "—";
@@ -620,7 +680,7 @@ export function DamageFormModal({
       </form>
 
       {isEdit && damage && printOpen ? (
-        <PrintDamageModal damage={damage} vehicleLabel={vehicleLabel} responsibleName={responsibleName} onClose={() => setPrintOpen(false)} />
+        <PrintDamageModal damage={print.damage ?? damage} vehicleLabel={vehicleLabel} responsibleName={print.responsibleName} reading={print.reading} onClose={() => setPrintOpen(false)} />
       ) : null}
     </Modal>
   );

@@ -1,0 +1,172 @@
+import type { FiscalDocument } from "../../fiscal-document.types.js";
+import {
+  NfseDispatchClosedError,
+  type NfseCancelLookupResult,
+  type NfseCancelOutcome,
+  type NfseCancelRequest,
+  type NfseIssueOutcome,
+  type NfseIssueRequest,
+  type NfseIssuerPort,
+  type NfseLookupResult,
+  type NfseIssuerContext,
+  type NfseNationalLookupResult,
+  type NfseStatusResult,
+  type NfseStatusTarget,
+} from "../../nfse-issuer.port.js";
+import { NationalNfseAdapter } from "./national-nfse.adapter.js";
+import {
+  buildNationalCancellationRequest,
+  type NationalCancellationIssuer,
+} from "./national-nfse.cancel-envelope.js";
+import { isValidAccessKey } from "./national-nfse.contract.js";
+import { assertNationalCancellationRequest, assertSignedNationalDps } from "./national-nfse.fiscal-xml.js";
+import type { NationalNfseHttpClient } from "./national-nfse.http-client.js";
+import { buildSignedDps, type DpsSigningPort } from "./national-nfse.signer.js";
+import { buildNationalDpsXml, type NationalDpsBuildInput } from "./national-nfse.xml.js";
+
+type NationalDpsChannel = Pick<NationalDpsBuildInput, "environment" | "applicationVersion" | "issuer"> & {
+  readonly nationalTaxCode: string;
+  readonly client: NationalNfseHttpClient;
+  readonly signer: DpsSigningPort;
+};
+
+type NationalActionChannel = NationalCancellationIssuer & {
+  readonly municipalRegistration?: string;
+  readonly applicationVersion: string;
+  readonly client: NationalNfseHttpClient;
+  readonly signCancellation: (request: ReturnType<typeof buildNationalCancellationRequest>) => Promise<string>;
+};
+
+type NationalNfseChannelResolver = {
+  /** Resolve dados oficiais e a credencial do issuerSettingId dentro do tenantId da própria nota. */
+  readonly resolveDps: (document: FiscalDocument) => Promise<NationalDpsChannel | undefined>;
+  readonly resolveAction: (context: NfseIssuerContext & { readonly tenantId: string }) => Promise<NationalActionChannel | undefined>;
+};
+
+function buildDeclaration(document: FiscalDocument, channel: NationalDpsChannel): NationalDpsBuildInput {
+  const { dpsId, dpsSeries, dpsNumber, serviceSnapshot, recipientSnapshot } = document;
+  const { environment, applicationVersion, issuer, nationalTaxCode } = channel;
+  if (document.providerCode !== "NATIONAL" || document.providerContractVersion !== "1.02" ||
+      !dpsId || !dpsSeries || !dpsNumber) throw new NfseDispatchClosedError();
+  return {
+    identification: {
+      dpsId,
+      municipalityCode: serviceSnapshot.issuerMunicipalityCode,
+      registrationType: issuer.documentType === "CPF" ? "cpf" : "cnpj",
+      registration: issuer.documentKey,
+      series: dpsSeries,
+      number: dpsNumber,
+    },
+    emittedAt: document.createdAt,
+    competenceDate: serviceSnapshot.businessDate,
+    environment,
+    applicationVersion,
+    issuer,
+    recipient: {
+      documentType: recipientSnapshot.documentType,
+      documentKey: recipientSnapshot.documentKey,
+      name: recipientSnapshot.displayName,
+      address: {
+        street: recipientSnapshot.street,
+        number: recipientSnapshot.number,
+        complement: recipientSnapshot.complement,
+        neighborhood: recipientSnapshot.neighborhood,
+        municipalityCode: recipientSnapshot.ibgeCode,
+        postalCode: recipientSnapshot.postalCode,
+      },
+    },
+    service: {
+      nationalTaxCode,
+      provisionMunicipalityCode: serviceSnapshot.provisionMunicipalityCode,
+      description: serviceSnapshot.description,
+    },
+    amountCents: serviceSnapshot.amountCents,
+  };
+}
+
+/** Porta nacional com transporte e credenciais injetados. Instanciar a porta não abre o canal. */
+export class NationalNfseIssuer implements NfseIssuerPort {
+  readonly cancelIdempotent = false;
+
+  constructor(private readonly channels: NationalNfseChannelResolver, private readonly now = () => new Date()) {}
+
+  async lookup(): Promise<NfseLookupResult> {
+    throw new NfseDispatchClosedError();
+  }
+
+  async fetchPdf(): Promise<never> {
+    throw new NfseDispatchClosedError();
+  }
+
+  async issue(request: NfseIssueRequest, document?: FiscalDocument): Promise<NfseIssueOutcome> {
+    if (document?.providerCode !== "NATIONAL") throw new NfseDispatchClosedError();
+    const channel = await this.channels.resolveDps(document);
+    if (!channel || channel.issuer.documentKey !== request.issuer.document ||
+        document.serviceSnapshot.issuerMunicipalityCode !== request.issuer.municipalityCode) {
+      throw new NfseDispatchClosedError();
+    }
+    const declaration = buildDeclaration(document, channel);
+    let signed: Awaited<ReturnType<typeof buildSignedDps>>;
+    try {
+      signed = await buildSignedDps(declaration, channel.signer);
+      assertSignedNationalDps(buildNationalDpsXml(declaration), signed.xml);
+    } catch {
+      throw new NfseDispatchClosedError();
+    }
+    const result = await new NationalNfseAdapter(channel.client).issue(signed);
+    return result.kind === "confirmed" ? { ...result, dpsId: signed.dpsId } : result;
+  }
+
+  async lookupNationalDps(dpsId: string, document?: FiscalDocument): Promise<NfseNationalLookupResult> {
+    if (document?.providerCode !== "NATIONAL" || document.dpsId !== dpsId) return { found: false };
+    const channel = await this.channels.resolveDps(document);
+    if (!channel) throw new NfseDispatchClosedError();
+    const xml = buildNationalDpsXml(buildDeclaration(document, channel));
+    return new NationalNfseAdapter(channel.client).lookupDps({ dpsId, xml });
+  }
+
+  async queryStatus(context: NfseIssuerContext, target: NfseStatusTarget): Promise<NfseStatusResult> {
+    const accessKey = "externalId" in target ? target.externalId : undefined;
+    if (!isValidAccessKey(accessKey)) return { kind: "processing" };
+    const channel = await this.resolveOriginalIssuer(context);
+    const adapter = new NationalNfseAdapter(channel.client);
+    const note = await adapter.query(accessKey, channel);
+    if (note.kind !== "confirmed") return { kind: "processing" };
+    const event = await adapter.queryCancellation(accessKey, channel);
+    if (event.kind === "accepted") return { kind: "cancelled", providerEventId: event.providerEventId };
+    return { kind: "confirmed", accessKey: note.accessKey, number: note.number };
+  }
+
+  async cancel(request: NfseCancelRequest): Promise<NfseCancelOutcome> {
+    if (!("externalId" in request.target) || !isValidAccessKey(request.target.externalId)) {
+      throw new NfseDispatchClosedError();
+    }
+    const accessKey = request.target.externalId;
+    const channel = await this.resolveOriginalIssuer(request.issuer);
+    let signed: string;
+    try {
+      const unsigned = buildNationalCancellationRequest(accessKey, channel, request.reason, channel.applicationVersion, this.now());
+      signed = await channel.signCancellation(unsigned);
+      assertNationalCancellationRequest(signed, accessKey, channel, request.reason);
+    } catch {
+      throw new NfseDispatchClosedError();
+    }
+    return new NationalNfseAdapter(channel.client).cancel(accessKey, channel, request.reason, signed);
+  }
+
+  async lookupCancel(
+    context: NfseIssuerContext, _stableKey: string, target?: NfseStatusTarget,
+  ): Promise<NfseCancelLookupResult> {
+    if (!target || !("externalId" in target) || !isValidAccessKey(target.externalId)) return { found: false };
+    const channel = await this.resolveOriginalIssuer(context);
+    const event = await new NationalNfseAdapter(channel.client).queryCancellation(target.externalId, channel);
+    return event.kind === "accepted" ? { found: true, outcome: "accepted", providerEventId: event.providerEventId } : { found: false };
+  }
+
+  private async resolveOriginalIssuer(context: NfseIssuerContext | undefined): Promise<NationalActionChannel> {
+    if (!context?.tenantId) throw new NfseDispatchClosedError();
+    const channel = await this.channels.resolveAction({ ...context, tenantId: context.tenantId });
+    if (!channel || channel.documentKey !== context.document) throw new NfseDispatchClosedError();
+    return channel;
+  }
+}

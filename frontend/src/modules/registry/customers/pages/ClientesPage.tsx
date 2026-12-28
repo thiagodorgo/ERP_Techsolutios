@@ -5,7 +5,7 @@ import { Link } from "react-router-dom";
 import { ProportionBars } from "../../../../components/charts/ProportionBars";
 import type { DenseColumn } from "../../../../components/dense-list";
 import { DenseListPagination, DenseTable, DENSE_LIST_FETCH_LIMIT, useDenseList } from "../../../../components/dense-list";
-import { DetailProp, FilterChip, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction, StatusPill } from "../../../../components/patterns";
+import { ActivePill, DetailProp, FilterChip, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction } from "../../../../components/patterns";
 import { Alert, Button, Card, SearchBar, Skeleton } from "../../../../components/ui";
 import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
 import { useKeptList } from "../../../../hooks/useKeptList";
@@ -148,7 +148,7 @@ function ClientesScreen() {
       width: "104px",
       sortable: true,
       sortValue: (customer) => getCustomerStatusLabel(customer.isActive),
-      render: (customer) => <StatusChip active={customer.isActive} />,
+      render: (customer) => <ActivePill active={customer.isActive} label={getCustomerStatusLabel(customer.isActive)} />,
     },
   ];
 
@@ -311,14 +311,6 @@ function ClientesScreen() {
         />
       ) : null}
     </section>
-  );
-}
-
-function StatusChip({ active }: { readonly active: boolean }) {
-  return active ? (
-    <StatusPill sm label={getCustomerStatusLabel(true)} bg="var(--ps-ok-fundo)" fg="var(--ps-ok)" dot="var(--ps-ok)" />
-  ) : (
-    <StatusPill sm label={getCustomerStatusLabel(false)} bg="var(--ps-superficie-2)" fg="var(--ps-texto-mudo)" dot="var(--ps-texto-mudo)" />
   );
 }
 

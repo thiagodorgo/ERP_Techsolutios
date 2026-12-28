@@ -3,7 +3,9 @@ import { adaptPresentationHistory, adaptPresentationsResponse, adaptRepairPhotos
 import type { PresentationEvent, PresentationList, PresentationsApiContext, RepairPhoto, RepairTerm } from "./presentations.types";
 
 export async function fetchPresentations(context: PresentationsApiContext, query: string): Promise<PresentationList> {
-  return adaptPresentationsResponse(await apiRequest<unknown>(`/impound-presentations?${query}`, context));
+  let serverNow: string | null = null;
+  const body = await apiRequest<unknown>(`/impound-presentations?${query}`, { ...context, onServerTime: (time) => { serverNow = time; } });
+  return { ...adaptPresentationsResponse(body), serverNow };
 }
 
 export async function completePresentation(

@@ -1,6 +1,7 @@
 import { apiBlobRequest, apiRequest } from "../../services/api/client";
-import { adaptProcessMovements, adaptRemovals } from "./process-reports.adapter";
-import type { PeriodPreset, ProcessMovementFilters, ProcessMovementsReport, ProcessReportKind, ProcessReportRow, RemovalFilters, RemovalsReport } from "./process-reports.types";
+import { STATUS_OPTIONS } from "../patios/processes/processes.adapter";
+import { adaptProcessMovements, adaptRemovals, adaptRemovalScopes, adaptReportScopes } from "./process-reports.adapter";
+import type { PeriodPreset, ProcessMovementFilters, ProcessMovementsReport, ProcessReportKind, ProcessReportRow, RemovalFilters, RemovalScopeLists, RemovalsReport, ReportPlace, ReportScopes } from "./process-reports.types";
 
 export const PROCESS_REPORT_API = { movements: "/reports/process-movements", removals: "/reports/removals", scopes: "/reports/scopes" } as const;
 
@@ -59,23 +60,12 @@ export async function fetchRemovals(filters: RemovalFilters): Promise<RemovalsRe
   return adaptRemovals(await apiRequest<unknown>(buildRemovalsPath(filters)));
 }
 
+/** Resposta crua: cada tela lê dela as listas que usa. */
 export function fetchScopes(): Promise<unknown> { return apiRequest(PROCESS_REPORT_API.scopes); }
 
-export type ReportScopeChoice = { readonly id: string; readonly label: string };
-export type ReportScopeChoices = { readonly yards: readonly ReportScopeChoice[]; readonly authorities: readonly ReportScopeChoice[] };
+export async function fetchReportScopes(): Promise<ReportScopes> { return adaptReportScopes(await fetchScopes()); }
 
-/** Pátios e órgãos que o servidor libera para este usuário. Forma inesperada é falha, nunca "nenhum órgão". */
-export async function fetchScopeChoices(): Promise<ReportScopeChoices> {
-  const envelope = await fetchScopes() as { readonly data?: { readonly yards?: unknown; readonly authorities?: unknown } } | null;
-  const read = (value: unknown) => {
-    if (!Array.isArray(value)) throw new Error("invalid_report_scopes_response");
-    return value.map((item: { readonly id?: unknown; readonly label?: unknown } | null) => {
-      if (typeof item?.id !== "string" || typeof item.label !== "string") throw new Error("invalid_report_scopes_response");
-      return { id: item.id, label: item.label };
-    });
-  };
-  return { yards: read(envelope?.data?.yards), authorities: read(envelope?.data?.authorities) };
-}
+export async function fetchRemovalScopes(): Promise<RemovalScopeLists> { return adaptRemovalScopes(await fetchScopes()); }
 
 /** A rota de exportação responde 202 `{ data: { status: "queued", export_job_id } }` quando o arquivo vai para a fila. */
 export function readExportJobId(input: unknown): string | null {
@@ -148,6 +138,27 @@ export function fetchAllProcessMovements(filters: ProcessMovementFilters): Promi
 
 export function fetchAllRemovals(filters: RemovalFilters): Promise<ProcessReportRow[]> {
   return collectReportPages(async (offset, limit) => { const page = await fetchRemovals({ ...filters, offset, limit }); return { items: page.items, total: page.pagination.total }; });
+}
+
+const LINK_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const LINK_DAY = /^\d{4}-\d{2}-\d{2}$/;
+
+/**
+ * Filtros que chegam no endereço, com os nomes da lista de Processos (`patio`, `setor`, `uop`, `tipo`, `situacao`,
+ * `periodo_de`, `periodo_ate`). Valor fora do formato é ignorado; setor e pátio juntos o servidor recusa, fica o pátio.
+ */
+export function movementFiltersFromSearch(params: URLSearchParams): { place: ReportPlace; vehicleTypeId: string | null; range: { from: string; to: string } | null } {
+  const id = (name: string) => (LINK_UUID.test(params.get(name) ?? "") ? params.get(name)! : undefined);
+  const day = (name: string) => (LINK_DAY.test(params.get(name) ?? "") ? params.get(name)! : null);
+  const yardId = id("patio");
+  const status = params.get("situacao") ?? "";
+  const from = day("periodo_de");
+  const to = day("periodo_ate");
+  return {
+    place: { yardId, branchId: yardId ? undefined : id("setor"), uopId: id("uop"), status: STATUS_OPTIONS.some((option) => option.value === status) ? status : undefined },
+    vehicleTypeId: id("tipo") ?? null,
+    range: from && to && from <= to ? { from, to } : null,
+  };
 }
 
 /** Dia civil local `YYYY-MM-DD`. */

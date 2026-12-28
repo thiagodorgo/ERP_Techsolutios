@@ -21,6 +21,7 @@ import type {
   YardUpdatePayload,
   YardVehicleClass,
 } from "./yards.types";
+import { TERM_TEMPLATE_REFUSED_MESSAGE, readTermTemplate } from "../../registry/branches/branches.adapter";
 
 const NAME_MAX = 160;
 const ADDRESS_MAX = 240;
@@ -297,6 +298,9 @@ export function buildYardUpdatePatch(initial: YardItem, draft: YardFormDraft): Y
   const yardGroupId = (draft.yardGroupId ?? "").trim();
   if (yardGroupId && yardGroupId !== (initial.yardGroupId ?? "")) patch.yardGroupId = yardGroupId;
 
+  // Só para pátio sem filial (o formulário omite o campo quando há filial) e só quando mudou.
+  if (draft.termTemplate && draft.termTemplate !== initial.termTemplate) patch.termTemplate = draft.termTemplate;
+
   return patch as YardUpdatePayload;
 }
 
@@ -336,6 +340,7 @@ export function yardRefusalField(reason: string | undefined, serverField?: strin
   if (reason === "invalid_city_ibge_code") return "cityIbgeCode";
   if (reason === "invalid_zip_code") return "zipCode";
   if (reason === "invalid_timezone") return "timezone";
+  if (reason === "invalid_term_template") return "termTemplate";
   if (reason !== "yard_incomplete") return undefined;
   const fields: Readonly<Record<string, YardField>> = { financial_account_id: "financialAccountId", city_ibge_code: "cityIbgeCode", zip_code: "zipCode", timezone: "timezone" };
   return serverField ? fields[serverField] : undefined;
@@ -383,6 +388,7 @@ export function describeYardSaveError(status: number, reason: string | undefined
   if (reason === "invalid_branch_reference") return "Filial não encontrada.";
   if (reason === "branch_not_filial") return "Escolha uma filial (não setor nem UOP).";
   if (reason === "branch_inactive") return "Esta filial está inativa.";
+  if (reason === "invalid_term_template") return TERM_TEMPLATE_REFUSED_MESSAGE;
   if (reason === "yard_group_required") return "Informe o grupo do pátio.";
   if (reason === "yard_group_not_available") return "Este grupo está indisponível. Escolha outro grupo ativo.";
   if (reason === "org_wide_required") return "Mover o pátio de grupo exige acesso à empresa inteira.";
@@ -503,6 +509,7 @@ function adaptYard(input: unknown): YardItem | null {
     policeStationId: readString(item, ["policeStationId", "police_station_id"]) ?? null,
     branchId: readString(item, ["branchId", "branch_id"]) ?? null,
     yardGroupId: readString(item, ["yardGroupId", "yard_group_id"]) ?? null,
+    termTemplate: readTermTemplate(item),
     financialAccountId: readString(item, ["financialAccountId", "financial_account_id"]) ?? null,
     bankCode: readString(item, ["bankCode", "bank_code"]) ?? null,
     bankAgency: readString(item, ["bankAgency", "bank_agency"]) ?? null,

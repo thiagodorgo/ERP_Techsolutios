@@ -476,7 +476,11 @@ test("Checklists lista os publicados, inicia uma execucao e recusa concluir com 
   await expect(page.getByText("Execução web de checklists publicados para a operação de campo.", { exact: true })).toBeVisible();
 
   await page.getByPlaceholder("Buscar checklist operacional").fill("E2E Coleta obrigatoria");
-  await expect(page.getByRole("heading", { level: 2, name: "E2E Coleta obrigatoria", exact: true })).toBeVisible();
+  // A lista segue o padrão do sistema: a linha abre o detalhe, e é nele que mora o Iniciar execução.
+  const linha = page.getByRole("row").filter({ hasText: "E2E Coleta obrigatoria" }).first();
+  await expect(linha).toBeVisible();
+  await linha.click();
+  await expect(linha).toHaveAttribute("aria-expanded", "true");
   await page.getByRole("button", { name: "Iniciar execução", exact: true }).click();
   await expect(page).toHaveURL(new RegExp(`/operations/checklists/${e2eChecklistId}/run$`));
   await expect(page.getByRole("heading", { level: 1, name: "E2E Coleta obrigatoria", exact: true })).toBeVisible();

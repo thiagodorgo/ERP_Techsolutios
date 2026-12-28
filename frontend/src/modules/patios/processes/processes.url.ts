@@ -27,6 +27,7 @@ export type ProcessListUrlState = {
   readonly restriction: ProcessRestrictionFilter;
   readonly yardId: string;
   readonly sectorId: string;
+  readonly uopId: string;
   readonly vehicleTypeId: string;
   readonly financialInstitutionId: string;
   readonly financed: boolean;
@@ -68,6 +69,8 @@ export function readProcessListUrl(params: URLSearchParams): ProcessListUrlState
     restriction: restrictionFilterFromValue(params.get("restricao") ?? ""),
     yardId: id("patio"),
     sectorId: id("setor"),
+    // A lista de UOPs é a do pátio: sem pátio no endereço, a UOP não vale.
+    uopId: id("patio") ? id("uop") : "",
     vehicleTypeId: id("tipo"),
     financialInstitutionId,
     financed: params.get("financiado") === "sim" || Boolean(financialInstitutionId),
@@ -98,6 +101,7 @@ export function writeProcessListUrl(state: ProcessListUrlState, focus: UrlFocus 
   put("restricao", state.restriction);
   put("patio", state.yardId);
   put("setor", state.sectorId);
+  put("uop", state.uopId);
   put("tipo", state.vehicleTypeId);
   put("financeira", state.financialInstitutionId);
   put("financiado", state.financed && !state.financialInstitutionId && "sim");

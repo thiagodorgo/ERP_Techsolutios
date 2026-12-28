@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { ApiError } from "../../../services/api/client";
-import { getYardPayoutRule, listPayoutRecipients } from "./payout-rules.service";
-import type { PayoutAccess, PayoutRecipient, PayoutRule } from "./payout-rules.types";
+import { getYardPayoutRule, listPayoutRecipients, listPendingPayoutRules } from "./payout-rules.service";
+import type { PayoutAccess, PayoutRecipient, PayoutRule, PendingPayoutRule } from "./payout-rules.types";
 import type { YardsApiContext } from "./yards.types";
 
 /**
@@ -14,7 +14,11 @@ export function payoutRuleAccess(permissions: readonly string[]): PayoutAccess {
   return { canReadRules, canManageRules: canReadRules && permissions.includes("payouts:manage_rules") };
 }
 
-export type PayoutRulesData = { readonly recipients: readonly PayoutRecipient[]; readonly rule: PayoutRule | null };
+export type PayoutRulesData = {
+  readonly recipients: readonly PayoutRecipient[];
+  readonly rule: PayoutRule | null;
+  readonly pendingRules: readonly PendingPayoutRule[];
+};
 
 export function usePayoutRules(context: YardsApiContext, yardId: string, enabled: boolean) {
   const [data, setData] = useState<PayoutRulesData | null>(null);
@@ -29,7 +33,9 @@ export function usePayoutRules(context: YardsApiContext, yardId: string, enabled
     try {
       const [recipients, rule] = await Promise.all([listPayoutRecipients(context, yardId), getYardPayoutRule(context, yardId)]);
       if (request.current !== current) return;
-      setData({ recipients, rule });
+      const pendingRules = await listPendingPayoutRules(context, yardId, rule);
+      if (request.current !== current) return;
+      setData({ recipients, rule, pendingRules });
       setFailure(null);
     } catch (error) {
       if (request.current !== current) return;

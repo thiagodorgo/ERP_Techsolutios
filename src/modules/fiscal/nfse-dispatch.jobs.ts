@@ -74,7 +74,7 @@ export async function resolveStalledNfseDispatch(
   try {
     if (national) {
       if (typeof issuer.lookupNationalDps !== "function") throw new NfseDispatchClosedError();
-      if (leased.dpsId?.trim()) lookup = await issuer.lookupNationalDps(leased.dpsId);
+      if (leased.dpsId?.trim()) lookup = await issuer.lookupNationalDps(leased.dpsId, leased);
     } else {
       lookup = await issuer.lookup(stableNfseDispatchKey(leased.id));
     }
@@ -157,7 +157,9 @@ async function runDispatch(
   const sent = await dependencies.repository.markSent(tenantId, document.id, now, leaseMs, generation);
   if (!sent) return "already_resolved";
   try {
-    const result = await dependencies.issuer.issue(request);
+    const result = national
+      ? await dependencies.issuer.issue(request, document)
+      : await dependencies.issuer.issue(request);
     if (result.kind === "confirmed") {
       const outcome = await confirmNational(dependencies.repository, tenantId, document, generation, result);
       if (outcome) return outcome;

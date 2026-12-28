@@ -1,0 +1,98 @@
+{
+  "schemaVersion": 1,
+  "id": "trem-y5-2812-t13",
+  "reason": "Acessos autorizados da última montagem do trem Y de 28/12.",
+  "decisionRef": "D-DONO-2612-ACESSOS-BANCO-62-E-DELEGACAO",
+  "operations": [
+    {
+      "kind": "remove",
+      "key": "L1\tsrc/modules/core-saas/middleware/persistent-rbac-context.middleware.ts\t-.createPersistentAuthorizationResolver\ttx.user\tuser.findFirst\tusers\tPARAMETRO(tx de callback de withTenantRls)\t×1",
+      "reason": "A leitura passou para resolveInTransaction, registrada neste evento."
+    },
+    {
+      "kind": "remove",
+      "key": "L1\tsrc/modules/core-saas/middleware/persistent-rbac-context.middleware.ts\t-.createPersistentAuthorizationResolver\ttx.user\tuser.findFirst.select.local_auth_credentials\tlocal_auth_credentials\tPARAMETRO(tx de callback de withTenantRls)\t×1",
+      "reason": "A leitura passou para resolveInTransaction, registrada neste evento."
+    },
+    {
+      "kind": "remove",
+      "key": "L1\tsrc/modules/financial-entries/financial-settlement-batch-prisma.repository.ts\tPrismaFinancialSettlementBatchUow.own\ttx.financialSettlementBatch\tfinancialSettlementBatch.findFirst\tfinancial_settlement_batches\tPARAMETRO(tx)\t×2",
+      "reason": "Eram duas leituras; a terceira está registrada neste evento."
+    },
+    {
+      "kind": "remove",
+      "key": "L1\tsrc/modules/impound/impound.checklist-link-prisma.repository.ts\t-.findHistoricalRunIds\tclient.legacyInspectionMap\tlegacyInspectionMap.findMany\tlegacy_inspection_maps\tPARAMETRO(client)\t×1",
+      "reason": "A classe recebe a transação com a organização já fixada, e o inventário não a emite; o registro sobrava."
+    },
+    {
+      "kind": "remove",
+      "key": "L2\tsrc/modules/core-saas/middleware/persistent-rbac-context.middleware.ts\tnew RoleRepository(tx)\tPARAMETRO(tx de callback de withTenantRls)\t×1",
+      "reason": "A leitura passou para resolveInTransaction, registrada neste evento."
+    },
+    {
+      "kind": "remove",
+      "key": "L2\tsrc/modules/core-saas/middleware/persistent-rbac-context.middleware.ts\tnew UserPermissionGrantRepository(tx)\tPARAMETRO(tx de callback de withTenantRls)\t×1",
+      "reason": "A leitura passou para resolveInTransaction, registrada neste evento."
+    },
+    {
+      "kind": "remove",
+      "key": "L2\tsrc/modules/core-saas/middleware/persistent-rbac-context.middleware.ts\tnew UserRoleRepository(tx)\tPARAMETRO(tx de callback de withTenantRls)\t×1",
+      "reason": "A leitura passou para resolveInTransaction, registrada neste evento."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/core-saas/middleware/persistent-rbac-context.middleware.ts\t-.resolveInTransaction\ttx.user\tuser.findFirst\tusers\tPARAMETRO(tx)\t×1",
+      "reason": "Leitura de permissões extraída para resolveInTransaction: mesmos filtros, organização fixada na transação; o comando de acessos iniciais reusa o próprio snapshot só de leitura. Conferido e autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/core-saas/middleware/persistent-rbac-context.middleware.ts\t-.resolveInTransaction\ttx.user\tuser.findFirst.select.local_auth_credentials\tlocal_auth_credentials\tPARAMETRO(tx)\t×1",
+      "reason": "Leitura de permissões extraída para resolveInTransaction: mesmos filtros, organização fixada na transação; o comando de acessos iniciais reusa o próprio snapshot só de leitura. Conferido e autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/financial-entries/financial-settlement-batch-prisma.repository.ts\tPrismaFinancialSettlementBatchUow.own\ttx\tRAW-SQL($executeRaw) OPACO\t?\tPARAMETRO(tx)\t×1",
+      "reason": "Trava consultiva da chave da baixa agrupada, sem gravar linha. Conferido e autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/financial-entries/financial-settlement-batch-prisma.repository.ts\tPrismaFinancialSettlementBatchUow.own\ttx.financialSettlementBatch\tfinancialSettlementBatch.findFirst\tfinancial_settlement_batches\tPARAMETRO(tx)\t×3",
+      "reason": "Confere, sob a trava, se a chave da baixa já foi usada por outro ator da mesma organização. Conferido e autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/provider-connections/provider-store.ts\tProviderStore.authorize\ttx.user\tuser.findFirst\tusers\tPARAMETRO(tx)\t×1",
+      "reason": "Autorização extraída de run para authorize, com os mesmos filtros de organização e usuário. Conferido e autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/provider-connections/provider-store.ts\tProviderStore.authorize\ttx.userPermissionGrant\tuserPermissionGrant.findFirst\tuser_permission_grants\tPARAMETRO(tx)\t×1",
+      "reason": "Autorização extraída de run para authorize, com os mesmos filtros de organização e usuário. Conferido e autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/reports/report.process.repository.ts\t-.readRemovalScopeOptions\ttx\tRAW-SQL($queryRaw)\tbranches\tPARAMETRO(tx)\t×1",
+      "reason": "Opções dos filtros UOP e tipo de veículo das remoções, recortadas pelos pátios da pessoa, dentro da leitura da organização. Conferido e autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/reports/report.process.repository.ts\t-.readRemovalScopeOptions\ttx\tRAW-SQL($queryRaw)\tvehicle_types\tPARAMETRO(tx)\t×1",
+      "reason": "Opções dos filtros UOP e tipo de veículo das remoções, recortadas pelos pátios da pessoa, dentro da leitura da organização. Conferido e autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/core-saas/middleware/persistent-rbac-context.middleware.ts\tnew RoleRepository(tx)\tPARAMETRO(tx)\t×1",
+      "reason": "Leitura de permissões extraída para resolveInTransaction: mesmos filtros, organização fixada na transação; o comando de acessos iniciais reusa o próprio snapshot só de leitura. Conferido e autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/core-saas/middleware/persistent-rbac-context.middleware.ts\tnew UserPermissionGrantRepository(tx)\tPARAMETRO(tx)\t×1",
+      "reason": "Leitura de permissões extraída para resolveInTransaction: mesmos filtros, organização fixada na transação; o comando de acessos iniciais reusa o próprio snapshot só de leitura. Conferido e autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/core-saas/middleware/persistent-rbac-context.middleware.ts\tnew UserRoleRepository(tx)\tPARAMETRO(tx)\t×1",
+      "reason": "Leitura de permissões extraída para resolveInTransaction: mesmos filtros, organização fixada na transação; o comando de acessos iniciais reusa o próprio snapshot só de leitura. Conferido e autorizado em 28/12."
+    }
+  ]
+}

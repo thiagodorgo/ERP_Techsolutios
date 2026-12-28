@@ -165,6 +165,17 @@ if (!connectionString) {
     await service.createLegalRestriction(b.manager, pB, { type: "RENAJUD", reason: "Renajud da B", origin: "MANUAL", valid_from: past });
     await service.createLegalRestriction(c.manager, pC, { type: "JUDICIAL_CASE", reason: "Caso judicial da C", origin: "MANUAL", valid_from: past });
 
+    const eligible = await service.list(a.manager, { yard_id: a.yardId, limit: 1 });
+    const status = eligible.items[0]!.status;
+    const queue = await service.list(a.manager, { status, yard_id: a.yardId, queue_totals: true, limit: 1, offset: 4 });
+    assert.equal(queue.total, 4);
+    assert.deepEqual(queue.items, []);
+    assert.deepEqual(queue.queueTotals, [{
+      status, total: 4, withRestriction: 1,
+      byYard: [{ yardId: a.yardId, count: 4 }],
+      byAuthority: [{ originAuthority: "Autoridade de teste", count: 4 }],
+    }]);
+
     const anyA = await service.list(a.manager, { restriction_type: "ANY", limit: 50 });
     assert.deepEqual(anyA.items.map((item) => item.id).sort(), [p1, p2].sort(), "só P1 e P2 qualificam na organização A");
     assert.equal(anyA.total, 2, "total calculado DEPOIS do filtro");

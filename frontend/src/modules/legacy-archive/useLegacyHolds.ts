@@ -3,10 +3,13 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useAuth } from "../../providers/AuthProvider";
 import { useTenantContext } from "../../providers/TenantProvider";
 import { listLegacyImportIssues } from "./legacy-archive.service";
-import { emptyLegacyHoldsData, type LegacyArchiveApiContext, type LegacyHoldsData } from "./legacy-archive.types";
+import { emptyLegacyHoldsData, type LegacyArchiveApiContext, type LegacyHoldsData, type LegacyHoldsFilter } from "./legacy-archive.types";
 
 // B-LEG-M14-08 — área de espera (fila de decisão humana). GET /legacy-import/issues (tenant-scoped; read + tela).
-export function useLegacyHolds() {
+// B-GRV-CARGA-EXCLUIDOS F5 — o filtro do cartão de motivo é NO SERVIDOR: `filter.issueCode` vira `issue_code` na
+// query e a resposta traz a lista E o `summary` do mesmo recorte. A dependência é o valor primitivo (nunca a
+// identidade do objeto) para que renderizações seguidas não repitam a leitura.
+export function useLegacyHolds(filter: LegacyHoldsFilter = {}) {
   const { session } = useAuth();
   const { activeContext } = useTenantContext();
   const context = useMemo<LegacyArchiveApiContext>(
@@ -22,13 +25,14 @@ export function useLegacyHolds() {
 
   const [data, setData] = useState<LegacyHoldsData>(() => emptyLegacyHoldsData("mock"));
   const [loading, setLoading] = useState(false);
+  const issueCode = filter.issueCode;
 
   const refresh = useCallback(async (background = false) => {
     if (!context.tenantId) return;
     if (!background) setLoading(true);
-    setData(await listLegacyImportIssues(context));
+    setData(await listLegacyImportIssues(context, issueCode ? { issueCode } : {}));
     setLoading(false);
-  }, [context]);
+  }, [context, issueCode]);
 
   useEffect(() => {
     void refresh();

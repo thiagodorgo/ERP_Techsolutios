@@ -188,7 +188,7 @@ test("T-15 Processos: A, B e C pelo menu real mostram as mesmas linhas e as mesm
       await press(tableRow(first.container, "proc-1"));
     }
     assert.deepEqual(seen.A.rows, ["proc-1", "proc-2"]);
-    assert.deepEqual(seen.A.actions, ["Abrir ficha do processo", "Mover vaga", "Corrigir dados"]);
+    assert.deepEqual(seen.A.actions, ["Abrir ficha do processo", "Mover vaga", "Corrigir dados", "Imprimir QR Code"]);
     assert.deepEqual(seen.B, seen.A, "B: mesmas linhas e ações da A");
     assert.deepEqual(seen.C, seen.A, "C: mesmas linhas e ações da A");
     // Fica guardada para este usuário: reabrir a tela abre na C (última escolha).
@@ -221,7 +221,7 @@ test("T-15 Ficha: A, B e C pelo menu real mostram o mesmo processo e as mesmas a
       seen[letter] = { actions: headerActions(container), plate: all.includes("ABC1D23"), restriction: all.includes("Renajud") };
     }
     // B-LEG-M01-01 (01c): a ficha em custódia ativa passa a oferecer "Registrar saída" a quem tem impound:transition.
-    assert.deepEqual(seen.A, { actions: ["Corrigir dados", "Alocar vaga", "Registrar saída"], plate: true, restriction: true });
+    assert.deepEqual(seen.A, { actions: ["Imprimir QR Code", "Corrigir dados", "Alocar vaga", "Registrar saída"], plate: true, restriction: true });
     assert.deepEqual(seen.B, seen.A, "B: mesmo processo e mesmas ações");
     assert.deepEqual(seen.C, seen.A, "C: mesmo processo e mesmas ações");
   } finally {

@@ -11,7 +11,7 @@ import { Client } from "pg";
 
 import { splitStatements } from "../scripts/migration-transaction-guard.mjs";
 
-const migration = "20270110072200_add_platform_payout_share";
+const migration = "20270110134800_add_platform_payout_share";
 const repo = fileURLToPath(new URL("../", import.meta.url));
 const migrations = path.join(repo, "prisma/migrations");
 const rates = "platform_payout_share_rates";

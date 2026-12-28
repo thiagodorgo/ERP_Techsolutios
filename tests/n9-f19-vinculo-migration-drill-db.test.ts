@@ -59,6 +59,36 @@ test("T-1 drill: rollback restaura legado, avanço instala índices, FKs e polí
       conname: "fiscal_charge_service_links_tenant_" + name + "_fkey",
       definition: `FOREIGN KEY (tenant_id, ${column}) REFERENCES ${table}(tenant_id, id) ON UPDATE CASCADE ON DELETE RESTRICT`,
     })));
+    // Exercita cada FK composta com referência de outra organização e referência inexistente.
+    const foreignTenant = randomUUID();
+    const yard = randomUUID();
+    const catalog = randomUUID();
+    const foreignYard = randomUUID();
+    const foreignCatalog = randomUUID();
+    const foreignClassification = randomUUID();
+    await db.query("SELECT set_config('app.current_tenant_id', $1, false)", [tenant]);
+    await db.query("INSERT INTO yards VALUES ($1,$2),($3,$4)", [tenant, yard, foreignTenant, foreignYard]);
+    await db.query("INSERT INTO service_catalog VALUES ($1,$2),($3,$4)", [tenant, catalog, foreignTenant, foreignCatalog]);
+    await db.query("INSERT INTO fiscal_service_classifications (tenant_id,id,service_code,status) VALUES ($1,$2,'EXTERNO','ACTIVE')", [foreignTenant, foreignClassification]);
+    const insertLink = (yardId: string, catalogId: string, classificationId: string) => db.query(
+      "INSERT INTO fiscal_charge_service_links (tenant_id,yard_id,kind,service_catalog_id,classification_id) VALUES ($1,$2,'DAILY',$3,$4)",
+      [tenant, yardId, catalogId, classificationId],
+    );
+    for (const [foreignId, constraint, column] of [
+      [foreignYard, "fiscal_charge_service_links_tenant_yard_fkey", "yard"],
+      [foreignCatalog, "fiscal_charge_service_links_tenant_catalog_fkey", "catalog"],
+      [foreignClassification, "fiscal_charge_service_links_tenant_classification_fkey", "classification"],
+    ]) {
+      for (const invalidId of [foreignId, randomUUID()]) {
+        await assert.rejects(insertLink(
+          column === "yard" ? invalidId : yard,
+          column === "catalog" ? invalidId : catalog,
+          column === "classification" ? invalidId : classification,
+        ), { code: "23503", constraint });
+      }
+    }
+    await insertLink(yard, catalog, classification);
+    assert.equal((await db.query("SELECT count(*)::int AS total FROM fiscal_charge_service_links")).rows[0]?.total, 1);
     const predicate = "(tenant_id = (NULLIF(current_setting('app.current_tenant_id'::text, true), ''::text))::uuid)";
     assert.deepEqual((await db.query(`
       SELECT c.relrowsecurity, c.relforcerowsecurity, p.policyname, p.qual, p.with_check
@@ -72,7 +102,7 @@ test("T-1 drill: rollback restaura legado, avanço instala índices, FKs e polí
       { code: "23514", constraint: "fiscal_service_classifications_municipal_evidence_check" });
     await assert.rejects(db.query("UPDATE fiscal_service_classifications SET municipal_source_ref = 'https://example.test'"),
       { code: "23514", constraint: "fiscal_service_classifications_municipal_evidence_check" });
-    assert.equal((await db.query("SELECT count(*)::int AS total FROM fiscal_charge_service_links")).rows[0]?.total, 0);
+    assert.equal((await db.query("SELECT count(*)::int AS total FROM fiscal_charge_service_links")).rows[0]?.total, 1);
   } finally {
     await db.query("RESET search_path");
     await db.query(`DROP SCHEMA IF EXISTS ${schema} CASCADE`);
