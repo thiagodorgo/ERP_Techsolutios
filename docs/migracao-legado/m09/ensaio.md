@@ -8,4 +8,4 @@ A fatia 07c exige duas linhas JSON com `status` igual a `ready` no mesmo head ve
 
 ## Situação da primeira prova
 
-O ensaio curto em memória passou após a restauração do controle de efeito externo. Os recibos de PostgreSQL ainda aguardam a execução no GitHub. O aceite do chamado encerrado exige `live = 0`. Na base preparada, `planLegacyRemovalCalls` encaminha `completed` à projeção e `ensureRemovalCall` pode criar a ordem quando há pátio resolvido. O teste mantém a exigência e registra `M09_COMPLETED_LIVE_TARGET` caso a criação se confirme.
+O ensaio curto em memória passou após a restauração do controle de efeito externo. O projetor arquiva o chamado encerrado e o exclui da projeção de ordem e despacho. O teste do PostgreSQL exige `live = 0` para essa classe e registra `M09_COMPLETED_LIVE_TARGET` se houver alvo vivo na carga descartável. Os dois recibos aguardam a execução no GitHub.

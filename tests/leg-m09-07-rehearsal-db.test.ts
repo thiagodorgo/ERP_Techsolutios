@@ -338,6 +338,7 @@ test("B-LEG-M09-07b · dois ambientes descartáveis no PostgreSQL", async (t) =>
   const clean = await newTenant();
   const interrupted = await newTenant();
   const first = await exercise(clean, false);
+  const firstBeforeSecond = await clean.issueRepository.list(clean.tenantId, { batchId: first.finished.id });
   const second = await exercise(interrupted, true);
   const a = await measure(clean, first);
   const b = await measure(interrupted, second);
@@ -403,6 +404,17 @@ test("B-LEG-M09-07b · dois ambientes descartáveis no PostgreSQL", async (t) =>
       assert.equal(run.decided.resolution_note, "De-para do prestador confirmado");
       assert.equal(run.audit, 1);
     }
+  });
+
+  await t.test("reprocessamento preserva o resultado e as pendências do outro ambiente", async () => {
+    const firstAfterSecond = await clean.issueRepository.list(clean.tenantId, { batchId: first.finished.id });
+    const secondIssues = await interrupted.issueRepository.list(interrupted.tenantId, { batchId: second.finished.id });
+    assert.ok(firstBeforeSecond.length > 0);
+    assert.deepEqual(firstAfterSecond, firstBeforeSecond);
+    assert.deepEqual(await snapshot(clean), first.afterReplay);
+    assert.ok(secondIssues.length > 0);
+    assert.ok(secondIssues.every(({ tenant_id, import_batch_id }) =>
+      tenant_id === interrupted.tenantId && import_batch_id === second.finished.id));
   });
 
   await t.test("reconciliação fecha tabela estado e organização", () => {
