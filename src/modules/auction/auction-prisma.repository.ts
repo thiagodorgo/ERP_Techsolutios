@@ -28,6 +28,8 @@ import type { ProfileScope } from "../jurisdiction/jurisdiction.types.js";
 import {
   assertAuctionRestrictions,
   assertSecondPerson,
+  allowsAuctioneerSale,
+  requireLottedSaleAmount,
   assertSaleChargeContext,
   assertSaleDailiesAccrued,
   auctionDailiesAfterStop,
@@ -127,7 +129,7 @@ import {
   type AttemptRecord,
   type LockedProcessRow,
 } from "./auction-settled-withdrawal-prisma.js";
-import { isBelowMinBid, isPositiveMoney, maskEdictReference } from "./auction.validators.js";
+import { isPositiveMoney, maskEdictReference } from "./auction.validators.js";
 import { PrismaImpoundRepository, vacateAuctionPickupSpots } from "../impound/impound-prisma.repository.js";
 import { assertPhysicalExitAllowedTx } from "../impound/impound-renajud.js";
 import { LEGAL_RESTRICTION_TYPE_LABELS } from "../impound/impound.dto.js";
@@ -809,8 +811,6 @@ export class PrismaAuctionRepository extends PrismaAuctionSettledWithdrawal impl
     return { attempt: sale, created: false, status: locked.status as ImpoundStatus };
   }
 
-  // ARREMATE (LOTTED→AUCTIONED): idempotente por round_number (partial-unique). Re-verifica sob FOR UPDATE (winner +
-  // sold>=min_bid + nota) + INSERT SOLD (winner/sold_amount/sale_note_reference) + AUCTION_SOLD; o congelamento ocorre no fechamento.
   async getSaleCalendar(tenantId: string, processId: string, eventId?: string, lockEvent = false): Promise<AuctionSaleCalendar> {
     const charges = new PrismaChargeRepository(this.client);
     const context = await charges.loadAccrualContext(tenantId, processId);
@@ -851,6 +851,7 @@ export class PrismaAuctionRepository extends PrismaAuctionSettledWithdrawal impl
     await reverseAuctionDailies(charges, input, pending);
   }
 
+  // Revalida a condução sob a trava do processo e grava um único arremate por rodada.
   async recordSaleAtomic(
     input: AuctionSaleWriteInput, _accrue?: AuctionSaleAccrual, checkAccrual = assertSaleDailiesAccrued,
   ): Promise<RecordSaleResult> {
@@ -860,13 +861,14 @@ export class PrismaAuctionRepository extends PrismaAuctionSettledWithdrawal impl
       throw new AuctionError(404, "AUCTION_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
     }
     if (input.eventId) await this.assertActiveEventLotTx(input.tenantId, input.eventId, input.processId);
+    const edict = await this.readEdictForRound(input.tenantId, input.processId, input.roundNumber);
+    const auctioneerSale = allowsAuctioneerSale(edict, input.allowExternalSale, input.eventId);
     const existingRows = await this.readAttemptForRound(input.tenantId, input.processId, input.roundNumber);
     if (existingRows.length > 0) {
       const existing = mapAttempt(existingRows[0]);
       if (existing.outcome === "SOLD") {
         assertSameSale(existing, await this.listAttempts(input.tenantId, input.processId), input);
         if (input.auctionOn !== undefined && input.auctionOn !== existing.auctionedOn) {
-          const edict = await this.readEdictForRound(input.tenantId, input.processId, input.roundNumber);
           const calendar = await this.getSaleCalendar(input.tenantId, input.processId, input.eventId ?? edict?.eventId, true);
           assertSameRecordedAuctionDay(existing.auctionedOn, requireAuctionOn(calendar, input.auctionOn, input.acceptAuctionDate, input.occurredAt));
         }
@@ -882,31 +884,10 @@ export class PrismaAuctionRepository extends PrismaAuctionSettledWithdrawal impl
     if (locked.status !== input.expectedFrom) {
       throw new AuctionError(409, "AUCTION_CONFLICT", "concurrent_custody_append", "The custody process changed concurrently; retry.");
     }
-    if (!input.winnerRef) {
-      throw new AuctionError(409, "AUCTION_GUARD_FAILED", "sale_winner_missing", "The sale requires the winning bidder reference (winner_ref).");
-    }
-    // CRÍTICO-1: a rodada vendida TEM de ser a LOTADA (status===LOTTED) E CONSERVED E edital completo — lido sob o lock
-    // (autoritativo; a reserva vem do edital DESSA rodada, nunca do input). Barra vender rodada≠lotada/SCRAP/incompleta.
-    const edict = await this.readEdictForRound(input.tenantId, input.processId, input.roundNumber);
-    if (edict?.status !== "LOTTED") {
-      throw new AuctionError(409, "AUCTION_GUARD_FAILED", "sale_round_not_lotted", "Only the currently lotted round can be sold.");
-    }
-    if (edict.classification !== "CONSERVED") {
-      throw new AuctionError(409, "AUCTION_GUARD_FAILED", "sale_round_not_conserved", "The sold round must be CONSERVED (art. §§16-18).");
-    }
-    if (!isEdictComplete(edict)) {
-      throw new AuctionError(409, "AUCTION_GUARD_FAILED", "sale_round_edict_incomplete", "The sold round edict must be complete (reference + published_at + business_days >= 15).");
-    }
-    const soldAmount = input.soldAmount;
-    if (soldAmount === undefined || isBelowMinBid(soldAmount, edict.minBidAmount)) {
-      throw new AuctionError(409, "AUCTION_GUARD_FAILED", "sale_below_min_bid", "The sold amount must be at least the minimum bid of the lotted round (art. 328).");
-    }
-    if (!input.saleNoteReference) {
-      throw new AuctionError(409, "AUCTION_GUARD_FAILED", "sale_note_missing", "The sale requires the auction note reference (art. 34).");
-    }
+    const soldAmount = requireLottedSaleAmount(edict, input, auctioneerSale);
     if (input.checkLegalRestrictions) await this.assertProcessAuctionRestrictions(input);
     await this.lockYardTimezoneTx(input.tenantId, input.processId);
-    const calendar = await this.getSaleCalendar(input.tenantId, input.processId, input.eventId ?? edict.eventId, true);
+    const calendar = await this.getSaleCalendar(input.tenantId, input.processId, input.eventId ?? edict?.eventId, true);
     const auctionedOn = requireAuctionOn(calendar, input.auctionOn, input.acceptAuctionDate, input.occurredAt);
     const saleStopAt = checkedSaleStop(input, auctionedOn, calendar.timezone);
     await this.thawLegacyFreezeAtomic(input.tenantId, input.processId, "LOTTED");
@@ -2733,7 +2714,7 @@ type EdictRecord = {
   readonly updated_at: Date;
 };
 
-function mapEdict(record: EdictRecord): AuctionEdict & { conduct: string } {
+function mapEdict(record: EdictRecord): AuctionEdict {
   return {
     conduct: record.conduct,
     id: record.id,

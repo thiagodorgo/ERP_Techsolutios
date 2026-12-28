@@ -577,6 +577,93 @@ if (!connectionString) {
     return ctx;
   }
 
+  test("CL-06 DB: a condução da rodada delimita a dispensa e preserva a venda atômica", async () => {
+    async function seedRound(conduct: "AUCTIONEER" | "INTERNAL", tariff = true) {
+      const ctx = await seed(`l5-${conduct}`, { status: "LOTTED", enteredAt: ago(5), tariff });
+      await withTenantRls(client, ctx.tenantId, (tx) => tx.auctionEdict.create({
+        data: { tenant_id: ctx.tenantId, process_id: ctx.processId, round_number: 1, status: "LOTTED", conduct },
+      }));
+      return ctx;
+    }
+
+    const service = await createDefaultAuctionService();
+    const auctionOn = localDateStr(ago(1), "America/Sao_Paulo");
+    const body = { round_number: 1, auction_on: auctionOn, sold_amount: "100.00" };
+    const external = await seedRound("AUCTIONEER");
+    const internal = await seedRound("INTERNAL");
+    const withoutTariff = await seedRound("AUCTIONEER", false);
+    // Simula um congelamento antigo que a venda chega a desfazer antes de fechar as diárias.
+    await withTenantRls(client, withoutTariff.tenantId, (tx) => tx.impoundProcess.update({
+      where: { id: withoutTariff.processId, tenant_id: withoutTariff.tenantId },
+      data: { frozen_at: new Date(withoutTariff.enteredAt.getTime() + 2 * MS_PER_DAY) },
+    }));
+    const capture = async (ctx: Ctx) => ({
+      process: await row(ctx), attempts: await attempts(ctx), events: await events(ctx),
+      daily: await dailyCount(ctx), suspensions: await suspensions(ctx),
+    });
+
+    const beforeExternal = await capture(external);
+    await assert.rejects(service.recordSale(actor(external), external.processId, body), { reason: "auction_external_sale_disabled" });
+    assert.deepEqual(await capture(external), beforeExternal);
+
+    const beforeInternal = await capture(internal);
+    assert.equal(await outcome(() => auctionRepo.recordSaleAtomic({
+      tenantId: internal.tenantId, processId: internal.processId, expectedFrom: "LOTTED", roundNumber: 1,
+      occurredAt: new Date(), auctionOn, soldAmount: "100.00", allowExternalSale: true,
+    })), "409 sale_winner_missing");
+    assert.deepEqual(await capture(internal), beforeInternal);
+
+    const beforeWithoutTariff = await capture(withoutTariff);
+    await assert.rejects(
+      service.recordSale(actor(withoutTariff), withoutTariff.processId, body, undefined, { allowExternalSale: true }),
+      { reason: "auction_daily_charges_unpostable" },
+    );
+    assert.deepEqual(await capture(withoutTariff), beforeWithoutTariff);
+
+    const result = await service.recordSale(actor(external), external.processId, body, undefined, { allowExternalSale: true });
+    assert.equal(result.status, "AUCTIONED");
+    assert.equal(Number(result.attempt.soldAmount), 100);
+    assert.equal(result.attempt.winnerRef, undefined);
+    assert.equal(result.attempt.saleNoteReference, undefined);
+    const daily = await dailyCount(external);
+    assert.ok(daily > 0);
+    assert.equal(Number(result.attempt.debtSnapshotAmount), 150 + 40 * daily);
+    assert.ok((await row(external)).frozen_at);
+    assert.equal((await events(external)).at(-1)?.type, "AUCTION_SOLD");
+    assert.equal(await chainValid(external), true);
+  });
+  test("CL-06 DB G1: venda interna valida piso e reserva na rota e no Prisma", async () => {
+    for (const [label, reserve, rejectedAmount] of [["piso", "90.00", "99.99"], ["reserva", "150.00", "149.99"]] as const) {
+      const ctx = await seed(`l5-min-${label}`, { status: "LOTTED", enteredAt: ago(5) });
+      await withTenantRls(client, ctx.tenantId, (tx) => tx.auctionEdict.create({
+        data: {
+          tenant_id: ctx.tenantId, process_id: ctx.processId, round_number: 1, status: "LOTTED", conduct: "INTERNAL",
+          classification: "CONSERVED", appraisal_amount: "300.00", min_bid_amount: reserve, edict_reference: "EDITAL-1",
+          published_at: ago(30), business_days: 15,
+        },
+      }));
+      const capture = async () => ({
+        process: await row(ctx), attempts: await attempts(ctx), events: await events(ctx),
+        daily: await dailyCount(ctx), suspensions: await suspensions(ctx), edicts: await edicts(ctx),
+      });
+      const before = await capture();
+      const body = { ...saleBody(rejectedAmount, 1), auction_on: localDateStr(ago(1), "America/Sao_Paulo") };
+      assert.equal(res(await http(ctx, "POST", "/sale", body)), "409 sale_below_min_bid");
+      assert.deepEqual(await capture(), before);
+      assert.equal(await outcome(() => auctionRepo.recordSaleAtomic({
+        tenantId: ctx.tenantId, processId: ctx.processId, expectedFrom: "LOTTED",
+        roundNumber: 1, occurredAt: new Date(), auctionOn: body.auction_on, soldAmount: rejectedAmount,
+        winnerRef: body.winner_ref, saleNoteReference: body.sale_note_reference,
+      })), "409 sale_below_min_bid");
+      assert.deepEqual(await capture(), before);
+
+      if (reserve === "90.00") {
+        assert.equal(res(await http(ctx, "POST", "/sale", { ...body, sold_amount: "100.00" })), "201");
+        assert.deepEqual(await attempts(ctx), ["1:SOLD:100.00"]);
+      }
+    }
+  });
+
   async function sellCloseDistribute(ctx: Ctx, amount: string, round: number) {
     const auction = await createDefaultAuctionService();
     const venda = await outcome(() => auction.recordSale(actor(ctx), ctx.processId, saleBody(amount, round)));
