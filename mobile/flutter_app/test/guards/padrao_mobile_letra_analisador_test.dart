@@ -26,6 +26,7 @@ void exemplo() {
         (8, 'L1'),
         (9, 'L1'),
         (10, 'L1'),
+        (10, 'L3'),
         (11, 'L1'),
         (12, 'L1'),
       ]);
@@ -54,6 +55,42 @@ class Exemplo {
       (5, 'L2'),
       (8, 'L2'),
       (9, 'L2'),
+    ]);
+  });
+
+  test('nenhuma letra abaixo de 12 sp', () {
+    final ocorrencias = analisarLetra('''
+const miudo = 11.5;
+void exemplo(bool grande) {
+  f(fontSize: 11.9);
+  f(fontSize: grande ? 16 : 11);
+  f(fontSize: miudo);
+  f(fontSize: 12);
+  f(fontSize: PsLetra.corpo);
+  // f(fontSize: 1);
+}
+''');
+    expect(ocorrencias.where((o) => o.categoria == 'L3').map((o) => o.linha), [
+      3,
+      4,
+      5,
+    ]);
+  });
+
+  test('ninguém trava a escala de letra do aparelho', () {
+    final ocorrencias = analisarLetra('''
+void exemplo(context) {
+  f(textScaler: TextScaler.noScaling);
+  f(textScaleFactor: 1.0);
+  f(textScaler: TextScaler.linear(1.0));
+  f(textScaler: MediaQuery.textScalerOf(context));
+  // f(textScaler: TextScaler.noScaling);
+}
+''');
+    expect(ocorrencias.where((o) => o.categoria == 'L4').map((o) => o.linha), [
+      2,
+      3,
+      4,
     ]);
   });
 }
