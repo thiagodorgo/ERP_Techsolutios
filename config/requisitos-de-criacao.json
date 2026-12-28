@@ -1442,6 +1442,32 @@
     }
   },
   "internos": {
+    "receptionDocumentConfirmation": {
+      "classe": "INTERNO",
+      "exige": ["processId", "paper", "version"],
+      "conferidoEm": {
+        "arquivo": "src/modules/impound/impound.service.ts",
+        "funcao": "confirmReceptionDocuments"
+      },
+      "tela": null,
+      "teste": "tests/b-app-ponta-f6-documentos-recepcao-db.test.ts",
+      "rotas": ["POST /api/v1/impound-processes/:processId/reception-documents/confirm"],
+      "falta": null,
+      "motivo": "Confere documentos de um processo existente em recepção, sob o alcance do ator e com a versão esperada da conferência."
+    },
+    "fieldVehicleQrRead": {
+      "classe": "INTERNO",
+      "exige": ["code"],
+      "conferidoEm": {
+        "arquivo": "src/modules/work-orders/work-order-field-qr.ts",
+        "funcao": "createFieldVehicleQrHandler"
+      },
+      "tela": null,
+      "teste": "tests/b-patio-etiqueta-qr-field-db.test.ts",
+      "rotas": ["POST /api/v1/work-orders/field-vehicle/resolve-qr"],
+      "falta": null,
+      "motivo": "Lê a projeção do veículo em uma OS já atribuída ao técnico da sessão, após validar o código da etiqueta."
+    },
     "auction_sale_winners": {
       "classe": "INTERNO",
       "exige": ["tenant_id", "sale_id", "name", "document_type", "document_number", "recorded_by"],

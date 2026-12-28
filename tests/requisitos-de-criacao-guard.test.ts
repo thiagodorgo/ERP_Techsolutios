@@ -139,7 +139,7 @@ test("T-01 scripts: INSERT em SQL e create em script entram no censo e a porta i
 });
 
 const AMOSTRA_NAO_COBRADA: Record<string, string[]> = {
-  tenant: ["admin_name", "admin_email"],
+  thirdPartyVehicleIdentity: ["plate"],
   yardSpot: ["vehicle_class"],
   operatorProfile: ["full_name", "phone"],
 };
@@ -151,6 +151,21 @@ test("T-01 amostra: critérios ainda não cobrados são identificados com falta 
     assert.deepEqual(entrada.naoCobrados, campos, `${modelo}: divergências medidas`);
     assert.ok(entrada.falta?.bloco?.trim(), `${modelo}: falta fatia`);
     assert.ok(entrada.falta?.nota?.trim(), `${modelo}: falta explicação`);
+  }
+});
+
+test("T-01 F13: organização, leiloeiro e signatário têm critérios cobrados", () => {
+  const { cadastros } = lerRegistro();
+  const comprovados = {
+    tenant: ["admin_name", "admin_email"],
+    officialAuctioneer: ["branch_id", "registration_number"],
+    officialSignatory: ["authority_unit_id"],
+  };
+  for (const [modelo, exige] of Object.entries(comprovados)) {
+    assert.deepEqual(cadastros[modelo].exige, exige, modelo);
+    assert.equal(cadastros[modelo].naoCobrados, undefined, modelo);
+    assert.equal(cadastros[modelo].falta, undefined, modelo);
+    assert.ok(cadastros[modelo].teste, modelo);
   }
 });
 
