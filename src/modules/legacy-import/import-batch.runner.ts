@@ -16,6 +16,7 @@ import type {
   LegacyImportLeaseIdentity,
   LegacyM01ProjectionCounters,
   LegacyImportRepository,
+  LegacyImportYardSelectionCheckpoint,
   LegacyM02InspectionCounters,
 } from "./legacy-import.types.js";
 import { LEGACY_IMPORT_HEARTBEAT_SECONDS, startLegacyImportLeaseHeartbeat } from "./legacy-import-lease.js";
@@ -33,6 +34,8 @@ import { transformLegacyRow, type LegacySourceRow } from "./legacy-row.transform
 import type { LegacyGeographyCounters, LegacyGeographyProjection } from "./importers/geographic.js";
 import { assertM01ExcludedSignals } from "./importers/m01-projection.js";
 import { assertAndClaimLegacyImportBranch } from "./legacy-import-branch-binding.js";
+import type { LegacyImportRunInput } from "./legacy-import-run-input.js";
+import { prepareLegacyImportYardWork } from "./legacy-import-yard-input.js";
 
 export type LegacyImportTableInput = {
   readonly name: string;
@@ -128,21 +131,19 @@ export class LegacyImportBatchRunner {
     private readonly readCutoverDate: () => string | undefined = () => undefined,
   ) {}
 
-  async run(input: RunLegacyImportInput): Promise<LegacyImportBatch> {
+  async run(input: RunLegacyImportInput, selection: Pick<LegacyImportRunInput, "tables"> = {}): Promise<LegacyImportBatch> {
     assertAuthorizedTenant(input.tenantId);
-    if (input.existingBatchId) {
-      const existing = await this.requireBatch(input.tenantId, input.existingBatchId);
-      if ((existing.target_yard_legacy_id ?? null) !== (input.targetYardLegacyId ?? null)) {
-        throw new Error("legacy_import_checkpoint_identity_mismatch:target_yard_legacy_id");
-      }
-      if (existing.source_organization_map_version !== (input.sourceOrganizationMapVersion ?? null)) {
-        throw new Error("legacy_import_checkpoint_identity_mismatch:source_organization_map_version");
-      }
-    }
-    const safeInput = screenLegacyImportInput(input, LEGACY_CARD_POLICY);
+    const existing = input.existingBatchId ? await this.requireBatch(input.tenantId, input.existingBatchId) : null;
+    if (existing) assertResumeIdentity(existing, input);
+
+    const work = input.targetYardLegacyId == null
+      ? null
+      : prepareLegacyImportYardWork(input, input.targetYardLegacyId, selection.tables, existing);
+    if (!work && selection.tables !== undefined) throw new Error("legacy_import_yard_target_required");
+    const safeInput = screenLegacyImportInput(work?.input ?? input, LEGACY_CARD_POLICY);
     const presentationTables = safeInput.tables.filter(table => table.name === LEGACY_M05_PRESENTATION_SOURCE_TABLE);
     if (presentationTables.length > 1) throw new Error("legacy_m05_presentation_source_mismatch");
-    assertManifest(safeInput.columns, safeInput.tables, safeInput.manifest);
+    if (!work) assertManifest(safeInput.columns, safeInput.tables, safeInput.manifest);
     assertGeographicProjectionChannel(safeInput);
     if (safeInput.m03Projection && !this.repository.projectM03Archive) throw new Error("legacy_m03_archive_target_missing");
     const m03 = prepareM03(safeInput);
@@ -164,16 +165,17 @@ export class LegacyImportBatchRunner {
 
     let batch: LegacyImportBatch;
     let lease: LegacyImportLeaseIdentity | undefined;
+    const createInput = work ? { ...safeInput, yardSelection: work.checkpoint } : safeInput;
     if (safeInput.existingBatchId) {
       lease = await this.acquireLeaseForBatch(safeInput.tenantId, safeInput.existingBatchId);
       // Releia o checkpoint após a lease: outra execução pode ter avançado desde a conferência da identidade.
       batch = await this.requireBatch(safeInput.tenantId, safeInput.existingBatchId);
     } else if (this.repository.createBatchAndAcquireLease) {
-      const acquired = await this.repository.createBatchAndAcquireLease(safeInput.tenantId, safeInput);
+      const acquired = await this.repository.createBatchAndAcquireLease(safeInput.tenantId, createInput);
       batch = acquired.batch;
       lease = acquired.lease;
     } else {
-      batch = await this.repository.createBatch(safeInput.tenantId, safeInput);
+      batch = await this.repository.createBatch(safeInput.tenantId, createInput);
       lease = await this.acquireLeaseForBatch(safeInput.tenantId, batch.id);
     }
 
@@ -367,6 +369,7 @@ export class LegacyImportBatchRunner {
       const nextCheckpoint: {
         nextTableIndex: number;
         complete: boolean;
+        yardSelection?: LegacyImportYardSelectionCheckpoint;
         m01?: LegacyM01ProjectionCounters;
         m03?: M03ArchiveCheckpoint;
         m02?: Record<string, number>;
@@ -375,6 +378,7 @@ export class LegacyImportBatchRunner {
         departments?: LegacyDepartmentProjectionCounters;
       } = {
         ...checkpointData,
+        ...(work && { yardSelection: work.checkpoint }),
         nextTableIndex: safeInput.tables.length,
         complete: true,
       };
@@ -711,6 +715,21 @@ function checkpointIndex(value: unknown): number {
   if (typeof value !== "object" || value === null || !("nextTableIndex" in value)) return 0;
   const next = (value as { nextTableIndex?: unknown }).nextTableIndex;
   return Number.isInteger(next) && Number(next) >= 0 ? Number(next) : 0;
+}
+
+function assertResumeIdentity(batch: LegacyImportBatch, input: RunLegacyImportInput): void {
+  const fields = {
+    target_yard_legacy_id: input.targetYardLegacyId ?? null,
+    source_organization_map_version: input.sourceOrganizationMapVersion ?? null,
+    source_snapshot: input.sourceSnapshot,
+    extractor_version: input.extractorVersion,
+    transformer_version: input.transformerVersion,
+    dictionary_version: input.dictionaryVersion,
+    scope: input.scope,
+  } as const;
+  for (const field of Object.keys(fields) as (keyof typeof fields)[]) {
+    if (batch[field] !== fields[field]) throw new Error(`legacy_import_checkpoint_identity_mismatch:${field}`);
+  }
 }
 
 function departmentCheckpointOf(value: unknown): LegacyDepartmentProjectionCounters | null {

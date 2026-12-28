@@ -45,9 +45,17 @@ export type LegacyImportLeaseIdentity = {
   readonly generation: bigint;
 };
 
+export type LegacyImportYardSelectionCheckpoint = {
+  readonly sourceSystem: string;
+  readonly organizationMapDigest: string;
+  readonly tables: readonly string[];
+};
+
 export type CreateLegacyImportBatchInput = LegacyImportBatchIdentity & {
   /** `patios.pa_id` do recorte. Ausente ou nulo identifica um lote sem recorte. */
   readonly targetYardLegacyId?: string | null;
+  /** Ordem efetiva do recorte, gravada junto com a identidade antes de processar tabelas. */
+  readonly yardSelection?: LegacyImportYardSelectionCheckpoint;
   readonly operatorId?: string | null;
   readonly actorUserId?: string | null;
   /** Versão aprovada do de-para empresa antiga → filial (D-M02-7). */
