@@ -226,6 +226,9 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
         );
         return;
       }
+      await ref
+          .read(telemetryRetryGateProvider)
+          .reset(session.user.tenantId, session.user.sub);
       state = AsyncValue.data(
         AuthState(status: AuthStatus.authenticated, session: session),
       );
@@ -258,6 +261,9 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
         challengeToken: challenge.token,
         code: code,
       );
+      await ref
+          .read(telemetryRetryGateProvider)
+          .reset(session.user.tenantId, session.user.sub);
       state = AsyncValue.data(
         AuthState(status: AuthStatus.authenticated, session: session),
       );
