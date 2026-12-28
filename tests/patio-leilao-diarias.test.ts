@@ -1,3 +1,4 @@
+import { auctionSaleFixture } from "./helpers/auction-sale-calendar-fixture.js";
 import { endOfLocalDay, localDateStr } from "../src/modules/charging/charge.accrual.js";
 import { recipientForStart } from "./helpers/release-recipient-start.js";
 import assert from "node:assert/strict";
@@ -84,6 +85,7 @@ type Who = { tenantId: string; userId: string; roles: string[]; permissions: str
 type ScenarioOptions = {
   days?: number;
   extraMs?: number;
+  enteredAt?: Date;
   tariff?: boolean;
   cap?: DailyCap;
   status?: "ACTIVE_CUSTODY" | "AUCTION_ELIGIBLE";
@@ -208,7 +210,7 @@ async function scenario(options: ScenarioOptions = {}): Promise<Ctx> {
   const tenantId = randomUUID();
   const impound = getMemoryImpoundRepositoryForTests();
   const profileId = randomUUID();
-  const enteredAt = new Date(Date.now() - (options.days ?? 90) * MS_PER_DAY - (options.extraMs ?? 2 * HOUR));
+  const enteredAt = options.enteredAt ?? new Date(Date.now() - (options.days ?? 90) * MS_PER_DAY - (options.extraMs ?? 2 * HOUR));
   const opened = await impound.openFromRemovalAtomic({
     tenantId,
     serviceOrderId: randomUUID(),
@@ -313,8 +315,8 @@ async function lotViaService(ctx: Ctx, auction: AuctionService, minBid = "5000.0
   await auction.lotForAuction(actor, ctx.processId, { round_number: 1 });
 }
 
-function saleBody(amount = "8000.00", round = 1) {
-  return { round_number: round, auction_on: localDateStr(new Date(), "America/Sao_Paulo"), winner_ref: `Arrematante ${round}`, sold_amount: amount, sale_note_reference: `NOTA-${round}` };
+function saleBody(amount = "8000.00", round = 1, auctionOn = localDateStr(new Date(), "America/Sao_Paulo")) {
+  return { round_number: round, auction_on: auctionOn, winner_ref: `Arrematante ${round}`, sold_amount: amount, sale_note_reference: `NOTA-${round}` };
 }
 
 // Leilão pelo REPOSITÓRIO (sem os portões do serviço), para semear o estado de partida que o caso precisa.
@@ -435,10 +437,11 @@ type WithdrawCapable = { withdrawSettled: (actor: Who, processId: string, body: 
 // ─────────────────────────────────────────────── L: arremate, reciclagem, liquidação ───────────────────────────────────────────────
 
 test("L1 · arremate sem diária lançada: o recordSale lança as 90 e congela no arremate; o encerramento reusa o congelamento; liquidação credita 3750.00 / 4250.00", async () => {
-  const ctx = await scenario({ status: "AUCTION_ELIGIBLE" });
+  const { enteredAt, auctionOn } = auctionSaleFixture(90);
+  const ctx = await scenario({ status: "AUCTION_ELIGIBLE", enteredAt });
   const auction = createMemoryAuctionService();
   await lotViaService(ctx, auction);
-  await auction.recordSale(who(ctx), ctx.processId, saleBody());
+  await auction.recordSale(who(ctx), ctx.processId, saleBody(undefined, undefined, auctionOn));
   const afterSale = { linhas: (await lines(ctx)).length, diarias: await dailyCount(ctx), congelado: (await processOf(ctx)).frozenAt !== undefined };
   assert.deepEqual(afterSale, { linhas: 91, diarias: 90, congelado: true }, "L1: o recordSale congela a dívida no instante do arremate");
   await auction.closeAuction(closer(ctx), ctx.processId, { round_number: 1, payment_confirmed: true });
@@ -533,13 +536,14 @@ test("L7 · teto de 30 diárias com 90 dias de pátio: lança exatamente 30; cr�
 });
 
 test("L9 · recordSale repetido na mesma rodada: a 2ª devolve created=false e a contagem de diárias fica igual (90)", async () => {
-  const ctx = await scenario({ status: "AUCTION_ELIGIBLE" });
+  const { enteredAt, auctionOn } = auctionSaleFixture(90);
+  const ctx = await scenario({ status: "AUCTION_ELIGIBLE", enteredAt });
   const auction = createMemoryAuctionService();
   await lotViaService(ctx, auction);
   assert.deepEqual(await suspensionsOf(ctx), []);
-  const first = await auction.recordSale(who(ctx), ctx.processId, saleBody());
+  const first = await auction.recordSale(who(ctx), ctx.processId, saleBody(undefined, undefined, auctionOn));
   const afterFirst = await dailyCount(ctx);
-  const second = await auction.recordSale(who(ctx), ctx.processId, saleBody());
+  const second = await auction.recordSale(who(ctx), ctx.processId, saleBody(undefined, undefined, auctionOn));
   assert.deepEqual(
     { primeira: first.created, segunda: second.created, diariasDepoisDa1a: afterFirst, diariasDepoisDa2a: await dailyCount(ctx) },
     { primeira: true, segunda: false, diariasDepoisDa1a: 90, diariasDepoisDa2a: 90 },
@@ -1055,15 +1059,16 @@ async function backdateToAuction(ctx: Ctx, prepAt: Date, lotAt?: Date): Promise<
 }
 
 test("S1 · preparo e lote contam até a venda, 95 diárias e crédito 3950.00", async () => {
-  const ctx = await scenario({ status: "AUCTION_ELIGIBLE", days: 95 });
+  const { enteredAt, auctionOn, asOf } = auctionSaleFixture(95);
+  const ctx = await scenario({ status: "AUCTION_ELIGIBLE", enteredAt });
   const charge = createMemoryChargeService();
-  await charge.accrueProcess(ctx.tenantId, ctx.processId, new Date(Date.now() - 5 * MS_PER_DAY), ctx.userId);
-  const prepAt = new Date(Date.now() - 5 * MS_PER_DAY);
-  await backdateToAuction(ctx, prepAt, new Date(Date.now() - 3 * MS_PER_DAY));
-  const sweep = await charge.accrueProcess(ctx.tenantId, ctx.processId, new Date(), ctx.userId);
+  await charge.accrueProcess(ctx.tenantId, ctx.processId, new Date(enteredAt.getTime() + 90 * MS_PER_DAY), ctx.userId);
+  const prepAt = new Date(enteredAt.getTime() + 90 * MS_PER_DAY);
+  await backdateToAuction(ctx, prepAt, new Date(enteredAt.getTime() + 92 * MS_PER_DAY));
+  const sweep = await charge.accrueProcess(ctx.tenantId, ctx.processId, asOf, ctx.userId);
   const afterSweep = { lancadas: sweep.accrued, diarias: await dailyCount(ctx) };
   const auction = createMemoryAuctionService();
-  await auction.recordSale(who(ctx), ctx.processId, saleBody());
+  await auction.recordSale(who(ctx), ctx.processId, saleBody(undefined, undefined, auctionOn));
   const afterSale = { diarias: await dailyCount(ctx), congelado: (await processOf(ctx)).frozenAt !== undefined };
   await auction.closeAuction(closer(ctx), ctx.processId, { round_number: 1, payment_confirmed: true });
   const periodos = (await suspensionsOf(ctx)).map((suspensao) => ({ from: suspensao.from.getTime(), to: suspensao.to?.getTime() }));
@@ -1075,16 +1080,17 @@ test("S1 · preparo e lote contam até a venda, 95 diárias e crédito 3950.00",
 });
 
 test("S5 · inadimplência preserva só a pausa do arremate, 95 diárias", async () => {
-  const ctx = await scenario({ status: "AUCTION_ELIGIBLE", days: 95 });
+  const { enteredAt, auctionOn, asOf } = auctionSaleFixture(95);
+  const ctx = await scenario({ status: "AUCTION_ELIGIBLE", enteredAt });
   const charge = createMemoryChargeService();
-  await charge.accrueProcess(ctx.tenantId, ctx.processId, new Date(Date.now() - 5 * MS_PER_DAY), ctx.userId);
-  const prepAt = new Date(Date.now() - 5 * MS_PER_DAY);
-  await backdateToAuction(ctx, prepAt, new Date(Date.now() - 3 * MS_PER_DAY));
+  await charge.accrueProcess(ctx.tenantId, ctx.processId, new Date(enteredAt.getTime() + 90 * MS_PER_DAY), ctx.userId);
+  const prepAt = new Date(enteredAt.getTime() + 90 * MS_PER_DAY);
+  await backdateToAuction(ctx, prepAt, new Date(enteredAt.getTime() + 92 * MS_PER_DAY));
   const auction = createMemoryAuctionService();
-  await auction.recordSale(who(ctx), ctx.processId, saleBody());
+  await auction.recordSale(who(ctx), ctx.processId, saleBody(undefined, undefined, auctionOn));
   const frozenAtSale = (await processOf(ctx)).frozenAt;
   await auction.defaultAuction(who(ctx), ctx.processId, { round_number: 2 });
-  const sweep = await charge.accrueProcess(ctx.tenantId, ctx.processId, new Date(), ctx.userId);
+  const sweep = await charge.accrueProcess(ctx.tenantId, ctx.processId, asOf, ctx.userId);
   const periodos = await suspensionsOf(ctx);
   assert.deepEqual(
     { lancadas: sweep.accrued, diarias: await dailyCount(ctx), congelado: (await processOf(ctx)).frozenAt !== undefined, periodos: periodos.map((suspensao) => ({ from: suspensao.from.getTime(), aberto: suspensao.to === undefined })) },

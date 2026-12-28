@@ -1,4 +1,4 @@
-import { localDateStr } from "../src/modules/charging/charge.accrual.js";
+import { auctionSaleFixture } from "./helpers/auction-sale-calendar-fixture.js";
 import "dotenv/config";
 
 import assert from "node:assert/strict";
@@ -131,16 +131,15 @@ async function bootstrap(connection: string) {
   return { client, auction: new RlsPrismaAuctionRepository(client) };
 }
 
-// B-LEG-M03-CONFERENCIA-PERIODO: a venda relê o livro sob a trava. Entrada há 2 h = nenhuma diária devida, então a base é zero
-// e o livro vazio está em dia (só arranjo; nenhuma asserção muda).
-function saleInstant(ctx: { enteredAt: Date }) {
-  const occurredAt = new Date();
-  return { occurredAt, auctionOn: localDateStr(occurredAt, "America/Sao_Paulo"), chargeBasis: { expectedDailyCount: 0, enteredAt: ctx.enteredAt, frozenAt: occurredAt }, debtSnapshotAmount: "0.00", debtSnapshotAt: occurredAt };
+// A entrada no dia do leilão mantém o livro em dia com zero períodos completos.
+function saleInstant({ enteredAt, auctionOn, asOf: occurredAt }: ReturnType<typeof auctionSaleFixture>) {
+  return { occurredAt, auctionOn, chargeBasis: { expectedDailyCount: 0, enteredAt, frozenAt: occurredAt }, debtSnapshotAmount: "0.00", debtSnapshotAt: occurredAt };
 }
 
 async function seedProcess(client: BootstrapClient, suffix: string, status: string) {
   const { withTenantRls } = await import("../src/database/rls.js");
   const tenant = await client.tenant.create({ data: { name: `Sale Conc ${suffix}`, slug: `sale-conc-${suffix}` } });
+  const calendar = auctionSaleFixture(0);
   const custodyHash = "a".repeat(64);
   const custodyPrev = "b".repeat(64);
   const seeded = await withTenantRls(client, tenant.id, async (tx) => {
@@ -149,7 +148,7 @@ async function seedProcess(client: BootstrapClient, suffix: string, status: stri
     `;
     const [proc] = await tx.$queryRaw<Array<{ id: string; entered_at: Date }>>`
       INSERT INTO impound_processes (tenant_id, profile_id, origin_authority, vehicle_unidentified, unidentified_reason, status, entered_at, frozen_at, custody_seq_head, custody_hash_head)
-      VALUES (${tenant.id}::uuid, ${profile.id}::uuid, 'Autoridade', true, 'Placa adulterada', ${status}, now() - interval '2 hours', NULL, 1, ${custodyHash})
+      VALUES (${tenant.id}::uuid, ${profile.id}::uuid, 'Autoridade', true, 'Placa adulterada', ${status}, ${calendar.enteredAt}, NULL, 1, ${custodyHash})
       RETURNING id, entered_at
     `;
     await tx.$queryRaw`
@@ -158,7 +157,7 @@ async function seedProcess(client: BootstrapClient, suffix: string, status: stri
     `;
     return { profileId: profile.id, processId: proc.id, enteredAt: proc.entered_at };
   });
-  return { tenantId: tenant.id, ...seeded };
+  return { tenantId: tenant.id, ...calendar, ...seeded };
 }
 
 // Edital CONSERVED COMPLETO (ref + published_at + business_days>=15) + avaliação/min_bid SIGILOSOS (art. 28), já
