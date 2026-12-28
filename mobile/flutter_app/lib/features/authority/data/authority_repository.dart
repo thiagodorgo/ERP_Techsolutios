@@ -1,5 +1,6 @@
 import 'package:dio/dio.dart';
 
+import '../../../core/network/api_error.dart';
 import '../../../core/network/http_client.dart';
 import '../domain/authority_removal.dart';
 import '../domain/authority_session.dart';
@@ -135,6 +136,8 @@ class AuthorityRepository {
         throw const AuthoritySendError(AuthoritySendFailure.transient);
       }
     } on DioException catch (error) {
+      final apiError = mapDioError(error);
+      if (apiError is ApiSessionChangedError) throw apiError;
       throw mapAuthorityRemovalError(error);
     }
   }

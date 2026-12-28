@@ -3,6 +3,7 @@ import { findMobileStageReceipt, withMobileStageReceipt, type MobileStageReceipt
 
 import { setTenantRlsContext, withTenantRls } from "../../database/rls.js";
 import { workOrderAssignRepositoryForTx } from "../work-orders/work-order-scope.js";
+import { isUniqueViolationOf } from "../inventory/inventory-prisma.repository.js";
 import { deriveTowKmOnCompletion } from "../work-orders/work-order-prisma.repository.js";
 import { isWorkOrderUuid } from "../work-orders/work-order.validators.js";
 import { workOrderYardReadWhere } from "../work-orders/work-order-yard-scope.js";
@@ -38,6 +39,15 @@ import {
 } from "./field-dispatch.repository.js";
 
 type PrismaExecutor = PrismaClient | Prisma.TransactionClient;
+
+const ACTIVE_DISPATCH_INDEX = {
+  name: "field_dispatches_one_active_per_work_order",
+  columns: ["tenant_id", "work_order_id"],
+};
+const DISPATCH_IDEMPOTENCY_INDEX = {
+  name: "field_dispatches_tenant_id_created_by_idempotency_key_key",
+  columns: ["tenant_id", "created_by", "idempotency_key"],
+};
 
 // B-O6R-09 (P1/P4 do plano v2; Emenda 4, P5/P6) — a TRANSAÇÃO-MÃE. O despacho, o seu evento e a atribuição da OS são
 // gravados numa transação só: o gancho (`beforeCommit`) recebe o escopo da mãe e atribui a OS pela MESMA `tx`
@@ -112,8 +122,12 @@ export class PrismaFieldDispatchRepository implements FieldDispatchRepository {
 
       return mapFieldDispatchRecord(dispatch);
     } catch (error) {
-      // Com chave, a única unicidade alcançável é a dela: o `id` é gerado pelo banco e os outros índices não são únicos.
-      if (idempotencyKey !== undefined && isUniqueViolation(error)) throw new FieldDispatchIdempotencyKeyTakenError();
+      if (isUniqueViolationOf(error, ACTIVE_DISPATCH_INDEX)) {
+        throw new FieldDispatchError(409, "FIELD_DISPATCH_CONFLICT", "active_dispatch_exists", "This work order already has an active dispatch.");
+      }
+      if (idempotencyKey !== undefined && isUniqueViolationOf(error, DISPATCH_IDEMPOTENCY_INDEX)) {
+        throw new FieldDispatchIdempotencyKeyTakenError();
+      }
       throw error;
     }
   }
@@ -595,26 +609,6 @@ function mapFieldDispatchEventRecord(record: {
     metadata: isRecord(record.metadata) ? record.metadata : {},
     createdAt: record.created_at,
   };
-}
-
-// Violação de índice único pelo CÓDIGO (P2002 do Prisma ou 23505 do Postgres), nunca pela mensagem. Com o driver
-// adapter, o SQLSTATE pode estar só em `cause`/`meta.driverAdapterError` (medido em
-// `checklist-applicability-prisma.repository.ts`), por isso a varredura em profundidade.
-function isUniqueViolation(error: unknown): boolean {
-  const codes: string[] = [];
-  const collect = (candidate: unknown, depth: number): void => {
-    if (depth > 4 || typeof candidate !== "object" || candidate === null) return;
-    const record = candidate as Record<string, unknown>;
-    for (const key of ["code", "originalCode"]) {
-      const value = record[key];
-      if (typeof value === "string") codes.push(value);
-    }
-    collect(record.cause, depth + 1);
-    collect(record.meta, depth + 1);
-    collect(record.driverAdapterError, depth + 1);
-  };
-  collect(error, 0);
-  return codes.some((code) => code === "P2002" || code === "23505");
 }
 
 function originalCreateRequest(event: FieldDispatchEvent): FieldDispatchCreateRequest | undefined {

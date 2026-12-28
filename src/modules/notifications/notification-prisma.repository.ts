@@ -23,7 +23,11 @@ export class PrismaNotificationRepository implements NotificationRepository {
 
   async create(input: CreateNotificationInput): Promise<Notification> {
     if (input.idempotencyKey) {
-      const existing = await this.client.notification.findUnique({
+      // ON CONFLICT DO NOTHING keeps the transaction usable if another delivery inserts this key first.
+      const [created] = await this.createManyIfAbsent([input]);
+      if (created) return created;
+
+      const existing = await this.client.notification.findUniqueOrThrow({
         where: {
           tenant_id_recipient_user_id_idempotency_key: {
             tenant_id: input.tenantId,
@@ -33,7 +37,7 @@ export class PrismaNotificationRepository implements NotificationRepository {
         },
       });
 
-      if (existing) return mapNotificationRecord(existing);
+      return mapNotificationRecord(existing);
     }
 
     const notification = await this.client.notification.create({

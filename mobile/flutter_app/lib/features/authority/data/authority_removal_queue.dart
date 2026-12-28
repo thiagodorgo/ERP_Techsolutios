@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:uuid/uuid.dart';
 
+import '../../../core/network/api_error.dart';
 import '../../../core/sync/sync_models.dart';
 import '../domain/authority_removal.dart';
 import 'authority_removal_store.dart';
@@ -86,8 +87,8 @@ class AuthorityRemovalQueue {
     ]);
   });
 
-  /// Envia as pendentes de [owner]. [stillOwner] é conferido antes de cada
-  /// envio. Devolve o motivo da parada, ou `null` se foi até o fim.
+  /// Envia as pendentes de [owner] enquanto [stillOwner] confirma a sessão.
+  /// Devolve o motivo da falha, ou `null` se concluir ou a sessão mudar.
   Future<AuthoritySendFailure?> drain(
     String owner, {
     required bool Function() stillOwner,
@@ -99,7 +100,10 @@ class AuthorityRemovalQueue {
         if (!stillOwner()) return null;
         try {
           await send(action.payload);
+        } on ApiSessionChangedError {
+          return null;
         } on AuthoritySendError catch (error) {
+          if (!stillOwner()) return null;
           if (error.failure == AuthoritySendFailure.rejected) {
             await _replace(
               action.copyWith(
