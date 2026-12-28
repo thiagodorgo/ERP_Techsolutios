@@ -88,7 +88,7 @@ export function EstornarQuitacaoDialog({
   const sending = phase === "sending";
   const asks = phase !== "form" && sent.current ? sent.current.asked : place === "released"; // FROZEN_WHILE_UNANSWERED
   const chosen = asks ? location : null;
-  const { spots, reload: reloadSpots } = useFreeSpots(context, yardId, chosen === "IN_YARD");
+  const { spots, reload: reloadSpots } = useFreeSpots(context, processId, receipt.id, yardId, chosen === "IN_YARD");
   const spot = spots.status === "ready" ? spots.items.find((item) => item.id === spotId) : undefined;
   const missing = {
     reason: [...reason.trim()].length < REASON_MIN, // REASON_REQUIRED
@@ -103,7 +103,7 @@ export function EstornarQuitacaoDialog({
     if (phase !== "unknown" || !sent.current) {
       sent.current = {
         asked: asks,
-        spotCode: spot && chosen === "IN_YARD" ? spot.code : null,
+        spotCode: spot && chosen === "IN_YARD" ? spot.label : null,
         body: {
           client_action_id: clientActionId,
           reason: reason.trim(),
@@ -230,7 +230,7 @@ export function EstornarQuitacaoDialog({
                 <li>A saída do veículo continua registrada, e nenhuma diária nova é cobrada.</li>
               ) : chosen === "IN_YARD" ? (
                 <>
-                  <li>{`O veículo volta a constar no pátio${spot ? `, na vaga ${spot.code}` : ""}.`}</li>
+                  <li>{`O veículo volta a constar no pátio${spot ? `, na vaga ${spot.label}` : ""}.`}</li>
                   <li>As diárias voltam a contar, inclusive as dos dias depois da saída.</li>
                   <li>Para sair de novo, ele precisa de nova liberação e nova quitação.</li>
                 </>

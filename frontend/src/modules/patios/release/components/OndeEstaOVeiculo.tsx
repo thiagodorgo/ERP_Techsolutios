@@ -2,8 +2,7 @@ import { useEffect, useRef, useState, type CSSProperties } from "react";
 
 import { Alert, Button, Select } from "../../../../components/ui";
 import { ApiError } from "../../../../services/api/client";
-import { getYardOccupancy } from "../../yards/yards.service";
-import type { YardSpotItem } from "../../yards/yards.types";
+import { listSettlementReversalSpots, type SettlementReversalSpot } from "../release.service";
 import type { ReleaseApiContext, ReversalVehicleLocation } from "../release.types";
 
 // B-LEG-M03-08c — quitação errada descoberta depois da saída: quem estorna diz onde o veículo está (decisão do dono de
@@ -20,10 +19,16 @@ const touchable: CSSProperties = { minHeight: 44 };
 
 export type FreeSpots =
   | { readonly status: "idle" | "loading" | "error" | "forbidden" | "no_yard" }
-  | { readonly status: "ready"; readonly items: readonly YardSpotItem[] };
+  | { readonly status: "ready"; readonly items: readonly SettlementReversalSpot[] };
 
 /** As vagas livres do pátio, lidas só quando a escolha precisa delas. */
-export function useFreeSpots(context: ReleaseApiContext, yardId: string | null, wanted: boolean): { readonly spots: FreeSpots; readonly reload: () => void } {
+export function useFreeSpots(
+  context: ReleaseApiContext,
+  processId: string,
+  receiptId: string,
+  yardId: string | null,
+  wanted: boolean,
+): { readonly spots: FreeSpots; readonly reload: () => void } {
   const [spots, setSpots] = useState<FreeSpots>({ status: "idle" });
   const [round, setRound] = useState(0);
   // O contexto da tela pode nascer de novo a cada desenho; ele não é motivo para ler de novo.
@@ -34,9 +39,9 @@ export function useFreeSpots(context: ReleaseApiContext, yardId: string | null, 
     if (!yardId) return setSpots({ status: "no_yard" });
     let current = true;
     setSpots({ status: "loading" });
-    getYardOccupancy(contextRef.current, yardId).then(
-      (occupancy) => {
-        if (current) setSpots({ status: "ready", items: occupancy.items.filter((spot) => spot.status === "FREE") }); // FREE_SPOTS_ONLY
+    listSettlementReversalSpots(contextRef.current, processId, receiptId).then(
+      (items) => {
+        if (current) setSpots({ status: "ready", items });
       },
       (error: unknown) => {
         if (current) setSpots({ status: error instanceof ApiError && (error.status === 401 || error.status === 403) ? "forbidden" : "error" });
@@ -45,7 +50,7 @@ export function useFreeSpots(context: ReleaseApiContext, yardId: string | null, 
     return () => {
       current = false;
     };
-  }, [round, wanted, yardId]);
+  }, [processId, receiptId, round, wanted, yardId]);
   return { spots, reload: () => setRound((value) => value + 1) };
 }
 
@@ -102,7 +107,7 @@ export function OndeEstaOVeiculo({
             <Select label="Vaga em que o veículo está *" value={spotId} style={touchable} disabled={disabled || items.length === 0} required aria-invalid={missingSpot} onChange={(event) => onSpot(event.target.value)}>
               <option value="">{spots.status === "ready" ? "Selecione a vaga…" : "Carregando vagas…"}</option>
               {items.map((spot) => (
-                <option key={spot.id} value={spot.id}>{`${spot.code} · ${spot.vehicleClassLabel}${spot.covered ? " · Coberta" : ""}`}</option>
+                <option key={spot.id} value={spot.id}>{spot.label}</option>
               ))}
             </Select>
           )}

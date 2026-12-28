@@ -343,6 +343,25 @@ export async function getSettlementReceipt(context: ReleaseApiContext, processId
   }
 }
 
+export type SettlementReversalSpot = { readonly id: string; readonly label: string };
+
+export async function listSettlementReversalSpots(
+  context: ReleaseApiContext,
+  processId: string,
+  receiptId: string,
+): Promise<readonly SettlementReversalSpot[]> {
+  if (isMockMode()) return [];
+  const response = await apiRequest<{ readonly data: readonly SettlementReversalSpot[] }>(
+    `${receiptPath(processId, receiptId)}/reverse/spots`,
+    context,
+  );
+  if (!Array.isArray(response?.data) ||
+      response.data.some((spot) => typeof spot?.id !== "string" || typeof spot.label !== "string")) {
+    throw new Error("invalid_settlement_reversal_spots");
+  }
+  return response.data;
+}
+
 // B-LEG-M03-08c — POST …/reverse (`charging:reverse_settlement` + `screen:impound_settlement`). Repetir o mesmo corpo é
 // seguro: o servidor devolve o estorno já gravado.
 export async function reverseSettlement(context: ReleaseApiContext, processId: string, receiptId: string, body: SettlementReversalBody): Promise<SettlementReversal> {

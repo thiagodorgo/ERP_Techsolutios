@@ -74,7 +74,12 @@ function serve(options: Partial<Server> = {}): Server {
     if (/\/settlement-receipt\/[^/]+$/.test(path)) return server.receiptStatus === 200 ? json(200, { data: server.receipt }) : refuse(server.receiptStatus, "x");
     if (path.endsWith("/legacy-billed-period")) return json(200, { data: { applies: false, status: "not_applicable", checkedAt: null, legacyBilledThrough: null } });
     if (path.endsWith("/release")) return json(200, { data: RELEASE, checks: [] });
-    if (path === "/yards/yard-1/occupancy") return server.spotsStatus === 200 ? json(200, { data: { summary: { total: 4, free: 2, occupied: 1, blocked: 1 }, items: server.spots } }) : refuse(server.spotsStatus, "x");
+    if (path === "/yards/yard-1/occupancy") return refuse(403, "permission_required");
+    if (path === `/impound-processes/${PID}/settlement-receipt/${RID}/reverse/spots`) {
+      return server.spotsStatus === 200
+        ? json(200, { data: server.spots.filter(({ status }) => status === "FREE").map(({ id, code }) => ({ id, label: code })) })
+        : refuse(server.spotsStatus, "x");
+    }
     if (path.endsWith("/parties") || path.endsWith("/insights")) return json(200, { data: [] });
     return refuse(404, "not_found");
   }) as typeof fetch;
@@ -307,7 +312,7 @@ test("T-10 recusas em portugues, distintas e sem codigo; a ja estornada rele o r
 // ── Decisão do dono de 22/12: quitação errada descoberta depois da saída. Quem estorna diz onde o veículo está. ──
 const OUTSIDE = "OUTSIDE";
 const IN_YARD = "IN_YARD";
-const YARD_CALL = "GET /yards/yard-1/occupancy";
+const YARD_CALL = `GET /impound-processes/${PID}/settlement-receipt/${RID}/reverse/spots`;
 const WHY = "Quitação lançada no veículo errado.";
 const radios = () => elements(dialog()!, (el) => el.localName === "input" && propsOf(el).type === "radio");
 const radio = (value: string) => radios().find((el) => propsOf(el).value === value)!;
@@ -377,10 +382,11 @@ test("08c local: ja foi embora envia OUTSIDE sem vaga e o resultado diz que a sa
 
 test("08c local: ainda no patio pede a vaga livre do patio do processo e envia IN_YARD com ela", async () => {
   const server = serve();
-  const view = await open({ status: "RELEASED", statusOnReread: "ACTIVE_CUSTODY" });
+  const view = await open({ status: "RELEASED", statusOnReread: "ACTIVE_CUSTODY", role: "legacy_yard_supervisor" });
   await startReversal(WHY);
   await choose(IN_YARD);
   assert.equal(count(server, YARD_CALL), 1);
+  assert.equal(count(server, "GET /yards/yard-1/occupancy"), 0);
   const options = elements(spotField()!, (el) => el.localName === "option").map((el) => propsOf(el).value);
   assert.deepEqual(options, ["", SPOT_A, SPOT_B], "só vaga livre");
   await send();
@@ -489,6 +495,7 @@ test("08c local: vagas sem acesso, com falha, vazias ou processo sem patio", asy
   await startReversal(WHY);
   await choose(IN_YARD);
   assert.match(said(), /Este processo está sem pátio/);
+  assert.equal(count(server, YARD_CALL), 0);
   assert.equal(server.calls.some((call) => call.includes("/occupancy")), false);
   await view.unmount();
 });
