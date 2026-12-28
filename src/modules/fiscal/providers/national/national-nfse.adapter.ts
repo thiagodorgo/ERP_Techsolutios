@@ -25,7 +25,9 @@ export type NationalNfseQueryResult =
   | { readonly kind: "unknown"; readonly code: typeof NATIONAL_ERROR_CODE_UNKNOWN };
 
 type IssueConfirmation = Confirmation & { readonly dpsId?: string };
-type IssueUnknown = { readonly kind: "unknown"; readonly reason?: "reconciliation_required" };
+type IssueUnknown =
+  | { readonly kind: "unknown"; readonly reason?: undefined; readonly ruleCode?: never }
+  | { readonly kind: "unknown"; readonly reason: "reconciliation_required"; readonly ruleCode?: string };
 
 export type NationalNfseIssueResult =
   | Confirmation
@@ -58,7 +60,7 @@ export class NationalNfseAdapter {
       if (response.kind === "unknown" || !response.body.trim()) return UNKNOWN;
 
       const result = this.envelope.decode(response, dps);
-      if (result.kind === "unknown") return result.reason ? { ...UNKNOWN, reason: result.reason } : UNKNOWN;
+      if (result.kind === "unknown") return { ...result, code: NATIONAL_ERROR_CODE_UNKNOWN };
       if (result.kind === "rejected") return REJECTED;
       if (response.status < 200 || response.status >= 300) return UNKNOWN;
 

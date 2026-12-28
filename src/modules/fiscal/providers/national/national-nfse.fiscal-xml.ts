@@ -77,6 +77,16 @@ function invalidXml(): never {
   throw new Error("DANFSE_XML_INVALID");
 }
 
+export class NationalIssueCorrelationError extends Error {
+  constructor(readonly ruleCode: string) {
+    super("NATIONAL_ISSUE_CORRELATION_FAILED");
+  }
+}
+
+function assertIssueRule(ruleCode: string, satisfied: boolean): void {
+  if (!satisfied) throw new NationalIssueCorrelationError(ruleCode);
+}
+
 const XML_ENTITIES = new Map([
   ["amp", "&"], ["lt", "<"], ["gt", ">"], ["quot", '"'], ["apos", "'"],
 ]);
@@ -313,13 +323,14 @@ function assertSignatureContent(signature: XmlElement): void {
   for (const reference of references) requiredText(reference, "DigestValue", XML_SIGNATURE_NAMESPACE);
 }
 
-function assertNfseIdentity(nfse: XmlElement, id: string, accessKey: string): void {
+function assertNfseIdentity(nfse: XmlElement, id: string, accessKey: string, issuing: boolean): void {
   const identity = NFSE_ID.exec(id);
   const number = fiscalText(nfse, "nNFSe");
   const status = fiscalText(nfse, "cStat");
-  if (id !== "NFS" + accessKey || identity?.[0] !== id ||
-      !number || !/^[1-9][0-9]{0,12}$/.test(number) || number.padStart(13, "0") !== identity[1] ||
-      !status || !AUTHORIZED_STATUS.has(status)) return invalidXml();
+  if (id !== "NFS" + accessKey || identity?.[0] !== id || !status || !AUTHORIZED_STATUS.has(status)) return invalidXml();
+  const matchesNumber = !!number && /^[1-9][0-9]{0,12}$/.test(number) && number.padStart(13, "0") === identity[1];
+  if (issuing) assertIssueRule("E1263", matchesNumber);
+  else if (!matchesNumber) return invalidXml();
 }
 
 function assertExpectedIssuer(issuer: XmlElement, dps: XmlElement, originalIssuer: NationalQueryIssuer): void {
@@ -373,6 +384,30 @@ function sameDpsContent(sent: XmlElement, returned: XmlElement): boolean {
   // Em elementos com filhos, apenas a indentação XML pode variar. Folhas conservam o texto integral.
   if (/[^ \t\r\n]/.test(sent.text) || /[^ \t\r\n]/.test(returned.text)) return false;
   return sent.children.every((node, index) => sameDpsContent(node, returned.children[index]));
+}
+
+function assertIssueDpsContent(sent: XmlElement, returned: XmlElement): void {
+  const original = requiredChild(sent, "infDPS");
+  const embedded = requiredChild(returned, "infDPS");
+  const document = readIdentification(requiredChild(original, "prest"), ["CNPJ", "CPF"]);
+  const municipality = optionalText(original, "cLocEmi") ?? "";
+  const series = optionalText(original, "serie") ?? "";
+  const number = optionalText(original, "nDPS") ?? "";
+  const identifier = "DPS" + municipality + (document.type === "CPF" ? "1" : "2") +
+    document.value.padStart(14, "0") + series.padStart(5, "0") + number.padStart(15, "0");
+  assertIssueRule("E0004", /^\d{7}$/.test(municipality) && /^\d{1,5}$/.test(series) &&
+    /^\d{1,15}$/.test(number) && original.attributes.get("Id") === identifier);
+  for (const field of ["serie", "nDPS", "cLocEmi"]) {
+    const value = optionalText(original, field);
+    assertIssueRule("E0004", value !== null && value === optionalText(embedded, field));
+  }
+  const competence = optionalText(original, "dCompet");
+  assertIssueRule("E0015", competence !== null && /^\d{4}-\d{2}-\d{2}$/.test(competence) &&
+    competence <= requiredText(original, "dhEmi").slice(0, 10) && competence === optionalText(embedded, "dCompet"));
+  const recipient = child(original, "toma");
+  const returnedRecipient = child(embedded, "toma");
+  assertIssueRule("LEIAUTE-151", !!recipient && !!returnedRecipient && sameDpsContent(recipient, returnedRecipient));
+  if (!sameDpsContent(sent, returned)) return invalidXml();
 }
 
 // Subconjunto correlacionável de TCInfNFSe, TCEmitente, TCEnderecoEmitente e TCValoresNFSe.
@@ -437,13 +472,20 @@ function assertIssueAccessKey(
   const documentFormat = isCpf ? /^\d{11}$/ : /^[0-9A-Z]{14}$/;
   if (!issuedMonth || !/^\d{1,5}$/.test(series) || !/^\d{7}$/.test(municipality) ||
       !documentFormat.test(document.value)) return invalidXml();
-  if (accessKey.slice(0, 7) !== municipality ||
-      accessKey[7] !== requiredText(nfse, "ambGer") ||
-      accessKey[8] !== (isCpf ? "1" : "2") ||
-      accessKey.slice(9, 23) !== document.value.padStart(14, "0") ||
-      accessKey.slice(23, 36) !== requiredText(nfse, "nNFSe").padStart(13, "0") ||
-      accessKey.slice(36, 40) !== issuedMonth[1].slice(2) + issuedMonth[2] ||
-      accessKey.slice(40, 45) !== series.padStart(5, "0")) return invalidXml();
+  assertIssueRule("E1263", accessKey.slice(0, 7) === municipality &&
+    accessKey[7] === requiredText(nfse, "ambGer") &&
+    accessKey[8] === (isCpf ? "1" : "2") &&
+    accessKey.slice(9, 23) === document.value.padStart(14, "0") &&
+    accessKey.slice(36, 40) === issuedMonth[1].slice(2) + issuedMonth[2] &&
+    accessKey.slice(40, 45) === series.padStart(5, "0"));
+  // TSIdNFSe: módulo 11 sobre as 49 posições anteriores, com pesos 2 a 9 da direita
+  // para a esquerda. A representação numérica alfanumérica usa o código ASCII menos 48.
+  let sum = 0;
+  for (let position = 48; position >= 0; position--) {
+    sum += (accessKey.charCodeAt(position) - 48) * (2 + (48 - position) % 8);
+  }
+  const remainder = sum % 11;
+  assertIssueRule("E1263", accessKey[49] === String(remainder < 2 ? 0 : 11 - remainder));
 }
 
 function issueCents(parent: XmlElement | undefined, name: string, format = AMOUNT): bigint | null {
@@ -464,6 +506,14 @@ function assertIssueValues(values: XmlElement, dps: XmlElement): void {
   const trib = child(sentValues, "trib");
   const local = trib && child(trib, "tribMun");
   const federal = trib && child(trib, "tribFed");
+  const taxation = local ? requiredText(local, "tribISSQN") : null;
+  const onlyNet = values.children.every((value) => value.name === "vLiq");
+  assertIssueRule("E1303", taxation === null || taxation === "1" || onlyNet);
+  const regime = requiredChild(requiredChild(dps, "prest"), "regTrib");
+  assertIssueRule("E1302", requiredText(regime, "opSimpNac") !== "2" || onlyNet);
+  assertIssueRule("E1307", requiredText(regime, "regEspTrib") === "0" || onlyNet);
+  assertIssueRule("E1311", !(local && child(local, "exigSusp")) || onlyNet);
+  assertIssueFields(values, ["vBC", "pAliqAplic", "vISSQN", "vTotalRet", "vLiq"], []);
   if (child(sentValues, "vAjusteBC") || (local && child(local, "BM")) ||
       (federal && child(federal, "piscofins"))) return invalidXml();
 
@@ -471,20 +521,19 @@ function assertIssueValues(values: XmlElement, dps: XmlElement): void {
   const rate = issueCents(values, "pAliqAplic", RATE);
   const declaredRate = issueCents(local, "pAliq", RATE);
   const iss = issueCents(values, "vISSQN");
-  if (base !== null && base !== service - unconditional) return invalidXml();
-  if (rate !== null && (rate > 500n || (declaredRate !== null && rate !== declaredRate))) return invalidXml();
+  assertIssueRule("E1295", base === null || base === service - unconditional);
+  assertIssueRule("E1300", rate === null || rate <= 500n);
+  assertIssueRule("LEIAUTE-47", rate === null || declaredRate === null || rate === declaredRate);
   // Alíquota em centésimos de ponto percentual. O resultado fica em centavos, arredondado ao centavo.
-  if (iss !== null && (base === null || rate === null || iss !== (base * rate + 5000n) / 10000n)) {
-    return invalidXml();
-  }
+  assertIssueRule("E1289", iss === null || (base !== null && rate !== null && iss === (base * rate + 5000n) / 10000n));
 
   const retentionType = local ? requiredText(local, "tpRetISSQN") : "1";
-  if (!["1", "2", "3"].includes(retentionType) || (retentionType !== "1" && iss === null)) return invalidXml();
+  assertIssueRule("E1506", ["1", "2", "3"].includes(retentionType) && (retentionType === "1" || iss !== null));
   const retained = (issueCents(federal, "vRetCP") ?? 0n) +
     (issueCents(federal, "vRetIRRF") ?? 0n) + (issueCents(federal, "vRetCSLL") ?? 0n) +
     (retentionType === "1" ? 0n : iss ?? 0n);
-  if ((issueCents(values, "vTotalRet") ?? 0n) !== retained ||
-      issueCents(values, "vLiq") !== service - unconditional - conditional - retained) return invalidXml();
+  assertIssueRule("E1506", (issueCents(values, "vTotalRet") ?? 0n) === retained);
+  assertIssueRule("E1508", issueCents(values, "vLiq") === service - unconditional - conditional - retained);
 }
 
 // Anexo I, RN DPS_NFS-e 1.02, linhas 15–18, para DPS emitida pelo prestador.
@@ -497,17 +546,19 @@ const ISS_AT_PROVISION = new Set([
   "160104", "160201", "171001", "171002", "200201", "200301", "220101",
 ]);
 
-function issueIncidence(dps: XmlElement, serviceCode: string, provision: string | null, issuerMunicipality: string): string {
+function issueIncidence(dps: XmlElement, serviceCode: string, provision: string | null, issuerMunicipality: string) {
   if (serviceCode === "990101") return invalidXml();
-  if (provision === "0000000" && serviceCode !== "200101") return issuerMunicipality;
-  if (ISS_AT_PROVISION.has(serviceCode)) return provision ?? invalidXml();
+  if (provision === "0000000" && serviceCode !== "200101") {
+    return { municipality: issuerMunicipality, ruleCode: "E1313" };
+  }
+  if (ISS_AT_PROVISION.has(serviceCode)) return { municipality: provision, ruleCode: "E1317" };
   if (serviceCode === "170501") {
     // O ERP emite para o próprio tomador (indDest=0). Representação de destinatário distinto exige conciliação.
     if (requiredText(dps, "indDest") !== "0" || child(dps, "dest")) return invalidXml();
     const address = requiredChild(requiredChild(dps, "toma"), "end");
-    return requiredText(requiredChild(address, "endNac"), "cMun");
+    return { municipality: requiredText(requiredChild(address, "endNac"), "cMun"), ruleCode: "E1321" };
   }
-  return issuerMunicipality;
+  return { municipality: issuerMunicipality, ruleCode: "E1325" };
 }
 
 function assertIssueEnvelope(nfse: XmlElement, dps: XmlElement, issuer: XmlElement, accessKey: string): void {
@@ -519,7 +570,6 @@ function assertIssueEnvelope(nfse: XmlElement, dps: XmlElement, issuer: XmlEleme
   const values = requiredChild(nfse, "valores");
   assertIssueFields(issuer, ["CNPJ", "CPF", "IM", "xNome", "xFant", "fone", "email"], ["enderNac"]);
   assertIssueFields(address, ["xLgr", "nro", "xCpl", "xBairro", "cMun", "UF", "CEP"], []);
-  assertIssueFields(values, ["vBC", "pAliqAplic", "vISSQN", "vTotalRet", "vLiq"], []);
 
   const process = optionalText(nfse, "procEmi");
   const processedAt = requiredText(nfse, "dhProc");
@@ -544,9 +594,14 @@ function assertIssueEnvelope(nfse: XmlElement, dps: XmlElement, issuer: XmlEleme
   const trib = child(requiredChild(dps, "valores"), "trib");
   const municipalTax = trib && child(trib, "tribMun");
   const taxation = municipalTax && requiredText(municipalTax, "tribISSQN");
+  if (taxation && !["1", "2", "3", "4"].includes(taxation)) return invalidXml();
+  assertIssueRule("E1301", !taxation || taxation === "1" || (incidence === null && incidenceLocality === null));
+  assertIssueRule("E1305", taxation !== "1" || (incidence !== null && incidenceLocality !== null));
+  if (incidence !== null) {
+    const expected = issueIncidence(dps, requiredText(serviceCode, "cTribNac"), provision, municipality);
+    assertIssueRule(expected.ruleCode, incidence === expected.municipality);
+  }
   if ((incidence === null) !== (incidenceLocality === null) ||
-      (taxation !== undefined && (taxation === "1") !== (incidence !== null)) ||
-      (incidence !== null && incidence !== issueIncidence(dps, requiredText(serviceCode, "cTribNac"), provision, municipality)) ||
       (incidence === municipality && incidenceLocality !== issuerLocality) ||
       (incidence !== null && incidence === provision && incidenceLocality !== serviceLocality) ||
       (optionalText(nfse, "xTribMun") !== null && optionalText(serviceCode, "cTribMun") === null) ||
@@ -584,16 +639,13 @@ export function readNationalFiscalXml(
     const dps = requiredChild(dpsEnvelope, "infDPS");
     const issuer = requiredChild(nfse, "emit");
     if (expectedIdentity) {
-      assertNfseIdentity(nfse, id, expectedIdentity.accessKey);
+      assertNfseIdentity(nfse, id, expectedIdentity.accessKey, "dpsId" in expectedIdentity);
       if ("dpsId" in expectedIdentity) {
         if (expandedAttributes(root).size !== 1 || root.text.trim()) return invalidXml();
         if (dps.attributes.get("Id") !== expectedIdentity.dpsId ||
             readDpsEnvironment(dps) !== expectedIdentity.environment) return invalidXml();
         const sent = unsignedDps(readNationalDpsXmlRoot(expectedIdentity.dpsXml));
-        if (!sameDpsContent(sent, unsignedDps(dpsEnvelope))) return invalidXml();
-        requiredText(dps, "serie");
-        requiredText(dps, "nDPS");
-        requiredChild(dps, "toma");
+        assertIssueDpsContent(sent, unsignedDps(dpsEnvelope));
         assertIssueEnvelope(nfse, requiredChild(sent, "infDPS"), issuer, accessKey);
       } else {
         assertExpectedIssuer(issuer, dps, expectedIdentity.originalIssuer);
@@ -636,7 +688,8 @@ export function readNationalFiscalXml(
       },
     };
     return { xml, fiscal };
-  } catch {
+  } catch (error) {
+    if (error instanceof NationalIssueCorrelationError) throw error;
     // O contrato pode citar atributos recebidos. Só sai o código estável.
     return invalidXml();
   }

@@ -5,7 +5,7 @@ import {
   NATIONAL_MAX_REQUEST_BODY_BYTES,
   assertPayloadWithinLimit,
 } from "./national-nfse.contract.js";
-import { readNationalDpsXmlIdentity, readNationalFiscalXml } from "./national-nfse.fiscal-xml.js";
+import { NationalIssueCorrelationError, readNationalDpsXmlIdentity, readNationalFiscalXml } from "./national-nfse.fiscal-xml.js";
 
 // Anexo I v1.02 de 10/12, aba RN DPS_NFS-e 1.02.
 // Regras pré-emissão para a DPS que chegou ao POST /nfse.
@@ -99,8 +99,8 @@ export const nationalNfseIssueEnvelope: NationalNfseIssueEnvelope = {
       const bytes = gunzipSync(compressed, { maxOutputLength: NATIONAL_MAX_REQUEST_BODY_BYTES });
       const { xml, fiscal } = readNationalFiscalXml(bytes, { accessKey: chaveAcesso, dpsId: idDps, environment, dpsXml: dps.xml });
       return { kind: "confirmed", dpsId: idDps, accessKey: fiscal.accessKey, number: fiscal.number, xml };
-    } catch {
-      return reconcile;
+    } catch (error) {
+      return error instanceof NationalIssueCorrelationError ? { ...reconcile, ruleCode: error.ruleCode } : reconcile;
     }
   },
 
