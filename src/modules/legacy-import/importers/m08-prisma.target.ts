@@ -1,4 +1,4 @@
-import type { Prisma, PrismaClient } from "@prisma/client";
+import type { LegacyImportBatch, Prisma, PrismaClient } from "@prisma/client";
 
 import { withTenantRls } from "../../../database/rls.js";
 import { lockPartyTx } from "../../../database/party-lock.js";
@@ -7,7 +7,12 @@ import {
   applyLegacyM08ProcessLinks, LEGACY_M08_SLICE_SIZE, partitionRowsByOrganization, planLegacyM08ProcessLinkFiches,
   type ApplyLegacyM08ProcessLinksResult, type M08ProjectionTarget, type M08ProjectionTargetTx,
 } from "./m08.import.js";
-import { indexLegacyM08Vehicles, LEGACY_M08_TABLES, type PlannedParty } from "./m08.js";
+import {
+  indexLegacyM08Vehicles, LEGACY_M08_KEY_COLUMNS, LEGACY_M08_TABLES,
+  planLegacyBuyers, planLegacyDocumentParties, planLegacyEntryParties,
+  type LegacyM08Row, type LegacyM08Table, type LegacyM08VehicleIndex, type PlannedHold, type PlannedParty,
+} from "./m08.js";
+import { issueSeverity } from "../contracts/legacy-issue-policy.js";
 import { isLegacyRowDeleted } from "../contracts/legacy-deletion-marks.js";
 import { lockAndAssertLegacyImportLease } from "../legacy-import-lease.js";
 import { assertNoStaleLegacyArchiveVersion } from "../legacy-archive-version-gate.js";
@@ -426,10 +431,20 @@ export async function createPrismaM08PeopleTarget(
             return { id: created.id, created: true };
           },
           async ensureProcessPartyRole(input) {
-            const existing = await tx.processPartyRole.findFirst({ where: { tenant_id: actor.tenantId, process_id: input.processId, party_id: input.partyId, role: input.role, source: "legacy_import" }, select: { id: true } });
+            // Uma pessoa pode ter o mesmo papel no mesmo processo por fichas distintas.
+            // A referência opaca identifica a ficha inclusive quando os retratos são idênticos.
+            const legacyFicheRef = legacyIssueKeyRef("patio_legacy", input.sourceTable, input.sourceKey);
+            const existing = await tx.processPartyRole.findFirst({
+              where: {
+                tenant_id: actor.tenantId, process_id: input.processId, party_id: input.partyId,
+                role: input.role, source: "legacy_import", effective_at: input.effectiveAt,
+                snapshot: { path: ["legacyFicheRef"], equals: legacyFicheRef },
+              },
+              select: { id: true },
+            });
             if (existing) return { id: existing.id, created: false };
             const created = await tx.processPartyRole.create({ data: { tenant_id: actor.tenantId, process_id: input.processId,
-              party_id: input.partyId, role: input.role, snapshot: input.snapshot as Prisma.InputJsonValue,
+              party_id: input.partyId, role: input.role, snapshot: { ...input.snapshot, legacyFicheRef },
               source: "legacy_import", effective_at: input.effectiveAt, created_by: actor.userId } });
             return { id: created.id, created: true };
           },
@@ -495,10 +510,14 @@ async function readM08LinkEvidence(
   input: ProjectLegacyM08PeopleInput & { readonly plan: LegacyM01LinkPlan },
   keys: readonly string[],
 ) {
-  const { actor, importBatchId, sourceSystem, plan } = input;
-  const batchWhere = { tenant_id: actor.tenantId, import_batch_id: importBatchId, source_table: "veiculos" };
+  const { actor, sourceSystem, plan } = input;
+  const snapshotWhere = {
+    tenant_id: actor.tenantId,
+    source_table: "veiculos",
+    import_batch: { is: { tenant_id: actor.tenantId, source_snapshot: plan.sourceSnapshot } },
+  };
   const maps = await tx.legacyRecordMap.findMany({
-    where: { ...batchWhere, source_system: sourceSystem, target_model: "ImpoundProcess", source_key: { in: [...keys] } },
+    where: { ...snapshotWhere, source_system: sourceSystem, target_model: "ImpoundProcess", source_key: { in: [...keys] } },
     select: { source_key: true, target_id: true },
   });
   // Um de-para que aponta para um processo removido entre as passadas não resolve a ficha.
@@ -516,7 +535,7 @@ async function readM08LinkEvidence(
   });
   const persisted = holds.length === 0 ? [] : await tx.legacyImportIssue.findMany({
     where: {
-      ...batchWhere, state: "open",
+      ...snapshotWhere, state: "open",
       OR: holds.map(({ ref, issueCode }) => ({ source_key_ref: ref, issue_code: issueCode })),
     },
     select: { source_key_ref: true, issue_code: true, reason: true },
@@ -525,4 +544,247 @@ async function readM08LinkEvidence(
     persisted.some((issue) => issue.source_key_ref === ref && issue.issue_code === issueCode && issue.reason.split(";").includes(reason)))
     .map(({ key, reason }) => [key, reason]));
   return { openIssues, processIds };
+}
+
+type M08RoleFields = {
+  readonly role: string;
+  readonly prefix: string;
+  readonly documentColumn: string;
+  readonly presenceFlag?: string;
+};
+
+const M08_FICHE_ROLES = {
+  veiculos: [
+    { role: "OWNER", prefix: "ve_prop", documentColumn: "ve_prop_cpfcnpj" },
+    { role: "PAYER", prefix: "ve_pagador", documentColumn: "ve_pagador_cpf" },
+    { role: "DRIVER", prefix: "ve_condutor", documentColumn: "ve_condutor_cpf" },
+    { role: "ATTORNEY", prefix: "ve_proc", documentColumn: "ve_proc_cpfcnpj", presenceFlag: "ve_tem_procurador" },
+  ],
+  veiculos_adicional: [
+    { role: "BUYER", prefix: "vea_comprador", documentColumn: "vea_comprador_cpfcnpj" },
+  ],
+  veiculos_documentos: [
+    { role: "AUCTION_WINNER", prefix: "vd_prop", documentColumn: "vd_prop_cpfcnpj" },
+    { role: "DRIVER", prefix: "ve_condutor", documentColumn: "ve_condutor_cpf" },
+    { role: "RECIPIENT", prefix: "vd_lib", documentColumn: "vd_lib_cpfcnpj" },
+    { role: "ATTORNEY", prefix: "vd_proc", documentColumn: "vd_proc_cpfcnpj", presenceFlag: "vd_tem_procurador" },
+    { role: "REPAIR_SHOP_CONTACT", prefix: "vd_resp", documentColumn: "vd_resp_cpf" },
+  ],
+} as const satisfies Partial<Record<LegacyM08Table, readonly M08RoleFields[]>>;
+
+type M08ProcessFicheTable = keyof typeof M08_FICHE_ROLES;
+
+function hasProcessFicheRoles(table: LegacyM08Table): table is M08ProcessFicheTable {
+  return Object.hasOwn(M08_FICHE_ROLES, table);
+}
+
+const M08_UNCLASSIFIED_ROLE_CODE = "UNKNOWN_CODE";
+const M08_UNCLASSIFIED_ROLE_REASON = "papel_pessoa_nao_classificado_no_legado";
+const M08_NO_VEHICLE_CODE = "ORPHAN_PARENT";
+const M08_NO_VEHICLE_REASON = "sem_veiculo";
+
+function archiveObject(value: Prisma.JsonValue): LegacyM08Row {
+  return value && typeof value === "object" && !Array.isArray(value) ? value : {};
+}
+
+function roleFichePlan(table: M08ProcessFicheTable, row: LegacyM08Row, vehicles: LegacyM08VehicleIndex) {
+  switch (table) {
+    case "veiculos": return planLegacyEntryParties([row]);
+    case "veiculos_adicional": return planLegacyBuyers([row], vehicles);
+    case "veiculos_documentos": return planLegacyDocumentParties([row]);
+  }
+}
+
+function hasPersonReference(row: LegacyM08Row, { prefix, presenceFlag }: M08RoleFields): boolean {
+  if (presenceFlag && row[presenceFlag] === "S") return true;
+  return Object.entries(row).some(([column, value]) => column.startsWith(`${prefix}_`) &&
+    (column === `${prefix}_estrangeiro` ? value === "S" : String(value ?? "").trim() !== ""));
+}
+
+function nominalRoleHolds(holds: readonly PlannedHold[], fields: M08RoleFields): readonly PlannedHold[] {
+  return holds.filter(({ code, column }) =>
+    (fields.role === "BUYER" && code === "NO_EXIT_DATE") ||
+    (column === `${fields.prefix}_nome` &&
+      (code === "PESSOA_SEM_NOME" || code === "PROCURADOR_SEM_DADOS" || code === "CONDUTOR_PAPEL_AMBIGUO")));
+}
+
+function roleEvidenceKey(processId: string, role: string, ficheRef: unknown, effectiveAt: string, displayName: unknown, documentKey: unknown): string {
+  return JSON.stringify([processId, role, ficheRef, effectiveAt, displayName, documentKey ?? null]);
+}
+
+/** Confere o acervo e os destinos do snapshot na transação que grava done, sob a lease. */
+export async function assertPersistedM08RoleCoverage(
+  tx: Prisma.TransactionClient,
+  batch: Pick<LegacyImportBatch, "id" | "tenant_id" | "source_snapshot">,
+  linkPassRan: boolean,
+  actorUserId: string | null | undefined,
+  m01Projected: boolean,
+): Promise<void> {
+  const { id: batchId, tenant_id: tenantId, source_snapshot: sourceSnapshot } = batch;
+  const snapshot = {
+    tenant_id: tenantId,
+    import_batch: { is: { tenant_id: tenantId, source_snapshot: sourceSnapshot } },
+  };
+  const source = { ...snapshot, source_system: "patio_legacy" };
+  const maps = await tx.legacyRecordMap.findMany({
+    where: { ...source, source_table: "veiculos", target_model: "ImpoundProcess" },
+    select: { source_key: true, target_id: true, import_batch_id: true },
+  });
+  // Um lote só de acervo pode compartilhar snapshot com uma virada anterior.
+  if (!linkPassRan && !m01Projected && maps.every((map) => map.import_batch_id !== batchId)) return;
+
+  const processIds = [...new Set(maps.map(({ target_id }) => target_id))];
+  const processes = await tx.impoundProcess.findMany({
+    where: { tenant_id: tenantId, id: { in: processIds } }, select: { id: true },
+  });
+  if (processes.length !== processIds.length) throw new Error("legacy_m08_process_missing");
+  const processesByVehicle = new Map<string, string[]>();
+  for (const { source_key, target_id } of maps) {
+    const targets = processesByVehicle.get(source_key) ?? [];
+    targets.push(target_id);
+    processesByVehicle.set(source_key, targets);
+  }
+
+  const archived = await tx.historicalRecord.findMany({
+    where: {
+      ...source,
+      source_table: { in: [...LEGACY_M08_TABLES] },
+    },
+    select: { source_table: true, source_key: true, payload: true },
+  });
+  const vehicleRows = archived.filter(({ source_table }) => source_table === "veiculos")
+    .map(({ source_key, payload }) => ({ ...archiveObject(payload), ve_id: source_key }));
+  const vehicleKeys = new Set(vehicleRows.map(({ ve_id }) => ve_id));
+  if (maps.some(({ source_key }) => !vehicleKeys.has(source_key))) throw new Error("legacy_m08_role_coverage_missing");
+  const vehicles = indexLegacyM08Vehicles(vehicleRows.filter((row) => !isLegacyRowDeleted("veiculos", row)));
+
+  const roles = await tx.processPartyRole.findMany({
+    where: { tenant_id: tenantId, process_id: { in: processIds }, source: "legacy_import" },
+    select: { process_id: true, role: true, effective_at: true, snapshot: true },
+  });
+  const roleEvidence = new Set(roles.map(({ process_id, role, effective_at, snapshot }) => {
+    const person = archiveObject(snapshot);
+    return roleEvidenceKey(process_id, role, person.legacyFicheRef, effective_at.toISOString(), person.displayName, person.documentKey);
+  }));
+  const readOpenIssueReasons = async () => {
+    const issues = await tx.legacyImportIssue.findMany({
+      where: { ...snapshot, source_table: { in: [...LEGACY_M08_TABLES] }, state: "open" },
+      select: { source_table: true, source_key_ref: true, issue_code: true, reason: true },
+    });
+    return new Set(issues.flatMap(({ source_table, source_key_ref, issue_code, reason }) =>
+      reason.split(";").map((part) => JSON.stringify([source_table, source_key_ref, issue_code, part]))));
+  };
+  const pendingReasons = await readOpenIssueReasons();
+  const reconciliation = new Map(LEGACY_M08_TABLES.map((table) => [
+    table, { total: 0, linked: 0, pending: 0, archivedByReason: new Map<string, number>() },
+  ]));
+  for (const { source_table } of archived) {
+    reconciliation.get(source_table as LegacyM08Table)!.total += 1;
+  }
+  const writtenFiches: { table: LegacyM08Table; reasons: string[] }[] = [];
+
+  for (const { source_table, source_key, payload } of archived) {
+    const table = source_table as LegacyM08Table;
+    const counts = reconciliation.get(table)!;
+    const row: LegacyM08Row = { ...archiveObject(payload), [LEGACY_M08_KEY_COLUMNS[table]]: source_key };
+    const archiveFiche = (reason: string) =>
+      counts.archivedByReason.set(reason, (counts.archivedByReason.get(reason) ?? 0) + 1);
+    if (isLegacyRowDeleted(table, row)) {
+      archiveFiche("excluida_na_origem");
+      continue;
+    }
+
+    const ficheRef = legacyIssueKeyRef("patio_legacy", table, source_key);
+    const issueKey = (code: string, reason: string) => JSON.stringify([table, ficheRef, code, reason]);
+    const ensureFicheIssue = async (
+      code: typeof M08_NO_VEHICLE_CODE | typeof M08_UNCLASSIFIED_ROLE_CODE,
+      policyReason: string,
+      reasons: readonly string[],
+    ) => {
+      if (!linkPassRan) throw new Error("legacy_m08_role_coverage_missing");
+      const missing = reasons.filter((reason) => !pendingReasons.has(issueKey(code, reason)));
+      if (missing.length === 0) {
+        counts.pending += 1;
+        return;
+      }
+      const severity = issueSeverity("m08", code, policyReason);
+      if (severity === "reject") throw new Error("legacy_m08_role_coverage_missing");
+      await upsertLegacyImportIssuePreservingReasons(tx, {
+        tenantId, importBatchId: batchId, actorUserId,
+        issue: { sourceTable: table, sourceKeyRef: ficheRef, issueCode: code, reason: missing.join(";"), severity },
+      });
+      writtenFiches.push({ table, reasons: reasons.map((reason) => issueKey(code, reason)) });
+    };
+
+    // Estas origens alimentam o cadastro, mas o legado não informa qual processo receberia o papel.
+    if (table === "veiculos_apresentar" || table === "veiculos_autorizados") {
+      await ensureFicheIssue(M08_NO_VEHICLE_CODE, M08_NO_VEHICLE_REASON, [M08_NO_VEHICLE_REASON]);
+      continue;
+    }
+    if (!hasProcessFicheRoles(table)) {
+      archiveFiche("tabela_sem_papel_de_processo_no_plano");
+      continue;
+    }
+    const vehicleKey = String(table === "veiculos" ? source_key :
+      table === "veiculos_adicional" ? row.vea_id_veic ?? "" : row.vd_id_veiculo ?? "").trim();
+    // Sem alvo, a pendência ainda pertence à ficha e a cada papel exigido.
+    const targets = processesByVehicle.get(vehicleKey);
+
+    const plan = roleFichePlan(table, row, vehicles);
+    // Uma pendência da própria ficha tem destino mesmo quando nenhum papel pôde ser planejado.
+    const orphan = plan.holds.find(({ code }) => code === M08_NO_VEHICLE_CODE);
+    if (orphan) {
+      const reason = orphan.column ? `${orphan.reason} (${orphan.column})` : orphan.reason;
+      await ensureFicheIssue(M08_NO_VEHICLE_CODE, orphan.reason, [reason]);
+      continue;
+    }
+    const links = plan.parties.flatMap((person) => person.links ?? []);
+    const fields: readonly M08RoleFields[] = M08_FICHE_ROLES[table];
+    const requiredRoles = new Set(links.map(({ role }) => String(role)));
+    for (const roleFields of fields) {
+      const { role } = roleFields;
+      const nominalHolds = nominalRoleHolds(plan.holds, roleFields);
+      if (hasPersonReference(row, roleFields) || (role === "BUYER" && nominalHolds.length > 0)) {
+        requiredRoles.add(role);
+      }
+    }
+    if (requiredRoles.size === 0) {
+      archiveFiche("sem_papel_exigido_na_ficha");
+      continue;
+    }
+    if (!linkPassRan) throw new Error("legacy_m08_role_coverage_missing");
+
+    const hasIssue = ({ code, reason, column }: PlannedHold) =>
+      pendingReasons.has(issueKey(code, column ? `${reason} (${column})` : reason));
+
+    const unclassifiedReasons: string[] = [];
+    let allRolesLinked = true;
+    for (const role of requiredRoles) {
+      const plannedLinks = links.filter((link) => link.role === role);
+      const roleFields = fields.find((entry) => entry.role === role);
+      const linked = targets !== undefined && plannedLinks.length > 0 && plannedLinks.every(({ snapshot }) =>
+        targets.every((id) => roleEvidence.has(roleEvidenceKey(id, role, ficheRef, snapshot.recordedAt, snapshot.displayName, snapshot.documentKey))));
+      if (linked) continue;
+      allRolesLinked = false;
+      const pending = roleFields && (
+        nominalRoleHolds(plan.holds, roleFields).some(hasIssue) ||
+        (plannedLinks.length > 0 && plan.holds.some((hold) => hold.column === roleFields.documentColumn && hasIssue(hold)))
+      );
+      const reason = `${M08_UNCLASSIFIED_ROLE_REASON} (${role})`;
+      if (!pending) unclassifiedReasons.push(reason);
+    }
+    if (allRolesLinked) counts.linked += 1;
+    else await ensureFicheIssue(M08_UNCLASSIFIED_ROLE_CODE, M08_UNCLASSIFIED_ROLE_REASON, unclassifiedReasons);
+  }
+
+  if (writtenFiches.length > 0) {
+    const persisted = await readOpenIssueReasons();
+    for (const { table, reasons } of writtenFiches) {
+      if (reasons.every((key) => persisted.has(key))) reconciliation.get(table)!.pending += 1;
+    }
+  }
+  for (const { total, linked, pending, archivedByReason } of reconciliation.values()) {
+    const archivedWithReason = [...archivedByReason.values()].reduce((sum, count) => sum + count, 0);
+    if (total !== linked + pending + archivedWithReason) throw new Error("legacy_m08_role_coverage_missing");
+  }
 }

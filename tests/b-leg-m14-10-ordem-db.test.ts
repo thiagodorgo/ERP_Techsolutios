@@ -76,7 +76,10 @@ test("T-49 ordem: pessoa ligada ao veiculo da propria ficha e replay", async () 
         syntheticRow("veiculos", { ...veiculosComum, ve_id: "20", ve_prop_nome: "Proprietario Dois", ve_prop_cpfcnpj: "52998224725" }),
         syntheticRow("veiculos", { ...veiculosComum, ve_id: "30", ve_prop_nome: "", ve_prop_cpfcnpj: "52998224725", ve_condutor_nome: "Condutor Tres", ve_condutor_cpf: "52998224725" }),
       ],
-      veiculos_documentos: [syntheticRow("veiculos_documentos", { vd_id: "10", vd_id_veiculo: "20", vd_data: "2024-03-10", vd_tipo_documento: "Liberacao", vd_lib_nome: "Recebedor", vd_lib_cpfcnpj: "52998224725" })],
+      veiculos_documentos: [
+        syntheticRow("veiculos_documentos", { vd_id: "10", vd_id_veiculo: "20", vd_data: "2024-03-10", vd_tipo_documento: "Liberacao", vd_lib_nome: "Recebedor", vd_lib_cpfcnpj: "52998224725" }),
+        syntheticRow("veiculos_documentos", { vd_id: "11", vd_id_veiculo: "20", vd_data: "2024-04-10", vd_tipo_documento: "Liberacao", vd_lib_nome: "Recebedor", vd_lib_cpfcnpj: "52998224725" }),
+      ],
       veiculos_apresentar: [syntheticRow("veiculos_apresentar", { ve_id: "10", ve_data_apresentacao: "2024-03-10", ve_prop_nome: "Apresentacao", ve_prop_cpfcnpj: "52998224725" })],
       veiculos_autorizados: [syntheticRow("veiculos_autorizados", { va_id: "10", va_data: "2024-03-10", va_prop_nome: "Autorizado", va_prop_cpfcnpj: "52998224725" })],
       veiculos_adicional: [
@@ -86,14 +89,20 @@ test("T-49 ordem: pessoa ligada ao veiculo da propria ficha e replay", async () 
     };
     for (let replay = 0; replay < 2; replay++) await applyLegacyM08People({ sourceSystem: "patio_legacy", importBatchId: batch.id, inventory, rows, target });
     const roles = await admin.processPartyRole.findMany({ where, orderBy: { process_id: "asc" } });
-    assert.equal(roles.length, 6);
+    assert.equal(roles.length, 7);
     assert.equal(new Set(roles.map((role) => role.party_id)).size, 1);
+    assert.deepEqual(roles.filter(({ role }) => role === "RECIPIENT")
+      .map(({ effective_at, snapshot }) => [effective_at.toISOString(), (snapshot as { legacyFicheRef: string }).legacyFicheRef]).sort(), [
+      ["2024-03-10T12:00:00.000Z", legacyIssueKeyRef("patio_legacy", "veiculos_documentos", "10")],
+      ["2024-04-10T12:00:00.000Z", legacyIssueKeyRef("patio_legacy", "veiculos_documentos", "11")],
+    ]);
     assert.deepEqual(roles.map((role) => [role.process_id, role.role, (role.snapshot as { displayName: string }).displayName]).sort(), [
       [processes[0]!.id, "OWNER", "Proprietario Um"],
       [processes[1]!.id, "OWNER", "Proprietario Dois"],
       [processes[2]!.id, "DRIVER", "Condutor Tres"],
       [processes[1]!.id, "BUYER", "Pessoa Um"],
       [processes[2]!.id, "BUYER", "Pessoa Dois"],
+      [processes[1]!.id, "RECIPIENT", "Recebedor"],
       [processes[1]!.id, "RECIPIENT", "Recebedor"],
     ].sort());
   } finally {
@@ -229,6 +238,56 @@ test("ordem: executor de outra organizacao e recusado", async (t) => {
   } as const;
   await assert.rejects(async () => service.run(platformActor, fixture.input), /legacy_m08_actor_tenant_mismatch/);
   assert.deepEqual(await snapshot(), before);
+});
+
+test("T-42/T-46 ordem: ficha adicional reaproveitada sem veículo gera uma pendência nominal", async (t) => {
+  const world = await createWorld(t);
+  const { h, a } = world;
+  const { actor, cutover, input } = await prepareOrderFixture(world);
+  const sourceTable = "veiculos_adicional";
+  const sourceKey = "91";
+  const sourceKeyRef = legacyIssueKeyRef(sourceSystem, sourceTable, sourceKey);
+  const previous = await withTenantRls(h.client, a.tenantId, async (tx) => {
+    const batch = await tx.legacyImportBatch.create({ data: {
+      tenant_id: a.tenantId, source_snapshot: input.sourceSnapshot, state: "done",
+      extractor_version: input.extractorVersion, transformer_version: input.transformerVersion,
+      dictionary_version: input.dictionaryVersion, scope: input.scope, operator_id: actor.userId,
+    } });
+    await tx.historicalRecord.create({ data: {
+      tenant_id: a.tenantId, source_system: sourceSystem, source_table: sourceTable, source_key: sourceKey,
+      import_batch_id: batch.id, record_class: "historical", period_state: "open",
+      payload_schema_version: "veiculos_adicional@1",
+      payload: { vea_id: sourceKey, vea_id_veic: "", vea_empresa: "E1" },
+    } });
+    return batch;
+  });
+
+  const reads = () => withTenantRls(h.client, a.tenantId, async (tx) => ({
+    fiche: await tx.historicalRecord.findFirstOrThrow({ where: {
+      tenant_id: a.tenantId, source_system: sourceSystem, source_table: sourceTable, source_key: sourceKey,
+    } }),
+    issues: await tx.legacyImportIssue.findMany({ where: {
+      tenant_id: a.tenantId, source_table: sourceTable, source_key_ref: sourceKeyRef,
+    } }),
+  }));
+  assert.deepEqual((await reads()).issues, []);
+
+  const service = new LegacyImportService(new LegacyImportBatchRunner(new PrismaLegacyImportRepository(h.client), () => cutover));
+  const batch = await service.run(actor, input);
+  assert.equal(batch.state, "done");
+  const closed = await reads();
+  assert.equal(closed.fiche.import_batch_id, previous.id);
+  assert.deepEqual(closed.issues.map(({ import_batch_id, source_key_ref, issue_code, severity, state, reason }) => ({
+    import_batch_id, source_key_ref, issue_code, severity, state, reason,
+  })), [{
+    import_batch_id: batch.id, source_key_ref: sourceKeyRef, issue_code: "ORPHAN_PARENT",
+    severity: "review", state: "open", reason: "ficha_adicional_sem_veiculo_no_legado (vea_id_veic)",
+  }]);
+
+  const replay = await service.run(actor, { ...input, m08People: m08Input() });
+  assert.equal(replay.state, "done");
+  assert.notEqual(replay.id, batch.id);
+  assert.deepEqual(await reads(), closed);
 });
 
 test("ordem: toda pessoa de aberto e ligada ou contada", async (t) => {

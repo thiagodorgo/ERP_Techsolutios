@@ -244,7 +244,7 @@ if (!connectionString) {
       }
     });
 
-    await t.test("lote novo com os mesmos veículos para com erro e nada é gravado", async () => {
+    await t.test("lote novo do mesmo snapshot reutiliza o acervo sem duplicar processos ou mapas", async () => {
       const world = await createWorld("t04b");
       try {
         const rows = [vehicle("1", { ve_veic_placa: "ABC1234" }), vehicle("2", { ve_apagado: "S", ve_data_pagto: "2026-05-01" })];
@@ -254,11 +254,15 @@ if (!connectionString) {
         assert.equal(loaded.processes.length, 1);
         const second = await world.newBatch();
         await world.archive(rows, second);
-        await assert.rejects(
-          world.project({ excludedSignals: signalsOf(rows) }, second),
-          (error: unknown) => error instanceof Error && error.message === "legacy_m01_source_empty",
-        );
-        assert.deepEqual(await world.snapshot(), loaded, "nenhum processo, mapa, registro, pessoa ou pendência nova");
+        const replay = await world.project({ excludedSignals: signalsOf(rows) }, second);
+        assert.deepEqual([replay.projected, replay.held, replay.excluded], [0, 1, 1]);
+        assert.deepEqual(replay.pendingByReason, { duplicado_destino_existente: 1 });
+        const { issues, ...after } = await world.snapshot();
+        const { issues: originalIssues, ...before } = loaded;
+        assert.deepEqual(after, before);
+        assert.deepEqual(issues.filter((issue) => issue.import_batch_id !== second.id), originalIssues);
+        assert.deepEqual(issues.filter((issue) => issue.import_batch_id === second.id).map(({ reason }) => reason).sort(),
+          ["duplicado_destino_existente", "excluido_no_antigo;dinheiro_recebido"]);
       } finally {
         await world.close();
       }

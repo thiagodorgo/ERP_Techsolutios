@@ -13,11 +13,13 @@ export const LEGACY_ISSUE_POLICY: IssuePolicy = {
     comprador_em_branco_leilao_com_saida_no_legado: { COMPRADOR_LEILAO_COM_SAIDA: "info" },
     comprador_em_branco_leilao_sem_saida_no_legado: { NO_EXIT_DATE: "review" },
     ficha_adicional_sem_veiculo_no_legado: { ORPHAN_PARENT: "review" },
+    sem_veiculo: { ORPHAN_PARENT: "info" },
     sem_proprietario_no_antigo: { PESSOA_SEM_NOME: "review" },
     documento_vazio_no_legado: { DOCUMENTO_INVALIDO: "review" },
     documento_invalido_no_legado: { DOCUMENTO_INVALIDO: "review" },
     documento_com_formato_de_outro_campo: { DOCUMENTO_COM_FORMATO_DE_OUTRO_CAMPO: "review" },
     pessoa_sem_nome_no_legado: { PESSOA_SEM_NOME: "review" },
+    papel_pessoa_nao_classificado_no_legado: { UNKNOWN_CODE: "review" },
     procurador_sem_dados_no_legado: { PROCURADOR_SEM_DADOS: "review" },
     papel_em_branco_no_legado: { PESSOA_SEM_NOME: "review" },
     conta_bancaria_legado_a_confirmar: {

@@ -33,7 +33,15 @@ export type M08ProjectionTargetTx = {
   ensurePartyDocument(input: { readonly partyId: string; readonly type: string; readonly value: string; readonly source: "legacy_import" }): Promise<{ readonly id: string; readonly created: boolean }>;
   ensurePartyContact(input: PlannedContact & { readonly partyId: string }): Promise<{ readonly id: string; readonly created: boolean }>;
   ensurePartyKind(input: { readonly partyId: string; readonly kind: string; readonly since: Date }): Promise<{ readonly id: string; readonly created: boolean }>;
-  ensureProcessPartyRole(input: { readonly processId: string; readonly partyId: string; readonly role: PlannedParty["roles"][number]["role"]; readonly snapshot: PlannedParty["roles"][number]["snapshot"]; readonly effectiveAt: Date }): Promise<{ readonly id: string; readonly created: boolean }>;
+  ensureProcessPartyRole(input: {
+    readonly processId: string;
+    readonly partyId: string;
+    readonly role: PlannedLink["role"];
+    readonly snapshot: PlannedLink["snapshot"];
+    readonly effectiveAt: Date;
+    readonly sourceTable: string;
+    readonly sourceKey: string;
+  }): Promise<{ readonly id: string; readonly created: boolean }>;
   checkpoint(input: { readonly table: LegacyM08Table; readonly rowsRead: number; readonly rowsWritten: number; readonly rowsHeld: number; readonly rowsSkippedStructureOnly: number }): Promise<void>;
 };
 
@@ -265,6 +273,8 @@ export async function applyLegacyM08ProcessLinks(
       role: fiche.role,
       snapshot: fiche.snapshot,
       effectiveAt: new Date(fiche.snapshot.recordedAt),
+      sourceTable: fiche.sourceTable,
+      sourceKey: fiche.sourceKey,
     });
     linked += 1;
   }
@@ -373,7 +383,10 @@ async function projectParty(target: M08ProjectionTargetTx, party: PlannedParty, 
   for (const link of links) {
     const processId = await target.resolveProcessId(link.vehicleKey);
     if (processId !== null) {
-      const persistedRole = await target.ensureProcessPartyRole({ processId, partyId: persisted.id, role: link.role, snapshot: link.snapshot, effectiveAt: new Date(link.snapshot.recordedAt) });
+      const persistedRole = await target.ensureProcessPartyRole({
+        processId, partyId: persisted.id, role: link.role, snapshot: link.snapshot,
+        effectiveAt: new Date(link.snapshot.recordedAt), sourceTable: party.sourceTable, sourceKey: link.sourceKey,
+      });
       if (persistedRole.created) result.roles += 1;
     }
   }

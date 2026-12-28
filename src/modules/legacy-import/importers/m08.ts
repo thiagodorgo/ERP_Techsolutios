@@ -283,7 +283,7 @@ export type PlannedRole = {
   readonly snapshot: PartyRoleSnapshot;
 };
 
-export type PlannedLink = PlannedRole & { readonly vehicleKey: string };
+export type PlannedLink = PlannedRole & { readonly vehicleKey: string; readonly sourceKey: string };
 
 export type PlannedParty = {
   readonly sourceTable: string;
@@ -668,7 +668,7 @@ function deduplicateCandidates(candidates: readonly RoleCandidate[]): readonly P
       kinds,
       roles: [...roleMap.values()],
       links: group.flatMap((candidate) => candidate.role !== null && candidate.vehicleKey
-        ? [{ vehicleKey: candidate.vehicleKey, role: candidate.role, label: candidate.label, snapshot: snapshotOf(candidate) }]
+        ? [{ vehicleKey: candidate.vehicleKey, sourceKey: candidate.sourceKey, role: candidate.role, label: candidate.label, snapshot: snapshotOf(candidate) }]
         : []),
       holds: group.flatMap((candidate) => candidate.holds),
       periodState: primary.periodState,

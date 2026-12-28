@@ -111,6 +111,7 @@ export type ResumeLegacyImportBatchInput = LegacyImportBatchIdentity & {
   readonly checkpoint: Readonly<Record<string, unknown>>;
   readonly counters: LegacyImportCounters;
   readonly state: Extract<LegacyImportState, "running" | "paused" | "done" | "failed">;
+  readonly m08LinkPassRan?: boolean;
   readonly actorUserId?: string | null;
   readonly finishedAt?: Date | null;
 };
@@ -296,6 +297,7 @@ export type ProjectLegacyM08PeopleInput = LegacyM08PeopleSource &
   };
 
 export type LegacyM01LinkPlan = {
+  readonly sourceSnapshot: string;
   readonly steps: readonly M01ProjectionStep[];
   readonly holds: ReadonlyMap<string, { readonly issueCode: LegacyImportIssueCode; readonly reason: string }>;
 };
@@ -373,7 +375,7 @@ export interface LegacyImportRepository {
     sourceTable: string,
     sourceKey: string,
   ): Promise<readonly LegacyRecordMap[]>;
-  countOpenBlockingIssues(tenantId: string, batchId: string): Promise<number>;
+  countOpenBlockingIssues(tenantId: string, batchId: string, sourceSnapshot?: string): Promise<number>;
   commitTable(
     tenantId: string,
     input: CommitLegacyImportTableInput,

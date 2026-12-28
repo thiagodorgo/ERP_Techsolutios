@@ -25,7 +25,7 @@ import { setTenantRlsContext, withTenantRls, withTenantRlsBudget } from "../../d
 import { readEffectiveReachInTx } from "../core-saas/access-scope/effective-reach.js";
 import { RlsUserAccessScopeRepository } from "../core-saas/repositories/user-access-scope.repository.js";
 import { applyLegacyM08People } from "./importers/m08.import.js";
-import { createPrismaM08PeopleTarget, persistM08ProcessRoles } from "./importers/m08-prisma.target.js";
+import { assertPersistedM08RoleCoverage, createPrismaM08PeopleTarget, persistM08ProcessRoles } from "./importers/m08-prisma.target.js";
 import {
   LegacyImportInProgressError,
   LegacyImportLeaseLostError,
@@ -407,6 +407,9 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
           "snapshot_or_version_or_scope_changed",
         );
       }
+      if (input.state === "done") {
+        await assertPersistedM08RoleCoverage(tx, batch, input.m08LinkPassRan === true, input.actorUserId, input.checkpoint.m01 !== undefined);
+      }
       const updated = await tx.legacyImportBatch.update({
         where: { tenant_id_id: { tenant_id: tenantId, id: batchId } },
         data: {
@@ -596,9 +599,12 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
     );
   }
 
-  countOpenBlockingIssues(tenantId: string, batchId: string): Promise<number> {
+  countOpenBlockingIssues(tenantId: string, batchId: string, sourceSnapshot?: string): Promise<number> {
+    const scope = sourceSnapshot === undefined
+      ? { import_batch_id: batchId }
+      : { import_batch: { is: { tenant_id: tenantId, source_snapshot: sourceSnapshot } } };
     return withTenantRls(this.client, tenantId, (tx) => tx.legacyImportIssue.count({
-      where: { tenant_id: tenantId, import_batch_id: batchId, severity: "blocking", state: "open" },
+      where: { tenant_id: tenantId, ...scope, severity: "blocking", state: "open" },
     }));
   }
 
