@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "tables": [
+    {
+      "table": "billing_provider_reconciliation_decisions",
+      "classification": "force-without-tenant-column",
+      "reason": "A decisão herda a organização da conciliação por reconciliation_id.",
+      "decisionRef": "prisma/migrations/20270107040400_provider_reconciliation_tenant_rls/migration.sql"
+    }
+  ]
+}
