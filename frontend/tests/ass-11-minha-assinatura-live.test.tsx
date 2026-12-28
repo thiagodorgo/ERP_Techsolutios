@@ -85,6 +85,7 @@ function installFetch(reply: Reply) {
     const call: Call = { method: init?.method ?? "GET", url: String(input) };
     calls.push(call);
     if (call.method === "GET" && /\/api\/v1\/billing\/subscription$/.test(call.url)) return reply(call, calls.filter((c) => c.url === call.url).length);
+    if (call.method === "GET" && /\/api\/v1\/billing\/subscription\/additional-services$/.test(call.url)) return json(200, { data: [] });
     return json(404, { error: { code: "NOT_FOUND", reason: "not_found", message: "não previsto no teste" } });
   }) as typeof fetch;
 }
@@ -180,7 +181,7 @@ async function tickBackground() {
   await settle();
 }
 
-test("T-L1 a tela chama SÓ GET /api/v1/billing/subscription (nada de tendência, plataforma nem tenantId=)", async () => {
+test("T-L1 a tela chama SÓ a assinatura e o catálogo de serviços da própria organização (nada de tendência, plataforma nem tenantId=)", async () => {
   const { container, unmount } = await mount();
   try {
     assert.match(pageText(container), /18 de 20 usuários/);
@@ -188,7 +189,7 @@ test("T-L1 a tela chama SÓ GET /api/v1/billing/subscription (nada de tendência
     assert.ok(calls.length >= 2, `chamadas: ${calls.length}`);
     for (const call of calls) {
       assert.equal(call.method, "GET");
-      assert.match(call.url, /\/api\/v1\/billing\/subscription$/, call.url);
+    assert.match(call.url, /\/api\/v1\/billing\/subscription(\/additional-services)?$/, call.url);
       assert.doesNotMatch(call.url, /usage-history|\/platform\/|tenantId=/, call.url);
     }
   } finally {

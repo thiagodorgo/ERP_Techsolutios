@@ -40,6 +40,7 @@ import { ProcessFinancialInstitutionCard } from "../components/ProcessFinancialI
 import { ProcessPeopleCard } from "../components/ProcessPeopleCard";
 import { ProcessStatusChip } from "../components/ProcessStatusChip";
 import { ProcessTimeline } from "../components/ProcessTimeline";
+import { QrLabelPrintAction } from "../qr-label/QrLabelPrintAction";
 import { ProcessExitDetail } from "../components/ProcessExitDetail";
 import { InspectionReadingProvider, InspectionUnreadable, RecepcaoDialog, RecepcaoPanel, useInspectionReading, type ReceptionTarget } from "../components/RecepcaoPanel";
 import { SpotPickerModal } from "../components/SpotPickerModal";
@@ -245,6 +246,7 @@ function ProcessoDossiePageContent() {
         }
         actions={
           <div className="work-orders-actions" data-acoes="ficha">
+            <QrLabelPrintAction processId={process.id} plate={process.vehiclePlate} appearance="header" />
             {canLinkServiceOrder && awaitsServiceOrder(process) ? (
               <Button type="button" variant="secondary" onClick={() => { setLinkedNote(null); setLinkingId(process.id); }}>
                 <Link2 size={15} aria-hidden /> Vincular OS

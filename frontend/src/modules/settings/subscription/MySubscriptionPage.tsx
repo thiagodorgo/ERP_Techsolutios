@@ -11,6 +11,7 @@ import { MySubscriptionViewB } from "./components/MySubscriptionViewB";
 import { MySubscriptionViewC } from "./components/MySubscriptionViewC";
 import { buildMySubscriptionScreen } from "./my-subscription.state";
 import type { MySubscriptionBlock } from "./my-subscription.types";
+import { useAdditionalServices } from "./useAdditionalServices";
 import { useMySubscription } from "./useMySubscription";
 
 // B-ASS-11 (F3) — a tela "Minha assinatura" em `/administrator/subscription` (rota guardada por `billing:read`; o servidor
@@ -29,7 +30,14 @@ export function MySubscriptionPage() {
   const { appearance } = useScreenAppearance("minha-assinatura");
   const canRead = can("billing:read");
   const subscription = useMySubscription({ enabled: canRead });
-  useAutoRefresh(subscription.refresh, { enabled: canRead && Boolean(activeContext) });
+  const additional = useAdditionalServices({ enabled: canRead });
+  const refreshAll = useCallback(
+    async (background?: boolean) => {
+      await Promise.all([subscription.refresh(background), additional.refresh()]);
+    },
+    [subscription.refresh, additional.refresh],
+  );
+  useAutoRefresh(refreshAll, { enabled: canRead && Boolean(activeContext) });
 
   const organizationName = session?.tenant?.name ?? null;
   const loaded = subscription.data;
@@ -86,6 +94,7 @@ export function MySubscriptionPage() {
     canSeeUsers: hasAny(["users.read", "users:read"]),
     copy,
     onCopy: (target) => void onCopy(target),
+    services: additional.model,
   };
 
   return <>{appearance === "B" ? <MySubscriptionViewB {...model} /> : appearance === "C" ? <MySubscriptionViewC {...model} /> : <MySubscriptionViewA {...model} />}</>;

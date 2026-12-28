@@ -3061,6 +3061,26 @@ button > .vehicle-empty__drawing { width: 52px; height: 32px; flex: none; }
   }
 }
 
+/* B-PATIO-ETIQUETA-QR — a etiqueta impressa vive num portal no <body>, escondido em tela; o app só some durante a
+   impressão dela (classe body.etiqueta-printing). Uma folha, preto no branco. */
+.etiqueta-print {
+  display: none;
+}
+
+@media print {
+  body.etiqueta-printing {
+    background: white;
+  }
+  body.etiqueta-printing > *:not(.etiqueta-print) {
+    display: none !important;
+  }
+  body.etiqueta-printing .etiqueta-print {
+    display: block !important;
+    color: black;
+    break-inside: avoid;
+  }
+}
+
 /* ═══════════════════ TELAS PADRONIZADAS (PR-A) — padrão transversal .pat-* ═══════════════════
    Fonte de verdade visual: "ERP Web - Telas Padronizadas.dc.html" (raiz) + J-TELAS-PADRONIZADAS §1.
    Tokens do design: texto #0F172A/#334155/#64748B/#94A3B8 · primário #2563EB · bordas #E2E8F0 ·

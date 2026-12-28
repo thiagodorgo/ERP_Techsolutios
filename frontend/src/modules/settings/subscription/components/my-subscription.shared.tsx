@@ -1,12 +1,15 @@
 import { AlertTriangle, CheckCircle, ChevronDown, Clock, Copy, CreditCard, ExternalLink, FileText, Lock, RefreshCw, Users } from "lucide-react";
-import type { CSSProperties, KeyboardEvent, MouseEvent, ReactNode } from "react";
+import { useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 
 import { OVER_LIMIT_NOTE, UsageBadge, formatUsageNumber } from "../../../../components/charts";
+import { DenseExpandableRow } from "../../../../components/dense-list/DenseExpandableRow";
 import { StatusPill } from "../../../../components/patterns";
 import { Button, EmptyState } from "../../../../components/ui";
 import { GRACE_DAYS, dateBR, dateShort, joinList, type InvoiceModel, type MySubscriptionScreen, type UsageModel } from "../my-subscription.state";
 import type { MySubscriptionBlock } from "../my-subscription.types";
+import type { AdditionalServicesModel } from "../useAdditionalServices";
+import { formatMoney } from "../../../patios/charges/charges.adapter";
 
 // B-ASS-11 (F3) — as peças comuns das 3 aparências de "Minha assinatura" (referência aprovada
 // `screen-refs/minha-assinatura-3opcoes.reference.html`): o modelo que a página entrega às vistas, o texto acessível de
@@ -36,6 +39,8 @@ export type MySubscriptionViewModel = {
   readonly canSeeUsers: boolean;
   readonly copy: CopyFeedback | null;
   readonly onCopy: (target: CopyTarget) => void;
+  /** B-LEG-M13-08e — o catálogo de serviços adicionais; a mesma seção nas 3 composições. */
+  readonly services?: AdditionalServicesModel;
 };
 
 export type ViewLetter = "A" | "B" | "C";
@@ -533,4 +538,84 @@ export function copyFeedbackText(target: CopyTarget, ok: boolean, copied: string
   const what = target === "pix" ? "o código Pix" : "a linha digitável";
   if (ok) return target === "pix" ? "Código Pix copiado. Cole no aplicativo do seu banco." : "Linha digitável copiada. Cole no aplicativo do seu banco.";
   return `Não foi possível copiar ${what}: o navegador não liberou a área de transferência.`;
+}
+
+/**
+ * B-LEG-M13-08e — "Serviços adicionais": UMA composição só, usada pelas 3 vistas. Linha de uma altura, sem botão de
+ * pedido; o clique (ou Enter/Espaço) abre a descrição logo abaixo, uma por vez. O preço é o texto do servidor, formatado.
+ */
+export function AdditionalServices({ model }: { readonly model: MySubscriptionViewModel }) {
+  const services = model.services;
+  if (!services) return null;
+  return <AdditionalServicesCard key={services.organizationKey} services={services} />;
+}
+
+function AdditionalServicesCard({ services }: { readonly services: AdditionalServicesModel }) {
+  const [open, setOpen] = useState<string | null>(null);
+  const toggle = (code: string) => setOpen((previous) => (previous === code ? null : code));
+  return (
+    <section className="pat-card" data-secao="servicos-adicionais" data-estado={services.state} aria-label="Serviços adicionais">
+      <span className="pat-card__head">
+        <span className="pat-card__title">Serviços adicionais</span>
+      </span>
+      <span className="pat-card__subtitle">Serviços oferecidos além do plano, com o preço de cada um.</span>
+      {services.stale ? (
+        <div role="status" className="pat-banner pat-banner--warning">
+          <AlertTriangle size={14} aria-hidden="true" />
+          <span>Lista desatualizada: a última atualização falhou.</span>
+          <button type="button" className="pat-link" onClick={services.onRetry}>
+            Tentar de novo
+          </button>
+        </div>
+      ) : null}
+      {services.state === "loading" ? (
+        <div aria-busy="true">
+          <p className="assin-vazio-txt">Carregando os serviços adicionais…</p>
+          <Skel width="100%" height={40} />
+        </div>
+      ) : null}
+      {services.state === "error" ? (
+        <div role="alert" className="ui-alert ui-alert--warning">
+          <AlertTriangle size={16} aria-hidden="true" />
+          <span>Não foi possível carregar os serviços adicionais.</span>
+          <button type="button" className="pat-link" onClick={services.onRetry}>
+            Tentar de novo
+          </button>
+        </div>
+      ) : null}
+      {services.state === "forbidden" ? <p className="assin-vazio-txt">Acesso não permitido aos serviços adicionais.</p> : null}
+      {services.state === "ready" && services.items.length === 0 ? <p className="assin-vazio-txt">Nenhum serviço adicional disponível no momento.</p> : null}
+      {services.state === "ready" && services.items.length > 0 ? (
+        <table className="pat-ab-table" style={{ width: "100%", borderCollapse: "collapse" }}>
+          <thead>
+            <tr>
+              <th style={{ textAlign: "left" }}>Serviço</th>
+              <th className="dense-col-right">Preço</th>
+              <th aria-label="Detalhe" style={{ width: 36 }} />
+            </tr>
+          </thead>
+          <tbody>
+            {services.items.map((item) => (
+              <DenseExpandableRow
+                key={item.code}
+                rowKey={item.code}
+                expanded={open === item.code}
+                colSpan={3}
+                onToggle={() => toggle(item.code)}
+                cells={[
+                  { key: "servico", content: item.label, title: item.label },
+                  { key: "preco", content: formatMoney(item.unitPrice), className: "dense-col-right dense-col-tabular" },
+                ]}
+                detail={
+                  <div className="pat-ab-detail-content" role="region" aria-label={`Descrição: ${item.label}`}>
+                    {item.description}
+                  </div>
+                }
+              />
+            ))}
+          </tbody>
+        </table>
+      ) : null}
+    </section>
+  );
 }

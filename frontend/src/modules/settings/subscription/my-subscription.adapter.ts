@@ -1,4 +1,4 @@
-import type { MySubscription, MySubscriptionParse, MySubscriptionPayment, MySubscriptionStatus, MySubscriptionStorage, MySubscriptionUsage } from "./my-subscription.types";
+import type { AdditionalService, MySubscription, MySubscriptionParse, MySubscriptionPayment, MySubscriptionStatus, MySubscriptionStorage, MySubscriptionUsage } from "./my-subscription.types";
 
 // B-ASS-11 (F2, Emenda 1 §6.1 e Emenda 1.1 §5.1–5.2) — a resposta de `GET /billing/subscription` lida por ALLOWLIST, um
 // nível por função: cada uma copia só as chaves que a tela usa e descarta o resto (T-A1). Números precisam ser finitos e
@@ -124,6 +124,31 @@ export function adaptMySubscriptionResponse(response: unknown): MySubscriptionPa
     return { kind: "ready", subscription: subscriptionOf(recordOf(envelope.data)) };
   } catch (error) {
     if (error instanceof OutOfShape) return { kind: "invalid" };
+    throw error;
+  }
+}
+
+const PRICE = /^\d{1,10}\.\d{2}$/;
+
+function textOf(input: unknown): string {
+  const value = codeOrNull(input);
+  if (value === null) throw new OutOfShape();
+  return value;
+}
+
+function additionalServiceOf(input: unknown): AdditionalService {
+  const raw = recordOf(input);
+  if (typeof raw.unitPrice !== "string" || !PRICE.test(raw.unitPrice)) throw new OutOfShape();
+  return { code: textOf(raw.code), label: textOf(raw.label), description: textOf(raw.description), unitPrice: raw.unitPrice };
+}
+
+/** Lê `{ data: [...] }` do catálogo por allowlist; fora da forma devolve `null` (vira erro, nunca lista vazia). */
+export function adaptAdditionalServicesResponse(response: unknown): readonly AdditionalService[] | null {
+  try {
+    const { data } = recordOf(response);
+    return Array.isArray(data) ? data.map(additionalServiceOf) : null;
+  } catch (error) {
+    if (error instanceof OutOfShape) return null;
     throw error;
   }
 }
