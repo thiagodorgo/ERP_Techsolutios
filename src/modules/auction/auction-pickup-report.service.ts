@@ -38,6 +38,7 @@ export class AuctionPickupReportService {
       limit: filters.limit,
       offset: filters.offset,
       money_restricted: !canReadMoney,
+      ...(page.summary.pendingReviewCount === undefined ? {} : { pending_review_count: page.summary.pendingReviewCount }),
     };
   }
 }
@@ -46,7 +47,7 @@ function toPublicItem(row: AuctionPickupReportRow, canReadMoney: boolean) {
   const visibleAmount = canReadMoney ? row.soldAmount : null;
   return {
     id: row.id,
-    source: "current" as const,
+    source: row.historical ? "legacy" as const : "current" as const,
     process_id: row.processId,
     auction_event_id: row.eventId,
     lot_number: row.lotNumber,
@@ -65,6 +66,10 @@ function toPublicItem(row: AuctionPickupReportRow, canReadMoney: boolean) {
     transport: { modality: row.transportModality },
     sold_amount: visibleAmount,
     currency: "BRL",
+    ...(row.historical ? {
+      buyer: row.historical.buyer,
+      amount_pending_review: row.historical.amountPendingReview,
+    } : {}),
   };
 }
 
@@ -72,7 +77,10 @@ export async function createDefaultAuctionPickupReportService(): Promise<Auction
   if (env.CORE_SAAS_PERSISTENCE === "prisma") {
     const { prisma } = await import("../../database/prisma.js");
     const { RlsUserAccessScopeRepository } = await import("../core-saas/repositories/user-access-scope.repository.js");
-    return new AuctionPickupReportService(new PrismaAuctionPickupReportRepository(prisma), new RlsUserAccessScopeRepository(prisma));
+    return new AuctionPickupReportService(
+      new PrismaAuctionPickupReportRepository(prisma, env.LEGACY_M14_CUTOVER_DATE),
+      new RlsUserAccessScopeRepository(prisma),
+    );
   }
 
   return new AuctionPickupReportService(

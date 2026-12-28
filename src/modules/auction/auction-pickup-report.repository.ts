@@ -9,6 +9,7 @@ import { moneyFromDecimalStrings } from "../reports/report.export.js";
 import type { YardRepository } from "../yard/yard.repository.js";
 import { findActiveSoldRound, type InMemoryAuctionRepository } from "./auction.repository.js";
 import { AuctionError } from "./auction.types.js";
+import { listHistoricalPickups } from "./auction-pickup-report-history.repository.js";
 import type { AuctionPickupReportFilters, AuctionPickupReportPage, AuctionPickupReportRow } from "./auction-pickup-report.types.js";
 import { normalizePickupPlate } from "./auction-pickup-report.validators.js";
 import { canReadPickupProcess, pickupScopeSql } from "./auction-pickup-scope.js";
@@ -17,7 +18,7 @@ export interface AuctionPickupReportRepository {
   list(tenantId: string, scope: EffectiveUserAccessScope, filters: AuctionPickupReportFilters): Promise<AuctionPickupReportPage>;
 }
 
-type SqlRow = Omit<AuctionPickupReportRow, "dfe"> & {
+type SqlRow = Omit<AuctionPickupReportRow, "dfe" | "historical"> & {
   readonly allowed: boolean;
   readonly total: bigint;
   readonly exact_total: Prisma.Decimal | null;
@@ -34,10 +35,23 @@ const SQL_SORT_COLUMN = {
 } satisfies Record<AuctionPickupReportFilters["sort"], Prisma.Sql>;
 
 export class PrismaAuctionPickupReportRepository implements AuctionPickupReportRepository {
-  constructor(private readonly client: PrismaClient) {}
+  constructor(
+    private readonly client: PrismaClient,
+    private readonly historicalCutoverDate?: string,
+  ) {}
 
   list(tenantId: string, scope: EffectiveUserAccessScope, filters: AuctionPickupReportFilters): Promise<AuctionPickupReportPage> {
     return withTenantRls(this.client, tenantId, async (tx) => {
+      if (filters.source === "legacy") {
+        const { rows, pendingReviewCount } = await listHistoricalPickups(tx, tenantId, scope, filters, this.historicalCutoverDate);
+        return {
+          total: rows.length,
+          summary: { exactTotal: null, pendingReviewCount },
+          items: rows.sort((left, right) => comparePickupRows(left, right, filters))
+            .slice(filters.offset, filters.offset + filters.limit),
+        };
+      }
+
       const scopePredicate = pickupScopeSql(scope);
       const sortDirection = filters.order === "asc" ? Prisma.sql`ASC` : Prisma.sql`DESC`;
       const order = Prisma.sql`${SQL_SORT_COLUMN[filters.sort]} ${sortDirection} NULLS LAST, page.id ASC`;
@@ -166,6 +180,10 @@ export class MemoryAuctionPickupReportRepository implements AuctionPickupReportR
   ) {}
 
   async list(tenantId: string, scope: EffectiveUserAccessScope, filters: AuctionPickupReportFilters): Promise<AuctionPickupReportPage> {
+    if (filters.source === "legacy") {
+      throw new AuctionError(503, "SERVICE_UNAVAILABLE", "legacy_pickup_report_unavailable", "Acervo histórico indisponível.");
+    }
+
     const { items: processes } = await this.impound.listProcesses({ tenantId, limit: Number.MAX_SAFE_INTEGER, offset: 0 });
     const allowedYard = (yard: { id: string; branchId?: string }) =>
       scope.organizationWide || scope.yardIds.has(yard.id) || (yard.branchId !== undefined && scope.branchIds.has(yard.branchId)) ||
