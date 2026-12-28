@@ -17,6 +17,8 @@
     {
       "nome": "Tabela Exemplo",
       "moeda": "BRL",
+      "vigencia_inicio": "2020-01-01",
+      "escopo": "PUBLIC_AGREEMENT",
       "publicar": true,
       "tarifas": [{ "nome": "Remoção padrão", "servico": "Remoção Exemplo", "valor": "350.00", "origem": "Tabela Exemplo" }]
     }
@@ -130,6 +132,7 @@
   "titulos": [
     {
       "documento": "EXM-FIN-1001",
+      "conta_prevista": "Caixa Exemplo",
       "direcao": "receivable",
       "tipo_parte": "customer",
       "parte": "Cliente Exemplo Ltda",
@@ -137,7 +140,7 @@
       "vencimento_relativo_dias": -20,
       "baixa": { "conta": "Caixa Exemplo", "meio": "pix", "valor": "980.00", "descricao": "Baixa Exemplo", "conciliar": true }
     },
-    { "documento": "EXM-FIN-1002", "direcao": "receivable", "tipo_parte": "customer", "parte": "Cliente Exemplo Ltda", "valor": "754.00", "vencimento_relativo_dias": -12 },
-    { "documento": "EXM-FIN-2001", "direcao": "payable", "tipo_parte": "supplier", "parte": "Fornecedor Exemplo Ltda", "valor": "640.00", "vencimento_relativo_dias": 10 }
+    { "documento": "EXM-FIN-1002", "conta_prevista": "Banco Exemplo", "direcao": "receivable", "tipo_parte": "customer", "parte": "Cliente Exemplo Ltda", "valor": "754.00", "vencimento_relativo_dias": -12 },
+    { "documento": "EXM-FIN-2001", "conta_prevista": "Banco Exemplo", "direcao": "payable", "tipo_parte": "supplier", "parte": "Fornecedor Exemplo Ltda", "valor": "640.00", "vencimento_relativo_dias": 10 }
   ]
 }

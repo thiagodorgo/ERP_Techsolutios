@@ -85,7 +85,8 @@ if (!connectionString) {
     }
     await db.userRoleAssignment.create({ data: { tenant_id: tenant.id, user_id: user.id, role_id: role.id } });
     const actor = { tenantId: tenant.id, userId: user.id, roles: [], permissions: [] };
-    return { db, tenantId: tenant.id, user, actor };
+    const account = await db.financialAccount.create({ data: { tenant_id: tenant.id, name: "Conta prevista", kind: "bank", currency: "BRL" } });
+    return { db, tenantId: tenant.id, user, actor, accountId: account.id };
   }
 
   async function api(w: Awaited<ReturnType<typeof world>>) {
@@ -154,7 +155,7 @@ if (!connectionString) {
   test("T-43b (-db) pelo cadastro rápido do título: a mesma recusa, sem cliente e sem título", async () => {
     const w = await world();
     const post = await api(w);
-    const title = { direction: "receivable", party_type: "customer", amount: 10, due_date: "2027-03-10", issue_date: "2027-03-01" };
+    const title = { account_id: w.accountId, direction: "receivable", party_type: "customer", amount: 10, due_date: "2027-03-10", issue_date: "2027-03-01" };
     for (const party of [{ name: "Sem nada" }, { name: "Sem contato", document: "529.982.247-25" }, { name: "Sem documento", phone: "11999990000" }]) {
       for (const extra of [{}, { client_action_id: randomUUID() }]) {
         const response = await post("/financial-titles", { ...title, ...extra, party });
@@ -214,6 +215,7 @@ if (!connectionString) {
     const current = await w.db.customer.create({ data: { tenant_id: w.tenantId, name: "Só dígitos", document: "11144477735" } });
     for (const [document, expected] of [["52998224725", old.id], ["529.982.247-25", old.id], ["111.444.777-35", current.id]] as const) {
       const response = await post("/financial-titles", {
+        account_id: w.accountId,
         direction: "receivable", party_type: "customer", amount: 10, due_date: "2027-03-10", issue_date: "2027-03-01",
         party: { name: "Outro nome", document },
       });

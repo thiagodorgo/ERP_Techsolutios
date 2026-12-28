@@ -1,5 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import type { LegacyImportBatch } from "@prisma/client";
+import { LegacyImportBatchRunner, type RunLegacyImportInput } from "../src/modules/legacy-import/import-batch.runner.js";
+import { LegacyImportService } from "../src/modules/legacy-import/legacy-import.service.js";
+import { m08Input } from "./helpers/legacy-m08-input.js";
+import type { LegacyImportLeaseIdentity, LegacyImportRepository } from "../src/modules/legacy-import/legacy-import.types.js";
 
 import type { M01StatusEntry } from "../src/modules/legacy-import/contracts/m01-load-contract.js";
 import { planM01Projection } from "../src/modules/legacy-import/importers/m01-projection.js";
@@ -160,4 +165,184 @@ test("ordem: T-47-PLANO excluído não ganha vínculo nem com processo no mapa, 
   assert.ok(!serialized.includes("V-PER-1"));
   assert.ok(!serialized.includes("V-NAO-EXISTE"));
   assert.ok(destinies.every((destiny) => destiny.kind === "counted"));
+});
+
+const tenantId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+const actor = { tenantId, userId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaab", roles: ["tenant_admin"], permissions: ["legacy_import:run"], explicitPermissions: true } as const;
+const tables = Array.from({ length: 27 }, (_, index) => ({ name: `table_${index}`, keyColumns: ["id"], rows: [] }));
+const runnerInput: RunLegacyImportInput = {
+  tenantId, sourceSystem: "patio_legacy", scope: "archive", sourceSnapshot: "ordem",
+  extractorVersion: "test", transformerVersion: "test", dictionaryVersion: "test",
+  tables, manifest: Object.fromEntries(tables.map(({ name }) => [name, 0])),
+  columns: tables.map(({ name }) => ({ table: name, column: "id", destination: "structure_only" })) as RunLegacyImportInput["columns"],
+  m01Projection: { ...context, branchMap: new Map(), excludedSignals: new Map() },
+};
+
+function orderHarness() {
+  const calls: string[] = [];
+  const lease = { batchId: "same-batch", ownerToken: "same-owner", generation: 1n };
+  const batch = { id: lease.batchId, checkpoint: null, rows_read: 0n, rows_written: 0n, rows_held: 0n, rows_skipped_structure_only: 0n } as LegacyImportBatch;
+  let creations = 0;
+  function observe(name: string, organization: string, input: { importBatchId: string }, actualLease: LegacyImportLeaseIdentity) {
+    assert.equal(organization, tenantId);
+    assert.equal(input.importBatchId, batch.id);
+    assert.strictEqual(actualLease, lease);
+    calls.push(name);
+  }
+  const repository = {
+    async createBatchAndAcquireLease() { creations += 1; return { batch, lease }; },
+    async findBatch() { return batch; },
+    async commitTable() { return { batch }; },
+    async readTenantModules() { return ["patios"]; },
+    async projectM08People(organization: string, input: { importBatchId: string; actor: unknown }, actualLease: LegacyImportLeaseIdentity) {
+      observe("pessoas e acervo", organization, input, actualLease);
+      assert.strictEqual(input.actor, actor);
+    },
+    async projectM01Processes(organization: string, input: { importBatchId: string }, actualLease: LegacyImportLeaseIdentity, onPlan?: (plan: { steps: typeof steps; holds: ReadonlyMap<string, never> }) => void) {
+      observe("processos", organization, input, actualLease);
+      onPlan?.({ steps, holds: new Map<string, never>() });
+      return { total: 0, projected: 0, held: 0, alreadyLoaded: 0, excluded: 0, pendingByReason: {}, excludedByReason: {}, noticesByReason: {} };
+    },
+    async linkM08ProcessRoles(organization: string, input: { importBatchId: string; actor: unknown; plan: { steps: typeof steps } }, actualLease: LegacyImportLeaseIdentity) {
+      observe("vínculos", organization, input, actualLease);
+      assert.strictEqual(input.actor, actor);
+      assert.strictEqual(input.plan.steps, steps);
+      return { linked: 0, countedByReason: {} };
+    },
+    async countOpenBlockingIssues() { return 0; },
+    async finishBatchAndReleaseLease() { return batch; },
+    async failBatchAndReleaseLease() {},
+  } as unknown as LegacyImportRepository;
+  return {
+    service: new LegacyImportService(new LegacyImportBatchRunner(repository, () => context.cutoverDate)),
+    calls, creations: () => creations,
+  };
+}
+
+test("ordem: executor usa o mesmo lote e lease para pessoas, processos e vínculos", async () => {
+  const h = orderHarness();
+  const input = { ...runnerInput, m08People: m08Input() };
+  await h.service.run(actor, input);
+  assert.deepEqual(h.calls, ["pessoas e acervo", "processos", "vínculos"]);
+  assert.equal(h.creations(), 1);
+});
+
+test("ordem: M01 sem insumo M08 é recusado antes da criação", async () => {
+  const h = orderHarness();
+  await assert.rejects(async () => h.service.run(actor, runnerInput), /legacy_m08_required_for_m01/);
+  assert.equal(h.creations(), 0);
+  assert.deepEqual(h.calls, []);
+});
+
+test("ordem: ator e origem do M08 são conferidos antes da criação", async () => {
+  const h = orderHarness();
+  const input = { ...runnerInput, m08People: m08Input() };
+  const foreignActor = { ...actor, tenantId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", roles: ["platform_admin"], permissions: ["platform:legacy-import:run"] } as const;
+  await assert.rejects(async () => h.service.run(foreignActor, input), /legacy_m08_actor_tenant_mismatch/);
+  await assert.rejects(async () => h.service.run(actor, { ...input, sourceSystem: "other" }), /legacy_m08_source_invalid/);
+  assert.equal(h.creations(), 0);
+});
+
+test("ordem: lote sem M01 não usa M08", async () => {
+  const h = orderHarness();
+  await h.service.run(actor, { ...runnerInput, m01Projection: undefined, sourceSystem: "other" });
+  assert.equal(h.creations(), 1);
+  assert.deepEqual(h.calls, []);
+});
+
+test("ordem: ponto de parada e contadores do executor", async () => {
+  const people = { total: 6, written: 3, held: 2, skipped: 1, links: 0 };
+  const initialCheckpoint = { nextTableIndex: tables.length, m02: { total: 4, projected: 4, held: 0 } };
+  const input = { ...runnerInput, m08People: m08Input(), existingBatchId: "checkpoint-m08" };
+
+  function load() {
+    let batch = {
+      id: input.existingBatchId, checkpoint: initialCheckpoint, source_organization_map_version: null,
+      rows_read: 4n, rows_written: 4n, rows_held: 0n, rows_skipped_structure_only: 0n,
+    } as LegacyImportBatch;
+    let activeLease: LegacyImportLeaseIdentity | undefined;
+    let generation = 0n;
+    let interruption: "after-people" | "during-links" | undefined;
+    const roles = new Set<number>();
+    const lostLease = new Error("Legacy import lease was lost or expired.");
+
+    function assertLease(lease: LegacyImportLeaseIdentity) {
+      if (lease !== activeLease) throw lostLease;
+    }
+
+    const repository = {
+      async findBatch() { return batch; },
+      async acquireLeaseForBatch() {
+        generation += 1n;
+        activeLease = { batchId: batch.id, ownerToken: `owner-${generation}`, generation };
+        return activeLease;
+      },
+      async readTenantModules() { return ["patios"]; },
+      async projectM08People(_tenant: string, _input: unknown, lease: LegacyImportLeaseIdentity) {
+        assertLease(lease);
+        const checkpoint = batch.checkpoint as typeof initialCheckpoint & { m08?: typeof people };
+        // O repositório confirma só a diferença da primeira passada sob a lease vigente.
+        if (!checkpoint.m08) {
+          batch = { ...batch, checkpoint: { ...checkpoint, m08: people }, rows_read: 10n,
+            rows_written: 7n, rows_held: 2n, rows_skipped_structure_only: 1n };
+        }
+      },
+      async projectM01Processes(_tenant: string, _input: unknown, lease: LegacyImportLeaseIdentity,
+        onPlan: (plan: { steps: []; holds: Map<string, never> }) => void) {
+        assertLease(lease);
+        if (interruption === "after-people") throw new Error("interrupção após pessoas");
+        onPlan({ steps: [], holds: new Map() });
+        return { total: 2, projected: 2, held: 0, alreadyLoaded: 0, excluded: 0,
+          pendingByReason: {}, excludedByReason: {}, noticesByReason: {} };
+      },
+      async linkM08ProcessRoles(_tenant: string, _input: unknown, lease: LegacyImportLeaseIdentity) {
+        assertLease(lease);
+        roles.add(1);
+        if (interruption === "during-links") activeLease = undefined;
+        assertLease(lease);
+        roles.add(2);
+        batch = { ...batch, checkpoint: { ...batch.checkpoint as object, m08: { ...people, links: roles.size } } };
+        return { linked: roles.size, countedByReason: {} };
+      },
+      async countOpenBlockingIssues() { return 0; },
+      async failBatchAndReleaseLease(_tenant: string, _batchId: string, lease: LegacyImportLeaseIdentity) {
+        assertLease(lease);
+        activeLease = undefined;
+      },
+      async finishBatchAndReleaseLease(_tenant: string, _batchId: string,
+        { checkpoint, counters }: import("../src/modules/legacy-import/legacy-import.types.js").ResumeLegacyImportBatchInput,
+        lease: LegacyImportLeaseIdentity) {
+        assertLease(lease);
+        activeLease = undefined;
+        batch = { ...batch, checkpoint: checkpoint as LegacyImportBatch["checkpoint"], rows_read: counters.rowsRead,
+          rows_written: counters.rowsWritten, rows_held: counters.rowsHeld,
+          rows_skipped_structure_only: counters.rowsSkippedStructureOnly };
+        return batch;
+      },
+    } as unknown as LegacyImportRepository;
+    const runner = new LegacyImportBatchRunner(repository, () => context.cutoverDate);
+    return {
+      run(at?: typeof interruption) { interruption = at; return runner.run(input, actor); },
+      saved: () => batch,
+      roles,
+    };
+  }
+
+  const clean = await load().run();
+  const resumed = load();
+  await assert.rejects(resumed.run("after-people"), /interrupção após pessoas/);
+  assert.deepEqual(resumed.saved().checkpoint, { ...initialCheckpoint, m08: people });
+  const afterPeople = resumed.saved();
+  await assert.rejects(resumed.run("during-links"), /lease was lost or expired/);
+  assert.deepEqual(resumed.saved(), afterPeople);
+  assert.deepEqual([...resumed.roles], [1]);
+  assert.deepEqual(await resumed.run(), clean);
+  assert.deepEqual(await resumed.run(), clean);
+  assert.deepEqual([...resumed.roles], [1, 2]);
+  assert.deepEqual(clean.checkpoint, { ...initialCheckpoint, complete: true,
+    m08: { ...people, links: 2 },
+    m01: { total: 2, projected: 2, held: 0, alreadyLoaded: 0, excluded: 0,
+      pendingByReason: {}, excludedByReason: {}, noticesByReason: {} },
+  });
+  assert.deepEqual([clean.rows_read, clean.rows_written, clean.rows_held, clean.rows_skipped_structure_only], [12n, 9n, 2n, 1n]);
 });

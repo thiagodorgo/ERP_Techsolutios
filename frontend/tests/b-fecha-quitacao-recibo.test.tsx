@@ -212,7 +212,7 @@ test("sem impound:read não há botão", async () => {
   dom.storage.set("erp-techsolutions.active-context", JSON.stringify({ tenantId: "org-1", tenantName: "Org", tenantStatus: "active", role: "manager", permissions, enabledModules: ["patios"], scope: "tenant" }));
   const container = dom.doc.body.appendChild(dom.doc.createElement("div"));
   const root = createRoot(container as unknown as Element);
-  const node = h(QuitacaoModal, { process: PROCESS as never, context: {}, canViewReceipt: false, canSeeOnlinePayment: false, onChanged: () => undefined, onClose: () => undefined });
+  const node = h(QuitacaoModal, { process: PROCESS as never, context: {}, canOpenStatement: false, canViewReceipt: false, canSeeOnlinePayment: false, onChanged: () => undefined, onClose: () => undefined });
   await act(async () => root.render(h(MemoryRouter, null, h(AuthProvider, null, h(TenantProvider, null, h(PermissionProvider, null, node))))));
   await idle();
   const radio = elements(container, (el) => el.localName === "input" && propsOf(el).value === "pix")[0]!;

@@ -502,6 +502,7 @@ if (!connectionString) {
         await passo(quem, "POST", `${processo}/inspection/photos`, foto);
       }
       await passo(quem, "POST", `${processo}/inspection/complete`, {});
+      await passo(quem, "POST", `${processo}/reception-documents/confirm`, { paper: ["trv"], version: 0 });
       await passo(quem, "POST", `${processo}/transitions`, { to: "ACTIVE_CUSTODY" });
 
       // Diárias: 3 dias de pátio (única data ajustada direto no banco); abrir a liberação fecha a conta.
@@ -785,29 +786,32 @@ if (!connectionString) {
     };
     const recusadoPelaRota = (resposta: Resposta, rotulo: string, razao = "scope_not_grantable") => assert.deepEqual([resposta.status, motivo(resposta)], [403, razao], `${rotulo}: ${resposta.texto}`);
 
-    await t.test("esvaziar o alcance de outro administrador do pátio: 403, nada muda e ele segue restrito", async () => {
+    await t.test("esvaziar o alcance de administrador ativo é recusado e preserva o pátio gravado", async () => {
       const gerente = await pessoa("gerente-unidade-a", "legacy_unit_manager", (ROLE_PERMISSIONS as Record<string, readonly string[]>).legacy_unit_manager!, doPatioA);
       const alvo = await cadastrar("admin-alvo-a", "tenant_admin", [], doPatioA);
       const antes = await linhas(alvo.userId);
-      for (const [nome, quem, razao] of [
-        ["administrador do pátio A", autorA, "scope_not_grantable"],
-        ["gestor de unidade do pátio A", gerente, "target_not_manageable"],
+      assert.deepEqual(antes, [{ scope_type: "YARD", yard_id: a.patio, branch_id: null }]);
+      for (const [nome, quem, status, razao] of [
+        ["administrador do pátio A", autorA, 422, "access_scope_required"],
+        ["gestor de unidade do pátio A", gerente, 403, "target_not_manageable"],
       ] as const) {
-        // O administrador do pátio A esvaziaria o alcance e, sem linha, o alvo voltaria a valer como empresa inteira:
-        // `scope_not_grantable`. O gestor de unidade nem toca o administrador: a regra do cargo recusa antes
-        // (`target_not_manageable`), e nada muda.
-        recusadoPelaRota(await chamar(quem, "PUT", `/users/${alvo.userId}/access-scope`, { scopes: [] }), nome, razao);
+        const resposta = await chamar(quem, "PUT", `/users/${alvo.userId}/access-scope`, { scopes: [] });
+        assert.deepEqual([resposta.status, motivo(resposta)], [status, razao], `${nome}: ${resposta.texto}`);
         assert.deepEqual(await linhas(alvo.userId), antes, nome);
         assert.equal(await inteira(alvo.userId), false, nome);
       }
-      // Com a filial antiga no cadastro, esvaziar também promoveria: a conta é a mesma da trava.
+      // A filial antiga no cadastro não substitui o alcance gravado.
       await admin.user.update({ where: { id: alvo.userId }, data: { branch_id: a.filial } });
-      recusadoPelaRota(await chamar(autorA, "PUT", `/users/${alvo.userId}/access-scope`, { scopes: [] }), "alvo com a filial antiga");
+      const comFilial = await chamar(autorA, "PUT", `/users/${alvo.userId}/access-scope`, { scopes: [] });
+      assert.deepEqual([comFilial.status, motivo(comFilial)], [422, "access_scope_required"], comFilial.texto);
       assert.deepEqual(await linhas(alvo.userId), antes);
-      // Controles: trocar pelo mesmo pátio passa; e quem vê a empresa inteira pode esvaziar.
+      // O reenvio do pátio explícito continua aceito.
       assert.equal((await chamar(autorA, "PUT", `/users/${alvo.userId}/access-scope`, { scopes: [{ scope_type: "YARD", resource_id: a.patio }] })).status, 200);
-      assert.equal((await chamar(amplo, "PUT", `/users/${alvo.userId}/access-scope`, { scopes: [] })).status, 200);
-      assert.equal(await inteira(alvo.userId), true);
+      assert.deepEqual(await linhas(alvo.userId), antes);
+      const esvaziar = await chamar(amplo, "PUT", `/users/${alvo.userId}/access-scope`, { scopes: [] });
+      assert.deepEqual([esvaziar.status, motivo(esvaziar)], [422, "access_scope_required"], esvaziar.texto);
+      assert.deepEqual(await linhas(alvo.userId), antes, "o alcance gravado permanece após a recusa ao administrador da empresa inteira");
+      assert.equal(await inteira(alvo.userId), false);
     });
 
     await t.test("esvaziar o alcance de quem não é administrador passa, a não ser que a filial do cadastro dê mais pátios", async () => {
@@ -850,6 +854,9 @@ if (!connectionString) {
       const alvo = await cadastrar("sem-alcance-perfil", "operator", ROLE_PERMISSIONS.operator);
       await assert.rejects(servico.updateUser({ userId: alvo.userId, tenantId: org, roles: ["operator", "tenant_admin"] }, comoAtor(autorA)), (erro: Json) => erro.statusCode === 404 && erro.reason === "user_not_found", "promover sem alcance");
       assert.deepEqual(await perfis(alvo.userId), ["operator"]);
+      await admin.userAccessScope.create({
+        data: { tenant_id: org, user_id: alvo.userId, scope_type: "YARD", yard_id: a.patio, created_by: alvo.userId, updated_by: alvo.userId },
+      });
       await servico.updateUser({ userId: alvo.userId, tenantId: org, roles: ["operator", "tenant_admin"] }, comoAtor(amplo));
       assert.deepEqual(await perfis(alvo.userId), ["operator", "tenant_admin"]);
     });
@@ -959,7 +966,7 @@ if (!connectionString) {
           pedidos = Promise.all([primeiro, segundo]);
         }, { timeout: 60_000 });
         const resultados = await pedidos;
-        assert.deepEqual(resultados, rodada % 2 === 0 ? ["passou", "scope_not_grantable"] : ["passou", "user_not_found"], `rodada ${rodada}`);
+        assert.deepEqual(resultados, rodada % 2 === 0 ? ["passou", "access_scope_required"] : ["passou", "user_not_found"], `rodada ${rodada}`);
         const virouAdministrador = (await perfis(alvo.userId)).includes("tenant_admin");
         assert.equal((await linhas(alvo.userId)).length, virouAdministrador ? 1 : 0, "nunca administrador sem alcance");
       }

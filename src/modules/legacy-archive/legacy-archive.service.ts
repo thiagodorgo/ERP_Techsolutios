@@ -20,11 +20,11 @@ import {
   toLegacyM02InspectionDto,
   toLegacyM02PieceDto,
   toLegacyM02MediaCounterDto,
+  type LegacyArchiveDetailDto,
   type LegacyArchiveRecordDto,
   type LegacyM02InspectionDto,
 } from "./legacy-archive.dto.js";
 import type { LegacyArchivePeopleRepository } from "./legacy-archive-people-prisma.repository.js";
-import { hasM03YardCarrier, M03_YARD_CARRIERS } from "../legacy-import/importers/m03.js";
 import type { LegacyArchiveSummary, LegacyPeopleContext } from "./legacy-archive-people.js";
 import { yardProcessInScope, type YardProcessLocation } from "../impound/impound.checklist-link.repository.js";
 import type { LegacyArchiveRecordScope } from "./legacy-archive.types.js";
@@ -36,7 +36,11 @@ import type {
 import {
   encodeCursor,
   FINANCIAL_LEGACY_SOURCES,
+  isLegacyM02InspectionSource,
+  isScopedFinancialArchiveSource,
+  LEGACY_ARCHIVE_SCOPED_SOURCES,
   SCREEN_SOURCES,
+  type LegacyArchiveDetailInput,
   type LegacyArchiveFilters,
   type LegacyArchiveListInput,
   type LegacyArchiveScreen,
@@ -63,7 +67,7 @@ export class LegacyArchiveService {
   async list(actor: AuthenticatedActor, input: LegacyArchiveListInput) {
     this.assertTenantActor(actor);
     this.assertFinancialAccess(actor, input);
-    const scope = await this.resolveReadScope(actor, Object.hasOwn(M03_YARD_CARRIERS, input.sourceTable));
+    const scope = await this.resolveReadScope(actor, LEGACY_ARCHIVE_SCOPED_SOURCES.has(input.sourceTable));
     const isPeopleSource = input.sourceTable === "usuarios" || input.sourceTable === "perfil";
     let effectiveInput: LegacyArchiveListInput = { ...input, recordIds: undefined };
     if (input.peopleFilter && isPeopleSource) {
@@ -103,12 +107,12 @@ export class LegacyArchiveService {
   async summary(actor: AuthenticatedActor, input: { readonly screen: LegacyArchiveScreen }): Promise<LegacyArchiveSummary> {
     this.assertTenantActor(actor);
     const canReadFinancial = actor.permissions.includes("legacy_archive:read_financial");
-    const requiresM03Scope = canReadFinancial && SCREEN_SOURCES[input.screen].some((source) => Object.hasOwn(M03_YARD_CARRIERS, source));
-    const scope = await this.resolveReadScope(actor, requiresM03Scope);
-    const sources = SCREEN_SOURCES[input.screen].filter(
-      (source) =>
-        (!FINANCIAL_LEGACY_SOURCES.includes(source) || canReadFinancial) &&
-        (scope.organizationWide || hasM03YardCarrier(source) || !FINANCIAL_LEGACY_SOURCES.includes(source)),
+    const permittedSources = SCREEN_SOURCES[input.screen].filter(
+      (source) => !FINANCIAL_LEGACY_SOURCES.includes(source) || canReadFinancial,
+    );
+    const scope = await this.resolveReadScope(actor, permittedSources.some((source) => LEGACY_ARCHIVE_SCOPED_SOURCES.has(source)));
+    const sources = scope.organizationWide ? permittedSources : permittedSources.filter(
+      (source) => isScopedFinancialArchiveSource(source) || !FINANCIAL_LEGACY_SOURCES.includes(source),
     );
     const counts = await this.repository.countBySource(actor.tenantId, sources, scope);
     if (input.screen !== "people") return { screen: input.screen, sources: counts };
@@ -120,13 +124,22 @@ export class LegacyArchiveService {
     return { screen: input.screen, sources: counts, people };
   }
 
-  async get(actor: AuthenticatedActor, recordId: string, filters: LegacyArchiveFilters): Promise<LegacyArchiveRecordDto> {
+  async get(actor: AuthenticatedActor, recordId: string, filters: LegacyArchiveDetailInput): Promise<LegacyArchiveDetailDto> {
     this.assertTenantActor(actor);
     this.assertFinancialAccess(actor, filters);
-    const scope = await this.resolveReadScope(actor, Object.hasOwn(M03_YARD_CARRIERS, filters.sourceTable));
+    const scope = await this.resolveReadScope(actor, LEGACY_ARCHIVE_SCOPED_SOURCES.has(filters.sourceTable));
     const record = await this.repository.findById(actor.tenantId, recordId, filters.sourceTable, scope);
     if (!record) throw legacyArchiveNotFound();
-    return toLegacyArchiveRecordDto(record);
+    const detail = toLegacyArchiveRecordDto(record);
+    if (
+      !filters.includeMediaCounters || !isLegacyM02InspectionSource(detail.sourceTable) ||
+      !actor.permissions.includes("legacy_archive:read") || !actor.permissions.includes("legacy_archive:read_yard") ||
+      !this.repository.mediaCountersForRecord
+    ) return detail;
+
+    const counterScope = await this.resolveCounterScope(actor);
+    const counters = await this.repository.mediaCountersForRecord(actor.tenantId, record.id, counterScope);
+    return counters.length > 0 ? { ...detail, media_counters: counters.map(toLegacyM02CounterDto) } : detail;
   }
 
   // B-LEG-M02-15b-fix (PR-2) — 13ª rota: contadores por origem exata, no recorte do ator, sem paginação.
@@ -213,7 +226,7 @@ export class LegacyArchiveService {
     this.assertTenantActor(actor);
     this.assertFinancialAccess(actor, filters);
     this.assertExportPermission(actor);
-    const scope = await this.resolveReadScope(actor, Object.hasOwn(M03_YARD_CARRIERS, filters.sourceTable));
+    const scope = await this.resolveReadScope(actor, LEGACY_ARCHIVE_SCOPED_SOURCES.has(filters.sourceTable));
     const normalizedPurpose = typeof purpose === "string" ? purpose.trim() : "";
     if (!normalizedPurpose || normalizedPurpose.length > 200) throw new LegacyArchiveError(400, "LEGACY_ARCHIVE_EXPORT_INVALID", "purpose_invalid", "Informe uma finalidade válida.");
     const records = await this.repository.listAll(actor.tenantId, filters, scope);
@@ -233,7 +246,7 @@ export class LegacyArchiveService {
     this.assertTenantActor(actor);
     this.assertFinancialAccess(actor, filters);
     this.assertExportPermission(actor);
-    const scope = await this.resolveReadScope(actor, Object.hasOwn(M03_YARD_CARRIERS, filters.sourceTable));
+    const scope = await this.resolveReadScope(actor, LEGACY_ARCHIVE_SCOPED_SOURCES.has(filters.sourceTable));
     const records = await this.repository.listAll(actor.tenantId, filters, scope);
     if (records.length === 0) {
       await this.repository.recordExportOutcome(actor.tenantId, {
@@ -289,7 +302,7 @@ export class LegacyArchiveService {
 
   private async resolveReadScope(actor: AuthenticatedActor, required: boolean): Promise<LegacyArchiveReadScope> {
     if (!this.accessScopes) {
-      if (required) throw new LegacyArchiveError(503, "LEGACY_ARCHIVE_UNAVAILABLE", "scope_reader_unavailable", "Acervo temporariamente indisponível.");
+      if (required) throw legacyArchiveScopeUnavailable();
       return { organizationWide: true, branchIds: [] };
     }
     const scope = await resolveEffectiveActorAccessScope(this.accessScopes, actor);

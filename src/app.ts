@@ -117,11 +117,13 @@ import { createLegacyArchiveRouter } from "./modules/legacy-archive/index.js";
 import { createFaqRouter } from "./modules/support/faq/index.js";
 import { createReferenceDocumentRouter } from "./modules/support/documents/index.js";
 import { createReportRouter } from "./modules/reports/index.js";
+import type { PayoutServiceResolver } from "./modules/payouts/payout.controller.js";
 import type { BillingReportServiceResolver } from "./modules/reports/billing/billing.controller.js";
 import type { LegacyArchiveServiceResolver } from "./modules/legacy-archive/legacy-archive.controller.js";
 import type { LegacyArchivePromotionServiceResolver } from "./modules/legacy-archive/legacy-archive-promotion.controller.js";
 import { createLegacyImportIssuesRouter } from "./modules/legacy-import/index.js";
 import type { LegacyImportIssuesServiceResolver } from "./modules/legacy-import/legacy-import-issues.controller.js";
+import type { PersistentAuthorizationResolver } from "./modules/core-saas/middleware/persistent-rbac-context.middleware.js";
 import { createLegacyMediaUploadRouter } from "./modules/legacy-import/index.js";
 import type { LegacyMediaUploadServiceResolver } from "./modules/legacy-import/legacy-media-upload.controller.js";
 import { createLegacyReconciliationRouter } from "./modules/legacy-import/reconciliation.routes.js";
@@ -133,11 +135,13 @@ import { healthRouter } from "./routes/health.routes.js";
 // no serviço de identidade e ESTE app o serve — a única configuração em que o RLS das transações
 // centrais existe de verdade.
 export type CreateAppOptions = {
+  readonly resolvePayoutService?: PayoutServiceResolver;
   readonly resolveBillingReportService?: BillingReportServiceResolver;
   readonly getIdentityLinkService?: Parameters<typeof createIdentityLinkRouter>[0];
   readonly resolveLegacyArchiveService?: LegacyArchiveServiceResolver;
   readonly resolveLegacyArchivePromotionService?: LegacyArchivePromotionServiceResolver;
   readonly resolveLegacyImportIssuesService?: LegacyImportIssuesServiceResolver;
+  readonly resolveLegacyImportIssuesAuthorization?: PersistentAuthorizationResolver;
   readonly resolveLegacyMediaUploadService?: LegacyMediaUploadServiceResolver;
   readonly resolveLegacyReconciliationService?: LegacyReconciliationServiceResolver;
   readonly getAuthorityMobileAuthService?: (() => Promise<AuthorityMobileAuthService>) | undefined;
@@ -197,6 +201,7 @@ export function createApp(service: ICoreSaasService, options: CreateAppOptions =
   const strictJson = express.json({ limit: "2mb" });
   const groupManagerJson = express.json({ limit: "2mb", strict: false });
   function parseRequestJson(request: Request, response: Response, next: NextFunction) {
+    if (/^\/api\/v1\/auth\/login\/?$/i.test(request.path)) response.setHeader("Cache-Control", "private, no-store");
     const isGroupManagerPost = request.method === "POST"
       && /^\/api\/v1\/platform\/billing\/economic-groups\/[^/]+\/managers\/?$/i.test(request.path);
     return (isGroupManagerPost ? groupManagerJson : strictJson)(request, response, next);
@@ -274,7 +279,10 @@ export function createApp(service: ICoreSaasService, options: CreateAppOptions =
   // módulo+tela continuam obrigatórios no router; identidades de plataforma são recusadas no serviço.
   app.use("/api/v1", attachAuthenticatedActor(), createLegacyArchiveRouter(options.resolveLegacyArchiveService, options.resolveLegacyArchivePromotionService));
   app.use("/api/v1", attachAuthenticatedActor(), createReportRouter(undefined, undefined, undefined, options.resolveBillingReportService));
-  app.use("/api/v1", attachAuthenticatedActor(), createLegacyImportIssuesRouter(options.resolveLegacyImportIssuesService));
+  app.use("/api/v1", attachAuthenticatedActor(), createLegacyImportIssuesRouter(
+    options.resolveLegacyImportIssuesService,
+    options.resolveLegacyImportIssuesAuthorization,
+  ));
   // B-GRV-MIGRACAO-MIDIA — envio da virada por link temporário multipart; só tenant_admin (decisoes-dono.md:1742).
   app.use("/api/v1", attachAuthenticatedActor(), createLegacyMediaUploadRouter(options.resolveLegacyMediaUploadService));
   app.use("/api/v1", attachAuthenticatedActor(), createLegacyReconciliationRouter(options.resolveLegacyReconciliationService));
@@ -308,7 +316,7 @@ export function createApp(service: ICoreSaasService, options: CreateAppOptions =
   // sob /api/v1 (git add src/app.ts, senão CI route_not_found). CRUD sob yard:read/create/update; a ocupação
   // (allocate/vacate/move) é serviço interno em PR-01 (superfície HTTP dirigida pela autoridade = PR-06).
   app.use("/api/v1", attachAuthenticatedActor(), createYardRouter());
-  app.use("/api/v1", attachAuthenticatedActor(), createPayoutRouter());
+  app.use("/api/v1", attachAuthenticatedActor(), createPayoutRouter(options.resolvePayoutService));
   // B-CADASTROS-COMPLETOS (F3) — grupo de pátios (sem rota de apagar), mesma família yard de permissões.
   app.use("/api/v1", attachAuthenticatedActor(), createYardGroupRouter());
   // Ω5P PR-02 — Perfis normativos (parametrização nacional: prazos legais, diária, teto, checklist de liberação).

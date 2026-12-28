@@ -50,16 +50,24 @@ export class LegacyReconciliationService {
     const reports = [...groups.keys()].sort().map((version) => readReport(groups.get(version)!));
     const primary = reports[0];
     if (!primary) throw new LegacyReconciliationHttpError(404, "reconciliation_not_found");
-    const m05PayoutSummary = projectPayoutSummary(await this.repository.payoutSummary?.(actor.tenantId, batchId));
+    const { summary: m05PayoutSummary, blocked: m05Blocked } = inspectM05PayoutSummary(
+      await this.repository.payoutSummary?.(actor.tenantId, batchId),
+    );
+    const status = reports.length === 1 ? primary.status : reports.every(({ status }) => status === "ready" || status === "ok") ? "ready" : "blocked";
     // O formato de um relatório segue disponível para a consulta por versão e para lotes com uma só versão.
     return {
       batchId,
       ...primary,
-      status: reports.length === 1 ? primary.status : reports.every(({ status }) => status === "ready" || status === "ok") ? "ready" : "blocked",
+      status: m05Blocked ? "blocked" : status,
       ...(reports.length > 1 ? { reports } : {}),
       ...(m05PayoutSummary ? { m05PayoutSummary } : {}),
     };
   }
+}
+
+export function inspectM05PayoutSummary(value: unknown) {
+  const summary = projectPayoutSummary(value);
+  return { summary, blocked: summary !== undefined && summary.rowsRead !== summary.rowsArchived };
 }
 
 function projectPayoutSummary(value: unknown) {

@@ -26,7 +26,7 @@ function service() {
 test("cria Profissional com defaults (consent false, sem carimbo, isActive true)", async () => {
   const svc = service();
   const userId = randomUUID();
-  const profile = await svc.create(actor(), { user_id: userId, full_name: "João Guincho", cnh_category: "d" });
+  const profile = await svc.create(actor(), { user_id: userId, full_name: "João Guincho", phone: "11999990000", cnh_category: "d" });
   assert.equal(profile.userId, userId);
   assert.equal(profile.fullName, "João Guincho");
   assert.equal(profile.cnhCategory, "D"); // normaliza maiúsculas
@@ -52,7 +52,7 @@ test("tracking_consent true na criação recusa 422 tracking_consent_holder_only
 test("o cadastro não liga o consentimento, nem para o titular (false→true → 422 tracking_consent_app_only)", async () => {
   const svc = service();
   const ctx = actor();
-  const created = await svc.create(ctx, { user_id: ctx.userId });
+  const created = await svc.create(ctx, { user_id: ctx.userId, full_name: "Pessoa Operadora", phone: "11999990000" });
   assert.equal(created.trackingConsentAt, undefined);
   await assert.rejects(svc.update(ctx, created.id, { tracking_consent: true }), (error: { reason?: string }) => error.reason === "tracking_consent_app_only");
   const after = await svc.get(ctx, created.id);
@@ -64,7 +64,7 @@ test("revogar consentimento (→false) limpa tracking_consent_at", async () => {
   const svc = service();
   const ctx = actor();
   const holderUserId = randomUUID();
-  const created = await svc.create(ctx, { user_id: holderUserId });
+  const created = await svc.create(ctx, { user_id: holderUserId, full_name: "Pessoa Operadora", phone: "11999990000" });
   const grant = await getMemoryOperatorProfileRepositoryForTests().applyHolderConsentGrant({
     tenantId: ctx.tenantId,
     profileId: created.id,
@@ -83,7 +83,7 @@ test("update sem tracking_consent preserva flag e carimbo", async () => {
   const svc = service();
   const ctx = actor();
   const holderUserId = randomUUID();
-  const created = await svc.create(ctx, { user_id: holderUserId });
+  const created = await svc.create(ctx, { user_id: holderUserId, full_name: "Pessoa Operadora", phone: "11999990000" });
   const grant = await getMemoryOperatorProfileRepositoryForTests().applyHolderConsentGrant({
     tenantId: ctx.tenantId,
     profileId: created.id,
@@ -103,9 +103,9 @@ test("relação 1-1: criar 2º perfil para o mesmo user_id → 409 duplicate_pro
   const svc = service();
   const ctx = actor();
   const userId = randomUUID();
-  await svc.create(ctx, { user_id: userId });
+  await svc.create(ctx, { user_id: userId, full_name: "Pessoa Operadora", phone: "11999990000" });
   await assert.rejects(
-    () => svc.create(ctx, { user_id: userId }),
+    () => svc.create(ctx, { user_id: userId, full_name: "Pessoa Operadora", phone: "11999990000" }),
     (e: unknown) => e instanceof OperatorProfileError && e.statusCode === 409 && e.reason === "duplicate_profile",
   );
 });
@@ -114,17 +114,22 @@ test("user_id é imutável no update (novo user_id no body é ignorado)", async 
   const svc = service();
   const ctx = actor();
   const originalUserId = randomUUID();
-  const created = await svc.create(ctx, { user_id: originalUserId });
+  const created = await svc.create(ctx, { user_id: originalUserId, full_name: "Pessoa Operadora", phone: "11999990000" });
   const updated = await svc.update(ctx, created.id, { user_id: randomUUID(), full_name: "Novo Nome" });
   assert.equal(updated.userId, originalUserId);
   assert.equal(updated.fullName, "Novo Nome");
 });
 
-test("user_id ausente → 400; user_id inválido → 400 invalid_uuid", async () => {
+test("user_id ausente → 422; user_id inválido → 400 invalid_uuid", async () => {
   const svc = service();
   await assert.rejects(
-    () => svc.create(actor(), { full_name: "Sem user" }),
-    (e: unknown) => e instanceof OperatorProfileError && e.statusCode === 400,
+    () => svc.create(actor(), { full_name: "Pessoa Operadora", phone: "11999990000" }),
+    {
+      statusCode: 422,
+      code: "creation_requirement_missing",
+      reason: "creation_requirement_missing",
+      field: "user_id",
+    },
   );
   await assert.rejects(
     () => svc.create(actor(), { user_id: "nope" }),
@@ -146,14 +151,14 @@ test("validações: cnh_category longa demais → 400; phone longo demais → 40
 
 test("CNH vencida (data passada) é aceita — o selo é do frontend", async () => {
   const svc = service();
-  const profile = await svc.create(actor(), { user_id: randomUUID(), cnh_number: "12345678900", cnh_expires_at: "2000-01-01T00:00:00Z" });
+  const profile = await svc.create(actor(), { user_id: randomUUID(), full_name: "Pessoa Operadora", phone: "11999990000", cnh_number: "12345678900", cnh_expires_at: "2000-01-01T00:00:00Z" });
   assert.ok(profile.cnhExpiresAt instanceof Date);
   assert.equal(profile.cnhNumber, "12345678900");
 });
 
 test("isolamento: get de outro tenant → 404", async () => {
   const svc = service();
-  const created = await svc.create(actor(), { user_id: randomUUID() });
+  const created = await svc.create(actor(), { user_id: randomUUID(), full_name: "Pessoa Operadora", phone: "11999990000" });
   await assert.rejects(
     () => svc.get(actor(), created.id),
     (e: unknown) => e instanceof OperatorProfileError && e.statusCode === 404,
@@ -162,7 +167,7 @@ test("isolamento: get de outro tenant → 404", async () => {
 
 test("isolamento: update de outro tenant → 404", async () => {
   const svc = service();
-  const created = await svc.create(actor(), { user_id: randomUUID() });
+  const created = await svc.create(actor(), { user_id: randomUUID(), full_name: "Pessoa Operadora", phone: "11999990000" });
   await assert.rejects(
     () => svc.update(actor(), created.id, { full_name: "x" }),
     (e: unknown) => e instanceof OperatorProfileError && e.statusCode === 404,
@@ -173,7 +178,7 @@ test("list filtra por has_consent", async () => {
   const svc = service();
   const ctx = actor();
   const consentingUserId = randomUUID();
-  const consentingProfile = await svc.create(ctx, { user_id: consentingUserId });
+  const consentingProfile = await svc.create(ctx, { user_id: consentingUserId, full_name: "Pessoa Operadora", phone: "11999990000" });
   const grant = await getMemoryOperatorProfileRepositoryForTests().applyHolderConsentGrant({
     tenantId: ctx.tenantId,
     profileId: consentingProfile.id,
@@ -181,7 +186,7 @@ test("list filtra por has_consent", async () => {
     updatedBy: consentingUserId,
   });
   assert.equal(grant?.status, "applied");
-  await svc.create(ctx, { user_id: randomUUID(), tracking_consent: false });
+  await svc.create(ctx, { user_id: randomUUID(), full_name: "Pessoa Operadora", phone: "11999990000", tracking_consent: false });
   const consenting = await svc.list(ctx, { has_consent: true });
   assert.equal(consenting.items.length, 1);
   assert.equal(consenting.items[0]!.trackingConsent, true);
@@ -193,8 +198,8 @@ test("list filtra por has_consent", async () => {
 test("list search por full_name e por cnh_number", async () => {
   const svc = service();
   const ctx = actor();
-  await svc.create(ctx, { user_id: randomUUID(), full_name: "Maria Prancha", cnh_number: "AAA111" });
-  await svc.create(ctx, { user_id: randomUUID(), full_name: "Carlos Reboque", cnh_number: "BBB222" });
+  await svc.create(ctx, { user_id: randomUUID(), full_name: "Maria Prancha", phone: "11999990000", cnh_number: "AAA111" });
+  await svc.create(ctx, { user_id: randomUUID(), full_name: "Carlos Reboque", phone: "11999990000", cnh_number: "BBB222" });
   const byName = await svc.list(ctx, { search: "prancha" });
   assert.equal(byName.items.length, 1);
   assert.equal(byName.items[0]!.fullName, "Maria Prancha");
@@ -206,7 +211,7 @@ test("list search por full_name e por cnh_number", async () => {
 test("list filtra por is_active e faz soft-delete via is_active=false", async () => {
   const svc = service();
   const ctx = actor();
-  const created = await svc.create(ctx, { user_id: randomUUID() });
+  const created = await svc.create(ctx, { user_id: randomUUID(), full_name: "Pessoa Operadora", phone: "11999990000" });
   const off = await svc.update(ctx, created.id, { is_active: false });
   assert.equal(off.isActive, false);
   const actives = await svc.list(ctx, { is_active: true });
@@ -218,7 +223,7 @@ test("list filtra por is_active e faz soft-delete via is_active=false", async ()
 test("get retorna o perfil criado no mesmo tenant", async () => {
   const svc = service();
   const ctx = actor();
-  const created = await svc.create(ctx, { user_id: randomUUID() });
+  const created = await svc.create(ctx, { user_id: randomUUID(), full_name: "Pessoa Operadora", phone: "11999990000" });
   const fetched = await svc.get(ctx, created.id);
   assert.equal(fetched.id, created.id);
   assert.equal(fetched.userId, created.userId);
@@ -231,7 +236,7 @@ test("list DTO: hasCnh + trackingConsentAt presentes; cnhNumber AUSENTE (LGPD)",
   const svc = service();
   const ctx = actor();
   const holderUserId = randomUUID();
-  const created = await svc.create(ctx, { userId: holderUserId, cnhNumber: "99887766554", cnhCategory: "E", cnhExpiresAt: "2030-05-01" });
+  const created = await svc.create(ctx, { userId: holderUserId, full_name: "Pessoa Operadora", phone: "11999990000", cnhNumber: "99887766554", cnhCategory: "E", cnhExpiresAt: "2030-05-01" });
   const grant = await getMemoryOperatorProfileRepositoryForTests().applyHolderConsentGrant({
     tenantId: ctx.tenantId,
     profileId: created.id,
@@ -245,7 +250,7 @@ test("list DTO: hasCnh + trackingConsentAt presentes; cnhNumber AUSENTE (LGPD)",
   assert.ok(typeof item.trackingConsentAt === "string");
   assert.equal("cnhNumber" in item, false, "list DTO NÃO pode conter cnhNumber (LGPD)");
   // sem CNH → hasCnh false
-  const created2 = await svc.create(ctx, { userId: randomUUID() });
+  const created2 = await svc.create(ctx, { userId: randomUUID(), full_name: "Pessoa Operadora", phone: "11999990000" });
   const list2 = toOperatorProfileListDto(await svc.list(ctx, {}));
   const found = (list2.items as Record<string, unknown>[]).find((i) => i.id === created2.id)!;
   assert.equal(found.hasCnh, false);

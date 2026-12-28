@@ -7,12 +7,14 @@ import { getMemoryPriceTableRepositoryForTests } from "../../src/modules/price-t
 import { getMemoryTariffRepositoryForTests } from "../../src/modules/tariffs/tariff.service.js";
 import { getMemoryYardRepositoryForTests } from "../../src/modules/yard/yard.service.js";
 
-export async function seedEligibleProcess(tenantId: string): Promise<string> {
+export async function seedEligibleProcess(tenantId: string, branchId?: string, { postRemoval = true } = {}): Promise<string> {
   const impound = getMemoryImpoundRepositoryForTests();
   const profileId = randomUUID();
   const dailyServiceCatalogId = randomUUID();
   const enteredAt = new Date(Date.now() - 120 * 86_400_000);
-  const process = await impound.openFromRemovalAtomic({ tenantId, serviceOrderId: randomUUID(), profileId, originAuthority: "Autoridade", unidentifiedReason: "Sem placa", completedAt: enteredAt, actorId: undefined });
+  const process = branchId
+    ? await impound.createProcess({ tenantId, branchId, profileId, originAuthority: "Autoridade", vehicleUnidentified: true, unidentifiedReason: "Sem placa", openingEvent: { type: "STATUS_CHANGE", payload: { from: null, to: "IN_REMOVAL", reason: "process_opened" }, occurredAt: enteredAt } })
+    : await impound.openFromRemovalAtomic({ tenantId, serviceOrderId: randomUUID(), profileId, originAuthority: "Autoridade", unidentifiedReason: "Sem placa", completedAt: enteredAt, actorId: undefined });
   await impound.applyTransition({ tenantId, processId: process.id, expectedFrom: "IN_REMOVAL", to: "RECEPTION", setEnteredAt: true, setFrozenAt: false, event: { type: "STATUS_CHANGE", payload: { from: "IN_REMOVAL", to: "RECEPTION", reason: null }, occurredAt: enteredAt, actorId: undefined } });
   await impound.applyTransition({ tenantId, processId: process.id, expectedFrom: "RECEPTION", to: "ACTIVE_CUSTODY", setEnteredAt: false, setFrozenAt: false, event: { type: "STATUS_CHANGE", payload: { from: "RECEPTION", to: "ACTIVE_CUSTODY", reason: null }, occurredAt: enteredAt, actorId: undefined } });
   getMemoryAuctionRepositoryForTests().setAuctionProfileForTests(tenantId, profileId, { scope: "PUBLIC_AGREEMENT", ownerNotifDays: 10, noticeEdictDay: 30, auctionEligibleDay: 60 });
@@ -28,7 +30,9 @@ export async function seedEligibleProcess(tenantId: string): Promise<string> {
   const inspection = await impound.upsertInspection({ tenantId, processId: process.id, inspectedAt: enteredAt, bodyworkState: "Sem avarias", paintState: "Original", tiresState: "Bom", internalObjects: "nenhum", missingEquipment: "nenhum", signatureStatus: "ABSENT" } as never);
   await impound.addInspectionPhoto({ tenantId, processId: process.id, inspectionId: inspection.id, stage: "ENTRY", position: "FRONT", fileUrl: "https://arquivos.invalid/frente.jpg", occurredAt: enteredAt });
   await impound.completeInspection({ tenantId, processId: process.id, occurredAt: enteredAt });
-  await getMemoryChargeRepositoryForTests().createManualCharge({ tenantId, processId: process.id, kind: "REMOVAL", quantity: "1.00", unitAmount: "150.00", totalAmount: "150.00", currency: "BRL", occurredAt: enteredAt });
+  if (postRemoval) {
+    await getMemoryChargeRepositoryForTests().createManualCharge({ tenantId, processId: process.id, kind: "REMOVAL", quantity: "1.00", unitAmount: "150.00", totalAmount: "150.00", currency: "BRL", occurredAt: enteredAt });
+  }
   const notifications = getMemoryNotificationRepositoryForTests();
   const ownerNoticeActor = { tenantId, userId: randomUUID(), roles: [], permissions: [] };
   const dispatches = createMemoryNotificationService().dispatchService;

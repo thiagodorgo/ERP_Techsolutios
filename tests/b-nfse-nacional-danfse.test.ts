@@ -1,10 +1,21 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import test from "node:test";
-import {
+
+import { InMemoryFiscalDocumentRepository, type NationalDanfseDocumentScope } from "../src/modules/fiscal/fiscal-document.repository.js";
+import { FiscalDocumentService } from "../src/modules/fiscal/fiscal-document.service.js";
+import type { FiscalDocument, FiscalDocumentStatus } from "../src/modules/fiscal/fiscal-document.types.js";
+import { createMemoryFiscalService } from "../src/modules/fiscal/fiscal.service.js";
+import type { NfsePdfRequest } from "../src/modules/fiscal/nfse-issuer.port.js";
+import { getMemoryProcessPartyRoleRepositoryForTests } from "../src/modules/parties/process-party.service.js";
+import { fiscalXml } from "./fixtures/national-danfse-xml.js";
+import * as danfse from "../src/modules/fiscal/providers/national/national-danfse.renderer.js";
+
+const {
   renderNationalDanfseFiscalForDrawing,
   renderNationalDanfseForDrawing,
-} from "../src/modules/fiscal/providers/national/national-danfse.renderer.js";
+  renderNationalDanfsePdf,
+} = danfse;
 
 const xml = Buffer.from('<NFSe versao="1.02"><numero>123</numero></NFSe>');
 const digest = createHash("sha256").update(xml).digest("hex");
@@ -46,60 +57,114 @@ test("[CA-04] DANFSe só encaminha XML íntegro e marca cancelamento", async (t)
   });
 });
 
-const fiscalXml = `<?xml version="1.0" encoding="UTF-8"?>
-<NFSe xmlns="http://www.sped.fazenda.gov.br/nfse" versao="1.02">
-  <infNFSe Id="NFS355030812000000000000010000000000042261200001ABCD0">
-    <xLocEmi>São Paulo</xLocEmi><xLocPrestacao>São Paulo</xLocPrestacao>
-    <nNFSe>42</nNFSe><xTribNac>Serviço sintético</xTribNac>
-    <verAplic>metadata-ignorada</verAplic><ambGer>1</ambGer><tpEmis>1</tpEmis>
-    <cStat>100</cStat><dhProc>2026-12-26T09:04:05-03:00</dhProc><nDFSe>973</nDFSe>
-    <emit>
-      <CNPJ>00000000000001</CNPJ><IM>12345</IM><xNome>Emitente &amp; Serviços</xNome>
-      <enderNac><xLgr>Rua Alfa</xLgr><nro>10</nro><xBairro>Centro</xBairro><cMun>3550308</cMun><UF>SP</UF><CEP>01001000</CEP></enderNac>
-    </emit>
-    <valores><vBC>499.10</vBC><pAliqAplic>5.00</pAliqAplic><vISSQN>24.96</vISSQN><vTotalRet>32.10</vTotalRet><vLiq>467.00</vLiq></valores>
-    <DPS versao="1.02">
-      <infDPS Id="DPS355030820000000000000100001000000000000123">
-        <tpAmb>2</tpAmb><dhEmi>2026-12-26T09:00:00-03:00</dhEmi><verAplic>metadata-ignorada</verAplic>
-        <serie>1</serie><nDPS>123</nDPS><dCompet>2026-12-25</dCompet><tpEmit>1</tpEmit>
-        <finNFSe>0</finNFSe><cLocEmi>3550308</cLocEmi>
-        <prest><CNPJ>00000000000001</CNPJ><regTrib><opSimpNac>1</opSimpNac><regEspTrib>0</regEspTrib></regTrib></prest>
-        <toma>
-          <CPF>00000000002</CPF><xNome>Tomador Sintético</xNome>
-          <end><endNac><cMun>3550308</cMun><CEP>01002000</CEP></endNac>
-            <xLgr>Rua Beta</xLgr><nro>20</nro><xCpl>Sala 1</xCpl><xBairro>Centro</xBairro>
-          </end>
-        </toma>
-        <indDest>0</indDest>
-        <serv>
-          <locPrest><cLocPrestacao>3550308</cLocPrestacao></locPrest>
-          <cServ><cTribNac>110101</cTribNac><cTribMun>101</cTribMun><xDescServ>Guarda &#x26; remoção</xDescServ></cServ>
-        </serv>
-        <valores>
-          <vServPrest><vServ>499.10</vServ></vServPrest>
-          <trib><tribMun><tribISSQN>1</tribISSQN><tpRetISSQN>2</tpRetISSQN><pAliq>4.00</pAliq></tribMun>
-          <totTrib><indTotTrib>0</indTotTrib></totTrib></trib>
-        </valores>
-      </infDPS>
-    </DPS>
-  </infNFSe>
-  <Signature xmlns="http://www.w3.org/2000/09/xmldsig#">
-    <SignedInfo>
-      <CanonicalizationMethod Algorithm="http://www.w3.org/2001/10/xml-exc-c14n#"/>
-      <SignatureMethod Algorithm="http://www.w3.org/2001/04/xmldsig-more#rsa-sha256"/>
-      <Reference URI="#NFS355030812000000000000010000000000042261200001ABCD0">
-        <DigestMethod Algorithm="http://www.w3.org/2001/04/xmlenc#sha256"/>
-        <DigestValue>c2ludGV0aWNv</DigestValue>
-      </Reference>
-    </SignedInfo>
-    <SignatureValue>c2ludGV0aWNv</SignatureValue>
-  </Signature>
-</NFSe>`;
-
 function fiscalInput(source = fiscalXml, status = "CONFIRMED") {
   const xmlBytes = Buffer.from(source);
   return { xmlBytes, persistedSha256: createHash("sha256").update(xmlBytes).digest("hex"), status };
 }
+
+function readDanfsePdf(bytes: Buffer) {
+  assert.ok(Buffer.isBuffer(bytes));
+  assert.ok(bytes.length <= 10_485_760, "limite da entrega fiscal de PDF");
+  const pdf = bytes.toString("latin1");
+  assert.match(pdf, /^%PDF-1\.[4-7]\n/);
+  const trailer = /\nstartxref\n(\d+)\n%%EOF\n$/.exec(pdf);
+  assert.ok(trailer);
+  const crossReference = /^xref\n0 (\d+)\n0000000000 65535 f \n((?:\d{10} 00000 n \n)+)trailer\n/.exec(
+    pdf.slice(Number(trailer[1])),
+  );
+  assert.ok(crossReference);
+  const offsets = crossReference[2].trimEnd().split("\n");
+  assert.equal(offsets.length + 1, Number(crossReference[1]));
+  offsets.forEach((entry, i) => assert.ok(pdf.startsWith(`${i + 1} 0 obj\n`, Number(entry.slice(0, 10)))));
+  assert.doesNotMatch(pdf, /<\?xml|<NFSe|<infDPS|metadata-ignorada|c2ludGV0aWNv|\/Metadata\b|\/Info\b|\/EmbeddedFiles\b/);
+
+  assert.match(pdf, /\/Encoding \/WinAnsiEncoding/);
+  const pages = Array.from(pdf.matchAll(/<< \/Length (\d+) >>\nstream\n([\s\S]*?)endstream\n/g), (stream) => {
+    assert.equal(stream[2].length, Number(stream[1]));
+    return Array.from(stream[2].matchAll(/<([0-9A-Fa-f]+)> Tj/g), (text) =>
+      // O euro é o único glifo fora de Latin-1 usado por este golden WinAnsi.
+      Buffer.from(text[1], "hex").toString("latin1").replace(/\x80/g, "€"));
+  });
+  assert.ok(pages.length > 0);
+  assert.equal(pages.length, [...pdf.matchAll(/\/Type \/Page\b/g)].length);
+  return pages;
+}
+
+test("[CA-04] T-NAC-04 extrai o golden fiscal do PDF v1.02 e a marca CANCELADA", () => {
+  const source = fiscalXml.replace("<verAplic>metadata-ignorada</verAplic>",
+    "<verAplic>metadata-ignorada</verAplic><!-- tenant-id-sintetico -->");
+  const cancelledInput = fiscalInput(source, "CANCELLED");
+  const cancelled = renderNationalDanfsePdf(cancelledInput);
+  const pages = readDanfsePdf(cancelled);
+  const [firstPage] = pages;
+  assert.ok(firstPage.includes("CANCELADA"), "a primeira página deve exibir a marca CANCELADA");
+  for (const line of [
+    "DANFSE-NATIONAL-1.02",
+    "Situação: Cancelada",
+    "Chave de acesso: 355030812000000000000010000000000042261200001ABCD0",
+    "Número da NFS-e: 42",
+    "Emissão: 2026-12-26T09:00:00-03:00",
+    "Processamento: 2026-12-26T09:04:05-03:00",
+    "Competência: 2026-12-25",
+    "EMITENTE",
+    "Nome: Emitente & Serviços",
+    "CNPJ: 00000000000001",
+    "Inscrição municipal: 12345",
+    "Logradouro: Rua Alfa, 10",
+    "TOMADOR",
+    "Nome: Tomador Sintético",
+    "CPF: 00000000002",
+    "Logradouro: Rua Beta, 20, Sala 1",
+    "Município (IBGE): 3550308",
+    "CEP: 01002000",
+    "SERVIÇO",
+    "Descrição: Guarda & remoção",
+    "Tributação nacional: 110101 - Serviço sintético",
+    "Código municipal: 101",
+    "Local da prestação: São Paulo",
+    "VALORES E ISS",
+    "Valor do serviço (R$): 499.10",
+    "Valor líquido (R$): 467.00",
+    "Total retido (R$): 32.10",
+    "Base do ISS (R$): 499.10",
+    "Alíquota do ISS (%): 5.00",
+    "Valor do ISS (R$): 24.96",
+  ]) assert.ok(firstPage.includes(line), `campo ausente: ${line}`);
+  const confirmed = readDanfsePdf(renderNationalDanfsePdf(fiscalInput(source))).flat();
+  assert.ok(confirmed.includes("Situação: Confirmada"));
+  assert.ok(!confirmed.includes("CANCELADA"));
+  const privateValues = ["tenant-id-sintetico", "metadata-ignorada", "c2ludGV0aWNv", cancelledInput.persistedSha256];
+  const cancelledPdf = cancelled.toString("latin1");
+  const cancelledText = pages.flat().join("\n");
+  for (const value of privateValues) {
+    assert.ok(!cancelledPdf.includes(value));
+    assert.ok(!cancelledPdf.includes(Buffer.from(value).toString("hex")));
+    assert.ok(!cancelledText.includes(value));
+  }
+  assert.deepEqual(renderNationalDanfsePdf(cancelledInput), cancelled);
+});
+
+test("[CA-04] T-NAC-04 valida status, digest e XML na entrada do PDF", () => {
+  assert.throws(() => renderNationalDanfsePdf(fiscalInput(fiscalXml, "PROCESSING")),
+    { message: "DANFSE_STATUS_INVALID" });
+  assert.throws(() => renderNationalDanfsePdf({ ...fiscalInput(), persistedSha256: "0".repeat(64) }),
+    { message: "DANFSE_INTEGRITY_INVALID" });
+  assert.throws(() => renderNationalDanfsePdf(fiscalInput(fiscalXml.replace("</NFSe>", ""))),
+    { message: "DANFSE_XML_INVALID" });
+});
+
+test("[CA-04] T-NAC-04 pagina a descrição e mantém a marca de cancelamento", () => {
+  const description = `${"Ficha sintética de guarda. ".repeat(85)}(fim) / ã €`;
+  const source = fiscalXml.replace("Guarda &#x26; remoção", description);
+  const pages = readDanfsePdf(renderNationalDanfsePdf(fiscalInput(source, "CANCELLED")));
+  assert.ok(pages.length > 1);
+  assert.ok(pages.every((page) => page.includes("CANCELADA")));
+  const headers = ["DANFSe - Documento Auxiliar da NFS-e", "DANFSE-NATIONAL-1.02", "CANCELADA"];
+  const content = pages.flat().filter((line) => !headers.includes(line)).join(" ");
+  assert.equal(content.match(/Ficha sintética de guarda\./g)?.length, 85);
+  assert.ok(content.includes("(fim) / ã €"));
+  assert.ok(content.includes("Valor do ISS (R$): 24.96"));
+});
 
 test("[CA-04] T-NAC-04 projeta somente os campos fiscais do DANFSe v1.02", () => {
   assert.deepEqual(renderNationalDanfseFiscalForDrawing(fiscalInput(), (model) => model), {
@@ -179,3 +244,96 @@ for (const [name, input, message] of [
     assert.equal(called, false);
   });
 }
+
+test("[CA-04] T-NAC-04 imprime pela fonte nacional e conserva o caminho do emissor legado", async (t) => {
+  const tenantId = "00000000-0000-4000-8000-000000000001";
+  const processId = "00000000-0000-4000-8000-000000000002";
+  const chargeId = "00000000-0000-4000-8000-000000000003";
+  const yardId = "00000000-0000-4000-8000-000000000004";
+  const id = "00000000-0000-4000-8000-000000000005";
+  const now = new Date("2026-12-26T12:00:00Z");
+  const actor = { tenantId, userId: id, roles: ["finance"], permissions: ["fiscal_documents:read"] };
+  const target = { processId, chargeId };
+  const legacyPdf = Buffer.from("%PDF-1.7\n%%EOF\n");
+  const national: FiscalDocument = {
+    id, tenantId, processId, chargeId, yardId,
+    providerCode: "NATIONAL", providerContractVersion: "1.02",
+    documentType: "NFSE", status: "CONFIRMED", externalId: null,
+    totalAmount: "499.10", currency: "BRL", recipientRole: "OWNER",
+    recipientSnapshot: {
+      role: "OWNER", partyId: id, displayName: "Tomador Sintético", documentType: "CPF",
+      documentKey: "00000000002", street: "Rua Beta", number: "20", neighborhood: "Centro",
+      city: "São Paulo", state: "SP", postalCode: "01002000", ibgeCode: "3550308",
+    },
+    serviceSnapshot: {
+      serviceCode: "06.04", description: "Guarda e remoção", amountCents: "49910", issCents: "2496",
+      ratePercent: "5", regime: "1", taxCode: "ISS", provisionMunicipalityCode: "3550308",
+      issuerMunicipalityCode: "3550308", businessDate: "2026-12-26", competence: "2026-12",
+    },
+    actorId: id, classificationId: id, taxRuleId: id, issuerSettingId: id, clientActionId: id,
+    payloadDigest: "sintetico", dispatchState: "DONE", issuedAt: now, createdAt: now, updatedAt: now,
+  };
+
+  const fixture = (document: FiscalDocument, source?: ReturnType<typeof fiscalInput> & { status: FiscalDocumentStatus }) => {
+    const issuerCalls: NfsePdfRequest[] = [];
+    const reads: Array<{ id: string; tenantId: string; processId: string; yardId: string }> = [];
+    const repository = Object.assign(new InMemoryFiscalDocumentRepository(), {
+      async loadProcessContext() { return { status: "RELEASED", yardId, removalDocumentNumber: "RM-1" }; },
+      async readNationalDanfseSource({ id, tenantId, processId, yardId }: NationalDanfseDocumentScope) {
+        reads.push({ id, tenantId, processId, yardId });
+        return source;
+      },
+    });
+    repository.seedDocumentForTests(document);
+    const service = new FiscalDocumentService(
+      repository, createMemoryFiscalService(), getMemoryProcessPartyRoleRepositoryForTests(),
+      { async assertAccess(_actor, actualYard) { assert.equal(actualYard, yardId); } },
+      {
+        async issue() { throw new Error("Impressão não emite NFS-e"); },
+        async lookup() { throw new Error("Impressão não consulta NFS-e"); },
+        async fetchPdf(request) { issuerCalls.push(request); return { bytes: legacyPdf }; },
+      },
+    );
+    return { print: () => service.fetchPdf(actor, target), reads, issuerCalls };
+  };
+
+  for (const [documentStatus, sourceStatus] of [
+    ["CONFIRMED", "CONFIRMED"], ["CANCELLED", "CANCELLED"], ["CONFIRMED", "CANCELLED"],
+  ] as const) {
+    await t.test(`documento ${documentStatus}, fonte ${sourceStatus}`, async () => {
+      const c = fixture({ ...national, status: documentStatus }, { ...fiscalInput(), status: sourceStatus });
+      const { document, file } = await c.print();
+      assert.ok(Buffer.isBuffer(file.body));
+      const lines = readDanfsePdf(file.body).flat();
+      assert.ok(lines.includes("Número da NFS-e: 42"));
+      assert.ok(lines.includes("Descrição: Guarda & remoção"));
+      assert.equal(lines.includes("CANCELADA"), sourceStatus === "CANCELLED");
+      assert.equal(document.status, sourceStatus);
+      assert.equal(file.fileName, `nfse-${id}.pdf`);
+      assert.equal(file.sizeBytes, file.body.length);
+      assert.deepEqual(c.reads, [{ id, tenantId, processId, yardId }]);
+      assert.deepEqual(c.issuerCalls, []);
+    });
+  }
+
+  const source = { ...fiscalInput(), status: "CONFIRMED" } as const;
+  for (const [name, badSource] of [
+    ["fonte ausente", undefined],
+    ["digest alterado", { ...source, persistedSha256: "0".repeat(64) }],
+  ] as const) {
+    await t.test(name, async () => {
+      const c = fixture({ ...national, externalId: "sem-fallback" }, badSource);
+      await assert.rejects(c.print(), { statusCode: 503, reason: "issuer_unavailable" });
+      assert.deepEqual(c.reads, [{ id, tenantId, processId, yardId }]);
+      assert.deepEqual(c.issuerCalls, []);
+    });
+  }
+
+  await t.test("documento de emissor legado usa os bytes e a referência anteriores", async () => {
+    const externalId = "legacy-synthetic";
+    const c = fixture({ ...national, providerCode: null, providerContractVersion: null, externalId }, source);
+    assert.deepEqual((await c.print()).file.body, legacyPdf);
+    assert.deepEqual(c.reads, []);
+    assert.deepEqual(c.issuerCalls, [{ tenantId, externalId, issuerSettingId: id, yardId }]);
+  });
+});

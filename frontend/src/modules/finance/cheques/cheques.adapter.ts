@@ -37,6 +37,10 @@ export function adaptCheque(raw: unknown): Cheque | null {
     id,
     accountId,
     titleId: str(item, "titleId"),
+    ...(item?.settlementBatchId !== undefined ? {
+      settlementBatchId: str(item, "settlementBatchId"),
+      yardId: str(item, "yardId"),
+    } : {}),
     direction: direction as ChequeDirection,
     chequeNumber: str(item, "chequeNumber") ?? "",
     bank: str(item, "bank") ?? "",

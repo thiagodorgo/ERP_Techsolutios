@@ -80,13 +80,18 @@ if (!connectionString) {
     rmSync(storage, { recursive: true, force: true });
   });
 
-  async function call(actor: Actor, method: string, route: string, body?: Json | FormData): Promise<Reply> {
+  function request(actor: Actor, method: string, route: string, body?: Json | FormData): Promise<Response> {
     const form = body instanceof FormData;
-    const response = await fetch(`${baseUrl}/api/v1/${route}`, {
+    return fetch(`${baseUrl}/api/v1/${route}`, {
       method,
+      redirect: "manual",
       headers: { authorization: `Bearer ${actor.token}`, ...(form ? {} : { "content-type": "application/json" }) },
       ...(body ? { body: form ? body : JSON.stringify(body) } : {}),
     });
+  }
+
+  async function call(actor: Actor, method: string, route: string, body?: Json | FormData): Promise<Reply> {
+    const response = await request(actor, method, route, body);
     return { status: response.status, body: (await response.json()) as Json };
   }
   const ok = async (reply: Promise<Reply>): Promise<Json> => {
@@ -99,7 +104,37 @@ if (!connectionString) {
     assert.deepEqual([got.status, got.body.error?.code, got.body.error?.reason], [status, code, reason], JSON.stringify(got.body));
   };
 
-  /** Organização com pátio, tarifa de diária, modelo publicado de vistoria de saída e um veículo em custódia com remoção em aberto. */
+  function assertNoPrivateMarkers(payload: string, markers: Record<string, string>, context: string): void {
+    for (const [label, marker] of Object.entries(markers)) {
+      assert.ok(!payload.includes(marker), `${context}: expôs ${label} da fixture`);
+    }
+  }
+
+  async function publicError(
+    response: Response,
+    status: number,
+    markers: Record<string, string>,
+    context: string,
+  ): Promise<Json> {
+    const bytes = Buffer.from(await response.arrayBuffer());
+    assert.equal(response.status, status, context);
+    assert.match(response.headers.get("content-type") ?? "", /^application\/json\b/, context);
+    assert.equal(response.headers.get("content-disposition"), null, context);
+    assert.equal(response.headers.get("location"), null, context);
+    assert.ok(!bytes.includes(PNG), `${context}: expôs os bytes da assinatura`);
+    assertNoPrivateMarkers(bytes.toString("utf8"), markers, context);
+    response.headers.forEach((value) => assertNoPrivateMarkers(value, markers, context));
+    const body = JSON.parse(bytes.toString("utf8")) as Json;
+    assertKeys(body, ["error"], context);
+    assertKeys(body.error, ["code", "reason", "message"], `${context}.error`);
+    return body.error;
+  }
+
+  function assertKeys(value: object, keys: readonly string[], context: string): void {
+    assert.deepEqual(Object.keys(value).sort(), [...keys].sort(), context);
+  }
+
+  /** Organização com pátio, tarifa de diária, modelo comum à entrada e à saída e veículo em custódia com remoção em aberto. */
   async function seed() {
     const tag = randomUUID().slice(0, 8);
     const { id: tenant_id } = await admin.tenant.create({ data: { name: `Saida ${tag}`, slug: `gates-saida-${tag}`, modules: [...TODOS_OS_MODULOS] } });
@@ -131,6 +166,18 @@ if (!connectionString) {
     const scoped = async (name: string, yardId: string) => signIn(await admin.user.create({ data: { tenant_id, name, email: `${name}-${tag}@gates-saida.test`, status: "active" } }), yardId);
     const sameYard = await scoped("mesmopatio", yard.id);
     const elsewhere = await scoped("outropatio", otherYard.id);
+    const withoutRelease = await scoped("semliberacao", yard.id);
+    await admin.userPermissionGrant.create({
+      data: {
+        tenant_id,
+        user_id: withoutRelease.userId,
+        permission_id: (await ensurePermission(admin as never, "release:process")).id,
+        effect: "deny",
+        reason: "T04C-13-DB: mesmo pátio sem a chave de emissão",
+        created_by: user.id,
+        updated_by: user.id,
+      },
+    });
 
     const [template] = await admin.$queryRaw<Json[]>`
       INSERT INTO checklist_templates (tenant_id, name, type, status, version, schema, published_at)
@@ -138,9 +185,13 @@ if (!connectionString) {
     const [component] = await admin.$queryRaw<Json[]>`
       INSERT INTO checklist_template_components (tenant_id, template_id, component_key, type, label, required, order_index, config, validation_rules, visibility_rules)
       VALUES (${tenant_id}::uuid, ${template!.id}::uuid, 'vi_assinatura_responsavel', 'signature', 'Assinatura de quem retira', false, 0, '{"signatureRole":"responsible"}'::jsonb, '{}'::jsonb, '{}'::jsonb) RETURNING id`;
+    const [condition] = await admin.$queryRaw<Json[]>`
+      INSERT INTO checklist_template_components (tenant_id, template_id, component_key, type, label, required, order_index, config, validation_rules, visibility_rules)
+      VALUES (${tenant_id}::uuid, ${template!.id}::uuid, 'estado', 'single_choice', 'Estado', false, 1, '{"options":["S","N"]}'::jsonb, '{}'::jsonb, '{}'::jsonb) RETURNING id`;
     await admin.$executeRaw`
       INSERT INTO checklist_applicability_rules (tenant_id, template_id, vehicle_inspection_type, role, is_active)
-      VALUES (${tenant_id}::uuid, ${template!.id}::uuid, 'CAR', 'custody_exit', true)`;
+      VALUES (${tenant_id}::uuid, ${template!.id}::uuid, 'CAR', 'custody_exit', true),
+             (${tenant_id}::uuid, ${template!.id}::uuid, 'CAR', 'custody_yard', true)`;
     const party = await admin.$queryRaw<Json[]>`
       INSERT INTO parties (tenant_id, kind, display_name, document_type, identity_confidence)
       VALUES (${tenant_id}::uuid, 'PERSON', 'Quem Retira', 'NONE', 'PROVISIONAL') RETURNING id`;
@@ -153,7 +204,11 @@ if (!connectionString) {
       regime_release_requirements: requirements, regime_daily_service_catalog_id: service.id,
     } });
     await admin.processCharge.create({ data: { tenant_id, process_id: process.id, kind: "REMOVAL", quantity: 1, unit_amount: "290.00", total_amount: "290.00", currency: "BRL" } });
-    return { tenantId: tenant_id, actor, sameYard, elsewhere, processId: process.id, accountId: account.id, partyId: party[0]!.id as string, componentId: component!.id as string };
+    return {
+      tenantId: tenant_id, actor, sameYard, elsewhere, withoutRelease, processId: process.id,
+      accountId: account.id, partyId: party[0]!.id as string, componentId: component!.id as string,
+      conditionId: condition!.id as string,
+    };
   }
 
   /** Tudo o que uma recusa não pode mexer. */
@@ -166,7 +221,10 @@ if (!connectionString) {
   }
 
   /** Pátio alheio da mesma organização recebe, em cada porta da saída, o mesmo 404 de um identificador inexistente, sem efeito. */
-  async function assertYardScope(own: Awaited<ReturnType<typeof seed>>, runId: string, attachmentId: string, stamp: Json): Promise<void> {
+  async function assertYardScope<T>(
+    own: Awaited<ReturnType<typeof seed>>, runId: string, attachmentId: string, stamp: Json, divergence: Json,
+    writeEffects: () => Promise<T>,
+  ): Promise<void> {
     const doors = (processId: string, run: string): ReadonlyArray<readonly [string, string, Json?]> => [
       ["GET", `impound-processes/${processId}/checklist-runs`],
       ["GET", `impound-processes/${processId}/yard-checklist-comparison`],
@@ -177,7 +235,8 @@ if (!connectionString) {
       ["GET", `impound-processes/${processId}/release`],
       ["GET", `mobile/checklist-runs/${run}/comparison`],
       ["GET", `mobile/checklist-runs/${run}/attachments/${attachmentId}/download`],
-      ["POST", `mobile/checklist-runs/${run}/acknowledgement`, { message: "Ciente", metadata: stamp }],
+      ["POST", `mobile/checklist-runs/${run}/divergence`, divergence],
+      ["POST", `mobile/checklist-runs/${run}/acknowledgement`, { message: "Ciente", observation: divergence.observation, metadata: stamp }],
     ];
     const effects = async () => ({
       ...(await snapshot(own.processId)),
@@ -185,14 +244,37 @@ if (!connectionString) {
       acknowledgements: await admin.checklistAcknowledgement.count({ where: { tenant_id: own.tenantId } }),
       run: await admin.checklistRun.findUniqueOrThrow({ where: { id: runId }, select: { status: true } }),
     });
+    const { file_url: signaturePath } = await admin.checklistAttachment.findUniqueOrThrow({
+      where: { id: attachmentId },
+      select: { file_url: true },
+    });
+    const downloadMarkers = {
+      "organização": own.tenantId,
+      "caminho interno da assinatura": signaturePath,
+      "credencial": own.elsewhere.token,
+      "assinatura em base64": PNG.toString("base64"),
+    };
     const before_ = await effects();
     const unknown = doors(randomUUID(), randomUUID());
     for (const [index, [method, route, body]] of doors(own.processId, runId).entries()) {
-      const denied = await call(own.elsewhere, method, route, body);
-      const missing = await call(own.elsewhere, method, unknown[index]![1], body);
+      if (route.endsWith("/download")) {
+        const denied = await publicError(await request(own.elsewhere, method, route), 404, downloadMarkers, route);
+        const missing = await publicError(await request(own.elsewhere, method, unknown[index]![1]), 404, downloadMarkers, route);
+        assert.deepEqual(denied, missing, "download alheio e inexistente têm o mesmo erro público");
+        const allowed = await request(own.sameYard, method, route);
+        assert.equal(allowed.status, 200, `controle ${route}`);
+        assert.deepEqual(Buffer.from(await allowed.arrayBuffer()), PNG, "controle: os bytes sintéticos existem e são legíveis");
+        continue;
+      }
       const shape = (reply: Reply) => [reply.status, reply.body.error?.code, reply.body.error?.reason, reply.body.error?.message];
+      const checklistWrite = method === "POST" && route.startsWith("mobile/checklist-runs/");
+      const beforeWrite = checklistWrite ? await writeEffects() : undefined;
+      const denied = await call(own.elsewhere, method, route, body);
       assert.equal(denied.status, 404, `${method} ${route} ${JSON.stringify(denied.body)}`);
+      if (checklistWrite) assert.deepEqual(await writeEffects(), beforeWrite, `${route}: recusa do pátio`);
+      const missing = await call(own.elsewhere, method, unknown[index]![1], body);
       assert.deepEqual(shape(denied), shape(missing), `${method} ${route}: alheio e inexistente têm de ser iguais`);
+      if (checklistWrite) assert.deepEqual(await writeEffects(), beforeWrite, `${route}: UUID inexistente`);
       // Controle: a mesma porta atende quem é do pátio (a ciência fica para o percurso principal).
       if (method === "GET") {
         const allowed = await fetch(`${baseUrl}/api/v1/${route}`, { headers: { authorization: `Bearer ${own.sameYard.token}` } });
@@ -203,10 +285,19 @@ if (!connectionString) {
     assert.deepEqual(await effects(), before_, "pátio alheio não pode deixar efeito");
   }
 
-  test("saída pelas rotas: cada trava recusa com o motivo, sem efeito, e o percurso completo libera o veículo", { timeout: 600_000 }, async () => {
+  test("T04C-13-DB: saída pelas rotas: cada trava recusa com o motivo, sem efeito, e o percurso completo libera o veículo", { timeout: 600_000 }, async (t) => {
     const own = await seed();
     const stranger = await seed();
-    const { actor, processId } = own;
+    const { actor, processId, sameYard: writer } = own;
+    const { getDefaultJobQueue } = await import("../src/infra/jobs/job.queue.js");
+    const queue = getDefaultJobQueue();
+    const enqueue = queue.enqueue.bind(queue);
+    const enqueuedIds: string[] = [];
+    t.mock.method(queue, "enqueue", async (...args: Parameters<typeof queue.enqueue>) => {
+      const job = await enqueue(...args);
+      if (job.tenantId === own.tenantId) enqueuedIds.push(job.id);
+      return job;
+    });
     const release = `impound-processes/${processId}/release`;
     const consume = async (who: Actor = actor): Promise<Reply> => {
       const current = await call(actor, "GET", release);
@@ -226,8 +317,59 @@ if (!connectionString) {
     await trava("IMPOUND_GUARD_FAILED", "release_requirement_unmet");
     assert.equal((await comparison()).exitProofStatus, "missing_exit");
 
+    const entry = await ok(call(actor, "POST", `impound-processes/${processId}/checklist-runs`, { phase: "entry" }));
+    const entryRoute = `mobile/checklist-runs/${entry.id}`;
+    await ok(call(actor, "PATCH", entryRoute, { answers: [{ componentId: own.conditionId, value: "S" }] }));
+    await ok(call(actor, "POST", `${entryRoute}/complete`, {}));
+
     const run = await ok(call(actor, "POST", `impound-processes/${processId}/checklist-runs`, { phase: "exit" }));
     const runRoute = `mobile/checklist-runs/${run.id}`;
+    const runWhere = { tenant_id: own.tenantId, run_id: run.id };
+    const orderBy = { id: "asc" } as const;
+    const writeEffects = async () => {
+      const [custody, persistedRun, acknowledgements, attachments, audit, outbox, jobs] = await Promise.all([
+        snapshot(processId),
+        admin.checklistRun.findUniqueOrThrow({ where: { id: run.id, tenant_id: own.tenantId } }),
+        admin.checklistAcknowledgement.findMany({ where: runWhere, orderBy }),
+        admin.checklistAttachment.findMany({ where: runWhere, orderBy }),
+        admin.auditLog.findMany({ where: { tenant_id: own.tenantId, entity: "checklist_run", entity_id: run.id }, orderBy }),
+        admin.impoundOutboxEvent.findMany({ where: { tenant_id: own.tenantId, process_id: processId }, orderBy }),
+        Promise.all(enqueuedIds.map(async (id) => {
+          const job = await queue.getJob(id);
+          assert.ok(job, `job ${id} deve existir no Redis`);
+          return job;
+        })),
+      ]);
+      return { custody, run: persistedRun, acknowledgements, attachments, audit, outbox, jobs };
+    };
+    const refusedWrite = async (action: string, body: Json, status: number, code: string, reason: string) => {
+      const beforeWrite = await writeEffects();
+      await refused(call(writer, "POST", `${runRoute}/${action}`, body), status, code, reason);
+      assert.deepEqual(await writeEffects(), beforeWrite, `${action}: ${reason} sem efeito`);
+    };
+    type Effects = Awaited<ReturnType<typeof writeEffects>>;
+    const assertWriteEvent = (beforeWrite: Effects, afterWrite: Effects, name: string, reference: Json) => {
+      assert.deepEqual(afterWrite.custody, beforeWrite.custody);
+      assert.deepEqual(afterWrite.outbox, beforeWrite.outbox);
+      const audit = afterWrite.audit.filter(({ id }) => !beforeWrite.audit.some((old) => old.id === id));
+      assert.equal(audit.length, 1, name);
+      const [record] = audit;
+      assert.equal(record!.action, name);
+      assert.equal(record!.actor_user_id, writer.userId);
+      for (const [key, value] of Object.entries(reference)) assert.equal((record!.metadata as Json)[key], value);
+
+      const jobs = afterWrite.jobs.slice(beforeWrite.jobs.length);
+      assert.deepEqual(jobs.map(({ name }) => name), ["audit-log-fanout", "notification-dispatch"]);
+      const [auditJob, notificationJob] = jobs;
+      const auditEvent = auditJob!.payload.event as Json;
+      assert.equal(auditEvent.name, "audit_log.created");
+      assert.equal(auditEvent.payload.auditLogId, record!.id);
+      const event = notificationJob!.payload.event as Json;
+      assert.equal(event.name, name);
+      assert.equal(event.tenantId, own.tenantId);
+      assert.equal(event.actorId, writer.userId);
+      assert.deepEqual(event.payload, { runId: run.id, templateId: afterWrite.run.template_id, status: afterWrite.run.status, ...reference });
+    };
     await trava("IMPOUND_GUARD_FAILED", "release_requirement_unmet");
     await refused(call(actor, "POST", `${runRoute}/complete`, {}), 422, "YARD_EXIT_RECIPIENT_SIGNATURE_REQUIRED", "yard_exit_recipient_signature_required");
 
@@ -238,15 +380,71 @@ if (!connectionString) {
     form.set("metadata", JSON.stringify({ signatureRole: "responsible", signerName: "Quem Retira", signatureStatus: "signed" }));
     form.set("file", new Blob([PNG], { type: "image/png" }), "assinatura.png");
     const attachment = await ok(call(actor, "POST", `${runRoute}/attachments`, form));
-    await ok(call(actor, "PATCH", runRoute, { answers: [{ componentId: own.componentId, value: { status: "signed", role: "responsible", name: "Quem Retira", attachmentId: attachment.id }, metadata: stamp }] }));
-    await ok(call(actor, "POST", `${runRoute}/complete`, {}));
-    await trava("IMPOUND_GUARD_FAILED", "release_requirement_unmet");
-    assert.equal((await comparison()).exitProofStatus, "not_final", "sem a ciência a vistoria não é final");
+    await ok(call(actor, "PATCH", runRoute, {
+      answers: [
+        { componentId: own.conditionId, value: "N" },
+        { componentId: own.componentId, value: { status: "signed", role: "responsible", name: "Quem Retira", attachmentId: attachment.id }, metadata: stamp },
+      ],
+    }));
+    const observation = "Avaria na lateral";
+    const divergence = { observation, componentId: own.conditionId, fileUrl: "https://storage.example/avaria.jpg" };
+    const acknowledgement = { message: "Ciente", observation, metadata: stamp };
+    await refusedWrite("acknowledgement", acknowledgement, 409, "ACKNOWLEDGEMENT_NOT_REQUIRED", "acknowledgement_not_required");
+    await refusedWrite("divergence", { ...divergence, observation: " " }, 400, "BAD_REQUEST", "invalid_request");
 
-    await assertYardScope(own, run.id, attachment.id, stamp);
+    // A porta de divergência faz a transição e registra a evidência antes de disponibilizar a ciência.
+    const beforeDivergence = await writeEffects();
+    assert.equal(beforeDivergence.run.status, "in_progress");
+    const reported = await call(writer, "POST", `${runRoute}/divergence`, divergence);
+    assert.equal(reported.status, 200, JSON.stringify(reported.body));
+    const pending = reported.body.data;
+    assert.equal(pending.run.status, "pending_acknowledgement");
+    const afterDivergence = await writeEffects();
+    assert.equal(afterDivergence.run.status, "pending_acknowledgement");
+    assert.equal(afterDivergence.run.completed_at, null);
+    assert.equal(afterDivergence.run.completed_by, null);
+    assert.deepEqual(afterDivergence.acknowledgements, beforeDivergence.acknowledgements);
+    const added = afterDivergence.attachments.filter(({ id }) => !beforeDivergence.attachments.some((old) => old.id === id));
+    assert.equal(added.length, 1);
+    const [evidence] = added;
+    assert.equal(evidence!.component_id, own.conditionId);
+    assert.equal(evidence!.file_url, divergence.fileUrl);
+    assert.deepEqual(evidence!.metadata, { divergence: true });
+    assert.equal(pending.attachments.find((item: Json) => item.id === evidence!.id)?.runId, run.id);
+    assertWriteEvent(beforeDivergence, afterDivergence, "checklist_run.divergence_reported", { attachmentId: evidence!.id });
+    await trava("IMPOUND_GUARD_FAILED", "release_requirement_unmet");
+    const pendingProof = await comparison();
+    assert.equal(pendingProof.exitProofStatus, "not_final", "sem a ciência a vistoria não é final");
+    assert.deepEqual(pendingProof.differences, [{ componentKey: "estado", label: "Estado", entryValue: "S", exitValue: "N" }]);
+
+    await assertYardScope(own, run.id, attachment.id, stamp, divergence, writeEffects);
     await trava("IMPOUND_GUARD_FAILED", "release_requirement_unmet");
 
-    await ok(call(actor, "POST", `${runRoute}/acknowledgement`, { message: "Ciente", metadata: stamp }));
+    await refusedWrite("divergence", divergence, 409, "CHECKLIST_RUN_LOCKED", "checklist_run_locked");
+    await refusedWrite("acknowledgement", { message: "Ciente", metadata: stamp }, 422, "DIVERGENCE_OBSERVATION_REQUIRED", "divergence_observation_required");
+    await refusedWrite("acknowledgement", { ...acknowledgement, metadata: { ...stamp, recipientVersion: stamp.recipientVersion + 1 } }, 409, "YARD_EXIT_RECIPIENT_CHANGED", "yard_exit_recipient_changed");
+
+    const beforeAcknowledgement = await writeEffects();
+    assert.deepEqual(beforeAcknowledgement.acknowledgements, []);
+    const closed = await call(writer, "POST", `${runRoute}/acknowledgement`, acknowledgement);
+    assert.equal(closed.status, 201, JSON.stringify(closed.body));
+    assert.equal(closed.body.data.run.run.status, "completed_with_divergence");
+    const afterAcknowledgement = await writeEffects();
+    assert.equal(afterAcknowledgement.run.status, "completed_with_divergence");
+    assert.equal(afterAcknowledgement.run.completed_by, writer.userId);
+    assert.ok(afterAcknowledgement.run.completed_at);
+    assert.deepEqual(afterAcknowledgement.attachments, beforeAcknowledgement.attachments);
+    assert.deepEqual(afterAcknowledgement.acknowledgements.map((row) => ({
+      id: row.id, runId: row.run_id, userId: row.acknowledged_by,
+      message: row.message, observation: row.observation, metadata: row.metadata,
+    })), [{
+      id: closed.body.data.acknowledgement.id, runId: run.id, userId: writer.userId,
+      message: acknowledgement.message, observation, metadata: stamp,
+    }]);
+    assertWriteEvent(beforeAcknowledgement, afterAcknowledgement, "checklist_run.acknowledgement_created", {
+      acknowledgementId: closed.body.data.acknowledgement.id,
+    });
+    await refusedWrite("acknowledgement", acknowledgement, 409, "ACKNOWLEDGEMENT_NOT_REQUIRED", "acknowledgement_not_required");
     assert.equal((await comparison()).exitProofStatus, "satisfied");
 
     // 2. DOCUMENTO — a vistoria passou; sem o documento que autoriza, a saída não é autorizada e não sai.
@@ -258,7 +456,14 @@ if (!connectionString) {
       assert.deepEqual(await snapshot(processId), before_, "documento recusado não autoriza");
     }
     await trava("IMPOUND_GUARD_FAILED", "release_authority_missing");
-    await ok(call(actor, "POST", `${release}/approve`, { authority_reference: "AUT-1", ...(await attachReleaseDocument({ tenantId: own.tenantId }, processId, admin)) }));
+    const approvalDocument = await attachReleaseDocument({ tenantId: own.tenantId }, processId, admin);
+    const rawMetadataMarker = `metadado-interno-sintetico-${randomUUID()}`;
+    const { file_url: approvalPath } = await admin.attachment.update({
+      where: { id: approvalDocument.document_id },
+      data: { metadata: { documentType: "oficio", rawMetadataMarker } },
+      select: { file_url: true },
+    });
+    await ok(call(actor, "POST", `${release}/approve`, { authority_reference: "AUT-1", ...approvalDocument }));
 
     // 3. COBRANÇA — autorizada, com a remoção em aberto: a diária lançada dentro da tentativa também é desfeita.
     await trava("RELEASE_GUARD_FAILED", "release_debts_unsettled");
@@ -271,8 +476,72 @@ if (!connectionString) {
     assert.deepEqual(await snapshot(processId), ready);
 
     // 4. LIBERAÇÃO — com tudo certo, o documento de transporte sai e o veículo é liberado uma única vez.
-    await ok(call(actor, "GET", `impound-processes/${processId}/exit-documents/transport-authorization`));
-    await ok(call(actor, "POST", `impound-processes/${processId}/exit-documents/transport-authorization/prints`, {}));
+    const documents = `impound-processes/${processId}/exit-documents`;
+    const transport = `${documents}/transport-authorization`;
+    const documentMarkers = {
+      "organização": own.tenantId,
+      "caminho interno do ofício": approvalPath,
+      "metadado bruto do ofício": rawMetadataMarker,
+      "credencial sem a chave": own.withoutRelease.token,
+      "credencial autorizada": own.sameYard.token,
+      "assinatura em base64": PNG.toString("base64"),
+    };
+    const beforePrint = await admin.processDocumentPrint.count({ where: { process_id: processId } });
+    for (const [method, route, body] of [["GET", transport], ["POST", `${transport}/prints`, {}]] as const) {
+      const context = `T04C-13-DB ${method} ${route}`;
+      const error = await publicError(await request(own.withoutRelease, method, route, body), 403, documentMarkers, context);
+      assert.deepEqual(error, {
+        code: "FORBIDDEN",
+        reason: "permission_required",
+        message: "One of these permissions is required: release:process.",
+      }, context);
+    }
+    assert.equal(await admin.processDocumentPrint.count({ where: { process_id: processId } }), beforePrint);
+
+    // Allowlist exit_documents@2026-12-12.b-leg-m08-06b, publicada em API_CONTRACTS.md.
+    const issued = await call(own.sameYard, "GET", transport);
+    assert.equal(issued.status, 200, "controle GET com release:process");
+    assertKeys(issued.body, ["data"], "resposta de emissão");
+    const doc = issued.body.data;
+    assert.deepEqual(Object.keys(doc), ["documentType", "documentTypeLabel", "issuedAt", "personalData", "process", "party", "release", "print"]);
+    assert.equal(doc.documentType, "TRANSPORT_AUTHORIZATION");
+    assert.equal(doc.process.id, processId);
+    assert.equal(doc.personalData, false);
+    assert.equal(doc.party, null);
+    assert.equal(doc.release, null);
+    assertKeys(doc.process, [
+      "id", "status", "statusLabel", "vehiclePlate", "vehicleUnidentified", "unidentifiedReason", "vehicleChassis",
+      "vehicleRenavam", "vehicleBrand", "vehicleModel", "vehicleColor", "vehicleYear", "vehicleCategory",
+      "originAuthority", "authorityCaseNumber", "incidentReportNumber", "legalBasis", "yardId", "enteredAt",
+    ], "documento.process");
+    assert.deepEqual(Object.keys(doc.print), ["issuer", "letterhead", "yard", "vehicleTypeName", "issuedDateLong", "ombudsman"]);
+    assertKeys(doc.print.issuer, ["legalName", "document"], "documento.print.issuer");
+    assertKeys(doc.print.letterhead, ["branchId", "hasLogo", "address", "phone", "email"], "documento.print.letterhead");
+    assertKeys(doc.print.yard, ["name", "street", "number", "neighborhood", "city", "state", "timezone"], "documento.print.yard");
+    assertKeys(doc.print.ombudsman, ["phone", "email"], "documento.print.ombudsman");
+    assertNoPrivateMarkers(JSON.stringify(issued.body), documentMarkers, "resposta de emissão");
+
+    const printed = await call(own.sameYard, "POST", `${transport}/prints`, {});
+    assert.equal(printed.status, 201, "controle POST com release:process");
+    assertKeys(printed.body, ["data"], "resposta de impressão");
+    assertKeys(printed.body.data, [
+      "id", "processId", "documentType", "documentTypeLabel", "partyId", "partyRole", "partyRoleLabel",
+      "partyRoleId", "withPersonalData", "printedBy", "printedAt",
+    ], "registro público de impressão");
+    assert.equal(printed.body.data.processId, processId);
+    assert.equal(printed.body.data.documentType, doc.documentType);
+    assert.equal(printed.body.data.printedBy, own.sameYard.userId);
+    assert.deepEqual([
+      printed.body.data.partyId, printed.body.data.partyRole, printed.body.data.partyRoleLabel,
+      printed.body.data.partyRoleId, printed.body.data.withPersonalData,
+    ], [null, null, null, null, false]);
+    assertNoPrivateMarkers(JSON.stringify(printed.body), documentMarkers, "resposta de impressão");
+    assert.equal(await admin.processDocumentPrint.count({ where: { process_id: processId } }), beforePrint + 1);
+
+    // O mesmo ator que recebeu 403 tem sessão e alcance válidos para a rota de leitura.
+    const listed = await call(own.withoutRelease, "GET", `${documents}/prints`);
+    assert.equal(listed.status, 200, "controle de sessão e alcance com impound:read");
+    assert.deepEqual(listed.body, { data: [printed.body.data], meta: { limit: 20, nextBefore: null } });
     const done = await ok(consume());
     assert.equal(done.id, started.id);
     assert.equal(done.status, "COMPLETED");

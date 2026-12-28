@@ -36,6 +36,7 @@ import {
 } from "../src/modules/financial-uow/index.js";
 import type { Tenant } from "../src/modules/core-saas/types/core-saas.types.js";
 import { expectChequeLedgerCoherent } from "./helpers/financial-ledger.js";
+import { seedMemoryTitleAccount } from "./financial-title-account-fixture.js";
 
 // A liquidação delega os guards de ESTADO do título ao módulo de títulos → esses erros são
 // FinancialTitleError (cancelado/pago/overpayment/404), enquanto conta/moeda/idempotência são
@@ -484,7 +485,7 @@ test("ESTORNO de liquidação TOTAL devolve o pagamento: paid_amount volta a 0 e
   const { entries, accounts, titles } = setup();
   const ctx = actor();
   const account = await activeAccount(accounts, ctx);
-  const title = await titles.create(ctx, receivableBody({ amount: 250 }));
+  const title = await titles.create(ctx, receivableBody({ account_id: account.id, amount: 250 }));
   const payment = await entries.payTitle(ctx, title.id, { amount: 250, account_id: account.id, payment_method: "pix" });
   assert.equal((await titles.get(ctx, title.id)).status, "paid");
 
@@ -503,7 +504,7 @@ test("ESTORNO de liquidação PARCIAL: título volta a partially_paid com o paid
   const { entries, accounts, titles } = setup();
   const ctx = actor();
   const account = await activeAccount(accounts, ctx);
-  const title = await titles.create(ctx, receivableBody({ amount: 100 }));
+  const title = await titles.create(ctx, receivableBody({ account_id: account.id, amount: 100 }));
   await entries.payTitle(ctx, title.id, { amount: 40, account_id: account.id, payment_method: "pix" });
   const second = await entries.payTitle(ctx, title.id, { amount: 60, account_id: account.id, payment_method: "pix" });
   assert.equal((await titles.get(ctx, title.id)).status, "paid");
@@ -518,7 +519,7 @@ test("ESTORNO de liquidação: 2º estorno → 409 already_reversed e o título 
   const { entries, accounts, titles } = setup();
   const ctx = actor();
   const account = await activeAccount(accounts, ctx);
-  const title = await titles.create(ctx, receivableBody({ amount: 100 }));
+  const title = await titles.create(ctx, receivableBody({ account_id: account.id, amount: 100 }));
   const payment = await entries.payTitle(ctx, title.id, { amount: 100, account_id: account.id, payment_method: "pix" });
   await entries.reverse(ctx, payment.id);
 
@@ -540,7 +541,7 @@ test("ESTORNO de liquidação com restore rejeitado → 409 fail-closed e NADA c
   const { entries, accounts, titles } = setup();
   const ctx = actor();
   const account = await activeAccount(accounts, ctx);
-  const title = await titles.create(ctx, receivableBody({ amount: 100 }));
+  const title = await titles.create(ctx, receivableBody({ account_id: account.id, amount: 100 }));
   const payment = await entries.payTitle(ctx, title.id, { amount: 40, account_id: account.id, payment_method: "pix" });
   const titleBefore = await titles.get(ctx, title.id);
   const originalBefore = await entries.get(ctx, payment.id);
@@ -618,7 +619,7 @@ test("[C1/P1] DELETE de lançamento de LIQUIDAÇÃO → 422 settlement_entry_imm
   const { entries, accounts, titles } = setup();
   const ctx = actor();
   const account = await activeAccount(accounts, ctx);
-  const title = await titles.create(ctx, receivableBody({ amount: 100 }));
+  const title = await titles.create(ctx, receivableBody({ account_id: account.id, amount: 100 }));
   const payment = await entries.payTitle(ctx, title.id, { amount: 40, account_id: account.id, payment_method: "pix" });
   const balanceBefore = await entries.balance(ctx, account.id);
 
@@ -641,7 +642,7 @@ test("[C1/P2] ROTA DE SAÍDA: pay → delete RECUSADO → reverse → paid=0/ope
   const { entries, accounts, titles } = setup();
   const ctx = actor();
   const account = await activeAccount(accounts, ctx);
-  const title = await titles.create(ctx, receivableBody({ amount: 100 }));
+  const title = await titles.create(ctx, receivableBody({ account_id: account.id, amount: 100 }));
   const payment = await entries.payTitle(ctx, title.id, { amount: 40, account_id: account.id, payment_method: "pix" });
 
   // (1) o caminho errado é recusado — e é aqui que o estado sem saída deixava de ser alcançável.
@@ -670,7 +671,7 @@ test("[C1] precedência do DELETE: entry_reconciled e reversal_pair_immutable v�
   const account = await activeAccount(accounts, ctx);
 
   // Liquidação CONCILIADA: a imutabilidade da conciliação decide primeiro.
-  const titleA = await titles.create(ctx, receivableBody({ amount: 100 }));
+  const titleA = await titles.create(ctx, receivableBody({ account_id: account.id, amount: 100 }));
   const conciliada = await entries.payTitle(ctx, titleA.id, { amount: 10, account_id: account.id, payment_method: "pix" });
   await reconcileFresh(entries, ctx, conciliada.id, { reconciled: true });
   await assert.rejects(
@@ -679,7 +680,7 @@ test("[C1] precedência do DELETE: entry_reconciled e reversal_pair_immutable v�
   );
 
   // Liquidação JÁ ESTORNADA: o par de estorno decide antes da liquidação.
-  const titleB = await titles.create(ctx, receivableBody({ amount: 100 }));
+  const titleB = await titles.create(ctx, receivableBody({ account_id: account.id, amount: 100 }));
   const estornada = await entries.payTitle(ctx, titleB.id, { amount: 10, account_id: account.id, payment_method: "pix" });
   await entries.reverse(ctx, estornada.id);
   await assert.rejects(
@@ -923,7 +924,7 @@ test("LIQUIDAÇÃO parcial: title → partially_paid, paid_amount incrementado; 
   const { entries, accounts, titles } = setup();
   const ctx = actor();
   const account = await activeAccount(accounts, ctx);
-  const title = await titles.create(ctx, receivableBody({ amount: 1000 }));
+  const title = await titles.create(ctx, receivableBody({ account_id: account.id, amount: 1000 }));
 
   const entry = await entries.payTitle(ctx, title.id, { amount: 400, account_id: account.id, payment_method: "pix" });
   assert.equal(entry.titleId, title.id);
@@ -940,7 +941,7 @@ test("LIQUIDAÇÃO total: title → paid", async () => {
   const { entries, accounts, titles } = setup();
   const ctx = actor();
   const account = await activeAccount(accounts, ctx);
-  const title = await titles.create(ctx, receivableBody({ amount: 250 }));
+  const title = await titles.create(ctx, receivableBody({ account_id: account.id, amount: 250 }));
   await entries.payTitle(ctx, title.id, { amount: 250, account_id: account.id, payment_method: "cash" });
   const refreshed = await titles.get(ctx, title.id);
   assert.equal(refreshed.status, "paid");
@@ -951,7 +952,7 @@ test("LIQUIDAÇÃO de PAYABLE: dinheiro SAI (direction 'out')", async () => {
   const { entries, accounts, titles } = setup();
   const ctx = actor();
   const account = await activeAccount(accounts, ctx);
-  const title = await titles.create(ctx, receivableBody({ direction: "payable", party_type: "supplier", party_name: "Fornecedor", amount: 100 }));
+  const title = await titles.create(ctx, receivableBody({ account_id: account.id, direction: "payable", party_type: "supplier", party_name: "Fornecedor", amount: 100 }));
   const entry = await entries.payTitle(ctx, title.id, { amount: 100, account_id: account.id, payment_method: "transfer" });
   assert.equal(entry.direction, "out");
 });
@@ -960,7 +961,7 @@ test("LIQUIDAÇÃO overpayment (paid_amount+amount > amount) → 422 overpayment
   const { entries, accounts, titles } = setup();
   const ctx = actor();
   const account = await activeAccount(accounts, ctx);
-  const title = await titles.create(ctx, receivableBody({ amount: 100 }));
+  const title = await titles.create(ctx, receivableBody({ account_id: account.id, amount: 100 }));
   await assert.rejects(
     () => entries.payTitle(ctx, title.id, { amount: 150, account_id: account.id, payment_method: "pix" }),
     (e: unknown) => isDomainError(e, 422, "overpayment"),
@@ -974,14 +975,14 @@ test("LIQUIDAÇÃO de título CANCELADO → 422 title_cancelled; JÁ PAGO → 42
   const ctx = actor();
   const account = await activeAccount(accounts, ctx);
 
-  const cancelled = await titles.create(ctx, receivableBody({ amount: 100 }));
+  const cancelled = await titles.create(ctx, receivableBody({ account_id: account.id, amount: 100 }));
   await titles.changeStatus(ctx, cancelled.id, { status: "cancelled" });
   await assert.rejects(
     () => entries.payTitle(ctx, cancelled.id, { amount: 10, account_id: account.id, payment_method: "pix" }),
     (e: unknown) => isDomainError(e, 422, "title_cancelled"),
   );
 
-  const paid = await titles.create(ctx, receivableBody({ amount: 100 }));
+  const paid = await titles.create(ctx, receivableBody({ account_id: account.id, amount: 100 }));
   await entries.payTitle(ctx, paid.id, { amount: 100, account_id: account.id, payment_method: "pix" });
   await assert.rejects(
     () => entries.payTitle(ctx, paid.id, { amount: 1, account_id: account.id, payment_method: "pix" }),
@@ -993,7 +994,7 @@ test("LIQUIDAÇÃO idempotente: replay com o mesmo client_action_id → 409 dupl
   const { entries, accounts, titles } = setup();
   const ctx = actor();
   const account = await activeAccount(accounts, ctx);
-  const title = await titles.create(ctx, receivableBody({ amount: 1000 }));
+  const title = await titles.create(ctx, receivableBody({ account_id: account.id, amount: 1000 }));
   const cid = randomUUID();
 
   await entries.payTitle(ctx, title.id, { amount: 300, account_id: account.id, payment_method: "pix", client_action_id: cid });
@@ -1011,7 +1012,7 @@ test("LIQUIDAÇÃO de título cross-tenant → 404 (não vaza existência)", asy
   const owner = actor();
   const intruder = actor();
   const account = await activeAccount(accounts, intruder);
-  const title = await titles.create(owner, receivableBody({ amount: 100 }));
+  const title = await titles.create(owner, receivableBody({ account_id: await seedMemoryTitleAccount(owner.tenantId), amount: 100 }));
   await assert.rejects(
     () => entries.payTitle(intruder, title.id, { amount: 10, account_id: account.id, payment_method: "pix" }),
     (e: unknown) => isDomainError(e, 404, "title_not_found"),
@@ -1023,7 +1024,7 @@ test("LIQUIDAÇÃO com conta inativa → 422 account_inactive (não muta o títu
   const ctx = actor();
   const account = await activeAccount(accounts, ctx);
   await accounts.delete(ctx, account.id);
-  const title = await titles.create(ctx, receivableBody({ amount: 100 }));
+  const title = await titles.create(ctx, receivableBody({ account_id: account.id, amount: 100 }));
   await assert.rejects(
     () => entries.payTitle(ctx, title.id, { amount: 10, account_id: account.id, payment_method: "pix" }),
     (e: unknown) => e instanceof FinancialEntryError && e.statusCode === 422 && e.reason === "account_inactive",
@@ -1599,7 +1600,7 @@ async function createTitle(baseUrl: string, tenant: Tenant, overrides: Record<st
   const res = await requestJson(baseUrl, "/api/v1/financial-titles", {
     method: "POST",
     headers: authHeaders(tenant, "finance"),
-    body: { direction: "receivable", party_type: "customer", party_name: "Cliente", amount: 100, due_date: "2026-08-10", ...overrides },
+    body: { account_id: await seedMemoryTitleAccount(tenant.id), direction: "receivable", party_type: "customer", party_name: "Cliente", amount: 100, due_date: "2026-08-10", ...overrides },
   });
   assert.equal(res.status, 201, "createTitle");
   return res.body.data as { id: string };

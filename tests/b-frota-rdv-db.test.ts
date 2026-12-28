@@ -63,6 +63,7 @@ if (!connectionString) {
     assert.equal(item.fleet_effect_kind, "fuel_log");
     assert.equal(item.fleet_effect_id, logs[0].id, "o item aponta para o FuelLog criado");
     assert.equal(logs[0].vehicle_id, t.vehicleId);
+    assert.equal(logs[0].operator_id, t.tech.userId);
     assert.equal(logs[0].liters.toString(), "20.5");
     assert.equal(logs[0].total_value?.toString(), "150");
     assert.equal(logs[0].odometer, 12345);
@@ -70,6 +71,40 @@ if (!connectionString) {
     assert.equal(await h.admin.financialTitle.count({ where: { tenant_id: t.tenantId, source_type: "fuel_log", source_id: logs[0].id, deleted_at: null } }), 0);
     assert.equal(item.fuel_liters?.toString(), "20.5", "litros como decimal, nunca float");
     assert.equal(await h.admin.damage.count({ where: { tenant_id: t.tenantId } }), 0);
+  });
+
+  test("[J1-2] RDV REST e sync recusam autor inativo sem gravar item ou efeito", async () => {
+    const t = await h.seedTenant("fuel-operator", ["vehicles"]);
+    const reportId = await h.createReport(t, t.tech);
+    const payload = {
+      spentAt: "2026-12-18T10:00:00.000Z", categoryKey: "fuel", amount: 100,
+      vehicleId: t.vehicleId, fuelLiters: "10", odometerKm: "1000",
+    };
+    const action = h.itemAction(randomUUID(), reportId, payload);
+    await h.admin.user.update({ where: { id: t.tech.userId }, data: { status: "inactive" } });
+    const before = await h.footprint(t.tenantId);
+    const invalidOperator = (error: unknown) => isDomainError(error, 422, "fuel_operator_invalid");
+
+    await assert.rejects(h.service.addItem(t.tech, reportId, payload), invalidOperator);
+    assert.deepEqual(await h.footprint(t.tenantId), before);
+    await assert.rejects(h.sync(t.tech, [action]), invalidOperator);
+    assert.deepEqual(await h.footprint(t.tenantId), before);
+
+    // A rota usa o autor autenticado. Identidades que não pertencem à sessão
+    // só são exercitadas aqui como referências inválidas na entrada do repositório.
+    const other = await h.seedTenant("fuel-operator-other", ["vehicles"]);
+    for (const actorUserId of [randomUUID(), other.tech.userId]) {
+      await assert.rejects(h.repository.addItem({
+        ...payload, spentAt: new Date(payload.spentAt), currency: "BRL",
+        tenantId: t.tenantId, reportId, actorUserId,
+      }), invalidOperator);
+      assert.deepEqual(await h.footprint(t.tenantId), before);
+    }
+
+    await h.admin.user.update({ where: { id: t.tech.userId }, data: { status: "active" } });
+    const item = await h.service.addItem(t.tech, reportId, payload);
+    const log = await h.admin.fuelLog.findFirstOrThrow({ where: { tenant_id: t.tenantId, id: item.fleetEffectId } });
+    assert.equal(log.operator_id, t.tech.userId);
   });
 
   test("[CA-03] vehicles desligado mantém fuel e damage somente no RDV", async () => {
@@ -357,6 +392,8 @@ async function bootstrap(connection: string) {
         SELECT
           (SELECT count(*)::int FROM expense_items WHERE tenant_id = ${tenantId}::uuid) AS items,
           (SELECT count(*)::int FROM fuel_logs WHERE tenant_id = ${tenantId}::uuid) AS fuel_logs,
+          (SELECT count(*)::int FROM financial_titles WHERE tenant_id = ${tenantId}::uuid AND source_type = 'fuel_log') AS fuel_titles,
+          (SELECT count(*)::int FROM stock_movements WHERE tenant_id = ${tenantId}::uuid AND source_type = 'fuel_log') AS fuel_stock,
           (SELECT count(*)::int FROM damages WHERE tenant_id = ${tenantId}::uuid) AS damages,
           (SELECT count(*)::int FROM mobile_action_receipts WHERE tenant_id = ${tenantId}::uuid) AS receipts,
           (SELECT count(*)::int FROM expense_events WHERE tenant_id = ${tenantId}::uuid) AS events

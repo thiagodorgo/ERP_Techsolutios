@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { getMemoryApprovalRepository, type ApprovalRepository } from "../work-orders/approval.repository.js";
+import { getMemoryApprovalRepository } from "../work-orders/approval.repository.js";
 import type { ApprovalStatus, OperationalApproval, RequestOperationalApprovalInput } from "../work-orders/approval.types.js";
 import type { CreatePurchaseOrderInput, ListPurchaseOrdersInput, ListPurchaseOrdersResult, PurchaseOrder, PurchaseOrderItem, PurchaseOrderItemInput, PurchaseOrderStatus, UpdatePurchaseOrderDraftInput } from "./purchase-order.types.js";
 
@@ -18,9 +18,14 @@ type MemoryOrder = Omit<PurchaseOrder, "items"> & { items: PurchaseOrderItem[] }
 
 export class InMemoryPurchaseOrderRepository implements PurchaseOrderRepository, PurchaseOrderStore {
   private readonly orders = new Map<string, MemoryOrder>();
-  constructor(private readonly approvals: ApprovalRepository = getMemoryApprovalRepository()) {}
+  constructor(private readonly approvals = getMemoryApprovalRepository()) {}
   withTenant<T>(_tenantId: string, work: (store: PurchaseOrderStore) => Promise<T>): Promise<T> { return work(this); }
-  reset(): void { this.orders.clear(); }
+  reset(): void {
+    for (const order of this.orders.values()) {
+      this.approvals.setPurchaseCreator(order.tenant_id, "purchase_order", order.id, null);
+    }
+    this.orders.clear();
+  }
   async findById(tenantId: string, id: string) { const order = this.orders.get(id); return order?.tenant_id === tenantId ? clone(order) : undefined; }
   async list(input: ListPurchaseOrdersInput): Promise<ListPurchaseOrdersResult> {
     const yards = input.yardIds ? new Set(input.yardIds) : undefined;
@@ -34,7 +39,9 @@ export class InMemoryPurchaseOrderRepository implements PurchaseOrderRepository,
   async create(input: CreatePurchaseOrderInput): Promise<PurchaseOrder> {
     const now = new Date();
     const order: MemoryOrder = { id: randomUUID(), tenant_id: input.tenantId, supplier_id: input.supplierId, supplier_name: input.supplierName, vehicle_id: input.vehicleId, yard_id: input.yardId, title: input.title, notes: input.notes, status: "draft", approval_id: null, requested_by: input.requestedBy, submitted_at: null, decided_at: null, ordered_at: null, canceled_at: null, created_at: now, updated_at: now, items: toItems(input.items) };
-    this.orders.set(order.id, order); return clone(order);
+    this.orders.set(order.id, order);
+    this.approvals.setPurchaseCreator(order.tenant_id, "purchase_order", order.id, order.requested_by);
+    return clone(order);
   }
   async updateDraft(input: UpdatePurchaseOrderDraftInput, at: Date): Promise<PurchaseOrder | undefined> {
     const current = this.orders.get(input.id); if (!current || current.tenant_id !== input.tenantId || current.status !== "draft") return undefined;

@@ -11,6 +11,8 @@ import {
 } from "../src/modules/authority/authority-portal-queue.repository.js";
 import { AuthorityPortalQueueService } from "../src/modules/authority/authority-portal-queue.service.js";
 import { getMemoryImpoundRepositoryForTests } from "../src/modules/impound/impound.service.js";
+import { toPresentationDetailDto, toPresentationHistoryDto } from "../src/modules/impound/impound.presentation.dto.js";
+import { readLegacyPresentationClosure, readLegacyPresentationNotice } from "../src/modules/impound/impound.presentation.types.js";
 import { getMemoryPresentationRepositoryForTests } from "../src/modules/impound/impound.presentation.service.js";
 import { AntiAbuse, AUTHORITY_ANTI_ABUSE_DEFAULTS, InMemoryPortalAccessLogRepository, signAuthoritySession } from "../src/modules/portal-shared/index.js";
 
@@ -184,4 +186,64 @@ test("M05-08c T-C03: credencial sem unidade devolve vazio e inativa é recusada"
   for (const suffix of ["", path, path + "/history", path + "/print"]) {
     assert.equal((await ctx.get(suffix)).status, 401);
   }
+});
+
+test("M05-08b T-E14-04: aviso versionado sem comprovante, emissão vinculada e baixa ERP posterior", () => {
+  const presentation = {
+    id: "presentation", tenantId: "tenant", processId: "process", releaseId: "release",
+    dueAt: before, version: 2, createdAt: before, updatedAt: now,
+  };
+  const snapshot = { notified: true, notifiedAt: null };
+  const historical = { presentation, versions: [], legacyNotice: readLegacyPresentationNotice(snapshot) };
+  const expected = {
+    kind: "NOTIFIED", occurredAt: null, actorId: null, reason: null, proofId: null,
+    originLabel: "importado do sistema antigo",
+  };
+  const checkHistoricalNotice = (evidence: typeof historical) => {
+    const detail = toPresentationDetailDto(evidence, now);
+    assert.equal(detail.state, "NOTIFIED");
+    assert.equal(detail.overdue, true);
+    assert.equal(detail.notification, null);
+    assert.deepEqual(detail.acts, [expected]);
+  };
+  checkHistoricalNotice(historical);
+  assert.throws(() => checkHistoricalNotice({ ...historical, legacyNotice: readLegacyPresentationNotice({ ...snapshot, notified: false }) }), {
+    code: "ERR_ASSERTION", actual: "OVERDUE", expected: "NOTIFIED",
+  });
+
+  const issued = {
+    ...historical,
+    notification: { id: "issued", status: "ISSUED" as const, issuedAt: before, proofId: "notice-proof" },
+  };
+  const issuedActs = toPresentationDetailDto(issued, now).acts;
+  assert.deepEqual(issuedActs, [{
+    kind: "NOTIFIED", occurredAt: before.toISOString(), actorId: null, reason: null, proofId: "notice-proof",
+  }]);
+
+  const closed = toPresentationHistoryDto({
+    ...historical,
+    presentation: {
+      ...presentation, presentedAt: now, presentedBy: "erp-author",
+      presentedReason: "Baixa confirmada", closureProofId: "closure-proof",
+    },
+  });
+  assert.equal(closed.state, "PRESENTED");
+  assert.deepEqual(closed.acts, [expected, {
+    kind: "PRESENTED", occurredAt: now.toISOString(), actorId: "erp-author",
+    reason: "Baixa confirmada", proofId: "closure-proof",
+  }]);
+
+  const importedClosure = toPresentationDetailDto({
+    ...historical,
+    presentation: { ...presentation, voidedAt: now, voidedBy: "batch-actor", voidReason: "observação do mestre" },
+    legacyClosure: readLegacyPresentationClosure({
+      closure: "VOIDED", voidedAt: null, voidedBy: null, voidReason: null, note: "observação do arquivo",
+    }),
+  }, now);
+  assert.equal(importedClosure.state, "VOIDED");
+  assert.equal(importedClosure.voidedAt, null);
+  assert.deepEqual(importedClosure.acts, [expected, {
+    kind: "VOIDED", occurredAt: null, actorId: null, reason: null, proofId: null,
+    originLabel: "importado do sistema antigo",
+  }]);
 });

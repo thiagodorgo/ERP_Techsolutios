@@ -12,9 +12,9 @@
 
 import { createHash } from "node:crypto";
 
-import type { Prisma } from "@prisma/client";
+import { Prisma } from "@prisma/client";
 
-import { groupStampItemsByType, stampRecordKey, type StampFamily, type StampOrigin, type StampRecordRef } from "./financial-yard-stamp.types.js";
+import { groupStampItemsByType, stampRecordKey, type StampFamily, type StampOrigin, type StampRecordRef, type StampItemType } from "./financial-yard-stamp.types.js";
 
 type Tx = Prisma.TransactionClient;
 
@@ -22,6 +22,87 @@ export type YardStampEvidenceContext = {
   readonly tx: Tx;
   readonly tenantId: string;
 };
+
+export type ManualFamilyMember = Pick<StampRecordRef, "type" | "recordId"> & {
+  readonly yardId: string | null;
+  readonly decided: boolean;
+};
+
+/** Aplicado ou preservado. Na fila, o estorno também consulta a decisão do original. */
+export function companyDecision(
+  tenantId: string, type: Prisma.Sql, recordId: Prisma.Sql, reversalOf?: Prisma.Sql,
+): Prisma.Sql {
+  const recordIds = reversalOf ? Prisma.join([recordId, reversalOf]) : recordId;
+  return Prisma.sql`EXISTS (
+    SELECT 1 FROM financial_yard_stamp_items stamp
+    WHERE stamp.tenant_id = ${tenantId}::uuid AND stamp.type = ${type} AND stamp.record_id IN (${recordIds})
+      AND stamp.proposed_yard_id IS NULL AND stamp.status IN ('applied', 'kept')
+  )`;
+}
+
+/** Os mesmos vínculos da prova automática, percorridos nos dois sentidos a partir da seleção manual. */
+export async function manualFamilyMembers(
+  { tx, tenantId }: YardStampEvidenceContext,
+  seeds: readonly StampRecordRef[],
+): Promise<ReadonlyArray<readonly ManualFamilyMember[]>> {
+  if (seeds.length === 0) return [];
+  const ids = seeds.map((record) => record.recordId);
+  const types: StampItemType[] = seeds.map((record) => record.type);
+  const decided = companyDecision(tenantId, Prisma.sql`member.type`, Prisma.sql`member.id`);
+  const rows = await tx.$queryRaw<Array<{ seed_index: number; members: ManualFamilyMember[] }>>`
+    WITH RECURSIVE
+    seeds AS (
+      SELECT id, type, ordinality::int AS seed_index
+      FROM unnest(${ids}::uuid[], ${types}::text[]) WITH ORDINALITY AS s(id, type, ordinality)
+    ),
+    live (type, id, yard_id) AS NOT MATERIALIZED (
+      SELECT 'title'::text, id, yard_id FROM financial_titles WHERE tenant_id = ${tenantId}::uuid AND deleted_at IS NULL
+      UNION ALL
+      SELECT 'entry'::text, id, yard_id FROM financial_entries WHERE tenant_id = ${tenantId}::uuid AND deleted_at IS NULL
+      UNION ALL
+      SELECT 'cheque'::text, id, yard_id FROM cheques WHERE tenant_id = ${tenantId}::uuid AND deleted_at IS NULL
+    ),
+    links (left_type, left_id, right_type, right_id) AS NOT MATERIALIZED (
+      SELECT 'title'::text, title_id, 'entry'::text, id FROM financial_entries
+      WHERE tenant_id = ${tenantId}::uuid AND deleted_at IS NULL AND title_id IS NOT NULL AND reversal_of IS NULL
+      UNION ALL
+      SELECT 'title', title_id, 'cheque', id FROM cheques
+      WHERE tenant_id = ${tenantId}::uuid AND deleted_at IS NULL AND title_id IS NOT NULL
+      UNION ALL
+      SELECT 'title', title_id, 'entry', entry_id FROM impound_manual_settlements
+      WHERE tenant_id = ${tenantId}::uuid
+      UNION ALL
+      SELECT 'entry', reversal_of, 'entry', id FROM financial_entries
+      WHERE tenant_id = ${tenantId}::uuid AND deleted_at IS NULL AND reversal_of IS NOT NULL
+      UNION ALL
+      SELECT 'cheque', id, 'entry', cleared_entry_id FROM cheques
+      WHERE tenant_id = ${tenantId}::uuid AND deleted_at IS NULL AND cleared_entry_id IS NOT NULL
+      UNION ALL
+      SELECT 'cheque', id, 'entry', bounce_entry_id FROM cheques
+      WHERE tenant_id = ${tenantId}::uuid AND deleted_at IS NULL AND bounce_entry_id IS NOT NULL
+    ),
+    members (seed_index, type, id, yard_id) AS (
+      SELECT s.seed_index, live.type, live.id, live.yard_id
+      FROM seeds s JOIN live ON live.type = s.type AND live.id = s.id
+      UNION
+      SELECT m.seed_index, live.type, live.id, live.yard_id
+      FROM members m
+      JOIN LATERAL (
+        SELECT right_type AS type, right_id AS id FROM links WHERE left_type = m.type AND left_id = m.id
+        UNION ALL
+        SELECT left_type, left_id FROM links WHERE right_type = m.type AND right_id = m.id
+      ) linked ON true
+      JOIN live ON live.type = linked.type AND live.id = linked.id
+    )
+    SELECT seed_index,
+           jsonb_agg(jsonb_build_object('type', member.type, 'recordId', member.id, 'yardId', member.yard_id,
+             'decided', ${decided}) ORDER BY
+             CASE member.type WHEN 'title' THEN 0 WHEN 'cheque' THEN 1 ELSE 2 END, member.id) AS members
+    FROM members member GROUP BY seed_index
+  `;
+  const bySeed = new Map(rows.map((row) => [row.seed_index, row.members]));
+  return seeds.map((_, index) => bySeed.get(index + 1) ?? []);
+}
 
 /** Os pátios que hoje servem a uma conta (vínculo N:N + a conta de recebimento cadastrada no pátio). */
 export async function yardsOfAccount(tx: Tx, tenantId: string, accountId: string): Promise<readonly string[]> {
@@ -205,6 +286,7 @@ export async function workOrderTitleFamilies(
 
 type PropagationRow = {
   readonly record_id: string;
+  readonly company_decided: boolean;
   /** O pátio que o registro já tem hoje. */
   readonly yard_id: string | null;
   readonly type: "title" | "entry" | "cheque";
@@ -226,7 +308,9 @@ export async function propagationByTitle(
   if (titleIds.length === 0 && recordIds.length === 0) return [];
   const titles = [...titleIds];
   const records = [...recordIds];
+  const decided = companyDecision(tenantId, Prisma.sql`candidate.type`, Prisma.sql`candidate.record_id`);
   const rows = await tx.$queryRaw<PropagationRow[]>`
+    SELECT candidate.*, ${decided} AS company_decided FROM (
     SELECT e.id AS record_id, e.yard_id, 'entry'::text AS type, e.title_id, e.account_id,
            (e.amount::numeric * 100)::bigint AS amount_cents, e.occurred_at,
            t.party_id AS person_id
@@ -247,12 +331,45 @@ export async function propagationByTitle(
            (t.amount::numeric * 100)::bigint AS amount_cents, t.issue_date, t.party_id AS person_id
     FROM financial_titles t
     WHERE t.tenant_id = ${tenantId}::uuid AND t.deleted_at IS NULL AND t.id = ANY(${records}::uuid[])
-    ORDER BY record_id
+    ) candidate ORDER BY candidate.record_id
   `;
   return rows;
 }
 
-type RecordPicture = { readonly state: string; readonly yardId: string | null; readonly links: string[] };
+/** Carrega somente os membros já escolhidos pela prova ou gravados no lote. */
+export async function stampAmountProjection({ tx, tenantId }: YardStampEvidenceContext, items: readonly StampRecordRef[]) {
+  const amounts = await stampAmountsInCents({ tx, tenantId }, items);
+  return <T extends StampRecordRef>(item: T) => {
+    const cents = amounts.get(stampRecordKey(item));
+    return { ...item, amountCents: cents === undefined ? null : Number(cents) };
+  };
+}
+
+/** A soma dos cartões conserva os centavos inteiros até a conversão para a resposta JSON. */
+export async function stampAmountsInCents({ tx, tenantId }: YardStampEvidenceContext, items: readonly StampRecordRef[]) {
+  const byType = groupStampItemsByType(items);
+  const idsOf = (type: StampItemType) => [...new Set(byType.get(type)?.map((item) => item.recordId))];
+  const rows = items.length === 0 ? [] : await tx.$queryRaw<Array<{
+    type: StampItemType; record_id: string; amount_cents: bigint;
+  }>>`
+    SELECT 'title'::text AS type, id AS record_id, (amount * 100)::bigint AS amount_cents
+    FROM financial_titles
+    WHERE tenant_id = ${tenantId}::uuid AND deleted_at IS NULL AND id = ANY(${idsOf("title")}::uuid[])
+    UNION ALL
+    SELECT 'entry', id, (amount * 100)::bigint
+    FROM financial_entries
+    WHERE tenant_id = ${tenantId}::uuid AND deleted_at IS NULL AND id = ANY(${idsOf("entry")}::uuid[])
+    UNION ALL
+    SELECT 'cheque', id, (amount * 100)::bigint
+    FROM cheques
+    WHERE tenant_id = ${tenantId}::uuid AND deleted_at IS NULL AND id = ANY(${idsOf("cheque")}::uuid[])
+  `;
+  return new Map(rows.map((row) => [
+    stampRecordKey({ type: row.type, recordId: row.record_id }), row.amount_cents,
+  ]));
+}
+
+type RecordPicture = { readonly state: string; readonly yardId: string | null; readonly companyDecided: boolean; readonly links: string[] };
 
 async function recordPictures(ctx: YardStampEvidenceContext, families: readonly StampFamily[]): Promise<Map<string, RecordPicture>> {
   const items = families.flatMap((family) => family.items);
@@ -263,7 +380,10 @@ async function recordPictures(ctx: YardStampEvidenceContext, families: readonly 
   for (const row of rows) {
     const key = stampRecordKey({ type: row.type, recordId: row.record_id });
     // Só o resumo: a prova do lote não guarda valor.
-    pictures.set(key, { state: createHash("sha256").update(`${key}:${row.amount_cents}`).digest("hex"), yardId: row.yard_id, links: [] });
+    pictures.set(key, {
+      state: createHash("sha256").update(`${key}:${row.amount_cents}`).digest("hex"),
+      yardId: row.yard_id, companyDecided: row.company_decided, links: [],
+    });
   }
   // O cheque pode ser mais velho que o lote: o que prova a ligação é o par cheque e título, nunca a data do cheque.
   for (const row of rows) {
@@ -294,7 +414,8 @@ export async function closedFamilies(ctx: YardStampEvidenceContext, families: re
   const pictures = await recordPictures(ctx, families);
   const yardOf = (item: StampRecordRef) => pictures.get(stampRecordKey(item))?.yardId ?? null;
   return families
-    .filter((family) => family.items.every((item) => [null, family.yardId].includes(yardOf(item)))) // outro patio
+    .filter((family) => family.items.every((item) =>
+      !pictures.get(stampRecordKey(item))?.companyDecided && [null, family.yardId].includes(yardOf(item)))) // outro patio
     .map((family) => ({
       ...family,
       items: family.items

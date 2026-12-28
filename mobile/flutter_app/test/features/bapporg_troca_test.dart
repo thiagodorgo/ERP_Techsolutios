@@ -1275,7 +1275,7 @@ class _QueueTerrain {
     final expectedIds = {
       'os-${work.id}',
       'complete-${work.id}',
-      if (work.attachmentAction case final id?) id,
+      ?work.attachmentAction,
     };
     expect(
       {

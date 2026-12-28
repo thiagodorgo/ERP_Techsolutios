@@ -36,7 +36,7 @@ export type AuthorityRemovalDeps = {
 // própria credencial e `changed` é falso no reenvio idêntico: os dois são internos, o portal não os devolve. session_invalid (401) é
 // UNIFORME p/ ausente/expirada/forjada/audience-errada E p/ credencial não-ACTIVE (sem oráculo de revogação).
 export type AuthorityRemovalResult =
-  | { readonly kind: "ok"; readonly joined: boolean; readonly requestId: string; readonly changed: boolean }
+  | { readonly kind: "ok"; readonly joined: boolean; readonly requestId: string; readonly photoTargetRef: string; readonly changed: boolean }
   | { readonly kind: "session_invalid" }
   | { readonly kind: "rate_limited" };
 
@@ -153,7 +153,7 @@ export class AuthorityRemovalService {
       });
     }
     await this.log("AUTHORIZED", { ip, ua, credKey });
-    return this.settle(startMs, { kind: "ok", joined: written.joined, requestId: written.requestId, changed: written.changed });
+    return this.settle(startMs, { kind: "ok", joined: written.joined, requestId: written.requestId, photoTargetRef: written.photoTargetRef, changed: written.changed });
   }
 
   // 1 linha no PortalAccessLog (I10). §2.8: só ip_hash + ua truncada + credKey (HMAC do credentialId) — NUNCA a

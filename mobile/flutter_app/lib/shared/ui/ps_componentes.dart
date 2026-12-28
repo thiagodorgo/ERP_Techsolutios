@@ -226,7 +226,6 @@ class PsPrimaryButton extends StatelessWidget {
     return PsTouchSurface(
       onTap: onPressed,
       enabled: ativo,
-      semanticsLabel: nota != null ? '$label. $nota' : label,
       child: Container(
         constraints: const BoxConstraints(minHeight: PsMedidas.botaoPrincipal),
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
@@ -306,7 +305,6 @@ class PsSecondaryButton extends StatelessWidget {
     return PsTouchSurface(
       onTap: onPressed,
       enabled: ativo,
-      semanticsLabel: label,
       child: Container(
         constraints: const BoxConstraints(minHeight: PsMedidas.toqueMinimo),
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),

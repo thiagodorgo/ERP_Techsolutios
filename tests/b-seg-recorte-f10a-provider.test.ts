@@ -136,7 +136,9 @@ test("T-F10a-COMPOSE: app, router, default e builder ligam repositório e leitor
   has(routes, "default resolveService = createDefaultProviderVehicleService", "createProviderVehicleRouter");
   has(routes, "new ProviderVehicleController(resolveService)", "createProviderVehicleRouter");
   const service = expressions("src/modules/provider-vehicles/provider-vehicle.service.ts");
-  has(service, "createMemoryProviderVehicleService()", "createDefaultProviderVehicleService");
+  has(service, "Promise.resolve(memoryProviderVehicleService)", "createDefaultProviderVehicleService");
+  has(service, "new ProviderVehicleService(memoryProviderVehicles)");
+  assert.match(readFileSync("src/modules/parties/process-document.service.ts", "utf8"), /transportAuthorizations: memoryProviderVehicleService/);
   has(service, "new ProviderVehicleService(new InMemoryProviderVehicleRepository(), now, memoryOrganizationScopeReader)", "createMemoryProviderVehicleService");
   has(service, "createPrismaProviderVehicleService()", "createDefaultProviderVehicleService");
   has(service, "buildPrismaProviderVehicleService(prisma)", "createPrismaProviderVehicleService");

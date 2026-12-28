@@ -16,6 +16,21 @@ process.env.LOG_LEVEL = "silent";
 
 const AUCTION_SCREEN = "screen:patios.auctions";
 
+test("T-2812-EXP · projeta vencimento inclusivo apenas para SENT com confirmação a vencer", async () => {
+  const { projectLotDispatchStatus } = await import("../src/modules/auction/auction-lot-dispatch.types.js");
+  const deadline = new Date("2026-12-28T12:00:00.000Z");
+  const before = new Date(deadline.getTime() - 1);
+  const after = new Date(deadline.getTime() + 1);
+
+  assert.equal(projectLotDispatchStatus("SENT", deadline, before), "SENT");
+  assert.equal(projectLotDispatchStatus("SENT", deadline, deadline), "EXPIRED");
+  assert.equal(projectLotDispatchStatus("SENT", deadline, after), "EXPIRED");
+  assert.equal(projectLotDispatchStatus("SENT", null, after), "SENT");
+  for (const status of ["PREPARING", "READY", "SENDING", "CONFIRMED", "FAILED", "SUPERSEDED"]) {
+    assert.equal(projectLotDispatchStatus(status, deadline, after), status);
+  }
+});
+
 test("serviço sem leitor de escopo falha fechado", async () => {
   const { AuctionLotDispatchService } = await import("../src/modules/auction/auction-lot-dispatch.service.js");
   const repository = completeRepository({ findEvent: async () => ({ id: randomUUID(), branchId: null }) });
@@ -475,9 +490,13 @@ test("T-E09/reenvio: pacote retirado não escreve e pacote corrente cria tentati
       $queryRaw: async (sql: TemplateStringsArray, ...params: unknown[]) => {
         const statement = sql.join("?");
         if (statement.includes("FOR UPDATE")) return [{ status: "SENT" }];
-        if (statement.includes("withdrawn_at")) {
+        if (statement.includes("FOR SHARE OF p")) {
           assert.deepEqual(params, [ACTOR.tenantId, dispatchId]);
-          return [{ has_withdrawn_lot: withdrawn }];
+          return [];
+        }
+        if (statement.includes("withdrawn_at")) {
+          assert.deepEqual(params.slice(-2), [ACTOR.tenantId, dispatchId]);
+          return [{ package_outdated: withdrawn, live_payment: false }];
         }
         if (statement.includes("max(attempt_no)")) return [{ attempt_no: 2 }];
         if (statement.includes("INSERT INTO auction_lot_dispatch_attempts")) {

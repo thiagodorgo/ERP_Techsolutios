@@ -15,6 +15,7 @@ import {
   resetFinancialTitleRuntimeForTests,
   type FinancialTitleActorContext,
 } from "../src/modules/financial-titles/index.js";
+import { seedMemoryTitleAccount } from "./financial-title-account-fixture.js";
 
 function actor(tenantId = randomUUID()): FinancialTitleActorContext {
   return {
@@ -46,7 +47,7 @@ function receivable(overrides: Record<string, unknown> = {}): Record<string, unk
 test("cria título a RECEBER com dados completos, paid_amount=0, status open e createdBy do ator", async () => {
   const svc = service();
   const ctx = actor();
-  const title = await svc.create(ctx, receivable({ document: "NF-e 123", category: "servico", description: "Guincho" }));
+  const title = await svc.create(ctx, receivable({ account_id: await seedMemoryTitleAccount(ctx.tenantId), document: "NF-e 123", category: "servico", description: "Guincho" }));
   assert.equal(title.direction, "receivable");
   assert.equal(title.partyType, "customer");
   assert.equal(title.partyName, "Cliente Alfa");
@@ -61,14 +62,16 @@ test("cria título a RECEBER com dados completos, paid_amount=0, status open e c
 
 test("cria título a PAGAR (payable/supplier)", async () => {
   const svc = service();
-  const title = await svc.create(actor(), receivable({ direction: "payable", party_type: "supplier", party_name: "Fornecedor Beta" }));
+  const ctx = actor();
+  const title = await svc.create(ctx, receivable({ account_id: await seedMemoryTitleAccount(ctx.tenantId), direction: "payable", party_type: "supplier", party_name: "Fornecedor Beta" }));
   assert.equal(title.direction, "payable");
   assert.equal(title.partyType, "supplier");
 });
 
 test("competencia é DERIVADA do issue_date (2026-07-10 → 2026-07), nunca do corpo", async () => {
   const svc = service();
-  const title = await svc.create(actor(), receivable({ issue_date: "2026-07-10", competencia: "1999-12" }));
+  const ctx = actor();
+  const title = await svc.create(ctx, receivable({ account_id: await seedMemoryTitleAccount(ctx.tenantId), issue_date: "2026-07-10", competencia: "1999-12" }));
   assert.equal(title.competencia, "2026-07");
   assert.equal(deriveCompetencia(new Date("2026-12-31T00:00:00Z")), "2026-12");
 });
@@ -96,7 +99,8 @@ test("parseIssueDate + deriveCompetencia: date-only NÃO cruza a fronteira do di
 
 test("create: issue_date date-only 2026-07-01 → competência 2026-07 (fim-a-fim, não junho)", async () => {
   const svc = service();
-  const title = await svc.create(actor(), receivable({ issue_date: "2026-07-01" }));
+  const ctx = actor();
+  const title = await svc.create(ctx, receivable({ account_id: await seedMemoryTitleAccount(ctx.tenantId), issue_date: "2026-07-01" }));
   assert.equal(title.competencia, "2026-07");
 });
 
@@ -182,19 +186,22 @@ test("amount acima do teto Decimal(12,2) → 422 amount_overflow", async () => {
 
 test("paid_amount do corpo é IGNORADO (nasce 0, dirigido por pagamentos no Ω4-4)", async () => {
   const svc = service();
-  const title = await svc.create(actor(), receivable({ paid_amount: 999 }));
+  const ctx = actor();
+  const title = await svc.create(ctx, receivable({ account_id: await seedMemoryTitleAccount(ctx.tenantId), paid_amount: 999 }));
   assert.equal(title.paidAmount, 0);
 });
 
 test("amount é arredondado para 2 casas (sem float drift)", async () => {
   const svc = service();
-  const title = await svc.create(actor(), receivable({ amount: 1234.567 }));
+  const ctx = actor();
+  const title = await svc.create(ctx, receivable({ account_id: await seedMemoryTitleAccount(ctx.tenantId), amount: 1234.567 }));
   assert.equal(title.amount, 1234.57);
 });
 
 test("status inicial 'scheduled' aceito (paid_amount continua 0)", async () => {
   const svc = service();
-  const title = await svc.create(actor(), receivable({ status: "scheduled" }));
+  const ctx = actor();
+  const title = await svc.create(ctx, receivable({ account_id: await seedMemoryTitleAccount(ctx.tenantId), status: "scheduled" }));
   assert.equal(title.status, "scheduled");
   assert.equal(title.paidAmount, 0);
 });
@@ -231,7 +238,7 @@ test("create com account_id de OUTRO tenant → 400 invalid_account_reference", 
 test("máquina: open→scheduled OK", async () => {
   const svc = service();
   const ctx = actor();
-  const title = await svc.create(ctx, receivable());
+  const title = await svc.create(ctx, receivable({ account_id: await seedMemoryTitleAccount(ctx.tenantId) }));
   const moved = await svc.changeStatus(ctx, title.id, { status: "scheduled" });
   assert.equal(moved.status, "scheduled");
   assert.equal(moved.updatedBy, ctx.userId);
@@ -240,7 +247,7 @@ test("máquina: open→scheduled OK", async () => {
 test("máquina: open→cancelled OK (cancelar título)", async () => {
   const svc = service();
   const ctx = actor();
-  const title = await svc.create(ctx, receivable());
+  const title = await svc.create(ctx, receivable({ account_id: await seedMemoryTitleAccount(ctx.tenantId) }));
   const cancelled = await svc.changeStatus(ctx, title.id, { status: "cancelled", reason: "duplicado" });
   assert.equal(cancelled.status, "cancelled");
 });
@@ -248,7 +255,7 @@ test("máquina: open→cancelled OK (cancelar título)", async () => {
 test("máquina: open→paid MANUAL → 422 invalid_status_transition (paid não é destino manual)", async () => {
   const svc = service();
   const ctx = actor();
-  const title = await svc.create(ctx, receivable());
+  const title = await svc.create(ctx, receivable({ account_id: await seedMemoryTitleAccount(ctx.tenantId) }));
   await assert.rejects(
     () => svc.changeStatus(ctx, title.id, { status: "paid" }),
     (e: unknown) => e instanceof FinancialTitleError && e.statusCode === 422 && e.reason === "invalid_status_transition",
@@ -258,7 +265,7 @@ test("máquina: open→paid MANUAL → 422 invalid_status_transition (paid não 
 test("máquina: open→partially_paid MANUAL → 422 (dirigido por pagamentos)", async () => {
   const svc = service();
   const ctx = actor();
-  const title = await svc.create(ctx, receivable());
+  const title = await svc.create(ctx, receivable({ account_id: await seedMemoryTitleAccount(ctx.tenantId) }));
   await assert.rejects(
     () => svc.changeStatus(ctx, title.id, { status: "partially_paid" }),
     (e: unknown) => e instanceof FinancialTitleError && e.statusCode === 422 && e.reason === "invalid_status_transition",
@@ -268,7 +275,7 @@ test("máquina: open→partially_paid MANUAL → 422 (dirigido por pagamentos)",
 test("máquina: scheduled→in_dispute OK e in_dispute→open OK", async () => {
   const svc = service();
   const ctx = actor();
-  const title = await svc.create(ctx, receivable());
+  const title = await svc.create(ctx, receivable({ account_id: await seedMemoryTitleAccount(ctx.tenantId) }));
   await svc.changeStatus(ctx, title.id, { status: "scheduled" });
   const disputed = await svc.changeStatus(ctx, title.id, { status: "in_dispute" });
   assert.equal(disputed.status, "in_dispute");
@@ -279,7 +286,7 @@ test("máquina: scheduled→in_dispute OK e in_dispute→open OK", async () => {
 test("máquina: cancelled é TERMINAL → 422 em qualquer saída", async () => {
   const svc = service();
   const ctx = actor();
-  const title = await svc.create(ctx, receivable());
+  const title = await svc.create(ctx, receivable({ account_id: await seedMemoryTitleAccount(ctx.tenantId) }));
   await svc.changeStatus(ctx, title.id, { status: "cancelled" });
   await assert.rejects(
     () => svc.changeStatus(ctx, title.id, { status: "open" }),
@@ -301,7 +308,7 @@ test("máquina (unidade): paid e cancelled terminais → 422 (assertStatusTransi
 test("máquina: transição inexistente (in_dispute→scheduled) → 422", async () => {
   const svc = service();
   const ctx = actor();
-  const title = await svc.create(ctx, receivable());
+  const title = await svc.create(ctx, receivable({ account_id: await seedMemoryTitleAccount(ctx.tenantId) }));
   await svc.changeStatus(ctx, title.id, { status: "in_dispute" });
   await assert.rejects(
     () => svc.changeStatus(ctx, title.id, { status: "scheduled" }),
@@ -312,7 +319,7 @@ test("máquina: transição inexistente (in_dispute→scheduled) → 422", async
 test("changeStatus com status desconhecido → 400 invalid_status", async () => {
   const svc = service();
   const ctx = actor();
-  const title = await svc.create(ctx, receivable());
+  const title = await svc.create(ctx, receivable({ account_id: await seedMemoryTitleAccount(ctx.tenantId) }));
   await assert.rejects(
     () => svc.changeStatus(ctx, title.id, { status: "frozen" }),
     (e: unknown) => e instanceof FinancialTitleError && e.statusCode === 400 && e.reason === "invalid_status",
@@ -322,7 +329,7 @@ test("changeStatus com status desconhecido → 400 invalid_status", async () => 
 test("get retorna o título do próprio tenant; inexistente → 404", async () => {
   const svc = service();
   const ctx = actor();
-  const created = await svc.create(ctx, receivable());
+  const created = await svc.create(ctx, receivable({ account_id: await seedMemoryTitleAccount(ctx.tenantId) }));
   const fetched = await svc.get(ctx, created.id);
   assert.equal(fetched.id, created.id);
   await assert.rejects(
@@ -334,7 +341,7 @@ test("get retorna o título do próprio tenant; inexistente → 404", async () =
 test("get de título de OUTRO tenant → 404 (não vaza existência)", async () => {
   const svc = service();
   const owner = actor();
-  const created = await svc.create(owner, receivable());
+  const created = await svc.create(owner, receivable({ account_id: await seedMemoryTitleAccount(owner.tenantId) }));
   await assert.rejects(
     () => svc.get(actor(), created.id),
     (e: unknown) => e instanceof FinancialTitleError && e.statusCode === 404 && e.reason === "title_not_found",
@@ -344,7 +351,7 @@ test("get de título de OUTRO tenant → 404 (não vaza existência)", async () 
 test("PATCH edita amount/due_date/party_name e registra updatedBy", async () => {
   const svc = service();
   const ctx = actor();
-  const created = await svc.create(ctx, receivable());
+  const created = await svc.create(ctx, receivable({ account_id: await seedMemoryTitleAccount(ctx.tenantId) }));
   const editor: FinancialTitleActorContext = { ...ctx, userId: randomUUID() };
   const updated = await svc.update(editor, created.id, { amount: 250.25, due_date: "2026-09-01", party_name: "Cliente Renomeado" });
   assert.equal(updated.amount, 250.25);
@@ -356,7 +363,7 @@ test("PATCH edita amount/due_date/party_name e registra updatedBy", async () => 
 test("PATCH NÃO altera direction/status/competencia/party_type (imutáveis pós-create)", async () => {
   const svc = service();
   const ctx = actor();
-  const created = await svc.create(ctx, receivable());
+  const created = await svc.create(ctx, receivable({ account_id: await seedMemoryTitleAccount(ctx.tenantId) }));
   const updated = await svc.update(ctx, created.id, {
     direction: "payable",
     status: "paid",
@@ -374,7 +381,7 @@ test("PATCH NÃO altera direction/status/competencia/party_type (imutáveis pós
 test("PATCH de amount que estoura Decimal(12,2) → 422 amount_overflow", async () => {
   const svc = service();
   const ctx = actor();
-  const created = await svc.create(ctx, receivable());
+  const created = await svc.create(ctx, receivable({ account_id: await seedMemoryTitleAccount(ctx.tenantId) }));
   await assert.rejects(
     () => svc.update(ctx, created.id, { amount: 100_000_000_000 }),
     (e: unknown) => e instanceof FinancialTitleError && e.statusCode === 422 && e.reason === "amount_overflow",
@@ -384,7 +391,7 @@ test("PATCH de amount que estoura Decimal(12,2) → 422 amount_overflow", async 
 test("DIN-004 memória: PATCH abaixo do pago → 422 amount_below_paid e mutação composta é indivisível", async () => {
   const svc = service();
   const ctx = actor();
-  const title = await svc.create(ctx, receivable({ amount: 100, party_name: "Antes", description: "Original" }));
+  const title = await svc.create(ctx, receivable({ account_id: await seedMemoryTitleAccount(ctx.tenantId), amount: 100, party_name: "Antes", description: "Original" }));
   await svc.applyPayment(ctx, title.id, 80);
   await assert.rejects(
     () => svc.update(ctx, title.id, { amount: 50, party_name: "Depois", description: "Alterada" }),
@@ -400,7 +407,7 @@ test("DIN-004 memória: PATCH abaixo do pago → 422 amount_below_paid e mutaç�
 test("DIN-004 memória: segundo PATCH abaixo do pago preserva título e retorna o mesmo código", async () => {
   const svc = service();
   const ctx = actor();
-  const title = await svc.create(ctx, receivable({ amount: 200 }));
+  const title = await svc.create(ctx, receivable({ account_id: await seedMemoryTitleAccount(ctx.tenantId), amount: 200 }));
   await svc.applyPayment(ctx, title.id, 120);
   await assert.rejects(
     () => svc.update(ctx, title.id, { amount: 119.99 }),
@@ -412,7 +419,7 @@ test("DIN-004 memória: segundo PATCH abaixo do pago preserva título e retorna 
 test("DIN-004 memória: PATCH igual ao pago deriva status paid", async () => {
   const svc = service();
   const ctx = actor();
-  const title = await svc.create(ctx, receivable({ amount: 100 }));
+  const title = await svc.create(ctx, receivable({ account_id: await seedMemoryTitleAccount(ctx.tenantId), amount: 100 }));
   await svc.applyPayment(ctx, title.id, 80);
   const updated = await svc.update(ctx, title.id, { amount: 80 });
   assert.equal(updated.amount, 80);
@@ -423,7 +430,7 @@ test("DIN-004 memória: PATCH igual ao pago deriva status paid", async () => {
 test("DIN-004 memória: aumentar nominal quitado deriva partially_paid e permite quitar o saldo", async () => {
   const svc = service();
   const ctx = actor();
-  const title = await svc.create(ctx, receivable({ amount: 80 }));
+  const title = await svc.create(ctx, receivable({ account_id: await seedMemoryTitleAccount(ctx.tenantId), amount: 80 }));
   await svc.applyPayment(ctx, title.id, 80);
   const reopened = await svc.update(ctx, title.id, { amount: 100 });
   assert.equal(reopened.status, "partially_paid");
@@ -435,7 +442,7 @@ test("DIN-004 memória: aumentar nominal quitado deriva partially_paid e permite
 test("DIN-004 memória: DELETE com pagamento → 422 title_has_payments e linha ativa", async () => {
   const svc = service();
   const ctx = actor();
-  const title = await svc.create(ctx, receivable({ amount: 100 }));
+  const title = await svc.create(ctx, receivable({ account_id: await seedMemoryTitleAccount(ctx.tenantId), amount: 100 }));
   await svc.applyPayment(ctx, title.id, 40);
   await assert.rejects(
     () => svc.delete(ctx, title.id),
@@ -447,7 +454,7 @@ test("DIN-004 memória: DELETE com pagamento → 422 title_has_payments e linha 
 test("DIN-004 memória: DELETE pago repete 422 title_has_payments sem apagar", async () => {
   const svc = service();
   const ctx = actor();
-  const title = await svc.create(ctx, receivable({ amount: 25 }));
+  const title = await svc.create(ctx, receivable({ account_id: await seedMemoryTitleAccount(ctx.tenantId), amount: 25 }));
   await svc.applyPayment(ctx, title.id, 25);
   await assert.rejects(
     () => svc.delete(ctx, title.id),
@@ -459,7 +466,7 @@ test("DIN-004 memória: DELETE pago repete 422 title_has_payments sem apagar", a
 test("DIN-004 memória: período fechado precede amount_below_paid e title_has_payments", async () => {
   const svc = service();
   const ctx = actor();
-  const title = await svc.create(ctx, receivable({ amount: 100 }));
+  const title = await svc.create(ctx, receivable({ account_id: await seedMemoryTitleAccount(ctx.tenantId), amount: 100 }));
   await svc.applyPayment(ctx, title.id, 80);
   getMemoryFinancialPeriodCloseRepositoryForTests().setPeriodStatus(ctx.tenantId, title.competencia, "closed");
   for (const operation of [() => svc.update(ctx, title.id, { amount: 50 }), () => svc.delete(ctx, title.id)]) {
@@ -473,7 +480,7 @@ test("DIN-004 memória: período fechado precede amount_below_paid e title_has_p
 test("PATCH em título deletado → 404 (simétrico ao re-delete)", async () => {
   const svc = service();
   const ctx = actor();
-  const created = await svc.create(ctx, receivable());
+  const created = await svc.create(ctx, receivable({ account_id: await seedMemoryTitleAccount(ctx.tenantId) }));
   await svc.delete(ctx, created.id);
   await assert.rejects(
     () => svc.update(ctx, created.id, { amount: 10 }),
@@ -484,7 +491,7 @@ test("PATCH em título deletado → 404 (simétrico ao re-delete)", async () => 
 test("PATCH de título de outro tenant → 404", async () => {
   const svc = service();
   const owner = actor();
-  const created = await svc.create(owner, receivable());
+  const created = await svc.create(owner, receivable({ account_id: await seedMemoryTitleAccount(owner.tenantId) }));
   await assert.rejects(
     () => svc.update(actor(), created.id, { amount: 10 }),
     (e: unknown) => e instanceof FinancialTitleError && e.statusCode === 404,
@@ -494,7 +501,7 @@ test("PATCH de título de outro tenant → 404", async () => {
 test("DELETE lógico: some da lista; re-delete → 404", async () => {
   const svc = service();
   const ctx = actor();
-  const created = await svc.create(ctx, receivable());
+  const created = await svc.create(ctx, receivable({ account_id: await seedMemoryTitleAccount(ctx.tenantId) }));
   const removed = await svc.delete(ctx, created.id);
   assert.equal(removed.deletedAt instanceof Date, true);
   const list = await svc.list(ctx, {});
@@ -511,13 +518,13 @@ test("DELETE lógico: some da lista; re-delete → 404", async () => {
 test("list filtra por direction e por status", async () => {
   const svc = service();
   const ctx = actor();
-  await svc.create(ctx, receivable({ direction: "receivable" }));
-  await svc.create(ctx, receivable({ direction: "payable", party_type: "supplier", party_name: "F" }));
+  await svc.create(ctx, receivable({ account_id: await seedMemoryTitleAccount(ctx.tenantId), direction: "receivable" }));
+  await svc.create(ctx, receivable({ account_id: await seedMemoryTitleAccount(ctx.tenantId), direction: "payable", party_type: "supplier", party_name: "F" }));
   const payables = await svc.list(ctx, { direction: "payable" });
   assert.equal(payables.total, 1);
   assert.equal(payables.items[0]!.direction, "payable");
 
-  const b = await svc.create(ctx, receivable());
+  const b = await svc.create(ctx, receivable({ account_id: await seedMemoryTitleAccount(ctx.tenantId) }));
   await svc.changeStatus(ctx, b.id, { status: "scheduled" });
   const scheduled = await svc.list(ctx, { status: "scheduled" });
   assert.equal(scheduled.total, 1);
@@ -527,8 +534,8 @@ test("list filtra por direction e por status", async () => {
 test("list filtra por due-range (from/to)", async () => {
   const svc = service();
   const ctx = actor();
-  await svc.create(ctx, receivable({ due_date: "2026-08-10" }));
-  await svc.create(ctx, receivable({ due_date: "2026-12-20" }));
+  await svc.create(ctx, receivable({ account_id: await seedMemoryTitleAccount(ctx.tenantId), due_date: "2026-08-10" }));
+  await svc.create(ctx, receivable({ account_id: await seedMemoryTitleAccount(ctx.tenantId), due_date: "2026-12-20" }));
   const window = await svc.list(ctx, { from: "2026-08-01", to: "2026-09-01" });
   assert.equal(window.total, 1);
   assert.equal(new Date(window.items[0]!.dueDate).toISOString().slice(0, 10), "2026-08-10");
@@ -537,9 +544,9 @@ test("list filtra por due-range (from/to)", async () => {
 test("overdue DERIVADO: vencido+não-final=true; futuro=false; cancelado=false; e filtro ?overdue=", async () => {
   const svc = service();
   const ctx = actor();
-  const past = await svc.create(ctx, receivable({ due_date: "2020-01-10", issue_date: "2020-01-01" }));
-  const future = await svc.create(ctx, receivable({ due_date: "2999-01-10", issue_date: "2020-01-01" }));
-  const cancelledPast = await svc.create(ctx, receivable({ due_date: "2020-02-10", issue_date: "2020-02-01" }));
+  const past = await svc.create(ctx, receivable({ account_id: await seedMemoryTitleAccount(ctx.tenantId), due_date: "2020-01-10", issue_date: "2020-01-01" }));
+  const future = await svc.create(ctx, receivable({ account_id: await seedMemoryTitleAccount(ctx.tenantId), due_date: "2999-01-10", issue_date: "2020-01-01" }));
+  const cancelledPast = await svc.create(ctx, receivable({ account_id: await seedMemoryTitleAccount(ctx.tenantId), due_date: "2020-02-10", issue_date: "2020-02-01" }));
   await svc.changeStatus(ctx, cancelledPast.id, { status: "cancelled" });
 
   assert.equal(isTitleOverdue(past.status, past.dueDate), true);
@@ -559,10 +566,10 @@ test("isolamento: a lista de um tenant NUNCA contém títulos de outro (3 tenant
   const a = actor();
   const b = actor();
   const c = actor();
-  await svc.create(a, receivable({ party_name: "A-1" }));
-  await svc.create(a, receivable({ party_name: "A-2" }));
-  await svc.create(b, receivable({ party_name: "B-1" }));
-  await svc.create(c, receivable({ party_name: "C-1" }));
+  await svc.create(a, receivable({ account_id: await seedMemoryTitleAccount(a.tenantId), party_name: "A-1" }));
+  await svc.create(a, receivable({ account_id: await seedMemoryTitleAccount(a.tenantId), party_name: "A-2" }));
+  await svc.create(b, receivable({ account_id: await seedMemoryTitleAccount(b.tenantId), party_name: "B-1" }));
+  await svc.create(c, receivable({ account_id: await seedMemoryTitleAccount(c.tenantId), party_name: "C-1" }));
   assert.equal((await svc.list(a, {})).total, 2);
   assert.equal((await svc.list(b, {})).total, 1);
   assert.equal((await svc.list(c, {})).total, 1);
@@ -575,7 +582,7 @@ test("chokepoint: período fechado bloqueia CREATE → 422 period_closed", async
   const ctx = actor();
   getMemoryFinancialPeriodCloseRepositoryForTests().setPeriodStatus(ctx.tenantId, "2026-07", "closed");
   await assert.rejects(
-    () => svc.create(ctx, receivable({ issue_date: "2026-07-10" })),
+    async () => svc.create(ctx, receivable({ account_id: await seedMemoryTitleAccount(ctx.tenantId), issue_date: "2026-07-10" })),
     (e: unknown) => e instanceof FinancialTitleError && e.statusCode === 422 && e.reason === "period_closed",
   );
 });
@@ -583,7 +590,7 @@ test("chokepoint: período fechado bloqueia CREATE → 422 period_closed", async
 test("chokepoint: período fechado bloqueia UPDATE, changeStatus e DELETE → 422 period_closed", async () => {
   const svc = service();
   const ctx = actor();
-  const title = await svc.create(ctx, receivable({ issue_date: "2026-07-10" }));
+  const title = await svc.create(ctx, receivable({ account_id: await seedMemoryTitleAccount(ctx.tenantId), issue_date: "2026-07-10" }));
   // Fecha a competência DEPOIS de criar (competencia = 2026-07).
   getMemoryFinancialPeriodCloseRepositoryForTests().setPeriodStatus(ctx.tenantId, "2026-07", "closed");
   await assert.rejects(
@@ -604,7 +611,7 @@ test("chokepoint: período de OUTRA competência fechado NÃO bloqueia (guard é
   const svc = service();
   const ctx = actor();
   getMemoryFinancialPeriodCloseRepositoryForTests().setPeriodStatus(ctx.tenantId, "2025-01", "closed");
-  const title = await svc.create(ctx, receivable({ issue_date: "2026-07-10" }));
+  const title = await svc.create(ctx, receivable({ account_id: await seedMemoryTitleAccount(ctx.tenantId), issue_date: "2026-07-10" }));
   assert.equal(title.competencia, "2026-07");
 });
 
@@ -616,11 +623,11 @@ test("[pós-análise] chokepoint: fechamento do tenant A NÃO afeta o tenant B (
   getMemoryFinancialPeriodCloseRepositoryForTests().setPeriodStatus(tenantA.tenantId, "2026-07", "closed");
   // A é bloqueado…
   await assert.rejects(
-    () => svc.create(tenantA, receivable({ issue_date: "2026-07-10" })),
+    async () => svc.create(tenantA, receivable({ account_id: await seedMemoryTitleAccount(tenantA.tenantId), issue_date: "2026-07-10" })),
     (e: unknown) => e instanceof FinancialTitleError && e.statusCode === 422 && e.reason === "period_closed",
   );
   // …mas B, na mesma competência, escreve normalmente (isolamento por tenant).
-  const titleB = await svc.create(tenantB, receivable({ issue_date: "2026-07-10" }));
+  const titleB = await svc.create(tenantB, receivable({ account_id: await seedMemoryTitleAccount(tenantB.tenantId), issue_date: "2026-07-10" }));
   assert.equal(titleB.competencia, "2026-07");
 });
 
@@ -637,7 +644,7 @@ test("[pós-análise] overdue: título PAGO não é overdue mesmo vencido; predi
 test("applyPayment PARCIAL: incrementa paid_amount e seta partially_paid (alcança destino que a máquina manual não alcança)", async () => {
   const svc = service();
   const ctx = actor();
-  const title = await svc.create(ctx, receivable({ amount: 1000 }));
+  const title = await svc.create(ctx, receivable({ account_id: await seedMemoryTitleAccount(ctx.tenantId), amount: 1000 }));
   const paid = await svc.applyPayment(ctx, title.id, 400);
   assert.equal(paid.paidAmount, 400);
   assert.equal(paid.status, "partially_paid");
@@ -651,7 +658,7 @@ test("applyPayment PARCIAL: incrementa paid_amount e seta partially_paid (alcan�
 test("applyPayment TOTAL: paid_amount == amount → status paid", async () => {
   const svc = service();
   const ctx = actor();
-  const title = await svc.create(ctx, receivable({ amount: 250.5 }));
+  const title = await svc.create(ctx, receivable({ account_id: await seedMemoryTitleAccount(ctx.tenantId), amount: 250.5 }));
   const paid = await svc.applyPayment(ctx, title.id, 250.5);
   assert.equal(paid.paidAmount, 250.5);
   assert.equal(paid.status, "paid");
@@ -660,7 +667,7 @@ test("applyPayment TOTAL: paid_amount == amount → status paid", async () => {
 test("applyPayment: soma das parcelas quita → paid (250 + 250 = 500)", async () => {
   const svc = service();
   const ctx = actor();
-  const title = await svc.create(ctx, receivable({ amount: 500 }));
+  const title = await svc.create(ctx, receivable({ account_id: await seedMemoryTitleAccount(ctx.tenantId), amount: 500 }));
   await svc.applyPayment(ctx, title.id, 250);
   const paid = await svc.applyPayment(ctx, title.id, 250);
   assert.equal(paid.status, "paid");
@@ -670,7 +677,7 @@ test("applyPayment: soma das parcelas quita → paid (250 + 250 = 500)", async (
 test("applyPayment OVERPAYMENT: paid_amount + amount > amount → 422 overpayment", async () => {
   const svc = service();
   const ctx = actor();
-  const title = await svc.create(ctx, receivable({ amount: 100 }));
+  const title = await svc.create(ctx, receivable({ account_id: await seedMemoryTitleAccount(ctx.tenantId), amount: 100 }));
   await assert.rejects(
     () => svc.applyPayment(ctx, title.id, 100.01),
     (e: unknown) => e instanceof FinancialTitleError && e.statusCode === 422 && e.reason === "overpayment",
@@ -680,7 +687,7 @@ test("applyPayment OVERPAYMENT: paid_amount + amount > amount → 422 overpaymen
 test("applyPayment em título CANCELADO → 422 title_cancelled", async () => {
   const svc = service();
   const ctx = actor();
-  const title = await svc.create(ctx, receivable({ amount: 100 }));
+  const title = await svc.create(ctx, receivable({ account_id: await seedMemoryTitleAccount(ctx.tenantId), amount: 100 }));
   await svc.changeStatus(ctx, title.id, { status: "cancelled" });
   await assert.rejects(
     () => svc.applyPayment(ctx, title.id, 10),
@@ -691,7 +698,7 @@ test("applyPayment em título CANCELADO → 422 title_cancelled", async () => {
 test("applyPayment em título JÁ PAGO → 422 title_already_paid", async () => {
   const svc = service();
   const ctx = actor();
-  const title = await svc.create(ctx, receivable({ amount: 100 }));
+  const title = await svc.create(ctx, receivable({ account_id: await seedMemoryTitleAccount(ctx.tenantId), amount: 100 }));
   await svc.applyPayment(ctx, title.id, 100);
   await assert.rejects(
     () => svc.applyPayment(ctx, title.id, 1),
@@ -702,7 +709,7 @@ test("applyPayment em título JÁ PAGO → 422 title_already_paid", async () => 
 test("assertPayable NÃO muta o título e retorna o registro escrevível", async () => {
   const svc = service();
   const ctx = actor();
-  const title = await svc.create(ctx, receivable({ amount: 100 }));
+  const title = await svc.create(ctx, receivable({ account_id: await seedMemoryTitleAccount(ctx.tenantId), amount: 100 }));
   const payable = await svc.assertPayable(ctx, title.id, 40);
   assert.equal(payable.id, title.id);
   // paid_amount/status permanecem intactos (assertPayable é guard-only).
@@ -714,7 +721,7 @@ test("assertPayable NÃO muta o título e retorna o registro escrevível", async
 test("assertPayable sinaliza overpayment ANTES de qualquer lançamento", async () => {
   const svc = service();
   const ctx = actor();
-  const title = await svc.create(ctx, receivable({ amount: 100 }));
+  const title = await svc.create(ctx, receivable({ account_id: await seedMemoryTitleAccount(ctx.tenantId), amount: 100 }));
   await assert.rejects(
     () => svc.assertPayable(ctx, title.id, 150),
     (e: unknown) => e instanceof FinancialTitleError && e.statusCode === 422 && e.reason === "overpayment",
@@ -724,7 +731,7 @@ test("assertPayable sinaliza overpayment ANTES de qualquer lançamento", async (
 test("applyPayment em título de OUTRO tenant → 404; título deletado → 404", async () => {
   const svc = service();
   const owner = actor();
-  const title = await svc.create(owner, receivable({ amount: 100 }));
+  const title = await svc.create(owner, receivable({ account_id: await seedMemoryTitleAccount(owner.tenantId), amount: 100 }));
   await assert.rejects(
     () => svc.applyPayment(actor(), title.id, 10),
     (e: unknown) => e instanceof FinancialTitleError && e.statusCode === 404,
@@ -767,6 +774,7 @@ test('replay da chave legada de OUTRO ator nao devolve o titulo alheio (cai no c
 
   // U2 (payable) reenvia a chave de U1
   const res = await svc.createTitle(u2, {
+    account_id: await seedMemoryTitleAccount(u2.tenantId),
     direction: 'payable',
     party_type: 'supplier',
     party_name: 'Fornecedor do U2',
@@ -899,8 +907,10 @@ test('corrida em memoria de dois atores com a mesma chave SEM legado: cada um cr
   const key = randomUUID();
 
   // Sem legado: Promise.all com dois atores e mesma chave
+  const accountId = await seedMemoryTitleAccount(u1.tenantId);
   const [r1, r2] = await Promise.all([
     svc.createTitle(u1, {
+      account_id: accountId,
       direction: 'receivable',
       party_type: 'customer',
       party_name: 'U1',
@@ -910,6 +920,7 @@ test('corrida em memoria de dois atores com a mesma chave SEM legado: cada um cr
       client_action_id: key,
     }),
     svc.createTitle(u2, {
+      account_id: accountId,
       direction: 'receivable',
       party_type: 'customer',
       party_name: 'U2',
@@ -929,6 +940,7 @@ test('corrida em memoria de dois atores com a mesma chave SEM legado: cada um cr
 
   // Reenvio de cada um -> replay do proprio
   const rr1 = await svc.createTitle(u1, {
+    account_id: accountId,
     direction: 'receivable',
     party_type: 'customer',
     party_name: 'U1',
@@ -938,6 +950,7 @@ test('corrida em memoria de dois atores com a mesma chave SEM legado: cada um cr
     client_action_id: key,
   });
   const rr2 = await svc.createTitle(u2, {
+    account_id: accountId,
     direction: 'receivable',
     party_type: 'customer',
     party_name: 'U2',

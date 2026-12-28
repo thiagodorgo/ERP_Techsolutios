@@ -8,6 +8,7 @@ import type { ProcessesApiContext } from "../processes.types";
 import { useInspectionPhoto } from "../useInspectionPhoto";
 import { useLegacyPhotos } from "../useLegacyPhotos";
 import { PhotoGallery, type GalleryPhoto } from "./InspectionPhotosPanel";
+import { LegacyInspectionsSection } from "./LegacyInspectionsSection";
 import { LegacyMediaSection } from "./LegacyMediaSection";
 
 // B-LEILAO-ENVIO-E-RETORNO FA2 — "Fotos do sistema antigo" na aba Fotos do dossiê: só leitura, no visualizador das
@@ -21,7 +22,12 @@ export function LegacyPhotosSection({ processId, context }: { readonly processId
 
   // Fotos e documentos da vistoria antiga vêm logo abaixo, sem repetir o que já está aqui.
   const shownIds = state.status === "loading" ? null : new Set(state.status === "ready" ? state.photos.map((photo) => photo.id) : []);
-  const media = <LegacyMediaSection processId={processId} context={context} shownIds={shownIds} />;
+  const media = (
+    <>
+      <LegacyInspectionsSection processId={processId} context={context} />
+      <LegacyMediaSection processId={processId} context={context} shownIds={shownIds} />
+    </>
+  );
 
   // Sem foto do antigo o cartão some. A árvore não muda de forma: a seção de baixo não é montada duas vezes.
   const empty = state.status === "ready" && state.photos.length === 0;

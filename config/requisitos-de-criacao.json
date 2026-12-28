@@ -280,7 +280,8 @@
       "tela": "frontend/src/modules/patios/yards/components/YardFormModal.tsx",
       "teste": "tests/b-cadsem-patio-criterio.test.ts",
       "rotas": [
-        "POST /api/v1/yards"
+        "POST /api/v1/yards",
+        "POST /api/v1/legacy-import/holds/:issueId/complete"
       ],
       "falta": {
         "bloco": "F3",
@@ -319,16 +320,9 @@
         "funcao": "createSpot"
       },
       "tela": null,
-      "teste": null,
+      "teste": "tests/b-cad-vaga-classe-criterio.test.ts",
       "rotas": [
         "POST /api/v1/yard-areas/:areaId/spots"
-      ],
-      "falta": {
-        "bloco": "F13",
-        "nota": "classe explícita (linha 7); ainda não cobrados pelo servidor: vehicle_class"
-      },
-      "naoCobrados": [
-        "vehicle_class"
       ]
     },
     "user": {
@@ -365,18 +359,14 @@
         "funcao": "create"
       },
       "tela": "frontend/src/modules/registry/operator-profiles/operator-profiles.service.ts",
-      "teste": null,
+      "teste": "tests/b-cad-perfil-operador-criterio.test.ts",
       "rotas": [
         "POST /api/v1/operator-profiles"
       ],
       "falta": {
         "bloco": "F13",
-        "nota": "nome+telefone+CNH quando papel de campo (linha 11); ainda não cobrados pelo servidor: full_name, phone"
-      },
-      "naoCobrados": [
-        "full_name",
-        "phone"
-      ]
+        "nota": "Exigir CNH quando o papel for de campo (linha 11)."
+      }
     },
     "team": {
       "classe": "CADASTRO",
@@ -789,18 +779,12 @@
         "funcao": "create"
       },
       "tela": null,
-      "teste": null,
+      "teste": "tests/b-cad-tabela-preco-criterio.test.ts",
       "rotas": [
         "POST /api/v1/price-tables"
       ],
-      "falta": {
-        "bloco": "F13",
-        "nota": "vigência + escopo (linha 25); ainda não cobrados pelo servidor: validity, scope"
-      },
-      "naoCobrados": [
-        "validity",
-        "scope"
-      ]
+      "falta": null,
+      "naoCobrados": []
     },
     "yardPriceSheet": {
       "classe": "FILHO",
@@ -967,18 +951,9 @@
         "funcao": "create"
       },
       "tela": null,
-      "teste": null,
+      "teste": "tests/b-cad-conta-bancaria-criterio.test.ts",
       "rotas": [
         "POST /api/v1/financial-accounts"
-      ],
-      "falta": {
-        "bloco": "F13",
-        "nota": "banco/agência/número quando kind bank (linha 27); ainda não cobrados pelo servidor: bank, agency, number"
-      },
-      "naoCobrados": [
-        "bank",
-        "agency",
-        "number"
       ]
     },
     "financialInstitution": {
@@ -1163,16 +1138,15 @@
         "funcao": "create"
       },
       "tela": null,
-      "teste": null,
+      "teste": "tests/b-cad-titulo-conta-prevista-db.test.ts",
       "rotas": [
         "POST /api/v1/financial-titles"
       ],
       "falta": {
         "bloco": "F13",
-        "nota": "conta+categoria+centro ou não-se-aplica (linha 28); ainda não cobrados pelo servidor: account_id, category, cost_center"
+        "nota": "Categoria e centro ou não-se-aplica (linha 28); ainda não cobrados pelo servidor: category, cost_center"
       },
       "naoCobrados": [
-        "account_id",
         "category",
         "cost_center"
       ]
@@ -1187,16 +1161,9 @@
         "funcao": "create"
       },
       "tela": null,
-      "teste": null,
+      "teste": "tests/b-cad-multa-responsavel.test.ts",
       "rotas": [
         "POST /api/v1/fines"
-      ],
-      "falta": {
-        "bloco": "F13",
-        "nota": "condutor ou responsável (linha 34); ainda não cobrados pelo servidor: driver_or_responsible"
-      },
-      "naoCobrados": [
-        "driver_or_responsible"
       ]
     },
     "damage": {
@@ -1210,17 +1177,12 @@
         "funcao": "create"
       },
       "tela": null,
-      "teste": null,
+      "teste": "tests/b-cad-dano-os-criterio-db.test.ts",
       "rotas": [
         "POST /api/v1/damages"
       ],
-      "falta": {
-        "bloco": "F13",
-        "nota": "responsável + OS (linha 41); ainda não cobrados pelo servidor: work_order_id"
-      },
-      "naoCobrados": [
-        "work_order_id"
-      ]
+      "falta": null,
+      "naoCobrados": []
     },
     "fuelLog": {
       "classe": "CADASTRO",
@@ -1233,16 +1195,15 @@
         "funcao": "create"
       },
       "tela": null,
-      "teste": null,
+      "teste": "tests/b-cad-abastecimento-operador.test.ts",
       "rotas": [
         "POST /api/v1/fuel-logs"
       ],
       "falta": {
         "bloco": "F13",
-        "nota": "operador + pátio; fornecedor externo (linha 32); ainda não cobrados pelo servidor: operator, yard_id"
+        "nota": "Pátio e fornecedor externo (linha 32); ainda não cobrado pelo servidor: yard_id"
       },
       "naoCobrados": [
-        "operator",
         "yard_id"
       ]
     },
@@ -1256,16 +1217,9 @@
         "funcao": "create"
       },
       "tela": null,
-      "teste": null,
+      "teste": "tests/b-cad-compra-patio-criterio-db.test.ts",
       "rotas": [
         "POST /api/v1/purchase-orders"
-      ],
-      "falta": {
-        "bloco": "F13",
-        "nota": "pátio que gasta (linha 31); ainda não cobrados pelo servidor: yard_id"
-      },
-      "naoCobrados": [
-        "yard_id"
       ]
     },
     "inventoryItem": {
@@ -1307,21 +1261,15 @@
       ],
       "conferidoEm": {
         "arquivo": "src/modules/auction/auction.service.ts",
-        "funcao": "createEvent"
+        "funcao": "create"
       },
       "tela": null,
-      "teste": null,
+      "teste": "tests/b-cad-leilao-evento-criterio.test.ts",
       "rotas": [
         "POST /api/v1/auction-events"
       ],
-      "falta": {
-        "bloco": "F13",
-        "nota": "filial + data do edital (linha 36); ainda não cobrados pelo servidor: branch_id, edict_date"
-      },
-      "naoCobrados": [
-        "branch_id",
-        "edict_date"
-      ]
+      "falta": null,
+      "naoCobrados": []
     },
     "auctionLot": {
       "classe": "FILHO",
@@ -1442,6 +1390,19 @@
     }
   },
   "internos": {
+    "fiscalCteTransportConfirmation": {
+      "classe": "INTERNO",
+      "exige": ["processId", "confirmedByUserId", "confirmedAt", "origin", "destination"],
+      "conferidoEm": {
+        "arquivo": "src/modules/fiscal/cte-transport-route.ts",
+        "funcao": "confirmCteTransportRoute"
+      },
+      "tela": null,
+      "teste": "tests/b-leg-m07-03-cte-route-source-db.test.ts",
+      "rotas": [],
+      "falta": null,
+      "motivo": "Guarda cada versão do trajeto confirmado por uma pessoa em um processo existente; cidade, UF e código do município dos dois extremos são conferidos antes de gravar."
+    },
     "receptionDocumentConfirmation": {
       "classe": "INTERNO",
       "exige": ["processId", "paper", "version"],
@@ -1455,6 +1416,19 @@
       "falta": null,
       "motivo": "Confere documentos de um processo existente em recepção, sob o alcance do ator e com a versão esperada da conferência."
     },
+    "receptionPendingReason": {
+      "classe": "INTERNO",
+      "exige": ["processId", "reason"],
+      "conferidoEm": {
+        "arquivo": "src/modules/impound/impound.repository.ts",
+        "funcao": "receptionPendingReason"
+      },
+      "tela": null,
+      "teste": "tests/b-app-ponta-f7-receber-travas-db.test.ts",
+      "rotas": ["POST /api/v1/impound-processes/:processId/reception-pending"],
+      "falta": null,
+      "motivo": "Registra na trilha o motivo de um processo existente seguir em recepção, sob o alcance do ator; não cria cadastro."
+    },
     "fieldVehicleQrRead": {
       "classe": "INTERNO",
       "exige": ["code"],
@@ -1467,6 +1441,19 @@
       "rotas": ["POST /api/v1/work-orders/field-vehicle/resolve-qr"],
       "falta": null,
       "motivo": "Lê a projeção do veículo em uma OS já atribuída ao técnico da sessão, após validar o código da etiqueta."
+    },
+    "auctionLotDispatchOutbox": {
+      "classe": "INTERNO",
+      "exige": ["tenant_id", "dispatch_id", "idempotency_key", "event_type", "status", "payload"],
+      "conferidoEm": {
+        "arquivo": "src/modules/auction/auction-lot-restriction-outbox.ts",
+        "funcao": "enqueueAuctionLotRestrictionNotice"
+      },
+      "tela": null,
+      "teste": "tests/leilao-aviso-restricao-atomic-db.test.ts",
+      "rotas": [],
+      "falta": null,
+      "motivo": "Enfileira o aviso para um despacho de leilão existente na mesma transação em que a restrição é gravada."
     },
     "auction_sale_winners": {
       "classe": "INTERNO",
@@ -2574,6 +2561,21 @@
       "falta": null,
       "motivo": "movimento de dinheiro do caixa aberto, não cadastro: o servidor já recusa saída sem tipo, valor, destino, comprovante da despesa ou responsável da retirada, e as outras quatro rotas agem sobre a saída que já existe"
     },
+    "financialSettlementBatchPreview": {
+      "classe": "INTERNO",
+      "exige": [],
+      "conferidoEm": {
+        "arquivo": "src/modules/financial-entries/financial-settlement-batch.service.ts",
+        "funcao": "previewBatch"
+      },
+      "tela": null,
+      "teste": "tests/b-j4-baixa-agrupada-caixa.test.ts",
+      "rotas": [
+        "POST /api/v1/financial-title-settlement-batches/preview"
+      ],
+      "falta": null,
+      "motivo": "simula a baixa dos títulos no pátio e valida as partes sob o mesmo critério do lote sem gravar lançamento, cheque ou cadastro"
+    },
     "cashInRequest": {
       "classe": "INTERNO",
       "exige": [],
@@ -2959,7 +2961,6 @@
     "TABELA auction_events",
     "TABELA auction_lot_dispatch_attempts",
     "TABELA auction_lot_dispatch_items",
-    "TABELA auction_lot_dispatch_outboxes",
     "TABELA auction_lot_dispatch_tokens",
     "TABELA auction_lot_dispatches",
     "TABELA authority_credentials",

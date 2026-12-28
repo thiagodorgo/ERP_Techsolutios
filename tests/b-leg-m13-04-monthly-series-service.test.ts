@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { BillingReportService } from "../src/modules/reports/billing/billing.service.js";
 
 test("serviço devolve série autorizada e total completo antes da paginação", async () => {
-  const actor = { tenantId: "org", userId: "u" };
+  const actor = { tenantId: "org", userId: "u", roles: ["finance"] };
   const calls: unknown[] = [];
   const source = { async list(tenant: string, scope: any, query: any) { calls.push([tenant, [...scope.yardIds], query.view]); return [{ processId: "a", yardId: "y", amount: "10.00", currency: "BRL" }, { processId: "b", yardId: "y", amount: "5.00", currency: "BRL" }]; }, async listMonthlySeries(tenant: string, scope: any, query: any) { calls.push([tenant, [...scope.yardIds], query.view]); return Array.from({ length: 12 }, (_, i) => ({ competence: `bucket-${i}`, total: "0.00" })); } };
   const scopes = { async listByUserForTenant() { return [{ scope_type: "YARD", yard_id: "y" }]; } };

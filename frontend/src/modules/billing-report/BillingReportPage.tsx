@@ -1,6 +1,6 @@
 import { CarFront, FilePenLine, HandCoins, RefreshCw, Scale } from "lucide-react";
-import React, { useMemo, useState } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { Link, useOutletContext, useSearchParams } from "react-router-dom";
 
 import { ColumnBars } from "../../components/charts/DayBars";
 import { DenseTable, type DenseColumn } from "../../components/dense-list";
@@ -13,13 +13,25 @@ import { ActionAlerts, ActiveFilterChips, DATE_TYPE_LABELS, ExportButton, Filter
 import { canExportProcessReport, periodRange } from "../process-reports/process-reports.service";
 import type { ReportActionState, ReportPeriod } from "../process-reports/process-reports.types";
 import { FilterSelect, shortMoney, useNarrowScreen } from "../stock-custody/pages/StockCustodyPage";
-import { businessToday, defaultPeriod, filtersFromSearch, monthPeriod, searchFromFilters } from "./billing-report.service";
+import { BILLING_REPORT_NAVIGATION, isReportNavigationVisible, type ReportNavigationOutletContext } from "../navigation/report-navigation.access";
+import { businessToday, defaultPeriod, filtersFromSearch, monthPeriod, searchForServices, searchFromFilters } from "./billing-report.service";
 import type { BillingDateBasis, BillingFilters, BillingGroup, BillingItem, BillingLine, BillingReport, BillingScopes, BillingSituation, BillingStatus } from "./billing-report.types";
+import { BillingServicesPage, BillingViewTabs, type BillingView } from "./BillingServices";
 import { useBillingReport } from "./useBillingReport";
 
 type FilterPatch = Partial<Omit<BillingFilters, "limit" | "offset">>;
 
 export function BillingReportPage() {
+  const [params] = useSearchParams();
+  const navigation = useOutletContext<ReportNavigationOutletContext | null>();
+  if (navigation?.navigationLoading) return null;
+  if (!isReportNavigationVisible(navigation?.reportSession, BILLING_REPORT_NAVIGATION)) {
+    return <StatePanel tone="forbidden" title="Acesso não permitido" detail="Seu perfil não pode consultar o faturamento." />;
+  }
+  return params.get("visao") === "servicos" ? <BillingServicesPage /> : <BillingVehiclesPage />;
+}
+
+function BillingVehiclesPage() {
   const { permissions } = usePermissions();
   const [params, setParams] = useSearchParams();
   const today = businessToday();
@@ -33,6 +45,8 @@ export function BillingReportPage() {
     <BillingReportContent
       {...model} permissions={permissions} filters={filters} today={today} filtersOpen={filtersOpen} expandedKey={expandedKey} compact={compact}
       onFilters={(change) => go({ ...filters, ...change, offset: 0 })} onPage={(offset) => go({ ...filters, offset })} onToggleFilters={() => setFiltersOpen((open) => !open)}
+      onView={(view) => { if (view === "services") setParams(searchForServices(filters, today), { replace: true }); }}
+      onService={(serviceId) => setParams(searchForServices({ ...filters, serviceId, offset: 0 }, today), { replace: true })}
       onExpand={(key) => setExpandedKey((current) => (current === key ? null : key))} onRetry={() => void model.refresh()} onExport={(format) => void model.runExport(format)}
     />
   );
@@ -63,6 +77,8 @@ export type BillingReportContentProps = {
   readonly onToggleFilters: () => void;
   readonly onExpand: (key: string) => void;
   readonly onRetry: () => void;
+  readonly onView: (view: BillingView) => void;
+  readonly onService: (serviceId: string) => void;
   readonly onExport: (format: "csv" | "xlsx") => void;
 };
 
@@ -77,13 +93,14 @@ export function BillingReportContent(props: BillingReportContentProps) {
     </div>
   );
   return (
-    <section className="page-stack process-reports-page" data-screen="billing-report">
+    <section className="page-stack process-reports-page" data-screen="billing-report" style={{ gridTemplateColumns: "minmax(0, 1fr)" }}>
       <ProcessReportStyles />
       <PageHeader kicker="RELATÓRIOS" title="Faturamento" subtitle="Quanto cada veículo faturou no período, com os itens que formam o valor." actions={forbidden ? undefined : actions} />
       {forbidden ? (
         <StatePanel tone="forbidden" title="Acesso não permitido" detail="Seu perfil não pode consultar o faturamento." />
       ) : (
         <>
+          <BillingViewTabs view="revenue" onView={props.onView} />
           {props.filtersOpen ? <BillingFilterCard {...props} /> : null}
           <ActionAlerts exportState={props.exportState} />
           {props.stale ? <StaleDataBanner lastUpdatedAt={props.updatedAt} onRetry={props.onRetry} /> : <UpdatedLine at={list ? props.updatedAt : null} filters={filters} onRefresh={props.onRetry} />}
@@ -102,7 +119,7 @@ export function BillingReportContent(props: BillingReportContentProps) {
   );
 }
 
-function UpdatedLine({ at, filters, onRefresh }: { readonly at: string | null; readonly filters: BillingFilters; readonly onRefresh: () => void }) {
+export function UpdatedLine({ at, filters, onRefresh }: { readonly at: string | null; readonly filters: BillingFilters; readonly onRefresh: () => void }) {
   const time = formatClockTime(at);
   if (!time) return null;
   return (
@@ -138,25 +155,32 @@ function BillingIndicators({ filters, summary, onFilters }: BillingReportContent
   );
 }
 
-function BillingMonths({ filters, chart, today, onFilters }: BillingReportContentProps & { readonly chart: BillingReport }) {
+export function BillingMonths({ filters, chart, today, onFilters }: Pick<BillingReportContentProps, "filters" | "today" | "onFilters"> & { readonly chart: BillingReport }) {
   const selected = chart.months.find(({ competence }) => { const period = monthPeriod(competence, today); return period.from === filters.from && period.to === filters.to; })?.competence ?? null;
+  // Em tela estreita o gráfico rola: abre no mês mais recente.
+  const scroller = useRef<HTMLDivElement>(null);
+  useEffect(() => { if (scroller.current) scroller.current.scrollLeft = scroller.current.scrollWidth; }, []);
   return (
     <article className="pat-an-card" data-grafico-meses="">
       <div className="pat-an-card__title"><span>Faturado por mês</span><small>pela {DATE_TYPE_LABELS[filters.orderBy]?.toLowerCase()} · clique num mês para filtrar</small></div>
-      <ColumnBars
-        ariaLabel="Filtrar por mês" height={150} barHeight={92} pressedKey={selected}
-        onSelect={(competence) => onFilters(competence === selected ? defaultPeriod(today) : monthPeriod(competence, today))}
-        items={chart.months.map(({ competence, total, currency }) => {
-          // O número só dá a altura da barra; o valor escrito é o que veio do servidor.
-          const height = Number(total);
-          return {
-            key: competence,
-            label: `${monthName(competence, "short")}\n${currency ? shortMoney(total, currency) : decimal(total)}`,
-            ariaLabel: `${monthName(competence, "long")}: ${formatMoney(total, currency)} faturados. Filtrar por este mês`,
-            bars: [{ tone: height < 0 ? "age-critical" as const : "age-week" as const, value: height === 0 ? null : height }],
-          };
-        })}
-      />
+      <div ref={scroller} style={{ overflowX: "auto" }}>
+        <div style={{ minWidth: 640 }}>
+          <ColumnBars
+            ariaLabel="Filtrar por mês" height={150} barHeight={92} pressedKey={selected}
+            onSelect={(competence) => onFilters(competence === selected ? defaultPeriod(today) : monthPeriod(competence, today))}
+            items={chart.months.map(({ competence, total, currency }) => {
+              // O número só dá a altura da barra; o valor escrito é o que veio do servidor.
+              const height = Number(total);
+              return {
+                key: competence,
+                label: `${monthName(competence, "short")}\n${currency ? shortMoney(total, currency) : decimal(total)}`,
+                ariaLabel: `${monthName(competence, "long")}: ${formatMoney(total, currency)} faturados. Filtrar por este mês`,
+                bars: [{ tone: height < 0 ? "age-critical" as const : "age-week" as const, value: height === 0 ? null : height }],
+              };
+            })}
+          />
+        </div>
+      </div>
     </article>
   );
 }
@@ -280,12 +304,15 @@ function dates(row: BillingItem): readonly string[] { return [...new Set(row.lin
 
 const DETAIL_LINES = 50;
 
-function BillingDetail({ row, list, filters, permissions, compact, onFilters }: BillingReportContentProps & { readonly row: BillingItem; readonly list: BillingReport }) {
+type BillingDetailProps = Pick<BillingReportContentProps, "filters" | "permissions" | "compact" | "onFilters"> & { readonly row: BillingItem; readonly list: BillingReport; readonly onService?: (serviceId: string) => void };
+
+export function BillingDetail({ row, list, filters, permissions, compact, onFilters, onService }: BillingDetailProps) {
   const byVehicle = filters.groupBy === "vehicle";
   const shown = row.lines.slice(0, DETAIL_LINES);
   const canOpenProcess = byVehicle && !row.historical && row.processId !== "" && permissions.includes("impound:read");
   const only = filters.groupBy === "yard" && row.yardId ? { label: "Ver os veículos deste pátio", patch: { groupBy: "vehicle" as const, yardId: row.yardId } }
     : filters.groupBy === "branch" && row.branchId ? { label: "Ver os veículos desta filial", patch: { groupBy: "vehicle" as const, branchId: row.branchId } } : null;
+  const service = filters.groupBy === "item" && onService ? row.serviceCatalogId : null;
   return (
     <div className="pat-ab-detail-content" data-billing-detail-expanded="">
       <div className="pat-ab-detail-grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(190px, 1fr))" }}>
@@ -333,9 +360,10 @@ function BillingDetail({ row, list, filters, permissions, compact, onFilters }: 
         </table>
       </div>
       {row.lines.length > shown.length ? <p className="pat-ab-detail-note" style={{ margin: "8px 0 0", fontSize: 12, color: "var(--text-secondary)" }}>Mostrando {integer(shown.length)} de {integer(row.lines.length)} lançamentos. O valor no período conta todos.</p> : null}
-      {canOpenProcess || only ? (
+      {canOpenProcess || only || service ? (
         <div className="pat-ab-detail-actions">
           {canOpenProcess ? <Link className="pat-btn" to={`/patios/processos/${encodeURIComponent(row.processId)}`}>Abrir o processo</Link> : null}
+          {service ? <button type="button" className="pat-btn" onClick={() => onService?.(service)}>Ver os veículos deste serviço</button> : null}
           {only ? <button type="button" className="pat-btn" onClick={() => onFilters(only.patch)}>{only.label}</button> : null}
         </div>
       ) : null}
@@ -350,7 +378,7 @@ function movementLabel(line: BillingLine): string {
   return line.selected === false ? "Sistema antigo, não selecionado" : "Sistema antigo";
 }
 
-function periodOf(filters: BillingFilters, today: string): ReportPeriod {
+export function periodOf(filters: BillingFilters, today: string): ReportPeriod {
   // "Este mês" vem antes de "Últimos 30 dias" no empate do dia 30: é o padrão desta tela.
   const presets = [...PERIOD_PRESETS].sort((left, right) => Number(right.key === "month") - Number(left.key === "month"));
   const preset = presets.find(({ key }) => { const range = periodRange(key, today); return range.from === filters.from && range.to === filters.to; })?.key ?? "custom";
@@ -358,15 +386,15 @@ function periodOf(filters: BillingFilters, today: string): ReportPeriod {
 }
 
 /** Sem moeda informada, o número sai sem símbolo: moeda desconhecida nunca vira real. */
-function formatMoney(value: string | null | undefined, currency: string | null | undefined): string {
+export function formatMoney(value: string | null | undefined, currency: string | null | undefined): string {
   return currency || value == null ? formatCurrency(value, currency ?? undefined) : Number(value).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
-function vehicleName(row: BillingItem): string { return [row.brand, row.model].filter(Boolean).join(" ") || "—"; }
-function nameOf(options: readonly { readonly id: string; readonly name: string }[], id: string): string { return options.find((option) => option.id === id)?.name ?? "selecionado"; }
-function vehicles(value: number): string { return `${integer(value)} ${value === 1 ? "veículo" : "veículos"}`; }
+export function vehicleName(row: BillingItem): string { return [row.brand, row.model].filter(Boolean).join(" ") || "—"; }
+export function nameOf(options: readonly { readonly id: string; readonly name: string }[], id: string): string { return options.find((option) => option.id === id)?.name ?? "selecionado"; }
+export function vehicles(value: number): string { return `${integer(value)} ${value === 1 ? "veículo" : "veículos"}`; }
 function records(value: number): string { return `${integer(value)} ${value === 1 ? "registro" : "registros"}`; }
-function yardsLabel(value: number): string { return `${integer(value)} ${value === 1 ? "pátio" : "pátios"}`; }
-function integer(value: number): string { return value.toLocaleString("pt-BR"); }
+export function yardsLabel(value: number): string { return `${integer(value)} ${value === 1 ? "pátio" : "pátios"}`; }
+export function integer(value: number): string { return value.toLocaleString("pt-BR"); }
 function decimal(value: string): string { const parsed = Number(value); return Number.isFinite(parsed) ? parsed.toLocaleString("pt-BR", { maximumFractionDigits: 4 }) : value; }
 function monthName(competence: string, form: "short" | "long"): string {
   const date = new Date(`${competence}-01T00:00:00Z`);
@@ -374,7 +402,7 @@ function monthName(competence: string, form: "short" | "long"): string {
   return form === "long" ? `${month} de ${competence.slice(0, 4)}` : `${month}/${competence.slice(2, 4)}`;
 }
 /** O instante no dia civil da operação, não no do aparelho de quem abre. */
-function formatInstantDay(value: string | null): string {
+export function formatInstantDay(value: string | null): string {
   if (!value) return "—";
   const date = new Date(value);
   return Number.isNaN(date.getTime()) ? "—" : new Intl.DateTimeFormat("pt-BR", { timeZone: "America/Sao_Paulo" }).format(date);

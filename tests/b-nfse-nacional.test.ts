@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { InMemoryFiscalDocumentRepository } from "../src/modules/fiscal/fiscal-document.repository.js";
+import { FiscalDocumentService } from "../src/modules/fiscal/fiscal-document.service.js";
+import { InMemoryFiscalRepository } from "../src/modules/fiscal/fiscal.repository.js";
+import { FiscalService } from "../src/modules/fiscal/fiscal.service.js";
+import { ClosedNfseIssuer, type NfseIssuerPort, type NfseStatusResult } from "../src/modules/fiscal/nfse-issuer.port.js";
 import type { FiscalDocument } from "../src/modules/fiscal/fiscal-document.types.js";
 import {
   applyFiscalCancellationStatus,
@@ -80,3 +85,94 @@ test("T-NAC-03 [CA-03] repetição e ordem invertida preservam CANCELLED inclusi
   const rejected: FiscalDocument = { ...cancelling, status: "REJECTED" };
   assert.strictEqual(applyNationalCancellationEvent(rejected, accepted, replayAt), rejected);
 });
+
+const refreshCases = [
+  { name: "confirmação da nota nacional mantém cancelamento pendente", providerCode: "NATIONAL",
+    result: { kind: "confirmed", number: "42" }, status: "CANCELLING" },
+  { name: "aceite correlacionado cancela a nota nacional", providerCode: "NATIONAL",
+    result: { kind: "cancelled" }, status: "CANCELLED" },
+  { name: "recusa correlacionada restaura nota nacional confirmada", providerCode: "NATIONAL",
+    result: { kind: "cancel_refused", code: "cancel_refused" }, status: "CONFIRMED" },
+  { name: "evento ainda em processamento mantém cancelamento pendente", providerCode: "NATIONAL",
+    result: { kind: "processing" }, status: "CANCELLING" },
+  { name: "rejeição genérica da consulta não é recusa do evento nacional", providerCode: "NATIONAL",
+    result: { kind: "rejected", message: "Rejeição da consulta", code: "provider_rejected" }, status: "CANCELLING" },
+  { name: "resposta incerta mantém cancelamento nacional pendente", providerCode: "NATIONAL",
+    result: { kind: "other", text: "Resposta inconclusiva" }, status: "CANCELLING" },
+  { name: "emissor legado conserva a transição de confirmação", providerCode: null,
+    result: { kind: "confirmed", number: "42" }, status: "CANCELLED" },
+] as const satisfies readonly {
+  name: string;
+  providerCode: FiscalDocument["providerCode"];
+  result: NfseStatusResult;
+  status: FiscalDocument["status"];
+}[];
+
+for (const { name, providerCode, result, status } of refreshCases) {
+  test(`T-NAC-03 [CA-03] refresh — ${name}`, async () => {
+    const repository = new InMemoryFiscalDocumentRepository();
+    const settings = new InMemoryFiscalRepository();
+    const actor = { tenantId: cancelling.tenantId, userId: cancelling.actorId, roles: [], permissions: [] };
+    const originalIssuer = await settings.createIssuerSetting({
+      tenantId: actor.tenantId,
+      scopeType: "TENANT",
+      issuerDocument: "00000000000000",
+      issuerMunicipalityCode: "3550308",
+      credentialSecretRef: "fake-ref",
+      createdBy: actor.userId,
+    });
+    const document = {
+      ...cancelling,
+      issuerSettingId: originalIssuer.id,
+      providerCode,
+      providerContractVersion: providerCode === "NATIONAL" ? cancelling.providerContractVersion : null,
+      externalId: "external-nfse-1",
+    };
+    repository.seedDocumentForTests(document);
+
+    const closed = new ClosedNfseIssuer();
+    const issuer: NfseIssuerPort = {
+      issue: closed.issue,
+      lookup: closed.lookup,
+      fetchPdf: closed.fetchPdf,
+      async queryStatus(context, target) {
+        assert.equal(context.issuerSettingId, originalIssuer.id);
+        assert.deepEqual(target, { externalId: document.externalId });
+        return result;
+      },
+    };
+    const service = new FiscalDocumentService(
+      repository, new FiscalService(settings), {} as never, { assertAccess: async () => {} }, issuer,
+    );
+    const refreshed = await service.refresh(actor, document.id);
+    const stored = await repository.findById(actor.tenantId, document.id);
+    assert.ok(stored);
+    assert.equal(stored.status, status);
+    assert.deepEqual(refreshed, stored);
+    assert.equal(stored.issuerSettingId, document.issuerSettingId);
+    assert.equal(stored.providerCode, providerCode);
+    assert.equal(stored.failureCode, document.failureCode);
+    assert.equal(stored.cancelFailureCode, result.kind === "cancel_refused" ? result.code : document.cancelFailureCode);
+
+    // A trilha em memória é interna ao repositório e é gravada por finishRefresh.
+    const trail = repository["events"];
+    if (status === "CANCELLING") {
+      assert.equal(stored.cancelledAt, document.cancelledAt);
+      assert.deepEqual(trail, []);
+      assert.ok(stored.nextRefreshAt instanceof Date);
+    } else {
+      assert.deepEqual(trail, [{
+        tenantId: actor.tenantId,
+        documentId: document.id,
+        action: "refresh",
+        actorId: actor.userId,
+        fromStatus: "CANCELLING",
+        toStatus: status,
+        reasonCode: result.kind,
+        providerReference: document.externalId,
+        occurredAt: stored.updatedAt,
+      }]);
+      assert.deepEqual(stored.cancelledAt, status === "CANCELLED" ? stored.updatedAt : document.cancelledAt);
+    }
+  });
+}

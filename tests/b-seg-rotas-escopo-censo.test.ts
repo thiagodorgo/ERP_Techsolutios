@@ -15,7 +15,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import test, { after, before } from "node:test";
 
-const TETO_LEGADO = 596;
+const TETO_LEGADO = 589;
 
 // Medidas sem ator em 19/12 (bate de scripts/plat-perm-censo.mjs, app em memória). Portão herdado da entidade no serviço
 // (comentário de src/modules/attachments/attachment.routes.ts); revisão na pendência P-SEG-ROTAS-ANEXOS-SEM-ATOR.
@@ -100,7 +100,35 @@ test("SEG-ROTAS C03 · forma por classe, âncora PATIO, NA PLATAFORMA só em cam
   assert.deepEqual(semSonda(violacoes), [], "forma, prova PATIO, plataforma, catraca");
   const permitidas = new Set(SEM_ATOR_FORA_401_403.map(linhaSemAtor));
   assert.deepEqual(violacoes.filter((v) => !permitidas.has(v) && v.startsWith("sem-ator-fora-401-403 ")), [], "PATIO/ORGANIZACAO sem ator fora de 401/403");
+  const rotasOrganizacaoDoTremV = [
+    "GET /api/v1/financial-yard-stamps/batches",
+    "GET /api/v1/fuel-logs/summary",
+  ];
+  for (const rota of rotasOrganizacaoDoTremV) {
+    assert.equal(instantaneo[rota]?.escopo, "ORGANIZACAO", `${rota}: escopo de organização`);
+  }
+  assert.deepEqual(instantaneo["GET /api/v1/me/phone"], {
+    escopo: "NA",
+    motivo: "SESSAO_PROPRIA: telefone do usuário da sessão",
+  });
   const rotasPatioDosTrens = [
+    // Y: motivo da recepção pendente, no alcance de pátio do processo.
+    "POST /api/v1/impound-processes/:processId/reception-pending",
+    // X: prévia e leitura dos lotes de baixa e lista de vagas para estorno.
+    "GET /api/v1/financial-title-settlement-batches",
+    "GET /api/v1/financial-title-settlement-batches/:settlementBatchId",
+    "POST /api/v1/financial-title-settlement-batches/preview",
+    "GET /api/v1/impound-processes/:processId/settlement-receipt/:id/reverse/spots",
+    // W: edição de dados pessoais exige alcance e gestão efetiva do alvo.
+    "PATCH /api/v1/users/:userId/personal-data",
+    // V: o acervo recorta as fontes de vistoria e financeiro por organização, filial e pátio.
+    "GET /api/v1/legacy-archive/export",
+    "GET /api/v1/legacy-archive/records",
+    "GET /api/v1/legacy-archive/records/:recordId",
+    "GET /api/v1/legacy-archive/records/:recordId/attachments",
+    "GET /api/v1/legacy-archive/records/:recordId/attachments/:attachmentId/file",
+    "GET /api/v1/legacy-archive/summary",
+    "POST /api/v1/approvals/legacy-archive-exports",
     // U: alcance do processo, dos usuários e da base das viaturas da OS.
     "GET /api/v1/impound-processes/:processId/reception-documents",
     "POST /api/v1/impound-processes/:processId/reception-documents/confirm",
@@ -128,6 +156,8 @@ test("SEG-ROTAS C03 · forma por classe, âncora PATIO, NA PLATAFORMA só em cam
     "GET /api/v1/impound-processes/:processId/manual-fiscal-documents",
     "POST /api/v1/impound-processes/:processId/manual-fiscal-documents",
     "POST /api/v1/impound-processes/:processId/manual-fiscal-documents/:documentId/void",
+    // Ficha da nota por processo (X), com organização e pátio persistidos em tests/b-leg-m07-02c0-nfse-read-db.test.ts.
+    "GET /api/v1/impound-processes/:processId/nfse",
     "GET /api/v1/service-quotes/options/work-order-yard",
     "POST /api/v1/service-quotes/:serviceQuoteId/reject",
     // NOTAMAO3 (H): anexos da nota no mesmo recorte de processo e pátio.

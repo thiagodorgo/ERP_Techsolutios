@@ -42,6 +42,33 @@ if (!connectionString) {
     await h.admin.$disconnect();
   });
 
+  test("F10a: criação direta e com lease persistem a identidade do pátio", async () => {
+    const h = await harness();
+    const tenantId = await freshTenant(h, "yard-scope");
+    const repository = new PrismaLegacyImportRepository(h.role.client as PrismaClient);
+    const input = {
+      sourceSnapshot: "synthetic-yard-snapshot",
+      extractorVersion: "extractor-v1",
+      transformerVersion: "transformer-v1",
+      dictionaryVersion: "dictionary-v1",
+      scope: "archive" as const,
+    };
+
+    const planned = await repository.createBatch(tenantId, { ...input, targetYardLegacyId: "7" });
+    const { batch: running, lease } = await repository.createBatchAndAcquireLease(tenantId, { ...input, targetYardLegacyId: "8" });
+    await repository.failBatchAndReleaseLease(tenantId, running.id, lease);
+    const unscoped = await repository.createBatch(tenantId, input);
+    const { batch: unscopedRunning, lease: unscopedLease } = await repository.createBatchAndAcquireLease(tenantId, input);
+    await repository.failBatchAndReleaseLease(tenantId, unscopedRunning.id, unscopedLease);
+
+    for (const [id, target] of [[planned.id, "7"], [running.id, "8"], [unscoped.id, null], [unscopedRunning.id, null]] as const) {
+      const persisted = await repository.findBatch(tenantId, id);
+      assert.ok(persisted);
+      assert.equal(persisted.tenant_id, tenantId);
+      assert.equal(persisted.target_yard_legacy_id, target);
+    }
+  });
+
   test("B-LEG-M14-05 C1/C2/C3/C5: carga e replay fecham contagem sob RLS sem escrever em B", async () => {
     const h = await harness();
     const runner = new LegacyImportBatchRunner(new PrismaLegacyImportRepository(h.role.client as PrismaClient));

@@ -43,13 +43,18 @@ if (!databaseUrl) {
       const person = async (yardId: string | null) => {
         const email = `${randomUUID()}@example.invalid`;
         const user = await admin.user.create({ data: { tenant_id: tenantId!, name: "Pessoa", email, status: "active" } });
+        store.saveUser({
+          id: user.id, tenantId: user.tenant_id, name: user.name, email, roles: ["operator"], branchIds: [], teams: [],
+          status: "active", createdAt: user.created_at,
+        });
         await admin.userRoleAssignment.create({ data: { tenant_id: tenantId!, user_id: user.id, role_id: profile.id } });
         await admin.userAccessScope.create({ data: { tenant_id: tenantId!, user_id: user.id, scope_type: yardId ? "YARD" : "ORGANIZATION", yard_id: yardId, created_by: user.id, updated_by: user.id } });
         for (const key of ["fuel_logs:create", "fuel_logs:read", "fuel_logs:update", "screen:fleet.fuel"]) {
           const permission = await ensurePermission(admin, key);
           await admin.$executeRawUnsafe(`INSERT INTO user_permission_grants (tenant_id, user_id, permission_id, effect, starts_at, expires_at, reason, created_by, updated_by) VALUES ($1::uuid, $2::uuid, $3::uuid, 'allow', now() - interval '1 minute', now() + interval '1 day', 'teste', $2::uuid, $2::uuid)`, tenantId, user.id, permission.id);
         }
-        return signAccessToken({ user_id: user.id, tenant_id: tenantId!, email, roles: ["operator"] });
+        const token = await signAccessToken({ user_id: user.id, tenant_id: tenantId!, email, roles: ["operator"] });
+        return { userId: user.id, token };
       };
       const restricted = await person(yardA.id);
       const organization = await person(null);
@@ -58,24 +63,24 @@ if (!databaseUrl) {
         const response = await fetch(`${base}${route}`, { method, headers: { "content-type": "application/json", authorization: `Bearer ${token}` }, body: JSON.stringify(body) });
         return { status: response.status, body: await response.json() as any };
       };
-      const created = await call(organization, "POST", "/fuel-logs", { vehicle_id: vehicle.id, fueled_at: "2026-01-02T10:00:00Z", liters: 10, total_value: 100, odometer: 50000 });
+      const created = await call(organization.token, "POST", "/fuel-logs", { vehicle_id: vehicle.id, operator_id: organization.userId, fueled_at: "2026-01-02T10:00:00Z", liters: 10, total_value: 100, odometer: 50000 });
       assert.equal(created.status, 201, JSON.stringify(created.body));
       const fuelId = created.body.data.id as string;
       const title = await admin.financialTitle.findFirstOrThrow({ where: { tenant_id: tenantId, source_type: "fuel_log", source_id: fuelId, deleted_at: null } });
       await admin.financialTitle.update({ where: { id: title.id }, data: { yard_id: yardB.id } });
       const before = await admin.fuelLog.findUniqueOrThrow({ where: { id: fuelId } });
-      const denied = await call(restricted, "PATCH", `/fuel-logs/${fuelId}`, { total_value: 200 });
+      const denied = await call(restricted.token, "PATCH", `/fuel-logs/${fuelId}`, { total_value: 200 });
       assert.equal(denied.status, 404, JSON.stringify(denied.body));
       assert.match(JSON.stringify(denied.body), /title_not_found/);
       assert.deepEqual(await admin.fuelLog.findUniqueOrThrow({ where: { id: fuelId } }), before);
       assert.equal(Number((await admin.financialTitle.findUniqueOrThrow({ where: { id: title.id } })).amount), 100);
-      const notes = await call(restricted, "PATCH", `/fuel-logs/${fuelId}`, { notes: "observação" });
+      const notes = await call(restricted.token, "PATCH", `/fuel-logs/${fuelId}`, { notes: "observação" });
       assert.equal(notes.status, 200, JSON.stringify(notes.body));
       assert.equal(Number((await admin.financialTitle.findUniqueOrThrow({ where: { id: title.id } })).amount), 100);
-      const allowed = await call(organization, "PATCH", `/fuel-logs/${fuelId}`, { total_value: 200 });
+      const allowed = await call(organization.token, "PATCH", `/fuel-logs/${fuelId}`, { total_value: 200 });
       assert.equal(allowed.status, 200, JSON.stringify(allowed.body));
       await admin.financialTitle.update({ where: { id: title.id }, data: { yard_id: yardA.id } });
-      const sameYard = await call(restricted, "PATCH", `/fuel-logs/${fuelId}`, { total_value: 300 });
+      const sameYard = await call(restricted.token, "PATCH", `/fuel-logs/${fuelId}`, { total_value: 300 });
       assert.equal(sameYard.status, 200, JSON.stringify(sameYard.body));
       assert.equal(Number((await admin.financialTitle.findUniqueOrThrow({ where: { id: title.id } })).amount), 300);
     } finally {

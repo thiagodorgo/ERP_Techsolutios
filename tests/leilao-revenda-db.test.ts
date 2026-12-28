@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import test, { after, afterEach } from "node:test";
+import test, { after, afterEach, type TestContext } from "node:test";
 
 import { sweepTenant, type SweepAdminClient } from "./helpers/sweep-tenant.js";
 
@@ -305,13 +305,13 @@ if (!connectionString) {
     return { status: response.status, reason: (parsed.error as { reason?: string } | undefined)?.reason, data: (parsed.data as Record<string, unknown> | undefined) ?? {}, body: parsed };
   }
 
-  function testWithInternalConduct(name: string, run: () => Promise<void>): void {
-    test(name, async (t) => {
+  function withInternalConduct(run: () => Promise<void>): (t: TestContext) => Promise<void> {
+    return async (t) => {
       const original = env.AUCTION_INTERNAL_CONDUCT_ENABLED;
       t.after(() => { env.AUCTION_INTERNAL_CONDUCT_ENABLED = original; });
       env.AUCTION_INTERNAL_CONDUCT_ENABLED = true;
       await run();
-    });
+    };
   }
 
   const res = (result: Http): string => (result.status >= 200 && result.status < 300 ? String(result.status) : `${result.status} ${result.reason ?? "sem razão"}`);
@@ -646,7 +646,7 @@ if (!connectionString) {
 
   // ═════════════════════════ E2.3.3 — dinheiro e diária ═════════════════════════
 
-  testWithInternalConduct("RV1 · revenda inteira pela rota: edital e avaliação da rodada 3, relote, arremate por 7000.00, encerramento e distribuição; 90 diárias; crédito 3750.00; saldo 3250.00; dois períodos", async () => {
+  test("RV1 · revenda inteira pela rota: edital e avaliação da rodada 3, relote, arremate por 7000.00, encerramento e distribuição; 90 diárias; crédito 3750.00; saldo 3250.00; dois períodos", withInternalConduct(async () => {
     const ctx = await resaleScenario("RV1");
     const prepAt = await lastEventAt(ctx, "AUCTION_PREP");
     const edital3 = res(await http(ctx, "POST", "/edicts", edictBody(3)));
@@ -674,9 +674,9 @@ if (!connectionString) {
         cadeiaValida: true,
       },
     );
-  });
+  }));
 
-  testWithInternalConduct("RV2 · os dias da espera (molde S5): entrada há 95 dias, preparação retroativa em t0+90 d; a varredura em leilão lança 0; 90 diárias e não 95; crédito 3750.00; saldo 3250.00", async () => {
+  test("RV2 · os dias da espera (molde S5): entrada há 95 dias, preparação retroativa em t0+90 d; a varredura em leilão lança 0; 90 diárias e não 95; crédito 3750.00; saldo 3250.00", withInternalConduct(async () => {
     const ctx = await seed("RV2", { status: "AUCTION_ELIGIBLE", enteredAt: ago(95) });
     const charge = await createDefaultChargeService();
     const auction = await createDefaultAuctionService();
@@ -708,9 +708,9 @@ if (!connectionString) {
         periodos: [{ from: prepAt.getTime(), to: cutoff1 }, { from: cutoff1, to: cutoff3 }],
       },
     );
-  });
+  }));
 
-  testWithInternalConduct("RV6a · P5/P8/P9: relote sem pátio, sem vistoria e sem remoção (um por vez): 409 com a razão do item, edital 3 fora do lote, nenhum evento; completado o item e relida a tela, passa", async () => {
+  test("RV6a · P5/P8/P9: relote sem pátio, sem vistoria e sem remoção (um por vez): 409 com a razão do item, edital 3 fora do lote, nenhum evento; completado o item e relida a tela, passa", withInternalConduct(async () => {
     const cases = [
       { label: "RV6a-patio", option: { yard: false }, complete: assignYard },
       { label: "RV6a-vistoria", option: { inspection: false }, complete: completeInspection },
@@ -733,9 +733,9 @@ if (!connectionString) {
       "RV6a-vistoria": { recusa: "409 auction_custody_inspection_incomplete", semEvento: true, edital3: "DESIGNATED", depois: "200", editalDepois: "LOTTED" },
       "RV6a-remocao": { recusa: "409 auction_custody_removal_charge_missing", semEvento: true, edital3: "DESIGNATED", depois: "200", editalDepois: "LOTTED" },
     });
-  });
+  }));
 
-  testWithInternalConduct("RV6b · sem tarifa (molde L4): relote 409 auction_daily_charges_unpostable, nada gravado; com o serviço de diária de volta e a tela relida, 200 na 1ª tentativa, com as 90 diárias que faltavam lançadas", async () => {
+  test("RV6b · sem tarifa (molde L4): relote 409 auction_daily_charges_unpostable, nada gravado; com o serviço de diária de volta e a tela relida, 200 na 1ª tentativa, com as 90 diárias que faltavam lançadas", withInternalConduct(async () => {
     const ctx = await resaleViaRepository("RV6b");
     await newRound(ctx, 3);
     await removeDailyService(ctx);
@@ -750,9 +750,9 @@ if (!connectionString) {
       { recusa, depoisDaRecusa, primeira, lancadas, diarias: await dailyCount(ctx), seqs: await dailySeqs(ctx), edital3: (await edicts(ctx))[3], estado: (await row(ctx)).status },
       { recusa: "409 auction_daily_charges_unpostable", depoisDaRecusa: { eventos: 0, diarias: 0, edital3: "DESIGNATED" }, primeira: "200", lancadas: 90, diarias: 90, seqs: Array.from({ length: 90 }, (_, index) => index + 1), edital3: "LOTTED", estado: "LOTTED" },
     );
-  });
+  }));
 
-  testWithInternalConduct("RV10 · segunda inadimplência: depois do arremate da rodada 3, inadimplência na 4, edital e relote da 5, arremate por 6000.00; uma distribuição só, sobre 6000.00; crédito 3750.00; saldo 2250.00", async () => {
+  test("RV10 · segunda inadimplência: depois do arremate da rodada 3, inadimplência na 4, edital e relote da 5, arremate por 6000.00; uma distribuição só, sobre 6000.00; crédito 3750.00; saldo 2250.00", withInternalConduct(async () => {
     const ctx = await resaleScenario("RV10");
     const prepAt = await lastEventAt(ctx, "AUCTION_PREP");
     const auction = await createDefaultAuctionService();
@@ -784,9 +784,9 @@ if (!connectionString) {
         cadeiaValida: true,
       },
     );
-  });
+  }));
 
-  testWithInternalConduct("RV11 · o período no relote: logo depois, frozen_at nulo, LOTTED, as mesmas duas linhas de período (arremate fechada e LEGACY_FREEZE aberta) e nenhuma outra; a varredura lança 0", async () => {
+  test("RV11 · o período no relote: logo depois, frozen_at nulo, LOTTED, as mesmas duas linhas de período (arremate fechada e LEGACY_FREEZE aberta) e nenhuma outra; a varredura lança 0", withInternalConduct(async () => {
     const ctx = await resaleScenario("RV11");
     await newRound(ctx, 3);
     const antes = await suspensions(ctx);
@@ -797,9 +797,9 @@ if (!connectionString) {
       { relote, congelado: process.frozen_at !== null, estado: process.status, periodos: await suspensions(ctx), lancadas: sweep.accrued, candidato: await isSweepCandidate(ctx), eventosPrep: (await events(ctx)).filter((event) => event.type === "AUCTION_PREP").length },
       { relote: "200", congelado: false, estado: "LOTTED", periodos: antes, lancadas: 0, candidato: true, eventosPrep: 1 },
     );
-  });
+  }));
 
-  testWithInternalConduct("RV23 · a fala do dono inteira: 170 diárias antes do leilão; revenda; resgate; 20 dias depois, 180 (teto), com 10 lançadas; mais 20 dias, 180 e 0 lançadas; dois períodos; nenhuma diária dentro deles", async () => {
+  test("RV23 · a fala do dono inteira: 170 diárias antes do leilão; revenda; resgate; 20 dias depois, 180 (teto), com 10 lançadas; mais 20 dias, 180 e 0 lançadas; dois períodos; nenhuma diária dentro deles", withInternalConduct(async () => {
     const ctx = await seed("RV23", { status: "AUCTION_ELIGIBLE", enteredAt: ago(230) });
     const charge = await createDefaultChargeService();
     const auction = await createDefaultAuctionService();
@@ -836,11 +836,11 @@ if (!connectionString) {
       { relote, resgate, antesDoRecuo, primeira, segunda: { lancadas: second.accrued, diarias: await dailyCount(ctx) }, periodos: periodos.length, periodoFechado: periodos[0]?.to !== undefined, estado: (await row(ctx)).status },
       { relote: "200", resgate: "200", antesDoRecuo: { diarias: 170, dentroDoPeriodo: 0 }, primeira: { lancadas: 10, diarias: 180, seqs: Array.from({ length: 180 }, (_, index) => index + 1), novasDentroDoPeriodo: 0 }, segunda: { lancadas: 0, diarias: 180 }, periodos: 2, periodoFechado: true, estado: "ACTIVE_CUSTODY" },
     );
-  });
+  }));
 
   // ═════════════════════════ §7, E1 e E2.1.7 — a revenda pendente e a leitura ═════════════════════════
 
-  testWithInternalConduct("RV3 · controle: processo em lote que nunca foi vendido: edital → 409 auction_edict_wrong_state; avaliação → 409 appraisal_locked_after_lot; relote pela rota → 409 resale_not_pending", async () => {
+  test("RV3 · controle: processo em lote que nunca foi vendido: edital → 409 auction_edict_wrong_state; avaliação → 409 appraisal_locked_after_lot; relote pela rota → 409 resale_not_pending", withInternalConduct(async () => {
     const ctx = await seed("RV3", { status: "AUCTION_ELIGIBLE" });
     const auction = await createDefaultAuctionService();
     await newRound(ctx, 1);
@@ -856,15 +856,15 @@ if (!connectionString) {
       },
       { edital2: "409 auction_edict_wrong_state", avaliacao1: "409 appraisal_locked_after_lot", relote: "409 resale_not_pending", eventos: [] },
     );
-  });
+  }));
 
-  testWithInternalConduct("RV4 · controle: com a revenda pendente, a avaliação da rodada 1 (a que está em lote) recusa 409 appraisal_locked_after_lot; o lance mínimo dela fica intocado", async () => {
+  test("RV4 · controle: com a revenda pendente, a avaliação da rodada 1 (a que está em lote) recusa 409 appraisal_locked_after_lot; o lance mínimo dela fica intocado", withInternalConduct(async () => {
     const ctx = await resaleScenario("RV4");
     const avaliacao1 = res(await http(ctx, "POST", "/appraisal", { round_number: 1, appraisal_amount: "12000.00", min_bid_amount: "4000.00" }));
     check({ avaliacao1, minimo1: await minBidOf(ctx, 1) }, { avaliacao1: "409 appraisal_locked_after_lot", minimo1: "5000.00" });
-  });
+  }));
 
-  testWithInternalConduct("RV24 · rodada deserta não pode ser reavaliada durante a revenda; a rodada nova segue até o relote", async () => {
+  test("RV24 · rodada deserta não pode ser reavaliada durante a revenda; a rodada nova segue até o relote", withInternalConduct(async () => {
     const ctx = await desertedThenDefaultScenario("RV24");
     const avaliacao1 = res(
       await http(ctx, "POST", "/appraisal", {
@@ -912,9 +912,9 @@ if (!connectionString) {
         editais: { 1: "DESIGNATED", 2: "CLOSED", 4: "LOTTED" },
       },
     );
-  });
+  }));
 
-  testWithInternalConduct("RV25 · avaliação da rodada nova exige edital antes de gravar", async () => {
+  test("RV25 · avaliação da rodada nova exige edital antes de gravar", withInternalConduct(async () => {
     const ctx = await resaleScenario("RV25");
     const avaliacao3SemEdital = res(
       await http(ctx, "POST", "/appraisal", {
@@ -940,9 +940,9 @@ if (!connectionString) {
         editais: { 1: "LOTTED", 3: "DESIGNATED" },
       },
     );
-  });
+  }));
 
-  testWithInternalConduct("RV26 · avaliação de rodada com resultado é recusada no elegível, na preparação e na custódia ativa", async () => {
+  test("RV26 · avaliação de rodada com resultado é recusada no elegível, na preparação e na custódia ativa", withInternalConduct(async () => {
     const ctx = await seed("RV26", { status: "AUCTION_ELIGIBLE" });
     const auction = await createDefaultAuctionService();
     await auction.registerEdict(actor(ctx), ctx.processId, edictBody(1));
@@ -1014,9 +1014,9 @@ if (!connectionString) {
         valores2Custodia: "10000.00/5000.00 CLOSED",
       },
     );
-  });
+  }));
 
-  testWithInternalConduct("RV5 · rodada que não é nova: edital, relote pela rota e relote atômico nas rodadas 1 (vendida) e 2 (inadimplida) → 409 resale_round_not_new nos seis", async () => {
+  test("RV5 · rodada que não é nova: edital, relote pela rota e relote atômico nas rodadas 1 (vendida) e 2 (inadimplida) → 409 resale_round_not_new nos seis", withInternalConduct(async () => {
     const ctx = await resaleScenario("RV5", { round2Edict: true });
     const seq = await readSeq(ctx);
     const at = { tenantId: ctx.tenantId, processId: ctx.processId, expectedFrom: "LOTTED" as const, expectedCustodySeq: seq, actorId: ctx.userId };
@@ -1040,9 +1040,9 @@ if (!connectionString) {
         eventos: [],
       },
     );
-  });
+  }));
 
-  testWithInternalConduct("RV7 · repetição: relote da rodada 3 com s0 → 200; o mesmo com s0 → 409 auction_reading_stale; com a leitura nova s1 → 409 resale_not_pending; um evento só depois de s0; um edital em lote, o 3", async () => {
+  test("RV7 · repetição: relote da rodada 3 com s0 → 200; o mesmo com s0 → 409 auction_reading_stale; com a leitura nova s1 → 409 resale_not_pending; um evento só depois de s0; um edital em lote, o 3", withInternalConduct(async () => {
     const ctx = await resaleScenario("RV7");
     await newRound(ctx, 3);
     const s0 = await readSeq(ctx);
@@ -1054,7 +1054,7 @@ if (!connectionString) {
       { primeiro, segundo, terceiro, eventos: await eventsAfter(ctx, s0), emLote: Object.entries(editais).filter(([, status]) => status === "LOTTED").map(([round]) => Number(round)) },
       { primeiro: "200", segundo: "409 auction_reading_stale", terceiro: "409 resale_not_pending", eventos: ["AUCTION_LOTTED:3"], emLote: [3] },
     );
-  });
+  }));
 
 
   test("RV7c · INTERNO: relotAtomic direto na revenda pendente com expectedCustodySeq = cabeça − 1: 409 auction_reading_stale; edital 3 fora do lote; nada gravado", async () => {
@@ -1077,7 +1077,7 @@ if (!connectionString) {
       { result: "409 auction_reading_stale", estado: "LOTTED", edital3: "DESIGNATED", eventos: [] },
     );
   });
-  testWithInternalConduct("RV8a · corrida: 6 relotes da rodada 3 em paralelo com s0, 6 rodadas: exatamente um 200, os outros 409; um edital em lote e um evento; cadeia válida", async () => {
+  test("RV8a · corrida: 6 relotes da rodada 3 em paralelo com s0, 6 rodadas: exatamente um 200, os outros 409; um edital em lote e um evento; cadeia válida", withInternalConduct(async () => {
     const observed: unknown[] = [];
     for (let round = 0; round < 6; round += 1) {
       const ctx = await resaleScenario(`RV8a-${round}`);
@@ -1094,9 +1094,9 @@ if (!connectionString) {
       });
     }
     check(observed, Array.from({ length: 6 }, () => ({ sucessos: 1, recusas409: 5, emLote: [3], eventos: ["AUCTION_LOTTED:3"], cadeiaValida: true })));
-  });
+  }));
 
-  testWithInternalConduct("RV8b · corrida: relotes das rodadas 3, 4 e 5 (todas registradas) em paralelo com s0, 6 rodadas: exatamente um 200; um edital em lote e um evento; cadeia válida", async () => {
+  test("RV8b · corrida: relotes das rodadas 3, 4 e 5 (todas registradas) em paralelo com s0, 6 rodadas: exatamente um 200; um edital em lote e um evento; cadeia válida", withInternalConduct(async () => {
     const observed: unknown[] = [];
     for (let round = 0; round < 6; round += 1) {
       const ctx = await resaleScenario(`RV8b-${round}`);
@@ -1114,9 +1114,9 @@ if (!connectionString) {
       });
     }
     check(observed, Array.from({ length: 6 }, () => ({ sucessos: 1, recusas409: 2, umEmLoteEhOVencedor: true, eventos: 1, cadeiaValida: true })));
-  });
+  }));
 
-  testWithInternalConduct("RV8c · relote × arremate da rodada 3: pela rota em paralelo (6 rodadas) e nas duas ordens de trava (6 rodadas cada): nunca uma venda em rodada fora do lote; cadeia válida", async () => {
+  test("RV8c · relote × arremate da rodada 3: pela rota em paralelo (6 rodadas) e nas duas ordens de trava (6 rodadas cada): nunca uma venda em rodada fora do lote; cadeia válida", withInternalConduct(async () => {
     const violations: string[] = [];
     const orders: string[] = [];
     const saleFirstOutcomes = new Set<string>();
@@ -1154,9 +1154,9 @@ if (!connectionString) {
       { violations, relotePrimeiro: orders.filter((item) => item === "relote-primeiro:aceito/aceito").length, vendaPrimeiro: [...saleFirstOutcomes] },
       { violations: [], relotePrimeiro: 6, vendaPrimeiro: ["409 sale_round_not_lotted"] },
     );
-  });
+  }));
 
-  testWithInternalConduct("RV9a · controle (P10): com a revenda pendente e depois do relote, a quitação recusa 409 settle_after_auction_list e a retirada do quitado recusa 409 invalid_transition", async () => {
+  test("RV9a · controle (P10): com a revenda pendente e depois do relote, a quitação recusa 409 settle_after_auction_list e a retirada do quitado recusa 409 invalid_transition", withInternalConduct(async () => {
     const ctx = await resaleScenario("RV9a");
     await newRound(ctx, 3);
     const charge = await createDefaultChargeService();
@@ -1174,15 +1174,15 @@ if (!connectionString) {
       { pendente, relote, depois, estado: (await row(ctx)).status },
       { pendente: { quitacao: "409 settle_after_auction_list", retirada: "409 invalid_transition" }, relote: "200", depois: { quitacao: "409 settle_after_auction_list", retirada: "409 invalid_transition" }, estado: "LOTTED" },
     );
-  });
+  }));
 
-  testWithInternalConduct("RV9b · P11: o resgate com a leitura atual devolve à custódia; depois dele, o relote recusa 409 resale_not_pending", async () => {
+  test("RV9b · P11: o resgate com a leitura atual devolve à custódia; depois dele, o relote recusa 409 resale_not_pending", withInternalConduct(async () => {
     const ctx = await resaleScenario("RV9b");
     await newRound(ctx, 3);
     const resgate = res(await reclaim(ctx, await readSeq(ctx)));
     const relote = res(await relot(ctx, 3, await readSeq(ctx)));
     check({ resgate, relote, estado: (await row(ctx)).status }, { resgate: "200", relote: "409 resale_not_pending", estado: "ACTIVE_CUSTODY" });
-  });
+  }));
 
   test("RV12 · INTERNO: relotAtomic direto num processo em lote com venda efetiva semeada: 409 resale_not_pending; nada gravado", async () => {
     const ctx = await seed("RV12", { status: "LOTTED" });
@@ -1209,7 +1209,7 @@ if (!connectionString) {
     check({ result, edital3: (await edicts(ctx))[3], eventos: await eventsAfter(ctx, seq) }, { result: "409 auction_debts_settled", edital3: "DESIGNATED", eventos: [] });
   });
 
-  testWithInternalConduct("RV14 · leitura pela rota em quatro momentos: resalePending falso, verdadeiro, falso, falso; custodySeq inteiro em todos; nenhum campo além dos onze da leitura", async () => {
+  test("RV14 · leitura pela rota em quatro momentos: resalePending falso, verdadeiro, falso, falso; custodySeq inteiro em todos; nenhum campo além dos onze da leitura", withInternalConduct(async () => {
     const ctx = await seed("RV14", { status: "AUCTION_ELIGIBLE" });
     const auction = await createDefaultAuctionService();
     await newRound(ctx, 1);
@@ -1248,9 +1248,9 @@ if (!connectionString) {
     check({ venda3, moments }, { venda3: "aceito", moments: ([
       [false, "self_confirmation_forbidden"], [true, null], [false, null], [false, "self_confirmation_forbidden"],
     ] as const).map(([pendente, aviso]) => ({ pendente, seqInteiro: true, aviso, gestor: false, campos })) });
-  });
+  }));
 
-  testWithInternalConduct("RV15 · relote da rodada 3 com s0 e depois resgate com a mesma leitura s0: relote 200; resgate 409 auction_reading_stale; segue LOTTED com o edital 3 em lote; nenhum STATUS_CHANGE de resgate", async () => {
+  test("RV15 · relote da rodada 3 com s0 e depois resgate com a mesma leitura s0: relote 200; resgate 409 auction_reading_stale; segue LOTTED com o edital 3 em lote; nenhum STATUS_CHANGE de resgate", withInternalConduct(async () => {
     const ctx = await resaleScenario("RV15");
     await newRound(ctx, 3);
     const s0 = await readSeq(ctx);
@@ -1261,9 +1261,9 @@ if (!connectionString) {
       { relote, resgate, estado: (await row(ctx)).status, edital3: (await edicts(ctx))[3], resgatesNaCadeia: chain.filter((event) => event.type === "STATUS_CHANGE" && event.payload?.reason === "reclaimed_before_sale").length },
       { relote: "200", resgate: "409 auction_reading_stale", estado: "LOTTED", edital3: "LOTTED", resgatesNaCadeia: 0 },
     );
-  });
+  }));
 
-  testWithInternalConduct("RV15b · P11 e #631: depois do relote, o gestor resgata com a leitura atual (200, ACTIVE_CUSTODY, edital 3 encerrado, dois períodos, da 1ª preparação ao arremate e do arremate ao resgate); 2 dias depois a varredura lança 2 e ficam 92; num gêmeo, o administrador também resgata", async () => {
+  test("RV15b · P11 e #631: depois do relote, o gestor resgata com a leitura atual (200, ACTIVE_CUSTODY, edital 3 encerrado, dois períodos, da 1ª preparação ao arremate e do arremate ao resgate); 2 dias depois a varredura lança 2 e ficam 92; num gêmeo, o administrador também resgata", withInternalConduct(async () => {
     const ctx = await resaleScenario("RV15b");
     const prepAt = await lastEventAt(ctx, "AUCTION_PREP");
     await newRound(ctx, 3);
@@ -1285,7 +1285,7 @@ if (!connectionString) {
       { gestor, estado: (await row(ctx)).status, edital3: (await edicts(ctx))[3], periodos, lancadas: sweep.accrued, diarias: await dailyCount(ctx), administrador, estadoGemeo: (await row(twin)).status },
       { gestor: "200", estado: "ACTIVE_CUSTODY", edital3: "CLOSED", periodos: [{ from: prepAt, to: boundary }, { from: boundary, to: reclaimAt }], lancadas: 2, diarias: 92, administrador: "200", estadoGemeo: "ACTIVE_CUSTODY" },
     );
-  });
+  }));
 
 
   test("RV15d · dois resgates em série com a mesma leitura s0: 200 no primeiro; 409 auction_reading_stale no segundo", async () => {
@@ -1305,7 +1305,7 @@ if (!connectionString) {
     check({ result, estado: (await row(ctx)).status, eventos: await eventsAfter(ctx, seq), periodosAbertos: (await suspensions(ctx)).filter((item) => item.to === undefined).length }, { result: "409 auction_reading_stale", estado: "LOTTED", eventos: [], periodosAbertos: 1 });
   });
 
-  testWithInternalConduct("RV16 · relote × resgate com a mesma leitura s0: pela rota em paralelo (6 rodadas) e nas duas ordens de trava (6 rodadas cada): em toda rodada exatamente um 2xx; fica o estado do vencedor; cadeia válida", async () => {
+  test("RV16 · relote × resgate com a mesma leitura s0: pela rota em paralelo (6 rodadas) e nas duas ordens de trava (6 rodadas cada): em toda rodada exatamente um 2xx; fica o estado do vencedor; cadeia válida", withInternalConduct(async () => {
     const observed: string[] = [];
     const bad: string[] = [];
     const judge = async (ctx: Ctx, label: string, relotOk: boolean, reclaimOk: boolean, loser: string): Promise<void> => {
@@ -1338,9 +1338,9 @@ if (!connectionString) {
       }
     }
     check({ bad, ordemRelote: observed.slice(6, 12), ordemResgate: observed.slice(12, 18) }, { bad: [], ordemRelote: Array(6).fill("relote"), ordemResgate: Array(6).fill("resgate") });
-  });
+  }));
 
-  testWithInternalConduct("RV17 · relote × avaliação da rodada 3 com outro lance mínimo, em paralelo, 6 rodadas: o mínimo do edital em lote é o da avaliação se ela foi aceita, ou o anterior; depois do lote, nova avaliação recusa 409 appraisal_locked_after_lot", async () => {
+  test("RV17 · relote × avaliação da rodada 3 com outro lance mínimo, em paralelo, 6 rodadas: o mínimo do edital em lote é o da avaliação se ela foi aceita, ou o anterior; depois do lote, nova avaliação recusa 409 appraisal_locked_after_lot", withInternalConduct(async () => {
     const observed: unknown[] = [];
     for (let round = 0; round < 6; round += 1) {
       const ctx = await resaleScenario(`RV17-${round}`);
@@ -1358,9 +1358,9 @@ if (!connectionString) {
       });
     }
     check(observed, Array.from({ length: 6 }, () => ({ relote: "200", minimoCoerente: true, avaliacaoAceitaOuTravada: true, depois: "409 appraisal_locked_after_lot", minimoFinalIgual: true })));
-  });
+  }));
 
-  testWithInternalConduct("RV27 · avaliação × resultado da mesma rodada nunca troca valores depois do resultado", async () => {
+  test("RV27 · avaliação × resultado da mesma rodada nunca troca valores depois do resultado", withInternalConduct(async () => {
     const observed: unknown[] = [];
     for (const order of ["avaliacao-primeiro", "deserta-primeiro"] as const) {
       for (let round = 0; round < 6; round += 1) {
@@ -1445,18 +1445,18 @@ if (!connectionString) {
       })),
     ];
     check(observed, expected);
-  });
+  }));
 
-  testWithInternalConduct("RV18 · depois do relote da rodada 3, com a leitura nova: edital da rodada 4 → 409 auction_edict_wrong_state; relote da 4 → 409 resale_not_pending; a rodada 3 segue em lote", async () => {
+  test("RV18 · depois do relote da rodada 3, com a leitura nova: edital da rodada 4 → 409 auction_edict_wrong_state; relote da 4 → 409 resale_not_pending; a rodada 3 segue em lote", withInternalConduct(async () => {
     const ctx = await resaleScenario("RV18");
     await newRound(ctx, 3);
     await relot(ctx, 3, await readSeq(ctx));
     const edital4 = res(await http(ctx, "POST", "/edicts", edictBody(4)));
     const relote4 = res(await relot(ctx, 4, await readSeq(ctx)));
     check({ edital4, relote4, editais: await edicts(ctx) }, { edital4: "409 auction_edict_wrong_state", relote4: "409 resale_not_pending", editais: { 1: "CLOSED", 3: "LOTTED" } });
-  });
+  }));
 
-  testWithInternalConduct("RV20 · o ABA: leitura s0 na revenda pendente; resgate com s0 (200); volta pelo caminho normal (elegível, preparação e lote da rodada 3); relote da rodada 3 com o s0 antigo → 409 auction_reading_stale; a rodada 3 segue em lote", async () => {
+  test("RV20 · o ABA: leitura s0 na revenda pendente; resgate com s0 (200); volta pelo caminho normal (elegível, preparação e lote da rodada 3); relote da rodada 3 com o s0 antigo → 409 auction_reading_stale; a rodada 3 segue em lote", withInternalConduct(async () => {
     const ctx = await resaleScenario("RV20");
     const auction = await createDefaultAuctionService();
     await newRound(ctx, 3);
@@ -1471,9 +1471,9 @@ if (!connectionString) {
       { caminho, relote, editais: await edicts(ctx), estado: (await row(ctx)).status },
       { caminho: { resgate: "200", elegivel: "aceito", preparacao: "aceito", lote: "aceito", pendenteDeNovo: false }, relote: "409 auction_reading_stale", editais: { 1: "CLOSED", 3: "LOTTED" }, estado: "LOTTED" },
     );
-  });
+  }));
 
-  testWithInternalConduct("RV21 · resgate sem custody_seq → 422 custody_seq_required; com 'abc' → 422 custody_seq_invalid; relote sem custody_seq → 422 custody_seq_required; nada gravado", async () => {
+  test("RV21 · resgate sem custody_seq → 422 custody_seq_required; com 'abc' → 422 custody_seq_invalid; relote sem custody_seq → 422 custody_seq_required; nada gravado", withInternalConduct(async () => {
     const ctx = await resaleScenario("RV21");
     await newRound(ctx, 3);
     const seq = await readSeq(ctx);
@@ -1481,9 +1481,9 @@ if (!connectionString) {
       { semMarcador: res(await reclaim(ctx, undefined)), texto: res(await reclaim(ctx, "abc")), relote: res(await relot(ctx, 3, undefined)), eventos: await eventsAfter(ctx, seq), estado: (await row(ctx)).status },
       { semMarcador: "422 custody_seq_required", texto: "422 custody_seq_invalid", relote: "422 custody_seq_required", eventos: [], estado: "LOTTED" },
     );
-  });
+  }));
 
-  testWithInternalConduct("RV22 · #631: revenda pendente com uma cobrança on-line viva (semeada, molde Q8): relote → 409 lot_payment_pending; edital 3 fora do lote; nenhum evento novo", async () => {
+  test("RV22 · #631: revenda pendente com uma cobrança on-line viva (semeada, molde Q8): relote → 409 lot_payment_pending; edital 3 fora do lote; nenhum evento novo", withInternalConduct(async () => {
     const ctx = await resaleScenario("RV22");
     await newRound(ctx, 3);
     await client.$transaction(async (tx) => {
@@ -1501,5 +1501,5 @@ if (!connectionString) {
       { relote: res(await relot(ctx, 3, seq)), edital3: (await edicts(ctx))[3], eventos: await eventsAfter(ctx, seq) },
       { relote: "409 lot_payment_pending", edital3: "DESIGNATED", eventos: [] },
     );
-  });
+  }));
 }

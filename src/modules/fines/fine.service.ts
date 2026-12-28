@@ -1,11 +1,13 @@
 import { responsibleAccess, type ResponsibleReferences } from "../operator-profiles/responsible-access.js";
 import { env } from "../../config/env.js";
 import type { ICoreSaasService } from "../core-saas/services/core-saas-service.interface.js";
+import { assertCreationRequirements } from "../creation-requirements/creation-requirements.js";
 import { createDefaultFinancialTitleService } from "../financial-titles/financial-title.service.js";
 import { createDefaultProfessionalStatementService } from "../professional-statements/professional-statement.service.js";
 import { createDefaultVehicleService } from "../vehicles/vehicle.service.js";
 import { InMemoryFineRepository, type FineRepository } from "./fine.repository.js";
 import type {
+  CreateFineInput,
   Fine,
   FineActorContext,
   ListFinesInput,
@@ -128,7 +130,7 @@ export class FineService {
 
     // A fine always starts on `recebida`; later status changes go through the
     // PATCH state machine (R3.1).
-    const created = await this.repository.create({
+    const input: CreateFineInput = {
       tenantId: actor.tenantId,
       vehicleId,
       driverId,
@@ -145,8 +147,10 @@ export class FineService {
       isActive: readOptionalBoolean(body.is_active ?? body.isActive) ?? true,
       createdBy: actor.userId,
       updatedBy: actor.userId,
-    });
+    };
+    assertCreationRequirements("fine", { driver_or_responsible: driverId ?? responsibleOperatorProfileId });
 
+    const created = await this.repository.create(input);
     if (responsibleOperatorProfileId !== undefined) {
       await this.applyResponsibleStatementEffect(actor, created, responsibleInstallmentTotal);
     }

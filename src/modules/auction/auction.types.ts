@@ -11,6 +11,8 @@ export type AuctionActorContext = {
   readonly permissions: readonly Permission[];
 };
 
+export type AuctionDebtsSettledPort = (tenantId: string, processId: string) => Promise<boolean>;
+
 export type AuctionEventRecord = {
   id: string; tenantId: string; branchId: string | null; branchName?: string | null; name: string;
   auctionOn: Date; edictOn: Date | null; classification: AuctionClassification | null;
@@ -628,6 +630,17 @@ export class AuctionError extends Error {
   ) {
     super(message);
     this.name = "AuctionError";
+  }
+}
+
+export type AuctionLotRejection = {
+  readonly process_id: string;
+  readonly reasons: readonly string[];
+};
+
+export class AuctionLotsNotEligibleError extends AuctionError {
+  constructor(readonly items: readonly AuctionLotRejection[]) {
+    super(422, "AUCTION_INVALID", "process_not_eligible", "One or more processes are not eligible for lotting.");
   }
 }
 

@@ -7,6 +7,8 @@ import type { AuctionAttempt, AuctionOutcome } from "../auction/auction.types.js
 import { withTenantRls } from "../../database/rls.js";
 import { PrismaAttachmentRepository } from "../attachments/attachment-prisma.repository.js";
 import { ENTRY_INSPECTION_LOGO_RETENTION, EXIT_DOCUMENT_LOGO_RETENTION } from "../attachments/attachment.repository.js";
+import { PrismaPresentationRepository } from "./impound.presentation-prisma.repository.js";
+import { toPresentationActs } from "./impound.presentation.dto.js";
 import { entryCorrectedNotice } from "./impound-billing-entry.js";
 import { snapshotExitInspection, type ImpoundDocumentRepository } from "./impound.document.repository.js";
 import type {
@@ -112,9 +114,26 @@ export class PrismaImpoundDocumentRepository implements ImpoundDocumentRepositor
         ...(presentationId !== undefined ? { id: presentationId } : {}),
       },
       orderBy: { created_at: "desc" },
-      select: { id: true, version: true, due_at: true, presented_at: true },
+      select: {
+        id: true, version: true, due_at: true, presented_at: true,
+        legacy_notice_version_id: true, legacy_closure_version_id: true,
+      },
     });
-    return row ? { id: row.id, version: row.version, dueAt: row.due_at, presentedAt: row.presented_at ?? undefined } : undefined;
+    if (!row) return undefined;
+    const evidence = row.legacy_notice_version_id || row.legacy_closure_version_id
+      ? await new PrismaPresentationRepository(this.client).history(tenantId, processId, row.id)
+      : undefined;
+    const historicalActs = evidence && toPresentationActs(evidence)
+      .flatMap(({ kind, occurredAt, originLabel }) =>
+        originLabel === undefined ? [] : [{ kind, occurredAt, originLabel }]);
+    const presentedAt = evidence?.legacyClosure?.kind === "PRESENTED"
+      ? evidence.legacyClosure.occurredAt
+      : row.presented_at;
+    return {
+      id: row.id, version: row.version, dueAt: row.due_at,
+      presentedAt: presentedAt === null ? undefined : new Date(presentedAt),
+      historicalActs,
+    };
   }
 
   // B-LEG-M01-01b — subject judicial derivado do ato persistido (ProcessExit kind=JUDICIAL, 1 por processo) +
@@ -456,7 +475,7 @@ function prismaTransactionForwarders(executor: Prisma.TransactionClient): Impoun
       });
       return { version, issuerDisplayLabel: issuer.name, print };
     },
-    resolveExitDocument: async (actor, processId, documentType) => {
+    resolveExitDocument: async (actor, processId, documentType, partyId) => {
       // O status e o contador da cadeia só são lidos depois da trava da linha do processo.
       const rows = await executor.$queryRawUnsafe<Array<{ custody_seq_head: number }>>(
         'SELECT custody_seq_head FROM impound_processes WHERE tenant_id = $1::uuid AND id = $2::uuid FOR UPDATE',
@@ -465,8 +484,10 @@ function prismaTransactionForwarders(executor: Prisma.TransactionClient): Impoun
       if (!rows[0]) throw new Error("process disappeared while resolving document");
       const { buildTransactionalProcessDocumentService } = await import("../parties/process-document.service.js");
       const service = await buildTransactionalProcessDocumentService(executor);
-      const fields = await service.issue(actor, processId, documentType, {}, (tenantId, branchId, attachmentId) =>
-        attachments.markRetainedForBranchDocument(tenantId, branchId, attachmentId, EXIT_DOCUMENT_LOGO_RETENTION[documentType]));
+      const fields = documentType === "TRANSPORT_AUTHORIZATION"
+        ? await service.resolveTransportAuthorization(actor, processId, partyId)
+        : await service.issue(actor, processId, documentType, {}, (tenantId, branchId, attachmentId) =>
+          attachments.markRetainedForBranchDocument(tenantId, branchId, attachmentId, EXIT_DOCUMENT_LOGO_RETENTION[documentType]));
       return { fields, sourceVersion: rows[0].custody_seq_head };
     },
     createVersionedDocument: (input) => repo.createDocument(input),

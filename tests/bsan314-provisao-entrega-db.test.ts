@@ -71,8 +71,11 @@ if (!connectionString) {
     await comCenario(admin, async (c) => {
       const workOrderId = await c.criarOsComPar();
       const despacho = await c.despachar(workOrderId, c.tecnicoA);
-      await c.despachar(workOrderId, c.tecnicoA);
-      await c.reatribuir(despacho.id, c.tecnicoB);
+      const revogado = await c.revogar(despacho.id);
+      assert.equal(revogado.status, "cancelled");
+      const novoDespacho = await c.despachar(workOrderId, c.tecnicoA);
+      assert.notEqual(novoDespacho.id, despacho.id);
+      await c.reatribuir(novoDespacho.id, c.tecnicoB);
 
       const runs = await c.execucoes(workOrderId);
       assert.equal(runs.length, 2, `execuções: ${runs.map((run) => run.client_run_key).join(", ")}`);
@@ -212,6 +215,9 @@ async function montarCenario(admin: any) {
     },
     async despachar(workOrderId: string, operatorUserId: string) {
       return despachos.create(gestao as never, { workOrderId, operatorUserId });
+    },
+    async revogar(dispatchId: string) {
+      return despachos.changeStatus(gestao as never, dispatchId, { status: "cancelled", reason: "Redespacho de teste" });
     },
     async reatribuir(dispatchId: string, operatorUserId: string) {
       return despachos.reassign(gestao as never, dispatchId, { operatorUserId });

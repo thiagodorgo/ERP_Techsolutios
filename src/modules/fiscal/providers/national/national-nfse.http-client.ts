@@ -25,7 +25,7 @@ export type NationalNfseTransportRequest = {
 export type NationalNfseTransport = (request: NationalNfseTransportRequest) => Promise<Response>;
 
 export type NationalNfseHttpLogEntry = {
-  readonly operation: "issue" | "lookup" | "lookup_nfse" | "lookup_events";
+  readonly operation: "issue" | "lookup" | "lookup_nfse" | "lookup_events" | "cancel";
   readonly status: number | null;
   readonly latencyMs: number;
   readonly requestId: string;
@@ -111,6 +111,12 @@ export class NationalNfseHttpClient {
   async lookupEventsByAccessKey(key: string): Promise<NationalNfseHttpResult> {
     assertValidAccessKey(key);
     return this.#send("lookup_events", "GET", "/nfse/" + key + "/eventos");
+  }
+
+  async cancel(key: string, body: string): Promise<NationalNfseHttpResult> {
+    assertValidAccessKey(key);
+    assertPayloadWithinLimit(body);
+    return this.#send("cancel", "POST", "/nfse/" + key + "/eventos", body);
   }
 
   async #send(

@@ -1,6 +1,7 @@
 import { env } from "../../config/env.js";
 import { canAccessScopedResource, resolveActorAccessScope, type EffectiveUserAccessScope, type UserAccessScopeReader } from "../core-saas/access-scope/user-access-scope.js";
 import { getMemoryUserAccessScopeStoreForTests } from "../core-saas/services/user-access-scope.service.js";
+import { assertCreationRequirements } from "../creation-requirements/creation-requirements.js";
 import { resolveCostsVisibleForActor } from "../inventory/inventory.service.js";
 import type { ApprovalService } from "../work-orders/approval.service.js";
 import type { ApprovalActorContext, ApprovalAuditContext } from "../work-orders/approval.types.js";
@@ -30,6 +31,7 @@ export class PurchaseOrderService {
     const supplierId = parseRequiredUuid(readField(body, "supplier_id", "supplierId"), "supplier_id");
     const vehicleId = parseOptionalUuid(readField(body, "vehicle_id", "vehicleId"), "vehicle_id") ?? null;
     const yardId = parseOptionalUuid(readField(body, "yard_id", "yardId"), "yard_id") ?? null;
+    assertCreationRequirements("purchaseOrder", { yard_id: yardId });
     const scope = await this.scopeOf(actor); if (!canAccessScopedResource(scope, { yardId })) throw purchaseOrderReferenceNotFound("yard_id");
     const supplier = await this.deps.resolveSupplier(actor, supplierId); if (!supplier) throw purchaseOrderReferenceNotFound("supplier_id");
     return withReferenceErrors(() => this.repository.withTenant(actor.tenantId, (store) => store.create({ tenantId: actor.tenantId, supplierId: supplier.id, supplierName: supplier.name, vehicleId, yardId, title: parseTitle(body.title), notes: parseOptionalNotes(body.notes) ?? null, requestedBy: actor.userId, items: parseItems(body.items) })));

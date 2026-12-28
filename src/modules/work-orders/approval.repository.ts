@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import type {
   ApprovalAuditContext,
   ApprovalAuditEvent,
+  ApprovalEntityType,
   DecideOperationalApprovalInput,
   OperationalApproval,
   RecordApprovalDeniedInput,
@@ -15,6 +16,7 @@ export interface ApprovalRepository {
   // (2) a falha de gravação propaga o erro — nunca sucesso sem linha; (3) o `id` devolvido é o da linha gravada.
   request(input: RequestOperationalApprovalInput): Promise<OperationalApproval>;
   findById(tenantId: string, approvalId: string): Promise<OperationalApproval | null>;
+  findEntityCreator(tenantId: string, entityType: ApprovalEntityType, entityId: string): Promise<string | null>;
   listPending(input: {
     readonly tenantId: string;
     readonly workOrderId?: string;
@@ -73,6 +75,22 @@ export function readMemoryApprovalAudit(): readonly ApprovalAuditEvent[] {
 
 export class InMemoryApprovalRepository implements ApprovalRepository {
   private readonly approvals = new Map<string, OperationalApproval>();
+  private readonly purchaseCreators = new Map<string, string>();
+
+  setPurchaseCreator(
+    tenantId: string,
+    entityType: "purchase_order" | "purchase_quote",
+    entityId: string,
+    creatorUserId: string | null,
+  ): void {
+    const key = JSON.stringify([tenantId, entityType, entityId]);
+    if (creatorUserId === null) this.purchaseCreators.delete(key);
+    else this.purchaseCreators.set(key, creatorUserId);
+  }
+
+  async findEntityCreator(tenantId: string, entityType: ApprovalEntityType, entityId: string): Promise<string | null> {
+    return this.purchaseCreators.get(JSON.stringify([tenantId, entityType, entityId])) ?? null;
+  }
 
   async request(input: RequestOperationalApprovalInput): Promise<OperationalApproval> {
     const existing = [...this.approvals.values()].find(

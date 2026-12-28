@@ -11,6 +11,7 @@ import type { CanonicalValue, CustodyEventType } from "../impound/impound.types.
 import { findActiveSoldRound } from "./auction.repository.js";
 import type { AuctionAttempt, AuctionOutcome } from "./auction.types.js";
 import {
+  assertInternalConduct,
   assertSettlementSum,
   buildAllocationRows,
   buildSettlementCycleEventPayload,
@@ -96,6 +97,13 @@ export class PrismaAuctionSettlementRepository implements AuctionSettlementRepos
     if (moneyToCents(soldAttempt.soldAmount) !== input.hammerCents || soldRound !== input.soldRound) {
       throw new AuctionSettlementError(409, "SETTLEMENT_CONFLICT", "settlement_base_changed", "The effective sale base changed concurrently; retry the settlement.");
     }
+    const [round] = await this.client.$queryRaw<Array<{ conduct: string }>>`
+      SELECT conduct FROM auction_edicts
+      WHERE tenant_id = ${input.tenantId}::uuid AND process_id = ${input.processId}::uuid
+        AND round_number = ${soldRound}
+      FOR SHARE
+    `;
+    assertInternalConduct(round);
     await this.lockSettlementYardTimezoneTx(input.tenantId, input.processId);
     const lockedChargeReader = createLockedChargeReader(this.client);
     const settlementLockedState = await lockedChargeReader.getReleaseChargeState(input.tenantId, input.processId, input.occurredAt);

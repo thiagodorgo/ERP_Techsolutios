@@ -5,6 +5,7 @@ import type { AddressInfo } from "node:net";
 import test from "node:test";
 
 import type { Tenant } from "../src/modules/core-saas/types/core-saas.types.js";
+import { seedMemoryTitleAccount } from "./financial-title-account-fixture.js";
 
 // Ω4-2a — rotas /api/v1/financial-titles: RBAC (financial_titles:*), DTO §2.8 (sem tenant_id, com
 // overdue/competencia derivados), máquina de status, chokepoint de fechamento, delete lógico (200) e
@@ -16,6 +17,7 @@ test("POST /financial-titles cria título com finance e retorna 201 (DTO omite t
       method: "POST",
       headers: authHeaders(seed.tenantA, "finance"),
       body: {
+        account_id: await seedMemoryTitleAccount(seed.tenantA.id),
         direction: "receivable",
         party_type: "customer",
         party_name: "Cliente Alfa",
@@ -46,12 +48,12 @@ test("GET /financial-titles filtra por ?direction e ?overdue", async () => {
     await requestJson(baseUrl, "/api/v1/financial-titles", {
       method: "POST",
       headers: authHeaders(seed.tenantA, "finance"),
-      body: { direction: "payable", party_type: "supplier", party_name: "Fornecedor", amount: 100, due_date: "2999-01-01" },
+      body: { account_id: await seedMemoryTitleAccount(seed.tenantA.id), direction: "payable", party_type: "supplier", party_name: "Fornecedor", amount: 100, due_date: "2999-01-01" },
     });
     const vencido = await requestJson(baseUrl, "/api/v1/financial-titles", {
       method: "POST",
       headers: authHeaders(seed.tenantA, "finance"),
-      body: { direction: "receivable", party_type: "customer", party_name: "Cliente", amount: 200, due_date: "2020-01-01", issue_date: "2020-01-01" },
+      body: { account_id: await seedMemoryTitleAccount(seed.tenantA.id), direction: "receivable", party_type: "customer", party_name: "Cliente", amount: 200, due_date: "2020-01-01", issue_date: "2020-01-01" },
     });
 
     const payables = await requestJson(baseUrl, "/api/v1/financial-titles?direction=payable", {
@@ -75,7 +77,7 @@ test("ciclo completo: GET → PATCH → PATCH /status (open→scheduled) → DEL
     const created = await requestJson(baseUrl, "/api/v1/financial-titles", {
       method: "POST",
       headers: authHeaders(seed.tenantA, "finance"),
-      body: { direction: "receivable", party_type: "customer", party_name: "Ciclo", amount: 300, due_date: "2026-08-10" },
+      body: { account_id: await seedMemoryTitleAccount(seed.tenantA.id), direction: "receivable", party_type: "customer", party_name: "Ciclo", amount: 300, due_date: "2026-08-10" },
     });
     const id = created.body.data.id;
 
@@ -117,7 +119,7 @@ test("PATCH /:id/status com transição inválida (open→paid) → 422 invalid_
     const created = await requestJson(baseUrl, "/api/v1/financial-titles", {
       method: "POST",
       headers: authHeaders(seed.tenantA, "finance"),
-      body: { direction: "receivable", party_type: "customer", party_name: "X", amount: 100, due_date: "2026-08-10" },
+      body: { account_id: await seedMemoryTitleAccount(seed.tenantA.id), direction: "receivable", party_type: "customer", party_name: "X", amount: 100, due_date: "2026-08-10" },
     });
     const res = await requestJson(baseUrl, `/api/v1/financial-titles/${created.body.data.id}/status`, {
       method: "PATCH",
@@ -140,7 +142,7 @@ test("DIN-004 HTTP: PATCH composto abaixo do pago → 422 amount_below_paid", as
     const created = await requestJson(baseUrl, "/api/v1/financial-titles", {
       method: "POST",
       headers,
-      body: { direction: "receivable", party_type: "customer", party_name: "Antes", description: "Original", amount: 100, due_date: "2026-08-10" },
+      body: { account_id: await seedMemoryTitleAccount(seed.tenantA.id), direction: "receivable", party_type: "customer", party_name: "Antes", description: "Original", amount: 100, due_date: "2026-08-10" },
     });
     await requestJson(baseUrl, `/api/v1/financial-titles/${created.body.data.id}/pay`, {
       method: "POST",
@@ -164,7 +166,7 @@ test("DIN-004 HTTP: PATCH abaixo do pago permanece atômico e não altera campos
     const account = await requestJson(baseUrl, "/api/v1/financial-accounts", { method: "POST", headers, body: { name: `Conta ${randomUUID()}` } });
     const created = await requestJson(baseUrl, "/api/v1/financial-titles", {
       method: "POST", headers,
-      body: { direction: "receivable", party_type: "customer", party_name: "Imutável", amount: 100, due_date: "2026-08-10" },
+      body: { account_id: await seedMemoryTitleAccount(seed.tenantA.id), direction: "receivable", party_type: "customer", party_name: "Imutável", amount: 100, due_date: "2026-08-10" },
     });
     await requestJson(baseUrl, `/api/v1/financial-titles/${created.body.data.id}/pay`, {
       method: "POST", headers, body: { account_id: account.body.data.id, amount: 70, payment_method: "pix" },
@@ -184,7 +186,7 @@ test("DIN-004 HTTP: DELETE com pagamento → 422 title_has_payments", async () =
     const account = await requestJson(baseUrl, "/api/v1/financial-accounts", { method: "POST", headers, body: { name: `Conta ${randomUUID()}` } });
     const created = await requestJson(baseUrl, "/api/v1/financial-titles", {
       method: "POST", headers,
-      body: { direction: "receivable", party_type: "customer", party_name: "Pago", amount: 100, due_date: "2026-08-10" },
+      body: { account_id: await seedMemoryTitleAccount(seed.tenantA.id), direction: "receivable", party_type: "customer", party_name: "Pago", amount: 100, due_date: "2026-08-10" },
     });
     await requestJson(baseUrl, `/api/v1/financial-titles/${created.body.data.id}/pay`, {
       method: "POST", headers, body: { account_id: account.body.data.id, amount: 25, payment_method: "pix" },
@@ -203,7 +205,7 @@ test("DIN-004 HTTP: PATCH e DELETE cross-tenant retornam 404 antes da regra fina
     const account = await requestJson(baseUrl, "/api/v1/financial-accounts", { method: "POST", headers: ownerHeaders, body: { name: `Conta ${randomUUID()}` } });
     const created = await requestJson(baseUrl, "/api/v1/financial-titles", {
       method: "POST", headers: ownerHeaders,
-      body: { direction: "receivable", party_type: "customer", party_name: "Tenant A", amount: 100, due_date: "2026-08-10" },
+      body: { account_id: await seedMemoryTitleAccount(seed.tenantA.id), direction: "receivable", party_type: "customer", party_name: "Tenant A", amount: 100, due_date: "2026-08-10" },
     });
     await requestJson(baseUrl, `/api/v1/financial-titles/${created.body.data.id}/pay`, {
       method: "POST", headers: ownerHeaders, body: { account_id: account.body.data.id, amount: 80, payment_method: "pix" },
@@ -264,7 +266,7 @@ test("[isolamento] GET/:id de outra organização → 404 title_not_found", asyn
     const created = await requestJson(baseUrl, "/api/v1/financial-titles", {
       method: "POST",
       headers: authHeaders(seed.tenantA, "finance"),
-      body: { direction: "receivable", party_type: "customer", party_name: "Só do A", amount: 100, due_date: "2026-08-10" },
+      body: { account_id: await seedMemoryTitleAccount(seed.tenantA.id), direction: "receivable", party_type: "customer", party_name: "Só do A", amount: 100, due_date: "2026-08-10" },
     });
     const crossTenant = await requestJson(baseUrl, `/api/v1/financial-titles/${created.body.data.id}`, {
       headers: authHeaders(seed.tenantB, "finance"),
@@ -280,7 +282,7 @@ test("[RBAC] finance/tenant_admin/super_admin criam (201) e leem (200)", async (
       const created = await requestJson(baseUrl, "/api/v1/financial-titles", {
         method: "POST",
         headers: authHeaders(seed.tenantA, role),
-        body: { direction: "receivable", party_type: "customer", party_name: `T ${role}`, amount: 100, due_date: "2026-08-10" },
+        body: { account_id: await seedMemoryTitleAccount(seed.tenantA.id), direction: "receivable", party_type: "customer", party_name: `T ${role}`, amount: 100, due_date: "2026-08-10" },
       });
       assert.equal(created.status, 201, `POST as ${role}`);
       const list = await requestJson(baseUrl, "/api/v1/financial-titles", { headers: authHeaders(seed.tenantA, role) });
@@ -294,7 +296,7 @@ test("[RBAC] manager/auditor/viewer leem (200) mas recebem 403 em POST/PATCH/PAT
     const created = await requestJson(baseUrl, "/api/v1/financial-titles", {
       method: "POST",
       headers: authHeaders(seed.tenantA, "finance"),
-      body: { direction: "receivable", party_type: "customer", party_name: "Alvo RBAC", amount: 100, due_date: "2026-08-10" },
+      body: { account_id: await seedMemoryTitleAccount(seed.tenantA.id), direction: "receivable", party_type: "customer", party_name: "Alvo RBAC", amount: 100, due_date: "2026-08-10" },
     });
     const id = created.body.data.id;
 
@@ -458,6 +460,7 @@ test('POST /financial-titles: replay da chave de outro usuario cria titulo propr
       method: 'POST',
       headers: { 'x-tenant-id': seed.tenantA.id, 'x-user-id': u1Id, 'x-role': 'finance' },
       body: {
+        account_id: await seedMemoryTitleAccount(seed.tenantA.id),
         direction: 'receivable',
         party_type: 'customer',
         party_name: 'SegredoU1',
@@ -475,6 +478,7 @@ test('POST /financial-titles: replay da chave de outro usuario cria titulo propr
       method: 'POST',
       headers: { 'x-tenant-id': seed.tenantA.id, 'x-user-id': u2Id, 'x-role': 'finance' },
       body: {
+        account_id: await seedMemoryTitleAccount(seed.tenantA.id),
         direction: 'payable',
         party_type: 'supplier',
         party_name: 'FornecedorU2',

@@ -14,6 +14,7 @@ import { createAsaasAdapter } from "../providers/payment/asaas/index.js";
 import { createStripeAdapter } from "../providers/payment/stripe/index.js";
 import { getProviderCatalogEntry } from "../providers/provider.catalog.js";
 import { createDefaultVaultRuntime } from "../vault/vault.factory.js";
+import { createPatioRecoveryIngress } from "./patio-recovery-ingress.js";
 import { InMemoryWebhookEventRepository, type WebhookEventRepository } from "./webhook-events.repository.js";
 import { createWebhookRateLimiter, type WebhookRateLimiter } from "./webhook.rate-limit.js";
 import { createSubscriptionBillingWebhookRouter, webhookClientIp, type WebhookTarget } from "./subscription-billing.webhook.routes.js";
@@ -133,6 +134,13 @@ class LazyWebhookEventRepository implements WebhookEventRepository {
   async listStale(...args: Parameters<WebhookEventRepository["listStale"]>) {
     return (await this.#repo()).listStale(...args);
   }
+}
+
+/** A recuperação e o webhook usam o mesmo repositório global em ambos os modos. */
+export function createPatioRecoveryIngressForRuntime(
+  deps: Omit<Parameters<typeof createPatioRecoveryIngress>[0], "events">,
+) {
+  return createPatioRecoveryIngress({ ...deps, events: new LazyWebhookEventRepository() });
 }
 
 /** Composição de produção do router (um limitador por processo). B-ASS-08c-wh (P25): o IP do emissor sai dos saltos

@@ -92,7 +92,7 @@ if (!connectionString) {
       const writerOutcome = captureSettled(fetch(`${seed.baseUrl}/api/v1/financial-titles`, {
         method: "POST",
         headers: { ...headers, "content-type": "application/json" },
-        body: JSON.stringify({ direction: "receivable", party_type: "customer", party_name: "Cliente sonda", amount: "50.00", due_date: "2027-03-10" }),
+        body: JSON.stringify({ account_id: seed.accountId, direction: "receivable", party_type: "customer", party_name: "Cliente sonda", amount: "50.00", due_date: "2027-03-10" }),
       })).then((o) => { writerSettled = true; return o; });
 
       // Corrida observada: ou o writer entra na fila (2 waiters) ou termina sem esperar ninguém.

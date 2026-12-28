@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { billingChargeFixture, billingProcessFixture } from "./helpers/billing-facts.js";
 import { parseBillingReportQuery } from "../src/modules/reports/billing/billing.validators.js";
+import { projectBillingPaymentEvents, type BillingSettlementEvent } from "../src/modules/reports/billing/billing-payment.js";
 
 test("diárias mensais exigem competência válida e derivam a janela civil", () => {
   assert.deepEqual(parseBillingReportQuery({ view: "monthly_dailies", competence: "2024-02" }), { view: "monthly_dailies", competence: "2024-02", from: "2024-02-01", to: "2024-02-29" });
@@ -23,9 +24,9 @@ test("T-04b-06: serviços selecionam UUID e somam apenas a alocação recebida",
   const absentId = "145f9842-a039-4b25-8715-f94501f2bb87";
   const requests: string[] = [];
   const allocations = [
-    { processId: "p", serviceId: selectedId, amount: "15.00" },
-    { processId: "q", serviceId: selectedId, amount: "11.00" },
-    { processId: "p", serviceId: neighborId, amount: "30.00" },
+    { processId: "p", chargeId: "charge-p", serviceId: selectedId, amount: "15.00", quantity: "0.10" },
+    { processId: "q", chargeId: "charge-q", serviceId: selectedId, amount: "11.00", quantity: "0.20" },
+    { processId: "p", chargeId: "charge-other", serviceId: neighborId, amount: "30.00", quantity: "1.00" },
   ];
   const tx = {
     $executeRaw: async () => 1,
@@ -36,13 +37,17 @@ test("T-04b-06: serviços selecionam UUID e somam apenas a alocação recebida",
         const serviceId = args.select.lines.where.charge.service_catalog_id;
         requests.push(serviceId);
         return allocations.filter((allocation) => allocation.serviceId === serviceId).map((allocation) => ({
+          id: `receipt-${allocation.processId}`,
           process_id: allocation.processId,
           amount: { toFixed: () => "35.00" },
           paid_at: new Date("2026-01-05T12:00:00Z"),
           receipt_snapshot: { currency: "BRL" },
           reversal: null,
           process: billingProcessFixture("y", null, allocation.processId === "p" ? 1 : 0),
-          lines: [{ amount: { toFixed: () => allocation.amount }, charge: billingChargeFixture("35.00") }],
+          lines: [{
+            charge_id: allocation.chargeId, amount: { toFixed: () => allocation.amount },
+            charge: { ...billingChargeFixture("35.00"), quantity: allocation.quantity },
+          }],
         }));
       },
     },
@@ -55,6 +60,10 @@ test("T-04b-06: serviços selecionam UUID e somam apenas a alocação recebida",
   const empty = await source.list("org", scope, query(absentId));
   assert.deepEqual(requests, [selectedId, absentId]);
   assert.deepEqual(result.map(({ processId, amount }) => [processId, amount]), [["p", "15.00"], ["q", "11.00"]]);
+  assert.deepEqual(result.map(({ serviceQuantityFact, quantity }) => [serviceQuantityFact, quantity]), [
+    [{ receiptId: "receipt-p", chargeId: "charge-p" }, "0.10"],
+    [{ receiptId: "receipt-q", chargeId: "charge-q" }, "0.20"],
+  ]);
   assert.deepEqual(result.map((row) => row.adjusted), [true, false]);
   assert.deepEqual(empty, []);
 });
@@ -74,7 +83,7 @@ test("T-04b-08: diária e serviço usam o mesmo total e ordem na página, no CSV
     async listMonthlySeries() { return []; },
     async recordExport() {},
   }, { async listByUserForTenant() { return [{ scope_type: "YARD", yard_id: "y" }]; } });
-  const actor = { tenantId: "org", userId: "u" };
+  const actor = { tenantId: "org", userId: "u", roles: ["finance"] };
   for (const input of [
     { view: "monthly_dailies", competence: "2026-02" },
     { view: "services", from: "2026-01-01", to: "2026-01-31", service_catalog_id: "145f9842-a039-4b25-8715-f94501f2bb89" },
@@ -87,7 +96,11 @@ test("T-04b-08: diária e serviço usam o mesmo total e ordem na página, no CSV
     const csvLines = exported.file.body.toString("utf8").trim().split("\r\n");
     assert.deepEqual(csvLines.slice(1, -1).map((line) => line.split(",")[0]), report.items.map((item) => `"${item.processId}"`));
     assert.equal(report.totals.total, "30.60");
-    assert.ok(csvLines.at(-1)?.endsWith(`"${report.totals.total}"`));
+    assert.equal(csvLines.at(-1)?.split(",")[12], `"${report.totals.total}"`);
+    if (query.view === "monthly_dailies") {
+      assert.equal("quantity" in report.totals, false);
+      assert.equal(csvLines[0].split(",").at(-1), '"Valor"');
+    }
 
     const xlsx = await service.requestExport(actor, query, "xlsx");
     assert.equal(xlsx.status, 200);
@@ -102,6 +115,70 @@ test("T-04b-08: diária e serviço usam o mesmo total e ordem na página, no CSV
     assert.equal(cell(rows[rows.length - 1], "M"), report.totals.total);
     assert.deepEqual(reads.splice(0), Array.from({ length: 3 }, () => ({ tenant: "org", yards: ["y"], query })));
   }
+});
+
+test("T-04b-08: Serviços soma quantidades congeladas do conjunto, uma vez por encargo", async () => {
+  const { BillingReportService } = await import("../src/modules/reports/billing/billing.service.js");
+  const { readXlsx } = await import("../src/modules/auction/auction-result-xlsx.js");
+  const paidAt = new Date("2026-01-05T12:00:00Z");
+  const first = {
+    processId: "p", yardId: "y", amount: "15.00", currency: "BRL", paidAt, reversalAt: null,
+    details: { quantity: "0.10", unitAmount: "350.00", serviceQuantityFact: { chargeId: "charge-a", receiptId: "receipt-a" } },
+  };
+  const second = {
+    ...first, processId: "q",
+    details: { quantity: "0.20", unitAmount: "175.00", serviceQuantityFact: { chargeId: "charge-b", receiptId: "receipt-b" } },
+  };
+  const rows = projectBillingPaymentEvents([
+    first,
+    { ...first, amount: "5.00" },
+    second,
+    { ...second, amount: "-2.00", details: { chargeType: "ADJUSTMENT" } },
+    { ...second, amount: "0.00", details: { serviceQuantityFact: { chargeId: "charge-missing", receiptId: "receipt-b" } } },
+  ], new Date("2026-01-01T03:00:00Z"), new Date("2026-02-01T03:00:00Z"));
+  const service = new BillingReportService({ async list() { return rows; }, async recordExport() {} },
+    { async listByUserForTenant() { return [{ scope_type: "YARD", yard_id: "y" }]; } });
+  const actor = { tenantId: "org", userId: "u" };
+  const query = parseBillingReportQuery({ view: "services", from: "2026-01-01", to: "2026-01-31", service_catalog_id: "145f9842-a039-4b25-8715-f94501f2bb89" });
+
+  const page = await service.list(actor, query, { limit: 1, offset: 1 });
+  assert.equal(page.totals.quantity, "0.30");
+  assert.equal(page.totals.total, "33.00");
+  assert.equal(page.total, 2);
+  assert.deepEqual(page.items.map((row) => row.processId), ["q"]);
+  assert.ok(page.items[0].lines?.every((row) => !("serviceQuantityFact" in row)));
+
+  const csv = await service.requestExport(actor, query, "csv");
+  assert.equal(csv.status, 200);
+  assert.ok(csv.file);
+  assert.match(csv.file.body.toString(), /"Valor","Quantidade"\r\n/);
+  assert.match(csv.file.body.toString(), /"33\.00","0\.30"\r\n$/);
+  const xlsx = await service.requestExport(actor, query, "xlsx");
+  assert.equal(xlsx.status, 200);
+  assert.ok(xlsx.file);
+  const last = readXlsx(xlsx.file.body).rows.at(-1);
+  assert.equal(last?.cells.find((cell) => cell.column === "N")?.text, "0.30");
+});
+
+test("Serviços aplica estorno na sua janela e conta a nova baixa do mesmo encargo", async () => {
+  const { buildBillingReport } = await import("../src/modules/reports/billing/billing.report.js");
+  const original = {
+    processId: "p", yardId: "y", amount: "15.00", currency: "BRL",
+    paidAt: new Date("2026-01-05T12:00:00Z"), reversalAt: new Date("2026-02-05T12:00:00Z"),
+    details: { quantity: "1.25", serviceQuantityFact: { chargeId: "charge-a", receiptId: "receipt-a" } },
+  };
+  const project = (from: string, to: string, events: readonly BillingSettlementEvent[] = [original]) =>
+    buildBillingReport(projectBillingPaymentEvents(events, new Date(from), new Date(to)), undefined, { view: "services" }).totals;
+  assert.equal(project("2026-01-01", "2026-02-01").quantity, "1.25");
+  const reversal = project("2026-02-01", "2026-03-01");
+  assert.equal(reversal.quantity, "-1.25");
+  assert.equal(reversal.total, "-15.00");
+  assert.equal(project("2026-01-01", "2026-03-01").quantity, "0.00");
+  const repayment = {
+    ...original, paidAt: original.reversalAt, reversalAt: null,
+    details: { ...original.details, serviceQuantityFact: { chargeId: "charge-a", receiptId: "receipt-b" } },
+  };
+  assert.equal(project("2026-01-01", "2026-03-01", [original, repayment, repayment]).quantity, "1.25");
 });
 
 test("T-04b-07: o alcance efetivo do administrador antigo chega igual à lista, à exportação e ao download", async () => {
@@ -139,7 +216,7 @@ test("T-04b-07: o alcance efetivo do administrador antigo chega igual à lista, 
   };
   const scheduled: Promise<void>[] = [];
   const service = new BillingReportService(source, scopes, new ExportJobStore(), { schedule: (task) => { scheduled.push(task()); } }, 0);
-  const actor = { tenantId: "org", userId: "admin-antigo" };
+  const actor = { tenantId: "org", userId: "admin-antigo", roles: ["tenant_admin"] };
   const query = parseBillingReportQuery({ view: "monthly_dailies", competence: "2026-02" });
 
   // Lista: o alcance efetivo chega à fonte de prova e libera pátios fora do alcance cru.

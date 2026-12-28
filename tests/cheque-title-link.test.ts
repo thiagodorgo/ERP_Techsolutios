@@ -29,6 +29,7 @@ import {
   type AccountReader,
 } from "../src/modules/cheques/index.js";
 import type { ChequeActorContext } from "../src/modules/cheques/cheque.types.js";
+import { seedMemoryTitleAccount } from "./financial-title-account-fixture.js";
 
 function actor(tenantId = randomUUID()): ChequeActorContext {
   return {
@@ -117,6 +118,7 @@ test("K1/K9: título inexistente e de outra organização produzem o mesmo 400",
   const s = await seed();
   const other = actor();
   const foreign = await s.titles.create(other, {
+    account_id: await seedMemoryTitleAccount(other.tenantId),
     direction: "receivable", party_type: "customer", party_name: "Outra", amount: 100,
     issue_date: "2026-10-24", due_date: "2026-11-24",
   });
@@ -548,6 +550,7 @@ async function call(api: Api, tenant: { readonly id: string }, method: string, p
 async function httpSeed(api: Api, direction: "receivable" | "payable", amount = 100) {
   const account = (await call(api, api.tenantA, "POST", "/financial-accounts", { name: `Conta ${randomUUID()}` })).body.data;
   const title = (await call(api, api.tenantA, "POST", "/financial-titles", {
+    account_id: account.id,
     direction, party_type: direction === "receivable" ? "customer" : "supplier", party_name: "Parte HTTP", amount, due_date: "2026-12-01",
   })).body.data;
   return { account, title };
@@ -643,6 +646,7 @@ test("K9 (T-K9c, HTTP): o 400 do título de outra organização é idêntico ao 
   await withApi(async (api) => {
     const own = await httpSeed(api, "receivable");
     const foreignTitle = (await call(api, api.tenantB, "POST", "/financial-titles", {
+      account_id: await seedMemoryTitleAccount(api.tenantB.id),
       direction: "receivable", party_type: "customer", party_name: "Outra", amount: 100, due_date: "2026-12-01",
     })).body.data;
     const missing = randomUUID();

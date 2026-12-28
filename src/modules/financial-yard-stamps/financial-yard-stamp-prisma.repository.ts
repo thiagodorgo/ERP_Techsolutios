@@ -1,12 +1,14 @@
-// B-SEG-FINANCEIRO-CARIMBO (F1) — acesso a dados do carimbo de pátio. Escreve SÓ nas duas tabelas novas na
-// simulação; no aplicar, muda SÓ o `yard_id` das três tabelas financeiras (nunca `updated_at`, valor, situação
+// B-SEG-FINANCEIRO-CARIMBO (F1) — acesso a dados do carimbo de pátio. Na simulação, grava o rascunho,
+// suas linhas e a auditoria do motivo manual. No aplicar, muda SÓ o `yard_id` das três tabelas financeiras (nunca `updated_at`, valor, situação
 // nem conciliação) dentro de UMA transação com orçamento de tempo.
 
 import { Prisma, type PrismaClient } from "@prisma/client";
 
+import { acquireScopedTransactionLock } from "../../database/financial-period-lock.js";
 import { withTenantRls, withTenantRlsBudget, type TenantRlsBudget } from "../../database/rls.js";
-import { batchNotFound, groupStampItemsByType, stampTimeoutError } from "./financial-yard-stamp.types.js";
-import type { StampActor, StampFamily, StampOrigin, StampRecordRef, StampUsedReason, StoredStampBatch, StoredStampItem } from "./financial-yard-stamp.types.js";
+import { stampAmountProjection } from "./financial-yard-stamp.evidence.js";
+import { batchNotFound, groupStampItemsByType, stampError, stampTimeoutError, summarizeStampAmounts } from "./financial-yard-stamp.types.js";
+import type { AppliedStampBatchSummary, CreateBatchResult, StampActor, StampBatchDetail, StampDraftReplay, StampFamily, StampOrigin, StampRecordRef, StampUsedReason, StoredStampBatch, StoredStampItem } from "./financial-yard-stamp.types.js";
 
 const STAMP_BATCH_BUDGET: TenantRlsBudget = { maxWait: 5_000, timeout: 20_000, lockTimeoutMs: 10_000, statementTimeoutMs: 15_000 };
 
@@ -25,92 +27,157 @@ export class FinancialYardStampPrismaRepository {
     });
   }
 
-  /** Grava SÓ as duas tabelas novas (rascunho). Simular nunca toca em título, lançamento ou cheque.
-   *  O modo vem das famílias: qualquer família sem prova certa torna o lote `manual`. */
-  async saveDraft(actor: StampActor, families: readonly StampFamily[]): Promise<string> {
-    const mode: "certain" | "manual" = families.some((family) => family.reason === "manual") ? "manual" : "certain";
-    return withTenantRls(this.prisma, actor.tenantId, async (tx) => {
-      const batch = await tx.financialYardStampBatch.create({
-        data: { tenant_id: actor.tenantId, mode, status: "draft", created_by: actor.userId },
-        select: { id: true },
-      });
-      const items = families.flatMap((family) =>
-        family.items.map((item) => ({
-          tenant_id: actor.tenantId,
-          batch_id: batch.id,
-          family_id: family.familyId,
-          type: item.type,
-          record_id: item.recordId,
-          proposed_yard_id: family.yardId,
-          origin: family.origin,
-          proof: { ...family.proof, ...(item.state ? { recordState: item.state } : {}), ...(item.links ? { recordLinks: item.links } : {}) } as Prisma.InputJsonValue,
-          status: "proposed" as const,
-        })),
-      );
-      if (items.length > 0) {
-        await tx.financialYardStampItem.createMany({ data: items });
-      }
-      return batch.id;
+  async readDraftReplay(tx: Prisma.TransactionClient, actor: StampActor, replay: StampDraftReplay): Promise<Pick<CreateBatchResult, "batchId" | "mode"> & { families: readonly StampFamily[] } | null> {
+    await acquireScopedTransactionLock(tx, `financial_yard_stamp_draft:${actor.tenantId}:${actor.userId}:${replay.actionId}`, "exclusive");
+    const previous = await tx.financialYardStampBatch.findFirst({
+      where: { tenant_id: actor.tenantId, created_by: actor.userId, client_action_id: replay.actionId },
+      select: { id: true, mode: true, draft_receipt: true },
     });
+    if (!previous) return null;
+    const receipt = previous.draft_receipt as { fingerprint: string; families: StampFamily[] } | null;
+    if (receipt?.fingerprint !== replay.fingerprint) {
+      throw stampError(409, "idempotency_conflict", "A chave de repetição já foi usada com outro pedido.");
+    }
+    return { batchId: previous.id, mode: previous.mode as CreateBatchResult["mode"], families: receipt.families };
+  }
+
+  /** Grava o rascunho, suas linhas e a auditoria na mesma transação. */
+  async saveDraft(
+    tx: Prisma.TransactionClient,
+    actor: StampActor,
+    mode: CreateBatchResult["mode"],
+    families: readonly StampFamily[],
+    manualReason: string | null,
+    replay?: StampDraftReplay,
+  ): Promise<string> {
+    const batch = await tx.financialYardStampBatch.create({
+      data: {
+        tenant_id: actor.tenantId,
+        mode,
+        status: "draft",
+        created_by: actor.userId,
+        manual_reason: manualReason,
+        ...(replay && {
+          client_action_id: replay.actionId,
+          draft_receipt: { fingerprint: replay.fingerprint, families } as Prisma.InputJsonValue,
+        }),
+      },
+      select: { id: true },
+    });
+    const items = families.flatMap((family) =>
+      family.items.map((item) => ({
+        tenant_id: actor.tenantId,
+        batch_id: batch.id,
+        family_id: family.familyId,
+        type: item.type,
+        record_id: item.recordId,
+        proposed_yard_id: family.yardId,
+        origin: family.origin,
+        proof: { ...family.proof, ...(item.state ? { recordState: item.state } : {}), ...(item.links ? { recordLinks: item.links } : {}) } as Prisma.InputJsonValue,
+        status: "proposed" as const,
+      })),
+    );
+    if (items.length > 0) await tx.financialYardStampItem.createMany({ data: items });
+    if (manualReason !== null) {
+      await tx.auditLog.create({
+        data: {
+          tenant_id: actor.tenantId,
+          actor_user_id: actor.userId,
+          action: "financial_yard_stamp.draft_created",
+          entity: "financial_yard_stamp_batch",
+          entity_id: batch.id,
+          metadata: { has_manual_reason: true },
+        },
+      });
+    }
+    return batch.id;
   }
 
   /** Lote para conferir, com a lista de linhas. */
-  async getBatch(tenantId: string, batchId: string): Promise<StoredStampBatch | null> {
+  async getBatch(tenantId: string, batchId: string): Promise<StampBatchDetail | null> {
     return withTenantRls(this.prisma, tenantId, async (tx) => {
       const batch = await tx.financialYardStampBatch.findFirst({
         where: { tenant_id: tenantId, id: batchId },
-        select: { id: true, mode: true, status: true, created_at: true, applied_at: true, former_account_confirmations: true },
+        select: { id: true, mode: true, status: true, created_at: true, applied_at: true, former_account_confirmations: true, manual_reason: true },
       });
       if (!batch) return null;
       const rows = await tx.financialYardStampItem.findMany({
         where: { tenant_id: tenantId, batch_id: batchId },
         orderBy: [{ family_id: "asc" }, { type: "asc" }, { record_id: "asc" }],
       });
+      const items: StoredStampItem[] = rows.map((row) => ({
+        id: row.id,
+        batchId: row.batch_id,
+        familyId: row.family_id,
+        type: row.type as StoredStampItem["type"],
+        recordId: row.record_id,
+        proposedYardId: row.proposed_yard_id,
+        origin: row.origin as StampOrigin,
+        proof: (row.proof ?? {}) as Record<string, string>,
+        status: row.status as StoredStampItem["status"],
+      }));
+      const project = await stampAmountProjection({ tx, tenantId }, items);
+      const reviewedItems = items.map(project);
       return {
         id: batch.id,
         mode: batch.mode as "certain" | "manual",
         status: batch.status as StoredStampBatch["status"],
         createdAt: batch.created_at,
         appliedAt: batch.applied_at,
-        items: rows.map((row) => ({
-          id: row.id,
-          batchId: row.batch_id,
-          familyId: row.family_id,
-          type: row.type as StoredStampItem["type"],
-          recordId: row.record_id,
-          proposedYardId: row.proposed_yard_id,
-          origin: row.origin as StampOrigin,
-          proof: (row.proof ?? {}) as Record<string, string>,
-          status: row.status as StoredStampItem["status"],
-        })),
+        manualReason: batch.manual_reason,
+        items: reviewedItems,
+        amountsByType: summarizeStampAmounts(reviewedItems),
       };
     });
   }
 
-  /** Resume os lotes disponíveis para desfazer. Página e total veem o mesmo estado do banco. */
+  /** Histórico dos lotes aplicados. Página, contagens e total veem o mesmo estado do banco. */
   async listAppliedBatches(
     tenantId: string,
     { offset, limit }: { offset: number; limit: number },
-  ): Promise<{ items: Array<Pick<StoredStampBatch, "id" | "mode" | "appliedAt">>; total: number }> {
+  ): Promise<{ items: AppliedStampBatchSummary[]; total: number }> {
     if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(limit) || limit < 1) {
       throw new RangeError("Offset must be a non-negative integer and limit a positive integer.");
     }
 
-    const where = { tenant_id: tenantId, status: "applied" } satisfies Prisma.FinancialYardStampBatchWhereInput;
+    const where = { tenant_id: tenantId, status: { in: ["applied", "undone"] } } satisfies Prisma.FinancialYardStampBatchWhereInput;
     return withTenantRls(this.prisma, tenantId, async (tx) => {
       const batches = await tx.financialYardStampBatch.findMany({
         where,
-        select: { id: true, mode: true, applied_at: true },
+        select: { id: true, mode: true, status: true, applied_by: true, applied_at: true, manual_reason: true },
         orderBy: [{ applied_at: { sort: "desc", nulls: "last" } }, { id: "asc" }],
         skip: offset,
         take: Math.min(limit, 100),
       });
       const total = await tx.financialYardStampBatch.count({ where });
+      if (batches.length === 0) return { items: [], total };
+
+      const counts = await tx.financialYardStampItem.groupBy({
+        by: ["batch_id", "proposed_yard_id"],
+        where: {
+          tenant_id: tenantId,
+          batch_id: { in: batches.map((batch) => batch.id) },
+          status: { in: ["applied", "undone", "kept"] },
+        },
+        orderBy: { proposed_yard_id: "asc" },
+        _count: { _all: true },
+      });
+      const countsByBatch = new Map<string, Array<{ yardId: string | null; count: number }>>();
+      for (const group of counts) {
+        const yards = countsByBatch.get(group.batch_id) ?? [];
+        yards.push({ yardId: group.proposed_yard_id, count: group._count._all });
+        countsByBatch.set(group.batch_id, yards);
+      }
+
       return {
         items: batches.map((batch) => ({
           id: batch.id,
-          mode: batch.mode as StoredStampBatch["mode"],
+          mode: batch.mode as AppliedStampBatchSummary["mode"],
+          status: batch.status as AppliedStampBatchSummary["status"],
           appliedAt: batch.applied_at,
+          manualReason: batch.manual_reason,
+          appliedBy: batch.applied_by,
+          countsByYard: countsByBatch.get(batch.id) ?? [],
         })),
         total,
       };
@@ -124,8 +191,8 @@ export class FinancialYardStampPrismaRepository {
       select: { id: true, mode: true, status: true },
     });
     if (!batch) return null;
-    const locked = await tx.$queryRaw<Array<{ id: string; status: string; mode: string; created_at: Date; applied_at: Date | null }>>`
-      SELECT id, status, mode, created_at, applied_at FROM financial_yard_stamp_batches
+    const locked = await tx.$queryRaw<Array<{ id: string; status: string; mode: string; created_at: Date; applied_at: Date | null; manual_reason: string | null }>>`
+      SELECT id, status, mode, created_at, applied_at, manual_reason FROM financial_yard_stamp_batches
       WHERE tenant_id = ${tenantId}::uuid AND id = ${batchId}::uuid
       FOR UPDATE
     `;
@@ -142,6 +209,7 @@ export class FinancialYardStampPrismaRepository {
       status: row.status as StoredStampBatch["status"],
       createdAt: row.created_at,
       appliedAt: row.applied_at,
+      manualReason: row.manual_reason,
       items: items.map((item) => ({
         id: item.id,
         batchId: item.batch_id,
@@ -256,9 +324,13 @@ export class FinancialYardStampPrismaRepository {
    *  do rascunho, não a hora da aplicação: as duas pontas saem do relógio do banco, e o que já existia ao aplicar está
    *  no lote (senão o aplicar teria recusado). A devolução não tem título nem estorno; só o cheque aponta para ela.
    *  `changedSince` corta alterações do título e conciliações. No undo, o histórico do próprio lote tem a
-   *  mesma hora de aplicação e fica fora da comparação estrita.
+   *  mesma hora de aplicação e fica fora da comparação estrita. Ao desfazer Geral da empresa, a existência
+   *  do próprio estorno não impede rever a decisão que ele herdou do lançamento.
    *  Sem `tenant_id` de propósito: as três tabelas têm FORCE RLS, e o GUC já fixa a organização da transação. */
-  async usedAfter(tx: Prisma.TransactionClient, family: StampFamily, linkedSince: Date, changedSince: Date | null): Promise<StampUsedReason | null> {
+  async usedAfter(
+    tx: Prisma.TransactionClient, family: StampFamily, linkedSince: Date, changedSince: Date | null,
+    { ignoreOwnReversals = false }: { readonly ignoreOwnReversals?: boolean } = {},
+  ): Promise<StampUsedReason | null> {
     const byType = groupStampItemsByType(family.items);
     const idsOf = (type: string) => (byType.get(type) ?? []).map((item) => item.recordId);
     const titleIds = idsOf("title");
@@ -266,18 +338,20 @@ export class FinancialYardStampPrismaRepository {
     const chequeIds = idsOf("cheque");
     const linked = await tx.$queryRaw<Array<{ id: string }>>`
       WITH family_cheque AS (
-        SELECT c.id, c.created_at, c.cleared_entry_id, c.bounce_entry_id FROM cheques c
+        SELECT c.id, c.created_at, c.updated_at, c.cleared_entry_id, c.bounce_entry_id FROM cheques c
         WHERE c.deleted_at IS NULL
           AND (c.id = ANY(${chequeIds}::uuid[]) OR c.title_id = ANY(${titleIds}::uuid[])
             OR c.cleared_entry_id = ANY(${entryIds}::uuid[]) OR c.bounce_entry_id = ANY(${entryIds}::uuid[]))
       )
       SELECT fc.id FROM family_cheque fc WHERE fc.created_at > ${linkedSince}
+        OR (fc.id = ANY(${chequeIds}::uuid[]) AND fc.updated_at > ${changedSince}) -- inclui desvínculo e revínculo
       UNION ALL
       SELECT e.id FROM financial_entries e
       WHERE e.deleted_at IS NULL
         AND (e.title_id = ANY(${titleIds}::uuid[])
           OR e.reversal_of = ANY(${entryIds}::uuid[])
           OR e.id IN (SELECT fc.cleared_entry_id FROM family_cheque fc UNION SELECT fc.bounce_entry_id FROM family_cheque fc))
+        AND (${!ignoreOwnReversals} OR e.reversal_of IS NULL OR e.reversal_of <> ALL(${entryIds}::uuid[]))
         AND e.created_at > ${linkedSince} -- gravado depois
       LIMIT 1
     `;

@@ -5,6 +5,11 @@ import { readEffectiveReachInTx } from "../core-saas/access-scope/effective-reac
 import { canAccessScopedResource } from "../core-saas/access-scope/user-access-scope.js";
 import type { EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
 import {
+  encodeRemovalAlarmCursor,
+  lockRemovalAlarmCreation,
+  type AuthorityRemovalAlarmCursor,
+} from "./authority-removal-queue-alarm.js";
+import {
   toAuthorityRemovalDetail,
   toAuthorityRemovalHandoff,
   type HandoffCallRow,
@@ -14,6 +19,7 @@ import {
 } from "./authority-removal-queue.dto.js";
 import { authorityRemovalReachYards, type JoinedRemovalEntry } from "./authority-removal.types.js";
 import type {
+  AuthorityRemovalAlarmPage,
   AuthorityRemovalDetail,
   AuthorityRemovalOptions,
   AuthorityRemovalQueueActor,
@@ -38,9 +44,11 @@ export function canReadJoinedEntry(scope: EffectiveUserAccessScope, entry: Joine
   return scope.organizationWide || entry.credentialId === principal.credentialId || (entry.yardId !== null && scope.yardIds.has(entry.yardId)); // TRI:m-12
 }
 
+const PROCESS_JOIN = Prisma.sql`
+  LEFT JOIN impound_processes ip ON ip.tenant_id = r.tenant_id AND ip.service_order_id = r.work_order_id`;
+
 const ITEM_FROM = Prisma.sql`
-  FROM authority_removal_requests r
-  LEFT JOIN impound_processes ip ON ip.tenant_id = r.tenant_id AND ip.service_order_id = r.work_order_id
+  FROM authority_removal_requests r ${PROCESS_JOIN}
   LEFT JOIN yards y ON y.tenant_id = r.tenant_id AND y.id = COALESCE(r.yard_id, ip.yard_id)
   LEFT JOIN yards ry ON ry.tenant_id = r.tenant_id AND ry.id = r.yard_id AND ry.active = true
   LEFT JOIN service_catalog sc ON sc.tenant_id = r.tenant_id AND sc.id = r.service_catalog_id
@@ -63,7 +71,7 @@ const HAS_PENDING = Prisma.sql`(r.status = 'OPEN' AND r.work_order_id IS NULL AN
   OR COALESCE(r.vehicle_color, '') !~ '\S' OR ry.id IS NULL OR NOT ${SERVICE_READY}
   OR (COALESCE(r.address, '') !~ '\S' AND COALESCE(r.location_note, '') !~ '\S' AND (r.latitude IS NULL OR r.longitude IS NULL))))`;
 
-function buildQueueFilter(filter: AuthorityRemovalQueueFilter): Prisma.Sql {
+function buildQueueFilter(filter: Omit<AuthorityRemovalQueueFilter, "limit" | "offset" | "alarm">): Prisma.Sql {
   return Prisma.sql`
     ${filter.status ? Prisma.sql`AND r.status = ${filter.status}` : Prisma.sql`AND r.merged_into_id IS NULL`}
     ${filter.pending === undefined ? Prisma.empty : filter.pending ? Prisma.sql`AND ${HAS_PENDING}` : Prisma.sql`AND NOT ${HAS_PENDING}`}
@@ -73,6 +81,21 @@ function buildQueueFilter(filter: AuthorityRemovalQueueFilter): Prisma.Sql {
     ${filter.occurrenceType ? Prisma.sql`AND r.occurrence_type = ${filter.occurrenceType}` : Prisma.empty}
     ${filter.since ? Prisma.sql`AND r.requested_at >= ${filter.since}` : Prisma.empty}
   `;
+}
+
+const ALARM_PAGE_SIZE = 200;
+
+export async function markDispatchedByWorkOrder(
+  tx: Prisma.TransactionClient,
+  tenantId: string,
+  workOrderId: string,
+): Promise<number> {
+  return tx.$executeRaw`
+    UPDATE authority_removal_requests
+    SET status = 'DISPATCHED', updated_at = clock_timestamp()
+    WHERE tenant_id = ${tenantId}::uuid
+      AND work_order_id = ${workOrderId}::uuid
+      AND status IN ('OPEN', 'RECEIVED')`;
 }
 
 export class PrismaAuthorityRemovalQueueRepository {
@@ -103,8 +126,51 @@ export class PrismaAuthorityRemovalQueueRepository {
         total: Number(totals[0]?.total ?? 0n),
         limit: filter.limit,
         offset: filter.offset,
+        ...(filter.alarm && { alarm: await this.listAlarm(tx, actor.tenantId, reach, filter.alarm.cursor) }),
       };
-    });
+    }, filter.alarm ? { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted } : undefined);
+  }
+
+  private async listAlarm(
+    tx: Prisma.TransactionClient,
+    tenantId: string,
+    reach: EffectiveUserAccessScope,
+    cursor: AuthorityRemovalAlarmCursor | undefined,
+  ): Promise<AuthorityRemovalAlarmPage> {
+    let through = cursor?.page?.through;
+    if (through === undefined) {
+      await lockRemovalAlarmCreation(tx, tenantId, "exclusive");
+      const [row] = await tx.$queryRaw<Array<{ boundary: string }>>(Prisma.sql`
+        SELECT to_char(clock_timestamp() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS boundary
+      `);
+      through = row.boundary;
+    }
+    // A primeira chamada cobre toda a fila e devolve apenas o marco para o próximo intervalo.
+    if (cursor === undefined || through <= cursor.since) {
+      return { newIds: [], cursor: encodeRemovalAlarmCursor({ since: cursor?.since ?? through }), hasMore: false };
+    }
+
+    const page = cursor.page;
+    const rows = await tx.$queryRaw<Array<{ id: string; createdAt: string }>>(Prisma.sql`
+      SELECT DISTINCT r.id, r.created_at,
+             to_char(r.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "createdAt"
+      FROM authority_removal_requests r ${PROCESS_JOIN}
+      WHERE r.tenant_id = ${tenantId}::uuid
+        AND ${buildRemovalYardAccessPredicate(reach)}
+        ${buildQueueFilter({ status: "OPEN" })}
+        AND r.created_at >= ${cursor.since}::timestamptz
+        AND r.created_at < ${through}::timestamptz
+        ${page ? Prisma.sql`AND (r.created_at, r.id) > (${page.createdAt}::timestamptz, ${page.id}::uuid)` : Prisma.empty}
+      ORDER BY r.created_at, r.id
+      LIMIT ${ALARM_PAGE_SIZE + 1}
+    `);
+    const ids = rows.slice(0, ALARM_PAGE_SIZE);
+    const hasMore = rows.length > ALARM_PAGE_SIZE;
+    const last = ids[ids.length - 1];
+    const next = hasMore
+      ? { since: cursor.since, page: { through, createdAt: last.createdAt, id: last.id } }
+      : { since: through };
+    return { newIds: ids.map(({ id }) => id), cursor: encodeRemovalAlarmCursor(next), hasMore };
   }
 
   // `open` = a pessoa abriu o pedido: se ela pode agir, a marca de informação nova sai. Não muda updated_at.

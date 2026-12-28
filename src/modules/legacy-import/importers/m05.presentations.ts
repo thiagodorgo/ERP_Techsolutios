@@ -23,6 +23,7 @@ export const LEGACY_M05_PRESENTATION_PAYLOAD_FIELDS = [
 
 /** Linha já arquivada pelo escritor M14 (HistoricalRecord): o projetor lê do arquivo persistido, nunca da base antiga. */
 export type LegacyM05PresentationSourceRecord = {
+  readonly id: string;
   readonly sourceKey: string;
   readonly payloadHash: string | null;
   readonly payload: Readonly<Record<string, unknown>>;
@@ -39,6 +40,7 @@ export type M05PresentationCandidate = {
  * informado); autor/motivo ausentes NÃO ganham campo aqui — a ausência é preservada como ausência.
  */
 export type LegacyM05PresentationProjection = {
+  readonly historicalRecordId: string;
   readonly sourceTable: typeof LEGACY_M05_PRESENTATION_SOURCE_TABLE;
   readonly sourceKey: string;
   readonly payloadHash: string | null;
@@ -47,13 +49,17 @@ export type LegacyM05PresentationProjection = {
   readonly releaseId: string;
   readonly dueAt: Date;
   readonly state: "open" | "presented" | "voided";
+  readonly historicalDates: {
+    readonly releasedAt: string | null;
+    readonly presentedAt: string | null;
+    readonly closedAt: string | null;
+  };
+  readonly notified: boolean;
   readonly presentedAt: Date | null;
   readonly voidedAt: Date | null;
   readonly origin: "LEGACY_IMPORT";
   readonly originLabel: "importado do sistema antigo";
 };
-
-export type LegacyM05PresentationRelationType = "1:1";
 
 export type LegacyM05PresentationTarget = {
   /** Projeção já confirmada para a origem (mapa LegacyRecordMap 1:1), com o hash do arquivo no instante da gravação. */
@@ -61,7 +67,6 @@ export type LegacyM05PresentationTarget = {
   /** (empresa, placa normalizada, data de saída) → candidatos FOR_REPAIR com prazo; zero/múltiplos ficam em espera. */
   resolveCandidates(input: { readonly empresa: string; readonly placa: string; readonly dataSaida: string | null }): Promise<readonly M05PresentationCandidate[]>;
   persist(projection: LegacyM05PresentationProjection): Promise<{ readonly presentationId: string }>;
-  putMap(input: { readonly sourceKey: string; readonly targetId: string; readonly relationType: LegacyM05PresentationRelationType }): Promise<void>;
   hold(issue: LegacyImportIssueDraft): Promise<void>;
 };
 
@@ -273,7 +278,8 @@ export async function projectLegacyM05Presentations(
       continue;
     }
 
-    const { presentationId } = await target.persist({
+    await target.persist({
+      historicalRecordId: record.id,
       sourceTable: LEGACY_M05_PRESENTATION_SOURCE_TABLE,
       sourceKey: rawKey,
       payloadHash: record.payloadHash ?? null,
@@ -282,12 +288,17 @@ export async function projectLegacyM05Presentations(
       releaseId: candidate.releaseId,
       dueAt: candidate.dueAt,
       state,
+      historicalDates: {
+        releasedAt: exitDate?.toISOString() ?? null,
+        presentedAt: presentedDate?.toISOString() ?? null,
+        closedAt: closureDate?.toISOString() ?? null,
+      },
+      notified,
       presentedAt: state === "presented" ? presentedDate : null,
       voidedAt: state === "voided" ? closureDate : null,
       origin: "LEGACY_IMPORT",
       originLabel: LEGACY_M05_PRESENTATION_ORIGIN_LABEL,
     });
-    await target.putMap({ sourceKey: rawKey, targetId: presentationId, relationType: "1:1" });
     claimedReleaseIds.add(candidate.releaseId);
     projected += 1;
     classify(rawKey, "preserved");

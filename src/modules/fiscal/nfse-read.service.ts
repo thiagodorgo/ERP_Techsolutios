@@ -1,5 +1,6 @@
 import { parseCanonicalAmountCents } from "./fiscal-document.repository.js";
-import { classifyNfseLine, type NfseLineInput, type NfseSituation } from "./nfse-situation.js";
+import { currentNfseDocuments, toNfseLineInput, type NfseReadDocument, type resolveNfseReadContext } from "./nfse-read.repository.js";
+import { classifyNfseLine, publicRejectionReason, redactPersonalData, type NfseLineInput, type NfseSituation } from "./nfse-situation.js";
 
 function formatCents(cents: bigint): string {
   const sign = cents < 0n ? "-" : "";
@@ -45,6 +46,49 @@ export function buildNfseReadTotals(
   };
 }
 
+export function buildNfseProcessRead(source: Awaited<ReturnType<typeof resolveNfseReadContext>>, now: Date) {
+  const documents = currentNfseDocuments(source.documents);
+  const inputs = source.charges.map((charge, index) =>
+    toNfseLineInput(charge, source.classifications[index]!.isCte, documents.get(charge.id) ?? null),
+  );
+  return {
+    emission: source.emission,
+    ...buildNfseReadTotals(source.settledTotal, now, inputs),
+    lines: source.charges.map((charge, index) => {
+      const input = inputs[index]!;
+      const document = documents.get(charge.id);
+      return {
+        chargeId: charge.id,
+        description: charge.description === null ? null : redactPersonalData(charge.description),
+        amount: formatCents(input.amountCents),
+        ...classifyNfseLine(input, now),
+        fiscalServiceLabel: source.classifications[index]!.label,
+        document: document ? toReadDocument(document, source.releasedAt, now) : null,
+      };
+    }),
+    recipients: source.recipients,
+    asOf: now.toISOString(),
+  };
+}
+
+function toReadDocument(document: NfseReadDocument, releasedAt: Date | null, now: Date) {
+  const sentAt = document.status === "UNKNOWN" ? document.unknownAt : document.issuedAt;
+  const end = document.confirmedAt ?? now;
+  const competence = typeof document.competence === "string" ? document.competence.match(/^(\d{4})-(\d{2})$/) : null;
+  return {
+    id: document.id,
+    recipientRole: document.recipientRole,
+    number: document.number ?? null,
+    competence: competence ? `${competence[2]}/${competence[1]}` : null,
+    readyAt: (document.createdAt ?? releasedAt)?.toISOString() ?? null,
+    sentAt: sentAt?.toISOString() ?? null,
+    confirmedAt: document.confirmedAt?.toISOString() ?? null,
+    daysInProcessing: sentAt ? Math.max(0, civilDay(end).ordinal - civilDay(sentAt).ordinal) : null,
+    rejectionReason: publicRejectionReason(document.rejectionMessage ?? null),
+    cancellationRequestedAt: document.cancelRequestedAt?.toISOString() ?? null,
+  };
+}
+
 const saoPauloCivilDate = new Intl.DateTimeFormat("en-CA", {
   timeZone: "America/Sao_Paulo",
   year: "numeric",
@@ -86,3 +130,5 @@ export function buildNfseLeadTime(
   }
   return buckets;
 }
+
+export { buildNfseHistory } from "./nfse-read-history.js";

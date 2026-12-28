@@ -1,8 +1,8 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 
 // Ω5P PR-16 — HMAC helpers da superfície PÚBLICA. §2.8 / I10 / RN-POR-02: o PortalAccessLog correlaciona
-// tentativas SEM guardar placa/Renavam/IP CRUS — só o HMAC (query_fingerprint / ip_hash) com PORTAL_LOG_SECRET.
-// A comparação do 2º fator (Renavam) é em TEMPO CONSTANTE (anti-oráculo de timing, OWASP): HMAC de ambos os
+// tentativas SEM guardar placa/documento do proprietário/IP CRUS — só o HMAC (query_fingerprint / ip_hash) com PORTAL_LOG_SECRET.
+// A comparação do documento do proprietário é em TEMPO CONSTANTE (anti-oráculo de timing, OWASP): HMAC de ambos os
 // lados → digests de 32 bytes (comprimento fixo) → timingSafeEqual. Zero dependência nova (só node:crypto).
 
 // Normalização para FINGERPRINTS/CHAVES DE SEGURANÇA (independente do match no banco): maiúsculas + só
@@ -26,13 +26,13 @@ function hmacHex(secret: string, message: string): string {
   return createHmac("sha256", secret).update(message, "utf8").digest("hex");
 }
 
-// Fingerprint da CONSULTA (placa+Renavam) para o PortalAccessLog — correlaciona a mesma consulta sem PII crua.
-// SEP 0x1E evita colisão de concatenação (placa|renavam ≠ placar|enavam).
-export function queryFingerprint(secret: string, plate: string, renavam: string): string {
-  return hmacHex(secret, `q${normalizePlateKey(plate)}${normalizeRenavamKey(renavam)}`);
+// Fingerprint da CONSULTA (placa+documento) para o PortalAccessLog — correlaciona a mesma consulta sem PII crua.
+// SEP 0x1E evita colisão de concatenação (placa|documento ≠ placad|ocumento).
+export function queryFingerprint(secret: string, plate: string, normalizedDocument: string): string {
+  return hmacHex(secret, `q${normalizePlateKey(plate)}${normalizedDocument}`);
 }
 
-// Chave de RATE-LIMIT por PLACA — só a placa (NUNCA placa+Renavam): o atacante que varia o Renavam num brute-force
+// Chave de RATE-LIMIT por PLACA — só a placa (NUNCA placa+documento): o atacante que varia o documento num brute-force
 // cairia em chaves distintas e escaparia do limite. Fingerprintando só a placa, todo palpite da mesma placa
 // consome o MESMO balde.
 export function plateRateKey(secret: string, plate: string): string {

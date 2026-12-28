@@ -1,12 +1,13 @@
 import { CarFront, Clock, HandCoins, Hourglass, Printer, RefreshCw, Search } from "lucide-react";
 import React, { useEffect, useMemo, useState } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import { Link, useOutletContext, useSearchParams } from "react-router-dom";
 
 import { ColumnBars, type ColumnBarTone } from "../../../components/charts/DayBars";
 import { DenseTable, type DenseColumn } from "../../../components/dense-list";
 import { DetailProp, FilterChip, formatClockTime, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction, TablePager } from "../../../components/patterns";
 import { Skeleton } from "../../../components/ui";
 import { usePermissions } from "../../../providers/PermissionProvider";
+import { STOCK_CUSTODY_NAVIGATION, isReportNavigationVisible, type ReportNavigationOutletContext } from "../../navigation/report-navigation.access";
 import { formatMoney } from "../../patios/charges/charges.adapter";
 import { formatDate } from "../../process-reports/components/ProcessReportPrint";
 import { FiltersButton, ProcessReportStyles } from "../../process-reports/pages/ProcessMovementsPage";
@@ -18,6 +19,15 @@ import { useStockCustody } from "../useStockCustody";
 type FilterPatch = Partial<Omit<StockFilters, "limit" | "offset">>;
 
 export function StockCustodyPage() {
+  const navigation = useOutletContext<ReportNavigationOutletContext | null>();
+  if (navigation?.navigationLoading) return null;
+  if (!isReportNavigationVisible(navigation?.reportSession, STOCK_CUSTODY_NAVIGATION)) {
+    return <StatePanel tone="forbidden" title="Acesso não permitido" detail="Seu perfil não pode consultar o estoque em custódia." />;
+  }
+  return <StockCustodyReport />;
+}
+
+function StockCustodyReport() {
   const { permissions } = usePermissions();
   const [params, setParams] = useSearchParams();
   const filters = useMemo(() => filtersFromSearch(params), [params]);

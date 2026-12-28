@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-cad-virada-yard-criterio-db.test.ts",
+  "destination": "postgres",
+  "reason": "T-16-db exige PostgreSQL migrado para validar a criação do pátio e do mapa na mesma transação, inclusive o rollback por erro de chave estrangeira."
+}

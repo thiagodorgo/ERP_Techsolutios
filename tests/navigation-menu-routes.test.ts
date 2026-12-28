@@ -3,6 +3,12 @@ import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import test from "node:test";
 
+import express from "express";
+
+import { attachAuthenticatedActor } from "../src/modules/auth/middleware/authenticated-actor.middleware.js";
+import type { PersistentAuthorizationResolver } from "../src/modules/core-saas/middleware/persistent-rbac-context.middleware.js";
+import { createNavigationRouter } from "../src/modules/navigation/navigation.routes.js";
+
 import { signAccessToken } from "../src/modules/auth/index.js";
 import { CoreSaasRegistry } from "../src/modules/core-saas/services/core-saas.service.js";
 import { MemoryCoreSaasAdapter } from "../src/modules/core-saas/services/memory-core-saas.adapter.js";
@@ -108,6 +114,61 @@ test("Resposta possui formato esperado", async () => {
   });
 });
 
+test("GET /api/v1/navigation/menu devolve IDs de tela efetivos, inclusive os de rota", async () => {
+  let deniedUserId: string;
+  await withNavigationApi(async ({ baseUrl, seed }) => {
+    async function menuFor(user: User) {
+      const token = await signAccessToken({
+        user_id: user.id,
+        tenant_id: seed.tenantA.id,
+        email: user.email,
+        roles: ["viewer"],
+      });
+      const response = await requestJson(baseUrl, "/api/v1/navigation/menu?scope=tenant", {
+        headers: { authorization: `Bearer ${token}` },
+      });
+
+      assert.equal(response.status, 200);
+      return response.body;
+    }
+
+    deniedUserId = seed.viewerA.id;
+    const allowed = await menuFor(seed.adminA);
+    const denied = await menuFor(seed.viewerA);
+
+    assert.deepEqual(denied.data, allowed.data);
+    const items: Array<{ id: string }> = allowed.data;
+    assert.ok(items.some((item) => item.id === "tenant.checklists"));
+    assert.equal(items.some((item) => item.id === "tenant.checklistEditor"), false);
+
+    for (const { metadata } of [allowed, denied]) {
+      assert.equal(metadata.scope, "tenant");
+      assert.deepEqual(metadata.groups, ["tenant"]);
+      assert.ok(metadata.governedPaths.includes("/administrator/checklists"));
+      assert.deepEqual(metadata.enabledModules, seed.tenantA.modules);
+      assert.ok(Number.isFinite(Date.parse(metadata.generatedAt)));
+    }
+    assert.deepEqual(denied.metadata.governedPaths, allowed.metadata.governedPaths);
+
+    const allowedIds: string[] = allowed.metadata.allowedScreenIds;
+    assert.ok(Array.isArray(allowedIds), "metadata.allowedScreenIds deve ser um array");
+    assert.ok(allowedIds.includes("tenant.checklists"), "ação com módulo ativo deriva o gate da tela");
+    assert.ok(allowedIds.includes("tenant.checklistEditor"), "o catálogo inclui a tela só de rota");
+    assert.equal(allowedIds.includes("tenant.notifications"), false, "módulo sem ação não deriva o gate");
+    assert.equal(allowedIds.includes("operations.workOrderDetail"), false, "ação sem módulo não deriva o gate");
+    assert.deepEqual(
+      denied.metadata.allowedScreenIds,
+      allowedIds.filter((id) => id !== "tenant.checklistEditor"),
+      "deny vigente remove o gate derivado da tela só de rota",
+    );
+  }, async ({ userId }) => ({
+    source: "persistent_rbac",
+    roles: ["viewer"],
+    permissions: ["tenant_checklists:read", "work_orders:read"],
+    deniedPermissions: userId === deniedUserId ? ["screen:tenant.checklistEditor"] : [],
+  }));
+});
+
 type SeedData = {
   readonly tenantA: Tenant;
   readonly adminA: User;
@@ -120,7 +181,10 @@ type NavigationApiContext = {
   readonly seed: SeedData;
 };
 
-async function withNavigationApi(callback: (context: NavigationApiContext) => Promise<void>): Promise<void> {
+async function withNavigationApi(
+  callback: (context: NavigationApiContext) => Promise<void>,
+  resolveAuthorization?: PersistentAuthorizationResolver,
+): Promise<void> {
   process.env.LOG_LEVEL = "silent";
   process.env.JWT_SECRET = "dev-only-change-me";
   process.env.JWT_EXPIRES_IN = "15m";
@@ -128,8 +192,11 @@ async function withNavigationApi(callback: (context: NavigationApiContext) => Pr
   const { createApp } = await import("../src/app.js");
   const registry = new CoreSaasRegistry(new InMemoryCoreSaasStore());
   const seed = seedCoreSaas(registry);
-  const app = createApp(new MemoryCoreSaasAdapter(registry));
-  const server = app.listen(0);
+  const service = new MemoryCoreSaasAdapter(registry);
+  const app = resolveAuthorization
+    ? express().use("/api/v1/navigation", attachAuthenticatedActor(), createNavigationRouter(service, { resolveAuthorization }))
+    : createApp(service);
+  const server = app.listen(0, "127.0.0.1");
   const baseUrl = await getBaseUrl(server);
 
   try {

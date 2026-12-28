@@ -139,11 +139,50 @@ export type PatioChargeLookupContext = {
   readonly externalEventId?: string;
 };
 
+export type PatioEventTarget = Readonly<{
+  resourceId: string;
+  externalReference: string;
+  /** Para reparo B, o recibo fornece o pi_ e o ch_ históricos. */
+  providerIntentId?: string;
+  providerChargeId?: string;
+}>;
+
+export type PatioEventSearch = PatioEventTarget & Readonly<{
+  from: Date;
+  through: Date;
+  cursor?: string;
+}>;
+
+export type PatioProviderEvent = Readonly<{
+  eventId: string;
+  kind: string;
+  occurredAt: string;
+  externalReference: string;
+  chargeId: string;
+  providerIntentId: string;
+  providerChargeId: string;
+}>;
+
+export type PatioEventPage = Readonly<{
+  /** Candidatos da página; releia cada evt_ antes de usar como prova. */
+  events: readonly PatioProviderEvent[];
+  /** Último evt_ da página Stripe, inclusive quando nenhum candidato pertence à cobrança. */
+  nextCursor?: string;
+}>;
+
+/** Observação de captura para reconsulta. A aplicação usa o evt_ original pelo recibo comum. */
+export type PatioPaymentObservation =
+  | { readonly status: "pending" }
+  | { readonly status: "confirmed"; readonly event: PatioProviderEvent; readonly charge: ChargeLookup };
+
 export interface PaymentProviderPort {
   ensureCustomer(profile: CustomerProfile): Promise<{ readonly customerId: string }>;
   createCharge(input: CreateChargeInput): Promise<ChargeResult>;
   getCharge(chargeId: string, patio?: PatioChargeLookupContext): Promise<ChargeLookup>;
   listChargesByExternalReference(ref: string): Promise<readonly ExternalChargeCandidate[]>;
+  listPatioEvents?(input: PatioEventSearch): Promise<PatioEventPage>;
+  readPatioEvent?(target: PatioEventTarget, eventId: string): Promise<PatioProviderEvent | null>;
+  observePatioPayment?(target: PatioEventTarget, eventId?: string): Promise<PatioPaymentObservation>;
   cancelCharge(chargeId: string): Promise<{ readonly chargeId: string; readonly status: ChargeStatus }>;
   /** No Stripe, um valor explícito exige a mesma chave da operação original a cada nova tentativa. */
   refund(

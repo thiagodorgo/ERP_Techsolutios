@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test, { after, before } from "node:test";
-import { administradorDe, completarSegundoFator, novaOrganizacao, novoUsuario, papelGlobal } from "./helpers/users-seg-desativado-sessao.js";
+import { administradorDe, completarSegundoFator, novaOrganizacao, novoUsuario } from "./helpers/users-seg-desativado-sessao.js";
+import { dropDisposableGlobalRoles, ensureSharedGlobalRole, withPlatformAdminFixtureLock } from "./helpers/shared-global-roles.js";
 import { call, desmontarArnes, login, montarArnes, novaFamilia, type Arnes } from "./bapporg2s_familia-helper.js";
 
 process.env.CORE_SAAS_PERSISTENCE = "prisma";
@@ -70,14 +71,26 @@ test("P3 alvo com papel de plataforma: administrador da organização não toma 
   const org = await novaOrganizacao(h, "p3", { roleKey: "viewer" });
   const alvo = await novoUsuario(h, org.tenantId, "p3");
   await h.admin.userRoleAssignment.deleteMany({ where: { user_id: alvo.userId } });
-  const papel = await papelGlobal(h, "platform_admin");
-  await h.admin.userRoleAssignment.create({ data: { tenant_id: org.tenantId, user_id: alvo.userId, role_id: papel.id } });
-  const adm = await administradorDe(h, org.tenantId);
-  const caixa = `caixa-p3-${S}@example.test`;
-  const r = await tomar(org.tenantId, alvo.userId, adm, caixa, "SenhaDoAtacante!9");
-  const e = await entra(org.tenantId, caixa, "SenhaDoAtacante!9");
-  console.log("P3", JSON.stringify({ ...r, comoPlataforma: e }));
-  assert.equal(e.entrou, false, "tomou a conta de papel de plataforma");
+  await withPlatformAdminFixtureLock(h.admin, async () => {
+    const papel = await ensureSharedGlobalRole(h.admin, { key: "platform_admin", scope: "platform" });
+    try {
+      await h.admin.userRoleAssignment.create({ data: { tenant_id: org.tenantId, user_id: alvo.userId, role_id: papel.id } });
+      const adm = await administradorDe(h, org.tenantId);
+      const caixa = `caixa-p3-${S}@example.test`;
+      const r = await tomar(org.tenantId, alvo.userId, adm, caixa, "SenhaDoAtacante!9");
+      const e = await entra(org.tenantId, caixa, "SenhaDoAtacante!9");
+      console.log("P3", JSON.stringify({ ...r, comoPlataforma: e }));
+      assert.equal(e.entrou, false, "tomou a conta de papel de plataforma");
+    } finally {
+      await h.admin.userRoleAssignment.deleteMany({
+        where: { tenant_id: org.tenantId, user_id: alvo.userId, role_id: papel.id },
+      });
+      if (papel.created) {
+        const deleted = await dropDisposableGlobalRoles(h.admin, [papel.id]);
+        assert.deepEqual(deleted, [papel.id], "P3 limpa o papel global descartável antes de liberar o banco");
+      }
+    }
+  });
 });
 
 test("P4 quem pediu foi desativado antes da confirmação: o pedido não vale", async () => {

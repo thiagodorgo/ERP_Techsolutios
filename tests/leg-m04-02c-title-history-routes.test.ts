@@ -5,6 +5,7 @@ import type { AddressInfo } from "node:net";
 import test from "node:test";
 
 import type { Tenant } from "../src/modules/core-saas/types/core-saas.types.js";
+import { seedMemoryTitleAccount } from "./financial-title-account-fixture.js";
 
 // B-LEG-M04-02c (§6.3, suíte de ROTAS em memória) — GET /financial-titles/:id/history na forma real:
 // o corpo { items: [...] } do mais novo para o mais antigo com id/kind/occurredAt/changes/actor
@@ -21,6 +22,7 @@ test("T-C4 (rota): histórico responde 200 do mais novo para o mais antigo, com 
       method: "POST",
       headers,
       body: {
+        account_id: await seedMemoryTitleAccount(tenantA.id),
         direction: "receivable",
         party_type: "customer",
         party_name: "Cliente histórico",
@@ -62,6 +64,7 @@ test("T-C4 (rota): 404 de outra organização vem antes de tudo; lado não permi
       method: "POST",
       headers,
       body: {
+        account_id: await seedMemoryTitleAccount(tenantA.id),
         direction: "receivable",
         party_type: "customer",
         party_name: "Cliente histórico",
@@ -101,6 +104,7 @@ test("T-C4 (rota): limit 1..100 (padrão 50); fora do intervalo → 400 invalid_
       method: "POST",
       headers,
       body: {
+        account_id: await seedMemoryTitleAccount(tenantA.id),
         direction: "payable",
         party_type: "supplier",
         party_name: "Fornecedor histórico",
@@ -135,6 +139,7 @@ test("T-C2 (rota): o histórico do título EXCLUÍDO continua respondendo 200, c
       method: "POST",
       headers,
       body: {
+        account_id: await seedMemoryTitleAccount(tenantA.id),
         direction: "receivable",
         party_type: "customer",
         party_name: "Cliente excluído",

@@ -23,6 +23,11 @@ import {
 } from "../charging/charge.validators.js";
 import { readChecklistStorageConfig } from "../checklists/storage/checklist-storage.factory.js";
 import {
+  canReadBranchResource,
+  resolveReadableBranchResourceScope,
+  RlsYardBranchReader,
+} from "../core-saas/access-scope/branch-resource-scope.js";
+import {
   canAccessRequiredYard,
   canAccessScopedResource,
   canManageUserTarget,
@@ -717,7 +722,10 @@ export class ImpoundService {
       offset: parseOffset(query.offset),
     });
     const named = await this.withEntryBranchNamesMany(actor.tenantId, result.items);
-    return { ...result, items: await this.withRestrictionAlerts(actor.tenantId, named) };
+    const items = await this.withRestrictionAlerts(actor.tenantId, named);
+    if (queue !== "awaiting_receipt" || items.length === 0) return { ...result, items };
+    const pending = await this.repository.listLatestReceptionPending(actor.tenantId, items.map(({ id }) => id));
+    return { ...result, items: items.map((item) => ({ ...item, receptionPending: pending.get(item.id) ?? null })) };
   }
 
   async exitAggregates(actor: ImpoundActorContext, query: RawRecord): Promise<ImpoundExitAggregates> {
@@ -787,9 +795,7 @@ export class ImpoundService {
     return items.map((item) => ({ ...item, restrictionAlerts: byProcess.get(item.id) ?? [] }));
   }
 
-  // B-LEG-M12-12b — setores e UOPs do modal de entrada manual e do filtro da lista, lidos sob `impound:read`: o
-  // operador de pátio lança processo sem ter `branches:read`. O recorte é a MESMA regra com que `create` aceita o
-  // setor (resolveEntryBranchId) e a UOP (resolveEntryUopId); os padrões são os que o servidor herdaria.
+  // B-LEG-M12-12b — opções do modal de entrada e do filtro da lista, lidas sob `impound:read`.
   async listBranchOptions(actor: ImpoundActorContext, query: RawRecord): Promise<EntryBranchOptions> {
     const scope = await this.resolveScope(actor);
     const reader = await this.entryBranchReader();
@@ -800,12 +806,25 @@ export class ImpoundService {
         throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "not_found", "Yard was not found.");
       }
     }
-    const sectorRows = [
+    const readable = await resolveReadableBranchResourceScope(scope, {
+      listYardBranches: async (yardIds, tenantId) => {
+        if (!this.entryBranches && env.CORE_SAAS_PERSISTENCE === "prisma") {
+          const { prisma } = await import("../../database/prisma.js");
+          return new RlsYardBranchReader(prisma).listYardBranches(yardIds, tenantId);
+        }
+        const yards = await Promise.all(yardIds.map(async (id) => {
+          const branchId = await reader.findYardBranchId(tenantId, id);
+          return branchId === undefined ? [] : [{ yardId: id, branchId: branchId || null }];
+        }));
+        return yards.flat();
+      },
+    }, actor.tenantId);
+    const sectorRows = readable.organizationWide || readable.branchIds.size > 0 ? [
       ...(await listAllEntryBranches(reader, { tenantId: actor.tenantId, kind: "SETOR", status: "active" })),
       ...(await listAllEntryBranches(reader, { tenantId: actor.tenantId, kind: "FILIAL", status: "active" })),
-    ];
+    ] : [];
     const sectors = sectorRows
-      .filter((branch) => !restrictsEntryBranch(scope) || scope.branchIds.has(branch.id))
+      .filter((branch) => canReadBranchResource(readable, branch.id))
       .map(toEntryBranchOption)
       .sort(byEntryBranchName);
     const uops = yardId
@@ -814,9 +833,11 @@ export class ImpoundService {
           .sort(byEntryBranchName)
       : [];
     const inherited = yardId ? await this.inheritedEntryBranchId(actor.tenantId, scope, yardId) : undefined;
-    const defaultBranchId = inherited && sectors.some((sector) => sector.id === inherited)
+    // O modal envia o setor sugerido como campo explícito da entrada.
+    const defaultCandidates = restrictsEntryBranch(scope) ? sectors.filter((sector) => scope.branchIds.has(sector.id)) : sectors;
+    const defaultBranchId = inherited && defaultCandidates.some((sector) => sector.id === inherited)
       ? inherited
-      : sectors.length === 1 ? sectors[0].id : undefined;
+      : defaultCandidates.length === 1 ? defaultCandidates[0].id : undefined;
     return {
       yardId,
       sectors,
@@ -1366,9 +1387,8 @@ export class ImpoundService {
   }
 
   // Ω5P PR-16 — READ-PORT do owner-portal (BFF público, ator de SISTEMA escopado ao tenant vinculado; SEM RBAC
-  // HTTP, SEM attachAuthenticatedActor). Resolve o processo pelo 1º fator (placa normalizada). O 2º fator
-  // (Renavam) é confrontado em TEMPO CONSTANTE na camada de segurança do portal — NÃO aqui e NÃO no banco: assim
-  // o banco não vira oráculo de Renavam e o log I10 distingue NOT_FOUND×FACTOR_MISMATCH sem vazar na resposta.
+  // HTTP, SEM attachAuthenticatedActor). Resolve o processo pela placa normalizada. O portal confere o
+  // documento do proprietário e registra o resultado no log I10.
   async findByIdentity(tenantId: string, plate: string): Promise<ImpoundProcess | undefined> {
     const normalized = parsePlate(plate);
     if (!normalized) return undefined;
@@ -1523,6 +1543,17 @@ export class ImpoundService {
       userId: actor.userId,
       version,
       paper: RECEPTION_DOCUMENT_TYPES.filter((type) => paper.includes(type)),
+    });
+  }
+
+  async recordReceptionPending(actor: ImpoundActorContext, processId: string, body: RawRecord): Promise<void> {
+    this.assertPermission(actor, "impound:transition", "reception_pending_forbidden", "Registrar a pendência exige permissão de transição.");
+    await this.repository.recordReceptionPending({
+      tenantId: actor.tenantId,
+      processId: parseRequiredUuid(processId, "processId"),
+      scope: await this.resolveScope(actor),
+      actorId: actor.userId,
+      reason: body.reason,
     });
   }
 
@@ -1864,7 +1895,7 @@ export class ImpoundService {
   // Serviço ÚNICO da FSM (RN-CUS-03). resolveTransition = portão 1 (legalidade) + portão 2 (guarda); o repo
   // aplica a decisão sob lock na MESMA tx do append do STATUS_CHANGE.
   async transition(actor: ImpoundActorContext, processId: string, body: RawRecord): Promise<ImpoundProcess> {
-    const process = await this.get(actor, processId);
+    const { process, scope } = await this.getWithScope(actor, processId);
     const to = parseStatus(body.to);
     if (process.status === "JUDICIAL_HOLD") {
       await this.repository.assertNoActiveExitHold(actor.tenantId, process.id);
@@ -1876,10 +1907,15 @@ export class ImpoundService {
     }
     const sealNumber = sealInput === undefined ? undefined : optionalString(sealInput, 80);
 
-    // F2 (I3 REAL) — a guarda RECEPTION→ACTIVE_CUSTODY lê a VISTORIA de recepção REAL do processo, NÃO um flag do
-    // cliente. `body.inspection_complete` foi REMOVIDO/ignorado: forjá-lo NÃO burla a guarda. Para as demais
-    // arestas o valor é irrelevante (só a guarda I3 o consulta).
-    const inspectionComplete = to === "ACTIVE_CUSTODY" ? await this.resolveInspectionComplete(process) : undefined;
+    // Os insumos da guarda de recebimento vêm das leituras do servidor.
+    const receiving = process.status === "RECEPTION" && to === "ACTIVE_CUSTODY";
+    const inspectionComplete = receiving ? await this.resolveInspectionComplete(process) : undefined;
+    const [documents, deliveredBy] = inspectionComplete
+      ? await Promise.all([
+        this.repository.readReceptionDocuments({ tenantId: actor.tenantId, processId: process.id, scope }),
+        this.resolveReceptionDeliveredBy(process),
+      ])
+      : [];
     const entryCompositionRequired = to === "ACTIVE_CUSTODY" && process.regime?.entryCompositionRequired === true;
     let entryCompositionResolved = false;
     if (entryCompositionRequired) {
@@ -1887,12 +1923,21 @@ export class ImpoundService {
       entryCompositionResolved = (await reader.getEntryComposition(actor.tenantId, process.id)) !== undefined;
     }
 
-    const decision = resolveTransition(process, to, { reason, inspectionComplete, entryCompositionRequired, entryCompositionResolved });
+    const decision = resolveTransition(process, to, {
+      reason,
+      inspectionComplete,
+      receptionDocumentsConfirmed: documents?.checkedAt != null,
+      receptionActorId: actor.userId,
+      receptionDeliveredBy: deliveredBy,
+      entryCompositionRequired,
+      entryCompositionResolved,
+    });
     const now = new Date();
     return this.repository.applyTransition({
       tenantId: actor.tenantId,
       processId: process.id,
       expectedFrom: decision.from,
+      expectedCustodySeq: receiving ? process.custodySeqHead : undefined,
       to: decision.to,
       setEnteredAt: decision.setEnteredAt,
       setFrozenAt: decision.setFrozenAt,
@@ -1904,6 +1949,15 @@ export class ImpoundService {
         actorId: actor.userId,
       },
     });
+  }
+
+  private async resolveReceptionDeliveredBy(process: ImpoundProcess): Promise<string | undefined> {
+    if (!process.serviceOrderId) return undefined;
+    const repository = env.CORE_SAAS_PERSISTENCE === "prisma"
+      ? await (await import("../work-orders/work-order-prisma.repository.js")).createPrismaWorkOrderRepository()
+      : (await import("../work-orders/work-order.service.js")).getMemoryWorkOrderRepositoryForTests();
+    const order = await repository.findById(process.tenantId, process.serviceOrderId);
+    return order?.status === "completed" ? order.completedBy : undefined;
   }
 
   private async defaultEntryCompositionReader() {
@@ -2212,13 +2266,14 @@ export class ImpoundService {
   async getDetail(actor: ImpoundActorContext, processId: string): Promise<ImpoundProcessDetail> {
     this.assertPermission(actor, "impound:read", "legal_read_forbidden", "A leitura do dossiê exige permissão.");
     const { process } = await this.getWithScope(actor, processId);
-    const [named, legalRestrictions, operationalProfile, [yardTransfer]] = await Promise.all([
+    const [named, legalRestrictions, operationalProfile, [yardTransfer], activeAuctionEvent] = await Promise.all([
       this.withEntryBranchNames(actor.tenantId, process),
       this.repository.listLegalRestrictions(actor.tenantId, process.id),
       this.repository.getOperationalProfile(actor.tenantId, process.id),
       this.repository.listYardTransfersInTransit({ tenantId: actor.tenantId, processId: process.id }),
+      this.repository.findActiveAuctionLot(actor.tenantId, process.id),
     ]);
-    return { process: named, legalRestrictions, operationalProfile, ...(yardTransfer ? { yardTransfer } : {}), ...(await this.exitView(actor, process)) };
+    return { process: named, legalRestrictions, operationalProfile, activeAuctionEvent, ...(yardTransfer ? { yardTransfer } : {}), ...(await this.exitView(actor, process)) };
   }
 
   // O que a ficha mostra da saída a quem a registra (documentos para escolher) e a quem já a vê (o ato gravado). O pátio
@@ -2324,7 +2379,7 @@ export class ImpoundService {
   private async resolveInspectionComplete(process: ImpoundProcess): Promise<boolean> {
     const state = await this.repository.getIntakeState(process.tenantId, process.id);
     if (!state) return false;
-    const requiredSets = resolveRequiredPhotoSets(state.profileRequiredSets);
+    const requiredSets = resolveRequiredPhotoSets(state.profileRequiredSets, state.vehicleInspectionType);
     return isIntakeComplete(state.inspection, state.storedSets, requiredSets);
   }
 
@@ -2335,7 +2390,7 @@ export class ImpoundService {
       throw new ImpoundError(404, "IMPOUND_INSPECTION_NOT_FOUND", "inspection_not_found", "No intake inspection registered for this process.");
     }
     const photos = await this.repository.listInspectionPhotos(actor.tenantId, state.inspection.id);
-    const requiredSets = resolveRequiredPhotoSets(state.profileRequiredSets);
+    const requiredSets = resolveRequiredPhotoSets(state.profileRequiredSets, state.vehicleInspectionType);
     return {
       inspection: state.inspection,
       photos,
@@ -2640,7 +2695,7 @@ export class ImpoundService {
     if (!state?.inspection) {
       throw new ImpoundError(404, "IMPOUND_INSPECTION_NOT_FOUND", "inspection_not_found", "No intake inspection registered for this process.");
     }
-    const requiredSets = resolveRequiredPhotoSets(state.profileRequiredSets);
+    const requiredSets = resolveRequiredPhotoSets(state.profileRequiredSets, state.vehicleInspectionType);
     const gaps = intakeCompletenessGaps(state.inspection, state.storedSets, requiredSets);
     if (gaps.length > 0) {
       throw new ImpoundError(

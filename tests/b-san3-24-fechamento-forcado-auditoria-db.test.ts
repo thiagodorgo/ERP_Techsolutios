@@ -118,7 +118,9 @@ if (!connectionString) {
         return { status: response.status, body: text ? JSON.parse(text) : null };
       };
 
+      const account = await client.financialAccount.create({ data: { tenant_id: tenant.id, name: "Conta prevista", kind: "bank", currency: "BRL" } });
       const titulo = await call("POST", "/financial-titles", {
+        account_id: account.id,
         direction: "receivable",
         party_type: "customer",
         party_name: "Cliente em contestação B7",

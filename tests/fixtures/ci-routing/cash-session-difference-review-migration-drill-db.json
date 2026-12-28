@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/cash-session-difference-review-migration-drill-db.test.ts",
+  "destination": "postgres",
+  "reason": "Ensaio por prefixo, reaplicação e restrição da conferência de caixa."
+}

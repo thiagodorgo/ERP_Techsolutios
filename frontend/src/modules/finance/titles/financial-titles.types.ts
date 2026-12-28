@@ -26,6 +26,10 @@ export type FinancialTitle = {
   readonly issueDate: string | null;
   readonly dueDate: string;
   readonly paidAmount: number;
+  /** Abatimento concedido (servidor); opcional para quem monta título à mão. */
+  readonly abatementAmount?: number;
+  /** Pátio dono do título; null = título sem pátio. */
+  readonly yardId?: string | null;
   readonly status: FinancialTitleStatus;
   readonly competencia: string; // 'YYYY-MM'
   readonly accountId: string | null;
@@ -57,6 +61,7 @@ export type FinancialTitlesData = {
   readonly pagination: FinancialTitlesPagination;
   readonly source: FinancialTitlesSource;
   readonly fallbackReason?: string;
+  readonly directionForbidden?: boolean;
 };
 
 export type FinancialTitlesApiContext = {

@@ -2,8 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { useAuth } from "../../../providers/AuthProvider";
 import { useTenantContext } from "../../../providers/TenantProvider";
-import { getFinancialAccountBalance, listFinancialAccounts } from "./financial-accounts.service";
-import type { FinancialAccountBalance, FinancialAccountsApiContext, FinancialAccountsData } from "./financial-accounts.types";
+import { getFinancialAccount, getFinancialAccountBalance, listFinancialAccounts } from "./financial-accounts.service";
+import type { FinancialAccount, FinancialAccountBalance, FinancialAccountsApiContext, FinancialAccountsData } from "./financial-accounts.types";
 
 // B-SAN3-12b — contas da organização ativa + o saldo de cada conta ATIVA (um GET /balance por conta, somado no
 // servidor). Estado §7 "dados desatualizados": se a atualização em 2º plano falha e já havia dado bom, o dado anterior
@@ -27,8 +27,12 @@ export function useFinanceApiContext(): { readonly context: FinancialAccountsApi
   return { context, ready: Boolean(activeContext) };
 }
 
-export function useFinancialAccounts(options: { readonly enabled: boolean }) {
-  const { context, ready } = useFinanceApiContext();
+export function useFinancialAccounts({ enabled, focusAccountId, onForbidden }: { readonly enabled: boolean; readonly focusAccountId?: string | null; readonly onForbidden?: () => void }) {
+  const { context: financeContext, ready } = useFinanceApiContext();
+  const context = useMemo(
+    () => (onForbidden ? { ...financeContext, onForbidden } : financeContext),
+    [financeContext, onForbidden],
+  );
   const [data, setData] = useState<FinancialAccountsData>(INITIAL);
   const [balances, setBalances] = useState<Readonly<Record<string, FinancialAccountBalance | null>>>({});
   const [loading, setLoading] = useState(true);
@@ -38,7 +42,7 @@ export function useFinancialAccounts(options: { readonly enabled: boolean }) {
 
   const refresh = useCallback(
     async (background = false) => {
-      if (!ready || !options.enabled) {
+      if (!ready || !enabled) {
         setLoading(false);
         return;
       }
@@ -60,12 +64,42 @@ export function useFinancialAccounts(options: { readonly enabled: boolean }) {
       }
       setLoading(false);
     },
-    [context, ready, options.enabled],
+    [context, ready, enabled],
   );
 
   useEffect(() => {
     void refresh();
   }, [refresh]);
 
-  return { ...data, balances, loading, stale, lastUpdatedAt, refresh, context };
+  // A conta pedida na URL pode estar fora da primeira página. Consultá-la não recarrega a lista.
+  const lookupId = ready && enabled && !loading && data.source === "api" && focusAccountId
+    && !data.items.some((account) => account.id === focusAccountId) ? focusAccountId : null;
+  const [focus, setFocus] = useState<{
+    id: string;
+    context: FinancialAccountsApiContext;
+    list: FinancialAccountsData;
+    account: FinancialAccount | null;
+    balance: FinancialAccountBalance | null;
+  } | null>(null);
+  useEffect(() => {
+    if (!lookupId) return;
+    let current = true;
+    async function load(id: string) {
+      const account = await getFinancialAccount(context, id);
+      if (!current) return;
+      const balance = account?.active ? await getFinancialAccountBalance(context, id) : null;
+      if (current) setFocus({ id, context, list: data, account, balance });
+    }
+    void load(lookupId);
+    return () => { current = false; };
+  }, [context, data, lookupId]);
+
+  const focused = focus?.id === lookupId && focus.context === context && focus.list === data ? focus : null;
+  return {
+    ...data,
+    items: focused?.account ? [...data.items, focused.account] : data.items,
+    balances: focused?.account ? { ...balances, [focused.account.id]: focused.balance } : balances,
+    loading: loading || Boolean(lookupId && !focused),
+    stale, lastUpdatedAt, refresh, context,
+  };
 }

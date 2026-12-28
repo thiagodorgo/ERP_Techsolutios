@@ -3,6 +3,10 @@
 // Partição obrigatória: lidas = projetadas + repetidas + somente_histórico + em_espera.
 import assert from "node:assert/strict";
 import test from "node:test";
+import { LegacyImportBatchRunner } from "../src/modules/legacy-import/import-batch.runner.js";
+import { PrismaLegacyImportRepository } from "../src/modules/legacy-import/legacy-import-prisma.repository.js";
+import type { LegacyImportRepository, ProjectLegacyM05PresentationsInput } from "../src/modules/legacy-import/legacy-import.types.js";
+import { transformLegacyRow } from "../src/modules/legacy-import/legacy-row.transformer.js";
 
 import {
   LEGACY_M05_PRESENTATION_ORIGIN_LABEL,
@@ -40,7 +44,7 @@ function payload29(overrides: Partial<Record<(typeof PAYLOAD_29_KEYS)[number], s
 }
 
 function record(sourceKey: string, payload: Record<string, string | null>, payloadHash = `sha-${sourceKey}`): LegacyM05PresentationSourceRecord {
-  return { sourceKey, payloadHash, payload };
+  return { id: `archive-${sourceKey}`, sourceKey, payloadHash, payload };
 }
 
 type FakeTargetState = {
@@ -71,10 +75,8 @@ function fakeTarget(state?: Partial<FakeTargetState>): FakeTargetState & { targe
       full.persisted.push(projection);
       const presentationId = `pres-${projection.sourceKey}`;
       full.existingBySourceKey.set(projection.sourceKey, { presentationId, payloadHash: projection.payloadHash });
+      full.maps.push({ sourceKey: projection.sourceKey, targetId: presentationId, relationType: "1:1" });
       return { presentationId };
-    },
-    putMap: async (input) => {
-      full.maps.push({ sourceKey: input.sourceKey, targetId: input.targetId, relationType: input.relationType });
     },
     hold: async (issue) => {
       full.issues.push(issue);
@@ -94,6 +96,197 @@ function withCandidate(fake: ReturnType<typeof fakeTarget>, placa = "ABC1D23", e
 }
 
 const INPUT = { sourceSystem: "legacy-erp", importBatchId: "33333333-3333-4333-8333-333333333333", actorUserId: null };
+
+test("M05-08b A14.2: a retomada do runner recupera as identidades do manifesto após o checkpoint", async () => {
+  const table = LEGACY_M05_PRESENTATION_SOURCE_TABLE;
+  const sourceSystem = "legacy-erp";
+  const row = payload29({ ve_id: "A/1", ve_empresa: null });
+  const names = [table, ...Array.from({ length: 26 }, (_, index) => `vazia_${index}`)];
+  const tables = names.map((name) => ({ name, keyColumns: ["ve_id"], rows: name === table ? [row] : [] }));
+  const columns = names.flatMap((name) => (name === table ? PAYLOAD_29_KEYS : ["ve_id"]).map((column) => ({
+    table: name, column, itemId: `${name}.${column}`, description: "", usage: "", destination: "historical_record" as const,
+  })));
+  let batch = {
+    id: "00000000-0000-4000-8000-000000000002", checkpoint: {} as Record<string, unknown>,
+    rows_read: 0n, rows_written: 0n, rows_held: 0n, rows_skipped_structure_only: 0n,
+    source_organization_map_version: "1",
+  };
+  const received: ProjectLegacyM05PresentationsInput[] = [];
+  let commits = 0;
+  let finishes = 0;
+  const runner = new LegacyImportBatchRunner({
+    findBatch: async () => batch,
+    commitTable: async (_tenant: string, input: { nextTableIndex: number; m05PresentationDigest?: string; records: unknown[] }) => {
+      commits++;
+      batch = { ...batch, rows_written: batch.rows_written + BigInt(input.records.length),
+        rows_read: batch.rows_read + BigInt(input.records.length),
+        checkpoint: { ...batch.checkpoint, nextTableIndex: input.nextTableIndex,
+          ...(input.m05PresentationDigest ? { m05PresentationDigest: input.m05PresentationDigest } : {}) } };
+      return { batch, records: [] };
+    },
+    resumeBatch: async () => { finishes++; return batch; },
+    countOpenBlockingIssues: async () => 0,
+    projectM05Presentations: async (_tenantId: string, input: ProjectLegacyM05PresentationsInput) => {
+      received.push(input);
+    },
+  } as unknown as LegacyImportRepository);
+  const run = (rows: typeof row[], repeatTable = false) => runner.run({
+    tenantId: "00000000-0000-4000-8000-000000000001", existingBatchId: batch.id, sourceSystem,
+    scope: "archive", sourceSnapshot: "synthetic", extractorVersion: "1", transformerVersion: "1", dictionaryVersion: "1",
+    sourceOrganizationMapVersion: "1", sourceOrganizationMap: {},
+    columns, tables: [{ ...tables[0]!, rows }, ...tables.slice(1), ...(repeatTable ? [tables[0]!] : [])],
+    manifest: { ...Object.fromEntries(names.map(name => [name, 0])), [table]: rows.length },
+    m05PresentationsProjection: {},
+  });
+  await run([row]);
+  assert.equal(batch.rows_written, 1n);
+  for (const rows of [[], [row, row], [{ ...row, ve_id: "B" }], [{ ...row, ve_id: "A/1", ve_veic_placa: "XYZ9A99" }]]) {
+    await assert.rejects(run(rows), /legacy_m05_presentation_source_mismatch/);
+    assert.equal(finishes, 1);
+    assert.equal(received.length, 1);
+    assert.equal(commits, tables.length);
+  }
+  await assert.rejects(run([row], true), /legacy_m05_presentation_source_mismatch/);
+  assert.equal(commits, tables.length);
+  assert.equal(received.length, 1);
+  assert.equal(finishes, 1);
+  await run([row]);
+  assert.equal(finishes, 2);
+  assert.equal(received.length, 2);
+  assert.deepEqual(received[1], received[0]);
+  const expected = transformLegacyRow({
+    table, sourceSystem, keyColumns: ["ve_id"], columns: columns.filter((column) => column.table === table),
+  }, row).record;
+  assert.equal(received[0]!.importBatchId, batch.id);
+  assert.deepEqual(received[0]!.sourceRecords, [{ sourceKey: "A%2F1", integritySha256: expected.integritySha256 }]);
+});
+
+test("M05-08b A14.2: só a origem do lote entra na leitura, inclusive em replay", async () => {
+  const tenantId = "00000000-0000-4000-8000-000000000001";
+  const batchA = "00000000-0000-4000-8000-000000000002";
+  const batchB = "00000000-0000-4000-8000-000000000003";
+  const origin = { tenant_id: tenantId, source_system: "legacy-erp", source_table: LEGACY_M05_PRESENTATION_SOURCE_TABLE };
+  const archive = [
+    { ...origin, import_batch_id: batchB, source_key: "1001", integrity_sha256: "a".repeat(64), payload: payload29() },
+    { ...origin, import_batch_id: batchB, source_key: "1002", integrity_sha256: "b".repeat(64), payload: payload29({ ve_id: "1002" }) },
+  ];
+  const tx = {
+    $executeRaw: async () => 1,
+    historicalRecord: {
+      findMany: async ({ where }: { where: {
+        tenant_id: string;
+        source_system?: string;
+        source_table: string;
+        source_key?: { in: string[] };
+      } }) => archive.filter((row) =>
+        row.tenant_id === where.tenant_id && row.source_table === where.source_table
+        && (!where.source_system || row.source_system === where.source_system)
+        && (!where.source_key || where.source_key.in.includes(row.source_key))),
+    },
+    legacyRecordMap: {
+      findFirst: async ({ where }: { where: { source_key: string } }) => ({ target_id: where.source_key }),
+    },
+    impoundPresentation: {
+      findFirst: async ({ where }: { where: { id: string } }) => ({
+        id: where.id,
+        legacy_payload_hash: archive.find((row) => row.source_key === where.id)!.integrity_sha256,
+      }),
+    },
+  };
+  const repository = new PrismaLegacyImportRepository({
+    $transaction: async (work: (client: typeof tx) => Promise<unknown>) => work(tx),
+  } as never);
+  const input = {
+    sourceSystem: origin.source_system,
+    importBatchId: batchA,
+    sourceRecords: [{ sourceKey: "1001", integritySha256: archive[0]!.integrity_sha256 }],
+    saveReconciliation: false,
+  };
+  const result = await repository.projectM05Presentations(tenantId, input);
+  assert.deepEqual(result.tables[0]!.sourceKeys, ["1001"]);
+  assert.equal(result.read, 1);
+  assert.equal(result.replayed, 1);
+  assert.equal(result.projected, 0);
+  await assert.rejects(repository.projectM05Presentations(tenantId, {
+    ...input, sourceRecords: [{ sourceKey: "1001", integritySha256: "c".repeat(64) }],
+  }), /legacy_m05_presentation_projection_failed/);
+  const empty = await repository.projectM05Presentations(tenantId, { ...input, sourceRecords: [] });
+  assert.equal(empty.read, 0);
+});
+
+test("M05-08b A14.2/A14.3: vínculos separam aviso, fechamento e obrigação aberta", async () => {
+  const dueAt = CANDIDATE.dueAt;
+  const cases = [
+    { key: "1", plate: "ABC1D21", payload: { ve_status: "Notificado" }, closure: null, notified: true },
+    { key: "2", plate: "ABC1D22", payload: { ve_status: "Apresentado", ve_data_apresentacao: "2020-03-05" }, closure: "PRESENTED", notified: false },
+    { key: "3", plate: "ABC1D23", payload: { ve_status: "Aberto" }, closure: null, notified: false },
+    { key: "4", plate: "ABC1D24", payload: { ve_apagado: "S", ve_data_baixa: "2020-03-07", ve_notificado: "S" }, closure: "VOIDED", notified: true },
+  ] as const;
+  const archive = cases.map(({ key, plate, payload }) => ({
+    id: `archive-${key}`, source_key: key, integrity_sha256: `hash-${key}`,
+    payload: payload29({ ve_id: key, ve_veic_placa: plate, ...payload }),
+  }));
+  const masters: Array<Record<string, unknown>> = [];
+  const versions: Array<Record<string, unknown>> = [];
+  const links: Array<Record<string, unknown>> = [];
+  const tx = {
+    $executeRaw: async () => 1,
+    historicalRecord: { findMany: async () => archive },
+    impoundRelease: {
+      findMany: async ({ where }: { where: { process: { vehicle_plate: { equals: string } } } }) => {
+        const { key } = cases.find((row) => row.plate === where.process.vehicle_plate.equals)!;
+        return [{ id: `release-${key}`, process_id: `process-${key}`, repair_deadline: dueAt }];
+      },
+    },
+    legacyRecordMap: { findFirst: async () => null, upsert: async () => ({}) },
+    impoundPresentation: {
+      create: async ({ data }: { data: Record<string, unknown> }) => {
+        masters.push(data);
+        return { id: `presentation-${data.legacy_source_key}` };
+      },
+      update: async ({ data }: { data: Record<string, unknown> }) => { links.push(data); },
+    },
+    impoundPresentationVersion: {
+      create: async ({ data }: { data: Record<string, unknown> }) => {
+        versions.push(data);
+        return { id: `version-${data.presentation_id}` };
+      },
+    },
+  };
+  const repository = new PrismaLegacyImportRepository({
+    $transaction: async (work: (client: typeof tx) => Promise<unknown>) => work(tx),
+  } as never);
+  const result = await repository.projectM05Presentations("tenant", {
+    ...INPUT,
+    actorUserId: "batch-actor",
+    sourceRecords: archive.map((row) => ({ sourceKey: row.source_key, integritySha256: row.integrity_sha256 })),
+    saveReconciliation: false,
+  });
+  assert.equal(result.projected, 4);
+  assert.deepEqual(masters.map(({ presented_at, voided_at }) => [presented_at ?? null, voided_at ?? null]),
+    [[null, null], [null, null], [null, null], [null, null]], "o mestre nasce aberto");
+  assert.equal(versions.length, 4);
+  for (const [index, expected] of cases.entries()) {
+    const version = versions[index]!;
+    const snapshot = version.snapshot as Record<string, unknown>;
+    assert.equal(version.kind, "LEGACY_IMPORT");
+    assert.equal(version.recorded_by ?? null, null);
+    assert.equal(snapshot.historicalRecordId, `archive-${expected.key}`);
+    assert.equal(snapshot.originLabel, "importado do sistema antigo");
+    assert.equal(snapshot.closure, expected.closure);
+    assert.equal(snapshot.notified, expected.notified);
+    assert.equal(snapshot.notifiedAt, null);
+    assert.equal(snapshot.noticeProofId, null);
+    assert.deepEqual(snapshot.payload, archive[index]!.payload);
+  }
+  const acts = ["version-presentation-1", "version-presentation-2", "version-presentation-4"];
+  const expectedLinks = [[null, acts[0]], [acts[1], null], [acts[2], acts[2]]];
+  const pairs = links.map(({ legacy_closure_version_id, legacy_notice_version_id }) =>
+    [legacy_closure_version_id ?? null, legacy_notice_version_id ?? null]);
+  assert.deepEqual(pairs, expectedLinks);
+  assert.throws(() => assert.deepEqual(pairs.map(([closure, notice]) => [notice, closure]), expectedLinks),
+    { code: "ERR_ASSERTION" }, "o controle rejeita a troca nas duas linhas com atos exclusivos");
+});
 
 test("M05-08b T-B01: projetor lê HistoricalRecord e preserva as 29 colunas", async () => {
   const payload = payload29({ ve_prop_nome: "Pessoa Sintética", ve_prop_cep: null, ve_confirmado: "S" });

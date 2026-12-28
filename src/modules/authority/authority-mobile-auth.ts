@@ -19,7 +19,7 @@ import { AUTHORITY_LOCATION_NOTICE_VERSION } from "./authority-location-notice.j
 import type { AuthorityCredentialLoginPort } from "./authority-credential.repository.js";
 import type { AuthorityCredential } from "./authority-credential.types.js";
 import type { AuthorityMobileSessionRepository } from "./authority-mobile-session.repository.js";
-import { isSessionLive, signAuthorityMobileSession, verifyAuthorityMobileSession } from "./authority-mobile.session.js";
+import { isSessionLive, signAuthorityMobileSession, verifyAuthorityMobileSession, type AuthorityMobileSessionClaims } from "./authority-mobile.session.js";
 import { AUTHORITY_MOBILE_CAPABILITIES } from "./authority-mobile.routes.js";
 
 // B-APP-AUTORIDADE-a (M-01) — gate de FRESCOR do desafio PoW no fluxo MOBILE (PoW MANUAL). O serviço mobile
@@ -249,6 +249,11 @@ export class AuthorityMobileAuthService {
   // A quem pertence a sessão do app: JWE verifica ∧ organização casa ∧ jti vivo. `undefined` = sessão inválida. O estado da
   // credencial quem confere é o serviço chamado. Falha do banco LANÇA: erro técnico não pode virar "entre de novo".
   async authenticate(sessionToken: string | undefined): Promise<AuthorityMobilePrincipal | undefined> {
+    const session = await this.authenticateSession(sessionToken);
+    return session && { tenantId: session.tenantId, credentialId: session.credentialId };
+  }
+
+  async authenticateSession(sessionToken: string | undefined): Promise<AuthorityMobileSessionClaims | undefined> {
     let claims;
     try {
       claims = await verifyAuthorityMobileSession(sessionToken ?? "", { secret: this.deps.sessionSecret });
@@ -258,7 +263,7 @@ export class AuthorityMobileAuthService {
     if (claims.tenantId !== this.deps.tenantId) return undefined;
     const session = await this.deps.sessionStore.findByJti(claims.tenantId, claims.jti);
     if (!session || !isSessionLive(session)) return undefined;
-    return { tenantId: claims.tenantId, credentialId: claims.credentialId };
+    return { tenantId: claims.tenantId, credentialId: claims.credentialId, jti: claims.jti };
   }
 
   // POST /api/v1/mobile/authority/bootstrap — reidratar o principal do app a partir da sessão PERSISTENTE. A sessão

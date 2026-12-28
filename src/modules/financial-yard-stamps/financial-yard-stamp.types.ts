@@ -1,6 +1,8 @@
 // B-SEG-FINANCEIRO-CARIMBO (F1) — tipos do carimbo de pátio do dinheiro legado.
 
 export type StampItemType = "title" | "cheque" | "entry";
+export const STAMP_PENDING_CATEGORIES = ["certain", "to_decide", "company"] as const;
+export type StampPendingCategory = (typeof STAMP_PENDING_CATEGORIES)[number];
 export type StampStatus = "draft" | "applied" | "undone";
 export type StampItemStatus = "proposed" | "excluded" | "applied" | "changed" | "undone" | "kept";
 export type StampOrigin = "manual_settlement" | "work_order_title" | "title_propagation" | "reversal" | "cheque_settlement";
@@ -75,6 +77,7 @@ export type StoredStampBatch = {
   readonly id: string;
   readonly mode: "certain" | "manual";
   readonly status: StampStatus;
+  readonly manualReason: string | null;
   /** Criação do rascunho, no relógio do banco: corte do "registro novo ligado à família". */
   readonly createdAt: Date;
   /** Carimbo da aplicação (null enquanto em rascunho); usado pelo desfazer como corte de "usado depois". */
@@ -82,11 +85,59 @@ export type StoredStampBatch = {
   readonly items: readonly StoredStampItem[];
 };
 
+/** Resumo histórico. A contagem conserva todos os registros que chegaram a ser aplicados. */
+export type AppliedStampBatchSummary = Pick<StoredStampBatch, "id" | "mode" | "appliedAt" | "manualReason"> & {
+  readonly status: Exclude<StampStatus, "draft">;
+  readonly appliedBy: string | null;
+  readonly countsByYard: ReadonlyArray<{ readonly yardId: string | null; readonly count: number }>;
+};
+
+export type StampDraftReplay = {
+  readonly actionId: string;
+  readonly fingerprint: string;
+};
+
+type StampAmount = { readonly amountCents: number | null };
+
+/** Total dos valores disponíveis e quantidade sem valor, por universo financeiro independente. */
+export type StampAmountsByType = Readonly<Record<StampItemType, {
+  readonly amountCents: number;
+  readonly unavailableCount: number;
+}>>;
+
+export type StampReviewFamily = Omit<StampFamily, "items" | "amountCents"> & StampAmount & {
+  readonly items: readonly (StampRecordRef & StampAmount)[];
+};
+
+export type StampBatchDetail = Omit<StoredStampBatch, "items"> & {
+  readonly items: readonly (StoredStampItem & StampAmount)[];
+  readonly amountsByType: StampAmountsByType;
+};
+
+export function summarizeStampAmounts(items: readonly (StampRecordRef & StampAmount)[]): StampAmountsByType {
+  const totals = {
+    title: { amountCents: 0, unavailableCount: 0 },
+    entry: { amountCents: 0, unavailableCount: 0 },
+    cheque: { amountCents: 0, unavailableCount: 0 },
+  };
+  const seen = new Set<string>();
+  for (const item of items) {
+    const key = stampRecordKey(item);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const total = totals[item.type];
+    if (item.amountCents === null) total.unavailableCount += 1;
+    else total.amountCents += item.amountCents;
+  }
+  return totals;
+}
+
 /** Resultado do POST /batches (rascunho criado). */
 export type CreateBatchResult = {
   readonly batchId: string;
   readonly mode: "certain" | "manual";
-  readonly families: readonly StampFamily[];
+  readonly families: readonly StampReviewFamily[];
+  readonly amountsByType: StampAmountsByType;
 };
 
 /** Resultado do apply. `changed` só vem preenchido em lote antigo: hoje a mudança recusa o lote inteiro (409). */

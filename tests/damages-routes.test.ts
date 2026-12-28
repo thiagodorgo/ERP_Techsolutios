@@ -24,12 +24,14 @@ after(async () => {
 test("POST /damages cria dano (201) sem vazar tenant; GET /:id inclui galeria vazia", async () => {
   await withDamageApi(async ({ baseUrl, seed }) => {
     const vehicleId = await createVehicle(baseUrl, seed.tenantA, seed.managerA, "ABC1D23");
+    const workOrderId = await createWorkOrder(baseUrl, seed.tenantA, seed.managerA);
 
     const created = await requestJson(baseUrl, "/api/v1/damages", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
       body: {
         vehicle_id: vehicleId,
+        work_order_id: workOrderId,
         data: DATA,
         gravidade: "moderada",
         descricao: "Risco na lateral direita",
@@ -150,7 +152,7 @@ test("work_order_id: válido no mesmo tenant é aceito; cross-tenant retorna 400
     const crossTenantVehicle = await requestJson(baseUrl, "/api/v1/damages", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
-      body: damageBody({ vehicle_id: vehicleB }),
+      body: damageBody({ vehicle_id: vehicleB, work_order_id: workOrderA }),
     });
 
     assert.equal(withValidWo.status, 201, JSON.stringify(withValidWo.body));
@@ -318,10 +320,11 @@ test("[isolamento] lista de B nunca contém itens de A; tenant_id forjado é ign
     await createDamage(baseUrl, seed.tenantA, seed.managerA, { vehicle_id: vehicleA });
     await createDamage(baseUrl, seed.tenantB, seed.managerB, { vehicle_id: vehicleB });
 
+    const workOrderId = await createWorkOrder(baseUrl, seed.tenantA, seed.managerA);
     const forged = await requestJson(baseUrl, "/api/v1/damages", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
-      body: damageBody({ vehicle_id: vehicleA, tenant_id: seed.tenantB.id, tenantId: seed.tenantB.id }),
+      body: damageBody({ vehicle_id: vehicleA, work_order_id: workOrderId, tenant_id: seed.tenantB.id, tenantId: seed.tenantB.id }),
     });
     const fromForged = await requestJson(baseUrl, `/api/v1/damages/${forged.body.data.id}`, {
       headers: authHeaders(seed.tenantB, seed.managerB, "manager"),
@@ -341,31 +344,32 @@ test("[rbac] operator e field_technician registram (201); operator update 403; a
   await withDamageApi(async ({ baseUrl, seed }) => {
     const vehicleId = await createVehicle(baseUrl, seed.tenantA, seed.managerA, "OOO1O11");
     const existing = await createDamage(baseUrl, seed.tenantA, seed.managerA, { vehicle_id: vehicleId });
+    const workOrderId = await createWorkOrder(baseUrl, seed.tenantA, seed.managerA);
 
     const asOperator = await requestJson(baseUrl, "/api/v1/damages", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.operatorA, "operator"),
-      body: damageBody({ vehicle_id: vehicleId }),
+      body: damageBody({ vehicle_id: vehicleId, work_order_id: workOrderId }),
     });
     const asTech = await requestJson(baseUrl, "/api/v1/damages", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.techA, "field_technician"),
-      body: damageBody({ vehicle_id: vehicleId }),
+      body: damageBody({ vehicle_id: vehicleId, work_order_id: workOrderId }),
     });
     const operatorUpdate = await patch(baseUrl, seed.tenantA, seed.operatorA, "operator", existing.id, { status: "em_tratativa" });
     const auditorCreate = await requestJson(baseUrl, "/api/v1/damages", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.auditorA, "auditor"),
-      body: damageBody({ vehicle_id: vehicleId }),
+      body: damageBody({ vehicle_id: vehicleId, work_order_id: workOrderId }),
     });
     const viewerCreate = await requestJson(baseUrl, "/api/v1/damages", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.viewerA, "viewer"),
-      body: damageBody({ vehicle_id: vehicleId }),
+      body: damageBody({ vehicle_id: vehicleId, work_order_id: workOrderId }),
     });
     const anonCreate = await requestJson(baseUrl, "/api/v1/damages", {
       method: "POST",
-      body: damageBody({ vehicle_id: vehicleId }),
+      body: damageBody({ vehicle_id: vehicleId, work_order_id: workOrderId }),
     });
     const operatorRead = await requestJson(baseUrl, "/api/v1/damages", {
       headers: authHeaders(seed.tenantA, seed.operatorA, "operator"),
@@ -538,10 +542,11 @@ async function createDamage(
   user: User,
   body: Record<string, unknown>,
 ): Promise<{ readonly id: string }> {
+  const workOrderId = await createWorkOrder(baseUrl, tenant, user);
   const created = await requestJson(baseUrl, "/api/v1/damages", {
     method: "POST",
     headers: authHeaders(tenant, user, "manager"),
-    body: damageBody(body),
+    body: damageBody({ work_order_id: workOrderId, ...body }),
   });
 
   assert.equal(created.status, 201, `damage creation failed: ${JSON.stringify(created.body)}`);

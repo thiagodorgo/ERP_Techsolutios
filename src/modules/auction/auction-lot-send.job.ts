@@ -1,5 +1,4 @@
 import type { PrismaClient } from "@prisma/client";
-import { S3Client } from "@aws-sdk/client-s3";
 import { createWriteStream } from "node:fs";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import path from "node:path";
@@ -16,11 +15,13 @@ import { LegacyProcessPhotoGateway } from "../legacy-archive/legacy-process-phot
 import { standardizePhoto } from "../owner-portal/photo-standardizer.js";
 import {
   LocalAuctionLotArtifactStore,
-  S3AuctionLotArtifactStore,
+  createDefaultAuctionLotArtifactStore,
+  matchesAuctionLotArtifact,
   type AuctionLotArtifact,
   type AuctionLotArtifactStore,
 } from "./auction-lot-artifact-store.js";
 import { issueLotLink, openLotLink, protectRetryLinks, unprotectRetryLinks, LOT_LINK_TTL_MS } from "./auction-lot-link.js";
+import { SEND_PROVIDER_STARTED } from "./auction-lot-outbox.job.js";
 import { buildLotMail, DisabledAuctionLotMailer } from "./auction-lot-mailer.js";
 import { buildLotPackage, readLegacyLotPhotos, type LotPackageSnapshot } from "./auction-lot-package.js";
 
@@ -173,26 +174,6 @@ async function standardizeLotPhoto(photo: Buffer): Promise<Buffer> {
   })).bytes;
 }
 
-function createDefaultArtifactStore(): AuctionLotArtifactStore {
-  if (env.CHECKLIST_STORAGE_PROVIDER === "s3") {
-    const credentials = env.CHECKLIST_STORAGE_S3_ACCESS_KEY_ID && env.CHECKLIST_STORAGE_S3_SECRET_ACCESS_KEY
-      ? { accessKeyId: env.CHECKLIST_STORAGE_S3_ACCESS_KEY_ID, secretAccessKey: env.CHECKLIST_STORAGE_S3_SECRET_ACCESS_KEY }
-      : undefined;
-    const client = new S3Client({
-      region: env.CHECKLIST_STORAGE_S3_REGION,
-      endpoint: env.CHECKLIST_STORAGE_S3_ENDPOINT || undefined,
-      forcePathStyle: env.CHECKLIST_STORAGE_S3_FORCE_PATH_STYLE,
-      credentials,
-    });
-    return new S3AuctionLotArtifactStore(
-      client,
-      env.CHECKLIST_STORAGE_S3_BUCKET,
-      `${env.CHECKLIST_STORAGE_S3_PREFIX}/${env.AUCTION_LOT_ARTIFACT_PREFIX}`,
-    );
-  }
-  return new LocalAuctionLotArtifactStore(path.resolve(env.CHECKLIST_STORAGE_LOCAL_DIR, env.AUCTION_LOT_ARTIFACT_PREFIX));
-}
-
 class LotPrepareScopeChanged extends Error {
   constructor() {
     super("lot_prepare_scope_changed");
@@ -207,7 +188,8 @@ async function failPreparation(client: PrismaClient, tenantId: string, dispatchI
        RETURNING id
     )
     UPDATE auction_lot_dispatch_outboxes o
-       SET status='FAILED',payload=coalesce(o.payload,'{}'::jsonb) ||
+       SET status='FAILED',attempts=${attempts}::int,next_attempt_at=NULL,processed_at=now(),last_error_code=${reason},
+           payload=coalesce(o.payload,'{}'::jsonb) ||
            jsonb_build_object('prepare_error',${reason}::text,'prepare_attempts',${attempts}::int)
       FROM failed
      WHERE o.tenant_id=${tenantId}::uuid AND o.dispatch_id=failed.id
@@ -228,7 +210,7 @@ export function createAuctionLotDispatchPrepareJobHandler(dependencies?: {
     try {
       const { version, snapshot } = await loadPrepareSnapshot(client, tenantId, dispatchId, accessScopes);
       failureReason = "lot_prepare_artifact_failed";
-      const store = dependencies?.store ?? createDefaultArtifactStore();
+      const store = dependencies?.store ?? createDefaultAuctionLotArtifactStore();
       if (env.NODE_ENV === "production") await store.assertPermanentRetention({ prefix: tenantId });
       await writePreparedArtifact(client, store, tenantId, dispatchId, version, snapshot);
     } catch (error) {
@@ -254,7 +236,7 @@ async function writePreparedArtifact(
   const filePath = path.join(tempDirectory, "package.zip");
   try {
     const legacyPhotos = new LegacyProcessPhotoGateway(new PrismaLegacyArchiveReadRepository(client));
-  const result = await buildLotPackage(
+    const result = await buildLotPackage(
       snapshot,
       (ref) => readAndStandardizePhoto(client, tenantId, ref),
       createWriteStream(filePath, { flags: "wx" }),
@@ -264,13 +246,26 @@ async function writePreparedArtifact(
         }
       },
     );
-    const artifact = await store.put({ tenantId, dispatchId, version, filePath, sha256: result.sha256, bytes: result.bytes });
-    await assertPreparedArtifact(store, { tenantId, ref: artifact.ref }, result.bytes);
+    const input = { tenantId, dispatchId, version, filePath, sha256: result.sha256, bytes: result.bytes };
+    const uploaded = store instanceof LocalAuctionLotArtifactStore ? undefined : await store.put(input);
     await withTenantRls(client, tenantId, async (tx) => {
+      let artifact = uploaded;
+      if (store instanceof LocalAuctionLotArtifactStore) {
+        const [preparing] = await tx.$queryRaw<Array<{ id: string }>>`
+          SELECT id FROM auction_lot_dispatches
+           WHERE tenant_id=${tenantId}::uuid AND id=${dispatchId}::uuid AND status='PREPARING' AND version=${version}
+           FOR NO KEY UPDATE
+        `;
+        if (!preparing) throw new Error("lot_prepare_state_changed");
+        artifact = await store.replaceUnpublished(input);
+      }
+      if (!artifact) throw new Error("artifact_verification_failed");
+      const { sha256, bytes } = input;
+      await assertPreparedArtifact(store, { tenantId, ref: artifact.ref }, bytes);
       const changed = await tx.$executeRaw`
         UPDATE auction_lot_dispatches
-           SET status='READY',artifact_ref=${artifact.ref},artifact_sha256=${result.sha256},artifact_bytes=${result.bytes},ready_at=now(),updated_at=now()
-         WHERE tenant_id=${tenantId}::uuid AND id=${dispatchId}::uuid AND status='PREPARING'
+           SET status='READY',artifact_ref=${artifact.ref},artifact_sha256=${sha256},artifact_bytes=${bytes},ready_at=now(),updated_at=now()
+         WHERE tenant_id=${tenantId}::uuid AND id=${dispatchId}::uuid AND status='PREPARING' AND version=${version}
       `;
       if (changed !== 1) throw new Error("lot_prepare_state_changed");
     });
@@ -281,16 +276,17 @@ async function writePreparedArtifact(
 
 type SendRow = {
   dispatch_id: string; recipient_email: string; artifact_ref: string; attempt_id: string;
+  artifact_sha256: string | null; artifact_bytes: bigint | null;
   sender_email: string; cc_emails: string[]; subject: string;
   download_id: string; download_hash: string; download_expires_at: Date;
   confirm_id: string; confirm_hash: string; confirm_expires_at: Date;
   has_withdrawn_lot: boolean;
 };
 
-async function loadSend(client: PrismaClient, tenantId: string, attemptId: string): Promise<SendRow> {
+async function loadSend(client: PrismaClient, tenantId: string, attemptId: string): Promise<SendRow | null> {
   return withTenantRls(client, tenantId, async (tx) => {
     const rows = await tx.$queryRaw<SendRow[]>`
-      SELECT d.id::text AS dispatch_id,d.recipient_email,d.artifact_ref,a.id::text AS attempt_id,
+      SELECT d.id::text AS dispatch_id,d.recipient_email,d.artifact_ref,d.artifact_sha256,d.artifact_bytes,a.id::text AS attempt_id,
              a.sender_email,a.cc_emails,a.subject,
              dt.id::text AS download_id,dt.token_hash AS download_hash,dt.expires_at AS download_expires_at,
              ct.id::text AS confirm_id,ct.token_hash AS confirm_hash,ct.expires_at AS confirm_expires_at,
@@ -303,8 +299,16 @@ async function loadSend(client: PrismaClient, tenantId: string, attemptId: strin
         JOIN auction_lot_dispatch_tokens ct ON ct.tenant_id=a.tenant_id AND ct.attempt_id=a.id AND ct.kind='CONFIRM'
        WHERE a.tenant_id=${tenantId}::uuid AND a.id=${attemptId}::uuid AND a.status='PENDING'
     `;
-    if (!rows[0] || !rows[0].artifact_ref || !rows[0].sender_email || !rows[0].subject) throw new Error("lot_send_unavailable");
-    return rows[0];
+    const row = rows[0];
+    if (!row) {
+      const terminal = await tx.$queryRaw<Array<{ status: string }>>`
+        SELECT status FROM auction_lot_dispatch_attempts
+         WHERE tenant_id=${tenantId}::uuid AND id=${attemptId}::uuid AND status IN ('SENT', 'FAILED')
+      `;
+      if (terminal.length > 0) return null;
+    }
+    if (!row || !row.artifact_ref || !row.sender_email || !row.subject) throw new Error("lot_send_unavailable");
+    return row;
   });
 }
 
@@ -344,17 +348,42 @@ async function loadRetryLinks(client: PrismaClient, tenantId: string, row: SendR
   });
 }
 
-async function markOutcome(client: PrismaClient, tenantId: string, row: SendRow, outcome: { messageId?: string; errorCode?: string }): Promise<void> {
+async function markOutcome(
+  client: PrismaClient, tenantId: string, row: SendRow,
+  outcome: { messageId?: string; errorCode?: string }, managed = false,
+): Promise<void> {
   await withTenantRls(client, tenantId, async (tx) => {
     const updated = await tx.$executeRaw`
-      UPDATE auction_lot_dispatches SET status=${outcome.messageId ? "SENT" : "FAILED"},updated_at=now()
+      UPDATE auction_lot_dispatches
+         SET status=CASE
+               WHEN ${outcome.messageId ? "SENT" : "FAILED"}::text='FAILED' THEN 'FAILED'
+               WHEN ${managed} AND status='CONFIRMED' THEN status
+               ELSE 'SENT'
+             END,
+             updated_at=now()
        WHERE tenant_id=${tenantId}::uuid AND id=${row.dispatch_id}::uuid AND status <> 'SUPERSEDED'
+         AND (NOT ${managed} OR status IN ('SENDING','CONFIRMED'))
     `;
     if (updated === 0) return;
     if (outcome.messageId) {
-      await tx.$executeRaw`UPDATE auction_lot_dispatch_attempts SET status='SENT',message_id=${outcome.messageId},completed_at=now() WHERE tenant_id=${tenantId}::uuid AND id=${row.attempt_id}::uuid AND status='PENDING'`;
+      const written = await tx.$executeRaw`
+        UPDATE auction_lot_dispatch_attempts SET status='SENT',message_id=${outcome.messageId},completed_at=now(),error_code=NULL
+         WHERE tenant_id=${tenantId}::uuid AND id=${row.attempt_id}::uuid AND status='PENDING'
+           AND (NOT ${managed} OR (error_code=${SEND_PROVIDER_STARTED} AND NOT EXISTS (
+             SELECT 1 FROM auction_lot_dispatch_attempts newer
+              WHERE newer.tenant_id=${tenantId}::uuid AND newer.dispatch_id=${row.dispatch_id}::uuid
+                AND newer.attempt_no > (SELECT attempt_no FROM auction_lot_dispatch_attempts
+                                         WHERE tenant_id=${tenantId}::uuid AND id=${row.attempt_id}::uuid)
+           )))
+      `;
+      if (managed && written !== 1) throw new Error("lot_send_attempt_changed");
     } else {
-      await tx.$executeRaw`UPDATE auction_lot_dispatch_attempts SET status='FAILED',error_code=${outcome.errorCode ?? "mail_failed"},completed_at=now() WHERE tenant_id=${tenantId}::uuid AND id=${row.attempt_id}::uuid AND status='PENDING'`;
+      const written = await tx.$executeRaw`
+        UPDATE auction_lot_dispatch_attempts SET status='FAILED',error_code=${outcome.errorCode ?? "mail_failed"},completed_at=now()
+         WHERE tenant_id=${tenantId}::uuid AND id=${row.attempt_id}::uuid AND status='PENDING'
+           AND (NOT ${managed} OR error_code IS NULL)
+      `;
+      if (managed && written !== 1) throw new Error("lot_send_attempt_changed");
       await tx.$executeRaw`UPDATE auction_lot_dispatch_tokens SET revoked_at=now() WHERE tenant_id=${tenantId}::uuid AND attempt_id=${row.attempt_id}::uuid AND revoked_at IS NULL`;
     }
     await tx.$executeRaw`
@@ -367,33 +396,46 @@ async function markOutcome(client: PrismaClient, tenantId: string, row: SendRow,
 export function createAuctionLotDispatchSendJobHandler(dependencies?: {
   client: PrismaClient;
   mailer: { send(message: ReturnType<typeof buildLotMail>): Promise<{ messageId: string }> };
+  store?: Pick<AuctionLotArtifactStore, "open">;
+  reserveDelivery?: (tenantId: string, outboxId: string, dispatchId: string, attemptId: string) => Promise<boolean>;
 }) {
   return async (payload: JobPayload, job: JobEnvelope): Promise<void> => {
     const tenantId = job.tenantId;
     const attemptId = typeof payload.attempt_id === "string" ? payload.attempt_id : "";
     if (!tenantId || !attemptId) throw new Error("lot_send_job_context_required");
-    const prisma = dependencies?.client ?? (await import("../../database/prisma.js")).prisma;
+    // O handler registrado sem provedor também precisa preservar os pedidos pendentes.
+    if (!dependencies || dependencies.mailer instanceof DisabledAuctionLotMailer) return;
+    const { client: prisma, mailer, reserveDelivery } = dependencies;
+    const managed = reserveDelivery !== undefined;
     const row = await loadSend(prisma, tenantId, attemptId);
+    if (row === null) return;
     if (row.has_withdrawn_lot) {
-      await markOutcome(prisma, tenantId, row, { errorCode: "lot_changed_before_send" });
+      await markOutcome(prisma, tenantId, row, { errorCode: "lot_changed_before_send" }, managed);
       return;
     }
-    // A retentativa repete o e-mail inteiro: a URL-base usada na primeira emissão viaja com a cópia protegida dos links.
-    const links = await loadRetryLinks(prisma, tenantId, row, (env.PORTAL_CORS_ORIGINS[0] ?? "").replace(/\/$/, ""));
-    const message = buildLotMail({
-      from: row.sender_email, to: row.recipient_email, cc: row.cc_emails, subject: row.subject,
-      text: `O lote está disponível por 7 dias.\nDownload: ${links.base}/portal/v1/auctioneer/links/${links.download}\nConfirmação: ${links.base}/portal/v1/auctioneer/links/${links.confirm}`,
-    });
-    const mailer = dependencies?.mailer ?? new DisabledAuctionLotMailer();
+    // Uma retomada anterior ao provedor reaproveita os links persistidos.
     let accepted: { messageId: string };
     try {
+      const links = await loadRetryLinks(prisma, tenantId, row, (env.PORTAL_CORS_ORIGINS[0] ?? "").replace(/\/$/, ""));
+      const store = dependencies.store ?? createDefaultAuctionLotArtifactStore();
+      const expected = { sha256: row.artifact_sha256 ?? "", bytes: Number(row.artifact_bytes) };
+      if (!await matchesAuctionLotArtifact(store, { tenantId, ref: row.artifact_ref }, expected)) {
+        throw new Error("artifact_verification_failed");
+      }
+      const message = buildLotMail({
+        from: row.sender_email, to: row.recipient_email, cc: row.cc_emails, subject: row.subject,
+        text: `O lote está disponível por 7 dias.\nDownload: ${links.base}/portal/v1/auctioneer/links/${links.download}\nConfirmação: ${links.base}/portal/v1/auctioneer/links/${links.confirm}`,
+      });
+      // A reserva deve estar durável antes da chamada externa. Uma resposta incerta exige conferência.
+      if (reserveDelivery && !await reserveDelivery(tenantId, job.id, row.dispatch_id, attemptId)) return;
       accepted = await mailer.send(message);
+      if (!accepted?.messageId?.trim()) throw new Error("lot_send_missing_provider_receipt");
     } catch (error) {
-      if (job.attempts + 1 >= job.maxAttempts) {
+      if (!managed && job.attempts + 1 >= job.maxAttempts) {
         await markOutcome(prisma, tenantId, row, { errorCode: error instanceof Error ? error.message.slice(0, 80) : "mail_failed" });
       }
       throw error;
     }
-    await markOutcome(prisma, tenantId, row, accepted);
+    await markOutcome(prisma, tenantId, row, accepted, managed);
   };
 }

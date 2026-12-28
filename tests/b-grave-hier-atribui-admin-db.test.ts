@@ -281,6 +281,10 @@ if (!connectionString) {
         const subadmin = (createResponse.body.data as { id: string });
         assert.deepEqual(await assignmentsOf(subadmin.id), ["tenant_admin"]);
 
+        await client.userAccessScope.create({
+          data: { tenant_id: tenant.id, user_id: victim.id, scope_type: "ORGANIZATION", created_by: admin.id, updated_by: admin.id },
+        });
+
         const patchResponse = await requestJson(baseUrl, `/api/v1/users/${victim.id}`, {
           method: "PATCH",
           headers: adminHeaders,

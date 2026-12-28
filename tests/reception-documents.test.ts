@@ -1,6 +1,20 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { receptionDocuments } from "../src/modules/impound/reception-documents.rules.js";
+import { receptionDocuments, receptionDocumentsView } from "../src/modules/impound/reception-documents.rules.js";
+
+test("a conferência distingue papel de anexo em todas as combinações", () => {
+  const confirmation = { version: 1, paper: [] as ("crlv" | "trv")[], present: [], checkedById: "user", checkedAt: new Date("2026-12-20T00:00:00Z") };
+  for (const [paper, attachments, expected] of [
+    [[], ["crlv"], []],
+    [["crlv"], [], ["crlv"]],
+    [["crlv"], ["crlv"], ["crlv"]],
+  ] as const) {
+    const view = receptionDocumentsView({ ...confirmation, paper }, attachments);
+    assert.deepEqual(view.paper, expected);
+    assert.equal(view.items[0].present, true);
+  }
+  assert.deepEqual(receptionDocumentsView(undefined, ["crlv"]).paper, []);
+});
 
 test("guia em papel basta para registrar a conferência com CRLV faltante", () => {
   assert.deepEqual(receptionDocuments(["trv"], []), {

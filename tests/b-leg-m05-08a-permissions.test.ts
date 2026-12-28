@@ -296,9 +296,14 @@ test("M05-08: a procedência da importação nunca vem do corpo do pedido", asyn
     assert.equal((await call("POST", `${path}/${act}`, headers, { ...forged, occurredAt: "2026-12-26T11:00:00Z", reason: "Sem comprovante" })).status, 400, act);
   }
   await openAndManual("correção, baixa e anulação");
-  // O repositório da operação não conhece as colunas de procedência; só a importação as grava.
+  // O repositório operacional pode ler a procedência, mas suas escritas não podem gravá-la.
   const operation = readFileSync("src/modules/impound/impound.presentation-prisma.repository.ts", "utf8");
-  assert.doesNotMatch(operation, /legacy_source_key|legacy_payload_hash|LEGACY_IMPORT|\borigin\b/);
+  const writes = operation.split("\n  }").filter(method =>
+    /impoundPresentation\.(?:create|update)|(?:INSERT INTO|UPDATE) impound_presentations/.test(method));
+  assert.ok(writes.length > 0);
+  for (const write of writes) {
+    assert.doesNotMatch(write, /legacy_(?:source_key|payload_hash|notice_version_id|closure_version_id)|LEGACY_IMPORT|\borigin\b/);
+  }
 });
 
 test("M05-08a T-E14-02: baixa exige comprovante da obrigação e o histórico T-A09 o recupera", async () => {

@@ -43,6 +43,7 @@ export type InspectionReviewFacts = {
   readonly hasRemovalDocument: boolean;
   readonly yardName?: string;
   readonly vehicleTypeName?: string;
+  readonly vehicleInspectionType?: string;
 };
 
 export type InspectionState = "missing" | "pending" | "complete";
@@ -85,7 +86,7 @@ export function buildInspectionReviewRow(process: ImpoundProcess, facts: Inspect
   const photos = facts?.photos ?? [];
   const entry = photos.filter((photo) => photo.stage === "ENTRY");
   const exit = photos.filter((photo) => photo.stage === "EXIT");
-  const requiredSets = resolveRequiredPhotoSets(facts?.profileRequiredSets ?? null);
+  const requiredSets = resolveRequiredPhotoSets(facts?.profileRequiredSets ?? null, facts?.vehicleInspectionType);
   const storedSets = [...new Set(entry.map((photo) => photo.position.toUpperCase()))];
   const stored = new Set(storedSets);
   const presentSets = requiredSets.filter((code) => stored.has(code));

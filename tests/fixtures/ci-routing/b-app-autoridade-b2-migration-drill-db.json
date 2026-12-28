@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-app-autoridade-b2-migration-drill-db.test.ts",
+  "destination": "postgres",
+  "reason": "Ensaio por prefixo, preenchimento e unicidade da referência de foto."
+}

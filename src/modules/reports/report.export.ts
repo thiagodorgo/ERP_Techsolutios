@@ -45,16 +45,45 @@ export function csvCell(value: string): string {
 }
 function isoDate(value: Date): string { return value.toISOString().slice(0, 10); }
 
-export function buildXlsx(headers: readonly string[], rows: readonly (readonly string[])[]): Buffer {
-  const sheetRows = [headers, ...rows].map((row, index) => `<row r="${index + 1}">${row.map((cell, column) => `<c r="${columnName(column)}${index + 1}" t="inlineStr"><is><t>${escapeReportMarkup(safeTextCell(cell))}</t></is></c>`).join("")}</row>`).join("");
+export type XlsxCell = string | { readonly decimal: string };
+
+interface XlsxLayout {
+  readonly merges: readonly string[];
+}
+
+export function buildXlsx(headers: readonly string[], rows: readonly (readonly string[])[]): Buffer;
+export function buildXlsx(headers: readonly string[], rows: readonly (readonly XlsxCell[])[], layout: XlsxLayout): Buffer;
+export function buildXlsx(headers: readonly string[], rows: readonly (readonly XlsxCell[])[], layout?: XlsxLayout): Buffer {
+  const sheetRows = [headers, ...rows].map((row, index) => {
+    const line = index + 1;
+    const cells = row.map((cell, column) => {
+      const text = xlsxCellText(cell);
+      const space = layout && /^\s|\s$/.test(text) ? ' xml:space="preserve"' : "";
+      const value = layout ? text.replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\uD800-\uDFFF\uFFFE\uFFFF]/gu, "") : text;
+      return `<c r="${columnName(column)}${line}" t="inlineStr"><is><t${space}>${escapeReportMarkup(value)}</t></is></c>`;
+    }).join("");
+    return `<row r="${line}">${cells}</row>`;
+  }).join("");
+  const merges = layout?.merges ?? [];
+  const mergeCells = merges.map((ref) => {
+    if (!/^[A-Z]+[1-9]\d*:[A-Z]+[1-9]\d*$/.test(ref)) throw new Error("invalid_xlsx_merge");
+    return `<mergeCell ref="${ref}"/>`;
+  }).join("");
+  const sheetMerges = mergeCells ? `<mergeCells count="${merges.length}">${mergeCells}</mergeCells>` : "";
   const files: Record<string, string> = {
     "[Content_Types].xml": `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>`,
     "_rels/.rels": `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>`,
     "xl/workbook.xml": `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Relatório" sheetId="1" r:id="rId1"/></sheets></workbook>`,
     "xl/_rels/workbook.xml.rels": `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>`,
-    "xl/worksheets/sheet1.xml": `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>${sheetRows}</sheetData></worksheet>`,
+    "xl/worksheets/sheet1.xml": `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>${sheetRows}</sheetData>${sheetMerges}</worksheet>`,
   };
   return zipStored(files);
+}
+
+function xlsxCellText(cell: XlsxCell): string {
+  if (typeof cell === "string") return safeTextCell(cell);
+  if (!/^-?\d+(?:,\d+)?$/.test(cell.decimal)) throw new Error("invalid_xlsx_decimal");
+  return cell.decimal;
 }
 
 export function zipStored(files: Record<string, string>): Buffer {

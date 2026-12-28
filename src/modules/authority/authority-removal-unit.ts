@@ -6,6 +6,7 @@ import { readEffectiveReachInTx } from "../core-saas/access-scope/effective-reac
 import type { EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
 import { originateSystemRemovalWorkOrder } from "../work-orders/work-order.repository.js";
 import type { SystemRemovalWorkOrderInput } from "../work-orders/work-order.types.js";
+import { lockRemovalAlarmCreation } from "./authority-removal-queue-alarm.js";
 import { resolveCallYardCandidatesInTx } from "./authority-removal-queue.service.js";
 import type { CreateAuthorityRemovalInput, JoinedRemovalEntry } from "./authority-removal.types.js";
 import type { RemovalRawInput } from "./authority-removal.validators.js";
@@ -18,6 +19,8 @@ import type { RemovalRawInput } from "./authority-removal.validators.js";
 
 export type LockedRemoval = {
   readonly id: string;
+  readonly photoTargetRef: string;
+  readonly ownAction: string | null;
   readonly credentialId: string;
   readonly status: string;
   readonly plate: string | null;
@@ -59,6 +62,7 @@ export type ActiveRemovalCandidate = {
 export type KnownRemovalSubmission = {
   readonly id: string;
   readonly principalId: string;
+  readonly photoTargetRef: string;
   readonly status: string;
   readonly workOrderId: string | null;
   readonly workOrderStatus: string | null;
@@ -83,6 +87,7 @@ export type RemovalTriageColumns = {
 };
 
 export type NewRemoval = Omit<CreateAuthorityRemovalInput, "tenantId" | "yardId"> & {
+  readonly photoTargetRef: string;
   readonly yardId: string | null;
   readonly mergedIntoId: string | null;
   readonly sourceActionId?: string;
@@ -104,6 +109,7 @@ export interface RemovalUnit {
   isRemovalService(serviceCatalogId: string): Promise<boolean>;
   insert(input: NewRemoval): Promise<string>;
   appendEntries(id: string, entries: readonly JoinedRemovalEntry[]): Promise<void>;
+  pinLegacyPhotoTarget(entry: JoinedRemovalEntry, rows: readonly LockedRemoval[]): Promise<string>;
   saveTriage(id: string, userId: string, columns: RemovalTriageColumns, clearNewInfo: boolean): Promise<void>;
   originateWorkOrder(input: Omit<SystemRemovalWorkOrderInput, "tenantId">): Promise<string>;
   markReceived(id: string, userId: string, workOrderId: string): Promise<Date>;
@@ -140,7 +146,9 @@ export async function runRemovalUnit<T>(
             AND (id = ANY(${[...ids]}::uuid[]) OR merged_into_id = ANY(${[...pointingTo]}::uuid[]))
           ORDER BY id FOR UPDATE`; // TRI:m-04
         return tx.$queryRaw<LockedRemoval[]>`
-          SELECT r.id, r.credential_id AS "credentialId", r.status, r.plate, r.owner_name AS "ownerName",
+          SELECT r.id, r.photo_target_ref AS "photoTargetRef",
+                 COALESCE(r.client_action_id, r.raw_input->>'clientActionId') AS "ownAction",
+                 r.credential_id AS "credentialId", r.status, r.plate, r.owner_name AS "ownerName",
                  COALESCE(r.vehicle_model, r.vehicle_detail->>'model') AS "vehicleModel", r.vehicle_color AS "vehicleColor",
                  r.address, r.location_note AS "locationNote", r.city, r.state,
                  r.latitude::float8 AS latitude, r.longitude::float8 AS longitude,
@@ -152,7 +160,7 @@ export async function runRemovalUnit<T>(
           FROM authority_removal_requests r
           LEFT JOIN work_orders o ON o.tenant_id = r.tenant_id AND o.id = r.work_order_id
           WHERE r.tenant_id = ${tenantId}::uuid AND r.id = ANY(${locked.map((row) => row.id)}::uuid[])
-          ORDER BY r.id`;
+          ORDER BY (r.merged_into_id IS NULL), r.requested_at, r.id`;
       },
       async idsPointingTo(id) {
         const rows = await tx.$queryRaw<Array<{ id: string }>>`
@@ -174,7 +182,7 @@ export async function runRemovalUnit<T>(
       async findByClientAction(credentialId, clientActionId) {
         const probe = JSON.stringify([{ credentialId, clientActionId }]);
         return tx.$queryRaw<KnownRemovalSubmission[]>`
-          SELECT r.id, p.id AS "principalId", p.status, p.work_order_id AS "workOrderId", o.status AS "workOrderStatus",
+          SELECT r.id, r.photo_target_ref AS "photoTargetRef", p.id AS "principalId", p.status, p.work_order_id AS "workOrderId", o.status AS "workOrderStatus",
                  r.raw_input->>'hash' AS "ownHash", COALESCE(r.client_action_id, r.raw_input->>'clientActionId') AS "ownAction",
                  r.joined_entries AS entries, r.credential_id = ${credentialId}::uuid AS own
           FROM authority_removal_requests r
@@ -228,20 +236,21 @@ export async function runRemovalUnit<T>(
       },
       async insert(input) {
         const raw = input.rawInput ? JSON.stringify({ ...input.rawInput, clientActionId: input.sourceActionId ?? input.clientActionId ?? null }) : null;
+        await lockRemovalAlarmCreation(tx, tenantId, "shared");
         const rows = await tx.$queryRaw<Array<{ id: string }>>`
           INSERT INTO authority_removal_requests
             (tenant_id, credential_id, plate, owner_name, vehicle_model, vehicle_color, service_catalog_id, raw_input,
-             client_action_id, merged_into_id, legal_basis, location_note, address, latitude, longitude, tow_type,
-             occurrence_type, city, state, vehicle_quantity, vehicle_detail, authority_unit_id, yard_id, status, session_ref, requested_at)
+             client_action_id, merged_into_id, photo_target_ref, legal_basis, location_note, address, latitude, longitude, tow_type,
+             occurrence_type, city, state, vehicle_quantity, vehicle_detail, authority_unit_id, yard_id, status, session_ref, requested_at, created_at)
           VALUES (
             ${tenantId}::uuid, ${input.credentialId}::uuid, ${input.plate ?? null}, ${input.ownerName ?? null},
             ${input.vehicleModel ?? null}, ${input.vehicleColor ?? null}, ${input.removalServiceCatalogId}::uuid, ${raw}::jsonb,
-            ${input.clientActionId ?? null}, ${input.mergedIntoId}::uuid, ${input.legalBasis ?? null}, ${input.locationNote ?? null},
+            ${input.clientActionId ?? null}, ${input.mergedIntoId}::uuid, ${input.photoTargetRef}::uuid, ${input.legalBasis ?? null}, ${input.locationNote ?? null},
             ${input.address ?? null}, ${input.latitude ?? null}::numeric(10,7), ${input.longitude ?? null}::numeric(10,7),
             ${input.towType ?? null}, ${input.occurrenceType ?? null}, ${input.city ?? null}, ${input.state ?? null},
             ${input.vehicleQuantity ?? null}, ${input.vehicleDetail ? JSON.stringify(input.vehicleDetail) : null}::jsonb,
             ${input.authorityUnitId ?? null}::uuid, ${input.yardId /* CHAMADO-PATIO:grava */}::uuid,
-            ${input.mergedIntoId ? "CANCELLED" : "OPEN"}, ${input.sessionRef ?? null}, ${input.requestedAt})
+            ${input.mergedIntoId ? "CANCELLED" : "OPEN"}, ${input.sessionRef ?? null}, ${input.requestedAt}, clock_timestamp())
           RETURNING id`;
         return rows[0].id;
       },
@@ -251,6 +260,37 @@ export async function runRemovalUnit<T>(
           SET joined_entries = joined_entries || ${JSON.stringify(entries)}::jsonb, new_info_at = clock_timestamp(),
               updated_at = GREATEST(clock_timestamp(), updated_at + interval '1 millisecond')
           WHERE tenant_id = ${tenantId}::uuid AND id = ${id}::uuid`;
+      },
+      async pinLegacyPhotoTarget(entry, rows) {
+        const copies = rows.flatMap((row) => {
+          const copy = row.joinedEntries.find((item) => item.id === entry.id && item.credentialId === entry.credentialId);
+          return copy ? [{ row, copy }] : [];
+        });
+        const recorded = copies.find(({ copy }) => copy.photoTargetRef)?.copy.photoTargetRef;
+        const author = rows.find((row) => row.credentialId === entry.credentialId && (
+          row.id === entry.id ||
+          (row.ownAction === entry.clientActionId && (row.rawInput?.hash ?? "") === entry.hash)
+        ));
+        // The locked rows are ordered by merged status, requested_at and id.
+        const original = author ?? copies.find(({ row }) => row.credentialId === entry.credentialId)?.row;
+        const photoTargetRef = recorded ?? original?.photoTargetRef;
+        if (!photoTargetRef) throw new Error("Missing author row for a legacy removal entry.");
+
+        const missing = copies.filter(({ copy }) => !copy.photoTargetRef).map(({ row }) => row.id);
+        if (missing.length > 0) {
+          await tx.$executeRaw`
+            UPDATE authority_removal_requests r
+            SET joined_entries = (
+              SELECT jsonb_agg(
+                CASE WHEN item->>'id' = ${entry.id} AND item->>'credentialId' = ${entry.credentialId}
+                       AND item->>'photoTargetRef' IS NULL
+                  THEN item || jsonb_build_object('photoTargetRef', ${photoTargetRef}::text)
+                  ELSE item END ORDER BY position)
+              FROM jsonb_array_elements(r.joined_entries) WITH ORDINALITY AS e(item, position)
+            )
+            WHERE r.tenant_id = ${tenantId}::uuid AND r.id = ANY(${missing}::uuid[])`;
+        }
+        return photoTargetRef;
       },
       async saveTriage(id, userId, columns, clearNewInfo) {
         await tx.$executeRaw`

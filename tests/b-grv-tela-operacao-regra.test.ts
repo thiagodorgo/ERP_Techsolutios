@@ -358,6 +358,7 @@ test("T-TOP-04 nome literal não casa com parâmetro e nenhuma rota fica solta",
   const esperado: Record<string, string> = {
     "GET /api/v1/approvals/pending": "operations.approvals",
     "GET /api/v1/financial-titles/next-document": "finance.payables,finance.receivables",
+    "GET /api/v1/fuel-logs/summary": "fleet.fuel",
     "GET /api/v1/impound-processes/auction-funnel": "patios.auctions",
     "GET /api/v1/impound-processes/branch-options": "patios.processes",
     "GET /api/v1/impound-processes/entry-charge-preview": "patios.processes",

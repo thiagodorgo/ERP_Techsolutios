@@ -10,7 +10,7 @@ import { exportFinancialYardStampBatch } from "./financial-yard-stamp.export.js"
 import { createDefaultFinancialYardStampService } from "./financial-yard-stamp.service.js";
 import { FinancialYardStampError } from "./financial-yard-stamp.types.js";
 
-// As 6 rotas do carimbo. `financial_titles:update` E `financial_entries:update` — os dois (o bloco grava nos dois
+// Rotas do carimbo. `financial_titles:update` E `financial_entries:update` — os dois (o bloco grava nos dois
 // agregados); o alcance de organização inteira é cobrado no serviço (403 organization_scope_required).
 const TITLES_UPDATE = "financial_titles:update" as const;
 const ENTRIES_UPDATE = "financial_entries:update" as const;
@@ -28,6 +28,7 @@ export function createFinancialYardStampRouter(
   const route = (handler: ControllerHandler) => handle(handler);
 
   router.get("/financial-yard-stamps/pending", requirePermission(TITLES_UPDATE), requirePermission(ENTRIES_UPDATE), route((request) => controller.pending(request)));
+  router.get("/financial-yard-stamps/batches", requirePermission(TITLES_UPDATE), requirePermission(ENTRIES_UPDATE), route((request) => controller.list(request)));
   router.post("/financial-yard-stamps/batches", requirePermission(TITLES_UPDATE), requirePermission(ENTRIES_UPDATE), route((request) => controller.create(request)));
   router.get("/financial-yard-stamps/batches/:batchId", requirePermission(TITLES_UPDATE), requirePermission(ENTRIES_UPDATE), route(async (request) => {
     const result = await controller.get(request);

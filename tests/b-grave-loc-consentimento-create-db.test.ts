@@ -203,7 +203,7 @@ if (!connectionString) {
     const created = await requestJson(h.baseUrl, ROUTE, {
       method: "POST",
       headers: tech.headers,
-      body: { user_id: techId },
+      body: { user_id: techId, full_name: "Pessoa Operadora", phone: "11999990000" },
     });
     assert.equal(created.status, 201, JSON.stringify(created.body));
     const data = created.body.data as Record<string, unknown>;

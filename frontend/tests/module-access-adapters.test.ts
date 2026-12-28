@@ -140,7 +140,12 @@ test("MODULE_NAV — cada módulo tem ao menos 1 NavItem com path", async () => 
 
 test("buildSidebarNav não duplica itens já presentes no menu do papel", async () => {
   const { buildSidebarNav, MODULE_NAV } = await import("../src/layouts/appSidebarNav");
-  const nav = buildSidebarNav(["Financeiro"], new Set(), null, ["financeiro"]);
+  const stockPath = "/relatorios/estoque";
+  const nav = buildSidebarNav(["Financeiro"], new Set(), null, ["financeiro"], {
+    backendRoles: ["finance"],
+    permissions: ["reports:read", "reports:money:read", "screen:reports.stock"],
+    menu: { items: [{ path: stockPath }], governedPaths: [stockPath], enabledModules: ["finance"] },
+  });
   const paths = nav.flatMap((group) => group.items.map((item) => item.path));
 
   for (const item of MODULE_NAV.financeiro) {

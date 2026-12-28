@@ -23,6 +23,7 @@ import {
 } from "../src/modules/legacy-import/importers/m08.js";
 import {
   applyLegacyM08People,
+  LEGACY_M08_SLICE_SIZE,
   type M08ProjectionTarget,
   type M08ProjectionTargetTx,
 } from "../src/modules/legacy-import/importers/m08.import.js";
@@ -133,6 +134,70 @@ test("T-48 M08 recusa motivo sem classe antes do primeiro hold", async () => {
     Object.defineProperty(reasons, key, descriptor);
   }
   assert.equal(actions.includes("hold"), false);
+});
+
+test("T-48 M08 confirma pendencias na fatia da ficha e retoma apos interrupcao", async () => {
+  const size = LEGACY_M08_SLICE_SIZE;
+  const blank = Object.fromEntries(csvColumns("veiculos").map((column) => [column, ""]));
+  const rows = Array.from({ length: size + 1 }, (_, index) => ({
+    ...blank, ve_id: String(index + 1), ve_empresa: "EMP1", ve_data_saida: index < size - 1 ? "2020-01-02" : "",
+    ve_prop_nome: "", ve_prop_cpfcnpj: "52998224725", ve_tem_procurador: index < size - 1 ? "N" : "S",
+  }));
+  const edgeKey = String(size);
+  const nextKey = String(size + 1);
+  const issueKey = (key: string) => legacyIssueKeyRef(SOURCE_SYSTEM, "veiculos", key);
+  type Issue = Parameters<M08ProjectionTargetTx["hold"]>[0];
+  const archives = new Set<string>();
+  const issues = new Map<string, Issue>();
+  const committed: { archives: string[]; issues: Issue[] }[] = [];
+  let interrupted = false;
+  const actions: string[] = [];
+  const base = recordingTarget(actions);
+  const target: M08ProjectionTarget = {
+    ...base,
+    checkpointManagedByRunner: true,
+    runTable: (table, context, work) => base.runTable(table, context, async (tx) => {
+      const slice: (typeof committed)[number] = { archives: [], issues: [] };
+      const value = await work({
+        ...tx,
+        async archive(record) { slice.archives.push(record.sourceKey); },
+        async hold(issue) {
+          slice.issues.push(issue);
+          if (!interrupted && issue.sourceKeyRef === issueKey(nextKey)) {
+            interrupted = true;
+            throw new Error("interrupcao_na_segunda_fatia");
+          }
+        },
+      });
+      for (const key of slice.archives) archives.add(key);
+      for (const issue of slice.issues) issues.set(issue.sourceKeyRef + ":" + issue.issueCode, issue);
+      committed.push(slice);
+      return value;
+    }),
+  };
+  const input = {
+    sourceSystem: SOURCE_SYSTEM, importBatchId: "batch-fatias", inventory: inventoryRows(),
+    sourceOrganizationMap: { EMP1: "branch-1" }, rows: { veiculos: rows }, target, mode: "primary-pass",
+  } as const;
+  const reasonsFor = (key: string) => [
+    { sourceKeyRef: issueKey(key), issueCode: "PROCURADOR_SEM_DADOS", severity: "review", reason: "procurador_sem_dados_no_legado (ve_proc_nome)" },
+    { sourceKeyRef: issueKey(key), issueCode: "PESSOA_SEM_NOME", severity: "review", reason: "pessoa_sem_nome_no_legado (ve_prop_nome)" },
+  ].map((issue) => ({ sourceTable: "veiculos", ...issue }));
+
+  await assert.rejects(applyLegacyM08People(input), { message: "interrupcao_na_segunda_fatia" });
+  const firstSliceKeys = rows.slice(0, size).map(({ ve_id }) => ve_id);
+  assert.deepEqual(committed, [{ archives: firstSliceKeys, issues: reasonsFor(edgeKey) }]);
+  assert.deepEqual([...archives], firstSliceKeys);
+  assert.deepEqual([...issues.values()], reasonsFor(edgeKey));
+
+  const result = await applyLegacyM08People(input);
+  assert.deepEqual([...archives], [...firstSliceKeys, nextKey]);
+  assert.deepEqual([...issues.values()], [...reasonsFor(edgeKey), ...reasonsFor(nextKey)]);
+  assert.deepEqual(committed.at(-1), { archives: [nextKey], issues: reasonsFor(nextKey) });
+  assert.deepEqual(result.counters, { total: size + 1, written: size + 1, held: 0, skipped: 0 });
+  assert.deepEqual(result.reconciliation, { rowsRead: size + 1, accounted: size + 1, closed: true });
+  assert.equal(result.held, 4);
+  assert.equal(actions.includes("checkpoint"), false);
 });
 
 test("T-46 M08 recusa de-para que aponta para filial inexistente antes de escrever", async () => {
@@ -262,7 +327,7 @@ test("T-F2-ARQ-COMPLETO acervo inteiro das 14 tabelas na ordem do CSV com payloa
     }
   }
   const executor = readFileSync(new URL("../src/modules/legacy-import/importers/m08.import.ts", import.meta.url), "utf8");
-  assert.match(executor, /const archivePlan = compileLegacyM08ArchivePlan\(table as/);
+  assert.match(executor, /const archivePlan = ARCHIVED\.has\(table\) && !STRUCTURE_ONLY\.has\(table\)\s+\? compileLegacyM08ArchivePlan\(table as/);
 });
 
 test("T-F2-ANEXO treze valores originais ficam no acervo sem vazamento (puro)", () => {
@@ -454,7 +519,7 @@ test("T-I16 tabela sem linhas conta so estrutura", async () => {
   assert.equal(result.held, 0);
   assert.deepEqual(actions, []);
   const source = readFileSync(new URL("../src/modules/legacy-import/importers/m08.import.ts", import.meta.url), "utf8");
-  assert.equal(source.match(/const archivePlan = compileLegacyM08ArchivePlan\(/g)?.length, 1, "M31: plano do acervo completo obrigatorio");
+  assert.equal(source.match(/const archivePlan = ARCHIVED\.has\(table\) && !STRUCTURE_ONLY\.has\(table\)\s+\? compileLegacyM08ArchivePlan\(table as/g)?.length, 1, "M31: plano do acervo completo obrigatorio");
 });
 
 test("T-I15 catorze contas ficam em espera sem banco", async () => {

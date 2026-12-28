@@ -120,7 +120,8 @@ export class AuctionLotDispatchService {
       throw new AuctionError(404, "AUCTION_EVENT_NOT_FOUND", "event_not_found", "Auction event was not found.");
     }
 
-    return this.repository.listDispatches(actor.tenantId, id, scope);
+    const now = this.sendOptions.now?.() ?? new Date();
+    return this.repository.listDispatches(actor.tenantId, id, scope, now);
   }
 
   async send(actor: DispatchActor, eventId: string, dispatchId: string, body: Record<string, unknown> = {}, resend = false): Promise<{
@@ -173,7 +174,9 @@ export class AuctionLotDispatchService {
           409,
           "LOT_DISPATCH_PACKAGE_OUTDATED",
           "lot_dispatch_package_outdated",
-          "Prepare um novo pacote com os veículos que restaram antes de reenviar.",
+          resend
+            ? "Prepare um novo pacote com os veículos que restaram antes de reenviar."
+            : "Prepare um novo pacote com os veículos que restaram antes de enviar.",
         );
       }
       throw error;

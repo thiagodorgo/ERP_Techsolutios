@@ -51,6 +51,12 @@ export function sumAllocationCents(allocations: readonly CascadeAllocation[], ow
   return allocations.reduce((acc, allocation) => acc + allocation.amountCents, 0) + ownerBalanceCents;
 }
 
+export function assertInternalConduct(round: { readonly roundNumber: number } | { readonly conduct: string } | undefined): void {
+  if (round && "conduct" in round && round.conduct === "AUCTIONEER") {
+    throw new AuctionSettlementError(409, "SETTLEMENT_GUARD_FAILED", "auction_conduct_external", "The auctioneer handles distribution for this round.");
+  }
+}
+
 // Payload canônico do CustodyEvent AUCTION_SETTLEMENT (I2). §allowlist §2.8 ESTRITA: { event, soldRound, hammer
 // (STRING), breakdown:[{kind, amount(STRING)}], ownerBalance(STRING) } — ZERO PII/tenant_id/reference bruta. Dinheiro
 // como string (canonicalJson exige money string); soldRound inteiro. breakdown ORDENADO (ordem §6º) p/ determinismo.

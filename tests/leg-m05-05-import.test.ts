@@ -17,6 +17,8 @@ import { FINANCIAL_LEGACY_SOURCES, parseLegacyArchiveFilters } from "../src/modu
 import { LEGACY_FINANCIAL_SOURCES, LEGACY_SCREEN_SOURCES } from "../frontend/src/modules/legacy-archive/legacy-archive.types.js";
 import { legacyHoldIssueLabel } from "../frontend/src/modules/legacy-archive/legacy-archive.labels.js";
 import { reconcileLegacySnapshot } from "../src/modules/legacy-import/reconciliation.engine.js";
+import { InMemoryLegacyReconciliationRepository } from "../src/modules/legacy-import/reconciliation.repository.js";
+import { LegacyReconciliationService } from "../src/modules/legacy-import/reconciliation.service.js";
 import { InMemoryPayoutRepository } from "../src/modules/payouts/payout.repository.js";
 import { PayoutService } from "../src/modules/payouts/payout.service.js";
 import { syntheticReconciliationSnapshot } from "./legacy-reconcile-test-support.js";
@@ -178,6 +180,50 @@ test("B-LEG-M05-05 T-09: diferença de uma linha bloqueia fecho; manifesto corre
   assert.equal(patios.missingCount, 1);
   assert.equal(blocked.status, "blocked");
 });
+
+test("B-LEG-M05-05 T-09: resumo divergente bloqueia a conferência publicada em qualquer versão", async () => {
+  const tenantId = randomUUID();
+  const snapshot = syntheticReconciliationSnapshot();
+  const summaries = new Map<string, unknown>();
+  const repository = new InMemoryLegacyReconciliationRepository();
+  const service = new LegacyReconciliationService({
+    list: repository.list.bind(repository),
+    save: repository.save.bind(repository),
+    payoutSummary: async (_tenantId, batchId) => summaries.get(batchId),
+  }, { listByUserForTenant: async () => [{ scope_type: "ORGANIZATION" }] });
+  const actor = { tenantId, userId: randomUUID(), roles: [], explicitPermissions: true,
+    permissions: ["legacy_import:read", "legacy_import:read_reconciliation"] as const };
+  const original = await service.generate(tenantId, null, snapshot);
+  const geography = await service.generate(tenantId, null, { ...snapshot, geography: [] });
+  const blockedSnapshot = { ...snapshot, batchId: randomUUID(), media: [{ ...snapshot.media[0]!, objectPresent: false }] };
+  await service.generate(tenantId, null, blockedSnapshot);
+
+  const versions = [undefined, original.version, geography.version];
+  for (const version of versions) {
+    const report = await service.get(actor, snapshot.batchId, version);
+    assert.equal(report.status, "ready", `lote anterior sem resumo, versão ${version}`);
+    assert.equal(Object.hasOwn(report, "m05PayoutSummary"), false);
+  }
+  const summary = { version: 1, rowsRead: 8, rowsArchived: 8, draftsCreated: 3,
+    issuesByCode: { M05_E01: 1, M05_E02: 2, M05_E03: 3, M05_E04: 4, M05_E05: 5, M05_E06: 6 } };
+  summaries.set(blockedSnapshot.batchId, summary);
+  assert.equal((await service.get(actor, blockedSnapshot.batchId)).status, "blocked", "a mídia segue bloqueando");
+  summaries.set(snapshot.batchId, { ...summary, version: 2, rowsArchived: 7 });
+  const invalid = await service.get(actor, snapshot.batchId);
+  assert.equal(invalid.status, "ready");
+  assert.equal(Object.hasOwn(invalid, "m05PayoutSummary"), false);
+
+  for (const rowsArchived of [8, 7, 9]) {
+    const expected = { ...summary, rowsArchived };
+    summaries.set(snapshot.batchId, expected);
+    for (const version of versions) {
+      const report = await service.get(actor, snapshot.batchId, version);
+      assert.deepEqual(report.m05PayoutSummary, expected);
+      assert.equal(report.status, rowsArchived === 8 ? "ready" : "blocked", `8 lidas, ${rowsArchived} arquivadas, versão ${version}`);
+    }
+  }
+});
+
 function m05Row(source: typeof SOURCES[number], key: string, overrides: Record<string, unknown> = {}): Record<string, unknown> {
   const schema = LEGACY_ARCHIVE_PAYLOAD_SCHEMAS[source];
   return {
@@ -359,21 +405,26 @@ test("B-LEG-M05-05 T-22: sem perfil, dois recebedores soltos não viram DRAFT; r
 });
 
 
-test("T-REP-RESUMO-REPLAY: finalização conserva resumo e outras chaves", async () => {
+test("B-LEG-M05-05 T-09 / T-REP-RESUMO-REPLAY: resumo íntegro fecha, uma linha a menos impede finalização", async () => {
   const tenantId = randomUUID();
   const batchId = randomUUID();
-  const summary = { version: 1, rowsRead: 1, rowsArchived: 1, draftsCreated: 0,
-    issuesByCode: { M05_E01: 0, M05_E02: 0, M05_E03: 0, M05_E04: 1, M05_E05: 0, M05_E06: 0 } };
+  const summary = { version: 1, rowsRead: 8, rowsArchived: 8, draftsCreated: 3,
+    issuesByCode: { M05_E01: 0, M05_E02: 2, M05_E03: 0, M05_E04: 1, M05_E05: 0, M05_E06: 0 } };
+  let projectedSummary = summary;
+  let finishes = 0;
   let batch: { id: string; source_organization_map_version: null; checkpoint: Record<string, unknown>;
     rows_read: bigint; rows_written: bigint; rows_held: bigint; rows_skipped_structure_only: bigint } = {
     id: batchId, source_organization_map_version: null, checkpoint: { nextTableIndex: 27, marker: 42 },
     rows_read: 0n, rows_written: 0n, rows_held: 0n, rows_skipped_structure_only: 0n };
   const repository = {
     findBatch: async () => ({ ...batch }),
-    projectM05Archive: async () => { batch = { ...batch, checkpoint: { ...batch.checkpoint, m05PayoutSummary: summary } }; },
+    projectM05Archive: async () => { batch = { ...batch, checkpoint: { ...batch.checkpoint, m05PayoutSummary: projectedSummary } }; },
     countOpenBlockingIssues: async () => 0,
-    resumeBatch: async (_tenant: string, _batch: string, input: { checkpoint: typeof batch.checkpoint }) => {
-      batch = { ...batch, checkpoint: input.checkpoint }; return batch;
+    resumeBatch: async (_tenant: string, _batch: string, input: { checkpoint: typeof batch.checkpoint; state: string }) => {
+      assert.equal(input.state, "done");
+      finishes += 1;
+      batch = { ...batch, checkpoint: input.checkpoint };
+      return batch;
     },
   } as unknown as LegacyImportRepository;
   const tables = Array.from({ length: 27 }, (_, i) => ({ name: `table_${i}`, keyColumns: ["id"], rows: [] }));
@@ -388,4 +439,11 @@ test("T-REP-RESUMO-REPLAY: finalização conserva resumo e outras chaves", async
   assert.deepEqual(finished.checkpoint, { nextTableIndex: 27, marker: 42, m05PayoutSummary: summary, complete: true });
   const replay = await runner.run(input);
   assert.deepEqual(replay.checkpoint, finished.checkpoint);
+  assert.equal(finishes, 2);
+
+  projectedSummary = { ...summary, rowsArchived: 7 };
+  batch = { ...batch, checkpoint: { nextTableIndex: 27, marker: 42 } };
+  await assert.rejects(runner.run(input), /legacy_m05_archive_count_mismatch/);
+  assert.equal(finishes, 2);
+  assert.deepEqual(batch.checkpoint, { nextTableIndex: 27, marker: 42, m05PayoutSummary: projectedSummary });
 });

@@ -322,6 +322,7 @@ export type IntakeState = {
   readonly inspection?: IntakeInspection;
   readonly storedSets: readonly string[];
   readonly profileRequiredSets: readonly string[] | null;
+  readonly vehicleInspectionType?: string;
 };
 
 // ── B-LEG-M02-10b — versões da vistoria de recepção ─────────────────────────────────────────────────────────

@@ -1,6 +1,7 @@
 import { FINANCIAL_ENTRY_PAYMENT_METHODS } from "../financial-entries/financial-entry.types.js";
 import { deriveCompetencia, roundMoney } from "../financial-titles/index.js";
-import type { CashFlowPoint, DirectionSummary, FinancialSummary, PaymentMethodSettlement, RecentTitle } from "./financial-summary.types.js";
+import { FINANCIAL_TITLE_SOURCE_TYPES, type FinancialTitleSourceType } from "../financial-titles/financial-title.types.js";
+import type { CashFlowPoint, DirectionSummary, FinancialSummary, FleetSummary, PaymentMethodSettlement, RecentTitle } from "./financial-summary.types.js";
 import { CASH_FLOW_MONTHS, RECENT_TITLES_LIMIT } from "./financial-summary.types.js";
 
 // B-LEG-M13-08 (08a) — rótulo técnico do bucket de meios fora do allowlist (dado legado); a UI o mostra como "Outro"
@@ -18,6 +19,8 @@ export type TitleRow = {
   readonly dueDate: Date;
   readonly partyName?: string;
   readonly createdAt: Date;
+  readonly sourceType?: string | null;
+  readonly competencia?: string;
 };
 // B-LEG-M13-08 (08a) — `paymentMethod` é OPCIONAL: projeção antiga sem o campo cai em "Outro" (nunca quebra o resumo).
 export type EntryRow = { readonly direction: string; readonly amount: number; readonly competencia: string; readonly paymentMethod?: string; readonly drawerSupply?: boolean };
@@ -59,6 +62,30 @@ function summarizeDirection(rows: readonly TitleRow[], now: number): DirectionSu
     overdueCount,
     inDisputeCount,
   };
+}
+
+function summarizeFleet(rows: readonly TitleRow[], competencia: string): FleetSummary {
+  const sources = new Map<string, { sourceType: FinancialTitleSourceType; monthCents: number; openCents: number }>(
+    FINANCIAL_TITLE_SOURCE_TYPES.map((sourceType) => [sourceType, { sourceType, monthCents: 0, openCents: 0 }]),
+  );
+  for (const row of rows) {
+    if (row.status === "cancelled") continue; // frota
+    if (row.sourceType == null) continue;
+    const source = sources.get(row.sourceType);
+    if (source === undefined) continue;
+    const amountCents = Math.round(row.amount * 100);
+    if (row.competencia === competencia) source.monthCents += amountCents;
+    if (isOpen(row.status)) source.openCents += amountCents - Math.round(row.paidAmount * 100);
+  }
+
+  let monthCents = 0;
+  let openCents = 0;
+  const bySource = Array.from(sources.values(), (source) => {
+    monthCents += source.monthCents;
+    openCents += source.openCents;
+    return { sourceType: source.sourceType, monthAmount: source.monthCents / 100, openAmount: source.openCents / 100 };
+  });
+  return { competencia, monthAmount: monthCents / 100, openAmount: openCents / 100, bySource };
 }
 
 // Aberto (não liquidado) primeiro, depois o mais RECENTE (createdAt desc), desempate por id — determinístico.
@@ -201,6 +228,7 @@ export function computeFinancialSummary(input: {
   return {
     receivable,
     payable,
+    fleet: summarizeFleet(input.titles, competencia),
     settledThisMonth: { competencia, inflow: roundMoney(monthInflow), outflow: roundMoney(monthOutflow) },
     // `consolidated: false` quem acrescenta é o repositório, que sabe se alguma conta ficou de fora do caixa
     // (B-SEG-FINANCEIRO-PATIO, §4.4-2): esta função só enxerga as contas JÁ filtradas.

@@ -60,6 +60,8 @@ function adaptEntry(input: unknown): FinancialEntry | null {
     id,
     accountId,
     titleId: str(item, ["titleId", "title_id"]) ?? null,
+    yardId: str(item, ["yardId", "yard_id"]) ?? null,
+    settlementBatchId: str(item, ["settlementBatchId", "settlement_batch_id"]) ?? null,
     direction,
     amount,
     currency: str(item, ["currency"]) ?? "BRL",

@@ -5,7 +5,7 @@
 
 // B-LEG-M01-01b — JUDICIAL_RELEASE_TERM: termo de liberação judicial (status 18 do velho), emitido na saída
 // judicial dedicada. Aditivo ao enum validado na APP (M01-07): não mexe na tabela nem nos tipos existentes.
-export const DOCUMENT_TYPES = ["RELEASE_RECEIPT", "AUCTION_COMMITMENT_TERM", "REPAIR_PRESENTATION_TERM", "JUDICIAL_RELEASE_TERM", "DRIVER_TERM", "REPAIR_SHOP_TERM", "ENTRY_INSPECTION_TERM", "EXIT_INSPECTION_TERM"] as const;
+export const DOCUMENT_TYPES = ["RELEASE_RECEIPT", "AUCTION_COMMITMENT_TERM", "REPAIR_PRESENTATION_TERM", "JUDICIAL_RELEASE_TERM", "DRIVER_TERM", "REPAIR_SHOP_TERM", "TRANSPORT_AUTHORIZATION", "ENTRY_INSPECTION_TERM", "EXIT_INSPECTION_TERM"] as const;
 export type ImpoundDocumentType = (typeof DOCUMENT_TYPES)[number];
 
 // §2.8/allowlist — o payload congelado é um JSONB-objeto e NUNCA carrega chave de segredo/infraestrutura
@@ -61,6 +61,11 @@ export type RepairPresentationDocumentSubject = {
   readonly version?: number;
   readonly dueAt: Date;
   readonly presentedAt?: Date;
+  readonly historicalActs?: readonly {
+    readonly kind: string;
+    readonly occurredAt: string | null;
+    readonly originLabel: string;
+  }[];
 };
 
 // B-LEG-M01-01b — retrato autoritativo do ato judicial para o termo. Derivado do ProcessExit(kind=JUDICIAL) +
@@ -109,6 +114,7 @@ export type DocumentSourceSelectors = {
   readonly documentId?: string;
   // Só para o termo de reapresentação: identifica a obrigação da tela na emissão e no retrato congelado.
   readonly presentationId?: string;
+  readonly partyId?: unknown;
 };
 
 // Registro de impressão do termo, vinculado à versão imutável que prova o conteúdo (§2). Sem tenant_id no DTO;
@@ -162,6 +168,7 @@ export type CreateDocumentActAuditInput = {
 export type IssuedDocumentPrint = {
   readonly document: ImpoundProcessDocument;
   readonly print: ProcessDocumentPrintRecord;
+  readonly qrCode?: string;
 };
 
 // Transação opaca da emissão: snapshot (versão), impressão e log de PII sob o MESMO cliente transacional.
@@ -179,8 +186,8 @@ export interface ImpoundDocumentTransaction {
   assertEntryScope(actor: import("./impound.types.js").ImpoundActorContext, processId: string): Promise<void>;
   findRepairPresentationSubject(tenantId: string, processId: string, presentationId?: string): Promise<RepairPresentationDocumentSubject | undefined>;
   resolveEntryInspection(actor: import("./impound.types.js").ImpoundActorContext, processId: string): Promise<{ version: import("./impound.intake.types.js").IntakeInspectionVersion; issuerDisplayLabel: string; print: Awaited<ReturnType<typeof import("./impound.document-entry-print.js").buildEntryInspectionPrint>> }>;
-  resolveExitDocument(actor: import("./impound.types.js").ImpoundActorContext, processId: string, documentType: VersionedExitDocumentType): Promise<{
-    fields: import("../parties/process-document.types.js").ExitDocumentPayload;
+  resolveExitDocument(actor: import("./impound.types.js").ImpoundActorContext, processId: string, documentType: VersionedExitDocumentType | "TRANSPORT_AUTHORIZATION", partyId?: string): Promise<{
+    fields: import("../parties/process-document.types.js").ExitDocumentPayload | import("../parties/process-document.service.js").TransportAuthorizationPayload;
     sourceVersion: number;
   }>;
   createVersionedDocument(input: CreateImpoundDocumentInput): Promise<ImpoundProcessDocument>;

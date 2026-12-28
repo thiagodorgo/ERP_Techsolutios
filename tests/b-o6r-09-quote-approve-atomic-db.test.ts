@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test, { after } from "node:test";
 
-import { createEphemeralRole } from "./helpers/auth-identity-fixture.js";
+import { createEphemeralRole, withRoleCatalogLock } from "./helpers/auth-identity-fixture.js";
 import {
   assertApplicationNamePropagated,
   buildApplicationName,
@@ -190,7 +190,7 @@ if (!baseConnection) {
       const quote = await c.criarOrcamento(c.catalogoComDestino);
       const chave = `b-o6r-09-corrida-rb-${randomUUID()}`;
       const sequencia = `b_o6r_09_seq_${randomUUID().replace(/-/g, "")}`;
-      await c.admin.$executeRawUnsafe(`CREATE SEQUENCE ${sequencia}`);
+      await withRoleCatalogLock(c.admin, (tx) => tx.$executeRawUnsafe(`CREATE SEQUENCE ${sequencia}`));
       try {
         await c.comTrava(
           "work_order_events",
@@ -210,7 +210,7 @@ if (!baseConnection) {
           `IF nextval('${sequencia}') = 1 THEN RAISE EXCEPTION 'B_O6R_09_Q_1A'; END IF;`,
         );
       } finally {
-        await c.admin.$executeRawUnsafe(`DROP SEQUENCE IF EXISTS ${sequencia}`);
+        await withRoleCatalogLock(c.admin, (tx) => tx.$executeRawUnsafe(`DROP SEQUENCE IF EXISTS ${sequencia}`));
       }
       const [{ n }] = await c.sql("SELECT count(*)::int AS n FROM pg_class WHERE relname = $1", [sequencia]);
       assert.equal(n, 0, "a sequência sobrou no catálogo");

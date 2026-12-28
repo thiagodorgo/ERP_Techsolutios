@@ -65,6 +65,19 @@ abstract final class MobileGates {
   // dart format on
 }
 
+// B-PATIO-ETIQUETA-QR F3 (CA-QR-13) — quem consulta o veículo pela etiqueta.
+// Cópia da porta `POST /work-orders/field-vehicle/resolve-qr`: módulo de OS,
+// PAPEL de campo e as duas chaves. A tabela acima não tem papel, então esta
+// regra é uma função à parte. O servidor continua sendo a autoridade final.
+bool canReadFieldVehicleQr(BootstrapSession? session) {
+  if (session == null) return false;
+  final roles = {session.user.tenantRole, ...session.user.tenantRoles};
+  return session.enabledModules.any((m) => m.id == 'work_orders') &&
+      (roles.contains('technician') || roles.contains('field_technician')) &&
+      session.permissions.contains('work_orders:read') &&
+      session.permissions.contains('mobile:tow:access');
+}
+
 // B-APP-AUTORIDADE-a (CA-02) — a porta de CAPACIDADE do principal autoridade.
 // FONTE: as capacidades do bootstrap móvel (a rota repete a decisão, 403),
 // NUNCA os módulos/chaves do catálogo do funcionário. Por isso NÃO é um

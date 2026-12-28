@@ -31,6 +31,7 @@ import { createMemoryFinancialUnitOfWork, resetFinancialUowRuntimeForTests } fro
 import { getMemoryFinancialEntryRepositoryForTests } from "../src/modules/financial-entries/index.js";
 import { getMemoryChequeRepositoryForTests } from "../src/modules/cheques/index.js";
 import { getMemoryWorkOrderFinancialRepositoryForTests } from "../src/modules/work-order-financials/index.js";
+import { seedMemoryTitleAccount } from "./financial-title-account-fixture.js";
 
 // -----------------------------------------------------------------------------------------------
 // B-LEG-M04-01 — fundação financeira e cadastros controlados. Delta SOBRE o M12-08 (que já entregou os
@@ -84,7 +85,7 @@ test("financeiro-014 · busca de contas casa nome/banco/número/documento e resp
   const accounts = createMemoryFinancialAccountService();
   const ctx = accountActor();
   await accounts.create(ctx, { name: "Caixa Principal", kind: "cash" });
-  await accounts.create(ctx, { name: "Banco do Brasil", kind: "bank", bank_name: "Banco do Brasil S.A.", account_number: "12345-6" });
+  await accounts.create(ctx, { name: "Banco do Brasil", kind: "bank", bank_name: "Banco do Brasil S.A.", agency: "0001", account_number: "12345-6" });
   await accounts.create(accountActor(), { name: "Caixa Principal", kind: "cash" }); // outro tenant
 
   const byName = await accounts.list(ctx, { search: "principal" });
@@ -110,12 +111,16 @@ test("T-12 · filtro account_id devolve só os títulos da conta; mutação que 
   const titles = createMemoryFinancialTitleService();
   const ctx = accountActor();
   const contaA = await accounts.create(ctx, { name: "Caixa A", kind: "cash" });
-  const contaB = await accounts.create(ctx, { name: "Caixa B", kind: "bank" });
+  const contaB = await accounts.create(ctx, { name: "Caixa B", kind: "bank", bank_name: "Banco B", agency: "0001", account_number: "12345-6" });
   const tctx = titleActor(ctx.tenantId);
 
   await titles.create(tctx, receivable({ account_id: contaA.id, party_name: "T1" }));
   await titles.create(tctx, receivable({ account_id: contaB.id, party_name: "T2" }));
-  await titles.create(tctx, receivable({ party_name: "T3" })); // sem conta
+  await getMemoryFinancialTitleRepositoryForTests().create({
+    tenantId: tctx.tenantId,
+    direction: "receivable", partyType: "customer", partyName: "T3", amount: 100, currency: "BRL",
+    issueDate: new Date("2026-07-10T12:00:00Z"), dueDate: new Date("2026-08-10T12:00:00Z"), status: "open", competencia: "2026-07",
+  }); // título legado sem conta
 
   const byA = await titles.list(tctx, { account_id: contaA.id });
   assert.equal(byA.total, 1);
@@ -206,7 +211,7 @@ test("T-13 · cadastro rápido de CLIENTE cria a pessoa e vincula o título na m
   resetAll();
   const titles = createMemoryFinancialTitleService();
   const ctx = titleActor(randomUUID());
-  const { title, party } = await titles.createWithParty(ctx, receivable({ party_name: undefined, party: { name: "Cliente Novo", document: "52998224725", phone: "11999998888" } }));
+  const { title, party } = await titles.createWithParty(ctx, receivable({ account_id: await seedMemoryTitleAccount(ctx.tenantId), party_name: undefined, party: { name: "Cliente Novo", document: "52998224725", phone: "11999998888" } }));
   assert.equal(party.type, "customer");
   assert.equal(party.created, true);
   assert.equal(party.name, "Cliente Novo");
@@ -226,6 +231,7 @@ test("T-13 · cadastro rápido de FORNECEDOR cria e vincula (party_type supplier
   const branch = randomUUID();
   getMemorySupplierRepositoryForTests().accessDirectory.registerTarget(ctx.tenantId, "BRANCH", branch);
   const { title, party } = await titles.createWithParty(ctx, {
+    account_id: await seedMemoryTitleAccount(ctx.tenantId),
     direction: "payable", party_type: "supplier", amount: 900, due_date: "2026-08-10", issue_date: "2026-07-10",
     party: { name: "Fornecedor Novo", document: "98765432100", category: "Peças", phone: "11", accessScopes: [{ type: "BRANCH", resourceId: branch }] },
   });
@@ -241,8 +247,8 @@ test("ponte · reuso DETERMINÍSTICO por documento EXATO (cliente) não duplica 
   resetAll();
   const titles = createMemoryFinancialTitleService();
   const ctx = titleActor(randomUUID());
-  const first = await titles.createWithParty(ctx, receivable({ party_name: undefined, party: { name: "Cliente Reuso", document: "11122233396", phone: "11999990000" } }));
-  const second = await titles.createWithParty(ctx, receivable({ party_name: undefined, party: { name: "Cliente Reuso", document: "11122233396", phone: "11999990000" } }));
+  const first = await titles.createWithParty(ctx, receivable({ account_id: await seedMemoryTitleAccount(ctx.tenantId), party_name: undefined, party: { name: "Cliente Reuso", document: "11122233396", phone: "11999990000" } }));
+  const second = await titles.createWithParty(ctx, receivable({ account_id: await seedMemoryTitleAccount(ctx.tenantId), party_name: undefined, party: { name: "Cliente Reuso", document: "11122233396", phone: "11999990000" } }));
   assert.equal(first.party.created, true);
   assert.equal(second.party.created, false);
   assert.equal(second.party.id, first.party.id);
@@ -257,7 +263,7 @@ test("T-14 · fornecedor com documento que casa >1 pessoa → 409 ambiguous_part
   await getMemorySupplierRepositoryForTests().create({ tenantId: ctx.tenantId, name: "Fornecedor Um", document: "55566677788", status: "active", isActive: true });
   await getMemorySupplierRepositoryForTests().create({ tenantId: ctx.tenantId, name: "Fornecedor Dois", document: "55566677788", status: "active", isActive: true });
   await assert.rejects(
-    () => titles.createWithParty(ctx, { direction: "payable", party_type: "supplier", amount: 100, due_date: "2026-08-10", issue_date: "2026-07-10", party: { name: "Fornecedor X", document: "55566677788" } }),
+    async () => titles.createWithParty(ctx, { account_id: await seedMemoryTitleAccount(ctx.tenantId), direction: "payable", party_type: "supplier", amount: 100, due_date: "2026-08-10", issue_date: "2026-07-10", party: { name: "Fornecedor X", document: "55566677788" } }),
     (e: unknown) => e instanceof FinancialTitleError && e.statusCode === 409 && e.reason === "ambiguous_party",
   );
   // nenhum título criado
@@ -281,7 +287,7 @@ test("ponte · party_id inexistente/cross-tenant → 400 invalid_party_reference
     (e: unknown) => e instanceof FinancialTitleError && e.statusCode === 400 && e.reason === "invalid_party_reference",
   );
   // party_type=other é polimórfico (sem cadastro alvo) → aceito
-  const otherTitle = await titles.create(ctx, receivable({ party_type: "other", party_id: randomUUID(), party_name: "Avulso" }));
+  const otherTitle = await titles.create(ctx, receivable({ account_id: await seedMemoryTitleAccount(ctx.tenantId), party_type: "other", party_id: randomUUID(), party_name: "Avulso" }));
   assert.equal(otherTitle.partyType, "other");
 });
 
@@ -290,7 +296,7 @@ test("ponte · party_id VÁLIDO do tenant vincula (cliente existente)", async ()
   const titles = createMemoryFinancialTitleService();
   const ctx = titleActor(randomUUID());
   const customer = await getMemoryCustomerRepositoryForTests().create({ tenantId: ctx.tenantId, name: "Cliente Existente", document: "99988877766", isActive: true });
-  const title = await titles.create(ctx, receivable({ party_id: customer.id, party_name: "Cliente Existente" }));
+  const title = await titles.create(ctx, receivable({ account_id: await seedMemoryTitleAccount(ctx.tenantId), party_id: customer.id, party_name: "Cliente Existente" }));
   assert.equal(title.partyId, customer.id);
 });
 
@@ -316,7 +322,7 @@ test("ponte · cadastro rápido exige a chave READ do módulo alvo (reuso não v
   const ctx = titleActor(tenantId, ["customers:create"]);
   await getMemoryCustomerRepositoryForTests().create({ tenantId, name: "Cadastro Existente", document: "11122233344", isActive: true });
   await assert.rejects(
-    () => titles.createWithParty(ctx, receivable({ party_name: undefined, party: { name: "Outro Nome", document: "11122233344" } })),
+    async () => titles.createWithParty(ctx, receivable({ account_id: await seedMemoryTitleAccount(ctx.tenantId), party_name: undefined, party: { name: "Outro Nome", document: "11122233344" } })),
     (e: unknown) => e instanceof FinancialTitleError && e.statusCode === 403 && e.reason === "permission_required",
   );
   // pessoa preexistente intacta, nenhuma nova pessoa e nenhum título
@@ -351,7 +357,7 @@ test("ponte · falha do título DEPOIS da pessoa criada reverte a pessoa (unidad
   );
   const ctx = titleActor(tenantId);
   await assert.rejects(
-    () => titles.createWithParty(ctx, receivable({ party_name: undefined, party: { name: "Cliente Órfão", document: "99900011112", phone: "11999990000" } })),
+    async () => titles.createWithParty(ctx, receivable({ account_id: await seedMemoryTitleAccount(ctx.tenantId), party_name: undefined, party: { name: "Cliente Órfão", document: "99900011112", phone: "11999990000" } })),
     (e: unknown) => e instanceof Error && e.message === "forced_title_failure",
   );
   const customers = await getMemoryCustomerRepositoryForTests().list({ tenantId, limit: 10, offset: 0 });
@@ -380,7 +386,7 @@ test("ponte · período fechado bloqueia o título ANTES de criar a pessoa (sem 
   const ctx = titleActor(randomUUID());
   getMemoryFinancialPeriodCloseRepositoryForTests().setPeriodStatus(ctx.tenantId, "2026-07", "closed");
   await assert.rejects(
-    () => titles.createWithParty(ctx, receivable({ party_name: undefined, party: { name: "Órfão?" } })),
+    async () => titles.createWithParty(ctx, receivable({ account_id: await seedMemoryTitleAccount(ctx.tenantId), party_name: undefined, party: { name: "Órfão?" } })),
     (e: unknown) => e instanceof FinancialTitleError && e.statusCode === 422 && e.reason === "period_closed",
   );
   const listed = await getMemoryCustomerRepositoryForTests().list({ tenantId: ctx.tenantId, limit: 10, offset: 0 });
@@ -428,7 +434,7 @@ test("T-25 · editar/inativar classificação NÃO reescreve valor nem competên
   const cctx = classifActor();
   const tctx = titleActor(cctx.tenantId);
   const center = await classification.createCostCenter(cctx, { name: "Centro Histórico" });
-  const title = await titles.create(tctx, receivable({ cost_center_id: center.id, amount: 2500.75 }));
+  const title = await titles.create(tctx, receivable({ account_id: await seedMemoryTitleAccount(tctx.tenantId), cost_center_id: center.id, amount: 2500.75 }));
   const before = await titles.get(tctx, title.id);
 
   // fecha a competência e edita a classificação (cadastro não passa pelo chokepoint de título)

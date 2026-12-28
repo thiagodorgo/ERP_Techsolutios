@@ -1,5 +1,5 @@
 import { ChevronDown } from "lucide-react";
-import type { KeyboardEvent, ReactNode } from "react";
+import { useRef, type KeyboardEvent, type ReactNode } from "react";
 
 // B-SAN3-12b (§6.2 do plano) — linha que abre o detalhe logo abaixo, no padrão D-PADRAO-BLOCOS-CLICAVEIS
 // (`screen-refs/financeiro-ab.reference.html`): a linha tem UMA altura (classes `.pat-ab-row`, 40 px, texto longo corta
@@ -33,6 +33,7 @@ export function DenseExpandableRow({
   readonly detail: ReactNode;
   readonly expandable?: boolean;
 }) {
+  const opener = useRef<HTMLTableRowElement>(null);
   const onKeyDown = (event: Pick<KeyboardEvent<HTMLTableRowElement>, "key" | "preventDefault">) => {
     if (event.key === "Enter" || event.key === " ") {
       event.preventDefault();
@@ -42,10 +43,17 @@ export function DenseExpandableRow({
       onToggle();
     }
   };
+  const onDetailKeyDown = (event: KeyboardEvent<HTMLTableCellElement>) => {
+    if (event.key !== "Escape" || event.defaultPrevented) return;
+    event.preventDefault();
+    event.stopPropagation();
+    opener.current?.focus();
+    onToggle();
+  };
 
   return (
     <>
-      <tr className={expandable ? "pat-ab-row" : "pat-ab-row pat-ab-row--static"} tabIndex={expandable ? 0 : undefined} aria-expanded={expandable ? expanded : undefined} data-row-key={rowKey} onClick={expandable ? () => onToggle() : undefined} onKeyDown={expandable ? onKeyDown : undefined}>
+      <tr ref={opener} className={expandable ? "pat-ab-row" : "pat-ab-row pat-ab-row--static"} tabIndex={expandable ? 0 : undefined} aria-expanded={expandable ? expanded : undefined} data-row-key={rowKey} onClick={expandable ? () => onToggle() : undefined} onKeyDown={expandable ? onKeyDown : undefined}>
         {cells.map((cell) => (
           <td key={cell.key} className={cell.className} title={cell.title}>
             {cell.content}
@@ -59,7 +67,7 @@ export function DenseExpandableRow({
       </tr>
       {expandable && expanded ? (
         <tr className="pat-ab-detail-row">
-          <td colSpan={colSpan} className="pat-ab-detail-cell">
+          <td colSpan={colSpan} className="pat-ab-detail-cell" onKeyDown={onDetailKeyDown}>
             {detail}
           </td>
         </tr>

@@ -11,6 +11,7 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 // 404 (nunca vaza existência cross-tenant). Público (sem token) não chega aqui — o middleware 401 antes do handler.
 
 const QR_VERSION = "v1";
+const TRANSPORT_QR_VERSION = "ta1";
 
 function hmacHex(secret: string, message: string): string {
   return createHmac("sha256", secret).update(message, "utf8").digest("hex");
@@ -18,6 +19,36 @@ function hmacHex(secret: string, message: string): string {
 
 export function deriveImpoundQrKey(secret: string): string {
   return hmacHex(secret, "impoundQr-key-v1");
+}
+
+// B-LEG-M02-12b — a referência da versão é determinística e não revela o UUID.
+// A assinatura autentica a referência sem exigir acesso ao documento para verificá-la.
+function deriveTransportQrKey(secret: string): string {
+  return hmacHex(secret, "impoundTransportAuthorization-key-v1");
+}
+
+function transportQrSignature(key: string, reference: string): Buffer {
+  return createHmac("sha256", key).update(`${TRANSPORT_QR_VERSION}.${reference}`).digest();
+}
+
+export function signTransportAuthorizationQrCode(secret: string, versionedDocumentId: string): string {
+  const key = deriveTransportQrKey(secret);
+  const reference = createHmac("sha256", key).update(`version:${versionedDocumentId}`).digest("base64url");
+  const signature = transportQrSignature(key, reference).toString("base64url");
+  return `${TRANSPORT_QR_VERSION}.${reference}.${signature}`;
+}
+
+export function verifyTransportAuthorizationQrCode(secret: string, code: string): string | undefined {
+  const parts = code.split(".");
+  if (parts.length !== 3 || parts[0] !== TRANSPORT_QR_VERSION) return undefined;
+  const [, reference, signature] = parts;
+  if (!/^[A-Za-z0-9_-]{43}$/.test(reference) || !/^[A-Za-z0-9_-]{43}$/.test(signature)) return undefined;
+
+  const key = deriveTransportQrKey(secret);
+  const expected = transportQrSignature(key, reference);
+  const provided = Buffer.from(signature, "base64url");
+  if (provided.toString("base64url") !== signature) return undefined;
+  return timingSafeEqual(expected, provided) ? reference : undefined;
 }
 
 export function signImpoundQrCode(qrKey: string, processId: string): string {

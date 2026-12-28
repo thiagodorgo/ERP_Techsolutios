@@ -1,10 +1,16 @@
 import { Prisma, type LegacyImportIssue, type PrismaClient } from "@prisma/client";
 
 import { setTenantRlsContext, withTenantRls } from "../../database/rls.js";
+import { creationRequirementMissing } from "../creation-requirements/creation-requirements.js";
+import type { AuthenticatedActor } from "../core-saas/types/core-saas.types.js";
+import { projectYardCompletion } from "./importers/yard-completion.js";
+import { persistLegacyYardCreation } from "./importers/yard-persistence.js";
+import { projectYardHoldSource, type YardHoldArchiveSource } from "./importers/yard-hold-source.js";
 import type {
   LegacyImportIssueListFilters,
   LegacyImportIssueRepository,
   LegacyImportIssueScope,
+  LegacyImportYardCompletionAnswers,
   ResolveLegacyImportIssueInput,
 } from "./legacy-import-issues.repository.js";
 import {
@@ -12,6 +18,8 @@ import {
   assertLegacyImportIssuePayoutGate,
   LegacyImportIssueRepositoryError,
 } from "./legacy-import-issues.repository.js";
+import { LegacyImportIssueError } from "./legacy-import-issues.service.js";
+import { completeLegacyYardInTransaction } from "./legacy-import-yard-completion-prisma.js";
 import { hasValidActivePayoutProfileInTransaction } from "./legacy-import-payout-gate.js";
 import type { LegacyImportIssueCode } from "./legacy-import-issues.types.js";
 
@@ -45,12 +53,50 @@ export class PrismaLegacyImportIssueRepository implements LegacyImportIssueRepos
     }));
   }
 
+  completeYard(
+    actor: AuthenticatedActor,
+    issueId: string,
+    input: LegacyImportYardCompletionAnswers,
+    scope: LegacyImportIssueScope,
+  ) {
+    return withTenantRls(this.client, actor.tenantId, async (tx) => {
+      // A carga trava o original antes de tocar o mapa ou a espera. O complete segue essa ordem.
+      const original = await findYardHoldOriginInTransaction(tx, actor.tenantId, issueId, scope);
+      const branchId = original && await lockYardHoldArchive(tx, actor.tenantId, original.archiveId);
+      return completeLegacyYardInTransaction(tx, { actor, scope: scope.access, issueId }, async (transaction, hold) => {
+        if (!original || original.sourceKeyRef !== hold.sourceKeyRef ||
+            original.source.importBatchId !== hold.importBatchId) {
+          throw new LegacyImportIssueError(409, "legacy_import_yard_original_unavailable");
+        }
+
+        const { row, sourceSystem } = original.source;
+        const company = String(row.pa_empresa ?? "").trim();
+        const decision = projectYardCompletion({
+          row,
+          answers: input.answers,
+          validatedBranchByCompany: new Map([[company, branchId]]),
+          // A carga arquiva a filial do de-para. Os demais critérios são respostas da empresa para este pátio.
+          criteriaByCompany: new Map(),
+        });
+        if (decision.kind !== "create") throw creationRequirementMissing("yard", decision.field);
+
+        const result = await persistLegacyYardCreation(transaction, {
+          tenantId: hold.tenantId,
+          actorUserId: hold.actorUserId,
+          importBatchId: hold.importBatchId,
+          sourceSystem,
+          decision,
+          confirmSharedAccount: input.confirmSharedAccount,
+        });
+        if (result.kind === "hold") throw new LegacyImportIssueError(409, result.reason);
+      });
+    }, { isolationLevel: "ReadCommitted" });
+  }
+
   resolveIssue(tenantId: string, issueId: string, input: ResolveLegacyImportIssueInput, scope?: LegacyImportIssueScope) {
     return withTenantRls(this.client, tenantId, async (tx) => {
       // segrecorte:F13:resolve predicate
-      const current = scope && !scope.access.organizationWide
-        ? (await queryScopedIssues<LegacyImportIssue>(tx, tenantId, {}, scope, Prisma.sql`SELECT * FROM scoped_issues`, issueId))[0]
-        : await tx.legacyImportIssue.findFirst({ where: { tenant_id: tenantId, id: issueId } });
+      const current = await findIssueForDecisionInTransaction(tx, tenantId, issueId, scope);
       if (!current) throw new LegacyImportIssueRepositoryError("issue_not_found");
       if (current.state !== "open") throw new LegacyImportIssueRepositoryError("issue_already_decided");
       assertLegacyImportIssueDecision(current.issue_code as LegacyImportIssueCode, input.state);
@@ -86,6 +132,69 @@ export class PrismaLegacyImportIssueRepository implements LegacyImportIssueRepos
       return tx.legacyImportIssue.findFirstOrThrow({ where: { tenant_id: tenantId, id: issueId } });
     });
   }
+}
+
+async function findIssueForDecisionInTransaction(
+  tx: Prisma.TransactionClient,
+  tenantId: string,
+  issueId: string,
+  scope?: LegacyImportIssueScope,
+) {
+  if (scope && !scope.access.organizationWide) {
+    const [issue] = await queryScopedIssues<LegacyImportIssue>(
+      tx, tenantId, {}, scope, Prisma.sql`SELECT * FROM scoped_issues`, issueId,
+    );
+    return issue ?? null;
+  }
+  return tx.legacyImportIssue.findFirst({ where: { tenant_id: tenantId, id: issueId } });
+}
+
+/** Leitura interna no tx da organização, com o escopo real de quem decide a espera. */
+export async function readYardHoldSourceInTransaction(
+  tx: Prisma.TransactionClient,
+  tenantId: string,
+  issueId: string,
+  scope: LegacyImportIssueScope,
+) {
+  const origin = await findYardHoldOriginInTransaction(tx, tenantId, issueId, scope);
+  return origin?.source ?? null;
+}
+
+async function findYardHoldOriginInTransaction(
+  tx: Prisma.TransactionClient,
+  tenantId: string,
+  issueId: string,
+  scope: LegacyImportIssueScope,
+) {
+  const issue = await findIssueForDecisionInTransaction(tx, tenantId, issueId, scope);
+  if (!issue || issue.source_table !== "patios" || issue.issue_code !== "hold_missing_criteria") return null;
+
+  // O lote da espera fornece o pátio alvo. A referência canônica inclui o sistema do arquivo,
+  // que pode ter sido gravado por uma carga anterior.
+  const origins = await tx.$queryRaw<(YardHoldArchiveSource & { id: string })[]>`
+    SELECT r.id, r.source_system, r.source_key, r.payload, b.target_yard_legacy_id
+    FROM historical_records r
+    JOIN legacy_import_batches b ON b.tenant_id = r.tenant_id AND b.id = ${issue.import_batch_id}::uuid
+    WHERE r.tenant_id = ${tenantId}::uuid AND r.source_table = 'patios'
+      AND encode(sha256(convert_to(r.source_system || chr(10) || r.source_table || chr(10) || r.source_key, 'UTF8')), 'hex') = ${issue.source_key_ref}
+    LIMIT 2`;
+  if (origins.length !== 1) return null;
+
+  const origin = origins[0]!;
+  const row = projectYardHoldSource(origin);
+  return row && {
+    source: { importBatchId: issue.import_batch_id, sourceSystem: origin.source_system, row },
+    sourceKeyRef: issue.source_key_ref,
+    archiveId: origin.id,
+  };
+}
+
+async function lockYardHoldArchive(tx: Prisma.TransactionClient, tenantId: string, archiveId: string) {
+  const [archive] = await tx.$queryRaw<{ branch_id: string | null }[]>`
+    SELECT branch_id FROM historical_records
+    WHERE tenant_id = ${tenantId}::uuid AND id = ${archiveId}::uuid
+    FOR UPDATE`;
+  return archive?.branch_id ?? null;
 }
 
 async function listIssues(

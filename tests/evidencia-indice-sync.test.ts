@@ -428,7 +428,7 @@ test("S10 — posição sem consentimento não grava gps; com consentimento grav
     const profile = await requestJson(api.baseUrl, "/api/v1/operator-profiles", {
       method: "POST",
       headers: authHeaders(api.seed.tenantA, api.seed.adminA, "tenant_admin"),
-      body: { user_id: techId },
+      body: { user_id: techId, full_name: "Pessoa Operadora", phone: "11999990000" },
     });
     assert.equal(profile.status, 201, JSON.stringify(profile.body));
     await api.grantOperatorConsent(api.seed.tenantA.id, profile.body.data.id as string, techId);

@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-cad-virada-patio-espera-db.test.ts",
+  "destination": "postgres",
+  "reason": "T-16 verifica no PostgreSQL o acervo da carga, a espera única, a união de razões e a preservação da decisão sem criar pátio ou mapa de destino."
+}

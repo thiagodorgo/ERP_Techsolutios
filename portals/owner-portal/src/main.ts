@@ -8,7 +8,7 @@ import {
   type OwnerDossier,
 } from "./api.js";
 
-// Ω5P PR-16/17 — shell do owner-portal (PWA mobile-first, white-label, PT-BR). Fluxo: consulta (placa+Renavam +
+// Ω5P PR-16/17 — shell do owner-portal (PWA mobile-first, white-label, PT-BR). Fluxo: consulta (placa + documento do proprietário +
 // PoW) → dossiê detalhado minimizado (situação · veículo · débitos itemizados · prazos · exigências · fotos-
 // placeholder) → solicitar liberação. A SESSÃO (JWE) vive só em MEMÓRIA (nunca persistida); expira em ~15min → o
 // PWA pede refazer a consulta. Alvos de toque ≥44px; estados loading/erro/sessão-expirada/offline/uniforme.
@@ -17,7 +17,7 @@ const root = document.querySelector<HTMLDivElement>("#app");
 
 // Sessão do proprietário (efêmera, em memória). Emitida no lookup FOUND, consumida no dossiê / solicitar liberação.
 let ownerSession: string | null = null;
-let lastQuery: { plate: string; renavam: string } = { plate: "", renavam: "" };
+let lastQuery: { plate: string; ownerDocument: string } = { plate: "", ownerDocument: "" };
 
 function el<K extends keyof HTMLElementTagNameMap>(
   tag: K,
@@ -54,8 +54,8 @@ function header(): HTMLElement {
   ]);
 }
 
-// ── CONSULTA (placa + Renavam) ───────────────────────────────────────────────────────────────────────────────────
-function renderConsulta(prefill?: { plate: string; renavam: string }): void {
+// ── CONSULTA (placa + documento do proprietário) ───────────────────────────────────────────────────────────────────────────────────
+function renderConsulta(prefill?: { plate: string; ownerDocument: string }): void {
   if (!root) return;
   root.replaceChildren();
 
@@ -68,11 +68,11 @@ function renderConsulta(prefill?: { plate: string; renavam: string }): void {
     plateInput.value = plateInput.value.toUpperCase();
   });
 
-  const renavamInput = el("input", {
-    class: "field-input", id: "renavam", name: "renavam", type: "text", autocomplete: "off",
-    inputMode: "numeric", maxLength: 20, placeholder: "Somente números", value: prefill?.renavam ?? "",
+  const ownerDocumentInput = el("input", {
+    class: "field-input", id: "ownerDocument", name: "ownerDocument", type: "text", autocomplete: "off",
+    inputMode: "numeric", maxLength: 20, placeholder: "Somente números", value: prefill?.ownerDocument ?? "",
   });
-  renavamInput.setAttribute("aria-label", "Renavam do veículo");
+  ownerDocumentInput.setAttribute("aria-label", "CPF ou CNPJ do proprietário");
 
   const error = el("p", { class: "form-error", role: "alert" });
   const submit = el("button", { class: "btn-primary", type: "submit" }, ["Consultar situação"]);
@@ -80,8 +80,8 @@ function renderConsulta(prefill?: { plate: string; renavam: string }): void {
   const form = el("form", { class: "card form", noValidate: true }, [
     el("label", { class: "field-label", htmlFor: "plate" }, ["Placa"]),
     plateInput,
-    el("label", { class: "field-label", htmlFor: "renavam" }, ["Renavam"]),
-    renavamInput,
+    el("label", { class: "field-label", htmlFor: "ownerDocument" }, ["CPF ou CNPJ do proprietário"]),
+    ownerDocumentInput,
     el("p", { class: "field-hint" }, ["Os dois dados são exigidos para localizar o processo. A verificação de segurança é automática."]),
     error,
     submit,
@@ -90,30 +90,30 @@ function renderConsulta(prefill?: { plate: string; renavam: string }): void {
   form.addEventListener("submit", (event) => {
     event.preventDefault();
     const plate = plateInput.value.trim();
-    const renavam = renavamInput.value.trim();
-    if (plate.length < 5 || renavam.length < 4) {
-      error.textContent = "Informe a placa e o Renavam do veículo.";
+    const ownerDocument = ownerDocumentInput.value.trim();
+    if (plate.length < 5 || ownerDocument.length < 4) {
+      error.textContent = "Informe a placa e o CPF ou CNPJ do proprietário.";
       return;
     }
     error.textContent = "";
-    runLookup(plate, renavam);
+    runLookup(plate, ownerDocument);
   });
 
   root.append(
     header(),
     el("main", { class: "screen" }, [
       el("h1", { class: "screen-title" }, ["Situação do veículo"]),
-      el("p", { class: "screen-lead" }, ["Informe a placa e o Renavam para ver a situação do veículo no pátio, o local, os débitos e as pendências."]),
+      el("p", { class: "screen-lead" }, ["Informe a placa e o documento do proprietário para ver a situação do veículo no pátio, o local, os débitos e as pendências."]),
       form,
       el("p", { class: "legal-note" }, ["Consulta oficial do órgão responsável. Nenhum dado pessoal do proprietário é exibido."]),
     ]),
   );
 }
 
-function runLookup(plate: string, renavam: string): void {
-  lastQuery = { plate, renavam };
+function runLookup(plate: string, ownerDocument: string): void {
+  lastQuery = { plate, ownerDocument };
   renderLoading("Verificando a segurança e consultando…");
-  void lookupVehicle(plate, renavam).then((outcome) => onLookup(outcome));
+  void lookupVehicle(plate, ownerDocument).then((outcome) => onLookup(outcome));
 }
 
 function onLookup(outcome: LookupOutcome): void {
@@ -133,7 +133,7 @@ function onLookup(outcome: LookupOutcome): void {
   // not_found — mensagem UNIFORME e honesta (não revela se a placa existe).
   renderMessage(
     "Sem resultado para os dados informados",
-    "Se houver um processo correspondente à placa e ao Renavam informados, ele aparecerá aqui. Confira os dados e tente novamente.",
+    "Se houver um processo correspondente à placa e ao documento do proprietário informados, ele aparecerá aqui. Confira os dados e tente novamente.",
     "retry",
   );
 }
@@ -440,7 +440,7 @@ function renderExpired(): void {
     el("main", { class: "screen" }, [
       el("div", { class: "card message" }, [
         el("h2", { class: "message-title" }, ["Consulta expirada"]),
-        el("p", { class: "message-body" }, ["Sua consulta expirou por segurança. Refaça a consulta com a placa e o Renavam."]),
+        el("p", { class: "message-body" }, ["Sua consulta expirou por segurança. Refaça a consulta com a placa e o documento do proprietário."]),
       ]),
       el("button", { class: "btn-primary", type: "button", onclick: () => renderConsulta() }, ["Refazer consulta"]),
     ]),

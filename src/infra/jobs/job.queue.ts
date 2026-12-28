@@ -3,6 +3,21 @@ import { randomUUID } from "node:crypto";
 import { getRedisClient, type RedisClient, type RedisValue } from "../redis/redis.client.js";
 import type { EnqueueJobOptions, JobEnvelope, JobName, JobPayload } from "./job.types.js";
 
+const ENQUEUE_WITH_ID = `
+local previous = redis.call("GET", KEYS[1])
+if previous then return previous end
+if ARGV[3] == "" then
+  redis.call("RPUSH", KEYS[3], ARGV[2])
+else
+  redis.call("ZADD", KEYS[3], ARGV[3], ARGV[2])
+end
+redis.call("SET", KEYS[2], ARGV[1])
+redis.call("SET", KEYS[1], ARGV[1], "PX", ARGV[4])
+return ARGV[1]
+`;
+
+const ENQUEUE_ID_RETENTION_MS = 24 * 60 * 60_000;
+
 export type JobQueueOptions = {
   readonly redis?: RedisClient;
   readonly prefix?: string;
@@ -25,7 +40,7 @@ export class JobQueue {
     const now = new Date();
     const delayMs = options.delayMs ?? 0;
     const envelope: JobEnvelope<TPayload> = {
-      id: randomUUID(),
+      id: options.id ?? randomUUID(),
       name,
       payload,
       status: delayMs > 0 ? "retrying" : "queued",
@@ -39,6 +54,18 @@ export class JobQueue {
       createdAt: now.toISOString(),
       updatedAt: now.toISOString(),
     };
+
+    if (options.id !== undefined) {
+      // A confirmação pode se perder depois da publicação. O recibo sobrevive à conclusão do job.
+      const receipt = await this.redis.command(
+        "EVAL", ENQUEUE_WITH_ID, "3",
+        `${this.prefix}:enqueue:${envelope.id}`, this.dataKey(envelope.id),
+        delayMs > 0 ? this.delayedKey : this.pendingKey,
+        JSON.stringify(envelope), envelope.id, delayMs > 0 ? String(now.getTime() + delayMs) : "",
+        String(Math.max(0, delayMs) + ENQUEUE_ID_RETENTION_MS),
+      );
+      return JSON.parse(assertRedisString(receipt)) as JobEnvelope<TPayload>;
+    }
 
     await this.save(envelope);
 

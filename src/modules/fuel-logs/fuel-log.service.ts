@@ -10,6 +10,11 @@ import { registerMemoryFuelOwnerReader } from "../fleet-finance/fleet-cost-owner
 import type { FinancialUowContext } from "../financial-uow/financial-uow.js";
 
 import { env } from "../../config/env.js";
+import { canReadUserTarget, isSamePerson } from "../core-saas/access-scope/user-access-scope.js";
+import { resolveUsersReach } from "../core-saas/access-scope/user-target-reach.js";
+import { createCoreSaasService } from "../core-saas/core-saas-runtime.js";
+import type { ICoreSaasService } from "../core-saas/services/core-saas-service.interface.js";
+import { CoreSaasError } from "../core-saas/types/core-saas.types.js";
 import { stockBaixaReversedError } from "../inventory/inventory.types.js";
 import { createDefaultSupplierService } from "../suppliers/supplier.service.js";
 import { createDefaultVehicleService } from "../vehicles/vehicle.service.js";
@@ -23,6 +28,8 @@ import type {
   CreateFuelLogOutcome,
   FuelLog,
   FuelLogActorContext,
+  FuelLogFilters,
+  FuelLogSummary,
   FuelLogWithEfficiency,
   ListFuelLogsInput,
   ListFuelLogsWithEfficiencyResult,
@@ -59,6 +66,17 @@ import {
 type ResolvedSupplier = { readonly id: string; readonly name: string };
 
 type RawRecord = Record<string, unknown>;
+
+function readFuelLogFilters(actor: FuelLogActorContext, query: RawRecord): FuelLogFilters {
+  return {
+    tenantId: actor.tenantId,
+    vehicleId: parseOptionalUuid(query.vehicle_id ?? query.vehicleId, "vehicleId"),
+    from: parseOptionalDate(query.from, "from"),
+    to: parseOptionalDate(query.to, "to"),
+    isActive: readOptionalBoolean(query.is_active ?? query.isActive),
+    search: parseOptionalSearch(query.search),
+  };
+}
 
 /**
  * Tenant-scoped lookup used to validate the required `vehicle_id` reference.
@@ -98,6 +116,7 @@ export interface FuelLogUnitOfWork {
 export type FuelLogReferenceResolvers = {
   /** B-FROTA-INTERLIGADA F0a — abastecimento e estoque num ato só (produção). Ausente: modo em memória e RDV. */
   readonly unit?: FuelLogUnitOfWork;
+  readonly isActiveOperator?: (actor: FuelLogActorContext, id: string) => Promise<boolean>;
   readonly resolveVehicle?: (actor: FuelLogActorContext, id: string) => Promise<boolean>;
   /**
    * Ω4C PR-05 — resolve o fornecedor no tenant do ator (espelha resolveVehicle). Devolve o registro
@@ -133,6 +152,7 @@ export class FuelLogService {
   constructor(
     private readonly repository: FuelLogRepository,
     private readonly references: FuelLogReferenceResolvers = {},
+    private readonly reachUsers: typeof resolveUsersReach = resolveUsersReach,
   ) {}
 
   /** Dublê transacional em memória; concorrência e rollback do banco são testados em -db. */
@@ -184,12 +204,7 @@ export class FuelLogService {
 
   async list(actor: FuelLogActorContext, query: RawRecord): Promise<ListFuelLogsWithEfficiencyResult> {
     const input: ListFuelLogsInput = {
-      tenantId: actor.tenantId,
-      vehicleId: parseOptionalUuid(query.vehicle_id ?? query.vehicleId, "vehicleId"),
-      from: parseOptionalDate(query.from, "from"),
-      to: parseOptionalDate(query.to, "to"),
-      isActive: readOptionalBoolean(query.is_active ?? query.isActive),
-      search: parseOptionalSearch(query.search),
+      ...readFuelLogFilters(actor, query),
       limit: parseLimit(query.limit),
       offset: parseOffset(query.offset),
     };
@@ -203,6 +218,10 @@ export class FuelLogService {
       limit: result.limit,
       offset: result.offset,
     };
+  }
+
+  async summary(actor: FuelLogActorContext, query: RawRecord): Promise<FuelLogSummary> {
+    return this.repository.summarize(readFuelLogFilters(actor, query));
   }
 
   async create(actor: FuelLogActorContext, body: RawRecord): Promise<FuelLogWithEfficiency> {
@@ -308,11 +327,14 @@ export class FuelLogService {
     if (!internalPaymentMode && ((resolved.stationType === "external" && effectivePaymentMode === "internal") || (resolved.stationType === "internal" && effectivePaymentMode !== "internal"))) {
       throw new FuelLogError(422, "FUEL_LOG_INVALID", "payment_mode_station_conflict", "A forma de pagamento não corresponde ao tipo de posto.");
     }
+    const operatorId = internalPaymentMode
+      ? actor.userId
+      : parseOptionalUuid(body.operator_id ?? body.operatorId, "operatorId")?.toLowerCase();
     const input: CreateFuelLogInput = {
       id: fuelLogId,
       tenantId: actor.tenantId,
       vehicleId,
-      operatorId: parseOptionalUuid(body.operator_id ?? body.operatorId, "operatorId"),
+      operatorId,
       workOrderId: parseOptionalUuid(body.work_order_id ?? body.workOrderId, "workOrderId"),
       fueledAt,
       fuelType: parseFuelType(body.fuel_type ?? body.fuelType, DEFAULT_FUEL_TYPE),
@@ -331,6 +353,25 @@ export class FuelLogService {
       createdBy: actor.userId,
       updatedBy: actor.userId,
     };
+    if (operatorId === undefined) {
+      throw new FuelLogError(
+        422,
+        "FUEL_LOG_INVALID",
+        "fuel_operator_required",
+        "Informe quem realizou o abastecimento.",
+      );
+    }
+    if (
+      !(await this.canSelectOperator(actor, operatorId)) ||
+      !(await this.references.isActiveOperator?.(actor, operatorId))
+    ) {
+      throw new FuelLogError(
+        422,
+        "FUEL_LOG_INVALID",
+        "fuel_operator_invalid",
+        "Informe um operador ativo da organização que você possa selecionar.",
+      );
+    }
     // Ω4C PR-08b (RN-BAIXA-01) — a baixa (saldo insuficiente → 409; item que não é combustível → 422) só existe no INTERNO.
     const exit: FuelLogStockExitInput | undefined =
       resolved.stationType === "internal" && stockItemId !== undefined
@@ -590,6 +631,13 @@ export class FuelLogService {
     }
 
     return fuelLog;
+  }
+
+  private async canSelectOperator(actor: FuelLogActorContext, operatorId: string): Promise<boolean> {
+    if (isSamePerson(actor.userId, operatorId)) return true;
+    if (!actor.permissions.includes("users.read")) return false;
+    const reach = await this.reachUsers({ tenantId: actor.tenantId, actorUserId: actor.userId, userIds: [operatorId] });
+    return canReadUserTarget(reach.actorScope, reach.scopeOf(operatorId), false);
   }
 
   private async assertVehicleReference(actor: FuelLogActorContext, vehicleId: string): Promise<void> {
@@ -862,15 +910,17 @@ registerMemoryFuelOwnerReader(async (tenantId, sourceId) => {
 });
 let defaultServicePromise: Promise<FuelLogService> | undefined;
 
-export function createMemoryFuelLogService(core?: import("../core-saas/services/core-saas-service.interface.js").ICoreSaasService): FuelLogService {
+export function createMemoryFuelLogService(
+  core?: ICoreSaasService,
+  reachUsers?: typeof resolveUsersReach,
+): FuelLogService {
   let service: FuelLogService;
   const unit: FuelLogUnitOfWork = { run: async (actor, work) => {
-    const { createCoreSaasService } = await import("../core-saas/core-saas-runtime.js");
     const { normalizeModuleKeys } = await import("../platform/platform-modules.service.js");
     const tenant = await (core ?? await createCoreSaasService()).getTenantForActor(actor.tenantId, actor.tenantId);
     return service.runMemoryUnit(actor, work, normalizeModuleKeys(tenant.modules).includes("finance"));
   } };
-  service = new FuelLogService(memoryRepository, { ...createDefaultReferenceResolvers(), unit });
+  service = new FuelLogService(memoryRepository, { ...createDefaultReferenceResolvers(core), unit }, reachUsers);
   return service;
 }
 
@@ -878,12 +928,12 @@ export function getMemoryFuelLogRepositoryForTests(): InMemoryFuelLogRepository 
   return memoryRepository;
 }
 
-export async function createDefaultFuelLogService(core?: import("../core-saas/services/core-saas-service.interface.js").ICoreSaasService): Promise<FuelLogService> {
+export async function createDefaultFuelLogService(core?: ICoreSaasService): Promise<FuelLogService> {
   if (env.CORE_SAAS_PERSISTENCE !== "prisma") {
     return createMemoryFuelLogService(core);
   }
 
-  defaultServicePromise ??= createPrismaFuelLogService();
+  defaultServicePromise ??= createPrismaFuelLogService(core);
 
   return defaultServicePromise;
 }
@@ -893,13 +943,13 @@ export function resetFuelLogRuntimeForTests(): void {
   defaultServicePromise = undefined;
 }
 
-async function createPrismaFuelLogService(): Promise<FuelLogService> {
+async function createPrismaFuelLogService(core?: ICoreSaasService): Promise<FuelLogService> {
   const { createPrismaFuelLogRepository } = await import("./fuel-log-prisma.repository.js");
   const { createPrismaFuelLogUnitOfWork } = await import("./fuel-log-unit.js");
   const repository = await createPrismaFuelLogRepository();
 
   return new FuelLogService(repository, {
-    ...createDefaultReferenceResolvers(),
+    ...createDefaultReferenceResolvers(core),
     unit: await createPrismaFuelLogUnitOfWork(),
   });
 }
@@ -909,8 +959,17 @@ async function createPrismaFuelLogService(): Promise<FuelLogService> {
  * service. In memory mode this shares the same singleton the vehicle routes use,
  * so a vehicle created via POST /vehicles is visible here.
  */
-function createDefaultReferenceResolvers(): FuelLogReferenceResolvers {
+function createDefaultReferenceResolvers(core?: ICoreSaasService): FuelLogReferenceResolvers {
   return {
+    isActiveOperator: async (actor, id) => {
+      try {
+        const user = await (core ?? await createCoreSaasService()).getUserForTenant(id, actor.tenantId);
+        return user.status === "active";
+      } catch (error) {
+        if (error instanceof CoreSaasError && error.reason === "user_not_found") return false;
+        throw error;
+      }
+    },
     resolveVehicle: async (actor, id) => {
       try {
         const service = await createDefaultVehicleService();

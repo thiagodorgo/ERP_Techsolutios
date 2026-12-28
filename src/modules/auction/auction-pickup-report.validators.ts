@@ -13,7 +13,7 @@ export function normalizePickupPlate(value: string): string {
 }
 
 export function parseAuctionPickupReportFilters(query: Record<string, unknown>): AuctionPickupReportFilters {
-  const source = parseEnum(query.source, ["current"], "source", "current");
+  const source = parseEnum(query.source, ["current", "legacy"], "source", "current");
   const from = parseDay(query.released_from, "released_from");
   const to = parseDay(query.released_to_exclusive, "released_to_exclusive");
   if ((from === undefined) !== (to === undefined)) throw invalid("incomplete_period");

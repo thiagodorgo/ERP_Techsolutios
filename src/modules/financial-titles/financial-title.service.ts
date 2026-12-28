@@ -8,6 +8,7 @@ import {
 import { canReachAccount, canSeeFinancialRow, financialYardSlice } from "../financial-entries/financial-yard-scope.js";
 import type { EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
 import { env } from "../../config/env.js";
+import { creationRequirementMissing } from "../creation-requirements/creation-requirements.js";
 import { getMemoryFinancialAccountRepositoryForTests } from "../financial-accounts/financial-account.service.js";
 import { getMemoryCostCenterRepositoryForTests, getMemoryFinancialCategoryRepositoryForTests } from "../registry/financial-classifications/index.js";
 import {
@@ -97,6 +98,7 @@ import {
   parseInitialStatus,
   parseIssueDate,
   parseLimit,
+  parseListSourceTypes,
   parseListView,
   parseOffset,
   parseOptionalCategory,
@@ -117,6 +119,12 @@ import {
 } from "./financial-title.validators.js";
 
 type RawRecord = Record<string, unknown>;
+
+function assertTitleAccountRequired(accountId: string | undefined): void {
+  if (accountId === undefined) { // title_account_required (M-33)
+    throw creationRequirementMissing("financialTitle", "account_id");
+  }
+}
 
 // account_id é validado por FK composta (tenant_id, account_id) → financial_accounts(tenant_id, id).
 // No caminho Prisma a FK é a autoridade (P2003 → 400 invalid_account_reference); no InMemory o resolver
@@ -164,6 +172,7 @@ export function buildFinancialTitleListInput(actor: FinancialTitleActorContext, 
   const shared = {
     tenantId: actor.tenantId,
     direction: requestedDirection,
+    sourceTypes: parseListSourceTypes(query.source_group),
     status: parseFilterToken(query.status),
     partyType: parseFilterToken(query.party_type ?? query.partyType),
     costCenterId: parseFilterToken(query.cost_center_id ?? query.costCenterId),
@@ -251,7 +260,8 @@ export class FinancialTitleService {
     // B-LEG-M04-03a (R8) — linhas e totais saem do MESMO predicado: o aggregate recebe a entrada INTEIRA,
     // com o recorte de lado. Aplicar o recorte só nas linhas mudaria o total (M9).
     const [page, aggregate] = await Promise.all([this.repository.list(input), this.aggregateOf(input)]);
-    return { ...page, aggregate };
+    // No Prisma, a página vazia não traz o COUNT da janela. A contagem do recorte filtrado vem do agregado.
+    return { ...page, ...(input.sourceTypes !== undefined ? { total: aggregate.count } : {}), aggregate };
   }
 
   // B-LEG-M04-03a (R8) — os totais do recorte. Falha FECHADO se o repositório não os calcula: uma lista
@@ -290,6 +300,7 @@ export class FinancialTitleService {
       // Tenant vem SEMPRE do ator autenticado; tenant_id no body é ignorado.
       const input = await this.buildCreateInput(actor, body);
       await this.assertPartyReference(actor, input);
+      assertTitleAccountRequired(input.accountId);
       // B-LEG-M04-02c (§3.8) — o POST simples também grava a linha `launched` do histórico, e grava NA
       // MESMA transação do título (A20): por isso este caminho passa a correr na unidade de trabalho.
       const uow = await this.resolveUow();
@@ -342,6 +353,7 @@ export class FinancialTitleService {
     const payload = parseQuickPartyPayload(body.party, partyType);
     // Valida o título inteiro (inclui o CHOKEPOINT de período) com o nome do payload como snapshot provisório.
     const input = await this.buildCreateInput(actor, body, { partyType, partyName: payload.name });
+    assertTitleAccountRequired(input.accountId);
     // A-02 — pessoa e título na MESMA unidade de trabalho tenant-scoped: qualquer falha posterior
     // (inclusive a FK de conta no banco, que só falha depois da pessoa) desfaz a pessoa criada. A ponte é
     // montada a partir dos repositórios do contexto da unidade — nunca dos wrappers RLS, que abririam
@@ -616,6 +628,8 @@ export class FinancialTitleService {
           assertReplayVisible((await ctx.lockActorYardScope(actor.userId)) ?? scope, [replayed]);
           return { title: replayed, replayed: true };
         }
+        // Uma recusa aqui também desfaz a reserva da chave na unidade de trabalho.
+        assertTitleAccountRequired(baseInput.accountId);
         const titleInput: CreateFinancialTitleInput = {
           ...baseInput,
           yardId,

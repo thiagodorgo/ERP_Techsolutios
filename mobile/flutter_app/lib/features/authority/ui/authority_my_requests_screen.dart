@@ -22,8 +22,7 @@ class AuthorityMyRequestsScreen extends ConsumerWidget {
     return AuthorityScaffold(
       title: 'Meus pedidos',
       destination: AuthorityDestination.home,
-      child: ListView(
-        padding: const EdgeInsets.all(16),
+      child: AuthorityPage(
         children: [
           if (allowed)
             const AuthorityRequestsList()

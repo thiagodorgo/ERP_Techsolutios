@@ -4,12 +4,16 @@ import test from "node:test";
 
 import React from "react";
 import { renderToString } from "react-dom/server";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, Outlet, Route, Routes } from "react-router-dom";
 
 import { buildCommandDestinations } from "../src/components/command-palette/logic";
-import { MVP_NAV_PATHS, buildSidebarNav, canAccessStockCustody, computeHiddenNavPaths } from "../src/layouts/appSidebarNav";
+import { MVP_NAV_PATHS, buildSidebarNav, computeHiddenNavPaths } from "../src/layouts/appSidebarNav";
+import { STOCK_CUSTODY_NAVIGATION, isReportNavigationVisible } from "../src/modules/navigation/report-navigation.access";
+import { AuthProvider } from "../src/providers/AuthProvider";
+import { PermissionProvider } from "../src/providers/PermissionProvider";
+import { TenantProvider } from "../src/providers/TenantProvider";
 import { StockCustodyPrint } from "../src/modules/stock-custody/components/StockCustodyPrint";
-import { describeFilters, StockCustodyContent, type StockCustodyContentProps } from "../src/modules/stock-custody/pages/StockCustodyPage";
+import { describeFilters, StockCustodyContent, StockCustodyPage, type StockCustodyContentProps } from "../src/modules/stock-custody/pages/StockCustodyPage";
 import { adaptStockReport, adaptYardOptions } from "../src/modules/stock-custody/stock-custody.adapter";
 import { buildStockReportPath, collectStockForPrint, filtersFromSearch, searchFromFilters, summaryFilters } from "../src/modules/stock-custody/stock-custody.service";
 import type { StockFilters, StockReport } from "../src/modules/stock-custody/stock-custody.types";
@@ -58,25 +62,54 @@ function render(change: Partial<StockCustodyContentProps> = {}): string {
 }
 const pressed = (html: string) => [...html.matchAll(/<button[^>]*class="pat-kpi[^>]*aria-pressed="true"[^>]*>/g)].map((match) => /aria-label="([^"]+)"/.exec(match[0])?.[1]);
 
-test("T-F2-P1 menu, rota, busca de telas e esconde-fino pelo mesmo predicado", async () => {
-  assert.equal(canAccessStockCustody(ALL), true);
-  for (const missing of ALL) assert.equal(canAccessStockCustody(ALL.filter((key) => key !== missing)), false, `sem ${missing}`);
-  const menu = [{ path: PATH, status: "implemented" }];
-  assert.equal(computeHiddenNavPaths(menu, [PATH], ALL).has(PATH), false);
-  for (const missing of ALL) assert.equal(computeHiddenNavPaths(menu, [PATH], ALL.filter((key) => key !== missing)).has(PATH), true, `menu sem ${missing}`);
-  assert.equal(computeHiddenNavPaths([], [PATH], ALL).has(PATH), true, "módulo desligado no servidor esconde o item");
+test("T-F2-P1 menu, rota, busca de telas e esconde-fino pelo mesmo predicado", async (t) => {
+  const originalWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
+  Object.defineProperty(globalThis, "window", { configurable: true, value: { localStorage: { getItem: () => null } } });
+  t.after(() => {
+    if (originalWindow) Object.defineProperty(globalThis, "window", originalWindow);
+    else Reflect.deleteProperty(globalThis, "window");
+  });
+
+  const items = [{ path: PATH, status: "implemented" }];
+  const governedPaths = [PATH];
+  const enabledModules = ["finance"];
+  const reportSession = { backendRoles: ["manager"], permissions: ALL, menu: { items, governedPaths, enabledModules } };
+  const visible = (permissions: readonly string[]) => isReportNavigationVisible({ ...reportSession, permissions }, STOCK_CUSTODY_NAVIGATION);
+  assert.equal(visible(ALL), true);
+  for (const missing of ALL) assert.equal(visible(ALL.filter((key) => key !== missing)), false, `sem ${missing}`);
+  assert.equal(computeHiddenNavPaths(items, governedPaths, ALL).has(PATH), false);
+  assert.equal(computeHiddenNavPaths([], governedPaths, ALL).has(PATH), true, "módulo desligado no servidor esconde o item");
   assert.equal(MVP_NAV_PATHS.has(PATH), true);
-  for (const role of ["tenant_admin", "manager", "finance"]) assert.equal(buildSidebarNav([role]).some((group) => group.items.some((item) => item.path === PATH)), true, role);
+  for (const role of ["tenant_admin", "manager", "finance"]) {
+    assert.equal(buildSidebarNav([role], new Set(), null, [], { ...reportSession, backendRoles: [role] })
+      .some((group) => group.items.some((item) => item.path === PATH)), true, role);
+  }
 
   const app = await readFile(new URL("../src/App.tsx", import.meta.url), "utf8");
-  assert.match(app, /path="\/relatorios\/estoque"\s+element=\{\s+<PermissionGuard permissions=\{\["reports:read"\]\}>\s+<PermissionGuard permissions=\{\["reports:money:read"\]\}>\s+<PermissionGuard permissions=\{\["screen:reports\.stock"\]\}>\s+<StockCustodyPage \/>/);
+  assert.match(app, /path="\/relatorios\/estoque"\s+element=\{<StockCustodyPage \/>\}/);
 
-  // A busca de telas (Ctrl+K) aceita QUALQUER permissão da entrada: quem só tem reports:read não pode achar a tela.
+  function renderRoute(permissions: readonly string[], modules: readonly string[], navigationLoading = false) {
+    const context = { reportSession: { ...reportSession, permissions, menu: { ...reportSession.menu, enabledModules: modules } }, navigationLoading };
+    return renderToString(
+      <MemoryRouter initialEntries={[PATH]}>
+        <AuthProvider><TenantProvider><PermissionProvider>
+          <Routes><Route element={<Outlet context={context} />}><Route path={PATH} element={<StockCustodyPage />} /></Route></Routes>
+        </PermissionProvider></TenantProvider></AuthProvider>
+      </MemoryRouter>,
+    );
+  }
+  assert.match(renderRoute(ALL, enabledModules), /data-screen="stock-custody"/);
+  assert.match(renderRoute(ALL, []), /Acesso não permitido/);
+  assert.doesNotMatch(renderRoute(ALL, [], true), /Acesso não permitido|data-screen="stock-custody"/);
+  for (const missing of ALL) assert.match(renderRoute(ALL.filter((key) => key !== missing), enabledModules), /Acesso não permitido/, missing);
+
   assert.ok(tenantNavigation.some((item) => item.path === PATH));
-  const found = (role: string, permissions: readonly string[]) => buildCommandDestinations([role], (key) => permissions.includes(key)).some((item) => item.path === PATH);
+  const found = (role: string, permissions: readonly string[]) => buildCommandDestinations(
+    [role], (key) => permissions.includes(key), { ...reportSession, backendRoles: [role], permissions },
+  ).some((item) => item.path === PATH);
   assert.equal(found("operator", ["reports:read"]), false);
   assert.equal(found("manager", ALL), true);
-  for (const missing of ["reports:read", "reports:money:read", "screen:reports.stock"]) assert.equal(found("manager", ALL.filter((key) => key !== missing)), false, `Ctrl+K oferece a tela sem ${missing}`);
+  for (const missing of ALL) assert.equal(found("manager", ALL.filter((key) => key !== missing)), false, `Ctrl+K oferece a tela sem ${missing}`);
 });
 
 test("T-F2-P2 filtros no servidor e dinheiro só do servidor", () => {

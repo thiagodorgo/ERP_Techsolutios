@@ -1,10 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { PrismaAuctionWinnerRepository } from "./auction-winner.repository.js";
 import { Prisma, type PrismaClient } from "@prisma/client";
+import { AUCTION_LIVE_PAYMENT_INTENT_STATUSES } from "./auction-lot-dispatch.types.js";
 import { canWriteBranchResource, type ReadableBranchResourceScope, YardBranchReader } from "../core-saas/access-scope/branch-resource-scope.js";
 import type { EffectiveUserAccessScope, UserAccessScopeReader } from "../core-saas/access-scope/user-access-scope.js";
 import type { AuctionEventReadScope, AuctionEventRepository, AuctionLotWriteScope } from "./auction.repository.js";
-import { assertLotEventReach, auctionEventNotFound, createAuctionInspectionComplete, auctionLotProcessNotFound, canAccessAuctionLotProcess, AUCTION_EVENT_SEARCH_DATE, AUCTION_EVENT_SEARCH_UUID, auctionLotVehicleLabel, businessDateAddDays, businessDateEndOfMonth, publicEventFields } from "./auction.repository.js";
+import { assertLotEventReach, auctionEventNotFound, createAuctionInspectionComplete, auctionLotDebtsSettledError, auctionLotProcessNotFound, canAccessAuctionLotProcess, AUCTION_EVENT_SEARCH_DATE, AUCTION_EVENT_SEARCH_UUID, auctionLotVehicleLabel, businessDateAddDays, businessDateEndOfMonth, publicEventFields } from "./auction.repository.js";
 import type { AuctionEventChangeRecord, AuctionEventFields, AuctionEventListQuery, AuctionEventRecord, AuctionEventSummary, AuctionLotListResult, AuctionLotProcessSnapshot, AuctionLotRecord } from "./auction.types.js";
 
 import { setIdentityRlsContext, setTenantRlsContext, withTenantRls } from "../../database/rls.js";
@@ -113,6 +114,7 @@ import { resolveTransition } from "../impound/impound.transitions.js";
 import { AUCTION_PICKUP_EXIT_DESTINATION_LABEL, AUCTION_PICKUP_EXIT_DESTINATION_TYPE, type ImpoundProcess } from "../impound/impound.types.js";
 
 import { assertSameSale } from "./auction-result-compare.js";
+import { enqueueAuctionLotManualWithdrawalNotice } from "./auction-lot-manual-withdrawal-outbox.js";
 import {
   PrismaAuctionSettledWithdrawal,
   dateOnly,
@@ -1160,6 +1162,7 @@ export class PrismaAuctionRepository extends PrismaAuctionSettledWithdrawal impl
         updated_by: input.actorId,
       },
     });
+    await enqueueAuctionLotManualWithdrawalNotice(this.client, input);
     return mapLot(updated);
   }
 
@@ -1289,7 +1292,7 @@ export class PrismaAuctionRepository extends PrismaAuctionSettledWithdrawal impl
       FROM impound_payment_intents
       WHERE tenant_id = ${tenantId}::uuid
         AND process_id = ${processId}::uuid
-        AND status IN ('pending', 'cancel_requested', 'funds_held', 'disputed')
+        AND status IN (${Prisma.join(AUCTION_LIVE_PAYMENT_INTENT_STATUSES)})
       LIMIT 1
     `;
     return rows.length > 0;
@@ -2308,7 +2311,7 @@ export class RlsPrismaAuctionEventRepository implements AuctionEventRepository {
           throw new AuctionError(422, "AUCTION_INVALID", "process_not_eligible", `Process ${pid} is not eligible for lotting.`);
         }
         if (await new PrismaAuctionRepository(tx).areDebtsSettled(tenantId, pid)) {
-          throw new AuctionError(422, "AUCTION_INVALID", "process_not_eligible", `Process ${pid} debts are already settled.`);
+          throw auctionLotDebtsSettledError(pid, single !== undefined);
         }
         const existing = await tx.auctionLot.findFirst({
           where: {
@@ -2556,6 +2559,7 @@ async function loadAuctionProfile(prisma: PrismaClient, tenantId: string, proces
 
 // ── Ω5P PR-13a — mapper do edital ─────────────────────────────────────────────────────────────────────────────
 type EdictRecord = {
+  conduct: string;
   readonly id: string;
   readonly tenant_id: string;
   readonly process_id: string;
@@ -2578,8 +2582,9 @@ type EdictRecord = {
   readonly updated_at: Date;
 };
 
-function mapEdict(record: EdictRecord): AuctionEdict {
+function mapEdict(record: EdictRecord): AuctionEdict & { conduct: string } {
   return {
+    conduct: record.conduct,
     id: record.id,
     tenantId: record.tenant_id,
     processId: record.process_id,

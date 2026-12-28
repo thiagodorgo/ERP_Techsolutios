@@ -15,7 +15,8 @@ import { resolveCanonicalUserAccessScopes, RlsUserAccessScopeRepository } from "
 import { PrismaGroupManagerMarksReader } from "../group-panel/group-panel.prisma.js";
 import { FiscalError, type FiscalActor, type FiscalConfiguration, type FiscalTaxRule, type TenantFiscalSetting } from "./fiscal.types.js";
 import { InMemoryFiscalRepository, type FiscalRepository } from "./fiscal.repository.js";
-import { fiscalMembershipDay, RlsPrismaFiscalRepository, systemFiscalClock, type FiscalClock } from "./fiscal-prisma.repository.js";
+import { fiscalMembershipDay, PrismaFiscalRepository, RlsPrismaFiscalRepository, systemFiscalClock, type FiscalClock, type FiscalTaxProfileDraft } from "./fiscal-prisma.repository.js";
+import { readEffectiveReachInTx } from "../core-saas/access-scope/effective-reach.js";
 import { isIsoCalendarDate, parseIssuerSetting, parseServiceClassification, parseTaxRule } from "./fiscal.validators.js";
 import { todayBusinessDate } from "../subscription-billing/economic-groups/membership.rules.js";
 import { canActivateMunicipalClassification, canWriteFiscalClassification, canWriteMunicipalEvidence, FiscalChargeLinkService } from "./fiscal-charge-link.js";
@@ -26,7 +27,7 @@ import type { NfseIssuerContext } from "./nfse-issuer.port.js";
 type Raw = Record<string, unknown>;
 
 export interface FiscalGroupAuthorizer {
-  assertManager(actor: FiscalActor, groupId: string): Promise<void>;
+  assertManager(actor: FiscalActor, groupId: string, tx?: Prisma.TransactionClient): Promise<void>;
 }
 
 export class DenyFiscalGroupAuthorizer implements FiscalGroupAuthorizer {
@@ -410,23 +411,54 @@ export function createMemoryFiscalService(): FiscalService {
 export function getMemoryFiscalRepositoryForTests(): InMemoryFiscalRepository { return memoryRepository; }
 export function resetFiscalRuntimeForTests(): void { memoryRepository.reset(); memoryChargeLinks.reset(); prismaService = undefined; }
 
-// Fábrica de produção (R2.3): o MESMO client liga o repositório, os autorizadores e os dois leitores do recorte
-// de filial; createDefaultFiscalService chama esta builder. Serviço Prisma sem leitor responde 503 (fail-closed).
-export function buildPrismaFiscalService(client: PrismaClient): FiscalService {
+function prismaGroupAuthorizer(client: PrismaClient): FiscalGroupAuthorizer {
   const marks = new PrismaGroupManagerMarksReader(client);
-  const authorizer: FiscalGroupAuthorizer = {
-    async assertManager(actor, groupId) {
+  return {
+    async assertManager(actor, groupId, tx) {
       if (!actor.email || actor.authType === undefined || actor.authType === "legacy_headers") {
         return new DenyFiscalGroupAuthorizer().assertManager();
       }
       // O ator já veio do middleware; a checagem acima apenas estreita o tipo
       // para a porta do painel, sem reconstruir (e portanto sem forjar) o JWT.
-      const managerMarks = await marks.listMarksForActor(actor as import("../auth/types/auth.types.js").AuthenticatedActor);
+      const managerMarks = await marks.listMarksForActor(actor as import("../auth/types/auth.types.js").AuthenticatedActor, tx);
       if (!managerMarks.some((mark) => mark.groupId === groupId && mark.revokedAt === null)) {
         return new DenyFiscalGroupAuthorizer().assertManager();
       }
     },
   };
+}
+
+export function createPrismaFiscalTaxProfileDraft(
+  client: PrismaClient,
+  actor: FiscalActor,
+  draft: FiscalTaxProfileDraft,
+): Promise<FiscalTaxRule> {
+  return withTenantRls(client, actor.tenantId, async (tx) => {
+    if (draft.tenantId !== actor.tenantId || draft.createdBy !== actor.userId ||
+        draft.status !== "DRAFT" || draft.effectiveFrom != null || draft.effectiveTo != null) {
+      throw new FiscalError(422, "FISCAL_CONFIGURATION_PENDING", "invalid_tax_profile_draft", "Invalid tax profile draft.");
+    }
+    if (draft.scopeType === "GROUP") {
+      if (!draft.economicGroupId || draft.yardId) {
+        throw new FiscalError(422, "FISCAL_CONFIGURATION_PENDING", "invalid_tax_profile_draft", "Invalid group tax profile.");
+      }
+      if (!actor.permissions.includes("fiscal_config:manage")) {
+        throw new FiscalError(403, "FORBIDDEN", "fiscal_config_forbidden", "Fiscal configuration permission is required.");
+      }
+      await prismaGroupAuthorizer(client).assertManager(actor, draft.economicGroupId, tx);
+    } else if (draft.scopeType !== "YARD" || draft.taxLevel !== "MUNICIPAL" ||
+        !draft.yardId || !await lockFiscalActorScope(tx, actor, draft.yardId) ||
+        !canAccessScopedResource(await readEffectiveReachInTx(tx, actor), { yardId: draft.yardId })) {
+      throw new FiscalError(404, "FISCAL_SCOPE_NOT_FOUND", "not_found", "Fiscal scope was not found.");
+    }
+    return new PrismaFiscalRepository(tx, () => draft.createdAt).createTaxProfileDraft(draft);
+  });
+}
+
+// Fábrica de produção (R2.3): o MESMO client liga o repositório, os autorizadores e os dois leitores do recorte
+// de filial; createDefaultFiscalService chama esta builder. Serviço Prisma sem leitor responde 503 (fail-closed).
+export function buildPrismaFiscalService(client: PrismaClient): FiscalService {
+  const authorizer = prismaGroupAuthorizer(client);
   const scopeReader: UserAccessScopeReader | undefined = new RlsUserAccessScopeRepository(client); // segrecorte:F03 wire
   return new FiscalService(
     new RlsPrismaFiscalRepository(client),

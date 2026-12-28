@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "id": "b-leg-m05-02-payout-platform-margin",
+  "reason": "A tabela de versões da margem de repasse tem tenant_id obrigatório e RLS forçado.",
+  "decisionRef": "B-LEG-M05-02",
+  "operations": [
+    {
+      "kind": "include",
+      "table": "payout_platform_margin_rules"
+    }
+  ]
+}

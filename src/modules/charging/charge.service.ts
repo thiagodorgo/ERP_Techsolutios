@@ -234,7 +234,11 @@ export class ChargeService {
   ): Promise<T> {
     const unit = this.repository.actorReadUnit;
     if (unit) return unit.run(actor, processId, notFound, work);
-    return work({ charges: this.repository, assertActorInScope: async () => undefined });
+    return work({
+      charges: this.repository,
+      assertActorInScope: async () => undefined,
+      countStuckNfse: async () => { throw new Error("Withdrawal projection requires a fiscal read scope."); },
+    });
   }
 
   async createRemoval(actor: ChargeActorContext, processId: string, body: RawRecord): Promise<ProcessCharge> {
@@ -672,32 +676,49 @@ export class ChargeService {
   // B-LEG-M03-03b: R-8 (pago e saldo do servidor) sempre; R-9 (simulação) só com asOfDate ("YYYY-MM-DD", já
   // validado no formato pelo controller): recusa data anterior a hoje NA DATA LOCAL DO PÁTIO; o instante simulado é
   // a data pedida na HORA LOCAL atual; processo congelado usa min(pedido, frozen_at). A simulação não grava nada.
-  async getStatement(actor: ChargeActorContext, processId: string, now: Date = new Date(), asOfDate?: string): Promise<ChargeStatement> {
+  async getStatement(
+    actor: ChargeActorContext,
+    processId: string,
+    now: Date = new Date(),
+    asOfDate?: string,
+    options?: { readonly withdrawalProjection: boolean },
+  ): Promise<ChargeStatement> {
     const normalizedId = parseRequiredUuid(processId, "processId");
     await this.assertProcessInScope(actor, normalizedId); // recorte-patio-03r statement
     // B-LEG-M03-03r — contexto e ledger lidos numa unidade com processo, pátio e ator travados e o recorte decidido
     // nela: revogado ou movido entre o portão e a consulta = 404, sem dinheiro na resposta.
-    const { ctx, lines } = await this.withActorReadUnit(actor, normalizedId, processNotFoundError, async (scope) => {
+    const { ctx, lines, requested, asOf, balanceCents, params, projectedDailies } = await this.withActorReadUnit(actor, normalizedId, processNotFoundError, async (scope) => {
       await scope.assertActorInScope(); // recorte-patio-03r read-statement
-      const accrual = await scope.charges.loadAccrualContext(actor.tenantId, normalizedId);
-      if (!accrual) {
+      const ctx = await scope.charges.loadAccrualContext(actor.tenantId, normalizedId);
+      if (!ctx) {
         throw new ChargeError(404, "CHARGE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
       }
-      return { ctx: accrual, lines: await scope.charges.listCharges({ tenantId: actor.tenantId, processId: normalizedId }) };
+      const lines = await scope.charges.listCharges({ tenantId: actor.tenantId, processId: normalizedId });
+      // R-9 — instante simulado: a data pedida na hora local atual do pátio. Data anterior a hoje (local) → 422.
+      let requested: Date | undefined;
+      if (asOfDate !== undefined) {
+        if (!isValidDateOnly(asOfDate)) {
+          throw new ChargeError(400, "CHARGE_INVALID", "invalid_date", "asOf must be a valid date (YYYY-MM-DD).");
+        }
+        const wall = localWallClock(now, ctx.timezone);
+        const today = `${String(wall.year).padStart(4, "0")}-${String(wall.month).padStart(2, "0")}-${String(wall.day).padStart(2, "0")}`;
+        if (asOfDate < today) {
+          throw new ChargeError(422, "CHARGE_INVALID", "as_of_in_past", "The simulation date cannot be before today.");
+        }
+        requested = asOfDate === today ? now : zonedDateAtWallTime(asOfDate, wall, ctx.timezone);
+      }
+      const asOf = effectiveAsOf(ctx.frozenAt, requested ?? now);
+      const params = ctx.enteredAt ? buildAccrualParams(ctx, asOf) : undefined;
+      const balanceCents = publicDueCents(lines);
+      const projectedDailies = requested && params
+        ? await this.projectDailies(
+          actor.tenantId, ctx, lines, params, balanceCents,
+          scope.resolveProjectionTariff ?? this.resolveTariff,
+          options?.withdrawalProjection ? () => scope.countStuckNfse(now) : undefined,
+        )
+        : undefined;
+      return { ctx, lines, requested, asOf, balanceCents, params, projectedDailies };
     });
-    // R-9 — instante simulado: a data pedida na hora local atual do pátio. Data anterior a hoje (local) → 422.
-    let requested: Date | undefined;
-    if (asOfDate !== undefined) {
-      if (!isValidDateOnly(asOfDate)) {
-        throw new ChargeError(400, "CHARGE_INVALID", "invalid_date", "asOf must be a valid date (YYYY-MM-DD).");
-      }
-      const wall = localWallClock(now, ctx.timezone);
-      const today = `${String(wall.year).padStart(4, "0")}-${String(wall.month).padStart(2, "0")}-${String(wall.day).padStart(2, "0")}`;
-      if (asOfDate < today) {
-        throw new ChargeError(422, "CHARGE_INVALID", "as_of_in_past", "The simulation date cannot be before today.");
-      }
-      requested = asOfDate === today ? now : zonedDateAtWallTime(asOfDate, wall, ctx.timezone);
-    }
     const currency = lines[0]?.currency ?? "BRL";
 
     // R-8 — pago e saldo no servidor. O ADJUSTMENT dobra no líquido da linha que aponta (dailyNetCents); a linha
@@ -715,16 +736,12 @@ export class ChargeService {
     const paidCents = lines
       .filter((line) => (line.kind !== "ADJUSTMENT" || isRemovalExitAdjustment(line)) && line.settledAt)
       .reduce((acc, line) => acc + dailyNetCents(line.id, lines), 0);
-    const balanceCents = publicDueCents(lines);
 
     let cap: ChargeStatementCap | undefined;
-    const reference = requested ?? now;
     const asOfSource: ChargeStatement["asOfSource"] = ctx.frozenAt ? "frozen" : requested ? "requested" : "now";
-    const asOf = effectiveAsOf(ctx.frozenAt, reference);
     let overAccruedDailies = 0;
-    let projection: ChargeStatement["projection"];
-    if (ctx.enteredAt) {
-      const params = buildAccrualParams(ctx, asOf);
+    let projection = projectedDailies;
+    if (params) {
       const summary = summarizeAccrual(params);
       cap = { model: ctx.model, cap: ctx.cap, capCount: summary.capCount, nDue: summary.nDue, nCharged: summary.nCharged, nAccrue: summary.nAccrue, capReached: summary.capReached, dailyFreeAllowance: params.dailyFreeAllowance ?? null, dailyItemCap: params.dailyItemCap ?? null };
       // C3 — pendência de reconciliação: mais DAILY persistidas do que o motor projeta AGORA (congelamento
@@ -732,9 +749,6 @@ export class ChargeService {
       const dueDates = dueRefDates(ctx, asOf);
       const persistedDailies = lines.filter((line) => countsInDailyQueue(line, lines, dueDates)).length; // REVERSED_NOT_COUNTED_GUIDE
       overAccruedDailies = Math.max(0, persistedDailies - summary.nAccrue);
-      if (requested) {
-        projection = await this.projectDailies(actor.tenantId, ctx, lines, params, balanceCents);
-      }
     } else if (requested) {
       // Processo que ainda não entrou no pátio não acumula diária: a simulação é vazia (nada bloqueado).
       projection = ctx.legacyHold
@@ -768,6 +782,8 @@ export class ChargeService {
     lines: readonly ProcessCharge[],
     params: ReturnType<typeof buildAccrualParams>,
     balanceCents: number,
+    resolveTariff: TariffResolver,
+    countStuckNfse?: () => Promise<number>,
   ): Promise<NonNullable<ChargeStatement["projection"]>> {
     const blocked = { lines: [], total: "0.00", balance: centsToMoneyString(balanceCents), blocked: "no_current_tariff" as const };
     // Em conferência não há o que simular: quantas diárias são do ERP só se sabe depois dela.
@@ -779,7 +795,7 @@ export class ChargeService {
       return { lines: [], total: "0.00", balance: centsToMoneyString(balanceCents) };
     }
     if (!ctx.dailyServiceCatalogId || !ctx.enteredAt) return blocked;
-    const tariff = await this.resolveTariff({
+    const tariff = await resolveTariff({
       tenantId,
       serviceCatalogId: ctx.dailyServiceCatalogId,
       scope: ctx.scope,
@@ -788,6 +804,7 @@ export class ChargeService {
       date: ctx.enteredAt,
     });
     if (!tariff) return blocked;
+    if (countStuckNfse) assertNoStuckNfse(await countStuckNfse());
     const unitAmount = toMoneyString(tariff.unitPrice);
     const projected = pending.map((period) => ({
       kind: "DAILY" as const,
@@ -980,6 +997,30 @@ export class ChargeService {
       if (await runner.findReversalBySettlement(actor.tenantId, settlement.id)) throw settlementAlreadyReversedError();
       throw reversalDuplicateActionError();
     }
+  }
+
+  async listSettlementReversalSpots(
+    actor: ChargeActorContext,
+    processId: string,
+    settlementId: string,
+  ): Promise<readonly { id: string; label: string }[]> {
+    const normalizedProcessId = parseRequiredUuid(processId, "processId");
+    const normalizedSettlementId = parseRequiredUuid(settlementId, "settlementId");
+    await this.assertProcessInScope(actor, normalizedProcessId, settlementNotFoundError);
+    return this.withActorReadUnit(actor, normalizedProcessId, settlementNotFoundError, async (scope) => {
+      await scope.assertActorInScope();
+      const settlement = scope.settlements
+        ? await scope.settlements.findById(actor.tenantId, normalizedSettlementId)
+        : await (await this.resolveSettlementUnit(this.postDailies)).findSettlementById(actor.tenantId, normalizedSettlementId);
+      if (!settlement || settlement.processId !== normalizedProcessId) throw settlementNotFoundError();
+
+      const yardId = scope.yard
+        ? scope.yard.id
+        : (await getMemoryImpoundRepositoryForTests().findProcessById(actor.tenantId, normalizedProcessId))?.yardId;
+      if (!yardId) return [];
+      const spots = await (scope.yard?.spots ?? getMemoryYardRepositoryForTests()).listSpotsByYard({ tenantId: actor.tenantId, yardId });
+      return spots.filter((spot) => spot.status === "FREE").map((spot) => ({ id: spot.id, label: spot.code }));
+    });
   }
 
   // GET /impound-processes/:processId/settlement-receipt/:id — leitura pura do snapshot imutável.
@@ -1862,7 +1903,10 @@ async function assertNoStuckNfseAtCounter(
   now: Date,
 ): Promise<void> {
   if (!process.yardId) return;
-  const count = await unit.countStuckNfse(tenantId, process.yardId, now);
+  assertNoStuckNfse(await unit.countStuckNfse(tenantId, process.yardId, now));
+}
+
+function assertNoStuckNfse(count: number): void {
   if (count > 0) throw new SettlementBlockedByStuckNfseError(count);
 }
 

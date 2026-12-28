@@ -6,6 +6,8 @@ import type { EffectiveUserAccessScope } from "../core-saas/access-scope/user-ac
 
 import { AuctionError } from "./auction.types.js";
 
+export const AUCTION_LIVE_PAYMENT_INTENT_STATUSES = ["pending", "cancel_requested", "funds_held", "disputed"] as const;
+
 export type DispatchAuctioneer = {
   readonly id: string;
   readonly branchId: string | null;
@@ -32,6 +34,13 @@ export function assertLotDispatchSendStatus(status: string, resend: boolean): vo
   if (resend && !["SENT", "CONFIRMED", "FAILED"].includes(status)) {
     throw new AuctionError(409, "LOT_DISPATCH_NOT_SENT", "lot_dispatch_not_sent", "O lote só pode ser reenviado após o envio, a confirmação ou uma falha.");
   }
+}
+
+export function projectLotDispatchStatus(status: string, confirmationExpiresAt: Date | null, now: Date): string {
+  if (status === "SENT" && confirmationExpiresAt !== null && now.getTime() >= confirmationExpiresAt.getTime()) {
+    return "EXPIRED";
+  }
+  return status;
 }
 
 export type AuctionLotDispatchCreateInput = {

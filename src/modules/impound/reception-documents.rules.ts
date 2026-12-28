@@ -40,6 +40,7 @@ export function receptionDocumentsView(
 ) {
   return {
     ...receptionDocuments(current?.paper ?? [], liveAttachments),
+    paper: current?.paper ?? [],
     version: current?.version ?? 0,
     checkedById: current?.checkedById ?? null,
     checkedAt: current?.checkedAt.toISOString() ?? null,

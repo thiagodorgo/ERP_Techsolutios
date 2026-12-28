@@ -45,6 +45,7 @@ let server: Server;
 let base = "";
 let tokenOrg = "";
 let tokenPlataforma = "";
+let fuelOperatorId = "";
 let service: CoreSaasRegistry;
 let tenantId = "";
 let sequencia = 0;
@@ -62,12 +63,17 @@ before(async () => {
   const { createApp } = await import("../src/app.js");
   const { signAccessToken } = await import("../src/modules/auth/index.js");
   const { CANONICAL_MODULE_KEYS } = await import("../src/modules/platform/platform-modules.service.js");
-  service = new CoreSaasRegistry(new InMemoryCoreSaasStore());
+  const store = new InMemoryCoreSaasStore();
+  service = new CoreSaasRegistry(store);
   server = createApp(new MemoryCoreSaasAdapter(service)).listen(0, "127.0.0.1");
   await new Promise((resolve) => server.once("listening", resolve));
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/v1`;
   const tenant = service.createTenant({ name: "Critérios medidos", modules: [...CANONICAL_MODULE_KEYS] });
   tenantId = tenant.id;
+  fuelOperatorId = store.saveUser({
+    id: randomUUID(), tenantId, name: "Operador de frota", email: "operador-frota@example.com",
+    roles: ["operator"], branchIds: [], teams: [], status: "active", createdAt: new Date(),
+  }).id;
   const email = `criterios-${Date.now()}@example.com`;
   const user = service.createUser({ tenantId, name: "Administração", email, roles: ["tenant_admin"] });
   tokenOrg = await signAccessToken({ user_id: user.id, tenant_id: tenantId, email, roles: ["tenant_admin"] });
@@ -381,16 +387,16 @@ const CASOS: Record<string, Caso> = {
     campos: { account_id: ["accountId"], category: ["categoryId"], cost_center: ["costCenterId"] },
   },
   fine: {
-    monta: async () => ({ rota: "/fines", corpo: { numeroAuto: `AUTO-${n()}`, vehicleId: await veiculo(), dataInfracao: "2026-01-10T10:00:00.000Z", amount: 10, description: "Multa", orgao: "Órgão", valor: 10, driverUserId: pessoa() } }),
-    campos: { driver_or_responsible: ["driverUserId"] },
+    monta: async () => ({ rota: "/fines", corpo: { numeroAuto: `AUTO-${n()}`, vehicleId: await veiculo(), dataInfracao: "2026-01-10T10:00:00.000Z", amount: 10, description: "Multa", orgao: "Órgão", valor: 10, driverId: pessoa() } }),
+    campos: { driver_or_responsible: ["driverId"] },
   },
   damage: {
-    monta: async () => ({ rota: "/damages", corpo: { vehicleId: await veiculo(), data: "2026-01-10", gravidade: "leve", descricao: "Avaria", occurredAt: "2026-01-10T10:00:00.000Z", description: "Avaria", responsibleOperatorProfileId: await cria("/operator-profiles", { user_id: uuid() }), workOrderId: await cria("/work-orders", { title: `OS ${n()}`, yard_id: await patio() }) } }),
+    monta: async () => ({ rota: "/damages", corpo: { vehicleId: await veiculo(), data: "2026-01-10", gravidade: "leve", descricao: "Avaria", occurredAt: "2026-01-10T10:00:00.000Z", description: "Avaria", responsibleOperatorProfileId: await cria("/operator-profiles", { user_id: uuid(), full_name: "Pessoa Operadora", phone: "11999990000" }), workOrderId: await cria("/work-orders", { title: `OS ${n()}`, yard_id: await patio() }) } }),
     campos: { responsible: ["responsibleOperatorProfileId"], work_order_id: ["workOrderId"] },
   },
   fuelLog: {
-    monta: async () => ({ rota: "/fuel-logs", corpo: { vehicleId: await veiculo(), fueledAt: "2026-01-10T10:00:00.000Z", liters: 10, totalValue: 50, odometer: 1000, operatorUserId: pessoa(), yardId: await patio() } }),
-    campos: { operator: ["operatorUserId"], yard_id: ["yardId"] },
+    monta: async () => ({ rota: "/fuel-logs", corpo: { vehicleId: await veiculo(), fueledAt: "2026-01-10T10:00:00.000Z", liters: 10, totalValue: 50, odometer: 1000, operator_id: fuelOperatorId, yardId: await patio() } }),
+    campos: { operator: ["operator_id"], yard_id: ["yardId"] },
   },
   purchaseOrder: {
     monta: async () => ({ rota: "/purchase-orders", corpo: { title: `Compra ${n()}`, supplierId: await prestador(), items: [{ description: "Item", quantity: "1", unitValue: "10.00" }], yardId: await patio() } }),
@@ -415,8 +421,11 @@ const CASOS: Record<string, Caso> = {
   },
   auctionLot: {
     monta: async () => {
-      const evento = await cria("/auction-events", { client_action_id: uuid(), name: `Leilão ${n()}`, auction_on: "2099-06-30" });
-      const processId = await seedEligibleProcess(tenantId);
+      const branchId = await filial();
+      const evento = await cria("/auction-events", {
+        client_action_id: uuid(), name: `Leilão ${n()}`, auction_on: "2099-06-30", branch_id: branchId, edict_on: "2099-06-01",
+      });
+      const processId = await seedEligibleProcess(tenantId, branchId);
       return { rota: `/auction-events/${evento}/lots`, corpo: { process_id: processId, classification: "CONSERVED" } };
     },
     // O número do lote não é recebido pela rota.

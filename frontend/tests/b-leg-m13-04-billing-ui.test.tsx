@@ -22,14 +22,14 @@ after(() => { console.error = originalConsoleError; assert.deepEqual(consoleErro
 
 const React = await import("react");
 const { createRoot } = await import("react-dom/client");
-const { MemoryRouter, useLocation } = await import("react-router-dom");
+const { MemoryRouter, Outlet, Route, Routes, useLocation } = await import("react-router-dom");
 const { AuthProvider } = await import("../src/providers/AuthProvider");
 const { TenantProvider } = await import("../src/providers/TenantProvider");
 const { PermissionProvider } = await import("../src/providers/PermissionProvider");
 const { setStoredAuthSession } = await import("../src/modules/auth/auth.storage");
 const { mockSession } = await import("../src/mocks/auth/context");
 const { buildCommandDestinations } = await import("../src/components/command-palette/logic");
-const { MVP_NAV_PATHS, buildSidebarNav, canAccessBillingReport, computeHiddenNavPaths } = await import("../src/layouts/appSidebarNav");
+const { MVP_NAV_PATHS, buildSidebarNav } = await import("../src/layouts/appSidebarNav");
 const { BillingReportPage } = await import("../src/modules/billing-report/BillingReportPage");
 const { adaptBillingReport, adaptBillingScopes } = await import("../src/modules/billing-report/billing-report.adapter");
 const { buildBillingExportPath, buildBillingPath, businessToday, chartFilters, defaultPeriod, downloadBilling, filtersFromSearch, monthPeriod, searchFromFilters } = await import("../src/modules/billing-report/billing-report.service");
@@ -80,15 +80,35 @@ globalThis.fetch = (async (input: RequestInfo | URL) => {
   return answer;
 }) as typeof fetch;
 
-async function mount({ permissions = ALL, url = PATH }: { readonly permissions?: readonly string[]; readonly url?: string } = {}) {
+async function mount({
+  permissions = ALL,
+  url = PATH,
+  enabledModules = ["finance"],
+  menuPresent = true,
+}: {
+  readonly permissions?: readonly string[];
+  readonly url?: string;
+  readonly enabledModules?: readonly string[];
+  readonly menuPresent?: boolean;
+} = {}) {
   dom.storage.clear(); tab.clear(); calls = [];
-  setStoredAuthSession({ ...mockSession, user: { ...mockSession.user, id: "user-1", name: "Ana", roles: ["manager" as never], permissions: [...permissions] as never } });
+  setStoredAuthSession({ ...mockSession, user: { ...mockSession.user, id: "user-1", name: "Ana", roles: ["manager" as never], backendRoles: ["manager"], permissions: [...permissions] as never } });
   dom.storage.set("erp-techsolutions.active-context", JSON.stringify({ tenantId: "org-1", tenantName: "Organização de Teste", tenantStatus: "active", branchId: "fil-1", branchName: "Matriz", role: "manager", permissions, enabledModules: ["finance"], scope: "tenant" }));
   const root = dom.doc.body.appendChild(dom.doc.createElement("div"));
   const app = createRoot(root as unknown as Element);
   let address = "";
   const Address = () => { address = useLocation().search; return null; };
-  await act(async () => app.render(h(MemoryRouter, { initialEntries: [url] }, h(AuthProvider, null, h(TenantProvider, null, h(PermissionProvider, null, h(BillingReportPage), h(Address)))))));
+  const reportSession = {
+    backendRoles: ["manager"],
+    permissions,
+    menu: { items: menuPresent ? [{ path: PATH }] : [], governedPaths: [PATH], enabledModules },
+  };
+  const routes = h(Routes, null,
+    h(Route, { element: h(Outlet, { context: { reportSession, navigationLoading: false } }) },
+      h(Route, { path: PATH, element: h(React.Fragment, null, h(BillingReportPage), h(Address)) }),
+    ),
+  );
+  await act(async () => app.render(h(MemoryRouter, { initialEntries: [url] }, h(AuthProvider, null, h(TenantProvider, null, h(PermissionProvider, null, routes))))));
   await idle();
   return { root, address: () => new URLSearchParams(address), close: async () => { await act(async () => app.unmount()); dom.doc.body.removeChild(root); } };
 }
@@ -107,18 +127,37 @@ const queryOf = (call: string) => Object.fromEntries(new URL(call, "http://x").s
 const billingCalls = () => calls.filter((call) => call.startsWith("/reports/billing?"));
 
 test("T-04c-07 menu, rota e busca de telas exigem as três chaves", async () => {
-  assert.equal(canAccessBillingReport(READ), true);
-  const menu = [{ path: PATH, status: "implemented" }];
-  assert.equal(computeHiddenNavPaths(menu, [PATH], READ).has(PATH), false);
-  for (const missing of READ) assert.equal(computeHiddenNavPaths(menu, [PATH], READ.filter((item) => item !== missing)).has(PATH), true, `menu sem ${missing}`);
-  assert.equal(computeHiddenNavPaths([], [PATH], READ).has(PATH), true, "módulo desligado no servidor esconde o item");
+  const session = (permissions: readonly string[], backendRoles = ["manager"], enabledModules = ["finance"]) => ({
+    permissions, backendRoles, menu: { items: [{ path: PATH, status: "implemented" }], governedPaths: [PATH], enabledModules },
+  });
+  const shows = (reportSession: ReturnType<typeof session>) =>
+    buildSidebarNav(["Gestor Operacional"], new Set(), null, [], reportSession)
+      .some((group) => group.items.some((item) => item.path === PATH));
   assert.equal(MVP_NAV_PATHS.has(PATH), true);
-  for (const role of ["tenant_admin", "manager", "finance", "auditor"]) assert.equal(buildSidebarNav([role]).some((group) => group.items.some((item) => item.path === PATH)), true, role);
+  for (const role of ["tenant_admin", "manager", "finance", "auditor"]) assert.equal(shows(session(READ, [role])), true, role);
+  for (const missing of READ) assert.equal(shows(session(READ.filter((item) => item !== missing))), false, `menu sem ${missing}`);
+  assert.equal(shows(session(READ, ["manager"], [])), false, "módulo desligado no servidor esconde o item");
   const app = await readFile(new URL("../src/App.tsx", import.meta.url), "utf8");
-  assert.match(app, /path="\/relatorios\/faturamento"\s+element=\{\s+<PermissionGuard permissions=\{\["reports:read"\]\}>\s+<PermissionGuard permissions=\{\["reports:money:read"\]\}>\s+<PermissionGuard permissions=\{\["screen:reports\.billing"\]\}>\s+<BillingReportPage \/>/);
-  const found = (permissions: readonly string[]) => buildCommandDestinations(["manager"], (item) => permissions.includes(item)).some((item) => item.path === PATH);
+  assert.match(app, /path="\/relatorios\/faturamento"\s+element=\{<BillingReportPage \/>\}/);
+  const found = (permissions: readonly string[]) => buildCommandDestinations(["Gestor Operacional"], (item) => permissions.includes(item), session(permissions)).some((item) => item.path === PATH);
   assert.equal(found(READ), true);
   for (const missing of READ) assert.equal(found(READ.filter((item) => item !== missing)), false, `Ctrl+K oferece a tela sem ${missing}`);
+});
+
+test("rota direta de Faturamento recusa módulo desligado, item ausente e falta de cada chave", async () => {
+  for (const denied of [
+    { enabledModules: ["patios"] },
+    { menuPresent: false },
+    ...READ.map((missing) => ({ permissions: ALL.filter((permission) => permission !== missing) })),
+  ]) {
+    const view = await mount(denied);
+    try {
+      assert.match(stateText(view.root, "forbidden"), /Acesso não permitido/);
+      assert.deepEqual(billingCalls(), []);
+    } finally {
+      await view.close();
+    }
+  }
 });
 
 test("G1 com o filtro de ajuste, cartão, lista e arquivo dizem o mesmo valor, o do servidor", async () => {
@@ -344,7 +383,7 @@ test("A12 aviso dos registros antigos fora do total, tela estreita e nada técni
   await press(button(page.root, /^Filtrar$/), "filtros");
   assert.match(plain(page.root), /Todos os seus pátiosPátio Norte/, "o filtro de pátio usa o nome que o servidor manda");
   assert.equal(/[a-z]+_[a-z_]+|undefined|NaN|tenant|screen:|reports:|legacy|settled|[0-9a-f]{8}-/.test(plain(page.root)), false, "termo técnico na tela");
-  assert.equal(/Diárias do mês|Serviços por veículo/.test(plain(page.root)), false, "visão que ainda não existe não aparece");
+  assert.equal(/Diárias do mês/.test(plain(page.root)), false, "visão que ainda não existe não aparece");
   await page.close();
 });
 

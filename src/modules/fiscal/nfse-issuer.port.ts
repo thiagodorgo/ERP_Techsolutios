@@ -44,7 +44,17 @@ export type NfseCancelLookupResult =
   | { readonly found: true; readonly outcome: "accepted" | "rejected"; readonly code?: string }
   | { readonly found: false };
 
+/** Confirmação cujo XML, dados fiscais e vínculo com a DPS foram validados pelo emissor nacional. */
+export type NfseNationalConfirmation = {
+  readonly kind: "confirmed";
+  readonly dpsId: string;
+  readonly accessKey: string;
+  readonly number: string;
+  readonly xml: string;
+};
+
 export type NfseIssueOutcome =
+  | NfseNationalConfirmation
   | { readonly kind: "accepted"; readonly externalId: string }
   | { readonly kind: "rejected"; readonly code: string }
   | { readonly kind: "unknown" };
@@ -52,6 +62,11 @@ export type NfseIssueOutcome =
 export type NfseLookupResult =
   | { readonly found: true; readonly externalId?: string; readonly rejected?: boolean; readonly code?: string }
   | { readonly found: false };
+
+export type NfseNationalLookupResult =
+  | NfseLookupResult
+  | NfseNationalConfirmation
+  | { readonly kind: "not_found"; readonly dpsId: string };
 
 export type NfsePdfRequest = {
   readonly tenantId: string;
@@ -66,8 +81,8 @@ export interface NfseIssuerPort {
   readonly cancelIdempotent?: boolean;
   issue(request: NfseIssueRequest): Promise<NfseIssueOutcome>;
   lookup(stableKey: string): Promise<NfseLookupResult>;
-  // Anuncia recuperação nacional pela DPS persistida. found: false deixa o despacho pendente de conciliação.
-  lookupNationalDps?(dpsId: string): Promise<NfseLookupResult>;
+  // Só not_found confirma a ausência da DPS consultada e permite reenvio nacional.
+  lookupNationalDps?(dpsId: string): Promise<NfseNationalLookupResult>;
   queryStatus?(context: NfseIssuerContext, target: NfseStatusTarget): Promise<NfseStatusResult>;
   cancel?(request: NfseCancelRequest): Promise<NfseCancelOutcome>;
   lookupCancel?(context: NfseIssuerContext, stableKey: string): Promise<NfseCancelLookupResult>;

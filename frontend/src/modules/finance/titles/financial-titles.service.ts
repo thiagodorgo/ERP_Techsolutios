@@ -1,5 +1,5 @@
 import { isMockMode } from "../../../config/env";
-import { apiRequest } from "../../../services/api/client";
+import { ApiError, apiRequest } from "../../../services/api/client";
 import { adaptFinancialTitleResponse, adaptFinancialTitlesResponse } from "./financial-titles.adapter";
 import type {
   ClassificationSuggestion,
@@ -28,8 +28,9 @@ export async function listFinancialTitlesFromApi(
   try {
     const response = await apiRequest<unknown>(`/financial-titles${buildQuery(filters)}`, context);
     return adaptFinancialTitlesResponse(response, "api");
-  } catch {
+  } catch (error) {
     return {
+      directionForbidden: error instanceof ApiError && error.status === 403 && error.reason === "direction_forbidden",
       items: [],
       pagination: { ...EMPTY_PAGINATION },
       source: "fallback",

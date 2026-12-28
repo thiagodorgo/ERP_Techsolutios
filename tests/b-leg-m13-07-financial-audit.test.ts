@@ -57,6 +57,37 @@ test("T-B05 projeta allowlist sem tenant metadata email valor documento", async 
   });
 });
 
+test("T-B05 rotulos seguros para sistema e cadastro sem nome valido", async () => {
+  await withApi(async ({ baseUrl, store, seed }) => {
+    const cases = [
+      { id: "system-event", actorId: "system", label: "Sistema" },
+      { id: "empty-event", actorId: "actor-empty-123", label: "Usuário", name: "   " },
+      { id: "raw-event", actorId: "actor-raw-456", label: "Usuário", name: "123456789" },
+      { id: "missing-event", actorId: "actor-missing-789", label: "Usuário" },
+    ];
+    for (const item of cases) {
+      if (item.name !== undefined) store.saveUser({ ...seed.adminA, id: item.actorId, name: item.name });
+      saveEvent(store, { id: item.id, action: "financial_entry.deleted", actor_user_id: item.actorId,
+        tenant_id: seed.tenantA.id, timestamp: new Date("2026-01-01T00:00:00Z"),
+        metadata: { actorLabel: "METADATA SECRET 999", amount: 987654 } });
+    }
+    const result = await get(baseUrl, "/api/v1/audit-events?eventClass=financial_adjustment", authHeaders(seed.tenantA, seed.adminA, "tenant_admin"));
+    assert.equal(result.status, 200);
+    assert.equal(result.body.total, cases.length);
+    assert.equal(result.body.data.length, cases.length);
+    for (const item of cases) {
+      const event = result.body.data.find((entry: { id: string }) => entry.id === item.id);
+      assert.ok(event, item.id);
+      assert.deepEqual(Object.keys(event).sort(), ["action", "actorId", "actorLabel", "description", "id", "kind", "occurredAt"].sort());
+      assert.equal(event.actorId, item.actorId);
+      assert.equal(event.actorLabel, item.label, item.id);
+      assert.notEqual(event.actorLabel, item.actorId);
+      assert.equal(event.actorLabel.includes("METADATA SECRET"), false);
+      assert.equal(event.actorLabel.includes("987654"), false);
+    }
+  });
+});
+
 test("T-B06 devolve contagem completa para impressao", async () => {
   await withApi(async ({ baseUrl, store, seed }) => {
     for (let i = 0; i < 3; i++) saveEvent(store, { id: `d${i}`, action: "financial_title.deleted", actor_user_id: seed.adminA.id, tenant_id: seed.tenantA.id, timestamp: new Date(Date.UTC(2026, 0, 1, 0, 0, i)) });
@@ -77,6 +108,7 @@ type SeedData = {
 };
 
 type StoreLike = {
+  saveUser(user: User): User;
   saveAuditEvent(event: {
     id: string;
     action: string;

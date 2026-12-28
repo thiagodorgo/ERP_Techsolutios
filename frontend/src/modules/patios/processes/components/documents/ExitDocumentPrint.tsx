@@ -76,19 +76,21 @@ export function ExitDocumentSheet({ payload, logoUrl }: { readonly payload: Exit
 export function ExitDocumentPrint({
   processId,
   documentType,
+  canVersionTransport,
   context,
   onClose,
   onPrinted,
 }: {
   readonly processId: string;
   readonly documentType: ExitDocumentType;
+  readonly canVersionTransport: boolean;
   readonly context: ExitDocumentsApiContext | undefined;
   readonly onClose: () => void;
   /** Chamado depois do registro e da impressão (o painel relê a lista). */
   readonly onPrinted?: (record: ExitDocumentPrintRecord) => void;
 }) {
-  const { load, retry } = useExitDocumentLoad(context, processId, documentType);
-  const versioned = isVersionedExitDocument(documentType);
+  const versioned = documentType !== "TRANSPORT_AUTHORIZATION" || canVersionTransport;
+  const { load, retry } = useExitDocumentLoad(context, processId, documentType, versioned);
   const [returned, setReturned] = useState<readonly ExitDocumentIssue[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [pendingPrint, setPendingPrint] = useState<ExitDocumentPrintRecord | null>(null);
@@ -99,29 +101,29 @@ export function ExitDocumentPrint({
     ...loadedIssues.map((issue) => returned.find((item) => item.documentId === issue.documentId) ?? issue),
   ];
   const current = issues.find((issue) => issue.documentId === selectedId) ?? issues[0] ?? null;
-  const payload = load.status === "ready" ? (current?.payload ?? load.payload) : null;
+  const payload = load.status === "ready" ? (current ?? load).payload : null;
   const logo = useDecodedLogo(context, payload ? logoSource(payload) : null, loadLogo);
   const [registering, setRegistering] = useState(false);
   const [registerError, setRegisterError] = useState<string | null>(null);
   const logoSettled = logo.status !== "loading";
-  const printReady = payload !== null && logoSettled && !registering && pendingPrint === null;
+  const printReady = load.status === "ready" && (current !== null || payload !== null) && logoSettled && !registering && pendingPrint === null;
   const label = EXIT_DOCUMENT_LABELS[documentType];
 
   // O retrato devolvido já está na folha e o logo dele está decidido: só agora o papel sai.
   useEffect(() => {
-    if (!pendingPrint || !logoSettled) return;
+    if (!pendingPrint || !payload || !logoSettled) return;
     setPendingPrint(null);
     window.print();
     onPrinted?.(pendingPrint);
-  }, [pendingPrint, logoSettled, onPrinted]);
+  }, [pendingPrint, payload, logoSettled, onPrinted]);
 
   async function handlePrint(reissue = false) {
-    if (!context) return;
+    if (!context || !printReady) return;
     setRegisterError(null);
     setRegistering(true);
     let record: ExitDocumentPrintRecord;
     try {
-      if (isVersionedExitDocument(documentType)) {
+      if (versioned) {
         const issued = await issueAndPrintExitDocument(context, processId, documentType, reissue ? undefined : current?.documentId);
         setReturned((list) => [issued.issue, ...list.filter((issue) => issue.documentId !== issued.issue.documentId)]);
         setSelectedId(issued.issue.documentId);

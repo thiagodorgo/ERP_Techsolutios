@@ -338,6 +338,21 @@ async function organizations(tx: Tx, includePlatform = false): Promise<Organizat
   });
 }
 
+async function conferRecordedAdminAccess(db: PrismaClient, target: DatabaseTarget) {
+  return readSnapshot(db, target, async (tx, org) => {
+    await setTenantRlsContext(tx, org.id);
+    const admins = (await readPeople(tx, org)).filter((person) =>
+      person.active && person.profiles.includes(TENANT_ADMIN_ROLE));
+    const recorded = await recordedPeople(tx, org.id);
+    const missing = admins.filter((person) => !recorded.has(person.id)).length;
+    return {
+      code: missing === 0 ? 0 : 1,
+      administradoresAtivos: admins.length,
+      administradoresAtivosSemAlcanceGravado: missing,
+    };
+  });
+}
+
 export async function conferInitialAccess(db: PrismaClient, target: DatabaseTarget, files: readonly ApprovedFile[]) {
   const parsed = new Map<string, AccessDecisionLine[]>();
   for (const file of files) {
@@ -583,7 +598,7 @@ async function showInitialAccess(db: PrismaClient, target: DatabaseTarget, bytes
 
 function namesInsideRepository() { return new Error("nomes_dentro_do_repositorio"); }
 
-const FLAGS = new Set(["--listar", "--mostrar", "--gravar", "--conferir"]);
+const FLAGS = new Set(["--listar", "--mostrar", "--gravar", "--conferir", "--administradores-sem-alcance"]);
 const VALUES = new Set(["--banco", "--organizacao-esperada", "--saida", "--propostas", "--arquivo", "--resumo", "--operador", "--autorizacao", "--desfazer", "--organizacao"]);
 
 function parseArgs(argv: readonly string[]) {
@@ -613,7 +628,7 @@ async function main(argv: readonly string[]) {
   const allowedByMode: Record<string, string[]> = {
     "--listar": ["--saida", "--propostas"],
     "--mostrar": ["--arquivo", "--saida"],
-    "--conferir": ["--arquivo", "--resumo"],
+    "--conferir": args.has("--administradores-sem-alcance") ? ["--administradores-sem-alcance"] : ["--arquivo", "--resumo"],
     "--desfazer": ["--organizacao", "--operador"],
     "--arquivo": args.has("--gravar") ? ["--gravar", "--arquivo", "--resumo", "--operador", "--autorizacao"] : ["--arquivo"],
   };
@@ -631,6 +646,11 @@ async function main(argv: readonly string[]) {
     } else if (mode === "--mostrar") {
       await showInitialAccess(db, target, await readFile(value("--arquivo")), value("--saida"));
     } else if (mode === "--conferir") {
+      if (args.has("--administradores-sem-alcance")) {
+        const summary = await conferRecordedAdminAccess(db, target);
+        console.log(JSON.stringify(summary));
+        return summary.code;
+      }
       const paths = args.get("--arquivo") ?? [], digests = args.get("--resumo") ?? [];
       if (paths.length !== digests.length) throw new Error("pares_arquivo_resumo_obrigatorios");
       const files = await Promise.all(paths.map(async (path, i) => {

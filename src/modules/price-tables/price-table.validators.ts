@@ -1,4 +1,4 @@
-import { PriceTableError, type PriceTableStatus, TARIFF_SCOPES, type TariffScope } from "./price-table.types.js";
+import { type CreatePriceTableInput, PriceTableError, type PriceTableStatus, TARIFF_SCOPES, type TariffScope } from "./price-table.types.js";
 import { VEHICLE_CATEGORIES, type VehicleCategory } from "../vehicle-types/vehicle-types.types.js";
 
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -60,6 +60,27 @@ export function parseOptionalDate(value: unknown, field: string): Date | undefin
   return date;
 }
 
+export function parseOptionalCreationDate(value: unknown, field: "validFrom" | "validTo"): Date | undefined {
+  const date = parseOptionalDate(value, field);
+  if (!date) return undefined;
+
+  // Conferir o dia informado antes de considerar o fuso do horário enviado.
+  const calendarDay = /^(\d{4}-\d{2}-\d{2})(?=$|[Tt ])/.exec(String(value).trim())?.[1];
+  const midnight = new Date(`${calendarDay}T00:00:00.000Z`);
+  if (Number.isNaN(midnight.getTime()) || midnight.toISOString().slice(0, 10) !== calendarDay) {
+    throw new PriceTableError(400, "PRICE_TABLE_INVALID", `invalid_${field}`, `${field} must be a valid date.`);
+  }
+  return date;
+}
+
+export function requireCreationValidFrom(value: unknown): Date {
+  const validFrom = parseOptionalCreationDate(optionalString(value), "validFrom");
+  if (!validFrom) {
+    throw new PriceTableError(400, "PRICE_TABLE_INVALID", "required_field", "validFrom is required.");
+  }
+  return validFrom;
+}
+
 export function parseOptionalStatus(value: unknown): PriceTableStatus | undefined {
   const normalized = optionalString(value);
   if (normalized === undefined) return undefined;
@@ -78,6 +99,14 @@ export function parseOptionalScope(value: unknown): TariffScope | undefined {
     throw new PriceTableError(400, "PRICE_TABLE_INVALID", "invalid_scope", `scope must be one of: ${TARIFF_SCOPES.join(", ")}.`);
   }
   return normalized as TariffScope;
+}
+
+export function requireCreationScope(value: unknown): TariffScope {
+  const scope = parseOptionalScope(value);
+  if (!scope) {
+    throw new PriceTableError(400, "PRICE_TABLE_INVALID", "required_field", "scope is required.");
+  }
+  return scope;
 }
 
 // B-LEG-M12-06 (D-MIG-TIPOS-VEICULO-A-E-B) — vehicle_category deixa de ser string livre e passa a validar
@@ -133,4 +162,31 @@ export function parseOptionalSearch(value: unknown): string | undefined {
   const search = optionalString(value);
   if (!search) return undefined;
   return search.slice(0, 120);
+}
+
+export function parsePriceTableCreation(
+  actor: { readonly tenantId: string; readonly userId?: string },
+  body: Readonly<Record<string, unknown>>,
+  branchId: string | undefined,
+  options?: { readonly requireCreationCriteria: true },
+): CreatePriceTableInput {
+  const validFrom = body.valid_from ?? body.validFrom;
+  const validTo = body.valid_to ?? body.validTo;
+  return {
+    tenantId: actor.tenantId,
+    name: parseName(body.name),
+    description: parseOptionalDescription(body.description),
+    currency: parseCurrency(body.currency),
+    version: parseOptionalVersion(body.version) ?? 1,
+    validFrom: options?.requireCreationCriteria ? requireCreationValidFrom(validFrom) : parseOptionalDate(validFrom, "validFrom"),
+    validTo: options?.requireCreationCriteria ? parseOptionalCreationDate(validTo, "validTo") : parseOptionalDate(validTo, "validTo"),
+    scope: options?.requireCreationCriteria ? requireCreationScope(body.scope) : parseOptionalScope(body.scope),
+    vehicleCategory: parseOptionalVehicleCategory(body.vehicle_category ?? body.vehicleCategory),
+    branchId,
+    // Nova tabela sempre nasce em rascunho (RN-CAD-008); publica-se depois via PATCH status.
+    status: "draft",
+    isActive: readOptionalBoolean(body.is_active ?? body.isActive) ?? true,
+    createdBy: actor.userId,
+    updatedBy: actor.userId,
+  };
 }

@@ -97,6 +97,20 @@ export class PrismaApprovalRepository implements ApprovalRepository {
     return record ? mapApprovalRecord(record) : null;
   }
 
+  async findEntityCreator(tenantId: string, entityType: ApprovalEntityType, entityId: string): Promise<string | null> {
+    if (!isWorkOrderUuid(entityId)) return null;
+    const where = { tenant_id: tenantId, id: entityId };
+    if (entityType === "purchase_order") {
+      const order = await this.client.purchaseOrder.findFirst({ where, select: { requested_by: true } });
+      return order?.requested_by ?? null;
+    }
+    if (entityType === "purchase_quote") {
+      const quote = await this.client.purchaseQuote.findFirst({ where, select: { requested_by: true } });
+      return quote?.requested_by ?? null;
+    }
+    return null;
+  }
+
   async listPending(input: { readonly tenantId: string; readonly workOrderId?: string }): Promise<readonly OperationalApproval[]> {
     if (input.workOrderId !== undefined && !isWorkOrderUuid(input.workOrderId)) return [];
     const records = await this.client.operationalApproval.findMany({
@@ -239,6 +253,12 @@ export class RlsPrismaApprovalRepository implements ApprovalRepository {
 
   findById(tenantId: string, approvalId: string): Promise<OperationalApproval | null> {
     return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaApprovalRepository(tx).findById(tenantId, approvalId));
+  }
+
+  findEntityCreator(tenantId: string, entityType: ApprovalEntityType, entityId: string): Promise<string | null> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) =>
+      new PrismaApprovalRepository(tx).findEntityCreator(tenantId, entityType, entityId),
+    );
   }
 
   listPending(input: { readonly tenantId: string; readonly workOrderId?: string }): Promise<readonly OperationalApproval[]> {

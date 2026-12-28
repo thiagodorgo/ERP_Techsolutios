@@ -3,6 +3,18 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import type { PrismaClient } from "@prisma/client";
+import { planM01Projection } from "../src/modules/legacy-import/importers/m01-projection.js";
+import { cpfDeTeste } from "./helpers/cpf-de-teste.js";
+import { withTenantRls } from "../src/database/rls.js";
+import { LegacyImportBatchRunner } from "../src/modules/legacy-import/import-batch.runner.js";
+import { LegacyImportService } from "../src/modules/legacy-import/legacy-import.service.js";
+import { PrismaLegacyImportRepository } from "../src/modules/legacy-import/legacy-import-prisma.repository.js";
+import type { LegacyImportLeaseIdentity, LegacyM01LinkPlan, ProjectLegacyM01ProcessesInput, ProjectLegacyM08PeopleInput } from "../src/modules/legacy-import/legacy-import.types.js";
+import { legacyIssueKeyRef } from "../src/modules/legacy-import/legacy-import-issues.service.js";
+import { createWorld, prepareLoad, readLoad, sourceSystem, type Organization } from "./fixtures/legacy-m01/world.js";
+import { m08Input } from "./helpers/legacy-m08-input.js";
+import { additional } from "./fixtures/legacy-m01/rows.js";
 import { createPrismaClient } from "../src/database/pg-connection.js";
 import { LEGACY_M08_KEY_COLUMNS, type LegacyM08Table } from "../src/modules/legacy-import/importers/m08.js";
 import { applyLegacyM08People } from "../src/modules/legacy-import/importers/m08.import.js";
@@ -100,4 +112,310 @@ test("T-49 ordem: pessoa ligada ao veiculo da propria ficha e replay", async () 
     await cleanupIdentityFixture(admin, [org.tenantId]);
     await admin.$disconnect();
   }
+});
+
+type World = Awaited<ReturnType<typeof createWorld>>;
+
+function readOrderState(h: World["h"], org: Organization) {
+  const where = { tenant_id: org.tenantId };
+  const orderBy = { id: "asc" } as const;
+  return withTenantRls(h.client, org.tenantId, async (tx) => ({
+    batches: await tx.legacyImportBatch.findMany({ where, orderBy }),
+    leases: await tx.legacyImportTenantLease.findMany({ where }),
+    parties: await tx.party.findMany({ where, orderBy }),
+    contacts: await tx.partyContact.findMany({ where, orderBy }),
+    documents: await tx.partyDocument.findMany({ where, orderBy }),
+    kinds: await tx.partyKind.findMany({ where, orderBy }),
+    roles: await tx.processPartyRole.findMany({ where, orderBy }),
+    binding: await tx.legacyImportTenantBranchBinding.findMany({ where }),
+  }));
+}
+
+async function prepareOrderFixture({ h, a, b }: World) {
+  const fixture = await prepareLoad(h, a, b);
+  const vehicle = fixture.rows.find(({ ve_id }) => ve_id === "5")!;
+  const m01Projection = fixture.input.m01Projection!;
+  const m08People = m08Input({
+    veiculos: [vehicle],
+    veiculos_adicional: [{
+      ...additional[0]!,
+      vea_id: "81", vea_id_veic: "5", vea_empresa: "E1",
+      vea_comprador_nome: "", vea_comprador_cpfcnpj: "",
+      vea_bloqueio: "", vea_tem_renajud: "", vea_financiado: "", vea_roubo: "",
+    }],
+  });
+  return {
+    ...fixture, vehicle,
+    input: {
+      ...fixture.input, existingBatchId: undefined, sourceSnapshot: "ordem-novo-lote",
+      m01Projection, m08People, m02Projection: undefined,
+    },
+  };
+}
+
+test("ordem: pessoas, processos e vinculos num lote so", async (t) => {
+  const world = await createWorld(t);
+  const { h, a } = world;
+  const fixture = await prepareOrderFixture(world);
+  const calls: string[] = [];
+  let peopleLease: LegacyImportLeaseIdentity | undefined;
+  class ObservedRepository extends PrismaLegacyImportRepository {
+    override async projectM08People(tenantId: string, input: ProjectLegacyM08PeopleInput, lease: LegacyImportLeaseIdentity) {
+      calls.push("pessoas");
+      peopleLease = lease;
+      const result = await super.projectM08People(tenantId, input, lease);
+      assert.equal(result.roles, 0);
+      return result;
+    }
+    override async projectM01Processes(
+      tenantId: string, input: ProjectLegacyM01ProcessesInput, lease: LegacyImportLeaseIdentity,
+      onLinkPlan?: (plan: LegacyM01LinkPlan) => void,
+    ) {
+      calls.push("processos");
+      assert.strictEqual(lease, peopleLease);
+      assert.equal(lease.batchId, input.importBatchId);
+      const state = await readLoad(h, a);
+      assert.equal(state.records.filter((record) => record.import_batch_id === input.importBatchId).length, 2);
+      assert.equal(state.parties.length, 1);
+      assert.equal(state.processes.length, 0);
+      assert.equal((await readOrderState(h, a)).roles.length, 0);
+      return super.projectM01Processes(tenantId, input, lease, onLinkPlan);
+    }
+    override async linkM08ProcessRoles(
+      tenantId: string, input: ProjectLegacyM08PeopleInput & { plan: LegacyM01LinkPlan }, lease: LegacyImportLeaseIdentity,
+    ) {
+      calls.push("vínculos");
+      assert.strictEqual(lease, peopleLease);
+      assert.equal(lease.batchId, input.importBatchId);
+      assert.equal((await readLoad(h, a)).processes.length, 1);
+      assert.equal((await readOrderState(h, a)).roles.length, 0);
+      return super.linkM08ProcessRoles(tenantId, input, lease);
+    }
+  }
+  const service = new LegacyImportService(new LegacyImportBatchRunner(new ObservedRepository(h.client), () => fixture.cutover));
+  const before = await readOrderState(h, a);
+  const { m08People, ...withoutPeople } = fixture.input;
+  await assert.rejects(async () => service.run(fixture.actor, withoutPeople), /legacy_m08_required_for_m01/);
+  assert.deepEqual(await readOrderState(h, a), before);
+  assert.deepEqual(calls, []);
+
+  const batch = await service.run(fixture.actor, { ...withoutPeople, m08People });
+  assert.deepEqual(calls, ["pessoas", "processos", "vínculos"]);
+  assert.equal(batch.state, "done");
+  assert.equal(batch.operator_id, fixture.actor.userId);
+  const state = await readLoad(h, a);
+  const after = await readOrderState(h, a);
+  assert.equal(after.batches.length, before.batches.length + 1);
+  assert.equal(after.leases.length, 0);
+  const party = state.parties[0]!;
+  const process = state.processes[0]!;
+  assert.deepEqual(state.maps.filter(({ source_table, target_model }) =>
+    source_table === "veiculos" && ["Party", "HistoricalRecord", "ImpoundProcess"].includes(target_model))
+    .map(({ import_batch_id, target_model }) => [target_model, import_batch_id]).sort(),
+  [["HistoricalRecord", batch.id], ["ImpoundProcess", batch.id], ["Party", batch.id]]);
+  assert.deepEqual(after.roles.map(({ process_id, party_id, role }) => [process_id, party_id, role]), [[process.id, party.id, "OWNER"]]);
+});
+
+test("ordem: executor de outra organizacao e recusado", async (t) => {
+  const world = await createWorld(t);
+  const { h, a, b } = world;
+  const fixture = await prepareOrderFixture(world);
+  const service = new LegacyImportService(new LegacyImportBatchRunner(new PrismaLegacyImportRepository(h.client), () => fixture.cutover));
+  const snapshot = () => Promise.all([readOrderState(h, a), readLoad(h, a), readOrderState(h, b), readLoad(h, b)]);
+  const before = await snapshot();
+  const platformActor = {
+    ...fixture.actor, tenantId: b.tenantId, userId: b.userId,
+    roles: ["platform_admin"], permissions: ["platform:legacy-import:run"],
+  } as const;
+  await assert.rejects(async () => service.run(platformActor, fixture.input), /legacy_m08_actor_tenant_mismatch/);
+  assert.deepEqual(await snapshot(), before);
+});
+
+test("ordem: toda pessoa de aberto e ligada ou contada", async (t) => {
+  const world = await createWorld(t);
+  const { h, a } = world;
+  const fixture = await prepareOrderFixture(world);
+  const { vehicle, input } = fixture;
+  const yardWithoutProfile = [...a.yards.keys()].find((key) => key !== vehicle.ve_patio)!;
+  const profileByYardMap = new Map(input.m01Projection.profileByYardMap);
+  profileByYardMap.delete(yardWithoutProfile);
+  // O plano conhece o de-para, mas o perfil indicado não existe. A segunda passada só
+  // pode contar esta ficha com a pendência aberta produzida pelo M01.
+  profileByYardMap.set("PERFIL-AUSENTE", randomUUID());
+  const yardMap = new Map(input.m01Projection.yardMap).set("PERFIL-AUSENTE", a.yards.get(vehicle.ve_patio!)!);
+  let result: Awaited<ReturnType<PrismaLegacyImportRepository["linkM08ProcessRoles"]>> | undefined;
+  class CountingRepository extends PrismaLegacyImportRepository {
+    override async linkM08ProcessRoles(
+      tenantId: string, linkInput: ProjectLegacyM08PeopleInput & { plan: LegacyM01LinkPlan }, lease: LegacyImportLeaseIdentity,
+    ) {
+      result = await super.linkM08ProcessRoles(tenantId, linkInput, lease);
+      return result;
+    }
+  }
+  const service = new LegacyImportService(new LegacyImportBatchRunner(new CountingRepository(h.client), () => fixture.cutover));
+  const batch = await service.run(fixture.actor, {
+    ...input,
+    m01Projection: { ...input.m01Projection, yardMap, profileByYardMap },
+    m08People: m08Input({
+      ...input.m08People.rows,
+      veiculos: [
+        vehicle,
+        { ...vehicle, ve_id: "51", ve_patio: yardWithoutProfile },
+        { ...vehicle, ve_id: "52", ve_origem: "SEM-PAR" },
+        { ...vehicle, ve_id: "53", ve_patio: "PERFIL-AUSENTE" },
+      ],
+    }),
+  });
+  assert.equal(batch.state, "done");
+  assert.deepEqual(result, { linked: 1, countedByReason: { perfil_nao_mapeado: 2, origem_nao_mapeada: 1 } });
+  const state = await readLoad(h, a);
+  assert.equal(state.processes.length, 1);
+  assert.equal((await readOrderState(h, a)).roles.length, 1);
+  for (const [key, reason] of [["51", "perfil_nao_mapeado"], ["52", "origem_nao_mapeada"], ["53", "perfil_nao_mapeado"]] as const) {
+    assert.ok(state.issues.some((issue) =>
+      issue.import_batch_id === batch.id && issue.state === "open" &&
+      issue.source_key_ref === legacyIssueKeyRef(sourceSystem, "veiculos", key) &&
+      issue.reason.split(";").includes(reason)));
+  }
+
+  const second = await prepareOrderFixture({ ...world, a: world.c });
+  class RemovedProcessRepository extends PrismaLegacyImportRepository {
+    override async projectM01Processes(
+      tenantId: string, projectionInput: ProjectLegacyM01ProcessesInput, lease: LegacyImportLeaseIdentity,
+      onLinkPlan?: (plan: LegacyM01LinkPlan) => void,
+    ) {
+      const counters = await super.projectM01Processes(tenantId, projectionInput, lease, onLinkPlan);
+      await withTenantRls(h.client, tenantId, async (tx) => {
+        const map = await tx.legacyRecordMap.findFirstOrThrow({ where: {
+          tenant_id: tenantId, import_batch_id: lease.batchId, source_table: "veiculos", target_model: "ImpoundProcess",
+        } });
+        const removed = await tx.impoundProcess.deleteMany({ where: { tenant_id: tenantId, id: map.target_id } });
+        assert.equal(removed.count, 1);
+      });
+      return counters;
+    }
+  }
+  const removed = new LegacyImportService(new LegacyImportBatchRunner(new RemovedProcessRepository(h.client), () => second.cutover));
+  await assert.rejects(() => removed.run(second.actor, second.input), /legacy_m08_process_missing/);
+  const after = await readOrderState(h, world.c);
+  assert.equal(after.roles.length, 0);
+  assert.equal(after.batches.find((entry) => entry.source_snapshot === second.input.sourceSnapshot)?.state, "failed");
+});
+
+test("ordem: fatias e retomada dao o mesmo resultado", async (t) => {
+  const { h, a, b } = await createWorld(t);
+  const { admin } = h;
+  const documents = Array.from({ length: 100 }, cpfDeTeste);
+  async function runLoad(org: Organization, other: Organization, resume: boolean) {
+    const { tenantId, userId, batchId } = org;
+    const where = { tenant_id: tenantId };
+    const fixture = await prepareLoad(h, org, other);
+    const yardKey = [...org.yards.keys()][0]!;
+    const vehicle = { ...fixture.rows[0]!, ve_patio: "P1" };
+    const rows = Array.from({ length: 5_000 }, (_, index) => ({
+      ...vehicle, ve_id: String(index + 1), ve_prop_nome: `Titular sintético ${index % documents.length}`,
+      ve_prop_cpfcnpj: documents[index % documents.length]!,
+    }));
+    const m08People = m08Input({ veiculos: rows });
+    const initialCheckpoint = { nextTableIndex: fixture.input.tables.length, m02: { total: 0, projected: 0, held: 0 } };
+    await admin.legacyImportBatch.update({ where: { id: batchId }, data: { checkpoint: initialCheckpoint } });
+    // A projeção M01 tem ensaio próprio. Semeie seu resultado para medir as duas passadas M08 de verdade.
+    const processKeys = new Map<string, string>(rows.map(({ ve_id }) => [randomUUID(), ve_id]));
+    await admin.impoundProcess.createMany({ data: [...processKeys.keys()].map((id) => ({
+      ...where, id, profile_id: org.profiles.get(yardKey)!, vehicle_unidentified: true, unidentified_reason: "fixture",
+      status: "ACTIVE_CUSTODY", entered_at: new Date("2024-03-10T17:30:00Z"), origin_authority: "fixture",
+      regime_scope: "PUBLIC_AGREEMENT", regime_owner_notif_days: 10, regime_notice_edict_day: 30,
+      regime_auction_eligible_day: 60, regime_auction_edict_business_days: 15,
+      regime_daily_model: "ROLLING_24H", regime_daily_cap: "SIX_MONTHS", regime_release_requirements: [],
+    })) });
+    await admin.legacyRecordMap.createMany({ data: [...processKeys].map(([id, key]) => ({
+      ...where, import_batch_id: batchId, source_system: sourceSystem, source_table: "veiculos",
+      source_key: key, source_key_normalized: key, target_model: "ImpoundProcess", target_id: id,
+      relation_type: "1:1", created_by: userId, updated_by: userId,
+    })) });
+
+    type Phase = "archive" | "people" | "links";
+    const interruption = new Error("interrupção dentro da fatia M08");
+    let stopIn: Phase | undefined;
+    let writes = 0;
+    function interrupt(phase: Phase) {
+      if (phase === stopIn && ++writes === 76) throw interruption;
+    }
+    const observed = h.client.$extends({ query: {
+      historicalRecord: { async create({ args, query }) { const row = await query(args); interrupt("archive"); return row; } },
+      party: { async create({ args, query }) { const row = await query(args); interrupt("people"); return row; } },
+      processPartyRole: { async create({ args, query }) { const row = await query(args); interrupt("links"); return row; } },
+    } });
+    const repository = new PrismaLegacyImportRepository(observed as unknown as PrismaClient);
+    const m01Projection = { ...fixture.input.m01Projection!, excludedSignals: new Map(),
+      yardMap: new Map([["P1", org.yards.get(yardKey)!]]), profileByYardMap: new Map([["P1", org.profiles.get(yardKey)!]]) };
+    const steps = planM01Projection(rows.map((row) => ({ ...row, sourceKey: row.ve_id })), {
+      ...m01Projection, actorTenantId: tenantId, cutoverDate: fixture.cutover,
+    });
+    assert.equal(steps.filter((step) => step.kind === "process").length, rows.length);
+    repository.projectM01Processes = async (_tenant, _input, _lease, onPlan) => {
+      onPlan?.({ steps, holds: new Map() });
+      return { total: rows.length, projected: rows.length, held: 0, alreadyLoaded: 0, excluded: 0,
+        pendingByReason: {}, excludedByReason: {}, noticesByReason: {} };
+    };
+    const runner = new LegacyImportBatchRunner(repository, () => fixture.cutover);
+    const run = (phase?: Phase) => {
+      stopIn = phase;
+      writes = 0;
+      return runner.run({ ...fixture.input, m02Projection: undefined, m08People, m01Projection }, fixture.actor);
+    };
+    const checkpoint = async () => (await admin.legacyImportBatch.findUniqueOrThrow({ where: { id: batchId } })).checkpoint;
+    if (resume) {
+      await assert.rejects(run("archive"), interruption);
+      assert.equal(await admin.historicalRecord.count({ where }), 50);
+      assert.equal(await admin.party.count({ where }), 0);
+      assert.deepEqual(await checkpoint(), initialCheckpoint);
+
+      await assert.rejects(run("people"), interruption);
+      assert.equal(await admin.historicalRecord.count({ where }), rows.length);
+      assert.equal(await admin.party.count({ where }), 50);
+      assert.deepEqual(await checkpoint(), initialCheckpoint);
+
+      await assert.rejects(run("links"), interruption);
+      assert.equal(await admin.party.count({ where }), documents.length);
+      assert.equal(await admin.processPartyRole.count({ where }), 50);
+      const confirmed = await checkpoint();
+      assert.ok(confirmed && typeof confirmed === "object" && "m08" in confirmed);
+      assert.deepEqual(confirmed.m08, { total: rows.length, written: rows.length, held: 0, skipped: 0, links: 0 });
+    }
+    const started = performance.now();
+    const result = await run();
+    t.diagnostic(`${resume ? "Retomada final" : "Execução limpa"}: ${Math.round(performance.now() - started)} ms para ${rows.length} linhas`);
+    const parties = await admin.party.findMany({ where, select: { id: true, display_name: true, document_key: true }, orderBy: { document_key: "asc" } });
+    const partyKeys = new Map(parties.map(({ id, document_key }) => [id, document_key]));
+    const historical = await admin.historicalRecord.findMany({ where, orderBy: { source_key: "asc" },
+      select: { id: true, source_key: true, payload: true, integrity_sha256: true, payload_schema_version: true } });
+    const archiveKeys = new Map(historical.map(({ id, source_key }) => [id, source_key]));
+    const resolveTarget = { Party: partyKeys, ImpoundProcess: processKeys, HistoricalRecord: archiveKeys };
+    const maps = await admin.legacyRecordMap.findMany({ where: { ...where, target_model: { not: "Yard" } },
+      orderBy: [{ source_table: "asc" }, { source_key: "asc" }, { target_model: "asc" }] });
+    const fiches = await admin.processPartyRole.findMany({ where });
+    assert.equal(fiches.length, rows.length);
+    assert.equal(historical.length, rows.length);
+    assert.equal(parties.length, documents.length);
+    assert.equal(result.rows_read, BigInt(rows.length * 2));
+    assert.deepEqual(result.checkpoint && (result.checkpoint as { m08?: unknown }).m08,
+      { total: rows.length, written: rows.length, held: 0, skipped: 0, links: rows.length });
+    return {
+      checkpoint: result.checkpoint, counters: [result.rows_read, result.rows_written, result.rows_held, result.rows_skipped_structure_only],
+      parties: parties.map(({ document_key, display_name }) => [document_key, display_name]),
+      historical: historical.map(({ id: _id, ...record }) => record),
+      maps: maps.map((map) => {
+        const key = resolveTarget[map.target_model as keyof typeof resolveTarget]?.get(map.target_id);
+        assert.ok(key, `mapa ${map.target_model} sem destino`);
+        return [map.source_table, map.source_key, map.target_model, key, map.relation_type];
+      }),
+      fiches: fiches.map((row) => ({ vehicle: processKeys.get(row.process_id), party: partyKeys.get(row.party_id),
+        role: row.role, snapshot: row.snapshot })).sort((a, b) => a.vehicle!.localeCompare(b.vehicle!)),
+    };
+  }
+
+  const clean = await runLoad(a, b, false);
+  const resumed = await runLoad(b, a, true);
+  assert.deepEqual(resumed, clean);
 });

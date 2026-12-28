@@ -22,6 +22,7 @@ import {
   UserRepository,
   UserRoleRepository,
 } from "../repositories/index.js";
+import { hasRecordedAccessScope, resolveCanonicalUserAccessScopes } from "../repositories/user-access-scope.repository.js";
 import {
   assertWriterCoversTarget,
   assertWriterMayTouchTarget,
@@ -543,6 +544,11 @@ export class PrismaCoreSaasStore implements AsyncCoreSaasStore {
       if (changesProfile || input.actor === undefined) {
         const writer = { ...writerAndTarget, actor: input.actor, actorRoles: input.actorRoles };
         await assertNotLiveGroupManager(tx, writer);
+      }
+
+      if (!currentState.isTenantAdmin && nextState.isTenantAdmin) {
+        const scopes = await resolveCanonicalUserAccessScopes(tx, input.userId, input.tenantId);
+        if (!hasRecordedAccessScope(scopes)) throw accessScopeRequiredError();
       }
 
       // Step 1: update scalar profile fields (name/status) when provided.

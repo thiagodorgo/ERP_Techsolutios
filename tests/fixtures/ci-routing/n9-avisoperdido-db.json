@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/n9-avisoperdido-db.test.ts",
+  "destination": "postgres",
+  "reason": "Exercita seleção e posse da agenda de recuperação Stripe com dados persistidos pelo despacho e pela baixa."
+}

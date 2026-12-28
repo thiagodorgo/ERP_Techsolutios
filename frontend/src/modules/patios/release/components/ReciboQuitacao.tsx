@@ -10,7 +10,7 @@ import { formatReceiptInstant, receiptMethodLabel } from "../release.adapter";
 import { fetchSettlementReceiptLogoUrl, getSettlementReceipt, ReleaseActionError } from "../release.service";
 import type { ReleaseApiContext, SettlementReceipt, SettlementReceiptLine, SettlementReversalPlace } from "../release.types";
 import { valorPorExtenso } from "../valor-por-extenso";
-import { EstornarQuitacaoDialog } from "./EstornarQuitacaoDialog";
+import { EstornarQuitacaoDialog, type ReversalDone } from "./EstornarQuitacaoDialog";
 
 // B-LEG-M03-04c — o recibo de quitação: a folha no molde do sistema antigo (`imprReciboPagto`, D-DONO-1612-RECIBO-QUITACAO-
 // APROVADO; referência em docs/claude-code-handoff/screen-refs/recibo-quitacao.reference.html) e a janela que a abre, imprime
@@ -284,12 +284,14 @@ async function loadReceiptLogo({ context, processId }: LogoRequest, receiptId: s
 /** Quem abre o recibo diz se esta pessoa pode estornar (as duas chaves) e onde o veículo está. Sem isto, nada aparece. */
 export type ReceiptReversal = {
   readonly place: SettlementReversalPlace;
+  /** O pátio do processo, para escolher a vaga quando a saída também é desfeita. */
+  readonly yardId: string | null;
   /** Relê o que depende do recibo. `reversed` falso: o envio ficou sem resposta e não se sabe se valeu. */
   readonly onChanged: (reversed: boolean) => void;
 };
 
 /** O que aconteceu com o estorno nesta janela. `rereadFailed` nunca quer dizer que o estorno falhou. */
-type ReversalOutcome = { readonly kind: "done"; readonly rereadFailed: boolean } | { readonly kind: "already" };
+type ReversalOutcome = { readonly kind: "done"; readonly rereadFailed: boolean; readonly done: ReversalDone } | { readonly kind: "already" };
 
 /** Janela do recibo: abre por id, de qualquer tela. A releitura só acontece quando muda o recibo ou a pessoa pede. */
 export function ReciboQuitacao({
@@ -356,20 +358,21 @@ export function ReciboQuitacao({
   }, [reversing]);
 
   // O estorno já valeu: a marca vem da resposta dele, e reler só confirma. Falhar a releitura não desfaz nada.
-  function rereadReversed(reversedAt: string): void {
+  function rereadReversed(done: ReversalDone): void {
     getSettlementReceipt(request.context, request.processId, receiptId).then(
       (fresh) => {
-        setLoad({ status: "ready", receipt: { ...fresh, reversedAt: fresh.reversedAt ?? reversedAt } });
-        setOutcome({ kind: "done", rereadFailed: false });
+        setLoad({ status: "ready", receipt: { ...fresh, reversedAt: fresh.reversedAt ?? done.reversedAt } });
+        setOutcome({ kind: "done", rereadFailed: false, done });
       },
-      () => setOutcome({ kind: "done", rereadFailed: true }), // REREAD_IS_NOT_THE_ACT
+      () => setOutcome({ kind: "done", rereadFailed: true, done }), // REREAD_IS_NOT_THE_ACT
     );
   }
-  function handleReversed(reversedAt: string): void {
+  function handleReversed(done: ReversalDone): void {
+    const { reversedAt } = done;
     setReversing(false);
-    setOutcome({ kind: "done", rereadFailed: false });
+    setOutcome({ kind: "done", rereadFailed: false, done });
     setLoad((current) => (current.status === "ready" ? { status: "ready", receipt: { ...current.receipt, reversedAt } } : current));
-    rereadReversed(reversedAt);
+    rereadReversed(done);
     reversal?.onChanged(true);
   }
   // Já estornada por outra pessoa, ou envio sem resposta: o recibo sai da tela até ser lido de novo, para não valer sem prova.
@@ -386,17 +389,19 @@ export function ReciboQuitacao({
   // Imprimir antes de o logotipo chegar faria o papel sair sem ele.
   const printReady = receipt !== null && logo.status !== "loading";
 
-  if (reversing && receipt) {
+  if (reversing && receipt && reversal) {
     return createPortal(
       <EstornarQuitacaoDialog
         key={receipt.id}
         processId={processId}
         receipt={receipt}
         context={context}
+        place={reversal.place}
+        yardId={reversal.yardId}
         onReversed={handleReversed}
         onAlreadyReversed={() => rereadFromScratch(true)}
         onUnconfirmedClose={() => rereadFromScratch(false)}
-        onPlaceChanged={() => reversal?.onChanged(false)}
+        onPlaceChanged={() => reversal.onChanged(false)}
         onClose={() => setReversing(false)}
       />,
       document.body,
@@ -448,14 +453,14 @@ export function ReciboQuitacao({
               {outcome?.kind === "done" ? (
                 <div role="status">
                   <Alert title="Quitação estornada" tone="info">
-                    As cobranças voltaram a ficar em aberto.
+                    {reversalDoneText(outcome.done)}
                   </Alert>
                 </div>
               ) : null}
               {outcome?.kind === "done" && outcome.rereadFailed && receipt.reversedAt ? (
                 <Alert title="Releitura pendente" tone="warning">
                   A quitação foi estornada. Só não foi possível reler o recibo.{" "}
-                  <Button type="button" size="sm" variant="secondary" onClick={() => rereadReversed(receipt.reversedAt ?? "")}>
+                  <Button type="button" size="sm" variant="secondary" onClick={() => rereadReversed(outcome.done)}>
                     Tentar de novo
                   </Button>
                 </Alert>
@@ -489,10 +494,16 @@ export function ReciboQuitacao({
   );
 }
 
+function reversalDoneText({ location, spotCode }: ReversalDone): string {
+  if (location === "OUTSIDE") return "As cobranças voltaram a ficar em aberto. A saída do veículo continua registrada.";
+  if (location === "IN_YARD") return `As cobranças voltaram a ficar em aberto, e o veículo voltou para ${spotCode ? `a vaga ${spotCode}` : "o pátio"}.`;
+  return "As cobranças voltaram a ficar em aberto.";
+}
+
 /** O botão do estorno, ou por que ele não está ali. */
 function ReversalAction({ place, paidOnline, onStart }: { readonly place: SettlementReversalPlace; readonly paidOnline: boolean; readonly onStart: () => void }) {
   if (paidOnline) return <p className="recibo-lado__nota">Este valor foi pago pela internet. A devolução é feita pela cobrança on-line, não por aqui.</p>;
-  if (place === "left") return <p className="recibo-lado__nota">Este veículo já saiu do pátio. Por aqui, ainda não é possível estornar a quitação depois da saída.</p>;
+  if (place === "left") return <p className="recibo-lado__nota">Este veículo já saiu do pátio. Nesse tipo de saída, a quitação não pode ser estornada por aqui.</p>;
   if (place === "blocked") return <p className="recibo-lado__nota">Na situação atual deste processo, a quitação não pode ser estornada por aqui.</p>;
   return (
     <Button type="button" variant="secondary" onClick={onStart} aria-haspopup="dialog">

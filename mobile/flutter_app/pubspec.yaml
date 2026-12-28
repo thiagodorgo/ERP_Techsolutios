@@ -46,6 +46,12 @@ dependencies:
   equatable: ^2.0.8
   connectivity_plus: ^6.0.0
   image_picker: ^1.1.2
+  # Leitura da etiqueta do veículo pela câmera (J-BIBLIOTECAS-QR-2812): versão
+  # exata, só Android e iOS, com o leitor embarcado no aparelho.
+  mobile_scanner: 7.5.1
+  # O Flutter registra plugins web mesmo sem import da aplicação.
+  campo_camera_web:
+    path: packages/campo_camera_web
   geolocator: ^14.0.3
   url_launcher: ^6.3.3
 

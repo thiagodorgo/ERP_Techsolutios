@@ -81,6 +81,9 @@ async function cleanup(tenantId: string) {
     await tx.checklistTemplateComponent.deleteMany({ where: { tenant_id: tenantId } });
     await tx.checklistTemplate.deleteMany({ where: { tenant_id: tenantId } });
     await tx.impoundRelease.deleteMany({ where: { tenant_id: tenantId } });
+    await tx.partyDataAccessLog.deleteMany({ where: { tenant_id: tenantId } });
+    await tx.providerVehicle.deleteMany({ where: { tenant_id: tenantId } });
+    await tx.partyKind.deleteMany({ where: { tenant_id: tenantId } });
     await tx.party.deleteMany({ where: { tenant_id: tenantId } });
     await tx.impoundProcess.deleteMany({ where: { tenant_id: tenantId } });
     await tx.yard.deleteMany({ where: { tenant_id: tenantId } });
@@ -531,5 +534,110 @@ test("T-12B-02/09: HTTP recusa saída em andamento e reimprime a versão origina
     }
   } finally {
     await cleanup(tenantId);
+  }
+});
+
+test("T-12B-05/08/10: rota de transporte valida fonte e ato e grava a versão que será reimpressa", async () => {
+  const f = await fixture();
+  try {
+    const token = await tokenFor(f);
+    const domain = await ensurePermission(prisma, "release:process");
+    await prisma.rolePermission.create({ data: { role_id: f.roleId, permission_id: domain.id } });
+    for (const key of ["screen:patios:termos:imprimir", "parties:read_personal", "impound:read"] as const) {
+      const permission = await ensurePermission(prisma, key);
+      await prisma.userPermissionGrant.create({ data: {
+        tenant_id: f.tenantId, user_id: f.actor.userId, permission_id: permission.id,
+        effect: "allow", reason: "Concessão sintética", created_by: f.actor.userId, updated_by: f.actor.userId,
+      } });
+    }
+    const party = await prisma.party.create({ data: {
+      tenant_id: f.tenantId, kind: "PERSON", display_name: "Transportador original",
+      document_type: "CPF", document_key: "12345678909",
+    } });
+    const service = await buildPrismaImpoundDocumentService(runtime.client);
+    const app = express();
+    app.use(express.json());
+    app.use(attachAuthenticatedActor());
+    app.use("/api/v1", createImpoundRouter(undefined, undefined, undefined, undefined, async () => service));
+    const server = app.listen(0, "127.0.0.1");
+    await new Promise<void>((resolve) => server.once("listening", resolve));
+    try {
+      const port = (server.address() as import("node:net").AddressInfo).port;
+      const documents = `http://127.0.0.1:${port}/api/v1/impound-processes/${f.processId}/documents`;
+      const headers = { "content-type": "application/json", authorization: `Bearer ${token}` };
+      const print = (body: Record<string, unknown>) => fetch(`${documents}/TRANSPORT_AUTHORIZATION/issue-and-print`, {
+        method: "POST", headers, body: JSON.stringify(body),
+      });
+      const where = { tenant_id: f.tenantId, process_id: f.processId };
+      const auditWhere = { tenant_id: f.tenantId, party_id: party.id, actor_id: f.actor.userId, purpose: "impound_document" };
+      for (const body of [{ party_id: party.id }, { partyId: party.id }]) {
+        const denied = await print(body);
+        const error = await denied.json();
+        assert.equal(denied.status, 422, JSON.stringify(error));
+        assert.equal(error.error.reason, "transporter_not_authorized");
+      }
+
+      await prisma.partyKind.create({ data: { tenant_id: f.tenantId, party_id: party.id, kind: "AUTHORIZED_TRANSPORTER" } });
+      await prisma.impoundProcess.update({ where: { id: f.processId }, data: { status: "CLOSED" } });
+      const invalidAct = await print({ partyId: party.id });
+      assert.equal(invalidAct.status, 409, JSON.stringify(await invalidAct.json()));
+      assert.equal(await prisma.impoundProcessDocument.count({ where }), 0);
+      assert.equal(await prisma.processDocumentPrint.count({ where }), 0);
+      assert.equal(await prisma.partyDataAccessLog.count({ where: auditWhere }), 0);
+
+      await prisma.impoundProcess.update({ where: { id: f.processId }, data: { status: "ACTIVE_CUSTODY" } });
+      const carrier = await prisma.providerVehicle.create({ data: {
+        tenant_id: f.tenantId, plate: "SYN2A12", kind: "RAMPA", transporter_party_id: party.id,
+        authorized_until: new Date("2000-01-01T00:00:00Z"),
+      } });
+      const expired = await print({ partyId: party.id });
+      assert.equal(expired.status, 422);
+      assert.equal((await expired.json()).error.reason, "transporter_not_authorized");
+      assert.equal(await prisma.impoundProcessDocument.count({ where }), 0);
+      assert.equal(await prisma.processDocumentPrint.count({ where }), 0);
+      assert.equal(await prisma.partyDataAccessLog.count({ where: auditWhere }), 0);
+      await prisma.providerVehicle.update({ where: { id: carrier.id }, data: {
+        authorized_until: new Date(Date.now() + 7 * 86_400_000),
+      } });
+      const response = await print({ partyId: party.id, payload: { documentFields: { party: { displayName: "Nome injetado" } } } });
+      const issued = await response.json();
+      assert.equal(response.status, 201, JSON.stringify(issued));
+      const { document, print: registered } = issued.data;
+      assert.equal(document.payload.documentFields.party.displayName, "Transportador original");
+      assert.equal(document.payload.documentFields.party.document, "12345678909");
+      const row = await prisma.processDocumentPrint.findFirstOrThrow({ where: { ...where, id: registered.id } });
+      assert.equal(row.party_id, party.id);
+      assert.equal(row.with_personal_data, true);
+      assert.equal(row.versioned_document_id, document.id);
+      assert.equal(await prisma.partyDataAccessLog.count({ where: auditWhere }), 1);
+
+      await prisma.providerVehicle.update({ where: { id: carrier.id }, data: { authorized_until: null } });
+      const revoked = await print({ partyId: party.id });
+      assert.equal(revoked.status, 422);
+      assert.equal((await revoked.json()).error.reason, "transporter_not_authorized");
+      assert.equal(await prisma.impoundProcessDocument.count({ where }), 1);
+      assert.equal(await prisma.processDocumentPrint.count({ where }), 1);
+      assert.equal(await prisma.partyDataAccessLog.count({ where: auditWhere }), 1);
+      await prisma.party.update({ where: { id: party.id }, data: { display_name: "Transportador alterado", is_active: false } });
+      const responseAgain = await print({ documentId: document.documentId });
+      const reprinted = await responseAgain.json();
+      assert.equal(responseAgain.status, 201, JSON.stringify(reprinted));
+      assert.deepEqual(reprinted.data.document, document);
+      const again = await prisma.processDocumentPrint.findFirstOrThrow({ where: { ...where, id: reprinted.data.print.id } });
+      assert.equal(again.party_id, party.id);
+      assert.equal(again.versioned_document_id, document.id);
+      assert.equal(await prisma.impoundProcessDocument.count({ where }), 1);
+      assert.equal(await prisma.processDocumentPrint.count({ where }), 2);
+      assert.equal(await prisma.partyDataAccessLog.count({ where: auditWhere }), 2);
+
+      const history = await fetch(`${documents}/${document.documentId}/versions`, { headers });
+      const historyBody = await history.json();
+      assert.equal(history.status, 200, JSON.stringify(historyBody));
+      assert.equal(historyBody.versions[0].payload, null);
+    } finally {
+      await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+    }
+  } finally {
+    await cleanup(f.tenantId);
   }
 });

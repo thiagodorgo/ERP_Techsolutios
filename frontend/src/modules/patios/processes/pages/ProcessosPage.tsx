@@ -1,4 +1,4 @@
-import { AlertTriangle, Landmark, PackageCheck, Plus, UserRoundX, X } from "lucide-react";
+import { AlertTriangle, Landmark, PackageCheck, Plus, Truck, UserRoundX, X } from "lucide-react";
 import type { CSSProperties, ReactNode } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
@@ -17,10 +17,12 @@ import type { DenseColumn, DenseListSort } from "../../../../components/dense-li
 import { KpiStatCard, StatusPill } from "../../../../components/patterns";
 import { Alert, Button, Card, Input, SearchBar, Select } from "../../../../components/ui";
 import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
+import { canAccessExitQueue } from "../../../../layouts/appSidebarNav";
 import { useAuth } from "../../../../providers/AuthProvider";
 import { usePermissions } from "../../../../providers/PermissionProvider";
 import { useTenantContext } from "../../../../providers/TenantProvider";
 import { useScreenAppearance } from "../../../appearance";
+import { useNavigationMenu } from "../../../navigation/useNavigationMenu";
 import { NfseRowNotes } from "../../../finance/fiscal-documents/components/NfsePrintAction";
 import { FISCAL_INDICATOR_LABEL, fiscalIndicatorOf, useFiscalProcessSummaries } from "../../../finance/fiscal-documents/useFiscalProcessSummaries";
 import { useFinancialInstitutions } from "../../../registry/financial-institutions/useFinancialInstitutions";
@@ -29,6 +31,7 @@ import type { YardItem } from "../../yards/yards.types";
 import { listVehicleTypesFromApi } from "../../../registry/vehicle-types/vehicle-types.service";
 import type { VehicleTypeItem } from "../../../registry/vehicle-types/vehicle-types.types";
 import { NovoProcessoModal } from "../components/NovoProcessoModal";
+import { PreEntradaModal } from "../components/PreEntradaModal";
 import { ProcessStatusChip } from "../components/ProcessStatusChip";
 import { IndicatorCard, ProcessosViewA } from "../components/aparencias/ProcessosViewA";
 import type { ListFocus, ProcessosViewProps } from "../components/aparencias/ProcessosViewA";
@@ -82,8 +85,9 @@ const ellipsisStyle: CSSProperties = { display: "inline-flex", alignItems: "cent
 export function ProcessosPage() {
   const navigate = useNavigate();
   const { session } = useAuth();
+  const menu = useNavigationMenu();
   const { activeContext } = useTenantContext();
-  const { can } = usePermissions();
+  const { can, permissions } = usePermissions();
   const { appearance } = useScreenAppearance("processos");
   const [searchParams, setSearchParams] = useSearchParams();
   // "Hoje" fixo da montagem: as janelas de período das contagens não mudam a cada render.
@@ -106,6 +110,7 @@ export function ProcessosPage() {
   const [personGap, setPersonGap] = useState<PersonGap | null>(initial.personGap);
   const [personPreferenceError, setPersonPreferenceError] = useState<string | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
+  const [preentryOpen, setPreentryOpen] = useState(false);
   const [createWarnings, setCreateWarnings] = useState<readonly ProcessCreateWarning[]>([]);
   const [sort, setSort] = useState<DenseListSort | null>(initial.sort);
   const [page, setPage] = useState(initial.page);
@@ -186,6 +191,13 @@ export function ProcessosPage() {
   const columnOptions = useMemo(() => (canReadFiscal ? PROCESS_COLUMN_OPTIONS : PROCESS_COLUMN_OPTIONS.filter((option) => option.key !== "fiscal")), [canReadFiscal]);
 
   const canCreate = can("impound:create");
+  const backendRoles = session?.user.backendRoles;
+  const canPreentry = !menu.loading && !menu.isFallback && menu.items.some((item) => item.path === "/patios/processos") && canAccessExitQueue(permissions, backendRoles, ["impound:create"], "screen:patios.processes");
+  const canReadProcess = canAccessExitQueue(permissions, backendRoles, ["impound:read"], [
+    "screen:patios.processes",
+    "screen:patios.processDetail",
+  ]);
+  useEffect(() => { if (!canPreentry) setPreentryOpen(false); }, [canPreentry]);
   const canUpdate = can("impound:update");
   const canReceive = can("impound:transition");
   // Escolher vaga lê o mapa do pátio (yard:read): sem essa leitura a janela só daria erro, então a ação não aparece.
@@ -435,6 +447,11 @@ export function ProcessosPage() {
   const headerActions = (
     <>
       <SearchBar value={serverSearch} onChange={setServerSearch} placeholder="Buscar por placa, chassi, RENAVAM, documento, fabricante, modelo ou cor…" />
+      {canPreentry ? (
+        <Button type="button" variant="secondary" onClick={() => setPreentryOpen(true)}>
+          <Truck size={16} aria-hidden /> Pré-entrada
+        </Button>
+      ) : null}
       {canCreate ? (
         <Button type="button" onClick={() => setModalOpen(true)}>
           <Plus size={16} aria-hidden /> Novo processo
@@ -653,6 +670,24 @@ export function ProcessosPage() {
             setCreateWarnings(warnings);
             if (created) navigate(createdProcessPhotoTarget(created.id), { state: backState });
             else void reload();
+          }}
+        />
+      ) : null}
+
+      {preentryOpen && canPreentry ? (
+        <PreEntradaModal
+          canOpenProcess={canReadProcess}
+          key={context.tenantId}
+          context={context}
+          userId={session?.user?.id}
+          onClose={() => setPreentryOpen(false)}
+          onOpenProcess={(processId) => {
+            if (canReadProcess) navigate(`/patios/processos/${encodeURIComponent(processId)}`);
+          }}
+          onCreated={(processId) => {
+            setPreentryOpen(false);
+            if (processId && canReadProcess) navigate(`/patios/processos/${encodeURIComponent(processId)}`);
+            else void refresh();
           }}
         />
       ) : null}

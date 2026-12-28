@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-leg-m03-09-gross-boundary-db.test.ts",
+  "destination": "postgres",
+  "reason": "Compara o estado financeiro no Postgres antes do aceite, após reenvio e reconciliação e na retenção abaixo do bruto."
+}

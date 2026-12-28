@@ -11,11 +11,12 @@ abstract class TelemetryApi {
   Future<List<TelemetrySyncResult>> sendBatch(List<TelemetryEvent> events);
 }
 
-/// 400 genérico do servidor (`invalid_request`): é a resposta dele a qualquer
-/// erro não tratado, então não prova que um item é ruim. O lote é reenviado
-/// item a item e nada é apagado.
+/// HTTP 400 sem prova de que um item é inválido. O envelope canônico do
+/// servidor permite isolar os itens do lote antes de aguardar nova tentativa.
 class TelemetryUnidentifiedRefusal implements Exception {
-  const TelemetryUnidentifiedRefusal();
+  const TelemetryUnidentifiedRefusal({this.isolateBatch = false});
+
+  final bool isolateBatch;
 }
 
 /// Stub seguro: enquanto não há token (não autenticado), não envia — devolve
@@ -56,21 +57,31 @@ class DioTelemetryApi implements TelemetryApi {
     final data = error.response?.data;
     final body = data is Map ? data['error'] : null;
     final reason = body is Map ? body['reason'] : null;
-    // Um proxy pode devolver 400/422 em HTML ou sem corpo. Sem o motivo
-    // estruturado do contrato, não há evidência para descartar o evento.
-    if ((status == 400 || status == 422) &&
-        (reason is! String || !_reasonShape.hasMatch(reason))) {
-      return const ApiServerError(statusCode: 0);
+    final code = body is Map ? body['code'] : null;
+    if (status == 400) {
+      return TelemetryUnidentifiedRefusal(
+        isolateBatch: code == 'BAD_REQUEST' && reason == 'invalid_request',
+      );
     }
-    if (status == 400 && reason == 'invalid_request') {
-      return const TelemetryUnidentifiedRefusal();
-    }
-    // Falta o cadastro do profissional: vale para o usuário, não para um item.
-    if (status == 422 && reason == 'operator_profile_required') {
+    // Apenas o contrato do validador prova que o dado de um item é inválido.
+    // Erros de envelope, perfil e respostas de intermediários ficam na fila.
+    if (status == 422 &&
+        !(code == 'TELEMETRY_VALIDATION' &&
+            _itemValidationReasons.contains(reason))) {
       return const ApiServerError(statusCode: 0);
     }
     return mapDioError(error);
   }
 }
 
-final _reasonShape = RegExp(r'^[a-z][a-z0-9_]{0,63}$');
+const _itemValidationReasons = <String>{
+  'invalid_event_type',
+  'invalid_coordinate',
+  'invalid_battery',
+  'invalid_signal_type',
+  'invalid_sdk_int',
+  'invalid_number',
+  'invalid_uuid',
+  'required_field',
+  'invalid_date',
+};

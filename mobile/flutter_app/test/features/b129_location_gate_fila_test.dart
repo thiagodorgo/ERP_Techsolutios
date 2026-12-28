@@ -81,6 +81,7 @@ FieldLocationEvent _point(String id, {String tenantId = gateTenant}) =>
 TelemetryEvent _heartbeat(String id, {String tenantId = gateTenant}) =>
     TelemetryEvent(
       localId: id,
+      userId: gateUser,
       tenantId: tenantId,
       clientActionId: id,
       eventType: TelemetryEventType.heartbeat,
@@ -95,6 +96,7 @@ TelemetryEvent _heartbeat(String id, {String tenantId = gateTenant}) =>
 
 TelemetryEvent _connect(String id) => TelemetryEvent(
   localId: id,
+  userId: gateUser,
   tenantId: gateTenant,
   clientActionId: id,
   eventType: TelemetryEventType.appConnect,

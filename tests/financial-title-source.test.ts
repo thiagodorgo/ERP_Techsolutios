@@ -19,8 +19,10 @@ import type {
   CreateFinancialTitleForSourceInput,
   FinancialTitleActorContext,
 } from "../src/modules/financial-titles/financial-title.types.js";
+import type { InMemoryCoreSaasStore } from "../src/modules/core-saas/store/core-saas.store.js";
 import type { Tenant, User } from "../src/modules/core-saas/types/core-saas.types.js";
 import { grantFleetScreensForRouteTests } from "./helpers/fleet-screen-test-grants.js";
+import { seedMemoryTitleAccount } from "./financial-title-account-fixture.js";
 
 grantFleetScreensForRouteTests();
 
@@ -196,6 +198,7 @@ test("ZERO regressão: o create público NÃO popula source (fica fora do índic
   const ctx = actor();
   // Título avulso (POST /financial-titles): source_type/source_id ficam undefined.
   const avulso = await svc.create(ctx, {
+    account_id: await seedMemoryTitleAccount(ctx.tenantId),
     direction: "payable",
     party_type: "supplier",
     party_name: "Fornecedor Beta",
@@ -207,6 +210,7 @@ test("ZERO regressão: o create público NÃO popula source (fica fora do índic
   assert.equal(avulso.sourceId, undefined);
   // E dois avulsos coexistem (não participam da idempotência por origem).
   const avulso2 = await svc.create(ctx, {
+    account_id: await seedMemoryTitleAccount(ctx.tenantId),
     direction: "payable",
     party_type: "supplier",
     party_name: "Fornecedor Beta",
@@ -430,7 +434,7 @@ async function withApi(callback: (context: ApiContext) => Promise<void>, finance
 
   const store = new InMemoryCoreSaasStore();
   const core = new CoreSaasRegistry(store);
-  const seed = seedCoreSaas(core, financeEnabled);
+  const seed = seedCoreSaas(core, store, financeEnabled);
   const enableFinance = () => store.saveTenant({ ...seed.tenantA, modules: [...seed.tenantA.modules, "finance", "vehicles"] });
   const app = createApp(new MemoryCoreSaasAdapter(core));
   const server = app.listen(0);
@@ -450,10 +454,13 @@ async function withApi(callback: (context: ApiContext) => Promise<void>, finance
 function seedCoreSaas(service: {
   createTenant(input: { readonly name: string; readonly modules?: readonly string[] }): Tenant;
   createUser(input: { readonly tenantId: string; readonly name: string; readonly email: string; readonly roles: readonly string[] }): User;
-}, financeEnabled = false): SeedData {
+}, store: InMemoryCoreSaasStore, financeEnabled = false): SeedData {
   const tenantA = service.createTenant({ name: "Tenant Payable A", modules: ["dashboard", "work_orders", ...(financeEnabled ? ["finance", "vehicles"] : [])] });
   const tenantB = service.createTenant({ name: "Tenant Payable B", modules: ["dashboard", "work_orders"] });
-  const managerA = service.createUser({ tenantId: tenantA.id, name: "Manager A", email: "pay-manager-a@example.com", roles: ["manager"] });
+  const managerA = store.saveUser({
+    id: randomUUID(), tenantId: tenantA.id, name: "Manager A", email: "pay-manager-a@example.com",
+    roles: ["manager"], branchIds: [], teams: [], status: "active", createdAt: new Date(),
+  });
   const financeA = service.createUser({ tenantId: tenantA.id, name: "Finance A", email: "pay-finance-a@example.com", roles: ["finance"] });
   const financeB = service.createUser({ tenantId: tenantB.id, name: "Finance B", email: "pay-finance-b@example.com", roles: ["finance"] });
   return { tenantA, tenantB, managerA, financeA, financeB };
@@ -474,7 +481,7 @@ async function createFuelLog(baseUrl: string, tenant: Tenant, user: User): Promi
   const created = await requestJson(baseUrl, "/api/v1/fuel-logs", {
     method: "POST",
     headers: authHeaders(tenant, user, "manager"),
-    body: { vehicle_id: vehicleId, liters: 40, total_value: 320.5, odometer: 1000 },
+    body: { vehicle_id: vehicleId, operator_id: user.id, liters: 40, total_value: 320.5, odometer: 1000 },
   });
   assert.equal(created.status, 201, `fuel-log creation failed: ${JSON.stringify(created.body)}`);
   return created.body.data.id as string;

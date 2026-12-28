@@ -97,10 +97,10 @@ if (!baseUrl) {
 
   const ENTERED = new Date(Date.now() - 3 * 86_400_000);
   const FROZEN = new Date(Date.now() - 2 * 86_400_000);
-  async function processIn(org: Organization, status: ImpoundStatus, yardId?: string): Promise<string> {
+  async function processIn(org: Organization, status: ImpoundStatus, yardId?: string, enteredAt = ENTERED): Promise<string> {
     const row = await admin.impoundProcess.create({ data: {
       tenant_id: org.tenantId, profile_id: org.profileId, yard_id: yardId ?? null, origin_authority: "Autoridade",
-      vehicle_plate: "ABC1D23", status, entered_at: ENTERED, ...(status === "RELEASE_IN_PROGRESS" ? { frozen_at: FROZEN } : {}),
+      vehicle_plate: "ABC1D23", status, entered_at: enteredAt, ...(status === "RELEASE_IN_PROGRESS" ? { frozen_at: FROZEN } : {}),
       regime_scope: "PUBLIC_AGREEMENT", regime_owner_notif_days: 5, regime_notice_edict_day: 10, regime_auction_eligible_day: 60,
       regime_auction_edict_business_days: 15, regime_daily_model: "ROLLING_24H", regime_daily_cap: "SIX_MONTHS", regime_release_requirements: [],
     } });
@@ -194,7 +194,7 @@ if (!baseUrl) {
     const [A, B] = [await organization(), await organization()];
     const [P1, P2, PB] = [await yard(A), await yard(A), await yard(B)];
     const [free, neighbour, otherYard, foreign] = [
-      await processIn(A, "ACTIVE_CUSTODY", P1.yardId), await processIn(A, "ACTIVE_CUSTODY", P1.yardId),
+      await processIn(A, "ACTIVE_CUSTODY", P1.yardId, new Date()), await processIn(A, "ACTIVE_CUSTODY", P1.yardId),
       await processIn(A, "ACTIVE_CUSTODY", P2.yardId), await processIn(B, "ACTIVE_CUSTODY", PB.yardId),
     ];
     for (const [org, id] of [[A, neighbour], [A, otherYard], [B, foreign]] as const) await renajud(org, id);

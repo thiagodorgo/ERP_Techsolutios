@@ -23,9 +23,10 @@ const stageRoute = "/api/v1/mobile/sync/work-order-actions";
 
 type Organization = { tenantId: string; yardId: string; technician: Pessoa };
 
-describeContract();
+let h: SessaoRealHarness;
+let primary: Organization;
 
-function describeContract() {
+before(async () => {
   const databaseUrl = process.env.DATABASE_URL ?? "";
   assert.ok(databaseUrl, "DATABASE_URL de Postgres descartável e migrado é obrigatória");
   process.env.CORE_SAAS_PERSISTENCE = "prisma";
@@ -33,22 +34,19 @@ function describeContract() {
   process.env.JWT_SECRET = "b-leg-m10-07b-test-only";
   process.env.JWT_EXPIRES_IN = "15m";
 
-  let h: SessaoRealHarness;
-  let primary: Organization;
+  h = await montarSessaoReal(databaseUrl);
+  const role = await h.client.$queryRaw<Array<{ rolsuper: boolean; rolbypassrls: boolean }>>`
+    SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user
+  `;
+  assert.deepEqual(role, [{ rolsuper: false, rolbypassrls: false }]);
+  primary = await organization(h, "principal");
+});
 
-  before(async () => {
-    h = await montarSessaoReal(databaseUrl);
-    const role = await h.client.$queryRaw<Array<{ rolsuper: boolean; rolbypassrls: boolean }>>`
-      SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user
-    `;
-    assert.deepEqual(role, [{ rolsuper: false, rolbypassrls: false }]);
-    primary = await organization(h, "principal");
-  });
+after(async () => {
+  if (h) await desmontarSessaoReal(h);
+});
 
-  after(async () => {
-    if (h) await desmontarSessaoReal(h);
-  });
-
+test.describe("Contrato de escrita móvel", () => {
   test("T-07B-01 aceite concorrente mantém uma atribuição e grava um recibo com replay do resultado", async () => {
     const fixture = await seedDispatch(h, primary, "assigned");
     const before = await snapshot(h, fixture);
@@ -247,7 +245,7 @@ function describeContract() {
       }
     }
   });
-}
+});
 
 async function organization(h: SessaoRealHarness, tag: string): Promise<Organization> {
   const org = await novaOrganizacao(h, `m1007b-${tag}`, { roleKey: "field_technician" });

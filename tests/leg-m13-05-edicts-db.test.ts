@@ -301,7 +301,8 @@ if (!connectionString) {
     const other = await seedTenant(db, "m0507-outro");
     const profile = await seedProfile(db, tenant, "Perfil mensal");
     const otherProfile = await seedProfile(db, other, "Perfil outro");
-    const manausYard = await seedYard(db, tenant, "Pátio Manaus", null);
+    const manausBranch = await seedBranch(db, tenant, "Filial Manaus");
+    const manausYard = await seedYard(db, tenant, "Pátio Manaus", manausBranch);
     await db.$executeRaw`UPDATE yards SET timezone = 'America/Manaus' WHERE id = ${manausYard}::uuid`;
     const dueAt = new Date("2026-11-15T12:00:00.000Z");
     await seedVivo(db, { tenantId: tenant, profileId: profile, plate: "AAA0001", dueAt });
@@ -378,8 +379,9 @@ if (!connectionString) {
     assert.ok(db && role);
     const tenant = await seedTenant(db, "m0507-escopo");
     const profile = await seedProfile(db, tenant, "Perfil mensal");
-    const yardA = await seedYard(db, tenant, "Pátio A", null);
-    const yardB = await seedYard(db, tenant, "Pátio B", null);
+    const branch = await seedBranch(db, tenant, "Filial do edital");
+    const yardA = await seedYard(db, tenant, "Pátio A", branch);
+    const yardB = await seedYard(db, tenant, "Pátio B", branch);
     const unitA = await seedAuthorityUnit(db, tenant, "ORGAO", "Unidade A");
     const unitB = await seedAuthorityUnit(db, tenant, "ORGAO", "Unidade B");
     const child = await seedAuthorityUnit(db, tenant, "UOP", "Unidade filha", unitA);

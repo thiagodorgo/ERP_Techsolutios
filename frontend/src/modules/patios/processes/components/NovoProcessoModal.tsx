@@ -43,7 +43,7 @@ import type {
 // B-GRV-PROCESSO-ENTRADA-REENVIO — o que a tela diz quando o envio não abriu um processo novo. A decisão é pela razão do
 // servidor, nunca pelo status: o mesmo envio já abriu com outros dados, a placa já tem processo aberto no pátio, ou não deu
 // para confirmar (queda de rede ou falha do servidor: a mesma chave é reenviada e nada se duplica).
-type OpenNotice =
+export type OpenNotice =
   | { readonly kind: "conflict"; readonly processes: readonly ApiErrorProcess[] }
   | { readonly kind: "same-plate"; readonly processes: readonly ApiErrorProcess[] }
   | { readonly kind: "voided" }
@@ -693,7 +693,7 @@ export function NovoProcessoModal({
 }
 
 /** O aviso da abertura e os próximos passos. Só cita processo que o servidor disse que a pessoa vê. */
-function OpenNoticeAlert({
+export function OpenNoticeAlert({
   notice,
   saving,
   onOpenProcess,

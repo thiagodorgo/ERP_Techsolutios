@@ -324,6 +324,10 @@ export class YardService {
 
   async createSpot(actor: YardActorContext, areaId: string, body: RawRecord): Promise<YardSpot> {
     await this.getArea(actor, areaId);
+    assertCreationRequirements("yardSpot", {
+      area_id: areaId,
+      vehicle_class: body.vehicle_class ?? body.vehicleClass,
+    });
     return this.repository.createSpot({
       tenantId: actor.tenantId,
       areaId: parseRequiredUuid(areaId, "areaId"),

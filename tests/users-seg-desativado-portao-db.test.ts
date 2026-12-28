@@ -1,3 +1,4 @@
+import { dropDisposableGlobalRoles, ensureSharedGlobalRole, withPlatformAdminFixtureLock } from "./helpers/shared-global-roles.js";
 import assert from "node:assert/strict";
 import test, { after } from "node:test";
 
@@ -181,26 +182,34 @@ if (!connectionString) {
 
     for (const platformRole of PLATFORM_ROLES) {
       const org = await novaOrganizacao(h, `t2-${platformRole}`);
-      const platform = await papelGlobal(h, platformRole);
+      await withPlatformAdminFixtureLock(h.admin, async () => {
+        const platform = await ensureSharedGlobalRole(h.admin, { key: platformRole, scope: "platform" });
+        try {
+          await h.admin.userRoleAssignment.create({
+            data: { tenant_id: org.tenantId, user_id: org.userId, role_id: platform.id },
+          });
 
-      await h.admin.userRoleAssignment.create({
-        data: { tenant_id: org.tenantId, user_id: org.userId, role_id: platform.id },
+          const sessao = await entrar(h, { tenantId: org.tenantId, email: org.email, password: org.password });
+
+          assertVivo(await get(h, "/api/v1/platform/tenants", sessao.accessToken), `${platformRole}: controle ativo`);
+
+          // Desativar como o cadastro faz: status e revogação das sessões do par, na mesma transação.
+          await h.admin.$transaction([
+            h.admin.user.update({ where: { id: org.userId }, data: { status: "inactive" } }),
+            h.admin.authSession.updateMany({
+              where: { tenant_id: org.tenantId, user_id: org.userId, revoked_at: null },
+              data: { revoked_at: new Date() },
+            }),
+          ]);
+
+          assertSessaoInativa(await get(h, "/api/v1/platform/tenants", sessao.accessToken), `${platformRole}: desativado`);
+        } finally {
+          await h.admin.userRoleAssignment.deleteMany({
+            where: { tenant_id: org.tenantId, user_id: org.userId, role_id: platform.id },
+          });
+          if (platform.created) await dropDisposableGlobalRoles(h.admin, [platform.id]);
+        }
       });
-
-      const sessao = await entrar(h, { tenantId: org.tenantId, email: org.email, password: org.password });
-
-      assertVivo(await get(h, "/api/v1/platform/tenants", sessao.accessToken), `${platformRole}: controle ativo`);
-
-      // Desativar como o cadastro faz: status e revogação das sessões do par, na mesma transação.
-      await h.admin.$transaction([
-        h.admin.user.update({ where: { id: org.userId }, data: { status: "inactive" } }),
-        h.admin.authSession.updateMany({
-          where: { tenant_id: org.tenantId, user_id: org.userId, revoked_at: null },
-          data: { revoked_at: new Date() },
-        }),
-      ]);
-
-      assertSessaoInativa(await get(h, "/api/v1/platform/tenants", sessao.accessToken), `${platformRole}: desativado`);
     }
   });
 

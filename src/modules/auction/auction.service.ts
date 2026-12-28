@@ -42,6 +42,9 @@ import { createMemoryNotificationService as createMemoryRecipientNotificationSer
 import type { CreateNotificationInput } from "../notifications/notification.types.js";
 import {
   AuctionError,
+  AuctionLotsNotEligibleError,
+  type AuctionDebtsSettledPort,
+  type AuctionLotRejection,
   RECYCLABLE_CLASSIFICATIONS,
   type AuctionClassification,
   type AuctionEdict,
@@ -1777,6 +1780,7 @@ export class AuctionEventService {
     private readonly eligibilityCandidates?: AuctionEligibilityCandidatesPort,
     private readonly balanceSnapshot?: AuctionEventBalanceSnapshotPort,
     private readonly yardBranches?: YardBranchReader,
+    private readonly debtsSettled?: AuctionDebtsSettledPort,
   ) {}
 
   private resolveScope(actor: AuctionActorContext): Promise<EffectiveUserAccessScope> {
@@ -1822,6 +1826,8 @@ export class AuctionEventService {
   async create(actor: AuctionActorContext, body: RawRecord) {
     const actionId = parseRequiredUuid(body.client_action_id, "client_action_id");
     const fields = readEventFields(body);
+    if (!fields.branchId) throw new AuctionError(422, "AUCTION_INVALID", "branch_id_required", "branch_id is required.");
+    if (!fields.edictOn) throw new AuctionError(422, "AUCTION_INVALID", "edict_on_invalid", "Date must be YYYY-MM-DD.");
     this.requireWritableBranch(await this.resolveEventCatalogScope(actor), fields.branchId);
     return this.repository.create(actor.tenantId, actor.userId, actionId, fields);
   }
@@ -1945,6 +1951,7 @@ export class AuctionEventService {
       const activeLot = await this.repository.findActiveLotForProcess(actor.tenantId, c.processId);
       const activeLotReason = activeLotEligibilityReason(activeLot?.eventId, event.id);
       if (activeLotReason) reasons.push(activeLotReason);
+      if (await this.debtsSettled?.(actor.tenantId, c.processId)) reasons.push(AUCTION_ELIGIBILITY_REASONS.debtsSettled);
 
       const daysInYard = c.enteredAt != null
         ? Math.floor((now.getTime() - c.enteredAt.getTime()) / 86_400_000)
@@ -2058,6 +2065,7 @@ export class AuctionEventService {
     }
 
     const newProcessIds: string[] = [];
+    const rejected: AuctionLotRejection[] = [];
     for (const pid of processIds) {
       const activeLot = await this.repository.findActiveLotForProcess(actor.tenantId, pid);
       if (activeLot?.eventId === event.id) continue;
@@ -2085,10 +2093,15 @@ export class AuctionEventService {
         if (candidate.hasActiveRelease) reasons.push("release_in_progress");
       }
       if (reasons.length > 0) {
-        throw new AuctionError(422, "AUCTION_INVALID", "process_not_eligible", `Process ${pid} is not eligible: ${reasons.join(", ")}.`);
+        if (single) {
+          throw new AuctionError(422, "AUCTION_INVALID", "process_not_eligible", `Process ${pid} is not eligible: ${reasons.join(", ")}.`);
+        }
+        rejected.push({ process_id: pid, reasons });
+        continue;
       }
       newProcessIds.push(pid);
     }
+    if (rejected.length > 0) throw new AuctionLotsNotEligibleError(rejected);
 
     // Coleta snapshots de saldo para todos os processos (paralelo limitado ao batch)
     const snapMap = new Map<string, { balanceSnapshot: string; balanceAsOf: string; balanceAsOfSource: string }>();
@@ -2113,6 +2126,12 @@ export class AuctionEventService {
     return this.repository.publishByEvent(actor.tenantId, id, actor.userId, expectedVersion(body), parseRequiredEdictOn(body));
   }
 }
+
+const memoryDebtsSettled: AuctionDebtsSettledPort = async (tenantId, processId) => {
+  const charges = await getMemoryChargeRepositoryForTests().listCharges({ tenantId, processId });
+  const exigible = charges.filter((charge) => charge.kind !== "ADJUSTMENT");
+  return exigible.length > 0 && exigible.every((charge) => charge.settledAt !== undefined);
+};
 
 const memoryEventRepository = new InMemoryAuctionEventRepository(
   async (tenantId, processId) => Boolean(await getMemoryImpoundRepositoryForTests().findProcessById(tenantId, processId)),
@@ -2153,6 +2172,7 @@ const memoryEventRepository = new InMemoryAuctionEventRepository(
     const process = await getMemoryImpoundRepositoryForTests().findProcessById(tenantId, processId);
     return process && { yardId: process.yardId, authorityId: process.profileId };
   },
+  memoryDebtsSettled,
 );
 memoryAuctionRepository.setEventRepository(memoryEventRepository);
 getMemoryImpoundRepositoryForTests().setAuctionEventLookup((tenantId, processId) => memoryEventRepository.activeAuctionEventFor(tenantId, processId));
@@ -2254,7 +2274,7 @@ const memoryEventYardBranches: YardBranchReader = {
 export async function createDefaultAuctionEventService(): Promise<AuctionEventService> {
   if (env.CORE_SAAS_PERSISTENCE !== "prisma") {
     return new AuctionEventService(memoryEventRepository, memoryEventScopes,
-      memoryEligibilityCandidatesPort, memoryBalanceSnapshotPort, memoryEventYardBranches);
+      memoryEligibilityCandidatesPort, memoryBalanceSnapshotPort, memoryEventYardBranches, memoryDebtsSettled);
   }
   prismaEventService ??= (async () => {
     const [{ createPrismaAuctionEventRepository }, { prisma }, { RlsUserAccessScopeRepository }, { createPrismaAuctionEligibilityPorts }] = await Promise.all([
@@ -2270,6 +2290,7 @@ export async function createDefaultAuctionEventService(): Promise<AuctionEventSe
       eligibilityPorts.candidates,
       eligibilityPorts.balance,
       new RlsYardBranchReader(prisma),
+      eligibilityPorts.debtsSettled,
     );
   })();
   return prismaEventService;

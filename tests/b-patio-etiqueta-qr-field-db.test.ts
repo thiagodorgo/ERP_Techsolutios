@@ -1,6 +1,7 @@
 import "dotenv/config";
 
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import type { Server } from "node:http";
 import test, { after, before } from "node:test";
@@ -118,6 +119,12 @@ if (!connectionString) {
   });
 
   before(async () => {
+    // A base do CI recebe as migrações sem seed de papéis nem de suas concessões.
+    execFileSync(process.execPath, ["--import", "tsx", "scripts/provision-rbac.ts"], {
+      env: process.env,
+      stdio: "pipe",
+      timeout: 900_000,
+    });
     const [{ createApp }, { PrismaCoreSaasService }, { prisma }, { env }, qr] = await Promise.all([
       import("../src/app.js"),
       import("../src/modules/core-saas/services/prisma-core-saas.service.js"),

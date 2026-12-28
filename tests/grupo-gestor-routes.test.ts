@@ -12,6 +12,7 @@ import { after, before, test } from "node:test";
 import { abrirArnesDoGate, type ArnesDoGate } from "./helpers/san3-18-gate.js";
 import { resolvePermissionsForRoles, type Role } from "../src/modules/core-saas/permissions/catalog.js";
 import type { ICoreSaasService } from "../src/modules/core-saas/services/core-saas-service.interface.js";
+import { seedMemoryTitleAccount } from "./financial-title-account-fixture.js";
 
 type Mod = typeof import("../src/modules/group-panel/index.js");
 type Groups = typeof import("../src/modules/subscription-billing/overview/overview.factory.js");
@@ -102,6 +103,7 @@ async function semear(tenantId: string, valor: number) {
   const ctx = finCtx(tenantId);
   const account = await financial.accounts.createMemoryFinancialAccountService().create(ctx, { name: `Caixa ${randomUUID()}`, opening_balance: valor });
   await financial.titles.createMemoryFinancialTitleService().create(ctx, {
+    account_id: await seedMemoryTitleAccount(ctx.tenantId),
     direction: "receivable",
     party_type: "customer",
     party_name: "Cliente",
@@ -458,6 +460,12 @@ function keyPaths(value: unknown, prefix = ""): string[] {
 }
 
 const SUMMARY_FINANCIAL_KEYS = [
+  "fleet.competencia",
+  "fleet.monthAmount",
+  "fleet.openAmount",
+  "fleet.bySource[].sourceType",
+  "fleet.bySource[].monthAmount",
+  "fleet.bySource[].openAmount",
   "receivable.openAmount", "receivable.openCount", "receivable.overdueAmount", "receivable.overdueCount", "receivable.inDisputeCount",
   "payable.openAmount", "payable.openCount", "payable.overdueAmount", "payable.overdueCount", "payable.inDisputeCount",
   "settledThisMonth.competencia", "settledThisMonth.inflow", "settledThisMonth.outflow",

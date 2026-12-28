@@ -25,11 +25,7 @@
    PNGs antigos mostram de sidebar não vale. O resto já aprovado de tela continua valendo como está.
    **Onde só há PNG antigo (P4), vale o padrão do sistema**: o PNG diz apenas os campos e os gráficos; esqueleto,
    cabeçalho, linha, estados e cor vêm deste arquivo.
-5. **Toda tela sai com UMA aparência aprovada (P2)**, definida pelo dono no lote do módulo
-   (`D-DONO-2011-UMA-TELA-POR-LOTE`, `CLAUDE.md` §4 item 7 da `main`). **Não se entregam as 3**: com a entrega apertada o
-   dono aprovou uma tela e seguiu. Usuários, Auditoria, Estoque, Despachos e Atendimento do prestador ficam com a
-   aparência que está no ar; as 3 continuam valendo só para as telas que já as têm aprovadas em `screen-refs/`
-   (`D-TELAS-SAEM-COM-TRES`, `D-APARENCIA-POR-USUARIO`). Maquete e tela: só o Claude (`D-DESIGN-SO-CLAUDE`).
+5. **Toda tela sai com as três aparências aprovadas**, conforme `D-TELAS-SAEM-COM-TRES` e `CLAUDE.md` §4 item 7. Maquete e tela seguem o processo de aprovação do módulo.
 6. **Padronizar é "tela refeita" só se o conteúdo mudar (P10).** Ajuste mecânico — cor por token, componente trocado pelo
    da biblioteca, caminho de import — segue sem lote e sem maquete nova.
 7. **Ordem dos blocos (P11):** `B-PADRAO-00` (este arquivo + a catraca) e `B-PADRAO-01` (sidebar nova no console da
@@ -191,9 +187,9 @@ pode apontar para ele (a guarda T-07 de `tests/padrao-telas-catraca.test.ts` afi
 dos dois arquivos é o mesmo, só o caminho.
 Modo demonstração: selo "Dados demonstrativos" (`StatusPill`).
 
-## 8. Aparências (UMA aprovada; as 3 só onde já existem)
+## 8. Aparências
 
-- **P2 — tela nova sai com UMA aparência aprovada**; não se entregam as 3 agora (§0, item 5).
+- **P2 — tela nova sai com três aparências aprovadas** (§0, item 5; decisão posterior `D-TELAS-SAEM-COM-TRES`).
 - Tela com as 3 aprovadas (`screen-refs/*-3opcoes.reference.html`): contêiner + `XxxViewA/B/C` puras, a aparência vem de
   `useScreenAppearance("<chave>")` e a chave entra em `modules/appearance/appearance.registry.ts` (12 chaves hoje), com o
   padrão A (`D-APARENCIA-POR-USUARIO`, `D-APARENCIA-RESPOSTAS`).
@@ -201,7 +197,7 @@ Modo demonstração: selo "Dados demonstrativos" (`StatusPill`).
   plataforma usam `techsol.aparencia.plataforma.<usuário>` (`appearance.storage.ts`).
 - O seletor fica na sidebar (`AppearanceMenu`, encaixe `appearance` do `Sidebar`). A tela não desenha seletor.
 - `data-aparencia="A|B|C"` no elemento raiz da view (`WorkOrdersViewA.tsx:48`).
-- Tela nova sem as 3 aprovadas: UMA, sem chave no registro (`D-DONO-2011-UMA-TELA-POR-LOTE`).
+- Tela nova: obter aprovação das três aparências antes da entrega (`D-TELAS-SAEM-COM-TRES`).
 - App: `core/appearance/app_appearance.dart` (3 chaves: `localizacao-consentimento`, `execucao-guincho`, `detalhe-os`),
   views em `features/<x>/ui/aparencias/`.
 - **Cores do sistema** (Grafite/Branca/Preta, `data-tema`) são outra coisa: valem hoje só no login
@@ -314,7 +310,7 @@ deixar dúvida. Conflito novo vai ao dono — não se escolhe aqui.
 | # | Resposta do dono | Onde vale neste arquivo |
 |---|---|---|
 | P1 | O arquivo mora em `docs/`. Componentes e telas aprovados na jornada SEGUEM valendo (forma, conteúdo, comportamento); o que muda é a COR, que passa à paleta Pátio Sul pelos tokens. Citar no `CLAUDE.md` §4/§10 exige o espelho `AGENTS.md` no mesmo PR. | cabeçalho; §9 |
-| P2 | NÃO entregar as 3 aparências: com a entrega apertada o dono aprovou uma tela e seguiu. Usuários, Auditoria, Estoque, Despachos e Atendimento do prestador ficam com a do ar. Tela sai com UMA aparência aprovada, lote com 1 tela por módulo (`D-DONO-2011-UMA-TELA-POR-LOTE`). | §0 item 5; §8 |
+| P2 (histórico, superado por `D-TELAS-SAEM-COM-TRES`) | NÃO entregar as 3 aparências: com a entrega apertada o dono aprovou uma tela e seguiu. Usuários, Auditoria, Estoque, Despachos e Atendimento do prestador ficam com a do ar. Tela sai com UMA aparência aprovada, lote com 1 tela por módulo (`D-DONO-2011-UMA-TELA-POR-LOTE`). | §0 item 5; §8 |
 | P3 | Usuários e Auditoria passam à linha que abre o detalhe embaixo: **sim**. | §5 |
 | P4 | Onde só há PNG antigo, vale o padrão do sistema (o PNG só diz campos e gráficos); sidebar = a nova. | §0 item 4; §1.1 |
 | P5 | Cor só por token em tudo; tela nova já nasce assim; trava contra hex novo; as existentes migram nos blocos. | §9 |

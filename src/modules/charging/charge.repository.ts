@@ -516,6 +516,20 @@ export class InMemoryChargeRepository implements ChargeRepository {
     private readonly impound: Pick<ImpoundRepository, "appendEvent" | "findProcessById"> & Pick<MemoryImpoundAuctionDep, "listDailySuspensions"> & Partial<Pick<InMemoryImpoundRepository, "findEntryYardFromHistory">>,
   ) {}
 
+  readonly actorReadUnit: ChargeActorReadUnitRunner = {
+    run: (actor, processId, notFound, work) => work({
+      charges: this,
+      assertActorInScope: async () => undefined,
+      countStuckNfse: async (now) => {
+        const process = await this.impound.findProcessById(actor.tenantId, processId);
+        if (!process) throw notFound();
+        if (!process.yardId) return 0;
+        const { getMemoryFiscalDocumentRepositoryForTests } = await import("../fiscal/fiscal-document.service.js");
+        return getMemoryFiscalDocumentRepositoryForTests().countStuckNfse(actor.tenantId, process.yardId, now);
+      },
+    }),
+  };
+
   async listCharges(input: ListChargesInput): Promise<readonly ProcessCharge[]> {
     return this.charges
       .filter((charge) => charge.tenantId === input.tenantId && charge.processId === input.processId)

@@ -30,9 +30,9 @@ after(async () => {
   await gate.fechar();
 });
 
-async function atorCom(modules: readonly string[], roles: readonly string[] = ["tenant_admin"]) {
+async function atorCom(modules: readonly string[], roles: readonly string[] = ["tenant_admin"], useUuid = false) {
   const org = gate.criarOrganizacao(modules);
-  const user = gate.criarUsuario(org.id, roles);
+  const user = gate.criarUsuario(org.id, roles, useUuid);
   const token = await gate.token({ tenantId: org.id, userId: user.id, email: user.email, roles });
   return { org, user, token };
 }
@@ -154,12 +154,12 @@ test("R9 — com JWT, prefixo desconhecido → 403 route_module_unclassified (fa
 const PAGAR = { party_type: "supplier", party_name: "Posto Central", amount: 320.5, due_date: "2026-12-10", issue_date: "2026-11-10" };
 
 test("R2-01 (Emenda 1) — sem o Financeiro, a Frota não lança nem lê conta a pagar, e a OS não fatura", async () => {
-  const semFinanceiro = await atorCom(["vehicles", "master_data", "work_orders"]);
+  const semFinanceiro = await atorCom(["vehicles", "master_data", "work_orders"], ["tenant_admin"], true);
   const veiculo = await gate.chamar("POST", "/api/v1/vehicles", { token: semFinanceiro.token, body: { base_yard_id: "00000000-0000-4000-8000-0000000000b1", plate: "GTE0001", model: "Guincho" } });
   assert.equal(veiculo.status, 201, `cadastro da viatura: ${JSON.stringify(veiculo.body)}`);
   const abastecimento = await gate.chamar("POST", "/api/v1/fuel-logs", {
     token: semFinanceiro.token,
-    body: { vehicle_id: veiculo.body.data.id, liters: 40, total_value: 320.5, odometer: 1000 },
+    body: { vehicle_id: veiculo.body.data.id, operator_id: semFinanceiro.user.id, liters: 40, total_value: 320.5, odometer: 1000 },
   });
   assert.equal(abastecimento.status, 201, `abastecimento: ${JSON.stringify(abastecimento.body)}`);
   const id = abastecimento.body.data.id;
@@ -174,11 +174,11 @@ test("R2-01 (Emenda 1) — sem o Financeiro, a Frota não lança nem lê conta a
     assert.equal(r.reason, "module_not_enabled", `${metodo} ${caminho}`);
   }
 
-  const comFinanceiro = await atorCom(["vehicles", "master_data", "work_orders", "finance"]);
+  const comFinanceiro = await atorCom(["vehicles", "master_data", "work_orders", "finance"], ["tenant_admin"], true);
   const v2 = await gate.chamar("POST", "/api/v1/vehicles", { token: comFinanceiro.token, body: { base_yard_id: "00000000-0000-4000-8000-0000000000b1", plate: "GTE0002", model: "Guincho" } });
   const f2 = await gate.chamar("POST", "/api/v1/fuel-logs", {
     token: comFinanceiro.token,
-    body: { vehicle_id: v2.body.data.id, liters: 40, total_value: 320.5, odometer: 1000 },
+    body: { vehicle_id: v2.body.data.id, operator_id: comFinanceiro.user.id, liters: 40, total_value: 320.5, odometer: 1000 },
   });
   assert.equal(f2.status, 201, `abastecimento com o Financeiro: ${JSON.stringify(f2.body)}`);
   // B-FROTA-CUSTO-FINANCEIRO: com o Financeiro ligado, o próprio abastecimento já lança a conta; a rota antiga passa pelo

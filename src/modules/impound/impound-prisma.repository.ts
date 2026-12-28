@@ -1,6 +1,7 @@
 import { Prisma, type PrismaClient, type ProcessLegalRestriction as DbLegalRestriction, type ProcessOperationalProfile as DbOperationalProfile } from "@prisma/client";
 
 import { randomUUID } from "node:crypto";
+import { resolveYardVehicleInspectionType } from "../checklists/yard-checklist.types.js";
 import {
   assertReceptionDocumentScope,
   nextReceptionDocumentConfirmation,
@@ -14,9 +15,11 @@ import { CUSTODY_DOCUMENT_ENTITY_TYPE } from "../attachments/attachment.types.js
 import { RECEPTION_DOCUMENT_TYPES } from "./reception-documents.rules.js";
 
 import { endOfBusinessDay } from "../../config/business-time.js";
+import type { ActiveAuctionLot } from "./impound.types.js";
 import { setTenantRlsContext, withTenantRls } from "../../database/rls.js";
 import { canAccessRequiredYard, resolveActorAccessScope, resolveEffectiveActorAccessScope, type EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
 import { resolveCanonicalUserAccessScopes } from "../core-saas/repositories/user-access-scope.repository.js";
+import { enqueueAuctionLotRestrictionNotice } from "../auction/auction-lot-restriction-outbox.js";
 import { nextM01CalendarDay } from "../legacy-import/contracts/m01-load-contract.js";
 import { resolveLegacyWallClock } from "../legacy-import/legacy-wall-clock.js";
 import { buildChargeEventPayload, chargeEventType, type ChargeRepository } from "../charging/charge.repository.js";
@@ -123,6 +126,9 @@ import {
   type ServiceOrderLinkOptionsInput,
   type ServiceOrderLinkOptionsPage,
   type ServiceOrderLinkResult,
+  receptionPendingReason,
+  RECEPTION_PENDING_ACTION,
+  type RecordReceptionPendingInput,
   type ImpoundRepository,
   type InspectionPhotoReplayFacts,
   type SpotAccessScope,
@@ -162,6 +168,7 @@ import type {
   EntryChargeDraft,
   EntryPricingContext,
   ImpoundProcess,
+  ReceptionPending,
   ImpoundHold,
   HoldProcessInput,
   ReleaseHoldInput,
@@ -627,11 +634,12 @@ export class PrismaImpoundRepository implements ImpoundRepository {
       const delivery = deliveryById.get(process.id);
       const releasedAt = releasedAtById.get(process.id);
       const exit = exitSummariesById.get(process.id);
+      const auctionLot = activeAuctionById.get(process.id);
       return {
         ...process,
         entryCount: process.identityId === undefined ? 1 : entryCountByIdentity.get(process.identityId) ?? 1,
         vehicleTypeName: process.vehicleTypeId ? typeNamesById.get(process.vehicleTypeId) ?? null : null,
-        activeAuctionEvent: activeAuctionById.get(process.id) ?? null,
+        activeAuctionEvent: auctionLot ? { id: auctionLot.id, name: auctionLot.name } : null,
         ...(delivery !== undefined ? { delivery } : {}),
         ...(releasedAt !== undefined ? { releasedAt } : {}),
         ...(exit !== undefined ? { exit, termIssued: exit.termIssued } : {}),
@@ -745,14 +753,24 @@ export class PrismaImpoundRepository implements ImpoundRepository {
     return groups.map((group) => ({ vehicleTypeId: group.vehicle_type_id, name: group.vehicle_type_id ? nameById.get(group.vehicle_type_id) ?? null : null, count: group._count._all }));
   }
 
-  private async activeAuctionEvents(tenantId: string, processIds: readonly string[]): Promise<Map<string, { id: string; name: string }>> {
-    const map = new Map<string, { id: string; name: string }>();
+  async findActiveAuctionLot(tenantId: string, processId: string): Promise<ActiveAuctionLot | null> {
+    return (await this.activeAuctionEvents(tenantId, [processId])).get(processId) ?? null;
+  }
+
+  private async activeAuctionEvents(tenantId: string, processIds: readonly string[]): Promise<Map<string, ActiveAuctionLot>> {
+    const map = new Map<string, ActiveAuctionLot>();
     if (processIds.length === 0) return map;
     const lots = await this.client.auctionLot.findMany({
-      where: { tenant_id: tenantId, process_id: { in: [...processIds] }, status: "PLANNED", withdrawn_at: null },
-      select: { process_id: true, event: { select: { id: true, name: true } } },
+      where: {
+        tenant_id: tenantId,
+        process_id: { in: [...processIds] },
+        status: "PLANNED",
+        withdrawn_at: null,
+        event: { tenant_id: tenantId, status: { not: "CANCELLED" } },
+      },
+      select: { id: true, process_id: true, event: { select: { id: true, name: true } } },
     });
-    for (const lot of lots) map.set(lot.process_id, { id: lot.event.id, name: lot.event.name });
+    for (const lot of lots) map.set(lot.process_id, { id: lot.event.id, name: lot.event.name, lotId: lot.id });
     return map;
   }
 
@@ -829,7 +847,7 @@ export class PrismaImpoundRepository implements ImpoundRepository {
   ): Promise<readonly string[]> {
     const candidates = await this.client.impoundProcess.findMany({
       where,
-      select: { id: true, profile_id: true },
+      select: { id: true, profile_id: true, vehicle_type: { select: { name: true, category: true } } },
     });
     if (candidates.length === 0) return [];
 
@@ -860,7 +878,7 @@ export class PrismaImpoundRepository implements ImpoundRepository {
           select: { entity_id: true, metadata: true },
         });
     const requiredByProfile = new Map(
-      profiles.map((profile) => [profile.id, resolveRequiredPhotoSets(normalizeRequiredSets(profile.required_photo_sets))]),
+      profiles.map((profile) => [profile.id, normalizeRequiredSets(profile.required_photo_sets)]),
     );
     const storedByInspection = new Map<string, Set<string>>();
     for (const attachment of attachments) {
@@ -873,7 +891,7 @@ export class PrismaImpoundRepository implements ImpoundRepository {
       .filter((process) => {
         const inspection = inspectionByProcess.get(process.id);
         if (!inspection) return true;
-        const required = requiredByProfile.get(process.profile_id) ?? resolveRequiredPhotoSets(null);
+        const required = resolveRequiredPhotoSets(requiredByProfile.get(process.profile_id), process.vehicle_type ? resolveYardVehicleInspectionType(process.vehicle_type) : undefined);
         const stored = storedByInspection.get(inspection.id) ?? new Set<string>();
         return required.some((position) => !stored.has(position));
       })
@@ -943,6 +961,38 @@ export class PrismaImpoundRepository implements ImpoundRepository {
       await this.recordReceptionDocumentAudit(input, next);
     }
     return receptionDocumentsView(next, next.present);
+  }
+
+  async recordReceptionPending(input: RecordReceptionPendingInput): Promise<void> {
+    const process = await this.findProcessByIdForUpdate(input.tenantId, input.processId);
+    const reason = receptionPendingReason(process, input);
+    await this.client.auditLog.create({
+      data: {
+        tenant_id: input.tenantId,
+        actor_user_id: input.actorId,
+        action: RECEPTION_PENDING_ACTION,
+        entity: "impound_process",
+        entity_id: input.processId,
+        metadata: { reason },
+        created_at: new Date(),
+      },
+    });
+  }
+
+  async listLatestReceptionPending(tenantId: string, processIds: readonly string[]): Promise<ReadonlyMap<string, ReceptionPending>> {
+    if (processIds.length === 0) return new Map();
+    const rows = await this.client.$queryRaw<Array<ReceptionPending & { processId: string }>>`
+      SELECT DISTINCT ON (audit.entity_id)
+             audit.entity_id AS "processId", audit.metadata->>'reason' AS reason,
+             actor.name AS "actorName", audit.created_at AS "recordedAt"
+      FROM audit_logs audit
+      LEFT JOIN users actor ON actor.tenant_id = audit.tenant_id AND actor.id = audit.actor_user_id
+      WHERE audit.tenant_id = ${tenantId}::uuid
+        AND audit.entity = 'impound_process' AND audit.action = ${RECEPTION_PENDING_ACTION}
+        AND audit.entity_id IN (${Prisma.join(processIds)})
+      ORDER BY audit.entity_id, audit.created_at DESC, audit.id DESC
+    `;
+    return new Map(rows.map(({ processId, ...pending }) => [processId, pending]));
   }
 
   async recordReceptionDocumentAudit(input: ReceptionDocumentScope, confirmation: ReceptionDocumentConfirmation): Promise<void> {
@@ -1041,6 +1091,9 @@ export class PrismaImpoundRepository implements ImpoundRepository {
       action: "impound.legal_restriction.created", entity: "process_legal_restriction", entity_id: row.id,
       metadata: { type: input.type, origin: input.origin },
     } });
+    await enqueueAuctionLotRestrictionNotice(this.client, {
+      tenantId: input.tenantId, processId: input.processId, restrictionId: row.id, type: input.type,
+    });
     return mapLegalRestriction(row);
   }
 
@@ -1086,6 +1139,11 @@ export class PrismaImpoundRepository implements ImpoundRepository {
       entity: "process_legal_restriction", entity_id: row.id,
       metadata: { type: row.type, origin: row.origin, closed: input.validTo !== undefined },
     } });
+    if (input.validTo !== undefined && row.type === "BLOCK") {
+      await enqueueAuctionLotRestrictionNotice(this.client, {
+        tenantId: input.tenantId, processId: input.processId, restrictionId: row.id, type: row.type, phase: "ended",
+      });
+    }
     return mapLegalRestriction(row);
   }
 
@@ -1264,9 +1322,9 @@ export class PrismaImpoundRepository implements ImpoundRepository {
     if (!locked) {
       throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "not_found", "Custody process was not found.");
     }
-    // Anti-corrida REAL: sob FOR UPDATE, o estado tem de ser AINDA o esperado. Se outra tx já transicionou o
-    // processo, o status mudou → 409 concurrent_custody_append (a @@unique(tenant,process,seq) é o backstop).
-    if (locked.status !== input.expectedFrom) {
+    // O vínculo de OS altera a cadeia sem mudar o status. No recebimento, valide a versão sob a mesma trava.
+    const versionChanged = input.expectedCustodySeq !== undefined && locked.custody_seq_head !== input.expectedCustodySeq;
+    if (locked.status !== input.expectedFrom || versionChanged) {
       throw new ImpoundError(409, "IMPOUND_CONFLICT", "concurrent_custody_append", "The custody process changed concurrently; retry.");
     }
     await assertPhysicalExitAllowedTx(this.client, { tenantId: input.tenantId, processId: input.processId, from: { status: locked.status as ImpoundStatus, yardId: locked.yard_id }, to: { status: input.to } }, this.transfers); // renajud transition prisma
@@ -2041,8 +2099,8 @@ export class PrismaImpoundRepository implements ImpoundRepository {
     const vehicleTypeIds = [...new Set(own.flatMap((process) => (process.vehicleTypeId ? [process.vehicleTypeId] : [])))];
     const vehicleTypes = vehicleTypeIds.length === 0
       ? []
-      : await this.client.vehicleType.findMany({ where: { tenant_id: tenantId, id: { in: vehicleTypeIds } }, select: { id: true, name: true } });
-    const vehicleTypeName = new Map(vehicleTypes.map((row) => [row.id, row.name] as const));
+      : await this.client.vehicleType.findMany({ where: { tenant_id: tenantId, id: { in: vehicleTypeIds } }, select: { id: true, name: true, category: true } });
+    const vehicleTypeName = new Map(vehicleTypes.map((row) => [row.id, row] as const));
     return own.map((process) => {
       const inspection = inspectionByProcess.get(process.id);
       const yard = process.yardId ? yardName.get(process.yardId) : undefined;
@@ -2054,13 +2112,13 @@ export class PrismaImpoundRepository implements ImpoundRepository {
         profileRequiredSets: requiredByProfile.get(process.profileId) ?? null,
         hasRemovalDocument: withRemovalDocument.has(process.id),
         ...(yard !== undefined ? { yardName: yard } : {}),
-        ...(type !== undefined ? { vehicleTypeName: type } : {}),
+        ...(type !== undefined ? { vehicleTypeName: type.name, vehicleInspectionType: resolveYardVehicleInspectionType(type) } : {}),
       };
     });
   }
 
   async getIntakeState(tenantId: string, processId: string): Promise<IntakeState | undefined> {
-    const process = await this.client.impoundProcess.findFirst({ where: { tenant_id: tenantId, id: processId }, select: { profile_id: true } });
+    const process = await this.client.impoundProcess.findFirst({ where: { tenant_id: tenantId, id: processId }, select: { profile_id: true, vehicle_type: { select: { name: true, category: true } } } });
     if (!process) return undefined;
     const inspection = await this.findInspectionByProcess(tenantId, processId);
     const storedSets = inspection
@@ -2072,7 +2130,7 @@ export class PrismaImpoundRepository implements ImpoundRepository {
       where: { tenant_id: tenantId, id: process.profile_id },
       select: { required_photo_sets: true },
     });
-    return { inspection, storedSets, profileRequiredSets: normalizeRequiredSets(profile?.required_photo_sets) };
+    return { inspection, storedSets, profileRequiredSets: normalizeRequiredSets(profile?.required_photo_sets), vehicleInspectionType: process.vehicle_type ? resolveYardVehicleInspectionType(process.vehicle_type) : undefined };
   }
 
   // ── PR-06: ocupação ATÔMICA (I1 real, cross-módulo) — ordem de lock yard_spot → process (anti-deadlock) ────
@@ -3194,6 +3252,16 @@ export class RlsPrismaImpoundRepository implements ImpoundRepository {
     return withTenantRls(this.prismaClient, input.tenantId,
       (tx) => new PrismaImpoundRepository(tx).confirmReceptionDocuments(input));
   }
+  recordReceptionPending(input: RecordReceptionPendingInput): Promise<void> {
+    return withTenantRls(this.prismaClient, input.tenantId,
+      (tx) => new PrismaImpoundRepository(tx).recordReceptionPending(input));
+  }
+
+  listLatestReceptionPending(tenantId: string, processIds: readonly string[]): Promise<ReadonlyMap<string, ReceptionPending>> {
+    return withTenantRls(this.prismaClient, tenantId,
+      (tx) => new PrismaImpoundRepository(tx).listLatestReceptionPending(tenantId, processIds));
+  }
+
   private get client(): PrismaClient { return this.prismaClient; }
 
   findProcessByOpenAction(tenantId: string, openActionId: string): Promise<ImpoundProcess & { readonly openRequestHash: string } | undefined> {
@@ -3206,6 +3274,10 @@ export class RlsPrismaImpoundRepository implements ImpoundRepository {
 
   createProcess(input: CreateImpoundProcessInput): Promise<ImpoundProcess> {
     return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaImpoundRepository(tx).createProcess(input));
+  }
+
+  findActiveAuctionLot(tenantId: string, processId: string): Promise<ActiveAuctionLot | null> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaImpoundRepository(tx).findActiveAuctionLot(tenantId, processId));
   }
 
   listProcesses(input: ListImpoundProcessInput): Promise<ListImpoundProcessResult> {

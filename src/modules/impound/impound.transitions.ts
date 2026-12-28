@@ -55,6 +55,9 @@ export const IMPOUND_TRANSITIONS: Readonly<Record<ImpoundStatus, readonly Impoun
 export type TransitionInputs = {
   readonly reason?: string;
   readonly inspectionComplete?: boolean;
+  readonly receptionDocumentsConfirmed?: boolean;
+  readonly receptionActorId?: string;
+  readonly receptionDeliveredBy?: string;
   readonly entryCompositionRequired?: boolean;
   readonly entryCompositionResolved?: boolean;
   // Ω5P PR-10a (I5) — insumos SINTÉTICOS das guardas de liberação (mesmo padrão do inspectionComplete/F2). O
@@ -277,6 +280,27 @@ function guardReceptionInspection(_process: ImpoundProcess, input: TransitionInp
       "IMPOUND_GUARD_FAILED",
       "entry_composition_missing",
       "Entry charges or a justified exemption must be registered before active custody.",
+    );
+  }
+}
+
+// FP-7 — exige a conferência registrada. Documentos faltantes permanecem informativos.
+function guardReception(process: ImpoundProcess, input: TransitionInputs): void {
+  guardReceptionInspection(process, input);
+  if (input.receptionDocumentsConfirmed !== true) {
+    throw new ImpoundError(
+      409,
+      "IMPOUND_GUARD_FAILED",
+      "reception_documents_unconfirmed",
+      "Confirme a conferência de documentos antes de receber o veículo.",
+    );
+  }
+  if (input.receptionDeliveredBy !== undefined && input.receptionDeliveredBy === input.receptionActorId) {
+    throw new ImpoundError(
+      409,
+      "IMPOUND_GUARD_FAILED",
+      "reception_deliverer_cannot_receive",
+      "Quem concluiu a entrega não pode receber o mesmo veículo.",
     );
   }
 }
@@ -632,7 +656,7 @@ function guardAuctionReclaim(_process: ImpoundProcess, inputs: TransitionInputs)
 // Ω5P PR-10a SOMA (aditivo puro; IMPOUND_TRANSITIONS INTACTA) as 2 arestas do caminho padrão de liberação (I5).
 const GUARDS: Readonly<Record<string, GuardSpec>> = {
   [edgeKey("IN_REMOVAL", "RECEPTION")]: { kind: "enabled", setEnteredAt: true },
-  [edgeKey("RECEPTION", "ACTIVE_CUSTODY")]: { kind: "enabled", guard: guardReceptionInspection },
+  [edgeKey("RECEPTION", "ACTIVE_CUSTODY")]: { kind: "enabled", guard: guardReception },
   [edgeKey("ACTIVE_CUSTODY", "JUDICIAL_HOLD")]: { kind: "enabled", guard: guardReasonRequired },
   [edgeKey("JUDICIAL_HOLD", "ACTIVE_CUSTODY")]: { kind: "enabled", guard: guardReasonRequired },
   // Salto A: freeze T_stop na abertura da liberação (RELEASE_IN_PROGRESS não tem aresta de volta ⇒ total estável).

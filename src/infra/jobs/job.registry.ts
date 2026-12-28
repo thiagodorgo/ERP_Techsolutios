@@ -1,5 +1,15 @@
 import type { JobEnvelope, JobName, JobPayload } from "./job.types.js";
 import {
+  createNationalNfseCancelJobHandler,
+  NATIONAL_NFSE_CANCEL_JOB_NAME,
+  type NationalNfseCancelPorts,
+} from "../../modules/fiscal/national-nfse-cancel.job.js";
+import {
+  createNationalNfseDispatchJobHandler,
+  NATIONAL_NFSE_DISPATCH_JOB_NAME,
+  type NationalNfseDispatchPorts,
+} from "../../modules/fiscal/national-nfse-dispatch.job.js";
+import {
   createNationalNfseRefreshJobHandler,
   NATIONAL_NFSE_REFRESH_JOB_NAME,
   type NationalNfseRefreshPorts,
@@ -23,6 +33,7 @@ import { createChargingAccrueDailyJobHandler } from "../../modules/charging/char
 import { createImpoundNotifyDueJobHandler } from "../../modules/impound/impound.notifications.jobs.js";
 import { createCommissionsReconcileJobHandler } from "../../modules/commissions/commission.jobs.js";
 import { createAuctionLotDispatchPrepareJobHandler, createAuctionLotDispatchSendJobHandler } from "../../modules/auction/auction-lot-send.job.js";
+import { AUCTION_LOT_OUTBOX_JOB, createAuctionLotOutboxScanJobHandler } from "../../modules/auction/auction-lot-outbox.job.js";
 
 export type JobHandler<TPayload extends JobPayload = JobPayload> = (
   payload: TPayload,
@@ -52,7 +63,11 @@ export function resetDefaultJobRegistryForTests(): void {
   defaultRegistry = undefined;
 }
 
-export function createDefaultJobRegistry(nationalNfseRefresh?: NationalNfseRefreshPorts): JobRegistry {
+export function createDefaultJobRegistry(
+  nationalNfseRefresh?: NationalNfseRefreshPorts,
+  nationalNfseDispatch?: NationalNfseDispatchPorts,
+  nationalNfseCancel?: NationalNfseCancelPorts,
+): JobRegistry {
   const registry = new JobRegistry();
 
   registry.register("aws-cur.import-cost-file", createAwsCurImportCostFileJobHandler());
@@ -95,10 +110,18 @@ export function createDefaultJobRegistry(nationalNfseRefresh?: NationalNfseRefre
   registry.register("impound.notify-due", createImpoundNotifyDueJobHandler());
   registry.register("auction.lot-dispatch.prepare", createAuctionLotDispatchPrepareJobHandler());
   registry.register("auction.lot-dispatch.send", createAuctionLotDispatchSendJobHandler());
+  registry.register(AUCTION_LOT_OUTBOX_JOB, createAuctionLotOutboxScanJobHandler());
   registry.register("commissions.reconcile", createCommissionsReconcileJobHandler());
   if (nationalNfseRefresh) {
     const refresh = createNationalNfseRefreshJobHandler(nationalNfseRefresh);
     registry.register(NATIONAL_NFSE_REFRESH_JOB_NAME, async () => { await refresh(); });
+  }
+  if (nationalNfseDispatch) {
+    registry.register(NATIONAL_NFSE_DISPATCH_JOB_NAME, createNationalNfseDispatchJobHandler(nationalNfseDispatch));
+  }
+  if (nationalNfseCancel) {
+    const cancel = createNationalNfseCancelJobHandler(nationalNfseCancel);
+    registry.register(NATIONAL_NFSE_CANCEL_JOB_NAME, async () => { await cancel(); });
   }
 
   return registry;

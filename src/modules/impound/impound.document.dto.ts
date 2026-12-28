@@ -9,6 +9,7 @@ import type {
 // payload é o retrato congelado do ato (servido só a impound:read). document_type sai com rótulo PT-BR (linguagem
 // de UI — AGENTS.md §B3): o termo técnico em inglês nunca aparece na tela.
 export const DOCUMENT_TYPE_LABELS: Record<ImpoundDocumentType, string> = {
+  TRANSPORT_AUTHORIZATION: "Autorização de Transporte",
   RELEASE_RECEIPT: "Termo de liberação",
   AUCTION_COMMITMENT_TERM: "Termo de compromisso do arrematante",
   REPAIR_PRESENTATION_TERM: "Termo de reapresentação após reparo",
@@ -56,8 +57,22 @@ export function toImpoundDocumentVersionsDto(latest: ImpoundProcessDocument | nu
 
 function toListItem(document: ImpoundProcessDocument, money: DocumentMoneyVisibility) {
   const dto = toImpoundDocumentDto(document, money);
-  // Conteúdo de vistoria é restrito ao acesso individual autorizado, nunca à listagem.
-  if (document.documentType === "ENTRY_INSPECTION_TERM" || document.documentType === "EXIT_INSPECTION_TERM") return { ...dto, payload: null };
+  if (document.documentType === "TRANSPORT_AUTHORIZATION") {
+    // O seletor de reimpressão é documentId. O id da linha de versão fica restrito ao fluxo imprimível.
+    return {
+      documentId: dto.documentId,
+      processId: dto.processId,
+      documentType: dto.documentType,
+      documentTypeLabel: dto.documentTypeLabel,
+      title: dto.title,
+      version: dto.version,
+      issuedAt: dto.issuedAt,
+      payload: null,
+    };
+  }
+  if (document.documentType === "ENTRY_INSPECTION_TERM" || document.documentType === "EXIT_INSPECTION_TERM") {
+    return { ...dto, payload: null };
+  }
   // B-LEG-M06-06 (E-03) — coleção mista: o compromisso sem as duas chaves sai só com metadados seguros
   // (id/tipo/título/versão/data), mesmo contrato da vistoria; os outros fluxos preservam a própria política.
   if (document.documentType === "AUCTION_COMMITMENT_TERM" && !money.commitmentTermRead) return { ...dto, payload: null }; // compromisso:METADADOS-SEGUROS
@@ -86,6 +101,7 @@ export function toIssuedDocumentPrintDto(result: IssuedDocumentPrint, money: Doc
   return {
     document: toImpoundDocumentDto(result.document, money),
     print: toProcessDocumentPrintDto(result.print),
+    ...(result.qrCode !== undefined ? { qrCode: result.qrCode } : {}),
   };
 }
 

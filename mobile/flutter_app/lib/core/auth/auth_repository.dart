@@ -80,6 +80,7 @@ abstract class AuthRepository {
   /// Limpa só o aparelho (sessão e bootstrap). Quem revoga é o notifier.
   Future<void> logout();
   Future<AuthSession?> restoreSession();
+  Future<AuthSession> readPersonalDataStatus(AuthSession session);
   AuthSession? currentSession();
   Future<void> clearSession();
 
@@ -367,6 +368,10 @@ class LocalDevAuthRepository implements AuthRepository {
   }
 
   @override
+  Future<AuthSession> readPersonalDataStatus(AuthSession session) async =>
+      session;
+
+  @override
   AuthSession? currentSession() => _current;
 
   @override
@@ -485,6 +490,21 @@ ApiError mapLoginError(DioException e) {
         : SecondFactorEnrollmentRequiredError(challenge);
   }
 
+  if (status == 403 && error is Map && error['reason'] == 'tenant_suspended') {
+    return const ApiServerError(
+      statusCode: 403,
+      safeMessage:
+          'O acesso da sua organização está suspenso. Fale com o administrador da sua organização.',
+    );
+  }
+
+  if (status == 403 && error is Map && error['reason'] == 'user_inactive') {
+    return const ApiServerError(
+      statusCode: 403,
+      safeMessage:
+          'Seu acesso está desativado. Fale com o administrador da sua organização.',
+    );
+  }
   if (status == 409 && errorCode == 'TENANT_SELECTION_REQUIRED') {
     final tenants = _tenantChoicesFrom(error);
     // dart format off
@@ -622,6 +642,7 @@ class DioAuthRepository implements AuthRepository {
         // Ausente conta como sessão inteira. Nunca no `_sessionFromJson`, que o
         // `refresh()` também usa: o refresh mantém a sessão que renova.
         mustChangePassword: _loginBody(json)['must_change_password'] == true,
+        personalData: parsed.personalData,
         // dart format off
         sessionNonce: const Uuid().v4(), // cada login é uma sessão nova (remoto)
         // dart format on
@@ -656,6 +677,7 @@ class DioAuthRepository implements AuthRepository {
         tokens: parsed.tokens,
         user: parsed.user,
         sessionNonce: const Uuid().v4(),
+        personalData: parsed.personalData,
       );
       _current = session;
       await _storage.saveSession(session);
@@ -773,17 +795,23 @@ class DioAuthRepository implements AuthRepository {
         throw _refreshFailure(e);
       }
     }
+    final AuthTokens tokens;
     try {
-      final tokens = _refreshedTokens(received.data);
-      // dart format off
-      final session = AuthSession(tokens: tokens, user: stored.user, sessionNonce: stored.sessionNonce); // o refresh mantém a sessão que renova
-      // dart format on
-      return session;
+      tokens = _refreshedTokens(received.data);
     } catch (_) {
       // dart format off
       throw const SessionRenewalLocalError(); // 200 ilegível: falha local
       // dart format on
     }
+    final session = AuthSession(
+      tokens: tokens,
+      user: stored.user,
+      sessionNonce: stored.sessionNonce,
+      personalData: stored.personalData,
+    );
+    return session.personalData == null
+        ? session
+        : readPersonalDataStatus(session);
   }
 
   @override
@@ -889,6 +917,7 @@ class DioAuthRepository implements AuthRepository {
         scope: 'tenant',
       ),
       mustChangePassword: body['must_change_password'] == true,
+      personalData: PersonalDataStatus.fromJson(body['personalData']),
       // dart format off
       sessionNonce: const Uuid().v4(), // cada troca é uma sessão nova
       // dart format on
@@ -978,6 +1007,43 @@ class DioAuthRepository implements AuthRepository {
   }
 
   @override
+  Future<AuthSession> readPersonalDataStatus(AuthSession session) async {
+    if (session.mustChangePassword) return session;
+    try {
+      final response = await _client.get<Object?>(
+        '/api/v1/me',
+        options: Options(
+          headers: {'Authorization': 'Bearer ${session.tokens.accessToken}'},
+        ),
+      );
+      final envelope = response.data;
+      final data = envelope is Map ? envelope['data'] : null;
+      if (data is! Map || !data.containsKey('personalData')) return session;
+      final raw = data['personalData'];
+      final status = PersonalDataStatus.fromJson(raw);
+      return raw == null || status != null
+          ? session.withPersonalData(status)
+          : session;
+    } on DioException catch (error) {
+      if (!isPersonalDataRestriction(
+        error.response?.statusCode,
+        error.response?.data,
+      )) {
+        return session;
+      }
+      // O servidor veda GET /me à sessão restrita. O 403 confirma o
+      // bloqueio, e os detalhes já recebidos seguem disponíveis à tela.
+      return session.withPersonalData(
+        PersonalDataStatus(
+          missingFields: session.personalData?.missingFields ?? const [],
+          deadline: session.personalData?.deadline,
+          blocked: true,
+        ),
+      );
+    }
+  }
+
+  @override
   AuthSession? currentSession() => _current;
 
   @override
@@ -1013,6 +1079,7 @@ class DioAuthRepository implements AuthRepository {
     final expiresAt = DateTime.now().toUtc().add(Duration(seconds: expiresIn));
 
     return AuthSession(
+      personalData: PersonalDataStatus.fromJson(body['personalData']),
       tokens: AuthTokens(
         accessToken:
             (tokenJson['accessToken'] ?? tokenJson['access_token']) as String,

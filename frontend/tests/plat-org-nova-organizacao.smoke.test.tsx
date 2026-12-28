@@ -111,6 +111,12 @@ test("FT8 Alterar fica desligado durante o envio e não troca o passo corrente",
       assert.ok(next);
       await React.act(async () => (propsOf(next).onClick as () => void)());
     }
+    const adminFields = elements(container, (element) => element.localName === "input" && propsOf(element).className === "ui-input");
+    assert.equal(adminFields.length, 2);
+    await React.act(async () => {
+      (propsOf(adminFields[0]!).onChange as (event: { currentTarget: { value: string } }) => void)({ currentTarget: { value: "Administrador Teste" } });
+      (propsOf(adminFields[1]!).onChange as (event: { currentTarget: { value: string } }) => void)({ currentTarget: { value: "admin@example.invalid" } });
+    });
     const create = elements(container, (element) => element.localName === "button" && text(element) === "Criar organização")[0];
     assert.ok(create);
     await React.act(async () => (propsOf(create).onClick as () => void)());
