@@ -232,6 +232,7 @@ async function readErrorEnvelope(response: Response): Promise<{
 
 type RequestOptions = {
   method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
+  expectedStatus?: number;
   body?: unknown;
   token?: string;
   tenantId?: string;
@@ -258,6 +259,7 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
 
   if (!response.ok) throw await buildApiError(response, call);
 
+  if (options.expectedStatus !== undefined && response.status !== options.expectedStatus) throw new ApiError(502, "Resposta inesperada do servidor.", undefined, "unexpected_status");
   if (response.status === 204) return undefined as T;
   return response.json() as Promise<T>;
 }

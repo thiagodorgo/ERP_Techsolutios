@@ -6,7 +6,7 @@ import { Alert, Button, Select, Skeleton } from "../../../../../components/ui";
 import { fetchBranchLogoObjectUrl } from "../../../../registry/branches/branches.service";
 import { decodeImageInBrowser, useDecodedLogo, type IssuingLogoState } from "../../../../registry/branches/useIssuingBranch";
 import { EXIT_DOCUMENT_LABELS, isVersionedExitDocument } from "../../exit-documents.adapter";
-import { ExitDocumentError, issueAndPrintExitDocument, registerPrint } from "../../exit-documents.service";
+import { ExitDocumentError, issueAndPrintExitDocument } from "../../exit-documents.service";
 import type { ExitDocumentIssue, ExitDocumentPayload, ExitDocumentPrintRecord, ExitDocumentType, ExitDocumentsApiContext } from "../../exit-documents.types";
 import { formatDateTime } from "../../processes.adapter";
 import { useExitDocumentLoad } from "../../useExitDocuments";
@@ -121,14 +121,10 @@ export function ExitDocumentPrint({
     setRegistering(true);
     let record: ExitDocumentPrintRecord;
     try {
-      if (isVersionedExitDocument(documentType)) {
-        const issued = await issueAndPrintExitDocument(context, processId, documentType, reissue ? undefined : current?.documentId);
-        setReturned((list) => [issued.issue, ...list.filter((issue) => issue.documentId !== issued.issue.documentId)]);
-        setSelectedId(issued.issue.documentId);
-        record = issued.record;
-      } else {
-        record = await registerPrint(context, processId, documentType);
-      }
+      const issued = await issueAndPrintExitDocument(context, processId, documentType, reissue ? undefined : current?.documentId);
+      setReturned((list) => [issued.issue, ...list.filter((issue) => issue.documentId !== issued.issue.documentId)]);
+      setSelectedId(issued.issue.documentId);
+      record = issued.record;
     } catch (error) {
       setRegistering(false);
       setRegisterError(error instanceof ExitDocumentError ? error.message : "Não foi possível registrar a impressão. Tente de novo.");

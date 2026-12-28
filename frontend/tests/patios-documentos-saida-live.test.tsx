@@ -141,6 +141,8 @@ type Server = {
   issue?: (Reply | "network-saved")[];
   /** Linha que o servidor devolve ao reimprimir, quando a linhagem ganhou versão depois da leitura da tela. */
   reprint?: Record<string, unknown>;
+  invalidIssue?: boolean;
+  issueStatus?: number;
 };
 let networkGate: Promise<void> | null = null;
 function holdNetwork(): () => void {
@@ -219,8 +221,8 @@ function installFetch(server: Server) {
         server.issued = [...(server.issued ?? []), document];
       }
       if (reply === "network-saved") throw new TypeError("rede caiu");
-      const slug = issueMatch[1] === "DRIVER_TERM" ? "driver-term" : "repair-shop-term";
-      return json(201, { data: { document, print: record(slug) } });
+      const slug = issueMatch[1] === "DRIVER_TERM" ? "driver-term" : issueMatch[1] === "TRANSPORT_AUTHORIZATION" ? "transport-authorization" : "repair-shop-term";
+      return json(server.issueStatus ?? 201, { data: { document: server.invalidIssue ? { ...document, payload: null } : document, print: record(slug) } });
     }
     const printMatch = /^\/impound-processes\/[^/]+\/exit-documents\/([a-z-]+)\/prints$/.exec(path);
     if (method === "POST" && printMatch) {
@@ -266,18 +268,18 @@ async function openPanel(view: { container: MiniDomNode }) {
   await press(buttonByText(view.container, "Abrir documentos"), "Abrir documentos");
 }
 
-const PRINT_PATH = `POST ${BASE}/transport-authorization/prints`;
+const PRINT_PATH = `POST ${DOCUMENTS}/TRANSPORT_AUTHORIZATION/issue-and-print`;
 
 // ================================================ T-F3 ================================================
 
 test("T-F3 impressão só depois do POST 201", async () => {
   for (const failure of [409, 422, "network"] as const) {
     decodeGate = null;
-    installFetch({ document: [200], print: [failure], list: [200] });
+    installFetch({ document: [200], print: [201], issue: [failure], list: [200] });
     const printed: unknown[] = [];
     const view = await mount(printView("TRANSPORT_AUTHORIZATION", (rec) => printed.push(rec)));
     await settle();
-    const button = byAria(view.container, "Imprimir autorização de transporte");
+    const button = byAria(view.container, "Emitir e imprimir autorização de transporte");
     assert.equal(isDisabled(button), false, `${failure}: pronto para imprimir`);
     await press(button, "Imprimir");
     assert.ok(timeline.includes(PRINT_PATH), `${failure}: tentou registrar`);
@@ -294,7 +296,7 @@ test("T-F3 impressão só depois do POST 201", async () => {
   const printed: unknown[] = [];
   const view = await mount(printView("TRANSPORT_AUTHORIZATION", (rec) => printed.push(rec)));
   await settle();
-  await press(byAria(view.container, "Imprimir autorização de transporte"), "Imprimir");
+  await press(byAria(view.container, "Emitir e imprimir autorização de transporte"), "Imprimir");
   const postAt = timeline.indexOf(PRINT_PATH);
   const printAt = timeline.indexOf("PRINT");
   assert.ok(postAt >= 0 && printAt > postAt, `o POST vem antes da impressão: ${timeline.join(" | ")}`);
@@ -314,8 +316,8 @@ test("T-F4 botão espera carga, pátio e logo decididos", async () => {
   const release = holdNetwork();
   const view = await mount(printView());
   await settle();
-  const label = "Imprimir autorização de transporte";
-  assert.equal(isDisabled(byAria(view.container, label)), true, "sem carga: desabilitado");
+  const label = "Emitir e imprimir autorização de transporte";
+  assert.equal(isDisabled(byAria(view.container, "Imprimir autorização de transporte")), true, "sem carga: desabilitado");
   assert.equal(sheets(view.container).length, 0, "sem carga: sem folha");
 
   // Carga chegou, logo ainda decodificando: segue desabilitado.
@@ -347,7 +349,7 @@ test("T-F4 botão espera carga, pátio e logo decididos", async () => {
   const quebrada = await mount(printView());
   await settle();
   assert.equal(sheets(quebrada.container).length, 0, "sem pátio: sem folha");
-  assert.equal(isDisabled(byAria(quebrada.container, label)), true, "sem pátio: desabilitado");
+  assert.equal(isDisabled(byAria(quebrada.container, "Imprimir autorização de transporte")), true, "sem pátio: desabilitado");
   assert.match(text(quebrada.container), /Não foi possível carregar o documento/);
   await quebrada.unmount();
 });
@@ -502,10 +504,10 @@ test("T-F7 tokens e texto de negócio", async () => {
   // Texto de negócio, sem termo técnico, na folha, nos estados e no painel.
   decodeGate = null;
   seed(["impound:read", "release:process"]);
-  installFetch({ document: [200], print: [409], list: [200], listItems: ITEMS });
+  installFetch({ document: [200], print: [201], issue: [409], list: [200], listItems: ITEMS });
   const folha = await mount(printView());
   await settle();
-  await press(byAria(folha.container, "Imprimir autorização de transporte"), "Imprimir");
+  await press(byAria(folha.container, "Emitir e imprimir autorização de transporte"), "Imprimir");
   assert.doesNotMatch(text(folha.container), TECH_TERMS, "folha e aviso sem termo técnico");
   await folha.unmount();
 
@@ -573,6 +575,7 @@ test("T-F8 painel no dossiê respeita permissão", async () => {
 // ================================================ B-LEG-M02-12 ================================================
 
 const TERMOS = [
+  ["TRANSPORT_AUTHORIZATION", "transport-authorization", "autorização de transporte"],
   ["DRIVER_TERM", "driver-term", "termo do condutor"],
   ["REPAIR_SHOP_TERM", "repair-shop-term", "termo da oficina"],
 ] as const;
@@ -752,4 +755,52 @@ test("T-JUNTA-03: retrato antigo sem campo conserva o logo da filial e retrato n
       }
     }
   }
+});
+
+
+test("T-12D-02 transporte seleciona emissão e imprime a versão retornada", async () => {
+  decodeGate = null;
+  const older = issuedDocument("TRANSPORT_AUTHORIZATION", "doc-antigo", "ANT1G00", "2026-12-10T15:00:00.000Z");
+  const newer = issuedDocument("TRANSPORT_AUTHORIZATION", "doc-novo", "NOV2A00", "2026-12-20T15:00:00.000Z");
+  const returned = issuedDocument("TRANSPORT_AUTHORIZATION", "doc-antigo", "RET1D00", "2026-12-21T15:00:00.000Z");
+  installFetch({ document: [200], print: [201], list: [200], issued: [older, newer], reprint: returned });
+  const view = await mount(printView());
+  await settle();
+  const [select] = all(view.container, (el) => el.localName === "select");
+  await act(async () => (propsOf(select).onChange as (event: unknown) => void)({ target: { value: "doc-antigo" } }));
+  await settle();
+  await press(byAria(view.container, "Imprimir autorização de transporte"), "Imprimir");
+  assert.deepEqual(issueBodies, [{ documentId: "doc-antigo" }]);
+  assert.match(printedSheets[0], /RET1D00/);
+  assert.equal(timeline.includes(`POST ${BASE}/transport-authorization/prints`), false);
+  await view.unmount();
+});
+
+test("T-12D-03 transporte recusa resposta ilegível ou identificador divergente", async () => {
+  decodeGate = null;
+  const existing = issuedDocument("TRANSPORT_AUTHORIZATION", "doc-1", "ANT1G00", "2026-12-10T15:00:00.000Z");
+  for (const extra of [{ invalidIssue: true }, { issueStatus: 200 }, { reprint: issuedDocument("TRANSPORT_AUTHORIZATION", "outro", "ERR1D00", "2026-12-20T15:00:00.000Z") }]) {
+    installFetch({ document: [200], print: [201], list: [200], issued: [existing], ...extra });
+    const view = await mount(printView());
+    await settle();
+    await press(byAria(view.container, "Imprimir autorização de transporte"), "Imprimir");
+    assert.deepEqual(issueBodies, [{ documentId: "doc-1" }]);
+    assert.equal(printedSheets.length, 0);
+    assert.equal(timeline.includes(`POST ${BASE}/transport-authorization/prints`), false);
+    await view.unmount();
+  }
+});
+
+
+test("T-12D-03 resposta perdida relê emissão de transporte antes de repetir", async () => {
+  decodeGate = null;
+  installFetch({ document: [200], print: [201], list: [200], issue: ["network-saved", 201] });
+  const view = await mount(printView());
+  await settle();
+  await press(byAria(view.container, "Emitir e imprimir autorização de transporte"), "Emitir");
+  assert.equal(printedSheets.length, 0);
+  await press(byAria(view.container, "Imprimir autorização de transporte"), "Imprimir");
+  assert.equal(typeof (issueBodies[1] as { documentId?: string }).documentId, "string");
+  assert.equal(timeline.includes(`POST ${BASE}/transport-authorization/prints`), false);
+  await view.unmount();
 });

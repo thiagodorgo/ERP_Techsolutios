@@ -7,7 +7,7 @@
 export type ExitDocumentType = "TRANSPORT_AUTHORIZATION" | "DRIVER_TERM" | "REPAIR_SHOP_TERM";
 
 /** Documentos que o servidor guarda ao emitir: a folha sai sempre do retrato guardado. */
-export type VersionedExitDocumentType = Exclude<ExitDocumentType, "TRANSPORT_AUTHORIZATION">;
+export type VersionedExitDocumentType = ExitDocumentType;
 
 /** Segmento da rota de cada documento. */
 export type ExitDocumentSlug = "transport-authorization" | "driver-term" | "repair-shop-term";

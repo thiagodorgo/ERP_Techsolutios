@@ -133,9 +133,9 @@ export function adaptPrintList(response: unknown): ExitDocumentPrintList | null 
   return { items, nextBefore };
 }
 
-/** Os termos que o servidor guarda ao emitir; a autorização de transporte ainda não tem retrato guardado. */
+/** Documentos de saída que o servidor guarda ao emitir. */
 export function isVersionedExitDocument(type: ExitDocumentType): type is VersionedExitDocumentType {
-  return type === "DRIVER_TERM" || type === "REPAIR_SHOP_TERM";
+  return type === "TRANSPORT_AUTHORIZATION" || type === "DRIVER_TERM" || type === "REPAIR_SHOP_TERM";
 }
 
 /** Um termo emitido: a folha sai do retrato guardado (`payload.documentFields`), nunca do cadastro de hoje. */

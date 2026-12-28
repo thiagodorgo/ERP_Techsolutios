@@ -117,6 +117,7 @@ export async function issueAndPrintExitDocument(
     const response = await apiRequest<unknown>(`${documentsPath(processId)}/${documentType}/issue-and-print`, {
       ...context,
       method: "POST",
+      expectedStatus: 201,
       body: documentId ? { documentId } : {},
     });
     const issued = adaptIssuedPrint(response, documentType);
