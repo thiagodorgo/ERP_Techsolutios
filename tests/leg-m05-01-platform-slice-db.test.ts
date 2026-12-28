@@ -1,9 +1,14 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
+import type { PrismaClient } from "@prisma/client";
 import { Client } from "pg";
 
 import { createPrismaClient } from "../src/database/pg-connection.js";
+import { withTenantRls } from "../src/database/rls.js";
+import { parsePlatformPayoutShareVersionCreateBody } from "../src/modules/platform/platform-payout-share.controller.js";
+import { createPlatformPayoutSharePrismaRepository } from "../src/modules/platform/platform-payout-share-prisma.repository.js";
+import { createPlatformPayoutShareVersion } from "../src/modules/platform/platform-payout-share.service.js";
 import { createEphemeralRole } from "./helpers/auth-identity-fixture.js";
 
 const rates = "platform_payout_share_rates";
@@ -152,5 +157,155 @@ test("T-18DB: catálogo final pelo nome e pela definição inteira", async () =>
     })));
   } finally {
     await db.end();
+  }
+});
+
+test("T-18R / T-20 (VERSION_CREATE): recibo, auditoria e DRAFT persistem ou revertem juntos", async (t) => {
+  const connectionString = process.env.DATABASE_URL;
+  assert.ok(connectionString, "DATABASE_URL obrigatória no backend-postgres");
+
+  const admin = createPrismaClient(connectionString);
+  try {
+    const role = await createEphemeralRole(admin, connectionString);
+    try {
+      const tenantId = randomUUID();
+      const actorUserId = randomUUID();
+      await admin.$executeRaw`
+        INSERT INTO tenants (id, name, slug) VALUES (${tenantId}::uuid, 'Fixture de criação comercial', ${tenantId})
+      `;
+      await admin.$executeRaw`
+        INSERT INTO users (id, tenant_id, name, email)
+        VALUES (${actorUserId}::uuid, ${tenantId}::uuid, 'Operador de teste', ${`${actorUserId}@example.test`})
+      `;
+
+      const repository = createPlatformPayoutSharePrismaRepository(role.client);
+      const context = { tenantId, actorUserId };
+      const body = parsePlatformPayoutShareVersionCreateBody({
+        rate_percent: "12.34", reason: "  Condição comercial inicial  ", client_action_id: "criar-versao",
+      });
+      const readState = () => withTenantRls(role.client, tenantId, async (tx) => ({
+        versions: await tx.platformPayoutShareRate.findMany({ where: { tenant_id: tenantId }, orderBy: { version: "asc" } }),
+        receipts: await tx.platformPayoutShareActionReceipt.findMany({
+          where: { tenant_id: tenantId }, orderBy: { client_action_id: "asc" },
+        }),
+        audits: await tx.auditLog.findMany({
+          where: { tenant_id: tenantId, entity: "platform_payout_share_rate" }, orderBy: { id: "asc" },
+        }),
+      }));
+
+      await t.test("T-18R: pedidos idênticos produzem um efeito; divergência preserva a criação", async () => {
+        const [created, replay] = await Promise.all([
+          createPlatformPayoutShareVersion(repository, context, body),
+          createPlatformPayoutShareVersion(repository, context, { ...body }),
+        ]);
+        assert.deepEqual(replay, created);
+        assert.deepEqual(created, {
+          status: 201,
+          data: {
+            id: created.data.id,
+            rate_percent: "12.340000",
+            status: "DRAFT",
+            version: 1,
+            effective_from: null,
+            contract_approved_at: null,
+            contract_approval_present: false,
+            updated_at: new Date(created.data.updated_at).toISOString(),
+          },
+        });
+
+        const persisted = await readState();
+        assert.equal(persisted.versions.length, 1);
+        assert.equal(persisted.receipts.length, 1);
+        assert.equal(persisted.audits.length, 1);
+        const [version] = persisted.versions;
+        assert.equal(version.id, created.data.id);
+        assert.equal(version.rate_percent.toFixed(6), "12.340000");
+        assert.equal(version.status, "DRAFT");
+        assert.equal(version.version, 1);
+        assert.equal(version.reason, "Condição comercial inicial");
+        assert.equal(version.created_by, actorUserId);
+        assert.equal(version.updated_by, actorUserId);
+        assert.equal(version.contract_approved_at, null);
+        assert.equal(version.contract_approved_by, null);
+        assert.equal(version.effective_from, null);
+        assert.equal(version.effective_to, null);
+        assert.equal(version.updated_at.toISOString(), created.data.updated_at);
+
+        const [savedReceipt] = persisted.receipts;
+        assert.equal(savedReceipt.tenant_id, tenantId);
+        assert.equal(savedReceipt.actor_user_id, actorUserId);
+        assert.equal(savedReceipt.action_kind, "VERSION_CREATE");
+        assert.equal(savedReceipt.client_action_id, body.client_action_id);
+        assert.match(savedReceipt.request_fingerprint, /^[a-f0-9]{64}$/);
+        assert.equal(savedReceipt.result_rate_id, version.id);
+        assert.equal(savedReceipt.result_version, 1);
+        assert.equal(savedReceipt.result_http_status, 201);
+        assert.deepEqual(savedReceipt.result_public_snapshot, created.data);
+
+        const [audit] = persisted.audits;
+        assert.equal(audit.tenant_id, tenantId);
+        assert.equal(audit.actor_user_id, actorUserId);
+        assert.equal(audit.action, "payout_share_rate.create");
+        assert.equal(audit.entity_id, version.id);
+        assert.deepEqual(audit.metadata, {
+          before: null,
+          after: { rate_percent: "12.340000", status: "DRAFT", version: 1 },
+          reason: "Condição comercial inicial",
+          outcome: "success",
+        });
+
+        await assert.rejects(
+          createPlatformPayoutShareVersion(repository, context, { ...body, reason: "Motivo divergente" }),
+          { statusCode: 409, reason: "client_action_conflict" },
+        );
+        assert.deepEqual(await readState(), persisted);
+      });
+
+      for (const failAt of ["before-audit", "after-receipt"] as const) {
+        await t.test(`T-20: rollback de DRAFT, auditoria e recibo (${failAt})`, async () => {
+          const baseline = await readState();
+          const writes: string[] = [];
+          const injectedError = new Error(`Falha injetada: ${failAt}`);
+          const failingClient = role.client.$extends({
+            query: {
+              platformPayoutShareRate: {
+                async create({ args, query }) {
+                  const version = await query(args);
+                  writes.push("version");
+                  return version;
+                },
+              },
+              auditLog: {
+                async create({ args, query }) {
+                  if (failAt === "before-audit") throw injectedError;
+                  const audit = await query(args);
+                  writes.push("audit");
+                  return audit;
+                },
+              },
+              platformPayoutShareActionReceipt: {
+                async create({ args, query }) {
+                  await query(args);
+                  writes.push("receipt");
+                  throw injectedError;
+                },
+              },
+            },
+          });
+          // A extensão preserva $transaction e os delegates usados pelo repositório.
+          const failingRepository = createPlatformPayoutSharePrismaRepository(failingClient as unknown as PrismaClient);
+          await assert.rejects(
+            createPlatformPayoutShareVersion(failingRepository, context, { ...body, client_action_id: failAt }),
+            (error) => error === injectedError,
+          );
+          assert.deepEqual(writes, failAt === "before-audit" ? ["version"] : ["version", "audit", "receipt"]);
+          assert.deepEqual(await readState(), baseline);
+        });
+      }
+    } finally {
+      await role.drop();
+    }
+  } finally {
+    await admin.$disconnect();
   }
 });
