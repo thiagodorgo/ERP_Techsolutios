@@ -266,6 +266,7 @@ function AccountsContent() {
       {creating ? <NovaContaModal onClose={() => setCreating(false)} onCreate={(payload) => createFinancialAccount(context, payload)} onCreated={(account) => changed(`Conta ${account.name} cadastrada.`)} /> : null}
       {editing ? (
         <NovaContaModal
+          key={editing.id}
           editing={editing}
           onClose={() => setEditing(null)}
           onUpdate={(patch) => updateFinancialAccount(context, editing.id, patch)}

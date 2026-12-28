@@ -332,7 +332,7 @@ function StatementContent({ accountId, accounts }: { readonly accountId: string 
           onClose={() => setCreating(false)}
         />
       ) : null}
-      {document ? <AccountStatementPrintPortal {...document} onDone={printed} /> : null}
+      {document ? <AccountStatementPrintPortal key={document.statement.account.id} {...document} onDone={printed} /> : null}
     </div>
   );
 }
