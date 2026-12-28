@@ -74,7 +74,7 @@ test("T-04b-08: diária e serviço usam o mesmo total e ordem na página, no CSV
     async listMonthlySeries() { return []; },
     async recordExport() {},
   }, { async listByUserForTenant() { return [{ scope_type: "YARD", yard_id: "y" }]; } });
-  const actor = { tenantId: "org", userId: "u" };
+  const actor = { tenantId: "org", userId: "u", roles: ["finance"] };
   for (const input of [
     { view: "monthly_dailies", competence: "2026-02" },
     { view: "services", from: "2026-01-01", to: "2026-01-31", service_catalog_id: "145f9842-a039-4b25-8715-f94501f2bb89" },
@@ -139,7 +139,7 @@ test("T-04b-07: o alcance efetivo do administrador antigo chega igual à lista, 
   };
   const scheduled: Promise<void>[] = [];
   const service = new BillingReportService(source, scopes, new ExportJobStore(), { schedule: (task) => { scheduled.push(task()); } }, 0);
-  const actor = { tenantId: "org", userId: "admin-antigo" };
+  const actor = { tenantId: "org", userId: "admin-antigo", roles: ["tenant_admin"] };
   const query = parseBillingReportQuery({ view: "monthly_dailies", competence: "2026-02" });
 
   // Lista: o alcance efetivo chega à fonte de prova e libera pátios fora do alcance cru.

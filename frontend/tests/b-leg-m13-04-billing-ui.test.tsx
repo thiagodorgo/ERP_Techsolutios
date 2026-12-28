@@ -82,7 +82,7 @@ globalThis.fetch = (async (input: RequestInfo | URL) => {
 
 async function mount({ permissions = ALL, url = PATH }: { readonly permissions?: readonly string[]; readonly url?: string } = {}) {
   dom.storage.clear(); tab.clear(); calls = [];
-  setStoredAuthSession({ ...mockSession, user: { ...mockSession.user, id: "user-1", name: "Ana", roles: ["manager" as never], permissions: [...permissions] as never } });
+  setStoredAuthSession({ ...mockSession, user: { ...mockSession.user, id: "user-1", name: "Ana", roles: ["manager" as never], backendRoles: ["manager"], permissions: [...permissions] as never } });
   dom.storage.set("erp-techsolutions.active-context", JSON.stringify({ tenantId: "org-1", tenantName: "Organização de Teste", tenantStatus: "active", branchId: "fil-1", branchName: "Matriz", role: "manager", permissions, enabledModules: ["finance"], scope: "tenant" }));
   const root = dom.doc.body.appendChild(dom.doc.createElement("div"));
   const app = createRoot(root as unknown as Element);
@@ -344,7 +344,7 @@ test("A12 aviso dos registros antigos fora do total, tela estreita e nada técni
   await press(button(page.root, /^Filtrar$/), "filtros");
   assert.match(plain(page.root), /Todos os seus pátiosPátio Norte/, "o filtro de pátio usa o nome que o servidor manda");
   assert.equal(/[a-z]+_[a-z_]+|undefined|NaN|tenant|screen:|reports:|legacy|settled|[0-9a-f]{8}-/.test(plain(page.root)), false, "termo técnico na tela");
-  assert.equal(/Diárias do mês|Serviços por veículo/.test(plain(page.root)), false, "visão que ainda não existe não aparece");
+  assert.equal(/Diárias do mês/.test(plain(page.root)), false, "visão que ainda não existe não aparece");
   await page.close();
 });
 

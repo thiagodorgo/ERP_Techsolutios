@@ -47,7 +47,7 @@ test("T-04b-01/02/03/04/05: diárias congeladas e ajuste no mês da referência"
         { ...charge, kind: "ADJUSTMENT", ref_date: new Date("2026-02-02T00:00:00Z"), adjustment_of_charge_id: oldDailyId, unit_amount: "0.00", total_amount: "-2.00" },
       ] });
     });
-    const actor = { tenantId, userId: randomUUID() };
+    const actor = { tenantId, userId: randomUUID(), roles: ["finance"] };
     const query = parseBillingReportQuery({ view: "monthly_dailies", competence: "2026-02" });
     const february = await service.list(actor, query);
     await withTenantRls(db, tenantId, (tx) => tx.tariff.update({
@@ -127,20 +127,20 @@ test("T-04b-07-db: o alcance efetivo do administrador antigo chega à lista e à
     const query = parseBillingReportQuery({ view: "monthly_dailies", competence: "2026-02" });
 
     // O administrador antigo vê a diária do pátio A, que não está em nenhum alcance gravado dele.
-    const report = await service.list({ tenantId, userId: adminId }, query);
+    const report = await service.list({ tenantId, userId: adminId, roles: ["tenant_admin"] }, query);
     assert.deepEqual(report.items.map((item) => item.processId), [ids.processId]);
     assert.equal(report.totals.days, 1);
     assert.equal(report.totals.total, "10.00");
 
     // A exportação usa o mesmo alcance efetivo: CSV com a mesma linha e o mesmo total.
-    const exported = await service.requestExport({ tenantId, userId: adminId }, query, "csv");
+    const exported = await service.requestExport({ tenantId, userId: adminId, roles: ["tenant_admin"] }, query, "csv");
     assert.equal(exported.status, 200);
     const csv = (exported as { file?: { body: Buffer } }).file!.body.toString("utf8");
     assert.ok(csv.includes(`"${ids.processId}"`), "o CSV tem de trazer o processo do pátio A");
     assert.ok(csv.trimEnd().endsWith('"10.00"'), "o CSV tem de fechar no mesmo total da tela");
 
     // Contraste: quem tem alcance gravado segue restrito — o pátio B não tem fato e a diária do A não aparece.
-    const restrito = await service.list({ tenantId, userId: restritoId }, query);
+    const restrito = await service.list({ tenantId, userId: restritoId, roles: ["tenant_admin"] }, query);
     assert.deepEqual(restrito.items, []);
     assert.equal(restrito.totals.days, 0);
     assert.equal(restrito.totals.total, "0.00");
@@ -209,7 +209,7 @@ test("T-04b-06/07/08-db: serviços por UUID, alcance e CSV preservam as alocaç�
       return { yardId: yard.id, processIds };
     });
     const service = new BillingReportService(new PrismaBillingSource(db), { async listByUserForTenant() { return [{ scope_type: "YARD", yard_id: ids.yardId }]; } });
-    const actor = { tenantId, userId: actorId };
+    const actor = { tenantId, userId: actorId, roles: ["finance"] };
     const query = parseBillingReportQuery({ view: "services", from: "2026-01-01", to: "2026-01-31", service_catalog_id: selectedId });
     const report = await service.list(actor, query);
     assert.deepEqual(report.items.map((item) => [item.processId, item.amount]), ids.processIds.slice(0, 2).map((id) => [id, "15.01"]));

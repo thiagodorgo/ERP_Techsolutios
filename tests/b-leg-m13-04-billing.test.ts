@@ -91,7 +91,7 @@ test("F1: serviço restringe totais aos pátios autorizados", async () => {
   const { BillingReportService } = await import("../src/modules/reports/billing/billing.service.js");
   const repository = { async list() { return [{ amount: "1.00", currency: "BRL", processId: "a", yardId: "allowed" }, { amount: "9.00", currency: "BRL", processId: "b", yardId: "other" }]; } };
   const scopes = { async listByUserForTenant() { return [{ scope_type: "YARD", yard_id: "allowed" }]; } };
-  const report = await new BillingReportService(repository, scopes).list({ tenantId: "tenant", userId: "user" }, { view: "vehicles", from: "2026-01-01", to: "2026-01-31" });
+  const report = await new BillingReportService(repository, scopes).list({ tenantId: "tenant", userId: "user", roles: ["manager"] }, { view: "vehicles", from: "2026-01-01", to: "2026-01-31" });
   assert.equal(report.totals.total, "1.00");
   assert.equal(report.total, 1);
 });
@@ -101,7 +101,7 @@ test("F1: serviço passa organização e escopo à fonte", async () => {
   let received: { tenantId: string; yards: string[] } | undefined;
   const source = { async list(tenantId: string, scope: { yardIds: ReadonlySet<string> }) { received = { tenantId, yards: [...scope.yardIds] }; return []; } };
   const scopes = { async listByUserForTenant() { return [{ scope_type: "YARD", yard_id: "yard-a" }]; } };
-  await new BillingReportService(source, scopes).list({ tenantId: "org-a", userId: "u" }, { view: "vehicles", from: "2026-01-01", to: "2026-01-31" });
+  await new BillingReportService(source, scopes).list({ tenantId: "org-a", userId: "u", roles: ["manager"] }, { view: "vehicles", from: "2026-01-01", to: "2026-01-31" });
   assert.deepEqual(received, { tenantId: "org-a", yards: ["yard-a"] });
 });
 
@@ -111,7 +111,7 @@ test("F1: serviço passa período e filtros à fonte", async () => {
   let received: unknown;
   const source = { async list(_tenant: string, _scope: unknown, filters: unknown) { received = filters; return []; } };
   const scopes = { async listByUserForTenant() { return [{ scope_type: "ORGANIZATION" }]; } };
-  await new BillingReportService(source, scopes).list({ tenantId: "org", userId: "u" }, query);
+  await new BillingReportService(source, scopes).list({ tenantId: "org", userId: "u", roles: ["manager"] }, query);
   assert.deepEqual(received, query);
 });
 
@@ -151,7 +151,7 @@ test("F1: relatório mantém os filtros aplicados na resposta", async () => {
   const query = { view: "vehicles" as const, from: "2026-01-01", to: "2026-01-31" };
   const source = { list: async () => [] };
   const scopes = { listByUserForTenant: async () => [{ scope_type: "ORGANIZATION" }] };
-  const result = await new BillingReportService(source, scopes).list({ tenantId: "org", userId: "user" }, query);
+  const result = await new BillingReportService(source, scopes).list({ tenantId: "org", userId: "user", roles: ["manager"] }, query);
   assert.deepEqual(result.appliedFilters, query);
 });
 
@@ -159,7 +159,7 @@ test("F1: resposta do serviço identifica a visão solicitada", async () => {
   const { BillingReportService } = await import("../src/modules/reports/billing/billing.service.js");
   const source = { list: async () => [] };
   const scopes = { listByUserForTenant: async () => [{ scope_type: "ORGANIZATION" }] };
-  const result = await new BillingReportService(source, scopes).list({ tenantId: "org", userId: "user" }, { view: "vehicles", from: "2026-01-01", to: "2026-01-31" });
+  const result = await new BillingReportService(source, scopes).list({ tenantId: "org", userId: "user", roles: ["manager"] }, { view: "vehicles", from: "2026-01-01", to: "2026-01-31" });
   assert.equal(result.view, "vehicles");
 });
 
@@ -173,7 +173,7 @@ test("F1: relatório limita a página sem alterar os totais", async () => {
   const { BillingReportService } = await import("../src/modules/reports/billing/billing.service.js");
   const source = { list: async () => [{ processId: "a", amount: "10.00", currency: "BRL", yardId: "y" }, { processId: "b", amount: "20.00", currency: "BRL", yardId: "y" }] };
   const scopes = { listByUserForTenant: async () => [{ scope_type: "ORGANIZATION" }] };
-  const result = await new BillingReportService(source, scopes).list({ tenantId: "org", userId: "user" }, { view: "vehicles", from: "2026-01-01", to: "2026-01-31" }, { limit: 1, offset: 1 });
+  const result = await new BillingReportService(source, scopes).list({ tenantId: "org", userId: "user", roles: ["manager"] }, { view: "vehicles", from: "2026-01-01", to: "2026-01-31" }, { limit: 1, offset: 1 });
   assert.equal(result.items.length, 1);
   assert.equal(result.items[0].processId, "b");
   assert.equal(result.totals.total, "30.00");
@@ -208,7 +208,7 @@ test("F1: pátio solicitado fora do alcance não chega à fonte", async () => {
   let called = false;
   const source = { list: async () => { called = true; return []; } };
   const scopes = { listByUserForTenant: async () => [{ scope_type: "YARD", yard_id: "allowed" }] };
-  await assert.rejects(new BillingReportService(source, scopes).list({ tenantId: "org", userId: "user" }, { view: "vehicles", from: "2026-01-01", to: "2026-01-31", yardId: "other" }), (error: unknown) => (error as { statusCode?: number }).statusCode === 404);
+  await assert.rejects(new BillingReportService(source, scopes).list({ tenantId: "org", userId: "user", roles: ["manager"] }, { view: "vehicles", from: "2026-01-01", to: "2026-01-31", yardId: "other" }), (error: unknown) => (error as { statusCode?: number }).statusCode === 404);
   assert.equal(called, false);
 });
 
@@ -217,7 +217,7 @@ test("F1: filial fora do alcance não chega à fonte", async () => {
   let called = false;
   const source = { list: async () => { called = true; return []; } };
   const scopes = { listByUserForTenant: async () => [{ scope_type: "YARD", yard_id: "allowed" }] };
-  await assert.rejects(new BillingReportService(source, scopes).list({ tenantId: "org", userId: "user" }, { view: "vehicles", from: "2026-01-01", to: "2026-01-31", branchId: "other" }), (error: unknown) => (error as { statusCode?: number }).statusCode === 404);
+  await assert.rejects(new BillingReportService(source, scopes).list({ tenantId: "org", userId: "user", roles: ["manager"] }, { view: "vehicles", from: "2026-01-01", to: "2026-01-31", branchId: "other" }), (error: unknown) => (error as { statusCode?: number }).statusCode === 404);
   assert.equal(called, false);
 });
 
