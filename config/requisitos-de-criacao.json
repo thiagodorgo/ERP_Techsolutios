@@ -1416,6 +1416,19 @@
       "falta": null,
       "motivo": "Confere documentos de um processo existente em recepção, sob o alcance do ator e com a versão esperada da conferência."
     },
+    "receptionPendingReason": {
+      "classe": "INTERNO",
+      "exige": ["processId", "reason"],
+      "conferidoEm": {
+        "arquivo": "src/modules/impound/impound.repository.ts",
+        "funcao": "receptionPendingReason"
+      },
+      "tela": null,
+      "teste": "tests/b-app-ponta-f7-receber-travas-db.test.ts",
+      "rotas": ["POST /api/v1/impound-processes/:processId/reception-pending"],
+      "falta": null,
+      "motivo": "Registra na trilha o motivo de um processo existente seguir em recepção, sob o alcance do ator; não cria cadastro."
+    },
     "fieldVehicleQrRead": {
       "classe": "INTERNO",
       "exige": ["code"],

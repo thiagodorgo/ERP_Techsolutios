@@ -240,6 +240,7 @@
     "POST /api/v1/impound-processes/:processId/parties",
     "POST /api/v1/impound-processes/:processId/parties/:roleId/end",
     "POST /api/v1/impound-processes/:processId/reception-documents/confirm",
+    "POST /api/v1/impound-processes/:processId/reception-pending",
     "POST /api/v1/impound-processes/:processId/reentry",
     "POST /api/v1/impound-processes/:processId/release/checks",
     "POST /api/v1/impound-processes/:processId/release/consume",

@@ -723,6 +723,7 @@
   "POST /api/v1/impound-processes/:processId/received-documents": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
   "POST /api/v1/impound-processes/:processId/received-documents/:documentId/void": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
   "POST /api/v1/impound-processes/:processId/reception-documents/confirm": {"escopo":"PATIO","prova":"src/modules/impound/impound.service.ts#resolveEffectiveActorAccessScope"},
+  "POST /api/v1/impound-processes/:processId/reception-pending": {"escopo":"PATIO","prova":"src/modules/impound/impound.service.ts#resolveEffectiveActorAccessScope"},
   "POST /api/v1/impound-processes/:processId/reentry": {"escopo":"ORGANIZACAO","motivo":"REVISADO: reentrada pertence ao processo de pátio da organização"},
   "POST /api/v1/impound-processes/:processId/release/approve": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
   "POST /api/v1/impound-processes/:processId/release/approve/undo": {"escopo":"PATIO","prova":"src/modules/release/release.service.ts#canAccessScopedResource"},

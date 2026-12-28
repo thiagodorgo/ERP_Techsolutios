@@ -112,6 +112,8 @@ test("SEG-ROTAS C03 · forma por classe, âncora PATIO, NA PLATAFORMA só em cam
     motivo: "SESSAO_PROPRIA: telefone do usuário da sessão",
   });
   const rotasPatioDosTrens = [
+    // Y: motivo da recepção pendente, no alcance de pátio do processo.
+    "POST /api/v1/impound-processes/:processId/reception-pending",
     // X: prévia e leitura dos lotes de baixa e lista de vagas para estorno.
     "GET /api/v1/financial-title-settlement-batches",
     "GET /api/v1/financial-title-settlement-batches/:settlementBatchId",
