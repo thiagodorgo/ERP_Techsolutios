@@ -191,6 +191,7 @@ function transformM03Row(
   const keyColumn = M03_KEY_COLUMNS[table];
   const allowed = new Set([keyColumn, ...columns.map(({ column }) => column)]);
   if (carrier.kind !== "organization") allowed.add(carrier.column);
+  if (table === "itens_planilha" && Object.hasOwn(raw, "it_empresa")) allowed.add("it_empresa");
   if (Object.keys(raw).some((name) => !allowed.has(name)) || columns.some(({ column }) => !Object.hasOwn(raw, column))) {
     throw new Error("legacy_m03_row_columns_mismatch");
   }
@@ -270,6 +271,8 @@ function transformM03Row(
 }
 
 function resolveSourceBranch(table: string, row: LegacySourceRow, map: Readonly<Record<string, string>>): string | null {
+  // A empresa do catálogo é evidência nominal do acervo. A filial mantém a regra anterior.
+  if (table === "itens_planilha") return null;
   const column = Object.keys(row).find((key) => key.endsWith("_empresa"));
   if (!column || row[column] == null || row[column] === "") return null;
   const key = String(row[column]).trim();

@@ -98,13 +98,14 @@ export function resolveHistoricalServiceMap(
   if (!catalog) return { kind: "pending_review", reason: "catalog_missing" };
   if (records.catalogs.length !== 1) return { kind: "pending_review", reason: "catalog_ambiguous" };
   const catalogPayload = historicalPayload(catalog.payload);
-  const catalogCompany = identifier(catalogPayload.it_empresa)?.trim();
-  if (!matchesSchema(catalog, catalogTable) || catalog.source_key !== refs.catalog.archivedKey
+  const legacyCatalog = catalog.source_table === catalogTable && catalog.payload_schema_version === "itens_planilha@2";
+  if ((!matchesSchema(catalog, catalogTable) && !legacyCatalog) || catalog.source_key !== refs.catalog.archivedKey
     || identifier(catalogPayload.it_id) !== refs.catalog.key
     || catalogPayload.it_apagado !== "N") {
     return { kind: "pending_review", reason: "catalog_mismatch" };
   }
-  if (!catalogCompany) return { kind: "pending_review", reason: "catalog_company_missing" };
+  const catalogCompany = identifier(catalogPayload.it_empresa)?.trim();
+  if (!catalogCompany || legacyCatalog) return { kind: "pending_review", reason: "catalog_company_missing" };
   if (catalogCompany !== refs.company) return { kind: "pending_review", reason: "catalog_mismatch" };
 
   const expected = historicalServiceMapOrigin(origin, refs.catalog.key);

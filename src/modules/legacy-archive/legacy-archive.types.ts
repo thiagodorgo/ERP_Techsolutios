@@ -530,8 +530,8 @@ export const LEGACY_ARCHIVE_PAYLOAD_SCHEMAS = {
     structureOnly: false,
   },
   "itens_planilha": {
-    version: "itens_planilha@2",
-    payloadFields: ["it_franquia", "it_cobranca_max", "it_descricao", "it_apagado", "it_id"],
+    version: "itens_planilha@3",
+    payloadFields: ["it_franquia", "it_cobranca_max", "it_descricao", "it_apagado", "it_id", "it_empresa"],
     attachmentFields: [],
     redactedFields: [],
     structureFields: [],
@@ -924,7 +924,9 @@ export function assertLegacyArchiveProjection<T extends LegacyArchiveSourceTable
 
   const schema = LEGACY_ARCHIVE_PAYLOAD_SCHEMAS[table];
   const prior = table === "conta_corrente" && version === "conta_corrente@1" ? ["cc_plataforma"]
-    : table === "itens_planilha" && version === "itens_planilha@1" ? ["it_franquia", "it_cobranca_max"] : null;
+    : table === "itens_planilha" && version === "itens_planilha@1" ? ["it_franquia", "it_cobranca_max"]
+    : table === "itens_planilha" && version === "itens_planilha@2"
+      ? ["it_franquia", "it_cobranca_max", "it_descricao", "it_apagado", "it_id"] : null;
   if (!prior && version !== schema.version) throw new LegacyArchiveProjectionError("payload_schema_version_mismatch");
   const retainStructure = (M03_ARCHIVE_FINANCIAL_SOURCES as readonly string[]).includes(table);
   const allowed = new Set<string>(prior ?? [...schema.payloadFields, ...(retainStructure ? schema.structureFields : [])]);
