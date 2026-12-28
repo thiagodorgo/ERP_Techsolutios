@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:crypto/crypto.dart';
@@ -73,6 +74,15 @@ final authorityRemovalQueueProvider = Provider<AuthorityRemovalQueue>(
   ),
 );
 
+typedef AuthorityChallengeSolver =
+    FutureOr<String?> Function(String salt, int difficulty);
+
+final authorityChallengeSolverProvider = Provider<AuthorityChallengeSolver>(
+  (ref) => authoritySolveChallenge,
+);
+
+final authorityOfflineQueueProvider = Provider<bool>((ref) => true);
+
 final authorityAuthStateProvider =
     AsyncNotifierProvider<AuthorityAuthNotifier, AuthorityAuthState>(
       AuthorityAuthNotifier.new,
@@ -109,7 +119,7 @@ class AuthorityAuthNotifier extends AsyncNotifier<AuthorityAuthState> {
       }
       final repository = ref.read(authorityRepositoryProvider);
       final challenge = await repository.requestChallenge();
-      final solution = authoritySolveChallenge(
+      final solution = await ref.read(authorityChallengeSolverProvider)(
         challenge.salt,
         challenge.difficulty,
       );
