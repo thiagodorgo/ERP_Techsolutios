@@ -70,6 +70,7 @@ type PresentationListRow = PresentationStoredRow & {
   brand: string | null;
   model: string | null;
   color: string | null;
+  is_notified: boolean;
   notif_id: string | null;
   notif_status: string | null;
   notif_issued_at: Date | null;
@@ -103,7 +104,7 @@ export class PrismaPresentationRepository implements PresentationRepository {
              (SELECT count(*) FROM matched) AS total_count,
              (SELECT count(*) FROM authorized, params
               WHERE presented_at IS NULL AND voided_at IS NULL AND due_at < params.now
-                AND notif_status IS DISTINCT FROM 'ISSUED') AS overdue_without_notice,
+                AND NOT is_notified) AS overdue_without_notice,
              (SELECT coalesce(jsonb_agg(jsonb_build_object('month', month, 'onTime', on_time, 'late', late)
                                         ORDER BY month), '[]'::jsonb) FROM monthly) AS monthly
       FROM (SELECT 1) AS totals LEFT JOIN page ON true
@@ -114,7 +115,7 @@ export class PrismaPresentationRepository implements PresentationRepository {
       const presentation = mapPresentation(row);
       return {
         presentation,
-        state: derivePresentationState(presentation, input.now, row.notif_status === "ISSUED"),
+        state: derivePresentationState(presentation, input.now, row.is_notified),
         overdue: isPresentationOverdue(presentation, input.now),
         plate: row.plate ?? undefined,
         brand: row.brand ?? undefined,
@@ -164,6 +165,9 @@ export class PrismaPresentationRepository implements PresentationRepository {
                CASE WHEN v.snapshot ? 'vehicleBrand' THEN v.snapshot->>'vehicleBrand' ELSE pr.vehicle_brand END AS brand,
                CASE WHEN v.snapshot ? 'vehicleModel' THEN v.snapshot->>'vehicleModel' ELSE pr.vehicle_model END AS model,
                CASE WHEN v.snapshot ? 'vehicleColor' THEN v.snapshot->>'vehicleColor' ELSE pr.vehicle_color END AS color,
+               COALESCE(pn.status = 'ISSUED'
+                 OR btrim(archive.payload->>'ve_notificado', E' \t\r\n') = 'S'
+                 OR lower(btrim(archive.payload->>'ve_status', E' \t\r\n')) = 'notificado', false) AS is_notified,
                pn.id AS notif_id,
                pn.status AS notif_status,
                pn.issued_at AS notif_issued_at,
@@ -178,6 +182,10 @@ export class PrismaPresentationRepository implements PresentationRepository {
             ON pn.tenant_id = p.tenant_id AND pn.process_id = p.process_id
            AND pn.kind = 'REPAIR_PRESENTATION_OVERDUE'
            AND pn.id = p.notification_id
+          LEFT JOIN historical_records archive
+            ON archive.tenant_id = p.tenant_id AND p.origin = 'LEGACY_IMPORT'
+           AND archive.source_table = 'veiculos_apresentar' AND archive.source_key = p.legacy_source_key
+           AND archive.integrity_sha256 = p.legacy_payload_hash
          CROSS JOIN params
          WHERE p.tenant_id = params.tenant_id
            AND (params.organization_wide
@@ -188,15 +196,13 @@ export class PrismaPresentationRepository implements PresentationRepository {
         SELECT p.* FROM authorized p CROSS JOIN params
         WHERE (params.state IS NULL OR
              (params.state = 'OPEN'      AND p.voided_at IS NULL AND p.presented_at IS NULL AND p.due_at >= params.now) OR
-             (params.state = 'NOTIFIED'  AND p.voided_at IS NULL AND p.presented_at IS NULL AND p.notif_status = 'ISSUED') OR
+             (params.state = 'NOTIFIED'  AND p.voided_at IS NULL AND p.presented_at IS NULL AND p.is_notified) OR
              (params.state = 'OVERDUE'   AND p.voided_at IS NULL AND p.presented_at IS NULL AND p.due_at <  params.now) OR
              (params.state = 'PRESENTED' AND p.voided_at IS NULL AND p.presented_at IS NOT NULL) OR
              (params.state = 'VOIDED'    AND p.voided_at IS NOT NULL))
            AND (params.overdue IS NULL OR params.overdue =
              (p.voided_at IS NULL AND p.presented_at IS NULL AND p.due_at < params.now))
-           AND (params.notified IS NULL OR
-             (params.notified = true  AND p.notif_status = 'ISSUED') OR
-             (params.notified = false AND p.notif_status IS DISTINCT FROM 'ISSUED'))
+           AND (params.notified IS NULL OR params.notified = p.is_notified)
       )
     `;
   }
