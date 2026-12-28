@@ -41,17 +41,19 @@ export function LegacyInspectionsSection({ processId, context }: { readonly proc
           <div className="inspection-photos__actions"><Button type="button" size="sm" variant="secondary" onClick={retry}>Tentar de novo</Button></div>
         </div>
       ) : (
-        <DenseTable
-          columns={COLUMNS}
-          rows={state.inspections}
-          keyForRow={(row) => row.id}
-          sort={null}
-          onSort={() => {}}
-          onRowClick={(row) => setExpandedId((current) => (current === row.id ? null : row.id))}
-          expandedKey={expandedId}
-          renderDetail={(row) => <InspectionDetail inspection={row} processId={processId} context={context} />}
-          cellTitle={(row, key) => (key === "status" ? row.statusLabel : key === "type" ? row.typeLabel : undefined)}
-        />
+        <div className="vistorias-antigas">
+          <DenseTable
+            columns={COLUMNS}
+            rows={state.inspections}
+            keyForRow={(row) => row.id}
+            sort={null}
+            onSort={() => {}}
+            onRowClick={(row) => setExpandedId((current) => (current === row.id ? null : row.id))}
+            expandedKey={expandedId}
+            renderDetail={(row) => <InspectionDetail inspection={row} processId={processId} context={context} />}
+            cellTitle={(row, key) => (key === "status" ? row.statusLabel : key === "type" ? row.typeLabel : undefined)}
+          />
+        </div>
       )}
     </Card>
   );
@@ -62,15 +64,23 @@ function InspectionDetail({ inspection, processId, context }: { readonly inspect
     <div className="pat-ab-detail-content">
       {inspection.answers.length === 0 ? <p className="pat-ab-detail-note">Nenhuma resposta registrada nesta vistoria.</p> : (
         <div className="pat-ab-detail-grid">
+          <AnswerField label="Tipo de veículo" value={inspection.typeLabel} />
+          <AnswerField label="Situação" value={inspection.statusLabel} />
           {inspection.answers.map((answer, index) => (
-            <div className="pat-ab-detail-field" key={index}>
-              <span className="pat-ab-detail-label">{answer.label}</span>
-              <span className="pat-ab-detail-val">{answer.value}</span>
-            </div>
+            <AnswerField key={index} label={answer.label} value={answer.value} />
           ))}
         </div>
       )}
       {inspection.stage ? <InspectionFiles stage={inspection.stage} processId={processId} context={context} /> : null}
+    </div>
+  );
+}
+
+function AnswerField({ label, value }: { readonly label: string; readonly value: string }) {
+  return (
+    <div className="pat-ab-detail-field">
+      <span className="pat-ab-detail-label">{label}</span>
+      <span className="pat-ab-detail-val">{value}</span>
     </div>
   );
 }
@@ -95,7 +105,7 @@ function InspectionFiles({ stage, processId, context }: { readonly stage: Legacy
   numberRepeatedLabels(pieces.map((piece) => shortPositionLabel(legacyMediaLabel(piece)))).forEach((label, index) => labels.set(pieces[index]!.id, label));
   return (
     <div className="inspection-photos">
-      <p className="pat-ab-detail-note">Arquivos da etapa {LEGACY_MEDIA_STAGE_LABELS[stage].toLowerCase()} deste veículo.</p>
+      <p className="pat-ab-detail-note">Arquivos da etapa de {LEGACY_MEDIA_STAGE_LABELS[stage].toLowerCase()} deste veículo.</p>
       <LegacyMediaGroups groups={[{ stage, pieces }]} labels={labels} processId={processId} context={context} />
     </div>
   );
