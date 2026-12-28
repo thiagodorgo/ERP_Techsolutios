@@ -1307,10 +1307,20 @@ export class WorkOrderService {
    *  · os demais (B-SEG-OS-PATIO): só a OS que leem, senão o 404 da inexistente, antes de olhar o corpo ou gravar.
    */
   async getForMutation(actor: WorkOrderActorContext, workOrderId: string): Promise<WorkOrder> {
-    if (!actorMutatesAssignedOnly(actor)) return this.getForRead(actor, workOrderId); // OS-PATIO:escrita
-    const workOrder = await this.get(actor, workOrderId);
-    await this.assertMutationObjectScope(actor, workOrder); // OS-PATIO:escrita-campo
+    const { workOrder } = await this.getForMutationWithAssignment(actor, workOrderId);
     return workOrder;
+  }
+
+  private async getForMutationWithAssignment(
+    actor: WorkOrderActorContext,
+    workOrderId: string,
+  ): Promise<{ workOrder: WorkOrder; assignedAs?: WorkOrderAssignedToActorScope }> {
+    if (!actorMutatesAssignedOnly(actor)) {
+      return { workOrder: await this.getForRead(actor, workOrderId) }; // OS-PATIO:escrita
+    }
+    const workOrder = await this.get(actor, workOrderId);
+    const assignedAs = await this.assertActorIsAssigned(actor, workOrder); // OS-PATIO:escrita-campo
+    return { workOrder, assignedAs };
   }
 
   /** B-WO-LEITURA — o escopo de LEITURA do ator: `undefined` = organização inteira; senão, o mesmo escopo da lista (B-SAN3-13). */
@@ -1954,8 +1964,9 @@ export class WorkOrderService {
    *     diferença; quem nunca foi técnico dela → 403 `not_assigned_to_actor`; ex-técnico → a marca do 07c-b1 (conflito
    *     no lote). Validar antes do escopo quebraria o laço G do 07c (F-S13). Esta leitura serve à permissão e ao
    *     escopo, e NÃO decide a regra da OS terminal (E13-01);
-   *  3. a UNIDADE do pedido (`runFieldRequestUnit`): a trava exclusiva da OS e a situação relida sob ela. Os passos 4 a
-   *     8 rodam dentro dela, na mesma transação: dois envios simultâneos da mesma ação serializam, e o 2º relê a linha
+   *  3. a UNIDADE do pedido (`runFieldRequestUnit`): a trava exclusiva da OS, com a situação e a atribuição relidas.
+   *     Para quem só escreve na própria OS, a atribuição relida tem de casar com o ator, inclusive no reenvio.
+   *     Os passos 4 a 8 rodam na mesma transação: dois envios simultâneos da mesma ação serializam, e o 2º relê a linha
    *     do tempo depois do commit do 1º. OS que sumiu entre o passo 2 e a trava → 404 (E13-04);
    *  4. repetição durável: a linha do tempo da OS (lida na organização do ator) já tem evento do MESMO tipo, do MESMO
    *     ator e com o MESMO `client_action_id` → `created: false`. Não valida, não confere a OS terminal, não grava e não
@@ -1984,9 +1995,9 @@ export class WorkOrderService {
     clientActionId: string,
     effects: FieldRequestEffects = {},
   ): Promise<FieldRequestOutcome> {
-    const target = await this.getForMutation(actor, workOrderId);
+    const { workOrder: target, assignedAs: mutationAssignment } = await this.getForMutationWithAssignment(actor, workOrderId);
     // B-APP-PONTA-A-PONTA FP-3 — a chegada ao pátio é só do técnico da OS: nem a gestão, que altera a OS, registra por ele.
-    const assignedAs = kind === "yard_arrival" ? await this.assertActorIsAssigned(actor, target) : undefined;
+    const assignedAs = mutationAssignment ?? (kind === "yard_arrival" ? await this.assertActorIsAssigned(actor, target) : undefined);
     const eventType = FIELD_REQUEST_EVENT_TYPES[kind];
     const collectionConcluded = kind !== "yard_arrival" || (await this.hasConcludedCollectionRun(actor, target));
     const outcome = await this.repository.runFieldRequestUnit(
@@ -2000,14 +2011,16 @@ export class WorkOrderService {
             event.actorUserId === actor.userId &&
             event.metadata.client_action_id === clientActionId,
         );
+        // Usa a atribuição da unidade. O reenvio de chegada só confirma um evento existente, enquanto o de
+        // impedimento ainda pode emitir um aviso. Por isso a exceção de repetição vale só para a chegada.
+        if (assignedAs && (kind !== "yard_arrival" || recorded === undefined) && !matchesAssignedToActor(unit, assignedAs)) {
+          throw workOrderNotAssignedError(true); // FP-3:atribuicao-sob-trava
+        }
+
         const dispatcherUserId = kind === "unable_to_start" ? lastAssignerOtherThan(timeline, actor) : undefined;
         if (recorded !== undefined) {
           return { workOrder: target, created: false, dispatcherUserId, reason: recordedReason(recorded) };
         }
-
-        // A OS mudou de técnico entre a conferência acima e a trava: ele era o técnico há um instante, logo é a recusa com a
-        // marca de ex-técnico (conflito no lote, como nas outras ações). Sem consulta nova: a trava está tomada.
-        if (assignedAs && !matchesAssignedToActor(unit, assignedAs)) throw workOrderNotAssignedError(true); // FP-3:atribuicao-sob-trava
 
         const parsed = parseFieldRequestBody(kind, body);
         if (WORK_ORDER_TERMINAL_STATUSES.includes(unit.status)) {
