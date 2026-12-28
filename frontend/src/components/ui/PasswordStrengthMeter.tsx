@@ -21,12 +21,12 @@ export function passwordStrength(password: string): PasswordStrengthLevel {
 const STRENGTH_CSS = `
 .ui-strength{display:flex;align-items:center;gap:10px;margin-top:8px}
 .ui-strength__bars{flex:1;display:grid;grid-template-columns:repeat(4,1fr);gap:4px}
-.ui-strength__bars i{height:4px;border-radius:99px;background:#E2E8F0}
-.ui-strength__text{font-size:12px;font-weight:600;color:#64748B;min-width:96px;text-align:right}
-.ui-strength[data-nivel="1"] i:nth-child(-n+1){background:#DC2626}.ui-strength[data-nivel="1"] .ui-strength__text{color:#B91C1C}
-.ui-strength[data-nivel="2"] i:nth-child(-n+2){background:#D97706}.ui-strength[data-nivel="2"] .ui-strength__text{color:#92400E}
-.ui-strength[data-nivel="3"] i:nth-child(-n+3){background:#2563EB}.ui-strength[data-nivel="3"] .ui-strength__text{color:#1D4ED8}
-.ui-strength[data-nivel="4"] i{background:#16A34A}.ui-strength[data-nivel="4"] .ui-strength__text{color:#166534}
+.ui-strength__bars i{height:4px;border-radius:99px;background:var(--tela-fio)}
+.ui-strength__text{font-size:12px;font-weight:600;color:var(--tela-texto-3);min-width:96px;text-align:right}
+.ui-strength[data-nivel="1"] i:nth-child(-n+1){background:var(--tela-perigo-marca)}.ui-strength[data-nivel="1"] .ui-strength__text{color:var(--tela-perigo)}
+.ui-strength[data-nivel="2"] i:nth-child(-n+2){background:var(--tela-aviso-marca)}.ui-strength[data-nivel="2"] .ui-strength__text{color:var(--tela-aviso-forte)}
+.ui-strength[data-nivel="3"] i:nth-child(-n+3){background:var(--tela-info)}.ui-strength[data-nivel="3"] .ui-strength__text{color:var(--tela-info-forte)}
+.ui-strength[data-nivel="4"] i{background:var(--tela-ok-medio)}.ui-strength[data-nivel="4"] .ui-strength__text{color:var(--tela-ok-forte)}
 `;
 
 /** Barras e rótulo; escondido do leitor de tela (a lista de requisitos é o que diz o que falta). */

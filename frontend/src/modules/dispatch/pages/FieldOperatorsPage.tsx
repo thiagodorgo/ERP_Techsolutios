@@ -14,7 +14,7 @@ import type { FieldOperatorRow, FieldOperatorStatusTone } from "../field-operato
 
 const SUBTITLE = "disponibilidade, atendimento e última atualização de posição da equipe de campo";
 
-const card: CSSProperties = { background: "#fff", border: "1px solid #E2E8F0", borderRadius: 14 };
+const card: CSSProperties = { background: "var(--surface-panel)", border: "1px solid var(--tela-fio)", borderRadius: 14 };
 
 // Chip de status → paleta do TablePage (mesma semântica de cor do Mapa via getFieldLocationStatusTone).
 const TONE_TO_CHIP: Record<FieldOperatorStatusTone, { bg: string; color: string }> = {
@@ -34,14 +34,14 @@ function FieldOperatorsHeader({ exportDisabledReason }: { exportDisabledReason: 
   return (
     <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", marginBottom: 18, gap: 12, flexWrap: "wrap" }}>
       <div>
-        <div style={{ fontSize: 20, fontWeight: 800, color: "#0F172A" }}>Operadores de Campo</div>
-        <div style={{ fontSize: 13, color: "#64748B", marginTop: 2 }}>{SUBTITLE}</div>
+        <div style={{ fontSize: 20, fontWeight: 800, color: "var(--text-strong)" }}>Operadores de Campo</div>
+        <div style={{ fontSize: 13, color: "var(--tela-texto-3)", marginTop: 2 }}>{SUBTITLE}</div>
       </div>
       <button
         type="button"
         disabled
         title={exportDisabledReason}
-        style={{ padding: "9px 14px", background: "#F1F5F9", border: "1px solid #E2E8F0", borderRadius: 10, fontSize: 13, fontWeight: 700, color: "#94A3B8", cursor: "not-allowed", fontFamily: "inherit" }}
+        style={{ padding: "9px 14px", background: "var(--tela-neutro-fundo)", border: "1px solid var(--tela-fio)", borderRadius: 10, fontSize: 13, fontWeight: 700, color: "var(--tela-texto-4)", cursor: "not-allowed", fontFamily: "inherit" }}
       >
         Exportar CSV
       </button>
@@ -54,10 +54,10 @@ function FieldOperatorsHeader({ exportDisabledReason }: { exportDisabledReason: 
 function honestKpis(operators: readonly FieldOperatorRow[]): TableKpi[] {
   const summary = summarizeFieldOperatorStatuses(operators);
   return [
-    { label: "Disponíveis", value: String(summary.available), color: "#059669" },
-    { label: "Em atendimento", value: String(summary.engaged), color: "#2563EB" },
-    { label: "Em pausa", value: String(summary.paused), color: "#D97706" },
-    { label: "Fora de operação", value: String(summary.offDuty), color: "#94A3B8" },
+    { label: "Disponíveis", value: String(summary.available), color: "var(--tela-ok-marca)" },
+    { label: "Em atendimento", value: String(summary.engaged), color: "var(--tela-info)" },
+    { label: "Em pausa", value: String(summary.paused), color: "var(--tela-aviso-marca)" },
+    { label: "Fora de operação", value: String(summary.offDuty), color: "var(--tela-texto-4)" },
   ];
 }
 
@@ -106,7 +106,7 @@ export function FieldOperatorsPage() {
   // §7 — carregando: skeleton (sem inventar linha enquanto a resposta não chega).
   if (loading) {
     return (
-      <div style={{ color: "#0F172A" }}>
+      <div style={{ color: "var(--text-strong)" }}>
         <FieldOperatorsHeader exportDisabledReason="Carregando operadores de campo…" />
         <div style={{ ...card, padding: 20 }}>
           <Skeleton lines={6} />
@@ -118,7 +118,7 @@ export function FieldOperatorsPage() {
   // §7 — falha de carregamento (rede/API): aviso honesto, sem dado fabricado. O auto-refresh tenta de novo.
   if (source === "fallback") {
     return (
-      <div style={{ color: "#0F172A" }}>
+      <div style={{ color: "var(--text-strong)" }}>
         <FieldOperatorsHeader exportDisabledReason="Nenhum operador carregado para exportar." />
         <Alert title="Não foi possível carregar os operadores de campo" tone="warning">
           {fallbackReason ?? "Houve uma falha ao consultar a localização da equipe de campo."} A tela volta a tentar automaticamente em alguns instantes — nenhum operador é exibido enquanto isso para não apresentar informação que ainda não existe.
@@ -130,7 +130,7 @@ export function FieldOperatorsPage() {
   // §7 — vazio: sem operadores em campo (inclui o modo demonstração/mock, que não tem posição real).
   if (operators.length === 0) {
     return (
-      <div style={{ color: "#0F172A" }}>
+      <div style={{ color: "var(--text-strong)" }}>
         <FieldOperatorsHeader exportDisabledReason="Nenhum operador carregado para exportar." />
         <div style={{ ...card, padding: 8 }}>
           <EmptyState

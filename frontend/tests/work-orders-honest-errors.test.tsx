@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { withTokenColors } from "./helpers/cores-dos-tokens";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -1439,8 +1440,8 @@ function styleOf(el: HtmlEl): Record<string, string> {
       .map((d) => [d.slice(0, d.indexOf(":")).trim(), d.slice(d.indexOf(":") + 1).trim()]),
   );
 }
-const firstElement = (html: string) => {
-  const [first] = elementsOf(parseHtml(html));
+const firstElement = (markup: string) => {
+  const [first] = elementsOf(parseHtml(withTokenColors(markup).replace(/#[0-9a-f]{6}\b/g, (hex) => hex.toUpperCase())));
   assert.ok(first, "o render produziu um elemento");
   return first;
 };
@@ -1461,7 +1462,7 @@ function assertPanelSpec(root: HtmlEl, spec: PanelSpec, label: string): HtmlEl[]
     assert.equal(s.border, spec.border, `${label}: borda`);
     assert.equal(s["border-radius"], "13px", `${label}: raio`);
   }
-  assert.equal(s.background, "#fff", `${label}: fundo`);
+  assert.equal(s.background, "#FFFFFF", `${label}: fundo`);
   assert.equal(s.padding, spec.padding, `${label}: padding`);
   assert.equal(s["text-align"], "center", `${label}: centrado`);
   assert.equal(s.display, "flex", label);
@@ -1564,7 +1565,7 @@ test("[V4] detalhe: sem permissão / não encontrada / erro com a ficha do tom, 
     ["error", SPEC_ERROR, 2],
   ] as const;
   for (const [status, spec, count] of cases) {
-    const html = render(status);
+    const html = withTokenColors(render(status));
     assert.doesNotMatch(html, /#BFDBFE/i, `${status}: sem o botão secundário antigo`);
     const root = firstElement(html);
     assert.equal(root.attrs["data-state"], status);
@@ -1582,7 +1583,7 @@ test("[V4] detalhe: sem permissão / não encontrada / erro com a ficha do tom, 
 
 test("[V5] grade de KPI degradada: 4 tiles neutros (#94A3B8 sobre #F1F5F9), sem selo e sem cor de sucesso/perigo", async () => {
   const { WorkOrdersKpiGrid } = await import("../src/modules/work-orders/pages/views/work-orders.shared");
-  const html = renderToString(<WorkOrdersKpiGrid kpis={KPIS_ANY} kpiDetails={null} skeleton={false} degraded />);
+  const html = withTokenColors(renderToString(<WorkOrdersKpiGrid kpis={KPIS_ANY} kpiDetails={null} skeleton={false} degraded />));
   const tiles = findAll(parseHtml(html), (e) => classesOf(e).includes("pat-kpi__tile"));
   assert.equal(tiles.length, 4);
   for (const tile of tiles) {

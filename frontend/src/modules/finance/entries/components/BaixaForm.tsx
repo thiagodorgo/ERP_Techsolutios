@@ -252,7 +252,7 @@ export function BaixaForm({
         {cheques.length > 0 ? (
           <ul style={{ listStyle: "none", padding: 0, margin: 0, display: "flex", flexDirection: "column", gap: 6 }}>
             {cheques.map((cheque) => (
-              <li key={cheque.id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, fontSize: 13, border: "1px dashed #93C5FD", borderRadius: 8, padding: "8px 10px" }}>
+              <li key={cheque.id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, fontSize: 13, border: "1px dashed var(--tela-info-borda-2)", borderRadius: 8, padding: "8px 10px" }}>
                 <span>{`Cheque nº ${cheque.chequeNumber}${cheque.bank ? ` · ${cheque.bank}` : ""} · ${cheque.status === "deposited" ? "depositado" : "registrado"}`}</span>
                 <b>{formatBRL(cheque.amount)}</b>
                 {canUnlinkCheque ? (
@@ -264,7 +264,7 @@ export function BaixaForm({
             ))}
           </ul>
         ) : (
-          <p style={{ fontSize: 13, color: "#64748B", margin: 0 }}>Não foi possível listar o cheque agora. Tente de novo.</p>
+          <p style={{ fontSize: 13, color: "var(--tela-texto-3)", margin: 0 }}>Não foi possível listar o cheque agora. Tente de novo.</p>
         )}
         {!canUnlinkCheque ? (
           <label className="ui-field">
@@ -293,7 +293,7 @@ export function BaixaForm({
   const open = titleOpenBalance(current);
   return (
     <form onSubmit={submit} aria-label={receivable ? "Registrar recebimento" : "Registrar pagamento"} style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-      <p style={{ fontSize: 13, color: "#334155", margin: 0 }}>
+      <p style={{ fontSize: 13, color: "var(--tela-texto)", margin: 0 }}>
         {`${current.document ? `${current.document} · ` : ""}${current.partyName} · saldo em aberto ${formatBRL(open)}`}
       </p>
       {notice ? (
@@ -330,7 +330,7 @@ export function BaixaForm({
         <label className="ui-field">
           <span>Valor (R$)</span>
           <input className="ui-input" name="valor" inputMode="decimal" value={amountText} disabled={locked} onChange={(event) => setAmountText(event.target.value)} />
-          <small style={{ color: "#64748B" }}>Padrão: o saldo em aberto. Para receber só uma parte, informe um valor menor.</small>
+          <small style={{ color: "var(--tela-texto-3)" }}>Padrão: o saldo em aberto. Para receber só uma parte, informe um valor menor.</small>
         </label>
         <label className="ui-field">
           <span>{receivable ? "Data do recebimento" : "Data do pagamento"}</span>
@@ -375,7 +375,7 @@ export function BaixaForm({
           </select>
         </label>
       </div>
-      <div className="pat-banner" role="note" style={{ alignItems: "flex-start", background: "#EFF6FF", borderColor: "#BFDBFE", color: "#1E40AF" }}>
+      <div className="pat-banner" role="note" style={{ alignItems: "flex-start", background: "var(--tela-info-fundo)", borderColor: "var(--tela-info-borda)", color: "var(--tela-info-texto)" }}>
         <Banknote size={16} aria-hidden="true" />
         <div>
           <b>{receivable ? "Recebeu em cheque?" : "Vai pagar com cheque?"}</b> Cheque não é baixado aqui. Registre o cheque em Cheques, vinculado a este título: o título baixa sozinho
@@ -401,7 +401,7 @@ export function BaixaForm({
           ) : null}
         </div>
       ) : null}
-      {activeAccounts.length === 0 ? <p style={{ fontSize: 12, color: "#B45309", margin: 0 }}>Nenhuma conta ativa: cadastre uma conta antes de registrar a baixa.</p> : null}
+      {activeAccounts.length === 0 ? <p style={{ fontSize: 12, color: "var(--tela-aviso)", margin: 0 }}>Nenhuma conta ativa: cadastre uma conta antes de registrar a baixa.</p> : null}
       <div className="pat-ab-detail-actions" style={{ justifyContent: "flex-end" }}>
         <button type="button" className="pat-btn" onClick={onClose} disabled={phase === "sending"}>
           Cancelar
@@ -410,7 +410,7 @@ export function BaixaForm({
           {phase === "sending" ? "Registrando…" : receivable ? "Registrar recebimento" : "Registrar pagamento"}
         </button>
       </div>
-      {message && phase === "form" ? <p style={{ fontSize: 12, color: "#64748B", margin: 0 }}>O reenvio usa a mesma identificação desta baixa: o servidor não lança em dobro.</p> : null}
+      {message && phase === "form" ? <p style={{ fontSize: 12, color: "var(--tela-texto-3)", margin: 0 }}>O reenvio usa a mesma identificação desta baixa: o servidor não lança em dobro.</p> : null}
     </form>
   );
 }

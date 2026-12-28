@@ -83,7 +83,7 @@ export function TrendChart(props: TrendChartProps) {
     return (
       <div
         className={`ui-trendchart ui-trendchart--empty ${className ?? ""}`}
-        style={{ height, display: "flex", alignItems: "center", justifyContent: "center", fontSize: 12.5, color: "var(--text-secondary, #94A3B8)" }}
+        style={{ height, display: "flex", alignItems: "center", justifyContent: "center", fontSize: 12.5, color: "var(--text-secondary)" }}
       >
         {emptyLabel}
       </div>
@@ -120,7 +120,7 @@ export function TrendChart(props: TrendChartProps) {
       {showLegend ? (
         <figcaption style={legendStyle}>
           {series.map((s) => (
-            <span key={s.id} style={{ display: "inline-flex", alignItems: "center", gap: 5, fontSize: 11.5, color: "#64748B", fontWeight: 600 }}>
+            <span key={s.id} style={{ display: "inline-flex", alignItems: "center", gap: 5, fontSize: 11.5, color: "var(--tela-texto-3)", fontWeight: 600 }}>
               <span style={{ width: 9, height: 9, borderRadius: 2, background: seriesColor(s, tone), display: "inline-block" }} />
               {s.label}
             </span>

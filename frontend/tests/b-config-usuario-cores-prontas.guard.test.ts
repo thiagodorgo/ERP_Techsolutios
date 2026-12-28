@@ -13,6 +13,9 @@ const read = (file: string) => readFileSync(join(SRC, file), "utf8");
 const withoutComments = (source: string) => source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:])\/\/.*$/gm, "$1");
 
 export const READY_MODULES = [
+  "components",
+  "layouts",
+  "pages",
   "modules/account",
   "modules/approvals",
   "modules/attachments",
@@ -20,16 +23,19 @@ export const READY_MODULES = [
   "modules/billing-report",
   "modules/checklists",
   "modules/context",
+  "modules/dispatch",
   "modules/events",
   "modules/finance/accounts",
   "modules/finance/classifications",
   "modules/finance/commissions",
   "modules/finance/dashboard",
+  "modules/finance/entries",
   "modules/finance/expenses",
   "modules/finance/fiscal-configuration",
   "modules/finance/fiscal-documents",
   "modules/finance/payable-source",
   "modules/finance/settlement-batch",
+  "modules/finance/titles",
   "modules/finance/yard-stamps",
   "modules/fleet",
   "modules/group-panel",
@@ -44,6 +50,7 @@ export const READY_MODULES = [
   "modules/sessions",
   "modules/settings",
   "modules/stock-custody",
+  "modules/users",
 ] as const;
 
 /** Cor que é DADO ou PAPEL, não aparência: a cor que a pessoa escolhe para a etiqueta e a tinta da folha impressa, que os testes

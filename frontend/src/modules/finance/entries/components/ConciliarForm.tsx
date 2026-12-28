@@ -79,13 +79,13 @@ export function ConciliarForm({
   const locked = phase !== "form";
   return (
     <form onSubmit={submit} aria-label="Conciliar com o extrato do banco" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-      <p style={{ fontSize: 13, color: "#334155", margin: 0 }}>
+      <p style={{ fontSize: 13, color: "var(--tela-texto)", margin: 0 }}>
         {`${current.description ?? "Lançamento"} · ${formatDueDate(current.occurredAt)} · ${current.direction === "in" ? "entrada" : "saída"} de ${formatBRL(current.amount)}`}
       </p>
       {phase !== "taken" ? (
         <>
           <fieldset style={{ border: 0, padding: 0, margin: 0, display: "flex", gap: 12, flexWrap: "wrap" }}>
-            <legend style={{ fontSize: 12, fontWeight: 700, color: "#334155", marginBottom: 6 }}>Como o lançamento aparece no extrato do banco?</legend>
+            <legend style={{ fontSize: 12, fontWeight: 700, color: "var(--tela-texto)", marginBottom: 6 }}>Como o lançamento aparece no extrato do banco?</legend>
             {CHOICES.map((choice) => (
               <label key={choice.value} style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 13 }}>
                 <input type="radio" name="divergencia" value={choice.value} checked={divergence === choice.value} disabled={locked} onChange={() => setDivergence(choice.value)} />

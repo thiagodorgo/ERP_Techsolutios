@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { withTokenColors } from "./helpers/cores-dos-tokens";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
@@ -333,10 +334,10 @@ test("[A8] SSR da aba com lista hidratada: item faturado → chip 'Faturado' e s
 test("[A8b] chip 'Faturado' no tom do Financeiro: a aba não escreve à mão o par de cores do 'Pago', e o SSR do chip traz o fundo e a cor de getTitleStatusTone('paid')", async () => {
   const { getTitleStatusTone } = await import("../src/modules/finance/titles/financial-titles.adapter");
   const tone = getTitleStatusTone("paid");
-  assert.match(tone.bg, /^#[0-9A-Fa-f]{6}$/, "o tom do 'Pago' tem fundo");
-  assert.match(tone.color, /^#[0-9A-Fa-f]{6}$/, "o tom do 'Pago' tem cor");
+  assert.match(withTokenColors(tone.bg), /^#[0-9A-Fa-f]{6}$/, "o tom do 'Pago' tem fundo");
+  assert.match(withTokenColors(tone.color), /^#[0-9A-Fa-f]{6}$/, "o tom do 'Pago' tem cor");
   const tabSource = stripComments(readFileSync(path.join(WO, "components/tabs/FinancialTab.tsx"), "utf8").replace(/\r\n/g, "\n")).toLowerCase();
-  for (const hex of [tone.bg, tone.color]) assert.ok(!tabSource.includes(hex.toLowerCase()), `cor do 'Pago' escrita à mão na aba: ${hex}`);
+  for (const hex of [tone.bg, tone.color, withTokenColors(tone.bg), withTokenColors(tone.color)]) assert.ok(!tabSource.includes(hex.toLowerCase()), `cor do 'Pago' escrita à mão na aba: ${hex}`);
 
   const { FinancialTab } = await loadTab();
   const list = { items: [invoicedItem({ id: "it-a", description: "Guincho leve faturado" })], totalAmount: 60, currency: "BRL" };

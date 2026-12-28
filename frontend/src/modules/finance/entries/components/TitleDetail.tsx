@@ -48,7 +48,7 @@ export function TitleDetail({
     <div className="pat-ab-detail-content">
       <div className="pat-ab-detail-grid pat-ab-detail-grid--2">
         <div className="pat-ab-detail-col">
-          <h4 style={{ fontSize: 11, fontWeight: 800, color: "#64748B", letterSpacing: ".06em", textTransform: "uppercase" }}>Título</h4>
+          <h4 style={{ fontSize: 11, fontWeight: 800, color: "var(--tela-texto-3)", letterSpacing: ".06em", textTransform: "uppercase" }}>Título</h4>
           {title.document ? <Field label="Documento">{title.document}</Field> : null}
           <Field label={receivable ? "Cliente" : "Fornecedor"}>{title.partyName}</Field>
           {title.category ? <Field label="Categoria">{title.category}</Field> : null}
@@ -57,11 +57,11 @@ export function TitleDetail({
           <Field label="Situação">{title.overdue && !terminal ? "Vencido" : getTitleStatusLabel(title.status)}</Field>
         </div>
         <div className="pat-ab-detail-col">
-          <h4 style={{ fontSize: 11, fontWeight: 800, color: "#64748B", letterSpacing: ".06em", textTransform: "uppercase" }}>Valores</h4>
+          <h4 style={{ fontSize: 11, fontWeight: 800, color: "var(--tela-texto-3)", letterSpacing: ".06em", textTransform: "uppercase" }}>Valores</h4>
           <Field label="Valor">{formatBRL(title.amount)}</Field>
           <Field label={receivable ? "Já recebido" : "Já pago"}>{formatBRL(title.paidAmount)}</Field>
           <Field label="Saldo em aberto">
-            <b style={{ color: open > 0 ? "#0F172A" : "#059669" }}>{formatBRL(open)}</b>
+            <b style={{ color: open > 0 ? "var(--text-strong)" : "var(--tela-ok-marca)" }}>{formatBRL(open)}</b>
           </Field>
         </div>
       </div>

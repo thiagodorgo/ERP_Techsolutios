@@ -395,7 +395,7 @@ export function ProfileList({
                     {isBroadAccess(role) ? (
                       <>
                         {" "}
-                        <StatusPill sm label="acesso amplo" bg="#FEF2F2" fg="#B91C1C" />
+                        <StatusPill sm label="acesso amplo" bg="var(--tela-perigo-fundo)" fg="var(--tela-perigo)" />
                       </>
                     ) : null}
                   </>
@@ -662,8 +662,8 @@ export function AccessProfilesView({ model }: { readonly model: AccessProfilesVi
           <div className="pat-kpi-row pat-kpi-row--4" aria-live="polite">
             <KpiStatCard
               icon={Users}
-              iconColor="#2563EB"
-              iconBg="#EFF6FF"
+              iconColor="var(--tela-info)"
+              iconBg="var(--tela-info-fundo)"
               value={roles.length}
               label="Perfis no catálogo"
               hint="perfis fixos da organização"
@@ -675,8 +675,8 @@ export function AccessProfilesView({ model }: { readonly model: AccessProfilesVi
             />
             <KpiStatCard
               icon={Shield}
-              iconColor="#B91C1C"
-              iconBg="#FEF2F2"
+              iconColor="var(--tela-perigo)"
+              iconBg="var(--tela-perigo-fundo)"
               value={broad}
               label="Dão acesso amplo"
               hint="gerem usuários ou perfis"
@@ -684,8 +684,8 @@ export function AccessProfilesView({ model }: { readonly model: AccessProfilesVi
               pressed={model.filter === "amplo"}
               ariaLabel={`Dão acesso amplo — ${broad} perfis. Filtrar a lista`}
             />
-            <KpiStatCard icon={Key} iconColor="#7C3AED" iconBg="#F5F3FF" value="—" label="Com ajuste individual" hint="leitura ainda indisponível" />
-            <KpiStatCard icon={Layers} iconColor="#B45309" iconBg="#FFFBEB" value="—" label="Do sistema antigo sem par" hint="leitura ainda indisponível" />
+            <KpiStatCard icon={Key} iconColor="var(--tela-violeta)" iconBg="var(--tela-violeta-fundo)" value="—" label="Com ajuste individual" hint="leitura ainda indisponível" />
+            <KpiStatCard icon={Layers} iconColor="var(--tela-aviso)" iconBg="var(--tela-aviso-fundo)" value="—" label="Do sistema antigo sem par" hint="leitura ainda indisponível" />
           </div>
 
           {twoFinance ? (

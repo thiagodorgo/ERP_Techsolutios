@@ -49,7 +49,7 @@ export function DesvincularChequeModal({
           <ShieldAlert size={14} aria-hidden="true" />
           <span>Ação do administrador: fica registrada na auditoria como crítica, com a sua justificativa.</span>
         </div>
-        <p style={{ fontSize: 13, color: "#334155", margin: 0 }}>
+        <p style={{ fontSize: 13, color: "var(--tela-texto)", margin: 0 }}>
           {`Cheque nº ${cheque.chequeNumber}${cheque.bank ? ` · ${cheque.bank}` : ""} · ${formatBRL(cheque.amount)}. Depois de desvinculado, o título pode ser recebido por outro meio; o cheque continua registrado em Cheques.`}
         </p>
         <label className="ui-field">

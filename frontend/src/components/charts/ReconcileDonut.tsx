@@ -64,8 +64,8 @@ export function ReconcileDonut({ pending, reconciled, valueDivergence, dateDiver
           offset += length;
           return circle;
         })}
-        <text x={60} y={58} textAnchor="middle" fontSize={20} fontWeight={800} fill="#0F172A">{`${percent}%`}</text>
-        <text x={60} y={74} textAnchor="middle" fontSize={9.5} fontWeight={700} fill="#64748B">conciliado</text>
+        <text x={60} y={58} textAnchor="middle" fontSize={20} fontWeight={800} fill="var(--text-strong)">{`${percent}%`}</text>
+        <text x={60} y={74} textAnchor="middle" fontSize={9.5} fontWeight={700} fill="var(--tela-texto-3)">conciliado</text>
       </svg>
       <div className="ui-reconcile-donut__legend" role="group" aria-label="Filtrar por situação da conciliação">
         {legend.map((segment) => (

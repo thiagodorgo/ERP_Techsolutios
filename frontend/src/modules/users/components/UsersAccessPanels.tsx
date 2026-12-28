@@ -35,10 +35,10 @@ type PanelProps = AlvoProps & {
 const pct = (part: number, whole: number) => (whole > 0 ? Math.round((part / whole) * 100) : 0);
 
 const TAG = {
-  ok: { bg: "#DCFCE7", fg: "#15803D" },
-  warn: { bg: "#FEF3C7", fg: "#B45309" },
-  crit: { bg: "#FEE2E2", fg: "#B91C1C" },
-  roxo: { bg: "#F3E8FF", fg: "#7E22CE" },
+  ok: { bg: "var(--tela-ok-fundo-2)", fg: "var(--tela-ok)" },
+  warn: { bg: "var(--tela-aviso-fundo-2)", fg: "var(--tela-aviso)" },
+  crit: { bg: "var(--tela-perigo-fundo-2)", fg: "var(--tela-perigo)" },
+  roxo: { bg: "var(--tela-roxo-fundo-2)", fg: "var(--tela-roxo)" },
 };
 
 function kpiPress(props: AlvoProps, key: string | null, label: string, value: number | string) {
@@ -47,7 +47,7 @@ function kpiPress(props: AlvoProps, key: string | null, label: string, value: nu
     pressed,
     onClick: () => props.onAlvo(key),
     ariaLabel: key === null ? `${label}: ${value} — mostrar todos os usuários` : `${label}: ${value} — ${pressed ? "remover o filtro" : "filtrar a lista"}`,
-    border: pressed && key !== null ? "#93C5FD" : undefined,
+    border: pressed && key !== null ? "var(--tela-info-borda-2)" : undefined,
   };
 }
 
@@ -58,8 +58,8 @@ function InvitesKpi(props: PanelProps) {
   return (
     <KpiStatCard
       icon={MailWarning}
-      iconColor="#B45309"
-      iconBg="#FFFBEB"
+      iconColor="var(--tela-aviso)"
+      iconBg="var(--tela-aviso-fundo)"
       value={model.invites}
       label="Convites a resolver"
       hint="ainda sem senha criada"
@@ -113,19 +113,19 @@ export function UsersKpisA(props: PanelProps & { readonly tenantHint: string }) 
     <div className={kpiRowClass(model)} aria-live="polite">
       <KpiStatCard
         icon={Users}
-        iconColor="#2563EB"
-        iconBg="#EFF6FF"
+        iconColor="var(--tela-info)"
+        iconBg="var(--tela-info-fundo)"
         value={model.total}
         label="Usuários cadastrados"
         hint={props.tenantHint}
         tag={model.createdLast30Days > 0 ? { label: `+${model.createdLast30Days} no mês`, ...TAG.ok } : undefined}
-        footer={model.total > 0 ? <GrowthSpark values={model.months.map((month) => month.cumulative)} color="#2563EB" /> : undefined}
+        footer={model.total > 0 ? <GrowthSpark values={model.months.map((month) => month.cumulative)} color="var(--tela-info)" /> : undefined}
         {...kpiPress(props, null, "Usuários cadastrados", model.total)}
       />
       <KpiStatCard
         icon={UserCheck}
-        iconColor="#15803D"
-        iconBg="#F0FDF4"
+        iconColor="var(--tela-ok)"
+        iconBg="var(--tela-ok-fundo)"
         value={model.active}
         label="Ativos"
         hint="com situação ativa na organização"
@@ -134,8 +134,8 @@ export function UsersKpisA(props: PanelProps & { readonly tenantHint: string }) 
       />
       <KpiStatCard
         icon={UserX}
-        iconColor="#B45309"
-        iconBg="#FFFBEB"
+        iconColor="var(--tela-aviso)"
+        iconBg="var(--tela-aviso-fundo)"
         value={model.inactive}
         label="Inativos"
         hint="sem acesso até serem reativados"
@@ -155,8 +155,8 @@ export function UsersKpisA(props: PanelProps & { readonly tenantHint: string }) 
       ) : (
         <KpiStatCard
           icon={LogIn}
-          iconColor="#7E22CE"
-          iconBg="#FAF5FF"
+          iconColor="var(--tela-roxo)"
+          iconBg="var(--tela-roxo-fundo)"
           value={model.never}
           label="Nunca acessaram"
           hint="cadastrados que ainda não entraram"
@@ -172,8 +172,8 @@ export function UsersKpisA(props: PanelProps & { readonly tenantHint: string }) 
       )}
       <KpiStatCard
         icon={ShieldCheck}
-        iconColor="#7E22CE"
-        iconBg="#FAF5FF"
+        iconColor="var(--tela-roxo)"
+        iconBg="var(--tela-roxo-fundo)"
         value={model.admins}
         label="Com acesso total"
         hint="perfis administrativos"
@@ -257,11 +257,11 @@ function LockedKpi({ label, note }: { readonly label: string; readonly note: str
   return (
     <div className="pat-kpi">
       <div className="pat-kpi__head">
-        <span className="pat-kpi__tile" style={{ background: "#F1F5F9", color: "#94A3B8" }} aria-hidden="true">
+        <span className="pat-kpi__tile" style={{ background: "var(--tela-neutro-fundo)", color: "var(--tela-texto-4)" }} aria-hidden="true">
           <Lock size={16} />
         </span>
       </div>
-      <div className="pat-kpi__value" style={{ color: "#94A3B8" }}>
+      <div className="pat-kpi__value" style={{ color: "var(--tela-texto-4)" }}>
         —
       </div>
       <div className="pat-kpi__label">{label}</div>
@@ -279,8 +279,8 @@ export function UsersKpisB(props: PanelProps) {
       ) : (
         <KpiStatCard
           icon={LogIn}
-          iconColor="#15803D"
-          iconBg="#F0FDF4"
+          iconColor="var(--tela-ok)"
+          iconBg="var(--tela-ok-fundo)"
           value={model.today}
           label="Acessaram hoje"
           hint={`de ${model.active} ativos`}
@@ -293,8 +293,8 @@ export function UsersKpisB(props: PanelProps) {
       ) : (
         <KpiStatCard
           icon={Activity}
-          iconColor="#2563EB"
-          iconBg="#EFF6FF"
+          iconColor="var(--tela-info)"
+          iconBg="var(--tela-info-fundo)"
           value={model.last7Days}
           label="Ativos nos últimos 7 dias"
           hint="último acesso em até 7 dias"
@@ -307,8 +307,8 @@ export function UsersKpisB(props: PanelProps) {
       ) : (
         <KpiStatCard
           icon={Clock}
-          iconColor="#B45309"
-          iconBg="#FFFBEB"
+          iconColor="var(--tela-aviso)"
+          iconBg="var(--tela-aviso-fundo)"
           value={model.dormant}
           label="Sem acesso há 30+ dias"
           hint="ativos que pararam de entrar"
@@ -321,8 +321,8 @@ export function UsersKpisB(props: PanelProps) {
       ) : (
         <KpiStatCard
           icon={UserPlus}
-          iconColor="#7E22CE"
-          iconBg="#FAF5FF"
+          iconColor="var(--tela-roxo)"
+          iconBg="var(--tela-roxo-fundo)"
           value={model.never}
           label="Nunca acessaram"
           hint="cadastrados sem primeiro acesso"
@@ -341,8 +341,8 @@ export function UsersKpisB(props: PanelProps) {
       ) : (
         <KpiStatCard
           icon={MonitorSmartphone}
-          iconColor="#0369A1"
-          iconBg="#F0F9FF"
+          iconColor="var(--tela-ceu)"
+          iconBg="var(--tela-ceu-fundo)"
           value={model.openSessions}
           label="Sessões abertas agora"
           hint={`${model.usersWithSession ?? 0} usuários conectados`}
@@ -386,7 +386,7 @@ function ProfileBars({ model, alvo, onAlvo }: AlvoProps & { readonly model: User
       </div>
       <div className="users-legend users-legend--static" aria-hidden="true">
         <span>
-          <i style={{ background: "#475569" }} />
+          <i style={{ background: "var(--tela-texto-2)" }} />
           ativos
         </span>
         {model.invites > 0 ? (
@@ -396,7 +396,7 @@ function ProfileBars({ model, alvo, onAlvo }: AlvoProps & { readonly model: User
           </span>
         ) : null}
         <span>
-          <i style={{ background: "#475569", opacity: 0.3 }} />
+          <i style={{ background: "var(--tela-texto-2)", opacity: 0.3 }} />
           inativos
         </span>
       </div>
@@ -527,7 +527,7 @@ function CheckRow(props: AlvoProps & { readonly filterKey: string; readonly valu
       </div>
     );
   }
-  const color = props.value ? props.color : "#15803D";
+  const color = props.value ? props.color : "var(--tela-ok)";
   return (
     <button
       type="button"
@@ -536,7 +536,7 @@ function CheckRow(props: AlvoProps & { readonly filterKey: string; readonly valu
       aria-label={`${props.label}: ${props.value} — filtrar a lista`}
       onClick={() => props.onAlvo(props.filterKey)}
     >
-      <i style={{ background: props.value ? props.color : "#22C55E" }} aria-hidden="true" />
+      <i style={{ background: props.value ? props.color : "var(--tela-ok-vivo)" }} aria-hidden="true" />
       <span className="users-check__t">{props.label}</span>
       <b style={{ color }}>{props.value}</b>
     </button>
@@ -561,12 +561,12 @@ export function UsersHealthC(props: PanelProps) {
           <small>ver todos os usuários</small>
         </button>
         <div className="users-health__checks">
-          <CheckRow {...props} filterKey="admin-dormente" value={model.adminDormant} label="Acesso total sem uso há mais de 30 dias" color="#B91C1C" note={props.accessNote} />
-          <CheckRow {...props} filterKey="inativo-sessao" value={model.inactiveWithSession} label="Inativos com sessão aberta" color="#B91C1C" note={props.sessionsNote} />
-          <CheckRow {...props} filterKey="dormentes" value={model.dormant} label="Ativos sem acesso há mais de 30 dias" color="#B45309" note={props.accessNote} />
-          <CheckRow {...props} filterKey="sem-primeiro" value={model.neverOver7Days} label="Cadastrados há 7+ dias sem primeiro acesso" color="#B45309" note={props.accessNote} />
-          <CheckRow {...props} filterKey="multi" value={model.multipleProfiles} label="Com mais de um perfil" color="#2563EB" note="" />
-          {model.invites > 0 ? <CheckRow {...props} filterKey="convites" value={model.invites} label="Convites a resolver" color="#B45309" note="" /> : null}
+          <CheckRow {...props} filterKey="admin-dormente" value={model.adminDormant} label="Acesso total sem uso há mais de 30 dias" color="var(--tela-perigo)" note={props.accessNote} />
+          <CheckRow {...props} filterKey="inativo-sessao" value={model.inactiveWithSession} label="Inativos com sessão aberta" color="var(--tela-perigo)" note={props.sessionsNote} />
+          <CheckRow {...props} filterKey="dormentes" value={model.dormant} label="Ativos sem acesso há mais de 30 dias" color="var(--tela-aviso)" note={props.accessNote} />
+          <CheckRow {...props} filterKey="sem-primeiro" value={model.neverOver7Days} label="Cadastrados há 7+ dias sem primeiro acesso" color="var(--tela-aviso)" note={props.accessNote} />
+          <CheckRow {...props} filterKey="multi" value={model.multipleProfiles} label="Com mais de um perfil" color="var(--tela-info)" note="" />
+          {model.invites > 0 ? <CheckRow {...props} filterKey="convites" value={model.invites} label="Convites a resolver" color="var(--tela-aviso)" note="" /> : null}
         </div>
       </div>
     </section>
