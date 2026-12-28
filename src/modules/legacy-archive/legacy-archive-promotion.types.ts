@@ -60,10 +60,31 @@ export type LegacyIncludeInYardRequest = {
   readonly target: LegacyPromotionTarget & { readonly yardId: string };
 };
 
+export class IncludeInYardIdentityConflictError extends Error {
+  readonly statusCode = 409;
+  readonly reason = "open_process_same_identity";
+
+  constructor(readonly processId?: string) {
+    super("open_process_same_identity");
+    this.name = "IncludeInYardIdentityConflictError";
+  }
+}
+
+export class LegacyArchiveInclusionExecutionError extends Error {
+  constructor(
+    readonly statusCode: 404 | 409 | 422,
+    readonly reason: "not_found" | "inclusion_pending_issue_changed" | "not_includable" | "invalid_profile_regime",
+  ) {
+    super(reason);
+    this.name = "LegacyArchiveInclusionExecutionError";
+  }
+}
+
 // Conflito de uso único por registro histórico. A classe mora neste módulo LIVRE de Prisma para que o
 // serviço a importe estaticamente sem arrastar o cliente de banco para dentro do `createApp` — o censo
 // B-SAN3-18 monta o app sem DATABASE_URL e qualquer import estático de `database/prisma.js` o derruba.
 export class LegacyArchivePromotionConflictError extends Error {
+  readonly statusCode = 409;
   readonly reason = "promotion_already_executed";
   constructor() {
     super("promotion_already_executed");
