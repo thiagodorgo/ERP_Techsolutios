@@ -248,7 +248,7 @@ function buildWhere(input: ListTariffInput): Prisma.TariffWhereInput {
   } as Prisma.TariffWhereInput;
 }
 
-function mapTariffRecord(record: {
+export function mapTariffRecord(record: {
   readonly id: string;
   readonly tenant_id: string;
   readonly price_table_id: string;
