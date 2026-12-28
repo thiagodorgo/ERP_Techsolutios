@@ -404,3 +404,15 @@ for (const allowed of [false, true]) {
     } finally { await m.unmount(); }
   });
 }
+for (const allowed of [false, true]) {
+  test(`página pré-entrada: sucesso respeita leitura ${allowed}`, async () => {
+    reset();
+    writeProcessDraft(preentryDraftKey(ORG, mockSession.user.id), filled);
+    const m = await mountPage("/patios/processos", ["platform:tenants:read", "impound:create", ...(allowed ? ["impound:read"] : [])]);
+    try {
+      await click(m, "Pré-entrada");
+      await save(m);
+      assert.equal(calls.some((call) => call.path === `/impound-processes/${PID}`), allowed);
+    } finally { await m.unmount(); }
+  });
+}
