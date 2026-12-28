@@ -296,10 +296,15 @@ test("T-18-db · CA-F10-4: virada guarda critérios pendentes e preserva a decis
       const before = await reviewEffects();
       assert.deepEqual(await persist(candidate, nextBatch.id), openReview);
       assert.deepEqual(await persist(candidate, commonBatch.id), openReview);
-      assert.deepEqual(await reviewEffects(), {
+      const after = await reviewEffects();
+      const reopened = after.issues.find((issue) => issue.id === reviewIssue.id);
+      const previous = before.issues.find((issue) => issue.id === reviewIssue.id);
+      assert.ok(reopened && previous);
+      assert.ok(reopened.updated_at >= previous.updated_at);
+      assert.deepEqual(after, {
         ...before,
         issues: before.issues.map((issue) => issue.id === reviewIssue.id ? {
-          ...issue,
+          ...issue, updated_at: reopened.updated_at,
           state: "open", resolved_by: null, resolved_at: null, resolution_note: null, updated_by: null,
         } : issue),
       });
