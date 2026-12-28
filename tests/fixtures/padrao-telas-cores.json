@@ -1,7 +1,7 @@
 {
   "geradoPor": "scripts/padrao-telas-census.mjs",
   "versao": 2,
-  "arquivosTotal": 1275,
+  "arquivosTotal": 1277,
   "cores": {
     "frontend/src/components/TablePage.tsx": {
       "#ecfdf5": 1,
@@ -1838,22 +1838,6 @@
     },
     "frontend/src/pages/ChangePasswordPage.tsx": {
       "#552277": 1
-    },
-    "frontend/src/pages/ContextSelectionPage.tsx": {
-      "#f1f5f9": 3,
-      "#0f172a": 3,
-      "#64748b": 4,
-      "#ffffff": 2,
-      "#e2e8f0": 2,
-      "#fef2f2": 2,
-      "#fecaca": 1,
-      "#dc2626": 3,
-      "#f8fafc": 1,
-      "#eff6ff": 1,
-      "#2563eb": 2,
-      "#ecfdf5": 1,
-      "#059669": 1,
-      "#94a3b8": 3
     },
     "frontend/src/pages/DashboardPage.tsx": {
       "#449933": 1

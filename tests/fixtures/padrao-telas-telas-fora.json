@@ -1,6 +1,6 @@
 {
   "geradoPor": "scripts/padrao-telas-census.mjs",
-  "rotasTotal": 111,
+  "rotasTotal": 112,
   "telas": {
     "/login": [
       "header-ausente",
@@ -26,14 +26,6 @@
     ],
     "/confirm-email-change": [
       "desatualizado"
-    ],
-    "/select-context": [
-      "header-ausente",
-      "sem-acesso",
-      "desatualizado",
-      "vazio",
-      "erro",
-      "carregando"
     ],
     "/platform/plans-modules": [
       "header-ausente",
@@ -199,25 +191,6 @@
       "vazio",
       "erro"
     ],
-    "/controle/usuarios/acessos": [
-      "header-ausente",
-      "header-proprio",
-      "sem-acesso",
-      "desatualizado",
-      "vazio",
-      "erro",
-      "lista-sem-detalhe"
-    ],
-    "/controle/usuarios/sessoes": [
-      "header-ausente",
-      "header-proprio",
-      "acoes-na-linha",
-      "sem-acesso",
-      "desatualizado",
-      "vazio",
-      "erro",
-      "lista-sem-detalhe"
-    ],
     "/field-operators": [
       "header-ausente",
       "sem-acesso",
@@ -330,24 +303,6 @@
       "desatualizado",
       "vazio",
       "erro"
-    ],
-    "/notifications": [
-      "header-ausente",
-      "header-proprio",
-      "sem-acesso",
-      "desatualizado",
-      "vazio",
-      "erro"
-    ],
-    "/controle/notificacoes": [
-      "header-ausente",
-      "header-proprio",
-      "acoes-na-linha",
-      "sem-acesso",
-      "desatualizado",
-      "vazio",
-      "erro",
-      "lista-sem-detalhe"
     ]
   }
 }
