@@ -191,3 +191,28 @@ test("T-11B-02B retém órfão, divergência, ausência, retenção de par e vig
     ["50", tariffBranch], ["51", "ffe10400-a53a-4667-a960-b9ce94a3283b"],
   ]))), ["branchId"]);
 });
+
+test("T-11B-02B J1-11B-TAR-2 exige preço vigente de todos os tipos mapeados em cada setor", () => {
+  const yards = [tariffYard("50", "5"), tariffYard("60", "6")];
+  const type8 = [sectorPrice("1", "5"), sectorPrice("2", "6")];
+  const type9 = [
+    sectorPrice("3", "5", { its_tipo_veiculo: "9" }),
+    sectorPrice("4", "6", { its_tipo_veiculo: "9" }),
+  ];
+  const sameCategory = new Map([['["1","8"]', "CAR"], ['["1","9"]', "CAR"]]);
+  const evidence = evidenceFor("1", "2", "3", "4");
+  assert.deepEqual(planSectorPrices(type8, yards, evidence, sameCategory), [
+    ["1", { field: "unitPrice (empresa 1, setor 5, tipo 9, categoria CAR)" }],
+    ["2", { field: "unitPrice (empresa 1, setor 5, tipo 9, categoria CAR)" }],
+  ]);
+  const holdFields = (rows: ReturnType<typeof planSectorPrices>) =>
+    rows.map(([, result]) => "field" in result ? result.field : "apta");
+  assert.deepEqual(holdFields(planSectorPrices([...type8, type9[0]!], yards, evidence, sameCategory)),
+    Array(3).fill("unitPrice (empresa 1, setor 6, tipo 9, categoria CAR)"));
+
+  const complete = [...type8, ...type9];
+  assert.deepEqual(holdFields(planSectorPrices(complete, yards, evidence, sameCategory)), Array(4).fill("apta"));
+  const differentPeriod = new Map<string, { scope: "PUBLIC_AGREEMENT"; validFrom: string; approvalRef: string }>(evidence);
+  differentPeriod.set('["1","4"]', { ...approvedPeriod, validFrom: "2026-05-01" });
+  assert.deepEqual(holdFields(planSectorPrices(complete, yards, differentPeriod, sameCategory)), Array(4).fill("branchId"));
+});

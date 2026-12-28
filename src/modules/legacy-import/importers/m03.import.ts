@@ -354,6 +354,7 @@ type M03TariffYard = {
 export type M03TariffWorkRow = M03TariffCandidate & {
   readonly yards: readonly M03TariffYard[];
   readonly peers: readonly M03TariffCandidate[];
+  readonly vehicleTypesByCompanyCategory: ReadonlyMap<string, ReadonlySet<string>>;
 };
 
 const m03TariffModes = new Map<string, TariffBillingMode>([
@@ -419,6 +420,16 @@ export function composeM03TariffWork(
     return [{ sourceKey: m03PositiveId(patio.pa_id), company, sector: m03PositiveId(patio.pa_setor), branchId: branchOf(company) }];
   });
 
+  const vehicleTypesByCompanyCategory = new Map<string, Set<string>>();
+  for (const [sourceKey, category] of criteria?.vehicleCategories ?? []) {
+    const [, company, vehicleType] = /^\["([1-9]\d*)","([1-9]\d*)"\]$/.exec(sourceKey) ?? [];
+    if (!company || !vehicleType || !isVehicleCategory(category)) continue;
+    const key = JSON.stringify([company, category]);
+    const types = vehicleTypesByCompanyCategory.get(key) ?? new Set<string>();
+    types.add(vehicleType);
+    vehicleTypesByCompanyCategory.set(key, types);
+  }
+
   const peersByItem = new Map<string | null, M03TariffCandidate[]>();
   const candidates = archive.flatMap(({ record, issues }) => {
     if (record.sourceTable !== M03_TARIFF_DELETION_MARK.table
@@ -445,7 +456,7 @@ export function composeM03TariffWork(
     return eligible ? [candidate] : [];
   });
   const rows: readonly M03TariffWorkRow[] = candidates.map((row) => ({
-    ...row, yards, peers: peersByItem.get(row.itemKey) ?? [],
+    ...row, yards, peers: peersByItem.get(row.itemKey) ?? [], vehicleTypesByCompanyCategory,
   }));
   return { rows, yards, candidates };
 }
@@ -459,7 +470,7 @@ export function resolveM03Tariff(
   if (!branchId || !company || !sector || !row.yards.some((yard) => yard.company === company && yard.sector === sector)) {
     return { field: "branchId" };
   }
-  const coveredSectors = new Set<string>();
+  const coveredSectors = new Map<string, { readonly company: string; readonly sector: string }>();
   const seenYards = new Set<string>();
   for (const yard of row.yards) {
     const actualBranch = yard.sourceKey ? branchByYard.get(yard.sourceKey) : undefined;
@@ -467,23 +478,17 @@ export function resolveM03Tariff(
     if (!yard.sourceKey || !yard.company || !yard.sector || yard.branchId !== branchId
       || actualBranch !== branchId || seenYards.has(yard.sourceKey)) return { field: "branchId" };
     seenYards.add(yard.sourceKey);
-    coveredSectors.add(JSON.stringify([yard.company, yard.sector]));
+    coveredSectors.set(JSON.stringify([yard.company, yard.sector]), { company: yard.company, sector: yard.sector });
   }
   const peersBySector = new Map<string, M03TariffCandidate[]>();
-  const typesByCompany = new Map<string | null, Set<string>>();
   for (const peer of row.peers) {
     const key = JSON.stringify([peer.company, peer.sector]);
     if (!coveredSectors.has(key) || (peer.category !== price.vehicleCategory && peer.category !== null)) continue;
     const peers = peersBySector.get(key) ?? [];
     peers.push(peer);
     peersBySector.set(key, peers);
-    if (peer.vehicleType) {
-      const types = typesByCompany.get(peer.company) ?? new Set<string>();
-      types.add(peer.vehicleType);
-      typesByCompany.set(peer.company, types);
-    }
   }
-  for (const key of coveredSectors) {
+  for (const [key, { company, sector }] of coveredSectors) {
     const peers = peersBySector.get(key) ?? [];
     if (peers.length === 0) return { field: "branchId" };
     const types = new Set<string>();
@@ -492,7 +497,13 @@ export function resolveM03Tariff(
         || canonicalJson(peer.price) !== canonicalJson(price)) return { field: "branchId" };
       types.add(peer.vehicleType);
     }
-    if (peers.length > 0 && types.size !== typesByCompany.get(peers[0]!.company)?.size) return { field: "branchId" };
+    const requiredTypes = row.vehicleTypesByCompanyCategory.get(JSON.stringify([company, price.vehicleCategory]));
+    if (!requiredTypes) return { field: "vehicleCategory" };
+    for (const type of requiredTypes) {
+      if (!types.has(type)) {
+        return { field: `unitPrice (empresa ${company}, setor ${sector}, tipo ${type}, categoria ${price.vehicleCategory})` };
+      }
+    }
   }
   return { ...price, branchId };
 }
