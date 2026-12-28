@@ -203,6 +203,43 @@ void main() {
     expect(effects, 2);
   });
 
+  test(
+    'dois formulários iguais confirmados têm duas chaves e dois efeitos',
+    () async {
+      final tab = AuthorityWebTestTab();
+      await tab.authenticate('credencial');
+      final effects = <String>{};
+      tab.respond = (request) {
+        final added = effects.add(request.data['client_action_id'] as String);
+        return {'received': true, 'already_applied': !added};
+      };
+
+      final first = await tab.controller.submit(draft);
+      final second = await tab.controller.submit(
+        const AuthorityRemovalDraft(plate: 'ABC1D23'),
+      );
+
+      expect(tab.keys, [first, second]);
+      expect(effects, hasLength(2));
+      expect(second, isNot(first));
+    },
+  );
+
+  test('recusa definitiva encerra a chave do formulário', () async {
+    final tab = AuthorityWebTestTab();
+    await tab.authenticate('credencial');
+    tab.respond = (request) => throw responseError(request, 400);
+
+    expect(await tab.controller.submit(draft), isNull);
+    expect(tab.state.failure, AuthoritySendFailure.rejected);
+    final rejectedKey = tab.keys.single;
+
+    tab.respond = (_) => received;
+    final next = await tab.controller.submit(draft);
+    expect(tab.keys, [rejectedKey, next]);
+    expect(next, isNot(rejectedKey));
+  });
+
   test('sem confirmação o pedido não aparece como enviado', () async {
     final tab = AuthorityWebTestTab();
     tab.respond = (request) => {'items': []};

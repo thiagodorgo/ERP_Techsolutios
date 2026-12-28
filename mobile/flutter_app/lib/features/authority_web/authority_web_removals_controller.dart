@@ -28,8 +28,7 @@ class AuthorityWebRemovalsController extends AuthorityRemovalsController {
     );
     _session = session;
     final generation = ++_generation;
-    _lastDraft = null;
-    _lastId = null;
+    _clearPendingSubmission();
     if (session == null || !session.allows('my_requests')) {
       return const AuthorityRemovalsState(loading: false);
     }
@@ -68,6 +67,11 @@ class AuthorityWebRemovalsController extends AuthorityRemovalsController {
         previous.reason == draft.reason;
   }
 
+  void _clearPendingSubmission() {
+    _lastDraft = null;
+    _lastId = null;
+  }
+
   @override
   Future<String?> submit(AuthorityRemovalDraft draft) async {
     final session = _session;
@@ -100,6 +104,7 @@ class AuthorityWebRemovalsController extends AuthorityRemovalsController {
       });
       if (!_current(generation)) return null;
       if (result is SubmissionSent<void>) {
+        _clearPendingSubmission();
         state = state.copyWith(clearFailure: true);
         return id;
       }
@@ -109,6 +114,9 @@ class AuthorityWebRemovalsController extends AuthorityRemovalsController {
       if (error.failure == AuthoritySendFailure.sessionEnded) {
         await _expireSession();
       } else {
+        if (error.failure == AuthoritySendFailure.rejected) {
+          _clearPendingSubmission();
+        }
         state = state.copyWith(failure: error.failure);
       }
     } catch (_) {
