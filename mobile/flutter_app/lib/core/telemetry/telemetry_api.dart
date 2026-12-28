@@ -11,11 +11,12 @@ abstract class TelemetryApi {
   Future<List<TelemetrySyncResult>> sendBatch(List<TelemetryEvent> events);
 }
 
-/// 400 genérico do servidor (`invalid_request`): é a resposta dele a qualquer
-/// erro não tratado, então não prova que um item é ruim. O lote é reenviado
-/// item a item e nada é apagado.
+/// HTTP 400 sem prova de que um item é inválido. O envelope canônico do
+/// servidor permite isolar os itens do lote antes de aguardar nova tentativa.
 class TelemetryUnidentifiedRefusal implements Exception {
-  const TelemetryUnidentifiedRefusal();
+  const TelemetryUnidentifiedRefusal({this.isolateBatch = false});
+
+  final bool isolateBatch;
 }
 
 /// Stub seguro: enquanto não há token (não autenticado), não envia — devolve
@@ -57,14 +58,15 @@ class DioTelemetryApi implements TelemetryApi {
     final body = data is Map ? data['error'] : null;
     final reason = body is Map ? body['reason'] : null;
     final code = body is Map ? body['code'] : null;
-    if (status == 400 && code == 'BAD_REQUEST' && reason == 'invalid_request') {
-      return const TelemetryUnidentifiedRefusal();
+    if (status == 400) {
+      return TelemetryUnidentifiedRefusal(
+        isolateBatch: code == 'BAD_REQUEST' && reason == 'invalid_request',
+      );
     }
     // Apenas o contrato do validador prova que o dado de um item é inválido.
     // Erros de envelope, perfil e respostas de intermediários ficam na fila.
-    if ((status == 400 || status == 422) &&
-        !(status == 422 &&
-            code == 'TELEMETRY_VALIDATION' &&
+    if (status == 422 &&
+        !(code == 'TELEMETRY_VALIDATION' &&
             _itemValidationReasons.contains(reason))) {
       return const ApiServerError(statusCode: 0);
     }

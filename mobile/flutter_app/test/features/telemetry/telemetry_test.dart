@@ -28,11 +28,28 @@ import 'package:erp_techsolutions_mobile/features/work_orders/data/work_order_re
 import 'package:erp_techsolutions_mobile/features/work_orders/domain/work_order_models.dart';
 import 'package:erp_techsolutions_mobile/core/bootstrap/bootstrap_session.dart';
 import 'package:erp_techsolutions_mobile/core/permissions/permission_resolver.dart';
+import 'package:erp_techsolutions_mobile/core/auth/auth_notifier.dart';
+import 'package:erp_techsolutions_mobile/core/auth/auth_repository.dart';
+import 'package:erp_techsolutions_mobile/core/auth/auth_token_storage.dart';
+import 'package:erp_techsolutions_mobile/core/bootstrap/bootstrap_repository.dart';
+import 'package:erp_techsolutions_mobile/core/location/location_consent_providers.dart';
+import 'package:erp_techsolutions_mobile/core/location/location_consent_sync.dart';
+import 'package:erp_techsolutions_mobile/core/sync/auto_sync_coordinator.dart';
+import 'package:erp_techsolutions_mobile/core/telemetry/telemetry_providers.dart';
+import 'package:erp_techsolutions_mobile/core/telemetry/telemetry_retry_gate.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 // ignore: depend_on_referenced_packages
 import 'package:sqlite3/sqlite3.dart' as sqlite3;
 
 const _tenantId = 'tenant-tele';
+const _generic400 = (
+  400,
+  <String, Object?>{
+    'error': {'code': 'BAD_REQUEST', 'reason': 'invalid_request'},
+  },
+);
 const _realWorkOrderUuid = '11111111-2222-3333-4444-555555555555';
 
 void main() {
@@ -603,6 +620,209 @@ void main() {
   });
 
   group('Recusas HTTP da telemetria', () {
+    test('400 genérico aumenta a espera persistida até 60 minutos', () async {
+      FlutterSecureStorage.setMockInitialValues({});
+      final store = InMemoryTelemetryLocalStore([_event()]);
+      var now = DateTime.utc(2026, 12, 28);
+      var requests = 0;
+      final dio = Dio(BaseOptions(baseUrl: 'http://localhost'));
+      addTearDown(dio.close);
+      dio.httpClientAdapter = _TelemetryAdapter((events) {
+        requests++;
+        return _generic400;
+      });
+
+      // Recria serviço e porta de espera a cada chamada, como ao abrir o app.
+      Future<TelemetryFlushSummary> flush() => TelemetrySyncService(
+        store: store,
+        api: DioTelemetryApi(dio),
+        retryGate: TelemetryRetryGate(clock: () => now),
+        userId: 'operator-a',
+      ).flushTenant(_tenantId);
+
+      var attempts = 0;
+      for (final minutes in [1, 2, 4, 8, 16, 32, 60, 60]) {
+        expect((await flush()).failed, 1);
+        expect(requests, ++attempts);
+        now = now.add(Duration(minutes: minutes, seconds: -1));
+        await flush();
+        expect(requests, attempts, reason: 'ainda em espera de $minutes min');
+        expect(
+          (await store.eventsForTenant(_tenantId)).single.localId,
+          'tele-local-1',
+        );
+        now = now.add(const Duration(seconds: 1));
+      }
+      expect((await flush()).failed, 1);
+      expect(requests, attempts + 1);
+    });
+
+    test('versão nova retoma e resposta aceita zera a progressão', () async {
+      FlutterSecureStorage.setMockInitialValues({});
+      final store = InMemoryTelemetryLocalStore([_event()]);
+      var now = DateTime.utc(2026, 12, 28);
+      var requests = 0;
+      var accept = false;
+      final dio = Dio(BaseOptions(baseUrl: 'http://localhost'));
+      addTearDown(dio.close);
+      dio.httpClientAdapter = _TelemetryAdapter((events) {
+        requests++;
+        if (!accept) return _generic400;
+        return (
+          200,
+          {
+            'data': {
+              'results': [
+                {
+                  'client_action_id': events.single['client_action_id'],
+                  'status': 'accepted',
+                },
+              ],
+            },
+          },
+        );
+      });
+
+      Future<TelemetryFlushSummary> flush(String version) =>
+          TelemetrySyncService(
+            store: store,
+            api: DioTelemetryApi(dio),
+            retryGate: TelemetryRetryGate(
+              clock: () => now,
+              appVersion: version,
+            ),
+            userId: 'operator-a',
+          ).flushTenant(_tenantId);
+
+      await flush('1');
+      await flush('1');
+      expect(requests, 1);
+      await flush('2');
+      expect(requests, 2);
+      now = now.add(const Duration(minutes: 1));
+      await flush('2');
+      expect(requests, 3);
+      now = now.add(const Duration(minutes: 2));
+      accept = true;
+      expect((await flush('2')).accepted, 1);
+      expect(await store.eventsForTenant(_tenantId), isEmpty);
+
+      accept = false;
+      await store.enqueue(_event());
+      await flush('2');
+      expect(requests, 5);
+      now = now.add(const Duration(minutes: 1));
+      await flush('2');
+      expect(requests, 6, reason: 'a aceitação voltou a espera para 1 min');
+    });
+
+    test('login e sincronização manual retomam só a fila do titular', () async {
+      FlutterSecureStorage.setMockInitialValues({});
+      final store = InMemoryTelemetryLocalStore([_event()]);
+      final gate = TelemetryRetryGate(clock: () => DateTime.utc(2026, 12, 28));
+      var requests = 0;
+      final dio = Dio(BaseOptions(baseUrl: 'http://localhost'));
+      addTearDown(dio.close);
+      dio.httpClientAdapter = _TelemetryAdapter((events) {
+        requests++;
+        return _generic400;
+      });
+      final storage = InMemoryAuthTokenStorage();
+      final container = ProviderContainer(
+        overrides: [
+          authTokenStorageProvider.overrideWithValue(storage),
+          authRepositoryProvider.overrideWithValue(
+            LocalDevAuthRepository(storage: storage),
+          ),
+          bootstrapSessionProvider.overrideWith(
+            (_) async => const BootstrapSession(
+              activeTenant: TenantContext(
+                tenantId: _tenantId,
+                displayName: 'Test',
+              ),
+              enabledModules: [],
+              permissions: PermissionSet({}),
+            ),
+          ),
+          telemetryRetryGateProvider.overrideWithValue(gate),
+          telemetryLocalStoreProvider.overrideWithValue(store),
+          telemetryApiProvider.overrideWithValue(DioTelemetryApi(dio)),
+          telemetryCaptureServiceProvider.overrideWith(
+            (_) => throw UnsupportedError('captura'),
+          ),
+          locationConsentSyncProvider.overrideWithValue(
+            LocationConsentSync(
+              store: InMemoryLocationConsentStore(),
+              currentOwner: () => null,
+              api: () => throw UnsupportedError('consentimento'),
+              fieldLocationStore: () =>
+                  throw UnsupportedError('posição antiga'),
+              telemetryStore: () => store,
+            ),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+      await container.read(authStateProvider.future);
+      await container.read(bootstrapSessionProvider.future);
+      final auth = container.read(authStateProvider.notifier);
+      Future<void> login() => auth.login(
+        email: 'operator@example.test',
+        password: 'test',
+        tenantId: _tenantId,
+      );
+      await login();
+      final userId = container
+          .read(authStateProvider)
+          .requireValue
+          .session!
+          .user
+          .sub;
+      final coordinator = container.read(autoSyncCoordinatorProvider.notifier);
+      await coordinator.sendPositions();
+      await coordinator.sendPositions();
+      expect(requests, 1);
+
+      // As outras chaves estão livres para enviar e ganham esperas próprias.
+      final otherTeam = InMemoryTelemetryLocalStore([
+        _event(tenantId: 'other-team'),
+      ]);
+      Future<void> failOther(
+        TelemetryLocalStore buffer,
+        String tenant,
+        String person,
+      ) async {
+        await TelemetrySyncService(
+          store: buffer,
+          api: DioTelemetryApi(dio),
+          retryGate: gate,
+          userId: person,
+        ).flushTenant(tenant);
+      }
+
+      await failOther(otherTeam, 'other-team', userId);
+      await failOther(
+        InMemoryTelemetryLocalStore([_event()]),
+        _tenantId,
+        'other-person',
+      );
+      expect(requests, 3);
+
+      await login();
+      await coordinator.sendPositions();
+      expect(requests, 4, reason: 'novo login da mesma pessoa');
+      await coordinator.triggerManual();
+      expect(requests, 5, reason: 'toque em sincronizar');
+      await coordinator.sendPositions();
+      expect(requests, 5, reason: 'novo 400 volta a aguardar');
+      expect((await gate.read('other-team', userId)).waiting, isTrue);
+      expect((await gate.read(_tenantId, 'other-person')).waiting, isTrue);
+      expect(
+        (await store.eventsForTenant(_tenantId)).single.localId,
+        'tele-local-1',
+      );
+    });
+
     test(
       'motivo desconhecido preserva posição mesmo após isolamento',
       () async {

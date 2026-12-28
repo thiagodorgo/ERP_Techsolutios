@@ -4,6 +4,7 @@ import 'telemetry_api.dart';
 import 'telemetry_codec.dart';
 import 'telemetry_event.dart';
 import 'telemetry_local_store.dart';
+import 'telemetry_retry_gate.dart';
 
 class TelemetryFlushSummary {
   const TelemetryFlushSummary({
@@ -11,12 +12,16 @@ class TelemetryFlushSummary {
     this.alreadyApplied = 0,
     this.rejected = 0,
     this.failed = 0,
+    this.generic400 = false,
   });
 
   final int accepted;
   final int alreadyApplied;
   final int rejected;
   final int failed;
+
+  /// A espera por 400 genérico é controlada pela fila de telemetria.
+  final bool generic400;
 
   /// Total efetivamente removido do buffer (estados terminais).
   int get purged => accepted + alreadyApplied + rejected;
@@ -27,6 +32,7 @@ class TelemetryFlushSummary {
         alreadyApplied: alreadyApplied + other.alreadyApplied,
         rejected: rejected + other.rejected,
         failed: failed + other.failed,
+        generic400: generic400 || other.generic400,
       );
 }
 
@@ -35,8 +41,9 @@ class TelemetryFlushSummary {
 /// mapeia por `clientActionId`:
 ///  - accepted / already_applied → purga (terminal-sucesso; idempotente);
 ///  - rejected → descarta SEM retry (recusa definitiva DAQUELE item);
-///  - lote recusado com 400/422 → reenvio item a item na mesma passada: o item
-///    que sozinho recebe 400/422 é recusa definitiva e sai; os outros seguem;
+///  - lote recusado pelo validador ou com 400 canônico → isola os itens;
+///    só a recusa definitiva de um item autoriza removê-lo;
+///  - 400 genérico → conserva os itens e aplica a espera persistida da fila;
 ///  - qualquer outra coisa (rede, prazo, 401, 403, 404, 408, 409, 429, 5xx,
 ///    resposta sem status, sessão vencida ou trocada; item sem resposta ou com
 ///    outro status) → o item fica guardado como `failed` e tenta de novo, sem
@@ -47,14 +54,45 @@ class TelemetrySyncService {
     required TelemetryLocalStore store,
     required TelemetryApi api,
     this.maxBatchSize = 50,
+    TelemetryRetryGate? retryGate,
+    String? userId,
+    bool Function()? sessionStillLive,
   }) : _store = store,
-       _api = api;
+       _api = api,
+       _retryGate = retryGate,
+       _userId = userId,
+       _sessionStillLive = sessionStillLive;
 
   final TelemetryLocalStore _store;
   final TelemetryApi _api;
   final int maxBatchSize;
+  final TelemetryRetryGate? _retryGate;
+  final String? _userId;
+  final bool Function()? _sessionStillLive;
 
   Future<TelemetryFlushSummary> flushTenant(String tenantId) async {
+    final gate = _retryGate;
+    final userId = _userId;
+    if (gate == null || userId == null) return _flush(tenantId);
+
+    final retry = await gate.read(tenantId, userId);
+    if (retry.waiting) return const TelemetryFlushSummary(generic400: true);
+    if (_sessionStillLive?.call() == false) {
+      return const TelemetryFlushSummary();
+    }
+
+    final summary = await _flush(tenantId);
+    if (_sessionStillLive?.call() != false) {
+      if (summary.accepted > 0 || summary.alreadyApplied > 0) {
+        if (retry.minutes > 0) await gate.reset(tenantId, userId);
+      } else if (summary.generic400) {
+        await gate.postpone(tenantId, userId, retry.minutes);
+      }
+    }
+    return summary;
+  }
+
+  Future<TelemetryFlushSummary> _flush(String tenantId) async {
     final pending = await _store.pendingForTenant(
       tenantId,
       limit: maxBatchSize,
@@ -67,9 +105,17 @@ class TelemetrySyncService {
       // dart format off
       if (error is ApiSessionChangedError) return const TelemetryFlushSummary(); // sessão trocou: telemetria
       // dart format on
-      if (_refusesContent(error)) return _flushOneByOne(pending);
+      if (_isDefinitiveRefusal(error) ||
+          (error is TelemetryUnidentifiedRefusal &&
+              error.isolateBatch &&
+              pending.length > 1)) {
+        return _flushOneByOne(pending);
+      }
       await _markAllFailed(pending, error);
-      return TelemetryFlushSummary(failed: pending.length);
+      return TelemetryFlushSummary(
+        failed: pending.length,
+        generic400: error is TelemetryUnidentifiedRefusal,
+      );
     }
   }
 
@@ -91,7 +137,7 @@ class TelemetrySyncService {
           total += const TelemetryFlushSummary(rejected: 1);
         } else if (error is TelemetryUnidentifiedRefusal) {
           await _markAllFailed([event], error);
-          total += const TelemetryFlushSummary(failed: 1);
+          total += const TelemetryFlushSummary(failed: 1, generic400: true);
         } else {
           final left = pending.sublist(i);
           await _markAllFailed(left, error);
@@ -105,9 +151,6 @@ class TelemetrySyncService {
   bool _isDefinitiveRefusal(Object error) =>
       error is ApiServerError &&
       (error.statusCode == 400 || error.statusCode == 422);
-
-  bool _refusesContent(Object error) =>
-      _isDefinitiveRefusal(error) || error is TelemetryUnidentifiedRefusal;
 
   Future<void> _markAllFailed(List<TelemetryEvent> events, Object error) async {
     final mapped = _mapError(error);
