@@ -475,6 +475,12 @@ test("T-2812-EXP · GET autenticado usa a última tentativa sem alterar lote, re
     import("../src/database/prisma.js"),
   ]);
   const admin = createPrismaClient(connectionString!);
+  // Os imports do topo já leram o ambiente; no trabalho "backend" ele vem como memória.
+  const { env } = await import("../src/config/env.js");
+  const { resetAuctionLotDispatchRuntimeForTests } = await import("../src/modules/auction/auction.runtime.js");
+  const persistence = env.CORE_SAAS_PERSISTENCE;
+  env.CORE_SAAS_PERSISTENCE = "prisma";
+  resetAuctionLotDispatchRuntimeForTests();
   const server = createApp(new PrismaCoreSaasService()).listen(0, "127.0.0.1");
   const tenantIds: string[] = [];
   try {
@@ -507,7 +513,9 @@ test("T-2812-EXP · GET autenticado usa a última tentativa sem alterar lote, re
     for (const [index, dispatch] of [current, hidden].entries()) {
       const processId = await seedProcess(admin, tenantId, profileId);
       const process = await admin.impoundProcess.findUniqueOrThrow({ where: { id: processId } });
-      await admin.yard.update({ where: { id: process.yard_id! }, data: { branch_id: branchId } });
+      // Quem tem a filial vê todos os pátios dela; o lote fora do recorte fica num pátio de outra filial.
+      const yardBranch = dispatch.id === current.id ? branchId : await seedBranch(admin, tenantId, "B");
+      await admin.yard.update({ where: { id: process.yard_id! }, data: { branch_id: yardBranch } });
       await seedLot(admin, tenantId, eventId, processId, userId, String(index + 1));
       const lot = await admin.auctionLot.findFirstOrThrow({ where: { tenant_id: tenantId, process_id: processId } });
       await admin.auctionLotDispatchItem.create({
@@ -584,6 +592,8 @@ test("T-2812-EXP · GET autenticado usa a última tentativa sem alterar lote, re
     assert.equal(confirmed.confirmedAt, confirmedAt.toISOString());
     assert.deepEqual(confirmed.attempts, resent.attempts);
   } finally {
+    env.CORE_SAAS_PERSISTENCE = persistence;
+    resetAuctionLotDispatchRuntimeForTests();
     await closeServer(server);
     await cleanupDomain(admin, tenantIds);
     await cleanupIdentityFixture(admin, tenantIds);
