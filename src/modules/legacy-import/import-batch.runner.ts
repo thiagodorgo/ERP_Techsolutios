@@ -33,6 +33,7 @@ import { transformLegacyRow, type LegacySourceRow } from "./legacy-row.transform
 import type { LegacyGeographyCounters, LegacyGeographyProjection } from "./importers/geographic.js";
 import { assertM01ExcludedSignals } from "./importers/m01-projection.js";
 import { assertAndClaimLegacyImportBranch } from "./legacy-import-branch-binding.js";
+import type { LegacyYardCreationInput } from "./importers/yard-creation.js";
 
 export type LegacyImportTableInput = {
   readonly name: string;
@@ -75,6 +76,8 @@ export type RunLegacyImportInput = LegacyImportBatchIdentity & Pick<CreateLegacy
   };
   /** B-LEG-M12-01b — projeção pura já planejada; nunca compartilha entrada com as tabelas genéricas. */
   readonly geographicProjection?: LegacyGeographyProjection;
+  /** Critérios aprovados do snapshot. As linhas vêm da mesma lista de trabalho usada pelo acervo. */
+  readonly yardProjection?: Pick<LegacyYardCreationInput, "criteriaByCompany">;
   /** B-LEG-M09-01 — fundação de remoção e prestadores; a carga real só roda na virada. */
   readonly m09Projection?: Omit<
     import("./legacy-import.types.js").ProjectLegacyM09FoundationInput,
@@ -143,6 +146,10 @@ export class LegacyImportBatchRunner {
     const presentationTables = safeInput.tables.filter(table => table.name === LEGACY_M05_PRESENTATION_SOURCE_TABLE);
     if (presentationTables.length > 1) throw new Error("legacy_m05_presentation_source_mismatch");
     assertManifest(safeInput.columns, safeInput.tables, safeInput.manifest);
+    if (safeInput.yardProjection && safeInput.tables.some((table) => table.name === "patios" && table.rows.length)
+      && !this.repository.projectYards) {
+      throw new Error("legacy_yard_projector_missing");
+    }
     assertGeographicProjectionChannel(safeInput);
     if (safeInput.m03Projection && !this.repository.projectM03Archive) throw new Error("legacy_m03_archive_target_missing");
     const m03 = prepareM03(safeInput);
@@ -213,7 +220,12 @@ export class LegacyImportBatchRunner {
             cleanup: table.cleanup,
             columns,
           }, row);
-          return { ...item, record: { ...item.record, branchId: resolveBranchId(row, map) } };
+          // Em pátios da virada, a falta de de-para para uma linha vira espera após o acervo.
+          const branchId = table.name === "patios" && safeInput.yardProjection
+            && !Object.hasOwn(map, String(row.pa_empresa ?? "").trim())
+            ? null
+            : resolveBranchId(row, map);
+          return { ...item, record: { ...item.record, branchId } };
         });
         // Partição exata (B-LEG-M14-06 aceite 6: lidas = escritas + em espera + structure_only).
         // Pendência informativa preserva a linha nos totais; review/bloqueante conta em `rows_held`.
@@ -284,6 +296,7 @@ export class LegacyImportBatchRunner {
         };
       }
       await this.projectBranches(safeInput, batch.id, lease);
+      await this.projectYards(safeInput, safeInput.tables, batch.id, lease);
       const previousGeographic = geographicCheckpointOf(batch.checkpoint);
       const geographicResult = await this.projectGeographicCatalog(safeInput, batch.id, lease);
       if (geographicResult) {
@@ -439,6 +452,27 @@ export class LegacyImportBatchRunner {
       actorUserId: input.actorUserId,
       sectorRows: input.branchProjection.sectorRows,
       uopRows: input.branchProjection.uopRows,
+    }, lease);
+  }
+
+  private async projectYards(
+    input: RunLegacyImportInput,
+    workTables: readonly LegacyImportTableInput[],
+    importBatchId: string,
+    lease: LegacyImportLeaseIdentity | undefined,
+  ): Promise<ReadonlyMap<string, string | null>> {
+    const patios = workTables.find((table) => table.name === "patios")?.rows;
+    if (!input.yardProjection || !patios?.length) return new Map();
+    if (!this.repository.projectYards) throw new Error("legacy_yard_projector_missing");
+    if (!lease) throw new Error("legacy_yard_lease_required");
+
+    return this.repository.projectYards(input.tenantId, {
+      sourceSystem: input.sourceSystem,
+      importBatchId,
+      actorUserId: input.actorUserId,
+      patios,
+      validatedBranchByCompany: new Map(Object.entries(input.sourceOrganizationMap ?? {})),
+      criteriaByCompany: input.yardProjection.criteriaByCompany,
     }, lease);
   }
 
