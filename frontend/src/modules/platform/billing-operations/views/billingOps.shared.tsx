@@ -174,15 +174,15 @@ export function BillingOpsBanners({ model, onRefresh, onTarget }: Pick<BillingOp
 // ---- indicadores ----------------------------------------------------------------------------------------------------------
 type KpiStyle = { readonly icon: LucideIcon; readonly bg: string; readonly fg: string; readonly alertTag?: string };
 export const KPI_STYLE: Readonly<Record<KpiKey, KpiStyle>> = {
-  todos: { icon: Receipt, bg: "#EFF6FF", fg: "#2563EB" },
-  acobrar: { icon: Send, bg: "#FFFBEB", fg: "#B45309" },
-  emitidas: { icon: Banknote, bg: "#EFF6FF", fg: "#1D4ED8" },
-  pagos: { icon: CheckCircle2, bg: "#ECFDF5", fg: "#047857" },
-  atraso: { icon: Clock, bg: "#FEF2F2", fg: "#B91C1C" },
-  revisao: { icon: AlertTriangle, bg: "#FFFBEB", fg: "#B45309" },
-  falha: { icon: XCircle, bg: "#FEF2F2", fg: "#B91C1C" },
-  notas: { icon: FileText, bg: "#F5F3FF", fg: "#6D28D9" },
-  perfil: { icon: UserX, bg: "#F1F5F9", fg: "#475569" },
+  todos: { icon: Receipt, bg: "var(--tela-info-fundo)", fg: "var(--tela-info)" },
+  acobrar: { icon: Send, bg: "var(--tela-aviso-fundo)", fg: "var(--tela-aviso)" },
+  emitidas: { icon: Banknote, bg: "var(--tela-info-fundo)", fg: "var(--tela-info-forte)" },
+  pagos: { icon: CheckCircle2, bg: "var(--tela-sucesso-fundo)", fg: "var(--tela-sucesso)" },
+  atraso: { icon: Clock, bg: "var(--tela-perigo-fundo)", fg: "var(--tela-perigo)" },
+  revisao: { icon: AlertTriangle, bg: "var(--tela-aviso-fundo)", fg: "var(--tela-aviso)" },
+  falha: { icon: XCircle, bg: "var(--tela-perigo-fundo)", fg: "var(--tela-perigo)" },
+  notas: { icon: FileText, bg: "var(--tela-violeta-fundo)", fg: "var(--tela-violeta-forte)" },
+  perfil: { icon: UserX, bg: "var(--tela-neutro-fundo)", fg: "var(--tela-texto-2)" },
 };
 
 export function KpiBlock({ kpi, pressed, onTarget }: { readonly kpi: Kpi; readonly pressed: boolean; readonly onTarget: (key: string) => void }) {
@@ -197,7 +197,7 @@ export function KpiBlock({ kpi, pressed, onTarget }: { readonly kpi: Kpi; readon
         label={kpi.label}
         hint={kpi.hint}
         tag={kpi.alert ? { label: "pede ação", bg: style.bg, fg: style.fg } : undefined}
-        border={kpi.alert ? "#FCA5A5" : undefined}
+        border={kpi.alert ? "var(--tela-perigo-borda-2)" : undefined}
         pressed={pressed}
         ariaLabel={`${kpi.label}: ${kpi.value} · ${kpi.hint} — filtrar a lista`}
         onClick={() => onTarget(kpi.key)}
@@ -209,7 +209,7 @@ export function KpiBlock({ kpi, pressed, onTarget }: { readonly kpi: Kpi; readon
 /** O bloco "Canal de cobrança": abre o painel de provedores logo abaixo (não filtra). */
 export function ChannelBlock({ model, onTarget }: Pick<BillingOpsViewProps, "model" | "onTarget">) {
   const channel = model.channel;
-  const tone = channel.state !== "ok" ? { bg: "#F1F5F9", fg: "#64748B" } : channel.on ? { bg: "#ECFDF5", fg: "#047857" } : { bg: "#FEF2F2", fg: "#B91C1C" };
+  const tone = channel.state !== "ok" ? { bg: "var(--tela-neutro-fundo)", fg: "var(--tela-texto-3)" } : channel.on ? { bg: "var(--tela-sucesso-fundo)", fg: "var(--tela-sucesso)" } : { bg: "var(--tela-perigo-fundo)", fg: "var(--tela-perigo)" };
   return (
     <div className="cb-alvo" data-alvo="canal">
       <KpiStatCard
@@ -277,11 +277,11 @@ export function SituationBars({ model, onTarget }: Pick<BillingOpsViewProps, "mo
   const rows = model.monthRows;
   const count = (predicate: (row: Row) => boolean) => (model.partial ? null : rows.filter(predicate).length);
   const items: ProportionBarItem[] = [
-    { key: "b:pago", label: "Pago", value: count((row) => row.bucket === "pago"), displayValue: String(count((row) => row.bucket === "pago") ?? "—"), color: "#10b981" },
-    { key: "b:enviada", label: "Cobrança enviada", value: count((row) => row.bucket === "enviada"), displayValue: String(count((row) => row.bucket === "enviada") ?? "—"), color: "#2563eb" },
-    { key: "b:semcobr", label: "Sem cobrança", value: count((row) => row.bucket === "semcobr"), displayValue: String(count((row) => row.bucket === "semcobr") ?? "—"), color: "#f59e0b" },
-    { key: "atraso", label: "Em atraso", value: count(FILTERS.atraso), displayValue: String(count(FILTERS.atraso) ?? "—"), color: "#dc2626" },
-    { key: "notas", label: "Nota pendente", value: count(FILTERS.notas), displayValue: String(count(FILTERS.notas) ?? "—"), color: "#7c3aed" },
+    { key: "b:pago", label: "Pago", value: count((row) => row.bucket === "pago"), displayValue: String(count((row) => row.bucket === "pago") ?? "—"), color: "var(--color-chart-inflow)" },
+    { key: "b:enviada", label: "Cobrança enviada", value: count((row) => row.bucket === "enviada"), displayValue: String(count((row) => row.bucket === "enviada") ?? "—"), color: "var(--tela-info)" },
+    { key: "b:semcobr", label: "Sem cobrança", value: count((row) => row.bucket === "semcobr"), displayValue: String(count((row) => row.bucket === "semcobr") ?? "—"), color: "var(--tela-aviso-vivo)" },
+    { key: "atraso", label: "Em atraso", value: count(FILTERS.atraso), displayValue: String(count(FILTERS.atraso) ?? "—"), color: "var(--tela-perigo-marca)" },
+    { key: "notas", label: "Nota pendente", value: count(FILTERS.notas), displayValue: String(count(FILTERS.notas) ?? "—"), color: "var(--tela-violeta)" },
   ];
   return <ProportionBars items={items} ariaLabel={`Situação dos demonstrativos de ${monthName(model.month)}`} pressedKey={model.ui.alvo} onSelect={onTarget} />;
 }
@@ -304,7 +304,7 @@ export function Card({ title, hint, side, children }: { readonly title: string; 
 /** O selo do que o servidor ainda não fornece (a maquete: "falta no backend"), com a pendência dona no texto completo. */
 export function MissingTag({ title }: { readonly title: string }) {
   return (
-    <span title={title} style={{ fontSize: 10.5, fontWeight: 700, color: "#92400e", background: "#fffbeb", border: "1px dashed #f59e0b", borderRadius: 6, padding: "1px 6px", whiteSpace: "nowrap" }}>
+    <span title={title} style={{ fontSize: 10.5, fontWeight: 700, color: "var(--tela-aviso-forte)", background: "var(--tela-aviso-fundo)", border: "1px dashed var(--tela-aviso-vivo)", borderRadius: 6, padding: "1px 6px", whiteSpace: "nowrap" }}>
       ainda não vem do servidor
     </span>
   );
@@ -322,28 +322,28 @@ export function StatementPill({ row }: { readonly row: Row }) {
 export function ChargeCell({ row }: { readonly row: Row }) {
   if (row.statement.status === "open" || row.statement.status === "reopened") return <span className="pat-muted">—</span>;
   if (row.cancelInReview) return <Pill tone={CANCEL_IN_REVIEW} />;
-  if (row.statement.chargeStatus === "none") return <span style={{ color: "#64748b" }}>Sem cobrança</span>;
+  if (row.statement.chargeStatus === "none") return <span style={{ color: "var(--tela-texto-3)" }}>Sem cobrança</span>;
   return <Pill tone={CHARGE_TONE[row.statement.chargeStatus]} />;
 }
 
 export function InvoiceCell({ row }: { readonly row: Row }) {
   if (row.backlog) return <Pill tone={BACKLOG_TONE[row.backlog]} icon={row.backlog === "live_on_unpaid" ? <AlertTriangle size={11} /> : undefined} />;
-  if (row.statement.invoiceStatus === "none") return <span style={{ color: "#94a3b8" }}>—</span>;
+  if (row.statement.invoiceStatus === "none") return <span style={{ color: "var(--tela-texto-4)" }}>—</span>;
   return <Pill tone={INVOICE_TONE[row.statement.invoiceStatus]} />;
 }
 
 function MoneyCell({ value, muted = false }: { readonly value: Money | null; readonly muted?: boolean }) {
   return (
-    <span className="pat-mono" style={{ fontWeight: 700, color: muted ? "#94a3b8" : "#0f172a", whiteSpace: "nowrap" }}>
+    <span className="pat-mono" style={{ fontWeight: 700, color: muted ? "var(--tela-texto-4)" : "var(--text-strong)", whiteSpace: "nowrap" }}>
       {formatBRL(value)}
     </span>
   );
 }
 
 function DueCell({ row }: { readonly row: Row }) {
-  if (!row.statement.dueDate) return <span style={{ color: "#94a3b8" }}>—</span>;
+  if (!row.statement.dueDate) return <span style={{ color: "var(--tela-texto-4)" }}>—</span>;
   return (
-    <span style={row.overdue ? { color: "#b91c1c", fontWeight: 700, display: "inline-flex", alignItems: "center", gap: 4 } : undefined}>
+    <span style={row.overdue ? { color: "var(--tela-perigo)", fontWeight: 700, display: "inline-flex", alignItems: "center", gap: 4 } : undefined}>
       {formatDay(row.statement.dueDate)}
       {row.overdue ? <Clock size={12} aria-label="Em atraso" /> : null}
     </span>
@@ -355,7 +355,7 @@ function OrgCell({ row }: { readonly row: Row }) {
   return (
     <span style={{ display: "inline-flex", alignItems: "center", gap: 6, minWidth: 0 }}>
       <b style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{row.org.name}</b>
-      {attention ? <AlertTriangle size={12} color="#b45309" aria-label="Fila de envio pede ação" /> : null}
+      {attention ? <AlertTriangle size={12} color="var(--tela-aviso)" aria-label="Fila de envio pede ação" /> : null}
     </span>
   );
 }
@@ -385,7 +385,7 @@ function ActionButton({ icon: Icon, label, primary = false, danger = false, bloc
     <button
       type="button"
       className={primary ? "pat-btn pat-btn--primary" : "pat-btn"}
-      style={danger ? { color: "#b91c1c" } : blocked ? { opacity: 0.55, cursor: "not-allowed" } : undefined}
+      style={danger ? { color: "var(--tela-perigo)" } : blocked ? { opacity: 0.55, cursor: "not-allowed" } : undefined}
       aria-disabled={blocked ? "true" : undefined}
       title={blocked ?? undefined}
       onClick={blocked ? () => undefined : onClick}
@@ -460,20 +460,20 @@ function DetailActions({ row, access, onDialog, onOpenOrg }: { readonly row: Row
 }
 
 function DetailItem({ tone = "neutral", children }: { readonly tone?: "neutral" | "warning" | "danger"; readonly children: ReactNode }) {
-  const style = tone === "warning" ? { background: "#fffbeb", borderColor: "#fde68a" } : tone === "danger" ? { background: "#fef2f2", borderColor: "#fecaca" } : undefined;
+  const style = tone === "warning" ? { background: "var(--tela-aviso-fundo)", borderColor: "var(--tela-aviso-borda)" } : tone === "danger" ? { background: "var(--tela-perigo-fundo)", borderColor: "var(--tela-perigo-borda)" } : undefined;
   return (
-    <div style={{ display: "flex", alignItems: "flex-start", gap: 8, padding: "7px 10px", border: "1px solid #f1f5f9", borderRadius: 9, fontSize: 12.5, color: "#334155", flexWrap: "wrap", ...style }}>
+    <div style={{ display: "flex", alignItems: "flex-start", gap: 8, padding: "7px 10px", border: "1px solid var(--tela-neutro-fundo)", borderRadius: 9, fontSize: 12.5, color: "var(--tela-texto)", flexWrap: "wrap", ...style }}>
       {children}
     </div>
   );
 }
 
 /** Nota dentro de uma coluna do detalhe (a `.pat-ab-detail-note` cresce como item de linha; aqui ela não pode crescer). */
-const NOTE = { margin: 0, fontSize: 12, color: "#64748b" } as const;
+const NOTE = { margin: 0, fontSize: 12, color: "var(--tela-texto-3)" } as const;
 
 function CompositionLine({ label, value, strong = false }: { readonly label: string; readonly value: Money | null; readonly strong?: boolean }) {
   return (
-    <div style={{ display: "flex", justifyContent: "space-between", gap: 12, fontSize: 12.5, color: strong ? "#0f172a" : "#334155", fontWeight: strong ? 800 : 500 }}>
+    <div style={{ display: "flex", justifyContent: "space-between", gap: 12, fontSize: 12.5, color: strong ? "var(--text-strong)" : "var(--tela-texto)", fontWeight: strong ? 800 : 500 }}>
       <span style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={label}>
         {label}
       </span>
@@ -518,7 +518,7 @@ export function StatementDetail({ row, reading, access, onDialog, onOpenOrg, onR
           <AlertTriangle size={14} aria-hidden="true" />
           <span>Ainda há cobrança do valor cheio aberta no provedor. Cancele-a para não cobrar duas vezes.</span>
           {access.settle ? (
-            <button type="button" className="pat-btn" style={{ marginLeft: "auto", color: "#b91c1c" }} onClick={() => onDialog({ kind: "cancel", row })}>
+            <button type="button" className="pat-btn" style={{ marginLeft: "auto", color: "var(--tela-perigo)" }} onClick={() => onDialog({ kind: "cancel", row })}>
               <Ban size={13} aria-hidden="true" />
               Cancelar cobrança
             </button>
@@ -550,11 +550,11 @@ export function StatementDetail({ row, reading, access, onDialog, onOpenOrg, onR
               <CompositionLine label={`Rastreamento${s.trackingBilledVehicles ? ` (${s.trackingBilledVehicles} ${s.trackingBilledVehicles === 1 ? "veículo" : "veículos"})` : ""}`} value={s.trackingAmount} />
               {hasValue(s.adjustmentsAmount) ? <CompositionLine label="Ajuste combinado" value={s.adjustmentsAmount} /> : null}
               {hasValue(s.creditsAppliedAmount) ? <CompositionLine label="Crédito aplicado" value={s.creditsAppliedAmount} /> : null}
-              <div style={{ borderTop: "1px solid #e2e8f0", marginTop: 6, paddingTop: 6 }}>
+              <div style={{ borderTop: "1px solid var(--tela-fio)", marginTop: 6, paddingTop: 6 }}>
                 <CompositionLine label="Total" value={s.totalAmount} strong />
                 <CompositionLine label="Pago" value={s.paidAmount} />
                 <CompositionLine label="Saldo" value={s.balance} strong />
-                <div style={{ display: "flex", justifyContent: "space-between", gap: 12, fontSize: 12.5, color: "#334155" }}>
+                <div style={{ display: "flex", justifyContent: "space-between", gap: 12, fontSize: 12.5, color: "var(--tela-texto)" }}>
                   <span>Vencimento</span>
                   <span className="pat-mono" style={{ fontWeight: 700 }}>
                     {formatDay(s.dueDate)}
@@ -599,13 +599,13 @@ export function StatementDetail({ row, reading, access, onDialog, onOpenOrg, onR
                 </span>
                 <span style={{ marginLeft: "auto" }}>
                   {payment.reversed ? (
-                    <Pill tone={{ label: "Estornado", bg: "#F1F5F9", fg: "#64748B" }} />
+                    <Pill tone={{ label: "Estornado", bg: "var(--tela-neutro-fundo)", fg: "var(--tela-texto-3)" }} />
                   ) : payment.source === "manual" ? (
                     access.settle ? (
                       <ActionButton icon={Undo2} label="Estornar" danger onClick={() => onDialog({ kind: "reverse", row, payment })} />
                     ) : null
                   ) : (
-                    <span style={{ fontSize: 11, color: "#64748b" }}>o estorno é feito no provedor</span>
+                    <span style={{ fontSize: 11, color: "var(--tela-texto-3)" }}>o estorno é feito no provedor</span>
                   )}
                 </span>
               </DetailItem>
@@ -631,7 +631,7 @@ export function StatementDetail({ row, reading, access, onDialog, onOpenOrg, onR
             <p style={NOTE}>Sem leitura do perfil.</p>
           ) : row.profile.complete ? (
             <DetailItem>
-              <Pill tone={{ label: "Completo", bg: "#ECFDF5", fg: "#047857" }} />
+              <Pill tone={{ label: "Completo", bg: "var(--tela-sucesso-fundo)", fg: "var(--tela-sucesso)" }} />
               <span>Dados de cobrança completos.</span>
             </DetailItem>
           ) : (
@@ -651,7 +651,7 @@ export function StatementDetail({ row, reading, access, onDialog, onOpenOrg, onR
           {lines.length ? (
             lines.map((line) => (
               <DetailItem key={line.id} tone={line.status === "NEEDS_REVIEW" ? "warning" : "danger"}>
-                <Pill tone={line.status === "NEEDS_REVIEW" ? { label: "Em revisão", bg: "#FFFBEB", fg: "#B45309" } : { label: "Com falha", bg: "#FEF2F2", fg: "#B91C1C" }} />
+                <Pill tone={line.status === "NEEDS_REVIEW" ? { label: "Em revisão", bg: "var(--tela-aviso-fundo)", fg: "var(--tela-aviso)" } : { label: "Com falha", bg: "var(--tela-perigo-fundo)", fg: "var(--tela-perigo)" }} />
                 <span style={{ flex: "1 1 220px" }}>
                   <b>{QUEUE_KIND_LABEL[line.kind]}</b> · {formatDateTime(line.updatedAt ?? line.occurredAt)}
                   <br />
@@ -757,7 +757,7 @@ export function StatementList(props: BillingOpsViewProps & { readonly wide: bool
   return (
     <section className="cb-panel" aria-label={`Demonstrativos de ${monthLabel(model.month)}`} data-lista="">
       <div className="cb-panel__toolbar">
-        <b style={{ fontSize: 14, fontWeight: 800, color: "#0f172a" }}>Demonstrativos de {monthLabel(model.month)}</b>
+        <b style={{ fontSize: 14, fontWeight: 800, color: "var(--text-strong)" }}>Demonstrativos de {monthLabel(model.month)}</b>
         <SearchBox model={model} onSearch={props.onSearch} />
         <span className="pat-os-count">
           {model.rows.length} de {model.monthRows.length}

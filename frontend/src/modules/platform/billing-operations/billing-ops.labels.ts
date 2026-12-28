@@ -52,27 +52,27 @@ export function formatTime(iso: string | null): string {
 }
 
 export function statementTone(status: StatementStatus, partiallyPaid: boolean): Tone {
-  if (status === "open") return { label: "Aberto", bg: "#F1F5F9", fg: "#475569" };
-  if (status === "reopened") return { label: "Reaberto", bg: "#F1F5F9", fg: "#475569" };
-  if (status === "paid") return { label: "Pago", bg: "#ECFDF5", fg: "#047857" };
-  if (status === "cancelled") return { label: "Cancelado", bg: "#F1F5F9", fg: "#64748B" };
-  if (status === "closed") return partiallyPaid ? { label: "Pago em parte", bg: "#FFFBEB", fg: "#B45309" } : { label: "Fechado", bg: "#EFF6FF", fg: "#1D4ED8" };
-  return { label: "Situação desconhecida", bg: "#F1F5F9", fg: "#64748B" };
+  if (status === "open") return { label: "Aberto", bg: "var(--tela-neutro-fundo)", fg: "var(--tela-texto-2)" };
+  if (status === "reopened") return { label: "Reaberto", bg: "var(--tela-neutro-fundo)", fg: "var(--tela-texto-2)" };
+  if (status === "paid") return { label: "Pago", bg: "var(--tela-sucesso-fundo)", fg: "var(--tela-sucesso)" };
+  if (status === "cancelled") return { label: "Cancelado", bg: "var(--tela-neutro-fundo)", fg: "var(--tela-texto-3)" };
+  if (status === "closed") return partiallyPaid ? { label: "Pago em parte", bg: "var(--tela-aviso-fundo)", fg: "var(--tela-aviso)" } : { label: "Fechado", bg: "var(--tela-info-fundo)", fg: "var(--tela-info-forte)" };
+  return { label: "Situação desconhecida", bg: "var(--tela-neutro-fundo)", fg: "var(--tela-texto-3)" };
 }
 
 export const CHARGE_TONE: Readonly<Record<Exclude<ChargeStatus, "none">, Tone>> = {
-  pending: { label: "Enviada", bg: "#EFF6FF", fg: "#1D4ED8" },
-  confirmed: { label: "Paga", bg: "#ECFDF5", fg: "#047857" },
-  failed: { label: "Com falha", bg: "#FEF2F2", fg: "#B91C1C" },
-  cancelled: { label: "Cancelada", bg: "#F1F5F9", fg: "#64748B" },
-  partially_refunded: { label: "Devolvida em parte", bg: "#FFFBEB", fg: "#B45309" },
-  refunded: { label: "Devolvida", bg: "#F1F5F9", fg: "#64748B" },
-  chargeback_disputed: { label: "Contestação aberta", bg: "#FEF2F2", fg: "#B91C1C" },
-  charged_back: { label: "Contestada", bg: "#FEF2F2", fg: "#B91C1C" },
-  needs_review: { label: "Em revisão", bg: "#FFFBEB", fg: "#B45309" },
-  unknown: { label: "Situação desconhecida", bg: "#F1F5F9", fg: "#64748B" },
+  pending: { label: "Enviada", bg: "var(--tela-info-fundo)", fg: "var(--tela-info-forte)" },
+  confirmed: { label: "Paga", bg: "var(--tela-sucesso-fundo)", fg: "var(--tela-sucesso)" },
+  failed: { label: "Com falha", bg: "var(--tela-perigo-fundo)", fg: "var(--tela-perigo)" },
+  cancelled: { label: "Cancelada", bg: "var(--tela-neutro-fundo)", fg: "var(--tela-texto-3)" },
+  partially_refunded: { label: "Devolvida em parte", bg: "var(--tela-aviso-fundo)", fg: "var(--tela-aviso)" },
+  refunded: { label: "Devolvida", bg: "var(--tela-neutro-fundo)", fg: "var(--tela-texto-3)" },
+  chargeback_disputed: { label: "Contestação aberta", bg: "var(--tela-perigo-fundo)", fg: "var(--tela-perigo)" },
+  charged_back: { label: "Contestada", bg: "var(--tela-perigo-fundo)", fg: "var(--tela-perigo)" },
+  needs_review: { label: "Em revisão", bg: "var(--tela-aviso-fundo)", fg: "var(--tela-aviso)" },
+  unknown: { label: "Situação desconhecida", bg: "var(--tela-neutro-fundo)", fg: "var(--tela-texto-3)" },
 };
-export const CANCEL_IN_REVIEW: Tone = { label: "Cancelamento em revisão", bg: "#FFFBEB", fg: "#B45309" };
+export const CANCEL_IN_REVIEW: Tone = { label: "Cancelamento em revisão", bg: "var(--tela-aviso-fundo)", fg: "var(--tela-aviso)" };
 
 /** A situação de UMA cobrança (lista `charges` do detalhe), pelo mesmo vocabulário. */
 export function chargeRowTone(status: string): Tone {
@@ -80,12 +80,12 @@ export function chargeRowTone(status: string): Tone {
 }
 
 export const INVOICE_TONE: Readonly<Record<Exclude<InvoiceStatus, "none">, Tone>> = {
-  pending: { label: "Na fila", bg: "#EFF6FF", fg: "#1D4ED8" },
-  authorized: { label: "Emitida", bg: "#ECFDF5", fg: "#047857" },
-  rejected: { label: "Com falha", bg: "#FEF2F2", fg: "#B91C1C" },
-  cancel_pending: { label: "Em cancelamento", bg: "#FFFBEB", fg: "#B45309" },
-  cancelled: { label: "Cancelada", bg: "#F1F5F9", fg: "#64748B" },
-  unknown: { label: "Situação desconhecida", bg: "#F1F5F9", fg: "#64748B" },
+  pending: { label: "Na fila", bg: "var(--tela-info-fundo)", fg: "var(--tela-info-forte)" },
+  authorized: { label: "Emitida", bg: "var(--tela-sucesso-fundo)", fg: "var(--tela-sucesso)" },
+  rejected: { label: "Com falha", bg: "var(--tela-perigo-fundo)", fg: "var(--tela-perigo)" },
+  cancel_pending: { label: "Em cancelamento", bg: "var(--tela-aviso-fundo)", fg: "var(--tela-aviso)" },
+  cancelled: { label: "Cancelada", bg: "var(--tela-neutro-fundo)", fg: "var(--tela-texto-3)" },
+  unknown: { label: "Situação desconhecida", bg: "var(--tela-neutro-fundo)", fg: "var(--tela-texto-3)" },
 };
 
 export const BACKLOG_LABEL: Readonly<Record<BacklogCategory, string>> = {
@@ -96,11 +96,11 @@ export const BACKLOG_LABEL: Readonly<Record<BacklogCategory, string>> = {
   before_cutoff: "Anterior ao início das notas",
 };
 export const BACKLOG_TONE: Readonly<Record<BacklogCategory, Tone>> = {
-  live_on_unpaid: { label: "Emitida sem pagamento", bg: "#FEF2F2", fg: "#B91C1C" },
-  no_intent: { label: "A emitir", bg: "#FFFBEB", fg: "#B45309" },
-  awaiting_provider: { label: "Esperando o provedor", bg: "#EFF6FF", fg: "#1D4ED8" },
-  needs_review: { label: "Em revisão", bg: "#FFFBEB", fg: "#B45309" },
-  before_cutoff: { label: "Anterior às notas", bg: "#F1F5F9", fg: "#475569" },
+  live_on_unpaid: { label: "Emitida sem pagamento", bg: "var(--tela-perigo-fundo)", fg: "var(--tela-perigo)" },
+  no_intent: { label: "A emitir", bg: "var(--tela-aviso-fundo)", fg: "var(--tela-aviso)" },
+  awaiting_provider: { label: "Esperando o provedor", bg: "var(--tela-info-fundo)", fg: "var(--tela-info-forte)" },
+  needs_review: { label: "Em revisão", bg: "var(--tela-aviso-fundo)", fg: "var(--tela-aviso)" },
+  before_cutoff: { label: "Anterior às notas", bg: "var(--tela-neutro-fundo)", fg: "var(--tela-texto-2)" },
 };
 
 export const QUEUE_KIND_LABEL: Readonly<Record<QueueKind, string>> = {

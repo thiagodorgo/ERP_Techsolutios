@@ -257,18 +257,18 @@ const plural = (count: number, one: string, many: string) => `${formatCount(coun
 export function buildKpis(model: CloudBillingView): Readonly<Record<KpiKey, KpiModel>> {
   const global = model.global;
   const counts = model.counts;
-  const statusTag = { label: COST_STATUS_LABEL[model.status], bg: "#F1F5F9", fg: "#64748B" };
+  const statusTag = { label: COST_STATUS_LABEL[model.status], bg: "var(--tela-neutro-fundo)", fg: "var(--tela-texto-3)" };
   const reasons = (global?.unallocatedByReason ?? []).map((item) => reasonLabel(item.reason).toLocaleLowerCase("pt-BR"));
   const alertTone = ALERT_TONE[global?.alert ?? "unknown"];
   return {
     custo: {
       alvo: "custo",
       icon: Cloud,
-      iconColor: "#2563eb",
-      iconBg: "#eff6ff",
+      iconColor: "var(--tela-info)",
+      iconBg: "var(--tela-info-fundo)",
       label: "Custo total do mês",
       value: formatBRL(global?.totalCost ?? null),
-      tag: model.costValid && model.fx ? { label: `dólar v${model.fx.version}`, bg: "#EFF6FF", fg: "#2563EB" } : statusTag,
+      tag: model.costValid && model.fx ? { label: `dólar v${model.fx.version}`, bg: "var(--tela-info-fundo)", fg: "var(--tela-info)" } : statusTag,
       hint: model.originalKnown
         ? `${formatOriginal(global?.original.totalImportedCost ?? null, model.originalCurrency)}${model.costValid ? previousHint(model, (point) => (point.cost === null ? null : formatBRLCompact(point.cost))) : ""}`
         : "sem custo importado",
@@ -276,48 +276,48 @@ export function buildKpis(model: CloudBillingView): Readonly<Record<KpiKey, KpiM
     plat: {
       alvo: "plat",
       icon: Server,
-      iconColor: "#7c3aed",
-      iconBg: "#f5f3ff",
+      iconColor: "var(--tela-violeta)",
+      iconBg: "var(--tela-violeta-fundo)",
       label: "Custo da plataforma",
       value: formatBRL(global?.platformOwnCost ?? null),
-      tag: { label: "linha própria", bg: "#F5F3FF", fg: "#7C3AED" },
+      tag: { label: "linha própria", bg: "var(--tela-violeta-fundo)", fg: "var(--tela-violeta)" },
       hint: model.costValid ? `fora do não rateado${previousHint(model, (point) => (point.platformCost === null ? null : formatBRLCompact(point.platformCost)))}` : formatOriginal(global?.original.platformOwnCost ?? null, model.originalCurrency),
     },
     nr: {
       alvo: "nr",
       icon: AlertTriangle,
-      iconColor: "#b45309",
-      iconBg: "#fffbeb",
+      iconColor: "var(--tela-aviso)",
+      iconBg: "var(--tela-aviso-fundo)",
       label: "Não rateado",
       value: formatBRL(global?.unallocatedOther ?? null),
-      tag: reasons.length ? { label: plural(reasons.length, "motivo", "motivos"), bg: "#FFFBEB", fg: "#B45309" } : undefined,
+      tag: reasons.length ? { label: plural(reasons.length, "motivo", "motivos"), bg: "var(--tela-aviso-fundo)", fg: "var(--tela-aviso)" } : undefined,
       hint: reasons.join(" · ") || "nada sem rateio",
     },
     res: {
       alvo: "res",
       icon: Scale,
-      iconColor: "#475569",
-      iconBg: "#f1f5f9",
+      iconColor: "var(--tela-texto-2)",
+      iconBg: "var(--tela-neutro-fundo)",
       label: "Resíduo de arredondamento",
       value: formatBRL(global?.roundingResidualCost ?? null),
-      tag: model.costValid ? { label: `conversão ${formatBRL(global?.conversionResidualCost ?? null)}`, bg: "#F1F5F9", fg: "#475569" } : undefined,
+      tag: model.costValid ? { label: `conversão ${formatBRL(global?.conversionResidualCost ?? null)}`, bg: "var(--tela-neutro-fundo)", fg: "var(--tela-texto-2)" } : undefined,
       hint: "centavos do rateio e do câmbio",
     },
     sub: {
       alvo: "sub",
       icon: Receipt,
-      iconColor: "#047857",
-      iconBg: "#ecfdf5",
+      iconColor: "var(--tela-sucesso)",
+      iconBg: "var(--tela-sucesso-fundo)",
       label: "Assinaturas do mês",
       value: formatBRL(global?.subscriptionTotal ?? null),
-      tag: counts.estimateCount ? { label: plural(counts.estimateCount, "estimativa", "estimativas"), bg: "#FFFBEB", fg: "#B45309" } : { label: "fechadas", bg: "#ECFDF5", fg: "#047857" },
+      tag: counts.estimateCount ? { label: plural(counts.estimateCount, "estimativa", "estimativas"), bg: "var(--tela-aviso-fundo)", fg: "var(--tela-aviso)" } : { label: "fechadas", bg: "var(--tela-sucesso-fundo)", fg: "var(--tela-sucesso)" },
       hint: "antes do crédito aplicado",
     },
     margem: {
       alvo: "margem",
       icon: TrendingUp,
-      iconColor: "#15803d",
-      iconBg: "#ecfdf5",
+      iconColor: "var(--tela-ok)",
+      iconBg: "var(--tela-sucesso-fundo)",
       label: "Margem global",
       value: formatBRL(global?.margin ?? null),
       valueSmall: global?.marginPct ? formatPct(global.marginPct) : undefined,
@@ -327,27 +327,27 @@ export function buildKpis(model: CloudBillingView): Readonly<Record<KpiKey, KpiM
     alerta: {
       alvo: "alerta",
       icon: AlertTriangle,
-      iconColor: "#b91c1c",
-      iconBg: "#fef2f2",
+      iconColor: "var(--tela-perigo)",
+      iconBg: "var(--tela-perigo-fundo)",
       label: "Organizações em alerta",
       value: model.costValid ? formatCount(counts.criticalCount + counts.warningCount) : "—",
       tag: !model.costValid
-        ? { label: "sem custo", bg: "#F1F5F9", fg: "#64748B" }
+        ? { label: "sem custo", bg: "var(--tela-neutro-fundo)", fg: "var(--tela-texto-3)" }
         : counts.criticalCount
-          ? { label: plural(counts.criticalCount, "crítica", "críticas"), bg: "#FEF2F2", fg: "#B91C1C" }
+          ? { label: plural(counts.criticalCount, "crítica", "críticas"), bg: "var(--tela-perigo-fundo)", fg: "var(--tela-perigo)" }
           : counts.warningCount
-            ? { label: "atenção", bg: "#FFFBEB", fg: "#B45309" }
-            : { label: "nenhuma", bg: "#ECFDF5", fg: "#047857" },
+            ? { label: "atenção", bg: "var(--tela-aviso-fundo)", fg: "var(--tela-aviso)" }
+            : { label: "nenhuma", bg: "var(--tela-sucesso-fundo)", fg: "var(--tela-sucesso)" },
       hint: `${formatCount(counts.criticalCount)} crítica · ${formatCount(counts.warningCount)} em atenção · regra 80 % e 100 %`,
     },
     semass: {
       alvo: "semass",
       icon: Building2,
-      iconColor: "#475569",
-      iconBg: "#f1f5f9",
+      iconColor: "var(--tela-texto-2)",
+      iconBg: "var(--tela-neutro-fundo)",
       label: "Sem assinatura própria",
       value: formatCount(counts.withoutSubscriptionCount),
-      tag: { label: "a matriz assina", bg: "#EFF6FF", fg: "#2563EB" },
+      tag: { label: "a matriz assina", bg: "var(--tela-info-fundo)", fg: "var(--tela-info)" },
       hint: "filiais de grupo e plano ou rastreamento sem preço",
     },
   };
@@ -384,7 +384,7 @@ export function KpiBlock({ kpi, pressed, onTarget, footer }: { readonly kpi: Kpi
 }
 
 // ---- gráficos ------------------------------------------------------------------------------------------------------
-export const PARCEL_COLOR: Readonly<Record<Parcel["tone"], string>> = { orgs: "#2563eb", plat: "#7c3aed", nr: "#f59e0b", arr: "#94a3b8", conv: "#cbd5e1" };
+export const PARCEL_COLOR: Readonly<Record<Parcel["tone"], string>> = { orgs: "var(--tela-info)", plat: "var(--tela-violeta)", nr: "var(--tela-aviso-vivo)", arr: "var(--tela-texto-4)", conv: "var(--tela-fio-forte)" };
 
 /** "Para onde vai o custo": as 5 parcelas do custo total (`global`), cada uma filtra a lista na visão global. */
 export function CostShareBars({ model, onTarget, short = false }: { readonly model: CloudBillingView; readonly onTarget: (key: string) => void; readonly short?: boolean }) {
@@ -523,13 +523,13 @@ function CostCell({ value, original, currency }: { readonly value: Money | null;
   );
 }
 
-const BAND_COLOR = { neg: "#ef4444", "0": "#f59e0b", "20": "#10b981", "50": "#10b981" } as const;
+const BAND_COLOR = { neg: "var(--tela-perigo-vivo)", "0": "var(--tela-aviso-vivo)", "20": "var(--color-chart-inflow)", "50": "var(--color-chart-inflow)" } as const;
 function PctCell({ pct, withBar }: { readonly pct: Pct | null; readonly withBar: boolean }) {
   if (pct === null) return <span className="cb-muted">—</span>;
   const band = marginBandOf(pct);
   return (
     <span className="cb-pct">
-      {withBar ? <ProportionBar value={geometryNumber(pct)} max={100} color={band ? BAND_COLOR[band] : "#94a3b8"} label={formatPct(pct)} /> : null}
+      {withBar ? <ProportionBar value={geometryNumber(pct)} max={100} color={band ? BAND_COLOR[band] : "var(--tela-texto-4)"} label={formatPct(pct)} /> : null}
       <span className={band === "neg" ? "cb-val--neg" : undefined}>{formatPct(pct)}</span>
     </span>
   );
@@ -570,11 +570,11 @@ function TenantMiniSeries({ points }: { readonly points: readonly TenantSeriesPo
       <MonthSeriesChart mode="trend" points={chartPoints} ariaLabel="Assinatura e custo desta organização nos últimos 6 meses" />
       <div className="cb-legend">
         <span>
-          <i style={{ background: "#2563eb" }} aria-hidden="true" />
+          <i style={{ background: "var(--tela-info)" }} aria-hidden="true" />
           assinatura
         </span>
         <span>
-          <i style={{ background: "#ef4444" }} aria-hidden="true" />
+          <i style={{ background: "var(--tela-perigo-vivo)" }} aria-hidden="true" />
           custo
         </span>
         {period ? <span>{period}</span> : null}
@@ -596,7 +596,7 @@ function Composition({ model, line }: { readonly model: CloudBillingView; readon
     title: `${serviceLabel(item.serviceCode, item.costCategory)} (${item.serviceCode}): ${formatOriginal(item.allocatedCostOriginal, item.currency)}`,
     value: geometryNumber(item.allocatedCostOriginal),
     displayValue: formatOriginal(item.allocatedCostOriginal, item.currency),
-    color: "#7c3aed",
+    color: "var(--tela-violeta)",
   }));
   return <ProportionBars kind="list" items={items} ariaLabel="Composição por serviço" />;
 }
@@ -654,7 +654,7 @@ export function TenantDetail({ model, line, access, onAction }: { readonly model
           <Field label="Total do demonstrativo">{formatBRL(line.statementTotal)}</Field>
           <Field label="Crédito aplicado">{formatBRL(line.creditsApplied)}</Field>
           <Field label="Origem">
-            {SOURCE_LABEL[line.subscriptionSource]} {line.estimate ? <StatusPill sm label="Estimativa" bg="#FFFBEB" fg="#B45309" /> : null}
+            {SOURCE_LABEL[line.subscriptionSource]} {line.estimate ? <StatusPill sm label="Estimativa" bg="var(--tela-aviso-fundo)" fg="var(--tela-aviso)" /> : null}
           </Field>
           <Field label="Grupo">{groupText}</Field>
         </div>

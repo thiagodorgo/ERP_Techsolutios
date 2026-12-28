@@ -23,7 +23,7 @@ export const INITIAL_UI: BillingOpsUi = { alvo: null, aberta: null, canal: false
 export type Bucket = "pago" | "enviada" | "semcobr" | "aberto";
 export const BUCKETS: readonly Bucket[] = ["pago", "enviada", "semcobr", "aberto"];
 export const BUCKET_LABEL: Readonly<Record<Bucket, string>> = { pago: "Pago", enviada: "Cobrança enviada", semcobr: "Sem cobrança enviada", aberto: "Em aberto (mês corrente)" };
-export const BUCKET_COLOR: Readonly<Record<Bucket, string>> = { pago: "#10b981", enviada: "#2563eb", semcobr: "#f59e0b", aberto: "#94a3b8" };
+export const BUCKET_COLOR: Readonly<Record<Bucket, string>> = { pago: "var(--color-chart-inflow)", enviada: "var(--tela-info)", semcobr: "var(--tela-aviso-vivo)", aberto: "var(--tela-texto-4)" };
 
 export type Row = {
   readonly key: string;

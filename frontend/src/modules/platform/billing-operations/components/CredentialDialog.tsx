@@ -129,7 +129,7 @@ export function CredentialDialog({ provider, webhook, actions, onClose, onDone }
         data-autofoco=""
         data-campo="segredo"
       />
-      <small style={{ fontSize: 11.5, color: "#64748b" }}>Copie do painel do provedor. Depois de salvo, ele não volta a aparecer: a tela mostra só o final.</small>
+      <small style={{ fontSize: 11.5, color: "var(--tela-texto-3)" }}>Copie do painel do provedor. Depois de salvo, ele não volta a aparecer: a tela mostra só o final.</small>
       <NoticeBox notice={notice} />
     </DialogFrame>
   );

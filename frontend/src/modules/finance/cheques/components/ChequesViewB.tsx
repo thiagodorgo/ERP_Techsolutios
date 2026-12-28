@@ -15,14 +15,14 @@ import { ChequeListPanel, ChequesBlocking, ChequesHeader, ChequesStates } from "
 // referência marca "falta no backend" (bom para nas próximas 6 semanas; compensados × devolvidos por mês) não existem
 // no servidor e não entram.
 
-const card = { background: "#fff", border: "1px solid #E2E8F0", borderRadius: 14, padding: 16 } as const;
+const card = { background: "var(--surface-panel)", border: "1px solid var(--tela-fio)", borderRadius: 14, padding: 16 } as const;
 
 function Card({ title, hint, children }: { readonly title: string; readonly hint?: string; readonly children: ReactNode }) {
   return (
     <article style={card}>
       <div style={{ display: "flex", justifyContent: "space-between", gap: 8, marginBottom: 12 }}>
         <b style={{ fontSize: 14 }}>{title}</b>
-        {hint ? <small style={{ color: "#94A3B8", fontSize: 11.5 }}>{hint}</small> : null}
+        {hint ? <small style={{ color: "var(--tela-texto-4)", fontSize: 11.5 }}>{hint}</small> : null}
       </div>
       {children}
     </article>
@@ -32,7 +32,7 @@ function Card({ title, hint, children }: { readonly title: string; readonly hint
 function Bar({ value, max, color }: { readonly value: number | null; readonly max: number; readonly color: string }) {
   const width = value !== null && max > 0 ? Math.max(3, Math.round((value / max) * 100)) : 0;
   return (
-    <span aria-hidden="true" style={{ flex: 1, height: 7, background: "#F1F5F9", borderRadius: 99, overflow: "hidden" }}>
+    <span aria-hidden="true" style={{ flex: 1, height: 7, background: "var(--tela-neutro-fundo)", borderRadius: 99, overflow: "hidden" }}>
       <span style={{ display: "block", width: `${width}%`, height: "100%", background: color, borderRadius: 99 }} />
     </span>
   );
@@ -48,7 +48,7 @@ function RowButton({ pressed, label, onClick, children }: { readonly pressed: bo
       aria-pressed={pressed}
       aria-label={label}
       onClick={onClick}
-      style={{ flexDirection: "row", alignItems: "center", gap: 10, padding: "9px 12px", fontSize: 12.5, color: "#0F172A", minHeight: 40 }}
+      style={{ flexDirection: "row", alignItems: "center", gap: 10, padding: "9px 12px", fontSize: 12.5, color: "var(--text-strong)", minHeight: 40 }}
     >
       {children}
     </button>
@@ -71,7 +71,7 @@ export function ChequesViewB(model: ChequesViewModel) {
   );
 
   return (
-    <div data-aparencia="B" style={{ color: "#0F172A" }}>
+    <div data-aparencia="B" style={{ color: "var(--text-strong)" }}>
       <ChequesHeader model={model} />
       <ChequesStates model={model} />
       {blocking ? (
@@ -86,29 +86,29 @@ export function ChequesViewB(model: ChequesViewModel) {
                   label={`A receber pendentes: ${summary ? formatMoney(summary.pendingReceivedAmount) : "indisponível"} — filtrar a lista`}
                   onClick={() => go({ status: "pending", direction: "received" })}
                 >
-                  <ArrowUpRight size={14} color="#15803D" aria-hidden="true" />
+                  <ArrowUpRight size={14} color="var(--tela-ok)" aria-hidden="true" />
                   <span style={{ minWidth: 120 }}>{summary ? `A receber · ${summary.pendingReceivedCount} cheques` : "A receber"}</span>
-                  <Bar value={summary?.pendingReceivedAmount ?? null} max={maxReceived} color="#10B981" />
-                  <b style={{ color: "#047857" }}>{summary ? formatMoney(summary.pendingReceivedAmount) : "—"}</b>
+                  <Bar value={summary?.pendingReceivedAmount ?? null} max={maxReceived} color="var(--color-chart-inflow)" />
+                  <b style={{ color: "var(--tela-sucesso)" }}>{summary ? formatMoney(summary.pendingReceivedAmount) : "—"}</b>
                 </RowButton>
                 <RowButton
                   pressed={isPressed({ status: "pending", direction: "issued" })}
                   label={`A pagar pendentes: ${summary ? formatMoney(summary.pendingIssuedAmount) : "indisponível"} — filtrar a lista`}
                   onClick={() => go({ status: "pending", direction: "issued" })}
                 >
-                  <ArrowDownRight size={14} color="#B91C1C" aria-hidden="true" />
+                  <ArrowDownRight size={14} color="var(--tela-perigo)" aria-hidden="true" />
                   <span style={{ minWidth: 120 }}>{summary ? `A pagar · ${summary.pendingIssuedCount} cheques` : "A pagar"}</span>
-                  <Bar value={summary?.pendingIssuedAmount ?? null} max={maxReceived} color="#F87171" />
-                  <b style={{ color: "#B91C1C" }}>{summary ? formatMoney(summary.pendingIssuedAmount) : "—"}</b>
+                  <Bar value={summary?.pendingIssuedAmount ?? null} max={maxReceived} color="var(--color-chart-outflow)" />
+                  <b style={{ color: "var(--tela-perigo)" }}>{summary ? formatMoney(summary.pendingIssuedAmount) : "—"}</b>
                 </RowButton>
                 <RowButton
                   pressed={isPressed({ status: "pending", link: "linked" })}
                   label={`Vinculados a título: ${summary ? formatMoney(summary.linkedPendingAmount) : "indisponível"} — filtrar a lista`}
                   onClick={() => go({ status: "pending", link: "linked" })}
                 >
-                  <Link2 size={14} color="#1D4ED8" aria-hidden="true" />
-                  <span style={{ flex: 1, color: "#1D4ED8", fontWeight: 700 }}>{summary ? `Vinculados a título · ${summary.linkedPendingCount}` : "Vinculados a título"}</span>
-                  <b style={{ color: "#1D4ED8" }}>{summary ? formatMoney(summary.linkedPendingAmount) : "—"}</b>
+                  <Link2 size={14} color="var(--tela-info-forte)" aria-hidden="true" />
+                  <span style={{ flex: 1, color: "var(--tela-info-forte)", fontWeight: 700 }}>{summary ? `Vinculados a título · ${summary.linkedPendingCount}` : "Vinculados a título"}</span>
+                  <b style={{ color: "var(--tela-info-forte)" }}>{summary ? formatMoney(summary.linkedPendingAmount) : "—"}</b>
                 </RowButton>
               </div>
             </Card>
@@ -128,13 +128,13 @@ export function ChequesViewB(model: ChequesViewModel) {
                   </RowButton>
                 ))}
               </div>
-              <p style={{ margin: "10px 0 0", fontSize: 11.5, color: "#64748B" }}>
+              <p style={{ margin: "10px 0 0", fontSize: 11.5, color: "var(--tela-texto-3)" }}>
                 Registrado → Depositado → <b>Compensado</b>; a devolução pode vir depois do depósito ou da compensação.
               </p>
             </Card>
             <Card title="Pendentes por conta" hint="contagem">
               {accounts.length === 0 ? (
-                <p style={{ margin: 0, fontSize: 12.5, color: "#64748B" }}>Nenhuma conta para mostrar.</p>
+                <p style={{ margin: 0, fontSize: 12.5, color: "var(--tela-texto-3)" }}>Nenhuma conta para mostrar.</p>
               ) : (
                 <div style={{ display: "grid", gap: 6 }}>
                   {accounts.map((account) => {
@@ -149,14 +149,14 @@ export function ChequesViewB(model: ChequesViewModel) {
                         <span style={{ minWidth: 110, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={account.name}>
                           {account.name}
                         </span>
-                        <Bar value={pair ? Math.max(pair.registered ?? 0, pair.deposited ?? 0) : null} max={accountMax} color="#3B82F6" />
-                        <small style={{ color: "#475569", whiteSpace: "nowrap" }}>{pair ? `${pair.registered ?? "—"} reg. · ${pair.deposited ?? "—"} dep.` : "—"}</small>
+                        <Bar value={pair ? Math.max(pair.registered ?? 0, pair.deposited ?? 0) : null} max={accountMax} color="var(--tela-info-medio)" />
+                        <small style={{ color: "var(--tela-texto-2)", whiteSpace: "nowrap" }}>{pair ? `${pair.registered ?? "—"} reg. · ${pair.deposited ?? "—"} dep.` : "—"}</small>
                       </RowButton>
                     );
                   })}
                 </div>
               )}
-              <p style={{ margin: "10px 0 0", fontSize: 11.5, color: "#64748B" }}>A conta é onde o dinheiro entra ou sai quando o cheque compensar.</p>
+              <p style={{ margin: "10px 0 0", fontSize: 11.5, color: "var(--tela-texto-3)" }}>A conta é onde o dinheiro entra ou sai quando o cheque compensar.</p>
             </Card>
           </div>
           <ChequeListPanel model={model} title="Todos os cheques" withDirection />

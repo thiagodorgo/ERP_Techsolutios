@@ -33,8 +33,8 @@ export function attentionItems(model: CloudBillingView): AttentionItem[] {
       key: `org:${line.tenantId}`,
       kind: "alvo",
       icon: TrendingUp,
-      bg: "#FEF2F2",
-      fg: "#DC2626",
+      bg: "var(--tela-perigo-fundo)",
+      fg: "var(--tela-perigo-marca)",
       title: "Crítico",
       text:
         line.subscriptionSource === "cancelled"
@@ -43,10 +43,10 @@ export function attentionItems(model: CloudBillingView): AttentionItem[] {
     });
   }
   if (counts.warningCount) {
-    items.push({ key: "alert:warning", kind: "alvo", icon: AlertTriangle, bg: "#FFFBEB", fg: "#D97706", title: "Atenção", text: `${formatCount(counts.warningCount)} ${counts.warningCount === 1 ? "organização com custo" : "organizações com custo"} em 80 % da assinatura ou mais.` });
+    items.push({ key: "alert:warning", kind: "alvo", icon: AlertTriangle, bg: "var(--tela-aviso-fundo)", fg: "var(--tela-aviso-marca)", title: "Atenção", text: `${formatCount(counts.warningCount)} ${counts.warningCount === 1 ? "organização com custo" : "organizações com custo"} em 80 % da assinatura ou mais.` });
   }
   if (counts.withoutSubscriptionCount) {
-    items.push({ key: "semass", kind: "alvo", icon: Building2, bg: "#EFF6FF", fg: "#2563EB", title: "Grupos", text: `${formatCount(counts.withoutSubscriptionCount)} sem assinatura própria: filiais em que a matriz assina, e plano ou rastreamento sem preço.` });
+    items.push({ key: "semass", kind: "alvo", icon: Building2, bg: "var(--tela-info-fundo)", fg: "var(--tela-info)", title: "Grupos", text: `${formatCount(counts.withoutSubscriptionCount)} sem assinatura própria: filiais em que a matriz assina, e plano ou rastreamento sem preço.` });
   }
   if (model.global && nonZero(model.global.unallocatedOther)) {
     const reasons = model.global.unallocatedByReason.map((item) => reasonLabel(item.reason).toLocaleLowerCase("pt-BR"));
@@ -54,17 +54,17 @@ export function attentionItems(model: CloudBillingView): AttentionItem[] {
       key: "nr",
       kind: "alvo",
       icon: Layers,
-      bg: "#FFFBEB",
-      fg: "#D97706",
+      bg: "var(--tela-aviso-fundo)",
+      fg: "var(--tela-aviso-marca)",
       title: "Não rateado",
       text: `${formatBRL(model.global.unallocatedOther)} sem dono neste mês${reasons.length ? `: ${reasons.join(" e ")}` : ""}.`,
     });
   }
   if (counts.estimateCount) {
-    items.push({ key: "est", kind: "alvo", icon: Clock, bg: "#F5F3FF", fg: "#7C3AED", title: "Estimativa", text: `${formatCount(counts.estimateCount)} ${counts.estimateCount === 1 ? "assinatura é estimativa" : "assinaturas são estimativa"}: demonstrativo do mês em aberto ou reaberto.` });
+    items.push({ key: "est", kind: "alvo", icon: Clock, bg: "var(--tela-violeta-fundo)", fg: "var(--tela-violeta)", title: "Estimativa", text: `${formatCount(counts.estimateCount)} ${counts.estimateCount === 1 ? "assinatura é estimativa" : "assinaturas são estimativa"}: demonstrativo do mês em aberto ou reaberto.` });
   }
   if (model.fx && model.fx.version > 1) {
-    items.push({ key: "acao:fx", kind: "acao", action: { kind: "fx" }, icon: DollarSign, bg: "#F1F5F9", fg: "#475569", title: "Dólar", text: `O dólar de ${monthName(model.month)} foi corrigido: versão ${model.fx.version} (${formatRate(model.fx.rate, 4)}).` });
+    items.push({ key: "acao:fx", kind: "acao", action: { kind: "fx" }, icon: DollarSign, bg: "var(--tela-neutro-fundo)", fg: "var(--tela-texto-2)", title: "Dólar", text: `O dólar de ${monthName(model.month)} foi corrigido: versão ${model.fx.version} (${formatRate(model.fx.rate, 4)}).` });
   }
   return items;
 }
@@ -128,8 +128,8 @@ export function CloudBillingViewA(props: CloudBillingViewProps) {
           legend={
             <ChartLegend
               items={[
-                { label: "Assinaturas", color: "#2563eb" },
-                { label: "Custo total", color: "#ef4444" },
+                { label: "Assinaturas", color: "var(--tela-info)" },
+                { label: "Custo total", color: "var(--tela-perigo-vivo)" },
               ]}
             />
           }

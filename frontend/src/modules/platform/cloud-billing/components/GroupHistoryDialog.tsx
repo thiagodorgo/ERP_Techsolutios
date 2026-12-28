@@ -29,10 +29,10 @@ export function GroupHistoryDialog({ model, onClose, groupId }: DialogProps & { 
   }, [groupId]);
 
   function situation(member: GroupMember) {
-    if (member.validFrom > model.today) return <StatusPill sm label="Agendado" bg="#EFF6FF" fg="#2563EB" />;
-    if (member.validTo !== null && member.validTo <= model.today) return <StatusPill sm label="Encerrado" bg="#F1F5F9" fg="#64748B" />;
-    if (member.validTo !== null) return <StatusPill sm label={`Sai em ${formatDay(member.validTo)}`} bg="#FFFBEB" fg="#B45309" />;
-    return <StatusPill sm label="Vigente" bg="#ECFDF5" fg="#047857" />;
+    if (member.validFrom > model.today) return <StatusPill sm label="Agendado" bg="var(--tela-info-fundo)" fg="var(--tela-info)" />;
+    if (member.validTo !== null && member.validTo <= model.today) return <StatusPill sm label="Encerrado" bg="var(--tela-neutro-fundo)" fg="var(--tela-texto-3)" />;
+    if (member.validTo !== null) return <StatusPill sm label={`Sai em ${formatDay(member.validTo)}`} bg="var(--tela-aviso-fundo)" fg="var(--tela-aviso)" />;
+    return <StatusPill sm label="Vigente" bg="var(--tela-sucesso-fundo)" fg="var(--tela-sucesso)" />;
   }
 
   return (

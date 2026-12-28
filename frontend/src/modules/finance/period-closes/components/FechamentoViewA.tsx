@@ -58,7 +58,7 @@ export function PeriodListPanel({ model, title, withBlocks = false }: { readonly
       <FilterChip model={model} />
       <PeriodsListState model={model}>
         {rows.length === 0 ? (
-          <p data-state="empty" style={{ padding: "24px 18px", textAlign: "center", color: "#64748B", fontSize: 13, margin: 0 }}>
+          <p data-state="empty" style={{ padding: "24px 18px", textAlign: "center", color: "var(--tela-texto-3)", fontSize: 13, margin: 0 }}>
             Nenhuma competência com este filtro.
           </p>
         ) : (
@@ -76,7 +76,7 @@ function plural(n: number, one: string, many: string): string {
 export function FechamentoViewA(model: FechamentoViewModel) {
   if (isBlocking(model)) {
     return (
-      <div data-aparencia="A" style={{ color: "#0F172A" }}>
+      <div data-aparencia="A" style={{ color: "var(--text-strong)" }}>
         <FechamentoHeader />
         <FechamentoBlocking model={model} />
       </div>
@@ -94,7 +94,7 @@ export function FechamentoViewA(model: FechamentoViewModel) {
   const toCloseLoading = toClose === null && (toCloseState === undefined || toCloseState.loading);
   const toggle = (filter: FechamentoViewModel["filter"]) => model.onFilter(model.filter === filter ? "all" : filter);
   return (
-    <div data-aparencia="A" style={{ color: "#0F172A" }}>
+    <div data-aparencia="A" style={{ color: "var(--text-strong)" }}>
       <FechamentoHeader />
       <FechamentoStates model={model} />
       <MonthToCloseBanner model={model} />
@@ -109,8 +109,8 @@ export function FechamentoViewA(model: FechamentoViewModel) {
         <div className="pat-kpi-row pat-kpi-row--5">
           <KpiStatCard
             icon={Lock}
-            iconColor="#047857"
-            iconBg="#ECFDF5"
+            iconColor="var(--tela-sucesso)"
+            iconBg="var(--tela-sucesso-fundo)"
             value={closed}
             label="Meses fechados"
             hint={closed === 0 ? "nenhum mês fechado ainda" : "competências travadas"}
@@ -120,12 +120,12 @@ export function FechamentoViewA(model: FechamentoViewModel) {
           />
           <KpiStatCard
             icon={CalendarClock}
-            iconColor="#1D4ED8"
-            iconBg="#EFF6FF"
+            iconColor="var(--tela-info-forte)"
+            iconBg="var(--tela-info-fundo)"
             value={endedOpen}
             label="Terminaram e não fecharam"
             hint="abertos ou reabertos"
-            tag={endedOpen > 0 ? { label: "a fazer", bg: "#EFF6FF", fg: "#1D4ED8" } : undefined}
+            tag={endedOpen > 0 ? { label: "a fazer", bg: "var(--tela-info-fundo)", fg: "var(--tela-info-forte)" } : undefined}
             pressed={model.filter === "ended-open"}
             onClick={() => toggle("ended-open")}
             ariaLabel={`Terminaram e não fecharam: ${endedOpen} — filtrar a lista`}
@@ -135,12 +135,12 @@ export function FechamentoViewA(model: FechamentoViewModel) {
           ) : (
             <KpiStatCard
               icon={AlertTriangle}
-              iconColor="#DC2626"
-              iconBg="#FEF2F2"
+              iconColor="var(--tela-perigo-marca)"
+              iconBg="var(--tela-perigo-fundo)"
               value={toClose === null ? "—" : `${toClose} ${toClose === 1 ? "título" : "títulos"}`}
               label="Contestação que impede"
               hint={`em ${periodName(model.monthToClose).toLocaleLowerCase("pt-BR")}`}
-              tag={toClose ? { label: "impede", bg: "#FEF2F2", fg: "#B91C1C" } : undefined}
+              tag={toClose ? { label: "impede", bg: "var(--tela-perigo-fundo)", fg: "var(--tela-perigo)" } : undefined}
               pressed={model.filter === `month:${model.monthToClose}`}
               onClick={() => (model.filter === `month:${model.monthToClose}` ? model.onFilter("all") : model.onFocusMonth(model.monthToClose))}
               ariaLabel={`Contestação que impede o fechamento de ${periodName(model.monthToClose)}: ${toClose ?? "indisponível"} — abrir o mês`}
@@ -148,8 +148,8 @@ export function FechamentoViewA(model: FechamentoViewModel) {
           )}
           <KpiStatCard
             icon={RotateCcw}
-            iconColor="#6D28D9"
-            iconBg="#F5F3FF"
+            iconColor="var(--tela-violeta-forte)"
+            iconBg="var(--tela-violeta-fundo)"
             value={reopened}
             label="Reabertos"
             hint="voltaram a aceitar lançamentos"
@@ -159,8 +159,8 @@ export function FechamentoViewA(model: FechamentoViewModel) {
           />
           <KpiStatCard
             icon={Clock}
-            iconColor="#7C3AED"
-            iconBg="#F5F3FF"
+            iconColor="var(--tela-violeta)"
+            iconBg="var(--tela-violeta-fundo)"
             value={typicalText ?? "—"}
             label="Tempo típico para fechar"
             hint={typical === null ? "nenhum mês fechado ainda" : `mediana · ${plural(slow, "mês", "meses")} acima de ${SLOW_CLOSE_DAYS} dias`}

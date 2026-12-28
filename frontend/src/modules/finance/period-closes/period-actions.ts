@@ -27,8 +27,8 @@ export const PERIOD_STATUS_LABELS: Readonly<Record<PeriodStatus, string>> = {
 };
 
 export const PERIOD_STATUS_TONES: Readonly<Record<PeriodStatus, { readonly bg: string; readonly fg: string }>> = {
-  open: { bg: "#EFF6FF", fg: "#1D4ED8" },
-  closing: { bg: "#FFFBEB", fg: "#B45309" },
-  closed: { bg: "#ECFDF5", fg: "#047857" },
-  reopened: { bg: "#F5F3FF", fg: "#6D28D9" },
+  open: { bg: "var(--tela-info-fundo)", fg: "var(--tela-info-forte)" },
+  closing: { bg: "var(--tela-aviso-fundo)", fg: "var(--tela-aviso)" },
+  closed: { bg: "var(--tela-sucesso-fundo)", fg: "var(--tela-sucesso)" },
+  reopened: { bg: "var(--tela-violeta-fundo)", fg: "var(--tela-violeta-forte)" },
 };

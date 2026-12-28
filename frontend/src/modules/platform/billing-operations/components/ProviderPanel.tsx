@@ -29,7 +29,7 @@ const IDLE: CardNote = { running: null, message: null, tone: "ok" };
 
 function Line({ label, children, action }: { readonly label: string; readonly children: ReactNode; readonly action?: ReactNode }) {
   return (
-    <div className="pat-ab-detail-field" style={{ display: "grid", gridTemplateColumns: "120px minmax(0, 1fr) auto", alignItems: "center", gap: 10, padding: "8px 0", borderTop: "1px solid #f1f5f9" }}>
+    <div className="pat-ab-detail-field" style={{ display: "grid", gridTemplateColumns: "120px minmax(0, 1fr) auto", alignItems: "center", gap: 10, padding: "8px 0", borderTop: "1px solid var(--tela-neutro-fundo)" }}>
       <span className="pat-ab-detail-label">{label}</span>
       <span className="pat-ab-detail-val" style={{ minWidth: 0 }}>
         {children}
@@ -88,7 +88,7 @@ function ProviderCard({ kind, provider, actions, onDialog, onReread, onServerOff
           <div className="cb-card__hint">{providerKindLabel(kind)}</div>
           <h3 className="cb-card__title">{provider.label}</h3>
         </div>
-        {provider.enabled ? <StatusPill sm label="Ligado" bg="#ECFDF5" fg="#047857" dot="#047857" /> : <StatusPill sm label="Desligado" bg="#F1F5F9" fg="#475569" dot="#475569" />}
+        {provider.enabled ? <StatusPill sm label="Ligado" bg="var(--tela-sucesso-fundo)" fg="var(--tela-sucesso)" dot="var(--tela-sucesso)" /> : <StatusPill sm label="Desligado" bg="var(--tela-neutro-fundo)" fg="var(--tela-texto-2)" dot="var(--tela-texto-2)" />}
       </div>
       <Line
         label="Ambiente"
@@ -111,7 +111,7 @@ function ProviderCard({ kind, provider, actions, onDialog, onReread, onServerOff
         }
       >
         {token ? `Chave de acesso final ••••${token.last4}, cadastrada em ${formatDateTime(token.createdAt)}` : "Nenhuma chave cadastrada"}
-        {provider.credentialsReadable === false ? <span style={{ display: "block", color: "#b91c1c" }}>A chave cadastrada não pôde ser lida.</span> : null}
+        {provider.credentialsReadable === false ? <span style={{ display: "block", color: "var(--tela-perigo)" }}>A chave cadastrada não pôde ser lida.</span> : null}
         {certificate ? <span style={{ display: "block" }}>Certificado digital A1 cadastrado em {formatDateTime(certificate.createdAt)}</span> : null}
       </Line>
       <Line
@@ -131,9 +131,9 @@ function ProviderCard({ kind, provider, actions, onDialog, onReread, onServerOff
         {webhook ? `Registrado em ${formatDateTime(webhook.createdAt)} (${provider.environment === "sandbox" ? "sandbox" : "produção"})` : "Não registrado"}
       </Line>
       <Line label="Dados fiscais">
-        {provider.missing.length ? <span style={{ color: "#b45309" }}>Faltam: {provider.missing.map((field) => fiscalFieldLabel(field).toLocaleLowerCase("pt-BR")).join(", ")}</span> : kind === "invoice" ? "Completos" : "Não se aplicam"}
+        {provider.missing.length ? <span style={{ color: "var(--tela-aviso)" }}>Faltam: {provider.missing.map((field) => fiscalFieldLabel(field).toLocaleLowerCase("pt-BR")).join(", ")}</span> : kind === "invoice" ? "Completos" : "Não se aplicam"}
         {provider.pendingHomologationCount ? (
-          <span style={{ display: "block", color: "#b45309" }}>
+          <span style={{ display: "block", color: "var(--tela-aviso)" }}>
             Homologação pendente: {provider.pendingHomologationCount} {provider.pendingHomologationCount === 1 ? "item a conferir" : "itens a conferir"} na primeira operação real
           </span>
         ) : null}
@@ -155,12 +155,12 @@ function ProviderCard({ kind, provider, actions, onDialog, onReread, onServerOff
               ? (
                   <>
                     Conexão confirmada em {formatDateTime(provider.lastTest.at)}
-                    {testAge !== null && testAge > 30 * 60 * 1000 ? <span style={{ color: "#b45309" }}> · mais de 30 minutos atrás</span> : null}
+                    {testAge !== null && testAge > 30 * 60 * 1000 ? <span style={{ color: "var(--tela-aviso)" }}> · mais de 30 minutos atrás</span> : null}
                   </>
                 )
-              : <span style={{ color: "#b91c1c" }}>O último teste não passou ({formatDateTime(provider.lastTest.at)})</span>}
+              : <span style={{ color: "var(--tela-perigo)" }}>O último teste não passou ({formatDateTime(provider.lastTest.at)})</span>}
         {note.message ? (
-          <span style={{ display: "block", color: note.tone === "ok" ? "#047857" : "#b91c1c" }} role="status">
+          <span style={{ display: "block", color: note.tone === "ok" ? "var(--tela-sucesso)" : "var(--tela-perigo)" }} role="status">
             {note.message}
           </span>
         ) : null}
@@ -169,7 +169,7 @@ function ProviderCard({ kind, provider, actions, onDialog, onReread, onServerOff
         {provider.enabled ? (
           <>
             <span className="pat-ab-detail-note">Ligado: {kind === "payment" ? "as cobranças saem para o provedor." : "as notas saem para o provedor."}</span>
-            <button type="button" className="pat-btn" style={{ color: "#b91c1c" }} onClick={() => onDialog({ kind: "disable", provider })}>
+            <button type="button" className="pat-btn" style={{ color: "var(--tela-perigo)" }} onClick={() => onDialog({ kind: "disable", provider })}>
               <Power size={14} aria-hidden="true" />
               Desligar
             </button>

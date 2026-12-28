@@ -240,18 +240,18 @@ export function PeriodDetailPanel({ model, row }: { readonly model: FechamentoVi
       </div>
       {checklist ? (
         <ul aria-label="Pendências agora" style={{ margin: "10px 0 0", paddingLeft: 0, listStyle: "none", display: "grid", gap: 4, fontSize: 12.5 }}>
-          <li style={{ color: checklist.inDisputeTitles > 0 ? "#B91C1C" : "#047857", fontWeight: 700 }}>
+          <li style={{ color: checklist.inDisputeTitles > 0 ? "var(--tela-perigo)" : "var(--tela-sucesso)", fontWeight: 700 }}>
             {checklist.inDisputeTitles > 0 ? `${checklist.inDisputeTitles} em contestação — impede` : "Nenhum título em contestação — nada impede"}
           </li>
-          <li style={{ color: "#475569" }}>
+          <li style={{ color: "var(--tela-texto-2)" }}>
             <ClipboardList size={12} aria-hidden="true" /> {`${checklist.unpaidTitles} títulos não liquidados — não impede`}
           </li>
-          <li style={{ color: "#475569" }}>
+          <li style={{ color: "var(--tela-texto-2)" }}>
             <CheckCircle2 size={12} aria-hidden="true" /> {`${checklist.unreconciledEntries} lançamentos a conciliar — não impede`}
           </li>
         </ul>
       ) : null}
-      {status === "closing" ? <p style={{ margin: "8px 0 0", fontSize: 12.5, color: "#B45309", fontWeight: 700 }}>Fechamento em andamento.</p> : null}
+      {status === "closing" ? <p style={{ margin: "8px 0 0", fontSize: 12.5, color: "var(--tela-aviso)", fontWeight: 700 }}>Fechamento em andamento.</p> : null}
       {actions.length > 0 ? (
         <div className="pat-ab-detail-actions">
           {actions.map((action) => (
@@ -305,10 +305,10 @@ export function PeriodsTable({
         if (time.tone === "slow")
           return (
             <>
-              <b>{time.text}</b> <span style={{ fontSize: 10.5, fontWeight: 800, color: "#B45309" }}>lento</span>
+              <b>{time.text}</b> <span style={{ fontSize: 10.5, fontWeight: 800, color: "var(--tela-aviso)" }}>lento</span>
             </>
           );
-        if (time.tone === "late") return <span style={{ color: "#B91C1C", fontWeight: 700 }}>{time.text}</span>;
+        if (time.tone === "late") return <span style={{ color: "var(--tela-perigo)", fontWeight: 700 }}>{time.text}</span>;
         return <span className="pat-cell-muted">{time.text}</span>;
       },
     },
@@ -321,9 +321,9 @@ export function PeriodsTable({
         if (row.status === "closed") return <span className="pat-cell-muted">mês fechado</span>;
         if (!checklist) return <span className="pat-cell-muted">abrir para ver</span>;
         return checklist.inDisputeTitles > 0 ? (
-          <b style={{ color: "#B91C1C" }}>{`${checklist.inDisputeTitles} impede`}</b>
+          <b style={{ color: "var(--tela-perigo)" }}>{`${checklist.inDisputeTitles} impede`}</b>
         ) : (
-          <b style={{ color: "#047857" }}>nada impede</b>
+          <b style={{ color: "var(--tela-sucesso)" }}>nada impede</b>
         );
       },
     },
@@ -392,7 +392,7 @@ export function PeriodsListState({ model, children }: { readonly model: Fechamen
     return (
       <div aria-busy="true" aria-label="Carregando">
         {Array.from({ length: 5 }).map((_, index) => (
-          <div key={index} style={{ display: "flex", gap: 14, padding: "12px 18px", borderBottom: "1px solid #F1F5F9" }}>
+          <div key={index} style={{ display: "flex", gap: 14, padding: "12px 18px", borderBottom: "1px solid var(--tela-neutro-fundo)" }}>
             <span className="pat-skel" style={{ width: "24%", height: 12 }} />
             <span className="pat-skel" style={{ width: "16%", height: 12 }} />
             <span className="pat-skel" style={{ width: "16%", height: 12 }} />

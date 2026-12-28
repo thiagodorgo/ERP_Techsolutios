@@ -14,8 +14,8 @@ import type { Cheque, ChequeDirection, EditChequePayload, RegisterChequePayload 
 // valor, conta e direção ele ignora com 200 (N-04 da crítica r2), por isso aqui eles aparecem só para leitura e nunca vão
 // no corpo. Cheque já vinculado não manda `title_id` (R-VINCULO (iv)): tirar ou trocar o título é do Financeiro.
 
-const field: CSSProperties = { display: "grid", gap: 5, fontSize: 12, fontWeight: 700, color: "#334155" };
-const input: CSSProperties = { font: "inherit", fontWeight: 400, fontSize: 13, border: "1px solid #CBD5E1", borderRadius: 8, padding: "8px 10px", minHeight: 38 };
+const field: CSSProperties = { display: "grid", gap: 5, fontSize: 12, fontWeight: 700, color: "var(--tela-texto)" };
+const input: CSSProperties = { font: "inherit", fontWeight: 400, fontSize: 13, border: "1px solid var(--tela-fio-forte)", borderRadius: 8, padding: "8px 10px", minHeight: 38 };
 
 function FieldError({ text }: { readonly text: string | null }) {
   return text ? (
@@ -39,7 +39,7 @@ function ReadOnly({ label, value }: { readonly label: string; readonly value: st
   return (
     <div style={field}>
       {label}
-      <span style={{ ...input, background: "#F8FAFC", color: "#475569", display: "flex", alignItems: "center" }}>{value}</span>
+      <span style={{ ...input, background: "var(--surface-panel-muted)", color: "var(--tela-texto-2)", display: "flex", alignItems: "center" }}>{value}</span>
     </div>
   );
 }
@@ -129,7 +129,7 @@ export function ChequeFormModal({
 
   return (
     <form
-      style={{ display: "grid", gap: 12, color: "#0F172A" }}
+      style={{ display: "grid", gap: 12, color: "var(--text-strong)" }}
       onSubmit={(event) => {
         event.preventDefault();
         submit();
@@ -240,7 +240,7 @@ export function ChequeFormModal({
       <Field label="Observações">
         <textarea style={{ ...input, resize: "vertical" }} rows={2} maxLength={2000} value={notes} onChange={(event) => setNotes(event.currentTarget.value)} />
       </Field>
-      {editing ? <p style={{ margin: 0, fontSize: 12, color: "#64748B" }}>Valor, conta e direção não mudam depois do registro.</p> : null}
+      {editing ? <p style={{ margin: 0, fontSize: 12, color: "var(--tela-texto-3)" }}>Valor, conta e direção não mudam depois do registro.</p> : null}
       {localError || (message && !errorField) ? (
         <p role="alert" className="pat-banner pat-banner--error" style={{ margin: 0 }}>
           {localError ?? message}
