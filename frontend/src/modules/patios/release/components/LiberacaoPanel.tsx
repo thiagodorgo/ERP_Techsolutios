@@ -543,7 +543,8 @@ function ProcessReleasePanel({
     );
   }
 
-  const comprovanteAvailable = Boolean(release && (release.releasedAt || stage === "for_repair_out"));
+  // Só com o veículo fora do pátio: saída anterior de quem voltou à custódia não é comprovante.
+  const comprovanteAvailable = Boolean(release && ((release.releasedAt && stage === "completed") || stage === "for_repair_out"));
 
   // Lidos do PROCESSO (a liberação não repete estes campos).
   const vehicleFields: readonly (readonly [string, string | null | undefined])[] = [
@@ -795,7 +796,7 @@ function ProcessReleasePanel({
         <QuitacaoModal process={process} context={context} canOpenStatement={canOpenStatement} canViewReceipt={canViewReceipt} canSeeOnlinePayment={canSeeOnlinePayment} onChanged={handleSettled} onClose={() => setSettleOpen(false)} />
       ) : null}
       {openReceiptId && canPrintReceipt ? <ReciboQuitacao key={openReceiptId} processId={process.id} receiptId={openReceiptId} context={context} reversal={canReverseSettlement ? { place: settlementReversalPlace(process.status), yardId: process.yardId, onChanged: handleReversal } : undefined} onClose={() => setOpenReceiptId(null)} /> : null}
-      {comprovanteOpen && release ? <ComprovanteLiberacao release={release} process={process} context={context} onClose={() => setComprovanteOpen(false)} /> : null}
+      {comprovanteOpen && comprovanteAvailable && release ? <ComprovanteLiberacao release={release} process={process} context={context} onClose={() => setComprovanteOpen(false)} /> : null}
     </div>
   );
 }

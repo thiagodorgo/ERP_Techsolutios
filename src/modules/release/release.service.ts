@@ -237,7 +237,7 @@ export class ReleaseService {
       throw new ReleaseError(404, "RELEASE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
     }
     this.assertScopedToProcess(scope, { yardId: process.yardId, authorityId: process.profileId });
-    const view = await this.repository.getReleaseViewForReading(termTenantId, normalizedId);
+    const view = await this.repository.getReleaseViewForReading(termTenantId, normalizedId, process.status);
     if (!view) {
       throw new ReleaseError(404, "RELEASE_NOT_FOUND", "release_not_found", "No release in progress for this process.");
     }
@@ -406,7 +406,7 @@ export class ReleaseService {
       throw new ReleaseError(404, "RELEASE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
     }
     this.assertScopedToProcess(scope, { yardId: process.yardId, authorityId: process.profileId });
-    const view = await this.repository.getReleaseViewForReading(actor.tenantId, normalizedId);
+    const view = await this.repository.getReleaseViewForReading(actor.tenantId, normalizedId, process.status);
     if (!view) {
       throw new ReleaseError(404, "RELEASE_NOT_FOUND", "release_not_found", "No release in progress for this process.");
     }

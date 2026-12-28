@@ -420,6 +420,16 @@ test("veículo liberado: a data e o comprovante aparecem ao reabrir a ficha, nas
   }
 });
 
+test("veículo de volta ao pátio: a saída anterior não oferece comprovante, mesmo se vier na leitura", async () => {
+  seed([...ALL, "release:process"]);
+  for (const release of [null, EXITED]) {
+    resetNet({ status: "ACTIVE_CUSTODY", statusLabel: "Custódia ativa", release });
+    const view = await mount();
+    assert.ok(!byAria(view.container, RECEIPT), release ? "leitura atrasada" : "sem liberação");
+    await view.unmount();
+  }
+});
+
 test("saída revogada: a liberação é relida e o comprovante sai da tela", async () => {
   seed([...ALL, "release:process"]);
   resetNet({ release: EXITED, replies: { [REVERT_PATH]: { status: 200, body: REVOKED } } });

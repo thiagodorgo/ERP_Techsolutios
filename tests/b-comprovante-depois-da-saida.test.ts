@@ -95,13 +95,13 @@ async function open(at: { processId: string; yardId: string }): Promise<Seed> {
   return { ...at, releaseId: view.release.id };
 }
 
-async function released(): Promise<Seed> {
-  const seed = await open(await inYard());
+async function released(at?: { processId: string; yardId: string }, exit = EXIT): Promise<Seed> {
+  const seed = await open(at ?? await inYard());
   await releases().consumeReleaseAtomic({
     tenantId: ORG_A, processId: seed.processId, releaseId: seed.releaseId, expectedFrom: "RELEASE_IN_PROGRESS", settledTotal: "150.00",
-    overAccruedDailyIds: [], eventPayload: {}, occurredAt: EXIT, chargeBasis: { expectedDailyCount: 0 } as never,
+    overAccruedDailyIds: [], eventPayload: {}, occurredAt: exit, chargeBasis: { expectedDailyCount: 0 } as never,
   });
-  impound().seedReleaseForTests(seed.processId, EXIT);
+  impound().seedReleaseForTests(seed.processId, exit);
   return seed;
 }
 
@@ -176,6 +176,25 @@ test("saída revogada não oferece comprovante; a do outro veículo continua", a
   assert.equal(revoked.status, 200, revoked.text);
   await gone(seed.processId, "revogada depois da saída");
   assert.equal((await term(other.processId)).status, 200);
+});
+
+test("quitação estornada com o veículo no pátio: a saída anterior deixa de valer; saindo de novo, só a última", async () => {
+  const first = await released();
+  assert.equal((await read(first.processId)).status, 200);
+  // O mesmo ato que o estorno com o veículo no pátio faz: o processo volta à custódia e a liberação antiga fica concluída.
+  await impound().undoReleasedInYard({ tenantId: ORG_A, processId: first.processId, spotId: randomUUID(), actorId: randomUUID(), occurredAt: new Date() });
+  assert.equal((await releases().findReleaseById(ORG_A, first.releaseId))?.status, "COMPLETED");
+  await gone(first.processId, "veículo de volta ao pátio");
+
+  const again = new Date("2026-06-22T18:00:00.000Z");
+  const second = await released(first, again);
+  assert.notEqual(second.releaseId, first.releaseId);
+  const view = await read(first.processId);
+  assert.deepEqual([view.body.data.id, view.body.data.releasedAt], [second.releaseId, again.toISOString()]);
+  assert.equal((await term(first.processId)).body.data.amount.releasedAt, again.toISOString());
+
+  assert.equal((await revoke(first.processId)).status, 200);
+  await gone(first.processId, "a última foi revogada, e a anterior não toma o lugar dela");
 });
 
 test("revogada antes da saída e reparo com retorno não viram comprovante; a liberação em curso vale mais que a anterior", async () => {

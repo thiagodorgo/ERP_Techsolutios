@@ -153,15 +153,15 @@ export class PrismaReleaseRepository implements ReleaseRepository {
     return { release: mapRelease(row), checks: checks.map(mapCheck) };
   }
 
-  async getReleaseViewForReading(tenantId: string, processId: string): Promise<ReleaseView | undefined> {
+  async getReleaseViewForReading(tenantId: string, processId: string, processStatus: ImpoundStatus): Promise<ReleaseView | undefined> {
     const active = await this.getActiveReleaseView(tenantId, processId);
-    if (active) return active;
+    if (active || processStatus !== "RELEASED") return active;
     const completed = await this.client.impoundRelease.findFirst({
-      where: { tenant_id: tenantId, process_id: processId, status: "COMPLETED", authority_reversals: { none: {} } },
+      where: { tenant_id: tenantId, process_id: processId, status: "COMPLETED" },
       orderBy: [{ released_at: { sort: "desc", nulls: "last" } }, { created_at: "desc" }],
-      select: { id: true },
+      select: { id: true, authority_reversals: { select: { id: true }, take: 1 } },
     });
-    return completed ? this.releaseViewById(tenantId, completed.id) : undefined;
+    return completed && completed.authority_reversals.length === 0 ? this.releaseViewById(tenantId, completed.id) : undefined;
   }
 
   async hasActiveRelease(tenantId: string, processId: string): Promise<boolean> {
@@ -1443,8 +1443,8 @@ export class RlsPrismaReleaseRepository implements ReleaseRepository {
     return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaReleaseRepository(tx).getActiveReleaseView(tenantId, processId));
   }
 
-  getReleaseViewForReading(tenantId: string, processId: string): Promise<ReleaseView | undefined> {
-    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaReleaseRepository(tx).getReleaseViewForReading(tenantId, processId));
+  getReleaseViewForReading(tenantId: string, processId: string, processStatus: ImpoundStatus): Promise<ReleaseView | undefined> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaReleaseRepository(tx).getReleaseViewForReading(tenantId, processId, processStatus));
   }
 
   hasActiveRelease(tenantId: string, processId: string): Promise<boolean> {
