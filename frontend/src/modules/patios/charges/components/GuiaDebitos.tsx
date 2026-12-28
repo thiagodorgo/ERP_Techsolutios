@@ -1,5 +1,5 @@
 import { Bell, CalendarDays, CircleDollarSign, PlusCircle, Receipt, Scale, Truck, Wallet, X } from "lucide-react";
-import { useState, type CSSProperties } from "react";
+import { useState, type CSSProperties, type ReactNode } from "react";
 
 import { DenseTable } from "../../../../components/dense-list";
 import type { DenseColumn } from "../../../../components/dense-list/types";
@@ -63,6 +63,7 @@ export function matchesFilter(line: ChargeLine, filter: GuiaFilter | null): bool
 }
 
 export function GuiaDebitos({
+  fiscalAction,
   statement,
   loading,
   error,
@@ -80,6 +81,7 @@ export function GuiaDebitos({
   commentSaving = false,
   onComment,
 }: {
+  readonly fiscalAction?: ReactNode;
   readonly statement: ChargeStatementView | null;
   readonly loading: boolean;
   readonly error: string | null;
@@ -118,7 +120,15 @@ export function GuiaDebitos({
 
   return (
     <div className="m03-guia-debitos">
-      <Card title="Guia de débitos" action={launchAction}>
+      <Card
+        title="Guia de débitos"
+        action={fiscalAction ? (
+          <div className="work-orders-actions">
+            {fiscalAction}
+            {launchAction}
+          </div>
+        ) : launchAction}
+      >
         {denied ? (
           <StatePanel tone="forbidden" title="Sem acesso à guia de débitos" detail="Você não tem permissão para consultar os encargos deste processo de custódia." embedded />
         ) : loading && !statement ? (
