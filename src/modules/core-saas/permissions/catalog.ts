@@ -12,6 +12,7 @@ const SCREEN_REPORTS_PROCESS_MOVEMENTS = "screen:reports.processMovements" as co
 const SCREEN_REPORTS_REMOVALS = "screen:reports.removals" as const;
 const SCREEN_REPORTS_STOCK = "screen:reports.stock" as const;
 const SCREEN_REPORTS_BILLING = "screen:reports.billing" as const;
+const SCREEN_REPORTS_NOTICE_EDICT = "screen:reports.noticeEdict" as const;
 
 export const PERMISSION_CATALOG = [
   // SUPERADA por D-COBRANCA-ASSINATURA-FRANQUIA; órfãs até limpeza, sem apagar a tabela permissions.
@@ -356,6 +357,7 @@ export const PERMISSION_CATALOG = [
   "reports:money:read",
   SCREEN_REPORTS_STOCK,
   SCREEN_REPORTS_BILLING,
+  SCREEN_REPORTS_NOTICE_EDICT,
   "reports:export",
   "commissions:read",
   "commissions:read_own",
@@ -1116,6 +1118,8 @@ export const ADMIN_EXPLICIT_GRANTS: readonly AdminExplicitGrant[] = [
   { permission: "screen:reports.stock", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:2631" },
   // D-DONO-2712-FATURAMENTO-QUEM-VE: os mesmos quatro perfis do Estoque em custódia; a plataforma fica de fora.
   { permission: "screen:reports.billing", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:3429" },
+  // B-LEG-M05-07 — a tela do edital mensal segue a permissão impound:notice_edict: administrador da organização e gestor.
+  { permission: "screen:reports.noticeEdict", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:2996" },
   // B-LEG-M09-02 (02b) — Órgãos e unidades: cadastro da organização; quem já lê unidades ou jurisdições vê a tela.
   { permission: "screen:registry.authorityUnits", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:1212" },
 ];
@@ -1155,6 +1159,8 @@ export const ADMIN_POST_MARK_WITHDRAWN = [
   // B-LEG-M05-07 — o edital mensal é do administrador da organização e do gestor, nunca da plataforma.
   { permission: "impound:notice_edict", role: "super_admin", decisionRef: "decisoes-dono.md:2996" },
   { permission: "impound:notice_edict", role: "platform_admin", decisionRef: "decisoes-dono.md:2996" },
+  { permission: "screen:reports.noticeEdict", role: "super_admin", decisionRef: "decisoes-dono.md:2996" },
+  { permission: "screen:reports.noticeEdict", role: "platform_admin", decisionRef: "decisoes-dono.md:2996" },
   // B-LEG-M09-02 (02b) — a tela Órgãos e unidades é da organização; as permissões de dado não mudam.
   { permission: "screen:registry.authorityUnits", role: "super_admin", decisionRef: "decisoes-dono.md:1212" },
   { permission: "screen:registry.authorityUnits", role: "platform_admin", decisionRef: "decisoes-dono.md:1212" },
@@ -1407,6 +1413,7 @@ export const ROLE_PERMISSIONS = {
     "reports:money:read",
     SCREEN_REPORTS_STOCK,
     SCREEN_REPORTS_BILLING,
+    SCREEN_REPORTS_NOTICE_EDICT,
     "reports:export",
     "field_location:read",
     "field_location:history",

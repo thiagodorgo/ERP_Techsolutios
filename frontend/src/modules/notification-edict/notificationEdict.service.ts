@@ -1,6 +1,6 @@
-import { apiBlobRequest, apiRequest } from "../../../services/api/client";
-import type { ReportFile } from "../../process-reports/process-reports.service";
-import { normalizePlate } from "../../stock-custody/stock-custody.service";
+import { apiBlobRequest, apiRequest } from "../../services/api/client";
+import type { ReportFile } from "../process-reports/process-reports.service";
+import { normalizePlate } from "../stock-custody/stock-custody.service";
 import { EDICT_FIELDS, type EdictField, type EdictFilter, type EdictItem, type EdictPreview, type EdictView } from "./notificationEdict.types";
 
 const EDICT_API_PATH = "/reports/notification-edicts/monthly";

@@ -14,7 +14,7 @@ console.error = (...args: unknown[]) => { consoleErrors.push(args.map(String).jo
 const React = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { MemoryRouter, Outlet, Route, Routes } = await import("react-router-dom");
-const { NotificationEdictPage } = await import("../src/modules/reports/notification-edict/pages/NotificationEdictPage");
+const { NotificationEdictPage } = await import("../src/modules/notification-edict/pages/NotificationEdictPage");
 const { NOTICE_EDICT_NAVIGATION, isReportNavigationVisible } = await import("../src/modules/navigation/report-navigation.access");
 const { buildSidebarNav, MVP_NAV_PATHS } = await import("../src/layouts/appSidebarNav");
 const { buildCommandDestinations } = await import("../src/components/command-palette/logic");
@@ -27,6 +27,7 @@ type TenantContext = import("../src/modules/context/types").TenantContext;
 
 const PATH = "/relatorios/edital-notificacao";
 const KEY = "impound:notice_edict";
+const SCREEN = "screen:reports.noticeEdict";
 const h = React.createElement;
 const act = (React as unknown as { act: (run: () => Promise<void> | void) => Promise<void> }).act;
 const settle = async () => { for (let round = 0; round < 8; round += 1) await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); }); };
@@ -55,14 +56,14 @@ dom.doc.createElement = (tag: string) => {
 beforeEach(() => { calls = []; saved.length = 0; });
 after(() => { console.error = originalConsoleError; assert.deepEqual(consoleErrors, [], "nenhum console.error em todo o arquivo"); });
 
-const CONTEXT: TenantContext = { tenantId: "org-a", tenantName: "Organização A", tenantStatus: "active", branchId: "fil-1", branchName: "Filial 1", role: "Gestor", permissions: [KEY], enabledModules: ["patios"], scope: "tenant" };
-const session = (permissions: readonly string[] = [KEY], modules: readonly string[] = ["patios"]) => ({ backendRoles: ["manager"], permissions, menu: { items: [], governedPaths: [], enabledModules: modules } });
+const CONTEXT: TenantContext = { tenantId: "org-a", tenantName: "Organização A", tenantStatus: "active", branchId: "fil-1", branchName: "Filial 1", role: "Gestor", permissions: [KEY, SCREEN], enabledModules: ["patios"], scope: "tenant" };
+const session = (permissions: readonly string[] = [KEY, SCREEN], modules: readonly string[] = ["patios"]) => ({ backendRoles: ["manager"], permissions, menu: { items: [{ path: PATH, status: "implemented" }], governedPaths: [PATH], enabledModules: modules } });
 
 let changeContext: (context: TenantContext) => void = () => undefined;
 function Grab() { changeContext = useTenantContext().setActiveContext; return null; }
 
 async function mount(options: { permissions?: readonly string[]; modules?: readonly string[]; entry?: string; navigationLoading?: boolean } = {}) {
-  const permissions = options.permissions ?? [KEY];
+  const permissions = options.permissions ?? [KEY, SCREEN];
   dom.storage.clear();
   setStoredSessionPermissions({ ...mockSession, user: { ...mockSession.user, roles: [] } }, permissions);
   dom.win.localStorage.setItem("erp-techsolutions.active-context", JSON.stringify({ ...CONTEXT, permissions }));
@@ -249,7 +250,7 @@ test("T-16 a janela traz as colunas do edital na ordem, o total e as ações for
 });
 
 test("T-17 uma aparência, uma camada de dados e nenhum termo técnico", async () => {
-  const source = readFileSync(new URL("../src/modules/reports/notification-edict/pages/NotificationEdictPage.tsx", import.meta.url), "utf8");
+  const source = readFileSync(new URL("../src/modules/notification-edict/pages/NotificationEdictPage.tsx", import.meta.url), "utf8");
   assert.doesNotMatch(source, /useScreenAppearance|apiRequest|apiBlobRequest|\bfetch\(/);
   answer = () => json(200, preview("2026-11", [row(), INCOMPLETE]));
   const page = await mount();
@@ -259,22 +260,26 @@ test("T-17 uma aparência, uma camada de dados e nenhum termo técnico", async (
 
 test("T-18 a permissão do servidor molda menu, Ctrl+K e rota", async () => {
   const visible = (permissions: readonly string[], modules?: readonly string[]) => isReportNavigationVisible(session(permissions, modules), NOTICE_EDICT_NAVIGATION);
-  assert.equal(visible([KEY]), true);
+  assert.equal(visible([KEY, SCREEN]), true);
   assert.equal(visible([]), false);
-  assert.equal(visible([KEY], ["finance"]), false, "módulo Pátios desligado");
+  assert.equal(visible([KEY]), false, "falta a chave da tela");
+  assert.equal(visible([SCREEN]), false, "a chave da tela sozinha não abre");
+  const unlisted = { ...session(), menu: { items: [], governedPaths: [PATH], enabledModules: ["patios"] } };
+  assert.equal(isReportNavigationVisible(unlisted, NOTICE_EDICT_NAVIGATION), false, "o menu do servidor não oferece");
+  assert.equal(visible([KEY, SCREEN], ["finance"]), false, "módulo Pátios desligado");
   assert.equal(isReportNavigationVisible(undefined, NOTICE_EDICT_NAVIGATION), false);
   assert.equal(MVP_NAV_PATHS.has(PATH), true);
   for (const role of ["tenant_admin", "manager", "operator", "finance", "auditor", "platform_admin"]) {
     const inMenu = (permissions: readonly string[]) => buildSidebarNav([role], new Set(), null, [], { ...session(permissions), backendRoles: [role] }).flatMap((group) => group.items).filter((item) => item.path === PATH).length;
-    assert.equal(inMenu([KEY]), 1, `${role} com a permissão`);
+    assert.equal(inMenu([KEY, SCREEN]), 1, `${role} com a permissão`);
     assert.equal(inMenu([]), 0, `${role} sem a permissão`);
     const found = (permissions: readonly string[]) => buildCommandDestinations([role], () => true, { ...session(permissions), backendRoles: [role] }).some((item) => item.path === PATH);
-    assert.equal(found([KEY]), true, role);
+    assert.equal(found([KEY, SCREEN]), true, role);
     assert.equal(found([]), false, role);
   }
 
   answer = () => json(200, preview("2026-11", [row()]));
-  for (const options of [{ permissions: ["impound:read", "impound:notify"] }, { modules: [] }]) {
+  for (const options of [{ permissions: ["impound:read", "impound:notify"] }, { permissions: [KEY] }, { modules: [] }]) {
     calls = [];
     const page = await mount(options);
     assert.match(text(page.container), /Acesso não permitido/);
@@ -285,7 +290,7 @@ test("T-18 a permissão do servidor molda menu, Ctrl+K e rota", async () => {
   assert.equal(text(waiting.container), "");
   await waiting.unmount();
 
-  const linked = await mount({ permissions: [KEY, "impound:read"] });
+  const linked = await mount({ permissions: [KEY, SCREEN, "impound:read"] });
   await click(rows(linked.container)[0]!);
   assert.equal(find(linked.container, (el) => el.localName === "a")!.getAttribute("href"), "/patios/processos?q=TST7B81");
   await linked.unmount();

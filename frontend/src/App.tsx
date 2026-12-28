@@ -83,7 +83,7 @@ const TagsPage = lazy(() => import("./modules/registry/tags/pages/TagsPage").the
 const FinancialClassificationsPage = lazy(() => import("./modules/registry/financial-classifications/pages/FinancialClassificationsPage").then((m) => ({ default: m.FinancialClassificationsPage })));
 const ProcessMovementsPage = lazy(() => import("./modules/process-reports/pages/ProcessMovementsPage").then((m) => ({ default: m.ProcessMovementsPage })));
 const StockCustodyPage = lazy(() => import("./modules/stock-custody/pages/StockCustodyPage").then((m) => ({ default: m.StockCustodyPage })));
-const NotificationEdictPage = lazy(() => import("./modules/reports/notification-edict/pages/NotificationEdictPage").then((m) => ({ default: m.NotificationEdictPage })));
+const NotificationEdictPage = lazy(() => import("./modules/notification-edict/pages/NotificationEdictPage").then((m) => ({ default: m.NotificationEdictPage })));
 const BillingReportPage = lazy(() => import("./modules/billing-report/BillingReportPage").then((m) => ({ default: m.BillingReportPage })));
 const RemovalsPage = lazy(() => import("./modules/process-reports/pages/RemovalsPage").then((m) => ({ default: m.RemovalsPage })));
 const VehicleTypesPage = lazy(() => import("./modules/registry/vehicle-types/pages/VehicleTypesPage").then((m) => ({ default: m.VehicleTypesPage })));

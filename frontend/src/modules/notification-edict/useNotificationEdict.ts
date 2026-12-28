@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import { useAuth } from "../../../providers/AuthProvider";
-import { useTenantContext } from "../../../providers/TenantProvider";
-import { ApiError } from "../../../services/api/client";
-import { saveReportFile } from "../../process-reports/process-reports.service";
+import { useAuth } from "../../providers/AuthProvider";
+import { useTenantContext } from "../../providers/TenantProvider";
+import { ApiError } from "../../services/api/client";
+import { saveReportFile } from "../process-reports/process-reports.service";
 import { downloadNotificationEdictPdf, fetchNotificationEdictPreview } from "./notificationEdict.service";
 import type { EdictDownloadState, EdictPreview, EdictStatus } from "./notificationEdict.types";
 

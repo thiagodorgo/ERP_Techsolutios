@@ -449,13 +449,14 @@ export const tenantNavigation: NavigationItem[] = [
     status: "implemented",
   },
   {
-    // B-LEG-M05-07 (07b): edital mensal de notificação, com a mesma permissão da rota do servidor.
+    // B-LEG-M05-07 (07b): edital mensal de notificação, com a permissão da rota e a chave da tela.
     id: "tenant-reports-notice-edict",
     label: "Edital de notificação",
     path: "/relatorios/edital-notificacao",
     scope: "tenant",
     mode: "operation",
-    requiredPermissions: ["impound:notice_edict"],
+    requiredPermissions: ["screen:reports.noticeEdict"],
+    requiredAllPermissions: ["impound:notice_edict"],
     icon: "ScrollText",
     status: "implemented",
   },

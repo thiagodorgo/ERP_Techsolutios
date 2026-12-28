@@ -9,7 +9,7 @@ import {
   missingFieldTotals,
   monthFromSearch,
   previousMonth,
-} from "../src/modules/reports/notification-edict/notificationEdict.service";
+} from "../src/modules/notification-edict/notificationEdict.service";
 
 const row = (change: Record<string, unknown> = {}) => ({
   occurrenceNumber: "DRV-001", owner: "Pessoa Um", creditor: "não se aplica", plate: "TST7B81", chassis: "9BWZZZ377VT004251",

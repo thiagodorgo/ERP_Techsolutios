@@ -13,27 +13,24 @@ export const STOCK_CUSTODY_NAVIGATION = {
   permissions: ["reports:read", "reports:money:read", "screen:reports.stock"],
 } as const;
 
-export const REPORT_NAVIGATION_ITEMS = [BILLING_REPORT_NAVIGATION, STOCK_CUSTODY_NAVIGATION] as const;
-
-// B-LEG-M05-07 (07b): a rota do servidor pede a permissão e o módulo Pátios, mas o menu do servidor ainda não traz esta tela.
+// B-LEG-M05-07 (07b): a permissão da rota do servidor, a chave da tela e o módulo Pátios.
 export const NOTICE_EDICT_NAVIGATION = {
   path: "/relatorios/edital-notificacao",
   module: "patios",
-  permissions: ["impound:notice_edict"],
-  outsideServerMenu: true,
+  permissions: ["impound:notice_edict", "screen:reports.noticeEdict"],
 } as const;
+
+export const REPORT_NAVIGATION_ITEMS = [BILLING_REPORT_NAVIGATION, STOCK_CUSTODY_NAVIGATION, NOTICE_EDICT_NAVIGATION] as const;
 
 type ReportNavigationItem = {
   readonly path: string;
   readonly module: string;
   readonly permissions: readonly string[];
   readonly allowsRole?: (roles: readonly string[] | undefined) => boolean;
-  /** Tela que o menu do servidor não lista: decidem a permissão e o módulo ligado. */
-  readonly outsideServerMenu?: boolean;
 };
 
 export function reportNavigationItem(path: string): ReportNavigationItem | undefined {
-  return [...REPORT_NAVIGATION_ITEMS, NOTICE_EDICT_NAVIGATION].find((item) => item.path === path);
+  return REPORT_NAVIGATION_ITEMS.find((item) => item.path === path);
 }
 
 export type ReportNavigationMenu = {
@@ -62,6 +59,6 @@ export function isReportNavigationVisible(
   return (item.allowsRole?.(backendRoles) ?? true)
     && item.permissions.every((permission) => permissions.includes(permission))
     && menu.enabledModules.includes(item.module)
-    && (item.outsideServerMenu === true || (menu.governedPaths.includes(item.path)
-      && menu.items.some((entry) => entry.path === item.path && entry.status !== "planned")));
+    && menu.governedPaths.includes(item.path)
+    && menu.items.some((entry) => entry.path === item.path && entry.status !== "planned");
 }
