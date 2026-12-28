@@ -9794,6 +9794,16 @@ button.financeiro-bc__group-head:focus-visible { outline: 2px solid #2563eb; out
 .recepcao__resumo-acao { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-10); }
 .recepcao__resumo-acao p { margin: 0; font-size: var(--text-sm); color: var(--text-secondary); }
 .recepcao__resumo-acao .ui-button { min-height: 44px; }
+.recepcao__docs { display: grid; gap: var(--space-8); margin-top: var(--space-16); padding-top: var(--space-12); border-top: 1px solid var(--border-subtle); min-width: 0; }
+.recepcao__docs header, .recepcao__docs li, .recepcao__docs-acao { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-8) var(--space-12); }
+.recepcao__docs h3 { margin: 0; font-size: var(--text-md); color: var(--text-strong); }
+.recepcao__docs ul { display: grid; gap: var(--space-4); margin: 0; padding: 0; list-style: none; }
+.recepcao__docs li strong { flex: 1 1 200px; min-width: 0; font-size: var(--text-sm); }
+.recepcao__docs label { display: inline-flex; align-items: center; gap: var(--space-8); min-height: 44px; font-size: var(--text-sm); cursor: pointer; }
+.recepcao__docs label:focus-within { outline: 2px solid var(--color-status-info); outline-offset: 2px; }
+.recepcao__docs p { margin: 0; font-size: var(--text-sm); color: var(--text-secondary); }
+.recepcao__docs-acao { justify-content: space-between; }
+.recepcao__docs .ui-button { min-height: 44px; }
 .recepcao { display: grid; gap: var(--space-12); }
 .recepcao__veiculo { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-4) var(--space-12); margin: 0; font-size: var(--text-sm); color: var(--text-secondary); }
 .recepcao__veiculo strong { font-size: var(--text-md); color: var(--text-strong); }
