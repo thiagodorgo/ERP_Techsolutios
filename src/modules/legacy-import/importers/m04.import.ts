@@ -434,7 +434,6 @@ function projectM04Row(
     }
     motives.push(read.reason === "unexpected_structural_value" ? "campo_estrutural_preenchido" : "valor_invalido");
   } else {
-    if (m04MissingReference(plan, table, source.row)) motives.push("par_incompleto");
     const moneyColumn = M04_MONEY_COLUMNS[table];
     const moneyValue = moneyColumn ? read.values[moneyColumn] : null;
     if (moneyValue != null) {
@@ -446,6 +445,7 @@ function projectM04Row(
       }
     }
   }
+  if (m04MissingReference(plan, table, source.row)) motives.push("par_incompleto");
   const ref = legacyIssueKeyRef(sourceSystem, table, source.sourceKey);
   return { issues: m04HoldDraft(table, ref, motives), amount };
 }

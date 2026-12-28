@@ -300,8 +300,8 @@ for (const field of retainedFields) {
     }
     manifest[table] = 1;
     const memory = memoryM04Runner(input);
-    async function retain(value: number) {
-      rows[table] = [{ sourceKey: "origem", row: { [column]: value } }];
+    async function retain(value: number | string, extra: Record<string, unknown> = {}) {
+      rows[table] = [{ sourceKey: "origem", row: { ...extra, [column]: value } }];
       const result = await memory.runner.run(input);
       assert.equal(result.rows_held, 1n);
     }
@@ -316,8 +316,27 @@ for (const field of retainedFields) {
     assert.deepEqual(records.map(({ payload }) => (payload as Record<string, unknown>)[column]), ["1234", "5678"]);
     assert.equal(new Set(records.map(({ source_key }) => source_key)).size, 2);
     assert.deepEqual(maps.map(({ target_id }) => target_id), records.map(({ id }) => id));
-    assert.deepEqual(issues.map(({ reason }) => reason), ["m04_valor_invalido", "m04_valor_invalido"]);
+    const reasons = ["m04_valor_invalido"];
+    if (["contas", "conta_corrente", "veiculos", "veiculos_custo", "atendimento_seguradora"].includes(table)) {
+      reasons.push("m04_par_incompleto");
+    }
+    assert.deepEqual(issues.map(({ reason }) => reason), [...reasons, ...reasons]);
     assert.equal(new Set(issues.map(({ source_key_ref }) => source_key_ref)).size, 2);
+    if (field === "contas.ct_valor") {
+      const original = "  12,345  ";
+      const extra = { ct_emissao: 1234, ct_cliente_forn: "  ", ct_status_cod: 5678 };
+      await retain(original, extra);
+      const { records, maps, issues } = memory.state;
+      const payload = records[2]!.payload as Record<string, unknown>;
+      assert.deepEqual([payload.ct_valor, payload.ct_emissao, payload.ct_cliente_forn, payload.ct_status_cod],
+        [original, "1234", "  ", "5678"]);
+      assert.deepEqual(issues.slice(2 * reasons.length).map(({ reason }) => reason), reasons);
+      assert.equal(new Set(records.map(({ source_key }) => source_key)).size, 3);
+      await retain(original, extra);
+      assert.deepEqual(memory.state.records, records);
+      assert.deepEqual(memory.state.maps, maps);
+      assert.deepEqual(memory.state.issues, issues);
+    }
   });
 }
 
