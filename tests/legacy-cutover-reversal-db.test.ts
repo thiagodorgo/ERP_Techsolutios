@@ -115,10 +115,18 @@ test("T-10B-EST-REV PostgreSQL: recusa HTTP conserva quitação, requisito, diá
   const reopened = await reverse();
   assert.equal(reopened.status, 201, JSON.stringify(reopened.payload));
   assert.equal(reopened.payload.data.reopenedChargeCount, 2);
-  assert.equal((await picture(admin, tenantId, accountId)).balance, "0.00");
+  const after = await picture(admin, tenantId, accountId);
+  assert.equal(after.balance, "0.00");
   assert.equal(await admin.releaseRequirementCheck.count({ where: {
     tenant_id: tenantId, release_id: release.id, code: "DEBTS_SETTLED", satisfied: false, checked_at: null, checked_by: null,
   } }), 1);
+  assert.equal(await admin.auditLog.count({ where: {
+    tenant_id: tenantId, action: "charging.settlement_reversed", entity_id: settlementId,
+  } }), 1);
+  const replay = await reverse();
+  assert.equal(replay.status, 200, JSON.stringify(replay.payload));
+  assert.deepEqual(replay.payload, { data: { ...reopened.payload.data, replayed: true } });
+  assert.deepEqual(await picture(admin, tenantId, accountId), after);
 });
 
 async function seedCustody(admin: PrismaClient) {

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import type { AddressInfo } from "node:net";
+import { env as processEnv } from "node:process";
 import test from "node:test";
 import express from "express";
 
@@ -10,6 +11,8 @@ import {
   getMemoryManualSettlementStoreForTests,
   getMemorySettlementReversalStoreForTests,
 } from "../src/modules/charging/charge.repository.js";
+import { env } from "../src/config/env.js";
+import { EnterpriseAuditLogService } from "../src/modules/core-saas/audit/audit-log.service.js";
 import { createChargeRouter } from "../src/modules/charging/charge.routes.js";
 import { createMemoryChargeService, getMemoryChargeRepositoryForTests } from "../src/modules/charging/charge.service.js";
 import { getMemoryFinancialAccountRepositoryForTests } from "../src/modules/financial-accounts/financial-account.service.js";
@@ -74,12 +77,17 @@ test("T-10B-EST-REV: corte recusa estorno manual antes do período e da volta à
   const body = { client_action_id: randomUUID(), reason: "Quitação lançada incorretamente", vehicle_location: "IN_YARD", spot_id: spot.id };
   const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/v1/impound-processes/${processId}/settlement-receipt/${settlementId}/reverse`;
   const reverse = async () => {
-    const response = await fetch(url, {
-      method: "POST",
-      headers: { "content-type": "application/json", "x-tenant-id": tenantId, "x-user-id": userId, "x-role": "manager" },
-      body: JSON.stringify(body),
-    });
-    return { status: response.status, payload: await response.json() };
+    const mode = env.CORE_SAAS_PERSISTENCE;
+    try {
+      const response = await fetch(url, {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-tenant-id": tenantId, "x-user-id": userId, "x-role": "manager" },
+        body: JSON.stringify(body),
+      });
+      return { status: response.status, payload: await response.json() };
+    } finally {
+      Object.assign(env, { CORE_SAAS_PERSISTENCE: mode });
+    }
   };
 
   const acts = getMemoryManualSettlementStoreForTests();
@@ -136,9 +144,39 @@ test("T-10B-EST-REV: corte recusa estorno manual antes do período e da volta à
   assert.deepEqual(await snapshot(), before);
   readError = undefined;
 
+  // A rota usa o gravador Prisma de auditoria separadamente do serviço de cobrança.
+  // Substitui só a transação de auditoria e seu gravador para não abrir conexão.
+  const runtime = globalThis as { prisma?: unknown };
+  const originalPrisma = runtime.prisma;
+  const originalMode = env.CORE_SAAS_PERSISTENCE;
+  const originalUrl = processEnv.DATABASE_URL;
+  t.after(() => {
+    runtime.prisma = originalPrisma;
+    Object.assign(env, { CORE_SAAS_PERSISTENCE: originalMode });
+    if (originalUrl === undefined) delete processEnv.DATABASE_URL;
+    else processEnv.DATABASE_URL = originalUrl;
+  });
+  processEnv.DATABASE_URL = "postgresql://fixture:fixture@127.0.0.1:1/fixture";
+  runtime.prisma = {
+    $transaction: (work: (tx: { $executeRaw: () => Promise<number> }) => Promise<unknown>) =>
+      work({ $executeRaw: async () => 0 }),
+  };
+  const audit = t.mock.method(
+    EnterpriseAuditLogService.prototype,
+    "record",
+    async (_event: Parameters<EnterpriseAuditLogService["record"]>[0]) => undefined as never,
+  );
+  const reverseInMemory = service.reverseSettlement.bind(service);
+  t.mock.method(service, "reverseSettlement", async (...args: Parameters<typeof reverseInMemory>) => {
+    const result = await reverseInMemory(...args);
+    Object.assign(env, { CORE_SAAS_PERSISTENCE: "prisma" });
+    return result;
+  });
+
   const accepted = await reverse();
   assert.equal(accepted.status, 201, JSON.stringify(accepted.payload));
   assert.equal(accepted.payload.data.replayed, false);
+  assert.deepEqual(audit.mock.calls.map(({ arguments: [event] }) => event.action), ["charging.settlement_reversed"]);
   const reversed = await snapshot();
   assert.equal(reversed.title?.status, "cancelled");
   assert.equal(reversed.spot?.currentProcessId, processId);
@@ -151,6 +189,7 @@ test("T-10B-EST-REV: corte recusa estorno manual antes do período e da volta à
   const replay = await reverse();
   assert.equal(replay.status, 200, JSON.stringify(replay.payload));
   assert.deepEqual(replay.payload, { data: { ...accepted.payload.data, replayed: true } });
+  assert.equal(audit.mock.callCount(), 1, "o replay não registra outro evento de estorno");
   assert.equal(observe.mock.callCount(), reads);
   assert.deepEqual(await snapshot(), reversed);
 
