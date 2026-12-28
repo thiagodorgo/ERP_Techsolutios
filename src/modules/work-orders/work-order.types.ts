@@ -22,6 +22,21 @@ export const WORK_ORDER_STATUSES = [
 
 export const WORK_ORDER_PRIORITIES = ["low", "medium", "high", "urgent"] as const;
 
+// B-LEG-M04-07 07e — a situação de faturamento da OS na lista/detalhe de GET /work-orders (regra e
+// permissão em work-order-billing.ts): "invoiced" = existe Título a receber VÁLIDO sobre a OS (vivo,
+// status ≠ cancelled; complementar conta, parcialmente pago conta); "not_invoiced" = não existe. O
+// FILTRO `billing_status=not_invoiced` exige ainda status "completed" (o corte da tela irmã).
+export const WORK_ORDER_BILLING_STATUSES = ["not_invoiced", "invoiced"] as const;
+export type WorkOrderBillingStatus = (typeof WORK_ORDER_BILLING_STATUSES)[number];
+
+/** B-LEG-M04-07 07e — soma e contagem do MESMO recorte da lista (organização, pátios e filtros), no
+ * servidor. O dinheiro sai AGRUPADO POR MOEDA — moedas diferentes nunca se somam. `amount` = Σ dos itens
+ * faturáveis (ativos e ainda não faturados) das OS do recorte. */
+export type WorkOrderBillingTotals = {
+  readonly count: number;
+  readonly byCurrency: readonly { readonly currency: string; readonly amount: number }[];
+};
+
 // Ω3F-6 (D-Ω3F-6-CANCEL) — decisão financeira obrigatória ao cancelar:
 //   keep        → mantém os itens financeiros e a cobrança (serviço prestado antes do cancelamento);
 //   keep_unpaid → mantém os itens no extrato, mas a OS não deve gerar recebimento/comissão;
@@ -425,6 +440,10 @@ export type ListWorkOrdersInput = {
   readonly workOrderIds?: readonly string[];
   // F3 — só as OS sem pátio gravado (`yard=none`); o serviço exige a empresa inteira.
   readonly yardPendingOnly?: boolean;
+  // B-LEG-M04-07 07e — `billing_status=not_invoiced`: só as CONCLUÍDAS sem Título de faturamento válido
+  // (título cancelado não conta como faturado). O serviço só o aceita de quem tem `work_order_financials:read`
+  // (a leitura da tela irmã) e responde junto `billingTotals` (soma e contagem do mesmo recorte).
+  readonly billingNotInvoicedOnly?: boolean;
 };
 
 export type ListWorkOrdersResult = {
@@ -435,6 +454,9 @@ export type ListWorkOrdersResult = {
   // B-SAN3-13 (E2) — só no modo cursor: `id` do último item quando a página veio cheia (`items.length === limit`);
   // senão `null`. No modo offset é sempre `null`. O cliente o devolve TAL COMO veio (opaco).
   readonly nextCursor: string | null;
+  // B-LEG-M04-07 07e — só com `billingNotInvoicedOnly`: soma e contagem do MESMO where da lista inteira
+  // (não só da página), calculadas no servidor.
+  readonly billingTotals?: WorkOrderBillingTotals;
 };
 
 /** B-SAN3-13 — quem é "o ator" para o predicado da lista: o user id e, se existir, o PERFIL de campo dele. */
