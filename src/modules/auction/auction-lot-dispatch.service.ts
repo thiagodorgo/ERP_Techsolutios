@@ -173,7 +173,9 @@ export class AuctionLotDispatchService {
           409,
           "LOT_DISPATCH_PACKAGE_OUTDATED",
           "lot_dispatch_package_outdated",
-          "Prepare um novo pacote com os veículos que restaram antes de reenviar.",
+          resend
+            ? "Prepare um novo pacote com os veículos que restaram antes de reenviar."
+            : "Prepare um novo pacote com os veículos que restaram antes de enviar.",
         );
       }
       throw error;

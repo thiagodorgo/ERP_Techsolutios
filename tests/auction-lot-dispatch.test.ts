@@ -475,9 +475,13 @@ test("T-E09/reenvio: pacote retirado não escreve e pacote corrente cria tentati
       $queryRaw: async (sql: TemplateStringsArray, ...params: unknown[]) => {
         const statement = sql.join("?");
         if (statement.includes("FOR UPDATE")) return [{ status: "SENT" }];
-        if (statement.includes("withdrawn_at")) {
+        if (statement.includes("FOR SHARE OF p")) {
           assert.deepEqual(params, [ACTOR.tenantId, dispatchId]);
-          return [{ has_withdrawn_lot: withdrawn }];
+          return [];
+        }
+        if (statement.includes("withdrawn_at")) {
+          assert.deepEqual(params.slice(-2), [ACTOR.tenantId, dispatchId]);
+          return [{ package_outdated: withdrawn, live_payment: false }];
         }
         if (statement.includes("max(attempt_no)")) return [{ attempt_no: 2 }];
         if (statement.includes("INSERT INTO auction_lot_dispatch_attempts")) {

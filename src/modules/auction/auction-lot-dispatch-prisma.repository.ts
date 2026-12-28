@@ -7,6 +7,7 @@ import { UserRoleRepository } from "../core-saas/repositories/user-role.reposito
 import { PersistentAuthorizationService } from "../core-saas/services/persistent-authorization.service.js";
 import { canAccessScopedResource, type EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
 import {
+  AUCTION_LIVE_PAYMENT_INTENT_STATUSES,
   assertDispatchAuctioneerActive,
   assertLotDispatchSendStatus,
   auctioneerNotFound,
@@ -63,6 +64,40 @@ async function hasWithdrawnLots(tx: Prisma.TransactionClient, tenantId: string, 
     ) AS has_withdrawn_lot
   `;
   return packageState?.has_withdrawn_lot === true;
+}
+
+async function assertDispatchPaymentState(tx: Prisma.TransactionClient, input: AuctionLotSendAttemptInput): Promise<void> {
+  const { tenantId, dispatchId, resend } = input;
+  // Quitação e abertura de intenção travam primeiro o processo. A leitura seguinte vê o commit
+  // de quem chegou antes e as travas ficam com o pedido até a gravação da fila.
+  await tx.$queryRaw`
+    SELECT p.id
+    FROM impound_processes p
+    WHERE p.tenant_id=${tenantId}::uuid
+      AND EXISTS (
+        SELECT 1 FROM auction_lot_dispatch_items i
+        JOIN auction_lots l ON l.tenant_id=i.tenant_id AND l.id=i.lot_id
+        WHERE i.tenant_id=p.tenant_id AND i.dispatch_id=${dispatchId}::uuid AND l.process_id=p.id
+      )
+    ORDER BY p.id FOR SHARE OF p
+  `;
+  const lots = await tx.$queryRaw<Array<{ package_outdated: boolean; live_payment: boolean }>>`
+    SELECT l.withdrawn_at IS NOT NULL
+             AND (${resend} OR l.withdraw_reason IS NOT DISTINCT FROM 'owner_settled_before_auction') AS package_outdated,
+           EXISTS (
+             SELECT 1 FROM impound_payment_intents pi
+             WHERE pi.tenant_id=l.tenant_id AND pi.process_id=l.process_id
+               AND pi.status IN (${Prisma.join(AUCTION_LIVE_PAYMENT_INTENT_STATUSES)})
+           ) AS live_payment
+    FROM auction_lot_dispatch_items i
+    JOIN auction_lots l ON l.tenant_id=i.tenant_id AND l.id=i.lot_id
+    WHERE i.tenant_id=${tenantId}::uuid AND i.dispatch_id=${dispatchId}::uuid
+    ORDER BY l.id FOR SHARE OF l
+  `;
+  if (lots.some((lot) => lot.package_outdated)) throw new AuctionLotDispatchPackageOutdatedError();
+  if (lots.some((lot) => lot.live_payment)) {
+    throw new AuctionError(409, "AUCTION_GUARD_FAILED", "lot_payment_pending", "Aguarde a conclusão do pagamento on-line antes de enviar o lote.");
+  }
 }
 
 // B-LEG-M06-09 (F1) — implementação Prisma do repositório de dispatch.
@@ -333,9 +368,8 @@ export class PrismaAuctionLotDispatchRepository implements AuctionLotDispatchRep
       `;
       if (!dispatchRows[0]) throw lotDispatchNotFound();
       assertLotDispatchSendStatus(dispatchRows[0].status, input.resend);
+      await assertDispatchPaymentState(tx, input);
       if (input.resend) {
-        if (await hasWithdrawnLots(tx, input.tenantId, input.dispatchId)) throw new AuctionLotDispatchPackageOutdatedError();
-
         await tx.$executeRaw`
           UPDATE auction_lot_dispatch_tokens SET revoked_at = now()
            WHERE tenant_id=${input.tenantId}::uuid AND dispatch_id=${input.dispatchId}::uuid AND revoked_at IS NULL
