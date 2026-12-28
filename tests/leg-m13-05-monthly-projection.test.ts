@@ -110,6 +110,7 @@ function fm(overrides: Partial<MonthlyProjectionManualRow> = {}): MonthlyProject
 
 function archive(overrides: Partial<MonthlyProjectionArchiveFacts> = {}): MonthlyProjectionArchiveFacts {
   return {
+    tenantId: ORG, sourceKey: "ve-1",
     confirmed: true, ownerName: null, driverName: null, companyKey: "6", yardKey: "3",
     fiscalKey: null, fiscalNumber: null, fiscalIssueDate: null, fiscalNotes: null,
     links: [null, null, null, null], ...overrides,
@@ -118,6 +119,7 @@ function archive(overrides: Partial<MonthlyProjectionArchiveFacts> = {}): Monthl
 
 function item(overrides: Partial<MonthlyProjectionArchiveItemRow> = {}): MonthlyProjectionArchiveItemRow {
   return {
+    tenantId: ORG,
     cardKey: "ve-1", id: "item-1", companyKey: "6", itemCode: "22", quantity: "2", amountCents: "1500",
     notes: null, deleted: false, ...overrides,
   };
@@ -125,6 +127,7 @@ function item(overrides: Partial<MonthlyProjectionArchiveItemRow> = {}): Monthly
 
 function cte(overrides: Partial<MonthlyProjectionArchiveCteRow> = {}): MonthlyProjectionArchiveCteRow {
   return {
+    tenantId: ORG,
     cardKey: "ve-1", id: "df-1", number: "9001", companyKey: "6", yardKey: "3",
     typeCode: "CT-e", confirmed: true, deleted: false, ...overrides,
   };
@@ -186,6 +189,7 @@ for (const [name, live, historical, quantity, amount, partial] of hybridCases) {
     const hybrid = card({ archiveRecordId: "rec-1", archiveSourceKey: "ve-1" });
     const out = project(facts({
       charges: live === null ? [] : [charge({ totalAmount: live })],
+      archive: new Map([["rec-1", archive()]]),
       archiveItems: historical === null ? [] : [item({
         quantity: historical === "25000" ? "3" : "1", amountCents: historical,
       })],
@@ -253,7 +257,9 @@ test("T-MO-03/M-MO-03 · item ambíguo deixa os slots disputados vazios (vivo e 
       { itemKey: "6|22", group: "L5" },
     ],
   });
-  const archived = project(facts({ archiveItems: [item()] }), context({ classification: clsArchive }), [archiveCard]).get("rec-1");
+  const archived = project(facts({
+    archive: new Map([["rec-1", archive()]]), archiveItems: [item()],
+  }), context({ classification: clsArchive }), [archiveCard]).get("rec-1");
   assert.ok(archived);
   assert.equal(archived.cells.l4Amount, null);
   assert.equal(archived.cells.l5Amount, null);
@@ -304,7 +310,7 @@ test("T-MO-03 · quantidade decimal exata (viva e arquivada), sem milhar", () =>
 
   const cls = classification([], { archiveItems: [{ itemKey: "6|22", group: "L4" }] });
   const archived = project(
-    facts({ archiveItems: [item({ quantity: "3,5" })] }),
+    facts({ archive: new Map([["rec-1", archive()]]), archiveItems: [item({ quantity: "3,5" })] }),
     context({ classification: cls }),
     [archiveCard],
   ).get("rec-1");
@@ -314,19 +320,22 @@ test("T-MO-03 · quantidade decimal exata (viva e arquivada), sem milhar", () =>
 });
 
 test("T-MO-03 · item arquivado: sem classificação nada preenche; apagado não entra; valor sem quantidade não ganha quantidade", () => {
-  const withoutMap = project(facts({ archiveItems: [item({ itemCode: "9" })] }), context(), [archiveCard]).get("rec-1");
+  const parent = new Map([["rec-1", archive()]]);
+  const withoutMap = project(facts({ archive: parent, archiveItems: [item({ itemCode: "9" })] }), context(), [archiveCard]).get("rec-1");
   assert.ok(withoutMap);
   for (const group of ["l1", "l2", "l3", "l4", "l5", "l6", "l7"] as const) {
     assert.equal(withoutMap.cells[`${group}Amount`], null);
   }
 
   const cls = classification([], { archiveItems: [{ itemKey: "6|22", group: "L4" }] });
-  const deleted = project(facts({ archiveItems: [item({ deleted: true })] }), context({ classification: cls }), [archiveCard]).get("rec-1");
+  const deleted = project(facts({
+    archive: parent, archiveItems: [item({ deleted: true })],
+  }), context({ classification: cls }), [archiveCard]).get("rec-1");
   assert.ok(deleted);
   assert.equal(deleted.cells.l4Amount, null, "item apagado não classificado");
 
   const noQuantity = project(
-    facts({ archiveItems: [item({ quantity: null, amountCents: "1500" })] }),
+    facts({ archive: parent, archiveItems: [item({ quantity: null, amountCents: "1500" })] }),
     context({ classification: cls }),
     [archiveCard],
   ).get("rec-1");
@@ -336,9 +345,28 @@ test("T-MO-03 · item arquivado: sem classificação nada preenche; apagado não
   assert.equal(noQuantity.cells.l4Quantity, null, "quantidade não inventada");
 });
 
+test("T-MO-03/T-MO-11 · G2 · filhos do acervo pertencem à ficha da mesma empresa", () => {
+  const cls = classification([], { archiveItems: [{ itemKey: "6|22", group: "L4" }] });
+  const otherCard = { ...archiveCard, rowId: "rec-8", archiveRecordId: "rec-8" };
+  const out = project(facts({
+    archive: new Map([["rec-1", archive()], ["rec-8", archive({ companyKey: "8" })]]),
+    archiveItems: [item({ quantity: "1", amountCents: "25000", notes: "guincho da empresa 6" })],
+    archiveCte: [cte()],
+  }), context({ classification: cls }), [archiveCard, otherCard]);
+  const owner = out.get("rec-1")!;
+  const other = out.get("rec-8")!;
+  assert.deepEqual([owner.cells.l4Quantity, owner.cells.l4Amount, owner.cells.notes, owner.cells.transportDocumentNumber],
+    ["1", 25000n, "guincho da empresa 6", "9001"]);
+  assert.deepEqual([other.cells.l4Quantity, other.cells.l4Amount, other.cells.notes, other.cells.transportDocumentNumber],
+    [null, null, null, null]);
+  assert.equal(owner.archiveCoveragePartial, false);
+  assert.equal(other.archiveCoveragePartial, true);
+});
+
 test("T-MO-03 · obs do item arquivado entra no grupo classificado, determinística pela chave", () => {
   const cls = classification([], { archiveItems: [{ itemKey: "6|22", group: "L4" }] });
   const out = project(facts({
+    archive: new Map([["rec-1", archive()]]),
     archiveItems: [
       item({ id: "item-2", notes: "segundo" }),
       item({ id: "item-1", notes: "" }),

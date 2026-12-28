@@ -68,11 +68,15 @@ async function partyRole(
 
 async function charge(
   tx: Prisma.TransactionClient, org: Org, processId: string,
-  data: { kind: string; quantity: string; unitAmount: string; totalAmount: string },
+  data: { quantity: string; unitAmount: string; totalAmount: string } & (
+    | { kind: "REMOVAL" }
+    | { kind: "DAILY"; periodSeq: number; refDate: Date }
+  ),
 ) {
   const row = await tx.processCharge.create({ data: {
     tenant_id: org.tenantId, process_id: processId, kind: data.kind,
     quantity: data.quantity, unit_amount: data.unitAmount, total_amount: data.totalAmount,
+    ...(data.kind === "DAILY" ? { period_seq: data.periodSeq, ref_date: data.refDate } : {}),
   } });
   return row.id;
 }
@@ -170,7 +174,10 @@ test("T-MO-11 · leitura real: pessoas, pares, obs, fiscal por vínculo forte, t
     const ownerParty = await partyRole(tx, a, p1, "OWNER", "Maria Silva", "CPF", "12345678901");
     const driverParty = await partyRole(tx, a, p1, "DRIVER", "João Souza", "CNPJ", "99888777000166");
     const removal = await charge(tx, a, p1, { kind: "REMOVAL", quantity: "1", unitAmount: "250.00", totalAmount: "250.00" });
-    await charge(tx, a, p1, { kind: "DAILY", quantity: "1", unitAmount: "30.00", totalAmount: "30.00" });
+    await charge(tx, a, p1, {
+      kind: "DAILY", quantity: "1", unitAmount: "30.00", totalAmount: "30.00",
+      periodSeq: 1, refDate: new Date("2026-11-03T00:00:00Z"),
+    });
     await tx.processChargeComment.create({ data: {
       tenant_id: a.tenantId, process_id: p1, charge_id: removal, author_user_id: a.actorUserId, body: "guincho noturno",
     } });
