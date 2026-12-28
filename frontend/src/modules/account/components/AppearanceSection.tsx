@@ -4,7 +4,7 @@ import type { KeyboardEvent } from "react";
 
 import { THEME_COLORS, THEME_COLOR_LABELS, type ThemeColor } from "../../appearance/theme.storage";
 import { SCHEME_HINTS } from "../account.labels";
-import type { SidebarStart } from "../account.service";
+import type { SidebarStart, TextSize } from "../account.service";
 
 const SIDEBAR_OPTIONS: readonly (readonly [SidebarStart, string])[] = [
   ["open", "Aberto"],
@@ -22,13 +22,15 @@ function onArrow<T>(event: KeyboardEvent<HTMLButtonElement>, options: readonly T
 }
 
 export type AppearanceSectionProps = {
+  readonly textSize: TextSize;
+  readonly onTextSizeChange: (value: TextSize) => void;
   readonly scheme: ThemeColor;
   readonly sidebarStart: SidebarStart;
   readonly onSchemeChange: (scheme: ThemeColor) => void;
   readonly onSidebarStartChange: (value: SidebarStart) => void;
 };
 
-export function AppearanceSection({ scheme, sidebarStart, onSchemeChange, onSidebarStartChange }: AppearanceSectionProps) {
+export function AppearanceSection({ scheme, sidebarStart, onSchemeChange, onSidebarStartChange, textSize, onTextSizeChange }: AppearanceSectionProps) {
   return (
     <>
       <section className="pat-card" aria-labelledby="cfg-esquema">
@@ -74,6 +76,19 @@ export function AppearanceSection({ scheme, sidebarStart, onSchemeChange, onSide
         </div>
       </section>
 
+      <section className="pat-card" aria-labelledby="cfg-texto">
+        <h2 className="cfg__titulo" id="cfg-texto">Tamanho do texto</h2>
+        <div className="cfg__acoes" role="radiogroup" aria-labelledby="cfg-texto">
+          {(["default", "large"] as const).map((value) => (
+            <button key={value} type="button" role="radio" className="cfg-opcao"
+              aria-checked={value === textSize} tabIndex={value === textSize ? 0 : -1}
+              onClick={() => onTextSizeChange(value)}
+              onKeyDown={(event) => onArrow(event, ["default", "large"], value, onTextSizeChange)}>
+              {value === "default" ? "Padrão" : "Maior"}
+            </button>
+          ))}
+        </div>
+      </section>
       <section className="pat-card" aria-labelledby="cfg-menu">
         <h2 className="cfg__titulo" id="cfg-menu">Menu ao entrar</h2>
         <p className="cfg__sub">Como o menu lateral aparece quando você entra no sistema.</p>

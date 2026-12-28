@@ -269,3 +269,22 @@ test("B-CONFIG-USUARIO F6: densidade persiste, valida e volta ao padrão", async
     server.close();
   }
 });
+
+test("T-F6-TEXTO: preferência pessoal aceita maior, mantém vizinhas e reset volta ao padrão", async () => {
+  const { server, call, ana, bruno } = await montar();
+  try {
+    assert.deepEqual((await call(ana, "GET", "/me/preferences")).json.data, {});
+    assert.equal((await call(ana, "PATCH", "/me/preferences", { pageSize: 50, textSize: "large" })).status, 200);
+    assert.deepEqual((await call(ana, "GET", "/me/preferences")).json.data, { pageSize: 50, textSize: "large" });
+    assert.deepEqual((await call(bruno, "GET", "/me/preferences")).json.data, {});
+    assert.equal((await call(ana, "PATCH", "/me/preferences", { textSize: "invalid" })).status, 422);
+    assert.deepEqual((await call(ana, "PATCH", "/me/preferences", { textSize: null })).json.data, { pageSize: 50 });
+  } finally { server.close(); }
+});
+
+test("T-F6-TEXTO: leitura ignora registro antigo inválido e preserva as demais preferências", async () => {
+  const { accountPreferencesFrom } = await import("../src/modules/account/account-preferences.js");
+  assert.deepEqual(accountPreferencesFrom({ pageSize: 50 }), { pageSize: 50 });
+  assert.deepEqual(accountPreferencesFrom({ pageSize: 50, textSize: "desconhecido" }), { pageSize: 50 });
+  assert.deepEqual(accountPreferencesFrom({ pageSize: 50, textSize: "large" }), { pageSize: 50, textSize: "large" });
+});

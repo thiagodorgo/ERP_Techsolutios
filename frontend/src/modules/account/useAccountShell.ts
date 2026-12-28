@@ -40,5 +40,5 @@ export function useAccountShell(setCollapsed: (collapsed: boolean) => void) {
     setPreferredPageSize(preferences?.pageSize);
   }, [preferences]);
 
-  return { nickname: account?.nickname ?? null, photoUrl };
+  return { nickname: account?.nickname ?? null, photoUrl, textSize: preferences?.textSize ?? "default" };
 }
