@@ -215,11 +215,7 @@
       "lista-sem-detalhe"
     ],
     "/operations/map": [
-      "header-ausente",
-      "sem-acesso",
-      "desatualizado",
-      "vazio",
-      "erro"
+      "header-ausente"
     ],
     "/administrator/settings": [
       "header-ausente",
