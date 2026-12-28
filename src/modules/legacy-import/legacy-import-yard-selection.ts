@@ -24,7 +24,8 @@ export function selectLegacyImportYardTables<Table extends LegacyYardSelectionTa
 
   const names = new Set<string>();
   const plan = input.tables.map((table) => {
-    const relation = yardRelation(table.name);
+    const relation = legacyImportYardRelation(table.name);
+    if (!relation) throw new Error(`legacy_import_yard_table_unsupported:${table.name}`);
     if (names.has(table.name)) throw new Error(`legacy_import_yard_table_duplicate:${table.name}`);
     names.add(table.name);
     return { table, relation };
@@ -51,7 +52,7 @@ export function selectLegacyImportYardTables<Table extends LegacyYardSelectionTa
   });
 }
 
-function yardRelation(table: string): YardRelation {
+export function legacyImportYardRelation(table: string): YardRelation | undefined {
   if (table === "patios") return { kind: "yard", column: "pa_id" };
   // Setor e 0 (todos) dependem da resolução de escopo de F10d.
   if (table === "usuarios") return { kind: "yard", column: "us_patio" };
@@ -60,7 +61,7 @@ function yardRelation(table: string): YardRelation {
     const relation = M03_YARD_CARRIERS[table as keyof typeof M03_YARD_CARRIERS];
     if (relation.kind !== "organization") return relation;
   }
-  throw new Error(`legacy_import_yard_table_unsupported:${table}`);
+  return undefined;
 }
 
 function indexYards(
