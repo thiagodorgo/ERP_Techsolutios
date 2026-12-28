@@ -1,6 +1,14 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import test from "node:test";
+
+import { InMemoryFiscalDocumentRepository, type NationalDanfseDocumentScope } from "../src/modules/fiscal/fiscal-document.repository.js";
+import { FiscalDocumentService } from "../src/modules/fiscal/fiscal-document.service.js";
+import type { FiscalDocument, FiscalDocumentStatus } from "../src/modules/fiscal/fiscal-document.types.js";
+import { createMemoryFiscalService } from "../src/modules/fiscal/fiscal.service.js";
+import type { NfsePdfRequest } from "../src/modules/fiscal/nfse-issuer.port.js";
+import { getMemoryProcessPartyRoleRepositoryForTests } from "../src/modules/parties/process-party.service.js";
+import { fiscalXml } from "./fixtures/national-danfse-xml.js";
 import * as danfse from "../src/modules/fiscal/providers/national/national-danfse.renderer.js";
 
 const {
@@ -48,56 +56,6 @@ test("[CA-04] DANFSe só encaminha XML íntegro e marca cancelamento", async (t)
     });
   });
 });
-
-const fiscalXml = `<?xml version="1.0" encoding="UTF-8"?>
-<NFSe xmlns="http://www.sped.fazenda.gov.br/nfse" versao="1.02">
-  <infNFSe Id="NFS355030812000000000000010000000000042261200001ABCD0">
-    <xLocEmi>São Paulo</xLocEmi><xLocPrestacao>São Paulo</xLocPrestacao>
-    <nNFSe>42</nNFSe><xTribNac>Serviço sintético</xTribNac>
-    <verAplic>metadata-ignorada</verAplic><ambGer>1</ambGer><tpEmis>1</tpEmis>
-    <cStat>100</cStat><dhProc>2026-12-26T09:04:05-03:00</dhProc><nDFSe>973</nDFSe>
-    <emit>
-      <CNPJ>00000000000001</CNPJ><IM>12345</IM><xNome>Emitente &amp; Serviços</xNome>
-      <enderNac><xLgr>Rua Alfa</xLgr><nro>10</nro><xBairro>Centro</xBairro><cMun>3550308</cMun><UF>SP</UF><CEP>01001000</CEP></enderNac>
-    </emit>
-    <valores><vBC>499.10</vBC><pAliqAplic>5.00</pAliqAplic><vISSQN>24.96</vISSQN><vTotalRet>32.10</vTotalRet><vLiq>467.00</vLiq></valores>
-    <DPS versao="1.02">
-      <infDPS Id="DPS355030820000000000000100001000000000000123">
-        <tpAmb>2</tpAmb><dhEmi>2026-12-26T09:00:00-03:00</dhEmi><verAplic>metadata-ignorada</verAplic>
-        <serie>1</serie><nDPS>123</nDPS><dCompet>2026-12-25</dCompet><tpEmit>1</tpEmit>
-        <finNFSe>0</finNFSe><cLocEmi>3550308</cLocEmi>
-        <prest><CNPJ>00000000000001</CNPJ><regTrib><opSimpNac>1</opSimpNac><regEspTrib>0</regEspTrib></regTrib></prest>
-        <toma>
-          <CPF>00000000002</CPF><xNome>Tomador Sintético</xNome>
-          <end><endNac><cMun>3550308</cMun><CEP>01002000</CEP></endNac>
-            <xLgr>Rua Beta</xLgr><nro>20</nro><xCpl>Sala 1</xCpl><xBairro>Centro</xBairro>
-          </end>
-        </toma>
-        <indDest>0</indDest>
-        <serv>
-          <locPrest><cLocPrestacao>3550308</cLocPrestacao></locPrest>
-          <cServ><cTribNac>110101</cTribNac><cTribMun>101</cTribMun><xDescServ>Guarda &#x26; remoção</xDescServ></cServ>
-        </serv>
-        <valores>
-          <vServPrest><vServ>499.10</vServ></vServPrest>
-          <trib><tribMun><tribISSQN>1</tribISSQN><tpRetISSQN>2</tpRetISSQN><pAliq>4.00</pAliq></tribMun>
-          <totTrib><indTotTrib>0</indTotTrib></totTrib></trib>
-        </valores>
-      </infDPS>
-    </DPS>
-  </infNFSe>
-  <Signature xmlns="http://www.w3.org/2000/09/xmldsig#">
-    <SignedInfo>
-      <CanonicalizationMethod Algorithm="http://www.w3.org/2001/10/xml-exc-c14n#"/>
-      <SignatureMethod Algorithm="http://www.w3.org/2001/04/xmldsig-more#rsa-sha256"/>
-      <Reference URI="#NFS355030812000000000000010000000000042261200001ABCD0">
-        <DigestMethod Algorithm="http://www.w3.org/2001/04/xmlenc#sha256"/>
-        <DigestValue>c2ludGV0aWNv</DigestValue>
-      </Reference>
-    </SignedInfo>
-    <SignatureValue>c2ludGV0aWNv</SignatureValue>
-  </Signature>
-</NFSe>`;
 
 function fiscalInput(source = fiscalXml, status = "CONFIRMED") {
   const xmlBytes = Buffer.from(source);
@@ -286,3 +244,96 @@ for (const [name, input, message] of [
     assert.equal(called, false);
   });
 }
+
+test("[CA-04] T-NAC-04 imprime pela fonte nacional e conserva o caminho do emissor legado", async (t) => {
+  const tenantId = "00000000-0000-4000-8000-000000000001";
+  const processId = "00000000-0000-4000-8000-000000000002";
+  const chargeId = "00000000-0000-4000-8000-000000000003";
+  const yardId = "00000000-0000-4000-8000-000000000004";
+  const id = "00000000-0000-4000-8000-000000000005";
+  const now = new Date("2026-12-26T12:00:00Z");
+  const actor = { tenantId, userId: id, roles: ["finance"], permissions: ["fiscal_documents:read"] };
+  const target = { processId, chargeId };
+  const legacyPdf = Buffer.from("%PDF-1.7\n%%EOF\n");
+  const national: FiscalDocument = {
+    id, tenantId, processId, chargeId, yardId,
+    providerCode: "NATIONAL", providerContractVersion: "1.02",
+    documentType: "NFSE", status: "CONFIRMED", externalId: null,
+    totalAmount: "499.10", currency: "BRL", recipientRole: "OWNER",
+    recipientSnapshot: {
+      role: "OWNER", partyId: id, displayName: "Tomador Sintético", documentType: "CPF",
+      documentKey: "00000000002", street: "Rua Beta", number: "20", neighborhood: "Centro",
+      city: "São Paulo", state: "SP", postalCode: "01002000", ibgeCode: "3550308",
+    },
+    serviceSnapshot: {
+      serviceCode: "06.04", description: "Guarda e remoção", amountCents: "49910", issCents: "2496",
+      ratePercent: "5", regime: "1", taxCode: "ISS", provisionMunicipalityCode: "3550308",
+      issuerMunicipalityCode: "3550308", businessDate: "2026-12-26", competence: "2026-12",
+    },
+    actorId: id, classificationId: id, taxRuleId: id, issuerSettingId: id, clientActionId: id,
+    payloadDigest: "sintetico", dispatchState: "DONE", issuedAt: now, createdAt: now, updatedAt: now,
+  };
+
+  const fixture = (document: FiscalDocument, source?: ReturnType<typeof fiscalInput> & { status: FiscalDocumentStatus }) => {
+    const issuerCalls: NfsePdfRequest[] = [];
+    const reads: Array<{ id: string; tenantId: string; processId: string; yardId: string }> = [];
+    const repository = Object.assign(new InMemoryFiscalDocumentRepository(), {
+      async loadProcessContext() { return { status: "RELEASED", yardId, removalDocumentNumber: "RM-1" }; },
+      async readNationalDanfseSource({ id, tenantId, processId, yardId }: NationalDanfseDocumentScope) {
+        reads.push({ id, tenantId, processId, yardId });
+        return source;
+      },
+    });
+    repository.seedDocumentForTests(document);
+    const service = new FiscalDocumentService(
+      repository, createMemoryFiscalService(), getMemoryProcessPartyRoleRepositoryForTests(),
+      { async assertAccess(_actor, actualYard) { assert.equal(actualYard, yardId); } },
+      {
+        async issue() { throw new Error("Impressão não emite NFS-e"); },
+        async lookup() { throw new Error("Impressão não consulta NFS-e"); },
+        async fetchPdf(request) { issuerCalls.push(request); return { bytes: legacyPdf }; },
+      },
+    );
+    return { print: () => service.fetchPdf(actor, target), reads, issuerCalls };
+  };
+
+  for (const [documentStatus, sourceStatus] of [
+    ["CONFIRMED", "CONFIRMED"], ["CANCELLED", "CANCELLED"], ["CONFIRMED", "CANCELLED"],
+  ] as const) {
+    await t.test(`documento ${documentStatus}, fonte ${sourceStatus}`, async () => {
+      const c = fixture({ ...national, status: documentStatus }, { ...fiscalInput(), status: sourceStatus });
+      const { document, file } = await c.print();
+      assert.ok(Buffer.isBuffer(file.body));
+      const lines = readDanfsePdf(file.body).flat();
+      assert.ok(lines.includes("Número da NFS-e: 42"));
+      assert.ok(lines.includes("Descrição: Guarda & remoção"));
+      assert.equal(lines.includes("CANCELADA"), sourceStatus === "CANCELLED");
+      assert.equal(document.status, sourceStatus);
+      assert.equal(file.fileName, `nfse-${id}.pdf`);
+      assert.equal(file.sizeBytes, file.body.length);
+      assert.deepEqual(c.reads, [{ id, tenantId, processId, yardId }]);
+      assert.deepEqual(c.issuerCalls, []);
+    });
+  }
+
+  const source = { ...fiscalInput(), status: "CONFIRMED" } as const;
+  for (const [name, badSource] of [
+    ["fonte ausente", undefined],
+    ["digest alterado", { ...source, persistedSha256: "0".repeat(64) }],
+  ] as const) {
+    await t.test(name, async () => {
+      const c = fixture({ ...national, externalId: "sem-fallback" }, badSource);
+      await assert.rejects(c.print(), { statusCode: 503, reason: "issuer_unavailable" });
+      assert.deepEqual(c.reads, [{ id, tenantId, processId, yardId }]);
+      assert.deepEqual(c.issuerCalls, []);
+    });
+  }
+
+  await t.test("documento de emissor legado usa os bytes e a referência anteriores", async () => {
+    const externalId = "legacy-synthetic";
+    const c = fixture({ ...national, providerCode: null, providerContractVersion: null, externalId }, source);
+    assert.deepEqual((await c.print()).file.body, legacyPdf);
+    assert.deepEqual(c.reads, []);
+    assert.deepEqual(c.issuerCalls, [{ tenantId, externalId, issuerSettingId: id, yardId }]);
+  });
+});
