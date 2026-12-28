@@ -1,3 +1,4 @@
+import { renderNoticeEdictPdf } from './impound.notification-edict.pdf.js';
 import { parseNotificationEdictMonth } from './impound.notification-edict.validators.js';
 
 const fields = ['occurrenceNumber', 'owner', 'creditor', 'plate', 'chassis', 'brand', 'model', 'color'] as const;
@@ -32,6 +33,31 @@ export function buildNoticeEdictPreview(month: string, rows: readonly NoticeEdic
   return { month, items, totalRecords: items.length, incompleteRows, hasIncompleteRequiredFields: incompleteRows > 0 };
 }
 
+export function buildNoticeEdictPdf(snapshot: ReturnType<typeof buildNoticeEdictPreview>) {
+  if (snapshot.incompleteRows > 0) {
+    return {
+      status: 422,
+      body: {
+        error: {
+          code: 'NOTICE_EDICT_INCOMPLETE',
+          reason: 'incomplete_rows',
+          message: 'Complete os campos obrigatórios antes de baixar o edital.',
+          incompleteRows: snapshot.incompleteRows,
+        },
+      },
+    } as const;
+  }
+  return {
+    status: 200,
+    file: {
+      body: renderNoticeEdictPdf(snapshot),
+      contentType: 'application/pdf',
+      fileName: `edital-${snapshot.month}.pdf`,
+      rowCount: snapshot.totalRecords,
+    },
+  } as const;
+}
+
 export type NoticeEdictScope = {
   readonly tenantId: string;
   readonly yardIds?: readonly string[];
@@ -47,12 +73,12 @@ export async function loadNoticeEdictPreview(
   repository: NoticeEdictRepository,
   month: string,
   scope: NoticeEdictScope,
-  portal: boolean,
+  includePreviousMonth: boolean,
 ) {
   const parsed = parseNotificationEdictMonth(month);
   const rows = await repository.list({ ...scope, month: parsed.month });
   const preview = buildNoticeEdictPreview(parsed.month, rows);
-  if (portal) return preview;
+  if (!includePreviousMonth) return preview;
   const previous = await repository.list({ ...scope, month: parsed.previousMonth });
   return { ...preview, previousMonthTotal: previous.length };
 }
@@ -66,11 +92,15 @@ export async function createDefaultNoticeEdictRepository(): Promise<NoticeEdictR
   return new PrismaNoticeEdictRepository(prisma);
 }
 
-export async function loadActorNoticeEdictPreview(actor: { tenantId: string; userId: string }, month: string) {
+export async function loadActorNoticeEdictPreview(
+  actor: { tenantId: string; userId: string },
+  month: string,
+  includePreviousMonth = true,
+) {
   const { env } = await import('../../config/env.js');
   const repository = await createDefaultNoticeEdictRepository();
   if (env.CORE_SAAS_PERSISTENCE !== 'prisma') {
-    return loadNoticeEdictPreview(repository, month, { tenantId: actor.tenantId }, false);
+    return loadNoticeEdictPreview(repository, month, { tenantId: actor.tenantId }, includePreviousMonth);
   }
   const [{ prisma }, { RlsUserAccessScopeRepository }, { resolveActorAccessScope }] = await Promise.all([
     import('../../database/prisma.js'), import('../core-saas/repositories/user-access-scope.repository.js'),
@@ -80,5 +110,5 @@ export async function loadActorNoticeEdictPreview(actor: { tenantId: string; use
   return loadNoticeEdictPreview(repository, month, {
     tenantId: actor.tenantId,
     ...(scope.organizationWide ? {} : { yardIds: [...scope.yardIds], branchIds: [...scope.branchIds] }),
-  }, false);
+  }, includePreviousMonth);
 }

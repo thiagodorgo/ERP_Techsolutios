@@ -1,3 +1,4 @@
+import { renderNoticeEdictPdf } from "../src/modules/impound/impound.notification-edict.pdf.js";
 import "dotenv/config";
 
 import assert from "node:assert/strict";
@@ -129,8 +130,10 @@ if (!connectionString) {
     const vaga = await admin.yardSpot.create({ data: { tenant_id: org, area_id: area.id, code: `V${letra}` } });
     // O retrato do perfil no processo é preenchido pelo gatilho do banco, por isso a linha entra por SQL.
     const [processo] = (await admin.$queryRawUnsafe(
-      `INSERT INTO impound_processes (tenant_id, profile_id, yard_id, vehicle_plate, origin_authority, status, entered_at)
-       VALUES ($1::uuid, $2::uuid, $3::uuid, $4, $5, 'RELEASED_FOR_REPAIR', now() - interval '1 day') RETURNING id::text`,
+      `INSERT INTO impound_processes (tenant_id, profile_id, yard_id, vehicle_plate, origin_authority, status, entered_at,
+         removal_document_number, owner_name, vehicle_chassis, vehicle_brand, vehicle_model, vehicle_color)
+       VALUES ($1::uuid, $2::uuid, $3::uuid, $4, $5, 'RELEASED_FOR_REPAIR', now() - interval '1 day',
+         'DRV-' || $4, 'Proprietário de teste', 'CHASSI-' || $4, 'Marca', 'Modelo', 'Azul') RETURNING id::text`,
       org, perfil, patio.id, sinal, `Órgão ${sinal}`,
     )) as Json[];
     const liberacao = await admin.impoundRelease.create({ data: { tenant_id: org, process_id: processo!.id, recipient_name: `Retirada ${sinal}` } });
@@ -249,20 +252,30 @@ if (!connectionString) {
     rmSync(pastaDeFotos, { recursive: true, force: true });
   });
 
-  test("T-M0507 HTTP edital mensal separa os pátios da sessão", async () => {
+  test("T-M0507 T-07 HTTP PDF e prévia separam os pátios da sessão", async () => {
     for (const local of [a, b]) {
       await admin.$executeRaw`INSERT INTO process_notifications (tenant_id, process_id, kind, status, due_at)
         VALUES (${org}::uuid, ${local.processo}::uuid, 'COMPLEMENTARY_EDICT', 'DUE', '2026-11-15T12:00:00Z'::timestamptz)`;
     }
     const path = "/reports/notification-edicts/monthly?month=2026-11";
-    const limitado = await chamar(restritos["só do pátio A"]!, "GET", path);
-    assert.equal(limitado.status, 200, limitado.texto);
-    assert.ok(limitado.texto.includes(a.sinal));
-    assert.ok(!limitado.texto.includes(b.sinal));
-    const completo = await chamar(amplo, "GET", path);
-    assert.equal(completo.status, 200, completo.texto);
-    assert.ok(completo.texto.includes(a.sinal));
-    assert.ok(completo.texto.includes(b.sinal));
+    for (const { pessoa, placas } of [
+      { pessoa: restritos["só do pátio A"]!, placas: [a.sinal] },
+      { pessoa: amplo, placas: [a.sinal, b.sinal] },
+    ]) {
+      const previa = await chamar(pessoa, "GET", path);
+      assert.equal(previa.status, 200, previa.texto);
+      const data = previa.corpo.data as Parameters<typeof renderNoticeEdictPdf>[0];
+      assert.deepEqual(data.items.map((item) => item.plate), placas);
+      assert.equal(data.totalRecords, placas.length);
+      assert.ok(data.items.every((item) => item.creditor === "não se aplica"));
+
+      const pdf = await fetch(`${h!.baseUrl}/api/v1/reports/notification-edicts/monthly/pdf?month=2026-11`, {
+        headers: pessoa.headers,
+      });
+      assert.equal(pdf.status, 200);
+      assert.equal(pdf.headers.get("content-type"), "application/pdf");
+      assert.deepEqual(Buffer.from(await pdf.arrayBuffer()), renderNoticeEdictPdf(data));
+    }
   });
 
   test("T-23 cada área trancada recusa quem é restrito e aceita a empresa inteira", async (t) => {

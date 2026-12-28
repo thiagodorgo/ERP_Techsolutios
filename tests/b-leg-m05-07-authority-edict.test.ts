@@ -8,6 +8,7 @@ import { AUTHORITY_LOCATION_NOTICE_VERSION } from '../src/modules/authority/auth
 import { createAuthorityPortalRouter } from '../src/modules/authority/authority-portal.routes.js';
 import { AuthorityPortalService } from '../src/modules/authority/authority-portal.service.js';
 import { InMemoryAuthorityUnitRepository } from '../src/modules/authority/authority-unit.repository.js';
+import { renderNoticeEdictPdf } from '../src/modules/impound/impound.notification-edict.pdf.js';
 import type { NoticeEdictRepository } from '../src/modules/impound/impound.notification-edict.service.js';
 import { AuthorityReportService } from '../src/modules/authority/authority-report.service.js';
 import { createMemoryNotificationEdictService } from '../src/modules/reports/notification-edict.service.js';
@@ -37,7 +38,7 @@ test('portal mensal usa somente unidade e descendentes da credencial ativa', asy
 });
 
 
-test('T-08 HTTP inclui unidade e descendentes, retorna vazio sem unidade e recusa sessao suspensa', async (t) => {
+test('T-04 T-07 T-08 T-12 HTTP do portal preserva o recorte e bloqueia PDF incompleto', async (t) => {
   const tenantId = '11111111-1111-4111-8111-111111111111';
   const credentials = new InMemoryAuthorityCredentialRepository();
   const units = new InMemoryAuthorityUnitRepository();
@@ -57,15 +58,17 @@ test('T-08 HTTP inclui unidade e descendentes, retorna vazio sem unidade e recus
   const child = await createUnit('Filha', root.id);
   const sibling = await createUnit('Outra unidade');
   const rows = [
-    { unitId: root.id, occurrenceNumber: 'DRV-1' },
-    { unitId: child.id, occurrenceNumber: 'DRV-2' },
-    { unitId: sibling.id, occurrenceNumber: 'DRV-3' },
+    { unitId: root.id, occurrenceNumber: 'DRV-1', chassis: '123' },
+    { unitId: child.id, occurrenceNumber: 'DRV-2', chassis: '456' },
+    { unitId: sibling.id, occurrenceNumber: 'DRV-3', chassis: null },
   ].map((row) => ({
-    ...row, plate: 'ABC1234', chassis: '123', owner: 'Proprietario Sintetico',
+    ...row, plate: 'ABC1234', owner: 'Proprietario Sintetico',
     hasLien: false, creditor: null, brand: 'Marca', model: 'Modelo', color: 'Azul',
   }));
+  let queries = 0;
   const repository: NoticeEdictRepository = {
     async list({ tenantId: boundTenant, month, unitIds }) {
+      queries += 1;
       assert.equal(boundTenant, tenantId);
       assert.equal(month, '2026-11');
       assert.ok(unitIds);
@@ -95,6 +98,7 @@ test('T-08 HTTP inclui unidade e descendentes, retorna vazio sem unidade e recus
   await once(server, 'listening');
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/portal/v1/authority`;
   const url = `${base}/notification-edicts?month=2026-11`;
+  const pdfUrl = `${base}/notification-edicts/pdf?month=2026-11`;
 
   async function createSession(username: string, authorityUnitId: string | null) {
     const credential = await credentials.create({
@@ -115,11 +119,45 @@ test('T-08 HTTP inclui unidade e descendentes, retorna vazio sem unidade e recus
   const active = await createSession('credencial.raiz', root.id);
   const permitted = await fetch(url, { headers: active.headers });
   assert.equal(permitted.status, 200);
-  const { data } = await permitted.json() as { data: { items: Array<{ occurrenceNumber: string }>; totalRecords: number } };
+  const { data } = await permitted.json() as { data: Parameters<typeof renderNoticeEdictPdf>[0] };
   assert.deepEqual(data.items.map((row) => row.occurrenceNumber), ['DRV-1', 'DRV-2']);
   assert.equal(data.totalRecords, 2);
   assert.equal('previousMonthTotal' in data, false);
   assert.ok(data.items.every((row) => !('unitId' in row)));
+  assert.ok(data.items.every((row) => row.creditor === 'não se aplica'));
+  const pdf = await fetch(pdfUrl, { headers: active.headers });
+  assert.equal(pdf.status, 200);
+  assert.equal(pdf.headers.get('content-type'), 'application/pdf');
+  assert.equal(pdf.headers.get('cache-control'), 'private, no-store');
+  const bytes = Buffer.from(await pdf.arrayBuffer());
+  assert.equal(bytes.subarray(0, 5).toString('ascii'), '%PDF-');
+  assert.deepEqual(bytes, renderNoticeEdictPdf(data));
+  for (const id of [tenantId, root.id, child.id, sibling.id]) {
+    assert.ok(!bytes.includes(Buffer.from(id).toString('hex')));
+  }
+  assert.equal(queries, 2);
+
+  const other = await createSession('credencial.outra', sibling.id);
+  const incomplete = await fetch(url, { headers: other.headers });
+  assert.equal(incomplete.status, 200);
+  const { data: incompletePreview } = await incomplete.json() as { data: Parameters<typeof renderNoticeEdictPdf>[0] };
+  assert.equal(incompletePreview.incompleteRows, 1);
+  assert.deepEqual(incompletePreview.items.map((item) => item.missingFields), [['chassi']]);
+
+  const blocked = await fetch(pdfUrl, { headers: other.headers });
+  assert.equal(blocked.status, 422);
+  assert.match(blocked.headers.get('content-type') ?? '', /^application\/json\b/);
+  assert.equal(blocked.headers.get('content-disposition'), null);
+  const errorBody = await blocked.text();
+  assert.doesNotMatch(errorBody, /%PDF-|DRV-3|ABC1234|Proprietario Sintetico/);
+  assert.deepEqual(JSON.parse(errorBody), {
+    error: {
+      code: 'NOTICE_EDICT_INCOMPLETE', reason: 'incomplete_rows',
+      message: 'Complete os campos obrigatórios antes de baixar o edital.', incompleteRows: 1,
+    },
+  });
+  assert.equal(queries, 4);
+
 
   const padded = await fetch(`${base}/notification-edicts?month=%202026-11`, { headers: active.headers });
   assert.equal(padded.status, 400);
@@ -137,10 +175,16 @@ test('T-08 HTTP inclui unidade e descendentes, retorna vazio sem unidade e recus
   assert.equal(suspended.status, 401);
   assert.equal(anonymous.status, 401);
   assert.deepEqual(await suspended.json(), await anonymous.json());
+  const deniedPdf = await fetch(pdfUrl, { headers: active.headers });
+  const anonymousPdf = await fetch(pdfUrl);
+  assert.equal(deniedPdf.status, 401);
+  assert.equal(anonymousPdf.status, 401);
+  assert.deepEqual(await deniedPdf.json(), await anonymousPdf.json());
+
 
   const entries = accessLog.readForTests();
   const authorized = entries.filter((entry) => entry.action === 'QUEUE_LISTED' && entry.outcome === 'AUTHORIZED');
-  assert.equal(authorized.length, 2);
+  assert.equal(authorized.length, 5);
   const logged = JSON.stringify(entries);
   for (const value of ['ABC1234', 'Proprietario Sintetico', root.id, child.id]) {
     assert.equal(logged.includes(value), false);

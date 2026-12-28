@@ -2,13 +2,14 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
 import type { AddressInfo } from 'node:net';
+import { renderNoticeEdictPdf } from '../src/modules/impound/impound.notification-edict.pdf.js';
 import { createApp } from '../src/app.js';
 import { CoreSaasRegistry } from '../src/modules/core-saas/services/core-saas.service.js';
 import { MemoryCoreSaasAdapter } from '../src/modules/core-saas/services/memory-core-saas.adapter.js';
 import { DEFAULT_ROLES, resolvePermissionsForRoles } from '../src/modules/core-saas/permissions/catalog.js';
 import { InMemoryCoreSaasStore } from '../src/modules/core-saas/store/core-saas.store.js';
 
-test('rota mensal exige permissao propria e preserva relatorio historico', async (t) => {
+test('T-05 rota mensal exige permissao propria e preserva relatorio historico', async (t) => {
   const server = createApp(new MemoryCoreSaasAdapter(new CoreSaasRegistry(new InMemoryCoreSaasStore()))).listen(0, '127.0.0.1');
   t.after(() => server.close());
   await new Promise<void>((resolve) => server.once('listening', resolve));
@@ -26,6 +27,26 @@ test('rota mensal exige permissao propria e preserva relatorio historico', async
   const body = await allowed.json() as { data: { month: string; totalRecords: number } };
   assert.equal(body.data.month, '2026-11');
   assert.equal(body.data.totalRecords, 0);
+  const pdfUrl = `${base}/monthly/pdf?month=2026-11`;
+  const deniedPdf = await fetch(pdfUrl, { headers: { ...headers, 'x-permissions': 'reports:read' } });
+  assert.equal(deniedPdf.status, 403);
+  assert.deepEqual(await deniedPdf.json(), denial);
+
+  const pdf = await fetch(pdfUrl, { headers: { ...headers, 'x-permissions': 'impound:notice_edict' } });
+  assert.equal(pdf.status, 200);
+  assert.equal(pdf.headers.get('content-type'), 'application/pdf');
+  assert.equal(pdf.headers.get('cache-control'), 'private, no-store');
+  assert.match(pdf.headers.get('content-disposition') ?? '', /^attachment;.*edital-2026-11\.pdf/);
+  assert.deepEqual(Buffer.from(await pdf.arrayBuffer()), renderNoticeEdictPdf({
+    month: body.data.month, totalRecords: body.data.totalRecords, items: [],
+    incompleteRows: 0, hasIncompleteRequiredFields: false,
+  }));
+
+  const invalidPdf = await fetch(`${pdfUrl}&yard_id=outro`, {
+    headers: { ...headers, 'x-permissions': 'impound:notice_edict' },
+  });
+  assert.equal(invalidPdf.status, 400);
+
   for (const role of ['tenant_admin', 'manager']) {
     const approvedRole = await fetch(`${base}/monthly?month=2026-11`, {
       headers: { ...headers, 'x-role': role },
