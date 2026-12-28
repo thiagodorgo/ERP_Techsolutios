@@ -323,9 +323,15 @@ void _replayRegressionTests() {
               _forbid(request, handler, _restrictedCode);
               return;
             }
-            _respond(request, handler, {
-              'data': {'received': true},
-            });
+            handler.resolve(
+              Response<Object?>(
+                requestOptions: request,
+                statusCode: 200,
+                data: {
+                  'data': {'received': true},
+                },
+              ),
+            );
           },
         ),
       );
