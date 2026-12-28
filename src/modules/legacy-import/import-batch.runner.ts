@@ -16,7 +16,6 @@ import type {
   LegacyImportLeaseIdentity,
   LegacyM01ProjectionCounters,
   LegacyImportRepository,
-  LegacyImportYardSelectionCheckpoint,
   LegacyM02InspectionCounters,
 } from "./legacy-import.types.js";
 import { LEGACY_IMPORT_HEARTBEAT_SECONDS, startLegacyImportLeaseHeartbeat } from "./legacy-import-lease.js";
@@ -369,7 +368,6 @@ export class LegacyImportBatchRunner {
       const nextCheckpoint: {
         nextTableIndex: number;
         complete: boolean;
-        yardSelection?: LegacyImportYardSelectionCheckpoint;
         m01?: LegacyM01ProjectionCounters;
         m03?: M03ArchiveCheckpoint;
         m02?: Record<string, number>;
@@ -378,7 +376,6 @@ export class LegacyImportBatchRunner {
         departments?: LegacyDepartmentProjectionCounters;
       } = {
         ...checkpointData,
-        ...(work && { yardSelection: work.checkpoint }),
         nextTableIndex: safeInput.tables.length,
         complete: true,
       };

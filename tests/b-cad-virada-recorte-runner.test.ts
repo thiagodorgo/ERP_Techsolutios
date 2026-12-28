@@ -5,6 +5,7 @@ import type { LegacyImportBatch } from "@prisma/client";
 
 import { LegacyImportBatchRunner, type RunLegacyImportInput } from "../src/modules/legacy-import/import-batch.runner.js";
 import type { LegacyImportIssueDraft } from "../src/modules/legacy-import/legacy-import-issues.types.js";
+import { checkpointAfterTable } from "../src/modules/legacy-import/legacy-import-prisma.repository.js";
 import type { LegacyImportRepository } from "../src/modules/legacy-import/legacy-import.types.js";
 
 const table = (
@@ -98,11 +99,8 @@ function harness() {
       commits.push(request.table);
       records.push(...request.records.map((record) => record.sourceTable + ":" + record.sourceKey));
       issues.push(...request.issues);
-      return { batch: store({
-        ...batch!.checkpoint as object,
-        nextTableIndex: request.nextTableIndex,
-        lastTable: request.table,
-      }, request.counters), records: [] };
+      const checkpoint = checkpointAfterTable(batch!.checkpoint, request.nextTableIndex, request.table);
+      return { batch: store(checkpoint, request.counters), records: [] };
     },
     async resumeBatch(_tenantId, _batchId, request) {
       const updated = store(request.checkpoint, request.counters);

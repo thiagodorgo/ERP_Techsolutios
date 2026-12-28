@@ -243,6 +243,7 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
     return withTenantRls(this.client, tenantId, async (tx) => {
       const batch = await requireLockedLegacyImportBatch(tx, tenantId, batchId);
       assertM03CheckpointUnchanged(batch.checkpoint, input.checkpoint);
+      assertYardSelectionUnchanged(batch.checkpoint, input.checkpoint);
       if (
         batch.source_snapshot !== input.sourceSnapshot ||
         batch.extractor_version !== input.extractorVersion ||
@@ -302,6 +303,7 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
       await lockAndAssertLegacyImportLease(tx, tenantId, lease);
       const batch = await requireLockedLegacyImportBatch(tx, tenantId, batchId);
       assertM03CheckpointUnchanged(batch.checkpoint, input.checkpoint);
+      assertYardSelectionUnchanged(batch.checkpoint, input.checkpoint);
       if (
         batch.source_snapshot !== input.sourceSnapshot ||
         batch.extractor_version !== input.extractorVersion ||
@@ -2453,14 +2455,23 @@ async function requireLockedLegacyImportBatch(tx: Prisma.TransactionClient, tena
   return batch;
 }
 
-function checkpointAfterTable(checkpoint: Prisma.JsonValue, nextTableIndex: number, lastTable: string, m05PresentationDigest?: string): Prisma.InputJsonValue {
+export function checkpointAfterTable(checkpoint: Prisma.JsonValue, nextTableIndex: number, lastTable: string, m05PresentationDigest?: string): Prisma.JsonObject {
   const previous = checkpoint && typeof checkpoint === "object" && !Array.isArray(checkpoint) ? checkpoint : {};
   return {
-    ...(previous.m03 || previous.m05PresentationDigest ? previous : {}),
+    ...(previous.m03 || previous.m05PresentationDigest || previous.yardSelection ? previous : {}),
     ...(m05PresentationDigest ? { m05PresentationDigest } : {}),
     nextTableIndex,
     lastTable,
   };
+}
+
+function assertYardSelectionUnchanged(previous: Prisma.JsonValue, incoming: Readonly<Record<string, unknown>>): void {
+  const selection = previous && typeof previous === "object" && !Array.isArray(previous)
+    ? previous.yardSelection
+    : undefined;
+  if (!isDeepStrictEqual(selection, incoming.yardSelection)) {
+    throw new Error("legacy_import_checkpoint_identity_mismatch:tables");
+  }
 }
 
 function assertM03CheckpointUnchanged(previous: Prisma.JsonValue, incoming: Readonly<Record<string, unknown>>): void {
