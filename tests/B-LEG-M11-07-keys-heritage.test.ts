@@ -33,6 +33,7 @@ const blocked = (): KeySet =>
     "purchase_orders:approve",
     ...DAMAGE_DISCOUNT_APPROVAL_BORN_BLOCKED,
     ...AUCTION_PICKUP_REVOKE_INDIVIDUAL,
+    "work_orders:claim",
   ]);
 
 const withoutBlocked = (keys: readonly string[]): string[] =>
@@ -151,7 +152,8 @@ const expectedTenantAdmin = withoutFleetScreens(
       !WORKSHOP_KEYS_BORN_BLOCKED.includes(key) &&
       !PURCHASE_QUOTE_KEYS_BORN_BLOCKED.includes(key) &&
       !PURCHASE_ORDER_TENANT_BLOCKED.includes(key) &&
-      !AUCTION_PICKUP_REVOKE_INDIVIDUAL.includes(key),
+      !AUCTION_PICKUP_REVOKE_INDIVIDUAL.includes(key) &&
+      key !== "work_orders:claim",
   ),
 );
 

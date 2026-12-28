@@ -460,6 +460,7 @@ export const PERMISSION_CATALOG = [
   // Pedidos de remoção enviados pelos órgãos (decisoes-dono.md:1951 e :3034): ver a fila; completar, juntar e aceitar.
   "authority_removals:read",
   "authority_removals:receive",
+  "work_orders:claim",
   "parties:external_lookup",
   // B-LEG-M08-07 — dados do emitente e conta de remessa sao administracao da organizacao;
   // o cadastro de transportadores autorizados tambem atende o complemento legado especifico.
@@ -605,6 +606,7 @@ export const DEFAULT_ADMIN_PERMISSIONS: Permission[] = PERMISSION_CATALOG.filter
     !M01_ADMIN_BORN_BLOCKED.has(key) &&
     key !== "damages:approve_discount" &&
     key !== "mobile:tow:intake" &&
+    key !== "work_orders:claim" &&
     key !== "auction:send_lot" &&
     key !== "auction:pickup_authorization_revoke" &&
     key !== "users:grant_organization_view" &&
@@ -1894,6 +1896,7 @@ export const ROLE_PERMISSIONS = {
     "checklist_runs:read",
   ],
   field_technician: [
+    "work_orders:claim",
     "faq:read",
     "screen:ajuda:duvidas",
     "screen:ajuda:manuais",
