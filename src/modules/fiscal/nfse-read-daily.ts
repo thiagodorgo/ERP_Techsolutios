@@ -6,9 +6,8 @@ const saoPaulo = new Intl.DateTimeFormat("en-CA", {
 });
 
 function civilDate(instant: Date): string {
-  const parts = saoPaulo.formatToParts(instant);
-  const part = (type: string) => parts.find((item) => item.type === type)!.value;
-  return `${part("year")}-${part("month")}-${part("day")}`;
+  const parts = Object.fromEntries(saoPaulo.formatToParts(instant).map(({ type, value }) => [type, value]));
+  return `${parts.year}-${parts.month}-${parts.day}`;
 }
 
 export function buildNfseDaily(
