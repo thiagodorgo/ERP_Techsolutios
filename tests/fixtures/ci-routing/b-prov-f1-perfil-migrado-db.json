@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-prov-f1-perfil-migrado-db.test.ts",
+  "destination": "postgres",
+  "reason": "Suíte PostgreSQL incorporada no trem V."
+}

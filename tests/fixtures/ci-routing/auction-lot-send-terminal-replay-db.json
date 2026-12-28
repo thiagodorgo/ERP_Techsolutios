@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/auction-lot-send-terminal-replay-db.test.ts",
+  "destination": "postgres",
+  "reason": "Suíte PostgreSQL incorporada no trem V."
+}

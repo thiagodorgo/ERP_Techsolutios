@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-leg-m13-08e-additional-services-migration-drill-db.test.ts",
+  "destination": "postgres",
+  "reason": "Suíte PostgreSQL incorporada no trem V."
+}

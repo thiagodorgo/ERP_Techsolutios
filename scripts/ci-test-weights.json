@@ -1,5 +1,5 @@
 {
-  "description": "Tempo (ms) por arquivo de teste: base do job 159007428567 (backend-postgres, concurrency 4, desconvolução t[i]-t[i-4]); dois censos de backend atualizados pelos tempos TAP do job 159725553665. Suítes novas dos trens T e U usam explicitamente a reserva de banco. Arquivo sem peso usa reserve_db_ms (suíte -db) ou reserve_non_db_ms (memória).",
+  "description": "Tempo (ms) por arquivo de teste: base do job 159007428567 (backend-postgres, concurrency 4, desconvolução t[i]-t[i-4]); dois censos de backend atualizados pelos tempos TAP do job 159725553665. Suítes novas dos trens T, U e V usam explicitamente a reserva de banco. Arquivo sem peso usa reserve_db_ms (suíte -db) ou reserve_non_db_ms (memória).",
   "reserve_db_ms": 12000,
   "reserve_non_db_ms": 2000,
   "files": {
@@ -669,6 +669,34 @@
     "tests/import-yard-scope-migration-drill-db.test.ts": 12000,
     "tests/leg-m05-01-tax-profile-db.test.ts": 12000,
     "tests/legacy-user-permission-mapping-prefix-migration-drill-db.test.ts": 12000,
-    "tests/reception-documents-migration-drill-db.test.ts": 12000
+    "tests/reception-documents-migration-drill-db.test.ts": 12000,
+    "tests/auction-lot-send-terminal-replay-db.test.ts": 12000,
+    "tests/b-app-autoridade-b2-migration-drill-db.test.ts": 12000,
+    "tests/b-app-autoridade-b2-receipt-db.test.ts": 12000,
+    "tests/b-cad-compra-patio-criterio-db.test.ts": 12000,
+    "tests/b-frota-cotacao-revogacao-db.test.ts": 12000,
+    "tests/b-frota-oficina-desativacao-db.test.ts": 12000,
+    "tests/b-frota-tanque-desativacao-db.test.ts": 12000,
+    "tests/b-frota-tanque-replay-db.test.ts": 12000,
+    "tests/b-grv-incluir-patio-identidade-db.test.ts": 12000,
+    "tests/b-leg-m04-06-cash-flow-business-day-db.test.ts": 12000,
+    "tests/b-leg-m04-06-cash-flow-currency-db.test.ts": 12000,
+    "tests/b-leg-m04-06-cash-flow-volume-db.test.ts": 12000,
+    "tests/b-leg-m06-06-retirados-total-db.test.ts": 12000,
+    "tests/b-leg-m13-08e-additional-services-migration-drill-db.test.ts": 12000,
+    "tests/b-prov-f1-perfil-migrado-db.test.ts": 12000,
+    "tests/b-telas-padrao-perfil-db.test.ts": 12000,
+    "tests/cash-session-difference-review-migration-drill-db.test.ts": 12000,
+    "tests/editalmespg-db.test.ts": 12000,
+    "tests/editalunidade-db.test.ts": 12000,
+    "tests/foneproprio-db.test.ts": 12000,
+    "tests/leg-m09-04c-dispatch-call-update-db.test.ts": 12000,
+    "tests/leilao-aviso-restricao-atomic-db.test.ts": 12000,
+    "tests/patioatribdb-db.test.ts": 12000,
+    "tests/patioatribdb-migration-drill-db.test.ts": 12000,
+    "tests/repasseconfirmagestao-db.test.ts": 12000,
+    "tests/repasseindices-db.test.ts": 12000,
+    "tests/repassereverte-db.test.ts": 12000,
+    "tests/repasseversao-db.test.ts": 12000
   }
 }
