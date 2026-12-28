@@ -1,6 +1,7 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
 
 import { withTenantRls } from "../../database/rls.js";
+import type { RemovalScopeOptions, ReportScopeOption } from "./report.types.js";
 import {
   EXIT_STATUSES,
   REPORT_IN_YARD_STATUSES,
@@ -251,6 +252,38 @@ function mapSeedToMovementRow(seed: ProcessMovementSeed, siblings: readonly Proc
 }
 type MovementSelection = Pick<ProcessMovementFilters, "group" | "dateType" | "from" | "toExclusive">;
 type RemovalsSelection = Pick<RemovalsFilters, "dateType" | "from" | "toExclusive">;
+
+type RemovalOptionKind = "UOP" | "TIPO_VEICULO" | "ORIGEM";
+type RemovalOption = ReportScopeOption & { readonly kind: RemovalOptionKind };
+
+function removalOptions(rows: readonly RemovalOption[]): RemovalScopeOptions {
+  const unique = (kind: RemovalOptionKind) => [...new Map(
+    rows.filter((row) => row.kind === kind).map((row) => [row.id, row]),
+  ).values()].sort((a, b) => a.label.localeCompare(b.label, "pt-BR") || a.id.localeCompare(b.id));
+  return { uops: unique("UOP"), vehicleTypes: unique("TIPO_VEICULO"), origins: unique("ORIGEM") };
+}
+
+export async function readRemovalScopeOptions(
+  tx: Prisma.TransactionClient,
+  tenantId: string,
+  allowedYardIds: readonly string[] | undefined,
+): Promise<RemovalScopeOptions> {
+  const input = { tenantId, allowedYardIds };
+  const where = Prisma.join(conditionsFor(input), " AND ");
+  const rows = await tx.$queryRaw<RemovalOption[]>`
+    SELECT DISTINCT choice.id, choice.label, choice.kind
+    ${processFromSql()}
+    LEFT JOIN branches ub ON ub.tenant_id = ip.tenant_id AND ub.id = ip.uop_id
+    LEFT JOIN vehicle_types vt ON vt.tenant_id = ip.tenant_id AND vt.id = ip.vehicle_type_id
+    CROSS JOIN LATERAL (VALUES
+      (ub.id::text, ub.name, 'UOP'),
+      (vt.id::text, vt.name, 'TIPO_VEICULO'),
+      (ip.origin_authority, ip.origin_authority, 'ORIGEM')
+    ) AS choice(id, label, kind)
+    WHERE ${where} AND choice.id IS NOT NULL AND btrim(choice.id) <> ''
+  `;
+  return removalOptions(rows);
+}
 
 // ---------- SQL helpers ----------
 
@@ -596,6 +629,18 @@ export class InMemoryProcessReportRepository implements ProcessReportRepository 
     return this.processes.filter((stored) => stored.tenantId === tenantWhere(input).tenant_id).map((stored) => stored.seed);
   }
 
+  listRemovalScopeOptions(tenantId: string, allowedYardIds: readonly string[] | undefined): RemovalScopeOptions {
+    const input = { tenantId, allowedYardIds };
+    const rows: RemovalOption[] = [];
+    for (const seed of this.seedsFor(input)) {
+      if (!seedInActorScope(seed, input)) continue;
+      if (seed.uopId && seed.uopName) rows.push({ id: seed.uopId, label: seed.uopName, kind: "UOP" });
+      if (seed.vehicleTypeId && seed.vehicleTypeName) rows.push({ id: seed.vehicleTypeId, label: seed.vehicleTypeName, kind: "TIPO_VEICULO" });
+      if (seed.originAuthority.trim()) rows.push({ id: seed.originAuthority, label: seed.originAuthority, kind: "ORIGEM" });
+    }
+    return removalOptions(rows);
+  }
+
   async listMovements(input: ProcessMovementQuery): Promise<ProcessMovementRepositoryResult> {
     this.lastMovementsQuery = input;
     const seeds = this.seedsFor(input);
@@ -645,6 +690,8 @@ export class InMemoryProcessReportRepository implements ProcessReportRepository 
     this.audits.push({ tenantId, actorUserId, metadata });
   }
 }
+
+export const memoryProcessReportRepository = new InMemoryProcessReportRepository();
 
 function seedInRemovalsSelection(seed: ProcessMovementSeed, input: RemovalsSelection): boolean {
   const { dateType, from, toExclusive } = input;

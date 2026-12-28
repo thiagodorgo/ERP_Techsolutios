@@ -4,7 +4,7 @@ import { RlsUserAccessScopeRepository } from "../core-saas/repositories/user-acc
 import { maskName } from "../parties/party.dto.js";
 import { ExportJobStore } from "./report.export-jobs.js";
 import { buildProcessMovementsExport, buildRemovalsExport } from "./report.process.export.js";
-import { InMemoryProcessReportRepository, PrismaProcessReportRepository, type ProcessReportRepository } from "./report.process.repository.js";
+import { memoryProcessReportRepository, PrismaProcessReportRepository, type InMemoryProcessReportRepository, type ProcessReportRepository } from "./report.process.repository.js";
 import type {
   ExpressedExport,
   ProcessExportKind,
@@ -242,17 +242,16 @@ function forbidden(reason: string): never {
   throw new ReportError(403, "FORBIDDEN", reason, "Acesso não permitido.");
 }
 
-const memoryRepository = new InMemoryProcessReportRepository();
 let defaultServicePromise: Promise<ProcessReportService> | undefined;
 
 export function createMemoryProcessReportService(): ProcessReportService {
-  return new ProcessReportService(memoryRepository);
+  return new ProcessReportService(memoryProcessReportRepository);
 }
 export function getMemoryProcessReportRepositoryForTests(): InMemoryProcessReportRepository {
-  return memoryRepository;
+  return memoryProcessReportRepository;
 }
 export function resetProcessReportRuntimeForTests(): void {
-  memoryRepository.reset();
+  memoryProcessReportRepository.reset();
   defaultServicePromise = undefined;
 }
 export async function createDefaultProcessReportService(): Promise<ProcessReportService> {
