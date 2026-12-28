@@ -23,6 +23,7 @@ import type {
   PatioEventPage,
   PatioEventSearch,
   PatioEventTarget,
+  PatioPaymentObservation,
   PatioProviderEvent,
   ProviderDescription,
   ProviderDisputeMovement,
@@ -327,7 +328,7 @@ export class StripePaymentAdapter implements PaymentProviderPort, SplitPaymentPr
       throw new ProviderValidationError("Invalid Stripe event scan window.");
     }
     const headers = await this.authHeaders();
-    const intent = await this.resolvePatioEventTarget(input, headers);
+    const { intent } = await this.resolvePatioEventTarget(input, headers);
     const params = new URLSearchParams({ limit: "100", "created[gte]": String(from), "created[lte]": String(through) });
     for (const kind of PATIO_EVENT_TYPES) params.append("types[]", kind);
     if (input.cursor) params.set("starting_after", input.cursor);
@@ -353,21 +354,9 @@ export class StripePaymentAdapter implements PaymentProviderPort, SplitPaymentPr
   }
 
   async readPatioEvent(target: PatioEventTarget, eventId: string): Promise<PatioProviderEvent | null> {
-    if (!isResourceId(eventId, "evt_")) throw new ProviderValidationError("Invalid Stripe event identity.");
-    const headers = await this.authHeaders();
-    const intent = await this.resolvePatioEventTarget(target, headers);
-    const response = await this.client.request({
-      op: "readPatioEvent", method: "GET", path: `/events/${pathId(eventId)}`, headers,
-    });
-    if (response.status === 404) return null;
-    if (response.status === 429) throw new ProviderRateLimitedError(response.retryAfterMs ?? 0);
-    if (response.status === 401 || response.status === 403) throw new ProviderNotConfiguredError("Stripe rejected the configured credential.");
-    if (response.status < 200 || response.status >= 300) throw new ProviderUnavailableError("Stripe event could not be retrieved.");
-    const event = await response.json<StripeEvent>();
-    if (event?.id !== eventId) throw new ProviderValidationError("Unexpected Stripe event identity.");
-
-    const candidate = this.patioEventCandidate(event, target, intent.id);
-    if (!candidate) return null;
+    const snapshot = await this.readPatioEventSnapshot(target, eventId);
+    if (!snapshot) return null;
+    const { candidate, event, headers, intent } = snapshot;
     if (isPatioAdjustmentEvent(event)) {
       const binding = await this.lookupAdjustmentBinding(event, headers, intent);
       return binding.charge.id === candidate.providerChargeId && binding.reference === target.externalReference ? candidate : null;
@@ -379,7 +368,43 @@ export class StripePaymentAdapter implements PaymentProviderPort, SplitPaymentPr
     return candidate;
   }
 
-  private async resolvePatioEventTarget(target: PatioEventTarget, headers: Readonly<Record<string, string>>): Promise<StripeIntent> {
+  async observePatioPayment(target: PatioEventTarget, eventId?: string): Promise<PatioPaymentObservation> {
+    const pending = { status: "pending" } as const;
+    if (!isResourceId(eventId, "evt_")) return pending;
+    const snapshot = await this.readPatioEventSnapshot(target, eventId);
+    if (!snapshot || isPatioAdjustmentEvent(snapshot.event)) return pending;
+    const { candidate, event, headers, intent, session } = snapshot;
+    let charge: ChargeLookup;
+    try {
+      charge = await this.lookupPatioChargeFromEvent(target.resourceId, target, headers, intent, event, session);
+    } catch (error) {
+      if (error instanceof ProviderValidationError) return pending;
+      throw error;
+    }
+    if (charge.raw.adjustmentPending === true) return pending;
+    if (charge.status !== "paid" || !isPositiveCents(charge.paidCents) || charge.paidAt !== candidate.occurredAt) return pending;
+    return { status: "confirmed", event: candidate, charge };
+  }
+
+  private async readPatioEventSnapshot(target: PatioEventTarget, eventId: string) {
+    if (!isResourceId(eventId, "evt_")) throw new ProviderValidationError("Invalid Stripe event identity.");
+    const headers = await this.authHeaders();
+    const { intent, session } = await this.resolvePatioEventTarget(target, headers);
+    const response = await this.client.request({
+      op: "readPatioEvent", method: "GET", path: `/events/${pathId(eventId)}`, headers,
+    });
+    if (response.status === 404) return null;
+    if (response.status === 429) throw new ProviderRateLimitedError(response.retryAfterMs ?? 0);
+    if (response.status === 401 || response.status === 403) throw new ProviderNotConfiguredError("Stripe rejected the configured credential.");
+    if (response.status < 200 || response.status >= 300) throw new ProviderUnavailableError("Stripe event could not be retrieved.");
+    const event = await response.json<StripeEvent>();
+    if (event?.id !== eventId) throw new ProviderValidationError("Unexpected Stripe event identity.");
+
+    const candidate = this.patioEventCandidate(event, target, intent.id);
+    return candidate ? { candidate, event, headers, intent, session } : null;
+  }
+
+  private async resolvePatioEventTarget(target: PatioEventTarget, headers: Readonly<Record<string, string>>) {
     if (!/^patio:[A-Za-z0-9_-]+$/.test(target.externalReference) ||
         (target.providerChargeId !== undefined && !isResourceId(target.providerChargeId, "ch_")) ||
         (target.providerIntentId !== undefined && !isResourceId(target.providerIntentId, "pi_"))) {
@@ -404,7 +429,7 @@ export class StripePaymentAdapter implements PaymentProviderPort, SplitPaymentPr
         (reference !== target.externalReference && (!session || reference !== undefined))) {
       throw new ProviderValidationError("Unexpected Stripe patio PaymentIntent binding.");
     }
-    return intent;
+    return { intent, session };
   }
 
   private patioEventCandidate(event: StripeEvent, target: PatioEventTarget, intentId: string): PatioProviderEvent | null {
@@ -470,6 +495,15 @@ export class StripePaymentAdapter implements PaymentProviderPort, SplitPaymentPr
 
     const event = await this.lookupPatioEvent(patio.externalEventId, headers);
     if (!event) return pending;
+    return this.lookupPatioChargeFromEvent(resourceId, patio, headers, intent, event, session);
+  }
+
+  private async lookupPatioChargeFromEvent(
+    resourceId: string, patio: PatioChargeLookupContext, headers: Readonly<Record<string, string>>,
+    intent: StripeIntent, event: StripeEvent, session?: CheckoutSession,
+  ): Promise<ChargeLookup> {
+    const pending: ChargeLookup = { status: "pending", raw: {} };
+    const providerIntentId = intent.id;
     const adjustmentEvent = isPatioAdjustmentEvent(event);
     const binding = adjustmentEvent ? await this.lookupAdjustmentBinding(event, headers, intent) : undefined;
     const checkout = binding?.session ?? session ?? (intent.metadata?.external_reference
