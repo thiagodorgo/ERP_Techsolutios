@@ -121,6 +121,7 @@ if (!connectionString) {
     assert.deepEqual(definitions.map((row) => row.n), [
       "financial_cash_sessions_close_shape_check",
       "financial_cash_sessions_opening_check",
+      "financial_cash_sessions_review_all_or_none",
       "financial_cash_sessions_status_check",
     ]);
   });
