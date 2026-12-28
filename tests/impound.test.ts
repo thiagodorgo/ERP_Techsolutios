@@ -53,7 +53,7 @@ async function seedSpot(a: ImpoundActorContext, code = "A-01"): Promise<string> 
   const yardService = createMemoryYardService();
   const yard = await criarPatioComFilial(yardService, a, { name: "Pátio Central", address: "Rua X, 1" });
   const area = await yardService.createArea(a, yard.id, { kind: "block", name: `Quadra ${code}` });
-  const spot = await yardService.createSpot(a, area.id, { code });
+  const spot = await yardService.createSpot(a, area.id, { code, vehicle_class: "ANY" });
   return spot.id;
 }
 
