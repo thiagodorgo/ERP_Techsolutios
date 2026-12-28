@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { ACC_BANCO, ACC_CAIXA, ACCOUNTS, all, button, calls, details, dialog, dom, field, FINANCE, json, key, link, mount, plain, press, refuse, release, row, submit, type, uuid, writes, type Call } from "./helpers/finance-live";
+import { ACC_BANCO, ACC_CAIXA, ACCOUNTS, all, button, calls, details, dialog, dom, field, FINANCE, json, key, link, mount, plain, press, refreshAll, refuse, release, row, submit, SUMMARY, TENANT_ID, type, uuid, writes, type Call } from "./helpers/finance-live";
 
 // B-LEG-M04-07 (07d) — Contas (`?aba=contas`) e extrato da conta (`?aba=extrato`), e o que as três aparências já tinham.
 const { FinanceiroPage } = await import("../src/modules/finance/pages/FinanceiroPage");
+const React = await import("react");
+const { RecordBoundary } = await import("../src/components/shell/RecordBoundary");
+const { useTenantContext } = await import("../src/providers/TenantProvider");
 const { settlementPeriods } = await import("../src/modules/finance/settlements/settlement-periods");
 
 const entry = (n: number, over: Record<string, unknown> = {}) => ({ id: uuid(n), accountId: ACC_BANCO, titleId: null, direction: "in", amount: 100, currency: "BRL", paymentMethod: "pix", category: null, financialCategoryId: null, occurredAt: "2026-12-05T15:00:00.000Z", competencia: "2026-12", description: null, reversalOf: null, reconciled: false, divergenceType: null, reconciliationRef: null, reconciledAt: null, reconciledBy: null, active: true, createdAt: "2026-12-05T15:00:00.000Z", updatedAt: "2026-12-05T15:00:00.000Z", ...over });
@@ -102,11 +105,16 @@ test("07d imprimir lê o recorte inteiro e a folha traz todas as linhas; se a co
   Object.assign(dom.doc.body, { classList: { add: () => undefined, remove: () => undefined } });
   Object.assign(window, { print: () => (printed += 1), requestAnimationFrame: (run: () => void) => (run(), 1), cancelAnimationFrame: () => undefined });
   let total = 3;
+  let moved = false;
+  let passes = 0;
   const { container, unmount } = await mount(FinanceiroPage, {
     url: extrato,
     respond: (call) => {
       if (!call.path.endsWith("/statement") || call.query.get("limit") !== "200") return server(call);
-      if (call.query.get("offset") === "0") return statement(ROWS, 3);
+      if (call.query.get("offset") === "0") {
+        passes += 1;
+        return statement(moved && passes % 2 === 0 ? [ROWS[0], { entry: entry(24, { description: "Reaberto no meio" }), saldoCorrenteCents: 505950 }] : ROWS, 3);
+      }
       return statement([{ entry: entry(23, { description: "Terceira linha" }), saldoCorrenteCents: 515950 }], total);
     },
   });
@@ -117,8 +125,14 @@ test("07d imprimir lê o recorte inteiro e a folha traz todas as linhas; se a co
   assert.equal(printed, 1);
   total = 4;
   await press(button(container, "Imprimir"));
-  assert.match(plain(container), /Não foi possível preparar o extrato inteiro/);
+  assert.match(plain(container), /A conta mudou enquanto o extrato era lido, e nada foi impresso\. Imprima de novo\./);
   assert.equal(printed, 1);
+  // Mesmo total e mesmo saldo: só a segunda leitura mostra que as páginas eram de momentos diferentes.
+  total = 3;
+  moved = true;
+  await press(button(container, "Imprimir"));
+  assert.match(plain(container), /A conta mudou enquanto o extrato era lido/);
+  assert.equal(printed, 1, "folha com lançamento trocado não é impressa");
   await unmount();
 });
 
@@ -213,4 +227,74 @@ test("07d desativar pede confirmação e envia uma vez só", async () => {
   await release(() => answer(json(200, { data: { ...ACCOUNTS[1], isActive: false } })));
   assert.match(plain(container), /Conta Caixa da sede desativada/);
   await unmount();
+});
+
+test("07d saldo parcial diz o recorte e, sem nenhuma conta inteira, diz sem acesso em vez de R$ 0,00", async () => {
+  const partial = (totalBalance: number, accountCount: number) => (call: Call) => (call.path === "/financial-summary" ? json(200, { data: { ...SUMMARY, cash: { totalBalance, accountCount, currency: "BRL", consolidated: false } } }) : null);
+  for (const [url, appearance, card] of [["/finance?aba=contas", "A", /^Saldo das contas do seu acesso/], ["/finance", "A", /^Saldo em caixa/], ["/finance", "B", null]] as const) {
+    const text = (root: Parameters<typeof plain>[0]) => (card ? (button(root, card)?.getAttribute("aria-label") ?? "").replace(/\u00a0/g, " ") : plain(all(root, "aside")[0]));
+    const some = await mount(FinanceiroPage, { url, appearance, respond: partial(70, 1) });
+    assert.match(text(some.container), /R\$ 70,00.*só 1 conta ativa do seu acesso/, `${url} ${appearance}`);
+    assert.doesNotMatch(plain(some.container), /Saldo de todas as contas/);
+    await some.unmount();
+    const none = await mount(FinanceiroPage, { url, appearance, respond: partial(0, 0) });
+    assert.match(text(none.container), /Sem acesso.*contas divididas com pátios fora do seu acesso/, `${url} ${appearance}`);
+    assert.doesNotMatch(card ? text(none.container) : text(none.container).slice(0, 90), /R\$ 0,00/);
+    await none.unmount();
+  }
+});
+
+test("07d contas e extrato: a lista que encolheu volta para a última página que existe", async () => {
+  for (const url of ["/finance?aba=contas", extrato]) {
+    let left = 21;
+    const { container, unmount } = await mount(FinanceiroPage, {
+      url,
+      respond: (call) => {
+        const offset = Number(call.query.get("offset"));
+        if (call.query.get("limit") !== "20") return server(call);
+        const page = Array.from({ length: left }, (_, index) => index).slice(offset, offset + 20);
+        if (call.path === "/financial-accounts") return json(200, { items: page.map((n) => ({ ...ACCOUNTS[1], id: uuid(300 + n), name: `Caixa ${n + 1}` })), pagination: { limit: 20, offset, total: left } });
+        return call.path.endsWith("/statement") ? statement(page.map((n) => ({ entry: entry(300 + n), saldoCorrenteCents: 100 })), left) : null;
+      },
+    });
+    await press(all(container, "button").find((el) => /próxima/i.test(`${el.getAttribute("aria-label")}${plain(el)}`)));
+    assert.match(plain(container), /21–21 de 21/, url);
+    left = 20;
+    await refreshAll();
+    assert.match(plain(container), /1–20 de 20/, url);
+    await unmount();
+  }
+});
+
+test("07b/07d trocar de organização apaga as contas da anterior, mesmo com a resposta dela atrasada", async () => {
+  let change: (tenantId: string) => void = () => undefined;
+  function Shell() {
+    const { activeContext, setActiveContext } = useTenantContext();
+    change = (tenantId) => setActiveContext({ ...activeContext!, tenantId });
+    return React.createElement(RecordBoundary, null, React.createElement(FinanceiroPage));
+  }
+  const list = (name: string) => json(200, { items: [{ ...ACCOUNTS[0], name }], pagination: { limit: 100, offset: 0, total: 1 } });
+  for (const url of ["/finance?aba=recebidos", "/finance?aba=extrato"]) {
+    for (const late of [false, true]) {
+      let org = TENANT_ID;
+      const held: Record<string, (response: Response) => void> = {};
+      const { container, unmount } = await mount(Shell, {
+        url,
+        respond: (call) => {
+          if (call.path !== "/financial-accounts" || call.query.get("limit") !== "100") return null;
+          const mine = org;
+          return !late && mine === TENANT_ID ? list("Conta da primeira") : new Promise<Response>((resolve) => (held[mine] = resolve));
+        },
+      });
+      if (!late) assert.match(plain(container), /Conta da primeira/, url);
+      org = "org-segunda";
+      await release(() => change(org));
+      assert.doesNotMatch(plain(container), /Conta da primeira/, `${url}: antes de a segunda responder`);
+      await release(() => held[org](list("Conta da segunda")));
+      if (late) await release(() => held[TENANT_ID](list("Conta da primeira")));
+      assert.match(plain(container), /Conta da segunda/, url);
+      assert.doesNotMatch(plain(container), /Conta da primeira/, `${url}: resposta atrasada`);
+      await unmount();
+    }
+  }
 });

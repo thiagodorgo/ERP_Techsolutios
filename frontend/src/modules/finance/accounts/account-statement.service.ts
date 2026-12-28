@@ -75,14 +75,29 @@ export async function getAccountStatement(
 
 const PRINT_PAGE = 200;
 
-/** O recorte inteiro, para imprimir. Se a conta mudar no meio da leitura, falha: não se imprime extrato incompleto. */
+export class StatementChangedError extends Error {}
+
+/**
+ * O recorte inteiro, para imprimir. Com mais de uma página, lê tudo duas vezes e só devolve se as duas leituras forem
+ * iguais linha a linha: total e saldo podem continuar os mesmos com um lançamento a menos na folha.
+ */
 export async function getWholeStatement(context: FinancialAccountsApiContext, accountId: string, filters: StatementFilters): Promise<AccountStatement> {
+  const { statement, pages } = await readAllPages(context, accountId, filters);
+  if (pages === 1) return statement;
+  const again = await readAllPages(context, accountId, filters);
+  if (JSON.stringify(again.statement) !== JSON.stringify(statement)) throw new StatementChangedError();
+  return statement;
+}
+
+async function readAllPages(context: FinancialAccountsApiContext, accountId: string, filters: StatementFilters): Promise<{ readonly statement: AccountStatement; readonly pages: number }> {
   const first = await getAccountStatement(context, accountId, filters, { limit: PRINT_PAGE, offset: 0 });
   const rows = [...first.rows];
+  let pages = 1;
   while (rows.length < first.total) {
     const next = await getAccountStatement(context, accountId, filters, { limit: PRINT_PAGE, offset: rows.length });
-    if (next.rows.length === 0 || next.total !== first.total || next.accountBalance !== first.accountBalance) throw new Error("account_statement_changed");
+    if (next.rows.length === 0 || next.total !== first.total || next.accountBalance !== first.accountBalance) throw new StatementChangedError();
     rows.push(...next.rows);
+    pages++;
   }
-  return { ...first, rows };
+  return { statement: { ...first, rows }, pages };
 }

@@ -11,6 +11,7 @@ import { canOpenFinanceStatement } from "../financeiro.access";
 import { StatePanel, StatePanelAction } from "../../../../components/patterns/StatePanel";
 import { AccountCard } from "../../accounts/components/AccountCard";
 import type { FinancialAccount, FinancialAccountBalance } from "../../accounts/financial-accounts.types";
+import { cashScope } from "../../dashboard/cash-scope";
 import type { FinancialSummary } from "../../dashboard/financial-summary.types";
 import { EntryDetail, reconciliationPill } from "../../entries/components/EntryDetail";
 import { TitleDetail } from "../../entries/components/TitleDetail";
@@ -283,6 +284,7 @@ export function FinanceiroViewA(model: FinanceiroViewModel) {
   const pendingAgg = model.aggregates[AGGREGATE_KEYS.pending];
   const competencia = summary.settledThisMonth.competencia;
   const mes = competencia ? monthName(competencia) : "o mês";
+  const cash = cashScope(summary.cash);
   const previous = summary.cashFlow.length >= 2 ? summary.cashFlow[summary.cashFlow.length - 2] : null;
   const isPressed = (tab: FinanceTab, target: string | null) => state.tab === tab && state.target === target && state.accountId === null;
 
@@ -302,13 +304,13 @@ export function FinanceiroViewA(model: FinanceiroViewModel) {
             icon={Wallet}
             iconColor="#2563EB"
             iconBg="#EFF6FF"
-            value={formatBRL(summary.cash.totalBalance)}
+            value={cash.value}
             label="Saldo em caixa"
-            hint={plural(summary.cash.accountCount, "conta ativa", "contas ativas")}
+            hint={cash.hint}
             tag={{ label: "agora", bg: "#F1F5F9", fg: "#475569" }}
             pressed={isPressed("ext", null)}
             onClick={() => go({ tab: "ext", target: null, accountId: null })}
-            ariaLabel={`Saldo em caixa: ${formatBRL(summary.cash.totalBalance)} — ver as contas e o extrato`}
+            ariaLabel={`Saldo em caixa: ${cash.value}${cash.partial ? `, ${cash.hint}` : ""} — ver as contas e o extrato`}
           />
           <KpiStatCard
             icon={ArrowUpRight}

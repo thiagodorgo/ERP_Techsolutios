@@ -8,10 +8,12 @@ import { DetailProp, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, Statu
 import { useAutoRefresh } from "../../../hooks/useAutoRefresh";
 import { useAuth } from "../../../providers/AuthProvider";
 import { usePermissions } from "../../../providers/PermissionProvider";
+import { cashScope } from "../dashboard/cash-scope";
 import { getFinancialSummaryFromApi } from "../dashboard/financial-summary.service";
 import { financeErrorMessage } from "../entries/finance-errors";
 import { FilterChips, type FilterChipItem } from "../pages/views/FinanceiroViewA";
 import { formatBRL } from "../titles/financial-titles.adapter";
+import { useLastPage } from "../useLastPage";
 import { useServerRead } from "../useServerRead";
 import { EmptyRows, LoadFailed, LoadingRows } from "../yard-stamps/YardStampsParts";
 import { NovaContaModal } from "./components/NovaContaModal";
@@ -83,8 +85,9 @@ function AccountsContent() {
       getFinancialSummaryFromApi(context),
       ...KINDS.map(({ kind }) => searchFinancialAccounts(context, { kind, limit: 1, offset: 0 }).then((result) => result.pagination.total)),
     ]);
-    return { balance: summary.source === "api" ? summary.cash.totalBalance : null, counts };
+    return { cash: summary.source === "api" ? cashScope(summary.cash) : null, counts };
   });
+  const pastEnd = useLastPage(page, list.data?.total, setPage);
   const refreshAll = async () => {
     await Promise.all([list.refresh(), totals.refresh()]);
   };
@@ -132,8 +135,9 @@ function AccountsContent() {
   ];
 
   const waitingText = totals.status === "loading" ? "…" : "Indisponível";
-  const total = totals.data?.balance;
-  const totalText = typeof total === "number" ? formatBRL(total) : waitingText;
+  const cash = totals.data?.cash;
+  const totalText = cash?.value ?? waitingText;
+  const totalLabel = cash?.partial ? "Saldo das contas do seu acesso" : "Saldo de todas as contas";
   const data = list.data;
   return (
     <div className="sem-patio">
@@ -165,11 +169,11 @@ function AccountsContent() {
           iconColor="var(--color-status-success)"
           iconBg="var(--color-neutral-50)"
           value={totalText}
-          label="Saldo de todas as contas"
-          hint="ver a lista completa"
+          label={totalLabel}
+          hint={cash?.partial ? cash.hint : "ver a lista completa"}
           pressed={chips.length === 0}
           onClick={clearAll}
-          ariaLabel={`Saldo de todas as contas: ${totalText} — ver a lista completa`}
+          ariaLabel={`${totalLabel}: ${totalText}${cash?.partial ? `, ${cash.hint}` : ""} — ver a lista completa`}
         />
         {KINDS.map(({ kind, icon, label }, index) => {
           const count = totals.data?.counts[index];
@@ -212,7 +216,7 @@ function AccountsContent() {
           </button>
         </form>
         {chips.length > 0 ? <FilterChips items={chips} /> : null}
-        {list.status === "loading" ? (
+        {list.status === "loading" || pastEnd ? (
           <LoadingRows />
         ) : list.status === "error" || !data ? (
           <LoadFailed what="as contas" onRetry={() => void refreshAll()} />

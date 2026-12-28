@@ -44,7 +44,8 @@ export type FinancialSummary = {
   readonly receivable: DirectionSummary;
   readonly payable: DirectionSummary;
   readonly settledThisMonth: { readonly competencia: string; readonly inflow: number; readonly outflow: number };
-  readonly cash: { readonly totalBalance: number; readonly accountCount: number; readonly currency: string };
+  /** `partial`: o servidor deixou contas de fora porque o perfil não alcança o saldo inteiro delas. */
+  readonly cash: { readonly totalBalance: number; readonly accountCount: number; readonly currency: string; readonly partial?: boolean };
   readonly cheques: {
     readonly pendingReceivedCount: number;
     readonly pendingReceivedAmount: number;

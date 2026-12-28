@@ -19,11 +19,12 @@ import { FilterChips, type FilterChipItem } from "../pages/views/FinanceiroViewA
 import { SETTLEMENT_METHODS } from "../settlements/SettlementsPage";
 import { settlementPeriods } from "../settlements/settlement-periods";
 import { formatBRL } from "../titles/financial-titles.adapter";
+import { useLastPage } from "../useLastPage";
 import { useServerRead } from "../useServerRead";
 import { PeriodFields, periodProblem } from "../yard-stamps/YardStampsFilters";
 import { EmptyRows, LoadFailed, LoadingRows } from "../yard-stamps/YardStampsParts";
 import { AccountStatementPrintPortal, type StatementDocument } from "./AccountStatementPrint";
-import { getAccountStatement, getWholeStatement, type StatementFilters, type StatementRow } from "./account-statement.service";
+import { getAccountStatement, getWholeStatement, StatementChangedError, type StatementFilters, type StatementRow } from "./account-statement.service";
 import { entryText } from "./account-statement.text";
 import { useFinancialAccounts } from "./useFinancialAccounts";
 
@@ -76,7 +77,7 @@ function StatementContent({ accountId, accounts }: { readonly accountId: string 
   const [page, setPage] = useState({ size: 20, offset: 0 });
   const [open, setOpen] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
-  const [printing, setPrinting] = useState<"idle" | "loading" | "failed">("idle");
+  const [printing, setPrinting] = useState<"idle" | "loading" | "failed" | "changed">("idle");
   const [document, setDocument] = useState<StatementDocument | null>(null);
 
   const problem = periodProblem({ from: filters.from ?? "", to: filters.to ?? "" });
@@ -95,6 +96,7 @@ function StatementContent({ accountId, accounts }: { readonly accountId: string 
     },
     enabled,
   );
+  const pastEnd = useLastPage(page, list.data?.total, setPage);
   const refreshAll = async () => {
     await Promise.all([list.refresh(), totals.refresh()]);
   };
@@ -129,8 +131,8 @@ function StatementContent({ accountId, accounts }: { readonly accountId: string 
       ].join(" · ");
       setDocument({ organizationName: activeContext?.tenantName ?? "", statement, scope });
       setPrinting("idle");
-    } catch {
-      setPrinting("failed");
+    } catch (error) {
+      setPrinting(error instanceof StatementChangedError ? "changed" : "failed");
     }
   }
 
@@ -184,9 +186,9 @@ function StatementContent({ accountId, accounts }: { readonly accountId: string 
         }
       />
       {list.stale || totals.stale ? <StaleDataBanner lastUpdatedAt={list.lastUpdatedAt} onRetry={() => void refreshAll()} /> : null}
-      {printing === "failed" ? (
+      {printing === "failed" || printing === "changed" ? (
         <div role="alert" className="pat-banner pat-banner--error">
-          Não foi possível preparar o extrato inteiro para impressão. Tente de novo.
+          {printing === "changed" ? "A conta mudou enquanto o extrato era lido, e nada foi impresso. Imprima de novo." : "Não foi possível preparar o extrato inteiro para impressão. Tente de novo."}
         </div>
       ) : null}
       {data && !data.account.active ? <div className="pat-banner pat-banner--info">Conta desativada: o extrato continua aqui, só para consulta.</div> : null}
@@ -276,7 +278,7 @@ function StatementContent({ accountId, accounts }: { readonly accountId: string 
           <p className="pat-banner pat-banner--error" role="alert">
             {problem}
           </p>
-        ) : list.status === "loading" ? (
+        ) : list.status === "loading" || pastEnd ? (
           <LoadingRows />
         ) : list.status === "error" || !data ? (
           <LoadFailed what="o extrato" onRetry={() => void refreshAll()} />
