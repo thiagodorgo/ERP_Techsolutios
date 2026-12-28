@@ -450,6 +450,7 @@ export type M04ArchivePlan = {
 
 export type M04ArchiveProjectionInput = M04ArchiveInput & LegacyImportBatchIdentity & {
   readonly prepared: M04ArchivePlan;
+  readonly retainMoneyConflict?: true;
 };
 
 const M04_STRUCTURAL_COLUMNS: Readonly<Partial<Record<string, readonly string[]>>> = {
@@ -843,6 +844,12 @@ function m04MissingReferences(
 }
 
 
+export class M04OriginClaimConflict extends Error {
+  constructor() {
+    super("legacy_m04_origin_claim_conflict");
+  }
+}
+
 export const LEGACY_M04_PAIR_CLAIM_ACTOR_ID = "ff985368-fe0d-52df-80b9-37a76d7bd46c";
 
 type LegacyM04ClaimContext = {
@@ -916,7 +923,7 @@ export async function applyLegacyM04Finance(
       return { kind: "hold", motive: "destino_previo_sem_claim" } as const;
     }
     if (entry) {
-      if (!settlement || current !== cents || Math.round(entry.amount * 100) !== Number(settlement.cents)
+      if (!settlement || current !== cents || paid < settlement.cents || Math.round(entry.amount * 100) !== Number(settlement.cents)
         || entry.accountId !== account.id || entry.createdBy !== settlement.historicalAuthorId
         || entry.paymentMethod !== settlement.paymentMethod || entry.occurredAt.toISOString().slice(0, 10) !== settlement.paidOn) {
         return { kind: "hold", motive: "caixa_ja_efetivado" } as const;
@@ -984,7 +991,7 @@ export async function applyLegacyM04Finance(
     tenantId, direction, installmentsCount: 1, totalAmount: amount, currency: account.currency,
     createdBy: claimActorId, clientActionId: actionId, requestFingerprint: fingerprint(cents),
   });
-  if (!launch) throw new Error("legacy_m04_origin_claim_conflict");
+  if (!launch) throw new M04OriginClaimConflict();
   const title = await ctx.titles.create({
     tenantId, direction, partyType: direction === "receivable" ? "customer" : "supplier",
     partyId: party.id, partyName: party.name, document, amount, currency: account.currency,

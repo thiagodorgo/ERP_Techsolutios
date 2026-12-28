@@ -7,7 +7,7 @@ import type { PrismaClient } from "@prisma/client";
 import { createPrismaClient } from "../src/database/pg-connection.js";
 import type { AuthenticatedActor } from "../src/modules/core-saas/types/core-saas.types.js";
 import { LegacyImportBatchRunner, type RunLegacyImportInput } from "../src/modules/legacy-import/import-batch.runner.js";
-import { m04CheckpointOf, type M04ProveSource, type M04SourceRow } from "../src/modules/legacy-import/importers/m04.import.js";
+import { M04OriginClaimConflict, m04CheckpointOf, type M04ProveSource, type M04SourceRow } from "../src/modules/legacy-import/importers/m04.import.js";
 import { PrismaLegacyImportRepository } from "../src/modules/legacy-import/legacy-import-prisma.repository.js";
 import { LegacyImportService } from "../src/modules/legacy-import/legacy-import.service.js";
 import { createEphemeralRole } from "./helpers/auth-identity-fixture.js";
@@ -121,6 +121,30 @@ test("T-23/T-30/T-49/T-50/T-58/T-64: contas e baixas atravessam a unidade real e
   const failedBatch = await admin.legacyImportBatch.findFirstOrThrow({ where: { ...where, source_snapshot: "rollback" } });
   assert.equal(failedBatch.rows_read, 0n);
   assert.equal(m04CheckpointOf(failedBatch.checkpoint)?.nextUnitIndex, 0);
+  const conflictClient = role.client.$extends({ query: { financialTitle: { async create({ args, query }) {
+    await query(args);
+    throw new M04OriginClaimConflict();
+  } } } });
+  const conflictRepository = new PrismaLegacyImportRepository(conflictClient as unknown as PrismaClient,
+    undefined, undefined, undefined, undefined, undefined, prove);
+  const conflictRunner = new LegacyImportBatchRunner(conflictRepository);
+  const conflictInput = {
+    ...input, sourceSnapshot: "fingerprint-conflict",
+    m04Projection: { ...input.m04Projection, rows: onlyPayment, manifest: { ...input.m04Projection.manifest, contas: 1 } },
+  };
+  await assert.rejects(conflictRunner.run(conflictInput, actor(operator.id)), M04OriginClaimConflict);
+  assert.deepEqual(await countsBefore(), initial, "T-57: runner reverte a tentativa antes de devolver o conflito");
+  const paused = await new LegacyImportService(conflictRunner).run(actor(replayOperator.id), {
+    ...conflictInput, sourceSnapshot: "fingerprint-conflict-triage",
+  });
+  assert.equal(paused.state, "paused");
+  assert.equal(paused.rows_read, 0n);
+  assert.equal(m04CheckpointOf(paused.checkpoint)?.nextUnitIndex, 0);
+  const retained = await admin.legacyImportIssue.findMany({ where: { ...where, import_batch_id: paused.id } });
+  assert.equal(retained.length, 1);
+  assert.equal(retained[0]?.issue_code, "MONEY_UNEXPLAINED");
+  assert.equal(retained[0]?.created_by, replayOperator.id);
+  assert.deepEqual((await countsBefore()).slice(0, 4), initial.slice(0, 4));
   await service.run(actor(operator.id), input);
   const snapshot = () => Promise.all([
     admin.financialTitleLaunch.findMany({ where, orderBy: { id: "asc" } }),

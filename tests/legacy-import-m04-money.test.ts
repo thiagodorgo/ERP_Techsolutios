@@ -307,3 +307,13 @@ test("T-35/T-56: conta sem chave ou prova fica no acervo da unidade sem produÃ§Ã
   ].sort((left, right) => JSON.stringify(left).localeCompare(JSON.stringify(right))));
   assert.deepEqual(entries.map(({ record }) => record.payload.ct_valor), ["1234,56", "1234,56"]);
 });
+
+
+test("T-26/T-27: totais preservam o centavo acima de 2^53 e excluem linha de teste", async () => {
+  const { sumLegacyM04ByTable } = await import("../src/modules/legacy-import/importers/m04.js");
+  assert.deepEqual(sumLegacyM04ByTable([
+    { table: "contas", amount: "90071992547409,93", isTest: false },
+    { table: "contas", amount: "0,01", isTest: false },
+    { table: "contas", amount: "500,00", isTest: true },
+  ]), { contas: "9007199254740994" });
+});

@@ -5,7 +5,7 @@ import { assertM03RecordImage, completeM03Record } from "./importers/m03-physica
 import {
   assertM03TariffSnapshot, m03Cursor, resolveM03Tariff, type M03ArchiveCheckpoint, type M03ArchiveInput, type M03WorkCheckpoint, type M03WorkInput,
 } from "./importers/m03.import.js";
-import { applyLegacyM04Finance, m04CheckpointOf, type M04AccountPartyDecision, type M04ArchiveEntry, type M04ArchiveProjectionInput, type M04InstitutionDecision, type M04ClassificationDecision, type M04ProveSource } from "./importers/m04.import.js";
+import { applyLegacyM04Finance, M04OriginClaimConflict, m04CheckpointOf, type M04AccountPartyDecision, type M04ArchiveEntry, type M04ArchiveProjectionInput, type M04InstitutionDecision, type M04ClassificationDecision, type M04ProveSource } from "./importers/m04.import.js";
 import { createFinancialUowContextForTx } from "../financial-uow/financial-uow-prisma.js";
 import { compareM04Origin, legacyM04PairOrigin, legacyM04RowOrigin, m04HoldDraft } from "./importers/m04.js";
 import { PrismaFinancialInstitutionRepository } from "../financial-institutions/financial-institution-prisma.repository.js";
@@ -1294,7 +1294,7 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
     assertBatchIdentity(batch, input);
     for (let index = expected.nextUnitIndex; index < units.length; index++) {
       const unit = units[index]!;
-      batch = await withTenantRlsBudget(this.client, tenantId, {
+      const persist = (retainConflict: boolean) => withTenantRlsBudget(this.client, tenantId, {
         maxWait: 5_000, timeout: 30_000, lockTimeoutMs: 1_000, statementTimeoutMs: 10_000,
       }, async (tx) => {
         if (unit.some(({ accountParty }) => accountParty && "kind" in accountParty)) {
@@ -1310,6 +1310,15 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
           for (const member of lockOrder) {
             await acquireScopedTransactionLock(tx, JSON.stringify(["m04:origin", tenantId, input.sourceSystem, member]), "exclusive");
           }
+        }
+        if (retainConflict) {
+          await this.persistM04ArchiveUnit(tx, tenantId, unit.map((entry) => ({
+            ...entry, money: { kind: "hold", motive: "destino_previo_sem_claim" },
+          })), input);
+          return tx.legacyImportBatch.update({
+            where: { tenant_id_id: { tenant_id: tenantId, id: locked.id } },
+            data: { state: "paused", updated_by: input.actorUserId ?? null },
+          });
         }
         const { outcome, held: holdUnit } = await this.persistM04ArchiveUnit(tx, tenantId, unit, input);
         const next = { ...current, nextUnitIndex: index + 1, [outcome]: current[outcome] + 1 };
@@ -1327,6 +1336,12 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
           },
         });
       });
+      try {
+        batch = await persist(false);
+      } catch (error) {
+        if (!(error instanceof M04OriginClaimConflict) || input.retainMoneyConflict !== true) throw error;
+        return await persist(true);
+      }
       expected = m04CheckpointOf(batch.checkpoint);
     }
     return batch;
