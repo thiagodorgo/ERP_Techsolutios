@@ -26,10 +26,13 @@ type Batch = {
   applied_at: Date;
   applied_by: string;
   mode: string;
+  manual_reason: string | null;
+  client_action_id?: string;
+  draft_receipt?: unknown;
 };
 
 function batch(tenant: string, id: string, status: string, date = appliedAt): Batch {
-  return { tenant_id: tenant, id, status, applied_at: date, applied_by: actorId, mode: "manual" };
+  return { tenant_id: tenant, id, status, applied_at: date, applied_by: actorId, mode: "manual", manual_reason: null };
 }
 
 test("T-CB-F2-ROTA · listagem HTTP do histórico sem banco", async (t) => {
@@ -41,6 +44,7 @@ test("T-CB-F2-ROTA · listagem HTTP do histórico sem banco", async (t) => {
     batch(tenantId, draft, "draft"),
     batch(otherTenantId, foreign, "applied"),
   ];
+  const auditMetadata: unknown[] = [];
   const steps: string[] = [];
   const selectBatches = (where: { tenant_id: string; status: { in: string[] } }) =>
     batches.filter((row) => row.tenant_id === where.tenant_id && where.status.in.includes(row.status));
@@ -55,7 +59,18 @@ test("T-CB-F2-ROTA · listagem HTTP do histórico sem banco", async (t) => {
           : [{ id: actorId, scope_type: "ORGANIZATION" }];
       },
     },
+    auditLog: {
+      create: async ({ data }: { data: { metadata: unknown } }) => { auditMetadata.push(data.metadata); },
+    },
     financialYardStampBatch: {
+      create: async ({ data }: { data: Omit<Batch, "id"> }) => {
+        const row = { ...data, id: randomUUID() };
+        batches.push(row);
+        return row;
+      },
+      findFirst: async ({ where }: { where: { tenant_id: string; id?: string; client_action_id?: string } }) =>
+        batches.find((row) => row.tenant_id === where.tenant_id
+          && (where.id !== undefined ? row.id === where.id : row.client_action_id === where.client_action_id)) ?? null,
       findMany: async ({ where, skip, take, orderBy }: {
         where: Parameters<typeof selectBatches>[0];
         skip: number;
@@ -71,6 +86,7 @@ test("T-CB-F2-ROTA · listagem HTTP do histórico sem banco", async (t) => {
       count: async ({ where }: { where: Parameters<typeof selectBatches>[0] }) => selectBatches(where).length,
     },
     financialYardStampItem: {
+      findMany: async () => [],
       groupBy: async ({ where }: { where: { tenant_id: string; batch_id: { in: string[] }; status: { in: string[] } } }) => {
         assert.equal(where.tenant_id, tenantId);
         assert.deepEqual(where.status.in, ["applied", "undone", "kept"]);
@@ -86,6 +102,7 @@ test("T-CB-F2-ROTA · listagem HTTP do histórico sem banco", async (t) => {
   const prisma = { $transaction: async (work: (client: typeof tx) => Promise<unknown>) => work(tx) } as unknown as PrismaClient;
   const service = new FinancialYardStampService(new FinancialYardStampPrismaRepository(prisma));
   const app = express();
+  app.use(express.json());
   app.use("/api/v1", createFinancialYardStampRouter(async () => service));
   const server = app.listen(0, "127.0.0.1");
   t.after(() => closeServer(server));
@@ -125,7 +142,7 @@ test("T-CB-F2-ROTA · listagem HTTP do histórico sem banco", async (t) => {
         total: 3,
         items: [{
           id: first, mode: "manual", status: "applied", appliedAt: appliedAt.toISOString(), appliedBy: actorId,
-          countsByYard: [{ yardId, count: 2 }, { yardId: null, count: 1 }],
+          manualReason: null, countsByYard: [{ yardId, count: 2 }, { yardId: null, count: 1 }],
         }],
       },
     });
@@ -151,5 +168,51 @@ test("T-CB-F2-ROTA · listagem HTTP do histórico sem banco", async (t) => {
       assert.equal(JSON.parse(body).error.reason, "invalid_batch_pagination");
     }
     assert.ok(!steps.includes("list"));
+  });
+
+  await t.test("T-MOTIVO-01 · valida texto antes de gravar e lê o motivo no lote e no histórico", async () => {
+    const post = async (body: Record<string, unknown>) => {
+      const response = await fetch(url, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json", "x-tenant-id": tenantId, "x-user-id": actorId,
+          "x-role": "tenant_admin", "x-permissions": [titles, entries].join(","),
+        },
+        body: JSON.stringify(body),
+      });
+      return { status: response.status, body: await response.json() };
+    };
+    const before = batches.length;
+    for (const invalid of [undefined, 123, "   ", "curta", "x".repeat(1001), "texto longo\u0085", "\n texto comprido"]) {
+      const reply = await post({ mode: "manual", manual_reason: invalid });
+      assert.equal(reply.status, 422, JSON.stringify(reply.body));
+      assert.equal(reply.body.error.reason, "manual_reason_required");
+    }
+    assert.equal(batches.length, before);
+    assert.deepEqual(auditMetadata, []);
+
+    const reason = "Conferência de documentos do pátio";
+    const request = { mode: "manual", manual_reason: `  ${reason}  `, client_action_id: randomUUID(), records: [] };
+    const created = await post(request);
+    assert.equal(created.status, 201, JSON.stringify(created.body));
+    const detail = await get(`/${created.body.data.batchId}`);
+    assert.equal(detail.status, 200, detail.body);
+    assert.equal(JSON.parse(detail.body).data.manualReason, reason);
+
+    const row = batches.at(-1)!;
+    assert.equal(row.mode, "manual");
+    row.status = "applied";
+    row.applied_at = appliedAt;
+    const history = await get();
+    assert.equal(JSON.parse(history.body).data.items.find((item: Batch) => item.id === row.id).manualReason, reason);
+
+    assert.deepEqual(await post({ ...request, manual_reason: reason }), created);
+    for (const changed of [{ manual_reason: "Motivo diferente para o lote" }, { records: [{ record_id: randomUUID() }] }]) {
+      const conflict = await post({ ...request, ...changed });
+      assert.equal(conflict.status, 409, JSON.stringify(conflict.body));
+      assert.equal(conflict.body.error.reason, "idempotency_conflict");
+    }
+    assert.equal(batches.length, before + 1);
+    assert.deepEqual(auditMetadata, [{ has_manual_reason: true }]);
   });
 });

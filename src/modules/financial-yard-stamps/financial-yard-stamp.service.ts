@@ -3,10 +3,13 @@
 // desfazer rodam numa transação com orçamento (`withTenantRlsBudget`, via repositório). Só a organização
 // inteira usa estas rotas. A MESMA montagem de famílias roda ao simular e ao aplicar (a prova vale na hora).
 
+import { createHash } from "node:crypto";
+
 import { Prisma } from "@prisma/client";
 
 import { readEffectiveReachInTx } from "../core-saas/access-scope/effective-reach.js";
 import { UUID_RE } from "../financial-entries/financial-yard-scope.js";
+import { canonicalJson } from "../financial-titles/financial-title.installments.js";
 import {
   chequeSettlementFamilies,
   companyDecision,
@@ -113,12 +116,29 @@ export class FinancialYardStampService {
   async createBatch(actor: StampActor, raw: Record<string, unknown>): Promise<CreateBatchResult> {
     await this.assertOrganization(actor);
     const mode = raw.mode === "manual" ? "manual" : "certain";
-    const families = mode === "manual"
-      ? await this.buildManualFamilies(actor, raw)
-      : await this.repository.withBudget(actor.tenantId, (tx) => this.assembleFamilies({ tx, tenantId: actor.tenantId }));
-    if (families.length > MAX_FAMILIES) throw tooManyFamilies();
-    const batchId = await this.repository.saveDraft(actor, families); // so rascunho
-    return { batchId, mode, families };
+    const manualReason = mode === "manual" ? readManualReason(raw.manual_reason) : null;
+    const actionId = raw.client_action_id;
+    if (actionId !== undefined && (typeof actionId !== "string" || !/^[\w-]{1,128}$/.test(actionId))) {
+      throw stampError(400, "invalid_client_action_id", "Informe uma chave de repetição válida.");
+    }
+    const replay = actionId === undefined ? undefined : {
+      actionId,
+      fingerprint: createHash("sha256").update(canonicalJson({ ...raw, manual_reason: manualReason })).digest("hex"),
+    };
+
+    return this.repository.withBudget(actor.tenantId, async (tx) => {
+      if (replay) {
+        const previous = await this.repository.readDraftReplay(tx, actor, replay);
+        if (previous) return previous;
+      }
+      const ctx = { tx, tenantId: actor.tenantId };
+      const families = mode === "manual"
+        ? await this.buildManualFamilies(ctx, raw)
+        : await this.assembleFamilies(ctx);
+      if (families.length > MAX_FAMILIES) throw tooManyFamilies();
+      const batchId = await this.repository.saveDraft(tx, actor, mode, families, manualReason, replay);
+      return { batchId, mode, families };
+    });
   }
 
   // -------------------------------------------------------------------------
@@ -417,58 +437,55 @@ export class FinancialYardStampService {
     return result;
   }
 
-  private async buildManualFamilies(actor: StampActor, raw: Record<string, unknown>): Promise<StampFamily[]> {
+  private async buildManualFamilies(ctx: YardStampEvidenceContext, raw: Record<string, unknown>): Promise<StampFamily[]> {
     const records = Array.isArray(raw.records) ? raw.records : [];
     const seen = new Set<string>();
-    return this.repository.withBudget(actor.tenantId, async (tx) => {
-      const selected: StampFamily[] = [];
-      for (const record of records as Array<Record<string, unknown>>) {
-        const type = record.type === "cheque" ? "cheque" : record.type === "entry" ? "entry" : "title";
-        const recordId = String(record.record_id ?? record.recordId ?? "").toLowerCase();
-        const rawYard = record.yard_id ?? record.yardId;
-        const yardId = rawYard === null || rawYard === undefined || rawYard === "" ? null : String(rawYard).toLowerCase();
-        const choice = `${type}:${recordId}:${yardId ?? ""}`;
-        if (!recordId || seen.has(choice)) continue;
-        seen.add(choice);
-        const familyId = record.family_id ? String(record.family_id).toLowerCase() : recordId;
-        selected.push({
-          familyId,
-          yardId,
-          unlinkedAccountId: null,
-          origin: "title_propagation",
-          proof: {},
-          items: [{ type, recordId }],
-          certain: false,
-          reason: "manual",
-          amountCents: 0,
-          personId: null,
-          accountId: null,
-          occurredAt: null,
-        });
+    const selected: StampFamily[] = [];
+    for (const record of records as Array<Record<string, unknown>>) {
+      const type = record.type === "cheque" ? "cheque" : record.type === "entry" ? "entry" : "title";
+      const recordId = String(record.record_id ?? record.recordId ?? "").toLowerCase();
+      const rawYard = record.yard_id ?? record.yardId;
+      const yardId = rawYard === null || rawYard === undefined || rawYard === "" ? null : String(rawYard).toLowerCase();
+      const choice = `${type}:${recordId}:${yardId ?? ""}`;
+      if (!recordId || seen.has(choice)) continue;
+      seen.add(choice);
+      const familyId = record.family_id ? String(record.family_id).toLowerCase() : recordId;
+      selected.push({
+        familyId,
+        yardId,
+        unlinkedAccountId: null,
+        origin: "title_propagation",
+        proof: {},
+        items: [{ type, recordId }],
+        certain: false,
+        reason: "manual",
+        amountCents: 0,
+        personId: null,
+        accountId: null,
+        occurredAt: null,
+      });
+    }
+    const mixed = mixedYardFamilies(selected);
+    if (mixed.length > 0) throw familyYardMismatch(mixed);
+    const choices = await manualFamilyMembers(ctx, selected.map((family) => family.items[0]!));
+    const families = new Map<string, StampFamily>();
+    for (const [index, selection] of selected.entries()) {
+      const members = choices[index]!;
+      const root = members[0];
+      if (!root) throw batchOutdated([selection.familyId]);
+      const key = stampRecordKey(root);
+      const family = families.get(key);
+      if (family && family.yardId !== selection.yardId) throw familyYardMismatch([root.recordId]);
+      if (members.some((item) => item.decided)) throw batchOutdated([root.recordId]);
+      if (members.some((item) => item.yardId !== null && item.yardId !== selection.yardId)) {
+        throw familyYardMismatch([root.recordId]);
       }
-      const mixed = mixedYardFamilies(selected);
-      if (mixed.length > 0) throw familyYardMismatch(mixed);
-      const ctx = { tx, tenantId: actor.tenantId };
-      const choices = await manualFamilyMembers(ctx, selected.map((family) => family.items[0]!));
-      const families = new Map<string, StampFamily>();
-      for (const [index, selection] of selected.entries()) {
-        const members = choices[index]!;
-        const root = members[0];
-        if (!root) throw batchOutdated([selection.familyId]);
-        const key = stampRecordKey(root);
-        const family = families.get(key);
-        if (family && family.yardId !== selection.yardId) throw familyYardMismatch([root.recordId]);
-        if (members.some((item) => item.decided)) throw batchOutdated([root.recordId]);
-        if (members.some((item) => item.yardId !== null && item.yardId !== selection.yardId)) {
-          throw familyYardMismatch([root.recordId]);
-        }
-        if (family) continue;
-        const items = members.filter((item) => item.yardId === null).map(({ type, recordId }) => ({ type, recordId }));
-        if (items.length === 0) throw batchOutdated([root.recordId]);
-        families.set(key, { ...selection, familyId: root.recordId, items });
-      }
-      return withRecordStates(ctx, [...families.values()]);
-    });
+      if (family) continue;
+      const items = members.filter((item) => item.yardId === null).map(({ type, recordId }) => ({ type, recordId }));
+      if (items.length === 0) throw batchOutdated([root.recordId]);
+      families.set(key, { ...selection, familyId: root.recordId, items });
+    }
+    return withRecordStates(ctx, [...families.values()]);
   }
 
   private async recordTitleHistory(tx: Prisma.TransactionClient, actor: StampActor, families: readonly StampFamily[], appliedAt: Date): Promise<void> {
@@ -648,4 +665,12 @@ function groupByFamily(items: readonly StoredStampItem[]): StampFamily[] {
     accountId: null,
     occurredAt: null,
   }));
+}
+
+function readManualReason(value: unknown): string {
+  const reason = typeof value === "string" ? value.trim() : "";
+  if (typeof value !== "string" || /\p{Cc}/u.test(value) || reason.length < 10 || reason.length > 1000) {
+    throw stampError(422, "manual_reason_required", "Informe um motivo com 10 a 1000 caracteres, sem caracteres de controle.");
+  }
+  return reason;
 }

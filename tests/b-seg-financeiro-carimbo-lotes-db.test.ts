@@ -69,10 +69,10 @@ test("T-CB-F2-LOTES pagina o histórico por organização com contagens, total e
       total: 4,
       items: [
         {
-          id: newestId, mode: "manual", status: "applied", appliedAt: newer, appliedBy: applierId,
+          id: newestId, mode: "manual", status: "applied", appliedAt: newer, appliedBy: applierId, manualReason: null,
           countsByYard: [{ yardId, count: 2 }, { yardId: null, count: 1 }],
         },
-        { id: firstId, mode: "certain", status: "applied", appliedAt, appliedBy: null, countsByYard: [] },
+        { id: firstId, mode: "certain", status: "applied", appliedAt, appliedBy: null, manualReason: null, countsByYard: [] },
       ],
     });
 
@@ -80,9 +80,9 @@ test("T-CB-F2-LOTES pagina o histórico por organização com contagens, total e
     assert.deepEqual(second, {
       total: 4,
       items: [
-        { id: secondId, mode: "manual", status: "applied", appliedAt, appliedBy: null, countsByYard: [] },
+        { id: secondId, mode: "manual", status: "applied", appliedAt, appliedBy: null, manualReason: null, countsByYard: [] },
         {
-          id: undoneId, mode: "manual", status: "undone", appliedAt: older, appliedBy: null,
+          id: undoneId, mode: "manual", status: "undone", appliedAt: older, appliedBy: null, manualReason: null,
           countsByYard: [{ yardId, count: 2 }],
         },
       ],
@@ -98,7 +98,7 @@ test("T-CB-F2-LOTES pagina o histórico por organização com contagens, total e
     const last = await repository.listAppliedBatches(otherTenantId, { offset: 100, limit: 100 });
     assert.deepEqual(last, {
       total: 101,
-      items: [{ id: otherIds[100], mode: "certain", status: "applied", appliedAt: newer, appliedBy: null, countsByYard: [] }],
+      items: [{ id: otherIds[100], mode: "certain", status: "applied", appliedAt: newer, appliedBy: null, manualReason: null, countsByYard: [] }],
     });
   } finally {
     try {
