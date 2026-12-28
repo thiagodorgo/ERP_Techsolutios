@@ -5,6 +5,8 @@ import { assertM03RecordImage, completeM03Record } from "./importers/m03-physica
 import {
   assertM03TariffSnapshot, m03Cursor, resolveM03Tariff, type M03ArchiveCheckpoint, type M03ArchiveInput, type M03WorkCheckpoint, type M03WorkInput,
 } from "./importers/m03.import.js";
+import { m04CheckpointOf, type M04ArchiveEntry, type M04ArchiveProjectionInput, type M04ProveSource } from "./importers/m04.import.js";
+import { m04HoldDraft } from "./importers/m04.js";
 import { PrismaPriceTableRepository } from "../price-tables/price-table-prisma.repository.js";
 import { parsePriceTableCreation } from "../price-tables/price-table.validators.js";
 import { buildTariffMutationOverlapChecker } from "../price-tables/price-table-resolution.js";
@@ -15,7 +17,7 @@ import { createImportedCatalogService } from "../service-catalog/service-catalog
 import { parseServiceCatalogCreation } from "../service-catalog/service-catalog-creation.js";
 import { ServiceCatalogError } from "../service-catalog/service-catalog.types.js";
 import { archiveLegacyM06, type M06ArchiveInput, type M06ArchiveCounters, type M06ArchiveTarget } from "./importers/m06.import.js";
-import { Prisma, type HistoricalRecord, type LegacyImportBatch, type LegacyRecordMap, type PrismaClient } from "@prisma/client";
+import { Prisma, type HistoricalLink, type HistoricalRecord, type LegacyImportBatch, type LegacyRecordMap, type PrismaClient } from "@prisma/client";
 import { createHash, randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 
@@ -95,7 +97,44 @@ import type { YardPayoutProfile } from "../payouts/payout.types.js";
 import { PrismaPayoutRepository } from "../payouts/payout-store.prisma.js";
 import type { M05FiscalProfile, M05TaxRule } from "./importers/m05.import.js";
 import { assertNoStaleLegacyArchiveVersion } from "./legacy-archive-version-gate.js";
+import { canonicalJson } from "./legacy-row.transformer.js";
 import { claimLegacyImportBranchForWrite, readLegacyImportBranchBindingInTx } from "./legacy-import-branch-binding.js";
+
+type M04StoredRevision = HistoricalRecord & { links: Pick<HistoricalLink,
+  "target_entity_type" | "target_entity_id" | "relation" | "match_confidence">[] };
+
+function m04YardLink(yardId: string) {
+  return { target_entity_type: "Yard", target_entity_id: yardId, relation: "record_yard", match_confidence: "exact" };
+}
+
+// A impressão cobre a prova que o payload não distingue (por exemplo, número e texto com a mesma grafia).
+// O vínculo efetivo é conferido à parte, diretamente no acervo.
+function m04ProofRef(entry: M04ArchiveEntry, unit: readonly M04ArchiveEntry[], yardId: string | null) {
+  const proof = [
+    unit.map(({ origin }) => [origin.table, origin.sourceKey]),
+    entry.yardSourceKey ?? null,
+    [...new Set(entry.missingReferences.concat(entry.yardSourceKey && !yardId ? ["yard"] : []))].sort(),
+    entry.issues.map(({ reason }) => reason),
+  ];
+  return createHash("sha256").update(JSON.stringify(proof)).digest("hex");
+}
+
+function sameM04Identity(saved: M04StoredRevision, record: LegacyHistoricalRecordInput,
+  sourceKey: string, proofRef: string, yardId: string | null): boolean {
+  return isDeepStrictEqual({
+    revision: [saved.source_system, saved.source_table, saved.source_key, saved.payload_schema_version],
+    digest: saved.integrity_sha256,
+    original: saved.payload,
+    links: saved.links,
+    references: saved.content_ref,
+  }, {
+    revision: [record.sourceSystem, record.sourceTable, sourceKey, record.payloadSchemaVersion],
+    digest: record.integritySha256,
+    original: record.payload,
+    links: yardId ? [m04YardLink(yardId)] : [],
+    references: proofRef,
+  });
+}
 
 // B-CADASTROS-COMPLETOS (F12): o que não tem o mínimo ESPERA (`hold_missing_criteria`), nunca some calado.
 export function holdMissingCriteria(
@@ -186,6 +225,7 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
     private readonly geographicTxTimeoutMs = LEGACY_GEOGRAPHIC_TX_TIMEOUT_MS,
     private readonly legacySaleWriter: LegacySaleWriter = applyLegacySaleTx,
     yardWriter?: LegacyYardWriter,
+    readonly m04ProveSource?: M04ProveSource,
   ) {
     if (yardWriter) {
       this.projectYards = (tenantId, input, lease) => this.writeYards(tenantId, input, lease, yardWriter);
@@ -206,6 +246,7 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
           source_organization_map_version: input.sourceOrganizationMapVersion ?? null,
           target_yard_legacy_id: input.targetYardLegacyId ?? null,
           ...(input.yardSelection && { checkpoint: { yardSelection: input.yardSelection } }),
+          ...(input.m04Checkpoint && { checkpoint: { m04: input.m04Checkpoint } }),
           operator_id: input.operatorId ?? null,
           created_by: input.actorUserId ?? null,
           updated_by: input.actorUserId ?? null,
@@ -231,6 +272,7 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
           source_organization_map_version: input.sourceOrganizationMapVersion ?? null,
           target_yard_legacy_id: input.targetYardLegacyId ?? null,
           ...(input.yardSelection && { checkpoint: { yardSelection: input.yardSelection } }),
+          ...(input.m04Checkpoint && { checkpoint: { m04: input.m04Checkpoint } }),
           operator_id: input.operatorId ?? null,
           created_by: input.actorUserId ?? null,
           updated_by: input.actorUserId ?? null,
@@ -862,6 +904,198 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
         },
       });
     });
+  }
+
+  async projectM04Archive(
+    tenantId: string,
+    input: M04ArchiveProjectionInput,
+    lease: LegacyImportLeaseIdentity,
+  ): Promise<LegacyImportBatch> {
+    if (!this.m04ProveSource) throw new Error("legacy_m04_archive_target_missing");
+    if (lease.batchId !== input.importBatchId) throw new LegacyImportLeaseLostError();
+    const { units, initial } = input.prepared;
+    let batch = await this.findBatch(tenantId, input.importBatchId);
+    if (!batch) throw new LegacyImportError("legacy_import_batch_not_found", "batch_not_found");
+    let expected = m04CheckpointOf(batch.checkpoint);
+    if (!expected || expected.identity !== initial.identity || expected.nextUnitIndex > units.length) {
+      throw new Error("legacy_m04_cursor_conflict");
+    }
+    assertBatchIdentity(batch, input);
+    for (let index = expected.nextUnitIndex; index < units.length; index++) {
+      const unit = units[index]!;
+      batch = await withTenantRlsBudget(this.client, tenantId, {
+        maxWait: 5_000, timeout: 30_000, lockTimeoutMs: 1_000, statementTimeoutMs: 10_000,
+      }, async (tx) => {
+        await lockAndAssertLegacyImportLease(tx, tenantId, lease);
+        const locked = await requireLockedLegacyImportBatch(tx, tenantId, lease.batchId);
+        assertBatchIdentity(locked, input);
+        const current = m04CheckpointOf(locked.checkpoint);
+        if (!current || !isDeepStrictEqual(current, expected)) throw new Error("legacy_m04_cursor_conflict");
+        const { outcome, held: holdUnit } = await this.persistM04ArchiveUnit(tx, tenantId, unit, input);
+        const next = { ...current, nextUnitIndex: index + 1, [outcome]: current[outcome] + 1 };
+        const held = holdUnit ? BigInt(unit.length) : 0n;
+        return tx.legacyImportBatch.update({
+          where: { tenant_id_id: { tenant_id: tenantId, id: locked.id } },
+          data: {
+            checkpoint: { m04: next },
+            rows_read: locked.rows_read + BigInt(unit.length),
+            rows_written: locked.rows_written + BigInt(unit.length) - held,
+            rows_held: locked.rows_held + held,
+            state: "running",
+            started_at: locked.started_at ?? this.clock(),
+            updated_by: input.actorUserId ?? null,
+          },
+        });
+      });
+      expected = m04CheckpointOf(batch.checkpoint);
+    }
+    return batch;
+  }
+
+  private async persistM04ArchiveUnit(
+    tx: Prisma.TransactionClient,
+    tenantId: string,
+    unit: readonly M04ArchiveEntry[],
+    input: M04ArchiveProjectionInput,
+  ): Promise<{ outcome: "applied" | "replayed" | "retained" | "divergent"; held: boolean }> {
+    const candidates: {
+      entry: M04ArchiveEntry; saved: M04StoredRevision | null; sourceKey: string; proofRef: string; yardId: string | null;
+    }[] = [];
+    const actor = input.actorUserId ?? null;
+    let divergent = false;
+    for (const entry of unit) {
+      const { record, origin, yardSourceKey } = entry;
+      const yardId = yardSourceKey ? await this.resolveM04ArchiveYard(tx, tenantId, input.sourceSystem, yardSourceKey) : null;
+      const proofRef = m04ProofRef(entry, unit, yardId);
+      const originFilter = {
+        tenant_id: tenantId, source_system: input.sourceSystem, source_table: record.sourceTable,
+        source_key: origin.sourceKey, target_model: LEGACY_HISTORICAL_RECORD_TARGET_MODEL,
+      };
+      const findRevision = (sourceKey: string) => tx.historicalRecord.findUnique({
+        where: { tenant_id_source_table_source_key: {
+          tenant_id: tenantId, source_table: record.sourceTable, source_key: sourceKey,
+        } },
+        include: { links: { select: {
+          target_entity_type: true, target_entity_id: true, relation: true, match_confidence: true,
+        } } },
+      });
+      let sourceKey = record.sourceKey;
+      let saved = await findRevision(sourceKey);
+      const hasMap = async (target_id: string) => {
+        const map = await tx.legacyRecordMap.findUnique({
+          where: { tenant_id_source_system_source_table_source_key_target_model_target_id: {
+            ...originFilter, target_id,
+          } },
+        });
+        return map?.relation_type === "1:N";
+      };
+      let mapped = saved && await hasMap(saved.id);
+      // Cada prova mapeada pode ter recebido novos vínculos. Siga a cadeia até a prova exata
+      // ou a primeira chave livre, preservando as revisões e os recortes das esperas anteriores.
+      while (saved && mapped && !sameM04Identity(saved, record, sourceKey, proofRef, yardId)) {
+        sourceKey = "m04rev:" + createHash("sha256").update(JSON.stringify([
+          sourceKey, record.integritySha256, canonicalJson(record.payload), proofRef, yardId,
+        ])).digest("hex");
+        saved = await findRevision(sourceKey);
+        mapped = saved && await hasMap(saved.id);
+        divergent ||= !saved;
+      }
+      if (!saved && !divergent) {
+        const prior = await tx.legacyRecordMap.findMany({ where: originFilter, select: { target_id: true }, take: 1 });
+        divergent = prior.length > 0;
+      }
+      if (saved && !mapped) {
+        for (const member of unit) {
+          const ref = legacyIssueKeyRef(input.sourceSystem, member.record.sourceTable, `m04conflict:${member.origin.sourceKey}`);
+          for (const issue of m04HoldDraft(member.origin.table, ref, ["chave_reservada"])) {
+            await upsertLegacyImportIssuePreservingReasons(tx, {
+              tenantId, importBatchId: input.importBatchId,
+              issue: { ...issue, sourceTable: member.record.sourceTable }, actorUserId: actor,
+            });
+          }
+        }
+        return { outcome: "retained", held: true };
+      }
+      candidates.push({ entry, saved, sourceKey, proofRef, yardId });
+    }
+
+    let held = false;
+    for (const { entry, saved, sourceKey, proofRef, yardId } of candidates) {
+      const { record, origin, yardSourceKey } = entry;
+      if (!saved) {
+        const created = await tx.historicalRecord.create({
+          data: {
+            tenant_id: tenantId, source_system: input.sourceSystem, source_table: record.sourceTable, source_key: sourceKey,
+            record_class: record.recordClass, period_state: record.periodState, payload: record.payload as Prisma.InputJsonObject,
+            content_ref: proofRef,
+            payload_schema_version: record.payloadSchemaVersion, integrity_sha256: record.integritySha256,
+            import_batch_id: input.importBatchId, created_by: actor, updated_by: actor,
+          },
+        });
+        await tx.legacyRecordMap.create({
+          data: {
+            tenant_id: tenantId, source_system: input.sourceSystem, source_table: record.sourceTable,
+            source_key: origin.sourceKey, source_key_normalized: normalizeLegacySourceKey(origin.sourceKey),
+            target_model: LEGACY_HISTORICAL_RECORD_TARGET_MODEL, target_id: created.id, relation_type: "1:N",
+            import_batch_id: input.importBatchId, created_by: actor, updated_by: actor,
+          },
+        });
+        if (yardId) {
+          await tx.historicalLink.create({
+            data: {
+              tenant_id: tenantId, historical_record_id: created.id, ...m04YardLink(yardId),
+              import_batch_id: input.importBatchId,
+              created_by: actor, updated_by: actor,
+            },
+          });
+        }
+      }
+      const issues = [...entry.issues];
+      if (yardSourceKey && !yardId && !issues.some((issue) => issue.issueCode === "ORPHAN_PARENT")) {
+        const ref = legacyIssueKeyRef(input.sourceSystem, origin.table, origin.sourceKey);
+        issues.push(...m04HoldDraft(origin.table, ref, ["par_incompleto"]));
+      }
+      if (sourceKey !== record.sourceKey && !issues.some((issue) => issue.issueCode === "ORPHAN_PARENT")) {
+        const ref = legacyIssueKeyRef(input.sourceSystem, origin.table, origin.sourceKey);
+        issues.push(...m04HoldDraft(origin.table, ref, ["par_recombinado"]));
+      }
+      for (const draft of issues) {
+        // A F13 resolve a espera pela revisão privada e pelo vínculo exato já gravado.
+        const issue = {
+          ...draft,
+          sourceTable: record.sourceTable,
+          sourceKeyRef: legacyIssueKeyRef(input.sourceSystem, record.sourceTable, sourceKey),
+        };
+        const open = await tx.legacyImportIssue.findFirst({
+          where: {
+            tenant_id: tenantId, source_table: issue.sourceTable, source_key_ref: issue.sourceKeyRef,
+            issue_code: issue.issueCode, state: "open", reason: { startsWith: "m04_" },
+          },
+          select: { import_batch_id: true },
+          orderBy: { created_at: "asc" },
+        });
+        await upsertLegacyImportIssuePreservingReasons(tx, {
+          tenantId, importBatchId: open?.import_batch_id ?? input.importBatchId, issue, actorUserId: actor,
+        });
+        held = true;
+      }
+    }
+    if (divergent) return { outcome: "divergent", held };
+    if (candidates.every(({ saved }) => saved)) return { outcome: "replayed", held };
+    return { outcome: held ? "retained" : "applied", held };
+  }
+
+  private async resolveM04ArchiveYard(
+    tx: Prisma.TransactionClient, tenantId: string, sourceSystem: string, sourceKey: string,
+  ): Promise<string | null> {
+    const maps = await tx.legacyRecordMap.findMany({
+      where: { tenant_id: tenantId, source_system: sourceSystem, source_table: "patios", source_key: sourceKey, target_model: "Yard" },
+      select: { target_id: true },
+      take: 2,
+    });
+    if (maps.length !== 1) return null;
+    const yard = await tx.yard.findFirst({ where: { tenant_id: tenantId, id: maps[0]!.target_id }, select: { id: true } });
+    return yard?.id ?? null;
   }
 
   listTenantBranches(

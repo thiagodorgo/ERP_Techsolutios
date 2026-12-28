@@ -9,7 +9,7 @@ import {
   m03WorkCheckpointOf, type M03ArchiveCheckpoint, type M03ArchiveSource, type M03CatalogCriteria, type M03TariffCriteria,
 } from "./importers/m03.import.js";
 import { M03_ARCHIVE_FINANCIAL_SOURCES } from "./importers/m03.js";
-import { assertM04Manifest } from "./importers/m04.import.js";
+import { assertM04Manifest, m04CheckpointOf, prepareM04Archive } from "./importers/m04.import.js";
 import { LEGACY_M05_PRESENTATION_SOURCE_TABLE } from "./importers/m05.presentations.js";
 
 import type { LegacyColumnPlan } from "./legacy-column-plan.js";
@@ -183,6 +183,12 @@ export class LegacyImportBatchRunner {
       ? null
       : prepareLegacyImportYardWork(input, targetYardLegacyId, selection.tables, existing ?? null);
     const safeInput = screenLegacyImportInput(work?.input ?? input, LEGACY_CARD_POLICY);
+    const m04 = safeInput.m04Projection && prepareM04Archive(
+      safeInput.tenantId, safeInput.sourceSystem, safeInput, safeInput.m04Projection, this.repository.m04ProveSource!,
+    );
+    if (m04 && existing && m04CheckpointOf(existing.checkpoint)?.identity !== m04.initial.identity) {
+      throw new Error("legacy_m04_checkpoint_identity_mismatch");
+    }
     const presentationTables = safeInput.tables.filter(table => table.name === LEGACY_M05_PRESENTATION_SOURCE_TABLE);
     if (presentationTables.length > 1) throw new Error("legacy_m05_presentation_source_mismatch");
     if (!work && !safeInput.m04Projection) assertManifest(safeInput.columns, safeInput.tables, safeInput.manifest);
@@ -218,6 +224,7 @@ export class LegacyImportBatchRunner {
       ...safeInput,
       ...(safeInput.m08People ? { operatorId: actor?.userId } : {}),
       ...(work ? { yardSelection: work.checkpoint } : {}),
+      ...(m04 ? { m04Checkpoint: m04.initial } : {}),
     };
     let batch: LegacyImportBatch;
     let lease: LegacyImportLeaseIdentity | undefined;
@@ -243,6 +250,21 @@ export class LegacyImportBatchRunner {
 
     let finished: LegacyImportBatch;
     try {
+      if (m04 && safeInput.m04Projection) {
+        if (!lease) throw new Error("legacy_m04_archive_lease_required");
+        const projected = await this.repository.projectM04Archive!(safeInput.tenantId, {
+          ...safeInput,
+          ...safeInput.m04Projection,
+          importBatchId: batch.id,
+          prepared: m04,
+        }, lease);
+        const counters = countersFromBatch(projected);
+        reconcileLegacyImportCounters(counters);
+        await heartbeat?.stop();
+        return await this.finishBatch(safeInput.tenantId, projected.id, safeInput, {
+          ...checkpointFields(projected.checkpoint), nextTableIndex: 0, complete: true,
+        }, counters, lease);
+      }
       assertM03TariffSnapshot(batch.checkpoint, tariffIdentity);
       const checkpoint = checkpointIndex(batch.checkpoint);
       const presentations = safeInput.tables.findIndex(table => table.name === LEGACY_M05_PRESENTATION_SOURCE_TABLE);
@@ -414,7 +436,6 @@ export class LegacyImportBatchRunner {
       }
       await this.projectM09Foundation(safeInput, batch.id, lease);
       await this.projectM05Archive(safeInput, batch.id, lease);
-      await this.projectM04Archive(safeInput, batch.id, lease);
       let m06Snapshot: LegacyReconciliationSnapshot | undefined;
       if (m06Projection && this.repository.projectM06Archive) {
         const projected = await this.repository.projectM06Archive(safeInput.tenantId, {
@@ -642,10 +663,14 @@ export class LegacyImportBatchRunner {
   }
 
   private assertM04Preflight(input: RunLegacyImportInput, existing: LegacyImportBatch | undefined): void {
-    if (!input.m04Projection) return;
+    if (!input.m04Projection) {
+      if (m04CheckpointOf(existing?.checkpoint)) throw new Error("legacy_m04_checkpoint_identity_mismatch");
+      return;
+    }
     const otherProjection = Object.entries(input).some(([name, value]) =>
       name !== "m04Projection" && name.endsWith("Projection") && value !== undefined);
-    if (input.columns.length || input.tables.length || Object.keys(input.manifest).length || otherProjection) {
+    if (input.columns.length || input.tables.length || Object.keys(input.manifest).length || otherProjection
+      || input.m08People || input.targetYardLegacyId != null) {
       throw new Error("legacy_m04_mixed_mode");
     }
     if (input.scope !== "finance") throw new Error("legacy_m04_scope_invalid");
@@ -658,24 +683,12 @@ export class LegacyImportBatchRunner {
     )) {
       throw new Error("legacy_m04_checkpoint_identity_mismatch");
     }
-    if (typeof this.repository.projectM04Archive !== "function") throw new Error("legacy_m04_archive_target_missing");
+    if (!this.repository.projectM04Archive || !this.repository.m04ProveSource
+      || (!this.repository.createBatchAndAcquireLease && !this.repository.acquireLeaseForBatch)
+      || (input.existingBatchId && !this.repository.acquireLeaseForBatch)) {
+      throw new Error("legacy_m04_archive_target_missing");
+    }
     assertM04Manifest(input.m04Projection);
-  }
-
-  private async projectM04Archive(
-    input: RunLegacyImportInput,
-    importBatchId: string,
-    lease: LegacyImportLeaseIdentity | undefined,
-  ): Promise<void> {
-    if (!input.m04Projection) return;
-    await this.repository.projectM04Archive!(input.tenantId, {
-      inventory: input.m04Projection.inventory,
-      rows: input.m04Projection.rows,
-      sourceSystem: input.sourceSystem,
-      importBatchId,
-      actorUserId: input.actorUserId,
-      sourceOrganizationMap: input.sourceOrganizationMap,
-    }, lease);
   }
 
   private async projectM05Presentations(

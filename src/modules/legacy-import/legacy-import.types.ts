@@ -5,7 +5,7 @@ import type { HistoricalRecord, LegacyImportBatch, LegacyRecordMap } from "@pris
 import type { PersistLegacyDictionaryEntry } from "./dictionaries/index.js";
 import type { LegacyImportIssueDraft } from "./legacy-import-issues.types.js";
 import type { M05ArchiveInput, M05ArchiveCounters } from "./importers/m05.import.js";
-import type { M04ArchiveInput, M04ArchiveCounters } from "./importers/m04.import.js";
+import type { M04ArchiveInput, M04ArchiveCheckpoint, M04ArchiveProjectionInput, M04ProveSource } from "./importers/m04.import.js";
 import type { LegacyM05PresentationCounters } from "./importers/m05.presentations.js";
 import type { AuthenticatedActor } from "../core-saas/types/core-saas.types.js";
 import type { M01ProjectionStep } from "./importers/m01-projection.js";
@@ -68,6 +68,7 @@ export type CreateLegacyImportBatchInput = LegacyImportBatchIdentity & {
   readonly targetYardLegacyId?: string | null;
   /** Ordem efetiva do recorte, gravada junto com a identidade antes de processar tabelas. */
   readonly yardSelection?: LegacyImportYardSelectionCheckpoint;
+  readonly m04Checkpoint?: M04ArchiveCheckpoint;
   readonly operatorId?: string | null;
   readonly actorUserId?: string | null;
   /** Versão aprovada do de-para empresa antiga → filial (D-M02-7). */
@@ -404,7 +405,8 @@ export interface LegacyImportRepository {
   projectM03Work?(tenantId: string, input: M03WorkInput, lease?: LegacyImportLeaseIdentity): Promise<LegacyImportBatch>;
   projectM05Archive?(tenantId: string, input: M05ArchiveInput, lease?: LegacyImportLeaseIdentity): Promise<M05ArchiveCounters>;
   /** B-LEG-M04-08 F1 — acervo financeiro privado `m04fin__*` + espera de linha sem referência mínima. Não grava dinheiro. */
-  projectM04Archive?(tenantId: string, input: M04ArchiveInput, lease?: LegacyImportLeaseIdentity): Promise<M04ArchiveCounters>;
+  readonly m04ProveSource?: M04ProveSource;
+  projectM04Archive?(tenantId: string, input: M04ArchiveProjectionInput, lease: LegacyImportLeaseIdentity): Promise<LegacyImportBatch>;
   /** B-LEG-M05-08b — apresentações antigas: obrigação, mapa 1:1, espera e reconciliação numa transação; replay idêntico grava zero. */
   projectM05Presentations?(tenantId: string, input: ProjectLegacyM05PresentationsInput, lease?: LegacyImportLeaseIdentity): Promise<LegacyM05PresentationCounters>;
   /** Resumo financeiro F6, sempre sob a organização e o lote da execução. */

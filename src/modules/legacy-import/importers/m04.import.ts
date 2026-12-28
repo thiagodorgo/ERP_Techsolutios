@@ -8,6 +8,7 @@ import { planFinancialInstitutionImport } from "../../financial-institutions/fin
 import type { LegacyImportIssueDraft } from "../legacy-import-issues.types.js";
 import { legacyIssueKeyRef } from "../legacy-import-issues.service.js";
 import type {
+  LegacyImportBatchIdentity,
   LegacyHistoricalRecordInput,
   LegacyHistoricalRecordMapInput,
   LegacyM04ProjectionInput,
@@ -27,24 +28,6 @@ export const M04_PRIVATE_SOURCE_TABLE_PREFIX = "m04fin__";
 export function m04PrivateSourceTable(table: string): string {
   return `${M04_PRIVATE_SOURCE_TABLE_PREFIX}${table}`;
 }
-
-/** Coluna identificadora de cada tabela na seleção F3v2 (R1.2). Chaves fora das 191 chegam como metadado do extrator. */
-const M04_KEY_COLUMNS: Readonly<Record<string, string>> = {
-  atendimento_seguradora: "at_valor_cliente",
-  auto_socorro: "as_id",
-  bancos: "bc_id",
-  centro_custo: "cc_id",
-  conta_corrente: "cc_nome_pessoa",
-  contas: "ct_id",
-  financeiras: "fn_id",
-  historico: "ht_id",
-  origem_conta: "oc_id",
-  patio_split: "ps_nome_pessoa",
-  patios: "pa_caixa",
-  pessoas: "pe_id",
-  veiculos: "ve_data_lancto",
-  veiculos_custo: "vc_id",
-};
 
 /**
  * Coluna monetária principal de cada tabela para a soma do relatório F1 (centavos). As demais colunas monetárias
@@ -74,7 +57,7 @@ const M04_REFERENCE_COLUMNS: Readonly<Record<string, readonly string[]>> = {
 };
 
 export type M04SourceRow = {
-  /** Chave natural da linha, vinda do extrator (a coluna-ID da seleção F3v2 ou metadado tipado fora das 191). */
+  /** Chave exata da origem entregue pelo extrator. A projeção persistente exige prova separada. */
   readonly sourceKey: string;
   readonly row: Readonly<Record<string, unknown>>;
 };
@@ -143,6 +126,223 @@ export type M04ArchiveInput = {
 
 type MutableTableCounts = { readonly sourceTable: string; sourceKeys: string[]; preservedKeys: string[]; heldKeys: string[] };
 
+type M04Origin = { readonly table: string; readonly sourceKey: string };
+type M04SourceProof = {
+  readonly yardSourceKey?: string;
+  readonly pair?: M04Origin;
+};
+
+/** Fornecido pelo adaptador interno de um extrator homologado. Ausência de prova recusa a origem. */
+export type M04ProveSource = (input: {
+  readonly tenantId: string;
+  readonly sourceSystem: string;
+  readonly batch: LegacyImportBatchIdentity;
+  readonly origin: M04Origin;
+  readonly row: M04SourceRow["row"];
+}) => M04SourceProof | null;
+
+export type M04ArchiveEntry = {
+  readonly origin: M04Origin;
+  readonly record: LegacyHistoricalRecordInput;
+  readonly issues: readonly LegacyImportIssueDraft[];
+  readonly missingReferences: readonly string[];
+  readonly yardSourceKey?: string;
+};
+
+export type M04ArchiveCheckpoint = {
+  readonly identity: string;
+  readonly nextUnitIndex: number;
+  readonly applied: number;
+  readonly replayed: number;
+  readonly retained: number;
+  readonly divergent: number;
+};
+
+export type M04ArchivePlan = {
+  readonly initial: M04ArchiveCheckpoint;
+  readonly units: readonly (readonly M04ArchiveEntry[])[];
+};
+
+export type M04ArchiveProjectionInput = M04ArchiveInput & LegacyImportBatchIdentity & {
+  readonly prepared: M04ArchivePlan;
+};
+
+const M04_STRUCTURAL_COLUMNS: Readonly<Partial<Record<string, readonly string[]>>> = {
+  bancos: [
+    "bc_saldo", "bc_saldoanterior", "bc_situacao", "bc_data", "bc_cc",
+    "bc_saldocontabil", "bc_saldoreal", "bc_caixa", "bc_codbanco", "bc_cobrregistrada",
+    "bc_digconta", "bc_agencia", "bc_digagencia", "bc_carteira", "bc_nomebanco",
+    "bc_codcedente", "bc_modalidade", "bc_path_impr", "bc_val_bl", "bc_hist_bl",
+    "bc_ultcheque", "bc_tipo_cobr_bl", "bc_ult_fech",
+  ],
+  centro_custo: [
+    "cc_grupo",
+  ],
+  conta_corrente: [
+    "cc_bloq_conta_dv", "cc_cart_bandeira",
+  ],
+  contas: [
+    "ct_bloq_bankname", "ct_bloq_codebank", "ct_bloq_carteira", "ct_bloq_carteira_desc", "ct_bloq_agencia",
+    "ct_bloq_conta", "cl_bloq_agencia_dv", "cl_bloq_conta_dv", "cl_bloq_tipdocto", "cl_bloq_aceite",
+    "ct_json",
+  ],
+  historico: [
+    "ht_matriz", "ht_grupo", "ht_tipogrup", "ht_dc", "ht_ordem",
+    "ht_centro_custo", "ht_desc_centrocusto", "ht_custo_fixo",
+  ],
+  patio_split: [
+    "ps_nome_pessoa",
+  ],
+  auto_socorro: [
+    "as_cont", "as_fonecont", "as_celular", "as_banco1", "as_ag1",
+    "as_cc1", "as_contbanco1", "as_banco2", "as_ag2", "as_cc2",
+    "as_contbanco2", "as_cod_cid", "as_percentual", "as_perc_sistema",
+  ],
+  pessoas: [
+    "pe_cont", "pe_fonecont", "pe_celular", "pe_banco1", "pe_ag1",
+    "pe_cc1", "pe_contbanco1", "pe_banco2", "pe_ag2", "pe_cc2",
+    "pe_contbanco2", "pe_cod_cid",
+  ],
+};
+
+const M04_PRIVATE_REMOVED = new Set([
+  "bancos.bc_path_impr", "contas.ct_json", "contas.ct_cpfcnpj", "auto_socorro.as_cpfcnpj", "pessoas.pe_cpfcnpj",
+  "conta_corrente.cc_bloq_bankname", "conta_corrente.cc_bloq_codebank", "conta_corrente.cc_bloq_carteira",
+  "conta_corrente.cc_bloq_carteira_desc", "conta_corrente.cc_bloq_agencia", "conta_corrente.cc_bloq_conta",
+  "conta_corrente.cc_bloq_agencia_dv", "conta_corrente.cc_bloq_conta_dv", "veiculos_custo.vc_id_plataforma",
+  "auto_socorro.as_banco", "auto_socorro.as_banco1", "auto_socorro.as_ag1", "auto_socorro.as_cc1",
+  "auto_socorro.as_contbanco1", "auto_socorro.as_banco2", "auto_socorro.as_ag2", "auto_socorro.as_cc2",
+  "auto_socorro.as_contbanco2", "pessoas.pe_banco1", "pessoas.pe_ag1", "pessoas.pe_cc1",
+  "pessoas.pe_contbanco1", "pessoas.pe_banco2", "pessoas.pe_ag2", "pessoas.pe_cc2", "pessoas.pe_contbanco2",
+]);
+
+function digestM04(value: unknown): string {
+  return createHash("sha256").update(JSON.stringify(value), "utf8").digest("hex");
+}
+
+function m04OriginKey(origin: M04Origin): string {
+  return JSON.stringify([origin.table, origin.sourceKey]);
+}
+
+export function m04CheckpointOf(checkpoint: unknown): M04ArchiveCheckpoint | null {
+  if (!checkpoint || typeof checkpoint !== "object" || !("m04" in checkpoint)) return null;
+  const value = checkpoint.m04;
+  if (!value || typeof value !== "object") throw new Error("legacy_m04_cursor_invalid");
+  const stored = value as M04ArchiveCheckpoint;
+  const cursor = { ...stored, divergent: Object.hasOwn(stored, "divergent") ? stored.divergent : 0 };
+  const counts = [cursor.applied, cursor.replayed, cursor.retained, cursor.divergent, cursor.nextUnitIndex];
+  if (typeof cursor.identity !== "string" || counts.some((count) => !Number.isSafeInteger(count) || count < 0)
+    || cursor.applied + cursor.replayed + cursor.retained + cursor.divergent !== cursor.nextUnitIndex) {
+    throw new Error("legacy_m04_cursor_invalid");
+  }
+  return cursor;
+}
+
+/** A espera leva só o motivo. O original arquivável fica na revisão privada, antes do cálculo do digest. */
+function retainedM04Text(value: unknown): string | null {
+  if (value == null) return null;
+  if (typeof value === "object") return JSON.stringify(value);
+  return String(value);
+}
+
+/** Projeta só as colunas da versão privada. Ocorrências estruturais continuam gerando espera. */
+function privateM04Payload(
+  plan: ReturnType<typeof compileLegacyM04ColumnPlan>,
+  table: string,
+  row: M04SourceRow["row"],
+): Record<string, string | null> {
+  return Object.fromEntries(plan.filter((column) => column.table === table && !(M04_STRUCTURAL_COLUMNS[table]?.includes(column.column))
+    && !M04_PRIVATE_REMOVED.has(column.itemId) && !/^c[tl]_bloq_/.test(column.column))
+    .map(({ column }) => [column, retainedM04Text(row[column])] as const)
+    .sort(([left], [right]) => left.localeCompare(right)));
+}
+
+export function readM04PrivatePayload(
+  inventory: readonly LegacyM04InventoryRow[],
+  sourceTable: string,
+  version: string,
+  payload: M04SourceRow["row"],
+): Readonly<Record<string, string | null>> {
+  const table = sourceTable.slice(M04_PRIVATE_SOURCE_TABLE_PREFIX.length);
+  const plan = compileLegacyM04ColumnPlan(inventory);
+  if (m04PrivateSourceTable(table) !== sourceTable || version !== `m04_fin_${table}@1`
+    || !plan.some((column) => column.table === table)) {
+    throw new Error("legacy_m04_private_payload_version_invalid");
+  }
+  return privateM04Payload(plan, table, payload);
+}
+
+export function prepareM04Archive(
+  tenantId: string,
+  sourceSystem: string,
+  batch: LegacyImportBatchIdentity,
+  input: LegacyM04ProjectionInput,
+  proveSource: M04ProveSource,
+): M04ArchivePlan {
+  const plan = compileLegacyM04ColumnPlan(input.inventory);
+  for (const column of plan) {
+    const structural = M04_STRUCTURAL_COLUMNS[column.table]?.includes(column.column) ?? false;
+    if (structural !== (column.usage === "sempre_vazia")) {
+      throw new Error(`legacy_m04_column_disposition_invalid:${column.itemId}`);
+    }
+  }
+  const columnsByTable = new Map<string, Set<string>>();
+  for (const { table, column } of plan) {
+    const columns = columnsByTable.get(table) ?? new Set<string>();
+    columns.add(column);
+    columnsByTable.set(table, columns);
+  }
+  const entries = new Map<string, { entry: M04ArchiveEntry; pairKey?: string }>();
+  for (const table of Object.keys(input.rows).sort()) {
+    for (const source of input.rows[table] ?? []) {
+      const origin = { table, sourceKey: source.sourceKey };
+      const proof = proveSource({ tenantId, sourceSystem, batch, origin, row: source.row });
+      if (!proof || [...source.sourceKey].length > 512) throw new Error(`legacy_m04_source_unproven:${table}`);
+      if (Object.keys(source.row).some((column) => !columnsByTable.get(table)?.has(column))) {
+        throw new Error(`legacy_m04_unknown_column:${table}`);
+      }
+      const { issues, missingReferences } = projectM04Row(plan, sourceSystem, table, source);
+      const payload = privateM04Payload(plan, table, source.row);
+      const integritySha256 = digestM04(payload);
+      const record: LegacyHistoricalRecordInput = {
+        sourceSystem,
+        sourceTable: m04PrivateSourceTable(table),
+        recordClass: "historical",
+        periodState: "historical",
+        businessDate: null,
+        payloadSchemaVersion: `m04_fin_${table}@1`,
+        attachments: [],
+        sourceKey: `m04rev:${digestM04([sourceSystem, table, source.sourceKey, integritySha256])}`,
+        payload,
+        integritySha256,
+        recordMaps: [],
+      };
+      entries.set(m04OriginKey(origin), {
+        entry: { origin, record, issues, missingReferences, yardSourceKey: proof.yardSourceKey },
+        pairKey: proof.pair && m04OriginKey(proof.pair),
+      });
+    }
+  }
+
+  const units: M04ArchiveEntry[][] = [];
+  const grouped = new Set<string>();
+  for (const key of [...entries.keys()].sort()) {
+    if (grouped.has(key)) continue;
+    const { entry, pairKey } = entries.get(key)!;
+    const unit = [entry];
+    if (pairKey !== undefined) {
+      const partner = entries.get(pairKey);
+      if (key === pairKey || partner?.pairKey !== key) throw new Error("legacy_m04_pair_unproven");
+      unit.push(partner.entry);
+      grouped.add(pairKey);
+    }
+    units.push(unit);
+  }
+  const identity = digestM04([sourceSystem, units.map((unit) => unit.map(({ record, yardSourceKey, issues, missingReferences }) =>
+    [record.sourceKey, yardSourceKey ?? null, issues, missingReferences]))]);
+  return { units, initial: { identity, nextUnitIndex: 0, applied: 0, replayed: 0, retained: 0, divergent: 0 } };
+}
+
 /** Confere o pacote do extrator antes de abrir ou reabrir o lote. */
 export function assertM04Manifest(input: LegacyM04ProjectionInput): void {
   const plan = compileLegacyM04ColumnPlan(input.inventory);
@@ -185,44 +385,17 @@ export async function archiveLegacyM04(input: M04ArchiveInput, target: M04Archiv
   let heldExisting = 0;
 
   for (const table of tablesInPlan) {
-    const keyColumn = M04_KEY_COLUMNS[table];
-    if (!keyColumn) throw new Error(`legacy_m04_key_column_missing:${table}`);
     const tableCounts = tables.get(table)!;
     for (const source of input.rows[table] ?? []) {
       const sourceKey = source.sourceKey;
       if (sourceKey.trim().length === 0) throw new Error(`legacy_m04_source_key_blank:${table}`);
       const sourceKeyRef = legacyIssueKeyRef(input.sourceSystem, table, sourceKey);
-      const motives: string[] = [];
-
-      const read = readLegacyM04Columns(plan, table, source.row);
-      if (read.kind === "hold") {
-        // Fechado: coluna fora do inventário é bug do extrator, não dado antigo.
-        if (read.reason === "unknown_table" || read.reason === "unknown_column") {
-          throw new Error(`legacy_m04_${read.reason}:${table}`);
-        }
-        motives.push(read.reason === "unexpected_structural_value" ? "campo_estrutural_preenchido" : "valor_invalido");
-      }
-
-      const record = buildPrivateRecord(input.sourceSystem, table, keyColumn, sourceKey, source.row, plan);
-
-      if (read.kind === "ready") {
-        if (m04MissingReference(plan, table, source.row)) motives.push("par_incompleto");
-        const moneyColumn = M04_MONEY_COLUMNS[table];
-        const moneyValue = moneyColumn ? read.values[moneyColumn] : undefined;
-        if (moneyValue !== undefined && moneyValue !== null) {
-          try {
-            legacyM04MoneyToCents(moneyValue);
-            sumRows.push({ table, amount: moneyValue, isTest: false });
-          } catch {
-            motives.push("valor_invalido");
-          }
-        }
-      }
-
+      const { issues: drafts, amount } = projectM04Row(plan, input.sourceSystem, table, source);
+      const record = buildPrivateRecord(input.sourceSystem, table, sourceKey, source.row, plan);
+      if (amount !== null) sumRows.push({ table, amount, isTest: false });
       await target.archive(record);
       archived += 1;
       tableCounts.sourceKeys.push(sourceKeyRef);
-      const drafts = motives.length > 0 ? m04HoldDraft(table, sourceKeyRef, motives) : [];
       for (const draft of drafts) {
         const outcome = await target.persistHold(draft);
         if (outcome.reused) heldExisting += 1;
@@ -249,10 +422,41 @@ export async function archiveLegacyM04(input: M04ArchiveInput, target: M04Archiv
   };
 }
 
+function projectM04Row(
+  plan: ReturnType<typeof compileLegacyM04ColumnPlan>,
+  sourceSystem: string,
+  table: string,
+  source: M04SourceRow,
+): { issues: readonly LegacyImportIssueDraft[]; missingReferences: readonly string[]; amount: string | null } {
+  const read = readLegacyM04Columns(plan, table, source.row);
+  const motives: string[] = [];
+  let amount: string | null = null;
+  if (read.kind === "hold") {
+    if (read.reason === "unknown_table" || read.reason === "unknown_column") {
+      throw new Error(`legacy_m04_${read.reason}:${table}`);
+    }
+    motives.push(read.reason === "unexpected_structural_value" ? "campo_estrutural_preenchido" : "valor_invalido");
+  } else {
+    const moneyColumn = M04_MONEY_COLUMNS[table];
+    const moneyValue = moneyColumn ? read.values[moneyColumn] : null;
+    if (moneyValue != null) {
+      try {
+        legacyM04MoneyToCents(moneyValue);
+        amount = moneyValue;
+      } catch {
+        motives.push("valor_invalido");
+      }
+    }
+  }
+  const missingReferences = m04MissingReferences(plan, table, source.row);
+  if (missingReferences.length) motives.push("par_incompleto");
+  const ref = legacyIssueKeyRef(sourceSystem, table, source.sourceKey);
+  return { issues: m04HoldDraft(table, ref, motives), missingReferences, amount };
+}
+
 function buildPrivateRecord(
   sourceSystem: string,
   table: string,
-  keyColumn: string,
   sourceKey: string,
   row: Readonly<Record<string, unknown>>,
   plan: ReturnType<typeof compileLegacyM04ColumnPlan>,
@@ -268,7 +472,7 @@ function buildPrivateRecord(
       recordMaps.push({
         sourceTable: column.itemId,
         sourceKey: value,
-        relationType: column.column === keyColumn ? "1:1" : "1:N",
+        relationType: "1:N",
       });
     }
   }
@@ -289,16 +493,15 @@ function buildPrivateRecord(
   };
 }
 
-/** Verdadeiro quando a linha não traz uma das referências mínimas da tabela (conta, contraparte, pátio ou data). */
-function m04MissingReference(
+function m04MissingReferences(
   plan: ReturnType<typeof compileLegacyM04ColumnPlan>,
   table: string,
   row: Readonly<Record<string, unknown>>,
-): boolean {
+): string[] {
   const refs = M04_REFERENCE_COLUMNS[table];
-  if (!refs || refs.length === 0) return false;
+  if (!refs || refs.length === 0) return [];
   const known = new Set(plan.filter((column) => column.table === table && column.destination !== "structure_only").map((column) => column.column));
-  return refs.some((column) => {
+  return refs.filter((column) => {
     if (!known.has(column)) return false; // referência fora da seleção F3v2: não é "falta" — chega como metadado (F2)
     const value = row[column];
     return value === null || value === undefined || typeof value !== "string" || value.trim() === "";
