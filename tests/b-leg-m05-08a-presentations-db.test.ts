@@ -107,6 +107,9 @@ test("M05-08a T-A02: contador de vencidas sem aviso considera a declaração his
 
       const closedAt = query.now;
       const actorId = randomUUID();
+      await tx.user.create({
+        data: { id: actorId, tenant_id: tenantId, name: "Operador de teste", email: `${actorId}@example.invalid`, status: "active" },
+      });
       const proof = await tx.attachment.create({
         data: {
           tenant_id: tenantId, entity_type: "impound_presentation", entity_id: legacy.id,

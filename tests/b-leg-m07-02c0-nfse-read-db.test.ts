@@ -55,7 +55,7 @@ if (!databaseUrl) {
     const foreignYard = await prisma.yard.create({ data: { tenant_id: otherTenantId, name: "Pátio Três", address: "Rua Três", city_ibge_code: "3550308" } });
     const profile = await prisma.jurisdictionProfile.create({ data: { tenant_id: tenantId, name: "Perfil", scope: "PUBLIC_AGREEMENT" } });
     const at = new Date();
-    const [process] = await prisma.$queryRaw<Array<{ id: string }>>`
+    const [custodyProcess] = await prisma.$queryRaw<Array<{ id: string }>>`
       INSERT INTO impound_processes (
         tenant_id, profile_id, yard_id, origin_authority, status,
         vehicle_unidentified, unidentified_reason, entered_at, removal_document_number
@@ -64,15 +64,15 @@ if (!databaseUrl) {
         true, 'Vistoria', ${at}, ${randomUUID()}
       ) RETURNING id
     `;
-    assert.ok(process);
+    assert.ok(custodyProcess);
     await prisma.impoundRelease.create({
-      data: { tenant_id: tenantId, process_id: process.id, status: "COMPLETED", released_at: at, settled_total: "848.02" },
+      data: { tenant_id: tenantId, process_id: custodyProcess.id, status: "COMPLETED", released_at: at, settled_total: "848.02" },
     });
     await prisma.processCharge.createMany({
       data: [
-        { tenant_id: tenantId, process_id: process.id, kind: "ADDITIONAL", description: "Estadia",
+        { tenant_id: tenantId, process_id: custodyProcess.id, kind: "ADDITIONAL", description: "Estadia",
           unit_amount: "848.02", total_amount: "848.02", settled_at: at },
-        { tenant_id: tenantId, process_id: process.id, kind: "ADDITIONAL", description: "Serviço em aberto",
+        { tenant_id: tenantId, process_id: custodyProcess.id, kind: "ADDITIONAL", description: "Serviço em aberto",
           unit_amount: "86.42", total_amount: "86.42" },
       ],
     });
@@ -104,7 +104,7 @@ if (!databaseUrl) {
     await once(server, "listening");
     try {
       const baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/v1/impound-processes`;
-      async function read(token: string, id = process.id) {
+      async function read(token: string, id = custodyProcess.id) {
         const response = await fetch(`${baseUrl}/${id}/nfse`, {
           headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(15000),
         });
@@ -124,7 +124,7 @@ if (!databaseUrl) {
       assert.equal(unknown.status, 404);
       assert.deepEqual(await read(outsideYard), unknown);
       assert.deepEqual(await read(outsideOrg), unknown);
-      assert.equal(await prisma.fiscalDocument.count({ where: { tenant_id: tenantId, process_id: process.id } }), 0);
+      assert.equal(await prisma.fiscalDocument.count({ where: { tenant_id: tenantId, process_id: custodyProcess.id } }), 0);
     } finally {
       await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
     }
