@@ -765,18 +765,17 @@ class WorkOrderRepository extends ChangeNotifier {
         'reported_by_user_id': _session.user.userId,
       },
     );
-    await _syncQueue.enqueue(action);
-    await _localStore.saveTimelineEvent(
-      WorkOrderTimelineEvent(
-        localId: _uuid.v4(),
-        workOrderLocalId: localId,
-        tenantId: _session.activeTenant.tenantId,
-        eventType: WorkOrderTimelineEventType.note,
-        occurredAt: now,
-        note: 'Chegada ao pátio registrada pelo técnico.',
-        actorUserId: _session.user.userId,
-      ),
+    final note = WorkOrderTimelineEvent(
+      localId: _uuid.v4(),
+      workOrderLocalId: localId,
+      tenantId: _session.activeTenant.tenantId,
+      eventType: WorkOrderTimelineEventType.note,
+      occurredAt: now,
+      note: 'Chegada ao pátio registrada pelo técnico.',
+      actorUserId: _session.user.userId,
     );
+    // Quem vê falha não pode ter a chegada na fila: a anotação não entra depois.
+    await _commitWithAction(action, () => _localStore.saveTimelineEvent(note));
     notifyListeners();
     return action;
   });
@@ -1098,21 +1097,26 @@ class WorkOrderRepository extends ChangeNotifier {
     WorkOrder order,
     WorkOrderTimelineEvent event,
     SyncAction action,
+  ) => _commitWithAction(action, () async {
+    await _localStore.saveWorkOrder(order);
+    await _localStore.saveTimelineEvent(event);
+  });
+
+  /// [write] e o envio entram na mesma transação do banco do aparelho. Sem ele,
+  /// [write] vem antes: se falhar, nada vai para a fila.
+  Future<void> _commitWithAction(
+    SyncAction action,
+    Future<void> Function() write,
   ) async {
     final queue = _syncQueue;
     final database = _creationDatabase;
-    Future<void> saveOrder() async {
-      await _localStore.saveWorkOrder(order);
-      await _localStore.saveTimelineEvent(event);
-    }
-
     if (database != null &&
         queue is TransactionalSyncQueue &&
         queue.canCommitWith(database)) {
-      await queue.enqueueAllWithin([action], saveOrder);
+      await queue.enqueueAllWithin([action], write);
       return;
     }
-    await saveOrder();
+    await write();
     await queue.enqueue(action);
   }
 

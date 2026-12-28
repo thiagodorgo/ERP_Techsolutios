@@ -2,6 +2,9 @@ import 'dart:convert';
 
 import 'package:erp_techsolutions_mobile/core/bootstrap/bootstrap_repository.dart';
 import 'package:erp_techsolutions_mobile/core/bootstrap/bootstrap_session.dart';
+import 'package:erp_techsolutions_mobile/core/local_db/app_database.dart';
+import 'package:erp_techsolutions_mobile/core/local_db/drift_sync_action_store.dart';
+import 'package:erp_techsolutions_mobile/core/local_db/drift_work_order_local_store.dart';
 import 'package:erp_techsolutions_mobile/core/network/api_contracts.dart';
 import 'package:erp_techsolutions_mobile/core/network/api_error.dart';
 import 'package:erp_techsolutions_mobile/core/permissions/permission_resolver.dart';
@@ -18,6 +21,7 @@ import 'package:erp_techsolutions_mobile/features/work_orders/data/work_order_lo
 import 'package:erp_techsolutions_mobile/features/work_orders/data/work_order_repository.dart';
 import 'package:erp_techsolutions_mobile/features/work_orders/domain/work_order_models.dart';
 import 'package:erp_techsolutions_mobile/features/work_orders/ui/work_order_execute_screen.dart';
+import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -285,6 +289,37 @@ WorkOrderRepository _os(
   localStore: aparelho,
 );
 
+/// O aparelho que não consegue gravar a anotação da OS na primeira vez.
+class _NotaFalhaMemoria extends InMemoryWorkOrderLocalStore {
+  _NotaFalhaMemoria() : super([_towOrder()]);
+
+  bool falhar = true;
+
+  @override
+  Future<void> saveTimelineEvent(WorkOrderTimelineEvent event) async {
+    if (falhar) {
+      falhar = false;
+      throw StateError('disco cheio');
+    }
+    await super.saveTimelineEvent(event);
+  }
+}
+
+class _NotaFalhaDrift extends DriftWorkOrderLocalStore {
+  _NotaFalhaDrift(super.db);
+
+  bool falhar = false;
+
+  @override
+  Future<void> saveTimelineEvent(WorkOrderTimelineEvent event) async {
+    if (falhar) {
+      falhar = false;
+      throw StateError('disco cheio');
+    }
+    await super.saveTimelineEvent(event);
+  }
+}
+
 Future<List<SyncAction>> _chegadas(SyncQueueRepository fila) async => [
   for (final a in await fila.actionsForTenant(_tenant))
     if (a.type == 'work_order.yard_arrival') a,
@@ -485,5 +520,46 @@ void main() {
     expect(servidor.acoes.map((a) => a['client_action_id']).toSet(), {
       (await _chegadas(fila)).single.clientActionId,
     });
+  });
+
+  test('CH7 — se a anotação não grava, a pessoa vê a falha e nada fica para '
+      'enviar; o novo toque registra uma chegada só', () async {
+    final fila = PersistentSyncQueueRepository(InMemorySyncActionStore());
+    final repo = _os(fila, _NotaFalhaMemoria());
+    await repo.load();
+
+    await expectLater(repo.registerYardArrival(_wo), throwsStateError);
+    expect(await _chegadas(fila), isEmpty);
+    expect(await repo.yardArrival(_wo), isNull);
+
+    await repo.registerYardArrival(_wo);
+    expect(await _chegadas(fila), hasLength(1));
+  });
+
+  test('CH8 — no banco do aparelho, anotação e chegada entram juntas ou '
+      'nenhuma das duas', () async {
+    final db = AppDatabase(NativeDatabase.memory());
+    addTearDown(db.close);
+    final fila = PersistentSyncQueueRepository(DriftSyncActionStore(db));
+    final aparelho = _NotaFalhaDrift(db);
+    await aparelho.saveWorkOrder(_towOrder());
+    final repo = WorkOrderRepository(
+      session: _session,
+      syncQueue: fila,
+      actionFactory: SyncActionFactory(),
+      localStore: aparelho,
+      allowSeedOrders: false,
+      creationDatabase: db,
+    );
+    await repo.load();
+    aparelho.falhar = true;
+
+    await expectLater(repo.registerYardArrival(_wo), throwsStateError);
+    expect(await _chegadas(fila), isEmpty);
+    expect(await aparelho.loadTimeline(_wo), isEmpty);
+
+    await repo.registerYardArrival(_wo);
+    expect(await _chegadas(fila), hasLength(1));
+    expect(await aparelho.loadTimeline(_wo), hasLength(1));
   });
 }
