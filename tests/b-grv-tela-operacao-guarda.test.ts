@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { join, relative } from "node:path";
-import test from "node:test";
+import test, { before } from "node:test";
+import { instalarRegistroDeCaminhos, percorrerApp } from "./helpers/route-walk.js";
 import ts from "typescript";
-import { SCREEN_ACCESS_CATALOG, SCREEN_EMBEDDED_OPERATIONS, screensForOperation } from "../src/modules/navigation/screen-access.registry.js";
+import { SCREEN_ACCESS_CATALOG, screensForOperation } from "../src/modules/navigation/screen-access.registry.js";
 import { collectWebCallsForEntries } from "./helpers/web-calls.js";
 import { screenOperationPairErrors } from "./helpers/screen-operation-pairs.js";
 
@@ -58,24 +59,31 @@ test("rota real do dossiê identifica componente e tela do catálogo", () => {
   assert.ok(route?.components.includes("ProcessoDossiePage"));
   assert.equal(catalogRouteEntries(files["frontend/src/App.tsx"]).find((entry) => entry.routePath === route.path)?.screenId, "patios.processDetail");
 });
+let serverRoutes: readonly { method: string; path: string }[] = [];
+instalarRegistroDeCaminhos();
+before(async () => {
+  process.env.CORE_SAAS_PERSISTENCE = "memory";
+  process.env.LOG_LEVEL = "silent";
+  const [{ createApp }, { CoreSaasRegistry }, { MemoryCoreSaasAdapter }, { InMemoryCoreSaasStore }] = await Promise.all([
+    import("../src/app.js"),
+    import("../src/modules/core-saas/services/core-saas.service.js"),
+    import("../src/modules/core-saas/services/memory-core-saas.adapter.js"),
+    import("../src/modules/core-saas/store/core-saas.store.js"),
+  ]);
+  const percurso = percorrerApp(createApp(new MemoryCoreSaasAdapter(new CoreSaasRegistry(new InMemoryCoreSaasStore()))));
+  assert.deepEqual(percurso.semCaminho, []);
+  serverRoutes = percurso.rotas;
+});
 function resolveCatalogTemplate(method: string, path: string): string | undefined {
   const shape = (value: string) => value.split("/").map((segment) => segment.startsWith(":") ? ":p" : segment).join("/");
-  const endpoints = SCREEN_ACCESS_CATALOG.flatMap((screen) => [
-    ...screen.relatedEndpoints, ...(SCREEN_EMBEDDED_OPERATIONS[screen.id] ?? []),
-  ]);
-  const matches = new Set(endpoints.flatMap((endpoint) => {
-    const space = endpoint.indexOf(" ");
-    const verb = endpoint.slice(0, space);
-    const template = endpoint.slice(space + 1);
-    return verb === method && shape(template) === shape(path) ? [template] : [];
-  }));
+  const matches = new Set(serverRoutes.filter((route) => route.method === method && shape(route.path) === shape(path)).map((route) => route.path));
   if (matches.size > 1) throw new Error(`Moldes ambíguos: ${method} ${path}: ${[...matches].join(", ")}`);
   return [...matches][0];
 }
 
-test("resolve o molde literal e mantém operação sem vínculo livre", () => {
+test("resolve o molde literal no registro montado do servidor", () => {
   assert.equal(resolveCatalogTemplate("GET", "/api/v1/impound-processes/:p/inspection"), "/api/v1/impound-processes/:processId/inspection");
-  assert.equal(resolveCatalogTemplate("GET", "/api/v1/health/ready"), undefined);
+  assert.equal(resolveCatalogTemplate("GET", "/api/v1/rota-inexistente-para-controle"), undefined);
 });
 test("M-05: chamada real de vistoria acusa retirada do vínculo do dossiê", () => {
   const entries = catalogRouteEntries(files["frontend/src/App.tsx"]).filter((entry) => ["patios.processDetail", "platform.health"].includes(entry.screenId));
@@ -92,3 +100,4 @@ test("M-05: chamada real de vistoria acusa retirada do vínculo do dossiê", () 
     `Ligação de tela ausente: ${call.screenId} · ${call.method} ${call.routeTemplate} · ${call.sourceFile}`,
   ]);
 });
+
