@@ -92,6 +92,8 @@ export type ExitDocumentPrintList = {
   readonly nextBefore: string | null;
 };
 
+export type TransporterReadSource = "registry" | "authorized-transporters";
+
 export type ExitDocumentsApiContext = {
   readonly token?: string;
   readonly tenantId?: string;

@@ -23,6 +23,8 @@ export function ExitDocumentsPanel({ processId, context }: { readonly processId:
   const canIssue = permissions.includes("release:process");
   const canVersionTransport =
     canIssue && permissions.includes("impound:read") && permissions.includes("screen:patios:termos:imprimir");
+  const transporterReadSource = permissions.includes("parties:read") ? "registry"
+    : permissions.includes("parties:screen_authorized_transporters") ? "authorized-transporters" : undefined;
   const [open, setOpen] = useState(false);
   const [printing, setPrinting] = useState<ExitDocumentType | null>(null);
   const [openPrintId, setOpenPrintId] = useState<string | null>(null);
@@ -142,10 +144,11 @@ export function ExitDocumentsPanel({ processId, context }: { readonly processId:
 
       {printing && canIssue ? (
         <ExitDocumentPrint
-          key={`${printing}:${printing === "TRANSPORT_AUTHORIZATION" && canVersionTransport}`}
+          key={printing === "TRANSPORT_AUTHORIZATION" ? `${printing}:${canVersionTransport}:${transporterReadSource}` : printing}
           processId={processId}
           documentType={printing}
           canVersionTransport={canVersionTransport}
+          transporterReadSource={transporterReadSource}
           context={context}
           onClose={() => setPrinting(null)}
           onPrinted={() => reload()}
