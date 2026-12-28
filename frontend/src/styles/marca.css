@@ -5,7 +5,7 @@
 
 .ps-login {
   display: grid;
-  grid-template-columns: minmax(0, 1.02fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   min-height: 100vh;
   background: var(--ps-grafite);
   color: var(--ps-texto);
@@ -18,14 +18,16 @@
   display: none !important;
 }
 
-/* ---------- o painel da marca ---------- */
+/* ---------- o painel da marca: logo, nome e frase centrados, como conjunto, na metade esquerda da página ---------- */
 .ps-login__marca {
   position: relative;
   display: flex;
   flex-direction: column;
+  align-items: center;
   justify-content: center;
   gap: 24px;
-  padding: 56px 52px 64px;
+  padding: 56px 52px;
+  text-align: center;
   background-color: var(--ps-grafite-fundo);
   background-image: var(--ps-painel);
   color: var(--ps-painel-texto);
@@ -81,6 +83,7 @@
   margin: 10px 0 0;
   font-size: 15px;
   line-height: 1.6;
+  text-wrap: balance;
 }
 
 .ps-login__filete {
@@ -364,7 +367,9 @@
   .ps-login__marca {
     padding: 26px 22px 32px;
     gap: 14px;
+    align-items: flex-start;
     justify-content: flex-start;
+    text-align: left;
   }
 
   .ps-login__logo {
