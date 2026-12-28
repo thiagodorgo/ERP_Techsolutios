@@ -1,7 +1,7 @@
 {
   "geradoPor": "scripts/padrao-telas-census.mjs",
   "versao": 2,
-  "arquivosTotal": 1275,
+  "arquivosTotal": 1276,
   "cores": {
     "frontend/src/components/TablePage.tsx": {
       "#ecfdf5": 1,
@@ -1343,14 +1343,7 @@
       "#ffffff": 1
     },
     "frontend/src/modules/registry/branches/pages/FiliaisPage.tsx": {
-      "#771133": 1,
-      "#15803d": 1,
-      "#dcfce7": 1,
-      "#dc2626": 1,
-      "#fef2f2": 1,
-      "#b45309": 2,
-      "#fffbeb": 2,
-      "#2563eb": 1
+      "#771133": 1
     },
     "frontend/src/modules/registry/tags/components/TagFormModal.tsx": {
       "#e2e8f0": 1,
@@ -1358,10 +1351,6 @@
     },
     "frontend/src/modules/registry/tags/tags.adapter.ts": {
       "#3b82f6": 1
-    },
-    "frontend/src/modules/registry/teams/pages/EquipesPage.tsx": {
-      "#b45309": 1,
-      "#fffbeb": 1
     },
     "frontend/src/modules/sessions/components/RevokeSessionDialog.tsx": {
       "#0f172a": 1

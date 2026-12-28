@@ -1,6 +1,6 @@
 {
   "geradoPor": "scripts/padrao-telas-census.mjs",
-  "rotasTotal": 111,
+  "rotasTotal": 112,
   "telas": {
     "/login": [
       "header-ausente",
@@ -107,40 +107,6 @@
       "vazio",
       "erro"
     ],
-    "/cadastros/pessoas": [
-      "sem-acesso",
-      "desatualizado",
-      "vazio",
-      "erro"
-    ],
-    "/cadastros/equipes": [
-      "header-ausente",
-      "header-proprio",
-      "sem-acesso",
-      "desatualizado",
-      "vazio",
-      "erro"
-    ],
-    "/cadastros/filiais": [
-      "header-ausente",
-      "header-proprio",
-      "sem-acesso",
-      "desatualizado",
-      "vazio",
-      "erro"
-    ],
-    "/cadastros/financeiras": [
-      "sem-acesso",
-      "desatualizado",
-      "vazio",
-      "erro"
-    ],
-    "/cadastros/tipos-veiculo": [
-      "sem-acesso",
-      "desatualizado",
-      "vazio",
-      "erro"
-    ],
     "/patios/patios": [
       "sem-acesso",
       "desatualizado",
@@ -151,6 +117,14 @@
     "/patios/processos": [
       "acoes-na-linha",
       "erro"
+    ],
+    "/patios/processos/qr/:code": [
+      "header-ausente",
+      "sem-acesso",
+      "desatualizado",
+      "vazio",
+      "erro",
+      "carregando"
     ],
     "/patios/liberacoes": [
       "header-ausente",
