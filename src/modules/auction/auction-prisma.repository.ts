@@ -10,6 +10,7 @@ import type { AuctionEventChangeRecord, AuctionEventFields, AuctionEventListQuer
 import { setIdentityRlsContext, setTenantRlsContext, withTenantRls } from "../../database/rls.js";
 import { deriveBusinessDate } from "../../config/business-time.js";
 import { PrismaChargeRepository } from "../charging/charge-prisma.repository.js";
+import { readLegacyRemovalStateTx } from "../release/release-legacy-billed-period.js";
 import { closeDailiesInReleaseTransaction } from "../charging/charge.accrual.service.js";
 import { assertSameRecordedAuctionDay, requireAuctionOn, type AuctionSaleCalendar } from "./auction-daily-stop.js";
 import { createLockedChargeReader } from "../charging/charge-locked-reader.js";
@@ -2478,15 +2479,18 @@ export async function createPrismaAuctionPorts(): Promise<{
     hasActiveRelease: (tenantId, processId) => releaseRepo.hasActiveRelease(tenantId, processId),
     inspectionComplete: createAuctionInspectionComplete(impoundRepo, new PrismaLegacyInspectionRepository(prisma)),
     removalPosted: async (tenantId, processId) => {
-      const rows = await withTenantRls(prisma, tenantId, (tx) => tx.$queryRaw<Array<{ one: number }>>`
-        SELECT 1 AS one
-        FROM process_charges
-        WHERE tenant_id = ${tenantId}::uuid
-          AND process_id = ${processId}::uuid
-          AND kind = 'REMOVAL'
-        LIMIT 1
-      `);
-      return rows.length > 0;
+      return withTenantRls(prisma, tenantId, async (tx) => {
+        const rows = await tx.$queryRaw<Array<{ one: number }>>`
+          SELECT 1 AS one
+          FROM process_charges
+          WHERE tenant_id = ${tenantId}::uuid
+            AND process_id = ${processId}::uuid
+            AND kind = 'REMOVAL'
+          LIMIT 1
+        `;
+        if (rows.length > 0) return true;
+        return await readLegacyRemovalStateTx(tx, tenantId, processId) === "settled_in_legacy";
+      });
     },
   };
 }
