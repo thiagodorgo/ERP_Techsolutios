@@ -173,6 +173,51 @@ if (!connectionString) {
     seed.outraOrg = await pessoa(orgB.id, "outraorg", "tenant_admin");
   });
 
+  test("F6 moto e reboque: lista, revisão e conclusão concordam entre memória e Prisma", async () => {
+    const [{ RlsPrismaImpoundRepository }, { InMemoryImpoundRepository }, { getMemoryVehicleTypeRepositoryForTests }, { buildYardPhotoRequirements, resolveRequiredPhotoSets }, { buildInspectionReviewRow }] = await Promise.all([
+      import("../src/modules/impound/impound-prisma.repository.js"),
+      import("../src/modules/impound/impound.repository.js"),
+      import("../src/modules/vehicle-types/vehicle-types.service.js"),
+      import("../src/modules/impound/impound.intake.js"),
+      import("../src/modules/impound/impound.inspection-review.js"),
+    ]);
+    const repo = new RlsPrismaImpoundRepository(runtime);
+    for (const [category, name, kind, excluded] of [["MOTORCYCLE", "Motocicleta F6", "MOTORCYCLE", "ROOF"], ["TRUCK", "Reboque F6", "TRAILER", "ENGINE"]] as const) {
+      const id = await prontoParaConcluir();
+      const type = await admin.vehicleType.create({ data: { tenant_id: seed.orgA, name, category } });
+      const [profile] = await admin.$queryRaw`INSERT INTO jurisdiction_profiles (tenant_id, name, scope, required_photo_sets) VALUES (${seed.orgA}::uuid, ${name}, 'PUBLIC_AGREEMENT', ${JSON.stringify(["FRONT", "REAR", excluded])}::jsonb) RETURNING id::text AS id` as Array<{ id: string }>;
+      await admin.impoundProcess.update({ where: { id }, data: { vehicle_type_id: type.id, profile_id: profile!.id } });
+      const response = await ler(id, seed.um);
+      assert.equal(response.status, 200, JSON.stringify(response.body));
+      const published = buildYardPhotoRequirements(["FRONT", "REAR", excluded], kind).filter((item) => item.required).map((item) => item.position);
+      assert.deepEqual((response.body as Json).requiredSets, published);
+      assert.deepEqual(published, ["FRONT", "REAR"]);
+      const rejected = await concluir(id, seed.um);
+      assert.equal(rejected.status, 409, JSON.stringify(rejected.body));
+      assert.match(JSON.stringify(rejected.body), /photo_set_missing:REAR/);
+      const process = (await repo.findProcessById(seed.orgA, id))!;
+      const state = (await repo.getIntakeState(seed.orgA, id))!;
+      const [facts] = await repo.listInspectionReviewFacts(seed.orgA, [process]);
+      assert.deepEqual(buildInspectionReviewRow(process, facts).entryPhotos.missingSets, ["REAR"]);
+
+      // A mesma ficha e as mesmas fotos, carregadas no repositório de memória.
+      const memory = new InMemoryImpoundRepository();
+      const internals = memory as any;
+      internals.processes.set(id, process);
+      internals.inspections.set(id, state.inspection);
+      internals.photos.push(...(await repo.listInspectionPhotos(seed.orgA, state.inspection!.id)).map((photo) => ({ ...photo, tenantId: seed.orgA, inspectionId: state.inspection!.id, processId: id })));
+      memory.setProfileRequiredSetsForTests(seed.orgA, profile!.id, ["FRONT", "REAR", excluded]);
+      (getMemoryVehicleTypeRepositoryForTests() as any).vehicleTypes.set(type.id, { id: type.id, tenantId: seed.orgA, name, category, isActive: true, createdAt: new Date(), updatedAt: new Date() });
+      const memoryState = (await memory.getIntakeState(seed.orgA, id))!;
+      assert.deepEqual(resolveRequiredPhotoSets(memoryState.profileRequiredSets, memoryState.vehicleInspectionType), resolveRequiredPhotoSets(state.profileRequiredSets, state.vehicleInspectionType));
+      assert.deepEqual(memoryState.storedSets, state.storedSets);
+
+      await repo.addInspectionPhoto({ tenantId: seed.orgA, processId: id, inspectionId: state.inspection!.id, stage: "ENTRY", position: "REAR", fileUrl: "local://sintetico", fileName: "traseira.jpg", contentType: "image/jpeg", sizeBytes: 10, storageProvider: "local", storageKey: `sintetico/${randomUUID()}`, actorId: seed.um["x-user-id"]!, occurredAt: new Date() });
+      const completed = await concluir(id, seed.um);
+      assert.equal(completed.status, 200, JSON.stringify(completed.body));
+    }
+  });
+
   test("T-REC-02 conclusão concorrente, dado apagado no meio, revisão velha e recorte de pátio", async (t) => {
     await t.test("duas pessoas concluem ao mesmo tempo: a segunda espera, recebe 200 e nada muda", async () => {
       const id = await prontoParaConcluir();

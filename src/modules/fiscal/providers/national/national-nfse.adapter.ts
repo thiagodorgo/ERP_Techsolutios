@@ -5,6 +5,7 @@ import {
   assertValidAccessKey,
 } from "./national-nfse.contract.js";
 import type { NationalNfseHttpClient, NationalNfseHttpResult } from "./national-nfse.http-client.js";
+import { decodeNationalNfseQuery, type NationalQueryIssuer } from "./national-nfse.query-envelope.js";
 
 export type PreparedNationalDps = {
   readonly dpsId: string;
@@ -17,6 +18,10 @@ type Confirmation = {
   readonly number: string;
   readonly xml: string;
 };
+
+export type NationalNfseQueryResult =
+  | Confirmation
+  | { readonly kind: "unknown"; readonly code: typeof NATIONAL_ERROR_CODE_UNKNOWN };
 
 export type NationalNfseIssueResult =
   | Confirmation
@@ -37,7 +42,8 @@ const REJECTED = Object.freeze({ kind: "rejected", code: NATIONAL_ERROR_CODE_REJ
 
 export class NationalNfseAdapter {
   constructor(
-    private readonly client: Pick<NationalNfseHttpClient, "issue">,
+    private readonly client: Pick<NationalNfseHttpClient, "issue"> &
+      Partial<Pick<NationalNfseHttpClient, "lookupByAccessKey">>,
     private readonly envelope: NationalNfseIssueEnvelope,
   ) {}
 
@@ -60,6 +66,21 @@ export class NationalNfseAdapter {
       return this.envelope.verifyConfirmation(dps, confirmation) === true ? confirmation : UNKNOWN;
     } catch {
       // A emissão pode ter ocorrido. O chamador deve reconciliar a DPS antes de qualquer reenvio.
+      return UNKNOWN;
+    }
+  }
+
+  /** Recupera o documento fiscal. O estado de cancelamento é conciliado pela consulta de eventos. */
+  async query(accessKey: string, originalIssuer: NationalQueryIssuer): Promise<NationalNfseQueryResult> {
+    try {
+      assertValidAccessKey(accessKey);
+      const response = await this.client.lookupByAccessKey?.(accessKey);
+      if (response?.kind !== "response" || response.status !== 200) return UNKNOWN;
+
+      const confirmation = decodeNationalNfseQuery(response.body, originalIssuer);
+      if (!confirmation || confirmation.accessKey !== accessKey) return UNKNOWN;
+      return confirmation;
+    } catch {
       return UNKNOWN;
     }
   }

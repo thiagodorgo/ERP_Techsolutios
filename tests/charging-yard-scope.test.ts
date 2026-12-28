@@ -150,6 +150,7 @@ const SERVICE_CASES: ReadonlyArray<readonly [string, string, string, (w: ReturnT
   ],
   ["12", "getSettlementReceiptLogo", "settlement_not_found", (w) => w.service.getSettlementReceiptLogo(ACTOR, PROCESS_ID, OTHER_ID)],
   ["13", "listSettlementReceipts", "process_not_found", (w) => w.service.listSettlementReceipts(ACTOR, PROCESS_ID)],
+  ["18", "listSettlementReversalSpots", "settlement_not_found", (w) => w.service.listSettlementReversalSpots(ACTOR, PROCESS_ID, OTHER_ID)],
   ["08", "ChargeCommentsService.list", "process_not_found", (w) => w.comments.list(ACTOR, PROCESS_ID)],
   ["09", "ChargeCommentsService.create", "process_not_found", (w) => w.comments.create(ACTOR, PROCESS_ID, { body: "Observação" })],
   ["10", "getEntryComposition", "process_not_found", (w) => w.service.getEntryComposition(ACTOR, PROCESS_ID)],
@@ -218,12 +219,13 @@ test("T-R-GUARD todo método de ator da cobrança passa pelo portão", () => {
       "getStatement",
       "list",
       "listSettlementReceipts",
+      "listSettlementReversalSpots",
       "registerEntryComposition",
       "reverseSettlement",
       "settle",
       "submitManual",
     ],
-    "os 15 métodos de ator da ChargeService (método novo de ator entra na catraca; B-LEG-M03-04b: o logo do recibo; 04d: a lista de recibos; B-FECHA-BALCAO-QUITACAO-TELA: a prévia da quitação; B-GRV-COBRANCA-MANUAL-REENVIO: o envio que não duplica; B-LEG-M03-08a: o estorno e o recibo com a marca dele)",
+    "os métodos de ator da ChargeService, incluindo a leitura de vagas para o estorno",
   );
   assert.deepEqual(comments.map((method) => method.name).sort(), ["create", "list"], "os 2 métodos de ator da ChargeCommentsService");
   const withoutGate = [...service, ...comments].filter((method) => occurrences(method.body, "assertProcessInScope(") !== 1);
@@ -274,6 +276,7 @@ const EXPECTED_ROUTE_GATES = [
   'GET /impound-processes/:processId/settlement-receipt/:id "impound:read" M03_SCREEN_PERMISSIONS.financialReceipt',
   // B-LEG-M03-08a — o estorno da quitação: a chave do estorno e a tela da quitação, nenhuma chave nova.
   "POST /impound-processes/:processId/settlement-receipt/:id/reverse M03_POWER_PERMISSIONS.reverseSettlement M03_SCREEN_PERMISSIONS.settlement",
+  "GET /impound-processes/:processId/settlement-receipt/:id/reverse/spots M03_POWER_PERMISSIONS.reverseSettlement M03_SCREEN_PERMISSIONS.settlement",
   // B-LEG-M03-04b (F2b) — o logo congelado do recibo: os mesmos dois portões da leitura do recibo, nenhuma chave nova.
   'GET /impound-processes/:processId/settlement-receipt/:id/logo "impound:read" M03_SCREEN_PERMISSIONS.financialReceipt',
 ];

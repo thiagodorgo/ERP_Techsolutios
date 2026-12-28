@@ -280,7 +280,8 @@
       "tela": "frontend/src/modules/patios/yards/components/YardFormModal.tsx",
       "teste": "tests/b-cadsem-patio-criterio.test.ts",
       "rotas": [
-        "POST /api/v1/yards"
+        "POST /api/v1/yards",
+        "POST /api/v1/legacy-import/holds/:issueId/complete"
       ],
       "falta": {
         "bloco": "F3",
@@ -1389,6 +1390,19 @@
     }
   },
   "internos": {
+    "fiscalCteTransportConfirmation": {
+      "classe": "INTERNO",
+      "exige": ["processId", "confirmedByUserId", "confirmedAt", "origin", "destination"],
+      "conferidoEm": {
+        "arquivo": "src/modules/fiscal/cte-transport-route.ts",
+        "funcao": "confirmCteTransportRoute"
+      },
+      "tela": null,
+      "teste": "tests/b-leg-m07-03-cte-route-source-db.test.ts",
+      "rotas": [],
+      "falta": null,
+      "motivo": "Guarda cada versão do trajeto confirmado por uma pessoa em um processo existente; cidade, UF e código do município dos dois extremos são conferidos antes de gravar."
+    },
     "receptionDocumentConfirmation": {
       "classe": "INTERNO",
       "exige": ["processId", "paper", "version"],
@@ -2533,6 +2547,21 @@
       ],
       "falta": null,
       "motivo": "movimento de dinheiro do caixa aberto, não cadastro: o servidor já recusa saída sem tipo, valor, destino, comprovante da despesa ou responsável da retirada, e as outras quatro rotas agem sobre a saída que já existe"
+    },
+    "financialSettlementBatchPreview": {
+      "classe": "INTERNO",
+      "exige": [],
+      "conferidoEm": {
+        "arquivo": "src/modules/financial-entries/financial-settlement-batch.service.ts",
+        "funcao": "previewBatch"
+      },
+      "tela": null,
+      "teste": "tests/b-j4-baixa-agrupada-caixa.test.ts",
+      "rotas": [
+        "POST /api/v1/financial-title-settlement-batches/preview"
+      ],
+      "falta": null,
+      "motivo": "simula a baixa dos títulos no pátio e valida as partes sob o mesmo critério do lote sem gravar lançamento, cheque ou cadastro"
     },
     "cashInRequest": {
       "classe": "INTERNO",

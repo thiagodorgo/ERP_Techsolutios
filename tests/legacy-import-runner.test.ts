@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import { m08Input } from "./helpers/legacy-m08-input.js";
+import type { LegacyM01LinkPlan } from "../src/modules/legacy-import/legacy-import.types.js";
 
 import type { HistoricalRecord, LegacyImportBatch, LegacyRecordMap } from "@prisma/client";
 
@@ -54,7 +56,7 @@ test("B-LEG-M14-05 C1 guarda: lote que omite tabelas do manifesto não fecha", a
   assert.equal(repository.commits.length, 0);
 });
 
-test("F10a: retomada mantém a identidade do pátio e o checkpoint", async () => {
+test("F10a: retomada recusa trocar o pátio ou reaproveitar checkpoint sem seleção comprovada", async () => {
   const repository = new MemoryRepository();
   const runner = new LegacyImportBatchRunner(repository);
   const input = syntheticInput();
@@ -89,9 +91,9 @@ test("F10a: retomada mantém a identidade do pátio e o checkpoint", async () =>
   assert.equal(repository.commits.length, 0);
   assert.strictEqual(repository.batch, original);
 
-  const replay = await resumeForYard("7");
-  assert.deepEqual(replay.checkpoint, checkpoint);
-  assert.equal(replay.target_yard_legacy_id, "7");
+  await assert.rejects(resumeForYard("7"), { message: "legacy_import_checkpoint_identity_mismatch:tables" });
+  assert.strictEqual(repository.batch, original);
+  assert.equal(leaseAcquisitions, 0);
   assert.equal(repository.commits.length, 0);
 
   const oldBatch = await repository.createBatch(tenantId, input);
@@ -256,14 +258,14 @@ test("M14-PROJ-M01 T-06: somente patios é exigido antes do lote e M01 roda ante
     Object.assign(env, { LEGACY_M14_CUTOVER_DATE: undefined });
     const noCutover = new MemoryRepository();
     await assert.rejects(
-      new LegacyImportBatchRunner(noCutover, fromConfig).run({ ...syntheticInput(), m01Projection: emptyM01Projection() }),
+      new LegacyImportBatchRunner(noCutover, fromConfig).run({ ...syntheticM01Input(), m01Projection: emptyM01Projection() }, actor(["tenant_admin"], ["legacy_import:run"])),
       /legacy_m14_cutover_date_missing/,
     );
     assert.equal(noCutover.batch, undefined, "corte ausente recusa antes de criar lote");
 
     const noReader = new MemoryRepository();
     await assert.rejects(
-      new LegacyImportBatchRunner(noReader).run({ ...syntheticInput(), m01Projection: emptyM01Projection() }),
+      new LegacyImportBatchRunner(noReader).run({ ...syntheticM01Input(), m01Projection: emptyM01Projection() }, actor(["tenant_admin"], ["legacy_import:run"])),
       /legacy_m14_cutover_date_missing/,
     );
     assert.equal(noReader.batch, undefined, "runner sem leitor da configuração recusa antes de criar lote");
@@ -272,7 +274,7 @@ test("M14-PROJ-M01 T-06: somente patios é exigido antes do lote e M01 roda ante
     const missing = new MemoryRepository();
     missing.modules = [];
     await assert.rejects(
-      new LegacyImportBatchRunner(missing, fromConfig).run({ ...syntheticInput(), m01Projection: emptyM01Projection() }),
+      new LegacyImportBatchRunner(missing, fromConfig).run({ ...syntheticM01Input(), m01Projection: emptyM01Projection() }, actor(["tenant_admin"], ["legacy_import:run"])),
       /legacy_import_modules_missing:patios/,
     );
     assert.equal(missing.batch, undefined, "módulo faltante recusa antes de criar lote");
@@ -280,10 +282,10 @@ test("M14-PROJ-M01 T-06: somente patios é exigido antes do lote e M01 roda ante
     const repository = new MemoryRepository();
     repository.modules = ["patios"];
     await new LegacyImportBatchRunner(repository, fromConfig).run({
-      ...syntheticInput(),
+      ...syntheticM01Input(),
       m01Projection: emptyM01Projection(),
       m02Projection: { snapshotDate: "2026-11-18", tables: [] },
-    });
+    }, actor(["tenant_admin"], ["legacy_import:run"]));
     assert.deepEqual(repository.projectionOrder, ["m01", "m02"]);
     assert.deepEqual(repository.modules, ["patios"], "runner não liga Frota nem Telemetria");
     assert.equal(repository.m01CutoverDate, "2026-11-18", "a data que chega ao projetor é a da configuração");
@@ -449,6 +451,10 @@ function actor(roles: string[], permissions: string[]) {
   return { tenantId, userId: randomUUID(), roles, permissions } as never;
 }
 
+function syntheticM01Input() {
+  return { ...syntheticInput(), sourceSystem: "patio_legacy", m08People: m08Input() };
+}
+
 function emptyM01Projection() {
   return {
     statusMap: new Map(),
@@ -510,7 +516,20 @@ class MemoryRepository implements LegacyImportRepository {
     };
   }
   async readTenantModules(): Promise<readonly string[]> { return [...this.modules]; }
-  async projectM01Processes(_tenantId: string, input: ProjectLegacyM01ProcessesInput) {
+  async projectM08People() {
+    return {
+      rowsRead: 0, archived: 0, held: 0, structureOnly: 0, partiesCreated: 0, partiesReused: 0, documents: 0, contacts: 0,
+      kinds: 0, roles: 0, bankAccountHolds: 0, autoMerges: 0, suggestions: 0, byOrganization: {},
+      awaitingOwnerDecision: 0, deletedInSource: {}, reconciliation: { rowsRead: 0, accounted: 0, closed: true },
+    };
+  }
+  async linkM08ProcessRoles() {
+    return { linked: 0, countedByReason: {} };
+  }
+  async projectM01Processes(
+    _tenantId: string, input: ProjectLegacyM01ProcessesInput, _lease: unknown, onLinkPlan?: (plan: LegacyM01LinkPlan) => void,
+  ) {
+    onLinkPlan?.({ steps: [], holds: new Map() });
     this.projectionOrder.push("m01");
     this.m01CutoverDate = input.cutoverDate;
     return {
@@ -686,7 +705,17 @@ test("M14 reserves a shared physical row for the M03 page and resumes from its c
     } };
     return repository.batch = { ...batch, checkpoint, rows_read: batch.rows_read + 1n, rows_written: batch.rows_written + 1n };
   };
-  const runner = new LegacyImportBatchRunner(Object.assign(repository, { projectM03Archive }));
+  const projectM03Work: NonNullable<LegacyImportRepository["projectM03Work"]> = async (_tenantId, input) => {
+    const batch = repository.batch!;
+    assert.equal(input.expected, null);
+    assert.equal(input.row.record.sourceKey, "10");
+    assert.equal(input.complete, true);
+    const checkpoint = { ...batch.checkpoint as object, m03Work: {
+      identity: input.identity, lastKey: input.row.record.sourceKey, created: 0, reused: 0, held: 1, complete: true,
+    } };
+    return repository.batch = { ...batch, checkpoint };
+  };
+  const runner = new LegacyImportBatchRunner(Object.assign(repository, { projectM03Archive, projectM03Work }));
   const input = {
     ...raw, tables, manifest: syntheticManifest(tables),
     m03Projection: { inventory, manifest, rows: { itens_planilha: [{ it_id: "10", it_descricao: "Item sintético", it_apagado: "N" }] } },

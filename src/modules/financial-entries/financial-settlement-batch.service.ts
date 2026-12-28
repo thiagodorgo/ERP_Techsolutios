@@ -14,15 +14,18 @@ import {
   type FinancialEntryClassificationResolver,
 } from "./financial-entry.service.js";
 import { FINANCIAL_ENTRY_PAYMENT_METHODS } from "./financial-entry.types.js";
-import { parseOccurredAt } from "./financial-entry.validators.js";
+import { parseLimit, parseOccurredAt, parseOffset, parseOptionalFilterDate } from "./financial-entry.validators.js";
 import { runLedgerWrite } from "./ledger-conflict-retry.js";
-import type { FinancialSettlementBatchUow, StoredSettlementBatch } from "./financial-settlement-batch.repository.js";
+import type { FinancialSettlementBatchUow, SettlementBatchTransaction, StoredSettlementBatch } from "./financial-settlement-batch.repository.js";
 import {
   FinancialSettlementBatchError,
   clientActionCollisionError,
   type CreateSettlementBatchInput,
   type SettlementBatchActor,
   type SettlementBatchPart,
+  type SettlementBatchAccountOption,
+  type SettlementBatchListQuery,
+  type SettlementBatchPreview,
   type SettlementBatchResult,
   type SettlementBatchTitle,
 } from "./financial-settlement-batch.types.js";
@@ -41,6 +44,30 @@ export class FinancialSettlementBatchService {
   ) {}
 
   async settleBatch(actor: SettlementBatchActor, raw: Record<string, unknown>): Promise<SettlementBatchResult> {
+    return this.runBatch(actor, raw, "settle");
+  }
+
+  async previewBatch(actor: SettlementBatchActor, raw: Record<string, unknown>): Promise<SettlementBatchPreview> {
+    return this.runBatch(actor, raw, "preview");
+  }
+
+  async listBatches(actor: SettlementBatchActor, raw: Record<string, unknown>) {
+    const query = parseSettlementBatchList(raw);
+    const result = await this.uow.run(actor.tenantId, (ctx) => ctx.listBatches(actor, query));
+    if (!result) throw batchNotFoundError();
+    return result;
+  }
+
+  async getBatch(actor: SettlementBatchActor, rawId: string) {
+    const id = uuid(rawId, "settlement_batch_id");
+    const result = await this.uow.run(actor.tenantId, (ctx) => ctx.getBatch(actor, id));
+    if (!result) throw batchNotFoundError();
+    return result;
+  }
+
+  private runBatch(actor: SettlementBatchActor, raw: Record<string, unknown>, mode: "settle"): Promise<SettlementBatchResult>;
+  private runBatch(actor: SettlementBatchActor, raw: Record<string, unknown>, mode: "preview"): Promise<SettlementBatchPreview>;
+  private async runBatch(actor: SettlementBatchActor, raw: Record<string, unknown>, mode: "settle" | "preview") {
     const input = parseSettlementBatchInput(raw);
     assertChequeRules(input);
     const parts = input.titles.flatMap((title) => title.parts);
@@ -50,6 +77,13 @@ export class FinancialSettlementBatchService {
       const { requestFingerprint: storedFingerprint, ...result } = stored;
       if (storedFingerprint !== requestFingerprint) throw clientActionCollisionError();
       return result;
+    };
+    const resolveReplay = async (ctx: SettlementBatchTransaction, stored: StoredSettlementBatch) => {
+      const result = sameOr409(stored);
+      if (mode === "settle") return result;
+      // A impressão igual garante que estas foram as partes aceitas no ato original.
+      const planned = input.titles.map((request) => calculateInstallment(request));
+      return makePreview(input, planned, await ctx.listAccounts(actor.tenantId, input.yardId, input.currency));
     };
     const competencia = deriveCompetencia(input.occurredAt);
     const titleIds = input.titles.map((title) => title.financialTitleId);
@@ -64,7 +98,7 @@ export class FinancialSettlementBatchService {
       if (!(await ctx.canAccessYard(actor.tenantId, actor.userId, input.yardId))) throw titleNotFound404();
       assertTitleDirection(actor, "read", input.direction === "in" ? "receivable" : "payable"); // lado do pedido no lote
       const replay = await ctx.findReplay(actor.tenantId, actor.userId, input.clientActionId);
-      if (replay) return sameOr409(replay);
+      if (replay) return resolveReplay(ctx, replay);
 
       await assertTitlePaymentPeriodInUnit(ctx.fin, competencia);
       const locked = new Map<string, FinancialTitle>();
@@ -75,9 +109,10 @@ export class FinancialSettlementBatchService {
       }
       // Dois envios iguais ao mesmo tempo: o segundo esperou nos títulos e agora encontra o lote do primeiro.
       const lateReplay = await ctx.findReplay(actor.tenantId, actor.userId, input.clientActionId);
-      if (lateReplay) return sameOr409(lateReplay);
+      if (lateReplay) return resolveReplay(ctx, lateReplay);
 
       for (const title of locked.values()) assertTitleDirection(actor, "read", title.direction); // lado do titulo no lote
+      const planned: ReturnType<typeof calculateInstallment>[] = [];
       const expectedDirection = input.direction === "in" ? "receivable" : "payable";
       for (const request of input.titles) {
         const title = locked.get(request.financialTitleId)!;
@@ -86,10 +121,7 @@ export class FinancialSettlementBatchService {
         }
         await assertTitleSettleableInUnit(ctx.fin, actor.tenantId, title);
         if (title.currency !== input.currency) throw batchError(422, "currency_mismatch", "All titles must use the batch currency.");
-        const openCents = toCents(title.amount) - toCents(title.paidAmount) - toCents(title.abatementAmount);
-        if (request.parts.reduce((sum, part) => sum + part.amountCents, 0) !== openCents) {
-          throw batchError(422, "settlement_amount_mismatch", "The parts must exactly cover the open balance.");
-        }
+        planned.push(calculateInstallment(request, title));
       }
       for (const accountId of allAccountIds) {
         if (!(await ctx.linkedYardIds(actor.tenantId, accountId)).includes(input.yardId)) throw accountNotLinkedToYardError();
@@ -97,6 +129,24 @@ export class FinancialSettlementBatchService {
 
       const cashSessions = await ctx.lockCashSessions(actor.tenantId, input.yardId, cashAccountIds, requiresOpenCashSession(input.direction));
       await ctx.reserveAccounts(actor.tenantId, input.currency, allAccountIds);
+
+      if (mode === "preview") {
+        const withdrawnBySession = new Map<string, number>();
+        for (const part of parts) {
+          // O ato confere o número no repositório do cheque no momento da gravação.
+          if (part.cheque && await ctx.chequeNumberInUse(actor.tenantId, part.accountId, part.cheque.chequeNumber)) {
+            throw chequeNumberExistsError();
+          }
+          const sessionId = input.direction === "out" && part.paymentMethod === "cash" ? cashSessions.get(part.accountId) : undefined;
+          if (sessionId !== undefined) {
+            // O ato soma as saídas já lançadas na mesma transação. A prévia carrega o acumulado em centavos.
+            const withdrawn = (withdrawnBySession.get(sessionId) ?? 0) + part.amountCents;
+            await ctx.fin.assertCashDrawerBalance(sessionId, withdrawn / 100);
+            withdrawnBySession.set(sessionId, withdrawn);
+          }
+        }
+        return makePreview(input, planned, await ctx.listAccounts(actor.tenantId, input.yardId, input.currency));
+      }
 
       const status = parts.some((part) => part.paymentMethod === "check") ? "pending_cheque" : "settled";
       const batch = await ctx.createBatch({
@@ -113,9 +163,9 @@ export class FinancialSettlementBatchService {
 
       const entryIds: string[] = [];
       const chequeIds: string[] = [];
-      for (const request of input.titles) {
-        const title = locked.get(request.financialTitleId)!;
-        for (const part of request.parts) {
+      for (const installment of planned) {
+        const title = locked.get(installment.financialTitleId)!;
+        for (const part of installment.parts) {
           if (part.cheque !== undefined) {
             // O cheque fica pendente: nem lançamento nem pagamento antes da compensação.
             const cheque = await ctx.fin.cheques.create({
@@ -174,6 +224,60 @@ export class FinancialSettlementBatchService {
   }
 }
 
+function calculateInstallment(request: SettlementBatchTitle, title?: FinancialTitle) {
+  const totalCents = request.parts.reduce((sum, part) => sum + part.amountCents, 0);
+  const openCents = title ? toCents(title.amount) - toCents(title.paidAmount) - toCents(title.abatementAmount) : totalCents;
+  if (totalCents !== openCents) {
+    throw batchError(422, "settlement_amount_mismatch", "The parts must exactly cover the open balance.");
+  }
+  const postedCents = request.parts.reduce((sum, part) => sum + (part.cheque ? 0 : part.amountCents), 0);
+  return { ...request, totalCents, remainingCents: openCents - postedCents };
+}
+
+function makePreview(
+  input: CreateSettlementBatchInput,
+  planned: readonly ReturnType<typeof calculateInstallment>[],
+  accounts: readonly SettlementBatchAccountOption[],
+): SettlementBatchPreview {
+  const totalsByPaymentMethod: SettlementBatchPreview["totalsByPaymentMethod"] = {};
+  for (const { parts } of planned) {
+    for (const part of parts) {
+      totalsByPaymentMethod[part.paymentMethod] = (totalsByPaymentMethod[part.paymentMethod] ?? 0) + part.amountCents;
+    }
+  }
+  for (const method of FINANCIAL_ENTRY_PAYMENT_METHODS) {
+    const cents = totalsByPaymentMethod[method];
+    if (cents !== undefined) totalsByPaymentMethod[method] = cents / 100;
+  }
+  return {
+    yardId: input.yardId,
+    currency: input.currency,
+    total: planned.reduce((sum, installment) => sum + installment.totalCents, 0) / 100,
+    totalsByPaymentMethod,
+    installmentCount: planned.length,
+    installments: planned.map(({ financialTitleId, remainingCents }) => ({ financialTitleId, remainingBalance: remainingCents / 100 })),
+    accounts,
+  };
+}
+
+function parseSettlementBatchList(raw: Record<string, unknown>): SettlementBatchListQuery {
+  const direction = raw.direction ?? raw.type;
+  if (direction !== undefined && direction !== "in" && direction !== "out") {
+    throw batchError(400, "invalid_direction", "direction must be in or out.");
+  }
+  return {
+    yardId: raw.yard_id === undefined ? undefined : uuid(raw.yard_id, "yard_id"),
+    direction,
+    from: parseOptionalFilterDate(raw.from),
+    to: parseOptionalFilterDate(raw.to),
+    limit: parseLimit(raw.limit),
+    offset: parseOffset(raw.offset),
+  };
+}
+
+function batchNotFoundError(): FinancialSettlementBatchError {
+  return batchError(404, "settlement_batch_not_found", "Settlement batch not found.");
+}
 function assertCanRegisterCheque(actor: SettlementBatchActor): void {
   if (!actor.permissions.includes(BATCH_CHEQUE_PERMISSION) || (actor.deniedPermissions ?? []).includes(BATCH_CHEQUE_PERMISSION)) {
     throw batchError(403, "cheque_create_forbidden", "Registering a cheque in the batch requires the cheque create permission.");

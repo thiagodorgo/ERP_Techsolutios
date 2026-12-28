@@ -19,6 +19,8 @@ export async function fakeStripe(t: TestContext, scenario: Scenario = "ok") {
   const history: { id: string; charge: string; metadata: Record<string, string | null> }[] = [];
   let refunded = 0;
   let applied = 0;
+  let disputed: boolean | undefined = false;
+  let disputeStatus: string | undefined;
   const server = createServer(async (request, response) => {
     requests.push(request.url!);
     if (request.headers.authorization !== "Bearer test-secret") {
@@ -28,11 +30,19 @@ export async function fakeStripe(t: TestContext, scenario: Scenario = "ok") {
     response.setHeader("content-type", "application/json");
     if (request.method === "GET" && request.url?.startsWith("/payment_intents/")) {
       response.end(JSON.stringify({
-        id: chargeId, currency: "brl", amount_received: received, latest_charge: { id: "ch_refund", amount_refunded: refunded },
+        id: chargeId, currency: "brl", amount_received: received,
+        latest_charge: { id: "ch_refund", amount_refunded: refunded, disputed },
       }));
       return;
     }
     const url = new URL(request.url!, "http://stripe.test");
+    if (request.method === "GET" && url.pathname === "/disputes" && url.searchParams.get("charge") === "ch_refund") {
+      response.end(JSON.stringify({
+        data: [{ id: "dp_refund", charge: "ch_refund", payment_intent: chargeId, currency: "brl", status: disputeStatus }],
+        has_more: false,
+      }));
+      return;
+    }
     if (request.method === "GET" && url.pathname === "/refunds") {
       if (scenario === "list-down" || url.searchParams.get("payment_intent") !== chargeId) {
         response.writeHead(503).end("{}");
@@ -119,5 +129,11 @@ export async function fakeStripe(t: TestContext, scenario: Scenario = "ok") {
     baseUrl: `http://127.0.0.1:${address.port}`,
   });
   const newAdapter = () => new StripePaymentAdapter(newClient(), async () => "test-secret");
-  return { newAdapter, requests, posts, forgetKeys: () => refunds.clear(), applied: () => applied, refunded: () => refunded };
+  return {
+    newAdapter, requests, posts, forgetKeys: () => refunds.clear(), applied: () => applied, refunded: () => refunded,
+    setDispute: (flag: boolean | undefined, status?: string) => {
+      disputed = flag;
+      disputeStatus = status;
+    },
+  };
 }

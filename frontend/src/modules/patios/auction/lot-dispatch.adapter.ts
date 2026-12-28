@@ -2,7 +2,7 @@ import type { AuctioneerOption, LotDispatch, LotDispatchActions, LotDispatchStat
 
 type RawRecord = Record<string, unknown>;
 
-const STATUSES: readonly LotDispatchStatus[] = ["PREPARING", "READY", "SENDING", "SENT", "CONFIRMED", "FAILED"];
+const STATUSES: readonly LotDispatchStatus[] = ["PREPARING", "READY", "SENDING", "SENT", "EXPIRED", "CONFIRMED", "FAILED"];
 
 const record = (value: unknown): RawRecord => (value && typeof value === "object" && !Array.isArray(value) ? (value as RawRecord) : {});
 const text = (value: unknown): string | null => (typeof value === "string" && value.trim() ? value.trim() : null);
@@ -55,7 +55,8 @@ export function lotDispatchActions(dispatches: readonly LotDispatch[]): LotDispa
     current,
     canPrepare: active === null,
     canSend: current?.status === "READY",
-    canResend: current?.status === "SENT" || current?.status === "CONFIRMED" || (current?.status === "FAILED" && !current.prepareError),
+    canResend: current?.status === "SENT" || current?.status === "EXPIRED" || current?.status === "CONFIRMED"
+      || (current?.status === "FAILED" && !current.prepareError),
   };
 }
 
@@ -76,6 +77,8 @@ export function lotDispatchStatusView(item: LotDispatch): { readonly label: stri
       return { label: "Envio em andamento", tone: "pending", note: "O e-mail está na fila. A situação só muda para Enviado quando o envio for aceito." };
     case "SENT":
       return { label: "Enviado", tone: "info", note: "O e-mail saiu. Falta o leiloeiro confirmar o recebimento pelo link." };
+    case "EXPIRED":
+      return { label: "Prazo vencido", tone: "warning", note: "O prazo para o leiloeiro confirmar o recebimento venceu." };
     case "CONFIRMED":
       return { label: "Recebimento confirmado", tone: "success", note: "O leiloeiro confirmou o recebimento pelo link do e-mail." };
     case "FAILED":

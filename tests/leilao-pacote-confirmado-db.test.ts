@@ -82,7 +82,7 @@ test("B-LEG-M06-09 F7: o ZIP baixado pertence ao despacho e à tentativa confirm
     senderDomain: "test.invalid",
   });
   const prepare = createAuctionLotDispatchPrepareJobHandler({ client: db, store });
-  const send = createAuctionLotDispatchSendJobHandler({ client: db, mailer });
+  const send = createAuctionLotDispatchSendJobHandler({ client: db, mailer, store });
 
   const readDispatch = (dispatchId: string) => withTenantRls(db, tenantId, (tx) =>
     tx.auctionLotDispatch.findUniqueOrThrow({

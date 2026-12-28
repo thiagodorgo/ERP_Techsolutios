@@ -90,10 +90,42 @@ export type PresentationListItem = {
   };
 };
 
+export const LEGACY_PRESENTATION_ORIGIN_LABEL = "importado do sistema antigo";
+
+export function readLegacyPresentationNotice(snapshot: unknown): { readonly occurredAt: string | null } | undefined {
+  if (snapshot === null || typeof snapshot !== "object" || !("notified" in snapshot) || snapshot.notified !== true) return undefined;
+  return { occurredAt: "notifiedAt" in snapshot && typeof snapshot.notifiedAt === "string" ? snapshot.notifiedAt : null };
+}
+
+export type LegacyPresentationClosure = {
+  readonly kind: "PRESENTED" | "VOIDED";
+  readonly occurredAt: string | null;
+  readonly actorId: string | null;
+  readonly reason: string | null;
+};
+
+export function readLegacyPresentationClosure(snapshot: unknown): LegacyPresentationClosure | undefined {
+  if (snapshot === null || typeof snapshot !== "object" || !("closure" in snapshot)) return undefined;
+  const { closure } = snapshot;
+  if (closure !== "PRESENTED" && closure !== "VOIDED") return undefined;
+  const fields = snapshot as Record<string, unknown>;
+  const [occurredAt, actorId, reason] = closure === "PRESENTED"
+    ? [fields.presentedAt, fields.presentedBy, fields.presentedReason]
+    : [fields.voidedAt, fields.voidedBy, fields.voidReason];
+  return {
+    kind: closure,
+    occurredAt: typeof occurredAt === "string" ? occurredAt : null,
+    actorId: typeof actorId === "string" ? actorId : null,
+    reason: typeof reason === "string" ? reason : null,
+  };
+}
+
 export type PresentationHistory = {
   readonly presentation: ImpoundPresentation;
   readonly versions: readonly ImpoundPresentationVersion[];
   readonly notification?: PresentationListItem["notification"];
+  readonly legacyNotice?: { readonly occurredAt: string | null };
+  readonly legacyClosure?: LegacyPresentationClosure;
 };
 
 export type PresentationSummary = {

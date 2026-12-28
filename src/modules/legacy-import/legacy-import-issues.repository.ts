@@ -1,5 +1,6 @@
 import type { LegacyImportIssue } from "@prisma/client";
 
+import type { AuthenticatedActor } from "../core-saas/types/core-saas.types.js";
 import type { EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
 
 import type { LegacyImportIssueCode, LegacyImportIssueState } from "./legacy-import-issues.types.js";
@@ -30,7 +31,22 @@ export type ResolveLegacyImportIssueInput = {
   readonly canReconcilePayouts: boolean;
 };
 
+export type LegacyImportYardCompletionAnswers = {
+  readonly answers: Readonly<Record<string, unknown>>;
+  readonly confirmSharedAccount?: boolean;
+};
+
+export type LegacyImportYardCompletionResult =
+  | { readonly kind: "completed"; readonly yardId: string }
+  | { readonly kind: "already_decided"; readonly yardId: string | null };
+
 export interface LegacyImportIssueRepository {
+  completeYard?(
+    actor: AuthenticatedActor,
+    issueId: string,
+    input: LegacyImportYardCompletionAnswers,
+    scope: LegacyImportIssueScope,
+  ): Promise<LegacyImportYardCompletionResult>;
   list(tenantId: string, filters: LegacyImportIssueListFilters, scope?: LegacyImportIssueScope): Promise<readonly LegacyImportIssue[]>;
   listWithSummary(tenantId: string, filters: LegacyImportIssueListFilters, scope?: LegacyImportIssueScope): Promise<{ data: readonly LegacyImportIssue[]; summary: LegacyImportIssueSummary }>;
   summary(tenantId: string, filters: LegacyImportIssueListFilters, scope?: LegacyImportIssueScope): Promise<LegacyImportIssueSummary>;

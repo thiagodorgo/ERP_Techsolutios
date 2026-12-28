@@ -1,32 +1,35 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { useFinanceApiContext } from "../accounts/useFinancialAccounts";
-import { listFinancialEntries } from "./financial-entries.service";
-import type { FinancialEntriesData, FinancialEntriesFilters, FinancialEntry } from "./financial-entries.types";
+import { listStatementEntries } from "./financial-entries.service";
+import type { FinancialEntriesFilters, FinancialEntry } from "./financial-entries.types";
 
-// B-SAN3-12b — extrato (GET /financial-entries) com os filtros da tela, todos aplicados no servidor. Uma requisição por
-// carga e por mudança de filtro (F14). Atualização em 2º plano que falha com dado anterior → `stale` (o dado fica);
+// B-SAN3-12b — extrato (GET /financial-entries) com os filtros da tela, todos aplicados no servidor. Só o atalho
+// para uma quitação pode pedir a leitura pontual. Atualização em 2º plano que falha com dado anterior → `stale` (o dado fica);
 // `replaceItem` repinta UMA linha com o estado relido do servidor (F22: depois do 409 da conciliação).
 
-const INITIAL: FinancialEntriesData = { items: [], pagination: { limit: 0, offset: 0, total: 0 }, source: "api" };
+const INITIAL: Awaited<ReturnType<typeof listStatementEntries>> = { items: [], pagination: { limit: 0, offset: 0, total: 0 }, source: "api" };
 
-export function useFinancialEntries(filters: FinancialEntriesFilters, options: { readonly enabled: boolean }) {
+export function useFinancialEntries(filters: FinancialEntriesFilters, { enabled, focusId = null }: { readonly enabled: boolean; readonly focusId?: string | null }) {
   const { context, ready } = useFinanceApiContext();
-  const [data, setData] = useState<FinancialEntriesData>(INITIAL);
+  const [data, setData] = useState(INITIAL);
   const [loading, setLoading] = useState(true);
   const [stale, setStale] = useState(false);
   const [lastUpdatedAt, setLastUpdatedAt] = useState<string | null>(null);
   const hasGood = useRef(false);
+  const request = useRef(0);
   const key = JSON.stringify(filters);
 
   const refresh = useCallback(
     async (background = false) => {
-      if (!ready || !options.enabled) {
+      const current = ++request.current;
+      if (!ready || !enabled) {
         setLoading(false);
         return;
       }
       if (!background) setLoading(true);
-      const next = await listFinancialEntries(context, JSON.parse(key) as FinancialEntriesFilters);
+      const next = await listStatementEntries(context, JSON.parse(key) as FinancialEntriesFilters, focusId);
+      if (current !== request.current) return;
       if (next.source === "fallback" && hasGood.current && background) {
         setStale(true);
       } else {
@@ -39,11 +42,12 @@ export function useFinancialEntries(filters: FinancialEntriesFilters, options: {
       }
       setLoading(false);
     },
-    [context, ready, options.enabled, key],
+    [context, ready, enabled, key, focusId],
   );
 
   useEffect(() => {
     void refresh();
+    return () => { request.current++; };
   }, [refresh]);
 
   const replaceItem = useCallback((entry: FinancialEntry) => {

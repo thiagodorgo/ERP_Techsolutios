@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/m03-07-owner-payment-actions-migration-drill-db.test.ts",
+  "destination": "postgres",
+  "reason": "Exercita o prefixo da migração em PostgreSQL, a falha antes do COMMIT e o CHECK integral após reaplicação."
+}

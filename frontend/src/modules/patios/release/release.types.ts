@@ -134,6 +134,10 @@ export type SettleResult = {
   readonly titleId: string | null;
   /** O número do ato (`data.settlement.id`), o que a leitura do recibo pede. `null` sem dinheiro ou em resposta antiga. */
   readonly settlementId: string | null;
+  /** A conta e o dia do lançamento (`accountId` e `paidAt`, no fuso do negócio), para abrir o extrato. `null` sem dinheiro. */
+  readonly accountId: string | null;
+  readonly paidOn: string | null;
+  readonly entryId?: string | null;
   /** O que entrou NESTE ato (`data.settlement.amount`). `null` no acerto de valor zero: nada foi recebido. */
   readonly amount: string | null;
   /** O servidor reconheceu o envio repetido e devolveu o registro que já existia. */
@@ -412,5 +416,18 @@ export type SettlementReceipt = {
 // POST …/settlement-receipt/:id/reverse → { data } (toSettlementReversalDto). A tela só precisa saber que valeu e quando.
 export type SettlementReversal = { readonly settlementId: string; readonly reversedAt: string };
 
-/** Onde o veículo está para o estorno: no pátio (pode), já saiu, ou situação em que o balcão não estorna. */
-export type SettlementReversalPlace = "in_yard" | "left" | "blocked";
+/**
+ * Onde o veículo está para o estorno: no pátio (pode); saiu pela liberação (pode, dizendo onde ele está); saiu de outro
+ * jeito, ou situação em que o balcão não estorna (não pode).
+ */
+export type SettlementReversalPlace = "in_yard" | "released" | "left" | "blocked";
+
+/** Depois da saída: ainda no pátio (a saída também foi engano) ou já foi embora. São os valores que a rota aceita. */
+export type ReversalVehicleLocation = "IN_YARD" | "OUTSIDE";
+export type SettlementReversalBody = {
+  readonly client_action_id: string;
+  readonly reason: string;
+  readonly vehicle_location?: ReversalVehicleLocation;
+  /** Só com `IN_YARD`: a rota recusa a vaga nas outras escolhas. */
+  readonly spot_id?: string;
+};

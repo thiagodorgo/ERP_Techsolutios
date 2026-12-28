@@ -48,10 +48,14 @@ const PROCESS = {
 };
 
 type Answer = () => Response | Promise<Response>;
-type Server = { receipt: Record<string, unknown>; receiptStatus: number; reverse: Answer; calls: string[]; bodies: Record<string, unknown>[] };
+type Spot = { id: string; areaId: string; code: string; covered: boolean; vehicleClass: string; status: string; currentProcessId: string | null };
+const spot = (id: string, code: string, status = "FREE"): Spot => ({ id, areaId: "area-1", code, covered: false, vehicleClass: "CAR", status, currentProcessId: null });
+const SPOT_A = "00000000-0000-4000-8000-0000000000a1";
+const SPOT_B = "00000000-0000-4000-8000-0000000000b2";
+type Server = { receipt: Record<string, unknown>; receiptStatus: number; spots: Spot[]; spotsStatus: number; reverse: Answer; calls: string[]; bodies: Record<string, unknown>[] };
 function serve(options: Partial<Server> = {}): Server {
   const server: Server = {
-    receipt: RECEIPT, receiptStatus: 200, calls: [], bodies: [],
+    receipt: RECEIPT, receiptStatus: 200, spots: [spot(SPOT_A, "A1"), spot(SPOT_B, "B2"), spot("s-3", "C3", "OCCUPIED"), spot("s-4", "D4", "BLOCKED")], spotsStatus: 200, calls: [], bodies: [],
     reverse: () => {
       server.receipt = { ...server.receipt, reversal: REVERSAL };
       return json(201, { data: { id: "r1", settlementId: RID, reversedAt: REVERSED_AT, reversedByName: "Pessoa", reason: "x", amount: "150.00", currency: "BRL", reopenedChargeCount: 1, replayed: false } });
@@ -70,6 +74,12 @@ function serve(options: Partial<Server> = {}): Server {
     if (/\/settlement-receipt\/[^/]+$/.test(path)) return server.receiptStatus === 200 ? json(200, { data: server.receipt }) : refuse(server.receiptStatus, "x");
     if (path.endsWith("/legacy-billed-period")) return json(200, { data: { applies: false, status: "not_applicable", checkedAt: null, legacyBilledThrough: null } });
     if (path.endsWith("/release")) return json(200, { data: RELEASE, checks: [] });
+    if (path === "/yards/yard-1/occupancy") return refuse(403, "permission_required");
+    if (path === `/impound-processes/${PID}/settlement-receipt/${RID}/reverse/spots`) {
+      return server.spotsStatus === 200
+        ? json(200, { data: server.spots.filter(({ status }) => status === "FREE").map(({ id, code }) => ({ id, label: code })) })
+        : refuse(server.spotsStatus, "x");
+    }
     if (path.endsWith("/parties") || path.endsWith("/insights")) return json(200, { data: [] });
     return refuse(404, "not_found");
   }) as typeof fetch;
@@ -78,7 +88,7 @@ function serve(options: Partial<Server> = {}): Server {
 
 const REVERSE_KEYS = ["charging:reverse_settlement", "screen:impound_settlement"];
 const KEYS = ["impound:read", "screen:financial_receipt_detail", ...REVERSE_KEYS];
-async function open(options: { readonly permissions?: readonly string[]; readonly status?: string; readonly role?: string } = {}) {
+async function open(options: { readonly permissions?: readonly string[]; readonly status?: string; readonly role?: string; readonly yardId?: string | null; readonly statusOnReread?: string } = {}) {
   const permissions = options.permissions ?? KEYS;
   const role = options.role ?? "operator";
   setStoredAuthSession({ ...mockSession, user: { ...mockSession.user, id: "user-1", roles: [role as never], permissions: [...permissions] as never } });
@@ -86,11 +96,19 @@ async function open(options: { readonly permissions?: readonly string[]; readonl
   const host = dom.doc.body.appendChild(dom.doc.createElement("div"));
   const root = createRoot(host as never);
   const done = { count: 0 };
-  const panel = h(LiberacaoPanel, { process: { ...PROCESS, status: options.status ?? PROCESS.status } as never, statement: null, context: {}, onDone: () => void (done.count += 1) });
+  const reread: { status: (status: string) => void } = { status: () => undefined };
+  // A ficha relê o processo quando o painel pede: `statusOnReread` é o que o servidor passa a responder.
+  const Ficha = () => {
+    const [status, setStatus] = React.useState(options.status ?? PROCESS.status);
+    reread.status = setStatus;
+    const process = { ...PROCESS, status, yardId: options.yardId === undefined ? PROCESS.yardId : options.yardId };
+    return h(LiberacaoPanel, { process: process as never, statement: null, context: {}, onDone: () => { done.count += 1; if (options.statusOnReread) setStatus(options.statusOnReread); } });
+  };
+  const panel = h(Ficha);
   await act(async () => root.render(h(MemoryRouter, null, h(AuthProvider, null, h(TenantProvider, null, h(PermissionProvider, null, panel))))));
   await settle();
   await click(elements(host, (el) => (el.getAttribute("class") ?? "") === "recibos-linha")[0]!);
-  return { host, done, unmount: async () => { await act(async () => root.unmount()); dom.doc.body.removeChild(host); } };
+  return { host, done, reread: (status: string) => act(async () => reread.status(status)), unmount: async () => { await act(async () => root.unmount()); dom.doc.body.removeChild(host); } };
 }
 const click = async (el: MiniDomElement) => { await act(async () => el.click()); await settle(); };
 const page = () => text(dom.doc.body).replace(/\s/g, " ");
@@ -128,8 +146,8 @@ test("T-10 o botao so aparece com as duas chaves, recibo vigente e veiculo no pa
   await view.unmount();
 });
 
-test("T-10 veiculo que ja saiu: aviso no lugar do botao; pagamento pela internet: outro aviso", async () => {
-  for (const status of ["RELEASED", "RELEASED_FOR_REPAIR"]) {
+test("T-10 saida que o servidor nao desfaz: aviso no lugar do botao; pagamento pela internet: outro aviso", async () => {
+  for (const status of ["RELEASED_FOR_REPAIR", "RELEASED_BY_COURT", "TRANSFERRED_OUT"]) {
     serve();
     const view = await open({ status });
     assert.equal(Boolean(button("Estornar quitação")), false, status);
@@ -143,7 +161,8 @@ test("T-10 veiculo que ja saiu: aviso no lugar do botao; pagamento pela internet
   await view.unmount();
   // Lista do que pode, nunca do que não pode: situação nova nasce sem botão.
   for (const status of ["RECEPTION", "ACTIVE_CUSTODY", "JUDICIAL_HOLD", "RELEASE_IN_PROGRESS", "AUCTION_ELIGIBLE", "AUCTION_PREP", "LOTTED"]) assert.equal(settlementReversalPlace(status), "in_yard", status);
-  for (const status of ["RELEASED", "RELEASED_FOR_REPAIR", "RELEASED_BY_COURT", "TRANSFERRED_OUT"]) assert.equal(settlementReversalPlace(status), "left", status);
+  assert.equal(settlementReversalPlace("RELEASED"), "released"); // só esta saída o servidor deixa estornar com a pergunta
+  for (const status of ["RELEASED_FOR_REPAIR", "RELEASED_BY_COURT", "TRANSFERRED_OUT"]) assert.equal(settlementReversalPlace(status), "left", status);
   for (const status of ["AUCTIONED", "AUCTION_CLOSED", "CLOSED", "CANCELLED", "IN_REMOVAL", "SITUACAO_NOVA"]) assert.equal(settlementReversalPlace(status), "blocked", status);
 });
 
@@ -256,7 +275,7 @@ test("T-10 sem resposta: nao afirma nada, repete o MESMO pedido, e fechar rele o
 
 test("T-10 recusas em portugues, distintas e sem codigo; a ja estornada rele o recibo", async () => {
   const generic = settlementReversalRefusalMessage("motivo_desconhecido", 409);
-  const reasons = ["period_closed", "entry_reconciled", "fiscal_rito_required", "settlement_already_reversed", "settlement_title_changed", "settlement_state_changed", "reversal_needs_daily_review", "reversal_not_allowed", "online_settlement_refund_required", "duplicate_action", "ledger_conflict_retry", "cash_session_required", "cash_session_closed", "cash_drawer_insufficient", "settlement_not_found", "yard_transfer_in_transit"];
+  const reasons = ["period_closed", "entry_reconciled", "fiscal_rito_required", "settlement_already_reversed", "settlement_title_changed", "settlement_state_changed", "reversal_needs_daily_review", "reversal_not_allowed", "online_settlement_refund_required", "duplicate_action", "ledger_conflict_retry", "cash_session_required", "cash_session_closed", "cash_drawer_insufficient", "settlement_not_found", "yard_transfer_in_transit", "spot_not_available", "reversal_return_in_progress"];
   const messages = reasons.map((reason) => settlementReversalRefusalMessage(reason, 409));
   assert.equal(new Set([...messages, generic]).size, reasons.length + 1, "frases distintas");
   for (const message of [...messages, generic, settlementReversalRefusalMessage(null, 403)]) assert.doesNotMatch(message, /[a-z]_[a-z]|settlement|tenant|\b4\d\d\b/i);
@@ -287,6 +306,214 @@ test("T-10 recusas em portugues, distintas e sem codigo; a ja estornada rele o r
   await send();
   assert.match(page(), /Esta quitação já foi estornada/);
   assert.equal(sheet(), undefined);
+  await view.unmount();
+});
+
+// ── Decisão do dono de 22/12: quitação errada descoberta depois da saída. Quem estorna diz onde o veículo está. ──
+const OUTSIDE = "OUTSIDE";
+const IN_YARD = "IN_YARD";
+const YARD_CALL = `GET /impound-processes/${PID}/settlement-receipt/${RID}/reverse/spots`;
+const WHY = "Quitação lançada no veículo errado.";
+const radios = () => elements(dialog()!, (el) => el.localName === "input" && propsOf(el).type === "radio");
+const radio = (value: string) => radios().find((el) => propsOf(el).value === value)!;
+const spotField = () => elements(dialog()!, (el) => el.localName === "select")[0];
+const choose = async (value: string) => { await act(async () => (propsOf(radio(value)).onChange as () => void)()); await settle(); };
+const pickSpot = (value: string) => act(async () => (propsOf(spotField()!).onChange as (event: unknown) => void)({ target: { value } }));
+const said = () => text(dialog()!).replace(/\s/g, " ");
+const confirmButton = () => elements(dialog()!, (el) => el.localName === "button" && propsOf(el).type === "submit")[0]!;
+
+test("08c local: veiculo no patio nao pergunta nada e o corpo segue so com motivo", async () => {
+  const server = serve();
+  const view = await open();
+  await startReversal(WHY);
+  assert.equal(radios().length, 0);
+  await send();
+  assert.deepEqual(Object.keys(server.bodies[0]!).sort(), ["client_action_id", "reason"]);
+  assert.equal(count(server, YARD_CALL), 0);
+  await view.unmount();
+});
+
+test("08c local: depois da saida a escolha nasce vazia, e obrigatoria, e cada opcao diz o seu efeito", async () => {
+  const server = serve();
+  const view = await open({ status: "RELEASED" });
+  assert.doesNotMatch(page(), /ainda não é possível estornar/i);
+  await startReversal(WHY);
+  assert.match(said(), /Onde está o veículo\?/);
+  assert.deepEqual(radios().map((el) => propsOf(el).value), [IN_YARD, OUTSIDE]);
+  assert.deepEqual(radios().map((el) => propsOf(el).checked), [false, false], "nenhuma opção vem marcada");
+  assert.match(said(), /Ainda está no pátio.*A saída também é desfeita/);
+  assert.match(said(), /Já foi embora.*O valor é devolvido e o débito fica em aberto/);
+  await send();
+  assert.equal(server.bodies.length, 0, "sem escolha nada é enviado");
+  assert.match(said(), /Escolha onde o veículo está\./);
+  assert.equal(count(server, YARD_CALL), 0, "as vagas só são lidas quando a escolha precisa delas");
+
+  await choose(OUTSIDE);
+  assert.doesNotMatch(said(), /Escolha onde o veículo está\./);
+  assert.match(said(), /A saída do veículo continua registrada/);
+  assert.doesNotMatch(said(), /O veículo não poderá sair até uma nova quitação|diárias voltam/);
+  assert.equal(spotField(), undefined);
+  await choose(IN_YARD);
+  assert.match(said(), /O veículo volta a constar no pátio/);
+  assert.match(said(), /As diárias voltam a contar, inclusive as dos dias depois da saída/);
+  assert.doesNotMatch(said(), /continua registrada/);
+  await view.unmount();
+});
+
+test("08c local: ja foi embora envia OUTSIDE sem vaga e o resultado diz que a saida ficou", async () => {
+  const server = serve();
+  const view = await open({ status: "RELEASED" });
+  await startReversal(WHY);
+  // A vaga escolhida antes de mudar de ideia não pode ir junto: o servidor recusa.
+  await choose(IN_YARD);
+  await pickSpot(SPOT_A);
+  await choose(OUTSIDE);
+  assert.equal(text(confirmButton()).trim(), "Estornar e manter a saída");
+  await send();
+  assert.deepEqual({ ...server.bodies[0], client_action_id: null }, { client_action_id: null, reason: WHY, vehicle_location: OUTSIDE });
+  assert.equal(server.bodies.length, 1);
+  assert.match(page(), /Quitação estornada/);
+  assert.match(page(), /As cobranças voltaram a ficar em aberto\. A saída do veículo continua registrada\./);
+  assert.match(text(sheet()!), /RECIBO ESTORNADO/);
+  assert.equal(count(server, RECEIPT_CALL), 2, "recibo relido do servidor");
+  assert.equal(view.done.count, 1, "ficha e débitos relidos");
+  await view.unmount();
+});
+
+test("08c local: ainda no patio pede a vaga livre do patio do processo e envia IN_YARD com ela", async () => {
+  const server = serve();
+  const view = await open({ status: "RELEASED", statusOnReread: "ACTIVE_CUSTODY", role: "legacy_yard_supervisor" });
+  await startReversal(WHY);
+  await choose(IN_YARD);
+  assert.equal(count(server, YARD_CALL), 1);
+  assert.equal(count(server, "GET /yards/yard-1/occupancy"), 0);
+  const options = elements(spotField()!, (el) => el.localName === "option").map((el) => propsOf(el).value);
+  assert.deepEqual(options, ["", SPOT_A, SPOT_B], "só vaga livre");
+  await send();
+  assert.equal(server.bodies.length, 0, "sem vaga nada é enviado");
+  assert.match(said(), /Escolha a vaga em que o veículo está\./);
+  await pickSpot(SPOT_B);
+  assert.equal(text(confirmButton()).trim(), "Desfazer a saída e estornar");
+  await send();
+  assert.deepEqual({ ...server.bodies[0], client_action_id: null }, { client_action_id: null, reason: WHY, vehicle_location: IN_YARD, spot_id: SPOT_B });
+  assert.match(page(), /As cobranças voltaram a ficar em aberto, e o veículo voltou para a vaga B2\./);
+  assert.match(text(sheet()!), /RECIBO ESTORNADO/);
+  assert.equal(view.done.count, 1);
+  await view.unmount();
+});
+
+test("08c local: resposta perdida prende local e vaga, e repete o MESMO pedido mesmo com a ficha ja relida", async () => {
+  const server = serve();
+  const reverse = server.reverse;
+  server.reverse = () => { reverse(); throw new TypeError("rede"); };
+  let view = await open({ status: "RELEASED" });
+  await startReversal(WHY);
+  await choose(IN_YARD);
+  await pickSpot(SPOT_A);
+  await send();
+  assert.match(page(), /Ainda sem confirmação/);
+  assert.doesNotMatch(page(), /Quitação estornada/);
+  assert.deepEqual(radios().map((el) => propsOf(el).disabled), [true, true]);
+  assert.equal(propsOf(spotField()!).disabled, true);
+  // Alguém releu a ficha no meio, e ela já mostra o veículo no pátio: o pedido repetido não muda.
+  await view.reread("ACTIVE_CUSTODY");
+  assert.equal(radios().length, 2);
+  server.reverse = reverse;
+  await send();
+  assert.equal(server.bodies.length, 2);
+  assert.deepEqual(server.bodies[1], server.bodies[0]);
+  assert.match(page(), /voltou para a vaga A1/);
+  await view.unmount();
+
+  const late = serve({ reverse: () => { late.receipt = { ...RECEIPT, reversal: REVERSAL }; throw new TypeError("rede"); } });
+  view = await open({ status: "RELEASED", statusOnReread: "ACTIVE_CUSTODY" });
+  await startReversal(WHY);
+  await choose(OUTSIDE);
+  await send();
+  await click(button("Conferir o recibo")!);
+  assert.equal(late.bodies.length, 1, "conferir não envia de novo");
+  assert.match(text(sheet()!), /RECIBO ESTORNADO/);
+  await view.unmount();
+});
+
+test("08c local: vaga ocupada no meio rele as vagas e pede outra; retorno aberto e dito em portugues", async () => {
+  const server = serve();
+  const reverse = server.reverse;
+  server.reverse = () => { server.spots = [spot(SPOT_A, "A1", "OCCUPIED"), spot(SPOT_B, "B2")]; return refuse(409, "spot_not_available"); };
+  const view = await open({ status: "RELEASED" });
+  await startReversal(WHY);
+  await choose(IN_YARD);
+  await pickSpot(SPOT_A);
+  await send();
+  assert.match(said(), /A vaga escolhida não está mais livre\. Nada foi estornado/);
+  assert.equal(count(server, YARD_CALL), 2);
+  assert.equal(propsOf(spotField()!).value, "", "a vaga recusada sai da escolha");
+  assert.equal(propsOf(field()).value, WHY);
+  server.reverse = () => refuse(409, "reversal_return_in_progress");
+  await pickSpot(SPOT_B);
+  await send();
+  assert.match(said(), /já voltou em outro processo.*Nada foi estornado/);
+  server.reverse = reverse;
+  await choose(OUTSIDE);
+  await send();
+  assert.equal(server.bodies.length, 3);
+  assert.equal(server.bodies[2]!.vehicle_location, OUTSIDE);
+  assert.match(page(), /Quitação estornada/);
+  await view.unmount();
+});
+
+test("08c local: vagas sem acesso, com falha, vazias ou processo sem patio", async () => {
+  let server = serve({ spotsStatus: 403 });
+  let view = await open({ status: "RELEASED" });
+  await startReversal(WHY);
+  await choose(IN_YARD);
+  assert.match(said(), /O seu perfil não pode ver as vagas deste pátio/);
+  assert.equal(Boolean(button("Tentar de novo", dialog()!)), false);
+  await send();
+  assert.equal(server.bodies.length, 0);
+  await view.unmount();
+
+  server = serve({ spotsStatus: 503 });
+  view = await open({ status: "RELEASED" });
+  await startReversal(WHY);
+  await choose(IN_YARD);
+  assert.match(said(), /Não foi possível ler as vagas/);
+  server.spotsStatus = 200;
+  await click(button("Tentar de novo", dialog()!)!);
+  assert.equal(elements(spotField()!, (el) => el.localName === "option").length, 3);
+  await view.unmount();
+
+  serve({ spots: [spot(SPOT_A, "A1", "OCCUPIED")] });
+  view = await open({ status: "RELEASED" });
+  await startReversal(WHY);
+  await choose(IN_YARD);
+  assert.match(said(), /Nenhuma vaga livre neste pátio/);
+  await view.unmount();
+
+  server = serve();
+  view = await open({ status: "RELEASED", yardId: null });
+  await startReversal(WHY);
+  await choose(IN_YARD);
+  assert.match(said(), /Este processo está sem pátio/);
+  assert.equal(count(server, YARD_CALL), 0);
+  assert.equal(server.calls.some((call) => call.includes("/occupancy")), false);
+  await view.unmount();
+});
+
+test("08c local: a saida registrada com a janela aberta faz a pergunta aparecer", async () => {
+  const server = serve();
+  const reverse = server.reverse;
+  server.reverse = () => refuse(409, "reversal_not_allowed");
+  const view = await open({ statusOnReread: "RELEASED" });
+  await startReversal(WHY);
+  assert.equal(radios().length, 0);
+  await send();
+  assert.equal(radios().length, 2, "a ficha relida diz que o veículo saiu");
+  assert.equal(propsOf(field()).value, WHY);
+  server.reverse = reverse;
+  await choose(OUTSIDE);
+  await send();
+  assert.equal(server.bodies[1]!.vehicle_location, OUTSIDE);
   await view.unmount();
 });
 

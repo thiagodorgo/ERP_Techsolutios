@@ -1,4 +1,4 @@
-import type { PrismaClient } from "@prisma/client";
+import type { Prisma, PrismaClient } from "@prisma/client";
 
 import { deriveBusinessDate } from "../../config/business-time.js";
 import { env } from "../../config/env.js";
@@ -13,12 +13,13 @@ import {
   type EffectiveUserAccessScope,
   type UserAccessScopeReader,
 } from "../core-saas/access-scope/user-access-scope.js";
-import { RlsUserAccessScopeRepository } from "../core-saas/repositories/user-access-scope.repository.js";
+import { readEffectiveReachInTx } from "../core-saas/access-scope/effective-reach.js";
+import { resolveCanonicalUserAccessScopes, RlsUserAccessScopeRepository } from "../core-saas/repositories/user-access-scope.repository.js";
 import {
   InMemoryProviderVehicleRepository,
   type ProviderVehicleRepository,
 } from "./provider-vehicle.repository.js";
-import { RlsPrismaProviderVehicleRepository } from "./provider-vehicle-prisma.repository.js";
+import { PrismaProviderVehicleRepository, RlsPrismaProviderVehicleRepository } from "./provider-vehicle-prisma.repository.js";
 import type {
   ProviderVehicle,
   ProviderVehicleActorContext,
@@ -90,7 +91,7 @@ export class ProviderVehicleService {
       isActive: readOptionalBoolean(query.is_active ?? query.isActive),
       kind: query.kind !== undefined && query.kind !== "" ? parseKind(query.kind) : undefined,
       search: parseOptionalSearch(query.search),
-      authorization: parseAuthorizationFilter(query.authorization),
+      authorization: query.authorization === "CURRENT" ? "CURRENT" : parseAuthorizationFilter(query.authorization),
       now: this.now(),
       limit: parseLimit(query.limit),
       offset: parseOffset(query.offset),
@@ -98,6 +99,21 @@ export class ProviderVehicleService {
       readable,
     };
     return this.repository.list(input);
+  }
+
+  async findCurrentTransportAuthorizations(actor: ProviderVehicleActorContext, partyId: string, now: Date): Promise<ListProviderVehicleResult> {
+    const { scope, readable } = await this.resolveReach(actor);
+    return this.repository.list({
+      tenantId: actor.tenantId,
+      actorUserId: actor.userId,
+      transporterPartyId: partyId,
+      authorization: "CURRENT",
+      now,
+      limit: 2,
+      offset: 0,
+      actorReach: scope,
+      readable,
+    });
   }
 
   async create(actor: ProviderVehicleActorContext, body: RawRecord): Promise<ProviderVehicle> {
@@ -321,9 +337,31 @@ export function buildPrismaProviderVehicleService(client: PrismaClient): Provide
   return new ProviderVehicleService(new RlsPrismaProviderVehicleRepository(client), () => new Date(), scopeReader, new RlsYardBranchReader(client));
 }
 
+export function buildTransactionalProviderVehicleService(tx: Prisma.TransactionClient, now?: () => Date): ProviderVehicleService {
+  return new ProviderVehicleService(new PrismaProviderVehicleRepository(tx), now, {
+    listByUserForTenant: (userId, tenantId) => resolveCanonicalUserAccessScopes(tx, userId, tenantId),
+    readEffectiveReachForTenant: (userId, tenantId) => readEffectiveReachInTx(tx, { userId, tenantId }),
+  }, {
+    async listYardBranches(yardIds, tenantId) {
+      const yards = await tx.yard.findMany({
+        where: { tenant_id: tenantId, id: { in: [...yardIds] } },
+        select: { id: true, branch_id: true },
+      });
+      return yards.map((yard) => ({ yardId: yard.id, branchId: yard.branch_id }));
+    },
+  });
+}
+
 export function createMemoryProviderVehicleService(now?: () => Date): ProviderVehicleService {
   return new ProviderVehicleService(new InMemoryProviderVehicleRepository(), now, memoryOrganizationScopeReader);
 }
+const memoryProviderVehicles = new InMemoryProviderVehicleRepository();
+export const memoryProviderVehicleService = new ProviderVehicleService(memoryProviderVehicles);
+
+export function getMemoryProviderVehicleRepositoryForTests(): InMemoryProviderVehicleRepository {
+  return memoryProviderVehicles;
+}
+
 let defaultServicePromise: Promise<ProviderVehicleService> | undefined = undefined;
 
 export function createDefaultProviderVehicleService(): Promise<ProviderVehicleService> {
@@ -331,7 +369,7 @@ export function createDefaultProviderVehicleService(): Promise<ProviderVehicleSe
     if (env.CORE_SAAS_PERSISTENCE === "prisma") {
       defaultServicePromise = createPrismaProviderVehicleService();
     } else {
-      defaultServicePromise = Promise.resolve(createMemoryProviderVehicleService());
+      defaultServicePromise = Promise.resolve(memoryProviderVehicleService);
     }
   }
   return defaultServicePromise;
@@ -339,6 +377,7 @@ export function createDefaultProviderVehicleService(): Promise<ProviderVehicleSe
 
 export function resetDefaultProviderVehicleService(): void {
   defaultServicePromise = undefined;
+  memoryProviderVehicles.reset();
 }
 
 async function createPrismaProviderVehicleService(): Promise<ProviderVehicleService> {

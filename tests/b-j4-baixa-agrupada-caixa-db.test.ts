@@ -217,6 +217,115 @@ if (!connectionString) {
   }
   const blockedOn = (fragment: string, label: string) => waitForOwnBlockedStatement(admin, { applicationName: APP, fragment, label });
 
+  test("T-LEITURA-DB-01 prévia e consultas HTTP conferem dinheiro, pátio, cheque e estornos", async () => {
+    const o = await organization();
+    const yardId = await o.yard();
+    const otherYard = await o.yard();
+    const actor = await o.user([yardId]);
+    const reader = await o.user([yardId], ["financial_entries:read"]);
+    const writer = await o.user([yardId], ["financial_entries:create", "financial_titles:read"]);
+    const outsider = await o.user([otherYard]);
+    const account = await o.account([yardId]);
+    await o.account([otherYard]);
+    await o.account([yardId], { is_active: false, status: "inactive" });
+    const receivingAccount = await o.account([]);
+    await admin.yard.update({ where: { id: yardId }, data: { financial_account_id: receivingAccount } });
+
+    const route = "/financial-title-settlement-batches";
+    const olderDate = new Date(Date.now() - 1000).toISOString();
+    const newerDate = new Date().toISOString();
+    const older = await settle(actor, yardId, [item(await o.title(yardId, 10), part(10, account))], { occurred_at: olderDate });
+    assert.equal(older.status, 201, JSON.stringify(older.body));
+    const cashlessTitle = await o.title(yardId, 100);
+    const partialPayment = await call(actor, "POST", "/financial-titles/" + cashlessTitle + "/pay", {
+      ...part(15, account), yard_id: yardId, occurred_at: newerDate,
+    });
+    assert.equal(partialPayment.status, 201, JSON.stringify(partialPayment.body));
+
+    // Abatimento positivo quita o título: a prévia não pode oferecer a diferença como saldo.
+    const abatedTitle = await o.title(yardId, 100);
+    const abatedPayment = await call(actor, "POST", "/financial-titles/" + abatedTitle + "/pay", {
+      ...part(95, account), yard_id: yardId, occurred_at: newerDate,
+      abatement_amount: 5, abatement_reason: "Desconto de conferência", client_action_id: randomUUID(),
+    });
+    assert.equal(abatedPayment.status, 201, JSON.stringify(abatedPayment.body));
+
+    const byCheque = await o.title(yardId, 30);
+    const reversible = await o.title(yardId, 12);
+    const input = {
+      yard_id: yardId, client_action_id: randomUUID(), occurred_at: newerDate, direction: "in",
+      titles: [item(cashlessTitle, part(85, account)), item(reversible, part(12, account, "card")), item(byCheque, cheque(30, account))],
+    };
+    const before = await o.rows();
+    assert.equal((await call(reader, "POST", route + "/preview", input)).status, 403);
+    assert.equal((await call(writer, "GET", route)).status, 403);
+    const abatedPreview = await call(actor, "POST", route + "/preview", {
+      ...input, client_action_id: randomUUID(), titles: [item(abatedTitle, part(5, account))],
+    });
+    assert.deepEqual(reason(abatedPreview), [422, "title_already_paid"], JSON.stringify(abatedPreview.body));
+    const preview = await call(actor, "POST", route + "/preview", input);
+    assert.equal(preview.status, 200, JSON.stringify(preview.body));
+    assert.deepEqual(await o.rows(), before);
+    const planned = preview.body.data;
+    assert.equal(planned.total, 127);
+    assert.deepEqual(planned.totalsByPaymentMethod, { pix: 85, card: 12, check: 30 });
+    assert.deepEqual(planned.installments, [{ financialTitleId: cashlessTitle, remainingBalance: 0 }, { financialTitleId: reversible, remainingBalance: 0 }, { financialTitleId: byCheque, remainingBalance: 30 }]);
+    assert.deepEqual(planned.accounts.map(({ id }: { id: string }) => id).sort(), [account, receivingAccount].sort());
+
+    const saved = await call(actor, "POST", route, input);
+    assert.equal(saved.status, 201, JSON.stringify(saved.body));
+    assert.equal(saved.body.data.replayed, false);
+    const path = route + "/" + saved.body.data.id;
+    const detail = await call(reader, "GET", path);
+    assert.equal(detail.status, 200, JSON.stringify(detail.body));
+    const lot = detail.body.data;
+    assert.deepEqual([lot.yardId, lot.actorUserId, lot.occurredAt, lot.total, lot.status], [yardId, actor.userId, newerDate, 127, "registered"]);
+    assert.deepEqual(lot.lines.map((line: { paymentMethod: string; chequeStatus?: string }) => [line.paymentMethod, line.chequeStatus]).sort(),
+      [["card", undefined], ["check", "registered"], ["pix", undefined]]);
+    assert.equal((await call(outsider, "GET", path)).status, 404);
+    assert.equal((await call(outsider, "GET", route + "?yard_id=" + yardId)).status, 404);
+    const invisible = await call(outsider, "GET", route);
+    assert.equal(invisible.status, 200, JSON.stringify(invisible.body));
+    assert.equal(invisible.body.data.pagination.total, 0);
+
+    const page = await call(reader, "GET", route + "?yard_id=" + yardId + "&type=in&limit=1");
+    assert.equal(page.status, 200, JSON.stringify(page.body));
+    assert.deepEqual(page.body.data.pagination, { limit: 1, offset: 0, total: 2 });
+    assert.equal(page.body.data.items[0].id, saved.body.data.id);
+    const next = await call(reader, "GET", route + "?limit=1&offset=1");
+    assert.equal(next.body.data.items[0].id, older.body.data.id);
+    const period = await call(reader, "GET", route + "?from=" + encodeURIComponent(newerDate));
+    assert.deepEqual(period.body.data.items.map(({ id }: { id: string }) => id), [saved.body.data.id]);
+    assert.equal((await call(reader, "GET", route + "?type=out")).body.data.pagination.total, 0);
+
+    const reverse = (id: string) => call(actor, "POST", "/financial-entries/" + id + "/reverse", { reason: "Estorno de conferência" });
+    const partial = await reverse(lot.lines.find(({ financialTitleId }: { financialTitleId: string }) => financialTitleId === reversible).id);
+    assert.equal(partial.status, 201, JSON.stringify(partial.body));
+    assert.equal((await call(reader, "GET", path)).body.data.status, "partially_reversed");
+    const full = await reverse(older.body.data.entryIds[0]);
+    assert.equal(full.status, 201, JSON.stringify(full.body));
+    const reversed = await call(reader, "GET", route + "/" + older.body.data.id);
+    assert.deepEqual([reversed.body.data.status, reversed.body.data.total, reversed.body.data.lines.length], ["reversed", 10, 1]);
+  });
+
+  test("T-LEITURA-DB-02 prévia recusa saídas acumuladas acima do saldo do caixa", async () => {
+    const o = await organization();
+    const yardId = await o.yard();
+    const account = await o.account([yardId]);
+    const actor = await o.user([yardId]);
+    await o.open(actor, yardId, account, 50);
+    const title = await o.title(yardId, 60, { direction: "payable" });
+    const body = {
+      yard_id: yardId, client_action_id: randomUUID(), occurred_at: new Date().toISOString(), direction: "out",
+      titles: [item(title, part(30, account, "cash"), part(30, account, "cash"))],
+    };
+    const before = await o.rows();
+    const base = "/financial-title-settlement-batches";
+    assert.deepEqual(reason(await call(actor, "POST", base + "/preview", body)), [409, "cash_drawer_insufficient"]);
+    assert.deepEqual(await o.rows(), before);
+    assert.deepEqual(reason(await call(actor, "POST", base, body)), [409, "cash_drawer_insufficient"]);
+    assert.deepEqual(await o.rows(), before);
+  });
   test("T-J4-02 índices de proteção existem com a forma exata", async () => {
     const found = await admin.$queryRawUnsafe<Array<{ indexname: string; indexdef: string }>>(
       `SELECT indexname, indexdef FROM pg_indexes WHERE schemaname = 'public' AND indexname IN

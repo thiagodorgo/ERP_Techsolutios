@@ -27,6 +27,10 @@ export type LegacyArchiveFilters = {
   readonly withoutBusinessDate?: boolean;
 };
 
+export type LegacyArchiveDetailInput = LegacyArchiveFilters & {
+  readonly includeMediaCounters?: boolean;
+};
+
 export type LegacyArchiveListInput = LegacyArchiveFilters & {
   readonly limit: number;
   readonly cursor?: LegacyArchiveCursor;
@@ -90,6 +94,13 @@ export function parseLegacyArchiveFilters(query: Record<string, unknown>, timeZo
     businessDateFrom,
     businessDateTo,
     withoutBusinessDate: optionalBoolean(query.without_business_date, "without_business_date_invalid"),
+  };
+}
+
+export function parseLegacyArchiveDetailInput(query: Record<string, unknown>, timeZone: string = BUSINESS_TIMEZONE): LegacyArchiveDetailInput {
+  return {
+    ...parseLegacyArchiveFilters(query, timeZone),
+    includeMediaCounters: optionalBoolean(query.include_media_counters, "include_media_counters_invalid"),
   };
 }
 

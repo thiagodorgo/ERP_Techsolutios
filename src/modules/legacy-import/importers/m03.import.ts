@@ -5,9 +5,10 @@ import { legacyIssueKeyRef } from "../legacy-import-issues.service.js";
 import type { LegacyImportIssueDraft } from "../legacy-import-issues.types.js";
 import type { LegacyColumnInventoryRow, LegacyColumnPlan } from "../legacy-column-plan.js";
 import type { LegacyHistoricalRecordInput, LegacyImportBatchIdentity } from "../legacy-import.types.js";
+import type { ServiceCatalog } from "../../service-catalog/service-catalog.types.js";
 import { canonicalJson, decimalToCents, transformLegacyRow, type LegacySourceRow, type LegacyTransformedRow } from "../legacy-row.transformer.js";
 import {
-  classifyM03Row, compileM03ColumnPlan, composePhysicalPayload, M03_ARCHIVE_FINANCIAL_SOURCES, M03_KEY_COLUMNS,
+  classifyM03Row, classifyM03WorkRow, compileM03ColumnPlan, composePhysicalPayload, M03_ARCHIVE_FINANCIAL_SOURCES, M03_KEY_COLUMNS,
   M03_YARD_CARRIERS, type M03Destination, type M03SourceTable,
 } from "./m03.js";
 
@@ -51,6 +52,57 @@ export type M03ArchiveInput = LegacyImportBatchIdentity & {
   readonly identity: string;
   readonly complete: boolean;
 };
+
+export type M03CatalogCriteria = Readonly<Pick<ServiceCatalog,
+  "category" | "serviceType" | "pricingMode" | "basePrice" | "isVehicleService"
+>>;
+
+type M03CatalogWorkRow = {
+  readonly record: LegacyHistoricalRecordInput;
+  readonly sourceKey: string;
+  readonly name: string;
+  readonly duplicateName: boolean;
+  readonly criteria: M03CatalogCriteria | undefined;
+};
+
+export type M03WorkCheckpoint = {
+  readonly identity: string;
+  readonly lastKey: string;
+  readonly created: number;
+  readonly reused: number;
+  readonly held: number;
+  readonly complete: boolean;
+};
+
+export type M03WorkInput = Omit<M03ArchiveInput, "page" | "expected"> & {
+  readonly archiveIdentity: string;
+  readonly expected: M03WorkCheckpoint | null;
+  readonly row: M03CatalogWorkRow;
+};
+
+export function composeM03CatalogWork(
+  rows: readonly M03ArchiveRow[],
+  catalogCriteria?: ReadonlyMap<string, M03CatalogCriteria>,
+): readonly M03CatalogWorkRow[] {
+  const names = new Map<string, number>();
+  const candidates = rows.flatMap(({ record, issues }) => {
+    if (record.sourceTable !== "itens_planilha"
+      || classifyM03WorkRow({ ...record, sourceTable: record.sourceTable, issues }) !== "catalog") return [];
+    const sourceKey = decodeURIComponent(record.sourceKey);
+    const name = typeof record.payload.it_descricao === "string" ? record.payload.it_descricao.trim() : "";
+    if (name) names.set(name, (names.get(name) ?? 0) + 1);
+    const approved = catalogCriteria?.get(sourceKey);
+    const criteria = approved && {
+      category: approved.category,
+      serviceType: approved.serviceType,
+      pricingMode: approved.pricingMode,
+      basePrice: approved.basePrice,
+      isVehicleService: approved.isVehicleService,
+    };
+    return [{ record, sourceKey, name, criteria }];
+  });
+  return candidates.map((row) => ({ ...row, duplicateName: (names.get(row.name) ?? 0) > 1 }));
+}
 
 export function m03SourceKey(row: LegacySourceRow, table: M03SourceTable): string {
   const value = row[M03_KEY_COLUMNS[table]];

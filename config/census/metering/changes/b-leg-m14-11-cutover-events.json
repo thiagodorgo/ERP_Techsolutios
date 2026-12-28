@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "id": "b-leg-m14-11-cutover-events",
+  "reason": "A tabela de eventos da virada tem tenant_id obrigatório e RLS forçado.",
+  "decisionRef": "B-LEG-M14-11",
+  "operations": [
+    {
+      "kind": "include",
+      "table": "legacy_cutover_events"
+    }
+  ]
+}

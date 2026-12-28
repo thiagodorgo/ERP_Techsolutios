@@ -741,27 +741,95 @@ if (!connectionString) {
     const org = await organization();
     const actor = await org.user("org");
     const reader = await org.user("org");
-    const titleId = await org.title(null);
+    const partyId = randomUUID();
+    const titleId = await org.title(null, { party_id: partyId });
     const accountId = await org.account([]);
-    const entryId = await org.entry(null, accountId, { title_id: titleId });
+    const entryId = await org.entry(null, accountId, {
+      title_id: titleId, occurred_at: new Date("2026-12-01T12:00:00Z"), amount: "100.01",
+    });
     const batch = ok(await call(actor, "POST", "/financial-yard-stamps/batches", {
       mode: "manual", manual_reason: "Conferência do pátio", records: [{ type: "entry", record_id: entryId, yard_id: null }],
     }), 201);
     const path = `/financial-yard-stamps/batches/${batch.batchId}`;
     const totals = async () => (await listOf(reader)).map((row: { count: number }) => row.count);
     const queue = async (query = "") => ok(await call(reader, "GET", `/financial-yard-stamps/pending?view=records${query}`));
+    const cards = async () => ok(await call(reader, "GET", "/financial-yard-stamps/pending?view=categories&limit=1")).categories;
+    const filters = `&type=entry&account_id=${accountId}&party_id=${partyId}&from=2026-12-01&to=2026-12-01&limit=1`;
+    const categoryCards = async (query = filters) =>
+      ok(await call(reader, "GET", `/financial-yard-stamps/pending?view=categories${query}`)).categories;
+    const summary = (category: string, count: number, amountCents: number) => ({ category, count, amountCents });
+    const record = (category: string) => [
+      { type: "entry", recordId: entryId, category, amountCents: 10001, unlinkedAccountId: null },
+    ];
     assert.deepEqual(await totals(), [1, 1, 0], "rascunho ainda não remove nada");
     assert.deepEqual(await queue("&limit=1"), { records: [{ type: "entry", recordId: entryId }], nextOffset: 1 });
     assert.deepEqual(await queue("&offset=1&limit=1"), { records: [{ type: "title", recordId: titleId }], nextOffset: null });
+    assert.deepEqual(await cards(), [
+      summary("certain", 0, 0), summary("to_decide", 2, 20001), summary("company", 0, 0),
+    ]);
+    assert.deepEqual(await queue(`&category=to_decide${filters}`), { records: record("to_decide"), nextOffset: null });
     ok(await call(actor, "POST", `${path}/apply`, {}));
     assert.deepEqual(await totals(), [0, 0, 0]);
     assert.deepEqual(await queue(), { records: [], nextOffset: null });
+    assert.deepEqual(await cards(), [
+      summary("certain", 0, 0), summary("to_decide", 0, 0), summary("company", 2, 20001),
+    ]);
+    const firstPage = await queue("&category=company&limit=1");
+    assert.deepEqual(firstPage, { records: record("company"), nextOffset: 1 });
+    assert.deepEqual(await queue("&category=company&limit=1&offset=1"), {
+      records: [{ type: "title", recordId: titleId, category: "company", amountCents: 10000, unlinkedAccountId: null }],
+      nextOffset: null,
+    });
+    assert.deepEqual(await categoryCards(`${filters}&category=company`), [
+      summary("company", 1, firstPage.records[0].amountCents),
+    ]);
+    assert.deepEqual(await queue(`&category=company${filters}`), { records: record("company"), nextOffset: null });
+    assert.deepEqual(await queue(`&category=to_decide${filters}`), { records: [], nextOffset: null });
+    for (const [field, misses] of [
+      ["type", filters.replace("type=entry", "type=cheque")],
+      ["account_id", filters.replace(accountId, randomUUID())],
+      ["party_id", filters.replace(partyId, randomUUID())],
+      ["period", filters.replaceAll("2026-12-01", "2026-12-02")],
+    ]) {
+      assert.deepEqual(await categoryCards(`${misses}&category=company`), [summary("company", 0, 0)], field);
+      assert.deepEqual(await queue(`&category=company${misses}`), { records: [], nextOffset: null }, field);
+    }
     assert.equal(ok(await call(reader, "GET", path)).status, "applied");
     assert.deepEqual([await yardsOfTitle(titleId), (await admin.financialEntry.findUniqueOrThrow({ where: { id: entryId } })).yard_id], [null, null]);
     const undo = ok(await call(reader, "POST", `${path}/undo`, { reason: "rever a decisão manual" }));
     assert.deepEqual(undo.undone, [titleId]);
     assert.deepEqual(await totals(), [1, 1, 0]);
     assert.deepEqual(await queue("&type=title"), { records: [{ type: "title", recordId: titleId }], nextOffset: null });
+    assert.deepEqual(await categoryCards(), [
+      summary("certain", 0, 0), summary("to_decide", 1, 10001), summary("company", 0, 0),
+    ]);
+    assert.deepEqual(await queue(`&category=company${filters}`), { records: [], nextOffset: null });
+    assert.deepEqual(await queue(`&category=to_decide${filters}`), { records: record("to_decide"), nextOffset: null });
+  });
+
+  test("F2 cartões · origem certa e conta antiga seguem a simulação", async () => {
+    const org = await organization();
+    const actor = await org.user("org");
+    const yardId = await org.yard();
+    const active = await org.account([yardId]);
+    const former = await org.account([]);
+    const certain = await certainFamily(org, yardId, active, actor, 12.34);
+    const old = await certainFamily(org, yardId, former, actor, 56.78);
+    const get = async (query: string) => ok(await call(actor, "GET", `/financial-yard-stamps/pending?${query}`));
+    assert.deepEqual((await get("view=categories&type=entry")).categories, [
+      { category: "certain", count: 1, amountCents: 1234 },
+      { category: "to_decide", count: 1, amountCents: 5678 },
+      { category: "company", count: 0, amountCents: 0 },
+    ]);
+    assert.deepEqual((await get("view=records&type=entry&category=certain")).records, [
+      { type: "entry", recordId: certain.entryId, category: "certain", amountCents: 1234, unlinkedAccountId: null },
+    ]);
+    assert.deepEqual((await get("view=records&type=entry&category=to_decide")).records, [
+      { type: "entry", recordId: old.entryId, category: "to_decide", amountCents: 5678, unlinkedAccountId: former },
+    ]);
+    for (const query of ["view=categories&category=unknown", "view=records&category=company&category=certain"]) {
+      assert.deepEqual(reason(await call(actor, "GET", `/financial-yard-stamps/pending?${query}`)), [400, "invalid_pending_category"]);
+    }
   });
 
   for (const withTitle of [false, true]) {
@@ -824,6 +892,8 @@ if (!connectionString) {
 
     const paths = [
       ["GET", "/financial-yard-stamps/pending"],
+      ["GET", "/financial-yard-stamps/pending?view=categories"],
+      ["GET", "/financial-yard-stamps/pending?view=records&category=company"],
       ["GET", "/financial-yard-stamps/batches"],
       ["POST", "/financial-yard-stamps/batches"],
       ["GET", `/financial-yard-stamps/batches/${myBatch.batchId}`],

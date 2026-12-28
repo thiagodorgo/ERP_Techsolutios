@@ -2,6 +2,8 @@
 // durável de despacho numa transação só), idempotência (tenant_id, actor_id, client_action_id) com digest privado
 // e exclusividade (tenant_id, charge_id, document_type). A chamada externa NUNCA acontece aqui.
 import { createHash, randomUUID } from "node:crypto";
+import { getMemoryReleaseRepositoryForTests } from "../release/release.service.js";
+import { resolveNfseReadContext, type NfseReadInput, type NfseReadDocument } from "./nfse-read.repository.js";
 
 import type { HistoricalCharge } from "./fiscal-charge-link.js";
 import { findIssueReplay, resolveIssueClassification, resolveNewIssue, type ScopedNfseIssue } from "./fiscal-nfse-issue.js";
@@ -86,6 +88,7 @@ export interface FiscalDocumentRepository {
   markUnknown(tenantId: string, documentId: string, at: Date, expectedGeneration: number): Promise<FiscalDocument | undefined>;
   releaseLease(tenantId: string, documentId: string, expectedGeneration: number, knownNoSend?: boolean): Promise<void>;
   reset?(): void;
+  readNfseForProcess(input: NfseReadInput): Promise<Awaited<ReturnType<typeof resolveNfseReadContext>> | undefined>;
 }
 
 export type FiscalDocumentTransitionEvent = {
@@ -128,6 +131,24 @@ export interface FiscalDocumentLedger {
   loadYard(tenantId: string, yardId: string): Promise<FiscalLedgerYard | undefined>;
 }
 
+function toFiscalLedgerCharge(charge: import("../charging/charge.types.js").ProcessCharge): FiscalLedgerCharge {
+  return {
+    id: charge.id,
+    kind: charge.kind,
+    totalAmount: charge.totalAmount,
+    currency: charge.currency,
+    description: charge.description ?? null,
+    refDate: charge.refDate ?? null,
+    settledAt: charge.settledAt ?? null,
+    fiscalOrigin: {
+      kind: charge.kind,
+      serviceCatalogId: charge.serviceCatalogId ?? null,
+      billingMode: charge.billingMode ?? null,
+      tariffId: charge.tariffId ?? null,
+    },
+  };
+}
+
 export class MemoryFiscalDocumentLedger implements FiscalDocumentLedger {
   async loadProcess(tenantId: string, processId: string): Promise<FiscalLedgerProcess | undefined> {
     const process = await getMemoryImpoundRepositoryForTests().findProcessById(tenantId, processId);
@@ -145,21 +166,7 @@ export class MemoryFiscalDocumentLedger implements FiscalDocumentLedger {
     const charges = await getMemoryChargeRepositoryForTests().listCharges({ tenantId, processId });
     const charge = charges.find((item) => item.id === chargeId);
     if (!charge) return undefined;
-    return {
-      id: charge.id,
-      kind: charge.kind,
-      totalAmount: charge.totalAmount,
-      currency: charge.currency,
-      description: charge.description ?? null,
-      refDate: charge.refDate ?? null,
-      settledAt: charge.settledAt ?? null,
-      fiscalOrigin: {
-        kind: charge.kind,
-        serviceCatalogId: charge.serviceCatalogId ?? null,
-        billingMode: charge.billingMode ?? null,
-        tariffId: charge.tariffId ?? null,
-      },
-    };
+    return toFiscalLedgerCharge(charge);
   }
 
   async loadYard(tenantId: string, yardId: string): Promise<FiscalLedgerYard | undefined> {
@@ -560,8 +567,9 @@ export class InMemoryFiscalDocumentRepository implements FiscalDocumentRepositor
     return next;
   }
 
-  claimStalledCancelAtomically(tenantId: string, now: Date, leaseMs: number): FiscalDocument | undefined {
+  claimStalledCancelAtomically(tenantId: string, now: Date, leaseMs: number, providerCode?: string): FiscalDocument | undefined {
     const current = this.rows.find((row) => row.tenantId === tenantId && row.status === "CONFIRMED" &&
+      (providerCode === undefined || row.providerCode === providerCode) &&
       ["SENT", "UNKNOWN"].includes(row.cancelDispatchState ?? "NONE") && row.cancelActionId &&
       row.cancelLeaseUntil && row.cancelLeaseUntil <= now && !row.refreshLeaseUntil);
     if (!current) return undefined;
@@ -884,5 +892,35 @@ export class InMemoryFiscalDocumentRepository implements FiscalDocumentRepositor
   private replace(previous: FiscalDocument, next: FiscalDocument): void {
     const index = this.rows.indexOf(previous);
     if (index >= 0) this.rows[index] = next;
+  }
+
+  async readNfseForProcess(input: NfseReadInput) {
+    const { actor, processId, yardId } = input;
+    const { tenantId } = actor;
+    return getMemoryFiscalLinkStore().run(actor, async (session) => {
+      const process = await this.ledger.loadProcess(tenantId, processId);
+      if (!process || process.yardId !== yardId) return undefined;
+
+      const [ledger, release] = await Promise.all([
+        getMemoryChargeRepositoryForTests().listCharges({ tenantId, processId }),
+        getMemoryReleaseRepositoryForTests().findLatestReleaseByProcess(tenantId, processId),
+      ]);
+      const completed = release?.status === "COMPLETED" ? release : undefined;
+      const documents: NfseReadDocument[] = this.rows
+        .filter((row) => row.tenantId === tenantId && row.processId === processId && row.documentType === FISCAL_DOCUMENT_TYPE)
+        .map((row) => ({
+          ...row,
+          competence: row.serviceSnapshot.competence,
+          unknownAt: row.status === "UNKNOWN"
+            ? this.events.filter((event) => event.tenantId === tenantId && event.documentId === row.id && event.toStatus === "UNKNOWN" && event.fromStatus !== "UNKNOWN")
+              .sort((left, right) => right.occurredAt.getTime() - left.occurredAt.getTime())[0]?.occurredAt ?? null
+            : null,
+        }));
+      const charges = ledger.map(toFiscalLedgerCharge);
+      return resolveNfseReadContext(input, {
+        status: process.status, releasedAt: completed?.releasedAt ?? null, settledTotal: completed?.settledTotal ?? null,
+        charges, documents,
+      }, session);
+    });
   }
 }

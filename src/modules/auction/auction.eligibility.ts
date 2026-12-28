@@ -89,6 +89,7 @@ export const AUCTION_ELIGIBILITY_REASONS = {
   alreadyLotted: "already_lotted",
   eventBranchMismatch: "event_branch_mismatch",
   noCurrentTariff: "no_current_tariff",
+  debtsSettled: "debts_settled",
   eventDateInPast: "event_date_in_past",
 } as const;
 

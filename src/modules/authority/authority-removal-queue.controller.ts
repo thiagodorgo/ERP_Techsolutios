@@ -3,6 +3,7 @@ import type { Request } from "express";
 import { requireTenantContext } from "../core-saas/middleware/rbac.middleware.js";
 import { AUTHORITY_REMOVAL_STATUSES, type AuthorityRemovalStatus } from "./authority-removal.types.js";
 import { readRemovalPlate, stripUnstorableText } from "./authority-removal.validators.js";
+import { parseRemovalAlarmCursor } from "./authority-removal-queue-alarm.js";
 import type { AuthorityRemovalQueueService } from "./authority-removal-queue.service.js";
 import {
   AuthorityRemovalQueueError,
@@ -27,7 +28,13 @@ export class AuthorityRemovalQueueController {
 
   async list(request: Request) {
     const page = await (await this.resolveService()).list(actorOf(request), parseFilter(request.query as RawRecord));
-    return { body: { data: page.items, pagination: { total: page.total, limit: page.limit, offset: page.offset } } };
+    return {
+      body: {
+        data: page.items,
+        pagination: { total: page.total, limit: page.limit, offset: page.offset },
+        ...(page.alarm && { alarm: page.alarm }),
+      },
+    };
   }
 
   async getPreference(request: Request) {
@@ -118,6 +125,7 @@ function parseFilter(query: RawRecord): AuthorityRemovalQueueFilter {
     status: status as AuthorityRemovalStatus | undefined,
     pending: pending === undefined ? undefined : pending === "true",
     receivedSince: receivedSince === undefined ? undefined : parseDate(receivedSince, "receivedSince"),
+    ...(query.alarm === "true" && { alarm: { cursor: parseRemovalAlarmCursor(query.alarmCursor) } }),
     limit: Math.min(parseCount(query.limit, DEFAULT_LIMIT, 1, "limit"), MAX_LIMIT),
     offset: parseCount(query.offset, 0, 0, "offset"),
   };

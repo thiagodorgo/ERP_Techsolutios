@@ -115,6 +115,7 @@ test("M06 publica as quatro classes por fonte e mantém o retrato no replay", as
     id: batchId, tenant_id: tenantId, source_snapshot: input.sourceSnapshot, extractor_version: input.extractorVersion,
     transformer_version: input.transformerVersion, dictionary_version: input.dictionaryVersion, scope: input.scope,
     source_organization_map_version: input.sourceOrganizationMapVersion, state: "planned", checkpoint: null,
+    target_yard_legacy_id: null, dry_run: false,
     rows_read: 0n, rows_written: 0n, rows_held: 0n, rows_skipped_structure_only: 0n,
     started_at: null, finished_at: null, operator_id: null, created_by: null, updated_by: null,
     created_at: new Date(), updated_at: new Date(),

@@ -27,7 +27,8 @@ type CounterSeed = {
   readonly sourceKey: string;
   readonly declared: number;
   readonly found: number;
-  readonly processId?: string;
+  readonly counterColumn?: string;
+  readonly historicalRecordId?: string;
 };
 
 const queryFor = (sourceKey: string) =>
@@ -70,6 +71,9 @@ if (!connectionString) {
     readonly keyNobody: string;
     readonly keyA1: string;
     readonly keyA2: string;
+    readonly linkedRecordId: string;
+    readonly unlinkedRecordId: string;
+    readonly linkedOrigin: string;
   };
 
   let admin: PrismaClient | undefined;
@@ -82,6 +86,7 @@ if (!connectionString) {
     const w = await worldPromise;
     for (const tenantId of [w.tenantA, w.tenantB]) {
       await admin.legacyM02MediaCounter.deleteMany({ where: { tenant_id: tenantId } });
+      await admin.historicalRecord.deleteMany({ where: { tenant_id: tenantId } });
       await admin.userAccessScope.deleteMany({ where: { tenant_id: tenantId } });
       await admin.user.deleteMany({ where: { tenant_id: tenantId } });
       await admin.legacyImportBatch.deleteMany({ where: { tenant_id: tenantId } });
@@ -193,11 +198,11 @@ if (!connectionString) {
             source_system: SOURCE_SYSTEM,
             source_table: SOURCE_TABLE,
             source_key: seedEntry.sourceKey,
-            counter_column: COUNTER_COLUMN,
+            counter_column: seedEntry.counterColumn ?? COUNTER_COLUMN,
             declared_count: seedEntry.declared,
             found_count: seedEntry.found,
             process_id: processId,
-            historical_record_id: null,
+            historical_record_id: seedEntry.historicalRecordId ?? null,
             import_batch_id: batchA.id,
             created_by: null,
             updated_by: null,
@@ -212,6 +217,21 @@ if (!connectionString) {
     await seedCounter({ sourceKey: keyNobody, declared: 3, found: 0 }, null);
     await seedCounter({ sourceKey: keyA1, declared: 5, found: 5 }, processA1);
     await seedCounter({ sourceKey: keyA2, declared: 7, found: 7 }, processA2);
+
+    const createRecord = (sourceKey: string, inspectionId: number) => withTenantRls(admin!, tenantA, (tx) =>
+      tx.historicalRecord.create({
+        data: {
+          tenant_id: tenantA, source_system: SOURCE_SYSTEM, source_table: "vistoriacarro", source_key: sourceKey,
+          record_class: "historical", period_state: "closed", branch_id: branchA1,
+          payload: { vi_id: inspectionId }, payload_schema_version: "vistoriacarro@1",
+        },
+      }),
+    );
+    const linkedOrigin = "vehicle-media-key";
+    const linkedRecord = await createRecord("different-inspection-key", 1);
+    const unlinkedRecord = await createRecord(linkedOrigin, 2);
+    await seedCounter({ sourceKey: linkedOrigin, declared: 3, found: 0, historicalRecordId: linkedRecord.id }, null);
+    await seedCounter({ sourceKey: linkedOrigin, counterColumn: "vef_nome_foto_saida", declared: 2, found: 0 }, processA2);
 
     const seedScope = async (tenantId: string, userId: string, scopeType: string, resource: { branch?: string; yard?: string }): Promise<void> => {
       await withTenantRls(admin!, tenantId, (tx) =>
@@ -238,6 +258,7 @@ if (!connectionString) {
       tenantA, tenantB, yardA1, yardA2, branchA1,
       userOrgA: userOrgA.id, userOrgB: userOrgB.id, userYardA1: userYardA1.id, userBranchA1: userBranchA1.id,
       keyNobody, keyA1, keyA2,
+      linkedRecordId: linkedRecord.id, unlinkedRecordId: unlinkedRecord.id, linkedOrigin,
     };
   }
 
@@ -266,6 +287,29 @@ if (!connectionString) {
       found: 0,
       difference: 3,
     }]);
+  });
+
+  test("15c-b: detail and exact origin return the same scoped counts without origin fields", async () => {
+    const w = await world();
+    const svc = await service();
+    const input = { screen: "yard", sourceTable: "vistoriacarro", includeMediaCounters: true } as const;
+    for (const [userId, expectedCount] of [[w.userOrgA, 2], [w.userBranchA1, 1]] as const) {
+      const reader = actor(w.tenantA, userId);
+      const plain = await svc.get(reader, w.linkedRecordId, { ...input, includeMediaCounters: false });
+      const exact = await svc.mediaCounters(reader, queryFor(w.linkedOrigin));
+      assert.equal(exact.length, expectedCount);
+      assert.deepEqual(exact.map(({ counter_column, declared, found }) => [counter_column, declared, found]), [
+        [COUNTER_COLUMN, 3, 0],
+        ...(expectedCount === 2 ? [["vef_nome_foto_saida", 2, 0]] : []),
+      ]);
+      assert.deepEqual(await svc.get(reader, w.linkedRecordId, input), {
+        ...plain,
+        media_counters: exact.map(({ counter_column, declared, found, difference }) => ({
+          counter_column, declared, found, difference,
+        })),
+      });
+      assert.equal(Object.hasOwn(await svc.get(reader, w.unlinkedRecordId, input), "media_counters"), false);
+    }
   });
 
   test("B-LEG-M02-15b-fix T-R5-P2: yard and branch actors read the counter of their own process", async () => {

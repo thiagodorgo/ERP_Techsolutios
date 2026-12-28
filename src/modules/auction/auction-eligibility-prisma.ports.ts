@@ -1,8 +1,10 @@
+import { withTenantRls } from "../../database/rls.js";
 import { LEGAL_RESTRICTION_TYPE_LABELS } from "../impound/impound.dto.js";
 import { isNotificationTrailComplete } from "../impound/impound.notifications.js";
 import { ChargeError } from "../charging/charge.types.js";
 import { auctionLotVehicleLabel } from "./auction.repository.js";
-import { AuctionError } from "./auction.types.js";
+import { AuctionError, type AuctionDebtsSettledPort } from "./auction.types.js";
+import { PrismaAuctionSettledWithdrawal } from "./auction-settled-withdrawal-prisma.js";
 import { hasRegisteredOwnerNotice } from "./auction.eligibility.js";
 import type {
   AuctionEligibilityCandidatesPort,
@@ -10,22 +12,23 @@ import type {
   AuctionEventBalanceSnapshotPort,
 } from "./auction.service.js";
 
-// B-LEI-INCLUSAO-MASSA (L1) — portas Prisma de elegibilidade e saldo do AuctionEventService.
-// Os candidatos e o saldo são resolvidos compondo repositórios/portas já cabeados do módulo (nada de
-// acesso Prisma novo aqui — evita chave T13 na guarda san3-05). O saldo usa o ATOR REAL da requisição:
+// B-LEI-INCLUSAO-MASSA (L1) — portas Prisma do AuctionEventService.
+// As portas compõem consultas já cabeadas. O saldo usa o ATOR REAL da requisição:
 // a cobrança recusa "system" (`anyUuid.test(actor.userId)` em charge.process-access.ts) e, sem ator,
 // a massa recusaria tudo ou gravaria 0,00 em silêncio.
 export async function createPrismaAuctionEligibilityPorts(): Promise<{
   readonly candidates: AuctionEligibilityCandidatesPort;
   readonly balance: AuctionEventBalanceSnapshotPort;
+  readonly debtsSettled: AuctionDebtsSettledPort;
 }> {
-  const [{ createPrismaAuctionPorts }, { createPrismaImpoundRepository }, { createPrismaYardRepository }, { createDefaultChargeService }, { createDefaultNotificationService }] =
+  const [{ createPrismaAuctionPorts }, { createPrismaImpoundRepository }, { createPrismaYardRepository }, { createDefaultChargeService }, { createDefaultNotificationService }, { prisma }] =
     await Promise.all([
       import("./auction-prisma.repository.js"),
       import("../impound/impound-prisma.repository.js"),
       import("../yard/yard-prisma.repository.js"),
       import("../charging/charge.service.js"),
       import("../impound/impound.notifications.service.js"),
+      import("../../database/prisma.js"),
     ]);
   const [ports, impound, yards, charge, notificationService] = await Promise.all([
     createPrismaAuctionPorts(),
@@ -109,5 +112,8 @@ export async function createPrismaAuctionEligibilityPorts(): Promise<{
     }
   };
 
-  return { candidates, balance };
+  const debtsSettled: AuctionDebtsSettledPort = (tenantId, processId) =>
+    withTenantRls(prisma, tenantId, (tx) => new PrismaAuctionSettledWithdrawal(tx).areDebtsSettled(tenantId, processId));
+
+  return { candidates, balance, debtsSettled };
 }

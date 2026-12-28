@@ -20,7 +20,7 @@ import {
 } from "./charge.dto.js";
 import { ChargeEntryItemError } from "./charge.entry.js";
 import type { ChargeService } from "./charge.service.js";
-import type { ProcessCharge } from "./charge.types.js";
+import { SettlementBlockedByStuckNfseError, type ProcessCharge } from "./charge.types.js";
 
 export type ChargeServiceResolver = () => Promise<ChargeService>;
 
@@ -111,7 +111,14 @@ export class ChargeController {
     const rawAsOf = request.query?.asOf;
     const asOf = rawAsOf === undefined ? undefined : typeof rawAsOf === "string" ? rawAsOf : "";
     const processId = readRouteParam(request.params.processId);
-    const statement = await service.getStatement(actor, processId, new Date(), asOf);
+    let statement;
+    try {
+      statement = await service.getStatement(actor, processId, new Date(), asOf, { withdrawalProjection: true });
+    } catch (error) {
+      if (!(error instanceof SettlementBlockedByStuckNfseError)) throw error;
+      const { statusCode, code, reason, message, count } = error;
+      return { status: statusCode, body: { error: { code, reason, message, count } } };
+    }
     if (asOf !== undefined) {
       // Auditoria §6: só a data simulada (nunca valor, quantidade nem dado pessoal).
       await recordRequestAuditBestEffort(request, {
@@ -215,6 +222,13 @@ export class ChargeController {
       status: result.replayed ? 200 : 201,
       data: toSettlementReversalDto(result, names.get(result.reversal.actorUserId) ?? null),
     };
+  }
+
+  async listSettlementReversalSpots(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    const processId = readRouteParam(request.params.processId);
+    const settlementId = readRouteParam(request.params.id);
+    return { data: await service.listSettlementReversalSpots(actor, processId, settlementId) };
   }
 
   // B-LEG-M03-04d — lista de recibos do processo. Auditoria por allowlist: só a contagem.

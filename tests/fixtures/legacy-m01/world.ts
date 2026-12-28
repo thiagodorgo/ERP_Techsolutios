@@ -5,7 +5,9 @@ import type { TestContext } from "node:test";
 import { withTenantRls } from "../../../src/database/rls.js";
 import { provisionYardChecklistTemplates } from "../../../src/modules/checklists/yard-checklist.provisioning.js";
 import { compileM01StatusMap, decideM01VehicleRow, M01_STATUS_CSV_HEADER, parseM01Delimited } from "../../../src/modules/legacy-import/contracts/m01-load-contract.js";
-import { LegacyImportBatchRunner } from "../../../src/modules/legacy-import/import-batch.runner.js";
+import { LegacyImportService } from "../../../src/modules/legacy-import/legacy-import.service.js";
+import { m08Input } from "../../helpers/legacy-m08-input.js";
+import { LegacyImportBatchRunner, type RunLegacyImportInput } from "../../../src/modules/legacy-import/import-batch.runner.js";
 import { collectM01ExcludedSignals } from "../../../src/modules/legacy-import/importers/m01-projection.js";
 import { createPrismaM08PeopleTarget } from "../../../src/modules/legacy-import/importers/m08-prisma.target.js";
 import { applyLegacyM08People } from "../../../src/modules/legacy-import/importers/m08.import.js";
@@ -50,6 +52,7 @@ async function organization(h: SessaoRealHarness, tag: string, yardKeys: string[
   const batch = await db.legacyImportBatch.create({ data: {
     tenant_id: tenantId, source_snapshot: tenantId, extractor_version: "v1", transformer_version: "v1",
     dictionary_version: "v1", scope: "archive", source_organization_map_version: "mapa-v1",
+    operator_id: userId,
   } });
   const yards = new Map<string, string>();
   const profiles = new Map<string, string>();
@@ -141,15 +144,19 @@ export async function prepareLoad(h: SessaoRealHarness, org: Organization, forei
     entryTime: row.ve_hora_entrada, exitDate: row.ve_data_saida,
   }, { ...projection, actorTenantId: tenantId, ceiling: cutover }));
   const runner = new LegacyImportBatchRunner(repository, () => cutover);
-  const run = () => runner.run({
+  const actor = { tenantId, userId, roles: ["tenant_admin"], permissions: ["legacy_import:run"], explicitPermissions: true } as const;
+  const service = new LegacyImportService(runner);
+  const input: RunLegacyImportInput = {
     tenantId, actorUserId: userId, sourceSystem, sourceSnapshot: tenantId, existingBatchId: batchId,
     extractorVersion: "v1", transformerVersion: "v1", dictionaryVersion: "v1", scope: "archive",
     columns, tables, manifest: Object.fromEntries(tables.map(({ name }) => [name, 0])),
     sourceOrganizationMapVersion: "mapa-v1", sourceOrganizationMap,
     m01Projection: projection,
+    m08People: m08Input({ patios: localPatios, veiculos: rows, veiculos_adicional: additional }),
     m02Projection: { snapshotDate: cutover, tables: inspectionTables },
-  });
-  return { rows, localPatios, decisions, archive, run };
+  };
+  const run = () => service.run(actor, input);
+  return { rows, localPatios, decisions, archive, run, input, actor, cutover };
 }
 
 export function readLoad(h: SessaoRealHarness, org: Organization) {

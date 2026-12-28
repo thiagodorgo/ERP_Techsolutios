@@ -18,6 +18,8 @@ import { planLegacyGeography } from "../src/modules/legacy-import/importers/geog
 import { archiveLegacyM06 } from "../src/modules/legacy-import/importers/m06.import.js";
 import { archiveLegacyM04 } from "../src/modules/legacy-import/importers/m04.import.js";
 import { archiveLegacyM05, type M05ArchiveTarget } from "../src/modules/legacy-import/importers/m05.import.js";
+import { composeM03Archive, composeM03CatalogWork, type M03ArchiveSource } from "../src/modules/legacy-import/importers/m03.import.js";
+import { M03_ARCHIVE_FINANCIAL_SOURCES } from "../src/modules/legacy-import/importers/m03.js";
 import { LEGACY_M05_TABLES } from "../src/modules/legacy-import/importers/m05.js";
 import {
   planLegacyAuthorityCredentials,
@@ -105,6 +107,19 @@ const PROOFS: Readonly<Record<string, (mark: string | null) => boolean | Promise
   "cidades.cid_apagado@geographic": (mark) => geography({ cidades: [{ cid_id: "1", cid_nome: "Cidade", cid_uf: "XX", cid_cod: "", cid_apagado: mark }] }),
   "delegacias.de_apagado@m09": (mark) => active(unit({ delegaciaRows: [{ de_id: "1", de_nome: "Delegacia", de_setor: "1", de_apagado: mark }] })),
   "departamentos.dt_apagado@departments": (mark) => active(planLegacyDepartmentTeams([{ dt_id: "1", dt_descricao: "Setor", dt_apagado: mark }]).teams),
+  "itens_planilha.it_apagado@m03": (mark) => {
+    const archive = composeM03Archive("synthetic", {
+      inventory: readFileSync("docs/migracao-legado/inventario-esquema-m03.csv", "utf8").trim().split(/\r?\n/).slice(1)
+        .map((line) => {
+          const [table, column, description, usage] = line.split(";");
+          return { itemId: table + "." + column, description, usage };
+        }),
+      manifest: Object.fromEntries(M03_ARCHIVE_FINANCIAL_SOURCES.map((table) => [table, Number(table === "itens_planilha")])) as M03ArchiveSource["manifest"],
+      rows: { itens_planilha: [{ it_id: "007", it_descricao: "Serviço", it_apagado: mark }] },
+    }, new Map(), new Map(), {});
+    assert.equal(archive.length, 1);
+    return composeM03CatalogWork(archive).length === 1;
+  },
   "leilao_nome.le_apagado@m06": (mark) => auctionEvent(mark),
   "motoristas.mt_apagado@m08": m08("motoristas", "mt_apagado"),
   "motoristas.mt_apagado@m09": (mark) => active(planLegacyTowDrivers([{ mt_id: "1", mt_auto_socorro: "2", mt_apagado: mark }]).drivers),

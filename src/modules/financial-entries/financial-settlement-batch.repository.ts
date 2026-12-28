@@ -1,5 +1,5 @@
 import type { FinancialUowContext } from "../financial-uow/financial-uow.js";
-import type { CreateSettlementBatchInput, SettlementBatchResult, SettlementBatchStatus } from "./financial-settlement-batch.types.js";
+import type { CreateSettlementBatchInput, SettlementBatchResult, SettlementBatchStatus, SettlementBatchActor, SettlementBatchAccountOption, SettlementBatchDetails, SettlementBatchList, SettlementBatchListQuery } from "./financial-settlement-batch.types.js";
 
 export type StoredSettlementBatch = SettlementBatchResult & {
   readonly requestFingerprint: string;
@@ -25,6 +25,10 @@ export interface SettlementBatchTransaction {
   lockCashSessions(tenantId: string, yardId: string, accountIds: readonly string[], required: boolean): Promise<ReadonlyMap<string, string>>;
   /** Conta existente, ativa e na moeda do lote. */
   reserveAccounts(tenantId: string, currency: string, accountIds: readonly string[]): Promise<void>;
+  listAccounts(tenantId: string, yardId: string, currency: string): Promise<readonly SettlementBatchAccountOption[]>;
+  chequeNumberInUse(tenantId: string, accountId: string, chequeNumber: string): Promise<boolean>;
+  listBatches(actor: SettlementBatchActor, query: SettlementBatchListQuery): Promise<SettlementBatchList | undefined>;
+  getBatch(actor: SettlementBatchActor, id: string): Promise<SettlementBatchDetails | undefined>;
   createBatch(input: CreateSettlementBatchRecord): Promise<{ readonly id: string }>;
 }
 

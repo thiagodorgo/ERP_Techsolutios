@@ -56,6 +56,10 @@ export type OwnerPortalProcessDto = {
   readonly totalDueLabel: string;
 };
 
+export type OwnerPortalLookupProcessDto = OwnerPortalProcessDto & {
+  readonly ownerNameMasked: string | null;
+};
+
 export function toOwnerPortalProcessDto(
   process: ImpoundProcess,
   yard: { name: string; address: string } | undefined,
