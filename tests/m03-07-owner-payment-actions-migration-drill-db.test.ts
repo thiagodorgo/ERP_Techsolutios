@@ -6,7 +6,7 @@ import pg from "pg";
 import { PORTAL_ACTIONS } from "../src/modules/portal-shared/portal-access-log.types.js";
 
 const migrations = new URL("../prisma/migrations/", import.meta.url);
-const migration = "20270107053000_m03_07_owner_payment_actions";
+const migration = "20270108085700_m03_07_owner_payment_actions";
 const predecessor = "20270105110000_portal_log_external";
 const sql = readFileSync(new URL(`${migration}/migration.sql`, migrations), "utf8");
 const previousSql = readFileSync(new URL(`${predecessor}/migration.sql`, migrations), "utf8");

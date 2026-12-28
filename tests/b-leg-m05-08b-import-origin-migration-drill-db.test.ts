@@ -48,7 +48,7 @@ function deployPrefix(url: string, target: string) {
 }
 
 const MIGRATION = "20261230120100_m05_presentation_import_origin";
-const PERSIST_LEGACY_ACTS = "20270107044300_persist_presentation_legacy_acts";
+const PERSIST_LEGACY_ACTS = "20270108085600_persist_presentation_legacy_acts";
 const sql = readFileSync(path.join("prisma/migrations", MIGRATION, "migration.sql"), "utf8").replaceAll("\r\n", "\n");
 const executable = sql.split("\n").filter((line) => !line.trimStart().startsWith("--")).join("\n");
 

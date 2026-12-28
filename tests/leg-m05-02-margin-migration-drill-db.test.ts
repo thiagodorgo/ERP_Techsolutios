@@ -7,7 +7,7 @@ import { splitStatements } from "../scripts/migration-transaction-guard.mjs";
 
 const table = "payout_platform_margin_rules";
 const migration = new URL(
-  "../prisma/migrations/20270107034500_payout_platform_margin_rules/migration.sql",
+  "../prisma/migrations/20270108085500_payout_platform_margin_rules/migration.sql",
   import.meta.url,
 );
 

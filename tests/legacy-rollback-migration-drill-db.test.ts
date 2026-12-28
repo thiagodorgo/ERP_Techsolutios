@@ -6,7 +6,7 @@ import { Client } from "pg";
 
 import { splitStatements } from "../scripts/migration-transaction-guard.mjs";
 
-const migration = "20270108085400_add_legacy_cutover_events";
+const migration = "20270108085800_add_legacy_cutover_events";
 const migrations = new URL("../prisma/migrations/", import.meta.url);
 const table = "legacy_cutover_events";
 const guard = "legacy_cutover_events_guard_mutation";
