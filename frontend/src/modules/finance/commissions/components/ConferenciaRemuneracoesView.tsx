@@ -1,10 +1,12 @@
-import { ExternalLink, FileDown, Filter, Printer, RefreshCw, Settings, Users } from "lucide-react";
+import { CheckCircle2, Clock, ExternalLink, FileDown, Filter, Printer, Receipt, Settings, Users } from "lucide-react";
 import type { CSSProperties } from "react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 
-import { DENSE_LIST_FETCH_LIMIT } from "../../../../components/dense-list";
-import { Alert, Button, Card, Checkbox, Chip, EmptyState, Input, Modal, Skeleton } from "../../../../components/ui";
+import { DenseTable, DENSE_LIST_FETCH_LIMIT } from "../../../../components/dense-list";
+import type { DenseColumn } from "../../../../components/dense-list";
+import { DetailProp, FilterChip, KpiStatCard, StatePanel, StatePanelAction } from "../../../../components/patterns";
+import { Button, Card, Checkbox, Chip, Input, Modal, Skeleton } from "../../../../components/ui";
 import { downloadCsv } from "../../../../lib/csv";
 import {
   buildRemuneracoesCsv,
@@ -39,24 +41,27 @@ const COLUMN_LABELS: Record<ColumnKey, string> = {
 
 const toolbarStyle: CSSProperties = { display: "flex", alignItems: "center", gap: "var(--space-8)", flexWrap: "wrap", justifyContent: "space-between" };
 const actionsStyle: CSSProperties = { display: "flex", alignItems: "center", gap: "var(--space-8)", flexWrap: "wrap" };
-const totalsGridStyle: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: "var(--space-10)", marginBottom: "var(--space-12)" };
-const totalCardStyle: CSSProperties = { display: "flex", flexDirection: "column", gap: "var(--space-2)", padding: "var(--space-10)", border: "1px solid var(--border)", borderRadius: "var(--radius-md, 10px)" };
-const totalLabelStyle: CSSProperties = { fontSize: "var(--text-sm)", color: "var(--text-secondary)", fontWeight: 700 };
-const totalValueStyle: CSSProperties = { fontSize: "var(--text-2xl, 22px)", fontWeight: 800, fontVariantNumeric: "tabular-nums" };
 const mutedStyle: CSSProperties = { fontSize: "var(--text-sm)", color: "var(--text-secondary)" };
-const tabularStyle: CSSProperties = { fontVariantNumeric: "tabular-nums" };
 const columnsPanelStyle: CSSProperties = { display: "flex", gap: "var(--space-12)", flexWrap: "wrap", padding: "var(--space-10)", border: "1px solid var(--border)", borderRadius: "var(--radius-md, 10px)", marginBottom: "var(--space-10)" };
-const checkboxCellStyle: CSSProperties = { display: "inline-flex", alignItems: "center", justifyContent: "center", minWidth: 44, minHeight: 44, cursor: "pointer" };
+const checkboxCellStyle: CSSProperties = { display: "inline-flex", alignItems: "center", justifyContent: "center", minWidth: 44, minHeight: 40, cursor: "pointer" };
 const dotBaseStyle: CSSProperties = { display: "inline-block", width: 10, height: 10, borderRadius: "50%", verticalAlign: "middle" };
 const scrollAreaStyle: CSSProperties = { maxHeight: "calc(100vh - 320px)", overflowY: "auto", marginTop: "var(--space-8)" };
+// O cartão ligado fica marcado à vista: borda e selo (a biblioteca só publica `aria-pressed`).
+const PRESSED_BORDER = "var(--color-status-info)";
+const PRESSED_TAG = { label: "Filtro ligado", bg: "var(--surface-panel-muted)", fg: "var(--color-status-info)" };
 const modalFieldStyle: CSSProperties = { marginBottom: "var(--space-12)" };
 const modalFooterStyle: CSSProperties = { display: "flex", justifyContent: "flex-end", gap: "var(--space-8)", marginTop: "var(--space-16)" };
 
 type LoadState = {
   readonly items: CommissionCalculation[];
+  /** Quantas o servidor tem no filtro; maior que a lista carregada, a tela diz "nos primeiros N". */
+  readonly total: number;
   readonly loading: boolean;
   readonly error: string | null;
+  readonly refused?: boolean;
 };
+
+type SettlementFilter = "pending" | "settled";
 
 type Feedback = { readonly ok: boolean; readonly message: string };
 
@@ -72,7 +77,7 @@ function StatusDot({ settled }: { readonly settled: boolean }) {
       role="img"
       aria-label={label}
       title={label}
-      style={{ ...dotBaseStyle, background: settled ? "#16A34A" : "#DC2626" }}
+      style={{ ...dotBaseStyle, background: settled ? "var(--color-status-success)" : "var(--color-status-danger)" }}
     />
   );
 }
@@ -96,7 +101,7 @@ export function ConferenciaRemuneracoesView({
 }) {
   // loading inicia false (como useStatement) → o estado vazio honesto é o render inicial (SSR/D-007);
   // a 1ª carga liga o skeleton no cliente. Sem fabricar linha em nenhum momento.
-  const [state, setState] = useState<LoadState>({ items: [], loading: false, error: null });
+  const [state, setState] = useState<LoadState>({ items: [], total: 0, loading: false, error: null });
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   const [columns, setColumns] = useState<ColumnVisibility>({ data: true, origem: true, valor: true, extrato: true });
   const [columnsPanelOpen, setColumnsPanelOpen] = useState(false);
@@ -106,6 +111,10 @@ export function ConferenciaRemuneracoesView({
   const [description, setDescription] = useState("");
   const [feedback, setFeedback] = useState<Feedback | null>(null);
   const [printOpen, setPrintOpen] = useState(false);
+  const [listFilter, setListFilter] = useState<SettlementFilter | null>(null);
+  const [expandedId, setExpandedId] = useState<string | null>(null);
+  // Dois cliques no mesmo instante liquidam uma vez só (o botão só desliga no desenho seguinte).
+  const settleBusy = useRef(false);
 
   const load = useCallback(async () => {
     setState((prev) => ({ ...prev, loading: true, error: null }));
@@ -116,10 +125,10 @@ export function ConferenciaRemuneracoesView({
       limit: DENSE_LIST_FETCH_LIMIT,
     });
     if (data.source === "fallback") {
-      setState({ items: [], loading: false, error: data.fallbackReason ?? "Não foi possível carregar as remunerações." });
+      setState({ items: [], total: 0, loading: false, error: data.fallbackReason ?? "Não foi possível carregar as remunerações.", refused: data.refused });
       return;
     }
-    setState({ items: data.items, loading: false, error: null });
+    setState({ items: data.items, total: data.pagination.total, loading: false, error: null });
   }, [context, professional.userId, from, to]);
 
   useEffect(() => {
@@ -154,7 +163,18 @@ export function ConferenciaRemuneracoesView({
     [selectedItems],
   );
 
-  const allSelected = state.items.length > 0 && selected.size === state.items.length;
+  // O cartão recorta a lista já carregada. Trocar o filtro limpa a seleção: nada escondido entra na liquidação.
+  const visibleItems = useMemo(
+    () => (listFilter === null ? state.items : state.items.filter((calc) => isCalculationSettled(calc) === (listFilter === "settled"))),
+    [state.items, listFilter],
+  );
+  const applyFilter = (next: SettlementFilter | null) => {
+    setListFilter(next);
+    setExpandedId(null);
+    setSelected(new Set());
+  };
+
+  const allSelected = visibleItems.length > 0 && selected.size === visibleItems.length;
 
   const toggleRow = useCallback((id: string) => {
     setSelected((prev) => {
@@ -166,8 +186,8 @@ export function ConferenciaRemuneracoesView({
   }, []);
 
   const toggleAll = useCallback(() => {
-    setSelected((prev) => (prev.size === state.items.length ? new Set<string>() : new Set(state.items.map((calc) => calc.id))));
-  }, [state.items]);
+    setSelected((prev) => (prev.size === visibleItems.length ? new Set<string>() : new Set(visibleItems.map((calc) => calc.id))));
+  }, [visibleItems]);
 
   const toggleColumn = useCallback((key: ColumnKey) => {
     setColumns((prev) => ({ ...prev, [key]: !prev[key] }));
@@ -179,7 +199,8 @@ export function ConferenciaRemuneracoesView({
   }
 
   async function handleSettle() {
-    if (settling || selected.size === 0) return;
+    if (settleBusy.current || selected.size === 0) return;
+    settleBusy.current = true;
     setSettling(true);
     const outcome = await settleCommissions(context, {
       calculationIds: [...selected],
@@ -189,6 +210,7 @@ export function ConferenciaRemuneracoesView({
       settlementDate: settlementDate || undefined,
       description: description.trim() || undefined,
     });
+    settleBusy.current = false;
     setSettling(false);
     setSettleOpen(false);
     if (outcome.kind === "ok") {
@@ -207,6 +229,54 @@ export function ConferenciaRemuneracoesView({
 
   const statementHref = `/fleet/statement/${professional.profileId}`;
   const activeColumns = (Object.keys(COLUMN_LABELS) as ColumnKey[]).filter((key) => columns[key]);
+  const truncated = state.total > state.items.length;
+  const noData = state.loading || Boolean(state.error);
+
+  const kpiCards = [
+    { filter: "pending", label: "Total a pagar", value: formatBRL(totals.toPay), hint: "remunerações pendentes", icon: Clock, iconBg: "var(--ps-aviso-fundo)", iconColor: "var(--ps-aviso)" },
+    { filter: "settled", label: "Liquidado", value: formatBRL(totals.settledTotal), hint: "já creditado no extrato", icon: CheckCircle2, iconBg: "var(--ps-ok-fundo)", iconColor: "var(--ps-ok)" },
+    { filter: null, label: "Serviços", value: formatCommissionCount(totals.count), hint: "todas as remunerações", icon: Receipt, iconBg: "var(--surface-panel-muted)", iconColor: "var(--color-status-info)" },
+  ] as const;
+
+  const originLabel = (calc: CommissionCalculation) => {
+    const origin = describeCommissionOrigin(calc.sourceType, calc.sourceId);
+    return origin.kind === "none" ? "—" : origin.label;
+  };
+
+  const tableColumns: DenseColumn<CommissionCalculation>[] = [
+    {
+      key: "select",
+      header: "Seleção",
+      width: 90,
+      render: (calc) => (
+        // A caixa é da seleção, não da linha: o clique e a tecla nela não abrem o detalhe.
+        <label style={checkboxCellStyle} onClick={(event) => event.stopPropagation()} onKeyDown={(event) => event.stopPropagation()}>
+          <input
+            type="checkbox"
+            checked={selected.has(calc.id)}
+            onChange={() => toggleRow(calc.id)}
+            aria-label={`Selecionar remuneração de ${formatCommissionDate(calc.createdAt)}`}
+          />
+        </label>
+      ),
+    },
+    {
+      key: "status",
+      header: "Situação",
+      render: (calc) => {
+        const settled = isCalculationSettled(calc);
+        return (
+          <>
+            <StatusDot settled={settled} /> <Chip tone={getSettlementTone(settled)}>{getSettlementLabel(settled)}</Chip>
+          </>
+        );
+      },
+    },
+    ...(columns.data ? [{ key: "data", header: "Data", tabular: true, render: (calc: CommissionCalculation) => formatCommissionDate(calc.createdAt) }] : []),
+    ...(columns.origem ? [{ key: "origem", header: "Origem", render: originLabel }] : []),
+    ...(columns.valor ? [{ key: "valor", header: "Valor da remuneração", align: "right" as const, tabular: true, render: (calc: CommissionCalculation) => formatBRL(calc.amount) }] : []),
+    ...(columns.extrato ? [{ key: "extrato", header: "Extrato", render: (calc: CommissionCalculation) => (isCalculationSettled(calc) ? "Lançado" : "—") }] : []),
+  ];
 
   return (
     <Card
@@ -232,20 +302,29 @@ export function ConferenciaRemuneracoesView({
       ) : null}
 
       {/* Totalizadores derivados */}
-      <div style={totalsGridStyle}>
-        <div style={totalCardStyle}>
-          <span style={totalLabelStyle}>Total a pagar</span>
-          <strong style={totalValueStyle}>{formatBRL(totals.toPay)}</strong>
-        </div>
-        <div style={totalCardStyle}>
-          <span style={totalLabelStyle}>Liquidado</span>
-          <strong style={totalValueStyle}>{formatBRL(totals.settledTotal)}</strong>
-        </div>
-        <div style={totalCardStyle}>
-          <span style={totalLabelStyle}>Serviços</span>
-          <strong style={totalValueStyle}>{formatCommissionCount(totals.count)}</strong>
-        </div>
+      <div className="pat-kpi-row pat-kpi-row--3" aria-busy={state.loading || undefined}>
+        {kpiCards.map((card) => {
+          const pressed = listFilter === card.filter;
+          const marked = pressed && card.filter !== null;
+          return (
+            <KpiStatCard
+              key={card.label}
+              icon={card.icon}
+              iconBg={card.iconBg}
+              iconColor={card.iconColor}
+              value={noData ? "—" : card.value}
+              label={card.label}
+              hint={noData ? "sem dado agora" : truncated ? `nos primeiros ${state.items.length}` : card.hint}
+              pressed={pressed}
+              border={marked ? PRESSED_BORDER : undefined}
+              tag={marked ? PRESSED_TAG : undefined}
+              onClick={() => applyFilter(pressed ? null : card.filter)}
+            />
+          );
+        })}
       </div>
+
+      <FilterChip label={listFilter === null ? null : listFilter === "settled" ? "Liquidado" : "Total a pagar"} onClear={() => applyFilter(null)} />
 
       {/* Barra de ações: seletor de colunas · CSV · imprimir · engrenagem (liquidar em lote) */}
       <div style={toolbarStyle}>
@@ -293,89 +372,72 @@ export function ConferenciaRemuneracoesView({
       {state.loading ? <Skeleton lines={5} /> : null}
 
       {!state.loading && state.error ? (
-        <Alert title="Não foi possível carregar as remunerações" tone="warning">
-          {state.error}{" "}
-          <Button type="button" size="sm" variant="secondary" onClick={() => void load()}>
-            <RefreshCw size={14} aria-hidden /> Tentar novamente
-          </Button>
-        </Alert>
+        state.refused ? (
+          <StatePanel tone="forbidden" embedded title="Acesso não permitido" detail="Seu perfil não pode ver estas remunerações. Peça ao administrador da organização." />
+        ) : (
+          <StatePanel
+            tone="error"
+            embedded
+            title="Não foi possível carregar as remunerações"
+            detail={state.error}
+            actions={<StatePanelAction label="Tentar de novo" onClick={() => void load()} />}
+          />
+        )
       ) : null}
 
-      {!state.loading && !state.error && state.items.length === 0 ? (
-        <EmptyState
-          title="Sem remunerações no período"
-          detail="Nenhuma remuneração foi calculada para este profissional no período selecionado. Ajuste o filtro para consultar outro intervalo."
+      {!state.loading && !state.error && visibleItems.length === 0 ? (
+        <StatePanel
+          tone="empty"
+          embedded
+          title={listFilter === null ? "Sem remunerações no período" : "Nenhuma remuneração neste filtro"}
+          detail={
+            listFilter === null
+              ? "Nenhuma remuneração foi calculada para este profissional no período selecionado. Ajuste o filtro para consultar outro intervalo."
+              : "Tire o filtro para ver as outras remunerações do período."
+          }
         />
       ) : null}
 
-      {!state.loading && !state.error && state.items.length > 0 ? (
+      {!state.loading && !state.error && visibleItems.length > 0 ? (
         <div style={scrollAreaStyle}>
-          <table className="ui-table dense-table">
-            <thead>
-              <tr>
-                <th scope="col">
-                  <span style={checkboxCellStyle}>
-                    <input
-                      type="checkbox"
-                      checked={allSelected}
-                      onChange={toggleAll}
-                      aria-label="Selecionar todas as remunerações"
-                    />
-                  </span>
-                </th>
-                <th scope="col">Situação</th>
-                {columns.data ? <th scope="col">Data</th> : null}
-                {columns.origem ? <th scope="col">Origem</th> : null}
-                {columns.valor ? (
-                  <th scope="col" className="dense-col-right dense-col-tabular">
-                    Valor da remuneração
-                  </th>
+          <label style={{ ...checkboxCellStyle, gap: "var(--space-8)" }}>
+            <input type="checkbox" checked={allSelected} onChange={toggleAll} aria-label="Selecionar todas as remunerações" />
+            <span style={mutedStyle}>Selecionar todas as da lista</span>
+          </label>
+          <DenseTable
+            rows={visibleItems}
+            keyForRow={(calc) => calc.id}
+            columns={tableColumns}
+            sort={null}
+            onSort={() => undefined}
+            onRowClick={(calc) => setExpandedId((current) => (current === calc.id ? null : calc.id))}
+            expandedKey={expandedId}
+            renderDetail={(calc) => (
+              <div className="pat-ab-detail-content">
+                <div className="pat-ab-detail-grid pat-ab-detail-grid--2">
+                  <div className="pat-ab-detail-col">
+                    <DetailProp label="Profissional">{professional.name}</DetailProp>
+                    <DetailProp label="Origem">
+                      <OriginCell sourceType={calc.sourceType} sourceId={calc.sourceId} />
+                    </DetailProp>
+                    <DetailProp label="Data">{formatCommissionDate(calc.createdAt)}</DetailProp>
+                  </div>
+                  <div className="pat-ab-detail-col">
+                    <DetailProp label="Valor da remuneração">{formatBRL(calc.amount)}</DetailProp>
+                    <DetailProp label="Situação">{getSettlementLabel(isCalculationSettled(calc))}</DetailProp>
+                    <DetailProp label="Liquidada em">{calc.settledAt ? formatCommissionDate(calc.settledAt) : "—"}</DetailProp>
+                  </div>
+                </div>
+                {isCalculationSettled(calc) ? (
+                  <div className="pat-ab-detail-actions">
+                    <Link to={statementHref} aria-label="Ver lançamento no extrato do profissional">
+                      <ExternalLink size={13} aria-hidden /> Ver no extrato
+                    </Link>
+                  </div>
                 ) : null}
-                {columns.extrato ? <th scope="col">Extrato</th> : null}
-              </tr>
-            </thead>
-            <tbody>
-              {state.items.map((calc) => {
-                const settled = isCalculationSettled(calc);
-                return (
-                  <tr key={calc.id}>
-                    <td>
-                      <label style={checkboxCellStyle}>
-                        <input
-                          type="checkbox"
-                          checked={selected.has(calc.id)}
-                          onChange={() => toggleRow(calc.id)}
-                          aria-label={`Selecionar remuneração de ${formatCommissionDate(calc.createdAt)}`}
-                        />
-                      </label>
-                    </td>
-                    <td>
-                      <StatusDot settled={settled} />{" "}
-                      <Chip tone={getSettlementTone(settled)}>{getSettlementLabel(settled)}</Chip>
-                    </td>
-                    {columns.data ? <td style={tabularStyle}>{formatCommissionDate(calc.createdAt)}</td> : null}
-                    {columns.origem ? (
-                      <td>
-                        <OriginCell sourceType={calc.sourceType} sourceId={calc.sourceId} />
-                      </td>
-                    ) : null}
-                    {columns.valor ? <td className="dense-col-right dense-col-tabular">{formatBRL(calc.amount)}</td> : null}
-                    {columns.extrato ? (
-                      <td>
-                        {settled ? (
-                          <Link to={statementHref} aria-label="Ver lançamento no extrato do profissional">
-                            <ExternalLink size={13} aria-hidden /> Ver no extrato
-                          </Link>
-                        ) : (
-                          <span style={mutedStyle}>—</span>
-                        )}
-                      </td>
-                    ) : null}
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
+              </div>
+            )}
+          />
           {activeColumns.length === 0 ? <p style={mutedStyle}>Nenhuma coluna adicional visível.</p> : null}
         </div>
       ) : null}

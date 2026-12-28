@@ -1,7 +1,7 @@
 {
   "geradoPor": "scripts/padrao-telas-census.mjs",
   "versao": 2,
-  "arquivosTotal": 1280,
+  "arquivosTotal": 1286,
   "cores": {
     "frontend/src/components/TablePage.tsx": {
       "#ecfdf5": 1,
@@ -405,10 +405,6 @@
       "#f1f5f9": 1,
       "#64748b": 1
     },
-    "frontend/src/modules/finance/commissions/components/ConferenciaRemuneracoesView.tsx": {
-      "#16a34a": 1,
-      "#dc2626": 1
-    },
     "frontend/src/modules/finance/commissions/components/PrintRemuneracoesModal.tsx": {
       "#000000": 3,
       "#475569": 1,
@@ -751,11 +747,6 @@
       "#94a3b8": 1,
       "#334155": 1
     },
-    "frontend/src/modules/patios/dashboard/components/PainelPatiosView.tsx": {
-      "#f1f5f9": 1,
-      "#2563eb": 1,
-      "#dc2626": 1
-    },
     "frontend/src/modules/patios/notifications/components/NotificacaoProprietarioDocument.tsx": {
       "#ffffff": 3,
       "#e2e8f0": 1,
@@ -893,9 +884,6 @@
     },
     "frontend/src/modules/patios/profiles/components/PerfilFormModal.tsx": {
       "#0f172a": 1
-    },
-    "frontend/src/modules/patios/profiles/pages/PerfisPage.tsx": {
-      "#e2e8f0": 1
     },
     "frontend/src/modules/patios/release/components/AprovacaoAutoridade.tsx": {
       "#f0fdf4": 1,

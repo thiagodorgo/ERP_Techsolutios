@@ -23,6 +23,11 @@ export function useCommissionsSummary(
   const [loading, setLoading] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // A última leitura boa DESTE pedido (organização, filial, período e operador): a falha na recarga a mantém, com aviso.
+  const [stale, setStale] = useState(false);
+  const [updatedAt, setUpdatedAt] = useState<string | null>(null);
+  const loadedFor = useRef<string | null>(null);
+  const loadedOrg = useRef<string | null>(null);
   const gate = useRef(createLatestRequestGate()).current;
 
   const context = useMemo(
@@ -42,6 +47,15 @@ export function useCommissionsSummary(
     if (!activeContext || !scope) return;
 
     const ticket = gate.begin();
+    const org = `${activeContext.tenantId}|${activeContext.branchId ?? ""}`;
+    const requested = [org, scope, from, to, payeeId].join("|");
+    // Trocou a organização: o extrato da anterior sai antes de o novo chegar.
+    if (loadedOrg.current !== null && loadedOrg.current !== org) {
+      setData(EMPTY);
+      setStale(false);
+      loadedFor.current = null;
+    }
+    loadedOrg.current = org;
     if (background) setIsRefreshing(true);
     else setLoading(true);
     setError(null);
@@ -52,7 +66,13 @@ export function useCommissionsSummary(
     });
     // Resposta de um filtro anterior: descartada. O "carregando" só termina com a leitura atual.
     if (!gate.isLatest(ticket)) return;
-    setData(next);
+    const failed = next.source === "fallback";
+    const keep = failed && !next.refused && loadedFor.current === requested;
+    // A recusa vale até uma leitura boa: a queda que vier depois dela não vira "sem comissões".
+    if (!keep) setData((previous) => (failed && previous.refused ? { ...next, refused: true } : next));
+    setStale(keep);
+    if (!keep) loadedFor.current = failed ? null : requested;
+    if (!failed) setUpdatedAt(new Date().toISOString());
     if (next.source === "fallback") setError(next.fallbackReason ?? "Fallback local ativo.");
     setLoading(false);
     setIsRefreshing(false);
@@ -65,6 +85,9 @@ export function useCommissionsSummary(
   return {
     summary: data.summary,
     source: data.source,
+    refused: data.refused === true,
+    stale,
+    updatedAt,
     loading,
     isRefreshing,
     error,

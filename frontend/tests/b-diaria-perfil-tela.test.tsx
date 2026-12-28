@@ -259,6 +259,7 @@ test("T-20 edição: só desativar passa sem serviço; serviço que deixou de se
   options = [];
   onWrite = () => reply(200, { data: profile("p-sem", "Convênio Antigo", { active: false }) });
   let unmount = await mount(h(PerfisPage), REGISTRY);
+  await openRow("Convênio Antigo");
   await click("Completar o perfil Convênio Antigo");
   const status = all((el) => el.localName === "input" && propsOf(el).type === "checkbox" && propsOf(el).checked === true).at(-1)!;
   await act(async () => (propsOf(status).onChange as (event: unknown) => void)({ target: { checked: false }, currentTarget: { checked: false } }));
@@ -269,6 +270,7 @@ test("T-20 edição: só desativar passa sem serviço; serviço que deixou de se
   profiles = [profile("p-ok", "Convênio Certo")];
   options = [OTHER];
   unmount = await mount(h(PerfisPage), REGISTRY);
+  await openRow("Convênio Certo");
   await click("Editar o perfil Convênio Certo");
   assert.deepEqual(choices("perfil-field-daily-service"), [OTHER.name, `${DAILY.name} (inativo ou sem preço)`]);
   assert.equal(propsOf(field("perfil-field-daily-service")).value, DAILY.id, "nada é trocado sozinho");

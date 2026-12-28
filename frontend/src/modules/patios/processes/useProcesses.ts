@@ -41,7 +41,8 @@ export function useProcesses(filters: ProcessesFilters) {
     const nextData = await listProcessesFromApi(context, filters);
     const failed = nextData.source === "fallback";
     const deniedNow = failed && (nextData.fallbackStatus === 401 || nextData.fallbackStatus === 403);
-    setDenied(deniedNow);
+    // A recusa vale até uma leitura boa: a queda em segundo plano que vier depois dela não vira "sem processos".
+    setDenied((previous) => deniedNow || (failed && background && previous));
     if (failed && background && !deniedNow && loadedOnce.current) {
       setStale(true);
     } else {
