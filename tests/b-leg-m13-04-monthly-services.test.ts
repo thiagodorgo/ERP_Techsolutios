@@ -138,7 +138,7 @@ test("T-04b-08: Serviços soma quantidades congeladas do conjunto, uma vez por e
   ], new Date("2026-01-01T03:00:00Z"), new Date("2026-02-01T03:00:00Z"));
   const service = new BillingReportService({ async list() { return rows; }, async recordExport() {} },
     { async listByUserForTenant() { return [{ scope_type: "YARD", yard_id: "y" }]; } });
-  const actor = { tenantId: "org", userId: "u" };
+  const actor = { tenantId: "org", userId: "u", roles: ["finance"] };
   const query = parseBillingReportQuery({ view: "services", from: "2026-01-01", to: "2026-01-31", service_catalog_id: "145f9842-a039-4b25-8715-f94501f2bb89" });
 
   const page = await service.list(actor, query, { limit: 1, offset: 1 });

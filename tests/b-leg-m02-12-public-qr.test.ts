@@ -24,6 +24,9 @@ const { createMemoryImpoundDocumentService, getMemoryImpoundDocumentRepositoryFo
   await import("../src/modules/impound/impound.document.service.js");
 const { getMemoryPartyRepositoryForTests } = await import("../src/modules/parties/party.service.js");
 
+const { getMemoryProviderVehicleRepositoryForTests } = await import("../src/modules/provider-vehicles/provider-vehicle.service.js");
+const { getMemorySupplierRepositoryForTests } = await import("../src/modules/suppliers/supplier.service.js");
+
 const type = "TRANSPORT_AUTHORIZATION";
 const plate = "SYN0A01";
 const email = "transporte@example.invalid";
@@ -63,6 +66,11 @@ async function fixture() {
     tenantId, kind: "PERSON", displayName: "Transportador sintético", documentType: "CPF", documentKey: cpf,
     identityConfidence: "CONFIRMED", isActive: true, documents: [], kinds: ["AUTHORIZED_TRANSPORTER"],
     contacts: [{ kind: "EMAIL", email, source: "MANUAL" }],
+  });
+  getMemorySupplierRepositoryForTests().accessDirectory.grant(tenantId, userId, { type: "ORGANIZATION", resourceId: null });
+  getMemoryProviderVehicleRepositoryForTests().seedLegacyForTests({
+    tenantId, yardId: yard.id, plate: "SYN2A12", kind: "RAMPA",
+    transporterPartyId: party.id, authorizedUntil: new Date(now.getTime() + 7 * 86_400_000),
   });
   const service = createMemoryImpoundDocumentService();
   const issue = async (documentId?: string) => {
