@@ -37,11 +37,12 @@ const USERS = [
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 const list = (items: unknown[]) => json(200, { items, pagination: { limit: 100, offset: 0, total: items.length } });
 
-type Scenario = { catalog403?: boolean; permissions?: string[]; wholeCompany?: boolean; refuse?: { status: number; reason: string } };
+type Scenario = { catalog403?: boolean; permissions?: string[]; patios?: boolean; wholeCompany?: boolean; refuse?: { status: number; reason: string } };
 
 async function mount(scenario: Scenario = {}) {
-  const permissions = scenario.permissions ?? ["users.read", "tow_drivers:read", "tow_drivers:create", "suppliers:read", "yard:read"];
+  const permissions = scenario.permissions ?? ["users.read", "tow_drivers:read", "tow_drivers:create", "suppliers:read", "yard:read", "provider_vehicles:read"];
   const posts: unknown[] = [];
+  const vehicleRequests: string[] = [];
   dom.storage.clear();
   setStoredAuthSession({ ...session, user: { ...session.user, permissions } });
   dom.storage.set("erp-techsolutions.active-context", JSON.stringify({ tenantId: ORG, tenantName: "Organização de Teste", tenantStatus: "active", branchId: "fil-1", branchName: "Matriz", role: "Gestor Operacional", permissions, enabledModules: ["users"], scope: "tenant" }));
@@ -54,11 +55,18 @@ async function mount(scenario: Scenario = {}) {
       return json(201, { data: { id: "td-1", fullName: "Ana Ativa", userId: "u-ana", supplierId: "sup-1", yardId: "yard-1", isActive: true, createdAt: "2026-12-28T00:00:00.000Z" } });
     }
     if (url === "/me") return json(200, { data: { accessScope: { organizationWide: scenario.wholeCompany ?? true } } });
+    if (url === "/navigation/menu") {
+      const yards = { id: "patios.yards", path: "/patios/patios", label: "Pátios", group: "tenant", status: "implemented", requiredModules: ["patios"], requiredPermissions: ["yard:read"] };
+      return json(200, { data: scenario.patios !== false && permissions.includes("yard:read") ? [yards] : [] });
+    }
     if (/^\/users(\?|$)/.test(url)) return list(USERS);
     if (scenario.catalog403 && (url.startsWith("/suppliers") || url.startsWith("/yards"))) return json(403, { error: { code: "FORBIDDEN", reason: "permission_denied", message: "Recusado" } });
     if (url.startsWith("/suppliers")) return list([{ id: "sup-1", name: "Prestador Um", isActive: true }, { id: "sup-2", name: "Prestador Dois", isActive: true }]);
     if (url.startsWith("/yards")) return list([{ id: "yard-1", name: "Pátio Central", isActive: true }]);
-    if (url.startsWith("/provider-vehicles")) return list([{ id: "veh-1", plate: "AAA1A11", kind: "RAMPA", supplierId: "sup-1", isActive: true }, { id: "veh-2", plate: "BBB2B22", kind: "MUNK", supplierId: "sup-2", isActive: true }]);
+    if (url.startsWith("/provider-vehicles")) {
+      vehicleRequests.push(url);
+      return list([{ id: "veh-1", plate: "AAA1A11", kind: "RAMPA", supplierId: "sup-1", isActive: true }, { id: "veh-2", plate: "BBB2B22", kind: "MUNK", supplierId: "sup-2", isActive: true }]);
+    }
     return json(404, { error: { code: "NOT_FOUND", reason: "not_found", message: "não previsto no teste" } });
   }) as typeof fetch;
 
@@ -90,7 +98,7 @@ async function mount(scenario: Scenario = {}) {
   const dialog = () => elements(container, (el) => el.getAttribute("role") === "dialog")[0];
   const submit = () => fire(all("form")[0], "onSubmit");
   return {
-    posts, button, fire, openRow, field, change, dialog, submit,
+    posts, vehicleRequests, button, fire, openRow, field, change, dialog, submit,
     content: () => text(container),
     unmount: async () => {
       await act(async () => root.unmount());
@@ -100,6 +108,39 @@ async function mount(scenario: Scenario = {}) {
 }
 
 const ACTION = "Usar como guincheiro";
+
+test("G1: sem o módulo Pátios a ação fica oculta mesmo com as permissões", async () => {
+  const page = await mount({ patios: false });
+  try {
+    await page.openRow("Ana Ativa");
+    assert.equal(Boolean(page.button(ACTION)), false);
+  } finally { await page.unmount(); }
+});
+
+test("G2: sem leitura de equipamentos o campo fica oculto, não consulta e permite registrar", async () => {
+  const page = await mount({ permissions: ["users.read", "tow_drivers:read", "tow_drivers:create", "suppliers:read", "yard:read"] });
+  try {
+    await page.openRow("Ana Ativa");
+    await page.fire(page.button(ACTION), "onClick");
+    await page.change("tow-user-supplier", "sup-1");
+    assert.deepEqual({ campoVisivel: Boolean(page.field("tow-user-vehicle")), consultas: page.vehicleRequests.length }, { campoVisivel: false, consultas: 0 });
+    await page.change("tow-user-yard", "yard-1");
+    await page.submit();
+    assert.deepEqual(page.posts, [{ userId: "u-ana", fullName: "Ana Ativa", supplierId: "sup-1", yardId: "yard-1" }]);
+  } finally { await page.unmount(); }
+});
+
+test("aceite 5: com os dois catálogos liberados, só aparece com permissão de criar", async () => {
+  const catalogPermissions = ["users.read", "tow_drivers:read", "suppliers:read", "yard:read"];
+  for (const mayCreate of [true, false]) {
+    const permissions = mayCreate ? [...catalogPermissions, "tow_drivers:create"] : catalogPermissions;
+    const page = await mount({ permissions });
+    try {
+      await page.openRow("Ana Ativa");
+      assert.equal(Boolean(page.button(ACTION)), mayCreate);
+    } finally { await page.unmount(); }
+  }
+});
 
 test("a ação segue a permissão de criar guincheiro e o alcance da empresa inteira", async () => {
   for (const [scenario, expected] of [

@@ -2,6 +2,7 @@ import { type CSSProperties, type FormEvent, useEffect, useRef, useState } from 
 
 import { DENSE_LIST_FETCH_LIMIT } from "../../../components/dense-list";
 import { Alert, Button, Input, Modal, Select } from "../../../components/ui";
+import { usePermissions } from "../../../providers/PermissionProvider";
 import { ApiError } from "../../../services/api/client";
 import { linkUserAsGuincheiro } from "../../fleet/guincheiros/guincheiros.service";
 import { getProviderVehicleKindLabel, type ReboquesFilters } from "../../fleet/reboques/reboques.types";
@@ -46,9 +47,11 @@ export function UserAsTowDriverDialog({ user, context, onClose, onLinked }: {
   readonly onClose: () => void;
   readonly onLinked: () => void;
 }) {
+  const { permissions } = usePermissions();
+  const canReadVehicles = permissions.includes("provider_vehicles:read");
   const suppliers = useSuppliers(SUPPLIER_FILTERS);
   const yards = useYards(YARD_FILTERS);
-  const vehicles = useReboques(VEHICLE_FILTERS);
+  const vehicles = useReboques(VEHICLE_FILTERS, { enabled: canReadVehicles });
 
   const [fullName, setFullName] = useState(user.name);
   const [supplierId, setSupplierId] = useState("");
@@ -78,7 +81,7 @@ export function UserAsTowDriverDialog({ user, context, onClose, onLinked }: {
     }
     setSaving(true);
     try {
-      await linkUserAsGuincheiro(context, { userId: user.id, fullName: fullName.trim(), supplierId, yardId, usualVehicleId: vehicleId || undefined });
+      await linkUserAsGuincheiro(context, { userId: user.id, fullName: fullName.trim(), supplierId, yardId, usualVehicleId: (canReadVehicles && vehicleId) || undefined });
       if (mounted.current) onLinked();
     } catch (failure) {
       if (mounted.current) setError(refusalText(failure));
@@ -128,14 +131,16 @@ export function UserAsTowDriverDialog({ user, context, onClose, onLinked }: {
                 <option key={yard.id} value={yard.id}>{yard.name}</option>
               ))}
             </Select>
-            <Select id="tow-user-vehicle" label="Equipamento usual (opcional)" value={vehicleId} disabled={!supplierId} onChange={(event) => setVehicleId(event.target.value)}>
-              <option value="">
-                {!supplierId ? "Escolha antes o prestador" : vehicles.error ? "Lista indisponível" : supplierVehicles.length === 0 ? "Nenhum deste prestador" : "Sem equipamento usual"}
-              </option>
-              {supplierVehicles.map((vehicle) => (
-                <option key={vehicle.id} value={vehicle.id}>{`${vehicle.plate} · ${getProviderVehicleKindLabel(vehicle.kind)}`}</option>
-              ))}
-            </Select>
+            {canReadVehicles ? (
+              <Select id="tow-user-vehicle" label="Equipamento usual (opcional)" value={vehicleId} disabled={!supplierId} onChange={(event) => setVehicleId(event.target.value)}>
+                <option value="">
+                  {!supplierId ? "Escolha antes o prestador" : vehicles.error ? "Lista indisponível" : supplierVehicles.length === 0 ? "Nenhum deste prestador" : "Sem equipamento usual"}
+                </option>
+                {supplierVehicles.map((vehicle) => (
+                  <option key={vehicle.id} value={vehicle.id}>{`${vehicle.plate} · ${getProviderVehicleKindLabel(vehicle.kind)}`}</option>
+                ))}
+              </Select>
+            ) : null}
           </div>
           <div className="pat-ab-detail-actions">
             <Button type="button" variant="ghost" onClick={onClose} disabled={saving}>Cancelar</Button>

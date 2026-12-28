@@ -11,6 +11,7 @@ import { usePermissions } from "../../../providers/PermissionProvider";
 import { useTenantContext } from "../../../providers/TenantProvider";
 import { useScreenAppearance } from "../../appearance/useScreenAppearance";
 import { readsWholeCompany } from "../../fleet/guincheiros/guincheiros.service";
+import { getNavigationMenu } from "../../navigation/navigation.service";
 import { StaleDataBanner } from "../../../components/patterns/StaleDataBanner";
 import { isAdministrativeTeam } from "../../registry/teams/teams.adapter";
 import { useAccessHistory } from "../../sessions/useAccessHistory";
@@ -296,19 +297,20 @@ export function UsersPage() {
   // (mesma régua da tela Guincheiros). A resposta de outra organização nunca vale; quem decide é o servidor.
   const navigate = useNavigate();
   const canCreateTowDriver = can("tow_drivers:create") && can("suppliers:read") && can("yard:read");
-  const [wholeCompany, setWholeCompany] = useState<{ readonly tenantId: string; readonly value: boolean } | null>(null);
+  const [towDriverAccess, setTowDriverAccess] = useState<{ readonly context: typeof context; readonly allowed: boolean } | null>(null);
   useEffect(() => {
     if (!activeContext || !canCreateTowDriver) return;
     let alive = true;
-    const askedFor = activeContext.tenantId;
-    void readsWholeCompany(context).then((value) => {
-      if (alive) setWholeCompany({ tenantId: askedFor, value });
+    void Promise.all([readsWholeCompany(context), getNavigationMenu(undefined, context).catch(() => null)]).then(([wholeCompany, menu]) => {
+      // A entrada Pátios no menu do servidor exige exatamente patios e yard:read, já exigida acima.
+      const hasPatios = (menu?.data ?? menu?.items ?? []).some((item) => item.id === "patios.yards");
+      if (alive) setTowDriverAccess({ context, allowed: wholeCompany && hasPatios });
     });
     return () => {
       alive = false;
     };
   }, [activeContext, canCreateTowDriver, context]);
-  const canUseAsTowDriver = canCreateTowDriver && wholeCompany?.tenantId === activeContext?.tenantId && wholeCompany?.value === true;
+  const canUseAsTowDriver = canCreateTowDriver && towDriverAccess?.context === context && towDriverAccess.allowed;
   const [towTargetId, setTowTargetId] = useState<{ id: string; tenantId: string } | null>(null);
   const towTarget = towTargetId && towTargetId.tenantId === activeContext?.tenantId ? items.find((user) => user.id === towTargetId.id) ?? null : null;
 
