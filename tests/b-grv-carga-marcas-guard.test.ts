@@ -33,8 +33,8 @@ import { mapLegacyVehicleType } from "../src/modules/vehicle-types/legacy-vehicl
 
 const MARK_COLUMN = /_apagad?o$/i;
 const IMPORTERS_DIR = "src/modules/legacy-import/importers";
-/** Palavra igual ao nome da tabela, com outro sentido no arquivo. */
-const HOMONYMS: Readonly<Record<string, readonly string[]>> = { historico: ["m08.import.ts"] };
+/** Palavra igual ao nome da tabela, com outro sentido no arquivo: em M06 e M08, "historico" é o destino do registro. */
+const HOMONYMS: Readonly<Record<string, readonly string[]>> = { historico: ["m06.import.ts", "m08.import.ts"] };
 /** Leituras pontuais de sinais; não criam registros das tabelas lidas. F6 prova marcas e preço no teste próprio. */
 const READ_FOR_SIGNALS: Readonly<Record<string, readonly string[]>> = {
   contas: ["m01-projection.ts", "m03-conference-evidence.ts"],
