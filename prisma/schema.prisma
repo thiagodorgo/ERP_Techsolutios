@@ -7490,6 +7490,10 @@ model ImpoundPresentation {
   origin              String   @default("MANUAL") @db.VarChar(20) // MANUAL|LEGACY_IMPORT (app-validado + CHECK)
   legacy_source_key   String?  @db.VarChar(190)
   legacy_payload_hash String?  @db.Char(64)
+  legacy_closure_version_id String? @db.Uuid
+  legacy_closure_version ImpoundPresentationVersion? @relation("LegacyPresentationClosure", fields: [tenant_id, id, legacy_closure_version_id], references: [tenant_id, presentation_id, id], onDelete: Restrict, onUpdate: Restrict, map: "impound_presentations_legacy_closure_fk")
+  legacy_notice_version_id String? @db.Uuid
+  legacy_notice_version ImpoundPresentationVersion? @relation("LegacyPresentationNotice", fields: [tenant_id, id, legacy_notice_version_id], references: [tenant_id, presentation_id, id], onDelete: Restrict, onUpdate: Restrict, map: "impound_presentations_legacy_notice_fk")
   created_by   String?   @db.Uuid
   updated_by   String?   @db.Uuid
   created_at   DateTime  @default(now()) @db.Timestamptz(6)
@@ -7533,6 +7537,8 @@ model ImpoundPresentationVersion {
 
   process_presentation ImpoundPresentation @relation("PresentationProcessVersions", fields: [tenant_id, process_id, presentation_id], references: [tenant_id, process_id, id], onDelete: Restrict, map: "impound_presentation_versions_process_fk")
   previous ImpoundPresentationVersion? @relation("PresentationVersionChain", fields: [tenant_id, presentation_id, previous_version_id], references: [tenant_id, presentation_id, id], onDelete: Restrict, map: "impound_presentation_versions_previous_fk")
+  legacy_closure_presentations ImpoundPresentation[] @relation("LegacyPresentationClosure")
+  legacy_notice_presentations ImpoundPresentation[] @relation("LegacyPresentationNotice")
   successors ImpoundPresentationVersion[] @relation("PresentationVersionChain")
 
   @@unique([tenant_id, presentation_id, id], map: "impound_presentation_versions_tenant_presentation_id_key")

@@ -9,13 +9,46 @@ import "dotenv/config";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { pathToFileURL } from "node:url";
+import { Client } from "pg";
 import path from "node:path";
 import test from "node:test";
 
 import { createPrismaClient } from "../src/database/pg-connection.js";
 import { withRoleCatalogLock } from "./helpers/auth-identity-fixture.js";
+
+const migrationsRoot = path.resolve("prisma/migrations");
+
+function actsMigration() {
+  const matches = readdirSync(migrationsRoot).filter(name => name.endsWith("_link_presentation_legacy_acts"));
+  assert.equal(matches.length, 1);
+  return matches[0]!;
+}
+
+function deployPrefix(url: string, target: string) {
+  const root = mkdtempSync(path.join(tmpdir(), "m05-08b-"));
+  const migrations = path.join(root, "migrations");
+  mkdirSync(migrations);
+  for (const name of readdirSync(migrationsRoot)) {
+    if (name < target || name === "migration_lock.toml") {
+      cpSync(path.join(migrationsRoot, name), path.join(migrations, name), { recursive: true });
+    }
+  }
+  const resolve = createRequire(path.resolve("package.json")).resolve;
+  const config = path.join(root, "prisma.config.mjs");
+  writeFileSync(config, [
+    `import * as lib from ${JSON.stringify(pathToFileURL(resolve("prisma/config")).href)};`,
+    "const defineConfig = lib.defineConfig ?? lib.default.defineConfig;",
+    `export default defineConfig({ schema: ${JSON.stringify(path.resolve("prisma/schema.prisma"))},`,
+    `migrations: { path: ${JSON.stringify(migrations)} }, datasource: { url: process.env.DATABASE_URL } });`,
+  ].join("\n"));
+  execFileSync(process.execPath, [resolve("prisma/build/index.js"), "migrate", "deploy", "--config", config], {
+    env: { ...process.env, DATABASE_URL: url }, stdio: "pipe", timeout: 900_000,
+  });
+}
 
 const MIGRATION = "20261230120100_m05_presentation_import_origin";
 const sql = readFileSync(path.join("prisma/migrations", MIGRATION, "migration.sql"), "utf8").replaceAll("\r\n", "\n");
@@ -38,9 +71,8 @@ test("M05-08b T-E14-05(adaptado): procedência da importação tem nomes, texto 
     await admin.$executeRawUnsafe(`CREATE DATABASE "${databaseName}" TEMPLATE template0 ENCODING 'UTF8' LC_COLLATE 'C' LC_CTYPE 'C'`);
     const url = new URL(sourceUrl);
     url.pathname = `/${databaseName}`;
-    execFileSync(process.execPath, [createRequire(path.resolve("package.json")).resolve("prisma/build/index.js"), "migrate", "deploy"], {
-      env: { ...process.env, DATABASE_URL: url.toString() }, stdio: "pipe", timeout: 900_000,
-    });
+    const target = actsMigration();
+    deployPrefix(url.toString(), target);
     const drill = createPrismaClient(url.toString());
     db = drill;
     await withRoleCatalogLock(admin, (tx) => tx.$executeRawUnsafe(`CREATE ROLE "${roleName}" LOGIN NOSUPERUSER NOBYPASSRLS`));
@@ -138,7 +170,7 @@ test("M05-08b T-E14-05(adaptado): procedência da importação tem nomes, texto 
       await tx.$queryRawUnsafe("SELECT set_config('app.current_tenant_id', $1, true)", tenantId);
       await tx.$executeRawUnsafe(statement, ...params);
     });
-    const insertPresentation = (release: string, extra: string, ...params: unknown[]) => asRole(
+    const insertPresentation = (release: string, extra: { columns: string; values: string }, ...params: unknown[]) => asRole(
       `INSERT INTO impound_presentations (tenant_id, process_id, release_id, due_at ${extra.columns})
        VALUES ($1::uuid, $2::uuid, $3::uuid, now() ${extra.values})`, tenantId, processOf.get(release), release, ...params,
     );
@@ -248,10 +280,116 @@ test("M05-08b T-E14-05(adaptado): procedência da importação tem nomes, texto 
       tenantId,
     );
     assert.deepEqual([...(await defs()).entries()].filter(([name]) => name.endsWith("_chk")).length >= 7, true);
+
+    // Prefixo com dados antigos. Apenas o banco descartável recebe snapshots sintéticos.
+    const ddl = readFileSync(path.join(migrationsRoot, target, "migration.sql"), "utf8").replaceAll("\r\n", "\n");
+    const client = new Client({ connectionString: url.toString() });
+    await client.connect();
+    const linkNotice = `UPDATE impound_presentations SET legacy_notice_version_id = $2::uuid
+      WHERE tenant_id = $1::uuid AND legacy_source_key = $3`;
+    const correctionId = randomUUID();
+    try {
+      await client.query("BEGIN");
+      await client.query("ALTER TABLE impound_presentation_versions DISABLE TRIGGER impound_presentation_versions_block_mutation");
+      await client.query(`UPDATE impound_presentation_versions v SET snapshot = v.snapshot || jsonb_build_object(
+        'origin', 'LEGACY_IMPORT', 'legacySourceKey', CASE WHEN p.legacy_source_key = '9002' THEN 'wrong' ELSE p.legacy_source_key END,
+        'closure', CASE WHEN p.legacy_source_key = '9001' THEN 'PRESENTED' END,
+        'notified', p.legacy_source_key <> '9003')
+        FROM impound_presentations p WHERE v.tenant_id = p.tenant_id AND v.presentation_id = p.id AND v.version = 1`);
+      await client.query("ALTER TABLE impound_presentation_versions ENABLE TRIGGER impound_presentation_versions_block_mutation");
+      await client.query(`INSERT INTO impound_presentation_versions
+        (id, tenant_id, presentation_id, process_id, version, kind, snapshot, previous_version_id,
+         previous_due_at, due_at, reason, recorded_by)
+        SELECT $1::uuid, tenant_id, presentation_id, process_id, 2, 'CORRECTION',
+          snapshot || '{"notified":true}', id, due_at, due_at + interval '1 day', 'Ajuste de prazo', gen_random_uuid()
+        FROM impound_presentation_versions WHERE presentation_id =
+          (SELECT id FROM impound_presentations WHERE legacy_source_key = '9003')`, [correctionId]);
+      await client.query("COMMIT");
+
+      // Controle isolado: a mesma correção tem origem e aviso válidos, só a espécie diverge.
+      const mutant = ddl.replace("AND v.kind = 'LEGACY_IMPORT'", "AND v.kind = 'CORRECTION'");
+      assert.notEqual(mutant, ddl);
+      await client.query(mutant.replace(/COMMIT;\s*$/, ""));
+      await client.query(`SET LOCAL ROLE "${roleName}"`);
+      await client.query("SELECT set_config('app.current_tenant_id', $1, true)", [tenantId]);
+      assert.equal((await client.query(linkNotice, [tenantId, correctionId, "9003"])).rowCount, 1);
+      await client.query("ROLLBACK");
+      await client.query(ddl);
+    } finally {
+      await client.end();
+    }
+
+    const fk = await drill.$queryRawUnsafe<Array<{ conname: string; def: string }>>(
+      `SELECT conname, pg_get_constraintdef(oid) AS def FROM pg_constraint
+       WHERE conrelid = 'impound_presentations'::regclass
+       AND conname IN ('impound_presentations_legacy_closure_fk', 'impound_presentations_legacy_notice_fk')
+       ORDER BY conname`,
+    );
+    assert.deepEqual(fk, ["closure", "notice"].map(act => ({
+      conname: `impound_presentations_legacy_${act}_fk`,
+      def: `FOREIGN KEY (tenant_id, id, legacy_${act}_version_id) REFERENCES impound_presentation_versions(tenant_id, presentation_id, id) ON UPDATE RESTRICT ON DELETE RESTRICT`,
+    })));
+    assert.deepEqual(await drill.$queryRawUnsafe(
+      `SELECT pg_get_triggerdef(t.oid) AS def, p.prosrc AS body, t.tgenabled::text AS enabled
+       FROM pg_trigger t JOIN pg_proc p ON p.oid = t.tgfoid
+       WHERE t.tgrelid = 'impound_presentations'::regclass AND t.tgname = 'impound_presentations_validate_legacy_acts'`,
+    ), [{
+      def: "CREATE TRIGGER impound_presentations_validate_legacy_acts BEFORE INSERT OR UPDATE ON public.impound_presentations FOR EACH ROW EXECUTE FUNCTION impound_presentations_validate_legacy_acts()",
+      body: ddl.split("$$")[1],
+      enabled: "O",
+    }]);
+    assert.deepEqual(await drill.$queryRawUnsafe(
+      `SELECT count(*)::int AS total FROM impound_presentations
+       WHERE legacy_closure_version_id IS NULL AND legacy_notice_version_id IS NULL`,
+    ), [{ total: 4 }]);
+    const originals = await drill.$queryRawUnsafe<Array<{ id: string; source: string }>>(
+      `SELECT v.id, p.legacy_source_key AS source FROM impound_presentation_versions v
+       JOIN impound_presentations p ON p.tenant_id = v.tenant_id AND p.id = v.presentation_id
+       WHERE v.version = 1`,
+    );
+    const versionOf = (source: string | null) => originals.find(row => row.source === source)!.id;
+    const first = versionOf("9001");
+    const linkClosure = linkNotice.replace("legacy_notice_version_id", "legacy_closure_version_id");
+    await assert.rejects(asRole(linkNotice, tenantId, correctionId, "9003"), /Invalid legacy presentation version/);
+    await assert.rejects(asRole(linkNotice, tenantId, first, "9003"), /Invalid legacy presentation version/);
+    await assert.rejects(asRole(linkNotice, tenantId, versionOf("9002"), "9002"), /Invalid archived presentation origin/);
+    await assert.rejects(asRole(linkNotice, tenantId, versionOf("9003"), "9003"), /Invalid legacy notice/);
+    await assert.rejects(asRole(linkClosure, tenantId, versionOf("9003"), "9003"), /Invalid legacy closure/);
+    await assert.rejects(asRole(
+      "UPDATE impound_presentations SET legacy_notice_version_id = $1::uuid WHERE release_id = $2::uuid",
+      versionOf(null), releaseId4,
+    ), /requires imported origin/);
+    await asRole(linkClosure, tenantId, first, "9001");
+    await asRole(linkNotice, tenantId, first, "9001");
+    assert.deepEqual(await drill.$queryRawUnsafe(
+      "SELECT legacy_closure_version_id, legacy_notice_version_id FROM impound_presentations WHERE legacy_source_key = '9001'",
+    ), [{ legacy_closure_version_id: first, legacy_notice_version_id: first }]);
+    for (const statement of [linkClosure, linkNotice]) {
+      for (const replacement of [null, correctionId]) {
+        await assert.rejects(asRole(statement, tenantId, replacement, "9001"), /Legacy presentation links are immutable/);
+      }
+    }
   } finally {
     await db?.$disconnect();
     await admin.$executeRawUnsafe(`DROP DATABASE IF EXISTS "${databaseName}" WITH (FORCE)`);
     await withRoleCatalogLock(admin, (tx) => tx.$executeRawUnsafe(`DROP ROLE IF EXISTS "${roleName}"`));
     await admin.$disconnect();
+  }
+});
+
+test("A14.3 DDL", () => {
+  const ddl = readFileSync(path.join(migrationsRoot, actsMigration(), "migration.sql"), "utf8")
+    .replace(/\s+/g, " ").trim();
+  const schema = readFileSync("prisma/schema.prisma", "utf8");
+  assert.ok(ddl.startsWith("BEGIN;"));
+  assert.ok(ddl.endsWith("COMMIT;"));
+  for (const act of ["closure", "notice"]) {
+    const column = `legacy_${act}_version_id`;
+    const name = `impound_presentations_legacy_${act}_fk`;
+    assert.ok(ddl.includes(`ADD COLUMN ${column} uuid`));
+    assert.ok(ddl.includes(`ADD CONSTRAINT ${name} FOREIGN KEY (tenant_id, id, ${column}) `
+      + "REFERENCES impound_presentation_versions (tenant_id, presentation_id, id) ON DELETE RESTRICT ON UPDATE RESTRICT"));
+    assert.ok(schema.includes(`${column} String? @db.Uuid`));
+    assert.ok(schema.includes(`fields: [tenant_id, id, ${column}], references: [tenant_id, presentation_id, id], onDelete: Restrict, onUpdate: Restrict, map: "${name}"`));
   }
 });
