@@ -9247,6 +9247,12 @@ model LegacyUserReconciliation {
   cutoff_at                    DateTime  @db.Timestamptz(6)
   business_timezone            String
   organization_mapping_version String?
+  legacy_profile_key          String?
+  permission_mapping_version  String?
+  permission_mapping_issue    String?
+  mapped_role_keys            String[]  @default([])
+  mapped_permission_keys      String[]  @default([])
+  withheld_capabilities       String[]  @default([])
   historical_record_id         String    @db.Uuid
   user_id                      String?   @db.Uuid
   import_batch_id              String    @db.Uuid
