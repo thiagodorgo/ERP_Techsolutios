@@ -78,6 +78,8 @@ type ExitDocumentPrintProps = {
   readonly processId: string;
   readonly documentType: ExitDocumentType;
   readonly canVersionTransport: boolean;
+  /** `false`: a situação do processo só deixa repetir o que já foi emitido. */
+  readonly canIssueNew?: boolean;
   readonly context: ExitDocumentsApiContext | undefined;
   readonly onClose: () => void;
   /** Chamado depois do registro e da impressão (o painel relê a lista). */
@@ -93,6 +95,7 @@ function ExitDocumentPrintShell({
   processId,
   documentType,
   canVersionTransport,
+  canIssueNew = true,
   context,
   onClose,
   onPrinted,
@@ -118,7 +121,7 @@ function ExitDocumentPrintShell({
   // Trava síncrona: dois cliques antes do redesenho não emitem duas vezes.
   const busy = useRef(false);
   const logoSettled = logo.status !== "loading";
-  const printReady = load.status === "ready" && (current !== null || payload !== null) && logoSettled && !registering && pendingPrint === null;
+  const printReady = load.status === "ready" && (current !== null || (payload !== null && canIssueNew)) && logoSettled && !registering && pendingPrint === null;
   const label = EXIT_DOCUMENT_LABELS[documentType];
 
   // O retrato devolvido já está na folha e o logo dele está decidido: só agora o papel sai.
@@ -189,7 +192,7 @@ function ExitDocumentPrintShell({
             <p style={{ fontSize: 12, color: "var(--color-status-draft)", margin: "2px 0 0" }}>Documento de saída do veículo</p>
           </div>
           <div style={{ display: "flex", gap: 8 }}>
-            {current ? (
+            {current && canIssueNew ? (
               <Button type="button" variant="ghost" size="sm" onClick={() => void handlePrint(true)} disabled={!printReady} aria-label={`Emitir de novo ${label.toLowerCase()}`}>
                 <FilePlus2 size={14} aria-hidden /> Emitir de novo
               </Button>
@@ -250,7 +253,7 @@ function ExitDocumentPrintShell({
           {current ? (
             <div className="exit-document-noprint">
               <Alert title={`Emitido em ${formatDateTime(current.issuedAt)}`}>
-                A folha repete os dados guardados nessa emissão, mesmo que o cadastro tenha mudado. Para usar os dados de hoje, emita de novo.
+                A folha repete os dados guardados nessa emissão, mesmo que o cadastro tenha mudado.{canIssueNew ? " Para usar os dados de hoje, emita de novo." : ""}
               </Alert>
             </div>
           ) : null}

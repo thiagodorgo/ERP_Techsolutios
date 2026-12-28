@@ -73,6 +73,7 @@ export function adaptExitDocument(response: unknown): ExitDocumentPayload | null
       vehicleModel: text(process, "vehicleModel"),
       vehicleColor: text(process, "vehicleColor"),
       vehicleYear: text(process, "vehicleYear"),
+      authorityCaseNumber: text(process, "authorityCaseNumber"),
       yardId: typeof process.yardId === "string" && process.yardId ? process.yardId : null,
     },
     party: null,
@@ -186,11 +187,17 @@ export function adaptIssuedPrint(response: unknown, documentType: VersionedExitD
 const SERVER_ERROR_MESSAGES: Record<string, string> = {
   entry_not_confirmed: "A entrada do veículo ainda não foi confirmada; o documento não pode ser emitido.",
   process_not_found: "O processo não foi encontrado.",
+  authorization_context_busy: "O sistema está ocupado. Tente de novo em instantes.",
   transporter_not_authorized:
     "Falta um transportador autorizado neste processo. No cadastro, a pessoa precisa estar no processo como Transportador, ativa, marcada como transportador autorizado e com autorização de transporte dentro da validade.",
   transport_authorization_ambiguous: "Há mais de uma autorização vigente para este transportador. Deixe só uma no cadastro e tente de novo.",
   transporter_choice_required: "Há mais de um transportador autorizado ativo. É preciso selecionar um transportador para emitir.",
 };
+
+/** Emissão NOVA: com o veículo liberado, só a autorização de transporte (os termos são de antes da saída). O já emitido se reimprime sempre. */
+export function exitDocumentOffered(type: ExitDocumentType, processStatus: string): boolean {
+  return processStatus !== "RELEASED" || type === "TRANSPORT_AUTHORIZATION";
+}
 
 /** Mensagem PT-BR para a falha de leitura ou de registro (nunca o corpo cru do servidor). */
 export function exitDocumentErrorMessage(reason: string | null, status: number): string {

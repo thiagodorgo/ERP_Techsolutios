@@ -1,12 +1,13 @@
 import { Coins, Gavel, ListChecks, Truck } from "lucide-react";
 
 import { KpiStatCard } from "../../../../components/patterns";
-import { pendingGateCount } from "../release.adapter";
+import { isGatePending, pendingGateCount } from "../release.adapter";
 import type { ReleaseGatePrecondition, ReleaseSection } from "../release.types";
 
 // B-LEG-M01-06b — cartões do topo. Só leem o resultado de `deriveReleaseGate`: nenhum decide por conta própria, então
-// cartão e lista nunca se contradizem. Clicar leva ao que resolver; "Pendências" filtra a lista.
+// cartão e lista nunca se contradizem. A forma de saída não trava a conclusão, mas sem ela o cartão não diz "Completo". Clicar leva ao que resolver; "Pendências" filtra a lista.
 const OK = { iconBg: "var(--ps-ok-fundo)", iconColor: "var(--ps-ok)" } as const;
+const HIDDEN = { iconBg: "var(--surface-panel-muted)", iconColor: "var(--text-strong)" } as const;
 const PENDING = { iconBg: "var(--ps-aviso-fundo)", iconColor: "var(--ps-aviso)" } as const;
 
 function status(text: string) {
@@ -16,6 +17,7 @@ function status(text: string) {
 export function ResumoLiberacao({
   preconditions,
   forRepair = false,
+  transportInformed,
   onlyPending,
   onTogglePending,
   onGoTo,
@@ -23,16 +25,21 @@ export function ResumoLiberacao({
   readonly preconditions: readonly ReleaseGatePrecondition[];
   /** Saída para reparo: não há lista de conclusão nem quitação, só autoridade e quem transporta. */
   readonly forRepair?: boolean;
+  readonly transportInformed: boolean;
   readonly onlyPending: boolean;
   readonly onTogglePending: () => void;
   readonly onGoTo: (section: ReleaseSection) => void;
 }) {
   const pendingCount = pendingGateCount(preconditions);
-  const pendingIn = (...sections: readonly ReleaseSection[]) => preconditions.filter((item) => sections.includes(item.section) && !item.satisfied);
+  const pendingIn = (...sections: readonly ReleaseSection[]) => preconditions.filter((item) => sections.includes(item.section) && isGatePending(item));
   const debts = pendingIn("quitacao");
+  const amountsHidden = preconditions.some((item) => item.section === "quitacao" && item.hidden);
   const authority = pendingIn("autoridade");
   const exit = pendingIn("quem-retira", "transporte");
-  const missing = (items: readonly ReleaseGatePrecondition[]) => `falta: ${items.map((item) => item.label.toLocaleLowerCase("pt-BR")).join("; ")}`;
+  const missing = (items: readonly ReleaseGatePrecondition[], ...others: readonly string[]) =>
+    `falta: ${[...items.map((item) => item.label.toLocaleLowerCase("pt-BR")), ...others].join("; ")}`;
+  const exitComplete = exit.length === 0 && transportInformed;
+  const debtsText = amountsHidden ? "Sem acesso" : debts.length === 0 ? "Quitados" : "Pendentes";
 
   return (
     <div className="pat-kpi-row pat-kpi-row--patios" style={{ marginBottom: 0 }} data-resumo-liberacao="">
@@ -51,11 +58,11 @@ export function ResumoLiberacao({
           />
           <KpiStatCard
             icon={Coins}
-            {...(debts.length === 0 ? OK : PENDING)}
-            value={status(debts.length === 0 ? "Quitados" : "Pendentes")}
+            {...(amountsHidden ? HIDDEN : debts.length === 0 ? OK : PENDING)}
+            value={status(debtsText)}
             label="Débitos"
-            hint={debts.length === 0 ? "nada em aberto" : missing(debts)}
-            ariaLabel={`Débitos: ${debts.length === 0 ? "quitados" : "pendentes"}. Ir para a quitação`}
+            hint={amountsHidden ? "o seu perfil não vê os valores" : debts.length === 0 ? "nada em aberto" : missing(debts)}
+            ariaLabel={`Débitos: ${debtsText.toLocaleLowerCase("pt-BR")}. Ir para a quitação`}
             onClick={() => onGoTo("quitacao")}
           />
         </>
@@ -71,12 +78,12 @@ export function ResumoLiberacao({
       />
       <KpiStatCard
         icon={Truck}
-        {...(exit.length === 0 ? OK : PENDING)}
-        value={status(exit.length === 0 ? "Completo" : "Incompleto")}
+        {...(exitComplete ? OK : PENDING)}
+        value={status(exitComplete ? "Completo" : "Incompleto")}
         label="Quem retira e como sai"
-        hint={exit.length === 0 ? "nada faltando" : missing(exit)}
-        ariaLabel={`Quem retira e como sai: ${exit.length === 0 ? "completo" : "incompleto"}. Ir para os dados`}
-        onClick={() => onGoTo(exit[0]?.section ?? "quem-retira")}
+        hint={exitComplete ? "nada faltando" : missing(exit, ...(transportInformed ? [] : ["forma de saída"]))}
+        ariaLabel={`Quem retira e como sai: ${exitComplete ? "completo" : "incompleto"}. Ir para os dados`}
+        onClick={() => onGoTo(exit[0]?.section ?? (transportInformed ? "quem-retira" : "transporte"))}
       />
     </div>
   );

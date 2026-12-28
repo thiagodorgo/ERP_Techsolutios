@@ -5,6 +5,7 @@ import React from "react";
 import { renderToString } from "react-dom/server";
 
 import { GateLiberacaoChecklist } from "../src/modules/patios/release/components/GateLiberacaoChecklist";
+import { ResumoLiberacao } from "../src/modules/patios/release/components/ResumoLiberacao";
 import { QuitacaoPanel } from "../src/modules/patios/release/components/QuitacaoPanel";
 import { ComprovanteLiberacao } from "../src/modules/patios/release/components/ComprovanteLiberacao";
 import { AprovacaoAutoridade } from "../src/modules/patios/release/components/AprovacaoAutoridade";
@@ -299,6 +300,25 @@ test("estados: acesso-negado (sem permissão) esconde os botões de escrita; err
   // Error → Alert de falha.
   const gateError = renderToString(<GateLiberacaoChecklist preconditions={deriveReleaseGate(readyRelease(), [buildCheck()], settledStatement())} canConsume busy={false} error="Falhou" onConsume={() => {}} />);
   assert.match(gateError, /Não foi possível consumar a liberação/);
+});
+
+test("Quem retira e como sai: sem a forma de saída o cartão não diz Completo", () => {
+  const card = (transportInformed: boolean) =>
+    renderToString(<ResumoLiberacao preconditions={deriveReleaseGate(readyRelease(), [buildCheck()], settledStatement())} transportInformed={transportInformed} onlyPending={false} onTogglePending={() => {}} onGoTo={() => {}} />);
+  assert.match(card(true), /Quem retira e como sai: completo/);
+  assert.match(card(false), /Quem retira e como sai: incompleto/);
+  assert.match(card(false), /falta: forma de saída/);
+  assert.doesNotMatch(card(false), /nada faltando/);
+});
+
+test("valor que o perfil não vê: nem pendente, nem habilita a conclusão", () => {
+  const gate = deriveReleaseGate(readyRelease(), [buildCheck()], null, "none", true);
+  assert.equal(isConsumeEnabled(gate), false);
+  const html = renderToString(<GateLiberacaoChecklist preconditions={gate} canConsume busy error={null} onConsume={() => {}} />);
+  assert.match(html, /Valor não disponível para o seu perfil/);
+  assert.doesNotMatch(html, /Pendente|pendentes|Consumando|Todas as pré-condições/);
+  const consuming = renderToString(<GateLiberacaoChecklist preconditions={gate} canConsume busy consuming error={null} onConsume={() => {}} />);
+  assert.match(consuming, /Consumando…/);
 });
 
 // ── §2.8 + white-label ───────────────────────────────────────────────────────────────────────────────────────

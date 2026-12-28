@@ -18,7 +18,7 @@ import { ConferenciaPeriodoAviso } from "../../legacy-billing/ConferenciaPeriodo
 import { activeRestrictions } from "../../processes/components/aparencias/ProcessoDossieViewA";
 import { formatDateTime } from "../../processes/processes.adapter";
 import type { ProcessAuctionLink, ProcessDetail } from "../../processes/processes.types";
-import { CARRIER_DENIAL_MESSAGES, dailyUnpostableMessage, deriveReleaseGate, isCarrierDenial, isLegacyBilledPeriodOpen, normalizeCarrierPlate, releaseStaleMessage, resolveReleaseStage, settlementReversalPlace } from "../release.adapter";
+import { CARRIER_DENIAL_MESSAGES, dailyUnpostableMessage, deriveReleaseGate, isCarrierDenial, isLegacyBilledPeriodOpen, normalizeCarrierPlate, releaseStaleMessage, resolveReleaseStage, SERVER_BUSY_REASON, settlementReversalPlace } from "../release.adapter";
 import {
   approveRelease,
   consumeRelease,
@@ -238,6 +238,7 @@ function ProcessReleasePanel({
   const canApprove = can("release:approve");
   // Decisão do dono: o Operador de pátio vê o que o veículo deve; receber e ver o recibo pedem outras permissões.
   const canSeeAmounts = can("charging:read");
+  const amountsVisible = canSeeAmounts && can("screen:impound_charges");
   const canReadPersonal = can("parties:read_personal");
   const canSettle = can("charging:settle") && can("screen:impound_settlement");
   const canSeeOnlinePayment = can("impound_payments:read") && can("screen:impound_online_payment");
@@ -252,6 +253,7 @@ function ProcessReleasePanel({
   const canRevokeExit = canRevert && permissions.includes("impound:create");
 
   const [busy, setBusy] = useState(false);
+  const [consuming, setConsuming] = useState(false);
   const runningRef = useRef(false);
   const [actionError, setActionError] = useState<{ readonly scope: ActionScope; readonly message: string; readonly reason?: string | null } | null>(null);
   // Resposta que não chegou ao iniciar, concluir ou sair para reparo: não se sabe se o ato aconteceu. Até uma leitura boa
@@ -304,7 +306,7 @@ function ProcessReleasePanel({
         ...(stage === "standard" && renajudActive
           ? [{ key: "renajud_active", section: "restricoes", label: "Sem Renajud ativo", detail: "Há Renajud ativo neste veículo. Encerre a restrição em Restrições legais, na ficha, para liberar.", satisfied: false } as const]
           : []),
-        ...deriveReleaseGate(release, checks, statement, savedCarrier.state),
+        ...deriveReleaseGate(release, checks, statement, savedCarrier.state, !amountsVisible),
         ...(stage === "standard" && !legacyBilledOpen
           ? [{ key: "legacy_billed_period", section: "conferencia", label: "Conferência do sistema antigo", detail: legacyCheckText, satisfied: false } as const]
           : []),
@@ -320,6 +322,7 @@ function ProcessReleasePanel({
     if (busy || runningRef.current) return { saved: false };
     runningRef.current = true;
     setBusy(true);
+    setConsuming(scope === "conclusao");
     setActionError(null);
     setLostAnswerAt(null);
     try {
@@ -328,7 +331,7 @@ function ProcessReleasePanel({
       onDone();
       return { saved: true };
     } catch (err) {
-      const refused = err instanceof ReleaseActionError && err.status >= 400 && err.status < 500;
+      const refused = err instanceof ReleaseActionError && ((err.status >= 400 && err.status < 500) || err.reason === SERVER_BUSY_REASON);
       if (!refused && (scope === "conclusao" || scope === "reparo" || scope === "geral" || scope === "inicio")) {
         refusalRef.current = { reason: null, message: "A resposta do servidor não chegou. O que você informou continua aqui." };
         setLostAnswerAt(new Date().toISOString());
@@ -367,6 +370,7 @@ function ProcessReleasePanel({
     } finally {
       runningRef.current = false;
       setBusy(false);
+      setConsuming(false);
     }
   }
 
@@ -682,13 +686,14 @@ function ProcessReleasePanel({
 
       {(stage === "standard" || stage === "for_repair_prep") && release ? (
         <>
-          <ResumoLiberacao preconditions={preconditions} forRepair={stage === "for_repair_prep"} onlyPending={onlyPending} onTogglePending={togglePending} onGoTo={goToSection} />
+          <ResumoLiberacao preconditions={preconditions} forRepair={stage === "for_repair_prep"} transportInformed={Boolean(release.transportMode)} onlyPending={onlyPending} onTogglePending={togglePending} onGoTo={goToSection} />
           {stage === "standard" ? (
             <div data-liberacao-secao="pre-condicoes">
               <GateLiberacaoChecklist
                 preconditions={preconditions}
                 canConsume={canTransition}
                 busy={busy || checksSaving || outcomeUnknown}
+                consuming={consuming}
                 error={errorIn("conclusao")}
                 onConsume={handleConsume}
                 onlyPending={onlyPending}
@@ -741,7 +746,7 @@ function ProcessReleasePanel({
           <div style={twoColumns}>
             {/* Dinheiro: o pop-up de quitação (B-FECHA-BALCAO-QUITACAO-TELA) abre deste cartão, sem mudar o lugar dele. */}
             <div data-liberacao-secao="quitacao" className="page-stack" style={fitColumn}>
-              <QuitacaoPanel statement={statement} settleResult={settleResult} canSettle={canSettle} canViewReceipt={canViewReceipt} canOpenStatement={canOpenStatement} canSeeAmounts={canSeeAmounts && can("screen:impound_charges")} unanswered={settleUnanswered} busy={busy} onSettle={() => setSettleOpen(true)} />
+              <QuitacaoPanel statement={statement} settleResult={settleResult} canSettle={canSettle} canViewReceipt={canViewReceipt} canOpenStatement={canOpenStatement} canSeeAmounts={amountsVisible} unanswered={settleUnanswered} busy={busy} onSettle={() => setSettleOpen(true)} />
               {canSeeOnlinePayment ? <OnlinePaymentPanel processId={process.id} /> : null}
             </div>
             <div data-liberacao-secao="autoridade" className="page-stack" style={fitColumn}>

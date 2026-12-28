@@ -79,11 +79,11 @@ export function uuidDeterministico(semente) {
 }
 // Os dados minimos da vistoria que a fixture nao declarar: texto honesto, nunca um estado inventado.
 const VISTORIA_PADRAO = {
-  lataria: "Nao informado",
-  pintura: "Nao informado",
-  pneus: "Nao informado",
-  objetos_internos: "Nao informado",
-  equipamentos_faltando: "Nao informado",
+  lataria: "Não informado",
+  pintura: "Não informado",
+  pneus: "Não informado",
+  objetos_internos: "Não informado",
+  equipamentos_faltando: "Não informado",
   assinatura: "ABSENT",
 };
 const CAMPOS_VISTORIA = [

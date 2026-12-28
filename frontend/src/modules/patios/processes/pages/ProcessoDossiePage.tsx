@@ -491,7 +491,7 @@ function ProcessoDossiePageContent() {
               `nfse-3opcoes.reference.html`); o painel segue a aparência da ficha. */}
           <NfseProcessPanel processId={process.id} yardId={process.yardId} released={process.status === "RELEASED"} lines={statement?.lines ?? null} appearance={appearance} />
           <ManualNotesPanel key={process.id} processId={process.id} />
-          <ExitDocumentsPanel processId={process.id} context={context} />
+          <ExitDocumentsPanel processId={process.id} processStatus={process.status} context={context} />
         </>
       ),
       // Ω5P PR-15a/15b — Leilão administrativo (FSM de leilão, gate I8, sigilo art. 28) e a liquidação em cascata §6º

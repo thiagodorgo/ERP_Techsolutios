@@ -411,6 +411,13 @@ export function roleKindFor(roles: readonly string[]): RoleKind {
   return "gestor";
 }
 
+/** O perfil escrito no menu. O auditor usa o menu do gestor, mas não é gestor. */
+export function roleSubtitleFor(roles: readonly string[]): string {
+  const kind = roleKindFor(roles);
+  const onlyAuditor = kind === "gestor" && roles.includes("Auditor") && !roles.includes("Gestor Operacional");
+  return onlyAuditor ? "Auditor" : ROLE_SUBTITLE[kind];
+}
+
 /**
  * B-GRUPO-GESTOR-1b (Emenda 1b §2.3) — o item Painel do grupo só aparece quando o `GET /group-panel/scope` respondeu com
  * sucesso e 2 ou mais pátios. `null` (sem resposta ainda, erro, 403, resposta inválida) esconde: fail-closed.
