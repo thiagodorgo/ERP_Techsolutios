@@ -658,6 +658,11 @@ async function routeExpenseDestination(
     // sync: herda a RN-ABA-05 (odômetro regressivo → 422 `odometer_regressive`, o mesmo código da Frota) e tudo
     // reverte junto. O RDV não expõe `ignore_previous_odometer`: o técnico de campo não desliga a regra.
     const fuelLogService = new FuelLogService(new PrismaFuelLogRepository(tx), {
+      isActiveOperator: async (actor, id) =>
+        (await tx.user.findFirst({
+          where: { tenant_id: actor.tenantId, id, status: "active" },
+          select: { id: true },
+        })) !== null,
       resolveVehicle: async (actor, id) =>
         (await tx.vehicle.findFirst({ where: { tenant_id: actor.tenantId, id }, select: { id: true } })) !== null,
     });

@@ -36,6 +36,7 @@ if (!connectionString) {
   let patioDeFora = "";
   const viatura: Record<"a" | "b" | "semBase", string> = { a: "", b: "", semBase: "" };
   let deA: Record<string, string> = {};
+  let deAUserId = "";
   let deB: Record<string, string> = {};
   let amplo: Record<string, string> = {};
   let sequencia = 0;
@@ -76,6 +77,7 @@ if (!connectionString) {
       },
     });
     const sessao = await entrar(h!, { tenantId: org, email: novo.email, password: novo.password });
+    if (alcance.tipo === "YARD" && alcance.patio === patioA) deAUserId = novo.userId;
     return portador(sessao.accessToken);
   }
 
@@ -292,7 +294,7 @@ if (!connectionString) {
     assert.equal(detalhe.corpo.data.links.vehicle.plate, placaDeB);
 
     const abastecimento = await chamar(deA, "POST", "/fuel-logs", {
-      vehicle_id: viatura.b, odometer: 100, liters: 10, total_value: 50, fueled_at: "2026-12-01T10:00:00.000Z",
+      vehicle_id: viatura.b, operator_id: deAUserId, odometer: 100, liters: 10, total_value: 50, fueled_at: "2026-12-01T10:00:00.000Z",
     });
     assert.equal(abastecimento.status, 201, JSON.stringify(abastecimento.corpo));
   });

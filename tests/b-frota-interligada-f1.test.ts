@@ -11,6 +11,8 @@ import type { FinancialUowContext } from "../src/modules/financial-uow/financial
 import type { FuelLogActorContext } from "../src/modules/fuel-logs/fuel-log.types.js";
 
 const actor: FuelLogActorContext = { tenantId: randomUUID(), userId: randomUUID(), roles: [], permissions: [] };
+const isActiveOperator = async (requester: FuelLogActorContext, id: string) =>
+  requester.tenantId === actor.tenantId && id === actor.userId;
 const vehicle = randomUUID();
 const supplier = randomUUID();
 
@@ -41,7 +43,7 @@ function fixture(scope?: typeof NO_FINANCIAL_REACH) {
     } as Parameters<typeof work>[0]),
   };
   const service = new FuelLogService(fuelLogs, {
-    unit, resolveVehicle: async () => true,
+    unit, resolveVehicle: async () => true, isActiveOperator,
     resolveSupplier: async () => ({ id: supplier, name: "Fornecedor de teste" }),
   });
   return { service, fuelLogs, titles, changes, periods, flags, events };
@@ -50,7 +52,7 @@ function fixture(scope?: typeof NO_FINANCIAL_REACH) {
 test("[FI-01] posto externo cria conta pelo gasto e replay não duplica", async () => {
   const { service, titles, periods } = fixture();
   const body = {
-    vehicle_id: vehicle, supplier_id: supplier, station_type: "external", fueled_at: "2026-07-10T12:00:00Z",
+    vehicle_id: vehicle, operator_id: actor.userId, supplier_id: supplier, station_type: "external", fueled_at: "2026-07-10T12:00:00Z",
     liters: 30, total_value: 123.45, odometer: 1000, client_action_id: randomUUID(), payment_due_date: "2026-07-20",
   };
   const first = await service.create(actor, body);
@@ -71,7 +73,7 @@ test("[FI-01] posto externo cria conta pelo gasto e replay não duplica", async 
 test("[FI-03] corrigir o valor do gasto corrige a mesma conta e registra histórico", async () => {
   const { service, titles, changes } = fixture();
   const first = await service.create(actor, {
-    vehicle_id: vehicle, supplier_id: supplier, station_type: "external", fueled_at: "2026-07-10T12:00:00Z",
+    vehicle_id: vehicle, operator_id: actor.userId, supplier_id: supplier, station_type: "external", fueled_at: "2026-07-10T12:00:00Z",
     liters: 30, total_value: 123.45, odometer: 1000,
   });
   const before = await titles.findActiveBySource(actor.tenantId, "fuel_log", first.fuelLog.id, "payable");
@@ -86,7 +88,7 @@ test("[FI-03] corrigir o valor do gasto corrige a mesma conta e registra histór
 test("[FI-04] desativar retira a conta e reativar cria outra", async () => {
   const { service, titles } = fixture();
   const first = await service.create(actor, {
-    vehicle_id: vehicle, supplier_id: supplier, station_type: "external", fueled_at: "2026-07-10T12:00:00Z",
+    vehicle_id: vehicle, operator_id: actor.userId, supplier_id: supplier, station_type: "external", fueled_at: "2026-07-10T12:00:00Z",
     liters: 30, total_value: 123.45, odometer: 1000,
   });
   const before = await titles.findActiveBySource(actor.tenantId, "fuel_log", first.fuelLog.id, "payable");
@@ -102,7 +104,7 @@ test("[FI-04] desativar retira a conta e reativar cria outra", async () => {
 test("[FI-03] autor corrige o gasto e sua conta automática sem alcance financeiro", async () => {
   const { service, fuelLogs, titles } = fixture(NO_FINANCIAL_REACH);
   const { fuelLog } = await service.create(actor, {
-    vehicle_id: vehicle, supplier_id: supplier, station_type: "external", fueled_at: "2026-07-10T12:00:00Z",
+    vehicle_id: vehicle, operator_id: actor.userId, supplier_id: supplier, station_type: "external", fueled_at: "2026-07-10T12:00:00Z",
     liters: 30, total_value: 123.45, odometer: 1000,
   });
   const readTitle = () => titles.findActiveBySource(actor.tenantId, "fuel_log", fuelLog.id, "payable");
@@ -149,7 +151,7 @@ test("[FI-08] título gerido pela frota não muda valor nem é excluído no Fina
 test("[FI-03] corrigir o vencimento atualiza gasto e conta", async () => {
   const { service, titles } = fixture();
   const first = await service.create(actor, {
-    vehicle_id: vehicle, supplier_id: supplier, station_type: "external", fueled_at: "2026-07-10T12:00:00Z",
+    vehicle_id: vehicle, operator_id: actor.userId, supplier_id: supplier, station_type: "external", fueled_at: "2026-07-10T12:00:00Z",
     liters: 30, total_value: 123.45, odometer: 1000, payment_due_date: "2026-07-20",
   });
   const updated = await service.update(actor, first.fuelLog.id, { payment_due_date: "2026-07-25" });
@@ -159,7 +161,7 @@ test("[FI-03] corrigir o vencimento atualiza gasto e conta", async () => {
 });
 
 test("[FI-06] abastecimento gerado pelo RDV guarda a forma reservada", async () => {
-  const service = new FuelLogService(new InMemoryFuelLogRepository(), { resolveVehicle: async () => true });
+  const service = new FuelLogService(new InMemoryFuelLogRepository(), { resolveVehicle: async () => true, isActiveOperator });
   const created = await service.createFromExpenseReport(actor, {
     vehicle_id: vehicle, fueled_at: "2026-07-10T12:00:00Z", liters: 30, total_value: 123.45, odometer: 1000,
   });
@@ -169,7 +171,7 @@ test("[FI-06] abastecimento gerado pelo RDV guarda a forma reservada", async () 
 test("[FI-03] informar fornecedor corrige tipo e favorecido da conta", async () => {
   const { service, titles } = fixture();
   const first = await service.create(actor, {
-    vehicle_id: vehicle, fueled_at: "2026-07-10T12:00:00Z", liters: 30, total_value: 123.45, odometer: 1000,
+    vehicle_id: vehicle, operator_id: actor.userId, fueled_at: "2026-07-10T12:00:00Z", liters: 30, total_value: 123.45, odometer: 1000,
   });
   await service.update(actor, first.fuelLog.id, { supplier_id: supplier });
   const title = await titles.findActiveBySource(actor.tenantId, "fuel_log", first.fuelLog.id, "payable");
@@ -181,7 +183,7 @@ test("[FI-03] informar fornecedor corrige tipo e favorecido da conta", async () 
 test("[FI-01] pago na hora vence na data do abastecimento", async () => {
   const { service, titles } = fixture();
   const first = await service.create(actor, {
-    vehicle_id: vehicle, fueled_at: "2026-07-10T12:00:00Z", liters: 30, total_value: 123.45, odometer: 1000,
+    vehicle_id: vehicle, operator_id: actor.userId, fueled_at: "2026-07-10T12:00:00Z", liters: 30, total_value: 123.45, odometer: 1000,
     payment_mode: "paid_now", payment_due_date: "2026-08-01",
   });
   const title = await titles.findActiveBySource(actor.tenantId, "fuel_log", first.fuelLog.id, "payable");
@@ -193,7 +195,7 @@ test("[FI-05] pagamento, abatimento ou cheque pendente recusam alteração do cu
   for (const kind of ["payment", "abatement", "cheque"] as const) {
     const { service, titles, flags } = fixture();
     const first = await service.create(actor, {
-      vehicle_id: vehicle, fueled_at: "2026-07-10T12:00:00Z", liters: 30, total_value: 123.45, odometer: 1000,
+      vehicle_id: vehicle, operator_id: actor.userId, fueled_at: "2026-07-10T12:00:00Z", liters: 30, total_value: 123.45, odometer: 1000,
     });
     const title = await titles.findActiveBySource(actor.tenantId, "fuel_log", first.fuelLog.id, "payable");
     assert.ok(title);
@@ -214,7 +216,7 @@ test("[FI-01] modo interno não pode esconder gasto de posto externo", async () 
 });
 
 test("[FI-06] forma reservada de gasto do RDV não pode ser alterada pela Frota", async () => {
-  const service = new FuelLogService(new InMemoryFuelLogRepository(), { resolveVehicle: async () => true });
+  const service = new FuelLogService(new InMemoryFuelLogRepository(), { resolveVehicle: async () => true, isActiveOperator });
   const created = await service.createFromExpenseReport(actor, {
     vehicle_id: vehicle, fueled_at: "2026-07-10T12:00:00Z", liters: 30, total_value: 123.45, odometer: 1000,
   });
@@ -225,7 +227,7 @@ test("[FI-06] forma reservada de gasto do RDV não pode ser alterada pela Frota"
 test("[FI-03] corrigir a data do abastecimento atualiza emissão e competência", async () => {
   const { service, titles, changes, periods } = fixture();
   const first = await service.create(actor, {
-    vehicle_id: vehicle, fueled_at: "2026-07-10T12:00:00Z", liters: 30, total_value: 123.45, odometer: 1000,
+    vehicle_id: vehicle, operator_id: actor.userId, fueled_at: "2026-07-10T12:00:00Z", liters: 30, total_value: 123.45, odometer: 1000,
   });
   const updated = await service.update(actor, first.fuelLog.id, { fueled_at: "2026-08-12T12:00:00Z" });
   assert.equal(updated.fuelLog.fueledAt.toISOString(), "2026-08-12T12:00:00.000Z");
@@ -243,9 +245,9 @@ test("[FI-03] corrigir a data do abastecimento atualiza emissão e competência"
 
 test("[FI-06] observação não cria retroativamente conta ausente", async () => {
   const { service, fuelLogs, titles } = fixture();
-  const withoutFinance = new FuelLogService(fuelLogs, { resolveVehicle: async () => true });
+  const withoutFinance = new FuelLogService(fuelLogs, { resolveVehicle: async () => true, isActiveOperator });
   const first = await withoutFinance.create(actor, {
-    vehicle_id: vehicle, fueled_at: "2026-07-10T12:00:00Z", liters: 30, total_value: 123.45, odometer: 1000,
+    vehicle_id: vehicle, operator_id: actor.userId, fueled_at: "2026-07-10T12:00:00Z", liters: 30, total_value: 123.45, odometer: 1000,
   });
   await service.update(actor, first.fuelLog.id, { notes: "observação corrigida" });
   assert.equal(await titles.findActiveBySource(actor.tenantId, "fuel_log", first.fuelLog.id, "payable"), undefined);
@@ -255,7 +257,7 @@ test("[FI-07] data só muda se as duas competências estão abertas; observaçã
   for (const closed of ["2026-07", "2026-08"]) {
     const { service, titles, flags } = fixture();
     const first = await service.create(actor, {
-      vehicle_id: vehicle, fueled_at: "2026-07-10T12:00:00Z", liters: 30, total_value: 123.45, odometer: 1000,
+      vehicle_id: vehicle, operator_id: actor.userId, fueled_at: "2026-07-10T12:00:00Z", liters: 30, total_value: 123.45, odometer: 1000,
     });
     flags.closed = closed;
     await assert.rejects(() => service.update(actor, first.fuelLog.id, { fueled_at: "2026-08-12T12:00:00Z" }),
@@ -272,7 +274,7 @@ test("[FI-07] data só muda se as duas competências estão abertas; observaçã
 test("[FI-03] alteração financeira compara sob trava depois de prender o período", async () => {
   const { service, events } = fixture();
   const first = await service.create(actor, {
-    vehicle_id: vehicle, fueled_at: "2026-07-10T12:00:00Z", liters: 30, total_value: 123.45, odometer: 1000,
+    vehicle_id: vehicle, operator_id: actor.userId, fueled_at: "2026-07-10T12:00:00Z", liters: 30, total_value: 123.45, odometer: 1000,
   });
   events.length = 0;
   await service.update(actor, first.fuelLog.id, { total_value: 123.45 });
