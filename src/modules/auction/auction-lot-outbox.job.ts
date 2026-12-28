@@ -1,7 +1,7 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
 
 import { withTenantRls } from "../../database/rls.js";
-import { getDefaultJobQueue } from "../../infra/jobs/job.queue.js";
+import { getDefaultJobQueue, type JobQueue } from "../../infra/jobs/job.queue.js";
 import type { JobHandler } from "../../infra/jobs/job.registry.js";
 import type { JobEnvelope } from "../../infra/jobs/job.types.js";
 import { createLogger } from "../../infra/logging/logger.js";
@@ -11,6 +11,7 @@ export const AUCTION_LOT_OUTBOX_JOB = "auction.lot-dispatch.consume-outbox";
 export const AUCTION_LOT_OUTBOX_LEASE_MS = 5 * 60_000;
 export const AUCTION_LOT_OUTBOX_MAX_ATTEMPTS = 3;
 const SCAN_INTERVAL_MS = 60_000;
+const SCHEDULE_RETRY_MS = 5_000;
 const BATCH_SIZE = 10;
 const RETRY_DELAY_MS = 60_000;
 const PREPARE_EVENT = "auction.lot_dispatch.created";
@@ -296,32 +297,94 @@ export function createAuctionLotOutboxConsumer({ repository, prepare, send, now 
   };
 }
 
-export async function enqueueInitialAuctionLotOutboxScan(delayMs = 0): Promise<void> {
-  await getDefaultJobQueue().enqueue(AUCTION_LOT_OUTBOX_JOB, {}, { delayMs, maxAttempts: 1 });
+function auctionLotOutboxScanId(dueAt: number): string {
+  return `${AUCTION_LOT_OUTBOX_JOB}:${Math.floor(dueAt / SCAN_INTERVAL_MS)}`;
 }
 
-export function createAuctionLotOutboxScanJobHandler(mailer?: AuctionLotMailer): JobHandler {
-  return async () => {
-    // Já deixa um sucessor no Redis antes do trabalho. Uma queda durante o tick deixa a outbox recuperável.
-    await enqueueInitialAuctionLotOutboxScan(SCAN_INTERVAL_MS);
-    const [{ prisma }, { createAuctionLotDispatchPrepareJobHandler, createAuctionLotDispatchSendJobHandler }] =
-      await Promise.all([import("../../database/prisma.js"), import("./auction-lot-send.job.js")]);
-    const tenants = await prisma.tenant.findMany({ where: { status: "active" }, select: { id: true } });
-    const repository = new PrismaAuctionLotOutboxRepository(prisma);
-    const consume = createAuctionLotOutboxConsumer({
-      repository,
-      prepare: createAuctionLotDispatchPrepareJobHandler(),
-      // O runtime do leilão tem providerAvailable=false. A porta de envio só pode vir da composição autorizada.
-      send: mailer && !(mailer instanceof DisabledAuctionLotMailer)
-        ? createAuctionLotDispatchSendJobHandler({ client: prisma, mailer, reserveDelivery: repository.reserveDelivery.bind(repository) })
-        : undefined,
-    });
-    for (const tenant of tenants) {
-      try {
-        await consume(tenant.id);
-      } catch {
-        logger.warn({ tenantId: tenant.id }, "Falha na varredura da outbox de leilão.");
+async function enqueueAuctionLotOutboxScan(queue: Pick<JobQueue, "enqueue">, id: string, dueAt: number): Promise<void> {
+  await queue.enqueue(AUCTION_LOT_OUTBOX_JOB, {}, { id, delayMs: Math.max(0, dueAt - Date.now()), maxAttempts: 1 });
+}
+
+export function createAuctionLotOutboxScheduler(queue: Pick<JobQueue, "enqueue">) {
+  const pending = new Map<string, NodeJS.Timeout | undefined>();
+  let stopped = false;
+
+  async function enqueue(id: string, dueAt: number): Promise<void> {
+    try {
+      await enqueueAuctionLotOutboxScan(queue, id, dueAt);
+      pending.delete(id);
+    } catch (error) {
+      if (!stopped) {
+        const timer = setTimeout(() => {
+          void enqueue(id, dueAt).catch(() => {});
+        }, SCHEDULE_RETRY_MS);
+        timer.unref();
+        pending.set(id, timer);
       }
+      throw error;
     }
+  }
+
+  return {
+    async schedule(): Promise<void> {
+      const dueAt = Date.now() + SCAN_INTERVAL_MS;
+      const id = auctionLotOutboxScanId(dueAt);
+      if (stopped || pending.has(id)) return;
+      pending.set(id, undefined);
+      await enqueue(id, dueAt);
+    },
+    stop(): void {
+      stopped = true;
+      for (const timer of pending.values()) clearTimeout(timer);
+      pending.clear();
+    },
   };
+}
+
+export function createAuctionLotOutboxScanJobHandler(
+  mailer?: AuctionLotMailer,
+  scheduleNext = async () => {
+    const dueAt = Date.now() + SCAN_INTERVAL_MS;
+    await enqueueAuctionLotOutboxScan(getDefaultJobQueue(), auctionLotOutboxScanId(dueAt), dueAt);
+  },
+  scan = () => scanAuctionLotOutbox(mailer),
+): JobHandler {
+  return async () => {
+    // A varredura atual prossegue enquanto o worker recupera o agendamento do sucessor.
+    await scheduleNext().catch(() => {
+      logger.warn({}, "Falha ao agendar a próxima varredura da outbox de leilão.");
+    });
+    await scan();
+  };
+}
+
+export function createAuctionLotOutboxWorkerJobs(queue: Pick<JobQueue, "enqueue">, scan?: () => Promise<void>) {
+  const scheduler = createAuctionLotOutboxScheduler(queue);
+  return {
+    ...scheduler,
+    handler: createAuctionLotOutboxScanJobHandler(undefined, scheduler.schedule, scan),
+    name: AUCTION_LOT_OUTBOX_JOB,
+  };
+}
+
+async function scanAuctionLotOutbox(mailer?: AuctionLotMailer): Promise<void> {
+  const [{ prisma }, { createAuctionLotDispatchPrepareJobHandler, createAuctionLotDispatchSendJobHandler }] =
+    await Promise.all([import("../../database/prisma.js"), import("./auction-lot-send.job.js")]);
+  const tenants = await prisma.tenant.findMany({ where: { status: "active" }, select: { id: true } });
+  const repository = new PrismaAuctionLotOutboxRepository(prisma);
+  const consume = createAuctionLotOutboxConsumer({
+    repository,
+    prepare: createAuctionLotDispatchPrepareJobHandler(),
+    // O runtime do leilão tem providerAvailable=false. A porta de envio só pode vir da composição autorizada.
+    send: mailer && !(mailer instanceof DisabledAuctionLotMailer)
+      ? createAuctionLotDispatchSendJobHandler({ client: prisma, mailer, reserveDelivery: repository.reserveDelivery.bind(repository) })
+      : undefined,
+  });
+  for (const tenant of tenants) {
+    try {
+      await consume(tenant.id);
+    } catch {
+      logger.warn({ tenantId: tenant.id }, "Falha na varredura da outbox de leilão.");
+    }
+  }
 }
