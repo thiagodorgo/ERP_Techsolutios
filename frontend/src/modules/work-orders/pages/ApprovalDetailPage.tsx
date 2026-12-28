@@ -1,66 +1,49 @@
-import { ArrowLeft, ArrowRight, CheckCircle2, XCircle } from "lucide-react";
-import type { CSSProperties } from "react";
-import { useCallback, useEffect, useState } from "react";
-import { useNavigate, useParams } from "react-router-dom";
+import { ArrowLeft } from "lucide-react";
+import type { CSSProperties, ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Link, useNavigate, useParams } from "react-router-dom";
 
-import { Alert, ErrorState, Skeleton } from "../../../components/ui";
+import { DetailProp, PageHeader, StaleDataBanner, StatePanel, StatePanelAction, StatusPill } from "../../../components/patterns";
+import { Card, Skeleton } from "../../../components/ui";
+import { useAutoRefresh } from "../../../hooks/useAutoRefresh";
 import { usePermissions } from "../../../providers/PermissionProvider";
+import { useTenantContext } from "../../../providers/TenantProvider";
 import { ApiError } from "../../../services/api/client";
-import { approveOperationalApproval, getOperationalApproval, rejectOperationalApproval } from "../approval.service";
+import { getOperationalApproval } from "../approval.service";
 import { entityTypeLabel } from "../approval.types";
 import type { ApprovalApiContext, OperationalApproval } from "../approval.types";
 import { useApprovalContext } from "../useApprovalsQueue";
-import { formatPendingAge } from "./ApprovalsPage";
+import { ApprovalDecisionPanel, useApprovalDecision } from "./ApprovalDecisionPanel";
+import { AGE_COLOR, APPROVAL_STATUS_PILL, formatApprovalDate, formatPendingAge } from "./ApprovalsPage";
 
 // "Aprovação · detalhe" (sc_approvalDetail) — Onda 1. Lê o :approvalId REAL da rota (useParams) e consome
 // GET /api/v1/approvals/:approvalId. D-007: SÓ os campos reais do DTO — REMOVIDOS itens do pedido, centro
-// de custo, alçada/threshold, trilha de 3 passos e "Solicitar revisão" (todos fabricados). Painel de
-// decisão clonado do ApprovalPanel (GeneralInfoTab): recusa exige motivo (textarea inline), safeMessage,
-// gating por permissão. §7: loading/skeleton, 403→acesso negado, 404→não encontrada, fallback honesto.
+// de custo, alçada/threshold, trilha de 3 passos e "Solicitar revisão" (todos fabricados).
+// B-PADRAO-ONDAS-WEB 3C — o endereço de um registro só: não há lista nem soma, então não há cartão nem gráfico.
 
-const card: CSSProperties = { background: "#fff", border: "1px solid #E2E8F0", borderRadius: 14 };
-const cellLabel: CSSProperties = { fontSize: 12, color: "#94A3B8", width: 130, flexShrink: 0 };
-const cellValue: CSSProperties = { fontSize: 13.5, fontWeight: 600, color: "#0F172A" };
+const columnsStyle: CSSProperties = { display: "flex", flexWrap: "wrap", gap: "var(--space-16)", alignItems: "flex-start" };
+const stackStyle: CSSProperties = { display: "flex", flexDirection: "column", gap: "var(--space-12)" };
 
-function fmtDate(iso?: string | null): string {
-  if (!iso) return "—";
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return "—";
-  const p = (n: number) => n.toString().padStart(2, "0");
-  return `${p(d.getDate())}/${p(d.getMonth() + 1)}/${d.getFullYear()} ${p(d.getHours())}:${p(d.getMinutes())}`;
-}
-
-const btn = (bg: string, color: string, border?: string): CSSProperties => ({
-  width: "100%",
-  padding: 12,
-  background: bg,
-  border: border ?? "none",
-  borderRadius: 11,
-  fontSize: 14,
-  fontWeight: 700,
-  color,
-  cursor: "pointer",
-  fontFamily: "inherit",
-  display: "flex",
-  alignItems: "center",
-  justifyContent: "center",
-  gap: 8,
-});
-
-function BackLink() {
-  const navigate = useNavigate();
+function Shell({ subtitle, children }: { readonly subtitle?: ReactNode; readonly children: ReactNode }) {
   return (
-    <div
-      onClick={() => navigate("/approvals")}
-      style={{ display: "inline-flex", alignItems: "center", gap: 6, color: "#2563EB", fontSize: 13, fontWeight: 700, cursor: "pointer", marginBottom: 14 }}
-    >
-      <ArrowLeft size={16} />Voltar à fila
-    </div>
+    <section className="page-stack work-orders-page">
+      <PageHeader
+        kicker="Operação"
+        title="Detalhe da aprovação"
+        subtitle={subtitle}
+        actions={
+          <Link className="pat-btn" to="/approvals" style={{ textDecoration: "none" }}>
+            <ArrowLeft size={15} aria-hidden /> Voltar à fila
+          </Link>
+        }
+      />
+      {children}
+    </section>
   );
 }
 
 export function ApprovalDetailView({
-  approval: initial,
+  approval: loaded,
   context,
   canDecide,
   onChanged,
@@ -72,218 +55,160 @@ export function ApprovalDetailView({
   onChanged?: () => void;
   now?: Date;
 }) {
-  const navigate = useNavigate();
-  const [approval, setApproval] = useState<OperationalApproval>(initial);
-  const [rejecting, setRejecting] = useState(false);
-  const [reason, setReason] = useState("");
-  const [submitting, setSubmitting] = useState(false);
-  const [message, setMessage] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
+  const [decided, setDecided] = useState<OperationalApproval | null>(null);
+  const decision = useApprovalDecision(
+    context,
+    useCallback(
+      (updated: OperationalApproval) => {
+        setDecided(updated);
+        onChanged?.();
+      },
+      [onChanged],
+    ),
+  );
+  // Uma leitura pedida antes da decisão pode chegar depois dela: o registro decidido não volta a pendente.
+  const approval = decided && loaded.status === "pending_approval" ? decided : loaded;
+  const status = APPROVAL_STATUS_PILL[approval.status];
   const age = formatPendingAge(approval.requestedAt, now);
-  const statusChip = (() => {
-    if (approval.status === "approved") return { text: "Aprovada", bg: "#ECFDF5", color: "#059669" };
-    if (approval.status === "rejected") return { text: "Reprovada", bg: "#FEF2F2", color: "#DC2626" };
-    return { text: "Aguardando decisão", bg: "#FFFBEB", color: "#D97706" };
-  })();
-
-  async function approve() {
-    setSubmitting(true);
-    setError(null);
-    try {
-      const updated = await approveOperationalApproval(context, approval.id);
-      setApproval(updated);
-      setMessage(updated.safeMessage);
-      onChanged?.();
-    } catch {
-      setError("Não foi possível registrar a aprovação.");
-    }
-    setSubmitting(false);
-  }
-
-  async function reject() {
-    // Recusa exige motivo — bloqueio CLIENT-SIDE (o backend responde 400 APPROVAL_INVALID sem `reason`).
-    if (!reason.trim()) {
-      setError("Informe o motivo da reprovação.");
-      return;
-    }
-    setSubmitting(true);
-    setError(null);
-    try {
-      const updated = await rejectOperationalApproval(context, approval.id, reason);
-      setApproval(updated);
-      setMessage(updated.safeMessage);
-      setRejecting(false);
-      onChanged?.();
-    } catch {
-      setError("Não foi possível registrar a reprovação.");
-    }
-    setSubmitting(false);
-  }
-
-  const rows: { k: string; v: string; mono?: boolean }[] = [
-    { k: "Tipo", v: entityTypeLabel(approval.entityType) },
-    { k: "Registro", v: approval.entityId, mono: true },
-    { k: "Pendência", v: approval.pendingReason },
-    { k: "Solicitado por", v: approval.requestedBy, mono: true },
-    { k: "Solicitado em", v: `${fmtDate(approval.requestedAt)} · ${age.label}` },
-    ...(approval.decidedBy ? [{ k: "Decidido por", v: approval.decidedBy, mono: true }] : []),
-    ...(approval.decidedAt ? [{ k: "Decidido em", v: fmtDate(approval.decidedAt) }] : []),
-    ...(approval.note ? [{ k: "Observação", v: approval.note }] : []),
-    ...(approval.reason ? [{ k: "Motivo", v: approval.reason }] : []),
-  ];
 
   return (
-    <div style={{ color: "#0F172A" }}>
-      <BackLink />
-      <div style={{ display: "grid", gridTemplateColumns: "1.6fr 1fr", gap: 16 }}>
-        {/* left — dados reais da aprovação (só o DTO) */}
-        <div style={{ ...card, padding: 22 }}>
-          <div style={{ display: "flex", alignItems: "center", gap: 9, marginBottom: 12, flexWrap: "wrap" }}>
-            <span style={{ fontSize: 15, fontWeight: 800 }}>Aprovação operacional</span>
-            <span style={{ background: statusChip.bg, color: statusChip.color, fontSize: 11, fontWeight: 700, padding: "3px 10px", borderRadius: 99 }}>{statusChip.text}</span>
-          </div>
-          <div style={{ border: "1px solid #F1F5F9", borderRadius: 12, overflow: "hidden" }}>
-            {rows.map((r, i) => (
-              <div key={r.k} style={{ display: "flex", gap: 10, padding: "11px 14px", borderBottom: i < rows.length - 1 ? "1px solid #F1F5F9" : "none" }}>
-                <span style={cellLabel}>{r.k}</span>
-                <span style={{ ...cellValue, fontFamily: r.mono ? "'JetBrains Mono', monospace" : "inherit", wordBreak: "break-word" }}>{r.v}</span>
+    <div style={columnsStyle}>
+      <div style={{ flex: "2 1 420px", minWidth: 0 }}>
+        <Card title="Aprovação operacional" action={<StatusPill sm label={status.label} bg={status.bg} fg={status.fg} />}>
+          <div className="pat-ab-detail-content">
+            <div className="pat-ab-detail-col">
+              <DetailProp label="Tipo">{entityTypeLabel(approval.entityType)}</DetailProp>
+              <DetailProp label="Registro">{approval.entityId}</DetailProp>
+              <DetailProp label="Pendência">{approval.pendingReason}</DetailProp>
+              <DetailProp label="Solicitado por">{approval.requestedBy}</DetailProp>
+              <DetailProp label="Solicitado em">{formatApprovalDate(approval.requestedAt)}</DetailProp>
+              {approval.status === "pending_approval" ? (
+                <DetailProp label="Espera">
+                  <StatusPill sm label={age.label} bg={AGE_COLOR[age.tone].bg} fg={AGE_COLOR[age.tone].fg} />
+                </DetailProp>
+              ) : null}
+              {approval.decidedBy ? <DetailProp label="Decidido por">{approval.decidedBy}</DetailProp> : null}
+              {approval.decidedAt ? <DetailProp label="Decidido em">{formatApprovalDate(approval.decidedAt)}</DetailProp> : null}
+              {approval.note ? <DetailProp label="Observação">{approval.note}</DetailProp> : null}
+              {approval.reason ? <DetailProp label="Motivo">{approval.reason}</DetailProp> : null}
+            </div>
+            {approval.workOrderId ? (
+              <div className="pat-ab-detail-actions">
+                <Link className="pat-btn" to={`/work-orders/${approval.workOrderId}`}>
+                  Abrir ordem de serviço
+                </Link>
               </div>
-            ))}
+            ) : null}
           </div>
-          {approval.workOrderId ? (
-            <div
-              onClick={() => navigate(`/work-orders/${approval.workOrderId}`)}
-              style={{ display: "inline-flex", alignItems: "center", gap: 5, marginTop: 14, fontSize: 12.5, fontWeight: 700, color: "#2563EB", cursor: "pointer" }}
-            >
-              Abrir ordem de serviço <ArrowRight size={14} />
-            </div>
-          ) : null}
-        </div>
-
-        {/* right — decisão (clone do ApprovalPanel: motivo obrigatório na recusa, gating, safeMessage) */}
-        <div style={{ ...card, padding: 20, alignSelf: "flex-start" }}>
-          <div style={{ fontSize: 15, fontWeight: 800, marginBottom: 14 }}>Decisão</div>
-
-          {message ? <div style={{ fontSize: 12.5, color: "#059669", fontWeight: 600, marginBottom: 12 }}>{message}</div> : null}
-          {error ? <div style={{ fontSize: 12.5, color: "#DC2626", fontWeight: 600, marginBottom: 12 }}>{error}</div> : null}
-
-          {approval.status !== "pending_approval" ? (
-            <div style={{ fontSize: 13, color: "#475569" }}>{approval.safeMessage}</div>
-          ) : !canDecide ? (
-            <div style={{ fontSize: 12.5, color: "#94A3B8" }}>Você não tem permissão para decidir esta aprovação.</div>
-          ) : rejecting ? (
-            <div>
-              <textarea
-                value={reason}
-                onChange={(e) => setReason(e.target.value)}
-                placeholder="Motivo da reprovação (obrigatório)"
-                rows={3}
-                style={{ width: "100%", boxSizing: "border-box", border: "1px solid #E2E8F0", borderRadius: 10, padding: 10, fontSize: 13, fontFamily: "inherit", resize: "vertical", marginBottom: 10 }}
-              />
-              <button type="button" onClick={() => void reject()} disabled={submitting} style={{ ...btn("#DC2626", "#fff"), marginBottom: 10, opacity: submitting ? 0.6 : 1 }}>Confirmar reprovação</button>
-              <button type="button" onClick={() => { setRejecting(false); setReason(""); setError(null); }} disabled={submitting} style={btn("#fff", "#334155", "1px solid #E2E8F0")}>Cancelar</button>
-            </div>
-          ) : (
-            <>
-              <button type="button" onClick={() => void approve()} disabled={submitting} style={{ ...btn("#059669", "#fff"), marginBottom: 10, opacity: submitting ? 0.6 : 1 }}>
-                <CheckCircle2 size={17} />Aprovar
-              </button>
-              <button type="button" onClick={() => { setRejecting(true); setError(null); }} disabled={submitting} style={btn("#fff", "#DC2626", "1px solid #FECACA")}>
-                <XCircle size={17} />Recusar
-              </button>
-            </>
-          )}
-        </div>
+        </Card>
+      </div>
+      <div style={{ flex: "1 1 280px", minWidth: 0 }}>
+        <Card title="Decisão">
+          <div style={stackStyle} aria-live="polite">
+            <ApprovalDecisionPanel approval={approval} canDecide={canDecide} decision={decision} />
+          </div>
+        </Card>
       </div>
     </div>
   );
 }
 
-type DetailStatus = "loading" | "ready" | "forbidden" | "not_found" | "fallback";
-
 export function ApprovalDetailPage() {
   const { approvalId } = useParams<{ approvalId: string }>();
+  const { activeContext } = useTenantContext();
+  // Outra aprovação ou outra organização recomeça a tela: nada da anterior fica à vista.
+  return <ApprovalDetailForContext key={`${activeContext?.tenantId ?? ""}|${approvalId ?? ""}`} approvalId={approvalId} />;
+}
+
+type DetailStatus = "loading" | "ready" | "forbidden" | "not_found" | "error";
+
+function ApprovalDetailForContext({ approvalId }: { readonly approvalId: string | undefined }) {
   const navigate = useNavigate();
   const context = useApprovalContext();
   const { permissions } = usePermissions();
+  // Paridade EXATA com a fila: decidir = work_orders:cancel OU :approve.
   const canDecide = permissions.includes("work_orders:cancel") || permissions.includes("work_orders:approve");
 
   const [approval, setApproval] = useState<OperationalApproval | null>(null);
   const [status, setStatus] = useState<DetailStatus>("loading");
+  const lastGoodAt = useRef<string | null>(null);
 
-  const load = useCallback(async () => {
-    if (!approvalId) {
-      setStatus("not_found");
-      return;
-    }
-    setStatus("loading");
-    try {
-      const loaded = await getOperationalApproval(context, approvalId);
-      setApproval(loaded);
-      setStatus("ready");
-    } catch (err) {
-      setApproval(null);
-      if (err instanceof ApiError && err.status === 404) setStatus("not_found");
-      else if (err instanceof ApiError && err.status === 403) setStatus("forbidden");
-      else setStatus("fallback");
-    }
-  }, [approvalId, context]);
+  const load = useCallback(
+    async (background = false) => {
+      if (!approvalId) {
+        setStatus("not_found");
+        return;
+      }
+      if (!background) setStatus("loading");
+      try {
+        const loaded = await getOperationalApproval(context, approvalId);
+        lastGoodAt.current = new Date().toISOString();
+        setApproval(loaded);
+        setStatus("ready");
+      } catch (err) {
+        const code = err instanceof ApiError ? err.status : null;
+        // Recusa ou registro inexistente tiram os dados da tela; queda de rede ou do servidor mantém o que já veio.
+        if (code === 401 || code === 403) {
+          setApproval(null);
+          setStatus("forbidden");
+        } else if (code === 404) {
+          setApproval(null);
+          setStatus("not_found");
+        } else setStatus("error");
+      }
+    },
+    [approvalId, context],
+  );
 
   useEffect(() => {
     void load();
   }, [load]);
+  // Sem re-polling depois da recusa ou de "não encontrada".
+  useAutoRefresh(load, { enabled: status !== "forbidden" && status !== "not_found" });
 
   const onChanged = useCallback(() => {
     // O badge de pendências no shell escuta este evento para recontar.
     window.dispatchEvent(new Event("approvals:changed"));
   }, []);
 
-  if (status === "loading") {
+  if (approval) {
     return (
-      <div style={{ color: "#0F172A" }}>
-        <BackLink />
-        <div style={{ ...card, padding: 20 }}>
-          <Skeleton lines={6} />
-        </div>
-      </div>
+      <Shell subtitle={approval.pendingReason}>
+        {status === "error" ? <StaleDataBanner lastUpdatedAt={lastGoodAt.current} onRetry={() => void load()} /> : null}
+        <ApprovalDetailView approval={approval} context={context} canDecide={canDecide} onChanged={onChanged} />
+      </Shell>
     );
   }
 
-  if (status === "forbidden") {
-    return (
-      <div style={{ color: "#0F172A" }}>
-        <BackLink />
-        <ErrorState
+  return (
+    <Shell>
+      {status === "forbidden" ? (
+        <StatePanel
+          tone="forbidden"
           title="Acesso não permitido"
           detail="Seu perfil não tem permissão para consultar esta aprovação. Fale com um administrador se precisar deste acesso."
         />
-      </div>
-    );
-  }
-
-  if (status === "not_found" || !approval) {
-    return (
-      <div style={{ padding: 40, textAlign: "center" }}>
-        <div style={{ fontSize: 15, fontWeight: 800, color: "#0F172A" }}>Aprovação não encontrada</div>
-        <div style={{ fontSize: 13, color: "#64748B", marginTop: 6 }}>Ela pode já ter sido decidida ou não pertence a esta organização.</div>
-        <button onClick={() => navigate("/approvals")} style={{ marginTop: 16, padding: "9px 16px", background: "#2563EB", border: "none", borderRadius: 10, fontSize: 13, fontWeight: 700, color: "#fff", cursor: "pointer", fontFamily: "inherit" }}>Voltar à fila</button>
-      </div>
-    );
-  }
-
-  if (status === "fallback") {
-    return (
-      <div style={{ color: "#0F172A" }}>
-        <BackLink />
-        <Alert title="Não foi possível carregar a aprovação" tone="warning">
-          Houve uma falha ao buscar os dados desta aprovação. Volte à fila e tente novamente em alguns instantes.
-        </Alert>
-      </div>
-    );
-  }
-
-  return <ApprovalDetailView approval={approval} context={context} canDecide={canDecide} onChanged={onChanged} />;
+      ) : status === "not_found" ? (
+        <StatePanel
+          tone="not-found"
+          title="Aprovação não encontrada"
+          detail="Ela pode já ter sido decidida ou não pertence a esta organização."
+          actions={<StatePanelAction label="Voltar à fila" onClick={() => navigate("/approvals")} />}
+        />
+      ) : status === "error" ? (
+        <StatePanel
+          tone="error"
+          title="Não foi possível carregar a aprovação"
+          detail="Houve uma falha ao buscar os dados desta aprovação."
+          actions={<StatePanelAction label="Tentar de novo" onClick={() => void load()} />}
+        />
+      ) : (
+        <Card>
+          <Skeleton lines={6} />
+        </Card>
+      )}
+    </Shell>
+  );
 }
 
 export default ApprovalDetailPage;
