@@ -266,10 +266,11 @@ test("T-P15: regua: furto bloqueio e processo judicial param em todo ato", async
     const changed = before.filter(([key, value]) => !isDeepStrictEqual(after.get(key), value)).map(([key]) => key);
     const error = result.body.error;
     assert.deepEqual(
-      { status: result.status, reason: error?.reason, message: inclusion ? error?.message : undefined, changed },
+      { status: result.status, reason: error?.reason, items: inclusion ? error?.items : undefined, message: inclusion ? error?.message : undefined, changed },
       {
         status: expectedStatus, reason: inclusion ? "process_not_eligible" : reason,
-        message: inclusion ? `Process ${id} is not eligible: ${reason}.` : undefined, changed: [],
+        items: inclusion ? [{ process_id: id, reasons: [reason] }] : undefined,
+        message: inclusion ? "One or more processes are not eligible for lotting." : undefined, changed: [],
       },
       `POST ${result.route} respondeu HTTP ${result.status}: ${JSON.stringify(error ?? result.body.data?.status ?? result.body.status)}`,
     );
