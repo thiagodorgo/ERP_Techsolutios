@@ -198,7 +198,13 @@ for (const withdrawn of ["001", "002"]) test(`retirada do item ${withdrawn} bloq
       FROM auction_lot_dispatches d JOIN auction_lot_dispatch_attempts a ON a.tenant_id=d.tenant_id AND a.dispatch_id=d.id
       WHERE d.tenant_id=${org.tenantId}::uuid AND a.id=${attempt.attemptId}::uuid`);
     assert.deepEqual(rows[0], { dispatch_status: "FAILED", attempt_status: "FAILED", error_code: "lot_changed_before_send", active_tokens: 0 });
-    await assert.rejects(() => handler({ attempt_id: attempt.attemptId }, job(org.tenantId, attempt.attemptId)), /lot_send_unavailable/);
+    await assert.doesNotReject(() => handler({ attempt_id: attempt.attemptId }, job(org.tenantId, attempt.attemptId)));
+    assert.equal(mailer.messages.length, 0);
+    const replay = await withTenantRls(role.client, org.tenantId, (tx) => tx.$queryRaw<Array<{ status: string; active: number }>>`
+      SELECT a.status, count(t.id) FILTER (WHERE t.revoked_at IS NULL)::int AS active
+      FROM auction_lot_dispatch_attempts a JOIN auction_lot_dispatch_tokens t ON t.attempt_id=a.id AND t.tenant_id=a.tenant_id
+      WHERE a.tenant_id=${org.tenantId}::uuid AND a.id=${attempt.attemptId}::uuid GROUP BY a.status`);
+    assert.deepEqual(replay, [{ status: "FAILED", active: 0 }]);
     assert.equal(mailer.messages.length, 0);
   } finally {
     await role.drop();
