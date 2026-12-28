@@ -25,7 +25,9 @@ import { formatMoneyInput, parseMoneyInput, reconcilePayloadFor, useFinanceActio
 import { useFinancialEntries } from "../entries/useFinancialEntries";
 import { useReconciliationPolicy } from "../entries/useReconciliationPolicy";
 import { BaixaAgrupadaModal } from "../settlement-batch/BaixaAgrupadaModal";
-import { FinanceiroAtalhos, useFinanceCashBoard } from "../settlement-batch/FinanceiroAtalhos";
+import { FinanceiroAtalhos, useFinanceCashBoard, type FinanceShortcutLink } from "../settlement-batch/FinanceiroAtalhos";
+import { SettlementsPage, settlementViewOf } from "../settlements/SettlementsPage";
+import { TitleHistory } from "../titles/TitleHistory";
 import { BATCH_SIDES, canOpenBatch } from "../settlement-batch/settlement-batch.logic";
 import type { FinancialTitle } from "../titles/financial-titles.types";
 import { useFinancialTitles, useTitleClassificationOptions } from "../titles/useFinancialTitles";
@@ -65,6 +67,8 @@ function undoFailure(entryId: string, action: "reverse" | "delete", error: unkno
 export function FinanceiroPage() {
   const { search } = useLocation();
   if (isYardStampsSearch(search)) return <YardStampsPage />;
+  const settlements = settlementViewOf(search);
+  if (settlements) return <SettlementsPage view={settlements} />;
   return (
     <YardStampsEntryProvider>
       <FinanceiroTabs />
@@ -336,6 +340,16 @@ function FinanceiroTabs() {
     }
   }
 
+  // A lista não traz a descrição: o formulário abre com o título relido, nunca com campo vazio que o servidor tem preenchido.
+  async function openTitleEditor(title: FinancialTitle) {
+    setEntryMessage(null);
+    try {
+      setEditTitle(await actions.rereadTitle(title.id));
+    } catch (error) {
+      setEntryMessage({ entryId: `title:${title.id}`, text: financeErrorMessage(error) });
+    }
+  }
+
   const closeEditTitle = () => setEditTitle(null);
   const editTitleForm = editTitle ? (
     <EditTitleForm
@@ -414,20 +428,28 @@ function FinanceiroTabs() {
   if (state.withoutCostCenter) {
     classificationChips.push({ key: "sem-centro", label: "Sem centro de custo", clearLabel: "Remover o filtro Sem centro de custo", onClear: () => onState({ ...viewState, withoutCostCenter: false }) });
   }
-  const classificationPanel = (title: FinancialTitle) =>
-    canClassify(title.direction) ? (
-      <TitleClassification
-        key={title.id}
-        title={title}
-        context={receivables.context}
-        options={classificationOptions}
-        onSaved={() => void Promise.all([refreshReceivables(true), refreshPayables(true)])}
-      />
-    ) : null;
+  const classificationPanel = (title: FinancialTitle) => (
+    <>
+      <TitleHistory key={`historico:${title.id}`} title={title} context={receivables.context} message={entryMessage?.entryId === `title:${title.id}` ? entryMessage.text : null} />
+      {canClassify(title.direction) ? (
+        <TitleClassification
+          key={title.id}
+          title={title}
+          context={receivables.context}
+          options={classificationOptions}
+          onSaved={() => void Promise.all([refreshReceivables(true), refreshPayables(true)])}
+        />
+      ) : null}
+    </>
+  );
 
   const openCash = (yardId?: string) => navigate(yardId ? `${YARD_CASH_PATH}?patio=${encodeURIComponent(yardId)}` : YARD_CASH_PATH);
+  const shortcutLinks: FinanceShortcutLink[] = [
+    ...(access.readEntries && canReadTitle("receivable") ? [{ to: "/finance?aba=recebidos", label: "Recebidos" }] : []),
+    ...(access.readEntries && canReadTitle("payable") ? [{ to: "/finance?aba=pagos", label: "Pagos" }] : []),
+  ];
   const model: FinanceiroViewModel = {
-    shortcuts: <FinanceiroAtalhos board={cashBoard} onCash={openCash} onBatch={canOpenSettlementBatch ? () => setBatchOpen(true) : undefined} />,
+    shortcuts: <FinanceiroAtalhos board={cashBoard} onCash={openCash} links={shortcutLinks} onBatch={canOpenSettlementBatch ? () => setBatchOpen(true) : undefined} />,
     classificationChips,
     classificationNotice,
     titleFilterActive,
@@ -482,7 +504,7 @@ function FinanceiroTabs() {
     onUnreconcile: (entry) => void unreconcile(entry),
     onReverse: (entry, reason) => void reverseOne(entry, reason),
     onDeleteEntry: (entry, reason) => void deleteOneEntry(entry, reason),
-    onUpdateTitle: (title) => setEditTitle(title),
+    onUpdateTitle: (title) => void openTitleEditor(title),
     onDeleteTitle: (title) => void deleteOneTitle(title),
     editTitlePanel: editTitle ? { titleId: editTitle.id, node: editTitleForm } : null,
   };
@@ -526,7 +548,7 @@ function FinanceiroTabs() {
         <ExpenseManagementModal key={accounts.context.tenantId} context={accounts.context} onClose={() => setExpensesOpen(false)} />
       ) : null}
       {payTitle && !payInitialAccountId ? (
-        <Modal title={receivable ? "Registrar recebimento" : "Registrar pagamento"} open onClose={closePay}>
+        <Modal title={receivable ? "Registrar recebimento" : "Registrar pagamento"} size="lg" open onClose={closePay}>
           {payForm}
         </Modal>
       ) : null}

@@ -28,6 +28,8 @@ export type FinancialTitle = {
   readonly paidAmount: number;
   /** Abatimento concedido (servidor); opcional para quem monta título à mão. */
   readonly abatementAmount?: number;
+  /** Parcela do lançamento ("02/05"), derivada no servidor; null = título sem parcelas. */
+  readonly installmentLabel?: string | null;
   /** Pátio dono do título; null = título sem pátio. */
   readonly yardId?: string | null;
   readonly status: FinancialTitleStatus;
@@ -113,17 +115,30 @@ export type PayFinancialTitlePayload = {
   readonly client_action_id: string;
   // B-LEG-M12-08H — histórico bancário escolhido na baixa (obrigatório nas telas; opcional na API geral).
   readonly financial_category_id?: string;
+  // B-LEG-M04-07 — abatimento concedido na baixa: os dois juntos, e só quando quitam o título.
+  readonly abatement_amount?: number;
+  readonly abatement_reason?: string;
 };
 
 // B-J4-FINANCEIRO-DIA — corpo do PATCH /financial-titles/:id (edição de título ABERTO). Só os campos editáveis viajam;
 // os imutáveis (status/paid_amount/competencia/direction/party_type) NUNCA entram no payload (M-05). O servidor recusa
 // título pago/abatido (422) e amount com baixa ativa (422 title_has_active_abatement / title_has_pending_cheque).
+// Só o campo que mudou viaja: campo ausente = o servidor mantém o que está gravado.
 export type PatchFinancialTitlePayload = {
-  readonly party_name: string;
-  readonly document: string | null;
-  readonly category: string | null;
-  readonly description: string | null;
-  readonly amount: number;
-  readonly due_date: string;
-  readonly account_id: string | null;
+  readonly party_name?: string;
+  readonly document?: string | null;
+  readonly category?: string | null;
+  readonly description?: string | null;
+  readonly amount?: number;
+  readonly due_date?: string;
+  readonly account_id?: string | null;
+};
+
+// B-LEG-M04-07 — GET /financial-titles/:id/history: o que mudou no título, quando e por quem.
+export type FinancialTitleHistoryItem = {
+  readonly id: string;
+  readonly kind: string;
+  readonly occurredAt: string;
+  readonly actorName: string | null;
+  readonly changes: Readonly<Record<string, unknown>>;
 };

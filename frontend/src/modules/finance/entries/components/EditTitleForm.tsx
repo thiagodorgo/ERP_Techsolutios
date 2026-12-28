@@ -33,11 +33,7 @@ export function EditTitleForm({
   const [description, setDescription] = useState(title.description ?? "");
   const [amountText, setAmountText] = useState(() => formatMoneyInput(title.amount));
   const [dueDate, setDueDate] = useState(() => (title.dueDate ? title.dueDate.slice(0, 10) : ""));
-  const [accountId, setAccountId] = useState(() => {
-    const current = title.accountId ?? "";
-    if (activeAccounts.some((account) => account.id === current)) return current;
-    return "";
-  });
+  const [accountId, setAccountId] = useState(title.accountId ?? "");
   const [sending, setSending] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
 
@@ -56,16 +52,18 @@ export function EditTitleForm({
     setSending(true);
     setMessage(null);
     try {
-      const updated = await updateTitle(title.id, {
-        party_name: partyName.trim() || title.partyName,
-        document: document.trim() || null,
-        category: category.trim() || null,
-        description: description.trim() || null,
-        amount,
-        due_date: dueDate || title.dueDate.slice(0, 10),
-        account_id: accountId || null,
-      });
-      onDone(updated);
+      // B-LEG-M04-07 — vai só o que mudou: um campo que a tela não mexeu nunca é apagado nem regravado.
+      const before = title.dueDate.slice(0, 10);
+      const patch: PatchFinancialTitlePayload = {
+        ...(partyName.trim() && partyName.trim() !== title.partyName ? { party_name: partyName.trim() } : {}),
+        ...((document.trim() || null) !== title.document ? { document: document.trim() || null } : {}),
+        ...((category.trim() || null) !== title.category ? { category: category.trim() || null } : {}),
+        ...((description.trim() || null) !== title.description ? { description: description.trim() || null } : {}),
+        ...(amount !== title.amount ? { amount } : {}),
+        ...(dueDate && dueDate !== before ? { due_date: dueDate } : {}),
+        ...((accountId || null) !== title.accountId ? { account_id: accountId || null } : {}),
+      };
+      onDone(Object.keys(patch).length > 0 ? await updateTitle(title.id, patch) : title);
     } catch (error) {
       setMessage(financeErrorMessage(error));
     } finally {
@@ -97,7 +95,7 @@ export function EditTitleForm({
                 {account.name}
               </option>
             ))}
-            {hasMissingCurrentAccount ? <option value={title.accountId as string}>{(title.accountId as string).slice(0, 8)} (inativa)</option> : null}
+            {hasMissingCurrentAccount ? <option value={title.accountId as string}>{`${accounts.find((account) => account.id === title.accountId)?.name ?? "Conta atual"} (inativa)`}</option> : null}
           </select>
         </label>
         <label className="ui-field">
