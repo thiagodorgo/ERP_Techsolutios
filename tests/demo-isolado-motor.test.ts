@@ -956,7 +956,7 @@ async function comoUsuario(api: Api, email: string, metodo: string, caminho: str
 }
 const MSG_TRILHA = /^DEMO-ISOLADO ESTADO_INESPERADO ET6 o perfil teve decisão ou mudança depois da criação$/m;
 
-test("SC1 ET6: perfil pelo admin so com user_id, aceite pela tecnica com o texto do app, depois a posicao", async () => {
+test("SC1 ET6: perfil completo pelo admin, aceite pela tecnica com o texto do app, depois a posicao", async () => {
   const api = criarApi();
   const d = prepararDir(api);
   try {
@@ -966,8 +966,11 @@ test("SC1 ET6: perfil pelo admin so com user_id, aceite pela tecnica com o texto
     const criacoes = posts(api.chamadas, "/operator-profiles");
     assert.equal(criacoes.length, 1, "1 criacao de perfil");
     assert.equal(criacoes[0].ator, fixture.admin.email, "o perfil nasce pelo admin");
-    assert.deepEqual(Object.keys(criacoes[0].corpo ?? {}), ["user_id"], "so o vinculo no corpo");
-    assert.equal(criacoes[0].corpo?.user_id, tecnicaId);
+    assert.deepEqual(criacoes[0].corpo, {
+      user_id: tecnicaId,
+      full_name: fixture.usuarios.find((u: Json) => u.chave === "tecnica").nome,
+      phone: "+1 202-555-0142",
+    }, "o corpo contem exatamente o vinculo, nome e telefone");
     const aceites = posts(api.chamadas, "/mobile/location-consent");
     assert.equal(aceites.length, 1, "1 aceite");
     assert.equal(aceites[0].ator, EMAIL_TECNICA, "o aceite e da propria tecnica");
@@ -1132,7 +1135,7 @@ test("SC6 o motor nunca liga pelo cadastro (fonte)", () => {
   assert.equal(texto.includes("tracking_consent"), false, "tracking_consent no motor");
   assert.equal(/trackingConsent\s*:/.test(texto), false, "trackingConsent como chave de corpo");
   assert.equal(texto.includes("location-consent/revoke"), false, "revoke no motor");
-  assert.equal(texto.split("const corpoPerfil = { user_id: tecnicaId };").length - 1, 1, "a ancora A1");
+  assert.equal(texto.split('const corpoPerfil = { user_id: tecnicaId, full_name: operador.nome, phone: "+1 202-555-0142" };').length - 1, 1, "a ancora A1");
   assert.equal(texto.split("const TEXTO_DO_CONSENTIMENTO = lerVersaoDoAviso();").length - 1, 1, "a ancora A8");
   assert.equal(texto.includes("b-loc-gate"), false, "a versao do aviso nao e cravada no motor");
 });

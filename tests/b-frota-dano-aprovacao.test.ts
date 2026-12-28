@@ -74,6 +74,7 @@ async function buildHarness(reachUsers?: DamageReferenceResolvers["reachUsers"])
   const profile = await createMemoryOperatorProfileService().create(managerActor, {
     user_id: randomUUID(),
     full_name: "Motorista Responsável",
+    phone: "11999990000",
   });
   const statementService = createMemoryProfessionalStatementService();
   const references: DamageReferenceResolvers = {
@@ -130,7 +131,7 @@ test("T-N9 gestão do responsável na decisão do desconto e no replay", async (
   const waive = { client_action_id: randomUUID(), decision: "waive", reason: "Motivo registrado" };
   const create = async (...yards: string[]) => {
     const profile = await createMemoryOperatorProfileService().create(managerActor, {
-      user_id: randomUUID(), full_name: "Profissional",
+      user_id: randomUUID(), full_name: "Profissional", phone: "11999990000",
     });
     scopes.set(profile.userId, scope(...yards));
     return service.create(managerActor, baseBody({ responsible_operator_profile_id: profile.id, custo_real: 300 }));
@@ -299,6 +300,7 @@ test("[CA-09] depois da decisão motorista e proposta travam com 409", async () 
   const otherProfile = await createMemoryOperatorProfileService().create(managerActor, {
     user_id: randomUUID(),
     full_name: "Outro Motorista",
+    phone: "11999990000",
   });
 
   // Débito ativo antes das tentativas de PATCH: nenhuma delas pode retirá-lo.
@@ -607,6 +609,7 @@ test("[CA-08] rota da decisão: manager (só damages:update) recebe 403; tenant_
     const profile = await call("/api/v1/operator-profiles", "POST", headers(registrar, "tenant_admin"), {
       user_id: randomUUID(),
       full_name: "Motorista T-08",
+      phone: "11999990000",
     });
     assert.equal(profile.status, 201, JSON.stringify(profile.body));
     const damage = await call("/api/v1/damages", "POST", headers(registrar, "tenant_admin"), {

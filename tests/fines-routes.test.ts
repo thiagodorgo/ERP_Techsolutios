@@ -685,7 +685,7 @@ async function createOperatorProfile(baseUrl: string, tenant: Tenant): Promise<s
   const created = await requestJson(baseUrl, "/api/v1/operator-profiles", {
     method: "POST",
     headers: { "x-tenant-id": tenant.id, "x-user-id": randomUUID(), "x-role": "tenant_admin" },
-    body: { user_id: randomUUID(), full_name: "Condutor Responsável" },
+    body: { user_id: randomUUID(), full_name: "Condutor Responsável", phone: "11999990000" },
   });
   assert.equal(created.status, 201, `operator profile creation failed: ${JSON.stringify(created.body)}`);
   return created.body.data.id as string;

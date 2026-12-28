@@ -295,6 +295,7 @@ async function buildResponsibleHarness(): Promise<ResponsibleHarness> {
   const profile = await createMemoryOperatorProfileService().create(managerActor, {
     user_id: randomUUID(),
     full_name: "Condutor Responsável",
+    phone: "11999990000",
   });
   const statementService = createMemoryProfessionalStatementService();
   const payableFines = new Set<string>();
