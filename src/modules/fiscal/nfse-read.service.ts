@@ -182,8 +182,7 @@ export function buildNfseSummary(source: NfseSummarySource, now: Date) {
         if (situation === "none") continue;
         monthDocuments.push({ createdAt: document.createdAt, confirmedAt: document.confirmedAt, situation });
         if (inMonth(document.createdAt)) monthSituations.set(situation, (monthSituations.get(situation) ?? 0) + 1);
-        if ((document.issuedAt && isToday(document.issuedAt)) ||
-            document.events?.some((event) => event.fromStatus !== "PROCESSING" && event.toStatus === "PROCESSING" && isToday(event.occurredAt))) {
+        if (document.events?.some((event) => event.fromStatus !== "PROCESSING" && event.toStatus === "PROCESSING" && isToday(event.occurredAt))) {
           processingToday++;
         }
         if (document.confirmedAt && document.confirmedAt <= now) {

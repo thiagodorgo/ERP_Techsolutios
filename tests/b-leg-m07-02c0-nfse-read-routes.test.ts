@@ -223,7 +223,7 @@ test("T-21–26 · GET da ficha fiscal concilia a guia e usa a fonte fiscal", as
       documents.seedDocumentForTests({ ...document, status: "CONFIRMED", createdAt: boundary, confirmedAt: boundary });
       documents.seedDocumentForTests({
         ...document, id: randomUUID(), processId: exact.processId, chargeId: exact.service.id,
-        status: "CONFIRMED", createdAt: now, confirmedAt: now,
+        status: "CONFIRMED", createdAt: now, issuedAt: now, confirmedAt: now,
       });
       summaryTest.mock.timers.enable({ apis: ["Date"], now });
 
@@ -247,6 +247,7 @@ test("T-21–26 · GET da ficha fiscal concilia a guia e usa a fonte fiscal", as
         { yardId: empty.id, yardName: empty.name, notes: 0 },
       ]);
       assert.equal(data.kpis.lockedYards, 0);
+      assert.equal(data.trends.processingToday, 0, "Confirmação direta não entrou em PROCESSING");
       assert.equal(data.trends.confirmedVsPreviousMonthPct, null);
       assert.deepEqual(data.monthSituation, [{ situation: "confirmed", notes: 1 }]);
       const filtered = await summary(empty.id);

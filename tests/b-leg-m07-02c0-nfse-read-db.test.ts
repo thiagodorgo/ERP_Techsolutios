@@ -95,7 +95,7 @@ if (!databaseUrl) {
       await prisma.userAccessScope.create({ data: {
         tenant_id: yard.tenant_id, user_id: user.id, scope_type: "YARD", yard_id: yard.id, created_by: user.id, updated_by: user.id,
       } });
-      return { user, token: signAccessToken({ user_id: user.id, tenant_id: yard.tenant_id, email, roles: [role.key] }) };
+      return { user, token: await signAccessToken({ user_id: user.id, tenant_id: yard.tenant_id, email, roles: [role.key] }) };
     }
     const { token: inScope } = await scopedUser(auditor, firstYard);
     const { token: outsideYard } = await scopedUser(auditor, secondYard);
@@ -165,10 +165,10 @@ if (!databaseUrl) {
           data: { ...tenant, ...audit, service_code: "06.04", description: "Estadia" },
         });
         const tax = await prisma.fiscalTaxRule.create({
-          data: { ...tenant, ...audit, yard_id: yard.id, scope_type: "YARD", tax_level: "MUNICIPAL", tax_code: "ISS", rate_percent: 5, regime: "1" },
+          data: { ...tenant, created_by: user.id, yard_id: yard.id, scope_type: "YARD", tax_level: "MUNICIPAL", tax_code: "ISS", rate_percent: 5, regime: "1" },
         });
         const issuer = await prisma.tenantFiscalSetting.create({
-          data: { ...tenant, ...audit, scope_type: "TENANT", issuer_document: "12345678000190",
+          data: { ...tenant, created_by: user.id, scope_type: "TENANT", issuer_document: "12345678000190",
             issuer_municipality_code: "3550308", dps_series: "00001", credential_secret_ref: "secret://fiscal/sintetico" },
         });
 
