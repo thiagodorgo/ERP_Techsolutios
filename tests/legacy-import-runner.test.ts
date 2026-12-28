@@ -705,7 +705,17 @@ test("M14 reserves a shared physical row for the M03 page and resumes from its c
     } };
     return repository.batch = { ...batch, checkpoint, rows_read: batch.rows_read + 1n, rows_written: batch.rows_written + 1n };
   };
-  const runner = new LegacyImportBatchRunner(Object.assign(repository, { projectM03Archive }));
+  const projectM03Work: NonNullable<LegacyImportRepository["projectM03Work"]> = async (_tenantId, input) => {
+    const batch = repository.batch!;
+    assert.equal(input.expected, null);
+    assert.equal(input.row.record.sourceKey, "10");
+    assert.equal(input.complete, true);
+    const checkpoint = { ...batch.checkpoint as object, m03Work: {
+      identity: input.identity, lastKey: input.row.record.sourceKey, created: 0, reused: 0, held: 1, complete: true,
+    } };
+    return repository.batch = { ...batch, checkpoint };
+  };
+  const runner = new LegacyImportBatchRunner(Object.assign(repository, { projectM03Archive, projectM03Work }));
   const input = {
     ...raw, tables, manifest: syntheticManifest(tables),
     m03Projection: { inventory, manifest, rows: { itens_planilha: [{ it_id: "10", it_descricao: "Item sintético", it_apagado: "N" }] } },

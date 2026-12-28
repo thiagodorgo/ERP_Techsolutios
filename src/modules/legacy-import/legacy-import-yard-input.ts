@@ -20,8 +20,8 @@ const YARD_INPUT_FIELDS = new Set<string>([
 ] satisfies (keyof RunLegacyImportInput)[]);
 
 export function assertLegacyImportYardChannels(input: RunLegacyImportInput): void {
-  for (const [field, value] of Object.entries(input)) {
-    if (value !== undefined && !YARD_INPUT_FIELDS.has(field)) {
+  for (const field of Object.keys(input) as (keyof RunLegacyImportInput)[]) {
+    if (!YARD_INPUT_FIELDS.has(field) && input[field] !== undefined) {
       throw new Error(`legacy_import_yard_channel_unsupported:${field}`);
     }
   }
