@@ -39,6 +39,8 @@ for (const manageable of [false, true]) {
         root.render(h(MemoryRouter, { initialEntries: [`/fleet/statement/${ID}`] }, h(AuthProvider, null, h(TenantProvider, null, h(PermissionProvider, null, h(Routes, null, h(Route, { path: "/fleet/statement/:operatorProfileId", element: h(ExtratoProfissionalPage) }))))))),
       );
       await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
+      // "Retirar" fica no detalhe da linha.
+      await act(async () => elements(container, (el) => el.getAttribute("data-row-key") === "i1")[0]!.click());
       const labels = elements(container, (el) => el.localName === "button").map((el) => text(el).trim());
       assert.equal(labels.includes("Novo ajuste"), manageable, labels.join(" | "));
       assert.equal(labels.includes("Retirar"), manageable, labels.join(" | "));
