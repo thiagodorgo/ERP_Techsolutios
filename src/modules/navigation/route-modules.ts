@@ -39,6 +39,7 @@ export const PLATAFORMA_API: readonly string[] = ["platform"];
 // o 404 padrão).
 export const NUCLEO_API: readonly string[] = [
   "provider-connections",
+  "provider-assignments",
   "health",
   "auth",
   "me",
