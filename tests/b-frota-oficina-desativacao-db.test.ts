@@ -98,26 +98,32 @@ for (const workshopStatus of ["confirmed", "in_service"] as const) {
   });
 }
 
-test("[CA-06] permite desativar ordem encerrada e preserva as marcas de parada e restauração", async (t) => {
-  const { repository, order, tenantId, supplierId, userId, readOrder, deactivate, vehicleIsStopped } = await setup(t);
-  await repository.transitionWorkshop(tenantId, order.id, "confirmed", "in_service", userId, supplierId);
-  assert.equal(await vehicleIsStopped(), true);
-  await repository.transitionWorkshop(tenantId, order.id, "in_service", "done", userId, supplierId);
+for (const workshopStatus of ["done", "canceled"] as const) {
+  test(`[CA-06] permite desativar ordem em ${workshopStatus} e preserva a parada e a restauração`, async (t) => {
+    const { repository, order, tenantId, supplierId, userId, readOrder, deactivate, vehicleIsStopped } = await setup(t);
+    await repository.transitionWorkshop(tenantId, order.id, "confirmed", "in_service", userId, supplierId);
+    const stopped = await readOrder();
+    assert.equal(stopped.workshop_status, "in_service");
+    assert.ok(stopped.vehicle_stopped_at instanceof Date);
+    assert.equal(stopped.vehicle_restored_at, null);
+    assert.equal(await vehicleIsStopped(), true);
 
-  const before = await readOrder();
-  assert.equal(before.workshop_status, "done");
-  assert.equal(before.is_active, true);
-  assert.ok(before.vehicle_stopped_at instanceof Date);
-  assert.ok(before.vehicle_restored_at instanceof Date);
-  assert.equal(await vehicleIsStopped(), false);
+    await repository.transitionWorkshop(tenantId, order.id, "in_service", workshopStatus, userId, supplierId);
+    const before = await readOrder();
+    assert.equal(before.workshop_status, workshopStatus);
+    assert.equal(before.is_active, true);
+    assert.deepEqual(before.vehicle_stopped_at, stopped.vehicle_stopped_at);
+    assert.ok(before.vehicle_restored_at instanceof Date);
+    assert.equal(await vehicleIsStopped(), false);
 
-  const updated = await deactivate();
-  assert.equal(updated?.isActive, false);
+    const updated = await deactivate();
+    assert.equal(updated?.isActive, false);
 
-  const after = await readOrder();
-  assert.equal(after.is_active, false);
-  assert.equal(after.workshop_status, "done");
-  assert.deepEqual(after.vehicle_stopped_at, before.vehicle_stopped_at);
-  assert.deepEqual(after.vehicle_restored_at, before.vehicle_restored_at);
-  assert.equal(await vehicleIsStopped(), false);
-});
+    const after = await readOrder();
+    assert.equal(after.is_active, false);
+    assert.equal(after.workshop_status, workshopStatus);
+    assert.deepEqual(after.vehicle_stopped_at, before.vehicle_stopped_at);
+    assert.deepEqual(after.vehicle_restored_at, before.vehicle_restored_at);
+    assert.equal(await vehicleIsStopped(), false);
+  });
+}
