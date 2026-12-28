@@ -100,6 +100,7 @@ Map<String, dynamic> authoritySessionToJson(AuthoritySession session) => {
   'locationNoticeRequired': session.locationNoticeRequired,
   'unitId': session.unitId,
   'capabilities': session.capabilities.toList()..sort(),
+  'credentialKey': session.credentialKey,
 };
 
 AuthoritySession? authoritySessionFromJson(String raw) {
@@ -136,6 +137,9 @@ AuthoritySession? authoritySessionFromJson(String raw) {
     locationNoticeRequired: locationNoticeRequired,
     unitId: unitId,
     capabilities: capabilitySet,
+    credentialKey: map['credentialKey'] is String
+        ? map['credentialKey'] as String
+        : '',
   );
 }
 

@@ -1,8 +1,23 @@
 import 'package:dio/dio.dart';
 
 import '../../../core/network/http_client.dart';
+import '../domain/authority_removal.dart';
 import '../domain/authority_session.dart';
 import 'authority_codec.dart';
+
+const String kAuthorityRemovalsPath = '/portal/v1/authority-mobile/removals';
+
+/// Teto de páginas de "Meus pedidos" lidas de uma vez (50 por página).
+const int kAuthorityMaxRequestPages = 5;
+
+AuthoritySendError mapAuthorityRemovalError(DioException error) {
+  return AuthoritySendError(switch (error.response?.statusCode) {
+    401 => AuthoritySendFailure.sessionEnded,
+    429 => AuthoritySendFailure.rateLimited,
+    400 || 413 => AuthoritySendFailure.rejected,
+    _ => AuthoritySendFailure.transient,
+  });
+}
 
 /// Cliente HTTP da superfície móvel da autoridade: JSON comum, SEM
 /// `Authorization`. O token da sessão viaja SÓ no header `x-authority-session`.
@@ -104,5 +119,53 @@ class AuthorityRepository {
     } on DioException catch (error) {
       throw mapAuthoritySessionError(error);
     }
+  }
+
+  /// Pedir remoção. Só 200 com `received: true` conta como enviado.
+  Future<void> sendRemoval(String token, Map<String, Object?> body) async {
+    try {
+      final response = await _portalDio.post(
+        kAuthorityRemovalsPath,
+        data: body,
+        options: Options(headers: authoritySessionHeaders(token)),
+      );
+      final envelope = response.data;
+      final data = envelope is Map ? envelope['data'] : null;
+      if (data is! Map || data['received'] != true) {
+        throw const AuthoritySendError(AuthoritySendFailure.transient);
+      }
+    } on DioException catch (error) {
+      throw mapAuthorityRemovalError(error);
+    }
+  }
+
+  /// "Meus pedidos" da própria credencial, do mais novo para o mais antigo.
+  Future<List<AuthorityRequestItem>> myRequests(String token) async {
+    final items = <AuthorityRequestItem>[];
+    String? cursor;
+    try {
+      for (var page = 0; page < kAuthorityMaxRequestPages; page++) {
+        final response = await _portalDio.get(
+          kAuthorityRemovalsPath,
+          queryParameters: {'limit': 50, 'cursor': ?cursor},
+          options: Options(headers: authoritySessionHeaders(token)),
+        );
+        final envelope = response.data;
+        final data = envelope is Map ? envelope['data'] : null;
+        final list = data is Map ? data['items'] : null;
+        if (list is! List) {
+          throw const AuthoritySendError(AuthoritySendFailure.transient);
+        }
+        items.addAll(
+          list.whereType<Map>().map(AuthorityRequestItem.fromServer),
+        );
+        final next = data is Map ? data['next_cursor'] : null;
+        if (next is! String || next.isEmpty) break;
+        cursor = next;
+      }
+    } on DioException catch (error) {
+      throw mapAuthorityRemovalError(error);
+    }
+    return items;
   }
 }
