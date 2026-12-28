@@ -7,6 +7,7 @@ import { LegacyImportBatchRunner, type RunLegacyImportInput } from "./import-bat
 import { projectYardCreationPreview } from "./importers/yard-creation.js";
 import type { LegacyImportApprovedSource } from "./legacy-import-approved-source.port.js";
 import { assertLegacyImportBranch } from "./legacy-import-branch-binding.js";
+import { LegacyImportCountMismatchError, reconcileLegacyImportCountsByType } from "./legacy-import-issues.service.js";
 import { LegacyImportInProgressError, LegacyImportLeaseLostError } from "./legacy-import-lease.js";
 import type { LegacyImportRunInput } from "./legacy-import-run-input.js";
 import type { LegacyImportRunOperation } from "./legacy-import-run.routes.js";
@@ -49,8 +50,13 @@ export function createLegacyImportRunOperation(dependencies?: LegacyImportRunDep
       const existing = await target.findExistingBatch(snapshot);
       if (existing && existing.tenant_id !== actor.tenantId) throw sourceMismatch();
 
+      const { input } = prepareLegacyImportYardWork(snapshot, request.targetYardLegacyId, request.tables, existing);
+      const screened = screenLegacyImportInput(input, LEGACY_CARD_POLICY);
+      // Confere as origens do acervo antes do runner abrir lote ou lease.
+      const archivePreview = previewArchiveTables(screened);
       if (request.dryRun) {
-        const tables = await previewImport(target.repository, snapshot, request, existing);
+        await assertLegacyImportBranch(target.repository, snapshot.tenantId, snapshot.sourceOrganizationMap);
+        const tables = previewImport(screened, archivePreview);
         response.json({ data: { dryRun: true, targetYardLegacyId: request.targetYardLegacyId, tables } });
         return;
       }
@@ -127,45 +133,47 @@ async function readApprovedInput(
   }
 }
 
-async function previewImport(
-  repository: LegacyImportRepository,
-  snapshot: RunLegacyImportInput,
-  request: LegacyImportRunInput,
-  existing: LegacyImportBatch | null,
-) {
-  const { input } = prepareLegacyImportYardWork(snapshot, request.targetYardLegacyId, request.tables, existing);
-  const screened = screenLegacyImportInput(input, LEGACY_CARD_POLICY);
-  await assertLegacyImportBranch(repository, snapshot.tenantId, snapshot.sourceOrganizationMap);
-  return screened.tables.map((table) => {
-    if (table.name === "patios" && screened.yardProjection) {
-      return projectYardCreationPreview({
-        patios: table.rows,
-        validatedBranchByCompany: new Map(Object.entries(screened.sourceOrganizationMap ?? {})),
-        criteriaByCompany: screened.yardProjection.criteriaByCompany,
-      });
-    }
-
-    const columns = screened.columns.filter(({ table: name }) => name === table.name);
-    const holds = table.rows.flatMap((row) => {
-      const { issues } = transformLegacyRow({
-        table: table.name, keyColumns: table.keyColumns, cleanup: table.cleanup,
-        businessDateColumn: table.businessDateColumn, columns, sourceSystem: screened.sourceSystem,
-      }, row);
-      const missing = issues.filter(({ severity }) => severity !== "info");
-      return missing.length ? [{
-        sourceKeyRef: missing[0].sourceKeyRef,
-        issueCodes: [...new Set(missing.map(({ issueCode }) => issueCode))],
-      }] : [];
-    });
-    return {
-      sourceTable: table.name, sourceCount: table.rows.length,
-      wouldArchiveCount: table.rows.length - holds.length, holdCount: holds.length, holds,
-    };
+function previewImport(input: RunLegacyImportInput, archivePreview: ReturnType<typeof previewArchiveTables>) {
+  const patios = input.tables.find(({ name }) => name === "patios");
+  const yardPreview = patios && input.yardProjection && projectYardCreationPreview({
+    patios: patios.rows,
+    validatedBranchByCompany: new Map(Object.entries(input.sourceOrganizationMap ?? {})),
+    criteriaByCompany: input.yardProjection.criteriaByCompany,
   });
+  return input.tables.map(({ name }) => name === "patios" && yardPreview ? yardPreview : archivePreview.get(name)!);
+}
+
+function previewArchiveTables(input: RunLegacyImportInput) {
+  const archiveTables = input.tables.filter(({ name }) => name !== "patios" || !input.yardProjection);
+  return new Map(archiveTables.map((table) => {
+    const sourceTable = table.name;
+    const columns = input.columns.filter(({ table: name }) => name === sourceTable);
+    const rows = table.rows.map((row) => {
+      const { record, issues } = transformLegacyRow({
+        table: table.name, keyColumns: table.keyColumns, cleanup: table.cleanup,
+        businessDateColumn: table.businessDateColumn, columns, sourceSystem: input.sourceSystem,
+      }, row);
+      return { sourceKey: record.sourceKey, holds: issues.filter(({ severity }) => severity !== "info") };
+    });
+    const [counts] = reconcileLegacyImportCountsByType(
+      [{ sourceTable, sourceKeys: rows.map(({ sourceKey }) => sourceKey) }],
+      rows.map(({ sourceKey, holds }) => ({ sourceTable, sourceKey, disposition: holds.length ? "held" : "entered" })),
+    );
+    const holds = rows.flatMap(({ holds }) => holds.length ? [{
+      sourceKeyRef: holds[0].sourceKeyRef,
+      issueCodes: [...new Set(holds.map(({ issueCode }) => issueCode))],
+    }] : []);
+    return [sourceTable, {
+      sourceTable, sourceCount: counts.sourceCount, wouldArchiveCount: counts.wouldCreateCount, holdCount: counts.holdCount, holds,
+    }] as const;
+  }));
 }
 
 function publicRunError(error: unknown): CoreSaasError {
   if (error instanceof CoreSaasError) return error;
+  if (error instanceof LegacyImportCountMismatchError) {
+    return conflict(error.reason, "A contagem das origens do lote diverge por tabela.");
+  }
   if (error instanceof LegacyImportInProgressError || error instanceof LegacyImportLeaseLostError) {
     return conflict("legacy_import_in_progress", "A carga está em andamento. Tente novamente.");
   }

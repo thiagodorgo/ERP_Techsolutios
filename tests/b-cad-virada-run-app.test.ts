@@ -41,6 +41,7 @@ test("T-15/T-19/T-20 createApp: recorte da fonte aprovada, ensaio sem escrita e 
   let packageTenant = tenantId;
   let packageReference = approval.reference;
   let manifestRows = 2;
+  let duplicateDependent = false;
   let platformDestination: string | undefined;
   let permissions: Permission[] = ["legacy_import:run"];
   let approvalReads = 0;
@@ -115,7 +116,21 @@ test("T-15/T-19/T-20 createApp: recorte da fonte aprovada, ensaio sem escrita e 
       async readSnapshot(binding) {
         packageReads++;
         assert.deepEqual(binding, { tenantId, reference: approval.reference });
-        return { ...identity, tenantId: packageTenant, reference: packageReference, tables, columns, manifest: { patios: manifestRows } };
+        const extraTables = duplicateDependent ? [
+          { name: "veiculos", keyColumns: ["ve_id"], rows: [{ ve_id: 71, ve_patio: 7 }] },
+          { name: "veiculos_itens", keyColumns: ["vei_id"], rows: [
+            { vei_id: 72, vei_id_veic: 71 }, { vei_id: 72, vei_id_veic: 71 },
+          ] },
+        ] : [];
+        return {
+          ...identity, tenantId: packageTenant, reference: packageReference,
+          tables: [...tables, ...extraTables],
+          columns: [...columns, ...extraTables.flatMap(({ name, rows: extraRows }) => Object.keys(extraRows[0]).map((column) => ({
+            itemId: name + "." + column, table: name, column, destination: "historical_record" as const,
+            description: "", usage: "",
+          })))],
+          manifest: { patios: manifestRows, ...Object.fromEntries(extraTables.map(({ name, rows }) => [name, rows.length])) },
+        };
       },
     },
     async resolvePlatformDestination() { return platformDestination; },
@@ -193,6 +208,13 @@ test("T-15/T-19/T-20 createApp: recorte da fonte aprovada, ensaio sem escrita e 
   assert.equal(targetReads, 0);
 
   manifestRows = 2;
+  duplicateDependent = true;
+  for (const dryRun of [true, false]) {
+    const duplicate = await post({ dryRun, body: { tables: ["patios", "veiculos_itens"] } });
+    assert.equal(duplicate.status, 409);
+    assert.equal(duplicate.body.error.reason, "legacy_import_count_mismatch");
+  }
+  duplicateDependent = false;
   const preview = await post();
   assert.deepEqual(preview, {
     status: 200,
