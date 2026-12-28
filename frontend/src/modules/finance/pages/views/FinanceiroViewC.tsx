@@ -13,6 +13,7 @@ import type { FinancialTitle } from "../../titles/financial-titles.types";
 import { daysUntil, fourteenDayDates, isOpenTitle, isTitleFocusTarget, localIsoDate, targetLabel, titleMatchesTarget, type PendingAgeKey } from "../financeiro.state";
 import { AGGREGATE_KEYS, EntriesTable, FilterChips, TitlesTable, entryMatchesSearch, titleMatchesSearch, type FilterChipItem, type FinanceiroViewModel } from "./FinanceiroViewA";
 import { AnalyticCard, ClassificationNotice, EntryPanel, FilterBlock, FinanceToolbar, PagedRows, PaymentMethodSettlementBlocks } from "./financeiro.shared";
+import { YardStampsEntryLink } from "../../yard-stamps/YardStampsAccess";
 
 // B-SAN3-12c — APARÊNCIA C "Conferência do caixa" (referência aprovada: `financeiro-baixa-conta-conciliacao-3opcoes.reference.html`,
 // `renderC`; tela-modelo imediata: FinanceiroViewA). Cabeçalho com "Começar a conferência" · 4 indicadores (3 passos + cheques) ·
@@ -189,6 +190,7 @@ export function FinanceiroViewC(model: FinanceiroViewModel) {
       actions={
         <>
           {model.onExpenses ? <button type="button" className="pat-btn" onClick={model.onExpenses}>Despesas</button> : null}
+          <YardStampsEntryLink />
           {canStart && !model.failed && model.access.readEntries && model.access.readTitles ? (
             <button type="button" className="pat-btn pat-btn--primary" onClick={startConference}>
               <Play size={14} aria-hidden="true" />

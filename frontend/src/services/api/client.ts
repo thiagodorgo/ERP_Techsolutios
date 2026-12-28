@@ -241,6 +241,8 @@ type RequestOptions = {
   permissions?: string[];
   /** `false`: o 401 é a resposta da própria ação (senha ou código errados), sem renovar a sessão nem repetir o pedido. */
   retryOnUnauthorized?: boolean;
+  /** Notifica o chamador do 403 antes que o serviço possa convertê-lo em fallback. */
+  onForbidden?: () => void;
   /** Cancela a leitura em voo (atualização periódica que perdeu a vez ou troca de organização). */
   signal?: AbortSignal;
 };
@@ -307,10 +309,12 @@ async function fetchWithAuthRetry(
   // A organização é a do INÍCIO do pedido. A repetição depois do 401 leva a mesma: se a pessoa trocou nesse meio tempo, a
   // sessão já é outra e o servidor recusa, em vez de gravar na nova o que foi pedido na tela da anterior.
   const organization = isMockMode() ? null : (options.tenantId ?? screenOrganization());
-  const send = (forceStoredToken: boolean) => {
+  const send = async (forceStoredToken: boolean) => {
     const init = buildInit(forceStoredToken);
     if (organization) init.headers = { ...(init.headers as Record<string, string>), "X-Screen-Organization": organization };
-    return fetch(`${apiBaseUrl()}${path}`, init);
+    const response = await fetch(`${apiBaseUrl()}${path}`, init);
+    if (response.status === 403) options.onForbidden?.();
+    return response;
   };
   const response = await send(false);
   options.signal?.throwIfAborted();

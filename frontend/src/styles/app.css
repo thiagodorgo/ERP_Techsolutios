@@ -10110,6 +10110,57 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
 .platform-admin-janela .pat-btn:disabled { opacity: .55; cursor: not-allowed; }
 @media (max-width: 720px) { .platform-admin-janela__campos { grid-template-columns: minmax(0, 1fr); } }
 
+/* B-SEG-FINANCEIRO-CARIMBO (F2) — tela "Sem pátio" do Financeiro: só arranjo e alvos de 44 px; cor só por token */
+.sem-patio .pat-btn, .sem-patio .financeiro-bc__block, .sem-patio .pat-pager__btn { min-height: 44px; }
+.sem-patio .pat-btn:disabled { opacity: .55; cursor: not-allowed; }
+.sem-patio .pat-link { min-height: 44px; }
+.sem-patio .pat-ab-detail-val .pat-link { min-height: 0; }
+.sem-patio .pat-filtro-chip-bar { padding: 10px 18px; }
+.sem-patio .pat-banner--info { background: color-mix(in srgb, var(--color-status-info) 8%, var(--surface-panel)); border: 1px solid color-mix(in srgb, var(--color-status-info) 30%, var(--surface-panel)); }
+.sem-patio .pat-kpi[aria-pressed="true"] { border-color: var(--color-status-info); box-shadow: 0 0 0 1px var(--color-status-info); }
+.sem-patio .pat-kpi-row--4 { grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr)); }
+.sem-patio .pat-ab-row td:has(.sem-patio__pick) { text-overflow: clip; }
+@media (max-width: 720px) { .sem-patio .pat-page-header__lead { min-width: 0; } .sem-patio .pat-page-header__actions { flex: 1 1 100%; } }
+.sem-patio__title { font-size: 14px; }
+.sem-patio__main { margin-left: auto; }
+.sem-patio .ui-input.sem-patio__account { width: auto; min-width: 180px; max-width: 100%; min-height: 44px; }
+.sem-patio__period { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; font-size: 12.5px; color: var(--text-secondary); }
+.sem-patio__period label { display: inline-flex; align-items: center; gap: 6px; }
+.sem-patio .sem-patio__period .ui-input { width: auto; min-height: 44px; }
+.sem-patio__search { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end; }
+.sem-patio .sem-patio__search .ui-field { flex: 1 1 260px; margin-bottom: 0; }
+.sem-patio .sem-patio__search .ui-input { width: 100%; min-height: 44px; }
+.sem-patio__people { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr)); gap: 8px; max-height: 40vh; overflow-y: auto; margin: 10px 0; }
+.sem-patio__people > p { grid-column: 1 / -1; }
+.sem-patio__blocks-note { align-self: center; font-size: 12px; color: var(--text-secondary); }
+.sem-patio__scroll { overflow-x: auto; }
+.sem-patio__scroll .pat-ab-table { min-width: 760px; }
+/* Na tela estreita só a lista rola de lado: o detalhe fica na largura visível e o rodapé quebra a linha. */
+@media (max-width: 1000px) { .sem-patio__scroll { container-type: inline-size; } .sem-patio__scroll .pat-ab-detail-content { position: sticky; left: 0; width: calc(100cqw - 28px); box-sizing: border-box; } .sem-patio .pat-pager { flex-wrap: wrap; } }
+@media (max-width: 720px) { .sem-patio__linked li, .sem-patio .pat-pager__nav { flex-wrap: wrap; } .sem-patio__scroll .pat-ab-detail-grid--2 { grid-template-columns: minmax(0, 1fr); } }
+.sem-patio__loading-row { display: flex; gap: 14px; padding: 14px 18px; border-bottom: 1px solid var(--border-subtle); }
+.sem-patio__empty { margin: 0; padding: 32px 18px; text-align: center; font-size: 13px; color: var(--text-secondary); }
+.sem-patio__more { padding: 0 18px 14px; }
+.sem-patio__pick { display: inline-flex; align-items: center; justify-content: center; width: 40px; height: 40px; margin-left: -12px; cursor: pointer; }
+.sem-patio__pick input, .sem-patio__check input { width: 18px; height: 18px; }
+.sem-patio__linked { display: grid; gap: 0; margin: 0; padding: 0; list-style: none; font-size: 12.5px; }
+.sem-patio__linked li { display: flex; align-items: baseline; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--border-subtle); }
+.sem-patio__linked li b { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.sem-patio__linked em { font-style: normal; color: var(--text-secondary); }
+.sem-patio__money { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.sem-patio__group { font-size: 12.5px; }
+.sem-patio__note { margin: 10px 0 0; font-size: 12.5px; line-height: 1.5; color: var(--text-secondary); }
+.sem-patio__lead { margin: 0 0 8px; font-size: 15px; font-weight: 700; }
+.sem-patio__dialog { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 20px 28px; align-items: start; padding: 14px 2px; }
+.sem-patio__dialog > div { min-width: 0; }
+.sem-patio__check { display: flex; align-items: center; gap: 10px; min-height: 44px; font-size: 13px; }
+.sem-patio .ui-modal--lg { width: min(920px, 96vw); }
+.sem-patio .ui-modal .ui-input { min-height: 44px; }
+.sem-patio .ui-input.sem-patio__reason { height: auto; padding: 10px; font: inherit; resize: vertical; }
+.sem-patio .ui-modal .ui-field { margin-bottom: 14px; }
+.sem-patio__footer { position: sticky; bottom: 0; z-index: 1; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; padding: 10px 0 2px; background: var(--surface-panel); border-top: 1px solid var(--border-subtle); }
+.sem-patio__footer .pat-banner { flex: 1 1 100%; margin: 0; }
+
 /* B-LEG-M06-02 (P3) — janela "Incluir veículos": paisagem, só a lista rola e o rodapé fica à vista. Só tokens. */
 .ui-modal--lg:has(> .ui-modal__body > .leiloes-incluir) { width: min(1040px, 96vw); }
 .ui-modal--lg > .ui-modal__body:has(> .leiloes-incluir) { display: flex; min-height: 0; }

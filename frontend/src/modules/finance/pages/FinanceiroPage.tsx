@@ -26,6 +26,8 @@ import type { FinancialTitle } from "../titles/financial-titles.types";
 import { useFinancialTitles, useTitleClassificationOptions } from "../titles/useFinancialTitles";
 import { canOpenFinanceStatement, financeReadAccess } from "./financeiro.access";
 import { classificationKind, entriesFiltersFor, financeStateSearch, focusedStatementEntryId, focusedTitleId, fourteenDayRange, pendingAgeRange, readFinanceState, sixMonthRange, useLastGood, type FinanceState, type PendingAgeKey } from "./financeiro.state";
+import { YardStampsEntryProvider, isYardStampsSearch } from "../yard-stamps/YardStampsAccess";
+import { YardStampsPage } from "../yard-stamps/YardStampsPage";
 import { AGGREGATE_KEYS, FinanceiroViewA, type FinanceiroEntryMessage, type FinanceiroViewModel } from "./views/FinanceiroViewA";
 import { FinanceiroViewB } from "./views/FinanceiroViewB";
 import { FinanceiroViewC } from "./views/FinanceiroViewC";
@@ -54,7 +56,18 @@ function undoFailure(entryId: string, action: "reverse" | "delete", error: unkno
   return financeErrorReason(error) === "undo_reason_required" ? { entryId, text, undoReasonFor: action } : { entryId, text };
 }
 
+/** `?aba=sem-patio` é uma tela própria (B-SEG-FINANCEIRO-CARIMBO F2): não carrega o resumo, as contas nem as listas daqui. */
 export function FinanceiroPage() {
+  const { search } = useLocation();
+  if (isYardStampsSearch(search)) return <YardStampsPage />;
+  return (
+    <YardStampsEntryProvider>
+      <FinanceiroTabs />
+    </YardStampsEntryProvider>
+  );
+}
+
+function FinanceiroTabs() {
   const location = useLocation();
   const navigate = useNavigate();
   const { can } = usePermissions();
