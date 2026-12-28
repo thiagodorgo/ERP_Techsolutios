@@ -19,7 +19,7 @@ export class FinancialYardStampController {
     const actor = await this.actor(request);
     const data = request.query.view === "records"
       ? await service.listPendingRecords(actor, request.query)
-      : await service.listPending(actor, request.query.type, request.query.account_id);
+      : await service.listPending(actor, request.query.type, request.query);
     return { status: 200, data };
   }
 

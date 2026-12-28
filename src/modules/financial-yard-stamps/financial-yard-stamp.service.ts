@@ -7,6 +7,7 @@ import { createHash } from "node:crypto";
 
 import { Prisma } from "@prisma/client";
 
+import { BUSINESS_TIMEZONE, parseBusinessDate } from "../../config/business-time.js";
 import { readEffectiveReachInTx } from "../core-saas/access-scope/effective-reach.js";
 import { UUID_RE } from "../financial-entries/financial-yard-scope.js";
 import { canonicalJson } from "../financial-titles/financial-title.installments.js";
@@ -61,6 +62,20 @@ const PENDING_TABLES = {
   cheque: Prisma.sql`cheques`,
 };
 
+// Datas de atividade. O vencimento permanece um dado separado do título e do cheque.
+const PENDING_ACTIVITY_DATES = {
+  title: Prisma.sql`record.issue_date`,
+  entry: Prisma.sql`record.occurred_at`,
+  cheque: Prisma.sql`record.created_at`,
+};
+
+type PendingFilters = {
+  readonly from: string | undefined;
+  readonly to: string | undefined;
+  readonly partyId: string | undefined;
+  readonly accountId: string | undefined;
+};
+
 type UndoOutcome =
   | { readonly kind: "kept"; readonly family: StampFamily; readonly reason: StampUsedReason }
   | { readonly kind: "undone"; readonly family: StampFamily };
@@ -74,19 +89,15 @@ export class FinancialYardStampService {
   async listPending(
     actor: StampActor,
     type?: unknown,
-    accountId?: unknown,
+    query: Record<string, unknown> = {},
   ): Promise<ReadonlyArray<{ readonly origin: string; readonly count: number; readonly amountCents: number }>> {
     await this.assertOrganization(actor);
     const types = pendingTypes(type);
-    if (accountId !== undefined && (typeof accountId !== "string" || !UUID_RE.test(accountId))) {
-      throw stampError(400, "invalid_pending_account_id", "Informe um único UUID para account_id.");
-    }
-    const accountFilter = accountId === undefined ? Prisma.empty : Prisma.sql`AND record.account_id = ${accountId}::uuid`;
+    const filters = readPendingFilters(query);
     const aggregates = types.map((recordType) => Prisma.sql`
       SELECT ${recordType}::text AS origin, COUNT(*)::int AS count,
              COALESCE(SUM((amount::numeric * 100)::bigint), 0)::bigint AS amount_cents
-      ${pendingSource(actor.tenantId, recordType)}
-      ${accountFilter}
+      ${pendingSource(actor.tenantId, recordType, filters)}
     `);
     const rows = await this.repository.withBudget(actor.tenantId, (tx) =>
       tx.$queryRaw<Array<{ origin: string; count: string; amount_cents: string }>>(
@@ -100,9 +111,11 @@ export class FinancialYardStampService {
     await this.assertOrganization(actor);
     const offset = pendingPageNumber(query.offset, 0, 0, 1_000_000);
     const limit = pendingPageNumber(query.limit, 50, 1, 100);
-    const sources = pendingTypes(query.type).map((type) => Prisma.sql`
+    const types = pendingTypes(query.type);
+    const filters = readPendingFilters(query);
+    const sources = types.map((type) => Prisma.sql`
       SELECT ${type}::text AS type, record.id AS "recordId"
-      ${pendingSource(actor.tenantId, type)}
+      ${pendingSource(actor.tenantId, type, filters)}
     `);
     const rows = await this.repository.withBudget(actor.tenantId, (tx) =>
       tx.$queryRaw<Array<Pick<StampRecordRef, "type" | "recordId">>>(Prisma.sql`
@@ -554,12 +567,55 @@ function pendingTypes(type: unknown): readonly StampItemType[] {
   throw stampError(400, "invalid_pending_type", "Informe um único tipo: title, cheque ou entry.");
 }
 
-function pendingSource(tenantId: string, type: StampItemType): Prisma.Sql {
+function readPendingCivilDate(value: unknown, field: "from" | "to"): string | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value) || Number.isNaN(parseBusinessDate(value).getTime())) {
+    throw stampError(400, `invalid_pending_${field}`, `Informe uma única data civil AAAA-MM-DD para ${field}.`);
+  }
+  return value;
+}
+
+function readPendingFilters(query: Record<string, unknown>): PendingFilters {
+  const from = readPendingCivilDate(query.from, "from");
+  const to = readPendingCivilDate(query.to, "to");
+  if (from !== undefined && to !== undefined && from > to) {
+    throw stampError(400, "invalid_pending_period", "A data inicial deve ser anterior ou igual à data final.");
+  }
+  const partyId = query.party_id;
+  if (partyId !== undefined && (typeof partyId !== "string" || !UUID_RE.test(partyId))) {
+    throw stampError(400, "invalid_pending_party_id", "Informe um único UUID para party_id.");
+  }
+  const accountId = query.account_id;
+  if (accountId !== undefined && (typeof accountId !== "string" || !UUID_RE.test(accountId))) {
+    throw stampError(400, "invalid_pending_account_id", "Informe um único UUID para account_id.");
+  }
+  return { from, to, partyId, accountId };
+}
+
+function pendingPartyPredicate(type: StampItemType, partyId: string): Prisma.Sql {
+  if (type === "title") return Prisma.sql`record.party_id = ${partyId}::uuid`;
+  return Prisma.sql`EXISTS (
+    SELECT 1 FROM financial_titles title
+    WHERE title.tenant_id = record.tenant_id AND title.id = record.title_id
+      AND title.party_id = ${partyId}::uuid
+  )`;
+}
+
+function pendingSource(tenantId: string, type: StampItemType, { from, to, partyId, accountId }: PendingFilters): Prisma.Sql {
+  const date = PENDING_ACTIVITY_DATES[type];
+  const fromFilter = from === undefined ? Prisma.empty
+    : Prisma.sql`AND ${date} >= (${from}::date::timestamp AT TIME ZONE ${BUSINESS_TIMEZONE})`;
+  const toFilter = to === undefined ? Prisma.empty
+    : Prisma.sql`AND ${date} < ((${to}::date + 1)::timestamp AT TIME ZONE ${BUSINESS_TIMEZONE})`;
+  const partyFilter = partyId === undefined ? Prisma.empty : Prisma.sql`AND ${pendingPartyPredicate(type, partyId)}`;
+
+  const accountFilter = accountId === undefined ? Prisma.empty : Prisma.sql`AND record.account_id = ${accountId}::uuid`;
   const reversalOf = type === "entry" ? Prisma.sql`record.reversal_of` : undefined;
   return Prisma.sql`
     FROM ${PENDING_TABLES[type]} record
     WHERE record.tenant_id = ${tenantId}::uuid AND record.deleted_at IS NULL AND record.yard_id IS NULL
       AND NOT ${companyDecision(tenantId, Prisma.sql`${type}::text`, Prisma.sql`record.id`, reversalOf)}
+      ${fromFilter} ${toFilter} ${partyFilter} ${accountFilter}
   `;
 }
 
