@@ -93,7 +93,9 @@ test("T-ADB03 e T-ADB04 histórico — GET recorta a saída física antes de con
         assert.deepEqual(dfe.items, [{
           id: org.first, source: "legacy", process_id: null, auction_event_id: null,
           lot_number: "07", seal: "L-1", plate: "ABC1D23", vehicle_brand: "Marca",
-          vehicle_model: "Modelo", vehicle_color: "Azul", yard_id: org.yard.id, yard_name: "Pátio A",
+          vehicle_model: "Modelo", vehicle_color: "Azul", vehicle_type: null, removal_document: null,
+          vehicle_chassis: null, process_status: null, owner_name: null, uop_name: null,
+          yard_id: org.yard.id, yard_name: "Pátio A",
           branch_id: org.branch.id, branch_name: "Filial A", entered_at: "2024-04-10T03:00:00.000Z",
           released_at: "2024-05-10T03:00:00.000Z",
           dfe: { type: "NF-e", number: "000123", issued_at: "2024-05-09T00:00:00.000Z", status: null },
