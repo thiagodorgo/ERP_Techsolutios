@@ -108,7 +108,9 @@ function ProjectionContent() {
 
   const data = problem ? null : read.data;
   const refresh = () => void Promise.all([read.refresh(), yards.refresh()]);
+  // Outro recorte (pátio, período ou dias mostrados) descarta a folha do anterior, mesmo que a impressão já tenha sido pedida.
   const restart = () => {
+    setPrinting(null);
     setOpen(null);
     setOffset(0);
   };
@@ -128,6 +130,7 @@ function ProjectionContent() {
   const page = shown.slice(offset, offset + size);
   const openLast = () => {
     if (!last) return;
+    if (show !== "all") setPrinting(null);
     setShow("all");
     setOffset(Math.floor((data!.days.length - 1) / size) * size);
     setOpen(last.date);
@@ -156,7 +159,7 @@ function ProjectionContent() {
 
   return (
     <div className="sem-patio">
-      <Header onPrint={shown.length > 0 && !read.stale ? print : null} />
+      <Header onPrint={read.status === "ready" && shown.length > 0 && !read.stale ? print : null} />
       {printing ? <ProjectedCashFlowPrintPortal key={printing.scope} {...printing} onDone={printed} /> : null}
       {read.stale ? <StaleDataBanner lastUpdatedAt={read.lastUpdatedAt} onRetry={refresh} /> : null}
       <div className="pat-kpi-row pat-kpi-row--4" aria-busy={read.status === "loading" ? true : undefined}>

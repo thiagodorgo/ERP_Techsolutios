@@ -172,3 +172,76 @@ test("07f Exportar exige as duas permissões da rota, e órgão malformado é fa
   assert.match(plain(odd.container), /Não foi possível carregar os órgãos e os pátios/);
   await odd.unmount();
 });
+
+test("07f trocar o recorte descarta o arquivo e a folha anteriores e trava os botões até a leitura nova terminar", async () => {
+  const saved: string[] = [];
+  const url = URL as unknown as { createObjectURL?: unknown; revokeObjectURL?: unknown };
+  const before = { create: url.createObjectURL, revoke: url.revokeObjectURL };
+  url.createObjectURL = () => { saved.push("arquivo"); return "blob:teste"; };
+  url.revokeObjectURL = () => undefined;
+  // O quadro da impressão fica pendente, como no navegador: só roda se ninguém o cancelar antes.
+  const frames = new Map<number, () => void>();
+  let last = 0;
+  let printed = 0;
+  Object.assign(dom.doc.body, { classList: { add: () => undefined, remove: () => undefined } });
+  Object.assign(window, { print: () => (printed += 1), requestAnimationFrame: (run: () => void) => (frames.set(++last, run), last), cancelAnimationFrame: (id: number) => frames.delete(id) });
+  const runFrames = () => { for (const [id, run] of [...frames]) { frames.delete(id); run(); } };
+  try {
+    let deliverFile: (response: Response) => void = () => undefined;
+    let deliverList: (response: Response) => void = () => undefined;
+    let hold = false;
+    const respond = server((call) => {
+      if (call.path === "/reports/removals/export") return new Promise<Response>((resolve) => { deliverFile = resolve; });
+      if (call.path === "/reports/removals" && call.query.get("limit") !== "200" && hold) return new Promise<Response>((resolve) => { deliverList = resolve; });
+      return null;
+    });
+    const { container, unmount } = await mount(RemovalsPage, { url: URL_PAGE, permissions: PERMISSIONS, respond });
+    const print = () => all(container, "button").find((el) => /^\s*(Imprimir|Preparando impressão)/.test(plain(el)))!;
+    const file = () => new Response("placa", { status: 200, headers: { "content-type": "text/csv" } });
+    const ask = async () => {
+      await press(exportButton(container));
+      await press(all(container, "button").find((el) => /CSV/.test(plain(el))));
+    };
+    await press(button(container, "Filtrar"));
+
+    const changes: (() => Promise<unknown>)[] = [
+      () => type(field(container, "yardId"), YARD),
+      () => type(field(container, "profileId"), ORGAO),
+      () => type(all(container, "select")[0], "7d"),
+    ];
+    for (const change of changes) {
+      saved.length = 0;
+      printed = 0;
+      hold = false;
+      await ask();
+      const oldFile = deliverFile;
+      await press(print());
+      assert.equal(frames.size, 1, "a folha do recorte anterior está pedida");
+      hold = true;
+      await change();
+      runFrames();
+      assert.equal(printed, 0, "a folha anterior não imprime depois da troca");
+      assert.equal(exportButton(container)?.hasAttribute("disabled"), true, "Exportar trava até a leitura nova");
+      assert.equal(print().hasAttribute("disabled"), true, "Imprimir trava até a leitura nova");
+      const asked = calls.length;
+      await assert.rejects(press(print()));
+      await assert.rejects(press(exportButton(container)));
+      assert.equal(calls.length, asked, "o clique logo depois da troca não pede nada");
+      await letGo(() => oldFile(file()));
+      assert.deepEqual(saved, [], "o arquivo do recorte anterior não baixa");
+      assert.match(plain(container), /Os filtros mudaram enquanto o arquivo era preparado\. Exporte de novo\./);
+      await letGo(() => deliverList(report("PAT1B22", 5)));
+      assert.equal(exportButton(container)?.hasAttribute("disabled"), false);
+      assert.equal(print().hasAttribute("disabled"), false);
+      await ask();
+      await letGo(() => deliverFile(file()));
+      assert.deepEqual(saved, ["arquivo"], "o arquivo do recorte novo baixa");
+    }
+    const sent = calls.filter((call) => call.path === "/reports/removals/export").at(-1)!.query;
+    assert.deepEqual([sent.get("yard_id"), sent.get("profile_id")], [YARD, ORGAO]);
+    await unmount();
+  } finally {
+    url.createObjectURL = before.create;
+    url.revokeObjectURL = before.revoke;
+  }
+});

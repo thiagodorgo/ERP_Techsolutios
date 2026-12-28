@@ -42,6 +42,8 @@ function useReport<T extends { readonly items: readonly unknown[] }>(load: () =>
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [dependency, scope]);
   useEffect(() => { void refresh(); return () => { sequence.current += 1; }; }, [refresh]);
+  // No próprio desenho da troca, antes de a leitura nova começar, a lista e o total anteriores já não valem.
+  if (heldScope.current !== scope) return { data: null, status: "loading" as const, stale: false, refresh };
   return { data, status, stale, refresh };
 }
 
@@ -59,29 +61,39 @@ export function useReportFileActions(report: ProcessReportKind, filters: Process
   const cut = JSON.stringify({ ...filters, limit: undefined, offset: undefined });
   const currentCut = useRef(cut);
   currentCut.current = cut;
-  // Trocar de organização ou de usuário desmonta a tela: o arquivo pedido antes não é entregue depois.
-  const live = useRef(false);
-  useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
+  // Trocar o recorte, ou desmontar a tela (outra organização ou usuário), descarta o que foi pedido antes: o arquivo não
+  // baixa, a folha não imprime, e a pessoa fica sabendo.
+  const order = useRef(0);
+  useEffect(() => () => {
+    order.current += 1;
+    setPrinted(null);
+    setExportState((held) => held.busy ? { busy: false, error: "Os filtros mudaram enquanto o arquivo era preparado. Exporte de novo." } : held);
+    setPrintState((held) => held.busy ? { busy: false, error: "Os filtros mudaram enquanto a impressão era preparada. Imprima de novo." } : held);
+  }, [cut]);
   const runExport = useCallback(async (format: "csv" | "xlsx") => {
+    const mine = order.current;
+    const discarded = () => mine !== order.current || currentCut.current !== cut;
     setExportState({ busy: true, error: null });
     try {
       const file = await downloadExport(report, filters, format);
-      if (!live.current) return;
+      if (discarded()) return;
       saveReportFile(file);
       setExportState(IDLE);
     } catch (cause) {
-      setExportState({ busy: false, error: actionMessage(cause, "Não foi possível gerar o arquivo. Tente de novo.") });
+      if (!discarded()) setExportState({ busy: false, error: actionMessage(cause, "Não foi possível gerar o arquivo. Tente de novo.") });
     }
-  }, [filters, report]);
+  }, [cut, filters, report]);
   const runPrint = useCallback(async () => {
+    const mine = order.current;
+    const discarded = () => mine !== order.current || currentCut.current !== cut;
     setPrintState({ busy: true, error: null });
     try {
       const rows = report === "movements" ? await fetchAllProcessMovements(filters as ProcessMovementFilters) : await fetchAllRemovals(filters as RemovalFilters);
-      if (currentCut.current !== cut) { setPrintState({ busy: false, error: "Os filtros mudaram enquanto a impressão era preparada. Imprima de novo." }); return; }
+      if (discarded()) return;
       setPrinted({ cut, rows });
       setPrintState(IDLE);
     } catch (cause) {
-      setPrintState({ busy: false, error: actionMessage(cause, "Não foi possível preparar a impressão. Tente de novo.") });
+      if (!discarded()) setPrintState({ busy: false, error: actionMessage(cause, "Não foi possível preparar a impressão. Tente de novo.") });
     }
   }, [cut, filters, report]);
   const clearPrint = useCallback(() => setPrinted(null), []);

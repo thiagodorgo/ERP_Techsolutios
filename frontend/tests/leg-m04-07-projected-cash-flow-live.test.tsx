@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { all, button, calls, details, dom, field, FINANCE, json, key, link, mount, plain, press, refuse, row, rows, settle, type, uuid, type Call, type Respond } from "./helpers/finance-live";
+import { all, button, calls, details, dom, field, FINANCE, json, key, link, mount, plain, press, refuse, release, row, rows, settle, type, uuid, type Call, type Respond } from "./helpers/finance-live";
 
 // B-LEG-M04-07 (07f) — Fluxo de caixa projetado, pela página do Financeiro, com os serviços reais.
 const { FinanceiroPage } = await import("../src/modules/finance/pages/FinanceiroPage");
@@ -166,4 +166,54 @@ test("07f imprimir leva os dias, o pátio e os totais do servidor na mesma folha
   const failed = await mount(FinanceiroPage, { url: URL_TAB, respond: server({ series: () => refuse(500, "internal") }) });
   assert.equal(button(failed.container, "Imprimir")?.hasAttribute("disabled"), true);
   await failed.unmount();
+});
+
+test("07f trocar pátio, período ou dias descarta a folha pedida e trava Imprimir até a leitura nova terminar", async () => {
+  // O quadro da impressão fica pendente, como no navegador: só roda se ninguém o cancelar antes.
+  const frames = new Map<number, () => void>();
+  let last = 0;
+  let printed = 0;
+  Object.assign(dom.doc.body, { classList: { add: () => undefined, remove: () => undefined } });
+  Object.assign(window, { print: () => (printed += 1), requestAnimationFrame: (run: () => void) => (frames.set(++last, run), last), cancelAnimationFrame: (id: number) => frames.delete(id) });
+  const runFrames = () => { for (const [id, run] of [...frames]) { frames.delete(id); run(); } };
+  const sheet = () => all(dom.doc.body, "section").find((el) => el.getAttribute("aria-label") === "Folha do fluxo de caixa projetado");
+  let hold = false;
+  let deliver: () => void = () => undefined;
+  const respond = server({ series: (call) => {
+    const answer = () => json(200, projection(call.query.get("from")!, call.query.get("to")!));
+    return hold ? new Promise<Response>((resolve) => { deliver = () => resolve(answer()); }) : answer();
+  } });
+  const { container, unmount } = await mount(FinanceiroPage, { url: URL_TAB, respond });
+  const locked = () => button(container, "Imprimir")!.hasAttribute("disabled");
+  for (const change of [() => type(field(container, "patio"), YARD), () => press(button(container, "Próximos 7 dias"))]) {
+    hold = false;
+    await press(button(container, "Imprimir"));
+    assert.ok(sheet());
+    hold = true;
+    await change();
+    runFrames();
+    assert.equal(sheet(), undefined, "a folha do recorte anterior sai na troca");
+    assert.equal(printed, 0);
+    assert.equal(locked(), true);
+    await assert.rejects(press(button(container, "Imprimir")));
+    assert.equal(sheet(), undefined, "o clique logo depois da troca não monta folha");
+    await release(() => deliver());
+    assert.equal(locked(), false);
+  }
+  // Dias mostrados: o dado é o mesmo, mas a folha pedida era de outro recorte.
+  await press(button(container, "Imprimir"));
+  await press(kpi(container, /^A receber no período/));
+  runFrames();
+  assert.equal(printed, 0);
+  assert.equal(sheet(), undefined);
+  await press(button(container, "Imprimir"));
+  await press(kpi(container, /^Saldo projetado no fim/));
+  runFrames();
+  assert.equal(printed, 0, "abrir o último dia volta a mostrar todos os dias: a folha filtrada sai");
+
+  await press(button(container, "Imprimir"));
+  assert.ok(plain(sheet()!).includes(`De ${br(TODAY)} a ${br(plus(TODAY, 6))} · Pátio: Pátio Norte`));
+  runFrames();
+  assert.equal(printed, 1, "sem troca, a folha imprime");
+  await unmount();
 });
