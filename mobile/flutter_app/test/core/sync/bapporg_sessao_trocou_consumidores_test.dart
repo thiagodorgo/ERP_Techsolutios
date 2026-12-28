@@ -57,6 +57,8 @@ import 'package:erp_techsolutions_mobile/features/checklists/data/checklist_atta
 import 'package:erp_techsolutions_mobile/features/checklists/domain/checklist_models.dart';
 import 'package:erp_techsolutions_mobile/features/expenses/data/expense_repository.dart';
 import 'package:erp_techsolutions_mobile/features/expenses/domain/expense_models.dart';
+import 'package:erp_techsolutions_mobile/features/work_orders/data/field_dispatch_remote_api.dart';
+import 'package:erp_techsolutions_mobile/features/work_orders/data/field_dispatch_repository.dart';
 import 'package:erp_techsolutions_mobile/features/work_orders/domain/work_order_models.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -170,6 +172,7 @@ Future<void> _naoTentou(SyncQueueRepository queue, String id) async {
   )).singleWhere((x) => x.clientActionId == id);
   expect(a.status, SyncStatus.pending, reason: '$id fica pendente');
   expect(a.retryCount, 4, reason: '$id: a tentativa não conta');
+  expect(a.processedAt, isNull);
   expect(a.lastErrorCode, 'SESSION_CHANGED');
   expect(a.lastSafeError, kSessionChangedMessage);
 }
@@ -759,14 +762,62 @@ void main() {
     },
   );
 
+  test(
+    '[C13] despacho: 0 pedido; a resposta fica pendente com o mesmo conteúdo',
+    () async {
+      final queue = _queue(_db());
+      final server = _Server();
+      final resposta =
+          _acao('despacho-1', FieldDispatchSyncActionTypes.decision, {
+            'dispatch_id': '7d000000-0000-4000-8000-0000000000a1',
+            'decision': 'accept',
+            'expected_status': 'assigned',
+          });
+      await queue.enqueue(resposta);
+
+      final r = await FieldDispatchSyncReplayService(
+        queue: queue,
+        api: DioFieldDispatchSyncBatchApi(_client(server)),
+      ).replayTenant(_tenant);
+
+      expect(server.paths, isEmpty);
+      _semFalha(r);
+      await _naoTentou(queue, resposta.clientActionId);
+      final depois = (await queue.actionsForTenant(_tenant)).single;
+      expect(depois.userId, resposta.userId);
+      expect(depois.payload, resposta.payload);
+    },
+  );
+
   // ── G-A1: a guarda de fiação ───────────────────────────────────────────────
+
+  test('[G-A1] a troca de sessão é um adiamento de replay', () async {
+    final server = _Server();
+    final dio = _client(server);
+    addTearDown(() => dio.close(force: true));
+
+    await expectLater(
+      dio.get<void>(FieldDispatchApiEndpoints.sync),
+      throwsA(
+        isA<DioException>().having(
+          mapDioError,
+          'erro mapeado',
+          allOf(isA<ApiSessionChangedError>(), isA<ApiReplayDeferredError>()),
+        ),
+      ),
+    );
+    expect(server.paths, isEmpty);
+  });
 
   test(
     '[G-A1] todo arquivo de lib/ que gasta tentativa ou marca falha trata a troca de sessão',
     () {
-      // Avisa, não prova: quem prova o comportamento são os C1 a C10.
+      // C1–C10, C12 e C13 exercitam os ramos nos consumidores reais.
       final marca = RegExp(
         r'retryCount: [a-z]+\.retryCount \+ 1|_markFailed\(|retryCount: nextRetry|uploadStatus: SyncStatus\.failed',
+      );
+      final trataTroca = RegExp(
+        r'(?:}\s*on|\bis)\s+(?:ApiSessionChangedError|ApiReplayDeferredError)\b',
       );
       const excecoes = {'core/sync/sync_engine.dart'};
       final semRamo = <String>[];
@@ -780,7 +831,7 @@ void main() {
         if (!marca.hasMatch(src)) continue;
         comMarca.add(rel);
         if (excecoes.contains(rel)) continue;
-        if (!src.contains('ApiSessionChangedError')) semRamo.add(rel);
+        if (!trataTroca.hasMatch(src)) semRamo.add(rel);
       }
       expect(comMarca, isNotEmpty, reason: 'a guarda precisa casar algo');
       expect(
