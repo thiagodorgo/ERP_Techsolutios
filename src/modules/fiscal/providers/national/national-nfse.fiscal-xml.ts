@@ -389,11 +389,12 @@ function sameDpsContent(sent: XmlElement, returned: XmlElement): boolean {
 function assertIssueDpsContent(sent: XmlElement, returned: XmlElement): void {
   const original = requiredChild(sent, "infDPS");
   const embedded = requiredChild(returned, "infDPS");
-  const document = readIdentification(requiredChild(original, "prest"), ["CNPJ", "CPF"]);
+  const provider = requiredChild(original, "prest");
+  const document = readIdentification(provider, ["CNPJ", "CPF"]);
   const municipality = optionalText(original, "cLocEmi") ?? "";
   const series = optionalText(original, "serie") ?? "";
   const number = optionalText(original, "nDPS") ?? "";
-  const identifier = "DPS" + municipality + (document.type === "CPF" ? "1" : "2") +
+  const identifier = "DPS" + municipality + (child(provider, "CPF") ? "1" : "2") +
     document.value.padStart(14, "0") + series.padStart(5, "0") + number.padStart(15, "0");
   assertIssueRule("E0004", /^\d{7}$/.test(municipality) && /^\d{1,5}$/.test(series) &&
     /^\d{1,15}$/.test(number) && original.attributes.get("Id") === identifier);
