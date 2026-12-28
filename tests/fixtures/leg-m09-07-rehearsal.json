@@ -1,0 +1,32 @@
+{
+  "atendimentoRows": [
+    { "at_id": 1, "at_empresa": 8, "at_data": "2026-01-15", "at_hora": "10:30", "at_aberto": "S", "at_autoridade": 8 },
+    { "at_id": 2, "at_empresa": 8, "at_data": "2026-01-15", "at_hora": "09:30", "at_aberto": "N", "at_autoridade": 8 },
+    { "at_id": 3, "at_empresa": 8, "at_data": "2026-02-31", "at_hora": "10:30", "at_aberto": "S", "at_autoridade": 8 }
+  ],
+  "atendimentoSeguradoraRows": [
+    { "at_id": 1, "at_empresa": 8, "at_data": "2026-01-15", "at_hora": "09:00", "at_status": "Em Aberto" }
+  ],
+  "autoridadeRows": [
+    { "au_id": 8, "au_empresa": 8, "au_descricao": "Agente sintético", "au_uop": 5, "au_liberado": "S", "au_apagado": "N" }
+  ],
+  "departamentoRows": [
+    { "dt_id": 7, "dt_empresa": 8, "dt_descricao": "Departamento sintético", "dt_apagado": "N" }
+  ],
+  "motoristaRows": [
+    { "mt_id": 1, "mt_empresa": 8, "mt_auto_socorro": 26, "mt_apagado": "N" }
+  ],
+  "reboqueRows": [
+    { "rb_id": 1, "rb_empresa": 8, "rb_auto_socorro": 26, "rb_placa": "ABC1234", "rb_tipo": "Rampa", "rb_apagado": "N" },
+    { "rb_id": 2, "rb_empresa": 8, "rb_auto_socorro": 26, "rb_placa": "ABC1234", "rb_tipo": "Rampa", "rb_apagado": "N" },
+    { "rb_id": 3, "rb_empresa": 8, "rb_auto_socorro": 27, "rb_placa": "DEF5678", "rb_tipo": "Lança", "rb_apagado": "N" }
+  ],
+  "veiculoRows": [
+    { "ve_id": 1, "ve_motivo_chamado": "Remoção sintética", "ve_cid_origem": "Origem", "ve_cid_destino": "Destino", "ve_uf_origem": "SP", "ve_uf_destino": "PR" }
+  ],
+  "veiculoAutorizadoRows": [
+    { "va_id": 1, "va_empresa": 8, "va_placa_reboque": "ABC1234", "va_liberado_ate": "2026-02-01", "va_apagado": "N" },
+    { "va_id": 2, "va_empresa": 8, "va_placa_reboque": "DEF5678", "va_liberado_ate": "2026-02-01", "va_apagado": "N" }
+  ],
+  "testRows": [{ "te_id": 1 }]
+}
