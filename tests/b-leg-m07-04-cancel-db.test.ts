@@ -78,12 +78,13 @@ if (!connectionString) {
             INSERT INTO fiscal_documents (id, tenant_id, process_id, charge_id, yard_id, document_type,
               status, number, confirmed_at, total_amount, currency, recipient_role, recipient_snapshot,
               classification_id, tax_rule_id, issuer_setting_id, service_snapshot, actor_id, client_action_id,
-              payload_digest, dispatch_state, external_id, created_by, updated_by, provider_code)
+              payload_digest, dispatch_state, external_id, created_by, updated_by, provider_code, access_key)
             VALUES (${documentId}::uuid, ${tenant.id}::uuid, ${targetProcessId}::uuid, ${charge!.id}::uuid,
               ${yard!.id}::uuid, 'NFSE', ${fiscalStatus}, ${`NF-${index}`}, now(), 150, 'BRL', 'OWNER', '{}'::jsonb,
               ${classification!.id}::uuid, ${tax!.id}::uuid, ${setting!.id}::uuid, '{}'::jsonb,
               ${user!.id}::uuid, ${`cancel-${suffix}-${index}`}, repeat('a',64), 'DONE', ${`ext-${index}`},
-              ${user!.id}::uuid, ${user!.id}::uuid, ${index === 9 ? "NATIONAL" : null})`;
+              ${user!.id}::uuid, ${user!.id}::uuid, ${index === 9 ? "NATIONAL" : null},
+              ${index === 9 ? "1".repeat(50) : null})`;
           documentIds.push(documentId);
         }
         return { userId: user!.id, otherUserId: otherUser!.id, settingId: setting!.id, documentIds };
@@ -386,6 +387,7 @@ if (!connectionString) {
         assert.equal(claimed.action.generation, national.action.generation + 1);
         assert.equal(claimed.document.cancelGeneration, claimed.action.generation);
         assert.equal(claimed.document.cancelDispatchState, "SENT");
+        assert.equal(claimed.document.status, "CANCELLING");
         assert.deepEqual(claimed.document.cancelLeaseUntil, new Date(now.getTime() + 30_000));
         assert.deepEqual(await repository.findById(tenant.id, legacy.document.id), legacy.document);
         const untouched = await withTenantRls(role!.client, tenant.id, (tx) => tx.fiscalDocumentAction.findFirst({
@@ -396,10 +398,10 @@ if (!connectionString) {
 
         const completed = await actions.completeAction({
           tenantId: tenant.id, actionId: claimed.action.id, generation: claimed.action.generation,
-          outcome: "accepted", now,
+          outcome: "accepted", providerEventId: "EVT" + "1".repeat(50) + "101101001", now,
         });
         assert.equal(completed?.id, national.document.id);
-        assert.equal(completed.status, "CANCELLING");
+        assert.equal(completed.status, "CANCELLED");
         assert.equal(completed.cancelDispatchState, "DONE");
         assert.equal(completed.cancelLeaseUntil, null);
         const updated = await withTenantRls(role!.client, tenant.id, (tx) => tx.fiscalDocumentAction.findFirst({

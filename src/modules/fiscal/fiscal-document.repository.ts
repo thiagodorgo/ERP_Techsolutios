@@ -576,7 +576,8 @@ export class InMemoryFiscalDocumentRepository implements FiscalDocumentRepositor
   }
 
   claimStalledCancelAtomically(tenantId: string, now: Date, leaseMs: number, providerCode?: string): FiscalDocument | undefined {
-    const current = this.rows.find((row) => row.tenantId === tenantId && row.status === "CONFIRMED" &&
+    const current = this.rows.find((row) => row.tenantId === tenantId &&
+      (row.status === "CONFIRMED" || (row.providerCode === "NATIONAL" && row.status === "CANCELLING")) &&
       (providerCode === undefined || row.providerCode === providerCode) &&
       ["SENT", "UNKNOWN"].includes(row.cancelDispatchState ?? "NONE") && row.cancelActionId &&
       row.cancelLeaseUntil && row.cancelLeaseUntil <= now && !row.refreshLeaseUntil);

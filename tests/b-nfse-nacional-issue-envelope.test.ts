@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { gunzipSync, gzipSync } from "node:zlib";
 
+import type { FiscalDocument } from "../src/modules/fiscal/fiscal-document.types.js";
+import { NationalNfseIssuer } from "../src/modules/fiscal/providers/national/national-nfse.issuer.js";
 import { NationalNfseAdapter } from "../src/modules/fiscal/providers/national/national-nfse.adapter.js";
 import {
   NATIONAL_ERROR_CODE_REJECTED,
@@ -625,4 +627,168 @@ test("HTTP 400 exige codigo válido, presente e único em cada erro", async () =
 test("HTTP 201 e 400 rejeitam envelopes que misturam os campos das duas formas", async () => {
   assert.deepEqual(await issue(201, { ...success, idDPS: otherId }), reconcile);
   assert.deepEqual(await issue(400, { ...refusalBody, idDps: otherId }), reconcile);
+});
+
+test("[CA-02] lookup DPS segue a chave encontrada e valida a DPS na nota recuperada", async () => {
+  const calls: string[] = [];
+  const client = new NationalNfseHttpClient(async ({ method, url }) => {
+    calls.push(method + " " + new URL(url).pathname);
+    return calls.length === 1
+      ? Response.json({ ...metadata, idDps: id, chaveAcesso: accessKey })
+      : Response.json(success);
+  });
+  const result = await new NationalNfseAdapter(client).lookupDps(dps);
+  assert.deepEqual(result, { kind: "confirmed", dpsId: id, accessKey, number: "42", xml });
+  assert.deepEqual(calls, ["GET /v2/dps/" + id, "GET /v2/nfse/" + accessKey]);
+});
+
+test("[CA-02] lookup DPS não confirma uma nota com outra DPS", async () => {
+  let calls = 0;
+  const client = new NationalNfseHttpClient(async () => {
+    calls += 1;
+    return calls === 1
+      ? Response.json({ ...metadata, idDps: id, chaveAcesso: accessKey })
+      : Response.json({ ...success, nfseXmlGZipB64: gzipSync(xml.replace(id, otherId)).toString("base64") });
+  });
+  assert.deepEqual(await new NationalNfseAdapter(client).lookupDps(dps), { found: false });
+  assert.equal(calls, 2);
+});
+
+const cancelIssuer = { documentType: "CNPJ", documentKey: "00000000000001", municipalRegistration: "12345", environment: "1" } as const;
+const requestId = "PRE" + accessKey + "101101";
+const eventId = "EVT" + accessKey + "101101001";
+const cancelReason = "Justificativa sintética de cancelamento";
+const cancelRequestXml = '<pedRegEvento xmlns="' + ns + '" versao="1.02"><infPedReg Id="' + requestId + '">' +
+  '<tpAmb>1</tpAmb><verAplic>fixture</verAplic><dhEvento>2026-12-28T07:00:00-03:00</dhEvento>' +
+  '<CNPJAutor>00000000000001</CNPJAutor><chNFSe>' + accessKey + '</chNFSe>' +
+  '<e101101><xDesc>Cancelamento de NFS-e</xDesc><cMotivo>9</cMotivo><xMotivo>' + cancelReason +
+  '</xMotivo></e101101></infPedReg>' + signed + '</pedRegEvento>';
+const cancelEventXml = '<evento xmlns="' + ns + '" versao="1.02"><infEvento Id="' + eventId + '">' +
+  '<verAplic>fixture</verAplic><ambGer>2</ambGer><nSeqEvento>001</nSeqEvento>' +
+  '<dhProc>2026-12-28T07:00:01-03:00</dhProc><nDFSe>99</nDFSe>' +
+  cancelRequestXml + '</infEvento>' + signed + '</evento>';
+const cancelEventEnvelope = (eventXml: string) => ({
+  ...metadata, eventoXmlGZipB64: gzipSync(eventXml).toString("base64"),
+});
+
+test("[CA-03] cancelamento pendente consulta o evento oficial sem repetir POST", async () => {
+  const calls: string[] = [];
+  const adapter = new NationalNfseAdapter(new NationalNfseHttpClient(async ({ method, url, body }) => {
+    calls.push(method + " " + new URL(url).pathname);
+    if (method === "POST") {
+      const { pedidoRegistroEventoXmlGZipB64 } = JSON.parse(body ?? "{}");
+      assert.equal(gunzipSync(Buffer.from(pedidoRegistroEventoXmlGZipB64, "base64")).toString("utf8"), cancelRequestXml);
+      return new Response(null, { status: 503 });
+    }
+    return Response.json(cancelEventEnvelope(cancelEventXml));
+  }));
+  assert.deepEqual(await adapter.cancel(accessKey, cancelIssuer, cancelReason, cancelRequestXml), { kind: "unknown" });
+  assert.deepEqual(await adapter.queryCancellation(accessKey, cancelIssuer), { kind: "accepted", providerEventId: eventId });
+  const events = "/v2/nfse/" + accessKey + "/eventos";
+  assert.deepEqual(calls, ["POST " + events, "GET " + events + "/101101/1"]);
+});
+
+test("[CA-03] cancelamento só aceita evento correlacionado e expõe só código de recusa definitivo", async () => {
+  const otherEvent = cancelEventXml.replace("<nSeqEvento>001", "<nSeqEvento>002");
+  const cases = [
+    [201, cancelEventEnvelope(cancelEventXml), { kind: "accepted", providerEventId: eventId }],
+    [201, cancelEventEnvelope(otherEvent), { kind: "unknown" }],
+    [201, success, { kind: "unknown" }],
+    [400, { ...metadata, erro: { codigo: "E0844", descricao: "restrito" } }, { kind: "rejected", code: "E0844" }],
+    [400, { ...metadata, erro: { codigo: "E0822" } }, { kind: "rejected", code: "E0822" }],
+    [400, { ...metadata, erro: { codigo: "E0840" } }, { kind: "unknown" }],
+  ] as const;
+  for (const [status, response, expected] of cases) {
+    const adapter = new NationalNfseAdapter(new NationalNfseHttpClient(async () => Response.json(response, { status })));
+    assert.deepEqual(await adapter.cancel(accessKey, cancelIssuer, cancelReason, cancelRequestXml), expected);
+  }
+});
+
+test("[CA-02] ausência da DPS exige 404 oficial em GET e HEAD", async () => {
+  for (const headStatus of [404, 200, 403]) {
+    const calls: string[] = [];
+    const adapter = new NationalNfseAdapter(new NationalNfseHttpClient(async ({ method }) => {
+      calls.push(method);
+      return method === "GET"
+        ? Response.json({ ...metadata, erro: { codigo: "E9999" } }, { status: 404 })
+        : new Response(null, { status: headStatus });
+    }));
+    assert.deepEqual(await adapter.lookupDps(dps), headStatus === 404
+      ? { kind: "not_found", dpsId: id }
+      : { found: false });
+    assert.deepEqual(calls, ["GET", "HEAD"]);
+  }
+});
+
+test("[CA-02] lookup DPS recusa chave de retorno associada a outro identificador", async () => {
+  const calls: string[] = [];
+  const client = new NationalNfseHttpClient(async ({ url }) => {
+    calls.push(new URL(url).pathname);
+    return calls.length === 1
+      ? Response.json({ ...metadata, idDps: otherId, chaveAcesso: accessKey })
+      : Response.json(success);
+  });
+  assert.deepEqual(await new NationalNfseAdapter(client).lookupDps(dps), { found: false });
+  assert.deepEqual(calls, ["/v2/dps/" + id]);
+});
+
+test("[CA-02] porta de emissão assina a DPS reservada e bloqueia alteração do valor pelo assinador", async () => {
+  const date = new Date("2026-12-28T10:00:00Z");
+  const document = {
+    id: "nfse", tenantId: "org", processId: "processo", chargeId: "cobranca", yardId: "patio",
+    providerCode: "NATIONAL", providerContractVersion: "1.02", documentType: "NFSE",
+    dpsId: id, dpsSeries: "1", dpsNumber: "123", status: "DRAFT",
+    totalAmount: "10.00", currency: "BRL", recipientRole: "OWNER",
+    recipientSnapshot: {
+      role: "OWNER", partyId: "tomador", displayName: "Tomador sintético", documentType: "CNPJ", documentKey: "00000000000002",
+      street: "Rua Teste", number: "1", neighborhood: "Centro", city: "São Paulo", state: "SP",
+      postalCode: "01001000", ibgeCode: "3550308",
+    },
+    classificationId: "classificacao", taxRuleId: "regra", issuerSettingId: "emissor",
+    serviceSnapshot: {
+      serviceCode: "01.01", description: "Serviço sintético", amountCents: "1000", issCents: "50", ratePercent: "5",
+      regime: "1", taxCode: "ISS", provisionMunicipalityCode: "3550308", issuerMunicipalityCode: "3550308",
+      businessDate: "2026-12-28", competence: "2026-12",
+    },
+    actorId: "operador", clientActionId: "emissao", payloadDigest: "sintetico",
+    createdAt: date, updatedAt: date, dispatchState: "PENDING",
+  } as const satisfies FiscalDocument;
+  let alterValue = false;
+  const calls: string[] = [];
+  const client = new NationalNfseHttpClient(async ({ method, body }) => {
+    const sent = JSON.parse(body ?? "{}");
+    calls.push(method);
+    const xmlSent = gunzipSync(Buffer.from(sent.dpsXmlGZipB64, "base64")).toString("utf8");
+    assert.ok(xmlSent.includes(signed));
+    assert.match(xmlSent, /<vServ>10\.00<\/vServ>/);
+    return new Response(null, { status: 503 });
+  });
+  const issuer = new NationalNfseIssuer({
+    async resolveDps(reserved) {
+      assert.equal(reserved, document);
+      return {
+        client, environment: "1", applicationVersion: "fixture", nationalTaxCode: "010101",
+        issuer: { documentType: "CNPJ", documentKey: "00000000000001", taxRegime: { simplesNacional: "1", specialRegime: "0" } },
+        signer: {
+          async signDps({ xml: signable, dpsId }) {
+            assert.equal(dpsId, id);
+            const payload = alterValue ? signable.replace("<vServ>10.00", "<vServ>90.00") : signable;
+            return payload.replace("</DPS>", signed + "</DPS>");
+          },
+        },
+      };
+    },
+    async resolveAction() { return undefined; },
+  });
+  const request = {
+    stableKey: "stable",
+    issuer: { document: "00000000000001", municipalityCode: "3550308", credentialSecretRef: "opaque" },
+    recipient: document.recipientSnapshot,
+    service: { ...document.serviceSnapshot, municipalServiceCode: "0101" },
+  };
+  assert.equal((await issuer.issue(request, document)).kind, "unknown");
+  assert.deepEqual(calls, ["POST"]);
+  alterValue = true;
+  await assert.rejects(issuer.issue(request, document), { code: "nfse_dispatch_closed" });
+  assert.deepEqual(calls, ["POST"]);
 });

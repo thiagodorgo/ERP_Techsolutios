@@ -10,11 +10,13 @@ import {
 } from "./national-nfse.contract.js";
 
 // Ambiente 2 · leiaute 1.02. Caminhos verificados no Swagger da Sefin Nacional.
+import { CANCELLATION_EVENT_TYPE, CANCELLATION_EVENT_SEQUENCE } from "./national-nfse.cancel-evidence.js";
+
 const BASE_URL = "https://sefin.nfse.gov.br/v2";
 const DEFAULT_TIMEOUT_MS = 15_000;
 
 export type NationalNfseTransportRequest = {
-  readonly method: "GET" | "POST";
+  readonly method: "GET" | "HEAD" | "POST";
   readonly url: string;
   readonly body?: string;
   readonly redirect: RequestRedirect;
@@ -95,12 +97,16 @@ export class NationalNfseHttpClient {
     return this.#send("issue", "POST", "/nfse", body);
   }
 
-  async lookup(dpsId: string): Promise<NationalNfseHttpResult> {
+  async lookup(dpsId: string, method: "GET" | "HEAD" = "GET"): Promise<NationalNfseHttpResult> {
     // O parser de URL normaliza segmentos de ponto, inclusive quando codificados.
     if (!dpsId || dpsId === "." || dpsId === "..") {
       throw new NationalContractError("malformed_dps_identifier", "Emissor nacional: segmento DPS inválido");
     }
-    return this.#send("lookup", "GET", "/dps/" + encodeURIComponent(dpsId));
+    return this.#send("lookup", method, "/dps/" + encodeURIComponent(dpsId));
+  }
+
+  async headDps(dpsId: string): Promise<NationalNfseHttpResult> {
+    return this.lookup(dpsId, "HEAD");
   }
 
   async lookupByAccessKey(key: string): Promise<NationalNfseHttpResult> {
@@ -111,6 +117,12 @@ export class NationalNfseHttpClient {
   async lookupEventsByAccessKey(key: string): Promise<NationalNfseHttpResult> {
     assertValidAccessKey(key);
     return this.#send("lookup_events", "GET", "/nfse/" + key + "/eventos");
+  }
+
+  async lookupCancellationEvent(key: string): Promise<NationalNfseHttpResult> {
+    assertValidAccessKey(key);
+    return this.#send("lookup_events", "GET",
+      "/nfse/" + key + "/eventos/" + CANCELLATION_EVENT_TYPE + "/" + Number(CANCELLATION_EVENT_SEQUENCE));
   }
 
   async cancel(key: string, body: string): Promise<NationalNfseHttpResult> {
