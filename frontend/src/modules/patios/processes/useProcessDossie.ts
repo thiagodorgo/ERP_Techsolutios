@@ -60,6 +60,8 @@ export function useProcessDossie(processId: string | undefined, enabled = true):
   const [stale, setStale] = useState(false);
   const [lastUpdatedAt, setLastUpdatedAt] = useState<string | null>(null);
   const loadedOnce = useRef(false);
+  // Só a leitura mais nova entra: a resposta atrasada de outro processo (janela `?dossie=`) é descartada.
+  const request = useRef(0);
   const reloadRef = useRef<(background?: boolean) => Promise<void>>(async () => undefined);
 
   const context = useMemo<ProcessesApiContext>(
@@ -76,11 +78,14 @@ export function useProcessDossie(processId: string | undefined, enabled = true):
   const reload = useCallback(
     async (background = false) => {
       if (!processId || !activeContext || !enabled) return;
+      const id = ++request.current;
+      const late = () => id !== request.current;
       if (!background) setLoading(true);
       setError(null);
       setNotFound(false);
       try {
         const detail = await getProcess(context, processId);
+        if (late()) return;
         if (!detail) {
           setNotFound(true);
           setProcess(null);
@@ -101,6 +106,7 @@ export function useProcessDossie(processId: string | undefined, enabled = true):
             () => ({ ok: false as const }),
           ),
         ]);
+        if (late()) return;
         setEvents(eventList);
         setVerify(verifyResult);
         setInspectionUnread(!inspectionRead.ok);
@@ -119,6 +125,7 @@ export function useProcessDossie(processId: string | undefined, enabled = true):
             listYardsFromApi(context, { limit: 100 }).catch(() => null),
             getYardOccupancy(context, detail.yardId).catch(() => null),
           ]);
+          if (late()) return;
           setYardName(yardsData?.items.find((yard) => yard.id === detail.yardId)?.name ?? null);
           const spot = occupancy?.items.find((item) => item.currentProcessId === processId);
           setCurrentSpot(spot ? { id: spot.id, code: spot.code } : null);
@@ -127,6 +134,7 @@ export function useProcessDossie(processId: string | undefined, enabled = true):
           setCurrentSpot(null);
         }
       } catch (err) {
+        if (late()) return;
         const status = err && typeof err === "object" && "status" in err ? (err as { status?: number }).status : undefined;
         if (status === 404) setNotFound(true);
         else if (status === 401 || status === 403) setDenied(true);
@@ -135,7 +143,7 @@ export function useProcessDossie(processId: string | undefined, enabled = true):
           if (background && loadedOnce.current) setStale(true);
         }
       } finally {
-        setLoading(false);
+        if (!late()) setLoading(false);
       }
     },
     [processId, activeContext, enabled, context],
