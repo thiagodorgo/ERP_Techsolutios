@@ -35,11 +35,16 @@ export function DispatchCreateForm({
     if (nextErrors.length) return;
 
     setSaving(true);
-    await onSubmit({ workOrderId, operatorUserId, status, observation });
-    setSaving(false);
-    setWorkOrderId("");
-    setOperatorUserId("");
-    setObservation("");
+    try {
+      await onSubmit({ workOrderId, operatorUserId, status, observation });
+      setWorkOrderId("");
+      setOperatorUserId("");
+      setObservation("");
+    } catch {
+      // A página mostra o motivo; o que foi digitado fica para a nova tentativa.
+    } finally {
+      setSaving(false);
+    }
   }
 
   return (
@@ -49,9 +54,9 @@ export function DispatchCreateForm({
           {errors.join(" ")}
         </Alert>
       ) : null}
-      <Input label="OS" value={workOrderId} onChange={(event) => setWorkOrderId(event.target.value)} disabled={disabled} placeholder="workOrderId" />
-      <Input label="Operador" value={operatorUserId} onChange={(event) => setOperatorUserId(event.target.value)} disabled={disabled} placeholder="operatorUserId" />
-      <Select label="Status inicial" value={status} onChange={(event) => setStatus(event.target.value as "draft" | "assigned")} disabled={disabled}>
+      <Input label="OS" value={workOrderId} onChange={(event) => setWorkOrderId(event.target.value)} disabled={disabled} placeholder="Identificador da ordem de serviço" />
+      <Input label="Operador" value={operatorUserId} onChange={(event) => setOperatorUserId(event.target.value)} disabled={disabled} placeholder="Identificador do operador" />
+      <Select label="Situação inicial" value={status} onChange={(event) => setStatus(event.target.value as "draft" | "assigned")} disabled={disabled}>
         <option value="assigned">Atribuído</option>
         <option value="draft">Rascunho</option>
       </Select>

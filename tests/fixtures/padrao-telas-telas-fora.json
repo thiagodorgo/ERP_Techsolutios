@@ -372,16 +372,6 @@
       "vazio",
       "erro"
     ],
-    "/operations/dispatches": [
-      "header-ausente",
-      "header-proprio",
-      "acoes-na-linha",
-      "kpi-popup",
-      "sem-acesso",
-      "desatualizado",
-      "vazio",
-      "erro"
-    ],
     "/operations/quotes": [
       "header-ausente",
       "header-proprio",

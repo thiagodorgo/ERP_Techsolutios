@@ -1,186 +1,320 @@
-import { PlusCircle } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { CheckCircle2, Clock, Send, SlidersHorizontal, Truck, Zap } from "lucide-react";
+import type { LucideIcon } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 
-import { Alert, Button, Card, Chip, EmptyState, Skeleton } from "../../../../components/ui";
+import { FilterChip, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction, StatusPill } from "../../../../components/patterns";
+import { Card } from "../../../../components/ui";
 import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
-import { useAuth } from "../../../../providers/AuthProvider";
 import { usePermissions } from "../../../../providers/PermissionProvider";
 import { useTenantContext } from "../../../../providers/TenantProvider";
-import { buildInitialDispatchesFilters, calculateDispatchesSummary } from "../dispatches.adapter";
-import { createDispatch, getDispatchFromApi, reassignDispatch, updateDispatchStatus } from "../dispatches.service";
-import type { DispatchDetail, DispatchListItem, DispatchesFilters as DispatchesFilterState } from "../dispatches.types";
-import { useOperationsDispatches } from "../useOperationsDispatches";
-import { useDispatchIntentKey } from "../useDispatchIntentKey";
+import { DispatchCard } from "../components/DispatchCard";
 import { DispatchCreateForm } from "../components/DispatchCreateForm";
-import { DispatchDetailPanel } from "../components/DispatchDetailPanel";
+import { DispatchDetailPanel, type DispatchPanel } from "../components/DispatchDetailPanel";
 import { DispatchReassignForm } from "../components/DispatchReassignForm";
 import { DispatchStatusActions } from "../components/DispatchStatusActions";
 import { DispatchesFilters } from "../components/DispatchesFilters";
-import { DispatchesSummaryCards } from "../components/DispatchesSummaryCards";
-import { DispatchesTable } from "../components/DispatchesTable";
+import { buildInitialDispatchesFilters, calculateDispatchesSummary } from "../dispatches.adapter";
+import { createDispatch, getDispatchFromApi, reassignDispatch, updateDispatchStatus } from "../dispatches.service";
+import type { DispatchDetail, DispatchesFilters as DispatchesFilterState } from "../dispatches.types";
+import { describeDispatchWriteError, groupLabel, inDispatchGroup, type DispatchGroup } from "../dispatches-view.logic";
+import { useDispatchIntentKey } from "../useDispatchIntentKey";
+import { useOperationsDispatches } from "../useOperationsDispatches";
 
+// Despachos — layout da referência aprovada `screen-refs/web/despachos.png` (D-DONO-2012-BESPOKE-REFERENCIA): título com o
+// selo AO VIVO, quatro números e um cartão por despacho com a trilha. O padrão do sistema rege componentes, cores e estados.
+// O que a referência mostra e o sistema não tem (declarado, nada inventado): paradas de rota, previsão de chegada, veículo e
+// atraso. A trilha usa as etapas reais; o lugar de "Entregues hoje" mostra os concluídos e o de "Com atraso", os urgentes.
+
+const CARDS: readonly { readonly group: DispatchGroup; readonly hint: string; readonly icon: LucideIcon; readonly color: string }[] = [
+  { group: "assigned", hint: "atribuídos, aceitos ou reatribuídos", icon: Clock, color: "var(--color-status-info)" },
+  { group: "inRoute", hint: "em deslocamento ou no local", icon: Truck, color: "var(--color-status-warning)" },
+  { group: "completed", hint: "atendimento encerrado", icon: CheckCircle2, color: "var(--color-status-success)" },
+  { group: "urgent", hint: "prioridade urgente", icon: Zap, color: "var(--color-status-danger)" },
+];
+const tint = (color: string) => `color-mix(in srgb, ${color} 12%, var(--surface-panel))`;
+const PRESSED = { border: "var(--color-status-info)", tag: { label: "Filtro ligado", bg: "var(--surface-panel-muted)", fg: "var(--color-status-info)" } };
+const NO_FILTERS: DispatchesFilterState = { search: "", status: "all", priority: "all", operatorUserId: "" };
+
+type LoadedDetail = { readonly id: string; readonly value: DispatchDetail | null; readonly problem: "refused" | "failed" | null };
+
+/** A tela pertence a UMA organização e filial: trocar recomeça tudo e descarta a resposta atrasada. */
 export function OperationsDispatchesPage() {
+  const { activeContext } = useTenantContext();
+  return <DispatchesScreen key={`${activeContext?.tenantId ?? ""}/${activeContext?.branchId ?? ""}`} />;
+}
+
+function DispatchesScreen() {
   const [searchParams] = useSearchParams();
-  const { session } = useAuth();
   const { activeContext } = useTenantContext();
   const { can } = usePermissions();
   const initialWorkOrderId = searchParams.get("workOrderId") ?? "";
   const initialOperatorUserId = searchParams.get("operatorUserId") ?? searchParams.get("operatorId") ?? "";
-  const initialDispatchId = searchParams.get("dispatchId") ?? "";
   const [filters, setFilters] = useState<DispatchesFilterState>(() => buildInitialDispatchesFilters(searchParams));
-  const [selectedDispatch, setSelectedDispatch] = useState<DispatchDetail | DispatchListItem | null>(null);
-  const [detailError, setDetailError] = useState<string | null>(null);
-  const [quickStatusDispatch, setQuickStatusDispatch] = useState<DispatchListItem | null>(null);
-  const [reassignTarget, setReassignTarget] = useState<DispatchListItem | null>(null);
+  const [group, setGroup] = useState<DispatchGroup>("all");
+  const [showFilters, setShowFilters] = useState(Boolean(filters.search || filters.operatorUserId));
   const [showCreate, setShowCreate] = useState(Boolean(initialWorkOrderId && initialOperatorUserId));
+  const [openId, setOpenId] = useState<string | null>(() => searchParams.get("dispatchId"));
+  const [panel, setPanel] = useState<DispatchPanel | null>(null);
+  const [detail, setDetail] = useState<LoadedDetail | null>(null);
+  const [detailAttempt, setDetailAttempt] = useState(0);
+  const [writeError, setWriteError] = useState<{ readonly target: string; readonly text: string } | null>(null);
   // B-O6R-09 — a chave de repetição por intenção da criação: a nova tentativa depois de um erro reusa a mesma.
   const dispatchIntent = useDispatchIntentKey();
-  const { items, allItems, fallbackReason, loading, error, refresh } = useOperationsDispatches(filters);
+  const { items, allItems, total, context, loading, denied, failed, stale, lastUpdatedAt, refresh } = useOperationsDispatches(filters);
   // WS-UI-REFRESH — o sistema recarrega sozinho em segundo plano (sem botão "Atualizar").
   useAutoRefresh(refresh, { enabled: Boolean(activeContext) });
-  const summary = useMemo(() => calculateDispatchesSummary(allItems), [allItems]);
-  const operatorOptions = useMemo(() => [...new Set(allItems.map((item) => item.operatorUserId))].sort(), [allItems]);
-  const context = useMemo(
-    () => ({
-      token: session?.accessToken,
-      tenantId: activeContext?.tenantId,
-      branchId: activeContext?.branchId,
-      role: activeContext?.role,
-      permissions: activeContext?.permissions,
-    }),
-    [activeContext, session?.accessToken],
-  );
 
-  // B-SAN3-01 (emenda (a) do orquestrador) — o service não fabrica mais despacho no erro: o item da lista já
-  // selecionado fica no painel e a falha vira aviso, nunca `dispatch-000101` com timeline inventada.
-  async function loadDetail(dispatch: DispatchListItem) {
-    setSelectedDispatch(dispatch);
-    setDetailError(null);
-    const detail = await getDispatchFromApi(context, dispatch.id);
-    if (detail.dispatch) setSelectedDispatch(detail.dispatch);
-    else setDetailError("Não foi possível carregar os detalhes deste despacho.");
+  const known = lastUpdatedAt !== null && !denied;
+  const counts = useMemo(() => {
+    const summary = calculateDispatchesSummary(allItems);
+    return { ...summary, all: summary.total };
+  }, [allItems]);
+  const operatorOptions = useMemo(() => [...new Set(allItems.map((item) => item.operatorUserId))].sort(), [allItems]);
+  const visible = items.filter((item) => inDispatchGroup(item, group));
+  const cut = known && total > allItems.length;
+  const activeFilters = [filters.search, filters.operatorUserId, filters.status !== "all", filters.priority !== "all"].filter(Boolean).length;
+  const canCreate = can("field_dispatch:create") && !denied;
+  const canCancel = can("field_dispatch:cancel");
+  const canStatus = can("field_dispatch:update") || canCancel;
+  const canReassign = can("field_dispatch:reassign");
+
+  // O detalhe é relido ao abrir e sempre que o despacho aberto muda no servidor (`updatedAt` da lista).
+  const openItem = denied ? undefined : allItems.find((item) => item.id === openId);
+  const openKey = openItem ? `${openItem.id}|${openItem.updatedAt ?? ""}` : null;
+  useEffect(() => {
+    const id = openKey?.split("|")[0];
+    if (!id) return undefined;
+    let alive = true;
+    void getDispatchFromApi(context, id).then((result) => {
+      if (!alive) return;
+      setDetail((previous) => {
+        if (result.dispatch) return { id, value: result.dispatch, problem: null };
+        const kept = !result.forbidden && !result.notFound && previous?.id === id ? previous.value : null;
+        return { id, value: kept, problem: result.forbidden ? "refused" : "failed" };
+      });
+    });
+    return () => {
+      alive = false;
+    };
+  }, [context, openKey, detailAttempt]);
+
+  function toggleDispatch(id: string) {
+    setPanel(null);
+    setWriteError(null);
+    setOpenId((current) => (current === id ? null : id));
   }
 
-  useEffect(() => {
-    if (!initialDispatchId) return;
-    const dispatch = allItems.find((item) => item.id === initialDispatchId);
-    if (dispatch) void loadDetail(dispatch);
-  }, [allItems, initialDispatchId]);
+  // Uma gravação por alvo de cada vez: o segundo clique recebe a MESMA promessa e não envia outro pedido.
+  const openNow = useRef(openId);
+  openNow.current = openId;
+  const closePanel = (id: string) => {
+    if (openNow.current === id) setPanel(null);
+  };
+  const sending = useRef(new Map<string, Promise<void>>());
+  function send(target: string, action: () => Promise<unknown>, done: () => void): Promise<void> {
+    const running = sending.current.get(target);
+    if (running) return running;
+    const next = (async () => {
+      setWriteError(null);
+      try {
+        await action();
+      } catch (error) {
+        setWriteError({ target, text: describeDispatchWriteError(error) });
+        void refresh(true); // a resposta pode ter se perdido depois de gravar
+        throw error;
+      }
+      done();
+      await refresh(true);
+    })().finally(() => sending.current.delete(target));
+    sending.current.set(target, next);
+    return next;
+  }
+  const errorFor = (target: string) =>
+    writeError?.target === target ? <div role="alert" className="pat-banner pat-banner--error" style={{ marginBottom: 0 }}>{writeError.text}</div> : null;
+
+  function clearFilters() {
+    setGroup("all");
+    setFilters(NO_FILTERS);
+  }
 
   return (
-    <section className="page-stack work-orders-page dispatches-page">
-      <header className="page-heading page-heading--row">
-        <div>
-          <span>Operação</span>
-          {/* Fidelidade §11 (auditoria): título "Despachos" + selo AO VIVO do protótipo; o chip técnico de
-              fonte de dados ("API real"/"Fallback local"/"Dados demonstrativos") foi REMOVIDO (andaime de dev
-              na UI, §11 regra 2). A honestidade de dados degradados segue no Alert de fallback abaixo (D-007). */}
-          <h1 style={{ display: "inline-flex", alignItems: "center", gap: 10 }}>
+    <div style={{ color: "var(--text-strong)" }}>
+      <PageHeader
+        kicker="OPERAÇÃO"
+        title={
+          <span style={{ display: "inline-flex", alignItems: "center", gap: 10 }}>
             Despachos
-            <Chip tone="success">AO VIVO</Chip>
-          </h1>
-          <p>Envios em rota — origem, paradas e destino — acompanhados em tempo real.</p>
-        </div>
-        {can("field_dispatch:create") ? (
-          <div className="work-orders-actions">
-            <Button type="button" onClick={() => setShowCreate((value) => !value)}>
-              <PlusCircle size={16} /> Novo despacho
-            </Button>
+            {known && !stale ? <StatusPill label="AO VIVO" bg="var(--ps-ok-fundo)" fg="var(--ps-ok)" dot="var(--color-status-success)" /> : null}
+          </span>
+        }
+        subtitle="Envios em rota, da atribuição à conclusão, acompanhados em tempo real."
+        actions={
+          denied ? undefined : (
+            <>
+              <button
+                type="button"
+                className={activeFilters > 0 ? "pat-btn pat-btn--engaged" : "pat-btn"}
+                aria-expanded={showFilters}
+                aria-controls={showFilters ? "despachos-filtros" : undefined}
+                onClick={() => setShowFilters((value) => !value)}
+              >
+                <SlidersHorizontal size={15} aria-hidden="true" /> Filtrar
+                {activeFilters > 0 ? <span className="pat-btn__count">{activeFilters}</span> : null}
+              </button>
+              {canCreate ? (
+                <button type="button" className="pat-btn pat-btn--primary" aria-expanded={showCreate} onClick={() => setShowCreate((value) => !value)}>
+                  <Send size={15} aria-hidden="true" /> Novo despacho
+                </button>
+              ) : null}
+            </>
+          )
+        }
+      />
+
+      {stale ? <StaleDataBanner lastUpdatedAt={lastUpdatedAt} onRetry={() => void refresh()} /> : null}
+
+      {denied ? (
+        <StatePanel
+          tone="forbidden"
+          title="Sem permissão para ver os despachos"
+          detail="O seu perfil não inclui os despachos nesta organização. Peça acesso ao administrador da organização."
+        />
+      ) : (
+        <>
+          <div className="pat-kpi-row pat-kpi-row--4" aria-live="polite">
+            {CARDS.map((card) => {
+              const pressed = group === card.group;
+              return (
+                <KpiStatCard
+                  key={card.group}
+                  icon={card.icon}
+                  iconColor={card.color}
+                  iconBg={tint(card.color)}
+                  value={known ? counts[card.group] : "—"}
+                  label={groupLabel(card.group)}
+                  hint={cut ? `nos primeiros ${allItems.length}` : card.hint}
+                  tag={pressed ? PRESSED.tag : undefined}
+                  border={pressed ? PRESSED.border : undefined}
+                  pressed={pressed}
+                  onClick={() => setGroup(pressed ? "all" : card.group)}
+                />
+              );
+            })}
           </div>
-        ) : null}
-      </header>
 
-      {fallbackReason || error ? (
-        <Alert title="Dados demonstrativos" tone="warning">
-          {fallbackReason ?? error}
-        </Alert>
-      ) : null}
-
-      <DispatchesSummaryCards summary={summary} source={fallbackReason || error ? "fallback" : "api"} />
-      <DispatchesFilters filters={filters} operatorOptions={operatorOptions} onChange={setFilters} />
-
-      {showCreate && can("field_dispatch:create") ? (
-        <Card title="Criar despacho">
-          <DispatchCreateForm
-            initialWorkOrderId={initialWorkOrderId}
-            initialOperatorUserId={initialOperatorUserId}
-            onSubmit={async (payload) => {
-              await createDispatch(context, { ...payload, idempotencyKey: dispatchIntent.keyFor(payload) });
-              dispatchIntent.succeeded();
-              setShowCreate(false);
-              await refresh();
-            }}
-          />
-        </Card>
-      ) : null}
-
-      <section className="dispatches-layout">
-        <div className="dispatches-main">
-          {loading && allItems.length === 0 ? <Skeleton lines={5} /> : null}
-          {!loading && items.length === 0 ? (
-            <EmptyState title="Nenhum despacho encontrado" detail="Ajuste status, prioridade, operador ou busca por OS." />
-          ) : null}
-          {items.length > 0 ? (
-            <DispatchesTable
-              items={items}
-              canChangeStatus={can("field_dispatch:update")}
-              canCancel={can("field_dispatch:cancel")}
-              canReassign={can("field_dispatch:reassign")}
-              onDetail={(dispatch) => void loadDetail(dispatch)}
-              onQuickStatus={setQuickStatusDispatch}
-              onReassign={setReassignTarget}
+          {showFilters ? (
+            <DispatchesFilters
+              filters={filters}
+              operatorOptions={operatorOptions}
+              group={group}
+              counts={known ? counts : null}
+              onGroup={setGroup}
+              onChange={setFilters}
+              onClear={clearFilters}
             />
           ) : null}
-        </div>
-        {selectedDispatch ? (
-          <div style={{ display: "grid", gap: "var(--space-16)" }}>
-            {detailError ? (
-              <div role="alert" data-state="error">
-                <Alert title="Detalhes indisponíveis" tone="warning">{detailError}</Alert>
-              </div>
-            ) : null}
-            <DispatchDetailPanel dispatch={selectedDispatch} />
-          </div>
-        ) : null}
-      </section>
 
-      {quickStatusDispatch ? (
-        <section className="work-order-inline-panel">
-          <header>
-            <strong>Alterar status de {quickStatusDispatch.workOrderCode ?? quickStatusDispatch.id}</strong>
-            <Button type="button" size="sm" variant="ghost" onClick={() => setQuickStatusDispatch(null)}>Fechar</Button>
-          </header>
-          <DispatchStatusActions
-            currentStatus={quickStatusDispatch.status}
-            canCancel={can("field_dispatch:cancel")}
-            disabled={!can("field_dispatch:update") && !can("field_dispatch:cancel")}
-            onSubmit={async (payload) => {
-              await updateDispatchStatus(context, quickStatusDispatch.id, payload);
-              setQuickStatusDispatch(null);
-              await refresh();
-            }}
-          />
-        </section>
-      ) : null}
+          {showCreate && canCreate ? (
+            <div style={{ marginBottom: "var(--space-16)" }}>
+              <Card title="Criar despacho">
+                {errorFor("create")}
+                <DispatchCreateForm
+                  initialWorkOrderId={initialWorkOrderId}
+                  initialOperatorUserId={initialOperatorUserId}
+                  onSubmit={(payload) =>
+                    send(
+                      "create",
+                      () => createDispatch(context, { ...payload, idempotencyKey: dispatchIntent.keyFor(payload) }),
+                      () => {
+                        dispatchIntent.succeeded();
+                        setShowCreate(false);
+                      },
+                    )
+                  }
+                />
+              </Card>
+            </div>
+          ) : null}
 
-      {reassignTarget ? (
-        <section className="work-order-inline-panel">
-          <header>
-            <strong>Reatribuir {reassignTarget.workOrderCode ?? reassignTarget.id}</strong>
-            <Button type="button" size="sm" variant="ghost" onClick={() => setReassignTarget(null)}>Fechar</Button>
-          </header>
-          <DispatchReassignForm
-            currentOperatorUserId={reassignTarget.operatorUserId}
-            disabled={!can("field_dispatch:reassign")}
-            onSubmit={async (payload) => {
-              await reassignDispatch(context, reassignTarget.id, payload);
-              setReassignTarget(null);
-              await refresh();
-            }}
-          />
-        </section>
-      ) : null}
-    </section>
+          <FilterChip label={group === "all" ? null : groupLabel(group)} onClear={() => setGroup("all")} />
+          <FilterChip label={filters.workOrderId ? "ordem de serviço escolhida" : null} onClear={() => setFilters({ ...filters, workOrderId: undefined })} />
+
+          {!known && loading ? (
+            <div role="status" aria-label="Carregando os despachos" style={{ display: "grid", gap: "var(--space-12)" }}>
+              {[0, 1, 2].map((index) => (
+                <div key={index} className="pat-skel" style={{ height: 138, borderRadius: 12 }} />
+              ))}
+            </div>
+          ) : failed ? (
+            <StatePanel
+              tone="error"
+              title="Não foi possível carregar os despachos"
+              detail="A consulta falhou. Tente de novo em instantes."
+              actions={<StatePanelAction label="Tentar de novo" onClick={() => void refresh()} />}
+            />
+          ) : visible.length === 0 ? (
+            <StatePanel
+              tone="empty"
+              title="Nenhum despacho encontrado"
+              detail={
+                group !== "all" || activeFilters > 0 || filters.workOrderId
+                  ? "Nenhum despacho atende aos filtros escolhidos."
+                  : "Quando uma ordem de serviço for despachada, ela aparece aqui."
+              }
+              actions={group !== "all" || activeFilters > 0 ? <StatePanelAction label="Limpar os filtros" variant="secondary" onClick={clearFilters} /> : undefined}
+            />
+          ) : (
+            <section aria-label="Lista de despachos" style={{ display: "grid", gap: 13 }}>
+              {visible.map((item) => (
+                <DispatchCard key={item.id} item={item} open={item.id === openId} onToggle={() => toggleDispatch(item.id)}>
+                  {item.id === openId ? (
+                    <DispatchDetailPanel
+                      item={item}
+                      detail={detail?.id === item.id ? detail.value : null}
+                      problem={detail?.id === item.id ? detail.problem : null}
+                      canStatus={canStatus}
+                      canReassign={canReassign}
+                      panel={panel}
+                      onPanel={(next) => {
+                        setWriteError(null);
+                        setPanel(next);
+                      }}
+                      onRetry={() => setDetailAttempt((value) => value + 1)}
+                    >
+                      {errorFor(`${item.id}:${panel}`)}
+                      {panel === "status" && canStatus ? (
+                        <section className="work-order-inline-panel" aria-label="Alterar situação">
+                          <DispatchStatusActions
+                            key={item.id}
+                            currentStatus={item.status}
+                            canCancel={canCancel}
+                            onSubmit={(payload) => send(`${item.id}:status`, () => updateDispatchStatus(context, item.id, payload), () => closePanel(item.id))}
+                          />
+                        </section>
+                      ) : null}
+                      {panel === "reassign" && canReassign ? (
+                        <section className="work-order-inline-panel" aria-label="Reatribuir">
+                          <DispatchReassignForm
+                            key={item.id}
+                            currentOperatorUserId={item.operatorUserId}
+                            onSubmit={(payload) => send(`${item.id}:reassign`, () => reassignDispatch(context, item.id, payload), () => closePanel(item.id))}
+                          />
+                        </section>
+                      ) : null}
+                    </DispatchDetailPanel>
+                  ) : null}
+                </DispatchCard>
+              ))}
+              {cut ? (
+                <p style={{ margin: 0, fontSize: "var(--text-xs)", color: "var(--text-secondary)" }}>
+                  {`Mostrando ${visible.length} dos ${allItems.length} primeiros despachos, de ${total} no total. Use o filtro para achar os demais.`}
+                </p>
+              ) : null}
+            </section>
+          )}
+        </>
+      )}
+    </div>
   );
 }
