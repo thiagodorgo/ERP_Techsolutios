@@ -18,8 +18,8 @@ export async function getPlatformOverview(context: PlatformOverviewApiContext): 
     const raw = await apiData<unknown>("/platform/overview", context);
     return { ...adaptPlatformOverview(raw), source: "api", forbidden: false, stale: false };
   } catch (err) {
-    // 403 = gate RBAC `platform:tenants:read` → estado "acesso não permitido" (não é falha de sistema).
-    if (err instanceof ApiError && err.status === 403) {
+    // 401/403 = recusa do servidor (sessão ou gate `platform:tenants:read`) → estado "acesso não permitido" (não é falha de sistema).
+    if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
       return { ...emptyPlatformOverview("fallback"), forbidden: true };
     }
     // Erro real (5xx, rede) → visão vazia + fallback. NUNCA fabrica dado; a UI tenta de novo no refresh.

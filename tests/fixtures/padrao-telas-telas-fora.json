@@ -35,13 +35,6 @@
       "erro",
       "carregando"
     ],
-    "/platform/overview": [
-      "header-ausente",
-      "sem-acesso",
-      "desatualizado",
-      "vazio",
-      "erro"
-    ],
     "/platform/plans-modules": [
       "header-ausente",
       "sem-acesso",
@@ -82,13 +75,6 @@
       "carregando"
     ],
     "/platform/tenants": [
-      "sem-acesso",
-      "desatualizado",
-      "vazio",
-      "erro"
-    ],
-    "/platform/tenants/:tenantId": [
-      "header-ausente",
       "sem-acesso",
       "desatualizado",
       "vazio",
