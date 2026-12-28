@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { loadMemoryDailyPricing, type DailyPricing } from "../tariffs/daily-coverage.js";
 import { getMemoryServiceCatalogRepositoryForTests } from "../service-catalog/service-catalog.service.js";
+import type { ProfileUsingDailyService } from "../service-catalog/service-catalog.types.js";
 
 import type {
   CreateJurisdictionProfileInput,
@@ -41,11 +42,11 @@ export class InMemoryJurisdictionRepository implements JurisdictionRepository {
     return loadMemoryDailyPricing(tenantId);
   }
 
-  profilesUsingDaily(tenantId: string, serviceId: string): string[] {
+  profilesUsingDaily(tenantId: string, serviceId: string): ProfileUsingDailyService[] {
     return [...this.profiles.values()]
       .filter((profile) => profile.tenantId === tenantId && profile.dailyServiceCatalogId === serviceId)
-      .map((profile) => profile.name)
-      .sort();
+      .map(({ name, active }) => ({ name, active }))
+      .sort((left, right) => left.name.localeCompare(right.name));
   }
 
   async createProfile(input: CreateJurisdictionProfileInput, decide?: DecideDailyLink): Promise<JurisdictionProfile> {

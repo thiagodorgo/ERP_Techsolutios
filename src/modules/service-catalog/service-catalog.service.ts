@@ -5,6 +5,7 @@ import {
   type ServiceCatalogRepository,
 } from "./service-catalog.repository.js";
 import type {
+  ProfileUsingDailyService,
   ServiceCatalog,
   ServiceCatalogActorContext,
   ListServiceCatalogInput,
@@ -51,13 +52,13 @@ function completeService(body: RawRecord, current?: ServiceCatalog) {
   }
   return { category, serviceType, pricingMode, basePrice, isVehicleService: vehicle } as const;
 }
-export function assertDailyServiceCanDeactivate(profiles: readonly string[]): void {
-  const usedAsDaily = profiles.length > 0;
-  const serviceUsedAsDaily = () => new ServiceCatalogError(
+export function assertDailyServiceCanDeactivate(profiles: readonly ProfileUsingDailyService[]): void {
+  if (profiles.length === 0) return;
+  throw new ServiceCatalogError(
     409, "SERVICE_CATALOG_CONFLICT", "service_used_as_daily",
-    `Troque o serviço de diária antes de desativá-lo. Perfis: ${profiles.join(", ")}.`,
+    `Troque o serviço de diária antes de desativá-lo. Perfis: ${profiles.map(({ name }) => name).join(", ")}.`,
+    { profiles },
   );
-  if (usedAsDaily) throw serviceUsedAsDaily();
 }
 
 export class ServiceCatalogService {

@@ -3,6 +3,7 @@ import type { Prisma, PrismaClient } from "@prisma/client";
 import { acquireNamedLockExclusive } from "../../database/financial-period-lock.js";
 import { withTenantRls } from "../../database/rls.js";
 import type {
+  ProfileUsingDailyService,
   ServiceCatalog,
   CreateServiceCatalogInput,
   ListServiceCatalogInput,
@@ -129,14 +130,14 @@ export class PrismaServiceCatalogRepository implements ServiceCatalogRepository 
           FOR UPDATE
         `;
         if (!locked[0]) return undefined;
-        const profiles = await this.client.$queryRaw<Array<{ name: string }>>`
-          SELECT p.name FROM jurisdiction_profiles p
+        const profiles = await this.client.$queryRaw<ProfileUsingDailyService[]>`
+          SELECT p.name, p.active FROM jurisdiction_profiles p
           JOIN service_catalog s ON s.tenant_id = p.tenant_id AND s.id = p.daily_service_catalog_id
           WHERE p.tenant_id = ${input.tenantId}::uuid AND s.id = ${input.serviceId}::uuid
           ORDER BY p.name, p.id
         `;
         const { assertDailyServiceCanDeactivate } = await import("./service-catalog.service.js");
-        assertDailyServiceCanDeactivate(profiles.map((profile) => profile.name));
+        assertDailyServiceCanDeactivate(profiles);
       }
       const current = await this.client.serviceCatalog.findFirst({
         where: { tenant_id: input.tenantId, id: input.serviceId },

@@ -246,7 +246,7 @@ export class JurisdictionService {
     const pricing = await this.repository.dailyPricing(actor.tenantId);
     const coverage = await dailyCoverage(actor.tenantId, pricing, { scope, appliesToAllYards: true, yardIds: [] }, new Date());
     const dailyServiceOptions = coverage.filter((service) => service.eligible).map(({ id, name }) => ({ id, name }));
-    return { dailyServiceOptions, suggestedDailyServiceId: dailyServiceOptions.length === 1 ? dailyServiceOptions[0]?.id : undefined };
+    return { dailyServiceOptions, suggestedDailyServiceId: dailyServiceOptions.length === 1 ? dailyServiceOptions[0]?.id ?? null : null };
   }
 
   private async resolveWriteScope(actor: JurisdictionActorContext): Promise<EffectiveUserAccessScope> {

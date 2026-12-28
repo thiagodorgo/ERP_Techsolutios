@@ -20,6 +20,7 @@ export type DailyPricing = {
   readonly services: readonly DailyService[];
   readonly yards: readonly YardBranch[];
   readonly branchIds: readonly string[];
+  readonly branchNames: ReadonlyMap<string, string>;
 };
 
 export type DailyApplication = {
@@ -27,7 +28,11 @@ export type DailyApplication = {
   readonly appliesToAllYards: boolean;
   readonly yardIds: readonly string[];
 };
-export type DailyCoverageGap = { readonly branchId: string | null; readonly vehicleCategory: string | null };
+export type DailyCoverageGap = {
+  readonly branchId: string | null;
+  readonly branchName: string | null;
+  readonly vehicleCategory: string | null;
+};
 
 const categories = [null, "MOTORCYCLE", "CAR", "TRUCK"] as const;
 
@@ -65,7 +70,10 @@ export async function dailyCoverage(tenantId: string, pricing: DailyPricing, app
           date,
         },
       );
-      if (!tariff) gaps.push(cell);
+      if (!tariff) gaps.push({
+        ...cell,
+        branchName: cell.branchId === null ? null : pricing.branchNames.get(cell.branchId) ?? null,
+      });
     }
     return { id: service.id, name: service.name, gaps, eligible: service.isActive && service.status === "active" && gaps.length < cells.length };
   }));
@@ -84,7 +92,7 @@ export async function loadDailyPricing(tx: Prisma.TransactionClient, tenantId: s
       },
     }),
     tx.yard.findMany({ where: { tenant_id: tenantId }, select: { id: true, branch_id: true } }),
-    tx.branch.findMany({ where: { tenant_id: tenantId }, select: { id: true, yard_id: true, status: true } }),
+    tx.branch.findMany({ where: { tenant_id: tenantId }, select: { id: true, name: true, yard_id: true, status: true } }),
     tx.serviceCatalog.findMany({ where: { tenant_id: tenantId }, select: { id: true, name: true, is_active: true, status: true }, orderBy: { id: "asc" } }),
   ]);
   const branchByYard = new Map(branches.filter((branch) => branch.yard_id).map((branch) => [branch.yard_id, branch.id]));
@@ -97,6 +105,7 @@ export async function loadDailyPricing(tx: Prisma.TransactionClient, tenantId: s
     tariffs: tariffs.map(mapTariffRecord),
     yards: yards.map((yard) => ({ id: yard.id, branchId: yard.branch_id ?? branchByYard.get(yard.id) ?? null })),
     branchIds: branches.filter((branch) => branch.status === "active").map((branch) => branch.id),
+    branchNames: new Map(branches.map(({ id, name }) => [id, name])),
     services: services.map((service) => ({ ...service, isActive: service.is_active })),
   };
 }
@@ -116,6 +125,7 @@ export async function loadMemoryDailyPricing(tenantId: string): Promise<DailyPri
     tariffs: tariffs.items.filter((tariff) => tariff.billingMode === "DAILY"),
     yards: yards.items.map((yard) => ({ id: yard.id, branchId: yard.branchId ?? branchByYard.get(yard.id) ?? null })),
     branchIds: branches.items.filter((branch) => branch.status === "active").map((branch) => branch.id),
+    branchNames: new Map(branches.items.map(({ id, name }) => [id, name])),
     services: services.items,
   };
 }

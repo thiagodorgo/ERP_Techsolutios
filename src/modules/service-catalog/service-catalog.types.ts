@@ -88,15 +88,18 @@ export type UpdateServiceCatalogInput = Partial<
   readonly custodyProfileId?: string | null;
 };
 
+export type ProfileUsingDailyService = { readonly name: string; readonly active: boolean };
+
+type ServiceCatalogErrorDetails = { readonly existingServiceName?: string }
+  | { readonly profiles: readonly ProfileUsingDailyService[] };
+
 export class ServiceCatalogError extends Error {
   constructor(
     readonly statusCode: number,
     readonly code: string,
     readonly reason: string,
     message: string,
-    // Fechado: só o NOME do serviço que já detém a ligação (cadastro da própria organização) — nunca
-    // id estranho, tenant ou outro texto livre. Espelha o padrão `details` de ImpoundError.
-    readonly details?: { readonly existingServiceName?: string },
+    readonly details?: ServiceCatalogErrorDetails,
   ) {
     super(message);
     this.name = "ServiceCatalogError";

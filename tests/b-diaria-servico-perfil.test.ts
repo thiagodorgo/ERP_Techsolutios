@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { randomUUID } from "node:crypto";
 import type { Request } from "express";
+import { describeCoverageGaps, matchesDailyFilter } from "../frontend/src/modules/patios/profiles/daily-service.js";
+import { adaptDailyServicesResponse, adaptProfileDetailResponse, adaptProfilesResponse } from "../frontend/src/modules/patios/profiles/profiles.adapter.js";
 import { getMemoryBranchRepositoryForTests } from "../src/modules/branches/branch.service.js";
 import { createMemoryChargeService, getMemoryChargeRepositoryForTests } from "../src/modules/charging/charge.service.js";
 import { resolveBillableFiscalKeys } from "../src/modules/fiscal/fiscal-charge-link.js";
@@ -13,6 +15,7 @@ import { getMemoryPriceTableRepositoryForTests } from "../src/modules/price-tabl
 import { createMemoryServiceCatalogService, getMemoryServiceCatalogRepositoryForTests } from "../src/modules/service-catalog/service-catalog.service.js";
 import { getMemoryTariffRepositoryForTests } from "../src/modules/tariffs/tariff.service.js";
 import type { PriceTable } from "../src/modules/price-tables/price-table.types.js";
+import { ServiceCatalogController } from "../src/modules/service-catalog/service-catalog.controller.js";
 import { getMemoryYardRepositoryForTests } from "../src/modules/yard/yard.service.js";
 import type { TariffBillingMode } from "../src/modules/tariffs/tariff.types.js";
 import { InMemoryTariffRepository } from "../src/modules/tariffs/tariff.repository.js";
@@ -237,6 +240,58 @@ test("lacunas de preço aparecem por filial e categoria", async () => {
   assert.ok(!before.dailyCoverageGaps?.some((gap) => gap.branchId === branchId && gap.vehicleCategory === "CAR"));
   await tables.update({ tenantId: who.tenantId, priceTableId: table.id, status: "archived" }, branchId);
   assert.equal((await profiles.get(who, created.id, true)).dailyCoverageGaps?.length, 8);
+});
+
+test("o contrato real da diária chega à tela", async (t) => {
+  const who = actor();
+  const branch = await getMemoryBranchRepositoryForTests().create({
+    tenantId: who.tenantId, name: "Filial Norte", code: "NORTE", kind: "FILIAL", status: "active",
+  });
+  const yards = getMemoryYardRepositoryForTests();
+  await yards.createYard({ tenantId: who.tenantId, branchId: branch.id, name: "Pátio Norte", address: "Endereço de teste", timezone: "UTC" });
+  await yards.createYard({ tenantId: who.tenantId, name: "Pátio sem filial", address: "Endereço de teste", timezone: "UTC" });
+  const daily = await service(who.tenantId, "Diária de carro");
+  await price(who.tenantId, daily.id, 40, { branchId: branch.id, vehicleCategory: "CAR" });
+  const linked = await profiles.create(who, profileBody);
+  const missing = await getMemoryJurisdictionRepositoryForTests().createProfile({ ...linked, name: "Perfil antigo" });
+  const controller = new JurisdictionController(async () => profiles);
+  const request = { tenantContext: who, query: { scope: profileBody.scope }, params: { profileId: linked.id } } as unknown as Request;
+
+  await t.test("perfil e opções usam os nomes consumidos pelo adaptador", async () => {
+    const profile = adaptProfileDetailResponse(await controller.get(request));
+    assert.ok(profile);
+    assert.equal(profile.dailyServiceCatalogId, daily.id);
+    assert.equal(profile.dailyServiceName, daily.name);
+    assert.equal(profile.dailyServiceMissing, false);
+    assert.deepEqual(profile.dailyCoverageGaps.filter((gap) => gap.category === "MOTORCYCLE"), [
+      { branchId: branch.id, branchName: branch.name, category: "MOTORCYCLE" },
+      { branchId: null, branchName: null, category: "MOTORCYCLE" },
+    ]);
+    assert.match(describeCoverageGaps(profile.dailyCoverageGaps), /Filial Norte \([^)]*motos/);
+
+    const list = adaptProfilesResponse((await controller.list(request)).body);
+    const legacy = list.items.find((item) => item.id === missing.id);
+    assert.ok(legacy);
+    assert.equal(legacy.dailyServiceName, null);
+    assert.ok(matchesDailyFilter(legacy, "missing"));
+    assert.ok(matchesDailyFilter(profile, "gaps"));
+    assert.deepEqual(adaptDailyServicesResponse(await controller.defaults(request)), {
+      options: [{ id: daily.id, name: daily.name }], suggestedDailyServiceId: daily.id,
+    });
+  });
+
+  await t.test("409 informa os nomes e a atividade dos perfis que usam o serviço", async () => {
+    const inactive = await profiles.create(who, { ...profileBody, name: "Perfil inativo", active: false });
+    const services = new ServiceCatalogController(async () => createMemoryServiceCatalogService());
+    const result = await services.update({
+      tenantContext: who, params: { serviceId: daily.id }, body: { is_active: false },
+    } as unknown as Request);
+    assert.equal(result.status, 409);
+    assert.equal(result.body?.error.reason, "service_used_as_daily");
+    assert.deepEqual(result.body?.error.details, {
+      profiles: [{ name: linked.name, active: true }, { name: inactive.name, active: false }],
+    });
+  });
 });
 
 test("reativar perfil confere o serviço de novo", async () => {

@@ -201,7 +201,7 @@ test("vincular e desativar ao mesmo tempo não deixa perfil sem serviço ativo",
       get(target, method, receiver) {
         if (method !== "$queryRaw") return Reflect.get(target, method, receiver);
         return async (query: TemplateStringsArray, ...values: unknown[]) => {
-          if (query.join("").includes("SELECT p.name FROM jurisdiction_profiles")) {
+          if (query.join("").includes("SELECT p.name, p.active FROM jurisdiction_profiles")) {
             lockedDisable.resolve();
             await finishDisable.promise;
           }
@@ -270,6 +270,9 @@ test("perfil inativo recebe carro manual e por OS e cobra", async () => {
   assert.equal(refusedDaily.status, 409, JSON.stringify(refusedDaily.json));
   assert.equal(refusedDaily.json.error.reason, "service_used_as_daily");
   assert.match(refusedDaily.json.error.message, /Perfil escolhido no formulário/);
+  assert.deepEqual(refusedDaily.json.error.details, {
+    profiles: [{ name: "Perfil escolhido no formulário", active: false }],
+  });
 
   const manual = await call("POST", "/impound-processes", {
     profile_id: profileId, yard_id: yard.id, vehicle_type_id: vehicleType, origin_authority: "Autoridade de teste",
