@@ -5,8 +5,9 @@ export class LegacyImportService {
   constructor(private readonly runner: LegacyImportBatchRunner) {}
 
   run(actor: AuthenticatedActor, input: Omit<RunLegacyImportInput, "tenantId"> & { readonly tenantId: string }) {
+    if (input.m08People && actor.tenantId !== input.tenantId) throw new Error("legacy_m08_actor_tenant_mismatch");
     assertLegacyImportAuthorized(actor, input.tenantId);
-    return this.runner.run(input);
+    return this.runner.run(input, actor);
   }
 }
 

@@ -8,6 +8,7 @@ import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync }
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test, { after, before } from "node:test";
+import { m08Input } from "./helpers/legacy-m08-input.js";
 
 import type { PrismaClient } from "@prisma/client";
 import pg from "pg";
@@ -226,6 +227,8 @@ if (!connectionString) {
   test("T-M01a · CA-09 · 2ª carga com outra filial no M01 é recusada sem processo", async () => {
     const org = await organization();
     const runner = new LegacyImportBatchRunner(new PrismaLegacyImportRepository(db), () => "2026-11-18");
+    const actor = { tenantId: org.id, userId: randomUUID(), roles: ["tenant_admin"], permissions: ["legacy_import:run"], explicitPermissions: true } as const;
+    const people = { sourceSystem: "patio_legacy", m08People: m08Input() };
     const m01 = (branchId: string): NonNullable<RunLegacyImportInput["m01Projection"]> => ({
       statusMap: new Map(), yardMap: new Map(), testYardKeys: new Set<string>(), branchMap: new Map([["2", branchId]]),
       profileByYardMap: new Map(), originAuthorityMap: new Map(), excludedSignals: new Map(),
@@ -240,11 +243,11 @@ if (!connectionString) {
     const before = await snapshot();
     assert.deepEqual(before.binding, [org.a]);
     await assert.rejects(
-      runner.run({ ...runnerInput(org.id, { "2": org.a }, "2"), m01Projection: m01(org.b) }),
+      runner.run({ ...runnerInput(org.id, { "2": org.a }, "2"), ...people, m01Projection: m01(org.b) }, actor),
       /legacy_import_branch_binding_mismatch/,
     );
     await assert.rejects(
-      runner.run({ ...runnerInput(org.id, {}, ""), m01Projection: m01(org.b) }),
+      runner.run({ ...runnerInput(org.id, {}, ""), ...people, m01Projection: m01(org.b) }, actor),
       /legacy_import_branch_binding_mismatch/,
     );
     assert.deepEqual(await snapshot(), before);

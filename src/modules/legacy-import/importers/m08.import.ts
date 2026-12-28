@@ -199,6 +199,7 @@ export function planLegacyM08ProcessLinkFiches(
   table: LegacyM08Table,
   rows: readonly LegacyM08Row[],
   deletedVehicleKeys: ReadonlySet<string>,
+  vehicles?: LegacyM08VehicleIndex,
 ): readonly M08ProcessLinkFiche[] {
   if (!PROCESS_LINK_FICHE_TABLES.has(table)) return [];
   const safeRows = sanitizeLegacyCardTable({
@@ -207,7 +208,7 @@ export function planLegacyM08ProcessLinkFiches(
   const projectedRows = safeRows.filter((row) =>
     !isLegacyRowDeleted(table, row) && !belongsToDeletedVehicle(table, row, deletedVehicleKeys) && !isClosedEntry(table, row));
   const fiches: M08ProcessLinkFiche[] = [];
-  for (const party of planFor(table, projectedRows).parties) {
+  for (const party of planFor(table, projectedRows, vehicles).parties) {
     const links = party.links ?? [];
     for (const link of links) {
       fiches.push({ ...link, sourceTable: party.sourceTable, partyMapKey: party.mapKey });

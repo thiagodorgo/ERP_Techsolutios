@@ -1,5 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import type { LegacyImportBatch } from "@prisma/client";
+import { LegacyImportBatchRunner, type RunLegacyImportInput } from "../src/modules/legacy-import/import-batch.runner.js";
+import { LegacyImportService } from "../src/modules/legacy-import/legacy-import.service.js";
+import { m08Input } from "./helpers/legacy-m08-input.js";
+import type { LegacyImportLeaseIdentity, LegacyImportRepository } from "../src/modules/legacy-import/legacy-import.types.js";
 
 import type { M01StatusEntry } from "../src/modules/legacy-import/contracts/m01-load-contract.js";
 import { planM01Projection } from "../src/modules/legacy-import/importers/m01-projection.js";
@@ -160,4 +165,87 @@ test("ordem: T-47-PLANO excluído não ganha vínculo nem com processo no mapa, 
   assert.ok(!serialized.includes("V-PER-1"));
   assert.ok(!serialized.includes("V-NAO-EXISTE"));
   assert.ok(destinies.every((destiny) => destiny.kind === "counted"));
+});
+
+const tenantId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+const actor = { tenantId, userId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaab", roles: ["tenant_admin"], permissions: ["legacy_import:run"], explicitPermissions: true } as const;
+const tables = Array.from({ length: 27 }, (_, index) => ({ name: `table_${index}`, keyColumns: ["id"], rows: [] }));
+const runnerInput: RunLegacyImportInput = {
+  tenantId, sourceSystem: "patio_legacy", scope: "archive", sourceSnapshot: "ordem",
+  extractorVersion: "test", transformerVersion: "test", dictionaryVersion: "test",
+  tables, manifest: Object.fromEntries(tables.map(({ name }) => [name, 0])),
+  columns: tables.map(({ name }) => ({ table: name, column: "id", destination: "structure_only" })) as RunLegacyImportInput["columns"],
+  m01Projection: { ...context, branchMap: new Map(), excludedSignals: new Map() },
+};
+
+function orderHarness() {
+  const calls: string[] = [];
+  const lease = { batchId: "same-batch", ownerToken: "same-owner", generation: 1n };
+  const batch = { id: lease.batchId, checkpoint: null, rows_read: 0n, rows_written: 0n, rows_held: 0n, rows_skipped_structure_only: 0n } as LegacyImportBatch;
+  let creations = 0;
+  function observe(name: string, organization: string, input: { importBatchId: string }, actualLease: LegacyImportLeaseIdentity) {
+    assert.equal(organization, tenantId);
+    assert.equal(input.importBatchId, batch.id);
+    assert.strictEqual(actualLease, lease);
+    calls.push(name);
+  }
+  const repository = {
+    async createBatchAndAcquireLease() { creations += 1; return { batch, lease }; },
+    async findBatch() { return batch; },
+    async commitTable() { return { batch }; },
+    async readTenantModules() { return ["patios"]; },
+    async projectM08People(organization: string, input: { importBatchId: string; actor: unknown }, actualLease: LegacyImportLeaseIdentity) {
+      observe("pessoas e acervo", organization, input, actualLease);
+      assert.strictEqual(input.actor, actor);
+    },
+    async projectM01Processes(organization: string, input: { importBatchId: string }, actualLease: LegacyImportLeaseIdentity, onPlan?: (plan: { steps: typeof steps; holds: ReadonlyMap<string, never> }) => void) {
+      observe("processos", organization, input, actualLease);
+      onPlan?.({ steps, holds: new Map<string, never>() });
+      return { total: 0, projected: 0, held: 0, alreadyLoaded: 0, excluded: 0, pendingByReason: {}, excludedByReason: {}, noticesByReason: {} };
+    },
+    async linkM08ProcessRoles(organization: string, input: { importBatchId: string; actor: unknown; plan: { steps: typeof steps } }, actualLease: LegacyImportLeaseIdentity) {
+      observe("vínculos", organization, input, actualLease);
+      assert.strictEqual(input.actor, actor);
+      assert.strictEqual(input.plan.steps, steps);
+      return { linked: 0, countedByReason: {} };
+    },
+    async countOpenBlockingIssues() { return 0; },
+    async finishBatchAndReleaseLease() { return batch; },
+    async failBatchAndReleaseLease() {},
+  } as unknown as LegacyImportRepository;
+  return {
+    service: new LegacyImportService(new LegacyImportBatchRunner(repository, () => context.cutoverDate)),
+    calls, creations: () => creations,
+  };
+}
+
+test("ordem: executor usa o mesmo lote e lease para pessoas, processos e vínculos", async () => {
+  const h = orderHarness();
+  const input = { ...runnerInput, m08People: m08Input() };
+  await h.service.run(actor, input);
+  assert.deepEqual(h.calls, ["pessoas e acervo", "processos", "vínculos"]);
+  assert.equal(h.creations(), 1);
+});
+
+test("ordem: M01 sem insumo M08 é recusado antes da criação", async () => {
+  const h = orderHarness();
+  await assert.rejects(async () => h.service.run(actor, runnerInput), /legacy_m08_required_for_m01/);
+  assert.equal(h.creations(), 0);
+  assert.deepEqual(h.calls, []);
+});
+
+test("ordem: ator e origem do M08 são conferidos antes da criação", async () => {
+  const h = orderHarness();
+  const input = { ...runnerInput, m08People: m08Input() };
+  const foreignActor = { ...actor, tenantId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", roles: ["platform_admin"], permissions: ["platform:legacy-import:run"] } as const;
+  await assert.rejects(async () => h.service.run(foreignActor, input), /legacy_m08_actor_tenant_mismatch/);
+  await assert.rejects(async () => h.service.run(actor, { ...input, sourceSystem: "other" }), /legacy_m08_source_invalid/);
+  assert.equal(h.creations(), 0);
+});
+
+test("ordem: lote sem M01 não usa M08", async () => {
+  const h = orderHarness();
+  await h.service.run(actor, { ...runnerInput, m01Projection: undefined, sourceSystem: "other" });
+  assert.equal(h.creations(), 1);
+  assert.deepEqual(h.calls, []);
 });

@@ -10,6 +10,9 @@ import { isDeepStrictEqual } from "node:util";
 
 import { setTenantRlsContext, withTenantRls, withTenantRlsBudget } from "../../database/rls.js";
 import { readEffectiveReachInTx } from "../core-saas/access-scope/effective-reach.js";
+import { RlsUserAccessScopeRepository } from "../core-saas/repositories/user-access-scope.repository.js";
+import { applyLegacyM08People } from "./importers/m08.import.js";
+import { createPrismaM08PeopleTarget, persistM08ProcessRoles } from "./importers/m08-prisma.target.js";
 import {
   LegacyImportInProgressError,
   LegacyImportLeaseLostError,
@@ -27,6 +30,8 @@ import {
   type LegacyImportRepository,
   type LegacyM02InspectionCounters,
   type LegacyM01ProjectionCounters,
+  type LegacyM01LinkPlan,
+  type ProjectLegacyM08PeopleInput,
   type LegacyM09FoundationCounters,
   type ProjectLegacyBranchesInput,
   type ProjectLegacyDepartmentTeamsInput,
@@ -2068,12 +2073,34 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
       .then((tenant) => tenant?.modules ?? []);
   }
 
+  async projectM08People(tenantId: string, input: ProjectLegacyM08PeopleInput, lease: LegacyImportLeaseIdentity) {
+    const target = await this.m08PeopleTarget(tenantId, input, lease);
+    return applyLegacyM08People({ ...input, actorUserId: input.actor.userId, mode: "primary-pass", target });
+  }
+
+  async linkM08ProcessRoles(
+    tenantId: string, input: ProjectLegacyM08PeopleInput & { readonly plan: LegacyM01LinkPlan }, lease: LegacyImportLeaseIdentity,
+  ) {
+    const target = await this.m08PeopleTarget(tenantId, input, lease);
+    return persistM08ProcessRoles(input, target);
+  }
+
+  private m08PeopleTarget(tenantId: string, input: ProjectLegacyM08PeopleInput, lease: LegacyImportLeaseIdentity) {
+    if (tenantId !== input.actor.tenantId) throw new Error("legacy_m08_actor_tenant_mismatch");
+    if (input.sourceSystem !== "patio_legacy") throw new Error("legacy_m08_source_invalid");
+    return createPrismaM08PeopleTarget(this.client, {
+      actor: input.actor, importBatchId: input.importBatchId, lease,
+      accessScopeReader: new RlsUserAccessScopeRepository(this.client),
+    });
+  }
+
   projectM01Processes(
     tenantId: string,
     input: ProjectLegacyM01ProcessesInput,
     lease: LegacyImportLeaseIdentity,
+    onLinkPlan?: (plan: LegacyM01LinkPlan) => void,
   ): Promise<LegacyM01ProjectionCounters> {
-    return applyLegacyM01Projection(this.client, tenantId, input, lease, this.legacySaleWriter);
+    return applyLegacyM01Projection(this.client, tenantId, input, lease, this.legacySaleWriter, onLinkPlan);
   }
 
   listRecordMapsByNormalizedSource(
