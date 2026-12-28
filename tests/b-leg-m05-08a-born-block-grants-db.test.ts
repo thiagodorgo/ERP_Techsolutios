@@ -1,3 +1,4 @@
+import { withPlatformAdminFixtureLock } from "./helpers/shared-global-roles.js";
 // B-LEG-M05-08a (em-1915 G-1B + EMENDA 2 + R4) — camada -db do born-block: resolvedor REAL de produção
 // (createPersistentAuthorizationResolver) + rota, sob papel efêmero NOSUPERUSER NOBYPASSRLS. O banco é envenenado DE
 // PROPÓSITO (papéis de administrador COM as 4 chaves em role_permissions e grants allow gravados): o born-block precisa
@@ -34,7 +35,9 @@ if (!connectionString) {
       const posture = await admin.$queryRawUnsafe<Array<{ rolsuper: boolean; rolbypassrls: boolean }>>("SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = $1", role.roleName);
       assert.deepEqual(posture, [{ rolsuper: false, rolbypassrls: false }]);
       assert.equal((await role.client.$queryRawUnsafe<Array<{ current_user: string }>>("SELECT current_user"))[0]?.current_user, role.roleName);
-      assert.equal(Number((await admin.$queryRawUnsafe<Array<{ n: bigint }>>("SELECT count(*) AS n FROM roles WHERE key='platform_admin' AND tenant_id IS NULL"))[0]?.n), 0, "platform_admin não é papel global semeado");
+      await withPlatformAdminFixtureLock(admin, async () => {
+        assert.equal(Number((await admin.$queryRawUnsafe<Array<{ n: bigint }>>("SELECT count(*) AS n FROM roles WHERE key='platform_admin' AND tenant_id IS NULL"))[0]?.n), 0, "platform_admin não é papel global semeado");
+      });
 
       const perms = new Map<string, string>();
       for (const key of [...KEYS, ...GATES]) perms.set(key, (await ensurePermission(admin, key)).id);

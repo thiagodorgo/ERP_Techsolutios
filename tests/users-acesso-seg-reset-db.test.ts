@@ -13,7 +13,7 @@ import {
   getBaseUrl,
   type EphemeralRole,
 } from "./helpers/auth-identity-fixture.js";
-import { ensureSharedGlobalRole } from "./helpers/shared-global-roles.js";
+import { dropDisposableGlobalRoles, ensureSharedGlobalRole, withPlatformAdminFixtureLock } from "./helpers/shared-global-roles.js";
 
 // -----------------------------------------------------------------------------------------------
 // B-USERS-ACESSO-SEG · S1 / P-SEG-1 (Emenda 1 + UEM-02/UEM-03/UEM-R2-01) — o reset de senha por
@@ -852,40 +852,48 @@ if (!connectionString) {
       const email = `a8-${platformRole}-${Date.now()}-${Math.random().toString(16).slice(2)}@example.com`;
       const org = await newOrg(h, `a8-${platformRole}`, email, "SenhaAntigaA8!");
       const admin = await adminOf(h, org);
-      const platform = await ensureSharedGlobalRole(h.admin, { key: platformRole, name: `Papel ${platformRole}`, scope: "platform" });
+      await withPlatformAdminFixtureLock(h.admin, async () => {
+        const platform = await ensureSharedGlobalRole(h.admin, { key: platformRole, name: `Papel ${platformRole}`, scope: "platform" });
+        try {
+          await h.admin.userRoleAssignment.create({
+            data: { tenant_id: org.tenantId, user_id: org.userId, role_id: platform.id },
+          });
+          assert.equal((await login(h, org.tenantId, email, org.password)).status, 200);
+          const before = await credentialOf(h, org);
+          const sessionsBefore = await h.admin.authSession.count({
+            where: { tenant_id: org.tenantId, user_id: org.userId, revoked_at: null },
+          });
+          const auditsBefore = await resetAudits(h, org.tenantId);
 
-      await h.admin.userRoleAssignment.create({
-        data: { tenant_id: org.tenantId, user_id: org.userId, role_id: platform.id },
-      });
-      assert.equal((await login(h, org.tenantId, email, org.password)).status, 200);
-      const before = await credentialOf(h, org);
-      const sessionsBefore = await h.admin.authSession.count({
-        where: { tenant_id: org.tenantId, user_id: org.userId, revoked_at: null },
-      });
-      const auditsBefore = await resetAudits(h, org.tenantId);
+          const response = await call(h, `/api/v1/auth/users/${org.userId}/reset-password`, {
+            method: "POST",
+            headers: admin.headers,
+            body: {},
+          });
 
-      const response = await call(h, `/api/v1/auth/users/${org.userId}/reset-password`, {
-        method: "POST",
-        headers: admin.headers,
-        body: {},
+          assert.equal(response.status, 403, platformRole);
+          assert.equal(response.body.error?.reason, "target_not_manageable", platformRole);
+          assert.equal(response.body.error?.message, "This account cannot be managed by an organization administrator.");
+          // Varredura da UEM-03 sobre esta resposta (corpo e cabeçalhos): nem id nem nome de organização, nem o papel.
+          const swept = h.responses[h.responses.length - 1];
+          assert.ok(swept && swept.status === 403, "a resposta da recusa foi capturada para a varredura");
+          for (const value of [org.tenantId, org.name, platform.id, org.userId]) {
+            assert.equal(`${swept.text}\n${swept.headers}`.includes(value), false, `a recusa não carrega ${platformRole}`);
+          }
+          assert.deepEqual(await credentialOf(h, org), before, "hash e marca não mudam");
+          assert.equal(
+            await h.admin.authSession.count({ where: { tenant_id: org.tenantId, user_id: org.userId, revoked_at: null } }),
+            sessionsBefore,
+            "sessões seguem vivas",
+          );
+          assert.equal(await resetAudits(h, org.tenantId), auditsBefore, "sem auditoria de sucesso");
+        } finally {
+          await h.admin.userRoleAssignment.deleteMany({
+            where: { tenant_id: org.tenantId, user_id: org.userId, role_id: platform.id },
+          });
+          if (platform.created) await dropDisposableGlobalRoles(h.admin, [platform.id]);
+        }
       });
-
-      assert.equal(response.status, 403, platformRole);
-      assert.equal(response.body.error?.reason, "target_not_manageable", platformRole);
-      assert.equal(response.body.error?.message, "This account cannot be managed by an organization administrator.");
-      // Varredura da UEM-03 sobre esta resposta (corpo e cabeçalhos): nem id nem nome de organização, nem o papel.
-      const swept = h.responses[h.responses.length - 1];
-      assert.ok(swept && swept.status === 403, "a resposta da recusa foi capturada para a varredura");
-      for (const value of [org.tenantId, org.name, platform.id, org.userId]) {
-        assert.equal(`${swept.text}\n${swept.headers}`.includes(value), false, `a recusa não carrega ${platformRole}`);
-      }
-      assert.deepEqual(await credentialOf(h, org), before, "hash e marca não mudam");
-      assert.equal(
-        await h.admin.authSession.count({ where: { tenant_id: org.tenantId, user_id: org.userId, revoked_at: null } }),
-        sessionsBefore,
-        "sessões seguem vivas",
-      );
-      assert.equal(await resetAudits(h, org.tenantId), auditsBefore, "sem auditoria de sucesso");
     }
   });
 }

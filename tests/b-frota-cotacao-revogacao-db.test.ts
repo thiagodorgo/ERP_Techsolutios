@@ -14,9 +14,9 @@ import { PurchaseQuoteService } from "../src/modules/purchase-quotes/purchase-qu
 import type { PurchaseQuoteActorContext } from "../src/modules/purchase-quotes/purchase-quote.types.js";
 import { createEphemeralRole } from "./helpers/auth-identity-fixture.js";
 
-test("T-SHARE-REVOKE-DB [CA-07] revogação persiste, impede consumo e deixa trilha sem credencial", async (t) => {
+test("T-REVOGACAO-COTACAO-DB [CA-07] revogação persiste, impede consumo e deixa trilha sem credencial", async (t) => {
   const connectionString = process.env.DATABASE_URL;
-  assert.ok(connectionString, "T-SHARE-REVOKE-DB exige DATABASE_URL com as migrações aplicadas");
+  assert.ok(connectionString, "T-REVOGACAO-COTACAO-DB exige DATABASE_URL com as migrações aplicadas");
   const admin = createPrismaClient(connectionString);
   let role: Awaited<ReturnType<typeof createEphemeralRole>> | undefined;
   let tenantId: string | undefined;

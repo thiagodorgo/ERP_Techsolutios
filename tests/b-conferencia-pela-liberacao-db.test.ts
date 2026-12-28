@@ -1,3 +1,4 @@
+import { withPlatformAdminFixtureLock } from "./helpers/shared-global-roles.js";
 // B-CONFERENCIA-PELA-LIBERACAO (entrega 1) — quem libera e recebe confere o veículo do pátio dele, a qualquer hora,
 // com o nome gravado. Prova de banco, papel NOSUPERUSER NOBYPASSRLS, duas organizações e três pátios.
 import "dotenv/config";
@@ -311,7 +312,9 @@ if (!url) {
       return { tenantId: tenantIdActor, userId };
     };
 
-    const roleKeys = await admin.$queryRaw<Array<{ key: string }>>`SELECT key FROM roles WHERE tenant_id IS NULL ORDER BY key`;
+    const roleKeys = await withPlatformAdminFixtureLock(admin, () =>
+      admin.$queryRaw<Array<{ key: string }>>`SELECT key FROM roles WHERE tenant_id IS NULL ORDER BY key`,
+    );
     const byRole: Record<string, Actor> = {};
     for (const row of roleKeys) byRole[row.key] = await actorFor(row.key, tenantId);
 
