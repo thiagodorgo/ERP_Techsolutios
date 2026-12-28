@@ -105,6 +105,7 @@
     "GET /api/v1/letter-cadastros/authority-seals",
     "GET /api/v1/me",
     "GET /api/v1/me/account",
+    "GET /api/v1/me/phone",
     "GET /api/v1/me/photo",
     "GET /api/v1/me/preferences",
     "GET /api/v1/me/security",
