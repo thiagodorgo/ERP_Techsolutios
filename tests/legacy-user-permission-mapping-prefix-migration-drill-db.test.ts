@@ -18,8 +18,8 @@ test("mapeamento de permissões legadas reverte cada prefixo e preserva a linha 
   const body = statements.slice(1, -1);
   assert.deepEqual([statements[0]?.code, statements.at(-1)?.code, body.length], ["BEGIN", "COMMIT", 11]);
 
-  const originalTable = splitStatements(previousSql).find(({ code }) =>
-    code.startsWith('CREATE TABLE "legacy_user_reconciliations"'),
+  const originalTable = splitStatements(previousSql).find(({ text }) =>
+    text.startsWith('CREATE TABLE "legacy_user_reconciliations"'),
   );
   assert.ok(originalTable, "a tabela anterior vem do DDL original");
 
