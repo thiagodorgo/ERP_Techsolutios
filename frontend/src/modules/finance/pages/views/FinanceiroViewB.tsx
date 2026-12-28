@@ -65,11 +65,11 @@ export function FinanceiroViewB(model: FinanceiroViewModel) {
     model.onCloseReconcile?.();
     model.onState({ ...model.state, ...next });
   };
-  const header = <PageHeader kicker="FINANCEIRO · CONTAS" title="Contas e caixa" subtitle="Uma conta por vez: saldo, extrato, baixas e conciliação no mesmo lugar." actions={stampsEntry || model.onExpenses || model.access.createEntry ? <>
+  const header = <><PageHeader kicker="FINANCEIRO · CONTAS" title="Contas e caixa" subtitle="Uma conta por vez: saldo, extrato, baixas e conciliação no mesmo lugar." actions={stampsEntry || model.onExpenses || model.access.createEntry ? <>
           {model.onExpenses ? <button type="button" className="pat-btn" onClick={model.onExpenses}>Despesas</button> : null}
           <YardStampsEntryLink />
           {model.access.createEntry ? <button type="button" className="pat-btn pat-btn--primary" onClick={model.onNewEntry}><Plus size={15} aria-hidden="true" />Lançamento avulso</button> : null}
-        </> : undefined} />;
+        </> : undefined} />{model.shortcuts}</>;
 
   if (model.failed) {
     return (

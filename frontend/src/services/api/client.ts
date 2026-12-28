@@ -234,8 +234,8 @@ async function readErrorEnvelope(response: Response): Promise<{
 export type ApiReadOptions = {
   /** Cancela a leitura em voo (atualização periódica que perdeu a vez ou troca de organização). */
   signal?: AbortSignal;
-  /** A leitura é usada para confirmar a disponibilidade de uma parte da interface. */
-  expectedStatus?: 200;
+  /** Única resposta aceita; qualquer outra vira erro (confirma a disponibilidade de uma parte da tela ou a gravação). */
+  expectedStatus?: number;
   /** A tela trata a recusa dessa leitura localmente. */
   suppressScreenRefusal?: boolean;
 };
@@ -269,9 +269,6 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
   }));
 
   if (!response.ok) throw await buildApiError(response, call, options.signal);
-  if (options.expectedStatus !== undefined && response.status !== options.expectedStatus) {
-    throw new ApiError(response.status, safeMessageFor(response.status));
-  }
 
   if (options.expectedStatus !== undefined && response.status !== options.expectedStatus) throw new ApiError(502, "Resposta inesperada do servidor.", undefined, "unexpected_status");
   if (response.status === 204) return undefined as T;

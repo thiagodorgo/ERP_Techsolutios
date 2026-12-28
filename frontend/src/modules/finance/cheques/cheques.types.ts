@@ -17,6 +17,9 @@ export type Cheque = {
   readonly accountId: string;
   /** Título vinculado (o cheque baixa o título ao compensar); null = sem título. */
   readonly titleId: string | null;
+  readonly yardId?: string | null;
+  /** Ausente em respostas anteriores à consulta de vínculos da baixa agrupada. */
+  readonly settlementBatchId?: string | null;
   readonly direction: ChequeDirection;
   readonly chequeNumber: string;
   readonly bank: string;

@@ -54,6 +54,8 @@ export type FinanceiroEntryMessage = {
 };
 
 export type FinanceiroViewModel = {
+  /** B-J4 — faixa logo abaixo do cabeçalho, igual nas três visões: baixa agrupada e caixa do dia. */
+  readonly shortcuts?: ReactNode;
   /** B-LEG-M12-08bc — filtros de classificação (chips, aviso) e o bloco de classificar dentro do detalhe do título. */
   readonly classificationChips?: readonly FilterChipItem[];
   readonly classificationNotice?: string | null;
@@ -74,6 +76,8 @@ export type FinanceiroViewModel = {
   readonly access: {
     readonly readEntries: boolean;
     readonly readTitles: boolean;
+    readonly readReceivables?: boolean;
+    readonly readPayables?: boolean;
     readonly readAccounts: boolean;
     readonly pay: boolean;
     readonly createEntry: boolean;
@@ -230,6 +234,7 @@ export function FinanceiroViewA(model: FinanceiroViewModel) {
   const toggleRow = (key: string) => setOpenKey((current) => (current === key ? null : key));
 
   const header = (
+    <>
     <PageHeader
       kicker="FINANCEIRO"
       title="Baixas, contas e conciliação"
@@ -253,6 +258,8 @@ export function FinanceiroViewA(model: FinanceiroViewModel) {
         </>
       }
     />
+    {model.shortcuts}
+    </>
   );
 
   if (model.failed) {
@@ -485,7 +492,7 @@ export function FinanceiroViewA(model: FinanceiroViewModel) {
       : hasLocalFilter
         ? `${visible.length} resultados entre ${list.items.length} títulos carregados · ${list.total} títulos no servidor (sem este filtro)`
         : `${visible.length} resultados entre ${list.items.length} títulos carregados · ${list.total} títulos no servidor`;
-    if (!access.readTitles) {
+    if (!(receivable ? (access.readReceivables ?? access.readTitles) : (access.readPayables ?? access.readTitles))) {
       body = (
         <StatePanel
           tone="forbidden"
@@ -829,7 +836,7 @@ export function FinanceiroViewA(model: FinanceiroViewModel) {
       <div className="pat-table">
         <div className="pat-table__topbar">
           <div className="pat-os-tabs" role="tablist" aria-label="Seções do Financeiro">
-            {tabs.map((item) => (
+            {tabs.filter((item) => item.id === "rec" ? (access.readReceivables ?? access.readTitles) : item.id === "pag" ? (access.readPayables ?? access.readTitles) : true).map((item) => (
               <button
                 key={item.id}
                 type="button"
