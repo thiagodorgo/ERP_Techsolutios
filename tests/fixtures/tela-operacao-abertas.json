@@ -321,6 +321,7 @@
     "GET /api/v1/impound-processes/:processId/auction",
     "GET /api/v1/impound-processes/:processId/events",
     "GET /api/v1/impound-processes/:processId/inspection",
+    "GET /api/v1/impound-processes/:processId/inspection/suggestion",
     "GET /api/v1/impound-processes/:processId/release",
     "GET /api/v1/impound-processes/:processId/release/term",
     "GET /api/v1/impound-processes/:processId/verify",
