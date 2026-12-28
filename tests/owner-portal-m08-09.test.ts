@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
-import type { Request } from "express";
+import express, { type Request } from "express";
+import { InMemoryOwnerPortalPartyRepository } from "../src/modules/owner-portal/owner-portal.party.repository.js";
+import { createOwnerPortalRouter } from "../src/modules/owner-portal/owner-portal.routes.js";
 
 import { OwnerPortalController } from "../src/modules/owner-portal/owner-portal.controller.js";
 import { OwnerPortalService } from "../src/modules/owner-portal/owner-portal.service.js";
@@ -18,6 +20,7 @@ import {
   OWNER_ANTI_ABUSE_DEFAULTS,
   TokenBucket,
   solveChallenge,
+  signOwnerSession,
 } from "../src/modules/portal-shared/index.js";
 import { createMemoryImpoundService } from "../src/modules/impound/impound.service.js";
 import { createMemoryChargeService } from "../src/modules/charging/charge.service.js";
@@ -32,7 +35,7 @@ const ownerName = "Pessoa Exemplo";
 const sessionSecret = "test-owner-document-session-secret";
 const negative = { status: 200, body: { data: { found: false, process: null, session: null } } };
 
-async function harness(options: { minLatencyMs?: number; plateCapacity?: number } = {}) {
+async function harness(options: { minLatencyMs?: number; plateCapacity?: number; readCapacity?: number } = {}) {
   const tenantId = randomUUID();
   const actor = { tenantId, userId: randomUUID(), roles: ["manager"], permissions: ["impound:read", "impound:create"] };
   const impound = createMemoryImpoundService();
@@ -45,6 +48,10 @@ async function harness(options: { minLatencyMs?: number; plateCapacity?: number 
     impound,
     parties,
     ownerRoles,
+    payerRepository: new InMemoryOwnerPortalPartyRepository(
+      async (scope, id) => Boolean(await impound.findByIdForPortal(scope, id)),
+      { parties, roles: ownerRoles, appendAudit: (audit) => accessLog.append(audit) },
+    ),
     charge: createMemoryChargeService(),
     yard: createMemoryYardService(),
     jurisdiction: createMemoryJurisdictionService(),
@@ -53,6 +60,7 @@ async function harness(options: { minLatencyMs?: number; plateCapacity?: number 
     antiAbuse: new AntiAbuse({
       ...OWNER_ANTI_ABUSE_DEFAULTS,
       baseDifficulty: 1,
+      readBucket: { capacity: options.readCapacity ?? 20, refillTokens: 1, refillIntervalMs: 60_000 },
       plateBucket: { capacity: options.plateCapacity ?? 20, refillTokens: 1, refillIntervalMs: 60_000 },
     }),
     challengeStore: new InMemoryChallengeStore(),
@@ -131,6 +139,9 @@ async function harness(options: { minLatencyMs?: number; plateCapacity?: number 
     accessLog,
     lookup,
     payload,
+    parties,
+    ownerRoles,
+    tenantId,
     process,
     service,
     ip: request.ip!,
@@ -241,4 +252,158 @@ test("T-06 preserva uso único de desafio e limite por placa", async () => {
     body: { error: { code: "CHALLENGE_FAILED", message: "Verificação de segurança inválida. Recarregue e tente novamente." } },
   });
   assert.equal((await ctx.lookup(await ctx.payload(cpf, "doc-1a23"))).status, 429);
+});
+
+const payerForm = {
+  payerName: "Pessoa Pagadora",
+  payerDocument: "529.982.247-25",
+  phone: "(11) 98888-0000",
+  postalCode: "01234-567",
+  street: "Rua Exemplo",
+  number: "12",
+  neighborhood: "Centro",
+  city: "São Paulo",
+  state: "sp",
+};
+
+async function withPayerRoute(service: OwnerPortalService, run: (post: (
+  body: object,
+  session?: string,
+  action?: "payer" | "release-request",
+) => Promise<Response>) => Promise<void>) {
+  const app = express();
+  app.use(express.json());
+  app.use("/portal/v1/owner", createOwnerPortalRouter(async () => service));
+  const server = app.listen(0, "127.0.0.1");
+  try {
+    await new Promise<void>((resolve, reject) => {
+      server.once("listening", resolve).once("error", reject);
+    });
+    const address = server.address();
+    assert.ok(address && typeof address !== "string");
+    await run((body, session, action = "payer") => fetch(`http://127.0.0.1:${address.port}/portal/v1/owner/${action}`, {
+      method: "POST",
+      headers: { "content-type": "application/json", ...(session ? { authorization: `Bearer ${session}` } : {}) },
+      body: JSON.stringify(body),
+    }));
+  } finally {
+    await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+  }
+}
+
+test("T-07 · POST payer recusa campos de domínio e corpo inválido", async () => {
+  const { service } = await harness();
+  await withPayerRoute(service, async (post) => {
+    for (const field of ["tenantId", "processId", "partyId", "role", "source", "actorId"]) {
+      assert.equal((await post({ ...payerForm, [field]: randomUUID() })).status, 400, field);
+    }
+    assert.equal((await post([payerForm])).status, 400);
+    assert.equal((await post({ ...payerForm, payerDocument: "000.000.000-00" })).status, 400);
+  });
+});
+
+async function payerSession(processId: string) {
+  return signOwnerSession({ processId }, { secret: sessionSecret });
+}
+
+test("T-08 · POST payer usa o processo da sessão e recusa identificador no corpo", async () => {
+  const ctx = await harness();
+  const session = await payerSession(ctx.process.id);
+  const missingSession = await payerSession(randomUUID());
+  await withPayerRoute(ctx.service, async (post) => {
+    assert.equal((await post(payerForm)).status, 401);
+    assert.equal((await post(payerForm, missingSession)).status, 409);
+    assert.equal((await post({ ...payerForm, processId: randomUUID() }, session)).status, 400);
+    assert.equal((await post(payerForm, session)).status, 200);
+  });
+  const roles = await ctx.ownerRoles.findActiveByRole(ctx.tenantId, ctx.process.id, "PAYER");
+  assert.equal(roles.length, 1);
+});
+
+test("T-09 · POST payer devolve apenas received:true", async () => {
+  const ctx = await harness();
+  const session = await payerSession(ctx.process.id);
+  await withPayerRoute(ctx.service, async (post) => {
+    const received = await post(payerForm, session);
+    assert.equal(received.status, 200);
+    assert.deepEqual(await received.json(), { data: { received: true } });
+  });
+});
+
+test("T-10 · pagador novo cria pessoa e snapshot normalizados com fonte portal", async () => {
+  const ctx = await harness();
+  const session = await payerSession(ctx.process.id);
+  await withPayerRoute(ctx.service, async (post) => {
+    assert.equal((await post(payerForm, session)).status, 200);
+  });
+  const [payer, ...extra] = await ctx.ownerRoles.listByProcess(ctx.tenantId, ctx.process.id);
+  assert.equal(extra.length, 0);
+  assert.ok(payer);
+  assert.equal(payer.role, "PAYER");
+  assert.equal(payer.source, "portal");
+  assert.equal(payer.createdBy, undefined);
+  assert.equal(payer.snapshot.displayName, payerForm.payerName);
+  assert.equal(payer.snapshot.documentType, "CPF");
+  assert.equal(payer.snapshot.documentKey, cpf);
+  assert.deepEqual(payer.snapshot.contacts, [{
+    kind: "ADDRESS", source: "portal", phone: "11988880000", postalCode: "01234567",
+    street: "Rua Exemplo", number: "12", neighborhood: "Centro", city: "São Paulo", state: "SP",
+  }]);
+  const party = await ctx.parties.findById(ctx.tenantId, payer.partyId);
+  assert.equal(party?.documentKey, cpf);
+  assert.equal(party?.identityConfidence, "CONFIRMED");
+  assert.equal(party?.contacts.length, 1);
+  assert.equal(party.contacts[0]?.phone, "11988880000");
+});
+
+test("T-11 · pagador que já é proprietário reutiliza a pessoa e preserva OWNER", async () => {
+  const ctx = await harness();
+  const owner = await ctx.addOwner(cpf);
+  const partyBefore = await ctx.parties.findById(ctx.tenantId, owner.partyId);
+  const session = await payerSession(ctx.process.id);
+  await withPayerRoute(ctx.service, async (post) => {
+    assert.equal((await post(payerForm, session)).status, 200);
+  });
+  const [payer] = await ctx.ownerRoles.findActiveByRole(ctx.tenantId, ctx.process.id, "PAYER");
+  assert.equal(payer?.partyId, owner.partyId);
+  assert.equal(payer?.snapshot.contacts[0]?.phone, "11988880000");
+  assert.deepEqual(await ctx.parties.findById(ctx.tenantId, owner.partyId), partyBefore);
+  assert.deepEqual(await ctx.ownerRoles.findActiveByRole(ctx.tenantId, ctx.process.id, "OWNER"), [owner]);
+});
+
+test("T-12 · replay equivalente mantém contagens e alteração não substitui o PAYER", async () => {
+  const ctx = await harness();
+  const session = await payerSession(ctx.process.id);
+  await withPayerRoute(ctx.service, async (post) => {
+    assert.equal((await post(payerForm, session)).status, 200);
+    const roles = await ctx.ownerRoles.findActiveByRole(ctx.tenantId, ctx.process.id, "PAYER");
+    const parties = await ctx.parties.list({ tenantId: ctx.tenantId });
+    assert.equal((await post({ ...payerForm, phone: "11988880000", payerDocument: cpf }, session)).status, 200);
+    const changed = await post({ ...payerForm, number: "13" }, session);
+    assert.equal(changed.status, 409);
+    assert.deepEqual(await changed.json(), {
+      error: { code: "PORTAL_ERROR", message: "Não foi possível processar a solicitação." },
+    });
+    assert.deepEqual(await ctx.ownerRoles.findActiveByRole(ctx.tenantId, ctx.process.id, "PAYER"), roles);
+    assert.deepEqual(await ctx.parties.list({ tenantId: ctx.tenantId }), parties);
+  });
+  const log = ctx.accessLog.readForTests();
+  assert.equal(log.length, 1);
+  assert.equal(log[0]?.action, "PAYER_RECORDED");
+  assert.equal(log[0]?.outcome, "AUTHORIZED");
+  assert.equal(log[0]?.processId, ctx.process.id);
+  assert.equal(log[0]?.queryFingerprint, undefined);
+  assert.equal(log[0]?.sessionId, undefined);
+  assert.doesNotMatch(JSON.stringify(log), /Pessoa Pagadora|52998224725|11988880000|127\.0\.0\.1/);
+});
+
+test("T-06 · POST payer compartilha o balde de sessão e IP com release-request", async () => {
+  const ctx = await harness({ readCapacity: 1 });
+  const session = await payerSession(ctx.process.id);
+  await withPayerRoute(ctx.service, async (post) => {
+    assert.equal((await post({}, session, "release-request")).status, 200);
+    assert.equal((await post(payerForm, session)).status, 429);
+  });
+  assert.deepEqual(await ctx.ownerRoles.findActiveByRole(ctx.tenantId, ctx.process.id, "PAYER"), []);
+  assert.deepEqual(await ctx.parties.list({ tenantId: ctx.tenantId }), []);
 });

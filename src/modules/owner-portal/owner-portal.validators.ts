@@ -1,3 +1,6 @@
+import { isValidCnpj, isValidCpf } from "../parties/party.validators.js";
+import type { OwnerPortalPayer } from "./owner-portal.party.types.js";
+
 // Ω5P PR-16 — validação dos corpos do owner-portal. Erros de FORMATO (400 genérico) NÃO são oráculo de
 // enumeração (independem da existência da placa). Placa e documento do proprietário são obrigatórios.
 
@@ -77,5 +80,58 @@ export function parseLookupRequest(body: RawRecord): LookupRequest {
       "solution",
       64,
     ),
+  };
+}
+
+const PAYER_FIELDS = new Set([
+  "payerName", "payerDocument", "phone", "postalCode", "street", "number",
+  "complement", "neighborhood", "city", "state",
+]);
+
+const BRAZILIAN_STATES = new Set(
+  "AC AL AP AM BA CE DF ES GO MA MT MS MG PA PB PR PE PI RJ RN RS RO RR SC SP SE TO".split(" "),
+);
+
+export function parsePayerRequest(body: unknown): OwnerPortalPayer {
+  const invalid = () => new OwnerPortalBadRequestError("invalid_field", "Dados do pagador inválidos.");
+  if (typeof body !== "object" || body === null || Array.isArray(body)) throw invalid();
+  const fields = body as RawRecord;
+  if (Object.keys(fields).some((field) => !PAYER_FIELDS.has(field))) throw invalid();
+
+  const displayName = requireString(fields.payerName, "payerName", 120).replace(/\s+/g, " ");
+  const document = requireString(fields.payerDocument, "payerDocument", 18);
+  const documentKey = normalizeOwnerDocument(document);
+  const documentType = documentKey.length === 11 ? "CPF" : "CNPJ";
+  if (displayName.length < 3 || !/^[\d./-]+$/.test(document)
+    || !(documentType === "CPF" ? isValidCpf(documentKey) : isValidCnpj(documentKey))) throw invalid();
+
+  const phoneText = requireString(fields.phone, "phone", 24);
+  const postalCodeText = requireString(fields.postalCode, "postalCode", 9);
+  const phone = normalizeOwnerDocument(phoneText);
+  const postalCode = normalizeOwnerDocument(postalCodeText);
+  const state = requireString(fields.state, "state", 2).toUpperCase();
+  if (!/^[\d()+\s-]+$/.test(phoneText) || !/^\d{10,13}$/.test(phone)
+    || !/^\d{5}-?\d{3}$/.test(postalCodeText) || !BRAZILIAN_STATES.has(state)) throw invalid();
+
+  const complement = fields.complement === undefined
+    || (typeof fields.complement === "string" && fields.complement.trim() === "")
+    ? undefined
+    : requireString(fields.complement, "complement", 120);
+  return {
+    displayName,
+    documentType,
+    documentKey,
+    contact: {
+      kind: "ADDRESS",
+      source: "portal",
+      phone,
+      postalCode,
+      street: requireString(fields.street, "street", 160),
+      number: requireString(fields.number, "number", 32),
+      ...(complement ? { complement } : {}),
+      neighborhood: requireString(fields.neighborhood, "neighborhood", 120),
+      city: requireString(fields.city, "city", 120),
+      state,
+    },
   };
 }

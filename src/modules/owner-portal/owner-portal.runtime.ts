@@ -20,6 +20,8 @@ import {
 import { createDefaultYardService } from "../yard/yard.service.js";
 import { PhotoConcurrencyGuard } from "./photo-concurrency-guard.js";
 import { PhotoLruCache } from "./owner-portal.photo-cache.js";
+import { PrismaOwnerPortalPartyRepository } from "./owner-portal.party-prisma.repository.js";
+import { InMemoryOwnerPortalPartyRepository } from "./owner-portal.party.repository.js";
 import { OwnerPortalService, PHOTO_READ_BUCKET_DEFAULT } from "./owner-portal.service.js";
 import {
   InMemoryPortalReleaseRequestRepository,
@@ -62,6 +64,12 @@ export async function createDefaultOwnerPortalService(): Promise<OwnerPortalServ
       env.CORE_SAAS_PERSISTENCE === "prisma" ? createPrismaPartyRepository() : getMemoryPartyRepositoryForTests(),
       env.CORE_SAAS_PERSISTENCE === "prisma" ? createPrismaProcessPartyRoleRepository() : getMemoryProcessPartyRoleRepositoryForTests(),
     ]);
+    const payerRepository = env.CORE_SAAS_PERSISTENCE === "prisma"
+      ? new PrismaOwnerPortalPartyRepository((await import("../../database/prisma.js")).prisma)
+      : new InMemoryOwnerPortalPartyRepository(
+        async (tenantId, processId) => Boolean(await impound.findByIdForPortal(tenantId, processId)),
+        { parties, roles: ownerRoles, appendAudit: (audit) => accessLog.append(audit) },
+      );
     return new OwnerPortalService({
       tenantId: env.PORTAL_TENANT_ID,
       impound,
@@ -70,6 +78,7 @@ export async function createDefaultOwnerPortalService(): Promise<OwnerPortalServ
       charge,
       yard,
       jurisdiction,
+      payerRepository,
       releaseRequests,
       accessLog,
       antiAbuse: new AntiAbuse(OWNER_ANTI_ABUSE_DEFAULTS),
