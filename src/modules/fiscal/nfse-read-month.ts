@@ -11,9 +11,8 @@ const civilFormatter = new Intl.DateTimeFormat("en-CA", {
 });
 
 function civilDate(date: Date): { year: number; month: number; day: number } {
-  const parts = civilFormatter.formatToParts(date);
-  const value = (name: Intl.DateTimeFormatPartTypes) => Number(parts.find((part) => part.type === name)?.value);
-  return { year: value("year"), month: value("month"), day: value("day") };
+  const parts = Object.fromEntries(civilFormatter.formatToParts(date).map(({ type, value }) => [type, Number(value)]));
+  return { year: parts.year!, month: parts.month!, day: parts.day! };
 }
 
 // Rounds half away from zero, including a negative change.
