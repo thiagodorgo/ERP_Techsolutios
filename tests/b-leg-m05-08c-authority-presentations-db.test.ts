@@ -110,6 +110,12 @@ test("M05-08c: apresentações da autoridade no PostgreSQL", { skip: !connection
       (id, tenant_id, process_id, release_id, due_at, notification_id, origin, legacy_source_key, legacy_payload_hash, created_at)
       VALUES (${id}::uuid, ${tenantId}::uuid, ${processId}::uuid, ${releaseId}::uuid, ${dueAt}, ${noticeId}::uuid,
         ${sourceKey ? "LEGACY_IMPORT" : "MANUAL"}, ${sourceKey}, ${hash}, ${due})`;
+    if (sourceKey) {
+      await admin.$executeRaw`INSERT INTO impound_presentation_versions
+        (tenant_id, presentation_id, process_id, version, kind, snapshot, previous_due_at, due_at)
+        VALUES (${tenantId}::uuid, ${id}::uuid, ${processId}::uuid, 1, 'LEGACY_IMPORT',
+          ${JSON.stringify({ dueAt: dueAt.toISOString() })}::jsonb, ${dueAt}, ${dueAt})`;
+    }
     const versionId = randomUUID();
     const snapshot = JSON.stringify({
       ownerName: marker + "-NOME", ownerDocument: marker + "-DOCUMENTO", ownerCnh: marker + "-CNH",

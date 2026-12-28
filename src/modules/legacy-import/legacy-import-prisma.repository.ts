@@ -1482,7 +1482,7 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
       // A14.2: import_batch_id identifica a primeira gravação. O manifesto do lote atual
       // também autoriza o replay exato de uma origem já arquivada.
       const sourceKeys = [...new Set(input.sourceRecords.map(({ sourceKey }) => sourceKey))].sort();
-      const archived: Pick<HistoricalRecord, "source_key" | "integrity_sha256" | "payload">[] = [];
+      const archived: Pick<HistoricalRecord, "id" | "source_key" | "integrity_sha256" | "payload">[] = [];
       // Limita os parâmetros da consulta sem dividir a transação da projeção.
       const pageSize = 10_000;
       for (let offset = 0; offset < sourceKeys.length; offset += pageSize) {
@@ -1494,7 +1494,7 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
             source_key: { in: sourceKeys.slice(offset, offset + pageSize) },
           },
           orderBy: { source_key: "asc" },
-          select: { source_key: true, integrity_sha256: true, payload: true },
+          select: { id: true, source_key: true, integrity_sha256: true, payload: true },
         });
         archived.push(...page);
       }
@@ -1548,39 +1548,9 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
             dueAt: release.repair_deadline!,
           }));
         },
-        persist: async (row) => {
-          const projection: M05PresentationPersistInput = { tenantId, actor, row };
-          const persisted = await persistM05PresentationTx(tx, projection);
-          return persisted;
-        },
-        putMap: async ({ sourceKey, targetId, relationType }) => {
-          await tx.legacyRecordMap.upsert({
-            where: {
-              tenant_id_source_system_source_table_source_key_target_model_target_id: {
-                tenant_id: tenantId,
-                source_system: input.sourceSystem,
-                source_table: LEGACY_M05_PRESENTATION_SOURCE_TABLE,
-                source_key: sourceKey,
-                target_model: LEGACY_M05_PRESENTATION_TARGET_MODEL,
-                target_id: targetId,
-              },
-            },
-            create: {
-              tenant_id: tenantId,
-              source_system: input.sourceSystem,
-              source_table: LEGACY_M05_PRESENTATION_SOURCE_TABLE,
-              source_key: sourceKey,
-              source_key_normalized: normalizeLegacySourceKey(sourceKey),
-              target_model: "ImpoundPresentation",
-              target_id: targetId,
-              relation_type: relationType,
-              import_batch_id: input.importBatchId,
-              created_by: actor,
-              updated_by: actor,
-            },
-            update: {},
-          });
-        },
+        persist: (row) => persistM05PresentationTx(tx, {
+          tenantId, actor, row, sourceSystem: input.sourceSystem, importBatchId: input.importBatchId,
+        }),
         hold: async (issue) => {
           await putM05PresentationIssueTx(tx, {
             tenantId,
@@ -1596,6 +1566,7 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
           importBatchId: input.importBatchId,
           actorUserId: actor,
           records: archived.map((item) => ({
+            id: item.id,
             sourceKey: item.source_key,
             payloadHash: item.integrity_sha256,
             payload: (item.payload ?? {}) as Record<string, unknown>,
@@ -2376,35 +2347,119 @@ async function releaseLeaseOnTx(
 export type M05PresentationPersistInput = {
   readonly tenantId: string;
   readonly actor: string | null;
+  readonly sourceSystem: string;
+  readonly importBatchId: string;
   readonly row: LegacyM05PresentationProjection;
 };
 
 /**
- * Único escritor de ImpoundPresentation no fluxo de importação de veiculos_apresentar (E15): obrigação +
- * procedência LEGACY_IMPORT num só create. Autor/motivo ausentes permanecem ausentes (E14/A14.2); a exceção dos
- * CHECKs vale só para origin='LEGACY_IMPORT' (migração 20261230120100_m05_presentation_import_origin).
+ * Escritor da obrigação, da versão e do mapa de veiculos_apresentar (E15).
+ * O ator do lote identifica a operação de importação, sem assinar os atos históricos.
  */
 async function persistM05PresentationTx(
   tx: Prisma.TransactionClient,
   projection: M05PresentationPersistInput,
 ): Promise<{ presentationId: string }> {
-  const created = await tx.impoundPresentation.create({
+  const { tenantId, actor, row, sourceSystem, importBatchId } = projection;
+  const { id: presentationId } = await tx.impoundPresentation.create({
     data: {
-      tenant_id: projection.tenantId,
-      process_id: projection.row.processId,
-      release_id: projection.row.releaseId,
-      due_at: projection.row.dueAt,
-      presented_at: projection.row.presentedAt,
-      voided_at: projection.row.voidedAt,
-      origin: projection.row.origin,
-      legacy_source_key: projection.row.sourceKey,
-      legacy_payload_hash: projection.row.payloadHash,
-      created_by: projection.actor,
-      updated_by: projection.actor,
+      tenant_id: tenantId,
+      process_id: row.processId,
+      release_id: row.releaseId,
+      due_at: row.dueAt,
+      origin: row.origin,
+      legacy_source_key: row.sourceKey,
+      legacy_payload_hash: row.payloadHash,
+      created_by: actor,
+      updated_by: actor,
     },
     select: { id: true },
   });
-  return { presentationId: created.id };
+  const closure = row.state === "open" ? null : row.state === "presented" ? "PRESENTED" : "VOIDED";
+  const payload = row.payload as Prisma.InputJsonObject;
+  const { id: versionId } = await tx.impoundPresentationVersion.create({
+    data: {
+      tenant_id: tenantId,
+      presentation_id: presentationId,
+      process_id: row.processId,
+      version: 1,
+      kind: row.origin,
+      previous_due_at: row.dueAt,
+      due_at: row.dueAt,
+      snapshot: {
+        historicalRecordId: row.historicalRecordId,
+        sourceSystem,
+        sourceTable: row.sourceTable,
+        legacySourceKey: row.sourceKey,
+        legacyPayloadHash: row.payloadHash,
+        origin: row.origin,
+        originLabel: row.originLabel,
+        state: row.state,
+        closure,
+        presentedAt: row.presentedAt?.toISOString() ?? null,
+        voidedAt: row.voidedAt?.toISOString() ?? null,
+        notified: row.notified,
+        notifiedAt: null,
+        noticeProofId: null,
+        vehiclePlate: payload.ve_veic_placa ?? null,
+        vehicleBrand: payload.ve_veic_marca ?? null,
+        vehicleModel: payload.ve_veic_modelo ?? null,
+        vehicleColor: payload.ve_veic_cor ?? null,
+        vehicleChassis: payload.ve_veic_chassi ?? null,
+        vehicleRenavam: payload.ve_veic_renavan ?? null,
+        ownerName: payload.ve_prop_nome ?? null,
+        ownerDocument: payload.ve_prop_cpfcnpj ?? null,
+        ownerCnh: payload.ve_prop_cnh ?? null,
+        ownerPhone: payload.ve_prop_fone ?? null,
+        ownerPostalCode: payload.ve_prop_cep ?? null,
+        ownerStreet: payload.ve_prop_end ?? null,
+        ownerNumber: payload.ve_prop_end_num ?? null,
+        ownerComplement: payload.ve_prop_end_compl ?? null,
+        ownerNeighborhood: payload.ve_prop_bairro ?? null,
+        ownerCity: payload.ve_prop_cidade ?? null,
+        ownerState: payload.ve_prop_uf ?? null,
+        repair: payload.ve_reparo ?? null,
+        note: payload.ve_obs ?? null,
+        releasedAt: row.historicalDates.releasedAt,
+        dueAt: row.dueAt.toISOString(),
+        historicalDates: row.historicalDates,
+        payload,
+      },
+    },
+    select: { id: true },
+  });
+  if (closure !== null || row.notified) {
+    await tx.impoundPresentation.update({
+      where: { tenant_id_id: { tenant_id: tenantId, id: presentationId } },
+      data: {
+        legacy_closure_version_id: closure === null ? null : versionId,
+        legacy_notice_version_id: row.notified ? versionId : null,
+        presented_at: row.presentedAt,
+        voided_at: row.voidedAt,
+      },
+    });
+  }
+  const mapKey = {
+    tenant_id: tenantId,
+    source_system: sourceSystem,
+    source_table: row.sourceTable,
+    source_key: row.sourceKey,
+    target_model: LEGACY_M05_PRESENTATION_TARGET_MODEL,
+    target_id: presentationId,
+  };
+  await tx.legacyRecordMap.upsert({
+    where: { tenant_id_source_system_source_table_source_key_target_model_target_id: mapKey },
+    create: {
+      ...mapKey,
+      source_key_normalized: normalizeLegacySourceKey(row.sourceKey),
+      relation_type: "1:1",
+      import_batch_id: importBatchId,
+      created_by: actor,
+      updated_by: actor,
+    },
+    update: {},
+  });
+  return { presentationId };
 }
 
 /** Só grava a espera da projeção (E15): chave tenant/lote/tabela/origem/código, idempotente em replay. */
