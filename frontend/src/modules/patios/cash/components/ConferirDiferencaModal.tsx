@@ -30,7 +30,8 @@ export function ConferirDiferencaModal({ row, context, onReviewed, onClose }: {
   const [note, setNote] = useState("");
   const [missing, setMissing] = useState(false);
   async function confirm(): Promise<void> {
-    if (note.trim().length < 3) return setMissing(true);
+    const length = note.trim().length;
+    if (length < 3 || length > 500) return setMissing(true);
     if (!(await run(() => reviewCashSession(context, row.id, note.trim())))) return;
     onReviewed();
     onClose();

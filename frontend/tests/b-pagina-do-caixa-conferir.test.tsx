@@ -141,3 +141,27 @@ test("F4 · CA-11: a ação só existe com as permissões da rota e na linha ele
     await page.unmount();
   }
 });
+
+test("F4 · a janela impede notas inválidas e aceita os dois limites", async () => {
+  const page = await mountPage({ permissions: REVIEWER, url: "/patios/caixa?aba=anteriores", routes: {
+    [HISTORY]: () => historyOf([close]),
+    [REVIEW]: () => refusal(422, "cash_session_review_note_invalid"),
+  } });
+  try {
+    await press(rows(page.container)[0], "abrir fechamento");
+    await press(button(page.container, /^Marcar como conferida$/), "abrir a janela");
+    for (const note of [" ab ", "x".repeat(501)]) {
+      await type(dialog(page.container)!, "motivo", note);
+      await send(dialog(page.container)!);
+      assert.equal(callsTo(REVIEW).length, 0);
+      assert.match(plain(dialog(page.container)!), /3 a 500/);
+    }
+    for (const size of [3, 500]) {
+      await type(dialog(page.container)!, "motivo", "x".repeat(size));
+      await send(dialog(page.container)!);
+    }
+    assert.equal(callsTo(REVIEW).length, 2);
+  } finally {
+    await page.unmount();
+  }
+});
