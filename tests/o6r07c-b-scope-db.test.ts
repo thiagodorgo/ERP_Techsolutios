@@ -1,11 +1,16 @@
 import "dotenv/config";
 
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import path from "node:path";
-import test, { after } from "node:test";
+import test, { after, before } from "node:test";
 import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
+
+import type { PrismaClient } from "@prisma/client";
 
 import { createEphemeralRole } from "./helpers/auth-identity-fixture.js";
 import { garantirPatioDaOs } from "./helpers/work-order-yard.js";
@@ -32,6 +37,8 @@ import { garantirPatioDaOs } from "./helpers/work-order-yard.js";
 
 const connectionString = process.env.DATABASE_URL;
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const root = path.resolve(__dirname, "..");
+const indiceDespachoAtivo = "field_dispatches_one_active_per_work_order";
 const MIGRACAO = path.join(
   __dirname,
   "..",
@@ -61,13 +68,46 @@ if (!connectionString) {
     skip: "Defina DATABASE_URL, suba o PostgreSQL e rode as migrações para executar este teste.",
   });
 } else {
-  const connection = connectionString;
+  let connection: string;
+  let admin: PrismaClient | undefined;
+  let bancoCriado = false;
+  const banco = `o6r07cb_${randomUUID().replaceAll("-", "")}`;
   process.env.LOG_LEVEL = "silent";
   process.env.CORE_SAAS_PERSISTENCE = "prisma";
 
+  // P6 precisa reviver o estado anterior ao índice. Use a mesma base própria
+  // para a composição Prisma e para a fixture, sem DDL na base compartilhada.
+  before(async () => {
+    const { createPrismaClient } = await import("../src/database/pg-connection.js");
+    admin = createPrismaClient(connectionString);
+    await admin.$executeRawUnsafe(`CREATE DATABASE "${banco}" TEMPLATE template0`);
+    bancoCriado = true;
+    const url = new URL(connectionString);
+    url.pathname = `/${banco}`;
+    connection = url.toString();
+    const prismaCli = createRequire(path.join(root, "package.json")).resolve("prisma/build/index.js");
+    await promisify(execFile)(process.execPath, [prismaCli, "migrate", "deploy"], {
+      cwd: root,
+      env: { ...process.env, DATABASE_URL: connection },
+      timeout: 600_000,
+    });
+    process.env.DATABASE_URL = connection;
+  });
+
   after(async () => {
-    const { prisma } = await import("../src/database/prisma.js");
-    await prisma.$disconnect();
+    try {
+      if (process.env.DATABASE_URL === connection) {
+        const { prisma } = await import("../src/database/prisma.js");
+        await prisma.$disconnect();
+      }
+    } finally {
+      try {
+        if (bancoCriado) await admin!.$executeRawUnsafe(`DROP DATABASE "${banco}" WITH (FORCE)`);
+      } finally {
+        process.env.DATABASE_URL = connectionString;
+        await admin?.$disconnect();
+      }
+    }
   });
 
   test("[modo] a composição de produção está em prisma", async () => {
@@ -276,7 +316,7 @@ if (!connectionString) {
   });
 
   test("[backfill P6] conta antes, preenche só a OS sem atribuição pelo despacho ativo mais recente, não toca divergentes, é idempotente", async () => {
-    await comCenario(connection, async (c) => {
+    await comCenarioBackfill(connection, async (c) => {
       const fx = await c.fixtureBackfill();
       const avisos = await c.rodarBackfillComoAdmin([c.tenantId]);
       assert.deepEqual(
@@ -315,7 +355,7 @@ if (!connectionString) {
   });
 
   test("[backfill P6 · FORCE RLS] o mesmo corpo, sob papel NOSUPERUSER sem BYPASSRLS, preenche (o GUC é setado por organização)", async () => {
-    await comCenario(connection, async (c) => {
+    await comCenarioBackfill(connection, async (c) => {
       const fx = await c.fixtureBackfill();
       const papel = await createEphemeralRole(c.client as never, connection);
       try {
@@ -521,6 +561,22 @@ async function montarCenario(connection: string) {
 }
 
 type Cenario = Awaited<ReturnType<typeof montarCenario>>;
+
+async function comCenarioBackfill(connection: string, callback: (c: Cenario) => Promise<void>): Promise<void> {
+  const { prisma } = await import("../src/database/prisma.js");
+  const [indice] = await prisma.$queryRaw<Array<{ indexdef: string }>>`
+    SELECT indexdef FROM pg_indexes
+     WHERE schemaname = 'public' AND tablename = 'field_dispatches' AND indexname = ${indiceDespachoAtivo}
+  `;
+  assert.ok(indice, `índice ausente antes da fixture: ${indiceDespachoAtivo}`);
+  await prisma.$executeRawUnsafe(`DROP INDEX "public"."${indiceDespachoAtivo}"`);
+  try {
+    await comCenario(connection, callback);
+  } finally {
+    // O teardown já removeu os despachos históricos antes de restaurar o índice.
+    await prisma.$executeRawUnsafe(indice.indexdef);
+  }
+}
 
 async function comCenario(connection: string, callback: (c: Cenario) => Promise<void>): Promise<void> {
   const c = await montarCenario(connection);
