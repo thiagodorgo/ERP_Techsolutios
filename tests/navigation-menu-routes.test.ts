@@ -145,6 +145,7 @@ test("GET /api/v1/navigation/menu devolve IDs de tela efetivos, inclusive os de 
       assert.equal(metadata.scope, "tenant");
       assert.deepEqual(metadata.groups, ["tenant"]);
       assert.ok(metadata.governedPaths.includes("/administrator/checklists"));
+      assert.deepEqual(metadata.enabledModules, seed.tenantA.modules);
       assert.ok(Number.isFinite(Date.parse(metadata.generatedAt)));
     }
     assert.deepEqual(denied.metadata.governedPaths, allowed.metadata.governedPaths);
