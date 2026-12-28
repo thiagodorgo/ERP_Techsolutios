@@ -210,3 +210,13 @@ test("07b estornar a única linha da última página volta para a última que ex
   assert.doesNotMatch(plain(container), /Nenhum recebimento/);
   await unmount();
 });
+
+test("07b pago mais abatimento acima do nominal: o servidor manda a conta crua e a tela mostra zero, nunca negativo", async () => {
+  // Regra atual: valor − pago − abatimento é do servidor (aqui, 1.000 − 1.000 − 50 = −5000 centavos); o piso zero é da leitura na tela.
+  const one = title({ status: "partially_paid", amount: 1000, paidAmount: 1000, abatementAmount: 50, openBalanceCents: -5000 });
+  const { container, unmount } = await mount(FinanceiroPage, { url: "/finance?aba=rec", respond: (call) => (call.path === "/financial-titles" ? json(200, { items: [one], pagination: { limit: 100, offset: 0, total: 1 } }) : null) });
+  await press(rows(container).find((el) => plain(el).includes("Cliente Alfa")));
+  assert.match(plain(details(container)[0]), /Saldo em abertoR\$ 0,00/);
+  assert.doesNotMatch(plain(details(container)[0]), /-\s?R\$|R\$\s?-/);
+  await unmount();
+});

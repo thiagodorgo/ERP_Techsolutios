@@ -93,5 +93,7 @@ test("a lista traz o saldo em aberto da linha, em centavos exatos", () => {
   assert.equal(balance({ amount: 500, paidAmount: 100, abatementAmount: 50 }), 35000);
   assert.equal(balance({ amount: 0.3, paidAmount: 0.1, abatementAmount: 0 }), 20);
   assert.equal(balance({ amount: 150, paidAmount: 150, abatementAmount: 0 }), 0);
+  // Pago mais abatimento acima do nominal: a linha sai crua, igual à soma do recorte (`balanceCents`); o piso zero é da tela.
+  assert.equal(balance({ amount: 500, paidAmount: 500, abatementAmount: 50 }), -5000);
   assert.equal(toFinancialTitleDto(title({ amount: 500, paidAmount: 100, abatementAmount: 50 })).openBalanceCents, 35000, "o detalhe manda o mesmo saldo");
 });
