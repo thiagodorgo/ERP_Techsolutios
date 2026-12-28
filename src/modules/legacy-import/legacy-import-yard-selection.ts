@@ -79,7 +79,7 @@ function indexYards(
   return yards;
 }
 
-function positiveLegacyId(value: unknown): string | null {
+export function positiveLegacyId(value: unknown): string | null {
   if (typeof value === "number" && !Number.isSafeInteger(value)) return null;
   if (typeof value !== "number" && typeof value !== "bigint" && typeof value !== "string") return null;
   const key = normalizeLegacySourceKey(String(value));
