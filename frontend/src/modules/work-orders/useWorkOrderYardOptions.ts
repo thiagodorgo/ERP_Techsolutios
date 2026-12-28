@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { ApiError } from "../../services/api/client";
-import { countYardPendingWorkOrders, listWorkOrderYardOptions } from "./work-orders.service";
-import type { WorkOrdersApiContext, WorkOrderYardOption } from "./work-orders.types";
+import { countYardPendingWorkOrders, getWorkOrderBillingPending, listWorkOrderYardOptions } from "./work-orders.service";
+import type { WorkOrderBillingPending, WorkOrdersApiContext, WorkOrderYardOption } from "./work-orders.types";
 
 // Pátios que a pessoa pode pôr numa OS nova, e a escolha dela. O contexto vem por parâmetro (os diálogos são montados
 // sem provedor de sessão). Leitura e escolha guardam a organização a que pertencem: trocar de organização com a tela
@@ -65,25 +65,35 @@ export function useWorkOrderYardOptions(context: WorkOrdersApiContext, preferred
   return { status, yards, yardId, canSubmit: status === "ready" && yards.length > 0, select, reload };
 }
 
-export type YardPendingCount =
+export type PendingRead<T> =
   | { readonly status: "loading" | "hidden" | "error" }
-  | { readonly status: "ready"; readonly total: number };
+  | { readonly status: "ready"; readonly total: T };
+export type YardPendingCount = PendingRead<number>;
 
 /**
  * As OS sem pátio, para quem vê a empresa inteira. `hidden` = o servidor recusou (ou não há o que perguntar): é o mesmo
  * predicado dele. A leitura pertence a uma organização; trocar de organização descarta a anterior.
  */
 export function useYardPendingCount(context: WorkOrdersApiContext, enabled: boolean, revision: unknown = null): YardPendingCount {
+  return usePendingRead(countYardPendingWorkOrders, context, enabled, revision);
+}
+
+/** As OS concluídas sem faturar (contagem e soma do servidor), para quem lê o financeiro da OS. */
+export function useBillingPending(context: WorkOrdersApiContext, enabled: boolean, revision: unknown = null): PendingRead<WorkOrderBillingPending> {
+  return usePendingRead(getWorkOrderBillingPending, context, enabled, revision);
+}
+
+function usePendingRead<T>(read: (context: WorkOrdersApiContext) => Promise<T | null>, context: WorkOrdersApiContext, enabled: boolean, revision: unknown): PendingRead<T> {
   const organization = `${context.tenantId ?? ""}|${context.branchId ?? ""}`;
   const ready = enabled && Boolean(context.tenantId);
-  const [loaded, setLoaded] = useState<{ readonly organization: string; readonly count: YardPendingCount } | null>(null);
+  const [loaded, setLoaded] = useState<{ readonly organization: string; readonly count: PendingRead<T> } | null>(null);
   const contextRef = useRef(context);
   contextRef.current = context;
 
   useEffect(() => {
     if (!ready) return;
     let active = true;
-    countYardPendingWorkOrders(contextRef.current).then(
+    read(contextRef.current).then(
       (total) => {
         if (active) setLoaded({ organization, count: total === null ? { status: "hidden" } : { status: "ready", total } });
       },
@@ -94,7 +104,7 @@ export function useYardPendingCount(context: WorkOrdersApiContext, enabled: bool
     return () => {
       active = false;
     };
-  }, [ready, organization, revision]);
+  }, [read, ready, organization, revision]);
 
   if (!ready) return { status: "hidden" };
   return loaded?.organization === organization ? loaded.count : { status: "loading" };

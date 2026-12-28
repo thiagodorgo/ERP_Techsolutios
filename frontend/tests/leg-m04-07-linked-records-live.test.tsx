@@ -137,6 +137,45 @@ test("07e do profissional se chega ao extrato dele, só com as permissões da ro
 const order = (over: Record<string, unknown> = {}) => ({ id: ID, code: "OS-000901", title: "Remoção", customerName: "Pessoa Um", status: "completed", priority: "high", serviceCity: "São Paulo", serviceState: "SP", scheduledFor: null, completedAt: "2026-12-20T12:00:00.000Z", createdAt: "2026-12-01T12:00:00.000Z", updatedAt: "2026-12-20T12:00:00.000Z", ...over });
 const charge = (n: number, invoiced: boolean, totalAmount = 50) => ({ id: uuid(n), workOrderId: ID, tariffId: null, priceTableId: null, description: "Guincho", quantity: 1, unitAmount: totalAmount, totalAmount, currency: "BRL", source: "manual", notes: null, invoiced, invoicedAt: invoiced ? "2026-12-21T12:00:00.000Z" : null, titleId: null, createdAt: "2026-12-20T12:00:00.000Z", updatedAt: "2026-12-20T12:00:00.000Z" });
 
+test("07e o bloco Concluídas sem faturar mostra a contagem e o valor do servidor e filtra a lista nele", async () => {
+  const permissions = ["work_orders:read", "work_order_financials:read"];
+  const totals = { count: 7, byCurrency: [{ currency: "BRL", amount: 1234.5 }] };
+  let pending: (call: Call) => Response = () => json(200, { items: [order({ code: "OS-SEMFAT" })], pagination: { limit: 20, offset: 0, total: 7 }, billingTotals: totals });
+  const respond = (call: Call) => (call.path !== "/work-orders" ? null : call.query.get("billing_status") ? pending(call) : list([order({ code: "OS-TODAS" })]));
+  const asked = () => calls.filter((call) => call.path === "/work-orders" && call.query.get("billing_status") === "not_invoiced");
+  const block = (container: Parameters<typeof plain>[0]) => button(container, /^Concluídas sem faturar/);
+  for (const appearance of ["A", "B", "C"] as const) {
+    const { container, unmount } = await mount(WorkOrdersPage, { url: "/work-orders", permissions, appearance, screen: "ordens-de-servico", modules: ["work_orders"], respond });
+    assert.match(plain(block(container)!), /7.*R\$ 1\.234,50 a faturar/, `aparência ${appearance}`);
+    assert.match(plain(container), /OS-TODAS/);
+    await press(block(container));
+    assert.equal(block(container)?.getAttribute("aria-pressed"), "true");
+    assert.ok(asked().some((call) => call.query.get("limit") === null), "a lista é relida no recorte do servidor");
+    assert.match(plain(container), /OS-SEMFAT/);
+    assert.doesNotMatch(plain(container), /OS-TODAS/);
+    await press(block(container));
+    assert.match(plain(container), /OS-TODAS/);
+    await unmount();
+  }
+
+  // Servidor que ignorou o recorte: nunca se mostra a lista inteira como "sem faturar", nem zero.
+  pending = () => list([order({ code: "OS-TODAS" })]);
+  const ignored = await mount(WorkOrdersPage, { url: "/work-orders?alvo=sem-faturar", permissions, respond });
+  assert.doesNotMatch(plain(ignored.container), /OS-TODAS/);
+  assert.match(plain(ignored.container), /A resposta não trouxe a lista de ordens de serviço/);
+  await ignored.unmount();
+  const uncounted = await mount(WorkOrdersPage, { url: "/work-orders", permissions, respond });
+  assert.match(plain(block(uncounted.container)!), /—.*não foi possível contar/);
+  await uncounted.unmount();
+
+  // Quem não lê o financeiro da OS não pede o recorte, nem pelo endereço.
+  const blind = await mount(WorkOrdersPage, { url: "/work-orders?alvo=sem-faturar", permissions: ["work_orders:read"], respond });
+  assert.equal(asked().length, 0);
+  assert.equal(block(blind.container), undefined);
+  assert.match(plain(blind.container), /OS-TODAS/);
+  await blind.unmount();
+});
+
 test("07e OS concluída sem faturar abre o destino financeiro", async () => {
   const permissions = ["work_orders:read", "work_order_financials:read"];
   const respond = (items: unknown[] | null, status = "completed") => (call: Call) => {

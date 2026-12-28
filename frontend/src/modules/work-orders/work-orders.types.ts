@@ -214,6 +214,8 @@ export type WorkOrdersFilters = {
   readonly to: string;
   /** Só as OS sem pátio gravado (o servidor recusa a quem não vê a empresa inteira). */
   readonly yard?: "none";
+  /** Concluídas sem título a receber: o servidor decide e devolve a soma do recorte inteiro. */
+  readonly billingStatus?: "not_invoiced";
 };
 
 export type WorkOrdersApiContext = {
@@ -334,3 +336,9 @@ export const WORK_ORDER_STATUSES: readonly WorkOrderStatus[] = [
 ];
 
 export const WORK_ORDER_PRIORITIES: readonly WorkOrderPriority[] = ["low", "medium", "high", "urgent"];
+
+/** Quantas OS concluídas estão sem faturar e quanto falta faturar nelas, por moeda. Contas do servidor. */
+export type WorkOrderBillingPending = {
+  readonly count: number;
+  readonly byCurrency: readonly { readonly currency: string; readonly amount: number }[];
+};

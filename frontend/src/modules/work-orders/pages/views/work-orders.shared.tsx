@@ -1,4 +1,4 @@
-import { AlertTriangle, ArrowRight, Ban, Check, CheckCircle2, Clock, MapPinOff, Search, Send, UserRound, Wrench, X } from "lucide-react";
+import { AlertTriangle, ArrowRight, Ban, Check, CheckCircle2, Clock, MapPinOff, ReceiptText, Search, Send, UserRound, Wrench, X } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
 import { DenseExpandableRow } from "../../../../components/dense-list";
@@ -17,7 +17,7 @@ import {
 } from "../../work-orders-row.logic";
 import { workOrderYardLabel } from "../../work-orders.adapter";
 import { listStatusKind, type WorkOrdersListStatus } from "../../work-orders.state";
-import type { WorkOrderFinancialCancellationDecision, WorkOrderListItem, WorkOrderPriority, WorkOrderStatus } from "../../work-orders.types";
+import type { WorkOrderBillingPending, WorkOrderFinancialCancellationDecision, WorkOrderListItem, WorkOrderPriority, WorkOrderStatus } from "../../work-orders.types";
 import type { WorkOrdersListState, WorkOrdersTabKey, WorkOrdersViewModel } from "./work-orders.view-model";
 
 // B-APAR-OS — o que as três aparências de Ordens de Serviço dividem (referência aprovada
@@ -152,6 +152,8 @@ const FIXED_TARGETS: Readonly<Record<string, TargetDef>> = {
   concluidas: { label: "Concluídas", match: (o) => o.status === "completed" },
   "sla-vencido": { label: "SLA vencido", match: (o, now) => slaInfo(o, now).risk === "vencido" },
   "sem-patio": { label: "OS antigas sem pátio", match: (o) => Boolean(o.yardPending) },
+  // O recorte é do servidor (a página só o pede para quem lê o financeiro da OS); aqui fica a situação que ele garante.
+  "sem-faturar": { label: "Concluídas sem faturar", match: (o) => o.status === "completed" },
   "sem-tecnico": { label: "Sem técnico", match: (o) => !isFinalStatus(o.status) && !o.assignedOperatorId },
   "sem-cliente": { label: "Sem cliente vinculado", match: (o) => !isFinalStatus(o.status) && !o.customerName },
   fila: { label: "Na fila (não finalizadas)", match: (o) => !isFinalStatus(o.status) },
@@ -937,18 +939,35 @@ export function LifecycleSteps({ order }: { readonly order: WorkOrderListItem })
 /** O bloco clicável das OS antigas sem pátio (só quem vê a empresa inteira o recebe; com zero ele não aparece). Falha da contagem mostra "—", nunca zero. */
 export function YardPendingBlock({ total, pressed, onToggle }: { readonly total: number | null; readonly pressed: boolean; readonly onToggle: () => void }) {
   return (
-    <div className="pat-kpi-row pat-kpi-row--4">
-      <KpiStatCard
-        icon={MapPinOff}
-        iconColor="var(--ps-aviso)"
-        iconBg="var(--ps-aviso-fundo)"
-        value={total ?? "—"}
-        label="OS antigas sem pátio"
-        hint={total === null ? "não foi possível contar" : "Anteriores ao pátio obrigatório"}
-        onClick={onToggle}
-        pressed={pressed}
-        ariaLabel={`OS antigas sem pátio: ${total ?? "não foi possível contar"} — filtrar a lista`}
-      />
-    </div>
+    <KpiStatCard
+      icon={MapPinOff}
+      iconColor="var(--ps-aviso)"
+      iconBg="var(--ps-aviso-fundo)"
+      value={total ?? "—"}
+      label="OS antigas sem pátio"
+      hint={total === null ? "não foi possível contar" : "Anteriores ao pátio obrigatório"}
+      onClick={onToggle}
+      pressed={pressed}
+      ariaLabel={`OS antigas sem pátio: ${total ?? "não foi possível contar"} — filtrar a lista`}
+    />
+  );
+}
+
+/** O bloco clicável das OS concluídas sem faturar (só quem lê o financeiro da OS o recebe). O valor é o do servidor, por moeda; falha mostra "—", nunca zero. */
+export function BillingPendingBlock({ pending, pressed, onToggle }: { readonly pending: WorkOrderBillingPending | null; readonly pressed: boolean; readonly onToggle: () => void }) {
+  const amounts = pending?.byCurrency.map((item) => item.amount.toLocaleString("pt-BR", { style: "currency", currency: item.currency })).join(" + ");
+  const hint = !pending ? "não foi possível contar" : amounts ? `${amounts} a faturar` : "Sem valor lançado nelas";
+  return (
+    <KpiStatCard
+      icon={ReceiptText}
+      iconColor="var(--ps-aviso)"
+      iconBg="var(--ps-aviso-fundo)"
+      value={pending?.count ?? "—"}
+      label="Concluídas sem faturar"
+      hint={hint}
+      onClick={onToggle}
+      pressed={pressed}
+      ariaLabel={`Concluídas sem faturar: ${pending ? `${pending.count}, ${hint}` : hint} — filtrar a lista`}
+    />
   );
 }
