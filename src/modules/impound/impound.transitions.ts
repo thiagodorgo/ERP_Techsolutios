@@ -295,7 +295,11 @@ function guardReception(process: ImpoundProcess, input: TransitionInputs): void 
       "Confirme a conferência de documentos antes de receber o veículo.",
     );
   }
-  if (input.receptionDeliveredBy !== undefined && input.receptionDeliveredBy === input.receptionActorId) {
+  assertDistinctReceptionActor(input.receptionDeliveredBy, input.receptionActorId);
+}
+
+export function assertDistinctReceptionActor(deliveredBy: string | undefined, actorId: string | undefined): void {
+  if (deliveredBy !== undefined && deliveredBy === actorId) {
     throw new ImpoundError(
       409,
       "IMPOUND_GUARD_FAILED",

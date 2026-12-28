@@ -20,6 +20,7 @@ import { normalizeChassisKey, normalizePlateKey, normalizeRenavamKey } from "../
 import type { ProcessCharge } from "../charging/charge.types.js";
 import { canAccessRequiredYard, type EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
 import { resolveCheckinReference } from "../work-orders/work-order.checkin.js";
+import type { WorkOrder } from "../work-orders/work-order.types.js";
 import type { YardRepository } from "../yard/yard.repository.js";
 import { tariffMatchesService } from "../tariffs/tariff.repository.js";
 import type { EntryCorrectionScope } from "./impound-entry-correction.js";
@@ -138,7 +139,7 @@ import type {
   VacateSpotAtomicInput,
 } from "./impound.types.js";
 import { assertJudicialExitOrigin, assertOtherDestinationExitOrigin, DUPLICATE_OPEN_WINDOW_MS, IMPOUND_EXIT_DESTINATION_LABELS, IMPOUND_STATUSES, ImpoundError, OPEN_PROCESS_STATUSES, OTHER_DESTINATION_EXIT_ORIGINS, REENTRY_ORIGIN_STATUSES } from "./impound.types.js";
-import { assertHoldableOrigin, IMPOUND_TRANSITIONS } from "./impound.transitions.js";
+import { assertDistinctReceptionActor, assertHoldableOrigin, IMPOUND_TRANSITIONS } from "./impound.transitions.js";
 
 // ── B-LEG-M02-10b — regras puras da correção da vistoria (compartilhadas pelos dois repositórios) ──────────
 export function inspectionAlreadyCompletedError(): ImpoundError {
@@ -560,6 +561,11 @@ export function receptionPendingReason(process: ImpoundProcess | undefined, inpu
     throw new ImpoundError(409, "IMPOUND_CONFLICT", "reception_required", "O processo deve estar em recepção.");
   }
   return assertNonEmptyString(input.reason, "reason", 500);
+}
+
+function memoryDelivery(order: WorkOrder | undefined): ImpoundProcessDelivery | undefined {
+  if (order?.status !== "completed") return undefined;
+  return { deliveredAt: order.completedAt, deliveredBy: order.completedBy };
 }
 
 export interface ImpoundRepository {
@@ -1150,9 +1156,7 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
   private async deliveryOf(process: ImpoundProcess): Promise<ImpoundProcessDelivery | undefined> {
     if (!process.serviceOrderId) return undefined;
     const { getMemoryWorkOrderRepositoryForTests } = await import("../work-orders/work-order.service.js");
-    const order = getMemoryWorkOrderRepositoryForTests().liveWorkOrder(process.tenantId, process.serviceOrderId);
-    if (order?.status !== "completed") return undefined;
-    return { deliveredAt: order.completedAt, deliveredBy: order.completedBy };
+    return memoryDelivery(getMemoryWorkOrderRepositoryForTests().liveWorkOrder(process.tenantId, process.serviceOrderId));
   }
 
   // B-LEG-M08-03b — predicado de lacuna de pessoa, espelho do buildWhere (Prisma).
@@ -1241,9 +1245,15 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
   }
 
   async recordReceptionPending(input: RecordReceptionPendingInput): Promise<void> {
+    const { getMemoryWorkOrderRepositoryForTests } = await import("../work-orders/work-order.service.js");
     const candidate = this.processes.get(input.processId);
     const process = candidate?.tenantId === input.tenantId ? candidate : undefined;
     const reason = receptionPendingReason(process, input);
+    if (process?.serviceOrderId) {
+      const order = getMemoryWorkOrderRepositoryForTests().liveWorkOrder(input.tenantId, process.serviceOrderId);
+      const delivery = memoryDelivery(order);
+      assertDistinctReceptionActor(delivery?.deliveredBy, input.actorId);
+    }
     const key = `${input.tenantId}:${input.processId}`;
     const records = this.receptionPendingByProcess.get(key) ?? [];
     records.push({ reason, actorId: input.actorId, recordedAt: new Date() });
