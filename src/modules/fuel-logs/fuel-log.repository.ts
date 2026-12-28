@@ -1,9 +1,15 @@
 import { randomUUID } from "node:crypto";
+import { Prisma } from "@prisma/client";
 
+import { deriveCompetencia } from "../../config/business-time.js";
 import { sortChronologically } from "./fuel-log.efficiency.js";
 import type {
   CreateFuelLogInput,
   FuelLog,
+  FuelLogFilters,
+  FuelLogSummary,
+  FuelLogTotals,
+  FuelPaymentMode,
   ListFuelLogsInput,
   ListFuelLogsResult,
   UpdateFuelLogInput,
@@ -12,6 +18,7 @@ import type {
 export interface FuelLogRepository {
   create(input: CreateFuelLogInput): Promise<FuelLog>;
   list(input: ListFuelLogsInput): Promise<ListFuelLogsResult>;
+  summarize(input: FuelLogFilters): Promise<FuelLogSummary>;
   findById(tenantId: string, fuelLogId: string): Promise<FuelLog | undefined>;
   findByIdForUpdate(tenantId: string, fuelLogId: string): Promise<FuelLog | undefined>;
   update(input: UpdateFuelLogInput): Promise<FuelLog | undefined>;
@@ -43,14 +50,10 @@ export class InMemoryFuelLogRepository implements FuelLogRepository {
   }
 
   async list(input: ListFuelLogsInput): Promise<ListFuelLogsResult> {
-    const filtered = this.sortedFuelLogs()
-      .filter((fuelLog) => fuelLog.tenantId === input.tenantId)
-      .filter((fuelLog) => input.clientActionId === undefined || fuelLog.clientActionId === input.clientActionId)
-      .filter((fuelLog) => input.vehicleId === undefined || fuelLog.vehicleId === input.vehicleId)
-      .filter((fuelLog) => input.isActive === undefined || fuelLog.isActive === input.isActive)
-      .filter((fuelLog) => input.from === undefined || fuelLog.fueledAt.getTime() >= input.from.getTime())
-      .filter((fuelLog) => input.to === undefined || fuelLog.fueledAt.getTime() <= input.to.getTime())
-      .filter((fuelLog) => matchesSearch(fuelLog, input.search));
+    const filtered = this.filteredFuelLogs(input).sort((left, right) => {
+      const byFueledAt = right.fueledAt.getTime() - left.fueledAt.getTime();
+      return byFueledAt || right.createdAt.getTime() - left.createdAt.getTime();
+    });
 
     return {
       items: filtered.slice(input.offset, input.offset + input.limit),
@@ -58,6 +61,26 @@ export class InMemoryFuelLogRepository implements FuelLogRepository {
       limit: input.limit,
       offset: input.offset,
     };
+  }
+
+  async summarize(input: FuelLogFilters): Promise<FuelLogSummary> {
+    return summarizeFuelLogs(this.filteredFuelLogs(input).map((log) => ({
+      ...log,
+      // The database stores both numeric columns with six decimal places.
+      totalValue: new Prisma.Decimal(log.totalValue).toDecimalPlaces(6),
+      liters: new Prisma.Decimal(log.liters).toDecimalPlaces(6),
+    })));
+  }
+
+  private filteredFuelLogs(input: FuelLogFilters): FuelLog[] {
+    return [...this.fuelLogs.values()]
+      .filter((fuelLog) => fuelLog.tenantId === input.tenantId)
+      .filter((fuelLog) => input.clientActionId === undefined || fuelLog.clientActionId === input.clientActionId)
+      .filter((fuelLog) => input.vehicleId === undefined || fuelLog.vehicleId === input.vehicleId)
+      .filter((fuelLog) => input.isActive === undefined || fuelLog.isActive === input.isActive)
+      .filter((fuelLog) => input.from === undefined || fuelLog.fueledAt.getTime() >= input.from.getTime())
+      .filter((fuelLog) => input.to === undefined || fuelLog.fueledAt.getTime() <= input.to.getTime())
+      .filter((fuelLog) => matchesSearch(fuelLog, input.search));
   }
 
   async findById(tenantId: string, fuelLogId: string): Promise<FuelLog | undefined> {
@@ -111,15 +134,79 @@ export class InMemoryFuelLogRepository implements FuelLogRepository {
       (fuelLog) => fuelLog.tenantId === tenantId && fuelLog.vehicleId === vehicleId,
     );
   }
+}
 
-  private sortedFuelLogs(): FuelLog[] {
-    return [...this.fuelLogs.values()].sort((left, right) => {
-      const byFueledAt = right.fueledAt.getTime() - left.fueledAt.getTime();
-      if (byFueledAt !== 0) return byFueledAt;
+type FuelLogSubtotal = Pick<FuelLog, "fueledAt" | "vehicleId" | "station" | "paymentMode"> & {
+  readonly totalValue: Prisma.Decimal;
+  readonly liters: Prisma.Decimal;
+};
 
-      return right.createdAt.getTime() - left.createdAt.getTime();
-    });
+type Amounts = {
+  cents: Prisma.Decimal;
+  liters: Prisma.Decimal;
+};
+
+export function summarizeFuelLogs(rows: Iterable<FuelLogSubtotal>): FuelLogSummary {
+  const total = zeroAmounts();
+  const months = new Map<string, Amounts>();
+  const vehicles = new Map<string, Amounts>();
+  const stations = new Map<string | null, Amounts>();
+  const paymentModes = new Map<FuelPaymentMode, Amounts>();
+
+  for (const row of rows) {
+    const cents = row.totalValue.times(100);
+    addAmounts(total, cents, row.liters);
+    addGroup(months, deriveCompetencia(row.fueledAt), cents, row.liters);
+    addGroup(vehicles, row.vehicleId, cents, row.liters);
+    addGroup(stations, row.station ?? null, cents, row.liters);
+    addGroup(paymentModes, row.paymentMode ?? "not_informed", cents, row.liters);
   }
+
+  return {
+    ...toTotals(total),
+    byMonth: totalsByGroup(months, (month) => ({ month })),
+    byVehicle: totalsByGroup(vehicles, (vehicleId) => ({ vehicleId })),
+    byStation: totalsByGroup(stations, (station) => ({ station })),
+    byPaymentMode: totalsByGroup(paymentModes, (paymentMode) => ({ paymentMode })),
+  };
+}
+
+function zeroAmounts(): Amounts {
+  return { cents: new Prisma.Decimal(0), liters: new Prisma.Decimal(0) };
+}
+
+function addAmounts(total: Amounts, cents: Prisma.Decimal, liters: Prisma.Decimal): void {
+  total.cents = total.cents.plus(cents);
+  total.liters = total.liters.plus(liters);
+}
+
+function addGroup<K>(groups: Map<K, Amounts>, key: K, cents: Prisma.Decimal, liters: Prisma.Decimal): void {
+  const total = groups.get(key) ?? zeroAmounts();
+  addAmounts(total, cents, liters);
+  groups.set(key, total);
+}
+
+function toTotals(total: Amounts): FuelLogTotals {
+  const cents = total.cents.toDecimalPlaces(0);
+  return {
+    totalValueCents: cents.toNumber(),
+    liters: total.liters.toNumber(),
+    averagePricePerLiter: total.liters.isZero() ? null : cents.div(100).div(total.liters).toNumber(),
+  };
+}
+
+function totalsByGroup<K extends string | null, T>(
+  groups: Map<K, Amounts>,
+  identify: (key: K) => T,
+): (FuelLogTotals & T)[] {
+  return [...groups]
+    .sort(([left], [right]) => {
+      if (left === right) return 0;
+      if (left === null) return -1;
+      if (right === null) return 1;
+      return left < right ? -1 : 1;
+    })
+    .map(([key, total]) => ({ ...identify(key), ...toTotals(total) }));
 }
 
 function matchesSearch(fuelLog: FuelLog, search: string | undefined): boolean {

@@ -4,6 +4,8 @@ import { withTenantRls } from "../../database/rls.js";
 import type {
   CreateFuelLogInput,
   FuelLog,
+  FuelLogFilters,
+  FuelLogSummary,
   FuelPaymentMode,
   FuelType,
   ListFuelLogsInput,
@@ -11,7 +13,7 @@ import type {
   StationType,
   UpdateFuelLogInput,
 } from "./fuel-log.types.js";
-import type { FuelLogRepository } from "./fuel-log.repository.js";
+import { summarizeFuelLogs, type FuelLogRepository } from "./fuel-log.repository.js";
 
 type PrismaExecutor = PrismaClient | Prisma.TransactionClient;
 
@@ -79,6 +81,23 @@ export class PrismaFuelLogRepository implements FuelLogRepository {
     });
 
     return fuelLog ? mapFuelLogRecord(fuelLog) : undefined;
+  }
+
+  async summarize(input: FuelLogFilters): Promise<FuelLogSummary> {
+    const groups = await this.client.fuelLog.groupBy({
+      by: ["fueled_at", "vehicle_id", "station", "payment_mode"],
+      where: buildWhere(input),
+      _sum: { total_value: true, liters: true },
+    });
+
+    return summarizeFuelLogs(groups.map((group) => ({
+      fueledAt: group.fueled_at,
+      vehicleId: group.vehicle_id,
+      station: group.station ?? undefined,
+      paymentMode: group.payment_mode as FuelPaymentMode,
+      totalValue: group._sum.total_value!,
+      liters: group._sum.liters!,
+    })));
   }
 
   async findByIdForUpdate(tenantId: string, fuelLogId: string): Promise<FuelLog | undefined> {
@@ -151,6 +170,10 @@ export class RlsPrismaFuelLogRepository implements FuelLogRepository {
     return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaFuelLogRepository(tx).list(input));
   }
 
+  summarize(input: FuelLogFilters): Promise<FuelLogSummary> {
+    return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaFuelLogRepository(tx).summarize(input));
+  }
+
   findById(tenantId: string, fuelLogId: string): Promise<FuelLog | undefined> {
     return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaFuelLogRepository(tx).findById(tenantId, fuelLogId));
   }
@@ -182,7 +205,7 @@ export async function createPrismaFuelLogRepository(): Promise<RlsPrismaFuelLogR
   return new RlsPrismaFuelLogRepository(prisma);
 }
 
-function buildWhere(input: ListFuelLogsInput): Prisma.FuelLogWhereInput {
+function buildWhere(input: FuelLogFilters): Prisma.FuelLogWhereInput {
   const fueledAt: Prisma.DateTimeFilter = {};
   if (input.from) fueledAt.gte = input.from;
   if (input.to) fueledAt.lte = input.to;
