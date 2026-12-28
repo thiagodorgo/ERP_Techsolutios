@@ -8,17 +8,23 @@ import 'erp_components.dart';
 
 /// O mesmo seletor de tema, para o Perfil da autoridade.
 class ThemeSelector extends StatelessWidget {
-  const ThemeSelector({super.key});
+  const ThemeSelector({this.keptOnDevice = true, super.key});
+
+  /// Falso no navegador: a escolha vale até fechar a aba.
+  final bool keptOnDevice;
 
   @override
-  Widget build(BuildContext context) => const _ThemeSelector();
+  Widget build(BuildContext context) =>
+      _ThemeSelector(keptOnDevice: keptOnDevice);
 }
 
 /// Perfil › Aparência: os três temas lado a lado (Claro, Escuro e Alto
 /// contraste). A escolha é pessoal: vale só para quem está logado, neste
 /// aparelho, no app inteiro (B-APP-TEMAS).
 class _ThemeSelector extends ConsumerWidget {
-  const _ThemeSelector();
+  const _ThemeSelector({required this.keptOnDevice});
+
+  final bool keptOnDevice;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -64,7 +70,7 @@ class _ThemeSelector extends ConsumerWidget {
       children: [
         Semantics(
           container: true,
-          label: 'Tema do app',
+          label: keptOnDevice ? 'Tema do app' : 'Tema das telas',
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -83,10 +89,17 @@ class _ThemeSelector extends ConsumerWidget {
           ),
         ),
         const SizedBox(height: 10),
-        _ThemeStatusLine(state: state),
-        const SizedBox(height: 6),
+        // No navegador nada é guardado: não há situação de guarda a mostrar.
+        if (keptOnDevice) ...[
+          _ThemeStatusLine(state: state),
+          const SizedBox(height: 6),
+        ],
         Text(
-          'Escolha pessoal: vale só para você, neste aparelho, no app inteiro.',
+          keptOnDevice
+              ? 'Escolha pessoal: vale só para você, neste aparelho, no app '
+                    'inteiro.'
+              : 'Escolha pessoal: vale só para você, até sair ou fechar esta '
+                    'aba.',
           key: const Key('theme-note'),
           style: TextStyle(fontSize: 12, color: c.textoMudo),
         ),

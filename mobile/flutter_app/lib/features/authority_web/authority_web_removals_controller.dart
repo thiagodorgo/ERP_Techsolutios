@@ -73,7 +73,15 @@ class AuthorityWebRemovalsController extends AuthorityRemovalsController {
   }
 
   @override
-  Future<String?> submit(AuthorityRemovalDraft draft) async {
+  Future<String?> submit(
+    AuthorityRemovalDraft draft, {
+    List<AuthorityRemovalPhotoInput> photos = const [],
+  }) async {
+    // O navegador ainda não envia fotos: recusa em vez de perdê-las calado.
+    if (photos.isNotEmpty) {
+      state = state.copyWith(failure: AuthoritySendFailure.rejected);
+      return null;
+    }
     final session = _session;
     final generation = _generation;
     if (session == null ||
