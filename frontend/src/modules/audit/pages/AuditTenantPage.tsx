@@ -1,10 +1,11 @@
 import { AlertTriangle, Ban, Download, FileText, Filter, KeyRound, UserRoundSearch } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 
 import { InitialsAvatar, KpiStatCard, PageHeader } from "../../../components/patterns";
 import { ErrorState } from "../../../components/ui";
 import { downloadCsv } from "../../../lib/csv";
+import { usePermissions } from "../../../providers/PermissionProvider";
 import {
   auditActionMeta,
   auditActorPresentation,
@@ -12,6 +13,7 @@ import {
   formatEventTime,
   groupAuditEventsByDay,
 } from "../audit-events.presenter";
+import { FinancialAdjustmentsPanel } from "../components/FinancialAdjustmentsPanel";
 import { useAuditEvents, type AuditFilters } from "../useAuditEvents";
 import type { AuditEventView } from "../audit-events.types";
 
@@ -28,6 +30,8 @@ import type { AuditEventView } from "../audit-events.types";
 //  · "DETALHE" do design não tem destino real → a coluna de ação filtra pelos eventos do ator
 //    (usa o filtro server-side REAL já existente).
 //  · KPIs derivados das actions REAIS da janela carregada (auth.login/logout/session/refresh).
+// B-LEG-M13-07 (07b): a visão "Exclusões, estornos e cancelamentos" usa os mesmos filtros de período e usuário e tem
+// impressão em paisagem (components/FinancialAdjustments*).
 
 const PAGE_TEXT = {
   emptyFiltered: "Nenhum evento para o filtro",
@@ -87,9 +91,22 @@ function derivePeriod(filters: AuditFilters, now: Date): PeriodKey {
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export function AuditTenantPage() {
-  const { data, loading, isRefreshing, refresh, filters, setFilter, clearFilters, loadMore, hasMore, hasActiveFilters } = useAuditEvents();
+  const { data, loading, isRefreshing, refresh, filters, setFilter, clearFilters, loadMore, hasMore, hasActiveFilters, context, organizationName } =
+    useAuditEvents();
   const { events, forbidden, source } = data;
   const [filtersOpen, setFiltersOpen] = useState(true);
+  const [financialView, setFinancialView] = useState(false);
+  // Mesma permissão que abre a página (guarda de rota em App.tsx).
+  const { hasAny } = usePermissions();
+  const canPrint = hasAny(["audit:read", "audit.read", "audit:view"]);
+  // Colaboradores já vistos na visão financeira, por organização (o seletor não encolhe ao filtrar).
+  const [actors, setActors] = useState<{ readonly tenantId: string; readonly names: ReadonlyMap<string, string> }>({ tenantId: "", names: new Map() });
+  const tenantId = context.tenantId ?? "";
+  const rememberActors = useCallback(
+    (seen: ReadonlyArray<readonly [string, string]>) =>
+      setActors((current) => ({ tenantId, names: new Map([...(current.tenantId === tenantId ? current.names : []), ...seen]) })),
+    [tenantId],
+  );
   // Junta PR-C (MÉDIA-2) — deeplink real: /audit?actorId=<id> (vindo de "Ver auditoria deste usuário" na tela de
   // Usuários) semeia o filtro por ator no mount e some da URL (replace) — o id fica só no estado.
   const [searchParams, setSearchParams] = useSearchParams();
@@ -128,6 +145,8 @@ export function AuditTenantPage() {
       .sort((a, b) => a.label.localeCompare(b.label, "pt-BR"));
   }, [knownActions, filters.action]);
 
+  const actorOptions = [...(actors.tenantId === tenantId ? actors.names : [])].sort((a, b) => a[1].localeCompare(b[1], "pt-BR"));
+
   // §7 — acesso não permitido: gate `audit.read` respondeu 403. Não é erro de sistema.
   if (forbidden) {
     return (
@@ -162,6 +181,15 @@ export function AuditTenantPage() {
           <>
             <select
               className="pat-select"
+              value={financialView ? "financial" : "all"}
+              onChange={(event) => setFinancialView(event.target.value === "financial")}
+              aria-label="Escolher a visão"
+            >
+              <option value="all">Todos os eventos</option>
+              <option value="financial">Exclusões, estornos e cancelamentos</option>
+            </select>
+            <select
+              className="pat-select"
               value={period}
               onChange={(event) => applyPeriod(event.target.value)}
               aria-label="Filtrar por período"
@@ -183,6 +211,7 @@ export function AuditTenantPage() {
               <Filter size={15} aria-hidden="true" />
               Filtros
             </button>
+            {financialView ? null : (
             <button
               type="button"
               className="pat-btn pat-btn--primary"
@@ -194,11 +223,13 @@ export function AuditTenantPage() {
               <Download size={15} aria-hidden="true" />
               Exportar
             </button>
+            )}
           </>
         }
       />
 
       {/* KPIs derivados das actions REAIS carregadas (D-007) */}
+      {financialView ? null : (
       <div style={{ display: "grid", gridTemplateColumns: "repeat(4,minmax(0,1fr))", gap: 12, marginBottom: 14 }} aria-live="polite">
         {kpiSkeleton ? (
           Array.from({ length: 4 }).map((_, index) => (
@@ -262,11 +293,29 @@ export function AuditTenantPage() {
           </>
         )}
       </div>
+      )}
 
       {/* Card de filtros — filtros server-side REAIS do hook */}
       {filtersOpen ? (
         <div className="pat-filter-card" id="audit-filtros">
           <div className="pat-filter-grid">
+            {financialView ? (
+              <div className="pat-filter-field">
+                <label htmlFor="audit-filtro-colaborador">Colaborador</label>
+                <select id="audit-filtro-colaborador" value={filters.actorId} onChange={(event) => setFilter("actorId", event.target.value)}>
+                  <option value="">Todos os colaboradores</option>
+                  {actorOptions.map(([id, name]) => (
+                    <option key={id} value={id}>
+                      {name}
+                    </option>
+                  ))}
+                  {filters.actorId && !actorOptions.some(([id]) => id === filters.actorId) ? (
+                    <option value={filters.actorId}>Colaborador escolhido</option>
+                  ) : null}
+                </select>
+              </div>
+            ) : null}
+            {financialView ? null : (
             <div className="pat-filter-field">
               <label htmlFor="audit-filtro-tipo">Tipo de evento</label>
               <select
@@ -282,6 +331,8 @@ export function AuditTenantPage() {
                 ))}
               </select>
             </div>
+            )}
+            {financialView ? null : (
             <div className="pat-filter-field">
               <label htmlFor="audit-filtro-usuario">Usuário</label>
               {/* Junta PR-C (MÉDIA-1) — id técnico NUNCA ecoa cru na UI: quando o filtro veio do gesto
@@ -303,6 +354,7 @@ export function AuditTenantPage() {
                 />
               )}
             </div>
+            )}
             <div className="pat-filter-field">
               <label htmlFor="audit-filtro-de">De</label>
               <input id="audit-filtro-de" type="date" value={filters.from} onChange={(event) => setFilter("from", event.target.value)} />
@@ -318,6 +370,18 @@ export function AuditTenantPage() {
         </div>
       ) : null}
 
+      {financialView ? (
+        <FinancialAdjustmentsPanel
+          key={`${tenantId}|${filters.actorId}|${filters.from}|${filters.to}`}
+          context={context}
+          filters={filters}
+          organizationName={organizationName}
+          canPrint={canPrint}
+          onFilterActor={(actorId) => setFilter("actorId", actorId)}
+          onActors={rememberActors}
+        />
+      ) : (
+        <>
       {source === "fallback" ? (
         <div role="alert" className="pat-banner pat-banner--warning">
           <AlertTriangle size={14} aria-hidden="true" />
@@ -434,6 +498,8 @@ export function AuditTenantPage() {
           </div>
         ) : null}
       </div>
+        </>
+      )}
     </div>
   );
 }

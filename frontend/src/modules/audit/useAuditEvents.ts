@@ -91,5 +91,5 @@ export function useAuditEvents() {
   const hasActiveFilters = Boolean(filters.action || filters.actorId || filters.from || filters.to);
   const hasMore = data.nextOffset !== undefined;
 
-  return { data, loading, isRefreshing, refresh, filters, setFilter, clearFilters, loadMore, hasMore, hasActiveFilters };
+  return { data, loading, isRefreshing, refresh, filters, setFilter, clearFilters, loadMore, hasMore, hasActiveFilters, context, organizationName: activeContext?.tenantName ?? "" };
 }
