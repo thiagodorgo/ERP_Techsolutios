@@ -54,7 +54,7 @@ export const ROTAS = [
   ["3F", "visao-geral", "/platform/overview", { ...PLAT, navega: true }], // a linha abre a página da organização
   ["3F", "organizacao", "/platform/tenants/11111111-1111-4111-8111-111111111111", { ...PLAT, lista: false }],
   ["3F", "modulos", "/platform/tenants/11111111-1111-4111-8111-111111111111/modules", { ...PLAT, lista: false, cartoes: false }],
-  ["3F", "saude", "/platform/health", { ...PLAT, lista: false, cartoes: false, pronto: "text=Monitoramento" }],
+  ["3F", "saude", "/platform/health", { ...PLAT, pronto: "text=Saúde do Sistema" }],
   ["3F", "configuracoes", "/administrator/settings", { lista: false, cartoes: false }],
   ["3H", "acessos-usuarios", "/controle/usuarios/acessos"],
   ["3H", "sessoes", "/controle/usuarios/sessoes"],

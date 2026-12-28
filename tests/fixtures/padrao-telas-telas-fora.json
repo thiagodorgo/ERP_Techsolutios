@@ -191,9 +191,6 @@
       "erro",
       "lista-sem-detalhe"
     ],
-    "/operations/map": [
-      "header-ausente"
-    ],
     "/administrator/subscription": [
       "header-proprio",
       "sem-acesso",
