@@ -6,7 +6,9 @@ import { createRequire } from "node:module";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { Client } from "pg";
+import { splitStatements } from "../scripts/migration-transaction-guard.mjs";
 
+const migration = "20270107233200_cash_session_difference_review";
 const migrations = new URL("../prisma/migrations/", import.meta.url);
 const constraint = "financial_cash_sessions_review_all_or_none";
 const reviewColumns = ["difference_reviewed_by", "difference_reviewed_at", "difference_review_note"];
@@ -14,10 +16,11 @@ const reviewColumns = ["difference_reviewed_by", "difference_reviewed_at", "diff
 function readMigration() {
   const matches = readdirSync(migrations).filter((name) => /^\d{14}_cash_session_difference_review$/.test(name));
   assert.equal(matches.length, 1, "deve existir uma única migração cash_session_difference_review");
-  const sql = readFileSync(new URL(`${matches[0]}/migration.sql`, migrations), "utf8");
+  assert.equal(matches[0], migration);
+  const sql = readFileSync(new URL(`${migration}/migration.sql`, migrations), "utf8");
   return {
     sql,
-    statements: sql.replace(/^\s*--.*$/gm, "").split(";").map((part) => part.trim()).filter(Boolean),
+    statements: splitStatements(sql),
     rollback: sql.split(/\r?\n/).filter((line) => line.startsWith("-- rollback: "))
       .map((line) => line.slice("-- rollback: ".length)).join("\n"),
   };
@@ -25,8 +28,7 @@ function readMigration() {
 
 test("a migracao da marca de conferencia abre e fecha a propria transacao", () => {
   const { statements, rollback } = readMigration();
-  assert.equal(statements[0], "BEGIN");
-  assert.equal(statements.at(-1), "COMMIT");
+  assert.deepEqual([statements[0]?.code, statements.at(-1)?.code, statements.length], ["BEGIN", "COMMIT", 4]);
   assert.ok(rollback, "a migração deve documentar a volta");
 });
 
@@ -135,12 +137,16 @@ test("tres colunas, todas ou nenhuma", async () => {
     // Execute cada prefixo real, incluindo o BEGIN do arquivo e excluindo o COMMIT.
     for (let end = 2; end < statements.length; end += 1) {
       try {
-        for (const statement of statements.slice(0, end)) await db.query(statement);
+        for (const statement of statements.slice(0, end)) await db.query(statement.text);
         await assert.rejects(db.query("SELECT 1 / 0"), { code: "22012" });
       } finally {
         await db.query("ROLLBACK");
       }
       assert.deepEqual(await reviewCatalog(db), emptyCatalog, `resto após prefixo ${end - 1}`);
+      const { rows } = await db.query(`
+        SELECT difference_amount::text AS difference, difference_justification AS justification
+        FROM financial_cash_sessions WHERE id = $1`, [id]);
+      assert.deepEqual(rows, [{ difference: reviewed.difference, justification: reviewed.justification }]);
     }
 
     await db.query(sql);

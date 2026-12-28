@@ -3,16 +3,21 @@ import { randomUUID } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import test from "node:test";
 import { Client } from "pg";
+import { splitStatements } from "../scripts/migration-transaction-guard.mjs";
 
 const databaseUrl = process.env.DATABASE_URL;
 const nomeIndice = "authority_removal_requests_tenant_id_photo_target_ref_key";
+const migration = "20270107233400_authority_removal_photo_target_ref";
 const migrations = new URL("../prisma/migrations/", import.meta.url);
 
 test("T-B2-01 drill: backfill, default, NOT NULL, unicidade composta e rollback", { skip: !databaseUrl }, async () => {
   const nomes = readdirSync(migrations).filter((name) => /^\d{14}_authority_removal_photo_target_ref$/.test(name));
   assert.equal(nomes.length, 1, nomes.join(", "));
   assert.equal(readdirSync(migrations).filter((name) => name.startsWith(nomes[0]!.slice(0, 14))).length, 1);
-  const sql = readFileSync(new URL(`${nomes[0]}/migration.sql`, migrations), "utf8");
+  assert.equal(nomes[0], migration);
+  const sql = readFileSync(new URL(`${migration}/migration.sql`, migrations), "utf8");
+  const statements = splitStatements(sql);
+  assert.deepEqual([statements[0]?.code, statements.at(-1)?.code, statements.length], ["BEGIN", "COMMIT", 4]);
   assert.match(sql.replace(/^--[^\n]*\n/gm, ""), /^\s*BEGIN;\s*ALTER TABLE/);
   assert.match(sql, /COMMIT;\s*$/);
 
@@ -46,12 +51,17 @@ test("T-B2-01 drill: backfill, default, NOT NULL, unicidade composta e rollback"
         VALUES ($1, $2, 'ANT1G00'), ($1, $2, 'ANT1G01') RETURNING id, plate, status
       ) SELECT * FROM inserted ORDER BY plate`, [org, credencial])).rows;
 
-    // A falha antes do COMMIT deve desfazer tanto a coluna preenchida quanto o indice.
-    await assert.rejects(db.query(sql.replace(/COMMIT;\s*$/, "SELECT 1 / 0;\nCOMMIT;")), /division by zero/);
-    await db.query("ROLLBACK");
-    assert.deepEqual(await colunas(), antes);
-    assert.deepEqual(await indice(schema), []);
-    assert.deepEqual((await db.query("SELECT id, plate, status FROM authority_removal_requests ORDER BY plate")).rows, antigos);
+    for (let end = 2; end < statements.length; end++) {
+      try {
+        for (const statement of statements.slice(0, end)) await db.query(statement.text);
+        await assert.rejects(db.query("SELECT 1 / 0"), { code: "22012" });
+      } finally {
+        await db.query("ROLLBACK");
+      }
+      assert.deepEqual(await colunas(), antes, `colunas após prefixo ${end - 1}`);
+      assert.deepEqual(await indice(schema), [], `índice após prefixo ${end - 1}`);
+      assert.deepEqual((await db.query("SELECT id, plate, status FROM authority_removal_requests ORDER BY plate")).rows, antigos);
+    }
 
     await db.query(sql);
     assert.deepEqual((await colunas()).find((col) => col.column_name === "photo_target_ref"), {

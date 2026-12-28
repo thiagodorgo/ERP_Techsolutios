@@ -5,7 +5,7 @@ import test from "node:test";
 import { Client } from "pg";
 import { splitStatements } from "../scripts/migration-transaction-guard.mjs";
 
-const migration = "20270107013100_yard_provider_assignments";
+const migration = "20270107233100_yard_provider_assignments";
 
 test("F3: a migração de atribuições reverte cada prefixo e reaplica", async () => {
   assert.ok(process.env.DATABASE_URL, "DATABASE_URL é obrigatório");
