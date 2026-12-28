@@ -127,6 +127,14 @@
   "classe": "MIDDLEWARE",
   "n": 1
  },
+ "MIDDLEWARE /api/v1/provider-assignments · (anônima)": {
+  "classe": "MIDDLEWARE",
+  "n": 1
+ },
+ "MIDDLEWARE /api/v1/provider-assignments · tenantContextMiddleware": {
+  "classe": "MIDDLEWARE",
+  "n": 1
+ },
  "MIDDLEWARE /api/v1/provider-connections · (anônima)": {
   "classe": "MIDDLEWARE",
   "n": 2
@@ -236,6 +244,10 @@
   "n": 1
  },
  "ROTA DELETE /api/v1/platform/billing/tenants/:tenantId/subscription": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA DELETE /api/v1/platform/tenants/:tenantId/fleet-access/:userId": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
@@ -1579,6 +1591,10 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/platform/tenants/:tenantId/fleet-access": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/platform/tenants/:tenantId/modules": {
   "classe": "LEITURA",
   "n": 1
@@ -1616,6 +1632,10 @@
   "n": 1
  },
  "ROTA GET /api/v1/professional-statements/:groupId": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/provider-assignments": {
   "classe": "LEITURA",
   "n": 1
  },
@@ -3571,6 +3591,14 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA POST /api/v1/provider-assignments": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/provider-assignments/end": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
  "ROTA POST /api/v1/provider-connections": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
@@ -3916,6 +3944,10 @@
   "n": 1
  },
  "ROTA PUT /api/v1/platform/billing/tenants/:tenantId/subscription": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA PUT /api/v1/platform/tenants/:tenantId/fleet-access/:userId": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
