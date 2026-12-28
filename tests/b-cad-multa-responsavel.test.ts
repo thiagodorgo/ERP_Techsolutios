@@ -68,6 +68,7 @@ test("T-33: multa nova exige condutor ou responsável e só o responsável gera 
   const profile = await request("/operator-profiles", admin, "tenant_admin", {
     user_id: driver.id,
     full_name: driver.name,
+    phone: "11999990000",
   });
   assert.equal(profile.status, 201, JSON.stringify(profile.body));
   const operatorProfileId = profile.body.data.id;
