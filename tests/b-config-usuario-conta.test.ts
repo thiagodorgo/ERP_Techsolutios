@@ -281,3 +281,10 @@ test("T-F6-TEXTO: preferência pessoal aceita maior, mantém vizinhas e reset vo
     assert.deepEqual((await call(ana, "PATCH", "/me/preferences", { textSize: null })).json.data, { pageSize: 50 });
   } finally { server.close(); }
 });
+
+test("T-F6-TEXTO: leitura ignora registro antigo inválido e preserva as demais preferências", async () => {
+  const { accountPreferencesFrom } = await import("../src/modules/account/account-preferences.js");
+  assert.deepEqual(accountPreferencesFrom({ pageSize: 50 }), { pageSize: 50 });
+  assert.deepEqual(accountPreferencesFrom({ pageSize: 50, textSize: "desconhecido" }), { pageSize: 50 });
+  assert.deepEqual(accountPreferencesFrom({ pageSize: 50, textSize: "large" }), { pageSize: 50, textSize: "large" });
+});
