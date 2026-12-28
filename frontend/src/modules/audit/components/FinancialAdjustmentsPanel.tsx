@@ -221,7 +221,7 @@ export function FinancialAdjustmentsPanel(props: {
         onRetry={() => { setScreen(LOADING); void load(0); }}
         onFilterActor={props.onFilterActor}
       />
-      {document_ ? <FinancialAdjustmentsPrintPortal {...document_} onDone={closeDocument} /> : null}
+      {document_ ? <FinancialAdjustmentsPrintPortal key={`${document_.from}|${document_.to}|${document_.collaborator}`} {...document_} onDone={closeDocument} /> : null}
     </>
   );
 }
