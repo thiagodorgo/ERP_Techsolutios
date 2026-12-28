@@ -142,11 +142,16 @@ export function useFinancialTitles(direction: FinancialTitleDirection, options: 
         : Promise.resolve({ title: null, failed: false }),
     ]);
     if (round === requestRound.current) {
-      // Título de outra direção não entra nesta lista (o recebível nunca aparece em "a pagar").
-      setFocused(focus.title && focus.title.direction === direction ? focus.title : null);
-      setFocusFailed(focus.failed);
+      // Uma negativa em qualquer página prevalece sobre falhas transitórias de outras páginas.
+      const forbidden = pages.find((page) => page.directionForbidden);
       const failed = pages.find((page) => page.source === "fallback");
-      if (failed) {
+      const denied = forbidden ?? (failed && dataRef.current.directionForbidden ? dataRef.current : undefined);
+      // Título de outra direção não entra nesta lista (o recebível nunca aparece em "a pagar").
+      setFocused(!denied && focus.title && focus.title.direction === direction ? focus.title : null);
+      setFocusFailed(!denied && focus.failed);
+      if (denied) {
+        commitData(denied);
+      } else if (failed) {
         // Mesma forma de antes da paginação: a falha devolve o fallback vazio; quem mostra o último dado bom
         // é a tela (`useLastGood` na página; banner na lista legada).
         commitData(failed);
@@ -181,7 +186,11 @@ export function useFinancialTitles(direction: FinancialTitleDirection, options: 
       offset: current.items.length,
     });
     if (round === requestRound.current) {
-      if (page.source === "fallback") {
+      if (page.directionForbidden) {
+        setFocused(null);
+        setFocusFailed(false);
+        commitData(page);
+      } else if (page.source === "fallback") {
         commitData({ ...current, source: "fallback", fallbackReason: page.fallbackReason });
       } else {
         const items = mergePages([current, page]);

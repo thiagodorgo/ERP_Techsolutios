@@ -1251,6 +1251,103 @@ test("J1-02 · negativa individual prevalece sobre leitura geral", async () => {
   } finally { await page.unmount(); }
 });
 
+
+test("J1-01e · reenvio mostra a situação atual do Pix após estorno entre as respostas", async () => {
+  let recorded = false;
+  let reversed = false;
+  const statementOffsets: number[] = [];
+  const otherEntries = Array.from({ length: 100 }, (_, index) => entry({ id: "e-out-" + index, direction: "out" }));
+  const page = await mount({
+    override: (call) => {
+      if (call.url === BATCH_PATH) {
+        if (recorded) return batchResponse(call.body!, true);
+        recorded = true;
+        return Promise.reject(new TypeError("fetch failed"));
+      }
+      const url = new URL(call.url, "http://localhost");
+      if (reversed && url.pathname === "/financial-entries" && url.searchParams.get("direction") === "out") {
+        const offset = Number(url.searchParams.get("offset") ?? 0);
+        statementOffsets.push(offset);
+        const items = offset === 0 ? otherEntries : [entry({ id: "e-rev", amount: 300, direction: "out", reversalOf: "e-1" })];
+        return json(200, { items, pagination: { limit: 100, offset, total: 101 } });
+      }
+      return undefined;
+    },
+  });
+  try {
+    await openWith(["NF 101"]);
+    await fillCommon();
+    await press(confirm());
+    assert.match(text(dialog()), /Não deu para confirmar/);
+    reversed = true;
+    await press(buttonByText(dialog(), "Conferir e concluir"));
+    assert.equal(posts().length, 2);
+    assert.deepEqual(posts()[1].body, posts()[0].body);
+    assert.match(text(dialog()), /já estava registrada/);
+    const pix = rowFor("NF 101");
+    assert.match(spaces(text(pix)), /Pix.*R\$ 300,00.*Estornado/);
+    assert.doesNotMatch(text(pix), /Lançado/);
+    assert.deepEqual(statementOffsets, [0, 100]);
+    await press(pix);
+    assert.equal(buttonByText(dialog(), "Estornar"), undefined);
+  } finally {
+    await page.unmount();
+  }
+});
+
+for (const denial of ["primeira página", "paginação", "releitura"] as const) {
+  test("J1-02a · oculta o lado negado na " + denial, async () => {
+    const hasFullFirstPage = denial === "releitura";
+    const firstPage = hasFullFirstPage
+      ? [TITLES[0], ...Array.from({ length: 99 }, (_, index) => title({ id: "paged-" + index, yardId: "patio-norte" }))]
+      : [TITLES[0]];
+    const nextPage = [TITLES[2]];
+    let denied = denial === "primeira página";
+    const deniedOffsets: number[] = [];
+    const page = await mount({
+      override: (call) => {
+        const url = new URL(call.url, "http://localhost");
+        if (url.pathname !== "/financial-titles" || url.searchParams.get("direction") !== "receivable") return undefined;
+        const offset = Number(url.searchParams.get("offset") ?? 0);
+        if (denied && (denial !== "releitura" || offset > 0)) {
+          deniedOffsets.push(offset);
+          return apiError(403, "direction_forbidden");
+        }
+        if (denied && denial === "releitura") return apiError(503, "unavailable");
+        return json(200, { items: offset === 0 ? firstPage : nextPage, pagination: { limit: 100, offset, total: firstPage.length + nextPage.length } });
+      },
+    });
+    try {
+      await press(buttonHas(page.container, "Baixa agrupada"));
+      if (denial !== "primeira página") {
+        assert.ok(buttonByText(dialog(), "A receber"));
+        if (hasFullFirstPage) await pick("patio", "patio-centro");
+        await check("NF 101");
+        assert.match(text(dialog()), /1 parcela marcada/);
+        if (denial === "paginação") {
+          denied = true;
+          await press(buttonHas(dialog(), "Carregar mais"));
+        } else {
+          await press(buttonHas(dialog(), "Carregar mais"));
+          denied = true;
+          const refresh = dom.intervals.find(({ fn, ms }) => fn !== null && ms === 30_000)?.fn;
+          assert.ok(refresh, "atualização automática do Financeiro");
+          await act(async () => refresh());
+          await settle();
+        }
+      }
+      assert.deepEqual(deniedOffsets, [denial === "primeira página" ? 0 : firstPage.length]);
+      assert.equal(buttonByText(dialog(), "A receber"), undefined);
+      assert.ok(buttonByText(dialog(), "A pagar"));
+      assert.equal(byLabel(dialog(), "Marcar NF 101"), undefined);
+      assert.equal(buttonHas(dialog(), "Carregar mais"), undefined);
+      assert.doesNotMatch(text(dialog()), /Transportes Alfa|300,00|1 parcela marcada/);
+    } finally {
+      await page.unmount();
+    }
+  });
+}
+
 const sideReads = { in: "financial_receivables:read", out: "financial_payables:read" } as const;
 const withoutGeneralRead = FULL.filter((permission) => permission !== "financial_titles:read");
 const savedKey = `baixa-agrupada:${TENANT_ID}:${mockSession.user.id}`;

@@ -39,17 +39,18 @@ function filterQuery(filters: FinancialEntriesFilters, params: URLSearchParams):
   if (filters.to) params.set("to", filters.to);
 }
 
-export function entriesListPath(filters: FinancialEntriesFilters): string {
+export function entriesListPath(filters: FinancialEntriesFilters, offset = 0): string {
   const params = new URLSearchParams();
   filterQuery(filters, params);
   params.set("limit", String(ENTRIES_PAGE_LIMIT));
+  if (offset > 0) params.set("offset", String(offset));
   return `/financial-entries?${params}`;
 }
 
-export async function listFinancialEntries(context: FinanceApiContext, filters: FinancialEntriesFilters): Promise<FinancialEntriesData> {
+export async function listFinancialEntries(context: FinanceApiContext, filters: FinancialEntriesFilters, offset = 0): Promise<FinancialEntriesData> {
   if (isMockMode()) return { items: [], pagination: { limit: 0, offset: 0, total: 0 }, source: "mock" };
   try {
-    return adaptFinancialEntriesResponse(await apiRequest<unknown>(entriesListPath(filters), context), "api");
+    return adaptFinancialEntriesResponse(await apiRequest<unknown>(entriesListPath(filters, offset), context), "api");
   } catch {
     return { items: [], pagination: { limit: 0, offset: 0, total: 0 }, source: "fallback", fallbackReason: "Não foi possível consultar o extrato." };
   }

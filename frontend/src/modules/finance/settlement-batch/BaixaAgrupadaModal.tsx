@@ -49,9 +49,9 @@ type Filter = "todas" | "vencidas" | "avencer" | "marcadas";
 type Done = {
   readonly result: SettlementBatchResult;
   readonly attempt: BatchAttempt;
-  readonly checkCheques: boolean;
+  readonly verifyCurrent: boolean;
   readonly cheques: readonly (Cheque | null)[] | null;
-  readonly entries: readonly FinancialEntry[] | null;
+  readonly statement: Awaited<ReturnType<typeof readBatchEntries>> | null;
   readonly failed: boolean;
 };
 
@@ -229,15 +229,15 @@ export function BaixaAgrupadaModal({
     busy.current = false;
   }
 
-  async function showResult(result: SettlementBatchResult, sent: BatchAttempt, checkCheques: boolean) {
+  async function showResult(result: SettlementBatchResult, sent: BatchAttempt, verifyCurrent: boolean) {
     const canReadEntries = canViewCompletedBatches(latestAccess.current, batchTitleDirection(sent.body.direction));
-    const canReadCheques = checkCheques && latestCan.current("cheques:read");
-    const summary: Done = { result, attempt: sent, checkCheques, cheques: null, entries: null, failed: false };
+    const canReadCheques = verifyCurrent && latestCan.current("cheques:read");
+    const summary: Done = { result, attempt: sent, verifyCurrent, cheques: null, statement: null, failed: !canReadEntries };
     setDone(summary);
 
     await Promise.all([
-      (canReadEntries ? readBatchEntries(context, result.entryIds) : Promise.resolve([]))
-        .then((entries) => setDone((current) => current?.result === result ? { ...current, entries } : current))
+      (canReadEntries ? readBatchEntries(context, result.entryIds, verifyCurrent ? sent.body.direction : undefined) : Promise.resolve(null))
+        .then((statement) => setDone((current) => current?.result === result ? { ...current, statement } : current))
         .catch(() => setDone((current) => current?.result === result ? { ...current, failed: true } : current)),
       (canReadCheques ? readBatchCheques(context, result.chequeIds) : Promise.resolve(result.chequeIds.map(() => null)))
         .then((cheques) => setDone((current) => current?.result === result ? { ...current, cheques } : current)),
@@ -332,7 +332,7 @@ export function BaixaAgrupadaModal({
   };
 
   if (done) {
-    const { result, entries } = done;
+    const { result, statement } = done;
     const cheques = result.chequeIds.length;
     const canReadCheques = can("cheques:read");
     const side = batchTitleDirection(done.attempt.body.direction);
@@ -342,9 +342,9 @@ export function BaixaAgrupadaModal({
       <>
         <div className="ui-alert" role="status">
           <CheckCircle2 size={16} aria-hidden="true" /> {result.replayed ? "Esta baixa já estava registrada. Nada foi lançado em dobro." : `Baixa registrada em ${done.attempt.yardName}.`}
-          {!done.checkCheques && cheques > 0 ? ` ${plural(cheques, "cheque", "cheques")} aguardando compensação: ${cheques === 1 ? "a parcela dele" : "as parcelas deles"} só baixa${cheques === 1 ? " quando compensar" : "m quando compensarem"}.` : ""}
+          {!done.verifyCurrent && cheques > 0 ? ` ${plural(cheques, "cheque", "cheques")} aguardando compensação: ${cheques === 1 ? "a parcela dele" : "as parcelas deles"} só baixa${cheques === 1 ? " quando compensar" : "m quando compensarem"}.` : ""}
         </div>
-        {done.checkCheques && cheques > 0 && (canReadCheques && done.cheques === null ? (
+        {done.verifyCurrent && cheques > 0 && (canReadCheques && done.cheques === null ? (
           <div className="pat-skel baixa-agrupada__espera" aria-busy="true" aria-label="Conferindo a situação dos cheques" />
         ) : (
           <ul aria-label="Situação dos cheques">
@@ -359,19 +359,20 @@ export function BaixaAgrupadaModal({
         {canReadEntries && (done.failed ? (
           <p className="ui-alert ui-alert--warning" role="alert">
             A baixa está registrada, mas não foi possível mostrar os lançamentos agora.{" "}
-            <button type="button" className="pat-link" onClick={() => void showResult(result, done.attempt, done.checkCheques)}>
+            <button type="button" className="pat-link" onClick={() => void showResult(result, done.attempt, done.verifyCurrent)}>
               Tentar de novo
             </button>
           </p>
-        ) : entries === null ? (
+        ) : statement === null ? (
           <div className="pat-skel baixa-agrupada__espera" aria-busy="true" aria-label="Lendo a baixa registrada" />
-        ) : entries.length > 0 ? (
+        ) : statement.entries.length > 0 ? (
           <BaixaAgrupadaLancamentos
-            entries={entries}
-            reversedIds={reversed}
+            entries={statement.entries}
+            reversedIds={new Set([...reversed, ...statement.reversedIds])}
+            partialStatement={statement.partialStatement}
             labelOf={(id) => (id && canReadTitles ? (done.attempt.labels[id] ?? labels[id]) : undefined) ?? "Parcela"}
             accountName={accountName}
-            reverseFor={reverseFor}
+            reverseFor={statement.partialStatement ? () => undefined : reverseFor}
             onReversed={(entryId) => {
               setReversed((current) => new Set([...current, entryId]));
               onChanged();

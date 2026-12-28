@@ -1,8 +1,8 @@
 import { ApiError, apiRequest } from "../../../services/api/client";
 import { getCheque } from "../cheques/cheques.service";
 import type { Cheque } from "../cheques/cheques.types";
-import { getFinancialEntry } from "../entries/financial-entries.service";
-import type { FinanceApiContext, FinancialEntry } from "../entries/financial-entries.types";
+import { getFinancialEntry, listFinancialEntries } from "../entries/financial-entries.service";
+import type { FinanceApiContext, FinancialEntry, FinancialEntryDirection } from "../entries/financial-entries.types";
 import { financeErrorMessage } from "../entries/finance-errors";
 import { getFinancialTitle } from "../titles/financial-titles.service";
 import type { FinancialTitle } from "../titles/financial-titles.types";
@@ -80,7 +80,37 @@ export async function rereadTitles(context: FinanceApiContext, titleIds: readonl
   return found.filter((title): title is FinancialTitle => title !== null);
 }
 
-export const readBatchEntries = (context: FinanceApiContext, entryIds: readonly string[]): Promise<FinancialEntry[]> => inChunks(entryIds, (id) => getFinancialEntry(context, id));
+export async function readBatchEntries(
+  context: FinanceApiContext,
+  entryIds: readonly string[],
+  verifyReversalsOf?: FinancialEntryDirection,
+): Promise<{ entries: readonly FinancialEntry[]; reversedIds: ReadonlySet<string>; partialStatement: boolean }> {
+  const entries = await inChunks(entryIds, (id) => getFinancialEntry(context, id));
+  const reversedIds = new Set<string>();
+  if (!verifyReversalsOf || entries.length === 0) return { entries, reversedIds, partialStatement: false };
+
+  // O GET do original não informa o estorno. A contrapartida ativa no extrato aponta para ele.
+  const targets = new Set(entryIds);
+  const direction = verifyReversalsOf === "in" ? "out" : "in";
+  let offset = 0;
+  let total: number | undefined;
+  while (reversedIds.size < targets.size) {
+    const page = await listFinancialEntries(context, { direction }, offset);
+    for (const entry of page.items) {
+      if (entry.active && entry.reversalOf && targets.has(entry.reversalOf)) reversedIds.add(entry.reversalOf);
+    }
+    const next = offset + page.items.length;
+    const { pagination } = page;
+    if (page.source !== "api" || pagination.offset !== offset || (total !== undefined && pagination.total !== total)
+      || (next < pagination.total && (next === offset || page.items.length !== pagination.limit)) || next > pagination.total) {
+      return { entries, reversedIds, partialStatement: true };
+    }
+    if (next === pagination.total) break;
+    total = pagination.total;
+    offset = next;
+  }
+  return { entries, reversedIds, partialStatement: false };
+}
 
 export const readBatchCheques = (context: FinanceApiContext, chequeIds: readonly string[]): Promise<(Cheque | null)[]> =>
   inChunks(chequeIds, (id) => getCheque(context, id)
