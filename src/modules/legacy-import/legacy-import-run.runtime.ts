@@ -4,6 +4,12 @@ import type { AuthenticatedActor as SessionActor } from "../auth/types/auth.type
 import { CoreSaasError, type AuthenticatedActor } from "../core-saas/types/core-saas.types.js";
 import { LegacyImportBatchRunner, type RunLegacyImportInput } from "./import-batch.runner.js";
 import type { LegacyImportApprovedSource } from "./legacy-import-approved-source.port.js";
+import {
+  LegacyImportApprovedSourceError,
+  legacyImportSnapshotIdentityFields,
+  readLegacyImportSourceApproval,
+  requireApprovedM01Projection,
+} from "./legacy-import-approved-source.js";
 import { LegacyImportCountMismatchError } from "./legacy-import-issues.service.js";
 import { LegacyImportInProgressError, LegacyImportLeaseLostError } from "./legacy-import-lease.js";
 import type { LegacyImportRunInput } from "./legacy-import-run-input.js";
@@ -20,14 +26,11 @@ export type LegacyImportRunTarget = {
 
 export type LegacyImportRunDependencies = {
   readonly approvedSource?: LegacyImportApprovedSource;
+  readonly readCutoverDate?: () => string | undefined;
   /** Vínculo autorizado no servidor para a sessão da plataforma. */
   readonly resolvePlatformDestination?: (session: SessionActor) => Promise<string | undefined>;
   readonly resolveTarget: () => Promise<LegacyImportRunTarget>;
 };
-
-const identityFields = [
-  "sourceSystem", "sourceSnapshot", "extractorVersion", "transformerVersion", "dictionaryVersion", "scope",
-] as const;
 
 export function createLegacyImportRunOperation(dependencies?: LegacyImportRunDependencies): LegacyImportRunOperation {
   return async (actor, request, response, session) => {
@@ -41,7 +44,7 @@ export function createLegacyImportRunOperation(dependencies?: LegacyImportRunDep
 
     if (!dependencies?.approvedSource) throw sourceUnavailable();
 
-    const snapshot = await readApprovedInput(dependencies.approvedSource, actor, request);
+    const snapshot = await readApprovedInput(dependencies.approvedSource, actor, request, dependencies.readCutoverDate);
     try {
       const target = await dependencies.resolveTarget();
       const existing = await target.findExistingBatch(snapshot);
@@ -77,20 +80,19 @@ async function readApprovedInput(
   source: LegacyImportApprovedSource,
   actor: AuthenticatedActor,
   request: LegacyImportRunInput,
+  readCutoverDate?: () => string | undefined,
 ): Promise<RunLegacyImportInput> {
   try {
-    const approval = await source.findApproval(actor.tenantId).catch(() => null);
-    if (!approval) throw sourceUnavailable();
-    if (approval.tenantId !== actor.tenantId || !approval.reference.trim() || !approval.sourceOrganizationMapVersion.trim()) {
-      throw sourceMismatch();
-    }
+    const approval = await readLegacyImportSourceApproval(source, actor.tenantId);
     const { reference, tenantId } = approval;
     const snapshot = await source.readSnapshot({ reference, tenantId }).catch(() => null);
     if (!snapshot) throw sourceUnavailable();
     if (snapshot.reference !== reference || snapshot.tenantId !== tenantId ||
-        identityFields.some((field) => !approval[field].trim() || snapshot[field] !== approval[field])) {
+        legacyImportSnapshotIdentityFields.some((field) => snapshot[field] !== approval[field])) {
       throw sourceMismatch();
     }
+    // O recorte do pátio confere o contrato aprovado sem disparar a projeção M01 integral.
+    if (approval.m01Projection !== undefined) requireApprovedM01Projection(approval.m01Projection, readCutoverDate?.());
     const input: RunLegacyImportInput = {
       tenantId,
       sourceSystem: approval.sourceSystem,
@@ -114,6 +116,9 @@ async function readApprovedInput(
     return input;
   } catch (error) {
     if (error instanceof CoreSaasError) throw error;
+    if (error instanceof LegacyImportApprovedSourceError) {
+      throw error.reason === "source_unavailable" ? sourceUnavailable() : sourceMismatch();
+    }
     if (error instanceof Error && error.message === "legacy_import_yard_target_not_found") {
       throw new CoreSaasError(404, "NOT_FOUND", "legacy_import_yard_target_not_found", "Pátio ausente no snapshot aprovado.");
     }

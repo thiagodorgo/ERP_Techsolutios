@@ -11,7 +11,7 @@ import { tenantContextMiddleware } from "../core-saas/middleware/tenant-context.
 import { handleAsyncRoute } from "../core-saas/routes/http.js";
 import { CoreSaasError } from "../core-saas/types/core-saas.types.js";
 import { sendVerifiedFile } from "../evidence/serve-verified-file.js";
-import { ApprovalController } from "./approval.controller.js";
+import { ApprovalController, type ApprovalServiceResolver } from "./approval.controller.js";
 import { WorkOrderController, type WorkOrderServiceResolver } from "./work-order.controller.js";
 import { canReadAssignedFieldOrder, createFieldVehicleQrHandler } from "./work-order-field-qr.js";
 import { createDefaultWorkOrderService } from "./work-order.service.js";
@@ -66,10 +66,11 @@ export function createWorkOrderRouter(
   // Ω3F-5b — resolver de NOME (composto no app.ts): a aba Arquivos mostra "Enviado por" com o nome do
   // usuário, nunca o UUID (§11.2). Ausente → uploadedByName null (rótulo neutro no front).
   resolveUserName?: UserNameResolver,
+  resolveApprovalService?: ApprovalServiceResolver,
 ): Router {
   const router = Router();
   const controller = new WorkOrderController(resolveService);
-  const approvalController = new ApprovalController();
+  const approvalController = new ApprovalController(resolveApprovalService);
   const attachmentController = new WorkOrderAttachmentController(createDefaultWorkOrderAttachmentService, resolveUserName);
   // B-EVIDENCIA-INDICE (§5.1) — a evidência do app de campo, lida por OS. Mesmo resolver de NOMES do anexo.
   const evidenceController = new WorkOrderEvidenceController(createDefaultWorkOrderEvidenceService, resolveUserName);

@@ -550,26 +550,28 @@ function inclusionExecutionTranslated(error: LegacyArchiveInclusionExecutionErro
 
 let defaultPromotionService: LegacyArchivePromotionService | undefined;
 export async function createDefaultLegacyArchivePromotionService(): Promise<LegacyArchivePromotionService> {
-  if (!defaultPromotionService) {
-    const [{ prisma }, { RlsUserAccessScopeRepository }, promotionRepositoryModule, readRepositoryModule] = await Promise.all([
-      import("../../database/prisma.js"),
-      import("../core-saas/repositories/user-access-scope.repository.js"),
-      import("./legacy-archive-promotion.repository.js"),
-      import("./legacy-archive-prisma.repository.js"),
-    ]);
-    const promotionRepository = new promotionRepositoryModule.PrismaLegacyArchivePromotionRepository();
-    defaultPromotionService = new LegacyArchivePromotionService(
-      new readRepositoryModule.PrismaLegacyArchiveReadRepository(),
-      promotionRepository,
-      createDefaultApprovalService,
-      new RlsUserAccessScopeRepository(prisma),
-      // Os FATOS da inclusão vêm do mesmo repositório Prisma. O leitor do CONTEXTO M01 (mapa de
-      // estados, de-para de pátio/filial, pátios de teste e teto da virada) é composição do montador
-      // do bloco: sem ele a inclusão responde 503 fail-closed e a promoção comum não muda.
-      { facts: promotionRepository },
-    );
-  }
+  defaultPromotionService ??= await createPrismaLegacyArchivePromotionService();
   return defaultPromotionService;
+}
+
+export async function createPrismaLegacyArchivePromotionService(
+  context?: LegacyArchiveInclusionContextReader,
+  resolveApprovalService: () => Promise<ApprovalService> = createDefaultApprovalService,
+): Promise<LegacyArchivePromotionService> {
+  const [{ prisma }, { RlsUserAccessScopeRepository }, promotionRepositoryModule, readRepositoryModule] = await Promise.all([
+    import("../../database/prisma.js"),
+    import("../core-saas/repositories/user-access-scope.repository.js"),
+    import("./legacy-archive-promotion.repository.js"),
+    import("./legacy-archive-prisma.repository.js"),
+  ]);
+  const promotionRepository = new promotionRepositoryModule.PrismaLegacyArchivePromotionRepository();
+  return new LegacyArchivePromotionService(
+    new readRepositoryModule.PrismaLegacyArchiveReadRepository(),
+    promotionRepository,
+    resolveApprovalService,
+    new RlsUserAccessScopeRepository(prisma),
+    { facts: promotionRepository, context },
+  );
 }
 
 export function resetLegacyArchivePromotionRuntimeForTests(): void {

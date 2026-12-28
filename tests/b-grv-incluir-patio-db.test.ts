@@ -6,13 +6,15 @@ import test from "node:test";
 
 import { createPrismaClient } from "../src/database/pg-connection.js";
 import { withTenantRls } from "../src/database/rls.js";
-import type { LegacyArchiveInclusionContextReader } from "../src/modules/legacy-archive/legacy-archive-promotion.repository.js";
 import {
+  M01_LOAD_CONTRACT_VERSION,
   M01_STATUS_CSV_HEADER,
+  M01_STATUS_MAP_VERSION,
   compileM01StatusMap,
   parseM01Delimited,
 } from "../src/modules/legacy-import/contracts/m01-load-contract.js";
 import { legacyIssueKeyRef } from "../src/modules/legacy-import/legacy-import-issues.service.js";
+import type { LegacyImportSourceApproval } from "../src/modules/legacy-import/legacy-import-approved-source.port.js";
 import { closeServer, getBaseUrl } from "./helpers/auth-identity-fixture.js";
 import { ensurePermission } from "./helpers/db-permissions.js";
 import { ensureSharedGlobalRole } from "./helpers/shared-global-roles.js";
@@ -37,17 +39,13 @@ test("F6 via HTTP grava uma única recepção e reverte o ato quando a baixa fal
   try {
     const [
       { createApp }, { PrismaCoreSaasService }, { PrismaCoreSaasStore }, { signAccessToken },
-      { RlsUserAccessScopeRepository }, { LegacyArchivePromotionService }, { PrismaLegacyArchiveReadRepository },
-      { PrismaLegacyArchivePromotionRepository }, { ApprovalService }, { RlsPrismaApprovalRepository },
+      { createPrismaLegacyImportRunTarget }, { ApprovalService }, { RlsPrismaApprovalRepository },
     ] = await Promise.all([
       import("../src/app.js"),
       import("../src/modules/core-saas/services/prisma-core-saas.service.js"),
       import("../src/modules/core-saas/store/prisma-core-saas.store.js"),
       import("../src/modules/auth/services/jwt.service.js"),
-      import("../src/modules/core-saas/repositories/user-access-scope.repository.js"),
-      import("../src/modules/legacy-archive/legacy-archive-promotion.service.js"),
-      import("../src/modules/legacy-archive/legacy-archive-prisma.repository.js"),
-      import("../src/modules/legacy-archive/legacy-archive-promotion.repository.js"),
+      import("../src/modules/legacy-import/legacy-import-run-prisma.js"),
       import("../src/modules/work-orders/approval.service.js"),
       import("../src/modules/work-orders/approval-prisma.repository.js"),
     ]);
@@ -87,7 +85,10 @@ test("F6 via HTTP grava uma única recepção e reverte o ato quando a baixa fal
           data: { ...where, name: "Perfil sintético", scope: "PUBLIC_AGREEMENT", release_requirements: [] },
         });
         const batch = await tx.legacyImportBatch.create({
-          data: { ...where, source_snapshot: "f6-http", extractor_version: "v1", transformer_version: "v1", dictionary_version: "v1", scope: "archive" },
+          data: {
+            ...where, source_snapshot: "f6-http", extractor_version: "v1", transformer_version: "v1",
+            dictionary_version: "v1", scope: "archive", source_organization_map_version: "filiais@1", state: "done",
+          },
         });
         const makeRecord = (sourceKey: string, deletionMark: string) => tx.historicalRecord.create({
           data: {
@@ -115,27 +116,28 @@ test("F6 via HTTP grava uma única recepção e reverte o ato quando a baixa fal
     const statusMap = compileM01StatusMap(parseM01Delimited(
       readFileSync(new URL("../docs/migracao-legado/m01/estados.csv", import.meta.url), "utf8"), M01_STATUS_CSV_HEADER,
     ));
-    const maps = {
-      statusMap, yardMap: new Map([["1", yard.id]]), branchMap: new Map([["1", branch.id]]), testYardKeys: new Set<string>(),
-    };
-    const context: LegacyArchiveInclusionContextReader = {
-      async load() {
-        return {
-          decisionContext: { ...maps, ceiling: "2024-01-01" },
-          projectionContext: {
-            ...maps, cutoverDate: "2024-01-01", profileByYardMap: new Map(), originAuthorityMap: new Map(), excludedSignals: new Map(),
-          },
-        };
+    const approvalSource: LegacyImportSourceApproval = {
+      tenantId, reference: "f6-http-approved", sourceSystem: "patio_legacy", sourceSnapshot: "f6-http",
+      extractorVersion: "v1", transformerVersion: "v1", dictionaryVersion: "v1", scope: "archive",
+      sourceOrganizationMapVersion: "filiais@1", sourceOrganizationMap: { "1": branch.id },
+      m01Projection: {
+        contractVersion: M01_LOAD_CONTRACT_VERSION, statusMapVersion: M01_STATUS_MAP_VERSION, cutoverDate: "2024-01-01",
+        statusMap, yardMap: new Map([["1", yard.id]]), branchMap: new Map([["1", branch.id]]), testYardKeys: new Set(),
+        unmappedYardKeys: new Set(), unmappedBranchKeys: new Set(),
+        profileByYardMap: new Map([["1", profile.id]]), originAuthorityMap: new Map(),
+        excludedSignals: new Map([[excluded.source_key, []]]),
       },
     };
     const approvals = new ApprovalService(new RlsPrismaApprovalRepository(db));
-    const writer = new PrismaLegacyArchivePromotionRepository(db);
-    const service = new LegacyArchivePromotionService(
-      new PrismaLegacyArchiveReadRepository(db), writer, async () => approvals,
-      new RlsUserAccessScopeRepository(db), { facts: writer, context },
-    );
     const app = createApp(new PrismaCoreSaasService(new PrismaCoreSaasStore(db), db), {
-      resolveLegacyArchivePromotionService: async () => service,
+      legacyImportRun: {
+        approvedSource: {
+          async findApproval(tenant) { return tenant === tenantId ? approvalSource : null; },
+          async readSnapshot() { throw new Error("A F6 deve ler apenas os metadados aprovados."); },
+        },
+        readCutoverDate: () => "2024-01-01",
+        async resolveTarget() { return createPrismaLegacyImportRunTarget(db); },
+      },
     });
     server = app.listen(0, "127.0.0.1");
     const baseUrl = await getBaseUrl(server);
