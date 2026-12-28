@@ -274,6 +274,7 @@ export class ReleaseService {
     }
     const issuerDocument = legalParty?.documentKey ?? "";
     const source = branch ?? yard;
+    const titleVariant = branch ? branch.termTemplate : yard.termTemplate;
     const address = branch
       ? joinAddress(branch.street, branch.number, branch.district, branch.city, branch.state)
       : joinAddress(yard.street, yard.addressNumber, yard.addressNeighborhood, yard.addressCity, yard.addressState);
@@ -284,6 +285,7 @@ export class ReleaseService {
     const zone = yard.timezone;
     return {
       kind: view.release.kind,
+      titleVariant,
       issuer: { legalName: legalParty?.displayName ?? "", document: issuerDocument, configured: Boolean(legalParty) },
       letterhead: { source: branch ? "BRANCH" : "YARD", branchId: branch?.id ?? null, hasLogo: Boolean(branch?.logoAttachmentId), address, phone: source.phone ?? "", email: branch ? branch.companyEmail ?? "" : yard.email ?? "" },
       vehicle: { enteredDate: entered ? new Intl.DateTimeFormat("pt-BR", { timeZone: zone, day: "2-digit", month: "2-digit", year: "numeric" }).format(entered) : "", enteredTime: entered ? new Intl.DateTimeFormat("pt-BR", { timeZone: zone, hour: "2-digit", minute: "2-digit", hour12: false }).format(entered) : "", origin: process.originAuthority, removalDocumentNumber: process.removalDocumentNumber ?? "", typeName: vehicleType?.name ?? "", plate: process.vehiclePlate ?? "", brand: process.vehicleBrand ?? "", model: process.vehicleModel ?? "", color: process.vehicleColor ?? "", chassis: process.vehicleChassis ?? "", renavam: process.vehicleRenavam ?? "", ownerName: process.ownerName ?? "", ownerDocument },

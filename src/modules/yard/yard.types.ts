@@ -1,4 +1,5 @@
 import type { Permission, Role } from "../core-saas/permissions/catalog.js";
+import type { TermTemplate } from "../branches/branch.types.js";
 import { VEHICLE_CATEGORIES } from "../vehicle-types/vehicle-types.types.js";
 
 export type YardActorContext = {
@@ -32,6 +33,8 @@ export type Yard = {
   readonly capacityHint?: number;
   readonly timezone: string;
   readonly active: boolean;
+  // B-LEG-IMPRESSOS-F2d — só vale para o termo quando o pátio não tem filial (senão vale o da filial).
+  readonly termTemplate: TermTemplate;
   readonly policeStationId?: string;
   readonly financialAccountId?: string;
   readonly document?: string;
@@ -113,6 +116,7 @@ export type CreateYardInput = {
   readonly capacityHint?: number;
   readonly timezone: string;
   readonly active?: boolean;
+  readonly termTemplate?: TermTemplate;
   readonly policeStationId?: string;
   readonly financialAccountId?: string;
   readonly accountLink?: YardAccountLink;
@@ -155,6 +159,7 @@ export type UpdateYardInput = {
   readonly capacityHint?: number | null;
   readonly timezone?: string;
   readonly active?: boolean;
+  readonly termTemplate?: TermTemplate;
   readonly policeStationId?: string | null;
   readonly financialAccountId?: string | null;
   readonly accountLink?: YardAccountLink;

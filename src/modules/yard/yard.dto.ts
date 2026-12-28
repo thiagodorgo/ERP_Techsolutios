@@ -52,6 +52,7 @@ export function toYardDto(yard: Yard, options?: { readonly includeSensitive?: bo
     capacityHint: yard.capacityHint ?? null,
     timezone: yard.timezone,
     active: yard.active,
+    termTemplate: yard.termTemplate,
     ...(documentIsPersonal ? {} : { document: yard.document ?? null }),
     legalName: yard.legalName ?? null,
     tradeName: yard.tradeName ?? null,

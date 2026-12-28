@@ -57,6 +57,7 @@ export class PrismaYardRepository implements YardRepository {
           capacity_hint: input.capacityHint ?? null,
           timezone: input.timezone,
           active: input.active ?? true,
+          term_template: input.termTemplate ?? "DEFAULT",
           police_station_id: input.policeStationId ?? null,
           financial_account_id: input.financialAccountId ?? null,
           document: input.document ?? null,
@@ -136,6 +137,7 @@ export class PrismaYardRepository implements YardRepository {
           capacity_hint: input.capacityHint,
           timezone: input.timezone,
           active: input.active,
+          term_template: input.termTemplate,
           police_station_id: input.policeStationId,
           financial_account_id: input.financialAccountId,
           document: input.document,
@@ -719,6 +721,7 @@ function mapYard(record: {
   readonly capacity_hint: number | null;
   readonly timezone: string;
   readonly active: boolean;
+  readonly term_template: string;
   readonly police_station_id: string | null;
   readonly financial_account_id: string | null;
   readonly document: string | null;
@@ -759,6 +762,7 @@ function mapYard(record: {
     capacityHint: record.capacity_hint ?? undefined,
     timezone: record.timezone,
     active: record.active,
+    termTemplate: record.term_template as Yard["termTemplate"],
     policeStationId: record.police_station_id ?? undefined,
     financialAccountId: record.financial_account_id ?? undefined,
     document: record.document ?? undefined,
