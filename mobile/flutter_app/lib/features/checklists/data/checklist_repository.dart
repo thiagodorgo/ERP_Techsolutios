@@ -1004,6 +1004,7 @@ class ChecklistRepository extends ChangeNotifier {
   /// resolveRunForWorkOrder trata offline sem lançar.
   Future<void> downloadPendingRuns() async {
     final tenantId = _session.activeTenant.tenantId;
+    final userId = _session.user.userId;
 
     // Creation is a separate first step: dependent answers and attachment
     // metadata are not eligible for replay until the server ID is durable.
@@ -1121,7 +1122,10 @@ class ChecklistRepository extends ChangeNotifier {
     // Runs locais referenciadas por ações de checklist pendentes...
     final localRunIds = <String>{};
     for (final action in await _syncQueue.pendingForTenant(tenantId)) {
-      if (!_checklistActionTypes.contains(action.type)) continue;
+      if (action.userId != userId ||
+          !_checklistActionTypes.contains(action.type)) {
+        continue;
+      }
       final localRunId = action.payload['local_run_id'];
       if (localRunId is String && localRunId.isNotEmpty) {
         localRunIds.add(localRunId);
@@ -1134,7 +1138,11 @@ class ChecklistRepository extends ChangeNotifier {
 
     for (final localRunId in localRunIds) {
       final run = await _localStore.loadRun(localRunId);
-      if (run == null || run.tenantId != tenantId) continue;
+      if (run == null ||
+          run.tenantId != tenantId ||
+          run.executedByUserId != userId) {
+        continue;
+      }
       if (run.kind == MobileChecklistRunKind.yardEntry) continue;
       final serverId = run.serverId?.trim();
       if (serverId != null && serverId.isNotEmpty) continue; // já baixada
