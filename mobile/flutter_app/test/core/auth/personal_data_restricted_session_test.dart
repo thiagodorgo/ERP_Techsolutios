@@ -501,6 +501,7 @@ void _replayRegressionTests() {
   test('G1 · telemetria de km mantém o evento intacto até o aceite', () async {
     final event = TelemetryEvent(
       localId: 'local-position',
+      userId: _owner,
       tenantId: _tenant,
       clientActionId: 'offline-position',
       eventType: TelemetryEventType.heartbeat,
@@ -535,6 +536,7 @@ void _replayRegressionTests() {
       ),
     );
     final replay = TelemetrySyncService(
+      userId: _owner,
       store: store,
       api: DioTelemetryApi(client),
     );

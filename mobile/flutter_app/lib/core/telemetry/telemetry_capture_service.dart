@@ -58,6 +58,7 @@ class TelemetryCaptureService {
     required LocationConsentStore consentStore,
     required TelemetrySignalSource signalSource,
     required bool Function() hasLocationSendPermission,
+    required String? Function() currentUserId,
     TelemetryIdFactory? idFactory,
     TelemetryClock? clock,
     this.appVersion = kAppVersion,
@@ -70,6 +71,7 @@ class TelemetryCaptureService {
        _consentStore = consentStore,
        _signalSource = signalSource,
        _hasLocationSendPermission = hasLocationSendPermission,
+       _currentUserId = currentUserId,
        _idFactory = idFactory ?? const Uuid().v4,
        _clock = clock ?? DateTime.now;
 
@@ -78,6 +80,7 @@ class TelemetryCaptureService {
   final LocationConsentStore _consentStore;
   final TelemetrySignalSource _signalSource;
   final bool Function() _hasLocationSendPermission;
+  final String? Function() _currentUserId;
   final TelemetryIdFactory _idFactory;
   final TelemetryClock _clock;
   final String appVersion;
@@ -87,7 +90,7 @@ class TelemetryCaptureService {
   /// Chamado depois de guardar uma posição, para ela sair logo.
   final void Function()? onHeartbeatQueued;
 
-  /// Identifica a fila e descarta pontos legados antes de capturar novos.
+  /// Confere a sessão e identifica a fila manual antes de capturar.
   final Future<bool> Function(String tenantId)? claimBuffer;
 
   Timer? _timer;
@@ -96,7 +99,8 @@ class TelemetryCaptureService {
   /// Muda a cada `stop`. A captura que começou num ciclo de primeiro plano só
   /// grava se ainda for o mesmo ciclo quando chegar a hora de gravar.
   int _foregroundCycle = 0;
-  bool _connectEmitted = false;
+  ({String tenantId, String userId})? _connectedOwner;
+  String? _lastPositionUserId;
   double? _lastLat;
   double? _lastLng;
   final Set<String> _refusalKeys = <String>{};
@@ -133,6 +137,7 @@ class TelemetryCaptureService {
     if (provider is ContinuousLocationTracker) {
       (provider as ContinuousLocationTracker).stopTracking();
     }
+    _lastPositionUserId = null;
     _lastLat = null;
     _lastLng = null;
   }
@@ -169,6 +174,12 @@ class TelemetryCaptureService {
         TelemetryCaptureOutcome.skippedNoConsent,
       );
     }
+    final userId = _currentUserId();
+    if (userId == null || userId.isEmpty) {
+      return TelemetryCaptureResult.skipped(
+        TelemetryCaptureOutcome.skippedUnavailable,
+      );
+    }
     if (!await _consentStore.hasAcceptedManualCapture()) {
       return TelemetryCaptureResult.skipped(
         TelemetryCaptureOutcome.skippedNoConsent,
@@ -182,6 +193,11 @@ class TelemetryCaptureService {
       );
     }
 
+    if (_currentUserId() != userId) {
+      return TelemetryCaptureResult.skipped(
+        TelemetryCaptureOutcome.skippedStopped,
+      );
+    }
     final reading = await _deviceLocationProvider.currentLocation();
     if (!reading.isAvailable || reading.fix == null) {
       return TelemetryCaptureResult.skipped(
@@ -191,7 +207,10 @@ class TelemetryCaptureService {
     }
 
     final fix = reading.fix!;
-    if (distanceFilterMeters > 0 && _lastLat != null && _lastLng != null) {
+    if (distanceFilterMeters > 0 &&
+        _lastPositionUserId == userId &&
+        _lastLat != null &&
+        _lastLng != null) {
       final moved = _distanceMeters(
         _lastLat!,
         _lastLng!,
@@ -209,6 +228,7 @@ class TelemetryCaptureService {
     final event = TelemetryEvent(
       localId: id,
       tenantId: tenantId,
+      userId: userId,
       clientActionId: id,
       eventType: TelemetryEventType.heartbeat,
       capturedAt: fix.recordedAt,
@@ -227,12 +247,16 @@ class TelemetryCaptureService {
     // RN-TELE-MOBILE-05: depois da última espera, nada se grava se o app já foi
     // para background. A conferência e a chamada de gravação são síncronas, então
     // um `stop` não cabe entre elas.
-    if (stillInForeground != null && !stillInForeground()) {
+    if (_currentUserId() != userId || stillInForeground?.call() == false) {
       return TelemetryCaptureResult.skipped(
         TelemetryCaptureOutcome.skippedStopped,
       );
     }
     await _store.enqueue(event);
+    if (_currentUserId() != userId || stillInForeground?.call() == false) {
+      return TelemetryCaptureResult.queued(event);
+    }
+    _lastPositionUserId = userId;
     _lastLat = fix.latitude;
     _lastLng = fix.longitude;
     onHeartbeatQueued?.call();
@@ -242,10 +266,14 @@ class TelemetryCaptureService {
   /// APP_CONNECT (login / foreground). De-dup por estado — não emite connect
   /// repetido enquanto já conectado (D-Ω4C-TELE-FLUTTER-EVENTS).
   Future<TelemetryEvent?> recordAppConnect({required String tenantId}) async {
-    if (_connectEmitted) return null;
-    _connectEmitted = true;
+    final userId = _currentUserId();
+    if (userId == null || userId.isEmpty) return null;
+    final owner = (tenantId: tenantId, userId: userId);
+    if (_connectedOwner == owner) return null;
+    _connectedOwner = owner;
     return _enqueueNonGpsEvent(
       tenantId: tenantId,
+      userId: userId,
       eventType: TelemetryEventType.appConnect,
     );
   }
@@ -254,10 +282,13 @@ class TelemetryCaptureService {
   Future<TelemetryEvent?> recordAppDisconnect({
     required String tenantId,
   }) async {
-    if (!_connectEmitted) return null;
-    _connectEmitted = false;
+    final owner = _connectedOwner;
+    if (owner == null || owner.tenantId != tenantId) return null;
+    _connectedOwner = null;
+    // A troca de organização registra a saída depois de trocar a sessão.
     return _enqueueNonGpsEvent(
       tenantId: tenantId,
+      userId: owner.userId,
       eventType: TelemetryEventType.appDisconnect,
     );
   }
@@ -270,12 +301,15 @@ class TelemetryCaptureService {
     required String? workOrderServerId,
     required String reason,
   }) async {
+    final userId = _currentUserId();
+    if (userId == null || userId.isEmpty) return null;
     final serverId = _validUuidOrNull(workOrderServerId);
-    final key = '${serverId ?? '-'}|$reason';
+    final key = '$userId|${serverId ?? '-'}|$reason';
     if (_refusalKeys.contains(key)) return null;
     _refusalKeys.add(key);
     return _enqueueNonGpsEvent(
       tenantId: tenantId,
+      userId: userId,
       eventType: TelemetryEventType.serviceRefusal,
       workOrderId: serverId,
       refusalReason: reason,
@@ -284,6 +318,7 @@ class TelemetryCaptureService {
 
   Future<TelemetryEvent> _enqueueNonGpsEvent({
     required String tenantId,
+    required String userId,
     required TelemetryEventType eventType,
     String? workOrderId,
     String? refusalReason,
@@ -293,6 +328,7 @@ class TelemetryCaptureService {
     final event = TelemetryEvent(
       localId: id,
       tenantId: tenantId,
+      userId: userId,
       clientActionId: id,
       eventType: eventType,
       capturedAt: now,

@@ -36,6 +36,21 @@ export class ImpoundPaymentController {
     return { body: { data: { intent: intent ? toImpoundPaymentIntentDto(intent) : null } } };
   }
 
+  async requery(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    const processId = readRouteParam(request.params.processId);
+    const result = await guarded(() => service.requery(actor, processId, request.body));
+    await recordRequestAuditBestEffort(request, {
+      action: "impound_payment.requeried",
+      resourceType: "impound_process",
+      resourceId: processId,
+      outcome: "success",
+      severity: "info",
+      metadata: { status: result.status },
+    });
+    return { body: { data: result } };
+  }
+
   async list(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
     const items = await guarded(() => service.listWithFacts(actor, readRouteParam(request.params.processId)));

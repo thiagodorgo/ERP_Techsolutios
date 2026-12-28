@@ -23,8 +23,9 @@ export const LEGACY_ISSUE_POLICY: IssuePolicy = {
     conta_bancaria_legado_a_confirmar: {
       CONTA_BANCARIA_A_CONFIRMAR: "blocking",
     },
-    legacy_proc_cidade_suspeita: { MEDICAO_MISTURADA: "reject" },
+    cidade_suspeita_no_legado: { MEDICAO_MISTURADA: "review" },
     organizacao_sem_depara_aprovado: { ORPHAN_PARENT: "reject" },
+    organizacao_sem_depara_informado: { ORPHAN_PARENT: "review" },
     organizacao_codigo_zero: { ORPHAN_PARENT: "review" },
     fone_com_texto_no_legado: { FONE_COM_TEXTO: "review" },
     email_invalido_no_legado: { EMAIL_INVALIDO: "review" },

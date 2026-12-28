@@ -53,3 +53,12 @@ export type GuincheiroCreatePayload = {
 
 // Edição: só vão os campos que a pessoa mudou.
 export type GuincheiroUpdatePayload = Partial<GuincheiroCreatePayload>;
+
+// "Usar como guincheiro" (POST /tow-drivers/from-user): o guincheiro nasce ligado a um usuário. Nada é inferido.
+export type GuincheiroFromUserPayload = {
+  readonly userId: string;
+  readonly fullName: string;
+  readonly supplierId: string;
+  readonly yardId: string;
+  readonly usualVehicleId?: string;
+};

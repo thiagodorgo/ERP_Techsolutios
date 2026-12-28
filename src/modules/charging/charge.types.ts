@@ -820,6 +820,7 @@ export type SettlementReceiptListItem = {
  * ANTES de qualquer row lock financeiro (ordem global: advisory → processo → título).
  */
 export type SettlementUnitContext = {
+  observeManualCutover(): Promise<boolean>;
   readonly fin: FinancialUowContext;
   readonly onlinePayments: import("../impound-payments/impound-payment.online-apply.js").OnlinePaymentUnitStore;
   lockProcessYard(process: SettlementProcessRef): Promise<ChargeLockedYardScope>;

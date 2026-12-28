@@ -371,7 +371,9 @@ if (!connectionString) {
       assert.deepEqual(event.payload, { runId: run.id, templateId: afterWrite.run.template_id, status: afterWrite.run.status, ...reference });
     };
     await trava("IMPOUND_GUARD_FAILED", "release_requirement_unmet");
-    await refused(call(actor, "POST", `${runRoute}/complete`, {}), 422, "YARD_EXIT_RECIPIENT_SIGNATURE_REQUIRED", "yard_exit_recipient_signature_required");
+    const observation = "Avaria na lateral";
+    await refused(call(actor, "POST", `${runRoute}/complete`, {}), 422, "DIVERGENCE_OBSERVATION_REQUIRED", "divergence_observation_required");
+    await refused(call(actor, "POST", `${runRoute}/complete`, { observation }), 422, "YARD_EXIT_RECIPIENT_SIGNATURE_REQUIRED", "yard_exit_recipient_signature_required");
 
     const recipient = await comparison();
     const stamp = { recipientPartyId: recipient.recipientPartyId, recipientVersion: recipient.recipientVersion };
@@ -386,7 +388,6 @@ if (!connectionString) {
         { componentId: own.componentId, value: { status: "signed", role: "responsible", name: "Quem Retira", attachmentId: attachment.id }, metadata: stamp },
       ],
     }));
-    const observation = "Avaria na lateral";
     const divergence = { observation, componentId: own.conditionId, fileUrl: "https://storage.example/avaria.jpg" };
     const acknowledgement = { message: "Ciente", observation, metadata: stamp };
     await refusedWrite("acknowledgement", acknowledgement, 409, "ACKNOWLEDGEMENT_NOT_REQUIRED", "acknowledgement_not_required");

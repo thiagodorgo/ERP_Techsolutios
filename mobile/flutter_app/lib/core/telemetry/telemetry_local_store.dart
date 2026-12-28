@@ -19,14 +19,16 @@ abstract class TelemetryLocalStore {
 
   /// Atualiza apenas o diagnóstico de um evento ainda presente. Não recria
   /// posição apagada durante um envio em voo.
-  Future<void> markFailedIfPresent(TelemetryEvent event);
+  Future<void> markFailedIfPresent(TelemetryEvent event, String userId);
 
-  /// Eventos pendentes/failed do tenant, com teto de lote: menos tentativas
+  /// Eventos pendentes/failed do titular no tenant, com teto de lote: menos tentativas
   /// primeiro e, no empate, `capturedAt` ASC, para itens retidos não ocuparem
   /// o lote inteiro na frente de uma posição nova.
-  /// Nenhum número de falhas tira um evento daqui.
+  /// Nenhum número de falhas tira um evento daqui. Linhas legadas sem
+  /// titular ficam guardadas: não há como atribuí-las à sessão atual.
   Future<List<TelemetryEvent>> pendingForTenant(
     String tenantId, {
+    required String userId,
     int limit = 50,
   });
 
@@ -35,15 +37,15 @@ abstract class TelemetryLocalStore {
 
   /// Remove uma linha (purga de estado terminal:
   /// accepted/already_applied/rejected).
-  Future<void> remove(String localId);
+  Future<void> remove(String localId, String tenantId, String userId);
 
   /// Housekeeping — remove linhas já marcadas `synced` do tenant.
-  Future<void> purgeSynced(String tenantId);
+  Future<void> purgeSynced(String tenantId, String userId);
 
   /// Apaga os eventos COM coordenada ainda não enviados (`pending`/`failed`)
-  /// da organização, quando o titular revoga ou a organização recusa
+  /// do titular, quando ele revoga ou a organização recusa
   /// (B-SAN3-17, P7 e P8). Os eventos sem GPS ficam.
-  Future<void> discardLocationEventsForTenant(String tenantId);
+  Future<void> discardLocationEventsForTenant(String tenantId, String userId);
 }
 
 class InMemoryTelemetryLocalStore implements TelemetryLocalStore {
@@ -64,9 +66,13 @@ class InMemoryTelemetryLocalStore implements TelemetryLocalStore {
   }
 
   @override
-  Future<void> markFailedIfPresent(TelemetryEvent event) async {
+  Future<void> markFailedIfPresent(TelemetryEvent event, String userId) async {
     final current = _events[event.localId];
-    if (current == null || current.tenantId != event.tenantId) return;
+    if (current == null ||
+        current.tenantId != event.tenantId ||
+        current.userId != userId) {
+      return;
+    }
     _events[event.localId] = current.copyWith(
       syncStatus: event.syncStatus,
       retryCount: event.retryCount,
@@ -78,11 +84,14 @@ class InMemoryTelemetryLocalStore implements TelemetryLocalStore {
   @override
   Future<List<TelemetryEvent>> pendingForTenant(
     String tenantId, {
+    required String userId,
     int limit = 50,
   }) async {
     final pending =
         _events.values
-            .where((event) => event.tenantId == tenantId)
+            .where(
+              (event) => event.tenantId == tenantId && event.userId == userId,
+            )
             .where(
               (event) =>
                   event.syncStatus == SyncStatus.pending ||
@@ -105,23 +114,32 @@ class InMemoryTelemetryLocalStore implements TelemetryLocalStore {
   }
 
   @override
-  Future<void> remove(String localId) async {
-    _events.remove(localId);
+  Future<void> remove(String localId, String tenantId, String userId) async {
+    final event = _events[localId];
+    if (event != null && event.tenantId == tenantId && event.userId == userId) {
+      _events.remove(localId);
+    }
   }
 
   @override
-  Future<void> purgeSynced(String tenantId) async {
+  Future<void> purgeSynced(String tenantId, String userId) async {
     _events.removeWhere(
       (_, event) =>
-          event.tenantId == tenantId && event.syncStatus == SyncStatus.synced,
+          event.tenantId == tenantId &&
+          event.userId == userId &&
+          event.syncStatus == SyncStatus.synced,
     );
   }
 
   @override
-  Future<void> discardLocationEventsForTenant(String tenantId) async {
+  Future<void> discardLocationEventsForTenant(
+    String tenantId,
+    String userId,
+  ) async {
     _events.removeWhere(
       (_, event) =>
           event.tenantId == tenantId &&
+          event.userId == userId &&
           event.latitude != null &&
           (event.syncStatus == SyncStatus.pending ||
               event.syncStatus == SyncStatus.failed),
@@ -141,14 +159,15 @@ class DriftTelemetryLocalStore implements TelemetryLocalStore {
   Future<void> save(TelemetryEvent event) async {
     await _db.customInsert(
       'INSERT OR REPLACE INTO telemetry_events '
-      '(local_id, tenant_id, client_action_id, event_type, captured_at, '
+      '(local_id, tenant_id, user_id, client_action_id, event_type, captured_at, '
       'latitude, longitude, accuracy_meters, speed_kmh, signal_type, '
       'app_version, work_order_id, refusal_reason, sync_status, retry_count, '
       'last_error_code, last_safe_error, created_at, synced_at) '
-      'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+      'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
       variables: [
         Variable<String>(event.localId),
         Variable<String>(event.tenantId),
+        Variable<String>(event.userId),
         Variable<String>(event.clientActionId),
         Variable<String>(event.eventType.wire),
         Variable<int>(event.capturedAt.millisecondsSinceEpoch),
@@ -171,11 +190,11 @@ class DriftTelemetryLocalStore implements TelemetryLocalStore {
   }
 
   @override
-  Future<void> markFailedIfPresent(TelemetryEvent event) async {
+  Future<void> markFailedIfPresent(TelemetryEvent event, String userId) async {
     await _db.customStatement(
       'UPDATE telemetry_events SET sync_status = ?, retry_count = ?, '
       'last_error_code = ?, last_safe_error = ? '
-      'WHERE local_id = ? AND tenant_id = ?',
+      'WHERE local_id = ? AND tenant_id = ? AND user_id = ?',
       [
         event.syncStatus.name,
         event.retryCount,
@@ -183,6 +202,7 @@ class DriftTelemetryLocalStore implements TelemetryLocalStore {
         event.lastSafeError,
         event.localId,
         event.tenantId,
+        userId,
       ],
     );
   }
@@ -190,15 +210,20 @@ class DriftTelemetryLocalStore implements TelemetryLocalStore {
   @override
   Future<List<TelemetryEvent>> pendingForTenant(
     String tenantId, {
+    required String userId,
     int limit = 50,
   }) async {
     final rows = await _db
         .customSelect(
           'SELECT * FROM telemetry_events '
-          'WHERE tenant_id = ? '
+          'WHERE tenant_id = ? AND user_id = ? '
           "AND sync_status IN ('pending', 'failed') "
           'ORDER BY retry_count ASC, captured_at ASC LIMIT ?',
-          variables: [Variable<String>(tenantId), Variable<int>(limit)],
+          variables: [
+            Variable<String>(tenantId),
+            Variable<String>(userId),
+            Variable<int>(limit),
+          ],
         )
         .get();
     return rows.map(_eventFromRow).toList();
@@ -217,28 +242,31 @@ class DriftTelemetryLocalStore implements TelemetryLocalStore {
   }
 
   @override
-  Future<void> remove(String localId) async {
+  Future<void> remove(String localId, String tenantId, String userId) async {
     await _db.customStatement(
-      'DELETE FROM telemetry_events WHERE local_id = ?',
-      [localId],
+      'DELETE FROM telemetry_events WHERE local_id = ? AND tenant_id = ? AND user_id = ?',
+      [localId, tenantId, userId],
     );
   }
 
   @override
-  Future<void> purgeSynced(String tenantId) async {
+  Future<void> purgeSynced(String tenantId, String userId) async {
     await _db.customStatement(
-      "DELETE FROM telemetry_events WHERE tenant_id = ? AND sync_status = 'synced'",
-      [tenantId],
+      "DELETE FROM telemetry_events WHERE tenant_id = ? AND user_id = ? AND sync_status = 'synced'",
+      [tenantId, userId],
     );
   }
 
   @override
-  Future<void> discardLocationEventsForTenant(String tenantId) async {
+  Future<void> discardLocationEventsForTenant(
+    String tenantId,
+    String userId,
+  ) async {
     await _db.customStatement(
-      'DELETE FROM telemetry_events WHERE tenant_id = ? '
+      'DELETE FROM telemetry_events WHERE tenant_id = ? AND user_id = ? '
       'AND latitude IS NOT NULL '
       "AND sync_status IN ('pending', 'failed')",
-      [tenantId],
+      [tenantId, userId],
     );
   }
 
@@ -246,6 +274,7 @@ class DriftTelemetryLocalStore implements TelemetryLocalStore {
     return TelemetryEvent(
       localId: row.read<String>('local_id'),
       tenantId: row.read<String>('tenant_id'),
+      userId: row.readNullable<String>('user_id'),
       clientActionId: row.read<String>('client_action_id'),
       eventType: TelemetryEventType.fromWire(row.read<String>('event_type')),
       capturedAt: _fromMs(row.read<int>('captured_at')),

@@ -24,6 +24,7 @@ import { issueLotLink, openLotLink, protectRetryLinks, unprotectRetryLinks, LOT_
 import { SEND_PROVIDER_STARTED } from "./auction-lot-outbox.job.js";
 import { buildLotMail, DisabledAuctionLotMailer } from "./auction-lot-mailer.js";
 import { buildLotPackage, readLegacyLotPhotos, type LotPackageSnapshot } from "./auction-lot-package.js";
+import type { AuctionLotHandOver } from "./auction-lot-handover.js";
 
 export async function assertPreparedArtifact(
   store: AuctionLotArtifactStore,
@@ -351,20 +352,22 @@ async function loadRetryLinks(client: PrismaClient, tenantId: string, row: SendR
 async function markOutcome(
   client: PrismaClient, tenantId: string, row: SendRow,
   outcome: { messageId?: string; errorCode?: string }, managed = false,
-): Promise<void> {
-  await withTenantRls(client, tenantId, async (tx) => {
+): Promise<boolean> {
+  return withTenantRls(client, tenantId, async (tx) => {
     const updated = await tx.$executeRaw`
       UPDATE auction_lot_dispatches
          SET status=CASE
                WHEN ${outcome.messageId ? "SENT" : "FAILED"}::text='FAILED' THEN 'FAILED'
-               WHEN ${managed} AND status='CONFIRMED' THEN status
+               WHEN status IN ('CONFIRMED','SUPERSEDED') THEN status
                ELSE 'SENT'
              END,
              updated_at=now()
-       WHERE tenant_id=${tenantId}::uuid AND id=${row.dispatch_id}::uuid AND status <> 'SUPERSEDED'
-         AND (NOT ${managed} OR status IN ('SENDING','CONFIRMED'))
+       WHERE tenant_id=${tenantId}::uuid AND id=${row.dispatch_id}::uuid
+         AND (status <> 'SUPERSEDED' OR ${Boolean(outcome.messageId)})
+         AND (NOT ${managed} OR status IN ('SENDING','CONFIRMED','SUPERSEDED'))
     `;
-    if (updated === 0) return;
+    if (updated === 0) return false;
+    let accepted = false;
     if (outcome.messageId) {
       const written = await tx.$executeRaw`
         UPDATE auction_lot_dispatch_attempts SET status='SENT',message_id=${outcome.messageId},completed_at=now(),error_code=NULL
@@ -377,6 +380,7 @@ async function markOutcome(
            )))
       `;
       if (managed && written !== 1) throw new Error("lot_send_attempt_changed");
+      accepted = written === 1;
     } else {
       const written = await tx.$executeRaw`
         UPDATE auction_lot_dispatch_attempts SET status='FAILED',error_code=${outcome.errorCode ?? "mail_failed"},completed_at=now()
@@ -387,9 +391,15 @@ async function markOutcome(
       await tx.$executeRaw`UPDATE auction_lot_dispatch_tokens SET revoked_at=now() WHERE tenant_id=${tenantId}::uuid AND attempt_id=${row.attempt_id}::uuid AND revoked_at IS NULL`;
     }
     await tx.$executeRaw`
-      UPDATE auction_lot_dispatch_outboxes SET payload=payload-'protected_links'
-       WHERE tenant_id=${tenantId}::uuid AND dispatch_id=${row.dispatch_id}::uuid
-         AND event_type='auction.lot_dispatch.send_requested' AND payload->>'attempt_id'=${row.attempt_id}`;
+      UPDATE auction_lot_dispatch_outboxes o
+         SET payload=payload-'protected_links' || CASE WHEN ${accepted}
+           THEN jsonb_build_object('passage_actor_id', d.updated_by, 'passage_version', d.version)
+           ELSE '{}'::jsonb END
+        FROM auction_lot_dispatches d
+       WHERE o.tenant_id=${tenantId}::uuid AND o.dispatch_id=${row.dispatch_id}::uuid
+         AND d.tenant_id=o.tenant_id AND d.id=o.dispatch_id
+         AND o.event_type='auction.lot_dispatch.send_requested' AND o.payload->>'attempt_id'=${row.attempt_id}`;
+    return accepted;
   });
 }
 
@@ -398,6 +408,7 @@ export function createAuctionLotDispatchSendJobHandler(dependencies?: {
   mailer: { send(message: ReturnType<typeof buildLotMail>): Promise<{ messageId: string }> };
   store?: Pick<AuctionLotArtifactStore, "open">;
   reserveDelivery?: (tenantId: string, outboxId: string, dispatchId: string, attemptId: string) => Promise<boolean>;
+  handOver?: AuctionLotHandOver;
 }) {
   return async (payload: JobPayload, job: JobEnvelope): Promise<void> => {
     const tenantId = job.tenantId;
@@ -436,6 +447,8 @@ export function createAuctionLotDispatchSendJobHandler(dependencies?: {
       }
       throw error;
     }
-    await markOutcome(prisma, tenantId, row, accepted, managed);
+    if (await markOutcome(prisma, tenantId, row, accepted, managed)) {
+      await dependencies.handOver?.({ tenantId, attemptId, dispatchId: row.dispatch_id });
+    }
   };
 }

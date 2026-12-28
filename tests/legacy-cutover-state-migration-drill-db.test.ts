@@ -5,6 +5,8 @@ import test, { type TestContext } from "node:test";
 import { Client } from "pg";
 
 import { splitStatements } from "../scripts/migration-transaction-guard.mjs";
+import { createPrismaClient } from "../src/database/pg-connection.js";
+import { withRoleCatalogLock } from "./helpers/auth-identity-fixture.js";
 
 const migrations = new URL("../prisma/migrations/", import.meta.url);
 const migration = "20270109010000_add_legacy_cutover_state";
@@ -198,7 +200,7 @@ test("V-10B-EST-1: immediate prefix, catalog, transactional reversal and current
   assert.equal(statements[0]?.code, "BEGIN");
   assert.equal(statements.at(-1)?.code, "COMMIT");
   const body = statements.slice(1, -1);
-  assert.ok(body.every(({ code }) => !/^\s*(?:GRANT|COMMIT|ROLLBACK)\b/i.test(code)));
+  assert.ok(body.every(({ code }) => !/^\s*(?:grant|commit|rollback)\b/i.test(code)));
   const createCurrentIndex = body.find(({ text }) => text.startsWith(`CREATE UNIQUE INDEX "${currentIndex}"`))?.text;
   assert.ok(createCurrentIndex);
 
@@ -208,8 +210,10 @@ test("V-10B-EST-1: immediate prefix, catalog, transactional reversal and current
   url.pathname = `/${database}`;
   const db = new Client({ connectionString: url.toString() });
   await admin.connect();
+  const catalog = createPrismaClient(process.env.DATABASE_URL);
   try {
-    await admin.query(`CREATE DATABASE "${database}" TEMPLATE template0`);
+    // Hold the shared lock on a separate connection: database DDL requires autocommit.
+    await withRoleCatalogLock(catalog, () => admin.query(`CREATE DATABASE "${database}" TEMPLATE template0`));
     try {
       await db.connect();
       await db.query("SET TIME ZONE 'UTC'");
@@ -240,9 +244,9 @@ test("V-10B-EST-1: immediate prefix, catalog, transactional reversal and current
       await assertCatalog(db);
     } finally {
       await db.end();
-      await admin.query(`DROP DATABASE "${database}"`);
+      await withRoleCatalogLock(catalog, () => admin.query(`DROP DATABASE "${database}"`));
     }
   } finally {
-    await admin.end();
+    await Promise.all([admin.end(), catalog.$disconnect()]);
   }
 });

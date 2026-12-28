@@ -9,6 +9,7 @@ import { Prisma, type PrismaClient } from "@prisma/client";
 import { PrismaProcessPartyRoleRepository } from "../parties/process-party-prisma.repository.js";
 import { fiscalMembershipDay, listFiscalConfigurationInTransaction } from "./fiscal-prisma.repository.js";
 import { PrismaFiscalLinkSession } from "./fiscal-charge-link-prisma.js";
+import { PrismaCteTransportRouteRepository } from "./cte-transport-route.repository.js";
 import type { HistoricalCharge } from "./fiscal-charge-link.js";
 import { findIssueReplay, mostRecentRecipient, resolveNewIssue, type ScopedNfseIssue } from "./fiscal-nfse-issue.js";
 import { resolveNfseReadContext, type NfseReadInput, type NfseReadDocument } from "./nfse-read.repository.js";
@@ -479,7 +480,10 @@ export class PrismaFiscalDocumentRepository implements FiscalDocumentRepository 
         }
         const context = { process, yardCityIbgeCode: yard.cityIbgeCode, charge };
         assertLedgerEligibility(context);
-        const resolved = await resolveNewIssue(scoped, yard, session, charge.fiscalOrigin, write);
+        const resolved = await resolveNewIssue(scoped, yard, session, charge.fiscalOrigin, write, {
+          repository: new PrismaCteTransportRouteRepository(tx),
+          scope: { tenantId, processId: scoped.processId },
+        });
         if (!write || !resolved) return undefined;
 
         const documents = await tx.fiscalDocument.findMany({

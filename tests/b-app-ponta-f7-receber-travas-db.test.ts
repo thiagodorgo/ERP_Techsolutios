@@ -42,6 +42,7 @@ if (!databaseUrl) {
   let profileId: string;
   let deliverer: { id: string; headers: Record<string, string> };
   let receiver: typeof deliverer;
+  let readOnly: typeof deliverer;
 
   before(async () => {
     process.env.NODE_ENV = "test";
@@ -92,6 +93,13 @@ if (!databaseUrl) {
 
     deliverer = await createOperator("Operador da entrega");
     receiver = await createOperator("Operador do recebimento");
+    readOnly = await createOperator("Operador de consulta");
+    const transitionPermission = await ensurePermission(admin, "impound:transition");
+    await admin.userPermissionGrant.create({ data: {
+      tenant_id: tenantId, user_id: readOnly.id, permission_id: transitionPermission.id,
+      effect: "deny", reason: "Operador de consulta da recepção",
+      created_by: readOnly.id, updated_by: readOnly.id,
+    } });
     server = createApp(new PrismaCoreSaasService(new PrismaCoreSaasStore(role.client), role.client)).listen(0, "127.0.0.1");
     url = await getBaseUrl(server);
   });
@@ -102,17 +110,21 @@ if (!databaseUrl) {
     await admin.$disconnect();
   });
 
-  async function seedReception({ complete = true, deliveredBy }: { complete?: boolean; deliveredBy?: string | null } = {}) {
+  async function seedReception({
+    complete = true,
+    deliveredBy,
+    receptionYardId = yardId,
+  }: { complete?: boolean; deliveredBy?: string | null; receptionYardId?: string } = {}) {
     const now = new Date();
     const order = deliveredBy === undefined ? undefined : await admin.workOrder.create({
       data: {
-        tenant_id: tenantId, code: `OS-${randomUUID()}`, title: "Remoção", yard_id: yardId,
+        tenant_id: tenantId, code: `OS-${randomUUID()}`, title: "Remoção", yard_id: receptionYardId,
         status: "completed", completed_at: now, completed_by: deliveredBy,
       },
     });
     const [process] = await admin.$queryRaw<Array<{ id: string }>>`
       INSERT INTO impound_processes (tenant_id, profile_id, yard_id, service_order_id, vehicle_plate, origin_authority, status, entered_at)
-      VALUES (${tenantId}::uuid, ${profileId}::uuid, ${yardId}::uuid, ${order?.id ?? null}::uuid,
+      VALUES (${tenantId}::uuid, ${profileId}::uuid, ${receptionYardId}::uuid, ${order?.id ?? null}::uuid,
         ${`REC${randomUUID().slice(0, 4).toUpperCase()}`}, 'Órgão de teste', 'RECEPTION', ${now})
       RETURNING id
     `;
@@ -144,6 +156,22 @@ if (!databaseUrl) {
   const receive = (id: string, actor = receiver) => requestJson(url, `${path(id)}/transitions`, {
     method: "POST", headers: actor.headers, body: { to: "ACTIVE_CUSTODY" },
   });
+
+  const pendingAction = "impound.reception_pending";
+  const pendingAudit = (id: string) => admin.auditLog.findMany({
+    where: { tenant_id: tenantId, entity: "impound_process", entity_id: id, action: pendingAction },
+  });
+  const recordPending = (id: string, body: Record<string, unknown>, actor = receiver) =>
+    fetch(`${url}${path(id)}/reception-pending`, {
+      method: "POST", headers: { ...actor.headers, "content-type": "application/json" }, body: JSON.stringify(body),
+    });
+
+  async function receptionQueueRow(id: string) {
+    const reply = await requestJson(url, "/api/v1/impound-processes?queue=awaiting_receipt", { headers: receiver.headers });
+    assert.equal(reply.status, 200, JSON.stringify(reply.body));
+    const { items } = reply.body as { items: Array<{ id: string; receptionPending: unknown }> };
+    return items.find((item) => item.id === id);
+  }
 
   async function assertRefused(id: string, reason: string, actor = receiver) {
     const before = await state(id);
@@ -212,6 +240,94 @@ if (!databaseUrl) {
       event: { type: "STATUS_CHANGE", payload: {}, occurredAt: new Date(), actorId: receiver.id },
     }), (error: unknown) => error instanceof ImpoundError && error.reason === "concurrent_custody_append");
     assert.deepEqual(await state(id), before);
+  });
+
+  test("T-7-2-db grava motivo em RECEPTION, projeta a auditoria mais recente e permite receber depois", async () => {
+    const id = await seedReception({ deliveredBy: deliverer.id });
+    const before = await state(id);
+    assert.equal((await receptionQueueRow(id))?.receptionPending, null);
+
+    const blank = await recordPending(id, { reason: " \t " });
+    assert.equal(blank.status, 400);
+    assert.equal((await blank.json()).error.reason, "required_field");
+    assert.deepEqual(await state(id), before);
+    assert.deepEqual(await pendingAudit(id), []);
+
+    const first = await recordPending(id, { reason: "  Aguardando conferência  " }, deliverer);
+    assert.equal(first.status, 204, await first.text());
+    assert.deepEqual((await pendingAudit(id)).map((audit) => [audit.actor_user_id, audit.metadata]), [
+      [deliverer.id, { reason: "Aguardando conferência" }],
+    ]);
+
+    const second = await recordPending(id, {
+      reason: "  Responsável ainda não chegou  ", actorId: deliverer.id, recordedAt: "2000-01-01T00:00:00.000Z",
+    });
+    assert.equal(second.status, 204, await second.text());
+    const audit = await pendingAudit(id);
+    assert.equal(audit.length, 2);
+    const latest = audit.find((entry) => entry.actor_user_id === receiver.id);
+    assert.ok(latest);
+    assert.deepEqual(latest.metadata, { reason: "Responsável ainda não chegou" });
+    assert.deepEqual((await receptionQueueRow(id))?.receptionPending, {
+      reason: "Responsável ainda não chegou",
+      actorName: "Operador do recebimento",
+      recordedAt: latest.created_at.toISOString(),
+    });
+    assert.deepEqual(await state(id), before);
+
+    assert.equal((await confirmTrv(id)).status, 200);
+    assert.equal((await receive(id)).status, 200);
+    const received = await state(id);
+    assert.equal(received.status, "ACTIVE_CUSTODY");
+    assert.deepEqual(received.entered_at, before.entered_at);
+    assert.equal(await receptionQueueRow(id), undefined);
+
+    const late = await recordPending(id, { reason: "Registro fora da recepção" });
+    assert.equal(late.status, 409);
+    assert.equal((await late.json()).error.reason, "reception_required");
+    assert.deepEqual(await state(id), received);
+    assert.equal((await pendingAudit(id)).length, 2);
+  });
+
+  test("T-7-2-db respeita a permissão de transição e o pátio do ator", async () => {
+    const id = await seedReception({ complete: false });
+    const before = await state(id);
+    const denied = await recordPending(id, { reason: "Aguardando conferência" }, readOnly);
+    assert.equal(denied.status, 403, await denied.text());
+    assert.deepEqual(await state(id), before);
+    assert.deepEqual(await pendingAudit(id), []);
+
+    const otherYard = await admin.yard.create({
+      data: { tenant_id: tenantId, name: "Outro pátio FP-7", address: "Endereço de teste" },
+    });
+    const other = await seedReception({ receptionYardId: otherYard.id, complete: false, deliveredBy: null });
+    const otherBefore = await state(other);
+    const hidden = await recordPending(other, { reason: "Aguardando conferência" });
+    assert.equal(hidden.status, 404);
+    assert.equal((await hidden.json()).error.reason, "not_found");
+    assert.deepEqual(await state(other), otherBefore);
+    assert.deepEqual(await pendingAudit(other), []);
+    assert.equal(await receptionQueueRow(other), undefined);
+  });
+
+  test("T-7-2-db falha da gravação da auditoria mantém processo e fila intactos", async () => {
+    const id = await seedReception({ complete: false, deliveredBy: deliverer.id });
+    const before = await state(id);
+    assert.equal((await receptionQueueRow(id))?.receptionPending, null);
+
+    // O CHECK do ensaio afeta somente a ação do processo sintético desta execução.
+    assert.match(id, /^[0-9a-f-]{36}$/i);
+    await admin.$executeRawUnsafe(`ALTER TABLE audit_logs ADD CONSTRAINT fp7_pending_audit_test
+      CHECK (entity_id <> '${id}' OR action <> 'impound.reception_pending') NOT VALID`);
+    try {
+      const rejected = await recordPending(id, { reason: "Aguardando conferência" });
+      assert.equal(rejected.status, 500, await rejected.text());
+      assert.deepEqual(await state(id), before);
+      assert.deepEqual(await pendingAudit(id), []);
+      assert.equal((await receptionQueueRow(id))?.receptionPending, null);
+    } finally {
+      await admin.$executeRaw`ALTER TABLE audit_logs DROP CONSTRAINT fp7_pending_audit_test`;
+    }
   });
 
   test("T-7-3-db mantém compatibilidade com OS concluída sem autor de entrega", async () => {

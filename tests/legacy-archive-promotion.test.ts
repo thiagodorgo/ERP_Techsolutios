@@ -52,11 +52,15 @@ function approverContext(userId: string = USER_ADMIN_APPROVER, roles: Authentica
   return { tenantId: TENANT_A, userId, roles, permissions: ROLE_PERMISSIONS.tenant_admin };
 }
 
+const organizationScopeReader: UserAccessScopeReader = {
+  listByUserForTenant: async () => [{ scope_type: "ORGANIZATION" }],
+};
+
 function harness(options: { readonly record?: HistoricalRecord | null; readonly accessScopes?: UserAccessScopeReader } = {}): Harness {
   const read = new FakeLegacyArchiveRepository();
   read.records = options.record === null ? [] : [options.record ?? promotableRecord()];
   const promotion = new FakeLegacyArchivePromotionRepository();
-  const service = new LegacyArchivePromotionService(read, promotion, async () => memoryApprovalService(), options.accessScopes);
+  const service = new LegacyArchivePromotionService(read, promotion, async () => memoryApprovalService(), options.accessScopes ?? organizationScopeReader);
   return { read, promotion, service };
 }
 
@@ -116,7 +120,7 @@ test("B-LEG-M14-03P P3: sem a chave de promoção o backend recusa, ainda que a 
 test("B-LEG-M14-03P A01-serviço: permissão do destino é exigida no pedido e revalidada na execução", async () => {
   const h = harness();
   const approvals = memoryApprovalService();
-  const service = new LegacyArchivePromotionService(h.read, h.promotion, async () => approvals);
+  const service = new LegacyArchivePromotionService(h.read, h.promotion, async () => approvals, organizationScopeReader);
   const request = promotionRequest();
   const authorized = adminActor();
   const withoutDestination = adminActor({
@@ -176,7 +180,7 @@ test("T-F6-EXCLUIDO-PROMOCAO: excluído fechado não gera aprovação nem promov
   const service = new LegacyArchivePromotionService(h.read, h.promotion, async () => {
     approvalRequests += 1;
     return approvals;
-  });
+  }, organizationScopeReader);
   const actor = adminActor();
   const request = promotionRequest();
   const { approval } = await service.requestPromotionApproval(actor, PROMOTION_RECORD_ID, request);
@@ -198,7 +202,7 @@ test("T-F6-EXCLUIDO-PROMOCAO: excluído fechado não gera aprovação nem promov
 test("B-LEG-M14-03P P5: pedido → decisão de OUTRO administrador → execução indivisível do processo novo", async () => {
   const h = harness();
   const approvals = memoryApprovalService();
-  const service = new LegacyArchivePromotionService(h.read, h.promotion, async () => approvals);
+  const service = new LegacyArchivePromotionService(h.read, h.promotion, async () => approvals, organizationScopeReader);
   const actor = adminActor();
   const request = promotionRequest();
 
@@ -276,7 +280,7 @@ test("B-LEG-M14-03P P6: qualquer diferença entre o aprovado e o executado inval
   for (const [index, variant] of variants.entries()) {
     const h = harness();
     const approvals = memoryApprovalService();
-    const service = new LegacyArchivePromotionService(h.read, h.promotion, async () => approvals);
+    const service = new LegacyArchivePromotionService(h.read, h.promotion, async () => approvals, organizationScopeReader);
     const actor = adminActor();
     const request = promotionRequest();
     const { approval } = await service.requestPromotionApproval(actor, PROMOTION_RECORD_ID, request);
@@ -294,7 +298,7 @@ test("B-LEG-M14-03P P6: qualquer diferença entre o aprovado e o executado inval
 test("B-LEG-M14-03P P7: repetir o mesmo pedido devolve o mesmo processo; segunda aprovação é conflito", async () => {
   const h = harness();
   const approvals = memoryApprovalService();
-  const service = new LegacyArchivePromotionService(h.read, h.promotion, async () => approvals);
+  const service = new LegacyArchivePromotionService(h.read, h.promotion, async () => approvals, organizationScopeReader);
   const actor = adminActor();
   const request = promotionRequest();
   const { approval } = await service.requestPromotionApproval(actor, PROMOTION_RECORD_ID, request);
@@ -412,7 +416,7 @@ test("B-LEG-M14-03P P10: pendente, reprovada, inexistente ou de outra entidade n
 test("B-LEG-M14-03P P11: sem retroatividade — o processo nasce em remoção e o evento é ato de hoje", async () => {
   const h = harness();
   const approvals = memoryApprovalService();
-  const service = new LegacyArchivePromotionService(h.read, h.promotion, async () => approvals);
+  const service = new LegacyArchivePromotionService(h.read, h.promotion, async () => approvals, organizationScopeReader);
   const actor = adminActor();
   const request = promotionRequest();
   const before = Date.now();
@@ -440,7 +444,7 @@ test("B-LEG-M14-03P P11: sem retroatividade — o processo nasce em remoção e 
 test("B-LEG-M14-03P P12: a execução não reescreve nem carrega o registro histórico", async () => {
   const h = harness();
   const approvals = memoryApprovalService();
-  const service = new LegacyArchivePromotionService(h.read, h.promotion, async () => approvals);
+  const service = new LegacyArchivePromotionService(h.read, h.promotion, async () => approvals, organizationScopeReader);
   const actor = adminActor();
   const request = promotionRequest();
   const pristine = structuredClone(h.read.records[0]!);
@@ -562,7 +566,7 @@ test("B-LEG-M14-03P P15: os metadados da promoção seguem a allowlist de audito
 test("B-LEG-M14-03P P16: falha na execução é registrada como falha e propaga (nunca vira aceite)", async () => {
   const h = harness();
   const approvals = memoryApprovalService();
-  const service = new LegacyArchivePromotionService(h.read, h.promotion, async () => approvals);
+  const service = new LegacyArchivePromotionService(h.read, h.promotion, async () => approvals, organizationScopeReader);
   const actor = adminActor();
   const request = promotionRequest();
   const { approval } = await service.requestPromotionApproval(actor, PROMOTION_RECORD_ID, request);
@@ -583,7 +587,7 @@ test("promoção recusa pátio inexistente ou de outra organização antes de pe
   const approvals = memoryApprovalService();
   const original = approvals.request.bind(approvals);
   approvals.request = async (...args) => { requests++; return original(...args); };
-  const service = new LegacyArchivePromotionService(h.read, h.promotion, async () => approvals);
+  const service = new LegacyArchivePromotionService(h.read, h.promotion, async () => approvals, organizationScopeReader);
   for (const yardId of [randomUUID(), PROMOTION_OTHER_YARD_ID]) {
     await assert.rejects(service.requestPromotionApproval(adminActor(), PROMOTION_RECORD_ID, promotionRequest({ yardId })), archiveError(404, "not_found"));
   }

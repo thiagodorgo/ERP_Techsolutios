@@ -1,3 +1,4 @@
+import { observeCutover } from "../legacy-import/cutover-write-gate.js";
 import { Prisma, type ImpoundSettlementReversal, type PrismaClient } from "@prisma/client";
 
 import { PrismaOnlinePaymentStore } from "../impound-payments/impound-payment.online-store.prisma.js";
@@ -1740,6 +1741,7 @@ export class PrismaSettlementUnitRunner implements SettlementUnitRunner {
     return runLedgerWrite(() => withTenantRls(this.prismaClient, tenantId, async (tx) => {
       const charges = new PrismaChargeRepository(tx);
       return work({
+        observeManualCutover: () => observeCutover(tx, tenantId),
         fin: createFinancialUowContextForTx(tx, tenantId),
         charges,
         reversals: new PrismaSettlementReversalStore(tx),

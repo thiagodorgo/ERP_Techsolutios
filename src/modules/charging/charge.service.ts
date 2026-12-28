@@ -705,7 +705,7 @@ export class ChargeService {
         if (asOfDate < today) {
           throw new ChargeError(422, "CHARGE_INVALID", "as_of_in_past", "The simulation date cannot be before today.");
         }
-        requested = asOfDate === today ? now : zonedDateAtWallTime(asOfDate, wall, ctx.timezone);
+        requested = asOfDate === today ? now : zonedDateAtWallTime(asOfDate, wall, ctx.timezone, now.getUTCMilliseconds());
       }
       const asOf = effectiveAsOf(ctx.frozenAt, requested ?? now);
       const params = ctx.enteredAt ? buildAccrualParams(ctx, asOf) : undefined;
@@ -1603,7 +1603,7 @@ function isValidDateOnly(value: string): boolean {
 
 // Instante da data local `dateOnly` na hora de parede `wall` do fuso (R-9). Converte por duas passadas de offset
 // (DST-safe): parede-como-UTC − offset do fuso naquele instante.
-function zonedDateAtWallTime(dateOnly: string, wall: { readonly hour: number; readonly minute: number; readonly second: number }, timeZone: string): Date {
+function zonedDateAtWallTime(dateOnly: string, wall: { readonly hour: number; readonly minute: number; readonly second: number }, timeZone: string, millisecond: number): Date {
   const [year, month, day] = dateOnly.split("-").map(Number) as [number, number, number];
   const wallAsUtc = Date.UTC(year, month - 1, day, wall.hour, wall.minute, wall.second);
   let guess = wallAsUtc;
@@ -1612,7 +1612,7 @@ function zonedDateAtWallTime(dateOnly: string, wall: { readonly hour: number; re
     const seenAsUtc = Date.UTC(seen.year, seen.month - 1, seen.day, seen.hour, seen.minute, seen.second);
     guess = wallAsUtc - (seenAsUtc - guess);
   }
-  return new Date(guess);
+  return new Date(guess + millisecond);
 }
 
 // A-01 — identidade lógica do período devido = (refDate, ocorrência daquela refDate no horizonte). O ordinal
@@ -1989,7 +1989,10 @@ async function runManualSettlementInUnit(
   input: ManualSettlementUnitInput,
 ): Promise<{ result: ManualSettlementResult; lotIds: readonly string[] }> {
   const { tenantId, actorUserId, processId, parsed, fingerprint, account, competencia } = input;
-  // (1) Período PRIMEIRO: advisory SHARED antes de qualquer row lock (regra do lar único, DIN-008). O settle
+  if (await unit.observeManualCutover()) {
+    throw new ChargeError(409, "CHARGE_CONFLICT", "cutover_in_progress", "Quitação suspensa durante a virada.");
+  }
+  // (1) Período após a trava da virada: advisory SHARED antes de qualquer row lock (regra do lar único, DIN-008). O settle
   // não tem fast-fail próprio de período — a autoridade é o guard compartilhado com o payTitle.
   await assertTitlePaymentPeriodInUnit(unit.fin, competencia);
   // (2) FOR UPDATE do processo: serializa quitação × reajuste × leilão no mesmo processo; cross-tenant ⇒ 404.

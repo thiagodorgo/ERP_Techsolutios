@@ -22,7 +22,14 @@ test("T-5 F1a · prefixos atômicos, volta operacional, legado, índices e CHECK
     const indices = async (schema: string) => (await db.query<{ indexdef: string }>(
       `SELECT indexdef FROM pg_indexes WHERE schemaname = $1 AND tablename = 'impound_payment_refs'
         AND indexname IN ($2, $3) ORDER BY indexname`, [schema, dueName, rearmName],
-    )).rows.map(row => normalized(row.indexdef).replace(` ON ${schema}.`, " ON "));
+    )).rows.map(({ indexdef }) => {
+      const definition = normalized(indexdef);
+      // PostgreSQL pode usar o alias da sessão ao decompilar um índice temporário.
+      const canonical = schema.startsWith("pg_temp_")
+        ? definition.replace(" ON pg_temp.impound_payment_refs ", ` ON ${schema}.impound_payment_refs `)
+        : definition;
+      return canonical.replace(` ON ${schema}.impound_payment_refs `, " ON impound_payment_refs ");
+    });
     const expected = [
       `CREATE INDEX ${dueName} ON impound_payment_refs USING btree (tenant_id, next_check_at, intent_id) WHERE (next_check_at IS NOT NULL)`,
       `CREATE INDEX ${rearmName} ON impound_payment_refs USING btree (tenant_id, intent_id) WHERE ((provider = 'stripe'::text) AND (next_check_at IS NULL) AND (recovery_rearmed_at IS NULL) AND (recovery_closed_at IS NULL))`,

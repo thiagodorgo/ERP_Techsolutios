@@ -220,7 +220,7 @@ function checkRehearsals(input: M09CutoverReadinessInput, identity: readonly str
       isDigest(receipt.executionRef) && isBatchId(receipt.batchId) &&
       encode(identityMaterial(receipt.identity) ?? []) === encode(identity) &&
       isDigest(receipt.outcomeSha256) && receipt.outcomeSha256 === rehearsals[0].outcomeSha256) &&
-    partitions.every((rows) => Array.isArray(rows) && encode(rows) === encode(partitions[0]));
+    partitions.every((rows) => Array.isArray(rows) && JSON.stringify(rows) === JSON.stringify(partitions[0]));
   if (!consistent) blockers.push("rehearsals_inconsistent");
   return { consistent, material: consistent ? [rehearsals[0].outcomeSha256, partitions[0]] : undefined };
 }

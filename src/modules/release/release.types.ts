@@ -10,6 +10,7 @@ import type { ProcessPartyRoleRepository } from "../parties/process-party.reposi
 import type { PartyRepository } from "../parties/party.repository.js";
 import type { ImpoundRepository } from "../impound/impound.repository.js";
 import type { ChargeTermItems, ChargeTermItemsReader } from "../charging/charge.term-items.js";
+import type { ReleaseChargeState } from "../charging/charge.types.js";
 import type { CustodyDocumentType } from "../attachments/attachment.types.js";
 
 export type ReleaseActorContext = {
@@ -233,8 +234,14 @@ export type ReleaseChargeBasis = {
   readonly frozenAt: Date | null;
 };
 
+type StartReleaseChargeOperations = {
+  closeDailies(): Promise<{ readonly errors: number }>;
+  readState(): Promise<ReleaseChargeState | undefined>;
+};
+
 // ── Inputs de repositório ─────────────────────────────────────────────────────────────────────────────────────
 export type StartReleaseInput = RecipientContactFields & {
+  readonly recipientRegistration?: RecipientRegistration;
   readonly tenantId: string;
   readonly processId: string;
   readonly expectedFrom: ImpoundStatus; // ACTIVE_CUSTODY (guarda de corrida sob lock)
@@ -247,12 +254,19 @@ export type StartReleaseInput = RecipientContactFields & {
   readonly invoiceRecipientRole?: InvoiceRecipientRole;
   readonly actorId?: string;
   readonly occurredAt: Date;
-  readonly chargeBasis: ReleaseChargeBasis;
-};
+} & (
+  | { readonly chargeBasis: ReleaseChargeBasis; readonly prepareChargeBasis?: never }
+  | {
+    readonly chargeBasis?: never;
+    // Executado depois da barreira do lote. No Prisma, as duas operações usam a transação da abertura.
+    readonly prepareChargeBasis: (operations?: StartReleaseChargeOperations) => Promise<ReleaseChargeBasis>;
+  }
+);
 
 // Ω5P PR-10b — cria o dossiê FOR_REPAIR (IN_PROGRESS) SEM transicionar o processo (montar). Sem checklist (o
 // FOR_REPAIR não exige requisitos — art. 271 §2º ≠ §1º). O partial-unique barra 2 liberações em curso.
 export type StartForRepairInput = RecipientContactFields & {
+  readonly recipientRegistration?: RecipientRegistration;
   readonly tenantId: string;
   readonly processId: string;
   readonly expectedStatus: ImpoundStatus; // ACTIVE_CUSTODY (defensivo, evita dossiê órfão)

@@ -44,6 +44,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:sqlite3/sqlite3.dart' as sqlite3;
 
 const _tenantId = 'tenant-tele';
+const _userId = 'operator-a';
 const _generic400 = (
   400,
   <String, Object?>{
@@ -226,12 +227,17 @@ void main() {
         ),
       );
 
-      final pending = await store.pendingForTenant(_tenantId, limit: 50);
+      final pending = await store.pendingForTenant(
+        _tenantId,
+        userId: _userId,
+        limit: 50,
+      );
       expect(pending, hasLength(50));
       expect(pending.every((e) => e.tenantId == _tenantId), isTrue);
       expect(
         (await store.pendingForTenant(
           _tenantId,
+          userId: _userId,
           limit: 100,
         )).any((e) => e.localId == 'exhausted'),
         isTrue,
@@ -245,9 +251,146 @@ void main() {
       await store.enqueue(
         _connectEvent(localId: 'b', status: SyncStatus.synced),
       );
-      await store.remove('a');
-      await store.purgeSynced(_tenantId);
+      await store.remove('a', _tenantId, _userId);
+      await store.purgeSynced(_tenantId, _userId);
       expect(await store.eventsForTenant(_tenantId), isEmpty);
+    });
+
+    for (final drift in [false, true]) {
+      test('T-TS-G1 envio e retomada por titular (drift=$drift)', () async {
+        final db = drift ? AppDatabase.openInMemory() : null;
+        if (db != null) addTearDown(db.close);
+        final store = db == null
+            ? InMemoryTelemetryLocalStore()
+            : DriftTelemetryLocalStore(db);
+        final previous = _event(
+          localId: 'previous',
+          clientActionId: 'previous-action',
+          userId: 'previous-user',
+          status: SyncStatus.failed,
+          retryCount: 4,
+        );
+        final current = _event(
+          localId: 'current',
+          clientActionId: 'current-action',
+        );
+        final legacy = _event(localId: 'legacy', userId: null);
+        for (final event in [previous, current, legacy]) {
+          await store.enqueue(event);
+        }
+
+        final api = _FakeTelemetryApi();
+        Future<TelemetryFlushSummary> flush(String? userId) =>
+            TelemetrySyncService(
+              store: store,
+              api: api,
+              userId: userId,
+            ).flushTenant(_tenantId);
+        expect((await flush(null)).purged, 0);
+        expect(api.batches, isEmpty);
+        expect((await flush(_userId)).accepted, 1);
+        expect(api.batches.single, [current]);
+        expect(
+          await store.eventsForTenant(_tenantId),
+          unorderedEquals([previous, legacy]),
+        );
+
+        expect((await flush('previous-user')).accepted, 1);
+        expect(api.batches.last, [previous]);
+        expect(await store.eventsForTenant(_tenantId), [legacy]);
+      });
+
+      test(
+        'T-TS-G1 remocao confere titular na escrita (drift=$drift)',
+        () async {
+          final db = drift ? AppDatabase.openInMemory() : null;
+          if (db != null) addTearDown(db.close);
+          final store = db == null
+              ? InMemoryTelemetryLocalStore()
+              : DriftTelemetryLocalStore(db);
+          final sent = _event(localId: 'position');
+          final replacement = _event(
+            localId: sent.localId,
+            userId: 'previous-user',
+            clientActionId: 'previous-action',
+            retryCount: 4,
+          );
+          await store.enqueue(sent);
+          final api = _FakeTelemetryApi(
+            responder: (events) async {
+              expect(events, [sent]);
+              await store.save(replacement);
+              return [
+                TelemetrySyncResult(
+                  clientActionId: sent.clientActionId,
+                  status: 'accepted',
+                ),
+              ];
+            },
+          );
+          await TelemetrySyncService(
+            store: store,
+            api: api,
+            userId: _userId,
+          ).flushTenant(_tenantId);
+
+          expect(await store.eventsForTenant(_tenantId), [replacement]);
+        },
+      );
+    }
+
+    test('T-TS-G1 legado sem titular permanece fora do envio', () async {
+      final db = AppDatabase(
+        NativeDatabase.memory(
+          setup: (raw) {
+            raw.execute('''
+CREATE TABLE telemetry_events (
+  local_id TEXT NOT NULL PRIMARY KEY, tenant_id TEXT NOT NULL,
+  client_action_id TEXT NOT NULL, event_type TEXT NOT NULL,
+  captured_at INTEGER NOT NULL, latitude REAL, longitude REAL,
+  accuracy_meters REAL, speed_kmh REAL, signal_type TEXT, app_version TEXT,
+  work_order_id TEXT, refusal_reason TEXT, sync_status TEXT NOT NULL,
+  retry_count INTEGER NOT NULL DEFAULT 0, last_error_code TEXT,
+  last_safe_error TEXT, created_at INTEGER NOT NULL, synced_at INTEGER
+);
+PRAGMA user_version = 22;
+''');
+            raw.execute(
+              "INSERT INTO telemetry_events (local_id, tenant_id, client_action_id, "
+              "event_type, captured_at, latitude, longitude, sync_status, "
+              "retry_count, created_at) VALUES "
+              "('legacy', ?, 'legacy-action', 'heartbeat', 1000, 1, 2, 'failed', 3, 1000)",
+              [_tenantId],
+            );
+          },
+        ),
+      );
+      addTearDown(db.close);
+      final store = DriftTelemetryLocalStore(db);
+      final api = _FakeTelemetryApi();
+      final summary = await TelemetrySyncService(
+        store: store,
+        api: api,
+        userId: 'current',
+      ).flushTenant(_tenantId);
+
+      final kept = await store.eventsForTenant(_tenantId);
+      expect(
+        [
+          api.batches.length,
+          summary.purged,
+          kept.map((e) => e.localId).toList(),
+        ],
+        [
+          0,
+          0,
+          ['legacy'],
+        ],
+      );
+      expect(kept.single.retryCount, 3);
+      expect(kept.single.clientActionId, 'legacy-action');
+      expect(kept.single.latitude, 1);
+      expect(kept.single.longitude, 2);
     });
 
     test('11. upgrade Drift 11→12 cria telemetry_events (aditivo)', () async {
@@ -388,6 +531,7 @@ void main() {
           signalSource: const FixedTelemetrySignalSource(
             TelemetrySignalType.mobile,
           ),
+          currentUserId: () => _userId,
           hasLocationSendPermission: () => true,
           idFactory: () => 'hb-voo',
           heartbeatInterval: const Duration(milliseconds: 10),
@@ -501,7 +645,7 @@ void main() {
   });
 
   group('PR-13 flush em lote / idempotencia (RN-02/03/04)', () {
-    test('20. flush ≤50, accepted purga do buffer', () async {
+    test('20. flush â‰¤50, accepted purga do buffer', () async {
       final store = InMemoryTelemetryLocalStore();
       for (var i = 0; i < 60; i++) {
         await store.enqueue(
@@ -509,7 +653,11 @@ void main() {
         );
       }
       final api = _FakeTelemetryApi();
-      final service = TelemetrySyncService(store: store, api: api);
+      final service = TelemetrySyncService(
+        userId: _userId,
+        store: store,
+        api: api,
+      );
 
       final summary = await service.flushTenant(_tenantId);
 
@@ -534,7 +682,11 @@ void main() {
               ),
           ],
         );
-        final service = TelemetrySyncService(store: store, api: api);
+        final service = TelemetrySyncService(
+          userId: _userId,
+          store: store,
+          api: api,
+        );
 
         final summary = await service.flushTenant(_tenantId);
         expect(summary.alreadyApplied, 1);
@@ -564,7 +716,11 @@ void main() {
               ),
           ],
         );
-        final service = TelemetrySyncService(store: store, api: api);
+        final service = TelemetrySyncService(
+          userId: _userId,
+          store: store,
+          api: api,
+        );
 
         final summary = await service.flushTenant(_tenantId);
         expect(summary.rejected, 1);
@@ -580,11 +736,18 @@ void main() {
           _connectEvent(localId: 'e1', clientActionId: 'cai-1'),
         );
         final failing = _FakeTelemetryApi(error: const ApiNetworkError());
-        final service = TelemetrySyncService(store: store, api: failing);
+        final service = TelemetrySyncService(
+          userId: _userId,
+          store: store,
+          api: failing,
+        );
 
         final firstSummary = await service.flushTenant(_tenantId);
         expect(firstSummary.failed, 1);
-        final pendingAfterFail = await store.pendingForTenant(_tenantId);
+        final pendingAfterFail = await store.pendingForTenant(
+          _tenantId,
+          userId: _userId,
+        );
         expect(pendingAfterFail.single.syncStatus, SyncStatus.failed);
         expect(pendingAfterFail.single.retryCount, 1);
         expect(pendingAfterFail.single.clientActionId, 'cai-1'); // id estavel
@@ -593,7 +756,11 @@ void main() {
 
         // Volta online: mesmo clientActionId → aceito → purgado.
         final ok = _FakeTelemetryApi();
-        final recovered = TelemetrySyncService(store: store, api: ok);
+        final recovered = TelemetrySyncService(
+          userId: _userId,
+          store: store,
+          api: ok,
+        );
         final secondSummary = await recovered.flushTenant(_tenantId);
         expect(secondSummary.accepted, 1);
         expect(ok.batches.single.single.clientActionId, 'cai-1');
@@ -612,7 +779,11 @@ void main() {
         ),
       );
       final failing = _FakeTelemetryApi(error: const ApiNetworkError());
-      final service = TelemetrySyncService(store: store, api: failing);
+      final service = TelemetrySyncService(
+        userId: _userId,
+        store: store,
+        api: failing,
+      );
 
       await service.flushTenant(_tenantId);
       expect((await store.eventsForTenant(_tenantId)).single.retryCount, 5);
@@ -718,7 +889,7 @@ void main() {
 
     test('login e sincronização manual retomam só a fila do titular', () async {
       FlutterSecureStorage.setMockInitialValues({});
-      final store = InMemoryTelemetryLocalStore([_event()]);
+      final store = InMemoryTelemetryLocalStore();
       final gate = TelemetryRetryGate(clock: () => DateTime.utc(2026, 12, 28));
       var requests = 0;
       final dio = Dio(BaseOptions(baseUrl: 'http://localhost'));
@@ -778,6 +949,7 @@ void main() {
           .session!
           .user
           .sub;
+      await store.enqueue(_event(userId: userId));
       final coordinator = container.read(autoSyncCoordinatorProvider.notifier);
       await coordinator.sendPositions();
       await coordinator.sendPositions();
@@ -785,7 +957,7 @@ void main() {
 
       // As outras chaves estão livres para enviar e ganham esperas próprias.
       final otherTeam = InMemoryTelemetryLocalStore([
-        _event(tenantId: 'other-team'),
+        _event(tenantId: 'other-team', userId: userId),
       ]);
       Future<void> failOther(
         TelemetryLocalStore buffer,
@@ -802,7 +974,7 @@ void main() {
 
       await failOther(otherTeam, 'other-team', userId);
       await failOther(
-        InMemoryTelemetryLocalStore([_event()]),
+        InMemoryTelemetryLocalStore([_event(userId: 'other-person')]),
         _tenantId,
         'other-person',
       );
@@ -843,6 +1015,7 @@ void main() {
           ),
         );
         final summary = await TelemetrySyncService(
+          userId: _userId,
           store: store,
           api: DioTelemetryApi(dio),
         ).flushTenant(_tenantId);
@@ -871,6 +1044,7 @@ void main() {
           (events) => (422, {'error': error}),
         );
         final summary = await TelemetrySyncService(
+          userId: _userId,
           store: store,
           api: DioTelemetryApi(dio),
         ).flushTenant(_tenantId);
@@ -925,6 +1099,7 @@ void main() {
           );
         });
         final summary = await TelemetrySyncService(
+          userId: _userId,
           store: store,
           api: DioTelemetryApi(dio),
         ).flushTenant(_tenantId);
@@ -933,6 +1108,229 @@ void main() {
         expect(await store.eventsForTenant(_tenantId), isEmpty);
       },
     );
+  });
+
+  group('Telemetria durante troca de sessão', () {
+    const refusal = ApiServerError(statusCode: 422);
+    final first = _event(localId: 'first', clientActionId: 'action-first');
+    final second = _event(
+      localId: 'second',
+      clientActionId: 'action-second',
+      capturedAt: first.capturedAt.add(const Duration(seconds: 1)),
+      retryCount: 2,
+    );
+
+    test('T-TS-1 encerra a sessão durante a leitura da fila', () async {
+      final readStarted = Completer<void>();
+      final finishRead = Completer<void>();
+      final store = _SessionTelemetryStore(
+        [first],
+        afterRead: () {
+          readStarted.complete();
+          return finishRead.future;
+        },
+      );
+      final api = _FakeTelemetryApi();
+      var epoch = 1;
+      final capturedEpoch = epoch;
+      final service = TelemetrySyncService(
+        userId: _userId,
+        store: store,
+        api: api,
+        sessionStillLive: () => epoch == capturedEpoch,
+      );
+
+      final flush = service.flushTenant(_tenantId);
+      await readStarted.future;
+      epoch++;
+      finishRead.complete();
+      final summary = await flush;
+
+      expect(api.batches, isEmpty);
+      expect(store.writes, isEmpty);
+      expect(await store.eventsForTenant(_tenantId), [same(first)]);
+      expect(summary.purged, 0);
+      expect(summary.failed, 0);
+    });
+
+    for (final (name, error) in [
+      ('resposta parcial', null),
+      ('recusa do lote', refusal),
+      ('falha de rede', const ApiNetworkError()),
+      ('400 genérico', const TelemetryUnidentifiedRefusal()),
+    ]) {
+      test('T-TS-2 ignora $name depois de encerrar a sessão', () async {
+        TelemetryRetryGate? gate;
+        if (error is TelemetryUnidentifiedRefusal) {
+          FlutterSecureStorage.setMockInitialValues({});
+          gate = TelemetryRetryGate(clock: () => DateTime.utc(2026, 12, 28));
+          await gate.postpone(_tenantId, 'outro-titular', 0);
+        }
+        final started = Completer<void>();
+        final reply = Completer<List<TelemetrySyncResult>>();
+        final store = _SessionTelemetryStore([first, second]);
+        final api = _FakeTelemetryApi(
+          responder: (events) {
+            if (events.length == 1) return [];
+            started.complete();
+            return reply.future;
+          },
+        );
+        var live = true;
+        final service = TelemetrySyncService(
+          store: store,
+          api: api,
+          retryGate: gate,
+          userId: _userId,
+          sessionStillLive: () => live,
+        );
+
+        final flush = service.flushTenant(_tenantId);
+        await started.future;
+        live = false;
+        if (error == null) {
+          reply.complete([
+            TelemetrySyncResult(
+              clientActionId: first.clientActionId,
+              status: 'accepted',
+            ),
+          ]);
+        } else {
+          reply.completeError(error);
+        }
+        final summary = await flush;
+
+        expect(api.batches, [
+          [first, second],
+        ]);
+        expect(store.writes, isEmpty);
+        expect(await store.eventsForTenant(_tenantId), [
+          same(first),
+          same(second),
+        ]);
+        expect(summary.purged, 0);
+        expect(summary.failed, 0);
+        if (gate != null) {
+          expect(await gate.read(_tenantId, _userId), (
+            minutes: 0,
+            waiting: false,
+          ));
+          expect((await gate.read(_tenantId, 'outro-titular')).waiting, isTrue);
+          final nextApi = _FakeTelemetryApi();
+          final next = TelemetrySyncService(
+            store: store,
+            api: nextApi,
+            retryGate: gate,
+            userId: _userId,
+            sessionStillLive: () => true,
+          );
+          expect((await next.flushTenant(_tenantId)).accepted, 2);
+          expect(nextApi.batches, [
+            [first, second],
+          ]);
+        }
+      });
+    }
+
+    for (final (name, endSession, rejectItem) in [
+      ('conserva o item com resposta tardia', true, false),
+      ('conserva o item com recusa tardia', true, true),
+      ('sessão viva aplica a recusa e continua o fallback', false, true),
+    ]) {
+      test('T-TS-3 $name', () async {
+        final started = Completer<void>();
+        final reply = Completer<List<TelemetrySyncResult>>();
+        final store = _SessionTelemetryStore([first, second]);
+        final api = _FakeTelemetryApi(
+          responder: (events) {
+            if (events.length > 1) throw refusal;
+            if (events.single == first) {
+              started.complete();
+              return reply.future;
+            }
+            return [
+              TelemetrySyncResult(
+                clientActionId: second.clientActionId,
+                status: 'already_applied',
+              ),
+            ];
+          },
+        );
+        var live = true;
+        final service = TelemetrySyncService(
+          userId: _userId,
+          store: store,
+          api: api,
+          sessionStillLive: () => live,
+        );
+
+        final flush = service.flushTenant(_tenantId);
+        await started.future;
+        live = !endSession;
+        if (rejectItem) {
+          reply.completeError(refusal);
+        } else {
+          reply.complete([
+            TelemetrySyncResult(
+              clientActionId: first.clientActionId,
+              status: 'accepted',
+            ),
+          ]);
+        }
+        final summary = await flush;
+
+        expect(api.batches, [
+          [first, second],
+          [first],
+          if (live) [second],
+        ]);
+        expect(store.writes, live ? ['remove:first', 'remove:second'] : []);
+        expect(await store.eventsForTenant(_tenantId), [
+          if (!live) ...[same(first), same(second)],
+        ]);
+        expect(summary.rejected, live ? 1 : 0);
+        expect(summary.alreadyApplied, live ? 1 : 0);
+        expect(summary.accepted, 0);
+        expect(summary.failed, 0);
+      });
+    }
+
+    for (final failBatch in [false, true]) {
+      final write = failBatch ? 'failed' : 'remove';
+      test('interrompe depois da primeira escrita ($write)', () async {
+        final writing = Completer<void>();
+        final finishWrite = Completer<void>();
+        final store = _SessionTelemetryStore(
+          [first, second],
+          afterWrite: () {
+            if (writing.isCompleted) return Future<void>.value();
+            writing.complete();
+            return finishWrite.future;
+          },
+        );
+        final api = _FakeTelemetryApi(
+          error: failBatch ? const ApiNetworkError() : null,
+        );
+        var live = true;
+        final service = TelemetrySyncService(
+          userId: _userId,
+          store: store,
+          api: api,
+          sessionStillLive: () => live,
+        );
+
+        final flush = service.flushTenant(_tenantId);
+        await writing.future;
+        live = false;
+        finishWrite.complete();
+        final summary = await flush;
+
+        expect(store.writes, ['$write:first']);
+        expect((await store.eventsForTenant(_tenantId)).last, same(second));
+        expect(summary.accepted, failBatch ? 0 : 1);
+        expect(summary.failed, failBatch ? 1 : 0);
+      });
+    }
   });
 
   group('PR-13 sinal de rede', () {
@@ -956,6 +1354,7 @@ TelemetryEvent _event({
   String localId = 'tele-local-1',
   String clientActionId = 'cai-1',
   String tenantId = _tenantId,
+  String? userId = _userId,
   TelemetryEventType eventType = TelemetryEventType.heartbeat,
   DateTime? capturedAt,
   double? latitude = -23.55052,
@@ -972,6 +1371,7 @@ TelemetryEvent _event({
   return TelemetryEvent(
     localId: localId,
     tenantId: tenantId,
+    userId: userId,
     clientActionId: clientActionId,
     eventType: eventType,
     capturedAt: capturedAt ?? DateTime.utc(2026, 7, 24, 12),
@@ -1037,6 +1437,7 @@ TelemetryCaptureService _captureService({
     deviceLocationProvider: _FakeDeviceLocationProvider(fix),
     consentStore: InMemoryLocationConsentStore(accepted: consentAccepted),
     signalSource: const FixedTelemetrySignalSource(TelemetrySignalType.mobile),
+    currentUserId: () => _userId,
     hasLocationSendPermission: () => hasPermission,
     idFactory: idFactory ?? (() => 'tele-${counter++}'),
     heartbeatInterval: heartbeatInterval,
@@ -1130,10 +1531,48 @@ class _GatedDeviceLocationProvider implements DeviceLocationProvider {
   }
 }
 
+class _SessionTelemetryStore extends InMemoryTelemetryLocalStore {
+  _SessionTelemetryStore(super.seed, {this.afterRead, this.afterWrite});
+
+  final Future<void> Function()? afterRead;
+  final Future<void> Function()? afterWrite;
+  final List<String> writes = [];
+
+  @override
+  Future<List<TelemetryEvent>> pendingForTenant(
+    String tenantId, {
+    required String userId,
+    int limit = 50,
+  }) async {
+    final events = await super.pendingForTenant(
+      tenantId,
+      userId: userId,
+      limit: limit,
+    );
+    await afterRead?.call();
+    return events;
+  }
+
+  @override
+  Future<void> remove(String localId, String tenantId, String userId) async {
+    writes.add('remove:$localId');
+    await super.remove(localId, tenantId, userId);
+    await afterWrite?.call();
+  }
+
+  @override
+  Future<void> markFailedIfPresent(TelemetryEvent event, String userId) async {
+    writes.add('failed:${event.localId}');
+    await super.markFailedIfPresent(event, userId);
+    await afterWrite?.call();
+  }
+}
+
 class _FakeTelemetryApi implements TelemetryApi {
   _FakeTelemetryApi({this.responder, this.error});
 
-  final List<TelemetrySyncResult> Function(List<TelemetryEvent>)? responder;
+  final FutureOr<List<TelemetrySyncResult>> Function(List<TelemetryEvent>)?
+  responder;
   final Object? error;
   final List<List<TelemetryEvent>> batches = [];
 

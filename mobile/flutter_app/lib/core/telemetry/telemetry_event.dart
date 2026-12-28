@@ -79,6 +79,7 @@ class TelemetryEvent extends Equatable {
     required this.syncStatus,
     required this.retryCount,
     required DateTime createdAt,
+    this.userId,
     this.latitude,
     this.longitude,
     this.accuracyMeters,
@@ -97,6 +98,9 @@ class TelemetryEvent extends Equatable {
 
   final String localId;
   final String tenantId;
+
+  /// Referência local ao sub da captura. Nulo em linhas anteriores à v23.
+  final String? userId;
 
   /// Chave de idempotência (tenant + usuário + client_action_id no backend).
   /// Determinística por captura, persistida na linha → retry reusa o mesmo valor
@@ -175,6 +179,7 @@ class TelemetryEvent extends Equatable {
     return TelemetryEvent(
       localId: localId ?? this.localId,
       tenantId: tenantId ?? this.tenantId,
+      userId: userId,
       clientActionId: clientActionId ?? this.clientActionId,
       eventType: eventType ?? this.eventType,
       capturedAt: capturedAt ?? this.capturedAt,
@@ -203,6 +208,7 @@ class TelemetryEvent extends Equatable {
   List<Object?> get props => [
     localId,
     tenantId,
+    userId,
     clientActionId,
     eventType,
     capturedAt,

@@ -63,7 +63,7 @@ test("T-11B-01 composed catalog rows use the deletion mark and preserve the exac
 });
 
 test("T-11B-02 provider cost and legacy split never become owner charge or active split", () => {
-  assert.equal(m03.classifyM03WorkRow({ ...open, sourceTable: "veiculos_adicional" }), "charge");
+  assert.equal(m03.classifyM03WorkRow({ ...open, sourceTable: "veiculos_adicional" }), "archive");
   assert.equal(m03.classifyM03WorkRow({ ...open, sourceTable: "veiculos_custo" }), "archive");
   assert.equal(m03.classifyM03WorkRow({ ...open, sourceTable: "plataforma" }), "archive");
   assert.equal(m03.classifyM03WorkRow({ ...open, sourceTable: "plataforma_pessoa" }), "archive");
@@ -78,18 +78,49 @@ test("T-11B-02 provider cost and legacy split never become owner charge or activ
   }), "hold");
 });
 
-test("T-11B-03 closed and held M03 rows never create operational charges", () => {
+test("T-11B-03 M03 ledger projection requires an open period without blocking issues", () => {
   const blocking = { severity: "blocking", issueCode: "MONEY_UNEXPLAINED" } as const;
-  const charge = { ...open, sourceTable: "veiculos_adicional" } as const;
-  assert.equal(m03.classifyM03WorkRow(charge), "charge");
-  assert.equal(m03.classifyM03WorkRow({ ...charge, periodState: "closed" }), "archive");
-  assert.equal(m03.classifyM03WorkRow({ ...charge, issues: [blocking] }), "hold");
+  const ledger = { ...open, sourceTable: "veiculos_itens" } as const;
+  assert.equal(m03.classifyM03WorkRow(ledger), "ledger");
+  assert.equal(m03.classifyM03WorkRow({ ...ledger, periodState: "closed" }), "archive");
+  assert.equal(m03.classifyM03WorkRow({ ...ledger, issues: [blocking] }), "hold");
   assert.equal(m03.classifyM03WorkRow({
-    ...charge,
+    ...ledger,
     periodState: "closed",
     issues: [{ severity: "info", issueCode: "CREDENTIAL_REMOVED" }, blocking],
   }), "hold");
   assert.equal(m03.classifyM03WorkRow({ ...open, sourceTable: "veiculos_custo", issues: [blocking] }), "hold");
+});
+
+test("T-11B-AVISO third-party debt notice stays in the archive with exact cents", () => {
+  const sourceTable = "veiculos_adicional";
+  const archive = composeM03Archive("synthetic", {
+    rows: {
+      [sourceTable]: [{ vea_id: "017", vea_pendencias: "S", vea_val_pendencias: "1234.57" }],
+    },
+    inventory,
+    manifest: Object.fromEntries(m03.M03_ARCHIVE_FINANCIAL_SOURCES.map((table) => [
+      table, table === sourceTable ? 1 : 0,
+    ])) as M03ArchiveSource["manifest"],
+  }, new Map(), new Map(), {});
+
+  assert.equal(archive.length, 1);
+  const { record, issues } = archive[0];
+  assert.equal(record.sourceTable, sourceTable);
+  assert.equal(record.payload.vea_pendencias, "S");
+  assert.equal(record.payload.vea_val_pendencias, "123457");
+  assert.deepEqual(issues, []);
+
+  const notice = { ...open, sourceTable, payload: record.payload };
+  assert.equal(m03.classifyM03WorkRow(notice), "archive");
+  assert.equal(m03.classifyM03WorkRow({
+    ...notice,
+    issues: [{ severity: "blocking", issueCode: "MONEY_UNEXPLAINED" }],
+  }), "hold");
+  assert.equal(m03.classifyM03WorkRow({
+    ...notice,
+    issues: [{ severity: "info", issueCode: "CREDENTIAL_REMOVED" }],
+  }), "removed-secret");
 });
 
 test("F11b open rows follow the source matrix and leave payments and vehicle mappings in the archive", () => {

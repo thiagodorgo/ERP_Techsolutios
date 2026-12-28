@@ -25,7 +25,6 @@ import {
   type LegacyM02InspectionDto,
 } from "./legacy-archive.dto.js";
 import type { LegacyArchivePeopleRepository } from "./legacy-archive-people-prisma.repository.js";
-import { hasM03YardCarrier } from "../legacy-import/importers/m03.js";
 import type { LegacyArchiveSummary, LegacyPeopleContext } from "./legacy-archive-people.js";
 import { yardProcessInScope, type YardProcessLocation } from "../impound/impound.checklist-link.repository.js";
 import type { LegacyArchiveRecordScope } from "./legacy-archive.types.js";
@@ -38,6 +37,7 @@ import {
   encodeCursor,
   FINANCIAL_LEGACY_SOURCES,
   isLegacyM02InspectionSource,
+  isScopedFinancialArchiveSource,
   LEGACY_ARCHIVE_SCOPED_SOURCES,
   SCREEN_SOURCES,
   type LegacyArchiveDetailInput,
@@ -112,7 +112,7 @@ export class LegacyArchiveService {
     );
     const scope = await this.resolveReadScope(actor, permittedSources.some((source) => LEGACY_ARCHIVE_SCOPED_SOURCES.has(source)));
     const sources = scope.organizationWide ? permittedSources : permittedSources.filter(
-      (source) => hasM03YardCarrier(source) || !FINANCIAL_LEGACY_SOURCES.includes(source),
+      (source) => isScopedFinancialArchiveSource(source) || !FINANCIAL_LEGACY_SOURCES.includes(source),
     );
     const counts = await this.repository.countBySource(actor.tenantId, sources, scope);
     if (input.screen !== "people") return { screen: input.screen, sources: counts };

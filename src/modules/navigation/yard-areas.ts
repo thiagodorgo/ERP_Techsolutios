@@ -301,6 +301,8 @@ export const YARD_AREAS: readonly YardArea[] = [
     "GET /authority-removals/:callId",
     "GET /authority-removals/:callId/handoff",
     "GET /authority-removals/:callId/options",
+    "GET /authority-removals/:callId/photos",
+    "GET /authority-removals/:callId/photos/:photoRef",
     "PATCH /authority-removals/:callId/triage",
     "POST /authority-removals/:callId/receive",
     "POST /authority-removals/:callId/merge",
@@ -398,6 +400,8 @@ export const YARD_AREAS: readonly YardArea[] = [
     owner: null, reach: ["impound:read"], evidence: "tests/b-app-ponta-f6-documentos-recepcao-db.test.ts" },
   { method: "POST", pattern: "/impound-processes/:processId/reception-documents/confirm", area: "processos", class: "SEPARA",
     owner: null, reach: ["impound:transition"], evidence: "tests/b-app-ponta-f6-documentos-recepcao-db.test.ts" },
+  { method: "POST", pattern: "/impound-processes/:processId/reception-pending", area: "processos", class: "SEPARA",
+    owner: null, reach: ["impound:transition"], evidence: "tests/b-app-ponta-f7-receber-travas-db.test.ts" },
   ...area({
     area: "processos", class: "SEPARA", owner: null,
     reach: ["impound:update"],
@@ -559,6 +563,13 @@ export const YARD_AREAS: readonly YardArea[] = [
     "GET /impound-processes/:processId/online-payment",
     "POST /impound-processes/:processId/online-payment",
     "GET /impound-processes/:processId/online-payments",
+  ]),
+  ...area({
+    area: "cobranca-e-quitacao", class: "SEPARA", owner: null,
+    reach: ["impound_payments:requery", "screen:impound_online_payment"],
+    evidence: "tests/b-leg-m03-06c-requery-db.test.ts",
+  }, [
+    "POST /impound-processes/:processId/online-payment/requery",
   ]),
   ...area({
     area: "cobranca-e-quitacao", class: "SEPARA", owner: null,

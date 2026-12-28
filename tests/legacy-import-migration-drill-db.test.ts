@@ -102,6 +102,8 @@ async function removeMigrationObjects(db: ReturnType<typeof createPrismaClient>)
   await db.$executeRawUnsafe('ALTER TABLE "historical_links" DROP CONSTRAINT "historical_links_tenant_id_import_batch_id_fkey"');
   await db.$executeRawUnsafe('DROP TABLE "legacy_record_maps"');
   await db.$executeRawUnsafe('DROP TABLE "legacy_import_issues"');
+  // M14-11 F1 e F10b referenciam o lote; o clone descartável não precisa desses dois filhos.
+  await db.$executeRawUnsafe('DROP TABLE "legacy_cutover_states", "legacy_cutover_events"');
   await db.$executeRawUnsafe('DROP TABLE "legacy_import_batches"');
 }
 

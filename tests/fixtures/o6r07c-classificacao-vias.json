@@ -355,6 +355,14 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/authority-removals/:callId/photos": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/authority-removals/:callId/photos/:photoRef": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/authority-removals/preferences": {
   "classe": "LEITURA",
   "n": 1
@@ -3003,6 +3011,10 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA POST /api/v1/impound-processes/:processId/online-payment/requery": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
  "ROTA POST /api/v1/impound-processes/:processId/parties": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
@@ -3040,6 +3052,10 @@
   "n": 1
  },
  "ROTA POST /api/v1/impound-processes/:processId/reception-documents/confirm": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/impound-processes/:processId/reception-pending": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },

@@ -3,6 +3,8 @@ import { useLocation, useNavigate } from "react-router-dom";
 
 import { Alert, Modal } from "../../../components/ui";
 import { useAutoRefresh } from "../../../hooks/useAutoRefresh";
+import { YARD_CASH_PATH, canAccessYardCash } from "../../../layouts/appSidebarNav";
+import { useAuth } from "../../../providers/AuthProvider";
 import { usePermissions } from "../../../providers/PermissionProvider";
 import { useScreenAppearance } from "../../appearance";
 import { ExpenseManagementModal } from "../expenses/ExpenseManagementModal";
@@ -22,10 +24,15 @@ import { useEntriesAggregate } from "../entries/useEntriesAggregate";
 import { formatMoneyInput, parseMoneyInput, reconcilePayloadFor, useFinanceActions } from "../entries/useFinanceActions";
 import { useFinancialEntries } from "../entries/useFinancialEntries";
 import { useReconciliationPolicy } from "../entries/useReconciliationPolicy";
+import { BaixaAgrupadaModal } from "../settlement-batch/BaixaAgrupadaModal";
+import { FinanceiroAtalhos, useFinanceCashBoard } from "../settlement-batch/FinanceiroAtalhos";
+import { BATCH_SIDES, canOpenBatch } from "../settlement-batch/settlement-batch.logic";
 import type { FinancialTitle } from "../titles/financial-titles.types";
 import { useFinancialTitles, useTitleClassificationOptions } from "../titles/useFinancialTitles";
 import { canOpenFinanceStatement, financeReadAccess } from "./financeiro.access";
 import { classificationKind, entriesFiltersFor, financeStateSearch, focusedStatementEntryId, focusedTitleId, fourteenDayRange, pendingAgeRange, readFinanceState, sixMonthRange, useLastGood, type FinanceState, type PendingAgeKey } from "./financeiro.state";
+import { YardStampsEntryProvider, isYardStampsSearch } from "../yard-stamps/YardStampsAccess";
+import { YardStampsPage } from "../yard-stamps/YardStampsPage";
 import { AGGREGATE_KEYS, FinanceiroViewA, type FinanceiroEntryMessage, type FinanceiroViewModel } from "./views/FinanceiroViewA";
 import { FinanceiroViewB } from "./views/FinanceiroViewB";
 import { FinanceiroViewC } from "./views/FinanceiroViewC";
@@ -54,17 +61,36 @@ function undoFailure(entryId: string, action: "reverse" | "delete", error: unkno
   return financeErrorReason(error) === "undo_reason_required" ? { entryId, text, undoReasonFor: action } : { entryId, text };
 }
 
+/** `?aba=sem-patio` é uma tela própria (B-SEG-FINANCEIRO-CARIMBO F2): não carrega o resumo, as contas nem as listas daqui. */
 export function FinanceiroPage() {
+  const { search } = useLocation();
+  if (isYardStampsSearch(search)) return <YardStampsPage />;
+  return (
+    <YardStampsEntryProvider>
+      <FinanceiroTabs />
+    </YardStampsEntryProvider>
+  );
+}
+
+function FinanceiroTabs() {
   const location = useLocation();
   const navigate = useNavigate();
-  const { can } = usePermissions();
+  const { session } = useAuth();
+  const { can, permissions } = usePermissions();
   const { appearance } = useScreenAppearance("financeiro");
   const [expensesOpen, setExpensesOpen] = useState(false);
   const canOpenExpenses = can("expense_policy:read") || can("expense_report:read") || can("expense_report:read_own") || can("expense_report:create");
   const state = readFinanceState(location.search);
 
+  const canReadTitle = (direction: FinancialTitle["direction"]) =>
+    can("financial_titles:read") || can(direction === "receivable" ? "financial_receivables:read" : "financial_payables:read");
+  let readReceivables = canReadTitle("receivable");
+  let readPayables = canReadTitle("payable");
   const access = {
     ...financeReadAccess(can),
+    readTitles: readReceivables || readPayables,
+    readReceivables,
+    readPayables,
     pay: can("financial_entries:create"),
     createEntry: can("financial_entries:create"),
     reconcile: can("financial_entries:update"),
@@ -99,6 +125,19 @@ export function FinanceiroPage() {
   const titleFilterActive = Boolean(titleFilters.costCenterId || titleFilters.originCategoryId || titleFilters.withoutCostCenter);
   const receivables = useFinancialTitles("receivable", { focusTitleId: state.tab === "rec" ? focusTitleId : null, filters: titleFilters });
   const payables = useFinancialTitles("payable", { focusTitleId: state.tab === "pag" ? focusTitleId : null, filters: titleFilters });
+  readReceivables = readReceivables && !receivables.loading && !receivables.directionForbidden;
+  readPayables = readPayables && !payables.loading && !payables.directionForbidden;
+  access.readReceivables = readReceivables;
+  access.readPayables = readPayables;
+  access.readTitles = readReceivables || readPayables;
+  const batchAccess = {
+    permissions,
+    directionForbidden: {
+      receivable: receivables.loading || receivables.directionForbidden,
+      payable: payables.loading || payables.directionForbidden,
+    },
+  };
+  const canOpenSettlementBatch = BATCH_SIDES.some((side) => canOpenBatch(batchAccess, side));
   // A escrita segue a chave geral ou a do lado do título (a mesma regra da rota); quem decide é o servidor.
   const canClassify = (direction: FinancialTitle["direction"]) =>
     can("financial_titles:update") || can(direction === "receivable" ? "financial_receivables:update" : "financial_payables:update");
@@ -106,7 +145,7 @@ export function FinanceiroPage() {
     receivables.context,
     canClassify("receivable") || canClassify("payable") || filterKind === "costCenter" || filterKind === "origin",
   );
-  const historyCategories = useFinancialCategories({ enabled: can("financial_entries:create") });
+  const historyCategories = useFinancialCategories({ enabled: can("financial_entries:create") && can("financial_categories:read") });
   const effectiveAccountId = useMemo(() => {
     if (appearance !== "B") return state.accountId;
     return state.accountId ?? accounts.items.find((account) => account.active)?.id ?? null;
@@ -201,8 +240,12 @@ export function FinanceiroPage() {
   const [entryMessage, setEntryMessage] = useState<FinanceiroEntryMessage | null>(null);
   const [editTitle, setEditTitle] = useState<FinancialTitle | null>(null);
 
+  const [batchOpen, setBatchOpen] = useState(false);
+  const cashBoard = useFinanceCashBoard(accounts.context, canAccessYardCash(permissions));
+
   const refreshSummary = summary.refresh;
   const refreshAccounts = accounts.refresh;
+  const refreshCash = cashBoard.refresh;
   const refreshReceivables = receivables.refresh;
   const refreshPayables = payables.refresh;
   const refreshEntries = entries.refresh;
@@ -226,9 +269,10 @@ export function FinanceiroPage() {
         refreshEntries(background),
         refreshAggregates(background),
         refreshPolicy(),
+        refreshCash(),
       ]);
     },
-    [refreshSummary, refreshAccounts, refreshReceivables, refreshPayables, refreshEntries, refreshAggregates, refreshPolicy],
+    [refreshSummary, refreshAccounts, refreshReceivables, refreshPayables, refreshEntries, refreshAggregates, refreshPolicy, refreshCash],
   );
   useAutoRefresh(refreshAll, { enabled: access.readEntries });
 
@@ -380,7 +424,9 @@ export function FinanceiroPage() {
       />
     ) : null;
 
+  const openCash = (yardId?: string) => navigate(yardId ? `${YARD_CASH_PATH}?patio=${encodeURIComponent(yardId)}` : YARD_CASH_PATH);
   const model: FinanceiroViewModel = {
+    shortcuts: <FinanceiroAtalhos board={cashBoard} onCash={openCash} onBatch={canOpenSettlementBatch ? () => setBatchOpen(true) : undefined} />,
     classificationChips,
     classificationNotice,
     titleFilterActive,
@@ -457,6 +503,23 @@ export function FinanceiroPage() {
         </div>
       ) : null}
       {appearance === "B" ? <FinanceiroViewB {...model} /> : appearance === "C" ? <FinanceiroViewC {...model} /> : <FinanceiroViewA {...model} />}
+
+      {batchOpen ? (
+        <BaixaAgrupadaModal
+          key={JSON.stringify([accounts.context.tenantId, session?.user.id])}
+          context={accounts.context}
+          accounts={accounts.items}
+          history={historyCategories}
+          access={batchAccess}
+          lists={{ receivable: receivables, payable: payables }}
+          listsFiltered={titleFilterActive}
+          cashBoard={cashBoard}
+          onCash={openCash}
+          reverseEntry={actions.reverseEntry}
+          onChanged={() => void refreshAll(true)}
+          onClose={() => setBatchOpen(false)}
+        />
+      ) : null}
 
       {expensesOpen && canOpenExpenses ? (
         <ExpenseManagementModal key={accounts.context.tenantId} context={accounts.context} onClose={() => setExpensesOpen(false)} />

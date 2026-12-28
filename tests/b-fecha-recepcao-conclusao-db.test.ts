@@ -57,10 +57,14 @@ if (!connectionString) {
     linhas({ sql: "SELECT actor_user_id::text AS ator FROM audit_logs WHERE action = 'impound.inspection.completed' AND entity_id = $1", id: inspectionId });
 
   /** Processo em recepção com a vistoria preenchida e a foto obrigatória, pronta para concluir. */
-  async function prontoParaConcluir(): Promise<string> {
+  async function prontoParaConcluir({ perfilId = seed.perfilA, tipoId = null }: {
+    perfilId?: string;
+    tipoId?: string | null;
+  } = {}): Promise<string> {
     const [processo] = (await admin.$queryRaw`
-      INSERT INTO impound_processes (tenant_id, profile_id, yard_id, vehicle_plate, origin_authority, status, entered_at)
-      VALUES (${seed.orgA}::uuid, ${seed.perfilA}::uuid, ${seed.patio1}::uuid, ${`REC${randomUUID().slice(0, 4).toUpperCase()}`}, 'Orgao de transito', 'RECEPTION', now())
+      INSERT INTO impound_processes (tenant_id, profile_id, yard_id, vehicle_type_id, vehicle_plate, origin_authority, status, entered_at)
+      VALUES (${seed.orgA}::uuid, ${perfilId}::uuid, ${seed.patio1}::uuid, ${tipoId}::uuid,
+        ${`REC${randomUUID().slice(0, 4).toUpperCase()}`}, 'Orgao de transito', 'RECEPTION', now())
       RETURNING id::text AS id
     `) as Array<{ id: string }>;
     const id = processo!.id;
@@ -183,10 +187,9 @@ if (!connectionString) {
     ]);
     const repo = new RlsPrismaImpoundRepository(runtime);
     for (const [category, name, kind, excluded] of [["MOTORCYCLE", "Motocicleta F6", "MOTORCYCLE", "ROOF"], ["TRUCK", "Reboque F6", "TRAILER", "ENGINE"]] as const) {
-      const id = await prontoParaConcluir();
       const type = await admin.vehicleType.create({ data: { tenant_id: seed.orgA, name, category } });
       const [profile] = await admin.$queryRaw`INSERT INTO jurisdiction_profiles (tenant_id, name, scope, required_photo_sets) VALUES (${seed.orgA}::uuid, ${name}, 'PUBLIC_AGREEMENT', ${JSON.stringify(["FRONT", "REAR", excluded])}::jsonb) RETURNING id::text AS id` as Array<{ id: string }>;
-      await admin.impoundProcess.update({ where: { id }, data: { vehicle_type_id: type.id, profile_id: profile!.id } });
+      const id = await prontoParaConcluir({ perfilId: profile!.id, tipoId: type.id });
       const response = await ler(id, seed.um);
       assert.equal(response.status, 200, JSON.stringify(response.body));
       const published = buildYardPhotoRequirements(["FRONT", "REAR", excluded], kind).filter((item) => item.required).map((item) => item.position);

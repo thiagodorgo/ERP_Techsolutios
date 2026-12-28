@@ -722,7 +722,10 @@ export class ImpoundService {
       offset: parseOffset(query.offset),
     });
     const named = await this.withEntryBranchNamesMany(actor.tenantId, result.items);
-    return { ...result, items: await this.withRestrictionAlerts(actor.tenantId, named) };
+    const items = await this.withRestrictionAlerts(actor.tenantId, named);
+    if (queue !== "awaiting_receipt" || items.length === 0) return { ...result, items };
+    const pending = await this.repository.listLatestReceptionPending(actor.tenantId, items.map(({ id }) => id));
+    return { ...result, items: items.map((item) => ({ ...item, receptionPending: pending.get(item.id) ?? null })) };
   }
 
   async exitAggregates(actor: ImpoundActorContext, query: RawRecord): Promise<ImpoundExitAggregates> {
@@ -1543,6 +1546,17 @@ export class ImpoundService {
     });
   }
 
+  async recordReceptionPending(actor: ImpoundActorContext, processId: string, body: RawRecord): Promise<void> {
+    this.assertPermission(actor, "impound:transition", "reception_pending_forbidden", "Registrar a pendência exige permissão de transição.");
+    await this.repository.recordReceptionPending({
+      tenantId: actor.tenantId,
+      processId: parseRequiredUuid(processId, "processId"),
+      scope: await this.resolveScope(actor),
+      actorId: actor.userId,
+      reason: body.reason,
+    });
+  }
+
   private async getWithScope(
     actor: ImpoundActorContext,
     processId: string,
@@ -2252,13 +2266,14 @@ export class ImpoundService {
   async getDetail(actor: ImpoundActorContext, processId: string): Promise<ImpoundProcessDetail> {
     this.assertPermission(actor, "impound:read", "legal_read_forbidden", "A leitura do dossiê exige permissão.");
     const { process } = await this.getWithScope(actor, processId);
-    const [named, legalRestrictions, operationalProfile, [yardTransfer]] = await Promise.all([
+    const [named, legalRestrictions, operationalProfile, [yardTransfer], activeAuctionEvent] = await Promise.all([
       this.withEntryBranchNames(actor.tenantId, process),
       this.repository.listLegalRestrictions(actor.tenantId, process.id),
       this.repository.getOperationalProfile(actor.tenantId, process.id),
       this.repository.listYardTransfersInTransit({ tenantId: actor.tenantId, processId: process.id }),
+      this.repository.findActiveAuctionLot(actor.tenantId, process.id),
     ]);
-    return { process: named, legalRestrictions, operationalProfile, ...(yardTransfer ? { yardTransfer } : {}), ...(await this.exitView(actor, process)) };
+    return { process: named, legalRestrictions, operationalProfile, activeAuctionEvent, ...(yardTransfer ? { yardTransfer } : {}), ...(await this.exitView(actor, process)) };
   }
 
   // O que a ficha mostra da saída a quem a registra (documentos para escolher) e a quem já a vê (o ato gravado). O pátio

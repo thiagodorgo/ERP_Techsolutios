@@ -68,7 +68,8 @@ export function validateCutoverEventMetadata(eventType: unknown, metadata: unkno
       throw new TypeError("invalid_cutover_event_metadata");
     }
     const property = Object.getOwnPropertyDescriptor(metadata, key);
-    if (!property?.enumerable || !Object.hasOwn(property, "value") || !rules[key](property.value)) {
+    const validate = rules[key];
+    if (!property?.enumerable || !Object.hasOwn(property, "value") || !validate(property.value)) {
       throw new TypeError("invalid_cutover_event_metadata");
     }
     accepted[key] = property.value;

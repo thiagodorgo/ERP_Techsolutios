@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useLocation } from "react-router-dom";
 
 import { useAutoRefresh } from "../../../hooks/useAutoRefresh";
 import { usePermissions } from "../../../providers/PermissionProvider";
@@ -28,20 +29,29 @@ export const FISCAL_DOCUMENTS_APPEARANCE_KEY = "documentos-fiscais";
 const PAGE_SIZE = 25;
 
 export function FiscalDocumentsPage() {
+  const { search } = useLocation();
+  const values = new URLSearchParams(search).getAll("processId");
+  const invalid = values.length > 1 || (values.length === 1 && !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(values[0]!));
+  const processId = invalid ? undefined : values[0];
+  const [filter, setFilter] = useState<FiscalFilter>(EMPTY_FISCAL_FILTER);
+  return <FiscalDocumentsContext key={invalid ? `invalid:${search}` : processId ?? "all"} processId={processId} invalid={invalid} filter={filter} setFilter={setFilter} />;
+}
+
+function FiscalDocumentsContext({ processId, invalid, filter, setFilter }: { readonly processId: string | undefined; readonly invalid: boolean; readonly filter: FiscalFilter; readonly setFilter: (filter: FiscalFilter) => void }) {
   const { can } = usePermissions();
   const { appearance } = useScreenAppearance(FISCAL_DOCUMENTS_APPEARANCE_KEY);
   const canRead = canReadFiscalDocuments({ has: can });
 
-  const [filter, setFilter] = useState<FiscalFilter>(EMPTY_FISCAL_FILTER);
   const [page, setPage] = useState(1);
-  const query = useMemo(() => ({ page, pageSize: PAGE_SIZE, status: filter.status, yardId: filter.yardId, archived: filter.archived }), [page, filter]);
-  const list = useFiscalDocuments(query, { enabled: canRead });
+  const query = useMemo(() => ({ page, pageSize: PAGE_SIZE, status: filter.status, yardId: filter.yardId, archived: filter.archived, processId }), [page, filter, processId]);
+  const result = useFiscalDocuments(query, { enabled: canRead && !invalid });
+  const list = invalid && canRead ? { ...result, data: null, loading: false, failed: true, forbidden: false, stale: false } : result;
   const context = list.context;
 
   const [yards, setYards] = useState<readonly { readonly id: string; readonly name: string }[]>([]);
   const canReadYards = can("yard:read");
   useEffect(() => {
-    if (!canReadYards || !context.tenantId) return;
+    if (invalid || !canReadYards || !context.tenantId) return;
     let alive = true;
     void listYardsFromApi(context, { search: "", isActive: "all", limit: 100 }).then((data) => {
       if (alive) setYards(data.items.map((yard) => ({ id: yard.id, name: yard.name })));
@@ -49,10 +59,10 @@ export function FiscalDocumentsPage() {
     return () => {
       alive = false;
     };
-  }, [canReadYards, context]);
+  }, [canReadYards, context, invalid]);
 
   const refresh = list.refresh;
-  useAutoRefresh((background) => void refresh(background), { enabled: canRead });
+  useAutoRefresh((background) => void refresh(background), { enabled: canRead && !invalid });
 
   const [details, setDetails] = useState<Readonly<Record<string, FiscalDetailState>>>({});
   // Só a leitura MAIS NOVA de cada nota vale: a resposta atrasada de uma abertura antiga, que chega depois da releitura
