@@ -1,4 +1,6 @@
 import { randomUUID } from "node:crypto";
+import { loadMemoryDailyPricing, type DailyPricing } from "../tariffs/daily-coverage.js";
+import { getMemoryServiceCatalogRepositoryForTests } from "../service-catalog/service-catalog.service.js";
 
 import type {
   CreateJurisdictionProfileInput,
@@ -12,11 +14,17 @@ import { computeProfileChanges, type ProfileChanges } from "./jurisdiction.audit
 
 export type ProfileUpdateResult = ProfileChanges & { readonly profile: JurisdictionProfile };
 
+export type DecideDailyLink = (
+  load: () => Promise<DailyPricing>,
+  current?: JurisdictionProfile,
+) => Promise<{ readonly serviceId?: string }>;
+
 export interface JurisdictionRepository {
-  createProfile(input: CreateJurisdictionProfileInput): Promise<JurisdictionProfile>;
+  dailyPricing(tenantId: string): Promise<DailyPricing>;
+  createProfile(input: CreateJurisdictionProfileInput, decide?: DecideDailyLink): Promise<JurisdictionProfile>;
   listProfiles(input: ListJurisdictionProfileInput): Promise<ListJurisdictionProfileResult>;
   findProfileById(tenantId: string, profileId: string): Promise<JurisdictionProfile | undefined>;
-  updateProfile(input: UpdateJurisdictionProfileInput): Promise<ProfileUpdateResult | undefined>;
+  updateProfile(input: UpdateJurisdictionProfileInput, decide?: DecideDailyLink): Promise<ProfileUpdateResult | undefined>;
 
   reset?(): void;
 }
@@ -24,16 +32,33 @@ export interface JurisdictionRepository {
 export class InMemoryJurisdictionRepository implements JurisdictionRepository {
   private readonly profiles = new Map<string, JurisdictionProfile>();
 
-  async createProfile(input: CreateJurisdictionProfileInput): Promise<JurisdictionProfile> {
+  dailyPricing(tenantId: string): Promise<DailyPricing> {
+    return loadMemoryDailyPricing(tenantId);
+  }
+
+  profilesUsingDaily(tenantId: string, serviceId: string): string[] {
+    return [...this.profiles.values()]
+      .filter((profile) => profile.tenantId === tenantId && profile.dailyServiceCatalogId === serviceId)
+      .map((profile) => profile.name)
+      .sort();
+  }
+
+  async createProfile(input: CreateJurisdictionProfileInput, decide?: DecideDailyLink): Promise<JurisdictionProfile> {
+    return getMemoryServiceCatalogRepositoryForTests().withTenantLock(input.tenantId, () => this.createLocked(input, decide));
+  }
+
+  private async createLocked(input: CreateJurisdictionProfileInput, decide?: DecideDailyLink): Promise<JurisdictionProfile> {
     // Chave natural (D-Ω5P-JUR-01): nome único por tenant. Guard app-level espelha o índice do Postgres.
     if (this.hasName(input.tenantId, input.name)) {
       throw new JurisdictionError(409, "JURISDICTION_CONFLICT", "duplicate_name", "A jurisdiction profile with this name already exists.");
     }
+    const link = await decide?.(() => this.dailyPricing(input.tenantId)) ?? {};
     const now = new Date();
     const profile: JurisdictionProfile = {
       appliesToAllYards: input.appliesToAllYards ?? true,
       yardIds: input.yardIds ?? [],
       id: randomUUID(),
+      dailyServiceCatalogId: link.serviceId,
       tenantId: input.tenantId,
       name: input.name,
       scope: input.scope,
@@ -80,7 +105,11 @@ export class InMemoryJurisdictionRepository implements JurisdictionRepository {
     return profile?.tenantId === tenantId ? profile : undefined;
   }
 
-  async updateProfile(input: UpdateJurisdictionProfileInput): Promise<ProfileUpdateResult | undefined> {
+  async updateProfile(input: UpdateJurisdictionProfileInput, decide?: DecideDailyLink): Promise<ProfileUpdateResult | undefined> {
+    return getMemoryServiceCatalogRepositoryForTests().withTenantLock(input.tenantId, () => this.updateLocked(input, decide));
+  }
+
+  private async updateLocked(input: UpdateJurisdictionProfileInput, decide?: DecideDailyLink): Promise<ProfileUpdateResult | undefined> {
     const current = await this.findProfileById(input.tenantId, input.profileId);
     if (!current) return undefined;
 
@@ -90,8 +119,10 @@ export class InMemoryJurisdictionRepository implements JurisdictionRepository {
       }
     }
 
+    const link = await decide?.(() => this.dailyPricing(input.tenantId), current);
     const updated: JurisdictionProfile = {
       ...current,
+      dailyServiceCatalogId: link?.serviceId ?? current.dailyServiceCatalogId,
       appliesToAllYards: input.appliesToAllYards ?? current.appliesToAllYards,
       yardIds: input.yardIds ?? current.yardIds,
       name: input.name ?? current.name,

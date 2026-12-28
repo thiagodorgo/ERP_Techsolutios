@@ -1,7 +1,9 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
 
 import { withTenantRls } from "../../database/rls.js";
-import type { JurisdictionRepository } from "./jurisdiction.repository.js";
+import { acquirePricingLock } from "../price-tables/pricing-lock.js";
+import { loadDailyPricing, type DailyPricing } from "../tariffs/daily-coverage.js";
+import type { DecideDailyLink, JurisdictionRepository } from "./jurisdiction.repository.js";
 import type {
   CreateJurisdictionProfileInput,
   DailyCap,
@@ -22,11 +24,28 @@ type PrismaExecutor = PrismaClient | Prisma.TransactionClient;
 export class PrismaJurisdictionRepository implements JurisdictionRepository {
   constructor(private readonly client: PrismaExecutor) {}
 
-  async createProfile(input: CreateJurisdictionProfileInput): Promise<JurisdictionProfile> {
+  dailyPricing(tenantId: string): Promise<DailyPricing> {
+    return loadDailyPricing(this.client, tenantId);
+  }
+
+  private async lockDailyServices(tenantId: string): Promise<void> {
+    await acquirePricingLock(this.client, tenantId, "shared");
+    // A trava compartilhada de preço impede uma nova tarifa elegível durante a decisão.
+    await this.client.$queryRaw`
+      SELECT id FROM service_catalog
+      WHERE tenant_id = ${tenantId}::uuid
+      ORDER BY id FOR SHARE
+    `;
+  }
+
+  async createProfile(input: CreateJurisdictionProfileInput, decide?: DecideDailyLink): Promise<JurisdictionProfile> {
     try {
+      if (decide) await this.lockDailyServices(input.tenantId);
+      const link = await decide?.(() => this.dailyPricing(input.tenantId)) ?? {};
       const created = await this.client.jurisdictionProfile.create({
         data: {
           tenant_id: input.tenantId,
+          daily_service_catalog_id: link.serviceId, // vínculo na criação
           name: input.name,
           scope: input.scope,
           owner_notif_days: input.ownerNotifDays,
@@ -75,8 +94,9 @@ export class PrismaJurisdictionRepository implements JurisdictionRepository {
     return profile ? this.withApplication(mapProfile(profile)) : undefined;
   }
 
-  async updateProfile(input: UpdateJurisdictionProfileInput): Promise<ProfileUpdateResult | undefined> {
+  async updateProfile(input: UpdateJurisdictionProfileInput, decide?: DecideDailyLink): Promise<ProfileUpdateResult | undefined> {
     try {
+      if (decide) await this.lockDailyServices(input.tenantId);
       const locked = await this.client.$queryRaw<Array<{ id: string }>>`
         SELECT id FROM jurisdiction_profiles
         WHERE tenant_id = ${input.tenantId}::uuid AND id = ${input.profileId}::uuid
@@ -86,12 +106,14 @@ export class PrismaJurisdictionRepository implements JurisdictionRepository {
       const beforeRecord = await this.client.jurisdictionProfile.findFirst({ where: { tenant_id: input.tenantId, id: input.profileId } });
       if (!beforeRecord) return undefined;
       const before = await this.withApplication(mapProfile(beforeRecord));
+      const link = await decide?.(() => this.dailyPricing(input.tenantId), before);
       const all = input.appliesToAllYards ?? before.appliesToAllYards;
       const yards = input.yardIds ?? before.yardIds;
       if (!all && yards.length === 0) throw new JurisdictionError(422, "JURISDICTION_INVALID", "jurisdiction_scope_required", "Selecione os pátios de aplicação ou marque todos os pátios.");
       const updated = await this.client.jurisdictionProfile.updateManyAndReturn({
         where: { tenant_id: input.tenantId, id: input.profileId },
         data: compact({
+          daily_service_catalog_id: link?.serviceId,
           name: input.name,
           scope: input.scope,
           owner_notif_days: input.ownerNotifDays,
@@ -144,8 +166,12 @@ export class PrismaJurisdictionRepository implements JurisdictionRepository {
 export class RlsPrismaJurisdictionRepository implements JurisdictionRepository {
   constructor(private readonly prismaClient: PrismaClient) {}
 
-  createProfile(input: CreateJurisdictionProfileInput): Promise<JurisdictionProfile> {
-    return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaJurisdictionRepository(tx).createProfile(input));
+  dailyPricing(tenantId: string): Promise<DailyPricing> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => loadDailyPricing(tx, tenantId));
+  }
+
+  createProfile(input: CreateJurisdictionProfileInput, decide?: DecideDailyLink): Promise<JurisdictionProfile> {
+    return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaJurisdictionRepository(tx).createProfile(input, decide));
   }
 
   listProfiles(input: ListJurisdictionProfileInput): Promise<ListJurisdictionProfileResult> {
@@ -156,8 +182,8 @@ export class RlsPrismaJurisdictionRepository implements JurisdictionRepository {
     return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaJurisdictionRepository(tx).findProfileById(tenantId, profileId));
   }
 
-  updateProfile(input: UpdateJurisdictionProfileInput): Promise<ProfileUpdateResult | undefined> {
-    return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaJurisdictionRepository(tx).updateProfile(input));
+  updateProfile(input: UpdateJurisdictionProfileInput, decide?: DecideDailyLink): Promise<ProfileUpdateResult | undefined> {
+    return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaJurisdictionRepository(tx).updateProfile(input, decide));
   }
 }
 
@@ -185,6 +211,7 @@ function mapProfile(record: {
   readonly id: string;
   readonly tenant_id: string;
   readonly name: string;
+  readonly daily_service_catalog_id: string | null;
   readonly scope: string;
   readonly owner_notif_days: number;
   readonly notice_edict_day: number;
@@ -209,6 +236,7 @@ function mapProfile(record: {
     id: record.id,
     tenantId: record.tenant_id,
     name: record.name,
+    dailyServiceCatalogId: record.daily_service_catalog_id ?? undefined,
     scope: record.scope as ProfileScope,
     ownerNotifDays: record.owner_notif_days,
     noticeEdictDay: record.notice_edict_day,

@@ -122,6 +122,22 @@ export class PrismaServiceCatalogRepository implements ServiceCatalogRepository 
       // Todas as edições tomam a mesma trava por organização antes da leitura. Inclusive quem
       // omite ou limpa o vínculo pode disputar com a ativação/ligação de outro serviço.
       await acquireNamedLockExclusive(this.client as Prisma.TransactionClient, custodyLinkKey(input.tenantId));
+      if (input.isActive === false || (input.status !== undefined && input.status !== "active")) {
+        const locked = await this.client.$queryRaw<Array<{ id: string }>>`
+          SELECT id FROM service_catalog
+          WHERE tenant_id = ${input.tenantId}::uuid AND id = ${input.serviceId}::uuid
+          FOR UPDATE
+        `;
+        if (!locked[0]) return undefined;
+        const profiles = await this.client.$queryRaw<Array<{ name: string }>>`
+          SELECT p.name FROM jurisdiction_profiles p
+          JOIN service_catalog s ON s.tenant_id = p.tenant_id AND s.id = p.daily_service_catalog_id
+          WHERE p.tenant_id = ${input.tenantId}::uuid AND s.id = ${input.serviceId}::uuid
+          ORDER BY p.name, p.id
+        `;
+        const { assertDailyServiceCanDeactivate } = await import("./service-catalog.service.js");
+        assertDailyServiceCanDeactivate(profiles.map((profile) => profile.name));
+      }
       const current = await this.client.serviceCatalog.findFirst({
         where: { tenant_id: input.tenantId, id: input.serviceId },
         include: { custody_profile: { select: CUSTODY_PROFILE_SELECT } },

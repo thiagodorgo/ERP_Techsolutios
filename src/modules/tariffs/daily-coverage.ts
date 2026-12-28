@@ -14,7 +14,7 @@ import type { Tariff } from "./tariff.types.js";
 type PricingTable = Pick<PriceTable, "id" | "tenantId" | "status" | "isActive" | "scope" | "vehicleCategory" | "branchId" | "validFrom" | "validTo">;
 type DailyService = { readonly id: string; readonly name: string; readonly isActive: boolean; readonly status: string };
 type YardBranch = { readonly id: string; readonly branchId: string | null };
-type DailyPricing = {
+export type DailyPricing = {
   readonly tables: readonly PricingTable[];
   readonly tariffs: readonly Tariff[];
   readonly services: readonly DailyService[];

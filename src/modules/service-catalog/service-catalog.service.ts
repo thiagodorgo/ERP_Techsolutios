@@ -51,6 +51,15 @@ function completeService(body: RawRecord, current?: ServiceCatalog) {
   }
   return { category, serviceType, pricingMode, basePrice, isVehicleService: vehicle } as const;
 }
+export function assertDailyServiceCanDeactivate(profiles: readonly string[]): void {
+  const usedAsDaily = profiles.length > 0;
+  const serviceUsedAsDaily = () => new ServiceCatalogError(
+    409, "SERVICE_CATALOG_CONFLICT", "service_used_as_daily",
+    `Troque o serviço de diária antes de desativá-lo. Perfis: ${profiles.join(", ")}.`,
+  );
+  if (usedAsDaily) throw serviceUsedAsDaily();
+}
+
 export class ServiceCatalogService {
   constructor(private readonly repository: ServiceCatalogRepository) {}
 
@@ -101,7 +110,9 @@ export class ServiceCatalogService {
 
   async update(actor: ServiceCatalogActorContext, serviceId: string, body: RawRecord): Promise<ServiceCatalog> {
     const current = await this.get(actor, serviceId);
-    const onlyDeactivate = (body.is_active === false || body.isActive === false) && Object.keys(body).every((key) => key === "is_active" || key === "isActive");
+    const onlyDeactivate = (body.is_active === false || body.isActive === false ||
+      (typeof body.status === "string" && body.status !== "active")) &&
+      Object.keys(body).every((key) => key === "is_active" || key === "isActive" || key === "status");
     const complete = onlyDeactivate ? {} : completeService(body, current);
     const input: UpdateServiceCatalogInput = {
       ...complete,

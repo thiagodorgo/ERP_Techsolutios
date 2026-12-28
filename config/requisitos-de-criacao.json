@@ -1,6 +1,7 @@
 {
   "schemaVersion": 1,
   "rotulos": {
+    "daily_service_catalog_id": "Serviço de diária",
     "recipient_name": "Nome de quem retira",
     "recipient_phone": "Telefone de quem retira",
     "recipient_street": "Rua",
@@ -1073,7 +1074,8 @@
     "jurisdictionProfile": {
       "classe": "CADASTRO",
       "exige": [
-        "aplicacao"
+        "aplicacao",
+        "daily_service_catalog_id"
       ],
       "conferidoEm": {
         "arquivo": "src/modules/jurisdiction/jurisdiction.service.ts",

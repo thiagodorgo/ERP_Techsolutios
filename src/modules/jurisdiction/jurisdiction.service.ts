@@ -10,6 +10,8 @@ import {
 } from "../core-saas/access-scope/user-access-scope.js";
 import { RlsUserAccessScopeRepository } from "../core-saas/repositories/user-access-scope.repository.js";
 import type { ProcessRegime } from "../impound/impound.types.js";
+import { dailyCoverage, type DailyApplication, type DailyPricing } from "../tariffs/daily-coverage.js";
+import type { DecideDailyLink } from "./jurisdiction.repository.js";
 import { createPrismaJurisdictionRepository } from "./jurisdiction-prisma.repository.js";
 import { resolveDefaults, type ResolvedDefaults } from "./jurisdiction.defaults.js";
 import { InMemoryJurisdictionRepository, type JurisdictionRepository, type ProfileUpdateResult } from "./jurisdiction.repository.js";
@@ -81,7 +83,7 @@ export class JurisdictionService {
     private readonly accessScopes?: UserAccessScopeReader,
   ) {}
 
-  async list(actor: JurisdictionActorContext, query: RawRecord): Promise<ListJurisdictionProfileResult> {
+  async list(actor: JurisdictionActorContext, query: RawRecord, canEditProfiles = false): Promise<ListJurisdictionProfileResult> {
     const reach = await this.resolveReadScope(actor);
     const result = await this.repository.listProfiles({
       tenantId: actor.tenantId,
@@ -92,7 +94,12 @@ export class JurisdictionService {
       limit: parseLimit(query.limit),
       offset: parseOffset(query.offset),
     });
-    return { ...result, items: result.items.map((profile) => visibleApplication(profile, reach)) }; // segrecorte:F10d:read predicate
+    if (result.items.length === 0) return result;
+    const pricing = await this.repository.dailyPricing(actor.tenantId);
+    const items = await Promise.all(result.items.map((profile) =>
+      withDailyRead(visibleApplication(profile, reach), pricing, canEditProfiles && reach.organizationWide),
+    )); // segrecorte:F10d:read predicate
+    return { ...result, items };
   }
 
   async create(actor: JurisdictionActorContext, body: RawRecord): Promise<JurisdictionProfile> {
@@ -100,7 +107,6 @@ export class JurisdictionService {
     // Scope resolve os defaults federais que preenchem os campos omitidos (resolveDefaults, foundation I4/I6).
     const scope = parseScope(body.scope);
     const application = parseApplication(body.applies_to_all_yards ?? body.appliesToAllYards, body.yard_ids ?? body.yardIds);
-    assertCreationRequirements("jurisdictionProfile", { aplicacao: application.appliesToAllYards ? true : application.yardIds });
     const defaults = resolveDefaults(scope);
     // B-LEG-M03-03a (R-6) — as regras de data valem só com DATE_BASED e nunca as duas juntas (422).
     const dailyModel = parseOptionalDailyModel(body.daily_model ?? body.dailyModel) ?? defaults.dailyModel;
@@ -127,16 +133,26 @@ export class JurisdictionService {
       active: readOptionalBoolean(body.active) ?? true,
       createdBy: actor.userId,
       updatedBy: actor.userId,
+    }, async (load) => {
+      const link = await decideDailyServiceLink(actor.tenantId, body, { ...application, scope })(load);
+      assertCreationRequirements("jurisdictionProfile", {
+        aplicacao: application.appliesToAllYards ? true : application.yardIds,
+        daily_service_catalog_id: link.serviceId,
+      });
+      return link;
     });
   }
 
-  async get(actor: JurisdictionActorContext, profileId: string): Promise<JurisdictionProfile> {
+  async get(actor: JurisdictionActorContext, profileId: string, canEditProfiles?: boolean): Promise<JurisdictionProfile> {
     const profile = await this.repository.findProfileById(actor.tenantId, parseRequiredUuid(profileId, "profileId"));
     const reach = await this.resolveReadScope(actor);
     if (!profile || (!reach.organizationWide && (reach.yardIds.size === 0 || (!profile.appliesToAllYards && !profile.yardIds.some((yard) => reach.yardIds.has(yard)))))) {
       throw new JurisdictionError(404, "JURISDICTION_NOT_FOUND", "not_found", "Jurisdiction profile was not found.");
     }
-    return visibleApplication(profile, reach);
+    const visible = visibleApplication(profile, reach);
+    if (canEditProfiles === undefined) return visible;
+    const pricing = await this.repository.dailyPricing(actor.tenantId);
+    return withDailyRead(visible, pricing, canEditProfiles && reach.organizationWide);
   }
 
   async update(actor: JurisdictionActorContext, profileId: string, body: RawRecord): Promise<JurisdictionProfile> {
@@ -182,7 +198,7 @@ export class JurisdictionService {
       notes: parseOptionalNotes(body.notes),
       active: readOptionalBoolean(body.active),
       updatedBy: actor.userId,
-    });
+    }, decideDailyServiceLink(actor.tenantId, body));
     if (!updated) {
       throw new JurisdictionError(404, "JURISDICTION_NOT_FOUND", "not_found", "Jurisdiction profile was not found.");
     }
@@ -217,6 +233,14 @@ export class JurisdictionService {
     return { scope, defaults: resolveDefaults(scope) };
   }
 
+  async dailyOptions(actor: JurisdictionActorContext, scope: ProfileScope) {
+    if (!(await this.resolveWriteScope(actor)).organizationWide) return {};
+    const pricing = await this.repository.dailyPricing(actor.tenantId);
+    const coverage = await dailyCoverage(actor.tenantId, pricing, { scope, appliesToAllYards: true, yardIds: [] }, new Date());
+    const dailyServiceOptions = coverage.filter((service) => service.eligible).map(({ id, name }) => ({ id, name }));
+    return { dailyServiceOptions, suggestedDailyServiceId: dailyServiceOptions.length === 1 ? dailyServiceOptions[0]?.id : undefined };
+  }
+
   private async resolveWriteScope(actor: JurisdictionActorContext): Promise<EffectiveUserAccessScope> {
     if (!this.accessScopes) {
       throw new JurisdictionError(503, "SCOPE_READER_UNAVAILABLE", "scope_reader_unavailable", "Access scope reader is unavailable.");
@@ -231,6 +255,61 @@ export class JurisdictionService {
       ? reader.readEffectiveReachForTenant(actor.userId, actor.tenantId)
       : resolveActorAccessScope(reader, actor);
   }
+}
+
+function dailyServiceRequired(reason: "none" | "choose" | "null"): JurisdictionError {
+  const messages = {
+    none: "Cadastre um serviço com tarifa por diária antes de salvar o perfil.",
+    choose: "Escolha o serviço de diária deste perfil.",
+    null: "Informe o serviço de diária deste perfil.",
+  };
+  return new JurisdictionError(422, "JURISDICTION_INVALID", "daily_service_required", messages[reason]);
+}
+
+function dailyServiceInvalid(): JurisdictionError {
+  return new JurisdictionError(422, "JURISDICTION_INVALID", "daily_service_invalid", "Escolha um serviço ativo com tarifa por diária para este perfil.");
+}
+
+function decideDailyServiceLink(tenantId: string, body: RawRecord, application?: DailyApplication): DecideDailyLink {
+  const raw = "daily_service_catalog_id" in body ? body.daily_service_catalog_id : body.dailyServiceCatalogId;
+  if (raw === null) throw dailyServiceRequired("null");
+  if (raw !== undefined && (typeof raw !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(raw))) {
+    throw dailyServiceInvalid();
+  }
+  const requested = raw?.toLowerCase();
+  return async (load, current) => {
+    let target = requested;
+    if (current) {
+      if (body.active === false && Object.keys(body).every((key) => key === "active")) return {};
+      const nextActive = readOptionalBoolean(body.active) ?? current.active;
+      const reactivating = !current.active && nextActive;
+      if (!reactivating && current.dailyServiceCatalogId && (!requested || requested === current.dailyServiceCatalogId)) return {};
+      if (reactivating) target ??= current.dailyServiceCatalogId;
+    }
+    const applied = application ?? {
+      scope: parseOptionalScope(body.scope) ?? current!.scope,
+      ...parseApplication(
+        body.applies_to_all_yards ?? body.appliesToAllYards ?? current!.appliesToAllYards,
+        body.yard_ids ?? body.yardIds ?? current!.yardIds,
+      ),
+    };
+    const eligible = (await dailyCoverage(tenantId, await load(), applied, new Date())).filter((service) => service.eligible);
+    if (target !== undefined) {
+      const requested = target;
+      if (!eligible.some((service) => service.id === requested)) throw dailyServiceInvalid();
+      return { serviceId: requested };
+    }
+    if (eligible.length === 0) throw dailyServiceRequired("none");
+    if (eligible.length > 1) throw dailyServiceRequired("choose");
+    return { serviceId: eligible[0]?.id };
+  };
+}
+
+async function withDailyRead(profile: JurisdictionProfile, pricing: DailyPricing, canEdit: boolean): Promise<JurisdictionProfile> {
+  const service = pricing.services.find(({ id }) => id === profile.dailyServiceCatalogId);
+  if (!service) return { ...profile, ...(canEdit ? { dailyCoverageGaps: [] } : {}) };
+  const coverage = canEdit ? await dailyCoverage(profile.tenantId, { ...pricing, services: [service] }, profile, new Date()) : [];
+  return { ...profile, dailyServiceName: service.name, dailyCoverageGaps: coverage[0]?.gaps };
 }
 
 function visibleApplication(profile: JurisdictionProfile, reach: EffectiveUserAccessScope): JurisdictionProfile {
