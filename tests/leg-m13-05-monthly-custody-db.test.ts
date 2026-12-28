@@ -90,6 +90,14 @@ async function seedProcess(tx: Prisma.TransactionClient, org: Organization, samp
     tenant_id, profile_id: org.profile.id, yard_id, branch_id: org.branch.id, vehicle_type_id: org.type.id,
     service_order_id: order?.id, origin_authority: sample.origin ?? sample.name, status: sample.lastStatus ?? "ACTIVE_CUSTODY",
     entered_at: enteredAt, voided_at: sample.voidedAt, vehicle_unidentified: true, unidentified_reason: "Veículo sintético",
+    regime_scope: org.profile.scope,
+    regime_owner_notif_days: org.profile.owner_notif_days,
+    regime_notice_edict_day: org.profile.notice_edict_day,
+    regime_auction_eligible_day: org.profile.auction_eligible_day,
+    regime_auction_edict_business_days: org.profile.auction_edict_business_days,
+    regime_daily_model: org.profile.daily_model,
+    regime_daily_cap: org.profile.daily_cap,
+    regime_release_requirements: [],
   } });
   let seq = process.custody_seq_head;
   let hash = process.custody_hash_head;
