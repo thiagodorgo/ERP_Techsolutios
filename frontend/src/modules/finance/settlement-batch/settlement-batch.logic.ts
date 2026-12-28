@@ -118,11 +118,39 @@ export function readAttempt(key: string): BatchAttempt | null {
   }
 }
 
-export function keepAttempt(key: string, attempt: BatchAttempt | null): void {
+export function keepAttempt(key: string, attempt: BatchAttempt | null): boolean {
   try {
-    if (attempt) window.localStorage?.setItem(key, JSON.stringify(attempt));
-    else window.localStorage?.removeItem(key);
+    const storage = window.localStorage;
+    if (!storage) return false;
+    if (attempt === null) {
+      storage.removeItem(key);
+      return true;
+    }
+    const saved = JSON.stringify(attempt);
+    storage.setItem(key, saved);
+    return storage.getItem(key) === saved;
   } catch {
-    // Sem lugar para guardar, o reenvio vale enquanto a janela estiver aberta.
+    return false;
   }
+}
+
+const outstandingBatchParts = {
+  "cash:open": "Dinheiro a estornar",
+  "cash:reversed": null,
+  "pix:open": "Pix a estornar",
+  "pix:reversed": null,
+  "pending:open": "aguardando compensação",
+  "pending:reversed": null,
+  "cleared:open": "compensado, falta estornar",
+  "cleared:reversed": null,
+  "bounced:open": "devolvido sem estorno",
+  "bounced:reversed": null,
+  "cancelled:open": "cancelado sem estorno",
+  "cancelled:reversed": null,
+};
+
+type BatchPartKind = "cash" | "pix" | "pending" | "cleared" | "bounced" | "cancelled";
+
+export function outstandingBatchPart(kind: BatchPartKind, reversed: boolean): string | null {
+  return outstandingBatchParts[`${kind}:${reversed ? "reversed" : "open"}`];
 }

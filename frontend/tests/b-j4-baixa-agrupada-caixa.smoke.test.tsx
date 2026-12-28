@@ -300,6 +300,8 @@ const { TenantProvider } = await import("../src/providers/TenantProvider");
 const { PermissionProvider } = await import("../src/providers/PermissionProvider");
 const { setStoredAuthSession } = await import("../src/modules/auth/auth.storage");
 const { mockSession } = await import("../src/mocks/auth/context");
+const { outstandingBatchPart } = await import("../src/modules/finance/settlement-batch/settlement-batch.logic");
+const { toChequeListDto } = await import("../../src/modules/cheques/cheque.dto");
 
 const h = React.createElement;
 type ActFn = (callback: () => Promise<void> | void) => Promise<void>;
@@ -442,6 +444,7 @@ function installFetch(override?: Override) {
       return json(200, { items, pagination: { limit: 100, offset: 0, total: items.length } });
     }
     if (/^\/financial-titles\/[^/]+$/.test(path)) return json(200, { data: TITLES.find((item) => item.id === path.split("/")[2]) });
+    if (path === "/cheques") return json(200, toChequeListDto({ items: [], limit: 100, offset: 0, total: 0 }));
     if (path === "/financial-entries/reconciliation-policy") return json(200, { data: { canUnreconcile: false, delegatedToFinance: false } });
     if (path === "/financial-entries") return json(200, { items: [...BATCH_ENTRIES, entry({ id: "e-solto", description: "Avulso" })], pagination: { limit: 100, offset: 0, total: 3 } });
     if (/^\/financial-entries\/[^/]+$/.test(path) && !path.endsWith("aggregate")) return json(200, { data: BATCH_ENTRIES.find((item) => item.id === path.split("/")[2]) });
@@ -560,6 +563,44 @@ async function fillCommon(method = "pix", account = "acc-banco") {
 const confirm = () => buttonByText(dialog(), "Confirmar baixa");
 
 // =============================== Casos ===============================
+
+test("J1-01a · falha ao guardar o envio impede a baixa", async () => {
+  let savedAction: string | undefined;
+  const page = await mount({
+    override: (call) => {
+      if (call.method === "POST" && call.url === BATCH_PATH) {
+        const saved = [...dom.storage].find(([key]) => key.startsWith("baixa-agrupada:"));
+        savedAction = saved && JSON.parse(saved[1]).body.client_action_id;
+      }
+    },
+  });
+  const storage = globalThis.window.localStorage;
+  const originalSetItem = storage.setItem;
+  try {
+    await openWith(["NF 101"]);
+    await fillCommon();
+    storage.setItem = (key, value) => {
+      if (key.startsWith("baixa-agrupada:")) throw new Error("armazenamento indisponível");
+      originalSetItem.call(storage, key, value);
+    };
+    await press(confirm());
+    assert.equal(posts().length, 0, "sem chave guardada, não envia");
+    assert.match(text(dialog()), /A baixa não foi feita.*navegador.*guardar/);
+
+    storage.setItem = () => undefined;
+    await press(confirm());
+    assert.equal(posts().length, 0, "armazenamento que descarta a gravação também bloqueia o envio");
+
+    storage.setItem = originalSetItem;
+    await press(confirm());
+    assert.equal(posts().length, 1);
+    assert.ok(savedAction, "a chave já existe quando o POST começa");
+    assert.equal(posts()[0].body?.client_action_id, savedAction);
+  } finally {
+    storage.setItem = originalSetItem;
+    await page.unmount();
+  }
+});
 
 test("T-J4-06 · fluxo inteiro: marca, distribui, confirma e mostra o lote relido do servidor", async () => {
   const { unmount } = await mount();
@@ -885,6 +926,87 @@ test("baixas feitas: agrupa os lançamentos do lote e estorna um a um só com a 
     }
   }
 });
+
+const batchPartCases = [
+  ["cash", false, "Dinheiro a estornar"],
+  ["cash", true, null],
+  ["pix", false, "Pix a estornar"],
+  ["pix", true, null],
+  ["pending", false, "aguardando compensação"],
+  ["pending", true, null],
+  ["cleared", false, "compensado, falta estornar"],
+  ["cleared", true, null],
+  ["bounced", false, "devolvido sem estorno"],
+  ["bounced", true, null],
+  ["cancelled", false, "cancelado sem estorno"],
+  ["cancelled", true, null],
+] as const;
+
+for (const [kind, reversed, expected] of batchPartCases) {
+  test(`J1-01b · componente ${kind} ${reversed ? "estornado" : "sem estorno"}`, () => {
+    assert.equal(outstandingBatchPart(kind, reversed), expected);
+  });
+}
+
+const batchCheque = {
+  id: "ch-1", tenantId: TENANT_ID, accountId: "acc-banco", titleId: "t-2", direction: "received", amount: 150,
+  chequeNumber: "000123", bank: "Banco Exemplo", currency: "BRL", settlementBatchId: "lote-1", yardId: "patio-centro",
+  createdAt: new Date("2026-12-28T12:00:00.000Z"), updatedAt: new Date("2026-12-28T12:00:00.000Z"),
+};
+
+for (const chequeCase of ["pendente", "compensado", "devolvido com estorno", "sem acesso", "lista parcial"] as const) {
+  test(`J1-01b · histórico do Pix estornado com cheque ${chequeCase}`, async () => {
+    const canReadCheques = chequeCase !== "sem acesso";
+    const bounced = chequeCase === "devolvido com estorno";
+    const cleared = chequeCase === "compensado" || bounced;
+    const cheque = {
+      ...batchCheque,
+      status: bounced ? "bounced" : cleared ? "cleared" : "deposited",
+      ...(cleared && { clearedEntryId: "e-cheque" }),
+      ...(bounced && { bounceEntryId: "e-devolucao" }),
+    };
+    const page = await mount({
+      permissions: canReadCheques ? FULL : FULL.filter((permission) => permission !== "cheques:read"),
+      override: (call) => {
+        const url = new URL(call.url, "http://localhost");
+        if (url.pathname === "/financial-entries") {
+          const items = [BATCH_ENTRIES[0]];
+          if (cleared) items.push(entry({ id: "e-cheque", titleId: "t-2", paymentMethod: "check" }));
+          if (bounced) items.push(entry({ id: "e-devolucao", direction: "out", paymentMethod: "check" }));
+          return json(200, { items, pagination: { limit: 100, offset: 0, total: items.length } });
+        }
+        if (url.pathname === "/cheques") {
+          const partial = chequeCase === "lista parcial";
+          return json(200, toChequeListDto({ items: partial ? [] : [cheque], limit: 100, offset: 0, total: 1 }));
+        }
+      },
+    });
+    try {
+      await press(buttonHas(dom.doc.body, "Baixa agrupada"));
+      await press(buttonByText(dialog(), "Baixas feitas"));
+      await press(rowFor("Pátio Centro"));
+      await press(rowFor("NF 101"));
+      await press(buttonByText(dialog(), "Estornar"));
+      await press(buttonByText(dialog(), "Confirmar estorno"));
+      const row = text(rowFor("Pátio Centro"));
+      if (chequeCase === "pendente" || chequeCase === "compensado") {
+        assert.match(row, /Estornada em parte$/);
+        const detail = chequeCase === "pendente" ? /aguardando compensação/ : /compensado, falta estornar/;
+        assert.match(text(byLabel(dialog(), "Componentes sem estorno")), /Cheque 000123/);
+        assert.match(text(byLabel(dialog(), "Componentes sem estorno")), detail);
+      } else if (bounced) {
+        assert.match(row, /Estornada$/);
+        assert.equal(byLabel(dialog(), "Componentes sem estorno"), undefined);
+      } else {
+        assert.match(row, /A conferir$/);
+        assert.doesNotMatch(text(dialog()), /Cheque 000123/);
+      }
+      assert.equal(calls.some((call) => call.url.startsWith("/cheques?")), canReadCheques);
+    } finally {
+      await page.unmount();
+    }
+  });
+}
 
 test("J1-01 · extrato parcial não declara quantidade nem situação do lote", async () => {
   const firstPage = [

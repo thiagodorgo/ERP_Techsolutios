@@ -236,8 +236,13 @@ export function BaixaAgrupadaModal({
     const side = batchTitleDirection(sent.body.direction);
     const allowed = resending ? canResendBatch(latestAccess.current, side, sent.body) : canSendBatch(latestAccess.current, side, hasCheque);
     if (busy.current || !allowed) return;
+    if (!keepAttempt(storageKey, sent)) {
+      setMessage(resending
+        ? "A conferência não foi enviada. O navegador não conseguiu guardar os dados do envio."
+        : "A baixa não foi feita porque o navegador não conseguiu guardar os dados necessários para o envio.");
+      return;
+    }
     busy.current = true;
-    keepAttempt(storageKey, sent);
     setAttempt(sent);
     setMessage(null);
     setNotice(null);
@@ -385,6 +390,7 @@ export function BaixaAgrupadaModal({
           <strong>Não deu para confirmar se a baixa foi gravada.</strong>
           <p>Ao continuar, o mesmo envio é repetido: se ele já foi gravado, a tela mostra a baixa que existe. Nada é lançado em dobro.</p>
         </div>
+        {message && <p className="ui-alert ui-alert--warning" role="alert">{message}</p>}
         <p className="baixa-agrupada__nota">{`${attempt.yardName} · ${attempt.body.direction === "in" ? "recebimento" : "pagamento"} de ${formatDueDate(attempt.body.occurred_at)} · ${plural(names.length, "parcela", "parcelas")}: ${names.join(", ")}`}</p>
         <div className="baixa-agrupada__pe">
           <div className="baixa-agrupada__acoes">
@@ -416,7 +422,7 @@ export function BaixaAgrupadaModal({
     return shell(
       <>
         {tabs}
-        <BaixasAgrupadasFeitas context={context} yardName={yardName} labelOf={(id) => (id ? labels[id] : undefined) ?? "Parcela fora da lista carregada"} accountName={accountName} reverseFor={reverseFor} onChanged={onChanged} />
+        <BaixasAgrupadasFeitas context={context} canReadCheques={can("cheques:read")} yardName={yardName} labelOf={(id) => (id ? labels[id] : undefined) ?? "Parcela fora da lista carregada"} accountName={accountName} reverseFor={reverseFor} onChanged={onChanged} />
       </>,
     );
   }

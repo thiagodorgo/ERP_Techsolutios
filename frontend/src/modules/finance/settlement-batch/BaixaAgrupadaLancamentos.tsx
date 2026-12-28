@@ -6,11 +6,14 @@ import type { DenseColumn } from "../../../components/dense-list/types";
 import { StatusPill } from "../../../components/patterns";
 import { StatePanel, StatePanelAction } from "../../../components/patterns/StatePanel";
 import { ApiError } from "../../../services/api/client";
+import { listCheques } from "../cheques/cheques.service";
+import type { Cheque, ChequesData } from "../cheques/cheques.types";
 import { RECONCILED_LOCK_PHRASE, reconciliationPill } from "../entries/components/EntryDetail";
 import { listFinancialEntries } from "../entries/financial-entries.service";
 import type { FinanceApiContext, FinancialEntry } from "../entries/financial-entries.types";
 import { paymentMethodLabel } from "../entries/useFinanceActions";
 import { formatBRL, formatDueDate } from "../titles/financial-titles.adapter";
+import { outstandingBatchPart } from "./settlement-batch.logic";
 import { batchErrorMessage } from "./settlement-batch.service";
 
 export type ReverseEntry = (entryId: string, reason?: string) => Promise<FinancialEntry>;
@@ -152,23 +155,60 @@ function LancamentoDetalhe({ entry, label, accountName, reversed, reverseEntry, 
   );
 }
 
-type Batch = { readonly id: string; readonly entries: readonly FinancialEntry[] };
+type BatchComponents = { entries: FinancialEntry[]; cheques: Cheque[] };
+type Batch = BatchComponents & {
+  readonly id: string;
+  readonly status: "Registrada" | "Estornada" | "Estornada em parte" | "A conferir";
+  readonly outstanding: readonly { id: string; label: string }[];
+};
+
+function summarizeBatch(id: string, components: BatchComponents, reversedIds: ReadonlySet<string>, complete: boolean, labelOf: LancamentosProps["labelOf"]): Batch {
+  const { cheques, entries } = components;
+  const chequeEntryIds = new Set(cheques.map((cheque) => cheque.clearedEntryId));
+  const directEntries = entries.filter((entry) => !chequeEntryIds.has(entry.id));
+  const entryParts = directEntries.map((entry) => {
+    const reversed = reversedIds.has(entry.id);
+    const method = entry.paymentMethod;
+    const label = method === "cash" || method === "pix"
+      ? outstandingBatchPart(method, reversed)
+      : reversed ? null : `${paymentMethodLabel(method)} a estornar`;
+    return { id: `entry:${entry.id}`, label: label === null ? null : `${label} · ${labelOf(entry.titleId)}` };
+  });
+  const chequeParts = cheques.map((cheque) => {
+    const kind = cheque.status === "registered" || cheque.status === "deposited" ? "pending" : cheque.status;
+    const clearingReversed = cheque.clearedEntryId !== null && reversedIds.has(cheque.clearedEntryId);
+    // A devolução após compensação tem contralançamento próprio, sem reversalOf no extrato.
+    const bounceReversed = cheque.status === "bounced" && cheque.bounceEntryId !== null && !reversedIds.has(cheque.bounceEntryId);
+    const detail = outstandingBatchPart(kind, clearingReversed || bounceReversed);
+    const name = cheque.chequeNumber ? `Cheque ${cheque.chequeNumber}` : "Cheque";
+    return { id: `cheque:${cheque.id}`, label: detail === null ? null : `${name} · ${detail}` };
+  });
+  const parts = [...entryParts, ...chequeParts];
+  const outstanding = parts.flatMap(({ id, label }) => label === null ? [] : [{ id, label }]);
+  const reversed = parts.length - outstanding.length;
+  let status: Batch["status"] = "A conferir";
+  if (reversed > 0 && outstanding.length > 0) status = "Estornada em parte";
+  else if (complete) status = reversed === 0 ? "Registrada" : "Estornada";
+  return { id, ...components, status, outstanding };
+}
 
 /** Baixas agrupadas que aparecem entre os lançamentos mais recentes do extrato. */
 export function BaixasAgrupadasFeitas({
   context,
+  canReadCheques,
   yardName,
   onChanged,
   ...shared
-}: Omit<LancamentosProps, "entries" | "reversedIds" | "partialStatement" | "onReversed"> & { readonly context: FinanceApiContext; readonly yardName: (yardId: string | null) => string; readonly onChanged: () => void }) {
-  const [state, setState] = useState<{ readonly status: "loading" | "ready" | "failed"; readonly items: readonly FinancialEntry[]; readonly total: number }>({ status: "loading", items: [], total: 0 });
+}: Omit<LancamentosProps, "entries" | "reversedIds" | "partialStatement" | "onReversed"> & { readonly context: FinanceApiContext; readonly canReadCheques: boolean; readonly yardName: (yardId: string | null) => string; readonly onChanged: () => void }) {
+  const [state, setState] = useState<{ readonly status: "loading" | "ready" | "failed"; readonly items: readonly FinancialEntry[]; readonly total: number; readonly cheques: ChequesData | null }>({ status: "loading", items: [], total: 0, cheques: null });
   const [openId, setOpenId] = useState<string | null>(null);
   const [reversedHere, setReversedHere] = useState<ReadonlySet<string>>(new Set());
 
   const load = useCallback(async () => {
     const data = await listFinancialEntries(context, {});
-    setState({ status: data.source === "fallback" ? "failed" : "ready", items: data.items, total: data.pagination.total });
-  }, [context]);
+    const cheques = canReadCheques && data.source !== "fallback" ? await listCheques(context, {}) : null;
+    setState({ status: data.source === "fallback" ? "failed" : "ready", items: data.items, total: data.pagination.total, cheques });
+  }, [context, canReadCheques]);
   useEffect(() => {
     void load();
   }, [load]);
@@ -181,16 +221,29 @@ export function BaixasAgrupadasFeitas({
   const partialStatement = state.items.length < state.total;
   const partialNotice = partialStatement ? <p className="baixa-agrupada__nota" role="status">Parcial: {state.items.length} de {state.total} carregados do extrato.</p> : null;
   const reversedIds = new Set([...reversedHere, ...state.items.flatMap((entry) => (entry.reversalOf ? [entry.reversalOf] : []))]);
-  const groups = new Map<string, FinancialEntry[]>();
-  for (const entry of state.items) {
-    if (!entry.settlementBatchId || entry.reversalOf) continue;
-    groups.set(entry.settlementBatchId, [...(groups.get(entry.settlementBatchId) ?? []), entry]);
+  const chequeData = canReadCheques ? state.cheques : null;
+  const cheques = chequeData?.items ?? [];
+  const fullChequeList = (chequeData?.source === "api" || chequeData?.source === "mock") &&
+    cheques.length === chequeData.pagination.total && cheques.every((cheque) => cheque.settlementBatchId !== undefined);
+  const groups = new Map<string, BatchComponents>();
+  function groupFor(id: string): BatchComponents {
+    const group = groups.get(id) ?? { entries: [], cheques: [] };
+    groups.set(id, group);
+    return group;
   }
-  const batches: readonly Batch[] = [...groups].map(([id, entries]) => ({ id, entries }));
+  for (const entry of state.items) {
+    if (entry.settlementBatchId && !entry.reversalOf) groupFor(entry.settlementBatchId).entries.push(entry);
+  }
+  for (const cheque of cheques) {
+    if (cheque.settlementBatchId) groupFor(cheque.settlementBatchId).cheques.push(cheque);
+  }
+  const batches = [...groups].map(([id, group]) => summarizeBatch(id, group, reversedIds, !partialStatement && fullChequeList, shared.labelOf));
+  const chequeNotice = !fullChequeList && <p className="baixa-agrupada__nota">A lista de cheques está incompleta. Confira os cheques antes de considerar a baixa estornada.</p>;
   if (batches.length === 0) {
     return (
       <>
         {partialNotice}
+        {chequeNotice}
         {partialStatement ? (
           <StatePanel tone="empty" title="Nenhuma baixa agrupada nesta página" detail="Pode haver baixas nos lançamentos que faltam carregar." />
         ) : (
@@ -201,19 +254,24 @@ export function BaixasAgrupadasFeitas({
   }
 
   const columns: readonly DenseColumn<Batch>[] = [
-    { key: "data", header: "DATA", width: "12%", tabular: true, render: (batch) => partialStatement ? "—" : formatDueDate(batch.entries[0].occurredAt) },
-    { key: "patio", header: "PÁTIO", width: "36%", render: (batch) => yardName(batch.entries[0].yardId ?? null) },
-    { key: "tipo", header: "TIPO", width: "16%", render: (batch) => (batch.entries[0].direction === "in" ? "Recebimento" : "Pagamento") },
+    { key: "data", header: "DATA", width: "12%", tabular: true, render: (batch) => partialStatement ? "—" : formatDueDate(batch.entries[0]?.occurredAt ?? batch.cheques[0].createdAt) },
+    { key: "patio", header: "PÁTIO", width: "36%", render: (batch) => yardName(batch.entries[0]?.yardId ?? batch.cheques[0]?.yardId ?? null) },
+    {
+      key: "tipo", header: "TIPO", width: "16%",
+      render: (batch) => {
+        const entry = batch.entries[0];
+        const received = entry ? entry.direction === "in" : batch.cheques[0].direction === "received";
+        return received ? "Recebimento" : "Pagamento";
+      },
+    },
     { key: "quantos", header: "LANÇAMENTOS", width: "18%", render: (batch) => partialStatement ? "—" : (batch.entries.length === 1 ? "1 lançamento" : `${batch.entries.length} lançamentos`) },
     {
       key: "situacao",
       header: "SITUAÇÃO",
       width: "18%",
       render: (batch) => {
-        if (partialStatement) return <StatusPill sm label="A conferir" bg="var(--surface-panel-muted)" fg="var(--text-secondary)" />;
-        const reversed = batch.entries.filter((entry) => reversedIds.has(entry.id)).length;
-        const label = reversed === 0 ? "Registrada" : reversed === batch.entries.length ? "Estornada" : "Estornada em parte";
-        return <StatusPill sm label={label} bg={reversed === 0 ? "color-mix(in srgb, var(--color-status-success) 12%, transparent)" : "var(--surface-panel-muted)"} fg={reversed === 0 ? "var(--color-status-success)" : "var(--text-secondary)"} />;
+        const registered = batch.status === "Registrada";
+        return <StatusPill sm label={batch.status} bg={registered ? "color-mix(in srgb, var(--color-status-success) 12%, transparent)" : "var(--surface-panel-muted)"} fg={registered ? "var(--color-status-success)" : "var(--text-secondary)"} />;
       },
     },
   ];
@@ -230,20 +288,27 @@ export function BaixasAgrupadasFeitas({
           onRowClick={(batch) => setOpenId((current) => (current === batch.id ? null : batch.id))}
           expandedKey={openId}
           renderDetail={(batch) => (
-            <BaixaAgrupadaLancamentos
-              {...shared}
-              entries={batch.entries}
-              reversedIds={reversedIds}
-              partialStatement={partialStatement}
-              onReversed={(entryId) => {
-                setReversedHere((current) => new Set([...current, entryId]));
-                onChanged();
-              }}
-            />
+            <>
+              {batch.entries.length > 0 && <BaixaAgrupadaLancamentos
+                {...shared}
+                entries={batch.entries}
+                reversedIds={reversedIds}
+                partialStatement={partialStatement}
+                onReversed={(entryId) => {
+                  setReversedHere((current) => new Set([...current, entryId]));
+                  onChanged();
+                }}
+              />}
+              {(batch.status === "Estornada em parte" || batch.cheques.length > 0) && batch.outstanding.length > 0 && (
+                <ul className="baixa-agrupada__nota" aria-label="Componentes sem estorno">
+                  {batch.outstanding.map((item) => <li key={item.id}>{item.label}</li>)}
+                </ul>
+              )}
+            </>
           )}
         />
       </div>
-      <p className="baixa-agrupada__nota">Cheques ainda não compensados não entram aqui.</p>
+      {chequeNotice}
     </>
   );
 }
