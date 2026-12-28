@@ -210,3 +210,40 @@ test("T-Y5-LV · a leitura devolve o recibo vigente: ausência, transferência e
   assert.ok(renewed.transferSeq > confirmation.transferSeq);
   assert.deepEqual(await ctx.confirmation.current(ctx.actor, ctx.processId), renewed);
 });
+
+test("J1-Y5-LV · recibo exige uma das telas do dossiê no pátio de origem", async () => {
+  const { default: express } = await import("express");
+  const { requirePermission } = await import("../src/modules/core-saas/middleware/rbac.middleware.js");
+  const ctx = await scenario();
+  ctx.addPhoto(ctx.availableId);
+  await ctx.confirmation.confirm(ctx.actor, ctx.processId, [ctx.availableId]);
+  const app = express();
+  const router = express.Router();
+  const permissions = ["impound:read"];
+  router.use((request, _response, next) => {
+    Object.assign(request, {
+      tenantContext: { ...ctx.actor, roles: ["legacy_yard_operator"], permissions, explicitPermissions: true },
+    });
+    next();
+  });
+  router.get("/impound-processes/:processId/legacy-inspection-confirmation", requirePermission("impound:read"),
+    async (request, response) => {
+      response.json(await ctx.confirmation.current(ctx.actor, request.params.processId));
+    });
+  app.use("/api/v1", router);
+  const server = app.listen(0, "127.0.0.1");
+  try {
+    const url = `${await getBaseUrl(server)}/api/v1/impound-processes/${ctx.processId}/legacy-inspection-confirmation`;
+    const denied = await fetch(url);
+    assert.equal(denied.status, 403);
+    assert.equal((await denied.json()).error.reason, "screen_permission_required");
+    for (const screen of ["screen:patios.processes", "screen:patios.processDetail"]) {
+      permissions[1] = screen;
+      const allowed = await fetch(url);
+      assert.equal(allowed.status, 200, screen);
+      assert.ok(await allowed.json());
+    }
+  } finally {
+    await closeServer(server);
+  }
+});
