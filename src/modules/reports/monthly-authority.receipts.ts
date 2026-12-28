@@ -210,13 +210,17 @@ function replayReceipt(receipt: MonthlyOnlineReceipt): ReceiptReplay {
   if (!facts) return {};
 
   const result = replayFacts(receipt, facts, fact => fact.at.getTime());
-  if (result.rows || result.issue) return result;
+  if (result.rows) return result;
 
   const refund = facts.find(fact => fact.kind === "refund");
   const settlement = facts.find(fact => fact.kind === "act");
   // Uma única baixa e uma única devolução permitem provar que a saída consumiu só o retido.
   // Os demais históricos continuam sujeitos à reconstrução original.
   if (!refund || !settlement || refund.recordedAt === undefined || settlement.at >= refund.at) return result;
+  // Um empate com a captura pode esgotar os estados antes de chegar aos demais ingressos.
+  // Só reavaliamos essa ambiguidade se a sequência de efetivação abaixo provar o saldo.
+  if (result.issue && !facts.some(fact =>
+    fact.kind === "capture" && fact.at.getTime() === refund.at.getTime())) return result;
   const allocatedCents = settlement.act.allocations.reduce((sum, row) => sum + row.serviceCents, 0n);
   if (allocatedCents !== receipt.appliedServiceCents) return result;
 

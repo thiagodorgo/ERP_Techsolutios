@@ -277,7 +277,7 @@ async function receiptWorld(accountKind: "cash" | "bank") {
 async function writeOnlineReceipt(
   kind: "refund" | "dispute_debit",
   auctioned: boolean,
-  laterRefund?: { captureAt: Date; refundAt: Date; receivedAt: Date; setTime: (at: Date) => void },
+  laterRefund?: { extra?: { at: Date; cents: number }; captureAt: Date; refundAt: Date; receivedAt: Date; setTime: (at: Date) => void },
 ): Promise<MonthlyOnlineReceipt> {
   const { tenantId, actorId, impound, process, yard, yards, charges, account } = await receiptWorld("bank");
   const intents = new InMemoryImpoundPaymentRepository({
@@ -319,17 +319,23 @@ async function writeOnlineReceipt(
   let grossCents = input.grossCents;
   if (laterRefund) {
     laterRefund.setTime(laterRefund.captureAt);
-    grossCents += 750;
+    const extra = laterRefund.extra;
+    const overCents = extra ? 1_760 - extra.cents : 750;
+    grossCents += overCents + (extra?.cents ?? 0);
     const increment = await applyOnlinePayment(runner, {
       ...input, grossCents, registeredAt: laterRefund.captureAt,
-      captures: [...input.captures, { providerFactKey: "ch_over", grossCents: 750, occurredAt: laterRefund.captureAt }],
+      captures: [
+        ...input.captures,
+        { providerFactKey: "ch_over", grossCents: overCents, occurredAt: laterRefund.captureAt },
+        ...(extra ? [{ providerFactKey: "ch_extra", grossCents: extra.cents, occurredAt: extra.at }] : []),
+      ],
     });
     assert.equal(increment.outcome, "applied");
     laterRefund.setTime(laterRefund.receivedAt);
   }
   const receivedAt = laterRefund?.receivedAt ?? january;
   const occurredAt = (laterRefund?.refundAt ?? january).toISOString();
-  const refundedCents = laterRefund ? 700 : 150;
+  const refundedCents = laterRefund?.extra ? 1_710 : laterRefund ? 700 : 150;
   const adjustment: TrustedImpoundPayment = {
     tenantId, intentId: intent.id, externalEventId: "evt_adjustment", externalResourceId: input.providerIntentId,
     provider: "stripe", paidCents: grossCents, receivedAt, providerPaidAt: january,
@@ -394,6 +400,54 @@ for (const scenario of [
       assert.equal(result.coverage.partial, false);
     }
   });
+}
+
+for (const cents of [10, 1_750]) {
+  for (const offset of [-1, 0, 1]) {
+    test(`T-MO-07 J1-01: captura de ${cents}, devolução com diferença de ${offset} ms`, async context => {
+      context.mock.timers.enable({ apis: ["Date"], now: january });
+      const at = new Date("2027-02-15T15:00:00Z");
+      const captureAt = new Date("2027-02-18T12:00:00Z");
+      const refundAt = new Date(at.getTime() + offset);
+      const receivedAt = new Date("2027-02-19T12:00:00Z");
+      const written = await writeOnlineReceipt("refund", false, {
+        extra: { at, cents }, captureAt, refundAt, receivedAt, setTime: time => context.mock.timers.setTime(time.getTime()),
+      });
+      assert.equal(written.pendingCode, null);
+      const [act] = written.acts;
+      const initial = written.events.find(row => row.occurredAt?.getTime() === january.getTime());
+      const extra = written.events.find(row => row.kind === "capture" && row.occurredAt?.getTime() === at.getTime());
+      const refund = written.events.find(row => row.kind === "refund");
+      assert.ok(act?.yardId && initial && extra && refund);
+      assert.deepEqual(act.allocations, [{ moneyEventId: initial.id, serviceCents: 1_000n }]);
+      assert.equal(written.appliedServiceCents, 1_000n);
+      assert.deepEqual(written.unlinks, []);
+      assert.equal(extra.serviceCents, BigInt(cents));
+      assert.deepEqual(extra.effectiveAt, captureAt);
+      assert.deepEqual(refund.occurredAt, refundAt);
+      assert.deepEqual(refund.effectiveAt, receivedAt);
+      assert.equal(refund.serviceCents, 1_710n);
+      const coverage = { partial: false, receiptCount: 0, counterSettlementCount: 0 };
+      // Percorre as 24 permutações dos quatro eventos do gravador.
+      assert.equal(written.events.length, 4);
+      for (const first of written.events) {
+        for (const second of written.events) {
+          if (first === second) continue;
+          const rest = written.events.filter(row => row !== first && row !== second);
+          for (const tail of [rest, [...rest].reverse()]) {
+            const input = { onlineReceipts: [{ ...written, events: [first, second, ...tail] }] };
+            assert.deepEqual(project(input, "2027-01"), {
+              totalCents: written.appliedServiceCents, coverage,
+              contributions: [{
+                processId: written.processId, yardId: act.yardId, at: january, amountCents: written.appliedServiceCents,
+              }],
+            });
+            assert.deepEqual(project(input, "2027-02"), { totalCents: 0n, contributions: [], coverage });
+          }
+        }
+      }
+    });
+  }
 }
 
 test("T-MO-07 J1-3: devolução tardia do excedente retido preserva a baixa de janeiro nas duas ordens", async context => {
