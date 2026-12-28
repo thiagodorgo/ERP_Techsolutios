@@ -28,7 +28,7 @@ import { FakeLegacyArchiveRepository, memoryApprovalService } from "./legacy-arc
 
 const ALL_KEYS = "legacy_archive:read,legacy_archive:read_yard,legacy_archive:promote,impound:create";
 
-test("B-LEG-M14-03P R1: gate quádruplo, pedido Pátios, execução idempotente e resposta allowlist", async () => {
+test("B-LEG-M14-03P R1: gate quádruplo, pedido Pátios, execução idempotente e resposta allowlist", async (t) => {
   process.env.LOG_LEVEL = "silent";
   process.env.CORE_SAAS_PERSISTENCE = "memory";
   const [{ createApp }, approvalModule] = await Promise.all([
@@ -104,6 +104,39 @@ test("B-LEG-M14-03P R1: gate quádruplo, pedido Pátios, execução idempotente 
     assert.equal(invalid.status, 400);
     assert.equal(((await invalid.json()) as { error: { code: string } }).error.code, "LEGACY_ARCHIVE_PROMOTION_INVALID");
     assert.equal(promotionResolverCalls, callsBeforeScreen, "corpo inválido é recusado pelo validador do controller, antes de resolver o serviço");
+
+    await t.test("R6/T-71i: fonte financeira privada recebe a mesma resposta do registro ausente nas duas portas", async (r6) => {
+      const privateRecordId = randomUUID();
+      const missingRecordId = randomUUID();
+      const approvalId = randomUUID();
+      read.records.push(promotableRecord({ id: privateRecordId, tenant_id: tenant.id, source_table: "m04fin__patios" }));
+      const requestApproval = r6.mock.method(approvals, "request");
+      const routes = {
+        pedido: (recordId: string, motivo: string) => post(
+          "/api/v1/approvals/legacy-archive-promotions", { ...body, record_id: recordId, motivo },
+        ),
+        execução: (recordId: string, motivo: string) => post(
+          `/api/v1/legacy-archive/records/${recordId}/promotions`, { ...body, approval_id: approvalId, motivo },
+        ),
+      };
+      for (const [route, send] of Object.entries(routes)) {
+        await r6.test(route, async () => {
+          for (const [motivo, status] of [["   ", 400], [body.motivo, 404]] as const) {
+            const missing = await send(missingRecordId, motivo);
+            const financial = await send(privateRecordId, motivo);
+            const expected = await missing.json();
+            assert.equal(missing.status, status, JSON.stringify(expected));
+            assert.deepEqual(
+              { status: financial.status, body: await financial.json() },
+              { status, body: expected },
+            );
+          }
+        });
+      }
+      assert.equal(requestApproval.mock.callCount(), 0);
+      assert.deepEqual(promotion.executions, []);
+      assert.deepEqual(promotion.outcomes, []);
+    });
 
     // (c) pedido com as quatro chaves → 201; Pátios basta, sem exigir o módulo geral de aprovações.
     const requested = await post("/api/v1/approvals/legacy-archive-promotions", body);
