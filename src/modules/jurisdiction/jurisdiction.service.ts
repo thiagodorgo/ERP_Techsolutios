@@ -15,6 +15,7 @@ import { dailyCoverage, type DailyApplication, type DailyPricing } from "../tari
 import type { DecideDailyLink } from "./jurisdiction.repository.js";
 import { createPrismaJurisdictionRepository } from "./jurisdiction-prisma.repository.js";
 import { resolveDefaults, type ResolvedDefaults } from "./jurisdiction.defaults.js";
+import { memoryOrganizationScopeReader, reachesProfile } from "./jurisdiction.scope.js";
 import { InMemoryJurisdictionRepository, type JurisdictionRepository, type ProfileUpdateResult } from "./jurisdiction.repository.js";
 import type {
   JurisdictionActorContext,
@@ -320,14 +321,6 @@ async function withDailyRead(profile: JurisdictionProfile, pricing: DailyPricing
   return { ...profile, dailyServiceName: service.name, dailyCoverageGaps: coverage[0]?.gaps };
 }
 
-export function reachesProfile(
-  reach: EffectiveUserAccessScope,
-  profile: Pick<JurisdictionProfile, "appliesToAllYards" | "yardIds">,
-): boolean {
-  return reach.organizationWide ||
-    (reach.yardIds.size > 0 && (profile.appliesToAllYards || profile.yardIds.some((yard) => reach.yardIds.has(yard))));
-}
-
 function visibleApplication(profile: JurisdictionProfile, reach: EffectiveUserAccessScope): JurisdictionProfile {
   return reach.organizationWide ? profile : { ...profile, yardIds: profile.yardIds.filter((yard) => reach.yardIds.has(yard)) };
 }
@@ -336,11 +329,6 @@ export function buildPrismaJurisdictionService(client: PrismaClient): Jurisdicti
   const scopeReader: UserAccessScopeReader | undefined = new RlsUserAccessScopeRepository(client); // segrecorte:F10d wire
   return new JurisdictionService(createPrismaJurisdictionRepository(client), scopeReader);
 }
-
-// O runtime em memória não persiste concessões: o alcance de organização é declarado aqui, nunca deduzido da falta de leitor.
-export const memoryOrganizationScopeReader: UserAccessScopeReader = {
-  listByUserForTenant: async () => [{ scope_type: "ORGANIZATION" }],
-};
 
 const memoryRepository = new InMemoryJurisdictionRepository();
 let defaultJurisdictionServicePromise: Promise<JurisdictionService> | undefined;

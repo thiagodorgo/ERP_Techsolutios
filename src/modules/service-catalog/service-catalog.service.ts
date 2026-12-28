@@ -1,7 +1,7 @@
 import { env } from "../../config/env.js";
 import { resolveEffectiveActorAccessScope, type EffectiveUserAccessScope, type UserAccessScopeReader } from "../core-saas/access-scope/user-access-scope.js";
 import { RlsUserAccessScopeRepository } from "../core-saas/repositories/user-access-scope.repository.js";
-import { memoryOrganizationScopeReader, reachesProfile } from "../jurisdiction/jurisdiction.service.js";
+import { memoryOrganizationScopeReader, reachesProfile } from "../jurisdiction/jurisdiction.scope.js";
 import { assertCreationRequirements } from "../creation-requirements/creation-requirements.js";
 import {
   InMemoryServiceCatalogRepository,
