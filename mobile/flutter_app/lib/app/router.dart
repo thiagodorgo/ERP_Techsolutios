@@ -38,6 +38,7 @@ import '../features/checklists/ui/checklist_run_screen.dart';
 import '../features/checklists/ui/yard_processes_screen.dart';
 import '../features/location/ui/location_consent_screen.dart';
 import '../features/location/ui/location_gate_screen.dart';
+import '../features/notifications/ui/notifications_screen.dart';
 import '../features/prestador/ui/prestador_service_screen.dart';
 import '../features/prestador/ui/technician_stock_screen.dart';
 import '../features/work_orders/ui/field_dispatch_decision_screen.dart';
@@ -266,6 +267,10 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       ),
       GoRoute(path: '/sync', builder: (context, state) => const SyncScreen()),
       GoRoute(
+        path: '/notifications',
+        builder: (context, state) => const NotificationsScreen(),
+      ),
+      GoRoute(
         path: '/work-orders',
         builder: (context, state) => WorkOrderListScreen(
           grupoInicial: state.uri.queryParameters['grupo'],
@@ -457,6 +462,10 @@ final appRouter = GoRouter(
             ),
     ),
     GoRoute(path: '/sync', builder: (context, state) => const SyncScreen()),
+    GoRoute(
+      path: '/notifications',
+      builder: (context, state) => const NotificationsScreen(),
+    ),
     GoRoute(
       path: '/work-orders',
       builder: (context, state) =>

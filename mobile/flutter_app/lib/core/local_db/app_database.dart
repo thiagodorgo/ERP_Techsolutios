@@ -8,7 +8,7 @@ class AppDatabase extends GeneratedDatabase {
   AppDatabase(super.e);
 
   @override
-  int get schemaVersion => 21;
+  int get schemaVersion => 22;
 
   @override
   Iterable<TableInfo<Table, dynamic>> get allTables => const [];
@@ -35,6 +35,7 @@ class AppDatabase extends GeneratedDatabase {
       await m.database.customStatement(_kTechnicianStockCache); // onCreate
       await m.database.customStatement(_kWorkOrderServiceNotes); // onCreate
       await m.database.customStatement(_kWorkOrderYardOptions); // onCreate
+      await m.database.customStatement(_kNoticesCache); // onCreate
     },
     onUpgrade: (m, from, to) async {
       if (from < 2) {
@@ -316,6 +317,11 @@ class AppDatabase extends GeneratedDatabase {
         // B-REQUISITOS-OS-PATIO-APP — os pátios em que a pessoa pode abrir OS, por (organização, usuário).
         // Migração ADITIVA: só CREATE TABLE IF NOT EXISTS; a fila não enviada fica intacta.
         await m.database.customStatement(_kWorkOrderYardOptions);
+      }
+      if (from < 22) {
+        // B-APP-TELA-AVISOS — os avisos guardados para ler sem internet, por (organização, usuário).
+        // Migração ADITIVA: só CREATE TABLE IF NOT EXISTS; a fila não enviada fica intacta.
+        await m.database.customStatement(_kNoticesCache);
       }
     },
   );
@@ -623,6 +629,15 @@ CREATE TABLE IF NOT EXISTS work_order_yard_options_cache (
   tenant_id TEXT NOT NULL,
   user_id TEXT NOT NULL,
   yards_json TEXT NOT NULL,
+  fetched_at INTEGER NOT NULL,
+  PRIMARY KEY (tenant_id, user_id)
+)''';
+
+const _kNoticesCache = '''
+CREATE TABLE IF NOT EXISTS notices_cache (
+  tenant_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  notices_json TEXT NOT NULL,
   fetched_at INTEGER NOT NULL,
   PRIMARY KEY (tenant_id, user_id)
 )''';
