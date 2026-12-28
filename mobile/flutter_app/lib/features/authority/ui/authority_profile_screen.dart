@@ -1,10 +1,15 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../shared/ui/profile_screen.dart';
+import '../../../shared/ui/ps_componentes.dart';
 import '../domain/authority_session.dart';
+import '../state/authority_removals_controller.dart';
 import 'authority_layout.dart';
 
-/// "Perfil": nome da autoridade, aviso de localização (quando exigido) e Sair.
-class AuthorityProfileScreen extends StatelessWidget {
+/// "Perfil": órgão, aviso de localização (quando exigido), o tema pessoal e
+/// Sair, que avisa quando há pedido ainda no aparelho.
+class AuthorityProfileScreen extends ConsumerWidget {
   const AuthorityProfileScreen({
     super.key,
     required this.session,
@@ -14,10 +19,53 @@ class AuthorityProfileScreen extends StatelessWidget {
   final AuthoritySession session;
   final VoidCallback onLogout;
 
+  Future<void> _leave(BuildContext context, int waiting) async {
+    if (waiting == 0) return onLogout();
+    final leave = await showModalBottomSheet<bool>(
+      context: context,
+      builder: (sheet) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.all(20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                'Sair com $waiting '
+                '${waiting == 1 ? 'pedido' : 'pedidos'} no aparelho?',
+                style: Theme.of(sheet).textTheme.titleMedium,
+              ),
+              const SizedBox(height: 8),
+              const Text(
+                'O que ainda não foi enviado fica guardado e vai quando você '
+                'entrar de novo neste aparelho.',
+              ),
+              const SizedBox(height: 16),
+              PsPrimaryButton(
+                label: 'Ficar',
+                onPressed: () => Navigator.pop(sheet, false),
+              ),
+              const SizedBox(height: 8),
+              PsSecondaryButton(
+                label: 'Sair mesmo assim',
+                onPressed: () => Navigator.pop(sheet, true),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (leave == true) onLogout();
+  }
+
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final waiting = ref.watch(
+      authorityRemovalsProvider.select((s) => s.waitingCount),
+    );
     return AuthorityScaffold(
       title: 'Perfil',
+      destination: AuthorityDestination.profile,
       child: ListView(
         padding: const EdgeInsets.all(16),
         children: [
@@ -38,11 +86,13 @@ class AuthorityProfileScreen extends StatelessWidget {
               ),
             ),
           ],
-          const SizedBox(height: 20),
-          OutlinedButton.icon(
-            onPressed: onLogout,
-            icon: const Icon(Icons.logout),
-            label: const Text('Sair'),
+          const PsSectionTitle('Aparência'),
+          const ThemeSelector(),
+          const SizedBox(height: 16),
+          PsSecondaryButton(
+            label: 'Sair',
+            icon: Icons.logout,
+            onPressed: () => _leave(context, waiting),
           ),
         ],
       ),

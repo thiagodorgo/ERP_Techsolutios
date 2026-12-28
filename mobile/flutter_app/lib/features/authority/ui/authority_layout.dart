@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
+
+import '../../../shared/theme/ps_cores.dart';
 
 import '../../../shared/theme/erp_mobile_theme.dart';
-import '../../../shared/theme/ps_cores.dart';
 
 // M-08 (`kAuthorityMinTouchTarget`): todo alvo de toque da superfície da
 // autoridade respeita no mínimo 48 dp — a âncora da fatia a no Flutter.
@@ -39,18 +41,56 @@ class AuthorityScaffold extends StatelessWidget {
     super.key,
     required this.title,
     required this.child,
+    this.destination,
+    this.actions,
   });
 
   final String title;
   final Widget child;
+  final List<Widget>? actions;
+
+  /// Com valor, a tela mostra a barra de baixo com esta entrada marcada.
+  final AuthorityDestination? destination;
 
   @override
   Widget build(BuildContext context) {
+    final current = destination;
     return Scaffold(
-      appBar: AppBar(title: Text(title)),
+      appBar: AppBar(title: Text(title), actions: actions),
       body: SafeArea(child: child),
+      bottomNavigationBar: current == null
+          ? null
+          : NavigationBar(
+              selectedIndex: current.index,
+              onDestinationSelected: (index) =>
+                  context.go(AuthorityDestination.values[index].route),
+              destinations: [
+                for (final entry in AuthorityDestination.values)
+                  NavigationDestination(
+                    icon: Icon(entry.icon),
+                    label: entry.label,
+                  ),
+              ],
+            ),
     );
   }
+}
+
+/// As três entradas da barra de baixo (maquete aprovada).
+enum AuthorityDestination {
+  home('Início', Icons.home_outlined, '/authority'),
+  request(
+    'Pedir remoção',
+    Icons.local_shipping_outlined,
+    '/authority/request-removal',
+  ),
+  profile('Perfil', Icons.person_outline, '/authority/profile');
+
+  const AuthorityDestination(this.label, this.icon, this.route);
+
+  final String label;
+  final IconData icon;
+  final String route;
 }
 
 /// Entrada do Início com alvo de toque >= 48dp e chevron.

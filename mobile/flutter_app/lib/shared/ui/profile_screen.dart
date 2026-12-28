@@ -373,6 +373,14 @@ class _ProfileHeader extends StatelessWidget {
   }
 }
 
+/// O mesmo seletor de tema, para o Perfil da autoridade.
+class ThemeSelector extends StatelessWidget {
+  const ThemeSelector({super.key});
+
+  @override
+  Widget build(BuildContext context) => const _ThemeSelector();
+}
+
 /// Perfil › Aparência: os três temas lado a lado (Claro, Escuro e Alto
 /// contraste). A escolha é pessoal: vale só para quem está logado, neste
 /// aparelho, no app inteiro (B-APP-TEMAS).

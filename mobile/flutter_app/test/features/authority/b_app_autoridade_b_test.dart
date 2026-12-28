@@ -1,0 +1,429 @@
+import 'dart:io';
+
+import 'package:dio/dio.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import 'package:erp_techsolutions_mobile/core/network/connectivity_repository.dart';
+import 'package:erp_techsolutions_mobile/core/sync/sync_models.dart';
+import 'package:erp_techsolutions_mobile/core/theme/theme_mode_notifier.dart';
+import 'package:erp_techsolutions_mobile/core/theme/theme_mode_store.dart';
+import 'package:erp_techsolutions_mobile/features/authority/data/authority_removal_queue.dart';
+import 'package:erp_techsolutions_mobile/features/authority/data/authority_removal_store.dart';
+import 'package:erp_techsolutions_mobile/features/authority/data/authority_repository.dart';
+import 'package:erp_techsolutions_mobile/features/authority/data/authority_session_storage.dart';
+import 'package:erp_techsolutions_mobile/features/authority/domain/authority_removal.dart';
+import 'package:erp_techsolutions_mobile/features/authority/domain/authority_session.dart';
+import 'package:erp_techsolutions_mobile/features/authority/state/authority_auth_notifier.dart';
+import 'package:erp_techsolutions_mobile/features/authority/state/authority_removals_controller.dart';
+import 'package:erp_techsolutions_mobile/features/authority/ui/authority_home_screen.dart';
+import 'package:erp_techsolutions_mobile/features/authority/ui/authority_request_removal_screen.dart';
+import 'package:erp_techsolutions_mobile/shared/ui/ps_componentes.dart';
+
+const _caps = {'request_removal', 'my_requests', 'profile'};
+
+AuthoritySession _sessao(String dono, {Set<String> caps = _caps}) =>
+    AuthoritySession(
+      token: 'jwe-$dono',
+      authorityName: 'Órgão $dono',
+      locationNoticeRequired: false,
+      capabilities: caps,
+      credentialKey: dono,
+    );
+
+/// O servidor de mentira: guarda por `client_action_id` e por token.
+class _Servidor extends AuthorityRepository {
+  _Servidor() : super(erpDio: Dio(), portalDio: Dio());
+
+  AuthoritySendFailure? falha;
+
+  /// Cada corpo que CHEGOU, com o token usado.
+  final List<({String token, Map<String, Object?> body})> envios = [];
+  final Map<String, List<AuthorityRequestItem>> itens = {};
+
+  /// O servidor grava, mas a resposta se perde.
+  bool perdeResposta = false;
+
+  @override
+  Future<void> sendRemoval(String token, Map<String, Object?> body) async {
+    if (falha != null) throw AuthoritySendError(falha!);
+    envios.add((token: token, body: Map.of(body)));
+    if (perdeResposta) {
+      throw const AuthoritySendError(AuthoritySendFailure.transient);
+    }
+    final lista = itens.putIfAbsent(token, () => []);
+    if (!lista.any((i) => i.clientActionId == body['client_action_id'])) {
+      lista.add(
+        AuthorityRequestItem(
+          clientActionId: body['client_action_id'] as String,
+          plate: body['plate'] as String?,
+          situation: AuthorityRequestSituation.sent,
+          requestedAt: DateTime.now().toUtc(),
+        ),
+      );
+    }
+  }
+
+  @override
+  Future<List<AuthorityRequestItem>> myRequests(String token) async {
+    if (falha != null) throw AuthoritySendError(falha!);
+    return List.of(itens[token] ?? const []);
+  }
+}
+
+class _Sessao extends AuthorityAuthNotifier {
+  _Sessao(this.inicial);
+
+  final AuthoritySession inicial;
+
+  @override
+  Future<AuthorityAuthState> build() async =>
+      AuthorityAuthState.authenticated(inicial);
+
+  void trocar(AuthoritySession? sessao) => state = AsyncValue.data(
+    sessao == null
+        ? const AuthorityAuthState.unauthenticated()
+        : AuthorityAuthState.authenticated(sessao),
+  );
+}
+
+ProviderContainer _container(
+  _Servidor servidor,
+  AuthorityRemovalStore store, {
+  String dono = 'a',
+}) {
+  final container = ProviderContainer(
+    overrides: [
+      authorityAuthStateProvider.overrideWith(() => _Sessao(_sessao(dono))),
+      authorityRepositoryProvider.overrideWithValue(servidor),
+      authorityRemovalStoreProvider.overrideWithValue(store),
+    ],
+  );
+  addTearDown(container.dispose);
+  return container;
+}
+
+Future<void> _assenta() =>
+    Future<void>.delayed(const Duration(milliseconds: 50));
+
+Future<AuthorityRemovalsController> _liga(ProviderContainer c) async {
+  await c.read(authorityAuthStateProvider.future);
+  c.listen(authorityRemovalsProvider, (_, _) {});
+  await _assenta();
+  return c.read(authorityRemovalsProvider.notifier);
+}
+
+const _pedido = AuthorityRemovalDraft(plate: 'ABC1D23', location: 'Rua A');
+
+void main() {
+  test('sem rede entra na fila; a volta da rede envia uma vez', () async {
+    final servidor = _Servidor()..falha = AuthoritySendFailure.transient;
+    final c = _container(servidor, InMemoryAuthorityRemovalStore());
+    c.read(networkStatusProvider.notifier).setOffline();
+    final controller = await _liga(c);
+
+    final id = await controller.submit(_pedido);
+    await _assenta();
+    var estado = c.read(authorityRemovalsProvider);
+    expect(estado.waitingCount, 1);
+    expect(estado.items.single.situation, AuthorityRequestSituation.waiting);
+    expect(servidor.envios, isEmpty);
+
+    servidor.falha = null;
+    c.read(networkStatusProvider.notifier).setOnline();
+    await _assenta();
+    await controller.sync();
+    estado = c.read(authorityRemovalsProvider);
+    expect(servidor.envios, hasLength(1));
+    expect(servidor.envios.single.body, {
+      'plate': 'ABC1D23',
+      'location': 'Rua A',
+      'client_action_id': id,
+    });
+    expect(estado.waitingCount, 0);
+    expect(estado.items.single.situation, AuthorityRequestSituation.sent);
+  });
+
+  test('reenvio usa a MESMA chave e o MESMO corpo', () async {
+    final servidor = _Servidor()..perdeResposta = true;
+    final c = _container(servidor, InMemoryAuthorityRemovalStore());
+    final controller = await _liga(c);
+
+    await controller.submit(_pedido);
+    await _assenta();
+    servidor.perdeResposta = false;
+    await controller.sync();
+
+    expect(servidor.envios.length, greaterThanOrEqualTo(2));
+    expect(
+      servidor.envios.map((e) => e.body['client_action_id']).toSet(),
+      hasLength(1),
+    );
+    expect(servidor.itens['jwe-a'], hasLength(1));
+  });
+
+  test('dois envios ao mesmo tempo mandam uma vez só', () async {
+    final servidor = _Servidor();
+    final fila = AuthorityRemovalQueue(InMemoryAuthorityRemovalStore());
+    await fila.enqueue('a', _pedido);
+    Future<void> envia(Map<String, Object?> body) async {
+      await _assenta();
+      await servidor.sendRemoval('jwe-a', body);
+    }
+
+    await Future.wait([
+      fila.drain('a', stillOwner: () => true, send: envia),
+      fila.drain('a', stillOwner: () => true, send: envia),
+    ]);
+    expect(servidor.envios, hasLength(1));
+  });
+
+  test('a fila sobrevive a fechar o app (arquivo)', () async {
+    final pasta = await Directory.systemTemp.createTemp('autb');
+    addTearDown(() => pasta.delete(recursive: true));
+    FileAuthorityRemovalStore abre() =>
+        FileAuthorityRemovalStore(directory: () async => pasta);
+
+    final antes = await AuthorityRemovalQueue(abre()).enqueue('a', _pedido);
+    final depois = await AuthorityRemovalQueue(abre()).actionsOf('a');
+    expect(depois.single.clientActionId, antes.clientActionId);
+    expect(depois.single.payload, antes.payload);
+    expect(depois.single.status, SyncStatus.pending);
+  });
+
+  test('arquivo ilegível é guardado de lado, nunca apagado', () async {
+    final pasta = await Directory.systemTemp.createTemp('autb');
+    addTearDown(() => pasta.delete(recursive: true));
+    File(
+      '${pasta.path}/${FileAuthorityRemovalStore.queueFileName}',
+    ).writeAsStringSync('[{cortado');
+    final fila = AuthorityRemovalQueue(
+      FileAuthorityRemovalStore(directory: () async => pasta),
+    );
+    await fila.enqueue('a', _pedido);
+    expect(
+      pasta.listSync().where((f) => f.path.contains('.ilegivel-')),
+      hasLength(1),
+    );
+    expect(await fila.actionsOf('a'), hasLength(1));
+  });
+
+  test('outra credencial não vê nem envia; a dona envia ao voltar', () async {
+    final servidor = _Servidor()..falha = AuthoritySendFailure.transient;
+    final store = InMemoryAuthorityRemovalStore();
+    final c = _container(servidor, store);
+    final controller = await _liga(c);
+    await controller.submit(_pedido);
+    await _assenta();
+
+    servidor.falha = null;
+    final auth = c.read(authorityAuthStateProvider.notifier) as _Sessao;
+    auth.trocar(_sessao('b'));
+    await _assenta();
+    await c.read(authorityRemovalsProvider.notifier).sync();
+    expect(servidor.envios, isEmpty);
+    expect(c.read(authorityRemovalsProvider).items, isEmpty);
+    expect(await store.loadQueue(), hasLength(1));
+
+    auth.trocar(_sessao('a'));
+    await _assenta();
+    expect(servidor.envios.single.token, 'jwe-a');
+  });
+
+  test('sessão encerrada preserva a pendência', () async {
+    final servidor = _Servidor()..falha = AuthoritySendFailure.sessionEnded;
+    final store = InMemoryAuthorityRemovalStore();
+    final c = _container(servidor, store);
+    final controller = await _liga(c);
+    await controller.submit(_pedido);
+    await _assenta();
+    expect(c.read(authorityRemovalsProvider).sessionEnded, isTrue);
+    expect((await store.loadQueue()).single.status, SyncStatus.pending);
+  });
+
+  test('corpo recusado vira "Não enviado" e não repete sozinho', () async {
+    final servidor = _Servidor()..falha = AuthoritySendFailure.rejected;
+    final c = _container(servidor, InMemoryAuthorityRemovalStore());
+    final controller = await _liga(c);
+    final id = await controller.submit(_pedido);
+    await _assenta();
+    expect(
+      c.read(authorityRemovalsProvider).items.single.situation,
+      AuthorityRequestSituation.failed,
+    );
+    servidor.falha = null;
+    await controller.sync();
+    expect(servidor.envios, isEmpty);
+    await controller.retry(id!);
+    expect(servidor.envios.single.body['client_action_id'], id);
+  });
+
+  test('sair apaga o retrato de leitura e mantém a fila', () async {
+    final store = InMemoryAuthorityRemovalStore();
+    await AuthorityRemovalQueue(store).enqueue('a', _pedido);
+    await store.writeSnapshot(
+      'a',
+      AuthoritySnapshot(updatedAt: DateTime.now(), items: const []),
+    );
+    final sessions = InMemoryAuthoritySessionStorage();
+    await sessions.write(_sessao('a'));
+    final c = ProviderContainer(
+      overrides: [
+        authoritySessionStorageProvider.overrideWithValue(sessions),
+        authorityRepositoryProvider.overrideWithValue(_Servidor()),
+        authorityRemovalStoreProvider.overrideWithValue(store),
+      ],
+    );
+    addTearDown(c.dispose);
+    await c.read(authorityAuthStateProvider.future);
+    await c.read(authorityAuthStateProvider.notifier).logout();
+    expect(await store.readSnapshot('a'), isNull);
+    expect(await store.loadQueue(), hasLength(1));
+  });
+
+  test('o dono é o usuário, sem caixa nem espaços', () {
+    expect(
+      authorityCredentialKey(' Fiscal.Zona '),
+      authorityCredentialKey('fiscal.zona'),
+    );
+    expect(
+      authorityCredentialKey('fiscal.zona'),
+      isNot(authorityCredentialKey('fiscal.zona2')),
+    );
+  });
+
+  test('situação desconhecida é "Enviado"; o que falta vira palavras', () {
+    final item = AuthorityRequestItem.fromServer(const {
+      'client_action_id': null,
+      'plate': 'ABC1D23',
+      'requested_at': '2026-12-28T00:30:00.000Z',
+      'situation': 'nova',
+      'missing_fields': ['owner_name', 'vehicle_color', 'outro'],
+    });
+    expect(item.situation, AuthorityRequestSituation.sent);
+    expect(item.missingLabels, ['nome do proprietário', 'cor']);
+  });
+
+  group('telas', () {
+    Future<_Servidor> monta(
+      WidgetTester tester,
+      Widget tela, {
+      AuthoritySession? sessao,
+      AuthoritySendFailure? falha,
+      List<AuthorityRequestItem> itens = const [],
+      bool offline = false,
+    }) async {
+      tester.view.physicalSize = const Size(390, 812);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final s = sessao ?? _sessao('a');
+      final servidor = _Servidor()..falha = falha;
+      servidor.itens[s.token] = List.of(itens);
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            authorityAuthStateProvider.overrideWith(() => _Sessao(s)),
+            authorityRepositoryProvider.overrideWithValue(servidor),
+            authorityRemovalStoreProvider.overrideWithValue(
+              InMemoryAuthorityRemovalStore(),
+            ),
+            themeModeStoreProvider.overrideWithValue(InMemoryThemeModeStore()),
+            if (offline) networkStatusProvider.overrideWith(_SemRede.new),
+          ],
+          child: MaterialApp(home: tela),
+        ),
+      );
+      await tester.pumpAndSettle();
+      return servidor;
+    }
+
+    testWidgets('vazio', (tester) async {
+      await monta(tester, AuthorityHomeScreen(session: _sessao('a')));
+      expect(find.textContaining('ainda não pediu'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('erro, com "Tentar de novo"', (tester) async {
+      await monta(
+        tester,
+        AuthorityHomeScreen(session: _sessao('a')),
+        falha: AuthoritySendFailure.transient,
+      );
+      expect(find.textContaining('Não foi possível atualizar'), findsOneWidget);
+      expect(find.text('Tentar de novo'), findsOneWidget);
+    });
+
+    testWidgets('sem internet', (tester) async {
+      await monta(
+        tester,
+        AuthorityHomeScreen(session: _sessao('a')),
+        offline: true,
+      );
+      expect(find.textContaining('Sem conexão.'), findsOneWidget);
+    });
+
+    testWidgets('sessão encerrada', (tester) async {
+      await monta(
+        tester,
+        AuthorityHomeScreen(session: _sessao('a')),
+        falha: AuthoritySendFailure.sessionEnded,
+      );
+      expect(find.textContaining('Sessão encerrada'), findsOneWidget);
+    });
+
+    testWidgets('atualiza sozinho a cada 15 min', (tester) async {
+      final servidor = await monta(
+        tester,
+        AuthorityHomeScreen(session: _sessao('a')),
+      );
+      servidor.itens['jwe-a'] = [
+        AuthorityRequestItem(
+          plate: 'NOV4A00',
+          situation: AuthorityRequestSituation.received,
+          requestedAt: DateTime.now().toUtc(),
+        ),
+      ];
+      await tester.pump(const Duration(minutes: 14));
+      expect(find.text('NOV4A00'), findsNothing);
+      await tester.pump(const Duration(minutes: 1));
+      await tester.pumpAndSettle();
+      expect(find.text('NOV4A00'), findsOneWidget);
+      expect(find.text('Recebido'), findsOneWidget);
+    });
+
+    testWidgets('sem capacidade não há formulário', (tester) async {
+      await monta(
+        tester,
+        const AuthorityRequestRemovalScreen(),
+        sessao: _sessao('a', caps: const {'profile'}),
+      );
+      expect(find.text('Acesso não permitido'), findsOneWidget);
+      expect(find.byType(TextField), findsNothing);
+    });
+
+    testWidgets('mostra o que falta e deixa enviar vazio', (tester) async {
+      final servidor = await monta(
+        tester,
+        const AuthorityRequestRemovalScreen(),
+      );
+      expect(
+        find.textContaining('Falta: placa, local, motivo'),
+        findsOneWidget,
+      );
+      final botao = find.widgetWithText(PsPrimaryButton, 'Pedir remoção');
+      await tester.ensureVisible(botao);
+      await tester.tap(botao);
+      await tester.pumpAndSettle();
+      expect(servidor.envios.single.body.keys, ['client_action_id']);
+      expect(find.text('Pedido enviado'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  });
+}
+
+class _SemRede extends NetworkStatusNotifier {
+  @override
+  NetworkStatus build() => NetworkStatus.offline;
+}
