@@ -67,6 +67,7 @@ import type {
   VehicleLookupItem,
   VehicleLookupQuota,
 } from "./processes.types";
+import { adaptLegacyInspections, type LegacyInspection } from "./legacy-inspections.logic";
 import { adaptLegacyMedia, type LegacyMedia } from "./legacy-media.logic";
 import { adaptLegacyPhotos, type LegacyPhoto } from "./legacy-photos.logic";
 import { YARD_TRANSFER_IN_TRANSIT_MESSAGE } from "./yard-transfer.messages";
@@ -142,6 +143,12 @@ export async function listLegacyPhotos(context: ProcessesApiContext, processId: 
 export async function listLegacyMedia(context: ProcessesApiContext, processId: string): Promise<LegacyMedia> {
   if (isMockMode()) return { pieces: [], counters: [] };
   return adaptLegacyMedia(await apiRequest<unknown>(`/legacy-archive/processes/${processId}/media`, context));
+}
+
+// B-LEG-M02-15 15c-b — vistorias antigas ligadas ao processo. Mock → vazio.
+export async function listLegacyInspections(context: ProcessesApiContext, processId: string): Promise<LegacyInspection[]> {
+  if (isMockMode()) return [];
+  return adaptLegacyInspections(await apiRequest<unknown>(`/legacy-archive/processes/${processId}/inspections`, context));
 }
 
 // D-007: nunca fabricar linhas. Modo mock → dataset vazio (mock honesto); erro real → fallback vazio.

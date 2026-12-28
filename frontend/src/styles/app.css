@@ -10153,3 +10153,13 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
   .pre-entrada__campos, .vincular-os__detalhe { grid-template-columns: minmax(0, 1fr); }
   .pre-entrada__dobro { grid-column: auto; }
 }
+
+/* B-LEG-M02-15c — vistorias antigas na ficha: respostas em colunas que cabem; na tela estreita só a lista rola de lado
+   (como a de processos) e o detalhe aberto fica na largura visível. */
+.vistorias-antigas .pat-ab-detail-grid { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
+.vistorias-antigas .pat-ab-detail-field { flex-wrap: wrap; }
+@media (max-width: 600px) {
+  .vistorias-antigas { container-type: inline-size; overflow-x: auto; }
+  .vistorias-antigas .pat-ab-table { min-width: 420px; }
+  .vistorias-antigas .pat-ab-detail-content { position: sticky; left: 0; width: calc(100cqw - 28px); }
+}

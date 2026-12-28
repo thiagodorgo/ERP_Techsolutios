@@ -19,8 +19,6 @@ const TITLE = "Fotos e documentos da vistoria antiga";
 /** `shownIds`: o que "Fotos do sistema antigo" já mostra; `null` enquanto ela ainda carrega. */
 export function LegacyMediaSection({ processId, context, shownIds }: { readonly processId: string; readonly context: ProcessesApiContext; readonly shownIds: ReadonlySet<string> | null }) {
   const { state, retry } = useLegacyMedia(processId, context);
-  const [galleryId, setGalleryId] = useState<string | null>(null);
-  const [documentId, setDocumentId] = useState<string | null>(null);
 
   if (state.status === "hidden") return null;
   const media = state.status === "ready" ? state.media : null;
@@ -35,16 +33,6 @@ export function LegacyMediaSection({ processId, context, shownIds }: { readonly 
     return { stage, pieces: ofStage.filter((piece) => !shownIds!.has(piece.id)) };
   }).filter((group) => group.pieces.length > 0);
   const repeated = all.filter((piece) => shownIds!.has(piece.id)).length;
-  const gallery: GalleryPhoto[] = stages.flatMap((group) => group.pieces).filter((piece) => piece.available && !isLegacyDocument(piece)).map((piece) => ({
-    id: piece.id,
-    fileUrl: legacyMediaPath(processId, piece.id),
-    label: labels.get(piece.id)!,
-    stageLabel: LEGACY_MEDIA_STAGE_LABELS[piece.stage],
-    note: ORIGIN,
-    side: legacyMediaSide(piece),
-  }));
-  const galleryIndex = gallery.findIndex((photo) => photo.id === galleryId);
-  const openDocument = all.find((piece) => piece.id === documentId);
   const loading = state.status === "loading" || (media !== null && shownIds === null);
 
   return (
@@ -70,26 +58,48 @@ export function LegacyMediaSection({ processId, context, shownIds }: { readonly 
             </div>
           ) : null}
           {repeated > 0 ? <p>{repeated === 1 ? "1 foto já aparece" : `${repeated} fotos já aparecem`} em Fotos do sistema antigo.</p> : null}
-          {stages.map((group) => (
-            <div key={group.stage}>
-              <h4>{LEGACY_MEDIA_STAGE_LABELS[group.stage]}</h4>
-              <div className="inspection-photos__thumbs">
-                {group.pieces.map((piece) => (
-                  <MediaTile key={piece.id} piece={piece} label={labels.get(piece.id)!} processId={processId} context={context}
-                    onOpenPhoto={() => setGalleryId(piece.id)} onOpenDocument={() => setDocumentId(piece.id)} />
-                ))}
-              </div>
-            </div>
-          ))}
+          <LegacyMediaGroups groups={stages} labels={labels} processId={processId} context={context} />
         </div>
       )}
+    </Card>
+  );
+}
+
+/** Miniaturas por etapa, com o visualizador de fotos e o de documentos. Serve à seção e ao detalhe da vistoria antiga. */
+export function LegacyMediaGroups({ groups, labels, processId, context }: { readonly groups: readonly { readonly stage: LegacyMediaStage; readonly pieces: readonly LegacyMediaPiece[] }[]; readonly labels: ReadonlyMap<string, string>; readonly processId: string; readonly context: ProcessesApiContext }) {
+  const [galleryId, setGalleryId] = useState<string | null>(null);
+  const [documentId, setDocumentId] = useState<string | null>(null);
+  const shown = groups.flatMap((group) => group.pieces);
+  const gallery: GalleryPhoto[] = shown.filter((piece) => piece.available && !isLegacyDocument(piece)).map((piece) => ({
+    id: piece.id,
+    fileUrl: legacyMediaPath(processId, piece.id),
+    label: labels.get(piece.id)!,
+    stageLabel: LEGACY_MEDIA_STAGE_LABELS[piece.stage],
+    note: ORIGIN,
+    side: legacyMediaSide(piece),
+  }));
+  const galleryIndex = gallery.findIndex((photo) => photo.id === galleryId);
+  const openDocument = shown.find((piece) => piece.id === documentId);
+  return (
+    <>
+      {groups.map((group) => (
+        <div key={group.stage}>
+          <h4>{LEGACY_MEDIA_STAGE_LABELS[group.stage]}</h4>
+          <div className="inspection-photos__thumbs">
+            {group.pieces.map((piece) => (
+              <MediaTile key={piece.id} piece={piece} label={labels.get(piece.id)!} processId={processId} context={context}
+                onOpenPhoto={() => setGalleryId(piece.id)} onOpenDocument={() => setDocumentId(piece.id)} />
+            ))}
+          </div>
+        </div>
+      ))}
       {galleryIndex >= 0 ? (
         <PhotoGallery photos={gallery} index={galleryIndex} context={context} onIndex={(index) => setGalleryId(gallery[index]!.id)} onClose={() => setGalleryId(null)} />
       ) : null}
       {openDocument ? (
         <DocumentViewer name={`${labels.get(openDocument.id)!} · ${LEGACY_MEDIA_STAGE_LABELS[openDocument.stage]}`} path={legacyMediaPath(processId, openDocument.id)} context={context} onClose={() => setDocumentId(null)} />
       ) : null}
-    </Card>
+    </>
   );
 }
 
