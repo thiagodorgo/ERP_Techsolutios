@@ -180,6 +180,7 @@
  "GET /api/v1/impound-processes/:processId/inspection": "{patios}",
  "GET /api/v1/impound-processes/:processId/inspection/photos/:photoId/download": "{patios}",
  "GET /api/v1/impound-processes/:processId/inspection/photos/history": "{patios}",
+ "GET /api/v1/impound-processes/:processId/inspection/suggestion": "{patios}",
  "GET /api/v1/impound-processes/:processId/inspection/versions": "{patios}",
  "GET /api/v1/impound-processes/:processId/issuing-letterhead": "{patios}",
  "GET /api/v1/impound-processes/:processId/legacy-photos": "{patios}",
