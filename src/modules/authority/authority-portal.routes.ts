@@ -215,6 +215,10 @@ export function createAuthorityPortalRouter(
     handle((request) => reportController.monthlyEdicts(request)),
   );
   router.get(
+    "/notification-edicts/pdf",
+    handleEdictPrint((request) => reportController.monthlyEdicts(request, true)),
+  );
+  router.get(
     "/reports/notification-edicts",
     handle((request) => reportController.listEdicts(request)),
   );

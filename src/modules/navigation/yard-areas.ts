@@ -898,6 +898,7 @@ export const YARD_AREAS: readonly YardArea[] = [
     evidence: "tests/b-deploy-trava-area-db.test.ts",
   }, [
     "GET /reports/notification-edicts/monthly",
+    "GET /reports/notification-edicts/monthly/pdf",
   ]),
   ...area({
     area: "acervo-antigo", class: "SEPARA", owner: null,

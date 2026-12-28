@@ -1,3 +1,4 @@
+import { buildNoticeEdictPdf } from "../impound/impound.notification-edict.service.js";
 import { parseNotificationEdictMonth } from "../impound/impound.notification-edict.validators.js";
 import type { Request } from "express";
 
@@ -378,7 +379,7 @@ function isControllerResult(value: PortalReportRequestContext | ControllerResult
 export class AuthorityReportController {
   constructor(private readonly resolveReportService: AuthorityReportServiceResolver) {}
 
-  async monthlyEdicts(request: Request): Promise<ControllerResult> {
+  async monthlyEdicts(request: Request, pdf = false): Promise<AuthorityEdictPrintResult> {
     try {
       if (Object.keys(request.query).some((key) => key !== "month")) throw new AuthorityPortalBadRequestError();
       parseNotificationEdictMonth(request.query.month);
@@ -389,6 +390,7 @@ export class AuthorityReportController {
     if (isControllerResult(ctx)) return ctx;
     const result = await (await this.resolveReportService()).monthlyEdicts(ctx);
     if (result.kind !== "ok") return this.deny(result.kind);
+    if (pdf) return buildNoticeEdictPdf(result.value);
     return { status: 200, body: { data: result.value } };
   }
 

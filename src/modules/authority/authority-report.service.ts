@@ -83,7 +83,7 @@ export class AuthorityReportService {
     const authorized = await this.readContext.resolve(ctx, "QUEUE_LISTED");
     if ("kind" in authorized) return this.settle(startMs, authorized);
     const repository = this.deps.noticeEdicts ?? await createDefaultNoticeEdictRepository();
-    const value = await loadNoticeEdictPreview(repository, ctx.month, { tenantId: this.deps.tenantId, unitIds: authorized.unitIds }, true);
+    const value = await loadNoticeEdictPreview(repository, ctx.month, { tenantId: this.deps.tenantId, unitIds: authorized.unitIds }, false);
     await this.readContext.log("QUEUE_LISTED", "AUTHORIZED", authorized);
     return this.settle(startMs, { kind: "ok" as const, value });
   }
