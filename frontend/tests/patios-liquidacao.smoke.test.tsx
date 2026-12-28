@@ -102,7 +102,8 @@ test("honestidade: o rodapé da cascata exibe o hammerAmount CRU do DTO como Σ 
   assert.match(html, /Saldo ao proprietário/);
   assert.match(html, /6\.500,00/); // resíduo (owner_balance)
   assert.match(html, /Distribuído/); // chip de status
-  assert.match(html, /invariante I7/i); // a prova é atribuída ao backend, não a uma soma do cliente
+  assert.match(html, /Soma conferida pelo sistema\./); // a prova é do servidor, não de uma soma da tela; sem termo técnico no papel
+  assert.doesNotMatch(html, /backend|invariante/i);
 });
 
 test("honestidade: no shortfall os tiers inferiores e o saldo mostram R$ 0,00, com nota clara — sem implicar pagamento integral", () => {

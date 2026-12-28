@@ -1,0 +1,125 @@
+{
+  "documento": "comprovante de liquidação do leilão (ERP novo, PR #300) — EXCEÇÃO EXPRESSA aprovada: não há contraparte no sistema velho",
+  "decisao": "Q4 = A (D-DONO-0512-24-NA-RECOMENDACAO): o comprovante financeiro atual permanece como está. Os termos do veículo leiloado são outros documentos, com molde próprio do sistema velho (auction-release.json e auction-commitment.json). Esta fixture transcreve o impresso ATUAL e NÃO alega paridade com o legado.",
+  "correcaoDeTexto": "A linha sob a soma dizia \"Soma garantida pelo backend (invariante I7).\". Termo técnico não sai em documento (D-DONO-1612: norma culta; contrato §3); passa a \"Soma conferida pelo sistema.\". É a única diferença em relação ao impresso anterior.",
+  "fonte": "frontend/src/modules/patios/settlement/components/ComprovanteLeilao.tsx e CascataTable.tsx; impressão 100% client-side (window.print + @media print). Todos os dados são fictícios (repositório público).",
+  "titulo": "Comprovante de liquidação do leilão",
+  "classes": { "folha": "comprovante-leilao-print", "foraDaFolha": "comprovante-leilao-noprint" },
+  "css": {
+    "regras": [
+      "@media print {",
+      "body * { visibility: hidden !important; }",
+      ".comprovante-leilao-print, .comprovante-leilao-print * { visibility: visible !important; }",
+      ".comprovante-leilao-noprint { display: none !important; }"
+    ]
+  },
+  "caso": {
+    "process": {
+      "id": "3f2b9c1e-0000-4000-8000-000000000300",
+      "vehiclePlate": "ABC1D23",
+      "vehicleUnidentified": false,
+      "yardId": "yard-0300",
+      "profileId": "prof-0300",
+      "status": "AUCTION_CLOSED",
+      "statusLabel": "Leilão encerrado",
+      "enteredAt": "2026-06-01T11:00:00.000Z",
+      "frozenAt": null,
+      "originAuthority": "Autoridade Fictícia Municipal",
+      "custodySeqHead": 9,
+      "createdAt": "2026-06-01T11:00:00.000Z",
+      "vehicleBrand": "Fiat",
+      "vehicleModel": "Uno",
+      "legalBasis": null,
+      "custodyHashHead": null,
+      "updatedAt": "2026-07-28T12:00:00.000Z"
+    },
+    "settlement": {
+      "id": "settle-0300",
+      "processId": "3f2b9c1e-0000-4000-8000-000000000300",
+      "soldRound": 2,
+      "hammerAmount": "8500.00",
+      "auctionCostAmount": "500.00",
+      "removalStorageClaim": "1500.00",
+      "ownerBalanceAmount": "6200.00",
+      "shortfallAmount": "0.00",
+      "currency": "BRL",
+      "status": "DISTRIBUTED",
+      "statusLabel": "Distribuído",
+      "ownerNotifyDueAt": "2026-08-27T12:00:00.000Z",
+      "ownerClaimExpiresAt": "2031-07-28T15:00:00.000Z",
+      "claimedAt": null,
+      "claimRecipientRef": null,
+      "revertedAt": null,
+      "createdAt": "2026-07-28T13:00:00.000Z",
+      "updatedAt": "2026-07-28T13:00:00.000Z"
+    },
+    "allocations": [
+      { "id": "aloc-0308", "orderSeq": 8, "beneficiaryKind": "OWNER_BALANCE", "beneficiaryLabel": "Saldo ao proprietário", "amount": "6200.00", "claimAmount": null, "reference": null },
+      { "id": "aloc-0301", "orderSeq": 1, "beneficiaryKind": "AUCTION_COST", "beneficiaryLabel": "Custeio do leilão", "amount": "500.00", "claimAmount": "500.00", "reference": null },
+      { "id": "aloc-0302", "orderSeq": 2, "beneficiaryKind": "REMOVAL_STORAGE", "beneficiaryLabel": "Remoção e estada", "amount": "1500.00", "claimAmount": "1500.00", "reference": null },
+      { "id": "aloc-0303", "orderSeq": 3, "beneficiaryKind": "VEHICLE_TAXES", "beneficiaryLabel": "Tributos do veículo", "amount": "300.00", "claimAmount": "300.00", "reference": "Guia …4321" }
+    ],
+    "certame": { "roundNumber": 2, "winnerRef": "…7788", "soldAmount": "8500.00", "saleNoteReference": "Nota 9/2026" }
+  },
+  "sequencia": [
+    "Comprovante de liquidação do leilão",
+    "Distribuído · cascata §6º",
+    "Veículo", "ABC1D23",
+    "Marca / Modelo", "Fiat Uno",
+    "Autoridade solicitante", "Autoridade Fictícia Municipal",
+    "Entrada no pátio", "01/06/2026, 08:00",
+    "Rodada da venda", "2ª",
+    "Resultado do certame",
+    "Valor arrematado", "R$\u00a08.500,00",
+    "Arrematante", "…7788",
+    "Nota do leilão (art. 34)", "Nota 9/2026",
+    "Distribuição em cascata (§6º)",
+    "Distribuído", "Rodada 2ª",
+    "Distribuição do valor arrematado na ordem legal do §6º: custeio do leilão, remoção e estada (computada), tributos, credores preferenciais e multas. O resíduo é o saldo ao proprietário.",
+    "Ordem", "Beneficiário", "Reclamado", "Alocado",
+    "1º", "Custeio do leilão", "R$\u00a0500,00", "R$\u00a0500,00",
+    "2º", "Remoção e estada", "R$\u00a01.500,00", "R$\u00a01.500,00",
+    "3º", "Tributos do veículo", "Guia …4321", "R$\u00a0300,00", "R$\u00a0300,00",
+    "8º", "Saldo ao proprietário", "Resíduo da cascata", "—", "R$\u00a06.200,00",
+    "Σ das alocações = arremate", "Soma conferida pelo sistema.", "R$\u00a08.500,00",
+    "Saldo ao proprietário", "Reclamável até 28/07/2031, 12:00", "R$\u00a06.200,00"
+  ],
+  "desfechos": [
+    {
+      "nome": "saldo retirado pelo proprietário",
+      "settlement": { "status": "BALANCE_CLAIMED", "statusLabel": "Saldo reclamado", "claimedAt": "2026-09-01T17:30:00.000Z", "claimRecipientRef": "J.S. …900" },
+      "subtitulo": "Saldo reclamado · cascata §6º",
+      "fim": ["Saldo ao proprietário", "Saldo retirado pelo proprietário em 01/09/2026, 14:30", "R$\u00a06.200,00"]
+    },
+    {
+      "nome": "saldo revertido ao Funset",
+      "settlement": { "status": "BALANCE_REVERTED_FUNSET", "statusLabel": "Saldo revertido ao Funset", "revertedAt": "2031-07-29T13:00:00.000Z" },
+      "subtitulo": "Saldo revertido ao Funset · cascata §6º",
+      "fim": ["Saldo ao proprietário", "Saldo revertido ao Funset em 29/07/2031, 10:00", "R$\u00a06.200,00"]
+    }
+  ],
+  "insuficiente": {
+    "settlement": { "hammerAmount": "1000.00", "ownerBalanceAmount": "0.00", "shortfallAmount": "600.00" },
+    "aviso": "As despesas superaram o valor arrematado em R$\u00a0600,00. A cascata paga na ordem legal §6º até esgotar o arremate; os níveis seguintes e o saldo ao proprietário ficam zerados."
+  },
+  "entradaCorrigida": {
+    "process": { "entryRecordOnly": true, "billingEnteredAt": "2026-06-02T11:00:00.000Z" },
+    "rotulo": "Sobre a entrada",
+    "valor": "Data corrigida depois do leilão encerrado; os valores não mudaram."
+  },
+  "allowlist": {
+    "regra": "§2.8 e contrato §3: nenhum identificador interno, organização, recebedor ou termo técnico chega ao papel",
+    "nuncaNoImpresso": [
+      "3f2b9c1e-0000-4000-8000-000000000300",
+      "settle-0300",
+      "aloc-030",
+      "yard-0300",
+      "prof-0300",
+      "J.S. …900",
+      "tenant",
+      "backend",
+      "invariante",
+      "I7"
+    ]
+  }
+}
