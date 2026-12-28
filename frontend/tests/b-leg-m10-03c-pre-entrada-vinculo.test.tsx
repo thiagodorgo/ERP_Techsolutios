@@ -388,3 +388,19 @@ for (const allowed of [false, true]) {
     } finally { await m.unmount(); }
   });
 }
+// Integração da permissão de leitura no fluxo de pré-entrada.
+
+for (const allowed of [false, true]) {
+  test(`página pré-entrada: conflito respeita impound:read ${allowed}`, async () => {
+    reset();
+    writeProcessDraft(preentryDraftKey(ORG, mockSession.user.id), filled);
+    posts = [refusal(409, "client_action_conflict", { details: { processId: PID } })];
+    const m = await mountPage("/patios/processos", ["platform:tenants:read", "impound:create", ...(allowed ? ["impound:read"] : [])]);
+    try {
+      await click(m, "Pré-entrada");
+      await save(m);
+      says(m, "Este envio já abriu um processo, com outros dados.");
+      assert.equal(buttons(m, "Abrir o processo").length, allowed ? 1 : 0);
+    } finally { await m.unmount(); }
+  });
+}
