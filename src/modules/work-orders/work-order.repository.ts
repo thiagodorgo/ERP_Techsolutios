@@ -381,6 +381,7 @@ export class InMemoryWorkOrderRepository implements WorkOrderRepository {
       .filter((workOrder) => !input.priority || workOrder.priority === input.priority)
       .filter((workOrder) => !input.assignedOperatorId || workOrder.assignedOperatorId === input.assignedOperatorId)
       .filter((workOrder) => !input.assignedUserId || workOrder.assignedUserId === input.assignedUserId)
+      .filter((workOrder) => !input.customerId || workOrder.customerId === input.customerId)
       .filter((workOrder) => !input.from || workOrder.createdAt >= input.from)
       .filter((workOrder) => !input.to || workOrder.createdAt <= input.to)
       .filter((workOrder) => matchesSearch(workOrder, input.search))

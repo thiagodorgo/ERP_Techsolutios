@@ -214,6 +214,8 @@ export type WorkOrdersFilters = {
   readonly to: string;
   /** Só as OS sem pátio gravado (o servidor recusa a quem não vê a empresa inteira). */
   readonly yard?: "none";
+  /** Só as OS deste cadastro de cliente. */
+  readonly customerId?: string;
   /** Concluídas sem título a receber: o servidor decide e devolve a soma do recorte inteiro. */
   readonly billingStatus?: "not_invoiced";
 };

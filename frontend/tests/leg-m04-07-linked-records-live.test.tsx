@@ -109,8 +109,17 @@ test("07e o detalhe da pessoa lista todos os títulos dela, em qualquer situaç�
 test("07e do cliente se chega às OS e aos recebimentos dele, e o filtro sai com um clique", async () => {
   const screen = await mount(ClientesPage, { url: "/customers", permissions: ["customers:read", "work_orders:read"], respond: registry("/customers") });
   await press(row(screen.container, ID));
-  assert.equal(link(screen.container, "Ver as OS")?.getAttribute("href"), "/work-orders?q=Pessoa%20Um");
+  assert.equal(link(screen.container, "Ver as OS")?.getAttribute("href"), `/work-orders?cliente=${ID}`);
   await screen.unmount();
+  for (const appearance of ["A", "B", "C"] as const) {
+    const orders = await mount(WorkOrdersPage, { url: `/work-orders?cliente=${ID}`, permissions: ["work_orders:read"], appearance, screen: "ordens-de-servico", modules: ["work_orders"], respond: (call) => (call.path === "/work-orders" ? list([order()]) : null) });
+    const full = () => calls.filter((call) => call.path === "/work-orders" && call.query.get("yard") === null).at(-1);
+    assert.equal(full()?.query.get("customer_id"), ID, `aparência ${appearance}`);
+    assert.match(plain(orders.container), /Filtro: Cliente: Pessoa Um/);
+    await press(button(orders.container, "Limpar filtro") ?? button(orders.container, /^Limpar filtro$/));
+    assert.equal(full()?.query.get("customer_id"), null);
+    await orders.unmount();
+  }
 
   const lists = () => calls.filter((call) => call.path === "/financial-settlements" && call.query.get("limit") !== "1");
   const received = await mount(FinanceiroPage, { url: `/finance?aba=recebidos&pessoa=${ID}`, respond: registry("/customers") });

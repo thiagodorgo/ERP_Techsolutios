@@ -927,6 +927,8 @@ Toda OS nasce com um **pátio responsável**: o que atende e responde por ela, m
   conservam o pátio histórico. Para um chamado ativo com pátio próprio, esse pátio governa o acesso na fila, no detalhe e nas ações
   do chamado, inclusive quando o processo de custódia continua em outro pátio.
   Falha ao gravar o chamado desfaz a operação inteira. 503 `work_order_yard_busy`: nada foi gravado. O veículo permanece no pátio em que está.
+- **OS de um cliente (B-LEG-M04-07):** `GET /work-orders?customer_id=<uuid>` devolve só as OS ligadas a esse cadastro, dentro do que a pessoa já
+  pode ver. Malformado → 400.
 - **Lista das OS antigas sem pátio:** `GET /work-orders?yard=none` devolve só as OS antigas sem pátio gravado, com `total`; só quem vê a empresa
   inteira (403 `yard_filter_requires_whole_company`). Outro valor → 400. Nas OS sem pátio gravado, a lista e o detalhe trazem
   `yardPending: true` e, se a unidade do órgão tem pátio padrão, `suggestedYard` (`{ id, name }`), que só informa.

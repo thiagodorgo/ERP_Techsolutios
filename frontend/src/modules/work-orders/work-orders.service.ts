@@ -415,6 +415,7 @@ function buildQuery(params: Partial<WorkOrdersFilters>): string {
   if (params.assignedOperatorId) query.set("assignedOperatorId", params.assignedOperatorId);
   if (params.from) query.set("from", params.from);
   if (params.to) query.set("to", params.to);
+  if (params.customerId) query.set("customer_id", params.customerId);
   if (params.yard) query.set("yard", params.yard);
   if (params.billingStatus) query.set("billing_status", params.billingStatus);
   return query.size ? `?${query.toString()}` : "";

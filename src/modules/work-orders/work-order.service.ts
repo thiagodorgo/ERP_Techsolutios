@@ -549,6 +549,7 @@ export class WorkOrderService {
       priority: query.priority ? parseWorkOrderPriority(query.priority) : undefined,
       assignedOperatorId: parseOptionalUuid(query.assignedOperatorId, "assignedOperatorId"),
       assignedUserId: parseOptionalUuid(query.assignedUserId, "assignedUserId"),
+      customerId: parseOptionalUuid(query.customer_id ?? query.customerId, "customerId"),
       from: parseOptionalDate(query.from, "from"),
       to: parseOptionalDate(query.to, "to"),
       search: parseOptionalSearch(query.search),

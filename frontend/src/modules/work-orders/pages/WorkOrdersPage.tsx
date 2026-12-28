@@ -2,6 +2,7 @@ import { Download, Filter, Plus } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 
+import { FilterChip } from "../../../components/patterns";
 import { useAutoRefresh } from "../../../hooks/useAutoRefresh";
 import { usePermissions } from "../../../providers/PermissionProvider";
 import { useScreenAppearance } from "../../appearance";
@@ -46,9 +47,11 @@ export function WorkOrdersPage() {
   // B-LEG-M04-07 (07e) — o recorte e a soma são do servidor; quem não lê o financeiro da OS não o pede, nem pelo endereço.
   const readBilling = permissions.includes("work_order_financials:read");
   const billingPendingOnly = readBilling && searchParams.get("alvo") === "sem-faturar";
+  // Quem vem do cadastro do cliente ("Ver as OS") vê as OS dele pelo cadastro, não pelo nome escrito.
+  const customerId = searchParams.get("cliente") ?? "";
   const apiFilters = useMemo(
-    () => ({ ...toApiFilters({ priority: filterPriority, from: filterFrom, to: filterTo }), ...(yardPendingOnly ? { yard: "none" as const } : {}), ...(billingPendingOnly ? { billingStatus: "not_invoiced" as const } : {}) }),
-    [filterPriority, filterFrom, filterTo, yardPendingOnly, billingPendingOnly],
+    () => ({ ...toApiFilters({ priority: filterPriority, from: filterFrom, to: filterTo }), ...(yardPendingOnly ? { yard: "none" as const } : {}), ...(billingPendingOnly ? { billingStatus: "not_invoiced" as const } : {}), ...(customerId ? { customerId } : {}) }),
+    [filterPriority, filterFrom, filterTo, yardPendingOnly, billingPendingOnly, customerId],
   );
   // B-SAN3-01 (P-008) — `status` decide o painel (§7): vazio ≠ erro ≠ sem permissão; `stale` acende a faixa
   // "dados desatualizados" sem apagar a lista. Nada aqui recebe OS fabricada.
@@ -203,6 +206,12 @@ export function WorkOrdersPage() {
       />
     ) : null;
 
+  const clearCustomer = () => {
+    const params = new URLSearchParams(searchParams);
+    params.delete("cliente");
+    setSearchParams(params, { replace: true });
+  };
+
   const openDetail = (id: string) => {
     if (openWindow) writeState({ ...state, openId: id });
     else navigate(`/work-orders/${id}`);
@@ -233,6 +242,7 @@ export function WorkOrdersPage() {
           </div>
         ) : null}
         {filterCard}
+        {customerId ? <FilterChip label={`Cliente: ${allItems[0]?.customerName ?? "o escolhido no cadastro"}`} onClear={clearCustomer} /> : null}
       </>
     ),
     expandedId,

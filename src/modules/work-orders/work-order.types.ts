@@ -401,6 +401,8 @@ export type ListWorkOrdersInput = {
   readonly priority?: WorkOrderPriority;
   readonly assignedOperatorId?: string;
   readonly assignedUserId?: string;
+  // B-LEG-M04-07 (07e) — só as OS deste cadastro de cliente; soma-se aos recortes de organização, pátio e atribuição.
+  readonly customerId?: string;
   readonly from?: Date;
   readonly to?: Date;
   readonly search?: string;

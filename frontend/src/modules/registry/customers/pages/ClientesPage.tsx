@@ -396,7 +396,7 @@ function CustomerDetail({
             </>
           ) : null}
           {canReadOrders ? (
-            <Link className="pat-btn" to={`/work-orders?q=${encodeURIComponent(customer.name)}`}>
+            <Link className="pat-btn" to={`/work-orders?cliente=${encodeURIComponent(customer.id)}`}>
               Ver as OS
             </Link>
           ) : null}
