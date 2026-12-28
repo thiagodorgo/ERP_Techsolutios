@@ -695,21 +695,29 @@ export async function assertPersistedM08RoleCoverage(
 
     const ficheRef = legacyIssueKeyRef("patio_legacy", table, source_key);
     const issueKey = (code: string, reason: string) => JSON.stringify([table, ficheRef, code, reason]);
-    const writeReasons = async (code: typeof M08_NO_VEHICLE_CODE | typeof M08_UNCLASSIFIED_ROLE_CODE, policyReason: string, reasons: string[]) => {
+    const ensureFicheIssue = async (
+      code: typeof M08_NO_VEHICLE_CODE | typeof M08_UNCLASSIFIED_ROLE_CODE,
+      policyReason: string,
+      reasons: readonly string[],
+    ) => {
+      if (!linkPassRan) throw new Error("legacy_m08_role_coverage_missing");
+      const missing = reasons.filter((reason) => !pendingReasons.has(issueKey(code, reason)));
+      if (missing.length === 0) {
+        counts.pending += 1;
+        return;
+      }
       const severity = issueSeverity("m08", code, policyReason);
       if (severity === "reject") throw new Error("legacy_m08_role_coverage_missing");
       await upsertLegacyImportIssuePreservingReasons(tx, {
         tenantId, importBatchId: batchId, actorUserId,
-        issue: { sourceTable: table, sourceKeyRef: ficheRef, issueCode: code, reason: reasons.join(";"), severity },
+        issue: { sourceTable: table, sourceKeyRef: ficheRef, issueCode: code, reason: missing.join(";"), severity },
       });
       writtenFiches.push({ table, reasons: reasons.map((reason) => issueKey(code, reason)) });
     };
 
     // Estas origens alimentam o cadastro, mas o legado não informa qual processo receberia o papel.
     if (table === "veiculos_apresentar" || table === "veiculos_autorizados") {
-      if (!linkPassRan) throw new Error("legacy_m08_role_coverage_missing");
-      if (pendingReasons.has(issueKey(M08_NO_VEHICLE_CODE, M08_NO_VEHICLE_REASON))) counts.pending += 1;
-      else await writeReasons(M08_NO_VEHICLE_CODE, M08_NO_VEHICLE_REASON, [M08_NO_VEHICLE_REASON]);
+      await ensureFicheIssue(M08_NO_VEHICLE_CODE, M08_NO_VEHICLE_REASON, [M08_NO_VEHICLE_REASON]);
       continue;
     }
     if (!hasProcessFicheRoles(table)) {
@@ -722,6 +730,13 @@ export async function assertPersistedM08RoleCoverage(
     const targets = processesByVehicle.get(vehicleKey);
 
     const plan = roleFichePlan(table, row, vehicles);
+    // Uma pendência da própria ficha tem destino mesmo quando nenhum papel pôde ser planejado.
+    const orphan = plan.holds.find(({ code }) => code === M08_NO_VEHICLE_CODE);
+    if (orphan) {
+      const reason = orphan.column ? `${orphan.reason} (${orphan.column})` : orphan.reason;
+      await ensureFicheIssue(M08_NO_VEHICLE_CODE, orphan.reason, [reason]);
+      continue;
+    }
     const links = plan.parties.flatMap((person) => person.links ?? []);
     const fields: readonly M08RoleFields[] = M08_FICHE_ROLES[table];
     const requiredRoles = new Set(links.map(({ role }) => String(role)));
@@ -741,7 +756,7 @@ export async function assertPersistedM08RoleCoverage(
     const hasIssue = ({ code, reason, column }: PlannedHold) =>
       pendingReasons.has(issueKey(code, column ? `${reason} (${column})` : reason));
 
-    const missingReasons: string[] = [];
+    const unclassifiedReasons: string[] = [];
     let allRolesLinked = true;
     for (const role of requiredRoles) {
       const plannedLinks = links.filter((link) => link.role === role);
@@ -755,13 +770,10 @@ export async function assertPersistedM08RoleCoverage(
         (plannedLinks.length > 0 && plan.holds.some((hold) => hold.column === roleFields.documentColumn && hasIssue(hold)))
       );
       const reason = `${M08_UNCLASSIFIED_ROLE_REASON} (${role})`;
-      if (!pending && !pendingReasons.has(issueKey(M08_UNCLASSIFIED_ROLE_CODE, reason))) {
-        missingReasons.push(reason);
-      }
+      if (!pending) unclassifiedReasons.push(reason);
     }
     if (allRolesLinked) counts.linked += 1;
-    else if (missingReasons.length === 0) counts.pending += 1;
-    else await writeReasons(M08_UNCLASSIFIED_ROLE_CODE, M08_UNCLASSIFIED_ROLE_REASON, missingReasons);
+    else await ensureFicheIssue(M08_UNCLASSIFIED_ROLE_CODE, M08_UNCLASSIFIED_ROLE_REASON, unclassifiedReasons);
   }
 
   if (writtenFiches.length > 0) {

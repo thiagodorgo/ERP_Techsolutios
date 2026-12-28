@@ -409,12 +409,15 @@ function coverageHarness(stage: "novo" | "arquivado" | "retomado", hasFiche: boo
     return work(tx as unknown as Prisma.TransactionClient);
   } } as unknown as PrismaClient;
   const prismaRepository = new PrismaLegacyImportRepository(client);
+  const m01Holds = new Map<string, { issueCode: "ORPHAN_PARENT"; reason: string }>();
   const linkPlan = {
     sourceSnapshot: runnerInput.sourceSnapshot,
     get steps() {
-      return planM01Projection(["10", ...extraProcessMaps.keys()].map((sourceKey) => ({ ...records[0]!, sourceKey })), context);
+      const processSteps = planM01Projection(["10", ...extraProcessMaps.keys()]
+        .filter((key) => !m01Holds.has(key)).map((sourceKey) => ({ ...records[0]!, sourceKey })), context);
+      return [...processSteps, ...[...m01Holds].map(([sourceKey, hold]) => ({ kind: "hold" as const, sourceKey, ...hold }))];
     },
-    holds: new Map<string, never>(),
+    holds: m01Holds,
   };
   let realLinkResult: Awaited<ReturnType<typeof persistM08ProcessRoles>> | undefined;
   let useRealLinks = false;
@@ -481,6 +484,14 @@ function coverageHarness(stage: "novo" | "arquivado" | "retomado", hasFiche: boo
     storeM08Rows: () => { storeM08Rows = true; },
     closureReads,
     addProcessMap: (key: string, processId: string) => extraProcessMaps.set(key, processId),
+    holdVehicle(key: string) {
+      const hold = { issueCode: "ORPHAN_PARENT", reason: "perfil_nao_mapeado" } as const;
+      m01Holds.set(key, hold);
+      issues.push({
+        source_table: "veiculos", source_key_ref: legacyIssueKeyRef("patio_legacy", "veiculos", key),
+        issue_code: hold.issueCode, reason: hold.reason,
+      });
+    },
     useRealLinks: () => { useRealLinks = true; },
     linkResult: () => realLinkResult,
   };
@@ -532,14 +543,17 @@ const processFicheFixtures = {
   },
   veiculos_adicional: {
     role: "BUYER",
-    row: (kind: string) => kind === "arquivada" ? { vea_id_veic: "10" } :
-      { ...archivedBuyer, vea_id_veic: kind === "vinculada" ? "10" : "" },
+    row: (kind: string) => {
+      if (kind === "arquivada") return { vea_id_veic: "10" };
+      if (kind === "sem veículo") return { vea_id_veic: "" };
+      return { ...archivedBuyer, vea_id_veic: "10" };
+    },
   },
   veiculos_documentos: {
     role: "RECIPIENT",
     row: (kind: string) => ({
       vd_apagado: kind === "arquivada" ? "S" : "N",
-      vd_id_veiculo: kind === "vinculada" ? "10" : "",
+      vd_id_veiculo: kind === "sem veículo" ? "" : "10",
       vd_lib_nome: "Recebedor da ficha", vd_lib_cpfcnpj: "52998224725", vd_data: "2019-06-10",
     }),
   },
@@ -557,21 +571,26 @@ function withoutVehicleIssue(table: string, key: string) {
   });
 }
 
+function orphanAdditionalIssue(key: string): [string, string, string, string] {
+  return ["veiculos_adicional", legacyIssueKeyRef("patio_legacy", "veiculos_adicional", key),
+    "ORPHAN_PARENT", "ficha_adicional_sem_veiculo_no_legado (vea_id_veic)"];
+}
+
 test("ordem: CA-42 concilia as fichas do snapshot por tabela em dois carregamentos", async (t) => {
   const processFiches: Partial<Record<LegacyM08Table, { role: string; row: (kind: string) => LegacyM08Row }>> = processFicheFixtures;
   for (const table of LEGACY_M08_TABLES) {
     const processFiche = processFiches[table];
     const independentFiche = independentFicheFixtures[table];
     for (const origin of ["inserida agora", "reaproveitada", "metade a metade"]) {
-      const outcomes = processFiche ? ["vinculada", "sem veículo", "arquivada"] :
-        independentFiche ? ["sem veículo", "arquivada"] : ["arquivada"];
-      for (const outcome of outcomes) {
+      for (const outcome of ["vinculada", "sem veículo", "veículo em espera", "arquivada"]) {
         await t.test(`${table} / ${origin} / ${outcome}`, async () => {
-          const h = coverageHarness("arquivado", false);
+          const held = outcome === "veículo em espera";
+          const h = coverageHarness("arquivado", false, false, undefined, !held);
+          if (held) h.holdVehicle("10");
           h.storeM08Rows();
           h.useRealLinks();
           const keyColumn = LEGACY_M08_KEY_COLUMNS[table];
-          const rowData = processFiche?.row(outcome) ?? (outcome === "sem veículo" ? independentFiche :
+          const rowData = processFiche?.row(outcome) ?? (outcome !== "arquivada" ? independentFiche :
             table === "veiculos_apresentar" ? { ve_apagado: "S" } :
               table === "veiculos_autorizados" ? { va_apagado: "S" } : {});
           const rows: LegacyM08Row[] = [];
@@ -590,15 +609,25 @@ test("ordem: CA-42 concilia as fichas do snapshot por tabela em dois carregament
             if (table === "veiculos" && outcome === "vinculada") {
               h.addProcessMap(key, index === 0 ? PROC_HI : "90000000-0000-4000-8000-0000000000c1");
             }
+            if (table === "veiculos" && held) h.holdVehicle(key);
           }
           h.addArchivedFiche(table, "99", { ...rowData, [keyColumn]: "99" });
           h.setFicheOrigin(table, "99", "outro snapshot");
           const m08People = m08Input({ [table]: submitted });
           const keys = rows.map((row) => String(row[keyColumn]));
-          const expectedLinks = outcome === "vinculada"
+          const expectedLinks = outcome === "vinculada" && processFiche
             ? keys.map((key) => legacyIssueKeyRef("patio_legacy", table, key)).sort() : [];
-          const expectedIssues = outcome === "sem veículo" ? keys.map((key) => processFiche
-            ? fallbackIssue(table, key, processFiche.role) : withoutVehicleIssue(table, key)).sort() : [];
+          const expectedIssues = h.issues.map(issueIdentity);
+          for (const key of keys) {
+            if (outcome === "sem veículo" && table === "veiculos_adicional") {
+              expectedIssues.push(orphanAdditionalIssue(key));
+            } else if (processFiche && (held || outcome === "sem veículo")) {
+              expectedIssues.push(fallbackIssue(table, key, processFiche.role));
+            } else if (independentFiche && outcome !== "arquivada") {
+              expectedIssues.push(withoutVehicleIssue(table, key));
+            }
+          }
+          expectedIssues.sort();
           for (let replay = 0; replay < 2; replay += 1) {
             assert.equal((await h.service.run(actor, { ...h.input, m08People })).state, "done");
             assert.deepEqual(h.issues.map(issueIdentity).sort(), expectedIssues);
@@ -612,13 +641,31 @@ test("ordem: CA-42 concilia as fichas do snapshot por tabela em dois carregament
   }
 });
 
-test("ordem: CA-42 impede done quando o motivo nominal sem veículo não persiste", async () => {
+test("ordem: CA-42 impede done quando o motivo nominal sem veículo não persiste", async (t) => {
+  const fixtures = {
+    veiculos_apresentar: independentFicheFixtures.veiculos_apresentar!,
+    veiculos_adicional: { vea_id_veic: "" },
+  };
+  for (const [table, row] of Object.entries(fixtures)) {
+    await t.test(table, async () => {
+      const h = coverageHarness("arquivado", false);
+      h.addArchivedFiche(table, "11", row);
+      h.setFicheOrigin(table, "11", "lote anterior concluído");
+      h.discardFallback();
+      await assert.rejects(() => h.service.run(actor, { ...h.input, m08People: m08Input() }), /legacy_m08_role_coverage_missing/);
+      assert.equal(h.state(), "failed");
+    });
+  }
+});
+
+test("ordem: CA-46 reaproveita a pendência nominal aberta da ficha adicional", async () => {
   const h = coverageHarness("arquivado", false);
-  h.addArchivedFiche("veiculos_apresentar", "11", { ...independentFicheFixtures.veiculos_apresentar, ve_id: "11" });
-  h.setFicheOrigin("veiculos_apresentar", "11", "lote anterior concluído");
-  h.discardFallback();
-  await assert.rejects(() => h.service.run(actor, { ...h.input, m08People: m08Input() }), /legacy_m08_role_coverage_missing/);
-  assert.equal(h.state(), "failed");
+  h.addArchivedFiche("veiculos_adicional", "11", { vea_id_veic: "20" });
+  h.setFicheOrigin("veiculos_adicional", "11", "lote anterior concluído");
+  const [source_table, source_key_ref, issue_code, reason] = orphanAdditionalIssue("11");
+  h.issues.push({ source_table, source_key_ref, issue_code, reason, import_batch_id: "previous-done" });
+  assert.equal((await h.service.run(actor, { ...h.input, m08People: m08Input() })).state, "done");
+  assert.deepEqual(h.issues.map(issueIdentity), [orphanAdditionalIssue("11")]);
 });
 
 test("ordem: G-1 cada ficha de documento do mesmo recebedor tem retrato próprio ou pendência antes de done", async (t) => {
@@ -861,14 +908,16 @@ test("ordem: G-1 cobre os veículos elegíveis do snapshot até o done", async (
         dictionary_version: runnerInput.dictionaryVersion, scope: runnerInput.scope, checkpoint: null,
       };
       const archive = (key: string, batchId: string, snapshot = batch.source_snapshot,
-        table = "veiculos", payload = { ...baseVehicle, ve_id: key }, source = sourceSystem) => ({
+        table = "veiculos", payload: LegacyM08Row = { ...baseVehicle, ve_id: key }, source = sourceSystem) => ({
         id: `arquivo-${key}`, source_key: key, source_table: table, payload, import_batch_id: batchId,
         payload_schema_version: `${table}@2`, source_system: source, tenant_id: tenantId,
         import_batch: { tenant_id: tenantId, source_snapshot: snapshot },
       });
       const physical = [
         archive("20", lease.batchId),
-        archive("21", archivedBefore ? previous : lease.batchId, batch.source_snapshot, "veiculos_adicional"),
+        archive("21", archivedBefore ? previous : lease.batchId, batch.source_snapshot, "veiculos_adicional", {
+          vea_id: "21", vea_id_veic: "20", vea_empresa: baseVehicle.ve_empresa,
+        }),
         archive("30", "outro-lote", "outro-snapshot"),
         archive("40", lease.batchId, batch.source_snapshot, "veiculos", undefined, "outra-origem"),
         ...(archivedBefore ? [archive("10", previous, batch.source_snapshot, "veiculos", {
