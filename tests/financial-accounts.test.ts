@@ -369,7 +369,7 @@ test("list filtra por kind", async () => {
   const svc = service();
   const ctx = actor();
   await svc.create(ctx, { name: "Cofre", kind: "cash" });
-  await svc.create(ctx, { name: "Itaú", kind: "bank" });
+  await svc.create(ctx, { name: "Itaú", kind: "bank", bank_name: "Itaú", agency: "0001", account_number: "12345-6" });
   await svc.create(ctx, { name: "PicPay", kind: "wallet" });
   const banks = await svc.list(ctx, { kind: "bank" });
   assert.equal(banks.total, 1);
