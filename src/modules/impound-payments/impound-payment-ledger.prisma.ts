@@ -41,7 +41,7 @@ export async function writeLedgerInTx(
   `;
   if (inserted === 0) {
     const existing = await readSnapshot(tx, snapshot.tenantId, snapshot.yardId, snapshot.intentId, snapshot.operation);
-    if (!existing || existing.requestFingerprint !== snapshot.requestFingerprint) {
+    if (!existing || !sameReplayInput(existing, snapshot)) {
       throw new ImpoundPaymentLedgerError(409, "ledger_replay_conflict", "The operation was replayed with a different payload.");
     }
     return { snapshot: existing, replay: true };
@@ -62,6 +62,39 @@ export async function writeLedgerInTx(
     reference: snapshot.externalReference,
   } });
   return { snapshot, replay: false };
+}
+
+function sameReplayInput(existing: ImpoundPaymentLedgerSnapshot, requested: ImpoundPaymentLedgerSnapshot): boolean {
+  const frozenTariff = existing.tariff;
+  const requestedTariff = requested.tariff;
+  if (
+    existing.serviceDueCents !== requested.serviceDueCents ||
+    existing.platformMarginRateMicros !== requested.platformMarginRateMicros ||
+    existing.createdBy !== (requested.createdBy?.toLowerCase() ?? null) ||
+    frozenTariff.paymentMethod !== requestedTariff.paymentMethod ||
+    frozenTariff.cardRegion !== requestedTariff.cardRegion ||
+    frozenTariff.installmentCount !== requestedTariff.installmentCount ||
+    frozenTariff.calculationRule !== requestedTariff.calculationRule
+  ) {
+    return false;
+  }
+
+  // Compare the stored business inputs. A different effective tariff can change
+  // the gross amount and fingerprint, but the original reference stays frozen.
+  const sameTariff = frozenTariff.id === requestedTariff.id.toLowerCase();
+  const sameEffectiveFrom = frozenTariff.effectiveFrom.getTime() === requestedTariff.effectiveFrom.getTime();
+  const compatibleTariff = sameTariff
+    ? sameEffectiveFrom && frozenTariff.fixedFeeCents === requestedTariff.fixedFeeCents &&
+      frozenTariff.percentageRateMicros === requestedTariff.percentageRateMicros
+    : !sameEffectiveFrom;
+  if (!compatibleTariff) return false;
+
+  const requestedParts = new Map(requested.parts.map((part) => [part.kind, part]));
+  return existing.parts.length === requested.parts.length && existing.parts.every((part) => {
+    const requestedPart = requestedParts.get(part.kind);
+    return requestedPart !== undefined &&
+      requestedPart.amountCents === part.amountCents && requestedPart.recipientRef === part.recipientRef;
+  });
 }
 
 type LedgerRow = Prisma.ImpoundPaymentLedgerGetPayload<{ include: { parts: true } }>;
