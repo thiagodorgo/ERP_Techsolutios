@@ -189,6 +189,8 @@ export type MonthlyProjectionCells = Pick<MonthlyAuthorityRowSource,
 
 export type MonthlyProjectionOutcome = {
   readonly cells: MonthlyProjectionCells;
+  /** Grupos omitidos por dados incompletos ou classificação ambígua nesta ficha. */
+  readonly partialPairGroups: readonly MonthlyAuthorityGroup[];
   /** Trilha de leitura de dado pessoal (finalidade, sem conteúdo): party ids projetados sob gate. */
   readonly personalAccessPartyIds: readonly string[];
 };
@@ -313,27 +315,33 @@ function classifyCharge(
   return index.live.get(row.serviceCatalogId) ?? EMPTY_CLAIMS;
 }
 
-/**
- * Aplica a classificação: sem reivindicação, o lançamento fica de fora; identidade reivindicada por
- * mais de um grupo é ambígua e esvazia os slots disputados (E-M13-05b §2 — "deixa os slots disputados
- * vazios"; âncora M-MO-03).
- */
+type PairAccumulator = { amount: bigint; quantity: bigint; hasQuantity: boolean; incomplete: boolean };
+
+/** Cada fonte acumula seus próprios lançamentos. Uma classificação disputada invalida o grupo dessa fonte. */
 function accumulateClassification(
   claims: ClaimSet,
-  disputedGroups: Set<MonthlyAuthorityGroup>,
-  accumulate: (group: MonthlyAuthorityGroup) => void,
+  source: Map<MonthlyAuthorityGroup, PairAccumulator>,
+  accumulate: (group: MonthlyAuthorityGroup, pair: PairAccumulator) => void,
 ): void {
-  if (claims.size === 0) return;
-  if (claims.size > 1) { for (const group of claims) disputedGroups.add(group); return; }
-  for (const group of claims) accumulate(group);
+  for (const group of claims) {
+    const pair = source.get(group) ?? { amount: 0n, quantity: 0n, hasQuantity: false, incomplete: false };
+    source.set(group, pair);
+    if (claims.size > 1) pair.incomplete = true;
+    else accumulate(group, pair);
+  }
 }
 
-type PairAccumulator = { amount: bigint; quantity: bigint; hasQuantity: boolean; present: boolean };
+/** Linha e totalização usam o mesmo par por ficha. Só a ausência do vivo permite recorrer ao acervo. */
+export function resolveMonthlyAuthorityPair(live: Readonly<PairAccumulator> | undefined, historical: Readonly<PairAccumulator> | undefined) {
+  const selected = live ?? historical;
+  const partial = selected !== undefined && (selected.incomplete || !selected.hasQuantity);
+  if (partial || selected === undefined) return { quantity: null, amount: null, partial };
+  return { quantity: formatQuantity(selected.quantity), amount: selected.amount, partial };
+}
 
 type PairProjection = {
   readonly cells: Record<string, string | bigint | null>;
-  readonly pairs: ReadonlyMap<MonthlyAuthorityGroup, PairAccumulator>;
-  readonly disputed: ReadonlySet<MonthlyAuthorityGroup>;
+  readonly partialPairGroups: readonly MonthlyAuthorityGroup[];
   readonly groupChargeIds: ReadonlyMap<MonthlyAuthorityGroup, ReadonlySet<string>>;
   readonly groupItems: ReadonlyMap<MonthlyAuthorityGroup, readonly MonthlyProjectionArchiveItemRow[]>;
 };
@@ -344,10 +352,8 @@ function projectPairs(
   context: MonthlyProjectionContext,
 ): PairProjection {
   const index = classificationIndex(context);
-  const pairs = new Map<MonthlyAuthorityGroup, PairAccumulator>(monthlyAuthorityGroups.map(({ key }) => [
-    key, { amount: 0n, quantity: 0n, hasQuantity: false, present: false },
-  ]));
-  const disputed = new Set<MonthlyAuthorityGroup>();
+  const live = new Map<MonthlyAuthorityGroup, PairAccumulator>();
+  const historical = new Map<MonthlyAuthorityGroup, PairAccumulator>();
   const groupChargeIds = new Map<MonthlyAuthorityGroup, Set<string>>();
   const groupItems = new Map<MonthlyAuthorityGroup, MonthlyProjectionArchiveItemRow[]>();
 
@@ -356,17 +362,18 @@ function projectPairs(
     const cardCharges = facts.charges.filter((row) => row.processId === processId);
     const chargesById = new Map(cardCharges.map((row) => [row.id, row]));
     for (const row of cardCharges) {
-      // Fonte de quantidade e valor congelada no encargo; fonte inválida não projeta.
-      const cents = parseLiveAmountCents(row.totalAmount);
-      if (cents === null) continue;
-      accumulateClassification(classifyCharge(row, chargesById, index), disputed, (group) => {
-        const pair = pairs.get(group)!;
-        pair.present = true;
+      accumulateClassification(classifyCharge(row, chargesById, index), live, (group, pair) => {
+        const cents = parseLiveAmountCents(row.totalAmount);
+        const quantity = row.kind === "ADJUSTMENT" ? null : parseQuantity(row.quantity);
+        if (cents === null || (quantity === null && row.kind !== "ADJUSTMENT")) {
+          pair.incomplete = true;
+          return;
+        }
         pair.amount += cents;
-        // Ajuste sem quantidade própria não recebe quantidade inventada.
-        if (row.kind !== "ADJUSTMENT") {
-          const quantity = parseQuantity(row.quantity);
-          if (quantity !== null) { pair.quantity += quantity; pair.hasQuantity = true; }
+        // Ajuste sem quantidade própria altera apenas o valor do encargo original.
+        if (quantity !== null) {
+          pair.quantity += quantity;
+          pair.hasQuantity = true;
         }
         const ids = groupChargeIds.get(group) ?? new Set<string>();
         ids.add(row.id);
@@ -379,15 +386,17 @@ function projectPairs(
     const cardKey = card.archiveSourceKey;
     for (const row of facts.archiveItems) {
       if (row.cardKey !== cardKey || row.deleted) continue;
-      const cents = parseArchiveAmountCents(row.amountCents);
-      if (cents === null) continue;
       const claims = index.archive.get(`${row.companyKey ?? ""}|${row.itemCode ?? ""}`) ?? EMPTY_CLAIMS;
-      accumulateClassification(claims, disputed, (group) => {
-        const pair = pairs.get(group)!;
-        pair.present = true;
-        pair.amount += cents;
+      accumulateClassification(claims, historical, (group, pair) => {
+        const cents = parseArchiveAmountCents(row.amountCents);
         const quantity = parseQuantity(row.quantity);
-        if (quantity !== null) { pair.quantity += quantity; pair.hasQuantity = true; }
+        if (cents === null || quantity === null) {
+          pair.incomplete = true;
+          return;
+        }
+        pair.amount += cents;
+        pair.quantity += quantity;
+        pair.hasQuantity = true;
         const items = groupItems.get(group) ?? [];
         groupItems.set(group, [...items, row]);
       });
@@ -395,14 +404,15 @@ function projectPairs(
   }
 
   const cells: Record<string, string | bigint | null> = {};
+  const partialPairGroups: MonthlyAuthorityGroup[] = [];
   for (const { key } of monthlyAuthorityGroups) {
-    const pair = pairs.get(key)!;
+    const { quantity, amount, partial } = resolveMonthlyAuthorityPair(live.get(key), historical.get(key));
+    if (partial) partialPairGroups.push(key);
     const lower = key.toLowerCase();
-    const silent = disputed.has(key) || !pair.present;
-    cells[`${lower}Quantity`] = silent || !pair.hasQuantity ? null : formatQuantity(pair.quantity);
-    cells[`${lower}Amount`] = silent ? null : pair.amount;
+    cells[`${lower}Quantity`] = quantity;
+    cells[`${lower}Amount`] = amount;
   }
-  return { cells, pairs, disputed, groupChargeIds, groupItems };
+  return { cells, partialPairGroups, groupChargeIds, groupItems };
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -663,7 +673,7 @@ function projectNotes(
   const byKey = (left: string, right: string) => (left < right ? -1 : left > right ? 1 : 0);
   const excerpts: string[] = [];
   for (const { key } of monthlyAuthorityGroups) {
-    if (pairs.disputed.has(key) || !pairs.pairs.get(key)!.present) continue;
+    if (pairs.partialPairGroups.includes(key)) continue;
     let excerpt: string | null = null;
     const chargeIds = pairs.groupChargeIds.get(key);
     if (chargeIds !== undefined && card.processId !== undefined) {
@@ -712,7 +722,7 @@ export function projectMonthlyAuthorityBatch(
     const cells: MonthlyProjectionCells = Object.assign(
       {} as MutableProjectionCells, people.cells, pairs.cells, { notes }, fiscal,
     );
-    outcomes.set(card.rowId, { cells, personalAccessPartyIds: people.partyIds });
+    outcomes.set(card.rowId, { cells, partialPairGroups: pairs.partialPairGroups, personalAccessPartyIds: people.partyIds });
   }
   return outcomes;
 }

@@ -170,6 +170,32 @@ test("T-MO-03 · L1/L2 nativos por REMOVAL/DAILY com fonte congelada; L3–L7 va
   assert.equal(row.l2Quantity, "2");
 });
 
+const hybridCases = [
+  ["só vivo", "100.00", null, "1", 10000n, false],
+  ["só histórico", null, "10000", "1", 10000n, false],
+  ["iguais", "100.00", "10000", "1", 10000n, false],
+  ["diferentes", "100.00", "25000", "1", 10000n, false],
+  ["vivo com quantidade sem valor", "", "10000", null, null, true],
+  ["zero vivo", "0.00", "10000", "1", 0n, false],
+  ["histórico sem valor", null, "", null, null, true],
+] as const;
+
+for (const [name, live, historical, quantity, amount, partial] of hybridCases) {
+  test(`T-MO-03 · G2 · ${name}`, () => {
+    const cls = classification([], { archiveItems: [{ itemKey: "6|22", group: "L1" }] });
+    const hybrid = card({ archiveRecordId: "rec-1", archiveSourceKey: "ve-1" });
+    const out = project(facts({
+      charges: live === null ? [] : [charge({ totalAmount: live })],
+      archiveItems: historical === null ? [] : [item({
+        quantity: historical === "25000" ? "3" : "1", amountCents: historical,
+      })],
+    }), context({ classification: cls }), [hybrid]).get("p1");
+    assert.ok(out);
+    assert.deepEqual([out.cells.l1Quantity, out.cells.l1Amount], [quantity, amount]);
+    assert.equal(out.partialPairGroups.includes("L1"), partial);
+  });
+}
+
 test("T-MO-03 · adicional com catálogo sem mapa publicado não preenche par (PARADA: L3–L7 vazios)", () => {
   const out = one(facts({
     charges: [charge({ kind: "ADDITIONAL", serviceCatalogId: "cat-3", quantity: "1.00", totalAmount: "90.00" })],
@@ -305,7 +331,8 @@ test("T-MO-03 · item arquivado: sem classificação nada preenche; apagado não
     [archiveCard],
   ).get("rec-1");
   assert.ok(noQuantity);
-  assert.equal(noQuantity.cells.l4Amount, 1500n);
+  assert.equal(noQuantity.cells.l4Amount, null, "histórico incompleto não preenche metade do par");
+  assert.deepEqual(noQuantity.partialPairGroups, ["L4"]);
   assert.equal(noQuantity.cells.l4Quantity, null, "quantidade não inventada");
 });
 

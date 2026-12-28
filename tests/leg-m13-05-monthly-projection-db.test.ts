@@ -94,7 +94,7 @@ type Cfg = Awaited<ReturnType<typeof fiscalConfig>>;
 
 async function fd(
   tx: Prisma.TransactionClient, org: Org, cfg: Cfg,
-  data: { processId: string; chargeId: string; documentType?: string; status?: string; number: string; accessKey?: string | null; issuedAt?: Date | null },
+  data: { processId: string; chargeId: string; number: string; accessKey?: string | null; issuedAt?: Date | null },
 ) {
   const recipient = JSON.stringify({ role: "OWNER", displayName: "Tomador" });
   await tx.$executeRaw`
@@ -102,7 +102,7 @@ async function fd(
       issued_at, total_amount, currency, recipient_role, recipient_snapshot, classification_id, tax_rule_id,
       issuer_setting_id, service_snapshot, actor_id, client_action_id, payload_digest, dispatch_state, created_by, updated_by)
     VALUES (${org.tenantId}::uuid, ${data.processId}::uuid, ${data.chargeId}::uuid, ${org.yard.id}::uuid,
-      ${data.documentType ?? "NFSE"}, ${data.status ?? "CONFIRMED"}, ${data.number}, ${data.accessKey ?? null},
+      'NFSE', 'CONFIRMED', ${data.number}, ${data.accessKey ?? null},
       ${data.issuedAt ?? null}, 50.00, 'BRL', 'OWNER', ${recipient}::jsonb, ${cfg.classificationId}::uuid,
       ${cfg.ruleId}::uuid, ${cfg.issuerId}::uuid, '{"serviceCode":"06.04"}'::jsonb, ${org.actorUserId}::uuid,
       ${randomUUID()}, repeat('d', 64), 'PENDING', ${org.actorUserId}::uuid, ${org.actorUserId}::uuid)`;
@@ -110,16 +110,17 @@ async function fd(
 
 async function fm(
   tx: Prisma.TransactionClient, org: Org,
-  data: { processId: string; yardId: string; documentType: "NFSE" | "CTE"; documentNumber: string; status?: string; accessKey?: string | null; documentUrl?: string | null; voided?: boolean },
+  data: { processId: string; yardId: string; documentType: "NFSE" | "CTE"; documentNumber: string; accessKey?: string | null; documentUrl?: string | null; voided?: boolean },
 ) {
   await tx.$executeRaw`
     INSERT INTO fiscal_manual_documents (tenant_id, process_id, yard_id, document_type, document_number, issue_date,
-      access_key, document_url, notes, justification, origin, status, void_reason, voided_at, actor_id,
+      access_key, document_url, notes, justification, origin, status, void_reason, voided_at, voided_by, void_client_action_id, actor_id,
       client_action_id, payload_digest, created_by, updated_by)
     VALUES (${org.tenantId}::uuid, ${data.processId}::uuid, ${data.yardId}::uuid, ${data.documentType},
       ${data.documentNumber}, DATE '2026-11-05', ${data.accessKey ?? null}, ${data.documentUrl ?? null}, NULL,
-      'Nota recebida do prestador', 'MANUAL', ${data.status ?? "REGISTERED"},
+      'Nota recebida do prestador', 'MANUAL', ${data.voided ? "VOIDED" : "REGISTERED"},
       ${data.voided ? "registro anulado" : null}, ${data.voided ? new Date("2026-11-06T00:00:00Z") : null},
+      ${data.voided ? org.actorUserId : null}::uuid, ${data.voided ? randomUUID() : null},
       ${org.actorUserId}::uuid, ${randomUUID()}, repeat('e', 64), ${org.actorUserId}::uuid, ${org.actorUserId}::uuid)`;
 }
 
@@ -175,12 +176,11 @@ test("T-MO-11 · leitura real: pessoas, pares, obs, fiscal por vínculo forte, t
     } });
     const cfg = await fiscalConfig(tx, a);
     await fd(tx, a, cfg, { processId: p1, chargeId: removal, number: "1001", accessKey: keyA, issuedAt: new Date("2026-11-05T13:00:00Z") });
-    await fd(tx, a, cfg, { processId: p1, chargeId: removal, documentType: "CTE", number: "9001" });
-    await fd(tx, a, cfg, { processId: p1, chargeId: removal, documentType: "CTE", number: "8888", status: "DRAFT" });
+    await fm(tx, a, { processId: p1, yardId: a.yard.id, documentType: "CTE", documentNumber: "9001", accessKey: digits(44) });
     // Manual em pátio fora do alcance: se o filtro de pátio falhar, vira 2º candidato e ambiguidade.
     await fm(tx, a, { processId: p1, yardId: a.farYard.id, documentType: "NFSE", documentNumber: "7777", accessKey: keyB });
     // Manual CTE anulado: não promove número de CT-e.
-    await fm(tx, a, { processId: p1, yardId: a.yard.id, documentType: "CTE", documentNumber: "6001", accessKey: digits(44), status: "VOIDED", voided: true });
+    await fm(tx, a, { processId: p1, yardId: a.yard.id, documentType: "CTE", documentNumber: "6001", accessKey: digits(44), voided: true });
 
     const recordId = await archiveRecord(tx, a, {
       table: "veiculos", version: "veiculos@2", sourceKey: "ve-100",
@@ -241,7 +241,7 @@ test("T-MO-11 · leitura real: pessoas, pares, obs, fiscal por vínculo forte, t
   assert.equal(p1.cells.fiscalKey, keyA);
   assert.equal(p1.cells.fiscalNumber, "1001", "manual fora do pátio autorizado não vira candidato");
   assert.deepEqual(p1.cells.fiscalIssueDate, new Date("2026-11-05T13:00:00Z"));
-  assert.equal(p1.cells.transportDocumentNumber, "9001", "CT-e confirmado; rascunho 8888 e manual anulado 6001 fora");
+  assert.equal(p1.cells.transportDocumentNumber, "9001", "CT-e manual registrado; anulado 6001 fora");
   assert.deepEqual(p1.personalAccessPartyIds, [live.ownerParty, live.driverParty]);
 
   const p2 = open.get(live.p2);
