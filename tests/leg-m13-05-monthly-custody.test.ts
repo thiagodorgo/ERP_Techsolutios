@@ -170,6 +170,17 @@ test("T-MO-15 E3 · saída física em B sobrevive a estorno e fica vazia para al
   assert.ok(onlyA.coverage.includes("yard_fact_out_of_scope"));
 });
 
+for (const [offsetMs, expectedYard] of [[-1, "A"], [0, "B"], [1, "B"]] as const) {
+  test(`T-MO-15 J1-1 · saída judicial a ${offsetMs} ms do recebimento pertence a ${expectedYard}`, () => {
+    const exitAt = new Date(received.closedAt.getTime() + offsetMs);
+    const input = process({ yardId: "B", transfers: [received], exits: [{ kind: "JUDICIAL", at: exitAt }] });
+
+    assert.deepEqual(resolveMonthlyCustody(input, dec, allYards).exit, { at: exitAt, yardId: expectedYard });
+    assert.equal(resolveMonthlyCustody(input, dec, yard("A")).liberado, expectedYard === "A");
+    assert.equal(resolveMonthlyCustody(input, dec, yard("B")).liberado, expectedYard === "B");
+  });
+}
+
 test("T-MO-15 E3 · trânsito conserva a origem e troca antiga informa cobertura parcial", () => {
   const inTransit = process({ transfers: [{ ...received, status: "IN_TRANSIT", closedAt: null }] });
   assert.deepEqual(months(inTransit, yard("A")), [[1, 0, 1], [0, 0, 1]]);

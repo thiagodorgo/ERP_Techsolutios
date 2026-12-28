@@ -19,8 +19,9 @@ function custodyYards(input: MonthlyCustodyInput) {
 
   return {
     entry: transfers[0]?.fromYardId ?? input.yardId,
-    before(cutoff: Date): string {
-      const yardMoves = transfers.filter((row) => row.status === "RECEIVED" && row.closedAt < cutoff);
+    at(cutoff: Date, boundary: "exclusive" | "inclusive"): string {
+      const yardMoves = transfers.filter((row) =>
+        boundary === "inclusive" ? row.closedAt <= cutoff : row.closedAt < cutoff);
       return yardMoves.at(-1)?.toYardId ?? transfers[0]?.fromYardId ?? input.yardId;
     },
   };
@@ -80,7 +81,7 @@ export function resolveMonthlyCustody(
 
   const eventsBeforeCutoff = input.events.filter((event) => event.at < cutoff);
   const exitAt = lastExitAt(input, eventsBeforeCutoff, cutoff);
-  const exit = exitAt === null ? null : visibleFact(exitAt, yards.before(exitAt));
+  const exit = exitAt === null ? null : visibleFact(exitAt, yards.at(exitAt, "inclusive"));
   const lastRepairMove = eventsBeforeCutoff
     .filter((event) => event.type === "STATUS_CHANGE")
     .filter((event) => event.to === "RELEASED_FOR_REPAIR" || event.from === "RELEASED_FOR_REPAIR")
@@ -92,11 +93,11 @@ export function resolveMonthlyCustody(
 
   let inYardId: string | null = null;
   if (!voided && exitAt === null && !inRepair && !legacyRecyclingUnverified) {
-    const yardId = yards.before(cutoff);
+    const yardId = yards.at(cutoff, "exclusive");
     if (isVisible(yardId)) inYardId = yardId;
     else coverage.add("yard_fact_out_of_scope");
   }
-  if (legacyRecyclingUnverified && isVisible(yards.before(legacyRecyclingAt))) {
+  if (legacyRecyclingUnverified && isVisible(yards.at(legacyRecyclingAt, "exclusive"))) {
     coverage.add("legacy_recycling_exit_unverified");
   }
   if ((entry !== null || exit !== null || inYardId !== null)
