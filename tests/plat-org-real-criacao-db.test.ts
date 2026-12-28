@@ -20,7 +20,24 @@ const connectionString = process.env.DATABASE_URL;
 assert.ok(connectionString, "DATABASE_URL is required");
 
 let harnessPromise: Promise<PlatOrgRealHarness> | undefined;
-const harness = () => (harnessPromise ??= montarPlatOrgReal(connectionString));
+const harness = () => (harnessPromise ??= montarCenarioDeCriacao());
+
+async function montarCenarioDeCriacao(options?: Parameters<typeof montarPlatOrgReal>[1]) {
+  const h = await montarPlatOrgReal(connectionString, options);
+  try {
+    // O primeiro administrador e os vínculos do gestor dependem da organização da plataforma.
+    await h.admin.tenant.upsert({
+      where: { slug: "platform" },
+      create: { slug: "platform", name: "Plataforma" },
+      update: {},
+    });
+    await assegurarPapeisGlobais(h, ["tenant_admin"]);
+    return h;
+  } catch (error) {
+    await desmontarPlatOrgReal(h);
+    throw error;
+  }
+}
 
 after(async () => {
   if (harnessPromise) {
@@ -444,7 +461,7 @@ test("C18: falha forçada na atribuição do papel não grava usuário em nenhum
         };
       },
     }) as PrismaClient;
-  const h2 = await montarPlatOrgReal(connectionString, { embrulharCliente });
+  const h2 = await montarCenarioDeCriacao({ embrulharCliente });
   try {
     const suffix = uniqueSuffix();
     const seedOrganization = await semearOrganizacaoLegada(h2, `Filial C18 base ${suffix}`);
