@@ -45,11 +45,18 @@ function appRoutes(source: string): AppRoute[] {
   return routes;
 }
 
+function catalogRouteEntries(source: string) {
+  const screens = new Map(SCREEN_ACCESS_CATALOG.map((screen) => [screen.path, screen]));
+  return appRoutes(source).flatMap((route) => {
+    const screen = screens.get(route.path);
+    return screen ? [{ screenId: screen.id, file: "frontend/src/App.tsx", routePath: route.path }] : [];
+  });
+}
 test("rota real do dossiê identifica componente e tela do catálogo", () => {
   const routes = appRoutes(files["frontend/src/App.tsx"]);
   const route = routes.find((item) => item.path === "/patios/processos/:processId");
   assert.ok(route?.components.includes("ProcessoDossiePage"));
-  assert.equal(SCREEN_ACCESS_CATALOG.find((screen) => screen.path === route.path)?.id, "patios.processDetail");
+  assert.equal(catalogRouteEntries(files["frontend/src/App.tsx"]).find((entry) => entry.routePath === route.path)?.screenId, "patios.processDetail");
 });
 function resolveCatalogTemplate(method: string, path: string): string | undefined {
   const shape = (value: string) => value.split("/").map((segment) => segment.startsWith(":") ? ":p" : segment).join("/");
@@ -71,7 +78,10 @@ test("resolve o molde literal e mantém operação sem vínculo livre", () => {
   assert.equal(resolveCatalogTemplate("GET", "/api/v1/health/ready"), undefined);
 });
 test("M-05: chamada real de vistoria acusa retirada do vínculo do dossiê", () => {
-  const [result] = collectWebCallsForEntries(files, [{ file: "frontend/src/App.tsx", routePath: "/patios/processos/:processId" }, { file: "frontend/src/App.tsx", routePath: "/platform/health" }], "frontend/src/services/api/client.ts");
+  const entries = catalogRouteEntries(files["frontend/src/App.tsx"]).filter((entry) => ["patios.processDetail", "platform.health"].includes(entry.screenId));
+  const results = collectWebCallsForEntries(files, entries, "frontend/src/services/api/client.ts");
+  const result = results.find(({ page }) => page.routePath === "/patios/processos/:processId");
+  assert.ok(result, "rota do dossiê deve ser coletada");
   const found = result.calls.find((call) => call.method === "GET" && call.path === "/api/v1/impound-processes/:p/inspection" && call.file === "frontend/src/modules/patios/processes/processes.service.ts");
   assert.ok(found, "coletor deve encontrar a vistoria no serviço real");
   const template = resolveCatalogTemplate(found.method, found.path);
