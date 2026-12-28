@@ -125,8 +125,9 @@ function FinanceiroTabs() {
   const titleFilterActive = Boolean(titleFilters.costCenterId || titleFilters.originCategoryId || titleFilters.withoutCostCenter);
   const receivables = useFinancialTitles("receivable", { focusTitleId: state.tab === "rec" ? focusTitleId : null, filters: titleFilters });
   const payables = useFinancialTitles("payable", { focusTitleId: state.tab === "pag" ? focusTitleId : null, filters: titleFilters });
-  readReceivables = readReceivables && !receivables.loading && !receivables.directionForbidden;
-  readPayables = readPayables && !payables.loading && !payables.directionForbidden;
+  // Lista carregando não é recusa: a tela mostra a carga. Quem espera a resposta para liberar a baixa é o `batchAccess`.
+  readReceivables = readReceivables && !receivables.directionForbidden;
+  readPayables = readPayables && !payables.directionForbidden;
   access.readReceivables = readReceivables;
   access.readPayables = readPayables;
   access.readTitles = readReceivables || readPayables;

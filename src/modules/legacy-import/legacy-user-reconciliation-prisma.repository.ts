@@ -2,11 +2,7 @@ import type { LegacyUserReconciliation, Prisma, PrismaClient } from "@prisma/cli
 import { z } from "zod";
 
 import { withTenantRls } from "../../database/rls.js";
-import { RoleRepository } from "../core-saas/repositories/role.repository.js";
-import { UserRepository } from "../core-saas/repositories/user.repository.js";
-import { UserRoleRepository } from "../core-saas/repositories/user-role.repository.js";
-import { UserPermissionGrantRepository } from "../core-saas/repositories/user-permission-grant.repository.js";
-import { toPersistedScopeRow } from "../core-saas/services/user-access-scope.service.js";
+import { toPersistedScopeRow } from "../core-saas/access-scope/user-access-scope.js";
 import type { LegacyCutoverUserOutcome } from "./legacy-import.types.js";
 import { assertLegacyArchiveProjection, LEGACY_ARCHIVE_SOURCE_SYSTEM, payloadSchemaVersion } from "../legacy-archive/legacy-archive.types.js";
 import { normalizeLegacySourceKey } from "./dictionaries/index.js";
@@ -325,6 +321,8 @@ async function createLegacyUser(
   };
   if (access) {
     if (!access.yardIds.length) throw new Error("access_scope_required");
+    // Repositórios de pessoa sob demanda: eles abrem o cliente do banco ao carregar, e a API sem banco importa este arquivo.
+    const { UserRepository } = await import("../core-saas/repositories/user.repository.js");
     const users = new UserRepository(tx);
     const user = await users.create(data);
     await users.createInitialAccessScopes([...new Set(access.yardIds)].map((yardId) => ({
@@ -355,6 +353,11 @@ async function grantCutoverProfile(
   createdAt: Date,
   input: PersistLegacyUserDecisionInput,
 ): Promise<void> {
+  const [{ RoleRepository }, { UserRoleRepository }, { UserPermissionGrantRepository }] = await Promise.all([
+    import("../core-saas/repositories/role.repository.js"),
+    import("../core-saas/repositories/user-role.repository.js"),
+    import("../core-saas/repositories/user-permission-grant.repository.js"),
+  ]);
   const roles = new RoleRepository(tx);
   const assignments = new UserRoleRepository(tx);
   for (const key of input.decision.mappedRoleKeys) {
