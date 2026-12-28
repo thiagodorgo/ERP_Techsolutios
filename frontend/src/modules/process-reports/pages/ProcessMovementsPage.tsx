@@ -136,11 +136,12 @@ export function FiltersButton({ open, onToggle }: { readonly open: boolean; read
 }
 
 /** Card do Filtrar (modelo: card de filtros da Auditoria): data considerada, início e fim do período. */
-export function ReportFilterCard(props: { readonly id: string; readonly period: ReportPeriod; readonly dateTypes: readonly string[]; readonly lockedByGroup?: boolean; readonly onPeriod?: (period: ReportPeriod) => void; readonly onClearAll?: () => void; readonly canClear: boolean }) {
+export function ReportFilterCard(props: { readonly id: string; readonly period: ReportPeriod; readonly dateTypes: readonly string[]; readonly lockedByGroup?: boolean; readonly onPeriod?: (period: ReportPeriod) => void; readonly onClearAll?: () => void; readonly canClear: boolean; readonly children?: React.ReactNode }) {
   const { period } = props;
   const setRange = (from: string, to: string) => { if (from && to && from <= to) props.onPeriod?.({ ...period, preset: "custom", from, to }); };
   return (
     <div className="pat-filter-card" id="rel-filtros" data-filter-card={props.id} role="group" aria-label="Filtros do relatório">
+      {props.children}
       <div className="pat-filter-grid">
         <div className="pat-filter-field">
           <label htmlFor={`${props.id}-data`}>Data considerada</label>

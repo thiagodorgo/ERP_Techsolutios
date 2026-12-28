@@ -50,6 +50,14 @@ export type ProcessMovementFilters = {
 
 export type RemovalFilters = Omit<ProcessMovementFilters, "group" | "status" | "plate">;
 
+/** Listas do servidor para os filtros, já no alcance de quem consulta. */
+export type ReportScopeChoice = { readonly id: string; readonly label: string };
+export type ReportScopes = { readonly branches: readonly ReportScopeChoice[]; readonly yards: readonly ReportScopeChoice[]; readonly authorities: readonly ReportScopeChoice[] };
+/** Setor e pátio não vão juntos: o servidor recusa os dois na mesma consulta. */
+export type RemovalScope = { readonly branchId: string | null; readonly yardId: string | null; readonly profileId: string | null };
+/** Total do servidor de cada delegacia; `null` = o servidor não respondeu. */
+export type AuthorityCount = ReportScopeChoice & { readonly total: number | null };
+
 /** Período do relatório: atalho do cabeçalho (referência A) ou intervalo escolhido no Filtrar. Dias civis `YYYY-MM-DD`. */
 export type PeriodPreset = "30d" | "7d" | "month" | "lastMonth" | "custom";
 export type ReportPeriod = { readonly preset: PeriodPreset; readonly from: string; readonly to: string; readonly dateType: string };
