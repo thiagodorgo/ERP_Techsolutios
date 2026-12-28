@@ -62,7 +62,7 @@ export function buildNfseHistory(now: Date, processes: readonly Process[]) {
   const today = dayAt(now);
   return Array.from({ length: 7 }, (_, index) => {
     const date = shiftDay(today, index - 6);
-    const cut = new Date(midnight(shiftDay(date, 1)) - 1);
+    const cut = new Date(Math.min(now.getTime(), midnight(shiftDay(date, 1)) - 1));
     const counts = { toIssue: 0, processing: 0, stuck: 0, rejected: 0, unknown: 0, confirmedThisMonth: 0 };
     let unavailable = false;
     for (const process of processes) {
@@ -86,3 +86,4 @@ export function buildNfseHistory(now: Date, processes: readonly Process[]) {
     return unavailable ? { date, toIssue: null, processing: null, stuck: null, rejected: null, unknown: null, confirmedThisMonth: null } : { date, ...counts };
   });
 }
+

@@ -31,3 +31,17 @@ test("T-30 · trilha ausente não retroprojeta estado atual", () => {
   assert.ok(result.every(p => p.toIssue === null && p.processing === null && p.stuck === null && p.confirmedThisMonth === null));
 });
 
+
+test("T-30 · o ponto de hoje não antecipa evento posterior à consulta", () => {
+  const result = buildNfseHistory(date("2026-12-28T12:00:00Z"), [{
+    id: "p", releasedAt: date("2026-12-27T00:00:00Z"), lines: [{ ...line, documents: [{
+      id: "n", currentStatus: "CONFIRMED", createdAt: date("2026-12-27T01:00:00Z"), issuedAt: date("2026-12-27T02:00:00Z"),
+      events: [
+        { id: "a", fromStatus: "DRAFT", toStatus: "PROCESSING", occurredAt: date("2026-12-27T02:00:00Z"), action: "dispatch" },
+        { id: "b", fromStatus: "PROCESSING", toStatus: "CONFIRMED", occurredAt: date("2026-12-28T20:00:00Z"), action: "refresh" },
+      ],
+    }] }],
+  }]);
+  assert.equal(result[6].processing, 1);
+  assert.equal(result[6].confirmedThisMonth, 0);
+});
