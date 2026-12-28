@@ -172,6 +172,13 @@ export function releaseStaleMessage(changedFields: readonly string[]): string {
 // O `reason` vem do corpo do erro do backend ({ error: { code, reason } }). Cobre os 5 reasons do gate de
 // consumação (guardReleaseGate) + os do start (release_already_in_progress / release_freeze_retroactive) + a
 // saída para reparo (repair_deadline_invalid / release_for_repair_not_active). NUNCA vaza corpo cru.
+/** A recusa da saída por falta de diária: com o extrato carregado, diz qual cadastro completar. */
+export function dailyUnpostableMessage(blockedBy: string | null | undefined): string {
+  if (blockedBy === "no_daily_service") return "Não foi possível lançar as diárias: o perfil do convênio está sem serviço de diária. Complete o serviço em Perfis Normativos e tente de novo.";
+  if (blockedBy === "legacy_billed_period_unconfirmed") return "Não foi possível lançar as diárias: falta conferir o período já cobrado no sistema antigo.";
+  return "Não foi possível lançar as diárias. Confira o serviço de diária no perfil do convênio e a tarifa por diária desse serviço na data de entrada do veículo.";
+}
+
 export function releaseActionErrorMessage(reason: string | null | undefined, status?: number): string {
   switch (reason) {
     case "yard_transfer_in_transit":
@@ -204,7 +211,7 @@ export function releaseActionErrorMessage(reason: string | null | undefined, sta
     case "release_recipient_missing":
       return "Identifique quem retira o veículo antes de consumar a liberação.";
     case "release_daily_charges_unpostable":
-      return "Não foi possível lançar as diárias devidas: a organização não tem serviço de diária ou tarifa vigente para o período. Peça ao gestor para configurar a tarifa.";
+      return dailyUnpostableMessage(null);
     // B-LEG-M01-06b — transporte e contato de quem retira
     case "carrier_not_registered":
       return `${CARRIER_DENIAL_MESSAGES.not_registered}. O reboque informado não está no cadastro ou está inativo. Veja "Como o veículo sai".`;

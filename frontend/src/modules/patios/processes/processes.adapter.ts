@@ -279,6 +279,13 @@ export function adaptProcessDetailResponse(response: unknown): ProcessDetail | n
   return adaptDetail(readRecord(payload?.data) ?? response);
 }
 
+/** Título e consequência do aviso da criação: falta de serviço no perfil não é falta de tarifa. */
+export function createWarningText(warnings: readonly ProcessCreateWarning[]): { readonly title: string; readonly next: string } {
+  return warnings.some((warning) => warning.code === "NO_DAILY_SERVICE")
+    ? { title: "Processo criado, perfil sem serviço de diária", next: "" }
+    : { title: "Processo criado, sem tarifa vigente", next: " A diária não será calculada até alguém cadastrar a tarifa." };
+}
+
 // B-LEG-M12-12b — a criação devolve o processo e os avisos (ex.: NO_CURRENT_TARIFF, "sem tarifa vigente").
 export function adaptProcessCreateResponse(response: unknown): ProcessCreateResult {
   const payload = readRecord(response);
