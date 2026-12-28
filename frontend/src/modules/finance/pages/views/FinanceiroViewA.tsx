@@ -51,6 +51,8 @@ export type FinanceiroEntryMessage = {
 };
 
 export type FinanceiroViewModel = {
+  /** B-J4 — faixa logo abaixo do cabeçalho, igual nas três visões: baixa agrupada e caixa do dia. */
+  readonly shortcuts?: ReactNode;
   /** B-LEG-M12-08bc — filtros de classificação (chips, aviso) e o bloco de classificar dentro do detalhe do título. */
   readonly classificationChips?: readonly FilterChipItem[];
   readonly classificationNotice?: string | null;
@@ -226,6 +228,7 @@ export function FinanceiroViewA(model: FinanceiroViewModel) {
   const toggleRow = (key: string) => setOpenKey((current) => (current === key ? null : key));
 
   const header = (
+    <>
     <PageHeader
       kicker="FINANCEIRO"
       title="Baixas, contas e conciliação"
@@ -248,6 +251,8 @@ export function FinanceiroViewA(model: FinanceiroViewModel) {
         </>
       }
     />
+    {model.shortcuts}
+    </>
   );
 
   if (model.failed) {

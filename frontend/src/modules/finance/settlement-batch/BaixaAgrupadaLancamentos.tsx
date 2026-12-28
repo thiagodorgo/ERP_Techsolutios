@@ -1,0 +1,218 @@
+import { Undo2 } from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
+
+import { DenseTable } from "../../../components/dense-list";
+import type { DenseColumn } from "../../../components/dense-list/types";
+import { StatusPill } from "../../../components/patterns";
+import { StatePanel, StatePanelAction } from "../../../components/patterns/StatePanel";
+import { ApiError } from "../../../services/api/client";
+import { RECONCILED_LOCK_PHRASE, reconciliationPill } from "../entries/components/EntryDetail";
+import { listFinancialEntries } from "../entries/financial-entries.service";
+import type { FinanceApiContext, FinancialEntry } from "../entries/financial-entries.types";
+import { paymentMethodLabel } from "../entries/useFinanceActions";
+import { formatBRL, formatDueDate } from "../titles/financial-titles.adapter";
+import { batchErrorMessage } from "./settlement-batch.service";
+
+export type ReverseEntry = (entryId: string, reason?: string) => Promise<FinancialEntry>;
+
+type LancamentosProps = {
+  readonly entries: readonly FinancialEntry[];
+  readonly reversedIds: ReadonlySet<string>;
+  readonly labelOf: (titleId: string | null) => string;
+  readonly accountName: (accountId: string) => string;
+  /** Ausente = a pessoa não pode estornar, e a ação não aparece. */
+  readonly reverseEntry?: ReverseEntry;
+  readonly onReversed: (entryId: string) => void;
+};
+
+/** Os lançamentos de uma baixa agrupada: um por linha; o detalhe abre abaixo, com o estorno de quem pode. */
+export function BaixaAgrupadaLancamentos({ entries, reversedIds, labelOf, accountName, reverseEntry, onReversed }: LancamentosProps) {
+  const [openId, setOpenId] = useState<string | null>(null);
+  const columns: readonly DenseColumn<FinancialEntry>[] = [
+    { key: "parcela", header: "PARCELA", width: "38%", render: (entry) => labelOf(entry.titleId) },
+    { key: "meio", header: "MEIO", width: "16%", render: (entry) => paymentMethodLabel(entry.paymentMethod) },
+    { key: "conta", header: "CONTA", width: "20%", render: (entry) => accountName(entry.accountId) },
+    { key: "valor", header: "VALOR", width: "14%", align: "right", tabular: true, render: (entry) => formatBRL(entry.amount) },
+    {
+      key: "situacao",
+      header: "SITUAÇÃO",
+      width: "12%",
+      render: (entry) =>
+        reversedIds.has(entry.id) ? (
+          <StatusPill sm label="Estornado" bg="var(--surface-panel-muted)" fg="var(--text-secondary)" />
+        ) : (
+          <StatusPill sm label="Lançado" bg="color-mix(in srgb, var(--color-status-success) 12%, transparent)" fg="var(--color-status-success)" />
+        ),
+    },
+  ];
+  return (
+    <div className="baixa-agrupada__lista">
+      <DenseTable
+        columns={columns}
+        rows={entries}
+        keyForRow={(entry) => entry.id}
+        sort={null}
+        onSort={() => undefined}
+        onRowClick={(entry) => setOpenId((current) => (current === entry.id ? null : entry.id))}
+        expandedKey={openId}
+        cellTitle={(entry, key) => (key === "parcela" ? labelOf(entry.titleId) : key === "conta" ? accountName(entry.accountId) : undefined)}
+        renderDetail={(entry) => (
+          <LancamentoDetalhe key={entry.id} entry={entry} reversed={reversedIds.has(entry.id)} reverseEntry={reverseEntry} onReversed={() => onReversed(entry.id)} />
+        )}
+      />
+    </div>
+  );
+}
+
+function LancamentoDetalhe({ entry, reversed, reverseEntry, onReversed }: { readonly entry: FinancialEntry; readonly reversed: boolean; readonly reverseEntry?: ReverseEntry; readonly onReversed: () => void }) {
+  const [stage, setStage] = useState<"idle" | "confirm" | "sending">("idle");
+  const [needsReason, setNeedsReason] = useState(false);
+  const [reason, setReason] = useState("");
+  const [message, setMessage] = useState<string | null>(null);
+
+  async function reverse() {
+    if (!reverseEntry || stage === "sending") return;
+    setStage("sending");
+    setMessage(null);
+    try {
+      await reverseEntry(entry.id, needsReason ? reason.trim() : undefined);
+      setStage("idle");
+      onReversed();
+    } catch (error) {
+      if (error instanceof ApiError && error.reason === "already_reversed") onReversed();
+      if (error instanceof ApiError && error.reason === "undo_reason_required") setNeedsReason(true);
+      setMessage(batchErrorMessage(error));
+      setStage("confirm");
+    }
+  }
+
+  return (
+    <div className="pat-ab-detail-content">
+      <div className="pat-ab-detail-actions">
+        <span className="pat-ab-detail-field">
+          <span className="pat-ab-detail-label">Data</span>
+          <span className="pat-ab-detail-val">{formatDueDate(entry.occurredAt)}</span>
+        </span>
+        <span className="pat-ab-detail-field">
+          <span className="pat-ab-detail-label">Conciliação</span>
+          <span className="pat-ab-detail-val">{reconciliationPill(entry)}</span>
+        </span>
+      </div>
+      {message ? (
+        <div className="ui-alert ui-alert--danger" role="alert">
+          {message}
+        </div>
+      ) : null}
+      {reversed ? (
+        <p className="baixa-agrupada__nota">Estornado: a parcela voltou a ficar em aberto.</p>
+      ) : !reverseEntry ? null : entry.reconciled ? (
+        <p className="baixa-agrupada__nota">{RECONCILED_LOCK_PHRASE}</p>
+      ) : stage === "idle" ? (
+        <div className="pat-ab-detail-actions">
+          <button type="button" className="pat-btn" onClick={() => setStage("confirm")}>
+            <Undo2 size={14} aria-hidden="true" />
+            Estornar
+          </button>
+        </div>
+      ) : (
+        <>
+          <p className="baixa-agrupada__nota">O estorno devolve só este lançamento: a parcela volta a ficar em aberto e as outras continuam baixadas.</p>
+          {needsReason ? (
+            <label className="ui-field">
+              <span>Motivo (obrigatório)</span>
+              <input className="ui-input" name="motivo" value={reason} maxLength={500} onChange={(event) => setReason(event.target.value)} />
+            </label>
+          ) : null}
+          <div className="pat-ab-detail-actions">
+            <button type="button" className="pat-btn pat-btn--primary" disabled={stage === "sending" || (needsReason && reason.trim() === "")} onClick={() => void reverse()}>
+              {stage === "sending" ? "Estornando…" : "Confirmar estorno"}
+            </button>
+            <button type="button" className="pat-btn" disabled={stage === "sending"} onClick={() => setStage("idle")}>
+              Não estornar
+            </button>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+type Batch = { readonly id: string; readonly entries: readonly FinancialEntry[] };
+
+/** Baixas agrupadas que aparecem entre os lançamentos mais recentes do extrato. */
+export function BaixasAgrupadasFeitas({
+  context,
+  yardName,
+  onChanged,
+  ...shared
+}: Omit<LancamentosProps, "entries" | "reversedIds" | "onReversed"> & { readonly context: FinanceApiContext; readonly yardName: (yardId: string | null) => string; readonly onChanged: () => void }) {
+  const [state, setState] = useState<{ readonly status: "loading" | "ready" | "failed"; readonly items: readonly FinancialEntry[] }>({ status: "loading", items: [] });
+  const [openId, setOpenId] = useState<string | null>(null);
+  const [reversedHere, setReversedHere] = useState<ReadonlySet<string>>(new Set());
+
+  const load = useCallback(async () => {
+    const data = await listFinancialEntries(context, {});
+    setState({ status: data.source === "fallback" ? "failed" : "ready", items: data.items });
+  }, [context]);
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  if (state.status === "loading") return <div className="pat-skel baixa-agrupada__espera" aria-busy="true" aria-label="Carregando as baixas feitas" />;
+  if (state.status === "failed") {
+    return <StatePanel tone="error" title="Não foi possível carregar as baixas feitas" detail="A consulta falhou. Nada foi alterado." actions={<StatePanelAction label="Tentar novamente" onClick={() => void load()} />} />;
+  }
+
+  const reversedIds = new Set([...reversedHere, ...state.items.flatMap((entry) => (entry.reversalOf ? [entry.reversalOf] : []))]);
+  const groups = new Map<string, FinancialEntry[]>();
+  for (const entry of state.items) {
+    if (!entry.settlementBatchId || entry.reversalOf) continue;
+    groups.set(entry.settlementBatchId, [...(groups.get(entry.settlementBatchId) ?? []), entry]);
+  }
+  const batches: readonly Batch[] = [...groups].map(([id, entries]) => ({ id, entries }));
+  if (batches.length === 0) return <StatePanel tone="empty" title="Nenhuma baixa agrupada recente" detail="As baixas em grupo registradas neste extrato aparecem aqui." />;
+
+  const columns: readonly DenseColumn<Batch>[] = [
+    { key: "data", header: "DATA", width: "12%", tabular: true, render: (batch) => formatDueDate(batch.entries[0].occurredAt) },
+    { key: "patio", header: "PÁTIO", width: "36%", render: (batch) => yardName(batch.entries[0].yardId ?? null) },
+    { key: "tipo", header: "TIPO", width: "16%", render: (batch) => (batch.entries[0].direction === "in" ? "Recebimento" : "Pagamento") },
+    { key: "quantos", header: "LANÇAMENTOS", width: "18%", render: (batch) => (batch.entries.length === 1 ? "1 lançamento" : `${batch.entries.length} lançamentos`) },
+    {
+      key: "situacao",
+      header: "SITUAÇÃO",
+      width: "18%",
+      render: (batch) => {
+        const reversed = batch.entries.filter((entry) => reversedIds.has(entry.id)).length;
+        const label = reversed === 0 ? "Registrada" : reversed === batch.entries.length ? "Estornada" : "Estornada em parte";
+        return <StatusPill sm label={label} bg={reversed === 0 ? "color-mix(in srgb, var(--color-status-success) 12%, transparent)" : "var(--surface-panel-muted)"} fg={reversed === 0 ? "var(--color-status-success)" : "var(--text-secondary)"} />;
+      },
+    },
+  ];
+  return (
+    <>
+      <div className="baixa-agrupada__lista">
+        <DenseTable
+          columns={columns}
+          rows={batches}
+          keyForRow={(batch) => batch.id}
+          sort={null}
+          onSort={() => undefined}
+          onRowClick={(batch) => setOpenId((current) => (current === batch.id ? null : batch.id))}
+          expandedKey={openId}
+          renderDetail={(batch) => (
+            <BaixaAgrupadaLancamentos
+              {...shared}
+              entries={batch.entries}
+              reversedIds={reversedIds}
+              onReversed={(entryId) => {
+                setReversedHere((current) => new Set([...current, entryId]));
+                onChanged();
+              }}
+            />
+          )}
+        />
+      </div>
+      <p className="baixa-agrupada__nota">São as baixas encontradas nos 100 lançamentos mais recentes. Cheques ainda não compensados não entram aqui.</p>
+    </>
+  );
+}

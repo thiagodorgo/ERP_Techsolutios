@@ -181,6 +181,7 @@ export function FinanceiroViewC(model: FinanceiroViewModel) {
 
   const canStart = model.access.reconcile && !model.summaryLoading;
   const header = (
+    <>
     <PageHeader
       kicker="FINANCEIRO · ROTINA DO DIA"
       title="Conferência do caixa"
@@ -203,6 +204,8 @@ export function FinanceiroViewC(model: FinanceiroViewModel) {
         </>
       }
     />
+    {model.shortcuts}
+    </>
   );
 
   if (model.failed) {

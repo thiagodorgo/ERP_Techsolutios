@@ -3,6 +3,7 @@ import { useLocation, useNavigate } from "react-router-dom";
 
 import { Modal } from "../../../components/ui";
 import { useAutoRefresh } from "../../../hooks/useAutoRefresh";
+import { YARD_CASH_PATH, canAccessYardCash } from "../../../layouts/appSidebarNav";
 import { usePermissions } from "../../../providers/PermissionProvider";
 import { useScreenAppearance } from "../../appearance";
 import { ExpenseManagementModal } from "../expenses/ExpenseManagementModal";
@@ -22,6 +23,8 @@ import { useEntriesAggregate } from "../entries/useEntriesAggregate";
 import { formatMoneyInput, parseMoneyInput, reconcilePayloadFor, useFinanceActions } from "../entries/useFinanceActions";
 import { useFinancialEntries } from "../entries/useFinancialEntries";
 import { useReconciliationPolicy } from "../entries/useReconciliationPolicy";
+import { BaixaAgrupadaModal } from "../settlement-batch/BaixaAgrupadaModal";
+import { FinanceiroAtalhos, useFinanceCashBoard } from "../settlement-batch/FinanceiroAtalhos";
 import type { FinancialTitle } from "../titles/financial-titles.types";
 import { useFinancialTitles, useTitleClassificationOptions } from "../titles/useFinancialTitles";
 import { classificationKind, entriesFiltersFor, financeStateSearch, focusedTitleId, fourteenDayRange, pendingAgeRange, readFinanceState, sixMonthRange, useLastGood, type FinanceState, type PendingAgeKey } from "./financeiro.state";
@@ -56,7 +59,7 @@ function undoFailure(entryId: string, action: "reverse" | "delete", error: unkno
 export function FinanceiroPage() {
   const location = useLocation();
   const navigate = useNavigate();
-  const { can } = usePermissions();
+  const { can, permissions } = usePermissions();
   const { appearance } = useScreenAppearance("financeiro");
   const [expensesOpen, setExpensesOpen] = useState(false);
   const canOpenExpenses = can("expense_policy:read") || can("expense_report:read") || can("expense_report:read_own") || can("expense_report:create");
@@ -79,6 +82,8 @@ export function FinanceiroPage() {
     deleteEntry: can("financial_entries:update"),
     updateTitle: can("financial_titles:update"),
     deleteTitle: can("financial_titles:delete"),
+    // B-J4 (F4): a rota da baixa agrupada exige esta chave; a leitura de títulos é o que dá o que marcar.
+    settlementBatch: can("financial_entries:create") && can("financial_titles:read"),
   };
 
   const summary = useFinancialSummary();
@@ -192,8 +197,12 @@ export function FinanceiroPage() {
   const [entryMessage, setEntryMessage] = useState<FinanceiroEntryMessage | null>(null);
   const [editTitle, setEditTitle] = useState<FinancialTitle | null>(null);
 
+  const [batchOpen, setBatchOpen] = useState(false);
+  const cashBoard = useFinanceCashBoard(accounts.context, canAccessYardCash(permissions));
+
   const refreshSummary = summary.refresh;
   const refreshAccounts = accounts.refresh;
+  const refreshCash = cashBoard.refresh;
   const refreshReceivables = receivables.refresh;
   const refreshPayables = payables.refresh;
   const refreshEntries = entries.refresh;
@@ -217,9 +226,10 @@ export function FinanceiroPage() {
         refreshEntries(background),
         refreshAggregates(background),
         refreshPolicy(),
+        refreshCash(),
       ]);
     },
-    [refreshSummary, refreshAccounts, refreshReceivables, refreshPayables, refreshEntries, refreshAggregates, refreshPolicy],
+    [refreshSummary, refreshAccounts, refreshReceivables, refreshPayables, refreshEntries, refreshAggregates, refreshPolicy, refreshCash],
   );
   useAutoRefresh(refreshAll, { enabled: access.readEntries });
 
@@ -371,7 +381,9 @@ export function FinanceiroPage() {
       />
     ) : null;
 
+  const openCash = (yardId?: string) => navigate(yardId ? `${YARD_CASH_PATH}?patio=${encodeURIComponent(yardId)}` : YARD_CASH_PATH);
   const model: FinanceiroViewModel = {
+    shortcuts: <FinanceiroAtalhos board={cashBoard} onCash={openCash} onBatch={access.settlementBatch ? () => setBatchOpen(true) : undefined} />,
     classificationChips,
     classificationNotice,
     titleFilterActive,
@@ -434,6 +446,22 @@ export function FinanceiroPage() {
   return (
     <>
       {appearance === "B" ? <FinanceiroViewB {...model} /> : appearance === "C" ? <FinanceiroViewC {...model} /> : <FinanceiroViewA {...model} />}
+
+      {batchOpen && access.settlementBatch ? (
+        <BaixaAgrupadaModal
+          key={accounts.context.tenantId}
+          context={accounts.context}
+          accounts={accounts.items}
+          history={historyCategories}
+          lists={{ receivable: receivables, payable: payables }}
+          listsFiltered={titleFilterActive}
+          cashBoard={cashBoard}
+          onCash={openCash}
+          reverseEntry={access.reverse ? actions.reverseEntry : undefined}
+          onChanged={() => void refreshAll(true)}
+          onClose={() => setBatchOpen(false)}
+        />
+      ) : null}
 
       {expensesOpen && canOpenExpenses ? (
         <ExpenseManagementModal key={accounts.context.tenantId} context={accounts.context} onClose={() => setExpensesOpen(false)} />

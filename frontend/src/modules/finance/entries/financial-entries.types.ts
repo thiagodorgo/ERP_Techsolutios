@@ -13,6 +13,9 @@ export type FinancialEntry = {
   readonly id: string;
   readonly accountId: string;
   readonly titleId: string | null;
+  /** B-J4 — pátio do lançamento e a baixa agrupada que o criou; opcionais para quem monta lançamento à mão. */
+  readonly yardId?: string | null;
+  readonly settlementBatchId?: string | null;
   readonly direction: FinancialEntryDirection;
   readonly amount: number;
   readonly currency: string;
