@@ -173,6 +173,75 @@ test("T-cons-03 8 falhas esgotam: FAILED e nenhuma nova chamada depois", async (
   assert.equal(provider.createCalls.length, 8);
 });
 
+test("T-429 respeita Retry-After e repete a cobrança com a mesma referência e chave", async () => {
+  const repo = new InMemoryPatioChargeRepository();
+  const provider = new RecordingProvider();
+  provider.rateLimited = true;
+  const ctx = context();
+  const t0 = Date.parse("2026-12-26T12:00:00Z");
+  const row = repo.add(ctx, new Date(t0));
+  const dispatchAt = (elapsedMs: number) =>
+    runPatioChargeDispatch({ repo, ports: { stripe: provider }, now: () => new Date(t0 + elapsedMs) });
+
+  const first = await dispatchAt(0);
+  assert.equal(first.outcomes.rate_limited, 1);
+  assert.equal(repo.get(row.id)?.status, "PENDING");
+  assert.equal(repo.get(row.id)?.attempts, 1);
+  assert.equal(provider.ensureCalls.length, 1);
+  assert.equal(provider.createCalls.length, 1);
+
+  const early = await dispatchAt(119_999);
+  assert.equal(early.processed, 0, "t=119999: a cobrança ainda não está elegível");
+  assert.equal(repo.get(row.id)?.status, "PENDING");
+  assert.equal(repo.get(row.id)?.attempts, 1);
+  assert.equal(provider.ensureCalls.length, 1);
+  assert.equal(provider.createCalls.length, 1);
+
+  provider.rateLimited = false;
+  const retry = await dispatchAt(120_000);
+  assert.equal(retry.outcomes.sent, 1);
+  assert.equal(repo.get(row.id)?.status, "DONE");
+  assert.equal(repo.get(row.id)?.attempts, 2);
+  assert.equal(provider.ensureCalls.length, 2);
+  assert.deepEqual(
+    provider.createCalls.map(({ externalReference, idempotencyKey }) => [externalReference, idempotencyKey]),
+    [[ctx.externalReference, ctx.externalReference], [ctx.externalReference, ctx.externalReference]],
+  );
+});
+
+test("T-429 marca FAILED na oitava ocorrência e não faz uma nona chamada", async () => {
+  const repo = new InMemoryPatioChargeRepository();
+  const provider = new RecordingProvider();
+  provider.rateLimited = true;
+  const t0 = Date.parse("2026-12-26T12:00:00Z");
+  const row = repo.add(context(), new Date(t0));
+  const dispatchAt = (elapsedMs: number) =>
+    runPatioChargeDispatch({ repo, ports: { stripe: provider }, now: () => new Date(t0 + elapsedMs) });
+
+  for (let attempt = 1; attempt <= 7; attempt += 1) {
+    const result = await dispatchAt((attempt - 1) * 120_000);
+    assert.equal(result.outcomes.rate_limited, 1, `tentativa ${attempt} reagendada`);
+    assert.equal(repo.get(row.id)?.status, "PENDING");
+    assert.equal(repo.get(row.id)?.attempts, attempt);
+    assert.equal(provider.createCalls.length, attempt);
+  }
+
+  const last = await dispatchAt(7 * 120_000);
+  assert.equal(last.outcomes.failed, 1);
+  assert.equal(repo.get(row.id)?.status, "FAILED");
+  assert.equal(repo.get(row.id)?.lastErrorCode, "provider_rate_limited");
+  assert.equal(repo.get(row.id)?.attempts, 8);
+  assert.equal(provider.ensureCalls.length, 8);
+  assert.equal(provider.createCalls.length, 8);
+
+  const idle = await dispatchAt(24 * 60 * 60 * 1_000);
+  assert.equal(idle.processed, 0);
+  assert.equal(repo.get(row.id)?.status, "FAILED");
+  assert.equal(repo.get(row.id)?.attempts, 8);
+  assert.equal(provider.ensureCalls.length, 8);
+  assert.equal(provider.createCalls.length, 8);
+});
+
 test("T-cons-04 a POSSE impede dupla cobrança; a expiração permite recuperar o crash", async () => {
   const repo = new InMemoryPatioChargeRepository();
   const provider = new RecordingProvider();
