@@ -23,7 +23,6 @@ import {
   type PriceTableRepository,
 } from "./price-table.repository.js";
 import type {
-  CreatePriceTableInput,
   PriceTable,
   PriceTableActorContext,
   ListPriceTableInput,
@@ -32,11 +31,11 @@ import type {
 } from "./price-table.types.js";
 import { PRICE_TABLE_STATUS_TRANSITIONS, PriceTableError } from "./price-table.types.js";
 import {
+  parsePriceTableCreation,
   parseCurrency,
   parseLimit,
   parseName,
   parseOffset,
-  parseOptionalCreationDate,
   parseOptionalDate,
   parseOptionalDescription,
   parseOptionalScope,
@@ -46,8 +45,6 @@ import {
   parseOptionalVersion,
   parseRequiredUuid,
   readOptionalBoolean,
-  requireCreationScope,
-  requireCreationValidFrom,
 } from "./price-table.validators.js";
 import { buildTariffOverlapChecker, type TariffOverlapChecker } from "./price-table-resolution.js";
 import { getMemoryTariffRepositoryForTests } from "../tariffs/tariff.service.js";
@@ -103,25 +100,7 @@ export class PriceTableService {
     const branchId = parseOptionalBranchId(body);
     const writable = canWriteBranchResource(scope, branchId ?? null); // segrecorte:F02:create predicate
     if (!writable) throw branchWriteForbidden();
-    const validFrom = body.valid_from ?? body.validFrom;
-    const validTo = body.valid_to ?? body.validTo;
-    const input: CreatePriceTableInput = {
-      tenantId: actor.tenantId,
-      name: parseName(body.name),
-      description: parseOptionalDescription(body.description),
-      currency: parseCurrency(body.currency),
-      version: parseOptionalVersion(body.version) ?? 1,
-      validFrom: options?.requireCreationCriteria ? requireCreationValidFrom(validFrom) : parseOptionalDate(validFrom, "validFrom"),
-      validTo: options?.requireCreationCriteria ? parseOptionalCreationDate(validTo, "validTo") : parseOptionalDate(validTo, "validTo"),
-      scope: options?.requireCreationCriteria ? requireCreationScope(body.scope) : parseOptionalScope(body.scope),
-      vehicleCategory: parseOptionalVehicleCategory(body.vehicle_category ?? body.vehicleCategory),
-      branchId,
-      // Nova tabela sempre nasce em rascunho (RN-CAD-008); publica-se depois via PATCH status.
-      status: "draft",
-      isActive: readOptionalBoolean(body.is_active ?? body.isActive) ?? true,
-      createdBy: actor.userId,
-      updatedBy: actor.userId,
-    };
+    const input = parsePriceTableCreation(actor, body, branchId, options);
     if (this.repository instanceof InMemoryPriceTableRepository) return this.repository.create(input);
     const created = await this.repository.createInBranchScope?.(actor, input);
     if (!created) throw scopeReaderUnavailable();

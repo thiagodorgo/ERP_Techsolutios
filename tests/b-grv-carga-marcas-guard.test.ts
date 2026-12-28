@@ -18,7 +18,7 @@ import { planLegacyGeography } from "../src/modules/legacy-import/importers/geog
 import { archiveLegacyM06 } from "../src/modules/legacy-import/importers/m06.import.js";
 import { archiveLegacyM04 } from "../src/modules/legacy-import/importers/m04.import.js";
 import { archiveLegacyM05, type M05ArchiveTarget } from "../src/modules/legacy-import/importers/m05.import.js";
-import { composeM03Archive, composeM03CatalogWork, type M03ArchiveSource } from "../src/modules/legacy-import/importers/m03.import.js";
+import { composeM03Archive, composeM03CatalogWork, composeM03TariffWork, type M03ArchiveSource } from "../src/modules/legacy-import/importers/m03.import.js";
 import { M03_ARCHIVE_FINANCIAL_SOURCES } from "../src/modules/legacy-import/importers/m03.js";
 import { LEGACY_M05_TABLES } from "../src/modules/legacy-import/importers/m05.js";
 import {
@@ -119,6 +119,24 @@ const PROOFS: Readonly<Record<string, (mark: string | null) => boolean | Promise
     }, new Map(), new Map(), {});
     assert.equal(archive.length, 1);
     return composeM03CatalogWork(archive).length === 1;
+  },
+  "itens_planilha_setor.its_apagado@m03": (mark) => {
+    const inventory = readFileSync("docs/migracao-legado/inventario-esquema-m03.csv", "utf8").trim().split(/\r?\n/).slice(1)
+      .map((line) => {
+        const [table, column, description, usage] = line.split(";");
+        return { itemId: table + "." + column, description, usage };
+      });
+    const row = Object.fromEntries(inventory.filter(({ itemId }) => itemId.startsWith("itens_planilha_setor."))
+      .map(({ itemId }) => [itemId.split(".")[1]!, null]));
+    const archive = composeM03Archive("synthetic", {
+      inventory,
+      manifest: Object.fromEntries(M03_ARCHIVE_FINANCIAL_SOURCES.map((table) => [
+        table, Number(table === "itens_planilha_setor"),
+      ])) as M03ArchiveSource["manifest"],
+      rows: { itens_planilha_setor: [{ ...row, its_id: "7", its_apagado: mark }] },
+    }, new Map(), new Map(), {});
+    assert.equal(archive.length, 1);
+    return composeM03TariffWork(archive, [], {}).rows.length === 1;
   },
   "leilao_nome.le_apagado@m06": (mark) => auctionEvent(mark),
   "motoristas.mt_apagado@m08": m08("motoristas", "mt_apagado"),
