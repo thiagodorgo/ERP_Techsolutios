@@ -9,7 +9,6 @@ import {
   GripVertical,
   Lock,
   Plus,
-  RefreshCcw,
   RotateCcw,
   Save,
   Send,
@@ -20,6 +19,8 @@ import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from "react";
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 
+import { PageHeader, StaleDataBanner, StatePanel, StatePanelAction } from "../../../components/patterns";
+import { Skeleton } from "../../../components/ui";
 import { ApiError } from "../../../services/api/client";
 import { useScreenAppearance } from "../../appearance/useScreenAppearance";
 import { useAuth } from "../../../providers/AuthProvider";
@@ -292,6 +293,7 @@ export function ChecklistEditorPage({
   const [saving, setSaving] = useState(false);
   const visibility = editorActionVisibility({ canUpdate, canReadRuns, busy: saving });
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [loadStatus, setLoadStatus] = useState<number | undefined>(undefined);
 
   useEffect(() => {
     // Junta PR-02b (MÉDIA): ao TROCAR de organização, zera o que está na tela antes do fetch —
@@ -379,6 +381,7 @@ export function ChecklistEditorPage({
 
     setLoading(true);
     setLoadError(null);
+    setLoadStatus(undefined);
 
     try {
       const [nextChecklist, nextCatalog] = await Promise.all([
@@ -397,6 +400,18 @@ export function ChecklistEditorPage({
       // Junta PR-02b (MÉDIA): 404/403 apareciam como "Verifique sua internet" — a tela mentia a
       // causa e oferecia "Tentar novamente" para algo que nunca ia funcionar.
       setLoadError(resolveEditorLoadError(error));
+      const status = error instanceof ApiError ? error.status : undefined;
+      setLoadStatus(status);
+      // O servidor recusou a leitura: modelo, rascunho e janelas saem da tela. Queda de rede ou erro 5xx não
+      // mexem no que já está aberto — o rascunho fica, com o aviso de desatualizado.
+      if (status === 401 || status === 403) {
+        setChecklist(null);
+        setDraft(null);
+        setDirty(false);
+        setConflict(null);
+        setConfirmExit(false);
+        setPreviewOpen(false);
+      }
     } finally {
       setLoading(false);
     }
@@ -733,29 +748,29 @@ export function ChecklistEditorPage({
   if (showSkeleton) return <ChecklistEditorSkeleton />;
 
   if (showErrorCard || !checklist || !draft) {
+    const forbidden = loadStatus === 401 || loadStatus === 403;
+    const missing = !forbidden && (loadStatus === 404 || loadError === null);
+    const back = <StatePanelAction variant="secondary" label="Voltar para a lista de modelos" onClick={() => leaveEditor(null)} />;
     return (
-      <div className="ckb-page">
-        <div className="ckb-error-wrap">
-          <div className="ckb-error" role="alert">
-            <div className="ckb-error-tile" aria-hidden="true">
-              <AlertTriangle size={26} />
-            </div>
-            <div className="ckb-error-title">Não foi possível abrir o modelo</div>
-            <div className="ckb-error-detail">
-              {loadError ?? "O modelo não está mais disponível nesta organização."}
-            </div>
-            <div className="ckb-ed-error-actions">
-              <button type="button" className="ckb-btn-primary ckb-btn-primary--retry" onClick={() => void loadEditor()}>
-                <RefreshCcw size={15} aria-hidden="true" />
-                Tentar novamente
-              </button>
-              <button type="button" className="ckb-ed-btn" onClick={() => leaveEditor(null)}>
-                <ChevronLeft size={15} aria-hidden="true" />
-                Voltar para a lista de modelos
-              </button>
-            </div>
-          </div>
-        </div>
+      <div className="page-stack ckb-page">
+        <PageHeader kicker="Modelo de checklist" title="Editor de modelo" />
+        {forbidden ? (
+          <StatePanel tone="forbidden" title="Acesso não permitido" detail={loadError} actions={back} />
+        ) : missing ? (
+          <StatePanel tone="empty" title="Modelo indisponível" detail={loadError ?? "O modelo não está mais disponível nesta organização."} actions={back} />
+        ) : (
+          <StatePanel
+            tone="error"
+            title="Não foi possível abrir o modelo"
+            detail={loadError}
+            actions={
+              <>
+                <StatePanelAction label="Tentar de novo" onClick={() => void loadEditor()} />
+                {back}
+              </>
+            }
+          />
+        )}
       </div>
     );
   }
@@ -824,19 +839,10 @@ export function ChecklistEditorPage({
 
   return (
     <div className="ckb-ed" data-aparencia={appearance}>
-      <header className="ckb-ed-head">
-        <div className="ckb-ed-head-row">
-          <button
-            type="button"
-            className="ckb-ed-back"
-            aria-label="Voltar para a lista de modelos"
-            title="Voltar para a lista de modelos"
-            onClick={handleBack}
-          >
-            <ChevronLeft size={17} aria-hidden="true" />
-          </button>
-
-          <div className="ckb-ed-ident">
+      <div className="ckb-ed-head">
+        <PageHeader
+          kicker="Modelo de checklist"
+          title={
             <input
               className="ckb-ed-name"
               value={draft.name}
@@ -844,6 +850,9 @@ export function ChecklistEditorPage({
               readOnly={!canUpdate || visibility.editingFrozen}
               onChange={(event) => applyDraft({ ...draft, name: event.target.value })}
             />
+          }
+          subtitle={
+            <span className="ckb-ed-ident">
             {/* PR-02c: seletor LIGADO — o PATCH passou a aceitar `type` (validator + os dois
                 repositórios; P-CHK-PATCH-SEM-TYPE resolvida). A troca entra no rascunho e vai no
                 próximo Salvar, como qualquer outra edição. B-SAN3-22: com vistoria em andamento, travado. */}
@@ -888,9 +897,19 @@ export function ChecklistEditorPage({
                 Alterações não salvas
               </span>
             ) : null}
-          </div>
-
+            </span>
+          }
+          actions={
           <div className="ckb-ed-head-actions">
+          <button
+            type="button"
+            className="ckb-ed-back"
+            aria-label="Voltar para a lista de modelos"
+            title="Voltar para a lista de modelos"
+            onClick={handleBack}
+          >
+            <ChevronLeft size={17} aria-hidden="true" />
+          </button>
             {/* PR-02c — promessa da ata do PR-02a: tirar de circulação um modelo é capacidade REAL
                 do backend e o lugar definitivo dela é o editor. Mesmo gate e mesma chamada da
                 lista (`updateTenantChecklist({ status })`). B-SAN3-22: Inativar confirma antes; Reativar
@@ -957,7 +976,8 @@ export function ChecklistEditorPage({
               </button>
             ) : null}
           </div>
-        </div>
+          }
+        />
 
         <div className="ckb-ed-tabs-row">
           <div className="ckb-ed-tabs" role="tablist" aria-label="Seções do modelo">
@@ -987,7 +1007,9 @@ export function ChecklistEditorPage({
             </button>
           ) : null}
         </div>
-      </header>
+      </div>
+
+      {loadError ? <StaleDataBanner lastUpdatedAt={openedAt} onRetry={() => void loadEditor()} /> : null}
 
       {/* Bloqueio de publicação (protótipo): faixa âmbar logo abaixo do header, com a MESMA
           mensagem que o Publicar carrega no title e dispara no clique. */}
@@ -1673,20 +1695,11 @@ export function ConcurrentEditDialog({
   );
 }
 
-/** Skeleton do editor (§7) — mesma shimmer da lista, no esqueleto de 3 colunas. */
+/** Skeleton do editor (§7). */
 function ChecklistEditorSkeleton() {
   return (
-    <div className="ckb-ed" aria-hidden="true">
-      <div className="ckb-ed-skl-head">
-        <div className="ckb-skl" style={{ width: 34, height: 34 }} />
-        <div className="ckb-skl" style={{ width: 280, height: 26 }} />
-        <div className="ckb-skl" style={{ width: 120, height: 26 }} />
-      </div>
-      <div className="ckb-ed-grid">
-        <div className="ckb-skl" style={{ height: 360 }} />
-        <div className="ckb-skl" style={{ height: 360 }} />
-        <div className="ckb-skl" style={{ height: 360 }} />
-      </div>
+    <div className="ckb-ed" aria-busy="true">
+      <Skeleton lines={8} />
     </div>
   );
 }
