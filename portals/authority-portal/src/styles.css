@@ -12,7 +12,7 @@
   --brand: #fdc300;                /* ação (amarelo da marca) */
   --sobre-acao: #1a1a1a;           /* texto/ícone sobre o amarelo */
   --sobre-cabecalho: #ffffff;      /* texto/ícone no cabeçalho */
-  --foco: rgba(253, 195, 0, 0.5);  /* anel de foco (amarelo) */
+  --foco: #232626;                 /* anel de foco neutro: 3:1 ou mais sobre o fundo */
   --ok: #166534;                   /* sucesso */
   --ok-bg: #f0fdf4;                /* sucesso (fundo) */
   --danger: #b42318;               /* erro */
@@ -34,7 +34,7 @@
   --brand: #fdc300;
   --sobre-acao: #1a1a1a;
   --sobre-cabecalho: #ecece8;
-  --foco: rgba(253, 195, 0, 0.6);
+  --foco: #ecece8;
   --ok: #5bd66b;
   --ok-bg: #2b2e2e;
   --danger: #ff8a7a;
@@ -312,8 +312,9 @@ body {
   border-bottom: 3px solid transparent;
 }
 
+/* O amarelo fica na barra: como cor de texto sobre o branco não se lê. */
 .nav-tab-active {
-  color: var(--brand);
+  color: var(--ink);
   border-bottom-color: var(--brand);
 }
 
@@ -365,6 +366,12 @@ body {
 .chip-remove:focus-visible {
   outline: 3px solid var(--foco);
   outline-offset: 2px;
+}
+
+/* Abas roláveis e lista recortam o que passa da borda: aqui o anel vai para dentro. */
+.nav-tab:focus-visible,
+.row:focus-visible {
+  outline-offset: -3px;
 }
 
 .screen-title:focus {

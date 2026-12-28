@@ -103,8 +103,10 @@ const plural = (count: number, word: string) => `${count} ${word}${count === 1 ?
 export function presentationDueLabel(item: PresentationItem, now: Date): string {
   if (item.state === "PRESENTED") return `apresentado em ${formatInstantDate(item.presentedAt)}`;
   if (item.state === "VOIDED") return "anulada";
+  // Vencida ou não, quem diz é o servidor; o relógio daqui só conta os dias.
   const days = daysUntil(item.dueAt, now);
-  if (days < 0) return `vencida há ${plural(Math.abs(days), "dia")}`;
+  if (item.overdue && days >= 0) return "vencida";
+  if (days < 0) return item.overdue === false ? "vence hoje" : `vencida há ${plural(Math.abs(days), "dia")}`;
   if (days === 0) return "vence hoje";
   return `vence em ${plural(days, "dia")}`;
 }

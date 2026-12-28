@@ -94,7 +94,7 @@ test("T-05F-03 colunas, ordem e título do sistema antigo, na lista e no papel",
   await tela.unmount();
 });
 
-test("T-05F-04 estados: sem acesso, erro, vazio, desatualizado, e filtro novo que falha não deixa a lista antiga", async () => {
+test("T-05F-04 estados: sem acesso, erro, vazio, e filtro novo que falha não deixa a lista antiga", async () => {
   servidor((call) => call.path === "/reports/removals" ? recusa(403) : server(call));
   let tela = await montar(REL);
   assert.match(tela.text(), /Acesso não permitido/);
@@ -117,6 +117,26 @@ test("T-05F-04 estados: sem acesso, erro, vazio, desatualizado, e filtro novo qu
   status = 0;
   await tela.press(tela.button("Tentar novamente"), "Tentar novamente");
   assert.deepEqual(tela.rowKeys(), ["p3"]);
+  await tela.unmount();
+});
+
+test("T-05F-04 a próxima página que falha mantém a lista com a faixa de desatualizado, e a nova tentativa a traz", async () => {
+  let falha = false;
+  const muitas = Array.from({ length: 60 }, (_, i) => ({ ...ROWS[0]!, id: `m${i}` }));
+  servidor((call) => {
+    if (call.path !== "/reports/removals") return server(call);
+    const limit = Number(call.query.get("limit")), offset = Number(call.query.get("offset"));
+    if (falha && offset > 0) return recusa(500);
+    return { body: { data: { items: muitas.slice(offset, offset + limit), pagination: { limit, offset, total: 60 }, totalVehicles: 60 } } };
+  });
+  const tela = await montar(REL);
+  falha = true;
+  await tela.press(tela.button("Próxima"), "Próxima");
+  assert.equal(tela.rows().length, 50);
+  assert.match(tela.text(), /desatualizad/i);
+  falha = false;
+  await tela.press(tela.button(/Atualizar|Tentar/), "tentar de novo");
+  assert.equal(tela.rows().length, 10);
   await tela.unmount();
 });
 

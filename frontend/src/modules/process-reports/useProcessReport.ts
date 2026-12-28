@@ -53,10 +53,12 @@ export function useRemovalsByAuthority(filters: Omit<RemovalFilters, "limit" | "
 
 // Dados desatualizados (§7) = há uma lista na tela e a última atualização falhou. Resposta descartada por uma busca mais
 // nova NÃO é desatualização (a mais nova vai chegar), e erro ou acesso não permitido nunca vêm com a faixa (achado S2).
-// Se os filtros mudaram e a busca nova falhou, a lista antiga é de OUTROS filtros: sai da tela e fica o erro.
-function useReport<T extends { readonly items: readonly unknown[] }>(load: () => Promise<T>, dependency: unknown) {
+// Se os filtros mudaram e a busca nova falhou, a lista antiga é de OUTROS filtros: sai da tela e fica o erro. Só a troca
+// de página mantém a lista, com a faixa.
+function useReport<T extends { readonly items: readonly unknown[] }>(load: () => Promise<T>, dependency: ProcessMovementFilters | RemovalFilters) {
+  const slice = JSON.stringify({ ...dependency, offset: 0 });
   const sequence = useRef(0);
-  const loadedFor = useRef<unknown>(null);
+  const loadedFor = useRef<string | null>(null);
   const [data, setData] = useState<T | null>(null);
   const [status, setStatus] = useState<ProcessReportStatus>("loading");
   const [stale, setStale] = useState(false);
@@ -66,14 +68,14 @@ function useReport<T extends { readonly items: readonly unknown[] }>(load: () =>
     try {
       const next = await load();
       if (current !== sequence.current) return;
-      loadedFor.current = dependency;
+      loadedFor.current = slice;
       setData(next);
       setStatus(next.items.length === 0 ? "empty" : "ready");
       setStale(false);
     } catch (cause) {
       if (current !== sequence.current) return;
       const forbidden = cause instanceof ApiError && cause.status === 403;
-      if (!forbidden && loadedFor.current === dependency) { setStale(true); return; }
+      if (!forbidden && loadedFor.current === slice) { setStale(true); return; }
       loadedFor.current = null;
       setData(null);
       setStatus(forbidden ? "forbidden" : "error");

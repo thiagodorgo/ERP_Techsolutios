@@ -129,7 +129,7 @@ function ScopeFields({ scopes, scope, onScope }: { readonly scopes: ReportScopes
 }
 
 function removalColumns(): DenseColumn<ProcessReportRow>[] {
-  const widths: Record<string, string> = { plate: "92px", brand: "9%", model: "11%", drv: "9%", owner: "12%", driver: "13%", uop: "8%", yard: "11%", entry: "88px", exit: "88px" };
+  const widths: Record<string, string> = { plate: "92px", brand: "9%", model: "11%", drv: "9%", owner: "11%", driver: "15%", uop: "8%", yard: "10%", entry: "88px", exit: "88px" };
   return [["plate", "Placa"], ["brand", "Marca"], ["model", "Modelo"], ["drv", "DRV"], ["owner", "Proprietário"], ["driver", "Condutor/Responsável"], ["uop", "UOP"], ["yard", "Pátio"], ["entry", "Entrada"], ["exit", "Saída"]].map(([key, header]) => ({ key, header, width: widths[key], render: (row) => <span title={String(valueFor(row, key) ?? "—")}>{valueFor(row, key) ?? "—"}</span> }));
 }
 function valueFor(row: ProcessReportRow, key: string) { return key === "owner" ? row.ownerName : key === "driver" ? row.driverName : key === "uop" ? row.uopName : key === "yard" ? row.yardName : key === "entry" ? formatDate(row.enteredAt) : key === "exit" ? formatDate(row.exitedAt) : row[key as keyof ProcessReportRow] as string | number | null | undefined; }

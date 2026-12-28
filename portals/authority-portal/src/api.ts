@@ -313,6 +313,7 @@ export type PageRequest = { readonly limit: number; readonly offset: number };
 export type ReadOutcome<T> =
   | { readonly kind: "ok"; readonly value: T }
   | { readonly kind: "session_expired" }
+  | { readonly kind: "notice_required" }
   | { readonly kind: "rate_limited" }
   | { readonly kind: "error" };
 
@@ -432,6 +433,11 @@ async function readPortal<T>(session: string, endpoint: string, query: PageReque
     }
     if (response.status === 401) return { kind: "session_expired" };
     if (response.status === 429) return { kind: "rate_limited" };
+    if (response.status === 403) {
+      // O aviso de localização mudou com a sessão aberta: a tela volta ao aviso. Qualquer outra recusa é erro genérico.
+      const body: unknown = await response.json();
+      if (isObject(body) && isObject(body.error) && body.error.code === "LOCATION_NOTICE_REQUIRED") return { kind: "notice_required" };
+    }
     return { kind: "error" };
   } catch {
     return { kind: "error" };

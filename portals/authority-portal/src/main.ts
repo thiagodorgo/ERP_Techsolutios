@@ -1143,6 +1143,10 @@ function loadRead<T>(
       expireSession();
       return;
     }
+    if (outcome.kind === "notice_required") {
+      evaluateLocationGate();
+      return;
+    }
     if (outcome.kind === "rate_limited") {
       renderReadMessage(active, "Muitas consultas", "Muitas consultas em pouco tempo. Aguarde alguns minutos e tente novamente.", retry);
       return;
