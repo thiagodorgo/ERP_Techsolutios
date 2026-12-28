@@ -68,6 +68,15 @@ export async function listLegacyArchiveRecords(
   }
 }
 
+// B-LEG-M02-15 15c-b — contadores declarado × achado do registro (vistorias antigas), pelo detalhe do acervo. A falha sobe
+// para quem mostra: recusa e erro não viram "sem contagem".
+export async function getLegacyArchiveMediaCounters(context: LegacyArchiveApiContext, record: LegacyArchiveRecord): Promise<unknown[]> {
+  if (isMockMode()) return [];
+  const query = new URLSearchParams({ screen: "yard", source_table: record.sourceTable, include_media_counters: "true" });
+  const payload = await apiRequest<{ data?: { media_counters?: unknown[] } }>(`/legacy-archive/records/${encodeURIComponent(record.id)}?${query.toString()}`, context);
+  return payload.data?.media_counters ?? [];
+}
+
 // B-LEG-M11-08b — os números do recorte (indicadores, abas, gráficos, blocos de destino). Modo mock → vazio honesto.
 export async function getLegacyArchiveSummary(context: LegacyArchiveApiContext, screen: LegacyArchiveScreen): Promise<LegacyArchiveSummaryData> {
   if (isMockMode()) return emptyLegacyArchiveSummaryData("mock");

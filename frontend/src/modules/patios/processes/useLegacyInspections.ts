@@ -15,8 +15,8 @@ export type LegacyInspectionsState =
 // As três chaves que a rota exige. Sem elas a seção não existe para o perfil e nada é pedido.
 const REQUIRED = ["impound:read", "legacy_archive:read", "legacy_archive:read_yard"] as const;
 
-export function useLegacyInspections(processId: string, context: ProcessesApiContext) {
-  const allowed = REQUIRED.every((permission) => context.permissions?.includes(permission));
+export function useLegacyInspections(processId: string, context: ProcessesApiContext, enabled = true) {
+  const allowed = enabled && REQUIRED.every((permission) => context.permissions?.includes(permission));
   const [attempt, setAttempt] = useState(0);
   const [result, setResult] = useState<{ processId: string; context: ProcessesApiContext; state: LegacyInspectionsState } | null>(null);
 

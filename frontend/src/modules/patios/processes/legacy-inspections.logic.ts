@@ -7,6 +7,8 @@ export type LegacyInspectionAnswer = { readonly label: string; readonly value: s
 
 export type LegacyInspection = {
   readonly id: string;
+  /** A execução de checklist que guarda esta vistoria: é prova do sistema antigo e não reabre. */
+  readonly runId: string | null;
   /** Instante de conclusão; `null` quando o sistema antigo não informou. */
   readonly completedAt: string | null;
   readonly dateLabel: string;
@@ -38,6 +40,7 @@ export function adaptLegacyInspections(response: unknown): LegacyInspection[] {
     });
     return [{
       id: row.id,
+      runId: typeof row.run_id === "string" ? row.run_id : null,
       completedAt: instant,
       dateLabel: instant ? new Date(instant).toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" }) : "Sem data",
       typeLabel: (typeof row.vehicle_kind === "string" ? TYPE_LABELS[row.vehicle_kind] : undefined) ?? "Outro veículo",
