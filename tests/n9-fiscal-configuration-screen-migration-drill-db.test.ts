@@ -5,6 +5,7 @@ import test from "node:test";
 import { createPrismaClient } from "../src/database/pg-connection.js";
 import { ROLE_PERMISSIONS, listRoleDefinitions } from "../src/modules/core-saas/permissions/catalog.js";
 import { createEphemeralRole } from "./helpers/auth-identity-fixture.js";
+import { withPlatformAdminFixtureLock } from "./helpers/shared-global-roles.js";
 
 const MIGRATION_NAME = "20270106120000_grant_fiscal_configuration_screen";
 const MIGRATION_URL = new URL(`../prisma/migrations/${MIGRATION_NAME}/migration.sql`, import.meta.url);
@@ -54,54 +55,57 @@ if (process.env.RBAC_DB_PARITY === "1") test("T-P4-a: banco concede a chave da c
   const ephemeral = await createEphemeralRole(admin, url);
   const db = ephemeral.client;
   try {
-    const posture = await db.$queryRawUnsafe<Array<{ rolsuper: boolean; rolbypassrls: boolean }>>(
-      "SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user",
-    );
-    assert.deepEqual(posture, [{ rolsuper: false, rolbypassrls: false }]);
+    // A reaplicação mede o catálogo provisionado em uma janela sem a fixture global de P3.
+    await withPlatformAdminFixtureLock(admin, async () => {
+      const posture = await db.$queryRawUnsafe<Array<{ rolsuper: boolean; rolbypassrls: boolean }>>(
+        "SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user",
+      );
+      assert.deepEqual(posture, [{ rolsuper: false, rolbypassrls: false }]);
 
-    const permission = await db.$queryRawUnsafe<Array<{ key: string }>>(
-      "SELECT key FROM permissions WHERE key = $1", SCREEN_KEY,
-    );
-    assert.deepEqual(permission, [{ key: SCREEN_KEY }]);
+      const permission = await db.$queryRawUnsafe<Array<{ key: string }>>(
+        "SELECT key FROM permissions WHERE key = $1", SCREEN_KEY,
+      );
+      assert.deepEqual(permission, [{ key: SCREEN_KEY }]);
 
-    // Só papéis GLOBAIS: outras suítes criam organizações com papéis próprios no banco compartilhado.
-    const rows = await db.$queryRawUnsafe<Array<{ role: string }>>(
-      `SELECT DISTINCT r.key AS role FROM role_permissions rp
-       JOIN roles r ON r.id = rp.role_id JOIN permissions p ON p.id = rp.permission_id
-       WHERE p.key = $1 AND r.tenant_id IS NULL ORDER BY 1`, SCREEN_KEY,
-    );
-    assert.deepEqual(rows.map((row) => row.role), EXPECTED_GRANTEES_DB);
-    const count = await db.$queryRawUnsafe<Array<{ total: number }>>(
-      `SELECT COUNT(*)::int AS total FROM role_permissions rp
-       JOIN roles r ON r.id = rp.role_id JOIN permissions p ON p.id = rp.permission_id
-       WHERE p.key = $1 AND r.tenant_id IS NULL`, SCREEN_KEY,
-    );
-    assert.equal(count[0]?.total, 10, "concessões de screen:tenant.fiscalConfiguration duplicadas");
+      // Só papéis GLOBAIS: outras suítes criam organizações com papéis próprios no banco compartilhado.
+      const rows = await db.$queryRawUnsafe<Array<{ role: string }>>(
+        `SELECT DISTINCT r.key AS role FROM role_permissions rp
+         JOIN roles r ON r.id = rp.role_id JOIN permissions p ON p.id = rp.permission_id
+         WHERE p.key = $1 AND r.tenant_id IS NULL ORDER BY 1`, SCREEN_KEY,
+      );
+      assert.deepEqual(rows.map((row) => row.role), EXPECTED_GRANTEES_DB);
+      const count = await db.$queryRawUnsafe<Array<{ total: number }>>(
+        `SELECT COUNT(*)::int AS total FROM role_permissions rp
+         JOIN roles r ON r.id = rp.role_id JOIN permissions p ON p.id = rp.permission_id
+         WHERE p.key = $1 AND r.tenant_id IS NULL`, SCREEN_KEY,
+      );
+      assert.equal(count[0]?.total, 10, "concessões de screen:tenant.fiscalConfiguration duplicadas");
 
-    const globalRoles = await db.$queryRawUnsafe<Array<{ key: string }>>(
-      "SELECT key FROM roles WHERE tenant_id IS NULL ORDER BY 1",
-    );
-    const allGlobal = globalRoles.map((row) => row.key);
-    for (const role of EXPECTED_GRANTEES_DB) assert.ok(allGlobal.includes(role), `${role} sem linha global`);
-    const nonGrantees = allGlobal.filter((role) => !rows.some((row) => row.role === role));
-    assert.deepEqual(nonGrantees, allGlobal.filter((role) => !EXPECTED_GRANTEES_DB.includes(role)));
-    assert.ok(nonGrantees.length > 0);
+      const globalRoles = await db.$queryRawUnsafe<Array<{ key: string }>>(
+        "SELECT key FROM roles WHERE tenant_id IS NULL ORDER BY 1",
+      );
+      const allGlobal = globalRoles.map((row) => row.key);
+      for (const role of EXPECTED_GRANTEES_DB) assert.ok(allGlobal.includes(role), `${role} sem linha global`);
+      const nonGrantees = allGlobal.filter((role) => !rows.some((row) => row.role === role));
+      assert.deepEqual(nonGrantees, allGlobal.filter((role) => !EXPECTED_GRANTEES_DB.includes(role)));
+      assert.ok(nonGrantees.length > 0);
 
-    const before = { roles: rows.map((row) => row.role), total: count[0]?.total };
-    const statements = await migrationStatements();
-    assert.equal(statements.length, 2);
-    await db.$transaction(statements.map((statement) => db.$executeRawUnsafe(statement)));
-    const afterRows = await db.$queryRawUnsafe<Array<{ role: string }>>(
-      `SELECT DISTINCT r.key AS role FROM role_permissions rp
-       JOIN roles r ON r.id = rp.role_id JOIN permissions p ON p.id = rp.permission_id
-       WHERE p.key = $1 AND r.tenant_id IS NULL ORDER BY 1`, SCREEN_KEY,
-    );
-    const afterCount = await db.$queryRawUnsafe<Array<{ total: number }>>(
-      `SELECT COUNT(*)::int AS total FROM role_permissions rp
-       JOIN roles r ON r.id = rp.role_id JOIN permissions p ON p.id = rp.permission_id
-       WHERE p.key = $1 AND r.tenant_id IS NULL`, SCREEN_KEY,
-    );
-    assert.deepEqual({ roles: afterRows.map((row) => row.role), total: afterCount[0]?.total }, before);
+      const before = { roles: rows.map((row) => row.role), total: count[0]?.total };
+      const statements = await migrationStatements();
+      assert.equal(statements.length, 2);
+      await db.$transaction(statements.map((statement) => db.$executeRawUnsafe(statement)));
+      const afterRows = await db.$queryRawUnsafe<Array<{ role: string }>>(
+        `SELECT DISTINCT r.key AS role FROM role_permissions rp
+         JOIN roles r ON r.id = rp.role_id JOIN permissions p ON p.id = rp.permission_id
+         WHERE p.key = $1 AND r.tenant_id IS NULL ORDER BY 1`, SCREEN_KEY,
+      );
+      const afterCount = await db.$queryRawUnsafe<Array<{ total: number }>>(
+        `SELECT COUNT(*)::int AS total FROM role_permissions rp
+         JOIN roles r ON r.id = rp.role_id JOIN permissions p ON p.id = rp.permission_id
+         WHERE p.key = $1 AND r.tenant_id IS NULL`, SCREEN_KEY,
+      );
+      assert.deepEqual({ roles: afterRows.map((row) => row.role), total: afterCount[0]?.total }, before);
+    });
   } finally {
     await ephemeral.drop();
     await admin.$disconnect();
