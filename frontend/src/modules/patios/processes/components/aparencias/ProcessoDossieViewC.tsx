@@ -27,7 +27,7 @@ type SectionId = "restricoes" | "perfil" | "ident" | "custodia" | "vistoria" | "
 
 export function ProcessoDossieViewC(props: ProcessoDossieViewProps) {
   const { process, header, banners, sections, inspection, release, releaseFailed, documentsCount, initialSection, now, restrictionsAction } = props;
-  const [open, setOpen] = useState<SectionId | null>(() => (initialSection === "vistoria" ? "vistoria" : "restricoes"));
+  const [open, setOpen] = useState<SectionId | null>(() => (initialSection === "vistoria" || initialSection === "custodia" ? initialSection : "restricoes"));
   const active = activeRestrictions(process, now);
   const days = daysInYard(process, now);
   const toggle = (id: SectionId) => setOpen((current) => (current === id ? null : id));

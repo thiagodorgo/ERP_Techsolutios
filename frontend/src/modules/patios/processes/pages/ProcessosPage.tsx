@@ -1,4 +1,4 @@
-import { AlertTriangle, Landmark, Plus, UserRoundX, X } from "lucide-react";
+import { AlertTriangle, Landmark, PackageCheck, Plus, UserRoundX, X } from "lucide-react";
 import type { CSSProperties, ReactNode } from "react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
@@ -31,13 +31,17 @@ import { listVehicleTypesFromApi } from "../../../registry/vehicle-types/vehicle
 import type { VehicleTypeItem } from "../../../registry/vehicle-types/vehicle-types.types";
 import { NovoProcessoModal } from "../components/NovoProcessoModal";
 import { ProcessStatusChip } from "../components/ProcessStatusChip";
-import { ProcessosViewA } from "../components/aparencias/ProcessosViewA";
+import { IndicatorCard, ProcessosViewA } from "../components/aparencias/ProcessosViewA";
 import type { ListFocus, ProcessosViewProps } from "../components/aparencias/ProcessosViewA";
 import { ProcessosViewB } from "../components/aparencias/ProcessosViewB";
 import { ProcessosViewC } from "../components/aparencias/ProcessosViewC";
 import { YardTransfersPanel } from "../components/YardTransfersPanel";
-import { formatCount, formatDate, getVehicleLabel, STATUS_OPTIONS } from "../processes.adapter";
+import { formatCount, formatDate, formatDateTime, getVehicleLabel, STATUS_OPTIONS } from "../processes.adapter";
 import {
+  AWAITING_RECEIPT_FILTERS,
+  AWAITING_RECEIPT_LABEL,
+  AWAITING_RECEIPT_REPLACED_COLUMNS,
+  DELIVERED_BY_UNKNOWN,
   NO_RESTRICTION_DETAIL,
   NO_RESTRICTION_TEXT,
   NO_RESTRICTION_TITLE,
@@ -52,6 +56,7 @@ import {
   createdProcessPhotoTarget,
   daysSince,
   queueFromSearchParam,
+  receiptSection,
   restrictionFilterFromValue,
   showReleasedWindowNotice,
 } from "../processes.list";
@@ -154,6 +159,7 @@ export function ProcessosPage() {
 
   const canCreate = can("impound:create");
   const canUpdate = can("impound:update");
+  const canReceive = can("impound:transition");
   // Escolher vaga lê o mapa do pátio (yard:read): sem essa leitura a janela só daria erro, então a ação não aparece.
   const canAllocate = can("impound:allocate") && can("yard:read");
 
@@ -354,11 +360,18 @@ export function ProcessosPage() {
     },
   ], [yardNameById, vehicleTypeNameById, today, fiscalSummaries]);
 
+  // FP-5b — a fila dos entregues que o pátio ainda não recebeu.
+  const awaitingReceipt = filters.queue === "awaiting_receipt";
+
   // "Ações" segue no seletor como coluna travada, mas a linha não desenha botão: as ações moram no detalhe.
   const columns = useMemo(() => {
     const visible = new Set(visibleColumns);
-    return allColumns.filter((column) => visible.has(column.key) && (column.key !== "fiscal" || canReadFiscal));
-  }, [allColumns, visibleColumns, canReadFiscal]);
+    const chosen = allColumns.filter((column) => visible.has(column.key) && (column.key !== "fiscal" || canReadFiscal));
+    if (!awaitingReceipt) return chosen;
+    // A entrega vem logo depois da identificação e fica visível qualquer que seja a escolha de colunas do usuário.
+    const [vehicle, ...others] = chosen.filter((column) => !AWAITING_RECEIPT_REPLACED_COLUMNS.has(column.key));
+    return [{ ...vehicle!, width: "108px" }, ...DELIVERY_COLUMNS, ...others.map((column) => (column.key === "status" ? { ...column, width: "118px" } : column))];
+  }, [allColumns, visibleColumns, canReadFiscal, awaitingReceipt]);
 
   const toggleSort = useCallback((key: string) => {
     if (!PROCESS_SORT_FIELD_BY_COLUMN[key]) return;
@@ -378,6 +391,7 @@ export function ProcessosPage() {
       vehicleTypeName={process.vehicleTypeId ? vehicleTypeNameById.get(process.vehicleTypeId) ?? null : null}
       canUpdate={canUpdate}
       canAllocate={canAllocate}
+      canReceive={canReceive}
       extra={
         <>
           {extra}
@@ -493,6 +507,11 @@ export function ProcessosPage() {
     {personPreferenceError ? <span role="alert">{personPreferenceError}</span> : null}
   </>;
 
+  // FP-5b — a contagem da fila de recebimento e o foco da lista usam a mesma consulta do servidor.
+  const receiptSpecs = useMemo(() => ({ awaitingReceipt: AWAITING_RECEIPT_FILTERS }), []);
+  const { counts: receiptCounts } = useProcessCounts(receiptSpecs);
+  const onFocus = (next: ListFocus) => setFocus((current) => (current?.key === next.key ? null : next));
+
   // Indicador "Financiados" do B-LEG-M12-07b: o número e o foco da lista usam a mesma consulta do servidor.
   const financedSpecs = useMemo(() => ({ financed: { queue: "in_yard" as const, financed: true } }), []);
   const { counts: financedCounts } = useProcessCounts(financedSpecs);
@@ -541,7 +560,8 @@ export function ProcessosPage() {
     filters: filterRow,
     notices: <>{notices}<YardTransfersPanel context={context} onChanged={() => void refresh()} />{personGapPanel}</>,
     extraChips,
-    items,
+    // Trocar para a fila de recebimento não deixa as linhas da consulta anterior sob o filtro novo.
+    items: awaitingReceipt && loading ? [] : items,
     total: pagination.total,
     loading,
     error,
@@ -549,7 +569,8 @@ export function ProcessosPage() {
     stale,
     lastUpdatedAt,
     onRetry: () => void refresh(),
-    emptyDetail: hasAnyFilter ? "Ajuste a busca, a situação ou o pátio para encontrar processos." : "Os processos nascem da solicitação de remoção da autoridade. Você também pode registrar um processo manualmente.",
+    emptyTitle: awaitingReceipt ? "Nenhum veículo aguardando recebimento" : undefined,
+    emptyDetail: awaitingReceipt ? "O veículo aparece aqui quando o guincho conclui a entrega no pátio." : hasAnyFilter ? "Ajuste a busca, a situação ou o pátio para encontrar processos." : "Os processos nascem da solicitação de remoção da autoridade. Você também pode registrar um processo manualmente.",
     columns,
     sort,
     onSort: toggleSort,
@@ -558,7 +579,7 @@ export function ProcessosPage() {
     renderDetail,
     pager,
     focus,
-    onFocus: (next) => setFocus((current) => (current?.key === next.key ? null : next)),
+    onFocus,
     onClearFocus: () => {
       if (focus?.key === "panel-deeplink") {
         setPeriodStart("");
@@ -567,6 +588,19 @@ export function ProcessosPage() {
       setFocus(null);
     },
     today,
+    leadIndicator: (
+      <IndicatorCard
+        focusKey="awaitingReceipt"
+        label={AWAITING_RECEIPT_LABEL}
+        hint="entregue pelo guincho"
+        icon={PackageCheck}
+        tone="blue"
+        value={receiptCounts.awaitingReceipt}
+        filters={AWAITING_RECEIPT_FILTERS}
+        focus={focus}
+        onFocus={onFocus}
+      />
+    ),
     extraIndicator,
   };
 
@@ -594,6 +628,19 @@ export function ProcessosPage() {
     </section>
   );
 }
+
+const DELIVERY_COLUMNS: readonly DenseColumn<ProcessListItem>[] = [
+  { key: "deliveredAt", header: "Entregue em", tabular: true, width: "130px", render: (process) => formatDateTime(process.delivery?.deliveredAt) },
+  {
+    key: "deliveredBy",
+    header: "Entregue por",
+    width: "120px",
+    render: (process) => {
+      const name = process.delivery?.deliveredByName;
+      return name ? <span title={name}>{name}</span> : <span style={mutedStyle}>{DELIVERED_BY_UNKNOWN}</span>;
+    },
+  },
+];
 
 export function panelFocusFromSearchParams(params: URLSearchParams): ListFocus | null {
   if (params.get("origem") !== "painel") return null;
@@ -635,6 +682,7 @@ function ProcessRowDetail({
   vehicleTypeName,
   canUpdate,
   canAllocate,
+  canReceive,
   extra,
 }: {
   readonly process: ProcessListItem;
@@ -642,6 +690,7 @@ function ProcessRowDetail({
   readonly vehicleTypeName: string | null;
   readonly canUpdate: boolean;
   readonly canAllocate: boolean;
+  readonly canReceive: boolean;
   readonly extra?: ReactNode;
 }) {
   const alerts = process.restrictionAlerts ?? [];
@@ -654,6 +703,8 @@ function ProcessRowDetail({
     </div>
   );
   const base = `/patios/processos/${process.id}`;
+  // O ato de receber mora na ficha (chegada, vistoria e ativação); o detalhe só leva até ele.
+  const receive = canReceive && process.delivery !== null && process.delivery !== undefined && receiptSection(process.status) !== null;
   return (
     <div className="pat-ab-detail-content" data-detalhe-de={process.id}>
       <div className="pat-ab-detail-grid" style={{ gridTemplateColumns: "repeat(3, minmax(0, 1fr))" }}>
@@ -669,9 +720,18 @@ function ProcessRowDetail({
           <strong>Custódia</strong>
           {field("Pátio", yardName ?? "Sem pátio")}
           {field("Setor · UOP", sectorUopLabel(process) ?? "Não informado")}
+          {process.delivery ? (
+            <>
+              {field("Entregue em", process.delivery.deliveredAt ? formatDateTime(process.delivery.deliveredAt) : "Não informado")}
+              {field("Entregue por", process.delivery.deliveredByName ?? DELIVERED_BY_UNKNOWN)}
+            </>
+          ) : null}
           {field("Entrada", process.enteredAt ? formatDate(process.enteredAt) : "Não informada")}
           {field("Autoridade", process.originAuthority || "Não informada")}
           {field("Lacre", process.sealNumber || "Sem lacre")}
+          {process.delivery && !process.enteredAt ? (
+            <p className="pat-ab-detail-note" style={{ margin: "6px 0 0" }}>A entrada e as diárias só começam quando o pátio registra a chegada.</p>
+          ) : null}
         </div>
         <div className="pat-ab-detail-col">
           <strong>Restrições ativas</strong>
@@ -691,7 +751,12 @@ function ProcessRowDetail({
       </div>
       {extra}
       <div className="pat-ab-detail-actions">
-        <Link to={base} className="pat-btn pat-btn--primary">
+        {receive ? (
+          <Link to={`${base}?acao=receber`} className="pat-btn pat-btn--primary">
+            {process.status === "IN_REMOVAL" ? "Registrar chegada ao pátio" : "Continuar o recebimento"}
+          </Link>
+        ) : null}
+        <Link to={base} className={receive ? "pat-btn" : "pat-btn pat-btn--primary"}>
           Abrir ficha do processo
         </Link>
         {canAllocate ? (

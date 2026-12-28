@@ -50,6 +50,7 @@ import type { DossieSections, ProcessoDossieViewProps } from "../components/apar
 import { ProcessoDossieViewB } from "../components/aparencias/ProcessoDossieViewB";
 import { ProcessoDossieViewC } from "../components/aparencias/ProcessoDossieViewC";
 import { deriveActiveHold, deriveDuplicateOf, deriveReturnProcess, getVehicleLabel } from "../processes.adapter";
+import { receiptSection } from "../processes.list";
 import type { ImpoundStatus, ProcessExitAct } from "../processes.types";
 import { useCustodyHistory } from "../useCustodyHistory";
 import { useVehicleType } from "../useVehicleType";
@@ -63,6 +64,8 @@ import { useYardTransferReach } from "../useYardTransfers";
 // os modais ficam aqui; as vistas A/B/C só arrumam as seções. Os estados §7 (carregando, acesso não permitido, erro com
 // "tentar de novo", não encontrado e desatualizado) são do contêiner, iguais nas três.
 const backLinkStyle: CSSProperties = { display: "inline-flex", alignItems: "center", gap: 6, color: "#2563EB", fontSize: 13, fontWeight: 700, marginBottom: 14, textDecoration: "none" };
+
+const RECEIPT_ANCHOR = "receber-veiculo";
 
 type ReceptionWindow = { readonly target: ReceptionTarget; readonly processId: string; readonly status: ImpoundStatus; readonly label: string; readonly detail: string };
 type MoveState = { readonly kind: "allocate" } | { readonly kind: "move"; readonly fromSpotId: string } | { readonly kind: "vacate"; readonly spotId: string; readonly spotCode: string } | null;
@@ -133,6 +136,11 @@ export function ProcessoDossiePage() {
     if (actionHandled.current || !process || loading) return;
     actionHandled.current = true;
     const action = searchParams.get("acao");
+    if (action === "receber") {
+      // FP-5b — a lista leva ao ato de receber que já mora na ficha; a tela rola até ele, sem gravar nada.
+      const section = receiptSection(process.status);
+      if (section) globalThis.document?.getElementById?.(section === "custodia" ? RECEIPT_ANCHOR : "vistoria-fotos")?.scrollIntoView?.({ block: "start" });
+    }
     if (action === "corrigir" && canUpdate && process.status !== "IN_REMOVAL") setEditModalOpen(true);
     if (action === "mover-vaga" && canTouchSpot) setMoveState(currentSpot ? { kind: "move", fromSpotId: currentSpot.id } : { kind: "allocate" });
   }, [process, loading, searchParams, canUpdate, canTouchSpot, currentSpot]);
@@ -294,7 +302,7 @@ export function ProcessoDossiePage() {
       // P-DOSSIE-PAGE-TABS — Histórico de Custódias (PR-09): as passagens do mesmo veículo. impound:read.
       history: <CustodyHistoryPanel items={historyItems} loading={historyLoading} error={historyError} onRetry={() => void reloadHistory()} />,
       inspection: (
-        <div id="vistoria-fotos" className="page-stack">
+        <div id="vistoria-fotos" className="page-stack" style={{ scrollMarginTop: 76 }}>
           <RecepcaoPanel
             status={process.status}
             reading={inspectionReading}
@@ -337,18 +345,20 @@ export function ProcessoDossiePage() {
       ) : null,
       fsm: (
         <>
-          <TransicaoFsmPanel
-            processId={process.id}
-            status={process.status}
-            inspectionComplete={inspection?.complete ?? false}
-            canTransition={canTransition}
-            holdActive={activeHold !== null}
-            context={context}
-            onDone={() => {
-              void reload();
-              void reloadStatement();
-            }}
-          />
+          <div id={RECEIPT_ANCHOR} style={{ scrollMarginTop: 76 }}>
+            <TransicaoFsmPanel
+              processId={process.id}
+              status={process.status}
+              inspectionComplete={inspection?.complete ?? false}
+              canTransition={canTransition}
+              holdActive={activeHold !== null}
+              context={context}
+              onDone={() => {
+                void reload();
+                void reloadStatement();
+              }}
+            />
+          </div>
           {/* B-LEG-M01-05 (05c, D4) — Atos do processo (bloquear, levantar, anular, reentrar): painel único, no mesmo
               espaço da transição de estado nas 3 aparências; cada cartão só existe com a chave e no estado certo. */}
           <ProcessoAtosPanel
@@ -458,7 +468,7 @@ export function ProcessoDossiePage() {
       release,
       releaseFailed,
       documentsCount,
-      initialSection: location.hash === "#vistoria-fotos" ? "vistoria" : null,
+      initialSection: location.hash === "#vistoria-fotos" ? "vistoria" : searchParams.get("acao") === "receber" ? receiptSection(process.status) : null,
       now,
       restrictionsAction: <EncerrarRestricao key={process.id} process={process} context={context} onClosed={() => void reload()} />,
     };
