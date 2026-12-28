@@ -57,6 +57,7 @@
     "GET /api/v1/impound-processes/:processId/documents",
     "GET /api/v1/impound-processes/:processId/documents/:documentId",
     "GET /api/v1/impound-processes/:processId/documents/:documentId/versions",
+    "GET /api/v1/impound-processes/:processId/documents/:documentId/versions/:version",
     "GET /api/v1/impound-processes/:processId/entry-charge-options",
     "GET /api/v1/impound-processes/:processId/entry-charges",
     "GET /api/v1/impound-processes/:processId/events",
@@ -70,6 +71,7 @@
     "GET /api/v1/impound-processes/:processId/inspection/suggestion",
     "GET /api/v1/impound-processes/:processId/inspection/versions",
     "GET /api/v1/impound-processes/:processId/issuing-letterhead",
+    "GET /api/v1/impound-processes/:processId/legacy-inspection-confirmation",
     "GET /api/v1/impound-processes/:processId/legacy-photos",
     "GET /api/v1/impound-processes/:processId/legacy-photos/:photoId/file",
     "GET /api/v1/impound-processes/:processId/legal-restrictions",
@@ -408,6 +410,13 @@
       "rota": "GET /api/v1/impound-processes/:processId/documents/:documentId/versions",
       "chaves": [
         "versions[].payload.settledTotal"
+      ],
+      "motivo": "Documentos do processo: valor recebido no termo e débito em aberto na saída judicial. O valor do arremate continua vazio."
+    },
+    {
+      "rota": "GET /api/v1/impound-processes/:processId/documents/:documentId/versions/:version",
+      "chaves": [
+        "data.payload.settledTotal"
       ],
       "motivo": "Documentos do processo: valor recebido no termo e débito em aberto na saída judicial. O valor do arremate continua vazio."
     },

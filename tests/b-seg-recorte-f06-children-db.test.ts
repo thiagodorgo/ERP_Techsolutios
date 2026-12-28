@@ -95,6 +95,7 @@ if (!connectionString) {
     { name: "lista", method: "GET", path: (id) => `/impound-processes/${id}/documents` },
     { name: "detalhe", method: "GET", path: (id, child) => `/impound-processes/${id}/documents/${child}` },
     { name: "versões", method: "GET", path: (id, child) => `/impound-processes/${id}/documents/${child}/versions` },
+    { name: "versão exata", method: "GET", path: (id, child) => `/impound-processes/${id}/documents/${child}/versions/1` },
     { name: "criar", method: "POST", path: (id) => `/impound-processes/${id}/documents`, body: { documentType: "RELEASE_RECEIPT", title: "Termo F06" } },
     { name: "nova versão", method: "POST", path: (id, child) => `/impound-processes/${id}/documents/${child}/versions`, body: { reason: "Correção F06" } },
     { name: "emitir e imprimir", method: "POST", path: (id) => `/impound-processes/${id}/documents/RELEASE_RECEIPT/issue-and-print`, body: {} },

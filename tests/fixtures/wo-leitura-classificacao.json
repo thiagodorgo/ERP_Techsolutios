@@ -75,6 +75,9 @@
   "GET /api/v1/billing/subscription": {
     "classe": "NAO-ALCANCADA"
   },
+  "GET /api/v1/billing/subscription/additional-services": {
+    "classe": "NAO-ALCANCADA"
+  },
   "GET /api/v1/branches": {
     "classe": "SEM-DADO-DE-OS"
   },
@@ -438,6 +441,9 @@
   "GET /api/v1/impound-processes/:processId/documents/:documentId/versions": {
     "classe": "SEM-DADO-DE-OS"
   },
+  "GET /api/v1/impound-processes/:processId/documents/:documentId/versions/:version": {
+    "classe": "SEM-DADO-DE-OS"
+  },
   "GET /api/v1/impound-processes/:processId/entry-charge-options": {
     "classe": "NAO-ALCANCADA"
   },
@@ -478,6 +484,9 @@
     "classe": "SEM-DADO-DE-OS"
   },
   "GET /api/v1/impound-processes/:processId/issuing-letterhead": {
+    "classe": "SEM-DADO-DE-OS"
+  },
+  "GET /api/v1/impound-processes/:processId/legacy-inspection-confirmation": {
     "classe": "SEM-DADO-DE-OS"
   },
   "GET /api/v1/impound-processes/:processId/legacy-photos": {
@@ -853,6 +862,9 @@
   "GET /api/v1/payouts/yards/:yardId/rules": {
     "classe": "NAO-ALCANCADA"
   },
+  "GET /api/v1/platform/billing/additional-services": {
+    "classe": "NAO-ALCANCADA"
+  },
   "GET /api/v1/platform/billing/credits": {
     "classe": "NAO-ALCANCADA"
   },
@@ -1061,6 +1073,9 @@
     "classe": "SEM-DADO-DE-OS"
   },
   "GET /api/v1/reports/notification-edicts/monthly": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/reports/notification-edicts/monthly/pdf": {
     "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/reports/notification-edicts/print": {

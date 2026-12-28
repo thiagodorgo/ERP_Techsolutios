@@ -2720,6 +2720,62 @@
       ],
       "falta": null,
       "motivo": "linha de pedido da troca administrada de e-mail, não cadastro: só nasce pelo fluxo administrado (pedido sob users.manage, cancelamento e confirmação pelo portão único da redefinição de senha), nunca por cadastro direto; guarda só resumo do token, destino e e-mail anterior do aviso"
+    },
+    "cashSessionDifferenceReview": {
+      "classe": "INTERNO",
+      "exige": [
+        "note"
+      ],
+      "conferidoEm": {
+        "arquivo": "src/modules/financial-cash-sessions/yard-cash-session.service.ts",
+        "funcao": "review"
+      },
+      "tela": null,
+      "teste": "tests/b-pagina-do-caixa-conferencia.test.ts",
+      "rotas": [
+        "POST /api/v1/yard-cash-sessions/:cashSessionId/review"
+      ],
+      "falta": null,
+      "motivo": "marca a conferência da diferença de um caixa já fechado, não cadastro: exige a nota, recusa caixa aberto, sem diferença ou já conferido, e recusa quem fechou o próprio caixa"
+    },
+    "additionalServiceCatalogItem": {
+      "classe": "INTERNO",
+      "exige": [
+        "code",
+        "label",
+        "description",
+        "active",
+        "unitPrice"
+      ],
+      "conferidoEm": {
+        "arquivo": "src/modules/subscription-billing/additional-services/additional-service.service.ts",
+        "funcao": "create"
+      },
+      "tela": null,
+      "teste": "tests/b-leg-m13-08e-additional-services.test.ts",
+      "rotas": [
+        "POST /api/v1/platform/billing/additional-services"
+      ],
+      "falta": null,
+      "motivo": "catálogo de preços da própria plataforma, não cadastro da organização: só quem administra a cobrança da plataforma escreve, e o servidor recusa item sem código, nome, descrição, situação ou preço"
+    },
+    "yard_provider_assignments": {
+      "classe": "INTERNO",
+      "exige": [
+        "yard_id",
+        "kind",
+        "environment",
+        "connection_id"
+      ],
+      "conferidoEm": {
+        "arquivo": "src/modules/provider-connections/provider-assignments-prisma.repository.ts",
+        "funcao": "insertLive"
+      },
+      "tela": null,
+      "teste": "tests/provider-assignments.repository.test.ts",
+      "rotas": [],
+      "falta": null,
+      "motivo": "vínculo entre um pátio e uma conexão de provedor que já existem, não cadastro: nenhuma rota o cria hoje, e o repositório confere alcance, pátio ativo e conexão antes de gravar"
     }
   },
   "semCriterio": [
