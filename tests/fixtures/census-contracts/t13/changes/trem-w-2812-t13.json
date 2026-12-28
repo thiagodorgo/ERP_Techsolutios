@@ -1,0 +1,288 @@
+{
+  "schemaVersion": 1,
+  "id": "trem-w-2812-t13",
+  "reason": "Acessos autorizados dos vagões do trem W de 28/12.",
+  "decisionRef": "D-DONO-2612-ACESSOS-BANCO-62-E-DELEGACAO",
+  "operations": [
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/auction/auction-lot-dispatch-prisma.repository.ts\t-.assertDispatchPaymentState\ttx\tRAW-SQL($queryRaw)\tauction_lot_dispatch_items\tPARAMETRO(tx)\t×2",
+      "reason": "ENVIO DO LOTE: trava processos e lotes do despacho e procura pagamento vivo, com a organização em cada tabela. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/auction/auction-lot-dispatch-prisma.repository.ts\t-.assertDispatchPaymentState\ttx\tRAW-SQL($queryRaw)\tauction_lots\tPARAMETRO(tx)\t×2",
+      "reason": "ENVIO DO LOTE: trava processos e lotes do despacho e procura pagamento vivo, com a organização em cada tabela. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/auction/auction-lot-dispatch-prisma.repository.ts\t-.assertDispatchPaymentState\ttx\tRAW-SQL($queryRaw)\timpound_payment_intents\tPARAMETRO(tx)\t×1",
+      "reason": "ENVIO DO LOTE: trava processos e lotes do despacho e procura pagamento vivo, com a organização em cada tabela. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/auction/auction-lot-dispatch-prisma.repository.ts\t-.assertDispatchPaymentState\ttx\tRAW-SQL($queryRaw)\timpound_processes\tPARAMETRO(tx)\t×1",
+      "reason": "ENVIO DO LOTE: trava processos e lotes do despacho e procura pagamento vivo, com a organização em cada tabela. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/auction/auction-lot-manual-withdrawal-outbox.ts\t-.enqueueAuctionLotManualWithdrawalNotice\ttx.auctionLotDispatchOutbox\tauctionLotDispatchOutbox.createMany\tauction_lot_dispatch_outboxes\tPARAMETRO(tx)\t×1",
+      "reason": "RETIRADA MANUAL DO LOTE: grava o aviso com a organização em toda linha. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/auction/auction-lot-restriction-outbox.ts\t-.findLatestDeliveredLotDispatchItems\ttx.auctionLotDispatchItem\tauctionLotDispatchItem.findMany\tauction_lot_dispatch_items\tPARAMETRO(tx)\t×1",
+      "reason": "RESTRIÇÃO DO LOTE: a leitura do último despacho entregue fixa a organização em itens, lotes e despachos. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/auction/auction-lot-restriction-outbox.ts\t-.findLatestDeliveredLotDispatchItems\ttx.auctionLotDispatchItem\tauctionLotDispatchItem.findMany.select.dispatch\tauction_lot_dispatches\tPARAMETRO(tx)\t×1",
+      "reason": "RESTRIÇÃO DO LOTE: a leitura do último despacho entregue fixa a organização em itens, lotes e despachos. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/auction/auction-lot-restriction-outbox.ts\t-.findLatestDeliveredLotDispatchItems\ttx.auctionLotDispatchItem\tauctionLotDispatchItem.findMany.select.lot\tauction_lots\tPARAMETRO(tx)\t×1",
+      "reason": "RESTRIÇÃO DO LOTE: a leitura do último despacho entregue fixa a organização em itens, lotes e despachos. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/auction/auction-lot-restriction-outbox.ts\t-.findLatestDeliveredLotDispatchItems\ttx.auctionLotDispatchItem\tauctionLotDispatchItem.findMany.select.lot.select.process\timpound_processes\tPARAMETRO(tx)\t×1",
+      "reason": "RESTRIÇÃO DO LOTE: a leitura do último despacho entregue fixa a organização em itens, lotes e despachos. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/auction/auction-lot-restriction-outbox.ts\t-.findLatestDeliveredLotDispatchItems\ttx.auctionLotDispatchItem\tauctionLotDispatchItem.findMany.where.dispatch\tauction_lot_dispatches\tPARAMETRO(tx)\t×1",
+      "reason": "RESTRIÇÃO DO LOTE: a leitura do último despacho entregue fixa a organização em itens, lotes e despachos. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/auction/auction-lot-restriction-outbox.ts\t-.findLatestDeliveredLotDispatchItems\ttx.auctionLotDispatchItem\tauctionLotDispatchItem.findMany.where.lot\tauction_lots\tPARAMETRO(tx)\t×1",
+      "reason": "RESTRIÇÃO DO LOTE: a leitura do último despacho entregue fixa a organização em itens, lotes e despachos. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/auction/auction-pickup-report-history.repository.ts\t-.listHistoricalPickups\ttx\tRAW-SQL($queryRaw)\tbranches\tPARAMETRO(tx)\t×1",
+      "reason": "RETIRADOS DO ACERVO: cada tabela é ligada pela organização e pelo alcance de pátio e filial. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/auction/auction-pickup-report-history.repository.ts\t-.listHistoricalPickups\ttx\tRAW-SQL($queryRaw)\thistorical_records\tPARAMETRO(tx)\t×1",
+      "reason": "RETIRADOS DO ACERVO: cada tabela é ligada pela organização e pelo alcance de pátio e filial. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/auction/auction-pickup-report-history.repository.ts\t-.listHistoricalPickups\ttx\tRAW-SQL($queryRaw)\tlegacy_import_batches\tPARAMETRO(tx)\t×1",
+      "reason": "RETIRADOS DO ACERVO: cada tabela é ligada pela organização e pelo alcance de pátio e filial. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/auction/auction-pickup-report-history.repository.ts\t-.listHistoricalPickups\ttx\tRAW-SQL($queryRaw)\tlegacy_import_issues\tPARAMETRO(tx)\t×1",
+      "reason": "RETIRADOS DO ACERVO: cada tabela é ligada pela organização e pelo alcance de pátio e filial. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/auction/auction-pickup-report-history.repository.ts\t-.listHistoricalPickups\ttx\tRAW-SQL($queryRaw)\tlegacy_record_maps\tPARAMETRO(tx)\t×1",
+      "reason": "RETIRADOS DO ACERVO: cada tabela é ligada pela organização e pelo alcance de pátio e filial. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/auction/auction-pickup-report-history.repository.ts\t-.listHistoricalPickups\ttx\tRAW-SQL($queryRaw)\tyards\tPARAMETRO(tx)\t×1",
+      "reason": "RETIRADOS DO ACERVO: cada tabela é ligada pela organização e pelo alcance de pátio e filial. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/expense-management/expense-management-prisma.repository.ts\t-.routeExpenseDestination\ttx.user\tuser.findFirst\tusers\tPARAMETRO(tx)\t×1",
+      "reason": "ABASTECIMENTO DO RDV: confere se o operador ativo é da própria organização. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/financial-yard-stamps/financial-yard-stamp-prisma.repository.ts\tFinancialYardStampPrismaRepository.readDraftReplay\ttx.financialYardStampBatch\tfinancialYardStampBatch.findFirst\tfinancial_yard_stamp_batches\tPARAMETRO(tx)\t×1",
+      "reason": "CARIMBO: rascunho, repetição, auditoria e valores com a organização em cada leitura e gravação. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/financial-yard-stamps/financial-yard-stamp-prisma.repository.ts\tFinancialYardStampPrismaRepository.saveDraft\ttx.auditLog\tauditLog.create\taudit_logs\tPARAMETRO(tx)\t×1",
+      "reason": "CARIMBO: rascunho, repetição, auditoria e valores com a organização em cada leitura e gravação. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/financial-yard-stamps/financial-yard-stamp-prisma.repository.ts\tFinancialYardStampPrismaRepository.saveDraft\ttx.financialYardStampBatch\tfinancialYardStampBatch.create\tfinancial_yard_stamp_batches\tPARAMETRO(tx)\t×1",
+      "reason": "CARIMBO: rascunho, repetição, auditoria e valores com a organização em cada leitura e gravação. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/financial-yard-stamps/financial-yard-stamp-prisma.repository.ts\tFinancialYardStampPrismaRepository.saveDraft\ttx.financialYardStampItem\tfinancialYardStampItem.createMany\tfinancial_yard_stamp_items\tPARAMETRO(tx)\t×1",
+      "reason": "CARIMBO: rascunho, repetição, auditoria e valores com a organização em cada leitura e gravação. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/financial-yard-stamps/financial-yard-stamp.evidence.ts\t-.stampAmountProjection\ttx\tRAW-SQL($queryRaw)\tcheques\tPARAMETRO(tx)\t×1",
+      "reason": "CARIMBO: rascunho, repetição, auditoria e valores com a organização em cada leitura e gravação. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/financial-yard-stamps/financial-yard-stamp.evidence.ts\t-.stampAmountProjection\ttx\tRAW-SQL($queryRaw)\tfinancial_entries\tPARAMETRO(tx)\t×1",
+      "reason": "CARIMBO: rascunho, repetição, auditoria e valores com a organização em cada leitura e gravação. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/financial-yard-stamps/financial-yard-stamp.evidence.ts\t-.stampAmountProjection\ttx\tRAW-SQL($queryRaw)\tfinancial_titles\tPARAMETRO(tx)\t×1",
+      "reason": "CARIMBO: rascunho, repetição, auditoria e valores com a organização em cada leitura e gravação. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/fiscal/nfse-read-history.ts\t-.loadNfseHistoryEvents\tdb.fiscalDocumentEvent\tfiscalDocumentEvent.findMany\tfiscal_document_events\tPARAMETRO(db)\t×1",
+      "reason": "HISTÓRICO DA NOTA: eventos da organização e só dos documentos já autorizados. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/importers/yard-hold.ts\t-.persistYardHold\ttx.historicalRecord\thistoricalRecord.findFirst\thistorical_records\tPARAMETRO(tx)\t×1",
+      "reason": "CARGA DO PÁTIO: lê a linha do acervo pela organização, origem e chave. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/importers/yard-persistence.ts\t-.lockAndReadLegacyYardTarget\ttx\tRAW-SQL($queryRaw)\thistorical_records\tPARAMETRO(tx)\t×1",
+      "reason": "CARGA DO PÁTIO: trava a origem e grava o mapa com a organização na chave. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/importers/yard-persistence.ts\t-.lockAndReadLegacyYardTarget\ttx.legacyRecordMap\tlegacyRecordMap.findMany\tlegacy_record_maps\tPARAMETRO(tx)\t×1",
+      "reason": "CARGA DO PÁTIO: trava a origem e grava o mapa com a organização na chave. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/importers/yard-persistence.ts\t-.persistLegacyYardCreation\ttx\tRAW-SQL($queryRaw)\tbranches\tPARAMETRO(tx)\t×1",
+      "reason": "CARGA DO PÁTIO: trava a origem e grava o mapa com a organização na chave. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/importers/yard-persistence.ts\t-.persistLegacyYardCreation\ttx.legacyRecordMap\tlegacyRecordMap.create\tlegacy_record_maps\tPARAMETRO(tx)\t×1",
+      "reason": "CARGA DO PÁTIO: trava a origem e grava o mapa com a organização na chave. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-import-issues-prisma.repository.ts\t-.findIssueForDecisionInTransaction\ttx.legacyImportIssue\tlegacyImportIssue.findFirst\tlegacy_import_issues\tPARAMETRO(tx)\t×1",
+      "reason": "ESPERA DA CARGA: a pendência e o original são lidos pela organização e pelo alcance de quem decide. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-import-issues-prisma.repository.ts\t-.readYardHoldSourceInTransaction\ttx\tRAW-SQL($queryRaw)\thistorical_records\tPARAMETRO(tx)\t×1",
+      "reason": "ESPERA DA CARGA: a pendência e o original são lidos pela organização e pelo alcance de quem decide. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-import-issues-prisma.repository.ts\t-.readYardHoldSourceInTransaction\ttx\tRAW-SQL($queryRaw)\tlegacy_import_batches\tPARAMETRO(tx)\t×1",
+      "reason": "ESPERA DA CARGA: a pendência e o original são lidos pela organização e pelo alcance de quem decide. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-import-yard-completion-prisma.ts\t-.completeLegacyYardInTransaction\ttx\tRAW-SQL($queryRaw)\tlegacy_import_issues\tPARAMETRO(tx)\t×1",
+      "reason": "COMPLETAR PÁTIO: trava, mapa, conclusão e auditoria com a organização em cada operação. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-import-yard-completion-prisma.ts\t-.completeLegacyYardInTransaction\ttx.auditLog\tauditLog.create\taudit_logs\tPARAMETRO(tx)\t×2",
+      "reason": "COMPLETAR PÁTIO: trava, mapa, conclusão e auditoria com a organização em cada operação. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-import-yard-completion-prisma.ts\t-.completeLegacyYardInTransaction\ttx.legacyImportIssue\tlegacyImportIssue.findFirst\tlegacy_import_issues\tPARAMETRO(tx)\t×1",
+      "reason": "COMPLETAR PÁTIO: trava, mapa, conclusão e auditoria com a organização em cada operação. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-import-yard-completion-prisma.ts\t-.completeLegacyYardInTransaction\ttx.legacyImportIssue\tlegacyImportIssue.updateMany\tlegacy_import_issues\tPARAMETRO(tx)\t×1",
+      "reason": "COMPLETAR PÁTIO: trava, mapa, conclusão e auditoria com a organização em cada operação. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-import-yard-completion-prisma.ts\t-.readYardMaps\ttx\tRAW-SQL($queryRaw)\tlegacy_record_maps\tPARAMETRO(tx)\t×1",
+      "reason": "COMPLETAR PÁTIO: trava, mapa, conclusão e auditoria com a organização em cada operação. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-import-yard-completion-prisma.ts\t-.readYardMaps\ttx\tRAW-SQL($queryRaw)\tyards\tPARAMETRO(tx)\t×1",
+      "reason": "COMPLETAR PÁTIO: trava, mapa, conclusão e auditoria com a organização em cada operação. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/subscription-billing/providers/provider-reconciliation.prisma.ts\t-.projectFeeInTx\ttx\tRAW-SQL($queryRaw)\tbilling_provider_reconciliations\tPARAMETRO(tx)\t×1",
+      "reason": "CONCILIAÇÃO DO PROVEDOR: leitura e gravação por organização, sob o contexto de cada uma. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/subscription-billing/providers/provider-reconciliation.prisma.ts\t-.projectFeeInTx\ttx.billingProviderReconciliation\tbillingProviderReconciliation.create\tbilling_provider_reconciliations\tPARAMETRO(tx)\t×1",
+      "reason": "CONCILIAÇÃO DO PROVEDOR: leitura e gravação por organização, sob o contexto de cada uma. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/subscription-billing/providers/provider-reconciliation.prisma.ts\t-.projectFeeInTx\ttx.billingProviderReconciliation\tbillingProviderReconciliation.findFirst\tbilling_provider_reconciliations\tPARAMETRO(tx)\t×1",
+      "reason": "CONCILIAÇÃO DO PROVEDOR: leitura e gravação por organização, sob o contexto de cada uma. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/subscription-billing/providers/provider-reconciliation.prisma.ts\t-.projectFeeInTx\ttx.billingProviderReconciliation\tbillingProviderReconciliation.update\tbilling_provider_reconciliations\tPARAMETRO(tx)\t×1",
+      "reason": "CONCILIAÇÃO DO PROVEDOR: leitura e gravação por organização, sob o contexto de cada uma. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/subscription-billing/providers/provider-reconciliation.prisma.ts\tPrismaProviderReconciliationRepository.read\ttx.billingProviderReconciliation\tbillingProviderReconciliation.findMany\tbilling_provider_reconciliations\tPARAMETRO(tx)\t×1",
+      "reason": "CONCILIAÇÃO DO PROVEDOR: leitura e gravação por organização, sob o contexto de cada uma. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/yard/yard-prisma.repository.ts\t-.createYardInTransaction\ttx\tRAW-SQL($queryRaw)\tyard_groups\tPARAMETRO(tx)\t×1",
+      "reason": "CRIAÇÃO DO PÁTIO: usa a transação recebida e confere o grupo pela organização. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/yard/yard-prisma.repository.ts\tnew PrismaYardRepository(tx)\tPARAMETRO(tx)\t×1",
+      "reason": "CRIAÇÃO DO PÁTIO: usa a transação recebida e confere o grupo pela organização. Autorizado em 28/12."
+    },
+    {
+      "kind": "remove",
+      "key": "L1\tsrc/modules/auction/auction-lot-restriction-outbox.ts\t-.enqueueAuctionLotRestrictionNotice\ttx.auctionLotDispatchItem\tauctionLotDispatchItem.findMany\tauction_lot_dispatch_items\tPARAMETRO(tx)\t×1",
+      "reason": "Saiu do código: RESTRIÇÃO DO LOTE: a leitura do último despacho entregue fixa a organização em itens, lotes e despachos."
+    },
+    {
+      "kind": "remove",
+      "key": "L1\tsrc/modules/auction/auction-lot-restriction-outbox.ts\t-.enqueueAuctionLotRestrictionNotice\ttx.auctionLotDispatchItem\tauctionLotDispatchItem.findMany.select.dispatch\tauction_lot_dispatches\tPARAMETRO(tx)\t×1",
+      "reason": "Saiu do código: RESTRIÇÃO DO LOTE: a leitura do último despacho entregue fixa a organização em itens, lotes e despachos."
+    },
+    {
+      "kind": "remove",
+      "key": "L1\tsrc/modules/auction/auction-lot-restriction-outbox.ts\t-.enqueueAuctionLotRestrictionNotice\ttx.auctionLotDispatchItem\tauctionLotDispatchItem.findMany.select.lot\tauction_lots\tPARAMETRO(tx)\t×1",
+      "reason": "Saiu do código: RESTRIÇÃO DO LOTE: a leitura do último despacho entregue fixa a organização em itens, lotes e despachos."
+    },
+    {
+      "kind": "remove",
+      "key": "L1\tsrc/modules/auction/auction-lot-restriction-outbox.ts\t-.enqueueAuctionLotRestrictionNotice\ttx.auctionLotDispatchItem\tauctionLotDispatchItem.findMany.select.lot.select.process\timpound_processes\tPARAMETRO(tx)\t×1",
+      "reason": "Saiu do código: RESTRIÇÃO DO LOTE: a leitura do último despacho entregue fixa a organização em itens, lotes e despachos."
+    },
+    {
+      "kind": "remove",
+      "key": "L1\tsrc/modules/auction/auction-lot-restriction-outbox.ts\t-.enqueueAuctionLotRestrictionNotice\ttx.auctionLotDispatchItem\tauctionLotDispatchItem.findMany.where.dispatch\tauction_lot_dispatches\tPARAMETRO(tx)\t×1",
+      "reason": "Saiu do código: RESTRIÇÃO DO LOTE: a leitura do último despacho entregue fixa a organização em itens, lotes e despachos."
+    },
+    {
+      "kind": "remove",
+      "key": "L1\tsrc/modules/auction/auction-lot-restriction-outbox.ts\t-.enqueueAuctionLotRestrictionNotice\ttx.auctionLotDispatchItem\tauctionLotDispatchItem.findMany.where.lot\tauction_lots\tPARAMETRO(tx)\t×1",
+      "reason": "Saiu do código: RESTRIÇÃO DO LOTE: a leitura do último despacho entregue fixa a organização em itens, lotes e despachos."
+    },
+    {
+      "kind": "remove",
+      "key": "L1\tsrc/modules/subscription-billing/providers/provider-reconciliation.prisma.ts\t-.projectFeeInTx\ttx\tRAW-SQL($queryRaw) OPACO\t?\tPARAMETRO(tx)\t×1",
+      "reason": "Saiu do código: CONCILIAÇÃO DO PROVEDOR: leitura e gravação por organização, sob o contexto de cada uma."
+    },
+    {
+      "kind": "remove",
+      "key": "L1\tsrc/modules/subscription-billing/providers/provider-reconciliation.prisma.ts\tPrismaProviderReconciliationRepository.close\ttx\tRAW-SQL($queryRaw) OPACO\t?\t$TRANSACTION-SEM-SETTER-PROVADO\t×1",
+      "reason": "Saiu do código: CONCILIAÇÃO DO PROVEDOR: leitura e gravação por organização, sob o contexto de cada uma."
+    },
+    {
+      "kind": "remove",
+      "key": "L1\tsrc/modules/subscription-billing/providers/provider-reconciliation.prisma.ts\tPrismaProviderReconciliationRepository.openOrUpdate\ttx\tRAW-SQL($queryRaw) OPACO\t?\t$TRANSACTION-SEM-SETTER-PROVADO\t×1",
+      "reason": "Saiu do código: CONCILIAÇÃO DO PROVEDOR: leitura e gravação por organização, sob o contexto de cada uma."
+    }
+  ]
+}
