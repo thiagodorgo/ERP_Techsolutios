@@ -431,6 +431,16 @@ export type InspectionData = {
 };
 
 // null quando não há vistoria registrada (404 IMPOUND_INSPECTION_NOT_FOUND → EmptyState honesto).
+/** F2 — o que a vistoria de entrada feita no app sugere para cada campo; `null` = o app não respondeu esse campo. */
+export type EntrySuggestion = {
+  readonly pneus: string | null;
+  readonly equipamentosAusentes: string | null;
+  readonly lataria: string | null;
+  readonly hodometro: string | null;
+  readonly observacoes: string | null;
+  readonly origin: { readonly completedAt: string | null; readonly responsibleName: string | null };
+};
+
 export type InspectionView = {
   readonly inspection: InspectionData;
   readonly photos: InspectionPhotoItem[];
