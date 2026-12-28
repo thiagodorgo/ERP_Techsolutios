@@ -1091,7 +1091,7 @@ export class PrismaWorkOrderRepository implements WorkOrderRepository {
     await tx.$queryRaw`SELECT id FROM work_orders WHERE tenant_id = ${tenantId}::uuid AND id = ${workOrderId}::uuid FOR UPDATE`; // B-SAN3-16:trava-os-pedido
     const locked = await tx.workOrder.findFirst({
       where: { tenant_id: tenantId, id: workOrderId },
-      select: { status: true },
+      select: { status: true, assigned_operator_id: true },
     });
     if (!locked) return undefined;
     // B-APROVACOES-DURAVEIS (Emenda 3, E-67-TRAVA) — a fila de Aprovações da unidade é o repositório construído com O
@@ -1100,6 +1100,7 @@ export class PrismaWorkOrderRepository implements WorkOrderRepository {
     // quando o pedido usa a fila (o "não consegui iniciar" não depende dela).
     return work({
       status: locked.status as WorkOrderStatus,
+      assignedOperatorId: locked.assigned_operator_id ?? undefined,
       listTimeline: () => this.listTimeline(tenantId, workOrderId),
       createEvent: (input) => this.createEvent({ ...input, tenantId, workOrderId }),
       approvals: {

@@ -62,6 +62,10 @@ class WorkOrderSyncActionTypes {
   static const evidenceAttach = 'work_order.evidence_attach';
   static const unableToStart = 'work_order.unable_to_start';
 
+  // B-APP-PONTA-A-PONTA FP-3: "Cheguei no pátio". É registro na linha do tempo; a
+  // situação da OS não muda.
+  static const yardArrival = 'work_order.yard_arrival';
+
   // D1 (seleção viatura/equipe): carrega vehicle_id/team_id opcionais + o
   // operator_id atual da OS (obrigatório no backend).
   static const assign = 'work_order.assign';

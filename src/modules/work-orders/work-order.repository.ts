@@ -135,6 +135,8 @@ export interface WorkOrderRepository {
 export type FieldRequestUnit = {
   /** A situação da OS relida SOB a trava (E13-01): é ela que decide a regra da OS terminal. */
   readonly status: WorkOrderStatus;
+  /** O técnico da OS relido SOB a trava: a atribuição pode ter mudado depois da conferência do serviço. */
+  readonly assignedOperatorId?: string;
   listTimeline(): Promise<readonly WorkOrderEvent[]>;
   createEvent(input: Omit<CreateWorkOrderEventInput, "tenantId" | "workOrderId">): Promise<WorkOrderEvent>;
   // B-APROVACOES-DURAVEIS (Emenda 3, E-67-TRAVA) — a fila de Aprovações DENTRO da unidade: em banco, o MESMO `tx` da
@@ -825,6 +827,7 @@ export class InMemoryWorkOrderRepository implements WorkOrderRepository {
       if (!workOrder) return undefined;
       return work({
         status: workOrder.status,
+        assignedOperatorId: workOrder.assignedOperatorId,
         listTimeline: () => this.listTimeline(tenantId, workOrderId),
         createEvent: (input) => this.createEvent({ ...input, tenantId, workOrderId }),
         approvals: this.approvals,

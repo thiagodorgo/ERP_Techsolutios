@@ -86,6 +86,8 @@ if (!connectionString) {
     const servicesFor = (role: EphemeralRole) => ({
       workOrders: new workOrderModule.WorkOrderService(new workOrderRepository.RlsPrismaWorkOrderRepository(role.client), {
         resolveActorOperatorProfileId: async () => undefined,
+        // A chegada ao pátio (D8) exige a coleta concluída; a vistoria não é o que esta suíte mede.
+        listChecklistRunPhases: async () => [{ role: "collection", status: "completed" }] as never,
       }),
       notifications: new notificationModule.NotificationService(new notificationRepository.RlsPrismaNotificationRepository(role.client)),
       approvals: approvalModule.createMemoryApprovalService(),
@@ -488,6 +490,37 @@ if (!connectionString) {
       assert.match(barreira, /^bloqueado: /, `a barreira não viu o envio bloqueado (${barreira})`);
     });
   }
+
+  test("[D8] chegada ao pátio: a troca de técnico commita entre a conferência e a trava → conflito, sem evento; quem ficou com a OS registra", async (t) => {
+    const h = await harness();
+    await assertRuntimeRole(h.roleC);
+    const type = "work_order.yard_arrival";
+    for (const troca of [true, false]) {
+      const s = await scenario(h, `d8-${troca ? "troca" : "controle"}`);
+      h.resetSync();
+      const cid = randomUUID();
+      // O segurador passa a OS ao outro usuário sob a trava e segura o commit: o envio ainda lê o técnico antigo
+      // (READ COMMITTED) na primeira conferência, espera a trava e, solto, relê a atribuição nova.
+      const holder = await holdWorkOrder(h, s, (tx) =>
+        tx.$executeRawUnsafe(
+          `UPDATE work_orders SET assigned_operator_id = $3::uuid, assigned_user_id = $3::uuid WHERE tenant_id = $1::uuid AND id = $2::uuid`,
+          s.tenantId,
+          s.workOrderId,
+          troca ? s.managerId : s.technicianId,
+        ),
+      );
+      const envios = [captureSettled(run(h, h.roleC, s, type, cid))];
+      const { barreira, resultados } = await behindHolder(h, holder, envios, `[D8] troca=${troca}`);
+      const desfecho = resumo(resultados, cid);
+      const eventos = await eventRows(h, s, "work_order_yard_arrival");
+      t.diagnostic(`[D8] troca=${troca}: desfecho=${JSON.stringify(desfecho)} eventos=${eventos.length} barreira=${barreira.slice(0, 120)}`);
+
+      assert.equal(eventos.length, troca ? 0 : 1, "a chegada só é gravada por quem é o técnico no momento da gravação");
+      assert.deepEqual(desfecho, troca ? { "conflict:not_assigned_to_actor": 1 } : { accepted: 1 });
+      assert.match(barreira, /^bloqueado: /, `a barreira não viu o envio bloqueado (${barreira})`);
+      assert.match(barreira, /FOR UPDATE/, `o envio não esperou na trava da OS (${barreira.slice(0, 200)})`);
+    }
+  });
 
   test("[D7] a unidade sob RLS (E13-04): na organização B, a OS da A é \"não encontrada\" e o trabalho não roda; na A, roda com a situação relida", async () => {
     const h = await harness();
