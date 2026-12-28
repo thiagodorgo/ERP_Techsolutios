@@ -10,6 +10,12 @@ import { diaryApi, diaryTestOrg } from "./helpers/diaria-perfil-db.js";
 import { montarSessaoReal, desmontarSessaoReal, type SessaoRealHarness } from "./helpers/users-seg-desativado-sessao.js";
 import { seedVehicleType } from "./helpers/tipo-de-veiculo-db.js";
 
+function deferred<T>() {
+  let resolve!: (value: T | PromiseLike<T>) => void;
+  const promise = new Promise<T>((done) => { resolve = done; });
+  return { promise, resolve };
+}
+
 const DAY = 86_400_000;
 let h: SessaoRealHarness;
 before(async () => {
@@ -166,8 +172,8 @@ test("vincular e desativar ao mesmo tempo não deixa perfil sem serviço ativo",
     noticeEdictDay: 30, auctionEligibleDay: 60, auctionEdictBusinessDays: 15, dailyModel: "ROLLING_24H",
     dailyCap: "SIX_MONTHS", releaseRequirements: [],
   };
-  const lockedBinding = Promise.withResolvers<void>();
-  const finishBinding = Promise.withResolvers<void>();
+  const lockedBinding = deferred<void>();
+  const finishBinding = deferred<void>();
   const create = withTenantRls(h.client, binding.tenantId, (tx) =>
     new PrismaJurisdictionRepository(tx).createProfile(profileInput, async (load) => {
       assert.ok((await load()).services.some((service) => service.id === serviceId && service.isActive));
@@ -194,8 +200,8 @@ test("vincular e desativar ao mesmo tempo não deixa perfil sem serviço ativo",
 
   const disabling = await diaryTestOrg(h, "diaria-desativacao-primeiro");
   const changing = await seedDbDailyPricing(h.admin, disabling.tenantId);
-  const lockedDisable = Promise.withResolvers<void>();
-  const finishDisable = Promise.withResolvers<void>();
+  const lockedDisable = deferred<void>();
+  const finishDisable = deferred<void>();
   const disable = withTenantRls(h.client, disabling.tenantId, (tx) => {
     const observed = new Proxy(tx, {
       get(target, method, receiver) {
@@ -331,11 +337,19 @@ test("varredura e liberação juntas lançam cada dia uma vez", { timeout: 30_00
     tenant_id: tenantId, yard_id: yard.id, profile_id: profile.id, status: "ACTIVE_CUSTODY",
     origin_authority: "Autoridade de teste", entered_at: enteredAt, vehicle_plate: "VAR1A23",
     vehicle_brand: "Marca", vehicle_model: "Automóvel", vehicle_color: "Prata",
+    regime_scope: "PUBLIC_AGREEMENT",
+    regime_owner_notif_days: 10,
+    regime_notice_edict_day: 30,
+    regime_auction_eligible_day: 60,
+    regime_auction_edict_business_days: 15,
+    regime_daily_model: "ROLLING_24H",
+    regime_daily_cap: "SIX_MONTHS",
+    regime_release_requirements: [],
   } });
   assert.equal(process.regime_daily_service_catalog_id, original);
   await h.admin.jurisdictionProfile.update({ where: { id: profile.id }, data: { daily_service_catalog_id: replacement } });
   const resolve = await createPrismaResolveTariff();
-  const barrier = Promise.withResolvers<void>();
+  const barrier = deferred<void>();
   let arrived = 0;
   const charge = new ChargeService(new RlsPrismaChargeRepository(h.client), async (input) => {
     arrived += 1;

@@ -1,7 +1,7 @@
 import { ensurePermission } from "./db-permissions.js";
 import { entrar, novaOrganizacao, novoUsuario, portador, type SessaoRealHarness } from "./users-seg-desativado-sessao.js";
 
-const modules = ["dashboard", "patios", "impound", "field_operations", "work_orders", "finance"];
+const modules = ["dashboard", "patios", "impound", "field_operations", "work_orders", "finance", "master_data"];
 
 export async function diaryTestOrg(h: SessaoRealHarness, tag: string, roleKey: "manager" | "tenant_admin" = "manager") {
   const { ROLE_PERMISSIONS } = await import("../../src/modules/core-saas/permissions/catalog.js");

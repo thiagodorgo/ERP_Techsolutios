@@ -156,11 +156,26 @@ if (!connectionString) {
       assert.ok(text.includes(fixture.authority1) && text.includes(fixture.authority2), `${label}: lista sem os dois perfis: ${text}`);
       assert.equal(text.includes(fixture.otherProfile), false, `${label}: perfil de outra organização na lista`);
       for (const query of queries) {
-        assert.deepEqual(
-          await request(user, "GET", `/jurisdiction-profiles${query}`),
-          await request(fixture.userOrg, "GET", `/jurisdiction-profiles${query}`),
-          `${label} ${query}`,
-        );
+        const restrictedList = await request(user, "GET", `/jurisdiction-profiles${query}`);
+        const orgList = await request(fixture.userOrg, "GET", `/jurisdiction-profiles${query}`);
+        assert.equal(restrictedList.status, 200, `${label} ${query}`);
+        assert.equal(orgList.status, 200, `organização ${query}`);
+        const restrictedItems = restrictedList.body.items as Record<string, unknown>[];
+        const orgItems = orgList.body.items as Record<string, unknown>[];
+        for (const item of restrictedItems) {
+          assert.equal(Object.hasOwn(item, "dailyCoverageGaps"), false, `${label} ${query}`);
+        }
+        for (const item of orgItems) {
+          assert.equal(Object.hasOwn(item, "dailyCoverageGaps"), true, `organização ${query}`);
+        }
+        const comparableOrgList = {
+          ...orgList,
+          body: {
+            ...orgList.body,
+            items: orgItems.map(({ dailyCoverageGaps: _gaps, ...item }) => item),
+          },
+        };
+        assert.deepEqual(restrictedList, comparableOrgList, `${label} ${query}`);
       }
       assert.equal((await request(user, "GET", "/jurisdiction-defaults?scope=PUBLIC_AGREEMENT")).status, 200, `${label}: defaults`);
     }
