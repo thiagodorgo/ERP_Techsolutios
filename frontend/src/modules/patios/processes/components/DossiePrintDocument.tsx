@@ -43,9 +43,11 @@ export type DossiePrintDocumentProps = {
   readonly printLogo?: IssuingLogoState;
   readonly yardName: string | null;
   readonly currentSpot: { readonly code: string } | null;
+  readonly spotUnread?: boolean;
   readonly inspection: InspectionView;
   readonly verify: VerifyResult | null;
   readonly events: readonly CustodyEventItem[];
+  readonly eventsUnread?: boolean;
   readonly statement: ChargeStatementView | null;
   /** Sem acesso aos encargos ou ao checklist: o papel diz isso, nunca "nenhum". */
   readonly chargesDenied?: boolean;
@@ -67,9 +69,11 @@ export function DossiePrintDocument({
   printLogo,
   yardName,
   currentSpot,
+  spotUnread,
   inspection,
   verify,
   events,
+  eventsUnread,
   statement,
   chargesDenied = false,
   checklistDenied = false,
@@ -103,7 +107,7 @@ export function DossiePrintDocument({
       </header>
 
       <div style={stack}>
-        <ProcessIdentityCard process={process} yardName={yardName} currentSpot={currentSpot} />
+        <ProcessIdentityCard process={process} yardName={yardName} currentSpot={currentSpot} spotUnread={spotUnread} />
 
         <Card title="Vistoria de recepção">
           <InspectionSection view={inspection} context={context} />
@@ -114,7 +118,7 @@ export function DossiePrintDocument({
         </Card>
 
         <Card title="Linha do tempo da custódia">
-          <ProcessTimeline events={events} />
+          <ProcessTimeline events={events} unread={eventsUnread} />
         </Card>
 
         {canReadChecklist ? (

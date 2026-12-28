@@ -121,7 +121,7 @@ function ProcessoDossiePageContent() {
 
   // Ω-VID PR-07 — mesma lógica de fetch agora no hook COMPARTILHADO useProcessDossie (reusado pelo VehicleDossieModal).
   // Comportamento da página inalterado (mesmas chamadas/ordem/auto-refresh); a página segue como deep-link/fallback.
-  const { process, events, verify, inspection: dossieInspection, yardName, currentSpot, loading, error, notFound, denied, stale, lastUpdatedAt, reload, context } = useProcessDossie(processId);
+  const { process, events, eventsUnread, verify, inspection: dossieInspection, yardName, currentSpot, spotUnread, loading, error, notFound, denied, stale, lastUpdatedAt, reload, context } = useProcessDossie(processId);
   // B-SAIDA-SEM-AUTORIZACAO: outro destino é de quem autoriza saídas; a ordem judicial segue de quem pode liberar veículos
   // (o servidor decide de novo, numa transação só).
   // Com o veículo a caminho de outro pátio, só se confirma a chegada ou se cancela a troca: a saída e a vaga esperam.
@@ -176,8 +176,8 @@ function ProcessoDossiePageContent() {
       if (section) globalThis.document?.getElementById?.(section === "custodia" ? RECEIPT_ANCHOR : "vistoria-fotos")?.scrollIntoView?.({ block: "start" });
     }
     if (action === "corrigir" && canUpdate && process.status !== "IN_REMOVAL") setEditModalOpen(true);
-    if (action === "mover-vaga" && canTouchSpot) setMoveState(currentSpot ? { kind: "move", fromSpotId: currentSpot.id } : { kind: "allocate" });
-  }, [process, loading, searchParams, canUpdate, canTouchSpot, currentSpot]);
+    if (action === "mover-vaga" && canTouchSpot && (currentSpot || !spotUnread)) setMoveState(currentSpot ? { kind: "move", fromSpotId: currentSpot.id } : { kind: "allocate" });
+  }, [process, loading, searchParams, canUpdate, canTouchSpot, currentSpot, spotUnread]);
 
   // Guia de débitos (PR-08b) — hook próprio (auto-refresh; o motor de diárias acumula por job). D-007: mock → vazio.
   const {
@@ -267,7 +267,7 @@ function ProcessoDossiePageContent() {
                     Liberar vaga
                   </Button>
                 </>
-              ) : (
+              ) : spotUnread ? null : (
                 <Button type="button" onClick={() => setMoveState({ kind: "allocate" })}>
                   <Plus size={15} aria-hidden /> Alocar vaga
                 </Button>
@@ -327,7 +327,7 @@ function ProcessoDossiePageContent() {
           {canExternalLookup ? (
             <VehicleLookupPanel appearance={appearance} process={process} context={context} onFichaChanged={() => void reload()} />
           ) : null}
-          <ProcessIdentityCard process={process} yardName={yardName} currentSpot={currentSpot} vehicleTypeName={vehicleType?.name ?? null} canOpenServiceOrder={canOpenServiceOrder} />
+          <ProcessIdentityCard process={process} yardName={yardName} currentSpot={currentSpot} spotUnread={spotUnread} vehicleTypeName={vehicleType?.name ?? null} canOpenServiceOrder={canOpenServiceOrder} />
           <ProcessFinancialInstitutionCard process={process} context={context} onChanged={() => void reload()} />
           <ProcessPeopleCard processId={process.id} context={context} canUpdate={canUpdate} onChanged={() => void reload()} appearance={appearance} financialInstitutionName={process.financialInstitutionName} enteredAt={process.enteredAt} />
         </>
@@ -339,7 +339,7 @@ function ProcessoDossiePageContent() {
       ),
       timeline: (
         <Card title="Linha do tempo da custódia">
-          <ProcessTimeline events={events} />
+          <ProcessTimeline events={events} unread={eventsUnread} onRetry={() => void reload(true)} />
         </Card>
       ),
       // P-DOSSIE-PAGE-TABS — Histórico de Custódias (PR-09): as passagens do mesmo veículo. impound:read.

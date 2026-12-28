@@ -5,19 +5,21 @@ import { Link } from "react-router-dom";
 
 import type { DenseColumn } from "../../../components/dense-list";
 import { ColumnSelector, DenseTable } from "../../../components/dense-list";
+import { ProportionBars } from "../../../components/charts/ProportionBars";
 import { KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction, TablePager } from "../../../components/patterns";
-import { Card, Skeleton } from "../../../components/ui";
+import { Button, Card, Skeleton } from "../../../components/ui";
 import { usePermissions } from "../../../providers/PermissionProvider";
 import { formatDate, ProcessReportPrintPortal } from "../components/ProcessReportPrint";
 import { canExportProcessReport } from "../process-reports.service";
-import type { ProcessReportRow, ProcessReportStatus, RemovalsReport, ReportActionState, ReportPeriod } from "../process-reports.types";
-import { useRemovals, useReportFileActions } from "../useProcessReport";
+import type { AuthorityCount, ProcessReportRow, ProcessReportStatus, RemovalScope, RemovalsReport, ReportActionState, ReportPeriod, ReportScopeChoice, ReportScopes } from "../process-reports.types";
+import { AUTHORITY_CHART_LIMIT, useRemovals, useRemovalsByAuthority, useReportFileActions, useReportScopes } from "../useProcessReport";
 import { ActionAlerts, ActiveFilterChips, DATE_TYPE_LABELS, ExportButton, FiltersButton, initialPeriod, PeriodSelect, periodLabel, PrintButton, ProcessReportStyles, ReportFilterCard } from "./ProcessMovementsPage";
 
 const EMPTY: RemovalsReport = { items: [], pagination: { limit: 50, offset: 0, total: 0 }, totalVehicles: 0 };
 const IDLE: ReportActionState = { busy: false, error: null };
 /** Data padrão das Remoções: a de entrada (referência A: a prestação de contas conta o dia da remoção). */
 const DEFAULT_DATE_TYPE = "entry";
+const NO_SCOPE: RemovalScope = { branchId: null, yardId: null, profileId: null };
 
 export function RemovalsPage() {
   const { permissions } = usePermissions();
@@ -25,7 +27,12 @@ export function RemovalsPage() {
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [offset, setOffset] = useState(0);
   const [expandedId, setExpandedId] = useState<string | null>(null);
-  const filters = useMemo(() => ({ from: period.from, to: period.to, dateType: period.dateType, limit: 50, offset }), [offset, period]);
+  const [scope, setScope] = useState<RemovalScope>(NO_SCOPE);
+  // O recorte é um só: a lista, o total, as delegacias, a planilha e a impressão saem dele. Quem filtra é o servidor.
+  const slice = useMemo(() => ({ from: period.from, to: period.to, dateType: period.dateType, branchId: scope.branchId ?? undefined, yardId: scope.yardId ?? undefined }), [period, scope.branchId, scope.yardId]);
+  const filters = useMemo(() => ({ ...slice, profileId: scope.profileId ?? undefined, limit: 50, offset }), [offset, scope.profileId, slice]);
+  const choices = useReportScopes(permissions.includes("reports:read"));
+  const byAuthority = useRemovalsByAuthority(slice, choices.scopes?.authorities);
   const model = useRemovals(filters);
   const actions = useReportFileActions("removals", filters);
   const data = model.data ?? EMPTY;
@@ -35,16 +42,24 @@ export function RemovalsPage() {
     <>
       <RemovalsContent
         status={model.status} data={data} stale={model.stale} permissions={permissions} expandedId={expandedId}
-        period={period} filtersOpen={filtersOpen} onToggleFilters={() => setFiltersOpen((open) => !open)} onPeriod={(next) => reset(() => setPeriod(next))} onClearAll={() => reset(() => setPeriod(initialPeriod(DEFAULT_DATE_TYPE)))}
+        period={period} filtersOpen={filtersOpen} onToggleFilters={() => setFiltersOpen((open) => !open)} onPeriod={(next) => reset(() => setPeriod(next))} onClearAll={() => reset(() => { setPeriod(initialPeriod(DEFAULT_DATE_TYPE)); setScope(NO_SCOPE); })}
+        scopes={choices.scopes} scopesFailed={choices.failed} onRetryScopes={() => void choices.refresh()} scope={scope} onScope={(next) => reset(() => setScope(next))} byAuthority={byAuthority}
         onExpand={(id) => setExpandedId((current) => current === id ? null : id)} onRetry={() => void model.refresh()} onPage={setOffset}
         exportState={actions.exportState} onExport={(format) => void actions.runExport(format)} printState={actions.printState} onPrint={() => void actions.runPrint()}
       />
-      {actions.printRows ? <ProcessReportPrintPortal kind="removals" title="Remoções e guarda" rows={actions.printRows} totalVehicles={data.totalVehicles} periodLabel={periodLabel(period)} onDone={onPrintDone} /> : null}
+      {actions.printRows ? <ProcessReportPrintPortal kind="removals" title="Remoções e guarda" rows={actions.printRows} totalVehicles={data.totalVehicles} periodLabel={[periodLabel(period), ...scopeLabels(scope, choices.scopes).map((item) => item.label)].join(" · ")} onDone={onPrintDone} /> : null}
     </>
   );
 }
 
+/** Cada filtro de lugar escolhido, com o nome que veio do servidor. Serve aos filtros ativos e ao cabeçalho do impresso. */
+function scopeLabels(scope: RemovalScope, scopes: ReportScopes | null | undefined): { key: keyof RemovalScope; label: string }[] {
+  const named = (key: keyof RemovalScope, title: string, items: readonly ReportScopeChoice[] | undefined) => scope[key] ? [{ key, label: `${title}: ${items?.find((item) => item.id === scope[key])?.label ?? "selecionado"}` }] : [];
+  return [...named("branchId", "Setor", scopes?.branches), ...named("yardId", "Pátio", scopes?.yards), ...named("profileId", "Delegacia", scopes?.authorities)];
+}
+
 export function RemovalsContent(props: {
+  readonly scopes?: ReportScopes | null; readonly scopesFailed?: boolean; readonly onRetryScopes?: () => void; readonly scope?: RemovalScope; readonly onScope?: (scope: RemovalScope) => void; readonly byAuthority?: readonly AuthorityCount[] | null;
   readonly status: ProcessReportStatus; readonly data: RemovalsReport; readonly stale: boolean; readonly permissions: readonly string[]; readonly expandedId: string | null;
   readonly period: ReportPeriod; readonly filtersOpen?: boolean; readonly onToggleFilters?: () => void; readonly onPeriod?: (period: ReportPeriod) => void; readonly onClearAll?: () => void;
   readonly onExpand: (id: string) => void; readonly onRetry: () => void; readonly onPage: (offset: number) => void;
@@ -55,7 +70,8 @@ export function RemovalsContent(props: {
   const columns = all.filter((column) => visible.includes(column.key));
   const disabled = props.status === "error" || props.status === "forbidden";
   const showList = props.status === "ready" || (!disabled && props.stale && props.data.items.length > 0);
-  const chips = props.period.dateType !== DEFAULT_DATE_TYPE ? [{ key: "date", label: DATE_TYPE_LABELS[props.period.dateType] ?? props.period.dateType, clear: () => props.onPeriod?.({ ...props.period, dateType: DEFAULT_DATE_TYPE }) }] : [];
+  const scope = props.scope ?? NO_SCOPE;
+  const chips = [...scopeLabels(scope, props.scopes).map((item) => ({ ...item, clear: () => props.onScope?.({ ...scope, [item.key]: null }) })), ...(props.period.dateType !== DEFAULT_DATE_TYPE ? [{ key: "date", label: DATE_TYPE_LABELS[props.period.dateType] ?? props.period.dateType, clear: () => props.onPeriod?.({ ...props.period, dateType: DEFAULT_DATE_TYPE }) }] : [])];
   const actions = (
     <div className="process-report-actions">
       <PeriodSelect period={props.period} onPeriod={props.onPeriod} onCustom={props.onToggleFilters} />
@@ -69,11 +85,17 @@ export function RemovalsContent(props: {
     <section className="page-stack process-reports-page" data-screen="removals">
       <ProcessReportStyles />
       <PageHeader kicker="RELATÓRIOS" title="Remoções e guarda" subtitle="Veículos removidos e guardados no período." actions={actions} />
-      {props.filtersOpen ? <ReportFilterCard id="rel-filtros-remocoes" period={props.period} dateTypes={["entry", "exit", "auto", "payment"]} onPeriod={props.onPeriod} onClearAll={props.onClearAll} canClear={chips.length > 0 || props.period.preset !== "30d"} /> : null}
+      {props.filtersOpen ? <ReportFilterCard id="rel-filtros-remocoes" period={props.period} dateTypes={["entry", "exit", "auto", "payment"]} onPeriod={props.onPeriod} onClearAll={props.onClearAll} canClear={chips.length > 0 || props.period.preset !== "30d"}>
+        {props.scopes ? <ScopeFields scopes={props.scopes} scope={scope} onScope={props.onScope} /> : null}
+        {props.scopesFailed ? <p role="status">As listas de setor, pátio e delegacia não carregaram. <Button type="button" variant="ghost" onClick={props.onRetryScopes}>Tentar novamente</Button></p> : null}
+      </ReportFilterCard> : null}
       <ActionAlerts exportState={props.exportState} printState={props.printState} />
       {props.stale && !disabled ? <StaleDataBanner lastUpdatedAt={null} onRetry={props.onRetry} /> : null}
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(160px, 1fr))", gap: "var(--space-12)" }}><KpiStatCard icon={Truck} iconColor="var(--color-core-primary)" iconBg="var(--surface-subtle)" value={disabled ? "—" : props.data.totalVehicles} label="Total de veículos" onClick={disabled ? undefined : () => props.onClearAll?.()} ariaLabel="Total de veículos: mostrar todos" /></div>
       <ActiveFilterChips chips={chips} />
+      {!disabled && props.byAuthority ? <Card title="Remoções por delegacia" action={(props.scopes?.authorities.length ?? 0) > AUTHORITY_CHART_LIMIT ? <span>{AUTHORITY_CHART_LIMIT} de {props.scopes?.authorities.length} delegacias; as outras estão no Filtrar</span> : undefined}>
+        <ProportionBars kind="filter" ariaLabel="Filtrar por delegacia" pressedKey={scope.profileId} onSelect={(id) => props.onScope?.({ ...scope, profileId: scope.profileId === id ? null : id })} items={props.byAuthority.map((item) => ({ key: item.id, label: item.label, value: item.total, displayValue: item.total === null ? "—" : item.total.toLocaleString("pt-BR"), color: "var(--color-core-primary)" }))} />
+      </Card> : null}
       {props.status === "loading" ? <div className="pat-skel"><Skeleton lines={8} /></div> : null}
       {props.status === "forbidden" ? <StatePanel tone="forbidden" title="Acesso não permitido" detail="Seu perfil não pode consultar este relatório." /> : null}
       {props.status === "error" ? <StatePanel tone="error" title="Não foi possível carregar o relatório" detail="Tente novamente para consultar os dados do servidor." actions={<StatePanelAction label="Tentar novamente" onClick={props.onRetry} />} /> : null}
@@ -83,8 +105,31 @@ export function RemovalsContent(props: {
   );
 }
 
+function ScopeFields({ scopes, scope, onScope }: { readonly scopes: ReportScopes; readonly scope: RemovalScope; readonly onScope?: (scope: RemovalScope) => void }) {
+  const fields = [
+    // O servidor recusa setor e pátio juntos: escolher um tira o outro.
+    { id: "setor", label: "Setor", every: "Todos os setores", items: scopes.branches, value: scope.branchId, pick: (id: string | null): RemovalScope => ({ ...scope, branchId: id, yardId: null }) },
+    { id: "patio", label: "Pátio", every: "Todos os pátios", items: scopes.yards, value: scope.yardId, pick: (id: string | null): RemovalScope => ({ ...scope, yardId: id, branchId: null }) },
+    { id: "delegacia", label: "Delegacia", every: "Todas as delegacias", items: scopes.authorities, value: scope.profileId, pick: (id: string | null): RemovalScope => ({ ...scope, profileId: id }) },
+  ].filter((field) => field.items.length > 0);
+  if (fields.length === 0) return null;
+  return (
+    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(160px, 1fr))", gap: "var(--space-12)", marginBottom: "var(--space-12)" }}>
+      {fields.map((field) => (
+        <div key={field.id} className="pat-filter-field">
+          <label htmlFor={`rel-remocoes-${field.id}`}>{field.label}</label>
+          <select id={`rel-remocoes-${field.id}`} value={field.value ?? ""} onChange={(event) => onScope?.(field.pick(event.target.value || null))}>
+            <option value="">{field.every}</option>
+            {field.items.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
+          </select>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 function removalColumns(): DenseColumn<ProcessReportRow>[] {
-  const widths: Record<string, string> = { plate: "92px", brand: "9%", model: "11%", drv: "9%", owner: "12%", driver: "13%", uop: "8%", yard: "11%", entry: "88px", exit: "88px" };
+  const widths: Record<string, string> = { plate: "92px", brand: "9%", model: "11%", drv: "9%", owner: "11%", driver: "15%", uop: "8%", yard: "10%", entry: "88px", exit: "88px" };
   return [["plate", "Placa"], ["brand", "Marca"], ["model", "Modelo"], ["drv", "DRV"], ["owner", "Proprietário"], ["driver", "Condutor/Responsável"], ["uop", "UOP"], ["yard", "Pátio"], ["entry", "Entrada"], ["exit", "Saída"]].map(([key, header]) => ({ key, header, width: widths[key], render: (row) => <span title={String(valueFor(row, key) ?? "—")}>{valueFor(row, key) ?? "—"}</span> }));
 }
 function valueFor(row: ProcessReportRow, key: string) { return key === "owner" ? row.ownerName : key === "driver" ? row.driverName : key === "uop" ? row.uopName : key === "yard" ? row.yardName : key === "entry" ? formatDate(row.enteredAt) : key === "exit" ? formatDate(row.exitedAt) : row[key as keyof ProcessReportRow] as string | number | null | undefined; }

@@ -1,6 +1,6 @@
 import type { CSSProperties } from "react";
 
-import { EmptyState } from "../../../../components/ui";
+import { Alert, Button, EmptyState } from "../../../../components/ui";
 import { describeApprovalUndo, describeEventPayload, formatDateTime, truncateHash } from "../processes.adapter";
 import type { CustodyEventItem } from "../processes.types";
 
@@ -16,7 +16,23 @@ const dateStyle: CSSProperties = { fontSize: 12, color: "var(--text-secondary)" 
 const payloadRow: CSSProperties = { fontSize: 13, color: "#334155", marginTop: 4 };
 const hashStyle: CSSProperties = { fontFamily: "var(--font-mono, ui-monospace, monospace)", fontSize: 11, color: "#94A3B8", marginTop: 3 };
 
-export function ProcessTimeline({ events }: { readonly events: readonly CustodyEventItem[] }) {
+export function ProcessTimeline({ events, unread = false, onRetry }: {
+  readonly events: readonly CustodyEventItem[];
+  /** A última leitura falhou: o que se vê é o que já se tinha lido. Falha nunca aparece como histórico vazio. */
+  readonly unread?: boolean;
+  readonly onRetry?: () => void;
+}) {
+  if (unread) {
+    return (
+      <>
+        <Alert title={events.length > 0 ? "Não foi possível atualizar o histórico" : "Não foi possível carregar o histórico"} tone="warning">
+          {events.length > 0 ? "Os eventos abaixo são os da última leitura; pode haver outros mais novos." : "A leitura dos eventos falhou. Isto não quer dizer que não haja eventos."}
+        </Alert>
+        {onRetry ? <div style={{ margin: "8px 0 14px" }}><Button type="button" size="sm" variant="secondary" onClick={onRetry}>Ler o histórico de novo</Button></div> : null}
+        {events.length > 0 ? <ProcessTimeline events={events} /> : null}
+      </>
+    );
+  }
   if (events.length === 0) {
     return (
       <EmptyState

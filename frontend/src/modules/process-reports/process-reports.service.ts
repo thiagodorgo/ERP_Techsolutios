@@ -1,6 +1,6 @@
 import { apiBlobRequest, apiRequest } from "../../services/api/client";
-import { adaptProcessMovements, adaptRemovals } from "./process-reports.adapter";
-import type { PeriodPreset, ProcessMovementFilters, ProcessMovementsReport, ProcessReportKind, ProcessReportRow, RemovalFilters, RemovalsReport } from "./process-reports.types";
+import { adaptProcessMovements, adaptRemovals, adaptScopes } from "./process-reports.adapter";
+import type { PeriodPreset, ProcessMovementFilters, ProcessMovementsReport, ProcessReportKind, ProcessReportRow, RemovalFilters, RemovalsReport, ReportScopes } from "./process-reports.types";
 
 export const PROCESS_REPORT_API = { movements: "/reports/process-movements", removals: "/reports/removals", scopes: "/reports/scopes" } as const;
 
@@ -59,7 +59,7 @@ export async function fetchRemovals(filters: RemovalFilters): Promise<RemovalsRe
   return adaptRemovals(await apiRequest<unknown>(buildRemovalsPath(filters)));
 }
 
-export function fetchScopes(): Promise<unknown> { return apiRequest(PROCESS_REPORT_API.scopes); }
+export async function fetchScopes(): Promise<ReportScopes> { return adaptScopes(await apiRequest<unknown>(PROCESS_REPORT_API.scopes)); }
 
 /** A rota de exportação responde 202 `{ data: { status: "queued", export_job_id } }` quando o arquivo vai para a fila. */
 export function readExportJobId(input: unknown): string | null {

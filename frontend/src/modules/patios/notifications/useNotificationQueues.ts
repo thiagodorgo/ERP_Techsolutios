@@ -38,6 +38,8 @@ export function useNotificationQueues(target: NotificationsTarget | null, plate:
   const [stale, setStale] = useState(false);
   const [lastUpdatedAt, setLastUpdatedAt] = useState<Date | null>(null);
   const loadedOnce = useRef(false);
+  // Só a leitura mais nova entra: a resposta atrasada do cartão, da placa ou da organização anterior é descartada.
+  const request = useRef(0);
 
   const refresh = useCallback(async () => {
     if (!activeContext) return;
@@ -48,11 +50,13 @@ export function useNotificationQueues(target: NotificationsTarget | null, plate:
       return;
     }
     const queueActive = isQueueTarget(target);
+    const id = ++request.current;
     try {
       const [nextQueue, nextTrail] = await Promise.all([
         fetchToNotify(context, toNotifyQuery(queueActive ? target : null, plate, queueActive ? page : 1, queueActive ? pageSize : 1)),
         fetchTrail(context, trailQuery(queueActive ? null : target, plate, queueActive ? 1 : page, queueActive ? 1 : pageSize)),
       ]);
+      if (id !== request.current) return;
       setQueue(nextQueue);
       setTrail(nextTrail);
       setStatus("ready");
@@ -60,6 +64,7 @@ export function useNotificationQueues(target: NotificationsTarget | null, plate:
       setLastUpdatedAt(new Date());
       loadedOnce.current = true;
     } catch (error) {
+      if (id !== request.current) return;
       if (error instanceof ApiError && error.status === 403) {
         setStatus("forbidden");
         return;

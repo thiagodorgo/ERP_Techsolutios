@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { ApiError } from "../../services/api/client";
-import { downloadExport, fetchAllProcessMovements, fetchAllRemovals, fetchProcessMovements, fetchRemovals, saveReportFile } from "./process-reports.service";
-import type { ProcessMovementFilters, ProcessMovementsReport, ProcessReportKind, ProcessReportRow, ProcessReportStatus, RemovalFilters, RemovalsReport, ReportActionState } from "./process-reports.types";
+import { downloadExport, fetchAllProcessMovements, fetchAllRemovals, fetchProcessMovements, fetchRemovals, fetchScopes, saveReportFile } from "./process-reports.service";
+import type { AuthorityCount, ProcessMovementFilters, ProcessMovementsReport, ProcessReportKind, ProcessReportRow, ProcessReportStatus, RemovalFilters, RemovalsReport, ReportActionState, ReportScopeChoice, ReportScopes } from "./process-reports.types";
 
 export function useProcessMovements(filters: ProcessMovementFilters) {
   return useReport<ProcessMovementsReport>(() => fetchProcessMovements(filters), filters);
@@ -12,29 +12,74 @@ export function useRemovals(filters: RemovalFilters) {
   return useReport<RemovalsReport>(() => fetchRemovals(filters), filters);
 }
 
+/** As listas de setor, pátio e delegacia. Quem não pode ler as listas (`enabled` falso ou 403) fica sem esses filtros. */
+export function useReportScopes(enabled: boolean) {
+  const sequence = useRef(0);
+  const [scopes, setScopes] = useState<ReportScopes | null>(null);
+  const [failed, setFailed] = useState(false);
+  const refresh = useCallback(async () => {
+    const current = ++sequence.current;
+    setFailed(false);
+    if (!enabled) { setScopes(null); return; }
+    try {
+      const next = await fetchScopes();
+      if (current === sequence.current) setScopes(next);
+    } catch (cause) {
+      if (current === sequence.current) { setScopes(null); setFailed(!(cause instanceof ApiError && cause.status === 403)); }
+    }
+  }, [enabled]);
+  useEffect(() => { void refresh(); return () => { sequence.current += 1; }; }, [refresh]);
+  return { scopes, failed, refresh };
+}
+
+/** Quantas delegacias o gráfico compara: o servidor só devolve o total de uma por vez, então cada barra é uma consulta. */
+export const AUTHORITY_CHART_LIMIT = 8;
+
+/** Total de cada delegacia, contado no servidor com os MESMOS filtros da lista (menos a própria delegacia). */
+export function useRemovalsByAuthority(filters: Omit<RemovalFilters, "limit" | "offset" | "profileId">, authorities: readonly ReportScopeChoice[] | undefined): readonly AuthorityCount[] | null {
+  const [counts, setCounts] = useState<readonly AuthorityCount[] | null>(null);
+  useEffect(() => {
+    let active = true;
+    setCounts(null);
+    if (!authorities || authorities.length === 0) return undefined;
+    void Promise.all(authorities.slice(0, AUTHORITY_CHART_LIMIT).map(async (item): Promise<AuthorityCount> => {
+      try { return { ...item, total: (await fetchRemovals({ ...filters, profileId: item.id, limit: 1, offset: 0 })).totalVehicles }; }
+      catch { return { ...item, total: null }; }
+    })).then((next) => { if (active) setCounts(next); });
+    return () => { active = false; };
+  }, [authorities, filters]);
+  return counts;
+}
+
 // Dados desatualizados (§7) = há uma lista na tela e a última atualização falhou. Resposta descartada por uma busca mais
 // nova NÃO é desatualização (a mais nova vai chegar), e erro ou acesso não permitido nunca vêm com a faixa (achado S2).
-function useReport<T extends { readonly items: readonly unknown[] }>(load: () => Promise<T>, dependency: unknown) {
+// Se os filtros mudaram e a busca nova falhou, a lista antiga é de OUTROS filtros: sai da tela e fica o erro. Só a troca
+// de página mantém a lista, com a faixa.
+function useReport<T extends { readonly items: readonly unknown[] }>(load: () => Promise<T>, dependency: ProcessMovementFilters | RemovalFilters) {
+  const slice = JSON.stringify({ ...dependency, offset: 0 });
   const sequence = useRef(0);
-  const hasData = useRef(false);
+  const loadedFor = useRef<string | null>(null);
   const [data, setData] = useState<T | null>(null);
   const [status, setStatus] = useState<ProcessReportStatus>("loading");
   const [stale, setStale] = useState(false);
   const refresh = useCallback(async () => {
     const current = ++sequence.current;
-    if (!hasData.current) setStatus("loading");
+    if (loadedFor.current === null) setStatus("loading");
     try {
       const next = await load();
       if (current !== sequence.current) return;
-      hasData.current = true;
+      loadedFor.current = slice;
       setData(next);
       setStatus(next.items.length === 0 ? "empty" : "ready");
       setStale(false);
     } catch (cause) {
       if (current !== sequence.current) return;
-      if (cause instanceof ApiError && cause.status === 403) { setStatus("forbidden"); setStale(false); }
-      else if (hasData.current) setStale(true);
-      else { setStatus("error"); setStale(false); }
+      const forbidden = cause instanceof ApiError && cause.status === 403;
+      if (!forbidden && loadedFor.current === slice) { setStale(true); return; }
+      loadedFor.current = null;
+      setData(null);
+      setStatus(forbidden ? "forbidden" : "error");
+      setStale(false);
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [dependency]);
@@ -52,23 +97,42 @@ export function useReportFileActions(report: ProcessReportKind, filters: Process
   const [exportState, setExportState] = useState<ReportActionState>(IDLE);
   const [printState, setPrintState] = useState<ReportActionState>(IDLE);
   const [printRows, setPrintRows] = useState<readonly ProcessReportRow[] | null>(null);
+  const mounted = useRef(true);
+  const exporting = useRef(false);
+  const printing = useRef(0);
+  const printBusy = useRef(false);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
+  // A impressão leva o período e os filtros de agora: a preparada com os anteriores é descartada.
+  useEffect(() => () => { printing.current += 1; printBusy.current = false; setPrintState(IDLE); setPrintRows(null); }, [filters]);
   const runExport = useCallback(async (format: "csv" | "xlsx") => {
+    if (exporting.current) return;
+    exporting.current = true;
     setExportState({ busy: true, error: null });
     try {
-      saveReportFile(await downloadExport(report, filters, format));
+      const file = await downloadExport(report, filters, format);
+      if (!mounted.current) return;
+      saveReportFile(file);
       setExportState(IDLE);
     } catch (cause) {
-      setExportState({ busy: false, error: actionMessage(cause, "Não foi possível gerar o arquivo. Tente de novo.") });
+      if (mounted.current) setExportState({ busy: false, error: actionMessage(cause, "Não foi possível gerar o arquivo. Tente de novo.") });
+    } finally {
+      exporting.current = false;
     }
   }, [filters, report]);
   const runPrint = useCallback(async () => {
+    if (printBusy.current) return;
+    printBusy.current = true;
+    const current = ++printing.current;
     setPrintState({ busy: true, error: null });
     try {
       const rows = report === "movements" ? await fetchAllProcessMovements(filters as ProcessMovementFilters) : await fetchAllRemovals(filters as RemovalFilters);
+      if (current !== printing.current) return;
       setPrintRows(rows);
       setPrintState(IDLE);
     } catch (cause) {
-      setPrintState({ busy: false, error: actionMessage(cause, "Não foi possível preparar a impressão. Tente de novo.") });
+      if (current === printing.current) setPrintState({ busy: false, error: actionMessage(cause, "Não foi possível preparar a impressão. Tente de novo.") });
+    } finally {
+      if (current === printing.current) printBusy.current = false;
     }
   }, [filters, report]);
   const clearPrint = useCallback(() => setPrintRows(null), []);

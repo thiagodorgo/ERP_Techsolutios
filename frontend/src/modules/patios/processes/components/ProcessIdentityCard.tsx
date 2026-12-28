@@ -18,12 +18,15 @@ export function ProcessIdentityCard({
   process,
   yardName,
   currentSpot,
+  spotUnread = false,
   vehicleTypeName,
   canOpenServiceOrder = false,
 }: {
   readonly process: ProcessDetail;
   readonly yardName: string | null;
   readonly currentSpot: { readonly code: string } | null;
+  /** A leitura da vaga falhou: sem vaga conhecida, a tela diz que não sabe. */
+  readonly spotUnread?: boolean;
   readonly vehicleTypeName?: string | null;
   readonly canOpenServiceOrder?: boolean;
 }) {
@@ -77,7 +80,7 @@ export function ProcessIdentityCard({
           <MapPin size={16} aria-hidden color="#2563EB" />
           <span style={valueStyle}>
             {yardName ? yardName : process.yardId ? "Pátio" : "Ainda sem pátio definido"}
-            {currentSpot ? ` · Vaga ${currentSpot.code}` : process.yardId ? " · Sem vaga alocada" : ""}
+            {currentSpot ? ` · Vaga ${currentSpot.code}` : !process.yardId ? "" : spotUnread ? " · Não foi possível ler a vaga" : " · Sem vaga alocada"}
           </span>
         </div>
         {/* B-LEG-M12-12b — setor e UOP da entrada, pelos nomes que o servidor resolve. */}

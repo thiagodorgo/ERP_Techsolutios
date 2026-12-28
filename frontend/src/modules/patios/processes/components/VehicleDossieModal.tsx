@@ -227,10 +227,12 @@ export type VehicleDossieViewProps = {
   readonly notFound: boolean;
   readonly process: ProcessDetail | null;
   readonly events: readonly CustodyEventItem[];
+  readonly eventsUnread?: boolean;
   readonly verify: VerifyResult | null;
   readonly inspection: InspectionView;
   readonly yardName: string | null;
   readonly currentSpot: { readonly code: string } | null;
+  readonly spotUnread?: boolean;
   readonly statement: ChargeStatementView | null;
   readonly statementLoading: boolean;
   readonly statementError: string | null;
@@ -304,10 +306,12 @@ function DossieContent({
   notFound,
   process,
   events,
+  eventsUnread,
   verify,
   inspection,
   yardName,
   currentSpot,
+  spotUnread,
   statement,
   statementLoading,
   statementError,
@@ -417,7 +421,7 @@ function DossieContent({
       <div role="tabpanel" aria-label={tabs.find((item) => item.id === effectiveTab)?.label} style={panelStack}>
         {effectiveTab === "overview" ? (
           <>
-            <ProcessIdentityCard process={process} yardName={yardName} currentSpot={currentSpot} />
+            <ProcessIdentityCard process={process} yardName={yardName} currentSpot={currentSpot} spotUnread={spotUnread} />
             {notificationsSection}
             {/* Ω-VID PR-07 (junta, MÉDIA) — como a vaga do mapa deixou de navegar para a página e passou a abrir ESTE
                 modal, a transição da FSM de custódia (impound:transition) precisa viver aqui também, senão o operador
@@ -563,7 +567,7 @@ function DossieContent({
               <IntegritySeal verify={verify} loading={loading} />
             </Card>
             <Card title="Linha do tempo da custódia">
-              <ProcessTimeline events={events} />
+              <ProcessTimeline events={events} unread={eventsUnread} />
             </Card>
           </>
         ) : null}
@@ -636,7 +640,7 @@ export function VehicleDossieModal({
   const [chargeModalOpen, setChargeModalOpen] = useState(false);
   const [manualNoteWindowOpen, setManualNoteWindowOpen] = useState(false);
 
-  const { process, events, verify, inspection: dossieInspection, read: processRead, unreadParts, yardName, currentSpot, loading, error, notFound, reload, context } = useProcessDossie(processId, canRead);
+  const { process, events, eventsUnread, verify, inspection: dossieInspection, read: processRead, unreadParts, yardName, currentSpot, spotUnread, loading, error, notFound, reload, context } = useProcessDossie(processId, canRead);
   const inspectionReading = useInspectionReading(context, process?.id, dossieInspection, Boolean(process) && !loading);
   const inspection = inspectionReading.view;
 
@@ -824,10 +828,12 @@ export function VehicleDossieModal({
         notFound={notFound}
         process={process}
         events={events}
+        eventsUnread={eventsUnread}
         verify={verify}
         inspection={inspection}
         yardName={yardName}
         currentSpot={currentSpot}
+        spotUnread={spotUnread}
         statement={statement}
         statementLoading={statementLoading}
         statementError={statementError}
@@ -955,9 +961,11 @@ export function VehicleDossieModal({
                 printLogo={printLogo}
                 yardName={yardName}
                 currentSpot={currentSpot}
+                spotUnread={spotUnread}
                 inspection={inspection}
                 verify={verify}
                 events={events}
+                eventsUnread={eventsUnread}
                 statement={statement}
                 chargesDenied={statementDenied}
                 checklistDenied={checklistDenied}
