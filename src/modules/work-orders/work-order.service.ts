@@ -63,6 +63,7 @@ import type {
   UpdateWorkOrderInput,
   WorkOrderAssignedToActorScope,
   WorkOrder,
+  WorkOrderBillingStatus,
   WorkOrderRequestSource,
   WorkOrderActorContext,
   WorkOrderCustomerLink,
@@ -90,6 +91,8 @@ import {
   workOrderNotAssignedError,
   workOrderNotFoundError,
 } from "./work-order.types.js";
+// B-LEG-M04-07 07e — o portão e o predicado do faturamento vivem numa fonte só (work-order-billing.ts).
+import { actorMayReadWorkOrderBilling, listInvoicedWorkOrderIds } from "./work-order-billing.js";
 import {
   assertNonEmptyString,
   assertStatusTransition,
@@ -591,9 +594,17 @@ export class WorkOrderService {
     const yardPendingOnly = parseYardFilter(query.yard);
     if (yardPendingOnly) await this.assertMayListYardPending(actor);
 
+    // B-LEG-M04-07 07e — `billing_status=not_invoiced`: concluída e sem Título de faturamento válido.
+    // O portão é a leitura financeira da tela irmã (`work_order_financials:read`): sem ela, 403 — o filtro
+    // não roda às escondidas nem vaza por contagem. O predicado e o recorte (organização, pátios, atribuição
+    // acima) valem iguais nos dois repositórios; `billingTotals` volta com o MESMO where, sem paginação.
+    const billingNotInvoicedOnly = parseBillingStatusFilter(query.billing_status ?? query.billingStatus);
+    if (billingNotInvoicedOnly && !actorMayReadWorkOrderBilling(actor)) throw billingFilterForbiddenError();
+
     return this.repository.list({
       ...input,
       ...(yardPendingOnly ? { yardPendingOnly } : {}),
+      ...(billingNotInvoicedOnly ? { billingNotInvoicedOnly } : {}),
       ...(assignedToActor ? { assignedToActor } : {}),
       ...(yardRead ? { yardRead } : {}),
       ...(openOnly ? { openOnly } : {}),
@@ -1300,6 +1311,37 @@ export class WorkOrderService {
     }
     const typeInfo = await pending;
     return fieldServiceKindOf(typeInfo?.serviceType);
+  }
+
+  /**
+   * B-LEG-M04-07 07e — a situação de faturamento das OS da página (molde do `describeCheckinForList`: um
+   * mapa por chamada, UMA consulta por página). "invoiced" = existe Título a receber VÁLIDO sobre a OS
+   * (vivo, status ≠ cancelled; complementar conta, parcialmente pago conta — não se confunde pagamento
+   * PARCIAL com "sem faturar"); regra e citações em work-order-billing.ts. Sem a leitura financeira da tela
+   * irmã (`work_order_financials:read`) devolve `undefined` e o DTO omite a chave: sem permissão, não aparece.
+   */
+  async describeBillingStatusForList(
+    actor: WorkOrderActorContext,
+    items: readonly WorkOrder[],
+  ): Promise<ReadonlyMap<string, WorkOrderBillingStatus> | undefined> {
+    if (!actorMayReadWorkOrderBilling(actor) || items.length === 0) return undefined;
+    const invoiced = await listInvoicedWorkOrderIds(
+      actor.tenantId,
+      items.map((item) => item.id),
+    );
+    return new Map(
+      items.map((item) => [item.id, invoiced.has(item.id) ? ("invoiced" as const) : ("not_invoiced" as const)]),
+    );
+  }
+
+  /** B-LEG-M04-07 07e — a mesma regra para uma OS só (o detalhe); `undefined` sem a leitura financeira. */
+  async describeBillingStatus(
+    actor: WorkOrderActorContext,
+    workOrder: WorkOrder,
+  ): Promise<WorkOrderBillingStatus | undefined> {
+    if (!actorMayReadWorkOrderBilling(actor)) return undefined;
+    const invoiced = await listInvoicedWorkOrderIds(actor.tenantId, [workOrder.id]);
+    return invoiced.has(workOrder.id) ? "invoiced" : "not_invoiced";
   }
 
   /**
@@ -3464,6 +3506,26 @@ function parseYardFilter(value: unknown): boolean {
   if (value === undefined || value === "") return false;
   if (value === "none") return true;
   throw new WorkOrderError(400, "WORK_ORDER_FILTER_INVALID", "invalid_yard_filter", "yard only accepts none.");
+}
+
+// B-LEG-M04-07 07e — `billing_status`: só existe o valor do corte da tela irmã ("concluídas sem faturar").
+// Qualquer outro valor é 400 (o parâmetro é público no contrato; aceitar "invoiced" aqui inventaria um
+// segundo corte que o mandato não pede). Molde do parseYardFilter acima.
+function parseBillingStatusFilter(value: unknown): boolean {
+  if (value === undefined || value === "") return false;
+  if (value === "not_invoiced") return true;
+  throw new WorkOrderError(400, "WORK_ORDER_FILTER_INVALID", "invalid_billing_status", "billing_status only accepts not_invoiced.");
+}
+
+// B-LEG-M04-07 07e — o corte de faturamento é de quem LÊ o financeiro da OS (a permissão da rota irmã
+// /work-orders/:id/financial-items). Espelho do yardFilterForbiddenError (work-order-yard-change.ts).
+function billingFilterForbiddenError(): WorkOrderError {
+  return new WorkOrderError(
+    403,
+    "FORBIDDEN",
+    "billing_filter_requires_financial_read",
+    "O corte por faturamento exige a leitura do financeiro da OS.",
+  );
 }
 
 function yardScopeUnavailableError(reason: "scope_resolver_unavailable" | "scope_resolution_failed"): WorkOrderError {

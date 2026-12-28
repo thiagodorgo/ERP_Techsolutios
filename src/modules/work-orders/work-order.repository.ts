@@ -32,6 +32,9 @@ import type {
   WorkOrderStatus,
 } from "./work-order.types.js";
 import type { MemoryWorkOrderScope, WorkOrderWriteRepository } from "./work-order-scope.js";
+// B-LEG-M04-07 07e — o predicado de faturamento (título a receber válido) e a Σ dos itens faturáveis,
+// na fonte única do módulo (work-order-billing.ts); o Prisma espelha o MESMO predicado em buildWhere.
+import { listInvoicedWorkOrderIds, sumInvoiceableItemsByCurrency } from "./work-order-billing.js";
 import { WorkOrderCreateAlreadyClaimedError, type WorkOrderCreateReceipt, type WorkOrderCreateUnit } from "./work-order-create-unit.js";
 import { assertCheckinVerdictForStatus } from "./work-order.checkin.js";
 import type { ChangeWorkOrderYardUnit, ChangeWorkOrderYardUnitInput } from "./work-order-yard-change.js";
@@ -375,7 +378,7 @@ export class InMemoryWorkOrderRepository implements WorkOrderRepository {
   }
 
   async list(input: ListWorkOrdersInput): Promise<ListWorkOrdersResult> {
-    const filtered = this.sortedWorkOrders()
+    let filtered = this.sortedWorkOrders()
       .filter((workOrder) => workOrder.tenantId === input.tenantId)
       .filter((workOrder) => !input.status || workOrder.status === input.status)
       .filter((workOrder) => !input.priority || workOrder.priority === input.priority)
@@ -389,6 +392,26 @@ export class InMemoryWorkOrderRepository implements WorkOrderRepository {
       .filter((workOrder) => !input.assignedToActor || matchesAssignedToActor(workOrder, input.assignedToActor))
       .filter((workOrder) => !input.openOnly || !WORK_ORDER_TERMINAL_STATUSES.includes(workOrder.status))
       .filter((workOrder) => !input.yardPendingOnly || !workOrder.yardId);
+
+    // B-LEG-M04-07 07e — "concluída e sem faturar": concluída E sem Título a receber VÁLIDO (o predicado
+    // vive em work-order-billing.ts). Entra DEPOIS dos recortes de organização/pátio/atribuição acima e
+    // ANTES da paginação: `total`, `billingTotals` e as páginas falam do MESMO conjunto.
+    let billingTotals: ListWorkOrdersResult["billingTotals"];
+    if (input.billingNotInvoicedOnly) {
+      const completed = filtered.filter((workOrder) => workOrder.status === "completed");
+      const invoiced = await listInvoicedWorkOrderIds(
+        input.tenantId,
+        completed.map((workOrder) => workOrder.id),
+      );
+      filtered = completed.filter((workOrder) => !invoiced.has(workOrder.id));
+      billingTotals = {
+        count: filtered.length,
+        byCurrency: await sumInvoiceableItemsByCurrency(
+          input.tenantId,
+          filtered.map((workOrder) => workOrder.id),
+        ),
+      };
+    }
 
     // B-SAN3-13 (R2-1 + E2) — modo cursor (`paginate: "cursor"`, inclusive na 1ª página): ordem `id desc` (string do
     // uuid canônico minúsculo — a mesma ordem do `uuid` do Postgres, provada no B15-db), página `id < cursor` quando
@@ -404,6 +427,7 @@ export class InMemoryWorkOrderRepository implements WorkOrderRepository {
         limit: input.limit,
         offset: 0,
         nextCursor: nextWorkOrderCursor(items, input.limit),
+        ...(billingTotals ? { billingTotals } : {}),
       };
     }
 
@@ -413,6 +437,7 @@ export class InMemoryWorkOrderRepository implements WorkOrderRepository {
       limit: input.limit,
       offset: input.offset,
       nextCursor: null,
+      ...(billingTotals ? { billingTotals } : {}),
     };
   }
 

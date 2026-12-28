@@ -24,9 +24,12 @@ export class WorkOrderController {
     const checkin = await service.describeCheckinForList(actor, result.items);
     // B-SAN3-15b (P7) — guincho ou prestador, decidido pelo servidor (o app não deduz o tipo).
     const serviceKind = await service.describeServiceKindForList(actor, result.items);
+    // B-LEG-M04-07 07e — faturado ou não, decidido pelo servidor (a tela não deduz). `undefined` sem a
+    // leitura financeira da tela irmã → a chave `billingStatus` não aparece (sem permissão, não aparece).
+    const billingStatus = await service.describeBillingStatusForList(actor, result.items);
 
     return {
-      body: toWorkOrderListDto(result, checkin, serviceKind),
+      body: toWorkOrderListDto(result, checkin, serviceKind, billingStatus),
     };
   }
 
@@ -65,9 +68,11 @@ export class WorkOrderController {
     const { workOrder, links, checklists, mayChangeYard } = await service.getWithLinks(actor, readRouteParam(request.params.workOrderId));
     // B-SAN3-15b (P7) — o detalhe leva o tipo pela mesma regra da lista; só este handler passa a chave.
     const serviceKind = await service.describeServiceKind(actor, workOrder);
+    // B-LEG-M04-07 07e — o detalhe leva a situação de faturamento pela MESMA regra da lista.
+    const billingStatus = await service.describeBillingStatus(actor, workOrder);
 
     return {
-      data: { ...toWorkOrderDto(workOrder, links, checklists, serviceKind), mayChangeYard },
+      data: { ...toWorkOrderDto(workOrder, links, checklists, serviceKind, billingStatus), mayChangeYard },
     };
   }
 
