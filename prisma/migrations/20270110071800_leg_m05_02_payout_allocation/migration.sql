@@ -89,6 +89,7 @@ CREATE TABLE "payout_charges" (
   "id" UUID NOT NULL DEFAULT gen_random_uuid(), "tenant_id" UUID NOT NULL, "intent_id" UUID NOT NULL,
   "process_id" UUID NOT NULL, "yard_id" UUID NOT NULL, "profile_id" UUID,
   "rule_id" UUID, "fallback_recipient_id" UUID,
+  "rule_accounts" JSONB NOT NULL DEFAULT '{}',
   "status" "PayoutAllocationStatus" NOT NULL DEFAULT 'CALCULATED',
   "service_due_amount" DECIMAL(12,2) NOT NULL, "platform_margin_amount" DECIMAL(12,2) NOT NULL,
   "gross_amount" DECIMAL(12,2) NOT NULL, "gateway_fee_amount" DECIMAL(12,2) NOT NULL,
@@ -120,13 +121,15 @@ CREATE TABLE "payout_allocations" (
     CASE "kind" WHEN 'RULE' THEN 'YARD' WHEN 'RESIDUAL' THEN 'ORGANIZATION' ELSE 'PLATFORM' END
   ) STORED NOT NULL,
   "rule_id" UUID, "rule_version" INTEGER, "profile_id" UUID, "profile_version" INTEGER, "rate" DECIMAL(9,6), "payment_account_ref" TEXT,
+  "basis_reason" TEXT NOT NULL DEFAULT '',
   "amount" DECIMAL(12,2) NOT NULL, "status" "PayoutAllocationStatus" NOT NULL DEFAULT 'CALCULATED',
   "created_at" TIMESTAMPTZ(6) NOT NULL DEFAULT CURRENT_TIMESTAMP,
   CONSTRAINT "payout_allocations_pkey" PRIMARY KEY ("id"),
   CONSTRAINT payout_allocations_amount_nonnegative CHECK (amount >= 0),
   CONSTRAINT payout_allocations_kind_coherence_check CHECK (
     ("kind" = 'RULE' AND "rule_id" IS NOT NULL AND "rule_version" > 0
-      AND "rule_version" IS NOT NULL AND "rate" IS NOT NULL AND "rate" BETWEEN 0 AND 100)
+      AND "rule_version" IS NOT NULL AND "rate" IS NOT NULL AND "rate" BETWEEN 0 AND 100
+      AND NULLIF("payment_account_ref", '') IS NOT NULL)
     OR ("kind" IN ('RESIDUAL', 'PLATFORM_MARGIN') AND "rule_id" IS NULL
       AND "rule_version" IS NULL AND "profile_id" IS NULL AND "rate" IS NULL)
   ),
@@ -152,6 +155,7 @@ CREATE UNIQUE INDEX "payout_allocations_tenant_charge_rule_recipient_key"
 CREATE TABLE "payout_holds" (
   "id" UUID NOT NULL DEFAULT gen_random_uuid(), "tenant_id" UUID NOT NULL, "charge_id" UUID NOT NULL,
   "intent_id" UUID NOT NULL, "process_id" UUID NOT NULL, "due_recipient_id" UUID NOT NULL, "reason" TEXT NOT NULL,
+  "basis_reason" TEXT NOT NULL DEFAULT '',
   "status" TEXT NOT NULL DEFAULT 'DUE', "amount" DECIMAL(12,2) NOT NULL, "remaining_amount" DECIMAL(12,2) NOT NULL,
   "created_at" TIMESTAMPTZ(6) NOT NULL DEFAULT CURRENT_TIMESTAMP,
   CONSTRAINT "payout_holds_pkey" PRIMARY KEY ("id"),
@@ -193,6 +197,77 @@ CREATE TRIGGER "payout_holds_preserve_history"
   BEFORE INSERT OR UPDATE OR DELETE ON "payout_holds"
   FOR EACH ROW EXECUTE FUNCTION "payout_preserve_ledger_history"();
 
+-- Capture the accounts that the selected rule actually uses. Lock the source rows
+-- through commit, and keep the capture immutable with the rest of the charge.
+CREATE FUNCTION "payout_capture_rule_accounts"() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  SELECT COALESCE(jsonb_object_agg(account."id", jsonb_build_object(
+    'reason', CASE
+      WHEN NOT NEW."yard_active" THEN 'YARD_INACTIVE'
+      WHEN NULLIF(account."payment_account_ref", '') IS NULL THEN 'MISSING_ACCOUNT'
+      WHEN account."status" <> 'ACTIVE' THEN 'ACCOUNT_INACTIVE'
+      WHEN account."account_confirmed_at" IS NULL THEN 'ACCOUNT_UNCONFIRMED'
+      ELSE 'ELIGIBLE'
+    END,
+    'status', account."status", 'confirmedAt', account."account_confirmed_at",
+    'paymentAccountRef', account."payment_account_ref", 'percentage', account."percentage",
+    'enteredProfileAt', account."entered_profile_at", 'entrySeq', account."entry_seq"
+  )), '{}'::jsonb) INTO NEW."rule_accounts"
+  FROM (
+    SELECT r."id", r."status", r."payment_account_ref", r."account_confirmed_at",
+           COALESCE(s."percentage", pr."percentage") AS "percentage",
+           s."entered_profile_at", s."entry_seq"
+    FROM "payout_rules" pr
+    LEFT JOIN "yard_payout_profile_shares" s
+      ON s."tenant_id" = pr."tenant_id" AND s."profile_id" = pr."profile_id"
+    JOIN "payout_recipients" r
+      ON r."tenant_id" = pr."tenant_id" AND r."yard_id" = pr."yard_id"
+     AND r."id" = COALESCE(s."recipient_id", pr."recipient_id") AND r."kind" = 'YARD'
+    WHERE pr."tenant_id" = NEW."tenant_id" AND pr."yard_id" = NEW."yard_id"
+      AND pr."id" = NEW."rule_id"
+    ORDER BY r."id"
+    FOR SHARE OF r
+  ) account;
+  RETURN NEW;
+END;
+$$;
+CREATE TRIGGER "payout_charges_capture_rule_accounts"
+  BEFORE INSERT ON "payout_charges"
+  FOR EACH ROW EXECUTE FUNCTION "payout_capture_rule_accounts"();
+
+CREATE FUNCTION "payout_capture_part_basis"() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+  charge_row "payout_charges"%ROWTYPE;
+  direct_recipient_id uuid;
+BEGIN
+  SELECT * INTO charge_row FROM "payout_charges"
+    WHERE "tenant_id" = NEW."tenant_id" AND "id" = NEW."charge_id";
+  IF TG_TABLE_NAME = 'payout_holds' THEN
+    NEW."basis_reason" := COALESCE(charge_row."rule_accounts" -> NEW."due_recipient_id"::text ->> 'reason', NEW."reason");
+  ELSIF NEW."kind" = 'RULE' THEN
+    NEW."basis_reason" := COALESCE(charge_row."rule_accounts" -> NEW."recipient_id"::text ->> 'reason', 'NO_RULE');
+  ELSIF NEW."kind" = 'RESIDUAL' THEN
+    IF charge_row."profile_id" IS NOT NULL THEN
+      NEW."basis_reason" := 'PROFILE';
+    ELSE
+      SELECT "recipient_id" INTO direct_recipient_id FROM "payout_rules"
+        WHERE "tenant_id" = NEW."tenant_id" AND "id" = charge_row."rule_id";
+      NEW."basis_reason" := COALESCE(charge_row."rule_accounts" -> direct_recipient_id::text ->> 'reason',
+        CASE WHEN NOT charge_row."yard_active" THEN 'YARD_INACTIVE' ELSE 'NO_RULE' END);
+    END IF;
+  ELSE
+    NEW."basis_reason" := 'PLATFORM_MARGIN';
+  END IF;
+  RETURN NEW;
+END;
+$$;
+CREATE TRIGGER "payout_allocations_capture_basis"
+  BEFORE INSERT ON "payout_allocations"
+  FOR EACH ROW EXECUTE FUNCTION "payout_capture_part_basis"();
+CREATE TRIGGER "payout_holds_capture_basis"
+  BEFORE INSERT ON "payout_holds"
+  FOR EACH ROW EXECUTE FUNCTION "payout_capture_part_basis"();
+
 CREATE FUNCTION "payout_charge_assert_balance"() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE
   target_charge uuid;
@@ -204,6 +279,7 @@ DECLARE
   holds_total numeric;
   margin_total numeric;
   residual_count bigint;
+  direct_account_eligible boolean := false;
   rule_count bigint;
   hold_count bigint;
   expected_yard_total numeric;
@@ -287,10 +363,15 @@ BEGIN
       RAISE EXCEPTION 'payout_charge_beneficiary_unbalanced' USING ERRCODE = '23514';
     END IF;
     expected_yard_total := charge_row."distributable_base_amount";
-  ELSIF rule_count = 1 AND charge_row."rule_id" IS NOT NULL THEN
-    expected_yard_total := ROUND(charge_row."distributable_base_amount" * frozen_rule."percentage" / 100, 2);
   ELSE
-    expected_yard_total := charge_row."distributable_base_amount";
+    direct_account_eligible := COALESCE(
+      charge_row."rule_accounts" -> frozen_rule."recipient_id"::text ->> 'reason' = 'ELIGIBLE', false
+    );
+    IF direct_account_eligible THEN
+      expected_yard_total := ROUND(charge_row."distributable_base_amount" * frozen_rule."percentage" / 100, 2);
+    ELSE
+      expected_yard_total := charge_row."distributable_base_amount";
+    END IF;
   END IF;
 
   yard_total := yard_total + holds_total;
@@ -340,6 +421,25 @@ BEGIN
          )
      ) THEN
     RAISE EXCEPTION 'payout_charge_beneficiary_unbalanced' USING ERRCODE = '23514';
+  END IF;
+
+  IF EXISTS (
+    SELECT 1 FROM "payout_allocations" a
+    WHERE a."tenant_id" = NEW."tenant_id" AND a."charge_id" = target_charge AND a."kind" = 'RULE'
+      AND (a."basis_reason" <> 'ELIGIBLE'
+        OR a."payment_account_ref" IS DISTINCT FROM
+          (charge_row."rule_accounts" -> a."recipient_id"::text ->> 'paymentAccountRef')
+        OR (charge_row."profile_id" IS NOT NULL AND a."amount" = 0))
+  ) OR (charge_row."profile_id" IS NULL AND direct_account_eligible AND rule_count <> 1) THEN
+    RAISE EXCEPTION 'payout_rule_account_incoherent' USING ERRCODE = '23514';
+  END IF;
+
+  IF EXISTS (
+    SELECT 1 FROM "payout_holds" h
+    WHERE h."tenant_id" = NEW."tenant_id" AND h."charge_id" = target_charge AND h."status" = 'DUE'
+      AND h."basis_reason" = 'ELIGIBLE'
+  ) THEN
+    RAISE EXCEPTION 'payout_hold_account_eligible' USING ERRCODE = '23514';
   END IF;
 
   IF charge_row."profile_id" IS NOT NULL AND EXISTS (
@@ -404,6 +504,8 @@ COMMIT;
 -- BEGIN;
 -- DROP TABLE "payout_holds", "payout_allocations", "payout_charges", "yard_payout_tax_settings", "tenant_payout_settings";
 -- DROP FUNCTION "payout_charge_assert_balance"();
+-- DROP FUNCTION "payout_capture_part_basis"();
+-- DROP FUNCTION "payout_capture_rule_accounts"();
 -- DROP FUNCTION "payout_preserve_ledger_history"();
 -- DROP FUNCTION "payout_tax_settings_guard_period"();
 -- DROP TYPE "PayoutAllocationStatus";

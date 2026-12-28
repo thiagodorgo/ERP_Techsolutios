@@ -5106,6 +5106,7 @@ model PayoutCharge {
   profile_id                String?                @db.Uuid
   rule_id                   String?                @db.Uuid
   fallback_recipient_id     String?                @db.Uuid
+  rule_accounts             Json                   @default("{}")
   status                    PayoutAllocationStatus @default(CALCULATED)
   service_due_amount        Decimal                @db.Decimal(12, 2)
   platform_margin_amount    Decimal                @db.Decimal(12, 2)
@@ -5148,6 +5149,7 @@ model PayoutAllocation {
   profile_version     Int?
   rate                Decimal?               @db.Decimal(9, 6)
   payment_account_ref String?
+  basis_reason        String                 @default("")
   amount              Decimal                @db.Decimal(12, 2)
   status              PayoutAllocationStatus @default(CALCULATED)
   created_at          DateTime               @default(now()) @db.Timestamptz(6)
@@ -5169,6 +5171,7 @@ model PayoutHold {
   process_id       String          @db.Uuid
   due_recipient_id String          @db.Uuid
   reason           String
+  basis_reason     String          @default("")
   status           String          @default("DUE")
   amount           Decimal         @db.Decimal(12, 2)
   remaining_amount Decimal         @db.Decimal(12, 2)
