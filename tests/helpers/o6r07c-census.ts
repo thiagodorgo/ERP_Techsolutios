@@ -480,7 +480,9 @@ export function classificar(c3: any, s3: any, snap: Instantaneo | null): Classif
   for (const r of c3.rotas) {
     const k = "ROTA " + r.method + " " + r.path; const v = vivas.get(k);
     const semAlc = ["field_technician", "technician"].every((p) => !r[p].alcanca && /^(401|403):/.test(r[p].k));
-    Object.assign(v, { r, leitura: r.method === "GET" || r.method === "HEAD", prop: SEG.test(r.path) || r.path.endsWith("/mobile/evidence-uploads") || Boolean(r.tocaCaminho), semAlcance: semAlc });
+    // O QR chega no corpo de um POST, mas o handler só consulta a projeção da OS atribuída.
+    const leituraQr = k === "ROTA POST /api/v1/work-orders/field-vehicle/resolve-qr";
+    Object.assign(v, { r, leitura: leituraQr || r.method === "GET" || r.method === "HEAD", prop: leituraQr || SEG.test(r.path) || r.path.endsWith("/mobile/evidence-uploads") || Boolean(r.tocaCaminho), semAlcance: semAlc });
   }
   for (const p of s3.pares) {
     const k = "PAR " + p.lote + " · " + p.type;

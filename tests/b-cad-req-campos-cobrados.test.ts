@@ -199,7 +199,7 @@ const CASOS: Record<string, Caso> = {
         corpo: { name: `Organização ${n()}`, group: { id: groupId }, admin: { ...admin, email: `adm-${n()}@example.com` } },
       };
     },
-    // Em grupo existente, a organização pode nascer sem administrador.
+    // Em grupo existente, a rota também exige o primeiro administrador.
     campos: { admin_name: ["admin"], admin_email: ["admin"] },
   },
   branch: {

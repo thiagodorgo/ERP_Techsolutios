@@ -228,14 +228,6 @@
       "teste": "tests/b-cad-estrutura-criterio-db.test.ts",
       "rotas": [
         "POST /api/v1/platform/tenants"
-      ],
-      "falta": {
-        "bloco": "F13",
-        "nota": "organização sem admin não nasce (linha 1); ainda não cobrados pelo servidor: admin_name, admin_email"
-      },
-      "naoCobrados": [
-        "admin_name",
-        "admin_email"
       ]
     },
     "branch": {
@@ -656,17 +648,9 @@
         "funcao": "createAuctioneer"
       },
       "tela": null,
-      "teste": null,
+      "teste": "tests/b-cad-leilao-cadastros-criterio-db.test.ts",
       "rotas": [
         "POST /api/v1/letter-cadastros/auctioneers"
-      ],
-      "falta": {
-        "bloco": "F13",
-        "nota": "filial + registro (linha 22); ainda não cobrados pelo servidor: branch_id, registration_number"
-      },
-      "naoCobrados": [
-        "branch_id",
-        "registration_number"
       ]
     },
     "officialSignatory": {
@@ -679,16 +663,9 @@
         "funcao": "createSignatory"
       },
       "tela": null,
-      "teste": null,
+      "teste": "tests/b-cad-leilao-cadastros-criterio-db.test.ts",
       "rotas": [
         "POST /api/v1/letter-cadastros/signatories"
-      ],
-      "falta": {
-        "bloco": "F13",
-        "nota": "unidade/papel escrito (linha 23); ainda não cobrados pelo servidor: authority_unit_id"
-      },
-      "naoCobrados": [
-        "authority_unit_id"
       ]
     },
     "expensePolicy": {

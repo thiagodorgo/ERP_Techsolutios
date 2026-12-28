@@ -507,6 +507,9 @@
   "GET /api/v1/impound-processes/:processId/received-documents": {
     "classe": "SEM-DADO-DE-OS"
   },
+  "GET /api/v1/impound-processes/:processId/reception-documents": {
+    "classe": "SEM-DADO-DE-OS"
+  },
   "GET /api/v1/impound-processes/:processId/release": {
     "classe": "SEM-DADO-DE-OS"
   },
@@ -1183,6 +1186,9 @@
   "GET /api/v1/users/options": {
     "classe": "NAO-ALCANCADA"
   },
+  "GET /api/v1/users/personal-data-status": {
+    "classe": "NAO-ALCANCADA"
+  },
   "GET /api/v1/vehicle-identities": {
     "classe": "SEM-DADO-DE-OS"
   },
@@ -1250,6 +1256,9 @@
     "marcador": "canario:MOTCANX"
   },
   "GET /api/v1/work-orders/options/yards": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/work-orders/vehicle-options": {
     "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/yard-areas/:areaId": {

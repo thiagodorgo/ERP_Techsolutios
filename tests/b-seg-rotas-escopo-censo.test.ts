@@ -101,6 +101,11 @@ test("SEG-ROTAS C03 · forma por classe, âncora PATIO, NA PLATAFORMA só em cam
   const permitidas = new Set(SEM_ATOR_FORA_401_403.map(linhaSemAtor));
   assert.deepEqual(violacoes.filter((v) => !permitidas.has(v) && v.startsWith("sem-ator-fora-401-403 ")), [], "PATIO/ORGANIZACAO sem ator fora de 401/403");
   const rotasPatioDosTrens = [
+    // U: alcance do processo, dos usuários e da base das viaturas da OS.
+    "GET /api/v1/impound-processes/:processId/reception-documents",
+    "POST /api/v1/impound-processes/:processId/reception-documents/confirm",
+    "GET /api/v1/users/personal-data-status",
+    "GET /api/v1/work-orders/vehicle-options",
     // T: sugestão de entrada no recorte do processo e da vistoria (b-fecha-recepcao-sugestao-db).
     "GET /api/v1/impound-processes/:processId/inspection/suggestion",
     // Relação de retirados e pátios de destino da troca (R): alcance da pessoa, provados em tests/b-leg-m06-06-pickup-report-db.test.ts

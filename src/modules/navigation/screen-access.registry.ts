@@ -169,6 +169,7 @@ export const SCREEN_EMBEDDED_OPERATIONS: Readonly<Record<string, readonly string
   "patios.yardDetail": [
     "GET /api/v1/price-tables/yard-sheets",
     "GET /api/v1/impound-processes/:processId/inspection",
+    "GET /api/v1/impound-processes/:processId/inspection/suggestion",
     "GET /api/v1/provider-vehicles",
     "PATCH /api/v1/provider-vehicles/:vehicleId",
   ],

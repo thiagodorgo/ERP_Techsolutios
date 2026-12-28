@@ -29,7 +29,7 @@
  },
  "MIDDLEWARE /api/v1 · (anônima)": {
   "classe": "MIDDLEWARE",
-  "n": 192
+  "n": 194
  },
  "MIDDLEWARE /api/v1 · moduleGate": {
   "classe": "MIDDLEWARE",
@@ -37,7 +37,7 @@
  },
  "MIDDLEWARE /api/v1 · tenantContextMiddleware": {
   "classe": "MIDDLEWARE",
-  "n": 90
+  "n": 91
  },
  "MIDDLEWARE /api/v1 · yardAreaGate": {
   "classe": "MIDDLEWARE",
@@ -947,6 +947,10 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/impound-processes/:processId/reception-documents": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/impound-processes/:processId/release": {
   "classe": "LEITURA",
   "n": 1
@@ -1835,6 +1839,10 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/users/personal-data-status": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/vehicle-identities": {
   "classe": "LEITURA",
   "n": 1
@@ -1908,6 +1916,10 @@
   "n": 1
  },
  "ROTA GET /api/v1/work-orders/options/yards": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/work-orders/vehicle-options": {
   "classe": "LEITURA",
   "n": 1
  },
@@ -2991,6 +3003,10 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA POST /api/v1/impound-processes/:processId/reception-documents/confirm": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
  "ROTA POST /api/v1/impound-processes/:processId/reentry": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
@@ -3659,6 +3675,10 @@
   "classe": "OS·SEM-ALCANCE",
   "n": 1
  },
+ "ROTA POST /api/v1/work-orders/field-vehicle/resolve-qr": {
+  "classe": "LEITURA-OS",
+  "n": 1
+ },
  "ROTA POST /api/v1/yard-areas/:areaId/spots": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
@@ -3805,7 +3825,7 @@
  },
  "ROTEADOR /api/v1": {
   "classe": "ROTEADOR",
-  "n": 103
+  "n": 104
  },
  "ROTEADOR /api/v1/audit-events": {
   "classe": "ROTEADOR",
