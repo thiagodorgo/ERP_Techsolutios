@@ -94,6 +94,7 @@ export async function entrarPelaTelaComSegundoFator(
   if (codigo === "MFA_ENROLLMENT_REQUIRED") {
     await expect(page.getByText("Proteja sua conta", { exact: true })).toBeVisible();
 
+    await page.getByRole("button", { name: "Não consigo ler o QR", exact: true }).click();
     const secret = (await page.locator(".ps-login__form code").first().innerText()).replace(/\s+/g, "");
 
     await page.locator(".ps-login__input").fill(generateTotp(secret).code);

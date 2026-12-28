@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { z } from "zod";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import * as registry from "../src/modules/creation-requirements/creation-requirements.js";
@@ -19,4 +18,33 @@ test("boot valida o registro antes de acessar o banco", () => {
   for (const value of ["{", "{}", JSON.stringify({ ...valid, cadastros: { X: { exige: [42] } } })]) {
     assert.throws(() => registry.parseCreationRequirements(value), /requisitos-de-criacao.json/);
   }
+});
+
+test("registro mantém as validações e a normalização dos campos", () => {
+  const row = {
+    classe: "CADASTRO", exige: [" nome "], conferidoEm: null, tela: null, teste: null, rotas: [],
+  };
+  const input = { schemaVersion: 1, rotulos: { nome: " Nome " }, cadastros: { X: row }, internos: {}, semCriterio: [] };
+  const parse = (value: unknown) => registry.parseCreationRequirements(JSON.stringify(value));
+  assert.deepEqual(parse(input).cadastros.X, { ...row, exige: ["nome"], falta: null });
+  assert.equal(parse(input).rotulos.nome, "Nome");
+
+  for (const value of [
+    { ...input, schemaVersion: 2 },
+    { ...input, rotulos: { nome: " " } },
+    { ...input, cadastros: {} },
+    { ...input, internos: [] },
+    { ...input, semCriterio: [null] },
+  ]) {
+    assert.throws(() => parse(value), /config\/requisitos-de-criacao\.json inválido:/);
+  }
+
+  for (const fields of [
+    { classe: "DESCONHECIDA" }, { exige: [" "] }, { conferidoEm: { arquivo: "x" } },
+    { tela: undefined }, { teste: 1 }, { rotas: [42] }, { falta: { bloco: "B" } },
+    { naoCobrados: null }, { motivo: false },
+  ]) {
+    assert.throws(() => parse({ ...input, cadastros: { X: { ...row, ...fields } } }), /config\/requisitos-de-criacao\.json inválido:/);
+  }
+  assert.throws(() => parse({ ...input, rotulos: {} }), /X: campo sem rótulo nome/);
 });
