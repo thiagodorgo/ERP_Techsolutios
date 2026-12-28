@@ -2,6 +2,7 @@ import { Coins, FileText, Scale } from "lucide-react";
 import type { CSSProperties, FormEvent } from "react";
 import { useMemo, useState } from "react";
 
+import type { PrintReading } from "../../../../components/patterns";
 import { Alert, Button, Card, EmptyState, Input, Skeleton } from "../../../../components/ui";
 import { usePermissions } from "../../../../providers/PermissionProvider";
 import { normalizeMoneyInput } from "../../charges/charges.adapter";
@@ -36,10 +37,24 @@ export function LiquidacaoPanel({
   const canTransition = can("impound:transition");
 
   const applicable = process.status === "AUCTION_CLOSED";
-  const { settlement, allocations, loading, error, denied, loaded, reload } = useSettlement(process.id, applicable);
+  const { settlement, allocations, loading, error, denied, loaded, read, reload } = useSettlement(process.id, applicable);
   // Resultado do certame (arremate/arrematante/nota) — só carregado quando aplicável (evita GET a mais). O hammer é
   // apurado da venda EFETIVA pelo backend; aqui é read-only/informativo. Sem coupling de regra (só leitura).
-  const { auction, loaded: auctionLoaded, error: auctionError } = useAuction(applicable ? process.id : undefined);
+  const { auction, loading: auctionLoading, loaded: auctionLoaded, error: auctionError, denied: auctionDenied, stale: auctionStale, reload: reloadAuction } = useAuction(applicable ? process.id : undefined);
+  // B-LEG-IMPRESSOS-CONF — sem a venda lida, o comprovante sairia com arrematante e nota "—", como se não existissem.
+  const auctionFailed = Boolean(auctionError) || auctionDenied || auctionStale;
+  const auctionRead = auctionLoaded && !auctionLoading && !auctionFailed;
+  const printReading: PrintReading =
+    read && auctionRead
+      ? { state: "read" }
+      : {
+          state: auctionFailed ? "failed" : "reading",
+          missing: auctionRead ? "a liquidação" : "a venda no leilão",
+          onRetry: () => {
+            void reload(true);
+            void reloadAuction();
+          },
+        };
 
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -153,7 +168,7 @@ export function LiquidacaoPanel({
       <SaldoCiclo settlement={settlement} canTransition={canTransition} busy={busy} error={actionError} onClaim={handleClaim} onRevert={handleRevert} />
 
       {comprovanteOpen ? (
-        <ComprovanteLeilao process={process} settlement={settlement} allocations={allocations} certame={certame} onClose={() => setComprovanteOpen(false)} />
+        <ComprovanteLeilao process={process} settlement={settlement} allocations={allocations} certame={certame} reading={printReading} onClose={() => setComprovanteOpen(false)} />
       ) : null}
     </>
   );

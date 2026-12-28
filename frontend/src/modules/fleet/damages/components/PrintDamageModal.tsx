@@ -1,6 +1,7 @@
 import type { CSSProperties } from "react";
 import { useState } from "react";
 
+import { PrintHoldBanner, type PrintReading } from "../../../../components/patterns";
 import { Button, Modal } from "../../../../components/ui";
 import { formatDamageDate, formatValor, getDamageStatusLabel, getDamageTipoLabel, getGravidadeLabel } from "../damages.adapter";
 import type { Damage } from "../damages.types";
@@ -38,24 +39,30 @@ export function PrintDamageModal({
   damage,
   vehicleLabel,
   responsibleName,
+  reading = { state: "read" },
   initialIncludeStatement = false,
   onClose,
 }: {
   readonly damage: Damage;
   readonly vehicleLabel: string;
   readonly responsibleName: string | null;
+  /** Leitura do detalhe e do nome do responsável: sem ela concluída, a folha nem é montada. */
+  readonly reading?: PrintReading;
   // Valor inicial do toggle (o checkbox controla depois). Prop existe para tornar as duas variantes testáveis.
   readonly initialIncludeStatement?: boolean;
   readonly onClose: () => void;
 }) {
   const [includeStatement, setIncludeStatement] = useState(initialIncludeStatement);
 
+  // B-LEG-IMPRESSOS-CONF (G3) — o termo declara um desconto lançado no extrato: só existe com profissional E lançamento.
+  const canIncludeStatement = Boolean(responsibleName && damage.statementDebit);
+
   function handlePrint() {
     if (typeof window !== "undefined" && typeof window.print === "function") window.print();
   }
 
   const dispositionLabel = responsibleName
-    ? `Responsável: ${responsibleName}${damage.statementDebit || damage.disposition === "statement" ? " · desconto lançado no extrato" : ""}`
+    ? `Responsável: ${responsibleName}${damage.statementDebit ? " · desconto lançado no extrato" : ""}`
     : "Sem responsável (empresa absorve)";
 
   return (
@@ -63,8 +70,9 @@ export function PrintDamageModal({
       <style>{PRINT_CSS}</style>
 
       <div className="damage-print-hide">
+        <PrintHoldBanner reading={reading} />
         <p style={introStyle}>Confira os dados antes de imprimir o dano.</p>
-        <label style={toggleRowStyle}>
+        {canIncludeStatement ? <label style={toggleRowStyle}>
           <input
             type="checkbox"
             checked={includeStatement}
@@ -72,19 +80,19 @@ export function PrintDamageModal({
             aria-label="Incluir termo de ciência do profissional na impressão"
           />
           Incluir termo de ciência (para assinatura do profissional)
-        </label>
+        </label> : null}
         <footer style={footerStyle}>
           <Button type="button" variant="ghost" onClick={onClose}>
             Voltar
           </Button>
-          <Button type="button" onClick={handlePrint}>
+          <Button type="button" onClick={handlePrint} disabled={reading.state !== "read"}>
             Imprimir
           </Button>
         </footer>
       </div>
 
       {/* Área imprimível: invisível na tela, é o que sai no papel. A Análise interna NUNCA entra aqui. */}
-      <div className="damage-print-root">
+      {reading.state === "read" ? <div className="damage-print-root">
         <h1 style={{ fontSize: 16, margin: "0 0 2px" }}>Registro de dano · {vehicleLabel}</h1>
         <div style={{ fontSize: 11, marginBottom: 12 }}>Impresso em {formatDamageDate(new Date().toISOString())}</div>
 
@@ -121,7 +129,7 @@ export function PrintDamageModal({
           <PrintRow label="Disposição" value={dispositionLabel} />
         </section>
 
-        {includeStatement ? (
+        {includeStatement && canIncludeStatement ? (
           <section className="damage-print-section" style={{ marginTop: 20 }}>
             <h2 style={{ fontSize: 12.5, margin: "0 0 6px" }}>Termo de ciência</h2>
             <p style={{ fontSize: 11, margin: "0 0 28px" }}>{TERMO_CIENCIA}</p>
@@ -131,7 +139,7 @@ export function PrintDamageModal({
             </div>
           </section>
         ) : null}
-      </div>
+      </div> : null}
     </Modal>
   );
 }

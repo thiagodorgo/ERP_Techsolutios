@@ -1,6 +1,7 @@
 import { Printer, X } from "lucide-react";
 import type { CSSProperties } from "react";
 
+import { PrintHoldBanner, type PrintReading } from "../../../../components/patterns";
 import { Button } from "../../../../components/ui";
 import { formatDateTime as formatProcessDateTime, getVehicleLabel } from "../../processes/processes.adapter";
 import type { ProcessDetail } from "../../processes/processes.types";
@@ -45,12 +46,15 @@ export function ComprovanteLeilao({
   settlement,
   allocations,
   certame,
+  reading = { state: "read" },
   onClose,
 }: {
   readonly process: ProcessDetail;
   readonly settlement: SettlementDto;
   readonly allocations: readonly SettlementAllocationDto[];
   readonly certame?: CertameResult | null;
+  /** Leitura da liquidação e da venda: sem ela concluída, o comprovante não mostra nem imprime valor. */
+  readonly reading?: PrintReading;
   readonly onClose: () => void;
 }) {
   const currency = settlement.currency || "BRL";
@@ -65,7 +69,7 @@ export function ComprovanteLeilao({
             <p style={{ fontSize: 12, color: "#64748B", margin: "2px 0 0" }}>{settlement.statusLabel} · cascata §6º</p>
           </div>
           <div className="comprovante-leilao-noprint" style={{ display: "flex", gap: 8 }}>
-            <Button type="button" variant="secondary" size="sm" onClick={() => window.print()} aria-label="Imprimir ou salvar em PDF">
+            <Button type="button" variant="secondary" size="sm" onClick={() => window.print()} disabled={reading.state !== "read"} aria-label="Imprimir ou salvar em PDF">
               <Printer size={14} aria-hidden /> Imprimir / Salvar PDF
             </Button>
             <Button type="button" variant="ghost" size="sm" onClick={onClose} aria-label="Fechar comprovante">
@@ -74,7 +78,7 @@ export function ComprovanteLeilao({
           </div>
         </header>
 
-        <div style={body}>
+        {reading.state === "read" ? <div style={body}>
           <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
             <span style={label}>Veículo</span>
             <span style={{ ...value, fontSize: 16, fontWeight: 700 }}>{getVehicleLabel(process)}</span>
@@ -108,7 +112,7 @@ export function ComprovanteLeilao({
             </div>
             <span style={{ fontSize: 16, fontWeight: 700, color: "#0F172A" }}>{formatMoney(settlement.ownerBalanceAmount, currency)}</span>
           </div>
-        </div>
+        </div> : <div style={body}><PrintHoldBanner reading={reading} /></div>}
       </section>
     </div>
   );
