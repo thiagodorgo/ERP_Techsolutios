@@ -39,6 +39,8 @@ export type LegacyM04ProjectionInput = Omit<
 > & {
   /** Contagem do extrator por fonte M04, inclusive as fontes vazias. */
   readonly manifest: Readonly<Record<string, number>>;
+  /** Capacidade interna da fatia B. Lotes de acervo A não habilitam cadastro. */
+  readonly financialInstitutions?: true;
 };
 
 export type LegacyImportBatchIdentity = {

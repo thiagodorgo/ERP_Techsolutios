@@ -67,6 +67,11 @@ type M04FinancialInstitutionRow = {
   readonly fn_nome?: string | null;
 };
 
+type M04InstitutionHoldMotive = "par_incompleto" | "conflito_de_cadastro";
+export type M04InstitutionDecision =
+  | { readonly name: string }
+  | { readonly motive: M04InstitutionHoldMotive; readonly unprovenKey?: true };
+
 /** Planeja o cadastro por nome e mantém uma decisão por chave antiga para o mapa ou a espera. */
 export function planM04FinancialInstitutions(rows: readonly M04FinancialInstitutionRow[]) {
   const named: { sourceKey: string; name: string }[] = [];
@@ -88,6 +93,25 @@ export function planM04FinancialInstitutions(rows: readonly M04FinancialInstitut
     sourceKeys.map((sourceKey) => ({ sourceKey, motive: "conflito_de_cadastro" as const })),
   );
   return { create, hold: [...ambiguous, ...missing] };
+}
+
+function composeM04InstitutionDecisions(rows: readonly M04SourceRow[]): ReadonlyMap<string, M04InstitutionDecision> {
+  const plan = planM04FinancialInstitutions(rows.map(({ sourceKey, row }) => ({
+    fn_id: sourceKey,
+    fn_nome: typeof row.fn_nome === "string" ? row.fn_nome : null,
+  })));
+  const decisions = new Map<string, M04InstitutionDecision>();
+  for (const { sourceKey, name } of plan.create) {
+    // Limites de armazenamento do próprio nome no catálogo.
+    decisions.set(sourceKey, [...name].length <= 160 && !name.includes("\0") ? { name } : { motive: "par_incompleto" });
+  }
+  for (const { sourceKey, motive } of plan.hold) decisions.set(sourceKey, { motive });
+  for (const { sourceKey, row: { fn_id } } of rows) {
+    if ((typeof fn_id !== "string" && !Number.isSafeInteger(fn_id)) || String(fn_id) !== sourceKey) {
+      decisions.set(sourceKey, { motive: "par_incompleto", unprovenKey: true });
+    }
+  }
+  return decisions;
 }
 
 export type M04HoldTarget = {
@@ -147,6 +171,7 @@ export type M04ArchiveEntry = {
   readonly issues: readonly LegacyImportIssueDraft[];
   readonly missingReferences: readonly string[];
   readonly yardSourceKey?: string;
+  readonly institution?: M04InstitutionDecision;
 };
 
 export type M04ArchiveCheckpoint = {
@@ -293,6 +318,9 @@ export function prepareM04Archive(
     columnsByTable.set(table, columns);
   }
   const entries = new Map<string, { entry: M04ArchiveEntry; pairKey?: string }>();
+  const institutions = input.financialInstitutions === true
+    ? composeM04InstitutionDecisions(input.rows.financeiras ?? [])
+    : undefined;
   for (const table of Object.keys(input.rows).sort()) {
     for (const source of input.rows[table] ?? []) {
       const origin = { table, sourceKey: source.sourceKey };
@@ -318,7 +346,10 @@ export function prepareM04Archive(
         recordMaps: [],
       };
       entries.set(m04OriginKey(origin), {
-        entry: { origin, record, issues, missingReferences, yardSourceKey: proof.yardSourceKey },
+        entry: {
+          origin, record, issues, missingReferences, yardSourceKey: proof.yardSourceKey,
+          ...(table === "financeiras" && institutions && { institution: institutions.get(source.sourceKey) }),
+        },
         pairKey: proof.pair && m04OriginKey(proof.pair),
       });
     }
@@ -338,8 +369,11 @@ export function prepareM04Archive(
     }
     units.push(unit);
   }
-  const identity = digestM04([sourceSystem, units.map((unit) => unit.map(({ record, yardSourceKey, issues, missingReferences }) =>
+  const archiveIdentity = digestM04([sourceSystem, units.map((unit) => unit.map(({ record, yardSourceKey, issues, missingReferences }) =>
     [record.sourceKey, yardSourceKey ?? null, issues, missingReferences]))]);
+  const identity = institutions
+    ? digestM04([archiveIdentity, "financeiras", units.flatMap((unit) => unit.flatMap(({ institution }) => institution ? [institution] : []))])
+    : archiveIdentity;
   return { units, initial: { identity, nextUnitIndex: 0, applied: 0, replayed: 0, retained: 0, divergent: 0 } };
 }
 
