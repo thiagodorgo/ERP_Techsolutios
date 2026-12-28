@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { all, button, calls, details, field, FINANCE, json, key, link, mount, plain, press, refuse, row, rows, settle, type, uuid, type Call, type Respond } from "./helpers/finance-live";
+import { all, button, calls, details, dom, field, FINANCE, json, key, link, mount, plain, press, refuse, row, rows, settle, type, uuid, type Call, type Respond } from "./helpers/finance-live";
 
 // B-LEG-M04-07 (07f) — Fluxo de caixa projetado, pela página do Financeiro, com os serviços reais.
 const { FinanceiroPage } = await import("../src/modules/finance/pages/FinanceiroPage");
@@ -145,4 +145,25 @@ test("07f recorte parcial não inventa saldo; falha e falta de permissão não v
   assert.equal(link(home.container, "Fluxo projetado")?.getAttribute("href"), URL_TAB);
   assert.ok(all(home.container, "a").length > 0);
   await home.unmount();
+});
+
+test("07f imprimir leva os dias, o pátio e os totais do servidor na mesma folha", async () => {
+  let printed = 0;
+  Object.assign(dom.doc.body, { classList: { add: () => undefined, remove: () => undefined } });
+  Object.assign(window, { print: () => (printed += 1), requestAnimationFrame: (run: () => void) => (run(), 1), cancelAnimationFrame: () => undefined });
+  const { container, unmount } = await mount(FinanceiroPage, { url: URL_TAB, respond: server() });
+  await type(field(container, "patio"), YARD);
+  await press(button(container, "Imprimir"));
+  const sheet = all(dom.doc.body, "section").find((el) => el.getAttribute("aria-label") === "Folha do fluxo de caixa projetado");
+  assert.ok(sheet);
+  assert.equal(printed, 1);
+  const text = plain(sheet);
+  assert.ok(text.includes(`De ${br(TODAY)} a ${br(plus(TODAY, 29))} · Pátio: Pátio Norte`));
+  assert.match(text, /Organização de Teste.*Saldo confirmado hoje: R\$ 987,76.*R\$ 1\.250,10.*a receber R\$ 777,77 · a pagar R\$ 8\.888,88.*Vencidos em aberto.*R\$ 55,50/);
+  assert.equal(all(sheet, "tr").length, 31);
+  await unmount();
+
+  const failed = await mount(FinanceiroPage, { url: URL_TAB, respond: server({ series: () => refuse(500, "internal") }) });
+  assert.equal(button(failed.container, "Imprimir")?.hasAttribute("disabled"), true);
+  await failed.unmount();
 });

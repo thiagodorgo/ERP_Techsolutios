@@ -1,5 +1,5 @@
-import { ArrowDownRight, ArrowUpRight, CalendarCheck, Landmark, Wallet } from "lucide-react";
-import { useState } from "react";
+import { ArrowDownRight, ArrowUpRight, CalendarCheck, Landmark, Printer, Wallet } from "lucide-react";
+import { useCallback, useState } from "react";
 import { Link } from "react-router-dom";
 
 import { TrendChart } from "../../../components/charts";
@@ -9,12 +9,14 @@ import { KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction,
 import { saoPauloDay } from "../../../lib/sao-paulo-day";
 import { useAuth } from "../../../providers/AuthProvider";
 import { usePermissions } from "../../../providers/PermissionProvider";
+import { useTenantContext } from "../../../providers/TenantProvider";
 import { useFinanceApiContext } from "../accounts/useFinancialAccounts";
 import { FilterChips } from "../pages/views/FinanceiroViewA";
 import { formatBRL } from "../titles/financial-titles.adapter";
 import { useServerRead } from "../useServerRead";
 import { PeriodFields } from "../yard-stamps/YardStampsFilters";
 import { EmptyRows, LoadFailed, LoadingRows } from "../yard-stamps/YardStampsParts";
+import { ProjectedCashFlowPrintPortal, type ProjectionDocument } from "./ProjectedCashFlowPrint";
 import { getProjection, listProjectionItems, listProjectionYards, PROJECTED_CASH_FLOW_PERMISSIONS, PROJECTION_ITEMS_PAGE, type ProjectionDay, type ProjectionFilters } from "./projected-cash-flow.service";
 
 // B-LEG-M04-07 (07f) — Fluxo de caixa projetado (`/finance?aba=projecao`): dia a dia, o que está previsto e o saldo que resulta.
@@ -55,17 +57,25 @@ export function ProjectedCashFlowPage() {
   return <ProjectionContent key={`${context.tenantId}|${session?.user.id}`} />;
 }
 
-function Header() {
+function Header({ onPrint }: { readonly onPrint?: (() => void) | null }) {
   return (
     <PageHeader
       kicker="FINANCEIRO"
       title="Fluxo de caixa projetado"
       subtitle="O que está para receber e para pagar, dia a dia, e o saldo que resulta."
       actions={
-        <Link className="pat-btn" to="/finance">
-          <Landmark size={15} aria-hidden="true" />
-          Ir ao Financeiro
-        </Link>
+        <>
+          {onPrint === undefined ? null : (
+            <button type="button" className="pat-btn" disabled={!onPrint} onClick={onPrint ?? undefined}>
+              <Printer size={15} aria-hidden="true" />
+              Imprimir
+            </button>
+          )}
+          <Link className="pat-btn" to="/finance">
+            <Landmark size={15} aria-hidden="true" />
+            Ir ao Financeiro
+          </Link>
+        </>
       }
     />
   );
@@ -82,6 +92,9 @@ function Forbidden() {
 
 function ProjectionContent() {
   const { context } = useFinanceApiContext();
+  const { activeContext } = useTenantContext();
+  const [printing, setPrinting] = useState<ProjectionDocument | null>(null);
+  const printed = useCallback(() => setPrinting(null), []);
   const [filters, setFilters] = useState<ProjectionFilters>(() => upcoming(30));
   const [show, setShow] = useState<Show>("all");
   const [open, setOpen] = useState<string | null>(null);
@@ -125,6 +138,12 @@ function ProjectionContent() {
     ...(show !== "all" ? [{ key: "dias", label: SHOW_LABEL[show], clearLabel: "Mostrar todos os dias", onClear: () => choose(show) }] : []),
   ];
 
+  const print = () => {
+    if (!data) return;
+    const scope = [`De ${civil(filters.from)} a ${civil(filters.to)}`, yardName ? `Pátio: ${yardName}` : "Todos os pátios", ...(show === "all" ? [] : [SHOW_LABEL[show]])].join(" · ");
+    setPrinting({ organizationName: activeContext?.tenantName ?? "", scope, projection: data, days: shown });
+  };
+
   const amount = (value: number) => (value === 0 ? <span className="pat-cell-muted">—</span> : formatBRL(value));
   const columns: readonly DenseColumn<ProjectionDay>[] = [
     { key: "date", header: "DIA", width: "16%", tabular: true, render: (day) => <b>{day.date === today() ? `Hoje, ${civil(day.date).slice(0, 5)}` : civil(day.date)}</b> },
@@ -137,7 +156,8 @@ function ProjectionContent() {
 
   return (
     <div className="sem-patio">
-      <Header />
+      <Header onPrint={shown.length > 0 && !read.stale ? print : null} />
+      {printing ? <ProjectedCashFlowPrintPortal key={printing.scope} {...printing} onDone={printed} /> : null}
       {read.stale ? <StaleDataBanner lastUpdatedAt={read.lastUpdatedAt} onRetry={refresh} /> : null}
       <div className="pat-kpi-row pat-kpi-row--4" aria-busy={read.status === "loading" ? true : undefined}>
         <KpiStatCard

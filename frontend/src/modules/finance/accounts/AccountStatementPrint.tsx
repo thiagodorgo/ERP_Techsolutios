@@ -1,4 +1,4 @@
-import { useEffect, type CSSProperties } from "react";
+import { useEffect, type CSSProperties, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 
 import { saoPauloDay } from "../../../lib/sao-paulo-day";
@@ -17,10 +17,10 @@ export type StatementDocument = {
   readonly scope: string;
 };
 
-const TABLE: CSSProperties = { width: "100%", borderCollapse: "collapse", fontSize: 10, marginBottom: 12 };
-const CELL: CSSProperties = { border: "1px solid currentColor", padding: "3px 5px", textAlign: "left", verticalAlign: "top" };
-const MONEY: CSSProperties = { ...CELL, width: "13%", textAlign: "right", whiteSpace: "nowrap" };
-const HEAD: CSSProperties = { fontWeight: 700 };
+export const TABLE: CSSProperties = { width: "100%", borderCollapse: "collapse", fontSize: 10, marginBottom: 12 };
+export const CELL: CSSProperties = { border: "1px solid currentColor", padding: "3px 5px", textAlign: "left", verticalAlign: "top" };
+export const MONEY: CSSProperties = { ...CELL, width: "13%", textAlign: "right", whiteSpace: "nowrap" };
+export const HEAD: CSSProperties = { fontWeight: 700 };
 const PAGE_STYLE =
   "@page { size: A4 portrait; margin: 12mm; } .account-statement-print tr { break-inside: avoid; } " +
   "@media print { html, body.dossie-printing { background: white !important; } }";
@@ -68,6 +68,15 @@ export function AccountStatementPrint({ organizationName, statement, scope }: St
 }
 
 export function AccountStatementPrintPortal({ onDone, ...doc }: StatementDocument & { readonly onDone: () => void }) {
+  return (
+    <FinancePrintPortal name="account-statement" onDone={onDone}>
+      <AccountStatementPrint {...doc} />
+    </FinancePrintPortal>
+  );
+}
+
+/** Imprime só a folha recebida: o resto do sistema fica escondido enquanto a janela de impressão está aberta. */
+export function FinancePrintPortal({ name, onDone, children }: { readonly name: string; readonly onDone: () => void; readonly children: ReactNode }) {
   useEffect(() => {
     const body = document.body;
     const done = () => {
@@ -84,11 +93,9 @@ export function AccountStatementPrintPortal({ onDone, ...doc }: StatementDocumen
     };
   }, [onDone]);
   return createPortal(
-    <div className="dossie-print account-statement-print" data-print="account-statement">
+    <div className="dossie-print account-statement-print" data-print={name}>
       <style>{PAGE_STYLE}</style>
-      <div className="dossie-print__doc">
-        <AccountStatementPrint {...doc} />
-      </div>
+      <div className="dossie-print__doc">{children}</div>
     </div>,
     document.body,
   );
