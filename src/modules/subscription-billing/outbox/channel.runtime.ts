@@ -38,6 +38,8 @@ import { runImpoundPaymentExpiry } from "../../impound-payments/impound-payment.
 import { createPrismaImpoundPaymentRepository } from "../../impound-payments/impound-payment-prisma.repository.js";
 import { PrismaOnlinePaymentStore } from "../../impound-payments/impound-payment.online-store.prisma.js";
 import { PrismaImpoundPaymentRecoveryRepository } from "../../impound-payments/impound-payment.recovery.prisma.js";
+import { createPatioFeeRecovery, readPatioRecoveryFee } from "../../impound-payments/impound-payment.recovery-fee.js";
+import { PrismaSettlementUnitRunner } from "../../charging/charge-prisma.repository.js";
 import { projectConfirmedStripe05bFee } from "../providers/provider-reconciliation.service.js";
 import { applyOnlinePayment, bindingMatches, type OnlinePaymentInput } from "../../impound-payments/impound-payment.online-apply.js";
 import type { ImpoundPaymentIntent, ResolvedImpoundPayment, TrustedImpoundPayment } from "../../impound-payments/impound-payment.types.js";
@@ -343,12 +345,14 @@ export function composePatioSettlement(deps: PatioSettlementDeps) {
 export function composePatioRecovery(deps: {
   readonly db: PrismaClient;
   readonly events: Pick<WebhookEventRepository, "insertIfAbsent">;
-  readonly port: Pick<PaymentProviderPort, "listPatioEvents" | "readPatioEvent">;
+  readonly port: Pick<PaymentProviderPort, "getCharge" | "listPatioEvents" | "readPatioEvent">;
   readonly resolveReference: (reference: string) => Promise<ResolvedImpoundPayment | null>;
   readonly now?: () => Date;
 }): ChannelDeps["patioRecovery"] {
   const listEvents = deps.port.listPatioEvents?.bind(deps.port);
-  if (!listEvents || !deps.port.readPatioEvent) return undefined;
+  const readPatioEvent = deps.port.readPatioEvent?.bind(deps.port);
+  if (!listEvents || !readPatioEvent) return undefined;
+  const repo = new PrismaImpoundPaymentRecoveryRepository(deps.db, deps.now);
 
   const readBinding = (resolved: ResolvedImpoundPayment) => withTenantRls(deps.db, resolved.tenantId, async tx => {
     const intent = await tx.impoundPaymentIntent.findFirst({
@@ -368,9 +372,14 @@ export function composePatioRecovery(deps: {
   });
 
   return {
-    repo: new PrismaImpoundPaymentRecoveryRepository(deps.db, deps.now),
+    repo,
     listEvents,
     ingest: createPatioRecoveryIngress({ ...deps, readBinding }),
+    repairFee: createPatioFeeRecovery({
+      repo, runner: new PrismaSettlementUnitRunner(deps.db), now: deps.now ?? (() => new Date()),
+      port: { listPatioEvents: listEvents, readPatioEvent, getCharge: deps.port.getCharge.bind(deps.port) },
+      readFee: (claim, ledgerId) => readPatioRecoveryFee(deps.db, claim, ledgerId),
+    }),
     readIntent: claim => withTenantRls(deps.db, claim.tenantId, async tx => {
       const intent = await tx.impoundPaymentIntent.findFirst({
         where: { tenant_id: claim.tenantId, id: claim.intentId, provider: PATIO_CHARGE_PROVIDER, process: { yard_id: claim.yardId } },

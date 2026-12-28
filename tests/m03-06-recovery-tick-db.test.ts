@@ -228,7 +228,20 @@ async function exercisePostgresTick(t: TestContext, partial: boolean) {
   const statements = new InMemoryStatementRepository();
   const service = new StatementService(statements, { resolve: async () => ({ kind: "skip", reason: "no_subscription" }) },
     { record: async () => {} });
-  const recovery = composePatioRecovery({ db, events, port: stripe, resolveReference, now: () => now });
+  const repairWindows: Array<Parameters<StripePaymentAdapter["listPatioEvents"]>[0]> = [];
+  const recovery = composePatioRecovery({
+    db, events, resolveReference, now: () => now,
+    port: {
+      getCharge: stripe.getCharge.bind(stripe),
+      readPatioEvent: stripe.readPatioEvent.bind(stripe),
+      listPatioEvents(input) {
+        if (!input.providerChargeId) return stripe.listPatioEvents(input);
+        // A página de B ainda não oferece a composição que falta no incremento.
+        repairWindows.push(input);
+        return Promise.resolve({ events: [] });
+      },
+    },
+  });
   assert.ok(recovery);
   const deps: jobs.ChannelDeps = {
     events, refs: new InMemoryStatementRefRepository(), ports: {},
@@ -274,6 +287,11 @@ async function exercisePostgresTick(t: TestContext, partial: boolean) {
     assert.deepEqual(poll?.failures, []);
     assert.deepEqual(poll?.outcomes, {}, "A já terminou; só B segue agendada e nenhum evento é reaplicado");
     assert.equal(eventLookups.length, 5);
+    assert.ok(repairWindows.length > 0);
+    for (const window of repairWindows) {
+      assert.equal(window.providerIntentId, f.pi);
+      assert.equal(window.providerChargeId, f.ch);
+    }
     assert.equal((await events.find("stripe", earlier.id))?.status, "processed");
     assert.deepEqual(pageQueries.map(q => q.get("starting_after")), [null, otherId]);
   } else {

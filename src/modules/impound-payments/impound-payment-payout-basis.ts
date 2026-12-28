@@ -15,6 +15,8 @@ export type Stripe05bObligation = Readonly<{
   intentId: string;
   ledgerId: string;
   settlementId: string;
+  providerIntentId: string;
+  providerChargeId: string;
   obligationKey: string;
   currency: string;
   parts: readonly LedgerPart[];
@@ -40,11 +42,11 @@ export function frozenParts(ledger: Ledger): readonly LedgerPart[] | undefined {
 export async function readStripe05bObligation(scope: Stripe05bScope, settlementId: string): Promise<Stripe05bObligation | undefined> {
   const basis = await readStripe05bBasis(scope, settlementId);
   if (!basis) return;
-  const { tenantId, yardId, intentId, ledger, facts } = basis;
+  const { tenantId, yardId, intentId, ledger, facts, providerIntentId, providerChargeId } = basis;
   const parts = frozenParts(ledger);
   if (!parts) return;
   return {
-    tenantId, yardId, intentId, ledgerId: ledger.id, settlementId,
+    tenantId, yardId, intentId, ledgerId: ledger.id, settlementId, providerIntentId, providerChargeId,
     obligationKey: `stripe05b:v1:${tenantId}:${ledger.id}:${settlementId}`,
     currency: ledger.currency, parts,
     allocatedFactKeys: facts.filter(fact => fact.allocatedCents > 0).map(fact => fact.factKey),

@@ -88,13 +88,14 @@ function selectEligible(tenantId: string, now: Date, rearm: boolean, limit: numb
                             WHERE u.tenant_id = a.tenant_id AND u.settlement_id = a.id)
            AND NOT EXISTS (SELECT 1 FROM impound_settlement_reversals v
                             WHERE v.tenant_id = a.tenant_id AND v.settlement_id = a.id)
-           AND NOT EXISTS (SELECT 1 FROM billing_provider_reconciliations f
+           AND ((r.recovery_scan_target = ${resource} || ':' || receipt.external_charge_id) IS TRUE
+             OR NOT EXISTS (SELECT 1 FROM billing_provider_reconciliations f
                             WHERE f.tenant_id = a.tenant_id AND f.ledger_id = ledger.id AND f.provider = r.provider
                               AND f.intent_id = r.intent_id AND f.yard_id = p.yard_id
                               AND f.fee_basis->>'settlementId' = a.id::text
                               AND f.fee_basis->>'providerChargeId' = receipt.external_charge_id
                               AND f.fee_basis->>'providerIntentId' = receipt.provider_payment_intent_id
-                              AND f.actual_provider_fee_cents IS NOT NULL)
+                              AND f.actual_provider_fee_cents IS NOT NULL))
          ORDER BY a.id LIMIT 1
       ) repair ON true
      WHERE r.tenant_id = ${tenantId}::uuid AND r.provider = 'stripe' AND p.yard_id IS NOT NULL
@@ -131,21 +132,23 @@ function readScan(stored: string, from: Date, through: Date): RecoveryScan {
 }
 
 function pageAdvances(claim: RecoveryClaim, scan: RecoveryScan, after: string | null) {
-  const validCursor = /^evt_[A-Za-z0-9_-]+$/.test(scan.cursor) ||
-    (claim.kind === "A" && (scan.cursor === RECOVERY_SCAN_READ ||
-      (scan.cursor === RECOVERY_SCAN_START && (after === null || after === RECOVERY_SCAN_START))));
-  // Em A, o marcador pode ficar parado enquanto a posição de cada evento avança.
-  return validCursor && (scan.cursor !== after || claim.kind === "A") &&
-    Number.isFinite(+scan.from) && Number.isFinite(+scan.through) && scan.from <= scan.through;
+  const validStart = after === null || after === RECOVERY_SCAN_START ||
+    (claim.kind === "B" && after === RECOVERY_SCAN_COMPLETE);
+  const validCursor = /^evt_[A-Za-z0-9_-]+$/.test(scan.cursor) || scan.cursor === RECOVERY_SCAN_READ ||
+    (scan.cursor === RECOVERY_SCAN_START && validStart);
+  return validCursor && Number.isFinite(+scan.from) && Number.isFinite(+scan.through) && scan.from <= scan.through;
 }
 
 // Sem página lida, o marcador inicial ainda não prende a janela.
 function scanAt(claim: RecoveryClaim, scan: RecoveryScan, after: string | null) {
+  // B assume o marcador completo de A antes de projetar. Assim volta para fechar mesmo após um commit da tarifa.
+  const beginRepair = claim.kind === "B" && after === RECOVERY_SCAN_COMPLETE && scan.cursor === RECOVERY_SCAN_START;
+  const target = scanTarget(claim);
   return Prisma.sql`
     AND split_part(recovery_cursor, '|', 1) IS NOT DISTINCT FROM ${after}::text
     AND (recovery_cursor IS NULL OR (
-      recovery_scan_target = ${scanTarget(claim)}
-      AND (${after === RECOVERY_SCAN_START} OR (recovery_scan_from = ${scan.from} AND recovery_scan_through = ${scan.through}))
+      (recovery_scan_target = ${target} OR (${beginRepair} AND recovery_scan_target = ${claim.resourceId}))
+      AND (${after === RECOVERY_SCAN_START || beginRepair} OR (recovery_scan_from = ${scan.from} AND recovery_scan_through = ${scan.through}))
     ))
   `;
 }
