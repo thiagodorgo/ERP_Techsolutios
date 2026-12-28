@@ -278,9 +278,13 @@ export class FinancialYardStampPrismaRepository {
    *  do rascunho, não a hora da aplicação: as duas pontas saem do relógio do banco, e o que já existia ao aplicar está
    *  no lote (senão o aplicar teria recusado). A devolução não tem título nem estorno; só o cheque aponta para ela.
    *  `changedSince` corta alterações do título e conciliações. No undo, o histórico do próprio lote tem a
-   *  mesma hora de aplicação e fica fora da comparação estrita.
+   *  mesma hora de aplicação e fica fora da comparação estrita. Ao desfazer Geral da empresa, a existência
+   *  do próprio estorno não impede rever a decisão que ele herdou do lançamento.
    *  Sem `tenant_id` de propósito: as três tabelas têm FORCE RLS, e o GUC já fixa a organização da transação. */
-  async usedAfter(tx: Prisma.TransactionClient, family: StampFamily, linkedSince: Date, changedSince: Date | null): Promise<StampUsedReason | null> {
+  async usedAfter(
+    tx: Prisma.TransactionClient, family: StampFamily, linkedSince: Date, changedSince: Date | null,
+    { ignoreOwnReversals = false }: { readonly ignoreOwnReversals?: boolean } = {},
+  ): Promise<StampUsedReason | null> {
     const byType = groupStampItemsByType(family.items);
     const idsOf = (type: string) => (byType.get(type) ?? []).map((item) => item.recordId);
     const titleIds = idsOf("title");
@@ -288,18 +292,20 @@ export class FinancialYardStampPrismaRepository {
     const chequeIds = idsOf("cheque");
     const linked = await tx.$queryRaw<Array<{ id: string }>>`
       WITH family_cheque AS (
-        SELECT c.id, c.created_at, c.cleared_entry_id, c.bounce_entry_id FROM cheques c
+        SELECT c.id, c.created_at, c.updated_at, c.cleared_entry_id, c.bounce_entry_id FROM cheques c
         WHERE c.deleted_at IS NULL
           AND (c.id = ANY(${chequeIds}::uuid[]) OR c.title_id = ANY(${titleIds}::uuid[])
             OR c.cleared_entry_id = ANY(${entryIds}::uuid[]) OR c.bounce_entry_id = ANY(${entryIds}::uuid[]))
       )
       SELECT fc.id FROM family_cheque fc WHERE fc.created_at > ${linkedSince}
+        OR (fc.id = ANY(${chequeIds}::uuid[]) AND fc.updated_at > ${changedSince}) -- inclui desvínculo e revínculo
       UNION ALL
       SELECT e.id FROM financial_entries e
       WHERE e.deleted_at IS NULL
         AND (e.title_id = ANY(${titleIds}::uuid[])
           OR e.reversal_of = ANY(${entryIds}::uuid[])
           OR e.id IN (SELECT fc.cleared_entry_id FROM family_cheque fc UNION SELECT fc.bounce_entry_id FROM family_cheque fc))
+        AND (${!ignoreOwnReversals} OR e.reversal_of IS NULL OR e.reversal_of <> ALL(${entryIds}::uuid[]))
         AND e.created_at > ${linkedSince} -- gravado depois
       LIMIT 1
     `;
