@@ -13,6 +13,7 @@ import 'package:erp_techsolutions_mobile/core/telemetry/telemetry_signal_source.
 import 'package:erp_techsolutions_mobile/features/work_orders/domain/work_order_models.dart';
 import 'package:erp_techsolutions_mobile/core/location/field_location_models.dart';
 import 'package:erp_techsolutions_mobile/core/location/location_buffer_owner_store.dart';
+import 'package:erp_techsolutions_mobile/core/location/location_consent_api.dart';
 import 'package:erp_techsolutions_mobile/core/location/location_consent_store.dart';
 import 'package:erp_techsolutions_mobile/core/location/location_consent_sync.dart';
 import 'package:erp_techsolutions_mobile/core/telemetry/telemetry_api.dart';
@@ -156,7 +157,155 @@ class _RaceApi implements TelemetryApi {
   }
 }
 
+class _HeldPosition implements FieldLocationApi {
+  final sent = Completer<void>();
+  final response = Completer<FieldLocationApiResponse>();
+  final calls = <String>[];
+
+  @override
+  Future<FieldLocationApiResponse> send(FieldLocationEvent event) {
+    calls.add(event.localId);
+    if (!sent.isCompleted) sent.complete();
+    return response.future;
+  }
+}
+
+class _HeldGrant extends PendingLocationConsentApi {
+  final sent = Completer<void>();
+  final response = Completer<LocationConsentApiResult>();
+
+  @override
+  Future<LocationConsentApiResult> grant(LocationConsentDecision decision) {
+    sent.complete();
+    return response.future;
+  }
+}
+
+FieldLocationEvent _manualPoint(String id) => FieldLocationEvent(
+  localId: id,
+  tenantId: _tenant,
+  workOrderLocalId: 'os',
+  latitude: -23,
+  longitude: -46,
+  recordedAt: DateTime.utc(2026),
+  syncStatus: SyncStatus.pending,
+  retryCount: 0,
+  createdAt: DateTime.utc(2026),
+);
+
 void main() {
+  for (final change in ['titular', 'época', 'nenhuma']) {
+    test('T-TS-G2 recusa de posição manual, troca: $change', () async {
+      const original = LocationConsentOwner(tenantId: _tenant, userId: 'a');
+      const other = LocationConsentOwner(tenantId: _tenant, userId: 'b');
+      var owner = original;
+      var epoch = 0;
+      final consent = InMemoryLocationConsentStore(ownerResolver: () => owner);
+
+      Future<void> grant() async {
+        await consent.acceptManualCapture();
+        final decision = (await consent.pendingDecisionFor(owner))!;
+        await consent.markAcknowledged(owner, decision.clientActionId);
+      }
+
+      await grant();
+      final manual = InMemoryFieldLocationStore();
+      await manual.save(_manualPoint('manual-a'));
+      final tele = InMemoryTelemetryLocalStore([
+        _event('gps-a', userId: original.userId),
+        _event('gps-b', userId: other.userId),
+      ]);
+      final marks = _Marks()..values[_tenant] = original.userId;
+      final sync = LocationConsentSync(
+        store: consent,
+        currentOwner: () => owner,
+        currentSession: () => epoch,
+        api: () => throw StateError('no pending decision expected'),
+        fieldLocationStore: () => manual,
+        telemetryStore: () => tele,
+        bufferOwner: marks,
+      );
+      final api = _HeldPosition();
+      final pass = FieldLocationSyncService(
+        store: manual,
+        api: api,
+        consentSync: sync,
+      ).syncTenant(_tenant);
+      await api.sent.future;
+
+      if (change != 'nenhuma') {
+        epoch++;
+        if (change == 'titular') owner = other;
+        expect(await sync.claimBuffer(_tenant), isTrue);
+        if (owner == other) await grant();
+        await manual.save(_manualPoint('manual-novo'));
+      }
+      api.response.completeError(
+        const LocationConsentRefusedError('tracking_consent_required'),
+      );
+      await pass;
+
+      final activeConsent = await consent.status();
+      expect(api.calls, ['manual-a']);
+      expect(
+        (await tele.eventsForTenant(_tenant)).map((e) => e.localId),
+        change == 'nenhuma' ? ['gps-b'] : ['gps-a', 'gps-b'],
+      );
+      expect(
+        (await manual.eventsForTenant(_tenant)).map((e) => e.localId),
+        switch (change) {
+          'titular' => ['manual-novo'],
+          'época' => ['manual-a', 'manual-novo'],
+          _ => <String>[],
+        },
+      );
+      expect(activeConsent.granted, change != 'nenhuma');
+      owner = original;
+      expect((await consent.status()).granted, change != 'nenhuma');
+    });
+  }
+
+  test('T-TS-G2 decisão recusada após a troca preserva a fila nova', () async {
+    const original = LocationConsentOwner(tenantId: _tenant, userId: 'a');
+    const other = LocationConsentOwner(tenantId: _tenant, userId: 'b');
+    var owner = original;
+    final consent = InMemoryLocationConsentStore(ownerResolver: () => owner);
+    final manual = InMemoryFieldLocationStore();
+    final tele = InMemoryTelemetryLocalStore([_event('gps-b', userId: 'b')]);
+    final marks = _Marks()..values[_tenant] = original.userId;
+    final api = _HeldGrant();
+    final sync = LocationConsentSync(
+      store: consent,
+      currentOwner: () => owner,
+      currentSession: () => owner.userId,
+      api: () => api,
+      fieldLocationStore: () => manual,
+      telemetryStore: () => tele,
+      bufferOwner: marks,
+    );
+    final pass = sync.accept(_tenant);
+    await api.sent.future;
+    final pending = await consent.pendingDecisionFor(original);
+
+    owner = other;
+    expect(await sync.claimBuffer(_tenant), isTrue);
+    await manual.save(_manualPoint('manual-b'));
+    api.response.complete(
+      const LocationConsentApiResult(
+        status: LocationConsentApiStatus.superseded,
+        granted: false,
+      ),
+    );
+
+    expect(await pass, isFalse);
+    expect(
+      (await consent.pendingDecisionFor(original))?.clientActionId,
+      pending!.clientActionId,
+    );
+    expect((await manual.eventsForTenant(_tenant)).single.localId, 'manual-b');
+    expect((await tele.eventsForTenant(_tenant)).single.localId, 'gps-b');
+  });
+
   test('transient HTML 400 leaves queued GPS event intact', () async {
     final store = InMemoryTelemetryLocalStore([_event('o1')]);
     final api = DioTelemetryApi(
