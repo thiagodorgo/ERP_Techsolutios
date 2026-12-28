@@ -7,6 +7,8 @@ import test, { after } from "node:test";
 import type { PrismaClient } from "@prisma/client";
 
 import { createPrismaClient } from "../src/database/pg-connection.js";
+import { payloadSchemaVersion } from "../src/modules/legacy-archive/legacy-archive.types.js";
+import type { CommitLegacyImportTableInput, LegacyHistoricalRecordInput } from "../src/modules/legacy-import/legacy-import.types.js";
 import { PrismaLegacyImportRepository } from "../src/modules/legacy-import/legacy-import-prisma.repository.js";
 import {
   compileLegacyDictionary,
@@ -94,6 +96,94 @@ if (!connectionString) {
     assert.deepEqual(unchanged?.checkpoint, { cursor: "synthetic-10" });
   });
 
+  test("T-07A-04: dicionário divergente falha antes da escrita da tabela", async () => {
+    const h = await harness();
+    const { repository, input } = await tableCommitFixture(h);
+    const before = await tableCommitState(h, input.batchId);
+    assert.deepEqual(before.batch.checkpoint, { nextTableIndex: 1, lastTable: "status_veiculos" });
+    assert.equal(before.records.length, 1);
+    assert.equal(before.maps.length, 1);
+
+    await assert.rejects(
+      repository.commitTable(h.tenantId, { ...input, dictionaryVersion: "dictionary-v2" }),
+      { code: "legacy_import_checkpoint_identity_mismatch", reason: "snapshot_or_version_or_scope_changed" },
+    );
+
+    assert.deepEqual(await tableCommitState(h, input.batchId), before);
+  });
+
+  test("T-07A-05: identidade completa e igual permite commit e retomada", async () => {
+    const h = await harness();
+    const { repository, input } = await tableCommitFixture(h);
+    const before = await tableCommitState(h, input.batchId);
+    const committed = await repository.commitTable(h.tenantId, input);
+    const checkpoint = { nextTableIndex: 2, lastTable: "motoristas" };
+    const written = await tableCommitState(h, input.batchId);
+
+    assert.equal(committed.records.length, 1);
+    const [record] = committed.records;
+    assert.deepEqual(written.batch, committed.batch);
+    assert.deepEqual(written.batch.checkpoint, checkpoint);
+    assert.equal(written.batch.rows_read, 2n);
+    assert.equal(written.batch.rows_written, 2n);
+    assert.equal(written.batch.dictionary_version, identity.dictionaryVersion);
+    assert.deepEqual(written.records.filter((row) => row.source_table !== input.table), before.records);
+    assert.deepEqual(written.records.filter((row) => row.source_table === input.table), [record]);
+    assert.deepEqual(record.payload, input.records[0]?.payload);
+    assert.deepEqual(written.maps.filter((map) => map.target_id !== record.id), before.maps);
+    assert.deepEqual(
+      written.maps.filter((map) => map.target_id === record.id).map((map) => ({
+        targetModel: map.target_model,
+        sourceTable: map.source_table,
+        sourceKey: map.source_key,
+      })),
+      [{ targetModel: "HistoricalRecord", sourceTable: "motoristas.mt_id", sourceKey: record.source_key }],
+    );
+    assert.deepEqual(written.drivers, before.drivers);
+
+    const paused = await repository.resumeBatch(h.tenantId, input.batchId, {
+      ...identity, checkpoint, counters: input.counters, state: "paused",
+    });
+    assert.equal(paused.state, "paused");
+    assert.deepEqual(await tableCommitState(h, input.batchId), { ...written, batch: paused });
+
+    const resumed = await repository.resumeBatch(h.tenantId, input.batchId, {
+      ...identity, checkpoint, counters: input.counters, state: "running",
+    });
+    assert.deepEqual(await tableCommitState(h, input.batchId), { ...written, batch: resumed });
+
+    const replay = await repository.commitTable(h.tenantId, input);
+    assert.deepEqual(replay.records.map((row) => row.id), [record.id]);
+    assert.deepEqual(await tableCommitState(h, input.batchId), { ...written, batch: replay.batch });
+
+    const completed = await repository.resumeBatch(h.tenantId, input.batchId, {
+      ...identity, checkpoint, counters: input.counters, state: "done", finishedAt: new Date(),
+    });
+    assert.equal(completed.state, "done");
+    assert.deepEqual(completed.checkpoint, checkpoint);
+    assert.deepEqual(await tableCommitState(h, input.batchId), { ...written, batch: completed });
+  });
+
+  test("07a: projeção M03 mantém seu erro de versão do dicionário", async () => {
+    const h = await harness();
+    const { repository, input } = await tableCommitFixture(h);
+    const before = await tableCommitState(h, input.batchId);
+
+    await assert.rejects(repository.projectM03Archive(h.tenantId, {
+      ...identity,
+      dictionaryVersion: "dictionary-v2",
+      importBatchId: input.batchId,
+      sourceSystem: "synthetic_legacy",
+      expected: null,
+      page: [],
+      identity: "synthetic-m03",
+      complete: true,
+    }), { message: "legacy_m03_dictionary_mismatch" });
+
+    assert.deepEqual(await tableCommitState(h, input.batchId), before);
+  });
+
+
   test("B-LEG-M14-04 I3: os 7 dicionários persistem e reexecutam exatamente 128 registros + mapas", async () => {
     const h = await harness();
     const repository = new PrismaLegacyImportRepository(h.role.client as PrismaClient);
@@ -137,6 +227,55 @@ if (!connectionString) {
     dictionaryVersion: "dictionary-v1",
     scope: "archive" as const,
   };
+
+  async function tableCommitFixture(h: Harness) {
+    const repository = new PrismaLegacyImportRepository(h.role.client);
+    const batch = await repository.createBatch(h.tenantId, identity);
+    const sourceKey = randomUUID();
+    const record = (table: "status_veiculos" | "motoristas", keyColumn: string): LegacyHistoricalRecordInput => ({
+      sourceSystem: "synthetic_legacy",
+      sourceTable: table,
+      sourceKey,
+      recordClass: "historical",
+      periodState: "closed",
+      businessDate: null,
+      payload: { [keyColumn]: sourceKey },
+      payloadSchemaVersion: table === "motoristas" ? payloadSchemaVersion(table) : "status_veiculos@1",
+      integritySha256: "a".repeat(64),
+      attachments: [],
+      recordMaps: [{ sourceTable: `${table}.${keyColumn}`, sourceKey, relationType: "1:1" }],
+    });
+    const first = await repository.commitTable(h.tenantId, {
+      ...identity,
+      batchId: batch.id,
+      table: "status_veiculos",
+      nextTableIndex: 1,
+      records: [record("status_veiculos", "sv_id")],
+      issues: [],
+      counters: { rowsRead: 1n, rowsWritten: 1n, rowsHeld: 0n, rowsSkippedStructureOnly: 0n },
+    });
+    const input: CommitLegacyImportTableInput = {
+      ...identity,
+      batchId: first.batch.id,
+      table: "motoristas",
+      nextTableIndex: 2,
+      records: [record("motoristas", "mt_id")],
+      issues: [],
+      counters: { rowsRead: 2n, rowsWritten: 2n, rowsHeld: 0n, rowsSkippedStructureOnly: 0n },
+    };
+    return { repository, input };
+  }
+
+  async function tableCommitState(h: Harness, batchId: string) {
+    const where = { tenant_id: h.tenantId, import_batch_id: batchId };
+    return {
+      batch: await h.admin.legacyImportBatch.findFirstOrThrow({ where: { tenant_id: h.tenantId, id: batchId } }),
+      records: await h.admin.historicalRecord.findMany({ where, orderBy: { id: "asc" } }),
+      maps: await h.admin.legacyRecordMap.findMany({ where, orderBy: { id: "asc" } }),
+      drivers: await h.admin.towDriver.findMany({ where: { tenant_id: h.tenantId }, orderBy: { id: "asc" } }),
+    };
+  }
+
 
   function dictionaryRows(name: LegacyDictionaryName): readonly LegacyDictionaryRow[] {
     return Array.from({ length: LEGACY_DICTIONARY_EXPECTED_COUNTS[name] }, (_, index) => ({
