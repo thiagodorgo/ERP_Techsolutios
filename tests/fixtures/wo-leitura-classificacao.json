@@ -489,6 +489,9 @@
   "GET /api/v1/impound-processes/:processId/manual-fiscal-documents/:documentId/files/:attachmentId": {
     "classe": "NAO-ALCANCADA"
   },
+  "GET /api/v1/impound-processes/:processId/nfse": {
+    "classe": "NAO-ALCANCADA"
+  },
   "GET /api/v1/impound-processes/:processId/notifications": {
     "classe": "SEM-DADO-DE-OS"
   },
