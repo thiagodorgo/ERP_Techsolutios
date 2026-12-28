@@ -49,7 +49,7 @@ function* wrapText(text: string) {
 // Posições de 0x80 a 0x9f do WinAnsi. As posições sem glifo aparecem como NUL.
 const WIN_ANSI = "€\0‚ƒ„…†‡ˆ‰Š‹Œ\0Ž\0\0‘’“”•–—˜™š›œ\0žŸ";
 
-function pdfText(text: string, size: number, font: "F1" | "F2", x: number, y: number): string {
+export function pdfText(text: string, size: number, font: "F1" | "F2", x: number, y: number): string {
   let needsActualText = false;
   const glyphs = Buffer.from(Array.from(text, (character) => {
     const point = character.codePointAt(0)!;
@@ -132,7 +132,7 @@ export function drawNationalDanfsePdf(model: NationalDanfseFiscalDrawingModel): 
   return writePdf(pages);
 }
 
-function writePdf(pages: readonly string[]): Buffer {
+export function writePdf(pages: readonly string[]): Buffer {
   const pageIds = pages.map((_, index) => 5 + index * 2);
   const objects = [
     "<< /Type /Catalog /Pages 2 0 R >>",
