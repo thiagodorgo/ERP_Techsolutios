@@ -194,7 +194,7 @@ MobileChecklistRun _run(
   schemaVersion: 'v1',
   status: status,
   kind: kind,
-  executedByUserId: 'u-bsan314',
+  executedByUserId: _session.user.userId,
   startedAt: DateTime.utc(2026, 11, 11),
   syncStatus: SyncStatus.synced,
   answers: {for (final id in answered) id: _answer(id)},

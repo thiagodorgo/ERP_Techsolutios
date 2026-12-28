@@ -110,7 +110,7 @@ MobileChecklistRun _run(
       ? MobileChecklistRunStatus.inProgress
       : situacao,
   kind: fase,
-  executedByUserId: 'u-av',
+  executedByUserId: _session.user.userId,
   startedAt: DateTime.utc(2026, 12, 25),
   syncStatus: SyncStatus.synced,
   answers: {

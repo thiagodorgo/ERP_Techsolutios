@@ -168,7 +168,7 @@ MobileChecklistRun _local(
   schemaVersion: 'v1',
   status: status,
   kind: kind,
-  executedByUserId: 'u-bsan314',
+  executedByUserId: _session.user.userId,
   startedAt: DateTime.utc(2026, 11, 11),
   syncStatus: SyncStatus.synced,
   answers: answered ? {_answer.fieldId: _answer} : const {},
