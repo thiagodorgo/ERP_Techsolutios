@@ -255,7 +255,8 @@ void main() {
   ]) {
     testWidgets('CA-1-1 atalhos com apenas $leitura', (t) async {
       final leDespesas =
-          leitura == 'expense_report:read' || leitura == 'expense_report:read_own';
+          leitura == 'expense_report:read' ||
+          leitura == 'expense_report:read_own';
       final toques = await _percorrer(
         t,
         () => HomeScreen(session: _session({leitura}), modoDev: false),
@@ -278,7 +279,10 @@ void main() {
       );
       expect(destinos.contains('/expenses'), leDespesas);
       expect(destinos, contains('/profile'));
-      expect(destinos, contains(leOs ? '/work-orders?grupo=a-enviar' : '/sync'));
+      expect(
+        destinos,
+        contains(leOs ? '/work-orders?grupo=a-enviar' : '/sync'),
+      );
       expect(destinos, isNot(contains('/diagnostics')));
     });
   }

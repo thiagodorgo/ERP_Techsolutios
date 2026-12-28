@@ -182,10 +182,10 @@ class _HomeContentState extends ConsumerState<_HomeContent> {
       if (woRepository != null) woRepository.load(),
     ]);
 
-    final podeLerDespesas = resolver.hasAny(
-      session.permissions,
-      const ['expense_report:read', 'expense_report:read_own'],
-    );
+    final podeLerDespesas = resolver.hasAny(session.permissions, const [
+      'expense_report:read',
+      'expense_report:read_own',
+    ]);
     final podeAtender = resolver.has(session.permissions, 'work_orders:status');
     final modoDev = widget.modoDev;
 
