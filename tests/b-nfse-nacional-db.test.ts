@@ -254,7 +254,7 @@ test("T-NAC-02 PostgreSQL | consulta a DPS persistida após resposta de emissão
 
 test("T-NAC-02 PostgreSQL | confirmação nacional guarda XML e protege a transição", {
   skip: !connectionString && "Roda no job backend-postgres.",
-}, async () => {
+}, async (t) => {
   assert.ok(connectionString);
   const db = createPrismaClient(connectionString);
   const tenants: string[] = [];
@@ -361,6 +361,53 @@ test("T-NAC-02 PostgreSQL | confirmação nacional guarda XML e protege a transi
       at: new Date(confirmation.at.getTime() + 1_000),
     }), undefined);
     assert.deepEqual(await readConfirmation(), stored);
+
+    await t.test("T-NAC-04 | leitura privada do XML nacional v1.02 e projeção pública", async () => {
+      const digest = createHash("sha256").update(bytes).digest("hex");
+      const inputForPrint = await repository.findById(tenantId, document.id);
+      assert.ok(inputForPrint);
+      const publicDocument = JSON.stringify(inputForPrint);
+      for (const field of ["providerXml", "provider_xml", "xmlBytes", "providerXmlSha256", "provider_xml_sha256", "persistedSha256"]) {
+        assert.equal(Object.hasOwn(inputForPrint, field), false, field);
+      }
+      assert.equal(publicDocument.includes("Confirmação"), false);
+      assert.equal(publicDocument.includes(digest), false);
+
+      const readPrivate = () => repository.readNationalDanfseSource(inputForPrint);
+      const expectStoredSource = async () => {
+        const source = await readPrivate();
+        assert.ok(source !== undefined, "documento nacional imprimível deve ter fonte");
+        assert.deepEqual(Object.keys(source).sort(), ["persistedSha256", "xmlBytes"]);
+        assert.equal(Buffer.from(source.xmlBytes).equals(Buffer.from(bytes)), true);
+        assert.equal(source.persistedSha256 === digest, true);
+      };
+      const updateDocument = (data: Prisma.FiscalDocumentUpdateInput) => withTenantRls(db, tenantId, (tx) =>
+        tx.fiscalDocument.update({
+          where: { tenant_id_id: { tenant_id: tenantId, id: document.id } },
+          data,
+          select: { id: true },
+        }),
+      );
+
+      await expectStoredSource();
+
+      // O XML e o digest continuam completos enquanto o cancelamento está em curso.
+      const cancelAt = new Date(confirmation.at.getTime() + 1_000);
+      await updateDocument({ status: "CANCELLING", cancel_reason: "Cancelamento de teste", cancel_requested_at: cancelAt });
+      assert.equal(await readPrivate() === undefined, true, "CANCELLING com XML e digest deve ficar indisponível");
+
+      await updateDocument({ status: "CANCELLED", cancelled_at: cancelAt });
+      await expectStoredSource();
+
+      await updateDocument({ provider_xml_sha256: null });
+      assert.equal(await readPrivate() === undefined, true, "XML sem digest deve ficar indisponível");
+      await updateDocument({ provider_xml_sha256: digest, provider_xml: null });
+      assert.equal(await readPrivate() === undefined, true, "digest sem XML deve ficar indisponível");
+      await updateDocument({ provider_xml: bytes, provider_code: null });
+      assert.equal(await readPrivate() === undefined, true, "documento de outro emissor deve ficar indisponível");
+      await updateDocument({ provider_code: "NATIONAL", provider_contract_version: "1.01" });
+      assert.equal(await readPrivate() === undefined, true, "versão nacional fora de 1.02 deve ficar indisponível");
+    });
   } finally {
     try {
       // A fixture inclui um evento fiscal imutável e é descartada com o banco do job.

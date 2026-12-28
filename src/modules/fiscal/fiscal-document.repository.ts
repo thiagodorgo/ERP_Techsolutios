@@ -54,9 +54,18 @@ export type NationalFiscalDocumentConfirmation = {
   readonly at: Date;
 };
 
+export type NationalDanfseDocumentScope = Pick<FiscalDocument, "id" | "tenantId" | "processId" | "yardId">;
+
+export type NationalDanfseSource = {
+  readonly xmlBytes: Uint8Array;
+  readonly persistedSha256: string;
+};
+
 export interface FiscalDocumentRepository {
   loadProcessContext(tenantId: string, processId: string): Promise<FiscalDocumentProcessContext | undefined>;
   findById(tenantId: string, documentId: string): Promise<FiscalDocument | undefined>;
+  /** Uso interno após o serviço resolver e autorizar o documento para impressão. */
+  readNationalDanfseSource(document: NationalDanfseDocumentScope): Promise<NationalDanfseSource | undefined>;
   claimRefresh(tenantId: string, documentId: string, now: Date, leaseMs: number): Promise<FiscalDocument | undefined>;
   claimNextDueRefresh(tenantId: string, now: Date, leaseMs: number): Promise<FiscalDocument | undefined>;
   finishRefresh(tenantId: string, documentId: string, generation: number, next: FiscalDocument, event: FiscalDocumentTransitionEvent | null): Promise<FiscalDocument | undefined>;
@@ -524,6 +533,11 @@ export class InMemoryFiscalDocumentRepository implements FiscalDocumentRepositor
 
   async findById(tenantId: string, documentId: string): Promise<FiscalDocument | undefined> {
     return this.rows.find((row) => row.tenantId === tenantId && row.id === documentId);
+  }
+
+  async readNationalDanfseSource(_document: NationalDanfseDocumentScope): Promise<undefined> {
+    // A confirmação nacional exige persistência durável do XML.
+    return undefined;
   }
 
   hasActiveAccessKey(tenantId: string, key: string): boolean {
