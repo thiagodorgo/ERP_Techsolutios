@@ -4,7 +4,7 @@ import type { createPatioRecoveryIngress } from "../subscription-billing/webhook
 import type { reconcileWebhookEvent } from "../subscription-billing/webhooks/reconcile.service.js";
 import type { ImpoundPaymentIntent } from "./impound-payment.types.js";
 import {
-  RECOVERY_FINAL_RETRIES, RECOVERY_SCAN_READ, RECOVERY_SCAN_START, RECOVERY_PAGES_PER_CLAIM, RECOVERY_PER_TENANT, RECOVERY_PER_TICK, RECOVERY_TICK_BUDGET_MS, RECOVERY_WINDOW_MS,
+  RECOVERY_FINAL_RETRIES, RECOVERY_OVERDUE_GRACE_MS, RECOVERY_SCAN_READ, RECOVERY_SCAN_START, RECOVERY_PAGES_PER_CLAIM, RECOVERY_PER_TENANT, RECOVERY_PER_TICK, RECOVERY_TICK_BUDGET_MS, RECOVERY_WINDOW_MS,
   type RecoveryClaim, type RecoveryRepository, type RecoveryReviewReason, type RecoveryScan, type RecoveryScanEvent,
 } from "./impound-payment.recovery.js";
 
@@ -33,20 +33,29 @@ function nextEvent(events: readonly RecoveryScanEvent[]): RecoveryScanEvent | un
 /**
  * LER todas as páginas, APLICAR evento a evento e só então DECIDIR.
  * Cada passo grava a própria posição, e toda posse dá ao menos um passo antes de olhar o relógio.
+ * Um evento listado só é esquecido depois de aplicado: pausar, retomar ou abrir outra leitura o leva junto.
  */
 async function recoverClaim(deps: PatioRecoveryTickDeps, claim: RecoveryClaim, deadline: number) {
   // A próxima fatia atende B. Devolvê-la com o mesmo prazo bloquearia A atrás dela.
   if (claim.kind === "B") return deps.repo.finish(claim, { kind: "retry" });
 
   const outOfTime = () => +deps.now() >= Math.min(deadline, +claim.leaseUntil);
-  const through = claim.scan?.through ?? deps.now();
-  const from = claim.scan?.from ?? new Date(Math.max(+claim.createdAt, +through - RECOVERY_WINDOW_MS));
+  // Uma leitura aberta antes do prazo, ainda sem página, só carrega eventos: a janela é a de agora.
+  const opening = !claim.scan || (claim.scan.cursor === RECOVERY_SCAN_START && claim.scan.through < claim.watchUntil);
+  const through = opening ? deps.now() : claim.scan!.through;
+  const from = opening ? new Date(Math.max(+claim.createdAt, +through - RECOVERY_WINDOW_MS)) : claim.scan!.from;
   const finalRead = through >= claim.watchUntil;
-  let scan = claim.scan;
+  let scan: RecoveryScan | null = claim.scan && { ...claim.scan, from, through };
   let working: RecoveryScanEvent | undefined;
+  let moved = false;
+  let replaced = false;
 
+  const exhausted = () => claim.attempts >= RECOVERY_FINAL_RETRIES;
   // Só avanço real renova as tentativas da leitura final. Fora dela, a espera continua crescendo.
-  const advanced = () => { if (finalRead) claim = { ...claim, attempts: 0 }; };
+  const advanced = () => {
+    moved = true;
+    if (finalRead) claim = { ...claim, attempts: 0 };
+  };
   const save = async (next: RecoveryScan) => {
     if (!await deps.repo.checkpointPage(claim, next, scan?.cursor ?? null)) return false;
     scan = next;
@@ -59,28 +68,75 @@ async function recoverClaim(deps: PatioRecoveryTickDeps, claim: RecoveryClaim, d
   });
   const setAside = (event: RecoveryScanEvent) =>
     place(event, { tried: scan!.events!.filter(item => item.applied).length });
+  const untried = ({ tried: _tried, ...event }: RecoveryScanEvent): RecoveryScanEvent => event;
   const later = (retryAfterMs?: number) => retryAfterMs === undefined ? {} : { retryAfterMs };
-  const retry = (reason: RecoveryReviewReason = "event_unproven", retryAfterMs?: number) => {
-    const events = scan?.events;
-    const applicable = scan?.cursor === RECOVERY_SCAN_READ && !!events && !!nextEvent(events);
-    if (finalRead && !applicable && claim.attempts >= RECOVERY_FINAL_RETRIES) {
-      return deps.repo.finish(claim, { kind: "review", reason });
-    }
-    if (!finalRead && deps.now() >= claim.watchUntil) return deps.repo.finish(claim, { kind: "rescan", ...later(retryAfterMs) });
-    // Todos já tiveram a vez: a próxima tentativa recomeça pelos que faltam, nunca pelos aplicados.
-    const resumed = scan && events && !applicable
-      ? { ...scan, events: events.map(({ tried: _tried, ...event }) => event) } : scan;
+  // Abrir outra leitura descarta a janela, nunca um evento que ainda não foi aplicado.
+  const reread = (kind: "rescan" | "retry", retryAfterMs?: number) => {
+    const events = scan?.events?.filter(event => !event.applied).map(untried);
     return deps.repo.finish(claim, {
-      kind: "retry", ...later(retryAfterMs), scanPhase: finalRead ? "final" : "watch", ...(resumed ? { scan: resumed } : {}),
+      kind, ...later(retryAfterMs), ...(kind === "retry" ? { scanPhase: "watch" as const } : {}),
+      ...(events?.length ? { scan: { ...scan!, cursor: RECOVERY_SCAN_START, events }, after: scan!.cursor } : {}),
     });
   };
+  const retry = (reason: RecoveryReviewReason = "event_unproven", retryAfterMs?: number, mayGiveUp = true) => {
+    const events = scan?.events;
+    const read = scan?.cursor === RECOVERY_SCAN_READ;
+    const applicable = !!nextEvent(events ?? []);
+    const overdue = !finalRead && deps.now() >= claim.watchUntil;
+    if (mayGiveUp && !applicable) {
+      if (finalRead && exhausted()) return deps.repo.finish(claim, { kind: "review", reason });
+      // A leitura antiga tem uma nova chance depois do prazo. Parada de novo, dá lugar à final.
+      if (overdue && !moved && +deps.now() >= +claim.watchUntil + RECOVERY_OVERDUE_GRACE_MS) {
+        replaced = true;
+        return reread("rescan", retryAfterMs);
+      }
+    }
+    // Todos já tiveram a vez: a próxima tentativa recomeça pelos que faltam, nunca pelos aplicados.
+    const resumed = scan && events && read && !applicable ? { ...scan, events: events.map(untried) } : scan;
+    // Depois do prazo, a espera longa da vigilância poderia deixar o evento sair da retenção.
+    const holder = overdue ? { ...claim, attempts: Math.min(claim.attempts, RECOVERY_FINAL_RETRIES) } : claim;
+    return deps.repo.finish(holder, {
+      kind: "retry", ...later(retryAfterMs), scanPhase: finalRead || overdue ? "final" : "watch", ...(resumed ? { scan: resumed } : {}),
+    });
+  };
+  // Aplica todos os que têm vez. O recibo da ingestão impede repetir o efeito se a posse cair antes de gravar a posição.
+  const applyListed = async (): Promise<"done" | boolean> => {
+    for (let event = nextEvent(scan?.events ?? []); event; event = nextEvent(scan?.events ?? [])) {
+      working = event;
+      let next: RecoveryScan;
+      let progressed: boolean;
+      if (event.received) {
+        progressed = await deps.reconcile({ provider: "stripe", externalEventId: event.eventId }) !== "pending_reconciliation";
+        next = progressed ? place(event, { applied: true }) : setAside(event);
+      } else {
+        progressed = "externalEventId" in
+          await deps.ingest({ externalReference: claim.externalReference, externalEventId: event.eventId });
+        next = progressed ? place(event, { received: true }) : setAside(event);
+      }
+      working = undefined;
+      if (progressed) advanced();
+      if (!await save(next)) return false;
+      if (outOfTime()) return deps.repo.finish(claim, { kind: "release" });
+    }
+    return "done";
+  };
   let readingProvider = false;
+  let salvaging = false;
 
   try {
-    if (finalRead && !scan) {
+    if (finalRead && opening) {
       // Fixa a janela final e o orçamento de tentativas próprio, inclusive se o provedor falhar na primeira página.
       advanced();
-      if (!await save({ cursor: RECOVERY_SCAN_START, from, through })) return false;
+      const carried = scan?.events;
+      if (!await save({ cursor: RECOVERY_SCAN_START, from, through, ...(carried ? { events: carried } : {}) })) return false;
+    }
+
+    // Leitura que insiste em falhar não segura o que já foi listado: aplique isso antes de ler de novo.
+    if (exhausted() && scan && scan.cursor !== RECOVERY_SCAN_READ) {
+      salvaging = true;
+      const applied = await applyListed();
+      if (applied !== "done") return applied;
+      salvaging = false;
     }
 
     // LER. Cada página grava o cursor seguinte e os eventos achados, na mesma janela.
@@ -97,7 +153,9 @@ async function recoverClaim(deps: PatioRecoveryTickDeps, claim: RecoveryClaim, d
       readingProvider = false;
       if (page.nextCursor && page.nextCursor === after) return await retry("provider_unavailable");
       const found = new Map<string, RecoveryScanEvent>(scan?.events?.map(event => [event.eventId, event]));
-      for (const { eventId, occurredAt } of page.events) found.set(eventId, { eventId, occurredAt });
+      for (const { eventId, occurredAt } of page.events) {
+        if (!found.has(eventId)) found.set(eventId, { eventId, occurredAt });
+      }
       const next: RecoveryScan = {
         cursor: page.nextCursor ?? RECOVERY_SCAN_READ, from, through, ...(found.size ? { events: [...found.values()] } : {}),
       };
@@ -108,33 +166,23 @@ async function recoverClaim(deps: PatioRecoveryTickDeps, claim: RecoveryClaim, d
       if (!await save(next)) return false;
     }
 
-    // APLICAR. O recibo da ingestão impede repetir o efeito se a posse cair antes de gravar a posição.
-    for (let event = nextEvent(scan.events ?? []); event; event = nextEvent(scan.events ?? [])) {
-      working = event;
-      let next: RecoveryScan;
-      if (event.received) {
-        const result = await deps.reconcile({ provider: "stripe", externalEventId: event.eventId });
-        next = result === "pending_reconciliation" ? setAside(event) : place(event, { applied: true });
-      } else {
-        const result = await deps.ingest({ externalReference: claim.externalReference, externalEventId: event.eventId });
-        next = "externalEventId" in result ? place(event, { received: true }) : setAside(event);
-      }
-      working = undefined;
-      if (next.events!.some(item => item.eventId === event!.eventId && item.tried === undefined)) advanced();
-      if (!await save(next)) return false;
-      if (outOfTime()) return await deps.repo.finish(claim, { kind: "release" });
-    }
+    // APLICAR.
+    const applied = await applyListed();
+    if (applied !== "done") return applied;
 
     // DECIDIR. Leitura e aplicação completas; pendência restante nunca vira confirmação.
-    const events = scan.events ?? [];
+    const events: readonly RecoveryScanEvent[] = scan?.events ?? [];
     const intent = await deps.readIntent(claim);
     if (!intent) return await retry();
-    if (events.length && events.every(event => event.applied) && intent.status === "settled") {
+    // A leitura final pode já não listar o que uma leitura anterior aplicou.
+    if ((events.length || finalRead) && events.every(event => event.applied) && intent.status === "settled") {
       return await deps.repo.finish(claim, intent.feeConfirmed ? { kind: "close" } : { kind: "handoff", completed: { from, through } });
     }
-    if (!finalRead) {
-      return await deps.repo.finish(claim, deps.now() >= claim.watchUntil ? { kind: "rescan" } : { kind: "retry", scanPhase: "watch" });
+    // Tudo entrou e o pagamento foi devolvido por inteiro: não há recebimento a confirmar nem o que conferir.
+    if (events.length && events.every(event => event.applied) && intent.status === "reversed") {
+      return await deps.repo.finish(claim, { kind: "close" });
     }
+    if (!finalRead) return await reread(deps.now() >= claim.watchUntil ? "rescan" : "retry");
     if (events.length) return await retry();
     const outsideRetention = Math.max(+from, +deps.now() - RECOVERY_WINDOW_MS) > +claim.createdAt;
     return await deps.repo.finish(claim, {
@@ -143,9 +191,11 @@ async function recoverClaim(deps: PatioRecoveryTickDeps, claim: RecoveryClaim, d
   } catch (error) {
     // Uma queda isolada mantém a ordem cronológica. Se repetir, o evento cede a vez para não segurar os seguintes.
     if (working && claim.attempts > 0) scan = setAside(working);
-    if (error instanceof ProviderRateLimitedError) return retry("provider_unavailable", error.retryAfterMs);
-    await retry(readingProvider || error instanceof BillingHttpError ? "provider_unavailable" : "event_unproven");
-    throw error;
+    // Falha ao aplicar o que já foi lido não encerra a leitura, que ainda nem foi tentada nesta batida.
+    if (error instanceof ProviderRateLimitedError) return retry("provider_unavailable", error.retryAfterMs, !salvaging);
+    await retry(readingProvider || error instanceof BillingHttpError ? "provider_unavailable" : "event_unproven", undefined, !salvaging);
+    // A leitura final já está vencida e começa nesta mesma batida. Se o provedor seguir fora, é ela que acusa.
+    if (!replaced) throw error;
   }
 }
 

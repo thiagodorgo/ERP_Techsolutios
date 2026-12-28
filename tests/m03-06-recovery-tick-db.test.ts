@@ -11,7 +11,8 @@ import { PrismaSettlementUnitRunner } from "../src/modules/charging/charge-prism
 import { PrismaFinancialPeriodCloseStore } from "../src/modules/financial-period-closes/financial-period-close-prisma.repository.js";
 import { FinancialPeriodCloseService } from "../src/modules/financial-period-closes/financial-period-close.service.js";
 import { RlsPrismaImpoundPaymentRepository } from "../src/modules/impound-payments/impound-payment-prisma.repository.js";
-import { RECOVERY_SCAN_COMPLETE, RECOVERY_TICK_BUDGET_MS } from "../src/modules/impound-payments/impound-payment.recovery.js";
+import { RECOVERY_SCAN_COMPLETE, RECOVERY_SCAN_READ, RECOVERY_SCAN_START, RECOVERY_TICK_BUDGET_MS } from "../src/modules/impound-payments/impound-payment.recovery.js";
+import { PrismaImpoundPaymentRecoveryRepository } from "../src/modules/impound-payments/impound-payment.recovery.prisma.js";
 import { PrismaPatioChargeRepository } from "../src/modules/impound-payments/patio-charge.prisma.js";
 import { PATIO_CHARGE_KIND, type PatioChargeOutboxRow } from "../src/modules/impound-payments/patio-charge.repository.js";
 import { InMemoryStatementChargeRepository } from "../src/modules/subscription-billing/charges/charges.repository.js";
@@ -255,8 +256,8 @@ async function exercisePostgresTick(t: TestContext, partial: boolean) {
   });
   await handler({}, {} as never);
   assert.deepEqual(scheduled, [{
-    name: "billing.poll-pending", payload: { patioTenantCursor: otherTenant.tenant },
-  }]);
+    name: "billing.poll-pending", payload: { patioTenantCursor: partial ? otherTenant.tenant : f.tenant },
+  }]); // Sem parcial, a primeira consulta consome a batida inteira na organização vencida.
   assert.deepEqual(poll?.failures, []);
   if (partial) {
     assert.deepEqual(pageQueries.map(q => q.get("starting_after")), [null, otherId]);
@@ -300,6 +301,7 @@ async function exercisePostgresTick(t: TestContext, partial: boolean) {
     assert.equal(position.recovery_claim_token, null);
     assert.equal(position.recovery_closed_at, null);
     assert.deepEqual(eventLookups, [eventId]);
+    assert.equal(poll?.patioTenantCursor, f.tenant, "a outra organização foi visitada antes e o primeiro ingresso consumiu a batida");
 
     await handler({ patioTenantCursor: poll?.patioTenantCursor }, {} as never);
     assert.deepEqual(poll?.failures, []);
@@ -307,6 +309,7 @@ async function exercisePostgresTick(t: TestContext, partial: boolean) {
     assert.deepEqual(pageQueries.map(q => q.get("starting_after")), [null, otherId]);
     assert.deepEqual(pageQueries.map(q => q.get("created[lte]")), Array(2).fill(String(seconds(started))));
     assert.deepEqual(eventLookups, [eventId, sameSecond.id, eventId, sameSecond.id]);
+    assert.equal(poll?.patioTenantCursor, f.tenant);
   }
 
   const read = () => withTenantRls(db, f.tenant, async tx => ({
@@ -390,3 +393,53 @@ test("T-1/T-2 · despacho F1a, tick paginado, ON-1 e webhook assinado tardio no 
 
 test("T-2 · incremento apresentado antes do predecessor é aplicado em ordem após ler as duas páginas", { timeout: 900_000 }, t =>
   exercisePostgresTick(t, true));
+
+test("G6 · leitura nova leva o evento não aplicado e o estorno não abandona a leitura aberta", { timeout: 300_000 }, async t => {
+  const role = await createEphemeralRole(admin, databaseUrl);
+  t.after(() => role.drop());
+  const db = role.client;
+  const f = await seed(db, due);
+  assert.equal(await new PrismaPatioChargeRepository(db).markDone(f.outbox, { attempt: 1 }, { providerChargeId: f.pi }), true);
+  let now = started;
+  const repo = new PrismaImpoundPaymentRecoveryRepository(db, () => now);
+  const row = () => db.impoundPaymentRef.findFirstOrThrow({ where: { tenant_id: f.tenant, intent_id: f.intent.id } });
+  const listed = { eventId: "evt_paid_" + f.suffix, occurredAt: paidAt.toISOString() };
+  const stored = (cursor: string) => cursor + "|" + JSON.stringify([listed]);
+
+  const first = await repo.claimNext(f.tenant);
+  assert.ok(first && first.kind === "A" && !first.scan);
+  const window = { from: created, through: now };
+  assert.equal(await repo.checkpointPage(first, { ...window, cursor: RECOVERY_SCAN_READ, events: [listed] }, null), true);
+  // Troca de leitura: sem o marcador vigente, a gravação é recusada e nada se perde.
+  const carried = { ...window, cursor: RECOVERY_SCAN_START, events: [listed] };
+  assert.equal(await repo.finish(first, { kind: "retry", scan: carried, after: "evt_page_antiga" }), false);
+  assert.equal((await row()).recovery_cursor, stored(RECOVERY_SCAN_READ));
+  assert.equal(await repo.finish(first, { kind: "retry", scan: carried, after: RECOVERY_SCAN_READ }), true);
+  assert.equal((await row()).recovery_cursor, stored(RECOVERY_SCAN_START));
+
+  now = (await row()).next_check_at!;
+  const second = await repo.claimNext(f.tenant);
+  assert.deepEqual(second?.scan, carried);
+  // Com o marcador inicial, a janela pode ser refeita; os eventos seguem os mesmos.
+  const renewed = { ...carried, through: now };
+  assert.equal(await repo.checkpointPage(second!, renewed, RECOVERY_SCAN_START), true);
+  assert.deepEqual((await row()).recovery_scan_through, now);
+  const page = { ...renewed, cursor: "evt_page_" + f.suffix };
+  assert.equal(await repo.checkpointPage(second!, page, RECOVERY_SCAN_START), true);
+  assert.equal(await repo.checkpointPage(second!, { ...page, from: paidAt, cursor: RECOVERY_SCAN_READ }, page.cursor), false,
+    "depois da primeira página, a janela não muda");
+  assert.equal(await repo.finish(second!, { kind: "retry", scan: page }), true);
+
+  await db.impoundPaymentIntent.updateMany({
+    where: { tenant_id: f.tenant, id: f.intent.id },
+    data: { status: "reversed", paid_amount: 11, applied_amount: 0, refunded_amount: 11, reversed_at: now },
+  });
+  now = (await row()).next_check_at!;
+  assert.deepEqual(await repo.oldestDue(f.tenant), now);
+  const third = await repo.claimNext(f.tenant);
+  assert.equal(third?.kind, "A");
+  assert.deepEqual(third?.scan, page);
+  assert.equal(await repo.finish(third!, { kind: "retry", scanPhase: "watch" }), true);
+  now = (await row()).next_check_at!;
+  assert.equal(await repo.claimNext(f.tenant), null, "sem leitura aberta, a intenção revertida não é vigiada");
+});

@@ -3,6 +3,8 @@ export const RECOVERY_PER_TICK = 20;
 export const RECOVERY_PAGES_PER_CLAIM = 5;
 export const RECOVERY_TICK_BUDGET_MS = 90_000;
 export const RECOVERY_FINAL_RETRIES = 2;
+// Tempo para uma leitura interrompida perto do prazo terminar antes de dar lugar à leitura final.
+export const RECOVERY_OVERDUE_GRACE_MS = 15 * 60_000;
 export const RECOVERY_LEASE_MS = 120_000;
 export const RECOVERY_WINDOW_MS = 30 * 24 * 60 * 60_000;
 
@@ -51,6 +53,8 @@ type SelectionInput = Readonly<{
   ledgerChargeId?: string | null;
   refChargeId?: string | null;
   scanComplete?: boolean;
+  /** Há leitura aberta para este recurso. */
+  scanOpen?: boolean;
   repair?: RecoveryRepair;
 }>;
 
@@ -58,7 +62,9 @@ export function recoveryCandidate(input: SelectionInput, now: Date): RecoveryCan
   if (input.closedAt || (input.nextCheckAt && !(input.nextCheckAt <= now))) return null;
   const resourceId = input.intentChargeId || input.ledgerChargeId || input.refChargeId;
   if (!resourceId || !/^(pi|cs)_[A-Za-z0-9_]+$/.test(resourceId)) return null;
-  if (!input.scanComplete && (input.status === "settled" || RECOVERY_WATCHABLE_STATUSES.includes(input.status))) {
+  // Um estorno pode reverter a intenção no meio da leitura. Os eventos seguintes ainda precisam entrar.
+  if (!input.scanComplete && (input.status === "settled" || (input.scanOpen && input.status === "reversed") ||
+      RECOVERY_WATCHABLE_STATUSES.includes(input.status))) {
     return { kind: "A", resourceId };
   }
   return input.status === "settled" && input.repair ? { kind: "B", resourceId, ...input.repair } : null;
@@ -83,9 +89,10 @@ export type RecoveryClaim = RecoveryCandidate & Readonly<{
 
 export type RecoveryReviewReason = "event_unproven" | "event_outside_retention" | "provider_unavailable" | "fee_incomplete";
 
+/** `after` é o marcador gravado quando o desfecho troca o cursor. Sem ele, o cursor continua o mesmo. */
 export type RecoveryOutcome =
-  | Readonly<{ kind: "retry"; retryAfterMs?: number; scan?: RecoveryScan; scanPhase?: "watch" | "final" }>
-  | Readonly<{ kind: "rescan"; retryAfterMs?: number }>
+  | Readonly<{ kind: "retry"; retryAfterMs?: number; scan?: RecoveryScan; after?: string; scanPhase?: "watch" | "final" }>
+  | Readonly<{ kind: "rescan"; retryAfterMs?: number; scan?: RecoveryScan; after?: string }>
   | Readonly<{ kind: "page"; scan: RecoveryScan; after?: string | null }>
   | Readonly<{ kind: "close" }>
   | Readonly<{ kind: "review"; reason: RecoveryReviewReason }>
@@ -110,7 +117,7 @@ export function recoverySchedule(outcome: RecoveryOutcome, attempts: number, now
   const after = "retryAfterMs" in outcome ? outcome.retryAfterMs ?? 0 : 0;
   const retryAfter = Number.isFinite(after) && after > 0 ? after : 0;
   switch (outcome.kind) {
-    case "rescan": return { ...empty, nextCheckAt: new Date(+now + retryAfter) };
+    case "rescan": return { ...empty, nextCheckAt: new Date(+now + retryAfter), scan: outcome.scan ?? null };
     case "release": return empty;
     case "handoff": return { ...empty, nextCheckAt: now, scan: { ...outcome.completed, cursor: RECOVERY_SCAN_COMPLETE } };
     case "page": return { ...empty, scan: outcome.scan, nextCheckAt: new Date(+now + RETRY_MINUTES[0] * 60_000) };

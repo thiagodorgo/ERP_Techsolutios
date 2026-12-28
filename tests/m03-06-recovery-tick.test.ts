@@ -591,6 +591,7 @@ async function exerciseG5(input: { volume: number; position: number; trouble: ty
   let lastPage = false;
   let readThrough = 0;
 
+  const guarded = guardListed(f, eventId => effects.includes(eventId));
   const spend = async () => { f.setTime(new Date(+f.deps.now() + 3_000)); await Promise.resolve(); };
   const network = (here: boolean) => {
     calls++;
@@ -605,13 +606,13 @@ async function exerciseG5(input: { volume: number; position: number; trouble: ty
   const deps: PatioRecoveryTickDeps = {
     ...f.deps,
     repo: {
-      ...f.deps.repo,
+      ...guarded,
       async finish(claim, outcome) {
         if (outcome.kind === "review") {
           assert.ok(lastPage && readThrough >= +a.watchUntil, "I3: revisão só com a leitura final completa");
           assert.deepEqual(effects.length, volume, "I3: revisão só com a aplicação completa");
         }
-        return f.deps.repo.finish(claim, outcome);
+        return guarded.finish(claim, outcome);
       },
     },
     async listEvents({ cursor, through }) {
@@ -789,5 +790,230 @@ test("G5 · cada chamada cai uma vez e volta: o avanço renova as tentativas da 
     await runPatioRecoveryTick(deps, [a.tenantId]);
   }
   assert.deepEqual(applied, facts.map(fact => fact.eventId), "quedas isoladas mantêm a ordem cronológica");
+  assert.deepEqual(f.finishes.at(-1)?.[1], { kind: "close" });
+});
+
+// I6 · confere no próprio registro, a cada gravação, que nenhum evento listado some antes de ser aplicado.
+function guardListed(f: ReturnType<typeof fixture>, applied: (eventId: string) => boolean): PatioRecoveryTickDeps["repo"] {
+  const row = f.rows[0]!;
+  const listed = new Set<string>();
+  const check = () => {
+    if (!row.due) return;
+    const kept = new Set(row.scan?.events?.map(item => item.eventId));
+    for (const eventId of kept) listed.add(eventId);
+    for (const eventId of listed) assert.ok(kept.has(eventId) || applied(eventId), `I6: ${eventId} esquecido antes de ser aplicado`);
+  };
+  return {
+    ...f.deps.repo,
+    async checkpointPage(...args) { const saved = await f.deps.repo.checkpointPage(...args); check(); return saved; },
+    async finish(...args) { const saved = await f.deps.repo.finish(...args); check(); return saved; },
+  };
+}
+
+const outages = [1, 2, 3, 6, Infinity];
+for (const [moment, limit] of [["antes", 10 * minute], ["cruza na queda", 1], ["no", 0], ["depois", -1]] as const) {
+  for (const outage of outages) {
+    test(`G6 · provedor cai ${outage} vez(es) em cada página, prazo ${moment}: o que foi listado é aplicado`, async () => {
+      for (const pages of [1, 2, 4, 7]) {
+        for (let failing = 1; failing <= pages; failing++) {
+          for (let capturePage = 1; capturePage <= pages; capturePage++) {
+            for (const dependent of [false, true]) {
+              for (const attempts of [0, 20]) {
+                const listedBefore = capturePage < failing;
+                // Sem a página da captura, uma queda longa termina em revisão legítima.
+                if (!listedBefore && outage > 2) continue;
+                if (dependent && (outage > 2 || !listedBefore)) continue;
+                const label = JSON.stringify({ pages, failing, capturePage, dependent, attempts });
+                const a = { ...candidate("org-a", "a"), attempts, watchUntil: new Date(+start + limit) };
+                const f = fixture([a]);
+                const capture = event(a, "evt_capture", -2_000);
+                const increment = event(a, "evt_increment", -3_000);
+                const effects: string[] = [];
+                const shown = new Set<string>();
+                let down = outage;
+                let lookups = 0;
+                const deps: PatioRecoveryTickDeps = {
+                  ...f.deps,
+                  repo: guardListed(f, eventId => effects.includes(eventId)),
+                  async listEvents({ cursor }) {
+                    lookups++;
+                    const page = cursor ? Number(cursor.slice("evt_page_".length)) + 1 : 1;
+                    if (page === failing && down > 0) {
+                      down--;
+                      f.setTime(new Date(+f.deps.now() + 1));
+                      throw new ProviderTimeoutError("listPatioEvents");
+                    }
+                    // Pior caso da retenção: cada evento só aparece uma vez na listagem.
+                    const facts = [...(page === capturePage ? [capture] : []), ...(dependent && page === failing ? [increment] : [])]
+                      .filter(fact => !shown.has(fact.eventId));
+                    for (const fact of facts) shown.add(fact.eventId);
+                    return { events: facts, ...(page < pages ? { nextCursor: "evt_page_" + page } : {}) };
+                  },
+                  async reconcile({ externalEventId }) {
+                    if (dependent && externalEventId === capture.eventId && !effects.includes(increment.eventId)) return "pending_reconciliation";
+                    assert.ok(!effects.includes(externalEventId), label);
+                    effects.push(externalEventId);
+                    return "settled";
+                  },
+                  async readIntent() { return { status: effects.includes(capture.eventId) ? "settled" : "pending", feeConfirmed: true }; },
+                };
+                let ticks = 0;
+                while (f.rows[0]!.due) {
+                  assert.ok(++ticks <= 60, "batidas finitas " + label);
+                  f.setTime(new Date(Math.max(+f.deps.now(), +f.rows[0]!.due)));
+                  await runPatioRecoveryTick(deps, [a.tenantId]);
+                }
+                assert.deepEqual(effects, dependent ? [increment.eventId, capture.eventId] : [capture.eventId], label);
+                const outcome = f.finishes.at(-1)?.[1];
+                assert.deepEqual(outcome, outage === Infinity ? { kind: "review", reason: "provider_unavailable" }
+                  // Uma queda de 6 pode esgotar a leitura final, mas nunca antes de aplicar a captura.
+                  : outage === 6 && outcome?.kind === "review" ? { kind: "review", reason: "provider_unavailable" } : { kind: "close" }, label);
+                assert.ok(lookups < 200, label);
+              }
+            }
+          }
+        }
+      }
+    });
+  }
+}
+
+for (const limit of [60 * minute, 1, 0]) {
+  test(`G6 · captura pendente sobrevive à leitura nova que já não a lista, prazo ${limit}`, async () => {
+    const a = { ...candidate("org-a", "a"), watchUntil: new Date(+start + limit) };
+    const f = fixture([a]);
+    const effects: string[] = [];
+    const windows: number[] = [];
+    let resolved = false;
+    const deps: PatioRecoveryTickDeps = {
+      ...f.deps,
+      repo: guardListed(f, eventId => effects.includes(eventId)),
+      async listEvents({ from, through }) {
+        assert.ok(from <= through);
+        windows.push(+through);
+        f.setTime(new Date(+f.deps.now() + 1));
+        return { events: windows.length === 1 ? [event(a, "evt_capture", -1_000)] : [] };
+      },
+      async reconcile({ externalEventId }) {
+        if (!resolved) { resolved = true; return "pending_reconciliation"; }
+        effects.push(externalEventId);
+        return "settled";
+      },
+      async readIntent() { return { status: effects.length ? "settled" : "pending", feeConfirmed: true }; },
+    };
+    for (let tick = 0; f.rows[0]!.due && tick < 10; tick++) {
+      f.setTime(new Date(Math.max(+f.deps.now(), +f.rows[0]!.due!)));
+      await runPatioRecoveryTick(deps, [a.tenantId]);
+    }
+    assert.deepEqual(effects, ["evt_capture"]);
+    assert.deepEqual(f.finishes.at(-1)?.[1], { kind: "close" });
+    if (limit) assert.ok(windows.length === 2 && windows[1]! > windows[0]!, "a leitura nova usa a janela atual");
+  });
+}
+
+test("G6 · 429 insistente na leitura não impede aplicar a captura já listada", async () => {
+  const a = { ...candidate("org-a", "a"), watchUntil: start };
+  const f = fixture([a]);
+  const effects: string[] = [];
+  const deps: PatioRecoveryTickDeps = {
+    ...f.deps,
+    repo: guardListed(f, eventId => effects.includes(eventId)),
+    async listEvents({ cursor }) {
+      if (cursor) throw new ProviderRateLimitedError(35 * minute);
+      return { events: [event(a, "evt_capture", -1_000)], nextCursor: "evt_page" };
+    },
+    async reconcile({ externalEventId }) { effects.push(externalEventId); return "settled"; },
+    async readIntent() { return { status: "settled", feeConfirmed: true }; },
+  };
+  for (let tick = 0; f.rows[0]!.due && tick < 20; tick++) {
+    f.setTime(f.rows[0]!.due!);
+    await runPatioRecoveryTick(deps, [a.tenantId]);
+  }
+  assert.deepEqual(effects, ["evt_capture"]);
+  assert.deepEqual(f.finishes.at(-1)?.[1], { kind: "review", reason: "provider_unavailable" });
+});
+
+test("G6 · erro permanente ao aplicar o parcial não encerra a leitura", async () => {
+  const a = { ...candidate("org-a", "a"), watchUntil: start };
+  const f = fixture([a]);
+  const effects: string[] = [];
+  let down = 2;
+  const deps: PatioRecoveryTickDeps = {
+    ...f.deps,
+    repo: guardListed(f, eventId => effects.includes(eventId)),
+    async listEvents({ cursor }) {
+      if (!cursor) return { events: [event(a, "evt_poison", -1_000)], nextCursor: "evt_page" };
+      if (down-- > 0) throw new ProviderTimeoutError("listPatioEvents");
+      return { events: [event(a, "evt_capture", -2_000)] };
+    },
+    async ingest({ externalEventId }) {
+      if (externalEventId === "evt_poison") throw new Error("evento ilegível");
+      return { kind: "created", externalEventId };
+    },
+    async reconcile({ externalEventId }) { effects.push(externalEventId); return "settled"; },
+    async readIntent() { return { status: effects.length ? "settled" : "pending", feeConfirmed: true }; },
+  };
+  for (let tick = 0; f.rows[0]!.due && tick < 30; tick++) {
+    f.setTime(f.rows[0]!.due!);
+    await runPatioRecoveryTick(deps, [a.tenantId]);
+  }
+  assert.deepEqual(effects, ["evt_capture"]);
+  assert.deepEqual(f.finishes.at(-1)?.[1], { kind: "review", reason: "event_unproven" });
+});
+
+test("G6 · intenção revertida no meio da leitura continua elegível até aplicar o restante", () => {
+  const reversed = { status: "reversed", intentChargeId: "pi_example", nextCheckAt: start };
+  assert.deepEqual(recoveryCandidate({ ...reversed, scanOpen: true }, start), { kind: "A", resourceId: "pi_example" });
+  assert.equal(recoveryCandidate(reversed, start), null, "sem leitura aberta, a reversão encerra a vigilância");
+  assert.equal(recoveryCandidate({ ...reversed, scanOpen: true, scanComplete: true }, start), null);
+});
+
+for (const limit of [60 * minute, 0]) {
+  test(`G6 · estorno integral no meio da aplicação: os eventos seguintes entram e a referência fecha, prazo ${limit}`, async () => {
+    const a = { ...candidate("org-a", "a"), watchUntil: new Date(+start + limit) };
+    const f = fixture([a]);
+    const effects: string[] = [];
+    let down = true;
+    const deps: PatioRecoveryTickDeps = {
+      ...f.deps,
+      repo: guardListed(f, eventId => effects.includes(eventId)),
+      async listEvents() { return { events: [event(a, "evt_refund", -1_000), event(a, "evt_capture", -2_000), event(a, "evt_dispute", -500)] }; },
+      async reconcile({ externalEventId }) {
+        if (externalEventId === "evt_dispute" && down) { down = false; throw new Error("banco fora"); }
+        effects.push(externalEventId);
+        return externalEventId === "evt_refund" ? "reversed" : "settled";
+      },
+      async readIntent() { return { status: effects.includes("evt_refund") ? "reversed" : "settled", feeConfirmed: false }; },
+    };
+    for (let tick = 0; f.rows[0]!.due && tick < 10; tick++) {
+      f.setTime(new Date(Math.max(+f.deps.now(), +f.rows[0]!.due!)));
+      await runPatioRecoveryTick(deps, [a.tenantId]);
+    }
+    assert.deepEqual(effects, ["evt_capture", "evt_refund", "evt_dispute"]);
+    assert.deepEqual(f.finishes.at(-1)?.[1], { kind: "close" });
+  });
+}
+
+test("G6 · página que lista de novo um evento já aplicado não refaz o efeito nem perde a posição", async () => {
+  const a = { ...candidate("org-a", "a"), watchUntil: start };
+  const f = fixture([a]);
+  const effects: string[] = [];
+  let down = 2;
+  const deps: PatioRecoveryTickDeps = {
+    ...f.deps,
+    repo: guardListed(f, eventId => effects.includes(eventId)),
+    async listEvents({ cursor }) {
+      if (!cursor) return { events: [event(a, "evt_capture", -2_000)], nextCursor: "evt_page" };
+      if (down-- > 0) throw new ProviderTimeoutError("listPatioEvents");
+      return { events: [event(a, "evt_capture", -2_000), event(a, "evt_increment", -1_000)] };
+    },
+    async reconcile({ externalEventId }) { effects.push(externalEventId); return "settled"; },
+    async readIntent() { return { status: "settled", feeConfirmed: true }; },
+  };
+  for (let tick = 0; f.rows[0]!.due && tick < 20; tick++) {
+    f.setTime(f.rows[0]!.due!);
+    await runPatioRecoveryTick(deps, [a.tenantId]);
+  }
+  assert.deepEqual(effects, ["evt_capture", "evt_increment"]);
   assert.deepEqual(f.finishes.at(-1)?.[1], { kind: "close" });
 });

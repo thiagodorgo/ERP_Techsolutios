@@ -105,7 +105,8 @@ function selectEligible(tenantId: string, now: Date, rearm: boolean, limit: numb
        AND (r.recovery_claim_until IS NULL OR r.recovery_claim_until <= ${now})
        AND ${due}
        AND (${resource} ~ '^(pi|cs)_[A-Za-z0-9_]+$')
-       AND ((NOT (${scanComplete}) AND i.status IN (${Prisma.join([...RECOVERY_WATCHABLE_STATUSES, "settled"])}))
+       AND ((NOT (${scanComplete}) AND (i.status IN (${Prisma.join([...RECOVERY_WATCHABLE_STATUSES, "settled"])})
+              OR (i.status = 'reversed' AND r.recovery_cursor IS NOT NULL AND r.recovery_scan_target = ${resource})))
             OR ((${scanComplete}) AND repair.settlement_id IS NOT NULL))
      ORDER BY r.next_check_at, r.intent_id
      LIMIT ${limit}
@@ -131,18 +132,20 @@ function readScan(stored: string, from: Date, through: Date): RecoveryScan {
 
 function pageAdvances(claim: RecoveryClaim, scan: RecoveryScan, after: string | null) {
   const validCursor = /^evt_[A-Za-z0-9_-]+$/.test(scan.cursor) ||
-    (claim.kind === "A" && (scan.cursor === RECOVERY_SCAN_READ || (scan.cursor === RECOVERY_SCAN_START && after === null)));
-  // Depois da última página, o marcador fica parado e quem avança é a posição de cada evento.
-  return validCursor && (scan.cursor !== after || (claim.kind === "A" && scan.cursor === RECOVERY_SCAN_READ)) &&
+    (claim.kind === "A" && (scan.cursor === RECOVERY_SCAN_READ ||
+      (scan.cursor === RECOVERY_SCAN_START && (after === null || after === RECOVERY_SCAN_START))));
+  // Em A, o marcador pode ficar parado enquanto a posição de cada evento avança.
+  return validCursor && (scan.cursor !== after || claim.kind === "A") &&
     Number.isFinite(+scan.from) && Number.isFinite(+scan.through) && scan.from <= scan.through;
 }
 
+// Sem página lida, o marcador inicial ainda não prende a janela.
 function scanAt(claim: RecoveryClaim, scan: RecoveryScan, after: string | null) {
   return Prisma.sql`
     AND split_part(recovery_cursor, '|', 1) IS NOT DISTINCT FROM ${after}::text
     AND (recovery_cursor IS NULL OR (
-      recovery_scan_target = ${scanTarget(claim)} AND recovery_scan_from = ${scan.from}
-      AND recovery_scan_through = ${scan.through}
+      recovery_scan_target = ${scanTarget(claim)}
+      AND (${after === RECOVERY_SCAN_START} OR (recovery_scan_from = ${scan.from} AND recovery_scan_through = ${scan.through}))
     ))
   `;
 }
@@ -181,7 +184,7 @@ export class PrismaImpoundPaymentRecoveryRepository implements RecoveryRepositor
       const candidate = recoveryCandidate({
         status: row.status, nextCheckAt: row.next_check_at,
         intentChargeId: row.intent_charge_id, ledgerChargeId: row.ledger_charge_id, refChargeId: row.ref_charge_id, repair,
-        scanComplete: row.scan_complete,
+        scanComplete: row.scan_complete, scanOpen: row.recovery_cursor !== null,
       }, now);
       if (!candidate) return null;
 
@@ -237,8 +240,8 @@ export class PrismaImpoundPaymentRecoveryRepository implements RecoveryRepositor
     const now = this.clock();
     const next = recoverySchedule(outcome, claim.attempts, now, claim.watchUntil);
     const scan = "scan" in outcome ? outcome.scan : undefined;
-    const after = outcome.kind === "page" ? outcome.after : undefined;
-    if (after !== undefined && scan && !pageAdvances(claim, scan, after)) return Promise.resolve(false);
+    const after = "after" in outcome ? outcome.after : undefined;
+    if (outcome.kind === "page" && after !== undefined && scan && !pageAdvances(claim, scan, after)) return Promise.resolve(false);
     // O token garante um só escritor. Marcador e janela conferem a leitura; a posição dos eventos é gravada junto.
     const checkpointed = scan ? scanAt(claim, scan, after === undefined ? scan.cursor : after) : Prisma.empty;
     const preserveCompletion = claim.kind === "B" && outcome.kind === "retry" && !scan && !next.closedAt;
