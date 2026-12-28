@@ -12,6 +12,8 @@ import { readEffectiveReachInTx } from "../core-saas/access-scope/effective-reac
 import {
   AccountError,
   accountPreferencesFrom,
+  dropHiddenDefaultYard,
+  invalidPreference,
   nicknameNotAllowed,
   parseAccountPreferencesPatch,
   type AccountPreferenceKey,
@@ -56,6 +58,12 @@ export interface AccountStore {
   loadAccount(scope: OwnScope): Promise<AccountSnapshot | null>;
   loadPreferences(scope: OwnScope): Promise<AccountPreferences | null>;
   applyPatch(scope: OwnScope, patch: AccountPreferencesPatch, guard: NicknameGuard): Promise<AccountPreferences | null>;
+  /**
+   * F6 — dos ids pedidos, só os pátios que EXISTEM na organização e que a pessoa enxerga pelo alcance efetivo
+   * (organizationWide ⇒ todos os existentes). Método opcional: sem ele, `defaultYard` não é gravado (fail-closed)
+   * e o gravado volta sem filtro (dublês antigos nunca guardaram pátio padrão).
+   */
+  filterVisibleYards?(scope: OwnScope, yardIds: readonly string[]): Promise<readonly string[]>;
 }
 
 export interface AccountSecurityStore {
@@ -111,17 +119,34 @@ export class AccountService {
   }
 
   async getPreferences(actor: AccountActor, body?: unknown): Promise<AccountPreferences> {
-    const preferences = await this.store.loadPreferences(ownScope(actor, body));
+    const scope = ownScope(actor, body);
+    const preferences = await this.store.loadPreferences(scope);
     if (!preferences) throw accountNotFound();
-    return preferences;
+    return this.withVisibleDefaultYard(scope, preferences);
   }
 
   async patchPreferences(actor: AccountActor, body: unknown): Promise<AccountPreferences> {
     const scope = ownScope(actor, body);
     const patch = parseAccountPreferencesPatch(body);
+    const defaultYard = patch.set.defaultYard;
+    if (defaultYard !== undefined) {
+      // F6 — pátio padrão só vale entre os pátios que a pessoa enxerga (organização E alcance). Sem leitor de
+      // alcance no repositório, não se grava (fail-closed). A recusa não revela se o pátio existe: o mesmo 422
+      // invalid_preference de qualquer valor fora da lista.
+      if (!this.store.filterVisibleYards) throw invalidPreference("defaultYard");
+      const visible = await this.store.filterVisibleYards(scope, [defaultYard]);
+      if (!visible.includes(defaultYard)) throw invalidPreference("defaultYard");
+    }
     const saved = await this.store.applyPatch(scope, patch, assertNickname);
     if (!saved) throw accountNotFound();
-    return saved;
+    return this.withVisibleDefaultYard(scope, saved);
+  }
+
+  /** F6 — perdeu o acesso ao pátio gravado ⇒ a leitura o ignora (o gravado não é apagado; decoração não concede acesso). */
+  private async withVisibleDefaultYard(scope: OwnScope, preferences: AccountPreferences): Promise<AccountPreferences> {
+    if (preferences.defaultYard === undefined || !this.store.filterVisibleYards) return preferences;
+    const visible = await this.store.filterVisibleYards(scope, [preferences.defaultYard]);
+    return dropHiddenDefaultYard(preferences, visible);
   }
 
   // F2 — a situação do segundo fator, pela MESMA regra da entrada (`second-factor-policy.ts`). Cadastro começado e não
@@ -191,6 +216,20 @@ export class PrismaAccountStore implements AccountStore, AccountSecurityStore {
         WHERE tenant_id = ${scope.tenantId}::uuid AND id = ${scope.userId}::uuid
       `;
       return rows[0] ? accountPreferencesFrom(rows[0].account) : null;
+    });
+  }
+
+  // F6 — dos ids pedidos, só os que EXISTEM na organização e cabem no alcance efetivo da pessoa (o mesmo leitor
+  // canônico de loadAccount). withTenantRls + where tenant_id: pátio de outra organização nunca volta.
+  async filterVisibleYards(scope: OwnScope, yardIds: readonly string[]): Promise<readonly string[]> {
+    if (yardIds.length === 0) return [];
+    return withTenantRls(this.prismaClient, scope.tenantId, async (tx) => {
+      const accessScope = await readEffectiveReachInTx(tx, scope);
+      const existing = await tx.yard.findMany({
+        where: { tenant_id: scope.tenantId, id: { in: [...yardIds] } },
+        select: { id: true },
+      });
+      return existing.map((yard) => yard.id).filter((id) => accessScope.organizationWide || accessScope.yardIds.has(id));
     });
   }
 

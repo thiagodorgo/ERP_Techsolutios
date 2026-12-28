@@ -8,9 +8,13 @@ export const ACCOUNT_SIDEBAR_STARTS = ["open", "collapsed"] as const;
 export const ACCOUNT_PAGE_SIZES = [20, 50, 100] as const;
 export const ACCOUNT_LANGUAGES = ["pt-BR", "es", "en"] as const;
 export const ACCOUNT_LIST_DENSITIES = ["compact", "comfortable"] as const;
-export const ACCOUNT_PREFERENCE_KEYS = ["nickname", "colorScheme", "sidebarStart", "startPage", "pageSize", "language", "listDensity"] as const;
+export const ACCOUNT_PREFERENCE_KEYS = ["nickname", "colorScheme", "sidebarStart", "startPage", "pageSize", "language", "listDensity", "defaultYard"] as const;
 
 export type AccountPreferenceKey = (typeof ACCOUNT_PREFERENCE_KEYS)[number];
+
+// F6 (pátio padrão) — só o formato UUID entra aqui; QUEM pode ser escolhido é medido contra o alcance da pessoa
+// (account.service.ts, filtro de organização + pátios visíveis). Decoração de alcance jamais concede acesso.
+export const DEFAULT_YARD_SHAPE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export type AccountPreferences = {
   readonly nickname?: string;
@@ -20,6 +24,8 @@ export type AccountPreferences = {
   readonly pageSize?: (typeof ACCOUNT_PAGE_SIZES)[number];
   readonly language?: (typeof ACCOUNT_LANGUAGES)[number];
   readonly listDensity?: (typeof ACCOUNT_LIST_DENSITIES)[number];
+  /** Pátio padrão (filtro inicial das telas já autorizadas); some da leitura quando o acesso é perdido. */
+  readonly defaultYard?: string;
 };
 
 export type AccountPreferencesPatch = {
@@ -71,7 +77,7 @@ function oneOf<T extends string | number>(key: string, value: unknown, allowed: 
 /** Valida o corpo do PATCH. Só entra o que está na lista; `null` devolve a chave ao padrão. */
 export function parseAccountPreferencesPatch(body: unknown): AccountPreferencesPatch {
   if (!isPlainObject(body)) throw invalidPreferenceValue("body");
-  const set: Record<string, string | number> = {};
+  const set: Record<string, unknown> = {};
   const remove: AccountPreferenceKey[] = [];
 
   for (const [key, raw] of Object.entries(body)) {
@@ -116,16 +122,34 @@ export function parseAccountPreferencesPatch(body: unknown): AccountPreferencesP
         if (typeof raw !== "string" || !START_PAGE_SHAPE.test(raw) || raw.includes("..")) throw invalidPreferenceValue(key);
         set[key] = raw;
         break;
+      case "defaultYard":
+        // Só o formato aqui; SE o pátio é visível para a pessoa é medido contra o alcance, na gravação e na leitura
+        // (account.service.ts). Pátio de outra organização nunca passa nesse filtro.
+        if (typeof raw !== "string" || !DEFAULT_YARD_SHAPE.test(raw)) throw invalidPreferenceValue(key);
+        set[key] = raw;
+        break;
     }
   }
 
   return { set: set as AccountPreferences, remove };
 }
 
+/**
+ * F6 — o pátio padrão é ignorado (some da resposta) quando a pessoa não o enxerga mais; o gravado não é apagado.
+ * `visibleYardIds` vem do alcance efetivo medido no servidor (account.service.ts), nunca do pedido.
+ */
+export function dropHiddenDefaultYard(preferences: AccountPreferences, visibleYardIds: readonly string[]): AccountPreferences {
+  const { defaultYard } = preferences;
+  if (defaultYard === undefined || visibleYardIds.includes(defaultYard)) return preferences;
+  const rest: Record<string, unknown> = { ...preferences };
+  delete rest.defaultYard;
+  return rest as AccountPreferences;
+}
+
 /** Lê o que está guardado, ignorando qualquer coisa fora da lista (dado antigo ou editado à mão). */
 export function accountPreferencesFrom(stored: unknown): AccountPreferences {
   if (!isPlainObject(stored)) return {};
-  const result: Record<string, string | number> = {};
+  const result: Record<string, unknown> = {};
   const nickname = stored.nickname;
   if (typeof nickname === "string" && nickname !== "") result.nickname = nickname;
   if (typeof stored.colorScheme === "string" && (ACCOUNT_COLOR_SCHEMES as readonly string[]).includes(stored.colorScheme)) result.colorScheme = stored.colorScheme;
@@ -134,5 +158,6 @@ export function accountPreferencesFrom(stored: unknown): AccountPreferences {
   if (typeof stored.listDensity === "string" && (ACCOUNT_LIST_DENSITIES as readonly string[]).includes(stored.listDensity)) result.listDensity = stored.listDensity;
   if (typeof stored.pageSize === "number" && (ACCOUNT_PAGE_SIZES as readonly number[]).includes(stored.pageSize)) result.pageSize = stored.pageSize;
   if (typeof stored.startPage === "string" && START_PAGE_SHAPE.test(stored.startPage)) result.startPage = stored.startPage;
+  if (typeof stored.defaultYard === "string" && DEFAULT_YARD_SHAPE.test(stored.defaultYard)) result.defaultYard = stored.defaultYard;
   return result as AccountPreferences;
 }
