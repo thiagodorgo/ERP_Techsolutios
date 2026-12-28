@@ -243,14 +243,6 @@
       "vazio",
       "erro"
     ],
-    "/legacy-import/holds": [
-      "header-ausente",
-      "header-proprio",
-      "sem-acesso",
-      "desatualizado",
-      "vazio",
-      "erro"
-    ],
     "/work-orders/new": [
       "header-ausente",
       "header-proprio",

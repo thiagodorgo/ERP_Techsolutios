@@ -46,7 +46,7 @@ export const ROTAS = [
   ["3C", "aprovacao", "/approvals/ap-1", { lista: false, cartoes: false }],
   ["3C", "estoque", "/inventory"],
   ["3C", "item", "/inventory/itm-1", { lista: false }],
-  ["3C", "espera-legado", "/legacy-import/holds", { cartoes: false }], // sem linha de cartões (CA-C pendente)
+  ["3C", "espera-legado", "/legacy-import/holds"],
   ["3E", "despachos", "/operations/dispatches", { linha: "[data-despacho] button" }],
   ["3E", "console", "/dispatch/console", { lista: false }],
   ["3E", "operadores", "/field-operators", { lista: false, cartoes: false, pronto: "text=Pessoa de Campo" }], // tela fora do padrão: só se mede rolagem lateral (CA-A/B/C/D pendentes)
@@ -371,6 +371,8 @@ async function main(filtros) {
           await page.setViewportSize({ width: janela[0], height: janela[1] });
           await page.waitForTimeout(250);
           for (const motivo of await page.evaluate(medirGeometria, janela[0] >= 1280)) falha(nomeJanela(janela), motivo);
+          // CAPTURAS=<pasta> grava uma imagem por rota e janela, para conferência visual.
+          if (process.env.CAPTURAS) await page.screenshot({ path: path.join(process.env.CAPTURAS, `${fatia}-${nome}-${janela[0]}x${janela[1]}.png`) });
         }
       } catch (e) {
         const texto = await page.locator("body").innerText().catch(() => "");
