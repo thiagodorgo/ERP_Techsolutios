@@ -1,6 +1,7 @@
 import { Prisma, type PrismaClient, type ProcessLegalRestriction as DbLegalRestriction, type ProcessOperationalProfile as DbOperationalProfile } from "@prisma/client";
 
 import { randomUUID } from "node:crypto";
+import { resolveYardVehicleInspectionType } from "../checklists/yard-checklist.types.js";
 import {
   assertReceptionDocumentScope,
   nextReceptionDocumentConfirmation,
@@ -830,7 +831,7 @@ export class PrismaImpoundRepository implements ImpoundRepository {
   ): Promise<readonly string[]> {
     const candidates = await this.client.impoundProcess.findMany({
       where,
-      select: { id: true, profile_id: true },
+      select: { id: true, profile_id: true, vehicle_type: { select: { name: true, category: true } } },
     });
     if (candidates.length === 0) return [];
 
@@ -861,7 +862,7 @@ export class PrismaImpoundRepository implements ImpoundRepository {
           select: { entity_id: true, metadata: true },
         });
     const requiredByProfile = new Map(
-      profiles.map((profile) => [profile.id, resolveRequiredPhotoSets(normalizeRequiredSets(profile.required_photo_sets))]),
+      profiles.map((profile) => [profile.id, normalizeRequiredSets(profile.required_photo_sets)]),
     );
     const storedByInspection = new Map<string, Set<string>>();
     for (const attachment of attachments) {
@@ -874,7 +875,7 @@ export class PrismaImpoundRepository implements ImpoundRepository {
       .filter((process) => {
         const inspection = inspectionByProcess.get(process.id);
         if (!inspection) return true;
-        const required = requiredByProfile.get(process.profile_id) ?? resolveRequiredPhotoSets(null);
+        const required = resolveRequiredPhotoSets(requiredByProfile.get(process.profile_id), process.vehicle_type ? resolveYardVehicleInspectionType(process.vehicle_type) : undefined);
         const stored = storedByInspection.get(inspection.id) ?? new Set<string>();
         return required.some((position) => !stored.has(position));
       })
@@ -2050,8 +2051,8 @@ export class PrismaImpoundRepository implements ImpoundRepository {
     const vehicleTypeIds = [...new Set(own.flatMap((process) => (process.vehicleTypeId ? [process.vehicleTypeId] : [])))];
     const vehicleTypes = vehicleTypeIds.length === 0
       ? []
-      : await this.client.vehicleType.findMany({ where: { tenant_id: tenantId, id: { in: vehicleTypeIds } }, select: { id: true, name: true } });
-    const vehicleTypeName = new Map(vehicleTypes.map((row) => [row.id, row.name] as const));
+      : await this.client.vehicleType.findMany({ where: { tenant_id: tenantId, id: { in: vehicleTypeIds } }, select: { id: true, name: true, category: true } });
+    const vehicleTypeName = new Map(vehicleTypes.map((row) => [row.id, row] as const));
     return own.map((process) => {
       const inspection = inspectionByProcess.get(process.id);
       const yard = process.yardId ? yardName.get(process.yardId) : undefined;
@@ -2063,13 +2064,13 @@ export class PrismaImpoundRepository implements ImpoundRepository {
         profileRequiredSets: requiredByProfile.get(process.profileId) ?? null,
         hasRemovalDocument: withRemovalDocument.has(process.id),
         ...(yard !== undefined ? { yardName: yard } : {}),
-        ...(type !== undefined ? { vehicleTypeName: type } : {}),
+        ...(type !== undefined ? { vehicleTypeName: type.name, vehicleInspectionType: resolveYardVehicleInspectionType(type) } : {}),
       };
     });
   }
 
   async getIntakeState(tenantId: string, processId: string): Promise<IntakeState | undefined> {
-    const process = await this.client.impoundProcess.findFirst({ where: { tenant_id: tenantId, id: processId }, select: { profile_id: true } });
+    const process = await this.client.impoundProcess.findFirst({ where: { tenant_id: tenantId, id: processId }, select: { profile_id: true, vehicle_type: { select: { name: true, category: true } } } });
     if (!process) return undefined;
     const inspection = await this.findInspectionByProcess(tenantId, processId);
     const storedSets = inspection
@@ -2081,7 +2082,7 @@ export class PrismaImpoundRepository implements ImpoundRepository {
       where: { tenant_id: tenantId, id: process.profile_id },
       select: { required_photo_sets: true },
     });
-    return { inspection, storedSets, profileRequiredSets: normalizeRequiredSets(profile?.required_photo_sets) };
+    return { inspection, storedSets, profileRequiredSets: normalizeRequiredSets(profile?.required_photo_sets), vehicleInspectionType: process.vehicle_type ? resolveYardVehicleInspectionType(process.vehicle_type) : undefined };
   }
 
   // ── PR-06: ocupação ATÔMICA (I1 real, cross-módulo) — ordem de lock yard_spot → process (anti-deadlock) ────
