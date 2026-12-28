@@ -1,5 +1,5 @@
 import { isMockMode } from "../../../config/env";
-import { apiRequest } from "../../../services/api/client";
+import { ApiError, apiRequest } from "../../../services/api/client";
 import { adaptTariffResponse, adaptTariffsResponse } from "./tariffs.adapter";
 import type {
   TariffCreatePayload,
@@ -21,8 +21,9 @@ export async function listTariffsFromApi(context: TariffsApiContext, params: Par
   try {
     const response = await apiRequest<unknown>(`/tariffs${buildQuery(params)}`, context);
     return adaptTariffsResponse(response, "api");
-  } catch {
+  } catch (error) {
     return {
+      ...(error instanceof ApiError && (error.status === 401 || error.status === 403) ? { refused: true } : {}),
       items: [],
       pagination: { ...EMPTY_PAGINATION },
       source: "fallback",
