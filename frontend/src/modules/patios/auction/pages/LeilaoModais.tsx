@@ -15,7 +15,7 @@ import type {
 // dados (pede motivo quando o lote já está preparado) e Cancelar (perigo, exige motivo). A UI NÃO decide a regra: manda o `expectedVersion` e
 // delega o 409/403 ao backend (o contêiner traduz o erro). Sem hex — os campos usam tokens no `app.css`.
 // Cada janela é REMONTADA pelo contêiner (prop `key`), então o estado inicial nasce dos dados do leilão, sem efeito.
-// "Incluir veículos" e o "Saldo na data" ficam para o próximo bloco deste módulo (02b).
+// "Incluir veículos" (com o saldo na data) mora em `components/IncluirVeiculosModal.tsx`.
 
 type BranchOption = AuctionEventSummary["branches"][number];
 

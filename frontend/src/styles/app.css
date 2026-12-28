@@ -10080,3 +10080,27 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
 .platform-admin-janela__alcance label:has(input:focus-visible) { outline: 2px solid var(--color-core-accent); outline-offset: 2px; }
 .platform-admin-janela .pat-btn:disabled { opacity: .55; cursor: not-allowed; }
 @media (max-width: 720px) { .platform-admin-janela__campos { grid-template-columns: minmax(0, 1fr); } }
+
+/* B-LEG-M06-02 (P3) — janela "Incluir veículos": paisagem, só a lista rola e o rodapé fica à vista. Só tokens. */
+.ui-modal--lg:has(> .ui-modal__body > .leiloes-incluir) { width: min(1040px, 96vw); }
+.ui-modal--lg > .ui-modal__body:has(> .leiloes-incluir) { display: flex; min-height: 0; }
+.leiloes-incluir { display: flex; flex-direction: column; gap: var(--space-8); flex: 1; min-width: 0; min-height: 0; }
+.leiloes-incluir__cartoes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-8); }
+.leiloes-incluir__cartoes .pat-kpi { display: flex; align-items: center; gap: var(--space-12); padding: var(--space-8) var(--space-12); text-align: left; }
+.leiloes-incluir__cartoes .pat-kpi[aria-pressed="true"] { border-color: var(--color-status-info); box-shadow: 0 0 0 1px var(--color-status-info); }
+.leiloes-incluir__cartoes .pat-kpi__value { margin: 0; }
+.leiloes-incluir__barra { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--space-8); }
+.leiloes-incluir__barra > .leiloes-form__aviso { flex: 1; }
+.leiloes-incluir__lista { flex: 1; min-height: 120px; overflow: auto; }
+.leiloes-incluir__caixa { display: grid; place-items: center; min-height: 24px; cursor: pointer; }
+.leiloes-incluir__feito { display: flex; align-items: center; gap: var(--space-8); }
+.leiloes-incluir .leiloes-form__footer { margin-top: auto; }
+.leiloes-incluir .leiloes-form__footer .pat-btn { min-height: 44px; }
+.leiloes-incluir .pat-btn:disabled { opacity: 0.55; cursor: not-allowed; }
+.leiloes-incluir .leiloes-form__erro ul { margin: var(--space-4) 0 0; max-height: 96px; overflow: auto; }
+@media (max-width: 700px) {
+  .leiloes-incluir__cartoes { grid-template-columns: 1fr; }
+  .leiloes-incluir__lista .pat-ab-table { min-width: 860px; }
+  /* A lista rola de lado; o detalhe aberto fica parado, na largura da janela. */
+  .leiloes-incluir__lista .pat-ab-detail-content { position: sticky; left: 0; width: calc(96vw - 48px); }
+}
