@@ -81,10 +81,10 @@ test("T-1 F1a · despacho real, seleção vencida, A e B, rearme e espera cresce
   assert.equal(recoveryCandidate({ ...open, status: "expired", nextCheckAt: null, closedAt: at(-1) }, now), null);
   for (const settlementId of ["notice", "E8"]) {
     const repair = { settlementId, providerChargeId: "ch_original", providerIntentId: "pi_real", provedAt: at(-5) };
-    assert.deepEqual(recoveryCandidate({ ...open, status: "settled", repair }, now),
+    assert.deepEqual(recoveryCandidate({ ...open, status: "settled", scanComplete: true, repair }, now),
       { kind: "B", resourceId: "pi_real", ...repair });
   }
-  assert.equal(recoveryCandidate({ ...open, status: "settled" }, now), null);
+  assert.equal(recoveryCandidate({ ...open, status: "settled", scanComplete: true }, now), null);
   assert.deepEqual([0, 1, 2, 3, 4, 5, 6, 7].map(attempts =>
     recoverySchedule({ kind: "retry" }, attempts, now, at(3000)).nextCheckAt),
   [15, 30, 60, 120, 240, 480, 1440, 1440].map(at));
