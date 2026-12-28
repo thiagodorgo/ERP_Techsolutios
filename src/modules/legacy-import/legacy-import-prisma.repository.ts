@@ -323,10 +323,15 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
     tenantId: string,
     batchId: string,
     input: ResumeLegacyImportBatchInput,
+    lease?: LegacyImportLeaseIdentity,
   ): Promise<LegacyImportBatch> {
     assertIdentity(input);
     assertCounters(input);
     return withTenantRls(this.client, tenantId, async (tx) => {
+      if (lease) {
+        if (lease.batchId !== batchId) throw new LegacyImportLeaseLostError();
+        await lockAndAssertLegacyImportLease(tx, tenantId, lease);
+      }
       const batch = await requireLockedLegacyImportBatch(tx, tenantId, batchId);
       assertM03CheckpointUnchanged(batch.checkpoint, input.checkpoint);
       assertYardSelectionUnchanged(batch.checkpoint, input.checkpoint);

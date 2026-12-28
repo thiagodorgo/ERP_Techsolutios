@@ -345,7 +345,7 @@ export interface LegacyImportRepository {
   /** D2 — toma a lease de um lote existente: mesmo lote expirado gera geração+1; outro lote/lease viva recusa. */
   acquireLeaseForBatch?(tenantId: string, batchId: string, tariffIdentity?: string | null): Promise<LegacyImportLeaseIdentity>;
   findBatch(tenantId: string, batchId: string): Promise<LegacyImportBatch | null>;
-  resumeBatch(tenantId: string, batchId: string, input: ResumeLegacyImportBatchInput): Promise<LegacyImportBatch>;
+  resumeBatch(tenantId: string, batchId: string, input: ResumeLegacyImportBatchInput, lease?: LegacyImportLeaseIdentity): Promise<LegacyImportBatch>;
   /** D3 — renova o prazo do dono vigente e não expirado; zero linhas = lease perdida. */
   heartbeatLegacyImportLease?(tenantId: string, lease: LegacyImportLeaseIdentity): Promise<void>;
   /** D4 — sucesso: grava `done` e apaga a lease condicionalmente ao dono, na mesma transação. */
@@ -399,7 +399,7 @@ export interface LegacyImportRepository {
   projectM09Foundation?(tenantId: string, input: ProjectLegacyM09FoundationInput, lease?: LegacyImportLeaseIdentity): Promise<LegacyM09FoundationCounters>;
   /** Acervo histórico M06 adicional ao manifesto fechado M14. */
   projectM06Archive?(tenantId: string, input: M06ArchiveInput, lease?: LegacyImportLeaseIdentity): Promise<M06ArchiveCounters>;
-  readonly m06Reconciliation?: Pick<import("./reconciliation.service.js").LegacyReconciliationService, "generate">;
+  readonly m06Reconciliation?: Pick<import("./reconciliation.service.js").LegacyReconciliationService, "generate" | "confirmVersions">;
   /** Acervo M05 adicional ao manifesto fechado M14; nunca cria regra de pagamento. */
   projectM03Archive?(tenantId: string, input: M03ArchiveInput, lease?: LegacyImportLeaseIdentity): Promise<LegacyImportBatch>;
   projectM03Work?(tenantId: string, input: M03WorkInput, lease?: LegacyImportLeaseIdentity): Promise<LegacyImportBatch>;

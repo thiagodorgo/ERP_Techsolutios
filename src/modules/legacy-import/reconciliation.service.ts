@@ -4,7 +4,7 @@ import { canAccessScopedResource, resolveActorAccessScope, type UserAccessScopeR
 import type { AuthenticatedActor } from "../core-saas/types/core-saas.types.js";
 import { reconcileLegacySnapshot } from "./reconciliation.engine.js";
 import { getLegacyReconciliationDimensions, type LegacyReconciliationRepository } from "./reconciliation.repository.js";
-import { provesM10Comparison, M10_PARITY_REPORT_VERSION, type LegacyReconciliationSnapshot } from "./reconciliation.types.js";
+import { provesM10Comparison, M10_PARITY_REPORT_VERSION, type LegacyReconciliationSnapshot, type LegacyReconciliationVersion } from "./reconciliation.types.js";
 
 function dimensionsForVersion(version: string): readonly string[] | undefined {
   return version === M10_PARITY_REPORT_VERSION
@@ -25,6 +25,15 @@ export class LegacyReconciliationService {
     const report = reconcileLegacySnapshot(geography === undefined ? snapshot : { ...snapshot, geography });
     await this.repository.save(tenantId, actorUserId, report);
     return report;
+  }
+
+  async confirmVersions(tenantId: string, batchId: string, expected: readonly LegacyReconciliationVersion[]): Promise<void> {
+    const rows = await this.repository.list(tenantId, batchId);
+    for (const version of expected) {
+      const group = rows.filter(row => row.report_version === version);
+      if (!group.length) throw new Error("legacy_import_reconciliation_incomplete");
+      readReport(group);
+    }
   }
 
   async get(actor: AuthenticatedActor, batchId: string, requestedVersion?: unknown) {

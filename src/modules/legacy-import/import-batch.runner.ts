@@ -39,7 +39,10 @@ import {
 } from "./importers/m10.import.js";
 import { reconcileLegacySnapshot } from "./reconciliation.engine.js";
 import { inspectM05PayoutSummary } from "./reconciliation.service.js";
-import type { LegacyReconciliationSnapshot } from "./reconciliation.types.js";
+import {
+  LEGACY_RECONCILIATION_M06_VERSION,
+  type LegacyReconciliationSnapshot,
+} from "./reconciliation.types.js";
 import { transformLegacyRow, type LegacySourceRow } from "./legacy-row.transformer.js";
 import type { LegacyGeographyCounters, LegacyGeographyProjection } from "./importers/geographic.js";
 import { assertM01ExcludedSignals } from "./importers/m01-projection.js";
@@ -212,9 +215,16 @@ export class LegacyImportBatchRunner {
     if (m06Projection && (!this.repository.projectM06Archive || !m06Reconciliation)) {
       throw new Error("legacy_m06_archive_target_missing");
     }
-    if (m06Projection && safeInput.m05PresentationsProjection && safeInput.m05PresentationsProjection.saveReconciliation !== false) {
-      // O escritor conserva um único relatório @1 imutável por lote.
-      throw new Error("legacy_m06_reconciliation_requires_separate_batch");
+    const combinedReports = Boolean(
+      m06Projection && safeInput.m05PresentationsProjection && safeInput.m05PresentationsProjection.saveReconciliation !== false,
+    );
+    const expectedReconciliationVersions = combinedReports
+      ? ["legacy_reconciliation@1", LEGACY_RECONCILIATION_M06_VERSION] as const
+      : undefined;
+    const m06SourceDigest = m06Projection && digestM06Source(safeInput, m06Projection);
+    assertM06ReportCheckpoint(existing?.checkpoint, m06SourceDigest, expectedReconciliationVersions);
+    if (combinedReports && existing?.state === "done" && !checkpointFields(existing.checkpoint).expectedReconciliationVersions) {
+      throw new Error("legacy_import_checkpoint_identity_mismatch:reconciliation_versions");
     }
     await assertAndClaimLegacyImportBranch(
       this.repository, safeInput.tenantId, safeInput.sourceOrganizationMap, safeInput.m01Projection?.branchMap);
@@ -267,6 +277,7 @@ export class LegacyImportBatchRunner {
       }
       assertM03TariffSnapshot(batch.checkpoint, tariffIdentity);
       const checkpoint = checkpointIndex(batch.checkpoint);
+      const m06ReconciliationSnapshot = assertM06ReportCheckpoint(batch.checkpoint, m06SourceDigest, expectedReconciliationVersions);
       const presentations = safeInput.tables.findIndex(table => table.name === LEGACY_M05_PRESENTATION_SOURCE_TABLE);
       const saved = checkpointFields(batch.checkpoint).m05PresentationDigest;
       const archived = presentations >= 0 && presentations < checkpoint;
@@ -445,7 +456,27 @@ export class LegacyImportBatchRunner {
           actorUserId: safeInput.actorUserId,
           sourceOrganizationMap: safeInput.sourceOrganizationMap,
         }, lease);
-        m06Snapshot = projected.reconciliation;
+        if (m06ReconciliationSnapshot !== undefined) {
+          m06Snapshot = m06ReconciliationSnapshot;
+        } else {
+          m06Snapshot = combinedReports
+            ? { ...projected.reconciliation, reportVersion: LEGACY_RECONCILIATION_M06_VERSION }
+            : projected.reconciliation;
+          // O M01 pode criar correspondências usadas na classificação do M06. Guarde a primeira
+          // classificação antes do M01 para que a retomada confirme o mesmo relatório imutável.
+          batch = await this.requireBatch(safeInput.tenantId, batch.id);
+          batch = await this.repository.resumeBatch(safeInput.tenantId, batch.id, {
+            ...safeInput,
+            checkpoint: {
+              ...checkpointFields(batch.checkpoint),
+              m06ReconciliationSnapshot: m06Snapshot,
+              m06ReconciliationSourceDigest: m06SourceDigest,
+              ...(expectedReconciliationVersions ? { expectedReconciliationVersions } : {}),
+            },
+            counters: countersFromBatch(batch),
+            state: "running",
+          }, lease);
+        }
       }
 
       const previousM01 = m01CheckpointOf(batch.checkpoint);
@@ -509,6 +540,9 @@ export class LegacyImportBatchRunner {
       }
       if (m06Snapshot && m06Reconciliation) {
         await m06Reconciliation.generate(safeInput.tenantId, safeInput.actorUserId ?? null, m06Snapshot);
+        if (expectedReconciliationVersions) {
+          await m06Reconciliation.confirmVersions(safeInput.tenantId, batch.id, expectedReconciliationVersions);
+        }
       }
       batch = await this.requireBatch(safeInput.tenantId, batch.id);
       const checkpointData = checkpointFields(batch.checkpoint);
@@ -901,6 +935,39 @@ export class LegacyImportBatchRunner {
       // Best-effort: nunca mascarar o erro primário da carga.
     }
   }
+}
+
+function assertM06ReportCheckpoint(
+  checkpoint: unknown,
+  sourceDigest: string | undefined,
+  expectedVersions: readonly string[] | undefined,
+): LegacyReconciliationSnapshot | undefined {
+  const saved = checkpointFields(checkpoint);
+  const snapshot = saved.m06ReconciliationSnapshot as LegacyReconciliationSnapshot | undefined;
+  if ((snapshot !== undefined || saved.expectedReconciliationVersions !== undefined) && (
+    saved.m06ReconciliationSourceDigest !== sourceDigest ||
+    JSON.stringify(saved.expectedReconciliationVersions) !== JSON.stringify(expectedVersions)
+  )) {
+    throw new Error("legacy_import_checkpoint_identity_mismatch:reconciliation_versions_or_m06_source");
+  }
+  return snapshot;
+}
+
+function digestM06Source(input: RunLegacyImportInput, projection: NonNullable<RunLegacyImportInput["m06Projection"]>): string {
+  const canonical = (value: unknown) => JSON.stringify(value, (_key, item: unknown) => {
+    if (typeof item === "bigint") return item.toString();
+    if (!item || typeof item !== "object" || Array.isArray(item)) return item;
+    return Object.fromEntries(Object.entries(item).sort(([a], [b]) => a < b ? -1 : a === b ? 0 : 1));
+  });
+  const rows = Object.fromEntries(Object.entries(projection.rows).map(([table, records]) =>
+    [table, (records ?? []).map(canonical).sort()]));
+  return createHash("sha256").update(canonical({
+    sourceSystem: input.sourceSystem,
+    sourceOrganizationMap: input.sourceOrganizationMap ?? {},
+    inventory: projection.inventory.map(canonical).sort(),
+    rows,
+    vehicleItems: (projection.vehicleItems ?? []).map(canonical).sort(),
+  })).digest("hex");
 }
 
 // Ordenar mantém a multiplicidade e permite replay em outra ordem.
