@@ -32,12 +32,21 @@ export type AuthorityRemovalDeps = {
   readonly triageNotice?: RemovalTriageNotice;
 };
 
-// `ok` = pedido gravado. `joined` diz que ele se somou a um pedido anterior da MESMA credencial. session_invalid (401) é
+// `ok` = pedido gravado. `joined` diz que ele se somou a um pedido anterior da MESMA credencial. `requestId` é a linha da
+// própria credencial e `changed` é falso no reenvio idêntico: os dois são internos, o portal não os devolve. session_invalid (401) é
 // UNIFORME p/ ausente/expirada/forjada/audience-errada E p/ credencial não-ACTIVE (sem oráculo de revogação).
 export type AuthorityRemovalResult =
-  | { readonly kind: "ok"; readonly joined: boolean }
+  | { readonly kind: "ok"; readonly joined: boolean; readonly requestId: string; readonly changed: boolean }
   | { readonly kind: "session_invalid" }
   | { readonly kind: "rate_limited" };
+
+type AuthorityMobileRemovalResult = AuthorityRemovalResult | { readonly kind: "missing_client_action_id" };
+
+type RemovalRequestContext = {
+  readonly body: RemovalRequestBody;
+  readonly ip: string;
+  readonly userAgent?: string;
+};
 
 function truncateUa(userAgent: string | undefined): string | undefined {
   if (!userAgent) return undefined;
@@ -56,12 +65,32 @@ export class AuthorityRemovalService {
   }
 
   // POST /portal/v1/authority/removals — o body JÁ vem validado/normalizado (o controller parseia e trata 400).
-  async requestRemoval(ctx: {
-    authorization?: string;
-    body: RemovalRequestBody;
-    ip: string;
-    userAgent?: string;
-  }): Promise<AuthorityRemovalResult> {
+  async requestRemoval(ctx: RemovalRequestContext & { authorization?: string }): Promise<AuthorityRemovalResult> {
+    return this.submit(ctx, () => resolveAuthoritySession(ctx.authorization, this.deps.sessionSecret));
+  }
+
+  // POST /portal/v1/authority-mobile/removals — o MESMO pedido, com a sessão do app já verificada por quem chama
+  // (`undefined` = sessão inválida). Principal de outra organização vale como sessão inválida.
+  async requestRemovalFromApp(
+    ctx: RemovalRequestContext & { principal: { readonly tenantId: string; readonly credentialId: string } | undefined },
+  ): Promise<AuthorityMobileRemovalResult> {
+    return this.submit(ctx, async () => (ctx.principal?.tenantId === this.deps.tenantId ? ctx.principal : undefined), true);
+  }
+
+  private submit(
+    ctx: RemovalRequestContext,
+    resolveSession: () => Promise<{ readonly credentialId: string } | undefined>,
+  ): Promise<AuthorityRemovalResult>;
+  private submit(
+    ctx: RemovalRequestContext,
+    resolveSession: () => Promise<{ readonly credentialId: string } | undefined>,
+    requireClientActionId: true,
+  ): Promise<AuthorityMobileRemovalResult>;
+  private async submit(
+    ctx: RemovalRequestContext,
+    resolveSession: () => Promise<{ readonly credentialId: string } | undefined>,
+    requireClientActionId = false,
+  ): Promise<AuthorityMobileRemovalResult> {
     const startMs = this.clock();
     const ip = ipHash(this.deps.logSecret, ctx.ip);
     const ua = truncateUa(ctx.userAgent);
@@ -69,7 +98,7 @@ export class AuthorityRemovalService {
 
     // (1) A sessão é a autorização. Ausente/expirada/forjada/audience-errada → rejeição UNIFORME. Rate-limit por IP
     // ANTES de logar (o flood de JWE forjada não cresce a trilha sem teto — mesmo espírito do owner-portal).
-    const session = await resolveAuthoritySession(ctx.authorization, this.deps.sessionSecret);
+    const session = await resolveSession();
     if (!session) {
       if (this.deps.antiAbuse.checkReadRate("anon", ip, nowMs).limited) {
         return this.settle(startMs, { kind: "rate_limited" });
@@ -92,6 +121,10 @@ export class AuthorityRemovalService {
     if (!consumption || consumption.status !== "ACTIVE") {
       await this.log("SESSION_INVALID", { ip, ua, credKey });
       return this.settle(startMs, { kind: "session_invalid" });
+    }
+
+    if (requireClientActionId && !ctx.body.clientActionId) {
+      return this.settle(startMs, { kind: "missing_client_action_id" });
     }
 
     // (4) Escrita ATÔMICA: grava o pedido, ou junta o conteúdo ao pedido vivo da mesma placa. Nunca é recusado por falta de
@@ -120,7 +153,7 @@ export class AuthorityRemovalService {
       });
     }
     await this.log("AUTHORIZED", { ip, ua, credKey });
-    return this.settle(startMs, { kind: "ok", joined: written.joined });
+    return this.settle(startMs, { kind: "ok", joined: written.joined, requestId: written.requestId, changed: written.changed });
   }
 
   // 1 linha no PortalAccessLog (I10). §2.8: só ip_hash + ua truncada + credKey (HMAC do credentialId) — NUNCA a

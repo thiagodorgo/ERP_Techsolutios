@@ -1,6 +1,12 @@
 import { Router, type NextFunction, type Request, type Response } from "express";
 
+import { createLogger } from "../../infra/logging/logger.js";
 import type { AuthorityMobileAuthService } from "./authority-mobile-auth.js";
+import { createDefaultAuthorityMyRequestsService, type AuthorityMyRequestsService, type MyRequestDto } from "./authority-mobile-my-requests.js";
+import { AuthorityPortalBadRequestError } from "./authority-portal.validators.js";
+import { createDefaultAuthorityRemovalService } from "./authority-removal.runtime.js";
+import type { AuthorityRemovalService } from "./authority-removal.service.js";
+import { parseRemovalRequest, type RemovalRequestBody } from "./authority-removal.validators.js";
 
 // B-APP-AUTORIDADE-a — capacidades do PWA mobile da AUTORIDADE. M-16 (`AUTHORITY_MOBILE_CAPABILITIES`): a âncora do
 // plano ordena EXATAMENTE 3 capacidades para a fatia a — request_removal, my_requests, profile. A negação estrutural
@@ -32,11 +38,29 @@ function readUserAgent(request: Request): string | undefined {
   return undefined;
 }
 
+const logger = createLogger();
+
+const SESSION_INVALID_BODY = { error: { code: "SESSION_INVALID" } };
+const RATE_LIMITED_BODY = { error: { code: "RATE_LIMITED", message: "Muitas tentativas. Tente novamente mais tarde." } };
+
+// O mesmo corpo do portal web, com o identificador da ação no nome que a fila do app usa. `undefined` = não é um objeto.
+function parseMobileRemoval(input: unknown): RemovalRequestBody | undefined {
+  try {
+    const body = input && typeof input === "object" && !Array.isArray(input) ? (input as Record<string, unknown>) : undefined;
+    return parseRemovalRequest(body ? { ...body, clientActionId: body.client_action_id } : input);
+  } catch (error) {
+    if (error instanceof AuthorityPortalBadRequestError) return undefined;
+    throw error;
+  }
+}
+
 // Monta as rotas da superfície MÓVEL da autoridade. O serviço é resolvido LAZYMENTE (injeção de app — o BFF móvel é
 // um deploy separado; neste app o resolver pode ser undefined e as rotas de SESSÃO fecham em 503). As rotas
 // FORBIDDEN e o fallback 404 NÃO dependem do serviço (falham fechado mesmo sem resolver configurado).
 export function createAuthorityMobileRouter(
   getService: (() => Promise<AuthorityMobileAuthService>) | undefined,
+  resolveRemovalService: () => Promise<AuthorityRemovalService> = createDefaultAuthorityRemovalService,
+  resolveMyRequestsService: () => Promise<AuthorityMyRequestsService> = createDefaultAuthorityMyRequestsService,
 ): Router {
   const router = Router();
 
@@ -91,6 +115,69 @@ export function createAuthorityMobileRouter(
     if (!service) return;
     const result = await service.logout(readSessionToken(request));
     response.status(200).json({ data: { revoked: result.kind === "revoked" } });
+  });
+
+  // O app sempre envia a chave da ação; os dados do pedido continuam opcionais para a triagem.
+  router.post("/removals", async (request: Request, response: Response) => {
+    const service = await resolveService(response);
+    if (!service) return;
+    const body = parseMobileRemoval(request.body);
+    if (!body) {
+      response.status(400).json({ error: { code: "BAD_REQUEST", message: "Requisição inválida." } });
+      return;
+    }
+    const principal = await service.authenticate(readSessionToken(request));
+    const removals = await resolveRemovalService();
+    const result = await removals.requestRemovalFromApp({ principal, body, ip: readSocketIp(request), userAgent: readUserAgent(request) });
+    if (result.kind === "rate_limited") {
+      response.status(429).json(RATE_LIMITED_BODY);
+      return;
+    }
+    if (result.kind === "session_invalid" || !principal) {
+      response.status(401).json(SESSION_INVALID_BODY);
+      return;
+    }
+    if (result.kind === "missing_client_action_id") {
+      response.status(400).json({ error: { code: "BAD_REQUEST", message: "Informe client_action_id com até 100 caracteres." } });
+      return;
+    }
+    // A gravação já confirmou o pedido. A consulta só enriquece o recibo.
+    let own: MyRequestDto | undefined;
+    try {
+      own = await (await resolveMyRequestsService()).findOwn(principal, result.requestId);
+    } catch (error) {
+      logger.warn({ error: error instanceof Error ? error.name : "unknown" }, "Pedido de remoção confirmado sem os detalhes do recibo.");
+    }
+    response.status(200).json({
+      data: { received: true, result: result.changed ? "applied" : "already_applied", joined: result.joined, request: own ?? null },
+    });
+  });
+
+  // Meus pedidos: só os da credencial da sessão.
+  router.get("/removals", async (request: Request, response: Response) => {
+    const service = await resolveService(response);
+    if (!service) return;
+    const principal = await service.authenticate(readSessionToken(request));
+    const result = await (await resolveMyRequestsService()).list({
+      principal,
+      limit: request.query.limit,
+      cursor: request.query.cursor,
+      ip: readSocketIp(request),
+      userAgent: readUserAgent(request),
+    });
+    switch (result.kind) {
+      case "ok":
+        response.status(200).json({ data: result.value });
+        return;
+      case "invalid_cursor":
+        response.status(400).json({ error: { code: "INVALID_CURSOR", message: "Recarregue a lista." } });
+        return;
+      case "rate_limited":
+        response.status(429).json(RATE_LIMITED_BODY);
+        return;
+      case "session_invalid":
+        response.status(401).json(SESSION_INVALID_BODY);
+    }
   });
 
   // M-03 — deny-by-PRESENCE: approve/reject/release respondem 403 FORBIDDEN COM ou SEM sessão (o papel de decidir
