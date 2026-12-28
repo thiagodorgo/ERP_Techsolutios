@@ -11,8 +11,20 @@ import { usePermissions } from "../../../providers/PermissionProvider";
 import { buildRegistryLinksPayload, buildServiceDetails, getWorkOrderPriorityLabel, toApiDateTime, validateWorkOrderForm, WORK_ORDER_YARD_REQUIRED_MESSAGE } from "../work-orders.adapter";
 import { useRegistryLinkOptions } from "../useRegistryLinkOptions";
 import { useWorkOrderYardOptions, type WorkOrderYardChoice } from "../useWorkOrderYardOptions";
+import type { VehicleOption } from "../vehicle-options.service";
 import type { CreateWorkOrderOutcome } from "../work-orders-create.handlers";
 import { WORK_ORDER_PRIORITIES, type WorkOrderCreatePayload } from "../work-orders.types";
+
+const VEHICLE_TEXT = {
+  loading: "Carregando viaturas…",
+  empty: "Nenhuma viatura cadastrada.",
+  noMatch: "Nenhuma viatura encontrada com essa placa.",
+  error: "Não foi possível carregar as viaturas. Tente de novo.",
+  denied: "Seu perfil não permite escolher viatura.",
+  retry: "Tentar de novo",
+  search: "Buscar viatura pela placa",
+  partial: (shown: number, total: number) => `Mostrando ${shown} de ${total}. Digite a placa.`,
+};
 
 type FormState = {
   readonly title: string;
@@ -201,7 +213,15 @@ export function WorkOrderForm({
   const [state, setState] = useState<FormState>(initialState);
   const [errors, setErrors] = useState<string[]>([]);
   const [quickCreate, setQuickCreate] = useState<QuickCreateKind>(null);
-  const { customers, vehicles, teams, services, users, context, addOption } = useRegistryLinkOptions();
+  const { customers, vehicles, vehiclesTotal, vehiclesStatus, searchVehicles, teams, services, users, context, addOption } = useRegistryLinkOptions();
+  const [vehicleSearch, setVehicleSearch] = useState("");
+  // A viatura escolhida continua no seletor mesmo quando a busca seguinte não a traz.
+  const [pickedVehicle, setPickedVehicle] = useState<VehicleOption | null>(null);
+  const vehicleOptions =
+    pickedVehicle && pickedVehicle.id === state.vehicleId && !vehicles.some((vehicle) => vehicle.id === pickedVehicle.id)
+      ? [pickedVehicle, ...vehicles]
+      : vehicles;
+  const showVehicleSearch = vehicleSearch !== "" || vehiclesTotal > vehicles.length;
   const { can } = usePermissions();
   const yard = useWorkOrderYardOptions(context);
   const [yardError, setYardError] = useState<string | null>(null);
@@ -307,18 +327,57 @@ export function WorkOrderForm({
                   ))}
                 </Select>
               </QuickCreateField>
-              <QuickCreateField ariaLabel="Cadastrar nova viatura" onNew={() => setQuickCreate("vehicle")} canCreate={can("vehicles:create")}>
+              {showVehicleSearch ? (
+                <Input
+                  label={VEHICLE_TEXT.search}
+                  value={vehicleSearch}
+                  maxLength={10}
+                  autoComplete="off"
+                  onChange={(event) => {
+                    setVehicleSearch(event.target.value);
+                    void searchVehicles(event.target.value);
+                  }}
+                  // Enter na busca não pode criar a OS.
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter") event.preventDefault();
+                  }}
+                />
+              ) : null}
+              <QuickCreateField
+                ariaLabel="Cadastrar nova viatura"
+                onNew={() => setQuickCreate("vehicle")}
+                canCreate={can("vehicles:create") && can("vehicles:read") && can("screen:registry.vehicles")}
+              >
                 <Select
                   label="Viatura"
                   value={state.vehicleId}
-                  onChange={(event) => setState({ ...state, vehicleId: event.target.value })}
+                  onChange={(event) => {
+                    setState({ ...state, vehicleId: event.target.value });
+                    setPickedVehicle(vehicleOptions.find((vehicle) => vehicle.id === event.target.value) ?? null);
+                  }}
                 >
                   <option value="">Sem viatura</option>
-                  {vehicles.map((vehicle) => (
+                  {vehicleOptions.map((vehicle) => (
                     <option key={vehicle.id} value={vehicle.id}>{`${vehicle.plate} - ${vehicle.model}`}</option>
                   ))}
                 </Select>
               </QuickCreateField>
+              {vehiclesStatus === "loading" ? <small role="status">{VEHICLE_TEXT.loading}</small> : null}
+              {vehiclesStatus === "denied" ? <small role="status">{VEHICLE_TEXT.denied}</small> : null}
+              {vehiclesStatus === "error" ? (
+                <div role="alert">
+                  <small className="form-error">{VEHICLE_TEXT.error}</small>{" "}
+                  <Button type="button" variant="secondary" size="sm" onClick={() => void searchVehicles(vehicleSearch)}>
+                    {VEHICLE_TEXT.retry}
+                  </Button>
+                </div>
+              ) : null}
+              {vehiclesStatus === "ready" && vehicles.length === 0 ? (
+                <small role="status">{vehicleSearch ? VEHICLE_TEXT.noMatch : VEHICLE_TEXT.empty}</small>
+              ) : null}
+              {vehiclesStatus === "ready" && vehiclesTotal > vehicles.length ? (
+                <small role="status">{VEHICLE_TEXT.partial(vehicles.length, vehiclesTotal)}</small>
+              ) : null}
               <QuickCreateField ariaLabel="Cadastrar nova equipe" onNew={() => setQuickCreate("team")} canCreate={can("teams:create")}>
                 <Select
                   label="Equipe"
@@ -478,6 +537,7 @@ export function WorkOrderForm({
           onSaved={(created) => {
             if (created) {
               addOption("vehicle", created);
+              setPickedVehicle({ id: created.id, plate: created.plate, model: created.model, type: created.type });
               setState((prev) => ({ ...prev, vehicleId: created.id }));
             }
             setQuickCreate(null);

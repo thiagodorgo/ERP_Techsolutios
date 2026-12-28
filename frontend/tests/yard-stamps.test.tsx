@@ -112,6 +112,15 @@ const family = (familyId: string, type: string, origin: string, former: boolean)
   familyId, yardId: NORTE, unlinkedAccountId: former ? CONTA : null, origin, proof: origin === "work_order_title" ? { processId: PROCESSO } : {}, items: [{ type, recordId: familyId }], certain: true, reason: former ? "account_not_linked" : null, amountCents: former ? 12000 : 30000, personId: null, accountId: CONTA, occurredAt: "2024-03-10T12:00:00.000Z",
 });
 
+/** A classificação do servidor: certa é o que a custódia prova (a conta antiga fica para decidir); geral da empresa é decisão. */
+function categorized(category: string, type: string | null, filters: URLSearchParams) {
+  if (category === "company") {
+    const decided = [...batches.values()].flatMap((batch) => batch.items.filter((item) => (item.status === "applied" || item.status === "kept") && item.proposedYardId === null));
+    return decided.filter((item) => type === null || item.type === type).map((item) => ({ type: item.type, recordId: item.recordId, amount: [...TITLES, ...ENTRIES, ...CHEQUES].find((row) => row.id === item.recordId)!.amount }));
+  }
+  return queue(type, filters).filter((item) => (item.recordId === T_CERTO) === (category === "certain"));
+}
+
 function respond(call: Call, whole: boolean): Response {
   const { method, path, body } = call;
   if (path === "/me") return json(200, { data: { accessScope: { organizationWide: whole } } });
@@ -124,8 +133,10 @@ function respond(call: Call, whole: boolean): Response {
   if (path === "/suppliers") return json(200, { items: [], pagination: { limit: 20, offset: 0, total: 0 } });
   if (path === "/financial-yard-stamps/pending") {
     const { query } = call;
-    if (query.get("view") !== "records") return json(200, { data: (query.get("type") ? [query.get("type")] : ["title", "entry", "cheque"]).map((kind) => { const found = queue(kind, query); return { origin: kind, count: found.length, amountCents: found.reduce((sum, item) => sum + item.amount * 100, 0) }; }) });
-    const found = queue(query.get("type"), query);
+    if (query.get("view") === "categories") {
+      return json(200, { data: { categories: ["certain", "to_decide", "company"].map((category) => { const found = categorized(category, query.get("type"), query); return { category, count: found.length, amountCents: found.reduce((sum, item) => sum + item.amount * 100, 0) }; }) } });
+    }
+    const found = categorized(query.get("category")!, query.get("type"), query);
     const offset = Number(query.get("offset") ?? 0);
     const size = Math.min(pageCap, Number(query.get("limit") ?? 50));
     return json(200, { data: { records: found.slice(offset, offset + size).map(({ type, recordId }) => ({ type, recordId })), nextOffset: found.length > offset + size ? offset + size : null } });
@@ -231,9 +242,21 @@ async function change(el: MiniDomElement | undefined, target: { readonly value?:
 test("T-CB-10 a tela confere, aplica, desfaz e não sugere pátio marcado", async () => {
   const { container, unmount } = await mount();
   try {
-    // Abrir a tela não cria lote nenhum; a soma por tipo é a do servidor.
+    // Abrir a tela não cria lote nenhum; antes da simulação os três cartões já mostram quantidade e soma do servidor.
     assert.deepEqual(writes(), []);
-    assert.match(text(button(container, /^Títulos sem pátio/)!), /2.*R\$\s?600,00/);
+    assert.ok(button(container, /^Origem certa: 1 registro, R\$\s?300,00 /));
+    assert.ok(button(container, /^Para decidir: 5 registros, R\$\s?740,00 /));
+    assert.ok(button(container, /^Geral da empresa: 0 registros, R\$\s?0,00 /));
+    assert.match(text(button(container, /^Títulos sem pátio/)!), /Títulos1R\$\s?300,00/);
+    // A lista é a da mesma categoria do cartão: cada um filtra, e a conta antiga está em "Para decidir".
+    assert.deepEqual(rows(container), [`title:${T_CERTO}`]);
+    await press(button(container, /^Para decidir: /));
+    assert.deepEqual(rows(container), [`cheque:${C_AVULSO}`, `entry:${E_ANTIGA}`, `entry:${E_LIGADO}`, `entry:${E_AVULSO}`, `title:${T_DUVIDA}`]);
+    await press(button(container, /^Geral da empresa: /));
+    assert.deepEqual(rows(container), []);
+    assert.match(text(container), /Nenhum registro marcado como geral da empresa\./);
+    await press(button(container, /^Origem certa: /));
+    assert.deepEqual(rows(container), [`title:${T_CERTO}`]);
 
     // Simular mostra a origem certa; nada é gravado ainda.
     await press(button(container, "Simular lote"));
@@ -328,8 +351,9 @@ test("geral da empresa: sai de Para decidir, aparece no bloco próprio e pode se
   try {
     await press(button(again.container, /^Geral da empresa/));
     assert.deepEqual(rows(again.container), [`entry:${E_AVULSO}`]);
-    assert.equal(text(button(again.container, /^Títulos da empresa: 0 registros/)!), "Títulos0", "o cartão conta a lista aberta, não o que falta decidir");
-    assert.equal(text(button(again.container, /^Lançamentos da empresa: 1 registro /)!), "Lançamentos1");
+    assert.match(text(button(again.container, /^Títulos da empresa: 0 registros/)!), /^Títulos0R\$\s?0,00$/, "o cartão conta a lista aberta, não o que falta decidir");
+    assert.match(text(button(again.container, /^Lançamentos da empresa: 1 registro, /)!), /^Lançamentos1R\$\s?120,00$/);
+    assert.ok(button(again.container, /^Geral da empresa: 1 registro, R\$\s?120,00 /), "quantidade e soma do servidor");
     await press(button(again.container, /^Para decidir/));
     assert.equal(rows(again.container).includes(`entry:${E_AVULSO}`), false);
     await press(button(again.container, /^Lotes aplicados: 1 /));
@@ -537,17 +561,17 @@ test("J1-05 · permissões de pátio e carimbo e recusas das rotas", async () =>
 test("a lista vem em páginas do servidor e o tipo filtra lá", async () => {
   const { container, unmount } = await mount({ override: () => ((pageCap = 2), null) });
   try {
-    await press(button(container, /^Para decidir: 6 registros/));
+    await press(button(container, /^Para decidir: 5 registros, /));
     assert.deepEqual(rows(container), [`cheque:${C_AVULSO}`, `entry:${E_ANTIGA}`]);
     assert.match(text(row(container, `cheque:${C_AVULSO}`)!), /Banco do Cheque.*Cheque.*Banco Um.*20\/03\/2024.*R\$\s?80,00/);
     await press(button(container, "Ler mais registros"));
     await press(button(container, "Ler mais registros"));
-    assert.equal(rows(container).length, 6);
+    assert.equal(rows(container).length, 5);
     assert.equal(button(container, "Ler mais registros"), undefined);
     await press(button(container, /^Títulos sem pátio/));
     const listed = calls.filter((call) => call.query.get("view") === "records").at(-1)!;
-    assert.deepEqual([listed.query.get("type"), listed.query.get("offset")], ["title", "0"]);
-    assert.deepEqual(rows(container), [`title:${T_CERTO}`, `title:${T_DUVIDA}`]);
+    assert.deepEqual([listed.query.get("category"), listed.query.get("type"), listed.query.get("offset")], ["to_decide", "title", "0"]);
+    assert.deepEqual(rows(container), [`title:${T_DUVIDA}`]);
   } finally {
     await unmount();
   }
@@ -558,13 +582,44 @@ test("a conta filtra a lista e a soma dos cartões, as duas pelo servidor", asyn
   try {
     await press(button(container, /^Para decidir/));
     await change(elements(container, (el) => el.localName === "select" && el.getAttribute("aria-label") === "Conta")[0], { value: CONTA_2 });
-    assert.ok(calls.some((call) => call.path.endsWith("/pending") && call.query.get("account_id") === CONTA_2 && call.query.get("view") === null));
+    assert.ok(calls.some((call) => call.path.endsWith("/pending") && call.query.get("account_id") === CONTA_2 && call.query.get("view") === "categories"));
     assert.ok(calls.some((call) => call.query.get("account_id") === CONTA_2 && call.query.get("view") === "records"));
     assert.deepEqual(rows(container), [`entry:${E_AVULSO}`]);
     assert.match(text(button(container, /^Lançamentos sem pátio/)!), /1.*R\$\s?120,00/);
     assert.match(text(button(container, /^Títulos sem pátio/)!), /0/);
     await press(button(container, /^Limpar filtro$/) ?? button(container, "Limpar filtro"));
-    assert.equal(rows(container).length, 6);
+    assert.equal(rows(container).length, 5);
+  } finally {
+    await unmount();
+  }
+});
+
+test("a resposta atrasada de um cartão não troca a lista do cartão aberto", async () => {
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  const { container, unmount } = await mount({ override: (call) => (call.query.get("view") === "records" && call.query.get("category") === "to_decide" ? gate.then(() => respond(call, true)) : null) });
+  try {
+    await press(button(container, /^Para decidir: /));
+    assert.deepEqual(rows(container), [], "a lista do cartão anterior não fica no lugar da nova");
+    await press(button(container, /^Origem certa: /));
+    release();
+    await settle();
+    assert.deepEqual(rows(container), [`title:${T_CERTO}`]);
+  } finally {
+    await unmount();
+  }
+});
+
+test("registro da simulação pode ser decidido à mão pelo detalhe", async () => {
+  const { container, unmount } = await mount();
+  try {
+    await press(button(container, "Simular lote"));
+    await press(row(container, T_CERTO));
+    await press(button(container, "Decidir à mão"));
+    await change(all(dialog(container)!, "select")[0], { value: SUL });
+    await change(all(dialog(container)!, "textarea")[0], { value: "Conferido no recibo" });
+    await press(button(dialog(container)!, "Conferir"));
+    assert.deepEqual(writes().at(-1)?.body.records, [{ type: "title", record_id: T_CERTO, yard_id: SUL }]);
   } finally {
     await unmount();
   }
@@ -613,7 +668,8 @@ test("mais de 100 conjuntos: a recusa do servidor vira aviso claro e nada é gra
   try {
     await press(button(container, "Simular lote"));
     assert.match(text(container), /mais de 100 conjuntos.*Nada foi gravado/);
-    assert.deepEqual(rows(container), []);
+    assert.equal(batches.size, 0);
+    assert.deepEqual(rows(container), [`title:${T_CERTO}`], "sem rascunho, a lista segue a do servidor");
   } finally {
     await unmount();
   }
@@ -627,7 +683,7 @@ test("a leitura que falha é erro com nova tentativa, nunca lista vazia", async 
     assert.match(text(container), /Não foi possível carregar os registros sem pátio/);
     fail = false;
     await press(button(container, "Tentar novamente"));
-    assert.equal(rows(container).length, 6);
+    assert.equal(rows(container).length, 5);
   } finally {
     await unmount();
   }
@@ -642,7 +698,7 @@ test("período e pessoa vão ao servidor; período invertido avisa e não vai", 
     await press(button(container, /^Para decidir/));
     await change(input(container, "Início do período"), { value: "2024-03-05" });
     assert.equal(lastRead("records").get("from"), "2024-03-05");
-    assert.equal(lastRead(null).get("from"), "2024-03-05");
+    assert.equal(lastRead("categories").get("from"), "2024-03-05");
     assert.equal(rows(container).includes(`cheque:${C_AVULSO}`), false);
     const reads = calls.length;
     await change(input(container, "Fim do período"), { value: "2024-03-01" });
@@ -650,14 +706,14 @@ test("período e pessoa vão ao servidor; período invertido avisa e não vai", 
     assert.equal(calls.length, reads);
 
     await press(button(container, /^Limpar filtro$/) ?? button(container, "Limpar filtro"));
-    assert.equal(rows(container).length, 6);
+    assert.equal(rows(container).length, 5);
     await press(button(container, "Filtrar por pessoa"));
     await change(input(dialog(container)!, "Nome ou documento da pessoa"), { value: "Beta" });
     await act(async () => (propsOf(all(dialog(container)!, "form")[0]).onSubmit as (event: unknown) => void)({ preventDefault() {} }));
     await settle();
     await press(all(dialog(container)!, "button").find((el) => text(el).startsWith("Cliente Beta")));
     assert.equal(lastRead("records").get("party_id"), PESSOA);
-    assert.equal(lastRead(null).get("party_id"), PESSOA);
+    assert.equal(lastRead("categories").get("party_id"), PESSOA);
     assert.deepEqual(rows(container), [`entry:${E_LIGADO}`, `title:${T_DUVIDA}`]);
     assert.match(text(container), /pessoa Cliente Beta/);
   } finally {

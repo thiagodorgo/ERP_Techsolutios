@@ -3,11 +3,14 @@ import { useState } from "react";
 
 import { DENSE_LIST_FETCH_LIMIT } from "../../../../components/dense-list";
 import { Alert, Button, Checkbox, Input, Modal, Select } from "../../../../components/ui";
+import { ApiError } from "../../../../services/api/client";
 import { useYards } from "../../../patios/yards/useYards";
 import type { YardsFilters } from "../../../patios/yards/yards.types";
 import { VEHICLE_STATUS_OPTIONS, describeVehicleError, validateVehicle } from "../vehicles.adapter";
 import { createVehicle, updateVehicle } from "../vehicles.service";
 import type { Vehicle, VehicleCreatePayload, VehicleField, VehicleUpdatePayload, VehiclesApiContext } from "../vehicles.types";
+
+const MODULE_OFF_TEXT = "O cadastro de viaturas precisa do módulo Frota, que está desligado nesta organização.";
 
 const STABLE_YARD_FILTERS: YardsFilters = { search: "", isActive: "all", limit: DENSE_LIST_FETCH_LIMIT };
 
@@ -104,7 +107,9 @@ export function VehicleFormModal({
         onSaved(created ?? undefined);
       }
     } catch (error) {
-      setServerError(describeVehicleError(error));
+      setServerError(
+        error instanceof ApiError && error.reason === "module_not_enabled" ? MODULE_OFF_TEXT : describeVehicleError(error),
+      );
     } finally {
       setSaving(false);
     }
