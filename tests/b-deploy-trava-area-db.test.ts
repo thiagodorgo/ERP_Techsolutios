@@ -850,6 +850,9 @@ if (!connectionString) {
       const alvo = await cadastrar("sem-alcance-perfil", "operator", ROLE_PERMISSIONS.operator);
       await assert.rejects(servico.updateUser({ userId: alvo.userId, tenantId: org, roles: ["operator", "tenant_admin"] }, comoAtor(autorA)), (erro: Json) => erro.statusCode === 404 && erro.reason === "user_not_found", "promover sem alcance");
       assert.deepEqual(await perfis(alvo.userId), ["operator"]);
+      await admin.userAccessScope.create({
+        data: { tenant_id: org, user_id: alvo.userId, scope_type: "YARD", yard_id: a.patio, created_by: alvo.userId, updated_by: alvo.userId },
+      });
       await servico.updateUser({ userId: alvo.userId, tenantId: org, roles: ["operator", "tenant_admin"] }, comoAtor(amplo));
       assert.deepEqual(await perfis(alvo.userId), ["operator", "tenant_admin"]);
     });
