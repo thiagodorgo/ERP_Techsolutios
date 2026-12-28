@@ -12,8 +12,16 @@ export const RECOVERY_WATCHABLE_STATUSES: readonly string[] = ["pending", "cance
 // Marcadores internos que nunca são enviados ao provedor como starting_after.
 export const RECOVERY_SCAN_START = "start";
 export const RECOVERY_SCAN_COMPLETE = "complete";
+// A leitura acabou, mas a referência ainda precisa passar pela decisão de A.
+export const RECOVERY_SCAN_READ = "read";
 
-export type RecoveryScan = Readonly<{ cursor: string; from: Date; through: Date }>;
+export type RecoveryScanEvent = Readonly<{ eventId: string; occurredAt: string }>;
+export type RecoveryScan = Readonly<{
+  cursor: string;
+  from: Date;
+  through: Date;
+  events?: readonly RecoveryScanEvent[];
+}>;
 
 type RecoveryRepair = Readonly<{
   settlementId: string;
@@ -68,7 +76,7 @@ export type RecoveryReviewReason = "event_unproven" | "event_outside_retention" 
 export type RecoveryOutcome =
   | Readonly<{ kind: "retry"; retryAfterMs?: number; scan?: RecoveryScan; scanPhase?: "watch" | "final" }>
   | Readonly<{ kind: "rescan"; retryAfterMs?: number }>
-  | Readonly<{ kind: "page"; scan: RecoveryScan }>
+  | Readonly<{ kind: "page"; scan: RecoveryScan; after?: string | null }>
   | Readonly<{ kind: "close" }>
   | Readonly<{ kind: "review"; reason: RecoveryReviewReason }>
   | Readonly<{ kind: "handoff"; completed: Pick<RecoveryScan, "from" | "through"> }>

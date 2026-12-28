@@ -3,7 +3,7 @@ import test from "node:test";
 
 import { runPatioRecoveryTick, type PatioRecoveryTickDeps } from "../src/modules/impound-payments/impound-payment.recovery-tick.js";
 import {
-  RECOVERY_PER_TENANT, RECOVERY_PER_TICK, RECOVERY_SCAN_COMPLETE, RECOVERY_SCAN_START, RECOVERY_TICK_BUDGET_MS, RECOVERY_WINDOW_MS, recoveryCandidate, recoverySchedule,
+  RECOVERY_LEASE_MS, RECOVERY_PER_TENANT, RECOVERY_PER_TICK, RECOVERY_SCAN_COMPLETE, RECOVERY_SCAN_READ, RECOVERY_SCAN_START, RECOVERY_TICK_BUDGET_MS, RECOVERY_WINDOW_MS, recoveryCandidate, recoverySchedule,
   type RecoveryClaim, type RecoveryOutcome, type RecoveryScan,
 } from "../src/modules/impound-payments/impound-payment.recovery.js";
 import { ProviderRateLimitedError, ProviderTimeoutError } from "../src/modules/subscription-billing/providers/http/billing-errors.js";
@@ -42,7 +42,8 @@ function event(claim: RecoveryClaim, eventId: string, offset: number): PatioProv
 
 function fixture(claims: readonly RecoveryClaim[]) {
   let now = start;
-  const rows = claims.map(claim => ({ claim, attempts: claim.attempts, scan: claim.scan, due: start as Date | null, leaseUntil: null as Date | null }));
+  const rows = claims.map(claim => ({ claim, attempts: claim.attempts, scan: claim.scan, due: start as Date | null, leaseUntil: null as Date | null, token: null as string | null }));
+  let generation = 0;
   const finishes: Array<[string, RecoveryOutcome]> = [];
   const visits: string[] = [];
   const deps: PatioRecoveryTickDeps = {
@@ -53,19 +54,25 @@ function fixture(claims: readonly RecoveryClaim[]) {
         const row = rows.find(item => item.claim.tenantId === tenantId &&
           (!item.leaseUntil || item.leaseUntil <= now) && item.due && item.due <= now);
         if (!row) return null;
-        row.leaseUntil = new Date(+now + 120_000);
-        return { ...row.claim, attempts: row.attempts, scan: row.scan, leaseUntil: row.leaseUntil };
+        row.leaseUntil = new Date(+now + RECOVERY_LEASE_MS);
+        row.token = String(++generation);
+        return { ...row.claim, token: row.token, attempts: row.attempts, scan: row.scan, leaseUntil: row.leaseUntil };
       },
       async checkpointPage(claim, scan: RecoveryScan, after) {
         const row = rows.find(item => item.claim.intentId === claim.intentId)!;
+        if (row.token !== claim.token || !row.leaseUntil || row.leaseUntil <= now) return false;
         assert.equal(row.scan?.cursor ?? null, after);
         if (after === null && scan.cursor === RECOVERY_SCAN_START && scan.through >= claim.watchUntil) row.attempts = 0;
         row.scan = scan;
         return true;
       },
       async finish(claim, outcome) {
-        finishes.push([claim.intentId, outcome]);
         const row = rows.find(item => item.claim.intentId === claim.intentId)!;
+        if (row.token !== claim.token || !row.leaseUntil || row.leaseUntil <= now) return false;
+        if (outcome.kind === "page" && outcome.after !== undefined) {
+          assert.equal(row.scan?.cursor ?? null, outcome.after);
+        }
+        finishes.push([claim.intentId, outcome]);
         row.leaseUntil = null;
         if (outcome.kind !== "release") {
           const schedule = recoverySchedule(outcome, claim.attempts, now, claim.watchUntil);
@@ -84,7 +91,7 @@ function fixture(claims: readonly RecoveryClaim[]) {
   return { deps, visits, rows, finishes, setTime: (at: Date) => { now = at; } };
 }
 
-test("T-REC-TICK-MEM · página interrompida volta inteira e a segunda página ainda é necessária", async () => {
+test("T-REC-TICK-MEM · decisão interrompida retoma os eventos das duas páginas já lidas", async () => {
   const a = candidate("org-a", "a");
   const f = fixture([a]);
   const old = event(a, "evt_old", -4_000);
@@ -122,8 +129,8 @@ test("T-REC-TICK-MEM · página interrompida volta inteira e a segunda página a
   f.setTime(new Date(+start + 2 * minute));
   await runPatioRecoveryTick(deps, ["org-a"]);
   assert.deepEqual(applied, [old.eventId, first.eventId, last.eventId], "M-REC-TICK: o cursor antecipado perde os eventos da primeira página");
-  assert.deepEqual(requests.map(request => request.cursor), [undefined, last.eventId, undefined, last.eventId]);
-  assert.deepEqual(requests[2]?.through, requests[3]?.through);
+  assert.deepEqual(requests.map(request => request.cursor), [undefined, last.eventId]);
+  assert.deepEqual(requests[0]?.through, requests[1]?.through);
   assert.deepEqual(f.finishes, [["a", { kind: "release" }], ["a", { kind: "close" }]]);
 });
 
@@ -305,8 +312,8 @@ for (const failedPage of [1, 2, 3]) {
           async reconcile({ externalEventId }) {
             assert.ok(ingested.has(externalEventId));
             page = ids.indexOf(externalEventId) + 1;
-            const replayCursor = RECOVERY_SCAN_START;
-            assert.equal(f.rows[0]?.scan?.cursor, replayCursor, "checkpoint da página corrente antes do efeito");
+            assert.equal(f.rows[0]?.scan?.cursor, RECOVERY_SCAN_READ, "leitura inteira gravada antes do efeito");
+            assert.deepEqual(f.rows[0]?.scan?.events?.map(event => event.eventId), ids);
             failAt("beforeEffect");
             const replay = effects.includes(externalEventId);
             if (!replay) effects.push(externalEventId);
@@ -496,4 +503,61 @@ for (const capturePage of [1, 2]) {
       }
     }
   }
+}
+
+
+for (const losesLease of [false, true]) {
+  test(`T-G4 · 60 páginas, dois processos, posse perdida ${losesLease}`, async () => {
+    const a = { ...candidate("org-a", "a"), watchUntil: start };
+    const f = fixture([a]);
+    const capture = event(a, "evt_capture", -minute);
+    const increment = event(a, "evt_increment", -2 * minute);
+    const authorization = event(a, "evt_authorization", -3 * minute);
+    const matches = new Map([[1, capture], [30, increment], [60, authorization]]);
+    const pageCursors = Array.from({ length: 59 }, (_, index) => "evt_page_" + (index + 1));
+    const visits: number[] = [];
+    const applied: string[] = [];
+    let displaced = false;
+    let reachedEnd = false;
+    const deps: PatioRecoveryTickDeps = {
+      ...f.deps,
+      async listEvents({ cursor, through }) {
+        assert.equal(+through, +start, "novos eventos não mudam o limite da leitura em andamento");
+        const page = cursor ? pageCursors.indexOf(cursor) + 2 : 1;
+        assert.ok(!cursor || page > 1, "somente um cursor do provedor segue para a porta");
+        visits.push(page);
+        f.setTime(new Date(+f.deps.now() + 5_000));
+        if (losesLease && page === 28 && !displaced) {
+          displaced = true;
+          f.setTime(new Date(+f.rows[0]!.leaseUntil!));
+          const replacement = await runPatioRecoveryTick({ ...deps }, [a.tenantId]);
+          assert.deepEqual(replacement.failures, []);
+        }
+        reachedEnd ||= page === 60;
+        const match = matches.get(page);
+        return { events: match ? [match] : [], ...(page < 60 ? { nextCursor: pageCursors[page - 1] } : {}) };
+      },
+      async reconcile({ externalEventId }) {
+        assert.equal(reachedEnd, true, "nenhum efeito antes da última página");
+        applied.push(externalEventId);
+        return "settled";
+      },
+      async readIntent() {
+        return { status: applied.includes(capture.eventId) ? "settled" : "pending", feeConfirmed: true };
+      },
+    };
+    const workers = [deps, { ...deps }];
+    for (let tick = 0; tick < 16 && f.rows[0]!.due; tick++) {
+      f.setTime(new Date(Math.max(+f.deps.now(), +f.rows[0]!.due!)));
+      const result = await runPatioRecoveryTick(workers[tick % 2]!, [a.tenantId]);
+      assert.deepEqual(result.failures, []);
+    }
+    assert.deepEqual(applied, [authorization.eventId, increment.eventId, capture.eventId],
+      "M-G4: o cursor e os eventos sobrevivem juntos ao fim da batida");
+    assert.equal(displaced, losesLease);
+    const expected = Array.from({ length: 60 }, (_, index) => index + 1);
+    if (losesLease) expected.splice(27, 0, 28);
+    assert.deepEqual(visits, expected, "só a página da posse perdida pode ser relida");
+    assert.deepEqual(f.finishes.at(-1)?.[1], { kind: "close" });
+  });
 }

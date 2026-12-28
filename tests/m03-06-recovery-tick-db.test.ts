@@ -11,7 +11,7 @@ import { PrismaSettlementUnitRunner } from "../src/modules/charging/charge-prism
 import { PrismaFinancialPeriodCloseStore } from "../src/modules/financial-period-closes/financial-period-close-prisma.repository.js";
 import { FinancialPeriodCloseService } from "../src/modules/financial-period-closes/financial-period-close.service.js";
 import { RlsPrismaImpoundPaymentRepository } from "../src/modules/impound-payments/impound-payment-prisma.repository.js";
-import { RECOVERY_SCAN_COMPLETE, RECOVERY_SCAN_START } from "../src/modules/impound-payments/impound-payment.recovery.js";
+import { RECOVERY_SCAN_COMPLETE, RECOVERY_TICK_BUDGET_MS } from "../src/modules/impound-payments/impound-payment.recovery.js";
 import { PrismaPatioChargeRepository } from "../src/modules/impound-payments/patio-charge.prisma.js";
 import { PATIO_CHARGE_KIND, type PatioChargeOutboxRow } from "../src/modules/impound-payments/patio-charge.repository.js";
 import { InMemoryStatementChargeRepository } from "../src/modules/subscription-billing/charges/charges.repository.js";
@@ -191,6 +191,7 @@ async function exercisePostgresTick(t: TestContext, partial: boolean) {
     assert.equal(request.headers?.Authorization, "Bearer test-api-key");
     if (url.pathname === "/events") {
       pageQueries.push(url.searchParams);
+      if (!partial && pageQueries.length === 1) now = new Date(+now + RECOVERY_TICK_BUDGET_MS);
       body = url.searchParams.has("starting_after") ? { has_more: false, data: partial ? [earlier] : [sameSecond] } : {
         has_more: true,
         data: [
@@ -226,15 +227,6 @@ async function exercisePostgresTick(t: TestContext, partial: boolean) {
     { record: async () => {} });
   const recovery = composePatioRecovery({ db, events, port: stripe, resolveReference, now: () => now });
   assert.ok(recovery);
-  let failedBeforeAdvance = false;
-  const checkpointPage = recovery.repo.checkpointPage.bind(recovery.repo);
-  t.mock.method(recovery.repo, "checkpointPage", async (...args: Parameters<typeof checkpointPage>) => {
-    if (!partial && !failedBeforeAdvance && args[1].cursor === otherId) {
-      failedBeforeAdvance = true;
-      throw Object.assign(new Error("Queda após a baixa e antes de avançar"), { code: "patio_test_interrupted" });
-    }
-    return checkpointPage(...args);
-  });
   const deps: jobs.ChannelDeps = {
     events, refs: new InMemoryStatementRefRepository(), ports: {},
     outbox: new InMemoryOutboxRepository({ readStatement: async () => undefined }),
@@ -263,41 +255,43 @@ async function exercisePostgresTick(t: TestContext, partial: boolean) {
   assert.deepEqual(scheduled, [{
     name: "billing.poll-pending", payload: { patioTenantCursor: otherTenant.tenant },
   }]);
+  assert.deepEqual(poll?.failures, []);
   if (partial) {
-    assert.deepEqual(poll?.failures, []);
-    assert.equal(poll?.outcomes.settled, undefined);
     assert.deepEqual(pageQueries.map(q => q.get("starting_after")), [null, otherId]);
     assert.deepEqual(pageQueries.map(q => q.get("created[lte]")), [String(seconds(started)), String(seconds(started))]);
-    assert.deepEqual(eventLookups, [later.id, later.id, earlier.id, earlier.id]);
-    assert.equal(poll?.outcomes.pending_reconciliation, 2);
-    assert.equal((await events.find("stripe", later.id))?.status, "received");
+    assert.deepEqual(eventLookups, [earlier.id, later.id, earlier.id, later.id]);
+    assert.equal(poll?.outcomes.pending_reconciliation, 1);
+    assert.equal(poll?.outcomes.settled, 1);
     assert.equal((await events.find("stripe", earlier.id))?.status, "received");
+    assert.equal((await events.find("stripe", later.id))?.status, "processed");
+
     now = new Date(+started + 31 * 60_000);
     await handler({ patioTenantCursor: poll?.patioTenantCursor }, {} as never);
     assert.deepEqual(poll?.failures, []);
-    assert.ok((poll?.outcomes.settled ?? 0) >= 1);
-    assert.equal((await events.find("stripe", later.id))?.status, "processed");
-    assert.deepEqual(pageQueries.map(q => q.get("starting_after")), [null, otherId, null, otherId]);
-  } else {
-    assert.ok(failedBeforeAdvance);
-    assert.deepEqual(poll?.failures, [{ tenantId: f.tenant, code: "patio_test_interrupted" }]);
     assert.equal(poll?.outcomes.settled, 1);
-    const refAfterEffect = await db.impoundPaymentRef.findFirstOrThrow({ where: { tenant_id: f.tenant, intent_id: f.intent.id } });
-    assert.equal(refAfterEffect.recovery_cursor, RECOVERY_SCAN_START);
-    assert.equal(refAfterEffect.recovery_closed_at, null);
+    assert.equal(poll?.outcomes.no_op, 2);
+    assert.equal((await events.find("stripe", earlier.id))?.status, "processed");
+    assert.deepEqual(pageQueries.map(q => q.get("starting_after")), [null, otherId]);
+  } else {
+    assert.deepEqual(poll?.outcomes, {});
+    const checkpoint = await db.impoundPaymentRef.findFirstOrThrow({ where: { tenant_id: f.tenant, intent_id: f.intent.id } });
+    assert.equal(checkpoint.recovery_cursor, otherId + "|" + JSON.stringify([{ eventId, occurredAt: paidAt.toISOString() }]));
+    assert.deepEqual(checkpoint.recovery_scan_through, started);
+    assert.equal(checkpoint.recovery_claim_token, null);
+    assert.equal(checkpoint.recovery_claim_until, null);
+    assert.equal(checkpoint.recovery_closed_at, null);
     assert.deepEqual(pageQueries.map(q => q.get("starting_after")), [null]);
-    assert.deepEqual(eventLookups, [eventId, eventId]);
-    assert.equal((await events.find("stripe", eventId))?.status, "processed");
-    assert.equal((await events.find("stripe", sameSecond.id)), undefined);
+    assert.deepEqual(eventLookups, []);
+    assert.equal(await events.find("stripe", eventId), undefined);
+    assert.equal(await events.find("stripe", sameSecond.id), undefined);
 
-    now = new Date(+started + 16 * 60_000);
+    now = new Date(+now + 15 * 60_000);
     await handler({ patioTenantCursor: poll?.patioTenantCursor }, {} as never);
     assert.deepEqual(poll?.failures, []);
-    assert.equal(poll?.outcomes.no_op, 1);
-    assert.equal(poll?.outcomes.settled, 1);
-    assert.deepEqual(pageQueries.map(q => q.get("starting_after")), [null, null, otherId]);
-    assert.deepEqual(pageQueries.map(q => q.get("created[lte]")), Array(3).fill(String(seconds(started))));
-    assert.deepEqual(eventLookups, [eventId, eventId, eventId, eventId, sameSecond.id, sameSecond.id]);
+    assert.equal(poll?.outcomes.settled, 2);
+    assert.deepEqual(pageQueries.map(q => q.get("starting_after")), [null, otherId]);
+    assert.deepEqual(pageQueries.map(q => q.get("created[lte]")), Array(2).fill(String(seconds(started))));
+    assert.deepEqual(eventLookups, [eventId, sameSecond.id, eventId, sameSecond.id]);
   }
 
   const read = () => withTenantRls(db, f.tenant, async tx => ({
@@ -379,5 +373,5 @@ async function exercisePostgresTick(t: TestContext, partial: boolean) {
 test("T-1/T-2 · despacho F1a, tick paginado, ON-1 e webhook assinado tardio no PostgreSQL", { timeout: 900_000 }, t =>
   exercisePostgresTick(t, false));
 
-test("T-2 · incremento apresentado antes do predecessor em duas páginas e retomado pelos órfãos", { timeout: 900_000 }, t =>
+test("T-2 · incremento apresentado antes do predecessor é aplicado em ordem após ler as duas páginas", { timeout: 900_000 }, t =>
   exercisePostgresTick(t, true));

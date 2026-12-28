@@ -4,7 +4,7 @@ import { Prisma, type PrismaClient } from "@prisma/client";
 import { withTenantRls } from "../../database/rls.js";
 import {
   RECOVERY_LEASE_MS, RECOVERY_PER_TENANT, RECOVERY_WINDOW_MS, recoveryCandidate, recoverySchedule,
-  RECOVERY_SCAN_COMPLETE, RECOVERY_SCAN_START, RECOVERY_WATCHABLE_STATUSES, type RecoveryClaim, type RecoveryOutcome, type RecoveryRepository, type RecoveryScan,
+  RECOVERY_SCAN_COMPLETE, RECOVERY_SCAN_READ, RECOVERY_SCAN_START, RECOVERY_WATCHABLE_STATUSES, type RecoveryClaim, type RecoveryOutcome, type RecoveryRepository, type RecoveryScan, type RecoveryScanEvent,
 } from "./impound-payment.recovery.js";
 
 type RecoveryRow = {
@@ -117,6 +117,35 @@ function scanTarget(candidate: Pick<RecoveryClaim, "resourceId"> & { providerCha
   return candidate.providerChargeId ? `${candidate.resourceId}:${candidate.providerChargeId}` : candidate.resourceId;
 }
 
+// O campo text contém o cursor e, quando há candidatos, os seus IDs e instantes de ordenação.
+function storedCursor(scan: RecoveryScan): string {
+  return scan.events?.length ? scan.cursor + "|" + JSON.stringify(scan.events) : scan.cursor;
+}
+
+function readScan(stored: string, from: Date, through: Date): RecoveryScan {
+  const boundary = stored.indexOf("|");
+  if (boundary < 0) return { cursor: stored, from, through };
+  const events = JSON.parse(stored.slice(boundary + 1)) as RecoveryScanEvent[];
+  return { cursor: stored.slice(0, boundary), from, through, events };
+}
+
+function pageAdvances(claim: RecoveryClaim, scan: RecoveryScan, after: string | null) {
+  const validCursor = /^evt_[A-Za-z0-9_-]+$/.test(scan.cursor) ||
+    (claim.kind === "A" && (scan.cursor === RECOVERY_SCAN_READ || (scan.cursor === RECOVERY_SCAN_START && after === null)));
+  return validCursor && scan.cursor !== after &&
+    Number.isFinite(+scan.from) && Number.isFinite(+scan.through) && scan.from <= scan.through;
+}
+
+function scanAt(claim: RecoveryClaim, scan: RecoveryScan, after: string | null) {
+  return Prisma.sql`
+    AND split_part(recovery_cursor, '|', 1) IS NOT DISTINCT FROM ${after}::text
+    AND (recovery_cursor IS NULL OR (
+      recovery_scan_target = ${scanTarget(claim)} AND recovery_scan_from = ${scan.from}
+      AND recovery_scan_through = ${scan.through}
+    ))
+  `;
+}
+
 export class PrismaImpoundPaymentRecoveryRepository implements RecoveryRepository {
   constructor(private readonly db: PrismaClient, private readonly clock: () => Date = () => new Date()) {}
 
@@ -179,7 +208,7 @@ export class PrismaImpoundPaymentRecoveryRepository implements RecoveryRepositor
         paymentGroupId: row.payment_group_id,
         paymentGroupConnectionId: row.payment_group_connection_id,
         scan: keepScan && row.recovery_cursor && row.recovery_scan_from && row.recovery_scan_through
-          ? { cursor: row.recovery_cursor, from: row.recovery_scan_from, through: row.recovery_scan_through }
+          ? readScan(row.recovery_cursor, row.recovery_scan_from, row.recovery_scan_through)
           : null,
       };
     });
@@ -187,23 +216,18 @@ export class PrismaImpoundPaymentRecoveryRepository implements RecoveryRepositor
 
   async checkpointPage(claim: RecoveryClaim, scan: RecoveryScan, after: string | null): Promise<boolean> {
     const startsReading = claim.kind === "A" && scan.cursor === RECOVERY_SCAN_START && after === null;
-    if ((!startsReading && !/^evt_[A-Za-z0-9_]+$/.test(scan.cursor)) || scan.cursor === after ||
-        !Number.isFinite(+scan.from) || !Number.isFinite(+scan.through) || scan.from > scan.through) return false;
+    if (!pageAdvances(claim, scan, after)) return false;
     const now = this.clock();
     const target = scanTarget(claim);
     return withTenantRls(this.db, claim.tenantId, async tx => {
       const count = await tx.$executeRaw`
         UPDATE impound_payment_refs
-        SET recovery_cursor = ${scan.cursor}, recovery_scan_target = ${target},
+        SET recovery_cursor = ${storedCursor(scan)}, recovery_scan_target = ${target},
             recovery_scan_from = ${scan.from}, recovery_scan_through = ${scan.through}, updated_at = ${now},
             recovery_attempts = CASE WHEN ${startsReading && scan.through >= claim.watchUntil} THEN 0 ELSE recovery_attempts END
         WHERE tenant_id = ${claim.tenantId}::uuid AND intent_id = ${claim.intentId}::uuid
           AND recovery_claim_token = ${claim.token}::uuid AND recovery_claim_until > ${now}
-          AND recovery_cursor IS NOT DISTINCT FROM ${after}::text
-          AND (recovery_cursor IS NULL OR (
-            recovery_scan_target = ${target} AND recovery_scan_from = ${scan.from}
-            AND recovery_scan_through = ${scan.through}
-          ))
+          ${scanAt(claim, scan, after)}
       `;
       return count === 1;
     });
@@ -213,13 +237,15 @@ export class PrismaImpoundPaymentRecoveryRepository implements RecoveryRepositor
     const now = this.clock();
     const next = recoverySchedule(outcome, claim.attempts, now, claim.watchUntil);
     const scan = "scan" in outcome ? outcome.scan : undefined;
-    const checkpointed = scan ? Prisma.sql`
-      AND recovery_cursor = ${scan.cursor} AND recovery_scan_target = ${scanTarget(claim)}
+    const after = outcome.kind === "page" ? outcome.after : undefined;
+    if (after !== undefined && scan && !pageAdvances(claim, scan, after)) return Promise.resolve(false);
+    const checkpointed = scan && after !== undefined ? scanAt(claim, scan, after) : scan ? Prisma.sql`
+      AND recovery_cursor = ${storedCursor(scan)} AND recovery_scan_target = ${scanTarget(claim)}
       AND recovery_scan_from = ${scan.from} AND recovery_scan_through = ${scan.through}
     ` : Prisma.empty;
     const preserveCompletion = claim.kind === "B" && outcome.kind === "retry" && !scan && !next.closedAt;
     const setScan = preserveCompletion ? Prisma.empty : Prisma.sql`
-          recovery_cursor = ${next.scan?.cursor ?? null}, recovery_scan_target = ${next.scan ? scanTarget(claim) : null},
+          recovery_cursor = ${next.scan ? storedCursor(next.scan) : null}, recovery_scan_target = ${next.scan ? scanTarget(claim) : null},
           recovery_scan_from = ${next.scan?.from ?? null}, recovery_scan_through = ${next.scan?.through ?? null},
     `;
     const change = outcome.kind === "release"

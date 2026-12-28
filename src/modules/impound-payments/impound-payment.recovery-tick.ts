@@ -4,8 +4,8 @@ import type { createPatioRecoveryIngress } from "../subscription-billing/webhook
 import type { reconcileWebhookEvent } from "../subscription-billing/webhooks/reconcile.service.js";
 import type { ImpoundPaymentIntent } from "./impound-payment.types.js";
 import {
-  RECOVERY_FINAL_RETRIES, RECOVERY_SCAN_START, RECOVERY_PAGES_PER_CLAIM, RECOVERY_PER_TENANT, RECOVERY_PER_TICK, RECOVERY_TICK_BUDGET_MS, RECOVERY_WINDOW_MS,
-  type RecoveryClaim, type RecoveryRepository, type RecoveryReviewReason,
+  RECOVERY_FINAL_RETRIES, RECOVERY_SCAN_READ, RECOVERY_SCAN_START, RECOVERY_PAGES_PER_CLAIM, RECOVERY_PER_TENANT, RECOVERY_PER_TICK, RECOVERY_TICK_BUDGET_MS, RECOVERY_WINDOW_MS,
+  type RecoveryClaim, type RecoveryRepository, type RecoveryReviewReason, type RecoveryScanEvent,
 } from "./impound-payment.recovery.js";
 
 export type PatioRecoveryTickDeps = Readonly<{
@@ -56,10 +56,9 @@ async function recoverClaim(deps: PatioRecoveryTickDeps, claim: RecoveryClaim, d
   }
 
   try {
-    // LER. Só o prefixo vazio pode ser descartado. O restante precisa ser
-    // relido em caso de queda, pois o checkpoint não armazena os eventos.
-    const events: PatioEventPage["events"][number][] = [];
-    for (let pageNumber = 1; ; pageNumber++) {
+    // LER. Cada checkpoint mantém a mesma janela e apenas os dados de ordenação dos candidatos.
+    const candidates = new Map<string, RecoveryScanEvent>(checkpoint?.events?.map(event => [event.eventId, event]));
+    for (let pages = 0; after !== RECOVERY_SCAN_READ; pages++) {
       if (outOfTime()) return release();
       readingProvider = true;
       const page = await deps.listEvents({
@@ -70,25 +69,22 @@ async function recoverClaim(deps: PatioRecoveryTickDeps, claim: RecoveryClaim, d
         ...(after && after !== RECOVERY_SCAN_START ? { cursor: after } : {}),
       });
       readingProvider = false;
-      events.push(...page.events);
-      if (!page.nextCursor) break;
-      if (page.nextCursor === after) return retry("provider_unavailable");
-      if (!events.length) {
-        const scan = { cursor: page.nextCursor, from, through };
+      if (page.nextCursor && page.nextCursor === after) return retry("provider_unavailable");
+      for (const { eventId, occurredAt } of page.events) candidates.set(eventId, { eventId, occurredAt });
+
+      const cursor = page.nextCursor ?? RECOVERY_SCAN_READ;
+      const scan = { cursor, from, through, ...(candidates.size ? { events: [...candidates.values()] } : {}) };
+      const budgetSpent = outOfTime() || (page.nextCursor && pages + 1 >= RECOVERY_PAGES_PER_CLAIM);
+      if (budgetSpent) return deps.repo.finish(claim, { kind: "page", scan, after });
+      if (page.nextCursor || candidates.size || checkpoint) {
         if (!await deps.repo.checkpointPage(claim, scan, after)) return false;
         checkpoint = scan;
-        if (pageNumber >= RECOVERY_PAGES_PER_CLAIM) return deps.repo.finish(claim, { kind: "page", scan });
       }
-      after = page.nextCursor;
+      after = cursor;
     }
 
     // DECIDIR. A ordem do provedor pode trazer a captura antes do incremento.
-    if (outOfTime()) return release();
-    if (events.length && !checkpoint) {
-      const start = { cursor: RECOVERY_SCAN_START, from, through };
-      if (!await deps.repo.checkpointPage(claim, start, null)) return false;
-      checkpoint = start;
-    }
+    const events = [...candidates.values()];
     events.sort((left, right) => Date.parse(left.occurredAt) - Date.parse(right.occurredAt));
     const ingested: string[] = [];
     for (const event of events) {
@@ -107,8 +103,7 @@ async function recoverClaim(deps: PatioRecoveryTickDeps, claim: RecoveryClaim, d
     const intent = await deps.readIntent(claim);
     if (outOfTime()) return release();
     if (!intent || pending) return retry();
-    const resumed = claim.scan && claim.scan.cursor !== RECOVERY_SCAN_START;
-    if ((events.length || resumed) && intent.status === "settled") {
+    if (events.length && intent.status === "settled") {
       if (intent.feeConfirmed) return deps.repo.finish(claim, { kind: "close" });
       return deps.repo.finish(claim, { kind: "handoff", completed: { from, through } });
     }
