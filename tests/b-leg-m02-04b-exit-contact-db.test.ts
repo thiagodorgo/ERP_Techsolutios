@@ -6,6 +6,8 @@ import test from "node:test";
 import type { PrismaClient } from "@prisma/client";
 
 import { closeServer, createEphemeralRole, getBaseUrl, requestJson, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
+import { ensurePermission } from "./helpers/db-permissions.js";
+import { ensureSharedGlobalRole } from "./helpers/shared-global-roles.js";
 
 const INITIAL_PHONE = "11900000001";
 const CORRECTED_PHONE = "11900000002";
@@ -20,8 +22,6 @@ async function seedCompletedExit(db: PrismaClient) {
   const actor = await db.user.create({
     data: { tenant_id: tenantId, name: "Gestor de teste", email: `gestor-${tag}@example.invalid`, status: "active" },
   });
-  const role = await db.role.findFirstOrThrow({ where: { tenant_id: null, key: "tenant_admin" } });
-  await db.userRoleAssignment.create({ data: { tenant_id: tenantId, user_id: actor.id, role_id: role.id } });
   await db.userAccessScope.create({
     data: { tenant_id: tenantId, user_id: actor.id, scope_type: "ORGANIZATION", created_by: actor.id, updated_by: actor.id },
   });
@@ -120,6 +120,7 @@ test("T-22 corrigir só o telefone preserva a assinatura e a ciência no consume
   const adminUrl = process.env.ADMIN_DATABASE_URL ?? url;
   const admin = createPrismaClient(adminUrl);
   const globals = globalThis as { prisma?: PrismaClient };
+  let authorizationOwner: { tenant_id: string; user_id: string } | undefined;
   let runtimeRole: EphemeralRole | undefined;
   let server: Server | undefined;
   t.after(async () => {
@@ -130,11 +131,41 @@ test("T-22 corrigir só o telefone preserva a assinatura e a ciência no consume
       try {
         await runtimeRole?.drop();
       } finally {
-        await admin.$disconnect();
+        try {
+          if (authorizationOwner) {
+            await admin.$transaction([
+              admin.userPermissionGrant.deleteMany({ where: authorizationOwner }),
+              admin.userRoleAssignment.deleteMany({ where: authorizationOwner }),
+            ]);
+          }
+        } finally {
+          await admin.$disconnect();
+        }
       }
     }
   });
   const ctx = await seedCompletedExit(admin);
+  const owner = { tenant_id: ctx.tenantId, user_id: ctx.actor.id };
+  authorizationOwner = owner;
+
+  // O papel é compartilhado. As permissões deste cenário pertencem só ao ator sintético.
+  const tenantAdmin = await ensureSharedGlobalRole(admin, { key: "tenant_admin" });
+  const permissions = await Promise.all(
+    ["impound:read", "release:process", "impound:transition"].map((key) => ensurePermission(admin, key)),
+  );
+  await admin.$transaction([
+    admin.userRoleAssignment.create({ data: { ...owner, role_id: tenantAdmin.id } }),
+    admin.userPermissionGrant.createMany({
+      data: permissions.map(({ id }) => ({
+        ...owner,
+        permission_id: id,
+        effect: "allow",
+        reason: "Ações da liberação no teste sintético",
+        created_by: ctx.actor.id,
+        updated_by: ctx.actor.id,
+      })),
+    }),
+  ]);
 
   const role = await createEphemeralRole(admin, adminUrl, createPrismaClient);
   runtimeRole = role;
