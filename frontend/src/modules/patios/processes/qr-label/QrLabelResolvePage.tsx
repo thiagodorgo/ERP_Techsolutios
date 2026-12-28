@@ -1,7 +1,7 @@
 import { useLayoutEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 
-import { Alert, Button, EmptyState, ErrorState } from "../../../../components/ui";
+import { PageHeader, StatePanel, StatePanelAction } from "../../../../components/patterns";
 import { useAuth } from "../../../../providers/AuthProvider";
 import { useTenantContext } from "../../../../providers/TenantProvider";
 import { ApiError } from "../../../../services/api/client";
@@ -47,21 +47,34 @@ export function QrLabelResolvePage() {
     return () => controller.abort();
   }, [activeContext, attempt, code, navigate, token]);
 
-  if (state === "not-found") {
-    return <EmptyState title="Processo não encontrado" detail="Confira a etiqueta do veículo." />;
-  }
-  if (state === "forbidden") {
-    return <ErrorState title="Acesso não autorizado" detail="Seu usuário não possui permissão para visualizar esta área." />;
-  }
-  if (state === "unavailable") {
-    return (
-      <div>
-        <Alert title="Não foi possível localizar o processo" tone="danger">
-          Confira a conexão e tente de novo.
-        </Alert>
-        <Button type="button" onClick={() => setAttempt((previous) => previous + 1)}>Tentar de novo</Button>
-      </div>
-    );
-  }
-  return <p role="status" aria-busy="true">Localizando processo…</p>;
+  return (
+    <section className="page-stack">
+      <PageHeader
+        kicker="PÁTIOS · PROCESSOS"
+        title="Etiqueta do veículo"
+        subtitle="Localiza o processo pela etiqueta e abre o dossiê."
+      />
+      {state === "loading" ? (
+        <div role="status" aria-busy="true" style={{ display: "grid", gap: 10 }}>
+          <p style={{ margin: 0 }}>Localizando processo…</p>
+          <div className="pat-skel" style={{ height: 14, maxWidth: 420 }} />
+          <div className="pat-skel" style={{ height: 14, maxWidth: 320 }} />
+        </div>
+      ) : null}
+      {state === "not-found" ? (
+        <StatePanel tone="empty" title="Processo não encontrado" detail="Confira a etiqueta do veículo." />
+      ) : null}
+      {state === "forbidden" ? (
+        <StatePanel tone="forbidden" title="Acesso não autorizado" detail="Seu usuário não possui permissão para visualizar esta área." />
+      ) : null}
+      {state === "unavailable" ? (
+        <StatePanel
+          tone="error"
+          title="Não foi possível localizar o processo"
+          detail="Confira a conexão e tente de novo."
+          actions={<StatePanelAction label="Tentar de novo" onClick={() => setAttempt((previous) => previous + 1)} />}
+        />
+      ) : null}
+    </section>
+  );
 }

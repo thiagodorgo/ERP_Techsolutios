@@ -141,13 +141,13 @@ test("T-06 · etiqueta inválida e processo ausente têm o mesmo estado", async 
   const { requests, locations, container, changeCode } = await mountApp(t);
   assert.equal(requests.length, 1);
   await act(() => requests[0].respond(json({ error: { code: "IMPOUND_QR_INVALID", message: "etiqueta-opaca" } }, 404)));
-  const invalid = container.querySelector(".ui-state")?.textContent;
+  const invalid = container.querySelector('[data-state="empty"]')?.textContent;
   assert.match(invalid ?? "", /Processo não encontrado/);
   assert.doesNotMatch(serialize(container), /etiqueta-opaca/);
 
   await changeCode();
   await act(() => requests[1].respond(json({ error: { code: "IMPOUND_PROCESS_NOT_FOUND", message: "outra-etiqueta" } }, 404)));
-  assert.equal(container.querySelector(".ui-state")?.textContent, invalid);
+  assert.equal(container.querySelector('[data-state="empty"]')?.textContent, invalid);
   assert.doesNotMatch(serialize(container), /outra-etiqueta/);
 
   assert.equal(locations.at(-1), nextQrPath);
