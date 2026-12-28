@@ -117,6 +117,7 @@ import { createLegacyArchiveRouter } from "./modules/legacy-archive/index.js";
 import { createFaqRouter } from "./modules/support/faq/index.js";
 import { createReferenceDocumentRouter } from "./modules/support/documents/index.js";
 import { createReportRouter } from "./modules/reports/index.js";
+import type { PayoutServiceResolver } from "./modules/payouts/payout.controller.js";
 import type { BillingReportServiceResolver } from "./modules/reports/billing/billing.controller.js";
 import type { LegacyArchiveServiceResolver } from "./modules/legacy-archive/legacy-archive.controller.js";
 import type { LegacyArchivePromotionServiceResolver } from "./modules/legacy-archive/legacy-archive-promotion.controller.js";
@@ -133,6 +134,7 @@ import { healthRouter } from "./routes/health.routes.js";
 // no serviço de identidade e ESTE app o serve — a única configuração em que o RLS das transações
 // centrais existe de verdade.
 export type CreateAppOptions = {
+  readonly resolvePayoutService?: PayoutServiceResolver;
   readonly resolveBillingReportService?: BillingReportServiceResolver;
   readonly getIdentityLinkService?: Parameters<typeof createIdentityLinkRouter>[0];
   readonly resolveLegacyArchiveService?: LegacyArchiveServiceResolver;
@@ -308,7 +310,7 @@ export function createApp(service: ICoreSaasService, options: CreateAppOptions =
   // sob /api/v1 (git add src/app.ts, senão CI route_not_found). CRUD sob yard:read/create/update; a ocupação
   // (allocate/vacate/move) é serviço interno em PR-01 (superfície HTTP dirigida pela autoridade = PR-06).
   app.use("/api/v1", attachAuthenticatedActor(), createYardRouter());
-  app.use("/api/v1", attachAuthenticatedActor(), createPayoutRouter());
+  app.use("/api/v1", attachAuthenticatedActor(), createPayoutRouter(options.resolvePayoutService));
   // B-CADASTROS-COMPLETOS (F3) — grupo de pátios (sem rota de apagar), mesma família yard de permissões.
   app.use("/api/v1", attachAuthenticatedActor(), createYardGroupRouter());
   // Ω5P PR-02 — Perfis normativos (parametrização nacional: prazos legais, diária, teto, checklist de liberação).
