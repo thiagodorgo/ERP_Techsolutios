@@ -22,6 +22,7 @@ import {
   resetLetterCadastrosRuntimeForTests,
 } from "../src/modules/letter-cadastros/letter-cadastros.service.js";
 import { PNG_BYTES } from "./helpers/upload-fixtures.js";
+import { getMemoryAuthorityUnitRepository } from "../src/modules/authority/authority-unit.repository.js";
 import { FILIAL_COMPLETA } from "./helpers/filial-completa.js";
 
 function headers(role: string): Record<string, string> {
@@ -63,11 +64,13 @@ test("T-05C-15 matriz 403 das rotas 05C e dos anexos: papel sem a permissão →
     const tenantAdmin = actorHeaders("tenant_admin", tenantId, userId);
     const support = actorHeaders("support", tenantId, userId);
     const branchId = randomUUID();
-    const authorityUnitId = randomUUID();
+    const { id: authorityUnitId } = await getMemoryAuthorityUnitRepository().create({
+      tenantId, kind: "ORGAO", name: "Unidade da matriz", parentUnitId: null, defaultYardId: null, createdBy: userId,
+    });
 
     assert.equal((await fetch(`${baseUrl}/api/v1/letter-cadastros/auctioneers`, { headers: support })).status, 403);
     assert.equal((await fetch(`${baseUrl}/api/v1/letter-cadastros/auctioneers`, { headers: operator })).status, 200);
-    const auctioneerPayload = { name: "Leiloeiro da matriz", branch_id: branchId };
+    const auctioneerPayload = { name: "Leiloeiro da matriz", branch_id: branchId, registration_number: "REG-05C" };
     assert.equal((await fetch(`${baseUrl}/api/v1/letter-cadastros/auctioneers`, { method: "POST", headers: operator, body: JSON.stringify(auctioneerPayload) })).status, 403);
     const auctioneerCreated = await fetch(`${baseUrl}/api/v1/letter-cadastros/auctioneers`, { method: "POST", headers: manager, body: JSON.stringify(auctioneerPayload) });
     assert.equal(auctioneerCreated.status, 201);

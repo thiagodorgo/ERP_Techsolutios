@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { randomUUID } from "node:crypto";
+import { getMemoryAuthorityUnitRepository } from "../src/modules/authority/authority-unit.repository.js";
 import { resolveUserAccessScope } from "../src/modules/core-saas/access-scope/user-access-scope.js";
 import { InMemoryLetterCadastrosRepository } from "../src/modules/letter-cadastros/letter-cadastros.repository.js";
 import { LetterCadastrosService } from "../src/modules/letter-cadastros/letter-cadastros.service.js";
@@ -17,7 +18,10 @@ const branch = service("BRANCH", own);
 const patio = service("YARD", yard);
 const foreign = service("BRANCH", other);
 const hidden = { statusCode: 404, reason: "not_found" };
-const sign = { branch_id: own, role: "REPRESENTATIVE", full_name: "Representante", position: "Gestão",
+const unit = await getMemoryAuthorityUnitRepository().create({
+  tenantId: actor.tenantId, kind: "ORGAO", name: "Unidade N7", parentUnitId: null, defaultYardId: null, createdBy: actor.userId,
+});
+const sign = { branch_id: own, authority_unit_id: unit.id, role: "REPRESENTATIVE", full_name: "Representante", position: "Gestão",
   valid_from: "2026-01-01", valid_until: "2027-01-01" };
 
 test("sem leitor falha antes da consulta", async () => {
@@ -35,9 +39,9 @@ test("sem leitor falha antes da consulta", async () => {
 });
 
 test("leiloeiro: lista, criação, mudança e inativação", async () => {
-  const a = await branch.createAuctioneer(actor, { branch_id: own, name: "Local" });
-  const g = await admin.createAuctioneer(actor, { name: "Geral" });
-  const b = await foreign.createAuctioneer(actor, { branch_id: other, name: "Outra" });
+  const a = await branch.createAuctioneer(actor, { branch_id: own, name: "Local", registration_number: "REG-N7" });
+  const g = await repo.createAuctioneer({ ...actor, actorUserId: actor.userId, branchId: null, name: "Geral", registrationNumber: null, status: "ACTIVE" });
+  const b = await foreign.createAuctioneer(actor, { branch_id: other, name: "Outra", registration_number: "REG-N7" });
   assert.deepEqual((await admin.listAuctioneers(actor)).map(x => x.id), [a.id, g.id, b.id]);
   for (const reader of [branch, patio]) {
     assert.deepEqual((await reader.listAuctioneers(actor)).map(x => x.id), [a.id, g.id]);
@@ -62,9 +66,9 @@ test("leiloeiro: lista, criação, mudança e inativação", async () => {
 test("atribuição confere leiloeiro e edital independentemente", async () => {
   const edict = randomUUID();
   repo.registerAuctionEdictForTests(actor.tenantId, edict, { branchId: own, yardId: yard });
-  const local = await branch.createAuctioneer(actor, { branch_id: own, name: "Local" });
-  const away = await foreign.createAuctioneer(actor, { branch_id: other, name: "Fora" });
-  const general = await admin.createAuctioneer(actor, { name: "Geral" });
+  const local = await branch.createAuctioneer(actor, { branch_id: own, name: "Local", registration_number: "REG-N7" });
+  const away = await foreign.createAuctioneer(actor, { branch_id: other, name: "Fora", registration_number: "REG-N7" });
+  const general = await repo.createAuctioneer({ ...actor, actorUserId: actor.userId, branchId: null, name: "Geral", registrationNumber: null, status: "ACTIVE" });
   const bind = (s: LetterCadastrosService, id: string) => s.assignAuctioneer(actor, { auction_edict_id: edict, official_auctioneer_id: id });
   await assert.rejects(bind(branch, away.id), hidden);
   await assert.rejects(bind(foreign, away.id), hidden);
@@ -106,7 +110,7 @@ test("pátio lê selo e não pode criar, editar nem revogar", async () => {
 });
 
 test("gravação verifica de novo a filial autorizada depois de transferência", async () => {
-  const row = await branch.createAuctioneer(actor, { name: "Origem", branch_id: own });
+  const row = await branch.createAuctioneer(actor, { name: "Origem", branch_id: own, registration_number: "REG-N7" });
   const moved = await admin.updateAuctioneer(actor, row.id, { branch_id: other });
   assert.equal(moved.branchId, other);
   assert.equal(await repo.updateAuctioneer(actor.tenantId, row.id, { name: "Anterior" }, actor.userId, own), undefined);
