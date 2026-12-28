@@ -18,6 +18,9 @@ import {
   getDailyWindowLabel,
   getLinePrimaryLabel,
 } from "../charges.adapter";
+import { useCanCheckLegacyBilling } from "../../legacy-billing/ConferenciaPeriodoAba";
+import { ConferenciaPeriodoModal } from "../../legacy-billing/ConferenciaPeriodoModal";
+import { useLegacyBillingContext } from "../../legacy-billing/useLegacyBilling";
 import type { ChargeCommentView, ChargeKind, ChargeLine, ChargeStatementView, ChargeSubtotal, DailyModel } from "../charges.types";
 
 // (5) Guia de débitos — memória de cálculo do processo (RN-DIA-06). B-LEG-M03-03e-a: refeita no padrão do sistema
@@ -62,7 +65,13 @@ export function matchesFilter(line: ChargeLine, filter: GuiaFilter | null): bool
   return line.kind === filter;
 }
 
+type ConferenceVehicle = {
+  readonly label: string;
+  readonly enteredAt: string | null;
+};
+
 export function GuiaDebitos({
+  conferenceVehicle,
   fiscalAction,
   statement,
   loading,
@@ -81,6 +90,7 @@ export function GuiaDebitos({
   commentSaving = false,
   onComment,
 }: {
+  readonly conferenceVehicle?: ConferenceVehicle;
   readonly fiscalAction?: ReactNode;
   readonly statement: ChargeStatementView | null;
   readonly loading: boolean;
@@ -145,6 +155,7 @@ export function GuiaDebitos({
           <EmptyGuide />
         ) : (
           <GuideBody
+            conferenceVehicle={conferenceVehicle}
             statement={statement}
             filter={filter}
             onFilter={applyFilter}
@@ -188,6 +199,7 @@ function EmptyGuide() {
 }
 
 function GuideBody({
+  conferenceVehicle,
   statement,
   filter,
   onFilter,
@@ -210,6 +222,7 @@ function GuideBody({
   commentSaving,
   onComment,
 }: {
+  readonly conferenceVehicle?: ConferenceVehicle;
   readonly statement: ChargeStatementView;
   readonly filter: GuiaFilter | null;
   readonly onFilter: (next: GuiaFilter | null) => void;
@@ -293,6 +306,19 @@ function GuideBody({
       ) : null}
 
       <GuideKpis statement={statement} totalLabel={totalLabel} filter={filter} onFilter={onFilter} />
+
+      {statement.legacyRemovalState === "settled_in_legacy" ? (
+        <Alert tone="info" title="Remoção">Reboque: recebido no sistema antigo</Alert>
+      ) : null}
+      {statement.legacyRemovalState === "unconfirmed" || statement.legacyRemovalState === "needs_correction" ? (
+        <Alert tone="warning" title={statement.legacyRemovalState === "needs_correction"
+          ? "Corrija a conferência do reboque no sistema antigo"
+          : "Falta conferir o reboque no sistema antigo"}>
+          {conferenceVehicle && !stale ? (
+            <LegacyRemovalConference key={statement.processId} processId={statement.processId} vehicle={conferenceVehicle} onDone={onRetry} />
+          ) : null}
+        </Alert>
+      ) : null}
 
       {filter ? (
         <div className="pat-filtro-chip-bar">
@@ -445,6 +471,36 @@ function GuideKpis({
       {kindCard("REMOVAL", "Remoção", Truck)}
       {kindCard("ADDITIONAL", "Adicionais", CircleDollarSign)}
     </div>
+  );
+}
+
+function LegacyRemovalConference({ processId, vehicle, onDone }: {
+  readonly processId: string;
+  readonly vehicle: ConferenceVehicle;
+  readonly onDone: () => void;
+}) {
+  const canCheck = useCanCheckLegacyBilling();
+  const context = useLegacyBillingContext();
+  const [open, setOpen] = useState(false);
+  if (!canCheck) return null;
+
+  return (
+    <>
+      <Button type="button" size="sm" onClick={() => setOpen(true)}>Conferir período</Button>
+      {open ? (
+        <ConferenciaPeriodoModal
+          processId={processId}
+          vehicleLabel={vehicle.label}
+          enteredAt={vehicle.enteredAt}
+          context={context}
+          onClose={() => setOpen(false)}
+          onSaved={() => {
+            setOpen(false);
+            onDone();
+          }}
+        />
+      ) : null}
+    </>
   );
 }
 

@@ -1241,6 +1241,7 @@ export class RlsPrismaChargeRepository implements ChargeRepository {
           charges,
           yard: { id: locked.yard_id, spots: new PrismaYardRepository(tx) },
           settlements: new PrismaManualSettlementStore(tx),
+          readLegacyRemovalState: () => readLegacyRemovalStateTx(tx, actor.tenantId, processId),
           assertActorInScope: async () => {
             await assertChargeProcessInScopeInTx(tx, actor, locked, notFound);
           },
