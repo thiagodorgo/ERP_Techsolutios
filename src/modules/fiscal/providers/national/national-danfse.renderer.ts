@@ -237,8 +237,8 @@ function readRecipientAddress(address: XmlElement): DanfseAddress {
 function readIdentification(party: XmlElement, types: readonly DanfseParty["identification"]["type"][]) {
   const matches = types.filter((type) => child(party, type));
   if (matches.length !== 1) return invalidXml();
-  const [type] = matches;
-  return { type, value: requiredText(party, type) };
+  const [identificationTag] = matches;
+  return { type: identificationTag, value: requiredText(party, identificationTag) };
 }
 
 function readIssuer(issuer: XmlElement): DanfseParty {
