@@ -1,9 +1,25 @@
 /** Adaptador estreito para o executor autenticado, sem conexão global nem leitura de segredos. */
 import { readFile } from "node:fs/promises";
 
-/** O recibo é opcional em pacotes antigos; sem recibo a projeção F6 recebe provas ausentes e para. */
-export async function loadLegacySnapshot(service, actor, input, receiptPath) {
+/**
+ * Com rehearsal, devolve somente o diagnóstico agregado da extração.
+ * No corte, o recibo é opcional em pacotes antigos; sem ele a projeção F6 recebe provas ausentes e para.
+ */
+export async function loadLegacySnapshot(service, actor, input, receiptPath, { rehearsal = false } = {}) {
   if (!service || typeof service.run !== "function") throw new Error("legacy_load_service_required");
+
+  const archiveProjection = input.m03Projection;
+  if (rehearsal || archiveProjection) {
+    const { assertLegacyImportAuthorized } = await import("../../src/modules/legacy-import/legacy-import.service.js");
+    assertLegacyImportAuthorized(actor, input.tenantId);
+    if (!archiveProjection) return { blocksExtractionAcceptance: false, counts: [] };
+
+    const { diagnoseM03JsonMoneyNumbers } = await import("../../src/modules/legacy-import/importers/m03.import.js");
+    const diagnosis = diagnoseM03JsonMoneyNumbers(archiveProjection);
+    if (rehearsal) return diagnosis;
+    if (diagnosis.blocksExtractionAcceptance) throw new Error("legacy_m03_json_money_numbers");
+  }
+
   if (!input.m03ConferenceProjection) return service.run(actor, input);
   let receipt;
   if (receiptPath) {
