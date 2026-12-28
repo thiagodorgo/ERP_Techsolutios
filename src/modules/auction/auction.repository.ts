@@ -64,7 +64,13 @@ import {
 } from "./auction.types.js";
 import { resolveTransition } from "../impound/impound.transitions.js";
 import { assertSameSale } from "./auction-result-compare.js";
-import { isBelowMinBid, isPositiveMoney, maskEdictReference } from "./auction.validators.js";
+import {
+  isBelowInternalSaleMinimum,
+  isBelowMinBid,
+  isPositiveMoney,
+  maskEdictReference,
+  MINIMUM_AUCTION_SALE_AMOUNT,
+} from "./auction.validators.js";
 import { LEGAL_RESTRICTION_TYPE_LABELS } from "../impound/impound.dto.js";
 
 // Piso do prazo do edital em dias úteis (Lei 14.133/2021) — fonte única FEDERAL_DEFAULTS. A SUCATA (mais destrutiva
@@ -859,10 +865,10 @@ export function allowsAuctioneerSale(
   return true;
 }
 
-// Piso geral de venda nova (D-DONO-2312). A rodada externa é dispensada da reserva do edital.
+// A rodada externa é dispensada da reserva do edital.
 export function requireAuctioneerSaleAmount(soldAmount: string | undefined): string {
-  if (soldAmount === undefined || isBelowMinBid(soldAmount, "100.00")) {
-    throw new AuctionError(409, "AUCTION_GUARD_FAILED", "sale_below_min_bid", "The sold amount must be at least BRL 100.00.");
+  if (soldAmount === undefined || isBelowMinBid(soldAmount, MINIMUM_AUCTION_SALE_AMOUNT)) {
+    throw new AuctionError(409, "AUCTION_GUARD_FAILED", "sale_below_min_bid", `The sold amount must be at least BRL ${MINIMUM_AUCTION_SALE_AMOUNT}.`);
   }
   return soldAmount;
 }
@@ -884,7 +890,7 @@ export function requireLottedSaleAmount(
     throw new AuctionError(409, "AUCTION_GUARD_FAILED", "sale_round_edict_incomplete", "The sold round edict must be complete (reference + published_at + business_days >= 15).");
   }
   const soldAmount = input.soldAmount;
-  if (soldAmount === undefined || isBelowMinBid(soldAmount, edict.minBidAmount)) {
+  if (soldAmount === undefined || isBelowInternalSaleMinimum(soldAmount, edict.minBidAmount)) {
     throw new AuctionError(409, "AUCTION_GUARD_FAILED", "sale_below_min_bid", "The sold amount must be at least the minimum bid of the lotted round (art. 328).");
   }
   if (!input.saleNoteReference) {

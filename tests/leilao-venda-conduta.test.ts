@@ -36,7 +36,7 @@ async function fixture(conduct: string, inspectionComplete = true) {
     async () => inspectionComplete, async () => true, undefined, scopes,
   );
   const body = { round_number: 1, auction_on: localDateStr(occurredAt, "America/Sao_Paulo"), sold_amount: "100.00" };
-  return { actor, processId, repository, service, body };
+  return { actor, processId, repository, impound, service, body };
 }
 
 test("CL-06: resultado de rodada externa dispensa edital, classificação, reserva, nota e arrematante", async () => {
@@ -83,4 +83,66 @@ test("CL-06: ficam obrigatórios o valor, o lote da rodada e a documentação de
     undocumented.service.recordSale(undocumented.actor, undocumented.processId, undocumented.body, undefined, { allowExternalSale: true }),
     { reason: "auction_custody_inspection_incomplete" },
   );
+});
+
+async function internalRound(minBidAmount: string) {
+  const ctx = await fixture("INTERNAL");
+  ctx.repository.mutateEdictForTests(ctx.actor.tenantId, ctx.processId, 1, {
+    classification: "CONSERVED", edictReference: "EDITAL-1", publishedAt: new Date(), businessDays: 15, minBidAmount,
+  });
+  return { ...ctx, body: { ...ctx.body, winner_ref: "ARREMATANTE", sale_note_reference: "NOTA-1" } };
+}
+
+for (const door of ["serviço", "repositório"] as const) {
+  test(`CL-06 G1: ${door} aplica o maior valor entre o piso de venda e a reserva`, async (t) => {
+    for (const [reserve, amount, accepted] of [
+      ["90.00", "99.99", false],
+      ["90.00", "100.00", true],
+      ["150.00", "149.99", false],
+    ] as const) {
+      const { actor, processId, repository, impound, service, body } = await internalRound(reserve);
+      const write = t.mock.method(repository, "recordSaleAtomic");
+      const sell = () => door === "serviço"
+        ? service.recordSale(actor, processId, { ...body, sold_amount: amount })
+        : repository.recordSaleAtomic({
+          ...actor, processId, expectedFrom: "LOTTED", roundNumber: 1, occurredAt: new Date(),
+          auctionOn: body.auction_on, soldAmount: amount, winnerRef: body.winner_ref,
+          saleNoteReference: body.sale_note_reference,
+        });
+
+      if (accepted) {
+        const sale = await sell();
+        assert.equal(sale.created, true);
+        assert.equal(sale.attempt.soldAmount, amount);
+        continue;
+      }
+
+      const before = await impound.findProcessById(actor.tenantId, processId);
+      await assert.rejects(sell, { statusCode: 409, reason: "sale_below_min_bid" });
+      if (door === "serviço") assert.equal(write.mock.callCount(), 0, "A prévia deve recusar antes da gravação");
+      assert.deepEqual(await impound.findProcessById(actor.tenantId, processId), before);
+      assert.deepEqual((await repository.getState(actor.tenantId, processId))?.attempts, []);
+    }
+  });
+}
+
+test("CL-06 G1: vincular arrematante a venda existente conserva o valor gravado", async () => {
+  const { actor, processId, repository, impound, service, body } = await internalRound("90.00");
+  const process = await impound.findProcessById(actor.tenantId, processId);
+  assert.ok(process);
+  impound.seedProcessForTests({ ...process, status: "AUCTIONED" });
+  const sold = {
+    id: randomUUID(), tenantId: actor.tenantId, processId, roundNumber: 1, outcome: "SOLD" as const,
+    soldAmount: "99.99", winnerRef: body.winner_ref, saleNoteReference: body.sale_note_reference,
+    auctionedOn: body.auction_on, createdAt: new Date(), updatedAt: new Date(),
+  };
+  repository.seedAttemptForTests(sold);
+
+  const result = await service.recordSale(actor, processId, {
+    ...body, sold_amount: sold.soldAmount, winner_name: "Arrematante de teste",
+    winner_document_type: "CPF", winner_document_number: "12345678901",
+  });
+  assert.equal(result.created, false);
+  assert.deepEqual((await repository.getState(actor.tenantId, processId))?.attempts, [sold]);
+  assert.equal((await repository.winners.findForSale(actor.tenantId, sold.id, true))?.name, "Arrematante de teste");
 });

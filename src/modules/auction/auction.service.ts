@@ -59,7 +59,7 @@ import {
   type RegisterEdictResult,
 } from "./auction.types.js";
 import {
-  isBelowMinBid,
+  isBelowInternalSaleMinimum,
   isPositiveMoney,
   parseClassification,
   parseCustodySeq,
@@ -625,7 +625,7 @@ export class AuctionService {
       roundNotLotted: edict?.status !== "LOTTED",
       roundNotConserved: !auctioneerSale && edict?.classification !== "CONSERVED",
       roundEdictIncomplete: !auctioneerSale && (edict === undefined || !isEdictComplete(edict)),
-      belowMinBid: !auctioneerSale && isBelowMinBid(soldAmount, edict?.minBidAmount),
+      belowMinBid: !auctioneerSale && isBelowInternalSaleMinimum(soldAmount, edict?.minBidAmount),
       noteMissing: !auctioneerSale && saleNoteReference === undefined,
     };
     const decision = resolveTransition(process, "AUCTIONED", { auctionSale: gate });
