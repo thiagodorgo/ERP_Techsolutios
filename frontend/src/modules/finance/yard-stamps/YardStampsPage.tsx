@@ -242,14 +242,19 @@ function YardStampsContent() {
     [context, pendingType, filters],
   );
 
+  const canReadYards = can("yard:read");
   const loadYards = useCallback(async () => {
+    if (!canReadYards) {
+      setYards({ items: [], loading: false, failed: false });
+      return;
+    }
     setYards((current) => ({ ...current, loading: true, failed: false }));
     try {
-      setYards({ items: await listAllYards(context), loading: false, failed: false });
+      setYards({ items: await listAllYards({ ...context, onForbidden: undefined }), loading: false, failed: false });
     } catch {
       setYards({ items: [], loading: false, failed: true });
     }
-  }, [context]);
+  }, [context, canReadYards]);
 
   const batchAsk = useRef(0);
   const loadBatches = useCallback(
@@ -327,7 +332,7 @@ function YardStampsContent() {
   }, [companyBatches, details, needBatch]);
 
   const yardName = useCallback(
-    (id: string | null) => (id === null ? COMPANY_LABEL : (yards.items.find((yard) => yard.id === id)?.name ?? (yards.loading ? "Carregando…" : "Pátio não listado"))),
+    (id: string | null) => (id === null ? COMPANY_LABEL : (yards.items.find((yard) => yard.id === id)?.name ?? (yards.loading ? "Carregando…" : "Pátio sem nome visível"))),
     [yards],
   );
   const accountName = (id: string | null) => (id === null ? "—" : (accounts.items.find((account) => account.id === id)?.name ?? (accounts.loading ? "Carregando…" : "Conta não listada")));
@@ -1258,7 +1263,7 @@ function ManualDialog({ items, records, need, yards, yardName, batch, reviewedRe
           <div>
             <label className="ui-field">
               <span>De qual pátio é este dinheiro?</span>
-              <select className="ui-input" value={yardId} disabled={yards.loading || yards.failed} onChange={(event) => setYardId(event.currentTarget.value)}>
+              <select className="ui-input" value={yardId} disabled={yards.loading} onChange={(event) => setYardId(event.currentTarget.value)}>
                 <option value="">{yards.loading ? "Carregando os pátios…" : "Escolha"}</option>
                 <option value={COMPANY_VALUE}>{`${COMPANY_LABEL} (de nenhum pátio)`}</option>
                 {yards.items.map((yard) => (

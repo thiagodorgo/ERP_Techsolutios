@@ -39,7 +39,7 @@ after(() => {
 });
 
 const TENANT_ID = "org-sem-patio";
-const FULL = ["customers:read", "financial_titles:read", "financial_titles:update", "financial_entries:read", "financial_entries:update", "financial_accounts:read", "cheques:read", "impound:read"];
+const FULL = ["yard:read", "customers:read", "financial_titles:read", "financial_titles:update", "financial_entries:read", "financial_entries:update", "financial_accounts:read", "cheques:read", "impound:read"];
 const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const NORTE = uuid(1);
 const SUL = uuid(2);
@@ -519,6 +519,21 @@ test("sem permissão, sem alcance da organização ou com o servidor recusando: 
   }
 });
 
+test("J1-05 · permissões de pátio e carimbo e recusas das rotas", async () => {
+  for (const yardRead of [false, true]) for (const stampAccess of [false, true]) for (const deniedRoute of ["none", "yards", "stamp"]) {
+    const permissions = FULL.filter((p) => (yardRead || p !== "yard:read") && (stampAccess || p !== "financial_entries:update"));
+    const { container, unmount } = await mount({ permissions, override: (call) =>
+      (deniedRoute === "yards" && call.path === "/yards") || (deniedRoute === "stamp" && call.path.endsWith("/pending"))
+        ? refuse(403, "forbidden") : null });
+    try {
+      const denied = !stampAccess || deniedRoute === "stamp";
+      assert.equal(text(container).includes("Acesso não permitido"), denied, `${yardRead}/${stampAccess}/${deniedRoute}`);
+      assert.equal(calls.some((call) => call.path === "/yards"), yardRead && stampAccess, `pedido de pátios ${yardRead}/${stampAccess}/${deniedRoute}`);
+      assert.equal(Boolean(button(container, "Simular lote")), !denied, `simulação ${yardRead}/${stampAccess}/${deniedRoute}`);
+    } finally { await unmount(); }
+  }
+});
+
 test("a lista vem em páginas do servidor e o tipo filtra lá", async () => {
   const { container, unmount } = await mount({ override: () => ((pageCap = 2), null) });
   try {
@@ -838,7 +853,6 @@ const forbiddenCases: readonly {
     },
   },
   { name: "fila", path: pendingPath, match: pendingRecords },
-  { name: "pátios", path: "/yards", dialogBefore403: "Aplicar lote" },
   { name: "contas", path: "/financial-accounts" },
   { name: "saldo da conta", path: `/financial-accounts/${CONTA}/balance` },
   { name: "título", path: `/financial-titles/${T_CERTO}`, dialogBefore403: "Aplicar lote" },
