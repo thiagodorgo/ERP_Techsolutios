@@ -180,8 +180,9 @@ const lotRouter = createAuctioneerLinkRouter(
     countDownload: async () => {
       if (lotMode === "ausente") await gate();
       if (lotMode === "contagem-falha") throw new Error("banco indisponível");
+      return true;
     },
-    confirm: async () => undefined,
+    confirm: async () => false,
   },
   {
     retention: "permanent",
