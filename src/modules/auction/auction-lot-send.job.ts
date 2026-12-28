@@ -287,7 +287,7 @@ type SendRow = {
   has_withdrawn_lot: boolean;
 };
 
-async function loadSend(client: PrismaClient, tenantId: string, attemptId: string): Promise<SendRow> {
+async function loadSend(client: PrismaClient, tenantId: string, attemptId: string): Promise<SendRow | null> {
   return withTenantRls(client, tenantId, async (tx) => {
     const rows = await tx.$queryRaw<SendRow[]>`
       SELECT d.id::text AS dispatch_id,d.recipient_email,d.artifact_ref,a.id::text AS attempt_id,
@@ -303,8 +303,16 @@ async function loadSend(client: PrismaClient, tenantId: string, attemptId: strin
         JOIN auction_lot_dispatch_tokens ct ON ct.tenant_id=a.tenant_id AND ct.attempt_id=a.id AND ct.kind='CONFIRM'
        WHERE a.tenant_id=${tenantId}::uuid AND a.id=${attemptId}::uuid AND a.status='PENDING'
     `;
-    if (!rows[0] || !rows[0].artifact_ref || !rows[0].sender_email || !rows[0].subject) throw new Error("lot_send_unavailable");
-    return rows[0];
+    const row = rows[0];
+    if (!row) {
+      const terminal = await tx.$queryRaw<Array<{ status: string }>>`
+        SELECT status FROM auction_lot_dispatch_attempts
+         WHERE tenant_id=${tenantId}::uuid AND id=${attemptId}::uuid AND status IN ('SENT', 'FAILED')
+      `;
+      if (terminal.length > 0) return null;
+    }
+    if (!row || !row.artifact_ref || !row.sender_email || !row.subject) throw new Error("lot_send_unavailable");
+    return row;
   });
 }
 
@@ -374,6 +382,7 @@ export function createAuctionLotDispatchSendJobHandler(dependencies?: {
     if (!tenantId || !attemptId) throw new Error("lot_send_job_context_required");
     const prisma = dependencies?.client ?? (await import("../../database/prisma.js")).prisma;
     const row = await loadSend(prisma, tenantId, attemptId);
+    if (row === null) return;
     if (row.has_withdrawn_lot) {
       await markOutcome(prisma, tenantId, row, { errorCode: "lot_changed_before_send" });
       return;
