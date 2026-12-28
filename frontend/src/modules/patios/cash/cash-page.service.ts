@@ -1,8 +1,9 @@
 import { apiRequest } from "../../../services/api/client";
+import { adaptYardCashDetail } from "../release/cash/yard-cash-session.adapter";
 import type { ReleaseApiContext } from "../release/release.types";
 import { normalizePlate } from "../../stock-custody/stock-custody.service";
-import { adaptCashDay, adaptCashOutAnswer, adaptCashOutLimit, adaptCashToReview, adaptPendingCashOuts } from "./cash-page.adapter";
-import { CASH_METHODS, type CashDayReport, type CashFilters, type CashOutAnswer, type CashToReview, type DrawerKind, type PendingCashOuts } from "./cash-page.types";
+import { adaptCashDay, adaptCashOutAnswer, adaptCashOutLimit, adaptCashHistory, adaptPendingCashOuts } from "./cash-page.adapter";
+import { CASH_METHODS, type CashDayReport, type CashFilters, type CashOutAnswer, type CashHistory, type CashHistoryFilters, type DrawerKind, type PendingCashOuts } from "./cash-page.types";
 
 export const CASH_PAGE_SIZES = [20, 50, 100] as const;
 
@@ -17,11 +18,15 @@ export function buildCashDayPath(filters: CashFilters): string {
   return `/yard-cash-sessions/movements?${query.toString()}`;
 }
 
-/** Só o resumo "a conferir" interessa aqui; a lista de caixas anteriores não é pedida. */
-export function buildCashReviewPath(yardId: string | undefined): string {
+export function buildCashHistoryPath(yardId: string | undefined, filters: CashHistoryFilters): string {
   const query = new URLSearchParams();
   if (yardId) query.set("yard_id", yardId);
-  query.set("limit", "1");
+  if (filters.from) query.set("from", filters.from);
+  if (filters.to) query.set("to", filters.to);
+  if (filters.personId) query.set("person_id", filters.personId);
+  if (filters.onlyToReview) query.set("only", "to_review");
+  query.set("limit", String(filters.limit));
+  query.set("offset", String(filters.offset));
   return `/yard-cash-sessions/history?${query.toString()}`;
 }
 
@@ -29,11 +34,16 @@ export async function fetchCashDay(context: ReleaseApiContext, filters: CashFilt
   return adaptCashDay(await apiRequest<unknown>(buildCashDayPath(filters), context));
 }
 
-export async function fetchCashToReview(context: ReleaseApiContext, yardId: string | undefined): Promise<CashToReview> {
-  return adaptCashToReview(await apiRequest<unknown>(buildCashReviewPath(yardId), context));
+export async function fetchCashHistory(context: ReleaseApiContext, path: string): Promise<CashHistory> {
+  return adaptCashHistory(await apiRequest<unknown>(path, context));
 }
 
 const BASE = "/yard-cash-sessions";
+
+export async function fetchClosedCashMovements(context: ReleaseApiContext, id: string, limit: number, offset: number) {
+  const query = new URLSearchParams({ limit: String(limit), offset: String(offset) });
+  return adaptYardCashDetail(await apiRequest<unknown>(`${BASE}/${encodeURIComponent(id)}?${query}`, context));
+}
 /** O máximo que o servidor devolve de uma vez, dos mais antigos aos mais novos. */
 const MAX_PENDING = 200;
 

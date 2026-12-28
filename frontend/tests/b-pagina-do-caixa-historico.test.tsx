@@ -1,0 +1,111 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import { act, button, callsTo, current, day, find, idle, line, mountPage, movement, NOW, ok, plain, press, refusal, rows, type, YARD_ID } from "./helpers/caixa-page";
+import { propsOf } from "./helpers/mini-dom";
+
+const SOUTH = "66666666-6666-4666-8666-666666666666";
+const PERSON = "77777777-7777-4777-8777-777777777777";
+const CLOSED = "88888888-8888-4888-8888-888888888888";
+const close = {
+  id: CLOSED, yardId: SOUTH, yardName: "Pátio Sul", accountName: "Conta antiga",
+  openedAt: NOW, closedAt: NOW, openedBy: "Atendente Sul", closedBy: "Operadora Sul",
+  opening: "152.00", received: "311.13", otherInflow: "12.50", otherOutflow: "5.30",
+  expected: "470.33", counted: "461.00", difference: "-9.33",
+  differenceJustification: "Troco informado na conferência", previousCounted: "151.00",
+};
+const northClose = { ...close, id: "99999999-9999-4999-8999-999999999999", yardId: YARD_ID, yardName: "Pátio Norte", closedBy: "Operadora Norte" };
+const historyPath = "GET /yard-cash-sessions/history";
+const movementsPath = "GET /yard-cash-sessions/movements";
+const detailPath = `GET /yard-cash-sessions/${CLOSED}`;
+const people = [{ id: PERSON, name: "Operadora Sul" }];
+const toReview = { count: 1, short: "9.33", over: "0.00" };
+const TODAY = new Intl.DateTimeFormat("sv-SE", { timeZone: "America/Sao_Paulo", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(NOW));
+const todayReport = () => ({ ...day(), day: TODAY });
+
+test("F2 parte 2: o pátio escolhido recorta o histórico e o movimento, com totais e detalhe do servidor", async () => {
+  const { container, unmount } = await mountPage({ routes: {
+    "GET /yard-cash-sessions": () => ok([line(), line({ yardId: SOUTH, yardName: "Pátio Sul", current: current({ expected: "710.21" }) })]),
+    [historyPath]: ({ query }) => {
+      const yard = query.get("yard_id");
+      return ok({ total: yard === SOUTH ? 21 : 2, people, toReview, items: yard === SOUTH ? [close] : [northClose, close] });
+    },
+    [movementsPath]: ({ query }) => query.get("yard_id") === SOUTH
+      ? ok({ ...day([movement({ yardId: SOUTH, amount: "10.00" })]), totals: { received: "901.22", byMethod: { ...day().totals.byMethod, cash: "132.33" } } })
+      : ok(day()),
+    [detailPath]: () => ok({ ...close, receiptTotal: 1, receipts: [{ amount: "-5.30", occurredAt: NOW, receivedBy: null, origin: "other_out", postClosure: false }] }),
+  } });
+  try {
+    await press(button(container, /^Pátio por pátio$/), "Pátio por pátio");
+    const south = rows(container).find((row) => plain(row).includes("Pátio Sul"));
+    assert.match(plain(south!), /901,22.*132,33.*710,21/);
+    await act(async () => (propsOf(south!).onKeyDown as (event: unknown) => void)({
+      key: "Enter", target: south, currentTarget: south, preventDefault() {}, stopPropagation() {},
+    }));
+    await press(button(container, /^Ver só este pátio$/), "Ver só este pátio");
+    await press(button(container, /^Caixas anteriores$/), "Caixas anteriores");
+    assert.equal(callsTo(historyPath).at(-1)?.query.get("yard_id"), SOUTH);
+    assert.equal(callsTo(movementsPath).at(-1)?.query.get("yard_id"), SOUTH);
+    assert.doesNotMatch(plain(container), /Operadora Norte/);
+    assert.match(plain(container), /Faltou R\$ 9,33/);
+
+    await type(container, "periodo-caixa", "7");
+    await idle();
+    const week = callsTo(historyPath).at(-1)?.query;
+    assert.equal(week?.get("to"), TODAY);
+    assert.equal(Date.parse(week!.get("to")!) - Date.parse(week!.get("from")!), 6 * 86_400_000);
+    await type(container, "periodo-caixa", "custom");
+    await type(container, "historico-de", "2025-01-01");
+    await type(container, "historico-ate", "2026-01-02");
+    const apply = () => {
+      const form = find(container, "form", () => true)!;
+      (propsOf(form).onSubmit as (event: { preventDefault: () => void }) => void)({ preventDefault() {} });
+    };
+    await act(async () => apply());
+    assert.match(plain(container), /período de até 366 dias/);
+    assert.equal(callsTo(historyPath).at(-1)?.query.get("to"), TODAY);
+    await type(container, "historico-de", "2025-12-01");
+    await act(async () => apply());
+    await idle();
+    assert.equal(callsTo(historyPath).at(-1)?.query.get("from"), "2025-12-01");
+    assert.equal(callsTo(historyPath).at(-1)?.query.get("to"), "2026-01-02");
+    await type(container, "pessoa-caixa", PERSON);
+    await idle();
+    assert.equal(callsTo(historyPath).at(-1)?.query.get("person_id"), PERSON);
+    await press(button(container, /Só com diferença a conferir/), "Só com diferença a conferir");
+    assert.equal(callsTo(historyPath).at(-1)?.query.get("only"), "to_review");
+    await press(button(container, /^Próxima$/), "Próxima página do histórico");
+    assert.equal(callsTo(historyPath).at(-1)?.query.get("offset"), "20");
+
+    await press(rows(container)[0], "fechamento do Pátio Sul");
+    for (const value of ["152,00", "311,13", "12,50", "5,30", "470,33", "461,00", "151,00", "Troco informado na conferência"]) {
+      assert.ok(plain(container).includes(value), value);
+    }
+    await press(button(container, /Ver as entradas e saídas deste caixa/), "Entradas e saídas");
+    assert.equal(callsTo(detailPath).length, 1);
+    assert.match(plain(container), /Outra saída.*5,30/);
+  } finally {
+    await unmount();
+  }
+});
+
+test("F2 parte 2: falha no histórico tem tentativa própria e mantém o movimento do dia", async () => {
+  const { container, unmount } = await mountPage({ routes: {
+    [historyPath]: () => refusal(500, "history_failure"),
+    [movementsPath]: () => ok(todayReport()),
+  } });
+  try {
+    assert.equal(button(container, /^Pátio por pátio$/), undefined);
+    assert.match(plain(container), /EXE1A11/);
+    await press(button(container, /^Caixas anteriores$/), "Caixas anteriores");
+    assert.match(plain(container), /Não foi possível carregar os caixas anteriores.*EXE1A11/s);
+    const reads = callsTo(movementsPath).length;
+    await press(button(container, /^Tentar de novo$/), "Recarregar caixas anteriores");
+    assert.equal(callsTo(historyPath).length, 2);
+    assert.equal(callsTo(movementsPath).length, reads);
+    await press(button(container, /^Movimento de hoje$/), "Movimento de hoje");
+    assert.match(plain(container), /EXE1A11/);
+  } finally {
+    await unmount();
+  }
+});

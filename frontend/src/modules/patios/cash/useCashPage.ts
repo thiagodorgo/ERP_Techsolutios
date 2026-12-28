@@ -4,8 +4,8 @@ import { useAutoRefresh } from "../../../hooks/useAutoRefresh";
 import { ApiError } from "../../../services/api/client";
 import { getYardCashBoard } from "../release/cash/yard-cash-session.service";
 import type { ReleaseApiContext } from "../release/release.types";
-import { buildCashDayPath, buildCashReviewPath, buildPendingCashOutsPath, fetchCashDay, fetchCashOutLimit, fetchCashToReview, fetchPendingCashOuts } from "./cash-page.service";
-import type { CashDayTotals, CashFilters, CashSource } from "./cash-page.types";
+import { buildCashDayPath, buildCashHistoryPath, buildPendingCashOutsPath, fetchCashDay, fetchCashOutLimit, fetchCashHistory, fetchClosedCashMovements, fetchPendingCashOuts } from "./cash-page.service";
+import type { CashDayTotals, CashFilters, CashHistoryFilters, CashSource, CashToReview } from "./cash-page.types";
 
 type Loaded<T> = { readonly key: string; readonly data: T; readonly at: string };
 
@@ -48,11 +48,12 @@ function useSource<T>(key: string, read: () => Promise<T>, enabled = true) {
 }
 
 /** `context` é de UMA organização: quem usa remonta a tela ao trocar (a chave do componente é a organização). */
-export function useCashPage(context: ReleaseApiContext, filters: CashFilters, canApprove: boolean) {
+export function useCashPage(context: ReleaseApiContext, filters: CashFilters, historyFilters: CashHistoryFilters, canApprove: boolean) {
   const { source: board, refresh: refreshBoard } = useSource("board", () => getYardCashBoard(context));
   const dayPath = buildCashDayPath(filters);
   const { source: day, refresh: refreshDay } = useSource(dayPath, () => fetchCashDay(context, filters));
-  const { source: review, refresh: refreshReview } = useSource(buildCashReviewPath(filters.yardId), () => fetchCashToReview(context, filters.yardId));
+  const historyPath = buildCashHistoryPath(filters.yardId, historyFilters);
+  const { source: history, refresh: refreshHistory } = useSource(historyPath, () => fetchCashHistory(context, historyPath));
   // Só quem autoriza lê os pedidos em espera e o limite; para os outros, nem a consulta sai.
   const { source: pending, refresh: refreshPending } = useSource(buildPendingCashOutsPath(filters.yardId), () => fetchPendingCashOuts(context, filters.yardId), canApprove);
   const { source: limit, refresh: refreshLimit } = useSource("limit", () => fetchCashOutLimit(context), canApprove);
@@ -60,6 +61,13 @@ export function useCashPage(context: ReleaseApiContext, filters: CashFilters, ca
   // Os totais são do dia inteiro do pátio escolhido e não mudam com forma, placa ou página: ao filtrar, eles ficam.
   const totalsKey = filters.yardId ?? "";
   const [kept, setKept] = useState<{ readonly key: string; readonly totals: CashDayTotals } | null>(null);
+  const [keptReview, setKeptReview] = useState<{ readonly key: string; readonly data: CashToReview } | null>(null);
+  const currentReview = history.data?.toReview;
+  useEffect(() => {
+    if (currentReview) setKeptReview({ key: totalsKey, data: currentReview });
+  }, [currentReview, totalsKey]);
+  const review = history.forbidden ? null : currentReview ?? (keptReview?.key === totalsKey ? keptReview.data : null);
+
   const fresh = day.data?.totals ?? null;
   useEffect(() => {
     if (fresh) setKept({ key: totalsKey, totals: fresh });
@@ -67,9 +75,26 @@ export function useCashPage(context: ReleaseApiContext, filters: CashFilters, ca
   const totals = fresh ?? (kept?.key === totalsKey ? kept.totals : null);
 
   const refresh = useCallback(async () => {
-    await Promise.all([refreshBoard(), refreshDay(), refreshReview(), refreshPending(), refreshLimit()]);
-  }, [refreshBoard, refreshDay, refreshReview, refreshPending, refreshLimit]);
+    await Promise.all([refreshBoard(), refreshDay(), refreshHistory(), refreshPending(), refreshLimit()]);
+  }, [refreshBoard, refreshDay, refreshHistory, refreshPending, refreshLimit]);
   useAutoRefresh(refresh);
 
-  return { board, day, review, pending, limit, totals, refresh };
+  return { board, day, history, review, pending, limit, totals, refresh, refreshBoard, refreshDay, refreshHistory };
+}
+
+export function useCashHistoryDetail(context: ReleaseApiContext, id: string, limit: number, offset: number) {
+  return useSource(`${id}:${limit}:${offset}`, () => fetchClosedCashMovements(context, id, limit, offset));
+}
+
+export function useCashYardTotals(context: ReleaseApiContext, yardIds: readonly string[]) {
+  const { source, refresh } = useSource(JSON.stringify(yardIds), async () => {
+    // O quadro já tem a gaveta. O movimento por pátio fornece os totais do dia, mesmo com o caixa fechado.
+    const results = await Promise.allSettled(yardIds.map(async (yardId) => {
+      const report = await fetchCashDay(context, { yardId, limit: 1, offset: 0 });
+      return [yardId, report.totals] as const;
+    }));
+    return new Map(results.flatMap((result) => result.status === "fulfilled" ? [result.value] : []));
+  });
+  useAutoRefresh(refresh);
+  return { source, refresh };
 }
