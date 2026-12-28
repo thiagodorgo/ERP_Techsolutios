@@ -1,6 +1,7 @@
 // B-LEG-M08-08 F2 — executor determinístico das pessoas do M08.
 // O executor não conhece Prisma: o alvo concreto prende todas as operações de uma tabela ao mesmo tx/RLS.
 
+import { issueSeverity } from "../contracts/legacy-issue-policy.js";
 import { LEGACY_CARD_POLICY, sanitizeLegacyCardTable } from "../card-sanitizer.js";
 import type { LegacyColumnInventoryRow } from "../legacy-column-plan.js";
 import type { LegacyHistoricalRecordInput, LegacyImportCounters } from "../legacy-import.types.js";
@@ -229,6 +230,12 @@ type PartitionContext = {
   readonly organization: MutableOrganizationMetrics; readonly result: MutableResult;
 };
 
+function classifyHold(code: string, reason: string) {
+  const severity = issueSeverity("m08", code, reason);
+  if (severity === "reject") throw new Error("legacy_issue_rejected");
+  return severity;
+}
+
 async function writeRowHold(ctx: PartitionContext, hold: {
   readonly sourceTable: string; readonly sourceKey: string; readonly issueCode: LegacyImportIssueDraft["issueCode"];
   readonly severity: "blocking" | "review" | "info"; readonly reason: string; readonly counter?: boolean;
@@ -330,6 +337,17 @@ export async function applyLegacyM08People(input: ApplyLegacyM08PeopleInput): Pr
       organization.suggestions = summarizePartyDeduplication(organization.plannedParties).suggestions;
       const mappedBranchId = branchCode ? organizationMap[branchCode] ?? null : null;
       const branchId = mappedBranchId ? await input.target.resolveBranchId(mappedBranchId) : null;
+      if (branchCode && branchId === null) {
+        classifyHold("ORPHAN_PARENT", "organizacao_sem_depara_aprovado");
+      }
+      // Valide a ficha inteira antes da escrita. A coluna só compõe o texto exibido.
+      const classifiedHolds = plan.holds.map((hold) => ({
+        sourceTable: hold.sourceTable,
+        sourceKey: hold.sourceKey,
+        issueCode: hold.code as LegacyImportIssueDraft["issueCode"],
+        severity: classifyHold(hold.code, hold.reason),
+        reason: hold.column ? `${hold.reason} (${hold.column})` : hold.reason,
+      }));
       const yardId = table === "patios" ? await input.target.resolveYardId(sourceKey(table, partitionRows[0]!)) : null;
       const authorityId = table === "autoridades" ? await input.target.resolveAuthorityUnitId(sourceKey(table, partitionRows[0]!)) : null;
 
@@ -368,31 +386,30 @@ export async function applyLegacyM08People(input: ApplyLegacyM08PeopleInput): Pr
       }
       // `autoridades` e `motoristas` são arquivadas pelo M09: a linha excluída já tem destino, só não cria pessoa.
       for (const row of partitionRows) if (isLegacyRowDeleted(table, row)) mark(ledger, sourceKey(table, row), "historico");
-      if (branchCode && branchId === null) {
-        for (const row of partitionRows) {
-          await writeRowHold(ctx, { sourceTable: table, sourceKey: sourceKey(table, row), issueCode: "ORPHAN_PARENT", severity: "blocking", reason: "organizacao_sem_depara_aprovado" });
-        }
-      } else {
-        for (const party of plan.parties) {
-          const persisted = await projectParty(txTarget, party, result, mode);
-          organization.partyIds.add(persisted.id);
-          if (persisted.created) organization.partiesCreated += 1;
-          else organization.partiesReused += 1;
-          const mergedByDocument = (party.document.documentKey !== null ? party.snapshots.length - 1 : 0) + (persisted.reusedBy === "document" ? 1 : 0);
-          organization.autoMerges += mergedByDocument;
-          for (const key of party.sourceKeys) mark(ledger, key, "trabalho");
-        }
+      for (const party of plan.parties) {
+        const persisted = await projectParty(txTarget, party, result, mode);
+        organization.partyIds.add(persisted.id);
+        if (persisted.created) organization.partiesCreated += 1;
+        else organization.partiesReused += 1;
+        const mergedByDocument = (party.document.documentKey !== null ? party.snapshots.length - 1 : 0) + (persisted.reusedBy === "document" ? 1 : 0);
+        organization.autoMerges += mergedByDocument;
+        for (const key of party.sourceKeys) mark(ledger, key, "trabalho");
       }
-      for (const hold of plan.holds) await writeRowHold(ctx, { sourceTable: hold.sourceTable, sourceKey: hold.sourceKey, issueCode: hold.code as LegacyImportIssueDraft["issueCode"], severity: hold.severity, reason: hold.column ? `${hold.reason} (${hold.column})` : hold.reason });
+      for (const hold of classifiedHolds) await writeRowHold(ctx, hold);
       // CA-46 — caso só contado no relatório por organização e motivo (comprador em branco que foi a
       // leilão e já saiu): não gera espera, não toca o total de fichas nem o arquivamento.
       for (const report of plan.reports) organization.byReason[report.reason] = (organization.byReason[report.reason] ?? 0) + 1;
       for (const hold of plan.bankAccountHolds) {
-        await writeRowHold(ctx, { sourceTable: hold.sourceTable, sourceKey: hold.sourceKey, issueCode: hold.code as LegacyImportIssueDraft["issueCode"], severity: hold.severity, reason: hold.reason });
+        await writeRowHold(ctx, { sourceTable: hold.sourceTable, sourceKey: hold.sourceKey, issueCode: hold.code as LegacyImportIssueDraft["issueCode"], severity: classifyHold(hold.code, hold.reason), reason: hold.reason });
         result.bankAccountHolds += 1;
       }
       if (table === "atendimento_seguradora") {
-        for (const row of partitionRows) await writeRowHold(ctx, { sourceTable: table, sourceKey: sourceKey(table, row), issueCode: "TABELA_SEM_USO_NO_CODIGO", severity: "info", reason: "tabela_sem_uso_no_codigo" });
+        const issueCode = "TABELA_SEM_USO_NO_CODIGO";
+        const reason = "tabela_sem_uso_no_codigo";
+        const severity = classifyHold(issueCode, reason);
+        for (const row of partitionRows) {
+          await writeRowHold(ctx, { sourceTable: table, sourceKey: sourceKey(table, row), issueCode, severity, reason });
+        }
       }
       if (table === "conta_corrente" && !LEGACY_M08_CONTA_CORRENTE_DESTINO_DECIDIDO) {
         for (const row of partitionRows) {

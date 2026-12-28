@@ -45,7 +45,7 @@ function syntheticRow(table: LegacyM08Table, columns: readonly string[]): Record
   const row: Record<string, unknown> = {};
   for (const column of columns) {
     if (column === key) row[column] = "1";
-    else if (FOTO_NAMES.includes(column)) row[column] = "";
+    else if (column === "ve_obs_entrada" || FOTO_NAMES.includes(column)) row[column] = "";
     else if (column === "ve_qnt_foto_reparo") row[column] = "7";
     else if (column === "ve_qnt_foto_docto") row[column] = "3";
     else row[column] = `sintetico-${column}`;
@@ -88,12 +88,55 @@ function recordingTarget(
   };
 }
 
+async function importEntryHolds(actions: string[], row: Record<string, unknown>, mapped = true) {
+  const target = recordingTarget(actions);
+  const issues: Array<Parameters<M08ProjectionTargetTx["hold"]>[0]> = [];
+  await applyLegacyM08People({
+    sourceSystem: SOURCE_SYSTEM,
+    importBatchId: "batch-classes",
+    inventory: inventoryRows(),
+    sourceOrganizationMap: mapped ? { EMP1: "branch-1" } : {},
+    rows: { veiculos: [{ ...syntheticRow("veiculos", csvColumns("veiculos")), ve_empresa: "EMP1",
+      ve_data_saida: "", ve_prop_nome: "", ve_prop_cpfcnpj: "52998224725", ve_pagador_nome: "", ve_prop_fone: "", ve_prop_email: "",
+      ve_condutor_nome: "", ve_tem_procurador: "S", ve_proc_nome: "", ...row }] },
+    target: {
+      ...target,
+      runTable: (table, context, work) => target.runTable(table, context, (tx) => work({
+        ...tx,
+        async hold(issue) { issues.push(issue); await tx.hold(issue); },
+      })),
+    },
+  });
+  return issues;
+}
+
+test("T-48 M08 preserva duas revisoes da mesma ficha com as colunas", async () => {
+  const issues = await importEntryHolds([], {});
+  assert.deepEqual(issues.map(({ issueCode, severity, reason }) => [issueCode, severity, reason]), [
+    ["PROCURADOR_SEM_DADOS", "review", "procurador_sem_dados_no_legado (ve_proc_nome)"],
+    ["PESSOA_SEM_NOME", "review", "pessoa_sem_nome_no_legado (ve_prop_nome)"],
+  ]);
+  assert.equal(issues[0]!.sourceKeyRef, issues[1]!.sourceKeyRef);
+});
+
+test("T-48 M08 recusa motivo sem classe antes do primeiro hold", async () => {
+  const actions: string[] = [];
+  await assert.rejects(importEntryHolds(actions, { ve_obs_entrada: "observacao" }), { message: "legacy_issue_unclassified" });
+  assert.equal(actions.includes("hold"), false);
+});
+
+test("T-46 M08 recusa empresa sem depara antes do hold", async () => {
+  const actions: string[] = [];
+  await assert.rejects(importEntryHolds(actions, {}, false), { message: "legacy_issue_rejected" });
+  assert.equal(actions.includes("hold"), false);
+});
+
 test("T-I1 dezenove tabelas geram contagens fixas", async () => {
   const actions: string[] = [];
   const rows = Object.fromEntries(
     LEGACY_M08_TABLES.map((table) => {
       const row = syntheticRow(table, csvColumns(table));
-      for (const organizationColumn of ["at_empresa", "au_empresa", "mt_empresa", "pa_empresa", "pe_empresa", "ve_empresa", "vea_empresa", "va_empresa", "vd_empresa"]) {
+      for (const organizationColumn of ["cc_empresa", "ips_empresa", "ps_empresa", "at_empresa", "au_empresa", "mt_empresa", "pa_empresa", "pe_empresa", "ve_empresa", "vea_empresa", "va_empresa", "vd_empresa"]) {
         if (organizationColumn in row) row[organizationColumn] = "EMP1";
       }
       return [table, [row]];
@@ -579,7 +622,7 @@ test("T-46-COMPRADOR classifica pelo veículo da mesma empresa e preserva as fic
   const semNome = issues.filter((issue) => issue.sourceKeyRef === ref("15"));
   assert.equal(semNome.length, 1);
   assert.equal(semNome[0]!.issueCode, "PESSOA_SEM_NOME");
-  assert.equal(semNome[0]!.severity, "blocking");
+  assert.equal(semNome[0]!.severity, "review");
   // Contagem por classe: relatório não conta como espera.
   assert.equal(issues.length, 3);
   assert.deepEqual(result.byOrganization.A?.byReason, { NO_EXIT_DATE: 1, PESSOA_SEM_NOME: 1 });
