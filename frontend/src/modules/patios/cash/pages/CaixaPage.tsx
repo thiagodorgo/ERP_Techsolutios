@@ -82,7 +82,7 @@ function CaixaViva({ context }: { readonly context: ReleaseApiContext }) {
   const canPayOut = can("charging:cash_out"); // CASH_OUT_GATE
   const canCashIn = canPayOut && can("charging:settle") && can("screen:impound_settlement"); // CASH_IN_GATE
   const canApprove = can("charging:cash_out_approve");
-  const { board, day, history, review, pending, limit, totals, refresh, refreshBoard, refreshDay, refreshHistory } = useCashPage(context, filters, historyFilters, canApprove);
+  const { board, day, history, review, reviewUpdatedAt, pending, limit, totals, refresh, refreshBoard, refreshDay, refreshHistory } = useCashPage(context, filters, historyFilters, canApprove);
 
   const go = useCallback((next: CashFilters, nextTab: CashTab = tab) => {
     if (next.yardId !== filters.yardId) setHistoryState(null);
@@ -132,7 +132,7 @@ function CaixaViva({ context }: { readonly context: ReleaseApiContext }) {
       <CaixaContent
         canReceive={can("impound:read")} canPayOut={canPayOut} canCashIn={canCashIn} onReceive={() => setReceiving(true)} onDrawer={openDrawer} attempts={canPayOut ? attempts : []} onResolve={resolveAttempt} userName={session?.user.name} reverseOf={canPayOut ? reverseOf : undefined}
         pending={canApprove ? pending : null} limit={canApprove ? limit : null} context={context} onDecided={(entryId) => (entryId ? showNewRow({ entryId }) : void refresh())}
-        board={board} day={day} review={review} totals={totals} filters={filters} expandedId={expandedId} compact={compact} mobile={mobile} now={new Date()}
+        board={board} day={day} review={review} reviewUpdatedAt={reviewUpdatedAt} totals={totals} filters={filters} expandedId={expandedId} compact={compact} mobile={mobile} now={new Date()}
         tab={tab} history={history} historyFilters={historyFilters}
         onTab={(next) => go(filters, next)} onHistoryFilters={(next) => setHistoryState({ yardId: filters.yardId, filters: next })}
         onRetryBoard={() => void refreshBoard()} onRetryDay={() => void refreshDay()} onRetryHistory={() => void refreshHistory()}
@@ -183,6 +183,7 @@ export type CaixaContentProps = {
   readonly board: CashSource<readonly YardCashLine[]>;
   readonly day: CashSource<CashDayReport>;
   readonly review: CashToReview | null;
+  readonly reviewUpdatedAt: string | null;
   readonly history: CashSource<CashHistory>;
   readonly historyFilters: CashHistoryFilters;
   readonly tab: CashTab;
@@ -294,10 +295,10 @@ export function CaixaContent(props: CaixaContentProps) {
           ) : (
             <CaixaBlocos lines={lines} line={line} totals={totals} review={review} method={filters.method} now={now} boardAt={board.updatedAt} onOpenCash={openCash} onMethod={props.onMethod} />
           )}
-          {activeTab !== "anteriores" && props.history.failed ? (
+          {props.history.failed && (activeTab !== "anteriores" || (review && !props.history.data)) ? (
             review ? (
               // O cartão acima segue exibindo o resumo da última leitura boa; a faixa avisa que está desatualizado e repete SÓ o histórico.
-              <StaleDataBanner lastUpdatedAt={props.history.updatedAt} onRetry={props.onRetryHistory} />
+              <StaleDataBanner lastUpdatedAt={props.reviewUpdatedAt} onRetry={props.onRetryHistory} />
             ) : (
               <p className="cx-falha" role="status">Não foi possível carregar as diferenças a conferir. <button type="button" className="pat-link" onClick={props.onRetryHistory}>Tentar de novo</button></p>
             )

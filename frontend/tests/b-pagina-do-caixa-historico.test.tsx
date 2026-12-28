@@ -127,10 +127,10 @@ test("Conserto J2-1 · CA-06: atualização do histórico que falha mantém o re
   }
 });
 
-test("Conserto J2-1 · CA-06: recusa 401/403 na atualização do histórico tira o resumo em cache da tela", async () => {
+test("J2-1/J2-2 · CA-06/07: após recusa, o resumo só volta com uma leitura bem-sucedida", async () => {
   for (const status of [401, 403] as const) {
     const toReviewAntigo = { count: 2, short: "999.00", over: "0.00" };
-    let refused = false;
+    let response = 200;
     const original = window.setInterval;
     let tick: (() => void) | undefined;
     (window as unknown as { setInterval: unknown }).setInterval = (callback: () => void, delay?: number) => {
@@ -140,12 +140,16 @@ test("Conserto J2-1 · CA-06: recusa 401/403 na atualização do histórico tira
     let unmount: (() => Promise<void>) | undefined;
     try {
       const view = await mountPage({ routes: {
-        [historyPath]: () => (refused ? refusal(status, status === 401 ? "unauthorized" : "forbidden") : ok({ total: 0, items: [], people: [], toReview: toReviewAntigo })),
+        [historyPath]: () => {
+          if (response === 0) return "offline";
+          if (response !== 200) return refusal(response, response === 401 ? "unauthorized" : "forbidden");
+          return ok({ total: 0, items: [], people: [], toReview: toReviewAntigo });
+        },
         [movementsPath]: () => ok(todayReport()),
       } });
       unmount = view.unmount;
       assert.match(plain(view.container), /Faltou R\$ 999,00/);
-      refused = true;
+      response = status;
       await act(async () => tick!());
       await idle();
       const said = plain(view.container);
@@ -153,12 +157,52 @@ test("Conserto J2-1 · CA-06: recusa 401/403 na atualização do histórico tira
       assert.doesNotMatch(said, /Dados desatualizados/, `${status}: recusa não é resumo desatualizado`);
       if (status === 403) {
         assert.match(said, /EXE1A11/, "403: o movimento do dia continua visível");
+        await press(button(view.container, /^Caixas anteriores$/), "Caixas anteriores");
+        response = 0;
+        await act(async () => tick!());
+        await idle();
+        assert.doesNotMatch(plain(view.container), /999,00|Dados desatualizados/, "a falha de rede após 403 mantém o resumo oculto");
+        assert.match(plain(view.container), /Acesso ao histórico não permitido/);
+
+        response = 200;
+        await act(async () => tick!());
+        await idle();
+        assert.match(plain(view.container), /Faltou R\$ 999,00/, "uma nova resposta 200 traz de volta o resumo");
+        assert.doesNotMatch(plain(view.container), /Acesso ao histórico não permitido/);
       }
       // No 401 o cliente limpa a sessão e a página inteira sai do ar (deslogue limpo); o resumo some junto, que é o exigido.
     } finally {
       (window as unknown as { setInterval: unknown }).setInterval = original;
       await unmount?.();
     }
+  }
+});
+
+test("CA-06: falha ao trocar o período sinaliza o resumo em cache e repete só o histórico", async () => {
+  const view = await mountPage({ url: "/patios/caixa?aba=anteriores", routes: {
+    [historyPath]: ({ query }) => query.has("from")
+      ? refusal(500, "history_failure")
+      : ok({ total: 1, items: [close], people, toReview }),
+    [movementsPath]: () => ok(todayReport()),
+  } });
+  try {
+    assert.match(plain(view.container), /Atendente Sul/);
+    await type(view.container, "periodo-caixa", "7");
+    await idle();
+    assert.match(plain(view.container), /Diferenças a conferir.*Faltou R\$ 9,33/);
+    assert.match(plain(view.container), /Dados desatualizados — última atualização às \d{2}:\d{2}/);
+    assert.match(plain(view.container), /Não foi possível carregar os caixas anteriores.*EXE1A11/);
+    assert.doesNotMatch(plain(view.container), /Atendente Sul/);
+    const historyReads = callsTo(historyPath).length;
+    const dayReads = callsTo(movementsPath).length;
+    const from = callsTo(historyPath).at(-1)?.query.get("from");
+    assert.ok(from);
+    await press(button(view.container, /^Tentar novamente$/), "repetir histórico pela faixa do resumo");
+    assert.equal(callsTo(historyPath).length, historyReads + 1);
+    assert.equal(callsTo(historyPath).at(-1)?.query.get("from"), from);
+    assert.equal(callsTo(movementsPath).length, dayReads);
+  } finally {
+    await view.unmount();
   }
 });
 
