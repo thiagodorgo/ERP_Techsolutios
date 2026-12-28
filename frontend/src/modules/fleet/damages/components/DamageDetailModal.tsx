@@ -35,6 +35,7 @@ import {
   uploadDamageAttachment,
 } from "../damages.service";
 import type { Damage, DamageApiContext, DamageAttachment, DamageDiscountChargeDraft, DamageStatementDebit } from "../damages.types";
+import { DetailProp } from "../../../../components/patterns";
 
 const fieldGridStyle: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: "var(--space-12)" };
 const fieldStyle: CSSProperties = { display: "flex", flexDirection: "column", gap: "var(--space-2)" };
@@ -533,17 +534,13 @@ export function DamageDiscountDecisionPanel({
 
   return (
     <div className="pat-ab-detail-content" data-discount-panel={status}>
-      <div className="pat-ab-detail-field">
-        <span className="pat-ab-detail-label">Desconto</span>
-        <span className="pat-ab-detail-val">
-          <Chip tone={getDamageDiscountTone(status)}>{getDamageDiscountLabel(status)}</Chip>
-        </span>
-      </div>
+      <DetailProp label="Desconto">
+        <Chip tone={getDamageDiscountTone(status)}>{getDamageDiscountLabel(status)}</Chip>
+      </DetailProp>
       {fields.map(([label, value]) => (
-        <div key={label} className="pat-ab-detail-field">
-          <span className="pat-ab-detail-label">{label}</span>
-          <span className="pat-ab-detail-val">{value}</span>
-        </div>
+        <DetailProp key={label} label={label}>
+          {value}
+        </DetailProp>
       ))}
       {status === "legacy" ? <p style={decisionNoteStyle}>Registro anterior à aprovação do desconto: o que já foi lançado segue como está.</p> : null}
 

@@ -47,7 +47,7 @@ const TONE_COLOR: Record<string, string> = {
   success: "var(--color-status-success)",
   danger: "var(--color-status-danger)",
   warning: "var(--color-status-warning)",
-  default: "var(--text-primary, #0F172A)",
+  default: "var(--text-primary)",
 };
 
 const countStyle: CSSProperties = { fontSize: "var(--text-sm)", color: "var(--text-secondary)", fontWeight: 700 };
