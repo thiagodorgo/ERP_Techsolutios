@@ -11,7 +11,6 @@ import { resolveLegacyPermissionMapping } from "../src/modules/legacy-import/leg
 import { PrismaLegacyUserReconciliationRepository } from "../src/modules/legacy-import/legacy-user-reconciliation-prisma.repository.js";
 import {
   legacyUserPermissionSheet,
-  legacyUserPermissionSheet,
   LEGACY_USER_COLUMNS,
   reconcileLegacyUser,
   type LegacyUserRow,

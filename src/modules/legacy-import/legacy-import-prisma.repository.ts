@@ -196,6 +196,7 @@ const HELD_MEMBER_REASONS = {
 import { OPEN_PROCESS_STATUSES, type ImpoundStatus } from "../impound/impound.types.js";
 import { conferenceCompletenessError } from "./importers/m03-conference-evidence.js";
 import { projectConferenceEvidence, type M03ConferenceProjectionInput } from "./importers/m03-conference-evidence.import.js";
+import { PrismaLegacyUserReconciliationRepository } from "./legacy-user-reconciliation-prisma.repository.js";
 
 /**
  * B-LEG-M05-05 F2b — porta de leitura do perfil de imposto do M05, injetada. O caminho de carga não importa o módulo fiscal
@@ -1570,6 +1571,14 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
       };
     });
   }
+
+  persistCutoverUser: NonNullable<LegacyImportRepository["persistCutoverUser"]> = (tenantId, input, lease) => {
+    if (lease.batchId !== input.importBatchId) throw new LegacyImportLeaseLostError();
+    return new PrismaLegacyUserReconciliationRepository(this.client).persist(tenantId, input, {
+      yardIds: input.yardIds,
+      assertLease: (tx) => lockAndAssertLegacyImportLease(tx, tenantId, lease),
+    });
+  };
 
   private writeYards(
     tenantId: string,

@@ -2,6 +2,12 @@ import type { LegacyUserReconciliation, Prisma, PrismaClient } from "@prisma/cli
 import { z } from "zod";
 
 import { withTenantRls } from "../../database/rls.js";
+import { RoleRepository } from "../core-saas/repositories/role.repository.js";
+import { UserRepository } from "../core-saas/repositories/user.repository.js";
+import { UserRoleRepository } from "../core-saas/repositories/user-role.repository.js";
+import { UserPermissionGrantRepository } from "../core-saas/repositories/user-permission-grant.repository.js";
+import { toPersistedScopeRow } from "../core-saas/services/user-access-scope.service.js";
+import type { LegacyCutoverUserOutcome } from "./legacy-import.types.js";
 import { assertLegacyArchiveProjection, LEGACY_ARCHIVE_SOURCE_SYSTEM, payloadSchemaVersion } from "../legacy-archive/legacy-archive.types.js";
 import { normalizeLegacySourceKey } from "./dictionaries/index.js";
 import {
@@ -25,6 +31,11 @@ export type PersistLegacyUserDecisionInput = {
   readonly actorUserId?: string | null;
 };
 
+type CutoverAccess = {
+  readonly yardIds: readonly string[];
+  readonly assertLease: (tx: Prisma.TransactionClient) => Promise<unknown>;
+};
+
 type CutoverUserResult = Pick<LegacyUserReconciliation, "import_batch_id" | "status" | "reason" | "next_action" | "user_id"> & {
   readonly id?: never;
 };
@@ -32,6 +43,10 @@ type CutoverUserResult = Pick<LegacyUserReconciliation, "import_batch_id" | "sta
 const CUTOVER_DECISION_ACTION = "legacy_import.user_cutover_decided";
 const cutoverReceipt = z.object({
   fingerprint: z.string(),
+  outcome: z.object({
+    kind: z.enum(["existing_user", "create_user", "authority_review", "hold", "archive", "replay"]),
+    reason: z.string().optional(),
+  }),
   result: z.object({
     import_batch_id: z.string(),
     status: z.enum(["awaiting_invitation", "authority_review"]),
@@ -54,16 +69,23 @@ export function legacyUserReconciliationListQuery(tenantId: string) {
 export class PrismaLegacyUserReconciliationRepository {
   constructor(private readonly client: PrismaClient) {}
 
-  persist(tenantId: string, input: PersistLegacyUserDecisionInput): Promise<LegacyUserReconciliation | CutoverUserResult | null> {
+  persist(tenantId: string, input: PersistLegacyUserDecisionInput): Promise<LegacyUserReconciliation | CutoverUserResult | null>;
+  persist(tenantId: string, input: PersistLegacyUserDecisionInput, access: CutoverAccess): Promise<LegacyCutoverUserOutcome>;
+  persist(tenantId: string, input: PersistLegacyUserDecisionInput, access?: CutoverAccess) {
     assertLegacyArchiveProjection("usuarios", input.decision.historicalPayload);
     return withTenantRls(this.client, tenantId, async (tx) => {
+      if (access) await access.assertLease(tx);
       // Serializa origens e aliases da mesma organização, inclusive quando ainda não há linha para travar.
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`legacy_user_review:${tenantId}`}, 0))`;
       const cutover = await isCutoverBatch(tx, tenantId, input.importBatchId);
       const existing = await tx.legacyUserReconciliation.findFirst({
         where: { tenant_id: tenantId, source_system: LEGACY_ARCHIVE_SOURCE_SYSTEM, source_table: "usuarios", source_key: input.decision.sourceKey },
       });
-      if (cutover) return persistCutoverUser(tx, tenantId, input, existing);
+      if (cutover) {
+        const { result, outcome } = await persistCutoverUser(tx, tenantId, input, existing, access);
+        return access ? outcome : result;
+      }
+      if (access) throw new Error("legacy_user_cutover_batch_required");
       const review = await reconcileUserReview(tx, tenantId, input, existing, input.decision.status === "authority_review");
       if (review.blocking) {
         if (existing?.status === "authority_review" && existing.import_batch_id === review.blocking.import_batch_id) return existing;
@@ -135,10 +157,11 @@ async function persistCutoverUser(
   tenantId: string,
   input: PersistLegacyUserDecisionInput,
   reconciliation: LegacyUserReconciliation | null,
-): Promise<CutoverUserResult | null> {
+  access?: CutoverAccess,
+): Promise<{ result: CutoverUserResult | null; outcome: LegacyCutoverUserOutcome }> {
   const origin = input.decision;
   const key = cutoverHoldKey(tenantId, input);
-  const fingerprint = cutoverDecisionFingerprint(input);
+  const fingerprint = cutoverDecisionFingerprint(input, access);
   const receiptHash = legacyIssueKeyRef(tenantId, input.importBatchId, key.source_key_ref);
   // UUID determinístico da decisão por organização, lote e origem. A PK impede duas gravações
   // concorrentes de confirmar desfechos diferentes para a mesma linha.
@@ -151,9 +174,11 @@ async function persistCutoverUser(
   if (saved && saved.fingerprint !== fingerprint) throw new Error("legacy_user_cutover_replay_divergence");
 
   const review = await reconcileUserReview(tx, tenantId, input, reconciliation, origin.isAuthority || origin.status === "authority_review");
-  if (review.blocking) return review.blocking;
+  if (review.blocking) return { result: review.blocking, outcome: { kind: "held", reason: review.blocking.reason } };
   const completesReview = review.approved && origin.status === "awaiting_invitation";
-  if (saved && (saved.result?.status !== "authority_review" || !completesReview)) return saved.result;
+  if (saved && (saved.outcome.kind !== "authority_review" || !completesReview)) {
+    return { result: saved.result, outcome: summarizeCutoverOutcome(saved.outcome) };
+  }
 
   const mapOrigin = {
     tenant_id: tenantId,
@@ -186,17 +211,27 @@ async function persistCutoverUser(
   const emailOwner = existingUserId === null && (!origin.isAuthority || completesReview) &&
     origin.status === "awaiting_invitation" ? await findEmailOwner(tx, tenantId, origin.normalizedEmail!) : null;
 
-  const outcome = decideCutoverUser({
-    origin, targetUserId, existingUserId, emailOwnerId: emailOwner?.id ?? null,
-    previousHoldReason: null,
-    hasIndividualReview: completesReview,
-  });
+  const missingCriteria = origin.status === "identity_pending" || origin.status === "scope_pending" ||
+    origin.status === "permission_pending";
+  const decision = access && missingCriteria
+    ? { kind: "hold", reason: origin.reason } as const
+    : decideCutoverUser({
+      origin, targetUserId, existingUserId, emailOwnerId: emailOwner?.id ?? null,
+      previousHoldReason: null,
+      hasIndividualReview: completesReview,
+    });
+
+  const outcome = access && decision.kind === "create_user" && origin.isAuthority && !review.approvedAll
+    ? { kind: "hold", reason: "permission_mapping_unresolved" } as const
+    : decision;
 
   let result: CutoverUserResult | null = null;
   const linked = outcome.kind === "existing_user" || outcome.kind === "create_user";
   if (!saved || (linked && existingUserId === null)) await preserveHistoricalUser(tx, tenantId, input, linked);
   if (outcome.kind === "existing_user" || outcome.kind === "create_user") {
-    const userId = outcome.kind === "create_user" ? await createLegacyUser(tx, tenantId, input, outcome.userId) : outcome.userId;
+    const userId = outcome.kind === "create_user"
+      ? await createLegacyUser(tx, tenantId, input, outcome.userId, access)
+      : outcome.userId;
     if (!saved || existingUserId === null) await closeCutoverHolds(tx, tenantId, input, userId);
     result = {
       import_batch_id: input.importBatchId,
@@ -211,6 +246,7 @@ async function persistCutoverUser(
       tenantId,
       importBatchId: input.importBatchId,
       actorUserId: input.actorUserId,
+      reuseOpenForOrigin: access !== undefined && outcome.kind === "hold",
       issue: { sourceTable: key.source_table, sourceKeyRef: key.source_key_ref, issueCode: key.issue_code, severity: "review", reason: outcome.reason },
     });
   }
@@ -227,10 +263,22 @@ async function persistCutoverUser(
       metadata: { fingerprint, outcome, result },
     },
   });
-  return result;
+  return { result, outcome: summarizeCutoverOutcome({ ...outcome, reason: "reason" in outcome ? outcome.reason : undefined }) };
 }
 
-function cutoverDecisionFingerprint(input: PersistLegacyUserDecisionInput): string {
+function summarizeCutoverOutcome(outcome: z.infer<typeof cutoverReceipt>["outcome"]): LegacyCutoverUserOutcome {
+  switch (outcome.kind) {
+    case "existing_user":
+    case "create_user":
+      return { kind: "entered", reason: "legacy_user_linked" };
+    case "archive":
+      return { kind: "archived", reason: "legacy_user_archived" };
+    default:
+      return { kind: "held", reason: outcome.reason ?? "legacy_user_on_hold" };
+  }
+}
+
+function cutoverDecisionFingerprint(input: PersistLegacyUserDecisionInput, access?: CutoverAccess): string {
   const { decision: origin } = input;
   return legacyIssueKeyRef("user_cutover_decision_v1", origin.sourceKey, JSON.stringify({
     status: origin.status,
@@ -250,6 +298,7 @@ function cutoverDecisionFingerprint(input: PersistLegacyUserDecisionInput): stri
     withheldCapabilities: [...origin.withheldCapabilities].sort(),
     roleKeys: [...origin.mappedRoleKeys].sort(),
     permissionKeys: [...origin.mappedPermissionKeys].sort(),
+    ...(access && { yardIds: [...new Set(access.yardIds)].sort() }),
   }));
 }
 
@@ -263,14 +312,66 @@ function authorityReviewResult(importBatchId: string, reason: string): CutoverUs
   };
 }
 
-async function createLegacyUser(tx: Prisma.TransactionClient, tenantId: string, input: PersistLegacyUserDecisionInput, targetUserId: string) {
+async function createLegacyUser(
+  tx: Prisma.TransactionClient,
+  tenantId: string,
+  input: PersistLegacyUserDecisionInput,
+  targetUserId: string,
+  access?: CutoverAccess,
+) {
+  const data = {
+    id: targetUserId, tenant_id: tenantId, branch_id: null, name: input.decision.name!,
+    email: input.decision.normalizedEmail!, status: "inactive", personal_data_origin: "legacy" as const,
+  };
+  if (access) {
+    if (!access.yardIds.length) throw new Error("access_scope_required");
+    const users = new UserRepository(tx);
+    const user = await users.create(data);
+    await users.createInitialAccessScopes([...new Set(access.yardIds)].map((yardId) => ({
+      tenant_id: tenantId,
+      user_id: user.id,
+      ...toPersistedScopeRow({ scopeType: "YARD", resourceId: yardId }),
+      created_by: user.id,
+      updated_by: user.id,
+    })));
+    await grantCutoverProfile(tx, tenantId, user.id, user.created_at, input);
+    await putMap(tx, tenantId, input, "User", user.id);
+    return user.id;
+  }
+
   const user = await tx.user.upsert({
     where: { tenant_id_id: { tenant_id: tenantId, id: targetUserId } },
-    create: { id: targetUserId, tenant_id: tenantId, branch_id: null, name: input.decision.name!, email: input.decision.normalizedEmail!, status: "inactive" },
+    create: data,
     update: {},
   });
   await putMap(tx, tenantId, input, "User", user.id);
   return user.id;
+}
+
+async function grantCutoverProfile(
+  tx: Prisma.TransactionClient,
+  tenantId: string,
+  userId: string,
+  createdAt: Date,
+  input: PersistLegacyUserDecisionInput,
+): Promise<void> {
+  const roles = new RoleRepository(tx);
+  const assignments = new UserRoleRepository(tx);
+  for (const key of input.decision.mappedRoleKeys) {
+    const role = await roles.findByKeyForTenant(key, tenantId);
+    if (!role) throw new Error("legacy_user_cutover_role_missing");
+    await assignments.assignRole({ tenant_id: tenantId, user_id: userId, role_id: role.id });
+  }
+
+  const grants = new UserPermissionGrantRepository(tx);
+  for (const key of input.decision.mappedPermissionKeys) {
+    const permission = await tx.permission.findUnique({ where: { key }, select: { id: true } });
+    if (!permission) throw new Error("legacy_user_cutover_permission_missing");
+    await grants.upsert({
+      tenant_id: tenantId, user_id: userId, permission_id: permission.id, effect: "allow",
+      starts_at: createdAt, actor_user_id: input.actorUserId ?? userId, reason: "Mapa aprovado da virada",
+    });
+  }
 }
 
 async function preserveHistoricalUser(
@@ -481,6 +582,7 @@ async function reconcileUserReview(
   return {
     blocking: blocking ? authorityReviewResult(blocking.import_batch_id, blocking.reason) : null,
     approved,
+    approvedAll: state.decision?.review.permissions.every(({ decision }) => decision === "approved") ?? false,
     needsIssue: state.queue === "create" && legacyReview === null,
   };
 }
