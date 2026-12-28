@@ -71,8 +71,8 @@ export function createFineRouter(
 
   // Ω4C PR-07 (D-Ω4C-MULSEG-PAYABLE) — Contas a Pagar por origem: POST/DELETE/GET /fines/:id/payable
   // (source_type='fine', já no FINANCIAL_TITLE_SOURCE_TYPES → SEM migração). O factory PR-02 permanece
-  // INTOCADO; a multa injeta um resolveOwnership mais rico: prova a posse (get → 404 cross-tenant) E o
-  // either/or genuíno (débito ativo no extrato → 409 fine_disposition_conflict). Herda tenant + RBAC
+  // confere a posse e a guarda do lançamento manual. O título criado automaticamente pode ser
+  // consultado mesmo com recuperação no extrato. Herda tenant + RBAC
   // (financial_titles:create/update) do próprio módulo. `:id` = fineId.
   router.use(
     "/fines",

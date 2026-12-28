@@ -1,5 +1,7 @@
 import { deriveCompetencia } from "../../config/business-time.js";
-import { periodClosedError } from "../financial-titles/financial-title.repository.js";
+import type { EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
+import { canSeeFinancialRow } from "../financial-entries/financial-yard-scope.js";
+import { periodClosedError, titleNotFoundError } from "../financial-titles/financial-title.repository.js";
 import { FinancialTitleError, type FinancialTitle } from "../financial-titles/financial-title.types.js";
 import type { FinancialUowContext } from "../financial-uow/financial-uow.js";
 import { roundMoney } from "../financial-titles/financial-title.validators.js";
@@ -7,6 +9,17 @@ import type { FleetCost, FleetCostActor, FleetCostOutcome } from "./fleet-cost.t
 
 function costAlreadyPaid(): FinancialTitleError {
   return new FinancialTitleError(409, "FINANCIAL_TITLE_CONFLICT", "fleet_cost_already_paid", "Já foi pago. Peça ao Financeiro para estornar antes.");
+}
+
+export function assertFleetSourceTitleAccess(
+  title: FinancialTitle,
+  scope: EffectiveUserAccessScope | undefined,
+  userId: string,
+  sourceCreatedBy: string | undefined,
+): void {
+  if (canSeeFinancialRow(scope, title.yardId)) return;
+  if (!title.yardId && title.createdBy === userId && sourceCreatedBy === userId) return;
+  throw titleNotFoundError();
 }
 
 /** Concilia o estado desejado usando exclusivamente o contexto da transação da origem. */
@@ -22,7 +35,9 @@ export async function reconcileFleetCostInUnit(
   const competencia = deriveCompetencia(cost.incurredAt);
   const same = (title: FinancialTitle): boolean => wanted && title.amount === amount &&
     title.dueDate.getTime() === cost.dueDate.getTime() && title.partyId === cost.partyId &&
-    title.partyType === (cost.partyId ? "supplier" : "other") && title.issueDate.getTime() === cost.incurredAt.getTime() && title.competencia === competencia;
+    title.partyType === (cost.partyId ? "supplier" : "other") &&
+    (cost.sourceType === "fuel_log" || title.partyName === cost.partyName) &&
+    title.issueDate.getTime() === cost.incurredAt.getTime() && title.competencia === competencia;
   if (!current && !wanted) return { kind: "not_required" };
 
   for (const period of [...new Set([competencia, ...(current ? [current.competencia] : [])])].sort()) {

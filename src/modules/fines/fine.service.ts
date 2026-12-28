@@ -1,9 +1,15 @@
+import { randomUUID } from "node:crypto";
+
+import type { EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
+import { assertFleetSourceTitleAccess, reconcileFleetCostInUnit } from "../fleet-finance/fleet-cost-link.js";
+import type { FinancialUowContext } from "../financial-uow/financial-uow.js";
+import { normalizeModuleKeys } from "../platform/platform-modules.service.js";
 import { responsibleAccess, type ResponsibleReferences } from "../operator-profiles/responsible-access.js";
 import { env } from "../../config/env.js";
 import type { ICoreSaasService } from "../core-saas/services/core-saas-service.interface.js";
 import { assertCreationRequirements } from "../creation-requirements/creation-requirements.js";
 import { createDefaultFinancialTitleService } from "../financial-titles/financial-title.service.js";
-import { createDefaultProfessionalStatementService } from "../professional-statements/professional-statement.service.js";
+import { createDefaultProfessionalStatementService, getMemoryProfessionalStatementRepositoryForTests, type ProfessionalStatementService } from "../professional-statements/professional-statement.service.js";
 import { createDefaultVehicleService } from "../vehicles/vehicle.service.js";
 import { InMemoryFineRepository, type FineRepository } from "./fine.repository.js";
 import type {
@@ -65,7 +71,21 @@ export type FineResponsibleStatementInput = {
  * - `resolveDriver` validates the OPTIONAL `driver_id` (a User). There is no hard
  *   FK for the driver: it is verified here as an in-tenant user.
  */
+type FineStatementEffects = Pick<FineReferenceResolvers, "createResponsibleStatementDebit" | "removeResponsibleStatementDebit">;
+
+export type FineCostContext = {
+  readonly fines: FineRepository;
+  readonly finance?: FinancialUowContext;
+  readonly scope?: EffectiveUserAccessScope;
+  readonly statementEffects: FineStatementEffects;
+};
+
+export interface FineCostUnit {
+  run<T>(actor: FineActorContext, fineId: string, work: (unit: FineCostContext) => Promise<T>): Promise<T>;
+}
+
 export type FineReferenceResolvers = ResponsibleReferences & {
+  readonly costUnit?: FineCostUnit;
   readonly resolveVehicle?: (actor: FineActorContext, id: string) => Promise<boolean>;
   readonly resolveDriver?: (actor: FineActorContext, id: string) => Promise<boolean>;
   // Efeito de domínio: cria o débito da multa no extrato do profissional (RN-MUL-01). Idempotente por origem.
@@ -130,7 +150,9 @@ export class FineService {
 
     // A fine always starts on `recebida`; later status changes go through the
     // PATCH state machine (R3.1).
+    const id = randomUUID();
     const input: CreateFineInput = {
+      id,
       tenantId: actor.tenantId,
       vehicleId,
       driverId,
@@ -150,12 +172,12 @@ export class FineService {
     };
     assertCreationRequirements("fine", { driver_or_responsible: driverId ?? responsibleOperatorProfileId });
 
-    const created = await this.repository.create(input);
-    if (responsibleOperatorProfileId !== undefined) {
-      await this.applyResponsibleStatementEffect(actor, created, responsibleInstallmentTotal);
-    }
-
-    return created;
+    return this.runCostUnit(actor, id, async (unit) => {
+      const created = await unit.fines.create(input);
+      if (unit.finance && created.prazoPagamento) await reconcileFineCost(unit.finance, actor, created);
+      await this.applyResponsibleStatementEffect(actor, created, responsibleInstallmentTotal, unit.statementEffects);
+      return created;
+    });
   }
 
   async get(actor: FineActorContext, fineId: string): Promise<Fine> {
@@ -163,7 +185,12 @@ export class FineService {
   }
 
   async update(actor: FineActorContext, fineId: string, body: RawRecord): Promise<Fine> {
-    const current = await this.getEntity(actor, fineId);
+    const id = parseRequiredUuid(fineId, "fineId");
+    return this.runCostUnit(actor, id, (unit) => this.updateInUnit(actor, id, body, unit));
+  }
+
+  private async updateInUnit(actor: FineActorContext, fineId: string, body: RawRecord, unit: FineCostContext): Promise<Fine> {
+    const current = await this.getEntity(actor, fineId, unit.fines);
 
     const driverId = parseOptionalUserId(body.driver_id ?? body.driverId, "driverId");
     if (driverId !== undefined && driverId !== current.driverId) {
@@ -187,7 +214,7 @@ export class FineService {
     // RN-MUL-01/RN-MUL-02 — transição do condutor responsável (tri-estado):
     //  - ausente no corpo  → não muda (undefined)
     //  - null/""           → LIMPAR (retira o débito do extrato; RN-EXT-01: settled → 409)
-    //  - uuid              → SETAR/TROCAR (valida no tenant; either/or: com payable ativo → 409; cria débito)
+    //  - uuid              → SETAR/TROCAR (valida o alcance e cria o débito da recuperação)
     const responsibleProvided =
       body.responsible_operator_profile_id !== undefined || body.responsibleOperatorProfileId !== undefined;
     const responsibleInstallmentTotal = parseResponsibleInstallmentTotal(
@@ -205,22 +232,13 @@ export class FineService {
 
     const isSetOrChange = nextResponsible != null && nextResponsible !== current.responsibleOperatorProfileId;
     const isClear = nextResponsible === null && current.responsibleOperatorProfileId !== undefined;
-    // PRE-efeitos (antes de gravar a coluna): valida alcance dos dois condutores + either/or + retira débito anterior sob a trava.
+    // Valida o alcance dos dois condutores antes de aplicar a transição.
     if (isSetOrChange || isClear) {
       await this.assertResponsibleReference(actor, nextResponsible ?? null, current.responsibleOperatorProfileId);
     }
-    if (isSetOrChange) {
-      await this.assertNoActivePayable(actor, current.id);
-      if (current.responsibleOperatorProfileId !== undefined) {
-        await this.removeResponsibleStatementEffect(actor, current.id);
-      }
-    } else if (isClear) {
-      await this.removeResponsibleStatementEffect(actor, current.id);
-    }
-
     const input: UpdateFineInput = {
       tenantId: actor.tenantId,
-      fineId: parseRequiredUuid(fineId, "fineId"),
+      fineId,
       driverId,
       responsibleOperatorProfileId: nextResponsible,
       numeroAuto: parseOptionalNumeroAuto(body.numero_auto ?? body.numeroAuto),
@@ -235,33 +253,49 @@ export class FineService {
       isActive: readOptionalBoolean(body.is_active ?? body.isActive),
       updatedBy: actor.userId,
     };
-    const updated = await this.repository.update(input);
+    if (isSetOrChange && !(unit.finance && (input.prazoPagamento ?? current.prazoPagamento))) {
+      await this.assertNoActivePayable(actor, current.id);
+    }
+    if (isClear || (isSetOrChange && current.responsibleOperatorProfileId !== undefined)) {
+      await unit.statementEffects.removeResponsibleStatementDebit?.(actor, current.id);
+    }
+    const updated = await unit.fines.update(input);
 
     if (!updated) {
       throw new FineError(404, "FINE_NOT_FOUND", "not_found", "Fine was not found.");
     }
 
-    // POST-efeito: cria o débito do NOVO responsável (idempotente por origem).
+    if (unit.finance && updated.prazoPagamento &&
+        (input.valor !== undefined || input.orgao !== undefined || input.dataInfracao !== undefined ||
+         input.prazoPagamento !== undefined || input.status === "cancelada" || input.status === "deferida" ||
+         input.isActive !== undefined)) {
+      await reconcileFineCost(unit.finance, actor, updated, unit.scope);
+    }
     if (isSetOrChange) {
-      await this.applyResponsibleStatementEffect(actor, updated, responsibleInstallmentTotal);
+      await this.applyResponsibleStatementEffect(actor, updated, responsibleInstallmentTotal, unit.statementEffects);
     }
 
     return updated;
   }
 
-  // Ω4C PR-07 — posse + guarda de disposição para o rail de contas a pagar (injetado no factory PR-02, INTOCADO).
-  // Prova a posse tenant-scoped (404 cross-tenant) e assere ausência de débito ATIVO no extrato desta multa
-  // (either/or genuíno → 409 fine_disposition_conflict: retire do extrato antes de lançar em contas a pagar).
+  private runCostUnit<T>(actor: FineActorContext, fineId: string, work: (unit: FineCostContext) => Promise<T>): Promise<T> {
+    return this.references.costUnit
+      ? this.references.costUnit.run(actor, fineId, work)
+      : work({ fines: this.repository, statementEffects: this.references });
+  }
+
+  // O lançamento manual conserva a guarda de disposição. Com título já existente, o rail
+  // financeiro pode consultá-lo mesmo quando há recuperação no extrato.
   async assertPayableDispositionAllowed(actor: FineActorContext, fineId: string): Promise<void> {
     await this.getEntity(actor, fineId);
     const resolver = this.references.hasActiveStatementDebit;
-    if (resolver && (await resolver(actor, fineId))) {
+    if (resolver && (await resolver(actor, fineId)) && !(await this.references.hasActivePayable?.(actor, fineId))) {
       throw dispositionConflict();
     }
   }
 
-  private async getEntity(actor: FineActorContext, fineId: string): Promise<Fine> {
-    const fine = await this.repository.findById(actor.tenantId, parseRequiredUuid(fineId, "fineId"));
+  private async getEntity(actor: FineActorContext, fineId: string, repository = this.repository): Promise<Fine> {
+    const fine = await repository.findById(actor.tenantId, parseRequiredUuid(fineId, "fineId"));
 
     if (!fine) {
       throw new FineError(404, "FINE_NOT_FOUND", "not_found", "Fine was not found.");
@@ -331,16 +365,11 @@ export class FineService {
     actor: FineActorContext,
     fine: Fine,
     installmentTotal: number,
+    effects: FineStatementEffects,
   ): Promise<void> {
-    const resolver = this.references.createResponsibleStatementDebit;
+    const resolver = effects.createResponsibleStatementDebit;
     if (!resolver || fine.responsibleOperatorProfileId === undefined) return;
     await resolver(actor, { fine, operatorProfileId: fine.responsibleOperatorProfileId, installmentTotal });
-  }
-
-  private async removeResponsibleStatementEffect(actor: FineActorContext, fineId: string): Promise<void> {
-    const resolver = this.references.removeResponsibleStatementDebit;
-    if (!resolver) return;
-    await resolver(actor, fineId);
   }
 
   // A transition to `cancelada` is reserved for organization administrators.
@@ -358,8 +387,7 @@ export class FineService {
   }
 }
 
-// D-Ω4C-MULSEG-DISPOSITION — either/or genuíno: a multa é lançada no extrato (condutor responsável) XOR em
-// contas a pagar (empresa paga), nunca as duas. A violação em qualquer direção é 409 fine_disposition_conflict.
+// Disposição antiga, usada pelo rail manual fora do vínculo automático da obrigação.
 function dispositionConflict(): FineError {
   return new FineError(
     409,
@@ -369,11 +397,47 @@ function dispositionConflict(): FineError {
   );
 }
 
+async function reconcileFineCost(
+  finance: FinancialUowContext,
+  actor: FineActorContext,
+  fine: Fine,
+  scope?: EffectiveUserAccessScope,
+): Promise<void> {
+  if (!fine.prazoPagamento) return;
+  await reconcileFleetCostInUnit(finance, actor, {
+    sourceType: "fine", sourceId: fine.id, amount: fine.valor,
+    active: fine.isActive, eligible: fine.status !== "cancelada" && fine.status !== "deferida",
+    legacy: false, partyName: fine.orgao,
+    incurredAt: fine.dataInfracao, dueDate: fine.prazoPagamento,
+    description: `Multa ${fine.numeroAuto}`,
+  }, (title) => assertFleetSourceTitleAccess(title, scope, actor.userId, fine.createdBy));
+}
+
 const memoryRepository = new InMemoryFineRepository();
 let defaultServicePromise: Promise<FineService> | undefined;
 
 export function createMemoryFineService(coreService: ICoreSaasService): FineService {
-  return new FineService(memoryRepository, createDefaultReferenceResolvers(coreService));
+  const references = createDefaultReferenceResolvers(coreService);
+  const costUnit: FineCostUnit = {
+    async run(actor, fineId, work) {
+      const tenant = await coreService.getTenantForActor(actor.tenantId, actor.tenantId);
+      const financeEnabled = normalizeModuleKeys(tenant.modules).includes("finance");
+      const { createDefaultFinancialUnitOfWork } = await import("../financial-uow/index.js");
+      const financial = await createDefaultFinancialUnitOfWork();
+      return financial.run(actor.tenantId, async (finance) => {
+        const before = await memoryRepository.findById(actor.tenantId, fineId);
+        const restoreStatements = getMemoryProfessionalStatementRepositoryForTests().snapshotSourceForUow(actor.tenantId, "fine", fineId);
+        try {
+          return await work({ fines: memoryRepository, finance: financeEnabled ? finance : undefined, statementEffects: references });
+        } catch (error) {
+          memoryRepository.restoreForCostUnit(actor.tenantId, fineId, before);
+          restoreStatements();
+          throw error;
+        }
+      });
+    },
+  };
+  return new FineService(memoryRepository, { ...references, costUnit });
 }
 
 export function getMemoryFineRepositoryForTests(): InMemoryFineRepository {
@@ -415,7 +479,11 @@ async function createPrismaFineService(coreService: ICoreSaasService): Promise<F
   const { createPrismaFineRepository } = await import("./fine-prisma.repository.js");
   const repository = await createPrismaFineRepository();
 
-  return new FineService(repository, createDefaultReferenceResolvers(coreService));
+  const { createPrismaFineCostUnit } = await import("./fine-cost-unit.js");
+  return new FineService(repository, {
+    ...createDefaultReferenceResolvers(coreService),
+    costUnit: await createPrismaFineCostUnit(),
+  });
 }
 
 /**
@@ -444,11 +512,25 @@ function createDefaultReferenceResolvers(coreService: ICoreSaasService): FineRef
         return false;
       }
     },
-    // Efeito de domínio (service→service): lança o débito da multa no extrato do profissional pelo caminho
-    // interno reservado da PR-03 (typed fine/debit/fine; amount = fine.valor REAL). NÃO exige
-    // `professional_statements:create` do usuário (mandato §6). Idempotente por (source_type='fine', source_id).
-    createResponsibleStatementDebit: async (actor, input) => {
+    ...createFineStatementEffects(createDefaultProfessionalStatementService),
+    // Guardas either/or (leituras derivadas).
+    hasActiveStatementDebit: async (actor, fineId) => {
       const service = await createDefaultProfessionalStatementService();
+      const active = await service.findActiveBySource(actor, "fine", fineId);
+      return active.length > 0;
+    },
+    hasActivePayable: async (actor, fineId) => {
+      const service = await createDefaultFinancialTitleService();
+      const active = await service.findActiveBySource(actor, "fine", fineId, "payable");
+      return active !== undefined;
+    },
+  };
+}
+
+export function createFineStatementEffects(resolveService: () => Promise<ProfessionalStatementService>): FineStatementEffects {
+  return {
+    createResponsibleStatementDebit: async (actor, input) => {
+      const service = await resolveService();
       await service.createForSource(actor, {
         operatorProfileId: input.operatorProfileId,
         entryType: "fine",
@@ -461,21 +543,9 @@ function createDefaultReferenceResolvers(coreService: ICoreSaasService): FineRef
         description: `Multa ${input.fine.numeroAuto} (${input.fine.orgao})`,
       });
     },
-    // Efeito inverso: retira o débito do extrato (soft-delete do grupo). Respeita RN-EXT-01 (settled → 409).
     removeResponsibleStatementDebit: async (actor, fineId) => {
-      const service = await createDefaultProfessionalStatementService();
+      const service = await resolveService();
       await service.removeForSource(actor, "fine", fineId);
-    },
-    // Guardas either/or (leituras derivadas).
-    hasActiveStatementDebit: async (actor, fineId) => {
-      const service = await createDefaultProfessionalStatementService();
-      const active = await service.findActiveBySource(actor, "fine", fineId);
-      return active.length > 0;
-    },
-    hasActivePayable: async (actor, fineId) => {
-      const service = await createDefaultFinancialTitleService();
-      const active = await service.findActiveBySource(actor, "fine", fineId, "payable");
-      return active !== undefined;
     },
   };
 }

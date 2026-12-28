@@ -1,0 +1,211 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import type { Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import { after, before, test } from "node:test";
+
+import type { PrismaClient } from "@prisma/client";
+import type { Permission } from "../src/modules/core-saas/permissions/catalog.js";
+import { createEphemeralRole, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
+import { ensurePermission } from "./helpers/db-permissions.js";
+import { concederOrganizacao } from "./helpers/financeiro-montagem.js";
+import { sweepTenant } from "./helpers/sweep-tenant.js";
+
+const databaseUrl = process.env.DATABASE_URL;
+const FROTA = [
+  "maintenance_orders:create", "maintenance_orders:read", "maintenance_orders:update", "screen:fleet.maintenance",
+  "fines:create", "fines:read", "fines:update", "screen:fleet.fines",
+] as const;
+type Actor = { userId: string; token: string };
+
+if (!databaseUrl) {
+  test("B-FROTA-INTERLIGADA-F4 exige DATABASE_URL", { skip: "Defina DATABASE_URL para os testes -db." });
+} else {
+  let admin: PrismaClient;
+  let role: EphemeralRole | undefined;
+  let server: Server | undefined;
+  let baseUrl: string;
+  const tenants: string[] = [];
+
+  before(async () => {
+    const { createPrismaClient } = await import("../src/database/pg-connection.js");
+    admin = createPrismaClient(databaseUrl);
+    role = await createEphemeralRole(admin, databaseUrl);
+
+    (globalThis as { prisma?: unknown }).prisma = role.client;
+    process.env.CORE_SAAS_PERSISTENCE = "prisma";
+    process.env.LOG_LEVEL = "silent";
+    process.env.JWT_SECRET ??= "dev-only-change-me";
+    process.env.JWT_EXPIRES_IN ??= "15m";
+    const { env } = await import("../src/config/env.js");
+    (env as { CORE_SAAS_PERSISTENCE: string }).CORE_SAAS_PERSISTENCE = "prisma";
+    const [{ createApp }, { createCoreSaasService }] = await Promise.all([
+      import("../src/app.js"),
+      import("../src/modules/core-saas/core-saas-runtime.js"),
+    ]);
+    server = createApp(await createCoreSaasService()).listen(0, "127.0.0.1");
+    await new Promise<void>((resolve) => server!.once("listening", resolve));
+    baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/v1`;
+  });
+
+  after(async () => {
+    try {
+      if (server) await new Promise<void>((resolve) => server!.close(() => resolve()));
+      if (!admin) return;
+      const { drainCloudUsageBestEffortForTests } = await import("../src/modules/cloud-usage/cloud-usage.service.js");
+      await drainCloudUsageBestEffortForTests();
+      for (const tenantId of tenants) {
+        await admin.$transaction(async (tx) => {
+          await tx.$executeRaw`SET LOCAL session_replication_role = 'replica'`;
+          await sweepTenant(tx, tenantId, []);
+        }, { timeout: 60_000 });
+      }
+    } finally {
+      try {
+        await role?.drop();
+      } finally {
+        await admin?.$disconnect();
+        delete (globalThis as { prisma?: unknown }).prisma;
+      }
+    }
+  });
+
+  async function seedTenant() {
+    const slug = `frota-f4-${randomUUID()}`;
+    const tenant = await admin.tenant.create({
+      data: { name: slug, slug, modules: ["vehicles", "finance"] },
+    });
+    const tenantId = tenant.id;
+    tenants.push(tenantId);
+    const operatorRole = await admin.role.create({
+      data: { tenant_id: tenantId, key: "tenant_admin", name: "Administração", scope: "tenant" },
+    });
+    const vehicle = await admin.vehicle.create({
+      data: { tenant_id: tenantId, plate: "TST4F42", model: "Viatura de teste" },
+    });
+
+    async function seedActor(name: string, permissions: readonly Permission[]): Promise<Actor> {
+      const { signAccessToken } = await import("../src/modules/auth/index.js");
+      const email = `${randomUUID()}@example.invalid`;
+      const user = await admin.user.create({ data: { tenant_id: tenantId, name, email, status: "active" } });
+      await admin.userRoleAssignment.create({
+        data: { tenant_id: tenantId, user_id: user.id, role_id: operatorRole.id },
+      });
+      for (const key of permissions) {
+        const permission = await ensurePermission(admin, key);
+        await admin.userPermissionGrant.create({
+          data: {
+            tenant_id: tenantId, user_id: user.id, permission_id: permission.id, effect: "allow",
+            starts_at: new Date(Date.now() - 60_000), expires_at: new Date(Date.now() + 86_400_000),
+            reason: "Fixture F4", created_by: user.id, updated_by: user.id,
+          },
+        });
+      }
+      return {
+        userId: user.id,
+        token: await signAccessToken({ user_id: user.id, tenant_id: tenantId, email, roles: ["tenant_admin"] }),
+      };
+    }
+
+    const author = await seedActor("Autor", FROTA);
+    await concederOrganizacao(admin, tenantId, author.userId);
+    const driver = await admin.user.create({
+      data: { tenant_id: tenantId, email: `${randomUUID()}@example.invalid`, name: "Condutor", status: "active" },
+    });
+    const profile = await admin.operatorProfile.create({
+      data: { tenant_id: tenantId, user_id: driver.id, full_name: "Condutor de teste" },
+    });
+    return { tenantId, vehicle, author, driver, profile };
+  }
+
+  function call(actor: Actor, path: string, method = "GET", body?: unknown) {
+    return fetch(`${baseUrl}${path}`, {
+      method,
+      headers: { "content-type": "application/json", authorization: `Bearer ${actor.token}` },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  }
+
+  async function json(expectedStatus: number, pending: Promise<Response>) {
+    const response = await pending;
+    const text = await response.text();
+    assert.equal(response.status, expectedStatus, `${response.url}: ${text}`);
+    return JSON.parse(text);
+  }
+
+  test("T-F4-OFICINA-db — título parcial, histórico, proteção de movimento e rollback da ordem", async () => {
+    const { tenantId, vehicle, author } = await seedTenant();
+    const { data: order } = await json(201, call(author, "/maintenance-orders", "POST", {
+      vehicle_id: vehicle.id, type: "preventiva", supplier: "Oficina de teste", description: "Revisão",
+    }));
+    const path = `/maintenance-orders/${order.id}`;
+    const source = { tenant_id: tenantId, source_type: "maintenance_order", source_id: order.id };
+    for (const [item_type, unit_value] of [["service", 101.25], ["product", 27.40], ["stock", 12.35]] as const) {
+      await json(201, call(author, `${path}/items`, "POST", { item_type, unit_value, quantity: 1, description: item_type }));
+    }
+    await json(200, call(author, path, "PATCH", { status: "em_execucao" }));
+
+    const period = await admin.financialPeriodClose.create({
+      data: { tenant_id: tenantId, period: "2026-11", status: "closed", closed_at: new Date(), closed_by: author.userId },
+    });
+    const completion = { status: "concluida", completed_at: "2026-11-08T13:00:00Z", cost: 900 };
+    const rejected = await json(422, call(author, path, "PATCH", completion));
+    assert.equal(rejected.error.reason, "period_closed");
+    assert.equal((await admin.maintenanceOrder.findUniqueOrThrow({ where: { id: order.id } })).status, "em_execucao");
+    assert.equal(await admin.financialTitle.count({ where: source }), 0);
+    assert.equal(await admin.financialTitleChange.count({ where: { tenant_id: tenantId } }), 0);
+
+    await admin.financialPeriodClose.update({ where: { id: period.id }, data: { status: "reopened" } });
+    const { data: completed } = await json(200, call(author, path, "PATCH", completion));
+    assert.equal(completed.totals.total, 141);
+    const title = await admin.financialTitle.findFirstOrThrow({ where: source });
+    assert.equal(title.amount.toFixed(2), "128.65");
+    assert.equal(title.party_name, "Oficina de teste");
+    assert.equal(await admin.financialTitleChange.count({ where: { tenant_id: tenantId, title_id: title.id, kind: "launched" } }), 1);
+    await admin.financialTitle.update({ where: { id: title.id }, data: { paid_amount: "1.00", status: "partially_paid" } });
+
+    const blocked = await json(409, call(author, path, "PATCH", { is_active: false }));
+    assert.equal(blocked.error.reason, "fleet_cost_already_paid");
+    assert.equal((await admin.maintenanceOrder.findUniqueOrThrow({ where: { id: order.id } })).is_active, true);
+    const preserved = await admin.financialTitle.findUniqueOrThrow({ where: { id: title.id } });
+    assert.equal(preserved.paid_amount.toFixed(2), "1.00");
+    assert.equal(preserved.deleted_at, null);
+    assert.equal(await admin.financialTitleChange.count({ where: { tenant_id: tenantId, title_id: title.id } }), 1);
+  });
+
+  test("T-F4-MULTA-db — conta do órgão e recuperação separada, com rollback após tentativa de lançar a conta", async () => {
+    const { tenantId, vehicle, author, driver, profile } = await seedTenant();
+    const input = {
+      vehicle_id: vehicle.id, orgao: "Órgão de teste", valor: 132.51, pontos: 0,
+      data_infracao: "2026-11-08T13:00:00Z", prazo_pagamento: "2026-12-08T13:00:00Z",
+    };
+    const withRecovery = { ...input, numero_auto: "TESTE-2", responsible_operator_profile_id: profile.id };
+    const rejected = await json(422, call(author, "/fines", "POST", {
+      ...withRecovery, valor: 0.01, responsible_installment_total: 2,
+    }));
+    assert.equal(rejected.error.reason, "installment_amount_too_small");
+    assert.equal(await admin.fine.count({ where: { tenant_id: tenantId } }), 0);
+    assert.equal(await admin.financialTitle.count({ where: { tenant_id: tenantId } }), 0);
+    assert.equal(await admin.financialTitleChange.count({ where: { tenant_id: tenantId } }), 0);
+    assert.equal(await admin.professionalStatementEntry.count({ where: { tenant_id: tenantId } }), 0);
+
+    for (const body of [{ ...input, numero_auto: "TESTE-1", driver_id: driver.id }, withRecovery]) {
+      const { data: fine } = await json(201, call(author, "/fines", "POST", body));
+      const source = { tenant_id: tenantId, source_type: "fine", source_id: fine.id };
+      const original = await admin.financialTitle.findFirstOrThrow({ where: source });
+      assert.equal(original.party_name, input.orgao);
+      assert.equal(original.due_date.toISOString().slice(0, 10), "2026-12-08");
+      assert.equal(original.amount.toFixed(2), "132.51");
+      const statement = await admin.professionalStatementEntry.findMany({ where: source });
+      assert.deepEqual(statement.map((entry) => [entry.amount.toFixed(2), entry.direction]),
+        body === withRecovery ? [["132.51", "debit"]] : []);
+
+      await json(200, call(author, `/fines/${fine.id}`, "PATCH", { orgao: "Órgão corrigido", prazo_pagamento: "2026-12-09T13:00:00Z" }));
+      const corrected = await admin.financialTitle.findFirstOrThrow({ where: source });
+      assert.equal(corrected.id, original.id);
+      assert.equal(corrected.party_name, "Órgão corrigido");
+      assert.equal(corrected.due_date.toISOString().slice(0, 10), "2026-12-09");
+      assert.equal(await admin.financialTitle.count({ where: source }), 1);
+    }
+  });
+}

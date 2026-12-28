@@ -72,6 +72,7 @@ export type ListFinesResult = {
 };
 
 export type CreateFineInput = Omit<Fine, "id" | "isActive" | "createdAt" | "updatedAt"> & {
+  readonly id?: string;
   readonly isActive?: boolean;
 };
 
