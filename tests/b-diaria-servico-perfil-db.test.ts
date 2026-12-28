@@ -497,7 +497,7 @@ test("N1: prévia e quitação no Prisma conservam o desconto já lançado", asy
   assert.equal(paid.json.data.settlement.amount, preview.json.data.amount);
   const receipt = await f.receipt(paid.json.data.settlement.id);
   assert.equal(receipt.status, 200, JSON.stringify(receipt.json));
-  assert.equal(receipt.json.data.amount, "283.00");
+  assert.equal(receipt.json.data.originalAmount, "283.00");
   assert.deepEqual(await ledger(), book);
   assert.equal((await charge.getReleaseChargeState(f.tenantId, f.process.id, f.now))?.debtsSettled, true);
   assert.ok(await f.stoppedAt());
