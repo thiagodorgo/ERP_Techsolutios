@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { join, relative } from "node:path";
 import test from "node:test";
-import { screensForOperation } from "../src/modules/navigation/screen-access.registry.js";
+import ts from "typescript";
+import { SCREEN_ACCESS_CATALOG, screensForOperation } from "../src/modules/navigation/screen-access.registry.js";
 import { collectWebCalls } from "./helpers/web-calls.js";
 import { screenOperationPairErrors } from "./helpers/screen-operation-pairs.js";
 
@@ -19,6 +20,37 @@ function collectSources(dir: string): void {
 }
 collectSources(join(root, "frontend/src"));
 
+
+type AppRoute = { path: string; components: string[] };
+function appRoutes(source: string): AppRoute[] {
+  const file = ts.createSourceFile("App.tsx", source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const routes: AppRoute[] = [];
+  function visit(node: ts.Node): void {
+    if (ts.isJsxSelfClosingElement(node) && node.tagName.getText(file) === "Route") {
+      const path = node.attributes.properties.find((p): p is ts.JsxAttribute => ts.isJsxAttribute(p) && p.name.getText(file) === "path");
+      const element = node.attributes.properties.find((p): p is ts.JsxAttribute => ts.isJsxAttribute(p) && p.name.getText(file) === "element");
+      if (path?.initializer && ts.isStringLiteral(path.initializer) && element?.initializer) {
+        const components: string[] = [];
+        function scan(child: ts.Node): void {
+          if (ts.isJsxSelfClosingElement(child) || ts.isJsxOpeningElement(child)) components.push(child.tagName.getText(file));
+          ts.forEachChild(child, scan);
+        }
+        scan(element.initializer);
+        routes.push({ path: path.initializer.text, components });
+      }
+    }
+    ts.forEachChild(node, visit);
+  }
+  visit(file);
+  return routes;
+}
+
+test("rota real do dossiê identifica componente e tela do catálogo", () => {
+  const routes = appRoutes(files["frontend/src/App.tsx"]);
+  const route = routes.find((item) => item.path === "/patios/processos/:processId");
+  assert.ok(route?.components.includes("ProcessoDossiePage"));
+  assert.equal(SCREEN_ACCESS_CATALOG.find((screen) => screen.path === route.path)?.id, "patios.processDetail");
+});
 test("M-05: chamada real de vistoria acusa retirada do vínculo do dossiê", () => {
   const result = collectWebCalls({
     files,
