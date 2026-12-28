@@ -136,12 +136,13 @@ async function runDispatch(
   leaseMs: number,
 ): Promise<NfseDispatchOutcome> {
   const generation = document.dispatchGeneration!;
-  if (dependencies.issuer instanceof ClosedNfseIssuer) {
-    await dependencies.repository.releaseLease(tenantId, document.id, generation, true);
-    return "closed";
-  }
   const national = document.providerCode === "NATIONAL";
   if (national && typeof dependencies.issuer.lookupNationalDps !== "function") {
+    if (dependencies.issuer instanceof ClosedNfseIssuer) {
+      // O portão de implantação fecha antes de qualquer tentativa de envio.
+      await dependencies.repository.releaseLease(tenantId, document.id, generation, true);
+      return "closed";
+    }
     const changed = await dependencies.repository.markUnknown(tenantId, document.id, new Date(), generation);
     return changed ? "closed" : "already_resolved";
   }
