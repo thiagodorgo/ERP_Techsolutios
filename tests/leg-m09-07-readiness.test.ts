@@ -45,6 +45,7 @@ function checkCadastroEvidence(entry: { id: string; ref: string; assertion: stri
 
 test("T-07A-CAD referências nominais resolvem para asserções; referência ausente é recusada", () => {
   uniqueExact(cadastroEvidence.map(({ id }) => id), ["usuarios-acesso-029", "usuarios-acesso-030", "E-049", "usuarios-acesso-031", "E-035", "usuarios-acesso-018", "E-068"]);
+  assert.equal(new Set(cadastroEvidence.map(({ ref }) => ref)).size, cadastroEvidence.length, "referência genérica repetida entre IDs");
   for (const entry of cadastroEvidence) checkCadastroEvidence(entry);
   assert.throws(() => checkCadastroEvidence({ ...cadastroEvidence[0], ref: "tests/inexistente.test.ts:1" }));
   assert.throws(() => checkCadastroEvidence({ ...cadastroEvidence[0], ref: "tests/leg-m09-03-registry-db.test.ts:174" }), /asserção ausente/);
