@@ -53,6 +53,13 @@ test("T-08C-CANDIDATO estado terminal na primeira carga permanece histórico", a
   }
   const divergente = decide(plan, origem, { ...contaAberta, ct_id: "43" }, { accountState: { state: "closed", isTest: false } });
   assert.deepEqual(divergente, { kind: "hold", sourceKey: "42", motive: "par_incompleto", unprovenKey: true });
+  for (const state of ["closed", "open"]) {
+    for (const sourceKey of ["", "   "]) {
+      const decision = decide(plan, { ...origem, sourceKey }, { ...contaAberta, ct_id: sourceKey },
+        { ...provaAberto, accountState: { state, isTest: false } });
+      assert.deepEqual(decision, { kind: "hold", sourceKey, motive: "par_incompleto", unprovenKey: true });
+    }
+  }
   // Encerrado que continua encerrado num retrato novo não é reapresentação: permanece histórico.
   const replays = decide(plan, origem, contaAberta, { accountState: { state: "closed", isTest: false } }, { recordClass: "historical" });
   assert.equal(replays.kind, "history");

@@ -347,7 +347,9 @@ export function decideM04AccountCandidate(
   const classification = classifyLegacyM04Row({ table: origin.table, state: stateProof.state, isTest: stateProof.isTest });
   if (classification === "hold") return hold(stateProof.isTest ? "linha_de_teste" : "status_desconhecido");
   const ctId = row.ct_id;
-  if ((typeof ctId !== "string" && !Number.isSafeInteger(ctId)) || String(ctId) !== origin.sourceKey) return hold("par_incompleto", true);
+  if (!origin.sourceKey.trim() || (typeof ctId !== "string" && !Number.isSafeInteger(ctId)) || String(ctId) !== origin.sourceKey) {
+    return hold("par_incompleto", true);
+  }
   if (classification === "history") return { kind: "history", sourceKey: origin.sourceKey };
   if (priorArchive?.recordClass === "historical") return hold("encerrado_reaparece_aberto");
   const projection = projectLegacyM04AccountRow(plan, row);
