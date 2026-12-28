@@ -153,8 +153,14 @@ class _ErpMobileAppState extends ConsumerState<ErpMobileApp>
     _stopCapture();
     // A captura só NASCE com o app aberto; minimizado, a que existe segue.
     if (!_foreground) return;
-    // B-APP-SO-CAMPO: só nasce depois de saber que a pessoa usa o app.
-    if (!ref.read(appEntryKnownProvider)) return;
+    // Enquanto a resposta chega, a autorização explícita desta sessão pode
+    // antecipar só a captura de quem tem permissão para enviar localização.
+    if (!ref.read(appEntryKnownProvider) &&
+        !(sends &&
+            bootstrap.mobileAppAllowed == true &&
+            bootstrapBelongsTo(bootstrap, session))) {
+      return;
+    }
     _captureOwner = owner;
     _sendsPositions = sends;
     _captureTenant = session.user.tenantId;
