@@ -352,7 +352,7 @@ export function PatioDetailPage() {
             </div>
           </Card>
 
-          <YardPriceSheetPanel yardId={yard.id} context={context} canRead={canReadSheet} canCreate={canCreateSheet} canUpdate={canUpdateSheet} />
+          <YardPriceSheetPanel key={yard.id} yardId={yard.id} context={context} canRead={canReadSheet} canCreate={canCreateSheet} canUpdate={canUpdateSheet} />
 
           {payoutAccess.canReadRules ? (
             <PayoutRulePanel key={yard.id} yardId={yard.id} timezone={yard.timezone} context={context} canReadRules canManageRules={payoutAccess.canManageRules} />
