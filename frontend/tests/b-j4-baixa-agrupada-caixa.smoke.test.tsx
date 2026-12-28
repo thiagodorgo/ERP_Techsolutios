@@ -816,6 +816,26 @@ test("baixas feitas: agrupa os lançamentos do lote e estorna um a um só com a 
   }
 });
 
+test("J1-02 · matriz gerada de permissões do atalho e janela", async () => {
+  const keys = ["financial_entries:create", "financial_entries:read", "financial_accounts:read", "financial_categories:read", "cheques:create", "financial_entries:reverse", ...CASH_READ];
+  const masks = [0, (1 << keys.length) - 1, ...keys.map((_, i) => 1 << i), ...keys.map((_, i) => ((1 << keys.length) - 1) ^ (1 << i))];
+  for (const mask of masks) {
+    const permissions = [...new Set([...FULL.filter((p) => !keys.includes(p)), ...keys.filter((_, i) => mask & (1 << i))])];
+    const has = (key: string) => permissions.includes(key);
+    const page = await mount({ permissions });
+    try {
+      assert.equal(Boolean(buttonHas(page.container, "Baixa agrupada")), has("financial_entries:create"));
+      assert.equal(Boolean(buttonHas(page.container, "Caixa do dia")), CASH_READ.every(has));
+      assert.equal(calls.some((c) => c.url.startsWith("/financial-accounts")), has("financial_accounts:read"));
+      assert.equal(calls.some((c) => c.url.startsWith("/financial-categories")), has("financial_entries:create") && has("financial_categories:read"));
+      if (has("financial_entries:create")) {
+        await press(buttonHas(page.container, "Baixa agrupada"));
+        assert.equal(Boolean(buttonByText(dialog(), "Baixas feitas")), has("financial_entries:read"));
+      }
+    } finally { await page.unmount(); }
+  }
+});
+
 test("J1-02 · histórico bancário exige leitura de categorias", async () => {
   for (const read of [false, true]) {
     const page = await mount({ permissions: FULL.filter((p) => read || p !== "financial_categories:read") });
