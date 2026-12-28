@@ -66,13 +66,13 @@ export function ChecklistRuntimeRenderer({
   );
 
   if (orderedComponents.length === 0) {
-    return <EmptyState title="Schema sem componentes" detail="Publique um checklist com componentes para habilitar execução operacional." />;
+    return <EmptyState title="Checklist sem campos" detail="Publique o modelo com campos para poder preenchê-lo." />;
   }
 
   return (
     <section className="checklist-runtime-renderer">
       <Alert title="Execução do checklist" tone="info">
-        Os campos abaixo vieram do template publicado pela API. M10, M11 e M12 devem usar este mesmo runtime, sem campos hardcoded.
+        Preencha os campos abaixo. Os obrigatórios têm um asterisco (*).
       </Alert>
       {orderedComponents.map((component) => (
         <ChecklistRuntimeField

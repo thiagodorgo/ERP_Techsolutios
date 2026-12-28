@@ -1,5 +1,6 @@
 import { AlertTriangle, Ban, Check, History, Layers, Lock, X } from "lucide-react";
 
+import { DenseExpandableRow } from "../../../components/dense-list";
 import { KpiStatCard } from "../../../components/patterns/KpiStatCard";
 import {
   activeRunsPhrase,
@@ -164,23 +165,38 @@ export function EditorLockKpis({
             <colgroup>
               <col />
               <col className="b22-col-agora" />
+              <col style={{ width: 1 }} />
             </colgroup>
             <thead>
               <tr>
                 <th>Item</th>
                 <th>Agora</th>
+                <th aria-hidden="true" />
               </tr>
             </thead>
             <tbody>
+              {/* Regra fixa de leitura: a linha do padrão, sem detalhe para abrir. */}
               {EDITOR_LOCK_RULES.map((rule) => (
-                <tr key={rule.item} className="pat-ab-row">
-                  <td title={rule.item}>{rule.item}</td>
-                  <td>
-                    <b style={{ color: rule.free ? "var(--color-status-success)" : "var(--color-status-warning)" }}>
-                      {rule.free ? "pode mudar" : "travado"}
-                    </b>
-                  </td>
-                </tr>
+                <DenseExpandableRow
+                  key={rule.item}
+                  rowKey={rule.item}
+                  expandable={false}
+                  expanded={false}
+                  colSpan={3}
+                  onToggle={() => {}}
+                  detail={null}
+                  cells={[
+                    { key: "item", title: rule.item, content: rule.item },
+                    {
+                      key: "agora",
+                      content: (
+                        <b style={{ color: rule.free ? "var(--color-status-success)" : "var(--color-status-warning)" }}>
+                          {rule.free ? "pode mudar" : "travado"}
+                        </b>
+                      ),
+                    },
+                  ]}
+                />
               ))}
             </tbody>
           </table>
