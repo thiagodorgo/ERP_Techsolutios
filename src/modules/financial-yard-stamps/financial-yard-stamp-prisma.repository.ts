@@ -6,7 +6,7 @@ import { Prisma, type PrismaClient } from "@prisma/client";
 
 import { withTenantRls, withTenantRlsBudget, type TenantRlsBudget } from "../../database/rls.js";
 import { batchNotFound, groupStampItemsByType, stampTimeoutError } from "./financial-yard-stamp.types.js";
-import type { StampActor, StampFamily, StampOrigin, StampRecordRef, StampUsedReason, StoredStampBatch, StoredStampItem } from "./financial-yard-stamp.types.js";
+import type { AppliedStampBatchSummary, StampActor, StampFamily, StampOrigin, StampRecordRef, StampUsedReason, StoredStampBatch, StoredStampItem } from "./financial-yard-stamp.types.js";
 
 const STAMP_BATCH_BUDGET: TenantRlsBudget = { maxWait: 5_000, timeout: 20_000, lockTimeoutMs: 10_000, statementTimeoutMs: 15_000 };
 
@@ -87,30 +87,52 @@ export class FinancialYardStampPrismaRepository {
     });
   }
 
-  /** Resume os lotes disponíveis para desfazer. Página e total veem o mesmo estado do banco. */
+  /** Histórico dos lotes aplicados. Página, contagens e total veem o mesmo estado do banco. */
   async listAppliedBatches(
     tenantId: string,
     { offset, limit }: { offset: number; limit: number },
-  ): Promise<{ items: Array<Pick<StoredStampBatch, "id" | "mode" | "appliedAt">>; total: number }> {
+  ): Promise<{ items: AppliedStampBatchSummary[]; total: number }> {
     if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(limit) || limit < 1) {
       throw new RangeError("Offset must be a non-negative integer and limit a positive integer.");
     }
 
-    const where = { tenant_id: tenantId, status: "applied" } satisfies Prisma.FinancialYardStampBatchWhereInput;
+    const where = { tenant_id: tenantId, status: { in: ["applied", "undone"] } } satisfies Prisma.FinancialYardStampBatchWhereInput;
     return withTenantRls(this.prisma, tenantId, async (tx) => {
       const batches = await tx.financialYardStampBatch.findMany({
         where,
-        select: { id: true, mode: true, applied_at: true },
+        select: { id: true, mode: true, status: true, applied_by: true, applied_at: true },
         orderBy: [{ applied_at: { sort: "desc", nulls: "last" } }, { id: "asc" }],
         skip: offset,
         take: Math.min(limit, 100),
       });
       const total = await tx.financialYardStampBatch.count({ where });
+      if (batches.length === 0) return { items: [], total };
+
+      const counts = await tx.financialYardStampItem.groupBy({
+        by: ["batch_id", "proposed_yard_id"],
+        where: {
+          tenant_id: tenantId,
+          batch_id: { in: batches.map((batch) => batch.id) },
+          status: { in: ["applied", "undone", "kept"] },
+        },
+        orderBy: { proposed_yard_id: "asc" },
+        _count: { _all: true },
+      });
+      const countsByBatch = new Map<string, Array<{ yardId: string | null; count: number }>>();
+      for (const group of counts) {
+        const yards = countsByBatch.get(group.batch_id) ?? [];
+        yards.push({ yardId: group.proposed_yard_id, count: group._count._all });
+        countsByBatch.set(group.batch_id, yards);
+      }
+
       return {
         items: batches.map((batch) => ({
           id: batch.id,
-          mode: batch.mode as StoredStampBatch["mode"],
+          mode: batch.mode as AppliedStampBatchSummary["mode"],
+          status: batch.status as AppliedStampBatchSummary["status"],
           appliedAt: batch.applied_at,
+          appliedBy: batch.applied_by,
+          countsByYard: countsByBatch.get(batch.id) ?? [],
         })),
         total,
       };

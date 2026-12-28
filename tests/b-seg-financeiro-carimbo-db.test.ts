@@ -116,10 +116,14 @@ if (!connectionString) {
 
     const yard = async () =>
       (await admin.yard.create({ data: { tenant_id: tenantId, branch_id: branchId, name: `P ${randomUUID().slice(0, 6)}`, address: "x" } })).id;
-    const user = async (scope: "org" | "yard" | "none", yardId?: string): Promise<Actor> => {
+    const user = async (
+      scope: "org" | "yard" | "none",
+      yardId?: string,
+      permissions: ReadonlyArray<(typeof PERMISSIONS)[number]> = PERMISSIONS,
+    ): Promise<Actor> => {
       const userId = (await admin.user.create({ data: { tenant_id: tenantId, name: "F", email: `${randomUUID()}@example.invalid` } })).id;
       await admin.userRoleAssignment.create({ data: { tenant_id: tenantId, user_id: userId, role_id: roleId } });
-      for (const key of PERMISSIONS) {
+      for (const key of permissions) {
         await admin.$executeRawUnsafe(
           `INSERT INTO user_permission_grants (tenant_id, user_id, permission_id, effect, starts_at, expires_at, reason, created_by, updated_by)
            VALUES ($1::uuid, $2::uuid, $3::uuid, 'allow', now() - interval '1 hour', now() + interval '1 day', 'carimbo', $2::uuid, $2::uuid)`,
@@ -516,6 +520,7 @@ if (!connectionString) {
 
     const paths = [
       ["GET", "/financial-yard-stamps/pending"],
+      ["GET", "/financial-yard-stamps/batches"],
       ["POST", "/financial-yard-stamps/batches"],
       ["GET", `/financial-yard-stamps/batches/${myBatch.batchId}`],
       ["POST", `/financial-yard-stamps/batches/${myBatch.batchId}/exclude`],
@@ -539,6 +544,17 @@ if (!connectionString) {
     assert.ok(Array.isArray(pending));
     ok(await call(orgActor, "POST", `/financial-yard-stamps/batches/${myBatch.batchId}/apply`, {}));
     assert.equal(await yardsOfTitle(titleId), yardId);
+
+    const history = "/financial-yard-stamps/batches";
+    for (const permission of ["financial_titles:update", "financial_entries:update"] as const) {
+      const singlePermission = await org.user("org", undefined, [permission]);
+      assert.deepEqual(reason(await call(singlePermission, "GET", history)), [403, "permission_required"]);
+    }
+    const listed = ok(await call(orgActor, "GET", history));
+    assert.equal(listed.total, 1);
+    assert.deepEqual(listed.items.map(({ id, appliedBy, status }: { id: string; appliedBy: string; status: string }) =>
+      ({ id, appliedBy, status })), [{ id: myBatch.batchId, appliedBy: orgActor.userId, status: "applied" }]);
+    assert.deepEqual(ok(await call(foreign, "GET", history)), { items: [], total: 0 });
     void entryId;
   });
 

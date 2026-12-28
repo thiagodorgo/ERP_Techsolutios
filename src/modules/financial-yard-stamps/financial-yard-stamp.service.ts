@@ -98,6 +98,16 @@ export class FinancialYardStampService {
   }
 
   // -------------------------------------------------------------------------
+  // GET /batches
+  // -------------------------------------------------------------------------
+  async listAppliedBatches(actor: StampActor, query: Record<string, unknown>) {
+    await this.assertOrganization(actor);
+    const offset = readBatchPageNumber(query.offset, 0, 0, 1_000_000);
+    const limit = readBatchPageNumber(query.limit, 50, 1, 100);
+    return this.repository.listAppliedBatches(actor.tenantId, { offset, limit });
+  }
+
+  // -------------------------------------------------------------------------
   // GET /batches/:batchId
   // -------------------------------------------------------------------------
   async getBatch(actor: StampActor, batchId: string): Promise<StoredStampBatch> {
@@ -456,6 +466,15 @@ function confirmedFormerAccount(body: Record<string, unknown>): boolean {
     && typeof body.justification === "string"
     && body.justification.trim().length >= 10
     && body.justification.trim().length <= 1000;
+}
+
+function readBatchPageNumber(value: unknown, fallback: number, min: number, max: number): number {
+  if (value === undefined) return fallback;
+  const number = typeof value === "string" && /^\d+$/.test(value) ? Number(value) : NaN;
+  if (!Number.isSafeInteger(number) || number < min || number > max) {
+    throw stampError(400, "invalid_batch_pagination", "Informe offset entre 0 e 1000000 e limit entre 1 e 100.");
+  }
+  return number;
 }
 
 function readUndoReason(raw: Record<string, unknown>): string {
