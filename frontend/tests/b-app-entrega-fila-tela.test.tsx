@@ -198,7 +198,8 @@ test("a pendência registrada aparece no detalhe da fila, sem inventar nome nem 
     assert.match(text(unnamed), /Registrada em[^]*?26\/12\/2026,? 23:45/);
     assert.doesNotMatch(text(unnamed), /Registrada por/);
     assert.ok(links(unnamed).some(([label]) => label === "Continuar o recebimento"));
-    assert.equal(elements(unnamed, (el) => el.localName === "button").length, 0, "nenhum botão novo");
+    // O único botão do detalhe é o da etiqueta do veículo (B-PATIO-ETIQUETA-QR); a pendência não cria nenhum.
+    assert.deepEqual(elements(unnamed, (el) => el.localName === "button").map((el) => text(el).trim()), ["Imprimir QR Code"], "nenhum botão novo");
     for (const [index, id] of [[2, "proc-4"], [3, "proc-5"]] as const) {
       assert.doesNotMatch(text(await open(index, id)), /Pendência|Registrada (por|em)/, id);
     }

@@ -32,7 +32,8 @@ const item = (id: string, plate: string, state = "OVERDUE", notificationStatus: 
 const rows = [item("a", "AAA1A11"), item("b", "BBB2B22", "OPEN", "ISSUED")];
 type Reply = (url: URL, count: number) => Response | Promise<Response>;
 const calls: URL[] = [];
-const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+// O prazo se conta pela hora do servidor, que vem no cabeçalho Date de toda resposta.
+const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", date: "Fri, 18 Dec 2026 12:00:00 GMT" } });
 const defaultReply: Reply = (url) => {
   const size = url.searchParams.get("page_size");
   if (size !== "1") return json(200, { items: rows, total: 2 });
