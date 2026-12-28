@@ -99,8 +99,9 @@ async function newAccount(api: Api): Promise<string> {
   return created.body.data.id as string;
 }
 
-async function newTitle(api: Api, direction: "receivable" | "payable", amount: number): Promise<{ id: string; document: string | null }> {
+async function newTitle(api: Api, direction: "receivable" | "payable", amount: number, accountId: string): Promise<{ id: string; document: string | null }> {
   const created = await api.http("POST", "/financial-titles", {
+    account_id: accountId,
     direction,
     party_type: direction === "receivable" ? "customer" : "supplier",
     party_name: "Parte B-SAN3-24",
@@ -189,7 +190,7 @@ test("A1 (v) com o mês corrente fechado, compensar dá 422 `period_closed` e o 
 test("A2 devolver um cheque vinculado e depositado, com motivo, pela função do front: `bounced` e o detalhe traz o motivo", async () => {
   await withApi(async (api) => {
     const accountId = await newAccount(api);
-    const title = await newTitle(api, "receivable", 300);
+    const title = await newTitle(api, "receivable", 300, accountId);
     const c = ctx(api.tokens.finance);
     const cheque = await front.registerCheque(c, registerBody(accountId, "received", 300, title.id));
     await front.depositCheque(c, cheque.id);
@@ -202,7 +203,7 @@ test("A2 devolver um cheque vinculado e depositado, com motivo, pela função do
 test("A3 a lista pelo adaptador real traz o `titleId` do cheque vinculado (e null no sem título)", async () => {
   await withApi(async (api) => {
     const accountId = await newAccount(api);
-    const title = await newTitle(api, "receivable", 410);
+    const title = await newTitle(api, "receivable", 410, accountId);
     const c = ctx(api.tokens.finance);
     const linked = await front.registerCheque(c, registerBody(accountId, "received", 410, title.id));
     const free = await front.registerCheque(c, registerBody(accountId, "received", 50));
@@ -224,7 +225,7 @@ const STATES: readonly State[] = ["registered", "deposited", "cleared", "bounced
 async function prepare(api: Api, state: State, linked: boolean): Promise<Cheque | null> {
   if (state === "cancelled" && linked) return null; // inalcançável: cancelar exige cheque sem título
   const accountId = await newAccount(api);
-  const title = linked ? await newTitle(api, "receivable", 100) : null;
+  const title = linked ? await newTitle(api, "receivable", 100, accountId) : null;
   const step = async (path: string, body?: unknown) => {
     const done = await api.http("POST", path, body);
     assert.ok(done.status < 300, `${path}: ${done.status} ${JSON.stringify(done.body)}`);
@@ -335,7 +336,7 @@ for (const direction of ["received", "issued"] as const) {
     test(`A6a R-CAIXA contra o servidor: ${direction}, ${linked ? "com título" : "sem título"} — compensar e devolver depois de compensar`, async () => {
       await withApi(async (api) => {
         const accountId = await newAccount(api);
-        const title = linked ? await newTitle(api, direction === "received" ? "receivable" : "payable", 175.25) : null;
+        const title = linked ? await newTitle(api, direction === "received" ? "receivable" : "payable", 175.25, accountId) : null;
         const c = ctx(api.tokens.finance);
         const cheque = await front.registerCheque(c, registerBody(accountId, direction, 175.25, title?.id));
         const deposited = await front.depositCheque(c, cheque.id);

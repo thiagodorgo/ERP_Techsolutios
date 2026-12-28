@@ -5,6 +5,7 @@ import type { AddressInfo } from "node:net";
 import test from "node:test";
 
 import type { Tenant, User } from "../src/modules/core-saas/types/core-saas.types.js";
+import { seedMemoryTitleAccount } from "./financial-title-account-fixture.js";
 
 // Cadastros 2412: a rota de prestador agora exige documento + contato + ≥1 vínculo para QUALQUER autor.
 async function createSupplier(baseUrl: string, headers: Record<string, string>, tenantId: string, body: Record<string, unknown>) {
@@ -35,7 +36,7 @@ test("POST /financial-titles com party (cliente) → 201 título + party vincula
     const res = await requestJson(baseUrl, "/api/v1/financial-titles", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.adminA, "tenant_admin"),
-      body: { direction: "receivable", party_type: "customer", amount: 1500.5, due_date: "2026-08-10", issue_date: "2026-07-10", party: { name: "Cliente Novo", document: "52998224725", phone: "11999990000" } },
+      body: { account_id: await seedMemoryTitleAccount(seed.tenantA.id), direction: "receivable", party_type: "customer", amount: 1500.5, due_date: "2026-08-10", issue_date: "2026-07-10", party: { name: "Cliente Novo", document: "52998224725", phone: "11999990000" } },
     });
     assert.equal(res.status, 201);
     assert.equal(res.body.data.partyType, "customer");
@@ -54,7 +55,7 @@ test("[permissão] POST com party como finance (sem customers:create) → 403 pe
     const res = await requestJson(baseUrl, "/api/v1/financial-titles", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.financeA, "finance"),
-      body: { direction: "receivable", party_type: "customer", amount: 100, due_date: "2026-08-10", issue_date: "2026-07-10", party: { name: "Sem Permissão" } },
+      body: { account_id: await seedMemoryTitleAccount(seed.tenantA.id), direction: "receivable", party_type: "customer", amount: 100, due_date: "2026-08-10", issue_date: "2026-07-10", party: { name: "Sem Permissão" } },
     });
     assert.equal(res.status, 403);
     assert.equal(res.body.error.reason, "permission_required");
@@ -84,6 +85,7 @@ test("A02-PATCH-vincula-pessoa-sem-criar-outro-titulo: cliente e fornecedor fica
         method: "POST",
         headers,
         body: {
+          account_id: await seedMemoryTitleAccount(seed.tenantA.id),
           direction: scenario.direction,
           party_type: scenario.partyType,
           party_name: "Pessoa Original",
@@ -126,6 +128,7 @@ test("A02-PATCH-party-invalido e conflito falham fechados sem alterar o título"
       method: "POST",
       headers,
       body: {
+        account_id: await seedMemoryTitleAccount(seed.tenantA.id),
         direction: "receivable",
         party_type: "customer",
         party_name: "Pessoa Original",
@@ -169,7 +172,7 @@ test("A02-PATCH-rollback-pessoa-e-titulo: amount_below_paid não deixa cliente �
     const created = await requestJson(baseUrl, "/api/v1/financial-titles", {
       method: "POST",
       headers,
-      body: { direction: "receivable", party_type: "customer", party_name: "Original", amount: 100, due_date: "2026-08-10" },
+      body: { account_id: await seedMemoryTitleAccount(seed.tenantA.id), direction: "receivable", party_type: "customer", party_name: "Original", amount: 100, due_date: "2026-08-10" },
     });
     const titleId = created.body.data.id as string;
     const paid = await requestJson(baseUrl, `/api/v1/financial-titles/${titleId}/pay`, {
@@ -211,7 +214,7 @@ test("A02-PATCH referência explícita é tenant-scoped e usa o snapshot da pess
     const created = await requestJson(baseUrl, "/api/v1/financial-titles", {
       method: "POST",
       headers: headersA,
-      body: { direction: "receivable", party_type: "customer", party_name: "Original", amount: 100, due_date: "2026-08-10" },
+      body: { account_id: await seedMemoryTitleAccount(seed.tenantA.id), direction: "receivable", party_type: "customer", party_name: "Original", amount: 100, due_date: "2026-08-10" },
     });
     const titleId = created.body.data.id as string;
 
@@ -240,7 +243,7 @@ test("A02-PATCH cadastro rápido exige read+create do módulo alvo", async () =>
     const created = await requestJson(baseUrl, "/api/v1/financial-titles", {
       method: "POST",
       headers: adminHeaders,
-      body: { direction: "receivable", party_type: "customer", party_name: "Original", amount: 100, due_date: "2026-08-10" },
+      body: { account_id: await seedMemoryTitleAccount(seed.tenantA.id), direction: "receivable", party_type: "customer", party_name: "Original", amount: 100, due_date: "2026-08-10" },
     });
     const rejected = await requestJson(baseUrl, `/api/v1/financial-titles/${created.body.data.id}`, {
       method: "PATCH",
@@ -260,7 +263,7 @@ test("T-14 · fornecedor ambíguo (documento casa >1) → 409 ambiguous_party, n
     const res = await requestJson(baseUrl, "/api/v1/financial-titles", {
       method: "POST",
       headers,
-      body: { direction: "payable", party_type: "supplier", amount: 100, due_date: "2026-08-10", issue_date: "2026-07-10", party: { name: "Fornecedor X", document: "55566677788" } },
+      body: { account_id: await seedMemoryTitleAccount(seed.tenantA.id), direction: "payable", party_type: "supplier", amount: 100, due_date: "2026-08-10", issue_date: "2026-07-10", party: { name: "Fornecedor X", document: "55566677788" } },
     });
     assert.equal(res.status, 409);
     assert.equal(res.body.error.reason, "ambiguous_party");
@@ -273,7 +276,12 @@ test("T-12 · GET /financial-titles?account_id= filtra só os títulos da conta"
     const conta = await requestJson(baseUrl, "/api/v1/financial-accounts", { method: "POST", headers, body: { name: "Caixa A", kind: "cash" } });
     const accountId = conta.body.data.id;
     await requestJson(baseUrl, "/api/v1/financial-titles", { method: "POST", headers, body: { direction: "receivable", party_type: "customer", party_name: "T1", amount: 100, due_date: "2026-08-10", issue_date: "2026-07-10", account_id: accountId } });
-    await requestJson(baseUrl, "/api/v1/financial-titles", { method: "POST", headers, body: { direction: "receivable", party_type: "customer", party_name: "T2", amount: 200, due_date: "2026-08-10", issue_date: "2026-07-10" } });
+    const { getMemoryFinancialTitleRepositoryForTests } = await import("../src/modules/financial-titles/index.js");
+    await getMemoryFinancialTitleRepositoryForTests().create({
+      tenantId: seed.tenantA.id,
+      direction: "receivable", partyType: "customer", partyName: "T2", amount: 200, currency: "BRL",
+      issueDate: new Date("2026-07-10T12:00:00Z"), dueDate: new Date("2026-08-10T12:00:00Z"), status: "open", competencia: "2026-07",
+    }); // título legado sem conta
 
     const filtered = await requestJson(baseUrl, `/api/v1/financial-titles?account_id=${accountId}`, { headers });
     assert.equal(filtered.status, 200);
@@ -317,7 +325,7 @@ async function createPlainTitle(baseUrl: string, headers: Record<string, string>
   const created = await requestJson(baseUrl, "/api/v1/financial-titles", {
     method: "POST",
     headers,
-    body: { direction, party_type: partyType, party_name: "Pessoa Original", amount: 100, due_date: "2026-08-10", issue_date: "2026-07-10" },
+    body: { account_id: await seedMemoryTitleAccount(headers["x-tenant-id"]!), direction, party_type: partyType, party_name: "Pessoa Original", amount: 100, due_date: "2026-08-10", issue_date: "2026-07-10" },
   });
   assert.equal(created.status, 201);
   return created.body.data.id as string;
@@ -334,7 +342,7 @@ test("A-SEG-01 · POST cliente: payload recusado pelo cadastro direto também é
       const shortcut = await requestJson(baseUrl, "/api/v1/financial-titles", {
         method: "POST",
         headers,
-        body: quickTitleBody("receivable", "customer", scenario.party),
+        body: { account_id: await seedMemoryTitleAccount(seed.tenantA.id), ...quickTitleBody("receivable", "customer", scenario.party) },
       });
       assert.equal(shortcut.status, 400, `atalho aceitou ${scenario.label}`);
       assert.equal(shortcut.body.error.reason, scenario.reason);
@@ -383,7 +391,7 @@ test("A-SEG-01 · POST fornecedor: email inválido → 400 invalid_email, sem fo
     const shortcut = await requestJson(baseUrl, "/api/v1/financial-titles", {
       method: "POST",
       headers,
-      body: quickTitleBody("payable", "supplier", party),
+      body: { account_id: await seedMemoryTitleAccount(seed.tenantA.id), ...quickTitleBody("payable", "supplier", party) },
     });
     assert.equal(shortcut.status, 400);
     assert.equal(shortcut.body.error.reason, "invalid_email");
@@ -422,7 +430,7 @@ test("A-SEG-01 · normalização de email igual à do módulo alvo: fornecedor b
     const supplier = await requestJson(baseUrl, "/api/v1/financial-titles", {
       method: "POST",
       headers,
-      body: quickTitleBody("payable", "supplier", await completeSupplierParty(seed.tenantA.id, { name: "Fornecedor Email", document: "22333444000155", email: "FORNECEDOR@EXAMPLE.COM" })),
+      body: { account_id: await seedMemoryTitleAccount(seed.tenantA.id), ...quickTitleBody("payable", "supplier", await completeSupplierParty(seed.tenantA.id, { name: "Fornecedor Email", document: "22333444000155", email: "FORNECEDOR@EXAMPLE.COM" })) },
     });
     assert.equal(supplier.status, 201);
     const storedSupplier = await requestJson(baseUrl, `/api/v1/suppliers/${supplier.body.party.id}`, { headers });
@@ -432,7 +440,7 @@ test("A-SEG-01 · normalização de email igual à do módulo alvo: fornecedor b
     const customer = await requestJson(baseUrl, "/api/v1/financial-titles", {
       method: "POST",
       headers,
-      body: quickTitleBody("receivable", "customer", { name: "Cliente Email", document: "52998224725", email: "CLIENTE@EXAMPLE.COM" }),
+      body: { account_id: await seedMemoryTitleAccount(seed.tenantA.id), ...quickTitleBody("receivable", "customer", { name: "Cliente Email", document: "52998224725", email: "CLIENTE@EXAMPLE.COM" }) },
     });
     assert.equal(customer.status, 201);
     const storedCustomer = await requestJson(baseUrl, `/api/v1/customers/${customer.body.party.id}`, { headers });
@@ -448,7 +456,7 @@ test("A-SEG-01 · limites do módulo alvo valem no atalho (CEP cliente 20, phone
     const customer = await requestJson(baseUrl, "/api/v1/financial-titles", {
       method: "POST",
       headers,
-      body: quickTitleBody("receivable", "customer", { name: "Cliente CEP", document: "52998224725", phone: "11999990000", zip_code: longZip }),
+      body: { account_id: await seedMemoryTitleAccount(seed.tenantA.id), ...quickTitleBody("receivable", "customer", { name: "Cliente CEP", document: "52998224725", phone: "11999990000", zip_code: longZip }) },
     });
     assert.equal(customer.status, 201);
     const storedCustomer = await requestJson(baseUrl, `/api/v1/customers/${customer.body.party.id}`, { headers });
@@ -457,7 +465,7 @@ test("A-SEG-01 · limites do módulo alvo valem no atalho (CEP cliente 20, phone
     const alias = await requestJson(baseUrl, "/api/v1/financial-titles", {
       method: "POST",
       headers,
-      body: quickTitleBody("receivable", "customer", { name: "Cliente CEP Alias", document: "11144477735", phone: "11999990000", zipCode: longZip }),
+      body: { account_id: await seedMemoryTitleAccount(seed.tenantA.id), ...quickTitleBody("receivable", "customer", { name: "Cliente CEP Alias", document: "11144477735", phone: "11999990000", zipCode: longZip }) },
     });
     assert.equal(alias.status, 201);
     const storedAlias = await requestJson(baseUrl, `/api/v1/customers/${alias.body.party.id}`, { headers });
@@ -467,7 +475,7 @@ test("A-SEG-01 · limites do módulo alvo valem no atalho (CEP cliente 20, phone
     const supplier = await requestJson(baseUrl, "/api/v1/financial-titles", {
       method: "POST",
       headers,
-      body: quickTitleBody("payable", "supplier", await completeSupplierParty(seed.tenantA.id, { name: "Fornecedor Longo", document: "ABC-1234567890", phone: longPhone })),
+      body: { account_id: await seedMemoryTitleAccount(seed.tenantA.id), ...quickTitleBody("payable", "supplier", await completeSupplierParty(seed.tenantA.id, { name: "Fornecedor Longo", document: "ABC-1234567890", phone: longPhone })) },
     });
     assert.equal(supplier.status, 201);
     const storedSupplier = await requestJson(baseUrl, `/api/v1/suppliers/${supplier.body.party.id}`, { headers });
@@ -489,7 +497,7 @@ test("A-SEG-01 · documento já cadastrado NÃO dispensa a validação do payloa
     const rejected = await requestJson(baseUrl, "/api/v1/financial-titles", {
       method: "POST",
       headers,
-      body: quickTitleBody("receivable", "customer", { name: "Cliente Existente", document: "52998224725", email: "nao-e-email" }),
+      body: { account_id: await seedMemoryTitleAccount(seed.tenantA.id), ...quickTitleBody("receivable", "customer", { name: "Cliente Existente", document: "52998224725", email: "nao-e-email" }) },
     });
     assert.equal(rejected.status, 400);
     assert.equal(rejected.body.error.reason, "invalid_email");
@@ -513,7 +521,7 @@ test("A-SEG-02 · reuso por documento do CLIENTE não atravessa a organização 
     const inA = await requestJson(baseUrl, "/api/v1/financial-titles", {
       method: "POST",
       headers: headersA,
-      body: quickTitleBody("receivable", "customer", { name: "Cliente A", document, phone: "11999990000" }),
+      body: { account_id: await seedMemoryTitleAccount(seed.tenantA.id), ...quickTitleBody("receivable", "customer", { name: "Cliente A", document, phone: "11999990000" }) },
     });
     assert.equal(inA.status, 201);
     assert.equal(inA.body.party.created, true);
@@ -521,7 +529,7 @@ test("A-SEG-02 · reuso por documento do CLIENTE não atravessa a organização 
     const inB = await requestJson(baseUrl, "/api/v1/financial-titles", {
       method: "POST",
       headers: headersB,
-      body: quickTitleBody("receivable", "customer", { name: "Cliente B", document, phone: "11999990000" }),
+      body: { account_id: await seedMemoryTitleAccount(seed.tenantB.id), ...quickTitleBody("receivable", "customer", { name: "Cliente B", document, phone: "11999990000" }) },
     });
     assert.equal(inB.status, 201);
     assert.equal(inB.body.party.created, true, "B criou o próprio cadastro, não reusou o de A");
@@ -532,7 +540,7 @@ test("A-SEG-02 · reuso por documento do CLIENTE não atravessa a organização 
     const againInB = await requestJson(baseUrl, "/api/v1/financial-titles", {
       method: "POST",
       headers: headersB,
-      body: quickTitleBody("receivable", "customer", { name: "Cliente B", document, phone: "11999990000" }),
+      body: { account_id: await seedMemoryTitleAccount(seed.tenantB.id), ...quickTitleBody("receivable", "customer", { name: "Cliente B", document, phone: "11999990000" }) },
     });
     assert.equal(againInB.status, 201);
     assert.equal(againInB.body.party.created, false);
@@ -571,7 +579,7 @@ test("A-SEG-02 · fornecedor: duplicata de OUTRA organização não vira ambiguo
     const inB = await requestJson(baseUrl, "/api/v1/financial-titles", {
       method: "POST",
       headers: headersB,
-      body: quickTitleBody("payable", "supplier", await completeSupplierParty(seed.tenantB.id, { name: "Fornecedor B1", document })),
+      body: { account_id: await seedMemoryTitleAccount(seed.tenantB.id), ...quickTitleBody("payable", "supplier", await completeSupplierParty(seed.tenantB.id, { name: "Fornecedor B1", document })) },
     });
     assert.equal(inB.status, 201, "as duplicatas de A não podem tornar o documento ambíguo em B");
     assert.equal(inB.body.party.created, true);
@@ -579,7 +587,7 @@ test("A-SEG-02 · fornecedor: duplicata de OUTRA organização não vira ambiguo
     const againInB = await requestJson(baseUrl, "/api/v1/financial-titles", {
       method: "POST",
       headers: headersB,
-      body: quickTitleBody("payable", "supplier", await completeSupplierParty(seed.tenantB.id, { name: "Fornecedor B1", document })),
+      body: { account_id: await seedMemoryTitleAccount(seed.tenantB.id), ...quickTitleBody("payable", "supplier", await completeSupplierParty(seed.tenantB.id, { name: "Fornecedor B1", document })) },
     });
     assert.equal(againInB.status, 201);
     assert.equal(againInB.body.party.created, false);
@@ -591,7 +599,7 @@ test("A-SEG-02 · fornecedor: duplicata de OUTRA organização não vira ambiguo
     const ambiguousInB = await requestJson(baseUrl, "/api/v1/financial-titles", {
       method: "POST",
       headers: headersB,
-      body: quickTitleBody("payable", "supplier", { name: "Fornecedor B3", document }),
+      body: { account_id: await seedMemoryTitleAccount(seed.tenantB.id), ...quickTitleBody("payable", "supplier", { name: "Fornecedor B3", document }) },
     });
     assert.equal(ambiguousInB.status, 409);
     assert.equal(ambiguousInB.body.error.reason, "ambiguous_party");

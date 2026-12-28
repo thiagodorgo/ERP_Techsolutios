@@ -252,6 +252,7 @@ export function validarFixture(f) {
     exige(["receivable", "payable"].includes(t?.direcao) && texto(t?.tipo_parte) && texto(t?.parte), `titulos[${i}]`);
     dinheiro(t?.valor, `titulos[${i}].valor`);
     exige(inteiro(t?.vencimento_relativo_dias), `titulos[${i}].vencimento_relativo_dias`);
+    exige(contas.has(contaPrevistaDoTitulo(t, lista(f.contas))), `titulos[${i}].conta_prevista`);
     if (t?.baixa) {
       exige(contas.has(t.baixa.conta) && texto(t.baixa.meio), `titulos[${i}].baixa`);
       dinheiro(t.baixa.valor, `titulos[${i}].baixa.valor`);
@@ -972,6 +973,10 @@ async function et6(ctx) {
   return contagem;
 }
 
+function contaPrevistaDoTitulo(titulo, contas) {
+  return titulo?.conta_prevista ?? titulo?.baixa?.conta ?? (contas.length === 1 ? contas[0].nome : undefined);
+}
+
 async function et7(ctx) {
   const contagem = contar("ET7");
   const f = ctx.fixture;
@@ -998,6 +1003,7 @@ async function et7(ctx) {
       currency: "BRL",
       due_date: dataDeNegocio(t.vencimento_relativo_dias),
       document: t.documento,
+      account_id: ctx.ids.contas[contaPrevistaDoTitulo(t, lista(f.contas))],
     };
     if (t.descricao) corpo.description = t.descricao;
     const { item } = await garantir(

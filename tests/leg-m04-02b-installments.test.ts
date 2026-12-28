@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import test from "node:test";
 
 import type { Permission } from "../src/modules/core-saas/permissions/catalog.js";
+import { seedMemoryTitleAccount } from "./financial-title-account-fixture.js";
 
 // B-LEG-M04-02b (§6.2, suíte de MEMÓRIA) — a regra do centavo (§3.3) por tabela fixa (T-B2), a
 // precisão do dinheiro sem arredondar calado (T-B4), os vencimentos de calendário sempre a partir da
@@ -321,6 +322,7 @@ test("T-B12: origem tem de ser categoria ATIVA, VISÍVEL e kind=ORIGEM; forma te
 
     // Aceitos: ORIGEM ativa e visível (do tenant ou GLOBAL) + forma ativa da organização.
     const accepted = await service.create(actor, {
+      account_id: await seedMemoryTitleAccount(actor.tenantId),
       ...base,
       origin_category_id: origin.id,
       document_type_id: form.id,
@@ -334,7 +336,7 @@ test("T-B12: origem tem de ser categoria ATIVA, VISÍVEL e kind=ORIGEM; forma te
     assert.equal(accepted.sourceType, undefined);
     assert.equal(accepted.sourceId, undefined);
 
-    const global = await service.create(actor, { ...base, origin_category_id: globalOrigin.id });
+    const global = await service.create(actor, { account_id: await seedMemoryTitleAccount(actor.tenantId), ...base, origin_category_id: globalOrigin.id });
     assert.equal(global.originCategoryId, globalOrigin.id, "categoria global ORIGEM é aceita");
 
     // PATCH segue a semântica atual: ausente = não muda; referência inválida = 400 e nada muda.

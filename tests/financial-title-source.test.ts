@@ -22,6 +22,7 @@ import type {
 import type { InMemoryCoreSaasStore } from "../src/modules/core-saas/store/core-saas.store.js";
 import type { Tenant, User } from "../src/modules/core-saas/types/core-saas.types.js";
 import { grantFleetScreensForRouteTests } from "./helpers/fleet-screen-test-grants.js";
+import { seedMemoryTitleAccount } from "./financial-title-account-fixture.js";
 
 grantFleetScreensForRouteTests();
 
@@ -197,6 +198,7 @@ test("ZERO regressão: o create público NÃO popula source (fica fora do índic
   const ctx = actor();
   // Título avulso (POST /financial-titles): source_type/source_id ficam undefined.
   const avulso = await svc.create(ctx, {
+    account_id: await seedMemoryTitleAccount(ctx.tenantId),
     direction: "payable",
     party_type: "supplier",
     party_name: "Fornecedor Beta",
@@ -208,6 +210,7 @@ test("ZERO regressão: o create público NÃO popula source (fica fora do índic
   assert.equal(avulso.sourceId, undefined);
   // E dois avulsos coexistem (não participam da idempotência por origem).
   const avulso2 = await svc.create(ctx, {
+    account_id: await seedMemoryTitleAccount(ctx.tenantId),
     direction: "payable",
     party_type: "supplier",
     party_name: "Fornecedor Beta",

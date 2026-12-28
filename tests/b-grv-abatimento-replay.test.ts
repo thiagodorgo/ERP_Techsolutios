@@ -55,6 +55,7 @@ async function setup(amount = 100) {
   const entries = createMemoryFinancialEntryService();
   const account = await accounts.create(ctx, { name: `Caixa ${randomUUID()}` });
   const title = await titles.create(ctx, {
+    account_id: account.id,
     direction: "receivable",
     party_type: "customer",
     party_name: "Cliente replay abatido",

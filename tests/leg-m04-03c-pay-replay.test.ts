@@ -102,7 +102,7 @@ test("T9: serviço em memória devolve replay completo (same actor/action) e con
   const ctx = actor();
   const other = actor(ctx.tenantId);
   const account = await activeAccount(accounts, ctx);
-  const title = await titles.create(ctx, receivableBody({ amount: 10000 }));
+  const title = await titles.create(ctx, receivableBody({ account_id: account.id, amount: 10000 }));
   const cid = randomUUID();
 
   const first = await entries.payTitle(ctx, title.id, { amount: 3000, account_id: account.id, payment_method: "pix", client_action_id: cid });
@@ -154,7 +154,7 @@ test("T9: lançamento antigo sem created_by é conflito opaco, não replay", asy
   const { entries, accounts, titles } = setup();
   const ctx = actor();
   const account = await activeAccount(accounts, ctx);
-  const title = await titles.create(ctx, receivableBody({ amount: 10000 }));
+  const title = await titles.create(ctx, receivableBody({ account_id: account.id, amount: 10000 }));
   const cid = randomUUID();
   const legacyRepo = getMemoryFinancialEntryRepositoryForTests();
   await legacyRepo.create({
@@ -186,7 +186,7 @@ test("T9: depois do estorno o replay continua duplicate_payment com reversed=tru
   const { entries, accounts, titles } = setup();
   const ctx = actor();
   const account = await activeAccount(accounts, ctx);
-  const title = await titles.create(ctx, receivableBody({ amount: 10000 }));
+  const title = await titles.create(ctx, receivableBody({ account_id: account.id, amount: 10000 }));
   const cid = randomUUID();
   const first = await entries.payTitle(ctx, title.id, { amount: 5000, account_id: account.id, payment_method: "pix", client_action_id: cid });
   await entries.reverse(ctx, first.id);
