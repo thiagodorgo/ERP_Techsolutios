@@ -182,9 +182,9 @@ class _HomeContentState extends ConsumerState<_HomeContent> {
       if (woRepository != null) woRepository.load(),
     ]);
 
-    final canCreatePc = resolver.has(
+    final podeLerDespesas = resolver.hasAny(
       session.permissions,
-      'expense_report:create',
+      const ['expense_report:read', 'expense_report:read_own'],
     );
     final podeAtender = resolver.has(session.permissions, 'work_orders:status');
     final modoDev = widget.modoDev;
@@ -371,7 +371,7 @@ class _HomeContentState extends ConsumerState<_HomeContent> {
                           ),
                         ],
                       ),
-                      if (canCreatePc || modoDev) ...[
+                      if (podeLerDespesas || modoDev) ...[
                         const PsSectionTitle(
                           'Atalhos',
                           padding: EdgeInsets.only(
@@ -383,7 +383,7 @@ class _HomeContentState extends ConsumerState<_HomeContent> {
                         ),
                         Row(
                           children: [
-                            if (canCreatePc) ...[
+                            if (podeLerDespesas) ...[
                               Expanded(
                                 child: _HomeShortcut(
                                   key: const Key('home-despesas'),

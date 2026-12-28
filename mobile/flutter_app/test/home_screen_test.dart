@@ -13,10 +13,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 void main() {
-  testWidgets('home shows enabled expense module with permission', (
+  testWidgets('home shows enabled expense module with own read permission', (
     tester,
   ) async {
-    await tester.pumpWidget(_homeWithPermissions({'expense_report:create'}));
+    await tester.pumpWidget(_homeWithPermissions({'expense_report:read_own'}));
     await tester.pumpAndSettle();
 
     await _scrollDown(tester);
@@ -35,8 +35,8 @@ void main() {
     expect(find.text('Despesas'), findsOneWidget);
   });
 
-  testWidgets('home hides expense module without permission', (tester) async {
-    await tester.pumpWidget(_homeWithPermissions({'expense_report:read'}));
+  testWidgets('home hides expense module with create alone', (tester) async {
+    await tester.pumpWidget(_homeWithPermissions({'expense_report:create'}));
     await tester.pumpAndSettle();
 
     await _scrollDown(tester);

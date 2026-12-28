@@ -115,6 +115,7 @@ bool _dentroDeInk(Element e) {
 Future<List<_Toque>> _percorrer(
   WidgetTester t,
   Widget Function() tela, {
+  bool? mostraDespesas,
   List<WorkOrder> ordens = const [],
 }) async {
   t.view.physicalSize = const Size(800, 4000);
@@ -161,6 +162,12 @@ Future<List<_Toque>> _percorrer(
     );
     await t.pumpAndSettle();
     final atalhos = _atalhos();
+    if (i == 0 && mostraDespesas != null) {
+      expect(
+        find.byKey(const Key('home-despesas')),
+        mostraDespesas ? findsOneWidget : findsNothing,
+      );
+    }
     total = atalhos.length;
     if (i >= total) break;
     final alvo = find.byElementPredicate((e) => e == atalhos[i]);
@@ -237,6 +244,43 @@ void main() {
         _existemEmProducao(destinos);
       });
     }
+  }
+
+  for (final leitura in [
+    'expense_report:create',
+    'expense_report:read',
+    'expense_report:read_own',
+    'work_orders:status',
+    'work_orders:read',
+  ]) {
+    testWidgets('CA-1-1 atalhos com apenas $leitura', (t) async {
+      final leDespesas =
+          leitura == 'expense_report:read' || leitura == 'expense_report:read_own';
+      final toques = await _percorrer(
+        t,
+        () => HomeScreen(session: _session({leitura}), modoDev: false),
+        mostraDespesas: leDespesas,
+        ordens: ordens['guincheiro']!,
+      );
+      final destinos = toques.map((q) => q.destino);
+      final leOs = leitura == 'work_orders:read';
+      expect(
+        destinos.where((d) => d.startsWith('/work-orders')),
+        leOs
+            ? containsAll([
+                '/work-orders',
+                '/work-orders?grupo=hoje',
+                '/work-orders?grupo=em-campo',
+                '/work-orders/1',
+                '/work-orders/2',
+              ])
+            : isEmpty,
+      );
+      expect(destinos.contains('/expenses'), leDespesas);
+      expect(destinos, contains('/profile'));
+      expect(destinos, contains(leOs ? '/work-orders?grupo=a-enviar' : '/sync'));
+      expect(destinos, isNot(contains('/diagnostics')));
+    });
   }
 
   testWidgets('sem leitura de OS, nem as OS locais geram atalhos', (t) async {
