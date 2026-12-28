@@ -97,7 +97,7 @@ export const nationalNfseIssueEnvelope: NationalNfseIssueEnvelope = {
       const compressed = Buffer.from(nfseXmlGZipB64, "base64");
       if (compressed.toString("base64") !== nfseXmlGZipB64) return reconcile;
       const bytes = gunzipSync(compressed, { maxOutputLength: NATIONAL_MAX_REQUEST_BODY_BYTES });
-      const { xml, fiscal } = readNationalFiscalXml(bytes, { accessKey: chaveAcesso, dpsId: idDps, environment });
+      const { xml, fiscal } = readNationalFiscalXml(bytes, { accessKey: chaveAcesso, dpsId: idDps, environment, dpsXml: dps.xml });
       return { kind: "confirmed", dpsId: idDps, accessKey: fiscal.accessKey, number: fiscal.number, xml };
     } catch {
       return reconcile;

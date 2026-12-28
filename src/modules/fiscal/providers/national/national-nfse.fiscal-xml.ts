@@ -23,6 +23,7 @@ type NationalIssueIdentity = {
   readonly accessKey: string;
   readonly dpsId: string;
   readonly environment: NationalDpsEnvironment;
+  readonly dpsXml: string;
 };
 
 type DanfseAddress = {
@@ -67,6 +68,7 @@ type XmlElement = {
   name: string;
   namespace: string;
   attributes: Map<string, string>;
+  namespaces: ReadonlyMap<string, string>;
   children: XmlElement[];
   text: string;
 };
@@ -153,7 +155,7 @@ function readXmlRoot(xml: string): XmlElement {
     const namespace = namespaces.get(localName ? prefix : "");
     if (localName && !namespace) return invalidXml();
     const element: XmlElement = {
-      name: localName ?? prefix, namespace: namespace ?? "", attributes, children: [], text: "",
+      name: localName ?? prefix, namespace: namespace ?? "", attributes, namespaces, children: [], text: "",
     };
     if (parent) parent.element.children.push(element);
     else if (root) return invalidXml();
@@ -186,12 +188,16 @@ function readDpsEnvironment(dps: XmlElement): NationalDpsEnvironment {
   return environment === "1" || environment === "2" ? environment : invalidXml();
 }
 
-/** Lê a identidade fiscal do pedido sem reconstruir a DPS assinada. */
-export function readNationalDpsXmlIdentity(xml: string): { id: string; environment: NationalDpsEnvironment } {
+function readNationalDpsXmlRoot(xml: string): XmlElement {
   assertSupportedContractDocument(xml);
   const root = readXmlRoot(xml);
   if (root.name !== "DPS" || root.namespace !== NFS_E_NATIONAL_V102_NAMESPACE) return invalidXml();
-  const dps = requiredChild(root, "infDPS");
+  return root;
+}
+
+/** Lê a identidade fiscal do pedido sem reconstruir a DPS assinada. */
+export function readNationalDpsXmlIdentity(xml: string): { id: string; environment: NationalDpsEnvironment } {
+  const dps = requiredChild(readNationalDpsXmlRoot(xml), "infDPS");
   const id = dps.attributes.get("Id");
   if (!id) return invalidXml();
   return { id, environment: readDpsEnvironment(dps) };
@@ -323,6 +329,52 @@ function assertExpectedIssuer(issuer: XmlElement, dps: XmlElement, originalIssue
   }
 }
 
+// O XSD v1.02 (TCDPS) prevê infDPS integral e apenas uma assinatura opcional após ela.
+function unsignedDps(root: XmlElement): XmlElement {
+  const info = requiredChild(root, "infDPS");
+  const [first, signature] = root.children;
+  if (first !== info || root.children.length > 2 ||
+      (signature && (signature.name !== "Signature" || signature.namespace !== XML_SIGNATURE_NAMESPACE))) {
+    return invalidXml();
+  }
+  return { ...root, children: [info] };
+}
+
+function expandedAttributes(element: XmlElement): Map<string, string> {
+  const expanded = new Map<string, string>();
+  for (const [qualifiedName, value] of element.attributes) {
+    if (qualifiedName === "xmlns" || qualifiedName.startsWith("xmlns:")) continue;
+    const parts = qualifiedName.split(":");
+    const name = parts.at(-1);
+    const namespace = parts.length === 1 ? "" : parts[0] === "xml" ?
+      "http://www.w3.org/XML/1998/namespace" : element.namespaces.get(parts[0]);
+    if (!name || parts.length > 2 || namespace === undefined || (parts.length === 2 && !namespace)) {
+      return invalidXml();
+    }
+    const key = JSON.stringify([namespace, name]);
+    if (expanded.has(key)) return invalidXml();
+    expanded.set(key, value);
+  }
+  return expanded;
+}
+
+function sameDpsContent(sent: XmlElement, returned: XmlElement): boolean {
+  if (sent.name !== returned.name || sent.namespace !== returned.namespace ||
+      sent.children.length !== returned.children.length) return false;
+
+  const sentAttributes = expandedAttributes(sent);
+  const returnedAttributes = expandedAttributes(returned);
+  if (sentAttributes.size !== returnedAttributes.size) return false;
+  for (const [name, value] of sentAttributes) {
+    if (returnedAttributes.get(name) !== value) return false;
+  }
+
+  if (!sent.children.length) return sent.text === returned.text;
+  // Em elementos com filhos, apenas a indentação XML pode variar. Folhas conservam o texto integral.
+  if (/[^ \t\r\n]/.test(sent.text) || /[^ \t\r\n]/.test(returned.text)) return false;
+  return sent.children.every((node, index) => sameDpsContent(node, returned.children[index]));
+}
+
 /** Lê os bytes fiscais v1.02 para a consulta e a projeção do DANFSe. */
 export function readNationalFiscalXml(
   xmlBytes: Uint8Array,
@@ -352,6 +404,13 @@ export function readNationalFiscalXml(
       if ("dpsId" in expectedIdentity) {
         if (dps.attributes.get("Id") !== expectedIdentity.dpsId ||
             readDpsEnvironment(dps) !== expectedIdentity.environment) return invalidXml();
+        const sent = unsignedDps(readNationalDpsXmlRoot(expectedIdentity.dpsXml));
+        if (!sameDpsContent(sent, unsignedDps(dpsEnvelope))) return invalidXml();
+        requiredText(dps, "serie");
+        requiredText(dps, "nDPS");
+        requiredText(dps, "cLocEmi");
+        readIdentification(requiredChild(dps, "prest"), ["CNPJ", "CPF", "NIF", "cNaoNIF"]);
+        requiredChild(dps, "toma");
       } else {
         assertExpectedIssuer(issuer, dps, expectedIdentity.originalIssuer);
       }

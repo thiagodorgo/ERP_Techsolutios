@@ -25,8 +25,12 @@ const dps = {
   dpsId: id,
   xml: `<DPS xmlns="${ns}" versao="1.02"><infDPS Id="${id}">
     <tpAmb>1</tpAmb>
-    <dhEmi>2026-12-28T07:00:00-03:00</dhEmi><dCompet>2026-12-28</dCompet>
-    <prest><CNPJ>00000000000001</CNPJ></prest>
+    <dhEmi>2026-12-28T07:00:00-03:00</dhEmi><verAplic>fixture</verAplic>
+    <serie>1</serie><nDPS>123</nDPS><dCompet>2026-12-28</dCompet>
+    <tpEmit>1</tpEmit><finNFSe>1</finNFSe><cLocEmi>3550308</cLocEmi>
+    <prest><CNPJ>00000000000001</CNPJ>
+    <regTrib><opSimpNac>1</opSimpNac><regEspTrib>0</regEspTrib></regTrib></prest>
+    <toma><CNPJ>00000000000002</CNPJ><xNome>Tomador sintético</xNome></toma><indDest>0</indDest>
     <serv><locPrest><cLocPrestacao>3550308</cLocPrestacao></locPrest>
     <cServ><cTribNac>010101</cTribNac><xDescServ>Serviço sintético</xDescServ></cServ></serv>
     <valores><vServPrest><vServ>10.00</vServ></vServPrest></valores>
@@ -50,20 +54,20 @@ function issue(status: number, response: unknown) {
   return issueRaw(status, JSON.stringify(response));
 }
 
-async function issueRaw(status: number, body: string) {
+async function issueRaw(status: number, body: string, sentDps = dps) {
   const calls: { method: string; url: string; body?: string }[] = [];
   const client = new NationalNfseHttpClient(async (request) => {
     calls.push(request);
     return new Response(body, { status });
   });
-  const result = await new NationalNfseAdapter(client).issue(dps);
+  const result = await new NationalNfseAdapter(client).issue(sentDps);
   assert.equal(calls.length, 1);
   const [request] = calls;
   assert.equal(request.method, "POST");
   assert.equal(request.url, "https://sefin.nfse.gov.br/v2/nfse");
   const sent = JSON.parse(request.body ?? "{}");
   assert.deepEqual(Object.keys(sent), ["dpsXmlGZipB64"]);
-  assert.equal(gunzipSync(Buffer.from(sent.dpsXmlGZipB64, "base64")).toString("utf8"), dps.xml);
+  assert.equal(gunzipSync(Buffer.from(sent.dpsXmlGZipB64, "base64")).toString("utf8"), sentDps.xml);
   return result;
 }
 
@@ -72,6 +76,56 @@ test("confirma nota vinculada à DPS assinada, chave e número do XML", async ()
   assert.deepEqual(await issue(201, success), confirmed);
   const alertas = [{ codigo: "A0001", descricao: 'Texto com { "codigo": "A0002" }' }, { codigo: "A0002" }];
   assert.deepEqual(await issue(201, { ...success, alertas }), confirmed);
+});
+
+function replyWithDps(returnedDps: string) {
+  const returnedXml = xml.replace(dps.xml, returnedDps);
+  return { returnedXml, body: { ...success, nfseXmlGZipB64: gzipSync(returnedXml).toString("base64") } };
+}
+
+// A fixture usa elementos de texto simples. Gere os casos sem fixar uma lista de campos.
+const unsignedDps = dps.xml.replace(signed, "");
+for (const leaf of unsignedDps.matchAll(/<([A-Za-z][A-Za-z0-9]*)>([^<]+)<\/\1>/g)) {
+  const [element, name, value] = leaf;
+  const start = leaf.index;
+  const replaceLeaf = (replacement: string) =>
+    unsignedDps.slice(0, start) + replacement + unsignedDps.slice(start + element.length);
+  test(`CA-02 exige conteúdo original da folha ${name} (${start})`, async () => {
+    const changedValue = /^[0-9]/.test(value) ? (value[0] === "1" ? "2" : "1") + value.slice(1) : value + " alterado";
+    const changed = replaceLeaf(`<${name}>${changedValue}</${name}>`);
+    assert.deepEqual(await issue(201, replyWithDps(changed).body), reconcile, "folha alterada");
+    assert.deepEqual(await issue(201, replyWithDps(replaceLeaf("")).body), reconcile, "folha ausente");
+  });
+}
+
+test("CA-02 aceita a mesma DPS com namespace prefixado e sem a assinatura da DPS", async () => {
+  const formatted = unsignedDps
+    .replace('xmlns=', 'xmlns:n=')
+    .replace(/<(\/?)([A-Za-z][A-Za-z0-9]*)/g, "<$1n:$2")
+    .replace(/>\s+</g, "><!-- formato --> <")
+    .replace("Serviço sintético", "Servi&#231;o sintético");
+  const { returnedXml, body } = replyWithDps(formatted);
+  assert.deepEqual(await issue(201, body), { kind: "confirmed", accessKey, number: "42", xml: returnedXml });
+});
+
+test("CA-02 exige a mesma estrutura e os mesmos atributos da DPS", async () => {
+  const field = "<cTribNac>010101</cTribNac>";
+  for (const changed of [
+    unsignedDps.replace(field, field + field),
+    unsignedDps.replace(field, field.replace("<cTribNac>", '<cTribNac unidade="municipal">')),
+    unsignedDps.replace(field, field.replace("<cTribNac>", '<cTribNac xmlns="urn:outro">')),
+    unsignedDps.replace("<cServ>", "<cServ>texto"),
+  ]) {
+    assert.deepEqual(await issue(201, replyWithDps(changed).body), reconcile);
+  }
+});
+
+test("CA-02 exige série, número, município emissor, prestador e tomador nas duas DPS", async () => {
+  for (const field of ["serie", "nDPS", "cLocEmi", "prest", "toma"]) {
+    const incomplete = dps.xml.replace(new RegExp(`<${field}>[^]*?</${field}>`), "");
+    const { body } = replyWithDps(incomplete);
+    assert.deepEqual(await issueRaw(201, JSON.stringify(body), { ...dps, xml: incomplete }), reconcile, field);
+  }
 });
 
 test("E0014 exige conciliação obrigatória", async () => {
