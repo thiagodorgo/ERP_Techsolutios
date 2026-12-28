@@ -46,3 +46,28 @@ test("G1 · saldo adiado confere bases e parcelas individuais do perfil", () => 
   assert.ok(balance.includes('FULL JOIN posted USING ("recipient_id")'), "destinos esperados e gravados");
   assert.ok(balance.includes("COALESCE(posted.cents, 0) <> COALESCE(expected.cents, 0)"), "valor por beneficiário");
 });
+
+const balanceSql = migration.match(/CREATE FUNCTION "payout_charge_assert_balance"\(\)[\s\S]*?\$\$;/)?.[0] ?? "";
+
+test("G1 · sem regra, a reserva deve coincidir com o destino congelado na cabeça", () => {
+  assert.ok(migration.includes('FOREIGN KEY ("tenant_id", "yard_id", "fallback_recipient_id")'));
+  assert.ok(balanceSql.includes('h."due_recipient_id" IS DISTINCT FROM charge_row."fallback_recipient_id"'));
+});
+
+test("G1 · regra direta, o mesmo recebedor é obrigatório com RULE ou com reserva", () => {
+  assert.ok(balanceSql.includes('a."rule_id" IS DISTINCT FROM charge_row."rule_id"'));
+  assert.ok(balanceSql.includes('a."recipient_id" IS DISTINCT FROM frozen_rule."recipient_id"'));
+  assert.ok(balanceSql.includes('h."due_recipient_id" IS DISTINCT FROM frozen_rule."recipient_id"'));
+});
+
+test("G1 · perfil, RULE e reservas devem apontar para os sócios do perfil congelado", () => {
+  assert.ok(balanceSql.includes('frozen_rule."profile_id" IS DISTINCT FROM charge_row."profile_id"'));
+  assert.ok(balanceSql.includes('charge_row."profile_id" IS NOT NULL AND s."recipient_id" IS NULL'));
+  assert.ok(balanceSql.includes('FULL JOIN posted USING ("recipient_id")'));
+  assert.ok(balanceSql.includes('h."due_recipient_id" = s."recipient_id"'));
+});
+
+test("G1 · base zero admite cabeça sem reserva e preserva a exigência de valor positivo", () => {
+  assert.ok(balanceSql.includes('charge_row."distributable_base_amount" > 0 AND charge_row."fallback_recipient_id" IS NULL'));
+  assert.ok(migration.includes('CONSTRAINT "payout_holds_amount_check" CHECK ("amount" > 0'));
+});

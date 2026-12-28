@@ -7,6 +7,7 @@ import type { Prisma } from "@prisma/client";
 import { createPrismaClient } from "../src/database/pg-connection.js";
 import { withTenantRls } from "../src/database/rls.js";
 import { RlsPrismaPayoutRepository } from "../src/modules/payouts/payout-store.prisma.js";
+import { calculatePayoutPlan } from "../src/modules/payouts/payout-allocation.engine.js";
 import { createEphemeralRole, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
 
 const connectionString = process.env.DATABASE_URL;
@@ -80,14 +81,19 @@ function recipientData(base: Base, kind: string, yardId: string | null, displayN
   };
 }
 
-function createCharge(tx: Prisma.TransactionClient, base: Base, profileId?: string) {
+type ChargeSnapshot = Partial<Pick<Prisma.PayoutChargeUncheckedCreateInput,
+  "profile_id" | "rule_id" | "fallback_recipient_id" | "yard_active" |
+  "gateway_fee_amount" | "distributable_base_amount"
+>>;
+
+function createCharge(tx: Prisma.TransactionClient, base: Base, snapshot: ChargeSnapshot = {}) {
   return tx.payoutCharge.create({
     data: {
       id: base.chargeId, tenant_id: base.tenantId, intent_id: base.intentId, process_id: base.processId,
       yard_id: base.yardId, service_due_amount: 100, platform_margin_amount: 0, gross_amount: 100,
       gateway_fee_amount: 0, tax_invoice_amount: 5, tax_municipal_amount: 2,
       distributable_base_amount: 93, yard_active: true,
-      profile_id: profileId,
+      ...snapshot,
     },
   });
 }
@@ -217,7 +223,7 @@ test("T-09 · papel de aplicação lê zero linhas de outra organização e tem 
   const yard = await admin.payoutRecipient.create({ data: recipientData(base, "YARD", base.yardId) });
   const platform = await admin.payoutRecipient.create({ data: recipientData(base, "PLATFORM", null) });
   await asTenant(base.tenantId, async (tx) => {
-    await createCharge(tx, base);
+    await createCharge(tx, base, { fallback_recipient_id: yard.id });
     await tx.payoutAllocation.create({ data: residual(base, org.id, 7) });
     await tx.payoutHold.create({
       data: { ...partKey(base), due_recipient_id: yard.id, reason: "NO_RULE", amount: 93, remaining_amount: 93 },
@@ -284,7 +290,7 @@ test("T-33-db · uma RULE e duas reservas distintas fecham no COMMIT, sem duplic
     ...partKey(base), due_recipient_id: recipientId, reason: "PENDING_ACCOUNT", amount, remaining_amount: amount,
   });
   await asTenant(base.tenantId, async (tx) => {
-    await createCharge(tx, base, profile.id);
+    await createCharge(tx, base, { profile_id: profile.id, rule_id: rule.id });
     await tx.payoutAllocation.createMany({ data: [rulePart(partnerA.recipient_id, 46.5, 50), residual(base, org.id, 7)] });
     await tx.payoutHold.createMany({ data: [hold(partnerB.recipient_id, "27.90"), hold(partnerC.recipient_id, "18.60")] });
   });
@@ -324,7 +330,7 @@ test("G1 · COMMIT recusa R$ 10 desviados dos sócios com o total global intacto
   ]) {
     let reachedCommit = false;
     await assert.rejects(asTenant(base.tenantId, async (tx) => {
-      await createCharge(tx, base, profile.id);
+      await createCharge(tx, base, { profile_id: profile.id, rule_id: rule.id });
       await tx.payoutAllocation.createMany({ data: [
         residual(base, org.id, split.managerAmount),
         { ...partKey(base), kind: "RULE", recipient_id: partnerA.recipient_id, amount: split.ruleAmount,
@@ -343,18 +349,129 @@ test("G1 · COMMIT recusa R$ 10 desviados dos sócios com o total global intacto
 
 test("G1 · perfil com todos os valores em reserva confere cada sócio até o centavo", async () => {
   const base = await seedBase();
-  const { profile, shares } = await seedProfile(base, 0);
+  const { profile, rule, shares } = await seedProfile(base, 0);
   const org = await admin.payoutRecipient.create({ data: recipientData(base, "ORGANIZATION", null) });
-  const reserveAll = (amounts: readonly [string, string, string]) => asTenant(base.tenantId, async (tx) => {
-    await createCharge(tx, base, profile.id);
+  const other = await admin.payoutRecipient.create({ data: recipientData(base, "YARD", base.yardId, "Outro") });
+  const reserveAll = (amounts: readonly [string, string, string], firstRecipientId = shares[0]!.recipient_id) => asTenant(base.tenantId, async (tx) => {
+    await createCharge(tx, base, { profile_id: profile.id, rule_id: rule.id, yard_active: false });
     await tx.payoutAllocation.create({ data: residual(base, org.id, 7) });
     await tx.payoutHold.createMany({ data: shares.map(({ recipient_id }, index) => ({
-      ...partKey(base), due_recipient_id: recipient_id, reason: "PENDING_ACCOUNT",
+      ...partKey(base), due_recipient_id: index === 0 ? firstRecipientId : recipient_id, reason: "YARD_INACTIVE",
       amount: amounts[index]!, remaining_amount: amounts[index]!,
     })) });
   });
 
   await assert.rejects(reserveAll(["46.49", "27.91", "18.60"]), /payout_charge_beneficiary_unbalanced/);
+  await assert.rejects(reserveAll(["46.50", "27.90", "18.60"], other.id), /payout_charge_beneficiary_unbalanced/);
   await reserveAll(["46.50", "27.90", "18.60"]);
   assert.equal(await admin.payoutHold.count({ where: partKey(base) }), 3);
+});
+
+async function expectBeneficiaryRejection(base: Base, write: (tx: Prisma.TransactionClient) => Promise<void>) {
+  let reachedCommit = false;
+  await assert.rejects(asTenant(base.tenantId, async (tx) => {
+    await write(tx);
+    reachedCommit = true;
+  }), /payout_charge_beneficiary_unbalanced/);
+  assert.equal(reachedCommit, true);
+  assert.equal(await admin.payoutCharge.count({ where: { id: base.chargeId } }), 0);
+}
+
+for (const yardActive of [true, false]) {
+  test(`G1 · sem regra, reserva usa o recebedor congelado com pátio ${yardActive ? "ativo" : "inativo"}`, async () => {
+    const base = await seedBase();
+    const org = await admin.payoutRecipient.create({ data: recipientData(base, "ORGANIZATION", null) });
+    const due = await admin.payoutRecipient.create({ data: recipientData(base, "YARD", base.yardId, "Beneficiário") });
+    const other = await admin.payoutRecipient.create({ data: recipientData(base, "YARD", base.yardId, "Outro") });
+    const reserve = (recipientId: string) => async (tx: Prisma.TransactionClient) => {
+      await createCharge(tx, base, { fallback_recipient_id: due.id, yard_active: yardActive });
+      await tx.payoutAllocation.create({ data: residual(base, org.id, 7) });
+      await tx.payoutHold.create({ data: {
+        ...partKey(base), due_recipient_id: recipientId, reason: yardActive ? "NO_RULE" : "YARD_INACTIVE",
+        amount: 93, remaining_amount: 93,
+      } });
+    };
+    await expectBeneficiaryRejection(base, reserve(other.id));
+    await asTenant(base.tenantId, reserve(due.id));
+  });
+}
+
+for (const path of ["RULE", "PENDING_ACCOUNT", "YARD_INACTIVE"] as const) {
+  test(`G1 · regra direta mantém o recebedor da regra em ${path}`, async () => {
+    const base = await seedBase();
+    const org = await admin.payoutRecipient.create({ data: recipientData(base, "ORGANIZATION", null) });
+    const due = await admin.payoutRecipient.create({ data: {
+      ...recipientData(base, "YARD", base.yardId, "Beneficiário"),
+      status: "ACTIVE", payment_account_ref: "fixture-direto", account_confirmed_at: effectiveFrom,
+    } });
+    const other = await admin.payoutRecipient.create({ data: recipientData(base, "YARD", base.yardId, "Outro") });
+    const rule = await admin.payoutRule.create({ data: {
+      tenant_id: base.tenantId, yard_id: base.yardId, scope: "YARD", recipient_id: due.id, percentage: 80,
+      status: "ACTIVE", version: 1, reason: "Fixture da regra direta", confirmed_at: effectiveFrom,
+      confirmed_by: base.actorId, effective_from: effectiveFrom, created_by: base.actorId, updated_by: base.actorId,
+    } });
+    if (path === "PENDING_ACCOUNT") {
+      await admin.payoutRecipient.update({ where: { id: due.id }, data: {
+        status: "PENDING_ACCOUNT", payment_account_ref: null, account_confirmed_at: null,
+      } });
+    }
+    const write = (recipientId: string) => async (tx: Prisma.TransactionClient) => {
+      await createCharge(tx, base, { rule_id: rule.id, yard_active: path !== "YARD_INACTIVE" });
+      await tx.payoutAllocation.create({ data: residual(base, org.id, path === "RULE" ? 25.60 : 7) });
+      if (path === "RULE") {
+        await tx.payoutAllocation.create({ data: {
+          ...partKey(base), kind: "RULE", recipient_id: recipientId, amount: 74.40, rate: 80,
+          rule_id: rule.id, rule_version: rule.version, payment_account_ref: "fixture-direto",
+        } });
+      } else {
+        await tx.payoutHold.create({ data: {
+          ...partKey(base), due_recipient_id: recipientId, reason: path, amount: 93, remaining_amount: 93,
+        } });
+      }
+    };
+    await expectBeneficiaryRejection(base, write(other.id));
+    await asTenant(base.tenantId, write(due.id));
+  });
+}
+
+test("G1 · perfil misto recusa RULE ou reserva de recebedor fora do perfil", async () => {
+  const base = await seedBase();
+  const { profile, rule, shares: [partnerA, partnerB, partnerC] } = await seedProfile(base);
+  const org = await admin.payoutRecipient.create({ data: recipientData(base, "ORGANIZATION", null) });
+  const other = await admin.payoutRecipient.create({ data: recipientData(base, "YARD", base.yardId, "Outro") });
+  const write = (ruleRecipientId: string, heldRecipientId: string) => async (tx: Prisma.TransactionClient) => {
+    await createCharge(tx, base, { profile_id: profile.id, rule_id: rule.id });
+    await tx.payoutAllocation.createMany({ data: [
+      residual(base, org.id, 7),
+      { ...partKey(base), kind: "RULE", recipient_id: ruleRecipientId, amount: 46.50, rate: 50,
+        rule_id: rule.id, rule_version: rule.version, profile_id: profile.id, profile_version: profile.version },
+    ] });
+    const held = [[heldRecipientId, 27.90], [partnerC.recipient_id, 18.60]] as const;
+    await tx.payoutHold.createMany({ data: held.map(([recipientId, amount]) => ({
+      ...partKey(base), due_recipient_id: recipientId, reason: "PENDING_ACCOUNT",
+      amount, remaining_amount: amount,
+    })) });
+  };
+  await expectBeneficiaryRejection(base, write(other.id, partnerB.recipient_id));
+  await expectBeneficiaryRejection(base, write(partnerA.recipient_id, other.id));
+  await asTenant(base.tenantId, write(partnerA.recipient_id, partnerB.recipient_id));
+});
+
+test("G1 · base zero fecha sem gravar a reserva NO_RULE de zero", async () => {
+  const base = await seedBase();
+  const org = await admin.payoutRecipient.create({ data: recipientData(base, "ORGANIZATION", null) });
+  const due = await admin.payoutRecipient.create({ data: recipientData(base, "YARD", base.yardId) });
+  const plan = calculatePayoutPlan({
+    rule: null, yardActive: true, dueRecipientId: due.id, profileShares: [],
+    serviceDueCents: 10000n, gatewayFeeCents: 9300n, invoiceRate: "5", municipalRate: "2", platformMarginRate: "0",
+  });
+  assert.deepEqual(plan.holds.map(({ reason, amountCents }) => [reason, amountCents]), [["NO_RULE", 0n]]);
+  await asTenant(base.tenantId, async (tx) => {
+    await createCharge(tx, base, { gateway_fee_amount: 93, distributable_base_amount: 0 });
+    await tx.payoutAllocation.create({ data: residual(base, org.id, 7) });
+  });
+  assert.equal(await admin.payoutHold.count({ where: partKey(base) }), 0);
+  await assert.rejects(asTenant(base.tenantId, (tx) => tx.payoutHold.create({ data: {
+    ...partKey(base), due_recipient_id: due.id, reason: "NO_RULE", amount: 0, remaining_amount: 0,
+  } })), /payout_holds_amount_check/);
 });

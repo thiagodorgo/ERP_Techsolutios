@@ -88,6 +88,7 @@ CREATE TRIGGER "yard_payout_tax_settings_guard_period"
 CREATE TABLE "payout_charges" (
   "id" UUID NOT NULL DEFAULT gen_random_uuid(), "tenant_id" UUID NOT NULL, "intent_id" UUID NOT NULL,
   "process_id" UUID NOT NULL, "yard_id" UUID NOT NULL, "profile_id" UUID,
+  "rule_id" UUID, "fallback_recipient_id" UUID,
   "status" "PayoutAllocationStatus" NOT NULL DEFAULT 'CALCULATED',
   "service_due_amount" DECIMAL(12,2) NOT NULL, "platform_margin_amount" DECIMAL(12,2) NOT NULL,
   "gross_amount" DECIMAL(12,2) NOT NULL, "gateway_fee_amount" DECIMAL(12,2) NOT NULL,
@@ -101,6 +102,8 @@ CREATE TABLE "payout_charges" (
   CONSTRAINT "payout_charges_tenant_id_fkey" FOREIGN KEY ("tenant_id") REFERENCES "tenants"("id") ON DELETE RESTRICT,
   CONSTRAINT "payout_charges_tenant_yard_fkey" FOREIGN KEY ("tenant_id", "yard_id") REFERENCES "yards"("tenant_id", "id") ON DELETE RESTRICT,
   CONSTRAINT "payout_charges_tenant_profile_fkey" FOREIGN KEY ("tenant_id", "profile_id") REFERENCES "yard_payout_profiles"("tenant_id", "id") ON DELETE RESTRICT,
+  CONSTRAINT "payout_charges_tenant_rule_fkey" FOREIGN KEY ("tenant_id", "rule_id") REFERENCES "payout_rules"("tenant_id", "id") ON DELETE RESTRICT,
+  CONSTRAINT "payout_charges_tenant_yard_fallback_recipient_fkey" FOREIGN KEY ("tenant_id", "yard_id", "fallback_recipient_id") REFERENCES "payout_recipients"("tenant_id", "yard_id", "id") ON DELETE RESTRICT,
   CONSTRAINT payout_charges_intent_process_fkey FOREIGN KEY (tenant_id, intent_id, process_id) REFERENCES impound_payment_intents(tenant_id, id, process_id) ON DELETE RESTRICT,
   CONSTRAINT "payout_charges_tenant_id_id_key" UNIQUE ("tenant_id", "id"),
   CONSTRAINT "payout_charges_tenant_charge_intent_process_key" UNIQUE ("tenant_id", "id", "intent_id", "process_id"),
@@ -194,6 +197,7 @@ CREATE FUNCTION "payout_charge_assert_balance"() RETURNS trigger LANGUAGE plpgsq
 DECLARE
   target_charge uuid;
   charge_row "payout_charges"%ROWTYPE;
+  frozen_rule "payout_rules"%ROWTYPE;
   allocations_total numeric;
   manager_total numeric;
   yard_total numeric;
@@ -201,8 +205,6 @@ DECLARE
   margin_total numeric;
   residual_count bigint;
   rule_count bigint;
-  distinct_rule_count bigint;
-  direct_rate numeric;
   hold_count bigint;
   expected_yard_total numeric;
   frozen_profile_version integer;
@@ -222,11 +224,9 @@ BEGIN
          COALESCE(SUM("amount") FILTER (WHERE "kind" = 'RESIDUAL'), 0),
          COALESCE(SUM("amount") FILTER (WHERE "kind" = 'RULE'), 0),
          COUNT(*) FILTER (WHERE "kind" = 'RESIDUAL'),
-         COUNT(*) FILTER (WHERE "kind" = 'RULE'),
-         COUNT(DISTINCT "rule_id") FILTER (WHERE "kind" = 'RULE'),
-         MAX("rate") FILTER (WHERE "kind" = 'RULE')
+         COUNT(*) FILTER (WHERE "kind" = 'RULE')
     INTO allocations_total, margin_total, manager_total, yard_total, residual_count,
-         rule_count, distinct_rule_count, direct_rate
+         rule_count
     FROM "payout_allocations"
     WHERE "tenant_id" = NEW."tenant_id" AND "charge_id" = target_charge;
   SELECT COALESCE(SUM("remaining_amount"), 0), COUNT(*) INTO holds_total, hold_count
@@ -237,6 +237,22 @@ BEGIN
      OR holds_total > charge_row."distributable_base_amount"
      OR allocations_total + holds_total + charge_row."gateway_fee_amount" <> charge_row."gross_amount" THEN
     RAISE EXCEPTION 'payout_charge_unbalanced' USING ERRCODE = '23514';
+  END IF;
+
+  -- The same source identifies the beneficiary even if no RULE part was posted.
+  IF charge_row."rule_id" IS NULL THEN
+    IF charge_row."profile_id" IS NOT NULL
+      OR (charge_row."distributable_base_amount" > 0 AND charge_row."fallback_recipient_id" IS NULL) THEN
+      RAISE EXCEPTION 'payout_charge_beneficiary_unbalanced' USING ERRCODE = '23514';
+    END IF;
+  ELSE
+    SELECT * INTO frozen_rule FROM "payout_rules"
+    WHERE "tenant_id" = charge_row."tenant_id" AND "yard_id" = charge_row."yard_id"
+      AND "id" = charge_row."rule_id" AND "version" > 0;
+    IF NOT FOUND OR frozen_rule."profile_id" IS DISTINCT FROM charge_row."profile_id"
+      OR charge_row."fallback_recipient_id" IS NOT NULL THEN
+      RAISE EXCEPTION 'payout_charge_beneficiary_unbalanced' USING ERRCODE = '23514';
+    END IF;
   END IF;
 
   IF NOT charge_row."yard_active" AND EXISTS (
@@ -271,8 +287,8 @@ BEGIN
       RAISE EXCEPTION 'payout_charge_beneficiary_unbalanced' USING ERRCODE = '23514';
     END IF;
     expected_yard_total := charge_row."distributable_base_amount";
-  ELSIF rule_count = 1 THEN
-    expected_yard_total := ROUND(charge_row."distributable_base_amount" * direct_rate / 100, 2);
+  ELSIF rule_count = 1 AND charge_row."rule_id" IS NOT NULL THEN
+    expected_yard_total := ROUND(charge_row."distributable_base_amount" * frozen_rule."percentage" / 100, 2);
   ELSE
     expected_yard_total := charge_row."distributable_base_amount";
   END IF;
@@ -283,24 +299,22 @@ BEGIN
     RAISE EXCEPTION 'payout_charge_base_unbalanced' USING ERRCODE = '23514';
   END IF;
 
-  IF distinct_rule_count > 1
-     OR (charge_row."profile_id" IS NULL AND (rule_count > 1 OR hold_count > 1))
+  IF (charge_row."profile_id" IS NULL AND (rule_count > 1 OR hold_count > 1))
      OR EXISTS (
        SELECT 1
        FROM "payout_allocations" a
-       LEFT JOIN "payout_rules" r
-         ON r."tenant_id" = a."tenant_id" AND r."id" = a."rule_id" AND r."yard_id" = charge_row."yard_id"
        LEFT JOIN "yard_payout_profile_shares" s
          ON s."tenant_id" = a."tenant_id" AND s."profile_id" = charge_row."profile_id"
         AND s."recipient_id" = a."recipient_id"
        WHERE a."tenant_id" = NEW."tenant_id" AND a."charge_id" = target_charge AND a."kind" = 'RULE'
          AND (
-           a."rule_version" IS DISTINCT FROM r."version"
+           a."rule_id" IS DISTINCT FROM charge_row."rule_id"
+           OR a."rule_version" IS DISTINCT FROM frozen_rule."version"
            OR a."profile_id" IS DISTINCT FROM charge_row."profile_id"
-           OR a."profile_id" IS DISTINCT FROM r."profile_id"
            OR a."profile_version" IS DISTINCT FROM frozen_profile_version
-           OR a."rate" IS DISTINCT FROM COALESCE(s."percentage", r."percentage")
-           OR (charge_row."profile_id" IS NULL AND a."recipient_id" IS DISTINCT FROM r."recipient_id")
+           OR a."rate" IS DISTINCT FROM COALESCE(s."percentage", frozen_rule."percentage")
+           OR (charge_row."profile_id" IS NULL AND a."recipient_id" IS DISTINCT FROM frozen_rule."recipient_id")
+           OR (charge_row."profile_id" IS NOT NULL AND s."recipient_id" IS NULL)
          )
      ) OR EXISTS (
        SELECT 1
@@ -308,7 +322,22 @@ BEGIN
        LEFT JOIN "payout_recipients" r
          ON r."tenant_id" = h."tenant_id" AND r."id" = h."due_recipient_id"
        WHERE h."tenant_id" = NEW."tenant_id" AND h."charge_id" = target_charge AND h."status" = 'DUE'
-         AND (r."kind" IS DISTINCT FROM 'YARD' OR r."yard_id" IS DISTINCT FROM charge_row."yard_id")
+         AND (
+           r."kind" IS DISTINCT FROM 'YARD' OR r."yard_id" IS DISTINCT FROM charge_row."yard_id"
+           OR h."reason" <> CASE
+             WHEN NOT charge_row."yard_active" THEN 'YARD_INACTIVE'
+             WHEN charge_row."rule_id" IS NULL THEN 'NO_RULE'
+             ELSE 'PENDING_ACCOUNT'
+           END
+           OR (charge_row."rule_id" IS NULL AND h."due_recipient_id" IS DISTINCT FROM charge_row."fallback_recipient_id")
+           OR (charge_row."rule_id" IS NOT NULL AND charge_row."profile_id" IS NULL
+             AND h."due_recipient_id" IS DISTINCT FROM frozen_rule."recipient_id")
+           OR (charge_row."profile_id" IS NOT NULL AND NOT EXISTS (
+             SELECT 1 FROM "yard_payout_profile_shares" s
+             WHERE s."tenant_id" = charge_row."tenant_id" AND s."profile_id" = charge_row."profile_id"
+               AND h."due_recipient_id" = s."recipient_id"
+           ))
+         )
      ) THEN
     RAISE EXCEPTION 'payout_charge_beneficiary_unbalanced' USING ERRCODE = '23514';
   END IF;
