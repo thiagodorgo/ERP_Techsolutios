@@ -42,3 +42,10 @@ test("inclui evento exatamente em asOf e ignora replay com horário posterior", 
   assert.deepEqual(daily[12], { date: "2026-02-28", releases: 1, confirmed: 0 });
   assert.deepEqual(daily[13], { date: "2026-03-01", releases: 0, confirmed: 1 });
 });
+
+test("uma confirmação depois de asOf não antecipa a contagem", () => {
+  const daily = buildNfseDaily(at("2026-05-01T12:00:00Z"), [], [
+    { noteId: "n", confirmedAt: at("2026-05-01T12:00:01Z") },
+  ]);
+  assert.equal(daily[13].confirmed, 0);
+});
