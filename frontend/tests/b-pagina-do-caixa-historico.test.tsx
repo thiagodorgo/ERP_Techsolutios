@@ -13,6 +13,7 @@ const close = {
   opening: "152.00", received: "311.13", otherInflow: "12.50", otherOutflow: "5.30",
   expected: "470.33", counted: "461.00", difference: "-9.33",
   differenceJustification: "Troco informado na conferência", previousCounted: "151.00",
+  review: null, // F4: o servidor devolve a marca da conferência em toda linha do histórico
 };
 const northClose = { ...close, id: "99999999-9999-4999-8999-999999999999", yardId: YARD_ID, yardName: "Pátio Norte", closedBy: "Operadora Norte" };
 const historyPath = "GET /yard-cash-sessions/history";

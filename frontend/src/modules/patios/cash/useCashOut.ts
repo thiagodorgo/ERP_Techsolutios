@@ -28,8 +28,8 @@ function withDeadline<T>(work: Promise<T>, ms = SEND_TIMEOUT_MS): Promise<T> {
 
 const reasonOf = (error: unknown): string | null => (error instanceof ApiError && error.status < 500 ? (error.reason ?? null) : null);
 
-/** O ato que recebeu a recusa: uma saída, a entrada avulsa ou o estorno dela. */
-export type DrawerAct = "out" | "enter" | "undo-enter";
+/** O ato que recebeu a recusa: uma saída, a entrada avulsa, o estorno dela ou a conferência da diferença. */
+export type DrawerAct = "out" | "enter" | "undo-enter" | "review";
 
 /** O que a entrada avulsa diz com palavras próprias, ao registrar ou ao estornar. O resto é igual ao das saídas. */
 function cashInRefusal(error: unknown, act: DrawerAct): string | null {
@@ -57,9 +57,29 @@ function cashInRefusal(error: unknown, act: DrawerAct): string | null {
   }
 }
 
+/** O que a conferência da diferença (F4) diz com palavras próprias: marcar não toca em dinheiro. */
+function cashReviewRefusal(error: unknown): string | null {
+  switch (reasonOf(error)) {
+    case "cash_session_open":
+      return "Este caixa ainda está aberto. Feche o caixa antes de conferir a diferença.";
+    case "cash_session_without_difference":
+      return "Este caixa fechou sem diferença. Não há o que conferir.";
+    case "cash_session_already_reviewed":
+      return "A diferença deste caixa já foi conferida. A página foi lida de novo.";
+    case "cash_session_review_own_close":
+      return "Outra pessoa deve conferir este fechamento.";
+    case "cash_session_review_note_invalid":
+      return "Escreva o que você apurou, com 3 a 500 letras.";
+    case "invalid_body_field":
+      return "O servidor não aceitou os dados. Confira o que você apurou e envie de novo.";
+    default:
+      return null;
+  }
+}
+
 /** Decisão do servidor em frase de quem está no caixa. `null` = ele não disse sim nem não. */
 export function cashOutRefusal(error: unknown, act: DrawerAct = "out"): string | null {
-  const own = act === "out" ? null : cashInRefusal(error, act);
+  const own = act === "out" ? null : act === "review" ? cashReviewRefusal(error) : cashInRefusal(error, act);
   if (own !== null) return own;
   switch (reasonOf(error)) {
     case "cash_out_invalid":

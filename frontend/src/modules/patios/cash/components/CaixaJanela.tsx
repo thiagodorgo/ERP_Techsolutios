@@ -64,7 +64,7 @@ export function Fato({ label, children, strong = false }: { readonly label: stri
 }
 
 /** Janela pequena de decisão: o que vai acontecer, o motivo quando ele é obrigatório, e um botão. */
-export function JanelaDecisao({ title, subtitle, facts, effect, reasonLabel, confirm, danger = false, busy, notice, reason = "", onReason, missing = false, onConfirm, onClose }: {
+export function JanelaDecisao({ title, subtitle, facts, effect, reasonLabel, confirm, danger = false, busy, notice, reason = "", onReason, missing = false, missingText, onConfirm, onClose }: {
   readonly title: string;
   readonly subtitle: ReactNode;
   readonly facts: ReactNode;
@@ -77,6 +77,8 @@ export function JanelaDecisao({ title, subtitle, facts, effect, reasonLabel, con
   readonly reason?: string;
   readonly onReason?: (reason: string) => void;
   readonly missing?: boolean;
+  /** A frase do texto obrigatório vazio, quando não é um motivo de estorno. */
+  readonly missingText?: string;
   readonly onConfirm: () => void;
   readonly onClose: () => void;
 }) {
@@ -93,7 +95,7 @@ export function JanelaDecisao({ title, subtitle, facts, effect, reasonLabel, con
                 <textarea className="ui-input" name="motivo" maxLength={500} value={reason} disabled={busy} aria-invalid={missing} data-foco="" onChange={(event) => onReason?.(event.target.value)} />
               </label>
             ) : null}
-            {missing ? <p className="quitacao__erro" role="alert">Escreva o motivo, com pelo menos 3 letras.</p> : null}
+            {missing ? <p className="quitacao__erro" role="alert">{missingText ?? "Escreva o motivo, com pelo menos 3 letras."}</p> : null}
             <p className="quitacao__ajuda">{effect}</p>
           </section>
         </div>
