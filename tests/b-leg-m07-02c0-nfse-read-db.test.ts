@@ -5,6 +5,8 @@ import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import type { AddressInfo } from "node:net";
 import test from "node:test";
+import type { PrismaClient } from "@prisma/client";
+import { createEphemeralRole } from "./helpers/auth-identity-fixture.js";
 
 const databaseUrl = process.env.DATABASE_URL;
 if (!databaseUrl) {
@@ -13,12 +15,12 @@ if (!databaseUrl) {
   test("T-26 · rota real usa papel fiscal, organização e pátio persistidos", async (t) => {
     process.env.CORE_SAAS_PERSISTENCE = "prisma";
     process.env.LOG_LEVEL ??= "silent";
-    const { prisma } = await import("../src/database/prisma.js");
-    const { createApp } = await import("../src/app.js");
-    const { signAccessToken } = await import("../src/modules/auth/index.js");
-    const { PrismaCoreSaasService } = await import("../src/modules/core-saas/services/prisma-core-saas.service.js");
-    const { PrismaCoreSaasStore } = await import("../src/modules/core-saas/store/prisma-core-saas.store.js");
+    const { createPrismaClient } = await import("../src/database/pg-connection.js");
+    const prisma = createPrismaClient(databaseUrl);
     const organizations: string[] = [];
+    const registry = globalThis as typeof globalThis & { prisma?: PrismaClient };
+    const previousClient = registry.prisma;
+    let appRole: Awaited<ReturnType<typeof createEphemeralRole>> | undefined;
     t.after(async () => {
       try {
         for (const tenantId of organizations) {
@@ -37,9 +39,26 @@ if (!databaseUrl) {
           });
         }
       } finally {
-        await prisma.$disconnect();
+        registry.prisma = previousClient;
+        try {
+          await appRole?.drop();
+        } finally {
+          await prisma.$disconnect();
+        }
       }
     });
+    // O cliente de preparação semeia os registros. A aplicação inteira usa o papel de runtime do arnês.
+    appRole = await createEphemeralRole(prisma, databaseUrl);
+    registry.prisma = appRole.client;
+    const { prisma: appPrisma } = await import("../src/database/prisma.js");
+    assert.equal(appPrisma, appRole.client);
+    assert.deepEqual(await appPrisma.$queryRaw`
+      SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user
+    `, [{ rolsuper: false, rolbypassrls: false }]);
+    const { createApp } = await import("../src/app.js");
+    const { signAccessToken } = await import("../src/modules/auth/index.js");
+    const { PrismaCoreSaasService } = await import("../src/modules/core-saas/services/prisma-core-saas.service.js");
+    const { PrismaCoreSaasStore } = await import("../src/modules/core-saas/store/prisma-core-saas.store.js");
 
     async function organization({ immutableTrail = false } = {}) {
       const tenant = await prisma.tenant.create({
@@ -103,7 +122,7 @@ if (!databaseUrl) {
     const { token: outsideYard } = await scopedUser(auditor, secondYard);
     const { token: outsideOrg } = await scopedUser(foreignAuditor, foreignYard);
     const { token: withoutPermission } = await scopedUser(support, firstYard);
-    const server = createApp(new PrismaCoreSaasService(new PrismaCoreSaasStore(prisma), prisma)).listen(0, "127.0.0.1");
+    const server = createApp(new PrismaCoreSaasService(new PrismaCoreSaasStore(appPrisma), appPrisma)).listen(0, "127.0.0.1");
     await once(server, "listening");
     try {
       const baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/v1/impound-processes`;
@@ -122,7 +141,7 @@ if (!databaseUrl) {
         return { status: response.status, body: await response.json() };
       }
       async function list(token: string, situation: string) {
-        const response = await fetch(`${baseUrl}?queue=released&nfse_situation=${situation}&limit=1`, {
+        const response = await fetch(`${baseUrl}?queue=released&nfse_situation=${situation}`, {
           headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(15000),
         });
         return { status: response.status, body: await response.json() };
@@ -288,19 +307,25 @@ if (!databaseUrl) {
         assert.equal(await prisma.fiscalDocumentEvent.count({ where: tenant }), 7);
 
         await seriesTest.test("T-28 · filtros da lista real contam os processos dos indicadores persistidos", async () => {
-          for (const [situation, indicator] of [
-            ["to_issue", "toIssue"], ["processing", "processing"], ["stuck", "stuck"],
-            ["rejected", "rejected"], ["unknown", "unknown"], ["confirmed_this_month", "confirmedThisMonth"],
+          const processingOnly = await release(new Date("2026-12-12T13:00:00Z"), "25.00");
+          await note(processingOnly, new Date("2026-12-12T14:00:00Z"));
+          const summaryResponse = await summary(token);
+          assert.equal(summaryResponse.status, 200, JSON.stringify(summaryResponse.body));
+          const { kpis } = summaryResponse.body.data;
+          for (const [situation, indicator, expected] of [
+            ["to_issue", "toIssue", [current.id]],
+            ["processing", "processing", [current.id, processingOnly.id]],
+            ["stuck", "stuck", [current.id]],
+            ["rejected", "rejected", []],
+            ["unknown", "unknown", []],
+            ["confirmed_this_month", "confirmedThisMonth", [current.id]],
           ] as const) {
             const page = await list(token, situation);
             assert.equal(page.status, 200, JSON.stringify(page.body));
-            assert.equal(page.body.pagination.total, result.kpis[indicator].processes, situation);
-            assert.deepEqual(page.body.items.map(({ id }: { id: string }) => id),
-              result.kpis[indicator].processes === 0 ? [] : [current.id], situation);
+            assert.equal(page.body.pagination.total, kpis[indicator].processes, situation);
+            assert.deepEqual(new Set(page.body.items.map(({ id }: { id: string }) => id)), new Set(expected), situation);
           }
-          const restrictedSummary = await summary(token);
-          assert.deepEqual(restrictedSummary.body.data.kpis.toIssue, { processes: 1, notes: 1 });
-          assert.notEqual((await list(token, "to_issue")).body.items[0].id, custodyProcess.id);
+          assert.deepEqual(kpis.toIssue, { processes: 1, notes: 1 });
         });
       });
     } finally {
