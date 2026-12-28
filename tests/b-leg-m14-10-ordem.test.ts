@@ -6,11 +6,12 @@ import { LegacyImportService } from "../src/modules/legacy-import/legacy-import.
 import { PrismaLegacyImportRepository } from "../src/modules/legacy-import/legacy-import-prisma.repository.js";
 import { legacyIssueKeyRef } from "../src/modules/legacy-import/legacy-import-issues.service.js";
 import { m08Input } from "./helpers/legacy-m08-input.js";
-import type { LegacyImportLeaseIdentity, LegacyImportRepository } from "../src/modules/legacy-import/legacy-import.types.js";
+import type { LegacyImportLeaseIdentity, LegacyImportRepository, ProjectLegacyM08PeopleInput } from "../src/modules/legacy-import/legacy-import.types.js";
 
 import type { M01StatusEntry } from "../src/modules/legacy-import/contracts/m01-load-contract.js";
 import { planM01Projection } from "../src/modules/legacy-import/importers/m01-projection.js";
 import { applyLegacyM01Projection } from "../src/modules/legacy-import/importers/m01-projection.import.js";
+import { createPrismaM08PeopleTarget, persistM08ProcessRoles } from "../src/modules/legacy-import/importers/m08-prisma.target.js";
 import { planLegacyEntryParties, type LegacyM08Row } from "../src/modules/legacy-import/importers/m08.js";
 import { planProcessPartyLinks } from "../src/modules/legacy-import/importers/m08-process-links.js";
 
@@ -257,6 +258,15 @@ test("ordem: lote sem M01 não usa M08", async () => {
 const archivedOwner = { ve_id: "10", ve_data_entrada: "2019-06-10", ve_prop_nome: "Titular da ficha", ve_prop_cpfcnpj: "52998224725" };
 const archivedBuyer = { vea_id: "11", vea_id_veic: "10", vea_comprador_nome: "Comprador da ficha", vea_comprador_cpfcnpj: "52998224725" };
 
+function persistedFicheRole(table: string, key: string, role: string, snapshot: {
+  readonly displayName: string; readonly documentKey?: string | null; readonly recordedAt: string;
+}) {
+  return {
+    process_id: PROC_AB, role, effective_at: new Date(snapshot.recordedAt),
+    snapshot: { ...snapshot, legacyFicheRef: legacyIssueKeyRef("patio_legacy", table, key) },
+  };
+}
+
 const ficheOrigins = ["lote atual", "lote anterior concluído", "lote anterior parcial", "outro snapshot"] as const;
 type FicheOrigin = typeof ficheOrigins[number];
 
@@ -274,9 +284,17 @@ function coverageHarness(stage: "novo" | "arquivado" | "retomado", hasFiche: boo
     "lote anterior parcial": { id: "previous-partial", source_snapshot: runnerInput.sourceSnapshot, state: "failed" },
     "outro snapshot": { id: "other-snapshot-batch", source_snapshot: "other-snapshot", state: "done" },
   };
-  const owner = { process_id: PROC_AB, role: "OWNER", snapshot: { displayName: archivedOwner.ve_prop_nome, documentKey: "52998224725" } };
-  const buyer = { process_id: PROC_AB, role: "BUYER", snapshot: { displayName: archivedBuyer.vea_comprador_nome, documentKey: "52998224725" } };
-  const roles: { process_id: string; role: string; snapshot: { displayName: string; documentKey: string | null } }[] = stage === "retomado" && hasFiche ? [buyer] : [];
+  const owner = persistedFicheRole("veiculos", "10", "OWNER", {
+    displayName: archivedOwner.ve_prop_nome, documentKey: "52998224725", recordedAt: "2019-06-10T12:00:00.000Z",
+  });
+  const buyer = persistedFicheRole("veiculos_adicional", "11", "BUYER", {
+    displayName: archivedBuyer.vea_comprador_nome, documentKey: "52998224725", recordedAt: "1970-01-01T00:00:00.000Z",
+  });
+  type Role = {
+    process_id: string; role: string; effective_at: Date;
+    snapshot: { displayName: string; documentKey?: string | null; legacyFicheRef?: string; recordedAt?: string };
+  };
+  const roles: Role[] = stage === "retomado" && hasFiche ? [buyer] : [];
   let batch = {
     id: lease.batchId, tenant_id: tenantId, state: stage === "novo" ? "running" : "failed",
     source_snapshot: runnerInput.sourceSnapshot, scope: runnerInput.scope,
@@ -303,7 +321,13 @@ function coverageHarness(stage: "novo" | "arquivado" | "retomado", hasFiche: boo
         return batch;
       },
     },
-    legacyRecordMap: { async findMany() { return mapped ? [{ source_key: "10", target_id: PROC_AB, import_batch_id: lease.batchId }] : []; } },
+    legacyRecordMap: {
+      async findMany() { return mapped ? [{ source_key: "10", target_id: PROC_AB, import_batch_id: lease.batchId }] : []; },
+      async findFirst({ where }: { where: Prisma.LegacyRecordMapWhereInput }) {
+        assert.equal(where.target_model, "Party");
+        return { target_id: "party-from-first-pass" };
+      },
+    },
     historicalRecord: {
       async findMany({ where }: { where: {
         tenant_id: string; source_system: string; import_batch_id?: string;
@@ -324,7 +348,20 @@ function coverageHarness(stage: "novo" | "arquivado" | "retomado", hasFiche: boo
       },
     },
     impoundProcess: { async findMany() { return mapped ? [{ id: PROC_AB }] : []; } },
-    processPartyRole: { async findMany() { return roles; } },
+    processPartyRole: {
+      async findMany() { return roles; },
+      async findFirst({ where }: { where: Prisma.ProcessPartyRoleWhereInput }) {
+        const index = roles.findIndex((row) => row.process_id === where.process_id && row.role === where.role &&
+          (where.effective_at === undefined || Number(row.effective_at) === Number(where.effective_at)) &&
+          (!where.snapshot?.path || row.snapshot.legacyFicheRef === where.snapshot.equals));
+        return index < 0 ? null : { id: String(index) };
+      },
+      async create({ data }: { data: Role }) {
+        assert.ok(leased);
+        roles.push(data);
+        return { id: String(roles.length - 1) };
+      },
+    },
     legacyImportIssue: {
       async findMany({ where }: { where: Prisma.LegacyImportIssueWhereInput }) {
         return issues.filter((issue) => {
@@ -359,6 +396,13 @@ function coverageHarness(stage: "novo" | "arquivado" | "retomado", hasFiche: boo
     return work(tx as unknown as Prisma.TransactionClient);
   } } as unknown as PrismaClient;
   const prismaRepository = new PrismaLegacyImportRepository(client);
+  const linkPlan = {
+    sourceSnapshot: runnerInput.sourceSnapshot,
+    steps: planM01Projection([{ ...records[0]!, sourceKey: "10" }], context),
+    holds: new Map<string, never>(),
+  };
+  let realLinkResult: Awaited<ReturnType<typeof persistM08ProcessRoles>> | undefined;
+  let useRealLinks = false;
   const repository = {
     async createBatchAndAcquireLease() { leased = true; return { batch, lease }; },
     async acquireLeaseForBatch() { leased = true; return lease; },
@@ -372,13 +416,25 @@ function coverageHarness(stage: "novo" | "arquivado" | "retomado", hasFiche: boo
       onPlan?.({ sourceSnapshot: runnerInput.sourceSnapshot, steps, holds: new Map<string, never>() });
       return { total: 0, projected: 0, held: 0, alreadyLoaded: 0, excluded: 0, pendingByReason: {}, excludedByReason: {}, noticesByReason: {} };
     },
-    async linkM08ProcessRoles(_tenant: string, input: NonNullable<RunLegacyImportInput["m08People"]>) {
+    async linkM08ProcessRoles(_tenant: string, input: ProjectLegacyM08PeopleInput) {
+      if (useRealLinks) {
+        const target = await createPrismaM08PeopleTarget(client, {
+          actor, importBatchId: lease.batchId, lease,
+          accessScopeReader: { async listByUserForTenant() { return [{ scope_type: "ORGANIZATION" }]; } },
+        });
+        const projection = { ...input, plan: linkPlan };
+        realLinkResult = await persistM08ProcessRoles(projection, target);
+        const persisted = roles.length;
+        assert.deepEqual(await persistM08ProcessRoles(projection, target), realLinkResult);
+        assert.equal(roles.length, persisted, "repetir a passada preserva o retrato da própria ficha");
+        return realLinkResult;
+      }
       if (ownerFiche) {
         for (const row of input.rows.veiculos ?? []) {
           if (row.ve_data_saida) continue;
           for (const party of planLegacyEntryParties([row]).parties) {
-            for (const { role, snapshot } of party.links ?? []) {
-              roles.push({ process_id: PROC_AB, role, snapshot: { displayName: snapshot.displayName, documentKey: snapshot.documentKey ?? null } });
+            for (const { sourceKey, role, snapshot } of party.links ?? []) {
+              roles.push(persistedFicheRole("veiculos", sourceKey, role, snapshot));
             }
           }
         }
@@ -393,11 +449,13 @@ function coverageHarness(stage: "novo" | "arquivado" | "retomado", hasFiche: boo
   return {
     service: new LegacyImportService(new LegacyImportBatchRunner(repository, () => context.cutoverDate)),
     input: { ...runnerInput, existingBatchId: stage === "novo" ? undefined : batch.id },
-    state: () => batch.state, leased: () => leased, roles, issues, vehicle,
+    state: () => batch.state, leased: () => leased, roles, issues, vehicle, owner,
     setFicheOrigin: (table: string, key: string, origin: FicheOrigin) => ficheBatches.set(`${table}:${key}`, origin),
     addArchivedFiche: (source_table: string, source_key: string, payload: LegacyM08Row) =>
       archive.push({ source_table, source_key, payload }),
     discardFallback: () => { persistFallback = false; },
+    useRealLinks: () => { useRealLinks = true; },
+    linkResult: () => realLinkResult,
   };
 }
 
@@ -440,6 +498,48 @@ function fallbackIssue(table: string, key: string, ...roles: string[]) {
     roles.map((role) => `papel_pessoa_nao_classificado_no_legado (${role})`).join(";")];
 }
 
+test("ordem: G-1 cada ficha de documento do mesmo recebedor tem retrato próprio ou pendência antes de done", async (t) => {
+  const first = { vd_id: "11", vd_id_veiculo: "10", vd_data: "2019-06-10", vd_lib_nome: "Recebedor da ficha", vd_lib_cpfcnpj: "52998224725" };
+  const cases = [
+    { name: "vigências distintas", date: "2020-06-10", sendSecond: true, linked: 2, pending: 0, archived: 0 },
+    { name: "mesma vigência e conteúdo", date: "2019-06-10", sendSecond: true, linked: 2, pending: 0, archived: 0 },
+    { name: "segunda ficha anterior ausente do insumo", date: "2020-06-10", sendSecond: false, linked: 1, pending: 1, archived: 0 },
+    { name: "segunda ficha ausente com retrato igual ao da primeira", date: "2019-06-10", sendSecond: false, linked: 1, pending: 1, archived: 0 },
+    { name: "ficha excluída preservada no acervo", date: "2020-06-10", sendSecond: true, linked: 1, pending: 0, archived: 1 },
+    { name: "pendência nominal sem persistência impede done", date: "2020-06-10", sendSecond: false, linked: 1, pending: 1, archived: 0, dropIssue: true },
+  ];
+  for (const entry of cases) {
+    await t.test(entry.name, async () => {
+      const h = coverageHarness("arquivado", false);
+      const second = {
+        ...first, vd_id: "12", vd_data: entry.date,
+        ...(entry.archived ? { vd_apagado: "S" } : {}),
+      };
+      h.addArchivedFiche("veiculos_documentos", "11", first);
+      h.addArchivedFiche("veiculos_documentos", "12", second);
+      h.setFicheOrigin("veiculos_documentos", "12", "lote anterior parcial");
+      h.useRealLinks();
+      if (entry.dropIssue) h.discardFallback();
+      const m08People = m08Input({ veiculos: [h.vehicle], veiculos_documentos: entry.sendSecond ? [first, second] : [first] });
+      const run = () => h.service.run(actor, { ...h.input, m08People });
+      if (entry.dropIssue) {
+        await assert.rejects(run, /legacy_m08_role_coverage_missing/);
+        assert.equal(h.state(), "failed");
+        return;
+      }
+      assert.equal((await run()).state, "done");
+      const roles = h.roles.map(({ snapshot, effective_at }) => [snapshot.legacyFicheRef, effective_at?.toISOString()]).sort();
+      assert.equal(h.linkResult()?.linked, entry.linked);
+      assert.equal(roles.length, entry.linked, "cada vínculo contado precisa de um retrato gravado");
+      assert.deepEqual(roles, (entry.linked === 2 ? [first, second] : [first]).map((row) =>
+        [legacyIssueKeyRef("patio_legacy", "veiculos_documentos", row.vd_id), `${row.vd_data}T12:00:00.000Z`]).sort());
+      assert.deepEqual(h.issues.map(issueIdentity), entry.pending ? [fallbackIssue("veiculos_documentos", "12", "RECIPIENT")] : []);
+      assert.equal(roles.length + h.issues.length + entry.archived, 2);
+      assert.equal(h.leased(), false);
+    });
+  }
+});
+
 test("ordem: G-1 aceita só a pendência nominal da própria ficha e do próprio papel", async () => {
   const issue = {
     source_table: "veiculos_adicional",
@@ -469,7 +569,7 @@ test("ordem: G-1 aceita só a pendência nominal da própria ficha e do próprio
 test("ordem: G-1 distingue passada vazia de passada ausente com papéis persistidos", async () => {
   for (const ran of [false, true]) {
     const h = coverageHarness("retomado", true);
-    h.roles.push({ process_id: PROC_AB, role: "OWNER", snapshot: { displayName: archivedOwner.ve_prop_nome, documentKey: "52998224725" } });
+    h.roles.push(h.owner);
     if (ran) {
       const batch = await h.service.run(actor, { ...h.input, m08People: m08Input() });
       assert.equal(batch.state, "done");

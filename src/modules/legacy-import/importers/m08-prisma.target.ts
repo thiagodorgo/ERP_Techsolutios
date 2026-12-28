@@ -430,10 +430,20 @@ export async function createPrismaM08PeopleTarget(
             return { id: created.id, created: true };
           },
           async ensureProcessPartyRole(input) {
-            const existing = await tx.processPartyRole.findFirst({ where: { tenant_id: actor.tenantId, process_id: input.processId, party_id: input.partyId, role: input.role, source: "legacy_import" }, select: { id: true } });
+            // Uma pessoa pode ter o mesmo papel no mesmo processo por fichas distintas.
+            // A referência opaca identifica a ficha inclusive quando os retratos são idênticos.
+            const legacyFicheRef = legacyIssueKeyRef("patio_legacy", input.sourceTable, input.sourceKey);
+            const existing = await tx.processPartyRole.findFirst({
+              where: {
+                tenant_id: actor.tenantId, process_id: input.processId, party_id: input.partyId,
+                role: input.role, source: "legacy_import", effective_at: input.effectiveAt,
+                snapshot: { path: ["legacyFicheRef"], equals: legacyFicheRef },
+              },
+              select: { id: true },
+            });
             if (existing) return { id: existing.id, created: false };
             const created = await tx.processPartyRole.create({ data: { tenant_id: actor.tenantId, process_id: input.processId,
-              party_id: input.partyId, role: input.role, snapshot: input.snapshot as Prisma.InputJsonValue,
+              party_id: input.partyId, role: input.role, snapshot: { ...input.snapshot, legacyFicheRef },
               source: "legacy_import", effective_at: input.effectiveAt, created_by: actor.userId } });
             return { id: created.id, created: true };
           },
@@ -592,8 +602,8 @@ function nominalRoleHolds(holds: readonly PlannedHold[], fields: M08RoleFields):
       (code === "PESSOA_SEM_NOME" || code === "PROCURADOR_SEM_DADOS" || code === "CONDUTOR_PAPEL_AMBIGUO")));
 }
 
-function roleEvidenceKey(processId: string, role: string, displayName: unknown, documentKey: unknown): string {
-  return JSON.stringify([processId, role, displayName, documentKey ?? null]);
+function roleEvidenceKey(processId: string, role: string, ficheRef: unknown, effectiveAt: string, displayName: unknown, documentKey: unknown): string {
+  return JSON.stringify([processId, role, ficheRef, effectiveAt, displayName, documentKey ?? null]);
 }
 
 /** Confere o acervo e os destinos do snapshot na transação que grava done, sob a lease. */
@@ -644,11 +654,11 @@ export async function assertPersistedM08RoleCoverage(
 
   const roles = await tx.processPartyRole.findMany({
     where: { tenant_id: tenantId, process_id: { in: processIds }, source: "legacy_import" },
-    select: { process_id: true, role: true, snapshot: true },
+    select: { process_id: true, role: true, effective_at: true, snapshot: true },
   });
-  const roleEvidence = new Set(roles.map(({ process_id, role, snapshot }) => {
+  const roleEvidence = new Set(roles.map(({ process_id, role, effective_at, snapshot }) => {
     const person = archiveObject(snapshot);
-    return roleEvidenceKey(process_id, role, person.displayName, person.documentKey);
+    return roleEvidenceKey(process_id, role, person.legacyFicheRef, effective_at.toISOString(), person.displayName, person.documentKey);
   }));
   const readOpenIssueReasons = async () => {
     const issues = await tx.legacyImportIssue.findMany({
@@ -694,7 +704,7 @@ export async function assertPersistedM08RoleCoverage(
       const plannedLinks = links.filter((link) => link.role === role);
       const roleFields = fields.find((entry) => entry.role === role);
       const linked = targets !== undefined && plannedLinks.length > 0 && plannedLinks.every(({ snapshot }) =>
-        targets.every((id) => roleEvidence.has(roleEvidenceKey(id, role, snapshot.displayName, snapshot.documentKey))));
+        targets.every((id) => roleEvidence.has(roleEvidenceKey(id, role, ficheRef, snapshot.recordedAt, snapshot.displayName, snapshot.documentKey))));
       const pending = roleFields && (
         nominalRoleHolds(plan.holds, roleFields).some(hasIssue) ||
         (plannedLinks.length > 0 && plan.holds.some((hold) => hold.column === roleFields.documentColumn && hasIssue(hold)))
