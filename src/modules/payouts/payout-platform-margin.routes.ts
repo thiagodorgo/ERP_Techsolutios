@@ -6,34 +6,28 @@ import { handleAsyncRoute, readRouteParam } from "../core-saas/routes/http.js";
 import { CoreSaasError } from "../core-saas/types/core-saas.types.js";
 import { requirePlatformPermission } from "../platform/platform-permissions.js";
 import { normalizePercentage } from "./payout-shares.js";
+import { readPublishedPlatformMarginRules } from "./payout-platform-margin-prisma.repository.js";
+import {
+  createPayoutPlatformMarginReader,
+  type PayoutPlatformMarginRuleView,
+} from "./payout-platform-margin.service.js";
 import { PayoutError } from "./payout.types.js";
 
-type MarginRuleView = {
-  readonly id: string;
-  readonly version: number;
-  readonly status: "DRAFT" | "ACTIVE" | "ARCHIVED";
-  readonly percentage: string;
-  readonly effectiveFrom: Date;
-  readonly effectiveTo: Date | null;
-  readonly reason: string;
-  readonly contractApprovedAt: Date | null;
-};
-
 export interface PayoutPlatformMarginRouteService {
-  listRules(organizationId: string): Promise<readonly MarginRuleView[]>;
+  listRules(organizationId: string): Promise<readonly PayoutPlatformMarginRuleView[]>;
   createDraft(input: {
     organizationId: string;
     actorId: string;
     percentage: string;
     effectiveFrom: Date;
     reason: string;
-  }): Promise<MarginRuleView>;
+  }): Promise<PayoutPlatformMarginRuleView>;
   activate(input: {
     organizationId: string;
     ruleId: string;
     actorId: string;
     contractConfirmed: true;
-  }): Promise<MarginRuleView>;
+  }): Promise<PayoutPlatformMarginRuleView>;
 }
 
 const draftSchema = z.object({
@@ -48,7 +42,10 @@ const activationSchema = z.object({
   contract_confirmed: z.unknown(),
 }).strict();
 
-export function createPayoutPlatformMarginRouter(service: PayoutPlatformMarginRouteService): Router {
+export function createPayoutPlatformMarginRouter(
+  service: Omit<PayoutPlatformMarginRouteService, "listRules"> & Partial<Pick<PayoutPlatformMarginRouteService, "listRules">>,
+  readCurrentRules = createPayoutPlatformMarginReader(readPublishedPlatformMarginRules),
+): Router {
   const router = Router();
   const rules = "/organizations/:organizationId/payout-margin-rules";
   const requireWrite = requirePlatformPermission("platform:billing:manage");
@@ -57,7 +54,8 @@ export function createPayoutPlatformMarginRouter(service: PayoutPlatformMarginRo
     rules,
     requirePlatformPermission("platform:billing:read"),
     handleAsyncRoute(async (request, response) => {
-      const result = await service.listRules(readRouteParam(request.params.organizationId));
+      const organizationId = readRouteParam(request.params.organizationId);
+      const result = await (service.listRules ? service.listRules(organizationId) : readCurrentRules(organizationId));
       response.status(200).json({ data: result.map(toRuleDto) });
     }),
   );
@@ -113,7 +111,7 @@ function invalidBody(): PayoutError {
   return new PayoutError(422, "invalid_request", "Invalid payout margin request.");
 }
 
-function toRuleDto(rule: MarginRuleView) {
+function toRuleDto(rule: PayoutPlatformMarginRuleView) {
   return {
     id: rule.id,
     version: rule.version,
