@@ -45,7 +45,7 @@ export async function listScheduledNotifications(context: NotificationApiContext
     const raw = await apiRequest<unknown>("/notifications/scheduled", toRequestOptions(context));
     return { items: adaptScheduledNotifications(raw), source: "api", forbidden: false };
   } catch (err) {
-    if (err instanceof ApiError && err.status === 403) {
+    if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
       return { items: [], source: "fallback", forbidden: true };
     }
     return { items: [], source: "fallback", forbidden: false };
@@ -74,7 +74,7 @@ export async function listCentralScheduledNotifications(
     const raw = await apiRequest<unknown>(path, toRequestOptions(context));
     return { items: adaptCentralList(raw), source: "api", forbidden: false };
   } catch (err) {
-    if (err instanceof ApiError && err.status === 403) {
+    if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
       return { items: [], source: "fallback", forbidden: true };
     }
     return { items: [], source: "fallback", forbidden: false };
