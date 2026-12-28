@@ -39,9 +39,12 @@ function filterQuery(filters: FinancialEntriesFilters, params: URLSearchParams):
   if (filters.to) params.set("to", filters.to);
 }
 
+/** A lista compara instantes: um dia sem hora valeria 00:00 no fuso universal, e o próprio dia ficaria de fora. O agregado recebe o dia puro. */
+const dayEdge = (day: string | null | undefined, time: string) => (day && /^\d{4}-\d{2}-\d{2}$/.test(day) ? `${day}T${time}-03:00` : day);
+
 export function entriesListPath(filters: FinancialEntriesFilters): string {
   const params = new URLSearchParams();
-  filterQuery(filters, params);
+  filterQuery({ ...filters, from: dayEdge(filters.from, "00:00:00.000"), to: dayEdge(filters.to, "23:59:59.999") }, params);
   params.set("limit", String(ENTRIES_PAGE_LIMIT));
   return `/financial-entries?${params}`;
 }
