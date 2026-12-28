@@ -110,7 +110,11 @@ test("T-DB-01 entregas do próprio tenant chegam ao remetente ativo com pátio; 
 
     const notifications = new NotificationService(new RlsPrismaNotificationRepository(admin));
     const warnings: string[] = [];
-    const notify = createPrismaSettledLotNotifier(admin, async () => notifications, (_, message) => { warnings.push(message); });
+    const warningSources: Array<{ lotId: unknown; message: string }> = [];
+    const notify = createPrismaSettledLotNotifier(admin, async () => notifications, ({ lotId }, message) => {
+      warnings.push(message);
+      warningSources.push({ lotId, message });
+    });
     const inbox = (fixture: typeof a) => notifications.listMyNotifications({
       tenantId: fixture.tenantId, userId: fixture.userId, roles: [], permissions: [],
     });
@@ -125,7 +129,16 @@ test("T-DB-01 entregas do próprio tenant chegam ao remetente ativo com pátio; 
     await notify({ ...input, actorId: randomUUID(), skipActingSender: true });
     await notify(input);
     const notices = await inbox(a);
-    assert.equal(notices.length, 3);
+    const lotNames = new Map(Object.entries(lots).map(([name, { lotId }]) => [lotId, name]));
+    const delivered = new Set(notices.map((notice) => notice.sourceId));
+    const missing = (["sent", "confirmed", "resent"] as const).filter((name) =>
+      !delivered.has(lots[name].lotId),
+    );
+    const diagnostics = warningSources.map(({ lotId, message }) => ({
+      lot: typeof lotId === "string" ? lotNames.get(lotId) : undefined,
+      message,
+    }));
+    assert.equal(notices.length, 3, `ausentes: ${missing.join(", ")}; avisos de diagnóstico: ${JSON.stringify(diagnostics)}`);
     const expectedPlates = new Map([
       [lots.sent.lotId, "ABC1D23"],
       [lots.confirmed.lotId, "ABC2D23"],
