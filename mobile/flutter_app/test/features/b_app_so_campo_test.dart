@@ -13,6 +13,7 @@ import 'package:erp_techsolutions_mobile/core/network/connectivity_repository.da
 import 'package:erp_techsolutions_mobile/core/sync/sync_models.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_providers.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_replay_service.dart';
+import 'package:erp_techsolutions_mobile/core/sync/unsent_provider.dart';
 import 'package:erp_techsolutions_mobile/features/auth/auth_models.dart';
 import 'package:erp_techsolutions_mobile/features/auth/ui/web_only_screen.dart';
 import 'package:erp_techsolutions_mobile/features/checklists/data/checklist_local_store.dart';
@@ -163,12 +164,16 @@ Future<_Run> _open(
   int queued = 2,
   bool offline = false,
   List<WorkOrderEvidence> evidence = const [],
+  List<SyncAction> receipts = const [],
   List<MobileChecklistAttachmentMetadata> attachments = const [],
 }) async {
   final world = GateWorld(accepted: true);
   world.signIn();
   for (var i = 1; i <= queued; i++) {
     await world.queue.enqueue(_action('so-campo-$i'));
+  }
+  for (final receipt in receipts) {
+    await world.queue.enqueue(receipt);
   }
   final api = _WorkOrderApi(refuse: refuse);
   final workOrders = InMemoryWorkOrderLocalStore();
@@ -247,6 +252,32 @@ WorkOrderEvidence _evidence(String id) => WorkOrderEvidence(
   localBlobRef: 'blob-$id',
   createdAt: DateTime.utc(2026, 12, 25, 8),
 );
+
+SyncAction _photoReceipt(WorkOrderEvidence photo, String userId) => SyncAction(
+  clientActionId: photo.localId,
+  tenantId: photo.tenantId,
+  userId: userId,
+  type: EvidenceSyncActionTypes.workOrderPhoto,
+  payload: {'evidence_id': photo.serverId},
+  status: SyncStatus.synced,
+  createdAt: photo.createdAt,
+);
+
+Future<_Run> _openSharedDevice(WidgetTester tester) {
+  final mine = _evidence('woevid-mine');
+  final other = _evidence('woevid-other');
+  return _open(
+    tester,
+    repo: _Repo(cached: _boot(allowed: false).withOwnerKey(_owner())),
+    queued: 0,
+    offline: true,
+    evidence: [mine, other],
+    receipts: [
+      _photoReceipt(mine, gateUser),
+      _photoReceipt(other, 'outra-pessoa'),
+    ],
+  );
+}
 
 MobileChecklistRun _checklistRun() => MobileChecklistRun(
   localId: 'run-1',
@@ -423,6 +454,43 @@ void main() {
     expect(gateRoute(run.container), '/web-only');
     expect(find.text('2 itens ainda a enviar'), findsOneWidget);
     expect(find.text('Nada a enviar'), findsNothing);
+  });
+
+  testWidgets('T-07C-03 web-only conta só a foto de OS da sessão', (
+    tester,
+  ) async {
+    final run = await _openSharedDevice(tester);
+    final pending = await run.container.read(webOnlyPendingProvider.future);
+    expect(pending.actions, isEmpty);
+    expect(pending.photos, 1);
+    expect(find.text('1 item ainda a enviar'), findsOneWidget);
+  });
+
+  testWidgets('T-07C-03 unsent conta só a foto de OS da sessão', (
+    tester,
+  ) async {
+    final run = await _openSharedDevice(tester);
+    final pending = await run.container.read(unsentProvider(gateTenant).future);
+    expect(pending.count, 1);
+  });
+
+  testWidgets('N2 recibo antigo sem dono mantém a foto de OS na contagem', (
+    tester,
+  ) async {
+    final photo = _evidence('woevid-legacy');
+    final run = await _open(
+      tester,
+      repo: _Repo(cached: _boot(allowed: false).withOwnerKey(_owner())),
+      queued: 0,
+      offline: true,
+      evidence: [photo],
+      receipts: [_photoReceipt(photo, '  ')],
+    );
+    expect((await run.container.read(webOnlyPendingProvider.future)).photos, 1);
+    expect(
+      (await run.container.read(unsentProvider(gateTenant).future)).count,
+      1,
+    );
   });
 
   testWidgets('N2 a foto com envio de dados ainda na fila conta uma vez só', (
