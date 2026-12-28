@@ -260,6 +260,90 @@ test("T-21–26 · GET da ficha fiscal concilia a guia e usa a fonte fiscal", as
       assert.equal((await summary(undefined, "viewer")).status, 403);
       assert.equal((await summary(randomUUID())).status, 404);
     });
+
+    async function list(query = "", role = "auditor") {
+      const response = await fetch(`${baseUrl}?${query}`, {
+        headers: { "x-tenant-id": tenantId, "x-user-id": userId, "x-role": role },
+        signal: AbortSignal.timeout(15000),
+      });
+      return { status: response.status, body: await response.json() };
+    }
+
+    await t.test("T-28 · totais da lista e dos indicadores coincidem antes da paginação", async (listTest) => {
+      const fresh = await seed("10.00", "2.00", true);
+      const anotherFresh = await seed("10.00", "2.00", true);
+      const rejected = await seed("10.00", "2.00", true);
+      const unknown = await seed("10.00", "2.00", true);
+      const pending = await seed("10.00", "2.00", true);
+      const anotherPending = await seed("10.00", "2.00", true);
+      const now = new Date("2099-12-06T12:00:00Z");
+      const threshold = new Date(now.getTime() - 48 * 60 * 60 * 1000);
+      const freshTime = new Date(threshold.getTime() + 1);
+      documents.reset();
+      for (const [fixture, status, at] of [
+        [example, "PROCESSING", threshold], [fresh, "PROCESSING", freshTime], [anotherFresh, "PROCESSING", freshTime],
+        [exact, "CONFIRMED", now], [rejected, "REJECTED", now], [unknown, "UNKNOWN", now],
+      ] as const) {
+        documents.seedDocumentForTests({
+          ...document, id: randomUUID(), processId: fixture.processId, chargeId: fixture.service.id,
+          status, createdAt: at, issuedAt: at, confirmedAt: status === "CONFIRMED" ? at : null,
+        });
+      }
+      listTest.mock.timers.enable({ apis: ["Date"], now });
+      const summary = await fetch(new URL("../impound-nfse/summary", `${baseUrl}/`), {
+        headers: { "x-tenant-id": tenantId, "x-user-id": userId, "x-role": "auditor" },
+        signal: AbortSignal.timeout(15000),
+      });
+      assert.equal(summary.status, 200);
+      const { data: { kpis } } = await summary.json();
+      for (const [filter, indicator, expectedIds] of [
+        ["to_issue", "toIssue", [pending.processId, anotherPending.processId]],
+        ["processing", "processing", [fresh.processId, anotherFresh.processId]],
+        ["stuck", "stuck", [example.processId]],
+        ["rejected", "rejected", [rejected.processId]],
+        ["unknown", "unknown", [unknown.processId]],
+        ["confirmed_this_month", "confirmedThisMonth", [exact.processId]],
+      ] as const) {
+        const result = await list(`queue=released&nfse_situation=${filter}&yard_id=${yard.id}`);
+        assert.equal(result.status, 200, JSON.stringify(result.body));
+        assert.equal(result.body.pagination.total, kpis[indicator].processes, filter);
+        assert.deepEqual(new Set(result.body.items.map(({ id }: { id: string }) => id)), new Set(expectedIds), filter);
+        if (filter === "stuck") assert.equal(result.body.items[0].nfse.stuckDays, 2);
+      }
+      const page = await list("queue=released&nfse_situation=to_issue&limit=1&offset=1");
+      assert.deepEqual(page.body.pagination, { total: 2, limit: 1, offset: 1 });
+      assert.equal(page.body.items.length, 1);
+      assert.equal(page.body.items[0].nfse.worst, "to_issue");
+      assert.equal(page.body.items[0].nfse.lines.find(({ situation }: { situation: string }) => situation === "to_issue").number, null);
+      assert.equal((await list("queue=released&nfse_situation=to_issue&period_start=2099-12-01")).body.pagination.total, 0);
+      assert.equal((await list("queue=released&nfse_situation=to_issue&search=inexistente")).body.pagination.total, 0);
+      assert.equal((await list("nfse_situation=to_issue&status=ACTIVE_CUSTODY")).body.pagination.total, 0);
+      assert.deepEqual(await documents.listByProcessIds(tenantId, [pending.processId, anotherPending.processId]), []);
+    });
+
+    await t.test("T-29 · lista mantém a allowlist fiscal e valida o filtro", async () => {
+      const allowed = await list(`yard_id=${yard.id}`);
+      assert.equal(allowed.status, 200, JSON.stringify(allowed.body));
+      const row = allowed.body.items.find(({ id }: { id: string }) => id === example.processId);
+      assert.deepEqual(Object.keys(row.nfse).sort(), [
+        "confirmed", "lines", "noNoteReason", "rejectionReason", "stuckDays", "withNote", "withNoteAmount", "worst",
+      ]);
+      for (const line of row.nfse.lines) {
+        assert.deepEqual(Object.keys(line).sort(), ["amount", "chargeId", "daysInProcessing", "description", "number", "situation"]);
+      }
+      assert.equal(allowed.body.items.find(({ id }: { id: string }) => id === unpaid.processId).nfse, null);
+      const denied = await list(`yard_id=${yard.id}`, "viewer");
+      assert.equal(denied.status, 200, JSON.stringify(denied.body));
+      assert.ok(denied.body.items.length > 0);
+      assert.ok(denied.body.items.every((row: object) => !Object.hasOwn(row, "nfse")));
+      const forbidden = await list("nfse_situation=stuck", "viewer");
+      assert.equal(forbidden.status, 403);
+      assert.equal(forbidden.body.error.reason, "permission_required");
+      const invalid = await list("nfse_situation=cancelled");
+      assert.equal(invalid.status, 400);
+      assert.equal(invalid.body.error.code, "IMPOUND_FILTER_INVALID");
+      assert.equal(invalid.body.error.reason, "invalid_nfse_situation");
+    });
   } finally {
     await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
   }

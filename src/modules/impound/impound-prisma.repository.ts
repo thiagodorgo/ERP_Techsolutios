@@ -3790,6 +3790,7 @@ function buildWhere(input: ListImpoundProcessInput): Prisma.ImpoundProcessWhereI
     AND: [
       {
         tenant_id: input.tenantId,
+        ...(input.processIds !== undefined ? { id: { in: [...input.processIds] } } : {}),
         ...(input.personGap !== undefined ? { party_roles: personGapWhere(input.personGap) } : {}),
         ...(input.delivered === true ? { service_order: { is: { status: "completed" } } } : {}),
         ...(input.statuses !== undefined ? { status: { in: [...input.statuses] } } : {}),

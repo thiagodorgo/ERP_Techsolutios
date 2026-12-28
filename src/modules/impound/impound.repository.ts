@@ -1033,6 +1033,7 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
   async listProcesses(input: ListImpoundProcessInput): Promise<ListImpoundProcessResult> {
     const search = input.search?.trim().toLowerCase();
     const authority = input.authority?.trim().toLowerCase();
+    const processIds = input.processIds === undefined ? undefined : new Set(input.processIds);
     // A4/T-25 — o filtro por restrição ATIVA é resolvido ANTES da paginação e do total, num único percurso,
     // sempre com o tenant do chamador no predicado (M20). Índice por tipo: `Map.get`, sem despacho por `type`.
     const restrictionProcessIds = (() => {
@@ -1051,6 +1052,7 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
       : undefined;
     const filtered = [...this.processes.values()]
       .filter((process) => process.tenantId === input.tenantId)
+      .filter((process) => processIds === undefined || processIds.has(process.id))
       .filter((process) => input.statuses === undefined || (input.statuses as readonly string[]).includes(process.status))
       .filter((process) => input.yardId === undefined || process.yardId === input.yardId)
       .filter((process) => input.profileId === undefined || process.profileId === input.profileId)

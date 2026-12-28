@@ -37,10 +37,17 @@ export type NfseSummaryInput = {
   readonly scope: EffectiveUserAccessScope;
   readonly yardId: string | undefined;
   readonly now: Date;
+  readonly list?: { readonly processIds?: readonly string[] };
 };
 
-export type NfseSummaryDocument = NfseCurrentDocument & { readonly events: readonly NfseHistoryEvent[] | null };
-export type NfseSummaryCharge = Pick<FiscalLedgerCharge, "id" | "kind" | "totalAmount" | "settledAt" | "fiscalOrigin">;
+export type NfseSummaryDocument = NfseCurrentDocument & {
+  readonly events: readonly NfseHistoryEvent[] | null;
+  readonly number?: string | null;
+  readonly rejectionMessage?: string | null;
+};
+export type NfseSummaryCharge = Pick<FiscalLedgerCharge, "id" | "kind" | "totalAmount" | "settledAt" | "fiscalOrigin"> & {
+  readonly description?: string | null;
+};
 export type NfseSummaryProcess = {
   readonly processId: string;
   readonly yardId: string;
@@ -167,4 +174,12 @@ export function toNfseLineInput(charge: NfseSummaryCharge, isCte: boolean, row: 
     isCte,
     document,
   };
+}
+
+export function currentNfseProcessLines(process: NfseSummaryProcess, now: Date) {
+  const documents = currentNfseDocuments(process.documents.filter(({ createdAt }) => createdAt <= now));
+  return process.charges.map(({ charge, isCte }) => {
+    const document = documents.get(charge.id) ?? null;
+    return { charge, isCte, document, input: toNfseLineInput(charge, isCte, document) };
+  });
 }

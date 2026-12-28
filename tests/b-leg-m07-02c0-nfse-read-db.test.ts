@@ -77,17 +77,19 @@ if (!databaseUrl) {
           unit_amount: "86.42", total_amount: "86.42" },
       ],
     });
-    async function role(org: string, key: "auditor" | "support", permissionKey: string) {
-      const permission = await prisma.permission.upsert({
-        where: { key: permissionKey }, create: { key: permissionKey, description: permissionKey }, update: {},
-      });
+    async function role(org: string, key: "auditor" | "support", ...permissionKeys: string[]) {
       const record = await prisma.role.create({ data: { tenant_id: org, key, name: key, scope: "tenant" } });
-      await prisma.rolePermission.create({ data: { role_id: record.id, permission_id: permission.id } });
+      for (const permissionKey of permissionKeys) {
+        const permission = await prisma.permission.upsert({
+          where: { key: permissionKey }, create: { key: permissionKey, description: permissionKey }, update: {},
+        });
+        await prisma.rolePermission.create({ data: { role_id: record.id, permission_id: permission.id } });
+      }
       return record;
     }
-    const auditor = await role(tenantId, "auditor", "fiscal_documents:read");
+    const auditor = await role(tenantId, "auditor", "fiscal_documents:read", "impound:read");
     const support = await role(tenantId, "support", "impound:read");
-    const foreignAuditor = await role(otherTenantId, "auditor", "fiscal_documents:read");
+    const foreignAuditor = await role(otherTenantId, "auditor", "fiscal_documents:read", "impound:read");
     async function scopedUser(role: { id: string; key: string }, yard: { id: string; tenant_id: string }) {
       const email = `fiscal-${randomUUID()}@example.invalid`;
       const user = await prisma.user.create({ data: { tenant_id: yard.tenant_id, name: "Leitor fiscal", email, status: "active" } });
@@ -115,6 +117,12 @@ if (!databaseUrl) {
         const url = new URL("../impound-nfse/summary", `${baseUrl}/`);
         if (yardId) url.searchParams.set("yard_id", yardId);
         const response = await fetch(url, {
+          headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(15000),
+        });
+        return { status: response.status, body: await response.json() };
+      }
+      async function list(token: string, situation: string) {
+        const response = await fetch(`${baseUrl}?queue=released&nfse_situation=${situation}&limit=1`, {
           headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(15000),
         });
         return { status: response.status, body: await response.json() };
@@ -149,13 +157,28 @@ if (!databaseUrl) {
       assert.deepEqual(await summary(inScope, secondYard.id), unknownYard);
       assert.deepEqual(await summary(outsideOrg, firstYard.id), unknownYard);
 
+      await t.test("T-31 · lista fiscal segue os escopos persistidos da ficha e do resumo", async () => {
+        const page = await list(inScope, "to_issue");
+        assert.equal(page.status, 200, JSON.stringify(page.body));
+        assert.equal(page.body.pagination.total, allowedSummary.body.data.kpis.toIssue.processes);
+        assert.equal(page.body.items[0].id, custodyProcess.id);
+        assert.equal(page.body.items[0].nfse.worst, "to_issue");
+        for (const token of [outsideYard, outsideOrg]) {
+          const empty = await list(token, "to_issue");
+          assert.equal(empty.status, 200, JSON.stringify(empty.body));
+          assert.equal(empty.body.pagination.total, 0);
+          assert.deepEqual(empty.body.items, []);
+        }
+        assert.equal((await list(withoutPermission, "to_issue")).status, 403);
+      });
+
       await t.test("T-30 · histórico do resumo vem da trilha fiscal e dos instantes persistidos", async (seriesTest) => {
         const asOf = new Date("2026-12-12T15:00:00Z");
         seriesTest.mock.timers.enable({ apis: ["Date"], now: asOf });
         const seriesTenant = await organization({ immutableTrail: true });
         const tenant = { tenant_id: seriesTenant };
         const yard = await prisma.yard.create({ data: { ...tenant, name: "Pátio das séries", address: "Rua Um", city_ibge_code: "3550308" } });
-        const seriesAuditor = await role(seriesTenant, "auditor", "fiscal_documents:read");
+        const seriesAuditor = await role(seriesTenant, "auditor", "fiscal_documents:read", "impound:read");
         const { user, token } = await scopedUser(seriesAuditor, yard);
         const audit = { created_by: user.id, updated_by: user.id };
         const seriesProfile = await prisma.jurisdictionProfile.create({
@@ -263,6 +286,22 @@ if (!databaseUrl) {
         assert.equal(result.releasesWithNoteSharePct, 100);
         assert.equal(await prisma.fiscalDocument.count({ where: tenant }), 5);
         assert.equal(await prisma.fiscalDocumentEvent.count({ where: tenant }), 7);
+
+        await seriesTest.test("T-28 · filtros da lista real contam os processos dos indicadores persistidos", async () => {
+          for (const [situation, indicator] of [
+            ["to_issue", "toIssue"], ["processing", "processing"], ["stuck", "stuck"],
+            ["rejected", "rejected"], ["unknown", "unknown"], ["confirmed_this_month", "confirmedThisMonth"],
+          ] as const) {
+            const page = await list(token, situation);
+            assert.equal(page.status, 200, JSON.stringify(page.body));
+            assert.equal(page.body.pagination.total, result.kpis[indicator].processes, situation);
+            assert.deepEqual(page.body.items.map(({ id }: { id: string }) => id),
+              result.kpis[indicator].processes === 0 ? [] : [current.id], situation);
+          }
+          const restrictedSummary = await summary(token);
+          assert.deepEqual(restrictedSummary.body.data.kpis.toIssue, { processes: 1, notes: 1 });
+          assert.notEqual((await list(token, "to_issue")).body.items[0].id, custodyProcess.id);
+        });
       });
     } finally {
       await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));

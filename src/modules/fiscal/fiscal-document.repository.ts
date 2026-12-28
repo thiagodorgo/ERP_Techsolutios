@@ -934,13 +934,13 @@ export class InMemoryFiscalDocumentRepository implements FiscalDocumentRepositor
   }
 
   async readNfseSummary(input: NfseSummaryInput): Promise<NfseSummarySource> {
-    const { actor, scope, yardId, now } = input;
+    const { actor, scope, yardId, now, list } = input;
     const { tenantId } = actor;
     return getMemoryFiscalLinkStore().run(actor, async (session) => {
       const yards = (await session.yards())
         .filter((yard) => canAccessRequiredYard(scope, yard.id) && (yardId === undefined || yard.id === yardId))
         .sort((left, right) => left.name.localeCompare(right.name) || left.id.localeCompare(right.id));
-      assertNfseSummaryYard(input, yards);
+      if (!list) assertNfseSummaryYard(input, yards);
       const impound = getMemoryImpoundRepositoryForTests();
       const charges = getMemoryChargeRepositoryForTests();
       const releases = getMemoryReleaseRepositoryForTests();
@@ -948,7 +948,8 @@ export class InMemoryFiscalDocumentRepository implements FiscalDocumentRepositor
       const processesByYard = await Promise.all(yards.map(async (yard) => ({
         yard,
         processes: (await impound.listProcesses({
-          tenantId, yardId: yard.id, statuses: ["RELEASED"], limit: Number.MAX_SAFE_INTEGER, offset: 0,
+          tenantId, yardId: yard.id, statuses: ["RELEASED"], processIds: list?.processIds,
+          limit: Number.MAX_SAFE_INTEGER, offset: 0,
         })).items,
       })));
       const processIds = new Set(processesByYard.flatMap(({ processes }) => processes.map(({ id }) => id)));
@@ -959,9 +960,9 @@ export class InMemoryFiscalDocumentRepository implements FiscalDocumentRepositor
         const documents = documentsByProcess.get(document.processId) ?? [];
         documents.push(document);
         documentsByProcess.set(document.processId, documents);
-        eventsByDocument.set(document.id, []);
+        if (!list) eventsByDocument.set(document.id, []);
       }
-      this.events.forEach((event, index) => {
+      if (!list) this.events.forEach((event, index) => {
         if (event.tenantId !== tenantId) return;
         eventsByDocument.get(event.documentId)?.push({
           id: String(index).padStart(16, "0"), action: event.action, occurredAt: event.occurredAt,
@@ -971,8 +972,7 @@ export class InMemoryFiscalDocumentRepository implements FiscalDocumentRepositor
       const processes = await Promise.all(processesByYard.flatMap(({ yard, processes }) => processes.map(async ({ id }) => {
         const [ledger, release, events] = await Promise.all([
           charges.listCharges({ tenantId, processId: id }),
-          releases.findLatestReleaseByProcess(tenantId, id),
-          impound.listEvents(tenantId, id),
+          list ? undefined : releases.findLatestReleaseByProcess(tenantId, id),
         ]);
         const rows = ledger.map(toFiscalLedgerCharge);
         const classifications = await classify(yard, rows);
@@ -998,6 +998,7 @@ export class InMemoryFiscalDocumentRepository implements FiscalDocumentRepositor
             id: document.id, chargeId: document.chargeId, status: document.status, dispatchState: document.dispatchState,
             createdAt: document.createdAt, issuedAt: document.issuedAt ?? null, archivedAt: document.archivedAt ?? null,
             confirmedAt: document.confirmedAt ?? null, events: eventsByDocument.get(document.id) ?? null,
+            ...(list ? { number: document.number, rejectionMessage: document.rejectionMessage } : {}),
           })),
         };
       })));
@@ -1005,7 +1006,7 @@ export class InMemoryFiscalDocumentRepository implements FiscalDocumentRepositor
         yards: yards.map(({ id, name }) => ({ yardId: id, yardName: name })),
         processes,
         pending: processes.flatMap((process) => process.pending),
-        lockedYards: yards.filter(({ id }) => this.countStuckNfse(tenantId, id, now) > 0).length,
+        lockedYards: list ? 0 : yards.filter(({ id }) => this.countStuckNfse(tenantId, id, now) > 0).length,
       };
     });
   }

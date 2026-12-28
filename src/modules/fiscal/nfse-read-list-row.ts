@@ -1,5 +1,6 @@
-import { buildNfseReadTotals } from "./nfse-read.service.js";
-import { classifyNfseLine, NFSE_WORST_ORDER, type NfseLineInput } from "./nfse-situation.js";
+import { currentNfseProcessLines, type NfseSummaryProcess } from "./nfse-read.repository.js";
+import { buildNfseReadTotals, formatNfseCents, nfseDaysInProcessing } from "./nfse-read.service.js";
+import { classifyNfseLine, NFSE_WORST_ORDER, publicRejectionReason, redactPersonalData, type NfseLineInput } from "./nfse-situation.js";
 
 export function projectNfseListRow(lines: readonly NfseLineInput[], now: Date) {
   const { counts, withNoteTotal } = buildNfseReadTotals(null, now, lines);
@@ -26,4 +27,25 @@ export function projectNfseListRow(lines: readonly NfseLineInput[], now: Date) {
     stuckDays,
     noNoteReason,
   } as const;
+}
+
+export function projectNfseListProcess(process: NfseSummaryProcess, now: Date) {
+  const entries = currentNfseProcessLines(process, now);
+  const row = projectNfseListRow(entries.map(({ input }) => input), now);
+  let rejectionReason: string | null = null;
+  const lines = entries.map(({ charge, input, document }) => {
+    const { situation } = classifyNfseLine(input, now);
+    if (situation === "rejected") {
+      rejectionReason ??= publicRejectionReason(document?.rejectionMessage ?? null);
+    }
+    return {
+      chargeId: charge.id,
+      description: charge.description == null ? null : redactPersonalData(charge.description),
+      amount: formatNfseCents(input.amountCents),
+      situation,
+      number: situation === "none" ? null : document?.number ?? null,
+      daysInProcessing: situation === "none" ? null : nfseDaysInProcessing(document?.issuedAt, document?.confirmedAt ?? now),
+    };
+  });
+  return { ...row, rejectionReason, lines };
 }

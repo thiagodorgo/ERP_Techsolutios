@@ -648,6 +648,13 @@ export class FiscalDocumentService {
     const source = await this.documents.readNfseSummary({ actor, scope, yardId, now });
     return buildNfseSummary(source, now);
   }
+
+  async readNfseForImpoundList(actor: FiscalActor, yardId: string | undefined, now: Date, processIds?: readonly string[]) {
+    if (processIds?.length === 0) return [];
+    const scope = await this.yardAuthorizer.resolveAccessScope(actor);
+    const { processes } = await this.documents.readNfseSummary({ actor, scope, yardId, now, list: { processIds } });
+    return processes;
+  }
 }
 
 function hasExternalDispatch(document: FiscalDocument): boolean {

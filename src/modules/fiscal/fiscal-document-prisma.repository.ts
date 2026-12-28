@@ -974,7 +974,7 @@ export class PrismaFiscalDocumentRepository implements FiscalDocumentRepository 
   }
 
   async readNfseSummary(input: NfseSummaryInput): Promise<NfseSummarySource> {
-    const { actor, scope, yardId, now } = input;
+    const { actor, scope, yardId, now, list } = input;
     const tenantId = actor.tenantId;
     return withTenantRls(this.prisma, tenantId, async (tx) => {
       const yards = await tx.yard.findMany({
@@ -986,13 +986,16 @@ export class PrismaFiscalDocumentRepository implements FiscalDocumentRepository 
         select: { id: true, name: true, branch_id: true, city_ibge_code: true, active: true },
         orderBy: [{ name: "asc" }, { id: "asc" }],
       });
-      assertNfseSummaryYard(input, yards);
+      if (!list) assertNfseSummaryYard(input, yards);
       if (yards.length === 0) return { yards: [], processes: [], pending: [], lockedYards: 0 };
 
       const yardsById = new Map(yards.map((yard) => [yard.id, yard]));
       const yardIds = [...yardsById.keys()];
+      const processScope = {
+        tenant_id: tenantId, yard_id: { in: yardIds }, status: "RELEASED",
+        ...(list?.processIds === undefined ? {} : { id: { in: [...list.processIds] } }),
+      } as const;
       const { pending } = await readNfseReleasePending(tx, { tenantId, yardIds }, now);
-      const processScope = { tenant_id: tenantId, yard_id: { in: yardIds }, status: "RELEASED" } as const;
       const [processRows, documentRows, lockCandidates] = await Promise.all([
         tx.impoundProcess.findMany({
           where: processScope,
@@ -1001,11 +1004,11 @@ export class PrismaFiscalDocumentRepository implements FiscalDocumentRepository 
             charges: {
               where: { tenant_id: tenantId },
               select: {
-                id: true, kind: true, total_amount: true, settled_at: true,
+                id: true, kind: true, total_amount: true, settled_at: true, description: !!list,
                 service_catalog_id: true, billing_mode: true, tariff_id: true,
               },
             },
-            releases: {
+            releases: !list && {
               where: { tenant_id: tenantId },
               orderBy: [{ created_at: "desc" }, { id: "desc" }],
               take: 1,
@@ -1018,9 +1021,10 @@ export class PrismaFiscalDocumentRepository implements FiscalDocumentRepository 
           select: {
             id: true, process_id: true, charge_id: true, status: true, dispatch_state: true,
             issued_at: true, archived_at: true, created_at: true, confirmed_at: true,
+            number: !!list, rejection_message: !!list,
           },
         }),
-        tx.fiscalDocument.findMany({
+        list ? [] : tx.fiscalDocument.findMany({
           where: {
             tenant_id: tenantId, yard_id: { in: yardIds }, document_type: FISCAL_DOCUMENT_TYPE,
             status: "PROCESSING", archived_at: null,
@@ -1028,7 +1032,7 @@ export class PrismaFiscalDocumentRepository implements FiscalDocumentRepository 
           select: { yard_id: true, issued_at: true },
         }),
       ]);
-      const events = await loadNfseHistoryEvents(tx, tenantId, documentRows.map(({ id }) => id));
+      const events = list ? null : await loadNfseHistoryEvents(tx, tenantId, documentRows.map(({ id }) => id));
       const documentsByProcess = new Map<string, NfseSummaryDocument[]>();
       for (const row of documentRows) {
         const documents = documentsByProcess.get(row.process_id) ?? [];
@@ -1036,7 +1040,8 @@ export class PrismaFiscalDocumentRepository implements FiscalDocumentRepository 
           id: row.id, chargeId: row.charge_id, status: row.status as FiscalDocumentStatus,
           dispatchState: row.dispatch_state as FiscalDocumentDispatchState, issuedAt: row.issued_at,
           archivedAt: row.archived_at, createdAt: row.created_at, confirmedAt: row.confirmed_at,
-          events: events.get(row.id) ?? null,
+          events: events?.get(row.id) ?? null,
+          ...(list ? { number: row.number, rejectionMessage: row.rejection_message } : {}),
         });
         documentsByProcess.set(row.process_id, documents);
       }
@@ -1046,6 +1051,7 @@ export class PrismaFiscalDocumentRepository implements FiscalDocumentRepository 
         const yard = yardsById.get(process.yard_id!)!;
         const charges = process.charges.map((charge) => ({
           id: charge.id, kind: charge.kind, totalAmount: canonicalLedgerAmount(charge.total_amount), settledAt: charge.settled_at,
+          ...(list ? { description: charge.description } : {}),
           fiscalOrigin: {
             kind: charge.kind as HistoricalCharge["kind"], serviceCatalogId: charge.service_catalog_id,
             billingMode: charge.billing_mode, tariffId: charge.tariff_id,
@@ -1054,7 +1060,7 @@ export class PrismaFiscalDocumentRepository implements FiscalDocumentRepository 
         const classifications = await classify({
           id: yard.id, name: yard.name, branchId: yard.branch_id, cityIbgeCode: yard.city_ibge_code, active: yard.active,
         }, charges);
-        const [release] = process.releases;
+        const release = list ? undefined : process.releases[0];
         return {
           processId: process.id,
           yardId: yard.id,
