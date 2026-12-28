@@ -34,6 +34,8 @@ const ENTRY_POINTS = [
 ];
 const FORBIDDEN_MODULE = /(gateway|asaas|payment|billing|charg|invoice|fiscal|nfse|nfe|notification|notify|mail|sms|whatsapp|push|outbox|queue|jobs?\b|\.jobs|scheduler|cron|webhook)/i;
 const ALLOWED_PACKAGES = new Set(["@prisma/client", "node:crypto", "node:util"]);
+// Dois pares nomeados: a régua de criação LÊ config/requisitos-de-criacao.json. Qualquer outro arquivo com esses pacotes continua acusado.
+const CRITERIA_FILE_PACKAGES = new Set(["node:fs", "node:url"].map((name) => `src/modules/creation-requirements/creation-requirements.ts -> ${name}`));
 // Chamada solta (não método: `regex.exec(` é leitura) ou de módulo de rede/processo.
 const FORBIDDEN_CALL = /(?<![.\w])(fetch|XMLHttpRequest|axios|got|undici|spawn|exec|execFile)\s*\(|\b(?:http|https|net|dgram|child_process)\.\w+\s*\(/;
 
@@ -80,7 +82,7 @@ function runtimeGraph(): { files: Set<string>; packages: Set<string>; typeOnly: 
         continue;
       }
       if (edge.specifier.startsWith(".")) pending.push(resolveLocal(file, edge.specifier));
-      else packages.add(edge.specifier);
+      else if (!CRITERIA_FILE_PACKAGES.has(`${file} -> ${edge.specifier}`)) packages.add(edge.specifier);
     }
   }
   return { files, packages, typeOnly };

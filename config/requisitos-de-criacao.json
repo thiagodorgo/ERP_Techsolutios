@@ -1390,6 +1390,19 @@
     }
   },
   "internos": {
+    "fiscalCteTransportConfirmation": {
+      "classe": "INTERNO",
+      "exige": ["processId", "confirmedByUserId", "confirmedAt", "origin", "destination"],
+      "conferidoEm": {
+        "arquivo": "src/modules/fiscal/cte-transport-route.ts",
+        "funcao": "confirmCteTransportRoute"
+      },
+      "tela": null,
+      "teste": "tests/b-leg-m07-03-cte-route-source-db.test.ts",
+      "rotas": [],
+      "falta": null,
+      "motivo": "Guarda cada versão do trajeto confirmado por uma pessoa em um processo existente; cidade, UF e código do município dos dois extremos são conferidos antes de gravar."
+    },
     "receptionDocumentConfirmation": {
       "classe": "INTERNO",
       "exige": ["processId", "paper", "version"],
