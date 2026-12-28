@@ -17,6 +17,7 @@ import { isAdministrativeTeam } from "../../registry/teams/teams.adapter";
 import { useAccessHistory } from "../../sessions/useAccessHistory";
 import { useSessions } from "../../sessions/useSessions";
 import { AccessGrantDialog } from "../components/AccessGrantDialog";
+import { PermissoesExtrasDialog } from "../components/PermissoesExtrasDialog";
 import { WorkOrderCreateGrantDialog } from "../components/WorkOrderCreateGrantDialog";
 import { LateEntryGrantDialog } from "../components/LateEntryGrantDialog";
 import { InvitationResultDialog } from "../components/InvitationResultDialog";
@@ -245,7 +246,7 @@ export function UsersPage() {
   useAutoRefresh(refresh, { enabled: Boolean(activeContext) });
 
   const canManage = can("users.manage");
-  const canManageWorkOrderGrant = session?.user.backendRoles?.includes("tenant_admin") === true;
+  const isTenantAdmin = session?.user.backendRoles?.includes("tenant_admin") === true;
   // B-USERS-CONCESSAO-PAINEL — dar ou tirar SÓ a "Visão da organização". Quem tem esta permissão e não cuida de usuários (o
   // gestor) vê só este controle, nunca o formulário. A tela esconde; quem decide é o servidor.
   const canGrantView = can("users:grant_organization_view");
@@ -287,6 +288,10 @@ export function UsersPage() {
   const [viewTargetId, setViewTargetId] = useState<string | null>(null);
   // F5 — "Reenviar convite" direto do detalhe; vale só na organização em que foi aberto.
   const [resendTarget, setResendTarget] = useState<{ readonly tenantId?: string; readonly user: User } | null>(null);
+  const [extrasTarget, setExtrasTarget] = useState<{ id: string; tenantId: string } | null>(null);
+  const extrasUser = isTenantAdmin && extrasTarget && extrasTarget.tenantId === activeContext?.tenantId
+    ? items.find((user) => user.id === extrasTarget.id && user.manageable === true)
+    : undefined;
   const [workOrderTargetId, setWorkOrderTargetId] = useState<{ id: string; tenantId: string } | null>(null);
   const workOrderTarget = workOrderTargetId && workOrderTargetId.tenantId === activeContext?.tenantId ? items.find((user) => user.id === workOrderTargetId.id) ?? null : null;
   const [lateEntryTargetId, setLateEntryTargetId] = useState<{ id: string; tenantId: string } | null>(null);
@@ -581,7 +586,12 @@ export function UsersPage() {
               </div>
             ) : null}
             <div className="pat-ab-detail-actions users-detail-actions">
-              {canManageWorkOrderGrant && activeContext && user.manageable !== false && rolesData.source === "api" ? (
+              {isTenantAdmin && activeContext?.tenantId && user.manageable === true ? (
+                <button type="button" className="pat-btn" onClick={() => setExtrasTarget({ id: user.id, tenantId: activeContext.tenantId })}>
+                  Permissões extras
+                </button>
+              ) : null}
+              {isTenantAdmin && activeContext && user.manageable !== false && rolesData.source === "api" ? (
                 <button type="button" className="pat-btn" onClick={() => setWorkOrderTargetId({ id: user.id, tenantId: activeContext.tenantId })}>Inserir chamado</button>
               ) : null}
               {canManage && user.manageable !== false ? (
@@ -923,7 +933,11 @@ export function UsersPage() {
 
       {revealed ? <TemporaryPasswordDialog key={revealed.opening} userName={revealed.userName} temporaryPassword={revealed.temporaryPassword} onClose={() => setRevealed(null)} /> : null}
 
-      {workOrderTarget && activeContext && canManageWorkOrderGrant && rolesData.source === "api" ? (
+      {extrasUser && activeContext ? (
+        <PermissoesExtrasDialog key={`${activeContext.tenantId}:${extrasUser.id}`} user={extrasUser} context={context}
+          onClose={() => setExtrasTarget(null)} />
+      ) : null}
+      {workOrderTarget && activeContext && isTenantAdmin && rolesData.source === "api" ? (
         <WorkOrderCreateGrantDialog key={`${activeContext.tenantId}:${workOrderTarget.id}`} user={workOrderTarget} context={context}
           baseAllowed={rolesData.roles.some((definition) => workOrderTarget.roles.includes(definition.role) && definition.permissions.includes("work_orders:create"))}
           onClose={() => setWorkOrderTargetId(null)} />
