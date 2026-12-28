@@ -72,6 +72,8 @@ export type FinanceiroViewModel = {
   readonly access: {
     readonly readEntries: boolean;
     readonly readTitles: boolean;
+    readonly readReceivables?: boolean;
+    readonly readPayables?: boolean;
     readonly readAccounts: boolean;
     readonly pay: boolean;
     readonly createEntry: boolean;
@@ -485,7 +487,7 @@ export function FinanceiroViewA(model: FinanceiroViewModel) {
       : hasLocalFilter
         ? `${visible.length} resultados entre ${list.items.length} títulos carregados · ${list.total} títulos no servidor (sem este filtro)`
         : `${visible.length} resultados entre ${list.items.length} títulos carregados · ${list.total} títulos no servidor`;
-    if (!access.readTitles) {
+    if (!(receivable ? (access.readReceivables ?? access.readTitles) : (access.readPayables ?? access.readTitles))) {
       body = (
         <StatePanel
           tone="forbidden"
@@ -825,7 +827,7 @@ export function FinanceiroViewA(model: FinanceiroViewModel) {
       <div className="pat-table">
         <div className="pat-table__topbar">
           <div className="pat-os-tabs" role="tablist" aria-label="Seções do Financeiro">
-            {tabs.map((item) => (
+            {tabs.filter((item) => item.id === "rec" ? (access.readReceivables ?? access.readTitles) : item.id === "pag" ? (access.readPayables ?? access.readTitles) : true).map((item) => (
               <button
                 key={item.id}
                 type="button"

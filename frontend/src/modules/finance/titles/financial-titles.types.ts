@@ -61,6 +61,7 @@ export type FinancialTitlesData = {
   readonly pagination: FinancialTitlesPagination;
   readonly source: FinancialTitlesSource;
   readonly fallbackReason?: string;
+  readonly directionForbidden?: boolean;
 };
 
 export type FinancialTitlesApiContext = {

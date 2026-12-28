@@ -218,6 +218,7 @@ export function useFinancialTitles(direction: FinancialTitleDirection, options: 
     loadMore,
     source: data.source,
     fallbackReason: data.fallbackReason,
+    directionForbidden: data.directionForbidden === true,
     loading: loading || dataFilterKey !== filterKey,
     filterKey,
     isRefreshing,

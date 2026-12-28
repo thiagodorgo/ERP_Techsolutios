@@ -50,6 +50,7 @@ export function BaixaAgrupadaModal({
   accounts,
   history,
   lists,
+  allowedDirections,
   listsFiltered,
   cashBoard,
   onCash,
@@ -61,6 +62,7 @@ export function BaixaAgrupadaModal({
   readonly accounts: readonly FinancialAccount[];
   readonly history: HistoryOptions;
   readonly lists: Readonly<Record<FinancialTitleDirection, TitleList>>;
+  readonly allowedDirections: Readonly<Record<FinancialTitleDirection, boolean>>;
   /** A lista do Financeiro está com filtro de classificação: a janela mostra só o que passou por ele. */
   readonly listsFiltered: boolean;
   readonly cashBoard: FinanceCashBoard;
@@ -79,7 +81,7 @@ export function BaixaAgrupadaModal({
   const [phase, setPhase] = useState<Phase>(attempt ? "uncertain" : "idle");
   const [view, setView] = useState<"nova" | "feitas">("nova");
   const [step, setStep] = useState<"marcar" | "pagar">("marcar");
-  const [direction, setDirection] = useState<FinancialTitleDirection>("receivable");
+  const [direction, setDirection] = useState<FinancialTitleDirection>(allowedDirections.receivable ? "receivable" : "payable");
   const [pickedYardId, setPickedYardId] = useState("");
   const [filter, setFilter] = useState<Filter>("todas");
   const [search, setSearch] = useState("");
@@ -433,7 +435,7 @@ export function BaixaAgrupadaModal({
           {cashWarning && !message ? <p className="ui-alert ui-alert--warning">O caixa deste pátio está fechado: o recebimento em dinheiro só entra com ele aberto.</p> : null}
           <div className="baixa-agrupada__acoes">
             <span className="baixa-agrupada__nota">
-              {tooMany ? `São ${payments.length} pagamentos; o máximo é ${MAX_BATCH_PAYMENTS}. Volte e marque menos parcelas.` : `${plural(fresh.length, "parcela", "parcelas")} · ${yardName(yardId)}. O servidor confere o total antes de gravar.`}
+              {tooMany ? `São ${payments.length} pagamentos; o máximo é ${MAX_BATCH_PAYMENTS}. Volte e marque menos parcelas.` : `${plural(fresh.length, "parcela", "parcelas")} · ${yardName(yardId)}. O sistema confere o total antes de gravar.`}
             </span>
             {cashWarning && cashBoard.enabled ? (
               <button type="button" className="pat-btn" disabled={locked} onClick={() => onCash(yardId)}>
@@ -490,7 +492,7 @@ export function BaixaAgrupadaModal({
       {tabs}
       <div className="baixa-agrupada__barra">
         <div className="pat-os-tabs" role="group" aria-label="Tipo de parcela">
-          {(["receivable", "payable"] as const).map((key) => (
+          {(["receivable", "payable"] as const).filter((key) => allowedDirections[key]).map((key) => (
             <button
               key={key}
               type="button"

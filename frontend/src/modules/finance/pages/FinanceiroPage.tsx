@@ -65,9 +65,15 @@ export function FinanceiroPage() {
   const canOpenExpenses = can("expense_policy:read") || can("expense_report:read") || can("expense_report:read_own") || can("expense_report:create");
   const state = readFinanceState(location.search);
 
+  const canReadTitle = (direction: FinancialTitle["direction"]) =>
+    can("financial_titles:read") || can(direction === "receivable" ? "financial_receivables:read" : "financial_payables:read");
+  let readReceivables = canReadTitle("receivable");
+  let readPayables = canReadTitle("payable");
   const access = {
     readEntries: can("financial_entries:read"),
-    readTitles: can("financial_titles:read"),
+    readTitles: readReceivables || readPayables,
+    readReceivables,
+    readPayables,
     readAccounts: can("financial_accounts:read"),
     pay: can("financial_entries:create"),
     createEntry: can("financial_entries:create"),
@@ -83,7 +89,7 @@ export function FinanceiroPage() {
     updateTitle: can("financial_titles:update"),
     deleteTitle: can("financial_titles:delete"),
     // B-J4 (F4): a rota da baixa agrupada exige esta chave; a leitura de títulos é o que dá o que marcar.
-    settlementBatch: can("financial_entries:create") && can("financial_titles:read"),
+    settlementBatch: can("financial_entries:create") && (readReceivables || readPayables),
   };
 
   const summary = useFinancialSummary();
@@ -101,6 +107,12 @@ export function FinanceiroPage() {
   const titleFilterActive = Boolean(titleFilters.costCenterId || titleFilters.originCategoryId || titleFilters.withoutCostCenter);
   const receivables = useFinancialTitles("receivable", { focusTitleId: state.tab === "rec" ? focusTitleId : null, filters: titleFilters });
   const payables = useFinancialTitles("payable", { focusTitleId: state.tab === "pag" ? focusTitleId : null, filters: titleFilters });
+  readReceivables = readReceivables && !receivables.loading && !receivables.directionForbidden;
+  readPayables = readPayables && !payables.loading && !payables.directionForbidden;
+  access.readReceivables = readReceivables;
+  access.readPayables = readPayables;
+  access.readTitles = readReceivables || readPayables;
+  access.settlementBatch = can("financial_entries:create") && access.readTitles;
   // A escrita segue a chave geral ou a do lado do título (a mesma regra da rota); quem decide é o servidor.
   const canClassify = (direction: FinancialTitle["direction"]) =>
     can("financial_titles:update") || can(direction === "receivable" ? "financial_receivables:update" : "financial_payables:update");
@@ -453,6 +465,7 @@ export function FinanceiroPage() {
           context={accounts.context}
           accounts={accounts.items}
           history={historyCategories}
+          allowedDirections={{ receivable: readReceivables, payable: readPayables }}
           lists={{ receivable: receivables, payable: payables }}
           listsFiltered={titleFilterActive}
           cashBoard={cashBoard}

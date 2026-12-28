@@ -819,3 +819,36 @@ test("baixas feitas: agrupa os lançamentos do lote e estorna um a um só com a 
 test("âncora do plano (M-J4-07): o portão da baixa agrupada é financial_entries:create", () => {
   assert.match(readFileSync(new URL("../src/modules/finance/pages/FinanceiroPage.tsx", import.meta.url), "utf8"), /settlementBatch: can\("financial_entries:create"\)/);
 });
+
+for (const [name, sides] of [
+  ["só recebíveis", ["receivable"]],
+  ["só pagáveis", ["payable"]],
+  ["ambos", ["receivable", "payable"]],
+  ["nenhum", []],
+] as const) {
+  test(`J1-02 · ${name}: só oferece os lados autorizados`, async () => {
+    const sidePermissions = sides.map((side) => side === "receivable" ? "financial_receivables:read" : "financial_payables:read");
+    const page = await mount({ permissions: ["financial_entries:read", "financial_accounts:read", "financial_entries:create", ...sidePermissions] });
+    try {
+      const shortcut = buttonHas(page.container, "Baixa agrupada");
+      assert.equal(Boolean(shortcut), sides.length > 0, "atalho acompanha leitura e criação");
+      if (shortcut) {
+        await press(shortcut);
+        assert.equal(Boolean(buttonByText(dialog(), "A receber")), sides.includes("receivable" as never));
+        assert.equal(Boolean(buttonByText(dialog(), "A pagar")), sides.includes("payable" as never));
+        if (sides.includes("receivable" as never)) await pick("patio", "patio-centro");
+        assert.equal(Boolean(rowFor("NF 101")), sides.includes("receivable" as never));
+        if (!sides.includes("receivable" as never)) assert.ok(rowFor("BOL 9"), "abre diretamente em pagáveis");
+      }
+    } finally { await page.unmount(); }
+  });
+}
+
+test("J1-02 · negativa individual prevalece sobre leitura geral", async () => {
+  const page = await mount({ permissions: FULL, override: (call) => call.url.startsWith("/financial-titles?") && call.url.includes("direction=payable") ? apiError(403, "direction_forbidden") : undefined });
+  try {
+    await press(buttonHas(page.container, "Baixa agrupada"));
+    assert.ok(buttonByText(dialog(), "A receber"));
+    assert.equal(buttonByText(dialog(), "A pagar"), undefined);
+  } finally { await page.unmount(); }
+});
