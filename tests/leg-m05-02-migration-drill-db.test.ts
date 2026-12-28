@@ -7,7 +7,7 @@ import test from "node:test";
 import { Client } from "pg";
 import { withUtcSessionTimezone } from "../src/database/pg-connection.js";
 
-const migrationName = "20270110071800_leg_m05_02_payout_allocation";
+const migrationName = "20270110134600_leg_m05_02_payout_allocation";
 const marginMigrationName = "20270108085500_payout_platform_margin_rules";
 const migrations = new URL("../prisma/migrations/", import.meta.url);
 const readMigration = (name: string) => readFileSync(new URL(`${name}/migration.sql`, migrations), "utf8");

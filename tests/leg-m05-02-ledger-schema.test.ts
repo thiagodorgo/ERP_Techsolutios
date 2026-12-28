@@ -8,7 +8,7 @@ import type { PayoutRule } from "../src/modules/payouts/payout.types.js";
 import type { PayoutCalculationInput } from "../src/modules/payouts/payout-allocation.types.js";
 
 const migration = readFileSync(new URL(
-  "../prisma/migrations/20270110071800_leg_m05_02_payout_allocation/migration.sql",
+  "../prisma/migrations/20270110134600_leg_m05_02_payout_allocation/migration.sql",
   import.meta.url,
 ), "utf8").replaceAll("\r\n", "\n");
 const schema = readFileSync(new URL("../prisma/schema.prisma", import.meta.url), "utf8");
