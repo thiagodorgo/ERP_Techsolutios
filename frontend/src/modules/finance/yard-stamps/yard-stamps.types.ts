@@ -1,0 +1,65 @@
+import type { FinanceApiContext } from "../entries/financial-entries.types";
+
+// B-SEG-FINANCEIRO-CARIMBO (F2) — tipos da tela "Sem pátio". Espelham o contrato de `/financial-yard-stamps`.
+
+export type YardStampsApiContext = FinanceApiContext;
+
+export type StampRecordType = "title" | "entry" | "cheque";
+export type StampOrigin = "manual_settlement" | "work_order_title" | "title_propagation" | "reversal" | "cheque_settlement";
+export type StampRecordRef = { readonly type: StampRecordType; readonly recordId: string };
+
+/** Quantos registros de um tipo estão sem pátio e a soma deles, os dois contados pelo servidor. */
+export type PendingTotal = { readonly type: StampRecordType; readonly count: number; readonly amount: number };
+
+/** Registros que andam juntos (título, pagamentos e cheques ligados), com o pátio que a origem prova. */
+export type StampFamily = {
+  readonly familyId: string;
+  readonly yardId: string | null;
+  /** A conta não recebe mais deste pátio: aplicar pede confirmação com justificativa. */
+  readonly formerAccount: boolean;
+  readonly origin: StampOrigin;
+  readonly processId: string | null;
+  readonly items: readonly StampRecordRef[];
+  /** `null` quando o servidor não informa o valor da família (ele manda zero). */
+  readonly amount: number | null;
+  readonly accountId: string | null;
+  readonly occurredAt: string | null;
+};
+
+export type StampDraft = { readonly batchId: string; readonly families: readonly StampFamily[] };
+
+export type StampItemStatus = "proposed" | "excluded" | "applied" | "changed" | "undone" | "kept";
+export type StampBatchItem = StampRecordRef & {
+  readonly familyId: string;
+  readonly yardId: string | null;
+  readonly status: StampItemStatus;
+};
+export type StampBatch = {
+  readonly id: string;
+  readonly mode: "certain" | "manual";
+  readonly status: "draft" | "applied" | "undone";
+  readonly appliedAt: string | null;
+  readonly items: readonly StampBatchItem[];
+};
+
+export type ApplyResult = { readonly applied: number; readonly kept: number };
+export type UndoKeptReason = "linked_record_after" | "title_changed_after" | "reconciled_after";
+export type UndoResult = { readonly undone: number; readonly kept: readonly { readonly familyId: string; readonly reason: UndoKeptReason | null }[] };
+
+/** Um título, lançamento ou cheque como a lista mostra. */
+export type StampRecord = StampRecordRef & {
+  readonly yardId: string | null;
+  readonly person: string | null;
+  readonly amount: number;
+  readonly date: string | null;
+  readonly accountId: string | null;
+  readonly document: string | null;
+  readonly titleId: string | null;
+  /** O que se sabe da origem, em texto. É só indício: nunca escolhe o pátio. */
+  readonly hint: string;
+};
+
+export type PendingSource = "receivable" | "payable" | "entries";
+export type PendingCursor = Readonly<Partial<Record<PendingSource, number>>>;
+/** `next` vazio = tudo foi lido. */
+export type PendingRecordsPage = { readonly records: readonly StampRecord[]; readonly next: PendingCursor };
