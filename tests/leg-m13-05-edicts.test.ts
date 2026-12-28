@@ -173,12 +173,12 @@ async function seedCredential(ctx: Pick<PortalCtx, "tenantId">, opts: { authorit
   return { session: await signAuthoritySession({ credentialId: created.id }, { secret: SESSION_SECRET }) };
 }
 
-async function portalGet(ctx: PortalCtx, path: string, session?: string): Promise<{ status: number; text: string; json: () => any }> {
+async function portalGet(ctx: PortalCtx, path: string, session?: string): Promise<{ status: number; headers: Headers; text: string; json: () => any }> {
   const response = await fetch(`${ctx.baseUrl}/portal/v1/authority${path}`, {
     headers: session ? { authorization: `Bearer ${session}` } : {},
   });
   const text = await response.text();
-  return { status: response.status, text, json: () => JSON.parse(text) as unknown };
+  return { status: response.status, headers: response.headers, text, json: () => JSON.parse(text) as unknown };
 }
 
 type EdictListPayload = { data: { items: Array<{ plate: string | null; creditorName: string | null; status: string; statusLabel: string; [key: string]: unknown }>; total: number } };
@@ -388,6 +388,11 @@ test("T-ED-07 portal valida JWE ACTIVE e unidade (401 uniforme; sem unidade vazi
   const denied = await portalGet(ctx, "/reports/notification-edicts?month=2026-11", suspended.session);
   assert.equal(denied.status, 401);
   assert.equal(denied.text, noSession.text);
+  for (const session of [undefined, "not-a-jwe", suspended.session]) {
+    const deniedPrint = await portalGet(ctx, "/reports/notification-edicts/print?month=2026-11", session);
+    assert.equal(deniedPrint.status, 401);
+    assert.equal(deniedPrint.text, noSession.text);
+  }
 
   const noUnit = await seedCredential(ctx, { authorityUnitId: null });
   const empty = await portalGet(ctx, "/reports/notification-edicts?month=2026-11", noUnit.session);
@@ -395,6 +400,10 @@ test("T-ED-07 portal valida JWE ACTIVE e unidade (401 uniforme; sem unidade vazi
   const emptyPayload = empty.json() as { data: { items: unknown[]; total: number } };
   assert.equal(emptyPayload.data.total, 0);
   assert.deepEqual(emptyPayload.data.items, []);
+  const emptyPrint = await portalGet(ctx, "/reports/notification-edicts/print?month=2026-11", noUnit.session);
+  assert.equal(emptyPrint.status, 200);
+  assert.match(emptyPrint.text, /\(0 registros\)/);
+  assert.match(emptyPrint.text, /<tbody><\/tbody>/);
 
   const cred = await seedCredential(ctx, { authorityUnitId: unitX });
   const ok = await portalGet(ctx, "/reports/notification-edicts?month=2026-11", cred.session);
@@ -429,6 +438,55 @@ test("T-ED-08 descendente entra e irmã fica fora; filtro cliente não amplia", 
   assert.equal(widened.status, 200);
   const widenedPayload = widened.json() as { data: { items: Array<{ plate: string | null }> } };
   assert.deepEqual(new Set(widenedPayload.data.items.map((item) => item.plate)), new Set(["PX-1", "PY-1"]));
+});
+
+test("T-ED-04/05/06 portal imprime as linhas autorizadas na ordem da lista e protege o documento e o JSON", async (t) => {
+  const ctx = await portalHarness(t);
+  const root = await seedUnit(ctx, "ORGAO", "Raiz");
+  const child = await seedUnit(ctx, "DELEGACIA", "Filha", root);
+  const sibling = await seedUnit(ctx, "ORGAO", "Irmã");
+  const { session } = await seedCredential(ctx, { authorityUnitId: root });
+  const repo = getMemoryNotificationEdictRepositoryForTests();
+  const live = vivo({ drv: "DRV-ROOT", ownerName: "<Proprietário & Filho>", unitId: root });
+  repo.setVivo(ctx.tenantId, [
+    live,
+    vivo({ drv: "DRV-ISSUED", status: "ISSUED", unitId: child }),
+    vivo({ drv: "DRV-SIBLING", unitId: sibling }),
+  ]);
+  repo.setHistorico(ctx.tenantId, [historico({ drv: "DRV-HISTORY", unitId: child })]);
+  repo.setVivo(ctx.otherTenantId, [vivo({ drv: "DRV-OTHER-TENANT", unitId: root })]);
+
+  for (const status of ["DUE", "ISSUED"] as const) {
+    const list = await portalGet(ctx, `/reports/notification-edicts?month=${MONTH}&status=${status}`, session);
+    const printStatus = status === "DUE" ? "" : `&status=${status}`;
+    const print = await portalGet(ctx, `/reports/notification-edicts/print?month=${MONTH}${printStatus}`, session);
+    assert.equal(list.status, 200);
+    assert.equal(print.status, 200);
+
+    const { data } = list.json() as EdictListPayload;
+    const expectedDrvs = status === "DUE" ? ["DRV-ROOT", "DRV-HISTORY"] : ["DRV-ISSUED"];
+    assert.deepEqual(data.items.map((item) => item.drv), expectedDrvs);
+    assert.deepEqual(Array.from(print.text.matchAll(/<tr><td>(DRV-[A-Z-]+)<\/td>/g), (row) => row[1]), expectedDrvs);
+    assert.equal(data.total, expectedDrvs.length);
+    assert.ok(print.text.includes(data.total === 1 ? "(1 registro)" : `(${data.total} registros)`));
+    if (status === "DUE") {
+      assert.ok(print.text.includes("&lt;Proprietário &amp; Filho&gt;"));
+      assert.ok(!print.text.includes(live.ownerName!));
+    }
+
+    for (const item of data.items) assert.deepEqual(Object.keys(item).sort(), [...ALLOWLIST_KEYS].sort());
+    for (const privateId of [ctx.tenantId, live.processId]) {
+      assert.ok(!list.text.includes(privateId));
+      assert.ok(!print.text.includes(privateId));
+    }
+    assert.match(print.text, /@page\s*\{\s*size:\s*A4 landscape/);
+    assert.doesNotMatch(print.text, /<(?:script|iframe|img|link|form|a)\b|\b(?:src|href)\s*=/i);
+    assert.equal(print.headers.get("content-security-policy"), "sandbox");
+    for (const response of [print, list]) {
+      assert.equal(response.headers.get("cache-control"), "private, no-store");
+      assert.equal(response.headers.get("x-content-type-options"), "nosniff");
+    }
+  }
 });
 
 // ── B-GRV-TESTES-914 — o filtro de pátio e de filial do console vale para os dois braços ─────────────────────
