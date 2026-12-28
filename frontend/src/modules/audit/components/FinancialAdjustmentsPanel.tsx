@@ -64,7 +64,7 @@ export function FinancialAdjustmentsView(props: FinancialAdjustmentsViewProps) {
           </div>
           <span style={{ display: "flex", alignItems: "center", gap: 12 }}>
             {status === "ready" ? <span className="pat-table__count">{countLabel(total)}</span> : null}
-            {props.canPrint ? (
+            {props.canPrint && status !== "forbidden" ? (
               <button type="button" className="pat-btn pat-btn--primary" disabled={!printable || props.printBusy} onClick={props.onPrint}>
                 <Printer size={15} aria-hidden="true" />
                 {props.printBusy ? "Buscando todos os registros…" : "Imprimir"}

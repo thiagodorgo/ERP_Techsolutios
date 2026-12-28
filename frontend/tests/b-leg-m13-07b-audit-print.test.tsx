@@ -121,9 +121,9 @@ test("sem permissão não há botão de imprimir; com permissão há", async () 
   assert.doesNotMatch(html(<FinancialAdjustmentsView {...props} canPrint={false} />), /Imprimir/);
   const forbidden = html(<FinancialAdjustmentsView {...props} status="forbidden" rows={[]} total={0} />);
   assert.ok(forbidden.includes("Acesso não permitido"));
-  assert.match(forbidden, /<button[^>]*disabled=""[^>]*>/);
+  assert.doesNotMatch(forbidden, /<button[^>]*>.*Imprimir<\/button>/);
 
   const page = await readFile(new URL("../src/modules/audit/pages/AuditTenantPage.tsx", import.meta.url), "utf8");
-  assert.match(page, /const canPrint = hasAny\(\["audit:read", "audit\.read", "audit:view"\]\);/);
+  assert.match(page, /const canPrint = hasAny\(\["audit\.read"\]\);/);
   assert.match(page, /canPrint=\{canPrint\}/);
 });
