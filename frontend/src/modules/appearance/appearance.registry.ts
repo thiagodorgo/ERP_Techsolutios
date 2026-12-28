@@ -71,6 +71,16 @@ export const APPEARANCE_SCREENS: readonly AppearanceScreen[] = [
       { value: "C", label: "Conferência do caixa" },
     ],
   },
+  // B-J5-CONSOLE-RECEBE — referência aprovada `despachos-3opcoes.reference.html`.
+  {
+    key: "despachos",
+    label: "Despachos",
+    options: [
+      { value: "A", label: "Padrão com BI" },
+      { value: "B", label: "Analítica" },
+      { value: "C", label: "Quadro por etapa" },
+    ],
+  },
   // B-APAR-OS — Ordens de Serviço (referência `screen-refs/ordens-de-servico-3opcoes.reference.html`); padrão A
   // (D-APARENCIA-RESPOSTAS (b)), sem entrada em SCREEN_DEFAULT_APPEARANCE.
   {
