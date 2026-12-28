@@ -406,7 +406,7 @@ export async function runHarnessDdl(
     try {
       await admin.$transaction(async (tx) => {
         await tx.$executeRawUnsafe(`SET LOCAL lock_timeout = '${HARNESS_DDL_LOCK_TIMEOUT_MS}ms'`);
-        // GRANT ON ALL SEQUENCES também atualiza a ACL das sequências temporárias do ensaio.
+        // A concessão de sequências do papel de ensaio também alcança as temporárias: mesma trava do catálogo.
         if (/^\s*(?:CREATE|DROP)\s+SEQUENCE\b/i.test(sql)) {
           await tx.$executeRawUnsafe("SELECT pg_advisory_xact_lock($1::bigint)", ROLE_CATALOG_ADVISORY_LOCK);
         }
