@@ -48,6 +48,8 @@ export type LegacyPromotionTarget = {
 };
 
 export type LegacyPromotionRequest = {
+  /** Ausente ou `closed_record` explícito: o corpo anterior à F6 não muda (plano :456 item 1). */
+  readonly mode?: "closed_record";
   readonly motivo: string;
   readonly target: LegacyPromotionTarget;
 };
@@ -60,12 +62,19 @@ export type LegacyIncludeInYardRequest = {
   readonly target: LegacyPromotionTarget & { readonly yardId: string };
 };
 
+export type OpenInclusionConflictDetails = {
+  readonly yardName: string | null;
+  readonly status: string;
+  readonly enteredAt: Date | null;
+};
+
 export class IncludeInYardIdentityConflictError extends Error {
   readonly statusCode = 409;
+  readonly code = "LEGACY_ARCHIVE_INCLUSION_CONFLICT";
   readonly reason = "open_process_same_identity";
 
-  constructor(readonly processId?: string) {
-    super("open_process_same_identity");
+  constructor(readonly processId?: string, readonly details?: OpenInclusionConflictDetails) {
+    super("Já existe um processo aberto com a mesma placa ou chassi.");
     this.name = "IncludeInYardIdentityConflictError";
   }
 }
