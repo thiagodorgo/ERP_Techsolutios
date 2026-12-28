@@ -174,13 +174,15 @@ export function buildNfseSummary(source: NfseSummarySource, now: Date) {
       const attempts = documentsByCharge.get(charge.id) ?? [];
       historicalLines.push({
         ...input, settledAt: charge.settledAt,
-        documents: attempts.map((document) => ({ ...document, currentStatus: document.status })),
+        documents: attempts.map((document) => ({
+          ...document, issuedAt: document.issuedAt ?? null, currentStatus: document.status,
+        })),
       });
       for (const document of attempts) {
         if (document.createdAt > now) continue;
         const { situation } = classifyNfseLine(toNfseLineInput(charge, isCte, document), now);
         if (situation === "none") continue;
-        monthDocuments.push({ createdAt: document.createdAt, confirmedAt: document.confirmedAt, situation });
+        monthDocuments.push({ createdAt: document.createdAt, confirmedAt: document.confirmedAt ?? null, situation });
         if (inMonth(document.createdAt)) monthSituations.set(situation, (monthSituations.get(situation) ?? 0) + 1);
         if (document.events?.some((event) => event.fromStatus !== "PROCESSING" && event.toStatus === "PROCESSING" && isToday(event.occurredAt))) {
           processingToday++;

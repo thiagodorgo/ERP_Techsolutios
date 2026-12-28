@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import type { AddressInfo } from "node:net";
 import test from "node:test";
+import type { ChargeActorContext } from "../src/modules/charging/charge.types.js";
 import { attachReleaseDocument } from "./helpers/release-approval-document.js";
 import { setProcessYardAccount } from "./helpers/grv-patio-conta-fixture.js";
 import { recipientForStart } from "./helpers/release-recipient-start.js";
@@ -25,7 +26,7 @@ test("T-21–26 · GET da ficha fiscal concilia a guia e usa a fonte fiscal", as
   const tenant = core.createTenant({ name: "Fiscal", modules: ["patios"] });
   const { id: tenantId } = tenant;
   const userId = randomUUID();
-  const actor = {
+  const actor: ChargeActorContext = {
     tenantId, userId, roles: ["manager"],
     permissions: ["impound:read", "impound:transition", "release:process", "release:approve", "charging:settle"],
   };
@@ -33,7 +34,8 @@ test("T-21–26 · GET da ficha fiscal concilia a guia e usa a fonte fiscal", as
   const yards = getMemoryYardRepositoryForTests();
   const charges = getMemoryChargeRepositoryForTests();
   const release = createMemoryReleaseService();
-  const yard = await yards.createYard({ tenantId, name: "Pátio fiscal", address: "Rua Um", timezone: "America/Sao_Paulo", cityIbgeCode: "3550308" });
+  const branchId = randomUUID();
+  const yard = await yards.createYard({ tenantId, branchId, name: "Pátio fiscal", address: "Rua Um", timezone: "America/Sao_Paulo", cityIbgeCode: "3550308" });
   const area = await yards.createArea({ tenantId, yardId: yard.id, kind: "BLOCK", name: "Quadra" });
   const fiscal = getMemoryFiscalRepositoryForTests();
   const classification = await fiscal.createServiceClassification({
@@ -216,7 +218,7 @@ test("T-21–26 · GET da ficha fiscal concilia a guia e usa a fonte fiscal", as
     await comparePostReason("fiscal_charge_service_required");
 
     await t.test("T-27 · resumo conta notas e processos no mês de São Paulo e inclui pátio vazio", async (summaryTest) => {
-      const empty = await yards.createYard({ tenantId, name: "Pátio vazio", address: "Rua Dois", timezone: "America/Sao_Paulo" });
+      const empty = await yards.createYard({ tenantId, branchId, name: "Pátio vazio", address: "Rua Dois", timezone: "America/Sao_Paulo" });
       const boundary = new Date("2099-12-01T01:30:00Z");
       const now = new Date("2099-12-01T03:30:00Z");
       documents.reset();
