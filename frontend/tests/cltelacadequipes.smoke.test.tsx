@@ -210,25 +210,25 @@ for (const [nome, screen] of Object.entries(SCREENS)) {
     assert.equal(tela.byClass("pat-page-header").length, 1);
     assert.equal(tela.byClass("page-heading").length, 0);
     assert.equal(tela.rows().length, screen.rows);
-    assert.ok(tela.rows().every((row) => elements(row, (el) => el.localName === "button" || el.localName === "a").length === 0));
-    assert.equal(tela.detail(), undefined);
+    assert.ok(tela.rows().every((row) => elements(row, (el) => el.localName === "button" || el.localName === "a").length === 0), "linha 213: condição esperada");
+    assert.equal(tela.detail() !== undefined, false, "não devia existir");
     await tela.clicar(tela.row(screen.firstRow));
-    assert.ok(tela.detail());
-    assert.ok(tela.byClass("pat-ab-detail-row").length === 1);
+    assert.ok(tela.detail(), "linha 216: condição esperada");
+    assert.ok(tela.byClass("pat-ab-detail-row").length === 1, "linha 217: condição esperada");
     await tela.clicar(tela.row(screen.firstRow));
-    assert.equal(tela.detail(), undefined);
+    assert.equal(tela.detail() !== undefined, false, "não devia existir");
     await tela.tecla(tela.row(screen.firstRow), "Enter");
-    assert.ok(tela.detail());
+    assert.ok(tela.detail(), "linha 221: condição esperada");
     await tela.tecla(tela.row(screen.firstRow), " ");
-    assert.equal(tela.detail(), undefined);
+    assert.equal(tela.detail() !== undefined, false, "não devia existir");
     await tela.fechar();
   });
 
   test(`${nome}: cartões, gráfico e lista nesta ordem; cartão filtra o número que mostra e o chip limpa; a barra filtra`, async () => {
     const tela = await montar(screen);
     const html = tela.html();
-    assert.ok(html.indexOf("pat-kpi-row") >= 0 && html.indexOf("pat-kpi-row") < html.indexOf("ui-proportion-bars"));
-    assert.ok(html.indexOf("ui-proportion-bars") < html.indexOf("pat-ab-table"));
+    assert.ok(html.indexOf("pat-kpi-row") >= 0 && html.indexOf("pat-kpi-row") < html.indexOf("ui-proportion-bars"), "linha 230: condição esperada");
+    assert.ok(html.indexOf("ui-proportion-bars") < html.indexOf("pat-ab-table"), "linha 231: condição esperada");
     assert.equal(tela.cardValue(screen.card.label), screen.card.value);
     assert.equal(tela.chips().length, 0);
     await tela.clicar(tela.card(screen.card.label));
@@ -253,7 +253,7 @@ for (const [nome, screen] of Object.entries(SCREENS)) {
 
   test(`${nome}: carregando, vazio, erro com "Tentar de novo" e sem permissão`, async () => {
     const carregando = await montar(screen, { mode: "hang" });
-    assert.ok(carregando.byClass("ui-skeleton").length + carregando.byClass("pat-skel").length > 0);
+    assert.ok(carregando.byClass("ui-skeleton").length + carregando.byClass("pat-skel").length > 0, "linha 256: condição esperada");
     assert.equal(carregando.all((el) => el.getAttribute("data-state") !== null).length, 0);
     await carregando.fechar();
 
@@ -275,28 +275,28 @@ for (const [nome, screen] of Object.entries(SCREENS)) {
     const negado = await montar(screen, { permissions: [] });
     assert.equal(negado.state("forbidden"), 1);
     assert.equal(negado.rows().length, 0);
-    assert.equal(negado.botao(screen.newButton), undefined);
+    assert.equal(negado.botao(screen.newButton) !== undefined, false, "não devia existir");
     await negado.fechar();
 
     const recusado = await montar(screen, { mode: "refused" });
     assert.equal(recusado.state("forbidden"), 1);
     assert.equal(recusado.byClass("pat-kpi").length, 0);
-    assert.equal(recusado.botao(screen.newButton), undefined);
+    assert.equal(recusado.botao(screen.newButton) !== undefined, false, "não devia existir");
     await recusado.fechar();
   });
 
   test(`${nome}: criar e editar seguem com a permissão de antes, e só com ela`, async () => {
     const tela = await montar(screen);
-    assert.ok(tela.botao(screen.newButton));
+    assert.ok(tela.botao(screen.newButton), "linha 290: condição esperada");
     await tela.clicar(tela.row(screen.firstRow));
-    assert.ok(tela.botao(screen.editButton));
+    assert.ok(tela.botao(screen.editButton), "linha 292: condição esperada");
     await tela.fechar();
 
     const leitura = await montar(screen, { permissions: screen.permissions.filter((key) => !screen.writeKeys.includes(key)) });
-    assert.equal(leitura.botao(screen.newButton), undefined);
+    assert.equal(leitura.botao(screen.newButton) !== undefined, false, "não devia existir");
     await leitura.clicar(leitura.row(screen.firstRow));
-    assert.ok(leitura.detail());
-    assert.equal(leitura.botao(screen.editButton), undefined);
+    assert.ok(leitura.detail(), "linha 298: condição esperada");
+    assert.equal(leitura.botao(screen.editButton) !== undefined, false, "não devia existir");
     await leitura.fechar();
   });
 }
@@ -309,19 +309,19 @@ for (const [nome, screen] of Object.entries(SCREENS).filter(([key]) => key !== "
     await tela.segundoPlano("fail");
     assert.equal(tela.state("stale"), 1);
     assert.equal(tela.rows().length, screen.rows);
-    assert.ok(tela.detail());
+    assert.ok(tela.detail(), "linha 312: condição esperada");
     assert.equal(tela.cardValue(screen.card.label), screen.card.value);
     for (const mode of ["refused", "fail"] as const) {
       await tela.segundoPlano(mode);
       assert.equal(tela.state("forbidden"), 1, mode);
       assert.equal(tela.rows().length, 0, mode);
       assert.equal(tela.byClass("pat-kpi").length, 0, mode);
-      assert.equal(tela.detail(), undefined, mode);
-      assert.equal(tela.botao(screen.newButton), undefined, mode);
+      assert.equal(tela.detail() !== undefined, false, mode);
+      assert.equal(tela.botao(screen.newButton) !== undefined, false, mode);
     }
     await tela.segundoPlano("ok");
     assert.equal(tela.rows().length, screen.rows);
-    assert.equal(tela.detail(), undefined);
+    assert.equal(tela.detail() !== undefined, false, "não devia existir");
     await tela.fechar();
   });
 }
@@ -340,6 +340,6 @@ test("pessoas: 500 na consulta seguinte mantém os dados com o aviso; 403 tira l
   assert.equal(tela.state("forbidden"), 1);
   assert.equal(tela.rows().length, 0);
   assert.equal(tela.byClass("pat-kpi").length, 0);
-  assert.equal(tela.detail(), undefined);
+  assert.equal(tela.detail() !== undefined, false, "não devia existir");
   await tela.fechar();
 });
