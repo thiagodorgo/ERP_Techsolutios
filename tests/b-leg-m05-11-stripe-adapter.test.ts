@@ -227,7 +227,9 @@ test("T-957-02 reembolso valida centavos e BRL antes do POST", async () => {
         return { payment_intent: "pi_test", amount, status: "succeeded", charge: { id: "ch_test", amount_refunded: previous + amount } };
       },
     });
-  const withRefunded = (amountRefunded: unknown) => ({ ...PAID_INTENT, latest_charge: { id: "ch_test", amount_refunded: amountRefunded } });
+  const withRefunded = (amountRefunded: unknown) => ({
+    ...PAID_INTENT, latest_charge: { id: "ch_test", amount_refunded: amountRefunded, disputed: false },
+  });
 
   const refused: readonly (readonly [string, Record<string, unknown>, number | undefined])[] = [
     ["zero", withRefunded(0), 0],
@@ -393,7 +395,7 @@ test("A-SERP-01 Checkout local: repetição, consulta, busca, expiração, aviso
   const intent = {
     ...PAID_INTENT,
     metadata: { external_reference: "patio:segunda" },
-    latest_charge: { id: "ch_test", amount_refunded: 0, balance_transaction: { fee: 31, currency: "brl" } },
+    latest_charge: { id: "ch_test", amount_refunded: 0, disputed: false, balance_transaction: { fee: 31, currency: "brl" } },
   };
   type FakeSession = {
     id: string;
