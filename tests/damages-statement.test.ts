@@ -47,6 +47,7 @@ const approverActor: DamageActorContext = {
 function baseBody(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
     vehicle_id: VEHICLE_V,
+    work_order_id: WORK_ORDER_OK,
     data: "2026-06-01T10:00:00.000Z",
     gravidade: "moderada",
     descricao: "Para-choque amassado",

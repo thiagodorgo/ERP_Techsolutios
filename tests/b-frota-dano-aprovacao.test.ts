@@ -33,6 +33,7 @@ import {
 
 const TENANT = randomUUID();
 const VEHICLE_V = randomUUID();
+const WORK_ORDER_OK = randomUUID();
 
 // B-FROTA-DANO-APROVACAO — o ator usa a lista de profissionais da organização (resolveResponsible) e o
 // rail interno do extrato (PR-03 reusado). Service-level: a decisão de permissão fica na rota.
@@ -54,6 +55,7 @@ const approverActor: DamageActorContext = {
 function baseBody(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
     vehicle_id: VEHICLE_V,
+    work_order_id: WORK_ORDER_OK,
     data: "2026-06-01T10:00:00.000Z",
     gravidade: "moderada",
     descricao: "Para-choque amassado",
@@ -79,6 +81,7 @@ async function buildHarness(reachUsers?: DamageReferenceResolvers["reachUsers"])
   const references: DamageReferenceResolvers = {
     reachUsers,
     resolveVehicle: async (_actor, id) => id === VEHICLE_V,
+    resolveWorkOrder: async (_actor, id) => id === WORK_ORDER_OK,
     responsibleOwners: (tenantId, ids) => getMemoryOperatorProfileRepositoryForTests().findByIds(tenantId, ids),
     resolveResponsibleUser: async (actorCtx, id) => {
       try {
@@ -609,8 +612,11 @@ test("[CA-08] rota da decisão: manager (só damages:update) recebe 403; tenant_
       full_name: "Motorista T-08",
     });
     assert.equal(profile.status, 201, JSON.stringify(profile.body));
+    const workOrder = await call("/api/v1/work-orders", "POST", headers(registrar, "tenant_admin"), { title: "OS T-08", customerName: "Cliente", serviceAddress: "Rua Exemplo, 1" });
+    assert.equal(workOrder.status, 201, JSON.stringify(workOrder.body));
     const damage = await call("/api/v1/damages", "POST", headers(registrar, "tenant_admin"), {
       vehicle_id: vehicle.body.data.id,
+      work_order_id: workOrder.body.data.id,
       data: "2026-06-01T00:00:00.000Z",
       gravidade: "moderada",
       descricao: "Dano para a prova da rota",
