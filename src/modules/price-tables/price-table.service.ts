@@ -45,6 +45,8 @@ import {
   parseOptionalVersion,
   parseRequiredUuid,
   readOptionalBoolean,
+  requireCreationScope,
+  requireCreationValidFrom,
 } from "./price-table.validators.js";
 import { buildTariffOverlapChecker, type TariffOverlapChecker } from "./price-table-resolution.js";
 import { getMemoryTariffRepositoryForTests } from "../tariffs/tariff.service.js";
@@ -88,7 +90,11 @@ export class PriceTableService {
     return this.repository.list(input);
   }
 
-  async create(actor: PriceTableActorContext, body: RawRecord): Promise<PriceTable> {
+  async create(
+    actor: PriceTableActorContext,
+    body: RawRecord,
+    options?: { readonly requireCreationCriteria: true },
+  ): Promise<PriceTable> {
     if (!(this.repository instanceof InMemoryPriceTableRepository) && !this.repository.createInBranchScope) {
       throw scopeReaderUnavailable();
     }
@@ -96,16 +102,16 @@ export class PriceTableService {
     const branchId = parseOptionalBranchId(body);
     const writable = canWriteBranchResource(scope, branchId ?? null); // segrecorte:F02:create predicate
     if (!writable) throw branchWriteForbidden();
+    const validFrom = body.valid_from ?? body.validFrom;
     const input: CreatePriceTableInput = {
       tenantId: actor.tenantId,
       name: parseName(body.name),
       description: parseOptionalDescription(body.description),
       currency: parseCurrency(body.currency),
       version: parseOptionalVersion(body.version) ?? 1,
-      validFrom: parseOptionalDate(body.valid_from ?? body.validFrom, "validFrom"),
+      validFrom: options?.requireCreationCriteria ? requireCreationValidFrom(validFrom) : parseOptionalDate(validFrom, "validFrom"),
       validTo: parseOptionalDate(body.valid_to ?? body.validTo, "validTo"),
-      // Ω5P PR-03 — eixos NULLABLE app-validados (ausente = NULL = curinga).
-      scope: parseOptionalScope(body.scope),
+      scope: options?.requireCreationCriteria ? requireCreationScope(body.scope) : parseOptionalScope(body.scope),
       vehicleCategory: parseOptionalVehicleCategory(body.vehicle_category ?? body.vehicleCategory),
       branchId,
       // Nova tabela sempre nasce em rascunho (RN-CAD-008); publica-se depois via PATCH status.
