@@ -357,6 +357,175 @@
   text-align: center;
 }
 
+/* ---------- o cadastro do segundo fator: passos, QR code e código ---------- */
+.ps-login__titulo:focus {
+  outline: none;
+}
+
+.ps-login__cadastro {
+  display: grid;
+  gap: 14px;
+  margin-top: 14px;
+}
+
+.ps-login__passos {
+  margin: 0;
+  padding-left: 20px;
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.ps-login__passos li + li {
+  margin-top: 4px;
+}
+
+.ps-login__passos + .ps-login__botao {
+  margin-top: 22px;
+}
+
+.ps-login__qr {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+/* O branco e a margem são do próprio desenho; a borda só o separa do cartão claro. */
+.ps-login__qr-desenho {
+  display: block;
+  width: 216px;
+  height: 216px;
+  border: 1px solid var(--ps-fio);
+  border-radius: 10px;
+}
+
+.ps-login__chave {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  width: 216px;
+  min-height: 216px;
+  text-align: center;
+}
+
+.ps-login__chave p {
+  margin: 0 0 8px;
+  font-size: 13px;
+}
+
+.ps-login__chave code {
+  max-width: 20ch;
+  font-size: 16px;
+  line-height: 1.5;
+}
+
+.ps-login__qr .ps-login__esqueci,
+.ps-login__acoes .ps-login__esqueci {
+  gap: 6px;
+}
+
+.ps-login__copiado {
+  font-size: 12.5px;
+  color: var(--ps-texto-mudo);
+}
+
+.ps-login__confirma .ps-login__faixa {
+  margin-bottom: 12px;
+}
+
+.ps-login__confirma .ps-login__botao {
+  margin-top: 12px;
+}
+
+.ps-login__prazo {
+  margin: 10px 0 0;
+  font-size: 12.5px;
+  color: var(--ps-texto-mudo);
+}
+
+.ps-login__codigos {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 6px 20px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ps-login__codigos code {
+  font-size: 14px;
+  white-space: nowrap;
+}
+
+.ps-login__acoes {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 20px;
+  margin: 8px 0 0;
+}
+
+.ps-login__acoes .ps-login__copiado {
+  order: 1;
+}
+
+.ps-login__marcar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  margin-bottom: 8px;
+  cursor: pointer;
+}
+
+.ps-login__marcar input {
+  width: 20px;
+  height: 20px;
+  accent-color: var(--ps-foco);
+}
+
+/* Com espaço, o cartão alarga e o QR code fica ao lado dos passos e do campo: tudo à vista em 1366x768. */
+@media (min-width: 1200px) {
+  .ps-login__cartao:has(.ps-login__cadastro, .ps-login__codigos) {
+    max-width: 640px;
+  }
+
+  /* O atalho para o aplicativo só serve no próprio celular. */
+  .ps-login__abrir {
+    display: none;
+  }
+
+  .ps-login__cartao .ps-login__cadastro {
+    grid-template-columns: 240px minmax(0, 1fr);
+    grid-template-areas: "qr passos" "qr confirma";
+    grid-template-rows: auto 1fr;
+    gap: 18px 28px;
+    margin-top: 18px;
+  }
+
+  .ps-login__qr {
+    grid-area: qr;
+  }
+
+  .ps-login__qr-desenho {
+    width: 240px;
+    height: 240px;
+  }
+
+  .ps-login__chave {
+    width: 240px;
+    min-height: 240px;
+  }
+
+  .ps-login__cadastro .ps-login__passos {
+    grid-area: passos;
+  }
+
+  .ps-login__confirma {
+    grid-area: confirma;
+  }
+}
+
 /* ---------- abaixo de 900 px: uma coluna, a marca em cima (a imagem aprovada a 390 px) ---------- */
 @media (max-width: 900px) {
   .ps-login {
@@ -403,6 +572,33 @@
 
   .ps-login__botao {
     min-height: 52px;
+  }
+
+  /* No cadastro do segundo fator, a marca fica só com o logo: o QR code, o campo e o botão cabem sem rolar.
+     Vale também para a lista dos códigos de recuperação. */
+  .ps-login:has(.ps-login__cadastro, .ps-login__codigos) .ps-login__marca {
+    padding: 14px 22px 20px;
+  }
+
+  .ps-login:has(.ps-login__cadastro, .ps-login__codigos) .ps-login__logo {
+    width: 120px;
+  }
+
+  .ps-login:has(.ps-login__cadastro, .ps-login__codigos) .ps-login__texto {
+    display: none;
+  }
+
+  .ps-login__entrada:has(.ps-login__cadastro, .ps-login__codigos) {
+    padding-top: 14px;
+  }
+
+  .ps-login__qr-desenho {
+    width: 184px;
+    height: 184px;
+  }
+
+  .ps-login__chave {
+    min-height: 184px;
   }
 }
 

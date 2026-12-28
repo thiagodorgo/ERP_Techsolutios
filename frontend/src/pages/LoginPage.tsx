@@ -15,6 +15,7 @@ import {
   PASSWORD_RECOVERY_SENT_NOTICE,
   requestPasswordRecovery,
   SecondFactorChallengeError,
+  SecondFactorVerificationError,
 } from "../modules/auth/auth.adapter";
 import { confirmForcedEnrollment, startForcedEnrollment, storeCompletedSecondFactorSession, takeSecondFactorChallenge, verifySecondFactor } from "../modules/auth/auth.service";
 import type { AuthSession, SecondFactorChallenge, SecondFactorEnrollment } from "../modules/auth/types";
@@ -59,6 +60,9 @@ export function LoginPage() {
     if (readLoginNotice(location.state)) navigate(location.pathname, { replace: true, state: null });
   }, [location.pathname, location.state, navigate]);
   const [challenge, setChallenge] = useState<SecondFactorChallenge | null>(() => takeSecondFactorChallenge());
+  // O passe vale a partir da resposta do servidor; daqui sai o prazo escrito na tela do cadastro.
+  const [challengeExpiresAt, setChallengeExpiresAt] = useState<number | null>(() => challenge ? Date.now() + challenge.expiresIn * 1000 : null);
+  const [failure, setFailure] = useState<SecondFactorVerificationError["failure"] | null>(null);
   const [enrollment, setEnrollment] = useState<SecondFactorEnrollment | null>(null);
   const [recoveryCodes, setRecoveryCodes] = useState<string[]>([]);
   const [completedSession, setCompletedSession] = useState<AuthSession | null>(null);
@@ -82,6 +86,7 @@ export function LoginPage() {
     } catch (currentError) {
       if (currentError instanceof SecondFactorChallengeError) {
         setChallenge(currentError.challenge);
+        setChallengeExpiresAt(Date.now() + currentError.challenge.expiresIn * 1000);
         if (currentError.challenge.purpose === "enroll") {
           try {
             setEnrollment(await startForcedEnrollment(currentError.challenge.challengeToken));
@@ -158,6 +163,7 @@ export function LoginPage() {
       setCompletedSession(result.session);
       setRecoveryCodes(result.recoveryCodes);
     } catch (currentError) {
+      setFailure(currentError instanceof SecondFactorVerificationError ? currentError.failure : null);
       setError(currentError instanceof Error ? currentError.message : "Não foi possível confirmar agora. Tente de novo.");
     } finally {
       setLoading(false);
@@ -169,6 +175,8 @@ export function LoginPage() {
     setEnrollment(null);
     setRecoveryCodes([]);
     setCompletedSession(null);
+    setChallengeExpiresAt(null);
+    setFailure(null);
     setError("");
   }
 
@@ -212,6 +220,8 @@ export function LoginPage() {
               enrollment={enrollment}
               busy={loading}
               error={error}
+              failure={failure}
+              expiresAt={challengeExpiresAt}
               recoveryCodes={recoveryCodes}
               onConfirm={confirmEnrollment}
               onBack={resetSecondFactor}
