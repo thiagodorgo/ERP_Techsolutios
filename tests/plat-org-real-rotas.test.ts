@@ -164,7 +164,10 @@ test("C14 — criação intercalada com addMember não fecha vínculo de outra f
             await createDefaultSubscriptionsService(),
             new InMemoryBillingProfileRepository(),
           );
-          await interleaveService.createTenant({ name: "Filial A Intercalada", group: { id: groupId } }, "usr_platform_test");
+          await interleaveService.createTenant({
+            name: "Filial A Intercalada", group: { id: groupId },
+            admin: { name: "Admin A", email: "c14-a@example.invalid" },
+          }, "usr_platform_test");
         }
       }
       return result;
@@ -181,11 +184,17 @@ test("C14 — criação intercalada com addMember não fecha vínculo de outra f
 
   const group = await baseGroupRepository.createGroup({ name: "Grupo C14", notes: null, createdBy: "usr_platform_test" });
   groupId = group.id;
-  const seed = await service.createTenant({ name: "Filial Semente", group: { id: groupId } }, "usr_platform_test");
+  const seed = await service.createTenant({
+    name: "Filial Semente", group: { id: groupId },
+    admin: { name: "Admin da semente", email: "c14-semente@example.invalid" },
+  }, "usr_platform_test");
   assert.equal(seed.provisioning.group.status, "done");
 
   shouldInterleave = true;
-  const createdB = await service.createTenant({ name: "Filial B Intercalada", group: { id: groupId } }, "usr_platform_test");
+  const createdB = await service.createTenant({
+    name: "Filial B Intercalada", group: { id: groupId },
+    admin: { name: "Admin B", email: "c14-b@example.invalid" },
+  }, "usr_platform_test");
   assert.equal(createdB.provisioning.group.status, "done");
 
   const detail = await groups.getGroup(groupId);
@@ -224,7 +233,7 @@ test("C5 — detalhe mantém o grupo quando outro grupo é excluído após a lis
   const unrelated = await groupRepository.createGroup({ name: "Grupo A temporário", notes: null, createdBy: actorId });
   const related = await groupRepository.createGroup({ name: "Grupo Z da filial", notes: null, createdBy: actorId });
   const { organization } = await service.createTenant(
-    { name: "Filial C5", group: { id: related.id } }, actorId,
+    { name: "Filial C5", group: { id: related.id }, admin: { name: "Admin C5", email: "c5@example.invalid" } }, actorId,
   );
   assert.ok(organization.group);
 
@@ -315,6 +324,7 @@ test("C9: falha injetada na assinatura mantém organização e grupo íntegros c
   const result = await service.createTenant({
     name: "Filial C9",
     group: { id: existing.id },
+    admin: { name: "Admin C9", email: "c9@example.invalid" },
     plan: { code: plan.code },
   }, "usr_platform_test");
   assert.deepEqual(result.provisioning.subscription, { status: "failed", reason: "step_failed" });
