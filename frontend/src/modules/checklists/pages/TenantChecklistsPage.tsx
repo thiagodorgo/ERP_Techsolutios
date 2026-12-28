@@ -225,14 +225,16 @@ export function TenantChecklistsPage({
   useEffect(() => {
     // Junta PR-02a (BAIXA): ao TROCAR de organização, zera o que está na tela antes do fetch —
     // senão a lista da organização anterior persiste visível durante a troca (§7).
-    if (shownOrganization.current !== organization) {
+    const changedOrganization = shownOrganization.current !== organization;
+    if (changedOrganization) {
       shownOrganization.current = organization;
       setChecklists([]);
       setExpandedId(null);
       setLoadedAt(null);
       setRefused(false);
     }
-    void loadChecklists(checklists.length > 0 && !loading);
+    // Só a mesma organização recarrega por trás da lista; outra mostra o esqueleto, nunca o "nenhum modelo".
+    void loadChecklists(!changedOrganization && checklists.length > 0 && !loading);
     return () => {
       request.current += 1;
     };
