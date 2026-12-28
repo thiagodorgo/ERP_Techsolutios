@@ -2385,7 +2385,7 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
         });
         if (existing) continue;
         // A carga preserva o rascunho sem vigência. A confirmação no serviço exige a data informada pelo financeiro.
-        await new PrismaPayoutRepository(tx).createDraftRuleFromProfile({
+        const rule = await new PrismaPayoutRepository(tx).createDraftRuleFromProfile({
           tenantId,
           yardId: decision.yardId,
           scope: "YARD",
@@ -2393,6 +2393,26 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
           reason: "Importação legada: repasse do pátio aguarda confirmação.",
           actorId: actor,
           occurredAt: this.clock(),
+        });
+        const originKey = {
+          tenant_id: tenantId,
+          source_system: input.sourceSystem,
+          source_table: "patios",
+          source_key: decision.sourceKey,
+          target_model: "PayoutRule",
+          target_id: rule.id,
+        };
+        await tx.legacyRecordMap.upsert({
+          where: { tenant_id_source_system_source_table_source_key_target_model_target_id: originKey },
+          create: {
+            ...originKey,
+            source_key_normalized: normalizeLegacySourceKey(decision.sourceKey),
+            relation_type: "1:1",
+            import_batch_id: batch.id,
+            created_by: actor,
+            updated_by: actor,
+          },
+          update: {},
         });
         draftsCreated += 1;
       }
