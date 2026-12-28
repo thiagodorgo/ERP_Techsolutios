@@ -46,6 +46,7 @@ export type JobWorkerModules = {
   readonly enqueueInitialCloudAllocationImportCatchUp: () => Promise<unknown>;
   /** B-COMISSAO-MOTOR (F3) — 1º tick da varredura do motor de comissão (`commissions.reconcile`, 60 s). */
   readonly enqueueInitialCommissionsReconcileScan: () => Promise<unknown>;
+  readonly enqueueInitialAuctionLotOutboxScan?: () => Promise<unknown>;
 };
 
 export type JobWorkerBootstrapOptions = {
@@ -93,6 +94,7 @@ async function loadJobWorkerModules(): Promise<JobWorkerModules> {
     { enqueueInitialSubscriptionMeasureDaily, enqueueInitialSubscriptionCloseStatements, enqueueInitialBillingChannelJobs },
     { enqueueInitialCloudAllocationImportCatchUp },
     { enqueueInitialCommissionsReconcileScan },
+    { enqueueInitialAuctionLotOutboxScan },
   ] = await Promise.all([
     import("./job.worker.js"),
     import("../../modules/notifications/scheduled-notification.jobs.js"),
@@ -102,6 +104,7 @@ async function loadJobWorkerModules(): Promise<JobWorkerModules> {
     import("../../modules/subscription-billing/subscription-billing.jobs.js"),
     import("../../modules/cloud-cost-allocation/cloud-cost-allocation.jobs.js"),
     import("../../modules/commissions/commission.jobs.js"),
+    import("../../modules/auction/auction-lot-outbox.job.js"),
   ]);
 
   return {
@@ -115,6 +118,7 @@ async function loadJobWorkerModules(): Promise<JobWorkerModules> {
     enqueueInitialBillingChannelJobs,
     enqueueInitialCloudAllocationImportCatchUp: () => enqueueInitialCloudAllocationImportCatchUp(),
     enqueueInitialCommissionsReconcileScan,
+    enqueueInitialAuctionLotOutboxScan,
   };
 }
 
@@ -260,6 +264,7 @@ export async function startJobWorkerIfEnabled(
   await modules.enqueueInitialCloudAllocationImportCatchUp();
   // B-COMISSAO-MOTOR (F3) — 1º tick da varredura do motor de comissão (auto-reenfileirante 60 s).
   await modules.enqueueInitialCommissionsReconcileScan();
+  await modules.enqueueInitialAuctionLotOutboxScan?.();
   await nationalNfse?.enqueueInitialTicks();
   logger.info({ pollIntervalMs: 1000 }, "In-process job worker started (JOBS_WORKER_ENABLED).");
 

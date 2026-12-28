@@ -97,7 +97,7 @@ test("preparo interrompe antes de armazenamento quando o segundo veículo muda d
 });
 
 test("só o último erro de armazenamento libera o leilão e registra o motivo", async () => {
-  const outcomes: { status: string; reason: string }[] = [];
+  const outcomes: { status: string; reason: unknown }[] = [];
   const tx = {
     historicalAttachment: { findMany: async () => [] },
     async $queryRaw() {
@@ -108,7 +108,8 @@ test("só o último erro de armazenamento libera o leilão e registra o motivo",
     },
     async $executeRaw(strings: TemplateStringsArray, ...values: unknown[]) {
       const status = strings.join("?").match(/UPDATE auction_lot_dispatches SET status='([^']+)'/)?.[1];
-      if (status) outcomes.push({ status, reason: String(values[2]) });
+      const reasonIndex = strings.findIndex((fragment) => /\blast_error_code\s*=\s*$/.test(fragment));
+      if (status) outcomes.push({ status, reason: values[reasonIndex] });
       return 1;
     },
   };
