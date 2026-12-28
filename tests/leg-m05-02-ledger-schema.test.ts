@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { calculatePayoutPlan } from "../src/modules/payouts/payout-allocation.engine.js";
+import { resolveEffectivePayoutRule } from "../src/modules/payouts/payout-allocation.service.js";
+import type { PayoutRule } from "../src/modules/payouts/payout.types.js";
 import type { PayoutCalculationInput } from "../src/modules/payouts/payout-allocation.types.js";
 
 const migration = readFileSync(new URL(
@@ -49,6 +52,7 @@ test("G1 · saldo adiado confere bases e parcelas individuais do perfil", () => 
   assert.ok(balance.includes("COALESCE(posted.cents, 0) <> COALESCE(expected.cents, 0)"), "valor por beneficiário");
 });
 
+const ruleSelectionSql = migration.match(/CREATE FUNCTION "payout_check_rule"\([\s\S]*?\$\$;/)?.[0] ?? "";
 const balanceSql = migration.match(/CREATE FUNCTION "payout_charge_assert_balance"\(\)[\s\S]*?\$\$;/)?.[0] ?? "";
 
 test("G1 · sem regra, a reserva deve coincidir com o destino congelado na cabeça", () => {
@@ -57,16 +61,17 @@ test("G1 · sem regra, a reserva deve coincidir com o destino congelado na cabe�
 });
 
 test("G1 · regra direta, o mesmo recebedor é obrigatório com RULE ou com reserva", () => {
-  assert.ok(balanceSql.includes('a."rule_id" IS DISTINCT FROM charge_row."rule_id"'));
-  assert.ok(balanceSql.includes('a."recipient_id" IS DISTINCT FROM frozen_rule."recipient_id"'));
-  assert.ok(balanceSql.includes('h."due_recipient_id" IS DISTINCT FROM frozen_rule."recipient_id"'));
+  assert.ok(ruleSelectionSql.includes('part."rule_id" IS DISTINCT FROM charge_row."rule_id"'));
+  assert.ok(ruleSelectionSql.includes('account := charge_row."rule_accounts" -> part."recipient_id"::text'));
+  assert.ok(ruleSelectionSql.includes('OR account IS NULL'));
+  assert.ok(balanceSql.includes('h."due_recipient_id" IS DISTINCT FROM direct_recipient_id'));
 });
 
 test("G1 · perfil, RULE e reservas devem apontar para os sócios do perfil congelado", () => {
-  assert.ok(balanceSql.includes('frozen_rule."profile_id" IS DISTINCT FROM charge_row."profile_id"'));
-  assert.ok(balanceSql.includes('charge_row."profile_id" IS NOT NULL AND s."recipient_id" IS NULL'));
+  assert.ok(ruleSelectionSql.includes('charge_row."profile_id" IS DISTINCT FROM winner."profile_id"'));
+  assert.ok(ruleSelectionSql.includes('part."profile_id" IS DISTINCT FROM charge_row."profile_id"'));
   assert.ok(balanceSql.includes('FULL JOIN posted USING ("recipient_id")'));
-  assert.ok(balanceSql.includes('h."due_recipient_id" = s."recipient_id"'));
+  assert.ok(balanceSql.includes('AND NOT (charge_row."rule_accounts" ? h."due_recipient_id"::text)'));
 });
 
 test("G1 · base zero admite cabeça sem reserva e preserva a exigência de valor positivo", () => {
@@ -86,9 +91,8 @@ test("G1 07:18 · o saldo direto usa a aptidão congelada e exige conta correspo
   assert.ok(balanceSql.includes('direct_account_eligible :='));
   assert.ok(balanceSql.includes('IF direct_account_eligible THEN'));
   assert.doesNotMatch(balanceSql, /ELSIF rule_count = 1/);
-  assert.ok(balanceSql.includes(`a."basis_reason" <> 'ELIGIBLE'`));
-  assert.ok(balanceSql.includes(`a."payment_account_ref" IS DISTINCT FROM
-          (charge_row."rule_accounts" -> a."recipient_id"::text ->> 'paymentAccountRef')`));
+  assert.ok(ruleSelectionSql.includes(`part."basis_reason" <> 'ELIGIBLE'`));
+  assert.ok(ruleSelectionSql.includes(`part."payment_account_ref" IS DISTINCT FROM (account ->> 'paymentAccountRef')`));
   assert.ok(balanceSql.includes(`h."basis_reason" = 'ELIGIBLE'`));
   assert.ok(balanceSql.includes('payout_hold_account_eligible'));
 });
@@ -116,3 +120,81 @@ test("G1 07:18 · o motor distingue retenção, repasse e residual em centavos",
     assert.equal(plan.allocations.find(({ kind }) => kind === "RESIDUAL")?.amountCents, residual, name);
   }
 });
+
+for (const [name, predicate] of [
+  ["organização", 'pr."tenant_id" = charge_row."tenant_id"'],
+  ["pátio", 'pr."yard_id" = charge_row."yard_id"'],
+  ["situação", 'pr."status" = \'ACTIVE\''],
+  ["início inclusivo", `date_trunc('milliseconds', pr."effective_from") <= charge_row."rule_business_at"`],
+  ["fim exclusivo", `pr."effective_to" IS NULL OR charge_row."rule_business_at" < date_trunc('milliseconds', pr."effective_to")`],
+  ["encargo", 'pr."price_sheet_item_id" = charge_row."rule_price_sheet_item_id"'],
+  ["precedência", 'ORDER BY (pr."scope" = \'YARD_ITEM\') DESC'],
+  ["empate", `ELSIF winner."scope" = candidate."scope" THEN
+      RAISE EXCEPTION 'payout_rule_ambiguous'`],
+  ["data válida", 'NOT isfinite(charge_row."rule_business_at")'],
+  ["regra selecionada", 'charge_row."rule_id" IS DISTINCT FROM winner."id"'],
+  ["versão", `part."rule_version" IS DISTINCT FROM (charge_row."rule_snapshot" ->> 'version')::integer`],
+  ["versão do perfil", `part."profile_version" IS DISTINCT FROM (charge_row."rule_snapshot" ->> 'profileVersion')::integer`],
+  ["fração", `part."rate" IS DISTINCT FROM (account ->> 'percentage')::numeric`],
+] as const) {
+  test(`G1 07:38 · seleção congelada exige ${name}`, () => {
+    assert.ok(ruleSelectionSql.includes(predicate), predicate);
+  });
+}
+
+test("G1 07:38 · seleção, parte e fechamento passam pela mesma validação", () => {
+  assert.ok(migration.includes('NEW."rule_snapshot" := "payout_check_rule"(NEW, NULL::"payout_allocations")'));
+  assert.ok(balanceSql.includes('PERFORM "payout_check_rule"(charge_row, part)'));
+  for (const [trigger, table] of [
+    ["payout_charge_balance_deferred", "payout_charges"],
+    ["payout_allocation_balance_deferred", "payout_allocations"],
+  ]) {
+    assert.ok(migration.includes(
+      `CREATE CONSTRAINT TRIGGER "${trigger}"
+  AFTER INSERT OR UPDATE ON "${table}"
+  DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION "payout_charge_assert_balance"()`,
+    ));
+  }
+  assert.ok(balanceSql.includes(`ROUND(charge_row."distributable_base_amount" * (charge_row."rule_snapshot" ->> 'percentage')::numeric / 100, 2)`));
+  assert.ok(balanceSql.includes('FROM jsonb_each(charge_row."rule_accounts")'));
+});
+
+test("G1 07:38 · mudança no resolvedor exige rever a matriz de paridade com SQL", () => {
+  const resolver = readFileSync(new URL("../src/modules/payouts/payout-allocation.service.ts", import.meta.url), "utf8")
+    .replace(/\/\/[^\r\n]*/g, "").replace(/\s+/g, "");
+  assert.equal(createHash("sha256").update(resolver).digest("hex"),
+    "77be04ffd0485f4b0b64b957d99e60a8a14dad596b0c59c5f3c8827f6edfee58",
+    "Revise os predicados de seleção no SQL e os casos de paridade antes de atualizar esta assinatura.");
+});
+
+const businessAt = new Date("2026-06-01T00:00:00Z");
+const nextMillisecond = new Date(businessAt.getTime() + 1);
+const selectedRule: PayoutRule = {
+  id: "r1", tenantId: "org", yardId: "yard", status: "ACTIVE", scope: "YARD_ITEM", priceSheetItemId: "item",
+  effectiveFrom: businessAt, effectiveTo: nextMillisecond, version: 3, recipientId: "partner", percentage: "80",
+  reason: "Fixture", createdBy: "actor", updatedBy: "actor", createdAt: businessAt, updatedAt: businessAt,
+};
+for (const [name, overrides, shouldPay] of [
+  ["início igual e fim posterior", {}, true],
+  ["arquivada", { status: "ARCHIVED" }, false],
+  ["sem início", { effectiveFrom: undefined }, false],
+  ["início posterior", { effectiveFrom: nextMillisecond }, false],
+  ["fim igual", { effectiveTo: businessAt }, false],
+  ["pátio diferente", { yardId: "other" }, false],
+  ["item diferente", { priceSheetItemId: "other" }, false],
+] as const satisfies readonly (readonly [string, Partial<PayoutRule>, boolean])[]) {
+  test(`G1 07:38 · resolução e cálculo em memória com regra ${name}`, () => {
+    const winner = resolveEffectivePayoutRule([{ ...selectedRule, ...overrides }], "yard", "item", businessAt);
+    const plan = calculatePayoutPlan({
+      serviceDueCents: 10000n, gatewayFeeCents: 0n, invoiceRate: "5", municipalRate: "2", platformMarginRate: "0",
+      yardActive: true, dueRecipientId: "partner", profileShares: [],
+      rule: winner && { kind: "DIRECT", id: winner.id, version: winner.version,
+        recipientId: winner.recipientId!, percentage: winner.percentage!,
+        recipient: { status: "ACTIVE", accountConfirmed: true, paymentAccountRef: "fixture" } },
+    });
+    assert.deepEqual(plan.holds.map(({ amountCents, reason }) => [amountCents, reason]),
+      shouldPay ? [] : [[9300n, "NO_RULE"]]);
+    assert.deepEqual(plan.allocations.map(({ kind, amountCents, ruleVersion }) => [kind, amountCents, ruleVersion]),
+      shouldPay ? [["RULE", 7440n, 3], ["RESIDUAL", 2560n, undefined]] : [["RESIDUAL", 700n, undefined]]);
+  });
+}

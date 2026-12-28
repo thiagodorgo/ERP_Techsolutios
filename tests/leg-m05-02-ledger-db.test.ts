@@ -8,6 +8,8 @@ import { createPrismaClient } from "../src/database/pg-connection.js";
 import { withTenantRls } from "../src/database/rls.js";
 import { RlsPrismaPayoutRepository } from "../src/modules/payouts/payout-store.prisma.js";
 import { calculatePayoutPlan } from "../src/modules/payouts/payout-allocation.engine.js";
+import { resolveEffectivePayoutRule } from "../src/modules/payouts/payout-allocation.service.js";
+import type { PayoutRule } from "../src/modules/payouts/payout.types.js";
 import type { PayoutCalculationInput, PayoutPlan } from "../src/modules/payouts/payout-allocation.types.js";
 import { createEphemeralRole, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
 
@@ -84,7 +86,7 @@ function recipientData(base: Base, kind: string, yardId: string | null, displayN
 }
 
 type ChargeSnapshot = Partial<Pick<Prisma.PayoutChargeUncheckedCreateInput,
-  "profile_id" | "rule_id" | "fallback_recipient_id" | "yard_active" |
+  "profile_id" | "rule_id" | "fallback_recipient_id" | "yard_active" | "rule_business_at" | "rule_price_sheet_item_id" |
   "gateway_fee_amount" | "distributable_base_amount" | "service_due_amount" | "gross_amount" |
   "tax_invoice_amount" | "tax_municipal_amount" | "platform_margin_amount"
 >>;
@@ -95,7 +97,7 @@ function createCharge(tx: Prisma.TransactionClient, base: Base, snapshot: Charge
       id: base.chargeId, tenant_id: base.tenantId, intent_id: base.intentId, process_id: base.processId,
       yard_id: base.yardId, service_due_amount: 100, platform_margin_amount: 0, gross_amount: 100,
       gateway_fee_amount: 0, tax_invoice_amount: 5, tax_municipal_amount: 2,
-      distributable_base_amount: 93, yard_active: true,
+      distributable_base_amount: 93, yard_active: true, rule_business_at: effectiveFrom,
       ...snapshot,
     },
   });
@@ -695,3 +697,114 @@ test("G1 07:18 · o perfil misto paga só o sócio apto e conserva o motivo de c
     [["RESIDUAL", "PROFILE"], ["RULE", "ELIGIBLE"]]);
   assert.deepEqual(stored[1].map(({ basis_reason }) => basis_reason), ["MISSING_ACCOUNT", "MISSING_ACCOUNT"]);
 });
+
+const ruleBusinessAt = new Date("2026-06-01T00:00:00Z");
+const beforeBusinessAt = new Date(ruleBusinessAt.getTime() - 1);
+const afterBusinessAt = new Date(ruleBusinessAt.getTime() + 1);
+
+const selectionScenarios: readonly {
+  name: string; accepted: boolean; archived?: boolean; start?: Date; end?: Date; otherYard?: boolean;
+  scope?: "YARD_ITEM"; item?: "match" | "other"; competingItem?: boolean;
+}[] = [
+  { name: "ACTIVE no início inclusivo", accepted: true },
+  { name: "ACTIVE um milissegundo antes do fim", end: afterBusinessAt, accepted: true },
+  { name: "ARCHIVED dentro da vigência", archived: true, accepted: false },
+  { name: "início um milissegundo após a cobrança", start: afterBusinessAt, accepted: false },
+  { name: "fim igual ao instante da cobrança", start: beforeBusinessAt, end: ruleBusinessAt, accepted: false },
+  { name: "pátio diferente", otherYard: true, accepted: false },
+  { name: "item verificado", scope: "YARD_ITEM", item: "match", accepted: true },
+  { name: "item diferente", scope: "YARD_ITEM", item: "other", accepted: false },
+  { name: "item não informado", scope: "YARD_ITEM", accepted: false },
+  { name: "item vence regra do pátio", competingItem: true, item: "match", accepted: false },
+];
+for (const scenario of selectionScenarios) {
+  test(`G1 07:38 · SQL e resolvedor concordam em ${scenario.name}`, async () => {
+    const base = await seedBase();
+    const manager = await admin.payoutRecipient.create({ data: recipientData(base, "ORGANIZATION", null) });
+    const due = await admin.payoutRecipient.create({ data: recipientData(base, "YARD", base.yardId) });
+    const ruleYard = scenario.otherYard ? (await admin.yard.create({ data: {
+      tenant_id: base.tenantId, name: "Outro pátio", address: "Rua 2",
+    } })).id : base.yardId;
+    const partner = await admin.payoutRecipient.create({ data: {
+      ...recipientData(base, "YARD", ruleYard, "Parceiro"), status: "ACTIVE",
+      payment_account_ref: accountRef, account_confirmed_at: effectiveFrom,
+    } });
+    const sheet = await admin.yardPriceSheet.create({ data: {
+      tenant_id: base.tenantId, yard_id: ruleYard, vehicle_category: "CAR",
+    } });
+    const createItem = (name: string) => admin.yardPriceSheetItem.create({ data: {
+      tenant_id: base.tenantId, yard_price_sheet_id: sheet.id, name, pricing_mode: "VALUE", value: 100,
+    } });
+    const item = await createItem("Encargo");
+    const verifiedItem = scenario.item === "match" ? item.id :
+      scenario.item === "other" ? (await createItem("Outro encargo")).id : null;
+    const createRule = (scope: "YARD" | "YARD_ITEM", percentage: string) => admin.payoutRule.create({ data: {
+      tenant_id: base.tenantId, yard_id: ruleYard, recipient_id: partner.id, scope, percentage,
+      yard_price_sheet_id: scope === "YARD_ITEM" ? sheet.id : null,
+      price_sheet_item_id: scope === "YARD_ITEM" ? item.id : null,
+      status: scenario.archived ? "ARCHIVED" : "ACTIVE", version: 1, reason: "Fixture de seleção",
+      confirmed_at: effectiveFrom, confirmed_by: base.actorId, effective_from: scenario.start ?? ruleBusinessAt,
+      effective_to: scenario.end, created_by: base.actorId, updated_by: base.actorId,
+    } });
+    const requested = await createRule(scenario.scope ?? "YARD", "80");
+    const rules = scenario.competingItem ? [requested, await createRule("YARD_ITEM", "60")] : [requested];
+    const candidates: PayoutRule[] = rules.map((rule) => ({
+      id: rule.id, tenantId: rule.tenant_id, yardId: rule.yard_id, scope: rule.scope as PayoutRule["scope"],
+      status: rule.status as PayoutRule["status"], version: rule.version, reason: rule.reason,
+      recipientId: partner.id, percentage: rule.percentage!.toString(), priceSheetItemId: rule.price_sheet_item_id ?? undefined,
+      effectiveFrom: rule.effective_from ?? undefined, effectiveTo: rule.effective_to ?? undefined,
+      createdBy: base.actorId, updatedBy: base.actorId, createdAt: rule.created_at, updatedAt: rule.updated_at,
+    }));
+    const winner = resolveEffectivePayoutRule(candidates, base.yardId, verifiedItem, ruleBusinessAt);
+    assert.equal(winner?.id === requested.id, scenario.accepted);
+    const direct = (rule: Pick<PayoutRule, "id" | "version" | "recipientId" | "percentage">) => ({
+      kind: "DIRECT" as const, id: rule.id, version: rule.version, recipientId: rule.recipientId!,
+      percentage: rule.percentage!, recipient: { status: "ACTIVE" as const, accountConfirmed: true, paymentAccountRef: accountRef },
+    });
+    const input: PayoutCalculationInput = {
+      serviceDueCents: 10000n, gatewayFeeCents: 0n, invoiceRate: "5", municipalRate: "2", platformMarginRate: "0",
+      yardActive: true, dueRecipientId: due.id, profileShares: [], rule: winner ? direct(winner) : null,
+    };
+    const context = { rule_business_at: ruleBusinessAt, rule_price_sheet_item_id: verifiedItem };
+    if (!scenario.accepted) {
+      const invalidPlan = calculatePayoutPlan({ ...input, rule: direct(candidates[0]!) });
+      await assert.rejects(asTenant(base.tenantId, (tx) => writeMotorPlan(
+        tx, base, manager.id, { ...context, rule_id: requested.id }, invalidPlan,
+      )), /payout_rule_selection_incoherent/);
+      assert.equal(await admin.payoutCharge.count({ where: { id: base.chargeId } }), 0);
+    }
+    const plan = calculatePayoutPlan(input);
+    const snapshot = winner ? { ...context, rule_id: winner.id } : { ...context, fallback_recipient_id: due.id };
+    if (scenario.name === "ACTIVE no início inclusivo") {
+      const variants = [
+        [{ ruleVersion: 2 }, /payout_charge_beneficiary_unbalanced/],
+        [{ rate: "79" }, /payout_charge_beneficiary_unbalanced/],
+        [{ amountCents: 7439n }, /payout_charge_base_unbalanced/],
+      ] as const;
+      for (const [variant, error] of variants) {
+        const allocations = plan.allocations.map((part) => part.kind === "RULE" ? { ...part, ...variant } :
+          "amountCents" in variant ? { ...part, amountCents: part.amountCents + 1n } : part);
+        await expectCommitRejection(base, (tx) => writeMotorPlan(tx, base, manager.id, snapshot, { ...plan, allocations }), error);
+      }
+    }
+    await asTenant(base.tenantId, (tx) => writeMotorPlan(tx, base, manager.id, snapshot, plan));
+    const stored = await asTenant(base.tenantId, async (tx) => ({
+      paid: await tx.payoutAllocation.findMany({ where: { ...partKey(base), kind: "RULE" } }),
+      holds: await tx.payoutHold.findMany({ where: partKey(base) }),
+      residual: await tx.payoutAllocation.findFirstOrThrow({ where: { ...partKey(base), kind: "RESIDUAL" } }),
+    }));
+    assert.deepEqual(stored.paid.map(({ amount }) => amount.toNumber()), winner ? [scenario.competingItem ? 55.8 : 74.4] : []);
+    assert.deepEqual(stored.holds.map(({ amount, reason }) => [amount.toNumber(), reason]), winner ? [] : [[93, "NO_RULE"]]);
+    assert.equal(stored.residual.amount.toNumber(), winner ? scenario.competingItem ? 44.2 : 25.6 : 7);
+    if (scenario.name === "ACTIVE no início inclusivo") {
+      await admin.payoutRule.update({ where: { id: requested.id }, data: { status: "ARCHIVED", effective_to: afterBusinessAt } });
+      await asTenant(base.tenantId, async (tx) => {
+        await tx.payoutCharge.update({ where: { id: base.chargeId }, data: { status: "SENT" } });
+        await tx.payoutAllocation.update({ where: { id: stored.paid[0]!.id }, data: { status: "SENT" } });
+      });
+      await assert.rejects(asTenant(base.tenantId, (tx) => tx.payoutAllocation.update({
+        where: { id: stored.paid[0]!.id }, data: { rule_version: 2 },
+      })), /payout_ledger_history_immutable/);
+    }
+  });
+}
