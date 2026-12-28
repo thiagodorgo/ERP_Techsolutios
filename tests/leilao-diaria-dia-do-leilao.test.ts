@@ -6,6 +6,7 @@ import { auctionDailyStop } from "../src/modules/auction/auction-daily-stop.js";
 import { endOfLocalDay, localDateStr } from "../src/modules/charging/charge.accrual.js";
 import { computeReleaseChargeState, createMemoryChargeService, getMemoryChargeRepositoryForTests } from "../src/modules/charging/charge.service.js";
 import type { AccrualContext, ProcessCharge } from "../src/modules/charging/charge.types.js";
+import { auctionSaleFixture } from "./helpers/auction-sale-calendar-fixture.js";
 
 test("T-E02 diaria: a hora do lancamento nao muda o numero", () => {
   for (const timezone of ["America/Sao_Paulo", "America/New_York", "Asia/Tokyo"]) {
@@ -110,6 +111,21 @@ async function scenario(enteredAt = entry, setupDay = 100) {
     await events.addLot(tenantId, event.id, process.id, userId, "CONSERVED", null);
   }
   return { ids, actor, impound, chargeRepository, book, state, accrue, record, linkEvent };
+}
+
+for (const hour of ["00:30", "23:30"]) {
+  test(`Venda às ${hour} no pátio congela no fim do mesmo dia com 90 diárias`, async (t) => {
+    const asOf = new Date(`2026-12-28T${hour}:00-03:00`);
+    const { enteredAt, auctionOn } = auctionSaleFixture(90, asOf);
+    t.mock.timers.enable({ apis: ["Date"], now: asOf });
+    const ctx = await scenario(enteredAt, 80);
+    const result = await ctx.record({ auction_on: auctionOn });
+
+    const process = await ctx.impound.findProcessById(ctx.ids.tenantId, ctx.ids.processId);
+    assert.equal(process?.frozenAt?.toISOString(), "2026-12-29T02:59:59.999Z");
+    assert.equal((await ctx.book()).filter((line) => line.kind === "DAILY").length, 90);
+    assert.equal(result.attempt.debtSnapshotAmount, "3600.00");
+  });
 }
 
 test("T-E01 diária em memória: 138 lançadas, 8 estornadas e saldo de 130", async () => {
