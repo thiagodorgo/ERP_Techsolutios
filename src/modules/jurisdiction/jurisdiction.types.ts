@@ -1,4 +1,4 @@
-import type { DailyCoverageGap } from "../tariffs/daily-coverage.js";
+import type { DailyCoverageGap } from "../tariffs/daily-coverage.types.js";
 import type { Permission, Role } from "../core-saas/permissions/catalog.js";
 
 export type JurisdictionActorContext = {

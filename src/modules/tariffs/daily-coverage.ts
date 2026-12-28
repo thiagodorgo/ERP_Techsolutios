@@ -10,6 +10,8 @@ import { findApplicableTariffIn } from "./tariff.repository.js";
 import { resolveDailyTariff, resolveTariff, type TariffResolutionScope } from "./tariff-resolution.js";
 import { getMemoryTariffRepositoryForTests } from "./tariff.service.js";
 import type { Tariff } from "./tariff.types.js";
+import type { DailyCoverageGap } from "./daily-coverage.types.js";
+export type { DailyCoverageGap } from "./daily-coverage.types.js";
 
 type PricingTable = Pick<PriceTable, "id" | "tenantId" | "status" | "isActive" | "scope" | "vehicleCategory" | "branchId" | "validFrom" | "validTo">;
 type DailyService = { readonly id: string; readonly name: string; readonly isActive: boolean; readonly status: string };
@@ -28,12 +30,6 @@ export type DailyApplication = {
   readonly appliesToAllYards: boolean;
   readonly yardIds: readonly string[];
 };
-export type DailyCoverageGap = {
-  readonly branchId: string | null;
-  readonly branchName: string | null;
-  readonly vehicleCategory: string | null;
-};
-
 const categories = [null, "MOTORCYCLE", "CAR", "TRUCK"] as const;
 
 export async function dailyCoverage(tenantId: string, pricing: DailyPricing, application: DailyApplication, date: Date) {
