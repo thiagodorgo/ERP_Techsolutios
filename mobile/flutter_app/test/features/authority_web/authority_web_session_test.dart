@@ -1,5 +1,6 @@
 import 'package:dio/dio.dart';
 import 'package:erp_techsolutions_mobile/core/config/server_config.dart';
+import 'package:erp_techsolutions_mobile/features/authority/data/authority_removal_store.dart';
 import 'package:erp_techsolutions_mobile/features/authority/data/authority_repository.dart';
 import 'package:erp_techsolutions_mobile/features/authority/domain/authority_session.dart';
 import 'package:erp_techsolutions_mobile/features/authority/state/authority_auth_notifier.dart';
@@ -13,6 +14,7 @@ const _session = AuthoritySession(
   locationNoticeRequired: true,
   unitId: 'unidade-de-teste',
   capabilities: {'my_requests'},
+  credentialKey: 'credencial-de-teste',
 );
 
 void main() {
@@ -73,6 +75,9 @@ void main() {
       overrides: [
         authorityWebSessionStorageOverride(),
         authorityConfigurationErrorProvider.overrideWithValue(null),
+        authorityRemovalStoreProvider.overrideWithValue(
+          InMemoryAuthorityRemovalStore(),
+        ),
         authorityRepositoryProvider.overrideWithValue(
           AuthorityRepository(erpDio: dio, portalDio: dio),
         ),
