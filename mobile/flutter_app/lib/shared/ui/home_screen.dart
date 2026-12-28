@@ -252,6 +252,20 @@ class _HomeContentState extends ConsumerState<_HomeContent> {
                   tooltip: 'Diagnóstico',
                   onPressed: () => context.go('/diagnostics'),
                 ),
+              if (resolver.has(session.permissions, 'notifications:read'))
+                IconButton(
+                  tooltip: 'Notificações',
+                  constraints: const BoxConstraints(
+                    minWidth: PsMedidas.toqueMinimo,
+                    minHeight: PsMedidas.toqueMinimo,
+                  ),
+                  style: IconButton.styleFrom(
+                    side: BorderSide(color: context.psCores.cabecalhoBorda),
+                    foregroundColor: context.psCores.sobreCabecalho,
+                  ),
+                  icon: const Icon(Icons.notifications_none, size: 22),
+                  onPressed: () => context.push('/notifications'),
+                ),
             ],
           ),
           Expanded(
