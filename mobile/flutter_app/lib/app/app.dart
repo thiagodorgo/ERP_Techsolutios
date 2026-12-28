@@ -155,6 +155,9 @@ class _ErpMobileAppState extends ConsumerState<ErpMobileApp>
     if (!_foreground) return;
     // B-APP-SO-CAMPO: só nasce depois de saber que a pessoa usa o app.
     if (!ref.read(appEntryKnownProvider)) return;
+    // A leitura acima pode avisar um ouvinte que reentra aqui e já ligou a
+    // captura: sem isto ficava um segundo relógio de envio, sem dono.
+    if (_captureOwner == owner && identical(_activeCapture, capture)) return;
     _captureOwner = owner;
     _sendsPositions = sends;
     _captureTenant = session.user.tenantId;
