@@ -178,17 +178,25 @@ export class LegacyImportBatchRunner {
     return this.execute(input, actor, selection, false);
   }
 
+  runM04WithRetention(
+    input: RunLegacyImportInput,
+    actor: AuthenticatedActor,
+    selection: Pick<LegacyImportRunInput, "tables"> = {},
+  ): Promise<LegacyImportBatch> {
+    return this.execute(input, actor, selection, false, true);
+  }
+
   private execute(
     input: RunLegacyImportInput, actor: AuthenticatedActor | undefined,
     selection: Pick<LegacyImportRunInput, "tables">, dryRun: true,
   ): Promise<Awaited<ReturnType<typeof previewYardRun>>>;
   private execute(
     input: RunLegacyImportInput, actor: AuthenticatedActor | undefined,
-    selection: Pick<LegacyImportRunInput, "tables">, dryRun: false,
+    selection: Pick<LegacyImportRunInput, "tables">, dryRun: false, retainMoneyConflict?: true,
   ): Promise<LegacyImportBatch>;
   private async execute(
     input: RunLegacyImportInput, actor: AuthenticatedActor | undefined,
-    selection: Pick<LegacyImportRunInput, "tables">, dryRun: boolean,
+    selection: Pick<LegacyImportRunInput, "tables">, dryRun: boolean, retainMoneyConflict?: true,
   ) {
     assertAuthorizedTenant(input.tenantId);
     const targetYardLegacyId = input.targetYardLegacyId;
@@ -208,6 +216,13 @@ export class LegacyImportBatchRunner {
             throw new Error("legacy_org_code_unmapped");
           }
         }
+      }
+      input = { ...input, actorUserId: actor.userId };
+    }
+    if (input.m04Projection?.financialMoney) {
+      if (!actor?.userId || !actor.permissions.includes("platform:legacy-import:run")
+        || !actor.roles.some((role) => role === "platform_admin" || role === "super_admin")) {
+        throw new Error("legacy_m04_financial_operator_required");
       }
       input = { ...input, actorUserId: actor.userId };
     }
@@ -328,18 +343,20 @@ export class LegacyImportBatchRunner {
     try {
       if (m04 && safeInput.m04Projection) {
         if (!lease) throw new Error("legacy_m04_archive_lease_required");
-        const projected = await this.repository.projectM04Archive!(safeInput.tenantId, {
+        const project = safeInput.m04Projection.financialMoney ? this.repository.projectM04Batch : this.repository.projectM04Archive;
+        const projected = await project!.call(this.repository, safeInput.tenantId, {
           ...safeInput,
           ...safeInput.m04Projection,
           importBatchId: batch.id,
           prepared: m04,
+          retainMoneyConflict,
         }, lease);
         const counters = countersFromBatch(projected);
         reconcileLegacyImportCounters(counters);
         await heartbeat?.stop();
         return await this.finishBatch(safeInput.tenantId, projected.id, safeInput, {
-          ...checkpointFields(projected.checkpoint), nextTableIndex: 0, complete: true,
-        }, counters, lease);
+          ...checkpointFields(projected.checkpoint), nextTableIndex: 0, complete: projected.state !== "paused",
+        }, counters, lease, projected.state === "paused" ? "paused" : "done");
       }
       assertM03TariffSnapshot(batch.checkpoint, tariffIdentity);
       const checkpoint = checkpointIndex(batch.checkpoint);
@@ -802,7 +819,8 @@ export class LegacyImportBatchRunner {
     )) {
       throw new Error("legacy_m04_checkpoint_identity_mismatch");
     }
-    if (!this.repository.projectM04Archive || !this.repository.m04ProveSource
+    const project = input.m04Projection.financialMoney ? this.repository.projectM04Batch : this.repository.projectM04Archive;
+    if (!project || !this.repository.m04ProveSource
       || (!this.repository.createBatchAndAcquireLease && !this.repository.acquireLeaseForBatch)
       || (input.existingBatchId && !this.repository.acquireLeaseForBatch)) {
       throw new Error("legacy_m04_archive_target_missing");
@@ -995,12 +1013,13 @@ export class LegacyImportBatchRunner {
     },
     counters: LegacyImportCounters,
     lease: LegacyImportLeaseIdentity | undefined,
+    state: "done" | "paused" = "done",
   ): Promise<LegacyImportBatch> {
     const resume = {
       ...input,
       checkpoint,
       counters,
-      state: "done" as const,
+      state,
       m08LinkPassRan: input.m01Projection !== undefined,
       finishedAt: new Date(),
     };

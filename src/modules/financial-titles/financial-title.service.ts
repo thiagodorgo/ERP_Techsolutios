@@ -1,3 +1,4 @@
+import { assertNoPendingCheque, assertNotFleetManaged, dueDateToIso, updatedChanges } from "./title-edit-in-unit.js";
 import { createHash } from "node:crypto";
 import { findVisibleSupplierById } from "../suppliers/supplier.service.js";
 import {
@@ -38,7 +39,7 @@ import {
   type FinancialPeriodCloseRepository,
   type FinancialTitleRepository,
 } from "./financial-title.repository.js";
-import { createDefaultChequePendingReader, type ChequePendingReader } from "./cheque-pending-reader.js";
+import { createDefaultChequePendingReader } from "./cheque-pending-reader.js";
 import {
   buildInstallmentPreview,
   buildLaunchFingerprint,
@@ -221,13 +222,6 @@ export function buildFinancialTitleListInput(actor: FinancialTitleActorContext, 
     dueCivilFrom: parseCivilFilterDate(query.from ?? query.dueFrom, "from"),
     dueCivilTo: parseCivilFilterDate(query.to ?? query.dueTo, "to"),
   };
-}
-
-async function assertNotFleetManaged(ctx: FinancialUowContext, title: FinancialTitle, sourceRemoval = false): Promise<void> {
-  if (title.sourceType !== "fuel_log" || !title.sourceId) return;
-  if (await ctx.isFleetManagedFuelLog(title.sourceId)) {
-    throw new FinancialTitleError(409, "FINANCIAL_TITLE_CONFLICT", sourceRemoval ? "fleet_cost_linked" : "title_owned_by_fleet", "Desative ou corrija o abastecimento na Frota.");
-  }
 }
 
 export class FinancialTitleService {
@@ -1379,18 +1373,6 @@ export class FinancialTitleService {
 // estiver vazio, o saldo do título só muda pela compensação do cheque ou pelo desvínculo → 422 title_has_pending_cheque.
 // Ciclo 2 (A29) — o leitor entra por parâmetro (idioma `poolUndoReaders`/`unitUndoReaders` do serviço de lançamentos):
 // a porta do pool no fast-fail, `ctx.cheques` (a transação da unidade) no re-check sob o lock.
-async function assertNoPendingCheque(reader: ChequePendingReader, tenantId: string, financialTitleId: string): Promise<void> {
-  const pending = await reader.findPendingByTitle(tenantId, financialTitleId);
-  if (pending.length > 0) {
-    throw new FinancialTitleError(
-      422,
-      "FINANCIAL_TITLE_UNPROCESSABLE",
-      "title_has_pending_cheque",
-      "The financial title has a linked cheque awaiting clearance; unlink the cheque before changing or deleting the title.",
-    );
-  }
-}
-
 // -----------------------------------------------------------------------------------------------
 // B-LEG-M04-02b (§3.4/§3.5) — auxiliares do lançamento (fora da classe: são puros)
 // -----------------------------------------------------------------------------------------------
@@ -1444,10 +1426,6 @@ function amountToCentavos(amount: number): number {
 
 /** Vencimento como ISO para o histórico. Títulos criados por `createForSource` podem não trazer o
  * campo em runtime, então a serialização tolera ausência/null em vez de quebrar o PATCH inteiro. */
-function dueDateToIso(dueDate: Date | null | undefined): string | null {
-  return dueDate instanceof Date ? dueDate.toISOString() : null;
-}
-
 // -----------------------------------------------------------------------------------------------
 // B-LEG-M04-02c (§3.8) — montagem do `changes` do histórico. Lista FECHADA de campos: só o que o
 // contrato enumera, e nunca texto livre. O que entrou aqui é o que a junta confere (A19).
@@ -1469,29 +1447,6 @@ function launchedChanges(title: FinancialTitle): Record<string, unknown> {
  * `partyName` e `description` entram só como { changed: true } — nome de pessoa e texto livre nunca
  * vão para o histórico (M22). Campo que não mudou não aparece; se nada mudou, o chamador não grava.
  */
-function updatedChanges(before: FinancialTitle, after: FinancialTitle): Record<string, unknown> {
-  const changes: Record<string, unknown> = {};
-  const pair = (field: string, from: unknown, to: unknown): void => {
-    if (from === to) return;
-    changes[field] = { from: from ?? null, to: to ?? null };
-  };
-  pair("amount", before.amount, after.amount);
-  pair("dueDate", dueDateToIso(before.dueDate), dueDateToIso(after.dueDate));
-  pair("document", before.document, after.document);
-  pair("accountId", before.accountId, after.accountId);
-  pair("costCenterId", before.costCenterId, after.costCenterId);
-  pair("financialCategoryId", before.financialCategoryId, after.financialCategoryId);
-  pair("originCategoryId", before.originCategoryId, after.originCategoryId);
-  pair("documentTypeId", before.documentTypeId, after.documentTypeId);
-  pair("partyId", before.partyId, after.partyId);
-  pair("category", before.category, after.category);
-  // O PATCH de valor pode recalcular a situação (paid/partially_paid/open): entra como os demais.
-  pair("status", before.status, after.status);
-  if (before.partyName !== after.partyName) changes.partyName = { changed: true };
-  if ((before.description ?? undefined) !== (after.description ?? undefined)) changes.description = { changed: true };
-  return changes;
-}
-
 /**
  * Replay (§3.4, passo 3): impressão digital IGUAL -> os títulos do lançamento, em ordem de parcela
  * (INCLUSIVE os excluídos logicamente, marcados active=false pelo DTO); DIFERENTE -> 409

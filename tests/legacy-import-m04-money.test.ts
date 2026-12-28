@@ -208,3 +208,131 @@ test("T-08C-CANDIDATO motivos da porta compõem com os códigos fechados da espe
     { sourceTable: "contas", sourceKeyRef: "ref-opaca", issueCode: "AMBIGUOUS_OPEN_STATE", severity: "blocking", reason: "m04_encerrado_reaparece_aberto" },
   ]);
 });
+
+test("identidade financeira M04 conserva a chave exata, o tipo de efeito e a ordem canônica", async () => {
+  const { legacyM04OriginActionId, legacyM04PairOrigin, legacyM04RowOrigin } =
+    await import("../src/modules/legacy-import/importers/m04.js");
+  const left = legacyM04RowOrigin("contas", "001", "legacy");
+  const right = legacyM04RowOrigin("contas", "1", "legacy");
+  const origin = legacyM04PairOrigin(left, right);
+  assert.equal(legacyM04OriginActionId(origin, "obligation"),
+    legacyM04OriginActionId(legacyM04PairOrigin(right, left), "obligation"));
+  assert.notEqual(legacyM04OriginActionId(left, "obligation"), legacyM04OriginActionId(right, "obligation"));
+  assert.notEqual(legacyM04OriginActionId(left, "obligation"), legacyM04OriginActionId(left, "settlement"));
+});
+
+
+test("T-21/T-30: uma obrigação cria um título e o mesmo destino volta em outro retrato", async () => {
+  const { randomUUID } = await import("node:crypto");
+  const { createDefaultFinancialUnitOfWork } = await import("../src/modules/financial-uow/financial-uow.js");
+  const { applyLegacyM04Finance, buildM04ClaimInput, buildM04MoneyProjection, decideM04AccountCandidate } =
+    await import("../src/modules/legacy-import/importers/m04.import.js");
+  const { legacyM04RowOrigin } = await import("../src/modules/legacy-import/importers/m04.js");
+  const { seedMemoryTitleAccount } = await import("./financial-title-account-fixture.js");
+  const tenantId = randomUUID();
+  const account = { id: await seedMemoryTitleAccount(tenantId), currency: "BRL" };
+  const uow = await createDefaultFinancialUnitOfWork();
+  const candidate = decideM04AccountCandidate(plan, origem, contaAberta, provaAberto);
+  assert.ok(candidate.kind === "candidate");
+  const projection = buildM04MoneyProjection(candidate);
+  assert.ok(projection);
+  const facts = {
+    tenantId, origin: legacyM04RowOrigin("contas", "42", "legacy"), actorUserId: randomUUID(),
+    sourceSnapshot: "retrato-um", transformerVersion: "1", projection, account,
+    party: { id: randomUUID(), name: "Contraparte sintética" },
+  };
+  const { getMemoryFinancialPeriodCloseRepositoryForTests } =
+    await import("../src/modules/financial-titles/financial-title.service.js");
+  getMemoryFinancialPeriodCloseRepositoryForTests().setPeriodStatus(tenantId, "2020-03", "closed");
+  const closed = {
+    ...facts, origin: legacyM04RowOrigin("contas", "period-closed", "legacy"),
+    projection: { ...projection, issueDate: "2020-03-01", dueDate: "2020-04-01" },
+  };
+  const overpaid = {
+    ...facts, origin: legacyM04RowOrigin("contas", "overpaid", "legacy"),
+    settlement: { cents: projection.cents + 1n, paidOn: "2020-02-01", historicalAuthorId: randomUUID(), paymentMethod: "pix" as const },
+  };
+  await uow.run(tenantId, async (ctx) => {
+    assert.deepEqual(await applyLegacyM04Finance(ctx, closed, undefined), { kind: "hold", motive: "periodo_fechado" });
+    assert.deepEqual(await applyLegacyM04Finance(ctx, overpaid, undefined), { kind: "hold", motive: "sobrepagamento" });
+    for (const rejected of [closed, overpaid]) {
+      const { claimActorId, actionId } = buildM04ClaimInput({ ...rejected, effect: "obligation" });
+      assert.equal(await ctx.launches.findByKey(tenantId, claimActorId, actionId), undefined);
+    }
+  });
+  const created = await uow.run(tenantId, (ctx) => applyLegacyM04Finance(ctx, facts, undefined));
+  assert.ok(created.kind === "applied", JSON.stringify(created));
+  const replay = await uow.run(tenantId, (ctx) => applyLegacyM04Finance(ctx, {
+    ...facts, actorUserId: randomUUID(), sourceSnapshot: "retrato-dois", transformerVersion: "2",
+  }, created.titleId));
+  assert.deepEqual(replay, { kind: "replayed", titleId: created.titleId });
+  await uow.run(tenantId, async (ctx) => {
+    const title = await ctx.titles.findById(tenantId, created.titleId);
+    assert.equal(title?.amount, 1234.56);
+    assert.equal(title?.status, "open");
+    const history = await ctx.titleChanges.listByTitle(tenantId, created.titleId, 10);
+    assert.equal(history.length, 1);
+    assert.equal(history[0]?.actor.userId, facts.actorUserId);
+  });
+
+  const corrected = {
+    ...facts, projection: { ...projection, cents: 150000n }, correction: { previousCents: projection.cents },
+  };
+  const adjustment = await uow.run(tenantId, (ctx) => applyLegacyM04Finance(ctx, corrected, created.titleId));
+  assert.equal(adjustment.kind, "adjusted");
+  assert.ok(adjustment.kind === "adjusted");
+  assert.equal(adjustment.titleId, created.titleId);
+  const obsolete = await uow.run(tenantId, (ctx) => applyLegacyM04Finance(ctx, facts, created.titleId));
+  assert.deepEqual(obsolete, { kind: "hold", motive: "ajuste_sem_predecessor" });
+  const historicalAuthorId = randomUUID();
+  const settledFacts = {
+    ...corrected, correction: undefined,
+    settlement: { cents: 150000n, paidOn: "2020-02-01", historicalAuthorId, paymentMethod: "pix" as const },
+  };
+  const settlement = await uow.run(tenantId, (ctx) => applyLegacyM04Finance(ctx, settledFacts, created.titleId));
+  assert.ok(settlement.kind === "settled", JSON.stringify(settlement));
+  const repeatedSettlement = await uow.run(tenantId, (ctx) => applyLegacyM04Finance(ctx, {
+    ...settledFacts, actorUserId: randomUUID(),
+  }, created.titleId, settlement.entryId));
+  assert.deepEqual(repeatedSettlement, { kind: "replayed", titleId: created.titleId, entryId: settlement.entryId });
+  await uow.run(tenantId, async (ctx) => {
+    const title = await ctx.titles.findById(tenantId, created.titleId);
+    const changes = await ctx.titleChanges.listByTitle(tenantId, created.titleId, 10);
+    assert.equal(title?.paidAmount, 1500);
+    assert.equal(changes.length, 2);
+    assert.deepEqual(changes.find(({ id }) => id === adjustment.changeId)?.changes.amount, { from: 1234.56, to: 1500, deltaCents: "26544" });
+  });
+});
+
+
+test("T-35/T-56: conta sem chave ou prova fica no acervo da unidade sem produção de dinheiro", async () => {
+  const { assertM04Manifest, prepareM04Archive } = await import("../src/modules/legacy-import/importers/m04.import.js");
+  const tableNames = [...new Set(plan.map(({ table }) => table))];
+  const sources = Object.fromEntries(tableNames.map((table) => [table, table === "contas" ? [
+    { sourceKey: "", row: { ...contaAberta, ct_id: null } },
+    { sourceKey: "42", row: contaAberta },
+  ] : []]));
+  const manifest = Object.fromEntries(tableNames.map((table) => [table, sources[table]!.length]));
+  const input = { financialMoney: true, inventory: rows, rows: sources, manifest } as const;
+  assert.doesNotThrow(() => assertM04Manifest(input));
+  const prepared = prepareM04Archive("tenant", "legacy", {
+    sourceSnapshot: "primeiro", extractorVersion: "1", transformerVersion: "1", dictionaryVersion: "1", scope: "finance",
+  }, input, () => null);
+  const entries = prepared.units.flat();
+  assert.deepEqual(entries.map(({ money }) => money).sort((left, right) =>
+    JSON.stringify(left).localeCompare(JSON.stringify(right))), [
+    { kind: "hold", sourceKey: "42", motive: "status_desconhecido" },
+    { kind: "hold", motive: "par_incompleto" },
+  ].sort((left, right) => JSON.stringify(left).localeCompare(JSON.stringify(right))));
+  assert.deepEqual(entries.map(({ record }) => record.payload.ct_valor), ["1234,56", "1234,56"]);
+});
+
+
+test("T-26/T-27: totais preservam o centavo acima de 2^53 e excluem linha de teste", async () => {
+  const { sumLegacyM04ByTable } = await import("../src/modules/legacy-import/importers/m04.js");
+  assert.deepEqual(sumLegacyM04ByTable([
+    { table: "contas", amount: "90071992547409,93", isTest: false },
+    { table: "contas", amount: "0,01", isTest: false },
+    { table: "contas", amount: "500,00", isTest: true },
+  ]), { contas: "9007199254740994" });
+});

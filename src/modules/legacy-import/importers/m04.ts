@@ -1,3 +1,39 @@
+import { createHash } from "node:crypto";
+
+type M04UnitMember = readonly [table: string, sourceKey: string];
+export type LegacyM04Origin = {
+  readonly sourceSystem: string;
+  readonly members: readonly [M04UnitMember] | readonly [M04UnitMember, M04UnitMember];
+};
+export type LegacyM04Effect = "obligation" | "settlement";
+
+export function legacyM04RowOrigin(table: string, sourceKey: string, sourceSystem: string): LegacyM04Origin {
+  if (!Object.hasOwn(COUNTS, table) || !sourceKey.trim() || !sourceSystem.trim()) {
+    throw new Error("legacy_m04_invalid_origin");
+  }
+  return { sourceSystem, members: [[table, sourceKey]] };
+}
+
+export function compareM04Origin(left: M04UnitMember, right: M04UnitMember): number {
+  return Buffer.compare(Buffer.from(JSON.stringify(left)), Buffer.from(JSON.stringify(right)));
+}
+
+export function legacyM04PairOrigin(left: LegacyM04Origin, right: LegacyM04Origin): LegacyM04Origin {
+  if (left.sourceSystem !== right.sourceSystem || left.members.length !== 1 || right.members.length !== 1) {
+    throw new Error("legacy_m04_invalid_pair");
+  }
+  const first = left.members[0];
+  const second = right.members[0];
+  const order = compareM04Origin(first, second);
+  if (order === 0) throw new Error("legacy_m04_invalid_pair");
+  return { sourceSystem: left.sourceSystem, members: order < 0 ? [first, second] : [second, first] };
+}
+
+export function legacyM04OriginActionId(origin: LegacyM04Origin, effect: LegacyM04Effect): string {
+  const identity = JSON.stringify([origin.sourceSystem, origin.members, effect]);
+  return "m04:" + createHash("sha256").update(identity, "utf8").digest("hex");
+}
+
 import type { LegacyColumnInventoryRow, LegacyColumnPlan } from "../legacy-column-plan.js";
 import type { LegacyImportIssueCode, LegacyImportIssueDraft, LegacyImportIssueSeverity } from "../legacy-import-issues.types.js";
 

@@ -45,6 +45,7 @@ export type LegacyM04ProjectionInput = Omit<
   readonly financialClassifications?: true;
   /** Habilita bancos, pessoas e auto_socorro com prova de origem no executor M04. */
   readonly financialAccountsAndParties?: true;
+  readonly financialMoney?: true;
 };
 
 export type LegacyImportBatchIdentity = {
@@ -452,6 +453,7 @@ export interface LegacyImportRepository {
   /** B-LEG-M04-08 F1 — acervo financeiro privado `m04fin__*` + espera de linha sem referência mínima. Não grava dinheiro. */
   readonly m04ProveSource?: M04ProveSource;
   projectM04Archive?(tenantId: string, input: M04ArchiveProjectionInput, lease: LegacyImportLeaseIdentity): Promise<LegacyImportBatch>;
+  projectM04Batch?(tenantId: string, input: M04ArchiveProjectionInput, lease: LegacyImportLeaseIdentity): Promise<LegacyImportBatch>;
   /** B-LEG-M05-08b — apresentações antigas: obrigação, mapa 1:1, espera e reconciliação numa transação; replay idêntico grava zero. */
   projectM05Presentations?(tenantId: string, input: ProjectLegacyM05PresentationsInput, lease?: LegacyImportLeaseIdentity): Promise<LegacyM05PresentationCounters>;
   /** Resumo financeiro F6, sempre sob a organização e o lote da execução. */

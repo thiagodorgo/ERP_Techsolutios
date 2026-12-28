@@ -12,7 +12,9 @@ export class LegacyImportService {
   ) {
     if (input.m08People && actor.tenantId !== input.tenantId) throw new Error("legacy_m08_actor_tenant_mismatch");
     assertLegacyImportAuthorized(actor, input.tenantId);
-    return this.runner.run(input, actor, selection);
+    return input.m04Projection?.financialMoney
+      ? this.runner.runM04WithRetention(input, actor, selection)
+      : this.runner.run(input, actor, selection);
   }
 }
 
