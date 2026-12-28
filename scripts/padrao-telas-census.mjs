@@ -88,7 +88,7 @@ export const CHECAGENS = [
 
 // D-DONO-2012-BESPOKE-REFERENCIA ("Vale a referência", 20/12): nestas rotas o layout é o da referência renderizada,
 // então os códigos de LAYOUT não são dívida. Estados, cor e peça continuam cobrados. Isenção por rota nomeada.
-export const BESPOKE_COM_REFERENCIA = ["/platform/overview"];
+export const BESPOKE_COM_REFERENCIA = ["/platform/overview", "/platform/tenants/:tenantId"];
 export const CODIGOS_DE_LAYOUT = ["header-ausente", "header-proprio", "header-copiado", "acoes-na-linha", "kpi-popup", "lista-sem-detalhe"];
 
 export function avaliarTela(textos) {

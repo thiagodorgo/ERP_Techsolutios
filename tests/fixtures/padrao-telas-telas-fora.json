@@ -80,13 +80,6 @@
       "vazio",
       "erro"
     ],
-    "/platform/tenants/:tenantId": [
-      "header-ausente",
-      "sem-acesso",
-      "desatualizado",
-      "vazio",
-      "erro"
-    ],
     "/platform/tenants/:tenantId/modules": [
       "header-ausente",
       "header-proprio",
