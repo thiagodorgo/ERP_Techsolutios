@@ -8,8 +8,29 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 
 void main() {
+  testWidgets('sem ProviderScope nem sessão, só Início e Perfil', (
+    tester,
+  ) async {
+    final router = GoRouter(
+      routes: [
+        GoRoute(
+          path: '/',
+          builder: (_, _) => const ErpScaffold(body: SizedBox.shrink()),
+        ),
+      ],
+    );
+    addTearDown(router.dispose);
+    await tester.pumpWidget(MaterialApp.router(routerConfig: router));
+    await tester.pumpAndSettle();
+    expect(find.text('Início'), findsOneWidget);
+    expect(find.text('OS'), findsNothing);
+    expect(find.text('Finanças'), findsNothing);
+    expect(find.text('Perfil'), findsOneWidget);
+  });
+
   for (final permission in [
     null,
+    'work_orders:read',
     'expense_report:read',
     'expense_report:read_own',
   ]) {
@@ -38,13 +59,21 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
+      final seeOrders = permission == 'work_orders:read';
+      final seeExpenses = permission?.startsWith('expense_report:') == true;
+      expect(find.text('OS'), seeOrders ? findsOneWidget : findsNothing);
       expect(
         find.text('Finanças'),
-        permission == null ? findsNothing : findsOneWidget,
+        seeExpenses ? findsOneWidget : findsNothing,
       );
       final profile = find.text('Perfil');
       expect(profile, findsOneWidget);
-      if (permission != null) {
+      if (seeOrders) {
+        await tester.tap(find.text('OS'));
+        await tester.pumpAndSettle();
+        expect(find.text('rota /work-orders'), findsOneWidget);
+      }
+      if (seeExpenses) {
         await tester.tap(find.text('Finanças'));
         await tester.pumpAndSettle();
         expect(find.text('rota /expenses'), findsOneWidget);
@@ -55,8 +84,8 @@ void main() {
       final centers = [
         for (final label in [
           'Início',
-          'OS',
-          if (permission != null) 'Finanças',
+          if (seeOrders) 'OS',
+          if (seeExpenses) 'Finanças',
           'Perfil',
         ])
           tester.getCenter(find.text(label)).dx,

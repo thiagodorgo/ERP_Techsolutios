@@ -163,22 +163,25 @@ class _HomeContentState extends ConsumerState<_HomeContent> {
   Widget build(BuildContext context) {
     final networkStatus = ref.watch(networkStatusProvider);
     final expenseRepository = ref.watch(expenseRepositoryProvider);
-    final woRepository = ref.watch(workOrderRepositoryProvider);
+    final session = widget.session;
+    final resolver = const PermissionResolver();
+    final podeLerOs = resolver.has(session.permissions, 'work_orders:read');
+    final woRepository = podeLerOs
+        ? ref.watch(workOrderRepositoryProvider)
+        : null;
 
     if (_woRepo != woRepository) {
       _woRepo?.removeListener(_onRepoChanged);
       _woRepo = woRepository;
-      _woRepo!.addListener(_onRepoChanged);
+      _woRepo?.addListener(_onRepoChanged);
       _loadFuture = null;
     }
 
     _loadFuture ??= Future.wait([
       expenseRepository.load(),
-      woRepository.load(),
+      if (woRepository != null) woRepository.load(),
     ]);
 
-    final session = widget.session;
-    final resolver = const PermissionResolver();
     final canCreatePc = resolver.has(
       session.permissions,
       'expense_report:create',
@@ -191,7 +194,7 @@ class _HomeContentState extends ConsumerState<_HomeContent> {
         networkStatus == NetworkStatus.online ||
         networkStatus == NetworkStatus.unknown;
 
-    final allTenantOrders = woRepository.workOrders
+    final allTenantOrders = (woRepository?.workOrders ?? const <WorkOrder>[])
         .where((o) => o.tenantId == session.activeTenant.tenantId)
         .toList();
     final abertas = allTenantOrders.where((o) => !o.status.isFinal).toList()
@@ -220,7 +223,7 @@ class _HomeContentState extends ConsumerState<_HomeContent> {
         : unsent.count +
               osPendentes.where((o) => !unsent.refs.contains(o.localId)).length;
     // A lista de OS só mostra OS; o resto pendente está na tela de envio.
-    final soOs = aEnviar == osPendentes.length;
+    final soOs = podeLerOs && aEnviar == osPendentes.length;
 
     final proxima = abertas.isEmpty
         ? null
@@ -234,6 +237,7 @@ class _HomeContentState extends ConsumerState<_HomeContent> {
         .toList();
 
     return ErpScaffold(
+      permissions: session.permissions,
       showAppBar: false,
       body: Column(
         children: [
@@ -271,54 +275,57 @@ class _HomeContentState extends ConsumerState<_HomeContent> {
                         online: online,
                         pendentesEnvio: aEnviar,
                         conferido: unsent != null,
-                        lastPulledAt: woRepository.lastPulledAt,
+                        lastPulledAt: woRepository?.lastPulledAt,
                       ),
                       const SizedBox(height: 12),
                       if (!online) ...[
                         const PsOfflineBanner(),
                         const SizedBox(height: 10),
                       ],
-                      if (woRepository.isPulling && allTenantOrders.isEmpty)
-                        const PsSkeleton(rows: 3),
-                      if ((woRepository.lastPullError != null ||
-                              woRepository.lastPullIncomplete) &&
-                          !woRepository.isPulling) ...[
-                        _WoPullErrorBanner(
-                          message:
-                              woRepository.lastPullError ??
-                              'Não foi possível baixar todas as suas OS agora.',
-                          onRetry: () => woRepository.refresh(),
-                        ),
-                        const SizedBox(height: 10),
+                      if (woRepository != null) ...[
+                        if (woRepository.isPulling && allTenantOrders.isEmpty)
+                          const PsSkeleton(rows: 3),
+                        if ((woRepository.lastPullError != null ||
+                                woRepository.lastPullIncomplete) &&
+                            !woRepository.isPulling) ...[
+                          _WoPullErrorBanner(
+                            message:
+                                woRepository.lastPullError ??
+                                'Não foi possível baixar todas as suas OS agora.',
+                            onRetry: () => woRepository.refresh(),
+                          ),
+                          const SizedBox(height: 10),
+                        ],
+                        if (woRepository.isPulling &&
+                            allTenantOrders.isNotEmpty)
+                          const LinearProgressIndicator(),
+                        if (proxima != null && !woRepository.isPulling)
+                          _NextOsCard(
+                            order: proxima,
+                            // A tela de atendimento exige `work_orders:status`.
+                            podeAtender: podeAtender,
+                            onAcao: () => context.go(
+                              podeAtender
+                                  ? '/work-orders/${proxima.localId}/execute'
+                                  : '/work-orders/${proxima.localId}',
+                            ),
+                            onGps: () => _abrirGps(proxima),
+                          ),
+                        if (proxima == null &&
+                            !woRepository.isPulling &&
+                            allTenantOrders.isEmpty)
+                          PsEmptyState(
+                            icon: Icons.check_circle_outline,
+                            title: 'Nenhuma OS para você agora',
+                            message:
+                                'Quando a central mandar uma, ela aparece aqui e o aparelho avisa.',
+                            action: PsSecondaryButton(
+                              label: 'Atualizar',
+                              icon: Icons.sync,
+                              onPressed: () => woRepository.refresh(),
+                            ),
+                          ),
                       ],
-                      if (woRepository.isPulling && allTenantOrders.isNotEmpty)
-                        const LinearProgressIndicator(),
-                      if (proxima != null && !woRepository.isPulling)
-                        _NextOsCard(
-                          order: proxima,
-                          // A tela de atendimento exige `work_orders:status`.
-                          podeAtender: podeAtender,
-                          onAcao: () => context.go(
-                            podeAtender
-                                ? '/work-orders/${proxima.localId}/execute'
-                                : '/work-orders/${proxima.localId}',
-                          ),
-                          onGps: () => _abrirGps(proxima),
-                        ),
-                      if (proxima == null &&
-                          !woRepository.isPulling &&
-                          allTenantOrders.isEmpty)
-                        PsEmptyState(
-                          icon: Icons.check_circle_outline,
-                          title: 'Nenhuma OS para você agora',
-                          message:
-                              'Quando a central mandar uma, ela aparece aqui e o aparelho avisa.',
-                          action: PsSecondaryButton(
-                            label: 'Atualizar',
-                            icon: Icons.sync,
-                            onPressed: () => woRepository.refresh(),
-                          ),
-                        ),
                       const PsSectionTitle(
                         'Seu dia',
                         padding: EdgeInsets.only(
@@ -330,26 +337,28 @@ class _HomeContentState extends ConsumerState<_HomeContent> {
                       ),
                       Row(
                         children: [
-                          Expanded(
-                            child: MobileStatTile(
-                              value: '${hoje.length}',
-                              label: 'OS hoje',
-                              color: context.psCores.texto,
-                              onTap: () =>
-                                  context.go('/work-orders?grupo=hoje'),
+                          if (podeLerOs) ...[
+                            Expanded(
+                              child: MobileStatTile(
+                                value: '${hoje.length}',
+                                label: 'OS hoje',
+                                color: context.psCores.texto,
+                                onTap: () =>
+                                    context.go('/work-orders?grupo=hoje'),
+                              ),
                             ),
-                          ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: MobileStatTile(
-                              value: '${andamento.length}',
-                              label: 'Andamento',
-                              color: context.psCores.link,
-                              onTap: () =>
-                                  context.go('/work-orders?grupo=em-campo'),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: MobileStatTile(
+                                value: '${andamento.length}',
+                                label: 'Andamento',
+                                color: context.psCores.link,
+                                onTap: () =>
+                                    context.go('/work-orders?grupo=em-campo'),
+                              ),
                             ),
-                          ),
-                          const SizedBox(width: 10),
+                            const SizedBox(width: 10),
+                          ],
                           Expanded(
                             child: MobileStatTile(
                               value: '$aEnviar',
@@ -397,46 +406,48 @@ class _HomeContentState extends ConsumerState<_HomeContent> {
                           ],
                         ),
                       ],
-                      PsSectionTitle(
-                        'Depois desta',
-                        padding: const EdgeInsets.only(
-                          top: 8,
-                          bottom: 4,
-                          left: 4,
-                          right: 4,
-                        ),
-                        trailing: GestureDetector(
-                          onTap: () => context.go('/work-orders'),
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(
-                              vertical: 14,
-                              horizontal: 4,
-                            ),
-                            child: Text(
-                              'Ver todas',
-                              style: TextStyle(
-                                fontSize: PsMedidas.letra14,
-                                fontWeight: FontWeight.w700,
-                                color: context.psCores.link,
+                      if (podeLerOs) ...[
+                        PsSectionTitle(
+                          'Depois desta',
+                          padding: const EdgeInsets.only(
+                            top: 8,
+                            bottom: 4,
+                            left: 4,
+                            right: 4,
+                          ),
+                          trailing: GestureDetector(
+                            onTap: () => context.go('/work-orders'),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                vertical: 14,
+                                horizontal: 4,
+                              ),
+                              child: Text(
+                                'Ver todas',
+                                style: TextStyle(
+                                  fontSize: PsMedidas.letra14,
+                                  fontWeight: FontWeight.w700,
+                                  color: context.psCores.link,
+                                ),
                               ),
                             ),
                           ),
                         ),
-                      ),
-                      if (depoisDesta.isEmpty)
-                        PsEmptyState(
-                          icon: Icons.inbox_outlined,
-                          title: 'Nada além da próxima',
-                          message:
-                              'As outras OS aparecem aqui quando chegarem.',
-                        )
-                      else
-                        for (final order in depoisDesta)
-                          _DepoisCard(
-                            order: order,
-                            onTap: () =>
-                                context.go('/work-orders/${order.localId}'),
-                          ),
+                        if (depoisDesta.isEmpty)
+                          PsEmptyState(
+                            icon: Icons.inbox_outlined,
+                            title: 'Nada além da próxima',
+                            message:
+                                'As outras OS aparecem aqui quando chegarem.',
+                          )
+                        else
+                          for (final order in depoisDesta)
+                            _DepoisCard(
+                              order: order,
+                              onTap: () =>
+                                  context.go('/work-orders/${order.localId}'),
+                            ),
+                      ],
                     ],
                   ),
                 );

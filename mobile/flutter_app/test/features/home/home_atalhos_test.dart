@@ -239,6 +239,25 @@ void main() {
     }
   }
 
+  testWidgets('sem leitura de OS, nem as OS locais geram atalhos', (t) async {
+    final toques = await _percorrer(
+      t,
+      () =>
+          HomeScreen(session: _session({'work_orders:status'}), modoDev: false),
+      ordens: ordens['guincheiro']!,
+    );
+    expect(
+      toques.map((q) => q.destino),
+      isNot(contains(startsWith('/work-orders'))),
+    );
+    expect(toques.any((q) => q.gps), isFalse);
+    expect(find.text('OS'), findsNothing);
+    expect(find.text('OS hoje'), findsNothing);
+    expect(find.text('Andamento'), findsNothing);
+    expect(find.text('Ver todas'), findsNothing);
+    expect(toques.map((q) => q.destino), contains('/sync'));
+  });
+
   testWidgets('sem permissão: sem Despesas e sem rota morta', (t) async {
     final toques = await _percorrer(
       t,
@@ -248,6 +267,7 @@ void main() {
       for (final q in toques)
         if (q.destino != '/') q.destino,
     };
+    expect(destinos, isNot(contains(startsWith('/work-orders'))));
     expect(find.text('Despesas'), findsNothing);
     expect(find.text('Vistoria de pátio'), findsNothing);
     expect(find.text('Notificações'), findsNothing);
