@@ -176,7 +176,7 @@ async function montar() {
   const notifRequest = (person: Person, query: Record<string, unknown> = {}) =>
     ({ query, tenantContext: { tenantId: person.tenantId, userId: person.id, roles: [], permissions: [] } }) as never;
 
-  return { server, call, ana, bruno, eva, people, yardA1, yardA2, yardB1, tenantA, tenantB, notifications, notifService, notifController, notifRequest };
+  return { server, call, ana, bruno, eva, people, yardA1, yardA2, yardB1, tenantA, tenantB, notifications, notifService, notifController, notifRequest, store };
 }
 
 type Ctx = Awaited<ReturnType<typeof montar>>;
@@ -195,6 +195,26 @@ test("B-CONFIG F6 T-F6-PATIO-1: PATCH defaultYard grava o pátio que a pessoa en
     const account = await ctx.call(ctx.ana, "GET", "/me/account");
     assert.equal(account.status, 200);
     assert.equal(account.json.data.defaultYard, undefined);
+  } finally {
+    ctx.server.close();
+  }
+});
+
+test("B-CONFIG F6 T-F6-PATIO-G01: falha na leitura do alcance deixa a preferência antiga gravada", async (t) => {
+  const ctx = await montar();
+  try {
+    const base = await ctx.call(ctx.ana, "PATCH", "/me/preferences", { defaultYard: ctx.yardA1.id, pageSize: 50 });
+    assert.equal(base.status, 200);
+    t.mock.method(ctx.store, "filterVisibleYards", async () => {
+      throw new Error("leitura do alcance indisponível");
+    }, { times: 1 });
+
+    const failed = await ctx.call(ctx.ana, "PATCH", "/me/preferences", { pageSize: 100 });
+    assert.equal(failed.status, 400);
+
+    const read = await ctx.call(ctx.ana, "GET", "/me/preferences");
+    assert.equal(read.status, 200);
+    assert.equal(read.json.data.pageSize, 50);
   } finally {
     ctx.server.close();
   }

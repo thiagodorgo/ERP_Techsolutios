@@ -129,17 +129,20 @@ export class AccountService {
     const scope = ownScope(actor, body);
     const patch = parseAccountPreferencesPatch(body);
     const defaultYard = patch.set.defaultYard;
-    if (defaultYard !== undefined) {
-      // F6 — pátio padrão só vale entre os pátios que a pessoa enxerga (organização E alcance). Sem leitor de
-      // alcance no repositório, não se grava (fail-closed). A recusa não revela se o pátio existe: o mesmo 422
-      // invalid_preference de qualquer valor fora da lista.
-      if (!this.store.filterVisibleYards) throw invalidPreference("defaultYard");
-      const visible = await this.store.filterVisibleYards(scope, [defaultYard]);
-      if (!visible.includes(defaultYard)) throw invalidPreference("defaultYard");
+    let visibleYards: readonly string[] | undefined;
+    if (this.store.filterVisibleYards) {
+      const yardToCheck = defaultYard ?? (patch.remove.includes("defaultYard")
+        ? undefined
+        : (await this.store.loadPreferences(scope))?.defaultYard);
+      visibleYards = yardToCheck === undefined ? [] : await this.store.filterVisibleYards(scope, [yardToCheck]);
+    }
+    if (defaultYard !== undefined && !visibleYards?.includes(defaultYard)) {
+      throw invalidPreference("defaultYard");
     }
     const saved = await this.store.applyPatch(scope, patch, assertNickname);
     if (!saved) throw accountNotFound();
-    return this.withVisibleDefaultYard(scope, saved);
+    // A resposta só usa o alcance conferido antes da gravação. Um pátio gravado em paralelo pode ser omitido.
+    return visibleYards === undefined ? saved : dropHiddenDefaultYard(saved, visibleYards);
   }
 
   /** F6 — perdeu o acesso ao pátio gravado ⇒ a leitura o ignora (o gravado não é apagado; decoração não concede acesso). */
