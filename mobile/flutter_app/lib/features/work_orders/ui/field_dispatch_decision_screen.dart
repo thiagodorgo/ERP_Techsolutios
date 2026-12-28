@@ -22,6 +22,7 @@ import '../../../core/sync/auto_sync_coordinator.dart';
 import '../../../core/sync/sync_providers.dart';
 import '../../../core/sync/sync_queue_repository.dart';
 import '../../../shared/theme/ps_cores.dart';
+import '../../../shared/theme/ps_letra.dart';
 import '../data/field_dispatch_repository.dart';
 import '../domain/field_dispatch_models.dart';
 import '../domain/work_order_models.dart';
@@ -1034,7 +1035,10 @@ class _Field extends StatelessWidget {
       children: [
         Text(
           label,
-          style: TextStyle(fontSize: 11.5, color: cs.onSurfaceVariant),
+          style: TextStyle(
+            fontSize: PsLetra.legenda,
+            color: cs.onSurfaceVariant,
+          ),
         ),
         Text(
           value,

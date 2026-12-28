@@ -18,6 +18,7 @@ import '../../../core/sync/sync_models.dart';
 import '../../../core/sync/sync_providers.dart';
 import '../../../core/sync/sync_stalled_resolver.dart';
 import '../../../shared/theme/ps_cores.dart';
+import '../../../shared/theme/ps_letra.dart';
 import '../../../shared/ui/erp_components.dart';
 import '../../../shared/ui/erp_scaffold.dart';
 import '../../../shared/ui/mobile_kit.dart';
@@ -1722,7 +1723,7 @@ class _EvidenceSection extends StatelessWidget {
                                       '${e.captureSource == 'camera' ? 'Câmera' : 'Galeria'}'
                                       ' · ${_sizeLabel(e.sizeBytes)}',
                                       style: TextStyle(
-                                        fontSize: 11,
+                                        fontSize: PsLetra.legenda,
                                         color: context.psCores.textoMudo,
                                       ),
                                     ),

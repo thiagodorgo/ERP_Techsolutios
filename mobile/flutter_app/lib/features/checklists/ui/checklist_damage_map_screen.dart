@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../shared/theme/ps_cores.dart';
+import '../../../shared/theme/ps_letra.dart';
 import '../../../shared/ui/erp_scaffold.dart';
 import '../../../shared/ui/mobile_kit.dart';
 import '../data/checklist_repository.dart';
@@ -203,7 +204,7 @@ class _VehicleViewSelector extends StatelessWidget {
                   Text(
                     VehicleAssetHelper.viewLabels[view] ?? view,
                     style: TextStyle(
-                      fontSize: 9,
+                      fontSize: PsLetra.legenda,
                       color: selected
                           ? Theme.of(context).colorScheme.primary
                           : context.psCores.textoMudo,

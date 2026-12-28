@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../../core/sync/sync_models.dart';
 import '../../../shared/theme/ps_cores.dart';
+import '../../../shared/theme/ps_letra.dart';
 import '../../../shared/ui/erp_components.dart';
 import '../../../shared/ui/mobile_kit.dart';
 
@@ -312,7 +313,7 @@ class LocationConsentRowDetail extends StatelessWidget {
                         Text(
                           label,
                           style: TextStyle(
-                            fontSize: 11.5,
+                            fontSize: PsLetra.legenda,
                             color: context.psCores.textoMudo,
                           ),
                         ),

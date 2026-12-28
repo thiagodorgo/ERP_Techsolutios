@@ -44,7 +44,6 @@ class ListaAvarias extends StatelessWidget {
                   backgroundColor: c.texto,
                   child: Text(
                     '${inicio + i + 1}',
-                    textScaler: TextScaler.noScaling,
                     style: TextStyle(
                       fontSize: 12,
                       fontWeight: FontWeight.w700,

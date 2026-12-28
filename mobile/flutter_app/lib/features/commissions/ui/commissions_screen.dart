@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/network/connectivity_repository.dart';
 import '../../../shared/theme/ps_cores.dart';
+import '../../../shared/theme/ps_letra.dart';
 import '../../../shared/ui/erp_components.dart';
 import '../../../shared/ui/erp_scaffold.dart';
 import '../../../shared/ui/mobile_kit.dart';
@@ -540,7 +541,7 @@ class _PatioHeader extends StatelessWidget {
               Text(
                 subtitle,
                 style: TextStyle(
-                  fontSize: 11.5,
+                  fontSize: PsLetra.legenda,
                   color: context.psCores.textoMudo,
                 ),
               ),
@@ -720,7 +721,7 @@ class _MonthBar extends StatelessWidget {
               Text(
                 _monthShort(start),
                 style: TextStyle(
-                  fontSize: 11,
+                  fontSize: PsLetra.legenda,
                   fontWeight: FontWeight.w700,
                   color: current || selected
                       ? context.psCores.link
