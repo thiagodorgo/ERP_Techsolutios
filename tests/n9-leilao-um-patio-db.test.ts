@@ -241,7 +241,7 @@ test("T-N9-DB: sessao persistida recorta eventos, aptos, lotes e totais", async 
       const list = await request("");
       const detail = await request(local);
       const created = await request("", "POST", {
-        branch_id: seed.branch.id, name: "Novo leilão",
+        branch_id: seed.branch.id, name: "Novo leilão", edict_on: "2026-01-01",
         auction_on: seed.local.auction_on.toISOString().slice(0, 10), client_action_id: randomUUID(),
       });
       assert.deepEqual(

@@ -42,7 +42,8 @@ async function fixture() {
   const scopedReader = new RlsUserAccessScopeRepository(role.client);
   const eligibilityPorts = await createPrismaAuctionEligibilityPorts();
   const { RlsYardBranchReader } = await import("../src/modules/core-saas/access-scope/branch-resource-scope.js");
-  const auctionService = new AuctionEventService(new RlsPrismaAuctionEventRepository(role.client), scopedReader,
+  const eventRepo = new RlsPrismaAuctionEventRepository(role.client);
+  const auctionService = new AuctionEventService(eventRepo, scopedReader,
     eligibilityPorts.candidates, eligibilityPorts.balance, new RlsYardBranchReader(role.client));
   const impoundService = new ImpoundService(new RlsPrismaImpoundRepository(role.client));
   const scopedImpoundService = new ImpoundService(new RlsPrismaImpoundRepository(role.client), undefined, scopedReader);
@@ -182,7 +183,7 @@ async function fixture() {
     });
   };
 
-  return { auctionService, impoundService, scopedImpoundService, createTenant, createBranch, createYard, seedProcess, seedAptProcess, setEventFlags, eventRow, createActorUser, restrictToBranch };
+  return { eventRepo, auctionService, impoundService, scopedImpoundService, createTenant, createBranch, createYard, seedProcess, seedAptProcess, setEventFlags, eventRow, createActorUser, restrictToBranch };
 }
 
 async function teardownTenant(tenantId: string) {
@@ -208,7 +209,7 @@ after(async () => {
 });
 
 test("T-01c0-06 -db: resumo, funil, lote e publicar no Postgres sob papel sem bypass e ator restrito à filial A", async () => {
-  const { auctionService, impoundService, scopedImpoundService, createTenant, createBranch, createYard, seedProcess, seedAptProcess, setEventFlags, eventRow, createActorUser, restrictToBranch } = await fixture();
+  const { eventRepo, auctionService, impoundService, scopedImpoundService, createTenant, createBranch, createYard, seedProcess, seedAptProcess, setEventFlags, eventRow, createActorUser, restrictToBranch } = await fixture();
   const tenantA = await createTenant();
   const tenantB = await createTenant();
   const actorUserId = await createActorUser(tenantA);
@@ -242,9 +243,20 @@ test("T-01c0-06 -db: resumo, funil, lote e publicar no Postgres sob papel sem by
   ];
   const seeded = new Map<string, { id: string; lots: number }>();
   for (const plan of eventPlans) {
-    const body = { name: plan.name, auction_on: plan.auctionOn, classification: plan.classification, branch_id: plan.branchId };
-    // Escrever recurso de filial exige a própria filial; o geral, a empresa inteira (PP-SEG-FILIAL-RECURSO).
-    const daFilialA = plan.branchId === branchA;
+    const { name, auctionOn, classification, branchId } = plan;
+    if (branchId === null) {
+      // Eventos gerais são dados legados. A leitura segue aberta e a edição segue restrita.
+      const { event } = await eventRepo.create(tenantA, quemInclui.userId, randomUUID(), {
+        name, auctionOn: new Date(auctionOn), classification, branchId, edictOn: null, legacyClassificationLabel: null,
+      });
+      await assert.rejects(auctionService.update(actorA, event.id, { name: "Mudança sem escopo", expectedVersion: 1 }),
+        { statusCode: 403, reason: "branch_scope_forbidden" });
+      await setEventFlags(tenantA, event.id, plan.status);
+      seeded.set(name, { id: event.id, lots: 0 });
+      continue;
+    }
+    const body = { name, auction_on: auctionOn, classification, branch_id: branchId, edict_on: addDays(auctionOn, -20) };
+    const daFilialA = branchId === branchA;
     if (!daFilialA) {
       await assert.rejects(auctionService.create(actorA, { ...body, client_action_id: randomUUID() }),
         { statusCode: 403, reason: "branch_scope_forbidden" });
@@ -315,6 +327,7 @@ test("T-01c0-06 -db: resumo, funil, lote e publicar no Postgres sob papel sem by
   const patchHost = await auctionService.create(actorA, {
     name: "PATCH depois publica",
     auction_on: addDays(today, 30),
+    edict_on: addDays(today, 10),
     classification: null,
     branch_id: branchA,
     client_action_id: randomUUID(),
@@ -331,6 +344,7 @@ test("T-01c0-06 -db: resumo, funil, lote e publicar no Postgres sob papel sem by
   const raceHost = await auctionService.create(actorA, {
     name: "CORRIDA publicar",
     auction_on: addDays(today, 40),
+    edict_on: addDays(today, 20),
     classification: "SCRAP",
     branch_id: branchA,
     client_action_id: randomUUID(),

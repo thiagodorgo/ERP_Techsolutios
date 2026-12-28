@@ -414,8 +414,11 @@ const CASOS: Record<string, Caso> = {
   },
   auctionLot: {
     monta: async () => {
-      const evento = await cria("/auction-events", { client_action_id: uuid(), name: `Leilão ${n()}`, auction_on: "2099-06-30" });
-      const processId = await seedEligibleProcess(tenantId);
+      const branchId = await filial();
+      const evento = await cria("/auction-events", {
+        client_action_id: uuid(), name: `Leilão ${n()}`, auction_on: "2099-06-30", branch_id: branchId, edict_on: "2099-06-01",
+      });
+      const processId = await seedEligibleProcess(tenantId, branchId);
       return { rota: `/auction-events/${evento}/lots`, corpo: { process_id: processId, classification: "CONSERVED" } };
     },
     // O número do lote não é recebido pela rota.
