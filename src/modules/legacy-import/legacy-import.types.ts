@@ -69,7 +69,7 @@ export type ResumeLegacyImportBatchInput = LegacyImportBatchIdentity & {
   readonly checkpoint: Readonly<Record<string, unknown>>;
   readonly counters: LegacyImportCounters;
   readonly state: Extract<LegacyImportState, "running" | "paused" | "done" | "failed">;
-  readonly m08LinkPassHasInput?: boolean;
+  readonly m08LinkPassRan?: boolean;
   readonly actorUserId?: string | null;
   readonly finishedAt?: Date | null;
 };

@@ -10,6 +10,7 @@ import type { LegacyImportLeaseIdentity, LegacyImportRepository } from "../src/m
 
 import type { M01StatusEntry } from "../src/modules/legacy-import/contracts/m01-load-contract.js";
 import { planM01Projection } from "../src/modules/legacy-import/importers/m01-projection.js";
+import { planLegacyEntryParties, type LegacyM08Row } from "../src/modules/legacy-import/importers/m08.js";
 import { planProcessPartyLinks } from "../src/modules/legacy-import/importers/m08-process-links.js";
 
 // B-LEG-M14-10 · F10-ORDEM · classificador puro planProcessPartyLinks.
@@ -255,16 +256,16 @@ test("ordem: lote sem M01 não usa M08", async () => {
 const archivedOwner = { ve_id: "10", ve_data_entrada: "2019-06-10", ve_prop_nome: "Titular da ficha", ve_prop_cpfcnpj: "52998224725" };
 const archivedBuyer = { vea_id: "11", vea_id_veic: "10", vea_comprador_nome: "Comprador da ficha", vea_comprador_cpfcnpj: "52998224725" };
 
-function coverageHarness(stage: "novo" | "arquivado" | "retomado", hasFiche: boolean, buyerWithoutName = false) {
+function coverageHarness(stage: "novo" | "arquivado" | "retomado", hasFiche: boolean, buyerWithoutName = false, ownerFiche?: LegacyM08Row) {
   const lease = { batchId: "same-batch", ownerToken: "same-owner", generation: stage === "novo" ? 1n : 2n };
-  const vehicle = hasFiche ? archivedOwner : { ve_id: "10", ve_data_entrada: "2019-06-10" };
+  const vehicle = ownerFiche ?? (hasFiche ? archivedOwner : { ve_id: "10", ve_data_entrada: "2019-06-10" });
   const archive = [
     { source_table: "veiculos", source_key: "10", payload: vehicle },
     ...(hasFiche ? [{ source_table: "veiculos_adicional", source_key: "11", payload: buyerWithoutName ? { ...archivedBuyer, vea_comprador_nome: "" } : archivedBuyer }] : []),
   ];
   const owner = { process_id: PROC_AB, role: "OWNER", snapshot: { displayName: archivedOwner.ve_prop_nome, documentKey: "52998224725" } };
   const buyer = { process_id: PROC_AB, role: "BUYER", snapshot: { displayName: archivedBuyer.vea_comprador_nome, documentKey: "52998224725" } };
-  const roles = stage === "retomado" && hasFiche ? [buyer] : [];
+  const roles: { process_id: string; role: string; snapshot: { displayName: string; documentKey: string | null } }[] = stage === "retomado" && hasFiche ? [buyer] : [];
   let batch = {
     id: lease.batchId, tenant_id: tenantId, state: stage === "novo" ? "running" : "failed",
     source_snapshot: runnerInput.sourceSnapshot, scope: runnerInput.scope,
@@ -273,7 +274,9 @@ function coverageHarness(stage: "novo" | "arquivado" | "retomado", hasFiche: boo
     checkpoint: stage === "novo" ? null : { nextTableIndex: 27 },
     rows_read: 0n, rows_written: 0n, rows_held: 0n, rows_skipped_structure_only: 0n,
   } as LegacyImportBatch;
-  const issues: { source_table: string; source_key_ref: string; issue_code: string; reason: string }[] = [];
+  type Issue = { source_table: string; source_key_ref: string; issue_code: string; reason: string; state?: string };
+  const issues: Issue[] = [];
+  let persistFallback = true;
   let leased = false;
   let mapped = stage === "retomado";
   const tx = {
@@ -293,7 +296,25 @@ function coverageHarness(stage: "novo" | "arquivado" | "retomado", hasFiche: boo
     historicalRecord: { async findMany() { return archive; } },
     impoundProcess: { async findMany() { return mapped ? [{ id: PROC_AB }] : []; } },
     processPartyRole: { async findMany() { return roles; } },
-    legacyImportIssue: { async findMany() { return issues; } },
+    legacyImportIssue: {
+      async findMany() { return issues.filter((issue) => issue.state !== "resolved"); },
+      async findFirst({ where }: { where: Pick<Issue, "source_table" | "source_key_ref" | "issue_code"> }) {
+        const index = issues.findIndex((issue) => issue.source_table === where.source_table &&
+          issue.source_key_ref === where.source_key_ref && issue.issue_code === where.issue_code);
+        return index < 0 ? null : { id: index, state: issues[index].state ?? "open", reason: issues[index].reason };
+      },
+      async create({ data }: { data: Issue & {
+        tenant_id: string; import_batch_id: string; severity: string; created_by: string;
+      } }) {
+        assert.ok(leased);
+        assert.notEqual(batch.state, "done");
+        assert.equal(data.tenant_id, tenantId);
+        assert.equal(data.import_batch_id, lease.batchId);
+        assert.equal(data.created_by, actor.userId);
+        assert.equal(data.severity, "review");
+        if (persistFallback) issues.push(data);
+      },
+    },
   };
   const client = { async $transaction(work: (transaction: Prisma.TransactionClient) => unknown) {
     return work(tx as unknown as Prisma.TransactionClient);
@@ -313,7 +334,16 @@ function coverageHarness(stage: "novo" | "arquivado" | "retomado", hasFiche: boo
       return { total: 0, projected: 0, held: 0, alreadyLoaded: 0, excluded: 0, pendingByReason: {}, excludedByReason: {}, noticesByReason: {} };
     },
     async linkM08ProcessRoles(_tenant: string, input: NonNullable<RunLegacyImportInput["m08People"]>) {
-      if (input.rows.veiculos?.some((row) => row.ve_prop_nome) && !roles.includes(owner)) roles.push(owner);
+      if (ownerFiche) {
+        for (const row of input.rows.veiculos ?? []) {
+          if (row.ve_data_saida) continue;
+          for (const party of planLegacyEntryParties([row]).parties) {
+            for (const { role, snapshot } of party.links ?? []) {
+              roles.push({ process_id: PROC_AB, role, snapshot: { displayName: snapshot.displayName, documentKey: snapshot.documentKey ?? null } });
+            }
+          }
+        }
+      } else if (input.rows.veiculos?.some((row) => row.ve_prop_nome) && !roles.includes(owner)) roles.push(owner);
       if (input.rows.veiculos_adicional?.length && !roles.includes(buyer)) roles.push(buyer);
       return { linked: roles.length, countedByReason: {} };
     },
@@ -325,6 +355,7 @@ function coverageHarness(stage: "novo" | "arquivado" | "retomado", hasFiche: boo
     service: new LegacyImportService(new LegacyImportBatchRunner(repository, () => context.cutoverDate)),
     input: { ...runnerInput, existingBatchId: stage === "novo" ? undefined : batch.id },
     state: () => batch.state, leased: () => leased, roles, issues, vehicle,
+    discardFallback: () => { persistFallback = false; },
   };
 }
 
@@ -340,12 +371,14 @@ test("ordem: G-1 só conclui lote com cobertura persistida de cada ficha", async
           if (people === "ausente") {
             await assert.rejects(async () => h.service.run(actor, input), /legacy_m08_required_for_m01/);
             assert.equal(h.state(), stage === "novo" ? "running" : "failed");
-          } else if (hasFiche && (people === "vazio" || (people === "parcial" && stage !== "retomado"))) {
-            await assert.rejects(async () => h.service.run(actor, input), /legacy_m08_role_coverage_missing/);
-            assert.equal(h.state(), "failed");
-            assert.equal((await h.service.run(actor, { ...input, existingBatchId: "same-batch", m08People: full })).state, "done");
           } else {
             assert.equal((await h.service.run(actor, input)).state, "done");
+            const expected = [];
+            if (hasFiche && people === "vazio") expected.push(fallbackIssue("veiculos", "10", "OWNER"));
+            if (hasFiche && stage !== "retomado" && people !== "cheio") {
+              expected.push(fallbackIssue("veiculos_adicional", "11", "BUYER"));
+            }
+            assert.deepEqual(h.issues.map(issueIdentity), expected);
           }
           assert.equal(h.leased(), false);
         });
@@ -354,30 +387,120 @@ test("ordem: G-1 só conclui lote com cobertura persistida de cada ficha", async
   }
 });
 
+function issueIdentity({ source_table, source_key_ref, issue_code, reason }: {
+  source_table: string; source_key_ref: string; issue_code: string; reason: string;
+}) {
+  return [source_table, source_key_ref, issue_code, reason];
+}
+
+function fallbackIssue(table: string, key: string, ...roles: string[]) {
+  return [table, legacyIssueKeyRef("patio_legacy", table, key), "UNKNOWN_CODE",
+    roles.map((role) => `papel_pessoa_nao_classificado_no_legado (${role})`).join(";")];
+}
+
 test("ordem: G-1 aceita só a pendência nominal da própria ficha e do próprio papel", async () => {
-  const h = coverageHarness("arquivado", true, true);
-  const input = { ...h.input, m08People: m08Input({ veiculos: [h.vehicle] }) };
   const issue = {
     source_table: "veiculos_adicional",
     source_key_ref: legacyIssueKeyRef("patio_legacy", "veiculos_adicional", "11"),
     issue_code: "PESSOA_SEM_NOME",
     reason: "pessoa_sem_nome_no_legado (vea_comprador_nome)",
   };
-  h.issues.push({ ...issue, source_key_ref: legacyIssueKeyRef("patio_legacy", "veiculos_adicional", "12") });
-  await assert.rejects(async () => h.service.run(actor, input), /legacy_m08_role_coverage_missing/);
-  h.issues.push({ ...issue, reason: "pessoa_sem_nome_no_legado (ve_prop_nome)" });
-  await assert.rejects(async () => h.service.run(actor, input), /legacy_m08_role_coverage_missing/);
-  h.issues.push(issue);
-  assert.equal((await h.service.run(actor, input)).state, "done");
-  assert.deepEqual(h.roles.map(({ role }) => role), ["OWNER"]);
+  const candidates = [
+    { ...issue, source_key_ref: legacyIssueKeyRef("patio_legacy", "veiculos_adicional", "12") },
+    { ...issue, reason: "pessoa_sem_nome_no_legado (ve_prop_nome)" },
+    issue,
+  ];
+  for (const candidate of candidates) {
+    const h = coverageHarness("arquivado", true, true);
+    h.issues.push(candidate);
+    const input = { ...h.input, m08People: m08Input({ veiculos: [h.vehicle] }) };
+    assert.equal((await h.service.run(actor, input)).state, "done");
+    const expected = candidate === issue ? [] : [fallbackIssue("veiculos_adicional", "11", "BUYER")];
+    assert.deepEqual(h.issues.slice(1).map(issueIdentity), expected);
+    assert.deepEqual(h.roles.map(({ role }) => role), ["OWNER"]);
+  }
 });
 
-test("ordem: G-1 conclusão sem a passada falha mesmo com papéis persistidos", async () => {
-  const h = coverageHarness("retomado", true);
-  h.roles.push({ process_id: PROC_AB, role: "OWNER", snapshot: { displayName: archivedOwner.ve_prop_nome, documentKey: "52998224725" } });
-  const input = { ...h.input, m08People: m08Input() };
-  await assert.rejects(async () => h.service.run(actor, input), /legacy_m08_role_coverage_missing/);
-  await assert.rejects(async () => h.service.run(actor, { ...h.input, m01Projection: undefined }), /legacy_m08_role_coverage_missing/);
-  assert.equal(h.state(), "failed");
-  assert.equal(h.leased(), false);
+test("ordem: G-1 distingue passada vazia de passada ausente com papéis persistidos", async () => {
+  for (const ran of [false, true]) {
+    const h = coverageHarness("retomado", true);
+    h.roles.push({ process_id: PROC_AB, role: "OWNER", snapshot: { displayName: archivedOwner.ve_prop_nome, documentKey: "52998224725" } });
+    if (ran) {
+      const batch = await h.service.run(actor, { ...h.input, m08People: m08Input() });
+      assert.equal(batch.state, "done");
+      assert.deepEqual(h.issues, []);
+    } else {
+      await assert.rejects(async () => h.service.run(actor, { ...h.input, m01Projection: undefined }), /legacy_m08_role_coverage_missing/);
+      assert.equal(h.state(), "failed");
+    }
+    assert.equal(h.leased(), false);
+  }
+});
+
+test("ordem: G-1 classifica referências do acervo em todas as combinações", async (t) => {
+  const documents = {
+    CPF: { ve_prop_cpfcnpj: "52998224725" },
+    CNPJ: { ve_prop_cpfcnpj: "11222333000181" },
+    estrangeiro: { ve_prop_estrangeiro: "S", ve_prop_cod_estrangeiro: "EX-100" },
+    ilegível: { ve_prop_cpfcnpj: "ilegível" },
+    ausente: {},
+  } satisfies Record<string, Record<string, string>>;
+  for (const name of ["Titular da ficha", ""]) {
+    for (const [document, fields] of Object.entries(documents)) {
+      for (const archived of [false, true]) {
+        for (const people of ["vazio", "parcial", "completo"]) {
+          await t.test(`${name || "sem nome"} / ${document} / ${archived ? "arquivada" : "ativa"} / ${people}`, async () => {
+            const fiche = {
+              ve_id: "10", ve_data_entrada: "2019-06-10", ve_prop_nome: name,
+              ...(archived ? { ve_data_saida: "2019-07-01" } : {}), ...fields,
+            };
+            const h = coverageHarness("arquivado", false, false, fiche);
+            const m08People = people === "completo" ? m08Input({ veiculos: [fiche] })
+              : people === "parcial" ? m08Input({ veiculos: [{ ve_id: "99", ve_data_entrada: "2019-06-10" }] })
+                : m08Input();
+            assert.equal((await h.service.run(actor, { ...h.input, m08People })).state, "done");
+
+            const linked = !archived && people === "completo" && name !== "";
+            const referenced = name !== "" || document !== "ausente";
+            assert.equal(h.roles.some(({ role }) => role === "OWNER"), linked);
+            assert.deepEqual(h.issues.map(issueIdentity), referenced && !linked
+              ? [fallbackIssue("veiculos", "10", "OWNER")]
+              : []);
+            assert.equal(h.leased(), false);
+          });
+        }
+      }
+    }
+  }
+});
+
+test("ordem: G-1 falha se a pendência não estiver persistida antes do done", async () => {
+  const fiche = { ve_id: "10", ve_prop_estrangeiro: "S", ve_prop_cod_estrangeiro: "EX-100", ve_prop_nome: "" };
+  for (const decided of [false, true]) {
+    const h = coverageHarness("arquivado", false, false, fiche);
+    if (decided) {
+      h.issues.push({
+        source_table: "veiculos", source_key_ref: legacyIssueKeyRef("patio_legacy", "veiculos", "10"),
+        issue_code: "UNKNOWN_CODE", reason: "papel_pessoa_nao_classificado_no_legado (OWNER)", state: "resolved",
+      });
+    } else {
+      h.discardFallback();
+    }
+    await assert.rejects(async () => h.service.run(actor, { ...h.input, m08People: m08Input() }), /legacy_m08_role_coverage_missing/);
+    assert.equal(h.state(), "failed");
+    assert.equal(h.leased(), false);
+  }
+});
+
+test("ordem: G-1 registra cada papel omitido pelo plano na mesma ficha", async () => {
+  const fiche = {
+    ve_id: "10",
+    ve_prop_fone: "123",
+    ve_pagador_cpf: "52998224725",
+    ve_condutor_cnh: "ref",
+    ve_tem_procurador: "S",
+  };
+  const h = coverageHarness("arquivado", false, false, fiche);
+  assert.equal((await h.service.run(actor, { ...h.input, m08People: m08Input() })).state, "done");
+  assert.deepEqual(h.issues.map(issueIdentity), [fallbackIssue("veiculos", "10", "OWNER", "PAYER", "DRIVER", "ATTORNEY")]);
 });

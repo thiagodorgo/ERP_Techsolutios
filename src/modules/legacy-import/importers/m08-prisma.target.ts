@@ -8,10 +8,11 @@ import {
   type ApplyLegacyM08ProcessLinksResult, type M08ProjectionTarget, type M08ProjectionTargetTx,
 } from "./m08.import.js";
 import {
-  indexLegacyM08Vehicles, LEGACY_M08_KEY_COLUMNS, LEGACY_M08_TABLES, legacyPersonName,
+  indexLegacyM08Vehicles, LEGACY_M08_KEY_COLUMNS, LEGACY_M08_TABLES,
   planLegacyBuyers, planLegacyDocumentParties, planLegacyEntryParties,
   type LegacyM08Row, type LegacyM08VehicleIndex, type PlannedHold, type PlannedParty,
 } from "./m08.js";
+import { issueSeverity } from "../contracts/legacy-issue-policy.js";
 import { isLegacyRowDeleted } from "../contracts/legacy-deletion-marks.js";
 import { lockAndAssertLegacyImportLease } from "../legacy-import-lease.js";
 import { assertNoStaleLegacyArchiveVersion } from "../legacy-archive-version-gate.js";
@@ -533,14 +534,34 @@ async function readM08LinkEvidence(
 const M08_PROCESS_FICHE_TABLES = ["veiculos", "veiculos_adicional", "veiculos_documentos"] as const;
 type M08ProcessFicheTable = (typeof M08_PROCESS_FICHE_TABLES)[number];
 
-const M08_ROLE_DOCUMENT_COLUMNS: Readonly<Record<M08ProcessFicheTable, Partial<Record<string, string>>>> = {
-  veiculos: { OWNER: "ve_prop_cpfcnpj", PAYER: "ve_pagador_cpf", DRIVER: "ve_condutor_cpf", ATTORNEY: "ve_proc_cpfcnpj" },
-  veiculos_adicional: { BUYER: "vea_comprador_cpfcnpj" },
-  veiculos_documentos: {
-    AUCTION_WINNER: "vd_prop_cpfcnpj", DRIVER: "ve_condutor_cpf", RECIPIENT: "vd_lib_cpfcnpj",
-    ATTORNEY: "vd_proc_cpfcnpj", REPAIR_SHOP_CONTACT: "vd_resp_cpf",
-  },
+type M08RoleFields = {
+  readonly role: string;
+  readonly prefix: string;
+  readonly documentColumn: string;
+  readonly presenceFlag?: string;
 };
+
+const M08_FICHE_ROLES: Readonly<Record<M08ProcessFicheTable, readonly M08RoleFields[]>> = {
+  veiculos: [
+    { role: "OWNER", prefix: "ve_prop", documentColumn: "ve_prop_cpfcnpj" },
+    { role: "PAYER", prefix: "ve_pagador", documentColumn: "ve_pagador_cpf" },
+    { role: "DRIVER", prefix: "ve_condutor", documentColumn: "ve_condutor_cpf" },
+    { role: "ATTORNEY", prefix: "ve_proc", documentColumn: "ve_proc_cpfcnpj", presenceFlag: "ve_tem_procurador" },
+  ],
+  veiculos_adicional: [
+    { role: "BUYER", prefix: "vea_comprador", documentColumn: "vea_comprador_cpfcnpj" },
+  ],
+  veiculos_documentos: [
+    { role: "AUCTION_WINNER", prefix: "vd_prop", documentColumn: "vd_prop_cpfcnpj" },
+    { role: "DRIVER", prefix: "ve_condutor", documentColumn: "ve_condutor_cpf" },
+    { role: "RECIPIENT", prefix: "vd_lib", documentColumn: "vd_lib_cpfcnpj" },
+    { role: "ATTORNEY", prefix: "vd_proc", documentColumn: "vd_proc_cpfcnpj", presenceFlag: "vd_tem_procurador" },
+    { role: "REPAIR_SHOP_CONTACT", prefix: "vd_resp", documentColumn: "vd_resp_cpf" },
+  ],
+};
+
+const M08_UNCLASSIFIED_ROLE_CODE = "UNKNOWN_CODE";
+const M08_UNCLASSIFIED_ROLE_REASON = "papel_pessoa_nao_classificado_no_legado";
 
 function archiveObject(value: Prisma.JsonValue): LegacyM08Row {
   return value && typeof value === "object" && !Array.isArray(value) ? value : {};
@@ -554,11 +575,17 @@ function roleFichePlan(table: M08ProcessFicheTable, row: LegacyM08Row, vehicles:
   }
 }
 
-function isNominalMissingRole(hold: PlannedHold, row: LegacyM08Row): boolean {
-  return hold.code === "PROCURADOR_SEM_DADOS" ||
-    (hold.code === "NO_EXIT_DATE" && hold.reason === "comprador_em_branco_leilao_sem_saida_no_legado") ||
-    (hold.code === "PESSOA_SEM_NOME" &&
-      (hold.column === "vea_comprador_nome" || legacyPersonName(row.ve_prop_cpfcnpj) !== null));
+function hasPersonReference(row: LegacyM08Row, { prefix, presenceFlag }: M08RoleFields): boolean {
+  if (presenceFlag && row[presenceFlag] === "S") return true;
+  return Object.entries(row).some(([column, value]) => column.startsWith(`${prefix}_`) &&
+    (column === `${prefix}_estrangeiro` ? value === "S" : String(value ?? "").trim() !== ""));
+}
+
+function nominalRoleHolds(holds: readonly PlannedHold[], fields: M08RoleFields): readonly PlannedHold[] {
+  return holds.filter(({ code, column }) =>
+    (fields.role === "BUYER" && code === "NO_EXIT_DATE") ||
+    (column === `${fields.prefix}_nome` &&
+      (code === "PESSOA_SEM_NOME" || code === "PROCURADOR_SEM_DADOS" || code === "CONDUTOR_PAPEL_AMBIGUO")));
 }
 
 function roleEvidenceKey(processId: string, role: string, displayName: unknown, documentKey: unknown): string {
@@ -570,7 +597,8 @@ export async function assertPersistedM08RoleCoverage(
   tx: Prisma.TransactionClient,
   tenantId: string,
   batchId: string,
-  linkPassHasInput: boolean,
+  linkPassRan: boolean,
+  actorUserId: string | null | undefined,
 ): Promise<void> {
   const lot = { tenant_id: tenantId, import_batch_id: batchId };
   const source = { ...lot, source_system: "patio_legacy" };
@@ -610,18 +638,21 @@ export async function assertPersistedM08RoleCoverage(
     const person = archiveObject(snapshot);
     return roleEvidenceKey(process_id, role, person.displayName, person.documentKey);
   }));
-  const issues = await tx.legacyImportIssue.findMany({
-    where: { ...lot, source_table: { in: [...M08_PROCESS_FICHE_TABLES] }, state: "open" },
-    select: { source_table: true, source_key_ref: true, issue_code: true, reason: true },
-  });
-  const pendingReasons = new Set(issues.flatMap(({ source_table, source_key_ref, issue_code, reason }) =>
-    reason.split(";").map((part) => JSON.stringify([source_table, source_key_ref, issue_code, part]))));
+  const readOpenIssueReasons = async () => {
+    const issues = await tx.legacyImportIssue.findMany({
+      where: { ...lot, source_table: { in: [...M08_PROCESS_FICHE_TABLES] }, state: "open" },
+      select: { source_table: true, source_key_ref: true, issue_code: true, reason: true },
+    });
+    return new Set(issues.flatMap(({ source_table, source_key_ref, issue_code, reason }) =>
+      reason.split(";").map((part) => JSON.stringify([source_table, source_key_ref, issue_code, part]))));
+  };
+  const pendingReasons = await readOpenIssueReasons();
+  const writtenReasons: string[] = [];
 
   for (const { source_table, source_key, payload } of archived) {
     const table = source_table as M08ProcessFicheTable;
     const row: LegacyM08Row = { ...archiveObject(payload), [LEGACY_M08_KEY_COLUMNS[table]]: source_key };
     if (isLegacyRowDeleted(table, row)) continue;
-    if (table === "veiculos" && String(row.ve_data_saida ?? "").trim() !== "") continue;
     const vehicleKey = String(table === "veiculos" ? source_key :
       table === "veiculos_adicional" ? row.vea_id_veic ?? "" : row.vd_id_veiculo ?? "").trim();
     const targets = processesByVehicle.get(vehicleKey);
@@ -629,16 +660,56 @@ export async function assertPersistedM08RoleCoverage(
 
     const plan = roleFichePlan(table, row, vehicles);
     const links = plan.parties.flatMap((person) => person.links ?? []);
-    const nominalHolds = plan.holds.filter((hold) => isNominalMissingRole(hold, row));
-    if (links.length === 0 && nominalHolds.length === 0) continue;
-    const ficheRef = legacyIssueKeyRef("patio_legacy", table, source_key);
-    const hasIssue = ({ code, reason, column }: PlannedHold) =>
-      pendingReasons.has(JSON.stringify([table, ficheRef, code, column ? `${reason} (${column})` : reason]));
-    const covered = links.every(({ role, snapshot }) =>
-      targets.every((id) => roleEvidence.has(roleEvidenceKey(id, role, snapshot.displayName, snapshot.documentKey))) ||
-      plan.holds.some((hold) => hold.column === M08_ROLE_DOCUMENT_COLUMNS[table][role] && hasIssue(hold)));
-    if (!linkPassHasInput || !covered || !nominalHolds.every(hasIssue)) {
-      throw new Error("legacy_m08_role_coverage_missing");
+    const fields = M08_FICHE_ROLES[table];
+    const requiredRoles = new Set(links.map(({ role }) => String(role)));
+    for (const roleFields of fields) {
+      const { role } = roleFields;
+      const nominalHolds = nominalRoleHolds(plan.holds, roleFields);
+      if (hasPersonReference(row, roleFields) || (role === "BUYER" && nominalHolds.length > 0)) {
+        requiredRoles.add(role);
+      }
     }
+    if (requiredRoles.size === 0) continue;
+    if (!linkPassRan) throw new Error("legacy_m08_role_coverage_missing");
+
+    const ficheRef = legacyIssueKeyRef("patio_legacy", table, source_key);
+    const issueKey = (code: string, reason: string) => JSON.stringify([table, ficheRef, code, reason]);
+    const hasIssue = ({ code, reason, column }: PlannedHold) =>
+      pendingReasons.has(issueKey(code, column ? `${reason} (${column})` : reason));
+
+    const missingReasons: string[] = [];
+    for (const role of requiredRoles) {
+      const plannedLinks = links.filter((link) => link.role === role);
+      const roleFields = fields.find((entry) => entry.role === role);
+      const linked = plannedLinks.length > 0 && plannedLinks.every(({ snapshot }) =>
+        targets.every((id) => roleEvidence.has(roleEvidenceKey(id, role, snapshot.displayName, snapshot.documentKey))));
+      const pending = roleFields && (
+        nominalRoleHolds(plan.holds, roleFields).some(hasIssue) ||
+        (plannedLinks.length > 0 && plan.holds.some((hold) => hold.column === roleFields.documentColumn && hasIssue(hold)))
+      );
+      const reason = `${M08_UNCLASSIFIED_ROLE_REASON} (${role})`;
+      if (!linked && !pending && !pendingReasons.has(issueKey(M08_UNCLASSIFIED_ROLE_CODE, reason))) {
+        missingReasons.push(reason);
+      }
+    }
+    if (missingReasons.length === 0) continue;
+    const severity = issueSeverity("m08", M08_UNCLASSIFIED_ROLE_CODE, M08_UNCLASSIFIED_ROLE_REASON);
+    if (severity === "reject") throw new Error("legacy_m08_role_coverage_missing");
+    await upsertLegacyImportIssuePreservingReasons(tx, {
+      tenantId, importBatchId: batchId, actorUserId,
+      issue: {
+        sourceTable: table,
+        sourceKeyRef: ficheRef,
+        issueCode: M08_UNCLASSIFIED_ROLE_CODE,
+        reason: missingReasons.join(";"),
+        severity,
+      },
+    });
+    writtenReasons.push(...missingReasons.map((reason) => issueKey(M08_UNCLASSIFIED_ROLE_CODE, reason)));
+  }
+
+  if (writtenReasons.length > 0) {
+    const persisted = await readOpenIssueReasons();
+    if (!writtenReasons.every((key) => persisted.has(key))) throw new Error("legacy_m08_role_coverage_missing");
   }
 }

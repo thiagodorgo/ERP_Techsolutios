@@ -715,14 +715,12 @@ export class LegacyImportBatchRunner {
     counters: LegacyImportCounters,
     lease: LegacyImportLeaseIdentity | undefined,
   ): Promise<LegacyImportBatch> {
-    const rows = input.m08People?.rows;
     const resume = {
       ...input,
       checkpoint,
       counters,
       state: "done" as const,
-      m08LinkPassHasInput: !!input.m01Projection &&
-        [rows?.veiculos, rows?.veiculos_adicional, rows?.veiculos_documentos].some((fiches) => !!fiches?.length),
+      m08LinkPassRan: input.m01Projection !== undefined,
       finishedAt: new Date(),
     };
     if (this.repository.finishBatchAndReleaseLease && lease) {
