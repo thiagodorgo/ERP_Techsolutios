@@ -284,3 +284,26 @@ test("T-21/T-30: uma obrigação cria um título e o mesmo destino volta em outr
     assert.deepEqual(changes.find(({ id }) => id === adjustment.changeId)?.changes.amount, { from: 1234.56, to: 1500 });
   });
 });
+
+
+test("T-35/T-56: conta sem chave ou prova fica no acervo da unidade sem produção de dinheiro", async () => {
+  const { assertM04Manifest, prepareM04Archive } = await import("../src/modules/legacy-import/importers/m04.import.js");
+  const tableNames = [...new Set(plan.map(({ table }) => table))];
+  const sources = Object.fromEntries(tableNames.map((table) => [table, table === "contas" ? [
+    { sourceKey: "", row: { ...contaAberta, ct_id: null } },
+    { sourceKey: "42", row: contaAberta },
+  ] : []]));
+  const manifest = Object.fromEntries(tableNames.map((table) => [table, sources[table]!.length]));
+  const input = { financialMoney: true, inventory: rows, rows: sources, manifest } as const;
+  assert.doesNotThrow(() => assertM04Manifest(input));
+  const prepared = prepareM04Archive("tenant", "legacy", {
+    sourceSnapshot: "primeiro", extractorVersion: "1", transformerVersion: "1", dictionaryVersion: "1", scope: "finance",
+  }, input, () => null);
+  const entries = prepared.units.flat();
+  assert.deepEqual(entries.map(({ money }) => money).sort((left, right) =>
+    JSON.stringify(left).localeCompare(JSON.stringify(right))), [
+    { kind: "hold", sourceKey: "42", motive: "status_desconhecido" },
+    { kind: "hold", motive: "par_incompleto" },
+  ].sort((left, right) => JSON.stringify(left).localeCompare(JSON.stringify(right))));
+  assert.deepEqual(entries.map(({ record }) => record.payload.ct_valor), ["1234,56", "1234,56"]);
+});

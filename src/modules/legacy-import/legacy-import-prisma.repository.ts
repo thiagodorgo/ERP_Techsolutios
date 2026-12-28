@@ -1268,7 +1268,16 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
     });
   }
 
-  async projectM04Archive(
+  projectM04Archive(
+    tenantId: string,
+    input: M04ArchiveProjectionInput,
+    lease: LegacyImportLeaseIdentity,
+  ): Promise<LegacyImportBatch> {
+    if (input.financialMoney) throw new Error("legacy_m04_archive_money_mode");
+    return this.projectM04Batch(tenantId, input, lease);
+  }
+
+  async projectM04Batch(
     tenantId: string,
     input: M04ArchiveProjectionInput,
     lease: LegacyImportLeaseIdentity,

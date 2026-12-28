@@ -595,17 +595,24 @@ export function prepareM04Archive(
     ? composeM04InstitutionDecisions(input.rows.financeiras ?? [])
     : undefined;
   for (const table of Object.keys(input.rows).sort()) {
-    for (const source of input.rows[table] ?? []) {
+    const projectMoney = table === "contas" && input.financialMoney === true;
+    for (const [index, raw] of (input.rows[table] ?? []).entries()) {
+      const unprovenKey = projectMoney && (typeof raw.sourceKey !== "string" || !raw.sourceKey.trim());
+      const source = unprovenKey ? {
+        ...raw, sourceKey: "m04-unproven:" + digestM04([sourceSystem, batch.sourceSnapshot, table, index]),
+      } : raw;
       const origin = { table, sourceKey: source.sourceKey };
-      const proof = proveSource({ tenantId, sourceSystem, batch, origin, row: source.row });
-      if (!proof || [...source.sourceKey].length > 512) throw new Error(`legacy_m04_source_unproven:${table}`);
+      const proof = unprovenKey ? null : proveSource({ tenantId, sourceSystem, batch, origin, row: source.row });
+      if ((!proof && !projectMoney) || [...source.sourceKey].length > 512) throw new Error(`legacy_m04_source_unproven:${table}`);
+      const sourceProof = proof ?? {};
       if (Object.keys(source.row).some((column) => !columnsByTable.get(table)?.has(column))) {
         throw new Error(`legacy_m04_unknown_column:${table}`);
       }
       const { issues, missingReferences } = projectM04Row(plan, sourceSystem, table, source);
       const payload = privateM04Payload(plan, table, source.row);
       const integritySha256 = digestM04(payload);
-      const money = table === "contas" && input.financialMoney ? prepareM04Money(plan, origin, source.row, proof) : undefined;
+      const money: M04PreparedMoney | undefined = unprovenKey ? { kind: "hold", motive: "par_incompleto" }
+        : projectMoney ? prepareM04Money(plan, origin, source.row, sourceProof) : undefined;
       const record: LegacyHistoricalRecordInput = {
         sourceSystem,
         sourceTable: m04PrivateSourceTable(table),
@@ -621,12 +628,12 @@ export function prepareM04Archive(
       };
       entries.set(m04OriginKey(origin), {
         entry: {
-          origin, record, issues, missingReferences, money, yardSourceKey: proof.yardSourceKey,
+          origin, record, issues, missingReferences, money, yardSourceKey: sourceProof.yardSourceKey,
           ...(table === "financeiras" && institutions && { institution: institutions.get(source.sourceKey) }),
           ...(classifications?.has(m04OriginKey(origin)) && { classification: classifications.get(m04OriginKey(origin)) }),
-          ...(accountsAndParties && { accountParty: planM04AccountParty(origin, source.row, proof, documents) }),
+          ...(accountsAndParties && { accountParty: planM04AccountParty(origin, source.row, sourceProof, documents) }),
         },
-        pairKey: proof.pair && m04OriginKey(proof.pair),
+        pairKey: sourceProof.pair && m04OriginKey(sourceProof.pair),
       });
     }
   }
@@ -688,9 +695,12 @@ export function assertM04Manifest(input: LegacyM04ProjectionInput): void {
     for (const source of rows) {
       const key = source?.sourceKey;
       if (typeof key !== "string" || !Object.hasOwn(source, "sourceKey") || key.trim().length === 0) {
+        if (table === "contas" && input.financialMoney && source && typeof source.row === "object" && source.row !== null) continue;
         throw new Error(`legacy_m04_source_key_blank:${table}`);
       }
-      if (keys.has(key)) throw new Error(`legacy_m04_source_key_duplicate:${table}`);
+      if (keys.has(key) || (table === "contas" && input.financialMoney && key.startsWith("m04-unproven:"))) {
+        throw new Error(`legacy_m04_source_key_duplicate:${table}`);
+      }
       keys.add(key);
     }
   }

@@ -335,7 +335,8 @@ export class LegacyImportBatchRunner {
     try {
       if (m04 && safeInput.m04Projection) {
         if (!lease) throw new Error("legacy_m04_archive_lease_required");
-        const projected = await this.repository.projectM04Archive!(safeInput.tenantId, {
+        const project = safeInput.m04Projection.financialMoney ? this.repository.projectM04Batch : this.repository.projectM04Archive;
+        const projected = await project!.call(this.repository, safeInput.tenantId, {
           ...safeInput,
           ...safeInput.m04Projection,
           importBatchId: batch.id,
@@ -809,7 +810,8 @@ export class LegacyImportBatchRunner {
     )) {
       throw new Error("legacy_m04_checkpoint_identity_mismatch");
     }
-    if (!this.repository.projectM04Archive || !this.repository.m04ProveSource
+    const project = input.m04Projection.financialMoney ? this.repository.projectM04Batch : this.repository.projectM04Archive;
+    if (!project || !this.repository.m04ProveSource
       || (!this.repository.createBatchAndAcquireLease && !this.repository.acquireLeaseForBatch)
       || (input.existingBatchId && !this.repository.acquireLeaseForBatch)) {
       throw new Error("legacy_m04_archive_target_missing");

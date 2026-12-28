@@ -39,9 +39,9 @@ test("T-23/T-30/T-49/T-50/T-58/T-64: contas e baixas atravessam a unidade real e
     scope: "finance", columns: [], tables: [], manifest: {},
   } satisfies RunLegacyImportInput;
   const prove: M04ProveSource = ({ origin }) => ({
-    accountState: { state: "open", isTest: false },
+    accountState: { state: origin.sourceKey === "historical" ? "closed" : "open", isTest: origin.sourceKey === "test-marker" },
     accountProducer: { table: "bancos", sourceKey: "001" },
-    ...(origin.sourceKey !== "open" && {
+    ...(["receive", "pay", "overpay"].includes(origin.sourceKey) && {
       settlementProof: { author: { table: "usuarios", sourceKey: "autor-7" }, paymentMethod: "pix" },
     }),
   });
@@ -74,7 +74,21 @@ test("T-23/T-30/T-49/T-50/T-58/T-64: contas e baixas atravessam a unidade real e
       ...(settle && { ct_pagto: "2020-02-01", ct_valorpago: "125,12", ct_baixado_por: "autor-7" }),
     },
   });
-  rows.contas = [row("open", "R", false), row("receive", "R", true), row("pay", "P", true)];
+  const changeRow = (key: string, patch: M04SourceRow["row"], settle = false) => {
+    const original = row(key, "R", settle);
+    return { ...original, row: { ...original.row, ...patch } };
+  };
+  rows.contas = [
+    row("open", "R", false), row("receive", "R", true), row("pay", "P", true),
+    row("historical", "R", false), row("test-marker", "R", false),
+    changeRow("overpay", { ct_valorpago: "125,13" }, true),
+    changeRow("closed-period", { ct_emissao: "2020-03-01", ct_vencto: "2020-04-01" }),
+    changeRow("above-binary-precision", { ct_valor: "90071992547409,93" }),
+    row("no-author-proof", "R", true),
+  ];
+  await admin.financialPeriodClose.create({
+    data: { ...where, period: "2020-03", status: "closed", closed_by: operator.id, closed_at: new Date() },
+  });
   const input = {
     ...inputBase, sourceSnapshot: "primeiro",
     m04Projection: {
@@ -122,6 +136,13 @@ test("T-23/T-30/T-49/T-50/T-58/T-64: contas e baixas atravessam a unidade real e
   assert.equal(titles.length, 3);
   assert.equal(entries.length, 2);
   assert.equal(maps.length, 5);
+  assert.deepEqual([...new Set(maps.map(({ source_key }) => source_key))].sort(), ["open", "pay", "receive"]);
+  const holds = await admin.legacyImportIssue.findMany({ where, select: { reason: true } });
+  for (const reason of ["sobrepagamento", "periodo_fechado", "valor_invalido", "linha_de_teste", "autor_baixa_ausente"]) {
+    assert.ok(holds.some((hold) => hold.reason === "m04_" + reason), reason);
+  }
+  const originals = await admin.historicalRecord.findMany({ where, select: { payload: true } });
+  assert.ok(originals.some(({ payload }) => (payload as { ct_valor?: string }).ct_valor === "90071992547409,93"));
   assert.deepEqual(entries.map(({ direction }) => direction).sort(), ["in", "out"]);
   assert.ok(entries.every((entry) => entry.created_by === historicalAuthor.id && entry.account_id === account.id
     && entry.amount.toFixed(2) === "125.12" && titles.some((title) => title.id === entry.title_id)));
