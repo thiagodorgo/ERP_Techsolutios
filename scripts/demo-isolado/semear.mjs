@@ -181,6 +181,7 @@ export function validarFixture(f) {
   }
   for (const [i, x] of lista(f.perfis_normativos).entries()) {
     exige(texto(x?.nome) && texto(x?.escopo), `perfis_normativos[${i}]`);
+    exige(x?.servico_diaria === undefined || servicos.has(x.servico_diaria), `perfis_normativos[${i}].servico_diaria`); // VALIDATE_DAILY_SERVICE_REFERENCE
     for (const r of lista(x?.requisitos_liberacao)) exige(texto(r?.codigo) && texto(r?.rotulo), `perfis_normativos[${i}].requisitos_liberacao`);
   }
   for (const [i, x] of lista(f.filiais).entries()) exige(texto(x?.nome) && texto(x?.codigo), `filiais[${i}]`);
@@ -552,7 +553,12 @@ async function et3(ctx) {
     }
   }
   for (const x of f.servicos ?? []) {
-    const corpo = { name: x.nome };
+    const corpo = {
+      name: x.nome,
+      category: x.categoria ?? "custodia",
+      pricing_mode: x.preco_base ? "fixed" : "on_estimate",
+      is_vehicle_service: x.de_veiculo ?? true,
+    };
     if (x.tipo) corpo.service_type = x.tipo;
     if (typeof x.exige_destino === "boolean") corpo.requires_destination = x.exige_destino;
     if (x.preco_base) corpo.base_price = x.preco_base;
@@ -583,6 +589,8 @@ async function et3(ctx) {
           service_catalog_id: servicoId,
           name: t.nome,
           unit_price: t.valor,
+          billing_mode: t.modalidade ?? "UNIT",
+          valid_from: t.vigencia_inicio ?? "2020-01-01",
           currency: x.moeda,
           origin: t.origem,
         }, "ET3"),
@@ -625,6 +633,8 @@ async function et4(ctx) {
     const corpo = {
       name: p.nome,
       scope: p.escopo,
+      applies_to_all_yards: true,
+      ...(p.servico_diaria ? { daily_service_catalog_id: ctx.ids.servicos[p.servico_diaria] } : {}),
       release_requirements: (p.requisitos_liberacao ?? []).map((r) => ({ code: r.codigo, label: r.rotulo, required: r.obrigatorio !== false })),
     };
     if (p.modelo_diaria) corpo.daily_model = p.modelo_diaria;

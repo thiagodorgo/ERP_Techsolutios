@@ -95,16 +95,7 @@ export class InMemoryPriceTableRepository implements PriceTableRepository {
 
   async findPublishedInBucket(input: FindPublishedInBucketInput): Promise<PriceTable[]> {
     // Varre TODA a coleção do tenant (InMemory não pagina → sem teto). Paridade com o WHERE server-side do Prisma.
-    return [...this.tables.values()].filter(
-      (table) =>
-        table.tenantId === input.tenantId &&
-        table.status === "published" &&
-        table.isActive &&
-        (table.scope ?? null) === input.scope &&
-        (table.vehicleCategory ?? null) === input.vehicleCategory &&
-        (table.branchId ?? null) === (input.branchId ?? null) &&
-        rangesOverlap(table.validFrom ?? null, table.validTo ?? null, input.from, input.to),
-    );
+    return [...this.tables.values()].filter((table) => isPublishedInBucket(table, input));
   }
 
   async update(input: UpdatePriceTableInput, expectedBranchId: string | null): Promise<PriceTable | undefined> {
@@ -145,4 +136,17 @@ function matchesSearch(table: PriceTable, search: string | undefined): boolean {
 
 function definedFields<T extends Record<string, unknown>>(input: T): Partial<T> {
   return Object.fromEntries(Object.entries(input).filter(([, value]) => value !== undefined)) as Partial<T>;
+}
+
+export function isPublishedInBucket(
+  table: Pick<PriceTable, "tenantId" | "status" | "isActive" | "scope" | "vehicleCategory" | "branchId" | "validFrom" | "validTo">,
+  input: FindPublishedInBucketInput,
+): boolean {
+  return table.tenantId === input.tenantId &&
+    table.status === "published" &&
+    table.isActive &&
+    (table.scope ?? null) === input.scope &&
+    (table.vehicleCategory ?? null) === input.vehicleCategory &&
+    (table.branchId ?? null) === (input.branchId ?? null) &&
+    rangesOverlap(table.validFrom ?? null, table.validTo ?? null, input.from, input.to);
 }

@@ -11,10 +11,10 @@ import { ROLE_PERMISSIONS } from "../src/modules/core-saas/permissions/catalog.j
 const PREVIEW: SettlementPreview = {
   kind: "payment", amount: "300.00", currency: "BRL", chargeCount: 3, reversedDailyCount: 1,
   account: { id: "7d5b1f0e-0000-4000-8000-000000000001", name: "Conta do pátio" }, accountProblem: null,
-  today: "2026-12-22", earliestPaidOn: "2026-12-21", cashSessionOpen: null,
+  today: "2026-12-22", earliestPaidOn: "2026-12-21", cashSessionOpen: null, dailyPending: null,
 };
 
-test("previa: a resposta tem so os dez campos do contrato, sem saldo nem dado interno", () => {
+test("previa: a resposta tem so os onze campos do contrato, sem saldo nem dado interno", () => {
   const leaky = {
     ...PREVIEW,
     tenantId: "organizacao", vehiclePlate: "ABC1D23", createdBy: "pessoa",
@@ -22,7 +22,7 @@ test("previa: a resposta tem so os dez campos do contrato, sem saldo nem dado in
   } as SettlementPreview;
   assert.deepEqual(toSettlementPreviewDto(leaky), PREVIEW);
   assert.deepEqual(Object.keys(toSettlementPreviewDto(PREVIEW)), [
-    "kind", "amount", "currency", "chargeCount", "reversedDailyCount", "account", "accountProblem", "today", "earliestPaidOn", "cashSessionOpen",
+    "kind", "amount", "currency", "chargeCount", "reversedDailyCount", "account", "accountProblem", "today", "earliestPaidOn", "cashSessionOpen", "dailyPending",
   ]);
 });
 

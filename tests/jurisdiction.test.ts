@@ -1,3 +1,4 @@
+import { seedMemoryDailyPricing } from "./helpers/daily-pricing.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
@@ -70,7 +71,9 @@ test("TEMA_124_LEGACY_CAP é THIRTY_DAYS_LEGACY (intertemporal por data de entra
 
 test("cria perfil PUBLIC omitindo prazos → herda os defaults federais do scope", async () => {
   const service = setup();
-  const profile = await service.create(actor(), { name: "Convênio Estadual", appliesToAllYards: true, scope: "public_agreement" });
+  const who = actor();
+  await seedMemoryDailyPricing(who.tenantId);
+  const profile = await service.create(who, { name: "Convênio Estadual", appliesToAllYards: true, scope: "public_agreement" });
   assert.equal(profile.name, "Convênio Estadual");
   assert.equal(profile.scope, "PUBLIC_AGREEMENT");
   assert.equal(profile.ownerNotifDays, 10);
@@ -86,14 +89,18 @@ test("cria perfil PUBLIC omitindo prazos → herda os defaults federais do scope
 
 test("cria perfil PRIVATE omitindo cap → herda UNLIMITED do scope", async () => {
   const service = setup();
-  const profile = await service.create(actor(), { name: "Contrato Shopping", appliesToAllYards: true, scope: "private_contract" });
+  const who = actor();
+  await seedMemoryDailyPricing(who.tenantId);
+  const profile = await service.create(who, { name: "Contrato Shopping", appliesToAllYards: true, scope: "private_contract" });
   assert.equal(profile.scope, "PRIVATE_CONTRACT");
   assert.equal(profile.dailyCap, "UNLIMITED");
 });
 
 test("cria perfil com overrides explícitos (prazos/model/cap/notes)", async () => {
   const service = setup();
-  const profile = await service.create(actor(), {
+  const who = actor();
+  await seedMemoryDailyPricing(who.tenantId);
+  const profile = await service.create(who, {
     name: "Convênio Custom",
     appliesToAllYards: true, scope: "PUBLIC_AGREEMENT",
     owner_notif_days: 7,
@@ -116,6 +123,7 @@ test("cria perfil com overrides explícitos (prazos/model/cap/notes)", async () 
 test("get retorna o perfil; get inexistente → 404", async () => {
   const service = setup();
   const a = actor();
+  await seedMemoryDailyPricing(a.tenantId);
   const created = await service.create(a, { name: "P1", appliesToAllYards: true, scope: "PUBLIC_AGREEMENT" });
   const fetched = await service.get(a, created.id);
   assert.equal(fetched.id, created.id);
@@ -128,6 +136,7 @@ test("get retorna o perfil; get inexistente → 404", async () => {
 test("update edita name/prazos/cap/active", async () => {
   const service = setup();
   const a = actor();
+  await seedMemoryDailyPricing(a.tenantId);
   const created = await service.create(a, { name: "Antigo", appliesToAllYards: true, scope: "PUBLIC_AGREEMENT" });
   const updated = await service.update(a, created.id, {
     name: "Novo",
@@ -146,6 +155,7 @@ test("update edita name/prazos/cap/active", async () => {
 test("ambos os scopes são criáveis; list filtra por scope", async () => {
   const service = setup();
   const a = actor();
+  await seedMemoryDailyPricing(a.tenantId);
   await service.create(a, { name: "Público A", appliesToAllYards: true, scope: "PUBLIC_AGREEMENT" });
   await service.create(a, { name: "Privado B", appliesToAllYards: true, scope: "PRIVATE_CONTRACT" });
 
@@ -166,6 +176,7 @@ test("ambos os scopes são criáveis; list filtra por scope", async () => {
 test("prazo 0 / negativo / > 3650 → 400 invalid_deadline", async () => {
   const service = setup();
   const a = actor();
+  await seedMemoryDailyPricing(a.tenantId);
   for (const bad of [0, -1, 3651]) {
     await assert.rejects(
       () => service.create(a, { name: `deadline-${bad}`, appliesToAllYards: true, scope: "PUBLIC_AGREEMENT", owner_notif_days: bad }),
@@ -185,6 +196,7 @@ test("prazo 0 / negativo / > 3650 → 400 invalid_deadline", async () => {
 test("scope / daily_model / daily_cap inválidos → 400", async () => {
   const service = setup();
   const a = actor();
+  await seedMemoryDailyPricing(a.tenantId);
   await assert.rejects(
     () => service.create(a, { name: "x", scope: "MUNICIPAL" }),
     (e: unknown) => e instanceof JurisdictionError && e.statusCode === 400 && e.reason === "invalid_scope",
@@ -212,6 +224,7 @@ test("name vazio → 400 required_field", async () => {
 test("segundo perfil com o mesmo name no mesmo tenant → 409 JURISDICTION_CONFLICT", async () => {
   const service = setup();
   const a = actor();
+  await seedMemoryDailyPricing(a.tenantId);
   await service.create(a, { name: "Duplicado", appliesToAllYards: true, scope: "PUBLIC_AGREEMENT" });
   await assert.rejects(
     () => service.create(a, { name: "Duplicado", appliesToAllYards: true, scope: "PRIVATE_CONTRACT" }),
@@ -222,6 +235,7 @@ test("segundo perfil com o mesmo name no mesmo tenant → 409 JURISDICTION_CONFL
 test("update para um name já usado por OUTRO perfil → 409", async () => {
   const service = setup();
   const a = actor();
+  await seedMemoryDailyPricing(a.tenantId);
   await service.create(a, { name: "Alfa", appliesToAllYards: true, scope: "PUBLIC_AGREEMENT" });
   const beta = await service.create(a, { name: "Beta", appliesToAllYards: true, scope: "PUBLIC_AGREEMENT" });
   await assert.rejects(
@@ -235,6 +249,7 @@ test("update para um name já usado por OUTRO perfil → 409", async () => {
 test("release_requirements: lista válida persiste; shape inválido → 400", async () => {
   const service = setup();
   const a = actor();
+  await seedMemoryDailyPricing(a.tenantId);
   const created = await service.create(a, {
     name: "Com checklist",
     appliesToAllYards: true, scope: "PUBLIC_AGREEMENT",
@@ -280,7 +295,9 @@ test("service.defaults(scope) valida o scope e devolve os defaults resolvidos", 
 test("perfil de um tenant é invisível a outro (get → 404; list vazia)", async () => {
   const service = setup();
   const a = actor();
+  await seedMemoryDailyPricing(a.tenantId);
   const b = actor();
+  await seedMemoryDailyPricing(b.tenantId);
   const created = await service.create(a, { name: "Só do A", appliesToAllYards: true, scope: "PUBLIC_AGREEMENT" });
   await assert.rejects(
     () => service.get(b, created.id),

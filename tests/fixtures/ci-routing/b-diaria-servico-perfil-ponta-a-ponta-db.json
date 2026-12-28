@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-diaria-servico-perfil-ponta-a-ponta-db.test.ts",
+  "destination": "postgres",
+  "reason": "Exercita as rotas reais sobre PostgreSQL da publicação da tarifa à saída e confere o livro de 33.000 centavos."
+}

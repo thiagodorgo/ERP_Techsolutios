@@ -1089,7 +1089,7 @@ if (!connectionString) {
     const catalog = await one(`INSERT INTO service_catalog (tenant_id, name) VALUES ($1::uuid, 'Diária') RETURNING id`, w.tenantId);
     const table = await one(`INSERT INTO price_tables (tenant_id, name, status) VALUES ($1::uuid, 'Tabela', 'published') RETURNING id`, w.tenantId);
     const tariff = await one(
-      `INSERT INTO tariffs (tenant_id, price_table_id, service_catalog_id, name, unit_price, origin) VALUES ($1::uuid, $2::uuid, $3::uuid, 'Diária', 50, 'test') RETURNING id`,
+      `INSERT INTO tariffs (tenant_id, price_table_id, service_catalog_id, name, unit_price, origin, billing_mode) VALUES ($1::uuid, $2::uuid, $3::uuid, 'Diária', 50, 'test', 'DAILY') RETURNING id`,
       w.tenantId, table, catalog,
     );
     const profile = (cap: string) =>
@@ -1186,7 +1186,7 @@ if (!connectionString) {
     // De 7 dias para cá a diária é 60: o veículo que já estava no pátio segue em 50 (com a tarifa do dia seriam 750).
     await exec(`UPDATE tariffs SET valid_to = $2 WHERE id = $1::uuid`, w.tariff, daysAgo(7));
     await exec(
-      `INSERT INTO tariffs (tenant_id, price_table_id, service_catalog_id, name, unit_price, origin, valid_from) VALUES ($1::uuid, $2::uuid, $3::uuid, 'Diária nova', 60, 'test', $4)`,
+      `INSERT INTO tariffs (tenant_id, price_table_id, service_catalog_id, name, unit_price, origin, valid_from, billing_mode) VALUES ($1::uuid, $2::uuid, $3::uuid, 'Diária nova', 60, 'test', $4, 'DAILY')`,
       w.tenantId, w.table, w.catalog, daysAgo(7),
     );
     assert.equal((await undo(w.org, p, act.id)).status, 201);

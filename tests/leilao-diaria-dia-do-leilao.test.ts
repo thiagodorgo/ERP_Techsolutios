@@ -66,7 +66,7 @@ async function scenario(enteredAt = entry, setupDay = 100) {
   });
   const table = await getMemoryPriceTableRepositoryForTests().create({ tenantId, name: "Tabela", currency: "BRL", version: 1, status: "published" });
   await getMemoryTariffRepositoryForTests().create({
-    tenantId, priceTableId: table.id, serviceCatalogId, name: "Diária", unitPrice: 40, currency: "BRL", origin: "test", status: "active",
+    tenantId, priceTableId: table.id, serviceCatalogId, name: "Diária", billingMode: "DAILY", unitPrice: 40, currency: "BRL", origin: "test", status: "active",
   });
   const process = await impound.openFromRemovalAtomic({
     tenantId, serviceOrderId: randomUUID(), profileId, originAuthority: "Autoridade", unidentifiedReason: "Sem placa", completedAt: enteredAt,

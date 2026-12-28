@@ -134,10 +134,21 @@ test("T-U23: diária do perfil + tarifa por categoria ⇒ daily.unitAmount da ta
 
 test("T-U24: sem tarifa vigente ⇒ daily null e o aviso com a MESMA frase de ChargeService.getEntryTariffWarning", async () => {
   const ctx = scenario();
+  const { tenantId } = ctx.actor;
+  const dailyServiceCatalogId = await seedCatalog(tenantId, "Diária sem tarifa");
+  const repo = getMemoryImpoundRepositoryForTests();
+  repo.setEntryPricingProfileForTests(tenantId, ctx.profileId, { scope: "PUBLIC_AGREEMENT", dailyServiceCatalogId });
+  const process = await repo.openFromRemovalAtomic({
+    tenantId, profileId: ctx.profileId, serviceOrderId: randomUUID(), originAuthority: "Autoridade de teste",
+    unidentifiedReason: "Aguardando vistoria", completedAt: new Date(),
+  });
+  getMemoryChargeRepositoryForTests().setProfileForTests(tenantId, ctx.profileId, {
+    scope: "PUBLIC_AGREEMENT", model: "ROLLING_24H", cap: "SIX_MONTHS", dailyServiceCatalogId,
+  });
   const preview = await service().previewEntryCharges(ctx.actor, query(ctx));
   assert.equal(preview.daily, null);
   assert.deepEqual(preview.items, []);
-  const fromCharging = await createMemoryChargeService().getEntryTariffWarning(ctx.actor.tenantId, randomUUID());
+  const fromCharging = await createMemoryChargeService().getEntryTariffWarning(tenantId, process.id);
   const tariffWarning = preview.warnings.find((warning) => warning.code === "NO_CURRENT_TARIFF");
   assert.equal(tariffWarning?.message, fromCharging?.message);
   assert.equal(tariffWarning?.message, NO_CURRENT_TARIFF_MESSAGE);

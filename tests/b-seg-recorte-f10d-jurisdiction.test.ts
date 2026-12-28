@@ -1,3 +1,4 @@
+import { seedMemoryDailyPricing } from "./helpers/daily-pricing.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -73,6 +74,7 @@ test("T-F10d-SVC: sem ORGANIZATION, create e update param no portão, antes do p
 
 test("T-F10d-SVC: a leitura não recorta — o ator só de pátio lista e abre todo perfil da organização", async () => {
   const { memory, service } = setup(reader([{ scope_type: "YARD", yard_id: randomUUID() }]));
+  await seedMemoryDailyPricing(actor.tenantId);
   const created = await new JurisdictionService(memory, ORGANIZATION).create(actor, { name: "Perfil", appliesToAllYards: true, scope: "PUBLIC_AGREEMENT" });
   assert.deepEqual((await service.list(actor, {})).items.map((item) => item.id), [created.id]);
   assert.equal((await service.get(actor, created.id)).id, created.id);
@@ -83,6 +85,7 @@ test("T-F10d-SVC/no-reader: sem leitor a leitura autenticada e a escrita param; 
   await assert.rejects(service.create(actor, { name: "Perfil", appliesToAllYards: true, scope: "PUBLIC_AGREEMENT" }), unavailable);
   await assert.rejects(service.updateWithChanges(actor, randomUUID(), {}), unavailable);
   assert.deepEqual(calls, []);
+  await seedMemoryDailyPricing(actor.tenantId);
   const created = await new JurisdictionService(memory, ORGANIZATION).create(actor, { name: "Perfil", appliesToAllYards: true, scope: "PUBLIC_AGREEMENT" });
   await assert.rejects(service.list(actor, {}), unavailable);
   await assert.rejects(service.get(actor, created.id), unavailable);
@@ -91,6 +94,7 @@ test("T-F10d-SVC/no-reader: sem leitor a leitura autenticada e a escrita param; 
 
 test("T-F10d-SVC/memory: o default em memória escreve por leitor ORGANIZATION explícito", async () => {
   resetJurisdictionRuntimeForTests();
+  await seedMemoryDailyPricing(actor.tenantId);
   for (const service of [createMemoryJurisdictionService(), await createDefaultJurisdictionService()]) {
     const created = await service.create(actor, { name: `Perfil ${randomUUID()}`, appliesToAllYards: true, scope: "PUBLIC_AGREEMENT" });
     assert.equal((await service.update(actor, created.id, { owner_notif_days: 9 })).ownerNotifDays, 9);

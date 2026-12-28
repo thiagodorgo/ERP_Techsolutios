@@ -342,5 +342,6 @@ export function toSettlementPreviewDto(preview: SettlementPreview) {
     today: preview.today,
     earliestPaidOn: preview.earliestPaidOn,
     cashSessionOpen: preview.cashSessionOpen,
+    dailyPending: preview.dailyPending === null ? null : { code: preview.dailyPending.code, message: preview.dailyPending.message },
   };
 }

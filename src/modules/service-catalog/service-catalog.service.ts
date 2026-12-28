@@ -1,10 +1,14 @@
 import { env } from "../../config/env.js";
+import { resolveEffectiveActorAccessScope, type EffectiveUserAccessScope, type UserAccessScopeReader } from "../core-saas/access-scope/user-access-scope.js";
+import { RlsUserAccessScopeRepository } from "../core-saas/repositories/user-access-scope.repository.js";
+import { memoryOrganizationScopeReader, reachesProfile } from "../jurisdiction/jurisdiction.scope.js";
 import { assertCreationRequirements } from "../creation-requirements/creation-requirements.js";
 import {
   InMemoryServiceCatalogRepository,
   type ServiceCatalogRepository,
 } from "./service-catalog.repository.js";
 import type {
+  ProfileUsingDailyService,
   ServiceCatalog,
   ServiceCatalogActorContext,
   ListServiceCatalogInput,
@@ -51,8 +55,30 @@ function completeService(body: RawRecord, current?: ServiceCatalog) {
   }
   return { category, serviceType, pricingMode, basePrice, isVehicleService: vehicle } as const;
 }
+export function assertDailyServiceCanDeactivate(
+  profiles: readonly ProfileUsingDailyService[],
+  reach: EffectiveUserAccessScope | undefined,
+): void {
+  if (profiles.length === 0) return;
+  const visible = reach
+    ? profiles.filter((profile) => reachesProfile(reach, profile)) // NAME_ONLY_REACHED
+    : [];
+  const otherProfiles = visible.length < profiles.length;
+  const visibleMessage = visible.length > 0
+    ? `Troque o serviço de diária antes de desativá-lo. Perfis: ${visible.map(({ name }) => name).join(", ")}.`
+    : "";
+  const hiddenMessage = otherProfiles
+    ? "Há perfil fora do seu alcance que usa este serviço. Peça a quem cuida dos cadastros da organização."
+    : "";
+  throw new ServiceCatalogError(
+    409, "SERVICE_CATALOG_CONFLICT", "service_used_as_daily",
+    [visibleMessage, hiddenMessage].filter(Boolean).join(" "),
+    { profiles: visible.map(({ name, active }) => ({ name, active })), ...(otherProfiles ? { otherProfiles: true } : {}) },
+  );
+}
+
 export class ServiceCatalogService {
-  constructor(private readonly repository: ServiceCatalogRepository) {}
+  constructor(private readonly repository: ServiceCatalogRepository, private readonly accessScopes?: UserAccessScopeReader) {}
 
   async list(actor: ServiceCatalogActorContext, query: RawRecord): Promise<ListServiceCatalogResult> {
     const input: ListServiceCatalogInput = {
@@ -101,7 +127,12 @@ export class ServiceCatalogService {
 
   async update(actor: ServiceCatalogActorContext, serviceId: string, body: RawRecord): Promise<ServiceCatalog> {
     const current = await this.get(actor, serviceId);
-    const onlyDeactivate = (body.is_active === false || body.isActive === false) && Object.keys(body).every((key) => key === "is_active" || key === "isActive");
+    const isActive = readOptionalBoolean(body.is_active ?? body.isActive);
+    const status = parseOptionalStatus(body.status);
+    const deactivating = isActive === false || (status !== undefined && status !== "active");
+    const onlyDeactivate = (body.is_active === false || body.isActive === false ||
+      (typeof body.status === "string" && body.status !== "active")) &&
+      Object.keys(body).every((key) => key === "is_active" || key === "isActive" || key === "status");
     const complete = onlyDeactivate ? {} : completeService(body, current);
     const input: UpdateServiceCatalogInput = {
       ...complete,
@@ -114,9 +145,10 @@ export class ServiceCatalogService {
       freeAllowance: parseOptionalQuantityTerm(body.free_allowance ?? body.freeAllowance, "freeAllowance"),
       quantityCap: parseOptionalQuantityTerm(body.quantity_cap ?? body.quantityCap, "quantityCap"),
       custodyProfileId: parseCustodyProfilePatch("custody_profile_id" in body ? body.custody_profile_id : body.custodyProfileId),
-      status: parseOptionalStatus(body.status),
-      isActive: readOptionalBoolean(body.is_active ?? body.isActive),
+      status,
+      isActive,
       updatedBy: actor.userId,
+      dailyProfileReach: deactivating && this.accessScopes ? await resolveEffectiveActorAccessScope(this.accessScopes, actor) : undefined,
     };
     const updated = await this.repository.update(input);
 
@@ -132,7 +164,7 @@ const memoryRepository = new InMemoryServiceCatalogRepository();
 let defaultServicePromise: Promise<ServiceCatalogService> | undefined;
 
 export function createMemoryServiceCatalogService(): ServiceCatalogService {
-  return new ServiceCatalogService(memoryRepository);
+  return new ServiceCatalogService(memoryRepository, memoryOrganizationScopeReader);
 }
 
 export function getMemoryServiceCatalogRepositoryForTests(): InMemoryServiceCatalogRepository {
@@ -156,7 +188,8 @@ export function resetServiceCatalogRuntimeForTests(): void {
 
 async function createPrismaServiceCatalogService(): Promise<ServiceCatalogService> {
   const { createPrismaServiceCatalogRepository } = await import("./service-catalog-prisma.repository.js");
+  const { prisma } = await import("../../database/prisma.js");
   const repository = await createPrismaServiceCatalogRepository();
 
-  return new ServiceCatalogService(repository);
+  return new ServiceCatalogService(repository, new RlsUserAccessScopeRepository(prisma));
 }

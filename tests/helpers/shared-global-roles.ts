@@ -45,6 +45,15 @@ type AdminClient = Pick<PrismaClient, "$transaction">;
 
 const TX_OPTIONS = { maxWait: 30_000, timeout: 60_000 } as const;
 
+// A fixture precisa estar visível para as conexões HTTP. A trava cobre criação, uso e
+// remoção da linha já confirmada, em paralelo com o drill fiscal na mesma base.
+export async function withPlatformAdminFixtureLock<T>(admin: AdminClient, run: () => Promise<T>): Promise<T> {
+  return admin.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(20260864::bigint)`;
+    return run();
+  }, TX_OPTIONS);
+}
+
 export type SharedGlobalRole = {
   readonly id: string;
   /** `true` quando ESTA chamada criou a linha (ela não existia). */
