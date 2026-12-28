@@ -74,6 +74,7 @@ model Tenant {
   payout_recipients             PayoutRecipient[]
   payout_rules                  PayoutRule[]
   payout_platform_margin_rules  PayoutPlatformMarginRule[]
+  platform_payout_share_rates   PlatformPayoutShareRate[]
   impound_payment_ledgers       ImpoundPaymentLedger[]
   yard_payout_profiles         YardPayoutProfile[]
   yard_payout_profile_shares    YardPayoutProfileShare[]
@@ -5176,6 +5177,52 @@ model PayoutPlatformMarginRule {
   @@unique([tenant_id, version], map: "payout_platform_margin_rules_tenant_version_key")
   @@index([tenant_id, status, effective_from], map: "payout_platform_margin_rules_tenant_status_from_idx")
   @@map("payout_platform_margin_rules")
+}
+
+// B-LEG-M05-01 F2 — fatia comercial versionada por organização.
+model PlatformPayoutShareRate {
+  id                   String                             @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id            String                             @db.Uuid
+  rate_percent         Decimal                            @db.Decimal(9, 6)
+  status               String                             @default("DRAFT")
+  version              Int
+  supersedes_rate_id   String?                            @db.Uuid
+  reason               String
+  contract_approved_at DateTime?                          @db.Timestamptz(6)
+  contract_approved_by String?                            @db.Uuid
+  effective_from       DateTime?                          @db.Timestamptz(6)
+  effective_to         DateTime?                          @db.Timestamptz(6)
+  created_by           String                             @db.Uuid
+  updated_by           String                             @db.Uuid
+  created_at           DateTime                           @default(now()) @db.Timestamptz(6)
+  updated_at           DateTime                           @default(now()) @updatedAt @db.Timestamptz(6)
+  tenant               Tenant                             @relation(fields: [tenant_id], references: [id], onDelete: Restrict, map: "platform_payout_share_rates_tenant_id_fkey")
+  supersedes_rate      PlatformPayoutShareRate?           @relation("PlatformPayoutShareHistory", fields: [tenant_id, supersedes_rate_id], references: [tenant_id, id], onDelete: Restrict, map: "platform_payout_share_rates_tenant_supersedes_fkey")
+  replacement_rates    PlatformPayoutShareRate[]          @relation("PlatformPayoutShareHistory")
+  action_receipts      PlatformPayoutShareActionReceipt[]
+
+  @@unique([tenant_id, id], map: "platform_payout_share_rates_tenant_id_id_key")
+  @@index([tenant_id, status, effective_from], map: "platform_payout_share_rates_tenant_status_effective_idx")
+  @@map("platform_payout_share_rates")
+}
+
+model PlatformPayoutShareActionReceipt {
+  id                     String                  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id              String                  @db.Uuid
+  actor_user_id          String                  @db.Uuid
+  action_kind            String
+  client_action_id       String
+  request_fingerprint    String
+  result_rate_id         String                  @db.Uuid
+  result_version         Int
+  result_http_status     Int
+  result_public_snapshot Json
+  created_at             DateTime                @default(now()) @db.Timestamptz(6)
+  result_rate            PlatformPayoutShareRate @relation(fields: [tenant_id, result_rate_id], references: [tenant_id, id], onDelete: Restrict, map: "platform_payout_share_action_receipts_tenant_rate_fkey")
+
+  @@unique([tenant_id, id], map: "platform_payout_share_action_receipts_tenant_id_id_key")
+  @@unique([tenant_id, actor_user_id, action_kind, client_action_id], map: "platform_payout_share_action_receipts_idempotency_key")
+  @@map("platform_payout_share_action_receipts")
 }
 
 // B-LEG-M05-05 F2 — Perfil de repasse do pátio: a versão publicada (ACTIVE) é imutável e a soma das
