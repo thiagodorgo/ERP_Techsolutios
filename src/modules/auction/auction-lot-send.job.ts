@@ -207,7 +207,8 @@ async function failPreparation(client: PrismaClient, tenantId: string, dispatchI
        RETURNING id
     )
     UPDATE auction_lot_dispatch_outboxes o
-       SET status='FAILED',payload=coalesce(o.payload,'{}'::jsonb) ||
+       SET status='FAILED',attempts=${attempts}::int,next_attempt_at=NULL,processed_at=now(),last_error_code=${reason},
+           payload=coalesce(o.payload,'{}'::jsonb) ||
            jsonb_build_object('prepare_error',${reason}::text,'prepare_attempts',${attempts}::int)
       FROM failed
      WHERE o.tenant_id=${tenantId}::uuid AND o.dispatch_id=failed.id
@@ -254,7 +255,7 @@ async function writePreparedArtifact(
   const filePath = path.join(tempDirectory, "package.zip");
   try {
     const legacyPhotos = new LegacyProcessPhotoGateway(new PrismaLegacyArchiveReadRepository(client));
-  const result = await buildLotPackage(
+    const result = await buildLotPackage(
       snapshot,
       (ref) => readAndStandardizePhoto(client, tenantId, ref),
       createWriteStream(filePath, { flags: "wx" }),
@@ -264,13 +265,26 @@ async function writePreparedArtifact(
         }
       },
     );
-    const artifact = await store.put({ tenantId, dispatchId, version, filePath, sha256: result.sha256, bytes: result.bytes });
-    await assertPreparedArtifact(store, { tenantId, ref: artifact.ref }, result.bytes);
+    const input = { tenantId, dispatchId, version, filePath, sha256: result.sha256, bytes: result.bytes };
+    const uploaded = store instanceof LocalAuctionLotArtifactStore ? undefined : await store.put(input);
     await withTenantRls(client, tenantId, async (tx) => {
+      let artifact = uploaded;
+      if (store instanceof LocalAuctionLotArtifactStore) {
+        const [preparing] = await tx.$queryRaw<Array<{ id: string }>>`
+          SELECT id FROM auction_lot_dispatches
+           WHERE tenant_id=${tenantId}::uuid AND id=${dispatchId}::uuid AND status='PREPARING' AND version=${version}
+           FOR NO KEY UPDATE
+        `;
+        if (!preparing) throw new Error("lot_prepare_state_changed");
+        artifact = await store.replaceUnpublished(input);
+      }
+      if (!artifact) throw new Error("artifact_verification_failed");
+      const { sha256, bytes } = artifact.persisted ?? input;
+      await assertPreparedArtifact(store, { tenantId, ref: artifact.ref }, bytes);
       const changed = await tx.$executeRaw`
         UPDATE auction_lot_dispatches
-           SET status='READY',artifact_ref=${artifact.ref},artifact_sha256=${result.sha256},artifact_bytes=${result.bytes},ready_at=now(),updated_at=now()
-         WHERE tenant_id=${tenantId}::uuid AND id=${dispatchId}::uuid AND status='PREPARING'
+           SET status='READY',artifact_ref=${artifact.ref},artifact_sha256=${sha256},artifact_bytes=${bytes},ready_at=now(),updated_at=now()
+         WHERE tenant_id=${tenantId}::uuid AND id=${dispatchId}::uuid AND status='PREPARING' AND version=${version}
       `;
       if (changed !== 1) throw new Error("lot_prepare_state_changed");
     });
@@ -380,7 +394,9 @@ export function createAuctionLotDispatchSendJobHandler(dependencies?: {
     const tenantId = job.tenantId;
     const attemptId = typeof payload.attempt_id === "string" ? payload.attempt_id : "";
     if (!tenantId || !attemptId) throw new Error("lot_send_job_context_required");
-    const prisma = dependencies?.client ?? (await import("../../database/prisma.js")).prisma;
+    // O handler registrado sem provedor também precisa preservar os pedidos pendentes.
+    if (!dependencies || dependencies.mailer instanceof DisabledAuctionLotMailer) return;
+    const { client: prisma, mailer } = dependencies;
     const row = await loadSend(prisma, tenantId, attemptId);
     if (row === null) return;
     if (row.has_withdrawn_lot) {
@@ -388,14 +404,13 @@ export function createAuctionLotDispatchSendJobHandler(dependencies?: {
       return;
     }
     // A retentativa repete o e-mail inteiro: a URL-base usada na primeira emissão viaja com a cópia protegida dos links.
-    const links = await loadRetryLinks(prisma, tenantId, row, (env.PORTAL_CORS_ORIGINS[0] ?? "").replace(/\/$/, ""));
-    const message = buildLotMail({
-      from: row.sender_email, to: row.recipient_email, cc: row.cc_emails, subject: row.subject,
-      text: `O lote está disponível por 7 dias.\nDownload: ${links.base}/portal/v1/auctioneer/links/${links.download}\nConfirmação: ${links.base}/portal/v1/auctioneer/links/${links.confirm}`,
-    });
-    const mailer = dependencies?.mailer ?? new DisabledAuctionLotMailer();
     let accepted: { messageId: string };
     try {
+      const links = await loadRetryLinks(prisma, tenantId, row, (env.PORTAL_CORS_ORIGINS[0] ?? "").replace(/\/$/, ""));
+      const message = buildLotMail({
+        from: row.sender_email, to: row.recipient_email, cc: row.cc_emails, subject: row.subject,
+        text: `O lote está disponível por 7 dias.\nDownload: ${links.base}/portal/v1/auctioneer/links/${links.download}\nConfirmação: ${links.base}/portal/v1/auctioneer/links/${links.confirm}`,
+      });
       accepted = await mailer.send(message);
     } catch (error) {
       if (job.attempts + 1 >= job.maxAttempts) {

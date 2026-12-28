@@ -28,6 +28,7 @@ import { createChargingAccrueDailyJobHandler } from "../../modules/charging/char
 import { createImpoundNotifyDueJobHandler } from "../../modules/impound/impound.notifications.jobs.js";
 import { createCommissionsReconcileJobHandler } from "../../modules/commissions/commission.jobs.js";
 import { createAuctionLotDispatchPrepareJobHandler, createAuctionLotDispatchSendJobHandler } from "../../modules/auction/auction-lot-send.job.js";
+import { AUCTION_LOT_OUTBOX_JOB, createAuctionLotOutboxScanJobHandler } from "../../modules/auction/auction-lot-outbox.job.js";
 
 export type JobHandler<TPayload extends JobPayload = JobPayload> = (
   payload: TPayload,
@@ -103,6 +104,7 @@ export function createDefaultJobRegistry(
   registry.register("impound.notify-due", createImpoundNotifyDueJobHandler());
   registry.register("auction.lot-dispatch.prepare", createAuctionLotDispatchPrepareJobHandler());
   registry.register("auction.lot-dispatch.send", createAuctionLotDispatchSendJobHandler());
+  registry.register(AUCTION_LOT_OUTBOX_JOB, createAuctionLotOutboxScanJobHandler());
   registry.register("commissions.reconcile", createCommissionsReconcileJobHandler());
   if (nationalNfseRefresh) {
     const refresh = createNationalNfseRefreshJobHandler(nationalNfseRefresh);

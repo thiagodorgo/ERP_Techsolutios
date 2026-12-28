@@ -1,5 +1,5 @@
 import { createReadStream, createWriteStream } from "node:fs";
-import { mkdir, stat } from "node:fs/promises";
+import { mkdir, rename, stat } from "node:fs/promises";
 import path from "node:path";
 import type { Readable } from "node:stream";
 
@@ -8,6 +8,7 @@ import {
   GetObjectCommand,
   HeadObjectCommand,
   PutObjectCommand,
+  S3ServiceException,
   S3Client,
 } from "@aws-sdk/client-s3";
 
@@ -28,11 +29,16 @@ export type AuctionLotArtifactInput = {
 
 export interface AuctionLotArtifactStore {
   readonly retention: "permanent";
-  put(input: AuctionLotArtifactInput): Promise<{ ref: string }>;
+  put(input: AuctionLotArtifactInput): Promise<PreparedAuctionLotArtifact>;
   head(artifact: AuctionLotArtifact): Promise<{ bytes: number }>;
   open(input: AuctionLotArtifact): Promise<Readable>;
   assertPermanentRetention(input: { prefix: string }): Promise<void>;
 }
+
+export type PreparedAuctionLotArtifact = {
+  readonly ref: string;
+  readonly persisted?: { readonly bytes: number; readonly sha256: string };
+};
 
 export class LocalAuctionLotArtifactStore implements AuctionLotArtifactStore {
   readonly retention = PERMANENT_RETENTION;
@@ -41,7 +47,7 @@ export class LocalAuctionLotArtifactStore implements AuctionLotArtifactStore {
     if (!/^[a-f0-9-]+\/v\d+\.zip$/.test(ref)) throw new Error("invalid_artifact_ref");
     return path.join(this.root, ref);
   }
-  async put(input: AuctionLotArtifactInput): Promise<{ ref: string }> {
+  async put(input: AuctionLotArtifactInput): Promise<PreparedAuctionLotArtifact> {
     const ref = `${input.dispatchId}/v${input.version}.zip`;
     const target = this.resolve(ref);
     await mkdir(path.dirname(target), { recursive: true });
@@ -59,6 +65,15 @@ export class LocalAuctionLotArtifactStore implements AuctionLotArtifactStore {
     const metadata = await stat(this.resolve(artifact.ref));
     return { bytes: metadata.size };
   }
+  /** A chamada segura a trava do despacho em PREPARING. Um ZIP órfão ainda não tem link público. */
+  async replaceUnpublished({ dispatchId, version, filePath }: AuctionLotArtifactInput): Promise<{ ref: string }> {
+    const ref = `${dispatchId}/v${version}.zip`;
+    const target = this.resolve(ref);
+    await mkdir(path.dirname(target), { recursive: true });
+    // O preparo local cria o staging no mesmo volume que o diretório final.
+    await rename(filePath, target);
+    return { ref };
+  }
   async open(input: AuctionLotArtifact): Promise<Readable> { return createReadStream(this.resolve(input.ref)); }
   async assertPermanentRetention(): Promise<void> {}
 }
@@ -67,9 +82,28 @@ export class S3AuctionLotArtifactStore implements AuctionLotArtifactStore {
   readonly retention = PERMANENT_RETENTION;
   constructor(private readonly client: S3Client, private readonly bucket: string, private readonly prefix: string) {}
   private key(input: { tenantId: string; ref: string }): string { return `${this.prefix}/${input.tenantId}/${input.ref}`; }
-  async put(input: AuctionLotArtifactInput): Promise<{ ref: string }> {
+  async put(input: AuctionLotArtifactInput): Promise<PreparedAuctionLotArtifact> {
     const ref = `${input.dispatchId}/v${input.version}.zip`;
-    await this.client.send(new PutObjectCommand({ Bucket: this.bucket, Key: this.key({ tenantId: input.tenantId, ref }), Body: createReadStream(input.filePath), ContentType: "application/zip", Metadata: { sha256: input.sha256 } }));
+    const Key = this.key({ tenantId: input.tenantId, ref });
+    const body = createReadStream(input.filePath);
+    try {
+      await this.client.send(new PutObjectCommand({
+        Bucket: this.bucket, Key, Body: body, ContentLength: input.bytes, ContentType: "application/zip",
+        IfNoneMatch: "*", Metadata: { sha256: input.sha256 },
+      }));
+    } catch (error) {
+      if (!(error instanceof S3ServiceException) || error.$metadata.httpStatusCode !== 412) throw error;
+      // O upload anterior pode ter terminado antes da queda. A chave é exclusiva do despacho e versão.
+      const existing = await this.client.send(new HeadObjectCommand({ Bucket: this.bucket, Key }));
+      const sha256 = existing.Metadata?.sha256;
+      const bytes = existing.ContentLength;
+      if (!sha256 || !/^[a-f0-9]{64}$/.test(sha256) || bytes === undefined || bytes <= 0) {
+        throw new Error("artifact_verification_failed");
+      }
+      return { ref, persisted: { sha256, bytes } };
+    } finally {
+      body.destroy();
+    }
     return { ref };
   }
   async head(artifact: AuctionLotArtifact): Promise<{ bytes: number }> {
