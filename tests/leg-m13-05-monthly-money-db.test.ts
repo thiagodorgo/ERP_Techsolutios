@@ -38,7 +38,7 @@ const jan08 = date("2027-01-08T15:00:00.000Z");
 // 31/01 23:59:59,999 de São Paulo: dentro de janeiro pela data factual.
 const jan31Late = date("2027-02-01T02:59:59.999Z");
 const feb15 = date("2027-02-15T15:00:00.000Z");
-// R8: a virada de competência em São Paulo decide, nunca o posting_date.
+// R8: a virada de competência segue paid_at em São Paulo.
 const r8Before = date("2026-12-01T02:59:59.999Z");
 const r8At = date("2026-12-01T03:00:00.000Z");
 
@@ -52,6 +52,9 @@ async function seedOrganization(db: PrismaClient, label: string) {
   const tenant_id = tenantId;
   return withTenantRls(db, tenantId, async (tx) => {
     const account = await tx.financialAccount.create({ data: { tenant_id, name: "Conta sintética" } });
+    const connection = await tx.paymentConnection.create({ data: {
+      tenant_id, provider: "stripe", scope: "organization", methods: ["pix"],
+    } });
     const branch = await tx.branch.create({ data: { tenant_id, code: "F1", name: "Filial sintética" } });
     const yardA = await tx.yard.create({ data: { tenant_id, branch_id: branch.id, name: "A", address: "Rua A" } });
     const yardB = await tx.yard.create({ data: { tenant_id, branch_id: branch.id, name: "B", address: "Rua B" } });
@@ -74,7 +77,7 @@ async function seedOrganization(db: PrismaClient, label: string) {
       return { tenantId, userId: account.id, roles: [], permissions: [], explicitPermissions: false };
     }
     return {
-      tenantId, batchId: batch.id, account, branch, yardA, yardB, profile, type, root, unit,
+      tenantId, batchId: batch.id, account, connection, branch, yardA, yardB, profile, type, root, unit,
       actor: actor(user), restricted: actor(restricted),
     };
   });
@@ -135,19 +138,20 @@ async function seedEntry(
 async function seedCounter(
   tx: Prisma.TransactionClient,
   org: Organization,
-  spec: { processId: string; paidAt: Date; amountCents: bigint; yardId?: string; postingDate?: Date; reversalAt?: Date },
+  spec: { processId: string; paidAt: Date; amountCents: bigint; yardId?: string; entryAt?: Date; reversalAt?: Date },
 ) {
   const yardId = spec.yardId ?? org.yardA.id;
   const title = await seedTitle(tx, org, spec.amountCents, spec.paidAt, yardId);
-  const entry = await seedEntry(tx, org, { amountCents: spec.amountCents, occurredAt: spec.paidAt, yardId, titleId: title.id });
+  const entry = await seedEntry(tx, org, {
+    amountCents: spec.amountCents, occurredAt: spec.entryAt ?? spec.paidAt, yardId, titleId: title.id,
+  });
   const act = await tx.impoundManualSettlement.create({ data: {
     tenant_id: org.tenantId, process_id: spec.processId, actor_user_id: org.actor.userId,
     client_action_id: `counter:${randomUUID()}`, request_fingerprint: "f".repeat(64),
     title_id: title.id, entry_id: entry.id, account_id: org.account.id, payment_method: "pix",
     amount: decimal(spec.amountCents), paid_at: spec.paidAt, receipt_snapshot: {},
-    // A emissão registrada é posterior ao fato: paid_at (não created_at/posting_date) data a baixa.
+    // A emissão registrada é posterior ao fato: paid_at data a baixa.
     created_by: org.actor.userId, created_at: new Date(spec.paidAt.getTime() + 300_000), origin: "counter",
-    ...(spec.postingDate ? { posting_date: spec.postingDate } : {}),
   } });
   if (spec.reversalAt !== undefined) {
     const counterEntry = await seedEntry(tx, org, {
@@ -205,23 +209,41 @@ async function seedOnline(
   const tenant_id = org.tenantId;
   const first = seed.events[0];
   assert.ok(first);
+  const captures = seed.events.filter((event) => event.kind === "capture");
+  const grossCents = captures.reduce((sum, event) => sum + event.grossCents, 0n);
+  const serviceCents = captures.reduce((sum, event) => sum + (event.serviceCents ?? 0n), 0n);
+  const refunds = seed.events.filter((event) => event.kind === "refund");
+  const refundedObservedCents = refunds.reduce((sum, event) => sum + event.grossCents, 0n);
+  const refundedCents = refunds.reduce(
+    (sum, event) => sum + (event.serviceCents === null ? 0n : event.grossCents), 0n,
+  );
+  // O débito da disputa reduz o saldo do serviço e o crédito vinculado o recompõe.
+  const refundedServiceCents = seed.events.reduce((sum, event) => {
+    if (event.kind === "refund" || event.kind === "dispute_debit") return sum + (event.serviceCents ?? 0n);
+    if (event.kind === "dispute_credit") return sum - (event.serviceCents ?? 0n);
+    return sum;
+  }, 0n);
+  const heldCents = seed.heldCents ?? 0n;
+  const heldReason = heldCents > 0n ? (seed.heldReason ?? "overpayment") : null;
   const intent = await tx.impoundPaymentIntent.create({ data: {
-    tenant_id, process_id: processId, amount: decimal(seed.appliedCents + (seed.heldCents ?? 0n) + 500n),
+    tenant_id, process_id: processId, amount: decimal(serviceCents),
     methods: ["pix"], payer_name: "Pagador sintético", payer_document: "00000000000", provider: "stripe",
-    status: seed.pendingCode ? "funds_held" : seed.appliedCents > 0n ? "paid" : "funds_held",
+    payment_connection_id: org.connection.id, settled_charge_ids: [],
+    status: seed.appliedCents > 0n ? "settled" : "funds_held",
+    paid_amount: decimal(serviceCents), applied_amount: decimal(seed.appliedCents),
+    held_amount: decimal(heldCents), refunded_amount: decimal(refundedServiceCents), held_reason: heldReason,
     expires_at: new Date(first.occurredAt.getTime() + 3_600_000),
-    ...(seed.heldReason ? { held_reason: seed.heldReason } : {}),
   } });
   const receipt = await tx.impoundPaymentReceipt.create({ data: {
     tenant_id, intent_id: intent.id, provider: "stripe",
     external_charge_id: `ch_${randomUUID()}`, provider_payment_intent_id: `pi_${randomUUID()}`,
-    gross_cents: seed.events.reduce((sum, row) => sum + (row.serviceCents === null ? 0n : row.grossCents), 0n),
-    service_cents: seed.events.reduce((sum, row) => sum + (row.serviceCents ?? 0n), 0n),
+    gross_cents: grossCents, service_cents: serviceCents,
     provider_paid_at: first.occurredAt, origin_account_id: org.account.id,
-    applied_service_cents: seed.appliedCents, held_service_cents: seed.heldCents ?? 0n,
+    refunded_observed_cents: refundedObservedCents, refunded_cents: refundedCents,
+    applied_service_cents: seed.appliedCents, held_service_cents: heldCents,
+    refunded_service_cents: refundedServiceCents, held_reason: heldReason,
     ...(seed.pendingCode ? { pending_code: seed.pendingCode } : {}),
     ...(seed.isDuplicate ? { is_duplicate: true } : {}),
-    ...(seed.heldReason ? { held_reason: seed.heldReason } : {}),
     ...(seed.disputeId ? { dispute_id: seed.disputeId, disputed_at: dec05, dispute_result: "won" } : {}),
     next_act_n: (seed.acts?.length ?? 0) + 1,
   } });
@@ -594,7 +616,7 @@ test("T-MO-14, T-MO-04/07/09 e M-MO-08: leitura real do dinheiro por competênci
     // R3: captura retida em novembro; ato held: criado em 02/12 com paid_at de novembro.
     const r3 = await process("M-R3");
     await seedOnline(tx, a, r3, {
-      appliedCents: 10_000n, heldReason: "period_closed",
+      appliedCents: 10_000n,
       events: [{ label: "cap", kind: "capture", occurredAt: nov10, serviceCents: 10_000n, grossCents: 10_000n }],
       acts: [{ actNumber: 1, paidAt: nov10, createdAt: dec02, held: true, allocations: [{ label: "cap", serviceCents: 10_000n }] }],
     });
@@ -602,7 +624,7 @@ test("T-MO-14, T-MO-04/07/09 e M-MO-08: leitura real do dinheiro por competênci
     // R4: devolução de 7.000 dispara desvinculação no mesmo instante; −10.000 em dezembro.
     const r4 = await process("M-R4");
     await seedOnline(tx, a, r4, {
-      appliedCents: 0n, heldCents: 8_000n,
+      appliedCents: 0n, heldCents: 8_000n, heldReason: "reversal_remainder",
       events: [
         { label: "cap", kind: "capture", occurredAt: nov10, serviceCents: 15_000n, grossCents: 15_000n },
         { label: "ref", kind: "refund", occurredAt: dec05, serviceCents: 7_000n, grossCents: 7_000n },
@@ -643,10 +665,10 @@ test("T-MO-14, T-MO-04/07/09 e M-MO-08: leitura real do dinheiro por competênci
     await seedCounter(tx, a, { processId: r7, paidAt: nov25, amountCents: 10_000n, reversalAt: dec03 });
     await seedCounter(tx, a, { processId: r7, paidAt: dec04, amountCents: 8_000n });
 
-    // R8: paid_at decide a competência; posting_date nunca.
+    // R8: paid_at decide a competência, mesmo com o lançamento no mês oposto.
     const r8 = await process("M-R8");
-    await seedCounter(tx, a, { processId: r8, paidAt: r8Before, amountCents: 1_000n, postingDate: utcDay(r8At) });
-    await seedCounter(tx, a, { processId: r8, paidAt: r8At, amountCents: 2_000n, postingDate: utcDay(r8Before) });
+    await seedCounter(tx, a, { processId: r8, paidAt: r8Before, amountCents: 1_000n, entryAt: dec03 });
+    await seedCounter(tx, a, { processId: r8, paidAt: r8At, amountCents: 2_000n, entryAt: nov25 });
 
     // R9 balcão: baixa lançada no pátio A; veículo recebido no pátio B em 20/11.
     const r9c = await process("M-R9C", { yardId: a.yardB.id });
@@ -666,7 +688,7 @@ test("T-MO-14, T-MO-04/07/09 e M-MO-08: leitura real do dinheiro por competênci
     // R10: saldo reconstituído (10.000) diverge do gravado (9.000): fora da soma, cobertura parcial.
     const r10 = await process("M-R10");
     await seedOnline(tx, a, r10, {
-      appliedCents: 9_000n,
+      appliedCents: 9_000n, heldCents: 6_000n,
       events: [{ label: "cap", kind: "capture", occurredAt: nov10, serviceCents: 15_000n, grossCents: 15_000n }],
       acts: [{ actNumber: 1, paidAt: nov10, allocations: [{ label: "cap", serviceCents: 10_000n }] }],
     });
@@ -685,7 +707,7 @@ test("T-MO-14, T-MO-04/07/09 e M-MO-08: leitura real do dinheiro por competênci
     // ORQ-2: débito 800 e crédito vinculado 400 no mesmo instante.
     const orq2a = await process("M-ORQ2A");
     await seedOnline(tx, a, orq2a, {
-      appliedCents: 200n, disputeId: "dp-orq2a",
+      appliedCents: 200n, heldCents: 400n, disputeId: "dp-orq2a",
       events: [
         { label: "cap", kind: "capture", occurredAt: nov10, serviceCents: 1_000n, grossCents: 1_000n },
         { label: "deb", kind: "dispute_debit", occurredAt: dec05, serviceCents: 800n, grossCents: 800n },
@@ -828,7 +850,7 @@ test("T-MO-14, T-MO-04/07/09 e M-MO-08: leitura real do dinheiro por competênci
     await tx.impoundPaymentIntent.create({ data: {
       tenant_id: d.tenantId, process_id: pending, amount: "50.00", methods: ["pix"],
       payer_name: "Pagador sintético", payer_document: "00000000000", provider: "stripe",
-      status: "pending", expires_at: nov20,
+      status: "pending", expires_at: nov20, payment_connection_id: d.connection.id, settled_charge_ids: [],
     } });
     return { live, countedRecordId: counted.recordId, looseRecordId: loose.recordId, pending };
   });
@@ -923,7 +945,7 @@ test("T-MO-14, T-MO-04/07/09 e M-MO-08: leitura real do dinheiro por competênci
     assert.deepEqual(december.money.contributions.map((row) => row.amountCents), [-10_000n, 8_000n]);
   });
 
-  await t.test("R8 e M-MO-04: paid_at corta a competência; posting_date trocado inverte os meses", async () => {
+  await t.test("R8 e M-MO-04: paid_at corta a competência com lançamento no mês oposto", async () => {
     assert.equal((await read(a.actor, month("2026-11", "M-R8"))).money.totalCents, 1_000n);
     assert.equal((await read(a.actor, month("2026-12", "M-R8"))).money.totalCents, 2_000n);
   });
