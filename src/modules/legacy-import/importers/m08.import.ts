@@ -457,7 +457,7 @@ export async function applyLegacyM08People(input: ApplyLegacyM08PeopleInput): Pr
         if (rowHolds) rowHolds.push(classified);
         else classifiedHolds.set(hold.sourceKey, [classified]);
       }
-      const unusedTableCode = "TABELA_SEM_USO_NO_CODIGO";
+      const unusedTableCode = "TABELA_SEM_USO_NO_CODIGO" as const;
       const unusedTableReason = "tabela_sem_uso_no_codigo";
       const unusedTableHold = table === "atendimento_seguradora"
         ? { issueCode: unusedTableCode, severity: classifyHold(unusedTableCode, unusedTableReason), reason: unusedTableReason }
