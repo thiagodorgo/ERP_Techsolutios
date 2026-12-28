@@ -86,8 +86,8 @@ enum YardEntryPhotoStatus {
   stored('Enviada'),
   forbidden('Sem permissão para enviar'),
   rejected('Foto recusada'),
-  conflict('Já existe outra foto. Toque para tirar de novo'),
-  fileMissing('A foto não ficou guardada. Toque para tirar de novo');
+  conflict('Já existe outra foto. Tire de novo'),
+  fileMissing('A foto não foi guardada. Tire de novo');
 
   const YardEntryPhotoStatus(this.label, {this.retriesAlone = false});
 
