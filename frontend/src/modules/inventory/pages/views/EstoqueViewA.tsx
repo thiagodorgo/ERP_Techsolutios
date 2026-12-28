@@ -4,6 +4,7 @@ import {
   EstoqueCabecalho,
   EstoqueConteudo,
   EstoqueEstados,
+  EstoqueFiltro,
   EstoqueKpis,
   RankingConsumo,
   estoqueSectionStyle,
@@ -14,7 +15,7 @@ import {
 // — o modelo vem pronto do contêiner; nada de fetch, estado de negócio ou cálculo monetário aqui.
 export function EstoqueViewA(model: EstoqueViewModel) {
   return (
-    <div data-aparencia="A" style={{ color: "var(--text-strong)" }}>
+    <section className="page-stack work-orders-page" data-aparencia="A">
       <EstoqueCabecalho model={model} />
       <EstoqueAbas model={model} />
       <EstoqueEstados model={model} />
@@ -22,7 +23,8 @@ export function EstoqueViewA(model: EstoqueViewModel) {
       <div style={estoqueSectionStyle}>
         <RankingConsumo model={model} />
       </div>
+      <EstoqueFiltro model={model} />
       <EstoqueConteudo model={model} />
-    </div>
+    </section>
   );
 }

@@ -1,7 +1,7 @@
 {
   "geradoPor": "scripts/padrao-telas-census.mjs",
   "versao": 2,
-  "arquivosTotal": 1274,
+  "arquivosTotal": 1275,
   "cores": {
     "frontend/src/components/TablePage.tsx": {
       "#ecfdf5": 1,
@@ -663,28 +663,6 @@
       "#f0fdf4": 1,
       "#bbf7d0": 1,
       "#166534": 2
-    },
-    "frontend/src/modules/inventory/pages/EstoqueDetailPage.tsx": {
-      "#059669": 1,
-      "#dc2626": 1,
-      "#2563eb": 2,
-      "#94a3b8": 2,
-      "#0f172a": 7,
-      "#fffbeb": 2,
-      "#eff6ff": 1,
-      "#d97706": 3,
-      "#64748b": 2,
-      "#fde68a": 1,
-      "#92400e": 1,
-      "#ffffff": 2,
-      "#e2e8f0": 2,
-      "#f1f5f9": 3,
-      "#f8fafc": 1,
-      "#1e293b": 1,
-      "#475569": 1
-    },
-    "frontend/src/modules/inventory/pages/EstoquePage.tsx": {
-      "#334155": 1
     },
     "frontend/src/modules/operations/map/components/OperationsAllocationToast.tsx": {
       "#dcfce7": 1
@@ -1847,42 +1825,6 @@
       "#e2e8f0": 2,
       "#0b1420": 1,
       "#0f1722": 1,
-      "#94a3b8": 1
-    },
-    "frontend/src/modules/work-orders/pages/ApprovalDetailPage.tsx": {
-      "#ffffff": 6,
-      "#e2e8f0": 3,
-      "#94a3b8": 2,
-      "#0f172a": 6,
-      "#2563eb": 3,
-      "#ecfdf5": 1,
-      "#059669": 3,
-      "#fef2f2": 1,
-      "#dc2626": 4,
-      "#fffbeb": 1,
-      "#d97706": 1,
-      "#f1f5f9": 2,
-      "#475569": 1,
-      "#334155": 1,
-      "#fecaca": 1,
-      "#64748b": 1
-    },
-    "frontend/src/modules/work-orders/pages/ApprovalsPage.tsx": {
-      "#ffffff": 6,
-      "#e2e8f0": 4,
-      "#fffbeb": 2,
-      "#d97706": 2,
-      "#ecfdf5": 1,
-      "#059669": 2,
-      "#fef2f2": 2,
-      "#dc2626": 5,
-      "#f1f5f9": 2,
-      "#475569": 2,
-      "#0f172a": 6,
-      "#64748b": 2,
-      "#2563eb": 1,
-      "#334155": 2,
-      "#fecaca": 1,
       "#94a3b8": 1
     },
     "frontend/src/modules/work-orders/pages/WorkOrderDetailPage.tsx": {

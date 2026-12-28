@@ -1,44 +1,37 @@
-import { ArrowRight, CheckCircle2, XCircle } from "lucide-react";
+import { ClipboardCheck, Clock, TriangleAlert } from "lucide-react";
 import type { CSSProperties } from "react";
-import { useCallback, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useCallback, useMemo, useRef, useState } from "react";
+import { Link } from "react-router-dom";
 
-import { Alert, EmptyState, ErrorState, Skeleton } from "../../../components/ui";
+import { ProportionBars } from "../../../components/charts/ProportionBars";
+import type { DenseColumn } from "../../../components/dense-list";
+import { DenseListPagination, DenseTable, useDenseList } from "../../../components/dense-list";
+import { DetailProp, FilterChip, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction, StatusPill } from "../../../components/patterns";
+import { Card, Skeleton } from "../../../components/ui";
 import { usePermissions } from "../../../providers/PermissionProvider";
-import { approveOperationalApproval, rejectOperationalApproval } from "../approval.service";
+import { useTenantContext } from "../../../providers/TenantProvider";
 import { entityTypeLabel } from "../approval.types";
 import type { ApprovalApiContext, OperationalApproval, OperationalApprovalStatus } from "../approval.types";
 import { useApprovalsQueue, type ApprovalsQueueSource } from "../useApprovalsQueue";
+import { ApprovalDecisionPanel, useApprovalDecision, type ApprovalDecision } from "./ApprovalDecisionPanel";
 
 // "Fila de Aprovações" (sc_approvals) — Onda 1. Consome a fonte REAL (GET /api/v1/approvals/pending via
 // useApprovalsQueue). D-007: SÓ os campos reais do DTO (id, tipo, status, pendência, solicitante-UUID,
 // requested_at) — ZERO valor em R$, código "APR-00xx", nome do solicitante, urgência, "acima da alçada",
 // centro de custo, itens do pedido ou abas de histórico (não há endpoint de histórico — só pendentes).
-// §7: loading/skeleton, forbidden(403)→acesso negado, fallback→aviso honesto, vazio→estado honesto.
-
-const card: CSSProperties = { background: "#fff", border: "1px solid #E2E8F0", borderRadius: 14 };
+// B-PADRAO-ONDAS-WEB 3C — cartões e gráficos que filtram, linha que abre o detalhe com as ações, os cinco estados.
 
 const SUBTITLE = "aprovações operacionais aguardando decisão";
+const PRESSED_BORDER = "var(--color-status-info)";
+const PRESSED_TAG = { label: "Filtro ligado", bg: "var(--surface-panel-muted)", fg: "var(--color-status-info)" };
+const chartRowStyle: CSSProperties = { display: "flex", flexWrap: "wrap", gap: "var(--space-16)", alignItems: "flex-start" };
+const chartStyle: CSSProperties = { flex: "1 1 320px", minWidth: 0 };
+const countStyle: CSSProperties = { fontSize: "var(--text-sm)", color: "var(--text-secondary)", fontWeight: 700 };
 
-const btn = (bg: string, color: string, border?: string): CSSProperties => ({
-  padding: "10px 16px",
-  background: bg,
-  border: border ?? "none",
-  borderRadius: 10,
-  fontSize: 13,
-  fontWeight: 700,
-  color,
-  cursor: "pointer",
-  fontFamily: "inherit",
-  display: "inline-flex",
-  alignItems: "center",
-  gap: 7,
-});
-
-const STATUS_CHIP: Record<OperationalApprovalStatus, { text: string; bg: string; color: string }> = {
-  pending_approval: { text: "Aguardando decisão", bg: "#FFFBEB", color: "#D97706" },
-  approved: { text: "Aprovada", bg: "#ECFDF5", color: "#059669" },
-  rejected: { text: "Reprovada", bg: "#FEF2F2", color: "#DC2626" },
+export const APPROVAL_STATUS_PILL: Record<OperationalApprovalStatus, { label: string; bg: string; fg: string }> = {
+  pending_approval: { label: "Aguardando decisão", bg: "var(--ps-aviso-fundo)", fg: "var(--ps-aviso)" },
+  approved: { label: "Aprovada", bg: "var(--ps-ok-fundo)", fg: "var(--ps-ok)" },
+  rejected: { label: "Reprovada", bg: "var(--ps-perigo-fundo)", fg: "var(--ps-perigo)" },
 };
 
 // Escala de duração PT-BR (minutos → horas → dias). Local ao módulo para não acoplar a fila ao pacote de
@@ -68,152 +61,96 @@ export function formatPendingAge(requestedAt: string, now: Date = new Date()): {
   return { label: `Pendente há ${formatAgeDuration(diffMs)}`, tone };
 }
 
-const AGE_COLOR: Record<PendingAgeTone, { bg: string; color: string }> = {
-  normal: { bg: "#F1F5F9", color: "#475569" },
-  warn: { bg: "#FFFBEB", color: "#D97706" },
-  alert: { bg: "#FEF2F2", color: "#DC2626" },
+export const AGE_COLOR: Record<PendingAgeTone, { bg: string; fg: string }> = {
+  normal: { bg: "var(--surface-panel-muted)", fg: "var(--text-secondary)" },
+  warn: { bg: "var(--ps-aviso-fundo)", fg: "var(--ps-aviso)" },
+  alert: { bg: "var(--ps-perigo-fundo)", fg: "var(--ps-perigo)" },
 };
 
-function fmtRequestedAt(iso: string): string {
+// As faixas de espera são as mesmas da cor da idade: cada aprovação cai em uma só.
+const AGE_BANDS: readonly { key: PendingAgeTone; label: string; color: string }[] = [
+  { key: "normal", label: "Menos de 24 horas", color: "var(--color-status-info)" },
+  { key: "warn", label: "De 24 a 72 horas", color: "var(--color-status-warning)" },
+  { key: "alert", label: "72 horas ou mais", color: "var(--color-status-danger)" },
+];
+
+export function formatApprovalDate(iso?: string | null): string {
+  if (!iso) return "—";
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return "—";
   const p = (n: number) => n.toString().padStart(2, "0");
   return `${p(d.getDate())}/${p(d.getMonth() + 1)}/${d.getFullYear()} ${p(d.getHours())}:${p(d.getMinutes())}`;
 }
 
-export function ApprovalQueueCard({
+// Um filtro por vez, vindo de um cartão ou de uma barra; só recorta o que já veio.
+type QueueFilter = { readonly kind: "day" | "threeDays" } | { readonly kind: "type"; readonly key: string } | { readonly kind: "band"; readonly key: PendingAgeTone };
+
+function matchesFilter(approval: OperationalApproval, filter: QueueFilter | null, now?: Date): boolean {
+  if (!filter) return true;
+  if (filter.kind === "type") return approval.entityType === filter.key;
+  const { tone } = formatPendingAge(approval.requestedAt, now);
+  if (filter.kind === "band") return tone === filter.key;
+  return filter.kind === "day" ? tone !== "normal" : tone === "alert";
+}
+
+function filterText(filter: QueueFilter): string {
+  if (filter.kind === "type") return entityTypeLabel(filter.key);
+  if (filter.kind === "band") return AGE_BANDS.find((band) => band.key === filter.key)?.label ?? "";
+  return filter.kind === "day" ? "Há 24 horas ou mais" : "Há 72 horas ou mais";
+}
+
+/** O detalhe da linha: as propriedades que têm nome (o servidor só manda o código de quem pediu e do registro) e as ações, com as condições de permissão de sempre. */
+export function ApprovalQueueDetail({
   approval,
-  context,
   canDecide,
-  onChanged,
+  decision,
   now,
 }: {
   approval: OperationalApproval;
-  context: ApprovalApiContext;
   canDecide: boolean;
-  onChanged: () => void;
+  decision: ApprovalDecision;
   now?: Date;
 }) {
-  const navigate = useNavigate();
-  const [rejecting, setRejecting] = useState(false);
-  const [reason, setReason] = useState("");
-  const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  const status = STATUS_CHIP[approval.status];
-  const age = formatPendingAge(approval.requestedAt, now);
-  const ageColor = AGE_COLOR[age.tone];
-
-  async function approve() {
-    setSubmitting(true);
-    setError(null);
-    try {
-      await approveOperationalApproval(context, approval.id);
-      onChanged();
-    } catch {
-      setError("Não foi possível registrar a aprovação.");
-      setSubmitting(false);
-    }
-  }
-
-  async function reject() {
-    // Recusa exige motivo — bloqueio CLIENT-SIDE (o backend responde 400 APPROVAL_INVALID sem `reason`).
-    if (!reason.trim()) {
-      setError("Informe o motivo da reprovação.");
-      return;
-    }
-    setSubmitting(true);
-    setError(null);
-    try {
-      await rejectOperationalApproval(context, approval.id, reason);
-      onChanged();
-    } catch {
-      setError("Não foi possível registrar a reprovação.");
-      setSubmitting(false);
-    }
-  }
-
+  const status = APPROVAL_STATUS_PILL[approval.status];
   return (
-    <div style={{ ...card, padding: 18, marginBottom: 13, display: "flex", alignItems: "flex-start", gap: 18, flexWrap: "wrap" }}>
-      <div style={{ flex: 1, minWidth: 260 }}>
-        <div style={{ display: "flex", alignItems: "center", gap: 9, marginBottom: 6, flexWrap: "wrap" }}>
-          <span style={{ background: "#F1F5F9", color: "#475569", fontSize: 11, fontWeight: 700, padding: "2px 9px", borderRadius: 99 }}>{entityTypeLabel(approval.entityType)}</span>
-          <span style={{ background: status.bg, color: status.color, fontSize: 11, fontWeight: 700, padding: "2px 9px", borderRadius: 99 }}>{status.text}</span>
-          <span style={{ background: ageColor.bg, color: ageColor.color, fontSize: 11, fontWeight: 700, padding: "2px 9px", borderRadius: 99 }}>{age.label}</span>
+    <div className="pat-ab-detail-content">
+      <div className="pat-ab-detail-grid pat-ab-detail-grid--2">
+        <div className="pat-ab-detail-col">
+          <DetailProp label="Pendência">{approval.pendingReason}</DetailProp>
+          <DetailProp label="Tipo">{entityTypeLabel(approval.entityType)}</DetailProp>
+          <DetailProp label="Situação">
+            <StatusPill sm label={status.label} bg={status.bg} fg={status.fg} />
+          </DetailProp>
         </div>
-        <div style={{ fontSize: 15, fontWeight: 700, color: "#0F172A", marginBottom: 4, lineHeight: 1.4 }}>{approval.pendingReason}</div>
-        <div style={{ fontSize: 12.5, color: "#64748B" }}>
-          Solicitado por <span style={{ fontFamily: "'JetBrains Mono', monospace" }}>{approval.requestedBy}</span> · {fmtRequestedAt(approval.requestedAt)}
+        <div className="pat-ab-detail-col">
+          <DetailProp label="Solicitado em">{formatApprovalDate(approval.requestedAt)}</DetailProp>
+          <DetailProp label="Espera">{formatPendingAge(approval.requestedAt, now).label}</DetailProp>
         </div>
-        {approval.workOrderId ? (
-          <div
-            onClick={() => navigate(`/work-orders/${approval.workOrderId}`)}
-            style={{ display: "inline-flex", alignItems: "center", gap: 5, marginTop: 8, fontSize: 12.5, fontWeight: 700, color: "#2563EB", cursor: "pointer" }}
-          >
-            Abrir ordem de serviço <ArrowRight size={13} />
-          </div>
-        ) : null}
-        {error ? <div style={{ fontSize: 12.5, color: "#DC2626", fontWeight: 600, marginTop: 10 }}>{error}</div> : null}
       </div>
-
-      <div style={{ display: "flex", flexDirection: "column", gap: 9, alignItems: "flex-end" }}>
-        <button type="button" onClick={() => navigate(`/approvals/${approval.id}`)} style={btn("#fff", "#334155", "1px solid #E2E8F0")}>
+      <ApprovalDecisionPanel approval={approval} canDecide={canDecide} decision={decision}>
+        <Link className="pat-btn" to={`/approvals/${approval.id}`}>
           Detalhar
-        </button>
-        {canDecide ? (
-          rejecting ? null : (
-            <div style={{ display: "flex", gap: 9 }}>
-              <button type="button" onClick={() => void approve()} disabled={submitting} style={{ ...btn("#059669", "#fff"), opacity: submitting ? 0.6 : 1 }}>
-                <CheckCircle2 size={15} />Aprovar
-              </button>
-              <button type="button" onClick={() => { setRejecting(true); setError(null); }} disabled={submitting} style={btn("#fff", "#DC2626", "1px solid #FECACA")}>
-                <XCircle size={15} />Recusar
-              </button>
-            </div>
-          )
-        ) : (
-          <span style={{ fontSize: 11.5, color: "#94A3B8", textAlign: "right", maxWidth: 180 }}>Você não tem permissão para decidir esta aprovação.</span>
-        )}
-      </div>
-
-      {canDecide && rejecting ? (
-        <div style={{ flexBasis: "100%" }}>
-          <textarea
-            value={reason}
-            onChange={(e) => setReason(e.target.value)}
-            placeholder="Motivo da reprovação (obrigatório)"
-            rows={3}
-            style={{ width: "100%", boxSizing: "border-box", border: "1px solid #E2E8F0", borderRadius: 10, padding: 10, fontSize: 13, fontFamily: "inherit", resize: "vertical", marginBottom: 10 }}
-          />
-          <div style={{ display: "flex", gap: 10 }}>
-            <button type="button" onClick={() => void reject()} disabled={submitting} style={{ ...btn("#DC2626", "#fff"), opacity: submitting ? 0.6 : 1 }}>Confirmar reprovação</button>
-            <button type="button" onClick={() => { setRejecting(false); setReason(""); setError(null); }} disabled={submitting} style={btn("#fff", "#334155", "1px solid #E2E8F0")}>Cancelar</button>
-          </div>
-        </div>
-      ) : null}
-    </div>
-  );
-}
-
-function QueueHeader({ count }: { count: number | null }) {
-  return (
-    <div style={{ marginBottom: 18 }}>
-      <h1 style={{ fontSize: "var(--text-xl)", fontWeight: 800, color: "var(--text-strong)", margin: 0 }}>Fila de Aprovações</h1>
-      <div style={{ fontSize: 13, color: "#64748B", marginTop: 2 }}>
-        {count === null ? SUBTITLE : `${count} ${count === 1 ? "aprovação aguardando decisão" : "aprovações aguardando decisão"}`}
-      </div>
+        </Link>
+        {approval.workOrderId ? (
+          <Link className="pat-btn" to={`/work-orders/${approval.workOrderId}`}>
+            Abrir ordem de serviço
+          </Link>
+        ) : null}
+      </ApprovalDecisionPanel>
     </div>
   );
 }
 
 export function ApprovalsQueueContent({
-  items,
+  items: received,
   loading,
   forbidden,
   source,
   canDecide,
   context,
   onChanged,
+  onRetry,
+  lastUpdatedAt = null,
   now,
 }: {
   items: readonly OperationalApproval[];
@@ -223,75 +160,227 @@ export function ApprovalsQueueContent({
   canDecide: boolean;
   context: ApprovalApiContext;
   onChanged: () => void;
+  onRetry?: () => void;
+  lastUpdatedAt?: string | null;
   now?: Date;
 }) {
-  // §7 — carregando: skeleton (sem inventar linha enquanto a resposta não chega).
-  if (loading) {
-    return (
-      <div style={{ color: "#0F172A" }}>
-        <QueueHeader count={null} />
-        <div style={{ ...card, padding: 20 }}>
-          <Skeleton lines={6} />
-        </div>
-      </div>
-    );
+  const [filter, setFilter] = useState<QueueFilter | null>(null);
+  const [expandedId, setExpandedId] = useState<string | null>(null);
+  // A aprovação decidida sai da fila na hora: se a recarga falhar, ela não volta a oferecer a decisão.
+  const [decidedIds, setDecidedIds] = useState<ReadonlySet<string>>(new Set());
+  const decision = useApprovalDecision(
+    context,
+    useCallback(
+      (updated: OperationalApproval) => {
+        setDecidedIds((current) => new Set(current).add(updated.id));
+        setExpandedId(null);
+        onChanged();
+      },
+      [onChanged],
+    ),
+  );
+
+  const items = useMemo(() => received.filter((approval) => !decidedIds.has(approval.id)), [received, decidedIds]);
+  const failed = source === "fallback";
+  const loadError = failed && received.length === 0 && lastUpdatedAt === null;
+  const noData = loadError || (loading && received.length === 0);
+
+  const columns: DenseColumn<OperationalApproval>[] = [
+    { key: "type", header: "Tipo", width: "17%", sortable: true, sortValue: (approval) => entityTypeLabel(approval.entityType), render: (approval) => entityTypeLabel(approval.entityType) },
+    { key: "reason", header: "Pendência", width: "42%", sortable: true, sortValue: (approval) => approval.pendingReason, render: (approval) => <strong>{approval.pendingReason}</strong> },
+    {
+      key: "age",
+      header: "Espera",
+      width: "22%",
+      sortable: true,
+      // Ordem crescente de espera = da solicitação mais nova para a mais antiga.
+      sortValue: (approval) => -(Date.parse(approval.requestedAt) || 0),
+      render: (approval) => {
+        const age = formatPendingAge(approval.requestedAt, now);
+        return <StatusPill sm label={age.label} bg={AGE_COLOR[age.tone].bg} fg={AGE_COLOR[age.tone].fg} />;
+      },
+    },
+    { key: "requestedAt", header: "Solicitado em", width: "19%", sortable: true, tabular: true, sortValue: (approval) => Date.parse(approval.requestedAt) || null, render: (approval) => formatApprovalDate(approval.requestedAt) },
+  ];
+  const dense = useDenseList<OperationalApproval>({
+    items,
+    columns,
+    filter: useCallback((rows: readonly OperationalApproval[]) => rows.filter((approval) => matchesFilter(approval, filter, now)), [filter, now]),
+  });
+
+  function applyFilter(next: QueueFilter | null) {
+    setFilter(next);
+    setExpandedId(null);
+    dense.setPage(1);
   }
 
-  // §7 — acesso não permitido: gate `work_orders:read` respondeu 403. Não é erro de sistema.
+  const header = (count: number | null) => (
+    <PageHeader
+      kicker="Operação"
+      title="Fila de Aprovações"
+      subtitle={count === null ? SUBTITLE : `${count} ${count === 1 ? "aprovação aguardando decisão" : "aprovações aguardando decisão"}`}
+    />
+  );
+
+  // §7 — acesso não permitido: o servidor recusou (401/403). Não é erro de sistema e nada do que já veio fica na tela.
   if (forbidden) {
     return (
-      <div style={{ color: "#0F172A" }}>
-        <QueueHeader count={null} />
-        <ErrorState
+      <section className="page-stack work-orders-page">
+        {header(null)}
+        <StatePanel
+          tone="forbidden"
           title="Acesso não permitido"
           detail="Seu perfil não tem permissão para consultar a fila de aprovações desta organização. Fale com um administrador se precisar deste acesso."
         />
-      </div>
+      </section>
     );
   }
 
-  // §7 — falha de carregamento (5xx/rede): aviso honesto, sem dado fabricado. O auto-refresh tenta de novo.
-  if (source === "fallback") {
-    return (
-      <div style={{ color: "#0F172A" }}>
-        <QueueHeader count={null} />
-        <Alert title="Não foi possível carregar as aprovações" tone="warning">
-          Houve uma falha ao buscar a fila de aprovações. A tela volta a tentar automaticamente em alguns instantes — nenhum item é exibido enquanto isso para não apresentar informação que ainda não existe.
-        </Alert>
-      </div>
-    );
-  }
-
-  // §7 — vazio: sem aprovações pendentes (inclui o modo demonstração).
-  if (items.length === 0) {
-    return (
-      <div style={{ color: "#0F172A" }}>
-        <QueueHeader count={0} />
-        <div style={{ ...card, padding: 8 }}>
-          <EmptyState
-            title="Sem aprovações pendentes"
-            detail="Nenhuma aprovação operacional aguarda decisão nesta organização. Assim que uma pendência for aberta, ela aparecerá aqui."
-          />
-        </div>
-      </div>
-    );
-  }
+  const countOf = (candidate: QueueFilter | null) => items.filter((approval) => matchesFilter(approval, candidate, now)).length;
+  const cards = [
+    { filter: null, label: "Aguardando decisão", hint: "toda a fila", icon: ClipboardCheck, iconBg: "var(--surface-panel-muted)", iconColor: "var(--color-status-info)" },
+    { filter: { kind: "day" }, label: "Há 24 horas ou mais", hint: "esperando decisão", icon: Clock, iconBg: "var(--ps-aviso-fundo)", iconColor: "var(--ps-aviso)" },
+    { filter: { kind: "threeDays" }, label: "Há 72 horas ou mais", hint: "esperando decisão", icon: TriangleAlert, iconBg: "var(--ps-perigo-fundo)", iconColor: "var(--ps-perigo)" },
+  ] as const;
+  const types = [...new Set(items.map((approval) => approval.entityType))]
+    .map((key) => ({ key, total: countOf({ kind: "type", key }) }))
+    .sort((a, b) => b.total - a.total);
 
   return (
-    <div style={{ color: "#0F172A" }}>
-      <QueueHeader count={items.length} />
-      {items.map((approval) => (
-        <ApprovalQueueCard key={approval.id} approval={approval} context={context} canDecide={canDecide} onChanged={onChanged} now={now} />
-      ))}
-    </div>
+    <section className="page-stack work-orders-page">
+      {header(noData ? null : items.length)}
+
+      {failed && !loadError ? <StaleDataBanner lastUpdatedAt={lastUpdatedAt} onRetry={() => onRetry?.()} /> : null}
+
+      <div className="pat-kpi-row pat-kpi-row--3" aria-busy={loading || undefined}>
+        {cards.map((card) => {
+          const pressed = card.filter === null ? filter === null : filter?.kind === card.filter.kind;
+          const marked = pressed && card.filter !== null;
+          return (
+            <KpiStatCard
+              key={card.label}
+              icon={card.icon}
+              iconBg={card.iconBg}
+              iconColor={card.iconColor}
+              value={noData ? "—" : countOf(card.filter).toLocaleString("pt-BR")}
+              label={card.label}
+              hint={noData ? "sem dado agora" : card.hint}
+              pressed={pressed}
+              border={marked ? PRESSED_BORDER : undefined}
+              tag={marked ? PRESSED_TAG : undefined}
+              onClick={() => applyFilter(pressed ? null : card.filter)}
+            />
+          );
+        })}
+      </div>
+
+      {items.length > 0 ? (
+        <div style={chartRowStyle}>
+          <div style={chartStyle}>
+            <Card title="Aprovações por tipo">
+              <ProportionBars
+                ariaLabel="Aprovações por tipo"
+                pressedKey={filter?.kind === "type" ? filter.key : null}
+                onSelect={(key) => applyFilter(filter?.kind === "type" && filter.key === key ? null : { kind: "type", key })}
+                items={types.map(({ key, total }) => ({ key, label: entityTypeLabel(key), value: total, displayValue: total.toLocaleString("pt-BR"), color: "var(--color-status-info)" }))}
+              />
+            </Card>
+          </div>
+          <div style={chartStyle}>
+            <Card title="Aprovações por tempo de espera">
+              <ProportionBars
+                ariaLabel="Aprovações por tempo de espera"
+                pressedKey={filter?.kind === "band" ? filter.key : null}
+                onSelect={(key) => applyFilter(filter?.kind === "band" && filter.key === key ? null : { kind: "band", key: key as PendingAgeTone })}
+                items={AGE_BANDS.map((band) => {
+                  const total = countOf({ kind: "band", key: band.key });
+                  return { key: band.key, label: band.label, value: total, displayValue: total.toLocaleString("pt-BR"), color: band.color };
+                })}
+              />
+            </Card>
+          </div>
+        </div>
+      ) : null}
+
+      <FilterChip label={filter ? filterText(filter) : null} onClear={() => applyFilter(null)} />
+
+      <Card title="Aprovações pendentes" action={<span style={countStyle}>{noData ? "" : `${dense.total} registro(s)`}</span>}>
+        {loading && received.length === 0 ? <Skeleton lines={6} /> : null}
+
+        {!loading && loadError ? (
+          <StatePanel
+            tone="error"
+            embedded
+            title="Não foi possível carregar as aprovações"
+            detail="Houve uma falha ao buscar a fila de aprovações. A tela volta a tentar sozinha em alguns instantes."
+            actions={<StatePanelAction label="Tentar de novo" onClick={() => onRetry?.()} />}
+          />
+        ) : null}
+
+        {!noData && dense.total === 0 ? (
+          <StatePanel
+            tone="empty"
+            embedded
+            title={filter ? "Nenhuma aprovação neste filtro" : "Sem aprovações pendentes"}
+            detail={
+              filter
+                ? "Tire o filtro para ver o restante da fila."
+                : "Nenhuma aprovação operacional aguarda decisão nesta organização. Assim que uma pendência for aberta, ela aparecerá aqui."
+            }
+          />
+        ) : null}
+
+        {dense.total > 0 ? (
+          <>
+            <DenseTable
+              rows={dense.visibleItems}
+              keyForRow={(approval) => approval.id}
+              columns={columns}
+              cellTitle={(approval, key) => (key === "reason" ? approval.pendingReason : undefined)}
+              sort={dense.sort}
+              onSort={dense.toggleSort}
+              onRowClick={(approval) => setExpandedId((current) => (current === approval.id ? null : approval.id))}
+              expandedKey={expandedId}
+              renderDetail={(approval) => <ApprovalQueueDetail approval={approval} canDecide={canDecide} decision={decision} now={now} />}
+            />
+            <DenseListPagination
+              page={dense.page}
+              pageSize={dense.pageSize}
+              pageSizeOptions={dense.pageSizeOptions}
+              total={dense.total}
+              totalPages={dense.totalPages}
+              pageStart={dense.pageStart}
+              pageEnd={dense.pageEnd}
+              onPageChange={dense.setPage}
+              onPageSizeChange={dense.setPageSize}
+            />
+          </>
+        ) : null}
+      </Card>
+    </section>
   );
 }
 
 export function ApprovalsPage() {
+  const { activeContext } = useTenantContext();
+  // Trocar de organização recomeça a tela: filtro, detalhe aberto e última leitura não passam de uma para a outra.
+  return <ApprovalsPageForContext key={`${activeContext?.tenantId ?? ""}|${activeContext?.branchId ?? ""}`} />;
+}
+
+function ApprovalsPageForContext() {
   const { items, loading, forbidden, source, refresh, context } = useApprovalsQueue();
   const { permissions } = usePermissions();
   // Paridade EXATA com WorkOrderDetailPage/ApprovalPanel: decidir = work_orders:cancel OU :approve.
   const canDecide = permissions.includes("work_orders:cancel") || permissions.includes("work_orders:approve");
+
+  // A falha devolve lista vazia: a tela segue com a última leitura boa. A recusa apaga também essa leitura.
+  const initial = useRef(items);
+  const lastGood = useRef<{ items: readonly OperationalApproval[]; at: string } | null>(null);
+  if (forbidden) lastGood.current = null;
+  else if (source !== "fallback" && items !== initial.current && lastGood.current?.items !== items) {
+    lastGood.current = { items, at: new Date().toISOString() };
+  }
+  const kept = source === "fallback" ? lastGood.current : null;
 
   const onChanged = useCallback(() => {
     void refresh();
@@ -301,13 +390,15 @@ export function ApprovalsPage() {
 
   return (
     <ApprovalsQueueContent
-      items={items}
+      items={kept ? kept.items : items}
       loading={loading}
       forbidden={forbidden}
       source={source}
       canDecide={canDecide}
       context={context}
       onChanged={onChanged}
+      onRetry={() => void refresh()}
+      lastUpdatedAt={kept?.at ?? null}
     />
   );
 }

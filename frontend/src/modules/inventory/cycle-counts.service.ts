@@ -17,6 +17,7 @@ import type {
   CycleCountsFilters,
   OpenCycleCountPayload,
 } from "./cycle-counts.types";
+import { refusedMark } from "./inventory.service";
 import type { InventoryApiContext } from "./inventory.types";
 
 const EMPTY_PAGINATION = { limit: 20, offset: 0, total: 0 } as const;
@@ -29,12 +30,13 @@ export async function listCycleCountsFromApi(context: InventoryApiContext, param
   try {
     const response = await apiRequest<unknown>(`/cycle-counts${buildCycleCountsQuery(params)}`, context);
     return adaptCycleCountsResponse(response, "api");
-  } catch {
+  } catch (error) {
     return {
       items: [],
       pagination: { ...EMPTY_PAGINATION },
       source: "fallback",
       fallbackReason: "Não foi possível consultar as contagens cíclicas.",
+      ...refusedMark(error),
     };
   }
 }
