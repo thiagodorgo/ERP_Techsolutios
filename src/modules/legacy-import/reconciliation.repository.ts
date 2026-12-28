@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { LegacyReconciliationResult, Prisma } from "@prisma/client";
 
-import type { LegacyReconciliationReport } from "./reconciliation.types.js";
+import { LEGACY_RECONCILIATION_M06_VERSION, type LegacyReconciliationReport } from "./reconciliation.types.js";
 
 export interface LegacyReconciliationRepository {
   payoutSummary?(tenantId: string, batchId: string): Promise<unknown>;
@@ -14,6 +14,7 @@ const LEGACY_DIMENSIONS = ["counts", "money", "fiscal", "media", "parity"] as co
 const LEGACY_DIMENSIONS_BY_VERSION = {
   "legacy_reconciliation@1": LEGACY_DIMENSIONS,
   "legacy_reconciliation@2": [...LEGACY_DIMENSIONS, "geography"],
+  [LEGACY_RECONCILIATION_M06_VERSION]: LEGACY_DIMENSIONS,
 } as const;
 
 type LegacyDimension = (typeof LEGACY_DIMENSIONS_BY_VERSION)["legacy_reconciliation@2"][number];
