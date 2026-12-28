@@ -1394,6 +1394,7 @@ function adaptChecklistRun(input: unknown): ChecklistRunSummaryItem | null {
     reopenedFromRunId: readVersionRef(record, ["reopenedFromRunId", "reopened_from_run_id"]),
     supersededByRunId: readVersionRef(record, ["supersededByRunId", "superseded_by_run_id"]),
     currentRunId: readVersionRef(record, ["currentRunId", "current_run_id"]),
+    historical: record["historical"] === true,
   };
 }
 

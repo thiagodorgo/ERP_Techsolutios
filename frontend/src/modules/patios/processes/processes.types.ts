@@ -785,6 +785,7 @@ export type ChecklistRunSummaryItem = {
   readonly reopenedFromRunId: string | null;    // de onde ESTA versão nasceu (salto para trás); null se nunca reaberta
   readonly supersededByRunId: string | null;    // quem substituiu ESTA versão (sucessor imediato); null = vigente
   readonly currentRunId: string | null;         // fim da cadeia (a que vale hoje); null na própria vigente
+  readonly historical?: boolean;                // veio do sistema antigo: só consulta, o servidor recusa reabrir
 };
 
 // Ω-VID PR-09 — item do Histórico de Custódias: uma passagem do MESMO veículo (identidade) pelo pátio. §allowlist:
