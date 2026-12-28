@@ -145,7 +145,7 @@ test("estado: loading/skeleton na 1ª carga (sem resumo ainda)", () => {
   const html = renderPainel({ loading: true, summary: null });
   assert.match(html, /ui-skeleton/);
   // no skeleton, nenhum indicador é fabricado — cards ficam ocultos, não com valores falsos.
-  assert.doesNotMatch(html, /work-orders-kpi/);
+  assert.doesNotMatch(html, /pat-kpi__value/);
 });
 
 test("estado: empty honesto (D-007) — sem resumo, sem carregar, sem erro", () => {
@@ -153,13 +153,14 @@ test("estado: empty honesto (D-007) — sem resumo, sem carregar, sem erro", () 
   assert.match(html, /Sem indicadores para exibir/);
   assert.match(html, /Não há dados suficientes para compor o painel gerencial dos pátios agora/);
   // D-007: nunca fabrica número/indicador.
-  assert.doesNotMatch(html, /work-orders-kpi/);
+  assert.doesNotMatch(html, /pat-kpi__value/);
 });
 
 test("estado: error com retry", () => {
   const html = renderPainel({ error: "Não foi possível carregar o painel gerencial dos pátios." });
   assert.match(html, /Não foi possível carregar o painel/);
-  assert.match(html, /Tentar novamente/);
+  assert.match(html, /data-state="error"/);
+  assert.match(html, /Tentar de novo/);
 });
 
 test("estado: acesso não permitido (denied)", () => {
@@ -167,7 +168,7 @@ test("estado: acesso não permitido (denied)", () => {
   assert.match(html, /Acesso não permitido/);
   assert.match(html, /Seu perfil não possui permissão para visualizar o painel gerencial dos pátios/);
   // no gate de acesso negado, nenhum indicador nem tabela é exibido.
-  assert.doesNotMatch(html, /work-orders-kpi/);
+  assert.doesNotMatch(html, /pat-kpi__value/);
   assert.doesNotMatch(html, /Ocupação por pátio/);
 });
 
@@ -177,17 +178,20 @@ test("estado: dados desatualizados (stale) — preserva o último resumo carrega
     stale: true,
     updatedAt: new Date("2026-07-29"),
   });
-  assert.match(html, /Dados podem estar desatualizados/);
-  assert.match(html, /Exibindo os últimos indicadores carregados/);
+  assert.match(html, /Dados desatualizados(?:<!-- -->)? — última atualização às/);
+  assert.match(html, /data-state="stale"/);
   // continua mostrando os últimos indicadores carregados (não apaga a tela nem zera os cards).
-  assert.match(html, /work-orders-kpi/);
+  assert.match(html, /pat-kpi__value/);
   assert.match(html, /82/); // totalProcesses do último resumo
 });
 
-test("stale some quando há error simultâneo (o banner de erro tem prioridade)", () => {
+test("falha na recarga: um aviso só — com dado na tela o de desatualizado, sem dado o de erro", () => {
   const html = renderPainel({ summary: SUMMARY, stale: true, error: "Falha de rede" });
-  assert.match(html, /Não foi possível carregar o painel/);
-  assert.doesNotMatch(html, /Dados podem estar desatualizados/);
+  assert.equal(countMatches(html, /data-state="stale"/), 1);
+  assert.doesNotMatch(html, /Não foi possível carregar o painel/);
+  const semDado = renderPainel({ summary: null, stale: true, error: "Falha de rede" });
+  assert.match(semDado, /Não foi possível carregar o painel/);
+  assert.doesNotMatch(semDado, /data-state="stale"/);
 });
 
 test("gate de permissão: denied cobre tanto 403 quanto falta de impound:read (a UI só molda; backend é a autoridade)", () => {
@@ -308,7 +312,8 @@ test("período: seletor De/Até nasce no mês corrente e a query leva startDate 
 
 test("estatísticas: os 5 cards renderizam valor e percentual e são botões clicáveis", () => {
   const html = renderStats();
-  assert.equal(countMatches(html, /class="pat-kpi pat-kpi--clickable"/), 5);
+  // os 5 indicadores publicam aria-pressed (filtram); os 6 cartões de hoje só levam à lista do assunto
+  assert.equal(countMatches(html, /class="pat-kpi pat-kpi--clickable"[^>]*aria-pressed=/), 5);
   for (const label of ["Apreendidos", "Liberados", "Renajud", "Furto/Roubo", "Pendências Financeiras"]) {
     assert.ok(cardButton(html, label), `o card ${label} tem de ser botão`);
     assert.match(html, new RegExp(`<div class="pat-kpi__label">${label}</div>`));
@@ -337,8 +342,8 @@ test("filtro: card Apreendidos pressionado marca aria-pressed e a lista vem filt
     assert.match(cardButton(html, label) ?? "", /aria-pressed="false"/);
   }
   // o filtro aparece acima da lista e sai com um clique (D-PADRAO-BLOCOS-CLICAVEIS)
-  assert.match(html, /class="pat-filtro-chip"[^>]*>Apreendidos/);
-  assert.match(html, /aria-label="Remover o filtro Apreendidos"/);
+  assert.match(html, /class="pat-filtro-chip"[^>]*><span>Filtro: Apreendidos/);
+  assert.match(html, /aria-label="Limpar filtro"/);
   // a lista é a que o servidor mandou, na ordem do servidor
   const order = ["ABC1D23", "XYZ9K88", "QWE4R56", "JKL7M89"].map((plate) => html.indexOf(plate));
   assert.ok(order.every((index) => index > 0));
@@ -400,7 +405,7 @@ test("exportar: dropdown CSV/XLSX e o caminho do arquivo leva format, período e
 test("estados da estatística: skeleton, vazio honesto, erro com retry e acesso não permitido", () => {
   const loading = renderPainel({ summary: SUMMARY, period: PERIOD, statistics: null, statisticsLoading: true });
   assert.match(loading, /ui-skeleton/);
-  assert.equal(countMatches(loading, /class="pat-kpi pat-kpi--clickable"/), 0);
+  assert.equal(countMatches(loading, /class="pat-kpi pat-kpi--clickable"[^>]*aria-pressed=/), 0);
 
   const empty = renderStats({ statistics: { ...STATISTICS, analyticalList: [] } });
   assert.match(empty, /Nenhum veículo no período/);
@@ -408,7 +413,7 @@ test("estados da estatística: skeleton, vazio honesto, erro com retry e acesso 
 
   const failed = renderPainel({ summary: SUMMARY, period: PERIOD, statistics: null, statisticsError: "Não foi possível carregar as estatísticas do período." });
   assert.match(failed, /Não foi possível carregar as estatísticas/);
-  assert.equal(countMatches(failed, /Tentar novamente/), 1);
+  assert.equal(countMatches(failed, /Tentar de novo/), 1);
 
   const denied = renderStats({ denied: true });
   assert.match(denied, /Acesso não permitido/);
@@ -427,7 +432,7 @@ test("regressão: sem período o painel renderiza o markup de hoje; com período
   assert.match(today, /Painel gerencial/);
   assert.match(today, /Ocupação por pátio/);
   assert.doesNotMatch(today, /type="date"/);
-  assert.doesNotMatch(today, /pat-kpi--clickable/);
+  assert.doesNotMatch(today, /class="pat-kpi pat-kpi--clickable"[^>]*aria-pressed=/);
   assert.doesNotMatch(today, /Estatísticas do período/);
   assert.match(renderPainel(), /Sem indicadores para exibir/);
 
@@ -547,7 +552,7 @@ test("Pendências Financeiras: card ativo com dica da união, zero honesto e fil
   assert.equal(toggleIndicatorFilter(null, "financial_pending"), "financial_pending");
   const pressed = renderStats({ activeIndicator: "financial_pending" });
   assert.match(cardButton(pressed, "Pendências Financeiras") ?? "", /aria-pressed="true"/);
-  assert.match(pressed, /class="pat-filtro-chip"[^>]*>Pendências Financeiras/);
+  assert.match(pressed, /class="pat-filtro-chip"[^>]*><span>Filtro: Pendências Financeiras/);
 
   const zero = renderStats({
     statistics: {
