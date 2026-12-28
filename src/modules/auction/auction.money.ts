@@ -13,7 +13,7 @@ const AUCTION_MONEY_KEYS: ReadonlySet<string> = new Set([
 
 // Têm permissão própria, já conferida em quem monta o corpo: avaliação sigilosa (auction:appraise) e saldo projetado
 // do lote (charging:project), além da venda na relação de retiradas (reports:money:read).
-const OWN_PERMISSION_KEYS: ReadonlySet<string> = new Set(["appraisalAmount", "minBidAmount", "balance", "balance_snapshot", "sold_amount"]);
+const OWN_PERMISSION_KEYS: ReadonlySet<string> = new Set(["appraisalAmount", "minBidAmount", "balance", "balance_snapshot", "sold_amount", "total_sold_amount"]);
 
 // Rede para campo novo que ninguém listou: nome de dinheiro com valor numérico ("custo", nunca "custody").
 const MONEY_NAME = /(amount|price|value|valor|debt|divida|hammer|arremat|balance|saldo|claim|shortfall|cost|custo(?!d)|revenue)/i;

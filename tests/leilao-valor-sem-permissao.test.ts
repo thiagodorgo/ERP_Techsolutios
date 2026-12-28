@@ -65,7 +65,7 @@ test("campo de dinheiro que ninguém listou também some; o que tem permissão p
     withoutAuctionMoney({ total: 3, custodySeq: 98, items: [{ finalHammer: "10.00", valor_pago: 20, custoExtra: "5", claimedAt: null, balance_restricted: true }] }),
     { total: 3, custodySeq: 98, items: [{ claimedAt: null, balance_restricted: true }] },
   );
-  const own = { appraisalAmount: "7000.00", minBidAmount: "3500.00", items: [{ balance: "1.00", balance_snapshot: "2.00" }] };
+  const own = { total_sold_amount: "12.34",appraisalAmount: "7000.00", minBidAmount: "3500.00", items: [{ balance: "1.00", balance_snapshot: "2.00" }] };
   assert.deepEqual(withoutAuctionMoney(own), own);
 });
 
