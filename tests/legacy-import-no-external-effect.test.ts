@@ -13,7 +13,7 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
-import type { LegacyImportBatch, LegacyRecordMap } from "@prisma/client";
+import type { LegacyImportBatch, LegacyRecordMap, Prisma } from "@prisma/client";
 
 import { LegacyImportBatchRunner } from "../src/modules/legacy-import/import-batch.runner.js";
 import { compileLegacyColumnPlan, type LegacyColumnInventoryRow } from "../src/modules/legacy-import/legacy-column-plan.js";
@@ -22,6 +22,7 @@ import type {
   CommitLegacyImportTableInput,
   CreateLegacyImportBatchInput,
   LegacyImportRepository,
+  ProjectLegacyM09FoundationInput,
   ResumeLegacyImportBatchInput,
 } from "../src/modules/legacy-import/legacy-import.types.js";
 
@@ -151,6 +152,28 @@ test("B-LEG-M14-05 C2 comportamento: carga e replay das 27 tabelas não chamam a
 
 const tenantId = randomUUID();
 
+test("ensaio não alcança efeito externo", async (t) => {
+  const fixture = JSON.parse(readFileSync(path.join(ROOT, "tests/fixtures/leg-m09-07-rehearsal.json"), "utf8"));
+  const calls: string[] = [];
+  const externalPort = t.mock.method(globalThis, "fetch", async () => new Response(null, { status: 204 }));
+  const project = t.mock.method(RecordingRepository.prototype, "projectM09Foundation");
+  const runner = new LegacyImportBatchRunner(new RecordingRepository(calls));
+  const input = {
+    ...syntheticInput(),
+    m09Projection: { ...fixture, inventory: [] },
+  };
+
+  const first = await runner.run(input);
+  const replay = await runner.run({ ...input, existingBatchId: first.id });
+
+  assert.equal(first.state, "done");
+  assert.equal(replay.state, "done");
+  assert.equal(project.mock.callCount(), 2);
+  assert.deepEqual(project.mock.calls.map(({ arguments: [, request] }) => request.atendimentoRows),
+    [fixture.atendimentoRows, fixture.atendimentoRows]);
+  assert.equal(externalPort.mock.callCount(), 0, "porta externa fictícia foi chamada");
+});
+
 class RecordingRepository implements LegacyImportRepository {
   private batch?: LegacyImportBatch;
   constructor(private readonly calls: string[]) {}
@@ -160,7 +183,7 @@ class RecordingRepository implements LegacyImportRepository {
     this.batch = {
       id: randomUUID(), tenant_id: tenantId, source_snapshot: input.sourceSnapshot, extractor_version: input.extractorVersion,
       transformer_version: input.transformerVersion, dictionary_version: input.dictionaryVersion, scope: input.scope,
-      target_yard_legacy_id: input.targetYardLegacyId ?? null, source_organization_map_version: input.sourceOrganizationMapVersion ?? null, state: "planned", checkpoint: null,
+      target_yard_legacy_id: input.targetYardLegacyId ?? null, source_organization_map_version: input.sourceOrganizationMapVersion ?? null, dry_run: false, state: "planned", checkpoint: null,
       rows_read: 0n, rows_written: 0n, rows_held: 0n, rows_skipped_structure_only: 0n, started_at: null, finished_at: null,
       operator_id: null, created_by: null, updated_by: null, created_at: now, updated_at: now,
     };
@@ -172,7 +195,7 @@ class RecordingRepository implements LegacyImportRepository {
   }
   async resumeBatch(_tenantId: string, _batchId: string, input: ResumeLegacyImportBatchInput): Promise<LegacyImportBatch> {
     this.calls.push("resumeBatch");
-    this.batch = { ...this.batch!, checkpoint: input.checkpoint, state: input.state };
+    this.batch = { ...this.batch!, checkpoint: input.checkpoint as Prisma.JsonObject, state: input.state };
     return this.batch;
   }
   async commitTable(_tenantId: string, input: CommitLegacyImportTableInput) {
@@ -191,6 +214,11 @@ class RecordingRepository implements LegacyImportRepository {
   async countOpenBlockingIssues(): Promise<number> {
     this.calls.push("countOpenBlockingIssues");
     return 0;
+  }
+  async projectM09Foundation(_tenantId: string, _input: ProjectLegacyM09FoundationInput) {
+    this.calls.push("projectM09Foundation");
+    return { archived: 0, held: 0, callsHeldWithoutYard: 0, units: 0, providerVehicles: 0,
+      authorizations: 0, towDrivers: 0, credentials: 0, removalCalls: 0, veiculoFields: 0, seguradoraArchived: 0 };
   }
   async putRecordMap(): Promise<LegacyRecordMap> {
     this.calls.push("putRecordMap");
