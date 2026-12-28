@@ -1,0 +1,270 @@
+import { apiData, apiRequest } from "../../../services/api/client";
+import { getCheque } from "../cheques/cheques.service";
+import type { Cheque } from "../cheques/cheques.types";
+import { adaptFinancialEntryResponse } from "../entries/financial-entries.adapter";
+import type { FinancialEntry } from "../entries/financial-entries.types";
+import { adaptFinancialTitleResponse, getTitleSourceLabel } from "../titles/financial-titles.adapter";
+import type { FinancialTitle } from "../titles/financial-titles.types";
+import type {
+  ApplyResult,
+  PendingRefsPage,
+  PendingTotal,
+  StampBatch,
+  StampBatchesPage,
+  StampBatchItem,
+  StampBatchSummary,
+  StampDraft,
+  StampFamily,
+  StampRecord,
+  StampRecordRef,
+  StampRecordType,
+  UndoKeptReason,
+  UndoResult,
+  YardStampsApiContext,
+} from "./yard-stamps.types";
+
+// B-SEG-FINANCEIRO-CARIMBO (F2) — serviço da tela "Sem pátio" (`/financial-yard-stamps`). Os erros propagam: a tela
+// decide o que dizer pelo `reason`. Nenhuma soma de dinheiro nasce aqui: a soma por tipo vem pronta do servidor.
+
+const BASE = "/financial-yard-stamps";
+const PENDING_PAGE = 100;
+const BATCH_PAGE = 50;
+/** Quantos conjuntos o servidor aceita em um lote. */
+export const MAX_FAMILIES = 100;
+
+type Raw = Record<string, unknown>;
+const raw = (value: unknown): Raw => (typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Raw) : {});
+const list = (value: unknown): readonly unknown[] => (Array.isArray(value) ? value : []);
+const str = (value: unknown): string | null => (typeof value === "string" && value !== "" ? value : null);
+const int = (value: unknown): number => (typeof value === "number" && Number.isFinite(value) ? value : 0);
+const isType = (value: unknown): value is StampRecordType => value === "title" || value === "entry" || value === "cheque";
+
+export const recordKey = (ref: StampRecordRef) => `${ref.type}:${ref.recordId}`;
+
+/** Quantos e quanto está sem pátio por tipo, na organização ou em uma conta. A soma é do servidor. */
+export async function getPendingTotals(context: YardStampsApiContext, accountId: string | null): Promise<readonly PendingTotal[]> {
+  const data = await apiData<unknown>(`${BASE}/pending${accountId === null ? "" : `?account_id=${encodeURIComponent(accountId)}`}`, context);
+  return list(data).flatMap((item) => {
+    const row = raw(item);
+    return isType(row.origin) ? [{ type: row.origin, count: int(row.count), amount: int(row.amountCents) / 100 }] : [];
+  });
+}
+
+function toRefs(value: unknown): StampRecordRef[] {
+  return list(value).flatMap((item) => {
+    const row = raw(item);
+    const recordId = str(row.recordId);
+    return isType(row.type) && recordId ? [{ type: row.type, recordId }] : [];
+  });
+}
+
+/** Uma página da fila: o que está sem pátio e ainda não foi decidido. */
+export async function listPendingRefs(context: YardStampsApiContext, type: StampRecordType | null, offset: number): Promise<PendingRefsPage> {
+  const query = `view=records&limit=${PENDING_PAGE}&offset=${offset}${type === null ? "" : `&type=${type}`}`;
+  const data = raw(await apiData<unknown>(`${BASE}/pending?${query}`, context));
+  if (!Array.isArray(data.records)) throw new Error("invalid_pending_records_response");
+  return { refs: toRefs(data.records), nextOffset: typeof data.nextOffset === "number" ? data.nextOffset : null };
+}
+
+function toDraft(value: unknown): StampDraft {
+  const data = raw(value);
+  const batchId = str(data.batchId);
+  if (!batchId) throw new Error("invalid_stamp_batch_response");
+  const families = list(data.families).flatMap((item): StampFamily[] => {
+    const row = raw(item);
+    const familyId = str(row.familyId);
+    const items = toRefs(row.items);
+    if (!familyId || items.length === 0) return [];
+    const cents = int(row.amountCents);
+    return [
+      {
+        familyId,
+        yardId: str(row.yardId),
+        formerAccount: str(row.unlinkedAccountId) !== null,
+        origin: row.origin as StampFamily["origin"],
+        processId: str(raw(row.proof).processId),
+        items,
+        amount: cents === 0 ? null : cents / 100,
+        accountId: str(row.accountId),
+        occurredAt: str(row.occurredAt),
+      },
+    ];
+  });
+  return { batchId, families };
+}
+
+/** Simula: o servidor monta o lote com o que tem origem certa. Nenhum registro muda. */
+export async function simulateCertain(context: YardStampsApiContext): Promise<StampDraft> {
+  return toDraft(await apiData<unknown>(`${BASE}/batches`, { ...context, method: "POST", body: { mode: "certain" } }));
+}
+
+/** Simula a escolha à mão. `yardId` nulo = geral da empresa. O servidor junta sozinho os registros ligados. */
+export async function simulateManual(context: YardStampsApiContext, records: readonly StampRecordRef[], yardId: string | null): Promise<StampDraft> {
+  const body = {
+    mode: "manual",
+    records: records.map((record) => ({ type: record.type, record_id: record.recordId, yard_id: yardId })),
+  };
+  return toDraft(await apiData<unknown>(`${BASE}/batches`, { ...context, method: "POST", body }));
+}
+
+export async function excludeFamilies(context: YardStampsApiContext, batchId: string, familyIds: readonly string[]): Promise<void> {
+  await apiRequest<unknown>(`${BASE}/batches/${encodeURIComponent(batchId)}/exclude`, { ...context, method: "POST", body: { family_ids: familyIds } });
+}
+
+export async function applyBatch(context: YardStampsApiContext, batchId: string, formerAccountReason: string | null): Promise<ApplyResult> {
+  const body = formerAccountReason === null ? {} : { confirm_former_account: true, justification: formerAccountReason };
+  const data = raw(await apiData<unknown>(`${BASE}/batches/${encodeURIComponent(batchId)}/apply`, { ...context, method: "POST", body }));
+  return { applied: list(data.applied).length, kept: list(data.kept).length + list(data.changed).length };
+}
+
+export async function undoBatch(context: YardStampsApiContext, batchId: string, reason: string): Promise<UndoResult> {
+  const data = raw(await apiData<unknown>(`${BASE}/batches/${encodeURIComponent(batchId)}/undo`, { ...context, method: "POST", body: { reason } }));
+  const reasons = new Map(list(data.keptReasons).map((item) => [str(raw(item).familyId), str(raw(item).reason) as UndoKeptReason | null]));
+  return {
+    undone: list(data.undone).length,
+    kept: list(data.kept).flatMap((id) => (typeof id === "string" ? [{ familyId: id, reason: reasons.get(id) ?? null }] : [])),
+  };
+}
+
+/** Os lotes aplicados ou desfeitos da organização, do mais novo para o mais antigo. */
+export async function listStampBatches(context: YardStampsApiContext, offset: number): Promise<StampBatchesPage> {
+  const data = raw(await apiData<unknown>(`${BASE}/batches?limit=${BATCH_PAGE}&offset=${offset}`, context));
+  if (!Array.isArray(data.items)) throw new Error("invalid_stamp_batches_response");
+  const items = data.items.flatMap((item): StampBatchSummary[] => {
+    const row = raw(item);
+    const id = str(row.id);
+    if (!id) return [];
+    return [
+      {
+        id,
+        mode: row.mode === "manual" ? "manual" : "certain",
+        status: row.status === "undone" ? "undone" : "applied",
+        appliedAt: str(row.appliedAt),
+        appliedBy: str(row.appliedBy),
+        countsByYard: list(row.countsByYard).map((count) => ({ yardId: str(raw(count).yardId), count: int(raw(count).count) })),
+      },
+    ];
+  });
+  return { items, total: int(data.total) };
+}
+
+export async function getStampBatch(context: YardStampsApiContext, batchId: string): Promise<StampBatch> {
+  const data = raw(await apiData<unknown>(`${BASE}/batches/${encodeURIComponent(batchId)}`, context));
+  const id = str(data.id);
+  if (!id) throw new Error("invalid_stamp_batch_response");
+  return {
+    id,
+    mode: data.mode === "manual" ? "manual" : "certain",
+    status: data.status === "applied" || data.status === "undone" ? data.status : "draft",
+    appliedAt: str(data.appliedAt),
+    items: list(data.items).flatMap((item): StampBatchItem[] => {
+      const row = raw(item);
+      const recordId = str(row.recordId);
+      if (!isType(row.type) || !recordId) return [];
+      return [{ type: row.type, recordId, familyId: str(row.familyId) ?? recordId, yardId: str(row.proposedYardId), status: row.status as StampBatchItem["status"] }];
+    }),
+  };
+}
+
+// ── Registros sem pátio ──────────────────────────────────────────────────────────────────────────
+
+function titleRecord(title: FinancialTitle): StampRecord {
+  const source = getTitleSourceLabel(title.sourceType);
+  const hint = title.workOrderId
+    ? "Veio de um chamado, mas a origem não prova o pátio."
+    : source === "Quitação de pátio"
+      ? "Veio de uma quitação de pátio, mas a origem não prova qual."
+      : "Sem indício do pátio: decida pelo documento.";
+  return { type: "title", recordId: title.id, person: title.partyName, amount: title.amount, date: title.dueDate, accountId: title.accountId, document: title.document, titleId: null, hint };
+}
+
+function entryRecord(entry: FinancialEntry): StampRecord {
+  const hint = entry.titleId
+    ? "É o pagamento de um título: o título e o pagamento ficam no mesmo pátio."
+    : entry.reversalOf
+      ? "É o estorno de outro lançamento: os dois ficam no mesmo pátio."
+      : "Sem indício do pátio: decida pela conta e pela descrição.";
+  return { type: "entry", recordId: entry.id, person: entry.description, amount: entry.amount, date: entry.occurredAt, accountId: entry.accountId, document: null, titleId: entry.titleId, hint };
+}
+
+function chequeRecord(cheque: Cheque): StampRecord {
+  return { type: "cheque", recordId: cheque.id, person: cheque.bank || null, amount: cheque.amount, date: cheque.dueDate, accountId: cheque.accountId, document: cheque.chequeNumber, titleId: cheque.titleId, hint: cheque.titleId ? "É o cheque de um título: o título e o cheque ficam no mesmo pátio." : "Sem indício do pátio: decida pela conta e pelo número do cheque." };
+}
+
+/** Um registro pelo tipo e pelo id: a fila e os lotes só trazem a referência. */
+export async function getStampRecord(context: YardStampsApiContext, ref: StampRecordRef): Promise<StampRecord | null> {
+  if (ref.type === "cheque") return chequeRecord(await getCheque(context, ref.recordId));
+  const body = raw(await apiRequest<unknown>(`${ref.type === "title" ? "/financial-titles" : "/financial-entries"}/${encodeURIComponent(ref.recordId)}`, context));
+  const item = body.data ?? body;
+  if (ref.type === "title") {
+    const title = adaptFinancialTitleResponse(item);
+    return title && titleRecord(title);
+  }
+  const entry = adaptFinancialEntryResponse(item);
+  return entry && entryRecord(entry);
+}
+
+// ── Erros ────────────────────────────────────────────────────────────────────────────────────────
+
+export function stampErrorReason(error: unknown): string | null {
+  return str(raw(error).reason) ?? (error instanceof Error ? str((error as { reason?: unknown }).reason) : null);
+}
+
+const MESSAGES: Readonly<Record<string, string>> = {
+  batch_outdated: "Os registros mudaram depois da simulação. Nada foi gravado; simule de novo.",
+  stamp_conflict: "Outra pessoa mexeu nestes registros ao mesmo tempo. Nada foi gravado; simule de novo.",
+  manual_family_incomplete: "Enquanto você conferia, apareceu um registro ligado a estes. Nada foi gravado; decida de novo com a lista atualizada.",
+  batch_already_applied: "Este lote já foi aplicado.",
+  batch_not_draft: "Este lote já mudou de situação. Atualize a lista e confira.",
+  batch_not_found: "O lote não foi encontrado.",
+  account_not_linked_to_yard: "A conta de um ou mais registros não recebe deste pátio. Nada foi gravado.",
+  family_yard_mismatch: "Há registros ligados entre si que precisam ir juntos para o mesmo pátio. Selecione o título com os pagamentos dele.",
+  too_many_families: "São mais de 100 conjuntos de registros, e cada lote aceita até 100. Nada foi gravado.",
+  yard_stamp_timeout: "O servidor demorou demais. Tente de novo: o que já foi marcado não se repete.",
+  undo_reason_required: "Escreva o motivo, com pelo menos 10 letras.",
+  organization_scope_required: "Só quem vê a organização inteira pode usar esta tela.",
+};
+
+export function stampErrorMessage(error: unknown): string {
+  const known = MESSAGES[stampErrorReason(error) ?? ""];
+  if (known) return known;
+  const status = (error as { status?: unknown } | null)?.status;
+  if (status === 403) return "Seu perfil não pode fazer isso. Nada foi gravado.";
+  return "Não foi possível confirmar com o servidor. Tente de novo: o que já foi marcado não se repete.";
+}
+
+/** Outra pessoa ou outra aba mudou os dados: a tela larga o que tinha e relê tudo do servidor. */
+export function isStampConflict(error: unknown): boolean {
+  return (error as { status?: unknown } | null)?.status === 409 || stampErrorReason(error) === "batch_not_found";
+}
+
+// ── Motivo da escolha à mão ──────────────────────────────────────────────────────────────────────
+// O servidor ainda não guarda o motivo da escolha à mão. Ele fica neste navegador, por organização e pessoa, e a tela
+// diz isso. Os lotes vêm todos do servidor.
+
+const STORE = "financeiro.sem-patio.lotes";
+const MAX_REASONS = 30;
+
+type ChoiceReason = { readonly id: string; readonly reason: string };
+
+function readReasons(scope: string): readonly ChoiceReason[] {
+  try {
+    return list(JSON.parse(window.localStorage.getItem(`${STORE}.${scope}`) ?? "[]")).flatMap((item) => {
+      const id = str(raw(item).id);
+      const reason = str(raw(item).reason);
+      return id && reason ? [{ id, reason }] : [];
+    });
+  } catch {
+    return [];
+  }
+}
+
+export const readChoiceReason = (scope: string, batchId: string): string | null => readReasons(scope).find((item) => item.id === batchId)?.reason ?? null;
+
+export function rememberChoiceReason(scope: string, id: string, reason: string): void {
+  try {
+    window.localStorage.setItem(`${STORE}.${scope}`, JSON.stringify([{ id, reason }, ...readReasons(scope).filter((item) => item.id !== id)].slice(0, MAX_REASONS)));
+  } catch {
+    // Sem espaço no navegador: só o motivo se perde; o lote está no servidor.
+  }
+}
