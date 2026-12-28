@@ -98,7 +98,7 @@ export function AuditTenantPage() {
   const [financialView, setFinancialView] = useState(false);
   // Mesma permissão que abre a página (guarda de rota em App.tsx).
   const { hasAny } = usePermissions();
-  const canPrint = hasAny(["audit:read", "audit.read", "audit:view"]);
+  const canPrint = hasAny(["audit.read"]);
   // Colaboradores já vistos na visão financeira, por organização (o seletor não encolhe ao filtrar).
   const [actors, setActors] = useState<{ readonly tenantId: string; readonly names: ReadonlyMap<string, string> }>({ tenantId: "", names: new Map() });
   const tenantId = context.tenantId ?? "";
@@ -186,7 +186,7 @@ export function AuditTenantPage() {
               aria-label="Escolher a visão"
             >
               <option value="all">Todos os eventos</option>
-              <option value="financial">Exclusões, estornos e cancelamentos</option>
+              {canPrint ? <option value="financial">Exclusões, estornos e cancelamentos</option> : null}
             </select>
             <select
               className="pat-select"
