@@ -202,9 +202,9 @@ function orderHarness() {
       observe("pessoas e acervo", organization, input, actualLease);
       assert.strictEqual(input.actor, actor);
     },
-    async projectM01Processes(organization: string, input: { importBatchId: string }, actualLease: LegacyImportLeaseIdentity, onPlan?: (plan: { steps: typeof steps; holds: ReadonlyMap<string, never> }) => void) {
+    async projectM01Processes(organization: string, input: { importBatchId: string }, actualLease: LegacyImportLeaseIdentity, onPlan?: (plan: { sourceSnapshot: string; steps: typeof steps; holds: ReadonlyMap<string, never> }) => void) {
       observe("processos", organization, input, actualLease);
-      onPlan?.({ steps, holds: new Map<string, never>() });
+      onPlan?.({ sourceSnapshot: runnerInput.sourceSnapshot, steps, holds: new Map<string, never>() });
       return { total: 0, projected: 0, held: 0, alreadyLoaded: 0, excluded: 0, pendingByReason: {}, excludedByReason: {}, noticesByReason: {} };
     },
     async linkM08ProcessRoles(organization: string, input: { importBatchId: string; actor: unknown; plan: { steps: typeof steps } }, actualLease: LegacyImportLeaseIdentity) {
@@ -285,7 +285,7 @@ function coverageHarness(stage: "novo" | "arquivado" | "retomado", hasFiche: boo
     checkpoint: stage === "novo" ? null : { nextTableIndex: 27 },
     rows_read: 0n, rows_written: 0n, rows_held: 0n, rows_skipped_structure_only: 0n,
   } as LegacyImportBatch;
-  type Issue = { source_table: string; source_key_ref: string; issue_code: string; reason: string; state?: string };
+  type Issue = { source_table: string; source_key_ref: string; issue_code: string; reason: string; state?: string; import_batch_id?: string };
   const issues: Issue[] = [];
   let persistFallback = true;
   let leased = false;
@@ -303,7 +303,7 @@ function coverageHarness(stage: "novo" | "arquivado" | "retomado", hasFiche: boo
         return batch;
       },
     },
-    legacyRecordMap: { async findMany() { return mapped ? [{ source_key: "10", target_id: PROC_AB }] : []; } },
+    legacyRecordMap: { async findMany() { return mapped ? [{ source_key: "10", target_id: PROC_AB, import_batch_id: lease.batchId }] : []; } },
     historicalRecord: {
       async findMany({ where }: { where: {
         tenant_id: string; source_system: string; import_batch_id?: string;
@@ -326,7 +326,17 @@ function coverageHarness(stage: "novo" | "arquivado" | "retomado", hasFiche: boo
     impoundProcess: { async findMany() { return mapped ? [{ id: PROC_AB }] : []; } },
     processPartyRole: { async findMany() { return roles; } },
     legacyImportIssue: {
-      async findMany() { return issues.filter((issue) => issue.state !== "resolved"); },
+      async findMany({ where }: { where: Prisma.LegacyImportIssueWhereInput }) {
+        return issues.filter((issue) => {
+          const batchId = issue.import_batch_id ?? lease.batchId;
+          const origin = Object.values(originBatches).find(({ id }) => id === batchId)!;
+          return issue.state !== "resolved" &&
+            (!where.import_batch_id || where.import_batch_id === batchId) &&
+            (!where.import_batch || ("is" in where.import_batch &&
+              where.import_batch.is?.tenant_id === tenantId &&
+              where.import_batch.is?.source_snapshot === origin.source_snapshot));
+        });
+      },
       async findFirst({ where }: { where: Pick<Issue, "source_table" | "source_key_ref" | "issue_code"> }) {
         const index = issues.findIndex((issue) => issue.source_table === where.source_table &&
           issue.source_key_ref === where.source_key_ref && issue.issue_code === where.issue_code);
@@ -357,9 +367,9 @@ function coverageHarness(stage: "novo" | "arquivado" | "retomado", hasFiche: boo
     async readTenantModules() { return ["patios"]; },
     async projectM08People() {},
     async projectM01Processes(_tenant: string, _input: unknown, _lease: LegacyImportLeaseIdentity,
-      onPlan?: (plan: { steps: typeof steps; holds: ReadonlyMap<string, never> }) => void) {
+      onPlan?: (plan: { sourceSnapshot: string; steps: typeof steps; holds: ReadonlyMap<string, never> }) => void) {
       mapped = true;
-      onPlan?.({ steps, holds: new Map<string, never>() });
+      onPlan?.({ sourceSnapshot: runnerInput.sourceSnapshot, steps, holds: new Map<string, never>() });
       return { total: 0, projected: 0, held: 0, alreadyLoaded: 0, excluded: 0, pendingByReason: {}, excludedByReason: {}, noticesByReason: {} };
     },
     async linkM08ProcessRoles(_tenant: string, input: NonNullable<RunLegacyImportInput["m08People"]>) {
@@ -438,6 +448,8 @@ test("ordem: G-1 aceita só a pendência nominal da própria ficha e do próprio
   const candidates = [
     { ...issue, source_key_ref: legacyIssueKeyRef("patio_legacy", "veiculos_adicional", "12") },
     { ...issue, reason: "pessoa_sem_nome_no_legado (ve_prop_nome)" },
+    { ...issue, import_batch_id: "other-snapshot-batch" },
+    { ...issue, import_batch_id: "previous-partial" },
     issue,
   ];
   for (const candidate of candidates) {
@@ -445,7 +457,8 @@ test("ordem: G-1 aceita só a pendência nominal da própria ficha e do próprio
     h.issues.push(candidate);
     const input = { ...h.input, m08People: m08Input({ veiculos: [h.vehicle] }) };
     assert.equal((await h.service.run(actor, input)).state, "done");
-    const expected = candidate === issue ? [] : [fallbackIssue("veiculos_adicional", "11", "BUYER")];
+    const covered = candidate === issue || ("import_batch_id" in candidate) && candidate.import_batch_id === "previous-partial";
+    const expected = covered ? [] : [fallbackIssue("veiculos_adicional", "11", "BUYER")];
     assert.deepEqual(h.issues.slice(1).map(issueIdentity), expected);
     assert.deepEqual(h.roles.map(({ role }) => role), ["OWNER"]);
   }
@@ -570,10 +583,12 @@ test("ordem: G-1 cobre os veículos elegíveis do snapshot até o done", async (
     { name: "só novo", archivedBefore: false, mapped: false, retainIssue: true, profileExists: true },
     { name: "misto", archivedBefore: true, mapped: false, retainIssue: true, profileExists: true },
     { name: "misto com pendência nominal", archivedBefore: true, mapped: false, retainIssue: true, profileExists: false },
-    { name: "tudo já mapeado", archivedBefore: true, mapped: true, retainIssue: true, profileExists: false },
+    { name: "misto M08 com mapa reutilizado", archivedBefore: true, mapped: true, retainIssue: true, profileExists: false },
+    { name: "misto M01 com pendência anterior", archivedBefore: true, mapped: false, retainIssue: false, profileExists: false, priorIssueSnapshot: runnerInput.sourceSnapshot },
+    { name: "pendência de outro snapshot", archivedBefore: true, mapped: false, retainIssue: false, profileExists: false, priorIssueSnapshot: "outro-snapshot" },
     { name: "sem evidência persistida", archivedBefore: true, mapped: false, retainIssue: false, profileExists: false },
   ];
-  for (const { name, archivedBefore, mapped, retainIssue, profileExists } of cases) {
+  for (const { name, archivedBefore, mapped, retainIssue, profileExists, priorIssueSnapshot } of cases) {
     await t.test(name, async () => {
       const lease = { batchId: "lote-atual", ownerToken: "titular", generation: 1n };
       const batch = {
@@ -592,7 +607,9 @@ test("ordem: G-1 cobre os veículos elegíveis do snapshot até o done", async (
         archive("21", archivedBefore ? previous : lease.batchId, batch.source_snapshot, "veiculos_adicional"),
         archive("30", "outro-lote", "outro-snapshot"),
         archive("40", lease.batchId, batch.source_snapshot, "veiculos", undefined, "outra-origem"),
-        ...(archivedBefore ? [archive("10", previous)] : []),
+        ...(archivedBefore ? [archive("10", previous, batch.source_snapshot, "veiculos", {
+          ...baseVehicle, ve_id: "10", ...(mapped ? { ve_prop_nome: "Titular da ficha reutilizada" } : {}),
+        })] : []),
       ];
       const newMap = (source_key: string, import_batch_id: string) => ({
         source_key, import_batch_id, target_id: `processo-${source_key}`,
@@ -601,8 +618,13 @@ test("ordem: G-1 cobre os veículos elegíveis do snapshot até o done", async (
       const maps = profileExists && !mapped ? [] : [newMap("20", lease.batchId)];
       if (mapped) maps.push(newMap("10", previous));
       const created: string[] = [];
-      type Issue = { source_key_ref: string; issue_code: string; reason: string; state: string };
-      const issues: Issue[] = [];
+      const snapshots = new Map([[lease.batchId, batch.source_snapshot], [previous, batch.source_snapshot]]);
+      if (priorIssueSnapshot) snapshots.set("lote-com-pendencia", priorIssueSnapshot);
+      type Issue = { source_table: string; source_key_ref: string; issue_code: string; reason: string; state: string; import_batch_id: string };
+      const issues: Issue[] = priorIssueSnapshot ? [{
+        source_table: "veiculos", source_key_ref: legacyIssueKeyRef(sourceSystem, "veiculos", "10"),
+        issue_code: "ORPHAN_PARENT", reason: "perfil_nao_mapeado", state: "open", import_batch_id: "lote-com-pendencia",
+      }] : [];
       const tx = {
         $executeRaw: async () => 1,
         $queryRaw: async (sql: TemplateStringsArray) => sql.join("").includes("legacy_import_tenant_branch_bindings")
@@ -627,9 +649,12 @@ test("ordem: G-1 cobre os veículos elegíveis do snapshot até o done", async (
         yard: { findMany: async () => [{ id: context.yardMap.get("P1"), branch_id: branchId, timezone: "UTC" }] },
         jurisdictionProfile: { findFirst: async () => profileExists ? { release_requirements: [] } : null },
         legacyRecordMap: {
-          findMany: async ({ where }: { where: { source_key?: { in: string[] }; import_batch_id?: string; source_system: string } }) =>
-            maps.filter((map) => (!where.source_key || where.source_key.in.includes(map.source_key)) &&
-              (!where.import_batch_id || map.import_batch_id === where.import_batch_id) && map.source_system === where.source_system),
+          findMany: async ({ where }: { where: Prisma.LegacyRecordMapWhereInput }) =>
+            maps.filter((map) => (!where.source_key || (typeof where.source_key === "object" && where.source_key.in?.includes(map.source_key))) &&
+              (!where.import_batch_id || map.import_batch_id === where.import_batch_id) && map.source_system === where.source_system &&
+              (!where.import_batch || ("is" in where.import_batch &&
+                where.import_batch.is?.tenant_id === map.tenant_id &&
+                where.import_batch.is?.source_snapshot === snapshots.get(map.import_batch_id)))),
           create: async ({ data }: { data: (typeof maps)[number] }) => {
             maps.push(data);
             created.push(data.source_key);
@@ -646,9 +671,14 @@ test("ordem: G-1 cobre os veículos elegíveis do snapshot até o done", async (
           create: async ({ data }: { data: Omit<Issue, "state"> }) => {
             if (retainIssue) issues.push({ ...data, state: "open" });
           },
-          findMany: async ({ where }: { where: { state?: string; source_key_ref?: { in: string[] } } }) => issues.filter((issue) =>
+          findMany: async ({ where }: { where: Prisma.LegacyImportIssueWhereInput }) => issues.filter((issue) =>
             (!where.state || issue.state === where.state) &&
-            (!where.source_key_ref || where.source_key_ref.in.includes(issue.source_key_ref))),
+            (!where.import_batch_id || issue.import_batch_id === where.import_batch_id) &&
+            (!where.OR || where.OR.some(({ source_key_ref, issue_code }) =>
+              source_key_ref === issue.source_key_ref && issue_code === issue.issue_code)) &&
+            (!where.import_batch || ("is" in where.import_batch &&
+              where.import_batch.is?.tenant_id === tenantId &&
+              where.import_batch.is?.source_snapshot === snapshots.get(issue.import_batch_id)))),
         },
         legacyImportBatch: { findFirst: async () => batch, update: async ({ data }: { data: object }) => Object.assign(batch, data) },
       };
@@ -663,7 +693,7 @@ test("ordem: G-1 cobre os veículos elegíveis do snapshot até o done", async (
             rowsHeld: BigInt(counters.held), rowsSkippedStructureOnly: 0n },
         }, lease);
       };
-      if (!retainIssue) {
+      if (!retainIssue && priorIssueSnapshot !== batch.source_snapshot) {
         await assert.rejects(run, /legacy_m01_vehicle_coverage_missing/);
         assert.equal(batch.state, "running");
         return;
@@ -675,6 +705,7 @@ test("ordem: G-1 cobre os veículos elegíveis do snapshot até o done", async (
         archivedBefore && (mapped || profileExists) ? ["10", "20"] : ["20"]);
       assert.deepEqual(issues.map(({ source_key_ref, reason }) => [source_key_ref, reason]), profileExists ? [] : [
         [legacyIssueKeyRef(sourceSystem, "veiculos", "10"), mapped ? "duplicado_destino_existente" : "perfil_nao_mapeado"],
+        ...(mapped ? [[legacyIssueKeyRef(sourceSystem, "veiculos", "10"), "papel_pessoa_nao_classificado_no_legado (OWNER)"]] : []),
       ]);
     });
   }

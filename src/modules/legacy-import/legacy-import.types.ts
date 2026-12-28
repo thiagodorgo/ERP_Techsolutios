@@ -249,6 +249,7 @@ export type ProjectLegacyM08PeopleInput = LegacyM08PeopleSource &
   };
 
 export type LegacyM01LinkPlan = {
+  readonly sourceSnapshot: string;
   readonly steps: readonly M01ProjectionStep[];
   readonly holds: ReadonlyMap<string, { readonly issueCode: LegacyImportIssueCode; readonly reason: string }>;
 };
@@ -326,7 +327,7 @@ export interface LegacyImportRepository {
     sourceTable: string,
     sourceKey: string,
   ): Promise<readonly LegacyRecordMap[]>;
-  countOpenBlockingIssues(tenantId: string, batchId: string): Promise<number>;
+  countOpenBlockingIssues(tenantId: string, batchId: string, sourceSnapshot?: string): Promise<number>;
   commitTable(
     tenantId: string,
     input: CommitLegacyImportTableInput,

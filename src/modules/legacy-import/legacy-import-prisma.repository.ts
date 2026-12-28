@@ -318,7 +318,7 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
         );
       }
       if (input.state === "done") {
-        await assertPersistedM08RoleCoverage(tx, batch, input.m08LinkPassRan === true, input.actorUserId);
+        await assertPersistedM08RoleCoverage(tx, batch, input.m08LinkPassRan === true, input.actorUserId, input.checkpoint.m01 !== undefined);
       }
       const updated = await tx.legacyImportBatch.update({
         where: { tenant_id_id: { tenant_id: tenantId, id: batchId } },
@@ -509,9 +509,12 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
     );
   }
 
-  countOpenBlockingIssues(tenantId: string, batchId: string): Promise<number> {
+  countOpenBlockingIssues(tenantId: string, batchId: string, sourceSnapshot?: string): Promise<number> {
+    const scope = sourceSnapshot === undefined
+      ? { import_batch_id: batchId }
+      : { import_batch: { is: { tenant_id: tenantId, source_snapshot: sourceSnapshot } } };
     return withTenantRls(this.client, tenantId, (tx) => tx.legacyImportIssue.count({
-      where: { tenant_id: tenantId, import_batch_id: batchId, severity: "blocking", state: "open" },
+      where: { tenant_id: tenantId, ...scope, severity: "blocking", state: "open" },
     }));
   }
 

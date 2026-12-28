@@ -88,7 +88,7 @@ export async function applyLegacyM01Projection(
   onLinkPlan?: (plan: LegacyM01LinkPlan) => void,
 ): Promise<LegacyM01ProjectionCounters> {
   assertM01ExcludedSignals(input.excludedSignals);
-  const { archived, additional } = await withTenantRls(client, tenantId, async (tx) => {
+  const { archived, additional, sourceSnapshot } = await withTenantRls(client, tenantId, async (tx) => {
     const batch = await tx.legacyImportBatch.findFirst({
       where: { tenant_id: tenantId, id: input.importBatchId },
       select: { source_snapshot: true },
@@ -111,7 +111,7 @@ export async function applyLegacyM01Projection(
       select: { payload: true },
     });
     if (additional.length === 0) throw new Error("legacy_m01_restrictions_source_missing");
-    return { archived, additional };
+    return { archived, additional, sourceSnapshot: batch.source_snapshot };
   });
   const records: ArchivedM01Vehicle[] = archived.map((row) => ({
     ...jsonObject(row.payload),
@@ -164,8 +164,8 @@ export async function applyLegacyM01Projection(
   }
   const excluded = new Set(steps.filter(({ kind }) => kind === "excluded").map(({ sourceKey }) => sourceKey));
   const eligibleKeys = archived.map(({ source_key }) => source_key).filter((key) => !excluded.has(key));
-  await assertPersistedM01VehicleCoverage(client, tenantId, input, lease, eligibleKeys, holds);
-  onLinkPlan?.({ steps, holds });
+  await assertPersistedM01VehicleCoverage(client, tenantId, input, lease, sourceSnapshot, eligibleKeys, holds);
+  onLinkPlan?.({ sourceSnapshot, steps, holds });
   return totals;
 }
 
@@ -184,15 +184,17 @@ async function assertPersistedM01VehicleCoverage(
   tenantId: string,
   input: ProjectLegacyM01ProcessesInput,
   lease: LegacyImportLeaseIdentity,
+  sourceSnapshot: string,
   eligibleKeys: readonly string[],
   holds: ReadonlyMap<string, M01Hold>,
 ): Promise<void> {
+  const importBatch = { is: { tenant_id: tenantId, source_snapshot: sourceSnapshot } };
   for (let start = 0; start < eligibleKeys.length; start += LEGACY_M01_SLICE_SIZE) {
     const keys = eligibleKeys.slice(start, start + LEGACY_M01_SLICE_SIZE);
     await withTenantRls(client, tenantId, async (tx) => {
       await lockAndAssertLegacyImportLease(tx, tenantId, lease);
       const maps = await tx.legacyRecordMap.findMany({
-        where: m01ProcessMapWhere(tenantId, input.sourceSystem, keys),
+        where: { ...m01ProcessMapWhere(tenantId, input.sourceSystem, keys), import_batch: importBatch },
         select: { source_key: true, target_id: true },
       });
       const processes = await tx.impoundProcess.findMany({
@@ -209,7 +211,7 @@ async function assertPersistedM01VehicleCoverage(
       if (expectedIssues.length === 0) return;
       const persisted = await tx.legacyImportIssue.findMany({
         where: {
-          tenant_id: tenantId, import_batch_id: input.importBatchId, source_table: "veiculos",
+          tenant_id: tenantId, import_batch: importBatch, source_table: "veiculos", state: "open",
           OR: expectedIssues.map(({ ref, issueCode }) => ({ source_key_ref: ref, issue_code: issueCode })),
         },
         select: { source_key_ref: true, issue_code: true, reason: true },

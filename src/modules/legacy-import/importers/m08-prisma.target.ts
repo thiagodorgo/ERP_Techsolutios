@@ -499,10 +499,14 @@ async function readM08LinkEvidence(
   input: ProjectLegacyM08PeopleInput & { readonly plan: LegacyM01LinkPlan },
   keys: readonly string[],
 ) {
-  const { actor, importBatchId, sourceSystem, plan } = input;
-  const batchWhere = { tenant_id: actor.tenantId, import_batch_id: importBatchId, source_table: "veiculos" };
+  const { actor, sourceSystem, plan } = input;
+  const snapshotWhere = {
+    tenant_id: actor.tenantId,
+    source_table: "veiculos",
+    import_batch: { is: { tenant_id: actor.tenantId, source_snapshot: plan.sourceSnapshot } },
+  };
   const maps = await tx.legacyRecordMap.findMany({
-    where: { ...batchWhere, source_system: sourceSystem, target_model: "ImpoundProcess", source_key: { in: [...keys] } },
+    where: { ...snapshotWhere, source_system: sourceSystem, target_model: "ImpoundProcess", source_key: { in: [...keys] } },
     select: { source_key: true, target_id: true },
   });
   // Um de-para que aponta para um processo removido entre as passadas não resolve a ficha.
@@ -520,7 +524,7 @@ async function readM08LinkEvidence(
   });
   const persisted = holds.length === 0 ? [] : await tx.legacyImportIssue.findMany({
     where: {
-      ...batchWhere, state: "open",
+      ...snapshotWhere, state: "open",
       OR: holds.map(({ ref, issueCode }) => ({ source_key_ref: ref, issue_code: issueCode })),
     },
     select: { source_key_ref: true, issue_code: true, reason: true },
@@ -592,21 +596,27 @@ function roleEvidenceKey(processId: string, role: string, displayName: unknown, 
   return JSON.stringify([processId, role, displayName, documentKey ?? null]);
 }
 
-/** Confere o acervo e os destinos do lote na transação que grava done, sob a lease. */
+/** Confere o acervo e os destinos do snapshot na transação que grava done, sob a lease. */
 export async function assertPersistedM08RoleCoverage(
   tx: Prisma.TransactionClient,
   batch: Pick<LegacyImportBatch, "id" | "tenant_id" | "source_snapshot">,
   linkPassRan: boolean,
   actorUserId: string | null | undefined,
+  m01Projected: boolean,
 ): Promise<void> {
   const { id: batchId, tenant_id: tenantId, source_snapshot: sourceSnapshot } = batch;
-  const lot = { tenant_id: tenantId, import_batch_id: batchId };
-  const source = { tenant_id: tenantId, source_system: "patio_legacy" };
+  const snapshot = {
+    tenant_id: tenantId,
+    import_batch: { is: { tenant_id: tenantId, source_snapshot: sourceSnapshot } },
+  };
+  const source = { ...snapshot, source_system: "patio_legacy" };
   const maps = await tx.legacyRecordMap.findMany({
-    where: { ...source, import_batch_id: batchId, source_table: "veiculos", target_model: "ImpoundProcess" },
-    select: { source_key: true, target_id: true },
+    where: { ...source, source_table: "veiculos", target_model: "ImpoundProcess" },
+    select: { source_key: true, target_id: true, import_batch_id: true },
   });
   if (maps.length === 0) return;
+  // Um lote só de acervo pode compartilhar snapshot com uma virada anterior.
+  if (!linkPassRan && !m01Projected && maps.every((map) => map.import_batch_id !== batchId)) return;
 
   const processIds = [...new Set(maps.map(({ target_id }) => target_id))];
   const processes = await tx.impoundProcess.findMany({
@@ -623,7 +633,6 @@ export async function assertPersistedM08RoleCoverage(
   const archived = await tx.historicalRecord.findMany({
     where: {
       ...source,
-      import_batch: { is: { tenant_id: tenantId, source_snapshot: sourceSnapshot } },
       source_table: { in: [...M08_PROCESS_FICHE_TABLES] },
     },
     select: { source_table: true, source_key: true, payload: true },
@@ -644,7 +653,7 @@ export async function assertPersistedM08RoleCoverage(
   }));
   const readOpenIssueReasons = async () => {
     const issues = await tx.legacyImportIssue.findMany({
-      where: { ...lot, source_table: { in: [...M08_PROCESS_FICHE_TABLES] }, state: "open" },
+      where: { ...snapshot, source_table: { in: [...M08_PROCESS_FICHE_TABLES] }, state: "open" },
       select: { source_table: true, source_key_ref: true, issue_code: true, reason: true },
     });
     return new Set(issues.flatMap(({ source_table, source_key_ref, issue_code, reason }) =>

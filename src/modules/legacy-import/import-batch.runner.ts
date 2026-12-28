@@ -378,7 +378,8 @@ export class LegacyImportBatchRunner {
       }
 
       reconcileLegacyImportCounters(counters);
-      if (await this.repository.countOpenBlockingIssues(safeInput.tenantId, batch.id)) {
+      const closingSnapshot = m01Result ? batch.source_snapshot : undefined;
+      if (await this.repository.countOpenBlockingIssues(safeInput.tenantId, batch.id, closingSnapshot)) {
         throw new Error("legacy_import_blocking_issues_open");
       }
       if (m06Snapshot && m06Reconciliation) {

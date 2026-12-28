@@ -529,7 +529,7 @@ class MemoryRepository implements LegacyImportRepository {
   async projectM01Processes(
     _tenantId: string, input: ProjectLegacyM01ProcessesInput, _lease: unknown, onLinkPlan?: (plan: LegacyM01LinkPlan) => void,
   ) {
-    onLinkPlan?.({ steps: [], holds: new Map() });
+    onLinkPlan?.({ sourceSnapshot: this.batch.source_snapshot, steps: [], holds: new Map() });
     this.projectionOrder.push("m01");
     this.m01CutoverDate = input.cutoverDate;
     return {
