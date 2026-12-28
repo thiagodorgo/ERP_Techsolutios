@@ -19,6 +19,7 @@ import { AGE_COLOR, APPROVAL_STATUS_PILL, formatApprovalDate, formatPendingAge }
 // "Aprovação · detalhe" (sc_approvalDetail) — Onda 1. Lê o :approvalId REAL da rota (useParams) e consome
 // GET /api/v1/approvals/:approvalId. D-007: SÓ os campos reais do DTO — REMOVIDOS itens do pedido, centro
 // de custo, alçada/threshold, trilha de 3 passos e "Solicitar revisão" (todos fabricados).
+// Quem pediu, quem decidiu e o registro vêm só como código do servidor: sem nome, não aparecem.
 // B-PADRAO-ONDAS-WEB 3C — o endereço de um registro só: não há lista nem soma, então não há cartão nem gráfico.
 
 const columnsStyle: CSSProperties = { display: "flex", flexWrap: "wrap", gap: "var(--space-16)", alignItems: "flex-start" };
@@ -78,16 +79,13 @@ export function ApprovalDetailView({
           <div className="pat-ab-detail-content">
             <div className="pat-ab-detail-col">
               <DetailProp label="Tipo">{entityTypeLabel(approval.entityType)}</DetailProp>
-              <DetailProp label="Registro">{approval.entityId}</DetailProp>
               <DetailProp label="Pendência">{approval.pendingReason}</DetailProp>
-              <DetailProp label="Solicitado por">{approval.requestedBy}</DetailProp>
               <DetailProp label="Solicitado em">{formatApprovalDate(approval.requestedAt)}</DetailProp>
               {approval.status === "pending_approval" ? (
                 <DetailProp label="Espera">
                   <StatusPill sm label={age.label} bg={AGE_COLOR[age.tone].bg} fg={AGE_COLOR[age.tone].fg} />
                 </DetailProp>
               ) : null}
-              {approval.decidedBy ? <DetailProp label="Decidido por">{approval.decidedBy}</DetailProp> : null}
               {approval.decidedAt ? <DetailProp label="Decidido em">{formatApprovalDate(approval.decidedAt)}</DetailProp> : null}
               {approval.note ? <DetailProp label="Observação">{approval.note}</DetailProp> : null}
               {approval.reason ? <DetailProp label="Motivo">{approval.reason}</DetailProp> : null}

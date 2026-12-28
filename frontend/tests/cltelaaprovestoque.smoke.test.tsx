@@ -50,7 +50,7 @@ const contagens = [{ id: "cont-1", status: "aberta", abcClass: "A", notes: "Rua 
 type Rota = "fila" | "aprovacao" | "estoque" | "item";
 type Pedido = { readonly metodo: string; readonly url: string; readonly corpo: string };
 type Resposta = { readonly corpo?: unknown; readonly status?: number; readonly rede?: true; readonly espera?: Promise<void> };
-type Cenario = { readonly permissoes?: readonly string[]; readonly aparencia?: "B" | "C"; readonly responder?: (pedido: Pedido) => Resposta | undefined };
+type Cenario = { readonly permissoes?: readonly string[]; readonly aparencia?: "B" | "C"; readonly endereco?: string; readonly responder?: (pedido: Pedido) => Resposta | undefined };
 
 const ENDERECO: Record<Rota, string> = { fila: "/approvals", aprovacao: "/approvals/ap-1", estoque: "/inventory", item: "/inventory/itm-1" };
 /** A consulta principal de cada tela: a que decide os estados. */
@@ -124,7 +124,7 @@ async function montar(rota: Rota, cenario: Cenario = {}) {
   };
   await act(async () => {
     root.render(
-      <MemoryRouter initialEntries={[ENDERECO[rota]]}>
+      <MemoryRouter initialEntries={[cenario.endereco ?? ENDERECO[rota]]}>
         <AuthProvider><TenantProvider><PermissionProvider>
           <Routes>
             <Route path="/approvals" element={<ApprovalsPage />} />
@@ -604,4 +604,81 @@ test("item: movimentações recusadas não mostram número nem lista, e a falha 
   assert.equal(falho.state("error").length, 1);
   assert.equal(falho.cardValue("Movimentações 30d"), "—");
   await falho.fechar();
+});
+
+// ── Nenhum código interno à vista ───────────────────────────────────────────────────────────────
+
+const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
+const PREFIXOS = ["reg-ap", "ap", "itm", "os", "mov", "cont", "solicitante", "vtr", "ent"];
+/** Os mesmos dados, com os identificadores no formato do servidor de verdade. */
+const comUuid = (texto: string) => texto.replace(/\b(reg-ap|ap|itm|os|mov|cont|solicitante|vtr|ent)-(\d+)\b/g, (_, prefixo: string, n: string) => `550e8400-e29b-41d4-a716-4466554${PREFIXOS.indexOf(prefixo)}${n.padStart(4, "0")}`);
+const semUuid = (texto: string) => texto.replace(/550e8400-e29b-41d4-a716-4466554(\d)(\d{4})/g, (_, i: string, n: string) => `${PREFIXOS[Number(i)]}-${Number(n)}`);
+
+/** O que a pessoa lê, vê na dica do mouse ou ouve no leitor de tela. */
+function conferirSemCodigo(tela: Tela, onde: string) {
+  const visivel = [tela.texto(), ...tela.all(() => true).flatMap((el) => ["title", "aria-label", "placeholder", "alt"].map((nome) => el.getAttribute(nome) ?? ""))];
+  assert.deepEqual(visivel.filter((texto) => UUID.test(texto)).map((texto) => UUID.exec(texto)![0]), [], `código interno em ${onde}`);
+}
+const responderComUuid = (pedido: Pedido): Resposta => {
+  const url = semUuid(pedido.url);
+  let corpo = padrao({ ...pedido, url }).corpo;
+  // Movimentação e contagem de um item que a lista não trouxe, com viatura e OS que a tela não conhece.
+  if (url.startsWith("/api/v1/stock-movements")) corpo = { data: { items: [...movimentos, movimento(9, "saida", -1, 2, { itemId: "itm-99", workOrderId: "os-9", vehicleId: "vtr-1", createdBy: "solicitante-1" })] } };
+  if (url === "/api/v1/cycle-counts/cont-1") corpo = { data: { ...contagens[0], entries: [{ id: "ent-1", itemId: "itm-99", systemQuantity: 3, countedQuantity: 2 }, { id: "ent-2", itemId: "itm-1", systemQuantity: 1, countedQuantity: null }] } };
+  if (/\/(approve|reject)$/.test(url)) corpo = { data: { ...(corpo as { data: object }).data, decided_by: "solicitante-2", decided_at: horasAtras(0) } };
+  return { corpo: JSON.parse(comUuid(JSON.stringify(corpo))) };
+};
+
+test("aprovações: nenhum código interno na fila, no detalhe aberto nem na página da aprovação, antes e depois da decisão", async () => {
+  const fila = await montar("fila", { responder: responderComUuid });
+  conferirSemCodigo(fila, "a fila");
+  for (const id of ["ap-1", "ap-3"]) {
+    await fila.clicar(fila.row(comUuid(id)));
+    conferirSemCodigo(fila, `o detalhe de ${id} na fila`);
+  }
+  await fila.fechar();
+  const pagina = await montar("aprovacao", { responder: responderComUuid, endereco: comUuid("/approvals/ap-1") });
+  assert.match(pagina.texto(), /Cancelamento pedido em campo/);
+  conferirSemCodigo(pagina, "a página da aprovação");
+  await pagina.clicar(pagina.acoes("Aprovar")[0]!);
+  assert.match(pagina.texto(), /Decidido em/);
+  conferirSemCodigo(pagina, "a aprovação decidida");
+  await pagina.fechar();
+});
+
+test("estoque e item: nenhum código interno nas listas, nos detalhes, na contagem nem nas dicas", async () => {
+  const tela = await montar("estoque", { responder: responderComUuid });
+  await tela.clicar(tela.row(comUuid("itm-1")));
+  conferirSemCodigo(tela, "os itens");
+  await tela.clicar(tela.acoes("Movimentações")[0]!);
+  await tela.clicar(tela.row(comUuid("mov-9")));
+  assert.match(tela.detalhes()[0]!.textContent, /Item fora desta lista/);
+  conferirSemCodigo(tela, "as movimentações");
+  await tela.clicar(tela.acoes("Contagem")[0]!);
+  await tela.clicar(tela.row(comUuid("cont-1")));
+  conferirSemCodigo(tela, "as contagens");
+  await tela.clicar(tela.all((el) => el.localName === "button" && el.textContent.trim() === "Abrir")[0]!);
+  assert.match(tela.texto(), /Variância/);
+  conferirSemCodigo(tela, "a contagem aberta");
+  await tela.fechar();
+
+  const detalhe = await montar("item", { responder: responderComUuid, endereco: comUuid("/inventory/itm-1") });
+  conferirSemCodigo(detalhe, "o item");
+  await detalhe.clicar(detalhe.row(comUuid("mov-9")));
+  conferirSemCodigo(detalhe, "a movimentação do item");
+  await detalhe.fechar();
+});
+
+test("fila: Detalhar fica na mesma linha de Aprovar e Recusar", async () => {
+  const tela = await montar("fila");
+  await tela.clicar(tela.row("ap-1"));
+  const linhas = () => tela.byClass("pat-ab-detail-actions").map((linha) => elements(linha, (el) => el.localName === "button" || el.localName === "a").map((el) => el.textContent.trim()));
+  assert.deepEqual(linhas(), [["Aprovar", "Recusar", "Detalhar", "Abrir ordem de serviço"]]);
+  await tela.clicar(tela.acoes("Recusar")[0]!);
+  assert.deepEqual(linhas(), [["Confirmar reprovação", "Cancelar", "Detalhar", "Abrir ordem de serviço"]]);
+  await tela.fechar();
+  const sem = await montar("fila", { permissoes: ["work_orders:read"] });
+  await sem.clicar(sem.row("ap-1"));
+  assert.equal(sem.acoes("Detalhar").length, 1, "quem não decide também abre a página");
+  await sem.fechar();
 });

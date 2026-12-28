@@ -95,9 +95,9 @@ test("(c) gating — COM work_orders:cancel/approve o card mostra Aprovar e Recu
   const html = renderQueue([sampleApproval()], true);
   assert.match(html, /Aprovar/);
   assert.match(html, /Recusar/);
-  // §3 PT-BR — rótulo do tipo, não o enum cru; solicitante é o UUID honesto (sem nome inventado).
+  // §3 PT-BR — rótulo do tipo, não o enum cru; o servidor só manda o código do solicitante, e código não vai à tela.
   assert.match(html, /Ordem de serviço/);
-  assert.match(html, /usr-solicitante-01/);
+  assert.doesNotMatch(html, /usr-solicitante-01/);
   assertNoFabricated(html);
 });
 
@@ -256,7 +256,7 @@ test("(f/b/c) ApprovalDetailView com dado real: painel de decisão honesto, sem 
   );
   assert.match(withDecide, /Aprovação operacional/);
   assert.match(withDecide, /Ordem de serviço/); // rótulo PT-BR do tipo
-  assert.match(withDecide, /usr-solicitante-01/); // solicitante = UUID honesto
+  assert.doesNotMatch(withDecide, /usr-solicitante-01/); // código interno não vai à tela
   assert.match(withDecide, /Pendente há 2 h/); // idade real
   assert.match(withDecide, /Aprovar/);
   assert.match(withDecide, /Recusar/);

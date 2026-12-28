@@ -1,5 +1,5 @@
 import { CheckCircle2, XCircle } from "lucide-react";
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useRef, useState, type ReactNode } from "react";
 
 import { Alert, Button } from "../../../components/ui";
 import { approveOperationalApproval, rejectOperationalApproval } from "../approval.service";
@@ -40,15 +40,26 @@ export function useApprovalDecision(context: ApprovalApiContext, onDecided: (upd
 
 export type ApprovalDecision = ReturnType<typeof useApprovalDecision>;
 
-export function ApprovalDecisionPanel({ approval, canDecide, decision }: { approval: OperationalApproval; canDecide: boolean; decision: ApprovalDecision }) {
+/** `children`: os links do registro, na mesma linha dos botões da decisão. */
+export function ApprovalDecisionPanel({ approval, canDecide, decision, children }: { approval: OperationalApproval; canDecide: boolean; decision: ApprovalDecision; children?: ReactNode }) {
   const [rejecting, setRejecting] = useState(false);
   const [reason, setReason] = useState("");
   const [reasonMissing, setReasonMissing] = useState(false);
   const { sending, error } = decision.stateOf(approval.id);
   const shownError = reasonMissing ? "Informe o motivo da reprovação." : error;
 
-  if (approval.status !== "pending_approval") return <p style={{ margin: 0 }}>{approval.safeMessage}</p>;
-  if (!canDecide) return <p style={{ margin: 0, color: "var(--text-secondary)" }}>Você não tem permissão para decidir esta aprovação.</p>;
+  if (approval.status !== "pending_approval" || !canDecide) {
+    return (
+      <>
+        {approval.status !== "pending_approval" ? (
+          <p style={{ margin: 0 }}>{approval.safeMessage}</p>
+        ) : (
+          <p style={{ margin: 0, color: "var(--text-secondary)" }}>Você não tem permissão para decidir esta aprovação.</p>
+        )}
+        {children ? <div className="pat-ab-detail-actions">{children}</div> : null}
+      </>
+    );
+  }
 
   function confirmReject() {
     // Recusa exige motivo — bloqueio CLIENT-SIDE (o backend responde 400 APPROVAL_INVALID sem `reason`).
@@ -100,6 +111,7 @@ export function ApprovalDecisionPanel({ approval, canDecide, decision }: { appro
             >
               Cancelar
             </Button>
+            {children}
           </div>
         </>
       ) : (
@@ -110,6 +122,7 @@ export function ApprovalDecisionPanel({ approval, canDecide, decision }: { appro
           <Button type="button" size="sm" variant="secondary" disabled={sending} onClick={() => setRejecting(true)}>
             <XCircle size={14} aria-hidden /> Recusar
           </Button>
+          {children}
         </div>
       )}
     </>
