@@ -1,3 +1,4 @@
+import type { UserNameResolver } from "../core-saas/users/user-name-resolver.js";
 import type { Request } from "express";
 
 import { recordRequestAuditBestEffort } from "../core-saas/audit/audit-request-context.js";
@@ -143,7 +144,7 @@ export function toYardChecklistAvailabilityDto(availability: YardChecklistAvaila
 export type ImpoundChecklistLinkServiceResolver = () => Promise<ImpoundChecklistLinkService>;
 
 export class ImpoundChecklistLinkController {
-  constructor(private readonly resolveService: ImpoundChecklistLinkServiceResolver) {}
+  constructor(private readonly resolveService: ImpoundChecklistLinkServiceResolver, private readonly resolveUserName?: UserNameResolver) {}
 
   async link(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
@@ -212,6 +213,18 @@ export class ImpoundChecklistLinkController {
     const [service, actor] = await this.resolveServiceWithActor(request);
     const runs = await service.listChecklistRuns(actor, readRouteParam(request.params.processId));
     return { body: toChecklistRunSummaryListDto(runs) };
+  }
+
+  async entryInspectionSuggestion(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    const result = await service.getEntryInspectionSuggestion(actor, readRouteParam(request.params.processId));
+    const name = result?.completedBy && this.resolveUserName
+      ? await this.resolveUserName(actor.tenantId, result.completedBy)
+      : null;
+    return { body: { data: { suggestion: result ? {
+      ...result.fields,
+      origin: { completedAt: result.completedAt, responsibleName: name },
+    } : null } } };
   }
 
   async yardChecklistComparison(request: Request) {
