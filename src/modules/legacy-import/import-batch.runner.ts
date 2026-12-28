@@ -176,6 +176,14 @@ export class LegacyImportBatchRunner {
     let finished: LegacyImportBatch;
     try {
       const checkpoint = checkpointIndex(batch.checkpoint);
+      const presentations = safeInput.tables.findIndex(table => table.name === LEGACY_M05_PRESENTATION_SOURCE_TABLE);
+      const saved = checkpointFields(batch.checkpoint).m05PresentationDigest;
+      const archived = presentations >= 0 && presentations < checkpoint;
+      if (safeInput.m05PresentationsProjection && (saved !== undefined || archived)) {
+        if (!archived || saved !== presentationDigest(this.presentationSources(safeInput))) {
+          throw new Error("legacy_m05_presentation_source_mismatch");
+        }
+      }
       let counters = countersFromBatch(batch);
 
       for (let tableIndex = checkpoint; tableIndex < safeInput.tables.length; tableIndex += 1) {
@@ -210,6 +218,9 @@ export class LegacyImportBatchRunner {
           batchId: batch.id,
           table: table.name,
           nextTableIndex: tableIndex + 1,
+          ...(tableIndex === presentations
+            ? { m05PresentationDigest: presentationDigest(transformed.map(item => item.record)) }
+            : {}),
           records: transformed.map((item) => item.record),
           issues: transformed.flatMap((item) => item.issues),
           counters,
@@ -487,6 +498,17 @@ export class LegacyImportBatchRunner {
   ): Promise<void> {
     if (!input.m05PresentationsProjection) return;
     if (!this.repository.projectM05Presentations) throw new Error("legacy_m05_presentation_target_missing");
+    const sourceRecords = this.presentationSources(input);
+    await this.repository.projectM05Presentations(input.tenantId, {
+      sourceSystem: input.sourceSystem,
+      importBatchId,
+      sourceRecords,
+      actorUserId: input.actorUserId,
+      saveReconciliation: input.m05PresentationsProjection.saveReconciliation,
+    }, lease);
+  }
+
+  private presentationSources(input: RunLegacyImportInput) {
     // Na retomada o checkpoint pode ter pulado o commitTable. A mesma transformação do M14
     // recupera as identidades do manifesto, inclusive de arquivos deduplicados em outro lote.
     const table = input.tables.find(({ name }) => name === LEGACY_M05_PRESENTATION_SOURCE_TABLE);
@@ -499,17 +521,10 @@ export class LegacyImportBatchRunner {
       cleanup: table.cleanup,
       columns: input.columns.filter((column) => column.table === table.name),
     };
-    const sourceRecords = table.rows.map((row) => {
+    return table.rows.map((row) => {
       const { sourceKey, integritySha256 } = transformLegacyRow(plan, row).record;
       return { sourceKey, integritySha256 };
     });
-    await this.repository.projectM05Presentations(input.tenantId, {
-      sourceSystem: input.sourceSystem,
-      importBatchId,
-      sourceRecords,
-      actorUserId: input.actorUserId,
-      saveReconciliation: input.m05PresentationsProjection.saveReconciliation,
-    }, lease);
   }
 
   private async projectM03ConferenceEvidence(
@@ -669,6 +684,12 @@ export class LegacyImportBatchRunner {
       // Best-effort: nunca mascarar o erro primário da carga.
     }
   }
+}
+
+// Ordenar mantém a multiplicidade e permite replay em outra ordem.
+function presentationDigest(records: readonly { sourceKey: string; integritySha256: string }[]): string {
+  const identities = records.map(({ sourceKey, integritySha256 }) => JSON.stringify([sourceKey, integritySha256]));
+  return createHash("sha256").update(JSON.stringify(identities.sort())).digest("hex");
 }
 
 function checkpointIndex(value: unknown): number {

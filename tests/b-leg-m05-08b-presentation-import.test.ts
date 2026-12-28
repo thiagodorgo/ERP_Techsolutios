@@ -102,36 +102,59 @@ const INPUT = { sourceSystem: "legacy-erp", importBatchId: "33333333-3333-4333-8
 test("M05-08b A14.2: a retomada do runner recupera as identidades do manifesto após o checkpoint", async () => {
   const table = LEGACY_M05_PRESENTATION_SOURCE_TABLE;
   const sourceSystem = "legacy-erp";
-  const row = payload29({ ve_id: "A/1" });
+  const row = payload29({ ve_id: "A/1", ve_empresa: null });
   const names = [table, ...Array.from({ length: 26 }, (_, index) => `vazia_${index}`)];
   const tables = names.map((name) => ({ name, keyColumns: ["ve_id"], rows: name === table ? [row] : [] }));
   const columns = names.flatMap((name) => (name === table ? PAYLOAD_29_KEYS : ["ve_id"]).map((column) => ({
     table: name, column, itemId: `${name}.${column}`, description: "", usage: "", destination: "historical_record" as const,
   })));
-  const batch = {
-    id: "00000000-0000-4000-8000-000000000002", checkpoint: { nextTableIndex: tables.length },
-    rows_read: 1n, rows_written: 1n, rows_held: 0n, rows_skipped_structure_only: 0n,
-    source_organization_map_version: null,
+  let batch = {
+    id: "00000000-0000-4000-8000-000000000002", checkpoint: {} as Record<string, unknown>,
+    rows_read: 0n, rows_written: 0n, rows_held: 0n, rows_skipped_structure_only: 0n,
+    source_organization_map_version: "1",
   };
   const received: ProjectLegacyM05PresentationsInput[] = [];
+  let commits = 0;
+  let finishes = 0;
   const runner = new LegacyImportBatchRunner({
     findBatch: async () => batch,
-    resumeBatch: async () => batch,
+    commitTable: async (_tenant: string, input: { nextTableIndex: number; m05PresentationDigest?: string; records: unknown[] }) => {
+      commits++;
+      batch = { ...batch, rows_written: batch.rows_written + BigInt(input.records.length),
+        rows_read: batch.rows_read + BigInt(input.records.length),
+        checkpoint: { ...batch.checkpoint, nextTableIndex: input.nextTableIndex,
+          ...(input.m05PresentationDigest ? { m05PresentationDigest: input.m05PresentationDigest } : {}) } };
+      return { batch, records: [] };
+    },
+    resumeBatch: async () => { finishes++; return batch; },
     countOpenBlockingIssues: async () => 0,
     projectM05Presentations: async (_tenantId: string, input: ProjectLegacyM05PresentationsInput) => {
       received.push(input);
     },
   } as unknown as LegacyImportRepository);
-  await runner.run({
+  const run = (rows: typeof row[]) => runner.run({
     tenantId: "00000000-0000-4000-8000-000000000001", existingBatchId: batch.id, sourceSystem,
     scope: "archive", sourceSnapshot: "synthetic", extractorVersion: "1", transformerVersion: "1", dictionaryVersion: "1",
-    columns, tables, manifest: Object.fromEntries(tables.map(({ name, rows }) => [name, rows.length])),
+    sourceOrganizationMapVersion: "1", sourceOrganizationMap: {},
+    columns, tables: [{ ...tables[0]!, rows }, ...tables.slice(1)],
+    manifest: { ...Object.fromEntries(names.map(name => [name, 0])), [table]: rows.length },
     m05PresentationsProjection: {},
   });
+  await run([row]);
+  assert.equal(batch.rows_written, 1n);
+  for (const rows of [[], [row, row], [{ ...row, ve_id: "B" }], [{ ...row, ve_id: "A/1", ve_veic_placa: "XYZ9A99" }]]) {
+    await assert.rejects(run(rows), /legacy_m05_presentation_source_mismatch/);
+    assert.equal(finishes, 1);
+    assert.equal(received.length, 1);
+    assert.equal(commits, tables.length);
+  }
+  await run([row]);
+  assert.equal(finishes, 2);
+  assert.equal(received.length, 2);
+  assert.deepEqual(received[1], received[0]);
   const expected = transformLegacyRow({
     table, sourceSystem, keyColumns: ["ve_id"], columns: columns.filter((column) => column.table === table),
   }, row).record;
-  assert.equal(received.length, 1);
   assert.equal(received[0]!.importBatchId, batch.id);
   assert.deepEqual(received[0]!.sourceRecords, [{ sourceKey: "A%2F1", integritySha256: expected.integritySha256 }]);
 });

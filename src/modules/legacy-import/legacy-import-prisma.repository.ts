@@ -511,7 +511,7 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
       const updated = await tx.legacyImportBatch.update({
         where: { tenant_id_id: { tenant_id: tenantId, id: input.batchId } },
         data: {
-          checkpoint: checkpointAfterTable(batch.checkpoint, input.nextTableIndex, input.table),
+          checkpoint: checkpointAfterTable(batch.checkpoint, input.nextTableIndex, input.table, input.m05PresentationDigest),
           rows_read: input.counters.rowsRead,
           rows_written: input.counters.rowsWritten,
           rows_held: input.counters.rowsHeld,
@@ -2435,10 +2435,11 @@ async function requireLockedLegacyImportBatch(tx: Prisma.TransactionClient, tena
   return batch;
 }
 
-function checkpointAfterTable(checkpoint: Prisma.JsonValue, nextTableIndex: number, lastTable: string): Prisma.InputJsonValue {
+function checkpointAfterTable(checkpoint: Prisma.JsonValue, nextTableIndex: number, lastTable: string, m05PresentationDigest?: string): Prisma.InputJsonValue {
   const previous = checkpoint && typeof checkpoint === "object" && !Array.isArray(checkpoint) ? checkpoint : {};
   return {
-    ...(previous.m03 ? previous : {}),
+    ...(previous.m03 || previous.m05PresentationDigest ? previous : {}),
+    ...(m05PresentationDigest ? { m05PresentationDigest } : {}),
     nextTableIndex,
     lastTable,
   };

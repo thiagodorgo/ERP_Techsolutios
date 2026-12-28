@@ -119,6 +119,7 @@ export type CommitLegacyImportTableInput = LegacyImportBatchIdentity & {
   readonly batchId: string;
   readonly table: string;
   readonly nextTableIndex: number;
+  readonly m05PresentationDigest?: string;
   readonly records: readonly LegacyHistoricalRecordInput[];
   readonly issues: readonly LegacyImportIssueDraft[];
   readonly counters: LegacyImportCounters;
