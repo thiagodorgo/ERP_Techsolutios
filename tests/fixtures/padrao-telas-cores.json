@@ -1266,54 +1266,6 @@
       "#ef4444": 2,
       "#10b981": 2
     },
-    "frontend/src/modules/platform/pages/PlatformApisPage.tsx": {
-      "#ffffff": 1,
-      "#e2e8f0": 1,
-      "#0f172a": 1,
-      "#64748b": 1,
-      "#eff6ff": 1,
-      "#2563eb": 1,
-      "#475569": 1
-    },
-    "frontend/src/modules/platform/pages/PlatformAuditPage.tsx": {
-      "#ffffff": 1,
-      "#e2e8f0": 1,
-      "#0f172a": 1,
-      "#64748b": 1,
-      "#eff6ff": 1,
-      "#2563eb": 1,
-      "#475569": 1
-    },
-    "frontend/src/modules/platform/pages/PlatformHealthPage.tsx": {
-      "#ffffff": 1,
-      "#e2e8f0": 1,
-      "#64748b": 5,
-      "#ecfdf5": 2,
-      "#fef2f2": 2,
-      "#059669": 3,
-      "#dc2626": 3,
-      "#0f172a": 3,
-      "#f8fafc": 2,
-      "#2563eb": 1
-    },
-    "frontend/src/modules/platform/pages/PlatformPlansModulesPage.tsx": {
-      "#ffffff": 1,
-      "#e2e8f0": 1,
-      "#0f172a": 1,
-      "#64748b": 1,
-      "#eff6ff": 1,
-      "#2563eb": 1,
-      "#475569": 1
-    },
-    "frontend/src/modules/platform/pages/PlatformSettingsPage.tsx": {
-      "#ffffff": 1,
-      "#e2e8f0": 1,
-      "#0f172a": 1,
-      "#64748b": 1,
-      "#eff6ff": 1,
-      "#2563eb": 1,
-      "#475569": 1
-    },
     "frontend/src/modules/registry/branches/components/BranchLetterhead.tsx": {
       "#e2e8f0": 1,
       "#0f172a": 1,
@@ -1347,11 +1299,6 @@
     },
     "frontend/src/modules/sessions/components/RevokeSessionDialog.tsx": {
       "#0f172a": 1
-    },
-    "frontend/src/modules/settings/components/TenantSettingRow.tsx": {
-      "#e2e8f0": 1,
-      "#16a34a": 1,
-      "#dc2626": 1
     },
     "frontend/src/modules/settings/subscription/components/my-subscription.shared.tsx": {
       "#dcfce7": 1,

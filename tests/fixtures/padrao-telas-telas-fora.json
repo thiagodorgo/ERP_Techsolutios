@@ -28,53 +28,30 @@
       "desatualizado"
     ],
     "/platform/plans-modules": [
-      "header-ausente",
       "sem-acesso",
       "desatualizado",
-      "vazio",
       "erro",
       "carregando"
     ],
     "/platform/audit": [
-      "header-ausente",
       "sem-acesso",
       "desatualizado",
-      "vazio",
       "erro",
       "carregando"
     ],
-    "/platform/health": [
-      "header-ausente",
-      "sem-acesso",
-      "desatualizado",
-      "vazio",
-      "erro"
-    ],
     "/platform/apis": [
-      "header-ausente",
       "sem-acesso",
       "desatualizado",
-      "vazio",
       "erro",
       "carregando"
     ],
     "/platform/settings": [
-      "header-ausente",
       "sem-acesso",
       "desatualizado",
-      "vazio",
       "erro",
       "carregando"
     ],
     "/platform/tenants": [
-      "sem-acesso",
-      "desatualizado",
-      "vazio",
-      "erro"
-    ],
-    "/platform/tenants/:tenantId/modules": [
-      "header-ausente",
-      "header-proprio",
       "sem-acesso",
       "desatualizado",
       "vazio",
@@ -188,14 +165,6 @@
     ],
     "/operations/map": [
       "header-ausente",
-      "sem-acesso",
-      "desatualizado",
-      "vazio",
-      "erro"
-    ],
-    "/administrator/settings": [
-      "header-ausente",
-      "header-proprio",
       "sem-acesso",
       "desatualizado",
       "vazio",
