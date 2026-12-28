@@ -8465,8 +8465,9 @@ model BillingProviderReconciliation {
   decision_note               String?
   created_at                  DateTime                               @default(now()) @db.Timestamptz(6)
   decision                    BillingProviderReconciliationDecision?
-  ledger                      ImpoundPaymentLedger                   @relation(fields: [ledger_id], references: [id], onDelete: Restrict, map: "billing_provider_reconciliations_ledger_id_fkey")
+  ledger                      ImpoundPaymentLedger                   @relation(fields: [tenant_id, ledger_id], references: [tenant_id, id], onDelete: Restrict, map: "billing_provider_reconciliations_tenant_id_ledger_id_fkey")
 
+  @@unique([tenant_id, ledger_id])
   @@index([status, opened_at])
   @@index([tenant_id, yard_id, intent_id], map: "billing_provider_reconciliations_tenant_yard_intent_idx")
   @@map("billing_provider_reconciliations")
