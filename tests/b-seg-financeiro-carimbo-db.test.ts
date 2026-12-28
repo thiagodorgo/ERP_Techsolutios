@@ -669,7 +669,7 @@ if (!connectionString) {
     const where = { tenant_id: org.tenantId };
     const auditWhere = { ...where, action: "financial_yard_stamp.draft_created" };
     const request = {
-      mode: "manual", manual_reason: "Conferência do pátio",
+      mode: "manual",
       client_action_id: randomUUID(),
       records: [{ type: "title", record_id: titleId, yard_id: null }],
     };
