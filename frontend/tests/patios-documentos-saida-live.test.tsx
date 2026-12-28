@@ -11,12 +11,6 @@ import test from "node:test";
 
 import { toImpoundDocumentDto, toImpoundDocumentListDto } from "../../src/modules/impound/impound.document.dto";
 import type { ImpoundDocumentType, ImpoundProcessDocument } from "../../src/modules/impound/impound.document.types";
-import type { ImpoundProcess } from "../../src/modules/impound/impound.types";
-import { parseRequiredUuid } from "../../src/modules/impound/impound.validators";
-import { PartyError, type Party } from "../../src/modules/parties/party.types";
-import { InMemoryProcessDocumentPrintRepository } from "../../src/modules/parties/process-document.repository";
-import { ProcessDocumentService } from "../../src/modules/parties/process-document.service";
-import { InMemoryProcessPartyRoleRepository } from "../../src/modules/parties/process-party.repository";
 
 import { elements, installMiniDom, propsOf, text, type MiniDomElement, type MiniDomNode } from "./helpers/mini-dom";
 
@@ -152,7 +146,7 @@ type Server = {
   reprint?: ImpoundProcessDocument;
   invalidIssue?: boolean;
   issueStatus?: number;
-  transporters?: Party[];
+  transportRejection?: "transporter_not_authorized" | "transporter_choice_required";
 };
 let networkGate: Promise<void> | null = null;
 function holdNetwork(): () => void {
@@ -181,13 +175,6 @@ function record(slug: string, id = "print-novo") {
 const next = (queue: Reply[]) => (queue.length > 1 ? queue.shift()! : queue[0]);
 
 const DOCUMENTS = `/impound-processes/${PID}/documents`;
-const TRANSPORTER_ID = "550e8400-e29b-41d4-a716-446655440001";
-const SECOND_TRANSPORTER_ID = "550e8400-e29b-41d4-a716-446655440002";
-const transportParty: Party = {
-  id: TRANSPORTER_ID, tenantId: "ten-org-saida", kind: "PERSON", displayName: "Pessoa de Teste",
-  documentType: "NONE", identityConfidence: "CONFIRMED", isActive: true, documents: [], contacts: [],
-  kinds: ["AUTHORIZED_TRANSPORTER"], createdAt: new Date("2026-12-10"), updatedAt: new Date("2026-12-10"),
-};
 let issueBodies: unknown[] = [];
 let transportRejections: string[] = [];
 let issueSeq = 0;
@@ -210,33 +197,6 @@ function installFetch(server: Server) {
   issueBodies = [];
   transportRejections = [];
   networkGate = null;
-  const parties = () => server.transporters ?? [transportParty];
-  const processParties = new InMemoryProcessPartyRoleRepository();
-  const registered = Promise.all(parties().map((party) => processParties.create({
-    tenantId: party.tenantId, processId: PID, partyId: party.id, role: "TRANSPORTER", source: "MANUAL",
-    snapshot: {
-      displayName: party.displayName, documentType: "NONE", documents: [], contacts: [],
-      recordedAt: new Date("2026-12-10").toISOString(),
-    },
-  })));
-  const transportDocuments = new ProcessDocumentService(
-    new InMemoryProcessDocumentPrintRepository(),
-    { findProcessById: async () => undefined },
-    { getActiveReleaseView: async () => undefined },
-    {
-      accessScopes: {} as never,
-      processParties,
-      yards: { findYardById: async () => ({ name: "Pátio de Teste", timezone: "UTC" }) as never },
-      branches: { findById: async () => undefined },
-      vehicleTypes: { findById: async () => undefined },
-      parties: {
-        findById: async (tenantId, id) => parties().find((party) => party.tenantId === tenantId && party.id === id),
-        findLegalParty: async () => undefined,
-        logAccess: async () => { throw new Error("Acesso pessoal inesperado"); },
-      },
-    },
-    { get: async () => ({ id: PID, yardId: "patio", status: "ACTIVE_CUSTODY", vehiclePlate: "NOV1A00", enteredAt: new Date("2026-12-10") }) as ImpoundProcess },
-  );
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const method = init?.method ?? "GET";
     const raw = String(input).replace(/^.*\/api\/v1/, "");
@@ -259,32 +219,19 @@ function installFetch(server: Server) {
     if (method === "GET" && path === DOCUMENTS) return json(200, toImpoundDocumentListDto(server.issued ?? []));
     const issueMatch = /\/documents\/([A-Z_]+)\/issue-and-print$/.exec(path);
     if (method === "POST" && issueMatch) {
-      const body = JSON.parse(String(init?.body ?? "{}")) as { documentId?: string; partyId?: unknown };
+      const body = JSON.parse(String(init?.body ?? "{}")) as { documentId?: string };
       issueBodies.push(body);
       const reply = next((server.issue ?? [201]) as Reply[]) as Reply | "network-saved";
       if (reply === "network") throw new TypeError("rede caiu");
       if (typeof reply === "number" && reply !== 201) return apiError(reply, reply === 409 ? "status_released" : "permission_required");
       let document = (body.documentId ? server.reprint : undefined) ?? (server.issued ?? []).find((item) => item.documentId === body.documentId);
       if (!document) {
-        let transportFields;
-        if (issueMatch[1] === "TRANSPORT_AUTHORIZATION") {
-          try {
-            await registered;
-            const partyId = body.partyId === undefined ? undefined : parseRequiredUuid(body.partyId, "partyId").toLowerCase();
-            transportFields = await transportDocuments.resolveTransportAuthorization(
-              { tenantId: transportParty.tenantId, userId: "user-1", roles: [], permissions: [] }, PID, partyId,
-            );
-          } catch (error) {
-            if (error instanceof PartyError) {
-              transportRejections.push(`${error.statusCode} ${error.reason}`);
-              return apiError(error.statusCode, error.reason);
-            }
-            throw error;
-          }
+        if (issueMatch[1] === "TRANSPORT_AUTHORIZATION" && server.transportRejection) {
+          transportRejections.push(`422 ${server.transportRejection}`);
+          return apiError(422, server.transportRejection);
         }
         issueSeq += 1;
         document = issuedDocument(issueMatch[1] as ImpoundDocumentType, `doc-novo-${issueSeq}`, "NOV1A00", "2026-12-20T15:00:00.000Z");
-        if (transportFields) document = { ...document, payload: { schemaVersion: 1, documentFields: transportFields } };
         server.issued = [...(server.issued ?? []), document];
       }
       if (reply === "network-saved") throw new TypeError("rede caiu");
@@ -936,11 +883,10 @@ test("CA-2812-M02-12D release sem chave de tela registra e imprime pela via lega
   }
 });
 
-test("CA-2812-M02-12D/b · T-12D-01 e T-12D-03 emite com o transportador ativo e reimprime com o DTO real", async () => {
+test("CA-2812-M02-12D/b · T-12D-01 e T-12D-03 emite com a sessão mínima e reimprime com o DTO real", async () => {
   seed(["impound:read", "release:process", "screen:patios:termos:imprimir"]);
   decodeGate = null;
-  const inactive = { ...transportParty, id: SECOND_TRANSPORTER_ID, isActive: false };
-  const server: Server = { document: [200], print: [201], list: [200], transporters: [inactive, transportParty] };
+  const server: Server = { document: [200], print: [201], list: [200] };
   installFetch(server);
   const view = await mount(panelView());
   try {
@@ -960,7 +906,7 @@ test("CA-2812-M02-12D/b · T-12D-01 e T-12D-03 emite com o transportador ativo e
     }]);
 
     await press(byAria(view.container, "Fechar documento"), "Fechar após emitir");
-    server.transporters = [inactive];
+    server.transportRejection = "transporter_not_authorized";
     server.payload = {
       ...FIX.casos.exemplo.payload,
       process: { ...(FIX.casos.exemplo.payload.process as Record<string, unknown>), vehiclePlate: "ATU1A00" },
@@ -990,14 +936,13 @@ test("CA-2812-M02-12D/b · T-12D-01 e T-12D-03 emite com o transportador ativo e
 
 test("T-12D-01 mostra a recusa do serviço e mantém a reimpressão por ID", async () => {
   decodeGate = null;
-  const second = { ...transportParty, id: SECOND_TRANSPORTER_ID };
   const existing = issuedDocument("TRANSPORT_AUTHORIZATION", "doc-guardado", "ANT1G00", "2026-12-10T15:00:00.000Z");
-  for (const [transporters, reason, notice] of [
-    [[], "transporter_not_authorized", /Nenhum transportador autorizado ativo/],
-    [[transportParty, second], "transporter_choice_required", /Há mais de um transportador autorizado ativo/],
+  for (const [reason, notice] of [
+    ["transporter_not_authorized", /Nenhum transportador autorizado ativo/],
+    ["transporter_choice_required", /Há mais de um transportador autorizado ativo/],
   ] as const) {
     seed(["impound:read", "release:process", "screen:patios:termos:imprimir"]);
-    const server: Server = { document: [200], print: [201], list: [200], transporters: [...transporters] };
+    const server: Server = { document: [200], print: [201], list: [200], transportRejection: reason };
     installFetch(server);
     const view = await mount(panelView());
     try {
