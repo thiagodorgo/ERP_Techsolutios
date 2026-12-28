@@ -48,6 +48,7 @@ function syntheticRow(table: LegacyM08Table, columns: readonly string[]): Record
     else if (column === "ve_obs_entrada" || FOTO_NAMES.includes(column)) row[column] = "";
     else if (column === "ve_qnt_foto_reparo") row[column] = "7";
     else if (column === "ve_qnt_foto_docto") row[column] = "3";
+    else if (column.endsWith("_cidade")) row[column] = "Cidade Sintética";
     else row[column] = `sintetico-${column}`;
   }
   return row;

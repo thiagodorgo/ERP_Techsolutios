@@ -19,6 +19,7 @@ function recordingHarness() {
   const partiesByDocument = new Map<string, string>();
   const parties: Array<{ id: string; organizationCode: string }> = [];
   const contacts: Array<Parameters<M08ProjectionTargetTx["ensurePartyContact"]>[0]> = [];
+  const documents: Array<Parameters<M08ProjectionTargetTx["ensurePartyDocument"]>[0]> = [];
   const holds: Array<Parameters<M08ProjectionTargetTx["hold"]>[0]> = [];
   const roles: Array<Parameters<M08ProjectionTargetTx["ensureProcessPartyRole"]>[0]> = [];
   const archives: Array<Parameters<M08ProjectionTargetTx["archive"]>[0]> = [];
@@ -42,7 +43,7 @@ function recordingHarness() {
       if (documentKey !== null) partiesByDocument.set(documentKey, id);
       return { id, created: true };
     },
-    async ensurePartyDocument() { return { id: "document", created: true }; },
+    async ensurePartyDocument(input) { documents.push(input); return { id: "document", created: true }; },
     async ensurePartyContact(input) { contacts.push(input); return { id: `contact-${contacts.length}`, created: true }; },
     async ensurePartyKind() { return { id: "kind", created: true }; },
     async ensureProcessPartyRole(input) { roles.push(input); return { id: `${input.role}:${input.partyId}`, created: true }; },
@@ -54,7 +55,7 @@ function recordingHarness() {
     async resolveAuthorityUnitId() { return null; },
     async runTable(_table, _context, work) { return work(tx); },
   };
-  return { target, maps, parties, contacts, holds, roles, archives, checkpoints };
+  return { target, maps, parties, contacts, documents, holds, roles, archives, checkpoints };
 }
 
 function inventoryRows() {
@@ -207,7 +208,7 @@ test("T-R5 observacao e cidade originais ficam no acervo sem gerar espera", asyn
     ve_proc_cpfcnpj: "52998224725",
     ve_proc_cep: "01001000",
     ve_proc_end_num: "5",
-    ve_proc_cidade: "CIDADE-SENTINELA-0808F3",
+    ve_proc_cidade: "Cidade-Sentinela",
   };
   const harness = recordingHarness();
   const result = await applyLegacyM08People({
@@ -260,6 +261,7 @@ test("T-46 J1-G2 M08 confere cidade por coluna, preserva a ficha e continua a ca
     { name: "vazio", value: "", expected: null, review: false },
     { name: "só números", value: 123456, expected: null, review: true },
     { name: "só símbolos", value: "!@#", expected: null, review: true },
+    { name: "dígito no meio", value: "Cam1pinas", expected: null, review: true },
     { name: "normal", value: "Campinas", expected: "Campinas", review: false },
     { name: "com acento e hífen", value: "São João-del-Rei", expected: "São João-del-Rei", review: false },
   ] as const;
@@ -289,6 +291,120 @@ test("T-46 J1-G2 M08 confere cidade por coluna, preserva a ficha e continua a ca
           ? transformLegacyRow({ sourceSystem, table, keyColumns: ["au_id"], columns: authorityArchiveColumns }, source).record
           : harness.archives[0]!;
         assert.equal(archive.payload[column], value);
+      });
+    }
+  }
+});
+
+test("T-46 J1-G4 valida a cidade inteira com e sem nome", async (t) => {
+  const inventory = inventoryRows();
+  const sourceSystem = "patio_legacy";
+  const base = buildLegM0808Fixture({ organizations: ["EMP1"] }).rows.veiculos![0]!;
+  const cases = [
+    { label: "vazia", city: "", review: false },
+    { label: "uma letra", city: "A", review: true },
+    { label: "duas letras", city: "Se", review: false },
+    { label: "40 letras", city: "A".repeat(40), review: false },
+    { label: "41 letras", city: "A".repeat(41), review: true },
+    { label: "dígito no início", city: "1Campinas", review: true },
+    { label: "dígito no meio", city: "Cam1pinas", review: true },
+    { label: "dígito no fim", city: "Campinas 1", review: true },
+    { label: "só dígitos", city: "123456", review: true },
+    { label: "símbolo", city: "Cam@pinas", review: true },
+    { label: "controle", city: "Campinas\n", review: true },
+    { label: "acento e hífen", city: "São João-del-Rei", review: false },
+    { label: "apóstrofo e ponto", city: "S. João d'Água", review: false },
+  ];
+  const fields = [
+    { table: "veiculos", prefix: "ve_proc", role: "ATTORNEY" },
+    { table: "veiculos", prefix: "ve_condutor", role: "DRIVER" },
+    { table: "veiculos_documentos", prefix: "vd_proc", role: "ATTORNEY" },
+    { table: "veiculos_documentos", prefix: "vd_prop", role: "AUCTION_WINNER" },
+    { table: "veiculos_documentos", prefix: "vd_lib", role: "RECIPIENT" },
+  ] as const;
+  for (const { table, prefix, role } of fields) {
+    const column = `${prefix}_cidade`;
+    const documentColumn = prefix === "ve_condutor" ? "ve_condutor_cpf" : `${prefix}_cpfcnpj`;
+    const template = table === "veiculos" ? { ...base, ve_tem_procurador: prefix === "ve_proc" ? "S" : "N" } : {
+      ...Object.fromEntries(csvColumns(table).map((key) => [key, ""])),
+      vd_id: "1", vd_empresa: "EMP1", vd_id_veiculo: "1", vd_tem_procurador: prefix === "vd_proc" ? "S" : "N",
+      vd_tipo_documento: prefix === "vd_prop" ? "Liberação de Veículo Leiloado" : "",
+    };
+    for (const hasName of [true, false]) {
+      for (const { label, city, review } of cases) {
+        await t.test(`${column} · ${label} · ${hasName ? "com nome" : "sem nome"}`, async () => {
+          const row: Record<string, unknown> = {
+            ...template, [`${prefix}_nome`]: hasName ? "Procurador Sintético" : "",
+            [documentColumn]: hasName ? "52998224725" : "", [`${prefix}_end`]: "Rua Sintética",
+            [column]: city,
+          };
+          const harness = recordingHarness();
+          const result = await applyLegacyM08People({
+            sourceSystem, importBatchId: "batch-j1-g4", inventory, sourceOrganizationMap: { EMP1: "branch-1" },
+            rows: { [table]: [row] }, target: harness.target,
+          });
+          const sourceKey = String(row[LEGACY_M08_KEY_COLUMNS[table]]);
+          const issueRef = legacyIssueKeyRef(sourceSystem, table, sourceKey);
+          assert.deepEqual(harness.holds.filter(({ issueCode }) => issueCode === "MEDICAO_MISTURADA"), review ? [{
+            sourceTable: table, sourceKeyRef: issueRef, issueCode: "MEDICAO_MISTURADA",
+            severity: "review", reason: `cidade_suspeita_no_legado (${column})`,
+          }] : []);
+          const address = harness.contacts.find((contact) => contact.street === "Rua Sintética");
+          assert.equal(address?.city, hasName && !review && city ? city : undefined);
+          assert.equal(harness.roles.some((link) => link.role === role), hasName);
+          assert.equal(harness.archives[0]?.payload[column], city);
+          assert.deepEqual(result.reconciliation, { rowsRead: 1, accounted: 1, closed: true });
+          assert.equal(harness.checkpoints.length, 1);
+        });
+      }
+    }
+  }
+});
+
+test("T-46 J1-G5 valida antes de deduplicar nas seis ordens de três fichas", async (t) => {
+  const inventory = inventoryRows();
+  const sourceSystem = "patio_legacy";
+  const table = "veiculos";
+  const base = buildLegM0808Fixture({ organizations: ["EMP1"] }).rows.veiculos![0]!;
+  const orders = [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]];
+  const cases = [
+    { column: "ve_proc_cidade", valid: "Campinas", invalid: "123456", issue: "MEDICAO_MISTURADA", kind: "ADDRESS", field: "city" },
+    { column: "ve_proc_fone", valid: "1133334444", invalid: "11x33334444", issue: "FONE_COM_TEXTO", kind: "PHONE", field: "phone" },
+    { column: "ve_prop_email", valid: "sintetico@example.test", invalid: "sintetico@example", issue: "EMAIL_INVALIDO", kind: "EMAIL", field: "email" },
+    { column: "ve_proc_cpfcnpj", valid: "52998224725", invalid: "52998224726", issue: "DOCUMENTO_INVALIDO", kind: null, field: null },
+  ] as const;
+
+  for (const { column, valid, invalid, issue, kind, field } of cases) {
+    const rows = [valid, invalid, ""].map((value, index) => ({
+      ...base, ve_id: String(index + 1), ve_tem_procurador: "S", ve_obs_entrada: "",
+      ve_data_entrada: ["2024-01-01", "2024-02-01", "2024-03-01"][index]!,
+      ve_prop_cpfcnpj: "11144477735", ve_proc_cpfcnpj: "52998224725", ve_proc_nome: "Procurador Sintético",
+      ve_proc_end: "Rua Sintética", ve_proc_end_num: "20", ve_proc_cep: "13000000",
+      ve_proc_fone: "", ve_prop_email: "", [column]: value,
+    }));
+    for (const order of orders) {
+      await t.test(`${column} · ${order.map((index) => index + 1).join("-")}`, async () => {
+        const harness = recordingHarness();
+        const result = await applyLegacyM08People({
+          sourceSystem, importBatchId: "batch-j1-g5", inventory, sourceOrganizationMap: { EMP1: "branch-1" },
+          rows: { veiculos: order.map((index) => rows[index]!) }, target: harness.target,
+        });
+        const expectedRole = kind === "EMAIL" ? "OWNER" : "ATTORNEY";
+        const partyIds = [...new Set(harness.roles.filter(({ role }) => role === expectedRole).map(({ partyId }) => partyId))];
+        // Fichas sem documento válido mantêm pessoas provisórias distintas.
+        assert.equal(partyIds.length, kind === null ? 3 : 1);
+        const documents = harness.documents.filter(({ partyId }) => partyIds.includes(partyId));
+        assert.deepEqual(documents.map(({ value }) => value), [kind === "EMAIL" ? "11144477735" : "52998224725"]);
+        if (field !== null) {
+          const contacts = harness.contacts.filter(({ kind: contactKind, partyId }) => contactKind === kind && partyIds.includes(partyId));
+          assert.deepEqual(contacts.map((contact) => contact[field]), [valid]);
+        }
+        const rejected = harness.holds.filter(({ issueCode, reason }) => issueCode === issue && reason.endsWith(`(${column})`));
+        assert.deepEqual(rejected.map(({ sourceKeyRef }) => sourceKeyRef).sort(), (kind === null ? ["2", "3"] : ["2"])
+          .map((key) => legacyIssueKeyRef(sourceSystem, table, key)).sort());
+        assert.deepEqual(harness.archives.map(({ payload }) => payload[column]).sort(), [valid, invalid, ""].sort());
+        assert.deepEqual(result.reconciliation, { rowsRead: 3, accounted: 3, closed: true });
+        assert.equal(harness.checkpoints.length, 1);
       });
     }
   }

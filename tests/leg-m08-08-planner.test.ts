@@ -242,13 +242,16 @@ test("T-P13 observacao de entrada nao gera espera nem contamina a cidade do proc
   const attorney = mixed.parties.find((party) => party.roles.some((role) => role.role === "ATTORNEY"));
   assert.ok(attorney);
   assert.equal(attorney.document.documentKey, CPF_VALID_2);
-  const procAddress = attorney.contacts.find((c) => c.kind === "ADDRESS" && c.normalizedKey === addressKey("01001000", "5"));
+  assert.equal(attorney.contacts.find((c) => c.kind === "ADDRESS"), undefined);
+  const procAddress = attorney.snapshots[0]?.contacts.find((c) => c.kind === "ADDRESS");
   assert.ok(procAddress);
-  assert.equal(procAddress!.city, null);
+  assert.equal(procAddress.city, undefined);
+  assert.equal(procAddress.postalCode, "01001000");
+  assert.equal(procAddress.number, "5");
   const clean = planLegacyEntryParties([
     entryRow({
       ve_tem_procurador: "S", ve_proc_nome: "Procurador", ve_proc_cpfcnpj: CPF_VALID_2,
-      ve_proc_cidade: "Cidade Boa", ve_proc_cep: "01001000", ve_proc_end_num: "5", ve_obs_entrada: "",
+      ve_proc_cidade: "Cidade Boa", ve_proc_end: "Rua Sintética", ve_proc_cep: "01001000", ve_proc_end_num: "5", ve_obs_entrada: "",
     }),
   ]);
   assert.ok(!clean.holds.some((h) => h.code === "MEDICAO_MISTURADA"));
