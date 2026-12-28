@@ -167,5 +167,7 @@ test("T-imp-04 mecanismo: Imprimir chama window.print uma vez, Fechar só fecha,
 
   const estilo = text(elements(view.container, (el) => el.localName === "style")[0]);
   for (const regra of FIX.css.regras) assert.ok(estilo.includes(regra), `regra de impressão preservada: ${regra}`);
+  const janela = folha(view.container).parentNode as MiniDomElement;
+  assert.ok(hasClass(janela, "comprovante-leilao-overlay"), "a janela solta no papel: sem isto, só a primeira folha imprime");
   await view.unmount();
 });
