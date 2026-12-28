@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buildNfseHistory } from "../src/modules/fiscal/nfse-read-history.js";
+import { buildNfseHistory } from "../src/modules/fiscal/nfse-read.service.js";
 
 const date = (value: string) => new Date(value);
 const line = { kind: "DAILY" as const, amountCents: 100n, isCte: false, settled: true };
@@ -44,4 +44,17 @@ test("T-30 · o ponto de hoje não antecipa evento posterior à consulta", () =>
   }]);
   assert.equal(result[6].processing, 1);
   assert.equal(result[6].confirmedThisMonth, 0);
+});
+
+
+test("T-30 · despacho sem evento usa issuedAt e não inventa estado anterior", () => {
+  const points = buildNfseHistory(date("2026-12-28T12:00:00Z"), [{
+    id: "p", releasedAt: date("2026-12-20T00:00:00Z"), lines: [{ ...line, documents: [{
+      id: "n", currentStatus: "CONFIRMED", createdAt: date("2026-12-23T12:00:00Z"), issuedAt: date("2026-12-25T12:00:00Z"),
+      events: [{ id: "a", fromStatus: "PROCESSING", toStatus: "CONFIRMED", occurredAt: date("2026-12-27T12:00:00Z"), action: "refresh" }],
+    }] }],
+  }]);
+  assert.equal(points[1].processing, null);
+  assert.equal(points[3].processing, 1);
+  assert.equal(points[5].confirmedThisMonth, 1);
 });

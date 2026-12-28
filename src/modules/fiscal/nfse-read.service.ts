@@ -44,3 +44,5 @@ export function buildNfseReadTotals(
     counts,
   };
 }
+
+export { buildNfseHistory } from "./nfse-read-history.js";
