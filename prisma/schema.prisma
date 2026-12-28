@@ -9028,6 +9028,8 @@ model LegacyImportBatch {
   dictionary_version              String
   scope                           String
   source_organization_map_version String?
+  target_yard_legacy_id           String?
+  dry_run                         Boolean   @default(false)
   state                           String    @default("planned")
   checkpoint                      Json?
   rows_read                       BigInt    @default(0)
