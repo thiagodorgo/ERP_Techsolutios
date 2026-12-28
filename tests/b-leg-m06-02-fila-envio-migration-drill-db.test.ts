@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { readFile, readdir } from "node:fs/promises";
 import test from "node:test";
 import { Client } from "pg";
 import { splitStatements } from "../scripts/migration-transaction-guard.mjs";
@@ -7,7 +7,10 @@ import { splitStatements } from "../scripts/migration-transaction-guard.mjs";
 const MIGRATION = "20270108033300_auction_lot_outbox_attempts";
 
 test("CA-P10: migração da fila preserva a linha PENDING ao aplicar, desfazer e reaplicar", async () => {
-  const sql = await readFile(new URL(`../prisma/migrations/${MIGRATION}/migration.sql`, import.meta.url), "utf8");
+  const migrationRoot = new URL("../prisma/migrations/", import.meta.url);
+  const migrations = (await readdir(migrationRoot)).filter((name) => /^\d{14}_auction_lot_outbox_attempts$/.test(name));
+  assert.deepEqual(migrations, [MIGRATION]);
+  const sql = await readFile(new URL(`${MIGRATION}/migration.sql`, migrationRoot), "utf8");
   const statements = splitStatements(sql);
   assert.deepEqual(statements.map(({ code }) => code.split(/\s+/, 1)[0]), ["BEGIN", "ALTER", "COMMIT"]);
 
