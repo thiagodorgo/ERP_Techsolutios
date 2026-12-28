@@ -26,7 +26,8 @@ test("T-07A-01 censo M09 expande 61 linhas-fonte para 151 itens únicos", () => 
   assert.equal(inventory.length, 92); uniqueExact(inventory, inventory);
   const markers = data.filter((r) => r[0]!.endsWith(".*")).map((r) => r[0]!);
   uniqueExact(markers, ["atendimento.*", "atendimento_seguradora.*", "autoridades.*", "departamentos.*", "motoristas.*", "reboques.*", "veiculos.*", "veiculos_autorizados.*"]);
-  const expanded = data.flatMap((r) => r[0]!.endsWith(".*") ? [...inventory, ...shared].filter((id) => id.startsWith(r[0]!.slice(0, -1))) : [r[0]!]);
+  const schema = read("docs/migracao-legado/esquema-esperado.csv").slice(1).map((line) => { const [table, column] = line.split(";"); return `${table}.${column}`; }).filter((id) => shared.includes(id));
+  const expanded = data.flatMap((r) => r[0]!.endsWith(".*") ? [...inventory, ...schema].filter((id) => id.startsWith(r[0]!.slice(0, -1))) : [r[0]!]);
   const desired = [...expected.flat(), ...inventory, ...shared];
   assert.equal(expanded.length, 151); uniqueExact(expanded, desired);
   assert.deepEqual(expected.map((x) => x.length), [18, 10, 25]);
