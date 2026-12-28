@@ -47,7 +47,7 @@ test("T-17a-CORPO aceita os limites de reason, client_action_id e approval_refer
 
 test("T-17a-CORPO rejeita textos vazios, acima dos limites ou de tipo incorreto", () => {
   for (const { kind, parse, body } of operations) {
-    for (const reason of ["", "   ", "r".repeat(501), 1]) {
+    for (const reason of [undefined, "", "   ", "r".repeat(501), 1]) {
       assertBodyError(parse, { ...body, reason }, kind + ".reason");
     }
     for (const client_action_id of [undefined, "", "a".repeat(129), 1]) {
