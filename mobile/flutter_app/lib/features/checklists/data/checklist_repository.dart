@@ -322,7 +322,6 @@ class ChecklistRepository extends ChangeNotifier {
       throw const ApiConflictError();
     }
     final tenantId = _session.activeTenant.tenantId;
-    final userId = _session.user.userId;
     await _localStore.saveTemplate(
       MobileChecklistTemplate(
         id: availability.template.id,
