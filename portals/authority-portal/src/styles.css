@@ -223,7 +223,7 @@ body {
 
 .btn-secondary {
   background: var(--card);
-  color: var(--brand);
+  color: var(--ink);
   border-color: var(--brand);
   margin-top: 6px;
 }
@@ -547,7 +547,7 @@ body {
   padding-left: 12px;
   border: var(--borda-width) solid var(--brand);
   border-radius: 999px;
-  color: var(--brand);
+  color: var(--ink);
   background: var(--card);
   font-size: 13px;
   font-weight: 600;
@@ -558,7 +558,7 @@ body {
   min-height: 44px;
   border: none;
   background: transparent;
-  color: var(--brand);
+  color: var(--ink);
   font-size: 15px;
   cursor: pointer;
   border-radius: 999px;

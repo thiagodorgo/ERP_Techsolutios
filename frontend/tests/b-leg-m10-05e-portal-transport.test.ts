@@ -36,6 +36,25 @@ test("T-05E-03 a situação e o texto do prazo seguem o servidor, não o relógi
   await tela.unmount();
 });
 
+test("T-05E-03 os dias do prazo contam da hora do servidor; sem ela, a tela não conta dias", async () => {
+  // Longe do relógio daqui de propósito: contado por ele, o texto seria "vence em" milhares de dias.
+  const itens = [obrigacao("ap1", "OPEN", "2091-05-13T12:00:00.000Z"), obrigacao("ap2", "OVERDUE", "2091-05-08T12:00:00.000Z")];
+  let headers: Record<string, string> = { date: "Thu, 10 May 2091 15:00:00 GMT" };
+  servidor((call) => (call.path.includes("presentations") ? { body: { items: call.query.get("page_size") === "1" ? [] : itens, total: 2 }, headers } : null));
+  const alvo = { page: ApresentacoesPage, route: "/patios/apresentacoes", permissions: ["presentation:read"] };
+  const tela = await montar(alvo);
+  celula(tela, "ap1", /13\/05\/2091 · vence em 3 dias/);
+  celula(tela, "ap2", /08\/05\/2091 · vencida há 2 dias/);
+  await tela.press(tela.row("ap1"), "linha");
+  assert.match(text(tela.details()[0]!), /13\/05\/2091 · vence em 3 dias/);
+  await tela.unmount();
+  headers = {};
+  const semHora = await montar(alvo);
+  celula(semHora, "ap1", /13\/05\/2091 · no prazo/);
+  celula(semHora, "ap2", /08\/05\/2091 · vencida(?! há)/);
+  await semHora.unmount();
+});
+
 const reboque = (id: string, plate: string, authorizationStatus: string, authorizedUntil: string | null) => ({ id, plate, kind: "RAMPA", supplierId: "forn-1", yardId: "yard-1", isActive: true, branchId: null, createdAt: "2026-09-03T12:00:00.000Z", authorizedUntil, authorizationStatus });
 const REBOQUES = [
   reboque("r1", "VIG1A11", "VALID", "2031-05-20T23:59:59.999-03:00"), reboque("r2", "VEN2B22", "EXPIRED", "2026-02-10T23:59:59.999-03:00"), reboque("r3", "SEM3C33", "NONE", null),

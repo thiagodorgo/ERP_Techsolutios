@@ -39,7 +39,8 @@ export const settle = async (rounds = 10) => {
 };
 
 export type Call = { readonly method: string; readonly url: string; readonly path: string; readonly query: URLSearchParams; readonly body: unknown; readonly organization: string | null };
-export type Reply = { readonly status?: number; readonly body: unknown } | Promise<{ readonly status?: number; readonly body: unknown }> | null;
+type Answer = { readonly status?: number; readonly body: unknown; readonly headers?: Record<string, string> };
+export type Reply = Answer | Promise<Answer> | null;
 export const calls: Call[] = [];
 
 export function servidor(reply: (call: Call) => Reply) {
@@ -54,7 +55,7 @@ export function servidor(reply: (call: Call) => Reply) {
     };
     calls.push(call);
     const answer = (await reply(call)) ?? { status: 404, body: { error: { code: "NOT_FOUND", reason: "not_found", message: "não previsto no teste" } } };
-    return new Response(JSON.stringify(answer.body), { status: answer.status ?? 200, headers: { "content-type": "application/json" } });
+    return new Response(JSON.stringify(answer.body), { status: answer.status ?? 200, headers: { "content-type": "application/json", ...answer.headers } });
   }) as typeof fetch;
 }
 export const recusa = (status: number) => ({ status, body: { error: { code: "X", reason: "x", message: "recusa do servidor" } } });
