@@ -20,6 +20,7 @@ import 'auth_token_storage.dart';
 import 'mobile_principal.dart';
 import 'listen_sessions.dart';
 import 'pending_revocations.dart';
+import 'personal_data_completion_client.dart';
 import 'session_http_client.dart';
 import 'session_renewal.dart';
 
@@ -46,6 +47,13 @@ final authRepositoryProvider = Provider<AuthRepository>((ref) {
 final tenantSwitchClientProvider = Provider<Dio Function()>((ref) {
   return () => sessionHttpClient(ref, ref.read(authenticatedApiConfigProvider));
 });
+
+/// O PATCH de complementação aceita o token da própria sessão restrita.
+final personalDataTransportProvider = Provider<Dio Function(ApiConfig)>(
+  (ref) => createExpenseHttpClient,
+);
+
+enum PersonalDataSaveStatus { superseded, partial, completed }
 
 final authStateProvider = AsyncNotifierProvider<AuthNotifier, AuthState>(
   AuthNotifier.new,
@@ -229,6 +237,134 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
       await repo.commitRefreshed(session);
     } catch (error) {
       _reportLocalFailure(error);
+    }
+  }
+
+  Future<PersonalDataSaveStatus> savePersonalData({
+    String? cpf,
+    String? phone,
+    String? name,
+    String? email,
+  }) async {
+    final session = state.asData?.value.session;
+    if (session == null || session.mustChangePassword) {
+      return PersonalDataSaveStatus.superseded;
+    }
+    final requestEpoch = _epoch;
+    // J1-1: o token começa o da sessão; se um 401 renovável chegar, vira o
+    // token renovado pela porta do app inteiro (uma renovação por vez).
+    var requestToken = session.tokens.accessToken;
+    bool isCurrentRequest() =>
+        ref.mounted &&
+        _epoch == requestEpoch &&
+        state.asData?.value.session?.tokens.accessToken == requestToken;
+
+    // O token é capturado antes do envio, mesmo se o transporte agendar o
+    // pedido para depois de uma troca de conta.
+    Future<PersonalDataSaveResult> send() async {
+      final transport = ref.read(personalDataTransportProvider)(
+        ApiConfig(accessToken: requestToken),
+      );
+      try {
+        return await PersonalDataCompletionClient(
+          transport,
+        ).save(cpf: cpf, phone: phone, name: name, email: email);
+      } finally {
+        transport.close();
+      }
+    }
+
+    // J1-1: o PATCH de complementação segue o mesmo caminho de renovação das
+    // outras chamadas autenticadas (AuthRefreshInterceptor): 401 → renova UMA
+    // vez na porta do app inteiro → repete com o token novo; renovação
+    // recusada → a porta já expirou a sessão (volta ao login); renovação sem
+    // resposta ou falha local → o erro sobe e a sessão fica (tenta de novo).
+    // `null` = o resultado não se aplica mais a esta sessão (superseded).
+    Future<PersonalDataSaveResult?> sendWithRenewal() async {
+      try {
+        return await send();
+      } on ApiSessionExpiredError {
+        final outcome = await renewAfterUnauthorized(
+          requestToken,
+          requestEpoch,
+        );
+        switch (outcome) {
+          case SessionRenewed(:final accessToken):
+            requestToken = accessToken;
+            try {
+              return await send();
+            } on ApiSessionExpiredError {
+              // A repetição também levou 401: o servidor não aceita a sessão.
+              await expireSession(requestEpoch);
+              rethrow;
+            }
+          case SessionDead() || SessionSuperseded():
+            return null;
+          case SessionUnreachable() || SessionRenewalFailed():
+            rethrow;
+        }
+      }
+    }
+
+    final PersonalDataSaveResult result;
+    try {
+      final sent = await sendWithRenewal();
+      if (sent == null) return PersonalDataSaveStatus.superseded;
+      result = sent;
+    } catch (_) {
+      if (!isCurrentRequest()) return PersonalDataSaveStatus.superseded;
+      rethrow;
+    }
+
+    final release = await _enterSessionLock();
+    try {
+      if (!isCurrentRequest()) return PersonalDataSaveStatus.superseded;
+
+      final liveSession = state.requireValue.session!;
+      final progress = result.progress;
+      final completed = result is PersonalDataCompleted;
+      final status = PersonalDataStatus(
+        missingFields: progress.missingFields,
+        deadline: progress.deadline,
+        blocked:
+            progress.blocked ||
+            (!completed && liveSession.personalData?.blocked == true),
+      );
+      var next = liveSession.withPersonalData(status);
+      if (result case PersonalDataCompleted(session: final issued)) {
+        next = AuthSession(
+          tokens: AuthTokens(
+            accessToken: issued.accessToken,
+            expiresAt: DateTime.now().toUtc().add(
+              Duration(seconds: issued.expiresIn),
+            ),
+            refreshToken: liveSession.tokens.refreshToken,
+          ),
+          user: AuthUser(
+            sub: liveSession.user.sub,
+            email: liveSession.user.email,
+            tenantId: liveSession.user.tenantId,
+            tenantRole: issued.roles.firstOrNull ?? 'tenant_member',
+            tenantRoles: issued.roles,
+            permissions: issued.permissions,
+            scope: liveSession.user.scope,
+          ),
+          mustChangePassword: issued.mustChangePassword,
+          sessionNonce: liveSession.sessionNonce,
+          personalData: status,
+        );
+      }
+      await _savePersonalDataStatus(ref.read(authRepositoryProvider), next);
+      if (!isCurrentRequest()) return PersonalDataSaveStatus.superseded;
+      if (completed || status.blocked != liveSession.personalData?.blocked) {
+        _bumpEpoch();
+      }
+      state = AsyncData(AuthState.forSession(next));
+      return completed
+          ? PersonalDataSaveStatus.completed
+          : PersonalDataSaveStatus.partial;
+    } finally {
+      release();
     }
   }
 
@@ -527,7 +663,16 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
     // dart format off
     if (requestEpoch != _epoch) return Future.value(const SessionSuperseded()); // pedido de outra sessão nunca usa o token desta
     // dart format on
-    final current = liveAccessToken;
+    // J1-1: sob restrição de dados pessoais o `liveAccessToken` é nulo (ele
+    // exige sessão autenticada), mas a sessão restrita continua com o seu
+    // token. O único chamador que renova sob restrição é o PATCH de
+    // complementação — os pedidos comuns o interceptador recusa antes de
+    // sair —; nos demais estados, o comportamento não muda.
+    final current =
+        liveAccessToken ??
+        (isPersonalDataRestricted
+            ? state.asData?.value.session?.tokens.accessToken
+            : null);
     if (current == null) return Future.value(const SessionSuperseded());
     // dart format off
     if (failedAccessToken != null && current != failedAccessToken) { // outro pedido já renovou
@@ -549,6 +694,11 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
   }
 
   Future<SessionRenewalOutcome> _renew(int epoch) async {
+    // J1-1: se a renovação começou sob restrição de dados pessoais, a sessão
+    // renovada ainda restrita É o desfecho utilizável (o PATCH de
+    // complementação repete com o token novo). Para os outros chamadores o
+    // estado é inatingível: o interceptador recusa pedido de sessão restrita.
+    final restrictedEntry = isPersonalDataRestricted;
     final repo = ref.read(authRepositoryProvider);
     final AuthSession fresh;
     try {
@@ -585,7 +735,9 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
       // dart format on
       final next = AuthState.forSession(fresh);
       state = AsyncData(next);
-      if (!next.isAuthenticated) return const SessionSuperseded();
+      // dart format off
+      if (!next.isAuthenticated && !(restrictedEntry && next.isPersonalDataRestricted)) return const SessionSuperseded(); // J1-1: restrita renovada vale para o PATCH
+      // dart format on
       // dart format off
       unawaited(ref.read(pendingRevocationsProvider).drain()); // renovou: o servidor responde, esvazia a fila
       // dart format on
