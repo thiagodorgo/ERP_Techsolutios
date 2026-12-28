@@ -71,6 +71,10 @@ test("[FI-02-tanque-db] mesma chave com outro tanque recusa sem alterar o estoqu
   const user = await admin.user.create({ data: {
     tenant_id: tenantId, name: "Operação", email: `${slug}@example.invalid`, status: "active",
   } });
+  store.saveUser({
+    id: user.id, tenantId, name: user.name, email: user.email, roles: ["operator"], branchIds: [], teams: [],
+    status: "active", createdAt: user.created_at,
+  });
   const operator = await admin.role.create({ data: {
     tenant_id: tenantId, key: "operator", name: "Operação", scope: "tenant",
   } });
@@ -121,7 +125,7 @@ test("[FI-02-tanque-db] mesma chave com outro tanque recusa sem alterar o estoqu
   t.mock.timers.enable({ apis: ["Date"], now });
 
   const original = {
-    vehicle_id: vehicle.id, fuel_type: "diesel", liters: 100, total_value: 550, odometer: 50000,
+    vehicle_id: vehicle.id, operator_id: user.id, fuel_type: "diesel", liters: 100, total_value: 550, odometer: 50000,
     station: yard.name, station_type: "internal", stock_item_id: tankA, client_action_id: randomUUID(),
   };
   const otherTank = { ...original, stock_item_id: tankB };

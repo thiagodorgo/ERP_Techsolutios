@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/network/api_error.dart';
@@ -204,6 +205,11 @@ class _AuthorityWebLoginScreenState
         TextField(
           key: const Key('entrar-usuario'),
           controller: _username,
+          // O editor web usa textarea: o gerenciador de senhas do Chromium
+          // pode registrar o usuario de um input mesmo com autocomplete off.
+          minLines: 1,
+          maxLines: 2,
+          inputFormatters: [FilteringTextInputFormatter.singleLineFormatter],
           enabled: !_checking,
           autofocus: true,
           autocorrect: false,

@@ -22,6 +22,7 @@ const permissions = [
 type Profile = { id: string; user_id: string };
 let h: SessaoRealHarness;
 let vehicleId: string;
+let workOrderId: string;
 let tenantId: string;
 let a: Profile;
 let b: Profile;
@@ -95,6 +96,9 @@ before(async () => {
   vehicleId = (await h.admin.vehicle.create({
     data: { tenant_id: tenantId, plate: "TST" + randomUUID().slice(0, 4).toUpperCase(), model: "Guincho", base_yard_id: yardA.id },
   })).id;
+  workOrderId = (await h.admin.workOrder.create({
+    data: { tenant_id: tenantId, code: randomUUID(), title: "OS do dano", yard_id: yardA.id, vehicle_id: vehicleId },
+  })).id;
 });
 
 after(async () => {
@@ -113,7 +117,7 @@ async function call(token: string, method: string, path: string, body?: unknown)
 test("T-N9-db decisão por alcance do responsável persiste um único débito", async () => {
   const create = async (responsible: Profile) => {
     const result = await call(wide, "POST", "damages", {
-      vehicle_id: vehicleId, responsible_operator_profile_id: responsible.id,
+      vehicle_id: vehicleId, responsible_operator_profile_id: responsible.id, work_order_id: workOrderId,
       data: "2026-06-01T10:00:00.000Z", gravidade: "moderada", descricao: "Dano lateral",
       custo_real: 300, responsible_amount: 120, responsible_installment_total: 1,
       responsible_first_due_date: "2027-06-01",
@@ -192,6 +196,7 @@ for (const route of ["fines", "damages"]) {
         numero_auto: randomUUID().slice(0, 8), valor: 150, orgao: "DETRAN",
         data_infracao: "2026-06-01T10:00:00.000Z",
       } : {
+        work_order_id: workOrderId,
         data: "2026-06-01T10:00:00.000Z", gravidade: "moderada", descricao: "Dano lateral",
         custo_real: 300, responsible_amount: 120, responsible_installment_total: 1,
         responsible_first_due_date: "2027-06-01",

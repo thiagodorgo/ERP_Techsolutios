@@ -157,6 +157,13 @@ export const LEITORES_VIVOS: readonly Leitor[] = [
     pendencia: null,
   },
   {
+    arquivo: "src/modules/legacy-archive/legacy-archive-promotion.repository.ts",
+    regra: "R2",
+    texto: "const profile = await tx.jurisdictionProfile.findFirst({",
+    motivo: "F6: a inclusão do legado abre nova recepção e forma o retrato com o perfil escolhido para o destino, filtrado por tenant_id e id",
+    pendencia: null,
+  },
+  {
     arquivo: "src/modules/legacy-import/importers/m01-projection.import.ts",
     regra: "R2",
     texto: "const profile = await tx.jurisdictionProfile.findFirst({",

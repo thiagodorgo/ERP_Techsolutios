@@ -315,6 +315,24 @@ test("T-12 — os cabeçalhos saem do servidor de verdade", { timeout: 90_000 },
     assert.ok(bounds && bounds.width >= 44 && bounds.height >= 44, "alvo de toque de Entrar em 390×812");
     await workerReady(page, webRoot);
     await capture(page, "390-entrar");
+    // A casca também protege editores criados depois do carregamento.
+    const autocomplete = await page.evaluate(async () => {
+      const form = document.createElement("form");
+      const editor = document.createElement("input");
+      editor.autocomplete = "on";
+      form.append(editor);
+      document.body.append(form);
+      await Promise.resolve();
+      const initial = [form.autocomplete, editor.autocomplete];
+      editor.autocomplete = "on";
+      await Promise.resolve();
+      const updated = editor.autocomplete;
+      form.remove();
+      return [...initial, updated];
+    });
+    assert.deepEqual(autocomplete, ["off", "off", "off"], "autocomplete de editor novo ou reconfigurado");
+    await expect(page.getByLabel(/^Usuário/).and(page.locator("textarea"))).toHaveAttribute("autocomplete", "off");
+    await expect(page.getByLabel(/^Senha/).and(page.locator('input[type="password"]'))).toHaveAttribute("autocomplete", "off");
     const transfer = await page.evaluate(() =>
       [...performance.getEntriesByType("navigation"), ...performance.getEntriesByType("resource")]
         .reduce((bytes, entry) => bytes + entry.transferSize, 0));
@@ -331,16 +349,18 @@ test("T-12 — os cabeçalhos saem do servidor de verdade", { timeout: 90_000 },
 
 async function checkStorage(context, page) {
   assert.deepEqual(await context.cookies(), []);
-  const storage = await page.evaluate(async () => {
+  const markers = ["FP9-LISTA-EM-MEMORIA", draft, "token-fp9-opaco", username, password, plate];
+  const storage = await page.evaluate(async (markers) => {
     const contents = [];
     for (const cacheName of await caches.keys()) {
       if (cacheName === "fp9-cache-alheio") continue;
       const cache = await caches.open(cacheName);
       for (const request of await cache.keys()) {
         const response = await cache.match(request);
+        const body = await response.text();
         contents.push({
           url: request.url,
-          hasData: /FP9-LISTA-EM-MEMORIA|FP9-RASCUNHO-EM-MEMORIA|token-fp9-opaco/.test(await response.text()),
+          hasData: markers.some((marker) => body.includes(marker)),
         });
       }
     }
@@ -350,7 +370,7 @@ async function checkStorage(context, page) {
       databases: (await indexedDB.databases()).map(({ name }) => name),
       contents,
     };
-  });
+  }, markers);
   assert.deepEqual(storage.local, []);
   assert.deepEqual(storage.session, []);
   assert.deepEqual(storage.databases, []);
@@ -364,12 +384,17 @@ async function checkStorage(context, page) {
 
 async function findProfileMarkers(profile) {
   const matches = [];
-  const markers = [listMarker, draft, token].flatMap((value) =>
-    [Buffer.from(value), Buffer.from(value, "utf16le")]);
+  const markers = Object.entries({
+    lista: listMarker, rascunho: draft, token, placa: plate, usuario: username, senha: password,
+  }).map(([name, value]) => [name, [Buffer.from(value), Buffer.from(value, "utf16le")]]);
   for (const entry of await readdir(profile, { recursive: true, withFileTypes: true })) {
     if (!entry.isFile()) continue;
     const content = await readFile(join(entry.parentPath ?? entry.path, entry.name));
-    if (markers.some((marker) => content.includes(marker))) matches.push(entry.name);
+    for (const [name, encodings] of markers) {
+      if (encodings.some((marker) => content.includes(marker))) {
+        matches.push({ file: entry.name, mark: name });
+      }
+    }
   }
   return matches;
 }
@@ -539,6 +564,7 @@ test("T-13 — fechar a aba não deixa nada e sem internet só abre a casca", { 
     } finally {
       await fresh.close();
     }
+
   } finally {
     await reopened.close();
   }

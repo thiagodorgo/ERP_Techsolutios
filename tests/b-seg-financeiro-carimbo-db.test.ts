@@ -8,6 +8,7 @@ import { randomUUID } from "node:crypto";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import test, { after, before } from "node:test";
+import { Client } from "pg";
 
 import { createPrismaClient } from "../src/database/pg-connection.js";
 import { closeServer, createEphemeralRole, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
@@ -314,6 +315,37 @@ if (!connectionString) {
     assert.equal(alienFamily.yardId, yardId, "o pátio provado sobrevive à conta que não serve");
     assert.equal(alienFamily.unlinkedAccountId, alienAccount);
     assert.equal(alienFamily.reason, "account_not_linked");
+  });
+
+  test("T-12 carimbo: PostgreSQL exige autor para a chave e conserva os lotes antigos sem chave", async () => {
+    const org = await organization();
+    const actor = await org.user("org", undefined, []);
+    const otherActor = await org.user("org", undefined, []);
+    const db = new Client({ connectionString });
+    const actionId = randomUUID();
+    const insert = (author: string | null, action: string | null) => db.query(
+      `INSERT INTO financial_yard_stamp_batches (tenant_id, mode, created_by, client_action_id, draft_receipt)
+       VALUES ($1, 'certain', $2, $3, $4::jsonb) RETURNING id`,
+      [org.tenantId, author, action, action === null ? null : { fingerprint: "a".repeat(64), families: [] }],
+    );
+    await db.connect();
+    try {
+      await db.query("BEGIN");
+      assert.equal((await insert(null, null)).rowCount, 1);
+      assert.equal((await insert(null, null)).rowCount, 1);
+      assert.equal((await insert(actor.userId, actionId)).rowCount, 1);
+      assert.equal((await insert(otherActor.userId, actionId)).rowCount, 1);
+      await db.query("SAVEPOINT before_duplicate");
+      await assert.rejects(insert(actor.userId, actionId), { code: "23505" });
+      await db.query("ROLLBACK TO SAVEPOINT before_duplicate");
+      await assert.rejects(insert(null, actionId), { code: "23514" });
+    } finally {
+      try {
+        await db.query("ROLLBACK");
+      } finally {
+        await db.end();
+      }
+    }
   });
 
   test("T-CB-02 simular e conferir não muda nenhum registro", async () => {
@@ -669,7 +701,7 @@ if (!connectionString) {
     const where = { tenant_id: org.tenantId };
     const auditWhere = { ...where, action: "financial_yard_stamp.draft_created" };
     const request = {
-      mode: "manual", manual_reason: "Conferência do pátio",
+      mode: "manual",
       client_action_id: randomUUID(),
       records: [{ type: "title", record_id: titleId, yard_id: null }],
     };

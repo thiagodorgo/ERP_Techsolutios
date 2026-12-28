@@ -123,7 +123,7 @@ if (!connectionString) {
         { column_name: "manual_reason", is_nullable: "YES", data_type: "text" },
       ]);
       assert.deepEqual(await readIndex(), [{
-        indexdef: "CREATE UNIQUE INDEX financial_yard_stamp_batches_draft_action_key ON public.financial_yard_stamp_batches USING btree (tenant_id, created_by, client_action_id)",
+        indexdef: "CREATE UNIQUE INDEX financial_yard_stamp_batches_draft_action_key ON public.financial_yard_stamp_batches USING btree (tenant_id, created_by, client_action_id) WHERE ((client_action_id IS NOT NULL) AND (created_by IS NOT NULL))",
       }]);
     };
     await assertUp();

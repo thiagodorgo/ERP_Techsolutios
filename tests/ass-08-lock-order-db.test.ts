@@ -109,9 +109,12 @@ const FROZEN: Readonly<Record<string, string>> = {
   "src/modules/subscription-billing/economic-groups/economic-groups.prisma.ts#PrismaEconomicGroupsRepository.createGroupWithManager#.$transaction": "sem-tabela-do-mapa",
   "src/modules/subscription-billing/economic-groups/economic-groups.prisma.ts#PrismaEconomicGroupsRepository.applyMembershipChanges#.$transaction": "sem-tabela-do-mapa",
   "src/modules/subscription-billing/fx-rates/fx-rates.prisma.ts#PrismaFxRatesRepository.appendVersion#.$transaction": "sem-tabela-do-mapa",
-  // B-LEG-M05-11 F2: a fila global de reconciliação não cita tabela do mapa de demonstrativos/outbox.
-  "src/modules/subscription-billing/providers/provider-reconciliation.prisma.ts#PrismaProviderReconciliationRepository.openOrUpdate#.$transaction": "sem-tabela-do-mapa",
-  "src/modules/subscription-billing/providers/provider-reconciliation.prisma.ts#PrismaProviderReconciliationRepository.close#.$transaction": "sem-tabela-do-mapa",
+  // B-LEG-M05-11 F3: as aberturas por organização tocam a fila de reconciliação e suas decisões, fora do mapa.
+  "src/modules/subscription-billing/providers/provider-reconciliation.prisma.ts#PrismaProviderReconciliationRepository.list#withTenantRls": "sem-tabela-do-mapa",
+  "src/modules/subscription-billing/providers/provider-reconciliation.prisma.ts#PrismaProviderReconciliationRepository.list#forEachTenantRls": "sem-tabela-do-mapa",
+  "src/modules/subscription-billing/providers/provider-reconciliation.prisma.ts#PrismaProviderReconciliationRepository.get#forEachTenantRls": "sem-tabela-do-mapa",
+  "src/modules/subscription-billing/providers/provider-reconciliation.prisma.ts#PrismaProviderReconciliationRepository.openOrUpdate#withTenantRls": "sem-tabela-do-mapa",
+  "src/modules/subscription-billing/providers/provider-reconciliation.prisma.ts#PrismaProviderReconciliationRepository.close#withTenantRls": "sem-tabela-do-mapa",
   "src/modules/subscription-billing/invoice-sequence.service.ts#nextDpsNumber#.$transaction": "sem-tabela-do-mapa",
   "src/modules/subscription-billing/vault/vault.prisma-runtime.ts#PrismaProviderConfigRepository.enableLocked#.$transaction": "cenario:providerConfig.enableLocked",
   "src/modules/subscription-billing/invoices/invoices.prisma.ts#PrismaStatementInvoiceRepository.beginIssue#withTenantRls": "cenario:invoices.beginIssue",

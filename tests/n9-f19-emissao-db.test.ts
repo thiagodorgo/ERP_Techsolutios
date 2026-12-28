@@ -289,6 +289,11 @@ test("T-2 PostgreSQL: portas autorizadas, recusa atômica, replay v2, recuperaç
     await t.test("G2 PostgreSQL consulta a outra nota incerta após resposta negativa", async () => {
       // As duas notas já foram reservadas. A mais antiga é legada e não pode ser reenviada.
       const oldest = (await documents()).find((doc) => doc.client_action_id === legacyAction)!;
+      const dpsId = beforeLegacy.dps_id;
+      assert.ok(dpsId);
+      const accessKey = "1".repeat(50);
+      const number = "123";
+      const xml = "<NFSe>confirmação sintética</NFSe>";
       await withTenantRls(h.admin, tenantId, async (tx) => {
         for (const [id, date] of [[oldest.id, "2025-01-01Z"], [documentId, "2025-01-02Z"]] as const) {
           await tx.fiscalDocument.update({
@@ -306,8 +311,12 @@ test("T-2 PostgreSQL: portas autorizadas, recusa atômica, replay v2, recuperaç
         issuer: {
           lookup: async (key) => {
             lookups.push(key);
-            return key === stableNfseDispatchKey(documentId)
-              ? { found: true, externalId: "localizada" } : { found: false };
+            return { found: false };
+          },
+          lookupNationalDps: async (id) => {
+            lookups.push(id);
+            if (id !== dpsId) return { kind: "not_found", dpsId: id };
+            return { kind: "confirmed", dpsId, accessKey, number, xml };
           },
           issue: async () => { throw new Error("a resolução não deveria emitir"); },
           fetchPdf: async () => { throw new Error("a resolução não deveria buscar PDF"); },
@@ -315,12 +324,19 @@ test("T-2 PostgreSQL: portas autorizadas, recusa atômica, replay v2, recuperaç
         buildRequest: async () => { throw new Error("a resolução não deveria montar emissão"); },
       };
       assert.deepEqual(await resolveStalledNfseDispatch(tenantId, deps), { documentId: oldest.id, outcome: "unknown" });
-      assert.deepEqual(await resolveStalledNfseDispatch(tenantId, deps), { documentId, outcome: "resolved-by-lookup" });
-      assert.deepEqual(lookups, [stableNfseDispatchKey(oldest.id), stableNfseDispatchKey(documentId)]);
+      assert.deepEqual(await resolveStalledNfseDispatch(tenantId, deps), { documentId, outcome: "confirmed" });
+      assert.deepEqual(lookups, [stableNfseDispatchKey(oldest.id), dpsId]);
       assert.equal((await repository.findById(tenantId, oldest.id))?.dispatchState, "UNKNOWN");
       const resolved = await repository.findById(tenantId, documentId);
       assert.equal(resolved?.dispatchState, "DONE");
-      assert.equal(resolved?.externalId, "localizada");
+      assert.equal(resolved?.status, "CONFIRMED");
+      assert.equal(resolved?.accessKey, accessKey);
+      assert.equal(resolved?.number, number);
+      const stored = await withTenantRls(h.admin, tenantId, (tx) => tx.fiscalDocument.findUniqueOrThrow({
+        where: { id: documentId },
+        select: { provider_xml: true },
+      }));
+      assert.equal(Buffer.from(stored.provider_xml ?? []).toString("utf8"), xml);
     });
   } finally {
     await desmontarSessaoReal(h);

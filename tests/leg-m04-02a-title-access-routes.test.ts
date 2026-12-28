@@ -87,7 +87,7 @@ test("T-A2 (HTTP): a mesma matriz nas rotas reais, papel a papel", async () => {
       const post = await requestJson(baseUrl, "/api/v1/financial-titles", {
         method: "POST",
         headers,
-        body: titleBody("payable"),
+        body: await titleBody(tenantA, "payable"),
       });
       assert.equal(post.status, expected.create ? 201 : 403, `POST como ${expected.role}`);
 
@@ -141,7 +141,7 @@ test("T-A4: só com as chaves de um lado, o outro lado devolve 403 direction_for
       const post = await requestJson(baseUrl, "/api/v1/financial-titles", {
         method: "POST",
         headers,
-        body: titleBody(side.blocked),
+        body: await titleBody(tenantA, side.blocked),
       });
       assert.equal(post.status, 403, `POST ${side.blocked}`);
       assert.equal(post.body.error.code, "FINANCIAL_TITLE_FORBIDDEN");
@@ -174,7 +174,7 @@ test("T-A4: só com as chaves de um lado, o outro lado devolve 403 direction_for
       const ownPost = await requestJson(baseUrl, "/api/v1/financial-titles", {
         method: "POST",
         headers,
-        body: { account_id: await seedMemoryTitleAccount(tenantA.id), ...titleBody(side.allowed) },
+        body: await titleBody(tenantA, side.allowed),
       });
       assert.equal(ownPost.status, 201, `POST ${side.allowed}`);
       assert.equal((await requestJson(baseUrl, `/api/v1/financial-titles/${allowedId}`, { headers })).status, 200);
@@ -312,8 +312,9 @@ async function withTitleApi(callback: (context: TitleApiContext) => Promise<void
   }
 }
 
-function titleBody(direction: "receivable" | "payable") {
+async function titleBody(tenant: Tenant, direction: "receivable" | "payable") {
   return {
+    account_id: await seedMemoryTitleAccount(tenant.id),
     direction,
     party_type: direction === "receivable" ? "customer" : "supplier",
     party_name: direction === "receivable" ? "Cliente 02a" : "Fornecedor 02a",
@@ -327,7 +328,7 @@ async function createTitle(baseUrl: string, tenant: Tenant, direction: "receivab
   const created = await requestJson(baseUrl, "/api/v1/financial-titles", {
     method: "POST",
     headers: roleHeaders(tenant, "finance"),
-    body: { account_id: await seedMemoryTitleAccount(tenant.id), ...titleBody(direction) },
+    body: await titleBody(tenant, direction),
   });
   assert.equal(created.status, 201, `criação do título falhou: ${JSON.stringify(created.body)}`);
   return created.body.data.id as string;

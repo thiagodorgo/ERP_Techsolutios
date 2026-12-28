@@ -15,6 +15,7 @@ if (!connection) {
     const h = await montarSessaoReal(connection);
     try {
       const org = await novaOrganizacao(h, "dano-os");
+      await h.admin.tenant.update({ where: { id: org.tenantId }, data: { modules: ["vehicles"] } });
       const admin = await administradorDe(h, org.tenantId);
       const role = await h.admin.role.findFirstOrThrow({ where: { tenant_id: org.tenantId, key: "tenant_admin" } });
       for (const key of ["damages:create", "damages:read", "screen:fleet.damages"]) {

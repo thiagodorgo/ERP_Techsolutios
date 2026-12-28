@@ -1,8 +1,13 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
-import { InMemoryDamageRepository } from "../src/modules/damages/damage.repository.js";
-import { DamageService } from "../src/modules/damages/damage.service.js";
+
+// Este ensaio é inteiramente em memória mesmo quando o job -db exporta prisma.
+process.env.CORE_SAAS_PERSISTENCE = "memory";
+const [{ InMemoryDamageRepository }, { DamageService }] = await Promise.all([
+  import("../src/modules/damages/damage.repository.js"),
+  import("../src/modules/damages/damage.service.js"),
+]);
 
 const actor = { tenantId: randomUUID(), userId: randomUUID(), roles: ["tenant_admin"], permissions: [] };
 const vehicleId = randomUUID();
@@ -43,7 +48,6 @@ test("dano antigo sem OS permanece consultável e editável", async () => {
 });
 
 test("HTTP: cadastro direto sem OS não grava; OS válida cria", async () => {
-  process.env.CORE_SAAS_PERSISTENCE = "memory";
   const [{ createApp }, { CoreSaasRegistry }, { MemoryCoreSaasAdapter }, { InMemoryCoreSaasStore }, { grantFleetScreensForRouteTests }] = await Promise.all([
     import("../src/app.js"), import("../src/modules/core-saas/services/core-saas.service.js"),
     import("../src/modules/core-saas/services/memory-core-saas.adapter.js"), import("../src/modules/core-saas/store/core-saas.store.js"),
