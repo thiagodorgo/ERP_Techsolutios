@@ -193,14 +193,60 @@ class YardEntryPhotoService {
 
   Future<void>? _running;
 
+  /// As fotos que ESTE processo está gravando agora. Uma linha "guardando" fora
+  /// daqui é de uma captura que o fechamento do app cortou.
+  static final _capturing = <String>{};
+
+  final _changes = StreamController<void>.broadcast();
+
+  /// Avisa que a fila mudou, para as contagens "a enviar" relerem.
+  Stream<void> get changes => _changes.stream;
+
+  void dispose() => unawaited(_changes.close());
+
+  void _changed() {
+    if (!_changes.isClosed) _changes.add(null);
+  }
+
   /// A fila é de quem abriu a sessão, e só enquanto ela for a sessão viva.
   bool get _live => _owner != null && _isCurrentSession();
 
   Future<YardEntryPhotoPlan?> loadPlan(String processId) async =>
       _live ? _store.loadPlan(_owner!, processId) : null;
 
-  Future<List<YardEntryPhotoDraft>> loadDrafts(String processId) async =>
-      _live ? _store.loadForProcess(_owner!, processId) : const [];
+  Future<List<YardEntryPhotoDraft>> loadDrafts(String processId) async {
+    if (!_live) return const [];
+    await _recoverInterrupted();
+    return _store.loadForProcess(_owner!, processId);
+  }
+
+  /// Quantas fotos desta pessoa, nesta organização, faltam sair do aparelho.
+  Future<int> pendingCount(String tenantId) async {
+    if (!_live || _owner!.tenantId != tenantId) return 0;
+    await _recoverInterrupted();
+    return (await _store.loadWithFile(
+      _owner,
+    )).where((draft) => draft.status.awaitsSend).length;
+  }
+
+  /// O app fechou no meio de uma captura: com o arquivo inteiro no aparelho, a
+  /// foto entra na fila; sem ele, a posição pede outra foto.
+  Future<void> _recoverInterrupted() async {
+    for (final draft in await _store.loadWithFile(_owner!)) {
+      if (draft.status != YardEntryPhotoStatus.saving ||
+          _capturing.contains(draft.clientActionId)) {
+        continue;
+      }
+      final bytes = await _blobStore.load(draft.localBlobRef!);
+      await _store.update(
+        draft.copyWith(
+          status: bytes == null
+              ? YardEntryPhotoStatus.fileMissing
+              : YardEntryPhotoStatus.pending,
+        ),
+      );
+    }
+  }
 
   /// Busca as posições pedidas e as que o servidor já tem, e guarda no aparelho.
   Future<void> refreshPlan(String processId) async {
@@ -226,6 +272,9 @@ class YardEntryPhotoService {
 
   /// Guarda a foto no aparelho. Refazer a posição cria outra foto; a anterior
   /// que ainda não subiu continua guardada e também sobe.
+  ///
+  /// A linha da fila vem ANTES do arquivo, já com o nome dele: se o app fechar
+  /// entre as duas gravações, [_recoverInterrupted] acha a foto e o dono dela.
   Future<void> capture({
     required String processId,
     required String position,
@@ -234,32 +283,45 @@ class YardEntryPhotoService {
     final bytes = picked.bytes;
     if (!_live) throw StateError(kSessionChangedMessage);
     if (bytes == null) throw ArgumentError('Foto sem conteúdo.');
-    final blobRef = await _blobStore.save(bytes, contentType: picked.mimeType);
-    await _store.add(
-      YardEntryPhotoDraft(
-        owner: _owner!,
-        processId: processId,
-        clientActionId: _uuid.v4(),
-        position: position,
-        fileName: picked.fileName,
-        mimeType: picked.mimeType,
-        sizeBytes: picked.sizeBytes,
-        sha256: picked.sha256 ?? '',
-        capturedAt: _clock().toUtc(),
-        localBlobRef: blobRef,
-      ),
+    final draft = YardEntryPhotoDraft(
+      owner: _owner!,
+      processId: processId,
+      clientActionId: _uuid.v4(),
+      position: position,
+      fileName: picked.fileName,
+      mimeType: picked.mimeType,
+      sizeBytes: picked.sizeBytes,
+      sha256: picked.sha256 ?? '',
+      capturedAt: _clock().toUtc(),
+      localBlobRef: newEvidenceBlobRef(_uuid),
+      status: YardEntryPhotoStatus.saving,
     );
+    _capturing.add(draft.clientActionId);
+    try {
+      await _store.add(draft);
+      await _blobStore.save(
+        bytes,
+        contentType: picked.mimeType,
+        ref: draft.localBlobRef,
+      );
+      await _store.update(draft.copyWith(status: YardEntryPhotoStatus.pending));
+    } finally {
+      _capturing.remove(draft.clientActionId);
+      _changed();
+    }
   }
 
   /// "Tentar de novo": a mesma foto, com a mesma chave.
   Future<void> retry(YardEntryPhotoDraft draft) async {
     if (!_live || draft.owner != _owner || !draft.status.canRetryByHand) return;
     await _store.update(draft.copyWith(status: YardEntryPhotoStatus.pending));
+    _changed();
   }
 
   /// Há foto que justifica uma passada automática?
   Future<bool> hasPendingUpload(String tenantId) async {
     if (!_live || _owner!.tenantId != tenantId) return false;
+    await _recoverInterrupted();
     return (await _store.loadWithFile(_owner)).any(
       (draft) =>
           draft.status == YardEntryPhotoStatus.stored ||
@@ -281,12 +343,14 @@ class YardEntryPhotoService {
     } finally {
       _running = null;
       done.complete();
+      _changed();
     }
   }
 
   Future<void> _uploadAll() async {
     // Por processo: nulo = a vistoria existe; senão, a situação das fotos dele.
     final inspections = <String, YardEntryPhotoStatus?>{};
+    await _recoverInterrupted();
     for (final draft in await _store.loadWithFile(_owner!)) {
       if (!_live) return;
       final blobRef = draft.localBlobRef;
@@ -412,7 +476,7 @@ final yardEntryPhotoServiceProvider = Provider<YardEntryPhotoService>((ref) {
       (async) => async.asData?.value.session?.user.tenantId.trim(),
     ),
   );
-  return YardEntryPhotoService(
+  final service = YardEntryPhotoService(
     store: ref.watch(yardEntryPhotoStoreProvider),
     blobStore: ref.watch(evidenceBlobStoreProvider),
     api: ref.watch(yardEntryPhotoApiProvider),
@@ -427,4 +491,6 @@ final yardEntryPhotoServiceProvider = Provider<YardEntryPhotoService>((ref) {
     isCurrentSession: () =>
         ref.mounted && ref.read(sessionKeyProvider) == sessionKey,
   );
+  ref.onDispose(service.dispose);
+  return service;
 });

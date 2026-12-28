@@ -887,9 +887,7 @@ class ChecklistRepository extends ChangeNotifier {
       for (final draft
           in await _entryPhotoStore?.loadWithFile(_entryPhotoOwner) ??
               const <YardEntryPhotoDraft>[])
-        if (draft.status.retriesAlone ||
-            draft.status == YardEntryPhotoStatus.forbidden)
-          draft.processId,
+        if (draft.status.awaitsSend) draft.processId,
     };
     final items = <YardProcessItem>[];
     for (final item in page.items) {

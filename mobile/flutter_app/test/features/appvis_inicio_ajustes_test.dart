@@ -6,6 +6,8 @@ import 'package:erp_techsolutions_mobile/core/sync/sync_models.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_providers.dart';
 import 'package:erp_techsolutions_mobile/features/checklists/data/checklist_local_store.dart';
 import 'package:erp_techsolutions_mobile/features/checklists/data/checklist_repository.dart';
+import 'package:erp_techsolutions_mobile/features/checklists/data/yard_entry_photo_store.dart';
+import 'package:erp_techsolutions_mobile/features/checklists/data/yard_entry_photo_upload.dart';
 import 'package:erp_techsolutions_mobile/features/work_orders/ui/work_order_list_screen.dart';
 import 'package:erp_techsolutions_mobile/features/expenses/data/expense_local_store.dart';
 import 'package:erp_techsolutions_mobile/features/expenses/data/expense_repository.dart';
@@ -90,6 +92,9 @@ Widget _app(
         InMemoryChecklistLocalStore(),
       ),
       currentSyncUserIdProvider.overrideWithValue('u1'),
+      yardEntryPhotoStoreProvider.overrideWithValue(
+        InMemoryYardEntryPhotoStore(),
+      ),
       expenseLocalStoreProvider.overrideWithValue(InMemoryExpenseLocalStore()),
       syncActionStoreProvider.overrideWithValue(InMemorySyncActionStore(fila)),
     ],

@@ -104,6 +104,23 @@ EvidencePickerResult _imagem(int conteudo) => EvidencePickerResult(
   bytes: Uint8List.fromList([conteudo, 9]),
 );
 
+/// O app fecha durante a gravação do arquivo: antes dele ou logo depois.
+class _CofreCortado extends FileEvidenceBlobStore {
+  _CofreCortado(String pasta, {required this.gravou}) : super(rootPath: pasta);
+
+  final bool gravou;
+
+  @override
+  Future<String> save(
+    Uint8List bytes, {
+    required String contentType,
+    String? ref,
+  }) async {
+    if (gravou) await super.save(bytes, contentType: contentType, ref: ref);
+    throw StateError('o app fechou');
+  }
+}
+
 class _Aparelho {
   _Aparelho(this.db);
 
@@ -426,6 +443,70 @@ void main() {
       expect(await outro.blobs.load(sobra), isNull);
     },
   );
+
+  for (final gravou in [true, false]) {
+    test(
+      'o app fecha entre as duas gravações da captura, com o arquivo '
+      '${gravou ? 'já gravado: a foto entra na fila e sai' : 'por gravar: a posição pede outra foto'}',
+      () async {
+        final pasta = await Directory.systemTemp.createTemp('erp_fvf_corte');
+        addTearDown(() => pasta.delete(recursive: true));
+        final banco = File('${pasta.path}/app.sqlite');
+        YardEntryPhotoService servico(
+          _Aparelho aparelho,
+          EvidenceBlobStore cofre, [
+          YardPhotoOwner dono = _ana,
+        ]) => YardEntryPhotoService(
+          store: aparelho.store,
+          blobStore: cofre,
+          api: aparelho._api,
+          owner: dono,
+          isCurrentSession: () => true,
+          clock: () => _hora,
+        );
+
+        final antes = _Aparelho(AppDatabase(NativeDatabase(banco)));
+        await expectLater(
+          servico(antes, _CofreCortado(pasta.path, gravou: gravou)).capture(
+            processId: _processo,
+            position: 'FRONT',
+            picked: _imagem(1),
+          ),
+          throwsStateError,
+        );
+        await antes.db.close();
+
+        final depois = _Aparelho(AppDatabase(NativeDatabase(banco)));
+        addTearDown(depois.db.close);
+        final cofre = FileEvidenceBlobStore(rootPath: pasta.path);
+        // Quem entrar no lugar não vê nem recupera a foto.
+        expect(
+          await servico(depois, cofre, _bia).loadDrafts(_processo),
+          isEmpty,
+        );
+        expect((await depois.unica()).status, YardEntryPhotoStatus.saving);
+
+        final reaberto = servico(depois, cofre);
+        expect(await reaberto.hasPendingUpload('org-1'), gravou);
+        expect(await reaberto.pendingCount('org-1'), gravou ? 1 : 0);
+        final foto = (await reaberto.loadDrafts(_processo)).single;
+        expect(foto.position, 'FRONT');
+        expect(foto.owner, _ana);
+        await reaberto.uploadTenant('org-1');
+        if (gravou) {
+          expect(
+            depois.servidor.enviados.single['client_action_id'],
+            foto.clientActionId,
+          );
+          expect((await depois.unica()).status, YardEntryPhotoStatus.stored);
+          expect(await cofre.load(foto.localBlobRef!), isNull);
+        } else {
+          expect(foto.status, YardEntryPhotoStatus.fileMissing);
+          expect(depois.servidor.enviados, isEmpty);
+        }
+      },
+    );
+  }
 
   test('a sincronização do app envia as fotos da entrada da sessão viva, e só '
       'delas', () async {

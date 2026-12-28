@@ -73,6 +73,8 @@ class YardEntryPhotoPlan {
 
 /// A situação do envio de uma foto. Só [stored] libera o arquivo do aparelho.
 enum YardEntryPhotoStatus {
+  /// A foto está sendo gravada no aparelho; o arquivo ainda não foi confirmado.
+  saving('Guardando no aparelho'),
   pending('Aguardando envio', retriesAlone: true),
   waitingInspection('Aguardando a vistoria de recepção', retriesAlone: true),
   failed('Falha no envio, nova tentativa em breve', retriesAlone: true),
@@ -84,8 +86,8 @@ enum YardEntryPhotoStatus {
   stored('Enviada'),
   forbidden('Sem permissão para enviar'),
   rejected('Foto recusada'),
-  conflict('Conflito'),
-  fileMissing('Arquivo não encontrado no aparelho');
+  conflict('Já existe outra foto. Toque para tirar de novo'),
+  fileMissing('A foto não ficou guardada. Toque para tirar de novo');
 
   const YardEntryPhotoStatus(this.label, {this.retriesAlone = false});
 
@@ -96,6 +98,10 @@ enum YardEntryPhotoStatus {
 
   /// A posição conta como fotografada: a foto está no servidor ou a caminho.
   bool get fillsPosition => this == stored || retriesAlone;
+
+  /// Ainda falta sair do aparelho, sozinha ou com a ajuda da pessoa. Conflito e
+  /// recusa não: essa foto não sai mais, tira-se outra.
+  bool get awaitsSend => this == saving || retriesAlone || this == forbidden;
 
   /// "Tentar de novo" pela pessoa. Conflito não: a mesma chave conflitaria
   /// sempre; tira-se outra foto, e esta continua guardada.

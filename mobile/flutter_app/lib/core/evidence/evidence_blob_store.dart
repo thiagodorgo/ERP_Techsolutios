@@ -7,7 +7,8 @@ import 'package:uuid/uuid.dart';
 
 import 'evidence_blob_store_contract.dart';
 
-export 'evidence_blob_store_contract.dart' show EvidenceBlobStore;
+export 'evidence_blob_store_contract.dart'
+    show EvidenceBlobStore, newEvidenceBlobRef;
 
 class FileEvidenceBlobStore implements EvidenceBlobStore {
   FileEvidenceBlobStore({String? rootPath, Uuid? uuid})
@@ -18,16 +19,23 @@ class FileEvidenceBlobStore implements EvidenceBlobStore {
   final Uuid _uuid;
 
   @override
-  Future<String> save(Uint8List bytes, {required String contentType}) async {
+  Future<String> save(
+    Uint8List bytes, {
+    required String contentType,
+    String? ref,
+  }) async {
     if (bytes.isEmpty || bytes.length > evidenceMaxFileSizeBytes) {
       throw ArgumentError.value(bytes.length, 'bytes', 'Invalid evidence size');
     }
 
-    final id = _uuid.v4();
-    final file = await _fileForRef(_refForId(id));
+    final target = ref ?? newEvidenceBlobRef(_uuid);
+    final file = await _fileForRef(target);
     await file.parent.create(recursive: true);
-    await file.writeAsBytes(bytes, flush: true);
-    return _refForId(id);
+    // Escreve ao lado e renomeia: arquivo no nome certo é arquivo inteiro.
+    final partial = File('${file.path}.tmp');
+    await partial.writeAsBytes(bytes, flush: true);
+    await partial.rename(file.path);
+    return target;
   }
 
   @override
@@ -60,13 +68,17 @@ class InMemoryEvidenceBlobStore implements EvidenceBlobStore {
   final Map<String, Uint8List> _blobs = {};
 
   @override
-  Future<String> save(Uint8List bytes, {required String contentType}) async {
+  Future<String> save(
+    Uint8List bytes, {
+    required String contentType,
+    String? ref,
+  }) async {
     if (bytes.isEmpty || bytes.length > evidenceMaxFileSizeBytes) {
       throw ArgumentError.value(bytes.length, 'bytes', 'Invalid evidence size');
     }
-    final ref = _refForId(_uuid.v4());
-    _blobs[ref] = Uint8List.fromList(bytes);
-    return ref;
+    final target = ref ?? newEvidenceBlobRef(_uuid);
+    _blobs[target] = Uint8List.fromList(bytes);
+    return target;
   }
 
   @override
@@ -84,8 +96,6 @@ class InMemoryEvidenceBlobStore implements EvidenceBlobStore {
 final evidenceBlobStoreProvider = Provider<EvidenceBlobStore>(
   (ref) => FileEvidenceBlobStore(),
 );
-
-String _refForId(String id) => 'evidence-blob:$id';
 
 String _idFromRef(String localBlobRef) {
   const prefix = 'evidence-blob:';
