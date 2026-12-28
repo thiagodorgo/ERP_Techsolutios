@@ -1,4 +1,4 @@
-import type { InMemoryFiscalDocumentRepository } from "../../src/modules/fiscal/fiscal-document.repository.js";
+import type { FiscalDocumentRepository, InMemoryFiscalDocumentRepository } from "../../src/modules/fiscal/fiscal-document.repository.js";
 import type { NfseNationalConfirmation } from "../../src/modules/fiscal/nfse-issuer.port.js";
 
 export function nationalConfirmation(dpsId: string, number: string): NfseNationalConfirmation {
@@ -9,7 +9,8 @@ export function captureNationalWrite(repository: InMemoryFiscalDocumentRepositor
   const xmlByDocument = new Map<string, string>();
   // O repositório em memória de produção não confirma NFS-e nacional. Este dublê
   // da escrita durável permite testar o worker, que envia a confirmação e o XML.
-  repository.markNationalConfirmed = async (tenantId, documentId, confirmation) => {
+  const port: Pick<FiscalDocumentRepository, "markNationalConfirmed"> = repository;
+  port.markNationalConfirmed = async (tenantId, documentId, confirmation) => {
     const saved = repository.applyActionAtomically(tenantId, documentId,
       (row) => row.providerCode === "NATIONAL" && row.dpsId === confirmation.expectedDpsId &&
         row.dispatchGeneration === confirmation.expectedGeneration && row.dispatchLeaseUntil != null,
