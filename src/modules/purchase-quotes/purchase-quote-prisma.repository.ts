@@ -3,7 +3,7 @@ import { Prisma, type PrismaClient } from "@prisma/client";
 import { setPurchaseQuoteShareHash, setTenantRlsContext, withTenantRls } from "../../database/rls.js";
 import { PrismaApprovalRepository } from "../work-orders/approval-prisma.repository.js";
 import type { ApprovalStatus, OperationalApproval, RequestOperationalApprovalInput } from "../work-orders/approval.types.js";
-import { makeShareSnapshot, type SharedPurchaseQuote, type PurchaseQuoteRepository, type PurchaseQuoteStore, type PurchaseQuoteTransition } from "./purchase-quote.repository.js";
+import { makeShareSnapshot, type SharedPurchaseQuote, type PurchaseQuoteRepository, type PurchaseQuoteShareMarkers, type PurchaseQuoteStore, type PurchaseQuoteTransition } from "./purchase-quote.repository.js";
 import type {
   CreatePurchaseQuoteInput,
   ListPurchaseQuotesInput,
@@ -24,14 +24,40 @@ type PrismaExecutor = PrismaClient | Prisma.TransactionClient;
 
 const QUOTE_INCLUDE = { items: { orderBy: { position: "asc" } } } as const satisfies Prisma.PurchaseQuoteInclude;
 
-type QuoteRow = Prisma.PurchaseQuoteGetPayload<{ include: typeof QUOTE_INCLUDE }>;
+const QUOTE_DETAIL_OMIT = {
+  share_token_hash: true,
+  share_token_expires_at: true,
+  share_token_used_at: true,
+  share_revoked_at: true,
+  share_snapshot: true,
+} as const satisfies Prisma.PurchaseQuoteOmit;
+
+type QuoteRow = Prisma.PurchaseQuoteGetPayload<{ include: typeof QUOTE_INCLUDE; omit: typeof QUOTE_DETAIL_OMIT }>;
 
 export class PrismaPurchaseQuoteStore implements PurchaseQuoteStore {
   constructor(private readonly client: PrismaExecutor) {}
 
   async findById(tenantId: string, id: string): Promise<PurchaseQuote | undefined> {
-    const row = await this.client.purchaseQuote.findFirst({ where: { tenant_id: tenantId, id }, include: QUOTE_INCLUDE });
+    const row = await this.client.purchaseQuote.findFirst({
+      where: { tenant_id: tenantId, id },
+      include: QUOTE_INCLUDE,
+      omit: QUOTE_DETAIL_OMIT,
+    });
     return row ? toPurchaseQuote(row) : undefined;
+  }
+
+  async readShareMarkers(tenantId: string, id: string, yardId: string | null): Promise<PurchaseQuoteShareMarkers | undefined> {
+    const row = await this.client.purchaseQuote.findFirst({
+      where: { tenant_id: tenantId, id, yard_id: yardId },
+      select: { share_token_expires_at: true, share_token_used_at: true, share_revoked_at: true, status: true },
+    });
+    if (!row?.share_token_expires_at) return undefined;
+    return {
+      expiresAt: row.share_token_expires_at,
+      usedAt: row.share_token_used_at,
+      revokedAt: row.share_revoked_at,
+      quoteStatus: row.status,
+    };
   }
 
   async createShare(tenantId: string, id: string, yardId: string | null, hash: string, expiresAt: Date): Promise<boolean> {

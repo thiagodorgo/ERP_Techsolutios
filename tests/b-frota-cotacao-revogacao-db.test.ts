@@ -6,10 +6,12 @@ import type { AddressInfo } from "node:net";
 import test from "node:test";
 import express from "express";
 
+import { attachAuthenticatedActor } from "../src/modules/auth/middleware/authenticated-actor.middleware.js";
+import { signAccessToken } from "../src/modules/auth/services/jwt.service.js";
 import { createPrismaClient } from "../src/database/pg-connection.js";
 import { RlsUserAccessScopeRepository } from "../src/modules/core-saas/repositories/user-access-scope.repository.js";
 import { RlsPrismaPurchaseQuoteRepository } from "../src/modules/purchase-quotes/purchase-quote-prisma.repository.js";
-import { createPublicPurchaseQuoteShareRouter } from "../src/modules/purchase-quotes/purchase-quote.routes.js";
+import { createPublicPurchaseQuoteShareRouter, createPurchaseQuoteRouter } from "../src/modules/purchase-quotes/purchase-quote.routes.js";
 import { PurchaseQuoteService } from "../src/modules/purchase-quotes/purchase-quote.service.js";
 import type { PurchaseQuoteActorContext } from "../src/modules/purchase-quotes/purchase-quote.types.js";
 import { createEphemeralRole } from "./helpers/auth-identity-fixture.js";
@@ -118,6 +120,16 @@ test("T-REVOGACAO-COTACAO-DB [CA-07] revogação persiste, impede consumo e deix
   const reopenedService = makeService();
   const app = express();
   app.use("/shared", createPublicPurchaseQuoteShareRouter(async () => reopenedService));
+  app.use(attachAuthenticatedActor());
+  let canShare = true;
+  app.use("/api/v1", createPurchaseQuoteRouter({
+    resolveService: async () => reopenedService,
+    resolveAuthorization: async () => ({
+      source: "persistent_rbac",
+      roles: ["manager"],
+      permissions: canShare ? ["purchase_quotes:read", "purchase_quotes:share"] : ["purchase_quotes:read"],
+    }),
+  }));
   const server = app.listen(0, "127.0.0.1");
   t.after(() => new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve())));
   await once(server, "listening");
@@ -156,4 +168,45 @@ test("T-REVOGACAO-COTACAO-DB [CA-07] revogação persiste, impede consumo e deix
   assert.equal(blockedRead.consumed, false);
   assert.ok(blockedRead.opened_at.getTime() >= revokedAt);
   assert.ok(blockedRead.remote_hash, "a tentativa de abertura deve gravar a origem pseudonimizada");
+
+  await t.test("T-07-ESTADO detalhe HTTP lê marcadores persistidos sem consumir ou auditar o link", async () => {
+    const jwt = await signAccessToken({ user_id: user.id, tenant_id: tenant.id, email: user.email, roles: ["manager"] });
+    const detail = async (id: string) => {
+      const response = await fetch(new URL(`/api/v1/purchase-quotes/${id}`, base), {
+        headers: { authorization: `Bearer ${jwt}` },
+      });
+      assert.equal(response.status, 200);
+      const { data } = await response.json() as { data: Record<string, unknown> };
+      return data;
+    };
+
+    const pending = await createQuote("Cotação aguardando abertura");
+    assert.equal((await detail(pending.id)).shareLink, null);
+    const link = await service.share(actor, pending.id);
+    const countOpenings = () => admin.purchaseQuoteShareAccess.count({ where: { ...scope, purchase_quote_id: pending.id } });
+    const openingsBefore = await countOpenings();
+    const payload = await detail(pending.id);
+    assert.deepEqual(payload.shareLink, { status: "active", expiresAt: link.expiresAt });
+    assert.equal(JSON.stringify(payload).includes(link.token), false);
+    assert.equal(JSON.stringify(payload).includes(createHash("sha256").update(link.token).digest("hex")), false);
+    canShare = false;
+    assert.equal(Object.hasOwn(await detail(pending.id), "shareLink"), false);
+    canShare = true;
+    assert.equal(await countOpenings(), openingsBefore);
+    assert.deepEqual(await readState(pending.id), { share_revoked_at: null, share_token_used_at: null });
+
+    assert.deepEqual((await detail(revoked.id)).shareLink, { status: "revoked", expiresAt: revokedLink.expiresAt });
+    assert.deepEqual((await detail(active.id)).shareLink, { status: "used", expiresAt: activeLink.expiresAt });
+    const past = new Date(0);
+    await admin.purchaseQuote.update({
+      where: { id: pending.id, ...scope },
+      data: { share_token_expires_at: past },
+    });
+    assert.deepEqual((await detail(pending.id)).shareLink, { status: "expired", expiresAt: past.toISOString() });
+
+    await service.revokeShare(actor, pending.id);
+    assert.deepEqual((await detail(pending.id)).shareLink, { status: "revoked", expiresAt: past.toISOString() });
+    await service.revokeShare(actor, active.id);
+    assert.deepEqual((await detail(active.id)).shareLink, { status: "used", expiresAt: activeLink.expiresAt });
+  });
 });
