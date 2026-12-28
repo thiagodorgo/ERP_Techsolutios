@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../../shared/ui/profile_screen.dart';
+import '../../../shared/ui/theme_selector.dart';
 import '../../../shared/ui/ps_componentes.dart';
 import '../domain/authority_session.dart';
 import '../state/authority_removals_controller.dart';
