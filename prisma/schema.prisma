@@ -9115,6 +9115,7 @@ model LegacyImportBatch {
   tenant_lease           LegacyImportTenantLease?
   media_uploads          LegacyMediaUpload[]
   cutover_events         LegacyCutoverEvent[]
+  cutover_state          LegacyCutoverState?
 
   @@unique([tenant_id, id])
   @@index([tenant_id, state, created_at])
@@ -9152,6 +9153,28 @@ model LegacyCutoverEvent {
   @@index([tenant_id, event_type, source_occurred_at], map: "legacy_cutover_events_type_date_idx")
   @@index([tenant_id, phase, source_occurred_at], map: "legacy_cutover_events_phase_date_idx")
   @@map("legacy_cutover_events")
+}
+
+// Estado durável do corte por lote. A migração mantém a unicidade parcial de is_current por tenant.
+model LegacyCutoverState {
+  tenant_id              String  @db.Uuid
+  import_batch_id        String  @db.Uuid
+  batch_ref              String
+  snapshot_sha256        String
+  manifest_sha256        String
+  approved_head          String
+  contract_version       String
+  transformer_version    String
+  phase                  String  @default("BEFORE_OPEN")
+  is_current             Boolean @default(false)
+  // Conserva o valor exato da evidência congelada para validação do ISO UTC pelo serviço.
+  t0                     String?
+  rehearsal_measurement  Json?
+
+  import_batch LegacyImportBatch @relation(fields: [tenant_id, import_batch_id], references: [tenant_id, id], onDelete: Restrict, onUpdate: Restrict, map: "legacy_cutover_states_batch_fkey")
+
+  @@id([tenant_id, import_batch_id], map: "legacy_cutover_states_pkey")
+  @@map("legacy_cutover_states")
 }
 
 // B-GRV-IDEMPOTENCIA D1 — lease tenant-scoped da importação: no máximo UMA carga em execução por
