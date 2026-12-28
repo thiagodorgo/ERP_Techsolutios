@@ -9,7 +9,7 @@ import type { ExitDocumentPayload } from "../../exit-documents.types";
 // documento (sem CNPJ, com os rótulos da Ouvidoria); a Ouvidoria sai vazia até o cadastro próprio (B-EMPRESA-OUVIDORIA).
 // Sem pessoa (decisão do dono de 12/12): "Retirado Por" e "Autorizado Por" são linhas para assinar à mão.
 // Endereço e cidade do pátio na concatenação do velho (`rua, número` e `cidade - UF`); pátio sem UF no cadastro sai só com
-// a cidade, sem o traço solto. `N.Inquerito` é o número do procedimento da ficha (é para lá que a importação leva
+// a cidade, sem o traço solto. `N.Inquérito` é o número do procedimento da ficha (é para lá que a importação leva
 // `ve_num_inquerito`). `N.Processo` (processo judicial) e `N.RE` não vêm nesta carga: a célula fica vazia.
 // As primitivas da folha (página, texto, forma) são compartilhadas pelos três documentos de saída.
 
@@ -95,7 +95,7 @@ export function AutorizacaoTransporteDocument({ payload, logoUrl }: { readonly p
     { campo: "cor", label: "Cor:", x: 30, y: 215, valueX: 75, value: process.vehicleColor },
     { campo: "chassi", label: "Chassi:", x: 200, y: 215, valueX: 247, value: process.vehicleChassis },
     { campo: "renavam", label: "Renavam:", x: 380, y: 215, valueX: 422, value: process.vehicleRenavam },
-    { campo: "inquerito", label: "N.Inquerito:", x: 30, y: 235, valueX: 75, value: process.authorityCaseNumber },
+    { campo: "inquerito", label: "N.Inquérito:", x: 30, y: 235, valueX: 75, value: process.authorityCaseNumber },
     { campo: "processo", label: "N.Processo:", x: 200, y: 235, valueX: 247, value: "" },
     { campo: "re", label: "N.RE:", x: 380, y: 235, valueX: 422, value: "" },
   ];

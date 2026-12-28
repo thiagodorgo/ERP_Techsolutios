@@ -271,7 +271,7 @@ test("T-F10-IMP três impressos reproduzem o legado campo a campo", async () => 
   assert.equal(text(svg).includes("—"), false, "nenhum travessão de valor ausente");
   await vazio.unmount();
 
-  // O número do procedimento da ficha sai em N.Inquerito; pátio sem UF não deixa o traço solto.
+  // O número do procedimento da ficha sai em N.Inquérito; pátio sem UF não deixa o traço solto.
   const procedimento = await renderSheet("autorizacao-transporte", (data) => {
     data.process.authorityCaseNumber = "EXM-PROC-001";
     data.print.yard.state = "";

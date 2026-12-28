@@ -586,15 +586,33 @@ test("T-F8 painel no dossiê respeita permissão", async () => {
   assert.ok(buttonByText(withIt.container, "Imprimir de novo"), "release:process habilita a reimpressão do termo");
   await withIt.unmount();
 
-  // Veículo liberado: o servidor recusa os dois termos (409), então só a autorização de transporte é oferecida.
-  installFetch({ document: [200], print: [201], list: [200], listItems: ITEMS });
+  // Veículo liberado: o servidor recusa emitir os dois termos (409), mas repete o que já foi emitido.
+  const guardado = issuedDocument("DRIVER_TERM", "doc-antes-da-saida", "SAI1A00", "2026-12-11T15:00:00.000Z");
+  installFetch({ document: [409], print: [201], list: [200], listItems: ITEMS, issued: [guardado] });
   const released = await mount(panelView("RELEASED"));
   await settle();
   await openPanel(released);
   assert.deepEqual(emitir.map((label) => Boolean(byAria(released.container, label))), [true, false, false]);
   await press(all(released.container, (el) => el.localName === "tr" && el.getAttribute("class") === "pat-ab-row")[1], "linha do termo do condutor");
-  assert.equal(buttonByText(released.container, "Imprimir de novo"), undefined, "o termo já impresso também não é reoferecido");
+  await press(buttonByText(released.container, "Imprimir de novo"), "Imprimir de novo, depois da saída");
+  assert.match(text(sheets(released.container)[0]), /SAI1A00/, "a folha é a guardada");
+  assert.equal(byAria(released.container, "Emitir de novo termo do condutor"), undefined, "emissão nova não");
+  assert.doesNotMatch(text(released.container), /emita de novo/);
+  await press(byAria(released.container, "Imprimir termo do condutor"), "Imprimir termo do condutor");
+  assert.deepEqual(issueBodies, [{ documentId: "doc-antes-da-saida" }], "repete a emissão que existe");
+  assert.equal(printedSheets.length, 1, "o papel saiu");
   await released.unmount();
+
+  // Nada emitido antes da saída: nem com a prévia na tela dá para emitir.
+  installFetch({ document: [200], print: [201], list: [200], listItems: ITEMS });
+  const semEmissao = await mount(panelView("RELEASED"));
+  await settle();
+  await openPanel(semEmissao);
+  await press(all(semEmissao.container, (el) => el.localName === "tr" && el.getAttribute("class") === "pat-ab-row")[1], "linha do termo do condutor");
+  await press(buttonByText(semEmissao.container, "Imprimir de novo"), "Imprimir de novo, sem emissão guardada");
+  assert.ok(isDisabled(byAria(semEmissao.container, "Preparando… termo do condutor") ?? byAria(semEmissao.container, "Emitir e imprimir termo do condutor")), "sem emissão guardada, não emite");
+  assert.deepEqual(issueBodies, []);
+  await semEmissao.unmount();
 });
 
 // ================================================ B-LEG-M02-12 ================================================

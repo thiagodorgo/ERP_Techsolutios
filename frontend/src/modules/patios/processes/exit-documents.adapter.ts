@@ -194,7 +194,7 @@ const SERVER_ERROR_MESSAGES: Record<string, string> = {
   transporter_choice_required: "Há mais de um transportador autorizado ativo. É preciso selecionar um transportador para emitir.",
 };
 
-/** Com o veículo liberado, o servidor só emite a autorização de transporte (os dois termos são de antes da saída). */
+/** Emissão NOVA: com o veículo liberado, só a autorização de transporte (os termos são de antes da saída). O já emitido se reimprime sempre. */
 export function exitDocumentOffered(type: ExitDocumentType, processStatus: string): boolean {
   return processStatus !== "RELEASED" || type === "TRANSPORT_AUTHORIZATION";
 }

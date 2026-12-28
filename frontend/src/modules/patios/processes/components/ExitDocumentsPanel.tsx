@@ -125,7 +125,7 @@ export function ExitDocumentsPanel({ processId, processStatus, context }: { read
                             <dd>{record.withPersonalData ? "Sim" : "Não — os campos de pessoa saem em branco"}</dd>
                           </div>
                         </dl>
-                        {canIssue && exitDocumentOffered(record.documentType, processStatus) ? (
+                        {canIssue ? (
                           <Button type="button" variant="secondary" size="sm" onClick={() => setPrinting(record.documentType)}>
                             <Printer size={14} aria-hidden /> Imprimir de novo
                           </Button>
@@ -140,12 +140,13 @@ export function ExitDocumentsPanel({ processId, processStatus, context }: { read
         </div>
       )}
 
-      {printing && canIssue && exitDocumentOffered(printing, processStatus) ? (
+      {printing && canIssue ? (
         <ExitDocumentPrint
           key={`${printing}:${printing === "TRANSPORT_AUTHORIZATION" && canVersionTransport}`}
           processId={processId}
           documentType={printing}
           canVersionTransport={canVersionTransport}
+          canIssueNew={exitDocumentOffered(printing, processStatus)}
           context={context}
           onClose={() => setPrinting(null)}
           onPrinted={() => reload()}
