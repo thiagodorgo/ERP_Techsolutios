@@ -12,6 +12,7 @@ import { formatBRL, formatCompactBRL } from "../../titles/financial-titles.adapt
 import { isOpenTitle, isTitleFocusTarget, monthName, sixMonthCompetencias, targetLabel, titleMatchesTarget } from "../financeiro.state";
 import { AGGREGATE_KEYS, EntriesTable, FilterChips, TitlesTable, entryMatchesSearch, titleMatchesSearch, type FilterChipItem, type FinanceiroViewModel } from "./FinanceiroViewA";
 import { AnalyticCard, ClassificationNotice, EntryPanel, FilterBlock, FinanceToolbar, PagedRows, PaymentMethodSettlementBlocks } from "./financeiro.shared";
+import { YardStampsEntryLink, useYardStampsEntry } from "../../yard-stamps/YardStampsAccess";
 
 // B-SAN3-12c — APARÊNCIA B "Conta em foco" (referência aprovada: `financeiro-baixa-conta-conciliacao-3opcoes.reference.html`,
 // `renderB`; tela-modelo imediata: FinanceiroViewA). Cabeçalho · trilho vertical de contas (total + cartões + Nova conta) ·
@@ -51,6 +52,7 @@ function BFrame({ header, children }: { readonly header: ReactNode; readonly chi
 }
 
 export function FinanceiroViewB(model: FinanceiroViewModel) {
+  const stampsEntry = useYardStampsEntry();
   const [openKey, setOpenKey] = useState<string | null>(() => model.payPanel?.titleId ?? null);
   const [search, setSearch] = useState("");
   const selected = model.accounts.items.find((account) => account.id === model.state.accountId) ?? model.accounts.items.find((account) => account.active) ?? null;
@@ -59,8 +61,9 @@ export function FinanceiroViewB(model: FinanceiroViewModel) {
     model.onCloseReconcile?.();
     model.onState({ ...model.state, ...next });
   };
-  const header = <PageHeader kicker="FINANCEIRO · CONTAS" title="Contas e caixa" subtitle="Uma conta por vez: saldo, extrato, baixas e conciliação no mesmo lugar." actions={model.onExpenses || model.access.createEntry ? <>
+  const header = <PageHeader kicker="FINANCEIRO · CONTAS" title="Contas e caixa" subtitle="Uma conta por vez: saldo, extrato, baixas e conciliação no mesmo lugar." actions={stampsEntry || model.onExpenses || model.access.createEntry ? <>
           {model.onExpenses ? <button type="button" className="pat-btn" onClick={model.onExpenses}>Despesas</button> : null}
+          <YardStampsEntryLink />
           {model.access.createEntry ? <button type="button" className="pat-btn pat-btn--primary" onClick={model.onNewEntry}><Plus size={15} aria-hidden="true" />Lançamento avulso</button> : null}
         </> : undefined} />;
 

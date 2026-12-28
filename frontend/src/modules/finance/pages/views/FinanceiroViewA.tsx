@@ -19,6 +19,7 @@ import type { FinancialTitle } from "../../titles/financial-titles.types";
 import { daysUntil, isOpenTitle, isTitleFocusTarget, monthName, targetLabel, titleMatchesTarget, type FinanceState, type FinanceTab } from "../financeiro.state";
 import { ClassificationNotice } from "./financeiro.shared";
 import { PaymentMethodSettlementBlocks } from "./financeiro.shared";
+import { YardStampsEntryLink } from "../../yard-stamps/YardStampsAccess";
 
 // B-SAN3-12b — APARÊNCIA A "Abas do Financeiro" (referência aprovada pelo dono, "Aprovo as 3":
 // `docs/claude-code-handoff/screen-refs/financeiro-baixa-conta-conciliacao-3opcoes.reference.html`, opção A; padrão
@@ -233,6 +234,7 @@ export function FinanceiroViewA(model: FinanceiroViewModel) {
       actions={
         <>
           {model.onExpenses ? <button type="button" className="pat-btn" onClick={model.onExpenses}>Despesas</button> : null}
+          <YardStampsEntryLink />
           {access.createEntry ? (
             <button type="button" className="pat-btn pat-btn--primary" onClick={model.onNewEntry}>
               <Plus size={15} aria-hidden="true" />
