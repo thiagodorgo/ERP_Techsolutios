@@ -119,7 +119,7 @@ export function DossiePrintDocument({
         <CustodyHistoryPanel items={historyItems} loading={false} error={null} onRetry={noop} />
 
         {/* Guia de débitos como DOCUMENTO (sem a ação de lançar encargo). */}
-        <GuiaDebitos statement={statement} loading={false} error={null} denied={false} canCreate={false} onRetry={noop} onLaunch={noop} />
+        <GuiaDebitos statement={statement} loading={false} error={null} denied={false} canCreate={false} onRetry={noop} onLaunch={noop} printing />
       </div>
     </article>
   );
