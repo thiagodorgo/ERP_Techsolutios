@@ -621,6 +621,7 @@
  "POST /api/v1/authority-removals/:callId/merge": "{patios}",
  "POST /api/v1/authority-removals/:callId/receive": "{patios}",
  "POST /api/v1/authority-units": "{patios}",
+ "POST /api/v1/billing/subscription/additional-service-requests": "NUCLEO",
  "POST /api/v1/branches": "{master_data}",
  "POST /api/v1/branches/:branchId/logo": "{master_data}",
  "POST /api/v1/cheques": "{finance}",

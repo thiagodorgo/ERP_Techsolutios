@@ -2651,6 +2651,10 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA POST /api/v1/billing/subscription/additional-service-requests": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
  "ROTA POST /api/v1/branches": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1

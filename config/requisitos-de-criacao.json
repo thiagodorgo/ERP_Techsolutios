@@ -2808,6 +2808,19 @@
       "falta": null,
       "motivo": "catálogo de preços da própria plataforma, não cadastro da organização: só quem administra a cobrança da plataforma escreve, e o servidor recusa item sem código, nome, descrição, situação ou preço"
     },
+    "additional_service_requests": {
+      "classe": "INTERNO",
+      "exige": ["code", "client_action_id"],
+      "conferidoEm": {
+        "arquivo": "src/modules/subscription-billing/additional-services/additional-service.service.ts",
+        "funcao": "createRequest"
+      },
+      "tela": null,
+      "teste": "tests/b-leg-m13-08f-additional-service-request.test.ts",
+      "rotas": ["POST /api/v1/billing/subscription/additional-service-requests"],
+      "falta": null,
+      "motivo": "Registra uma tarefa interna de solicitação de oferta existente. Organização e solicitante vêm da sessão, e o retrato de preço vem do catálogo ativo."
+    },
     "yard_provider_assignments": {
       "classe": "INTERNO",
       "exige": [

@@ -212,6 +212,7 @@
   "POST /authority-credentials/:credentialId/rotate-password",
   "POST /authority-credentials/:credentialId/suspend",
   "POST /authority-units",
+  "POST /billing/subscription/additional-service-requests",
   "POST /customers",
   "POST /damages",
   "POST /damages/:damageId/attachments",

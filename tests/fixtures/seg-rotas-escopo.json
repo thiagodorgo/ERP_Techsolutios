@@ -621,6 +621,7 @@
   "POST /api/v1/authority-removals/:callId/merge": {"escopo":"PATIO","prova":"src/modules/core-saas/access-scope/user-access-scope.ts#resolveActorAccessScope"},
   "POST /api/v1/authority-removals/:callId/receive": {"escopo":"PATIO","prova":"src/modules/core-saas/access-scope/user-access-scope.ts#resolveActorAccessScope"},
   "POST /api/v1/authority-units": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
+  "POST /api/v1/billing/subscription/additional-service-requests": {"escopo":"ORGANIZACAO","motivo":"REVISADO: solicitação da organização da sessão, com billing:read e tenant_settings:update, sem dado de pátio"},
   "POST /api/v1/branches": {"escopo":"PATIO","prova":"src/modules/branches/branch.service.ts#canAccessScopedResource"},
   "POST /api/v1/branches/:branchId/logo": {"escopo":"PATIO","prova":"src/modules/branches/branch.service.ts#canAccessScopedResource"},
   "POST /api/v1/cheques": {"escopo":"PATIO","prova":"src/modules/core-saas/access-scope/user-access-scope.ts#resolveActorAccessScope"},
