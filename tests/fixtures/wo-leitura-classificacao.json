@@ -1079,7 +1079,7 @@
     "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/reports/notification-edicts": {
-    "classe": "SEM-DADO-DE-OS"
+    "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/reports/notification-edicts/monthly": {
     "classe": "NAO-ALCANCADA"
