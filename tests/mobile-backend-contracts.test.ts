@@ -2141,7 +2141,7 @@ test("permission error contract uses stable message for one or many required per
     assert.equal(roles.body.error.message, "One of these permissions is required: roles.manage.");
     assert.equal(checklistRun.status, 403);
     assert.equal(checklistRun.body.error.reason, "permission_required");
-    assert.equal(checklistRun.body.error.message, "One of these permissions is required: checklist_runs:create.");
+    assert.equal(checklistRun.body.error.message, "One of these permissions is required: checklist_runs:create, checklist_runs:execute_collection_exception.");
     assertNoStackTrace(roles.body);
     assertNoStackTrace(checklistRun.body);
   });
