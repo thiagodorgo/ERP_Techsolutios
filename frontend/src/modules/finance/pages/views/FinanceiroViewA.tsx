@@ -292,7 +292,7 @@ export function FinanceiroViewA({
   const isPressed = (tab: FinanceTab, target: string | null) => state.tab === tab && state.target === target && state.accountId === null;
 
   const kpis = (
-    <div className={model.summary.fleet && model.access.readPayables ? "pat-kpi-row pat-kpi-row--7" : "pat-kpi-row pat-kpi-row--6"} aria-busy={model.summaryLoading ? true : undefined}>
+    <div className={model.summary.fleet && model.access.readPayables ? "pat-kpi-row pat-kpi-row--7 financeiro-kpis-frota" : "pat-kpi-row pat-kpi-row--6"} aria-busy={model.summaryLoading ? true : undefined}>
       {model.summaryLoading ? (
         Array.from({ length: 6 }).map((_, index) => (
           <div key={index} className="pat-kpi" aria-hidden="true">

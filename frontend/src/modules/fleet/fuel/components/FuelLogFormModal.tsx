@@ -57,15 +57,17 @@ const SUPPLIER_FILTERS: SuppliersFilters = { search: "", isActive: "active", lim
 
 const gridStyle: CSSProperties = {
   display: "grid",
-  gridTemplateColumns: "repeat(2, minmax(0, 1fr))",
+  gridTemplateColumns: "repeat(4, minmax(0, 1fr))",
+  alignItems: "start",
   gap: "var(--space-12)",
 };
 
 const fieldsetStyle: CSSProperties = { border: 0, margin: 0, padding: 0, minWidth: 0 };
 const fullWidth: CSSProperties = { gridColumn: "1 / -1" };
-const footerStyle: CSSProperties = { display: "flex", justifyContent: "flex-end", gap: "var(--space-8)", marginTop: "var(--space-16)" };
+const halfWidth: CSSProperties = { gridColumn: "span 2" };
+// O rodapé fica pregado no pé da janela em paisagem: salvar não depende de rolar.
+const footerStyle: CSSProperties = { display: "flex", justifyContent: "flex-end", gap: "var(--space-8)", position: "sticky", bottom: 0, background: "var(--surface-panel)", paddingTop: "var(--space-12)" };
 const mutedNoteStyle: CSSProperties = { display: "block", marginTop: "var(--space-4)", fontSize: "var(--text-sm)", color: "var(--text-secondary)" };
-const unitValueStyle: CSSProperties = { ...fullWidth, margin: 0, fontSize: "var(--text-sm)", color: "var(--text-secondary)" };
 const sectionTitleStyle: CSSProperties = {
   ...fullWidth,
   margin: "var(--space-8) 0 0",
@@ -271,7 +273,7 @@ export function FuelLogFormModal({
   }
 
   return (
-    <Modal title={isEdit ? "Editar abastecimento" : "Novo lançamento"} open onClose={handleClose}>
+    <Modal title={isEdit ? "Editar abastecimento" : "Novo lançamento"} open size="lg" onClose={handleClose}>
       <form onSubmit={handleSubmit} noValidate>
         {serverError ? (
           <Alert title="Não foi possível salvar" tone="danger">
@@ -282,7 +284,7 @@ export function FuelLogFormModal({
         {/* Os campos travam desde o envio até a resposta. */}
         <fieldset disabled={saving} style={fieldsetStyle}>
         <div style={gridStyle}>
-          <div style={fullWidth}>
+          <div style={halfWidth}>
             <Select
               id={FIELD_ID.vehicleId}
               label="Viatura *"
@@ -308,7 +310,7 @@ export function FuelLogFormModal({
           </div>
 
           {!isEdit && (canReadUsers ? (
-            <div style={fullWidth}>
+            <div style={halfWidth}>
               <Select
                 id={FIELD_ID.operatorId}
                 label="Operador *"
@@ -332,7 +334,7 @@ export function FuelLogFormModal({
               )}
             </div>
           ) : (
-            <div>
+            <div style={halfWidth}>
               <Input
                 id={FIELD_ID.operatorId}
                 label="Operador"
@@ -400,13 +402,8 @@ export function FuelLogFormModal({
             error={fieldErrors.totalValue}
             maxLength={14}
             inputMode="decimal"
-            helper="Em reais (R$). Ex.: 312,90"
+            helper={`Em reais (R$). Valor unitário: ${unitValue}`}
           />
-
-          {/* Valor Unitário (R$/L) — derivado de valor ÷ litros, read-only; nunca persistido (como o km/L). */}
-          <p style={unitValueStyle} aria-live="polite">
-            Valor unitário: <strong>{unitValue}</strong>
-          </p>
 
           <div>
             <Field
@@ -420,6 +417,9 @@ export function FuelLogFormModal({
               inputMode="numeric"
               helper="Leitura em km, número inteiro."
             />
+          </div>
+
+          <div style={{ gridColumn: "span 3", alignSelf: "center" }}>
             <Checkbox
               label="Desconsiderar último KM"
               checked={ignorePreviousOdometer}
@@ -523,13 +523,13 @@ export function FuelLogFormModal({
             helper="Opcional: nome/rede do posto."
           />
 
-          <label className="ui-field" style={fullWidth}>
+          <label className="ui-field" style={{ gridColumn: "span 3" }}>
             <span>Observações</span>
             <textarea
               id={FIELD_ID.notes}
               className="ui-input"
-              style={{ minHeight: 92, padding: "var(--space-10)", resize: "vertical" }}
-              rows={3}
+              style={{ minHeight: 56, padding: "var(--space-10)", resize: "vertical" }}
+              rows={2}
               value={notes}
               maxLength={2000}
               onChange={(event) => setNotes(event.target.value)}
