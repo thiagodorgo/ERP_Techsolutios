@@ -422,6 +422,39 @@ test("T-12 acoes-na-linha: botão em render reprova com qualquer chave, ordem e 
   ]) assert.ok(!avaliarTela([amostra]).includes("acoes-na-linha"), amostra);
 });
 
+test("T-ESTILO-IMPORTADO: conta o objeto exportado uma vez no fecho que o usa", () => {
+  const arquivos = {
+    "frontend/src/App.tsx": 'import { ExemploPage } from "./modules/exemplo/Tela"; <Route path="/exemplo" element={<ExemploPage />} />;',
+    "frontend/tsconfig.json": "{}",
+    "frontend/vite.config.ts": "",
+    "frontend/package.json": "{}",
+    [paginaDeTeste]: 'import { card as painel, semUso } from "./estilos"; import "./Detalhe"; <div style={painel} />;',
+    "frontend/src/modules/exemplo/Detalhe.tsx": 'import { card } from "./estilos"; <div style={{ ...card }} />;',
+    "frontend/src/modules/exemplo/estilos.ts": "export const card = { padding: 1 }; export const semUso = { margin: 1 };",
+  };
+  const censo = varrerTelas(ROOT, Object.keys(arquivos), (arquivo: keyof typeof arquivos) => arquivos[arquivo]);
+  assert.deepEqual(censo.estiloLocal, { "/exemplo": 1 });
+  assert.ok(censo.telas["/exemplo"].includes("estilo-local"));
+});
+
+test("T-COLUNA-COMPUTADA: chave literal em colchetes tem a mesma regra da chave simples", () => {
+  const coluna = 'const c = { key: "x", ["render"]: () => <button /> };';
+  const metodo = 'const c = { key: "x", ["cell"]() { return <button />; } };';
+  const seletor = 'const c = { key: "actions", ["label"]: "Ações" };';
+  const chaveDinamica = 'const c = { key: "x", [render]: () => <button /> };';
+  for (const fonte of [coluna, metodo]) assert.ok(avaliarTela([fonte]).includes("acoes-na-linha"), fonte);
+  for (const fonte of [seletor, chaveDinamica]) assert.ok(!avaliarTela([fonte]).includes("acoes-na-linha"), fonte);
+});
+
+test("T-COR-ANINHADA: a catraca compara o valor inteiro da cor com cálculo", () => {
+  const arquivo = "frontend/src/exemplo.css";
+  const cor = "rgb(1 2 3 / calc(1 / 2))";
+  const antes = { arquivosTotal: 1, cores: { [arquivo]: valoresCor("rgb(1 2 3 / .5)") } };
+  const atual = { arquivosTotal: 1, cores: { [arquivo]: valoresCor(cor + " hsl(1, 2%, 3%)") } };
+  assert.deepEqual(atual.cores[arquivo], { "rgb(123/calc(1/2))": 1, "hsl(1,2%,3%)": 1 });
+  assert.ok(compararCores(antes, atual).includes(`cor nova em ${arquivo}: rgb(123/calc(1/2)) (1)`));
+});
+
 test("T-13 telas com referência própria: só o layout é isento", () => {
   const codigos = ["header-ausente", "acoes-na-linha", "componente-local", "estado-antigo", "estilo-local"];
   for (const rota of ["/dispatch/console", "/operations/dispatches", "/platform/overview", "/platform/tenants/:tenantId"]) {
