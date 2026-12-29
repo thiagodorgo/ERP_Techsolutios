@@ -264,6 +264,7 @@ const YARD_WORK = [
   "impound:photos_upload_repairs",
   "impound:yard_checklist_create",
   "impound:transition",
+  "impound:receive",
   "impound:update",
   // B-LEG-M01-01b — OPER/LIB/SUP/GEST/GESTA leem as filas de saída R/O (YARD_WORK).
   "impound:read_other_destinations",

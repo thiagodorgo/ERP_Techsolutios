@@ -56,13 +56,13 @@ test("FP-7 ficha: canRegisterReceptionPending segue o mesmo recorte do ato", asy
   const detail = async (who: ImpoundActorContext, processId: string) =>
     (await controller.get({ params: { processId }, tenantContext: who, method: "GET", path: "/api/v1/impound-processes/x" } as unknown as Request)).data as Record<string, unknown>;
 
-  const reader = actor(authorityReader, ["impound:read", "impound:transition"]);
-  const operator = actor(yardOperator, ["impound:read", "impound:transition"]);
+  const reader = actor(authorityReader, ["impound:read", "impound:transition", "impound:receive"]);
+  const operator = actor(yardOperator, ["impound:read", "impound:transition", "impound:receive"]);
   await assert.rejects(service.recordReceptionPending(reader, inReception, { reason: "Lacre divergente" }), { statusCode: 404 });
   assert.equal((await detail(reader, inReception)).canRegisterReceptionPending, false, "leitura pelo órgão não concede a ação no pátio");
   assert.equal((await detail(operator, inReception)).canRegisterReceptionPending, true);
   await service.recordReceptionPending(operator, inReception, { reason: "Lacre divergente" });
-  assert.equal((await detail(actor(driver, ["impound:read", "impound:transition"]), inReception)).canRegisterReceptionPending, false, "quem entregou não vê a ação");
+  assert.equal((await detail(actor(driver, ["impound:read", "impound:receive"]), inReception)).canRegisterReceptionPending, false, "quem entregou não vê a ação");
   assert.equal((await detail(actor(randomUUID(), ["impound:read"]), inReception)).canRegisterReceptionPending, false);
   assert.equal("canRegisterReceptionPending" in (await detail(actor(randomUUID(), ["impound:read", "impound:transition"]), received)), false);
   assert.doesNotMatch(JSON.stringify(await detail(actor(randomUUID(), ["impound:read", "impound:transition"]), inReception)), new RegExp(driver));
