@@ -16,6 +16,7 @@ const drills = {
   "20270111050000_add_legacy_cutover_operational_mode": ["legacy_cutover_states"],
   "20270111050100_add_legacy_cutover_admissions": ["legacy_cutover_admissions"],
   "20270111050200_add_legacy_cutover_preparation": ["legacy_cutover_states"],
+  "20270111080000_add_legacy_cutover_notices": ["legacy_cutover_notices"],
 } as const;
 
 async function snapshot(db: Client, tables: readonly string[]) {
@@ -161,7 +162,7 @@ test("AB: cada prefixo abortado restaura o catálogo e as concessões", { timeou
         } else {
           await db.query(sql);
         }
-        if (name === "20270111050200_add_legacy_cutover_preparation") break;
+        if (name === "20270111080000_add_legacy_cutover_notices") break;
       }
     } finally {
       await db.end();
