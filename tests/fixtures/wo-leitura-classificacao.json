@@ -81,6 +81,9 @@
   "GET /api/v1/authority-units/:unitId": {
     "classe": "NAO-ALCANCADA"
   },
+  "GET /api/v1/authority-units/:unitId/yards": {
+    "classe": "NAO-ALCANCADA"
+  },
   "GET /api/v1/billing/subscription": {
     "classe": "NAO-ALCANCADA"
   },
@@ -1121,6 +1124,15 @@
     "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/reports/financial-titles/export": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/reports/monthly-authority-information": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/reports/monthly-authority-information/export": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/reports/monthly-authority-information/exports/:exportJobId": {
     "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/reports/notification-edicts": {
