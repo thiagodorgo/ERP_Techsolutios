@@ -86,11 +86,12 @@ test("07c conta à vista: sem resposta, o reenvio repete a mesma chave; a recusa
   assert.match(plain(form()), /Escolha o pátio desta conta a pagar\./);
   await submit(elementsForm(form()));
   assert.match(plain(form()), /A conta escolhida não atende este pátio/);
-  assert.equal(value(form(), "valor"), "100,00", "a recusa não apaga o que foi digitado");
+  assert.equal(field(form(), "valor"), undefined, "a recusa do vínculo não libera a edição de um envio incerto");
   await submit(elementsForm(form()));
   assert.equal(dialog(container), undefined);
   assert.equal(writes().length, 4);
   assert.equal(new Set(writes().map((call) => call.body.client_action_id)).size, 1);
+  assert.deepEqual(writes().slice(1).map((call) => call.body), [writes()[0].body, writes()[0].body, writes()[0].body], "cada conferência preserva o corpo completo que foi digitado");
   assert.deepEqual([writes()[3].body.amount, writes()[3].body.due_date], [100, "2027-01-31"]);
   await unmount();
 });
