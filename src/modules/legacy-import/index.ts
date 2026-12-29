@@ -16,3 +16,7 @@ export * from "./cutover.service.js";
 export * from "./contracts/m10-cutover-contract.js";
 export * from "./closeout.service.js";
 export * from "./closeout.types.js";
+export * from "./rollback.routes.js";
+export * from "./rollback.controller.js";
+export * from "./rollback.service.js";
+export * from "./rollback.repository.js";
