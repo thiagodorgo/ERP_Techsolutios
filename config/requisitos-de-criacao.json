@@ -1407,6 +1407,136 @@
     }
   },
   "internos": {
+    "fleetPayableReviewConfirmation": {
+      "classe": "INTERNO",
+      "door": "internal",
+      "exige": ["items", "id", "sourceType", "amountCents", "incurredAt", "dueDate", "partyName", "description"],
+      "conferidoEm": {
+        "arquivo": "src/modules/fleet-finance/fleet-payable-review.ts",
+        "funcao": "parseFleetPayableSelection"
+      },
+      "tela": null,
+      "teste": "tests/b-frota-interligada-f4-db.test.ts",
+      "rotas": [
+        "POST /api/v1/fines/payable-review",
+        "POST /api/v1/fuel-logs/payable-review",
+        "POST /api/v1/maintenance-orders/payable-review"
+      ],
+      "falta": null,
+      "motivo": "Confirma a seleção de custos existentes de multa, abastecimento ou manutenção. O servidor confere o retrato enviado contra o custo atual antes de criar o título a pagar."
+    },
+    "expenseReportManagerApproval": {
+      "classe": "INTERNO",
+      "door": "internal",
+      "exige": ["reportId"],
+      "conferidoEm": {
+        "arquivo": "src/modules/expense-management/expense-management.service.ts",
+        "funcao": "approveReportAsManager"
+      },
+      "tela": null,
+      "teste": "tests/b-frota-interligada-f1-db.test.ts",
+      "rotas": ["POST /api/v1/expense-reports/:reportId/manager-approval"],
+      "falta": null,
+      "motivo": "Aprova um relatório de despesas já enviado. Exige alcance sobre o responsável e impede a aprovação do próprio relatório."
+    },
+    "authorityUnitYard": {
+      "classe": "INTERNO",
+      "door": "internal",
+      "exige": ["tenant_id", "unit_id", "yard_id"],
+      "conferidoEm": {
+        "arquivo": "src/modules/authority/authority-unit.repository.ts",
+        "funcao": "replaceUnitYards"
+      },
+      "tela": null,
+      "teste": "tests/leg-m09-04b3-authority-unit-yards-migration-drill-db.test.ts",
+      "rotas": [],
+      "falta": null,
+      "motivo": "Vincula uma unidade existente a um pátio existente da mesma organização; a escrita exige alcance da organização."
+    },
+    "fiscalCteDocument": {
+      "classe": "INTERNO",
+      "door": "internal",
+      "exige": ["tenant_id", "process_id", "yard_id", "profile_version", "confirmation_version", "issuer_document", "environment", "series", "number", "recipient_role", "recipient_snapshot", "service_snapshot", "total_amount", "actor_id", "client_action_id", "payload_digest"],
+      "conferidoEm": {
+        "arquivo": "src/modules/fiscal/cte-reservation.repository.ts",
+        "funcao": "reserve"
+      },
+      "tela": null,
+      "teste": "tests/b-leg-m07-03-cte-db.test.ts",
+      "rotas": [],
+      "falta": null,
+      "motivo": "Reserva um documento fiscal para um processo liberado e autorizado, a partir da rota de transporte e dos valores já quitados."
+    },
+    "fiscalCteItem": {
+      "classe": "INTERNO",
+      "door": "internal",
+      "exige": ["tenant_id", "document_id", "charge_id", "classification_id", "amount_snapshot"],
+      "conferidoEm": {
+        "arquivo": "src/modules/fiscal/cte-reservation.repository.ts",
+        "funcao": "reserve"
+      },
+      "tela": null,
+      "teste": "tests/b-leg-m07-03-cte-db.test.ts",
+      "rotas": [],
+      "falta": null,
+      "motivo": "Grava o valor quitado da cobrança e sua classificação no retrato do CT-e, na mesma transação da reserva."
+    },
+    "fiscalCteCancelAction": {
+      "classe": "INTERNO",
+      "door": "internal",
+      "exige": ["tenant_id", "document_id", "actor_id", "client_action_id", "payload_digest", "reason", "stable_key"],
+      "conferidoEm": {
+        "arquivo": "src/modules/fiscal/cte-cancel-prisma.repository.ts",
+        "funcao": "reserveCteCancel"
+      },
+      "tela": null,
+      "teste": "tests/b-leg-m07-04-cte-cancel.test.ts",
+      "rotas": [],
+      "falta": null,
+      "motivo": "Registra a intenção auditável de cancelar um CT-e existente, com motivo e chave de repetição."
+    },
+    "userPermissionGrant": {
+      "classe": "INTERNO",
+      "door": "internal",
+      "exige": ["tenant_id", "user_id", "permission_id", "effect", "reason"],
+      "conferidoEm": {
+        "arquivo": "src/modules/core-saas/repositories/user-permission-grant.repository.ts",
+        "funcao": "upsert"
+      },
+      "tela": null,
+      "teste": "tests/b-leg-m11-09-reactivation-db.test.ts",
+      "rotas": [],
+      "falta": null,
+      "motivo": "Grava a decisão individual sobre uma permissão existente para um usuário existente; a autoria acompanha a decisão."
+    },
+    "legacyUserReactivationApproval": {
+      "classe": "INTERNO",
+      "door": "internal",
+      "exige": ["reconciliationId", "version", "reason", "yardIds", "permissions"],
+      "conferidoEm": {
+        "arquivo": "src/modules/legacy-import/legacy-user-reactivation.repository.ts",
+        "funcao": "reactivationApproval"
+      },
+      "tela": null,
+      "teste": "tests/b-leg-m11-09-reactivation.test.ts",
+      "rotas": ["POST /api/v1/legacy-import/user-reactivations/:reconciliationId/approve"],
+      "falta": null,
+      "motivo": "Aprova a reativação do usuário conciliado, com versão da ficha, pátios e decisões explícitas do administrador."
+    },
+    "legacyUserReactivationInvitationResend": {
+      "classe": "INTERNO",
+      "door": "internal",
+      "exige": ["reconciliationId", "requestId"],
+      "conferidoEm": {
+        "arquivo": "src/modules/legacy-import/legacy-user-reactivation.routes.ts",
+        "funcao": "createLegacyUserReactivationRouter"
+      },
+      "tela": null,
+      "teste": "tests/b-leg-m11-09-reactivation.test.ts",
+      "rotas": ["POST /api/v1/legacy-import/user-reactivations/:reconciliationId/resend-invitation"],
+      "falta": null,
+      "motivo": "Reenvia o convite de uma reativação existente, com uma chave de solicitação para impedir repetição do envio."
+    },
     "approvePlatformPayoutShareContract": {
       "classe": "INTERNO",
       "exige": [
