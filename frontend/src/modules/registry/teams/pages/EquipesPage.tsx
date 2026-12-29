@@ -1,6 +1,6 @@
 import { Ban, Building2, Pencil, Plus, RefreshCw, RotateCcw, UserMinus } from "lucide-react";
 import type { CSSProperties, ReactNode } from "react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { ProportionBars } from "../../../../components/charts/ProportionBars";
 
@@ -9,6 +9,7 @@ import { DenseListPagination, DenseTable, DENSE_LIST_FETCH_LIMIT, useDenseList }
 import { DetailProp, FilterChip, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction } from "../../../../components/patterns";
 import { Alert, Button, Card, Chip, SearchBar, Skeleton } from "../../../../components/ui";
 import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
+import { ApiError } from "../../../../services/api/client";
 import { useKeptList } from "../../../../hooks/useKeptList";
 import { useAuth } from "../../../../providers/AuthProvider";
 import { usePermissions } from "../../../../providers/PermissionProvider";
@@ -44,6 +45,10 @@ const memberTextStyle: CSSProperties = { margin: 0, fontSize: "var(--text-sm)" }
 const memberListStyle: CSSProperties = { ...memberTextStyle, paddingLeft: "var(--space-16)" };
 const countStyle: CSSProperties = { fontSize: "var(--text-sm)", color: "var(--text-secondary)", fontWeight: 700 };
 
+function withoutMembership(team: Team): Team {
+  return { ...team, members: [], memberCount: null, leaderUserId: null, leaderOutsideScope: false };
+}
+
 // Trocar de organização (ou de filial) sem recarregar remonta a página inteira: lista, filtro, detalhe aberto e formulário
 // da organização anterior não aparecem na nova nem podem ser salvos nela.
 export function EquipesPage() {
@@ -58,9 +63,9 @@ function EquipesContent() {
   const { items: fetched, pagination, source, refused, loading, refresh } = useTeams(STABLE_FILTERS);
   // WS-UI-REFRESH — o sistema recarrega sozinho em segundo plano (sem botão "Atualizar").
   useAutoRefresh(refresh, { enabled: Boolean(activeContext) });
-  // Se uma atualização falha, a tela mantém a última leitura boa (a falha devolve lista vazia).
+  // A última leitura boa fica disponível durante uma falha de conexão. A recusa limpa a lista.
   const scope = `${activeContext?.tenantId ?? ""}:${activeContext?.branchId ?? ""}`;
-  const { rows: items, total, kept, unavailable } = useKeptList({ items: fetched, total: pagination.total, failed: source === "fallback", scope });
+  const { rows: items, total, kept, unavailable } = useKeptList({ items: fetched, total: pagination.total, failed: source === "fallback" && !refused, scope });
 
   const [editing, setEditing] = useState<Team | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
@@ -73,6 +78,7 @@ function EquipesContent() {
   const [typeFilter, setTypeFilter] = useState<string | null>(null);
   const [expandedTeamId, setExpandedTeamId] = useState<string | null>(null);
   const [teamDetails, setTeamDetails] = useState<Record<string, Team>>({});
+  const [refusedDetails, setRefusedDetails] = useState<ReadonlySet<string>>(new Set());
   const [detailLoadingId, setDetailLoadingId] = useState<string | null>(null);
   const [detailErrorId, setDetailErrorId] = useState<string | null>(null);
   // Só a leitura mais nova do detalhe vale: uma resposta atrasada nunca cobre a que veio depois.
@@ -122,17 +128,28 @@ function EquipesContent() {
   }, [listed]);
   const shownTeams = useMemo(() => (typeFilter ? listed.filter((team) => team.type === typeFilter) : listed), [listed, typeFilter]);
 
-  // O servidor recusou a leitura: nada do que estava na tela fica, nem reabre sozinho se o acesso voltar.
+  // A recusa limpa a listagem e os detalhes; o formulário aberto conserva o texto digitado.
   useEffect(() => {
     if (!refused) return;
     detailRequest.current += 1;
     setExpandedTeamId(null);
     setTeamDetails({});
+    setEditing((team) => team ? withoutMembership(team) : null);
     setUsers([]);
-    setModalOpen(false);
-    setEditing(null);
     setActionError(null);
   }, [refused]);
+
+  const forgetTeamMembers = useCallback((teamId: string) => {
+    detailRequest.current += 1;
+    setDetailLoadingId(null);
+    setRefusedDetails((previous) => new Set(previous).add(teamId));
+    setTeamDetails((previous) => {
+      const next = { ...previous };
+      delete next[teamId];
+      return next;
+    });
+    setEditing((team) => team?.id === teamId ? withoutMembership(team) : team);
+  }, []);
 
   function openCreate() {
     setEditing(null);
@@ -177,6 +194,7 @@ function EquipesContent() {
   }
 
   function resolveLeader(team: Team): string {
+    if (refusedDetails.has(team.id)) return "—";
     if (!team.leaderUserId) return teamLeaderOutsideScopeLabel(team) ?? "—";
     // Distingue "sem líder" de "líder não resolvido" (ex.: lista de usuários indisponível).
     return usersById.get(team.leaderUserId) ?? "Líder indisponível";
@@ -200,11 +218,19 @@ function EquipesContent() {
     try {
       const detail = await getTeam(context, teamId);
       if (!current()) return "superseded";
-      if (detail) setTeamDetails((details) => ({ ...details, [teamId]: detail }));
-      else setDetailErrorId(teamId);
+      if (detail) {
+        setTeamDetails((details) => ({ ...details, [teamId]: detail }));
+        setRefusedDetails((previous) => {
+          if (!previous.has(teamId)) return previous;
+          const next = new Set(previous);
+          next.delete(teamId);
+          return next;
+        });
+      } else setDetailErrorId(teamId);
       return detail;
-    } catch {
+    } catch (error) {
       if (!current()) return "superseded";
+      if (error instanceof ApiError && (error.status === 401 || error.status === 403)) forgetTeamMembers(teamId);
       setDetailErrorId(teamId);
       return null;
     } finally {
@@ -220,6 +246,7 @@ function EquipesContent() {
   }
 
   function withDetail(team: Team): Team {
+    if (refusedDetails.has(team.id)) return withoutMembership(team);
     const detail = teamDetails[team.id];
     const members = (detail?.members ?? team.members).map((member) => ({ ...member, userName: member.userName ?? usersById.get(member.userId) ?? null }));
     return { ...team, notes: detail?.notes ?? team.notes, members };
@@ -268,8 +295,8 @@ function EquipesContent() {
       sortable: true,
       align: "right",
       tabular: true,
-      sortValue: (team) => formatTeamMemberCount(team),
-      render: (team) => formatTeamMemberCount(team),
+      sortValue: (team) => refusedDetails.has(team.id) ? "—" : formatTeamMemberCount(team),
+      render: (team) => refusedDetails.has(team.id) ? "—" : formatTeamMemberCount(team),
     },
     {
       key: "status",
@@ -330,19 +357,12 @@ function EquipesContent() {
     />
   );
 
-  if (!canRead) {
-    return (
-      <section className="page-stack work-orders-page">
-        {header}
-        <StatePanel tone="forbidden" title="Acesso não permitido" detail="Seu perfil não tem acesso às equipes. Peça ao administrador da organização." />
-      </section>
-    );
-  }
-
   return (
     <section className="page-stack work-orders-page">
       {header}
 
+      {!canRead ? <StatePanel tone="forbidden" title="Acesso não permitido" detail="Seu perfil não tem acesso às equipes. Peça ao administrador da organização." /> : null}
+      {canRead ? <>
       {kept ? <StaleDataBanner lastUpdatedAt={kept.at} onRetry={() => void refresh()} /> : null}
 
       <div className="pat-kpi-row pat-kpi-row--4" aria-live="polite">
@@ -477,7 +497,7 @@ function EquipesContent() {
                   <TeamRowDetail
                     team={complete}
                     leaderName={resolveLeader(team)}
-                    detailState={detailLoadingId === team.id ? "loading" : detailErrorId === team.id ? "error" : "loaded"}
+                    detailState={detailLoadingId === team.id ? "loading" : detailErrorId === team.id || refusedDetails.has(team.id) ? "error" : "loaded"}
                     onRetry={() => void loadTeamDetail(team.id)}
                     actions={renderActions(complete)}
                   />
@@ -500,6 +520,7 @@ function EquipesContent() {
         ) : null}
       </Card>
 
+      </> : null}
       {modalOpen ? (
         <TeamFormModal
           key={editing?.id ?? "new"}
@@ -507,6 +528,8 @@ function EquipesContent() {
           context={context}
           users={users}
           allowTypeChoice
+          accessRefused={refused || (editing !== null && refusedDetails.has(editing.id))}
+          onMemberReadRefused={forgetTeamMembers}
           onClose={closeModal}
           onSaved={() => {
             closeModal();

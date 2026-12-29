@@ -8,7 +8,7 @@ import { MemoryRouter } from "react-router-dom";
 
 import { ProcessReportPrint, MOVEMENT_PRINT_HEADERS, REMOVAL_PRINT_HEADERS } from "../src/modules/process-reports/components/ProcessReportPrint";
 import { adaptProcessMovements } from "../src/modules/process-reports/process-reports.adapter";
-import { ProcessMovementsContent } from "../src/modules/process-reports/pages/ProcessMovementsPage";
+import { FiltersButton, ProcessMovementsContent } from "../src/modules/process-reports/pages/ProcessMovementsPage";
 import { RemovalsContent } from "../src/modules/process-reports/pages/RemovalsPage";
 import { buildProcessMovementsPath, canExportProcessReport } from "../src/modules/process-reports/process-reports.service";
 import type { ProcessMovementsReport, RemovalsReport } from "../src/modules/process-reports/process-reports.types";
@@ -26,6 +26,11 @@ const removals: RemovalsReport = {
   pagination: { limit: 50, offset: 0, total: 1 },
   totalVehicles: 1,
 };
+
+test("Filtrar usa a mesma dimensão de letra dos botões pequenos", () => {
+  const html = renderToString(<FiltersButton open={false} />);
+  assert.match(html, /font-size:var\(--text-sm\)/);
+});
 
 test("T-02b-P1 menu, rota e esconde-fino pelo mesmo predicado", async () => {
   assert.equal(canAccessProcessReport(["reports:read", "screen:reports.processMovements"], "movements"), true);
@@ -179,3 +184,13 @@ function movementProps(status: "loading" | "ready" | "empty" | "error" | "forbid
 function removalProps(status: "loading" | "ready" | "empty" | "error" | "forbidden", permissions: string[]) {
   return { status, data: removals, stale: false, permissions, expandedId: null, onExpand: () => undefined, onRetry: () => undefined, onPage: () => undefined, onExport: () => undefined, onPrint: () => undefined, period: { ...PERIOD, dateType: "entry" } } as React.ComponentProps<typeof RemovalsContent>;
 }
+
+test("P-BOTOES-ENTRADAS-SAIDAS: ações usam o mesmo tamanho pequeno", () => {
+  const html = renderMovements("ready", ["reports:read", "reports:export"], null, null, null);
+  const buttons = [...html.matchAll(/<button\b[^>]*>[\s\S]*?<\/button>/g)].map((match) => match[0]);
+  for (const label of ["Exportar", "Imprimir"]) {
+    const button = buttons.find((item) => item.includes(label));
+    assert.ok(button, label);
+    assert.match(button, /ui-button--sm/, label);
+  }
+});

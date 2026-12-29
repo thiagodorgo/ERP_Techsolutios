@@ -75,6 +75,7 @@ let calls: Call[] = [];
 let teams: Record<string, Team[]> = {};
 /** Resposta forçada da próxima escrita em /teams (o 409 da trava do servidor). */
 let writeReason: string | null = null;
+let teamReadStatus = 200;
 /** Segura o detalhe da organização A, para chegar depois da troca de organização. */
 let holdDetail: Promise<void> | null = null;
 
@@ -84,6 +85,7 @@ const apiError = (status: number, reason: string) => json(status, { error: { cod
 function installFetch() {
   calls = [];
   writeReason = null;
+  teamReadStatus = 200;
   holdDetail = null;
   teams = { [ORG_A]: [GUINCHO, RONDA, COBRANCA], [ORG_B]: [NORTE] };
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -95,6 +97,7 @@ function installFetch() {
     calls.push({ method, path, tenant, body });
     const own = teams[tenant ?? ""] ?? [];
 
+    if (method === "GET" && path === "/teams" && teamReadStatus !== 200) return apiError(teamReadStatus, "acesso_recusado");
     if (method === "GET" && path === "/teams") return json(200, { data: toTeamListDto({ items: own, total: own.length, limit: 100, offset: 0 }) });
     if (method === "GET" && path === "/users") return json(200, { data: USERS[tenant ?? ""] ?? [], items: USERS[tenant ?? ""] ?? [], pagination: { limit: 200, offset: 0, total: 2 } });
     // B-USUARIOS-POR-PATIO F2 — o seletor de líder trocou a fonte para GET /users/options (só id, nome, situação, tem equipe).
@@ -577,5 +580,182 @@ test("T-05 · CA-05: detalhe do usuário separa departamento e escopo não ofere
     assert.deepEqual(options(uop), ["Não definido", "Guincho Zona Sul", "Ronda Noturna"], "departamento fica fora do escopo de acesso");
   } finally {
     await page.unmount();
+  }
+});
+
+test("P-RECUSA Equipes preserva texto digitado e avisa", async () => {
+  seed(); installFetch();
+  const page = await mount(h(EquipesPage));
+  try {
+    await press(buttonByText(page.container, "Nova equipe"), "Nova equipe");
+    await type(byId(page.container, "team-field-name"), "Rascunho preservado", "nome");
+    teamReadStatus = 403;
+    const interval = [...dom.intervals].reverse().find((item) => item.fn !== null);
+    assert.ok(interval?.fn);
+    await act(async () => interval.fn?.());
+    await settle();
+    assert.equal(propsOf(byId(page.container, "team-field-name")!).value, "Rascunho preservado");
+    assert.match(text(page.container), /acesso/i);
+  } finally { await page.unmount(); }
+});
+
+test("P-RECUSA Equipes oculta membros ao recusar leitura durante edição", async () => {
+  seed(); installFetch();
+  const page = await mount(h(EquipesPage));
+  try {
+    await press(rowOf(page.container, "Cobrança"), "departamento");
+    await press(byAriaPrefix(page.container, "Editar Cobrança"), "editar");
+    await type(byId(page.container, "team-field-name"), "Rascunho preservado", "nome");
+    assert.match(text(page.container), /Ana Souza/);
+    teamReadStatus = 403;
+    const interval = [...dom.intervals].reverse().find((item) => item.fn !== null);
+    assert.ok(interval?.fn);
+    await act(async () => interval.fn?.());
+    await settle();
+    assert.equal(propsOf(byId(page.container, "team-field-name")!).value, "Rascunho preservado");
+    assert.doesNotMatch(text(page.container), /Ana Souza/);
+  } finally { await page.unmount(); }
+});
+
+test("modal de equipe não oferece criação sem permissão no login", async () => {
+  seed(["teams:read"]); installFetch();
+  const page = await mount(h(TeamFormModal, { team: null, context: { token: `tok-${ORG_A}`, tenantId: ORG_A }, users: [], onClose: () => {}, onSaved: () => {} }));
+  try {
+    assert.equal(buttonByText(page.container, "Criar equipe"), undefined);
+  } finally { await page.unmount(); }
+});
+
+test("modal de equipe não oferece alteração de membros sem teams:update", async () => {
+  seed(["teams:read"]); installFetch();
+  const page = await mount(h(TeamFormModal, { team: COBRANCA as never, context: { token: `tok-${ORG_A}`, tenantId: ORG_A }, users: [], onClose: () => {}, onSaved: () => {} }));
+  try {
+    assert.match(text(page.container), /Ana Souza/);
+    assert.equal(buttonByText(page.container, "Salvar alterações"), undefined);
+    assert.equal(buttonByText(page.container, "Adicionar"), undefined);
+    assert.equal(byAriaPrefix(page.container, "Remover "), undefined);
+  } finally { await page.unmount(); }
+});
+
+test("J1 G-02: 403 de lista oculta inclusive o nome de membro usado como líder", async () => {
+  seed(); installFetch();
+  teams[ORG_A] = teams[ORG_A].map((item) => item.id === GUINCHO.id ? { ...item, leaderUserId: "u-ana", members: COBRANCA.members.map((member) => ({ ...member, teamId: GUINCHO.id })) } : item);
+  const page = await mount(h(EquipesPage));
+  try {
+    await press(rowOf(page.container, "Guincho Zona Sul"), "equipe");
+    await press(byAriaPrefix(page.container, "Editar Guincho Zona Sul"), "editar");
+    await type(byId(page.container, "team-field-name"), "Rascunho local", "nome");
+    assert.match(text(page.container), /Ana Souza/);
+    teamReadStatus = 403;
+    const interval = [...dom.intervals].reverse().find((item) => item.fn !== null);
+    assert.ok(interval?.fn);
+    await act(async () => interval.fn?.());
+    await settle();
+    assert.equal(propsOf(byId(page.container, "team-field-name")!).value, "Rascunho local");
+    assert.match(text(page.container), /Acesso recusado/);
+    assert.doesNotMatch(text(page.container), /Ana Souza/);
+  } finally { await page.unmount(); }
+});
+
+test("J1 G-02: 403 da leitura de detalhe do modal oculta membros", async () => {
+  seed(); installFetch();
+  const original = globalThis.fetch;
+  let detailReads = 0;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if ((init?.method ?? "GET") === "GET" && String(input).endsWith("/teams/d-cobranca") && ++detailReads === 3) {
+      return apiError(403, "acesso_recusado");
+    }
+    return original(input, init);
+  }) as typeof fetch;
+  const page = await mount(h(EquipesPage));
+  try {
+    await press(rowOf(page.container, "Cobrança"), "departamento");
+    await press(byAriaPrefix(page.container, "Editar Cobrança"), "editar");
+    await settle();
+    assert.equal(detailReads, 3);
+    const dialogs = elements(page.container, (el) => el.getAttribute("role") === "dialog");
+    assert.ok(dialogs[0]);
+    assert.doesNotMatch(text(dialogs[0]), /Ana Souza|Membros do departamento/);
+    assert.doesNotMatch(text(page.container), /Ana Souza/, "o detalhe atrás do modal também descarta os membros");
+  } finally { await page.unmount(); globalThis.fetch = original; }
+});
+
+for (const action of ["Adicionar", "Remover"] as const) {
+  test(`G-02: 403 na leitura depois de ${action} descarta os dados de membros`, async () => {
+    seed(); installFetch();
+    const original = globalThis.fetch;
+    let writes = 0;
+    let refusedReads = 0;
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes("/teams/d-cobranca/members") && ["POST", "DELETE"].includes(init?.method ?? "")) {
+        writes += 1;
+        return new Response(null, { status: 204 });
+      }
+      if ((init?.method ?? "GET") === "GET" && url.endsWith("/teams/d-cobranca") && writes) {
+        refusedReads += 1;
+        return apiError(403, "acesso_recusado");
+      }
+      return original(input, init);
+    }) as typeof fetch;
+    const team = { ...COBRANCA, leaderUserId: "u-ana" } as never;
+    const users = [
+      { id: "u-ana", name: "Ana Souza", active: true, hasTeam: true },
+      { id: "u-beto", name: "Beto Lima", active: true, hasTeam: false },
+    ];
+    const page = await mount(h(TeamFormModal, { team, context: { token: `tok-${ORG_A}`, tenantId: ORG_A }, users, onClose: () => {}, onSaved: () => {} }));
+    try {
+      assert.match(text(page.container), /Ana Souza/);
+      if (action === "Adicionar") {
+        const select = elements(page.container, (el) => el.localName === "select" && text(el).includes("Selecione um usuário"))[0];
+        const role = elements(page.container, (el) => el.localName === "input" && propsOf(el).maxLength === 60)[0];
+        await type(select, "u-beto", "novo membro");
+        await type(role, "Atendente", "função");
+      }
+      const button = action === "Adicionar" ? buttonByText(page.container, action) : byAriaPrefix(page.container, "Remover Ana Souza");
+      await press(button, action);
+      assert.equal(writes, 1);
+      assert.equal(refusedReads, 1);
+      assert.match(text(page.container), /Acesso recusado/);
+      assert.doesNotMatch(text(page.container), /Ana Souza|u-ana|Beto Lima|Membros do departamento/);
+    } finally {
+      await page.unmount();
+      globalThis.fetch = original;
+    }
+  });
+}
+
+test("G-02: um 200 atrasado da lista não desfaz a recusa mais recente", async () => {
+  seed(); installFetch();
+  const original = globalThis.fetch;
+  let releaseOlder!: () => void;
+  const held = new Promise<void>((resolve) => { releaseOlder = resolve; });
+  let listReads = 0;
+  const page = await mount(h(EquipesPage));
+  try {
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      if ((init?.method ?? "GET") === "GET" && /\/teams\?/.test(String(input))) {
+        listReads += 1;
+        if (listReads === 1) {
+          const response = await original(input, init);
+          await held;
+          return response;
+        }
+        return apiError(403, "acesso_recusado");
+      }
+      return original(input, init);
+    }) as typeof fetch;
+    const interval = [...dom.intervals].reverse().find((item) => item.fn !== null);
+    assert.ok(interval?.fn);
+    await act(async () => interval.fn?.());
+    await act(async () => interval.fn?.());
+    assert.equal(listReads, 2);
+    assert.equal(Boolean(rowOf(page.container, "Guincho Zona Sul")), false);
+    await act(async () => releaseOlder());
+    await settle();
+    assert.equal(Boolean(rowOf(page.container, "Guincho Zona Sul")), false);
+  } finally {
+    releaseOlder();
+    await page.unmount();
+    globalThis.fetch = original;
   }
 });

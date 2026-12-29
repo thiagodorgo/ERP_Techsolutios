@@ -50,8 +50,8 @@ export function useTenantSettings() {
     if (request !== sequence.current) return;
     const failed = next.source === "fallback" ? next.fallbackReason ?? "Fallback local ativo." : null;
     setState((current) =>
-      failed && !next.forbidden && current.scope === scope && current.data.items.length > 0
-        ? { ...current, failed }
+      failed && current.scope === scope && current.data.items.length > 0
+        ? { ...current, data: { ...current.data, forbidden: next.forbidden || current.data.forbidden }, failed }
         : { scope, data: next, failed, at: failed ? null : new Date().toISOString() },
     );
     setLoading(false);

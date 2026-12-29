@@ -265,3 +265,48 @@ test("paradas honestas: cabeçalho da biblioteca e um estado do padrão, sem nú
     await page.unmount();
   }
 });
+
+test("P-RECUSA Configurações preserva texto digitado e avisa", async () => {
+  let status = 200;
+  const page = await settings(["tenant_settings:read", "tenant_settings:update"], (url) => url.includes("/tenant-settings") ? (status === 200 ? ok([...SETTINGS, { key: "organization.secret", value: "SEGREDO CARREGADO", category: "organization", description: "DESCRIÇÃO CARREGADA", updatedAt: null }]) : json(status, {})) : json(500, {}));
+  try {
+    const field = elements(page.container, (el) => el.getAttribute("id") === "tenant-setting-organization-business-name")[0];
+    assert.ok(field);
+    await act(async () => (propsOf(field).onChange as (event: unknown) => void)({ target: { value: "Rascunho preservado" } }));
+    status = 403;
+    await tick();
+    const retained = elements(page.container, (el) => el.getAttribute("id") === "tenant-setting-organization-business-name")[0];
+    assert.ok(retained);
+    assert.equal(propsOf(retained).value, "Rascunho preservado");
+    assert.doesNotMatch(text(page.container), /DESCRIÇÃO CARREGADA|SEGREDO CARREGADO/);
+    assert.equal(elements(page.container, (el) => propsOf(el).value === "SEGREDO CARREGADO").length, 0);
+    assert.match(text(page.container), /acesso/i);
+  } finally { await page.unmount(); }
+});
+
+test("J1 G-01: 403 mantém apenas edição local após atualização bem-sucedida", async () => {
+  let status = 200;
+  let remote = "VALOR ORIGINAL DO SERVIDOR";
+  let lastServed = "";
+  const page = await settings(["tenant_settings:read", "tenant_settings:update"], (url) => {
+    if (!url.includes("/tenant-settings")) return json(500, {});
+    if (status === 200) lastServed = remote;
+    return status === 200 ? ok([...SETTINGS, { key: "organization.secret", value: remote, category: "organization", description: null, updatedAt: null }]) : json(status, {});
+  });
+  const byValue = (value: string) => elements(page.container, (el) => propsOf(el).value === value);
+  try {
+    const field = elements(page.container, (el) => el.getAttribute("id") === "tenant-setting-organization-business-name")[0];
+    assert.ok(field);
+    assert.equal(byValue(remote).length, 1);
+    await act(async () => (propsOf(field).onChange as (event: unknown) => void)({ target: { value: "Rascunho local" } }));
+    remote = "NOVO VALOR DO SERVIDOR";
+    await tick();
+    assert.equal(lastServed, "NOVO VALOR DO SERVIDOR");
+    status = 403;
+    await tick();
+    assert.match(text(page.container), /Acesso recusado/);
+    assert.equal(byValue("Rascunho local").length, 1);
+    const displayed = byValue("VALOR ORIGINAL DO SERVIDOR").map((el) => propsOf(el).value);
+    assert.deepEqual(displayed, []);
+  } finally { await page.unmount(); }
+});

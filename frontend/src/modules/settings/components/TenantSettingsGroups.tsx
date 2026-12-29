@@ -25,11 +25,15 @@ export function TenantSettingsGroups({
   canUpdate,
   context,
   onSaved,
+  onDirtyChange,
+  forbidden = false,
 }: {
   readonly items: readonly TenantSettingItem[];
   readonly canUpdate: boolean;
   readonly context: TenantSettingsApiContext;
   readonly onSaved?: (saved?: TenantSettingItem) => void;
+  readonly onDirtyChange?: (key: string, dirty: boolean) => void;
+  readonly forbidden?: boolean;
 }) {
   const groups = useMemo(() => groupTenantSettings(items), [items]);
 
@@ -42,13 +46,13 @@ export function TenantSettingsGroups({
 
         return (
           <Card key={group.category ?? "__uncategorized__"}>
-            <header style={groupHeaderStyle}>
+            {!forbidden ? <header style={groupHeaderStyle}>
               <Icon size={18} aria-hidden />
               <h2 style={groupTitleStyle}>{group.title}</h2>
-            </header>
+            </header> : null}
             <div>
               {group.items.map((item) => (
-                <TenantSettingRow key={item.key} item={item} canUpdate={canUpdate} context={context} onSaved={onSaved} />
+                <TenantSettingRow key={item.key} item={item} canUpdate={canUpdate} context={context} forbidden={forbidden} onSaved={onSaved} onDirtyChange={onDirtyChange} />
               ))}
             </div>
           </Card>

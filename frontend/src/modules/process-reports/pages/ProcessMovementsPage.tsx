@@ -192,7 +192,7 @@ export function PeriodSelect({ period, onPeriod, onCustom }: { readonly period: 
 }
 
 export function FiltersButton({ open, onToggle }: { readonly open: boolean; readonly onToggle?: () => void }) {
-  return <button type="button" className={`pat-btn${open ? " pat-btn--engaged" : ""}`} aria-expanded={open} aria-controls="rel-filtros" onClick={onToggle}><Filter size={14} aria-hidden="true" />Filtrar</button>;
+  return <button type="button" className={`pat-btn${open ? " pat-btn--engaged" : ""}`} style={{ fontSize: "var(--text-sm)" }} aria-expanded={open} aria-controls="rel-filtros" onClick={onToggle}><Filter size={14} aria-hidden="true" />Filtrar</button>;
 }
 
 /** Card do Filtrar (modelo: card de filtros da Auditoria): data considerada, início e fim do período. `lead` vem numa grade própria, acima; `children` são campos da mesma grade. */
@@ -247,7 +247,7 @@ export function ExportButton({ total, status, state, onExport }: { readonly tota
   const pick = (format: "csv" | "xlsx") => { setOpen(false); onExport(format); };
   return (
     <div style={{ position: "relative" }} onKeyDown={(event) => { if (event.key === "Escape") setOpen(false); }}>
-      <Button type="button" variant="secondary" aria-haspopup="menu" aria-expanded={open} disabled={reason !== null || state.busy} title={reason ?? "Planilha com as linhas e colunas da lista, com os filtros de agora"} onClick={() => setOpen((current) => !current)}>
+      <Button type="button" size="sm" variant="secondary" aria-haspopup="menu" aria-expanded={open} disabled={reason !== null || state.busy} title={reason ?? "Planilha com as linhas e colunas da lista, com os filtros de agora"} onClick={() => setOpen((current) => !current)}>
         <ArrowDownToLine size={15} aria-hidden="true" /> {state.busy ? "Preparando arquivo…" : reason ? "Exportar" : `Exportar · ${lines}`}
       </Button>
       {open && !reason ? (
@@ -262,7 +262,7 @@ export function ExportButton({ total, status, state, onExport }: { readonly tota
 
 export function PrintButton({ total, status, state, onPrint }: { readonly total: number; readonly status: ProcessReportStatus; readonly state: ReportActionState; readonly onPrint: () => void }) {
   const reason = unavailableReason(status, total, "imprimir");
-  return <Button type="button" variant="secondary" disabled={reason !== null || state.busy} title={reason ?? "Imprimir no molde do relatório do sistema antigo"} onClick={onPrint}><Printer size={15} aria-hidden="true" /> {state.busy ? "Preparando impressão…" : "Imprimir"}</Button>;
+  return <Button type="button" size="sm" variant="secondary" disabled={reason !== null || state.busy} title={reason ?? "Imprimir no molde do relatório do sistema antigo"} onClick={onPrint}><Printer size={15} aria-hidden="true" /> {state.busy ? "Preparando impressão…" : "Imprimir"}</Button>;
 }
 
 /**
