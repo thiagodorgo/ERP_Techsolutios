@@ -389,8 +389,7 @@ class _RequestCard extends StatelessWidget {
             const SizedBox(height: 4),
             Text(authorityPendingPhotosMessage(pendingPhotos), style: muted),
           ],
-          // Na web o envio e a leitura de fotos ficam para o navegador (FP-9).
-          if (offlineQueue && item.photoTargetRef != null)
+          if (item.photoTargetRef != null)
             AuthorityRemovalPhotos(
               key: ValueKey(item.photoTargetRef),
               photoTargetRef: item.photoTargetRef!,
