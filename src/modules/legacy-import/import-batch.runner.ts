@@ -59,7 +59,7 @@ import type { LegacyImportRunInput } from "./legacy-import-run-input.js";
 import { assertLegacyImportYardChannels, prepareLegacyImportYardWork } from "./legacy-import-yard-input.js";
 import { assertLegacyM02ProjectionInput } from "./importers/m02.js";
 import type { ApplyLegacyM02MediaInput } from "./importers/m02-media.import.js";
-import { assertLegacyM02MediaPieces } from "./importers/m02-media.js";
+import { assertLegacyM02MediaPieces, type LegacyM02MediaCounters } from "./importers/m02-media.js";
 import { positiveLegacyId, selectLegacyImportYardTables, type LegacyUserYardScopeEvidence } from "./legacy-import-yard-selection.js";
 import { decideCutoverUser, reconcileLegacyUsers, type LegacyUserContext, type LegacyUserRow } from "./legacy-user-reconciliation.js";
 import { resolveLegacyPermissionMapping, type LegacyProfileMap } from "./legacy-permission-mapping.js";
@@ -692,6 +692,8 @@ export class LegacyImportBatchRunner {
         m01?: LegacyM01ProjectionCounters;
         m03?: M03ArchiveCheckpoint;
         m02?: Record<string, number>;
+        m02SnapshotDate?: string;
+        m02Media?: LegacyM02MediaCounters;
         m10?: LegacyM10ProjectionCounters;
         geographic?: LegacyGeographyCounters;
         departments?: LegacyDepartmentProjectionCounters;
