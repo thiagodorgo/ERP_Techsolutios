@@ -257,6 +257,28 @@ test("[IV-04-items] conserva os motivos do POST quando a releitura falha", async
   }, () => { aptos = [vehicle(id, "BBB2B22")]; });
 });
 
+for (const [reason, itemReason, expected] of [
+  ["process_already_lotted", "already_lotted", "Já está em outro leilão"],
+  ["lot_already_closed_in_event", "lot_already_closed_in_event", "Retirado deste leilão"],
+]) {
+  test(`[J1-01] mostra o motivo por veículo da recusa 409 ${reason}`, async () => {
+    const id = "f03893fb-4c4e-4e06-b838-3ec028c815ee";
+    await withPage(MANAGE, async (container) => {
+      await openWindow(container);
+      post = () => {
+        eligibleStatus = 500;
+        return json(409, { error: {
+          code: "AUCTION_CONFLICT", reason,
+          items: [{ process_id: id, reasons: [itemReason] }],
+        } });
+      };
+      await check(box(container, "BBB2B22"));
+      await press(buttons(dialog(container), "Incluir 1 veículo")[0], "incluir");
+      assert.ok(text(dialog(container)).includes(`BBB2B22: ${expected}`), text(dialog(container)));
+    }, () => { aptos = [vehicle(id, "BBB2B22")]; });
+  });
+}
+
 test("[IV-05] carregando, erro com nova tentativa, sem acesso e vazio", async () => {
   await withPage(MANAGE, async (container) => {
     await openWindow(container);

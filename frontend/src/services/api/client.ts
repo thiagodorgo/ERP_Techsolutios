@@ -214,7 +214,9 @@ function readCanManageSelectedYard(status: number, reason: unknown, data: unknow
 }
 
 function readAuctionRejections(status: number, reason: unknown, items: unknown): readonly ApiErrorAuctionRejection[] | undefined {
-  if (status !== 422 || reason !== "process_not_eligible" || !Array.isArray(items)) return undefined;
+  const eligibilityRefusal = status === 422 && reason === "process_not_eligible";
+  const lotConflict = status === 409 && (reason === "process_already_lotted" || reason === "lot_already_closed_in_event");
+  if ((!eligibilityRefusal && !lotConflict) || !Array.isArray(items)) return undefined;
   return items.flatMap((item: unknown) => {
     if (!item || typeof item !== "object") return [];
     const { process_id, reasons } = item as { process_id?: unknown; reasons?: unknown };
