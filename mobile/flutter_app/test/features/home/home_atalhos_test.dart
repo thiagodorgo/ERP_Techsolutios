@@ -185,15 +185,25 @@ Future<List<_Toque>> _percorrer(
 /// A rota existe na tabela do roteador que o app usa de verdade.
 void _existemEmProducao(Iterable<String> destinos) {
   final container = ProviderContainer();
-  addTearDown(container.dispose);
-  final config = container.read(appRouterProvider).configuration;
-  for (final destino in destinos) {
-    final match = config.findMatch(Uri.parse(destino));
-    expect(
-      match.isError || match.matches.isEmpty,
-      isFalse,
-      reason: 'atalho para rota que não existe em produção: $destino',
-    );
+  try {
+    final config = container.read(appRouterProvider).configuration;
+    for (final destino in destinos) {
+      final match = config.findMatch(Uri.parse(destino));
+      expect(
+        match.isError || match.matches.isEmpty,
+        isFalse,
+        reason: 'atalho para rota que não existe em produção: $destino',
+      );
+    }
+  } finally {
+    // `appRouterProvider` assiste o `routerNotifierProvider`, que lê
+    // `authStateProvider`/`authorityAuthStateProvider` (assíncronos). Num
+    // `ProviderContainer` solto (sem `ProviderScope`/vsync do Flutter), o
+    // `onData` desses provedores agenda um `Timer(Duration.zero)` no vsync
+    // padrão. Descartar o contêiner ANTES do microtask pendente rodar marca o
+    // scheduler como `_disposed` e impede esse relógio — senão o tearDown
+    // (`!timersPending`) acusa "A Timer is still pending".
+    container.dispose();
   }
 }
 
