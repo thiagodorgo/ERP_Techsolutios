@@ -480,10 +480,13 @@ test("T-TOP-04 nome literal não casa com parâmetro e nenhuma rota fica solta",
     // B-LEG-M07-07 — a lista de notas é da tela Documentos fiscais e do painel da nota nas telas do processo.
     "GET /api/v1/fiscal/documents": "finance.fiscalDocuments,patios.processDetail,patios.processes",
     "GET /api/v1/fuel-logs/summary": "fleet.fuel",
+    // B-FROTA-INTERLIGADA: nome literal não casa com o parâmetro /fuel-logs/:fuelLogId.
+    "GET /api/v1/fuel-logs/fleet-consumption": "",
     // B-FROTA-INTERLIGADA: os três moldes literais não herdam a tela de um detalhe por :id.
     "GET /api/v1/fuel-logs/payable-review": "",
     "GET /api/v1/maintenance-orders/payable-review": "",
     "GET /api/v1/fines/payable-review": "",
+    "GET /api/v1/insurance-policies/payable-review": "",
     // B-LEG-M04-07a/07d: a lista serve aos seletores e o detalhe tem as telas Contas e Extrato.
     "GET /api/v1/financial-accounts": "finance.accounts,finance.cheques,finance.dashboard,finance.payables,finance.receivables,finance.reconciliation,finance.statement,patios.yardDetail,patios.yards",
     "GET /api/v1/financial-accounts/:financialAccountId": "finance.accounts,finance.statement",
@@ -526,8 +529,10 @@ test("T-TOP-04 nome literal não casa com parâmetro e nenhuma rota fica solta",
   assert.deepEqual(todas.filter((rota) => rota.telasAntes.length > 0 && rota.telasDepois.length === 0).map((rota) => rota.operacao), [
     "GET /api/v1/work-orders/vehicle-options",
     "GET /api/v1/fuel-logs/payable-review",
+    "GET /api/v1/fuel-logs/fleet-consumption",
     "GET /api/v1/maintenance-orders/payable-review",
     "GET /api/v1/fines/payable-review",
+    "GET /api/v1/insurance-policies/payable-review",
   ]);
 
   // Toda ligação embutida aponta para uma tela que existe.

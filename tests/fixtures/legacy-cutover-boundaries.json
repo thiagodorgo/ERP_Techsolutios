@@ -1013,6 +1013,7 @@
   "src/modules/operator-profiles/operator-profile.routes.ts router.use(createPersistentRbacContextMiddleware());",
   "src/modules/operator-profiles/operator-profile.routes.ts router.use(tenantContextMiddleware);",
   "src/modules/owner-portal/owner-portal.routes.ts router.get \"/dossier\"",
+  "src/modules/owner-portal/owner-portal.routes.ts router.get \"/payer/cep/:cep\"",
   "src/modules/owner-portal/owner-portal.routes.ts router.get \"/photos/:opaqueRef\"",
   "src/modules/owner-portal/owner-portal.routes.ts router.post \"/challenge\"",
   "src/modules/owner-portal/owner-portal.routes.ts router.post \"/lookup\"",
