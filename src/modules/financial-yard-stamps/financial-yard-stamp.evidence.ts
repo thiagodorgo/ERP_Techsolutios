@@ -126,6 +126,7 @@ type ManualSettlementRow = {
   readonly paid_at: Date;
   readonly process_yard_id: string | null;
   readonly process_created_at: Date;
+  readonly title_amount_cents: bigint;
 };
 
 export type ManualSettlementEvidence = {
@@ -169,12 +170,14 @@ export async function manualSettlementFamilies({ tx, tenantId }: YardStampEviden
              AND NOT EXISTS (SELECT 1 FROM moved_after_payment m WHERE m.process_id = p.id) -- patio mudou
            ) AS proven,
            s.title_id, s.entry_id, s.process_id, s.account_id, s.paid_at,
-           p.yard_id AS process_yard_id, p.created_at AS process_created_at
+           p.yard_id AS process_yard_id, p.created_at AS process_created_at,
+           (t.amount * 100)::bigint AS title_amount_cents
     FROM settlement s
+    JOIN financial_titles t ON t.tenant_id = s.tenant_id AND t.id = s.title_id
     JOIN impound_processes p ON p.tenant_id = s.tenant_id AND p.id = s.process_id
     UNION ALL
     SELECT 'work_order_moved'::text, false, m.title_id, NULL::uuid, m.process_id, NULL::uuid,
-           NULL::timestamptz, NULL::uuid, NULL::timestamptz
+           NULL::timestamptz, NULL::uuid, NULL::timestamptz, NULL::bigint
     FROM moved_after_title m
   `;
 
@@ -208,7 +211,7 @@ async function manualSettlementFamily({ tx, tenantId }: YardStampEvidenceContext
     origin: "manual_settlement" as StampOrigin,
     proof,
     items,
-    amountCents: 0,
+    amountCents: Number(row.title_amount_cents),
     personId: null,
     accountId,
     occurredAt,
