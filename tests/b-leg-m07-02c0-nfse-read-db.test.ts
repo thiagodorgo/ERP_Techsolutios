@@ -69,7 +69,7 @@ if (!databaseUrl) {
       if (!immutableTrail) organizations.push(tenant.id);
       return tenant.id;
     }
-    const tenantId = await organization();
+    const tenantId = await organization({ immutableTrail: true });
     const otherTenantId = await organization();
     const firstYard = await prisma.yard.create({ data: { tenant_id: tenantId, name: "Pátio Um", address: "Rua Um", city_ibge_code: "3550308" } });
     const secondYard = await prisma.yard.create({ data: { tenant_id: tenantId, name: "Pátio Dois", address: "Rua Dois", city_ibge_code: "3550308" } });
@@ -86,8 +86,15 @@ if (!databaseUrl) {
       ) RETURNING id
     `;
     assert.ok(custodyProcess);
-    await prisma.impoundRelease.create({
-      data: { tenant_id: tenantId, process_id: custodyProcess.id, status: "COMPLETED", released_at: at, settled_total: "848.02" },
+    const release = await prisma.impoundRelease.create({
+      data: { tenant_id: tenantId, process_id: custodyProcess.id, kind: "STANDARD", status: "COMPLETED", released_at: at, settled_total: "848.02" },
+    });
+    await prisma.custodyEvent.create({
+      data: {
+        tenant_id: tenantId, process_id: custodyProcess.id, seq: 1, type: "RELEASE",
+        payload: { releaseId: release.id }, occurred_at: at,
+        prev_hash: "0".repeat(64), hash: "1".repeat(64),
+      },
     });
     await prisma.processCharge.createMany({
       data: [
