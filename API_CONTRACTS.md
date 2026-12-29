@@ -2883,7 +2883,7 @@ Base: `/api/v1/letter-cadastros`. A organização vem exclusivamente do ator aut
 - `GET|POST /auctioneers`, `PATCH|DELETE /auctioneers/:id` e `PUT /auctioneers/assignments/by-edict`: leitura exige `impound:read`; escrita exige `impound:update`.
 - `GET|POST /signatories` e `PATCH|DELETE /signatories/:id`: exigem `authority_credentials:manage`.
 - `GET|POST /authority-seals` e `PATCH|DELETE /authority-seals/:id`: leitura exige `impound:read`; escrita exige `impound:update`.
-- Para signatários e selos, alteração e revogação por ID devolvem `404 not_found` se a ficha está ausente ou fora do alcance de leitura. Quem vê a ficha sem alcance de escrita recebe `403 branch_write_forbidden`, inclusive ao anexar ou excluir a imagem da ficha. Criação exige alcance de escrita na filial informada; filial fora desse alcance recebe o mesmo 403 de um ID inexistente.
+- Para signatários e selos, alteração e revogação por ID devolvem `404 not_found` se a ficha está ausente ou fora do alcance de leitura. Quem vê a ficha sem alcance de escrita recebe `403 branch_write_forbidden`, inclusive ao anexar ou excluir a imagem da ficha. A criação exige alcance de escrita na filial informada. Sem esse alcance, devolve `403 branch_write_forbidden`. Na criação de selo, uma filial inexistente ou alheia devolve `404 not_found` quando o ator tem alcance de organização inteira.
 
 As respostas são allowlists: nunca incluem `tenant_id`, chave/caminho de storage, base64 ou binário. Nome completo e carteira funcional de signatário só aparecem sob `authority_credentials:manage`. Assinaturas e selos usam anexos vinculados ao cadastro; upload aceita apenas `image/png` e `image/jpeg` e download exige `impound:notify`.
 
