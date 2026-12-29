@@ -11,10 +11,12 @@ import type { FineActorContext } from "./fine.types.js";
 class PrismaFineCostUnit implements FineCostUnit {
   constructor(private readonly prisma: PrismaClient) {}
 
-  run<T>(actor: FineActorContext, fineId: string, work: (unit: FineCostContext) => Promise<T>): Promise<T> {
+  run<T>(actor: FineActorContext, fineIds: readonly string[], work: (unit: FineCostContext) => Promise<T>): Promise<T> {
     return withTenantRls(this.prisma, actor.tenantId, async (tx) => {
       const { finance, scope } = await readFleetCostFinanceInTx(tx, this.prisma, actor);
-      await tx.$queryRaw`SELECT id FROM fines WHERE tenant_id = ${actor.tenantId}::uuid AND id = ${fineId}::uuid FOR NO KEY UPDATE`;
+      for (const fineId of [...fineIds].sort()) {
+        await tx.$queryRaw`SELECT id FROM fines WHERE tenant_id = ${actor.tenantId}::uuid AND id = ${fineId}::uuid FOR NO KEY UPDATE`;
+      }
       const statements = new ProfessionalStatementService(new PrismaProfessionalStatementRepository(tx), async (tenantId, id) => {
         const profile = await tx.operatorProfile.findFirst({
           where: { tenant_id: tenantId, id },

@@ -2,6 +2,10 @@ import { randomUUID } from "node:crypto";
 
 import type { EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
 import { assertFleetSourceTitleAccess, reconcileFleetCostInUnit } from "../fleet-finance/fleet-cost-link.js";
+import {
+  confirmReviewedPayable, fleetPayableSnapshot, hasFleetPayableHistory, parseFleetPayableSelection, requireFleetPayableReview,
+} from "../fleet-finance/fleet-payable-review.js";
+import type { FleetCost } from "../fleet-finance/fleet-cost.types.js";
 import type { FinancialUowContext } from "../financial-uow/financial-uow.js";
 import { normalizeModuleKeys } from "../platform/platform-modules.service.js";
 import { responsibleAccess, type ResponsibleReferences } from "../operator-profiles/responsible-access.js";
@@ -95,7 +99,7 @@ export type FineCostContext = {
 };
 
 export interface FineCostUnit {
-  run<T>(actor: FineActorContext, fineId: string, work: (unit: FineCostContext) => Promise<T>): Promise<T>;
+  run<T>(actor: FineActorContext, fineIds: readonly string[], work: (unit: FineCostContext) => Promise<T>): Promise<T>;
 }
 
 export type FineReferenceResolvers = ResponsibleReferences & {
@@ -326,8 +330,55 @@ export class FineService {
 
   private runCostUnit<T>(actor: FineActorContext, fineId: string, work: (unit: FineCostContext) => Promise<T>): Promise<T> {
     return this.references.costUnit
-      ? this.references.costUnit.run(actor, fineId, work)
+      ? this.references.costUnit.run(actor, [fineId], work)
       : work({ fines: this.repository, statementEffects: this.references });
+  }
+
+  async listPayableReview(actor: FineActorContext, query: RawRecord) {
+    return this.runPayableReview(actor, [], async (unit, finance) => {
+      const page = await unit.fines.list({
+        tenantId: actor.tenantId, isActive: true, limit: parseLimit(query.limit), offset: parseOffset(query.offset),
+      });
+      const items = [];
+      for (const fine of page.items) {
+        const cost = reviewableFineCost(fine);
+        if (cost && !(await hasFleetPayableHistory(finance, actor.tenantId, "fine", fine.id))) {
+          items.push(fleetPayableSnapshot(cost));
+        }
+      }
+      const nextOffset = page.offset + page.items.length;
+      return { items, nextOffset: nextOffset < page.total ? nextOffset : null };
+    });
+  }
+
+  async confirmPayableReview(actor: FineActorContext, body: RawRecord) {
+    const items = parseFleetPayableSelection(body.items, "fine");
+    return this.runPayableReview(actor, items.map(({ id }) => id), async (unit, finance) => {
+      const results = [];
+      for (const reviewed of items) {
+        const fine = await this.getEntity(actor, reviewed.id, unit.fines);
+        results.push(await confirmReviewedPayable(finance, actor, reviewableFineCost(fine), reviewed));
+      }
+      return results;
+    });
+  }
+
+  async assertManualPayableAlreadyLinked(actor: FineActorContext, fineId: string): Promise<void> {
+    await this.runCostUnit(actor, fineId, async ({ finance }) => {
+      if (finance && !(await hasFleetPayableHistory(finance, actor.tenantId, "fine", fineId))) {
+        throw new FineError(409, "FINE_CONFLICT", "fine_review_required", "Confira e selecione a multa no inventário antes de lançar a primeira conta.");
+      }
+    });
+  }
+
+  private runPayableReview<T>(
+    actor: FineActorContext,
+    ids: readonly string[],
+    work: (unit: FineCostContext, finance: FinancialUowContext) => Promise<T>,
+  ): Promise<T> {
+    const unit = this.references.costUnit;
+    if (!unit) throw new FineError(403, "FINE_FORBIDDEN", "module_not_enabled", "Financeiro não habilitado.");
+    return unit.run(actor, ids, (ctx) => work(ctx, requireFleetPayableReview(ctx.finance, ctx.scope)));
   }
 
   // O lançamento manual conserva a guarda de disposição. Com título já existente, o rail
@@ -450,14 +501,29 @@ async function reconcileFineCost(
   operation: "create" | "update",
   scope?: EffectiveUserAccessScope,
 ): Promise<void> {
-  if (!fine.prazoPagamento) return;
-  await reconcileFleetCostInUnit(finance, actor, {
+  const cost = fineCost(fine, operation === "update");
+  if (cost) {
+    await reconcileFleetCostInUnit(finance, actor, cost, (title) => assertFleetSourceTitleAccess(title, scope, actor.userId, fine.createdBy));
+  }
+}
+
+function fineCost(fine: Fine, legacy: boolean): FleetCost | undefined {
+  if (!fine.prazoPagamento) return undefined;
+  return {
     sourceType: "fine", sourceId: fine.id, amount: fine.valor,
     active: fine.isActive, eligible: fine.status !== "cancelada" && fine.status !== "deferida",
-    legacy: operation === "update", partyName: fine.orgao,
+    legacy, partyName: fine.orgao,
     incurredAt: fine.dataInfracao, dueDate: fine.prazoPagamento,
     description: `Multa ${fine.numeroAuto}`,
-  }, (title) => assertFleetSourceTitleAccess(title, scope, actor.userId, fine.createdBy));
+  };
+}
+
+function reviewableFineCost(fine: Fine): FleetCost | undefined {
+  const cost = fineCost(fine, true);
+  if (!cost || !cost.active || !cost.eligible || fine.status === "paga" || fleetPayableSnapshot(cost).amountCents <= 0) {
+    return undefined;
+  }
+  return cost;
 }
 
 const memoryRepository = new InMemoryFineRepository();
@@ -466,19 +532,24 @@ let defaultServicePromise: Promise<FineService> | undefined;
 export function createMemoryFineService(coreService: ICoreSaasService): FineService {
   const references = createDefaultReferenceResolvers(coreService);
   const costUnit: FineCostUnit = {
-    async run(actor, fineId, work) {
+    async run(actor, fineIds, work) {
       const tenant = await coreService.getTenantForActor(actor.tenantId, actor.tenantId);
       const financeEnabled = normalizeModuleKeys(tenant.modules).includes("finance");
       const { createDefaultFinancialUnitOfWork } = await import("../financial-uow/index.js");
       const financial = await createDefaultFinancialUnitOfWork();
       return financial.run(actor.tenantId, async (finance) => {
-        const before = await memoryRepository.findById(actor.tenantId, fineId);
-        const restoreStatements = getMemoryProfessionalStatementRepositoryForTests().snapshotSourceForUow(actor.tenantId, "fine", fineId);
+        const restore = await Promise.all(fineIds.map(async (id) => {
+          const before = await memoryRepository.findById(actor.tenantId, id);
+          const restoreStatements = getMemoryProfessionalStatementRepositoryForTests().snapshotSourceForUow(actor.tenantId, "fine", id);
+          return () => {
+            memoryRepository.restoreForCostUnit(actor.tenantId, id, before);
+            restoreStatements();
+          };
+        }));
         try {
           return await work({ fines: memoryRepository, finance: financeEnabled ? finance : undefined, statementEffects: references });
         } catch (error) {
-          memoryRepository.restoreForCostUnit(actor.tenantId, fineId, before);
-          restoreStatements();
+          for (const revert of restore) revert();
           throw error;
         }
       });

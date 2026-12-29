@@ -52,6 +52,25 @@ export function createFineRouter(
   );
 
   router.get(
+    "/fines/payable-review",
+    requirePermission(FINE_PERMISSIONS.read),
+    requirePermission(FINE_SCREEN_PERMISSION),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await controller.listPayableReview(request));
+    }),
+  );
+
+  router.post(
+    "/fines/payable-review",
+    requirePermission(FINE_PERMISSIONS.read),
+    requirePermission(FINE_SCREEN_PERMISSION),
+    requirePermission("financial_titles:create"),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await controller.confirmPayableReview(request));
+    }),
+  );
+
+  router.get(
     "/fines/:fineId",
     requirePermission(FINE_PERMISSIONS.read),
     requirePermission(FINE_SCREEN_PERMISSION),
@@ -78,6 +97,7 @@ export function createFineRouter(
     "/fines",
     createPayableSourceRoutes({
       sourceType: "fine",
+      beforeLaunch: async (actor, sourceId) => (await resolveService()).assertManualPayableAlreadyLinked(actor, sourceId),
       resolveOwnership: async (actor, sourceId) => {
         await (await resolveService()).assertPayableDispositionAllowed(actor, sourceId);
       },

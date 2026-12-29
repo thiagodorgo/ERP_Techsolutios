@@ -336,3 +336,57 @@ test("J1-LEGADO — mudar forma de pagamento do abastecimento não lança uma ob
   const title = await titles.findActiveBySource(tenant.id, "fuel_log", log.id, "payable");
   assert.equal(title?.amount, undefined);
 });
+
+test("T-F7-MULTA — conferência em lote é atômica e o reenvio preserva os títulos", async (t) => {
+  const { tenant, vehicle, titles, periods, request } = await fixture(t);
+  const { getMemoryFineRepositoryForTests } = await import("../src/modules/fines/fine.service.js");
+  const repo = getMemoryFineRepositoryForTests();
+  const seed = (number: string, date: string, status: "recebida" | "paga" = "recebida") => repo.create({
+    tenantId: tenant.id, vehicleId: vehicle.id, numeroAuto: number, orgao: "Órgão de teste",
+    valor: 100, pontos: 0, status, dataInfracao: new Date(date), prazoPagamento: new Date("2026-12-08T13:00:00Z"),
+  });
+  const first = await seed("F7-1", "2026-10-08T13:00:00Z");
+  const second = await seed("F7-2", "2026-11-08T13:00:00Z");
+  await seed("F7-PAGA", "2026-11-08T13:00:00Z", "paga");
+
+  const path = "/fines/payable-review";
+  const inventory = await request(path);
+  assert.equal(inventory.status, 200, JSON.stringify(inventory.body));
+  const items = inventory.body.items as Array<{ id: string; amountCents: number; incurredAt: string }>;
+  items.sort((left, right) => left.incurredAt.localeCompare(right.incurredAt));
+  assert.deepEqual(new Set(items.map(({ id }) => id)), new Set([first.id, second.id]));
+  assert.equal(items.every(({ amountCents }) => amountCents === 10000), true);
+
+  const allTitles = () => titles.list({ tenantId: tenant.id, includeDeleted: true, limit: 10, offset: 0 });
+  const manual = await request(`/fines/${first.id}/payable`, "POST", {
+    party_type: "other", party_name: "Órgão de teste", amount: 100, due_date: "2026-12-08",
+  });
+  assert.equal(manual.status, 409);
+  assert.equal(manual.body.error.reason, "fine_review_required");
+  const changed = items.map((item) => item.id === first.id ? { ...item, amountCents: 13000 } : item);
+  const stale = await request(path, "POST", { items: changed });
+  assert.equal(stale.status, 409);
+  assert.equal(stale.body.error.reason, "fine_review_changed");
+  assert.equal((await allTitles()).total, 0);
+
+  periods.setPeriodStatus(tenant.id, "2026-11", "closed");
+  const closed = await request(path, "POST", { items });
+  assert.equal(closed.status, 422);
+  assert.equal((await allTitles()).total, 0);
+
+  periods.setPeriodStatus(tenant.id, "2026-11", "reopened");
+  const confirmed = await request(path, "POST", { items });
+  assert.equal(confirmed.status, 200, JSON.stringify(confirmed.body));
+  assert.equal(confirmed.body.data.length, 2);
+  const replay = await request(path, "POST", { items });
+  assert.equal(replay.status, 200, JSON.stringify(replay.body));
+  assert.deepEqual(replay.body.data, confirmed.body.data);
+  assert.equal((await allTitles()).total, 2);
+  assert.deepEqual((await request(path)).body.items, []);
+  const { getMemoryFinancialTitleChangeRepositoryForTests } = await import("../src/modules/financial-titles/financial-title.service.js");
+  for (const title of (await allTitles()).items) {
+    const history = await getMemoryFinancialTitleChangeRepositoryForTests().listByTitle(tenant.id, title.id, 10);
+    assert.deepEqual(history.map(({ kind }) => kind), ["launched"]);
+    assert.equal(history[0]?.actor.userId, title.createdBy);
+  }
+});

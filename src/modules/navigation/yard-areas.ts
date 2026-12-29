@@ -1102,6 +1102,8 @@ export const YARD_AREAS: readonly YardArea[] = [
     "GET /maintenance-orders/:id/payable",
     "POST /maintenance-orders/:id/payable",
     "DELETE /maintenance-orders/:id/payable",
+    "GET /fines/payable-review",
+    "POST /fines/payable-review",
     "GET /fines/:id/payable",
     "POST /fines/:id/payable",
     "DELETE /fines/:id/payable",

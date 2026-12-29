@@ -199,6 +199,42 @@ if (!databaseUrl) {
     assert.equal(await admin.financialTitleChange.count({ where: { tenant_id: tenantId } }), 0);
   });
 
+  test("T-F7-MULTA-db — seleção confirmada tem rollback e trilha única por origem", async () => {
+    const { tenantId, vehicle, author } = await seedTenant();
+    const fines = [];
+    for (const [numero_auto, date] of [["F7-01", "2026-10-08"], ["F7-02", "2026-11-08"]]) {
+      fines.push(await admin.fine.create({
+        data: {
+          tenant_id: tenantId, vehicle_id: vehicle.id, numero_auto, orgao: "Órgão de teste",
+          data_infracao: new Date(date + "T13:00:00Z"), prazo_pagamento: new Date("2026-12-08T13:00:00Z"),
+          valor: 275.25, status: "recebida", created_by: author.userId,
+        },
+      }));
+    }
+
+    const path = "/fines/payable-review";
+    const inventory = await json(200, call(author, path));
+    const items = inventory.items as Array<{ id: string; amountCents: number; incurredAt: string }>;
+    items.sort((left, right) => left.incurredAt.localeCompare(right.incurredAt));
+    assert.deepEqual(items.map(({ id }) => id), fines.map(({ id }) => id));
+    assert.deepEqual(items.map(({ amountCents }) => amountCents), [27525, 27525]);
+    const scope = { tenant_id: tenantId };
+    const period = await admin.financialPeriodClose.create({
+      data: { ...scope, period: "2026-11", status: "closed", closed_at: new Date(), closed_by: author.userId },
+    });
+    const rejected = await json(422, call(author, path, "POST", { items }));
+    assert.equal(rejected.error.reason, "period_closed");
+    assert.equal(await admin.financialTitle.count({ where: scope }), 0);
+    assert.equal(await admin.financialTitleChange.count({ where: scope }), 0);
+
+    await admin.financialPeriodClose.update({ where: { id: period.id }, data: { status: "reopened" } });
+    const first = await json(200, call(author, path, "POST", { items }));
+    const replay = await json(200, call(author, path, "POST", { items }));
+    assert.deepEqual(replay.data, first.data);
+    assert.equal(await admin.financialTitle.count({ where: scope }), 2);
+    assert.equal(await admin.financialTitleChange.count({ where: { ...scope, kind: "launched", actor_user_id: author.userId } }), 2);
+  });
+
   test("T-F4-MULTA-db — conta do órgão e recuperação separada, com rollback após tentativa de lançar a conta", async () => {
     const { tenantId, vehicle, author, driver, profile, seedActor } = await seedTenant();
     const statementRead = ["professional_statements:read", "screen:fleet.statement", "screen:fleet.statementDetail"] as const;
