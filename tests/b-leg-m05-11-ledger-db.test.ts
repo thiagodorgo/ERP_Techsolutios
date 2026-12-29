@@ -56,6 +56,10 @@ if (!connectionString) {
     const connection = (await admin.$queryRawUnsafe<Array<{ id: string }>>(
       "INSERT INTO payment_connections (tenant_id,provider,scope,active,methods) VALUES ($1::uuid,'stripe','organization',true,ARRAY['pix','credit_card','debit_card']) RETURNING id", tenant,
     ))[0]!.id;
+    await admin.providerConnection.create({ data: {
+      id: connection, tenant_id: tenant, provider: "stripe", kind: "payment", environment: "sandbox",
+      label: "Stripe teste", status: "active", created_by: randomUUID(),
+    } });
     const intent = (await admin.$queryRawUnsafe<Array<{ id: string }>>(
       `INSERT INTO impound_payment_intents (tenant_id,process_id,status,amount,methods,payer_name,payer_document,provider,payment_connection_id,expires_at,settled_charge_ids)
        VALUES ($1::uuid,$2::uuid,'pending',$4::numeric,ARRAY['pix'],'Pagador Sintético','00000000000','stripe',$3::uuid,now()+interval '1 day','{}'::uuid[]) RETURNING id`,

@@ -59,6 +59,11 @@ async function seedLedger(db: Client) {
     [connectionId, tenantId],
   );
   await db.query(
+    `INSERT INTO provider_connections (id, tenant_id, kind, provider, environment, label, status, created_by)
+     VALUES ($1, $2, 'payment', 'stripe', 'sandbox', 'Stripe teste', 'active', gen_random_uuid())`,
+    [connectionId, tenantId],
+  );
+  await db.query(
     `INSERT INTO impound_payment_intents
        (id, tenant_id, process_id, status, amount, methods, payer_name, payer_document, provider, payment_connection_id, expires_at, settled_charge_ids)
      VALUES ($1, $2, $3, 'pending', 1.01, ARRAY['pix'], 'Pagador do drill', '00000000000', 'stripe', $4, now() + interval '1 day', '{}'::uuid[])`,

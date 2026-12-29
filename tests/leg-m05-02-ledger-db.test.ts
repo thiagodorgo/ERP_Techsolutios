@@ -78,13 +78,17 @@ async function seedBase(options: SeedOptions = {}) {
     },
   });
   const process = await createProcess();
+  const connection = await admin.providerConnection.create({ data: {
+    tenant_id: tenantId, provider: "asaas", kind: "payment", environment: "sandbox",
+    label: "Asaas teste", status: "active", created_by: actorId,
+  } });
   const createIntent = (processId: string) => admin.impoundPaymentIntent.create({
     data: {
       tenant_id: tenantId, process_id: processId, amount: options.amount ?? "100.00", methods: ["pix"],
       status: options.intentStatus ?? "pending", paid_amount: options.paidAmount ?? "0.00",
       refunded_amount: options.paidAmount ?? "0.00", created_at: ruleBusinessAt,
       payer_name: "Pagador sintético", payer_document: "00000000000", provider: "asaas",
-      payment_connection_id: randomUUID(), expires_at: new Date("2030-01-01T00:00:00Z"), settled_charge_ids: [],
+      payment_connection_id: connection.id, expires_at: new Date("2030-01-01T00:00:00Z"), settled_charge_ids: [],
     },
   });
   const intent = await createIntent(process.id);

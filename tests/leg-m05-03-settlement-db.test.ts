@@ -27,8 +27,9 @@ test("T-01/T-02 F1 · duas entregas simultâneas fazem uma baixa e o replay pres
       const actor = await tx.user.create({
         data: { tenant_id: tenantId, name: "Operador", email: `${tenantId}@example.invalid` },
       });
+      const branchId = await insertFilialSql(tx, tenantId);
       const yard = await tx.yard.create({
-        data: { tenant_id: tenantId, name: "Pátio sintético", address: "Rua 1", active: true },
+        data: { tenant_id: tenantId, branch_id: branchId, name: "Pátio sintético", address: "Rua 1", active: true },
       });
       const profile = await tx.jurisdictionProfile.create({
         data: { tenant_id: tenantId, name: "Perfil", scope: "PUBLIC_AGREEMENT" },
@@ -39,6 +40,10 @@ test("T-01/T-02 F1 · duas entregas simultâneas fazem uma baixa e o replay pres
         regime_scope: "PUBLIC_AGREEMENT", regime_owner_notif_days: 5, regime_notice_edict_day: 10,
         regime_auction_eligible_day: 60, regime_auction_edict_business_days: 15,
         regime_daily_model: "ROLLING_24H", regime_daily_cap: "SIX_MONTHS", regime_release_requirements: [],
+      } });
+      await tx.providerConnection.create({ data: {
+        id: connectionId, tenant_id: tenantId, provider: "stripe", kind: "payment", environment: "sandbox",
+        label: "Stripe teste", status: "active", created_by: actor.id,
       } });
       const intent = await tx.impoundPaymentIntent.create({ data: {
         tenant_id: tenantId, process_id: process.id, amount: 100, methods: ["pix"], created_at: at,
