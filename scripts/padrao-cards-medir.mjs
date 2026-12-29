@@ -130,6 +130,11 @@ function montarApi() {
   }));
   const config = ["business_name", "theme"].map((chave) => ({ key: `organization.${chave}`, value: "Organização Exemplo", category: "organization", description: null, updatedAt: AT }));
 
+  const chamados = [1, 2].map((n) => ({
+    id: `00000000-0000-4000-8000-0000000000${n}1`, plate: `TST${n}A00`, vehicleModel: "Sedan", vehicleColor: "Prata", status: "RECEIVED", pendingFields: [], hasNewInfo: false,
+    joinedCount: 0, requestedAt: AT, receivedAt: AT, updatedAt: AT, authorityName: "Órgão Sintético", yardId: "y1", yardName: "Pátio Norte", workOrderId: `os-${n}`,
+  }));
+
   return (nome, caminho) => {
     const [, recurso, id] = caminho.split("/");
     switch (recurso) {
@@ -169,6 +174,7 @@ function montarApi() {
       case "stock-movements": return lista(est.movimentos);
       case "cycle-counts": return id ? data({ ...est.contagens[0], entries: [] }) : lista(est.contagens);
       case "legacy-import": return data(espera);
+      case "authority-removals": return { data: caminho === "/authority-removals" ? chamados : {}, pagination: lista(chamados).pagination };
       case "operations":
         if (caminho.startsWith("/operations/dispatches/")) return data({ ...um(desp.DISPATCHES, caminho.split("/")[3]), timeline: [] });
         if (caminho === "/operations/dispatches") return lista(desp.DISPATCHES);
