@@ -43,7 +43,7 @@ test("T-15/T-19/T-20 DB: POST recorta, ensaia sem gravar e retoma o lote Prisma"
         await tx.branch.deleteMany({ where });
         await tx.userRoleAssignment.deleteMany({ where });
         await tx.rolePermission.deleteMany({ where: { role: { tenant_id: tenantId } } });
-        await tx.role.deleteMany({ where });
+        await tx.role.deleteMany({ where: { tenant_id: tenantId } });
         await tx.user.deleteMany({ where });
       });
       await db.tenant.delete({ where: { id: tenantId } });
@@ -57,7 +57,7 @@ test("T-15/T-19/T-20 DB: POST recorta, ensaia sem gravar e retoma o lote Prisma"
     const actor = await tx.user.create({ data: {
       ...where, name: "Operador", email: `${slug}@example.invalid`, status: "active",
     } });
-    const role = await tx.role.create({ data: { ...where, key: "tenant_admin", name: "Administrador", scope: "tenant" } });
+    const role = await tx.role.create({ data: { tenant_id: tenantId, key: "tenant_admin", name: "Administrador", scope: "tenant" } });
     await tx.userRoleAssignment.create({ data: { ...where, user_id: actor.id, role_id: role.id } });
     const branch = await tx.branch.create({ data: { ...where, code: "F01", name: "Filial", kind: "FILIAL", status: "active" } });
     const group = await tx.yardGroup.create({ data: { ...where, name: "Grupo" } });
