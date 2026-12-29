@@ -151,15 +151,36 @@ class _VisitanteLetra extends RecursiveAstVisitor<void> {
   void visitMethodInvocation(MethodInvocation node) {
     if (node.target?.toSource() == 'TextScaler' &&
         node.methodName.name == 'linear') {
-      final numeros = _Numeros();
-      node.argumentList.accept(numeros);
-      if (numeros.temNumero) {
-        ocorrencias.add(
-          OcorrenciaLetra(linhas.getLocation(node.offset).lineNumber, 'L4'),
-        );
-      }
+      _escalaLinear(node.argumentList, node.offset);
     }
     super.visitMethodInvocation(node);
+  }
+
+  @override
+  void visitInstanceCreationExpression(InstanceCreationExpression node) {
+    final construtor = node.constructorName;
+    final tipo = construtor.type;
+    // Sem resolver imports, o parser pode ler TextScaler.linear como tipo qualificado.
+    final nomeSeparado =
+        tipo.name.lexeme == 'TextScaler' && construtor.name?.name == 'linear';
+    final nomeNoTipo =
+        tipo.importPrefix?.name.lexeme == 'TextScaler' &&
+        tipo.name.lexeme == 'linear' &&
+        construtor.name == null;
+    if (nomeSeparado || nomeNoTipo) {
+      _escalaLinear(node.argumentList, node.offset);
+    }
+    super.visitInstanceCreationExpression(node);
+  }
+
+  void _escalaLinear(ArgumentList argumentos, int offset) {
+    final numeros = _Numeros();
+    argumentos.accept(numeros);
+    if (numeros.temNumero) {
+      ocorrencias.add(
+        OcorrenciaLetra(linhas.getLocation(offset).lineNumber, 'L4'),
+      );
+    }
   }
 
   @override

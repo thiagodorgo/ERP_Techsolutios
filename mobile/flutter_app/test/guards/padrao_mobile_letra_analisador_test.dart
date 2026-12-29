@@ -83,6 +83,8 @@ void exemplo(context) {
   f(textScaler: TextScaler.noScaling);
   f(textScaleFactor: 1.0);
   f(textScaler: TextScaler.linear(1.0));
+  f(textScaler: const TextScaler.linear(1.0));
+  f(textScaler: const OutroScaler.linear(1.0));
   f(textScaler: MediaQuery.textScalerOf(context));
   // f(textScaler: TextScaler.noScaling);
 }
@@ -91,6 +93,7 @@ void exemplo(context) {
       2,
       3,
       4,
+      5,
     ]);
   });
 }
