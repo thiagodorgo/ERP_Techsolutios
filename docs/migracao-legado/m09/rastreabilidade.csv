@@ -32,7 +32,7 @@ E-009;B-LEG-M09-03;Entrega CadAutoSocorro.php grava auto_socorro com paridade, t
 E-010;B-LEG-M09-03;Entrega CadAutoSocorro.php grava auto_socorro_planilha com paridade, trava no servidor e teste de aceite.;pendente;pendente;pendente
 E-011;B-LEG-M09-03;Entrega CadAutoSocorro.php grava itens_planilha_setor com paridade, trava no servidor e teste de aceite.;pendente;pendente;pendente
 E-012;B-LEG-M09-03;Entrega CadAutoSocorro.php grava patios_planilha com paridade, trava no servidor e teste de aceite.;pendente;pendente;pendente
-E-013;B-LEG-M09-02;Entrega CadAutoridades.php grava autoridades com paridade, trava no servidor e teste de aceite.;tests/b-app-autoridade-b2-photo-read-db.test.ts:71;entrega_pendente;pendente
+E-013;B-LEG-M09-02;Entrega CadAutoridades.php grava autoridades com paridade, trava no servidor e teste de aceite.;tests/b-leg-m10-01p-authority-photo-flag-db.test.ts:241;teste;comprovado
 E-029;acervo (M14);Preserva no acervo o contador doctos mal classificado, sem criar função de remoção.;tests/legacy-import-no-discard-db.test.ts:40|tests/leg-m09-01-import.test.ts:222;teste;comprovado
 E-035;B-LEG-M09-03;Entrega CadMotoristas.php grava motoristas com paridade, trava no servidor e teste de aceite.;tests/leg-m09-03-registry.test.ts:247|tests/b-cad-tow-driver-carga-db.test.ts:141|tests/b-cad-tow-driver-carga-db.test.ts:163;teste;comprovado
 E-037;B-LEG-M09-03;Entrega CadPatios.php grava auto_socorro_planilha com paridade, trava no servidor e teste de aceite.;pendente;pendente;pendente
