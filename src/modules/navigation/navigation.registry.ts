@@ -1296,6 +1296,7 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
     status: "implemented",
     requiredPermissions: ["service_catalog:read"],
     requiredScreenPermissions: ["screen:registry.serviceCatalog"],
+    requiredAllPermissions: [M03_SCREEN_PERMISSIONS.billingCatalog],
     requiredModules: ["master_data"],
     tenantOnly: true,
     relatedEndpoints: [

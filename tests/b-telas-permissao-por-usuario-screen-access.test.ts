@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import { once } from "node:events";
 import type { AddressInfo } from "node:net";
 import test from "node:test";
@@ -7,10 +8,13 @@ import express from "express";
 
 import { createUsersRouter } from "../src/modules/core-saas/routes/users.routes.js";
 import type { ICoreSaasService } from "../src/modules/core-saas/services/core-saas-service.interface.js";
-import { CoreSaasError, type AuthenticatedActor, type UserPermissionGrant } from "../src/modules/core-saas/types/core-saas.types.js";
+import { CoreSaasError, type AuthenticatedActor, type User, type UserPermissionGrant } from "../src/modules/core-saas/types/core-saas.types.js";
 import { getMenuForCurrentUser } from "../src/modules/navigation/navigation.service.js";
 import { composeEffectiveScreenPermissions, getUserScreenPresentation, SCREEN_ACCESS_CATALOG } from "../src/modules/navigation/screen-access.registry.js";
-import { resolvePermissionsForRoles } from "../src/modules/core-saas/permissions/catalog.js";
+import { readUserScreenAccess } from "../src/modules/core-saas/routes/users-screen-access.js";
+import type { NavigationItem } from "../src/modules/navigation/navigation.types.js";
+import { CANONICAL_MODULE_KEYS } from "../src/modules/platform/platform-modules.service.js";
+import { STANDARD_ROLES, resolvePermissionsForRoles } from "../src/modules/core-saas/permissions/catalog.js";
 
 test("C-E1: cada gate individual do catálogo pertence a uma única tela da organização", () => {
   const owners = new Map<string, string>();
@@ -95,4 +99,84 @@ test("T-E1/2/3/5 · diagnóstico, guarda, ajustes, paridade do menu e 404 fixo",
   const inactive = await (await fetch(path)).json();
   assert.deepEqual(inactive.data.target, { state: "inactive" });
   assert.ok(inactive.data.screens.every(({ result }: { result: string }) => result === "closed"));
+});
+
+
+test("G3 · diagnóstico e menu nas telas da organização, com a porta web de Serviços", async (t) => {
+  const tenantId = "org";
+  const userId = "user";
+  const screens = SCREEN_ACCESS_CATALOG.filter(({ id }) => !id.startsWith("platform."));
+  const app = await readFile(new URL("../frontend/src/App.tsx", import.meta.url), "utf8");
+  const routes = new Map(
+    app.split(/<Route\b/).flatMap((declaration) => {
+      const path = declaration.match(/^\s+path="([^"]+)"/)?.[1];
+      if (!path) return [];
+      const guards = [...declaration.matchAll(/<PermissionGuard permissions=\{\[([^\]]*)\]\}>/g)]
+        .map(([, values]) => [...values!.matchAll(/"([^"]+)"/g)].map(([, key]) => key!));
+      return [[path, guards] as const];
+    }),
+  );
+  const services = screens.find(({ id }) => id === "registry.serviceCatalog")!;
+  const serviceGuards = routes.get(services.path);
+  assert.deepEqual(serviceGuards, [["service_catalog:read"], ["screen:billing_catalog"]]);
+
+  const differences = new Map<string, Set<string>>();
+  const record = (screenId: string, contrast: string) => {
+    const contrasts = differences.get(screenId) ?? new Set<string>();
+    contrasts.add(contrast);
+    differences.set(screenId, contrasts);
+  };
+  const roles = [...new Set([...STANDARD_ROLES.filter((role) => role !== "super_admin"), "field_technician", "legacy_management_consultation"] as const)];
+  for (const modules of [[], CANONICAL_MODULE_KEYS]) {
+    const service = {
+      async getTenantForActor() { return { modules }; },
+      async listUserPermissionGrants() { return []; },
+    } as unknown as ICoreSaasService;
+
+    for (const role of roles) {
+      const target = { id: userId, tenantId, status: "active", roles: [role] } as User;
+      const permissions = composeEffectiveScreenPermissions(resolvePermissionsForRoles(target.roles), modules, []);
+      const access = new Set(permissions);
+      const menu = getMenuForCurrentUser({ userId, tenantId, roles: target.roles, permissions, enabledModules: modules });
+      const flattenIds = (items: readonly NavigationItem[]): string[] =>
+        items.flatMap(({ id, children }) => [id, ...flattenIds(children ?? [])]);
+      const menuIds = new Set(flattenIds(menu));
+      const diagnosis = await readUserScreenAccess(service, target);
+      assert.deepEqual(diagnosis.screens.map(({ screenId }) => screenId), screens.map(({ id }) => id));
+
+      for (const [index, screen] of screens.entries()) {
+        const row = diagnosis.screens[index]!;
+        const context = [role, modules.length ? "todos os módulos" : "sem módulos", screen.id].join(" / ");
+        const listed = getUserScreenPresentation(screen.id).listedInMenu;
+        const visible = menuIds.has(screen.id);
+        const individual = screen.gatePermissions.some((key) => access.has(key));
+        const routeOnlyAccess = screen.modules.every((key) => modules.includes(key)) &&
+          (screen.actionPermissions.length === 0 || screen.actionPermissions.some((key) => access.has(key)));
+        assert.equal(row.result, individual && (listed ? visible : routeOnlyAccess) ? "open" : "closed", context);
+        assert.equal(row.default, row.result, context);
+        assert.equal(row.blockedByAction, individual && row.result === "closed", context);
+
+        const webGuards = routes.get(screen.path);
+        if (!webGuards) {
+          record(screen.id, "sem declaração literal correspondente em App.tsx");
+        } else if (modules.length) {
+          // Confere os PermissionGuard do elemento da rota. Layouts, redirects e guardas
+          // específicos não são simulados por este censo.
+          const webOpen = webGuards.every((alternatives) => alternatives.some((key) => access.has(key)));
+          if (webOpen !== (row.result === "open")) record(screen.id, "diverge dos PermissionGuard declarados");
+          if (listed && webOpen !== visible) record(screen.id, "menu diverge dos PermissionGuard declarados");
+        }
+
+        if (screen.id === services.id) {
+          const webOpen = serviceGuards.every((alternatives) => alternatives.some((key) => access.has(key)));
+          const expected = modules.includes("master_data") && individual && webOpen;
+          assert.equal(visible, expected, context);
+          assert.equal(row.result, expected ? "open" : "closed", context);
+          assert.equal(row.blockedByAction, individual && !expected, context);
+        }
+      }
+    }
+  }
+  t.diagnostic(screens.length + " telas × " + roles.length + " papéis × 2 configurações de módulos");
+  for (const [id, contrasts] of differences) t.diagnostic(id + ": " + [...contrasts].join("; "));
 });
