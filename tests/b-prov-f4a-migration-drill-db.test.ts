@@ -16,7 +16,7 @@ async function migration(name: string) {
   return statements.slice(1, -1).map((statement: { text: string }) => statement.text);
 }
 
-test("F4a de/para rejeita órfãos e valida as três FKs sem alterar os IDs", async (t) => {
+test("F4a preserva conexões legadas sem alvo e protege novos vínculos", async (t) => {
   assert.ok(process.env.DATABASE_URL);
   const db = new Client({ connectionString: process.env.DATABASE_URL });
   await db.connect();
@@ -29,7 +29,7 @@ test("F4a de/para rejeita órfãos e valida as três FKs sem alterar os IDs", as
   await db.query(`
     CREATE TEMP TABLE payment_connections (tenant_id uuid, id uuid, provider text);
     CREATE TEMP TABLE provider_connections (
-      tenant_id uuid, id uuid, provider text, kind text, UNIQUE (tenant_id, id, kind)
+      tenant_id uuid, id uuid PRIMARY KEY, provider text, kind text, UNIQUE (tenant_id, id, kind)
     );
     CREATE TEMP TABLE impound_payment_intents (
       tenant_id uuid, id uuid, provider text, payment_connection_id uuid,
@@ -62,7 +62,41 @@ test("F4a de/para rejeita órfãos e valida as três FKs sem alterar os IDs", as
     `);
     assert.deepEqual(rows, []);
   }
-  await rejectOrphan(/2 orphan connections, 0 orphan references/);
+  await db.query("SAVEPOINT historical_links");
+  await apply();
+  const historicalConstraints = await db.query(`
+    SELECT conname, convalidated FROM pg_constraint WHERE conrelid IN
+      ('pg_temp.impound_payment_intents'::regclass, 'pg_temp.impound_payment_refs'::regclass)
+      AND contype = 'f' ORDER BY conname
+  `);
+  assert.deepEqual(historicalConstraints.rows, [
+    { conname: "impound_payment_intents_connection_fkey", convalidated: false },
+    { conname: "impound_payment_refs_connection_fkey", convalidated: false },
+    { conname: "impound_payment_refs_intent_fkey", convalidated: true },
+  ]);
+  const oldIntent = await db.query("SELECT tenant_id, id, provider, payment_connection_id FROM impound_payment_intents");
+  const oldRef = await db.query("SELECT tenant_id, intent_id, provider, payment_connection_id FROM impound_payment_refs");
+  assert.deepEqual(oldIntent.rows, [{ tenant_id: tenant, id: intent, provider: "stripe", payment_connection_id: connection }]);
+  assert.deepEqual(oldRef.rows, [{ tenant_id: tenant, intent_id: intent, provider: "stripe", payment_connection_id: connection }]);
+
+  const newIntent = randomUUID();
+  await db.query("SAVEPOINT refuse_intent");
+  await assert.rejects(db.query("INSERT INTO impound_payment_intents VALUES ($1, $2, 'stripe', $3)", [tenant, newIntent, connection]), {
+    code: "23503", constraint: "impound_payment_intents_connection_fkey",
+  });
+  await db.query("ROLLBACK TO SAVEPOINT refuse_intent");
+  const newConnection = randomUUID();
+  await db.query("INSERT INTO provider_connections VALUES ($1, $2, 'stripe', 'payment')", [tenant, newConnection]);
+  await db.query("INSERT INTO impound_payment_intents VALUES ($1, $2, 'stripe', $3)", [tenant, newIntent, newConnection]);
+  await db.query("SAVEPOINT refuse_ref");
+  await assert.rejects(db.query("INSERT INTO impound_payment_refs VALUES ($1, $2, 'stripe', $3)", [tenant, newIntent, connection]), {
+    code: "23503", constraint: "impound_payment_refs_connection_fkey",
+  });
+  await db.query("ROLLBACK TO SAVEPOINT refuse_ref");
+  const newRef = await db.query("INSERT INTO impound_payment_refs VALUES ($1, $2, 'stripe', $3)", [tenant, newIntent, newConnection]);
+  assert.equal(newRef.rowCount, 1);
+  await db.query("ROLLBACK TO SAVEPOINT historical_links");
+
   await db.query("INSERT INTO provider_connections VALUES ($1, $2, 'stripe', 'payment')", [tenant, connection]);
   await db.query("UPDATE provider_connections SET kind = 'invoice'");
   await rejectOrphan(/2 orphan connections, 0 orphan references/);
