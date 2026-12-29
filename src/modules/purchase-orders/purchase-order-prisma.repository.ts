@@ -1,11 +1,13 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { deriveCompetencia } from "../../config/business-time.js";
 import { withTenantRls } from "../../database/rls.js";
+import { signQuantity } from "../inventory/inventory.calculations.js";
+import { PrismaInventoryRepository } from "../inventory/inventory-prisma.repository.js";
 import { PrismaApprovalRepository } from "../work-orders/approval-prisma.repository.js";
 import type { ApprovalStatus, OperationalApproval, RequestOperationalApprovalInput } from "../work-orders/approval.types.js";
 import { calculatePurchaseReceiptBalance } from "./purchase-receipt-balance.js";
 import type { PurchaseOrderRepository, PurchaseOrderStore, PurchaseOrderTransition } from "./purchase-order.repository.js";
-import { purchaseOrderNotApproved, purchaseOrderNotFound, type CreatePurchaseOrderInput, type ListPurchaseOrdersInput, type ListPurchaseOrdersResult, type PurchaseOrder, type PurchaseOrderItemInput, type PurchaseOrderReceipt, type PurchaseOrderStatus, type ReceivePurchaseOrderInput, type UpdatePurchaseOrderDraftInput } from "./purchase-order.types.js";
+import { purchaseOrderNotApproved, purchaseOrderNotFound, purchaseOrderReceiptItemNotInInventory, type CreatePurchaseOrderInput, type ListPurchaseOrdersInput, type ListPurchaseOrdersResult, type PurchaseOrder, type PurchaseOrderItemInput, type PurchaseOrderReceipt, type PurchaseOrderStatus, type ReceivePurchaseOrderInput, type UpdatePurchaseOrderDraftInput } from "./purchase-order.types.js";
 
 type Executor = PrismaClient | Prisma.TransactionClient;
 const INCLUDE = { items: { orderBy: { position: "asc" } } } as const satisfies Prisma.PurchaseOrderInclude;
@@ -67,6 +69,14 @@ class PrismaPurchaseOrderStore implements PurchaseOrderStore {
       input.items,
     );
 
+    // CA-05/E-FIX-C-01.2 — uma entrada de estoque POR ITEM: item sem vínculo de estoque não pode ser recebido
+    // (fecha o invariante "título sempre acompanhado da entrada correspondente", nunca título sem entrada).
+    const orderItemById = new Map(orderItems.map((item) => [item.id, item]));
+    for (const line of input.items) {
+      const orderItem = orderItemById.get(line.orderItemId);
+      if (!orderItem || orderItem.inventory_item_id === null) throw purchaseOrderReceiptItemNotInInventory();
+    }
+
     const unitByItem = new Map(orderItems.map((item) => [item.id, item.unit_value]));
     let amount = new Prisma.Decimal(0);
     for (const line of input.items) { const unit = unitByItem.get(line.orderItemId); if (unit) amount = amount.plus(new Prisma.Decimal(line.quantity).times(unit)); }
@@ -81,16 +91,25 @@ class PrismaPurchaseOrderStore implements PurchaseOrderStore {
       include: { items: { orderBy: { purchase_order_item_id: "asc" } } },
     });
 
+    // G4 — escritor canônico de estoque (inventory-prisma.repository.ts, único na allowlist D1), no MESMO
+    // executor da transação do recebimento: trava o item (FOR UPDATE), guarda o saldo e recalcula o custo médio.
+    const inventory = new PrismaInventoryRepository(tx);
     for (const line of input.items) {
-      const orderItem = orderItems.find((item) => item.id === line.orderItemId);
-      if (!orderItem || orderItem.inventory_item_id === null) continue;
+      const orderItem = orderItemById.get(line.orderItemId)!;
       const receiptItem = receipt.items.find((ri) => ri.purchase_order_item_id === line.orderItemId);
-      if (!receiptItem) continue;
-      await tx.stockMovement.create({ data: {
-        tenant_id: input.tenantId, item_id: orderItem.inventory_item_id, type: "entrada",
-        quantidade_sinalizada: new Prisma.Decimal(line.quantity), unit_cost: orderItem.unit_value,
-        custody_type: "base", source_type: "purchase_order_receipt_item", source_id: receiptItem.id, created_by: input.receivedBy,
-      } });
+      if (!receiptItem) throw purchaseOrderReceiptItemNotInInventory();
+      const movement = await inventory.createMovement({
+        tenantId: input.tenantId,
+        itemId: orderItem.inventory_item_id!,
+        type: "entrada",
+        quantidadeSinalizada: signQuantity("entrada", new Prisma.Decimal(line.quantity).toNumber()),
+        unitCost: new Prisma.Decimal(orderItem.unit_value).toNumber(),
+        custody: { custodyType: "base" },
+        sourceType: "purchase_order_receipt_item",
+        sourceId: receiptItem.id,
+        createdBy: input.receivedBy,
+      });
+      if (!movement) throw purchaseOrderReceiptItemNotInInventory();
     }
 
     const title = await tx.financialTitle.create({ data: {
@@ -100,6 +119,9 @@ class PrismaPurchaseOrderStore implements PurchaseOrderStore {
       source_type: "purchase_order_receipt", source_id: receipt.id, yard_id: order.yard_id,
       description: "Recebimento de pedido de compra", status: "open", created_by: input.receivedBy,
     } });
+
+    // CA-05/R3-2 — o estado `received` conclui o ciclo do pedido (E-FIX-C-01.2 "estado do pedido").
+    await tx.purchaseOrder.updateMany({ where: { tenant_id: input.tenantId, id: input.orderId }, data: { status: "received" } });
 
     return mapReceipt(receipt, false, title.id, titleAmount.toFixed(2));
   }

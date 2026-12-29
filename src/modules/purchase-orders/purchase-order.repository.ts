@@ -3,7 +3,7 @@ import { Prisma } from "@prisma/client";
 import { getMemoryApprovalRepository } from "../work-orders/approval.repository.js";
 import type { ApprovalStatus, OperationalApproval, RequestOperationalApprovalInput } from "../work-orders/approval.types.js";
 import { calculatePurchaseReceiptBalance } from "./purchase-receipt-balance.js";
-import { purchaseOrderNotApproved, purchaseOrderNotFound, type CreatePurchaseOrderInput, type ListPurchaseOrdersInput, type ListPurchaseOrdersResult, type PurchaseOrder, type PurchaseOrderItem, type PurchaseOrderItemInput, type PurchaseOrderReceipt, type PurchaseOrderStatus, type ReceivePurchaseOrderInput, type ReceivePurchaseOrderItemInput, type UpdatePurchaseOrderDraftInput } from "./purchase-order.types.js";
+import { purchaseOrderNotApproved, purchaseOrderNotFound, purchaseOrderReceiptItemNotInInventory, type CreatePurchaseOrderInput, type ListPurchaseOrdersInput, type ListPurchaseOrdersResult, type PurchaseOrder, type PurchaseOrderItem, type PurchaseOrderItemInput, type PurchaseOrderReceipt, type PurchaseOrderStatus, type ReceivePurchaseOrderInput, type ReceivePurchaseOrderItemInput, type UpdatePurchaseOrderDraftInput } from "./purchase-order.types.js";
 
 export type PurchaseOrderTransition = { readonly tenantId: string; readonly id: string; readonly from: readonly PurchaseOrderStatus[]; readonly to: PurchaseOrderStatus; readonly approvalId?: string; readonly at: Date };
 export interface PurchaseOrderStore {
@@ -70,6 +70,11 @@ export class InMemoryPurchaseOrderRepository implements PurchaseOrderRepository,
     if (approval !== "approved") throw purchaseOrderNotApproved();
     const previous = previousReceiptLines(this.receipts, input.tenantId, input.orderId);
     calculatePurchaseReceiptBalance(order.items, previous, input.items);
+    // CA-05/E-FIX-C-01.2 — uma entrada de estoque POR ITEM: sem vínculo de estoque, sem recebimento.
+    for (const line of input.items) {
+      const orderItem = order.items.find((item) => item.id === line.orderItemId);
+      if (!orderItem || orderItem.inventory_item_id === null) throw purchaseOrderReceiptItemNotInInventory();
+    }
     const titleAmount = totalReceived(order.items, input.items);
     const now = new Date();
     const receipt: PurchaseOrderReceipt = {
@@ -79,6 +84,7 @@ export class InMemoryPurchaseOrderRepository implements PurchaseOrderRepository,
       titleId: null, titleAmount,
     };
     this.receipts.set(replayKey, receipt);
+    this.orders.set(order.id, { ...order, status: "received", updated_at: now, items: [...order.items] });
     return receipt;
   }
 }
