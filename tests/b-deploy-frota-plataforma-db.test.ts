@@ -48,7 +48,7 @@ test("T-19 o Admin da Plataforma abre e fecha a Frota de uma pessoa", {
 
   const { randomUUID } = await import("node:crypto");
   const { createPrismaClient } = await import("../src/database/pg-connection.js");
-  const { closeServer, createEphemeralRole, getBaseUrl } = await import("./helpers/auth-identity-fixture.js");
+  const { closeServer, createEphemeralRole, getBaseUrl, withRoleCatalogLock } = await import("./helpers/auth-identity-fixture.js");
   const { ensurePermission } = await import("./helpers/db-permissions.js");
   const { withTenantRls } = await import("../src/database/rls.js");
 
@@ -228,16 +228,16 @@ test("T-19 o Admin da Plataforma abre e fecha a Frota de uma pessoa", {
 
     // O CHECK falha na última escrita, após grants e sessões. Só esta pessoa do teste pode dispará-lo.
     const constraint = `t19_${randomUUID().replaceAll("-", "")}`;
-    await db.$executeRawUnsafe(`ALTER TABLE audit_logs ADD CONSTRAINT "${constraint}" CHECK (
+    await withRoleCatalogLock(db, (tx) => tx.$executeRawUnsafe(`ALTER TABLE audit_logs ADD CONSTRAINT "${constraint}" CHECK (
       NOT (tenant_id = '${tenantA}'::uuid AND entity_id = '${target.userId}' AND action = 'fleet_access.granted')
-    ) NOT VALID`);
+    ) NOT VALID`));
     try {
       const failure = await call("PUT", url(target.userId), operator, { ...body, screens: [fuel, maintenance] });
       assert.ok(failure.status >= 400, failure.text);
       assert.deepEqual(await snapshot(), before);
       assert.equal(await fuelStatus(firstSession), 403);
     } finally {
-      await db.$executeRawUnsafe(`ALTER TABLE audit_logs DROP CONSTRAINT "${constraint}"`);
+      await withRoleCatalogLock(db, (tx) => tx.$executeRawUnsafe(`ALTER TABLE audit_logs DROP CONSTRAINT "${constraint}"`));
     }
 
     const added = await call("PUT", url(target.userId), operator, body);
