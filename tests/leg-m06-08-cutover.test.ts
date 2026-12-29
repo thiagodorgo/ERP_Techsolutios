@@ -43,6 +43,7 @@ test("CA-X1-3 · a virada lê as duas reconciliações persistidas e preserva as
   }
   const repository = new BatchRepository();
   const reconciliation = new reconciliationService.LegacyReconciliationService(repository);
+  let reconciliationReads = 0;
   let hasWriteLock = true;
   let hasT0 = true;
   let hasRehearsal = true;
@@ -59,6 +60,7 @@ test("CA-X1-3 · a virada lê as duas reconciliações persistidas e preserva as
       };
     },
     async readCombinedReconciliation(_unit: object, tenant: string, boundIdentity: typeof identity, boundBatchId: string) {
+      reconciliationReads += 1;
       assert.equal(boundBatchId, batchId);
       assert.equal(tenant, tenantId);
       return reconciliationService.readCombinedCutoverReconciliation(
@@ -90,12 +92,15 @@ test("CA-X1-3 · a virada lê as duas reconciliações persistidas e preserva as
   assert.equal(result.report.gates.gate_03.passed, false);
   assert.equal(result.report.gates.gate_04.passed, false);
 
+  assert.equal(reconciliationReads, 4);
+
   hasWriteLock = false;
   const unlocked = await dryRun();
   assert.equal(unlocked.status, "blocked");
   assert.equal(unlocked.reason, "write_lock_missing");
-  assert.equal(unlocked.report.gates.gate_05.passed, true);
-  assert.equal(unlocked.report.summary?.source_count, "1");
+  assert.equal(unlocked.report.gates.gate_05.passed, false);
+  assert.equal(unlocked.report.summary, undefined);
+  assert.equal(reconciliationReads, 4);
   assert.equal(unlocked.report.gates.gate_03.passed, false);
   assert.equal(unlocked.report.gates.gate_04.passed, false);
   assert.ok(unlocked.report.blockers.includes("write_lock_missing"));
@@ -104,17 +109,20 @@ test("CA-X1-3 · a virada lê as duas reconciliações persistidas e preserva as
   hasT0 = false;
   hasRehearsal = false;
   const incomplete = await dryRun();
-  assert.equal(incomplete.report.gates.gate_05.passed, true);
+  assert.equal(incomplete.report.gates.gate_05.passed, false);
+  assert.equal(reconciliationReads, 4);
   for (const reason of ["t0_missing", "write_lock_missing", "rehearsal_measurement_missing"]) {
     assert.ok(incomplete.report.blockers.includes(reason), reason);
   }
 
+  hasWriteLock = hasT0 = hasRehearsal = true;
   repository.alterCounts = true;
   assert.equal((await dryRun()).report.gates.gate_05.passed, false);
+  assert.equal(reconciliationReads, 5);
 });
 
 
-test("J1-3 · o comando operacional lê o lote na transação da organização sem abrir escrita", async () => {
+test("J1-3 · o comando lê o estado na transação e bloqueia a leitura do lote sem a trava dos escritores", async () => {
   const repository = new InMemoryLegacyReconciliationRepository();
   const service = new reconciliationService.LegacyReconciliationService(repository);
   await service.generate(tenantId, null, snapshot("veiculos_apresentar", ["p1"]));
@@ -154,10 +162,10 @@ test("J1-3 · o comando operacional lê o lote na transação da organização s
     },
   } as unknown as Parameters<typeof runCutoverCommand>[0];
   const report = await runCutoverCommand(client, { tenantId, stage: "T0", identity });
-  assert.deepEqual(reads, ["contexto", "estado", "lote"]);
+  assert.deepEqual(reads, ["contexto", "estado"]);
   assert.equal(report.status, "blocked");
-  assert.equal(report.gates.gate_05.passed, true);
-  assert.equal(report.summary?.source_count, "1");
+  assert.equal(report.gates.gate_05.passed, false);
+  assert.equal(report.summary, undefined);
   for (const reason of ["write_lock_missing", "t0_missing", "rehearsal_measurement_missing"]) {
     assert.ok(report.blockers.includes(reason), reason);
   }
