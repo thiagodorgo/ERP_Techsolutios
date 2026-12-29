@@ -1,0 +1,71 @@
+// d15marg · etapa 5 · relatório de recebido por fora — unidade (sem banco). Cobre: agrupamento por mês/pátio,
+// estimativa com percentual vigente (half-up), estimativa VAZIA sem percentual, e "charged: false" sempre.
+
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import {
+  buildVehicleMarginReport,
+  type VehicleMarginReportRate,
+  type VehicleMarginSettlementRow,
+} from "../src/modules/impound-payments/vehicle-margin-report.service.js";
+
+const rate: VehicleMarginReportRate = { rateId: "rate-a", version: 3, ratePercent: "2.500000" };
+const noRate: VehicleMarginReportRate = { rateId: null, version: null, ratePercent: null };
+
+function settlement(monthDay: string, yardId: string, amountCents: number, paymentMethod = "cash"): VehicleMarginSettlementRow {
+  return { paidAt: new Date(`${monthDay}T12:00:00Z`), amountCents, yardId, paymentMethod };
+}
+
+test("T-5 · agrupa por empresa–pátio–mês e soma quantidade e valor recebido", () => {
+  const report = buildVehicleMarginReport([
+    settlement("2026-01-05", "yard-1", 10000),
+    settlement("2026-01-10", "yard-1", 5000, "pix"),
+    settlement("2026-01-12", "yard-2", 2000),
+    settlement("2026-02-01", "yard-1", 3000),
+  ], () => rate);
+
+  assert.deepEqual(report.rows.map((r) => [r.month, r.yardId, r.count, r.receivedCents]), [
+    ["2026-01", "yard-1", 2, 15000],
+    ["2026-01", "yard-2", 1, 2000],
+    ["2026-02", "yard-1", 1, 3000],
+  ]);
+  assert.equal(report.totalCount, 4);
+  assert.equal(report.totalReceivedCents, 20000);
+});
+
+test("T-5 · margem estimada com percentual vigente na data (half-up), marcada não cobrada", () => {
+  const report = buildVehicleMarginReport([
+    settlement("2026-01-05", "yard-1", 10000), // 2,5% → 250
+    settlement("2026-01-06", "yard-1", 1),     // 2,5% de 1 centavo → 0,025 → 0
+    settlement("2026-01-07", "yard-1", 335),   // 2,5% de 335 = 8,375 → 8
+  ], () => rate);
+
+  const row = report.rows.find((r) => r.yardId === "yard-1")!;
+  assert.equal(row.count, 3);
+  assert.equal(row.estimatedMarginCents, 250 + 0 + 8);
+  assert.equal(row.rateId, "rate-a");
+  assert.equal(row.rateVersion, 3);
+  assert.equal(row.charged, false, "por fora nunca é cobrado");
+});
+
+test("T-5 · sem percentual vigente a estimativa é VAZIA (nunca inventa centavos)", () => {
+  const report = buildVehicleMarginReport([
+    settlement("2026-01-05", "yard-1", 10000),
+  ], () => noRate);
+
+  assert.equal(report.rows[0].estimatedMarginCents, null);
+  assert.equal(report.rows[0].rateId, null);
+  assert.equal(report.totalEstimatedMarginCents, null, "total vazio sem percentual");
+});
+
+test("T-5 · percentual ausente num único pagamento do grupo invalida a estimativa do grupo", () => {
+  const report = buildVehicleMarginReport([
+    settlement("2026-01-05", "yard-1", 10000),
+    settlement("2026-01-20", "yard-1", 5000),
+  ], (paidAt) => (paidAt.getUTCDate() === 5 ? rate : noRate));
+
+  const row = report.rows.find((r) => r.yardId === "yard-1")!;
+  assert.equal(row.count, 2);
+  assert.equal(row.estimatedMarginCents, null, "grupo sem percentual em todos os pagamentos = vazio");
+});

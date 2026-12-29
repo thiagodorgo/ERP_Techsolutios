@@ -94,6 +94,7 @@ if (!connectionString) {
       tenantId: ids.tenant, yardId: ids.yard, intentId: ids.intent, operation: "charge", serviceDueCents: 10000,
       platformMarginPercentage: "2.5", yardAmountCents: 10000, managerAmountCents: 0,
       yardRecipientRef: "yard:server", managerRecipientRef: "", platformRecipientRef: "PLATFORM_MARGIN",
+      hasPlatformSplit: true,
       tariff: await tariff(), chargeBusinessAt: new Date("2030-01-02T00:00:00.000Z"), createdBy: null,
     };
     const first = await repository.createOrReplay(buildLedgerSnapshot(input));
@@ -124,6 +125,7 @@ if (!connectionString) {
       tenantId: ids.tenant, yardId: ids.yard, intentId: ids.intent, operation: "charge", serviceDueCents: 10000,
       platformMarginPercentage: "2.5", yardAmountCents: 8000, managerAmountCents: 2000,
       yardRecipientRef: "yard:server", managerRecipientRef: "manager:server", platformRecipientRef: "PLATFORM_MARGIN",
+      hasPlatformSplit: true,
       tariff: selectedTariff, chargeBusinessAt: new Date("2030-01-02T00:00:00.000Z"), createdBy: null,
     } as const;
     const [first, replay] = await Promise.all([
@@ -201,6 +203,7 @@ if (!connectionString) {
       serviceDueCents: 80_000_000, platformMarginPercentage: "2.5",
       yardAmountCents: 64_000_000, managerAmountCents: 16_000_000,
       yardRecipientRef: "yard:server", managerRecipientRef: "manager:server", platformRecipientRef: "PLATFORM_MARGIN",
+      hasPlatformSplit: true,
       tariff: originalTariff, chargeBusinessAt: new Date("2040-01-02T00:00:00.000Z"), createdBy: null,
     } as const;
     const initial = buildLedgerSnapshot(input);
