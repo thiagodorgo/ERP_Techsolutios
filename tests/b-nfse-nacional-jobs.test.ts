@@ -91,6 +91,7 @@ function setup() {
       nationalNfseEnabled: true,
       nationalNfseRefresh,
       nationalNfseCancel: null,
+      resolveFiscalDocumentService: async () => ({ resolveStalledCteCancel: async () => ({ processed: 0, pending: 0 }) }),
       queue,
       modules,
       startHeartbeat: false,
@@ -109,6 +110,7 @@ test("T-NAC-05 · runtime nacional aplica o recorte nos quatro caminhos e fecha 
   const jobOptions = {
     ...options,
     nationalNfseRefresh: undefined,
+    nationalNfseCancel: undefined,
     nationalNfseRuntime: {
       channelEnabled: () => available,
       listActiveOrganizations: async () => ["org-fake"],
@@ -160,6 +162,7 @@ for (const routine of ["despacho", "recuperação", "reconciliação"] as const)
     await startJobWorkerIfEnabled({
       ...options,
       nationalNfseRefresh: undefined,
+      nationalNfseCancel: undefined,
       nationalNfseRuntime: {
         channelEnabled: async () => available,
         listActiveOrganizations: async () => ["org-fake"],
@@ -210,6 +213,7 @@ test("T-J1-NAC-5 · falha ao consultar o canal fecha a autorização de envio", 
   await startJobWorkerIfEnabled({
     ...options,
     nationalNfseRefresh: undefined,
+    nationalNfseCancel: undefined,
     nationalNfseRuntime: {
       channelEnabled: async () => {
         if (failed) throw new Error("capacidade indisponível");
