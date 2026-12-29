@@ -100,40 +100,38 @@ test("07d quem vê só parte da conta recebe as linhas sem saldo, nunca R$ 0,00"
   await unmount();
 });
 
-test("07d imprimir lê o recorte inteiro e a folha traz todas as linhas; se a conta mudar no meio, não imprime", async () => {
+test("07d imprimir lê o recorte inteiro em uma resposta e recusa recorte incompleto ou acima do teto", async () => {
   let printed = 0;
   Object.assign(dom.doc.body, { classList: { add: () => undefined, remove: () => undefined } });
   Object.assign(window, { print: () => (printed += 1), requestAnimationFrame: (run: () => void) => (run(), 1), cancelAnimationFrame: () => undefined });
   let total = 3;
-  let moved = false;
-  let passes = 0;
   const { container, unmount } = await mount(FinanceiroPage, {
     url: extrato,
     respond: (call) => {
-      if (!call.path.endsWith("/statement") || call.query.get("limit") !== "200") return server(call);
-      if (call.query.get("offset") === "0") {
-        passes += 1;
-        return statement(moved && passes % 2 === 0 ? [ROWS[0], { entry: entry(24, { description: "Reaberto no meio" }), saldoCorrenteCents: 505950 }] : ROWS, 3);
-      }
-      return statement([{ entry: entry(23, { description: "Terceira linha" }), saldoCorrenteCents: 515950 }], total);
+      if (!call.path.endsWith("/statement") || call.query.get("print") !== "true") return server(call);
+      assert.equal(call.query.get("limit"), null);
+      assert.equal(call.query.get("offset"), null);
+      if (total > 2_000) return refuse(422, "statement_print_limit");
+      return statement([...ROWS, { entry: entry(23, { description: "Terceira linha" }), saldoCorrenteCents: 515950 }], total);
     },
   });
-  await press(button(container, "Imprimir"));
-  const sheet = all(dom.doc.body, "section").find((el) => el.getAttribute("aria-label") === "Extrato da conta" && plain(el).includes("Saldo atual da conta:"));
-  assert.ok(sheet);
-  assert.match(plain(sheet), /Extrato da conta: Banco Um Matriz.*Este mês.*Baixa de título.*Tarifa do banco.*Terceira linha.*R\$ 5\.159,50.*Entradas: R\$ 12\.345,67/);
-  assert.equal(printed, 1);
-  total = 4;
-  await press(button(container, "Imprimir"));
-  assert.match(plain(container), /A conta mudou enquanto o extrato era lido, e nada foi impresso\. Imprima de novo\./);
-  assert.equal(printed, 1);
-  // Mesmo total e mesmo saldo: só a segunda leitura mostra que as páginas eram de momentos diferentes.
-  total = 3;
-  moved = true;
-  await press(button(container, "Imprimir"));
-  assert.match(plain(container), /A conta mudou enquanto o extrato era lido/);
-  assert.equal(printed, 1, "folha com lançamento trocado não é impressa");
-  await unmount();
+  try {
+    await press(button(container, "Imprimir"));
+    const sheet = all(dom.doc.body, "section").find((el) => el.getAttribute("aria-label") === "Extrato da conta" && plain(el).includes("Saldo atual da conta:"));
+    assert.ok(sheet);
+    assert.match(plain(sheet), /Extrato da conta: Banco Um Matriz.*Este mês.*Baixa de título.*Tarifa do banco.*Terceira linha.*R\$ 5\.159,50.*Entradas: R\$ 12\.345,67/);
+    assert.equal(printed, 1);
+    total = 4;
+    await press(button(container, "Imprimir"));
+    assert.match(plain(container), /A conta mudou enquanto o extrato era lido, e nada foi impresso\. Imprima de novo\./);
+    assert.equal(printed, 1);
+    total = 2_001;
+    await press(button(container, "Imprimir"));
+    assert.match(plain(container), /Mais de 2\.000 lançamentos: refine os filtros para imprimir o extrato/);
+    assert.equal(printed, 1);
+  } finally {
+    await unmount();
+  }
 });
 
 test("07d extrato: carregando, vazio, erro, sem acesso e conta não escolhida são estados distintos", async () => {
@@ -294,6 +292,33 @@ test("07b/07d trocar de organização apaga as contas da anterior, mesmo com a r
       if (late) await release(() => held[TENANT_ID](list("Conta da primeira")));
       assert.match(plain(container), /Conta da segunda/, url);
       assert.doesNotMatch(plain(container), /Conta da primeira/, `${url}: resposta atrasada`);
+      await unmount();
+    }
+  }
+});
+
+test("T-07A-ATALHOS-EXTRATO: cada destino exige as permissões efetivas", async () => {
+  const cases = [
+    { omit: ["screen:finance.accounts"], contas: false, operacao: true, titulo: true },
+    { omit: ["financial_accounts:read"], contas: false, operacao: false, titulo: true },
+    { omit: ["screen:finance.reconciliation", "financial_entries:reverse"], contas: true, operacao: false, titulo: true },
+    { omit: ["financial_titles:read"], contas: true, operacao: true, titulo: false },
+    { omit: ["screen:finance.receivables"], contas: true, operacao: true, titulo: false },
+    { omit: [], contas: true, operacao: true, titulo: true },
+  ];
+  for (const caso of cases) {
+    const { container, unmount } = await mount(FinanceiroPage, {
+      url: extrato,
+      respond: server,
+      backendRoles: ["legacy_finance"],
+      permissions: [...FINANCE, "screen:finance.receivables"].filter((permission) => !caso.omit.includes(permission)),
+    });
+    try {
+      await key(row(container, uuid(21)), "Enter");
+      assert.equal(Boolean(link(container, "Ver contas")), caso.contas, caso.omit.join(", "));
+      assert.equal(Boolean(link(container, "Conciliar ou estornar no Financeiro")), caso.operacao, caso.omit.join(", "));
+      assert.equal(Boolean(link(container, "Abrir o título")), caso.titulo, caso.omit.join(", "));
+    } finally {
       await unmount();
     }
   }

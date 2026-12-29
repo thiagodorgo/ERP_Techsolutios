@@ -29,6 +29,10 @@ function withoutPersonalData(item: CashFlowProjectionItem): CashFlowProjectionIt
   return { ...item, partyName: item.partyName === null ? null : maskName(item.partyName), description };
 }
 
+function visibleTitle<T extends { readonly partyName: string; readonly description: string | null }>(item: T) {
+  return { ...item, partyName: maskName(item.partyName) ?? "", description: "Título" };
+}
+
 export class ReportService {
   private readonly jobs: ExportJobStore;
   private readonly executor: ExportExecutor;
@@ -69,7 +73,8 @@ export class ReportService {
 
   async listFinancialTitles(actor: ReportActor, filters: FinancialReportFilters, pagination: { limit: number; offset: number }) {
     const spec = this.spec(actor, filters, await this.scope(actor));
-    return this.repository.listFinancialTitles({ ...spec, spec, ...pagination });
+    const result = await this.repository.listFinancialTitles({ ...spec, spec, ...pagination });
+    return actor.permissions.includes("parties:read_personal") ? result : { ...result, items: result.items.map(visibleTitle) };
   }
 
   // B-LEG-M13-03 F1 — estoque em custódia com dias e saldo devedor. O saldo integral é o MESMO
@@ -134,14 +139,14 @@ export class ReportService {
       const file = await this.generate(actor, spec, format);
       return { status: 200, file };
     }
-    const jobId = this.jobs.enqueue(actor.tenantId, actor.userId, "financial_titles", financialScopeKey(scope));
+    const jobId = this.jobs.enqueue(actor.tenantId, actor.userId, "financial_titles", financialScopeKey(scope, actor));
     this.executor.schedule(() => this.finishJob(jobId, actor, spec, format));
     return { status: 202, jobId };
   }
 
   async getExport(actor: ReportActor, jobId: string): Promise<{ status: 202; jobId: string } | { status: 200; file: ReportExportFile }> {
     const job = this.jobs.get(jobId, actor, "financial_titles");
-    if (!job || job.scopeKey !== financialScopeKey(await this.scope(actor))) {
+    if (!job || job.scopeKey !== financialScopeKey(await this.scope(actor), actor)) {
       throw new ReportError(404, "REPORT_EXPORT_NOT_FOUND", "export_not_found", "A exportação não foi encontrada.");
     }
     if (job.status === "failed") throw new ReportError(503, "REPORT_EXPORT_UNAVAILABLE", "export_failed", "Não foi possível gerar a exportação.");
@@ -159,7 +164,7 @@ export class ReportService {
 
   private async generate(actor: ReportActor, spec: FinancialReportSpec, format: ReportExportFormat): Promise<ReportExportFile> {
     const { items, pendingReviewCount } = await this.repository.readFinancialExport(spec, EXPORT_PAGE_SIZE);
-    const file = buildReportExport(format, spec, items, pendingReviewCount);
+    const file = buildReportExport(format, spec, actor.permissions.includes("parties:read_personal") ? items : items.map(visibleTitle), pendingReviewCount);
     const metadata = { report: "financial_titles", view: spec.view, date_type: spec.dateType, from: spec.from?.toISOString() ?? null, to_exclusive: spec.toExclusive?.toISOString() ?? null, branch_id: spec.branchId ?? null, yard_id: spec.yardId ?? null, uop_id: spec.teamId ?? null, authority_id: spec.authorityId ?? null, format, record_count: file.rowCount };
     await this.repository.recordExport(actor.tenantId, actor.userId, metadata); // AUDIT_BEFORE_READY
     return file;
@@ -179,7 +184,11 @@ export class ReportService {
   }
 }
 
-function financialScopeKey(scope: AccessScope): string {
+function financialScopeKey(scope: AccessScope, actor: ReportActor): string {
+  return JSON.stringify([actor.permissions.includes("parties:read_personal"), financialAccessKey(scope)]);
+}
+
+function financialAccessKey(scope: AccessScope): string {
   if (scope.organizationWide) return "organization";
   return JSON.stringify({
     branchIds: [...scope.branchIds].sort(),

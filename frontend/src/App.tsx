@@ -6,7 +6,7 @@ import { PersonalDataGate } from "./modules/personal-data/PersonalDataGate";
 import { AppProviders } from "./providers/AppProviders";
 import { useAuth } from "./providers/AuthProvider";
 import { usePermissions } from "./providers/PermissionProvider";
-import { canAccessExitQueue, canAccessLeiloes } from "./layouts/appSidebarNav";
+import { canAccessExitQueue, canAccessFinancialClassifications, canAccessLeiloes, canAccessProcessReport } from "./layouts/appSidebarNav";
 import { TariffsRouteGuard } from "./guards/TariffsRouteGuard";
 import { ErrorState } from "./components/ui";
 import { AppShell } from "./layouts/AppShell";
@@ -239,6 +239,23 @@ export function LegacyArchiveRouteGuard({ children }: { readonly children: React
 // B-LEG-M06-01 01c-R (D-DONO-1512-GESTOR-VE-LEILOES) — a rota de Leilões usa o MESMO predicado da Sidebar/do
 // fallback (`canAccessLeiloes`), alimentado pelos papéis técnicos (`session.user.backendRoles`): papéis ERP entram
 // por impound:read; perfis legacy_* exigem impound:read E screen:patios.auctions. O 403 segue como rede de segurança.
+function FinancialSharedReadRoute({ screen }: { readonly screen: "classifications" | "removals" }) {
+  const { permissions } = usePermissions();
+  if (screen === "classifications" && canAccessFinancialClassifications(permissions)) return <FinancialClassificationsPage />;
+  if (screen === "removals" && canAccessProcessReport(permissions, "removals")) return <RemovalsPage />;
+  return <ErrorState title="Acesso não autorizado" detail="Seu usuário não possui permissão para visualizar esta área." />;
+}
+
+function FinancialPeriodRoute() {
+  const { session } = useAuth();
+  const { permissions } = usePermissions();
+  const legacy = session?.user.backendRoles?.some((role) => role.startsWith("legacy_"));
+  if (legacy && !permissions.includes("screen:finance.period_closes")) {
+    return <ErrorState title="Acesso não autorizado" detail="Seu usuário não possui acesso ao fechamento do mês." />;
+  }
+  return <FechamentoPage />;
+}
+
 export function LeiloesRouteGuard({ children }: { readonly children: ReactNode }) {
   const { isAuthenticated, isLoading, session } = useAuth();
   const { permissions } = usePermissions();
@@ -544,13 +561,7 @@ export function App() {
             />
             <Route
               path="/cadastros/classificacoes-financeiras"
-              element={
-                <PermissionGuard permissions={["cost_centers:read", "financial_categories:read"]}>
-                  <PermissionGuard permissions={["screen:registry.financialClassifications"]}>
-                    <FinancialClassificationsPage />
-                  </PermissionGuard>
-                </PermissionGuard>
-              }
+              element={<FinancialSharedReadRoute screen="classifications" />}
             />
             <Route
               path="/relatorios/entradas-saidas"
@@ -564,13 +575,7 @@ export function App() {
             />
             <Route
               path="/relatorios/remocoes"
-              element={
-                <PermissionGuard permissions={["reports:read", "reports:yard_removals"]}>
-                  <PermissionGuard permissions={["screen:reports.removals"]}>
-                    <RemovalsPage />
-                  </PermissionGuard>
-                </PermissionGuard>
-              }
+              element={<FinancialSharedReadRoute screen="removals" />}
             />
             <Route
               path="/relatorios/estoque"
@@ -1022,7 +1027,7 @@ export function App() {
               element={
                 // Dashboard financeiro: gate REAL do backend (o /financial-summary exige financial_entries:read).
                 // finance:read fica como fallback de compat (permissão só-de-UI/demo; era órfã p/ não-admins).
-                <PermissionGuard permissions={["financial_entries:read", "finance:read"]}>
+                <PermissionGuard permissions={["financial_entries:read", "financial_accounts:read", "finance:read", "financial_titles:read", "financial_receivables:read", "financial_payables:read"]}>
                   <FinanceiroPage />
                 </PermissionGuard>
               }
@@ -1073,7 +1078,7 @@ export function App() {
               path="/finance/fechamento"
               element={
                 <PermissionGuard permissions={["financial_period:read"]}>
-                  <FechamentoPage />
+                  <FinancialPeriodRoute />
                 </PermissionGuard>
               }
             />

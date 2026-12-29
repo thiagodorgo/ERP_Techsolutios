@@ -21,7 +21,7 @@ const APP = buildApplicationName("fin-carimbo");
 // As rotas do carimbo exigem só as duas primeiras; as outras são das rotas reais de cheque e de pagamento; o alcance de organização inteira vem do serviço.
 const PERMISSIONS = [
   "financial_titles:update", "financial_entries:update", "cheques:update", "financial_entries:create",
-  "financial_titles:read", "financial_entries:read", "financial_entries:reverse", "cheques:read", "cheques:create", "cheques:unlink_title",
+  "financial_titles:read", "financial_entries:read", "screen:finance.statement", "financial_entries:reverse", "cheques:read", "cheques:create", "cheques:unlink_title",
 ] as const;
 
 if (!connectionString) {

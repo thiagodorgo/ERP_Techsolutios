@@ -175,6 +175,9 @@ if (!connectionString) {
       await semearCinco(client, rls, tempo, tenantId, conta);
 
       const resultado = await (await fin.createDefaultFinancialEntryService()).statement(atorDe(tenantId), conta, { limit: 2, offset: 2 });
+      const print = await (await fin.createDefaultFinancialEntryService()).statement(atorDe(tenantId), conta, { print: "true", limit: 2, offset: 2 });
+      assert.equal(print.items.length, 5);
+      assert.equal(print.closingBalanceCents, print.items[4]!.saldoCorrenteCents);
       assert.equal(resultado.total, 5, "total do recorte independente da paginação");
       assert.deepEqual(
         resultado.items.map((item: any) => item.saldoCorrenteCents),
@@ -188,6 +191,47 @@ if (!connectionString) {
       assert.equal(resultado.totals.outflowCents, 4000);
       assert.equal(resultado.totals.netCents, 13000);
       assert.equal(resultado.totals.count, 5);
+    } finally {
+      await limparOrganizacao(client, tenantId);
+      await client.$disconnect();
+    }
+  });
+
+  test("07d-db: trava de impressão considera o total do recorte acima da página SQL", async () => {
+    const [conexao, rls, tempo, fin] = await importacoes();
+    const client = conexao.createPrismaClient(connectionString!);
+    const { tenantId } = await criarOrganizacao(client, "print-limit");
+    try {
+      const accountId = await criarConta(client, rls, tenantId, "print-limit", 5);
+      const occurredAt = new Date("2026-05-01T12:00:00.000Z");
+      const data = {
+        tenant_id: tenantId,
+        account_id: accountId,
+        direction: "in",
+        amount: 1,
+        currency: "BRL",
+        payment_method: "pix",
+        occurred_at: occurredAt,
+        competencia: tempo.deriveCompetencia(occurredAt),
+      };
+      await rls.withTenantRls(client, tenantId, (tx) => tx.financialEntry.createMany({
+        data: Array.from({ length: 2_000 }, () => data),
+      }));
+
+      const actor = atorDe(tenantId);
+      const service = await fin.createDefaultFinancialEntryService();
+      const printed = await service.statement(actor, accountId, { print: "true" });
+      assert.equal(printed.items.length, 2_000);
+      assert.equal(printed.closingBalanceCents, 200_500);
+
+      await semearLancamento(client, rls, tempo, tenantId, accountId, { amount: 1, occurredAt });
+      await assert.rejects(
+        service.statement(actor, accountId, { print: "true" }),
+        (error: unknown) => error instanceof fin.FinancialEntryError && error.statusCode === 422 && error.reason === "statement_print_limit",
+      );
+      const page = await service.statement(actor, accountId, { limit: 1 });
+      assert.equal(page.items.length, 1);
+      assert.equal(page.total, 2_001);
     } finally {
       await limparOrganizacao(client, tenantId);
       await client.$disconnect();

@@ -38,7 +38,7 @@ const FULL = [
   // B-SEG-FINANCEIRO-PATIO (F3/F4) — chaves das rotas novas montadas nesta suíte.
   "reports:read", "reports:money:read", "reports:export", "payouts:read", "screen:finance.payouts",
   "cost_centers:read", "financial_categories:read",
-  "financial_accounts:read", "financial_accounts:create", "financial_accounts:update",
+  "financial_accounts:read", "financial_accounts:create", "financial_accounts:update", "screen:finance.accounts",
   "financial_period:read", "financial_period:close", "financial_period:reopen",
 ];
 

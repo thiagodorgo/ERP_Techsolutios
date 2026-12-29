@@ -48,6 +48,9 @@ import {
 // interno (nenhuma rota do backend lê `permissions.description`), então o RBAC efetivo não degrada.
 // Unificar o mapa num módulo compartilhado é a pendência P-RBAC-PROVISION-DESCRICOES.
 //
+// B-LEG-M04-07a: ROLE_PERMISSIONS já vincula as quatro telas financeiras às leituras dos papéis.
+// A mesma rotina cria suas concessões em bases novas, inclusive após uma migração com roles vazia.
+//
 // USO:
 //   npm run db:provision-rbac              # aplica (aditivo, idempotente)
 //   npm run db:provision-rbac -- --dry-run # só relata o que faria; não escreve nada

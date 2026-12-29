@@ -477,7 +477,7 @@ export function FinanceiroViewC(model: FinanceiroViewModel) {
           iconBg="var(--tela-perigo-fundo)"
           value={toSettle.length}
           label="Baixar o que venceu"
-          hint={titlesComplete ? `${formatCompactBRL(model.summary.receivable.overdueAmount)} a receber · ${formatCompactBRL(model.summary.payable.overdueAmount)} a pagar vencidos` : hintLoaded}
+          hint={titlesComplete && model.summaryAllowed !== false ? `${formatCompactBRL(model.summary.receivable.overdueAmount)} a receber · ${formatCompactBRL(model.summary.payable.overdueAmount)} a pagar vencidos` : hintLoaded}
           tag={{ label: "Passo 1", bg: "var(--tela-info-fundo)", fg: "var(--tela-info-forte)" }}
           pressed={step === "baixar" && !state.target && !chequeInfo}
           onClick={() => go({ tab: "rec", target: null })}
@@ -507,7 +507,7 @@ export function FinanceiroViewC(model: FinanceiroViewModel) {
           onClick={() => go({ tab: "conc", target: "conc:valor" })}
           ariaLabel={`Revisar ressalvas: ${valueCount !== null && dateCount !== null ? plural(valueCount + dateCount, "lançamento", "lançamentos") : "contagem indisponível"} — abrir o passo 3`}
         />
-        <KpiStatCard
+        {model.summaryAllowed !== false ? <KpiStatCard
           icon={Banknote}
           iconColor="var(--tela-violeta)"
           iconBg="var(--tela-violeta-fundo)"
@@ -518,9 +518,9 @@ export function FinanceiroViewC(model: FinanceiroViewModel) {
           pressed={chequeInfo}
           onClick={() => setChequeInfo((current) => !current)}
           ariaLabel={`Cheques a compensar: ${plural(model.summary.cheques.pendingReceivedCount, "cheque", "cheques")} — como conferir`}
-        />
+        /> : null}
       </section>
-      {chequeInfo ? (
+      {chequeInfo && model.summaryAllowed !== false ? (
         <div className="pat-banner pat-banner--info" role="status">
           <Banknote size={14} aria-hidden="true" />
           <span>{`Como conferir: ${plural(model.summary.cheques.pendingReceivedCount, "cheque recebido", "cheques recebidos")} (${formatBRL(model.summary.cheques.pendingReceivedAmount)}) e ${plural(model.summary.cheques.linkedPendingCount, "vinculado", "vinculados")} a títulos (${formatBRL(model.summary.cheques.linkedPendingAmount)}). Abra um título para ver se ele tem cheque aguardando compensação; o resumo não lista os títulos de cada cheque.`}</span>

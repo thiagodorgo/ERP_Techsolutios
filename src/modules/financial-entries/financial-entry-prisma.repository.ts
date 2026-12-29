@@ -33,6 +33,7 @@ import {
   periodClosedError,
   toAggregateItem,
   undoReasonRequiredError,
+  accountNotFoundError,
   type AccountReader,
   type FinancialAccountRef,
   type FinancialEntryAggregateReader,
@@ -537,7 +538,12 @@ export class RlsPrismaFinancialStatementReader implements FinancialStatementRead
     return this.prismaClient.$transaction(
       async (tx) => {
         await setTenantRlsContext(tx, input.tenantId);
-        return new PrismaFinancialStatementReader(tx).listStatement(input, openingBalanceCents);
+        const reader = new PrismaFinancialStatementReader(tx);
+        if (!input.print) return reader.listStatement(input, openingBalanceCents);
+        const snapshotAccount = await new PrismaAccountReader(tx).findAccount(input.tenantId, input.accountId);
+        if (!snapshotAccount) throw accountNotFoundError();
+        const page = await reader.listStatement(input, Math.round(snapshotAccount.openingBalance * 100));
+        return { ...page, snapshotAccount };
       },
       { isolationLevel: "RepeatableRead" },
     );

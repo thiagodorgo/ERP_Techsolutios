@@ -63,6 +63,10 @@ export class FinancialAccountService {
     private readonly yardAccess?: Pick<FinancialYardAccess, "accountReach" | "resolveScope">,
   ) {}
 
+  async hasOrganizationReach(actor: FinancialAccountActorContext): Promise<boolean> {
+    return (await this.accountReach(actor)).organizationWide;
+  }
+
   async list(actor: FinancialAccountActorContext, query: RawRecord): Promise<ListFinancialAccountView> {
     const reach = await this.accountReach(actor);
     const input: ListFinancialAccountInput = {

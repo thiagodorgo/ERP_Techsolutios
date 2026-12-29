@@ -78,6 +78,12 @@ export const SCREEN_SOURCES: Readonly<Record<LegacyArchiveScreen, readonly Legac
   ],
 };
 
+export const FINANCE_ARCHIVE_PROJECTED_SOURCES: ReadonlySet<LegacyArchiveSourceTable> = new Set([
+  "conta_corrente", "contas", "documentos_fiscais", "itens_planilha_setor", "itens_planilha",
+  "patios_planilha", "auto_socorro_planilha", "itens_planilha_setor_antiga", "patio_split",
+  "itens_planilha_setor_split", "plataforma", "plataforma_valores", "tabela_servicos",
+]);
+
 export function parseLegacyArchiveFilters(query: Record<string, unknown>, timeZone: string = BUSINESS_TIMEZONE): LegacyArchiveFilters {
   const screen = requireEnum(query.screen, LEGACY_ARCHIVE_SCREENS, "screen_invalid");
   const sourceTable = requireSourceTable(query.source_table);

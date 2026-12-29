@@ -48,6 +48,134 @@ test("07c: criação e prévia de parcelas vinculam a ação à subtela Pagament
   });
 });
 
+test("T-07A-02: 07a exige simultaneamente ação e subtela financeira", async () => {
+  await withTitleApi(async ({ baseUrl, tenantA }) => {
+    const receivable = await createTitle(baseUrl, tenantA, "receivable");
+    const payable = await createTitle(baseUrl, tenantA, "payable");
+    const read = (id: string, permissions: readonly Permission[], screen?: string) =>
+      requestJson(baseUrl, `/api/v1/financial-titles/${id}`, {
+        headers: { ...permissionHeaders(tenantA, "legacy_finance", permissions), ...(screen ? { "x-screen-path": screen } : {}) },
+      });
+    const rec = "screen:finance.receivables";
+    const pay = "screen:finance.payables";
+    const action = "financial_titles:read";
+    assert.equal((await read(receivable, [action], "/finance?aba=rec")).status, 403);
+    assert.equal((await read(receivable, [rec], "/finance?aba=rec")).status, 403);
+    assert.equal((await read(receivable, [rec, action], "/finance?aba=rec")).status, 200);
+    assert.equal((await read(payable, [rec, action])).status, 403);
+    assert.equal((await read(payable, [rec, pay, action], "/finance?aba=rec")).status, 403);
+    assert.equal((await read(payable, [pay, action], "/finance?aba=pag")).status, 200);
+  });
+});
+
+test("T-07A-02: a baixa exige a tela do lado da conta", async () => {
+  await withTitleApi(async ({ baseUrl, tenantA }) => {
+    const payable = await createTitle(baseUrl, tenantA, "payable");
+    const accountId = await seedMemoryTitleAccount(tenantA.id);
+    const settle = (screen: Permission) => requestJson(baseUrl, `/api/v1/financial-titles/${payable}/pay`, {
+      method: "POST",
+      headers: permissionHeaders(tenantA, "legacy_finance", [screen, "financial_entries:create", "financial_titles:read"]),
+      body: { account_id: accountId, amount: 100, payment_method: "pix", occurred_at: "2027-03-10" },
+    });
+    assert.equal((await settle("screen:finance.receivables")).status, 403);
+    assert.equal((await settle("screen:finance.payables")).status, 201);
+  });
+});
+
+for (const [name, path, action, screen] of [
+  ["Contas", "/financial-accounts", "financial_accounts:read", "screen:finance.accounts"],
+  ["Conciliação", "/financial-entries/reconciliation-policy", "financial_entries:read", "screen:finance.reconciliation"],
+] as const) {
+  test(`T-07A-02 · ${name} exige ação e tela na leitura`, async () => {
+    await withTitleApi(async ({ baseUrl, tenantA }) => {
+      const read = (permissions: readonly Permission[]) =>
+        requestJson(baseUrl, `/api/v1${path}`, { headers: permissionHeaders(tenantA, "legacy_finance", permissions) });
+      const noScreen = await read([action]);
+      assert.equal(noScreen.status, 403, `sem tela: HTTP ${noScreen.status}`);
+      assert.equal(noScreen.body.error.reason, "screen_permission_required");
+      assert.equal((await read([screen])).status, 403);
+      assert.equal((await read([action, screen])).status, 200);
+    });
+  });
+}
+
+test("T-07A-02 · seletor de Cheques usa a lista sem exigir a tela de Contas", async () => {
+  await withTitleApi(async ({ baseUrl, tenantA }) => {
+    const get = (permissions: readonly Permission[]) =>
+      requestJson(baseUrl, "/api/v1/financial-accounts", { headers: permissionHeaders(tenantA, "finance", permissions) });
+    assert.equal((await get(["financial_accounts:read"])).status, 403);
+    assert.equal((await get(["cheques:read"])).status, 403);
+    assert.equal((await get(["financial_accounts:read", "cheques:read"])).status, 200);
+  });
+});
+
+for (const [screen, permissions] of [
+  ["Contas", ["screen:finance.accounts"]],
+  ["Extrato", ["screen:finance.statement", "financial_entries:read"]],
+  ["Conciliação", ["screen:finance.reconciliation", "financial_entries:read"]],
+  ["Financeiro", ["screen:finance.dashboard", "financial_entries:read"]],
+  ["Cheques", ["cheques:read"]],
+  ["A receber", ["screen:finance.receivables", "financial_receivables:read"]],
+  ["A pagar", ["screen:finance.payables", "financial_payables:read"]],
+  ["Recebidos", ["financial_entries:read", "financial_receivables:read"]],
+  ["Pagos", ["financial_entries:read", "financial_payables:read"]],
+  ["Recebidos e Pagos pela leitura geral", ["financial_entries:read", "financial_titles:read"]],
+  ["Sem pátio", ["financial_titles:update", "financial_entries:update"]],
+  ["Pátios", ["screen:patios.yards", "yard:read"]],
+  ["Detalhe do pátio", ["screen:patios.yardDetail", "yard:read"]],
+] as const satisfies readonly (readonly [string, readonly Permission[]])[]) {
+  test(`G-02 · a lista de contas atende ${screen} no perfil legado`, async () => {
+    await withTitleApi(async ({ baseUrl, tenantA }) => {
+      const accountId = await seedMemoryTitleAccount(tenantA.id);
+      // Em memória o cabeçalho só recorta a união do catálogo. A sessão com
+      // permissões legadas personalizadas é exercitada na matriz -db.
+      const headers = permissionHeaders(tenantA, "legacy_finance,tenant_admin", ["financial_accounts:read", ...permissions]);
+      const listed = await requestJson(baseUrl, "/api/v1/financial-accounts", { headers });
+      assert.equal(listed.status, 200, JSON.stringify(listed.body));
+      assert.equal(listed.body.items[0]?.id, accountId);
+      if (screen === "Contas" || screen === "Extrato") return;
+      const detail = await requestJson(baseUrl, `/api/v1/financial-accounts/${accountId}`, { headers });
+      assert.equal(detail.status, 403);
+      assert.equal(detail.body.error.reason, "screen_permission_required");
+    });
+  });
+}
+
+test("G-02 · ações incompletas das telas consumidoras não autorizam a lista", async () => {
+  await withTitleApi(async ({ baseUrl, tenantA }) => {
+    for (const permissions of [
+      [],
+      ["financial_titles:update"],
+      ["financial_entries:update"],
+      ["financial_entries:read"],
+      ["financial_titles:read"],
+    ] as const) {
+      const headers = permissionHeaders(tenantA, "legacy_finance", ["financial_accounts:read", ...permissions]);
+      const response = await requestJson(baseUrl, "/api/v1/financial-accounts", { headers });
+      assert.equal(response.status, 403, permissions.join(", "));
+      assert.equal(response.body.error.reason, "screen_permission_required");
+    }
+  });
+});
+
+test("G-02 e G-01 · HEAD exige a mesma autorização que GET nas leituras financeiras", async () => {
+  await withTitleApi(async ({ baseUrl, tenantA }) => {
+    const accountId = await seedMemoryTitleAccount(tenantA.id);
+    const head = async (path: string, permissions: readonly Permission[]) => (
+      await fetch(`${baseUrl}/api/v1${path}`, {
+        method: "HEAD",
+        headers: permissionHeaders(tenantA, "legacy_finance", permissions),
+      })
+    ).status;
+    assert.equal(await head("/financial-accounts", ["financial_accounts:read"]), 403);
+    const stampAccess = ["financial_accounts:read", "financial_titles:update", "financial_entries:update"] as const;
+    assert.equal(await head("/financial-accounts", stampAccess), 200);
+    assert.equal(await head(`/financial-accounts/${accountId}`, stampAccess), 403);
+    assert.equal(await head("/financial-entries/reconciliation-policy", ["financial_entries:read"]), 403);
+    assert.equal(await head("/financial-entries/reconciliation-policy", ["financial_entries:read", "screen:finance.reconciliation"]), 200);
+  });
+});
+
 test("T-A1: DELETE exige financial_titles:delete; só com financial_titles:update devolve 403", async () => {
   await withTitleApi(async ({ baseUrl, tenantA }) => {
     const created = await createTitle(baseUrl, tenantA, "receivable");
@@ -228,6 +356,16 @@ test("T-A5: a lista de quem só tem um lado traz só aquele lado, nos itens E no
       assert.equal(list.body.pagination.total, side.total);
       assert.deepEqual([...new Set(list.body.items.map((item: { direction: string }) => item.direction))], [side.direction]);
 
+      const first = list.body.items[0];
+      const initials = side.direction === "receivable" ? "C. 0." : "F. 0.";
+      assert.equal(first.partyName, initials);
+      const path = `/api/v1/financial-titles/${first.id}`;
+      const detail = await requestJson(baseUrl, path, { headers });
+      assert.equal(detail.body.data.partyName, initials);
+      const personal = permissionHeaders(tenantA, "tenant_admin", [...side.keys, "parties:read_personal"]);
+      const full = await requestJson(baseUrl, path, { headers: personal });
+      assert.equal(full.body.data.partyName, side.direction === "receivable" ? "Cliente 02a" : "Fornecedor 02a");
+
       const filtered = await requestJson(baseUrl, `/api/v1/financial-titles?direction=${side.direction}`, { headers });
       assert.equal(filtered.status, 200);
       assert.equal(filtered.body.pagination.total, side.total);
@@ -390,3 +528,18 @@ async function closeServer(server: Server): Promise<void> {
     server.close((error) => (error ? reject(error) : resolve()));
   });
 }
+
+test("T-07A-02: API exclusiva do extrato exige ação e tela nos perfis Financeiro", async () => {
+  await withTitleApi(async ({ baseUrl, tenantA }) => {
+    const account = await seedMemoryTitleAccount(tenantA.id);
+    for (const role of ["finance", "legacy_finance"]) {
+      const read = (permissions: readonly Permission[]) => requestJson(
+        baseUrl, `/api/v1/financial-accounts/${account}/statement?from=2026-12-01&to=2026-12-31`,
+        { headers: permissionHeaders(tenantA, role, permissions) },
+      );
+      assert.equal((await read(["financial_entries:read"])).body.error.reason, "screen_permission_required");
+      assert.equal((await read(["screen:finance.statement"])).body.error.reason, "permission_required");
+      assert.equal((await read(["financial_entries:read", "screen:finance.statement"])).status, 200);
+    }
+  });
+});

@@ -481,6 +481,13 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
     requiredPermissions: ["financial_period:read"],
     requiredModules: ["finance"],
     tenantOnly: true,
+    actionPermissions: ["financial_period:read", "financial_period:close", "financial_period:reopen"],
+    relatedEndpoints: [
+      "GET /api/v1/financial-periods",
+      "GET /api/v1/financial-periods/:period",
+      "POST /api/v1/financial-periods/:period/close",
+      "POST /api/v1/financial-periods/:period/reopen",
+    ],
   },
   // B-LEG-M05-10 (F1) — Repasse: a leitura dos repasses da organização. A chave da tela só nasce por concessão: derivada de
   // `payouts:read`, tirar a tela de alguém não a tiraria.
@@ -1722,7 +1729,7 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
     group: "finance",
     order: 450,
     status: "implemented",
-    requiredPermissions: [],
+    requiredPermissions: ["financial_titles:read", "financial_receivables:read"],
     requiredModules: ["finance"],
     tenantOnly: true,
     relatedEndpoints: [
@@ -1741,7 +1748,7 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
     group: "finance",
     order: 455,
     status: "implemented",
-    requiredPermissions: [],
+    requiredPermissions: ["financial_titles:read", "financial_payables:read"],
     requiredModules: ["finance"],
     tenantOnly: true,
     relatedEndpoints: [

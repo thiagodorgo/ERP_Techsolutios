@@ -8,9 +8,10 @@ import { button, calls, details, field, FINANCE, json, key, link, mount, plain, 
 // B-LEG-M04-07 (07g) — Financeiro antigo (`?aba=arquivo`): só leitura, só os campos da lista fechada, valores na unidade certa.
 const { FinanceiroPage } = await import("../src/modules/finance/pages/FinanceiroPage");
 const { archiveValueText, FINANCIAL_ARCHIVE_SOURCES } = await import("../src/modules/finance/financial-archive/financial-archive.fields");
-const { FINANCIAL_LEGACY_SOURCES, LEGACY_ARCHIVE_PAYLOAD_SCHEMAS } = await import("../../src/modules/legacy-archive/legacy-archive.types");
+const { LEGACY_ARCHIVE_PAYLOAD_SCHEMAS } = await import("../../src/modules/legacy-archive/legacy-archive.types");
+const { FINANCE_ARCHIVE_PROJECTED_SOURCES, FINANCIAL_LEGACY_SOURCES } = await import("../../src/modules/legacy-archive/legacy-archive.validators");
 
-const PERMISSIONS = [...FINANCE, "legacy_archive:read", "legacy_archive:read_yard", "legacy_archive:read_financial"];
+const PERMISSIONS = [...FINANCE, "screen:finance.archive", "legacy_archive:read", "legacy_archive:read_yard", "legacy_archive:read_financial"];
 const URL_ARQUIVO = "/finance?aba=arquivo";
 const record = (n: number, sourceTable: string, payload: Record<string, unknown>, over: Record<string, unknown> = {}) => ({ id: uuid(n), sourceTable, recordClass: "historical", periodState: "historical", businessDate: "2025-03-09T00:00:00.000Z", payloadSchemaVersion: "x", payload, importedAt: "2026-12-01T15:00:00.000Z", deletedInSource: false, ...over });
 const ONLINE = record(1, "conta_corrente", {
@@ -32,6 +33,8 @@ test("07g arquivo financeiro A B C só mostra a projeção allowlisted", async (
   for (const appearance of ["A", "B", "C"] as const) {
     const screen = await mount(FinanceiroPage, { url: URL_ARQUIVO, permissions: PERMISSIONS, appearance, respond: server });
     const { container } = screen;
+    assert.equal(calls.find((call) => call.path === "/legacy-archive/summary")?.query.get("screen"), "finance");
+    assert.equal(reads().at(-1)?.query.get("screen"), "finance");
     assert.match(plain(container), /Financeiro antigo/);
     assert.match(plain(row(container, uuid(1))!), /09\/03\/2025.*DOC 71.*R\$ 1\.234,56/, "centavos do arquivo viram reais uma vez só");
     assert.ok(button(container, /Recebimentos de cobrança on-line: 42/), "a quantidade é a do servidor");
@@ -74,7 +77,7 @@ test("07g período e páginas vão ao servidor, e o filtro volta à primeira pá
 });
 
 test("07g sem uma das três permissões a tela não consulta, e a recusa e a falha não viram lista vazia", async () => {
-  for (const missing of ["legacy_archive:read", "legacy_archive:read_yard", "legacy_archive:read_financial"]) {
+  for (const missing of ["screen:finance.archive", "legacy_archive:read", "legacy_archive:read_yard", "legacy_archive:read_financial"]) {
     const { container, unmount } = await mount(FinanceiroPage, { url: URL_ARQUIVO, permissions: PERMISSIONS.filter((item) => item !== missing), respond: server });
     assert.match(plain(container), /Acesso não permitido/, missing);
     assert.equal(calls.filter((call) => call.path.startsWith("/legacy-archive")).length, 0, missing);
@@ -98,6 +101,7 @@ test("07g sem uma das três permissões a tela não consulta, e a recusa e a fal
 });
 
 test("07g a lista fechada só nomeia campo que o servidor projeta, sem dado de pagamento nem conteúdo bruto", () => {
+  assert.deepEqual(new Set(FINANCIAL_ARCHIVE_SOURCES.map(({ key }) => key)), FINANCE_ARCHIVE_PROJECTED_SOURCES);
   for (const source of FINANCIAL_ARCHIVE_SOURCES) {
     assert.ok(FINANCIAL_LEGACY_SOURCES.includes(source.key as never), `${source.key} exige a permissão financeira no servidor`);
     const projected: readonly string[] = LEGACY_ARCHIVE_PAYLOAD_SCHEMAS[source.key as keyof typeof LEGACY_ARCHIVE_PAYLOAD_SCHEMAS].payloadFields;

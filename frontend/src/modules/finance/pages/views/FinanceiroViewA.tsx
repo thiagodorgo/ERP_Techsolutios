@@ -66,6 +66,7 @@ export type FinanceiroViewModel = {
   readonly onState: (next: FinanceState) => void;
   readonly summary: FinancialSummary;
   readonly summaryLoading: boolean;
+  readonly summaryAllowed?: boolean;
   readonly accounts: FinanceListState<FinancialAccount>;
   readonly balances: Readonly<Record<string, FinancialAccountBalance | null>>;
   readonly receivables: FinanceTitleListState;
@@ -219,7 +220,9 @@ function Block({ label, count, unavailableLabel = "contagem indisponível", pres
   );
 }
 
-export function FinanceiroViewA(model: FinanceiroViewModel) {
+export function FinanceiroViewA({
+  readStatement = true, readReconciliation = true, ...model
+}: FinanceiroViewModel & { readStatement?: boolean; readReconciliation?: boolean }) {
   const { state, onState, summary, access } = model;
   const [openKey, setOpenKey] = useState<string | null>(null);
   const [titleSearch, setTitleSearch] = useState("");
@@ -309,7 +312,7 @@ export function FinanceiroViewA(model: FinanceiroViewModel) {
             hint={cash.hint}
             tag={{ label: "agora", bg: "var(--tela-neutro-fundo)", fg: "var(--tela-texto-2)" }}
             pressed={isPressed("ext", null)}
-            onClick={() => go({ tab: "ext", target: null, accountId: null })}
+            onClick={readStatement ? () => go({ tab: "ext", target: null, accountId: null }) : undefined}
             ariaLabel={`Saldo em caixa: ${cash.value}${cash.partial ? `, ${cash.hint}` : ""} — ver as contas e o extrato`}
           />
           <KpiStatCard
@@ -320,7 +323,7 @@ export function FinanceiroViewA(model: FinanceiroViewModel) {
             label={`Entradas em ${mes}`}
             hint={previous ? `${monthName(previous.competencia)}: ${formatCompactBRL(previous.inflow)}` : "lançamentos do mês"}
             pressed={isPressed("ext", `mes:${competencia}:in`)}
-            onClick={() => go({ tab: "ext", target: competencia ? `mes:${competencia}:in` : null, accountId: null })}
+            onClick={readStatement ? () => go({ tab: "ext", target: competencia ? `mes:${competencia}:in` : null, accountId: null }) : undefined}
             ariaLabel={`Entradas em ${mes}: ${formatBRL(summary.settledThisMonth.inflow)} — ver as entradas do mês`}
           />
           <KpiStatCard
@@ -331,9 +334,10 @@ export function FinanceiroViewA(model: FinanceiroViewModel) {
             label={`Saídas em ${mes}`}
             hint={previous ? `${monthName(previous.competencia)}: ${formatCompactBRL(previous.outflow)}` : "lançamentos do mês"}
             pressed={isPressed("ext", `mes:${competencia}:out`)}
-            onClick={() => go({ tab: "ext", target: competencia ? `mes:${competencia}:out` : null, accountId: null })}
+            onClick={readStatement ? () => go({ tab: "ext", target: competencia ? `mes:${competencia}:out` : null, accountId: null }) : undefined}
             ariaLabel={`Saídas em ${mes}: ${formatBRL(summary.settledThisMonth.outflow)} — ver as saídas do mês`}
           />
+          {access.readReceivables ? (
           <KpiStatCard
             icon={AlertTriangle}
             iconColor="var(--tela-perigo-marca)"
@@ -346,6 +350,8 @@ export function FinanceiroViewA(model: FinanceiroViewModel) {
             onClick={() => go({ tab: "rec", target: "venc" })}
             ariaLabel={`A receber vencido: ${formatBRL(summary.receivable.overdueAmount)} — filtrar os títulos vencidos`}
           />
+          ) : null}
+          {access.readPayables ? (
           <KpiStatCard
             icon={Clock}
             iconColor="var(--tela-aviso)"
@@ -358,6 +364,7 @@ export function FinanceiroViewA(model: FinanceiroViewModel) {
             onClick={() => go({ tab: "pag", target: "venc" })}
             ariaLabel={`A pagar vencido: ${formatBRL(summary.payable.overdueAmount)} — filtrar os títulos vencidos`}
           />
+          ) : null}
           <KpiStatCard
             icon={CheckCircle2}
             iconColor="var(--tela-info)"
@@ -366,7 +373,7 @@ export function FinanceiroViewA(model: FinanceiroViewModel) {
             label="A conciliar"
             hint={pendingAgg && pendingCount !== null ? `${formatBRL(pendingAgg.items[0].inflow)} a entrar · ${formatBRL(pendingAgg.items[0].outflow)} a sair` : "o servidor não respondeu a contagem"}
             pressed={isPressed("conc", "conc:pendente")}
-            onClick={() => go({ tab: "conc", target: "conc:pendente", accountId: null })}
+            onClick={readReconciliation ? () => go({ tab: "conc", target: "conc:pendente", accountId: null }) : undefined}
             ariaLabel={`A conciliar: ${pendingCount === null ? "contagem indisponível" : plural(pendingCount, "lançamento", "lançamentos")} — ver a conciliação`}
           />
         </>
@@ -374,7 +381,7 @@ export function FinanceiroViewA(model: FinanceiroViewModel) {
     </div>
   );
 
-  const faixa = model.summaryLoading ? null : (
+  const faixa = model.summaryLoading || !readStatement || !readReconciliation ? null : (
     <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1.25fr) minmax(0, 1fr)", gap: 16, marginBottom: 16 }}>
       <div style={card}>
         <div style={cardTitle}>Entradas × saídas · 6 meses</div>
@@ -449,7 +456,7 @@ export function FinanceiroViewA(model: FinanceiroViewModel) {
 
   // B-LEG-M13-08 (08a) — liquidado por meio na competência corrente; clicar filtra o extrato por aquele meio (R-1850.1).
   const meioAtivo = state.target?.startsWith("meio:") ? state.target.slice(5) : null;
-  const meios = model.summaryLoading ? null : (
+  const meios = model.summaryLoading || !readStatement ? null : (
     <div style={{ ...card, marginBottom: 16 }}>
       <div style={cardTitle}>{`Liquidado por meio de pagamento${competencia ? ` · ${monthName(competencia)}` : ""}`}</div>
       <div style={cardSub}>Resumo do servidor. Clique num meio para ver o extrato filtrado por ele.</div>
@@ -464,8 +471,8 @@ export function FinanceiroViewA(model: FinanceiroViewModel) {
   const openRec = model.receivables.items.filter(isOpenTitle);
   const openPag = model.payables.items.filter(isOpenTitle);
   const tabs: readonly { readonly id: FinanceTab; readonly label: string; readonly count: number | null }[] = [
-    { id: "rec", label: "A receber", count: access.readTitles && !model.receivables.failed && !model.summaryLoading ? summary.receivable.openCount : null },
-    { id: "pag", label: "A pagar", count: access.readTitles && !model.payables.failed && !model.summaryLoading ? summary.payable.openCount : null },
+    { id: "rec", label: "A receber", count: access.readReceivables && !model.receivables.failed && !model.summaryLoading && model.summaryAllowed !== false ? summary.receivable.openCount : null },
+    { id: "pag", label: "A pagar", count: access.readPayables && !model.payables.failed && !model.summaryLoading && model.summaryAllowed !== false ? summary.payable.openCount : null },
     { id: "ext", label: "Contas e extrato", count: null },
     { id: "conc", label: "Conciliação", count: pendingCount },
   ];
@@ -523,7 +530,7 @@ export function FinanceiroViewA(model: FinanceiroViewModel) {
       const count = (target: string) => openBase.filter((title) => titleMatchesTarget(title, target, todayIso)).length;
       const complete = list.items.length >= list.total;
       // Com filtro de classificação o total da organização não vale para esta lista: conta só o que foi carregado.
-      const overdueCount = model.titleFilterActive ? (complete ? count("venc") : null) : model.summaryLoading ? null : receivable ? summary.receivable.overdueCount : summary.payable.overdueCount;
+      const overdueCount = model.titleFilterActive ? (complete ? count("venc") : null) : (model.summaryLoading || model.summaryAllowed === false) ? null : receivable ? summary.receivable.overdueCount : summary.payable.overdueCount;
       intro = (
         <>
           <div className="pat-os-toolbar">
@@ -832,13 +839,11 @@ export function FinanceiroViewA(model: FinanceiroViewModel) {
           )}
         </div>
       ) : null}
-      {kpis}
-      {faixa}
-      {meios}
+      {model.summaryAllowed !== false ? <>{kpis}{faixa}{meios}</> : null}
       <div className="pat-table">
         <div className="pat-table__topbar">
           <div className="pat-os-tabs" role="tablist" aria-label="Seções do Financeiro">
-            {tabs.filter((item) => item.id === "rec" ? (access.readReceivables ?? access.readTitles) : item.id === "pag" ? (access.readPayables ?? access.readTitles) : true).map((item) => (
+            {tabs.filter((item) => item.id === "rec" ? (access.readReceivables ?? access.readTitles) : item.id === "pag" ? (access.readPayables ?? access.readTitles) : item.id === "ext" ? readStatement : readReconciliation).map((item) => (
               <button
                 key={item.id}
                 type="button"

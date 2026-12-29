@@ -1,4 +1,5 @@
 import type { Request } from "express";
+import { titleScreenDirections } from "../financial-titles/financial-title.access.js";
 
 import { recordRequestAuditBestEffort } from "../core-saas/audit/audit-request-context.js";
 import { readDeniedPermissions } from "../core-saas/middleware/persistent-rbac-context.middleware.js";
@@ -88,10 +89,11 @@ export class FinancialEntryController {
   async payTitle(request: Request) {
     const [service, context] = await this.resolveServiceWithActor(request);
     const actor = { ...context, deniedPermissions: readDeniedPermissions(context) };
+    const screenedDirections = titleScreenDirections(actor, request.get("X-Screen-Path"), true);
     const body = (request.body ?? {}) as Record<string, unknown>;
     let item: FinancialEntry;
     try {
-      item = await service.payTitle(actor, readRouteParam(request.params.financialTitleId), body);
+      item = await service.payTitle({ ...actor, screenedDirections }, readRouteParam(request.params.financialTitleId), body);
     } catch (error) {
       // B-SAN3-12a (§4.2) — o 422 `title_has_pending_cheque` leva o PRÓXIMO PASSO no corpo (`details`): os cheques
       // pendentes, o valor, "unlink_cheque" e a permissão exigida. O envelope comum (code/reason/message) não muda.

@@ -58,6 +58,7 @@ export type FinancialTitleActorContext = {
   // B-LEG-M04-02a (§3.1) — negações individuais VIGENTES do ator. Ausente = lista vazia (modo memória).
   // Só a regra por lado lê este campo; a lista efetiva de `permissions` já vem sem as chaves negadas.
   readonly deniedPermissions?: readonly Permission[];
+  readonly screenedDirections?: readonly FinancialTitleDirection[];
 };
 
 export type FinancialTitle = {

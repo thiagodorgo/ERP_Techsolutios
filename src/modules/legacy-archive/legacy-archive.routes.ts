@@ -6,6 +6,7 @@ import { tenantContextMiddleware } from "../core-saas/middleware/tenant-context.
 import type { Permission } from "../core-saas/permissions/catalog.js";
 import { handleAsyncRoute } from "../core-saas/routes/http.js";
 import { sendVerifiedFile } from "../evidence/serve-verified-file.js";
+import { FINANCIAL_ARCHIVE_SCREEN_PARAM } from "../navigation/screen-access.registry.js";
 import { LegacyArchiveController, type LegacyArchiveServiceResolver } from "./legacy-archive.controller.js";
 import { LegacyArchivePromotionController, type LegacyArchivePromotionServiceResolver } from "./legacy-archive-promotion.controller.js";
 import { LEGACY_ARCHIVE_SCREENS, type LegacyArchiveScreen } from "./legacy-archive.validators.js";
@@ -30,10 +31,22 @@ export function createLegacyArchiveRouter(resolveService?: LegacyArchiveServiceR
   router.use(tenantContextMiddleware);
   router.use(createPersistentRbacContextMiddleware());
 
-  const readGates = [requirePermission(LEGACY_ARCHIVE_PERMISSIONS.read), requireLegacyArchiveScreenPermission];
-  router.get("/legacy-archive/records", ...readGates, handleAsyncRoute(async (request, response) => sendResult(response, await controller.list(request))));
+  const requireRead = requirePermission(LEGACY_ARCHIVE_PERMISSIONS.read);
+  const readGates = [requireRead, requireLegacyArchiveScreenPermission];
+  const requireProjectionYard = requirePermission(LEGACY_ARCHIVE_PERMISSIONS.yard);
+  const requireProjectionFinancial = requirePermission(LEGACY_ARCHIVE_PERMISSIONS.readFinancial);
+  const projectionReadGates = [requireRead, (request: Request, response: Response, next: NextFunction) => {
+    if (request.query.screen === FINANCIAL_ARCHIVE_SCREEN_PARAM) {
+      void requireProjectionYard(request, response, () => {
+        void requireProjectionFinancial(request, response, next);
+      });
+      return;
+    }
+    requireLegacyArchiveScreenPermission(request, response, next);
+  }];
+  router.get("/legacy-archive/records", ...projectionReadGates, handleAsyncRoute(async (request, response) => sendResult(response, await controller.list(request))));
   // B-LEG-M11-08b-0 — os números do recorte numa resposta só (mesmos portões da lista: `read` + a chave da tela).
-  router.get("/legacy-archive/summary", ...readGates, handleAsyncRoute(async (request, response) => sendResult(response, await controller.summary(request))));
+  router.get("/legacy-archive/summary", ...projectionReadGates, handleAsyncRoute(async (request, response) => sendResult(response, await controller.summary(request))));
   // B-LEG-M02-15b-fix (PR-2) — 13ª rota: contadores por origem (query exata), sem a chave de tela.
   router.get("/legacy-archive/media-counters", requirePermission(LEGACY_ARCHIVE_PERMISSIONS.read),
     requirePermission(LEGACY_ARCHIVE_PERMISSIONS.yard), handleAsyncRoute(async (request, response) => sendResult(response, await controller.mediaCounters(request))));

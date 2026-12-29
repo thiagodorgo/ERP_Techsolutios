@@ -2,8 +2,14 @@ import type { NextFunction, Request, Response } from "express";
 
 import { recordRequestAuditBestEffort } from "../audit/audit-request-context.js";
 import { resolvePermissionsForRoles, type Permission, type Role } from "../permissions/catalog.js";
+import { FINANCE_SUBSCREEN_READ } from "../permissions/legacy-access.catalog.js";
 import type { AuthenticatedActor } from "../types/core-saas.types.js";
+import { canActOnTitle } from "../../financial-titles/financial-title.access.js";
+import type { FinancialTitleDirection } from "../../financial-titles/financial-title.types.js";
 import {
+  FINANCIAL_ACCOUNT_ACTION_CONSUMERS,
+  FINANCIAL_ACCOUNT_LIST,
+  FINANCIAL_ARCHIVE_SCREEN_PARAM,
   SCREEN_ACCESS_CATALOG,
   deriveScreenPermissions,
   screenMatchesPath,
@@ -14,12 +20,20 @@ import {
 import { readDeniedPermissions } from "./persistent-rbac-context.middleware.js";
 
 const ALL_SCREEN_MODULES: readonly string[] = [...new Set(SCREEN_ACCESS_CATALOG.flatMap((screen) => screen.modules))];
+const ACCOUNT_TITLE_SCREENS: Readonly<Partial<Record<string, FinancialTitleDirection>>> = {
+  "finance.receivables": "receivable",
+  "finance.payables": "payable",
+};
 
-export function requirePermission(permission: Permission) {
-  return requireAnyPermission([permission]);
+type PermissionOptions = {
+  readonly hasOrganizationReach?: (actor: AuthenticatedActor) => Promise<boolean>;
+};
+
+export function requirePermission(permission: Permission, options?: PermissionOptions) {
+  return requireAnyPermission([permission], options);
 }
 
-export function requireAnyPermission(permissions: readonly Permission[]) {
+export function requireAnyPermission(permissions: readonly Permission[], options?: PermissionOptions) {
   return async (request: Request, response: Response, next: NextFunction): Promise<void> => {
     const tenantContext = request.tenantContext;
 
@@ -51,14 +65,56 @@ export function requireAnyPermission(permissions: readonly Permission[]) {
       return;
     }
 
-    // B-GRV-TELA-OPERACAO-PATIO (F1) — a tela só é conferida DEPOIS da permissão, e só para quem tem perfil do sistema
-    // antigo. O caminho informado pelo navegador (`X-Screen-Path`) não entra na decisão: basta ter uma das telas ligadas.
-    if (tenantContext.roles.some(isLegacyRole)) {
-      const routeTemplate = request.route?.path === undefined ? undefined : String(request.route.path);
-      const operationPath = `${request.baseUrl}${routeTemplate ?? request.path}`;
-      const operationScreens = screensForOperation(request.method, operationPath, {
-        routeTemplate: routeTemplate !== undefined,
+    const routeTemplate = request.route?.path === undefined ? undefined : String(request.route.path);
+    const operationPath = `${request.baseUrl}${routeTemplate ?? request.path}`;
+    const lookupOptions = { routeTemplate: routeTemplate !== undefined };
+    let operationMethod = request.method;
+    let operationScreens = screensForOperation(operationMethod, operationPath, lookupOptions);
+    // O HEAD implícito do Express executa o handler GET. Nas leituras financeiras
+    // ele precisa passar pela mesma classificação de tela e pelas mesmas ações.
+    if (request.method === "HEAD" && request.route?.methods?.get && !request.route.methods.head) {
+      const getScreens = screensForOperation("GET", operationPath, lookupOptions);
+      if (getScreens.some(({ permission }) => Object.hasOwn(FINANCE_SUBSCREEN_READ, permission))) {
+        operationMethod = "GET";
+        operationScreens = getScreens;
+      }
+    }
+
+    // As duas rotas do acervo também atendem outras telas. O parâmetro seleciona
+    // a projeção financeira, e somente a concessão dessa tela autoriza a projeção.
+    if (operationScreens.some(({ id }) => id === "finance.archive")) {
+      const financialProjection = request.query.screen === FINANCIAL_ARCHIVE_SCREEN_PARAM;
+      operationScreens = operationScreens.filter(({ id }) => (id === "finance.archive") === financialProjection);
+    }
+
+    if (operationScreens.some(({ permission }) => Object.hasOwn(FINANCE_SUBSCREEN_READ, permission))) {
+      const granted: readonly string[] = tenantContext.permissions;
+      const titleActor = { ...tenantContext, deniedPermissions: readDeniedPermissions(tenantContext) };
+      const denied: readonly string[] = titleActor.deniedPermissions;
+      const modernOnly = tenantContext.roles.every((role) => !isLegacyRole(role));
+      const accountList = `${operationMethod} ${operationPath.toLowerCase()}` === FINANCIAL_ACCOUNT_LIST;
+      const held = operationScreens.some((screen) => {
+        const grantedScreen = screen.gatePermissions.some((key) => granted.includes(key) && !denied.includes(key));
+        if (operationScreens.length === 1) return grantedScreen;
+        if (!screen.actionPermissions.some((key) => granted.includes(key))) return false;
+        const direction = ACCOUNT_TITLE_SCREENS[screen.id];
+        if (accountList && direction && !canActOnTitle(titleActor, "read", direction)) return false;
+        // Cheques abre pela ação também para perfis legados.
+        const opensByAction = modernOnly || (accountList && screen.id === "finance.cheques");
+        return grantedScreen || (opensByAction && !Object.hasOwn(FINANCE_SUBSCREEN_READ, screen.permission) &&
+          !denied.includes(screen.permission));
       });
+      if (!held && !(accountList && await holdsAccountActionConsumer(titleActor, options))) {
+        await recordPermissionDenied(request, permissions, "screen_permission_required", operationScreens.map(({ id }) => id));
+        sendForbidden(response, "screen_permission_required", "A classified screen permission is required for this operation.");
+        return;
+      }
+      next();
+      return;
+    }
+
+    // B-GRV-TELA-OPERACAO-PATIO (F1) — as demais telas vinculadas seguem a regra dos perfis antigos.
+    if (tenantContext.roles.some(isLegacyRole)) {
       // Telas que respondem sozinhas: a que foi negada sai da conta e decide a que sobrou. Sem nenhuma, 403.
       const decidingScreens = screensAnswerAlone(request.method, operationPath)
         ? operationScreens.filter((screen) => !readDeniedPermissions(tenantContext).some((key) => key === screen.permission))
@@ -106,6 +162,20 @@ function holdsScreen(actor: AuthenticatedActor, screenPermission: Permission): b
   return actor.roles.some(isLegacyRole)
     ? accessFromModernRoles(actor).screens.has(screenPermission)
     : deriveScreenPermissions(actor.permissions, ALL_SCREEN_MODULES).includes(screenPermission);
+}
+
+async function holdsAccountActionConsumer(
+  actor: AuthenticatedActor & { readonly deniedPermissions: readonly Permission[] },
+  options: PermissionOptions | undefined,
+): Promise<boolean> {
+  const granted: readonly string[] = actor.permissions;
+  const denied: readonly string[] = actor.deniedPermissions;
+  const consumers = FINANCIAL_ACCOUNT_ACTION_CONSUMERS.filter((consumer) =>
+    consumer.actions.every((key) => granted.includes(key) && !denied.includes(key)) &&
+    (!("titleDirection" in consumer) || canActOnTitle(actor, "read", consumer.titleDirection)),
+  );
+  if (consumers.some(({ organizationWide }) => !organizationWide)) return true;
+  return consumers.length > 0 && (await options?.hasOrganizationReach?.(actor)) === true;
 }
 
 export function requireRole(role: Role) {
