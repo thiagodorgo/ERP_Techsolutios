@@ -3989,7 +3989,7 @@
  },
  "ROTEADOR /api/v1": {
   "classe": "ROTEADOR",
-  "n": 105
+  "n": 106
  },
  "ROTEADOR /api/v1/audit-events": {
   "classe": "ROTEADOR",
