@@ -679,7 +679,7 @@ test("T-REC-04b a releitura de fundo que falha (rede ou 403) não fecha a janela
       await t.test(`${name}, ${failure}`, async () => {
         const server = createServer({ inspection: { paintState: "Boa" } });
         const page = await mountInApp(node, path);
-        if (name === "janela do veículo") await press(page.container, /^Vistoria de Recepção/);
+        if (name === "janela do veículo") await press(page.container, /^Vistorias e correções/);
         await press(page.container, "Continuar vistoria");
         await type(page.container, "tiresState", "Texto que não pode sumir");
         server.intercept = (method, requested) => {
@@ -700,7 +700,7 @@ test("T-REC-04b a releitura de fundo que falha (rede ou 403) não fecha a janela
 
 test("T-REC-04c o painel aparece no topo da aba de vistoria nas três formas da janela do veículo (E-12)", async () => {
   const server = createServer({ inspection: { paintState: "Boa" } });
-  for (const appearance of ["A", "B", "C"] as const) {
+  for (const appearance of ["B"] as const) {
     const opened: string[] = [];
     const page = await mountInApp(
       h(VehicleDossieView, {
@@ -713,7 +713,7 @@ test("T-REC-04c o painel aparece no topo da aba de vistoria nas três formas da 
         onReloadHistory: () => undefined, onReloadAll: () => undefined, onLaunchCharge: () => undefined, onPrint: () => undefined, printReady: true,
         canInspect: true, inspectionReading: { state: "read", view: adaptInspectionResponse(server.view()), message: null, refused: false, retry: () => undefined }, onOpenReception: (target: string) => opened.push(target),
         correction: {
-          appearance, versions: { currentVersion: 1, items: [] }, versionsLoading: false, versionsError: null, versionsDenied: false, versionsLoadedAt: null, checklistLoadedAt: null,
+          versions: { currentVersion: 1, items: [] }, versionsLoading: false, versionsError: null, versionsDenied: false, versionsLoadedAt: null, checklistLoadedAt: null,
           canReopen: false, canCorrect: true, focusKey: null, notice: null, onReloadVersions: () => undefined, onRequestReopen: () => undefined, onRequestCorrect: () => undefined,
         },
       }),
@@ -736,7 +736,7 @@ test("T-REC-04d leitura recusada pelo servidor: a tela diz o motivo, nunca que n
         const server = createServer({ inspection: { paintState: "Boa" }, status });
         server.intercept = (method, requested) => (method === "GET" && requested.endsWith("/inspection") ? refusal(403, "screen_permission_required") : undefined);
         const page = await mountInApp(node, path);
-        const tabs = name === "janela do veículo" ? [/^Vistoria de Recepção/, /^Fotos/] : [null];
+        const tabs = name === "janela do veículo" ? [/^Vistorias e correções/, /^Fotos/] : [null];
         for (const tab of tabs) {
           if (tab) await press(page.container, tab);
           const shown = visible(page.container);
@@ -777,12 +777,12 @@ test("T-REC-04e a leitura da vistoria usa os nomes em português da janela, nas 
             return json(200, { ...server.view(), requiredSets: [...ALL_POSITIONS.map(([code]) => code), "ODD_PLACE"], positions: ALL_POSITIONS.map(([code, label]) => ({ stage: "ENTRY", code, label, howTo: "Enquadre com boa iluminação.", recommended: false, compareKey: code })) });
           };
           const page = await mountInApp(node, path, appearance);
-          if (name === "janela do veículo") await press(page.container, appearance === "A" ? /^Vistoria de Recepção/ : /^Vistorias e correções/);
+          if (name === "janela do veículo") await press(page.container, /^Vistorias e correções/);
           const shown = spoken(page.container);
           const leaked = TECHNICAL.exec(shown);
           assert.equal(leaked, null, `apareceu "${leaked?.[0]}" em: ${shown.slice(Math.max(0, (leaked?.index ?? 0) - 80), (leaked?.index ?? 0) + 80)}`);
           assert.doesNotMatch(shown, /45210\.5/, "hodômetro fora do formato brasileiro");
-          const readsSection = name === "página do dossiê" || appearance === "A";
+          const readsSection = name === "página do dossiê" || !completed;
           if (readsSection) {
             assert.match(shown, /45\.210,5/, "hodômetro no formato brasileiro");
             for (const [, label] of ALL_POSITIONS) assert.ok(shown.includes(label), label);
@@ -814,7 +814,7 @@ test("T-REC-04f a vistoria que não veio: recusa, falha e vazio são três respo
           const page = await mountInApp(node, path, appearance);
           try {
           // O documento de impressão (fora da janela) leva a mesma seção: o corpo inteiro da página é conferido.
-          if (name === "janela do veículo") await press(page.container, appearance === "A" ? /^Vistoria de Recepção/ : /^Vistorias e correções/);
+          if (name === "janela do veículo") await press(page.container, /^Vistorias e correções/);
           const shown = visible(dom.doc.body);
           if (state === "vazio") {
             assert.match(shown, NOT_REGISTERED);
@@ -912,7 +912,7 @@ test("T-REC-04g trocar de veículo com a janela da recepção aberta: o que é d
       const { server } = createTwoVehicles();
       const page = await mountSwitch(kind);
       try {
-        if (kind === "janela") await press(page.container, /^Vistoria de Recepção/);
+        if (kind === "janela") await press(page.container, /^Vistorias e correções/);
         await press(page.container, "Continuar vistoria");
         const vehicles = server.intercept!;
         server.intercept = (method, path, body) => (method === "POST" && path.endsWith("/photos") ? refusal(503, "unavailable") : vehicles(method, path, body));
@@ -972,7 +972,7 @@ test("T-REC-04h trocar de veículo: a vistoria de A não aparece no dossiê de B
         }
         const page = await mountSwitch(kind);
         try {
-          if (kind === "janela") await press(page.container, /^Vistoria de Recepção/);
+          if (kind === "janela") await press(page.container, /^Vistorias e correções/);
           assert.match(visible(dom.doc.body), new RegExp(TEXT_A), "a vistoria de A está na tela");
           two.setAnswerB(() => refusal(404, "inspection_not_found"));
           two.hold(OTHER);
@@ -994,7 +994,7 @@ test("T-REC-04h trocar de veículo: a vistoria de A não aparece no dossiê de B
       two.setAnswerB(() => refusal(403, "screen_permission_required"));
       const page = await mountSwitch(kind);
       try {
-        if (kind === "janela") await press(page.container, /^Vistoria de Recepção/);
+        if (kind === "janela") await press(page.container, /^Vistorias e correções/);
         assert.match(visible(page.container), /Vistoria não iniciada/);
         two.hold(OTHER);
         await page.go(OTHER);
