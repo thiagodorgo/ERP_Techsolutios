@@ -39,6 +39,7 @@ import {
   canonicalLedgerAmount,
   computePayloadDigest,
   configuredSeries,
+  emptyFiscalStatusTotals,
   isStuckFiscalDocument,
   matchesDpsRequest,
   nationalDps,
@@ -122,8 +123,10 @@ type FiscalDocumentListSummarySql = {
   total_amount: { toFixed(scale: number): string };
 };
 
-type FiscalDocumentCountSql = {
+type FiscalFilteredTotalSql = {
+  status: FiscalDocumentStatus | null;
   total: number;
+  stuck: number;
   total_amount: { toFixed(scale: number): string };
 };
 
@@ -379,18 +382,18 @@ export class PrismaFiscalDocumentRepository implements FiscalDocumentRepository 
     return this.prisma.$transaction(async (tx) => {
       await setTenantRlsContext(tx, tenantId);
       // Apenas literais escolhidos pelo servidor; nunca interpolar a ordenação do cliente como SQL.
-      const displayedStatus = Prisma.sql`(CASE WHEN status IN ('DRAFT', 'UNKNOWN') THEN 'PROCESSING' ELSE status END) COLLATE "C"`;
+      const displayedStatus = Prisma.sql`(CASE WHEN status IN ('DRAFT', 'UNKNOWN') THEN 'PROCESSING' ELSE status END)`;
       const order = query.sort === "issued_at:asc" ? Prisma.sql`issued_at ASC NULLS LAST, id DESC`
         : query.sort === "number:asc" ? Prisma.sql`number COLLATE "C" ASC NULLS LAST, id DESC`
         : query.sort === "number:desc" ? Prisma.sql`number COLLATE "C" DESC NULLS LAST, id DESC`
         : query.sort === "amount_cents:asc" ? Prisma.sql`total_amount ASC, id DESC`
         : query.sort === "amount_cents:desc" ? Prisma.sql`total_amount DESC, id DESC`
-        : query.sort === "status:asc" ? Prisma.sql`${displayedStatus} ASC, id DESC`
-        : query.sort === "status:desc" ? Prisma.sql`${displayedStatus} DESC, id DESC`
+        : query.sort === "status:asc" ? Prisma.sql`${displayedStatus} COLLATE "C" ASC, id DESC`
+        : query.sort === "status:desc" ? Prisma.sql`${displayedStatus} COLLATE "C" DESC, id DESC`
         : Prisma.sql`issued_at DESC NULLS LAST, id DESC`;
       const stuckCutoff = new Date(query.now.getTime() - STUCK_AFTER_MS);
 
-      const [summaryRow, totalItemRow, rows] = await Promise.all([
+      const [summaryRow, filteredTotals, rows] = await Promise.all([
         tx.$queryRaw<[FiscalDocumentListSummarySql]>`
           SELECT
             (COUNT(*))::int AS total,
@@ -406,9 +409,14 @@ export class PrismaFiscalDocumentRepository implements FiscalDocumentRepository 
           FROM fiscal_documents
           WHERE ${universe}
         `,
-        tx.$queryRaw<[FiscalDocumentCountSql]>`
-          SELECT (COUNT(*))::int AS total, COALESCE(SUM(total_amount), 0::numeric) AS total_amount FROM fiscal_documents
+        tx.$queryRaw<FiscalFilteredTotalSql[]>`
+          SELECT ${displayedStatus} AS status,
+            COUNT(*)::int AS total,
+            COUNT(*) FILTER (WHERE status = 'PROCESSING' AND issued_at <= ${stuckCutoff})::int AS stuck,
+            COALESCE(SUM(total_amount), 0::numeric) AS total_amount
+          FROM fiscal_documents
           WHERE ${filtered}
+          GROUP BY GROUPING SETS ((${displayedStatus}), ())
         `,
         tx.$queryRaw<Array<DocumentRow & { vehicle_plate: string | null }>>`
           SELECT fiscal_documents.*, (
@@ -423,12 +431,20 @@ export class PrismaFiscalDocumentRepository implements FiscalDocumentRepository 
       ]);
 
       const summary = summaryRow[0];
-      const totalItems = totalItemRow[0]?.total ?? 0;
+      const filteredTotal = filteredTotals.find((row) => row.status === null);
+      const filteredByStatus = emptyFiscalStatusTotals();
+      for (const row of filteredTotals) {
+        if (row.status !== null) {
+          filteredByStatus[row.status] = { count: row.total, totalAmount: canonicalLedgerAmount(row.total_amount) };
+        }
+      }
+      const totalItems = filteredTotal?.total ?? 0;
       const totalPages = Math.max(1, Math.ceil(totalItems / query.pageSize));
 
       return {
         items: rows.map((row) => toFiscalDocumentListRow(mapDocumentRow(row), query.now, row.vehicle_plate)),
-        totalAmountCents: safeAmountCents(totalItemRow[0] ? canonicalLedgerAmount(totalItemRow[0].total_amount) : "0.00"),
+        totalAmountCents: safeAmountCents(filteredTotal ? canonicalLedgerAmount(filteredTotal.total_amount) : "0.00"),
+        filteredSummary: { byStatus: filteredByStatus, stuck: filteredTotal?.stuck ?? 0 },
         summary: {
           total: summary?.total ?? 0,
           byStatus: {

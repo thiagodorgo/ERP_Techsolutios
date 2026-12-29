@@ -2,7 +2,7 @@ import type { Request } from "express";
 
 import { recordRequestAuditBestEffort } from "../core-saas/audit/audit-request-context.js";
 import { requireTenantContext } from "../core-saas/middleware/rbac.middleware.js";
-import { toFiscalDocumentDto, toIssuedNfseDto, toFiscalDocumentReadDto, toFiscalDocumentListDto, toFiscalDocumentPageItemDto } from "./fiscal.dto.js";
+import { toFiscalDocumentDto, toIssuedNfseDto, toFiscalDocumentReadDto, toFiscalDocumentOriginDto, toFiscalDocumentListDto, toFiscalDocumentPageItemDto } from "./fiscal.dto.js";
 import { safeAmountCents } from "./fiscal-document.repository.js";
 import type { FiscalDocumentService } from "./fiscal-document.service.js";
 
@@ -50,7 +50,13 @@ export class FiscalDocumentController {
     const [service, actor] = await this.context(request);
     const document = await service.read(actor, String(request.params.documentId));
     await this.audit(request, "fiscal.document.read", document.id, { status: document.status });
-    return { status: 200, data: toFiscalDocumentReadDto(document, await service.readCapabilities(actor, document)) };
+    return {
+      status: 200,
+      data: {
+        ...toFiscalDocumentReadDto(document, await service.readCapabilities(actor, document)),
+        origin: toFiscalDocumentOriginDto(document),
+      },
+    };
   }
 
   async refresh(request: Request) {
@@ -126,7 +132,7 @@ export class FiscalDocumentController {
     const page = await service.listFiscalDocuments(actor, request.query ?? {});
     return {
       status: 200,
-      data: { items: page.items.map((item) => toFiscalDocumentPageItemDto(item, readsPersonalData(actor))), summary: page.summary, pagination: page.pagination, total_amount_cents: page.totalAmountCents },
+      data: { items: page.items.map((item) => toFiscalDocumentPageItemDto(item, readsPersonalData(actor))), summary: page.summary, filteredSummary: page.filteredSummary, pagination: page.pagination, total_amount_cents: page.totalAmountCents },
     };
   }
 

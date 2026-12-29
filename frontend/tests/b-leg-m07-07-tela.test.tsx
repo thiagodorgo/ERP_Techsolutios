@@ -103,6 +103,10 @@ function answer(url: URL): Response {
     return json(200, { data: {
       items: rows.slice((page - 1) * size, page * size).map(wire), total_amount_cents: sum(rows),
       summary: { total: universe.length, byStatus: Object.fromEntries(STATUSES.map((status) => [status, universe.filter((row) => row.status === status).length])), stuck: 0, totalAmount: amount(sum(universe)) },
+      filteredSummary: { stuck: 0, byStatus: Object.fromEntries(STATUSES.map((status) => {
+        const group = rows.filter((row) => row.status === status);
+        return [status, { count: group.length, totalAmount: amount(sum(group)) }];
+      })) },
       pagination: { page, pageSize: size, totalItems: rows.length, totalPages: Math.max(1, Math.ceil(rows.length / size)) },
     } });
   }
@@ -242,14 +246,25 @@ test("T-V1e e T-V1i: Todos inclui rejeitadas e o aviso depende da contagem do se
     await view.go("?busca=2026%2F1");
     const cards = elements(view.container, (el) => (el.getAttribute("aria-label") ?? "").startsWith("Notas fiscais:"));
     assert.match(cards[0]?.getAttribute("aria-label") ?? "", /^Notas fiscais: 1 —/);
-    await view.go("?situacao=emitidas");
+    assert.equal(aviso(), "", "a rejeitada fora da busca não aciona o aviso");
+    docs.push(doc("3", { yardId: YARD_2, cents: 90000 }));
+    await view.go(`?situacao=emitidas&busca=2026%2F1&patio=${YARD_1}`);
+    assert.equal(rows(view.container).length, 1);
+    assert.equal(total(view.container), "R$ 250,00");
+    const all = byLabel(view.container, /^Notas fiscais: 1 —/);
+    const confirmed = byLabel(view.container, /^Emitidas: 1 —/);
+    assert.ok(all);
+    assert.ok(confirmed);
+    assert.match(text(all), /R\$\s250,00/);
+    assert.match(text(confirmed), /R\$\s250,00/);
+    assert.ok(byLabel(view.container, /^Rejeitadas: 0 —/));
     assert.equal(aviso(), "");
     assert.equal(at("").at(-1)!.searchParams.get("status"), "CONFIRMED");
     docs = [doc("1")];
     await view.go("");
     assert.equal(aviso(), "");
     assert.equal(mostraAvisoForaDasConfirmadas(null), true);
-    assert.equal(mostraAvisoForaDasConfirmadas({ DRAFT: 0, UNKNOWN: 0, PROCESSING: 0, CONFIRMED: 2, REJECTED: 0, CANCELLING: 0, CANCELLED: 1 }), true);
+    assert.equal(mostraAvisoForaDasConfirmadas({ CANCELLED: { count: 1 } }), true);
   } finally {
     await view.unmount();
   }
@@ -563,7 +578,14 @@ test("T-V1h link para o processo exige a mesma permissão do dossiê", async () 
     assert.equal(link(), undefined);
     assert.match(text(view.container), /Origem indisponível/);
     await view.toPermissions([...READ, "impound:read"]);
-    await settle();
+    assert.equal(link(), undefined, "uma linha da lista não substitui a origem do detalhe");
+    override = (url) => url.pathname === "/fiscal/documents/1" ? json(200, { data: {
+      ...wire(docs[0]!),
+      origin: { processId: PROCESS, yardId: YARD_1, serviceDescription: "Guarda e remoção" },
+    } }) : null;
+    await click(rows(view.container)[0]);
+    await click(rows(view.container)[0]);
+    assert.match(text(view.container), /Guarda e remoção/);
     assert.equal(link()?.getAttribute("href"), `/patios/processos/${PROCESS}`);
   } finally {
     await view.unmount();

@@ -64,6 +64,15 @@ export function toFiscalDocumentReadDto(
   };
 }
 
+export function toFiscalDocumentOriginDto(document: import("./fiscal-document.types.js").FiscalDocument) {
+  const description = document.serviceSnapshot?.description;
+  return {
+    yardId: document.yardId,
+    processId: document.processId,
+    serviceDescription: typeof description === "string" ? description.trim() || null : null,
+  };
+}
+
 export function toFiscalDocumentListDto(document: import("./fiscal-document.service.js").FiscalDocumentListItem) {
   return {
     id: document.id,

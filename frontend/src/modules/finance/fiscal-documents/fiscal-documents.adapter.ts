@@ -130,6 +130,8 @@ export function adaptFiscalDocumentsPage(body: unknown): FiscalDocumentsPage {
   const summary = record(data.summary, "resumo");
   const byStatusRaw = record(summary.byStatus, "contagem por situação");
   const byStatus = Object.fromEntries(FISCAL_DOCUMENT_STATUSES.map((status) => [status, int(byStatusRaw[status] ?? 0, status)])) as Record<FiscalDocumentStatus, number>;
+  const filtered = data.filteredSummary === undefined ? null : record(data.filteredSummary, "resumo filtrado");
+  const filteredByStatus = filtered && record(filtered.byStatus, "situações filtradas");
   const pagination = record(data.pagination, "paginação");
   return {
     items: data.items.map(adaptFiscalDocument),
@@ -138,6 +140,13 @@ export function adaptFiscalDocumentsPage(body: unknown): FiscalDocumentsPage {
       byStatus,
       stuck: int(summary.stuck, "paradas"),
       totalAmount: adaptAmount(summary.totalAmount, "valor total"),
+    },
+    filteredSummary: filtered && filteredByStatus && {
+      byStatus: Object.fromEntries(FISCAL_DOCUMENT_STATUSES.map((status) => {
+        const totals = record(filteredByStatus[status], status);
+        return [status, { count: int(totals.count, status), totalAmount: adaptAmount(totals.totalAmount, status) }];
+      })) as NonNullable<FiscalDocumentsPage["filteredSummary"]>["byStatus"],
+      stuck: int(filtered.stuck, "paradas no recorte"),
     },
     pagination: {
       page: int(pagination.page, "página"),
@@ -160,7 +169,15 @@ function adaptCapabilities(value: unknown): FiscalDocumentCapabilities | null {
 /** `GET /fiscal/documents/:id` → detalhe. */
 export function adaptFiscalDocumentDetail(body: unknown): FiscalDocumentDetail {
   const data = record(unwrap(body), "nota");
+  const origin = data.origin == null ? null : record(data.origin, "origem");
   return {
+    ...(origin && {
+      origin: {
+        processId: str(origin.processId, "processo da origem"),
+        yardId: str(origin.yardId, "pátio da origem"),
+        serviceDescription: optStr(origin.serviceDescription),
+      },
+    }),
     id: str(data.id, "id"),
     status: adaptStatus(data.status),
     totalAmount: adaptAmount(data.totalAmount),

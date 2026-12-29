@@ -10,7 +10,7 @@ import { FiscalBlocking, FiscalHeader, FiscalKpis, FiscalListPanel, FiscalStates
 // até a nota não existe no servidor e NÃO entra: nada é inventado (D-007).
 
 export function FiscalDocumentsViewB(model: FiscalDocumentsViewModel) {
-  const summary = model.list.data?.summary ?? null;
+  const summary = model.list.loading ? null : model.list.data?.filteredSummary;
   return (
     <div data-aparencia="B" style={{ color: "var(--text-strong)" }}>
       <FiscalHeader model={model} />
@@ -35,10 +35,10 @@ export function FiscalDocumentsViewB(model: FiscalDocumentsViewModel) {
                   items={LISTED_STATUSES.map((status) => ({
                     key: status,
                     label: FISCAL_SITUATION[status].label,
-                    value: summary.byStatus[status],
-                    displayValue: String(summary.byStatus[status]),
+                    value: summary.byStatus[status].count,
+                    displayValue: String(summary.byStatus[status].count),
                     color: FISCAL_SITUATION[status].fg,
-                    ariaLabel: `${FISCAL_SITUATION[status].label}: ${summary.byStatus[status]} — filtrar a lista`,
+                    ariaLabel: `${FISCAL_SITUATION[status].label}: ${summary.byStatus[status].count} — filtrar a lista`,
                   }))}
                 />
               ) : (

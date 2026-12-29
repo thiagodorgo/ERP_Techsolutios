@@ -50,6 +50,10 @@ export type FiscalDocumentsPagination = {
 export type FiscalDocumentsPage = {
   readonly items: readonly FiscalDocument[];
   readonly summary: FiscalDocumentsSummary;
+  readonly filteredSummary: {
+    readonly byStatus: Readonly<Record<FiscalDocumentStatus, { readonly count: number; readonly totalAmount: string }>>;
+    readonly stuck: number;
+  } | null;
   readonly pagination: FiscalDocumentsPagination;
   /** Soma do SERVIDOR para o conjunto filtrado inteiro, em centavos. `null` = ele não informou. */
   readonly totalAmountCents: number | null;
@@ -124,6 +128,11 @@ export type FiscalDocumentDetail = {
   readonly cancelReason: string | null;
   readonly archivedAt: string | null;
   /** `null` = o servidor não mandou o campo: nenhum botão de ação aparece. */
+  readonly origin?: {
+    readonly processId: string;
+    readonly yardId: string;
+    readonly serviceDescription: string | null;
+  };
   readonly capabilities: FiscalDocumentCapabilities | null;
 };
 

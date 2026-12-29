@@ -34,7 +34,8 @@ function QueueButton({ pressed, label, onClick, children }: { readonly pressed: 
 }
 
 export function FiscalDocumentsViewC(model: FiscalDocumentsViewModel) {
-  const summary = model.list.data?.summary ?? null;
+  const page = model.list.loading ? null : model.list.data;
+  const summary = page?.filteredSummary;
   return (
     <div data-aparencia="C" style={{ color: "var(--text-strong)" }}>
       <FiscalHeader model={model} />
@@ -45,12 +46,12 @@ export function FiscalDocumentsViewC(model: FiscalDocumentsViewModel) {
         <div style={{ display: "grid", gridTemplateColumns: "minmax(240px, 300px) minmax(0, 1fr)", gap: 16, alignItems: "start" }}>
           <nav aria-label="Fila fiscal" style={{ background: "var(--surface-panel)", border: "1px solid var(--border-subtle)", borderRadius: 14, padding: 12, display: "flex", flexDirection: "column", gap: 6 }}>
             <b style={{ fontSize: 14, padding: "2px 4px 6px" }}>Fila fiscal</b>
-            <QueueButton pressed={model.filter.status === null} label={`Todas as notas: ${summary?.total ?? "carregando"} — mostrar todas`} onClick={() => model.onFilter({ ...model.filter, status: null })}>
+            <QueueButton pressed={model.filter.status === null} label={`Todas as notas: ${page?.pagination.totalItems ?? "carregando"} — mostrar todas`} onClick={() => model.onFilter({ ...model.filter, status: null })}>
               <span style={{ flex: 1, textAlign: "left", fontWeight: 700 }}>Todas as notas</span>
-              {summary ? <b>{summary.total}</b> : <CountSkeleton />}
+              {page ? <b>{page.pagination.totalItems}</b> : <CountSkeleton />}
             </QueueButton>
             {QUEUE.map(({ status, hint }) => {
-              const count = summary?.byStatus[status];
+              const count = summary?.byStatus[status].count;
               const stuck = status === "PROCESSING" && summary && summary.stuck > 0 ? summary.stuck : 0;
               const tone = FISCAL_SITUATION[status];
               return (

@@ -266,9 +266,29 @@ export type FiscalDocumentListSummary = {
   readonly totalAmount: string;
 };
 
+type FiscalStatusTotal = { count: number; totalAmount: string };
+
+export type FiscalFilteredSummary = {
+  readonly byStatus: Readonly<Record<FiscalDocumentStatus, FiscalStatusTotal>>;
+  readonly stuck: number;
+};
+
+export function emptyFiscalStatusTotals(): Record<FiscalDocumentStatus, FiscalStatusTotal> {
+  return {
+    DRAFT: { count: 0, totalAmount: "0.00" },
+    PROCESSING: { count: 0, totalAmount: "0.00" },
+    UNKNOWN: { count: 0, totalAmount: "0.00" },
+    CONFIRMED: { count: 0, totalAmount: "0.00" },
+    REJECTED: { count: 0, totalAmount: "0.00" },
+    CANCELLING: { count: 0, totalAmount: "0.00" },
+    CANCELLED: { count: 0, totalAmount: "0.00" },
+  };
+}
+
 export type FiscalDocumentListPage = {
   readonly items: readonly FiscalDocumentListRow[];
   readonly summary: FiscalDocumentListSummary;
+  readonly filteredSummary: FiscalFilteredSummary;
   readonly totalAmountCents: number;
   readonly pagination: { readonly page: number; readonly pageSize: number; readonly totalItems: number; readonly totalPages: number };
 };
@@ -338,6 +358,19 @@ export function buildFiscalDocumentListPage(universe: readonly FiscalDocument[],
     amounts.push(row.totalAmount);
   }
   const filtered = universe.filter((row) => matchesFiscalListFilters(row, query));
+  const amountsByStatus = new Map<FiscalDocumentStatus, string[]>();
+  let filteredStuck = 0;
+  for (const row of filtered) {
+    const status = row.status === "DRAFT" || row.status === "UNKNOWN" ? "PROCESSING" : row.status;
+    const group = amountsByStatus.get(status) ?? [];
+    group.push(row.totalAmount);
+    amountsByStatus.set(status, group);
+    if (isStuckFiscalDocument(row.status, row.issuedAt, query.now)) filteredStuck += 1;
+  }
+  const filteredByStatus = emptyFiscalStatusTotals();
+  for (const [status, group] of amountsByStatus) {
+    filteredByStatus[status] = { count: group.length, totalAmount: sumCanonicalAmounts(group) };
+  }
   const ordered = [...filtered].sort((left, right) => {
     const [field, direction] = (query.sort ?? "issued_at:desc").split(":");
     let delta = 0;
@@ -364,6 +397,7 @@ export function buildFiscalDocumentListPage(universe: readonly FiscalDocument[],
   return {
     items,
     summary: { total: universe.length, byStatus, stuck, totalAmount: sumCanonicalAmounts(amounts) },
+    filteredSummary: { byStatus: filteredByStatus, stuck: filteredStuck },
     totalAmountCents: safeAmountCents(sumCanonicalAmounts(filtered.map((row) => row.totalAmount))),
     pagination: { page: query.page, pageSize: query.pageSize, totalItems, totalPages },
   };

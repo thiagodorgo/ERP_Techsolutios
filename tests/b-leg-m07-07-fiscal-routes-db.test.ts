@@ -60,7 +60,7 @@ test("T-07 DB: sessão real respeita negação da tela e exige exportação no r
     const issuer = await db.tenantFiscalSetting.create({ data: { tenant_id: tenant, scope_type: "TENANT", issuer_document: "12345678000190", issuer_municipality_code: "3550308", credential_secret_ref: "secret://fixture", created_by: user } });
     return db.fiscalDocument.create({ data: {
       tenant_id: tenant, process_id: process.id, yard_id: yard, charge_id: charge.id, status: "CONFIRMED", total_amount: 10,
-      recipient_role: "OWNER", recipient_snapshot: { displayName: "Tomador Exemplo" }, service_snapshot: {}, classification_id: classification.id,
+      recipient_role: "OWNER", recipient_snapshot: { displayName: "Tomador Exemplo" }, service_snapshot: { description: "Guarda e remoção" }, classification_id: classification.id,
       tax_rule_id: rule.id, issuer_setting_id: issuer.id, actor_id: user, client_action_id: randomUUID(),
       payload_digest: "synthetic", dispatch_state: "DONE", created_by: user, updated_by: user,
     } });
@@ -78,6 +78,11 @@ test("T-07 DB: sessão real respeita negação da tela e exige exportação no r
     assert.deepEqual(items.map(({ id, plate, partyName }) => ({ id, plate, partyName })), [{ id: ownNote.id, plate: "ABC1D23", partyName: "T. E." }], path);
     assert.equal((own.body.data as { total_amount_cents: number }).total_amount_cents, 1000, path);
   }
+  const detail = await requestJson(h.baseUrl, `${list}/${ownNote.id}`, { headers });
+  assert.equal(detail.status, 200);
+  assert.deepEqual((detail.body.data as { origin: unknown }).origin, {
+    yardId: yardA.id, processId: ownNote.process_id, serviceDescription: "Guarda e remoção",
+  });
   // Emissões por dia: 23:30 de 01/12 em São Paulo já é 02/12 em UTC, e a nota do outro pátio e da outra organização não somam.
   const issued = new Date("2026-12-02T02:30:00.000Z");
   for (const note of [ownNote, otherYardNote, otherOrgNote]) await db.fiscalDocument.update({ where: { id: note.id }, data: { issued_at: issued } });

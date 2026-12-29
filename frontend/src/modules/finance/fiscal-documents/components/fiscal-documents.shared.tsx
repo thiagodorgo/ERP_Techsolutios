@@ -156,9 +156,10 @@ export function CountSkeleton({ width = 18 }: { readonly width?: number }) {
   return <span className="pat-skel" aria-hidden="true" data-state="loading" style={{ display: "inline-block", width, height: 11, verticalAlign: "middle" }} />;
 }
 
-/** Indicadores do SERVIDOR (resumo do escopo do usuário). Cada um filtra a lista. */
+/** Indicadores do SERVIDOR (resumo do recorte da lista). Cada um filtra a lista. */
 export function FiscalKpis({ model, columns = 4 }: { readonly model: FiscalDocumentsViewModel; readonly columns?: 4 | 5 }) {
-  const summary = model.list.data?.summary ?? null;
+  const currentPage = model.list.loading ? null : model.list.data;
+  const summary = currentPage?.filteredSummary ?? null;
   const loading = model.list.loading && summary === null;
   if (loading) {
     return (
@@ -170,13 +171,12 @@ export function FiscalKpis({ model, columns = 4 }: { readonly model: FiscalDocum
     );
   }
   const go = (status: FiscalDocumentStatus | null) => model.onFilter({ ...model.filter, status: model.filter.status === status ? null : status });
-  const currentPage = model.list.loading ? null : model.list.data;
-  const allSelected = model.filter.status === null;
-  const totalNotes = allSelected ? currentPage?.pagination.totalItems : summary?.total;
-  const totalAmount = allSelected
-    ? formatCents(currentPage?.totalAmountCents)
-    : summary ? formatBrl(summary.totalAmount) : null;
-  const count = (status: FiscalDocumentStatus) => summary?.byStatus[status];
+  const totalNotes = currentPage?.pagination.totalItems;
+  const totalAmount = formatCents(currentPage?.totalAmountCents);
+  const count = (status: FiscalDocumentStatus) => summary?.byStatus[status].count;
+  const amount = (status: FiscalDocumentStatus) => summary
+    ? formatBrl(summary.byStatus[status].totalAmount)
+    : "Valor indisponível";
   return (
     <div className={`pat-kpi-row pat-kpi-row--${columns} fiscal-kpis`}>
       <KpiStatCard
@@ -196,7 +196,7 @@ export function FiscalKpis({ model, columns = 4 }: { readonly model: FiscalDocum
         iconBg="color-mix(in srgb, var(--color-status-success) 12%, var(--surface-panel))"
         value={count("CONFIRMED") ?? "Indisponível"}
         label="Emitidas"
-        hint="confirmadas pela prefeitura"
+        hint={`${amount("CONFIRMED")} · confirmadas pela prefeitura`}
         pressed={model.filter.status === "CONFIRMED"}
         onClick={() => go("CONFIRMED")}
         ariaLabel={`Emitidas: ${count("CONFIRMED") ?? "indisponível"} — filtrar a lista`}
@@ -207,7 +207,7 @@ export function FiscalKpis({ model, columns = 4 }: { readonly model: FiscalDocum
         iconBg="color-mix(in srgb, var(--color-status-service) 12%, var(--surface-panel))"
         value={count("PROCESSING") ?? "Indisponível"}
         label="Em processamento"
-        hint={summary ? `${plural(summary.stuck, "parada", "paradas")} na prefeitura há 2 dias ou mais` : "Não foi possível carregar"}
+        hint={summary ? `${amount("PROCESSING")} · ${plural(summary.stuck, "parada", "paradas")} na prefeitura há 2 dias ou mais` : "Não foi possível carregar"}
         tag={summary && summary.stuck > 0 ? { label: "trava o cálculo do pátio", bg: "color-mix(in srgb, var(--color-status-service) 12%, var(--surface-panel))", fg: "var(--color-status-service)" } : undefined}
         border={summary && summary.stuck > 0 ? "color-mix(in srgb, var(--color-status-service) 40%, var(--surface-panel))" : undefined}
         pressed={model.filter.status === "PROCESSING"}
@@ -221,7 +221,7 @@ export function FiscalKpis({ model, columns = 4 }: { readonly model: FiscalDocum
           iconBg="var(--color-neutral-50)"
           value={count("CANCELLED") ?? "Indisponível"}
           label="Canceladas"
-          hint="cancelamento confirmado"
+          hint={`${amount("CANCELLED")} · cancelamento confirmado`}
           pressed={model.filter.status === "CANCELLED"}
           onClick={() => go("CANCELLED")}
           ariaLabel={`Canceladas: ${count("CANCELLED") ?? "indisponível"} — filtrar a lista`}
@@ -233,7 +233,7 @@ export function FiscalKpis({ model, columns = 4 }: { readonly model: FiscalDocum
         iconBg="color-mix(in srgb, var(--color-status-danger) 12%, var(--surface-panel))"
         value={count("REJECTED") ?? "Indisponível"}
         label="Rejeitadas"
-        hint="a prefeitura recusou"
+        hint={`${amount("REJECTED")} · a prefeitura recusou`}
         border={(count("REJECTED") ?? 0) > 0 ? "color-mix(in srgb, var(--color-status-danger) 40%, var(--surface-panel))" : undefined}
         pressed={model.filter.status === "REJECTED"}
         onClick={() => go("REJECTED")}
@@ -245,12 +245,12 @@ export function FiscalKpis({ model, columns = 4 }: { readonly model: FiscalDocum
 
 /** Blocos por situação (contagem do servidor), que filtram a lista. */
 export function StatusBlocks({ model }: { readonly model: FiscalDocumentsViewModel }) {
-  const summary = model.list.data?.summary ?? null;
+  const summary = model.list.loading ? null : model.list.data?.filteredSummary;
   return (
     <div className="financeiro-bc__blocks" role="group" aria-label="Situação da nota">
       {LISTED_STATUSES.map((status) => {
         const pressed = model.filter.status === status;
-        const count = summary?.byStatus[status];
+        const count = summary?.byStatus[status].count;
         return (
           <button
             key={status}
@@ -388,8 +388,10 @@ export function FiscalDetail({ model, document, withProgress }: { readonly model
   const shownStatus = detail?.status ?? document.status;
   // F5 — os botões de ação só nascem com as `capabilities` do SERVIDOR, lidas do detalhe (sem o campo, nenhum aparece).
   const actionsDetail: FiscalDocumentDetailWithCapabilities | null = detail && detail.capabilities ? { ...detail, capabilities: detail.capabilities } : null;
-  const ficha = model.canOpenProcess && UUID.test(document.processId) ? (
-    <Link className="pat-btn" to={`/patios/processos/${encodeURIComponent(document.processId)}`}>
+  const origin = detail?.id === document.id ? detail.origin : undefined;
+  const processId = origin?.processId;
+  const ficha = model.canOpenProcess && processId && UUID.test(processId) ? (
+    <Link className="pat-btn" to={`/patios/processos/${encodeURIComponent(processId)}`}>
       Abrir a ficha do processo
     </Link>
   ) : null;
@@ -408,8 +410,8 @@ export function FiscalDetail({ model, document, withProgress }: { readonly model
           <Prop label="Placa">{document.plate ?? "—"}</Prop>
           <Prop label="Nome">{document.partyName ?? "—"}</Prop>
           <Prop label="Emitida para">{document.recipientRole ? RECIPIENT_LABEL[document.recipientRole] : "—"}</Prop>
-          <Prop label="Pátio">{yardNameOf(model, document.yardId)}</Prop>
-          <Prop label="Origem">Origem indisponível</Prop>
+          <Prop label="Pátio">{yardNameOf(model, origin?.yardId ?? document.yardId)}</Prop>
+          <Prop label="Origem">{origin?.serviceDescription ?? "Origem indisponível"}</Prop>
         </div>
         <div className="pat-ab-detail-col">
           <Prop label="Situação">
@@ -545,14 +547,14 @@ export function FiscalPager({ model }: { readonly model: FiscalDocumentsViewMode
 
 const FORA_DAS_CONFIRMADAS = ["CANCELLED", "REJECTED", "PROCESSING"] as const;
 
-export function mostraAvisoForaDasConfirmadas(resumo: Readonly<Record<FiscalDocumentStatus, number>> | null): boolean {
+export function mostraAvisoForaDasConfirmadas(resumo: Readonly<Partial<Record<FiscalDocumentStatus, { readonly count: number }>>> | null): boolean {
   if (resumo === null) return true;
-  return FORA_DAS_CONFIRMADAS.some((situacao) => resumo[situacao] > 0);
+  return FORA_DAS_CONFIRMADAS.some((situacao) => (resumo[situacao]?.count ?? 0) > 0);
 }
 
 export function FiscalListPanel({ model, title, withBlocks = true, withProgress = false }: { readonly model: FiscalDocumentsViewModel; readonly title?: string; readonly withBlocks?: boolean; readonly withProgress?: boolean }) {
   const total = model.list.data?.pagination.totalItems;
-  const summary = model.list.data?.summary;
+  const summary = model.list.loading ? null : model.list.data?.filteredSummary;
   const problem = fiscalPeriodProblem(model.filter);
   const beyondIssued = model.filter.status === null && mostraAvisoForaDasConfirmadas(summary?.byStatus ?? null);
   return (
