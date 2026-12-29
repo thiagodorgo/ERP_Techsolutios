@@ -66,6 +66,8 @@ Future<Map<String, dynamic>> _qrBridge([String? code]) async {
       if (code != null) code,
     ],
     environment: {'TSX_TSCONFIG_PATH': '../../frontend/tsconfig.json'},
+    stdoutEncoding: utf8,
+    stderrEncoding: utf8,
   );
   expect(result.exitCode, 0, reason: result.stderr.toString());
   return jsonDecode(result.stdout as String) as Map<String, dynamic>;
