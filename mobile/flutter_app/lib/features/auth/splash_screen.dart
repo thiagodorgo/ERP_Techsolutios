@@ -3,6 +3,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../shared/brand/patiosul_brand.dart';
 import '../../shared/theme/ps_cores.dart';
+import '../../shared/theme/ps_letra.dart';
 
 class SplashScreen extends StatefulWidget {
   const SplashScreen({super.key});
@@ -48,7 +49,7 @@ class _SplashScreenState extends State<SplashScreen> {
                     patiosulNome,
                     style: TextStyle(
                       color: context.psCores.sobreCabecalho,
-                      fontSize: 22,
+                      fontSize: PsLetra.tituloTela,
                       fontWeight: FontWeight.w800,
                     ),
                   ),
@@ -57,7 +58,7 @@ class _SplashScreenState extends State<SplashScreen> {
                     'Operação em campo',
                     style: TextStyle(
                       color: context.psCores.sobreCabecalho,
-                      fontSize: 14,
+                      fontSize: PsLetra.rotulo,
                     ),
                   ),
                   const Spacer(),
@@ -88,7 +89,7 @@ class _SplashScreenState extends State<SplashScreen> {
                         'Restaurando sessão…',
                         style: TextStyle(
                           color: context.psCores.sobreCabecalho,
-                          fontSize: 13,
+                          fontSize: PsLetra.rotulo,
                           fontWeight: FontWeight.w600,
                         ),
                       ),
