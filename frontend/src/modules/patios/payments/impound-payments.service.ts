@@ -9,9 +9,8 @@ import type {
   ReissueImpoundPaymentInput,
 } from "./impound-payments.types";
 
-function paymentPath(processId: string, history = false): string {
-  const suffix = history ? "online-payments" : "online-payment";
-  return `/impound-processes/${encodeURIComponent(processId)}/${suffix}`;
+function paymentPath(processId: string): string {
+  return `/impound-processes/${encodeURIComponent(processId)}/online-payment`;
 }
 
 export async function createImpoundPayment(
@@ -80,7 +79,7 @@ export async function getImpoundPaymentHistory(
   processId: string,
 ): Promise<readonly ImpoundPayment[]> {
   if (isMockMode() || !processId) return [];
-  const data = await apiData<readonly unknown[]>(paymentPath(processId, true), context);
+  const data = await apiData<readonly unknown[]>(`/impound-processes/${encodeURIComponent(processId)}/online-payments`, context);
   return Array.isArray(data) ? data.map(adaptImpoundPayment) : [];
 }
 
