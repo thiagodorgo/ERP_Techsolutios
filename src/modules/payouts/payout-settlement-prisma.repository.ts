@@ -42,12 +42,16 @@ export class PrismaPayoutSettlementRepository implements PayoutCreditStore {
     };
   }
 
-  async hasRecordedCredit(tenantId: string, allocationId: string, credit: Parameters<PayoutCreditStore["hasRecordedCredit"]>[2]) {
-    const [row] = await this.tx.$queryRaw<Array<{ matches: boolean }>>`
-      SELECT credit_ref = ${credit.creditRef} AND credited_at = ${new Date(credit.creditedAt)} AS matches
-      FROM payout_settlements WHERE tenant_id = ${tenantId}::uuid AND allocation_id = ${allocationId}::uuid
+  async hasRecordedCredit(tenantId: string, allocationId: string | null, credit: Parameters<PayoutCreditStore["hasRecordedCredit"]>[2]) {
+    // A new allocation needs an unused reference. Replay also checks the original allocation and date.
+    const [row] = await this.tx.$queryRaw<Array<{ found: boolean }>>`
+      SELECT TRUE AS found
+      FROM payout_settlements
+      WHERE tenant_id = ${tenantId}::uuid AND credit_ref = ${credit.creditRef}
+        AND (${allocationId}::uuid IS NULL OR
+          (allocation_id = ${allocationId}::uuid AND credited_at = ${new Date(credit.creditedAt)}))
     `;
-    return row?.matches === true;
+    return row?.found === true;
   }
 
   async insertCredit(binding: PayoutCreditBinding, allocationId: string, credit: Parameters<PayoutCreditStore["insertCredit"]>[2]) {
