@@ -137,6 +137,49 @@ if (!connectionString) {
     }
   });
 
+  test("T-RAP-PORTAL-02-db: o histórico do reparo lê a invalidação persistida da apresentação escolhida", async () => {
+    const { RlsPrismaImpoundRepository } = await import("../src/modules/impound/impound-prisma.repository.js");
+    const { client, service } = await bootstrap(connectionString);
+    const ctx = await seedTenant(client, uniq());
+    try {
+      const repository = new RlsPrismaImpoundRepository(client);
+      const processId = await openReceptionWithInspection(service, ctx.actor, ctx.profileId, ctx.yardId);
+      const inspection = await repository.findInspectionByProcess(ctx.tenantId, processId);
+      assert.ok(inspection);
+      // O repositório persiste a associação do reparo no JSON do anexo, sem FK de apresentação.
+      const presentationId = randomUUID();
+      const otherPresentationId = randomUUID();
+      const addPhoto = (linkedPresentationId: string) => repository.addInspectionPhoto({
+        tenantId: ctx.tenantId,
+        processId,
+        inspectionId: inspection.id,
+        stage: "REPAIRS",
+        position: "PHOTO_01",
+        presentationId: linkedPresentationId,
+        fileUrl: "/synthetic-repair-photo",
+        actorId: ctx.actor.userId,
+        occurredAt: new Date(),
+      });
+      const repair = await addPhoto(presentationId);
+      const otherRepair = await addPhoto(otherPresentationId);
+      const reason = "Foto não documenta o reparo";
+      const invalidated = await service.invalidateInspectionPhoto(ctx.actor, processId, repair.photo.id, { reason });
+      await service.invalidateInspectionPhoto(ctx.actor, processId, otherRepair.photo.id, { reason: "Outra apresentação" });
+      const replacement = await addPhoto(presentationId);
+
+      const current = await repository.listRepairPhotos(ctx.tenantId, inspection.id, presentationId);
+      assert.deepEqual(current.map((row) => row.id), [replacement.photo.id]);
+      const history = await repository.listRepairPhotos(ctx.tenantId, inspection.id, presentationId, true);
+      assert.equal(history.length, 2);
+      assert.deepEqual(history.filter((row) => row.status === "invalidated").map((row) => ({
+        id: row.id, reason: row.invalidatedReason, at: row.invalidatedAt,
+      })), [{ id: repair.photo.id, reason, at: invalidated.invalidatedAt }]);
+    } finally {
+      await teardown(client, ctx.tenantId);
+      await client.$disconnect();
+    }
+  });
+
   test("B-LEG-M02-05 -db: outra organização não invalida a foto (404) e a foto segue válida", async () => {
     const { client, service } = await bootstrap(connectionString);
     const a = await seedTenant(client, uniq());

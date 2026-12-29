@@ -659,7 +659,7 @@ export interface ImpoundRepository {
   // usada para RECOMPUTAR o opaqueRef contra o CONJUNTO COMPLETO (requisito C4: sem early-return). Nenhum
   // storage_key/fileUrl aqui (é o mesmo InspectionPhoto público, minimizado).
   listInspectionPhotosByProcess(tenantId: string, processId: string): Promise<readonly InspectionPhoto[]>;
-  listRepairPhotos(tenantId: string, inspectionId: string, presentationId: string): Promise<readonly InspectionPhoto[]>;
+  listRepairPhotos(tenantId: string, inspectionId: string, presentationId: string, includeInvalidated?: boolean): Promise<readonly InspectionPhoto[]>;
   // Ω5P PR-17b — leitura ESTREITA do Attachment BRUTO de UMA foto (storage_key/provider) — SÓ chamada DEPOIS que
   // o opaqueRef do cliente já foi validado por HMAC. undefined = não encontrada/removida/fora do processo.
   getInspectionPhotoAttachment(tenantId: string, processId: string, attachmentId: string, includeInvalidated?: boolean): Promise<InspectionPhotoAttachment | undefined>;
@@ -2467,12 +2467,14 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
       }));
   }
 
-  async listRepairPhotos(tenantId: string, inspectionId: string, presentationId: string): Promise<readonly InspectionPhoto[]> {
+  async listRepairPhotos(tenantId: string, inspectionId: string, presentationId: string, includeInvalidated = false): Promise<readonly InspectionPhoto[]> {
     return this.photos
-      .filter((photo) => photo.tenantId === tenantId && photo.inspectionId === inspectionId && photo.status === "stored"
+      .filter((photo) => photo.tenantId === tenantId && photo.inspectionId === inspectionId
+        && (photo.status === "stored" || (includeInvalidated && photo.status === "invalidated"))
         && photo.stage === "REPAIRS" && photo.presentationId === presentationId)
-      .map(({ id, stage, position, status, createdAt, presentationId: linkedPresentationId, releaseId }) => ({
+      .map(({ id, stage, position, status, createdAt, presentationId: linkedPresentationId, releaseId, invalidatedAt, invalidatedReason }) => ({
         id, stage, position, status, createdAt, presentationId: linkedPresentationId, releaseId,
+        ...(status === "invalidated" && { invalidatedAt, invalidatedReason }),
       }));
   }
 
