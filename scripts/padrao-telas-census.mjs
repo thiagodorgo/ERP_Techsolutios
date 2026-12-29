@@ -33,6 +33,24 @@ export function valoresHex(texto) {
   return contarValores((texto.match(HEX_RE) ?? []).map(normalizarHex));
 }
 
+// Cor formada SÓ por token (ex.: rgb(var(--surface-glass-navy-rgb)/94%)) é uso de token,
+// não cor crua: o censo não a congela (a opacidade "/alpha" não é canal de cor). Cor literal
+// com token no meio continua contada, porque sobra canal numérico depois de remover o var(...).
+function corSoDeToken(normalizado) {
+  let conteudo = normalizado.slice(normalizado.indexOf("(") + 1, normalizado.lastIndexOf(")"));
+  // Remove o alpha de nível 0 (sintaxe moderna "… / A"): a opacidade não é canal de cor.
+  let nivel = 0;
+  for (let i = conteudo.length - 1; i >= 0; i--) {
+    const caractere = conteudo[i];
+    if (caractere === ")") nivel++;
+    else if (caractere === "(") nivel--;
+    else if (caractere === "/" && nivel === 0) { conteudo = conteudo.slice(0, i); break; }
+  }
+  // Remove as referências var(...) inteiras; o que sobra só pode ser separador (vírgula).
+  const resto = conteudo.replace(/var\([^)]*\)/g, "");
+  return conteudo.length > 0 && /^[,\s]*$/.test(resto);
+}
+
 function coresFuncionais(texto) {
   const cores = [];
   for (const inicio of texto.matchAll(INICIO_COR_FUNCIONAL)) {
@@ -40,7 +58,8 @@ function coresFuncionais(texto) {
     for (let fim = inicio.index + inicio[0].length; fim < texto.length; fim++) {
       if (texto[fim] === "(") nivel++;
       if (texto[fim] === ")" && --nivel === 0) {
-        cores.push(texto.slice(inicio.index, fim + 1).toLowerCase().replace(/\s/g, ""));
+        const normalizado = texto.slice(inicio.index, fim + 1).toLowerCase().replace(/\s/g, "");
+        if (!corSoDeToken(normalizado)) cores.push(normalizado);
         break;
       }
     }

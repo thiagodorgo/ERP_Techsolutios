@@ -455,6 +455,20 @@ test("T-COR-ANINHADA: a catraca compara o valor inteiro da cor com cálculo", ()
   assert.ok(compararCores(antes, atual).includes(`cor nova em ${arquivo}: rgb(123/calc(1/2)) (1)`));
 });
 
+test("T-COR-TOKEN: cor formada só por token não congela; literal com token no meio conta", () => {
+  // Só token => uso de token, não cor crua (o /alpha é opacidade, não canal).
+  assert.deepEqual(valoresCor("rgb(var(--surface-glass-navy-rgb) / 94%)"), {},
+    "rgb(var()/alpha) é uso de token, não cor crua");
+  assert.deepEqual(valoresCor("rgb(var(--token))"), {}, "rgb(var()) é uso de token");
+  assert.deepEqual(valoresCor("hsl(var(--matiz) var(--sat) var(--luz))"), {},
+    "todos os canais por token não congelam");
+  // Literal com token no meio => continua cor crua.
+  assert.deepEqual(valoresCor("rgb(255 var(--x) 0)"), { "rgb(255var(--x)0)": 1 },
+    "literal com token no meio continua contada");
+  assert.deepEqual(valoresCor("rgb(var(--x) 128 0)"), { "rgb(var(--x)1280)": 1 },
+    "literal com token ainda conta");
+});
+
 test("T-13 telas com referência própria: só o layout é isento", () => {
   const codigos = ["header-ausente", "acoes-na-linha", "componente-local", "estado-antigo", "estilo-local"];
   for (const rota of ["/dispatch/console", "/operations/dispatches", "/platform/overview", "/platform/tenants/:tenantId"]) {
