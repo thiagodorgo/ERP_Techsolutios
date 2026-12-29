@@ -418,6 +418,7 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
     relatedEndpoints: [
       "GET /api/v1/fiscal/documents",
       "GET /api/v1/fiscal/documents/:id/print",
+      "GET /api/v1/fiscal/documents/daily-summary",
       "GET /api/v1/fiscal/documents/report",
     ],
   },

@@ -143,10 +143,10 @@ if (!connectionString) {
 
   async function insertDoc(
     ctx: Ctx,
-    opts: { yardId: string; processId: string; chargeId: string; status: string; totalAmount: string; issuedAt?: Date | null; number?: string | null; createdAt?: Date | null },
+    opts: { yardId: string; processId: string; chargeId: string; status: string; totalAmount: string; issuedAt?: Date | null; number?: string | null; createdAt?: Date | null; externalId?: string },
   ): Promise<void> {
     const dispatchState = opts.status === "DRAFT" ? "PENDING" : opts.status === "REJECTED" ? "REJECTED" : "DONE";
-    const externalId = opts.status === "PROCESSING" ? `ext-${randomUUID()}` : null;
+    const externalId = opts.externalId ?? (opts.status === "PROCESSING" ? `ext-${randomUUID()}` : null);
     await client.$executeRawUnsafe(
       `INSERT INTO fiscal_documents (tenant_id, process_id, charge_id, yard_id, document_type, status, number,
         total_amount, currency, recipient_role, recipient_snapshot, classification_id, tax_rule_id, issuer_setting_id,
@@ -183,6 +183,99 @@ if (!connectionString) {
 
   after(async () => {
     await client.$disconnect();
+  });
+
+  test("T-12 lista e total preservam o snapshot quando outra nota é gravada entre as leituras", async (t) => {
+    const ctx = await seed("m0707-snapshot");
+    const role = await createEphemeralRole(client, connectionString);
+    t.after(() => role.drop());
+    const row = { yardId: ctx.yardId, processId: ctx.processId, status: "CONFIRMED", issuedAt: new Date("2026-12-01T10:00:00Z") };
+    await insertDoc(ctx, { ...row, chargeId: ctx.chargeIds[0]!, number: "SNAP-1", totalAmount: "150.00" });
+    let commit: Promise<void> | undefined;
+    const scheduledClient = {
+      $transaction: (work: (tx: any) => Promise<unknown>, options: { isolationLevel: "RepeatableRead" }) =>
+        role.client.$transaction(async (tx) => {
+          let finishFirstRead!: () => void;
+          const firstRead = new Promise<void>((resolve) => { finishFirstRead = resolve; });
+          const queryRaw = async (strings: TemplateStringsArray, ...values: unknown[]) => {
+            const sql = strings.join("?");
+            if (!sql.includes("FROM fiscal_documents")) return tx.$queryRaw(strings, ...values);
+            if (sql.includes(" AS draft")) {
+              try {
+                const result = await tx.$queryRaw(strings, ...values);
+                commit = insertDoc(ctx, { ...row, chargeId: ctx.chargeIds[1]!, number: "SNAP-2", totalAmount: "10.00" });
+                return result;
+              } finally {
+                finishFirstRead();
+              }
+            }
+            await firstRead;
+            await commit;
+            return tx.$queryRaw(strings, ...values);
+          };
+          return work({ $queryRaw: queryRaw, $executeRaw: tx.$executeRaw.bind(tx) });
+        }, options),
+    };
+    const query = { page: 1, pageSize: 12, q: "SNAP-", status: "CONFIRMED" as const, now: new Date(), scopeYardIds: [ctx.yardId] };
+    const during = await new PrismaFiscalDocumentRepository(scheduledClient as unknown as typeof client).listPaginated(ctx.tenantId, query);
+    assert.ok(commit, "a escrita concorrente foi iniciada após a primeira leitura fiscal");
+    await commit;
+    assert.deepEqual(during.items.map((item) => item.number), ["SNAP-1"]);
+    assert.equal(during.summary.total, 1);
+    assert.equal(during.pagination.totalItems, 1);
+    assert.equal(during.totalAmountCents, 15000);
+    assert.deepEqual(during.filteredSummary.byStatus.CONFIRMED, { count: 1, totalAmount: "150.00" });
+
+    const after = await repository.listPaginated(ctx.tenantId, query);
+    assert.equal(after.pagination.totalItems, 2);
+    assert.equal(after.totalAmountCents, 16000);
+    assert.deepEqual(after.filteredSummary.byStatus.CONFIRMED, { count: 2, totalAmount: "160.00" });
+  });
+
+  test("T-08 e T-12 DB: auditoria da impressão omite referências privadas e repetir print/report preserva estado", async () => {
+    const { FiscalDocumentController } = await import("../src/modules/fiscal/fiscal-document.controller.js");
+    const ctx = await seed("m0707-audit");
+    await withTenantRls(client, ctx.tenantId, (tx) => tx.userAccessScope.create({ data: {
+      tenant_id: ctx.tenantId, user_id: ctx.userId, scope_type: "YARD", yard_id: ctx.yardId,
+      created_by: ctx.userId, updated_by: ctx.userId,
+    } }));
+    const externalId = "https://issuer.invalid/private-bucket/storage-key?token=fixture-private-token";
+    await insertDoc(ctx, { yardId: ctx.yardId, processId: ctx.processId, chargeId: ctx.chargeIds[0]!,
+      status: "CONFIRMED", number: "AUDIT-1", totalAmount: "150.00", externalId });
+    const service = new FiscalDocumentService(
+      repository, new FiscalService(new RlsPrismaFiscalRepository(client)),
+      new RlsPrismaProcessPartyRoleRepository(client), new PrismaFiscalYardAuthorizer(client),
+      { fetchPdf: async () => ({ bytes: Buffer.from("%PDF-1.4\n%%EOF") }) } as never,
+    );
+    const state = () => withTenantRls(client, ctx.tenantId, (tx) => tx.fiscalDocument.findMany({ where: { tenant_id: ctx.tenantId } }));
+    const before = await state();
+    assert.equal(before.length, 1);
+    const id = before[0]!.id;
+    const controller = new FiscalDocumentController(async () => service);
+    const warnings: unknown[] = [];
+    const request = {
+      tenantContext: actorOf(ctx), params: { id }, query: {},
+      header: () => undefined, log: { warn: (...args: unknown[]) => warnings.push(args) },
+    } as unknown as import("express").Request;
+    for (const _ of [1, 2]) {
+      const print = await controller.printById(request);
+      assert.equal(print.file.fileName, `nfse-${id}.pdf`);
+      assert.deepEqual(print.file.body, Buffer.from("%PDF-1.4\n%%EOF"));
+      const report = await controller.report(request);
+      assert.equal(report.data.total_amount_cents, 15000);
+    }
+    assert.deepEqual(await state(), before);
+    const audits = await withTenantRls(client, ctx.tenantId, (tx) => tx.auditLog.findMany({
+      where: { tenant_id: ctx.tenantId, action: { in: ["fiscal.document.print_requested", "fiscal.document.report"] } },
+      select: { action: true, entity_id: true, metadata: true },
+      orderBy: { action: "asc" },
+    }));
+    assert.deepEqual(audits.map(({ action, entity_id }) => [action, entity_id]), [
+      ["fiscal.document.print_requested", id], ["fiscal.document.print_requested", id],
+      ["fiscal.document.report", "report"], ["fiscal.document.report", "report"],
+    ]);
+    assert.doesNotMatch(JSON.stringify(audits), /issuer\.invalid|private-bucket|storage-key|fixture-private-token|secret:\/\//);
+    assert.deepEqual(warnings, []);
   });
 
   test("F1 db: escopo persistido isola pátio e tenant, escopo vazio falha fechado, Decimal e STUCK derivados no servidor", async () => {
@@ -375,6 +468,8 @@ if (!connectionString) {
     assert.deepEqual(report.items.map((item) => item.number), ["NFS-2", "NFS-3", "NFS-4"]);
     assert.equal(filtered.pagination.totalItems, 3);
     assert.equal(filtered.totalAmountCents, 8000);
+    assert.deepEqual(filtered.filteredSummary.byStatus.PROCESSING, { count: 3, totalAmount: "80.00" });
+    assert.deepEqual(filtered.filteredSummary.byStatus.CONFIRMED, { count: 0, totalAmount: "0.00" });
     assert.equal(report.totalAmountCents, 8000);
     assert.equal(report.items.find((item) => item.number === "NFS-3")?.status, "PROCESSING", "T-04f: UNKNOWN aparece como processamento também no relatório");
     assert.equal((await service.listFiscalDocuments(actor, { q: "%" })).pagination.totalItems, 0);

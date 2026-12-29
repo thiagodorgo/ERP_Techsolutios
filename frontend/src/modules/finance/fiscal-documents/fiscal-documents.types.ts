@@ -13,7 +13,7 @@ export type FiscalDocumentStatus = (typeof FISCAL_DOCUMENT_STATUSES)[number];
 export const FISCAL_RECIPIENT_ROLES = ["OWNER", "ATTORNEY", "DRIVER"] as const;
 export type FiscalRecipientRole = (typeof FISCAL_RECIPIENT_ROLES)[number];
 
-/** Um item da lista global (allowlist de 12 chaves do servidor). */
+/** Um item da lista global (allowlist de 14 chaves do servidor). */
 export type FiscalDocument = {
   readonly id: string;
   readonly processId: string;
@@ -28,6 +28,9 @@ export type FiscalDocument = {
   readonly recipientRole: FiscalRecipientRole | null;
   readonly number: string | null;
   readonly issuedAt: string | null;
+  readonly plate: string | null;
+  /** Nome de quem recebe a nota; o servidor o abrevia para quem não lê dado pessoal. */
+  readonly partyName: string | null;
 };
 
 export type FiscalDocumentsSummary = {
@@ -47,7 +50,32 @@ export type FiscalDocumentsPagination = {
 export type FiscalDocumentsPage = {
   readonly items: readonly FiscalDocument[];
   readonly summary: FiscalDocumentsSummary;
+  readonly filteredSummary: {
+    readonly byStatus: Readonly<Record<FiscalDocumentStatus, { readonly count: number; readonly totalAmount: string }>>;
+    readonly stuck: number;
+  } | null;
   readonly pagination: FiscalDocumentsPagination;
+  /** Soma do SERVIDOR para o conjunto filtrado inteiro, em centavos. `null` = ele não informou. */
+  readonly totalAmountCents: number | null;
+};
+
+export type FiscalSort = `${"issued_at" | "number" | "amount_cents" | "status"}:${"asc" | "desc"}`;
+
+/** `GET /fiscal/documents/report`: o conjunto filtrado inteiro, conferido (linhas = contagem, soma = total). */
+export type FiscalReport = {
+  readonly generatedAt: string;
+  readonly items: readonly (FiscalDocument & { readonly amountCents: number })[];
+  readonly totalItems: number;
+  readonly totalAmountCents: number;
+};
+
+export type FiscalDailyTotals = { readonly totalItems: number; readonly totalAmountCents: number };
+/** `GET /fiscal/documents/daily-summary`: um ponto por dia civil, com zero contado pelo servidor. */
+export type FiscalDaily = FiscalDailyTotals & {
+  readonly from: string;
+  readonly to: string;
+  readonly days: readonly (FiscalDailyTotals & { readonly date: string })[];
+  readonly previous: FiscalDailyTotals & { readonly from: string; readonly to: string };
 };
 
 export type FiscalDocumentsQuery = {
@@ -58,6 +86,11 @@ export type FiscalDocumentsQuery = {
   readonly processId?: string | null;
   /** F5: só `true` vai ao servidor (`archived=true`: apenas as arquivadas). Ausente/false: as arquivadas ficam fora. */
   readonly archived?: boolean;
+  readonly q?: string;
+  /** Instantes completos; o servidor só aceita os dois juntos. */
+  readonly issuedFrom?: string;
+  readonly issuedTo?: string;
+  readonly sort?: FiscalSort;
 };
 
 /** Uma tentativa de emissão: a mesma chave na prévia e no pedido, para o servidor reconhecer a ação já reservada. */
@@ -95,6 +128,11 @@ export type FiscalDocumentDetail = {
   readonly cancelReason: string | null;
   readonly archivedAt: string | null;
   /** `null` = o servidor não mandou o campo: nenhum botão de ação aparece. */
+  readonly origin?: {
+    readonly processId: string;
+    readonly yardId: string;
+    readonly serviceDescription: string | null;
+  };
   readonly capabilities: FiscalDocumentCapabilities | null;
 };
 

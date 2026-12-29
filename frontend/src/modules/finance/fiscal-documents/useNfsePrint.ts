@@ -43,7 +43,18 @@ function deliver(blob: Blob, tab: Window | null, fileName: string): void {
   anchor.remove();
 }
 
-export function useNfsePrint(context: FiscalApiContext, reread: () => Promise<FiscalDocumentsPage | null>) {
+/** De onde vêm os bytes e como conferir, depois deles, que a nota ainda é a mesma. */
+export type NfsePrintSource = {
+  readonly fetch: (context: FiscalApiContext, document: FiscalDocument) => Promise<Blob>;
+  readonly confirm: (document: FiscalDocument) => Promise<"same" | "changed" | "unknown">;
+};
+
+function confirmed(page: FiscalDocumentsPage | null, document: FiscalDocument): "same" | "changed" | "unknown" {
+  if (page === null) return "unknown";
+  return isStillTheSameNote(page, document) ? "same" : "changed";
+}
+
+export function useNfsePrint(context: FiscalApiContext, reread: () => Promise<FiscalDocumentsPage | null>, source?: NfsePrintSource) {
   const [busyId, setBusyId] = useState<string | null>(null);
   const [notice, setNotice] = useState<NfsePrintNotice | null>(null);
   const inflight = useRef(false);
@@ -70,12 +81,12 @@ export function useNfsePrint(context: FiscalApiContext, reread: () => Promise<Fi
       setNotice(null);
       const tell = (ok: boolean, text: string) => setNotice({ chargeId: document.chargeId, ok, text });
       try {
-        const blob = await fetchNfsePdf(context, document);
+        const blob = await (source?.fetch ?? fetchNfsePdf)(context, document);
         if (!valid()) return;
-        const page = await reread();
+        const checked = source ? await source.confirm(document) : confirmed(await reread(), document);
         if (!valid()) return;
-        if (page === null) tell(false, PRINT_UNCONFIRMED);
-        else if (!isStillTheSameNote(page, document)) tell(false, PRINT_CHANGED);
+        if (checked === "unknown") tell(false, PRINT_UNCONFIRMED);
+        else if (checked === "changed") tell(false, PRINT_CHANGED);
         else {
           // A pessoa fechou a aba de espera: ela desistiu, e nada é baixado no lugar.
           if (!tab?.closed) deliver(blob, tab, printFileName(document));
@@ -93,7 +104,7 @@ export function useNfsePrint(context: FiscalApiContext, reread: () => Promise<Fi
         if (alive.current) setBusyId(null);
       }
     },
-    [context, reread],
+    [context, reread, source],
   );
 
   return { busyId, notice, print };

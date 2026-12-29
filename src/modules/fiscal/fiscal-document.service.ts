@@ -4,6 +4,7 @@
 // resposta do dono (plano §11): estrangeiro ⇒ 422 revisão fiscal; nenhum grant novo (rota fail-closed pela
 // permissão). O vínculo explícito do encargo determina a classificação. O emissor de produção permanece FECHADO.
 import { env } from "../../config/env.js";
+import { buildFiscalDailySummary, fiscalDailyWindow, type FiscalDailySummary } from "./fiscal-document-daily.js";
 import { buildNfseProcessRead, buildNfseSummary } from "./nfse-read.service.js";
 import { sniffMimeType } from "../evidence/content-sniff.js";
 import type { VerifiedFileToSend } from "../evidence/serve-verified-file.js";
@@ -259,6 +260,20 @@ export class FiscalDocumentService {
       throw new FiscalDocumentError(422, "REPORT_LIMIT_EXCEEDED", "report_limit_exceeded", "Fiscal report exceeds the 100 document limit.");
     }
     return result;
+  }
+
+  /** As notas da lista por dia de emissão. Mesmo recorte e filtros; só o período tem padrão e teto próprios. */
+  async dailyFiscalDocuments(actor: FiscalActor, rawQuery: unknown): Promise<FiscalDailySummary> {
+    const query = parseFiscalDocumentListQuery(rawQuery);
+    const now = new Date();
+    const window = fiscalDailyWindow(query, now);
+    if (!window) throw new FiscalDocumentError(422, "LIST_QUERY_INVALID", "daily_period_too_long", "Daily summary accepts at most 92 days.");
+    const scope = await this.yardAuthorizer.resolveAccessScope(actor);
+    const totals = await this.documents.listDailyTotals(actor.tenantId, {
+      ...query, issuedFrom: window.issuedFrom, issuedTo: window.issuedTo,
+      searchPersonalName: actor.permissions.includes("parties:read_personal"), scopeYardIds: scope.organizationWide ? null : [...scope.yardIds], now,
+    });
+    return buildFiscalDailySummary(window, totals);
   }
 
   async cancel(actor: FiscalActor, documentId: string, body: unknown): Promise<{ document: FiscalDocument; replayed: boolean }> {

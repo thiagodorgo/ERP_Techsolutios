@@ -508,6 +508,17 @@ export const tenantNavigation: NavigationItem[] = [
     status: "implemented",
   },
   {
+    id: "tenant-fiscal-documents",
+    label: "Documentos fiscais",
+    path: "/finance/documentos-fiscais",
+    scope: "finance",
+    mode: "operation",
+    requiredPermissions: ["fiscal_documents:read"],
+    requiredAllPermissions: ["screen:finance.fiscalDocuments"],
+    icon: "Receipt",
+    status: "implemented",
+  },
+  {
     id: "tenant-notifications",
     label: "Notificações",
     path: "/notifications",

@@ -90,7 +90,24 @@ if (process.env.RBAC_DB_PARITY === "1") test("T-P4-a: banco concede a chave fisc
     const before = { roles: rows.map((row) => row.role), total: count[0]?.total };
     const statements = await migrationStatements();
     assert.equal(statements.length, 2);
-    await db.$transaction(statements.map((statement) => db.$executeRawUnsafe(statement)));
+    // A fixture copia somente os papéis já provisionados. A chave e os vínculos começam
+    // vazios na transação, então nenhum seed do catálogo pode mascarar a migração.
+    await db.$transaction(async (tx) => {
+      await tx.$executeRaw`CREATE TEMP TABLE roles (LIKE public.roles INCLUDING DEFAULTS INCLUDING INDEXES) ON COMMIT DROP`;
+      await tx.$executeRaw`CREATE TEMP TABLE permissions (LIKE public.permissions INCLUDING DEFAULTS INCLUDING INDEXES) ON COMMIT DROP`;
+      await tx.$executeRaw`CREATE TEMP TABLE role_permissions (LIKE public.role_permissions INCLUDING DEFAULTS INCLUDING INDEXES) ON COMMIT DROP`;
+      await tx.$executeRaw`INSERT INTO pg_temp.roles SELECT * FROM public.roles WHERE tenant_id IS NULL AND key <> 'platform_admin'`;
+
+      for (const statement of statements) await tx.$executeRawUnsafe(statement);
+      for (const statement of statements) await tx.$executeRawUnsafe(statement);
+      const fromMigration = await tx.$queryRaw<Array<{ role: string }>>`
+        SELECT r.key AS role FROM pg_temp.role_permissions rp
+        JOIN pg_temp.roles r ON r.id = rp.role_id
+        JOIN pg_temp.permissions p ON p.id = rp.permission_id
+        WHERE p.key = ${SCREEN_KEY} ORDER BY 1
+      `;
+      assert.deepEqual(fromMigration.map(({ role }) => role), EXPECTED_GRANTEES_DB, "dez concessões da migração, sem seed ou duplicatas");
+    });
     const afterRows = await db.$queryRawUnsafe<Array<{ role: string }>>(
       `SELECT DISTINCT r.key AS role FROM role_permissions rp
        JOIN roles r ON r.id = rp.role_id JOIN permissions p ON p.id = rp.permission_id

@@ -15,6 +15,7 @@ import type { HistoricalCharge } from "./fiscal-charge-link.js";
 import { findIssueReplay, mostRecentRecipient, resolveNewIssue, type ScopedNfseIssue } from "./fiscal-nfse-issue.js";
 import { assertNfseSummaryYard, resolveNfseChargeClassifications, resolveNfseReadContext, type NfseReadInput, type NfseReadDocument, type NfseSummaryDocument, type NfseSummaryInput, type NfseSummarySource } from "./nfse-read.repository.js";
 import { loadNfseHistoryEvents } from "./nfse-read-history.js";
+import { FISCAL_DAILY_TIME_ZONE, type FiscalDailyTotal } from "./fiscal-document-daily.js";
 import { CONTRACT_VERSION } from "./providers/national/national-nfse.contract.js";
 import { setTenantRlsContext, withTenantRls } from "../../database/rls.js";
 import {
@@ -38,6 +39,7 @@ import {
   canonicalLedgerAmount,
   computePayloadDigest,
   configuredSeries,
+  emptyFiscalStatusTotals,
   isStuckFiscalDocument,
   matchesDpsRequest,
   nationalDps,
@@ -121,8 +123,10 @@ type FiscalDocumentListSummarySql = {
   total_amount: { toFixed(scale: number): string };
 };
 
-type FiscalDocumentCountSql = {
+type FiscalFilteredTotalSql = {
+  status: FiscalDocumentStatus | null;
   total: number;
+  stuck: number;
   total_amount: { toFixed(scale: number): string };
 };
 
@@ -205,6 +209,30 @@ export function countStuckNfseInTx(executor: Prisma.TransactionClient, tenantId:
       issued_at: { lte: stuckCutoff },
     },
   });
+}
+
+// O recorte da lista, num lugar só: a página, o total, o relatório e as emissões por dia não podem divergir.
+function fiscalListWhere(tenantId: string, query: FiscalDocumentListQuery) {
+  const yardFilter = query.scopeYardIds === null
+    ? Prisma.empty
+    : Prisma.sql`AND yard_id IN (${Prisma.join(query.scopeYardIds.map((id) => Prisma.sql`${id}::uuid`))})`;
+  const statusFilter = query.status === "PROCESSING" ? Prisma.sql`AND status IN ('PROCESSING', 'DRAFT', 'UNKNOWN')` : query.status ? Prisma.sql`AND status = ${query.status}` : Prisma.empty;
+  const yardIdFilter = query.yardId ? Prisma.sql`AND yard_id = ${query.yardId}::uuid` : Prisma.empty;
+  const issuedFilter = query.issuedFrom && query.issuedTo ? Prisma.sql`AND issued_at >= ${query.issuedFrom} AND issued_at <= ${query.issuedTo}` : Prisma.empty;
+  const searchFilter = query.q ? Prisma.sql`AND (strpos(lower(COALESCE(number, '')), lower(${query.q})) > 0
+    OR (${query.searchPersonalName === true} AND strpos(lower(COALESCE(recipient_snapshot->>'displayName', '')), lower(${query.q})) > 0))` : Prisma.empty;
+  // B-NFSE-TELA F3 — o processo entra no UNIVERSO (resumo, contagem e itens), junto do escopo de pátio.
+  const processFilter = query.processId ? Prisma.sql`AND process_id = ${query.processId}::uuid` : Prisma.empty;
+  const unitFilter = query.branchId || query.profileId ? Prisma.sql`AND EXISTS (
+    SELECT 1 FROM impound_processes fiscal_process
+    WHERE fiscal_process.tenant_id = fiscal_documents.tenant_id AND fiscal_process.id = fiscal_documents.process_id
+      ${query.branchId ? Prisma.sql`AND fiscal_process.branch_id = ${query.branchId}::uuid` : Prisma.empty}
+      ${query.profileId ? Prisma.sql`AND fiscal_process.profile_id = ${query.profileId}::uuid` : Prisma.empty}
+  )` : Prisma.empty;
+  // B-NFSE-TELA F5 — arquivadas fora do universo, ou só elas. `Prisma.raw` recebe SÓ estes dois literais, nunca texto do pedido.
+  const archivedFilter = Prisma.raw(query.archived ? "AND archived_at IS NOT NULL" : "AND archived_at IS NULL"); // FISCAL_LIST_ARCHIVED
+  const universe = Prisma.sql`tenant_id = ${tenantId}::uuid ${yardFilter} ${processFilter} ${archivedFilter} ${unitFilter}`;
+  return { universe, filtered: Prisma.sql`${universe} ${statusFilter} ${yardIdFilter} ${issuedFilter} ${searchFilter}` };
 }
 
 export class PrismaFiscalDocumentRepository implements FiscalDocumentRepository {
@@ -350,39 +378,22 @@ export class PrismaFiscalDocumentRepository implements FiscalDocumentRepository 
     if (query.scopeYardIds !== null && query.scopeYardIds.length === 0) {
       return buildFiscalDocumentListPage([], query);
     }
+    const { universe, filtered } = fiscalListWhere(tenantId, query);
     return this.prisma.$transaction(async (tx) => {
       await setTenantRlsContext(tx, tenantId);
-      const yardFilter = query.scopeYardIds === null
-        ? Prisma.empty
-        : Prisma.sql`AND yard_id IN (${Prisma.join(query.scopeYardIds.map((id) => Prisma.sql`${id}::uuid`))})`;
-      const statusFilter = query.status === "PROCESSING" ? Prisma.sql`AND status IN ('PROCESSING', 'DRAFT', 'UNKNOWN')` : query.status ? Prisma.sql`AND status = ${query.status}` : Prisma.empty;
-      const yardIdFilter = query.yardId ? Prisma.sql`AND yard_id = ${query.yardId}::uuid` : Prisma.empty;
-      const issuedFilter = query.issuedFrom && query.issuedTo ? Prisma.sql`AND issued_at >= ${query.issuedFrom} AND issued_at <= ${query.issuedTo}` : Prisma.empty;
-      const searchFilter = query.q ? Prisma.sql`AND (strpos(lower(COALESCE(number, '')), lower(${query.q})) > 0
-        OR (${query.searchPersonalName === true} AND strpos(lower(COALESCE(recipient_snapshot->>'displayName', '')), lower(${query.q})) > 0))` : Prisma.empty;
       // Apenas literais escolhidos pelo servidor; nunca interpolar a ordenação do cliente como SQL.
-      const displayedStatus = Prisma.sql`(CASE WHEN status IN ('DRAFT', 'UNKNOWN') THEN 'PROCESSING' ELSE status END) COLLATE "C"`;
+      const displayedStatus = Prisma.sql`(CASE WHEN status IN ('DRAFT', 'UNKNOWN') THEN 'PROCESSING' ELSE status END)`;
       const order = query.sort === "issued_at:asc" ? Prisma.sql`issued_at ASC NULLS LAST, id DESC`
         : query.sort === "number:asc" ? Prisma.sql`number COLLATE "C" ASC NULLS LAST, id DESC`
         : query.sort === "number:desc" ? Prisma.sql`number COLLATE "C" DESC NULLS LAST, id DESC`
         : query.sort === "amount_cents:asc" ? Prisma.sql`total_amount ASC, id DESC`
         : query.sort === "amount_cents:desc" ? Prisma.sql`total_amount DESC, id DESC`
-        : query.sort === "status:asc" ? Prisma.sql`${displayedStatus} ASC, id DESC`
-        : query.sort === "status:desc" ? Prisma.sql`${displayedStatus} DESC, id DESC`
+        : query.sort === "status:asc" ? Prisma.sql`${displayedStatus} COLLATE "C" ASC, id DESC`
+        : query.sort === "status:desc" ? Prisma.sql`${displayedStatus} COLLATE "C" DESC, id DESC`
         : Prisma.sql`issued_at DESC NULLS LAST, id DESC`;
-      // B-NFSE-TELA F3 — o processo entra no UNIVERSO (resumo, contagem e itens), junto do escopo de pátio.
-      const processFilter = query.processId ? Prisma.sql`AND process_id = ${query.processId}::uuid` : Prisma.empty;
-      const unitFilter = query.branchId || query.profileId ? Prisma.sql`AND EXISTS (
-        SELECT 1 FROM impound_processes fiscal_process
-        WHERE fiscal_process.tenant_id = fiscal_documents.tenant_id AND fiscal_process.id = fiscal_documents.process_id
-          ${query.branchId ? Prisma.sql`AND fiscal_process.branch_id = ${query.branchId}::uuid` : Prisma.empty}
-          ${query.profileId ? Prisma.sql`AND fiscal_process.profile_id = ${query.profileId}::uuid` : Prisma.empty}
-      )` : Prisma.empty;
-      // B-NFSE-TELA F5 — arquivadas fora do universo, ou só elas. `Prisma.raw` recebe SÓ estes dois literais, nunca texto do pedido.
-      const archivedFilter = Prisma.raw(query.archived ? "AND archived_at IS NOT NULL" : "AND archived_at IS NULL"); // FISCAL_LIST_ARCHIVED
       const stuckCutoff = new Date(query.now.getTime() - STUCK_AFTER_MS);
 
-      const [summaryRow, totalItemRow, rows] = await Promise.all([
+      const [summaryRow, filteredTotals, rows] = await Promise.all([
         tx.$queryRaw<[FiscalDocumentListSummarySql]>`
           SELECT
             (COUNT(*))::int AS total,
@@ -396,27 +407,44 @@ export class PrismaFiscalDocumentRepository implements FiscalDocumentRepository 
             (COUNT(*) FILTER (WHERE status = 'PROCESSING' AND issued_at IS NOT NULL AND issued_at <= ${stuckCutoff}))::int AS stuck,
             COALESCE(SUM(total_amount), 0::numeric) AS total_amount
           FROM fiscal_documents
-          WHERE tenant_id = ${tenantId}::uuid ${yardFilter} ${processFilter} ${archivedFilter} ${unitFilter}
+          WHERE ${universe}
         `,
-        tx.$queryRaw<[FiscalDocumentCountSql]>`
-          SELECT (COUNT(*))::int AS total, COALESCE(SUM(total_amount), 0::numeric) AS total_amount FROM fiscal_documents
-          WHERE tenant_id = ${tenantId}::uuid ${yardFilter} ${processFilter} ${archivedFilter} ${unitFilter} ${statusFilter} ${yardIdFilter} ${issuedFilter} ${searchFilter}
+        tx.$queryRaw<FiscalFilteredTotalSql[]>`
+          SELECT ${displayedStatus} AS status,
+            COUNT(*)::int AS total,
+            COUNT(*) FILTER (WHERE status = 'PROCESSING' AND issued_at <= ${stuckCutoff})::int AS stuck,
+            COALESCE(SUM(total_amount), 0::numeric) AS total_amount
+          FROM fiscal_documents
+          WHERE ${filtered}
+          GROUP BY GROUPING SETS ((${displayedStatus}), ())
         `,
-        tx.$queryRaw<DocumentRow[]>`
-          SELECT * FROM fiscal_documents
-          WHERE tenant_id = ${tenantId}::uuid ${yardFilter} ${processFilter} ${archivedFilter} ${unitFilter} ${statusFilter} ${yardIdFilter} ${issuedFilter} ${searchFilter}
+        tx.$queryRaw<Array<DocumentRow & { vehicle_plate: string | null }>>`
+          SELECT fiscal_documents.*, (
+            SELECT p.vehicle_plate FROM impound_processes p
+            WHERE p.tenant_id = fiscal_documents.tenant_id AND p.id = fiscal_documents.process_id
+          ) AS vehicle_plate
+          FROM fiscal_documents
+          WHERE ${filtered}
           ORDER BY ${order}
           LIMIT ${query.pageSize} OFFSET ${(query.page - 1) * query.pageSize}
         `,
       ]);
 
       const summary = summaryRow[0];
-      const totalItems = totalItemRow[0]?.total ?? 0;
+      const filteredTotal = filteredTotals.find((row) => row.status === null);
+      const filteredByStatus = emptyFiscalStatusTotals();
+      for (const row of filteredTotals) {
+        if (row.status !== null) {
+          filteredByStatus[row.status] = { count: row.total, totalAmount: canonicalLedgerAmount(row.total_amount) };
+        }
+      }
+      const totalItems = filteredTotal?.total ?? 0;
       const totalPages = Math.max(1, Math.ceil(totalItems / query.pageSize));
 
       return {
-        items: rows.map((row) => toFiscalDocumentListRow(mapDocumentRow(row), query.now)),
-        totalAmountCents: safeAmountCents(totalItemRow[0] ? canonicalLedgerAmount(totalItemRow[0].total_amount) : "0.00"),
+        items: rows.map((row) => toFiscalDocumentListRow(mapDocumentRow(row), query.now, row.vehicle_plate)),
+        totalAmountCents: safeAmountCents(filteredTotal ? canonicalLedgerAmount(filteredTotal.total_amount) : "0.00"),
+        filteredSummary: { byStatus: filteredByStatus, stuck: filteredTotal?.stuck ?? 0 },
         summary: {
           total: summary?.total ?? 0,
           byStatus: {
@@ -434,6 +462,20 @@ export class PrismaFiscalDocumentRepository implements FiscalDocumentRepository 
         pagination: { page: query.page, pageSize: query.pageSize, totalItems, totalPages },
       };
     }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
+  }
+
+  async listDailyTotals(tenantId: string, query: FiscalDocumentListQuery): Promise<readonly FiscalDailyTotal[]> {
+    if (query.scopeYardIds !== null && query.scopeYardIds.length === 0) return [];
+    const { filtered } = fiscalListWhere(tenantId, query);
+    return withTenantRls(this.prisma, tenantId, async (tx) => {
+      const rows = await tx.$queryRaw<{ date: string; total: number; total_amount: { toFixed(scale: number): string } }[]>`
+        SELECT to_char(issued_at AT TIME ZONE ${FISCAL_DAILY_TIME_ZONE}, 'YYYY-MM-DD') AS date, (COUNT(*))::int AS total, SUM(total_amount) AS total_amount
+        FROM fiscal_documents
+        WHERE ${filtered} AND issued_at IS NOT NULL
+        GROUP BY 1 ORDER BY 1
+      `;
+      return rows.map((row) => ({ date: row.date, count: row.total, amountCents: safeAmountCents(canonicalLedgerAmount(row.total_amount)) }));
+    });
   }
 
   async listByProcessIds(tenantId: string, processIds: readonly string[]): Promise<readonly FiscalDocumentProjection[]> {

@@ -20,6 +20,12 @@ export const FISCAL_SITUATION: Readonly<Record<FiscalSituation, { readonly label
   WAITING: { label: "Aguarda a liberação", bg: "var(--surface-panel-muted)", fg: "var(--color-status-draft)" },
 };
 
+/**
+ * As situações que a lista separa. O servidor conta "na fila" e "sem confirmação" dentro de "Em processamento": um bloco
+ * próprio para elas mostraria sempre zero.
+ */
+export const LISTED_STATUSES = ["PROCESSING", "CONFIRMED", "REJECTED", "CANCELLING", "CANCELLED"] as const satisfies readonly FiscalDocumentStatus[];
+
 /** A situação de uma nota: "Parada na prefeitura" só quando o SERVIDOR marcou (`isStuck`), nunca pelo relógio daqui. */
 export function situationOf(document: Pick<FiscalDocument, "status" | "isStuck">): FiscalSituation {
   return document.status === "PROCESSING" && document.isStuck ? "STUCK" : document.status;
@@ -39,6 +45,13 @@ export function formatBrl(value: string | null | undefined): string {
   return `${negative ? "−" : ""}R$ ${grouped},${cents}`;
 }
 
+/** Centavos do servidor em reais. */
+export function formatCents(value: number | null | undefined): string {
+  if (!Number.isSafeInteger(value)) return "—";
+  const digits = String(Math.abs(value!)).padStart(3, "0");
+  return formatBrl(`${value! < 0 ? "-" : ""}${digits.slice(0, -2)}.${digits.slice(-2)}`);
+}
+
 /** Sinal de um decimal canônico, sem `Number`: > 0. */
 export function isPositiveAmount(value: string): boolean {
   return /^\d+\.\d{2}$/.test(value) && /[1-9]/.test(value);
@@ -49,6 +62,11 @@ export function formatDateTime(iso: string | null | undefined): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return "—";
   return new Intl.DateTimeFormat("pt-BR", { timeZone: "America/Sao_Paulo", day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" }).format(date);
+}
+
+/** Só o dia, no fuso de São Paulo. */
+export function formatDay(iso: string | null | undefined): string {
+  return formatDateTime(iso).split(",")[0]!;
 }
 
 export type PermissionSet = { readonly has: (permission: string) => boolean };
@@ -66,6 +84,11 @@ export function canReadFiscalDocuments(perms: PermissionSet): boolean {
 /** Listar documentos exige a operação e a tela, conforme GET /fiscal/documents. */
 export function canListFiscalDocuments(perms: PermissionSet): boolean {
   return canReadFiscalDocuments(perms) && perms.has(FISCAL_DOCUMENTS_SCREEN_PERMISSION);
+}
+
+/** Imprimir e exportar a lista: as chaves que a rota do relatório exige além da leitura. */
+export function canExportFiscalReport(perms: PermissionSet): boolean {
+  return ["reports:read", "reports:money:read", "reports:export"].every((key) => perms.has(key));
 }
 
 /** Emitir: as DUAS chaves que a rota `POST …/nfse` exige (ação E tela). Sem uma delas, o botão não aparece. */
