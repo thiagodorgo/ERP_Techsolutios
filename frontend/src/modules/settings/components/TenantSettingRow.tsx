@@ -33,12 +33,14 @@ export function TenantSettingRow({
   context,
   onSaved,
   onDirtyChange,
+  forbidden = false,
 }: {
   readonly item: TenantSettingItem;
   readonly canUpdate: boolean;
   readonly context: TenantSettingsApiContext;
   readonly onSaved?: (saved?: TenantSettingItem) => void;
   readonly onDirtyChange?: (key: string, dirty: boolean) => void;
+  readonly forbidden?: boolean;
 }) {
   const [draft, setDraft] = useState(item.value);
   const [saving, setSaving] = useState(false);
@@ -79,6 +81,8 @@ export function TenantSettingRow({
   }
 
   const knownOption = editor.kind === "select" && editor.options.some((option) => option.value === draft);
+
+  if (forbidden) return dirty ? <Input id={fieldId} label="Texto digitado" value={draft} readOnly /> : null;
 
   return (
     <div className="tenant-setting-row" style={rowStyle}>

@@ -68,10 +68,10 @@ export function TenantSettingsPage() {
       ) : null}
 
       {items.length > 0 ? (
-        <TenantSettingsGroups key={`parametros-${context.tenantId}`} items={items} canUpdate={canUpdate} context={context} onDirtyChange={onDirtyChange} onSaved={() => void refresh(true)} />
+        <TenantSettingsGroups key={`parametros-${context.tenantId}`} items={items} canUpdate={canUpdate} context={context} forbidden={forbidden} onDirtyChange={onDirtyChange} onSaved={() => void refresh(true)} />
       ) : null}
 
-      {canUpdate ? <ExternalLookupLimitsSection key={`tetos-${context.tenantId}`} context={context} /> : null}
+      {canUpdate && !forbidden ? <ExternalLookupLimitsSection key={`tetos-${context.tenantId}`} context={context} /> : null}
     </section>
   );
 }
