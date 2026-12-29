@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { randomUUID } from "node:crypto";
 import { Prisma } from "@prisma/client";
+import { createAuctionLotOutboxConsumer, PrismaAuctionLotOutboxRepository } from "../src/modules/auction/auction-lot-outbox.job.js";
+import { FakeAuctionLotMailer } from "../src/modules/auction/auction-lot-mailer.js";
 import express from "express";
 import { getBaseUrl, jwtFixtureActor } from "./helpers/auth-identity-fixture.js";
 import { withAuctionPackageFixture } from "./helpers/leilao-pacote-fixture.js";
@@ -131,7 +133,7 @@ test("T-L6 DB: retirada manual avisa só o lote do ato, por versão entregue, e 
       new Date("2026-12-02T13:00:00Z"));
     const secondDelivery = await addDispatch(secondAuctioneer, [lot.id], eventId, 3, "SUPERSEDED", "2026-12-03T12:00:00Z");
     for (const dispatch_id of [oldDelivery, secondDelivery]) {
-      await client.auctionLotDispatchAttempt.create({ data: { ...tenant, dispatch_id, status: "SENT" } });
+      await client.auctionLotDispatchAttempt.create({ data: { ...tenant, dispatch_id, status: "SENT", sender_email: "sender@test.invalid" } });
     }
     await addDispatch(firstAuctioneer, [lot.id, preparedLot.id], eventId, 4, "READY", "2026-12-04T12:00:00Z");
 
@@ -216,6 +218,27 @@ test("T-L6 DB: retirada manual avisa só o lote do ato, por versão entregue, e 
       assert.equal(repeat.body.error?.reason, "lot_already_withdrawn");
       assert.deepEqual(await outbox(), notices);
       assert.deepEqual(await lotState(lot.id), after);
+
+      // A confirmação sem tentativa já provou a seleção acima. Complete o remetente para o transporte.
+      await client.auctionLotDispatchAttempt.create({ data: {
+        ...tenant, dispatch_id: latestDelivery, status: "SENT", sender_email: "sender@test.invalid",
+      } });
+      const mailer = new FakeAuctionLotMailer();
+      const consume = createAuctionLotOutboxConsumer({
+        repository: new PrismaAuctionLotOutboxRepository(client),
+        prepare: async () => assert.fail("preparação inesperada"),
+        noticeMailer: mailer,
+      });
+      await consume(randomUUID());
+      assert.deepEqual(await outbox(), notices);
+      assert.deepEqual(mailer.messages, []);
+      await consume(org.tenantId);
+      await consume(org.tenantId);
+      assert.deepEqual(mailer.messages, notices.map(() => ({
+        from: "sender@test.invalid", to: "leiloeiro@test.invalid", cc: [], attachments: [],
+        subject: manualNoticeContent.title, text: manualNoticeContent.message,
+      })));
+      assert.deepEqual((await outbox()).map((item) => item.status), ["COMPLETED", "COMPLETED"]);
     } finally {
       await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
     }
