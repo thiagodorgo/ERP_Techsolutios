@@ -94,6 +94,7 @@ async function chamarPortao(chamar: Portao, metodo: string, caminho: string, ato
     {
       method: metodo,
       baseUrl: "",
+      query: {},
       path: caminho,
       route: { path: caminho },
       header: (nome: string) => (nome.toLowerCase() === "x-screen-path" ? cabecalho : undefined),
