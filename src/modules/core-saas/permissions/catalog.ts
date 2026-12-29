@@ -18,7 +18,6 @@ const MONEY_REPORT_ACTION_KEYS = ["reports:read", "reports:money:read"] as const
 const SCREEN_REPORTS_NOTICE_EDICT = "screen:reports.noticeEdict" as const;
 
 export const PERMISSION_CATALOG = [
-  ...(Object.keys(FINANCE_SUBSCREEN_READ) as (keyof typeof FINANCE_SUBSCREEN_READ)[]),
   // SUPERADA por D-COBRANCA-ASSINATURA-FRANQUIA; órfãs até limpeza, sem apagar a tabela permissions.
   "platform:cloud-charge-rules:read",
   "platform:cloud-charge-rules:write",
@@ -501,6 +500,7 @@ export const PERMISSION_CATALOG = [
   "presentation:void",
   "screen:patios.presentations",
   ...LEGACY_ACCESS_PERMISSION_KEYS,
+  ...(Object.keys(FINANCE_SUBSCREEN_READ) as (keyof typeof FINANCE_SUBSCREEN_READ)[]),
 ] as const;
 
 export type Permission = (typeof PERMISSION_CATALOG)[number];
