@@ -239,6 +239,8 @@ test("T-L5-X1-DB · CONFIRMED e reenvio preservam uma única rodada, sob as rest
     assert.equal((await pkg.findRequest(first)).status, "COMPLETED");
     const before = await pkg.state(processId);
     assert.deepEqual(before.rounds, [{ round_number: 1, conduct: "AUCTIONEER", status: "LOTTED", event_id: eventId }]);
+    await assert.rejects(pkg.service.create(fixture.org, eventId, { auctioneer_id: pkg.auctioneerId }), { statusCode: 409 });
+    assert.equal(await client.auctionLotDispatch.count({ where: { tenant_id: pkg.tenantId, event_id: eventId } }), 1);
     const resend = await pkg.send(true);
     await pkg.scan(async () => ({ messageId: "resend" }));
     assert.equal((await pkg.findRequest(resend)).status, "COMPLETED");
