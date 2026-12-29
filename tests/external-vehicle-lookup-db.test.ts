@@ -16,7 +16,7 @@ import { createEphemeralRole, type EphemeralRole } from "./helpers/auth-identity
 
 const connectionString = process.env.DATABASE_URL;
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const providerResult = { status: "FOUND" as const, vehicle: { brand: "Marca Externa", model: "Modelo Externo", color: "Azul", year: 2020, chassis: "9BWZZZ377VT004251", renavam: "12345678901" }, restrictions: [{ code: "ALERTA" }], observedAt: new Date("2026-12-07T00:00:00Z") };
+const providerResult = { status: "FOUND" as const, vehicle: { brand: "Marca Externa", model: "Modelo Externo", color: "Azul", year: 2020, chassis: "9BWZZZ377VT004251", renavam: "12345678901" }, restrictions: [{ code: "JUDICIAL_HOLD" }], observedAt: new Date("2026-12-07T00:00:00Z") };
 if (!connectionString) {
   test("B-LEG-M01-13a1 exige DATABASE_URL para testes de banco", { skip: "DATABASE_URL ausente" });
 } else {
@@ -65,11 +65,17 @@ if (!connectionString) {
     assert.equal(result.unitCost, "2.000000");
     assert.equal(result.currency, "BRL");
     const history = await f.service.listVehicleCalls(f.actor, f.processId, 1, undefined);
-    assert.deepEqual(history.items.map(({ id, unitCost, currency }) => ({ id, unitCost, currency })), [
-      { id: result.id, unitCost: "2.000000", currency: "BRL" },
-    ]);
-    const [process] = await rows<{ vehicle_brand: string; vehicle_model: string; updated_by: string; custody_seq_head: number }>(`SELECT vehicle_brand,vehicle_model,updated_by::text,custody_seq_head FROM impound_processes WHERE id=$1::uuid`, f.processId);
+    assert.equal(history.items.length, 1);
+    const [entry] = history.items;
+    assert.equal(entry!.id, result.id);
+    assert.equal(entry!.unitCost, "2.000000");
+    assert.equal(entry!.currency, "BRL");
+    assert.equal(entry!.source, "synthetic");
+    assert.deepEqual(entry!.observedAt, providerResult.observedAt);
+    assert.deepEqual(entry!.restrictions, providerResult.restrictions);
+    const [process] = await rows<{ vehicle_brand: string; vehicle_model: string; updated_by: string; status: string }>(`SELECT vehicle_brand,vehicle_model,updated_by::text,status FROM impound_processes WHERE id=$1::uuid`, f.processId);
     assert.equal(process!.vehicle_brand, "Marca Manual"); assert.equal(process!.vehicle_model, "Modelo Externo"); assert.equal(process!.updated_by, f.userId);
+    assert.equal(process!.status, "ACTIVE_CUSTODY");
     const events = await rows<{ type: string; payload: object }>(`SELECT type,payload FROM custody_events WHERE process_id=$1::uuid ORDER BY seq`, f.processId);
     assert.equal(events.at(-1)?.type, "ADJUSTMENT");
     assert.equal(JSON.stringify(events.at(-1)?.payload).includes("Marca Externa"), false);

@@ -102,6 +102,56 @@ test("T-13G-01 manager com teto e escopo consulta proprietário e veículo e lê
   }
 });
 
+test("T-06B-01 histórico HTTP projeta custo por permissão e respeita organização e pátio", async () => {
+  const http = await harness();
+  const tenantId = randomUUID();
+  const yardId = randomUUID();
+  const processId = randomUUID();
+  const managerId = randomUUID();
+  const readerId = randomUUID();
+  const otherYardReaderId = randomUUID();
+  const otherTenantId = randomUUID();
+  const otherTenantReaderId = randomUUID();
+  const historyPath = `/impound-processes/${processId}/external-vehicle-lookups`;
+
+  try {
+    http.repository.seedProcess({ tenantId, processId, yardId, plate: "ABC1D23" });
+    http.scopesByUser.set(readerId, [{ scope_type: "YARD", yard_id: yardId }]);
+    http.scopesByUser.set(otherYardReaderId, [{ scope_type: "YARD", yard_id: randomUUID() }]);
+    await http.repository.setDailyLimit(tenantId, managerId, 1, managerId);
+
+    const post = await http.request(`/impound-processes/${processId}/external-vehicle-lookup`, "manager", tenantId, managerId, "POST");
+    assert.equal(post.status, 201);
+    const { data: { id, occurredAt } } = await post.json() as { data: { id: string; occurredAt: string } };
+
+    const manager = await http.request(historyPath, "manager", tenantId, managerId);
+    assert.equal(manager.status, 200);
+    const { data: managerHistory } = await manager.json() as { data: { items: Record<string, unknown>[] } };
+    assert.equal(managerHistory.items.length, 1);
+    assert.equal(managerHistory.items[0]!.id, id);
+    assert.equal(managerHistory.items[0]!.unitCost, "2.000000");
+    assert.equal(managerHistory.items[0]!.currency, "BRL");
+
+    const reader = await http.request(historyPath, "auditor", tenantId, readerId);
+    assert.equal(reader.status, 200);
+    assert.equal(reader.headers.get("cache-control"), "private, no-store");
+    assert.deepEqual(await reader.json(), {
+      data: { items: [{ id, occurredAt, observedAt: null, source: "synthetic" }], nextCursor: null },
+    });
+
+    const otherYard = await http.request(historyPath, "auditor", tenantId, otherYardReaderId);
+    assert.equal(otherYard.status, 403);
+    assert.equal((await otherYard.json() as { error: { reason: string } }).error.reason, "scope_forbidden");
+
+    const otherTenant = await http.request(historyPath, "auditor", otherTenantId, otherTenantReaderId);
+    assert.equal(otherTenant.status, 404);
+    assert.equal((await otherTenant.json() as { error: { reason: string } }).error.reason, "not_found");
+    assert.deepEqual(http.calls, { owner: 0, vehicle: 1 });
+  } finally {
+    await http.close();
+  }
+});
+
 test("T-13G-02 cada papel que já tinha a chave segue autorizado nas duas consultas", async () => {
   const http = await harness();
   try {
