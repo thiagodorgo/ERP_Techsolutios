@@ -73,8 +73,6 @@ export async function getAccountStatement(
   return adaptAccountStatement(await apiRequest<unknown>(`/financial-accounts/${encodeURIComponent(accountId)}/statement?${query}`, context));
 }
 
-const PRINT_PAGE = 200;
-
 export class StatementChangedError extends Error {}
 
 /** Recorte inteiro no mesmo retrato do saldo. */

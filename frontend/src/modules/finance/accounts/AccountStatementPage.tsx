@@ -1,4 +1,5 @@
 import { ArrowDownRight, ArrowUpRight, ExternalLink, ListChecks, Plus, Printer, Receipt, Scale } from "lucide-react";
+import { ApiError } from "../../../services/api/client";
 import { useCallback, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 
@@ -77,7 +78,7 @@ function StatementContent({ accountId, accounts }: { readonly accountId: string 
   const [page, setPage] = useState({ size: 20, offset: 0 });
   const [open, setOpen] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
-  const [printing, setPrinting] = useState<"idle" | "loading" | "failed" | "changed">("idle");
+  const [printing, setPrinting] = useState<"idle" | "loading" | "failed" | "changed" | "limit">("idle");
   const [document, setDocument] = useState<StatementDocument | null>(null);
 
   const problem = periodProblem({ from: filters.from ?? "", to: filters.to ?? "" });
@@ -132,7 +133,11 @@ function StatementContent({ accountId, accounts }: { readonly accountId: string 
       setDocument({ organizationName: activeContext?.tenantName ?? "", statement, scope });
       setPrinting("idle");
     } catch (error) {
-      setPrinting(error instanceof StatementChangedError ? "changed" : "failed");
+      if (error instanceof ApiError && error.reason === "statement_print_limit") {
+        setPrinting("limit");
+      } else {
+        setPrinting(error instanceof StatementChangedError ? "changed" : "failed");
+      }
     }
   }
 
@@ -186,6 +191,9 @@ function StatementContent({ accountId, accounts }: { readonly accountId: string 
         }
       />
       {list.stale || totals.stale ? <StaleDataBanner lastUpdatedAt={list.lastUpdatedAt} onRetry={() => void refreshAll()} /> : null}
+      {printing === "limit" && (
+        <p role="alert">Mais de 2.000 lançamentos: refine os filtros para imprimir o extrato.</p>
+      )}
       {printing === "failed" || printing === "changed" ? (
         <div role="alert" className="pat-banner pat-banner--error">
           {printing === "changed" ? "A conta mudou enquanto o extrato era lido, e nada foi impresso. Imprima de novo." : "Não foi possível preparar o extrato inteiro para impressão. Tente de novo."}

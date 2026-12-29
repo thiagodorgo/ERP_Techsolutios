@@ -262,3 +262,25 @@ test("T7d — offset além do conjunto: items vazio, total == N, closing == aber
   assert.equal(result.totals.inflowCents, 15000);
   assert.equal(result.totals.outflowCents, 3000);
 });
+test("07d impressão aceita 2.000 lançamentos e recusa 2.001 sem afetar a consulta paginada", async () => {
+  const { entries, accounts } = setup();
+  const ctx = actor();
+  const account = await activeAccount(accounts, ctx);
+  const input = {
+    account_id: account.id, direction: "in", amount: 1, payment_method: "pix", occurred_at: "2026-05-01",
+  };
+
+  for (let count = 0; count < 2_000; count += 1) await entries.create(ctx, input);
+  const printable = await entries.statement(ctx, account.id, { print: "true" });
+  assert.equal(printable.total, 2_000);
+  assert.equal(printable.items.length, 2_000);
+
+  await entries.create(ctx, input);
+  await assert.rejects(
+    entries.statement(ctx, account.id, { print: "true" }),
+    (error: unknown) => error instanceof FinancialEntryError && error.statusCode === 422 && error.reason === "statement_print_limit",
+  );
+  const page = await entries.statement(ctx, account.id, { limit: 1 });
+  assert.equal(page.total, 2_001);
+  assert.equal(page.items.length, 1);
+});

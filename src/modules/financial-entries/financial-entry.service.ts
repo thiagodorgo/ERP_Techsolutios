@@ -130,6 +130,8 @@ import {
   roundMoney,
 } from "./financial-entry.validators.js";
 
+const STATEMENT_PRINT_MAX_ROWS = 2_000;
+
 function chequeRequiredError(): FinancialEntryError {
   return new FinancialEntryError(
     422,
@@ -1093,13 +1095,19 @@ export class FinancialEntryService {
       divergenceType: parseFilterToken(query.divergence_type ?? query.divergenceType),
       paymentMethod: parseFilterToken(query.payment_method ?? query.paymentMethod),
       category: parseFilterToken(query.category),
-      limit: print ? 0 : parseStatementLimit(query.limit),
+      limit: print ? STATEMENT_PRINT_MAX_ROWS : parseStatementLimit(query.limit),
       offset: print ? 0 : parseOffset(query.offset),
       ordering: parseStatementOrdering(query.ordering),
     };
 
     const reader = this.extras.statementReader ?? (this.repository as unknown as FinancialStatementReader);
     const page = await reader.listStatement(input, Math.round(roundMoney(account.openingBalance) * 100));
+    if (print && page.total > STATEMENT_PRINT_MAX_ROWS) {
+      throw new FinancialEntryError(
+        422, "FINANCIAL_ENTRY_UNPROCESSABLE", "statement_print_limit",
+        "Mais de 2.000 lançamentos: refine os filtros para imprimir o extrato.",
+      );
+    }
     account = page.snapshotAccount ?? account;
     const openingBalanceCents = Math.round(roundMoney(account.openingBalance) * 100);
     const limit = print ? page.total : input.limit;

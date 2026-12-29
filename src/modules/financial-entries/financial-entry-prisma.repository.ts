@@ -472,7 +472,7 @@ export class PrismaFinancialStatementReader implements FinancialStatementReader 
           ) w
          WHERE ${whereRecorte}
          ORDER BY ${orderBy}
-         OFFSET ${input.offset} LIMIT ${input.print ? null : input.limit}
+         OFFSET ${input.offset} LIMIT ${input.limit}
       `,
       // E-1 — COUNT agregado SEM GROUP BY devolve UMA linha mesmo com recorte/página vazios.
       this.client.$queryRaw<TotalsRow[]>`
