@@ -1,3 +1,4 @@
+import type { EventLotAccess } from "../../components/EventLotActions";
 import type { ReactNode } from "react";
 
 import type { AuctionPickupCounts, AuctionPickupFilters, AuctionPickupOption, AuctionPickupQuery, AuctionPickupRow, AuctionPickupSortKey } from "../../auction-pickups.types";
@@ -124,6 +125,7 @@ export type LeiloesViewModel = {
   readonly onMoreLots: () => void;
   readonly envio: EnvioModel;
   readonly access: { readonly manage: boolean; readonly sendLot: boolean };
+  readonly lotAccess?: EventLotAccess;
   /** Filtrar · Exportar · Novo leilão, montados no contêiner. */
   readonly headerActions: ReactNode;
   readonly filterCard: ReactNode;

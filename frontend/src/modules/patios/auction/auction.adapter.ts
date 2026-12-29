@@ -139,6 +139,16 @@ export function auctionActionErrorMessage(reason: string | null | undefined, sta
       return "O valor arrematado precisa ser ao menos o lance mínimo da rodada lotada (art. 328).";
     case "sale_note_missing":
       return "Informe a referência da nota do leilão (art. 34) para registrar o arremate.";
+    case "effective_sale":
+      return "Este veículo já foi arrematado: não dá para retirá-lo do leilão.";
+    case "lot_already_withdrawn":
+      return "Este veículo já foi retirado do leilão.";
+    case "LOT_NOT_FOUND":
+    case "LOT_NOT_IN_EVENT":
+      return "Este veículo não está mais neste leilão.";
+    case "AUC_PERMISSAO_INSUFICIENTE":
+      return "O seu acesso não permite registrar este resultado.";
+    case "RESULT_DIFFERS":
     case "auction_result_differs":
       return "Este resultado é diferente do que já está gravado nesta rodada. Nada foi alterado. Confira o valor, o arrematante, a nota e se a venda não foi marcada como não paga.";
     case "auction_date_not_accepted":

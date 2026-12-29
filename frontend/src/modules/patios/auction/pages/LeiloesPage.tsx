@@ -90,7 +90,7 @@ export function LeiloesPage() {
   const funnelQuery = useMemo<FunnelQuery>(() => ({ stage: aptosActive ? "AUCTION_ELIGIBLE" : funnelStage ?? undefined, withoutLot: aptosActive || undefined }), [funnelStage, aptosActive]);
 
   const result = useAuctionEvents(apiFilters, funnelQuery);
-  const { summary, events, eventsTotal, funnel, funnelProcesses, funnelProcessesTotal, status, loading, stale, lastUpdatedAt, canManage, canSendLot, context, refresh } = result;
+  const { summary, events, eventsTotal, funnel, funnelProcesses, funnelProcessesTotal, status, loading, stale, lastUpdatedAt, canManage, canSendLot, canRecordResult, canWithdrawLot, context, refresh } = result;
   useAutoRefresh(refresh, { enabled: Boolean(context.tenantId) });
 
   // A aba "Liberados por leilão" só consulta quando está ativa; a paginação é do servidor (20 por página).
@@ -396,6 +396,7 @@ export function LeiloesPage() {
       onRetry: () => void envio.refresh(envio.status === "ready"),
     },
     access: { manage: canManage, sendLot: canSendLot },
+    lotAccess: { context, canRecordResult, canWithdraw: canWithdrawLot, onChanged: () => setLotsVersion((value) => value + 1) },
     headerActions,
     filterCard,
     exportEnabled,
