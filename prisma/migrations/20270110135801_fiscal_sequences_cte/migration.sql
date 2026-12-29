@@ -63,13 +63,14 @@ CREATE TABLE public.fiscal_cte_documents (
   CONSTRAINT fiscal_cte_documents_confirmation_fkey FOREIGN KEY (tenant_id,process_id,confirmation_version) REFERENCES public.fiscal_cte_transport_confirmations(tenant_id,process_id,version) ON DELETE RESTRICT,
   CONSTRAINT fiscal_cte_documents_sequence_fkey FOREIGN KEY (tenant_id,issuer_document,document_type,model,series,environment) REFERENCES public.fiscal_sequences(tenant_id,issuer_document,document_type,model,series,environment) ON DELETE RESTRICT,
   CONSTRAINT fiscal_cte_documents_status_chk CHECK (status IN ('DRAFT','PROCESSING','UNKNOWN','CONFIRMED','REJECTED','CANCELLED')),
-  CONSTRAINT fiscal_cte_documents_amount_chk CHECK (total_amount > 0 AND btrim(currency) <> ''),
+  CONSTRAINT fiscal_cte_documents_amount_chk CHECK (total_amount > 0),
+  CONSTRAINT fiscal_cte_documents_currency_chk CHECK (btrim(currency) <> ''),
   CONSTRAINT fiscal_cte_documents_number_chk CHECK (number > 0),
   CONSTRAINT fiscal_cte_documents_recipient_chk CHECK (recipient_role IN ('OWNER','ATTORNEY','DRIVER')),
   CONSTRAINT fiscal_cte_documents_dispatch_chk CHECK (dispatch_state IN ('PENDING','LEASED','SENT','UNKNOWN','DONE','REJECTED') AND dispatch_generation >= 0)
 );
 
-CREATE UNIQUE INDEX fiscal_cte_documents_live_process_key
+CREATE UNIQUE INDEX fiscal_cte_active_process_key
   ON public.fiscal_cte_documents (tenant_id,process_id) WHERE status NOT IN ('REJECTED','CANCELLED');
 CREATE UNIQUE INDEX fiscal_cte_documents_issued_number_key
   ON public.fiscal_cte_documents (tenant_id,issuer_document,document_type,model,series,environment,number) WHERE status <> 'REJECTED';
@@ -104,7 +105,7 @@ CREATE TABLE public.fiscal_charge_uses (
   CONSTRAINT fiscal_charge_uses_release_chk CHECK (released_at IS NULL OR released_at >= created_at)
 );
 
-CREATE UNIQUE INDEX fiscal_charge_uses_active_key
+CREATE UNIQUE INDEX fiscal_charge_uses_one_active
   ON public.fiscal_charge_uses (tenant_id,charge_id) WHERE released_at IS NULL;
 CREATE INDEX fiscal_charge_uses_document_idx
   ON public.fiscal_charge_uses (tenant_id,document_type,document_id) WHERE released_at IS NULL;

@@ -78,16 +78,16 @@ test("T-12 / T04B-12 migrações do CT-e revertem DDL parcial e preservam o cat�
 
     const expectedIndexes = [
       {
-        name: "fiscal_charge_uses_active_key",
-        definition: "CREATE UNIQUE INDEX fiscal_charge_uses_active_key ON public.fiscal_charge_uses USING btree (tenant_id, charge_id) WHERE (released_at IS NULL)",
+        name: "fiscal_charge_uses_one_active",
+        definition: "CREATE UNIQUE INDEX fiscal_charge_uses_one_active ON public.fiscal_charge_uses USING btree (tenant_id, charge_id) WHERE (released_at IS NULL)",
+      },
+      {
+        name: "fiscal_cte_active_process_key",
+        definition: "CREATE UNIQUE INDEX fiscal_cte_active_process_key ON public.fiscal_cte_documents USING btree (tenant_id, process_id) WHERE (status <> ALL (ARRAY['REJECTED'::text, 'CANCELLED'::text]))",
       },
       {
         name: "fiscal_cte_cancel_actions_open_key",
         definition: "CREATE UNIQUE INDEX fiscal_cte_cancel_actions_open_key ON public.fiscal_cte_cancel_actions USING btree (tenant_id, document_id) WHERE (state = ANY (ARRAY['PENDING'::text, 'UNKNOWN'::text]))",
-      },
-      {
-        name: "fiscal_cte_documents_live_process_key",
-        definition: "CREATE UNIQUE INDEX fiscal_cte_documents_live_process_key ON public.fiscal_cte_documents USING btree (tenant_id, process_id) WHERE (status <> ALL (ARRAY['REJECTED'::text, 'CANCELLED'::text]))",
       },
     ];
     assert.deepEqual((await db.query(`
@@ -100,6 +100,7 @@ test("T-12 / T04B-12 migrações do CT-e revertem DDL parcial e preservam o cat�
       { name: "fiscal_cte_cancel_actions_generation_chk", definition: "CHECK ((generation > 0))" },
       { name: "fiscal_cte_cancel_actions_reason_chk", definition: "CHECK ((NULLIF(btrim(reason), ''::text) IS NOT NULL))" },
       { name: "fiscal_cte_cancel_actions_state_chk", definition: "CHECK ((state = ANY (ARRAY['PENDING'::text, 'UNKNOWN'::text, 'COMPLETED'::text, 'FAILED'::text])))" },
+      { name: "fiscal_cte_documents_amount_chk", definition: "CHECK ((total_amount > (0)::numeric))" },
       { name: "fiscal_cte_documents_cancel_action_fkey", definition: "FOREIGN KEY (tenant_id, id, cancel_action_id) REFERENCES fiscal_cte_cancel_actions(tenant_id, document_id, id) ON DELETE RESTRICT" },
       { name: "fiscal_cte_documents_cancelled_at_chk", definition: "CHECK (((status <> 'CANCELLED'::text) OR (cancelled_at IS NOT NULL)))" },
       { name: "fiscal_cte_documents_status_chk", definition: "CHECK ((status = ANY (ARRAY['DRAFT'::text, 'PROCESSING'::text, 'UNKNOWN'::text, 'CONFIRMED'::text, 'REJECTED'::text, 'CANCELLED'::text])))" },
