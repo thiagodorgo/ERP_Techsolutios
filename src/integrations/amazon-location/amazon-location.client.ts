@@ -52,14 +52,14 @@ export class AmazonLocationClient {
     const payload = {
       Origin: input.origin,
       Destination: input.destination,
-      ...(input.waypoints?.length ? { Waypoints: input.waypoints } : {}),
+      ...(input.waypoints?.length ? { Waypoints: input.waypoints.map((position) => ({ Position: position })) } : {}),
       TravelMode: "Car",
       DepartNow: true,
       LegGeometryFormat: "Simple",
       LegAdditionalFeatures: input.includeTolls ? ["Summary", "Tolls"] : ["Summary"],
     };
     const response = await this.request("routes", "/v2/routes", payload);
-    return parseRouteResponse(response, input.includeTolls);
+    return parseRouteResponse(response, input);
   }
 
   async geocode(payload: unknown): Promise<unknown> {
@@ -111,23 +111,24 @@ export class AmazonLocationClient {
   }
 }
 
-function parseRouteResponse(value: unknown, includeTolls: boolean): CalculateRouteResult {
+function parseRouteResponse(value: unknown, input: CalculateRouteInput): CalculateRouteResult {
   const record = asRecord(value);
   const route = firstRecord(record.Routes ?? record.routes);
   const rawLegs = route.Legs ?? route.legs;
   const legs = Array.isArray(rawLegs) ? rawLegs.map(asRecord) : [asRecord(rawLegs)];
   const routeSummary = asRecord(route.Summary ?? route.summary);
   const geometry = readRouteGeometry(route, legs);
-  const distanceMeters =
-    readFinite(routeSummary.Distance ?? routeSummary.distance ?? route.Distance ?? route.distance) ??
-    sumLegMetric(legs, "Distance", "distance");
-  const durationSeconds =
-    readFinite(routeSummary.Duration ?? routeSummary.duration ?? route.Duration ?? route.duration) ??
-    sumLegMetric(legs, "Duration", "duration");
-  if (geometry.length < 2 || distanceMeters === undefined || durationSeconds === undefined) {
+  const lastPoint = geometry.at(-1);
+  const distanceMeters = readFinite(routeSummary.Distance ?? routeSummary.distance);
+  const durationSeconds = readFinite(routeSummary.Duration ?? routeSummary.duration);
+  if (
+    geometry.length < 2 ||
+    lastPoint?.[0] !== input.destination[0] || lastPoint[1] !== input.destination[1] ||
+    distanceMeters === undefined || durationSeconds === undefined
+  ) {
     throw new AmazonLocationError("upstream_error");
   }
-  const toll = includeTolls ? readTollTotal(route.Summary) : undefined;
+  const toll = input.includeTolls ? readTollTotal(route.Summary) : undefined;
   return { distanceMeters, durationSeconds, geometry, ...(toll ? { toll } : {}) };
 }
 
@@ -152,22 +153,6 @@ function readRouteGeometry(
     points.push(...legPoints.slice(sharedEndpoint ? 1 : 0));
   }
   return points;
-}
-
-function sumLegMetric(
-  legs: readonly Record<string, unknown>[],
-  field: "Distance" | "Duration",
-  lowerField: "distance" | "duration",
-): number | undefined {
-  if (legs.length === 0) return undefined;
-  let total = 0;
-  for (const leg of legs) {
-    const summary = asRecord(leg.Summary ?? leg.summary ?? asRecord(asRecord(leg.VehicleLegDetails).Summary).Overview);
-    const metric = readFinite(summary[field] ?? summary[lowerField]);
-    if (metric === undefined) return undefined;
-    total += metric;
-  }
-  return readFinite(total);
 }
 
 /**
