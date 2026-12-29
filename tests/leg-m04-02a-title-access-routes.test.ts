@@ -82,6 +82,23 @@ test("T-07A-02: a baixa exige a tela do lado da conta", async () => {
   });
 });
 
+for (const [name, path, action, screen] of [
+  ["Contas", "/financial-accounts", "financial_accounts:read", "screen:finance.accounts"],
+  ["Conciliação", "/financial-entries/reconciliation-policy", "financial_entries:read", "screen:finance.reconciliation"],
+] as const) {
+  test(`T-07A-02 · ${name} exige ação e tela na leitura`, async () => {
+    await withTitleApi(async ({ baseUrl, tenantA }) => {
+      const read = (permissions: readonly Permission[]) =>
+        requestJson(baseUrl, `/api/v1${path}`, { headers: permissionHeaders(tenantA, "legacy_finance", permissions) });
+      const noScreen = await read([action]);
+      assert.equal(noScreen.status, 403, `sem tela: HTTP ${noScreen.status}`);
+      assert.equal(noScreen.body.error.reason, "screen_permission_required");
+      assert.equal((await read([screen])).status, 403);
+      assert.equal((await read([action, screen])).status, 200);
+    });
+  });
+}
+
 test("T-A1: DELETE exige financial_titles:delete; só com financial_titles:update devolve 403", async () => {
   await withTitleApi(async ({ baseUrl, tenantA }) => {
     const created = await createTitle(baseUrl, tenantA, "receivable");

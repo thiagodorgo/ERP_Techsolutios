@@ -67,7 +67,7 @@ test("B-LEG-M14-03 R1c: download pendente usa o mesmo 404 de ausente ou alheio",
   );
 });
 
-test("B-LEG-M05-05 T-14: rota M05 exige tela e chave financeira, sem consulta ao negar", async () => {
+test("B-LEG-M05-05 T-14: rota M05 exige tela e chave financeira, sem consulta ao negar", async (t) => {
   process.env.CORE_SAAS_PERSISTENCE = "memory";
   const { createApp } = await import("../src/app.js");
   const core = new CoreSaasRegistry(new InMemoryCoreSaasStore());
@@ -96,6 +96,18 @@ test("B-LEG-M05-05 T-14: rota M05 exige tela e chave financeira, sem consulta ao
       const response = await fetch(endpoint(screen, source), { headers: { ...headers, "x-permissions": `legacy_archive:read,legacy_archive:read_${screen},legacy_archive:read_financial` } });
       assert.equal(response.status, 200, `${screen}/${source}`);
     }
+    await t.test("T-07A-02 · Arquivo financeiro exige ação e tela na lista e no resumo", async () => {
+      const actions = "legacy_archive:read,legacy_archive:read_yard,legacy_archive:read_financial";
+      for (const url of [endpoint("finance", "conta_corrente"), `${baseUrl}/api/v1/legacy-archive/summary?screen=finance`]) {
+        const read = (permissions: string) => fetch(url, { headers: { ...headers, "x-permissions": permissions } });
+        const noScreen = await read(actions);
+        assert.equal(noScreen.status, 403, `sem tela: HTTP ${noScreen.status}`);
+        const result = await noScreen.json();
+        assert.equal(result.error.reason, "screen_permission_required");
+        assert.equal((await read("legacy_archive:read,legacy_archive:read_yard,screen:finance.archive")).status, 403);
+        assert.equal((await read(`${actions},screen:finance.archive`)).status, 200);
+      }
+    });
   } finally {
     await close(server);
   }

@@ -33,6 +33,8 @@ test("07g arquivo financeiro A B C só mostra a projeção allowlisted", async (
   for (const appearance of ["A", "B", "C"] as const) {
     const screen = await mount(FinanceiroPage, { url: URL_ARQUIVO, permissions: PERMISSIONS, appearance, respond: server });
     const { container } = screen;
+    assert.equal(calls.find((call) => call.path === "/legacy-archive/summary")?.query.get("screen"), "finance");
+    assert.equal(reads().at(-1)?.query.get("screen"), "finance");
     assert.match(plain(container), /Financeiro antigo/);
     assert.match(plain(row(container, uuid(1))!), /09\/03\/2025.*DOC 71.*R\$ 1\.234,56/, "centavos do arquivo viram reais uma vez só");
     assert.ok(button(container, /Recebimentos de cobrança on-line: 42/), "a quantidade é a do servidor");

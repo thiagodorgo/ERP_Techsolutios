@@ -104,11 +104,11 @@ export class LegacyArchiveService {
   // B-LEG-M11-08b-0 — números do recorte numa resposta só: contagem por fonte (só as que o ator lê) e, em `people`,
   // o resumo de usuários e perfis. Destino só para quem vê o destino (Q-08B-1 = A); acesso por mês só com
   // `legacy_archive:read_access_log` (Q-08B-2 = A). Sem a permissão, a chave nem aparece.
-  async summary(actor: AuthenticatedActor, input: { readonly screen: LegacyArchiveScreen }): Promise<LegacyArchiveSummary> {
+  async summary(actor: AuthenticatedActor, input: { readonly screen: LegacyArchiveScreen; readonly financialProjection?: boolean }): Promise<LegacyArchiveSummary> {
     this.assertTenantActor(actor);
     const canReadFinancial = actor.permissions.includes("legacy_archive:read_financial");
-    const permittedSources = SCREEN_SOURCES[input.screen].filter(
-      (source) => !FINANCIAL_LEGACY_SOURCES.includes(source) || canReadFinancial,
+    const permittedSources = SCREEN_SOURCES[input.screen].filter((source) =>
+      FINANCIAL_LEGACY_SOURCES.includes(source) ? canReadFinancial : !input.financialProjection,
     );
     const scope = await this.resolveReadScope(actor, permittedSources.some((source) => LEGACY_ARCHIVE_SCOPED_SOURCES.has(source)));
     const sources = scope.organizationWide ? permittedSources : permittedSources.filter(

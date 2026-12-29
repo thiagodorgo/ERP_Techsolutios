@@ -31,17 +31,27 @@ const NAVIGATION_SCREENS = flattenNavigation(NAVIGATION_REGISTRY).map((item) => 
   relatedEndpoints: [...(item.relatedEndpoints ?? [])],
 }));
 
+export const FINANCIAL_ARCHIVE_SCREEN_PARAM = "finance";
+const FINANCIAL_ACCOUNT_LIST = "GET /api/v1/financial-accounts";
+const FINANCIAL_ACCOUNT_DETAIL = "GET /api/v1/financial-accounts/:financialAccountId";
+
 // Rotas reais que não são itens de menu (detalhes, criação e consoles deep-linkáveis).
 // O teste do catálogo compara esta lista com App.tsx e falha quando uma nova tela nasce sem classificação.
 const ROUTE_ONLY_SCREENS: readonly ScreenAccessEntry[] = [
-  screen("finance.accounts", "/finance?aba=contas", FINANCE_SUBSCREEN_READ["screen:finance.accounts"], [], ["finance"]),
+  screen("finance.accounts", "/finance?aba=contas", FINANCE_SUBSCREEN_READ["screen:finance.accounts"], [
+    FINANCIAL_ACCOUNT_LIST, FINANCIAL_ACCOUNT_DETAIL,
+  ], ["finance"]),
   screen("finance.statement", "/finance?aba=extrato", FINANCE_SUBSCREEN_READ["screen:finance.statement"], [
     "GET /api/v1/financial-accounts/:financialAccountId/statement",
   ], ["finance"]),
   screen("finance.reconciliation", "/finance?aba=conc", FINANCE_SUBSCREEN_READ["screen:finance.reconciliation"], [
+    "GET /api/v1/financial-entries/reconciliation-policy",
     "PATCH /api/v1/financial-entries/:financialEntryId/reconcile",
   ], ["finance"]),
-  screen("finance.archive", "/finance?aba=arquivo", FINANCE_SUBSCREEN_READ["screen:finance.archive"], [], ["finance"]),
+  screen("finance.archive", "/finance?aba=arquivo", FINANCE_SUBSCREEN_READ["screen:finance.archive"], [
+    "GET /api/v1/legacy-archive/records",
+    "GET /api/v1/legacy-archive/summary",
+  ], ["finance"]),
   screen("platform.overview", "/platform/overview", ["platform:health:read"]),
   screen("platform.dashboard", "/platform/dashboard", ["platform:dashboard:read"]),
   screen("platform.tenants", "/platform/tenants", ["platform:tenants:read"], [
@@ -198,6 +208,7 @@ export const SCREEN_EMBEDDED_OPERATIONS: Readonly<Record<string, readonly string
     "PATCH /api/v1/provider-vehicles/:vehicleId",
   ],
   "patios.yardDetail": [
+    FINANCIAL_ACCOUNT_LIST,
     "GET /api/v1/price-tables/yard-sheets",
     "GET /api/v1/impound-processes/:processId/inspection",
     "GET /api/v1/impound-processes/:processId/inspection/suggestion",
@@ -205,8 +216,13 @@ export const SCREEN_EMBEDDED_OPERATIONS: Readonly<Record<string, readonly string
     "PATCH /api/v1/provider-vehicles/:vehicleId",
   ],
   "registry.priceTables": ["GET /api/v1/price-tables/yard-sheets"],
-  "finance.receivables": ["GET /api/v1/financial-titles/next-document"],
-  "finance.payables": ["GET /api/v1/financial-titles/next-document"],
+  "patios.yards": [FINANCIAL_ACCOUNT_LIST],
+  "finance.dashboard": [FINANCIAL_ACCOUNT_LIST],
+  "finance.statement": [FINANCIAL_ACCOUNT_LIST, FINANCIAL_ACCOUNT_DETAIL],
+  "finance.reconciliation": [FINANCIAL_ACCOUNT_LIST],
+  "finance.cheques": [FINANCIAL_ACCOUNT_LIST],
+  "finance.receivables": ["GET /api/v1/financial-titles/next-document", FINANCIAL_ACCOUNT_LIST],
+  "finance.payables": ["GET /api/v1/financial-titles/next-document", FINANCIAL_ACCOUNT_LIST],
   "inventory.items": ["GET /api/v1/inventory-items/consumption-ranking"],
 };
 

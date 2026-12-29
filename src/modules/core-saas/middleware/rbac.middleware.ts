@@ -5,6 +5,7 @@ import { resolvePermissionsForRoles, type Permission, type Role } from "../permi
 import { FINANCE_SUBSCREEN_READ } from "../permissions/legacy-access.catalog.js";
 import type { AuthenticatedActor } from "../types/core-saas.types.js";
 import {
+  FINANCIAL_ARCHIVE_SCREEN_PARAM,
   SCREEN_ACCESS_CATALOG,
   deriveScreenPermissions,
   screenMatchesPath,
@@ -54,15 +55,30 @@ export function requireAnyPermission(permissions: readonly Permission[]) {
 
     const routeTemplate = request.route?.path === undefined ? undefined : String(request.route.path);
     const operationPath = `${request.baseUrl}${routeTemplate ?? request.path}`;
-    const operationScreens = screensForOperation(request.method, operationPath, {
+    let operationScreens = screensForOperation(request.method, operationPath, {
       routeTemplate: routeTemplate !== undefined,
     });
 
-    // M04-07a: a tela de operações exclusivas segue a concessão efetiva de todos os perfis.
-    const financeScreen = operationScreens.find(({ permission }) => Object.hasOwn(FINANCE_SUBSCREEN_READ, permission));
-    if (financeScreen && !tenantContext.permissions.some((permission) => permission === financeScreen.permission)) {
-      await recordPermissionDenied(request, permissions, "screen_permission_required", [financeScreen.id]);
-      sendForbidden(response, "screen_permission_required", "A classified screen permission is required for this operation.");
+    // As duas rotas do acervo também atendem outras telas. O parâmetro seleciona
+    // a projeção financeira, e somente a concessão dessa tela autoriza a projeção.
+    if (operationScreens.some(({ id }) => id === "finance.archive")) {
+      const financialProjection = request.query.screen === FINANCIAL_ARCHIVE_SCREEN_PARAM;
+      operationScreens = operationScreens.filter(({ id }) => (id === "finance.archive") === financialProjection);
+    }
+
+    if (operationScreens.some(({ permission }) => Object.hasOwn(FINANCE_SUBSCREEN_READ, permission))) {
+      const granted: readonly string[] = tenantContext.permissions;
+      const denied: readonly string[] = readDeniedPermissions(tenantContext);
+      const actionMatches = (screen: ScreenAccessEntry) =>
+        operationScreens.length === 1 || screen.actionPermissions.some((key) => granted.includes(key));
+      const held = operationScreens.some((screen) => actionMatches(screen) &&
+        screen.gatePermissions.some((key) => granted.includes(key) && !denied.includes(key)));
+      if (!held) {
+        await recordPermissionDenied(request, permissions, "screen_permission_required", operationScreens.map(({ id }) => id));
+        sendForbidden(response, "screen_permission_required", "A classified screen permission is required for this operation.");
+        return;
+      }
+      next();
       return;
     }
 

@@ -14,7 +14,7 @@ export type ArchivePage = { readonly lines: readonly ArchiveLine[]; readonly tot
 /** Quantidade por fonte, contada no servidor. Fonte que não veio na resposta não é oferecida. */
 export async function countFinancialArchive(context: LegacyArchiveApiContext): Promise<ReadonlyMap<string, number>> {
   if (isMockMode()) return new Map();
-  const { data } = await apiRequest<{ data: LegacyArchiveSummary }>("/legacy-archive/summary?screen=yard", context);
+  const { data } = await apiRequest<{ data: LegacyArchiveSummary }>("/legacy-archive/summary?screen=finance", context);
   const known = new Set(FINANCIAL_ARCHIVE_SOURCES.map((source) => source.key));
   return new Map(data.sources.filter((source) => known.has(source.key)).map((source) => [source.key, source.total]));
 }
@@ -26,7 +26,7 @@ export async function listFinancialArchive(
   page: { readonly limit: number; readonly cursor: string | null },
 ): Promise<ArchivePage> {
   if (isMockMode()) return { lines: [], total: 0, nextCursor: null };
-  const query = new URLSearchParams({ screen: "yard", source_table: source.key, limit: String(page.limit) });
+  const query = new URLSearchParams({ screen: "finance", source_table: source.key, limit: String(page.limit) });
   if (filters.from) query.set("business_date_from", filters.from);
   if (filters.to) query.set("business_date_to", filters.to);
   if (page.cursor) query.set("cursor", page.cursor);

@@ -252,6 +252,48 @@ test("T-07A-02-db: conciliação exige chave de tela e ação na sessão real", 
   }
 });
 
+test("T-07A-02-db · Contas, política de Conciliação e Arquivo financeiro na sessão real", async () => {
+  const accountRead = "financial_accounts:read";
+  const accountsScreen = "screen:finance.accounts";
+  const entriesRead = "financial_entries:read";
+  const reconciliationScreen = "screen:finance.reconciliation";
+  const archiveScreen = "screen:finance.archive";
+  const archiveActions = ["legacy_archive:read", "legacy_archive:read_yard", "legacy_archive:read_financial"];
+  const listAccounts = "/financial-accounts";
+  const policy = "/financial-entries/reconciliation-policy";
+  const archive = ["/legacy-archive/records?screen=finance&source_table=conta_corrente", "/legacy-archive/summary?screen=finance"];
+
+  const onlyAccountAction = await fixture(100, [accountRead]);
+  error(await onlyAccountAction.request(listAccounts), 403, "screen_permission_required");
+  error(await onlyAccountAction.request(`${listAccounts}/${onlyAccountAction.account.id}`), 403, "screen_permission_required");
+
+  const onlyOtherActions = await fixture(100, [entriesRead, ...archiveActions]);
+  for (const path of [policy, ...archive]) {
+    error(await onlyOtherActions.request(path), 403, "screen_permission_required");
+  }
+
+  const onlyScreens = await fixture(100, [accountsScreen, reconciliationScreen, archiveScreen]);
+  for (const path of [listAccounts, `${listAccounts}/${onlyScreens.account.id}`, policy, ...archive]) {
+    error(await onlyScreens.request(path), 403, "permission_required");
+  }
+
+  const authorized = await fixture(100, [accountRead, accountsScreen, entriesRead, reconciliationScreen, archiveScreen, ...archiveActions]);
+  for (const path of [listAccounts, `${listAccounts}/${authorized.account.id}`, policy, ...archive]) {
+    assert.equal((await authorized.request(path)).status, 200, path);
+  }
+
+  for (const [screen, action] of [
+    ["screen:finance.receivables", "financial_receivables:read"],
+    ["screen:finance.payables", "financial_payables:read"],
+    ["screen:finance.cheques", "cheques:read"],
+    ["screen:finance.statement", entriesRead],
+    ["screen:patios.yards", "yard:read"],
+  ]) {
+    const consumer = await fixture(100, [accountRead, screen, action]);
+    assert.equal((await consumer.request(listAccounts)).status, 200, screen);
+  }
+});
+
 test("T-06 · conciliação impede estorno sem mudar estado e desconciliação permite uma contrapartida", async () => {
   const f = await fixture();
   const saved = data(await f.register(), 201);

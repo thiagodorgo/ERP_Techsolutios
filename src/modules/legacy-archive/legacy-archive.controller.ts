@@ -6,10 +6,11 @@ import { readRouteParam } from "../core-saas/routes/http.js";
 import type { AuthenticatedActor } from "../core-saas/types/core-saas.types.js";
 import { createDefaultTenantSettingService } from "../tenant-settings/tenant-setting.service.js";
 import { TenantSettingError } from "../tenant-settings/tenant-setting.types.js";
+import { FINANCIAL_ARCHIVE_SCREEN_PARAM } from "../navigation/screen-access.registry.js";
 import { toApprovalDto } from "../work-orders/approval.controller.js";
 import { createDefaultLegacyArchiveService, type LegacyArchiveService } from "./legacy-archive.service.js";
 import { createDefaultLegacyProcessPhotoService, type LegacyProcessPhotoService } from "./legacy-process-photos.js";
-import { parseLegacyArchiveDetailInput, parseLegacyArchiveFilters, parseLegacyArchiveListInput, parseLegacyArchiveSummaryInput, parseLegacyM02MediaCounterQuery } from "./legacy-archive.validators.js";
+import { FINANCIAL_LEGACY_SOURCES, LegacyArchiveValidationError, parseLegacyArchiveDetailInput, parseLegacyArchiveFilters, parseLegacyArchiveListInput, parseLegacyArchiveSummaryInput, parseLegacyM02MediaCounterQuery } from "./legacy-archive.validators.js";
 
 export type LegacyArchiveServiceResolver = () => Promise<LegacyArchiveService>;
 export type LegacyProcessPhotoServiceResolver = () => Promise<LegacyProcessPhotoService>;
@@ -24,14 +25,21 @@ export class LegacyArchiveController {
 
   async list(request: Request) {
     const [service, actor, timeZone] = await this.resolve(request);
-    const page = await service.list(actor, parseLegacyArchiveListInput(request.query as Record<string, unknown>, timeZone));
+    const financialProjection = request.query.screen === FINANCIAL_ARCHIVE_SCREEN_PARAM;
+    const input = parseLegacyArchiveListInput(financialProjection ? { ...request.query, screen: "yard" } : request.query, timeZone);
+    if (financialProjection && !FINANCIAL_LEGACY_SOURCES.includes(input.sourceTable)) {
+      throw new LegacyArchiveValidationError("source_not_allowed_for_screen");
+    }
+    const page = await service.list(actor, input);
     return { data: page.records, meta: { next_cursor: page.nextCursor, total: page.total } };
   }
 
   async summary(request: Request) {
     const actor = requireTenantContext(request);
     const service = await this.resolveService();
-    return { data: await service.summary(actor, parseLegacyArchiveSummaryInput(request.query as Record<string, unknown>)) };
+    const financialProjection = request.query.screen === FINANCIAL_ARCHIVE_SCREEN_PARAM;
+    const input = parseLegacyArchiveSummaryInput(financialProjection ? { ...request.query, screen: "yard" } : request.query);
+    return { data: await service.summary(actor, { ...input, financialProjection }) };
   }
 
   async get(request: Request) {
