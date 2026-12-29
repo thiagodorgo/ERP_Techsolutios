@@ -347,13 +347,21 @@ function Ultima({ process, items }: { readonly process: ProcessDetail; readonly 
     );
   }
   if (last.status === "FAILED") {
+    // A falha não apaga o que a base já informou: mostra as restrições da última consulta que encontrou o veículo.
+    const found = items.find((item) => item.status === "FOUND") ?? null;
     return (
       <>
         {header}
         <div style={noticeBox("danger")}>
           <AlertTriangle size={15} aria-hidden="true" />
-          <span>{falhaTexto(last)} A ficha não mudou, as restrições da base não foram informadas e esta tentativa não contou no limite. Pode consultar de novo; o lançamento manual segue normal.</span>
+          <span>{falhaTexto(last)} A ficha não mudou{found ? "" : ", as restrições da base não foram informadas"} e esta tentativa não contou no limite. Pode consultar de novo; o lançamento manual segue normal.</span>
         </div>
+        {found ? (
+          <div style={{ marginTop: 12 }}>
+            <div style={subTitle}>Restrições da última consulta encontrada · {formatarDataHora(found.occurredAt)}</div>
+            <Restricoes item={found} />
+          </div>
+        ) : null}
       </>
     );
   }

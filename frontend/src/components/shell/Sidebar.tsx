@@ -34,8 +34,6 @@ export type SidebarProps = {
   readonly onOpenSearch?: () => void;
   /** Encaixe do sino. `null`/ausente: sem sino (quem não lê notificações). */
   readonly bell?: { readonly href: string; readonly unread: number } | null;
-  /** Encaixe do gatilho do menu de aparência de cada shell. */
-  readonly appearance?: ReactNode;
   /** A engrenagem de "Minhas configurações" no cartão de quem entrou. */
   readonly settingsHref?: string;
   /** A foto da própria pessoa; sem ela, as iniciais. */
@@ -90,7 +88,6 @@ export function Sidebar({
   onSignOut,
   onOpenSearch,
   bell,
-  appearance,
   settingsHref,
   photoUrl,
 }: SidebarProps) {
@@ -164,7 +161,6 @@ export function Sidebar({
             </kbd>
           </button>
         ) : null}
-        {appearance ? <span className="ps-sb__aparencia">{appearance}</span> : null}
       </div>
 
       <nav className="ps-sb__menu" aria-label={navLabel}>

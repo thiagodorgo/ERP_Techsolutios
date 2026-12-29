@@ -370,6 +370,23 @@ test('[U1] NOT_FOUND e FAILED dizem "restrições não informadas"', async () =>
   });
 });
 
+test("[U1] última consulta falhou: mostra as restrições da última consulta encontrada, com a data dela", async () => {
+  const later = { ...FAILED, occurredAt: "2026-12-20T15:00:00.000Z" };
+  await withPanel(() => { net.hist = [later, FOUND]; }, "C", (container) => {
+    const t = panelText(container);
+    assert.ok(t.includes("Restrições da última consulta encontrada · 18/12/2026"), t);
+    for (const restriction of FOUND.restrictions) assert.ok(t.includes(restriction.code), restriction.code);
+    assert.ok(t.includes("não contou no limite"));
+    assert.ok(!/restrições da base não foram informadas/i.test(t), "não diz que não há restrição informada");
+  });
+  await withPanel(() => { net.hist = [later, FOUND_EMPTY]; }, "C", (container) => {
+    const t = panelText(container);
+    assert.ok(t.includes("Restrições da última consulta encontrada"), t);
+    assert.ok(t.includes("não informou restrição"));
+    assert.ok(!SEM_RESTRICAO.test(t));
+  });
+});
+
 test('[U1] erro e sem acesso têm textos próprios; 403/404 viram "Acesso não permitido"', async () => {
   await withPanel(() => { net.histStatus = 500; }, "C", async (container) => {
     const t = panelText(container);
