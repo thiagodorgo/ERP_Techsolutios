@@ -122,10 +122,10 @@ test("F8.11: Filiais usa o mesmo tom no ícone e no fundo do cartão de tipo", (
   const card = read("components/patterns/KpiStatCard.tsx");
   const css = read("styles/tokens/tokens.css");
   // O painel é branco no claro. No F9, o fundo deve acompanhar tanto o painel quanto a cor do ícone.
-  assert.match(css, /--surface-panel:s*#ffffffs*;/i);
-  assert.match(page, /iconColor={`var(${block.token})`}s+iconBg={tint(block.token)}/);
-  assert.match(page, /color-mix(in srgb, var(${token}) 14%, var(--surface-panel))/);
-  assert.match(card, /background:s*iconBg,s*color:s*iconColor/);
+  assert.match(css, /--surface-panel:\s*#ffffff\s*;/i);
+  assert.match(page, /iconColor=\{\x60var\(\$\{block\.token\}\)\x60\}\s+iconBg=\{tint\(block\.token\)\}/);
+  assert.match(page, /color-mix\(in srgb, var\(\$\{token\}\) 14%, var\(--surface-panel\)\)/);
+  assert.match(card, /background:\s*iconBg,\s*color:\s*iconColor/);
 });
 
 /** O que na folha geral fica com cor própria: o desenho do mapa e as peças de vidro escuro sobre ele, a prévia do aparelho no
