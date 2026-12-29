@@ -7,7 +7,7 @@ import { closeServer, getBaseUrl } from "./helpers/auth-identity-fixture.js";
 import { ensurePermission } from "./helpers/db-permissions.js";
 import { PNG_BYTES } from "./helpers/upload-fixtures.js";
 
-test("anexos de selo e assinatura respeitam alcance persistido na rota", { timeout: 240_000 }, async () => {
+test("T-ANX-DB-09/11 · fichas e anexos de selo e assinatura respeitam alcance persistido na rota", { timeout: 240_000 }, async () => {
   assert.ok(process.env.DATABASE_URL);
   Object.assign(process.env, { NODE_ENV: "test", LOG_LEVEL: "silent", JWT_SECRET: "dev-only-change-me", JWT_EXPIRES_IN: "15m", CORE_SAAS_PERSISTENCE: "prisma" });
   const db = createPrismaClient(process.env.DATABASE_URL);
@@ -48,16 +48,35 @@ test("anexos de selo e assinatura respeitam alcance persistido na rota", { timeo
     ] as const) {
       const created = await upload(0, type, record.id); assert.equal(created.status, 201, await created.clone().text());
       const id = (await created.json() as { data: { id: string } }).data.id;
+      const where = { tenant_id: tenant.id, id: record.id };
+      const readRecord = () => type === "official_authority_seal"
+        ? db.officialAuthoritySeal.findFirstOrThrow({ where })
+        : db.officialSignatory.findFirstOrThrow({ where });
+      const countRecordAudit = () => db.auditLog.count({
+        where: { tenant_id: tenant.id, entity: type === "official_authority_seal" ? type : "official_signatory", entity_id: record.id },
+      });
+      const recordBefore = await readRecord();
+      const auditBefore = await countRecordAudit();
       const deniedPatch = await fetch(`${root}/letter-cadastros/${route}/${record.id}`, { method: "PATCH", headers: { ...headers(2), "content-type": "application/json" }, body: JSON.stringify(patch) });
-      assert.equal(deniedPatch.status, 404);
+      assert.equal(deniedPatch.status, 403);
+      const deniedBody = await deniedPatch.json();
+      assert.equal(deniedBody.error.reason, "branch_write_forbidden");
+      const deniedRecordDelete = await fetch(`${root}/letter-cadastros/${route}/${record.id}`, {
+        method: "DELETE", headers: headers(2),
+      });
+      assert.equal(deniedRecordDelete.status, 403);
+      assert.deepEqual(await deniedRecordDelete.json(), deniedBody);
       const countBefore = await db.attachment.count({ where: { tenant_id: tenant.id, entity_type: type, entity_id: record.id } });
       const deniedUpload = await upload(2, type, record.id); assert.equal(deniedUpload.status, deniedPatch.status);
-      assert.deepEqual(await deniedUpload.json(), await deniedPatch.json());
+      assert.deepEqual(await deniedUpload.json(), deniedBody);
       assert.equal(await db.attachment.count({ where: { tenant_id: tenant.id, entity_type: type, entity_id: record.id } }), countBefore);
       const deniedDelete = await fetch(`${root}/attachments/${id}`, { method: "DELETE", headers: headers(2) });
-      assert.equal(deniedDelete.status, 404);
+      assert.equal(deniedDelete.status, 403);
+      assert.deepEqual(await deniedDelete.json(), deniedBody);
       const stillStored = await db.attachment.findFirst({ where: { tenant_id: tenant.id, id } });
       assert.ok(stillStored); assert.equal(stillStored.deleted_at, null);
+      assert.deepEqual(await readRecord(), recordBefore);
+      assert.equal(await countRecordAudit(), auditBefore);
       const downloaded = await fetch(`${root}/attachments/${id}/download`, { headers: headers(2) });
       assert.equal(downloaded.status, 200); assert.deepEqual(Buffer.from(await downloaded.arrayBuffer()), Buffer.from(PNG_BYTES));
       const local = await upload(1, type, record.id); assert.equal(local.status, 201, await local.clone().text());
