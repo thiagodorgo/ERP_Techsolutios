@@ -9,7 +9,6 @@ import { seedLedgerCharge } from "./helpers/payout-ledger-seed.js";
 import { RlsPrismaPayoutLedgerReader } from "../src/modules/payouts/payout-ledger.prisma.js";
 import type { PayoutLedgerFilter } from "../src/modules/payouts/payout-ledger.types.js";
 import { createEphemeralRole, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
-import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 
 // B-LEG-M05-10 (F1) — a leitura do livro de repasses no PostgreSQL, sob papel sem bypass de RLS.
 
@@ -36,12 +35,14 @@ async function seedOrganization() {
   const { id: actorId } = await admin.user.create({ data: { tenant_id: tenantId, name: "Operador", email: `${tenantId}@example.invalid` } });
   const { id: jurisdictionId } = await admin.jurisdictionProfile.create({ data: { tenant_id: tenantId, name: "Perfil", scope: "PUBLIC_AGREEMENT" } });
   await admin.tenantPayoutSetting.create({ data: { tenant_id: tenantId, invoice_tax_rate: "5", municipal_tax_rate: "2", valid_from: start } });
+  const organizationAccountRef = "fixture-organization";
   const organization = await admin.payoutRecipient.create({ data: {
     tenant_id: tenantId, yard_id: null, kind: "ORGANIZATION", display_name: "Organização", effective_from: start, created_by: actorId, updated_by: actorId,
+    status: "ACTIVE", payment_account_ref: organizationAccountRef, account_confirmed_at: start,
   } });
   const branchId = await insertFilialSql(admin, tenantId);
   const yard = async (name: string) => (await admin.yard.create({ data: { tenant_id: tenantId, branch_id: branchId, name, address: "Rua 1", timezone: "America/Sao_Paulo" } })).id;
-  return { tenantId, actorId, jurisdictionId, organizationId: organization.id, yard };
+  return { tenantId, actorId, jurisdictionId, organizationId: organization.id, organizationAccountRef, yard };
 }
 type Organization = Awaited<ReturnType<typeof seedOrganization>>;
 

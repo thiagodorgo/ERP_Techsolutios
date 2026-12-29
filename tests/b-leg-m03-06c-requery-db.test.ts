@@ -125,9 +125,11 @@ async function fixture(chargeAmount = 10, seedPayoutCharge = false) {
         'gross_up_minimum_net_v1', ${paidAt}, repeat('a', 64), ${actor.id}::uuid)
     `;
     if (seedPayoutCharge) {
+      const paymentAccountRef = "fixture-gestora";
       const recipient = await tx.payoutRecipient.create({ data: {
         tenant_id: tenantId, kind: "ORGANIZATION", display_name: "Gestora G2", effective_from: paidAt,
-        created_by: actor.id, updated_by: actor.id,
+        created_by: actor.id, updated_by: actor.id, status: "ACTIVE",
+        payment_account_ref: paymentAccountRef, account_confirmed_at: paidAt,
       } });
       const charge = await tx.payoutCharge.create({ data: {
         tenant_id: tenantId,
@@ -145,7 +147,9 @@ async function fixture(chargeAmount = 10, seedPayoutCharge = false) {
         yard_active: true,
       } });
       const part = { tenant_id: tenantId, charge_id: charge.id, process_id: process.id, intent_id: intent.id };
-      await tx.payoutAllocation.create({ data: { ...part, kind: "RESIDUAL", recipient_id: recipient.id, amount: "0.00" } });
+      await tx.payoutAllocation.create({ data: {
+        ...part, kind: "RESIDUAL", recipient_id: recipient.id, amount: "0.00", payment_account_ref: paymentAccountRef,
+      } });
       await tx.payoutHold.create({ data: { ...part, reason: "NO_RULE", amount: "10.00", remaining_amount: "10.00" } });
     }
     return { actor, account, branch, yard, process, connection, intent, ledgerReference };

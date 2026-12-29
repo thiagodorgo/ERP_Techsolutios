@@ -127,6 +127,10 @@ test("T-R2-D03 / T-R1-D02: public domain replay and projection on the migrated d
         INSERT INTO payment_connections (tenant_id, provider, scope, methods)
         VALUES (${tenantId}::uuid, 'stripe', 'organization', ARRAY['pix']) RETURNING id
       `;
+      await tx.providerConnection.create({ data: {
+        id: connection.id, tenant_id: tenantId, kind: "payment", provider: "stripe",
+        environment: "sandbox", label: "Stripe sintético", status: "active", created_by: randomUUID(),
+      } });
       return { processId: process.id, principalId: role.id, connectionId: connection.id };
     });
     const service = await buildPrismaImpoundPaymentService(db, {

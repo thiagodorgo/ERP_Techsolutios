@@ -11,6 +11,7 @@ import { calculatePayoutPlan } from "../src/modules/payouts/payout-allocation.en
 import { PrismaPayoutAllocationRepository } from "../src/modules/payouts/payout-allocation-prisma.repository.js";
 import type { PayoutCalculationInput } from "../src/modules/payouts/payout-allocation.types.js";
 import { createEphemeralRole, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
+import { seedPaymentProviderConnection } from "./helpers/referenced-payment-intent-seed.js";
 
 const databaseUrl = process.env.DATABASE_URL;
 assert.ok(databaseUrl, "DATABASE_URL é obrigatória em backend-postgres");
@@ -56,11 +57,12 @@ async function seed(yardActive = true) {
       regime_daily_model: "ROLLING_24H", regime_daily_cap: "SIX_MONTHS", regime_release_requirements: [],
     },
   });
+  const connectionId = await seedPaymentProviderConnection(admin, tenantId, "stripe");
   const { id: intentId } = await admin.impoundPaymentIntent.create({
     data: {
       tenant_id: tenantId, process_id: processId, amount: "100.00", methods: ["pix"], status: "pending",
       payer_name: "Pagador", payer_document: "00000000000", provider: "stripe",
-      payment_connection_id: randomUUID(),
+      payment_connection_id: connectionId,
       expires_at: new Date("2030-01-01T00:00:00Z"), settled_charge_ids: [], created_at: businessAt,
     },
   });
@@ -148,7 +150,7 @@ test("T-25-db · política tributária mantém predicados integrais e vigência 
   `;
   assert.deepEqual(Object.fromEntries(constraints.map(({ name, definition }) => [name, normalize(definition)])), {
     tenant_payout_settings_pkey: "PRIMARY KEY (id)",
-    tenant_payout_settings_rates_check: "CHECK (((invoice_tax_rate >= (0)::numeric) AND (invoice_tax_rate <= (100)::numeric) AND (municipal_tax_rate >= (0)::numeric) AND (municipal_tax_rate <= (100)::numeric)))",
+    tenant_payout_settings_rates_check: "CHECK ((((invoice_tax_rate >= (0)::numeric) AND (invoice_tax_rate <= (100)::numeric)) AND ((municipal_tax_rate >= (0)::numeric) AND (municipal_tax_rate <= (100)::numeric))))",
     tenant_payout_settings_period_check: "CHECK (((valid_to IS NULL) OR (valid_to > valid_from)))",
     tenant_payout_settings_tenant_id_fkey: "FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE RESTRICT",
     tenant_payout_settings_tenant_id_id_key: "UNIQUE (tenant_id, id)",

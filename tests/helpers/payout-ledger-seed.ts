@@ -1,11 +1,13 @@
 import { randomUUID } from "node:crypto";
 import type { PrismaClient } from "@prisma/client";
 import { withTenantRls } from "../../src/database/rls.js";
+import { seedPaymentProviderConnection } from "./referenced-payment-intent-seed.js";
 
 interface Organization {
   tenantId: string;
   jurisdictionId: string;
   organizationId: string;
+  organizationAccountRef: string;
 }
 
 interface RuleSeed {
@@ -23,9 +25,10 @@ export async function seedLedgerCharge(
     entered_at: start, regime_scope: "PUBLIC_AGREEMENT", regime_owner_notif_days: 5, regime_notice_edict_day: 10, regime_auction_eligible_day: 60,
     regime_auction_edict_business_days: 15, regime_daily_model: "ROLLING_24H", regime_daily_cap: "SIX_MONTHS", regime_release_requirements: [],
   } });
+  const connectionId = await seedPaymentProviderConnection(admin, org.tenantId, "asaas");
   const intent = await admin.impoundPaymentIntent.create({ data: {
     tenant_id: org.tenantId, process_id: process.id, amount: "100.00", methods: ["pix"], status: "pending", created_at: businessAt, payer_name: "Pagador sintético",
-    payer_document: "00000000000", provider: "asaas", payment_connection_id: randomUUID(), expires_at: new Date("2030-01-01T00:00:00Z"), settled_charge_ids: [],
+    payer_document: "00000000000", provider: "asaas", payment_connection_id: connectionId, expires_at: new Date("2030-01-01T00:00:00Z"), settled_charge_ids: [],
   } });
   const chargeId = randomUUID();
   const key = { tenant_id: org.tenantId, charge_id: chargeId, intent_id: intent.id, process_id: process.id };
@@ -35,7 +38,10 @@ export async function seedLedgerCharge(
       gross_amount: 100, gateway_fee_amount: 0, tax_invoice_amount: 5, tax_municipal_amount: 2, distributable_base_amount: 93, yard_active: true,
       rule_business_at: businessAt, ...(ruled ? { rule_id: ruled.rule.id, profile_id: ruled.profile.id } : {}),
     } });
-    const residual = { ...key, kind: "RESIDUAL", recipient_id: org.organizationId, amount: 7 };
+    const residual = {
+      ...key, kind: "RESIDUAL", recipient_id: org.organizationId, amount: 7,
+      payment_account_ref: org.organizationAccountRef,
+    };
     if (!ruled) {
       await tx.payoutAllocation.create({ data: residual });
       await tx.payoutHold.create({ data: { ...key, due_recipient_id: null, reason: "NO_RULE", amount: 93, remaining_amount: 93 } });

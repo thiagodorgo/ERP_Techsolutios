@@ -79,6 +79,8 @@ test("T-F4C-08-db evento Stripe sem cobrança é persistido uma vez após valida
           await tx.yard.deleteMany({ where });
           await tx.branch.deleteMany({ where });
           await tx.providerConnection.deleteMany({ where });
+          await tx.userRoleAssignment.deleteMany({ where });
+          await tx.role.deleteMany({ where });
           await tx.user.deleteMany({ where });
           await tx.tenant.deleteMany({ where: { id } });
         });
@@ -91,6 +93,10 @@ test("T-F4C-08-db evento Stripe sem cobrança é persistido uma vez após valida
   await withTenantRls(db, tenantId, async (tx) => {
     await tx.tenant.create({ data: { id: tenantId, name: "Organização sintética", slug: tenantId, status: "active" } });
     await tx.user.create({ data: { id: actorId, tenant_id: tenantId, name: "Gestor sintético", email: `${actorId}@example.invalid` } });
+    const role = await tx.role.create({ data: {
+      tenant_id: tenantId, key: "tenant_admin", name: "Administrador sintético", scope: "tenant",
+    } });
+    await tx.userRoleAssignment.create({ data: { tenant_id: tenantId, user_id: actorId, role_id: role.id } });
     await tx.providerConnection.create({ data: {
       id: connectionId, tenant_id: tenantId, provider: "stripe", environment: "sandbox",
       kind: "payment", status: "active", created_by: actorId, label: "Stripe teste",

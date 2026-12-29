@@ -10,6 +10,7 @@ import type { Prisma, PrismaClient } from "@prisma/client";
 
 import type { IntentWriteScope } from "../src/modules/impound-payments/impound-payment.repository.js";
 import type { ImpoundPaymentPorts } from "../src/modules/impound-payments/impound-payment.service.js";
+import { calculatePayoutPlan } from "../src/modules/payouts/payout-allocation.engine.js";
 import { createEphemeralRole, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
 import { seedPaymentProviderConnection } from "./helpers/referenced-payment-intent-seed.js";
 
@@ -93,6 +94,13 @@ if (!connectionString) {
           await tx.impoundPaymentLedgerPart.deleteMany({ where: { tenant_id: { in: ids } } });
           await tx.impoundPaymentLedger.deleteMany({ where: { tenant_id: { in: ids } } });
           await tx.billingProviderTariff.deleteMany({ where: { id: { in: h.tariffIds } } });
+          const where = { tenant_id: { in: ids } };
+          await tx.payoutAllocation.deleteMany({ where });
+          await tx.payoutHold.deleteMany({ where });
+          await tx.payoutCharge.deleteMany({ where });
+          await tx.payoutRecipient.deleteMany({ where });
+          await tx.payoutPlatformMarginRule.deleteMany({ where });
+          await tx.tenantPayoutSetting.deleteMany({ where });
         });
         for (const table of [
           "payment_service_prices",
@@ -295,12 +303,13 @@ if (!connectionString) {
       parts: await tx.impoundPaymentLedgerPart.count({ where: { tenant_id: tenantId } }),
       outbox: await tx.patioChargeOutbox.findMany({ where: { tenant_id: tenantId },
         orderBy: { id: "asc" }, select: { ledger_id: true, reference: true, status: true } }),
+      payouts: await tx.payoutCharge.findMany({ where: { tenant_id: tenantId }, select: { intent_id: true } }),
     }));
     const before = await snapshots();
     assert.equal(before.intents.length, 1);
     assert.equal(before.refs[0]?.watch, "open");
-    assert.deepEqual({ ledgers: before.ledgers, parts: before.parts, outbox: before.outbox },
-      { ledgers: [], parts: 0, outbox: [] });
+    assert.deepEqual({ ledgers: before.ledgers, parts: before.parts, outbox: before.outbox, payouts: before.payouts },
+      { ledgers: [], parts: 0, outbox: [], payouts: [] });
 
     const [{ default: express }, { createImpoundPaymentRouter }] = await Promise.all([
       import("express"),
@@ -314,7 +323,9 @@ if (!connectionString) {
       await once(server, "listening");
       const { port } = server.address() as AddressInfo;
       // A fila Prisma exige livro. A recusa deve anteceder qualquer efeito no Checkout.
-      const userId = randomUUID();
+      const { id: userId } = await h.admin.user.create({ data: {
+        tenant_id: tenantId, name: "Operador sintético", email: `${tenantId}@example.invalid`, status: "active",
+      } });
       const issue = () => fetch(
         `http://127.0.0.1:${port}/api/v1/impound-processes/${processId}/online-payment/reissue`,
         {
@@ -334,7 +345,7 @@ if (!connectionString) {
         const response = await issue();
         assert.equal(response.status, 422);
         const body = await response.json() as { error: { reason: string } };
-        assert.equal(body.error.reason, "channel_disabled");
+        assert.equal(body.error.reason, "ledger_inputs_unset");
         assert.equal(providerStatus, "pending");
         assert.equal(providerReads, 0);
         assert.equal(cancellations, 0);
@@ -355,13 +366,38 @@ if (!connectionString) {
         },
       });
       h.tariffIds.push(tariff.id);
+      const managerAccountRef = "manager:t04";
+      await h.rls.withTenantRls(h.admin, tenantId, async tx => {
+        await tx.tenantPayoutSetting.create({ data: {
+          tenant_id: tenantId, invoice_tax_rate: 20, municipal_tax_rate: 0, valid_from: effectiveFrom,
+        } });
+        const common = { tenant_id: tenantId, status: "ACTIVE", created_by: userId,
+          updated_by: userId, effective_from: effectiveFrom };
+        await tx.payoutRecipient.create({ data: {
+          ...common, kind: "ORGANIZATION", display_name: "Gestora sintética",
+          payment_account_ref: managerAccountRef, account_confirmed_at: effectiveFrom,
+        } });
+        await tx.payoutRecipient.create({ data: {
+          ...common, kind: "PLATFORM", display_name: "Plataforma sintética",
+        } });
+        await tx.payoutPlatformMarginRule.create({ data: {
+          ...common, version: 1, percentage: "2.5", contract_approved_at: effectiveFrom,
+          contract_approved_by: userId, reason: "Margem sintética T-04",
+        } });
+      });
+      const plan = calculatePayoutPlan({
+        serviceDueCents: 35_000n, gatewayFeeCents: 0n, invoiceRate: "20", municipalRate: "0",
+        platformMarginRate: "2.5", yardActive: true, profileShares: [], rule: null,
+      });
+      const managerAmountCents = Number(plan.invoiceTaxCents);
       service = makeService({
         resolve: async ({ serviceDueCents, at }) => ({
           ok: true,
+          payout: { yardActive: true, rule: null, plan },
           value: {
             yardId, serviceDueCents, platformMarginPercentage: "2.5",
-            yardAmountCents: 8_000, managerAmountCents: serviceDueCents - 8_000,
-            yardRecipientRef: "yard:t04", managerRecipientRef: "manager:t04", platformRecipientRef: "PLATFORM_MARGIN",
+            yardAmountCents: serviceDueCents - managerAmountCents, managerAmountCents,
+            yardRecipientRef: "yard:t04", managerRecipientRef: managerAccountRef, platformRecipientRef: "PLATFORM_MARGIN",
             tariff: {
               id: tariff.id, provider: "stripe", currency: "BRL", paymentMethod: "pix", cardRegion: "not_applicable",
               installmentCount: 0, fixedFeeCents: 100, percentageRateMicros: 0,
@@ -372,7 +408,7 @@ if (!connectionString) {
         }),
       });
 
-      // Falha no INSERT real da fila, depois de gravadas as três partes no mesmo tx.
+      // A primeira passagem valida sob savepoint. A segunda é o INSERT real após confirmar o cancelamento.
       const fault = `t04_outbox_${randomUUID().replace(/-/g, "")}`;
       const attempts = `${fault}_attempts`;
       // A sequência mantém a observação mesmo com o rollback da transação da rota.
@@ -383,8 +419,9 @@ if (!connectionString) {
            BEGIN
              IF (SELECT count(*) FROM impound_payment_ledger_parts
                  WHERE tenant_id = NEW.tenant_id AND ledger_id = NEW.ledger_id) = 3 THEN
-               PERFORM nextval('${attempts}'::regclass);
-               RAISE EXCEPTION 'T-04-OUTBOX-FAILURE';
+               IF nextval('${attempts}'::regclass) = 2 THEN
+                 RAISE EXCEPTION 'T-04-OUTBOX-FAILURE';
+               END IF;
              END IF;
              RETURN NEW;
            END $fn$`,
@@ -401,8 +438,8 @@ if (!connectionString) {
         const failureAttempts = await h.admin.$queryRawUnsafe<Array<{ last_value: bigint; is_called: boolean }>>(
           `SELECT last_value, is_called FROM ${attempts}`,
         );
-        assert.deepEqual(failureAttempts, [{ last_value: 1n, is_called: true }],
-          "o 500 deve vir da falha injetada na fila após a gravação do livro completo");
+        assert.deepEqual(failureAttempts, [{ last_value: 2n, is_called: true }],
+          "a validação passa e o 500 acontece no segundo INSERT da fila após a gravação do livro completo");
       } finally {
         await h.admin.$executeRawUnsafe(`DROP TRIGGER IF EXISTS ${fault} ON patio_charge_outbox`);
         await h.admin.$executeRawUnsafe(`DROP FUNCTION IF EXISTS ${fault}()`);
@@ -412,7 +449,7 @@ if (!connectionString) {
       assert.equal(cancellations, 1);
       assert.deepEqual(await snapshots(), {
         ...before,
-        intents: [{ ...before.intents[0], status: "cancel_requested", cancel_reason: "cancel", updated_at: now }],
+        intents: [{ ...before.intents[0], status: "cancel_requested", cancel_reason: "cancel", updated_at: now, updated_by: userId }],
       });
       const { runImpoundPaymentExpiry } = await import("../src/modules/impound-payments/impound-payment.expiry.js");
       const recoveredAt = new Date(+now + 5 * 60_000);
@@ -424,7 +461,7 @@ if (!connectionString) {
       assert.ok(recovered.refs[0]!.updated_at >= before.refs[0]!.updated_at);
       assert.deepEqual(recovered, {
         ...before,
-        intents: [{ ...before.intents[0], status: "cancelled", cancel_reason: "cancel", updated_at: recoveredAt }],
+        intents: [{ ...before.intents[0], status: "cancelled", cancel_reason: "cancel", updated_at: recoveredAt, updated_by: userId }],
         refs: [{ ...before.refs[0], watch: "none", next_check_at: null, watch_until: null,
           updated_at: recovered.refs[0]!.updated_at }],
       });
@@ -448,6 +485,7 @@ if (!connectionString) {
       const [ledger] = afterReplay.ledgers;
       assert.equal(ledger!.intent_id, replacement.intent.id);
       assert.equal(afterReplay.parts, 3);
+      assert.deepEqual(afterReplay.payouts, [{ intent_id: replacement.intent.id }]);
       assert.deepEqual(afterReplay.outbox, [{
         ledger_id: ledger!.id, reference: ledger!.external_reference, status: "PENDING",
       }]);

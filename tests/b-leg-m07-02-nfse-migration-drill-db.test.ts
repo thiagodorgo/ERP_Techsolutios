@@ -172,7 +172,7 @@ test("T-08: grant — a migração de concessão de telas NFS-e é transacional,
   assert.equal(bodyStatements(GRANT_MIGRATION).length, 2, "a concessão tem exatamente 2 sentenças");
 });
 
-// O deploy completo inclui o lifecycle da 04a. O re-up isolado da migração 02a
+// O deploy completo inclui o lifecycle da 04a e 20270110141502_provider_links_fiscal. O re-up isolado da migração 02a
 // continua comparado com FULL_CATALOG, sem projetar os objetos da migração posterior.
 const LIFECYCLE_CATALOG: Catalog = {
   ...FULL_CATALOG,
@@ -193,6 +193,9 @@ const LIFECYCLE_CATALOG: Catalog = {
     { name: "fiscal_documents_cancelling_reason_chk", definition: "CHECK (((status <> 'CANCELLING'::text) OR (NULLIF(btrim(cancel_reason), ''::text) IS NOT NULL)))" },
     { name: "fiscal_documents_issue_identity_chk", definition: "CHECK ((((issue_identity_version IS NULL) AND (issue_reissue IS NULL)) OR ((issue_identity_version IS NOT NULL) AND (issue_identity_version = 2) AND (issue_reissue IS NOT NULL))))" },
     { name: "fiscal_documents_cancelling_requested_at_chk", definition: "CHECK (((status <> 'CANCELLING'::text) OR (cancel_requested_at IS NOT NULL)))" },
+    { name: "fiscal_documents_provider_connection_fkey", definition: "FOREIGN KEY (tenant_id, provider_connection_id, provider_connection_kind) REFERENCES provider_connections(tenant_id, id, kind) ON DELETE RESTRICT" },
+    { name: "fiscal_documents_provider_connection_kind_check", definition: "CHECK ((provider_connection_kind = 'invoice'::text))" },
+    { name: "fiscal_documents_provider_stamp_check", definition: "CHECK (((num_nonnulls(provider_connection_id, provider, provider_source) = ANY (ARRAY[0, 3])) AND ((provider_source IS NULL) OR (provider_source = ANY (ARRAY['yard'::text, 'organization_default'::text])))))" },
     { name: "fiscal_documents_status_chk", definition: "CHECK ((status = ANY (ARRAY['DRAFT'::text, 'PROCESSING'::text, 'UNKNOWN'::text, 'CONFIRMED'::text, 'REJECTED'::text, 'CANCELLING'::text, 'CANCELLED'::text])))" },
   ].sort((a, b) => a.name.localeCompare(b.name)),
 };

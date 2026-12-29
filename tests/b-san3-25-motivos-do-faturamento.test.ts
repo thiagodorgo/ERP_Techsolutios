@@ -55,7 +55,6 @@ const INVOICE_PILHA: Record<string, { sem_resposta?: string; fonte?: string; def
   redactPurchaseQuoteSharePath: { sem_resposta: "só mascara originalUrl dos links públicos de cotação para diagnóstico e sempre chama next()" },
   helmet: { sem_resposta: "cabeçalhos de segurança; chama next()" },
   cors: { sem_resposta: "responde só ao preflight OPTIONS, sem corpo de erro" },
-  createSubscriptionBillingWebhookRouterForApp: { sem_resposta: "webhook em BILLING_WEBHOOK_MOUNT_PATH; fora desse caminho chama next() (app.ts:119-125)" },
   parseRequestJson: { sem_resposta: "erro de parse segue para rejectMalformedJson; os outros vão ao tratador padrão do Express, sem reason" },
   rejectMalformedJson: { fonte: "src/app.ts", definicao: "function rejectMalformedJson(" },
   logger: { sem_resposta: "pino-http; só registra" },
@@ -372,13 +371,12 @@ function extrairRetrato(root: string): Retrato {
       caminho = strLit(args[0]);
       comps = args.slice(1);
     } else if (args.length >= 2 && isPathConst(args[0])) {
-      const nome = args[0];
-      const webhookFonte = "src/modules/provider-connections/provider-webhook.routes.ts";
-      const webhookImportado = nome === "PROVIDER_WEBHOOK_MOUNT_PATH"
-        && /import\s*\{[^}]*\bPROVIDER_WEBHOOK_MOUNT_PATH\b[^}]*\}\s*from\s*"\.\/modules\/provider-connections\/provider-webhook\.routes\.js"/.test(app);
-      caminho = resolveConst(app, nome)
-        ?? (webhookImportado ? resolveConst(rd(webhookFonte), nome) : undefined)
-        ?? "?" + nome;
+      const id = args[0];
+      const imported = [...app.matchAll(/import\s*\{([^}]+)\}\s*from\s*"\.\/([^"]+)\.js"/g)]
+        .find((entry) => entry[1].split(",").some((name) => name.trim() === id));
+      caminho = resolveConst(app, id)
+        ?? (imported ? resolveConst(rd("src/" + imported[2] + ".ts"), id) : undefined)
+        ?? "?" + id;
       comps = args.slice(1);
     }
     const alcanca = caminho === undefined || caminho.startsWith("?") || reachesPrefix(caminho, INVOICE_PATH);
