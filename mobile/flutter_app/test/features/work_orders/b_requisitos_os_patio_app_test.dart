@@ -169,11 +169,11 @@ class PatioServer implements HttpClientAdapter {
         }
         continue;
       }
-    if (requireVehicle && payload['service_details'] == null) {
+      if (requireVehicle && payload['service_details'] == null) {
         conflicts.add(_conflict(id, 'work_order_vehicle_flag_required'));
         continue;
       }
-        final asked = payload['yard_id'] as String?;
+      final asked = payload['yard_id'] as String?;
       if (asked != null && !reach.contains(asked)) {
         conflicts.add(_conflict(id, 'yard_not_available'));
         continue;
