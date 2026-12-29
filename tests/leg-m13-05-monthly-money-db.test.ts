@@ -23,6 +23,7 @@ import type { MonthlyAuthorityFilters } from "../src/modules/reports/monthly-aut
 import type { ReportActor } from "../src/modules/reports/report.types.js";
 import { resolveActorAccessScope } from "../src/modules/core-saas/access-scope/user-access-scope.js";
 import { resolveCanonicalUserAccessScopes } from "../src/modules/core-saas/repositories/user-access-scope.repository.js";
+import { seedPaymentProviderConnection } from "./helpers/referenced-payment-intent-seed.js";
 
 const zone = "America/Sao_Paulo";
 const date = (iso: string) => new Date(iso);
@@ -56,6 +57,7 @@ async function seedOrganization(db: PrismaClient, label: string) {
     const connection = await tx.paymentConnection.create({ data: {
       tenant_id, provider: "stripe", scope: "organization", methods: ["pix"],
     } });
+    await seedPaymentProviderConnection(tx, tenantId, "stripe", connection.id);
     const branch = await tx.branch.create({ data: { tenant_id, code: "F1", name: "Filial sintética" } });
     const yardA = await tx.yard.create({ data: { tenant_id, branch_id: branch.id, name: "A", address: "Rua A" } });
     const yardB = await tx.yard.create({ data: { tenant_id, branch_id: branch.id, name: "B", address: "Rua B" } });

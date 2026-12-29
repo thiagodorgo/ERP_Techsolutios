@@ -16,7 +16,7 @@ import { assertFiscalRitoInTx } from "../src/modules/fiscal/fiscal-reversal.guar
 import { openPrismaKit } from "./helpers/ass-08c3-prisma-kit.js";
 import { closeServer, getBaseUrl } from "./helpers/auth-identity-fixture.js";
 import { ensurePermission } from "./helpers/db-permissions.js";
-import { ensureSharedGlobalRole } from "./helpers/shared-global-roles.js";
+import { dropDisposableGlobalRoles, ensureSharedGlobalRole, withPlatformAdminFixtureLock } from "./helpers/shared-global-roles.js";
 import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 
 const issuerDocument = "00000000000000";
@@ -328,12 +328,14 @@ test("04b PostgreSQL: cancelamento CT-e por HTTP com sessão e autorização per
       fixture: Awaited<ReturnType<typeof seedFixture>>,
       roleKey: string,
       delegatedPermissions: readonly string[],
+      registerPlatformFixture?: (userId: string, roleId: string, created: boolean) => void,
     ) {
       const { tenant_id, document } = fixture;
       const user = await owner.user.create({
         data: { tenant_id, name: "Operador HTTP", email: `${randomUUID()}@test.invalid`, status: "active" },
       });
       const role = await ensureSharedGlobalRole(owner, { key: roleKey, scope: roleKey === "platform_admin" ? "system" : "tenant" });
+      registerPlatformFixture?.(user.id, role.id, role.created);
       await owner.userRoleAssignment.create({ data: { tenant_id, user_id: user.id, role_id: role.id } });
       await owner.userAccessScope.create({
         data: { tenant_id, user_id: user.id, scope_type: "YARD", yard_id: document.yard_id, created_by: user.id, updated_by: user.id },
@@ -365,12 +367,30 @@ test("04b PostgreSQL: cancelamento CT-e por HTTP com sessão e autorização per
         ["manager", ["fiscal_documents:read", "fiscal_documents:refresh"]],
         ["tenant_admin", []],
         ["super_admin", []],
-        ["platform_admin", []],
       ] as const) {
         const denied = await post(await session(fixture, role, grants), documentId);
         assert.equal(denied.status, 403, JSON.stringify(denied.body));
         assert.equal(denied.body.error?.reason, "permission_required");
       }
+      await withPlatformAdminFixtureLock(owner, async () => {
+        let platformFixture: { userId: string; roleId: string; created: boolean } | undefined;
+        try {
+          const token = await session(fixture, "platform_admin", [], (userId, roleId, created) => {
+            platformFixture = { userId, roleId, created };
+          });
+          const denied = await post(token, documentId);
+          assert.equal(denied.status, 403, JSON.stringify(denied.body));
+          assert.equal(denied.body.error?.reason, "permission_required");
+        } finally {
+          if (platformFixture) {
+            const { userId, roleId, created } = platformFixture;
+            await owner.userRoleAssignment.deleteMany({ where: {
+              tenant_id: fixture.tenant_id, user_id: userId, role_id: roleId,
+            } });
+            if (created) await dropDisposableGlobalRoles(owner, [roleId]);
+          }
+        }
+      });
       assert.equal(calls, before);
       assert.equal(await intents([documentId]), 0);
       const allowed = await post(await session(fixture, "manager", ["fiscal_documents:cancel"]), documentId);

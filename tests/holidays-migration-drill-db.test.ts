@@ -11,7 +11,7 @@ import type { PrismaClient } from "@prisma/client";
 import { withTenantRls } from "../src/database/rls.js";
 import { createEphemeralRole } from "./helpers/auth-identity-fixture.js";
 import { reapplyOwnRows } from "./helpers/migration-own-rows.js";
-import { ensureSharedGlobalRole } from "./helpers/shared-global-roles.js";
+import { ensureSharedGlobalRole, withPlatformAdminFixtureLock } from "./helpers/shared-global-roles.js";
 
 // -----------------------------------------------------------------------------------------------
 // B-LEG-M12-02 (M12 §"Feriados") — drill das migrações aditivas do cadastro de feriados, contra o
@@ -243,9 +243,11 @@ if (!connectionString) {
     )) as Array<{ n: number }>;
     assert.equal(count[0]!.n, 1, "screen:registry.holidays existe no banco");
 
-    await provisionGlobalGrants(SCREEN_ROLES, screenGrantBodyStatements());
-    const roles = (await screenGrants()).slice().sort();
-    assert.deepEqual(roles, [...SCREEN_ROLES].slice().sort(), "distribuição de screen:registry.holidays");
+    await withPlatformAdminFixtureLock(db, async () => {
+      await provisionGlobalGrants(SCREEN_ROLES, screenGrantBodyStatements());
+      const roles = (await screenGrants()).slice().sort();
+      assert.deepEqual(roles, [...SCREEN_ROLES].slice().sort(), "distribuição de screen:registry.holidays");
+    });
   });
 
   test(`${SCREEN_MIGRATION}: reaplicar o corpo não duplica nenhuma linha (idempotente)`, async () => {
