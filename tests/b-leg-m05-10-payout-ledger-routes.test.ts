@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import type { AddressInfo } from "node:net";
 import test from "node:test";
+import type { PersistentAuthorizationResolver } from "../src/modules/core-saas/middleware/persistent-rbac-context.middleware.js";
+import type { Permission, Role } from "../src/modules/core-saas/permissions/catalog.js";
 import type { PayoutLedgerFilter, PayoutLedgerReach, PayoutLedgerReader } from "../src/modules/payouts/payout-ledger.types.js";
 
 process.env.LOG_LEVEL = "silent";
@@ -9,7 +11,7 @@ process.env.CORE_SAAS_PERSISTENCE = "memory";
 
 type Scope = { scopeType: "ORGANIZATION" } | { scopeType: "YARD"; resourceId: string };
 
-async function setup(scopes: Scope[]) {
+async function setup(scopes: Scope[], resolveAuthorization?: PersistentAuthorizationResolver) {
   const [{ default: express }, { createPayoutRouter }, { PayoutLedgerService }, { EmptyPayoutLedgerReader }, { getMemoryUserAccessScopeStoreForTests }] = await Promise.all([
     import("express"), import("../src/modules/payouts/payout.routes.js"), import("../src/modules/payouts/payout-ledger.service.js"),
     import("../src/modules/payouts/payout-ledger.types.js"), import("../src/modules/core-saas/services/user-access-scope.service.js"),
@@ -23,8 +25,14 @@ async function setup(scopes: Scope[]) {
     summary: async (reach) => { reads.push({ reach }); return empty.summary(); },
     find: async (reach) => { reads.push({ reach }); return empty.find(); },
   };
+  const [{ attachAuthenticatedActor }, { signAccessToken }] = await Promise.all([
+    import("../src/modules/auth/middleware/authenticated-actor.middleware.js"),
+    import("../src/modules/auth/services/jwt.service.js"),
+  ]);
   const app = express();
-  app.use("/api/v1", createPayoutRouter(undefined, async () => new PayoutLedgerService(reader)));
+  app.use("/api/v1", attachAuthenticatedActor(), createPayoutRouter(
+    undefined, async () => new PayoutLedgerService(reader), resolveAuthorization,
+  ));
   const server = app.listen(0, "127.0.0.1");
   await new Promise<void>((resolve) => server.once("listening", resolve));
   const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/v1/payouts`;
@@ -33,6 +41,13 @@ async function setup(scopes: Scope[]) {
     get: async (role: string, path = "") => {
       const response = await fetch(`${url}${path}`, { headers: { "x-tenant-id": tenantId, "x-user-id": userId, "x-role": role } });
       return { status: response.status, body: await response.json() as Record<string, any> };
+    },
+    getWithSession: async (role: Role, path: string) => {
+      const token = await signAccessToken({
+        user_id: userId, tenant_id: tenantId, email: "payout-reader@example.invalid", roles: [role],
+      });
+      const response = await fetch(`${url}${path}`, { headers: { Authorization: `Bearer ${token}` } });
+      return response.status;
     },
     close: () => new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve())),
   };
@@ -64,6 +79,33 @@ test("B-LEG-M05-10 (F1): papel sem a permissão e identidade de plataforma são 
     }
     assert.equal(h.reads.length, 0);
     for (const role of ["tenant_admin", "finance", "manager", "auditor"]) assert.equal((await h.get(role, "/summary")).status, 200, role);
+  } finally { await h.close(); }
+});
+
+test("B-LEG-M05-10 (G1): as três rotas exigem operação e tela na sessão moderna ou legada", async () => {
+  const read: Permission = "payouts:read";
+  const screen: Permission = "screen:finance.payouts";
+  let role: Role = "finance";
+  let permissions: Permission[] = [];
+  // O resolvedor simula o conjunto efetivo entregue pelo RBAC após a autenticação JWT.
+  const h = await setup([{ scopeType: "ORGANIZATION" }], async () => ({
+    source: "persistent_rbac",
+    roles: [role],
+    permissions,
+  }));
+  try {
+    const routes = [["", 200], ["/summary", 200], [`/${randomUUID()}`, 404]] as const;
+    for (role of ["finance", "legacy_finance"] as const) {
+      for (const [path, allowedStatus] of routes) {
+        permissions = [read];
+        assert.equal(await h.getWithSession(role, path), 403, `${role} ${path}: apenas operação`);
+        permissions = [screen];
+        assert.equal(await h.getWithSession(role, path), 403, `${role} ${path}: apenas tela`);
+        permissions = [read, screen];
+        assert.equal(await h.getWithSession(role, path), allowedStatus, `${role} ${path}: ambas`);
+      }
+    }
+    assert.equal(h.reads.length, 6);
   } finally { await h.close(); }
 });
 

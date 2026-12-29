@@ -1,5 +1,5 @@
 import { Router, type Request, type Response } from "express";
-import { createPersistentRbacContextMiddleware } from "../core-saas/middleware/persistent-rbac-context.middleware.js";
+import { createPersistentRbacContextMiddleware, type PersistentAuthorizationResolver } from "../core-saas/middleware/persistent-rbac-context.middleware.js";
 import { requirePermission } from "../core-saas/middleware/rbac.middleware.js";
 import { tenantContextMiddleware } from "../core-saas/middleware/tenant-context.middleware.js";
 import { handleAsyncRoute } from "../core-saas/routes/http.js";
@@ -11,7 +11,11 @@ import { PayoutError } from "./payout.types.js";
 
 export const PAYOUT_PERMISSIONS = { read: "payouts:read", manageRules: "payouts:manage_rules" } as const;
 
-export function createPayoutRouter(resolvePayout?: PayoutServiceResolver, resolveLedger?: PayoutLedgerResolver): Router {
+export function createPayoutRouter(
+  resolvePayout?: PayoutServiceResolver,
+  resolveLedger?: PayoutLedgerResolver,
+  resolveAuthorization?: PersistentAuthorizationResolver,
+): Router {
   const router = Router();
   const controller = new PayoutController(resolvePayout);
   const ledger = new PayoutLedgerController(resolveLedger);
@@ -37,7 +41,13 @@ export function createPayoutRouter(resolvePayout?: PayoutServiceResolver, resolv
   router.post("/payouts/yards/:yardId/rules", requirePermission(PAYOUT_PERMISSIONS.manageRules), handler((request) => controller.createRule(request), 201));
   router.post("/payouts/yards/:yardId/rules/:ruleId/activate", requirePermission(PAYOUT_PERMISSIONS.manageRules), handler((request) => controller.activateRule(request)));
   // Leitura dos repasses da organização; `yards` acima tem um segmento a mais e nunca cai em `:payoutId`.
-  const ledgerAccess = [tenantContextMiddleware, createPersistentRbacContextMiddleware(), rejectPlatformIdentities, requirePermission(PAYOUT_PERMISSIONS.read)];
+  const ledgerAccess = [
+    tenantContextMiddleware,
+    createPersistentRbacContextMiddleware(resolveAuthorization ? { resolveAuthorization } : {}),
+    rejectPlatformIdentities,
+    requirePermission(PAYOUT_PERMISSIONS.read),
+    requirePermission("screen:finance.payouts"),
+  ];
   router.get("/payouts", ...ledgerAccess, handler((request) => ledger.list(request)));
   router.get("/payouts/summary", ...ledgerAccess, handler((request) => ledger.summary(request)));
   router.get("/payouts/:payoutId", ...ledgerAccess, handler((request) => ledger.get(request)));
