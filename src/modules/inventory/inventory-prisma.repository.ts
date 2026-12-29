@@ -506,6 +506,7 @@ export class PrismaInventoryRepository implements InventoryRepository {
         itemId: input.itemId,
         type: "saida",
         quantidadeSinalizada: signed,
+        unitCost: input.sourceType === "fuel_log" ? lock.item.avgCost : undefined,
         workOrderId: input.workOrderId,
         vehicleId: input.vehicleId,
         reason: input.reason,

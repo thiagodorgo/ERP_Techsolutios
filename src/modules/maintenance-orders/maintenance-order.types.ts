@@ -28,6 +28,8 @@ export type MaintenanceOrder = {
   readonly id: string;
   readonly tenantId: string;
   readonly vehicleId: string;
+  readonly damageId?: string;
+  readonly accountingPosting?: { readonly incurredPeriod: string; readonly postedPeriod: string };
   readonly workshopStatus?: WorkshopStatus;
   readonly vehicleStoppedAt?: Date;
   readonly vehicleRestoredAt?: Date;
@@ -74,10 +76,14 @@ export type ListMaintenanceOrdersResult = {
 
 export type CreateMaintenanceOrderInput = Omit<
   MaintenanceOrder,
-  "id" | "isActive" | "createdAt" | "updatedAt"
+  "id" | "isActive" | "createdAt" | "updatedAt" | "accountingPosting"
 > & {
   readonly isActive?: boolean;
 };
+
+export function maintenanceDamageNotFound() {
+  return new MaintenanceOrderError(404, "MAINTENANCE_ORDER_NOT_FOUND", "damage_not_found", "Dano da viatura não encontrado.");
+}
 
 export type UpdateMaintenanceOrderInput = Partial<
   Pick<

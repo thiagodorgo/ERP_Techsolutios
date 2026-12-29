@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { deriveBusinessDate, deriveCompetencia } from "../../config/business-time.js";
 import { canSeeFinancialRow } from "../financial-entries/financial-yard-scope.js";
+import { accountInactiveError, currencyMismatchError } from "../financial-entries/financial-entry.repository.js";
 import { periodClosedError, titleNotFoundError } from "../financial-titles/financial-title.repository.js";
 import { FinancialTitleError, type FinancialTitle } from "../financial-titles/financial-title.types.js";
 import { reconcileFleetCostInUnit } from "../fleet-finance/fleet-cost-link.js";
@@ -11,6 +12,7 @@ import type { FleetCost } from "../fleet-finance/fleet-cost.types.js";
 import { parseBusinessDate } from "../../config/business-time.js";
 import { registerMemoryFuelOwnerReader } from "../fleet-finance/fleet-cost-owner.js";
 import type { FinancialUowContext } from "../financial-uow/financial-uow.js";
+import { assertFuelPaymentReach, fuelPaymentRequired, readFuelPayment, settleFuelPayment } from "./fuel-log-payment.js";
 
 import { env } from "../../config/env.js";
 import { canReadUserTarget, isSamePerson } from "../core-saas/access-scope/user-access-scope.js";
@@ -111,6 +113,8 @@ export type FuelLogUnit = {
   readonly fuelLogs: FuelLogRepository;
   readonly finance?: FinancialUowContext;
   readonly readVehicleBaseYard?: (vehicleId: string) => Promise<string | undefined>;
+  readonly requireOpenDrawer?: (yardId: string, accountId: string) => Promise<void>;
+  readonly validatePaymentAccount?: (accountId: string, currency: string) => Promise<void>;
   /** Apenas no dublê em memória: verifica chave antes de baixar. Prisma trava estoque primeiro. */
   readonly createBeforeStock?: boolean;
   readonly postExit: (input: FuelLogStockExitInput) => Promise<void>;
@@ -227,6 +231,12 @@ export class FuelLogService {
             return typeof value === "function" ? value.bind(target) : value;
           } });
           return work({ ...unit, fuelLogs, finance: ctx, createBeforeStock: true,
+            validatePaymentAccount: async (accountId, currency) => {
+              const { createMemoryFinancialAccountService } = await import("../financial-accounts/financial-account.service.js");
+              const account = await createMemoryFinancialAccountService().get(actor, accountId);
+              if (!account.isActive) throw accountInactiveError();
+              if (account.currency !== currency) throw currencyMismatchError();
+            },
             postExit: async (input) => { captureStock(input.sourceId); await unit.postExit(input); },
             reverseExit: async (sourceId) => { captureStock(sourceId); await unit.reverseExit(sourceId); },
           });
@@ -285,14 +295,21 @@ export class FuelLogService {
     if (paymentMode !== undefined && !["on_account", "paid_now", "fleet_card", "internal"].includes(paymentMode as string)) {
       throw new FuelLogError(400, "FUEL_LOG_INVALID", "invalid_payment_mode", "Forma de pagamento inválida.");
     }
-    const key = readClientActionKey(actor, body);
+    const payment = readFuelPayment(body);
+    if (payment && (paymentMode !== "paid_now" || !actor.permissions.includes("financial_entries:create"))) {
+      throw new FuelLogError(403, "FUEL_LOG_INVALID", "fuel_payment_forbidden", "A baixa à vista exige permissão de pagamento do Financeiro.");
+    }
+    const key = readClientActionKey(actor, body, payment);
+    if (payment && !key) {
+      throw new FuelLogError(400, "FUEL_LOG_INVALID", "client_action_id_required", "Informe a chave do pedido para registrar a baixa à vista.");
+    }
 
     // A repetição vem ANTES das demais validações: o pedido já gravado não volta a ser julgado pelo hodômetro de agora.
     const recorded = key ? await this.findRecorded(actor, key) : undefined;
     if (recorded) return { entry: recorded, replayed: true };
 
     try {
-      return { entry: await this.createNew(actor, body, key), replayed: false };
+      return { entry: await this.createNew(actor, body, key, undefined, payment), replayed: false };
     } catch (error) {
       // Corrida: o mesmo pedido gravou primeiro e o nosso foi desfeito inteiro (a releitura é fora da transação). Vale para
       // qualquer recusa: com o tanque no fim, o segundo envio esbarra no saldo que o primeiro acabou de usar.
@@ -313,7 +330,13 @@ export class FuelLogService {
     if (!recorded) return undefined;
     if (recorded.clientActionFingerprint !== key.clientActionFingerprint) throw clientActionConflictError();
 
-    return this.withEfficiency(actor, recorded);
+    const entry = await this.withEfficiency(actor, recorded);
+    if ((recorded.paymentMode !== "on_account" && recorded.paymentMode !== "paid_now") || !this.references.unit) return entry;
+    const accountingPosting = await this.references.unit.run(actor, async ({ finance }) => {
+      const title = await finance?.titles.findActiveBySource(actor.tenantId, "fuel_log", recorded.id, "payable");
+      return fuelAccountingPosting(recorded, title);
+    });
+    return { ...entry, accountingPosting };
   }
 
   private async createNew(
@@ -321,7 +344,11 @@ export class FuelLogService {
     body: RawRecord,
     key: ClientActionKey | undefined,
     internalPaymentMode?: "expense_report",
+    payment?: ReturnType<typeof readFuelPayment>,
   ): Promise<FuelLogWithEfficiency> {
+    if (payment && !this.references.unit) {
+      throw new FuelLogError(422, "FUEL_LOG_INVALID", "fuel_payment_unavailable", "A baixa exige uma unidade financeira.");
+    }
     const vehicleId = parseRequiredUuid(body.vehicle_id ?? body.vehicleId, "vehicleId");
     await this.assertVehicleReference(actor, vehicleId);
 
@@ -415,17 +442,22 @@ export class FuelLogService {
         ? { sourceId: fuelLogId, stockItemId, quantity: liters, vehicleId }
         : undefined;
 
-    const businessDay = deriveBusinessDate(new Date());
-    const fuelLog = await (this.references.unit
+    const now = new Date();
+    const businessDay = deriveBusinessDate(now);
+    const { fuelLog, accountingPosting } = await (this.references.unit
       ? this.references.unit.run(actor, async (unit) => {
           // A base corrente comprova o pátio do dia. Uma data retroativa precisa do histórico de base.
           const isCurrentDayPayable = unit.finance && input.isActive && input.stationType === "external" &&
             input.paymentMode !== "expense_report" && input.totalValue > 0 &&
             deriveBusinessDate(input.fueledAt) === businessDay;
-          const yardId = isCurrentDayPayable ? await unit.readVehicleBaseYard?.(vehicleId) : undefined;
-          if (yardId && unit.finance && !canSeeFinancialRow(await unit.finance.lockActorYardScope(actor.userId), yardId)) {
-            throw new FuelLogError(404, "FUEL_LOG_NOT_FOUND", "not_found", "Abastecimento não encontrado.");
+          const settleNow = unit.finance && input.isActive && input.paymentMode === "paid_now" &&
+            input.totalValue > 0 && actor.permissions.includes("financial_entries:create");
+          if (settleNow && !payment) throw fuelPaymentRequired();
+          if (payment && !settleNow) {
+            throw new FuelLogError(422, "FUEL_LOG_INVALID", "fuel_payment_unavailable", "A baixa exige abastecimento ativo e Financeiro habilitado.");
           }
+          const yardId = isCurrentDayPayable ? await unit.readVehicleBaseYard?.(vehicleId) : undefined;
+          if (unit.finance && (yardId || settleNow)) await assertFuelPaymentReach(unit.finance, actor, yardId);
           // A baixa PRIMEIRO: ela trava o item do estoque. Gravar o abastecimento antes deixaria dois lançamentos do mesmo
           // tanque, cada um com a trava leve da referência ao item, esperando um pelo outro (impasse).
           const precreated = unit.createBeforeStock ? await unit.fuelLogs.create(input) : undefined;
@@ -433,12 +465,31 @@ export class FuelLogService {
 
           const created = precreated ?? await unit.fuelLogs.create(input);
           const supplier = created.supplierId ? await unit.finance?.suppliers.findById(actor.tenantId, created.supplierId) : undefined;
-          if (unit.finance) await reconcileFleetCostInUnit(unit.finance, actor, toFuelCost(created, supplier?.name, { yardId }));
-          return created;
+          let accountingPosting: FuelLogWithEfficiency["accountingPosting"];
+          if (unit.finance) {
+            const outcome = await reconcileFleetCostInUnit(unit.finance, actor, {
+              ...toFuelCost(created, supplier?.name, { yardId }),
+              // P-4 (D-DONO-2212-RODADA-14 item 3): o gasto da frota lançado com o mês original fechado entra
+              // no mês corrente aberto. Vale igualmente para a prazo e pago na hora (com ou sem alçada): a
+              // gaveta aberta também guarda o gasto tardio, com a data real preservada e o aviso de lançamento.
+              postLateAt: created.paymentMode === "on_account" || created.paymentMode === "paid_now" ? now : undefined,
+            });
+            if (outcome.kind === "created") accountingPosting = fuelAccountingPosting(created, outcome.title);
+            if (payment) {
+              if (outcome.kind !== "created") {
+                throw new FuelLogError(422, "FUEL_LOG_INVALID", "fuel_payment_unavailable", "A baixa exige uma conta a pagar nova.");
+              }
+              await unit.validatePaymentAccount?.(payment.accountId, outcome.title.currency);
+              // A baixa segue a emissão do título: no lançamento tardio o título foi postado no mês corrente,
+              // e a baixa não pode cair no mês fechado da compra (o lançamento recusa período fechado).
+              await settleFuelPayment(unit.finance, actor, outcome.title, payment, outcome.title.issueDate, unit.requireOpenDrawer);
+            }
+          }
+          return { fuelLog: created, accountingPosting };
         })
-      : this.createWithCompensation(actor, input, exit));
+      : this.createWithCompensation(actor, input, exit).then((fuelLog) => ({ fuelLog, accountingPosting: undefined })));
 
-    return this.withEfficiency(actor, fuelLog);
+    return { ...await this.withEfficiency(actor, fuelLog), accountingPosting };
   }
 
   /** Sem unidade (modo em memória e o RDV, que não baixa estoque): baixa antes de gravar e estorna se a gravação falhar. */
@@ -663,14 +714,20 @@ export class FuelLogService {
         throw titleNotFoundError();
       };
       const lockedPeriods = new Set<string>();
+      let previousPosting: FinancialTitle | undefined;
       if (unit.finance && financialChange) {
         const activeTitle = await unit.finance.titles.findActiveBySource(actor.tenantId, "fuel_log", existing.id, "payable");
         const mode = input.paymentMode ?? existing.paymentMode;
         const couldCreate = (input.isActive ?? existing.isActive) && (input.stationType ?? existing.stationType) === "external" && mode !== "internal" && mode !== "expense_report" && mode !== "not_informed" && (input.totalValue ?? existing.totalValue) > 0;
         if (activeTitle || couldCreate) {
-          const { deriveCompetencia } = await import("../../config/business-time.js");
-          const { periodClosedError } = await import("../financial-titles/financial-title.repository.js");
-          for (const period of [...new Set([deriveCompetencia(existing.fueledAt), deriveCompetencia(input.fueledAt ?? existing.fueledAt), ...(activeTitle ? [activeTitle.competencia] : [])])].sort()) {
+          const originalPeriod = deriveCompetencia(existing.fueledAt);
+          if (activeTitle && activeTitle.competencia !== originalPeriod &&
+              (input.fueledAt === undefined || input.fueledAt.getTime() === existing.fueledAt.getTime())) {
+            previousPosting = activeTitle;
+          }
+          const periods = previousPosting ? [previousPosting.competencia]
+            : [originalPeriod, deriveCompetencia(input.fueledAt ?? existing.fueledAt), ...(activeTitle ? [activeTitle.competencia] : [])];
+          for (const period of [...new Set(periods)].sort()) {
             await unit.finance.assertPeriodOpenShared(period, periodClosedError);
             lockedPeriods.add(period);
           }
@@ -686,10 +743,11 @@ export class FuelLogService {
       if (unit.finance && financialChange) {
         const activeTitle = await unit.finance.titles.findActiveBySource(actor.tenantId, "fuel_log", existing.id, "payable");
         if (activeTitle) assertTitleAccess(activeTitle, locked);
+        if (previousPosting && (activeTitle?.id !== previousPosting.id || activeTitle.competencia !== previousPosting.competencia ||
+            locked.fueledAt.getTime() !== existing.fueledAt.getTime())) throw fuelLogChanged();
       }
-      if (unit.finance && lockedPeriods.size > 0) {
-        const { deriveCompetencia } = await import("../../config/business-time.js");
-        if (!lockedPeriods.has(deriveCompetencia(locked.fueledAt))) throw new FuelLogError(409, "FUEL_LOG_CONFLICT", "fuel_log_changed", "O abastecimento mudou; tente novamente.");
+      if (unit.finance && lockedPeriods.size > 0 && !previousPosting) {
+        if (!lockedPeriods.has(deriveCompetencia(locked.fueledAt))) throw fuelLogChanged();
       }
 
       // O combustível devolvido não volta a sair pelo mesmo abastecimento: reativar deixaria um lançamento ativo com o
@@ -713,6 +771,7 @@ export class FuelLogService {
         } : undefined;
         await reconcileFleetCostInUnit(unit.finance, actor, {
           ...cost, legacy: true, preserveExisting,
+          incurredAt: previousPosting?.issueDate ?? cost.incurredAt,
           recreateAfterReactivation: !locked.isActive && saved.isActive && !cost.legacy,
         }, (title) => assertTitleAccess(title, locked));
       }
@@ -984,6 +1043,16 @@ export class FuelLogService {
   }
 }
 
+function fuelLogChanged(): FuelLogError {
+  return new FuelLogError(409, "FUEL_LOG_CONFLICT", "fuel_log_changed", "O abastecimento mudou; tente novamente.");
+}
+
+function fuelAccountingPosting(log: FuelLog, title: FinancialTitle | undefined): FuelLogWithEfficiency["accountingPosting"] {
+  const incurredPeriod = deriveCompetencia(log.fueledAt);
+  if (title && title.competencia !== incurredPeriod) return { incurredPeriod, postedPeriod: title.competencia };
+  return undefined;
+}
+
 type ClientActionKey = { readonly clientActionId: string; readonly clientActionFingerprint: string };
 
 function clientActionConflictError(): FuelLogError {
@@ -991,7 +1060,7 @@ function clientActionConflictError(): FuelLogError {
 }
 
 /** A chave do pedido e a impressão digital dele, com os mesmos leitores e padrões da gravação. Sem chave → `undefined`. */
-function readClientActionKey(actor: FuelLogActorContext, body: RawRecord): ClientActionKey | undefined {
+function readClientActionKey(actor: FuelLogActorContext, body: RawRecord, payment: ReturnType<typeof readFuelPayment>): ClientActionKey | undefined {
   const clientActionId = parseOptionalUuid(body.client_action_id ?? body.clientActionId, "client_action_id");
   if (clientActionId === undefined) return undefined;
   const dueDate = body.payment_due_date ?? body.paymentDueDate;
@@ -1022,6 +1091,8 @@ function readClientActionKey(actor: FuelLogActorContext, body: RawRecord): Clien
       isActive: readOptionalBoolean(body.is_active ?? body.isActive) ?? true,
       paymentMode: paymentMode === defaultPaymentMode ? undefined : paymentMode as string | undefined,
       paymentDueDate: dueDate === defaultDueDate ? undefined : dueDate as string | undefined,
+      paymentAccountId: payment?.accountId,
+      settlementMethod: payment?.paymentMethod,
     }),
   };
 }

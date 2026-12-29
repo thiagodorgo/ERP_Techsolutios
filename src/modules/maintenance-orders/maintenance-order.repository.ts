@@ -8,7 +8,7 @@ import type {
   UpdateMaintenanceOrderInput,
   WorkshopStatus,
 } from "./maintenance-order.types.js";
-import { MaintenanceOrderError } from "./maintenance-order.types.js";
+import { maintenanceDamageNotFound, MaintenanceOrderError } from "./maintenance-order.types.js";
 
 export interface MaintenanceOrderRepository {
   create(input: CreateMaintenanceOrderInput): Promise<MaintenanceOrder>;
@@ -28,11 +28,16 @@ export interface MaintenanceOrderRepository {
 export class InMemoryMaintenanceOrderRepository implements MaintenanceOrderRepository {
   private readonly orders = new Map<string, MaintenanceOrder>();
 
+  constructor(private readonly hasActiveDamage?: (tenantId: string, damageId: string, vehicleId: string) => Promise<boolean>) {}
+
   restoreForCostUnit(order: MaintenanceOrder): void {
     this.orders.set(order.id, order);
   }
 
   async create(input: CreateMaintenanceOrderInput): Promise<MaintenanceOrder> {
+    if (input.damageId && !await this.hasActiveDamage?.(input.tenantId, input.damageId, input.vehicleId)) {
+      throw maintenanceDamageNotFound();
+    }
     const now = new Date();
     const order: MaintenanceOrder = {
       ...input,

@@ -3,6 +3,7 @@ import type { PrismaClient } from "@prisma/client";
 import { isUniqueViolationOf, PrismaInventoryRepository } from "../inventory/inventory-prisma.repository.js";
 import type { InventoryRepository } from "../inventory/inventory.repository.js";
 import { createFinancialUowContextForTx } from "../financial-uow/financial-uow-prisma.js";
+import { lockOpenCashSessionsTx } from "../financial-entries/financial-entry-prisma.repository.js";
 import { normalizeModuleKeys } from "../platform/platform-modules.service.js";
 import type { FinancialUowContext } from "../financial-uow/financial-uow.js";
 import { InventoryService } from "../inventory/inventory.service.js";
@@ -38,6 +39,9 @@ export class PrismaFuelLogUnitOfWork implements FuelLogUnitOfWork {
         });
         return work({
           ...unit,
+          requireOpenDrawer: async (yardId, accountId) => {
+            await lockOpenCashSessionsTx(tx, actor.tenantId, yardId, [accountId], true);
+          },
           readVehicleBaseYard: async (vehicleId) => {
             const [vehicle] = await tx.$queryRaw<Array<{ base_yard_id: string | null }>>`
               SELECT base_yard_id FROM vehicles

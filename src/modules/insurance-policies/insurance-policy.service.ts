@@ -1,6 +1,8 @@
 import { env } from "../../config/env.js";
 import { assertCreationRequirements } from "../creation-requirements/creation-requirements.js";
 import type { ICoreSaasService } from "../core-saas/services/core-saas-service.interface.js";
+import { isFleetPayableReviewPending, requireFleetPayableReview } from "../fleet-finance/fleet-payable-review.js";
+import type { FinancialUowContext } from "../financial-uow/financial-uow.js";
 import { createDefaultScheduledNotificationService } from "../notifications/scheduled-notification.service.js";
 import { createDefaultVehicleService } from "../vehicles/vehicle.service.js";
 import {
@@ -78,6 +80,10 @@ export type InsurancePolicyReferenceResolvers = {
     actor: InsuranceActorContext,
     input: InsuranceExpiryNotificationInput,
   ) => Promise<void>;
+  readonly payableReviewUnit?: <T>(
+    actor: InsuranceActorContext,
+    work: (policies: InsurancePolicyRepository, finance: FinancialUowContext) => Promise<T>,
+  ) => Promise<T>;
 };
 
 export class InsurancePolicyService {
@@ -85,6 +91,28 @@ export class InsurancePolicyService {
     private readonly repository: InsurancePolicyRepository,
     private readonly references: InsurancePolicyReferenceResolvers = {},
   ) {}
+
+  async listPayableReview(actor: InsuranceActorContext, query: RawRecord) {
+    const run = this.references.payableReviewUnit;
+    if (!run) throw new InsurancePolicyError(403, "INSURANCE_FORBIDDEN", "module_not_enabled", "Financeiro não habilitado.");
+    return run(actor, async (policies, finance) => {
+      const page = await policies.list({
+        tenantId: actor.tenantId, storedStatus: "vigente", isActive: true,
+        limit: parseLimit(query.limit), offset: parseOffset(query.offset),
+      });
+      const needsInstallmentSchedule = [];
+      for (const policy of page.items) {
+        const amountCents = Math.round(policy.valor * 100);
+        if (amountCents <= 0 || !await isFleetPayableReviewPending(finance, actor.tenantId, "insurance_policy", policy.id)) continue;
+        needsInstallmentSchedule.push({
+          id: policy.id, sourceType: "insurance_policy", partyName: policy.seguradora, amountCents,
+          coverageStartsAt: policy.vigenciaInicio.toISOString(), coverageEndsAt: policy.vigenciaFim.toISOString(),
+        });
+      }
+      const nextOffset = page.offset + page.items.length;
+      return { items: [], needsInstallmentSchedule, nextOffset: nextOffset < page.total ? nextOffset : null };
+    });
+  }
 
   async list(actor: InsuranceActorContext, query: RawRecord) {
     const now = new Date();
@@ -301,8 +329,22 @@ export class InsurancePolicyService {
 const memoryRepository = new InMemoryInsurancePolicyRepository();
 let defaultServicePromise: Promise<InsurancePolicyService> | undefined;
 
-export function createMemoryInsurancePolicyService(_coreService: ICoreSaasService): InsurancePolicyService {
-  return new InsurancePolicyService(memoryRepository, createDefaultReferenceResolvers());
+export function createMemoryInsurancePolicyService(coreService: ICoreSaasService): InsurancePolicyService {
+  return new InsurancePolicyService(memoryRepository, {
+    ...createDefaultReferenceResolvers(),
+    payableReviewUnit: async (actor, work) => {
+      const { normalizeModuleKeys } = await import("../platform/platform-modules.service.js");
+      const tenant = await coreService.getTenantForActor(actor.tenantId, actor.tenantId);
+      if (!normalizeModuleKeys(tenant.modules).includes("finance")) {
+        throw new InsurancePolicyError(403, "INSURANCE_FORBIDDEN", "module_not_enabled", "Financeiro não habilitado.");
+      }
+      const { createDefaultFinancialUnitOfWork } = await import("../financial-uow/index.js");
+      const unit = await createDefaultFinancialUnitOfWork();
+      return unit.run(actor.tenantId, async (finance) => work(
+        memoryRepository, requireFleetPayableReview(finance, await finance.lockActorYardScope(actor.userId)),
+      ));
+    },
+  });
 }
 
 export function getMemoryInsurancePolicyRepositoryForTests(): InMemoryInsurancePolicyRepository {
@@ -343,10 +385,19 @@ export async function createDefaultInsurancePolicyRepository(): Promise<Insuranc
 }
 
 async function createPrismaInsurancePolicyService(): Promise<InsurancePolicyService> {
-  const { createPrismaInsurancePolicyRepository } = await import("./insurance-policy-prisma.repository.js");
+  const { createPrismaInsurancePolicyRepository, PrismaInsurancePolicyRepository } = await import("./insurance-policy-prisma.repository.js");
+  const { readFleetCostFinanceInTx } = await import("../fleet-finance/fleet-cost-unit.js");
+  const { withTenantRls } = await import("../../database/rls.js");
+  const { prisma } = await import("../../database/prisma.js");
   const repository = await createPrismaInsurancePolicyRepository();
 
-  return new InsurancePolicyService(repository, createDefaultReferenceResolvers());
+  return new InsurancePolicyService(repository, {
+    ...createDefaultReferenceResolvers(),
+    payableReviewUnit: (actor, work) => withTenantRls(prisma, actor.tenantId, async (tx) => {
+      const { finance, scope } = await readFleetCostFinanceInTx(tx, prisma, actor);
+      return work(new PrismaInsurancePolicyRepository(tx), requireFleetPayableReview(finance, scope));
+    }),
+  });
 }
 
 /**

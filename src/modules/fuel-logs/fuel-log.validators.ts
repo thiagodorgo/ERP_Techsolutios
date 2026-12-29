@@ -271,6 +271,8 @@ export type FuelLogFingerprintInput = {
   readonly isActive: boolean;
   readonly paymentMode?: string;
   readonly paymentDueDate?: string;
+  readonly paymentAccountId?: string;
+  readonly settlementMethod?: string;
 };
 
 /**
@@ -298,6 +300,7 @@ export function buildFuelLogFingerprint(input: FuelLogFingerprintInput): string 
     isActive: input.isActive,
     ...(input.paymentMode === undefined ? {} : { paymentMode: input.paymentMode }),
     ...(input.paymentDueDate === undefined ? {} : { paymentDueDate: input.paymentDueDate }),
+    ...(input.paymentAccountId === undefined ? {} : { paymentAccountId: input.paymentAccountId, settlementMethod: input.settlementMethod }),
   });
 
   return createHash("sha256").update(canonical).digest("hex");

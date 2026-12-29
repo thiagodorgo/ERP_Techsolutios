@@ -64,6 +64,15 @@ export function createFuelLogRouter(resolveService: FuelLogServiceResolver = cre
     }),
   );
 
+  router.get(
+    "/fuel-logs/fleet-consumption",
+    requirePermission(FUEL_LOG_PERMISSIONS.read),
+    requirePermission(FUEL_SCREEN_PERMISSION),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await controller.fleetConsumption(request));
+    }),
+  );
+
   router.post(
     "/fuel-logs/payable-review",
     requirePermission(FUEL_LOG_PERMISSIONS.read),

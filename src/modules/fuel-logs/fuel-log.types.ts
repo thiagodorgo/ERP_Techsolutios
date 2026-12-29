@@ -85,6 +85,7 @@ export type FuelLogEfficiency = {
 
 export type FuelLogWithEfficiency = FuelLogEfficiency & {
   readonly fuelLog: FuelLog;
+  readonly accountingPosting?: { readonly incurredPeriod: string; readonly postedPeriod: string };
   /**
    * Ω4C PR-05 — nome do fornecedor como LABEL derivado (§2.8): resolvido do módulo suppliers do
    * tenant no read; nunca persistido no fuel_log e nunca expõe dado sensível do fornecedor.

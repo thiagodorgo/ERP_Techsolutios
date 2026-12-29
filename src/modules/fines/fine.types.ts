@@ -37,6 +37,7 @@ export type Fine = {
   readonly responsibleOperatorProfileId?: string;
   readonly numeroAuto: string;
   readonly dataInfracao: Date;
+  readonly accountingPosting?: { readonly incurredPeriod: string; readonly postedPeriod: string };
   readonly orgao: string;
   readonly descricao?: string;
   readonly valor: number;
@@ -71,7 +72,7 @@ export type ListFinesResult = {
   readonly offset: number;
 };
 
-export type CreateFineInput = Omit<Fine, "id" | "isActive" | "createdAt" | "updatedAt"> & {
+export type CreateFineInput = Omit<Fine, "id" | "isActive" | "createdAt" | "updatedAt" | "accountingPosting"> & {
   readonly id?: string;
   readonly isActive?: boolean;
 };

@@ -849,6 +849,11 @@ export function getMemoryDamageRepositoryForTests(): InMemoryDamageRepository {
   return memoryRepository;
 }
 
+export async function hasActiveMemoryDamageForVehicle(tenantId: string, damageId: string, vehicleId: string): Promise<boolean> {
+  const damage = await memoryRepository.findById(tenantId, damageId);
+  return damage?.isActive === true && damage.vehicleId === vehicleId;
+}
+
 export async function createDefaultDamageService(coreService: ICoreSaasService): Promise<DamageService> {
   if (env.CORE_SAAS_PERSISTENCE !== "prisma") {
     return createMemoryDamageService(coreService);

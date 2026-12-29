@@ -12,7 +12,7 @@ import type {
   WorkshopStatus,
 } from "./maintenance-order.types.js";
 import type { MaintenanceOrderRepository } from "./maintenance-order.repository.js";
-import { MaintenanceOrderError } from "./maintenance-order.types.js";
+import { maintenanceDamageNotFound, MaintenanceOrderError } from "./maintenance-order.types.js";
 
 type PrismaExecutor = PrismaClient | Prisma.TransactionClient;
 
@@ -20,10 +20,20 @@ export class PrismaMaintenanceOrderRepository implements MaintenanceOrderReposit
   constructor(private readonly client: PrismaExecutor) {}
 
   async create(input: CreateMaintenanceOrderInput): Promise<MaintenanceOrder> {
+    if (input.damageId) {
+      const [damage] = await this.client.$queryRaw<Array<{ id: string }>>`
+        SELECT id FROM damages
+        WHERE tenant_id = ${input.tenantId}::uuid AND id = ${input.damageId}::uuid
+          AND vehicle_id = ${input.vehicleId}::uuid AND is_active
+        FOR SHARE
+      `;
+      if (!damage) throw maintenanceDamageNotFound();
+    }
     const order = await this.client.maintenanceOrder.create({
       data: {
         tenant_id: input.tenantId,
         vehicle_id: input.vehicleId,
+        damage_id: input.damageId ?? null,
         type: input.type,
         status: input.status,
         scheduled_for: input.scheduledFor ?? null,
@@ -255,6 +265,7 @@ function mapMaintenanceOrderRecord(record: {
   readonly id: string;
   readonly tenant_id: string;
   readonly vehicle_id: string;
+  readonly damage_id: string | null;
   readonly type: string;
   readonly status: string;
   readonly scheduled_for: Date | null;
@@ -279,6 +290,7 @@ function mapMaintenanceOrderRecord(record: {
     id: record.id,
     tenantId: record.tenant_id,
     vehicleId: record.vehicle_id,
+    damageId: record.damage_id ?? undefined,
     workshopStatus: (record.workshop_status ?? "scheduled") as WorkshopStatus,
     vehicleStoppedAt: record.vehicle_stopped_at ?? undefined,
     vehicleRestoredAt: record.vehicle_restored_at ?? undefined,

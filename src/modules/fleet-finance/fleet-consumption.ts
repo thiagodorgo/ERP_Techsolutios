@@ -78,3 +78,26 @@ export function classifyFleetConsumption(sources: readonly FleetConsumptionSourc
     }
   });
 }
+
+type Totals = { costCents: number; recoveredCents: number; netCents: number };
+type Group = Totals & Pick<FleetConsumptionLine, "month" | "vehicleId" | "yardId">;
+
+export function summarizeFleetConsumption(sources: readonly FleetConsumptionSource[]) {
+  const groups = new Map<string, Group>();
+  const totals = { costCents: 0, recoveredCents: 0, netCents: 0 };
+  for (const line of classifyFleetConsumption(sources)) {
+    const { month, vehicleId, yardId } = line;
+    const key = JSON.stringify([month, vehicleId, yardId]);
+    let group = groups.get(key);
+    if (!group) {
+      group = { month, vehicleId, yardId, costCents: 0, recoveredCents: 0, netCents: 0 };
+      groups.set(key, group);
+    }
+    const field = line.category === "cost" ? "costCents" : "recoveredCents";
+    group[field] += line.amountCents;
+    totals[field] += line.amountCents;
+    group.netCents = group.costCents - group.recoveredCents;
+  }
+  totals.netCents = totals.costCents - totals.recoveredCents;
+  return { ...totals, groups: [...groups.values()] };
+}
