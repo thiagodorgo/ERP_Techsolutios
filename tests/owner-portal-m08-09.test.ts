@@ -6,7 +6,7 @@ import { InMemoryOwnerPortalPartyRepository } from "../src/modules/owner-portal/
 import { createOwnerPortalRouter } from "../src/modules/owner-portal/owner-portal.routes.js";
 
 import { OwnerPortalController } from "../src/modules/owner-portal/owner-portal.controller.js";
-import { OwnerPortalService } from "../src/modules/owner-portal/owner-portal.service.js";
+import { OwnerPortalService, type OwnerPortalDeps } from "../src/modules/owner-portal/owner-portal.service.js";
 import { PhotoConcurrencyGuard } from "../src/modules/owner-portal/photo-concurrency-guard.js";
 import { PhotoLruCache } from "../src/modules/owner-portal/owner-portal.photo-cache.js";
 import { InMemoryPortalReleaseRequestRepository } from "../src/modules/owner-portal/index.js";
@@ -26,6 +26,7 @@ import { createMemoryImpoundService } from "../src/modules/impound/impound.servi
 import { createMemoryChargeService } from "../src/modules/charging/charge.service.js";
 import { createMemoryYardService } from "../src/modules/yard/yard.service.js";
 import { createMemoryJurisdictionService } from "../src/modules/jurisdiction/jurisdiction.service.js";
+import { CepService } from "../src/modules/registry/geo/cep.service.js";
 import { withVehicleType } from "./helpers/tipo-de-veiculo.js";
 
 const plate = "DOC1A23";
@@ -35,7 +36,12 @@ const ownerName = "Pessoa Exemplo";
 const sessionSecret = "test-owner-document-session-secret";
 const negative = { status: 200, body: { data: { found: false, process: null, session: null } } };
 
-async function harness(options: { minLatencyMs?: number; plateCapacity?: number; readCapacity?: number } = {}) {
+async function harness(options: {
+  minLatencyMs?: number;
+  plateCapacity?: number;
+  readCapacity?: number;
+  lookupCep?: OwnerPortalDeps["lookupCep"];
+} = {}) {
   const tenantId = randomUUID();
   const actor = { tenantId, userId: randomUUID(), roles: ["manager"], permissions: ["impound:read", "impound:create"] };
   const impound = createMemoryImpoundService();
@@ -48,6 +54,7 @@ async function harness(options: { minLatencyMs?: number; plateCapacity?: number;
     impound,
     parties,
     ownerRoles,
+    lookupCep: options.lookupCep,
     payerRepository: new InMemoryOwnerPortalPartyRepository(
       async (scope, id) => Boolean(await impound.findByIdForPortal(scope, id)),
       { parties, roles: ownerRoles, appendAudit: (audit) => accessLog.append(audit) },
@@ -270,7 +277,7 @@ async function withPayerRoute(service: OwnerPortalService, run: (post: (
   body: object,
   session?: string,
   action?: "payer" | "release-request",
-) => Promise<Response>) => Promise<void>) {
+) => Promise<Response>, getCep: (cep: string, session?: string) => Promise<Response>) => Promise<void>) {
   const app = express();
   app.use(express.json());
   app.use("/portal/v1/owner", createOwnerPortalRouter(async () => service));
@@ -285,11 +292,47 @@ async function withPayerRoute(service: OwnerPortalService, run: (post: (
       method: "POST",
       headers: { "content-type": "application/json", ...(session ? { authorization: `Bearer ${session}` } : {}) },
       body: JSON.stringify(body),
+    }), (cep, session) => fetch(`http://127.0.0.1:${address.port}/portal/v1/owner/payer/cep/${cep}`, {
+      headers: session ? { authorization: `Bearer ${session}` } : {},
     }));
   } finally {
     await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
   }
 }
+
+test("CEP do pagador exige sessao, minimiza endereco e compartilha a cota do cadastro", async () => {
+  const calls: string[] = [];
+  const cepService = new CepService({
+    lookup: async (cep) => {
+      calls.push(cep);
+      if (cep === "00000000") return { status: "not_found" };
+      if (cep === "99999999") return { status: "unavailable" };
+      return {
+        status: "found",
+        address: { cep, logradouro: "Rua Exemplo", complemento: "", bairro: "Centro", cidade: "Exemplo", uf: "SP", ibge: "0000000" },
+      };
+    },
+  });
+  const ctx = await harness({ readCapacity: 4, lookupCep: (cep) => cepService.lookupByCep(cep) });
+  const session = await payerSession(ctx.process.id);
+  await withPayerRoute(ctx.service, async (post, getCep) => {
+    assert.equal((await getCep("01001-000")).status, 401);
+    assert.equal((await getCep("01001-000", "invalid-token")).status, 401);
+    assert.deepEqual(calls, []);
+
+    const result = await getCep("01001-000", session);
+    assert.equal(result.status, 200);
+    assert.deepEqual(await result.json(), {
+      data: { cep: "01001000", logradouro: "Rua Exemplo", complemento: "", bairro: "Centro", cidade: "Exemplo", uf: "SP" },
+    });
+    assert.equal((await getCep("1234", session)).status, 400);
+    assert.equal((await getCep("00000000", session)).status, 404);
+    assert.equal((await getCep("99999999", session)).status, 503);
+    assert.equal((await post(payerForm, session)).status, 429);
+    assert.equal((await getCep("01001-000", session)).status, 429);
+    assert.deepEqual(calls, ["01001000", "00000000", "99999999"]);
+  });
+});
 
 test("T-07 · POST payer recusa campos de domínio e corpo inválido", async () => {
   const { service } = await harness();
