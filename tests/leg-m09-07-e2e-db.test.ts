@@ -18,7 +18,7 @@ import { ensurePermission } from "./helpers/db-permissions.js";
 import { diaryApi, diaryApprover, diaryTestOrg } from "./helpers/diaria-perfil-db.js";
 import { recipientForStart } from "./helpers/release-recipient-start.js";
 import { JPEG_BYTES, PDF_BYTES } from "./helpers/upload-fixtures.js";
-import { desmontarSessaoReal, montarSessaoReal } from "./helpers/users-seg-desativado-sessao.js";
+import { desmontarSessaoReal, montarSessaoReal, novoUsuario } from "./helpers/users-seg-desativado-sessao.js";
 import { LEGACY_ARCHIVE_PAYLOAD_SCHEMAS } from "../src/modules/legacy-archive/legacy-archive.types.js";
 import { LegacyImportBatchRunner, type RunLegacyImportInput } from "../src/modules/legacy-import/import-batch.runner.js";
 import { compileLegacyM09ColumnPlan } from "../src/modules/legacy-import/importers/m09.js";
@@ -412,13 +412,25 @@ test("B-LEG-M09-07c · chamado importado chega à custódia e à liberação; re
     const before = { money: await moneyRows(), decisions: await decisionRows(), releases: await releaseRows(), events: await eventRows() };
     const originBefore = await admin.impoundProcess.findFirstOrThrow({ where: { tenant_id: org.tenantId, id: processId },
       select: { status: true, entered_at: true, frozen_at: true, yard_id: true, vehicle_plate: true } });
-    for (const key of ["release:revert", "impound:transition"]) {
-      const permission = await ensurePermission(admin, key);
-      await admin.rolePermission.upsert({ where: { role_id_permission_id: { role_id: org.roleId, permission_id: permission.id } },
-        create: { role_id: org.roleId, permission_id: permission.id }, update: {} });
-    }
+    const revoker = await novoUsuario(h, org.tenantId, "m09-revogacao", "manager");
+    const managerRole = await admin.role.findFirstOrThrow({ where: { tenant_id: org.tenantId, key: "manager" } });
+    const transition = await ensurePermission(admin, "impound:transition");
+    await admin.rolePermission.upsert({
+      where: { role_id_permission_id: { role_id: managerRole.id, permission_id: transition.id } },
+      create: { role_id: managerRole.id, permission_id: transition.id }, update: {},
+    });
+    await admin.userAccessScope.create({ data: {
+      tenant_id: org.tenantId, user_id: revoker.userId, scope_type: "ORGANIZATION",
+      created_by: org.userId, updated_by: org.userId,
+    } });
+    const revert = await ensurePermission(admin, "release:revert");
+    await admin.userPermissionGrant.create({ data: {
+      tenant_id: org.tenantId, user_id: revoker.userId, permission_id: revert.id, effect: "allow",
+      expires_at: new Date(Date.now() + 3_600_000), reason: "Ensaio de revogação",
+      created_by: org.userId, updated_by: org.userId,
+    } });
     const revertBody = { reason: "Reanálise do ato", reference: "OF-APROV", client_action_id: randomUUID() };
-    const revertOperator = await diaryApi(h, org);
+    const revertOperator = await diaryApi(h, { ...revoker, tenantId: org.tenantId });
     const reverted = accepted(await revertOperator("POST", `${proc}/release/revert`, revertBody), 200) as { status: string; returnProcessId?: string };
     assert.equal(reverted.status, "COMPLETED");
     assert.equal(typeof reverted.returnProcessId, "string", "a revogação depois da saída faz nascer o processo de retorno");
