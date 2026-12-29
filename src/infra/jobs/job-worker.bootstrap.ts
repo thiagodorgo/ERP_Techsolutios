@@ -5,6 +5,7 @@ import {
   publishWorkerHealthSource,
   type HeartbeatRedis,
 } from "./job.heartbeat.js";
+import type { FiscalDocumentService } from "../../modules/fiscal/fiscal-document.service.js";
 import type { NationalNfseDispatchPorts } from "../../modules/fiscal/national-nfse-dispatch.job.js";
 import type { NationalNfseRefreshPorts } from "../../modules/fiscal/national-nfse-refresh.job.js";
 import type { NationalNfseCancelPorts } from "../../modules/fiscal/national-nfse-cancel.job.js";
@@ -54,6 +55,11 @@ export type JobWorkerBootstrapOptions = {
   readonly jobsWorkerEnabled?: boolean;
   readonly coreSaasPersistence?: string;
   readonly nationalNfseEnabled?: boolean;
+  /** Capacidade montada pelo canal homologado. A ausência mantém os ciclos nacionais fechados. */
+  readonly nationalNfseRuntime?: Pick<NationalNfseDispatchPorts, "channelEnabled" | "listActiveOrganizations"> & {
+    readonly fiscalDocuments: Pick<FiscalDocumentService,
+      "refreshNextDue" | "dispatchNextPending" | "resolveStalledDispatch" | "resolveStalledCancel">;
+  };
   /** A mesma capacidade nacional confirma disponibilidade e executa consultas; ausente no boot padrão. */
   readonly nationalNfseRefresh?: Omit<NationalNfseRefreshPorts, "scheduleNextCycle">;
   /** Seleção e lease restritos a documentos nacionais. Ausente na composição padrão. */
@@ -230,9 +236,25 @@ export async function startJobWorkerIfEnabled(
 
   const modules = options.modules ?? (await loadJobWorkerModules());
   const nationalNfseEnabled = options.nationalNfseEnabled ?? env.NFSE_NATIONAL_ENABLED;
-  const refresh = options.nationalNfseRefresh;
-  const dispatch = options.nationalNfseDispatch;
-  const cancel = options.nationalNfseCancel;
+  const runtime = nationalNfseEnabled ? options.nationalNfseRuntime : undefined;
+  const nationalSelection = { providerCode: "NATIONAL" } as const;
+  const channel = runtime && {
+    channelEnabled: () => runtime.channelEnabled(),
+    listActiveOrganizations: () => runtime.listActiveOrganizations(),
+  };
+  const refresh = options.nationalNfseRefresh ?? (runtime && channel && {
+    ...channel,
+    refreshNextDue: (tenantId: string) => runtime.fiscalDocuments.refreshNextDue(tenantId, nationalSelection),
+  });
+  const dispatch = options.nationalNfseDispatch ?? (runtime && channel && {
+    ...channel,
+    dispatchNextPendingNationalNfse: (tenantId: string) => runtime.fiscalDocuments.dispatchNextPending(tenantId, nationalSelection),
+    resolveStalledNationalNfseDispatch: (tenantId: string) => runtime.fiscalDocuments.resolveStalledDispatch(tenantId, nationalSelection),
+  });
+  const cancel = options.nationalNfseCancel ?? (runtime && channel && {
+    ...channel,
+    reconcileNextNationalCancel: (tenantId: string) => runtime.fiscalDocuments.resolveStalledCancel(tenantId, nationalSelection),
+  });
   const readyRefresh = nationalNfseEnabled && refresh && (await refresh.channelEnabled()) ? refresh : undefined;
   const readyDispatch = nationalNfseEnabled && dispatch && (await dispatch.channelEnabled()) ? dispatch : undefined;
   const readyCancel = nationalNfseEnabled && cancel && (await cancel.channelEnabled()) ? cancel : undefined;

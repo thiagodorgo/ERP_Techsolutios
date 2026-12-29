@@ -94,6 +94,52 @@ function setup() {
   };
 }
 
+test("T-NAC-05 · runtime nacional aplica o recorte nos quatro caminhos e fecha sem canal", async () => {
+  const { options, starts, redis } = setup();
+  const calls: string[] = [];
+  let available = false;
+  const jobOptions = {
+    ...options,
+    nationalNfseRefresh: undefined,
+    nationalNfseRuntime: {
+      channelEnabled: () => available,
+      listActiveOrganizations: async () => ["org-fake"],
+      fiscalDocuments: {
+        refreshNextDue: operation("consulta"),
+        dispatchNextPending: operation("despacho"),
+        resolveStalledDispatch: operation("recuperação"),
+        resolveStalledCancel: operation("cancelamento"),
+      },
+    },
+  };
+
+  function operation(label: string) {
+    return async (tenantId: string, selection?: { providerCode?: "NATIONAL" }) => {
+      assert.equal(tenantId, "org-fake");
+      assert.deepEqual(selection, { providerCode: "NATIONAL" });
+      calls.push(label);
+      return { outcome: "idle" as const };
+    };
+  }
+
+  await startJobWorkerIfEnabled(jobOptions);
+  assert.deepEqual(redis.jobs, []);
+  available = true;
+  await startJobWorkerIfEnabled({ ...jobOptions, nationalNfseEnabled: false });
+  assert.deepEqual(redis.jobs, []);
+  await startJobWorkerIfEnabled(jobOptions);
+  const ticks = [...redis.jobs];
+  assert.deepEqual(ticks.map(({ name }) => name).sort(), [
+    "fiscal.nfse-cancel", "fiscal.nfse-dispatch", "fiscal.nfse-refresh",
+  ]);
+  for (const tick of ticks) {
+    const handler = starts.at(-1)?.registry?.get(tick.name);
+    assert.ok(handler);
+    await handler(tick.payload, tick);
+  }
+  assert.deepEqual(calls.sort(), ["cancelamento", "consulta", "despacho", "recuperação"]);
+});
+
 test.afterEach(resetWorkerHealthSourceForTests);
 
 for (const { name, overrides, started } of [
