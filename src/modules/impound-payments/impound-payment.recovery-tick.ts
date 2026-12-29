@@ -121,7 +121,7 @@ async function recoverClaim(deps: PatioRecoveryTickDeps, claim: RecoveryClaim, d
     };
     const nextCandidate = () => nextEvent(scan?.events ?? [], eligible);
     for (let event = nextCandidate(); event; event = nextCandidate()) {
-      if (retryAt && outOfTime()) break;
+      // No 429, a prova urgente já listada pode vencer durante a espera. A posse ainda limita o resgate.
       if (+deps.now() >= +claim.leaseUntil) return false;
       working = event;
       let next: RecoveryScan;

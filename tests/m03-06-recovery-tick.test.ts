@@ -984,6 +984,45 @@ for (const [retentionMinutes, retryMinutes] of [[10, 5], [20, 25]] as const) {
   });
 }
 
+for (const [elapsedMs, applies] of [[95_000, true], [RECOVERY_LEASE_MS, false]] as const) {
+  test(`G9 · 429 após ${elapsedMs} ms respeita a posse ao resgatar a captura`, async () => {
+    const a = { ...candidate("org-a", "a"), watchUntil: start, createdAt: new Date(+start - RECOVERY_WINDOW_MS) };
+    const f = fixture([a]);
+    const capture = event(a, "evt_capture", -RECOVERY_WINDOW_MS + 120_000);
+    const ingested: string[] = [];
+    const settled: string[] = [];
+    const deps: PatioRecoveryTickDeps = {
+      ...f.deps,
+      async listEvents({ cursor }) {
+        if (!cursor) return { events: [capture], nextCursor: "evt_page" };
+        f.setTime(new Date(+start + elapsedMs));
+        throw new ProviderRateLimitedError(5 * minute);
+      },
+      async ingest({ externalEventId }) {
+        assert.ok(+f.deps.now() < Date.parse(capture.occurredAt) + RECOVERY_WINDOW_MS);
+        ingested.push(externalEventId);
+        return { kind: "created", externalEventId };
+      },
+      async reconcile({ externalEventId }) {
+        assert.deepEqual(ingested, [externalEventId]);
+        settled.push(externalEventId);
+        return "settled";
+      },
+    };
+
+    assert.deepEqual((await runPatioRecoveryTick(deps, [a.tenantId])).failures, []);
+    assert.deepEqual(ingested, applies ? [capture.eventId] : []);
+    assert.deepEqual(settled, applies ? [capture.eventId] : []);
+    assert.equal(f.rows[0]!.scan?.cursor, "evt_page");
+    if (applies) {
+      assert.equal(f.finishes.at(-1)?.[1].kind, "retry");
+      assert.equal(+f.rows[0]!.due!, +start + elapsedMs + 15 * minute);
+    } else {
+      assert.deepEqual(f.finishes, []);
+    }
+  });
+}
+
 test("G6 · erro permanente ao aplicar o parcial não encerra a leitura", async () => {
   const a = { ...candidate("org-a", "a"), watchUntil: start };
   const f = fixture([a]);
