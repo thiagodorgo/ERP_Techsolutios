@@ -1,3 +1,7 @@
+import type { Prisma } from "@prisma/client";
+
+import { appendPayoutOutboxEventTx } from "./payout-outbox-prisma.repository.js";
+import { PrismaPayoutRefundRepository } from "./payout-refund-prisma.repository.js";
 import { PayoutError } from "./payout.types.js";
 
 /** Splits a refund before payout dispatch using the hold and residual balances read under lock. */
@@ -25,4 +29,80 @@ export function splitRefundBeforePayoutRelease({
     holdRemainingCents: holdRemainingCents - holdRefundCents,
     residualRemainingCents: residualRemainingCents - residualRefundCents,
   };
+}
+
+/**
+ * Rateio do estorno antes da liberação (plano §2 "Rateio"): o centavo final fica na RESIDUAL.
+ * Reusa o vetor monetário exato de T-17 (H=92,00/G=7,00/R=50,00 → 46,46/3,54).
+ */
+export function splitPayoutRefundProportional(holdCents: bigint, gestoraCents: bigint, refundCents: bigint) {
+  const { holdRefundCents, residualRefundCents } = splitRefundBeforePayoutRelease({
+    holdRemainingCents: holdCents,
+    residualRemainingCents: gestoraCents,
+    refundCents,
+  });
+  return { refundHold: holdRefundCents, refundGestora: residualRefundCents };
+}
+
+export type PayoutRefundPartInput =
+  | { kind: "allocation"; allocationId: string; cents: bigint }
+  | { kind: "hold"; holdId: string; cents: bigint };
+
+export type PayoutRefundResult =
+  | { status: "CREATED"; refundId: string; outboxEventId: string; totalCents: bigint }
+  | { status: "REPLAY"; refundId: string; totalCents: bigint };
+
+/** Centavos inteiros, positivos, e soma das partes igual ao total (G3) — nunca float. */
+export function sumPayoutRefundParts(parts: readonly PayoutRefundPartInput[]): bigint {
+  if (parts.length === 0) throw new PayoutError(422, "invalid_refund", "Estorno sem partes.");
+  let total = 0n;
+  for (const part of parts) {
+    if (part.cents <= 0n) throw new PayoutError(422, "invalid_refund", "Valor de estorno não é centavos inteiros positivos.");
+    total += part.cents;
+  }
+  return total;
+}
+
+/**
+ * Estorno por parte, tudo-ou-nada (G3/G4): cabeça idempotente (tenant + cobrança + referência
+ * externa) e TODAS as partes na mesma transação; o trigger deferido de completude exige
+ * soma exata no COMMIT e o teto impede estornar mais que o liquidado/retido. A linha de
+ * outbox `refund` nasce PENDING na MESMA transação. Reenvio com a mesma chave não repete.
+ */
+export async function createPayoutRefundTx(
+  tx: Prisma.TransactionClient,
+  input: {
+    readonly tenantId: string;
+    readonly chargeId: string;
+    readonly intentId: string;
+    readonly processId: string;
+    readonly refundRef: string;
+    readonly reason: string;
+    readonly target: string;
+    readonly idempotencyKey: string;
+    readonly occurredAt: Date;
+    readonly parts: readonly PayoutRefundPartInput[];
+  },
+): Promise<PayoutRefundResult> {
+  const repo = new PrismaPayoutRefundRepository(tx);
+  const totalCents = sumPayoutRefundParts(input.parts);
+  const existing = await repo.findHead(input.tenantId, input.chargeId, input.refundRef);
+  if (existing) return { status: "REPLAY", refundId: existing.id, totalCents: existing.amountCents };
+  const head = await repo.createHead({
+    tenantId: input.tenantId, chargeId: input.chargeId, intentId: input.intentId, processId: input.processId,
+    refundRef: input.refundRef, amountCents: totalCents, reason: input.reason,
+  });
+  for (const part of input.parts) {
+    if (part.kind === "allocation") {
+      await repo.createPart({ tenantId: input.tenantId, refundId: head.id, allocationId: part.allocationId, amountCents: part.cents });
+    } else {
+      await repo.createHoldPart({ tenantId: input.tenantId, refundId: head.id, holdId: part.holdId, amountCents: part.cents });
+    }
+  }
+  const outboxEventId = await appendPayoutOutboxEventTx(tx, {
+    tenantId: input.tenantId, aggregateType: "refund", aggregateId: head.id, eventType: "refund",
+    target: input.target, idempotencyKey: input.idempotencyKey, occurredAt: input.occurredAt,
+    payload: { refundId: head.id, chargeId: input.chargeId, refundRef: input.refundRef, totalCents: totalCents.toString(), reason: input.reason },
+  });
+  return { status: "CREATED", refundId: head.id, outboxEventId, totalCents };
 }
