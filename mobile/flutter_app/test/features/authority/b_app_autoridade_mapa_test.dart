@@ -1,0 +1,421 @@
+// B-APP-AUTORIDADE-MAPA — o Início com o mapa pequeno e o local do pedido
+// preenchido pela posição (D-DONO-2912, opção B). Sem rede e sem visão nativa.
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:dio/dio.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import 'package:erp_techsolutions_mobile/core/network/connectivity_repository.dart';
+import 'package:erp_techsolutions_mobile/features/authority/data/authority_position_source.dart';
+import 'package:erp_techsolutions_mobile/features/authority/data/authority_repository.dart';
+import 'package:erp_techsolutions_mobile/features/authority/domain/authority_position.dart';
+import 'package:erp_techsolutions_mobile/features/authority/state/authority_position_controller.dart';
+import 'package:erp_techsolutions_mobile/features/authority/ui/authority_home_screen.dart';
+import 'package:erp_techsolutions_mobile/features/authority/ui/authority_map_style.dart';
+import 'package:erp_techsolutions_mobile/features/authority/ui/authority_request_removal_screen.dart';
+import 'package:erp_techsolutions_mobile/shared/theme/erp_mobile_theme.dart';
+import 'package:erp_techsolutions_mobile/shared/ui/ps_componentes.dart';
+
+import 'b_app_autoridade_b2_telas_support.dart' show sessao;
+import 'b_app_autoridade_mapa_support.dart';
+
+Future<void> _abre(WidgetTester t, Mundo mundo, Widget tela) async {
+  t.view.physicalSize = const Size(390, 1400);
+  t.view.devicePixelRatio = 1;
+  addTearDown(t.view.reset);
+  await t.pumpWidget(mundo.app(tela));
+  await t.pumpAndSettle();
+}
+
+Widget _inicio() => AuthorityHomeScreen(session: sessao('a'));
+
+const _local = Key('authority-location');
+
+String _escrito(WidgetTester t) =>
+    t.widget<TextField>(find.byKey(_local)).controller!.text;
+
+Future<void> _digita(WidgetTester t, String texto) =>
+    t.enterText(find.byKey(_local), texto);
+
+ProviderContainer _container(WidgetTester t, Type tela) =>
+    ProviderScope.containerOf(t.element(find.byType(tela)));
+
+Future<void> _le(WidgetTester t, Type tela) async {
+  await _container(t, tela).read(authorityPositionProvider.notifier).refresh();
+  await t.pumpAndSettle();
+}
+
+Future<void> _envia(WidgetTester t) async {
+  final botao = find.widgetWithText(PsPrimaryButton, 'Pedir remoção');
+  await t.ensureVisible(botao);
+  await t.tap(botao);
+  await t.pumpAndSettle();
+}
+
+void main() {
+  group('Início', () {
+    testWidgets('cartão com mapa, "Você está aqui", endereço e pedir aqui', (
+      t,
+    ) async {
+      final mundo = Mundo();
+      await _abre(t, mundo, _inicio());
+
+      expect(find.text('Você está aqui'), findsOneWidget);
+      expect(find.text(endereco), findsOneWidget);
+      expect(find.text('Pedir remoção aqui'), findsOneWidget);
+      expect(find.byTooltip('Centralizar na minha posição'), findsOneWidget);
+      expect(find.text(kAuthorityMapAttribution), findsOneWidget);
+      expect(mundo.mapa.ultimo!.showPosition, isTrue);
+      expect(mundo.mapa.ultimo!.center.accuracy, 18);
+      expect(mundo.mapa.ultimo!.theme, AuthorityMapTheme.light);
+      expect(mundo.servidor.consultas, [
+        (token: 'jwe-a', lat: aqui.latitude, lon: aqui.longitude),
+      ]);
+      // A barra segue igual e não há ícone nem tela de mapa.
+      expect(
+        t
+            .widgetList<NavigationDestination>(
+              find.byType(NavigationDestination),
+            )
+            .map((d) => d.label),
+        ['Início', 'Pedir remoção', 'Perfil'],
+      );
+      expect(find.byIcon(Icons.map), findsNothing);
+      expect(find.byIcon(Icons.map_outlined), findsNothing);
+    });
+
+    testWidgets('tema escuro e alto contraste usam o mapa escuro', (t) async {
+      for (final (tema, esperado) in [
+        (ErpMobileTheme.dark(), AuthorityMapTheme.dark),
+        (ErpMobileTheme.highContrast(), AuthorityMapTheme.highContrast),
+      ]) {
+        final mundo = Mundo(tema: tema);
+        await _abre(t, mundo, _inicio());
+        expect(mundo.mapa.ultimo!.theme, esperado);
+        await t.pumpWidget(const SizedBox());
+      }
+    });
+
+    testWidgets('recentrar lê de novo e sobe o pedido de centralizar', (
+      t,
+    ) async {
+      final mundo = Mundo();
+      await _abre(t, mundo, _inicio());
+      final antes = mundo.mapa.ultimo!.recenter;
+
+      await t.tap(find.byTooltip('Centralizar na minha posição'));
+      await t.pumpAndSettle();
+
+      expect(mundo.mapa.ultimo!.recenter, antes + 1);
+      expect(mundo.gps.leituras, [false, true]);
+      // Mesmo lugar: o endereço não é consultado de novo.
+      expect(mundo.servidor.consultas, hasLength(1));
+    });
+
+    testWidgets('andou mais que o trecho: endereço novo', (t) async {
+      final mundo = Mundo();
+      await _abre(t, mundo, _inicio());
+      mundo.gps.leitura = const AuthorityPositionReading.at(
+        AuthorityFix(latitude: -23.552, longitude: -46.6333, accuracy: 10),
+      );
+      mundo.servidor.resposta = 'Rua do Cais, 10, Santos';
+
+      await _le(t, AuthorityHomeScreen);
+
+      expect(find.text('Rua do Cais, 10, Santos'), findsOneWidget);
+      expect(find.text(endereco), findsNothing);
+      expect(mundo.servidor.consultas, hasLength(2));
+    });
+
+    testWidgets('sem endereço: "Posição do celular encontrada"', (t) async {
+      final mundo = Mundo();
+      mundo.servidor.resposta = null;
+      await _abre(t, mundo, _inicio());
+
+      expect(find.text('Posição do celular encontrada'), findsOneWidget);
+      expect(find.text('Pedir remoção aqui'), findsOneWidget);
+    });
+
+    testWidgets('sem internet: ponto do GPS, sem consulta, sem "aqui"', (
+      t,
+    ) async {
+      final mundo = Mundo(offline: true);
+      await _abre(t, mundo, _inicio());
+
+      expect(find.text('Sem internet'), findsOneWidget);
+      expect(find.text('Sem conexão'), findsOneWidget);
+      expect(mundo.mapa.ultimo!.showPosition, isTrue);
+      expect(mundo.servidor.consultas, isEmpty);
+      expect(find.text('Pedir remoção aqui'), findsNothing);
+      expect(
+        find.widgetWithText(PsPrimaryButton, 'Pedir remoção'),
+        findsOneWidget,
+      );
+
+      // Voltou a internet: o endereço aparece sozinho.
+      (_container(t, AuthorityHomeScreen).read(networkStatusProvider.notifier)
+              as Rede)
+          .mudar(NetworkStatus.online);
+      await t.pumpAndSettle();
+      expect(find.text(endereco), findsOneWidget);
+    });
+
+    testWidgets('localização desligada: botão abre o ajuste do aparelho', (
+      t,
+    ) async {
+      final gps = Gps(
+        const AuthorityPositionReading.no(AuthorityPositionProblem.serviceOff),
+      );
+      final mundo = Mundo(gps: gps);
+      await _abre(t, mundo, _inicio());
+
+      expect(find.text('Localização desligada'), findsOneWidget);
+      expect(mundo.mapa.ultimo, isNull);
+      expect(mundo.servidor.consultas, isEmpty);
+      expect(
+        find.widgetWithText(PsPrimaryButton, 'Pedir remoção'),
+        findsOneWidget,
+      );
+      await t.tap(find.text('Ligar a localização'));
+      await t.pumpAndSettle();
+      expect(gps.ajustes, [false]);
+    });
+
+    testWidgets('permissão negada pede de novo; bloqueada abre o app', (
+      t,
+    ) async {
+      final gps = Gps(
+        const AuthorityPositionReading.no(AuthorityPositionProblem.denied),
+      );
+      await _abre(t, Mundo(gps: gps), _inicio());
+      expect(find.text('Localização não permitida'), findsOneWidget);
+      await t.tap(find.text('Ligar a localização'));
+      await t.pumpAndSettle();
+      expect(gps.leituras, [false, true]);
+      expect(gps.ajustes, isEmpty);
+
+      gps.leitura = const AuthorityPositionReading.no(
+        AuthorityPositionProblem.deniedForever,
+      );
+      await _le(t, AuthorityHomeScreen);
+      await t.tap(find.text('Ligar a localização'));
+      await t.pumpAndSettle();
+      expect(gps.ajustes, [true]);
+    });
+
+    testWidgets('mapa que não carrega: diz isso e o pedido segue', (t) async {
+      final mundo = Mundo();
+      await _abre(t, mundo, _inicio());
+
+      mundo.mapa.ultimo!.onFailed();
+      await t.pumpAndSettle();
+
+      expect(
+        find.text('O mapa não carregou. O pedido funciona normalmente.'),
+        findsOneWidget,
+      );
+      expect(find.text(endereco), findsOneWidget);
+      expect(find.text('Pedir remoção aqui'), findsOneWidget);
+    });
+
+    testWidgets('aviso de localização pendente: nada é lido nem enviado', (
+      t,
+    ) async {
+      final mundo = Mundo(aviso: true);
+      await _abre(t, mundo, _inicio());
+
+      expect(find.text('Aviso de localização'), findsOneWidget);
+      expect(mundo.gps.leituras, isEmpty);
+      expect(mundo.servidor.consultas, isEmpty);
+      expect(mundo.mapa.ultimo, isNull);
+      expect(
+        find.widgetWithText(PsPrimaryButton, 'Pedir remoção'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('na web não há mapa nem leitura de posição', (t) async {
+      final mundo = Mundo(fila: false);
+      await _abre(t, mundo, _inicio());
+
+      expect(find.text('Você está aqui'), findsNothing);
+      expect(mundo.mapa.ultimo, isNull);
+      expect(mundo.gps.leituras, isEmpty);
+      expect(
+        find.text('Placa, local e motivo. O envio precisa de internet.'),
+        findsOneWidget,
+      );
+    });
+  });
+
+  group('Pedir remoção', () {
+    testWidgets('o local vem preenchido e vai no pedido', (t) async {
+      final mundo = Mundo();
+      await _abre(t, mundo, const AuthorityRequestRemovalScreen());
+
+      expect(_escrito(t), endereco);
+      expect(
+        find.text('Preenchido pela posição do celular. Toque para corrigir.'),
+        findsOneWidget,
+      );
+      await _envia(t);
+      expect(mundo.servidor.recibos.single['location'], endereco);
+    });
+
+    testWidgets('sem endereço, vai a posição em texto legível', (t) async {
+      final mundo = Mundo();
+      mundo.servidor.resposta = null;
+      await _abre(t, mundo, const AuthorityRequestRemovalScreen());
+
+      expect(
+        _escrito(t),
+        'Posição do celular: -23.550500, -46.633300 (margem de 18 m)',
+      );
+    });
+
+    testWidgets('o que a pessoa escreveu nunca é trocado', (t) async {
+      final mundo = Mundo();
+      await _abre(t, mundo, const AuthorityRequestRemovalScreen());
+      await _digita(t, 'Portão 3 do terminal');
+      mundo.gps.leitura = const AuthorityPositionReading.at(
+        AuthorityFix(latitude: -23.56, longitude: -46.64, accuracy: 5),
+      );
+      mundo.servidor.resposta = 'Outra rua, 1';
+
+      await _le(t, AuthorityRequestRemovalScreen);
+
+      expect(_escrito(t), 'Portão 3 do terminal');
+      expect(find.textContaining('Preenchido pela posição'), findsNothing);
+    });
+
+    testWidgets('campo apagado fica vazio e não impede o envio', (t) async {
+      final mundo = Mundo();
+      await _abre(t, mundo, const AuthorityRequestRemovalScreen());
+      await _digita(t, '');
+      await t.pumpAndSettle();
+      await _le(t, AuthorityRequestRemovalScreen);
+
+      expect(_escrito(t), isEmpty);
+      await _envia(t);
+      expect(mundo.servidor.recibos.single.containsKey('location'), isFalse);
+    });
+
+    testWidgets('sem posição o campo fica vazio e o pedido sai', (t) async {
+      final mundo = Mundo(
+        gps: Gps(
+          const AuthorityPositionReading.no(AuthorityPositionProblem.denied),
+        ),
+      );
+      await _abre(t, mundo, const AuthorityRequestRemovalScreen());
+
+      expect(_escrito(t), isEmpty);
+      await _envia(t);
+      expect(mundo.servidor.recibos, hasLength(1));
+    });
+
+    testWidgets('"Pedir outra" preenche de novo pela posição', (t) async {
+      final mundo = Mundo();
+      await _abre(t, mundo, const AuthorityRequestRemovalScreen());
+      await _digita(t, 'Portão 3');
+      await _envia(t);
+
+      final outra = find.textContaining('Pedir outra');
+      await t.ensureVisible(outra);
+      await t.tap(outra);
+      await t.pumpAndSettle();
+
+      expect(_escrito(t), endereco);
+    });
+  });
+
+  group('endereço no servidor', () {
+    AuthorityRepository repo(
+      ResponseBody Function(RequestOptions) responde,
+      List<RequestOptions> vistos,
+    ) {
+      final dio = Dio()
+        ..httpClientAdapter = _Adaptador((o) {
+          vistos.add(o);
+          return responde(o);
+        });
+      return AuthorityRepository(erpDio: Dio(), portalDio: dio);
+    }
+
+    ResponseBody json(Object corpo, [int status = 200]) =>
+        ResponseBody.fromString(
+          jsonEncode(corpo),
+          status,
+          headers: {
+            Headers.contentTypeHeader: ['application/json'],
+          },
+        );
+
+    test('posta a posição na rota da autoridade, com a sessão', () async {
+      final vistos = <RequestOptions>[];
+      final r = repo(
+        (_) => json({
+          'data': {'address': ' Rua A, 1 '},
+        }),
+        vistos,
+      );
+
+      expect(await r.addressFor('jwe', -1.5, 2.5), 'Rua A, 1');
+      expect(vistos.single.method, 'POST');
+      expect(
+        vistos.single.path,
+        '/portal/v1/authority-mobile/location/address',
+      );
+      expect(vistos.single.data, {'latitude': -1.5, 'longitude': 2.5});
+      expect(vistos.single.headers.values, contains('jwe'));
+    });
+
+    test('sem endereço, erro ou corpo estranho: null, sem estourar', () async {
+      for (final resposta in [
+        json({
+          'data': {'address': null, 'reason': 'disabled'},
+        }),
+        json({'data': <String, Object>{}}),
+        json([1]),
+        json({'error': 'x'}, 500),
+      ]) {
+        expect(await repo((_) => resposta, []).addressFor('j', 0, 0), isNull);
+      }
+    });
+  });
+
+  test('o estilo do mapa usa a fonte aberta da web, sem chave', () {
+    for (final tema in AuthorityMapTheme.values) {
+      final estilo =
+          jsonDecode(authorityMapStyle(tema)) as Map<String, Object?>;
+      expect((estilo['sources'] as Map)['openmaptiles'], {
+        'type': 'vector',
+        'url': 'https://tiles.openfreemap.org/planet',
+      });
+      expect(authorityMapStyle(tema), isNot(contains('key=')));
+      expect(
+        (estilo['layers'] as List).first,
+        containsPair('id', 'background'),
+      );
+      expect(estilo['layers'], hasLength(13));
+    }
+  });
+}
+
+class _Adaptador implements HttpClientAdapter {
+  _Adaptador(this.responde);
+
+  final ResponseBody Function(RequestOptions) responde;
+
+  @override
+  Future<ResponseBody> fetch(
+    RequestOptions options,
+    Stream<Uint8List>? requestStream,
+    Future<void>? cancelFuture,
+  ) async => responde(options);
+
+  @override
+  void close({bool force = false}) {}
+}

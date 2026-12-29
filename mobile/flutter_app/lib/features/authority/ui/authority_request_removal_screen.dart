@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
@@ -13,6 +14,7 @@ import '../../../shared/ui/ps_componentes.dart';
 import '../../../shared/ui/ps_fotos.dart';
 import '../domain/authority_removal.dart';
 import '../state/authority_auth_notifier.dart';
+import '../state/authority_position_controller.dart';
 import '../state/authority_removals_controller.dart';
 import 'authority_layout.dart';
 import 'authority_requests_list.dart';
@@ -37,6 +39,9 @@ class _AuthorityRequestRemovalScreenState
   final _location = TextEditingController();
   final _reason = TextEditingController();
 
+  /// A pessoa mexeu no local: daí em diante a posição não escreve mais nele.
+  bool _locationTyped = false;
+
   /// As fotos escolhidas, ainda só na tela (opcionais).
   List<AuthorityRemovalPhotoInput> _photos = const [];
   bool _picking = false;
@@ -56,6 +61,24 @@ class _AuthorityRequestRemovalScreenState
     location: _location.text,
     reason: _reason.text,
   );
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _fillLocation();
+      unawaited(ref.read(authorityPositionProvider.notifier).refresh());
+    });
+  }
+
+  /// O local vem da posição enquanto a pessoa não escrever nele.
+  void _fillLocation() {
+    if (_locationTyped || _done != null) return;
+    final suggestion = ref.read(authorityPositionProvider).suggestion;
+    if (suggestion == null || suggestion == _location.text) return;
+    setState(() => _location.text = suggestion);
+  }
 
   @override
   void dispose() {
@@ -92,6 +115,7 @@ class _AuthorityRequestRemovalScreenState
       _photoProblem = null;
       _plate.clear();
       _location.clear();
+      _locationTyped = false;
       _reason.clear();
     });
   }
@@ -197,6 +221,7 @@ class _AuthorityRequestRemovalScreenState
         }
       },
     );
+    ref.listen(authorityPositionProvider, (_, _) => _fillLocation());
     final session = ref.watch(
       authorityAuthStateProvider.select((v) => v.asData?.value.session),
     );
@@ -277,7 +302,16 @@ class _AuthorityRequestRemovalScreenState
           label: 'Local do veículo',
           hint: 'Endereço ou ponto de referência',
           maxLength: 500,
+          onTyped: () => _locationTyped = true,
         ),
+        if (_locationHint(offline) case final hint?)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: Text(
+              hint,
+              style: TextStyle(fontSize: PsMedidas.letra13, color: c.textoMudo),
+            ),
+          ),
         _field(
           key: const Key('authority-reason'),
           controller: _reason,
@@ -316,6 +350,23 @@ class _AuthorityRequestRemovalScreenState
     );
   }
 
+  /// De onde veio o que está no local (só enquanto for o da posição).
+  String? _locationHint(bool offline) {
+    final position = ref.watch(authorityPositionProvider);
+    if (_locationTyped ||
+        position.suggestion == null ||
+        _location.text != position.suggestion) {
+      return null;
+    }
+    if (position.address != null) {
+      return 'Preenchido pela posição do celular. Toque para corrigir.';
+    }
+    return offline
+        ? 'Posição do celular guardada. O endereço aparece quando a internet '
+              'voltar.'
+        : 'Posição do celular encontrada. Toque para corrigir.';
+  }
+
   static String _unconfirmedMessage(AuthoritySendFailure failure) =>
       switch (failure) {
         AuthoritySendFailure.rateLimited =>
@@ -339,6 +390,7 @@ class _AuthorityRequestRemovalScreenState
     String? hint,
     int lines = 1,
     TextCapitalization capitalization = TextCapitalization.sentences,
+    VoidCallback? onTyped,
   }) => Padding(
     padding: const EdgeInsets.only(bottom: 12),
     child: TextField(
@@ -347,7 +399,7 @@ class _AuthorityRequestRemovalScreenState
       maxLength: maxLength,
       maxLines: lines,
       textCapitalization: capitalization,
-      onChanged: (_) => setState(() {}),
+      onChanged: (_) => setState(() => onTyped?.call()),
       decoration: InputDecoration(
         labelText: label,
         hintText: hint,
@@ -397,7 +449,11 @@ class _AuthorityRequestRemovalScreenState
     };
     final missing = done.draft.missingLabels;
     final pendingPhotos = state.pendingPhotos[done.id] ?? 0;
-    void another() => setState(() => _done = null);
+    void another() {
+      setState(() => _done = null);
+      _fillLocation();
+    }
+
     return AuthorityPage(
       children: [
         ...authorityNotices(ref, state),

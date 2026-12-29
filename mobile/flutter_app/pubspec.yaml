@@ -54,6 +54,9 @@ dependencies:
     path: packages/campo_camera_web
   geolocator: ^14.0.3
   url_launcher: ^6.3.3
+  # O mapa do Início da autoridade (biblioteca autorizada pelo dono): versão
+  # exata, mesma fonte aberta e sem chave do mapa da web.
+  maplibre_gl: 0.28.2
 
 dev_dependencies:
   flutter_test:

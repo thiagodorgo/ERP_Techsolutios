@@ -196,6 +196,30 @@ class AuthorityRepository {
     }
   }
 
+  /// O endereço de onde o celular está. Sem resposta, sem endereço: nada aqui
+  /// impede o pedido.
+  Future<String?> addressFor(
+    String token,
+    double latitude,
+    double longitude,
+  ) async {
+    try {
+      final response = await _portalDio.post(
+        '/portal/v1/authority-mobile/location/address',
+        data: {'latitude': latitude, 'longitude': longitude},
+        options: Options(headers: authoritySessionHeaders(token)),
+      );
+      final envelope = response.data;
+      final data = envelope is Map ? envelope['data'] : null;
+      final address = data is Map ? data['address'] : null;
+      return address is String && address.trim().isNotEmpty
+          ? address.trim()
+          : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// As fotos de um pedido desta credencial (só a referência de cada uma).
   Future<List<String>> photoRefs(String token, String photoTargetRef) async {
     try {
