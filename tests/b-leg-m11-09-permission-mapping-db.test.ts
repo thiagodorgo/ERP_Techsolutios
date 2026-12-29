@@ -35,6 +35,7 @@ async function fixture(t: test.TestContext) {
       await admin.legacyUserReconciliation.deleteMany({ where });
       await admin.legacyRecordMap.deleteMany({ where });
       await admin.historicalRecord.deleteMany({ where });
+      await admin.legacyImportIssue.deleteMany({ where });
       await admin.legacyImportBatch.deleteMany({ where });
       await admin.user.deleteMany({ where });
       await admin.tenant.delete({ where: { id: tenant.id } });
