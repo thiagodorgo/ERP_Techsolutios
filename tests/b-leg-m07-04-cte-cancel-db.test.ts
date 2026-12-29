@@ -2,9 +2,10 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
-import type { PrismaClient } from "@prisma/client";
+import { Prisma, type PrismaClient } from "@prisma/client";
 
 import { withTenantRls } from "../src/database/rls.js";
+import { PrismaCteReservationRepository } from "../src/modules/fiscal/cte-reservation.repository.js";
 import { PrismaCteCancelRepository } from "../src/modules/fiscal/cte-cancel-prisma.repository.js";
 import { CteCancellationService } from "../src/modules/fiscal/cte-cancel.service.js";
 import { ClosedCTeIssuer } from "../src/modules/fiscal/cte-issuer.port.js";
@@ -86,7 +87,7 @@ async function seedFixture(db: PrismaClient) {
   const action = {
     tenant_id, actor_id: user.id, document_id: document.id, client_action_id: randomUUID(), reason,
   };
-  return { tenant_id, process_id, document, charge, otherCharge, sequence, createNfse, action };
+  return { tenant_id, process_id, document, charge, otherCharge, sequence, createNfse, action, classification };
 }
 
 test("04b PostgreSQL: intenção durável, ocupação, D7 e sequência na mesma base", async (t) => {
@@ -176,6 +177,52 @@ test("04b PostgreSQL: intenção durável, ocupação, D7 e sequência na mesma 
         assert.deepEqual(await owner.fiscalDocument.findUnique({ where: { id: nfse.id } }), nfse);
         await owner.fiscalDocument.update({ where: { id: nfse.id }, data: { status: "REJECTED" } });
         await rito();
+        await owner.fiscalDocument.update({ where: { id: nfse.id }, data: { status: "DRAFT" } });
+        const reserve = new PrismaCteReservationRepository(runtime);
+        const identity = {
+          tenantId: tenant_id, processId: process_id, actorId: current.actor_id,
+          clientActionId: randomUUID(), payloadDigest: "e".repeat(64),
+        };
+        const steps = (chargeId: string, confirmationVersion = 1) => ({
+          authorize: async (_tx: Prisma.TransactionClient, yardId: string | null) => assert.equal(yardId, fixture.document.yard_id),
+          prepare: async () => ({
+            sequence: { issuerDocument, series, environment }, yardId: fixture.document.yard_id,
+            profileVersion: 1, confirmationVersion, currency: "BRL", recipientRole: "OWNER",
+            recipientSnapshot: {}, serviceSnapshot: {},
+            items: [{ chargeId, classificationId: fixture.classification.id, grossAmount: new Prisma.Decimal("100.00") }],
+          }),
+        });
+        await assert.rejects(reserve.reserve(identity, steps(otherCharge.id)), {
+          statusCode: 409, reason: "cte_reservation_conflict",
+        });
+        assert.deepEqual(await owner.fiscalSequence.findFirstOrThrow({ where: { tenant_id } }), sequence);
+        assert.equal(await owner.fiscalCteDocument.count({ where: { tenant_id, client_action_id: identity.clientActionId } }), 0);
+        await assert.rejects(reserve.reserve(identity, steps(charge.id, 2)), {
+          statusCode: 422, reason: "cte_route_confirmation_mismatch",
+        });
+        assert.deepEqual(await owner.fiscalSequence.findFirstOrThrow({ where: { tenant_id } }), sequence);
+        const replacement = await reserve.reserve(identity, steps(charge.id));
+        assert.equal(replacement.document.number, 8);
+        assert.equal(replacement.document.total_amount.toFixed(2), "100.00");
+        assert.equal(replacement.document.dispatch_state, "PENDING");
+        const replay = await reserve.reserve(identity, steps(charge.id));
+        assert.equal(replay.replayed, true);
+        assert.equal(replay.document.id, replacement.document.id);
+        assert.equal((await owner.fiscalSequence.findFirstOrThrow({ where: { tenant_id } })).next_number, 9);
+        await owner.fiscalCteDocument.update({
+          where: { id: replacement.document.id },
+          data: { status: "PROCESSING", dispatch_state: "SENT", dispatch_generation: 1 },
+        });
+        const rejection = {
+          tenantId: tenant_id, processId: process_id, documentId: replacement.document.id,
+          generation: 1, failureCode: "501",
+        };
+        assert.deepEqual(await reserve.recordDefinitiveRejection(rejection), { rejected: true, numberReturned: true });
+        const reused = await reserve.reserve({ ...identity, clientActionId: randomUUID() }, steps(charge.id));
+        assert.equal(reused.document.number, 8);
+        assert.deepEqual(await reserve.recordDefinitiveRejection(rejection), { rejected: false, numberReturned: false });
+        assert.equal((await owner.fiscalSequence.findFirstOrThrow({ where: { tenant_id } })).next_number, 9);
+
       });
     });
   } finally {

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { reserveCteNumberInTx } from "../src/modules/fiscal/fiscal-sequence.repository.js";
 import { classifyConfirmedCteTransportRoute } from "../src/modules/fiscal/fiscal-document.types.js";
 import { parseCteIssueBody } from "../src/modules/fiscal/fiscal-document.validators.js";
 
@@ -49,4 +50,28 @@ test("T-03 rejeita campos de trajeto incompletos ou inválidos sem eco", () => {
 test("T-03 valida papel e chave da ação", () => {
   assert.throws(() => parseCteIssueBody({ ...valid, recipientRole: "OTHER" }), /recipientRole/);
   assert.throws(() => parseCteIssueBody({ ...valid, client_action_id: "short" }), /client_action_id/);
+});
+
+const key = {
+  tenantId: "00000000-0000-4000-8000-000000000001",
+  issuerDocument: "00000000000000",
+  series: "007",
+  environment: "HOMOLOGATION",
+};
+
+test("T-06 o número atribuído é a posição anterior ao incremento da série", async () => {
+  const values: unknown[] = [];
+  const tx = {
+    async $queryRaw<T>(_statement: TemplateStringsArray, ...parameters: unknown[]): Promise<T> {
+      values.push(...parameters);
+      return [{ next_number: 42 }] as T;
+    },
+  };
+  assert.equal(await reserveCteNumberInTx(tx, key), 41);
+  assert.deepEqual(values, [key.tenantId, key.issuerDocument, key.series, key.environment]);
+});
+
+test("T-08 série ainda não confirmada recusa a reserva sem criar contador", async () => {
+  const tx = { async $queryRaw<T>(): Promise<T> { return [] as T; } };
+  await assert.rejects(reserveCteNumberInTx(tx, key), { statusCode: 422, reason: "sequence_not_initialized" });
 });
