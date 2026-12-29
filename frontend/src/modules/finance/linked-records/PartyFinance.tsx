@@ -41,7 +41,7 @@ export function PartyFinance({ party, partyId }: { readonly party: keyof typeof 
   const list = showAll
     ? every.data && { count: every.data.count, items: every.data.items.map((title) => ({ id: title.id, dueDate: title.dueDate, text: [title.document || "Sem documento", title.installmentLabel, formatBRL(title.amount), getTitleStatusLabel(title.status)].filter(Boolean).join(" · ") })) }
     : titles && { count: titles.count, items: titles.items.map((title) => ({ id: title.id, dueDate: title.dueDate, text: titleText(title.document, title.balance) })) };
-  const unit = showAll ? (["título", "títulos"] as const) : (["título em aberto", "títulos em aberto"] as const);
+  const [singular, pluralLabel] = showAll ? ["título", "títulos"] : ["título em aberto", "títulos em aberto"];
   const failed = open.status === "error" || settled.status === "error" || (showAll && every.status === "error");
   const retry = () => void Promise.all([open.refresh(), settled.refresh(), every.refresh()]);
   // Relido e sem resposta: os números na tela são os da última leitura que deu certo, e a tela diz isso.
@@ -72,7 +72,7 @@ export function PartyFinance({ party, partyId }: { readonly party: keyof typeof 
         <TablePager
           pageSize={PARTY_TITLES_SHOWN}
           onPageSize={() => undefined}
-          rangeLabel={list.items.length === 0 ? `0 de ${list.count.toLocaleString("pt-BR")}` : `${offset + 1}–${offset + list.items.length} de ${plural(list.count, ...unit)}`}
+          rangeLabel={list.items.length === 0 ? `0 de ${list.count.toLocaleString("pt-BR")}` : `${offset + 1}–${offset + list.items.length} de ${plural(list.count, singular, pluralLabel)}`}
           onPrev={() => setPage({ scope, offset: Math.max(0, offset - PARTY_TITLES_SHOWN) })}
           onNext={() => setPage({ scope, offset: offset + PARTY_TITLES_SHOWN })}
           canPrev={offset > 0}
