@@ -121,3 +121,63 @@ export function parsePayoutId(value: string): string {
   if (!UUID.test(value)) throw new PayoutError(404, "not_found", "Payout resource was not found.");
   return value;
 }
+
+// B-LEG-M05-03 F3 — corpos de escrita das três rotas POST. Allowlist fechada (E4): nunca
+// corpo bruto, assinatura, token, base64 ou caminho de storage entra no que é aceito/gravado.
+
+function cents(value: unknown): number {
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value <= 0) return invalid();
+  return value;
+}
+
+function credits(value: unknown): { recipientRef: string; creditRef: string; creditedCents: number; creditedAt: string }[] {
+  if (!Array.isArray(value) || value.some((credit) => typeof credit !== "object" || credit === null)) return invalid();
+  return value.map((credit) => {
+    const item = validatedObject(credit, ["recipientRef", "creditRef", "creditedCents", "creditedAt"]);
+    return { recipientRef: text(item.recipientRef), creditRef: text(item.creditRef), creditedCents: cents(item.creditedCents), creditedAt: text(item.creditedAt) };
+  });
+}
+
+const PAYMENT_STATES = ["PAID", "PARTIALLY_PAID", "PENDING"] as const;
+type PayoutPaymentState = (typeof PAYMENT_STATES)[number];
+
+function paymentState(value: unknown): PayoutPaymentState {
+  if (typeof value !== "string" || !(PAYMENT_STATES as readonly string[]).includes(value)) return invalid();
+  return value as PayoutPaymentState;
+}
+
+/** Retorno oficial reenviado à mão: os fatos allowlisted que alimentam o mesmo serviço do webhook. */
+export function parseReconciliationWriteBody(body: unknown) {
+  const value = validatedObject(body, ["provider", "paymentRef", "currency", "accumulatedCents", "confirmedAt", "evidenceRef", "obligationKey", "expectedCents", "recipientCredits", "state"]);
+  return {
+    provider: optionalText(value.provider),
+    paymentRef: text(value.paymentRef),
+    currency: text(value.currency),
+    accumulatedCents: cents(value.accumulatedCents),
+    confirmedAt: text(value.confirmedAt),
+    evidenceRef: text(value.evidenceRef),
+    obligationKey: text(value.obligationKey),
+    expectedCents: cents(value.expectedCents),
+    recipientCredits: credits(value.recipientCredits),
+    state: paymentState(value.state),
+  };
+}
+
+/** Solicitação de liberação de hold: motivo obrigatório, alvo do provedor e chave de idempotência. */
+export function parseHoldReleaseBody(body: unknown) {
+  const value = validatedObject(body, ["reason", "target", "idempotencyKey", "ruleSnapshot"]);
+  const ruleSnapshot = value.ruleSnapshot;
+  if (ruleSnapshot !== undefined && ruleSnapshot !== null && (typeof ruleSnapshot !== "object" || Array.isArray(ruleSnapshot))) return invalid();
+  return {
+    reason: text(value.reason),
+    target: text(value.target),
+    idempotencyKey: text(value.idempotencyKey),
+    ruleSnapshot: (ruleSnapshot ?? null) as Record<string, unknown> | null,
+  };
+}
+
+/** Confirmação de caso de devolução: motivo e prova externa obrigatórios. */
+export function parseDuplicateCaseConfirmBody(body: unknown) {
+  const value = validatedObject(body, ["reason", "evidenceRef"]);
+  return { reason: text(value.reason), evidenceRef: text(value.evidenceRef) };
+}

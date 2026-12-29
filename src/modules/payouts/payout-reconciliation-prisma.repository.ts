@@ -1,8 +1,19 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
 
 import { withTenantRls } from "../../database/rls.js";
+import type { LegacyObligationConfirmationPort } from "./payout-legacy-confirmation.port.js";
+import { PrismaPayoutObligationRepository } from "./payout-obligation-prisma.repository.js";
+import type { NewObligationPaymentConfirmation, PayoutObligationReceiptDecision } from "./payout-obligation.types.js";
+import { persistPayoutObligationReceipt } from "./payout-settlement.service.js";
 import type { PayoutLedgerReach } from "./payout-ledger.types.js";
 import type { PayoutReceiptFact, PayoutReconciliationFacts, PayoutReconciliationReader } from "./payout-reconciliation.service.js";
+
+export type PayoutReconciliationTarget = {
+  readonly processId: string;
+  readonly yardId: string;
+  readonly currency: string;
+  readonly provider: string;
+};
 
 type ChargeRecord = {
   id: string; process_id: string; settled: boolean; settled_at: Date | null; gross_cents: bigint; has_book: boolean;
@@ -75,5 +86,44 @@ export class RlsPrismaPayoutReconciliationReader implements PayoutReconciliation
         })),
       };
     });
+  }
+}
+
+/** Porta vazia da confirmação antiga: sem canal real, o canal LEGACY permanece em conferência. */
+export const noopLegacyObligationConfirmation: LegacyObligationConfirmationPort = {
+  async findBySource() {
+    return undefined;
+  },
+};
+
+/**
+ * Escrita da F3: o retorno oficial à mão converte o pagamento aprovado e chama o MESMO
+ * produtor idempotente que o webhook usa (persistPayoutObligationReceipt), dentro da
+ * transação de tenant. Nenhuma mutação fora da porta; nada de rede aqui.
+ */
+export class RlsPrismaPayoutReconciliationWriter {
+  constructor(
+    private readonly client: PrismaClient,
+    private readonly legacyConfirmation: LegacyObligationConfirmationPort = noopLegacyObligationConfirmation,
+  ) {}
+
+  async findCharge(reach: PayoutLedgerReach, intentId: string): Promise<PayoutReconciliationTarget | null> {
+    const yards = reach.yardIds === undefined ? Prisma.empty : Prisma.sql`AND c."yard_id"::text = ANY(${[...reach.yardIds]}::text[])`;
+    const rows = await this.client.$queryRaw<Array<{ process_id: string; yard_id: string; currency: string; provider: string }>>(Prisma.sql`
+      SELECT c."process_id", c."yard_id", i."currency", i."provider"
+      FROM "payout_charges" c
+      JOIN "impound_payment_intents" i ON i."tenant_id" = c."tenant_id" AND i."id" = c."intent_id"
+      WHERE c."tenant_id" = ${reach.tenantId}::uuid AND c."intent_id" = ${intentId}::uuid ${yards}`);
+    const row = rows[0];
+    if (!row) return null;
+    return { processId: row.process_id, yardId: row.yard_id, currency: row.currency, provider: row.provider };
+  }
+
+  async record(tenantId: string, processId: string, payment: NewObligationPaymentConfirmation): Promise<PayoutObligationReceiptDecision> {
+    return withTenantRls(this.client, tenantId, async (tx) =>
+      persistPayoutObligationReceipt(
+        { payment },
+        { receipts: new PrismaPayoutObligationRepository(tx, processId), legacyConfirmation: this.legacyConfirmation },
+      ));
   }
 }

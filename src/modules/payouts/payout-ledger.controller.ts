@@ -5,6 +5,8 @@ import { readRouteParam } from "../core-saas/routes/http.js";
 import { PayoutLedgerService } from "./payout-ledger.service.js";
 import { EmptyPayoutLedgerReader } from "./payout-ledger.types.js";
 import { EmptyPayoutReconciliationReader, PayoutReconciliationService } from "./payout-reconciliation.service.js";
+import { PayoutHoldService } from "./payout-hold.service.js";
+import { PayoutError } from "./payout.types.js";
 import { parseEmptyQuery, parseLedgerQuery, parsePayoutId } from "./payout.validators.js";
 
 export type PayoutLedgerResolver = () => Promise<PayoutLedgerService>;
@@ -19,8 +21,18 @@ export type PayoutReconciliationResolver = () => Promise<PayoutReconciliationSer
 
 export async function createDefaultPayoutReconciliationService(): Promise<PayoutReconciliationService> {
   if (env.CORE_SAAS_PERSISTENCE !== "prisma") return new PayoutReconciliationService(new EmptyPayoutReconciliationReader());
-  const [{ prisma }, { RlsPrismaPayoutReconciliationReader }] = await Promise.all([import("../../database/prisma.js"), import("./payout-reconciliation-prisma.repository.js")]);
-  return new PayoutReconciliationService(new RlsPrismaPayoutReconciliationReader(prisma));
+  const [{ prisma }, { RlsPrismaPayoutReconciliationReader, RlsPrismaPayoutReconciliationWriter }] = await Promise.all([
+    import("../../database/prisma.js"), import("./payout-reconciliation-prisma.repository.js"),
+  ]);
+  return new PayoutReconciliationService(new RlsPrismaPayoutReconciliationReader(prisma), undefined, new RlsPrismaPayoutReconciliationWriter(prisma), prisma);
+}
+
+export type PayoutHoldReleaseResolver = () => Promise<PayoutHoldService>;
+
+export async function createDefaultPayoutHoldService(): Promise<PayoutHoldService> {
+  if (env.CORE_SAAS_PERSISTENCE !== "prisma") throw new PayoutError(503, "unavailable", "Hold release requires persistence.");
+  const [{ prisma }, { PayoutHoldService }] = await Promise.all([import("../../database/prisma.js"), import("./payout-hold.service.js")]);
+  return new PayoutHoldService(prisma);
 }
 
 export class PayoutLedgerController {

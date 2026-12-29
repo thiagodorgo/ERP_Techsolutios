@@ -1,7 +1,12 @@
 import type { EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
 import { resolveActorReach } from "../core-saas/access-scope/user-target-reach.js";
+import type { PrismaClient } from "@prisma/client";
+import { withTenantRls } from "../../database/rls.js";
 import { formatCents } from "../reports/billing/billing.money.js";
 import type { PayoutLedgerReach } from "./payout-ledger.types.js";
+import { appendPayoutOutboxEventTx } from "./payout-outbox-prisma.repository.js";
+import type { NewObligationPaymentConfirmation, PayoutObligationReceiptDecision } from "./payout-obligation.types.js";
+import type { PayoutReconciliationTarget } from "./payout-reconciliation-prisma.repository.js";
 import { PayoutError, type PayoutActor } from "./payout.types.js";
 
 // B-LEG-M05-03 (F3) — conferência de um pagamento: o que foi confirmado, o que já foi creditado e onde os fatos
@@ -104,10 +109,90 @@ export function toPayoutReconciliation(facts: PayoutReconciliationFacts) {
 
 type ReachResolver = (input: { readonly tenantId: string; readonly actorUserId: string }) => Promise<EffectiveUserAccessScope>;
 
+// B-LEG-M05-03 F3 escrita — o retorno oficial à mão converge para o MESMO serviço idempotente
+// do webhook (persistPayoutObligationReceipt). `PayoutReconciliationWriter` é a porta que a
+// implementação Prisma fecha com o produtor F1; o double de teste a troca sem rede.
+
+export type PayoutReconciliationWriter = {
+  findCharge(reach: PayoutLedgerReach, intentId: string): Promise<PayoutReconciliationTarget | null>;
+  record(tenantId: string, processId: string, payment: NewObligationPaymentConfirmation): Promise<PayoutObligationReceiptDecision>;
+};
+
+export type PayoutReconciliationWriteBody = {
+  readonly provider?: string;
+  readonly paymentRef: string;
+  readonly currency: string;
+  readonly accumulatedCents: number;
+  readonly confirmedAt: string;
+  readonly evidenceRef: string;
+  readonly obligationKey: string;
+  readonly expectedCents: number;
+  readonly recipientCredits: readonly {
+    readonly recipientRef: string;
+    readonly creditRef: string;
+    readonly creditedCents: number;
+    readonly creditedAt: string;
+  }[];
+  readonly state: NewObligationPaymentConfirmation["state"];
+};
+
+/**
+ * Verificação/correlação do retorno (M-WEBHOOK): moeda e provedor batem com a cobrança,
+ * valores são centavos inteiros e as referências/timestamp são válidos. Sem isso, a
+ * confirmação à mão não registra nada (resposta de erro nunca coexiste com estado concluído).
+ */
+export function verifyPayoutWebhookEvent(
+  payment: PayoutReconciliationWriteBody,
+  expected: { readonly currency: string; readonly provider: string },
+): { ok: true } | { ok: false; reason: string } {
+  if (payment.provider !== undefined && payment.provider !== expected.provider) return { ok: false, reason: "provider_mismatch" };
+  if (payment.currency !== expected.currency || !/^[A-Z]{3}$/.test(expected.currency)) return { ok: false, reason: "currency_mismatch" };
+  if (!Number.isSafeInteger(payment.expectedCents) || payment.expectedCents <= 0) return { ok: false, reason: "invalid_amount" };
+  if (!Number.isSafeInteger(payment.accumulatedCents) || payment.accumulatedCents <= 0) return { ok: false, reason: "invalid_amount" };
+  if (!/(?:Z|[+-]\d{2}:\d{2})$/.test(payment.confirmedAt) || !Number.isFinite(Date.parse(payment.confirmedAt))) return { ok: false, reason: "invalid_timestamp" };
+  if (!hasText(payment.paymentRef) || !hasText(payment.evidenceRef) || !hasText(payment.obligationKey)) return { ok: false, reason: "missing_reference" };
+  if (!["PAID", "PARTIALLY_PAID", "PENDING"].includes(payment.state)) return { ok: false, reason: "invalid_state" };
+  return { ok: true };
+}
+
+function hasText(value: unknown): value is string {
+  return typeof value === "string" && value.trim().length > 0;
+}
+
+export type PayoutReconciliationWriteView = {
+  readonly intentId: string;
+  readonly recorded: boolean;
+  readonly state: "replayed" | "recorded" | "needs_review";
+  readonly reason?: string;
+  readonly receipt?: {
+    readonly kind: "PRIMARY" | "DUPLICATE_HELD";
+    readonly payout?: "HELD" | "RELEASABLE" | "LEGACY_RECONCILIATION" | "NO_NEW_PAYOUT";
+    readonly refundCase?: "OPEN" | "RECOVERY_REQUIRED";
+  };
+};
+
+export function toPayoutReconciliationWrite(intentId: string, decision: PayoutObligationReceiptDecision): PayoutReconciliationWriteView {
+  if (decision.status === "REVIEW") return { intentId, recorded: false, state: "needs_review", reason: decision.reason };
+  const receipt = decision.receipt;
+  return {
+    intentId,
+    recorded: true,
+    state: decision.status === "REPLAY" ? "replayed" : "recorded",
+    receipt: {
+      kind: receipt.kind,
+      ...(decision.status === "NEW_RECEIPT" ? { payout: decision.payout } : {}),
+      ...(receipt.kind === "DUPLICATE_HELD" ? { refundCase: receipt.refundCase.status } : {}),
+    },
+  };
+}
+
 export class PayoutReconciliationService {
   constructor(
     private readonly reader: PayoutReconciliationReader,
     private readonly reachOf: ReachResolver = resolveActorReach,
+    private readonly writer?: PayoutReconciliationWriter,
+    private readonly client?: PrismaClient,
+    private readonly clock: () => Date = () => new Date(),
   ) {}
 
   async get(actor: PayoutActor, intentId: string) {
@@ -117,5 +202,52 @@ export class PayoutReconciliationService {
     );
     if (!facts) throw new PayoutError(404, "not_found", "Payout resource was not found.");
     return toPayoutReconciliation(facts);
+  }
+
+  async reconcile(actor: PayoutActor, intentId: string, body: PayoutReconciliationWriteBody): Promise<PayoutReconciliationWriteView> {
+    if (!this.writer) throw new PayoutError(503, "unavailable", "Reconciliation is not available.");
+    const scope = await this.reachOf({ tenantId: actor.tenantId, actorUserId: actor.userId });
+    const target = await this.writer.findCharge(
+      { tenantId: actor.tenantId, ...(scope.organizationWide ? {} : { yardIds: [...scope.yardIds] }) }, intentId,
+    );
+    if (!target) throw new PayoutError(404, "not_found", "Payout resource was not found.");
+    const verification = verifyPayoutWebhookEvent(body, target);
+    if (!verification.ok) throw new PayoutError(422, "unverified_return", "Official return could not be verified.");
+    const decision = await this.writer.record(actor.tenantId, target.processId, {
+      tenantId: actor.tenantId, yardId: target.yardId, channel: "NEW", obligationKey: body.obligationKey,
+      paymentRef: body.paymentRef, expectedCents: body.expectedCents, state: body.state, currency: body.currency,
+      accumulatedCents: body.accumulatedCents, confirmedAt: body.confirmedAt, evidenceRef: body.evidenceRef,
+      recipientCredits: body.recipientCredits.map((credit) => ({ ...credit })),
+    });
+    return toPayoutReconciliationWrite(intentId, decision);
+  }
+
+  /**
+   * Confirmação à mão do caso de devolução (motivo + prova externa obrigatórios). Grava a
+   * intenção durável na fila de captura (nunca marca REFUNDED sem o débito do provedor — o
+   * drenador/execução é do M05-11). Idempotente por caso.
+   */
+  async confirmDuplicateRefundCase(actor: PayoutActor, caseId: string, input: { reason: string; evidenceRef: string }) {
+    if (!this.client) throw new PayoutError(503, "unavailable", "Case confirmation is not available.");
+    const scope = await this.reachOf({ tenantId: actor.tenantId, actorUserId: actor.userId });
+    return withTenantRls(this.client, actor.tenantId, async (tx) => {
+      const rows = await tx.$queryRaw<Array<{ id: string; status: string; yard_id: string }>>`
+        SELECT d.id, d.status, r.yard_id
+        FROM duplicate_payment_refund_cases d
+        JOIN payout_obligation_receipts r ON r.tenant_id = d.tenant_id AND r.id = d.receipt_id
+        WHERE d.tenant_id = ${actor.tenantId}::uuid AND d.id = ${caseId}::uuid
+      `;
+      const row = rows[0];
+      if (!row) throw new PayoutError(404, "not_found", "Payout resource was not found.");
+      if (!scope.organizationWide && ![...scope.yardIds].includes(row.yard_id)) {
+        throw new PayoutError(404, "not_found", "Payout resource was not found.");
+      }
+      await appendPayoutOutboxEventTx(tx, {
+        tenantId: actor.tenantId, aggregateType: "refund", aggregateId: caseId, eventType: "duplicate_refund_case_confirmed",
+        target: "stripe", idempotencyKey: `dup-confirm:${caseId}`, occurredAt: this.clock(),
+        payload: { caseId, status: row.status, reason: input.reason, evidenceRef: input.evidenceRef },
+      });
+      return { caseId, status: row.status, confirmed: true };
+    });
   }
 }
