@@ -5,6 +5,7 @@ import { Alert, Button, Input } from "../../../../components/ui";
 import { AuctionActionError, recordEventLotResult, withdrawAuctionLot } from "../auction.service";
 import type { AuctionApiContext, AuctionLotRow, AuctionOutcome, EventLotResultInput } from "../auction.types";
 import { SaleForm } from "./SaleForm";
+import { AUCTION_RETURN_PAUSED } from "../auction-return-paused";
 
 export type EventLotAccess = {
   readonly context: AuctionApiContext;
@@ -74,7 +75,9 @@ export function EventLotActions({ eventId, lot, access, onDone }: { readonly eve
     void run("withdraw", () => withdrawAuctionLot(access.context, eventId, lot.id, reason.trim()));
   }
 
-  const modes: Mode[] = [...(access.canRecordResult ? (["SOLD", "DESERTED", "NO_PAYMENT"] as const) : []), ...(access.canWithdraw ? (["withdraw"] as const) : [])];
+  // "Deserto" e "Sem pagamento" devolvem o veículo (o servidor reintegra): ficam fora enquanto o retorno estiver pausado.
+  const results: readonly Mode[] = AUCTION_RETURN_PAUSED ? ["SOLD"] : ["SOLD", "DESERTED", "NO_PAYMENT"];
+  const modes: Mode[] = [...(access.canRecordResult ? results : []), ...(access.canWithdraw ? (["withdraw"] as const) : [])];
 
   return (
     <div className="pat-ab-detail-content" aria-busy={busy || undefined}>

@@ -60,13 +60,15 @@ export function QuoteDetail({ context, quote, canShare }: { readonly context: Pu
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [stale, setStale] = useState(true);
+  // Mesmo predicado do servidor para emitir: compartilhar E ver o custo. Revogar pede só compartilhar.
+  const [canIssue, setCanIssue] = useState(false);
   const alive = useRef(true);
 
   const reread = useCallback(async () => {
     try {
       const detail = await getPurchaseQuote(context, quote.id);
       if (!alive.current) return;
-      setLink(detail.shareLink ?? null); setStale(false);
+      setLink(detail.shareLink ?? null); setCanIssue(detail.costsVisible === true); setStale(false);
     } catch (cause) {
       if (alive.current) { setStale(true); setError(failureMessage(cause)); }
     }
@@ -88,7 +90,7 @@ export function QuoteDetail({ context, quote, canShare }: { readonly context: Pu
       {issued ? <div role="status"><Alert title="Link gerado">{`Copie agora: ele só aparece desta vez. ${issued}`}</Alert></div> : null}
       {message ? <div role="status">{message}</div> : null}
       <div className="pat-ab-detail-actions">
-        <Button size="sm" disabled={busy || stale} onClick={() => void act(async () => { const url = await issueQuoteLink(context, quote.id); if (alive.current) setIssued(url); })}><Link2 size={14} aria-hidden /> {link?.status === "active" ? "Gerar novo link" : "Gerar link"}</Button>
+        {canIssue ? <Button size="sm" disabled={busy || stale} onClick={() => void act(async () => { const url = await issueQuoteLink(context, quote.id); if (alive.current) setIssued(url); })}><Link2 size={14} aria-hidden /> {link?.status === "active" ? "Gerar novo link" : "Gerar link"}</Button> : null}
         {issued ? <Button size="sm" variant="secondary" onClick={() => void navigator.clipboard.writeText(issued).then(() => setMessage("Link copiado."), () => setError("Não foi possível copiar. Selecione o link e copie."))}><Copy size={14} aria-hidden /> Copiar link</Button> : null}
         {link?.status === "active" ? <Button size="sm" variant="danger" disabled={busy || stale} onClick={() => void act(async () => { await revokeQuoteLink(context, quote.id); if (alive.current) setIssued(null); })}><Link2Off size={14} aria-hidden /> Revogar link</Button> : null}
       </div>

@@ -6,6 +6,8 @@ export type PurchaseQuoteRow = {
   id: string; title: string; supplierName: string | null; status: string; total: string | null;
   items: readonly { id: string; description: string; quantity: string; unitValue: string | null }[];
   shareLink?: { status: QuoteLinkStatus; expiresAt: string } | null;
+  /** Quem não vê o custo não pode emitir o link (o servidor recusa). */
+  costsVisible?: boolean;
 };
 
 const unwrap = <T>(payload: unknown): T => ((payload as { data?: T }).data ?? payload) as T;

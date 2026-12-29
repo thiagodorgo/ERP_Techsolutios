@@ -161,7 +161,7 @@ export function auctionActionErrorMessage(reason: string | null | undefined, sta
     case "self_pickup_forbidden":
       return "Você registrou este arremate. A retirada do veículo precisa ser registrada por outra pessoa com acesso ao leilão.";
     case "sale_author_unknown":
-      return "Este arremate não tem registro de quem o fez, por isso o pagamento não pode ser confirmado. Registre a inadimplência e venda o veículo em uma nova rodada.";
+      return "Este arremate não tem registro de quem o fez, por isso o pagamento não pode ser confirmado. O retorno do leilão está pausado: peça o acerto ao suporte.";
     // Retirada pelo arrematante (B-LEG-M06-05).
     case "pickup_authorization_conflict":
       return "A retirada já foi autorizada com outros dados. Para mudar, use a correção da autorização.";

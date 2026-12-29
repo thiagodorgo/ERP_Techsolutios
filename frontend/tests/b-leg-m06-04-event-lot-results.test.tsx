@@ -51,8 +51,12 @@ async function mount(access: { canRecordResult?: boolean; canWithdraw?: boolean 
     await act(async () => (propsOf(input).onChange as (event: unknown) => void)({ target: { value }, currentTarget: { value } }));
   };
   const screen = () => text(container as unknown as MiniDomElement);
+  const send = async (form: MiniDomElement) => {
+    await act(async () => (propsOf(form).onSubmit as (event: unknown) => void)({ preventDefault() {} }));
+    await settle();
+  };
   const unmount = async () => { await act(async () => root.unmount()); dom.doc.body.removeChild(container); };
-  return { click, fill, button, screen, done, changed: () => changed, all, unmount };
+  return { click, fill, button, screen, send, done, changed: () => changed, all, unmount };
 }
 
 test("cada ato só aparece com a sua permissão", async () => {
@@ -61,26 +65,36 @@ test("cada ato só aparece com a sua permissão", async () => {
   assert.ok(soRetirada.button("Retirar do leilão"));
   await soRetirada.unmount();
   const soResultado = await mount({ canWithdraw: false });
-  assert.ok(soResultado.button("Deserto"));
+  assert.ok(soResultado.button("Arrematado"));
+  // Retorno do leilão pausado: nenhum ato que devolva o veículo aparece, mesmo com todas as chaves.
+  assert.equal(soResultado.button("Deserto"), undefined);
+  assert.equal(soResultado.button("Sem pagamento"), undefined);
   assert.equal(soResultado.button("Retirar do leilão"), undefined);
   await soResultado.unmount();
 });
 
 test("resultado vai ao servidor; linha recusada vira frase e nada é dado como feito", async () => {
   const view = await mount();
-  await view.click("Deserto");
+  await view.click("Arrematado");
+  await view.fill("Arrematante", "Arrematante de exemplo");
+  await view.fill("Valor arrematado", "8.500,00");
+  await view.fill("Nota do leilão", "NL-1");
+  const submit = async () => {
+    const form = view.all((el) => el.localName === "form")[0]!;
+    await view.send(form);
+  };
   lineCode = "effective_sale";
-  await view.click("Registrar resultado");
+  await submit();
   assert.ok(view.screen().includes("já foi arrematado"), view.screen());
   assert.ok(!view.screen().includes("technical message"));
   assert.deepEqual(view.done, []);
   lineCode = undefined;
-  await view.click("Registrar resultado");
+  await submit();
   assert.equal(view.done.length, 1);
   assert.equal(view.changed(), 1);
   const [first, second] = writes;
   assert.equal(first!.path, "/auction-events/ev-1/results");
-  assert.deepEqual(second!.body.results, [{ lot_id: "lot-1", round_number: 1, outcome: "DESERTED" }]);
+  assert.equal((second!.body.results as { outcome: string }[])[0]!.outcome, "SOLD");
   assert.equal(second!.body.client_action_id, first!.body.client_action_id, "o reenvio usa a mesma chave");
   await view.unmount();
 });

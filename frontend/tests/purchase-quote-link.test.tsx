@@ -19,11 +19,12 @@ const settle = async () => {
 
 let calls: string[] = [];
 let link: { status: string; expiresAt: string } | null = null;
+let costsVisible = true;
 globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   const path = String(input).replace(/^.*\/api\/v1/, "");
   const method = init?.method ?? "GET";
   calls.push(`${method} ${path}`);
-  let data: unknown = { id: "q-1", shareLink: link };
+  let data: unknown = { id: "q-1", shareLink: link, costsVisible };
   if (path.endsWith("/share/revoke")) { link = { status: "revoked", expiresAt: "2027-01-05T12:00:00Z" }; data = { revoked: true }; }
   else if (path.endsWith("/share")) { link = { status: "active", expiresAt: "2027-01-05T12:00:00Z" }; data = { token: "codigo-ficticio", expiresAt: link.expiresAt }; }
   return new Response(JSON.stringify({ data }), { status: 200, headers: { "content-type": "application/json" } });
@@ -31,8 +32,8 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
 
 const quote = { id: "q-1", title: "Cotação de pneus", supplierName: "Fornecedor Exemplo", status: "submitted", total: "100.00", items: [] };
 
-async function mount(canShare: boolean) {
-  calls = []; link = null;
+async function mount(canShare: boolean, existing: typeof link = null) {
+  calls = []; link = existing;
   const container = dom.doc.createElement("div");
   dom.doc.body.appendChild(container);
   const root = createRoot(container as never);
@@ -70,6 +71,19 @@ test("gera, mostra só o link recém-emitido, revoga e relê a situação", asyn
   assert.equal(view.button("Copiar link"), undefined);
   assert.equal(calls.at(-1), "GET /purchase-quotes/q-1");
   await view.unmount();
+});
+
+test("sem ver o custo não há como emitir; revogar o link ativo continua", async () => {
+  costsVisible = false;
+  const view = await mount(true);
+  link = { status: "active", expiresAt: "2027-01-05T12:00:00Z" };
+  assert.equal(view.button("Gerar link"), undefined);
+  await view.unmount();
+  const again = await mount(true, { status: "active", expiresAt: "2027-01-05T12:00:00Z" });
+  assert.equal(again.button("Gerar novo link"), undefined);
+  assert.ok(again.button("Revogar link"));
+  await again.unmount();
+  costsVisible = true;
 });
 
 test("o total do pedido é exato e some quando falta valor", () => {
