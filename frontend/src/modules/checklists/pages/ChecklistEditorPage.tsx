@@ -15,9 +15,9 @@ import {
   Smartphone,
   Trash2,
 } from "lucide-react";
-import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from "react";
-import { useEffect, useMemo, useState } from "react";
-import { useNavigate, useParams } from "react-router-dom";
+import type { DragEvent as ReactDragEvent, KeyboardEvent as ReactKeyboardEvent, ReactNode } from "react";
+import { Fragment, useEffect, useMemo, useState } from "react";
+import { useLocation, useNavigate, useParams } from "react-router-dom";
 
 import { PageHeader, StaleDataBanner, StatePanel, StatePanelAction } from "../../../components/patterns";
 import { Skeleton } from "../../../components/ui";
@@ -51,6 +51,7 @@ import {
   editorFieldChips,
   editorSectionCount,
   moveEditorComponent,
+  moveEditorComponentTo,
   publishButtonState,
   canRemoveEditorSection,
   removeEditorComponent,
@@ -69,6 +70,9 @@ import {
   publishTokenAfterSave,
   reactivateLockReason,
   resolveWriteError,
+  CHECKLIST_LIST_PATH,
+  CHECKLIST_RUNS_PATH,
+  checklistEditorPath,
 } from "../checklist-editor.model";
 import type {
   ChecklistConfigChange,
@@ -133,17 +137,18 @@ import type { TenantChecklist, TenantChecklistComponentCatalogItem, TenantCheckl
 /** Chave da tela no registro de aparências (o menu do usuário oferece a escolha). */
 export const CHECKLIST_EDITOR_APPEARANCE_KEY = "checklist-editor";
 
-export const CHECKLIST_LIST_PATH = "/administrator/checklists";
-const CHECKLIST_RUNS_PATH = "/operations/checklists";
+export { CHECKLIST_LIST_PATH };
 
 /** Mensagem entregue à lista após "Salvar e sair" (o toast não sobrevive à troca de rota). */
 export const CHECKLIST_TOAST_HANDOFF_KEY = "checklistToast";
+/** "Ver" na lista da Montagem abre o editor já com a pré-visualização. */
+export const CHECKLIST_PREVIEW_HANDOFF_KEY = "checklistPreview";
 
 type EditorTab = "estrutura" | "aplicabilidade";
 
 const TABS: readonly { readonly id: EditorTab; readonly label: string }[] = [
-  { id: "estrutura", label: "Estrutura do formulário" },
-  { id: "aplicabilidade", label: "Aplicabilidade" },
+  { id: "estrutura", label: "Campos" },
+  { id: "aplicabilidade", label: "Onde vale" },
 ];
 
 /**
@@ -195,9 +200,9 @@ function readViewportWidth(): number | null {
 /** Mensagem honesta por causa real: indisponível ≠ sem permissão ≠ falha de rede. */
 export function resolveEditorLoadError(error: unknown): string {
   const status = error instanceof ApiError ? error.status : undefined;
-  if (status === 404) return "Este modelo não existe nesta organização (ou foi arquivado).";
-  if (status === 401 || status === 403) return "Você não tem permissão para abrir este modelo.";
-  return "A conexão com o servidor falhou. Verifique sua internet e tente novamente — nenhum modelo foi alterado.";
+  if (status === 404) return "Este checklist não existe nesta organização (ou foi arquivado).";
+  if (status === 401 || status === 403) return "Você não tem permissão para abrir este checklist.";
+  return "A conexão com o servidor falhou. Verifique sua internet e tente novamente — nenhum checklist foi alterado.";
 }
 
 export function ChecklistEditorPage({
@@ -274,7 +279,13 @@ export function ChecklistEditorPage({
       : null,
   );
   const [tab, setTab] = useState<EditorTab>(initialTab ?? "estrutura");
-  const [previewOpen, setPreviewOpen] = useState(Boolean(initialPreviewOpen));
+  const location = useLocation();
+  // Arrastar no formulário: o campo que está na mão e onde ele vai cair (a linha azul).
+  const [dragId, setDragId] = useState<string | null>(null);
+  const [dropAt, setDropAt] = useState<{ readonly section: number; readonly beforeId: string | null } | null>(null);
+  const [previewOpen, setPreviewOpen] = useState(
+    Boolean(initialPreviewOpen) || Boolean((location.state as Record<string, unknown> | null)?.[CHECKLIST_PREVIEW_HANDOFF_KEY]),
+  );
   /** Largura da janela — só ela decide modal × dock (ver `resolveChecklistPreviewMode`). */
   const [viewportWidth, setViewportWidth] = useState<number | null>(readViewportWidth());
   const [dirty, setDirty] = useState(false);
@@ -356,7 +367,7 @@ export function ChecklistEditorPage({
       const opensNewTab = anchor.getAttribute("target") === "_blank";
       // Só navegação INTERNA (rota do app). Link externo/download/nova aba não perde o rascunho.
       if (!href || opensNewTab || !href.startsWith("/") || href.startsWith("//")) return;
-      if (href === `${CHECKLIST_LIST_PATH}/${checklistId ?? ""}`) return;
+      if (href === checklistEditorPath(checklistId ?? "")) return;
 
       event.preventDefault();
       event.stopPropagation();
@@ -375,7 +386,7 @@ export function ChecklistEditorPage({
 
     if (!apiContext) {
       setLoading(false);
-      setLoadError("Selecione uma organização ativa para abrir o modelo.");
+      setLoadError("Selecione uma organização ativa para abrir o checklist.");
       return;
     }
 
@@ -524,7 +535,7 @@ export function ChecklistEditorPage({
       );
       return saved;
     } catch (error) {
-      await handleWriteError(error, "save", "Falha ao salvar o modelo.");
+      await handleWriteError(error, "save", "Falha ao salvar o checklist.");
       return null;
     } finally {
       setSaving(false);
@@ -574,7 +585,7 @@ export function ChecklistEditorPage({
   }
 
   async function handleSave() {
-    if (await persistDraft()) showToast("Modelo salvo. Publique para enviar ao aplicativo.", "ok");
+    if (await persistDraft()) showToast("Checklist salvo. Publique para enviar ao aplicativo.", "ok");
   }
 
   /** "Recarregar" (E3-08): GET e substitui o rascunho. Falha na leitura → travado como não confirmado. */
@@ -593,7 +604,7 @@ export function ChecklistEditorPage({
     setOpenedAt(new Date().toISOString());
     setSelectedComponentId(null);
     setDirty(false);
-    showToast("Modelo recarregado com a versão mais recente. As suas alterações não salvas foram descartadas.", "info");
+    showToast("Checklist recarregado com a versão mais recente. As suas alterações não salvas foram descartadas.", "info");
   }
 
   /**
@@ -611,7 +622,7 @@ export function ChecklistEditorPage({
     }
     setLock(nextEditorLock(fresh));
     if (await persistDraft({ base: fresh })) {
-      showToast("Modelo salvo por cima da versão anterior. Publique para enviar ao aplicativo.", "ok");
+      showToast("Checklist salvo por cima da versão anterior. Publique para enviar ao aplicativo.", "ok");
     }
   }
 
@@ -653,7 +664,7 @@ export function ChecklistEditorPage({
       setDirty(false);
       // Protótipo: publicar FECHA a pré-visualização (a conferência acabou; o toast confirma).
       setPreviewOpen(false);
-      showToast("Modelo publicado — já está disponível no aplicativo para as próximas ordens.", "ok");
+      showToast("Checklist publicado — já está disponível no aplicativo para as próximas ordens.", "ok");
     } catch (error) {
       const reason = applicabilityErrorMessage(error);
       if (reason) {
@@ -662,7 +673,7 @@ export function ChecklistEditorPage({
         // Nome repetido se resolve no cabeçalho; o resto, na aba das regras.
         if (!(error instanceof ApiError && error.reason === "template_name_exists")) setTab("aplicabilidade");
       } else {
-        await handleWriteError(error, "publish", "Falha ao publicar o modelo.");
+        await handleWriteError(error, "publish", "Falha ao publicar o checklist.");
       }
     } finally {
       setSaving(false);
@@ -701,15 +712,28 @@ export function ChecklistEditorPage({
       setLock(nextEditorLock(saved));
       showToast(
         nextStatus === "inactive"
-          ? "Modelo inativado — não entra em novas ordens."
-          : "Modelo reativado como rascunho. Publique para enviar ao aplicativo.",
+          ? "Checklist inativado — não entra em novas ordens."
+          : "Checklist reativado como rascunho. Publique para enviar ao aplicativo.",
         "ok",
       );
     } catch (error) {
-      await handleWriteError(error, "status", "Falha ao alterar a situação do modelo.");
+      await handleWriteError(error, "status", "Falha ao alterar a situação do checklist.");
     } finally {
       setSaving(false);
     }
+  }
+
+  function endDrag() {
+    setDragId(null);
+    setDropAt(null);
+  }
+
+  function dropField() {
+    if (draft && dragId !== null && dropAt && !lockReason) {
+      const next = moveEditorComponentTo(draft, dragId, dropAt.section, dropAt.beforeId);
+      if (next !== draft) applyDraft(next);
+    }
+    endDrag();
   }
 
   /** Sai do editor para `path` (ou para a lista). O toast só viaja quando o destino é a lista. */
@@ -739,7 +763,7 @@ export function ChecklistEditorPage({
     const destination = pendingExitPath;
     setConfirmExit(false);
     // O toast não sobrevive à troca de rota — a mensagem viaja no state e a lista a exibe.
-    if (await persistDraft()) leaveEditor(destination, "Modelo salvo.");
+    if (await persistDraft()) leaveEditor(destination, "Checklist salvo.");
   }
 
   const showSkeleton = loading && checklist === null;
@@ -750,18 +774,18 @@ export function ChecklistEditorPage({
   if (showErrorCard || !checklist || !draft) {
     const forbidden = loadStatus === 401 || loadStatus === 403;
     const missing = !forbidden && (loadStatus === 404 || loadError === null);
-    const back = <StatePanelAction variant="secondary" label="Voltar para a lista de modelos" onClick={() => leaveEditor(null)} />;
+    const back = <StatePanelAction variant="secondary" label="Voltar para a lista de checklists" onClick={() => leaveEditor(null)} />;
     return (
       <div className="page-stack ckb-page">
-        <PageHeader kicker="Modelo de checklist" title="Editor de modelo" />
+        <PageHeader kicker="Checklist" title="Editor do checklist" />
         {forbidden ? (
           <StatePanel tone="forbidden" title="Acesso não permitido" detail={loadError} actions={back} />
         ) : missing ? (
-          <StatePanel tone="empty" title="Modelo indisponível" detail={loadError ?? "O modelo não está mais disponível nesta organização."} actions={back} />
+          <StatePanel tone="empty" title="Checklist indisponível" detail={loadError ?? "O checklist não está mais disponível nesta organização."} actions={back} />
         ) : (
           <StatePanel
             tone="error"
-            title="Não foi possível abrir o modelo"
+            title="Não foi possível abrir o checklist"
             detail={loadError}
             actions={
               <>
@@ -780,7 +804,7 @@ export function ChecklistEditorPage({
   // Guard-rails de publicação (protótipo `blockers()`, espelhando o validator do backend).
   const publishBlockers = checklistPublishBlockers(draft);
   const publishState = publishButtonState(publishBlockers);
-  const statusActionLabel = checklist.status === "inactive" ? "Reativar modelo" : "Inativar modelo";
+  const statusActionLabel = checklist.status === "inactive" ? "Reativar checklist" : "Inativar checklist";
   // PR-02d — modal × dock: decisão ÚNICA e automática (largura da janela + aba ativa). O botão é
   // um só; não existe um segundo controle pedindo ao usuário que administre o layout.
   const previewMode: ChecklistPreviewMode =
@@ -830,7 +854,7 @@ export function ChecklistEditorPage({
     .join(" ");
 
   /** Tipo do modelo travado: o seletor não abre e explica (nunca `disabled`, que não diria nada). */
-  const typeLockReason = editorLockReasonFor(lock, "O tipo do modelo muda os campos");
+  const typeLockReason = editorLockReasonFor(lock, "O tipo do checklist muda os campos");
   function explainTypeKey(event: ReactKeyboardEvent<HTMLSelectElement>) {
     if (!typeLockReason || event.key === "Tab") return;
     event.preventDefault();
@@ -840,13 +864,24 @@ export function ChecklistEditorPage({
   return (
     <div className="ckb-ed" data-aparencia={appearance}>
       <div className="ckb-ed-head">
+        <div className="ckb-ed-head-row">
+        <button
+          type="button"
+          className="ckb-ed-back"
+          aria-label="Voltar para a lista de checklists"
+          title="Voltar para a lista de checklists"
+          onClick={handleBack}
+        >
+          <ChevronLeft size={15} aria-hidden="true" />
+          Voltar
+        </button>
         <PageHeader
-          kicker="Modelo de checklist"
+          kicker="Checklist"
           title={
             <input
               className="ckb-ed-name"
               value={draft.name}
-              aria-label="Nome do modelo"
+              aria-label="Nome do checklist"
               readOnly={!canUpdate || visibility.editingFrozen}
               onChange={(event) => applyDraft({ ...draft, name: event.target.value })}
             />
@@ -859,7 +894,7 @@ export function ChecklistEditorPage({
             <select
               className="ckb-ed-type"
               value={draft.type}
-              aria-label="Tipo do modelo"
+              aria-label="Tipo do checklist"
               disabled={!canUpdate || visibility.editingFrozen}
               {...(canUpdate && typeLockReason
                 ? { "aria-disabled": true, title: typeLockReason, "data-explica": typeLockReason }
@@ -901,15 +936,6 @@ export function ChecklistEditorPage({
           }
           actions={
           <div className="ckb-ed-head-actions">
-          <button
-            type="button"
-            className="ckb-ed-back"
-            aria-label="Voltar para a lista de modelos"
-            title="Voltar para a lista de modelos"
-            onClick={handleBack}
-          >
-            <ChevronLeft size={17} aria-hidden="true" />
-          </button>
             {/* PR-02c — promessa da ata do PR-02a: tirar de circulação um modelo é capacidade REAL
                 do backend e o lugar definitivo dela é o editor. Mesmo gate e mesma chamada da
                 lista (`updateTenantChecklist({ status })`). B-SAN3-22: Inativar confirma antes; Reativar
@@ -943,7 +969,7 @@ export function ChecklistEditorPage({
               onClick={() => setPreviewOpen((open) => !open)}
             >
               <Smartphone size={15} aria-hidden="true" />
-              Pré-visualizar
+              Ver
             </button>
             {visibility.save ? (
               <button
@@ -978,9 +1004,10 @@ export function ChecklistEditorPage({
           </div>
           }
         />
+        </div>
 
         <div className="ckb-ed-tabs-row">
-          <div className="ckb-ed-tabs" role="tablist" aria-label="Seções do modelo">
+          <div className="ckb-ed-tabs" role="tablist" aria-label="Seções do checklist">
             {TABS.map((item) => (
               <button
                 key={item.id}
@@ -1003,7 +1030,7 @@ export function ChecklistEditorPage({
           {visibility.runsLink && appearance !== "B" ? (
             <button type="button" className="ckb-ed-runs-link" onClick={() => guardedNavigate(CHECKLIST_RUNS_PATH)}>
               <ExternalLink size={14} aria-hidden="true" />
-              Ver execuções deste modelo
+              Ver vistorias
             </button>
           ) : null}
         </div>
@@ -1018,7 +1045,7 @@ export function ChecklistEditorPage({
           <span>{tab === "aplicabilidade" ? APPLICABILITY_MISSING_HERE_MESSAGE : APPLICABILITY_MISSING_MESSAGE}</span>
           {tab === "aplicabilidade" ? null : (
             <button type="button" className="ckb-ed-btn ckb-ed-btn--rule" onClick={() => handleTabChange("aplicabilidade")}>
-              Abrir aplicabilidade
+              Abrir Onde vale
             </button>
           )}
         </div>
@@ -1052,7 +1079,7 @@ export function ChecklistEditorPage({
           <span>{editorLockBanner(lock, checklist.status)}</span>
           {lock.kind === "unknown" ? (
             <button type="button" className="ckb-ed-link" onClick={() => void loadEditor()}>
-              Recarregar o modelo
+              Recarregar o checklist
             </button>
           ) : null}
         </div>
@@ -1065,7 +1092,7 @@ export function ChecklistEditorPage({
           </div>
           <div>
             <div className="ckb-readonly-title">Você está no modo somente leitura</div>
-            <div className="ckb-readonly-sub">Seu perfil permite consultar os modelos, mas não criar, editar ou publicar.</div>
+            <div className="ckb-readonly-sub">Seu perfil permite consultar os checklists, mas não criar, editar ou publicar.</div>
           </div>
         </div>
       ) : null}
@@ -1099,7 +1126,10 @@ export function ChecklistEditorPage({
             <div className="ckb-ed-col-head">
               <div>
                 <div className="ckb-ed-col-title">O formulário</div>
-                <div className="ckb-ed-col-sub">{editorCanvasMeta(draft, checklist.version)}</div>
+                <div className="ckb-ed-col-sub">
+                  {editorCanvasMeta(draft, checklist.version)}
+                  {visibility.fieldActions && !lockReason ? " · arraste para mudar a ordem" : ""}
+                </div>
               </div>
               {/* B-SAN3-22 (E3b-10): acrescentar seção é texto (`schema.sections`) — segue livre com a trava. */}
               {visibility.addSection ? (
@@ -1157,10 +1187,44 @@ export function ChecklistEditorPage({
                         </button>
                       ) : null}
                     </div>
-                    <div className="ckb-ed-section-items">
-                      {items.map((component) => (
+                    <div
+                      className="ckb-ed-section-items"
+                      onDragOver={(event) => {
+                        if (dragId === null) return;
+                        event.preventDefault();
+                        // Fora de um cartão (espaço vazio da seção): cai no fim dela.
+                        if (event.target === event.currentTarget) setDropAt({ section: sectionIndex, beforeId: null });
+                      }}
+                      onDrop={(event) => {
+                        event.preventDefault();
+                        dropField();
+                      }}
+                    >
+                      {items.map((component, position) => (
+                        <Fragment key={component.id}>
+                        {dropAt?.section === sectionIndex && dropAt.beforeId === component.id ? <div className="ckl-drop-line" aria-hidden="true" /> : null}
                         <EditorFieldCard
-                          key={component.id}
+                          draggable={visibility.fieldActions}
+                          dragging={dragId === component.id}
+                          onDragStart={(event) => {
+                            // Arrastar é mudança de campo: travado, não sai do lugar e a tela explica.
+                            if (lockReason) {
+                              event.preventDefault();
+                              explainLocked(lockReason);
+                              return;
+                            }
+                            event.dataTransfer.effectAllowed = "move";
+                            event.dataTransfer.setData("text/plain", component.id);
+                            setDragId(component.id);
+                          }}
+                          onDragOver={(event) => {
+                            if (dragId === null) return;
+                            event.preventDefault();
+                            const box = event.currentTarget.getBoundingClientRect();
+                            const after = event.clientY > box.top + box.height / 2;
+                            setDropAt({ section: sectionIndex, beforeId: after ? (items[position + 1]?.id ?? null) : component.id });
+                          }}
+                          onDragEnd={endDrag}
                           component={component}
                           selected={component.id === selectedComponentId}
                           showActions={visibility.fieldActions}
@@ -1172,7 +1236,9 @@ export function ChecklistEditorPage({
                           onDuplicate={() => handleDuplicate(component.id)}
                           onRemove={() => handleRemove(component.id)}
                         />
+                        </Fragment>
                       ))}
+                      {dropAt?.section === sectionIndex && dropAt.beforeId === null ? <div className="ckl-drop-line" aria-hidden="true" /> : null}
                       {items.length === 0 ? (
                         <div className="ckb-ed-section-empty">Seção vazia — adicione um campo pela coluna da esquerda</div>
                       ) : null}
@@ -1395,7 +1461,17 @@ function EditorFieldCard({
   onMove,
   onDuplicate,
   onRemove,
+  draggable = false,
+  dragging = false,
+  onDragStart,
+  onDragOver,
+  onDragEnd,
 }: {
+  readonly draggable?: boolean;
+  readonly dragging?: boolean;
+  readonly onDragStart?: (event: ReactDragEvent<HTMLDivElement>) => void;
+  readonly onDragOver?: (event: ReactDragEvent<HTMLDivElement>) => void;
+  readonly onDragEnd?: () => void;
   readonly component: ChecklistEditorComponent;
   readonly selected: boolean;
   readonly showActions: boolean;
@@ -1416,9 +1492,16 @@ function EditorFieldCard({
   return (
     // O card inteiro seleciona no clique (mouse), mas o alvo ACESSÍVEL é o botão do rótulo —
     // um `role="button"` no contêiner aninharia os botões de ação dentro de outro botão.
-    <div className={selected ? "ckb-ed-field ckb-ed-field--selected" : "ckb-ed-field"} onClick={onSelect}>
-      {/* Grip DECORATIVO: a reordenação real é pelos botões ↑/↓ (o protótipo também não
-          implementa arrastar-e-soltar aqui; DnD real exigiria dependência nova + junta). */}
+    <div
+      className={`ckb-ed-field${selected ? " ckb-ed-field--selected" : ""}${dragging ? " ckb-ed-field--dragging" : ""}`}
+      onClick={onSelect}
+      draggable={draggable}
+      onDragStart={onDragStart}
+      onDragOver={onDragOver}
+      onDragEnd={onDragEnd}
+      data-campo={component.id}
+    >
+      {/* Arrastar é o gesto do ponteiro (HTML nativo, sem biblioteca); no teclado, os botões ↑/↓. */}
       <span className="ckb-ed-field-grip" title="Arrastar para reordenar" aria-hidden="true">
         <GripVertical size={15} />
       </span>
@@ -1524,7 +1607,7 @@ function PublishEffectsCard() {
     <div className="ckb-ed-publish-card">
       <div className="ckb-ed-publish-title">O que acontece ao publicar</div>
       <p className="ckb-ed-publish-text">
-        Publicar congela esta versão do modelo. Ordens já despachadas continuam com a versão que receberam — nada muda
+        Publicar congela esta versão do checklist. Ordens já despachadas continuam com a versão que receberam — nada muda
         para o técnico que já está em campo.
       </p>
       <div className="ckb-ed-publish-tiles">
@@ -1579,7 +1662,7 @@ export function ExitConfirmDialog({
           Sair sem salvar?
         </div>
         <p className="ckb-ed-modal-text">
-          Você tem alterações que ainda não foram salvas neste modelo. Se sair agora, elas serão perdidas.
+          Você tem alterações que ainda não foram salvas neste checklist. Se sair agora, elas serão perdidas.
         </p>
         <div className="ckb-ed-modal-actions">
           {/* Diálogo modal: o foco entra nele pela opção CONSERVADORA (continuar editando) —
@@ -1623,8 +1706,8 @@ export function InactivateConfirmDialog({
 
   const inField =
     activeRuns === null || activeRuns === 0
-      ? "Quem está no campo com este modelo termina a vistoria normalmente."
-      : `Quem está no campo termina: ${activeRuns === 1 ? "a vistoria em andamento continua" : `as ${activeRuns} vistorias em andamento continuam`} com este modelo.`;
+      ? "Quem está no campo com este checklist termina a vistoria normalmente."
+      : `Quem está no campo termina: ${activeRuns === 1 ? "a vistoria em andamento continua" : `as ${activeRuns} vistorias em andamento continuam`} com este checklist.`;
 
   return (
     <div className="ckb-ed-modal-overlay">
@@ -1633,15 +1716,15 @@ export function InactivateConfirmDialog({
           <Ban size={22} />
         </div>
         <div className="ckb-ed-modal-title" id="ckb-inactivate-title">
-          Inativar este modelo?
+          Inativar este checklist?
         </div>
-        <p className="ckb-ed-modal-text">As novas ordens deixam de usar o modelo. {inField}</p>
+        <p className="ckb-ed-modal-text">As novas ordens deixam de usar o checklist. {inField}</p>
         <div className="ckb-ed-modal-actions">
           <button type="button" className="ckb-ed-modal-btn" autoFocus onClick={onCancel}>
             Continuar editando
           </button>
           <button type="button" className="ckb-ed-modal-btn ckb-ed-modal-btn--danger" onClick={onConfirm}>
-            Inativar modelo
+            Inativar checklist
           </button>
         </div>
       </div>
@@ -1674,17 +1757,17 @@ export function ConcurrentEditDialog({
           <AlertTriangle size={22} />
         </div>
         <div className="ckb-ed-modal-title" id="ckb-conflict-title">
-          Outra pessoa alterou este modelo
+          Outra pessoa alterou este checklist
         </div>
         <p className="ckb-ed-modal-text">
-          Este modelo foi alterado por outra pessoa depois que você o abriu. Recarregar traz a versão mais recente e
+          Este checklist foi alterado por outra pessoa depois que você o abriu. Recarregar traz a versão mais recente e
           descarta as suas alterações não salvas; sobrescrever mantém as suas e substitui as dela.
         </p>
         {when ? <div className="ckb-ed-modal-when">{when}</div> : null}
         <div className="ckb-ed-modal-actions">
           {/* Foco na saída CONSERVADORA: recarregar não destrói o trabalho de quem já salvou. */}
           <button type="button" className="ckb-ed-modal-btn" autoFocus onClick={onReload}>
-            Recarregar o modelo
+            Recarregar o checklist
           </button>
           {onOverwrite ? (
             <button type="button" className="ckb-ed-modal-btn ckb-ed-modal-btn--danger" onClick={onOverwrite}>

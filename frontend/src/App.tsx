@@ -12,10 +12,8 @@ import { TariffsRouteGuard } from "./guards/TariffsRouteGuard";
 import { ErrorState } from "./components/ui";
 import { AppShell } from "./layouts/AppShell";
 import { PlatformLayout } from "./layouts/PlatformLayout";
-import { ChecklistEditorPage } from "./modules/checklists/pages/ChecklistEditorPage";
 import { ChecklistRuntimePage } from "./modules/checklists/pages/ChecklistRuntimePage";
-import { ChecklistRunsPage } from "./modules/checklists/pages/ChecklistRunsPage";
-import { TenantChecklistsPage } from "./modules/checklists/pages/TenantChecklistsPage";
+import { ChecklistEditorRedirect, ChecklistsPage } from "./modules/checklists/pages/ChecklistsPage";
 import { NotificationsPage } from "./modules/notifications/pages/NotificationsPage";
 import { QrLabelResolvePage } from "./modules/patios/processes/qr-label/QrLabelResolvePage";
 import { TenantSettingsPage } from "./modules/settings/pages/TenantSettingsPage";
@@ -1119,11 +1117,20 @@ export function App() {
                 </PermissionGuard>
               }
             />
+            {/* D-DONO-2912-CHECKLISTS-UMA-TELA — uma tela, duas abas; cada aba com a permissão que tinha. */}
             <Route
               path="/operations/checklists"
               element={
-                <PermissionGuard permissions={["checklist_runs:read", "checklist_runs:create"]}>
-                  <ChecklistRunsPage />
+                <PermissionGuard permissions={["checklist_runs:read", "checklist_runs:create", "tenant_checklists:read"]}>
+                  <ChecklistsPage />
+                </PermissionGuard>
+              }
+            />
+            <Route
+              path="/operations/checklists/montagem/:checklistId"
+              element={
+                <PermissionGuard permissions={["tenant_checklists:read"]}>
+                  <ChecklistsPage editor />
                 </PermissionGuard>
               }
             />
@@ -1159,22 +1166,20 @@ export function App() {
                 </PermissionGuard>
               }
             />
+            {/* Endereços antigos: mesmo gate de antes, e levam à aba Montagem da tela Checklists. */}
             <Route
               path="/administrator/checklists"
               element={
                 <PermissionGuard permissions={["tenant_checklists:read"]}>
-                  <TenantChecklistsPage />
+                  <Navigate to="/operations/checklists?aba=montagem" replace />
                 </PermissionGuard>
               }
             />
-            {/* CHECKLIST P1 PR-02b — editor do modelo em sub-rota deep-linkável, sob o MESMO gate
-                da lista (`tenant_checklists:read`); as ações de escrita têm esconde-fino próprio
-                dentro da tela e o backend segue sendo a autoridade (§2.4). */}
             <Route
               path="/administrator/checklists/:checklistId"
               element={
                 <PermissionGuard permissions={["tenant_checklists:read"]}>
-                  <ChecklistEditorPage />
+                  <ChecklistEditorRedirect />
                 </PermissionGuard>
               }
             />

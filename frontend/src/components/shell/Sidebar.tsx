@@ -32,6 +32,8 @@ export type SidebarProps = {
   readonly onSignOut: () => void;
   /** Encaixe da busca (abre a paleta de comandos). Sem ele, a busca não é desenhada. */
   readonly onOpenSearch?: () => void;
+  /** A lista da busca aberta: desce ancorada no próprio campo. Fechada, não desenha nada. */
+  readonly searchPanel?: ReactNode;
   /** Encaixe do sino. `null`/ausente: sem sino (quem não lê notificações). */
   readonly bell?: { readonly href: string; readonly unread: number } | null;
   /** Encaixe do gatilho do menu de aparência de cada shell. */
@@ -89,6 +91,7 @@ export function Sidebar({
   onToggleCollapsed,
   onSignOut,
   onOpenSearch,
+  searchPanel,
   bell,
   appearance,
   settingsHref,
@@ -156,13 +159,16 @@ export function Sidebar({
 
       <div className="ps-sb__linha">
         {onOpenSearch ? (
-          <button type="button" className="ps-sb__busca ps-alvo" aria-keyshortcuts="Control+K" title={collapsed ? SEARCH_LABEL : undefined} onClick={onOpenSearch}>
-            <Search size={16} aria-hidden="true" focusable="false" />
-            <span className="ps-sb__busca-texto">{SEARCH_LABEL}</span>
-            <kbd className="ps-sb__kbd" aria-hidden="true">
-              Ctrl K
-            </kbd>
-          </button>
+          <span className="ps-sb__busca-ancora">
+            <button type="button" className="ps-sb__busca ps-alvo" aria-keyshortcuts="Control+K" title={collapsed ? SEARCH_LABEL : undefined} onClick={onOpenSearch}>
+              <Search size={16} aria-hidden="true" focusable="false" />
+              <span className="ps-sb__busca-texto">{SEARCH_LABEL}</span>
+              <kbd className="ps-sb__kbd" aria-hidden="true">
+                Ctrl K
+              </kbd>
+            </button>
+            {searchPanel}
+          </span>
         ) : null}
         {appearance ? <span className="ps-sb__aparencia">{appearance}</span> : null}
       </div>

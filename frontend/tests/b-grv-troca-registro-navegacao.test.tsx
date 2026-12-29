@@ -51,6 +51,10 @@ const permissions = new Set<string>();
   ts.forEachChild(node, visit);
 })(ts.createSourceFile("App.tsx", APP, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX));
 
+// Endereço antigo que só redireciona não tem tela própria: o destino é outra rota desta mesma lista.
+const redirects = numbered.filter((route) => new RegExp(`path="${route}"[^/]*?<PermissionGuard[^>]*>\\s*<\\w*Redirect\\b`).test(APP));
+for (const route of redirects) numbered.splice(numbered.indexOf(route), 1);
+
 const A = "11111111-1111-4111-8111-111111111111";
 const B = "22222222-2222-4222-8222-222222222222";
 const addressOf = (route: string, id: string) => route.replace(/:\w+/g, id);
@@ -114,6 +118,7 @@ async function withApp(address: string, platform: boolean, run: (page: () => Min
 
 test("T-02 de A para B e da organização 1 para a 2, toda rota com número recomeça; mudar só a busca não", async (t) => {
   assert.ok(numbered.length > 0, "nenhuma rota lida do App");
+  assert.deepEqual(redirects, ["/administrator/checklists/:checklistId"], "só o endereço antigo do editor fica de fora");
   for (const route of numbered) {
     await t.test(route, async (t) => {
       await withApp(addressOf(route, A), route.startsWith("/platform/"), async (page) => {

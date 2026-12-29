@@ -27,7 +27,7 @@ import type { ChecklistEditorDraft } from "../checklist-editor.model";
 // técnico vai ver. A tela passa a dizer o que ela REALMENTE é: a montagem do formulário.
 const PREVIEW_TITLE = "Como o formulário fica montado";
 const PREVIEW_SUB =
-  "Uma simulação da ordem e do conteúdo dos campos no aplicativo de campo — não uma cópia do visual do aplicativo. Confira antes de publicar: depois de publicado, o modelo já sai nas próximas ordens.";
+  "Uma simulação da ordem e do conteúdo dos campos no aplicativo de campo — não uma cópia do visual do aplicativo. Confira antes de publicar: depois de publicado, o checklist já sai nas próximas ordens.";
 
 function focusableWithin(root: HTMLElement | null): HTMLElement[] {
   if (!root) return [];
@@ -150,7 +150,7 @@ export function ChecklistPreviewModal({
           </div>
 
           <div className="ckb-pv-summary">
-            <div className="ckb-pv-summary-title">Resumo do modelo</div>
+            <div className="ckb-pv-summary-title">Resumo do checklist</div>
             <div className="ckb-pv-stats">
               {stats.map((stat) => (
                 <div key={stat.key} className="ckb-pv-stat">
@@ -179,7 +179,7 @@ export function ChecklistPreviewModal({
           ) : (
             <div className="ckb-pv-banner ckb-pv-banner--ok" role="status">
               <Check size={16} aria-hidden="true" />
-              <span>Modelo pronto para publicar</span>
+              <span>Checklist pronto para publicar</span>
             </div>
           )}
 
@@ -202,7 +202,7 @@ export function ChecklistPreviewModal({
                 <Send size={15} aria-hidden="true" />
                 {/* Junta PR-02d: rótulo diz o que está acontecendo — sem isto o usuário via um
                     botão azul intacto que só não respondia durante a publicação. */}
-                {publishBusy ? "Publicando…" : "Publicar modelo"}
+                {publishBusy ? "Publicando…" : "Publicar checklist"}
               </button>
             ) : null}
           </div>

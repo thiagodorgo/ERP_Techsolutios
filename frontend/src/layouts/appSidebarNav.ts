@@ -83,10 +83,8 @@ const DESPACHOS: NavItem = { label: "Despachos", path: "/operations/dispatches",
 const MAPA: NavItem = { label: "Mapa Operacional", path: "/operations/map", icon: MapPin };
 const APROVACOES: NavItem = { label: "Aprovações", path: "/approvals", icon: CheckCircle };
 const CHECKLISTS: NavItem = { label: "Checklists", path: "/operations/checklists", icon: ListChecks };
-// CHECKLIST P1 — o BUILDER de modelos (/administrator/checklists) existia como rota mas não tinha item de menu
-// (órfão: só alcançável digitando a URL — achado do dono). Entra em ADMINISTRAÇÃO; gate real = tenant_checklists:read
-// (registry tenantNavigation + PermissionGuard da rota; o backend é a autoridade).
-const MODELOS_CHECKLIST: NavItem = { label: "Modelos de Checklist", path: "/administrator/checklists", icon: ClipboardList };
+// D-DONO-2912-CHECKLISTS-UMA-TELA — uma entrada só: Vistorias e Montagem são abas de Checklists.
+const CHECKLIST_BUILD_PATH = "/administrator/checklists";
 const ORCAMENTOS: NavItem = { label: "Orçamentos", path: "/operations/quotes", icon: Calculator };
 
 const VIATURAS: NavItem = { label: "Viaturas", path: "/cadastros/viaturas", icon: Truck };
@@ -235,7 +233,7 @@ const G_GESTAO_FULL: NavGroup = {
 };
 const G_ADMIN_FULL: NavGroup = {
   label: "ADMINISTRAÇÃO",
-  items: [USUARIOS, PERFIS_ACESSO, ACESSOS, SESSOES, CREDENCIAIS_AUTORIDADE, NOTIFICACOES, CENTRAL_NOTIFICACOES, MODELOS_CHECKLIST, CONFIGURACOES, CONFIGURACAO_FISCAL, AUDITORIA, ACERVO, CONTAS_ANTIGAS, MINHA_ASSINATURA],
+  items: [USUARIOS, PERFIS_ACESSO, ACESSOS, SESSOES, CREDENCIAIS_AUTORIDADE, NOTIFICACOES, CENTRAL_NOTIFICACOES, CONFIGURACOES, CONFIGURACAO_FISCAL, AUDITORIA, ACERVO, CONTAS_ANTIGAS, MINHA_ASSINATURA],
 };
 // Ω4C PR-14 — grupo TELEMETRIA (papéis com telemetry:read: tenant_admin/manager/field_dispatcher/auditor).
 // Visível para os roleKind admin/gestor/dispatcher; o backend é a autoridade final (rota PermissionGuard
@@ -257,7 +255,7 @@ export const MODULE_NAV: Readonly<Record<string, readonly NavItem[]>> = {
   os: [OS, APROVACOES],
   despacho: [DESPACHOS, MAPA],
   orcamentos: [ORCAMENTOS],
-  vistorias: [CHECKLISTS, MODELOS_CHECKLIST],
+  vistorias: [CHECKLISTS],
   frota: [VIATURAS, REBOQUES, GUINCHEIROS, ABASTECIMENTO, MANUTENCAO, PEDIDOS_COMPRA, MULTAS, SEGUROS, DANOS],
   cadastros: [CLIENTES, PESSOAS, FILIAIS, FORNECEDORES, EQUIPES, PROFISSIONAIS, SERVICOS, TABELAS_VALORES, TARIFAS, TAGS, CLASSIFICACOES_FINANCEIRAS, TIPOS_VEICULO, PONTOS_INTERESSE, CIDADES],
   estoque: [ESTOQUE],
@@ -305,7 +303,7 @@ export const NAV_BY_ROLE: Record<RoleKind, readonly NavGroup[]> = {
     { label: "OPERAÇÃO", items: [OS, ORCAMENTOS, APROVACOES, CHECKLISTS] },
     { label: "FROTA", items: [ABASTECIMENTO, MANUTENCAO, PEDIDOS_COMPRA, MULTAS, SEGUROS, DANOS, EXTRATO_PROFISSIONAL] },
     { label: "GESTÃO", items: [PESSOAS, CLIENTES, SERVICOS, CLASSIFICACOES_FINANCEIRAS, ESTOQUE, REMUNERACOES, FINANCEIRO, COBRANCAS, PAGAMENTOS, CHEQUES, FECHAMENTO, REPASSE, DOCUMENTOS_FISCAIS, ESTOQUE_CUSTODIA, FATURAMENTO, CONTAS_RELATORIO, PRESTACAO_MENSAL] },
-    { label: "ADMINISTRAÇÃO", items: [NOTIFICACOES, MODELOS_CHECKLIST, CONFIGURACAO_FISCAL, MINHA_ASSINATURA] },
+    { label: "ADMINISTRAÇÃO", items: [NOTIFICACOES, CONFIGURACAO_FISCAL, MINHA_ASSINATURA] },
   ],
   // B-SAN3-04a (item 38, P-026) — Estoque (inventory): menu PRÓPRIO. Antes o papel não tinha rótulo, caía em "gestor"
   // e o backend negava 24 dos 28 itens que o menu oferecia. Cada item aqui tem guard que o papel TEM
@@ -316,7 +314,7 @@ export const NAV_BY_ROLE: Record<RoleKind, readonly NavGroup[]> = {
     G_VISAO_GERAL,
     { label: "OPERAÇÃO", items: [CHECKLISTS] },
     { label: "GESTÃO", items: [ESTOQUE] },
-    { label: "ADMINISTRAÇÃO", items: [NOTIFICACOES, MODELOS_CHECKLIST] },
+    { label: "ADMINISTRAÇÃO", items: [NOTIFICACOES] },
   ],
   // support — apenas administração limitada (nunca Frota/Cadastros/Operação).
   support: [{ label: "ADMINISTRAÇÃO", items: [USUARIOS, NOTIFICACOES, PERFIS_ACESSO, AUDITORIA, MINHA_ASSINATURA] }],
@@ -699,6 +697,14 @@ export function computeHiddenNavPaths(
       if (!canAccessProcessReport(permissions, key)) hidden.add(access.path);
     }
   }
+  // Checklists é UMA entrada para as duas abas: aparece se a pessoa alcança Vistorias OU Montagem. O menu do servidor
+  // continua valendo para cada uma (`/operations/checklists` e `/administrator/checklists`).
+  const served = (path: string) => !governedPaths.includes(path) || visible.has(path);
+  const holds = (...keys: string[]) => !permissions || keys.some((key) => permissions.includes(key));
+  const runs = served(CHECKLISTS.path) && holds("checklist_runs:read", "checklist_runs:create");
+  const build = served(CHECKLIST_BUILD_PATH) && holds("tenant_checklists:read");
+  if (runs || build) hidden.delete(CHECKLISTS.path);
+  else hidden.add(CHECKLISTS.path);
   return hidden;
 }
 

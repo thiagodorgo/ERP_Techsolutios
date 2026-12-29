@@ -19,6 +19,7 @@ import type {
   CreateChecklistMarkerInput,
 } from "../types";
 import { ChecklistAttachmentList } from "./ChecklistAttachmentList";
+import { ChecklistEvidencePhotos } from "./ChecklistEvidencePhotos";
 import { ChecklistAttachmentUploader } from "./ChecklistAttachmentUploader";
 
 export function ChecklistRuntimeField({
@@ -145,6 +146,7 @@ export function ChecklistRuntimeField({
     if (component.type === "photo_upload") {
       return (
         <EvidenceBlock
+          minimumPhotos={typeof component.config.minPhotos === "number" ? component.config.minPhotos : 0}
           context={context}
           runId={runId}
           componentId={component.id}
@@ -224,7 +226,9 @@ function EvidenceBlock({
   disabled,
   metadata,
   onAttachmentUploaded,
+  minimumPhotos = 0,
 }: {
+  readonly minimumPhotos?: number;
   readonly title?: string;
   readonly context: ChecklistApiContext;
   readonly runId?: string;
@@ -250,6 +254,14 @@ function EvidenceBlock({
           onUploaded={onAttachmentUploaded}
         />
       )}
+      {runId ? (
+        <ChecklistEvidencePhotos
+          title={title}
+          attachments={attachments}
+          minimum={minimumPhotos}
+          onDownload={(attachment) => downloadChecklistAttachment(context, runId, attachment.id)}
+        />
+      ) : null}
       {runId ? (
         <ChecklistAttachmentList
           attachments={attachments}

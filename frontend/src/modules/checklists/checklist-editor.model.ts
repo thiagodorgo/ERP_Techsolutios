@@ -36,9 +36,13 @@ export type ChecklistEditorDraft = {
   readonly components: readonly ChecklistEditorComponent[];
 };
 
+/** D-DONO-2912-CHECKLISTS-UMA-TELA — as duas abas da tela Checklists (a Montagem abre a lista e o editor). */
+export const CHECKLIST_LIST_PATH = "/operations/checklists?aba=montagem";
+export const CHECKLIST_RUNS_PATH = "/operations/checklists";
+
 /** Deep-link do editor (rota registrada em App.tsx sob o MESMO guard da lista). */
 export function checklistEditorPath(checklistId: string): string {
-  return `/administrator/checklists/${encodeURIComponent(checklistId)}`;
+  return `/operations/checklists/montagem/${encodeURIComponent(checklistId)}`;
 }
 
 /** Título da seção única quando o template ainda não tem seções salvas (modelos pré-editor). */
@@ -189,6 +193,32 @@ export function moveEditorComponent(
   components[index] = draft.components[target.position];
   components[target.position] = draft.components[index];
   return { ...draft, components };
+}
+
+/**
+ * Arrastar no formulário: leva o campo para a seção `sectionIndex`, ANTES de `beforeId` (`null` = fim da seção).
+ * Devolve o MESMO rascunho quando nada muda, para soltar no lugar de origem não sujar a tela.
+ */
+export function moveEditorComponentTo(
+  draft: ChecklistEditorDraft,
+  componentId: string,
+  sectionIndex: number,
+  beforeId: string | null,
+): ChecklistEditorDraft {
+  const source = draft.components.find((component) => component.id === componentId);
+  if (!source || beforeId === componentId) return draft;
+  if (sectionIndex < 0 || sectionIndex >= draft.sections.length) return draft;
+
+  const from = componentSectionIndex(source, draft.sections.length);
+  const rest = draft.components.filter((component) => component.id !== componentId);
+  const found = beforeId === null ? -1 : rest.findIndex((component) => component.id === beforeId);
+  const at = found < 0 ? rest.length : found;
+  const moved = from === sectionIndex ? source : { ...source, config: { ...source.config, sectionIndex } };
+  const components = [...rest.slice(0, at), moved, ...rest.slice(at)];
+  const next = { ...draft, components };
+  const layout = (value: ChecklistEditorDraft) =>
+    value.sections.map((_, index) => componentsInSection(value, index).map((component) => component.id).join()).join("|");
+  return layout(next) === layout(draft) ? draft : next;
 }
 
 /** Duplicar: cópia profunda do config, rótulo + " (cópia)", mesma seção, ao final dela. */
@@ -480,7 +510,7 @@ export function checklistSaveBlockers(draft: ChecklistEditorDraft): readonly str
   const blockers: string[] = [];
 
   if (draft.components.length === 0) {
-    blockers.push("Adicione ao menos 1 campo ao formulário para salvar — o modelo não pode ficar vazio.");
+    blockers.push("Adicione ao menos 1 campo ao formulário para salvar — o checklist não pode ficar vazio.");
   }
 
   const withoutOptions = choiceComponentsWithoutOptions(draft);
@@ -498,7 +528,7 @@ export function checklistSaveBlockers(draft: ChecklistEditorDraft): readonly str
   }
 
   if (draft.name.trim().length === 0) {
-    blockers.push("Dê um nome ao modelo para salvar.");
+    blockers.push("Dê um nome ao checklist para salvar.");
   }
 
   return blockers;
@@ -580,7 +610,7 @@ export function nextEditorLock(response: { readonly activeRuns?: unknown } | nul
 }
 
 export const EDITOR_LOCK_UNKNOWN_MESSAGE =
-  "Não foi possível confirmar se há vistorias em andamento — recarregue o modelo para mudar os campos.";
+  "Não foi possível confirmar se há vistorias em andamento — recarregue o checklist para mudar os campos.";
 
 /** "1 vistoria em andamento" · "N vistorias em andamento". */
 export function activeRunsPhrase(count: number): string {
@@ -595,7 +625,7 @@ function untilTheyFinish(count: number): string {
 export function editorLockReason(lock: ChecklistEditorLock): string {
   if (lock.kind === "free") return "";
   if (lock.kind === "unknown") return EDITOR_LOCK_UNKNOWN_MESSAGE;
-  return `Há ${activeRunsPhrase(lock.activeRuns)} com este modelo. Agora só os textos podem mudar; para mudar campos, inative o modelo e espere ${untilTheyFinish(lock.activeRuns)}.`;
+  return `Há ${activeRunsPhrase(lock.activeRuns)} com este checklist. Agora só os textos podem mudar; para mudar campos, inative o checklist e espere ${untilTheyFinish(lock.activeRuns)}.`;
 }
 
 /** Motivo de um controle específico: "<o que muda>: fica travado enquanto houver N vistorias em andamento." */
@@ -611,9 +641,9 @@ export function editorLockBanner(lock: ChecklistEditorLock, status: TenantCheckl
   if (lock.kind === "unknown") return EDITOR_LOCK_UNKNOWN_MESSAGE;
   const runs = activeRunsPhrase(lock.activeRuns);
   if (status === "inactive") {
-    return `O modelo está inativo: as novas ordens já não o usam. ${capitalize(runs)} ainda o ${lock.activeRuns === 1 ? "usa" : "usam"}; até ${untilTheyFinish(lock.activeRuns)}, só os textos podem mudar.`;
+    return `O checklist está inativo: as novas ordens já não o usam. ${capitalize(runs)} ainda o ${lock.activeRuns === 1 ? "usa" : "usam"}; até ${untilTheyFinish(lock.activeRuns)}, só os textos podem mudar.`;
   }
-  return `Há ${runs} com este modelo. Agora só os textos podem mudar: nome, descrição, nomes de seção, pergunta e ajuda. Para mudar campos, inative o modelo e espere as vistorias terminarem.`;
+  return `Há ${runs} com este checklist. Agora só os textos podem mudar: nome, descrição, nomes de seção, pergunta e ajuda. Para mudar campos, inative o checklist e espere as vistorias terminarem.`;
 }
 
 /** Reativar volta a rascunho, o que cortaria as vistorias: travado enquanto houver alguma (ou enquanto não confirmado). */
@@ -621,7 +651,7 @@ export function reactivateLockReason(lock: ChecklistEditorLock): string {
   if (lock.kind === "free") return "";
   if (lock.kind === "unknown") return EDITOR_LOCK_UNKNOWN_MESSAGE;
   const which = lock.activeRuns === 1 ? "a vistoria em andamento" : `as ${lock.activeRuns} vistorias em andamento`;
-  return `Reativar volta o modelo para rascunho, e isso cortaria ${which}. Espere ${untilTheyFinish(lock.activeRuns)}.`;
+  return `Reativar volta o checklist para rascunho, e isso cortaria ${which}. Espere ${untilTheyFinish(lock.activeRuns)}.`;
 }
 
 /**
@@ -648,7 +678,7 @@ export function editorLockPill(lock: ChecklistEditorLock, appearance: "A" | "B" 
 /** Subtítulo do painel "Em uso agora" (C) — sem afirmar versão (E3b-16, D-007). */
 export function editorLockPanelSub(lock: ChecklistEditorLock): string {
   if (lock.kind !== "locked") return EDITOR_LOCK_UNKNOWN_MESSAGE;
-  return `${activeRunsPhrase(lock.activeRuns)} ${lock.activeRuns === 1 ? "usa" : "usam"} este modelo`;
+  return `${activeRunsPhrase(lock.activeRuns)} ${lock.activeRuns === 1 ? "usa" : "usam"} este checklist`;
 }
 
 function capitalize(text: string): string {
@@ -700,7 +730,7 @@ export async function resolveWriteError(
     kind: "in_use",
     latest,
     lock,
-    message: lock.kind === "free" ? "A situação do modelo mudou enquanto você editava. Confira e tente de novo." : editorLockReason(lock),
+    message: lock.kind === "free" ? "A situação do checklist mudou enquanto você editava. Confira e tente de novo." : editorLockReason(lock),
   };
 }
 
@@ -727,12 +757,12 @@ export function diffEditorDraft(server: TenantChecklist, draft: ChecklistEditorD
   const rows: ChecklistDraftDifference[] = [];
   const text = (value: string) => (value.trim().length > 0 ? value : "—");
 
-  if (saved.name !== draft.name) rows.push({ label: "Nome do modelo", saved: text(saved.name), mine: text(draft.name) });
+  if (saved.name !== draft.name) rows.push({ label: "Nome do checklist", saved: text(saved.name), mine: text(draft.name) });
   if (saved.description !== draft.description) {
     rows.push({ label: "Descrição", saved: text(saved.description), mine: text(draft.description) });
   }
   if (saved.type !== draft.type) {
-    rows.push({ label: "Tipo do modelo", saved: checklistTypeLabel[saved.type] ?? "—", mine: checklistTypeLabel[draft.type] ?? "—" });
+    rows.push({ label: "Tipo do checklist", saved: checklistTypeLabel[saved.type] ?? "—", mine: checklistTypeLabel[draft.type] ?? "—" });
   }
 
   const sectionCount = Math.max(saved.sections.length, draft.sections.length);

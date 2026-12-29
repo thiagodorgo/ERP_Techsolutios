@@ -1,12 +1,14 @@
 import { ClipboardList, Play, Truck, Wrench } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
 
 import { ProportionBars } from "../../../components/charts/ProportionBars";
 import type { DenseColumn } from "../../../components/dense-list";
 import { DenseListPagination, DenseTable, useDenseList } from "../../../components/dense-list";
+import { normalizeText } from "../../../components/command-palette/logic";
+import { usePaletteSource } from "../../../components/command-palette/sources";
 import { DetailProp, FilterChip, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction, StatusPill } from "../../../components/patterns";
-import { Button, Card, SearchBar, Skeleton } from "../../../components/ui";
+import { Button, Card, Skeleton } from "../../../components/ui";
 import { useAutoRefresh } from "../../../hooks/useAutoRefresh";
 import { useAuth } from "../../../providers/AuthProvider";
 import { usePermissions } from "../../../providers/PermissionProvider";
@@ -34,7 +36,7 @@ export function isChecklistRefusal(error: unknown): boolean {
 
 type Loaded = { readonly scope: string; readonly items: readonly ChecklistAvailableItem[]; readonly at: string };
 
-export function ChecklistRunsPage() {
+export function ChecklistRunsPage({ tabs = null }: { readonly tabs?: ReactNode } = {}) {
   const navigate = useNavigate();
   const { session } = useAuth();
   const { activeContext } = useTenantContext();
@@ -44,6 +46,8 @@ export function ChecklistRunsPage() {
   const [loadedData, setLoadedData] = useState<Loaded | null>(null);
   const [typeFilter, setTypeFilter] = useState<TenantChecklistType | null>(null);
   const [expandedId, setExpandedId] = useState<string | null>(null);
+  // Item escolhido na busca da barra lateral: a lista mostra só ele, aberto, até "Limpar filtro".
+  const [focusId, setFocusId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [failed, setFailed] = useState(false);
   const [refused, setRefused] = useState(false);
@@ -95,14 +99,27 @@ export function ChecklistRunsPage() {
   const data = loadedData?.scope === scope ? loadedData : null;
   const items = useMemo(() => data?.items ?? [], [data]);
 
-  const searchFilter = useCallback((list: readonly ChecklistAvailableItem[], base: { search: string }) => {
-    const normalized = base.search.trim().toLowerCase();
-    return list.filter((item) => !normalized || [item.name, item.description ?? "", item.type].some((value) => value.toLowerCase().includes(normalized)));
-  }, []);
   const denseFilter = useCallback(
-    (list: readonly ChecklistAvailableItem[], base: { search: string }) => searchFilter(list, base).filter((item) => !typeFilter || item.type === typeFilter),
-    [searchFilter, typeFilter],
+    (list: readonly ChecklistAvailableItem[]) => list.filter((item) => (!typeFilter || item.type === typeFilter) && (!focusId || item.id === focusId)),
+    [typeFilter, focusId],
   );
+
+  const paletteSource = useCallback(
+    (query: string) =>
+      items
+        .filter((item) => normalizeText(item.name).includes(normalizeText(query)))
+        .map((item) => ({
+          id: item.id,
+          label: item.name,
+          open: () => {
+            setTypeFilter(null);
+            setFocusId(item.id);
+            setExpandedId(item.id);
+          },
+        })),
+    [items],
+  );
+  usePaletteSource(refused ? null : paletteSource);
 
   const columns: DenseColumn<ChecklistAvailableItem>[] = [
     { key: "name", header: "Checklist", sortable: true, sortValue: (item) => item.name, render: (item) => <strong>{item.name}</strong> },
@@ -114,7 +131,7 @@ export function ChecklistRunsPage() {
   // CA-I: na janela estreita, a coluna que também está no detalhe sai da linha.
   const tight = useNarrowScreen("(max-width: 800px)");
   const dense = useDenseList<ChecklistAvailableItem>({ items, columns, filter: denseFilter, defaultSort: { key: "name", dir: "asc" } });
-  const scoped = useMemo(() => searchFilter(items, { search: dense.search }), [searchFilter, items, dense.search]);
+  const scoped = items;
 
   if (!context) {
     return <StatePanel tone="error" title="Contexto operacional indisponível" detail="Selecione uma organização e uma filial antes de executar checklists." />;
@@ -123,17 +140,16 @@ export function ChecklistRunsPage() {
   const noData = !data;
   const countOf = (type: TenantChecklistType) => scoped.filter((item) => item.type === type).length;
   const toggleType = (type: TenantChecklistType | null) => {
+    setFocusId(null);
     setTypeFilter((current) => (current === type ? null : type));
     setExpandedId(null);
   };
 
   const header = (
-    <PageHeader
-      kicker="Operação"
-      title="Checklists Operacionais"
-      subtitle="Execução web de checklists publicados para a operação de campo."
-      actions={refused ? undefined : <SearchBar value={dense.search} onChange={dense.setSearch} placeholder="Buscar checklist operacional" />}
-    />
+    <>
+      <PageHeader kicker="Operação" title="Checklists" subtitle="As vistorias da equipe de campo, do início à assinatura." />
+      {tabs}
+    </>
   );
 
   if (refused) {
@@ -194,7 +210,7 @@ export function ChecklistRunsPage() {
         </Card>
       ) : null}
 
-      <FilterChip label={typeFilter ? typeLabel[typeFilter] : null} onClear={() => toggleType(null)} />
+      <FilterChip label={focusId ? (items.find((item) => item.id === focusId)?.name ?? null) : typeFilter ? typeLabel[typeFilter] : null} onClear={() => toggleType(null)} />
 
       <Card title="Checklists publicados">
         {loading && !data ? <Skeleton lines={4} /> : null}
@@ -212,7 +228,7 @@ export function ChecklistRunsPage() {
             tone="empty"
             embedded
             title={items.length === 0 ? "Nenhum checklist publicado" : "Nenhum checklist neste filtro"}
-            detail={items.length === 0 ? "Publique um checklist no builder para disponibilizar a execução operacional." : "Ajuste a busca ou o filtro de tipo."}
+            detail={items.length === 0 ? "Publique um checklist na aba Montagem para poder iniciar a vistoria." : "Limpe o filtro de tipo para ver todos."}
           />
         ) : null}
         {dense.total > 0 ? (
