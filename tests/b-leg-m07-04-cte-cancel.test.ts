@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
 import type { Request } from "express";
-import type { Prisma } from "@prisma/client";
+import type { Prisma, PrismaClient } from "@prisma/client";
 
 import { env } from "../src/config/env.js";
 import { JobQueue } from "../src/infra/jobs/job.queue.js";
@@ -164,9 +164,8 @@ test("T04B-13 resposta e auditoria sem chave nem motivo", async (t) => {
   const f = fixture({ cancel: async () => ({ kind: "accepted" }) });
   const uncertain = fixture({ cancel: async () => ({ kind: "unknown" }) });
   process.env.DATABASE_URL ??= "postgresql://unused:unused@127.0.0.1:1/unused";
-  const { prisma } = await import("../src/database/prisma.js");
   const records: Prisma.AuditLogUncheckedCreateInput[] = [];
-  t.mock.method(prisma, "$transaction", async (run: (tx: unknown) => Promise<unknown>) => run({
+  const writer = {
     $executeRaw: async () => 0,
     auditLog: {
       async create({ data }: { data: Prisma.AuditLogUncheckedCreateInput }) {
@@ -174,12 +173,18 @@ test("T04B-13 resposta e auditoria sem chave nem motivo", async (t) => {
         return { ...data, id: randomUUID(), created_at: new Date() };
       },
     },
-  }));
+  };
+  const storage = { $transaction: (run: (tx: typeof writer) => Promise<unknown>) => run(writer) };
+  const globalPrisma = globalThis as { prisma?: PrismaClient };
+  const previousPrisma = globalPrisma.prisma;
+  globalPrisma.prisma = storage as unknown as PrismaClient;
   t.mock.method(JobQueue.prototype, "enqueue", async () => ({ id: randomUUID() }));
 
   const previousPersistence = env.CORE_SAAS_PERSISTENCE;
   env.CORE_SAAS_PERSISTENCE = "prisma";
   try {
+    const { prisma } = await import("../src/database/prisma.js");
+    assert.equal(prisma, storage);
     const pending = await uncertain.cancel();
     assert.equal(pending.status, 202);
     assert.deepEqual(pending.data, { id: uncertain.document.id, status: "CONFIRMED" });
@@ -191,6 +196,7 @@ test("T04B-13 resposta e auditoria sem chave nem motivo", async (t) => {
     assert.deepEqual(Object.keys(data).sort(), ["cancelPending", "cancelledAt", "documentType", "id", "number", "replayed", "status"]);
   } finally {
     env.CORE_SAAS_PERSISTENCE = previousPersistence;
+    globalPrisma.prisma = previousPrisma;
   }
 
   assert.deepEqual(records.map(({ action, entity, entity_id, metadata }) => {
