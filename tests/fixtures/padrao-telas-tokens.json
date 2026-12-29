@@ -1,0 +1,55 @@
+{
+  "geradoPor": "scripts/padrao-telas-census.mjs",
+  "tokens": {
+    "--border": [
+      "frontend/src/components/dense-list/ColumnSelector.tsx",
+      "frontend/src/modules/finance/commissions/components/ConferenciaRemuneracoesView.tsx"
+    ],
+    "--color-primary": [
+      "frontend/src/styles/app.css"
+    ],
+    "--radius-full": [
+      "frontend/src/modules/registry/financial-classifications/pages/FinancialClassificationsPage.tsx"
+    ],
+    "--radius-md": [
+      "frontend/src/components/dense-list/ColumnSelector.tsx",
+      "frontend/src/modules/finance/commissions/components/ConferenciaRemuneracoesView.tsx",
+      "frontend/src/modules/registry/tags/components/TagFormModal.tsx",
+      "frontend/src/modules/telemetry/components/TrackMapCanvas.tsx",
+      "frontend/src/modules/telemetry/pages/RastreamentoPage.tsx",
+      "frontend/src/styles/app.css"
+    ],
+    "--radius-pill": [
+      "frontend/src/modules/registry/parties/pages/PessoasPage.tsx"
+    ],
+    "--radius-sm": [
+      "frontend/src/styles/app.css"
+    ],
+    "--space-14": [
+      "frontend/src/modules/finance/commissions/components/ConferenciaRemuneracoesView.tsx",
+      "frontend/src/modules/finance/commissions/components/RemuneracoesFilterModal.tsx",
+      "frontend/src/modules/users/components/UserFormModal.tsx",
+      "frontend/src/styles/app.css"
+    ],
+    "--space-5": [
+      "frontend/src/styles/app.css"
+    ],
+    "--surface-muted": [
+      "frontend/src/styles/app.css"
+    ],
+    "--surface-subtle": [
+      "frontend/src/modules/billing-report/BillingReportPage.tsx",
+      "frontend/src/modules/billing-report/BillingServices.tsx",
+      "frontend/src/modules/finance/payouts/pages/PayoutsPage.tsx",
+      "frontend/src/modules/notification-edict/pages/NotificationEdictPage.tsx",
+      "frontend/src/modules/process-reports/pages/ProcessMovementsPage.tsx",
+      "frontend/src/modules/process-reports/pages/RemovalsPage.tsx",
+      "frontend/src/modules/registry/financial-classifications/pages/FinancialClassificationsPage.tsx",
+      "frontend/src/modules/stock-custody/pages/StockCustodyPage.tsx"
+    ],
+    "--text-2xl": [
+      "frontend/src/modules/finance/commissions/pages/RemuneracoesPage.tsx",
+      "frontend/src/styles/app.css"
+    ]
+  }
+}
