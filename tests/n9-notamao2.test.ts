@@ -101,12 +101,17 @@ async function withApi(run: (call: Call, data: ReturnType<typeof fixture>) => Pr
   }
 }
 
-async function assertList(call: Call, expected: Record<string, unknown>[], target = path) {
-  const documents = expected.map((document) => ({ ...document, justification: payload.justification }));
+async function assertList(call: Call, expected: Record<string, unknown>[], target = path, detail: { notes?: string | null; voidReason?: string | null } = {}) {
+  const documents = expected.map((document) => ({
+    ...document,
+    justification: payload.justification,
+    notes: detail.notes ?? null,
+    voidReason: detail.voidReason ?? null,
+  }));
   assert.deepEqual(await call("GET", target), { status: 200, body: { data: documents } });
 }
 
-test("P-NOTA-A-MAO-DETALHE · leitura autorizada recebe a justificativa persistida inclusive após anular", async () => {
+test("P-NOTA-A-MAO-DETALHE · leitura devolve justificativa, observação e motivo da anulação; valor ausente", async () => {
   await withApi(async (call) => {
     const justification = "Conferida com o documento recebido";
     const created = await call("POST", path, {
@@ -114,6 +119,7 @@ test("P-NOTA-A-MAO-DETALHE · leitura autorizada recebe a justificativa persisti
     }, [issue, screen]);
     assert.equal(created.status, 201);
     assert.equal(created.body.data.justification, undefined);
+    assert.equal(created.body.data.notes, undefined);
     const denied = await call("GET", path, undefined, [issue, screen]);
     assert.equal(denied.status, 403);
     const initial = await call("GET", path, undefined, [read]);
@@ -125,8 +131,11 @@ test("P-NOTA-A-MAO-DETALHE · leitura autorizada recebe a justificativa persisti
     assert.equal(final.status, 200);
     const { replayed, ...document } = created.body.data;
     assert.equal(replayed, false);
-    assert.deepEqual(initial.body.data, [{ ...document, justification }]);
-    assert.deepEqual(final.body.data, [{ ...initial.body.data[0], status: "VOIDED", voidedAt: final.body.data[0].voidedAt }]);
+    // A observação, a justificativa e o motivo da anulação vêm na LEITURA; valor não existe no manual (decisão do dono).
+    assert.deepEqual(initial.body.data, [{ ...document, justification, notes: "Observação privada", voidReason: null }]);
+    assert.ok(!("amount" in initial.body.data[0]), "a nota manual não inventa valor");
+    assert.ok(!("value" in initial.body.data[0]), "a nota manual não inventa valor");
+    assert.deepEqual(final.body.data, [{ ...initial.body.data[0], status: "VOIDED", voidedAt: final.body.data[0].voidedAt, voidReason: "Lançamento duplicado" }]);
     assert.ok(final.body.data[0].voidedAt);
   });
 });
@@ -267,7 +276,7 @@ test("A4 A5 A6: replay, duplicidades, anulação e trilha têm contrato fechado"
     assert.equal(document.status, "REGISTERED");
     assert.equal(document.documentUrl, payload.documentUrl);
     assert.equal(replayed, false);
-    await assertList(call, [document]);
+    await assertList(call, [document], path, { notes: "Observação privada" });
     const replay = await call("POST", path, { ...payload, justification: " Recebida do prestador ", notes: "Observação privada" });
     assert.deepEqual(replay, { status: 201, body: { data: { ...document, replayed: true } } });
     for (const [body, reason] of [
@@ -278,13 +287,13 @@ test("A4 A5 A6: replay, duplicidades, anulação e trilha têm contrato fechado"
       const result = await call("POST", path, body);
       assert.equal(result.status, 409);
       assert.equal(result.body.error?.reason, reason);
-      await assertList(call, [document]);
+      await assertList(call, [document], path, { notes: "Observação privada" });
     }
     const target = path + "/" + document.id + "/void";
     const rejected = await call("POST", target, { ...voidBody, reason: "abcd" });
     assert.equal(rejected.status, 422);
     assert.equal(rejected.body.error?.reason, "void_reason_required");
-    await assertList(call, [document]);
+    await assertList(call, [document], path, { notes: "Observação privada" });
     const voided = await call("POST", target, voidBody);
     assert.equal(voided.status, 200);
     const { replayed: voidReplay, ...finalDocument } = voided.body.data;
@@ -297,7 +306,7 @@ test("A4 A5 A6: replay, duplicidades, anulação e trilha têm contrato fechado"
     const conflict = await call("POST", target, { ...voidBody, reason: "Motivo diferente" });
     assert.equal(conflict.status, 409);
     assert.equal(conflict.body.error?.reason, "void_reason_conflict");
-    await assertList(call, [finalDocument]);
+    await assertList(call, [finalDocument], path, { notes: "Observação privada", voidReason: "Lançamento duplicado" });
     assert.deepEqual(trail.map(({ action, metadata }) => ({ action, metadata })), [
       { action: "fiscal.manual_document.registered", metadata: { status: "REGISTERED", documentType: "NFSE", justification: payload.justification } },
       { action: "fiscal.manual_document.voided", metadata: { status: "VOIDED", justification: voidBody.reason } },
