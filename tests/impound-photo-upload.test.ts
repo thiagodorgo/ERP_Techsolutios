@@ -128,7 +128,7 @@ test("R669-S2: PDF não substitui imagem obrigatória de entrada nem ativa a cus
     stage: "ENTRY", position: "FRONT", file: uploadFile(JPEG_BYTES, "frente.jpg", "image/jpeg"),
   });
   await service.completeInspection(currentActor, process.id);
-  await service.confirmReceptionDocuments({ ...currentActor, permissions: [...currentActor.permissions, "impound:transition"] }, process.id, { paper: ["trv"], version: 0 });
+  await service.confirmReceptionDocuments({ ...currentActor, permissions: [...currentActor.permissions, "impound:receive"] }, process.id, { paper: ["trv"], version: 0 });
   assert.equal((await service.transition(currentActor, process.id, { to: "ACTIVE_CUSTODY" })).status, "ACTIVE_CUSTODY");
 });
 

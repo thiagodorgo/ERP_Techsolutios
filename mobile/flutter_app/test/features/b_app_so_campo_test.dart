@@ -379,23 +379,26 @@ void main() {
     expect(repo.cached, isNotNull);
   });
 
-  testWidgets('T1-5b sem rede com cache antigo (sem o campo) entra como hoje', (
-    tester,
-  ) async {
+  testWidgets('T1-5b sem rede com cache antigo (sem o campo) NÃO entra: vai a '
+      '/web-only e a fila não se perde', (tester) async {
     final repo = _Repo(cached: _boot().withOwnerKey(_owner()));
     final run = await _open(tester, repo: repo, offline: true);
 
-    expect(gateRoute(run.container), '/');
-    expect(find.byType(WebOnlyScreen), findsNothing);
+    expect(gateRoute(run.container), '/web-only');
+    expect(find.text('Seu perfil usa o sistema pela web'), findsOneWidget);
+    expect(find.byType(WebOnlyScreen), findsOneWidget);
+    expect(await run.left(), hasLength(2));
+    expect(find.text('2 itens ainda a enviar'), findsOneWidget);
+    expect(repo.fetches, 0);
   });
 
-  testWidgets('T1-5c pergunta que falha não recusa quem não estava recusado', (
-    tester,
-  ) async {
+  testWidgets('T1-5c pergunta que falha com cache sem o campo não libera: '
+      'fica em /web-only', (tester) async {
     final repo = _Repo(cached: _boot().withOwnerKey(_owner()), fail: true);
     final run = await _open(tester, repo: repo);
 
-    expect(gateRoute(run.container), '/');
+    expect(gateRoute(run.container), '/web-only');
+    expect(find.byType(WebOnlyScreen), findsOneWidget);
   });
 
   testWidgets('N1 recusa guardada vale enquanto o servidor não responde, e a '

@@ -72,6 +72,7 @@ export const IMPOUND_PERMISSIONS = {
   create: "impound:create",
   update: "impound:update",
   transition: "impound:transition",
+  receive: "impound:receive",
   inspect: "impound:inspect",
   uploadDocumentPhotos: "impound:photos_upload_documents",
   uploadRepairPhotos: "impound:photos_upload_repairs",
@@ -360,14 +361,14 @@ export function createImpoundRouter(
   );
   router.post(
     "/impound-processes/:processId/reception-documents/confirm",
-    requirePermission(IMPOUND_PERMISSIONS.transition),
+    requirePermission(IMPOUND_PERMISSIONS.receive),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.confirmReceptionDocuments(request));
     }),
   );
   router.post(
     "/impound-processes/:processId/reception-pending",
-    requirePermission(IMPOUND_PERMISSIONS.transition),
+    requirePermission(IMPOUND_PERMISSIONS.receive),
     handleAsyncRoute(async (request, response) => {
       await controller.recordReceptionPending(request);
       response.status(204).end();

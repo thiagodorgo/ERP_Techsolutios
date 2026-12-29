@@ -226,6 +226,9 @@ export const PERMISSION_CATALOG = [
   "impound:update",
   // impound:transition logo após update (eixo próprio da FSM — D-Ω5P-IMP-05).
   "impound:transition",
+  // B-LEG-M10-03d — confirmar a recepção no pátio é ato próprio (≠ dirigir a FSM inteira). gestão+admins+operador;
+  // guincheiro não recebe (decisoes-dono.md:1579, 29/12).
+  "impound:receive",
   "impound:hold",
   // Ω5P PR-06 (D-Ω5P-REC-06) — impound:inspect (vistoria de recepção I3 — operador de recepção) + impound:allocate
   // (allocate/vacate/move de vaga I1 — operador de pátio). Distribuição espelha impound:transition (gestão+admins).
@@ -1091,7 +1094,7 @@ export type AdminExplicitGrant = {
   decisionRef: string;
 };
 
-const ADMIN_GRANT_REF_REGEX = /^(?:B-PROVEDORES-POR-PATIO-P3|B-LEG-M04-07a|8e01d80f6|decisoes-dono\.md:(491|1186|1206|1212|1216|1217|1393|1608|1648-1658|1742|1951|1963|1970|2000|2027|2169|2193|2201-2202|2277-2281|2631|2834|2916|2996|3424|3429))$/;
+const ADMIN_GRANT_REF_REGEX = /^(?:B-PROVEDORES-POR-PATIO-P3|B-LEG-M04-07a|8e01d80f6|decisoes-dono\.md:(491|1186|1206|1212|1216|1217|1393|1579|1608|1648-1658|1742|1951|1963|1970|2000|2027|2169|2193|2201-2202|2277-2281|2631|2834|2916|2996|3424|3429))$/;
 
 export const ADMIN_EXPLICIT_GRANTS: readonly AdminExplicitGrant[] = [
   { permission: "platform:payout-share:manage", roles: ["super_admin", "platform_admin"], decisionRef: "decisoes-dono.md:491" },
@@ -1103,6 +1106,7 @@ export const ADMIN_EXPLICIT_GRANTS: readonly AdminExplicitGrant[] = [
   { permission: "screen:reports.financialTitles", roles: ALL_ADMIN_ROLES, decisionRef: "8e01d80f6" },
   { permission: "screen:reports.monthlyAuthority", roles: ALL_ADMIN_ROLES, decisionRef: "8e01d80f6" },
   { permission: "impound:notice_edict", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:2996" },
+  { permission: "impound:receive", roles: ALL_ADMIN_ROLES, decisionRef: "decisoes-dono.md:1579" },
   { permission: "provider_connections:read", roles: ALL_ADMIN_ROLES, decisionRef: "B-PROVEDORES-POR-PATIO-P3" },
   { permission: "provider_connections:manage", roles: ALL_ADMIN_ROLES, decisionRef: "B-PROVEDORES-POR-PATIO-P3" },
   { permission: "charging:entry_items", roles: ALL_ADMIN_ROLES, decisionRef: "decisoes-dono.md:2277-2281" },
@@ -1407,6 +1411,7 @@ const BASE_ROLE_PERMISSIONS = {
     "impound:correct_entry_date",
     "late_entry:grant",
     "impound:transition",
+    "impound:receive",
     "impound:inspect",
     "impound:photos_upload_documents",
     "impound:photos_upload_repairs",
@@ -1732,6 +1737,7 @@ const BASE_ROLE_PERMISSIONS = {
     "jurisdiction:read",
     "screen:registry.authorityUnits",
     "impound:read",
+    "impound:receive",
     "parties:external_lookup",
     "screen:patios:processo:fotos",
     "impound:photos_upload_repairs",
