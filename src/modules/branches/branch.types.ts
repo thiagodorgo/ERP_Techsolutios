@@ -47,6 +47,9 @@ export type BranchCompanyFields = {
 export type BranchCompanyInput = { [K in keyof BranchCompanyFields]?: string | null };
 
 export type Branch = {
+  readonly receitaStatus?: string | null;
+  readonly receitaStatusDate?: Date | null;
+  readonly receitaCheckedAt?: Date | null;
   readonly id: string;
   readonly tenantId: string;
   readonly parentBranchId?: string;
@@ -87,6 +90,7 @@ export type ListBranchResult = {
 export type CreateBranchInput = Omit<Branch, "id" | "createdAt" | "updatedAt" | "logoAttachmentId" | "letterheadGeometry" | "termTemplate"> & {
   readonly letterheadGeometry?: LetterheadGeometry | null;
   readonly termTemplate?: TermTemplate;
+  readonly receitaLookupId?: string;
 };
 
 export type UpdateBranchInput = Partial<Pick<Branch, "name" | "code" | "kind" | "status">> & BranchCompanyInput & {
@@ -96,6 +100,7 @@ export type UpdateBranchInput = Partial<Pick<Branch, "name" | "code" | "kind" | 
   readonly yardId?: string | null;
   readonly letterheadGeometry?: LetterheadGeometry | null;
   readonly termTemplate?: TermTemplate;
+  readonly receitaLookupId?: string;
   /** INTERNO (rotas de logo): o PATCH público não aceita este campo — ele não vem do body. */
   readonly logoAttachmentId?: string | null;
 };

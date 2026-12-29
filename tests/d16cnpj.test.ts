@@ -11,3 +11,28 @@ test("T-R9 projection and T-R10 threshold", () => {
   assert.equal(usage(8,10).nearLimit, true);
   assert.equal(usage(7,10).nearLimit, false);
 });
+
+import { receitaInput } from "../src/modules/branches/branch-receita-apply.js";
+
+test("T-R16 recusa situação enviada pelo cliente", () => {
+  for (const key of ["receitaStatus", "receitaStatusDate", "receitaCheckedAt"]) {
+    assert.throws(() => receitaInput({ [key]: "ATIVA" }), { reason: "field_not_accepted" });
+  }
+  assert.equal(receitaInput({}), undefined);
+});
+
+import { receitaFields } from "../src/modules/branches/branch-receita-apply.js";
+
+test("A14/A15 aplica somente FOUND do CNPJ gravado", async () => {
+  const cnpj = "11222333000181";
+  const row = { status: "FOUND", cnpj, situation_status: "ATIVA",
+    situation_status_date: new Date("2026-12-01"), created_at: new Date() };
+  const client = { $queryRaw: async () => [row] } as unknown as Parameters<typeof receitaFields>[0];
+  const apply = (value: string) => receitaFields(client, "tenant", "id", value);
+  assert.equal((await apply(cnpj)).receita_status, "ATIVA");
+  await assert.rejects(apply("01020304000183"), { reason: "receita_lookup_mismatch" });
+  for (const status of ["PENDING", "FAILED", "NOT_FOUND"]) {
+    row.status = status;
+    await assert.rejects(apply(cnpj), { reason: "receita_lookup_mismatch" });
+  }
+});
