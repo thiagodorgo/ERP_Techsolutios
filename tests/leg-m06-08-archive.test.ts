@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readFileSync } from "node:fs";
-import type { LegacyImportBatch } from "@prisma/client";
+import type { LegacyImportBatch, PrismaClient } from "@prisma/client";
 import { LegacyImportBatchRunner, type RunLegacyImportInput } from "../src/modules/legacy-import/import-batch.runner.js";
-import { archiveLegacyM06 } from "../src/modules/legacy-import/importers/m06.import.js";
+import { archiveLegacyM06, type M06ArchiveInput } from "../src/modules/legacy-import/importers/m06.import.js";
+import { PrismaLegacyImportRepository } from "../src/modules/legacy-import/legacy-import-prisma.repository.js";
+import { LEGACY_M06_KEY_COLUMNS, type LegacyM06Table } from "../src/modules/legacy-import/importers/m06.js";
 import { LEGACY_ARCHIVE_PAYLOAD_SCHEMAS } from "../src/modules/legacy-archive/legacy-archive.types.js";
 import { projectLegacyM05Presentations } from "../src/modules/legacy-import/importers/m05.presentations.js";
 import { compileLegacyColumnPlan } from "../src/modules/legacy-import/legacy-column-plan.js";
@@ -29,6 +31,69 @@ test("M06 preserva linha com data impossível e envia à espera", async () => {
   assert.ok(records[0]!.recordMaps.some(map => map.sourceTable === "leilao_nome" && map.sourceKey === "1"));
   assert.ok(issues.some(issue => issue.issueCode === "AUC_EVENT_SEM_DATA"));
   assert.ok(issues.some(issue => issue.issueCode === "AUC_EVENT_SEM_ORGANIZACAO"));
+});
+
+
+test("T-03 · projetor rejeita filial inválida no mapa sem linha correspondente", async (t) => {
+  const row = (table: LegacyM06Table, key: string) => ({
+    ...Object.fromEntries(LEGACY_ARCHIVE_PAYLOAD_SCHEMAS[table].payloadFields.map(field => [field, null])),
+    [LEGACY_M06_KEY_COLUMNS[table]]: key,
+  });
+  const rows = {
+    leilao_nome: Array.from({ length: 55 }, (_, i) => ({
+      ...row("leilao_nome", String(i + 1)), le_data: i === 0 ? "2026-02-30" : "2026-01-01",
+    })),
+    leilao_veiculos: Array.from({ length: 6 }, (_, i) => ({
+      ...row("leilao_veiculos", String(i + 1)), lv_id_veic: String(i + 1),
+    })),
+    leilao_classificacao: Array.from({ length: 5 }, (_, i) => row("leilao_classificacao", String(i + 1))),
+    classificacao_veiculos: Array.from({ length: 5 }, (_, i) => row("classificacao_veiculos", String(i + 1))),
+  };
+  const records = new Map<string, { id: string; source_system: string; branch_id: string | null; integrity_sha256: string }>();
+  let writes = 0;
+  type RecordKey = { source_table: string; source_key: string };
+  const recordKey = (key: RecordKey) => JSON.stringify([key.source_table, key.source_key]);
+  const tx = {
+    $executeRaw: async () => 0,
+    legacyImportBatch: { findFirst: async () => ({ id: "batch" }) },
+    branch: { findFirst: async () => null },
+    historicalRecord: {
+      findFirst: async ({ where }: { where: RecordKey }) => records.get(recordKey(where)),
+      findUnique: async ({ where }: { where: { tenant_id_source_table_source_key: RecordKey } }) =>
+        records.get(recordKey(where.tenant_id_source_table_source_key)),
+      upsert: async ({ create }: { create: RecordKey & { source_system: string; branch_id: string | null; integrity_sha256: string } }) => {
+        writes += 1;
+        const key = recordKey(create);
+        const record = records.get(key) ?? { ...create, id: key };
+        records.set(key, record);
+        return record;
+      },
+    },
+    legacyRecordMap: { findFirst: async () => null, upsert: async () => { writes += 1; } },
+    legacyImportIssue: { upsert: async () => { writes += 1; } },
+  };
+  const repo = new PrismaLegacyImportRepository({
+    $transaction: async (run: (transaction: typeof tx) => Promise<unknown>) => run(tx),
+  } as unknown as PrismaClient);
+  const input = {
+    sourceSystem: "synthetic", importBatchId: "batch", inventory, rows,
+    vehicleItems: [{ vei_id: "10", vei_id_veic: "1", vei_travado: "2020-01-02" }],
+  };
+  assert.equal((await repo.projectM06Archive("tenant", input)).archived, 71);
+  assert.equal(records.size, 71);
+  const savedWrites = writes;
+  const rejectsUnusedCode = async (invalidInput: M06ArchiveInput) => {
+    await assert.rejects(repo.projectM06Archive("tenant", invalidInput).then(({ archived, held }) => {
+      t.diagnostic(JSON.stringify({ archived, held, records: records.size }));
+    }), /legacy_import_branch_outside_tenant/);
+    assert.equal(writes, savedWrites);
+  };
+  await rejectsUnusedCode({ ...input, sourceOrganizationMap: { foreign: "outside" } });
+  await rejectsUnusedCode({
+    ...input,
+    sourceOrganizationMap: { used: "outside", unused: "outside" },
+    rows: { leilao_nome: [{ ...rows.leilao_nome[0], le_empresa: "used" }] },
+  });
 });
 
 
