@@ -125,7 +125,7 @@ async function fixture() {
     status: "LEASED", attempts: 1, nextAttemptAt: before, leaseUntil: expiresAt, lastErrorCode: null,
   };
   return { tenantId, ...fixtures, input, resourceId, outbox };
-}n
+}
 for (const incomplete of [false, true]) {
   const scenario = incomplete ? "linha incompleta" : "linha ausente";
   test("T-4-db · B repara tarifa do ato E8 com " + scenario, { timeout: 900_000 }, async t => {
@@ -297,4 +297,4 @@ for (const incomplete of [false, true]) {
     assert.equal(await repo.claimNext(tenantId), null);
     assert.equal((await tick()).claims, 0);
   });
-}n
+}
