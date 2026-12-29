@@ -8,6 +8,8 @@ import {
   CteCancelRepository,
   cteCancelError,
   type CteCancelIdentity,
+  type CteCancelInput,
+  type CteCancelReservation,
   type CteCancelTransaction,
   type CteDocument,
   type CteProcessDocument,
@@ -55,51 +57,57 @@ export class PrismaCteCancelRepository extends CteCancelRepository {
     }));
   }
 
-  protected async withDocument<T>(tenantId: string, documentId: string, work: (tx: CteCancelTransaction) => Promise<T>): Promise<T> {
+  override async reserveCteCancel(input: CteCancelInput, lookupOnly = false): Promise<CteCancelReservation> {
     try {
-      return await withTenantRls(this.client, tenantId, async (tx) => {
-        const rows = await tx.$queryRaw<CteDocument[]>`
-          SELECT id, tenant_id, yard_id, process_id, status, number, issuer_document, environment, access_key, cancelled_at
-          FROM fiscal_cte_documents WHERE tenant_id = ${tenantId}::uuid AND id = ${documentId}::uuid
-          FOR UPDATE
-        `;
-        const document = rows[0];
-        if (!document) throw cteCancelError(404, "not_found", "Impound process was not found.");
-        return work({
-          document,
-          findByActorKey: (actorId, clientActionId) => tx.fiscalCteCancelAction.findUnique({
-            where: { tenant_id_actor_id_client_action_id: { tenant_id: tenantId, actor_id: actorId, client_action_id: clientActionId } },
-          }),
-          findOpen: () => tx.fiscalCteCancelAction.findFirst({
-            where: { tenant_id: tenantId, document_id: documentId, state: { in: [...CANCEL_OPEN_STATES] } },
-          }),
-          insert: (data) => tx.fiscalCteCancelAction.create({ data }),
-          update: (intent) => tx.fiscalCteCancelAction.update({
-            where: { tenant_id_document_id_id: { tenant_id: tenantId, document_id: documentId, id: intent.id } },
-            data: {
-              state: intent.state, lease_until: intent.lease_until, failure_code: intent.failure_code,
-              generation: intent.generation, updated_at: intent.updated_at,
-            },
-          }),
-          cancelDocument: (intent, now) => tx.fiscalCteDocument.update({
-            where: { tenant_id_id: { tenant_id: tenantId, id: documentId }, status: "CONFIRMED" },
-            data: {
-              status: "CANCELLED", // CTE_CANCEL_DIRECT
-              cancelled_at: now, cancel_reason: intent.reason, cancel_action_id: intent.id, updated_at: now,
-            },
-            select: documentFields,
-          }),
-        });
-      }, { isolationLevel: "ReadCommitted" });
+      return await super.reserveCteCancel(input, lookupOnly);
     } catch (error) {
-      // Another document can claim this actor's client key under a different row lock.
-      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
-        const target = error.meta?.target;
-        if (Array.isArray(target) && target.join(",") === "tenant_id,actor_id,client_action_id") {
-          throw cteCancelError(409, "idempotency_conflict", "A chave já foi usada para outro pedido.");
-        }
-      }
-      throw error;
+      if (!(error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002")) throw error;
+      // Requests on distinct documents hold different document locks. Resolve the actor key
+      // against the committed winner after rolling back the losing transaction.
+      const winner = await withTenantRls(this.client, input.tenant_id, (tx) => tx.fiscalCteCancelAction.findUnique({
+        where: { tenant_id_actor_id_client_action_id: {
+          tenant_id: input.tenant_id, actor_id: input.actor_id, client_action_id: input.client_action_id,
+        } },
+      }));
+      if (!winner) throw error;
+      return super.reserveCteCancel(input, lookupOnly);
     }
+  }
+
+  protected withDocument<T>(tenantId: string, documentId: string, work: (tx: CteCancelTransaction) => Promise<T>): Promise<T> {
+    return withTenantRls(this.client, tenantId, async (tx) => {
+      const rows = await tx.$queryRaw<CteDocument[]>`
+        SELECT id, tenant_id, yard_id, process_id, status, number, issuer_document, environment, access_key, cancelled_at
+        FROM fiscal_cte_documents WHERE tenant_id = ${tenantId}::uuid AND id = ${documentId}::uuid
+        FOR UPDATE
+      `;
+      const document = rows[0];
+      if (!document) throw cteCancelError(404, "not_found", "Impound process was not found.");
+      return work({
+        document,
+        findByActorKey: (actorId, clientActionId) => tx.fiscalCteCancelAction.findUnique({
+          where: { tenant_id_actor_id_client_action_id: { tenant_id: tenantId, actor_id: actorId, client_action_id: clientActionId } },
+        }),
+        findOpen: () => tx.fiscalCteCancelAction.findFirst({
+          where: { tenant_id: tenantId, document_id: documentId, state: { in: [...CANCEL_OPEN_STATES] } },
+        }),
+        insert: (data) => tx.fiscalCteCancelAction.create({ data }),
+        update: (intent) => tx.fiscalCteCancelAction.update({
+          where: { tenant_id_document_id_id: { tenant_id: tenantId, document_id: documentId, id: intent.id } },
+          data: {
+            state: intent.state, lease_until: intent.lease_until, failure_code: intent.failure_code,
+            generation: intent.generation, updated_at: intent.updated_at,
+          },
+        }),
+        cancelDocument: (intent, now) => tx.fiscalCteDocument.update({
+          where: { tenant_id_id: { tenant_id: tenantId, id: documentId }, status: "CONFIRMED" },
+          data: {
+            status: "CANCELLED", // CTE_CANCEL_DIRECT
+            cancelled_at: now, cancel_reason: intent.reason, cancel_action_id: intent.id, updated_at: now,
+          },
+          select: documentFields,
+        }),
+      });
+    }, { isolationLevel: "ReadCommitted" });
   }
 }

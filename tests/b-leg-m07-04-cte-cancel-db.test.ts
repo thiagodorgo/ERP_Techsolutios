@@ -126,20 +126,32 @@ test("04b PostgreSQL: intenção durável, ocupação, D7 e sequência na mesma 
       assert.equal(await owner.fiscalDocument.count({ where: { tenant_id, charge_id: charge.id } }), 0);
     });
 
+    await t.test("T04B-08 leitura do repositório respeita a organização do ator", async () => {
+      const other = await owner.tenant.create({ data: { name: "Outra matriz sintética", slug: `cte-other-${randomUUID()}` } });
+      assert.equal(await repo.findById(other.id, action.document_id), null);
+      assert.equal(await repo.findById(tenant_id, randomUUID()), null);
+      assert.equal((await repo.findById(tenant_id, action.document_id))?.id, action.document_id);
+    });
+
     await t.test("T04B-06 replay, conflito de chave e intenção aberta", async () => {
       let calls = 0;
       let lookupCalls = 0;
-      const current = { ...action, client_action_id: randomUUID() };
+      const requests = [action, action].map((intent) => ({ ...intent, client_action_id: randomUUID() }));
       const success = new CteCancellationService(repo, Object.assign(new ClosedCTeIssuer(), {
         cancel: async () => { calls += 1; return { kind: "unknown" } as const; },
         lookupCancel: async () => { lookupCalls += 1; return { kind: "accepted" } as const; },
       }));
-      const other = { ...current, client_action_id: randomUUID() };
-      const pendingResult = await success.cancel(current);
-      assert.equal(pendingResult.cancelPending, true);
-      assert.equal(pendingResult.document.status, "CONFIRMED");
+      const results = await Promise.allSettled(requests.map((request) => success.cancel(request)));
+      const winner = results.findIndex((result) => result.status === "fulfilled");
+      const pending = results[winner];
+      assert.ok(pending?.status === "fulfilled");
+      assert.equal(pending.value.cancelPending, true);
+      assert.equal(pending.value.document.status, "CONFIRMED");
+      const rejected = results[1 - winner];
+      assert.ok(rejected?.status === "rejected");
+      assert.equal(rejected.reason?.reason, "cte_cancel_in_flight");
+      const current = requests[winner]!;
       assert.equal((await readIntent(current)).state, "UNKNOWN");
-      await assert.rejects(success.cancel(other), { statusCode: 409, reason: "cte_cancel_in_flight" });
       await assert.rejects(success.cancel({ ...current, reason: "Motivo diferente de cancelamento" }), {
         statusCode: 409, reason: "idempotency_conflict",
       });

@@ -35,7 +35,7 @@ export type CteCancelIntent = FiscalCteCancelAction;
 export type CteCancelResolution = "COMPLETED" | "FAILED" | "UNKNOWN";
 
 export type CteCancelIdentity = Pick<CteCancelIntent, "tenant_id" | "document_id" | "actor_id" | "client_action_id" | "reason">;
-type CancelInput = CteCancelIdentity & { now: Date };
+export type CteCancelInput = CteCancelIdentity & { now: Date };
 export type CteCancelReservation = { document: CteDocument; intent: CteCancelIntent; mode: "send" | "lookup" | "replay" };
 export type CteCancelSnapshot = { document: CteDocument; intent: CteCancelIntent };
 
@@ -70,7 +70,7 @@ export abstract class CteCancelRepository {
   abstract listDue(tenantId: string, now: Date, limit: number): Promise<CteCancelIdentity[]>;
   protected abstract withDocument<T>(tenantId: string, documentId: string, work: (tx: CteCancelTransaction) => Promise<T>): Promise<T>;
 
-  reserveCteCancel(input: CancelInput, lookupOnly = false): Promise<CteCancelReservation> {
+  reserveCteCancel(input: CteCancelInput, lookupOnly = false): Promise<CteCancelReservation> {
     return this.withDocument(input.tenant_id, input.document_id, async (tx) => {
       const document = tx.document;
       const previous = await tx.findByActorKey(input.actor_id, input.client_action_id);
