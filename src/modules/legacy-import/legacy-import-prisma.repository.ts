@@ -3548,6 +3548,8 @@ async function retryLegacyM05Serialization<T>(work: () => Promise<T>): Promise<T
 function isLegacyM05SerializationFailure(error: unknown, depth = 0): boolean {
   if (depth > 6 || typeof error !== "object" || error === null) return false;
   const record = error as Record<string, unknown>;
+  // O encerramento da transação prevalece sobre os diagnósticos internos do driver.
+  if (record.code === "P2028") return false;
   for (const key of ["code", "originalCode"]) {
     const value = record[key];
     if (typeof value === "string" && SERIALIZATION_CODES.has(value)) return true;
