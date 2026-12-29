@@ -8,6 +8,7 @@ import test, { after } from "node:test";
 import { closeServer, getBaseUrl, requestJson } from "./helpers/auth-identity-fixture.js";
 import { desmontarSessaoReal, montarSessaoReal, novaOrganizacao, type SessaoRealHarness } from "./helpers/users-seg-desativado-sessao.js";
 import { novaPessoa, type Pessoa } from "./helpers/work-order-yard.js";
+import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 
 // B-CRED-AUTORIDADE-LINK — o cadastro da autoridade e o link de criar senha no Postgres, sob papel sem superusuário e sem
 // bypass de RLS. Console com login real; portal com sessão assinada. Tudo nasce no teste: o banco só está migrado.
@@ -142,7 +143,7 @@ if (!databaseUrl) {
 
     await checkPortal((await issue("Segunda unidade")).id);
     const inactive = await w.h.admin.yard.create({
-      data: { tenant_id: w.a.id, name: "Pátio inativo de emissão", address: "Rua Sintética", active: false },
+      data: { tenant_id: w.a.id, branch_id: await insertFilialSql(w.h.admin, w.a.id), name: "Pátio inativo de emissão", address: "Rua Sintética", active: false },
     });
 
     for (const [yardId, status] of [[null, 400], [inactive.id, 422]] as const) {
@@ -211,7 +212,7 @@ if (!databaseUrl) {
       data: { tenant_id: a.id, kind: "ORGAO", name: "Órgão da matriz", default_yard_id: a.yard },
     });
     const otherYard = await h.admin.yard.create({
-      data: { tenant_id: a.id, name: "Pátio fora do alcance da matriz", address: "Rua Sintética" },
+      data: { tenant_id: a.id, branch_id: await insertFilialSql(h.admin, a.id), name: "Pátio fora do alcance da matriz", address: "Rua Sintética" },
     });
     const outOfReach = await h.admin.authorityUnit.create({
       data: { tenant_id: a.id, kind: "UOP", name: "Unidade com outro padrão", parent_unit_id: agency.id, default_yard_id: otherYard.id },
@@ -294,7 +295,7 @@ if (!databaseUrl) {
       data: { tenant_id: a.id, kind: "DELEGACIA", name: "Delegacia migrada" },
     });
     const secondYard = await h.admin.yard.create({
-      data: { tenant_id: a.id, name: "Pátio da recarga", address: "Rua Sintética" },
+      data: { tenant_id: a.id, branch_id: await insertFilialSql(h.admin, a.id), name: "Pátio da recarga", address: "Rua Sintética" },
     });
     const sourceSystem = "legado-j3-23";
     const inventory = readFileSync(new URL("../docs/migracao-legado/inventario-esquema-m09.csv", import.meta.url), "utf8")
@@ -335,7 +336,7 @@ if (!databaseUrl) {
     assert.equal(updated.default_yard_id, secondYard.id);
 
     const inactive = await h.admin.yard.create({
-      data: { tenant_id: a.id, name: "Pátio inativo da importação", address: "Rua Sintética", active: false },
+      data: { tenant_id: a.id, branch_id: await insertFilialSql(h.admin, a.id), name: "Pátio inativo da importação", address: "Rua Sintética", active: false },
     });
     const inactiveKey = 9;
     const map = async (sourceTable: string, sourceKey: number, targetModel: string, targetId: string) =>
