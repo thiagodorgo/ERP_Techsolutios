@@ -81,12 +81,14 @@ export function useStatement(processId: string | undefined) {
 
   useEffect(() => {
     void reload();
-  }, [reload]);
+    return gate.invalidate;
+  }, [gate, reload]);
 
   useAutoRefresh(reload, { enabled: Boolean(processId && activeContext && canRead) });
 
   // Leitura concluída da organização, da filial e do processo atuais. Sem isto, `statement: null` é "não se sabe".
-  const read = loadedIdentity.current === statementIdentity && !loading && !error && !stale;
+  const canShowStatement = canRead && !denied && loadedIdentity.current === statementIdentity;
+  const read = canShowStatement && !loading && !error && !stale;
 
-  return { statement: loadedIdentity.current === statementIdentity ? statement : null, read, loading, error, denied: denied || !canRead, loaded, reload, stale, lastUpdatedAt, canProject, asOfDate, setAsOfDate };
+  return { statement: canShowStatement ? statement : null, read, loading, error, denied: denied || !canRead, loaded, reload, stale, lastUpdatedAt, canRead, canProject, asOfDate, setAsOfDate };
 }

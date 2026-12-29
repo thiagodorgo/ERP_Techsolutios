@@ -349,7 +349,7 @@ function DossieContent({
   onOpenReception,
 }: VehicleDossieViewProps) {
   const appearance: Appearance = correction?.appearance ?? "A";
-  const tabs = dossieTabsFor(canReadChecklist, appearance);
+  const tabs = dossieTabsFor(canReadChecklist, appearance).filter((item) => item.id !== "charges" || !statementDenied);
   // B-LEG-M02-10 fatia 10d — trocar de aparência com a aba de vistoria aberta leva à aba equivalente (A ⇄ B/C).
   const mappedTab: DossieTabId =
     appearance === "A" ? (activeTab === "vistorias" ? "inspection" : activeTab) : activeTab === "inspection" || activeTab === "checklist" ? "vistorias" : activeTab;
@@ -657,6 +657,7 @@ export function VehicleDossieModal({
     loading: statementLoading,
     error: statementError,
     denied: statementDenied,
+    canRead: canReadCharging,
     loaded: statementLoaded,
     read: statementRead,
     reload: reloadStatement,
@@ -742,9 +743,10 @@ export function VehicleDossieModal({
 
   // Cada linha é a condição que desenha a janela, lá embaixo: mudou uma, muda a outra. Pelo estado sozinho (`dialog !== null`)
   // a ficha ficaria presa sem nada à vista, por exemplo com a correção pedida e a versão que não pôde ser lida.
+  const chargeWindowOpen = chargeModalOpen && !statementDenied && canCreateCharge;
   const windowOpen =
     reception !== null ||
-    (chargeModalOpen && process !== null) ||
+    (chargeWindowOpen && process !== null) ||
     manualNoteWindowOpen ||
     (dialog?.kind === "reopen" && canReopenChecklist) ||
     (dialog?.kind === "correct" && canCorrectInspection && currentInspectionVersion !== null);
@@ -758,7 +760,6 @@ export function VehicleDossieModal({
   // carregar (senão o documento sairia com seções "vazias" que na verdade estão carregando — achado MÉDIA da junta).
   // Guarda cada painel pela SUA permissão opcional (ciclo 2, MÉDIA): sem charging:read o useStatement nem carrega
   // (early-return sem setar loaded) — exigir statementLoaded travaria o botão em "Preparando…" para sempre.
-  const canReadCharging = can("charging:read") && can("screen:impound_charges");
   // B-LEG-M12-11b (emenda E-M12-11b-A2-A3, item 1) — a marca da filial do pátio entra no dossiê impresso; o botão
   // só libera depois de ela estar decidida (logo decodificado, ou sem logo/sem filial), senão sairia sem a imagem.
   // B-LEG-IMPRESSOS-F2b (E4.1/E5.3) — o logo vem à parte do cadastro (todo membro da organização vê a imagem); o
@@ -950,7 +951,7 @@ export function VehicleDossieModal({
         />
       ) : null}
 
-      {chargeModalOpen && process ? (
+      {chargeWindowOpen && process ? (
         <LancamentoChargeModal
           processId={process.id}
           lines={statement?.lines ?? []}

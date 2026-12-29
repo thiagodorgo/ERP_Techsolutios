@@ -66,6 +66,7 @@ export function RequiredSetsCard({ inspection }: { readonly inspection: Inspecti
 export function ProcessoDossieViewB(props: ProcessoDossieViewProps) {
   const { process, header, banners, sections, inspection, release, releaseFailed, documentsCount, initialSection, now, restrictionsAction } = props;
   const [tab, setTab] = useState<TabId>(() => (DOSSIE_TABS.some((item) => item.id === initialSection) ? (initialSection as TabId) : "resumo"));
+  const tabs = DOSSIE_TABS.map((item) => item.id === "liberacao" && !sections.debts ? { id: item.id, label: "Liberação" } : item);
   const active = activeRestrictions(process, now).length;
   const days = daysInYard(process, now);
 
@@ -90,9 +91,9 @@ export function ProcessoDossieViewB(props: ProcessoDossieViewProps) {
         <KpiStatCard icon={Link2} iconColor="var(--color-status-audit)" iconBg="var(--surface-panel-muted)" value={process.custodySeqHead} label="Eventos encadeados" hint="registro de custódia" onClick={() => setTab("linha")} pressed={tab === "linha"} />
       </div>
 
-      <Tabs tabs={DOSSIE_TABS.map((item) => ({ id: item.id, label: item.label }))} active={tab} onChange={(id) => setTab(id as TabId)} />
+      <Tabs tabs={tabs} active={tab} onChange={(id) => setTab(id as TabId)} />
 
-      <div role="tabpanel" aria-label={DOSSIE_TABS.find((item) => item.id === tab)?.label} className="page-stack">
+      <div role="tabpanel" aria-label={tabs.find((item) => item.id === tab)?.label} className="page-stack">
         {tab === "resumo" ? (
           <>
             <LegalRestrictionsCard process={process} now={now} action={restrictionsAction} />
@@ -118,6 +119,7 @@ export function ProcessoDossieViewB(props: ProcessoDossieViewProps) {
         {tab === "liberacao" ? (
           <>
             <ReleaseChecksCard release={release} failed={releaseFailed} status={process.status} />
+            {sections.entryComposition}
             {sections.debts}
             {sections.release}
             {sections.auction}

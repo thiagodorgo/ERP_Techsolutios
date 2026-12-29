@@ -23,6 +23,12 @@ const unavailableId = "88888888-8888-4888-8888-888888888888";
 const fiscalPath = "/finance/documentos-fiscais";
 const destination = `${fiscalPath}?processId=${processId}`;
 const dossier = `/patios/processos/${processId}?conta=externa`;
+const statementPath = `/impound-processes/${processId}/charges/statement`;
+const commentsPath = `/impound-processes/${processId}/charge-comments`;
+const comments = [
+  { id: "c1", authorName: "Pessoa A", createdAt: "2026-12-20T12:00:00Z", body: "Primeira observação", alert: true },
+  { id: "c2", authorName: "Pessoa B", createdAt: "2026-12-20T13:00:00Z", body: "Segunda observação", alert: false },
+];
 const guidePermissions = ["impound:read", "charging:read", "screen:impound_charges"];
 const permissions = [...guidePermissions, "fiscal_documents:read", "screen:finance.fiscalDocuments"];
 const act = (React as unknown as { act: (fn: () => void) => Promise<void> }).act;
@@ -34,6 +40,7 @@ function respond(data: unknown, status = 200) {
 async function mount(t: TestContext, entry: string, appearance = "A", grants = permissions) {
   const requests: URL[] = [];
   const missing = new Set<string>();
+  const chargeReads: string[] = [];
   t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL) => {
     const url = new URL(String(input), "http://localhost");
     const path = url.pathname.replace("/api/v1", "");
@@ -41,8 +48,19 @@ async function mount(t: TestContext, entry: string, appearance = "A", grants = p
     if (path === `/impound-processes/${processId}`) {
       return respond({ data: { id: processId, vehiclePlate: "TST0A00", status: "IN_REMOVAL", custodySeqHead: 1 } });
     }
-    if (path === `/impound-processes/${processId}/charges/statement`) {
-      return respond({ data: { processId, total: "0.00", paidTotal: "0.00", balance: "0.00", lines: [] } });
+    if (path === statementPath) {
+      chargeReads.push(path);
+      return respond({ data: {
+        processId, total: "123.45", paidTotal: "23.45", balance: "100.00",
+        lines: [
+          { id: "paid", kind: "ADDITIONAL", quantity: "1.00", unitAmount: "23.45", totalAmount: "23.45", settledAt: comments[0]!.createdAt },
+          { id: "open", kind: "REMOVAL", quantity: "1.00", unitAmount: "100.00", totalAmount: "100.00" },
+        ],
+      } });
+    }
+    if (path === commentsPath) {
+      chargeReads.push(path);
+      return respond({ data: comments });
     }
     if (path === "/fiscal/documents") {
       requests.push(url);
@@ -97,25 +115,55 @@ async function mount(t: TestContext, entry: string, appearance = "A", grants = p
       </PermissionProvider></TenantProvider></AuthProvider>
     </MemoryRouter>,
   ));
-  return { container, requests, missing, address: () => address };
+  return { container, requests, missing, chargeReads, address: () => address };
+}
+
+async function openReleaseSection(container: MiniDomElement, appearance: string) {
+  assert.ok(elements(container, el => el.getAttribute("data-aparencia") === appearance).length, text(container));
+  if (appearance !== "A") {
+    const opener = elements(container, el => appearance === "B"
+      ? el.getAttribute("role") === "tab" && /^(Débitos e liberação|Liberação)$/.test(text(el))
+      : el.getAttribute("data-row-key") === "liberacao")[0];
+    assert.ok(opener);
+    await act(() => opener.click());
+  }
 }
 
 async function openGuide(t: TestContext, appearance = "A", grants = permissions) {
   const page = await mount(t, dossier, appearance, grants);
   const { container } = page;
-  assert.ok(elements(container, el => el.getAttribute("data-aparencia") === appearance).length, text(container));
-  if (appearance !== "A") {
-    const opener = elements(container, el => appearance === "B"
-      ? el.getAttribute("role") === "tab" && text(el).includes("Débitos e liberação")
-      : el.getAttribute("data-row-key") === "liberacao")[0];
-    assert.ok(opener);
-    await act(() => opener.click());
-  }
+  await openReleaseSection(container, appearance);
   const guide = elements(container, el => hasClass(el, "m03-guia-debitos"))[0];
   assert.ok(guide, "Guia de débitos aberta");
   const links = elements(guide, el => el.localName === "a" && el.getAttribute("href")?.startsWith(fiscalPath) === true);
   return { ...page, guide, links };
 }
+
+test("T-M03-10-05 · nenhuma chave de leitura isolada mostra débitos no dossiê", async t => {
+  for (const appearance of ["A", "B", "C"]) {
+    for (const missingGrant of ["charging:read", "screen:impound_charges"]) {
+      await t.test(`${appearance} sem ${missingGrant}`, async sub => {
+        const { container, chargeReads } = await mount(sub, dossier, appearance, permissions.filter(grant => grant !== missingGrant));
+        await openReleaseSection(container, appearance);
+        assert.doesNotMatch(text(container), /Guia de débitos|Débitos e liberação|Observações da cobrança|Documentos fiscais do processo/);
+        assert.equal(elements(container, el => hasClass(el, "m03-guia-debitos")).length, 0);
+        assert.deepEqual(chargeReads, []);
+      });
+    }
+  }
+});
+
+test("T-M03-10-04/10 · valores e observações vêm das rotas do mesmo processo", async t => {
+  const { container, guide, chargeReads } = await openGuide(t);
+  assert.deepEqual([...new Set(chargeReads)].sort(), [commentsPath, statementPath].sort());
+  assert.match(text(guide), /123,45/);
+  assert.match(text(guide), /23,45/);
+  assert.match(text(guide), /100,00/);
+  const card = elements(container, el => el.localName === "section" && text(el).includes("Observações da cobrança"))[0];
+  assert.ok(card);
+  assert.match(text(card), /Pessoa A.*Alerta.*Primeira observação.*Pessoa B.*Segunda observação/s);
+  assert.deepEqual(elements(card, el => el.localName === "time").map(el => el.getAttribute("datetime")), comments.map(comment => comment.createdAt));
+});
 
 async function followLink(link: MiniDomElement) {
   const onClick = propsOf(link).onClick as (event: unknown) => void;
@@ -186,6 +234,12 @@ test("T-F3-06 · recarregar o endereço do link mantém a primeira página filtr
     assert.deepEqual(url.searchParams.getAll("processId"), [processId]);
     assert.equal(url.searchParams.get("page"), "1");
   }
+});
+
+test("T-M03-10-14 · URL fiscal direta sem a chave de tela não consulta documentos", async t => {
+  const { container, requests } = await mount(t, destination, "A", [...guidePermissions, "fiscal_documents:read"]);
+  assert.match(text(container), /Acesso não autorizado/);
+  assert.deepEqual(requests, []);
 });
 
 test("com a leitura fiscal e sem a tela, a guia oculta o destino fiscal", async t => {
