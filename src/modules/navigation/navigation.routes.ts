@@ -57,9 +57,10 @@ export function createNavigationRouter(
         enabledModules,
         readDeniedPermissions(tenantContext),
       );
-      const organizationWide = tenantId && permissions.includes("authority_units:read")
+      const userId = actor.userId;
+      const organizationWide = tenantId && userId && permissions.includes("authority_units:read")
         ? await createDefaultAuthorityUnitService()
-          .then((units) => units.canConfigureYards({ tenantId, userId: actor.userId }))
+          .then((units) => units.canConfigureYards({ tenantId, userId }))
           .catch(() => false)
         : false;
       const menu = getMenuForCurrentUser({
