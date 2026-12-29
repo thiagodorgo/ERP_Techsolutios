@@ -540,6 +540,11 @@ test("T-IMP1 Imprimir uma nota: só emitida ou cancelada, pelo id dela, conferid
       await open(id);
     }
     await open("ok");
+    override = (url) => url.pathname === "/fiscal/documents/ok"
+      ? json(200, { data: { ...wire(docs[0]!), id: "outra-nota", confirmedAt: null, cancelledAt: null, rejectionMessage: null, cancelReason: null, archivedAt: null } })
+      : null;
+    await click(action()[0]);
+    assert.deepEqual(tabs.at(-1), { url: null, closed: true }, "a mesma situação em outro documento não confirma a nota");
     override = (url) => {
       if (!url.pathname.endsWith("/print")) return null;
       docs = docs.map((row) => (row.id === "ok" ? { ...row, status: "CANCELLED" } : row));

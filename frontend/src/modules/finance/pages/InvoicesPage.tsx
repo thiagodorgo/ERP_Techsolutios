@@ -176,7 +176,8 @@ function FiscalDocumentsContext({ processId, invalid, search }: { readonly proce
       fetch: (printContext, document) => fetchFiscalDocumentPdf(printContext, document.id),
       confirm: async (document) => {
         const { detail } = await onChanged(document.id);
-        return detail === null ? "unknown" : detail.status === document.status ? "same" : "changed";
+        if (detail === null) return "unknown";
+        return detail.id === document.id && detail.status === document.status ? "same" : "changed";
       },
     }),
     [onChanged],
