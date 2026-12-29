@@ -6,12 +6,15 @@ import express from "express";
 
 import { createPrismaClient } from "../src/database/pg-connection.js";
 import { withTenantRls } from "../src/database/rls.js";
+import { env } from "../src/config/env.js";
 import { ensurePermission } from "./helpers/db-permissions.js";
 
 test("T-MO-09/11/12-db console revalida chaves persistidas da mesma sessão e do mesmo job", async (t) => {
   const url = process.env.DATABASE_URL;
   assert.ok(url);
-  process.env.CORE_SAAS_PERSISTENCE = "prisma";
+  const previousPersistence = env.CORE_SAAS_PERSISTENCE;
+  env.CORE_SAAS_PERSISTENCE = "prisma";
+  t.after(() => { env.CORE_SAAS_PERSISTENCE = previousPersistence; });
   const [
     { attachAuthenticatedActor }, { signAccessToken }, { createPersistentAuthorizationResolver },
     { createReportRouter }, { MonthlyAuthorityService }, { projectMonthlyAuthorityRow },
@@ -42,16 +45,19 @@ test("T-MO-09/11/12-db console revalida chaves persistidas da mesma sessão e do
   });
   const token = await signAccessToken({ user_id: user.id, tenant_id, email: user.email, roles: ["manager"], session_id: session.id });
   const authorize = createPersistentAuthorizationResolver(db);
+  const projectionKey = (permissions: readonly string[]) => JSON.stringify([
+    permissions.includes("parties:read_personal"), permissions.includes("fiscal_documents:read"),
+  ]);
   let scheduled: (() => Promise<void>) | undefined;
   const service = new MonthlyAuthorityService({
     async scopeKey(access) {
-      return access.kind === "console" ? JSON.stringify([...access.actor.permissions].sort()) : "";
+      return access.kind === "console" ? projectionKey(access.actor.permissions) : "";
     },
     async read(access) {
       assert.equal(access.kind, "console");
       return {
         period: { from: "2026-11-01", through: "2026-11-30" },
-        scopeKey: JSON.stringify([...access.actor.permissions].sort()),
+        scopeKey: projectionKey(access.actor.permissions),
         total: 1, coverage: {},
         totals: { collected: 1, released: 0, inYard: 1, receivedCents: 0n },
         rows: [projectMonthlyAuthorityRow({

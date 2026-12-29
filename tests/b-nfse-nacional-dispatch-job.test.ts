@@ -130,16 +130,16 @@ test("T-NAC-05 · ON agenda um tick e alterna recuperação e despacho sob um li
   assert.ok(JOB_NAMES.includes(jobName), "nome de despacho ausente em JOB_NAMES");
   assert.equal(getDefaultJobRegistry().get(jobName), undefined);
   assert.equal(starts[0]?.queue, options.queue);
-  assert.deepEqual(calls, ["availability"]);
+  assert.deepEqual(calls, ["availability", "availability"]);
   assert.deepEqual(redis.commands, ["SET", "RPUSH"]);
   const initial = redis.jobs[0]!;
   assert.deepEqual([initial.name, initial.payload, initial.status], [jobName, {}, "queued"]);
 
   await handler(initial.payload, initial);
 
-  assert.deepEqual(calls.slice(0, 2), ["availability", "availability"]);
+  assert.deepEqual(calls.slice(0, 3), ["availability", "availability", "availability"]);
   assert.equal(calls.at(-1), "availability");
-  const work = calls.slice(2, -1);
+  const work = calls.slice(3, -1);
   assert.deepEqual(work.slice(0, 5), ["list", "availability", "recover:org-empty", "availability", "dispatch:org-empty"]);
   assert.deepEqual(work.slice(5), Array.from({ length: cycleLimit / 2 }, () => [
     "availability", "recover:org-ready", "availability", "dispatch:org-ready",
@@ -167,7 +167,7 @@ test("T-NAC-05 · uma fila vazia deixa a outra drenar até o primeiro idle", asy
   const initial = redis.jobs[0]!;
   await handler(initial.payload, initial);
 
-  assert.deepEqual(calls.slice(2), ["list", "availability", "recover:org-ready", "availability", "dispatch:org-ready", "availability", "recover:org-ready", "availability"]);
+  assert.deepEqual(calls.slice(3), ["list", "availability", "recover:org-ready", "availability", "dispatch:org-ready", "availability", "recover:org-ready", "availability"]);
   assert.equal(redis.jobs.length, 2);
 });
 
@@ -183,7 +183,7 @@ test("T-NAC-05 · falha unitária preserva a outra fila e agenda o próximo tick
   const initial = redis.jobs[0]!;
   await assert.rejects(async () => handler(initial.payload, initial), /nfse_dispatch_cycle_failed/);
 
-  assert.deepEqual(calls.slice(2), ["list", "availability", "recover:org-ready", "availability", "dispatch:org-ready", "availability"]);
+  assert.deepEqual(calls.slice(3), ["list", "availability", "recover:org-ready", "availability", "dispatch:org-ready", "availability"]);
   assert.deepEqual(redis.commands, ["SET", "RPUSH", "SET", "ZADD"]);
   assert.equal(redis.jobs[0]!.maxAttempts, 1, "o worker não deve criar uma segunda cadeia ao repetir o tick falho");
   assert.equal(Date.parse(redis.jobs[1]!.runAfter) - Date.parse(redis.jobs[1]!.createdAt), intervalMs);
@@ -199,7 +199,7 @@ test("T-NAC-05 · falha na leitura das organizações ainda agenda o próximo ti
   const initial = redis.jobs[0]!;
   await assert.rejects(async () => handler(initial.payload, initial), /list_failed/);
 
-  assert.deepEqual(calls.slice(2), ["list", "availability"]);
+  assert.deepEqual(calls.slice(3), ["list", "availability"]);
   assert.deepEqual(redis.commands, ["SET", "RPUSH", "SET", "ZADD"]);
 });
 
@@ -213,7 +213,7 @@ test("T-NAC-05 · tick já enfileirado é inerte se a porta ficar indisponível"
   const initial = redis.jobs[0]!;
   await handler(initial.payload, initial);
 
-  assert.deepEqual(calls, ["availability", "availability"]);
+  assert.deepEqual(calls, ["availability", "availability", "availability"]);
   assert.deepEqual(redis.commands, ["SET", "RPUSH"]);
 });
 

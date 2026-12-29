@@ -372,7 +372,12 @@ function extrairRetrato(root: string): Retrato {
       caminho = strLit(args[0]);
       comps = args.slice(1);
     } else if (args.length >= 2 && isPathConst(args[0])) {
-      caminho = resolveConst(app, args[0]) ?? "?" + args[0];
+      const id = args[0];
+      const imported = [...app.matchAll(/import\s*\{([^}]+)\}\s*from\s*"\.\/([^"]+)\.js"/g)]
+        .find((entry) => entry[1].split(",").some((name) => name.trim() === id));
+      caminho = resolveConst(app, id)
+        ?? (imported ? resolveConst(rd("src/" + imported[2] + ".ts"), id) : undefined)
+        ?? "?" + id;
       comps = args.slice(1);
     }
     const alcanca = caminho === undefined || caminho.startsWith("?") || reachesPrefix(caminho, INVOICE_PATH);
