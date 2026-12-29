@@ -44,6 +44,7 @@ import {
   type PresentationServiceResolver,
 } from "./impound.presentation.controller.js";
 import { createDefaultPresentationService } from "./impound.presentation.service.js";
+import { LegacySaleRegularizationController } from "./legacy-sale-regularization.controller.js";
 
 type ControllerResult = {
   readonly status?: number;
@@ -139,6 +140,9 @@ export function createImpoundRouter(
   );
   const presentationController = new PresentationController(
     resolvePresentationService,
+  );
+  const legacySaleRegularizationController = new LegacySaleRegularizationController(
+    async () => (await import("../../database/prisma.js")).prisma,
   );
 
   router.use(tenantContextMiddleware);
@@ -556,6 +560,15 @@ export function createImpoundRouter(
     requirePermission(IMPOUND_PERMISSIONS.recordEntryInspection),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.confirmLegacyInspection(request));
+    }),
+  );
+  // B-LEG-M06-08 08g — regularizar venda importada (desfazer/encerrar). Alçada de tenant_admin é conferida no
+  // serviço (pedido/aprovação por administradores distintos); a rota exige só impound:read (chave REUSADA).
+  router.post(
+    "/impound-processes/:processId/legacy-sale-regularization",
+    requirePermission(IMPOUND_PERMISSIONS.read),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, { data: await legacySaleRegularizationController.regularize(request) });
     }),
   );
   // B-LEG-M02-10b — histórico (leitura) e correção por versão nova da vistoria CONCLUÍDA (gestão: impound:inspect).

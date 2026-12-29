@@ -3420,6 +3420,27 @@ A conferência do leilão aceita uma vistoria de recepção completa ou a confir
 da vistoria antiga válida no pátio atual. Cada transferência física exige nova
 confirmação da vistoria antiga, inclusive o retorno a um pátio anterior.
 
+### Regularização de venda importada (B-LEG-M06-08 08g)
+
+`POST /api/v1/impound-processes/:processId/legacy-sale-regularization` exige
+`impound:read`, alçada de `tenant_admin` e alcance do processo. Envie
+`{ "action": "undo" | "close", "requested_by_user_id": "<uuid>", "reason": "<texto>", "document_reference": "<texto|null>" }`.
+O ato é pedido por um administrador e aprovado por OUTRO administrador: pedido e
+aprovação são gravados na auditoria com o `actor_user_id` de cada um; aprovação
+pelo próprio solicitante devolve `409 self_approval_forbidden`. Nenhum lançamento
+financeiro é criado.
+
+- `action: "undo"` devolve o processo vendido por importação (`origin=LEGACY_IMPORT`,
+  `outcome=SOLD`) ao estado `ACTIVE_CUSTODY` sem apagar a venda (o estado "não pago" é
+  o evento de custódia `STATUS_CHANGE legacy_sale_undone`). Só vale para veículo ainda
+  no pátio: com saída física registrada devolve `409 already_retired_requires_close`.
+- `action: "close"` só vale para veículo JÁ retirado fisicamente (ProcessExit presente)
+  e leva o processo a `CLOSED`, com data, motivo e documento na trilha. Sem saída física
+  devolve `409 not_retired_requires_undo`.
+- Outra organização ou processo inexistente devolve o mesmo `404 not_found`; processo
+  fora do estado leiloado devolve `409 not_legacy_sold_state`; sem venda importada,
+  `409 legacy_sale_not_found`.
+
 ### Compartilhamento de cotação de compra
 
 - `GET /api/v1/purchase-quotes/:quoteId` exige `purchase_quotes:read` e alcance da cotação. Com `purchase_quotes:share`, o detalhe inclui `data.shareLink`: `null` quando nunca houve emissão, ou `{status,expiresAt}` com vencimento em ISO 8601. A precedência é `used`, `revoked` (inclui anulação), `expired` e `active`. A leitura do estado não consome o link nem recupera o token. A lista e o detalhe sem a chave de compartilhamento omitem o campo.
