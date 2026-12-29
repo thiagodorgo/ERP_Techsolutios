@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+
 import type { ChargeLookup } from "../subscription-billing/providers/payment/payment-provider.port.js";
 import type { PrismaClient } from "@prisma/client";
 
@@ -200,8 +202,8 @@ export class ImpoundPaymentService {
     if (reissue && !input.clientActionId) {
       throw new ImpoundPaymentError(422, "ONLINE_PAYMENT_INVALID", "client_action_id_invalid", "Reissue requires clientActionId.");
     }
-    if (reissue && input.methods.some(method => !STRIPE_INTENT_METHODS.some(available => available === method))) {
-      throw new ImpoundPaymentError(422, "ONLINE_PAYMENT_UNAVAILABLE", "payment_methods_insufficient", "Reissue supports Pix and credit.");
+    if (reissue && (input.methods.length !== 1 || !STRIPE_INTENT_METHODS.some(method => method === input.methods[0]))) {
+      throw new ImpoundPaymentError(422, "ONLINE_PAYMENT_UNAVAILABLE", "payment_methods_insufficient", "Select Pix or credit for reissue.");
     }
     if (stripe && input.methods.includes("debit_card")) {
       throw new ImpoundPaymentError(422, "ONLINE_PAYMENT_UNAVAILABLE", "payment_methods_insufficient", "Debit is not available for Stripe online payments.");
@@ -262,6 +264,18 @@ export class ImpoundPaymentService {
 
       // (g) intenção `pending` + referência global + linha da fila, no mesmo `tx`. Corpo da fila: só ids e a referência
       // tipada; nada de segredo nem de `split` (R-KEEP-5).
+      const ledgerMethods = input.methods.length === 1 ? input.methods : [];
+      const buildIntentLedgers = (intentId: string) => this.buildLedgers(ledgerMethods, {
+        tenantId,
+        processId: normalizedId,
+        yardId: state.yardId,
+        serviceDueCents: due.dueCents,
+        intentId,
+        actorId: actor.userId,
+        at: now,
+      });
+      let nextIntentId: string | undefined;
+      let reissueLedgers: readonly ImpoundPaymentLedgerSnapshot[] | undefined;
       if (reissue) {
         const prior = live.find(intent => intent.id === previousId);
         const expiry = scope.expiry;
@@ -270,14 +284,18 @@ export class ImpoundPaymentService {
             !prior.externalChargeId || prior.provider !== "stripe" || resolution.provider !== "stripe" ||
             prior.account.scope !== "organization" || prior.account.connectionId !== intentAccount.connectionId ||
             !expiry || live.length !== 1) throw conflict;
-        if (!this.resolveCancellation ||
-            !(await confirmedCancellation(this.resolveCancellation, prior, prior.externalChargeId))) throw conflict;
+        if (!this.resolveCancellation) throw conflict;
+        // A recusa do livro deve acontecer enquanto a cobrança anterior ainda está pagável no provedor.
+        nextIntentId = randomUUID();
+        reissueLedgers = await buildIntentLedgers(nextIntentId);
+        if (!(await confirmedCancellation(this.resolveCancellation, prior, prior.externalChargeId))) throw conflict;
         const claimed = await expiry.requestCancellation({ ...prior, cancelReason: "cancel" }, now);
         await expiry.confirmCancellation(claimed, now);
         if ((await expiry.findIntent(prior.id))?.status !== "cancelled") throw conflict;
       }
 
       const intent = await scope.insertIntent({
+        id: nextIntentId,
         tenantId,
         processId: normalizedId,
         amountCents: due.dueCents,
@@ -300,19 +318,7 @@ export class ImpoundPaymentService {
         watch: "open",
         nextCheckAt: new Date(now.getTime() + OPEN_WATCH_INTERVAL_MS),
       });
-      // B-LEG-M03-05 (05b-1-R2, emenda 05b-R2-2112) — o livro só nasce com UM meio: com um meio, as duas respostas da
-      // PERGUNTA-DONO-05b-1 dão a mesma cobrança. Com 2 ou 3 meios, a porta não é chamada, `ledgers: []` vai à fila e a
-      // recusa é a de hoje (PARADO-05b1-A…D até a resposta do dono).
-      const ledgerMethods = input.methods.length === 1 ? input.methods : []; // em2-05b-1 parada
-      const ledgers = await this.buildLedgers(ledgerMethods, {
-        tenantId,
-        processId: normalizedId,
-        yardId: state.yardId,
-        serviceDueCents: due.dueCents,
-        intentId: intent.id,
-        actorId: actor.userId,
-        at: now,
-      });
+      const ledgers = reissueLedgers ?? await buildIntentLedgers(intent.id);
       await scope.enqueue({ kind: "patio_charge_create", tenantId, intentId: intent.id, reference: `patio:${intent.id}`, ledgers });
       return intent;
     });

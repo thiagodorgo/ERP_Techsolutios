@@ -324,7 +324,7 @@ export class InMemoryImpoundPaymentRepository implements ImpoundPaymentRepositor
           }
         }
         const intent: ImpoundPaymentIntent = {
-          id: randomUUID(),
+          id: input.id ?? randomUUID(),
           tenantId: input.tenantId,
           processId: input.processId,
           status: "pending",
