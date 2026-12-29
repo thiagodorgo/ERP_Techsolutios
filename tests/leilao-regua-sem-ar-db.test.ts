@@ -176,4 +176,31 @@ test("regua: sem AR so com aviso registrado", async (t) => {
       assert.deepEqual(released.restriction_alerts, []);
     }
   }
+
+  await t.test("T-L2-SELECAO · CA-E14/CA-E15 · régua sem AR, bloqueio e vistoria na mesma seleção", async () => {
+    env.AUCTION_TERM_FROM_ENTRY_ENABLED = true;
+    const eligibleId = await seed(60, registered[0]);
+    const earlyId = await seed(59, registered[0]);
+    const blockedId = await seed(60, registered[0]);
+    const uninspectedId = await seed(60, registered[0]);
+    await prisma.processLegalRestriction.create({ data: {
+      tenant_id: tenantId, process_id: blockedId, type: "BLOCK", reason: "Bloqueio vigente",
+      origin: "OFFICIAL_DOCUMENT", valid_from: new Date(now.getTime() - DAY),
+    } });
+    const uncompleted = await prisma.intakeInspection.updateMany({
+      where: { tenant_id: tenantId, process_id: uninspectedId },
+      data: { completed_at: null, completed_by: null },
+    });
+    assert.equal(uncompleted.count, 1);
+
+    await assert.rejects(service.previewLots(actor, event.id, {
+      process_ids: [eligibleId, earlyId, blockedId, uninspectedId],
+    }), {
+      items: [
+        { process_id: earlyId, reasons: ["deadline_not_reached"] },
+        { process_id: blockedId, reasons: ["block_restriction"] },
+        { process_id: uninspectedId, reasons: ["auction_custody_inspection_incomplete"] },
+      ],
+    });
+  });
 });
