@@ -127,6 +127,10 @@ test("T-R2-D03 / T-R1-D02: public domain replay and projection on the migrated d
         INSERT INTO payment_connections (tenant_id, provider, scope, methods)
         VALUES (${tenantId}::uuid, 'stripe', 'organization', ARRAY['pix']) RETURNING id
       `;
+      await tx.providerConnection.create({ data: {
+        id: connection.id, tenant_id: tenantId, kind: "payment", provider: "stripe",
+        environment: "sandbox", label: "Stripe sintético", status: "active", created_by: randomUUID(),
+      } });
       return { processId: process.id, principalId: role.id, connectionId: connection.id };
     });
     const service = await buildPrismaImpoundPaymentService(db, {
@@ -139,7 +143,7 @@ test("T-R2-D03 / T-R1-D02: public domain replay and projection on the migrated d
       ledgerInputs: { resolve: async request => ({ ok: true, value: {
         yardId: request.yardId, serviceDueCents: request.serviceDueCents, platformMarginPercentage: "2.5",
         yardAmountCents: 8_000, managerAmountCents: 2_000, yardRecipientRef: "yard:fixture",
-        managerRecipientRef: "manager:fixture", platformRecipientRef: "platform:fixture", chargeBusinessAt: now,
+        managerRecipientRef: "manager:fixture", platformRecipientRef: "PLATFORM_MARGIN", chargeBusinessAt: now,
         tariff: { id: tariffId, provider: "stripe", currency: "BRL", paymentMethod: "pix",
           cardRegion: "not_applicable", installmentCount: 0, fixedFeeCents: 100, percentageRateMicros: 0,
           calculationRule: "gross_up_minimum_net_v1", effectiveFrom, createdAt: now, createdBy: null },
@@ -165,7 +169,7 @@ test("T-R2-D03 / T-R1-D02: public domain replay and projection on the migrated d
     assert.equal(liveIndex[0].indexdef.replace(/\s+/g, " "),
       "CREATE UNIQUE INDEX impound_payment_intents_live_link_key ON public.impound_payment_intents USING btree (tenant_id, process_id) WHERE (status = ANY (ARRAY['pending'::text, 'cancel_requested'::text]))");
     assert.deepEqual(await service.projectPublicPayment(session, "pix"),
-      { yardAmountCents: 10_000, platformFeeCents: 250, providerFeeCents: 100, totalPayableCents: 10_350, currency: "BRL" });
+      { yardAmountCents: 10_000, platformFeeCents: 0, providerFeeCents: 100, totalPayableCents: 10_100, currency: "BRL" });
     assert.deepEqual(await snapshot(), initial);
     const action = { method: "pix", clientActionId: "same-click" } as const;
     const [first, replay] = await Promise.all([service.createOrReplayPublic(session, action), service.createOrReplayPublic(session, action)]);
@@ -173,15 +177,15 @@ test("T-R2-D03 / T-R1-D02: public domain replay and projection on the migrated d
     const written = await snapshot();
     assert.deepEqual(await service.readPublicPayment(session), {
       method: "pix", status: "pending", expiresAt: first.expiresAt.toISOString(),
-      yardAmountCents: 10_000, platformFeeCents: 250, providerFeeCents: 100,
-      totalPayableCents: 10_350, currency: "BRL", checkoutAvailable: false,
+      yardAmountCents: 10_000, platformFeeCents: 0, providerFeeCents: 100,
+      totalPayableCents: 10_100, currency: "BRL", checkoutAvailable: false,
     });
     assert.equal(written.intents.length, 1);
     assert.equal(written.intents[0].public_principal_id, ids.principalId);
     assert.equal(written.intents[0].created_by, null);
     assert.equal(written.refs, 1);
     assert.equal(written.ledgers.length, 1);
-    assert.equal(Number(written.ledgers[0].amount_cents), 10_350);
+    assert.equal(Number(written.ledgers[0].amount_cents), 10_100);
     assert.equal(written.queue, 1);
     await assert.rejects(service.createOrReplayPublic(session, { ...action, method: "credit_card" }),
       { statusCode: 409, reason: "duplicate_action" });

@@ -32,6 +32,7 @@ const input: CreateLedgerInput = {
   yardRecipientRef: "yard:resolved-server-side",
   managerRecipientRef: "manager:resolved-server-side",
   platformRecipientRef: "PLATFORM_MARGIN",
+  hasPlatformSplit: true,
   tariff,
   chargeBusinessAt: new Date("2030-01-02T00:00:00.000Z"),
   createdBy: "50000000-0000-4000-8000-000000000001",

@@ -242,7 +242,7 @@ async function montarCenario(connection: string) {
     tecnicoD: tecnicoD.id,
     campo: (userId: string) => atorDe(userId, "field_technician"),
     emFila,
-    criarOs: async (): Promise<string> => (await ordens.create(gestao, { title: "OS B-O6R-09 concorrência" })).id,
+    criarOs: async (): Promise<string> => (await ordens.create(gestao, { title: "OS B-O6R-09 concorrência", serviceDetails: { is_vehicle: false } })).id,
     async os(workOrderId: string): Promise<Record<string, any>> {
       const [linha] = await sql("SELECT status, assigned_user_id::text FROM work_orders WHERE tenant_id = $1::uuid AND id = $2::uuid", [tenantId, workOrderId]);
       return linha;

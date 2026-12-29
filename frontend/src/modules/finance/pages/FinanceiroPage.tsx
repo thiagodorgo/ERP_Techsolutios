@@ -102,7 +102,7 @@ function FinanceiroTabs() {
   const location = useLocation();
   const navigate = useNavigate();
   const { session } = useAuth();
-  const { can, permissions } = usePermissions();
+  const { can, permissions, screenAccessLoading } = usePermissions();
   const { appearance: preferredAppearance } = useScreenAppearance("financeiro");
   const [expensesOpen, setExpensesOpen] = useState(false);
   const canOpenExpenses = can("expense_policy:read") || can("expense_report:read") || can("expense_report:read_own") || can("expense_report:create");
@@ -198,9 +198,10 @@ function FinanceiroTabs() {
     () => (appearance === "B" ? { ...state, accountId: effectiveAccountId, tab: hasRequestedTab ? state.tab : ("ext" as const) } : state),
     [appearance, state, effectiveAccountId, hasRequestedTab],
   );
-  const accountScopedReady = appearance !== "B" || (effectiveAccountId
+  // Sem a resposta das telas concedidas a visão ainda não é a da pessoa: pedir o extrato agora repetiria a consulta.
+  const accountScopedReady = !screenAccessLoading && (appearance !== "B" || (effectiveAccountId
     ? accounts.items.some((account) => account.id === effectiveAccountId)
-    : !accounts.loading && accounts.items.length === 0);
+    : !accounts.loading && accounts.items.length === 0));
   const filters = useMemo(() => entriesFiltersFor(viewState), [viewState]);
   const focusEntryId = canOpenStatement ? focusedStatementEntryId(state, location.search) : null;
   const entries = useFinancialEntries(filters, {

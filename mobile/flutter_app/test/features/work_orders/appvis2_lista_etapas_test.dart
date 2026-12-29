@@ -25,6 +25,7 @@ import 'package:erp_techsolutions_mobile/features/work_orders/ui/detalhe_os_view
 import 'package:erp_techsolutions_mobile/features/work_orders/ui/work_order_list_screen.dart';
 import 'package:erp_techsolutions_mobile/shared/theme/erp_mobile_theme.dart';
 import 'package:erp_techsolutions_mobile/shared/theme/ps_cores.dart';
+import 'package:erp_techsolutions_mobile/shared/theme/ps_letra.dart';
 import 'package:flutter/rendering.dart';
 import '../../capturas/captura_helper.dart'
     show
@@ -310,7 +311,9 @@ void main() {
           );
           // A 390 a letra fica nos 130% pedidos; a 360 as seis palavras não
           // cabem lado a lado e a trilha encolhe por igual, no máximo a 120%.
-          final escala = render.textScaler.scale(100) / 100;
+          // A letra da etapa subiu de 13 para 14 px (escala do app): a régua é
+          // o tamanho final na tela, contado sobre os 13 px aprovados.
+          final escala = render.textScaler.scale(PsLetra.rotulo) / 13;
           expect(escala, greaterThanOrEqualTo(largura >= 390 ? 1.299 : 1.2));
           final painter = TextPainter(
             text: render.text,
@@ -352,7 +355,7 @@ void main() {
               final r = el.renderObject! as RenderParagraph;
               final rotulo = r.text.toPlainText();
               expect(
-                r.textScaler.scale(100) / 100,
+                r.textScaler.scale(PsLetra.rotulo) / 13,
                 greaterThanOrEqualTo(1.2),
                 reason: 'letra encolhida demais: $rotulo',
               );

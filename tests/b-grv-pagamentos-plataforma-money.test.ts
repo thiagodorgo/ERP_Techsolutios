@@ -21,7 +21,7 @@ function charge(serviceDueCents: number): CreateLedgerInput {
     managerAmountCents: 0,
     yardRecipientRef: "yard:resolved-server-side",
     managerRecipientRef: "",
-    platformRecipientRef: "platform:resolved-server-side",
+    platformRecipientRef: "PLATFORM_MARGIN",
     tariff: {
       id: "10000000-0000-4000-8000-000000000001",
       provider: "stripe",

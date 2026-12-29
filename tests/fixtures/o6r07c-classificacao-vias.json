@@ -1207,6 +1207,14 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/legacy-archive/payouts": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/legacy-archive/payouts/:groupId": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/legacy-archive/processes/:processId/inspections": {
   "classe": "LEITURA",
   "n": 1
@@ -1500,6 +1508,10 @@
   "n": 1
  },
  "ROTA GET /api/v1/payouts/:payoutId": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/payouts/reconciliation/:intentId": {
   "classe": "LEITURA",
   "n": 1
  },
@@ -3307,6 +3319,10 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA POST /api/v1/impound-processes/legacy-billed-periods/batch": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
  "ROTA POST /api/v1/impound-processes/:processId/release/recipient": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
@@ -3468,6 +3484,10 @@
   "n": 1
  },
  "ROTA POST /api/v1/mobile/checklist-runs/:runId/attachments": {
+  "classe": "VISTORIA·ESCOPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/mobile/checklist-runs/:runId/collection-justification": {
   "classe": "VISTORIA·ESCOPO",
   "n": 1
  },

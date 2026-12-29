@@ -183,3 +183,110 @@ test("falha no evento de km reverte etapa, recibo e valores da OS", async () => 
   await assert.rejects(new RlsPrismaFieldDispatchRepository(client as never).transitionMobileStage(input, receipt, "os"), /falha_evento_km/);
   assert.deepEqual(state, { status: "in_service", start: null, end: null, receipt: false, events: 0 });
 });
+
+test("04d · reconexão com mesmo client_action_id após cancelamento: etapa prévia dá already_applied e etapa recusada não grava recibo", async () => {
+  const { RlsPrismaFieldDispatchRepository } = await import("../src/modules/field-dispatch/field-dispatch-prisma.repository.js");
+  const { FieldDispatchService } = await import("../src/modules/field-dispatch/field-dispatch.service.js");
+  const { syncMobileWorkOrderActions, resetMobileWorkOrderSyncRuntimeForTests } = await import("../src/modules/mobile/mobile-work-order-sync.js");
+
+  resetMobileWorkOrderSyncRuntimeForTests();
+  const dispatchId = "11111111-1111-4111-8111-111111111111";
+  const workOrderId = "22222222-2222-4222-8222-222222222222";
+  const tenantId = "33333333-3333-4333-8333-333333333333";
+  const userId = "44444444-4444-4444-8444-444444444444";
+  const now = new Date("2026-12-28T12:00:00.000Z");
+
+  let state: {
+    status: string;
+    callCancelled: boolean;
+    events: Array<{ status: string }>;
+    receipts: Array<[string, Record<string, unknown>]>;
+  } = { status: "accepted", callCancelled: false, events: [], receipts: [] };
+
+  const makeDispatchRow = (draftStatus: string) => ({
+    id: dispatchId, tenant_id: tenantId, work_order_id: workOrderId, operator_user_id: userId,
+    status: draftStatus, metadata: {}, created_by: userId, updated_by: userId,
+    assigned_at: now, accepted_at: now, on_route_at: null, arrived_at: draftStatus === "arrived" ? now : null,
+    in_service_at: null, completed_at: null, cancelled_at: null, failed_at: null,
+    idempotency_key: null, created_at: now, updated_at: now,
+  });
+
+  const makeTx = (draft: typeof state) => ({
+    $executeRaw: async () => 1,
+    $queryRaw: async () => [],
+    mobileActionReceipt: {
+      findUnique: async ({ where }: any) => {
+        const key = where.tenant_id_client_action_id.client_action_id;
+        return draft.receipts.find(([k]) => k === key)?.[1] ?? null;
+      },
+      createMany: async ({ data }: any) => {
+        if (draft.receipts.some(([k]) => k === data.client_action_id)) return { count: 0 };
+        draft.receipts.push([data.client_action_id, { ...data }]);
+        return { count: 1 };
+      },
+      update: async ({ where, data }: any) => {
+        const key = where.tenant_id_client_action_id.client_action_id;
+        const found = draft.receipts.find(([k]) => k === key);
+        if (found) Object.assign(found[1], data);
+        return found?.[1] ?? null;
+      },
+    },
+    authorityRemovalRequest: {
+      findFirst: async () => (draft.callCancelled ? { id: "chamado-cancelado" } : null),
+    },
+    fieldDispatch: {
+      findFirst: async () => makeDispatchRow(draft.status),
+      updateManyAndReturn: async ({ where, data }: any) => {
+        if (where.status !== draft.status) return [];
+        draft.status = data.status;
+        return [makeDispatchRow(draft.status)];
+      },
+    },
+    fieldDispatchEvent: {
+      create: async ({ data }: any) => {
+        draft.events.push({ status: data.to_status });
+        return { id: `evt-${draft.events.length}`, ...data, created_at: now };
+      },
+    },
+  });
+
+  const client = {
+    $transaction: async (work: any) => {
+      const draft = structuredClone(state);
+      const result = await work(makeTx(draft));
+      state = draft;
+      return result;
+    },
+  };
+  const repo = new RlsPrismaFieldDispatchRepository(client as never);
+  const service = new FieldDispatchService(repo as never, { getForRead: async () => ({}) } as never, {} as never, undefined, undefined, undefined, {} as never, async () => false, {} as never);
+  const actor = { tenantId, userId, roles: ["field_technician"], permissions: ["field_dispatch:update"] };
+  const deps = { dispatches: async () => service };
+
+  const acaoPrevia = { client_action_id: "acao-offline-arrived", type: "field_dispatch.status_change", payload: { dispatch_id: dispatchId, status: "arrived" } };
+  const primeira = await syncMobileWorkOrderActions(actor as never, { actions: [acaoPrevia] }, async () => ({} as never), deps as never);
+  assert.equal(primeira.summary.accepted, 1);
+  assert.equal(state.status, "arrived");
+  assert.equal(state.events.length, 1);
+  assert.equal(state.receipts.length, 1);
+
+  state.callCancelled = true;
+  const acaoPos = { client_action_id: "acao-offline-cancelada", type: "field_dispatch.status_change", payload: { dispatch_id: dispatchId, status: "in_service" } };
+
+  const reconexao1 = await syncMobileWorkOrderActions(actor as never, { actions: [acaoPrevia, acaoPos] }, async () => ({} as never), deps as never);
+  assert.equal(reconexao1.summary.already_applied, 1);
+  assert.equal(reconexao1.already_applied[0]?.client_action_id, "acao-offline-arrived");
+  assert.equal(reconexao1.summary.conflicts, 1);
+  assert.equal(reconexao1.conflicts[0]?.client_action_id, "acao-offline-cancelada");
+  assert.equal(reconexao1.conflicts[0]?.error?.reason, "call_cancelled");
+  assert.equal(state.status, "arrived");
+  assert.equal(state.events.length, 1);
+  assert.equal(state.receipts.length, 1);
+
+  const reconexao2 = await syncMobileWorkOrderActions(actor as never, { actions: [acaoPos] }, async () => ({} as never), deps as never);
+  assert.equal(reconexao2.summary.already_applied, 0);
+  assert.equal(reconexao2.summary.conflicts, 1);
+  assert.equal(reconexao2.conflicts[0]?.client_action_id, "acao-offline-cancelada");
+  assert.equal(reconexao2.conflicts[0]?.error?.reason, "call_cancelled");
+  assert.equal(state.receipts.length, 1);
+});

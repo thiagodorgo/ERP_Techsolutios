@@ -502,7 +502,14 @@ test('POST /financial-titles: replay da chave de outro usuario cria titulo propr
     });
     assert.equal(r2.status, 201, 'U2 cria titulo proprio com 201 (nao recebe replay do alheio)');
     assert.notEqual(r2.body.data.id, tituloU1Id, 'id diferente do titulo de U1');
-    assert.equal(r2.body.data.partyName, 'FornecedorU2', 'U2 recebe o nome integral do próprio fornecedor');
+    // Financeiro não tem parties:read_personal: a resposta sai com o nome reduzido; quem tem a chave lê o nome integral
+    // gravado, que é o de U2 e nunca o de U1.
+    assert.equal(r2.body.data.partyName, 'F.', 'U2 recebe o nome reduzido do próprio fornecedor');
+    const integral = await requestJson(baseUrl, `/api/v1/financial-titles/${r2.body.data.id}`, {
+      headers: authHeaders(seed.tenantA, 'tenant_admin'),
+    });
+    assert.equal(integral.status, 200);
+    assert.equal(integral.body.data.partyName, 'FornecedorU2', 'o título de U2 guarda o fornecedor de U2');
   });
 });
 

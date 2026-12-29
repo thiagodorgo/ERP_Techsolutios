@@ -13,6 +13,7 @@ import type {
   PayoutObligationReceiptReader,
 } from "../src/modules/payouts/payout-obligation.types.js";
 import {
+  newPayoutDisposition,
   persistPayoutObligationReceipt,
   settleConfirmedPayoutCredits,
   type PayoutCreditBinding,
@@ -119,7 +120,7 @@ const binding: PayoutCreditBinding = {
   ...obligation, processId: "fixture-process", intentId: "fixture-intent", provider: "stripe",
   paymentRef: newPayment.paymentRef, account: { scope: "organization", connectionId: "fixture-connection" },
 };
-test("T-PLAT-04: a conciliação externa conserva o bruto e exclui a margem interna", async () => {
+test("T-PLAT-04: o esperado da baixa é o total do livro (com tarifa); o repasse conserva o bruto sem margem interna", async () => {
   const money = (value: string) => ({ toFixed: () => value });
   const tx = {
     payoutCharge: { async findFirst() {
@@ -128,6 +129,7 @@ test("T-PLAT-04: a conciliação externa conserva o bruto e exclui a margem inte
         intent: {
           currency: "BRL", provider: "stripe", payment_connection_id: "fixture-connection",
           payment_group_id: null, payment_group_connection_id: null,
+          payment_ledgers: [{ amount_cents: 10_500 }],
         },
         allocations: [
           { id: "residual", kind: "RESIDUAL", recipient_id: "manager", payment_account_ref: "external", amount: money("7.00"), status: "SENT" },
@@ -137,10 +139,26 @@ test("T-PLAT-04: a conciliação externa conserva o bruto e exclui a margem inte
     } },
   } as unknown as Prisma.TransactionClient;
   const charge = await new PrismaPayoutSettlementRepository(tx).readCharge(binding);
-  assert.equal(charge?.grossCents, 10_250);
+  assert.equal(charge?.grossCents, 10_500);
   assert.deepEqual(charge?.allocations, [
     { id: "residual", recipientRef: "manager", accountRef: "external", amountCents: 700, status: "SENT" },
   ]);
+});
+
+test("T-PLAT-04b: sem livro de cobrança, o esperado cai no bruto do repasse (sem tarifa)", async () => {
+  const money = (value: string) => ({ toFixed: () => value });
+  const tx = {
+    payoutCharge: { async findFirst() {
+      return {
+        gross_amount: money("102.50"),
+        intent: { currency: "BRL", provider: "stripe", payment_connection_id: "fixture-connection",
+          payment_group_id: null, payment_group_connection_id: null, payment_ledgers: [] },
+        allocations: [],
+      };
+    } },
+  } as unknown as Prisma.TransactionClient;
+  const charge = await new PrismaPayoutSettlementRepository(tx).readCharge(binding);
+  assert.equal(charge?.grossCents, 10_250);
 });
 
 const firstCredit = { ...legacyCredit, creditRef: "credit-one", accountRef: "account-one" };
@@ -160,7 +178,8 @@ function creditFixture() {
       return { account: binding.account, provider: binding.provider, currency: "BRL", grossCents: 10000, allocations: parts };
     },
     async hasRecordedCredit(_tenantId, id, credit) {
-      return recorded.get(id)?.creditRef === credit.creditRef;
+      const saved = recorded.get(id);
+      return saved?.creditRef === credit.creditRef && saved.creditedAt === credit.creditedAt;
     },
     async insertCredit(creditBinding, id, credit) {
       assert.deepEqual(creditBinding, binding);
@@ -410,4 +429,98 @@ test("T-23 estático · G-01: nenhuma condição de IF/ELSIF da migração embut
     "utf8",
   );
   assert.deepEqual(casosSemParentesesEmCondicoes(sql), []);
+});
+
+test("CA-03F1 replay novo exige evidência válida inclusive nos créditos posteriores", async () => {
+  const { confirm, receipts } = settlementFixture();
+  assert.equal((await confirm(newPayment)).status, "NEW_RECEIPT");
+  for (const payment of [
+    { ...newPayment, evidenceRef: " " },
+    { ...newPayment, recipientCredits: [{ ...legacyCredit, creditedCents: 0 }] },
+    { ...newPayment, recipientCredits: [{ ...legacyCredit, creditRef: "" }] },
+  ]) {
+    assert.deepEqual(await confirm(payment), { status: "REVIEW", reason: "CONFLICTING_EVIDENCE" });
+  }
+  assert.equal((await confirm(newPayment)).status, "REPLAY");
+  assert.equal(receipts.length, 1);
+});
+
+test("M-REPLAY-RECIBO cada fato do recibo é conferido na repetição, um por vez", async () => {
+  const { confirm, receipts } = settlementFixture();
+  assert.equal((await confirm(newPayment)).status, "NEW_RECEIPT");
+  const saved = structuredClone(receipts);
+  const changes: Record<string, Partial<NewObligationPaymentConfirmation>> = {
+    "valor esperado": { expectedCents: 9_999 },
+    moeda: { currency: "USD" },
+    "valor acumulado": { accumulatedCents: 10_001 },
+    "data da confirmação": { confirmedAt: "2026-12-28T12:00:01Z" },
+    "situação": { state: "PARTIALLY_PAID" },
+    prova: { evidenceRef: "" },
+  };
+  for (const [label, change] of Object.entries(changes)) {
+    assert.deepEqual(await confirm({ ...newPayment, ...change }), { status: "REVIEW", reason: "CONFLICTING_EVIDENCE" }, label);
+    assert.deepEqual(receipts, saved, label);
+  }
+  // O mesmo instante escrito em outro fuso é o mesmo fato.
+  assert.equal((await confirm({ ...newPayment, confirmedAt: "2026-12-28T09:00:00-03:00" })).status, "REPLAY");
+});
+
+test("M-REPLAY-CREDITO a repetição confere cada crédito, inclusive o já baixado, e não muda nada quando um diverge", async () => {
+  const fixture = creditFixture();
+  const payment = { ...newPayment, recipientCredits: [firstCredit, secondCredit] };
+  assert.equal((await fixture.apply(payment)).status, "NEW_RECEIPT");
+  assert.equal((await fixture.apply(payment)).status, "REPLAY");
+  const recorded = structuredClone(fixture.recorded);
+  const changes: Record<string, Partial<typeof firstCredit>> = {
+    recebedor: { recipientRef: "intruder" },
+    conta: { accountRef: "intruder-account" },
+    "conta ausente": { accountRef: " " },
+    valor: { creditedCents: 3_999 },
+    "referência do crédito": { creditRef: "credit-three" },
+    "referência ausente": { creditRef: "" },
+    "referência repetida": { creditRef: firstCredit.creditRef },
+    "data do crédito": { creditedAt: "2026-12-28T12:00:09Z" },
+    "data sem fuso": { creditedAt: "2026-12-28T12:00:00" },
+  };
+  for (const [label, change] of Object.entries(changes)) {
+    for (const credits of [[firstCredit, { ...secondCredit, ...change }], [{ ...secondCredit, ...change }, firstCredit]]) {
+      assert.equal((await fixture.apply({ ...payment, recipientCredits: credits })).status, "REVIEW", label);
+    }
+    assert.deepEqual(fixture.recorded, recorded, label);
+  }
+  assert.equal((await fixture.apply({ ...payment, recipientCredits: [firstCredit, firstCredit] })).status, "REVIEW", "crédito repetido");
+  assert.equal(fixture.receipts.length, 1);
+});
+
+test("M-REPLAY-RETIDO crédito novo na repetição só baixa depois da posição final; parte que não foi enviada nunca baixa", async () => {
+  const fixture = creditFixture();
+  const payment = { ...newPayment, recipientCredits: [firstCredit] };
+  assert.equal((await fixture.apply(payment, binding, { state: "UNKNOWN" })).status, "NEW_RECEIPT");
+  assert.equal((await fixture.apply(payment, binding, { state: "CLEARING" })).status, "REPLAY");
+  assert.equal(fixture.recorded.size, 0, "a posição antiga desconhecida segue retendo na repetição");
+  assert.equal((await fixture.apply(payment)).status, "REPLAY");
+  assert.deepEqual([...fixture.recorded.keys()], ["0"]);
+
+  fixture.parts[1]!.status = "CALCULATED";
+  assert.equal((await fixture.apply({ ...payment, recipientCredits: [firstCredit, secondCredit] })).status, "REVIEW");
+  assert.deepEqual([...fixture.recorded.keys()], ["0"]);
+});
+
+test("M-REPLAY-DOBRO na primeira confirmação, a mesma referência ou a mesma parte duas vezes não baixa nada", async () => {
+  for (const [label, credits] of [
+    ["mesma referência em duas partes", [firstCredit, { ...secondCredit, creditRef: firstCredit.creditRef }]],
+    ["duas referências na mesma parte", [firstCredit, { ...firstCredit, creditRef: "credit-three" }]],
+  ] as const) {
+    const fixture = creditFixture();
+    assert.equal((await fixture.apply({ ...newPayment, recipientCredits: credits })).status, "REVIEW", label);
+    assert.deepEqual([fixture.recorded.size, fixture.receipts.length], [0, 0], label);
+  }
+});
+
+test("M-POSICAO-DESCONHECIDA só posição final com prova libera; desconhecida ou em compensação retém mesmo com chave e referência", () => {
+  assert.equal(newPayoutDisposition(newPayment.obligationKey, finalPosition), "RELEASABLE");
+  for (const state of ["UNKNOWN", "CLEARING", "FINAL_WITH_PARTNER_CREDIT"]) {
+    assert.equal(newPayoutDisposition(newPayment.obligationKey, { ...finalPosition, state } as never), "HELD", state);
+  }
+  assert.equal(newPayoutDisposition(newPayment.obligationKey, undefined), "HELD");
 });

@@ -68,7 +68,7 @@ async function montar(options: { readonly phases?: () => Promise<readonly RunPha
   // check-in emitido por `verifyCheckin` pela porta da base (veredito `office`), como nas suítes `san3-26-*`: o
   // invariante do B-SAN3-26 (`assertCheckinVerdictForStatus`) vale também para o arnês.
   const criarOsEmAtendimento = async (): Promise<string> => {
-    const os = await memoryService.create(gestao as never, { title: "Reboque leve" });
+    const os = await memoryService.create(gestao as never, { title: "Reboque leve", serviceDetails: { is_vehicle: false } });
     const repo = workOrders.getMemoryWorkOrderRepositoryForTests();
     let from = os.status;
     for (const status of ["assigned", "accepted", "on_route", "on_site", "in_progress"] as const) {

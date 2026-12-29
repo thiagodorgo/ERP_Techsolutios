@@ -1,3 +1,5 @@
+import { getMockNavigationMenu } from "../src/modules/navigation/navigation.mock";
+import { fixtureMenuMetadata } from "./helpers/fixture-menu";
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 
@@ -46,7 +48,7 @@ async function mount(t: TestContext, entry: string, appearance = "C", grants = p
   t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL) => {
     const url = new URL(String(input), "http://localhost");
     const path = url.pathname.replace("/api/v1", "");
-    if (path === "/navigation/menu") return respond({ data: [{ id: "patios", label: "Pátios", path: "/patios/processos", order: 1 }], metadata: { governedPaths: [], allowedScreenPermissions: grants.filter(grant => grant.startsWith("screen:")) } });
+    if (path === "/navigation/menu") return respond({ data: getMockNavigationMenu().data, metadata: { ...fixtureMenuMetadata(), governedPaths: [] } });
     if (path === `/impound-processes/${processId}`) {
       return respond({ data: { id: processId, vehiclePlate: "TST0A00", status: "IN_REMOVAL", custodySeqHead: 1 } });
     }

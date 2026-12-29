@@ -87,7 +87,7 @@ function intakePayload(workOrderId: string): Record<string, unknown> {
 
 /** Cria uma OS e avança até `in_progress` (o único antecessor vivo de `completed` na régua). */
 async function openWorkOrderInProgress(ctx: Ctx): Promise<string> {
-  const workOrder = await ctx.service.create(ctx.actor, { title: "Reboque pré-entrada mobile" });
+  const workOrder = await ctx.service.create(ctx.actor, { title: "Reboque pré-entrada mobile", serviceDetails: { is_vehicle: false } });
   let from = workOrder.status;
   for (const status of ["assigned", "accepted", "on_route", "on_site", "in_progress"] as const) {
     const current = await ctx.repo.findById(ctx.tenantId, workOrder.id);

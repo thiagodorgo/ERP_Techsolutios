@@ -136,6 +136,147 @@ if (!databaseUrl) {
     return { tenant_id: tenantId, source_type: "fuel_log" };
   }
 
+  test("T-F5-ABASTECIMENTO-db: gasto tardio a prazo não modifica o fechamento", async (t) => {
+    t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-08-13T12:00:00Z") });
+    const { tenantId, vehicle, seedActor } = await seedTenant();
+    const author = await seedActor("Autor da Frota", FROTA);
+    await concederOrganizacao(admin, tenantId, author.userId);
+    const snapshot = { latest: { amount: 100 }, history: [] };
+    const close = await admin.financialPeriodClose.create({
+      data: { tenant_id: tenantId, period: "2026-07", status: "closed", closed_at: new Date(), closed_by: author.userId, snapshot },
+    });
+    const request = {
+      ...fuelInput(vehicle.id, author.userId), fueled_at: "2026-07-10T12:00:00.000Z",
+      client_action_id: randomUUID(), payment_due_date: "2026-07-31",
+    };
+    const first = await json(201, call(author, "/fuel-logs", "POST", request));
+    const retry = await json(200, call(author, "/fuel-logs", "POST", request));
+    assert.equal(first.data.fueledAt, request.fueled_at);
+    assert.deepEqual(first.data.accountingPosting, { incurredPeriod: "2026-07", postedPeriod: "2026-08" });
+    assert.deepEqual(retry.data, first.data);
+    const rows = await admin.financialTitle.findMany({ where: { ...fuelTitles(tenantId), source_id: first.data.id } });
+    assert.deepEqual(rows.map((row) => [row.competencia, row.due_date.toISOString().slice(0, 10), Number(row.amount)]), [
+      ["2026-08", "2026-07-31", 312.9],
+    ]);
+    assert.deepEqual((await admin.financialPeriodClose.findUniqueOrThrow({ where: { id: close.id } })).snapshot, snapshot);
+  });
+
+  test("T-F3-BAIXA-db: pátio e conta corretos, reenvio e rollback da baixa", async () => {
+    const { tenantId, vehicle, seedActor, branchId } = await seedTenant();
+    const author = await seedActor("Financeiro da Frota", [...FROTA, "financial_entries:create"]);
+    const operator = await seedActor("Operador", FROTA);
+    await concederOrganizacao(admin, tenantId, author.userId);
+    await concederOrganizacao(admin, tenantId, operator.userId);
+    const yard = await admin.yard.create({ data: { tenant_id: tenantId, branch_id: branchId, name: "Pátio F3", address: "Endereço F3" } });
+    await admin.vehicle.update({ where: { id: vehicle.id }, data: { base_yard_id: yard.id } });
+    const account = await admin.financialAccount.create({ data: { tenant_id: tenantId, kind: "bank", name: "Conta F3", currency: "BRL" } });
+    const otherAccount = await admin.financialAccount.create({ data: { tenant_id: tenantId, kind: "bank", name: "Outra conta F3", currency: "BRL" } });
+    await admin.financialAccountYard.create({ data: { tenant_id: tenantId, account_id: account.id, yard_id: yard.id } });
+    const request = {
+      ...fuelInput(vehicle.id, author.userId), fueled_at: new Date().toISOString(), client_action_id: randomUUID(),
+      payment_mode: "paid_now", payment_method: "pix", financial_account_id: account.id,
+    };
+    const post = (actor: Actor, body: unknown) => call(actor, "/fuel-logs", "POST", body);
+    const rejected = await post(author, { ...request, financial_account_id: otherAccount.id });
+    assert.equal(rejected.status, 422);
+    assert.equal((await rejected.json()).error.reason, "account_not_linked_to_yard");
+    const scope = { tenant_id: tenantId };
+    assert.equal(await admin.fuelLog.count({ where: scope }), 0);
+    assert.equal(await admin.financialTitle.count({ where: fuelTitles(tenantId) }), 0);
+    assert.equal(await admin.financialEntry.count({ where: scope }), 0);
+
+    const { data } = await json(201, post(author, request));
+    const title = await admin.financialTitle.findFirstOrThrow({ where: { ...fuelTitles(tenantId), source_id: data.id } });
+    assert.equal(title.status, "paid");
+    assert.equal(Number(title.paid_amount), 312.9);
+    const entry = await admin.financialEntry.findFirstOrThrow({ where: { ...scope, title_id: title.id } });
+    assert.deepEqual([entry.account_id, entry.yard_id, entry.direction, Number(entry.amount)], [account.id, yard.id, "out", 312.9]);
+    const replay = await json(200, post(author, request));
+    assert.equal(replay.data.id, data.id);
+    await json(409, post(author, { ...request, financial_account_id: otherAccount.id }));
+    assert.equal(await admin.financialEntry.count({ where: scope }), 1);
+
+    const pending = { ...request, client_action_id: randomUUID(), operator_id: operator.userId, financial_account_id: undefined, payment_method: undefined };
+    await json(403, post(operator, { ...request, client_action_id: randomUUID(), operator_id: operator.userId }));
+    const { data: recorded } = await json(201, post(operator, pending));
+    const open = await admin.financialTitle.findFirstOrThrow({ where: { ...fuelTitles(tenantId), source_id: recorded.id } });
+    assert.equal(open.status, "open");
+    assert.equal(await admin.financialEntry.count({ where: scope }), 1);
+  });
+
+  test("T-F3-PAGO-NA-HORA-TARDIO-db: pago na hora tardio com e sem conta, com OS e pátio, entra no mês aberto e reenvio não duplica", async (t) => {
+    t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-08-13T12:00:00Z") });
+    const { tenantId, vehicle, seedActor, branchId } = await seedTenant();
+    const author = await seedActor("Financeiro da Frota", [...FROTA, "financial_entries:create"]);
+    const operator = await seedActor("Operador da Frota", FROTA);
+    await concederOrganizacao(admin, tenantId, author.userId);
+    await concederOrganizacao(admin, tenantId, operator.userId);
+    const yard = await admin.yard.create({ data: { tenant_id: tenantId, branch_id: branchId, name: "Pátio F3 tardio", address: "Endereço F3 tardio" } });
+    await admin.vehicle.update({ where: { id: vehicle.id }, data: { base_yard_id: yard.id } });
+    const account = await admin.financialAccount.create({ data: { tenant_id: tenantId, kind: "bank", name: "Conta F3 tardia", currency: "BRL" } });
+    await admin.financialAccountYard.create({ data: { tenant_id: tenantId, account_id: account.id, yard_id: yard.id } });
+    await admin.financialPeriodClose.create({
+      data: { tenant_id: tenantId, period: "2026-07", status: "closed", closed_at: new Date(), closed_by: author.userId, snapshot: { latest: { amount: 0 }, history: [] } },
+    });
+
+    const base = {
+      ...fuelInput(vehicle.id, author.userId), fueled_at: "2026-07-10T12:00:00.000Z",
+      payment_mode: "paid_now", work_order_id: randomUUID(),
+    };
+
+    // COM conta (Financeiro): 201, título pago no mês corrente e a baixa lançada no mês corrente, nunca no fechado.
+    const withKey = randomUUID();
+    const first = await json(201, call(author, "/fuel-logs", "POST", { ...base, client_action_id: withKey, payment_method: "pix", financial_account_id: account.id }));
+    assert.equal(first.data.fueledAt, base.fueled_at);
+    assert.deepEqual(first.data.accountingPosting, { incurredPeriod: "2026-07", postedPeriod: "2026-08" });
+    const title = await admin.financialTitle.findFirstOrThrow({ where: { ...fuelTitles(tenantId), source_id: first.data.id } });
+    assert.equal(title.status, "paid");
+    assert.equal(title.competencia, "2026-08");
+    const entry = await admin.financialEntry.findFirstOrThrow({ where: { tenant_id: tenantId, title_id: title.id } });
+    assert.equal(entry.competencia, "2026-08");
+    assert.equal(entry.occurred_at.toISOString(), "2026-08-13T12:00:00.000Z");
+    const replay = await json(200, call(author, "/fuel-logs", "POST", { ...base, client_action_id: withKey, payment_method: "pix", financial_account_id: account.id }));
+    assert.equal(replay.data.id, first.data.id);
+    assert.equal(await admin.financialEntry.count({ where: { tenant_id: tenantId, title_id: title.id } }), 1);
+
+    // SEM conta (operador sem alçada): 201, título aberto no mês corrente, sem lançamento de baixa.
+    const openKey = randomUUID();
+    const recorded = await json(201, call(operator, "/fuel-logs", "POST", { ...base, operator_id: operator.userId, client_action_id: openKey }));
+    assert.deepEqual(recorded.data.accountingPosting, { incurredPeriod: "2026-07", postedPeriod: "2026-08" });
+    const openTitle = await admin.financialTitle.findFirstOrThrow({ where: { ...fuelTitles(tenantId), source_id: recorded.data.id } });
+    assert.equal(openTitle.status, "open");
+    assert.equal(openTitle.competencia, "2026-08");
+    assert.equal(await admin.financialEntry.count({ where: { tenant_id: tenantId, title_id: openTitle.id } }), 0);
+    const openReplay = await json(200, call(operator, "/fuel-logs", "POST", { ...base, operator_id: operator.userId, client_action_id: openKey }));
+    assert.equal(openReplay.data.id, recorded.data.id);
+    assert.equal(await admin.financialEntry.count({ where: { tenant_id: tenantId, title_id: openTitle.id } }), 0);
+  });
+
+  test("T-F6-CUSTO-db: painel lê valores em centavos no período e só da organização da sessão", async () => {
+    const organization = await seedTenant();
+    const other = await seedTenant();
+    const actor = await organization.seedActor("Leitor da Frota", FROTA);
+    await concederOrganizacao(admin, organization.tenantId, actor.userId);
+    for (const [org, date, amount] of [
+      [organization, "2026-12-01T02:59:59.000Z", 20],
+      [organization, "2026-12-01T03:00:00.000Z", 12.35],
+      [other, "2026-12-01T03:00:00.000Z", 99],
+    ] as const) {
+      await admin.fuelLog.create({
+        data: {
+          tenant_id: org.tenantId, vehicle_id: org.vehicle.id, fueled_at: new Date(date),
+          total_value: amount, odometer: 2500, liters: 5,
+        },
+      });
+    }
+    const { data } = await json(200, call(actor, "/fuel-logs/fleet-consumption?from=2026-12-01&through=2026-12-01"));
+    assert.equal(data.costCents, 1235);
+    assert.deepEqual(data.groups, [{
+      month: "2026-12", vehicleId: organization.vehicle.id, yardId: null,
+      costCents: 1235, recoveredCents: 0, netCents: 1235,
+    }]);
+  });
+
   test("[F3-PATIO-db] títulos automáticos preservam o pátio do lançamento", async (t) => {
     t.mock.timers.enable({ apis: ["Date"], now: new Date() });
     const { tenantId, vehicle, seedActor, branchId } = await seedTenant();

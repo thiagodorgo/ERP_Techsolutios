@@ -274,11 +274,11 @@ test("B-O6R-12 C10 (positivo): os 4 leitores da Q1 leem o retrato do processo", 
 
 function colunasNaoIpDoAccrual(): string[] {
   const source = read("src/modules/charging/charge-prisma.repository.ts");
-  const inicio = source.indexOf("async loadAccrualContext(");
-  assert.ok(inicio >= 0, "loadAccrualContext não encontrado");
+  const inicio = source.indexOf("private listAccrualBases(");
+  assert.ok(inicio >= 0, "listAccrualBases não encontrado");
   const select = source.indexOf("SELECT", inicio);
   const from = source.indexOf("FROM impound_processes ip", select);
-  assert.ok(select > inicio && from > select, "SELECT de loadAccrualContext não delimitado");
+  assert.ok(select > inicio && from > select, "SELECT de listAccrualBases não delimitado");
   const lista = source.slice(select + "SELECT".length, from);
   const refs = [...lista.matchAll(/\b([a-z_][a-z0-9_]*)\.([a-z_][a-z0-9_]*)\b/g)].map((m) => `${m[1]}.${m[2]}`);
   assert.ok(refs.some((ref) => ref.startsWith("ip.")), "controle: a lista do SELECT tem colunas ip.");

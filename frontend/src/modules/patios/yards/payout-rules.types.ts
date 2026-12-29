@@ -25,6 +25,8 @@ export type PayoutRule = {
   readonly effectiveFrom: string | null;
 };
 
+export type PayoutPendingReason = "awaiting_confirmation" | "active_rule_exists";
+
 /** Regra trazida do sistema antigo, sem vigência: só vale depois de confirmada. */
 export type PendingPayoutRule = PayoutRule & {
   /** Vale para um item da tabela de preço, e não para o pátio inteiro. */
@@ -33,6 +35,9 @@ export type PendingPayoutRule = PayoutRule & {
   readonly itemName: string | null;
   /** Já há regra em vigor no mesmo alcance: esta ficou para trás e nunca mais entra em vigor. */
   readonly obsolete: boolean;
+  /** O servidor diz se o rascunho ainda pode ser confirmado; sem um "sim" claro, não se oferece o botão. */
+  readonly confirmable: boolean;
+  readonly pendingReason: PayoutPendingReason | null;
 };
 
 /** Uma versão que valeu, ou ainda vale, no pátio ou num item dele. */

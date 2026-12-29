@@ -30,6 +30,7 @@ const { createRoot } = await import("react-dom/client");
 const { MemoryRouter, useLocation, useNavigate } = await import("react-router-dom");
 const { App } = await import("../src/App");
 const { mockSession } = await import("../src/mocks/auth/context");
+const { getMockNavigationMenu } = await import("../src/modules/navigation/navigation.mock");
 const { ApiError, apiBlobRequest, apiFormDataRequest, apiRequest } = await import("../src/services/api/client");
 const { screenOrganization, setScreenOrganization } = await import("../src/services/api/screen-organization");
 
@@ -99,6 +100,8 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   calls.push(call);
   const answer = await routes(call);
   if (answer) return answer;
+  // A tela só abre o que o servidor concede: o menu declara as mesmas telas da pessoa.
+  if (call.path.startsWith("/navigation/menu")) return json(200, { data: getMockNavigationMenu().data, metadata: { allowedScreenPermissions: PERMISSIONS.filter((key) => key.startsWith("screen:")) } });
   if (call.method === "POST" && call.path === "/professional-statements") {
     if (call.screen && !call.token.startsWith(`tok-${call.screen}-`)) return json(409, { error: { code: "ORGANIZATION_CHANGED", reason: "screen_organization_mismatch", message: "x" } });
     saved.push(`${call.token}: ${call.body?.description}`);

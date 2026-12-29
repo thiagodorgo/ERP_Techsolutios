@@ -3,7 +3,9 @@ import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/bootstrap/app_entry_provider.dart';
 import '../../core/bootstrap/bootstrap_repository.dart';
+import '../../core/bootstrap/bootstrap_session.dart';
 import '../../core/permissions/permission_resolver.dart';
 
 import 'mobile_kit.dart';
@@ -38,20 +40,29 @@ class ErpScaffold extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final explicit = permissions;
-    if (explicit != null ||
-        context.findAncestorWidgetOfExactType<UncontrolledProviderScope>() ==
-            null) {
-      return _buildScaffold(context, explicit);
+    if (context.findAncestorWidgetOfExactType<UncontrolledProviderScope>() ==
+        null) {
+      return _buildScaffold(
+        context,
+        explicit,
+        const MobileScreenAccess.closed(),
+      );
     }
     return Consumer(
       builder: (context, ref, _) => _buildScaffold(
         context,
-        ref.watch(bootstrapSessionProvider).asData?.value.permissions,
+        explicit ??
+            ref.watch(bootstrapSessionProvider).asData?.value.permissions,
+        ref.watch(mobileScreenAccessProvider),
       ),
     );
   }
 
-  Widget _buildScaffold(BuildContext context, PermissionSet? permissions) {
+  Widget _buildScaffold(
+    BuildContext context,
+    PermissionSet? permissions,
+    MobileScreenAccess access,
+  ) {
     final location = GoRouterState.of(context).uri.path;
     final showExpenses =
         permissions?.contains('expense_report:read') == true ||
@@ -70,7 +81,10 @@ class ErpScaffold extends StatelessWidget {
         body: body,
         bottomNavigationBar: MobileBottomNav(
           currentIndex: _selectedIndex(location),
-          showWorkOrders: permissions?.contains('work_orders:read') == true,
+          showHome: access.allowedHome == MobileScreen.workOrders,
+          showWorkOrders:
+              access.allows(MobileScreen.workOrders) &&
+              permissions?.contains('work_orders:read') == true,
           showExpenses: showExpenses,
           onTap: (index) => context.go(_pathForIndex(index)),
         ),

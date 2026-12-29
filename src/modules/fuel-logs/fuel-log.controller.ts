@@ -3,6 +3,7 @@ import type { Request } from "express";
 import { recordRequestAuditBestEffort } from "../core-saas/audit/audit-request-context.js";
 import { requireTenantContext } from "../core-saas/middleware/rbac.middleware.js";
 import { readRouteParam } from "../core-saas/routes/http.js";
+import { readFleetConsumption } from "../fleet-finance/fleet-consumption-read.js";
 import { toFuelLogDto, toFuelLogListDto } from "./fuel-log.dto.js";
 import type { FuelLogService } from "./fuel-log.service.js";
 
@@ -56,6 +57,11 @@ export class FuelLogController {
   async summary(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
     return { data: await service.summary(actor, request.query as Record<string, unknown>) };
+  }
+
+  async fleetConsumption(request: Request) {
+    const actor = requireTenantContext(request);
+    return { data: await readFleetConsumption(actor, request.query as Record<string, unknown>) };
   }
 
   async listPayableReview(request: Request) {

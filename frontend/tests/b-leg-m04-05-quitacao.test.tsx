@@ -1,3 +1,4 @@
+import { fixtureMenuResponse } from "./helpers/fixture-menu";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test, { after } from "node:test";
@@ -112,6 +113,8 @@ const RECEIPT = {
 const RELEASE = { id: "rel-1", processId: PID, kind: "STANDARD", status: "IN_PROGRESS", createdAt: "2026-12-20T10:00:00.000Z", updatedAt: "2026-12-20T10:00:00.000Z" };
 
 globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+  const menuResponse = fixtureMenuResponse(input, init?.method);
+  if (menuResponse) return menuResponse;
   const url = new URL(String(input).replace(/^.*\/api\/v1/, ""), "http://x");
   const path = url.pathname;
   calls.push(`${init?.method ?? "GET"} ${path}`);
@@ -177,7 +180,7 @@ async function mount(options: { previews: Reply[]; settles?: Reply[]; permission
   accountLocation = options.accountLocation ?? "first-page";
   tab.clear();
   dom.storage.clear();
-  setStoredAuthSession({ ...mockSession, user: { ...mockSession.user, id: "user-1", roles: ["manager" as never], permissions: [...permissions] as never } });
+  setStoredAuthSession({ ...mockSession, tenant: { ...mockSession.tenant, id: "org-1" }, user: { ...mockSession.user, id: "user-1", roles: ["manager" as never], permissions: [...permissions] as never } });
   dom.storage.set("erp-techsolutions.active-context", JSON.stringify({
     tenantId: "org-1", tenantName: "Organização de Teste", tenantStatus: "active", branchId: "fil-1", branchName: "Matriz", role: "manager", permissions, enabledModules: ["patios"], scope: "tenant",
   }));

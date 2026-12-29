@@ -458,9 +458,9 @@ test("popover: rótulo de negócio (código da OS) no texto — UUID cru só no 
   assert.doesNotMatch(html, />[^<]*0f1e2d3c-uuid-cru-da-os/);
 });
 
-test("Ω1: sem chave Google, o canvas renderiza o mapa real (MapLibre), não o esquemático", async () => {
+test("Ω1/B-MAPA-AWS F4: sem chave de mapa AWS, o canvas cai no esquemático (não inventa mapa)", async () => {
   process.env.VITE_USE_MOCKS = "false";
-  delete process.env.VITE_GOOGLE_MAPS_API_KEY;
+  delete process.env.VITE_AWS_LOCATION_MAP_KEY;
   const { OperationsMapCanvas } = await import("../src/modules/operations/map/components/OperationsMapCanvas");
 
   const html = renderToString(
@@ -474,9 +474,9 @@ test("Ω1: sem chave Google, o canvas renderiza o mapa real (MapLibre), não o e
     ),
   );
 
-  // Padrão da rodada Ω: mapa interativo real (sem custo/chave), não a foto esquemática.
-  assert.match(html, /operations-map-libre/);
-  assert.match(html, /Carregando mapa operacional/);
+  // Sem chave SÓ de mapa, o mapa diz "indisponível" (esquemático), sem nunca inventar tiles de terceiro.
+  assert.match(html, /operations-map-canvas/);
+  assert.match(html, /Mapa indisponível/);
 });
 
 test("R6.2: fallback esquemático exibe stale e badges navegáveis fora do botão de seleção", async () => {

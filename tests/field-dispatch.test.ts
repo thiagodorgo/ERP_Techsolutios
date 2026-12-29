@@ -30,7 +30,7 @@ test("field dispatch service cria, lista, muda status, reatribui e isola tenants
   const dispatchService = createMemoryFieldDispatchService(new MemoryCoreSaasAdapter(core));
 
   try {
-    const workOrder = await workOrderService.create(actor(tenantA.id, managerA.id), { title: "OS para despacho" });
+    const workOrder = await workOrderService.create(actor(tenantA.id, managerA.id), { title: "OS para despacho", serviceDetails: { is_vehicle: false } });
     const dispatch = await dispatchService.create(actor(tenantA.id, managerA.id), {
       workOrderId: workOrder.id,
       operatorUserId: operatorA.id,
@@ -103,7 +103,7 @@ test("field dispatch service exige motivo para cancelamento e valida transicoes"
   const dispatchService = createMemoryFieldDispatchService(new MemoryCoreSaasAdapter(core));
 
   try {
-    const workOrder = await workOrderService.create(actor(tenant.id, manager.id), { title: "OS valida" });
+    const workOrder = await workOrderService.create(actor(tenant.id, manager.id), { title: "OS valida", serviceDetails: { is_vehicle: false } });
     const dispatch = await dispatchService.create(actor(tenant.id, manager.id), {
       workOrderId: workOrder.id,
       operatorUserId: operator.id,
@@ -187,7 +187,7 @@ test("field dispatch é FAIL-OPEN + auditado quando o provisioner da run do chec
   try {
     const workOrder = await workOrderService.create(actor(tenant.id, manager.id), {
       title: "OS com checklist",
-      checklistId: "11111111-1111-4111-8111-111111111111",
+      checklistId: "11111111-1111-4111-8111-111111111111", serviceDetails: { is_vehicle: false },
     });
     const dispatch = await dispatchService.create(actor(tenant.id, manager.id), {
       workOrderId: workOrder.id,
@@ -276,7 +276,7 @@ test("field dispatch reassign REPROVISIONA a run e recupera quando a provisao in
   try {
     const workOrder = await workOrderService.create(actor(tenant.id, manager.id), {
       title: "OS com checklist",
-      checklistId: "22222222-2222-4222-8222-222222222222",
+      checklistId: "22222222-2222-4222-8222-222222222222", serviceDetails: { is_vehicle: false },
     });
 
     // create: a provisão (chamada 1) FALHA → fail-open (201) + 1 notificação.
@@ -362,7 +362,7 @@ test("[CA-06] despacho não usa veículo parado em oficina", async () => {
     supplierId, scheduledFor: new Date("2027-01-10T10:00:00Z"),
   });
   await maintenance.transitionWorkshop(tenant.id, order.id, "scheduled", "confirmed", manager.id, supplierId);
-  const os = await createMemoryWorkOrderService().create(actor(tenant.id, manager.id), { title: "OS" });
+  const os = await createMemoryWorkOrderService().create(actor(tenant.id, manager.id), { title: "OS", serviceDetails: { is_vehicle: false } });
   const dispatch = createMemoryFieldDispatchService(new MemoryCoreSaasAdapter(core));
   try {
     await assert.rejects(() => dispatch.create(actor(tenant.id, manager.id), { workOrderId: os.id, operatorUserId: operator.id, towVehicleId: vehicleId }),

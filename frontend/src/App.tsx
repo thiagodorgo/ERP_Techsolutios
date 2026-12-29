@@ -590,7 +590,11 @@ export function App() {
             />
             <Route
               path="/relatorios/remocoes"
-              element={<FinancialSharedReadRoute screen="removals"><RemovalsPage /></FinancialSharedReadRoute>}
+              element={
+                <GovernedMenuRouteGuard path="/relatorios/remocoes">
+                  <FinancialSharedReadRoute screen="removals"><RemovalsPage /></FinancialSharedReadRoute>
+                </GovernedMenuRouteGuard>
+              }
             />
             <Route
               path="/relatorios/estoque"
@@ -603,21 +607,25 @@ export function App() {
             <Route
               path="/relatorios/financeiro"
               element={
-                <PermissionGuard permissions={["reports:read"]}>
-                  <PermissionGuard permissions={["reports:money:read"]}>
-                    <FinancialReportPage />
+                <GovernedMenuRouteGuard path="/relatorios/financeiro">
+                  <PermissionGuard permissions={["reports:read"]}>
+                    <PermissionGuard permissions={["reports:money:read"]}>
+                      <FinancialReportPage />
+                    </PermissionGuard>
                   </PermissionGuard>
-                </PermissionGuard>
+                </GovernedMenuRouteGuard>
               }
             />
             <Route
               path="/relatorios/autoridade-mensal"
               element={
-                <PermissionGuard permissions={["reports:read"]}>
-                  <PermissionGuard permissions={["reports:money:read"]}>
-                    <MonthlyAuthorityPage />
+                <GovernedMenuRouteGuard path="/relatorios/autoridade-mensal">
+                  <PermissionGuard permissions={["reports:read"]}>
+                    <PermissionGuard permissions={["reports:money:read"]}>
+                      <MonthlyAuthorityPage />
+                    </PermissionGuard>
                   </PermissionGuard>
-                </PermissionGuard>
+                </GovernedMenuRouteGuard>
               }
             />
             <Route
@@ -637,9 +645,11 @@ export function App() {
             <Route
               path="/patios/unidades-autoridade"
               element={
-                <PermissionGuard permissions={["authority_units:read"]}>
-                  <AuthorityUnitYardsPage />
-                </PermissionGuard>
+                <GovernedMenuRouteGuard path="/patios/unidades-autoridade">
+                  <PermissionGuard permissions={["authority_units:read"]}>
+                    <AuthorityUnitYardsPage />
+                  </PermissionGuard>
+                </GovernedMenuRouteGuard>
               }
             />
             <Route

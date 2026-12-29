@@ -40,7 +40,7 @@ test("Noop default → clean → grava status=stored", async () => {
   const s = await setup();
   try {
     const ctx = actor();
-    const wo = await s.workOrderService.create(ctx, { title: "OS" });
+    const wo = await s.workOrderService.create(ctx, { title: "OS", serviceDetails: { is_vehicle: false } });
     const created = await s.attachmentService.createUploadedAttachment(ctx, wo.id, upload());
     assert.equal(created.status, "stored");
     assert.equal(created.mimeType, "image/png");
@@ -52,7 +52,7 @@ test("scan infected → 422 e nada persiste (lista vazia)", async () => {
   const s = await setup();
   try {
     const ctx = actor();
-    const wo = await s.workOrderService.create(ctx, { title: "OS" });
+    const wo = await s.workOrderService.create(ctx, { title: "OS", serviceDetails: { is_vehicle: false } });
     s.setScanner(new s.FakeEvidenceScanner({ status: "infected" }));
     await assert.rejects(
       () => s.attachmentService.createUploadedAttachment(ctx, wo.id, upload()),
@@ -66,7 +66,7 @@ test("scan failed → 503 e nada persiste", async () => {
   const s = await setup();
   try {
     const ctx = actor();
-    const wo = await s.workOrderService.create(ctx, { title: "OS" });
+    const wo = await s.workOrderService.create(ctx, { title: "OS", serviceDetails: { is_vehicle: false } });
     s.setScanner(new s.FakeEvidenceScanner({ status: "failed" }));
     await assert.rejects(
       () => s.attachmentService.createUploadedAttachment(ctx, wo.id, upload()),
@@ -80,7 +80,7 @@ test("idempotência: 2º upload com mesmo client_action_id → 409", async () =>
   const s = await setup();
   try {
     const ctx = actor();
-    const wo = await s.workOrderService.create(ctx, { title: "OS" });
+    const wo = await s.workOrderService.create(ctx, { title: "OS", serviceDetails: { is_vehicle: false } });
     await s.attachmentService.createUploadedAttachment(ctx, wo.id, upload("act-1"));
     await assert.rejects(
       () => s.attachmentService.createUploadedAttachment(ctx, wo.id, upload("act-1")),
@@ -93,7 +93,7 @@ test("download gate: status != stored → 409 attachment_not_ready", async () =>
   const s = await setup();
   try {
     const ctx = actor();
-    const wo = await s.workOrderService.create(ctx, { title: "OS" });
+    const wo = await s.workOrderService.create(ctx, { title: "OS", serviceDetails: { is_vehicle: false } });
     // semeia uma row pending_review direto no repo (o pipeline AV-assíncrono é forward-compat)
     const pending = await s.repo.createAttachment({
       tenantId: ctx.tenantId, workOrderId: wo.id, fileUrl: "x", storageProvider: "local", storageKey: "k", status: "pending_review", metadata: {},
@@ -109,7 +109,7 @@ test("delete lógico: row some da lista e do findById; re-delete → 404", async
   const s = await setup();
   try {
     const ctx = actor();
-    const wo = await s.workOrderService.create(ctx, { title: "OS" });
+    const wo = await s.workOrderService.create(ctx, { title: "OS", serviceDetails: { is_vehicle: false } });
     const created = await s.attachmentService.createUploadedAttachment(ctx, wo.id, upload());
     const removed = await s.attachmentService.deleteAttachment(ctx, wo.id, created.id);
     assert.ok(removed.deletedAt);
@@ -125,7 +125,7 @@ test("isolamento: anexo de outro tenant → 404 (download/delete)", async () => 
   const s = await setup();
   try {
     const owner = actor();
-    const wo = await s.workOrderService.create(owner, { title: "OS" });
+    const wo = await s.workOrderService.create(owner, { title: "OS", serviceDetails: { is_vehicle: false } });
     const created = await s.attachmentService.createUploadedAttachment(owner, wo.id, upload());
     // outro tenant não enxerga a OS → 404 (assertWorkOrder)
     await assert.rejects(
@@ -139,7 +139,7 @@ test("após reupload com token novo, idempotência do token antigo liberada pós
   const s = await setup();
   try {
     const ctx = actor();
-    const wo = await s.workOrderService.create(ctx, { title: "OS" });
+    const wo = await s.workOrderService.create(ctx, { title: "OS", serviceDetails: { is_vehicle: false } });
     const first = await s.attachmentService.createUploadedAttachment(ctx, wo.id, upload("act-2"));
     await s.attachmentService.deleteAttachment(ctx, wo.id, first.id);
     // token antigo pode ser reusado após delete lógico (índice parcial só entre ativos)

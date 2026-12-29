@@ -2,11 +2,12 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import type { AddressInfo } from "node:net";
 import test from "node:test";
+import type { FiscalTaxRule } from "../src/modules/fiscal/fiscal.types.js";
 
 process.env.LOG_LEVEL = "silent";
 process.env.CORE_SAAS_PERSISTENCE = "memory";
 
-async function setup() {
+async function setup(taxProfile = false) {
   const [{ default: express }, { createPayoutRouter }, { getMemoryYardRepositoryForTests }, { getMemoryUserAccessScopeStoreForTests }] = await Promise.all([
     import("express"), import("../src/modules/payouts/payout.routes.js"), import("../src/modules/yard/yard.service.js"),
     import("../src/modules/core-saas/services/user-access-scope.service.js"),
@@ -17,7 +18,25 @@ async function setup() {
   const yard = await makeYard(tenantId), otherYard = await makeYard(tenantId), foreignYard = await makeYard(otherTenant);
   await getMemoryUserAccessScopeStoreForTests().replace({ tenantId, userId, actorUserId: userId,
     scopes: [{ scopeType: "YARD", resourceId: yard.id }] });
-  const app = express(); app.use(express.json()); app.use("/api/v1", createPayoutRouter());
+  const scopes = getMemoryUserAccessScopeStoreForTests();
+  const resolvePayout = taxProfile ? async () => {
+    const [{ InMemoryPayoutRepository }, { PayoutService }] = await Promise.all([
+      import("../src/modules/payouts/payout.repository.js"),
+      import("../src/modules/payouts/payout.service.js"),
+    ]);
+    const repository = Object.assign(new InMemoryPayoutRepository(), {
+      async listYardTaxProfile() { return rules; },
+      async createTaxProfileDraft(_actor: unknown, draft: Omit<FiscalTaxRule, "id">) {
+        const rule = { ...draft, id: randomUUID() };
+        rules.push(rule);
+        return rule;
+      },
+    });
+    return new PayoutService(repository, () => new Date("2026-12-29T12:00:00Z"), scopes);
+  } : undefined;
+  const rules: FiscalTaxRule[] = [];
+  const app = express(); app.use(express.json()); app.use("/api/v1", createPayoutRouter(resolvePayout));
+  app.use((_request, response) => { response.status(404).json({ error: { reason: "route_not_found" } }); });
   const server = app.listen(0, "127.0.0.1");
   await new Promise<void>((resolve) => server.once("listening", resolve));
   const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/v1`;
@@ -29,6 +48,30 @@ async function setup() {
   return { tenantId, yard, otherYard, foreignYard, request,
     close: () => new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve())) };
 }
+
+test("T-14 HTTP · cadastro municipal abre rascunho sem vigência e a leitura preserva a precisão", async () => {
+  const h = await setup(true);
+  try {
+    const path = `/payouts/yards/${h.yard.id}/tax-profile`;
+    const input = { taxCode: "ISS", ratePercent: "5.000001", regime: "NORMAL", source: "Cadastro fiscal" };
+    const created = await h.request("finance", path, "POST", input);
+    assert.equal(created.status, 201, JSON.stringify(created.body));
+    assert.equal(created.body.status, "DRAFT");
+    assert.equal(created.body.scopeType, "YARD");
+    assert.equal(created.body.taxLevel, "MUNICIPAL");
+    assert.equal(created.body.yardId, h.yard.id);
+    assert.equal(created.body.effectiveFrom, undefined);
+    assert.equal(created.body.tenantId, undefined);
+    assert.equal((await h.request("auditor", path, "POST", input)).status, 403);
+    for (const field of [{ yardId: h.otherYard.id }, { effectiveFrom: "2026-12-29" }, { status: "ACTIVE" }]) {
+      assert.equal((await h.request("finance", path, "POST", { ...input, ...field })).status, 422);
+    }
+    const read = await h.request("finance", path);
+    assert.equal(read.status, 200);
+    assert.equal(read.body.items[0].ratePercent, "5.000001");
+    assert.deepEqual(read.body.items, [created.body]);
+  } finally { await h.close(); }
+});
 
 test("T-N9-CONTA: cadastro exige referência de conta e não grava na recusa", async () => {
   const h = await setup();

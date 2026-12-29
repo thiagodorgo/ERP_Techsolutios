@@ -7,6 +7,8 @@ import { splitStatements } from "../scripts/migration-transaction-guard.mjs";
 
 const stamp = "20270110141504_provider_payment_stamp";
 const links = "20270110141506_provider_links_payment";
+const fiscalLinks = "20270110141502_provider_links_fiscal";
+const webhooks = "20270110141503_provider_webhook";
 
 async function migration(name: string) {
   const sql = await readFile(new URL(`../prisma/migrations/${name}/migration.sql`, import.meta.url), "utf8");
@@ -14,6 +16,52 @@ async function migration(name: string) {
   assert.equal(statements[0]?.code, "BEGIN");
   assert.equal(statements.at(-1)?.code, "COMMIT");
   return statements.slice(1, -1).map((statement: { text: string }) => statement.text);
+}
+
+for (const name of [fiscalLinks, webhooks]) {
+  test(`${name}: cada prefixo quebrado reverte todas as alterações`, async (t) => {
+    assert.ok(process.env.DATABASE_URL);
+    const db = new Client({ connectionString: process.env.DATABASE_URL });
+    await db.connect();
+    t.after(async () => {
+      try { await db.query("ROLLBACK"); } finally { await db.end(); }
+    });
+    const schema = `drill_provider_${randomUUID().replaceAll("-", "")}`;
+    await db.query("BEGIN");
+    await db.query(`CREATE SCHEMA ${schema}; SET LOCAL search_path TO ${schema}`);
+    await db.query(`
+      CREATE TABLE provider_connections (tenant_id uuid, id uuid, kind text, UNIQUE (tenant_id, id, kind));
+      CREATE TABLE impound_payment_intents (tenant_id uuid, id uuid, UNIQUE (tenant_id, id));
+      CREATE TABLE fiscal_documents (tenant_id uuid);
+    `);
+    const catalog = async () => (await db.query<{ object: string }>(`
+      SELECT table_name || '.' || column_name AS object
+      FROM information_schema.columns WHERE table_schema = current_schema()
+      UNION ALL
+      SELECT conname AS object FROM pg_constraint
+      WHERE connamespace = current_schema()::regnamespace
+      ORDER BY object
+    `)).rows.map(({ object }) => object);
+    const before = await catalog();
+    const statements = await migration(name);
+    for (let length = 1; length <= statements.length; length += 1) {
+      await db.query("SAVEPOINT migration_prefix");
+      for (const statement of statements.slice(0, length)) await db.query(statement);
+      await assert.rejects(db.query("SELECT 1 / 0"), { code: "22012" });
+      await db.query("ROLLBACK TO SAVEPOINT migration_prefix");
+      await db.query("RELEASE SAVEPOINT migration_prefix");
+      assert.deepEqual(await catalog(), before, `prefixo ${length} reverte o catálogo inteiro`);
+    }
+    for (const statement of statements) await db.query(statement);
+    const applied = await catalog();
+    if (name === fiscalLinks) {
+      assert.ok(applied.includes("fiscal_documents_provider_connection_fkey"));
+      assert.ok(applied.includes("fiscal_documents.provider_connection_id"));
+    } else {
+      assert.ok(applied.includes("provider_webhook_routes.webhook_key_hash"));
+      assert.ok(applied.includes("provider_webhook_events_intent_fkey"));
+    }
+  });
 }
 
 test("F4a preserva conexões legadas sem alvo e protege novos vínculos", async (t) => {

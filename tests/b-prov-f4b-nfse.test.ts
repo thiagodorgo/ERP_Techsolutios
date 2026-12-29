@@ -181,7 +181,9 @@ test("T-F4B-10 configuração inativa barra o despacho antes do envio", async (t
 
 test("F4b vínculo gravado indisponível recusa antes de enviar a nota", async () => {
   const scenario = setup(undefined);
-  await assert.rejects(scenario.dispatch(), { code: "nfse_dispatch_closed" });
+  // O despacho devolve "closed" e solta a reserva: a nota continua pendente e o worker segue a fila.
+  assert.equal((await scenario.dispatch()).outcome, "closed");
+  assert.equal((await scenario.read())?.dispatchState, "PENDING");
   assert.deepEqual(scenario.issued, []);
   assert.deepEqual(scenario.consulted, []);
 });

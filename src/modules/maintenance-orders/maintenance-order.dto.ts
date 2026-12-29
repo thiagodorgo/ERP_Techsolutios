@@ -8,6 +8,7 @@ const EMPTY_TOTALS: MaintenanceOrderTotals = { totalServices: 0, totalProducts: 
 export type MaintenanceOrderDetail = {
   readonly totals?: MaintenanceOrderTotals;
   readonly items?: readonly MaintenanceOrderItem[];
+  readonly showDamage?: boolean;
 };
 
 // §2.8 — DTO da linha: NUNCA tenant_id/maintenance_order_id-cross/client_action_id. lineTotal é DERIVADO.
@@ -31,6 +32,7 @@ export function toMaintenanceOrderDto(order: MaintenanceOrder, detail: Maintenan
   return {
     id: order.id,
     vehicleId: order.vehicleId,
+    ...(detail.showDamage && order.damageId ? { damageId: order.damageId } : {}),
     workshopStatus: order.workshopStatus ?? "scheduled",
     vehicleStoppedAt: order.vehicleStoppedAt?.toISOString() ?? null,
     vehicleRestoredAt: order.vehicleRestoredAt?.toISOString() ?? null,
@@ -49,6 +51,7 @@ export function toMaintenanceOrderDto(order: MaintenanceOrder, detail: Maintenan
     // Total do cabeçalho = Σ itens, DERIVADO server-side (o `cost` legado permanece; total é adicional/honesto).
     totals: detail.totals ?? EMPTY_TOTALS,
     ...(detail.items ? { items: detail.items.map(toMaintenanceOrderItemDto) } : {}),
+    ...(order.accountingPosting ? { accountingPosting: order.accountingPosting } : {}),
     createdBy: order.createdBy ?? null,
     updatedBy: order.updatedBy ?? null,
     createdAt: order.createdAt.toISOString(),

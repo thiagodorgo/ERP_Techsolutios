@@ -71,10 +71,12 @@ if (!connectionString) {
   });
 
   test("[pool] cliente global max:2; 4 orçamentos em 4 organizações, aprovados juntos → 4 OS, 0 P2028", { timeout: PRAZO_MS * 3 }, async () => {
-    const [{ resolvePermissionsForRoles }, sq] = await Promise.all([
+    const [{ resolvePermissionsForRoles }, sq, { env }] = await Promise.all([
       import("../src/modules/core-saas/permissions/catalog.js"),
       import("../src/modules/service-quotes/service-quote.service.js"),
+      import("../src/config/env.js"),
     ]);
+    env.CORE_SAAS_PERSISTENCE = "prisma";
     sq.resetServiceQuoteRuntimeForTests();
     const svc = await sq.createDefaultServiceQuoteService();
     const sufixo = `${Date.now()}-${Math.random().toString(16).slice(2)}`;

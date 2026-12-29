@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import { deriveCompetencia } from "../../config/business-time.js";
 
 import type { EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
 import { assertFleetSourceTitleAccess, reconcileFleetCostInUnit } from "../fleet-finance/fleet-cost-link.js";
@@ -292,6 +293,10 @@ export class MaintenanceOrderService {
 
   async create(actor: MaintenanceOrderActorContext, body: RawRecord): Promise<MaintenanceOrder> {
     const vehicleId = parseRequiredUuid(body.vehicle_id ?? body.vehicleId, "vehicleId");
+    const damageId = parseOptionalUuid(body.damage_id ?? body.damageId, "damageId");
+    if (damageId && (!actor.permissions.includes("damages:read") || !actor.permissions.includes("screen:fleet.damages"))) {
+      throw new MaintenanceOrderError(403, "MAINTENANCE_FORBIDDEN", "permission_required", "É necessário acesso aos danos da Frota.");
+    }
     await this.assertVehicleReference(actor, vehicleId);
 
     const odometer = parseOptionalOdometer(body.odometer);
@@ -309,6 +314,7 @@ export class MaintenanceOrderService {
     const input: CreateMaintenanceOrderInput = {
       tenantId: actor.tenantId,
       vehicleId,
+      damageId,
       type: parseMaintenanceType(body.type),
       status: DEFAULT_MAINTENANCE_STATUS,
       scheduledFor: parseOptionalDate(body.scheduled_for ?? body.scheduledFor, "scheduledFor"),
@@ -491,10 +497,19 @@ export class MaintenanceOrderService {
           (nextStatus !== undefined || input.isActive !== undefined || cost !== undefined ||
            completedAt !== undefined || input.supplier !== undefined || input.supplierId !== undefined)) {
         const lines = await items.listByOrder(actor.tenantId, saved.id);
-        const cost = maintenancePayableCost(saved, lines, locked.status === "concluida");
-        await reconcileFleetCostInUnit(finance, actor, {
-          ...cost, recreateAfterReactivation: !locked.isActive && saved.isActive,
+        const actualCost = maintenancePayableCost(saved, lines, locked.status === "concluida");
+        const existing = await finance.titles.findActiveBySource(actor.tenantId, "maintenance_order", saved.id, "payable");
+        const closesOrder = locked.status !== "concluida" && saved.status === "concluida";
+        const postingCost = existing && locked.completedAt?.getTime() === saved.completedAt?.getTime()
+          ? { ...actualCost, incurredAt: existing.issueDate, dueDate: existing.dueDate }
+          : { ...actualCost, postLateAt: closesOrder ? new Date() : undefined };
+        const outcome = await reconcileFleetCostInUnit(finance, actor, {
+          ...postingCost, recreateAfterReactivation: !locked.isActive && saved.isActive,
         }, (title) => assertFleetSourceTitleAccess(title, scope, actor.userId, locked.createdBy));
+        const incurredPeriod = deriveCompetencia(actualCost.incurredAt);
+        if ("title" in outcome && outcome.kind !== "removed" && outcome.title.competencia !== incurredPeriod) {
+          return { ...saved, accountingPosting: { incurredPeriod, postedPeriod: outcome.title.competencia } };
+        }
       }
       return saved;
     };
@@ -998,7 +1013,10 @@ async function withMemoryMaintenanceOrderLock<T>(tenantId: string, orderId: stri
   }
 }
 
-const memoryRepository = new InMemoryMaintenanceOrderRepository();
+const memoryRepository = new InMemoryMaintenanceOrderRepository(async (tenantId, damageId, vehicleId) => {
+  const { hasActiveMemoryDamageForVehicle } = await import("../damages/damage.service.js");
+  return hasActiveMemoryDamageForVehicle(tenantId, damageId, vehicleId);
+});
 const memoryItemRepository = new InMemoryMaintenanceOrderItemRepository();
 let defaultServicePromise: Promise<MaintenanceOrderService> | undefined;
 

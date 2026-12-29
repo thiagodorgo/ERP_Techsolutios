@@ -718,3 +718,124 @@ test("D1: wiring default (createDefaultOwnerPortalService) inclui os deps de fot
   const service = await createDefaultOwnerPortalService();
   assert.ok(service instanceof OwnerPortalService);
 });
+
+
+function buildExifApp1(orientation: number): Buffer {
+  // TIFF little-endian: IFD0 (Orientation + GPSInfo pointer) + GPS IFD (LatitudeRef 'S')
+  const tiff = Buffer.alloc(56, 0);
+  tiff.write("II", 0, "ascii");
+  tiff.writeUInt16LE(42, 2);
+  tiff.writeUInt32LE(8, 4);
+  tiff.writeUInt16LE(2, 8); // IFD0 count = 2
+  // Tag 0x0112 Orientation (SHORT, 1)
+  tiff.writeUInt16LE(0x0112, 10);
+  tiff.writeUInt16LE(3, 12);
+  tiff.writeUInt32LE(1, 14);
+  tiff.writeUInt16LE(orientation, 18);
+  // Tag 0x8825 GPSInfo IFD pointer (LONG, 1 -> offset 38)
+  tiff.writeUInt16LE(0x8825, 22);
+  tiff.writeUInt16LE(4, 24);
+  tiff.writeUInt32LE(1, 26);
+  tiff.writeUInt32LE(38, 30);
+  // Next IFD = 0 at offset 34..37
+  // GPS IFD at offset 38
+  tiff.writeUInt16LE(1, 38); // 1 entry
+  tiff.writeUInt16LE(0x0001, 40); // GPSLatitudeRef
+  tiff.writeUInt16LE(2, 42); // ASCII
+  tiff.writeUInt32LE(2, 44);
+  tiff.write("S\0", 48, "ascii");
+  // Next IFD = 0 at offset 52..55
+  const payload = Buffer.concat([Buffer.from("Exif\0\0", "ascii"), tiff]);
+  const marker = Buffer.alloc(4);
+  marker.writeUInt16BE(0xffe1, 0);
+  marker.writeUInt16BE(2 + payload.length, 2);
+  return Buffer.concat([marker, payload]);
+}
+
+function mapUprightToStored(orientation: number, tx: number, ty: number, storedW: number, storedH: number): [number, number] {
+  switch (orientation) {
+    case 1: return [tx, ty];
+    case 2: return [storedW - tx - 1, ty];
+    case 3: return [storedW - tx - 1, storedH - ty - 1];
+    case 4: return [tx, storedH - ty - 1];
+    case 5: return [ty, tx];
+    case 6: return [ty, storedH - tx - 1];
+    case 7: return [storedW - ty - 1, storedH - tx - 1];
+    case 8: return [storedW - ty - 1, tx];
+    default: throw new Error(`unexpected orientation ${orientation}`);
+  }
+}
+
+function hasJpegApp1Marker(jpeg: Buffer): boolean {
+  let offset = 2;
+  while (offset + 4 <= jpeg.length) {
+    if (jpeg[offset] !== 0xff) break;
+    const marker = jpeg[offset + 1];
+    if (marker === 0xda || marker === 0xd9) break;
+    if (marker === 0xe1) return true;
+    const segLen = jpeg.readUInt16BE(offset + 2);
+    if (segLen < 2) break;
+    offset += 2 + segLen;
+  }
+  return false;
+}
+
+test("F2 T-03: standardizePhoto aplica EXIF 1–8 antes do resize, preserva menores ≤1600 e remove APP1/GPS", async () => {
+  const { Jimp: JimpLib, intToRGBA } = await import("jimp");
+  const { standardizePhoto } = await import("../src/modules/owner-portal/photo-standardizer.js");
+  const policy = { policyVersion: "auction-photo-1600-v1", maxLongestSide: 1600, jpegQuality: 80, watermark: false };
+
+  const uprightW = 160;
+  const uprightH = 80;
+  const colorForUpright = (x: number, y: number): number => {
+    const right = x >= uprightW / 2;
+    const bottom = y >= uprightH / 2;
+    if (!right && !bottom) return 0xff0000ff; // TL = Red
+    if (right && !bottom) return 0x00ff00ff;  // TR = Green
+    if (!right && bottom) return 0x0000ffff;  // BL = Blue
+    return 0xffff00ff;                        // BR = Yellow
+  };
+
+  for (let orientation = 1; orientation <= 8; orientation++) {
+    const storedW = orientation > 4 ? uprightH : uprightW;
+    const storedH = orientation > 4 ? uprightW : uprightH;
+    const stored = new JimpLib({ width: storedW, height: storedH });
+    for (let tx = 0; tx < uprightW; tx++) {
+      for (let ty = 0; ty < uprightH; ty++) {
+        const [sx, sy] = mapUprightToStored(orientation, tx, ty, storedW, storedH);
+        stored.setPixelColor(colorForUpright(tx, ty), sx, sy);
+      }
+    }
+    const rawJpeg = await stored.getBuffer("image/jpeg", { quality: 95 });
+    const withExif = Buffer.concat([rawJpeg.subarray(0, 2), buildExifApp1(orientation), rawJpeg.subarray(2)]);
+    assert.equal(hasJpegApp1Marker(withExif), true, `fixture EXIF ${orientation} deve conter APP1`);
+
+    const out = await standardizePhoto(withExif, policy);
+    assert.equal(out.bytes[0], 0xff);
+    assert.equal(out.bytes[1], 0xd8);
+    assert.equal(out.bytes.at(-2), 0xff);
+    assert.equal(out.bytes.at(-1), 0xd9);
+    assert.equal(out.width, uprightW, `orientação ${orientation}: largura sem ampliar menor`);
+    assert.equal(out.height, uprightH, `orientação ${orientation}: altura sem ampliar menor`);
+    assert.equal(hasJpegApp1Marker(out.bytes), false, `orientação ${orientation}: APP1/EXIF/GPS deve ser removido`);
+
+    const decoded = await JimpLib.read(out.bytes);
+    const tl = intToRGBA(decoded.getPixelColor(20, 20));
+    const tr = intToRGBA(decoded.getPixelColor(140, 20));
+    const bl = intToRGBA(decoded.getPixelColor(20, 60));
+    const br = intToRGBA(decoded.getPixelColor(140, 60));
+    assert.ok(tl.r > 180 && tl.g < 80 && tl.b < 80, `orientação ${orientation} TL deve ser vermelho, foi ${JSON.stringify(tl)}`);
+    assert.ok(tr.g > 180 && tr.r < 80 && tr.b < 80, `orientação ${orientation} TR deve ser verde, foi ${JSON.stringify(tr)}`);
+    assert.ok(bl.b > 180 && bl.r < 80 && bl.g < 80, `orientação ${orientation} BL deve ser azul, foi ${JSON.stringify(bl)}`);
+    assert.ok(br.r > 180 && br.g > 180 && br.b < 80, `orientação ${orientation} BR deve ser amarelo, foi ${JSON.stringify(br)}`);
+  }
+
+  // Imagem > 1600px com orientação 6 (armazenada retrato 1200x2400 -> rotacionada 2400x1200 -> reduzida 1600x800).
+  const bigStored = new JimpLib({ width: 1200, height: 2400, color: 0x336699ff });
+  const bigRaw = await bigStored.getBuffer("image/jpeg", { quality: 90 });
+  const bigExif = Buffer.concat([bigRaw.subarray(0, 2), buildExifApp1(6), bigRaw.subarray(2)]);
+  const bigOut = await standardizePhoto(bigExif, policy);
+  assert.equal(bigOut.width, 1600);
+  assert.equal(bigOut.height, 800);
+  assert.equal(hasJpegApp1Marker(bigOut.bytes), false);
+});

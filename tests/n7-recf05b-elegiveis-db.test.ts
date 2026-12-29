@@ -236,7 +236,7 @@ test("T-F05b-DB: lista usa o alcance persistido e a inclusão relê a concessão
   const included = await writing.addLot(actor, eventId, { classification: "CONSERVED", process_id: own.id });
   assert.equal(included.created, true);
   assert.equal(included.lot.processId, own.id);
-  assert.equal(included.lot.balanceSnapshot, "20");
+  assert.equal(included.lot.balanceSnapshot, "20.00");
   await assert.rejects(writing.addLots(actor, eventId, { process_ids: [own.id, foreign.id] }), {
     statusCode: 404, reason: "process_not_found",
   });

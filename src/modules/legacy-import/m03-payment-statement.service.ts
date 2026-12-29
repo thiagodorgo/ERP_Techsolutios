@@ -22,6 +22,10 @@ const isoCurrencies = new Set([
   "XAD XAF XAG XAU XBA XBB XBC XBD XCD XCG XDR XOF XPD XPF XPT XSU XTS XUA XXX YER ZAR ZMW ZWG",
 ].join(" ").split(" "));
 
+export function isM03StatementCurrency(value: unknown): value is string {
+  return typeof value === "string" && isoCurrencies.has(value);
+}
+
 type Credit = { readonly recipientRef: string; readonly creditRef: string; readonly cents: bigint };
 type RecipientTotal = { readonly recipientRef: string; readonly currency: string; readonly cents: bigint };
 type SplitState = "credited" | "not_distributed" | "unknown";
@@ -79,7 +83,7 @@ function paymentFact(group: readonly StatementRow[], accountCredits: Map<string,
   const grossCents = positiveInteger(first.gross_cents);
   const oldChargeRef = reference(first.old_charge_ref);
   const { currency, settled_at: settledAt } = first;
-  if (!isoCurrencies.has(currency) ||
+  if (!isM03StatementCurrency(currency) ||
       settledAt !== settledAt.trim() || !timestamp.safeParse(settledAt).success) invalidRow();
 
   const credits: Credit[] = [];

@@ -19,7 +19,7 @@ test("[CA-04/09] chamado usa organização da sessão e grant de outra organiza�
     const { yardId } = await garantirPatioDaOs(h.admin, org);
     const admin = await novaPessoa(h, org, "tenant_admin", "empresa");
     const externo = await novaPessoa(h, outra, "tenant_admin", "empresa");
-    const payload = { title: "Chamado", yard_id: yardId, tenantId: outra, customerName: "Proprietário", requestSource: "outro", requestSourceDescription: "Rádio", service_details: { plate: "ABC1234", vehicle: "Modelo", color: "Azul" } };
+    const payload = { title: "Chamado", yard_id: yardId, tenantId: outra, customerName: "Proprietário", requestSource: "outro", requestSourceDescription: "Rádio", service_details: { is_vehicle: true, plate: "ABC1234", vehicle: "Modelo", color: "Azul" } };
     const created = await requestJson(h.baseUrl, "/api/v1/work-orders", { method: "POST", headers: admin.headers, body: payload });
     assert.equal(created.status, 201, JSON.stringify(created.body));
     assert.equal(created.body.data.requestSourceDescription, "Rádio");
@@ -36,10 +36,10 @@ test("[CA-04/09] chamado usa organização da sessão e grant de outra organiza�
     assert.equal(rejected.status, 400);
     assert.equal(await h.admin.workOrder.count({ where: { tenant_id: org } }), before);
     const removal = await h.admin.serviceCatalog.create({ data: { tenant_id: org, name: "Remoção", service_type: "reboque", requires_destination: false } });
-    const legacy = { title: "Remoção", yard_id: yardId, service_catalog_id: removal.id, customerName: "Proprietário", service_details: { plate: "ABC1234", vehicle: "Modelo", color: "Azul" } };
+    const legacy = { title: "Remoção", yard_id: yardId, service_catalog_id: removal.id, customerName: "Proprietário", service_details: { is_vehicle: true, plate: "ABC1234", vehicle: "Modelo", color: "Azul" } };
     for (const key of ["plate", "vehicle", "color"] as const) {
       const missing = await requestJson(h.baseUrl, "/api/v1/work-orders", { method: "POST", headers: admin.headers, body: { ...legacy, service_details: { ...legacy.service_details, [key]: "" } } });
-      assert.equal(missing.status, 400, key);
+      assert.equal(missing.status, key === "plate" ? 422 : 400, key); // F25: a placa tem recusa própria (plate_required)
       assert.equal(await h.admin.workOrder.count({ where: { tenant_id: org } }), before);
     }
     const noOwner = await requestJson(h.baseUrl, "/api/v1/work-orders", { method: "POST", headers: admin.headers, body: { ...legacy, customerName: "" } });

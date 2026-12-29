@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { readFileSync } from "node:fs";
 
 import { legacyM04RowOrigin } from "../src/modules/legacy-import/importers/m04.js";
-import { reconcileM04Money } from "../src/modules/legacy-import/reconciliation.engine.js";
+import { reconcileM04Fields, reconcileM04Money, reconcileM04Report } from "../src/modules/legacy-import/reconciliation.engine.js";
 import type { M04ReconciliationMoneyEffect } from "../src/modules/legacy-import/reconciliation.types.js";
 
 const sourceSystem = "patio_legacy";
@@ -72,4 +73,102 @@ test("T-65: paridade de centavos não cobre vínculo de conta, processo, pátio 
     assert.equal(report.status, "blocked", field);
     assert.equal(report.differences, 1, field);
   }
+});
+
+
+function m04CensusFixture() {
+  const csv = (url: URL) => readFileSync(url, "utf8").trimEnd().split(/\r?\n/).slice(1)
+    .map((line) => line.split(";"));
+  const inventory = csv(new URL("../docs/migracao-legado/inventario-esquema-m04.csv", import.meta.url))
+    .map(([itemId, , origin, description, , usage]) =>
+      ({ itemId: itemId!, origin: origin!, description: description!, usage: usage! }));
+  const entries = csv(new URL("../docs/migracao-legado/entradas-saidas-m04.csv", import.meta.url))
+    .map(([id, , , description]) => ({ id: id!, description: description! }));
+  const ids = [...inventory.map(({ itemId }) => itemId), ...entries.map(({ id }) => id)];
+  const source = ids.map((itemId) => ({
+    itemId,
+    observations: [{ sourceSystem, sourceKey: "chave privada", value: "valor privado", destination: "destino privado" }],
+  }));
+  return { inventory, entries, ids, source };
+}
+
+test("T-36/T-37: a conferência M04 inclui os 214 itens nominais na ordem do inventário", () => {
+  const { inventory, entries, ids, source } = m04CensusFixture();
+  const input = { inventory, entries, source, target: [...source].reverse() };
+  const report = reconcileM04Fields(input);
+
+  assert.equal(report.status, "ready");
+  assert.deepEqual(report.fields.map(({ itemId }) => itemId), ids.slice(0, 191));
+  assert.deepEqual(report.entries.map(({ itemId }) => itemId), ids.slice(191));
+  assert.equal(report.fields[0]?.destination, "LegacyRecordMap");
+  assert.equal(report.entries[0]?.destination, entries[0]?.description);
+  assert.ok([...report.fields, ...report.entries].every(({ differences }) => differences === 0));
+  assert.equal(JSON.stringify(report).includes("privad"), false);
+  assert.match(report.integritySha256, /^[a-f0-9]{64}$/);
+  assert.equal(report.integritySha256, reconcileM04Fields(input).integritySha256);
+});
+
+test("T-36/T-37: troca de valores, destino ou evidência ausente bloqueiam mesmo sem delta de contagem", () => {
+  const { inventory, entries, ids, source } = m04CensusFixture();
+  const target = structuredClone(source);
+  target[0]!.observations[0]!.value = "divergência privada";
+  target[191]!.observations[0]!.destination = "outro destino privado";
+  target[2]!.observations[0]!.sourceSystem = "outro sistema privado";
+  target.splice(1, 1);
+  const report = reconcileM04Fields({ inventory, entries, source, target });
+
+  assert.equal(report.status, "blocked");
+  assert.equal(report.fields[0]?.countDifference, 0);
+  assert.equal(report.fields[0]?.differences, 1);
+  assert.equal(report.fields[1]?.itemId, ids[1]);
+  assert.equal(report.fields[1]?.missingEvidence, true);
+  assert.equal(report.fields[2]?.differences, 2);
+  assert.equal(report.entries[0]?.countDifference, 0);
+  assert.equal(report.entries[0]?.differences, 1);
+  assert.equal(JSON.stringify(report).includes("privad"), false);
+  assert.throws(() => reconcileM04Fields({
+    inventory, entries, source, target: [...source, source[0]],
+  }), /m04_census_duplicate_item/);
+});
+
+test("T-36/T-37: evidência vazia declarada é distinta de item omitido, e duplicata é recusada", () => {
+  const { inventory, entries, source } = m04CensusFixture();
+  const sides = source.map((item, index) => index === 0 ? { ...item, observations: [] } : item);
+  const input = { inventory, entries, source: sides, target: sides };
+  const report = reconcileM04Fields(input);
+
+  assert.equal(report.status, "ready");
+  assert.equal(report.fields[0]?.sourceCount, 0);
+  assert.equal(report.fields[0]?.missingEvidence, false);
+  const omitted = reconcileM04Fields({ ...input, source: sides.slice(1), target: sides.slice(1) });
+  assert.equal(omitted.status, "blocked");
+  assert.equal(omitted.fields[0]?.missingEvidence, true);
+  const duplicate = source.map((item, index) => index === 0
+    ? { ...item, observations: [...item.observations, ...item.observations] }
+    : item);
+  assert.throws(() => reconcileM04Fields({ ...input, target: duplicate }),
+    /m04_census_duplicate_origin/);
+  assert.throws(() => reconcileM04Fields({
+    ...input, target: [...sides, { itemId: "item-incorreto", observations: [] }],
+  }), /m04_census_unknown_item/);
+});
+
+test("T-36/T-37/T-39: a conferência conjunta bloqueia só com diferença de campo ou de centavo", () => {
+  const { inventory, entries, source } = m04CensusFixture();
+  const input = { inventory, entries, source, target: source, money: { source: [base], target: [base] } };
+  const ready = reconcileM04Report(input);
+  assert.equal(ready.status, "ready");
+
+  const unbalanced = reconcileM04Report({
+    ...input, money: { source: [base], target: [{ ...base, cents: "9007199254740994" }] },
+  });
+  assert.equal(unbalanced.status, "blocked");
+  assert.equal(unbalanced.census.status, "ready");
+  assert.equal(unbalanced.money.totals[0]?.differenceCents, "1");
+
+  const missingField = reconcileM04Report({ ...input, target: source.slice(1) });
+  assert.equal(missingField.status, "blocked");
+  assert.equal(missingField.money.status, "ready");
+  assert.equal(missingField.census.fields[0]?.missingEvidence, true);
+  assert.notEqual(ready.integritySha256, missingField.integritySha256);
 });

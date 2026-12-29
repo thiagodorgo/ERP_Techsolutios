@@ -75,6 +75,7 @@ if (!connectionString) {
       tenantId: tenant, yardId: yard, intentId: intent, operation: "charge", serviceDueCents: 10000,
       platformMarginPercentage: "2.5", yardAmountCents: 8000, managerAmountCents: 2000,
       yardRecipientRef: "yard:server", managerRecipientRef: "manager:server", platformRecipientRef: "PLATFORM_MARGIN",
+      hasPlatformSplit: true,
       tariff, chargeBusinessAt: new Date("2030-01-02T00:00:00.000Z"), createdBy: null,
     }))).snapshot;
   }

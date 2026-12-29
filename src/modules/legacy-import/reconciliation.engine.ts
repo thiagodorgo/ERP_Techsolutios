@@ -2,7 +2,15 @@ import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 
 import { FINANCIAL_TITLE_STATUSES } from "../financial-titles/financial-title.types.js";
-import { legacyM04OriginActionId, legacyM04PairOrigin, legacyM04RowOrigin } from "./importers/m04.js";
+import {
+  compileLegacyM04ColumnPlan,
+  compileLegacyM04EntryPlan,
+  legacyM04OriginActionId,
+  legacyM04PairOrigin,
+  legacyM04RowOrigin,
+  type LegacyM04InventoryRow,
+} from "./importers/m04.js";
+import { isM03StatementCurrency } from "./m03-payment-statement.service.js";
 import {
   LEGACY_RECONCILIATION_M06_VERSION,
   LEGACY_RECONCILIATION_MONEY_FIELDS,
@@ -250,7 +258,7 @@ function indexM03Money(rows: readonly M03ReconciliationMoneyFact[]) {
   let duplicates = 0;
   let incomplete = 0;
   for (const row of rows) {
-    if (!/^[A-Z]{3}$/.test(row.currency) || !/^\d{4}-(0[1-9]|1[0-2])$/.test(row.month)
+    if (!isM03StatementCurrency(row.currency) || !/^\d{4}-(0[1-9]|1[0-2])$/.test(row.month)
       || ![row.obligationKey, row.settlementKey, row.process, row.account, row.beneficiary, row.state]
         .every((part) => typeof part === "string" && part.trim())) {
       incomplete++;
@@ -519,4 +527,97 @@ function stableStringify(value: unknown): string {
       .map(([key, item]) => `${JSON.stringify(key)}:${stableStringify(item)}`).join(",")}}`;
   }
   return JSON.stringify(value);
+}
+
+
+export type M04CensusObservation = {
+  readonly sourceSystem: string;
+  readonly sourceKey: string;
+  readonly value: string | null;
+  readonly destination: string;
+};
+
+export type M04CensusEvidence = {
+  readonly itemId: string;
+  readonly observations: readonly M04CensusObservation[];
+};
+
+export type M04CensusSnapshot = {
+  readonly inventory: readonly LegacyM04InventoryRow[];
+  readonly entries: Parameters<typeof compileLegacyM04EntryPlan>[0];
+  readonly source: readonly M04CensusEvidence[];
+  readonly target: readonly M04CensusEvidence[];
+};
+
+/** Reconcilia leituras independentes e retorna somente o inventário público e seus deltas. */
+export function reconcileM04Fields(snapshot: M04CensusSnapshot) {
+  const columnPlan = compileLegacyM04ColumnPlan(snapshot.inventory);
+  const entryPlan = compileLegacyM04EntryPlan(snapshot.entries);
+  const ids = new Set([...columnPlan.map(({ itemId }) => itemId), ...entryPlan.map(({ id }) => id)]);
+  const source = indexM04Census(snapshot.source, ids);
+  const target = indexM04Census(snapshot.target, ids);
+
+  const compare = (itemId: string, destination: string) => {
+    const left = source.get(itemId);
+    const right = target.get(itemId);
+    const origins = new Set([...(left?.keys() ?? []), ...(right?.keys() ?? [])]);
+    let differences = 0;
+    for (const origin of origins) {
+      const expected = left?.get(origin);
+      const actual = right?.get(origin);
+      if (!expected || !actual || expected.value !== actual.value || expected.destination !== actual.destination) {
+        differences++;
+      }
+    }
+    const sourceCount = left?.size ?? 0;
+    const targetCount = right?.size ?? 0;
+    const result = {
+      itemId, destination, sourceCount, targetCount, countDifference: targetCount - sourceCount,
+      missingEvidence: !left || !right, differences,
+    };
+    return { ...result, integritySha256: legacyReconciliationIntegrity(result) };
+  };
+
+  const fields = columnPlan.map(({ itemId, targetModel }) => compare(itemId, targetModel));
+  const entries = entryPlan.map(({ id, description }) => compare(id, description));
+  const status = [...fields, ...entries].some(({ missingEvidence, differences }) => missingEvidence || differences > 0)
+    ? "blocked" : "ready";
+  const report = { version: "m04_census_parity@1", status, fields, entries };
+  return { ...report, integritySha256: legacyReconciliationIntegrity(report) };
+}
+
+function indexM04Census(items: readonly M04CensusEvidence[], ids: ReadonlySet<string>) {
+  const result = new Map<string, Map<string, M04CensusObservation>>();
+  for (const { itemId, observations } of items) {
+    if (!ids.has(itemId)) invalid("m04_census_unknown_item");
+    if (result.has(itemId)) invalid("m04_census_duplicate_item");
+
+    const indexed = new Map<string, M04CensusObservation>();
+    for (const observation of observations) {
+      const { sourceSystem, sourceKey, value, destination } = observation;
+      if (typeof sourceSystem !== "string" || !sourceSystem.trim() || typeof sourceKey !== "string" ||
+        !sourceKey.trim() || typeof destination !== "string" ||
+        !destination.trim() || (value !== null && typeof value !== "string")) invalid("m04_census_invalid_observation");
+      const identity = JSON.stringify([sourceSystem, sourceKey]);
+      if (indexed.has(identity)) invalid("m04_census_duplicate_origin");
+      indexed.set(identity, observation);
+    }
+    result.set(itemId, indexed);
+  }
+  return result;
+}
+
+export type M04ReconciliationSnapshot = M04CensusSnapshot & {
+  readonly money: {
+    readonly source: readonly M04ReconciliationMoneyEffect[];
+    readonly target: readonly M04ReconciliationMoneyEffect[];
+  };
+};
+
+export function reconcileM04Report(snapshot: M04ReconciliationSnapshot) {
+  const census = reconcileM04Fields(snapshot);
+  const money = reconcileM04Money(snapshot.money.source, snapshot.money.target);
+  const status = census.status === "ready" && money.status === "ready" ? "ready" : "blocked";
+  const report = { version: "m04_reconciliation@1", status, census, money };
+  return { ...report, integritySha256: legacyReconciliationIntegrity(report) };
 }

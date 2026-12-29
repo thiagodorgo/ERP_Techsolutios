@@ -1,4 +1,6 @@
 import { EmailDeliveryError } from "../../infra/email/transactional-email.js";
+import { env } from "../../config/env.js";
+import { SmtpAuctionLotMailer } from "./auction-lot-smtp-mailer.js";
 
 export type LotMail = {
   readonly from: string;
@@ -31,4 +33,21 @@ export class DisabledAuctionLotMailer implements AuctionLotMailer {
   async send(_message: LotMail): Promise<{ messageId: string }> {
     throw new EmailDeliveryError("config");
   }
+}
+
+// Composição autorizada do remetente do lote. Sem provider=smtp e host credenciado, retorna o remetente
+// DESLIGADO — produção fica fechada (CA-X4-L4-MAIL: "ausência de transporte mantém produção fechada").
+// Nunca ligamos por acidente: o runtime continua com providerAvailable=false até esta função devolver um
+// remetente real.
+export function createAuctionLotMailerFromEnv(): AuctionLotMailer {
+  if (env.AUCTION_LOT_EMAIL_PROVIDER !== "smtp" || !env.AUCTION_LOT_SMTP_HOST || !env.AUCTION_LOT_SMTP_USERNAME) {
+    return new DisabledAuctionLotMailer();
+  }
+  return new SmtpAuctionLotMailer({
+    host: env.AUCTION_LOT_SMTP_HOST,
+    port: env.AUCTION_LOT_SMTP_PORT,
+    username: env.AUCTION_LOT_SMTP_USERNAME,
+    password: env.AUCTION_LOT_SMTP_PASSWORD,
+    timeoutMs: env.AUCTION_LOT_SMTP_TIMEOUT_MS,
+  });
 }

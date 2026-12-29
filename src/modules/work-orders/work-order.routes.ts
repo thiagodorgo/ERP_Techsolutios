@@ -185,6 +185,14 @@ export function createWorkOrderRouter(
     }),
   );
 
+  router.get(
+    "/work-orders/:workOrderId/fleet-cost",
+    requirePermission(WORK_ORDER_PERMISSIONS.read),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await controller.fleetCost(request));
+    }),
+  );
+
   router.patch(
     "/work-orders/:workOrderId",
     requirePermission(WORK_ORDER_PERMISSIONS.update),

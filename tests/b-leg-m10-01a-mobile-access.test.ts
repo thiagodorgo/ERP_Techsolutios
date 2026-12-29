@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import test, { after, before } from "node:test";
@@ -211,6 +212,17 @@ test("T-A2 — registro × catálogo nos dois sentidos, e as telas do app fora d
     "ordem do registro = ordem asserida no bootstrap",
   );
   assert.equal(MOBILE_HOME_SCREEN, "mobile.workOrders");
+  const dartSession = readFileSync(
+    new URL("../mobile/flutter_app/lib/core/bootstrap/bootstrap_session.dart", import.meta.url),
+    "utf8",
+  );
+  const dartEnum = dartSession.match(/enum MobileScreen\s*\{([^;]+);/)?.[1] ?? "";
+  const idsFlutter = [...dartEnum.matchAll(/\('([^']+)'\)/g)].map(([, id]) => id);
+  assert.deepEqual(
+    idsFlutter,
+    MOBILE_SCREEN_ACCESS.map(({ id }) => id),
+    "T-08: o catálogo consumido pelo Flutter tem os mesmos IDs do bootstrap",
+  );
 
   for (const tela of MOBILE_SCREEN_ACCESS) {
     assert.equal(tela.permission, `screen:${tela.id}`, "formato da chave de tela = o do catálogo da main");

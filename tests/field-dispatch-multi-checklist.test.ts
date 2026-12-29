@@ -960,7 +960,7 @@ async function withDispatch(cb: (ctx: DispatchContext) => Promise<void>): Promis
     },
     createWorkOrder: async (checklistId) => {
       const workOrder = await workOrderService.create(actor(tenant.id, manager.id), {
-        title: "OS com conjunto de vistorias",
+        title: "OS com conjunto de vistorias", serviceDetails: { is_vehicle: false },
         ...(checklistId ? { checklistId } : {}),
       });
       return { id: workOrder.id };

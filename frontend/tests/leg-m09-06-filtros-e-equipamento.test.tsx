@@ -1,3 +1,4 @@
+import { fixtureMenuResponse } from "./helpers/fixture-menu";
 import assert from "node:assert/strict";
 import test from "node:test";
 
@@ -21,6 +22,8 @@ const { mockSessionForEmail } = await import("../src/mocks/auth/context");
 const { ProcessMovementsPage } = await import("../src/modules/process-reports/pages/ProcessMovementsPage");
 const { ProcessosPage } = await import("../src/modules/patios/processes/pages/ProcessosPage");
 const { GuincheirosPage } = await import("../src/modules/fleet/guincheiros/pages/GuincheirosPage");
+const { EditarProcessoModal } = await import("../src/modules/patios/processes/components/EditarProcessoModal");
+const { NovoProcessoModal } = await import("../src/modules/patios/processes/components/NovoProcessoModal");
 
 const h = React.createElement;
 const act = (React as unknown as { act: (cb: () => Promise<void> | void) => Promise<void> }).act;
@@ -44,11 +47,23 @@ const SCOPES = {
   authorities: [],
 };
 
-type Options = { permissions: readonly string[]; path?: string; detail?: Record<string, unknown>; scopesStatus?: number; patch?: () => Response };
+type Options = {
+  permissions: readonly string[];
+  path?: string;
+  detail?: Record<string, unknown>;
+  scopesStatus?: number;
+  patch?: () => Response;
+  appearance?: "A" | "B" | "C";
+  processes?: unknown[];
+  holdSave?: Promise<void>;
+  saveResponse?: () => Response | Promise<Response>;
+};
 
-async function mount(Page: () => React.ReactElement, { permissions, path = "/", detail = {}, scopesStatus = 200, patch }: Options) {
+async function mount(Page: () => React.ReactElement, { permissions, path = "/", detail = {}, scopesStatus = 200, patch, appearance, processes = [], holdSave, saveResponse }: Options) {
   const calls: { method: string; url: URL; body?: Record<string, unknown> }[] = [];
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const menuResponse = fixtureMenuResponse(input, init?.method);
+    if (menuResponse) return menuResponse;
     const url = new URL(`http://x${String(input).replace(/^.*\/api\/v1/, "")}`);
     const method = init?.method ?? "GET";
     calls.push({ method, url, ...(init?.body ? { body: JSON.parse(String(init.body)) as Record<string, unknown> } : {}) });
@@ -57,14 +72,51 @@ async function mount(Page: () => React.ReactElement, { permissions, path = "/", 
     if (url.pathname === "/reports/process-movements") return json({ data: { items: [{ id: "p-1", plate: "ABC1D23", status: "Em pátio", enteredAt: "2026-12-01" }], pagination: { limit: 50, offset: 0, total: 1 }, groups: { entered: 1, exited: 0, still_in_yard: 1, auction_exit: 0 }, byVehicleType: [], totalVehicles: 1 } });
     if (url.pathname === "/impound-processes/branch-options") {
       const uops = url.searchParams.get("yard_id") === YARD ? [{ id: UOP, name: "Posto da Serra" }] : url.searchParams.get("yard_id") === YARD_2 ? [{ id: UOP_2, name: "Posto do Vale" }] : [];
-      return json({ data: { sectors: [{ id: SECTOR, name: "Setor Norte" }], uops } });
+      return json({ data: { sectors: [{ id: SECTOR, name: "Setor Norte" }], uops, defaultBranchId: SECTOR, defaultUopId: uops[0]?.id ?? null } });
     }
+    if (url.pathname === "/impound-processes/entry-options") {
+      return json({
+        data: {
+          yards: [{ id: YARD, name: "Pátio Central" }, { id: YARD_2, name: "Pátio Sul" }],
+          profiles: [{ id: "prof-1", name: "Convênio Padrão", scope: "PUBLIC_AGREEMENT" }],
+          vehicleTypes: [{ id: "vt-1", name: "Automóvel" }],
+        },
+      });
+    }
+    if (url.pathname === "/charges/entry-preview") return json({ data: { items: [], warnings: [], daily: null, currency: "BRL" } });
+    if (url.pathname === "/vehicle-types") return list([{ id: "vt-1", name: "Automóvel", isActive: true }]);
     if (url.pathname === "/yards") return list([{ id: YARD, name: "Pátio Central", isActive: true }, { id: YARD_2, name: "Pátio Sul", isActive: true }, { id: "yard-1", name: "Pátio Um", isActive: true }]);
     if (url.pathname === "/suppliers") return list([{ id: "sup-1", name: "Prestador Um", isActive: true }, { id: "sup-2", name: "Prestador Dois", isActive: true }]);
     if (url.pathname === "/provider-vehicles") return list([{ id: "veh-1", plate: "AAA1A11", kind: "RAMPA", supplierId: "sup-1", isActive: true }, { id: "veh-2", plate: "BBB2B22", kind: "MUNK", supplierId: "sup-2", isActive: true }, { id: "veh-3", plate: "CCC3C33", kind: "RAMPA", supplierId: "sup-1", isActive: true }]);
     if (url.pathname === "/tow-drivers/td-1") return method === "PATCH" && patch ? patch() : json({ data: { ...driver, ...detail } });
     if (url.pathname === "/tow-drivers") return method === "POST" ? json({ data: driver }, 201) : list([{ ...driver, usualVehicleId: undefined, yardId: undefined }]);
-    if (url.pathname === "/impound-processes") return list([]);
+    if (url.pathname === "/impound-processes/proc-edit") {
+      if (method === "PATCH") {
+        if (holdSave) await holdSave;
+        return saveResponse ? saveResponse() : json({ data: { id: "proc-edit", ...detail } });
+      }
+      return json({
+        data: {
+          id: "proc-edit", vehiclePlate: "OLD1A11", vehicleChassis: "9BW00000000000001", vehicleRenavam: null,
+          vehicleBrand: "Fiat", vehicleModel: "Uno", vehicleColor: "Prata", vehicleYear: 2021, vehicleTypeId: "vt-1",
+          removalDocumentNumber: "RD-OLD", driverName: "Carlos Antigo", ownerName: "Dono Antigo",
+          ownerAddress: {}, yardId: YARD, profileId: "prof-1", branchId: SECTOR, branchName: "Setor Norte",
+          uopId: UOP, uopName: "Posto da Serra", status: "ACTIVE_CUSTODY", statusLabel: "Custódia ativa",
+          enteredAt: "2026-12-01T12:00:00.000Z", frozenAt: null, originAuthority: "Órgão Alfa",
+          originAgentName: null, authorityCaseNumber: null, incidentReportNumber: null, legalBasis: null,
+          serviceOrderId: null, custodySeqHead: 1, custodyHashHead: null, financialInstitutionId: null,
+          financialInstitutionName: null, createdAt: "2026-12-01T12:00:00.000Z", updatedAt: "2026-12-01T12:00:00.000Z",
+          legalRestrictions: [], operationalProfile: null,
+        },
+      });
+    }
+    if (url.pathname === "/impound-processes") {
+      if (method === "POST") {
+        if (holdSave) await holdSave;
+        return saveResponse ? saveResponse() : json({ data: { process: { id: "proc-created" }, warnings: [] } }, 201);
+      }
+      return list(processes);
+    }
     return json({ error: { code: "NOT_FOUND" } }, 404);
   }) as typeof fetch;
 
@@ -72,6 +124,9 @@ async function mount(Page: () => React.ReactElement, { permissions, path = "/", 
   const session = mockSessionForEmail("gestor.web@techsolutions.example");
   setStoredAuthSession({ ...session, user: { ...session.user, permissions: [...permissions], backendRoles: ["operator"] } });
   dom.storage.set("erp-techsolutions.active-context", JSON.stringify({ tenantId: "org-1", tenantName: "Organização de Teste", tenantStatus: "active", branchId: "fil-1", branchName: "Matriz", role: "Gestor Operacional", permissions, enabledModules: ["patios"], scope: "tenant" }));
+  if (appearance) {
+    dom.storage.set(`techsol.aparencia.org-1.${session.user.id}`, JSON.stringify({ processos: appearance }));
+  }
   let search = "";
   const Probe = () => { search = useLocation().search; return null; };
   const container = dom.doc.body.appendChild(dom.doc.createElement("div"));
@@ -97,8 +152,14 @@ async function mount(Page: () => React.ReactElement, { permissions, path = "/", 
   const options = (label: string) => elements(select(label)!, (el) => el.localName === "option").map((el) => text(el));
   const choose = (label: string, value: string) => fire(select(label), "onChange", { target: { value } });
   const last = (path: string) => calls.filter((call) => call.url.pathname === path).at(-1)!.url.searchParams;
+  const input = (label: string) => {
+    const tag = all("label").find((el) => text(el).startsWith(label) && elements(el, (c) => c.localName === "input").length > 0) ?? all("label").find((el) => text(el).trim() === label);
+    if (!tag) return undefined;
+    return elements(tag, (c) => c.localName === "input")[0] ?? elements(container, (el) => el.localName === "input" && el.getAttribute("id") === tag.getAttribute("for"))[0];
+  };
+  const type = (label: string, value: string) => fire(input(label), "onChange", { target: { value } });
   return {
-    calls, all, click, fire, select, options, choose, last,
+    container, calls, all, click, fire, select, options, choose, last, input, type,
     search: () => new URLSearchParams(search),
     content: () => text(container),
     openRow: (name: string) => fire(all("tr").find((el) => el.hasAttribute("aria-expanded") && text(el).includes(name)), "onClick"),
@@ -264,4 +325,162 @@ test("M09-06 Guincheiros: a recusa do servidor sobre o equipamento vira texto cl
     assert.match(page.content(), /O equipamento escolhido não foi encontrado/);
     assert.equal(propsOf(page.select("Equipamento usual") as MiniDomElement).value, "veh-3");
   } finally { await page.unmount(); }
+});
+
+test("06a: Processos nas três aparências (A, B, C) mantém indicadores, detalhe da linha e filtros em Imprimir ou exportar", async () => {
+  const proc = {
+    id: "proc-1",
+    vehiclePlate: "ABC1D23",
+    vehicleChassis: "9BWZZZ377VT004251",
+    vehicleBrand: "Fiat",
+    vehicleModel: "Uno",
+    vehicleColor: "Prata",
+    vehicleTypeId: "vt-1",
+    removalDocumentNumber: "RD-100",
+    status: "ACTIVE_CUSTODY",
+    statusLabel: "Custódia ativa",
+    yardId: YARD,
+    branchName: "Setor Norte",
+    uopName: "Posto da Serra",
+    enteredAt: "2026-12-01T12:00:00.000Z",
+    originAuthority: "Órgão Alfa",
+    sealNumber: "LAC-1",
+    restrictionAlerts: [],
+    vehicleUnidentified: false,
+    financialInstitutionName: null,
+    custodySeqHead: 1,
+  };
+  const path = `/?patio=${YARD}&uop=${UOP}&situacao=ACTIVE_CUSTODY&periodo_de=2026-12-01&periodo_ate=2026-12-10`;
+  for (const appearance of ["A", "B", "C"] as const) {
+    const page = await mount(ProcessosPage, {
+      permissions: ["impound:read", "yard:read", "reports:read", "screen:reports.processMovements"],
+      path,
+      appearance,
+      processes: [proc],
+    });
+    try {
+      const root = elements(page.container, (el) => el.getAttribute("data-aparencia") === appearance)[0];
+      assert.ok(root, `Processos aparência ${appearance} montada`);
+      assert.match(text(root!), /1 registro\(s\)/, `${appearance}: total da lista visível`);
+      const kpis = elements(root!, (el) => (el.getAttribute("class") ?? "").includes("pat-kpi"));
+      assert.ok(kpis.length >= 5, `${appearance}: indicadores renderizados`);
+      assert.ok(kpis.some((k) => /\b1\b/.test(text(k))), `${appearance}: indicador reflete contagem do servidor`);
+
+      await page.openRow("ABC1D23");
+      const detail = elements(page.container, (el) => el.getAttribute("data-detalhe-de") === "proc-1")[0];
+      assert.ok(detail, `${appearance}: detalhe da linha expande`);
+      const detailText = text(detail!);
+      assert.match(detailText, /9BWZZZ377VT004251/);
+      assert.match(detailText, /Setor Norte · Posto da Serra/);
+      assert.match(detailText, /RD-100/);
+
+      const printHref = page.all("a").find((el) => text(el).trim() === "Imprimir ou exportar")?.getAttribute("href") ?? "";
+      assert.match(printHref, /^\/relatorios\/entradas-saidas\?/);
+      const sp = new URLSearchParams(printHref.split("?")[1] ?? "");
+      assert.equal(sp.get("patio"), YARD);
+      assert.equal(sp.get("uop"), UOP);
+      assert.equal(sp.get("situacao"), "ACTIVE_CUSTODY");
+      assert.equal(sp.get("periodo_de"), "2026-12-01");
+      assert.equal(sp.get("periodo_ate"), "2026-12-10");
+    } finally {
+      await page.unmount();
+    }
+  }
+});
+
+test("06b: EditarProcessoModal e NovoProcessoModal em paisagem, cascata pátio->UOP e recusa preservando campos", async () => {
+  // 1) EditarProcessoModal: paisagem, salvamento em voo bloqueia botão (envio único) e recusa 409 mantém janela + valores digitados
+  let releaseEdit!: () => void;
+  const holdEdit = new Promise<void>((r) => { releaseEdit = r; });
+  let closed = false;
+  const EditHost = () => h(EditarProcessoModal, {
+    process: {
+      id: "proc-edit", vehiclePlate: "OLD1A11", vehicleChassis: "9BW00000000000001", vehicleRenavam: null,
+      vehicleBrand: "Fiat", vehicleModel: "Uno", vehicleColor: "Prata", vehicleYear: 2021, vehicleTypeId: "vt-1",
+      removalDocumentNumber: "RD-OLD", sealNumber: null, restrictionAlerts: [], vehicleUnidentified: false,
+      unidentifiedReason: null, yardId: YARD, profileId: "prof-1", branchId: SECTOR, branchName: "Setor Norte",
+      uopId: UOP, uopName: "Posto da Serra", status: "ACTIVE_CUSTODY", statusLabel: "Custódia ativa",
+      enteredAt: "2026-12-01T12:00:00.000Z", frozenAt: null, originAuthority: "Órgão Alfa",
+      originAgentName: null, authorityCaseNumber: null, incidentReportNumber: null, legalBasis: null,
+      serviceOrderId: null, custodySeqHead: 1, custodyHashHead: null, financialInstitutionId: null,
+      financialInstitutionName: null, createdAt: "2026-12-01T12:00:00.000Z", updatedAt: "2026-12-01T12:00:00.000Z",
+    },
+    context: { token: "tok", tenantId: "org-1", role: "Gestor", permissions: ["impound:update"] },
+    onClose: () => { closed = true; },
+    onSaved: () => { closed = true; },
+  });
+  const editPage = await mount(EditHost, {
+    permissions: ["impound:read", "impound:update"],
+    holdSave: holdEdit,
+    saveResponse: () => json({ error: { code: "CONFLICT", reason: "must_be_confirmed", message: "confirme" } }, 409),
+  });
+  try {
+    const dlg = elements(editPage.container, (el) => el.getAttribute("role") === "dialog")[0]!;
+    assert.match(dlg.getAttribute("class") ?? "", /ui-modal--lg/, "EditarProcessoModal em paisagem (size=lg)");
+    assert.ok(elements(dlg, (el) => (el.getAttribute("class") ?? "").includes("work-order-form-grid")).length >= 1);
+
+    await editPage.type("Placa", "NEW9Z99");
+    await editPage.type("Motorista", "Maria Mantida");
+    await act(async () => {
+      void (propsOf(editPage.all("form")[0]!).onSubmit as (ev: unknown) => void)({ preventDefault() {} });
+    });
+    await settle();
+    const saveBtn = editPage.all("button").find((el) => /Salvando/.test(text(el)))!;
+    assert.ok(saveBtn, "botão mostra Salvando enquanto aguarda servidor");
+    assert.equal(propsOf(saveBtn).disabled, true, "botão fica desabilitado durante o envio (envio único)");
+
+    releaseEdit();
+    await settle();
+    assert.equal(closed, false, "recusa não fecha EditarProcessoModal");
+    assert.equal(editPage.calls.filter((c) => c.method === "PATCH").length, 1, "exatamente 1 PATCH");
+    assert.match(editPage.content(), /precisa estar confirmado antes da correção/);
+    assert.equal(propsOf(editPage.input("Placa")!).value, "NEW9Z99", "placa editada preservada");
+    assert.equal(propsOf(editPage.input("Motorista")!).value, "Maria Mantida", "motorista editado preservado");
+  } finally {
+    releaseEdit();
+    await editPage.unmount();
+  }
+
+  // 2) NovoProcessoModal: paisagem (size=lg), cascata Pátio -> UOP e recusa preservando janela e rascunho
+  const CreateHost = () => h(NovoProcessoModal, {
+    context: { token: "tok", tenantId: "org-1", role: "Gestor", permissions: ["impound:create"] },
+    userId: "u-novo",
+    onClose: () => undefined,
+    onCreated: () => undefined,
+  });
+  const createPage = await mount(CreateHost, {
+    permissions: ["impound:create"],
+    saveResponse: () => json({ error: { code: "X", reason: "invalid_state", message: "erro" } }, 422),
+  });
+  try {
+    const dlg = elements(createPage.container, (el) => el.getAttribute("role") === "dialog")[0]!;
+    assert.match(dlg.getAttribute("class") ?? "", /ui-modal--lg/, "NovoProcessoModal em paisagem");
+    await createPage.type("Placa *", "ABC1D23");
+    await createPage.choose("Tipo de veículo *", "vt-1");
+    await createPage.type("Fabricante *", "Fiat");
+    await createPage.type("Modelo *", "Strada");
+    await createPage.type("Cor *", "Branca");
+    await createPage.type("Nome do proprietário *", "Pessoa Proprietária");
+    await createPage.submit();
+
+    // Passo 2: cascata Pátio -> UOP (trocar de pátio limpa UOP do anterior)
+    await createPage.choose("Perfil normativo *", "prof-1");
+    await createPage.type("Autoridade solicitante *", "Órgão Estadual");
+    await createPage.type("Documento de remoção *", "RD-999");
+    await createPage.choose("Pátio *", YARD);
+    assert.deepEqual(createPage.options("UOP"), ["Sem UOP", "Posto da Serra"]);
+    await createPage.choose("UOP", UOP);
+    assert.equal(propsOf(createPage.select("UOP")!).value, UOP);
+    await createPage.choose("Pátio *", YARD_2);
+    assert.deepEqual(createPage.options("UOP"), ["Sem UOP", "Posto do Vale"]);
+    assert.equal(propsOf(createPage.select("UOP")!).value, UOP_2);
+
+    // Passo 3 + envio único com recusa preservando janela aberta e valores
+    await createPage.submit();
+    await createPage.submit();
+    assert.equal(createPage.calls.filter((c) => c.method === "POST" && c.url.pathname === "/impound-processes").length, 1);
+    assert.ok(elements(createPage.container, (el) => el.getAttribute("role") === "dialog")[0], "modal continua aberto após recusa");
+  } finally {
+    await createPage.unmount();
+  }
 });

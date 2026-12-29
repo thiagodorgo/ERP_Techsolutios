@@ -493,8 +493,8 @@ if (!connectionString) {
         assert.equal(missingMargin.body.error?.reason, "platform_margin_not_configured");
         assert.deepEqual(await counts(tenant.id), Object.fromEntries(LEDGER_TABLES.map(table => [table, 0])));
         assert.deepEqual(await payoutCounts(), [0, 0, 0]);
-        await admin.payoutPlatformMarginRule.create({ data: {
-          tenant_id: tenant.id, status: "ACTIVE", version: 1, percentage: 0,
+        await admin.platformPayoutShareRate.create({ data: {
+          tenant_id: tenant.id, status: "ACTIVE", version: 1, rate_percent: 0,
           effective_from: effectiveFrom, contract_approved_at: effectiveFrom, contract_approved_by: tenant.ownerId,
           created_by: tenant.ownerId, updated_by: tenant.ownerId, reason: "Margem zero aprovada no teste",
         } });
@@ -572,8 +572,8 @@ if (!connectionString) {
           tenant_id: tenant.id, kind: "PLATFORM", display_name: "Plataforma", status: "ACTIVE",
           created_by: tenant.ownerId, updated_by: tenant.ownerId, effective_from: effectiveFrom,
         } });
-        await admin.payoutPlatformMarginRule.create({ data: {
-          tenant_id: tenant.id, status: "ACTIVE", version: 1, percentage: "2.5",
+        await admin.platformPayoutShareRate.create({ data: {
+          tenant_id: tenant.id, status: "ACTIVE", version: 1, rate_percent: "2.5",
           effective_from: effectiveFrom, contract_approved_at: effectiveFrom, contract_approved_by: tenant.ownerId,
           created_by: tenant.ownerId, updated_by: tenant.ownerId, reason: "Margem do teste",
         } });

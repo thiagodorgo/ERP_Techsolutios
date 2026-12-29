@@ -32,8 +32,8 @@ import { createBillingDispatchOutboxJobHandler } from "../src/modules/subscripti
 import { runPatioChargeDispatch } from "../src/modules/impound-payments/patio-charge.dispatch.js";
 import { env } from "../src/config/env.js";
 import { StripePaymentAdapter } from "../src/modules/subscription-billing/providers/payment/stripe/index.js";
-import { createDefaultVaultRuntime, resetVaultRuntimeForTests, setVaultKeysForTests } from "../src/modules/subscription-billing/vault/vault.factory.js";
-import { EnvVaultKeyProvider } from "../src/modules/subscription-billing/vault/vault-keys.js";
+import { resetVaultRuntimeForTests } from "../src/modules/subscription-billing/vault/vault.factory.js";
+import { sealProviderCredential } from "../src/modules/provider-connections/provider-connections.vault.js";
 
 // B-LEG-M03-05 05b2 — o consumidor da fila `patio_charge_create` contra o Postgres REAL: o claim (SKIP LOCKED + posse), a
 // chamada ao provedor dublado (sem rede) e o registro DONE + `provider_charge_id` no ledger + `external_charge_id` na
@@ -70,9 +70,13 @@ if (!connectionString) {
     const flags = env as { BILLING_PROVIDERS_ENABLED: boolean };
     const previousFlag = flags.BILLING_PROVIDERS_ENABLED;
     const previousPersistence = env.CORE_SAAS_PERSISTENCE;
+    const previousVaultKey = env.BILLING_VAULT_KEY;
+    const previousVaultVersion = env.BILLING_VAULT_KEY_VERSION;
     t.after(() => {
       flags.BILLING_PROVIDERS_ENABLED = previousFlag;
       env.CORE_SAAS_PERSISTENCE = previousPersistence;
+      env.BILLING_VAULT_KEY = previousVaultKey;
+      env.BILLING_VAULT_KEY_VERSION = previousVaultVersion;
       resetVaultRuntimeForTests();
     });
     env.CORE_SAAS_PERSISTENCE = "prisma";
@@ -137,7 +141,7 @@ if (!connectionString) {
         createdBy: null,
         createdAt: tariffRow!.created_at,
       };
-      const snapshotFor = (intentId: string, chargeBusinessAt: Date) => buildLedgerSnapshot({
+      const snapshotFor = (intentId: string, chargeBusinessAt: Date, hasPlatformSplit = false) => buildLedgerSnapshot({
         tenantId: tenant.id,
         yardId: yard!.id,
         intentId,
@@ -149,6 +153,7 @@ if (!connectionString) {
         yardRecipientRef: "yard-ref",
         managerRecipientRef: "manager-ref",
         platformRecipientRef: "PLATFORM_MARGIN",
+        ...(hasPlatformSplit ? { hasPlatformSplit: true } : {}),
         tariff,
         chargeBusinessAt,
         createdBy: null,
@@ -167,15 +172,17 @@ if (!connectionString) {
       assert.deepEqual((await createChannelRuntime()).patioDispatch?.ports, {});
       resetVaultRuntimeForTests();
       flags.BILLING_PROVIDERS_ENABLED = true;
-      setVaultKeysForTests(new EnvVaultKeyProvider({
-        BILLING_VAULT_KEY: randomBytes(32).toString("base64"), BILLING_VAULT_KEY_VERSION: "1",
-      }));
-      const { configs } = await createDefaultVaultRuntime();
-      const getConfig = configs.get.bind(configs);
-      t.mock.method(configs, "get", async (provider: string) => {
-        const config = await getConfig(provider);
-        return provider === "stripe" && config ? { ...config, enabled: true } : config;
-      });
+      const key = { key: randomBytes(32), version: 1 };
+      env.BILLING_VAULT_KEY = key.key.toString("base64");
+      env.BILLING_VAULT_KEY_VERSION = key.version;
+      const kind = "api_token";
+      const rowId = randomUUID();
+      const sealed = sealProviderCredential("synthetic-token", key, { tenantId: tenant.id, connectionId, kind, rowId });
+      await admin.providerConnectionCredential.create({ data: {
+        id: rowId, tenant_id: tenant.id, connection_id: connectionId, kind,
+        ciphertext: new Uint8Array(sealed.ciphertext), iv: new Uint8Array(sealed.iv),
+        auth_tag: new Uint8Array(sealed.authTag), key_version: key.version, created_by: randomUUID(),
+      } });
       const channel = await createChannelRuntime();
       const repo = channel.patioDispatch?.repo;
       assert.ok(repo instanceof PrismaPatioChargeRepository);
@@ -196,12 +203,13 @@ if (!connectionString) {
           };
         },
       });
-      const stripe = channel.patioDispatch?.ports.stripe;
+      const stripe = await channel.patioDispatch?.resolvePort?.({ tenantId: tenant.id, intentId: intent!.id }, "stripe");
       assert.ok(stripe instanceof StripePaymentAdapter);
+      assert.equal(channel.patioDispatch?.ports.stripe, undefined);
       assert.equal(channel.ports.stripe, undefined);
       const provider = new RecordingProvider();
-      const ensureCustomer = t.mock.method(stripe, "ensureCustomer", provider.ensureCustomer.bind(provider));
-      const createCharge = t.mock.method(stripe, "createCharge", provider.createCharge.bind(provider));
+      const ensureCustomer = t.mock.method(StripePaymentAdapter.prototype, "ensureCustomer", provider.ensureCustomer.bind(provider));
+      const createCharge = t.mock.method(StripePaymentAdapter.prototype, "createCharge", provider.createCharge.bind(provider));
       const now = new Date(Date.now() + 60000);
       const first = await repo.claimNext(now, 30000);
       assert.ok(first);
@@ -233,7 +241,7 @@ if (!connectionString) {
       assert.equal(provider.createCalls.length, 1);
       await handler({}, {} as never);
       assert.equal(provider.createCalls.length, 1);
-      assert.equal(provider.createCalls[0]!.amountCents, 10_350);
+      assert.equal(provider.createCalls[0]!.amountCents, 10_100);
       assert.equal(provider.createCalls[0]!.method, "pix");
       assert.equal(provider.createCalls[0]!.externalReference, snapshot.externalReference);
       assert.equal(provider.createCalls[0]!.idempotencyKey, snapshot.externalReference);
@@ -304,7 +312,7 @@ if (!connectionString) {
       assert.equal(previous.status, "pending");
       assert.equal(previous.paid_amount.toString(), "0");
       assert.equal(previousLedger.status, "PENDING");
-      const lookup = t.mock.method(stripe, "getCharge", async () => ({
+      const lookup = t.mock.method(StripePaymentAdapter.prototype, "getCharge", async () => ({
         status: "paid" as const, paidCents: replacementSnapshot.amountCents, providerFeeCents: 100, raw: {},
       }));
       const event = { provider: "stripe", externalEventId: `evt_${marca}` };
@@ -318,13 +326,15 @@ if (!connectionString) {
       assert.deepEqual(await admin.impoundPaymentIntent.findUniqueOrThrow({ where: replacementWhere }), previous);
       assert.deepEqual(await admin.impoundPaymentLedger.findUniqueOrThrow({ where: ledgerWhere }), previousLedger);
 
-      // Simula uma linha antiga, gravada antes da validação na emissão.
+      // Simula uma linha antiga, gravada antes da validação na emissão: um livro COM margem (divisão) cuja parcela
+      // PLATFORM_MARGIN aponta para um destino externo — precisa ser bloqueado antes do provedor.
+      const legacySplit = snapshotFor(replacement.id, now, true);
       const legacySnapshot = {
-        ...replacementSnapshot,
+        ...legacySplit,
         id: randomUUID(),
         operation: "charge:legacy",
         externalReference: "pcl_" + randomUUID().replaceAll("-", ""),
-        parts: replacementSnapshot.parts.map(part => part.kind === "PLATFORM_MARGIN"
+        parts: legacySplit.parts.map(part => part.kind === "PLATFORM_MARGIN"
           ? { ...part, recipientRef: "acct_external" }
           : part),
       };

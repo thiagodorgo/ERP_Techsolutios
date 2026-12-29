@@ -395,3 +395,27 @@ test("T-02B-06 — vazio, erro com nova tentativa, desatualizado e acesso retira
   says("Acesso não permitido"); silent("Tentar de novo");
   await unmount();
 });
+
+test("06e: indicadores de tipo e pátio filtram unidades e detalhe renderiza em paisagem (.pat-ab-detail-grid--2)", async () => {
+  const unmount = await mount();
+  try {
+    says("Unidades por tipo");
+    says("Pátios com mais unidades");
+    await openRow("Delegacia Centro");
+    const grid = one((el) => (el.getAttribute("class") ?? "").includes("pat-ab-detail-grid--2"), "detalhe em paisagem 2 colunas");
+    const cols = elements(grid, (el) => (el.getAttribute("class") ?? "").includes("pat-ab-detail-col"));
+    assert.equal(cols.length, 2, "detalhe renderizado em duas colunas (paisagem)");
+    assert.match(text(cols[0]!), /Pátio que atende/);
+    assert.match(text(cols[1]!), /Situação/);
+
+    // Clicar no indicador de pátio Norte filtra apenas unidades desse pátio (excluindo Órgão B que atende Pátio Sul)
+    await act(async () => press(one((el) => el.localName === "button" && /^Pátio Norte/.test(text(el).trim()), "barra Pátio Norte")));
+    await settle();
+    assert.equal(names().includes("Órgão B"), false, "filtro por pátio exclui Pátio Sul");
+    assert.equal(names().includes("Órgão A"), true);
+    await click("Limpar filtro");
+    assert.equal(names().includes("Órgão B"), true);
+  } finally {
+    await unmount();
+  }
+});

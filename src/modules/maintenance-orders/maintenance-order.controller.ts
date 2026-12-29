@@ -3,6 +3,7 @@ import type { Request } from "express";
 import { recordRequestAuditBestEffort } from "../core-saas/audit/audit-request-context.js";
 import { requireTenantContext } from "../core-saas/middleware/rbac.middleware.js";
 import { readRouteParam } from "../core-saas/routes/http.js";
+import type { MaintenanceOrderActorContext } from "./maintenance-order.types.js";
 import {
   toMaintenanceOrderDto,
   toMaintenanceOrderItemDto,
@@ -46,7 +47,7 @@ export class MaintenanceOrderController {
 
     return {
       status: 201,
-      data: toMaintenanceOrderDto(order),
+      data: toMaintenanceOrderDto(order, { showDamage: canReadDamage(actor) }),
     };
   }
 
@@ -65,7 +66,7 @@ export class MaintenanceOrderController {
     const detail = await service.getWithDetail(actor, readRouteParam(request.params.maintenanceOrderId));
 
     return {
-      data: toMaintenanceOrderDto(detail.order, { totals: detail.totals, items: detail.items }),
+      data: toMaintenanceOrderDto(detail.order, { totals: detail.totals, items: detail.items, showDamage: canReadDamage(actor) }),
     };
   }
 
@@ -93,7 +94,7 @@ export class MaintenanceOrderController {
     });
 
     return {
-      data: toMaintenanceOrderDto(order, { totals: totals.get(order.id) }),
+      data: toMaintenanceOrderDto(order, { totals: totals.get(order.id), showDamage: canReadDamage(actor) }),
     };
   }
 
@@ -197,4 +198,8 @@ export class MaintenanceOrderController {
   private async resolveServiceWithActor(request: Request) {
     return [await this.resolveService(), requireTenantContext(request)] as const;
   }
+}
+
+function canReadDamage(actor: MaintenanceOrderActorContext) {
+  return actor.permissions.includes("damages:read") && actor.permissions.includes("screen:fleet.damages");
 }

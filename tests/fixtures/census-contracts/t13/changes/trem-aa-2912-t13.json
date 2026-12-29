@@ -1,0 +1,248 @@
+{
+  "schemaVersion": 1,
+  "id": "trem-aa-2912-t13",
+  "reason": "Acessos autorizados dos vagões do trem AA de 29/12.",
+  "decisionRef": "D-DONO-2612-ACESSOS-BANCO-62-E-DELEGACAO",
+  "operations": [
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/auction/auction-eligibility-prisma.ports.ts\t-.readCandidatePage\ttx\tRAW-SQL($queryRaw)\taudit_logs\tPARAMETRO(tx)\t×1",
+      "reason": "LEILÃO, APTOS: página de processos lida pela organização e pelos ids da página. Autorizado em 29/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/auction/auction-eligibility-prisma.ports.ts\t-.readCandidatePage\ttx\tRAW-SQL($queryRaw)\tprocess_charges\tPARAMETRO(tx)\t×1",
+      "reason": "LEILÃO, APTOS: página de processos lida pela organização e pelos ids da página. Autorizado em 29/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/auction/auction-eligibility-prisma.ports.ts\t-.readCandidatePage\ttx.auctionLot\tauctionLot.findMany\tauction_lots\tPARAMETRO(tx)\t×1",
+      "reason": "LEILÃO, APTOS: página de processos lida pela organização e pelos ids da página. Autorizado em 29/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/auction/auction-eligibility-prisma.ports.ts\t-.readCandidatePage\ttx.custodyEvent\tcustodyEvent.findMany\tcustody_events\tPARAMETRO(tx)\t×1",
+      "reason": "LEILÃO, APTOS: página de processos lida pela organização e pelos ids da página. Autorizado em 29/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/auction/auction-eligibility-prisma.ports.ts\t-.readCandidatePage\ttx.impoundRelease\timpoundRelease.findMany\timpound_releases\tPARAMETRO(tx)\t×1",
+      "reason": "LEILÃO, APTOS: página de processos lida pela organização e pelos ids da página. Autorizado em 29/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/auction/auction-eligibility-prisma.ports.ts\t-.readCandidatePage\ttx.legacyInspectionConfirmation\tlegacyInspectionConfirmation.findMany\tlegacy_inspection_confirmations\tPARAMETRO(tx)\t×1",
+      "reason": "LEILÃO, APTOS: página de processos lida pela organização e pelos ids da página. Autorizado em 29/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/auction/auction-eligibility-prisma.ports.ts\t-.readCandidatePage\ttx.processNotificationDispatch\tprocessNotificationDispatch.findMany\tprocess_notification_dispatches\tPARAMETRO(tx)\t×1",
+      "reason": "LEILÃO, APTOS: página de processos lida pela organização e pelos ids da página. Autorizado em 29/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/auction/auction-eligibility-prisma.ports.ts\t-.readCandidatePage\ttx.yard\tyard.findMany\tyards\tPARAMETRO(tx)\t×1",
+      "reason": "LEILÃO, APTOS: página de processos lida pela organização e pelos ids da página. Autorizado em 29/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/auction/auction-prisma.repository.ts\t-.assertAuctionEventWriteScope\ttx\tRAW-SQL($queryRaw)\tauction_events\tPARAMETRO(tx)\t×1",
+      "reason": "LEILÃO, EVENTO E LOTE: trava e próximo número pela organização e pelo evento. Autorizado em 29/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/auction/auction-prisma.repository.ts\t-.lastAuctionLotNumber\ttx\tRAW-SQL($queryRaw) OPACO\t?\tPARAMETRO(tx)\t×1",
+      "reason": "LEILÃO, EVENTO E LOTE: trava e próximo número pela organização e pelo evento. Autorizado em 29/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/charging/charge-prisma.repository.ts\t-.loadAuctionTariffResolver\ttx.priceTable\tpriceTable.findMany\tprice_tables\tPARAMETRO(tx)\t×1",
+      "reason": "LEILÃO, TARIFA: tabelas e tarifas publicadas da própria organização. Autorizado em 29/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/charging/charge-prisma.repository.ts\t-.loadAuctionTariffResolver\ttx.tariff\ttariff.findMany\ttariffs\tPARAMETRO(tx)\t×1",
+      "reason": "LEILÃO, TARIFA: tabelas e tarifas publicadas da própria organização. Autorizado em 29/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/impound-payments/impound-payment-ledger-inputs.prisma.ts\t-.resolve\ttx.payoutPlatformMarginRule\tpayoutPlatformMarginRule.findMany\tpayout_platform_margin_rules\tPARAMETRO(tx)\t×1",
+      "reason": "LIVRO DE REPASSE: pátio, regra, perfil e destinatários da organização, com o destinatário reconferido em código. Autorizado em 29/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/impound-payments/impound-payment-ledger-inputs.prisma.ts\t-.resolve\ttx.payoutRecipient\tpayoutRecipient.findFirst\tpayout_recipients\tPARAMETRO(tx)\t×1",
+      "reason": "LIVRO DE REPASSE: pátio, regra, perfil e destinatários da organização, com o destinatário reconferido em código. Autorizado em 29/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/impound-payments/impound-payment-ledger-inputs.prisma.ts\t-.resolve\ttx.payoutRecipient\tpayoutRecipient.findMany\tpayout_recipients\tPARAMETRO(tx)\t×1",
+      "reason": "LIVRO DE REPASSE: pátio, regra, perfil e destinatários da organização, com o destinatário reconferido em código. Autorizado em 29/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/impound-payments/impound-payment-ledger-inputs.prisma.ts\t-.resolve\ttx.tenantPayoutSetting\ttenantPayoutSetting.findMany\ttenant_payout_settings\tPARAMETRO(tx)\t×1",
+      "reason": "LIVRO DE REPASSE: pátio, regra, perfil e destinatários da organização, com o destinatário reconferido em código. Autorizado em 29/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/impound-payments/impound-payment-ledger-inputs.prisma.ts\t-.resolve\ttx.yard\tyard.findFirst\tyards\tPARAMETRO(tx)\t×1",
+      "reason": "LIVRO DE REPASSE: pátio, regra, perfil e destinatários da organização, com o destinatário reconferido em código. Autorizado em 29/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/impound-payments/impound-payment-ledger-inputs.prisma.ts\t-.resolve\ttx.yardPayoutProfile\tyardPayoutProfile.findFirst\tyard_payout_profiles\tPARAMETRO(tx)\t×1",
+      "reason": "LIVRO DE REPASSE: pátio, regra, perfil e destinatários da organização, com o destinatário reconferido em código. Autorizado em 29/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/impound-payments/impound-payment-ledger-inputs.prisma.ts\t-.resolve\ttx.yardPayoutProfile\tyardPayoutProfile.findFirst.include.shares\tyard_payout_profile_shares\tPARAMETRO(tx)\t×1",
+      "reason": "LIVRO DE REPASSE: pátio, regra, perfil e destinatários da organização, com o destinatário reconferido em código. Autorizado em 29/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/impound-payments/impound-payment-ledger-inputs.prisma.ts\t-.resolve\ttx.yardPayoutProfile\tyardPayoutProfile.findFirst.include.shares.include.recipient\tpayout_recipients\tPARAMETRO(tx)\t×1",
+      "reason": "LIVRO DE REPASSE: pátio, regra, perfil e destinatários da organização, com o destinatário reconferido em código. Autorizado em 29/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/impound-payments/impound-payment-ledger-inputs.prisma.ts\t-.resolve\ttx.yardPayoutTaxSetting\tyardPayoutTaxSetting.findMany\tyard_payout_tax_settings\tPARAMETRO(tx)\t×1",
+      "reason": "LIVRO DE REPASSE: pátio, regra, perfil e destinatários da organização, com o destinatário reconferido em código. Autorizado em 29/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-import-issues-prisma.repository.ts\t-.requireTestRecipientArchive\ttx\tRAW-SQL($queryRaw)\thistorical_records\tPARAMETRO(tx)\t×1",
+      "reason": "ESPERA DA CARGA: originais da própria organização. Autorizado em 29/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-import-prisma.repository.ts\t-.readM05RecordYards\ttx.legacyRecordMap\tlegacyRecordMap.findMany\tlegacy_record_maps\tPARAMETRO(tx)\t×1",
+      "reason": "CARGA DO ACERVO: de-para, pátio e vínculo com a organização na chave e nos dados. Autorizado em 29/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-import-prisma.repository.ts\t-.readM05RecordYards\ttx.yard\tyard.findFirst\tyards\tPARAMETRO(tx)\t×1",
+      "reason": "CARGA DO ACERVO: de-para, pátio e vínculo com a organização na chave e nos dados. Autorizado em 29/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-import-prisma.repository.ts\t-.writeM05RecordYardLink\ttx.historicalLink\thistoricalLink.findMany\thistorical_links\tPARAMETRO(tx)\t×1",
+      "reason": "CARGA DO ACERVO: de-para, pátio e vínculo com a organização na chave e nos dados. Autorizado em 29/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-import-prisma.repository.ts\t-.writeM05RecordYardLink\ttx.historicalLink\thistoricalLink.upsert\thistorical_links\tPARAMETRO(tx)\t×1",
+      "reason": "CARGA DO ACERVO: de-para, pátio e vínculo com a organização na chave e nos dados. Autorizado em 29/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/payouts/payout-allocation-prisma.repository.ts\tPrismaPayoutAllocationRepository.reservePlan\ttx\tRAW-SQL($queryRaw)\timpound_payment_intents\tPARAMETRO(tx)\t×1",
+      "reason": "RESERVA DE REPASSE: cobrança, processo e destinatários da organização; gravação com a mesma organização. Autorizado em 29/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/payouts/payout-allocation-prisma.repository.ts\tPrismaPayoutAllocationRepository.reservePlan\ttx\tRAW-SQL($queryRaw)\timpound_processes\tPARAMETRO(tx)\t×1",
+      "reason": "RESERVA DE REPASSE: cobrança, processo e destinatários da organização; gravação com a mesma organização. Autorizado em 29/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/payouts/payout-allocation-prisma.repository.ts\tPrismaPayoutAllocationRepository.reservePlan\ttx\tRAW-SQL($queryRaw)\tpayout_recipients\tPARAMETRO(tx)\t×1",
+      "reason": "RESERVA DE REPASSE: cobrança, processo e destinatários da organização; gravação com a mesma organização. Autorizado em 29/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/payouts/payout-allocation-prisma.repository.ts\tPrismaPayoutAllocationRepository.reservePlan\ttx.payoutAllocation\tpayoutAllocation.createMany\tpayout_allocations\tPARAMETRO(tx)\t×1",
+      "reason": "RESERVA DE REPASSE: cobrança, processo e destinatários da organização; gravação com a mesma organização. Autorizado em 29/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/payouts/payout-allocation-prisma.repository.ts\tPrismaPayoutAllocationRepository.reservePlan\ttx.payoutCharge\tpayoutCharge.create\tpayout_charges\tPARAMETRO(tx)\t×1",
+      "reason": "RESERVA DE REPASSE: cobrança, processo e destinatários da organização; gravação com a mesma organização. Autorizado em 29/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/payouts/payout-allocation-prisma.repository.ts\tPrismaPayoutAllocationRepository.reservePlan\ttx.payoutCharge\tpayoutCharge.findUnique\tpayout_charges\tPARAMETRO(tx)\t×1",
+      "reason": "RESERVA DE REPASSE: cobrança, processo e destinatários da organização; gravação com a mesma organização. Autorizado em 29/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/payouts/payout-allocation-prisma.repository.ts\tPrismaPayoutAllocationRepository.reservePlan\ttx.payoutHold\tpayoutHold.createMany\tpayout_holds\tPARAMETRO(tx)\t×1",
+      "reason": "RESERVA DE REPASSE: cobrança, processo e destinatários da organização; gravação com a mesma organização. Autorizado em 29/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/provider-connections/provider-resolver-prisma.reader.ts\t-.findAssignedConnection\ttx.yardProviderAssignment\tyardProviderAssignment.findFirst\tyard_provider_assignments\tPARAMETRO(tx)\t×1",
+      "reason": "CONEXÃO DO PÁTIO: vínculo, conexão padrão e credencial da organização, dentro de withTenantRls. Autorizado em 29/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/provider-connections/provider-resolver-prisma.reader.ts\t-.findAssignedConnection\ttx.yardProviderAssignment\tyardProviderAssignment.findFirst.select.connection\tprovider_connections\tPARAMETRO(tx)\t×1",
+      "reason": "CONEXÃO DO PÁTIO: vínculo, conexão padrão e credencial da organização, dentro de withTenantRls. Autorizado em 29/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/provider-connections/provider-resolver-prisma.reader.ts\t-.findDefaultConnection\ttx.providerConnection\tproviderConnection.findFirst\tprovider_connections\tPARAMETRO(tx)\t×1",
+      "reason": "CONEXÃO DO PÁTIO: vínculo, conexão padrão e credencial da organização, dentro de withTenantRls. Autorizado em 29/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/provider-connections/provider-resolver-prisma.reader.ts\t-.isYardActive\ttx.yard\tyard.findFirst\tyards\tPARAMETRO(tx)\t×1",
+      "reason": "CONEXÃO DO PÁTIO: vínculo, conexão padrão e credencial da organização, dentro de withTenantRls. Autorizado em 29/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/provider-connections/provider-resolver-prisma.reader.ts\t-.readPrismaPaymentApiToken\ttx.providerConnectionCredential\tproviderConnectionCredential.findFirst\tprovider_connection_credentials\tPARAMETRO(tx)\t×1",
+      "reason": "CONEXÃO DO PÁTIO: vínculo, conexão padrão e credencial da organização, dentro de withTenantRls. Autorizado em 29/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/provider-connections/provider-webhook-prisma.repository.ts\t-.findLiveConnection\ttx.providerWebhookRoute\tproviderWebhookRoute.findFirst.select.connection\tprovider_connections\tOUTRO(tx.providerWebhookRoute)\t×1",
+      "reason": "AVISO DE PAGAMENTO: a rota é achada pela impressão da chave e reconferida pela organização sob RLS. Autorizado em 29/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/provider-connections/provider-webhook-prisma.repository.ts\t-.findLiveConnection\ttx.providerWebhookRoute\tproviderWebhookRoute.findFirst.where.connection\tprovider_connections\tOUTRO(tx.providerWebhookRoute)\t×1",
+      "reason": "AVISO DE PAGAMENTO: a rota é achada pela impressão da chave e reconferida pela organização sob RLS. Autorizado em 29/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/release/release-legacy-billed-period.ts\t-.readLegacyAuctionFacts\ttx\tRAW-SQL($queryRaw)\timpound_processes\tPARAMETRO(tx)\t×1",
+      "reason": "PERÍODO ANTIGO: de-para, vínculo, conferência e processo pela organização e pelos ids. Autorizado em 29/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/release/release-legacy-billed-period.ts\t-.readLegacyAuctionFacts\ttx.historicalLink\thistoricalLink.findMany\thistorical_links\tPARAMETRO(tx)\t×1",
+      "reason": "PERÍODO ANTIGO: de-para, vínculo, conferência e processo pela organização e pelos ids. Autorizado em 29/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/release/release-legacy-billed-period.ts\t-.readLegacyAuctionFacts\ttx.legacyBilledPeriodCheck\tlegacyBilledPeriodCheck.findMany\tlegacy_billed_period_checks\tPARAMETRO(tx)\t×1",
+      "reason": "PERÍODO ANTIGO: de-para, vínculo, conferência e processo pela organização e pelos ids. Autorizado em 29/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/release/release-legacy-billed-period.ts\t-.readLegacyAuctionFacts\ttx.legacyRecordMap\tlegacyRecordMap.findMany\tlegacy_record_maps\tPARAMETRO(tx)\t×1",
+      "reason": "PERÍODO ANTIGO: de-para, vínculo, conferência e processo pela organização e pelos ids. Autorizado em 29/12."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/auction/auction-eligibility-prisma.ports.ts\tnew PrismaNotificationRepository(tx)\tPARAMETRO(tx)\t×1",
+      "reason": "LEILÃO, APTOS: página de processos lida pela organização e pelos ids da página. Autorizado em 29/12."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/impound-payments/impound-payment-ledger-inputs.prisma.ts\tnew PrismaPayoutRepository(tx)\tPARAMETRO(tx)\t×1",
+      "reason": "LIVRO DE REPASSE: pátio, regra, perfil e destinatários da organização, com o destinatário reconferido em código. Autorizado em 29/12."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/impound/impound.notifications-prisma.repository.ts\tnew PrismaNotificationDispatchRepository(this.client)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/auction/auction-eligibility-prisma.ports.ts:new PrismaNotificationRepository(tx) PARAMETRO(tx))\t×1",
+      "reason": "LEILÃO, APTOS: página de processos lida pela organização e pelos ids da página. Autorizado em 29/12."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/subscription-billing/outbox/channel.runtime.ts\tnew RlsPrismaImpoundPaymentRepository(impoundClient)\tOUTRO(ConditionalExpression)\t×1",
+      "reason": "CANAL DE COBRANÇA: o repositório abre withTenantRls por organização. Autorizado em 29/12."
+    }
+  ]
+}

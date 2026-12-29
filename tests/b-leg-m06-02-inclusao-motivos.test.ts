@@ -118,7 +118,7 @@ test("massa devolve todos os motivos por processo e não inclui nenhum lote", as
     { process_id: incomplete, reasons: ["notification_incomplete", "release_in_progress"] },
   ]);
 
-  const accepted = await fixture.post({ process_ids: [apt] });
+  const accepted = await fixture.post({ process_ids: [apt], classification: "CONSERVED" });
   assert.equal(accepted.status, 201);
   assert.equal(accepted.body.created_count, 1);
   assert.equal(fixture.snapshots(), 1);
@@ -174,7 +174,7 @@ test("processo com lote em outro evento mantém a recusa 409", async (t) => {
   const fixture = await setup(t);
   const other = await fixture.createEvent();
   const { apt } = fixture.ids;
-  const created = await fixture.post({ process_ids: [apt] }, other.id);
+  const created = await fixture.post({ process_ids: [apt], classification: "CONSERVED" }, other.id);
   assert.equal(created.status, 201);
 
   const conflict = await fixture.post({ process_ids: [apt] });

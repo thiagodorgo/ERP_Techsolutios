@@ -34,14 +34,15 @@ const { buildCommandDestinations, filterDestinations, openableNav } = await impo
 const { canOpenDestination, platformDestinations } = await import("../src/components/command-palette/route-access");
 const { buildSidebarNav, computeHiddenNavPaths, MVP_NAV_PATHS } = await import("../src/layouts/appSidebarNav");
 const { platformMenuGroups } = await import("../src/navigation/platformNavigation");
-const { isPlatformAdmin } = await import("../src/navigation/types");
+const { canPermission } = await import("../src/providers/permission-logic");
 const { AuthProvider } = await import("../src/providers/AuthProvider");
-const { PermissionProvider, PlatformPermissionScope } = await import("../src/providers/PermissionProvider");
+const { PermissionSnapshotProvider, PlatformPermissionScope } = await import("../src/providers/PermissionProvider");
 const { TenantProvider } = await import("../src/providers/TenantProvider");
 const { resolveFrontendRoles } = await import("../src/modules/auth/auth.adapter");
 const { setStoredAuthSession } = await import("../src/modules/auth/auth.storage");
 const { mockSession } = await import("../src/mocks/auth/context");
 const { getGovernedNavigationPaths, getMenuForCurrentUser } = await import("../../src/modules/navigation/navigation.service");
+const { composeEffectiveScreenPermissions } = await import("../../src/modules/navigation/screen-access.registry");
 const { NAVIGATION_REGISTRY } = await import("../../src/modules/navigation/navigation.registry");
 const { DEFAULT_ROLES, ROLE_PERMISSIONS } = await import("../../src/modules/core-saas/permissions/catalog");
 // Relatórios que se guardam dentro da própria página (a rota não tem guarda): a tela é montada de verdade.
@@ -86,8 +87,13 @@ const VARIANTS: readonly (readonly [string, readonly string[]])[] = [
 ];
 
 function menuOf(session: Session, enabledModules: readonly string[]) {
-  const items = getMenuForCurrentUser({ userId: "u-sintetico", tenantId: "org-sintetica", roles: [session.role], permissions: session.permissions, enabledModules });
-  return { items, governedPaths: getGovernedNavigationPaths(), enabledModules };
+  const permissions = composeEffectiveScreenPermissions(session.permissions, enabledModules);
+  const items = getMenuForCurrentUser({ userId: "u-sintetico", tenantId: "org-sintetica", roles: [session.role], permissions, enabledModules });
+  return { items, governedPaths: getGovernedNavigationPaths(), enabledModules, permissions };
+}
+
+function permissionSnapshot(menu: ReturnType<typeof menuOf>) {
+  return { allowedScreenPermissions: menu.permissions.filter((key) => key.startsWith("screen:")), loading: false, error: null, refetch: async () => {} };
 }
 
 function open(path: string, session: Session, menu: ReturnType<typeof menuOf>, platform: boolean): boolean {
@@ -99,11 +105,11 @@ function open(path: string, session: Session, menu: ReturnType<typeof menuOf>, p
     ...mockSession,
     user: { ...mockSession.user, roles: session.roles, backendRoles: [session.role], permissions: [...session.permissions] } as typeof mockSession.user,
   });
-  const reportSession = { backendRoles: [session.role], permissions: session.permissions, menu };
+  const reportSession = { backendRoles: [session.role], permissions: menu.permissions, menu };
   const page = h(Suspense, { fallback: "ABRIU" }, element);
   const html = renderToString(
-    h(AuthProvider, null, h(TenantProvider, null, h(PermissionProvider, null,
-      h(MemoryRouter, { initialEntries: [route] },
+    h(AuthProvider, null, h(TenantProvider, null, h(PermissionSnapshotProvider, { navigation: permissionSnapshot(menu) },
+      h(MemoryRouter, { initialEntries: [path] },
         h(Routes, null,
           h(Route, { element: h(Outlet, { context: { reportSession, navigationLoading: false } }) },
             h(Route, { path: "*", element: platform ? h(PlatformPermissionScope, null, page) : page }))))))),
@@ -113,13 +119,14 @@ function open(path: string, session: Session, menu: ReturnType<typeof menuOf>, p
   return !html.includes("Acesso não autorizado") && !(SELF_GUARDED.has(route) && html.includes("Acesso não permitido"));
 }
 
-function canOf(session: Session) {
-  return (permission: string) => session.permissions.includes(permission) || isPlatformAdmin({ roles: [...session.roles], permissions: [...session.permissions] });
+function canOf(session: Session, menu: ReturnType<typeof menuOf>) {
+  const allowedScreenPermissions = new Set(permissionSnapshot(menu).allowedScreenPermissions);
+  return (permission: string) => canPermission(permission, { roles: session.roles, permissions: menu.permissions, allowedScreenPermissions });
 }
 
 function menuPaths(session: Session, menu: ReturnType<typeof menuOf>, groupPanel: number) {
-  const reportSession = { backendRoles: [session.role], permissions: session.permissions, menu };
-  const hidden = computeHiddenNavPaths(menu.items, menu.governedPaths, session.permissions, [session.role]);
+  const reportSession = { backendRoles: [session.role], permissions: menu.permissions, menu };
+  const hidden = computeHiddenNavPaths(menu.items, menu.governedPaths, menu.permissions, [session.role]);
   return buildSidebarNav(session.roles, hidden, groupPanel, [], reportSession).flatMap((group) => group.items.map((item) => item.path));
 }
 
@@ -139,16 +146,15 @@ test("ERP: para cada papel e cada combinação de módulos, a busca = itens do m
     const session = sessionOf(role);
     for (const [variant, modules] of VARIANTS) {
       const menu = menuOf(session, modules);
-      const reportSession = { backendRoles: [role], permissions: session.permissions, menu };
+      const reportSession = { backendRoles: [role], permissions: menu.permissions, menu };
       const inMenu = [...new Set(menuPaths(session, menu, 2))];
       const expected = inMenu.filter((path) => {
-        // As guardas não dependem dos módulos, salvo Tarifas e os relatórios (leem o menu).
-        const key = `${role}|${path}|${path.startsWith("/relatorios/") || path === "/cadastros/tarifas" ? variant : ""}`;
+        const key = `${role}|${path}|${variant}`;
         if (!cache.has(key)) cache.set(key, open(path, session, menu, false));
         if (!cache.get(key)) divergences.add(`${path} × ${role}`);
         return cache.get(key);
       });
-      const palette = buildCommandDestinations(session.roles, canOf(session), reportSession, 2).map((item) => item.path);
+      const palette = buildCommandDestinations(session.roles, canOf(session, menu), reportSession, 2).map((item) => item.path);
       assert.deepEqual([...palette].sort(), [...expected].sort(), `${role} (${variant})`);
       offered += palette.length;
     }
@@ -187,8 +193,8 @@ test("destino sem regra conhecida não é oferecido; todo caminho do menu tem ro
 test("operador de pátio procurando o financeiro só acha o que ele abre", () => {
   const session = sessionOf("legacy_yard_operator");
   const menu = menuOf(session, MODULES);
-  const reportSession = { backendRoles: [session.role], permissions: session.permissions, menu };
-  const palette = buildCommandDestinations(session.roles, canOf(session), reportSession, 2);
+  const reportSession = { backendRoles: [session.role], permissions: menu.permissions, menu };
+  const palette = buildCommandDestinations(session.roles, canOf(session, menu), reportSession, 2);
   const found: Record<string, string[]> = {};
   for (const query of ["financeiro", "contas", "caixa", "títulos"]) {
     const results = filterDestinations(palette, query);
@@ -210,19 +216,47 @@ test("menu lateral: para cada perfil, só os itens cuja rota abre, pela mesma de
   for (const role of DEFAULT_ROLES) {
     const session = sessionOf(role);
     const menu = menuOf(session, MODULES);
-    const reportSession = { backendRoles: [role], permissions: session.permissions, menu };
-    const hidden = computeHiddenNavPaths(menu.items, menu.governedPaths, session.permissions, [role]);
+    const reportSession = { backendRoles: [role], permissions: menu.permissions, menu };
+    const hidden = computeHiddenNavPaths(menu.items, menu.governedPaths, menu.permissions, [role]);
     const before = buildSidebarNav(session.roles, hidden, 2, [], reportSession);
-    const after = openableNav(before, canOf(session), reportSession);
+    const after = openableNav(before, canOf(session, menu), reportSession);
     const paths = after.flatMap((group) => group.items.map((item) => item.path));
     removed += before.flatMap((group) => group.items).length - paths.length;
     for (const path of paths) assert.equal(open(path, session, menu, false), true, `${role}: ${path} está no menu e a rota nega`);
     assert.ok(after.every((group) => group.items.length > 0), `${role}: grupo vazio no menu`);
     assert.deepEqual(
       [...new Set(paths)].sort(),
-      buildCommandDestinations(session.roles, canOf(session), reportSession, 2).map((item) => item.path).sort(),
+      buildCommandDestinations(session.roles, canOf(session, menu), reportSession, 2).map((item) => item.path).sort(),
       `${role}: menu e busca`,
     );
   }
   assert.ok(removed > 0, "o caso só vale se o filtro tirar algum item que a rota nega");
+});
+
+test("relatórios governados desaparecem da busca e dos atalhos quando a URL fecha", () => {
+  const session = sessionOf("tenant_admin");
+  const all = menuOf(session, MODULES);
+  const fallback: ReturnType<typeof menuOf> = {
+    ...all, items: [], governedPaths: [], enabledModules: [],
+    permissions: session.permissions.filter((key) => !key.startsWith("screen:")),
+  };
+  for (const [path, moduleKey] of [
+    ["/relatorios/financeiro", "finance"],
+    ["/relatorios/autoridade-mensal", "finance"],
+    ["/relatorios/remocoes", "patios"],
+  ] as const) {
+    const disabled = menuOf(session, MODULES.filter((key) => key !== moduleKey));
+    for (const [menu, expected] of [
+      [all, true],
+      [disabled, false],
+      [fallback, false],
+    ] as const) {
+      const reportSession = { backendRoles: [session.role], permissions: menu.permissions, menu };
+      const can = canOf(session, menu);
+      assert.equal(open(path, session, menu, false), expected, `URL ${path}`);
+      assert.equal(canOpenDestination(path, { can, session: reportSession }), expected, `atalho ${path}`);
+      const offered = buildCommandDestinations(session.roles, can, reportSession).some((item) => item.path === path);
+      assert.equal(offered, expected, `busca ${path}`);
+    }
+  }
 });

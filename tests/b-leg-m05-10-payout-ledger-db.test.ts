@@ -1,4 +1,3 @@
-import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 import "dotenv/config";
 
 import assert from "node:assert/strict";
@@ -9,7 +8,6 @@ import { seedLedgerCharge } from "./helpers/payout-ledger-seed.js";
 import { RlsPrismaPayoutLedgerReader } from "../src/modules/payouts/payout-ledger.prisma.js";
 import type { PayoutLedgerFilter } from "../src/modules/payouts/payout-ledger.types.js";
 import { createEphemeralRole, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
-import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 
 // B-LEG-M05-10 (F1) — a leitura do livro de repasses no PostgreSQL, sob papel sem bypass de RLS.
 
@@ -36,12 +34,14 @@ async function seedOrganization() {
   const { id: actorId } = await admin.user.create({ data: { tenant_id: tenantId, name: "Operador", email: `${tenantId}@example.invalid` } });
   const { id: jurisdictionId } = await admin.jurisdictionProfile.create({ data: { tenant_id: tenantId, name: "Perfil", scope: "PUBLIC_AGREEMENT" } });
   await admin.tenantPayoutSetting.create({ data: { tenant_id: tenantId, invoice_tax_rate: "5", municipal_tax_rate: "2", valid_from: start } });
+  const organizationAccountRef = "fixture-organization";
   const organization = await admin.payoutRecipient.create({ data: {
     tenant_id: tenantId, yard_id: null, kind: "ORGANIZATION", display_name: "Organização", effective_from: start, created_by: actorId, updated_by: actorId,
+    status: "ACTIVE", payment_account_ref: organizationAccountRef, account_confirmed_at: start,
   } });
   const branchId = await insertFilialSql(admin, tenantId);
   const yard = async (name: string) => (await admin.yard.create({ data: { tenant_id: tenantId, branch_id: branchId, name, address: "Rua 1", timezone: "America/Sao_Paulo" } })).id;
-  return { tenantId, actorId, jurisdictionId, organizationId: organization.id, yard };
+  return { tenantId, actorId, jurisdictionId, organizationId: organization.id, organizationAccountRef, yard };
 }
 type Organization = Awaited<ReturnType<typeof seedOrganization>>;
 
@@ -62,7 +62,7 @@ async function seedRule(org: Organization, yardId: string) {
       tenant_id: org.tenantId, profile_id: profile.id, recipient_id, percentage: [50, 30, 20][index]!, entry_seq: BigInt(index + 1), entered_profile_at: start,
     })) });
     const rule = await tx.payoutRule.create({ data: {
-      tenant_id: org.tenantId, yard_id: yardId, scope: "YARD", profile_id: profile.id, status: "ACTIVE", version: 1, reason: "Fixture da leitura",
+      tenant_id: org.tenantId, yard_id: yardId, scope: "YARD", profile_id: profile.id, yard_percentage: "100", status: "ACTIVE", version: 1, reason: "Fixture da leitura",
       confirmed_at: start, confirmed_by: org.actorId, effective_from: start, created_by: org.actorId, updated_by: org.actorId,
     } });
     await tx.payoutRecipient.updateMany({ where: { id: { in: partners.slice(1) } }, data: { status: "PENDING_ACCOUNT", payment_account_ref: null, account_confirmed_at: null } });
@@ -95,6 +95,10 @@ test("B-LEG-M05-10 (F1): o livro só conta o que foi pago, com organização e p
 
   const all = await reader.list(whole, FIRST_PAGE, now);
   assert.equal(all.total, 4);
+  assert.deepEqual(all.rows.map(({ payoutId, intentId }) => [payoutId, intentId]), [
+    [ruled.chargeId, ruled.intentId], [ruled.chargeId, ruled.intentId], [ruled.chargeId, ruled.intentId],
+    [unruled.chargeId, unruled.intentId],
+  ]);
   assert.deepEqual(all.rows.map((row) => [row.vehiclePlate, row.kind, row.recipientName, row.percentage, row.amount, row.status, row.holdReason]), [
     ["ABC1D23", "share", "Sócio 1", "50.000000", "46.50", "TO_PAY", null],
     ["ABC1D23", "hold", "Sócio 2", "30.000000", "27.90", "RETAINED", "PENDING_ACCOUNT"],
@@ -122,7 +126,10 @@ test("B-LEG-M05-10 (F1): o livro só conta o que foi pago, com organização e p
   assert.deepEqual(summary.yards.map((yard) => yard.name), ["Pátio Norte", "Pátio Sul"]);
 
   const detail = await reader.find(whole, ruled.chargeId);
+  assert.equal(detail?.intentId, ruled.intentId);
+  assert.equal((await reader.find(whole, unruled.chargeId))?.calculation.yardPercentage, null);
   assert.deepEqual(detail?.calculation, {
+    yardPercentage: "100.000000",
     gross: "100.00", platformMargin: "0.00", serviceDue: "100.00", gatewayFee: "0.00", invoiceTax: "5.00", municipalTax: "2.00", distributableBase: "93.00", organizationNet: "0.00",
   });
   assert.deepEqual(detail?.parts.map((part) => [part.amount, part.percentage]), [

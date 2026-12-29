@@ -1,3 +1,4 @@
+import { fixtureMenuResponse } from "./helpers/fixture-menu";
 // B-LEG-M08-06b — T-F3 a T-F8: a casca de impressão e o painel "Documentos de saída" do dossiê, montados de verdade
 // (React + mini-DOM) com a borda de rede (fetch) como único dublê, na receita de `leg-imp-release.test.tsx`. Prende: a
 // impressão só sai depois do POST 201 (409/422/rede não imprimem); o botão espera a carga e o logo; os estados §7 da
@@ -202,6 +203,8 @@ function installFetch(server: Server) {
   transportRejections = [];
   networkGate = null;
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const menuResponse = fixtureMenuResponse(input, init?.method);
+    if (menuResponse) return menuResponse;
     const method = init?.method ?? "GET";
     const raw = String(input).replace(/^.*\/api\/v1/, "");
     const { pathname: path, search } = new URL(`http://x${raw}`);

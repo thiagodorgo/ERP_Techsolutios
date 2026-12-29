@@ -48,10 +48,14 @@ test("T-11D-10 PostgreSQL: relatório M03 relido conserva bloqueio e detalhe fin
       refundedCents: "0", netCents: "12000", balanceCents: "0",
     },
   };
+  const unknownCurrency = { ...fact, currency: "ZZQ", settlementKey: "moeda sem identificação" };
   const saved = await service.generate(tenantId, null, {
     ...syntheticReconciliationSnapshot(),
     batchId: batch.id,
-    m03Money: { source: [fact], target: [{ ...fact, amounts: { ...fact.amounts, paidCents: "11999" } }] },
+    m03Money: {
+      source: [fact, unknownCurrency],
+      target: [{ ...fact, amounts: { ...fact.amounts, paidCents: "11999" } }, unknownCurrency],
+    },
   });
   const actor = {
     tenantId, userId: randomUUID(), roles: ["manager"], explicitPermissions: true,
@@ -66,7 +70,10 @@ test("T-11D-10 PostgreSQL: relatório M03 relido conserva bloqueio e detalhe fin
   const stored = await repository.list(tenantId, batch.id);
   assert.equal(stored.length, 5);
   assert.equal(stored.every((dimension) => dimension.status === "blocked"), true);
+  assert.equal(saved.money.m03?.incompleteFacts, 2);
+  assert.deepEqual(saved.money.m03?.currencies.map(({ currency }) => currency), ["BRL"]);
   const output = JSON.stringify(detailed);
   assert.ok(output.includes('"differenceCents":"1"'));
+  assert.match(output, /"incompleteFacts":2\b/);
   assert.equal(output.includes("sintético privado"), false);
 });

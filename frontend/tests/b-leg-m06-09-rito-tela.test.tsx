@@ -112,11 +112,13 @@ type Net = {
   /** O que a releitura do detalhe passa a ver depois do envio aceito. */
   afterWithdraw: "sem_vinculo" | "com_vinculo" | "falha";
   detailFails: boolean;
+  detailStatus: number | null;
+  releaseStatus: number | null;
   posts: { readonly path: string; readonly body: Record<string, unknown> }[];
 };
 const net = {} as Net;
 function resetNet(over: Partial<Net> = {}) {
-  Object.assign(net, { link: LINK, release: null, modules: ["dashboard", "patios"], menuFails: false, refusal: null, afterWithdraw: "sem_vinculo", detailFails: false, posts: [] }, over);
+  Object.assign(net, { link: LINK, release: null, modules: ["dashboard", "patios"], menuFails: false, refusal: null, afterWithdraw: "sem_vinculo", detailFails: false, detailStatus: null, releaseStatus: null, posts: [] }, over);
 }
 
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
@@ -140,13 +142,17 @@ function installFetch() {
       return json(200, { items: [{ id: "patios.auctions", label: "Leilões", path: "/patios/leiloes", icon: "Gavel", group: "tenant", order: 1, status: "implemented" }], metadata: { enabledModules: net.modules, governedPaths: [] } });
     }
     if (path === base) {
+      if (net.detailStatus) return apiError(net.detailStatus, net.detailStatus === 403 ? "forbidden" : "service_unavailable");
       if (net.detailFails) return apiError(503, "service_unavailable");
       return json(200, { data: detail({ activeAuctionEvent: net.link }) });
     }
     if (path.endsWith("/events")) return json(200, { items: [] });
     if (path.endsWith("/verify")) return json(200, { data: { processId: PROCESS_ID, valid: true, eventCount: 3, headHash: "a".repeat(64), brokenAt: null, checkedAt: "2026-10-01T12:00:00.000Z" } });
     if (path.endsWith("/inspection")) return json(200, { data: INSPECTION });
-    if (path === `${base}/release`) return net.release ? json(200, { data: net.release, checks: [] }) : apiError(404, "release_not_found");
+    if (path === `${base}/release`) {
+      if (net.releaseStatus) return apiError(net.releaseStatus, net.releaseStatus === 403 ? "forbidden" : "service_unavailable");
+      return net.release ? json(200, { data: net.release, checks: [] }) : apiError(404, "release_not_found");
+    }
     if (path.endsWith("/received-documents") || path.endsWith("/custody-history") || path.endsWith("/checklist-runs") || path.endsWith("/charge-comments") || path.endsWith("/notifications")) return json(200, { items: [] });
     if (path === "/vehicle-types" || path === "/yards") return json(200, { items: [], pagination: { limit: 100, offset: 0, total: 0 } });
     return apiError(404, "rota_nao_prevista_no_teste");
@@ -324,5 +330,78 @@ test("saída para reparo já em preparação: com vínculo, autorização e efet
     } finally {
       await view.unmount();
     }
+  }
+});
+
+test("F6 sem acesso (403) no dossiê e na liberação mostra painel fechado sem abrir o rito", async () => {
+  seed(ROUTE_KEYS);
+  resetNet({ detailStatus: 403 });
+  const dossieNegado = await mount("ficha");
+  try {
+    assert.match(text(dossieNegado.container), /Acesso não permitido/);
+    assert.equal(shows(dossieNegado.container, START), false);
+    assert.equal(shows(dossieNegado.container, PREPARE), false);
+  } finally {
+    await dossieNegado.unmount();
+  }
+
+  seed(ROUTE_KEYS);
+  resetNet({ link: null, releaseStatus: 403 });
+  const libNegada = await mount("ficha");
+  try {
+    assert.match(text(libNegada.container), /Sem acesso à liberação/);
+    assert.equal(shows(libNegada.container, START), false);
+    assert.equal(shows(libNegada.container, PREPARE), false);
+  } finally {
+    await libNegada.unmount();
+  }
+});
+
+test("F6 desatualizado (stale) no dossiê e na liberação preserva contexto e recupera ao tentar novamente", async () => {
+  seed(ROUTE_KEYS);
+  resetNet();
+  const view = await mount("ficha");
+  try {
+    assert.match(text(view.container), NOTICE);
+    assert.equal(elements(view.container, (el) => el.getAttribute("data-state") === "stale").length, 0);
+    net.detailFails = true;
+    await act(async () => {
+      for (const entry of dom.intervals) entry.fn?.();
+    });
+    await settle();
+    assert.ok(elements(view.container, (el) => el.getAttribute("data-state") === "stale").length >= 1, "banner stale no dossiê");
+    assert.match(text(view.container), /Dados desatualizados/);
+    assert.match(text(view.container), NOTICE);
+    net.detailFails = false;
+    net.link = null;
+    await press(button(view.container, "Tentar novamente"));
+    assert.equal(elements(view.container, (el) => el.getAttribute("data-state") === "stale").length, 0);
+    assert.doesNotMatch(text(view.container), NOTICE);
+    assert.equal(shows(view.container, PREPARE), true);
+  } finally {
+    await view.unmount();
+  }
+
+  const release = { id: "rel-stale", version: "v1", processId: PROCESS_ID, kind: "GENERAL", status: "IN_PROGRESS" };
+  seed(ROUTE_KEYS);
+  resetNet({ link: null, release });
+  const relView = await mount("ficha");
+  try {
+    const libRoot = () => elements(relView.container, (el) => el.hasAttribute("data-liberacao"))[0];
+    assert.ok(libRoot(), "painel de liberação montado");
+    assert.equal(elements(libRoot()!, (el) => el.getAttribute("data-state") === "stale").length, 0);
+    net.releaseStatus = 503;
+    await act(async () => {
+      for (const entry of dom.intervals) entry.fn?.();
+    });
+    await settle();
+    const banners = elements(libRoot()!, (el) => el.getAttribute("data-state") === "stale");
+    assert.equal(banners.length, 1, "banner stale na liberação");
+    assert.match(text(banners[0]!), /Dados desatualizados/);
+    net.releaseStatus = null;
+    await press(button(banners[0]!, "Tentar novamente"));
+    assert.equal(elements(libRoot()!, (el) => el.getAttribute("data-state") === "stale").length, 0);
+  } finally {
+    await relView.unmount();
   }
 });

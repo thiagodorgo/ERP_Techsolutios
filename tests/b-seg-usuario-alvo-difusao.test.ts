@@ -154,12 +154,12 @@ test("T-USR-81 os produtores reais não publicam chave fora da lista", async () 
   broker.setFieldOpsRealtimeDropReporterForTests((nome, chave) => descartes.push(`${nome}:${chave}`));
   const sair = broker.fieldOpsRealtimeBroker.subscribe(org.id, (e) => recebidos.push(e));
   try {
-    const primeira = await os.create(ator, { title: "OS difusão" });
+    const primeira = await os.create(ator, { title: "OS difusão", serviceDetails: { is_vehicle: false } });
     const despacho = await servico.create(ator, { workOrderId: primeira.id, operatorUserId: tecnicoA });
     await servico.reassign(ator, despacho.id, { operatorUserId: tecnicoB });
     await servico.changeStatus(ator, despacho.id, { status: "accepted" });
     await servico.changeStatus(ator, despacho.id, { status: "cancelled", reason: "Teste." });
-    const segunda = await os.create(ator, { title: "OS cancelada" });
+    const segunda = await os.create(ator, { title: "OS cancelada", serviceDetails: { is_vehicle: false } });
     await os.cancel(ator, segunda.id, { reason: "Teste.", financial_decision: "keep" });
     await posicoes.publishFieldLocationUpdated({ id: randomUUID(), tenantId: org.id, operatorUserId: tecnicoA, source: "mobile" }, { actorId: gestor });
 

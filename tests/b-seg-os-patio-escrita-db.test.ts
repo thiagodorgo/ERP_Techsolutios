@@ -111,7 +111,7 @@ if (!connectionString) {
 
     // As mesmas escritas valem no pátio da pessoa, e em qualquer pátio para quem vê a empresa inteira.
     for (const [nome, quem, unidade] of [["gestor do Pátio 1", m.gestor, m.unidade1], ["empresa inteira no Pátio 2", m.daEmpresa, m.unidade2]] as const) {
-      const nova = () => novaOs(m, "Para escrever", { authority_unit_id: unidade, status: "open" });
+      const nova = () => novaOs(m, "Para escrever", { authority_unit_id: unidade, status: "open", service_details: { is_vehicle: false } });
       const [editada, atribuida, cancelada] = [await nova(), await nova(), await nova()];
       const respostas = {
         editar: await chamar(m, quem, `/work-orders/${editada}`, "PATCH", { title: "Título novo" }),

@@ -19,6 +19,13 @@ type PersistentRbacContextMiddlewareOptions = {
 
 let defaultResolverPromise: Promise<PersistentAuthorizationResolver | null> | undefined;
 
+// Uma leitura HTTP pode atravessar vários roteadores; o resultado só vale para o ator desta requisição.
+const defaultReadAuthorizationByRequest = new WeakMap<Request, {
+  readonly tenantId: string;
+  readonly userId: string;
+  readonly result: Promise<PersistentAuthorizationResult>;
+}>();
+
 // B-LEG-M04-02a (§3.1) — o contexto do ator carrega também as negações individuais VIGENTES. O campo é
 // OPCIONAL e só a regra por lado do Financeiro o lê (`readDeniedPermissions` abaixo); os demais consumidores
 // continuam recebendo o mesmo `CoreAuthenticatedActor` de sempre.
@@ -62,10 +69,16 @@ export function createPersistentRbacContextMiddleware(
         return;
       }
 
-      const authorization = await resolver({
-        tenantId: request.actor.tenantId,
-        userId: request.actor.userId,
-      });
+      const { tenantId, userId } = request.actor;
+      const reuseDefaultRead = !options.resolveAuthorization && (request.method === "GET" || request.method === "HEAD");
+      const cached = reuseDefaultRead ? defaultReadAuthorizationByRequest.get(request) : undefined;
+      const pending = cached?.tenantId === tenantId && cached.userId === userId
+        ? cached.result
+        : resolver({ tenantId, userId });
+      if (reuseDefaultRead && pending !== cached?.result) {
+        defaultReadAuthorizationByRequest.set(request, { tenantId, userId, result: pending });
+      }
+      const authorization = await pending;
 
       const context: TenantContextWithDeniedPermissions = {
         tenantId: request.actor.tenantId,

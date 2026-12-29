@@ -106,6 +106,7 @@ export function toUserAccessScopeEntry(row: PersistedUserAccessScope): UserAcces
   if (row.scope_type === "YARD") return { scopeType: "YARD", resourceId: row.yard_id ?? null };
   if (row.scope_type === "TEAM") return { scopeType: "TEAM", resourceId: row.team_id ?? null };
   if (row.scope_type === "AUTHORITY") return { scopeType: "AUTHORITY", resourceId: row.jurisdiction_profile_id ?? null };
+  if (row.scope_type === "YARD_GROUP") return { scopeType: "YARD_GROUP", resourceId: row.yard_group_id ?? null };
   throw new CoreSaasError(422, "USER_ACCESS_SCOPE_INVALID", "scope_type_invalid", "Unsupported scope type.");
 }
 
@@ -266,6 +267,16 @@ export class PrismaUserAccessScopeStore implements UserAccessScopeStore {
         const administrativeTeamIds = teams.filter((team) => team.type === "administrative").map((team) => team.id);
         if (administrativeTeamIds.length > 0) {
           throw new CoreSaasError(422, "USER_ACCESS_SCOPE_INVALID", "team_scope_administrative", "TEAM scope requires an operational team.");
+        }
+      }
+      // F8 — grupo inexistente, de outra organização ou desativado: a MESMA recusa, sem gravar (falha fechada). Vale
+      // sobre os grupos NOVOS (que a pessoa ainda não tem): manter um grupo já gravado continua não sendo dar.
+      const newYardGroupIds = scopesNotHeld(input.scopes, heldEntries)
+        .flatMap((scope) => (scope.scopeType === "YARD_GROUP" && scope.resourceId ? [scope.resourceId] : []));
+      if (newYardGroupIds.length > 0) {
+        const found = await tx.yardGroup.count({ where: { tenant_id: input.tenantId, id: { in: newYardGroupIds }, active: true } });
+        if (found < newYardGroupIds.length) {
+          throw new CoreSaasError(422, "UNPROCESSABLE_ENTITY", "scope_not_available", "O grupo de pátios indicado não está disponível nesta organização.");
         }
       }
       if (sameSet) return held;

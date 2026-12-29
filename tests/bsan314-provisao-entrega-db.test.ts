@@ -209,7 +209,7 @@ async function montarCenario(admin: any) {
         checklists: [
           { checklistId: template.id, role: "collection" },
           { checklistId: template.id, role: "delivery" },
-        ],
+        ], serviceDetails: { is_vehicle: false },
       });
       return os.id;
     },

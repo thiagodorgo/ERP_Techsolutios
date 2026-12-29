@@ -18,6 +18,7 @@ import { clearDossieParam, DOSSIE_PARAM, setDossieParam } from "../../processes/
 import { listProcessesByYard } from "../../processes/processes.service";
 import type { ProcessListItem } from "../../processes/processes.types";
 import { PayoutRulePanel } from "../components/PayoutRulePanel";
+import { YardTaxProfilePanel } from "../components/YardTaxProfilePanel";
 import { YardAreaFormModal } from "../components/YardAreaFormModal";
 import { YardFormModal } from "../components/YardFormModal";
 import { YardPriceSheetPanel } from "../components/YardPriceSheetPanel";
@@ -351,6 +352,10 @@ export function PatioDetailPage() {
               <DetailStat label="Coordenadas" value={yard.latitude != null && yard.longitude != null ? `${yard.latitude}, ${yard.longitude}` : "—"} />
             </div>
           </Card>
+
+          {payoutAccess.canReadRules ? (
+            <YardTaxProfilePanel key={`fiscal:${yard.id}`} yardId={yard.id} timezone={yard.timezone} context={context} canReadRules canManageRules={payoutAccess.canManageRules} />
+          ) : null}
 
           <YardPriceSheetPanel key={yard.id} yardId={yard.id} context={context} canRead={canReadSheet} canCreate={canCreateSheet} canUpdate={canUpdateSheet} />
 

@@ -9,8 +9,11 @@ import { createPrismaClient } from "../src/database/pg-connection.js";
 import { withTenantRls } from "../src/database/rls.js";
 import { calculatePayoutPlan } from "../src/modules/payouts/payout-allocation.engine.js";
 import { PrismaPayoutAllocationRepository } from "../src/modules/payouts/payout-allocation-prisma.repository.js";
+import { RlsPrismaPayoutReconciliationReader } from "../src/modules/payouts/payout-reconciliation-prisma.repository.js";
+import { toPayoutReconciliation } from "../src/modules/payouts/payout-reconciliation.service.js";
 import type { PayoutCalculationInput } from "../src/modules/payouts/payout-allocation.types.js";
 import { createEphemeralRole, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
+import { seedPaymentProviderConnection } from "./helpers/referenced-payment-intent-seed.js";
 
 const databaseUrl = process.env.DATABASE_URL;
 assert.ok(databaseUrl, "DATABASE_URL é obrigatória em backend-postgres");
@@ -56,11 +59,12 @@ async function seed(yardActive = true) {
       regime_daily_model: "ROLLING_24H", regime_daily_cap: "SIX_MONTHS", regime_release_requirements: [],
     },
   });
+  const connectionId = await seedPaymentProviderConnection(admin, tenantId, "stripe");
   const { id: intentId } = await admin.impoundPaymentIntent.create({
     data: {
       tenant_id: tenantId, process_id: processId, amount: "100.00", methods: ["pix"], status: "pending",
       payer_name: "Pagador", payer_document: "00000000000", provider: "stripe",
-      payment_connection_id: randomUUID(),
+      payment_connection_id: connectionId,
       expires_at: new Date("2030-01-01T00:00:00Z"), settled_charge_ids: [], created_at: businessAt,
     },
   });
@@ -84,18 +88,18 @@ function createRecipient(base: Fixture, kind: "YARD" | "ORGANIZATION" | "PLATFOR
   });
 }
 
-async function createDirectRule(base: Fixture) {
+async function createDirectRule(base: Fixture, percentage = "80") {
   const partner = await createRecipient(base, "YARD");
   const rule = await admin.payoutRule.create({
     data: {
       tenant_id: base.tenantId, yard_id: base.yardId, scope: "YARD", recipient_id: partner.id,
-      percentage: 80, status: "ACTIVE", version: 1, effective_from: effectiveFrom,
+      percentage: Number(percentage), status: "ACTIVE", version: 1, effective_from: effectiveFrom,
       reason: "Regra de teste", confirmed_by: base.actorId, confirmed_at: effectiveFrom,
       created_by: base.actorId, updated_by: base.actorId,
     },
   });
   return {
-    kind: "DIRECT" as const, id: rule.id, recipientId: partner.id, version: rule.version, percentage: "80",
+    kind: "DIRECT" as const, id: rule.id, recipientId: partner.id, version: rule.version, percentage,
     recipient: { status: "ACTIVE" as const, accountConfirmed: true, paymentAccountRef: "acct-YARD" },
   };
 }
@@ -148,7 +152,7 @@ test("T-25-db · política tributária mantém predicados integrais e vigência 
   `;
   assert.deepEqual(Object.fromEntries(constraints.map(({ name, definition }) => [name, normalize(definition)])), {
     tenant_payout_settings_pkey: "PRIMARY KEY (id)",
-    tenant_payout_settings_rates_check: "CHECK (((invoice_tax_rate >= (0)::numeric) AND (invoice_tax_rate <= (100)::numeric) AND (municipal_tax_rate >= (0)::numeric) AND (municipal_tax_rate <= (100)::numeric)))",
+    tenant_payout_settings_rates_check: "CHECK ((((invoice_tax_rate >= (0)::numeric) AND (invoice_tax_rate <= (100)::numeric)) AND ((municipal_tax_rate >= (0)::numeric) AND (municipal_tax_rate <= (100)::numeric))))",
     tenant_payout_settings_period_check: "CHECK (((valid_to IS NULL) OR (valid_to > valid_from)))",
     tenant_payout_settings_tenant_id_fkey: "FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE RESTRICT",
     tenant_payout_settings_tenant_id_id_key: "UNIQUE (tenant_id, id)",
@@ -226,7 +230,29 @@ test("T-26-db · regra e conta aptas em pátio inativo gravam reserva integral s
   assert.deepEqual(await Promise.all(controls.map(readBook)), before);
 });
 
-test("T-33-db · perfil grava versão da RULE e conserva o destino de cada reserva", async () => {
+test("T-26c-db GRAVE-2 · regra direta a 0% grava parte zerada que a conferência não conta como parte a creditar", async () => {
+  const base = await seed();
+  await createRecipient(base, "ORGANIZATION");
+  const rule = await createDirectRule(base, "0");
+  const chargeId = await inTenant(base.tenantId, reserve(base, { rule }));
+  const book = await readBook(base);
+  assert.equal(book.charges.length, 1);
+  assert.deepEqual(book.allocations.map((part) => [part.kind, part.amount.toFixed(2)]), [
+    ["RESIDUAL", "100.00"],
+    ["RULE", "0.00"],
+  ]);
+  assert.deepEqual(book.holds, []);
+
+  const reader = new RlsPrismaPayoutReconciliationReader(role!.client);
+  const facts = await reader.find({ tenantId: base.tenantId }, base.intentId);
+  assert.ok(facts);
+  const view = toPayoutReconciliation(facts);
+  assert.equal(view.payoutId, chargeId);
+  // A linha de R$ 0,00 existe no plano, mas não vira parte a creditar nem retido que impeça fechar.
+  assert.deepEqual(view.credits, { parts: 1, settledParts: 0, amount: "100.00", creditedAmount: "0.00", retainedAmount: "0.00" });
+});
+
+test("T-D15SOC-SALDO-db: percentual congelado valida repasse, residual e retencoes no commit", async () => {
   const base = await seed();
   await createRecipient(base, "ORGANIZATION");
   const partners: Array<{ recipient: Awaited<ReturnType<typeof createRecipient>>; percentage: string }> = [];
@@ -251,7 +277,7 @@ test("T-33-db · perfil grava versão da RULE e conserva o destino de cada reser
   });
   const rule = await admin.payoutRule.create({
     data: {
-      tenant_id: base.tenantId, yard_id: base.yardId, scope: "YARD", profile_id: profile.id,
+      tenant_id: base.tenantId, yard_id: base.yardId, scope: "YARD", profile_id: profile.id, yard_percentage: "80",
       status: "ACTIVE", version: 1, effective_from: effectiveFrom, reason: "Perfil de teste",
       confirmed_by: base.actorId, confirmed_at: effectiveFrom, created_by: base.actorId, updated_by: base.actorId,
     },
@@ -261,23 +287,29 @@ test("T-33-db · perfil grava versão da RULE e conserva o destino de cada reser
     data: { status: "PENDING_ACCOUNT", payment_account_ref: null, account_confirmed_at: null },
   });
 
-  const chargeId = await inTenant(base.tenantId, reserve(base, {
-    rule: { kind: "PROFILE", id: rule.id, version: rule.version, profileId: profile.id, profileVersion: profile.version },
+  const snapshot = {
+    rule: { kind: "PROFILE" as const, id: rule.id, version: rule.version, profileId: profile.id, profileVersion: profile.version, yardPercentage: "80" },
     profileShares: partners.map(({ recipient, percentage }, index) => ({
       recipientId: recipient.id, percentage, entrySeq: BigInt(index + 1), enteredProfileAt: effectiveFrom,
       recipient: index === 0
         ? { status: "ACTIVE", accountConfirmed: true, paymentAccountRef: "acct-YARD" }
         : { status: "PENDING_ACCOUNT", accountConfirmed: false },
     })),
-  }));
+  } satisfies Partial<PayoutCalculationInput>;
+  await assert.rejects(inTenant(base.tenantId, reserve(base, { ...snapshot, rule: { ...snapshot.rule, yardPercentage: "100" } })),
+    /payout_charge_base_unbalanced/);
+  assert.deepEqual(await readBook(base), { charges: [], allocations: [], holds: [], outbox: 0 });
+  const chargeId = await inTenant(base.tenantId, reserve(base, snapshot));
   const book = await readBook(base);
-  assert.deepEqual(book.charges.map(({ id, profile_id }) => [id, profile_id]), [[chargeId, profile.id]]);
+  assert.deepEqual(book.charges.map(({ id, profile_id, rule_snapshot }) => [id, profile_id, (rule_snapshot as Prisma.JsonObject).yardPercentage]),
+    [[chargeId, profile.id, 80]]);
+  assert.equal(book.allocations.find(({ kind }) => kind === "RESIDUAL")?.amount.toFixed(2), "25.60");
   assert.deepEqual(book.allocations.filter(({ kind }) => kind === "RULE").map((part) => [
     part.recipient_id, part.profile_id, part.profile_version, part.amount.toFixed(2),
-  ]), [[partners[0]?.recipient.id, profile.id, 3, "46.50"]]);
+  ]), [[partners[0]?.recipient.id, profile.id, 3, "37.20"]]);
   assert.deepEqual(book.holds.map((hold) => [hold.due_recipient_id, hold.amount.toFixed(2), hold.reason]), [
-    [partners[1]?.recipient.id, "27.90", "PENDING_ACCOUNT"],
-    [partners[2]?.recipient.id, "18.60", "PENDING_ACCOUNT"],
+    [partners[1]?.recipient.id, "22.32", "PENDING_ACCOUNT"],
+    [partners[2]?.recipient.id, "14.88", "PENDING_ACCOUNT"],
   ]);
 });
 
@@ -306,9 +338,9 @@ test("T-30 · ORGANIZATION é obrigatória e margem positiva exige PLATFORM", as
 });
 
 function createMarginRule(base: Fixture, percentage: number) {
-  return admin.payoutPlatformMarginRule.create({
+  return admin.platformPayoutShareRate.create({
     data: {
-      tenant_id: base.tenantId, version: 1, percentage, status: "ACTIVE",
+      tenant_id: base.tenantId, version: 1, rate_percent: percentage, status: "ACTIVE",
       effective_from: effectiveFrom, reason: "Margem de teste", contract_approved_at: effectiveFrom,
       contract_approved_by: base.actorId, created_by: base.actorId, updated_by: base.actorId,
     },

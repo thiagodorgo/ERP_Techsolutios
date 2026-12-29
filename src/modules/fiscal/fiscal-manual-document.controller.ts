@@ -51,6 +51,8 @@ export class FiscalManualDocumentController {
       data: documents.map((document) => ({
         ...toManualDocumentDto(document),
         justification: document.justification,
+        notes: document.notes,
+        voidReason: document.voidReason,
       })),
     };
   }

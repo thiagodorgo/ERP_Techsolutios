@@ -28,7 +28,7 @@ test("T5: catálogo conserva reverse exatamente onde existe update e o portão r
 
   const routes = await readFile(new URL("../src/modules/financial-entries/financial-entry.routes.ts", import.meta.url), "utf8");
   assert.match(routes, /"\/financial-entries\/:financialEntryId\/reverse"[\s\S]*?requirePermission\(FINANCIAL_ENTRY_PERMISSIONS\.reverse\)/);
-  assert.match(routes, /"\/financial-titles\/:financialTitleId\/pay"[\s\S]*?requirePermission\(FINANCIAL_ENTRY_PERMISSIONS\.create\)/);
+  assert.match(routes, /"\/financial-titles\/:financialTitleId\/pay"[\s\S]*?requirePermission\(FINANCIAL_ENTRY_PERMISSIONS\.create, \{ screenByTitleDirection: true \}\)/);
   for (const [role, permissions] of Object.entries({ ...ROLE_PERMISSIONS, ...LEGACY_ACCESS_ROLE_PERMISSIONS })) {
     const expected = REVERSE_WITHDRAWN.has(role) ? false : permissions.includes("financial_entries:update" as never);
     assert.equal(permissions.includes("financial_entries:reverse" as never), expected, `reverse conserva update em ${role}`);

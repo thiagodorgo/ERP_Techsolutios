@@ -60,6 +60,21 @@ test("T-11D-02: duplicata idêntica ignora uma perna repetida; duplicata diverge
   assert.equal(blocked.money.m03?.incompleteFacts, 2);
 });
 
+test("T-11D-02: a mesma moeda indeterminada dos dois lados não certifica paridade", () => {
+  for (const currency of ["ZZQ", ["BRL"]] as const) {
+    const unverified = { ...fact, currency: currency as unknown as string };
+    const report = reconcileLegacySnapshot(snapshot([unverified], [unverified]));
+
+    assert.equal(report.status, "blocked", JSON.stringify(currency));
+    assert.equal(report.money.m03?.incompleteFacts, 2);
+    assert.deepEqual(report.money.m03?.currencies, []);
+  }
+  const validFund = { ...fact, currency: "CLF" };
+  const report = reconcileLegacySnapshot(snapshot([validFund], [validFund]));
+  assert.equal(report.status, "ready");
+  assert.deepEqual(report.money.m03?.currencies.map(({ currency }) => currency), ["CLF"]);
+});
+
 test("T-11D-08: M03 bloqueia diferenças compensadas por grupo ou moeda mesmo fora de pago", () => {
   for (const [field, distinct] of [
     ["process", "outro"], ["obligationKey", "outra"], ["account", "outra"], ["month", "2026-11"],

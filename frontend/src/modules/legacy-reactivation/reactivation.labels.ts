@@ -47,6 +47,7 @@ const SCREENS: Readonly<Record<string, string>> = {
   "operations.fieldOperatorsWeb": "Operadores de campo na web", "operations.map": "Mapa da operação", "operations.quotes": "Orçamentos",
   "operations.workOrderCreate": "Nova OS", "operations.workOrderDetail": "Detalhe da OS", "operations.workOrders": "Ordens de serviço",
   "patios.auctions": "Leilões", "patios.authorityRemovals": "Pedidos das autoridades", "patios.cash": "Caixa do pátio",
+  "patios.authorityUnitYards": "Unidades da autoridade",
   "patios.dashboard": "Painel do pátio", "patios.inspectionReview": "Conferência de vistorias",
   "patios.judicialRemovals": "Remoções judiciais", "patios.notifications": "Notificações ao proprietário",
   "patios.otherDestinations": "Outros destinos", "patios.processDetail": "Detalhe do processo", "patios.processes": "Processos",

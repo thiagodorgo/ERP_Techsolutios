@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/auth/auth_notifier.dart';
+import '../../../core/bootstrap/app_entry_provider.dart';
 import '../../../core/bootstrap/bootstrap_repository.dart';
 import '../../../core/network/connectivity_repository.dart';
 import '../../../core/sync/auto_sync_coordinator.dart';
@@ -122,6 +123,7 @@ class _WebOnlyScreenState extends ConsumerState<WebOnlyScreen> {
         if (a.lastSafeError case final String reason) reason,
     };
     final cores = context.psCores;
+    final webOnly = ref.watch(appWebOnlyProvider);
 
     // Sem a barra de abas do técnico: daqui só se envia e se sai.
     return Scaffold(
@@ -133,7 +135,9 @@ class _WebOnlyScreenState extends ConsumerState<WebOnlyScreen> {
             Icon(Icons.computer_outlined, size: 56, color: cores.acao),
             const SizedBox(height: 16),
             Text(
-              'Seu perfil usa o sistema pela web',
+              webOnly
+                  ? 'Seu perfil usa o sistema pela web'
+                  : 'Nenhuma tela inicial disponível',
               textAlign: TextAlign.center,
               style: TextStyle(
                 fontSize: 20,
@@ -143,7 +147,9 @@ class _WebOnlyScreenState extends ConsumerState<WebOnlyScreen> {
             ),
             const SizedBox(height: 8),
             Text(
-              'Entre pelo computador. Este aplicativo é do técnico de campo.',
+              webOnly
+                  ? 'Entre pelo computador. Este aplicativo é do técnico de campo.'
+                  : 'Você pode enviar o trabalho guardado neste aparelho.',
               textAlign: TextAlign.center,
               style: TextStyle(color: cores.textoMudo),
             ),

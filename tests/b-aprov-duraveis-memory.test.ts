@@ -82,7 +82,7 @@ async function montar() {
   // A OS chega em "Em atendimento" pelo repositório (o caminho até lá não é o que este arquivo mede), com o veredito de
   // check-in da base no "No local", como em tests/bsan314-trava-conclusao.test.ts.
   const criarOsEmAtendimento = async (): Promise<string> => {
-    const os = await service.create(gestao as never, { title: "Reboque leve B-APROV" });
+    const os = await service.create(gestao as never, { title: "Reboque leve B-APROV", serviceDetails: { is_vehicle: false } });
     const repo = workOrders.getMemoryWorkOrderRepositoryForTests();
     let from = os.status;
     for (const status of ["assigned", "accepted", "on_route", "on_site", "in_progress"] as const) {
@@ -140,7 +140,7 @@ async function montar() {
     explicitPermissions: true,
   };
   const criarOsDoTecnico = async (): Promise<string> => {
-    const os = await service.create(gestao as never, { title: "Reboque leve B-APROV do técnico" });
+    const os = await service.create(gestao as never, { title: "Reboque leve B-APROV do técnico", serviceDetails: { is_vehicle: false } });
     const atribuida = await service.assign(gestao as never, os.id, { userId: tecnicoId });
     const repo = workOrders.getMemoryWorkOrderRepositoryForTests();
     let from = atribuida.status;

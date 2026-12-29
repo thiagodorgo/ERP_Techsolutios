@@ -101,6 +101,7 @@ function installFetch() {
 
 async function mount(permissions: readonly string[]) {
   dom.storage.clear();
+  dom.intervals.length = 0;
   // Papel comum: a sessão de exemplo é de administrador da plataforma, que passa por cima de toda permissão.
   setStoredAuthSession({ ...mockSession, user: { ...mockSession.user, roles: ["Gestor Operacional"], permissions: [...permissions] } });
   dom.storage.set(
@@ -370,4 +371,27 @@ test("[EL-09] leiloeiro recusado se corrige na própria janela", async () => {
     await submit(container);
     assert.match(text(dialog(container)!), /está sem e-mail no cadastro/);
   }, () => { action = () => refusal(422, "auctioneer_email_missing"); });
+});
+
+test("[EL-06b] desatualizado (stale) mantém histórico, mostra banner e recupera ao tentar novamente", async () => {
+  await withPage(SEND, async (container) => {
+    await open(container);
+    assert.deepEqual(situations(container), ["READY"]);
+    assert.equal(elements(panel(container), (el) => el.getAttribute("data-state") === "stale").length, 0);
+
+    listDispatches = () => json(503, {});
+    await act(async () => {
+      for (const entry of dom.intervals) entry.fn?.();
+    });
+    await settle();
+
+    assert.equal(elements(panel(container), (el) => el.getAttribute("data-state") === "stale").length, 1, "banner stale no quadro Envio ao leiloeiro");
+    assert.match(text(panel(container)), /Dados desatualizados/);
+    assert.deepEqual(situations(container), ["READY"], "histórico visível preservado enquanto desatualizado");
+
+    listDispatches = () => json(200, { items: [dispatch("SENT")] });
+    await press(button(container, "Tentar novamente"), "Tentar novamente");
+    assert.equal(elements(panel(container), (el) => el.getAttribute("data-state") === "stale").length, 0);
+    assert.deepEqual(situations(container), ["SENT"]);
+  }, () => { listDispatches = () => json(200, { items: [dispatch("READY")] }); });
 });

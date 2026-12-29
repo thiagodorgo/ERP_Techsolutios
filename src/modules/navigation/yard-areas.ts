@@ -109,6 +109,10 @@ export const YARD_AREAS: readonly YardArea[] = [
     "POST /payouts/yards/:yardId/rules",
     "POST /payouts/yards/:yardId/rules/:ruleId/activate",
   ]),
+  ...area({ area: "repasses-do-patio", class: "SEPARA", owner: null, reach: ["payouts:read"],
+    evidence: "tests/leg-m05-01-routes.test.ts" }, ["GET /payouts/yards/:yardId/tax-profile"]),
+  ...area({ area: "repasses-do-patio", class: "SEPARA", owner: null, reach: ["payouts:manage_rules"],
+    evidence: "tests/leg-m05-01-routes.test.ts" }, ["POST /payouts/yards/:yardId/tax-profile"]),
 
   // A busca de CEP devolve dado público, sem escrita e sem dado da organização: quem é restrito a pátio ou filial também
   // cadastra endereço. A rota pede uma das permissões das telas com endereço.
@@ -1202,6 +1206,12 @@ export const YARD_AREAS: readonly YardArea[] = [
   ]),
   ...area({
     area: "valores-da-os-e-da-frota", class: "FECHADA", owner: "B-SEG-FINANCEIRO-PATIO",
+    reach: ["financial_titles:create", "insurance_policies:read", "screen:fleet.insurance"], evidence: null,
+  }, [
+    "GET /insurance-policies/payable-review",
+  ]),
+  ...area({
+    area: "valores-da-os-e-da-frota", class: "FECHADA", owner: "B-SEG-FINANCEIRO-PATIO",
     reach: ["financial_titles:create", "fines:read", "screen:fleet.fines"], evidence: null,
   }, [
     "GET /fines/payable-review",
@@ -1418,6 +1428,7 @@ export const YARD_AREAS: readonly YardArea[] = [
     reach: ["provider_connections:manage"],
     evidence: null,
   }, [
+    "POST /provider-connections/:connectionId/webhook-key",
     "POST /provider-connections/:connectionId/activate",
     "POST /provider-connections/:connectionId/default",
     "POST /provider-connections/:connectionId/retire",
@@ -1693,6 +1704,13 @@ export const YARD_AREAS: readonly YardArea[] = [
     "POST /maintenance-orders/:maintenanceOrderId/workshop",
   ]),
   ...area({
+    area: "consumo-da-frota-por-patio", class: "SEPARA", owner: null,
+    reach: ["fuel_logs:read", "screen:fleet.fuel"],
+    evidence: "tests/b-frota-interligada-f1-db.test.ts",
+  }, [
+    "GET /fuel-logs/fleet-consumption",
+  ]),
+  ...area({
     area: "frota", class: "DA_ORGANIZACAO", owner: null,
     reach: [
       "damages:approve_discount", "damages:create", "damages:read", "damages:update", "fines:create",
@@ -1760,6 +1778,7 @@ export const YARD_AREAS: readonly YardArea[] = [
   }, [
     "GET /work-orders",
     "GET /work-orders/:workOrderId",
+    "GET /work-orders/:workOrderId/fleet-cost",
     "GET /work-orders/:workOrderId/timeline",
     "GET /work-orders/:workOrderId/audit-logs",
     "GET /work-orders/:workOrderId/route",

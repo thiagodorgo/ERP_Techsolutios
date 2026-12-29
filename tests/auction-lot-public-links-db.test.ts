@@ -2,7 +2,7 @@ import "dotenv/config";
 
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import type { Server } from "node:http";
+import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { Readable } from "node:stream";
 import test from "node:test";
@@ -184,7 +184,100 @@ test("auditoria e logs do envio não carregam segredo nem PII", async () => {
   });
 });
 
-async function withFixture(callback: (fixture: { db: ReturnType<typeof createPrismaClient>; tenantId: string; userId: string; eventId: string; dispatchId: string; downloadId: string; confirmId: string; downloadEnvelope: string }) => Promise<void>) {
+test("F3/F5 HTTP+DB: prazo 7 dias expirado (404 sem escrita), troca de tipo, erro de stream contido e POST único por IP", async () => {
+  await withFixture(async ({ db, tenantId, dispatchId, downloadId, confirmId, downloadEnvelope, confirmEnvelope }) => {
+    const repo = new PrismaAuctionLotPublicRepository(db);
+    let openCalls = 0;
+    let failOpen = false;
+    const store = {
+      retention: "permanent" as const,
+      put: async () => ({ ref: "artifact.zip" }),
+      head: async () => ({ bytes: 9 }),
+      open: async () => {
+        openCalls++;
+        if (failOpen) throw new Error("secret_bucket_path_should_not_leak");
+        return Readable.from(["zip-bytes"]);
+      },
+      assertPermanentRetention: async () => undefined,
+    };
+    const app = createPortalApp({ auctioneerRouter: createAuctioneerLinkRouter(repo, store) });
+    const server = createServer((req, res) => {
+      const fakeIp = req.headers["x-test-ip"];
+      if (typeof fakeIp === "string") {
+        Object.defineProperty(req.socket, "remoteAddress", { configurable: true, value: fakeIp });
+      }
+      app(req, res);
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    try {
+      // Troca de tipo proibida: CONFIRM em /download e DOWNLOAD em /confirm
+      assert.equal((await fetch(`${baseUrl}/portal/v1/auctioneer/links/${confirmEnvelope}/download`, { method: "POST" })).status, 404);
+      assert.equal((await fetch(`${baseUrl}/portal/v1/auctioneer/links/${downloadEnvelope}/confirm`, { method: "POST" })).status, 404);
+      assert.equal(openCalls, 0);
+
+      // Erro ao abrir artefato não contabiliza download e não vaza caminho interno
+      failOpen = true;
+      const openErrResp = await fetch(`${baseUrl}/portal/v1/auctioneer/links/${downloadEnvelope}/download`, { method: "POST" });
+      assert.ok(openErrResp.status >= 500);
+      assert.doesNotMatch(await openErrResp.text(), /secret_bucket_path_should_not_leak/);
+      failOpen = false;
+
+      // F5 HTTP: GET /confirm -> 404; GET /links/:confirm -> 200 sem consumir; 1º POST grava IP /24; 2º POST preserva 1ª gravação
+      assert.equal((await fetch(`${baseUrl}/portal/v1/auctioneer/links/${confirmEnvelope}/confirm`, { method: "GET" })).status, 404);
+      const getConfirmHtml = await fetch(`${baseUrl}/portal/v1/auctioneer/links/${confirmEnvelope}`);
+      assert.equal(getConfirmHtml.status, 200);
+      const html = await getConfirmHtml.text();
+      assert.match(html, /width=device-width/);
+      assert.match(html, /Confirmar recebimento/);
+
+      const [{ used_at: beforeUsed }] = await db.$queryRawUnsafe<Array<{ used_at: Date | null }>>(
+        `SELECT used_at FROM auction_lot_dispatch_tokens WHERE id=$1::uuid`, confirmId,
+      );
+      assert.equal(beforeUsed, null);
+
+      assert.equal((await fetch(`${baseUrl}/portal/v1/auctioneer/links/${confirmEnvelope}/confirm`, { method: "POST" })).status, 200);
+      const [{ used_at: firstUsed }] = await db.$queryRawUnsafe<Array<{ used_at: Date | null }>>(
+        `SELECT used_at FROM auction_lot_dispatch_tokens WHERE id=$1::uuid`, confirmId,
+      );
+      assert.ok(firstUsed);
+
+      assert.equal((await fetch(`${baseUrl}/portal/v1/auctioneer/links/${confirmEnvelope}/confirm`, {
+        method: "POST", headers: { "x-test-ip": "198.51.100.77" },
+      })).status, 200);
+      const [{ used_at: secondUsed }] = await db.$queryRawUnsafe<Array<{ used_at: Date | null }>>(
+        `SELECT used_at FROM auction_lot_dispatch_tokens WHERE id=$1::uuid`, confirmId,
+      );
+      const [dispatchRow] = await db.$queryRawUnsafe<Array<{ status: string; confirmed_ip_prefix: string | null }>>(
+        `SELECT status, confirmed_ip_prefix FROM auction_lot_dispatches WHERE id=$1::uuid`, dispatchId,
+      );
+      assert.equal(secondUsed?.getTime(), firstUsed.getTime());
+      assert.deepEqual(dispatchRow, { status: "CONFIRMED", confirmed_ip_prefix: "127.0.0.0/24" });
+
+      // Prazo de 7 dias expirado recusa GET, /download e /confirm com 404 sem abrir store nem alterar métricas
+      const opensBeforeExpiry = openCalls;
+      await db.$executeRaw`
+        UPDATE auction_lot_dispatch_tokens SET expires_at=now() - interval '1 second'
+         WHERE tenant_id=${tenantId}::uuid AND id IN (${downloadId}::uuid, ${confirmId}::uuid)
+      `;
+      for (const [url, method] of [
+        [`${baseUrl}/portal/v1/auctioneer/links/${downloadEnvelope}`, "GET"],
+        [`${baseUrl}/portal/v1/auctioneer/links/${downloadEnvelope}/download`, "POST"],
+        [`${baseUrl}/portal/v1/auctioneer/links/${confirmEnvelope}`, "GET"],
+        [`${baseUrl}/portal/v1/auctioneer/links/${confirmEnvelope}/confirm`, "POST"],
+      ] as const) {
+        const res = await fetch(url, { method });
+        assert.equal(res.status, 404, `${method} expirado deve devolver 404`);
+        assert.equal((await res.json() as { error: { reason: string } }).error.reason, "link_unavailable");
+      }
+      assert.equal(openCalls, opensBeforeExpiry);
+    } finally {
+      await new Promise<void>((resolve, reject) => server.close((e) => e ? reject(e) : resolve()));
+    }
+  });
+});
+
+async function withFixture(callback: (fixture: { db: ReturnType<typeof createPrismaClient>; tenantId: string; userId: string; eventId: string; dispatchId: string; downloadId: string; confirmId: string; downloadEnvelope: string; confirmEnvelope: string }) => Promise<void>) {
   const db = createPrismaClient(connectionString!);
   const org = await createOrgWithUser(db, {
     name: "Org public link", slug: `public-link-${randomUUID().slice(0, 8)}`,
@@ -219,7 +312,7 @@ async function withFixture(callback: (fixture: { db: ReturnType<typeof createPri
       downloadId, org.tenantId, dispatch[0].id, attempt[0].id, download.nonceHash, download.expiresAt,
       confirmId, confirm.nonceHash, confirm.expiresAt,
     );
-    await callback({ db, tenantId: org.tenantId, userId: org.userId, eventId: event[0].id, dispatchId: dispatch[0].id, downloadId, confirmId, downloadEnvelope: download.envelope });
+    await callback({ db, tenantId: org.tenantId, userId: org.userId, eventId: event[0].id, dispatchId: dispatch[0].id, downloadId, confirmId, downloadEnvelope: download.envelope, confirmEnvelope: confirm.envelope });
   } finally {
     await db.$executeRawUnsafe(`DELETE FROM auction_lot_dispatch_outboxes WHERE tenant_id=$1::uuid`, org.tenantId);
     await db.$executeRawUnsafe(`DELETE FROM auction_lot_dispatch_tokens WHERE tenant_id=$1::uuid`, org.tenantId);

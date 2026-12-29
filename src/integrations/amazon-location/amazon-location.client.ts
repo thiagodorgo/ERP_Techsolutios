@@ -111,6 +111,20 @@ export class AmazonLocationClient {
   }
 }
 
+/**
+ * P-MAPA-DESTINO-IGUALDADE-EXATA — o último ponto da geometria devolvida pela AWS pode divergir do
+ * destino pedido por uma fração mínima (arredondamento de ponto flutuante ou leve "snap" de rota).
+ * Comparar float por igualdade exata fazia a rota inteira cair em linha reta. A tolerância é mínima
+ * (~11 m na latitude) e continua rejeitando destino realmente errado (quilômetros de diferença).
+ */
+export const ROUTE_DESTINATION_TOLERANCE_DEGREES = 1e-4;
+
+function sameLocation(a: LocationPoint | undefined, b: LocationPoint): boolean {
+  return a !== undefined &&
+    Math.abs(a[0] - b[0]) <= ROUTE_DESTINATION_TOLERANCE_DEGREES &&
+    Math.abs(a[1] - b[1]) <= ROUTE_DESTINATION_TOLERANCE_DEGREES;
+}
+
 function parseRouteResponse(value: unknown, input: CalculateRouteInput): CalculateRouteResult {
   const record = asRecord(value);
   const route = firstRecord(record.Routes ?? record.routes);
@@ -123,7 +137,7 @@ function parseRouteResponse(value: unknown, input: CalculateRouteInput): Calcula
   const durationSeconds = readFinite(routeSummary.Duration ?? routeSummary.duration);
   if (
     geometry.length < 2 ||
-    lastPoint?.[0] !== input.destination[0] || lastPoint[1] !== input.destination[1] ||
+    !sameLocation(lastPoint, input.destination) ||
     distanceMeters === undefined || durationSeconds === undefined
   ) {
     throw new AmazonLocationError("upstream_error");

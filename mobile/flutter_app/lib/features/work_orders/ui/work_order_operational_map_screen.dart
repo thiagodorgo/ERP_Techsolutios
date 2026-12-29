@@ -420,7 +420,11 @@ class _OperationalMapPanel extends ConsumerWidget {
                 AspectRatio(
                   aspectRatio: 1.5,
                   child: CustomPaint(
-                    painter: _OperationalMapPainter(projected, context.psCores),
+                    painter: _OperationalMapPainter(
+                      projected,
+                      context.psCores,
+                      MediaQuery.textScalerOf(context),
+                    ),
                     child: projected.isEmpty
                         ? const Center(
                             child: Text(
@@ -463,10 +467,11 @@ class _OperationalMapPanel extends ConsumerWidget {
 }
 
 class _OperationalMapPainter extends CustomPainter {
-  const _OperationalMapPainter(this.points, this.c);
+  const _OperationalMapPainter(this.points, this.c, this.letra);
 
   final List<ProjectedOperationalMapPoint> points;
   final PsCores c;
+  final TextScaler letra;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -527,14 +532,26 @@ class _OperationalMapPainter extends CustomPainter {
           ..color = c.fundoDe(color)
           ..style = PaintingStyle.fill,
       );
-      _drawLabel(canvas, point.label, offset + const Offset(12, -18), color);
+      _drawLabel(
+        canvas,
+        size,
+        point.label,
+        offset + const Offset(12, -18),
+        color,
+      );
     }
   }
 
   Offset _offset(ProjectedOperationalMapPoint point, Size size) =>
       Offset(size.width * point.x, size.height * point.y);
 
-  void _drawLabel(Canvas canvas, String label, Offset offset, Color color) {
+  void _drawLabel(
+    Canvas canvas,
+    Size size,
+    String label,
+    Offset offset,
+    Color color,
+  ) {
     final textPainter = TextPainter(
       text: TextSpan(
         text: label,
@@ -545,14 +562,21 @@ class _OperationalMapPainter extends CustomPainter {
         ),
       ),
       textDirection: TextDirection.ltr,
-    )..layout();
-    final safeOffset = Offset(math.max(4, offset.dx), math.max(4, offset.dy));
+      textScaler: letra,
+    )..layout(maxWidth: size.width - 8);
+    // O rótulo fica inteiro dentro do quadro, mesmo com o ponto na borda.
+    final safeOffset = Offset(
+      offset.dx.clamp(4, math.max(4, size.width - textPainter.width - 4)),
+      offset.dy.clamp(4, math.max(4, size.height - textPainter.height - 4)),
+    );
     textPainter.paint(canvas, safeOffset);
   }
 
   @override
   bool shouldRepaint(covariant _OperationalMapPainter oldDelegate) =>
-      oldDelegate.points != points || oldDelegate.c != c;
+      oldDelegate.points != points ||
+      oldDelegate.c != c ||
+      oldDelegate.letra != letra;
 }
 
 String _fmtDate(DateTime dt) =>

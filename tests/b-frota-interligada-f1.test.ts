@@ -318,6 +318,30 @@ test("[FI-06] observação não cria retroativamente conta ausente", async () =>
   assert.equal(await titles.findActiveBySource(actor.tenantId, "fuel_log", first.fuelLog.id, "payable"), undefined);
 });
 
+test("[F5-ABASTECIMENTO] gasto a prazo tardio mantém a data real e reaproveita a competência no reenvio e na correção", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-08-13T12:00:00Z") });
+  const { service, titles, flags } = fixture();
+  flags.closed = "2026-07";
+  const input = {
+    vehicle_id: vehicle, operator_id: actor.userId, fueled_at: "2026-07-10T12:00:00Z",
+    liters: 30, total_value: 123.45, odometer: 1000, client_action_id: randomUUID(),
+  };
+  const first = await service.createOrReplay(actor, input);
+  const replay = await service.createOrReplay(actor, input);
+  assert.equal(first.replayed, false);
+  assert.equal(first.entry.fuelLog.fueledAt.toISOString(), new Date(input.fueled_at).toISOString());
+  const posting = { incurredPeriod: "2026-07", postedPeriod: "2026-08" };
+  assert.deepEqual(first.entry.accountingPosting, posting);
+  assert.deepEqual(replay.entry.accountingPosting, posting);
+  assert.equal(replay.replayed, true);
+  const source = () => titles.findActiveBySource(actor.tenantId, "fuel_log", first.entry.fuelLog.id, "payable");
+  const original = await source();
+  assert.equal(original?.competencia, "2026-08");
+  assert.equal(original?.dueDate.toISOString().slice(0, 10), "2026-07-10");
+  await service.update(actor, first.entry.fuelLog.id, { total_value: 135 });
+  assert.deepEqual([(await source())?.id, (await source())?.amount, (await source())?.competencia], [original?.id, 135, "2026-08"]);
+});
+
 test("[FI-07] data só muda se as duas competências estão abertas; observação passa", async () => {
   for (const closed of ["2026-07", "2026-08"]) {
     const { service, titles, flags } = fixture();

@@ -140,7 +140,11 @@ export async function mount(
   const permissions = [...(options.permissions ?? FINANCE)];
   const tenantId = options.tenantId ?? TENANT_ID;
   if (!options.keep) dom.storage.clear();
-  setStoredAuthSession({ ...mockSession, user: { ...mockSession.user, roles: ["Financeiro" as never], backendRoles: options.backendRoles, permissions } });
+  setStoredAuthSession({
+    ...mockSession,
+    tenant: { id: tenantId, name: "Organização de Teste" },
+    user: { ...mockSession.user, roles: ["Financeiro" as never], backendRoles: options.backendRoles, permissions },
+  });
   dom.storage.set(
     "erp-techsolutions.active-context",
     JSON.stringify({ tenantId, tenantName: "Organização de Teste", tenantStatus: "active", branchId: "fil-1", branchName: "Matriz", role: "Financeiro", permissions, enabledModules: options.modules ?? ["dashboard", "finance"], scope: "tenant" }),
@@ -151,7 +155,21 @@ export async function mount(
     const url = new URL(`http://x${String(input).replace(/^.*\/api\/v1/, "")}`);
     const call: Call = { method: init?.method ?? "GET", path: url.pathname, query: url.searchParams, screenPath: new Headers(init?.headers).get("X-Screen-Path"), body: init?.body ? JSON.parse(String(init.body)) : null };
     calls.push(call);
-    return (await options.respond?.(call)) ?? financeServer(call);
+    const reply = await options.respond?.(call);
+    if (reply) return reply;
+    if (call.method === "GET" && call.path === "/navigation/menu") {
+      return json(200, {
+        data: [{
+          id: "finance.dashboard", label: "Financeiro", path: "/finance", icon: "ChartNoAxesCombined",
+          group: "finance", order: 400, status: "implemented", requiredPermissions: [],
+        }],
+        metadata: {
+          enabledModules: options.modules ?? ["dashboard", "finance"],
+          allowedScreenPermissions: permissions.filter((key) => key.startsWith("screen:")),
+        },
+      });
+    }
+    return financeServer(call);
   }) as typeof fetch;
   const container = dom.doc.body.appendChild(dom.doc.createElement("div"));
   const root = createRoot(container as unknown as Element);
