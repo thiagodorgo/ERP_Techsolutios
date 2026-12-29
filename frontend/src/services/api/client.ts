@@ -27,6 +27,8 @@ export type ApiErrorReleaseConflict = { readonly currentVersion: string; readonl
 export type ApiErrorCatalogService = { readonly id: string; readonly name: string };
 export type ApiErrorMixedCharge = { readonly catalogServices: readonly ApiErrorCatalogService[] };
 
+export type ApiErrorAuctionRejection = { readonly processId: string; readonly reasons: readonly string[] };
+
 export class ApiError extends Error {
   constructor(
     readonly status: number,
@@ -43,6 +45,7 @@ export class ApiError extends Error {
     readonly mixedCharge?: ApiErrorMixedCharge,
     /** F19 — só no 422 "falta o serviço fiscal": se quem pediu pode configurar o pátio da cobrança (resposta do servidor). */
     readonly canManageSelectedYard?: boolean,
+    readonly auctionRejections?: readonly ApiErrorAuctionRejection[],
   ) {
     super(safeMessage);
     this.name = "ApiError";
@@ -82,7 +85,7 @@ function safeMessageFor(status: number, reason?: string, custodyLink?: ApiErrorC
  * code/reason (comportamento idêntico ao anterior). Consome o body só no caminho de erro (já vamos lançar).
  */
 async function buildApiError(response: Response, call: { readonly method: string; readonly path: string; readonly page: string; readonly suppressScreenRefusal?: boolean }, signal?: AbortSignal): Promise<ApiError> {
-  const { code, reason, field, details, sharedAccount, processes, custodyLink, releaseConflict, mixedCharge, canManageSelectedYard, dailyProfiles, otherDailyProfiles } = await readErrorEnvelope(response);
+  const { code, reason, field, details, sharedAccount, processes, custodyLink, releaseConflict, mixedCharge, canManageSelectedYard, dailyProfiles, otherDailyProfiles, auctionRejections } = await readErrorEnvelope(response);
   signal?.throwIfAborted();
   if (response.status === 403 && reason === SCREEN_REFUSED && !call.suppressScreenRefusal) {
     reportScreenRefusal(call);
@@ -90,7 +93,7 @@ async function buildApiError(response: Response, call: { readonly method: string
   if (response.status === 403 && code === "personal_data_restricted") {
     window.dispatchEvent(new Event(personalDataRestrictedEvent));
   }
-  return new ApiError(response.status, safeMessageFor(response.status, reason, custodyLink, dailyProfiles, otherDailyProfiles), code, reason, field, details, sharedAccount, processes, custodyLink, releaseConflict, mixedCharge, canManageSelectedYard);
+  return new ApiError(response.status, safeMessageFor(response.status, reason, custodyLink, dailyProfiles, otherDailyProfiles), code, reason, field, details, sharedAccount, processes, custodyLink, releaseConflict, mixedCharge, canManageSelectedYard, auctionRejections);
 }
 
 const FIELD_NAME = /^[A-Za-z][A-Za-z0-9_]{0,63}$/;
@@ -210,6 +213,17 @@ function readCanManageSelectedYard(status: number, reason: unknown, data: unknow
   return (data as { canManageSelectedYard?: unknown } | null | undefined)?.canManageSelectedYard === true;
 }
 
+function readAuctionRejections(status: number, reason: unknown, items: unknown): readonly ApiErrorAuctionRejection[] | undefined {
+  if (status !== 422 || reason !== "process_not_eligible" || !Array.isArray(items)) return undefined;
+  return items.flatMap((item: unknown) => {
+    if (!item || typeof item !== "object") return [];
+    const { process_id, reasons } = item as { process_id?: unknown; reasons?: unknown };
+    if (typeof process_id !== "string" || !UUID.test(process_id) || !Array.isArray(reasons)) return [];
+    const codes = reasons.filter((code): code is string => typeof code === "string" && /^[a-z][a-z0-9_]{0,63}$/.test(code));
+    return codes.length === 0 ? [] : [{ processId: process_id, reasons: codes }];
+  });
+}
+
 async function readErrorEnvelope(response: Response): Promise<{
   code?: string;
   reason?: string;
@@ -223,6 +237,7 @@ async function readErrorEnvelope(response: Response): Promise<{
   canManageSelectedYard?: boolean;
   dailyProfiles?: readonly string[];
   otherDailyProfiles?: boolean;
+  auctionRejections?: readonly ApiErrorAuctionRejection[];
 }> {
   try {
     const body: unknown = await response.json();
@@ -247,6 +262,7 @@ async function readErrorEnvelope(response: Response): Promise<{
           otherDailyProfiles: response.status === 409 && reason === USED_AS_DAILY &&
             (details as { otherProfiles?: unknown } | null | undefined)?.otherProfiles === true,
           releaseConflict: readReleaseConflict(response.status, reason, details),
+          auctionRejections: readAuctionRejections(response.status, reason, (error as { items?: unknown }).items),
           mixedCharge: readMixedCharge(response.status, reason, (error as { catalog_services?: unknown }).catalog_services),
           canManageSelectedYard: readCanManageSelectedYard(response.status, reason, (body as { data?: unknown }).data),
         };
