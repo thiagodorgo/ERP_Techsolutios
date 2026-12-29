@@ -202,6 +202,86 @@ if (!databaseUrl) {
     assert.deepEqual(await counts(w, w.a.id), before);
   });
 
+  test("J3-23/CA-27/CA-20/T-53-db: emissão só escreve vínculo com permissão e alcance de organização", async () => {
+    const w = await world();
+    const { h, a } = w;
+    const { ensurePermission } = await import("./helpers/db-permissions.js");
+    const update = await ensurePermission(h.admin, "authority_units:update");
+    const agency = await h.admin.authorityUnit.create({
+      data: { tenant_id: a.id, kind: "ORGAO", name: "Órgão da matriz", default_yard_id: a.yard },
+    });
+    const otherYard = await h.admin.yard.create({
+      data: { tenant_id: a.id, name: "Pátio fora do alcance da matriz", address: "Rua Sintética" },
+    });
+    const outOfReach = await h.admin.authorityUnit.create({
+      data: { tenant_id: a.id, kind: "UOP", name: "Unidade com outro padrão", parent_unit_id: agency.id, default_yard_id: otherYard.id },
+    });
+
+    for (const organizationWide of [true, false]) {
+      for (const mayUpdate of [true, false]) {
+        const actor = await novaPessoa(h, a.id, "tenant_admin", organizationWide ? "empresa" : { patios: [a.yard] });
+        if (!mayUpdate) {
+          await h.admin.userPermissionGrant.create({
+            data: {
+              tenant_id: a.id, user_id: actor.userId, permission_id: update.id, effect: "deny",
+              starts_at: new Date(0), reason: "Matriz de emissão de autoridade",
+              created_by: a.admin.userId, updated_by: a.admin.userId,
+            },
+          });
+        }
+        const issue = (unitName: string, yardId = a.yard) => post(w, { ...a, admin: actor }, "", criteria(a, {
+          authority_name: agency.name, authority_unit_name: unitName, yard_id: yardId,
+        }));
+        if (!organizationWide) {
+          const outside = await issue(outOfReach.name, otherYard.id);
+          const indirect = await issue(outOfReach.name);
+          assert.equal(outside.status, 404);
+          assert.deepEqual({ status: indirect.status, error: indirect.body.error }, { status: outside.status, error: outside.body.error });
+        }
+
+        if (organizationWide && !mayUpdate) {
+          const before = await counts(w, a.id);
+          const missingUnit = await issue("Unidade nova da matriz");
+          assert.equal(missingUnit.status, 403, JSON.stringify(missingUnit.body));
+          assert.equal(missingUnit.body.error.reason, "authority_unit_update_forbidden");
+          assert.deepEqual(await counts(w, a.id), before);
+        }
+
+        for (const state of linkStates) {
+          const name = `Unidade matriz ${organizationWide} ${mayUpdate} ${state}`;
+          const unit = await h.admin.authorityUnit.create({
+            data: { tenant_id: a.id, kind: "UOP", name, parent_unit_id: agency.id, default_yard_id: a.yard },
+          });
+          const keys = { tenant_id: a.id, unit_id: unit.id, yard_id: a.yard };
+          const linkWhere = { tenant_id_unit_id_yard_id: keys };
+          const linkBefore = state === "ausente" ? null : await h.admin.authorityUnitYard.create({
+            data: { ...keys, is_active: state === "ativo" },
+          });
+          const auditCount = () => h.admin.auditLog.count({ where: { tenant_id: a.id, action: "authority_credential.created" } });
+          const before = await counts(w, a.id);
+          const auditBefore = await auditCount();
+
+          const response = await issue(name);
+          const linkAfter = await h.admin.authorityUnitYard.findUnique({ where: linkWhere });
+          if (state === "ativo" || (organizationWide && mayUpdate)) {
+            assert.equal(response.status, 201, JSON.stringify(response.body));
+            assert.equal(response.body.data.authorityUnitId, unit.id);
+            assert.equal(linkAfter?.is_active, true);
+            if (state === "ativo") assert.deepEqual(linkAfter, linkBefore, "emissão não regrava vínculo ativo");
+          } else {
+            assert.equal(response.status, 403, JSON.stringify(response.body));
+            assert.equal(response.body.error.reason, "authority_unit_update_forbidden");
+            assert.match(response.body.error.message, /vínculo.*pátio/i);
+            assert.deepEqual(await counts(w, a.id), before);
+            assert.deepEqual(linkAfter, linkBefore);
+            assert.deepEqual(await h.admin.authorityUnit.findUnique({ where: { id: unit.id } }), unit);
+            assert.equal(await auditCount(), auditBefore);
+          }
+        }
+      }
+    }
+  });
+
   test("J3-23/CA-27-db: projeção legada mantém vínculo ativo para o pátio importado na criação e na atualização", async () => {
     const w = await world();
     const { h, a } = w;

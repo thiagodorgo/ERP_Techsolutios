@@ -4,6 +4,9 @@ import type { PrismaClient } from "@prisma/client";
 
 import { acquireNamedLockExclusive } from "../../database/financial-period-lock.js";
 import { withTenantRls } from "../../database/rls.js";
+import { readEffectiveReachInTx } from "../core-saas/access-scope/effective-reach.js";
+import { canAccessRequiredYard, type EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
+import { PersistentAuthorizationService } from "../core-saas/services/persistent-authorization.service.js";
 import type { AppendPortalAccessLogInput, PortalAccessLogRepository } from "../portal-shared/index.js";
 import {
   AuthorityCredentialError,
@@ -19,9 +22,9 @@ import {
   unitYardConflict,
   yardNotAvailable,
   yardNotFound,
-  type UnitTextPlan,
 } from "./authority-unit-text.js";
 import { ensureDefaultYardLink, getMemoryAuthorityUnitRepository, type InMemoryAuthorityUnitRepository } from "./authority-unit.repository.js";
+import { AUTHORITY_UNIT_PERMISSIONS } from "./authority-unit.routes.js";
 import type { AuthorityUnit, AuthorityUnitKind } from "./authority-unit.types.js";
 
 // Ω5P PR-18a — repositório da AuthorityCredential (memory×prisma pelo mesmo env-gate das demais fatias). A tabela é
@@ -67,7 +70,9 @@ export type ProvisionWithUnitTextInput = {
   readonly canUploadPhotos: boolean;
   // O que o ator pode fazer com a unidade; aplicado sob a trava, quando já se sabe se é preciso criar ou completar.
   readonly mayCreateUnit: boolean;
+  // Contexto em memória. A emissão Prisma relê o acesso na sua transação.
   readonly mayUpdateUnit: boolean;
+  readonly scope: EffectiveUserAccessScope;
 };
 
 export type ProvisionWithUnitTextResult = {
@@ -76,9 +81,10 @@ export type ProvisionWithUnitTextResult = {
   readonly yardFilledUnitId: string | null; // unidade que existia sem pátio e recebeu o escolhido
 };
 
-function assertMayApplyPlan(plan: UnitTextPlan, input: ProvisionWithUnitTextInput): void {
-  if (plan.mustCreateUnit && !input.mayCreateUnit) throw unitCreateForbidden();
-  if (plan.mustFillYard && !input.mayUpdateUnit) throw unitUpdateForbidden();
+function assertMatchingDefaultYard(defaultYardId: string | null, yardId: string, scope: EffectiveUserAccessScope): void {
+  if (defaultYardId === null || defaultYardId === yardId) return;
+  if (!canAccessRequiredYard(scope, defaultYardId)) throw yardNotFound();
+  throw unitYardConflict();
 }
 
 // B-LEG-M09-02 — filtros da lista do CONSOLE (status + unidade). Ausente = sem filtro (lista tudo do tenant).
@@ -275,7 +281,10 @@ export class InMemoryAuthorityCredentialRepository implements AuthorityCredentia
     if (!yard) throw yardNotFound();
     if (yard === "inactive") throw yardNotAvailable();
     const plan = planUnitText(await units.list(input.tenantId), input);
-    assertMayApplyPlan(plan, input);
+    if (plan.mustCreateUnit && !input.mayCreateUnit) throw unitCreateForbidden();
+    if (plan.unit) assertMatchingDefaultYard(plan.unit.defaultYardId, input.yardId, input.scope);
+    const needsLink = plan.unit !== undefined && !units.hasActiveYardLink(input.tenantId, plan.unit.id, input.yardId);
+    if ((plan.mustCreateUnit || plan.mustFillYard || needsLink) && !input.mayUpdateUnit) throw unitUpdateForbidden();
     // Sem transação para desfazer, a repetição do usuário é conferida antes de criar a unidade.
     if (await this.findByUsername(input.tenantId, input.username)) throw duplicateUsername();
 
@@ -288,6 +297,7 @@ export class InMemoryAuthorityCredentialRepository implements AuthorityCredentia
     const agency = plan.agency ?? (await createUnit("ORGAO", input.authorityName, null));
     const unit = plan.unit ?? (await createUnit("UOP", input.unitName, agency.id));
     if (plan.mustFillYard) await units.update(input.tenantId, unit.id, { defaultYardId: input.yardId, updatedBy: input.createdBy });
+    if (needsLink) units.ensureYardLink(input.tenantId, unit.id, input.yardId);
     const credential = await this.create({ ...input, authorityUnitId: unit.id, accessStatus: "AWAITING_SEND" });
     return { credential, createdUnits, yardFilledUnitId: plan.mustFillYard ? unit.id : null };
   }
@@ -566,6 +576,10 @@ export class PrismaAuthorityCredentialRepository implements AuthorityCredentialR
     try {
       return await withTenantRls(this.prismaClient, input.tenantId, async (tx) => {
         await acquireNamedLockExclusive(tx, lockKey);
+        const actor = { tenantId: input.tenantId, userId: input.createdBy };
+        const scope = await readEffectiveReachInTx(tx, actor);
+        if (!canAccessRequiredYard(scope, input.yardId)) throw yardNotFound();
+
         const yard = await tx.$queryRaw<Array<{ active: boolean }>>`
           SELECT active FROM yards WHERE tenant_id = ${input.tenantId}::uuid AND id = ${input.yardId}::uuid FOR SHARE
         `;
@@ -575,12 +589,52 @@ export class PrismaAuthorityCredentialRepository implements AuthorityCredentialR
           SELECT * FROM authority_units WHERE tenant_id = ${input.tenantId}::uuid
         `;
         const plan = planUnitText(units.map(unitFromPrisma), input);
-        assertMayApplyPlan(plan, input);
+        if (plan.mustCreateUnit && (!input.mayCreateUnit || !scope.organizationWide)) throw unitCreateForbidden();
+
+        const assertMayWriteDefaultLink = async (): Promise<void> => {
+          const authorization = new PersistentAuthorizationService(
+            {
+              listByUserForTenant: async (userId, tenantId) => tx.userRoleAssignment.findMany({
+                where: { tenant_id: tenantId, user_id: userId },
+                select: { role: { select: { id: true, key: true } } },
+              }),
+            },
+            {
+              listPermissionsByRoleId: async (roleId) => tx.rolePermission.findMany({
+                where: { role_id: roleId }, select: { permission: { select: { key: true } } },
+              }),
+            },
+            {
+              findStatusForTenant: async (userId, tenantId) => {
+                const user = await tx.user.findFirst({
+                  where: { tenant_id: tenantId, id: userId },
+                  select: { status: true, local_auth_credentials: { select: { must_change_password: true } } },
+                });
+                return user ? {
+                  status: user.status,
+                  mustChangePassword: user.local_auth_credentials.some((credential) => credential.must_change_password),
+                } : null;
+              },
+            },
+            {
+              listByUserForTenant: async (userId, tenantId) => tx.userPermissionGrant.findMany({
+                where: { tenant_id: tenantId, user_id: userId }, include: { permission: true },
+              }),
+            },
+          );
+          const currentScope = await readEffectiveReachInTx(tx, actor);
+          if (!canAccessRequiredYard(currentScope, input.yardId)) throw yardNotFound();
+          const effective = await authorization.resolveForActor(actor);
+          if (!currentScope.organizationWide || !effective.permissions.includes(AUTHORITY_UNIT_PERMISSIONS.update)) {
+            throw unitUpdateForbidden();
+          }
+        };
+        if (plan.mustCreateUnit) await assertMayWriteDefaultLink();
 
         const createdUnits: AuthorityUnit[] = [];
         let agencyId = plan.agency?.id;
         if (!agencyId) {
-          // O órgão também nasce com pátio: é a regra de criação de unidade (B-ORGAO-NASCE-COM-PATIO).
+          // O órgão também nasce com pátio.
           const rows = await tx.$queryRaw<UnitPrismaRow[]>`
             INSERT INTO authority_units (tenant_id, kind, name, parent_unit_id, default_yard_id, is_active, created_by, updated_by)
             VALUES (${input.tenantId}::uuid, 'ORGAO', ${input.authorityName}::text, NULL, ${input.yardId}::uuid, true, ${input.createdBy}::uuid, ${input.createdBy}::uuid)
@@ -591,6 +645,7 @@ export class PrismaAuthorityCredentialRepository implements AuthorityCredentialR
           await ensureDefaultYardLink(tx, input.tenantId, agencyId, input.yardId, input.createdBy);
         }
         let unitId = plan.unit?.id;
+        let yardFilledUnitId: string | null = null;
         if (!unitId) {
           const rows = await tx.$queryRaw<UnitPrismaRow[]>`
             INSERT INTO authority_units (tenant_id, kind, name, parent_unit_id, default_yard_id, is_active, created_by, updated_by)
@@ -599,22 +654,34 @@ export class PrismaAuthorityCredentialRepository implements AuthorityCredentialR
           `;
           createdUnits.push(unitFromPrisma(rows[0]!));
           unitId = rows[0]!.id;
+          await ensureDefaultYardLink(tx, input.tenantId, unitId, input.yardId, input.createdBy);
         } else {
-          if (plan.mustFillYard) {
-            await tx.$executeRaw`
-              UPDATE authority_units SET default_yard_id = ${input.yardId}::uuid, updated_by = ${input.createdBy}::uuid, updated_at = now()
-              WHERE tenant_id = ${input.tenantId}::uuid AND id = ${unitId}::uuid AND default_yard_id IS NULL
-            `;
-          }
-          // A edição de unidade não usa a trava deste cadastro: a unidade achada é presa e reconferida.
-          const held = await tx.$queryRaw<Array<{ id: string }>>`
-            SELECT id FROM authority_units
-            WHERE tenant_id = ${input.tenantId}::uuid AND id = ${unitId}::uuid AND is_active AND default_yard_id = ${input.yardId}::uuid
+          // O editor administrativo trava esta mesma unidade antes de alterar a configuração.
+          const [held] = await tx.$queryRaw<Array<{ default_yard_id: string | null }>>`
+            SELECT default_yard_id FROM authority_units
+            WHERE tenant_id = ${input.tenantId}::uuid AND id = ${unitId}::uuid AND is_active
+            FOR NO KEY UPDATE
+          `;
+          if (!held) throw unitYardConflict();
+          assertMatchingDefaultYard(held.default_yard_id, input.yardId, scope);
+          const [activeLink] = await tx.$queryRaw<Array<{ unit_id: string }>>`
+            SELECT unit_id FROM authority_unit_yards
+            WHERE tenant_id = ${input.tenantId}::uuid AND unit_id = ${unitId}::uuid
+              AND yard_id = ${input.yardId}::uuid AND is_active
             FOR SHARE
           `;
-          if (!held[0]) throw unitYardConflict();
+          if (held.default_yard_id === null || !activeLink) {
+            await assertMayWriteDefaultLink();
+            if (held.default_yard_id === null) {
+              await tx.$executeRaw`
+                UPDATE authority_units SET default_yard_id = ${input.yardId}::uuid, updated_by = ${input.createdBy}::uuid, updated_at = now()
+                WHERE tenant_id = ${input.tenantId}::uuid AND id = ${unitId}::uuid AND default_yard_id IS NULL
+              `;
+              yardFilledUnitId = unitId;
+            }
+            if (!activeLink) await ensureDefaultYardLink(tx, input.tenantId, unitId, input.yardId, input.createdBy);
+          }
         }
-        await ensureDefaultYardLink(tx, input.tenantId, unitId, input.yardId, input.createdBy);
         const rows = await tx.$queryRaw<PrismaRow[]>`
           INSERT INTO authority_credentials
             (tenant_id, authority_name, username, password_hash, created_by,
@@ -625,7 +692,7 @@ export class PrismaAuthorityCredentialRepository implements AuthorityCredentialR
              ${input.agentPhone}, ${input.agentEmail}, 'AWAITING_SEND')
           RETURNING *
         `;
-        return { credential: fromPrisma(rows[0]!), createdUnits, yardFilledUnitId: plan.mustFillYard ? unitId : null };
+        return { credential: fromPrisma(rows[0]!), createdUnits, yardFilledUnitId };
       });
     } catch (error) {
       if (isUsernameUniqueViolation(error)) throw duplicateUsername();

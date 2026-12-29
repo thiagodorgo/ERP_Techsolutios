@@ -122,6 +122,16 @@ export class InMemoryAuthorityUnitRepository implements AuthorityUnitRepository 
   private readonly rows: Row[] = [];
   private readonly selectedYards = new WeakMap<Row, Set<string>>();
 
+  hasActiveYardLink(tenantId: string, unitId: string, yardId: string): boolean {
+    const unit = this.rows.find((row) => row.tenantId === tenantId && row.id === unitId);
+    return !!unit && (this.selectedYards.get(unit)?.has(yardId) ?? false);
+  }
+
+  ensureYardLink(tenantId: string, unitId: string, yardId: string): void {
+    const unit = this.rows.find((row) => row.tenantId === tenantId && row.id === unitId);
+    if (unit) this.selectedYards.get(unit)?.add(yardId);
+  }
+
   async listPortalYards(tenantId: string, id: string): Promise<PortalAuthorityYards | undefined> {
     const unit = this.rows.find((row) => row.tenantId === tenantId && row.id === id && row.isActive);
     if (!unit) return undefined;

@@ -104,6 +104,7 @@ export class AuthorityCredentialService {
       canUploadPhotos,
       mayCreateUnit: mayChangeUnit(AUTHORITY_UNIT_PERMISSIONS.create),
       mayUpdateUnit: mayChangeUnit(AUTHORITY_UNIT_PERMISSIONS.update),
+      scope,
     });
     const sent = await this.sendLink(credential, actor.userId);
     return {
