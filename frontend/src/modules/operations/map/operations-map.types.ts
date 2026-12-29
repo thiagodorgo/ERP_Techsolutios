@@ -230,3 +230,24 @@ export const FIELD_LOCATION_STATUSES: readonly FieldLocationStatus[] = [
   "blocked",
   "unknown",
 ];
+
+export type OperationsRoutePair = {
+  readonly workOrderId: string;
+  readonly fieldLocationUserId: string;
+};
+
+export type OperationsRouteResult = {
+  readonly workOrderId: string;
+  readonly mode: "road" | "straight-line";
+  readonly distanceMeters: number;
+  readonly durationSeconds?: number;
+  readonly geometry: readonly (readonly [longitude: number, latitude: number])[];
+  readonly computedAt: string;
+  readonly reason?: "timeout" | "throttled" | "upstream_error" | "disabled" | "daily_cap";
+  readonly toll?: { readonly amount: number; readonly currency: string };
+};
+
+export type OperationsRouteItem = OperationsRouteResult | {
+  readonly workOrderId: string;
+  readonly error: string;
+};

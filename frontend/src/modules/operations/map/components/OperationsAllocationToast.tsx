@@ -10,9 +10,11 @@
  */
 export function OperationsAllocationToast({
   message,
+  toll,
   tone = "success",
 }: {
   readonly message: string | null;
+  readonly toll?: { readonly amount: number; readonly currency: string };
   readonly tone?: "success" | "error";
 }) {
   return (
@@ -24,6 +26,9 @@ export function OperationsAllocationToast({
       aria-atomic="true"
     >
       {message}
+      {message && toll ? (
+        <div>Pedágio estimado · {toll.amount.toLocaleString("pt-BR")} {toll.currency}</div>
+      ) : null}
     </div>
   );
 }

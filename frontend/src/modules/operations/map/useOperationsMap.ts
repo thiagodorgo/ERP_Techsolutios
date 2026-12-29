@@ -6,6 +6,59 @@ import { useTenantContext } from "../../../providers/TenantProvider";
 import { getLatestFieldLocations, subscribeOperationsMapEvents } from "./operations-map.service";
 import type { OperationsMapData, OperationsMapRealtimeState, OperationsMapRealtimeStatus } from "./operations-map.types";
 
+import { OPERATIONS_ROUTE_REFRESH_MS, postOperationsMapRoutes } from "./operations-map-routes.service";
+import type { OperationsMapApiContext, OperationsRouteItem, OperationsRoutePair } from "./operations-map.types";
+
+const EMPTY_ROUTE_ITEMS: readonly OperationsRouteItem[] = [];
+
+export function useOperationsMapRoutes(
+  context: OperationsMapApiContext,
+  pairs: readonly OperationsRoutePair[],
+  enabled: boolean,
+  options: { periodic?: boolean; chosen?: boolean } = {},
+) {
+  const { periodic, chosen } = options;
+  const key = enabled ? JSON.stringify(pairs) : "[]";
+  const [state, setState] = useState<{
+    context: OperationsMapApiContext;
+    key: string;
+    items: readonly OperationsRouteItem[];
+    status: "loading" | "ready" | "error";
+  }>();
+  useEffect(() => {
+    const items = JSON.parse(key) as OperationsRoutePair[];
+    if (!items.length) return;
+    const controller = new AbortController();
+    let inFlight = false;
+    async function refreshRoutes() {
+      if (inFlight) return;
+      inFlight = true;
+      setState((previous) => ({
+        context, key,
+        items: previous?.context === context && previous.key === key ? previous.items : EMPTY_ROUTE_ITEMS,
+        status: "loading",
+      }));
+      try {
+        const result = await postOperationsMapRoutes(context, items, { signal: controller.signal, chosen });
+        if (!controller.signal.aborted) setState({ context, key, items: result, status: "ready" });
+      } catch {
+        if (!controller.signal.aborted) setState({ context, key, items: EMPTY_ROUTE_ITEMS, status: "error" });
+      } finally {
+        inFlight = false;
+      }
+    }
+    void refreshRoutes();
+    const timer = periodic ? setInterval(() => void refreshRoutes(), OPERATIONS_ROUTE_REFRESH_MS) : undefined;
+    return () => {
+      controller.abort();
+      clearInterval(timer);
+    };
+  }, [context, key, periodic, chosen]);
+  return key !== "[]" && state?.context === context && state.key === key
+    ? state
+    : { items: EMPTY_ROUTE_ITEMS, status: key === "[]" ? "idle" as const : "loading" as const };
+}
+
 const POLL_INTERVAL_MS = 30_000;
 const REALTIME_RECONNECT_MS = 10_000;
 

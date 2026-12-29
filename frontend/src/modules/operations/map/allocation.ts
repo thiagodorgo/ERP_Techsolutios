@@ -1,6 +1,6 @@
 import { haversineKm, isRingAvailable, isValidMapCoordinate } from "./map/mapMarkers";
 import type { DispatchStatus } from "../dispatches/dispatches.types";
-import type { FieldLocationItem } from "./operations-map.types";
+import type { FieldLocationItem, OperationsRouteResult } from "./operations-map.types";
 
 /**
  * J-MAPAS-7 (SPRINT ALOCAÇÃO) — helpers PUROS e determinísticos do console de alocação do Mapa.
@@ -20,6 +20,18 @@ import type { FieldLocationItem } from "./operations-map.types";
 // Velocidade urbana média conservadora (km/h) para a ESTIMATIVA de tempo. Conservadora de propósito:
 // melhor subestimar a rapidez (superestimar o tempo) do que prometer uma chegada otimista.
 export const AVERAGE_URBAN_SPEED_KMH = 28;
+export const ROAD_ROUTE_LABEL = "tempo estimado para carro, com trânsito";
+export const MAX_ALLOCATION_ROUTE_CANDIDATES = 3;
+
+export function formatAllocationRoute(distanceKm: number | null, route?: OperationsRouteResult): string {
+  if (route?.mode === "road") {
+    const km = (route.distanceMeters / 1000).toLocaleString("pt-BR", { maximumFractionDigits: 1 });
+    if (route.durationSeconds === undefined) return `${km} km`;
+    return `${km} km · ${Math.max(1, Math.round(route.durationSeconds / 60))} min — ${ROAD_ROUTE_LABEL}`;
+  }
+  const straight = `${formatEstimatedMinutes(distanceKm)} · ${formatStraightLineKm(distanceKm)}`;
+  return route?.reason ? `${straight} — linha reta (rota indisponível)` : straight;
+}
 
 export type Coordinate = { readonly lat: number; readonly lng: number };
 
