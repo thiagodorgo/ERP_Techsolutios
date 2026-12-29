@@ -37,6 +37,42 @@ export type LegacyCheckBody = {
   readonly evidenceHash?: string;
 };
 
+// B-LEG-M03-CONFERENCIA-PERIODO (F4) — corpo do lote. Até 100 itens, um hash por item, e a quantidade confirmada
+// precisa ser igual ao número de itens (o botão da tela diz a quantidade).
+export const LEGACY_BATCH_MAX_ITEMS = 100;
+
+export type LegacyBatchBody = {
+  readonly items: readonly { readonly processId: string; readonly evidenceHash: string }[];
+  readonly acknowledgedCount: number;
+};
+
+const BATCH_BODY_KEYS = new Set(["items", "acknowledged_count"]);
+const BATCH_ITEM_KEYS = new Set(["process_id", "evidence_hash"]);
+const HASH = /^[a-f0-9]{64}$/;
+
+export function parseLegacyBatchBody(raw: unknown): LegacyBatchBody {
+  const body = record(raw, "corpo");
+  onlyKeys(body, BATCH_BODY_KEYS);
+  if (!Array.isArray(body.items) || body.items.length < 1 || body.items.length > LEGACY_BATCH_MAX_ITEMS) {
+    throw invalid("invalid_items", `Informe de 1 a ${LEGACY_BATCH_MAX_ITEMS} itens.`);
+  }
+  const seen = new Set<string>();
+  const items = body.items.map((value, index) => {
+    const item = record(value, `items[${index}]`);
+    onlyKeys(item, BATCH_ITEM_KEYS);
+    const processId = uuid(item.process_id).toLowerCase();
+    if (seen.has(processId)) throw invalid("duplicate_process", "O mesmo processo aparece mais de uma vez no lote.");
+    seen.add(processId);
+    if (typeof item.evidence_hash !== "string" || !HASH.test(item.evidence_hash)) throw invalid("invalid_evidence_hash", "Hash de evidência inválido.");
+    return { processId, evidenceHash: item.evidence_hash };
+  });
+  const acknowledgedCount = body.acknowledged_count;
+  if (!Number.isInteger(acknowledgedCount) || acknowledgedCount !== items.length) {
+    throw invalid("invalid_acknowledged_count", "A quantidade confirmada precisa ser igual ao número de itens enviados.");
+  }
+  return { items, acknowledgedCount };
+}
+
 const BODY_KEYS = new Set(["status", "legacy_billed_through", "nothing_billed", "prepaid", "other_charges", "note", "expected_check_id", "evidence_hash"]);
 const OTHER_KEYS = new Set(["answer", "new_items", "existing_charge_ids"]);
 const ITEM_KEYS = new Set(["kind", "description", "amount", "distinct_from_catalog", "confirmed_catalog_services"]);
