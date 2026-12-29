@@ -160,7 +160,7 @@ test("T-R2-D03 / T-R1-D02: public domain replay and projection on the migrated d
         AND indexname = 'impound_payment_intents_live_link_key'
     `;
     assert.equal(liveIndex.length, 1);
-    assert.equal(liveIndex[0].indexdef.replace(/\\s+/g, " "),
+    assert.equal(liveIndex[0].indexdef.replace(/\s+/g, " "),
       "CREATE UNIQUE INDEX impound_payment_intents_live_link_key ON public.impound_payment_intents USING btree (tenant_id, process_id) WHERE (status = ANY (ARRAY['pending'::text, 'cancel_requested'::text]))");
     assert.deepEqual(await service.projectPublicPayment(session, "pix"),
       { yardAmountCents: 10_000, platformFeeCents: 250, providerFeeCents: 100, totalPayableCents: 10_350, currency: "BRL" });
