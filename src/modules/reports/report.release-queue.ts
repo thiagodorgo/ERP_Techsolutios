@@ -34,7 +34,7 @@ export class ReleaseQueueReport {
     if (status && !statuses.includes(status)) {
       throw new ReportError(400, "REPORT_INVALID_REQUEST", "invalid_release_status", "A situação não pertence à seleção de liberações.");
     }
-    const authority = typeof query.authority === "string" ? query.authority.trim() : undefined;
+    const authority = typeof query.authority === "string" ? query.authority : undefined;
     const search = typeof query.search === "string" ? query.search.trim().toLowerCase() : "";
     const unassigned = query.yard_id === "none";
     const filters = {
@@ -44,10 +44,10 @@ export class ReleaseQueueReport {
     };
 
     const impound = await this.impound();
-    const key = await impound.releaseQueueExportScopeKey(actor);
+    const { key, list } = await impound.releaseQueueExportView(actor);
     const pages = await Promise.all((status ? [status] : statuses).map(async (status) => ({
       status,
-      total: (await impound.list(actor, { ...filters, status, limit: 1 })).total,
+      total: (await list({ ...filters, status, limit: 1 })).total,
     })));
     const selectedCount = pages.reduce((total, page) => total + page.total, 0);
     const generate = async () => {
@@ -58,10 +58,10 @@ export class ReleaseQueueReport {
       const rows: string[][] = [];
       for (const page of pages) {
         for (let offset = 0; offset < page.total; offset += PAGE_LIMIT) {
-          const result = await impound.list(actor, { ...filters, status: page.status, limit: PAGE_LIMIT, offset });
+          const result = await list({ ...filters, status: page.status, limit: PAGE_LIMIT, offset });
           for (const item of toImpoundProcessListDto(result, { personalDataRead }).items) {
             if (unassigned && item.yardId !== null) continue;
-            if (authority !== undefined && item.originAuthority.trim() !== authority) continue;
+            if (authority !== undefined && item.originAuthority !== authority) continue;
             const searchable = [item.vehiclePlate, item.vehicleBrand, item.vehicleModel, item.vehicleColor,
               item.ownerDisplayName, item.removalDocumentNumber, item.originAuthority].join(" ").toLowerCase();
             if (search && !searchable.includes(search)) continue;
@@ -75,7 +75,7 @@ export class ReleaseQueueReport {
           }
         }
       }
-      if (await impound.releaseQueueExportScopeKey(actor) !== key) throw unavailable();
+      if ((await impound.releaseQueueExportView(actor)).key !== key) throw unavailable();
       return format === "print" ? buildPrint(rows) : buildTabularExport(format, HEADERS, rows, null, "liberacoes");
     };
     if (selectedCount <= this.syncLimit) return { status: 200, file: await generate() };
@@ -93,7 +93,7 @@ export class ReleaseQueueReport {
 
   async get(actor: ReportActor, jobId: string): Promise<ExportResult> {
     const job = this.jobs.get(jobId, actor, kind);
-    if (!job || job.scopeKey !== await (await this.impound()).releaseQueueExportScopeKey(actor)) {
+    if (!job || job.scopeKey !== (await (await this.impound()).releaseQueueExportView(actor)).key) {
       throw new ReportError(404, "REPORT_EXPORT_NOT_FOUND", "export_not_found", "A exportação não foi encontrada.");
     }
     if (job.status === "failed") throw unavailable();

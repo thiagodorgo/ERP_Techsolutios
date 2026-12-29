@@ -623,6 +623,10 @@ export class ImpoundService {
   }
 
   async list(actor: ImpoundActorContext, query: RawRecord): Promise<ListImpoundProcessResult> {
+    return this.listInScope(actor, query);
+  }
+
+  private async listInScope(actor: ImpoundActorContext, query: RawRecord, fixedScope?: EffectiveUserAccessScope): Promise<ListImpoundProcessResult> {
     const queue = parseOptionalQueue(query.queue);
     this.assertExitQueueReadPermission(actor, queue);
     const canReadNfse = actor.permissions.includes("fiscal_documents:read");
@@ -671,7 +675,7 @@ export class ImpoundService {
       periodStart = releasedWindowStart(now);
     }
 
-    const scope = await this.resolveScope(actor);
+    const scope = fixedScope ?? await this.resolveScope(actor);
     const vehicleTypeId = parseOptionalUuid(
       query.vehicle_type_id ?? query.vehicleTypeId ?? query.vehicle_type ?? query.vehicleType ?? query.type,
       "vehicleTypeId",
@@ -1627,15 +1631,16 @@ export class ImpoundService {
     return { process, scope };
   }
 
-  async releaseQueueExportScopeKey(actor: ImpoundActorContext): Promise<string> {
+  async releaseQueueExportView(actor: ImpoundActorContext) {
     const scope = await this.resolveScope(actor);
-    return JSON.stringify([
+    const key = JSON.stringify([
       actor.permissions.includes("parties:read_personal"),
       scope.organizationWide,
       [...scope.branchIds].sort(),
       [...scope.yardIds].sort(),
       [...scope.authorityIds].sort(),
     ]);
+    return { key, list: (query: RawRecord) => this.listInScope(actor, query, scope) };
   }
 
   private async resolveScope(actor: ImpoundActorContext): Promise<EffectiveUserAccessScope> {
