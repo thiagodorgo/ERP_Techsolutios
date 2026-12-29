@@ -1,7 +1,8 @@
 import { Download, Eye } from "lucide-react";
 import { useState } from "react";
 
-import { Button, EmptyState } from "../../../components/ui";
+import { StatePanel } from "../../../components/patterns";
+import { Button } from "../../../components/ui";
 import { revokeChecklistAttachmentDownloadUrl } from "../checklist-attachments.service";
 import type { ChecklistAttachment, ChecklistAttachmentDownloadResult } from "../types";
 
@@ -16,7 +17,7 @@ export function ChecklistAttachmentList({
   const [error, setError] = useState<string | null>(null);
 
   if (attachments.length === 0) {
-    return <EmptyState title="Nenhuma evidência anexada" detail="As evidências enviadas para a execução aparecerão aqui." />;
+    return <StatePanel tone="empty" title="Nenhuma evidência anexada" detail="As evidências enviadas para a execução aparecerão aqui." />;
   }
 
   async function handleDownload(attachment: ChecklistAttachment) {

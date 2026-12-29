@@ -1,6 +1,6 @@
 {
   "geradoPor": "scripts/padrao-telas-census.mjs",
-  "rotasTotal": 117,
+  "rotasTotal": 118,
   "telas": {
     "/accept-invitation": [
       "desatualizado"
@@ -350,9 +350,6 @@
     "/finance/commissions": [
       "acoes-na-linha",
       "estilo-local"
-    ],
-    "/operations/checklists/:checklistId/run": [
-      "estado-antigo"
     ],
     "/operations/dispatches": [
       "estilo-local"

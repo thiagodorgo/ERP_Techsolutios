@@ -1171,7 +1171,7 @@ export function App() {
               path="/administrator/checklists/:checklistId"
               element={
                 <PermissionGuard permissions={["tenant_checklists:read"]}>
-                  <ChecklistEditorRedirect />
+                  <ChecklistEditorRedirect />{/* destino: ChecklistsPage */}
                 </PermissionGuard>
               }
             />
