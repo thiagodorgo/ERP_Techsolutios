@@ -506,13 +506,24 @@ test("CA-4: a processed capture held after cancellation is not a confirmed publi
 });
 
 
-test("T-06 F1 · webhook assinado e reconsultado confirma uma única baixa e conserva o repasse retido", async () => {
+for (const alreadyPaidOnLegacy of [false, true]) test("T-06 F1 · webhook assinado e reconsultado confirma uma única baixa e conserva o repasse retido" + (alreadyPaidOnLegacy ? " · antiga PRIMARY" : ""), async () => {
   const w = await world();
   const notice = paidNotice(w);
   const events = new InMemoryWebhookEventRepository();
   const resolveReference = w.intents.resolveImpoundPaymentReference.bind(w.intents);
   const obligationKey = w.tenantId + ":origem:fixture";
   const receipts: Array<Extract<PayoutObligationReceiptDecision, { status: "NEW_RECEIPT" }>> = [];
+  if (alreadyPaidOnLegacy) {
+    receipts.push({
+      status: "NEW_RECEIPT", payout: "LEGACY_RECONCILIATION",
+      receipt: {
+        tenantId: w.tenantId, yardId: w.yard.id, obligationKey, channel: "LEGACY", paymentRef: "legacy-fixture",
+        kind: "PRIMARY", expectedCents: 1000, accumulatedCents: 1000, state: "PAID", currency: "BRL",
+        confirmedAt: paidAt.toISOString(), evidenceRef: "legacy-statement-fixture", recipientCredits: [],
+      },
+    });
+  }
+  const before = [...receipts];
   const impoundPayments = composePatioSettlement({
     resolveReference, findIntent: w.intents.findById.bind(w.intents), now: () => now,
     runner: {
@@ -559,21 +570,28 @@ test("T-06 F1 · webhook assinado e reconsultado confirma uma única baixa e con
     assert.equal(await post(false), 401);
     assert.equal(await events.find("stripe", eventId), undefined);
     assert.deepEqual(await acts(), []);
-    assert.deepEqual(receipts, []);
+    assert.deepEqual(receipts, before);
 
     assert.equal(await post(true), 200);
     assert.equal((await events.find("stripe", eventId))?.signatureOk, true);
     assert.equal(await drain(), "settled");
-    assert.equal(receipts.length, 1);
-    assert.equal(receipts[0]?.receipt.kind, "PRIMARY");
-    assert.equal(receipts[0]?.payout, "HELD");
-    assert.equal(receipts[0]?.receipt.accumulatedCents, 1100);
+    assert.equal(receipts.length, before.length + 1);
+    const receipt = receipts.at(-1)?.receipt;
+    assert.equal(receipt?.kind, alreadyPaidOnLegacy ? "DUPLICATE_HELD" : "PRIMARY");
+    if (alreadyPaidOnLegacy) {
+      assert.deepEqual(receipt?.kind === "DUPLICATE_HELD" && receipt.refundCase, { status: "OPEN" });
+    }
+    assert.equal(receipts.at(-1)?.payout, alreadyPaidOnLegacy ? "NO_NEW_PAYOUT" : "HELD");
+    assert.equal(receipt?.accumulatedCents, 1100);
     const settled = await acts();
-    assert.equal(settled.length, 1);
-    assert.equal((await w.intents.findById(w.tenantId, w.intent.id))?.appliedCents, 1000);
+    assert.equal(settled.length, alreadyPaidOnLegacy ? 0 : 1);
+    const intent = await w.intents.findById(w.tenantId, w.intent.id);
+    assert.equal(intent?.appliedCents, alreadyPaidOnLegacy ? 0 : 1000);
+    assert.equal(intent?.heldCents, alreadyPaidOnLegacy ? 1000 : 0);
+    if (alreadyPaidOnLegacy) assert.equal(intent?.heldReason, "duplicate_payment");
 
     assert.equal(await post(true), 200);
     assert.deepEqual(await acts(), settled);
-    assert.equal(receipts.length, 1);
+    assert.equal(receipts.length, before.length + 1);
   });
 });

@@ -391,6 +391,7 @@ export async function applyOnlinePayment(
           },
         };
         let recordPayoutCredits: ((mode: "validate" | "record") => ReturnType<RecordImpoundPayoutCredits>) | undefined;
+        let duplicateObligation = false;
         if (payout) {
           const { obligationKey } = payout.facts.payment;
           const record = unit.onlinePayments.recordPayoutCredits?.bind(unit.onlinePayments);
@@ -403,12 +404,21 @@ export async function applyOnlinePayment(
           recordPayoutCredits = mode => record(payout.notice, binding, payout.facts, mode);
           const decision = await recordPayoutCredits("validate");
           if (decision.status === "REVIEW") throw new OnlinePayoutEvidenceRejected();
+          duplicateObligation = decision.receipt.kind === "DUPLICATE_HELD";
+          // An existing posted act needs explicit recovery, never reclassification during capture.
+          if (duplicateObligation && (plan.previous?.appliedCents ?? 0) > 0) {
+            throw new OnlinePayoutEvidenceRejected();
+          }
         }
-        const result = await applyUnderLocks(validatedUnit, input, fresh, plan, resolved.dates, process, yard.yardFinancialAccountId, registeredAt, forceHold, lockedMonths);
-        if (recordPayoutCredits && result.outcome === "applied" && result.kind !== "held" &&
-            (result.kind === "settled" || fresh.receipts.some(receipt => receipt.id === result.receiptId && receipt.appliedCents > 0))) {
+        const result = await applyUnderLocks(validatedUnit, input, fresh, plan, resolved.dates, process, yard.yardFinancialAccountId,
+          registeredAt, forceHold, lockedMonths, duplicateObligation);
+        if (recordPayoutCredits && result.outcome === "applied" &&
+            (duplicateObligation || result.kind === "settled" ||
+              (result.kind === "replay" && fresh.receipts.some(receipt => receipt.id === result.receiptId && receipt.appliedCents > 0)))) {
           const decision = await recordPayoutCredits("record");
-          if (decision.status === "REVIEW") throw new OnlinePayoutEvidenceRejected();
+          if (decision.status === "REVIEW" || (decision.receipt.kind === "DUPLICATE_HELD") !== duplicateObligation) {
+            throw new OnlinePayoutEvidenceRejected();
+          }
         }
         return result;
       });
@@ -437,6 +447,7 @@ async function applyUnderLocks(
   registeredAt: Date,
   forceHold: boolean,
   lockedMonths: Map<string, boolean>,
+  duplicateObligation: boolean,
 ): Promise<OnlinePaymentResult> {
   const { intent, ledger } = read;
   const { previous, grossCents, captures, original } = plan;
@@ -477,13 +488,17 @@ async function applyUnderLocks(
   const retryBarrier = !input.retainOnIngressRetry && previous?.pendingCode && previous.heldReason &&
     ["yard_account_unavailable", "period_closed", "settlement_blocked"].includes(previous.heldReason) &&
     !previous.isDuplicate && previous.appliedCents === 0 && otherBalances.appliedCents === 0 && !intent.cancelReason;
-  const previousFact = retryBarrier && previous ? { ...previous, heldReason: undefined } : previous;
+  const previousFact = previous ? {
+    ...previous,
+    ...(retryBarrier ? { heldReason: undefined } : {}),
+    isDuplicate: previous.isDuplicate || duplicateObligation,
+  } : undefined;
   const settlementLedger = ledger ?? { amountCents: Number.MAX_SAFE_INTEGER, serviceDueCents: 0 };
   const resolution = dates.get(deriveBusinessDate(realAt)) ?? unavailableDate;
   const decision = decideOnlineSettlement({
     ledger: settlementLedger, grossCents, dueCents, occurredAt: realAt, resolved: resolution,
     status: retryBarrier ? "pending" : intent.status, cancelReason: intent.cancelReason,
-    previousFact, otherBalances, hasOtherCharge: read.receipts.some(receipt => receipt.id !== receiptId),
+    previousFact, otherBalances, hasOtherCharge: duplicateObligation || read.receipts.some(receipt => receipt.id !== receiptId),
     yardAccountAvailable: hasAccount, settlementAllowed: !!method && !!(intent.createdBy || intent.publicPrincipalId) && !!state && !forceHold,
     retryPending: true,
   });

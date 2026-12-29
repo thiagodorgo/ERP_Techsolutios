@@ -397,12 +397,22 @@ test("T-2 DB · recorte, rollback antes do commit e recuperação da projeção 
   }
 });
 
-test("T-06 F1 DB · webhook assinado confirma uma baixa e um recibo PRIMARY retido, com replay inerte", async () => {
+for (const alreadyPaidOnLegacy of [false, true]) test("T-06 F1 DB · webhook assinado e replay inerte" + (alreadyPaidOnLegacy ? " · antiga PRIMARY" : " · Stripe PRIMARY"), async () => {
   const w = await fixture(10, true);
   const repo = new RlsPrismaImpoundPaymentRepository(db);
   const resolveReference = repo.resolveImpoundPaymentReference.bind(repo);
   const events = new PrismaWebhookEventRepository(db);
   const obligationKey = w.tenantId + ":origem:fixture";
+  if (alreadyPaidOnLegacy) {
+    await withTenantRls(db, w.tenantId, tx => tx.payoutObligationReceipt.create({
+      data: {
+        tenant_id: w.tenantId, yard_id: w.yard.id, process_id: w.process.id, obligation_key: obligationKey,
+        channel: "LEGACY", payment_ref: "legacy-fixture", kind: "PRIMARY", payout: "LEGACY_RECONCILIATION",
+        expected_cents: 1000n, accumulated_cents: 1000n, currency: "BRL",
+        confirmed_at: paidAt.toISOString(), evidence_ref: "legacy-statement-fixture", recipient_credits: [],
+      },
+    }));
+  }
   const impoundPayments = composePatioSettlement({
     runner: w.runner, resolveReference, findIntent: repo.findById.bind(repo), now: () => registeredAt,
     async readPayoutConfirmation(notice) {
@@ -419,8 +429,13 @@ test("T-06 F1 DB · webhook assinado confirma uma baixa e um recibo PRIMARY reti
   });
   const receipts = () => withTenantRls(db, w.tenantId, tx => tx.payoutObligationReceipt.findMany({
     where: { tenant_id: w.tenantId, process_id: w.process.id },
+    orderBy: { id: "asc" },
+  }));
+  const cases = () => withTenantRls(db, w.tenantId, tx => tx.duplicatePaymentRefundCase.findMany({
+    where: { tenant_id: w.tenantId },
   }));
   const before = await w.rows();
+  const beforeReceipts = await receipts();
   await withSignedF1Webhook({ events, resolveImpoundPaymentReference: resolveReference, impoundPayments }, {
     reference: w.input.reference, resourceId: w.input.providerIntentId, chargeId: w.input.chargeId,
     ledgerReference: w.ledgerReference, paidAt, receivedAt: registeredAt,
@@ -428,24 +443,29 @@ test("T-06 F1 DB · webhook assinado confirma uma baixa e um recibo PRIMARY reti
     assert.equal(await post(false), 401);
     assert.equal(await events.find("stripe", eventId), undefined);
     assert.deepEqual(await w.rows(), before);
-    assert.deepEqual(await receipts(), []);
+    assert.deepEqual(await receipts(), beforeReceipts);
 
     assert.equal(await post(true), 200);
     assert.equal((await events.find("stripe", eventId))?.signatureOk, true);
     assert.equal(await drain(), "settled");
     const applied = await w.rows();
-    assert.equal(applied.acts.length, 1);
+    assert.equal(applied.acts.length, alreadyPaidOnLegacy ? 0 : 1);
     assert.equal(applied.receipts.length, 1);
-    assert.equal(applied.intent?.status, "settled");
+    assert.equal(applied.intent?.status, alreadyPaidOnLegacy ? "funds_held" : "settled");
     const paid = await receipts();
-    assert.equal(paid.length, 1);
-    assert.equal(paid[0]?.kind, "PRIMARY");
-    assert.equal(paid[0]?.payout, "HELD");
-    assert.equal(paid[0]?.expected_cents, 1000n);
-    assert.equal(paid[0]?.accumulated_cents, 1100n);
+    assert.equal(paid.length, beforeReceipts.length + 1);
+    const stripeReceipt = paid.find(receipt => receipt.channel === "NEW");
+    const refundCases = await cases();
+    assert.deepEqual(refundCases.map(({ receipt_id, status }) => ({ receipt_id, status })),
+      alreadyPaidOnLegacy ? [{ receipt_id: stripeReceipt?.id, status: "OPEN" }] : []);
+    assert.equal(stripeReceipt?.kind, alreadyPaidOnLegacy ? "DUPLICATE_HELD" : "PRIMARY");
+    assert.equal(stripeReceipt?.payout, alreadyPaidOnLegacy ? "NO_NEW_PAYOUT" : "HELD");
+    assert.equal(stripeReceipt?.expected_cents, 1000n);
+    assert.equal(stripeReceipt?.accumulated_cents, 1100n);
 
     assert.equal(await post(true), 200);
     assert.deepEqual(await w.rows(), applied);
     assert.deepEqual(await receipts(), paid);
+    assert.deepEqual(await cases(), refundCases);
   });
 });
