@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { fixtureMenuResponse } from "./helpers/fixture-menu";
 import { elements, installMiniDom, propsOf, text, type MiniDomElement } from "./helpers/mini-dom";
 
 // B-LEG-M05-04b / M05-10 (F2) — "Repasse do sistema antigo", só leitura. O grupo abaixo tem valores que não fecham entre si
 // de propósito: se a tela somasse ou recalculasse, apareceria outro número.
+process.env.VITE_USE_MOCKS = "false";
+process.env.VITE_API_BASE_URL = "/api/v1";
 const dom = installMiniDom();
 const React = await import("react");
 const { createRoot } = await import("react-dom/client");
@@ -119,6 +122,8 @@ async function openDossie(permissions: readonly string[]) {
   const asked: string[] = [];
   const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
   globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const menu = fixtureMenuResponse(input);
+    if (menu) return menu;
     const url = String(input).replace(/^.*\/api\/v1/, "");
     asked.push(url);
     if (url.startsWith("/legacy-archive/payouts")) return json(RAW);
@@ -127,11 +132,12 @@ async function openDossie(permissions: readonly string[]) {
   }) as typeof fetch;
   const context = { tenantId: "org-teste", tenantName: "Organização Sintética", tenantStatus: "active", branchId: "fil-01", branchName: "Matriz", role: "Operador de Pátio", permissions, enabledModules: ["patios"], scope: "tenant" };
   dom.storage.clear();
-  setStoredSessionPermissions({ ...mockSession, user: { ...mockSession.user, roles: [] } }, permissions);
+  setStoredSessionPermissions({ ...mockSession, tenant: { id: context.tenantId, name: context.tenantName }, user: { ...mockSession.user, roles: [] } }, permissions);
   dom.win.localStorage.setItem("erp-techsolutions.active-context", JSON.stringify(context));
   const view = await mountNode(h(MemoryRouter, null, h(AuthProvider, null, h(TenantProvider, null, h(PermissionProvider, null, h(VehicleDossieModal, { processId: ID, onClose: () => undefined }))))));
-  await view.click(view.button(/^ ?Débitos/));
-  return { ...view, asked };
+  const tab = view.button(/^ ?Débitos/);
+  if (tab) await view.click(tab);
+  return { ...view, asked, hasTab: Boolean(tab) };
 }
 
 test("T-UI05/06: quem pode ler vê o repasse antigo do processo; quem não pode nem pergunta", async () => {
@@ -139,9 +145,19 @@ test("T-UI05/06: quem pode ler vê o repasse antigo do processo; quem não pode 
   assert.ok(allowed.asked.some((url) => url.startsWith(`/legacy-archive/payouts?processId=${ID}&`)), allowed.asked.join(" "));
   assert.match(allowed.shown(), /Repasse do sistema antigo/);
   assert.match(allowed.shown(), /Cobrança 901 \/ 902/);
+  // O repasse antigo tem permissão própria: sem a leitura da cobrança a aba fica, só com ele, sem a guia.
+  assert.equal(allowed.hasTab, true);
+  assert.doesNotMatch(allowed.shown(), /Guia de débitos/);
+  assert.equal(allowed.asked.filter((url) => url.includes("/charges/")).length, 0, allowed.asked.join(" "));
   await allowed.close();
+  const charging = await openDossie(["impound:read", "charging:read", "screen:impound_charges", ...service.LEGACY_PAYOUT_PERMISSIONS]);
+  assert.ok(charging.asked.some((url) => url.includes("/charges/statement")), charging.asked.join(" "));
+  assert.match(charging.shown(), /Guia de débitos|Nenhum encargo|carregar a guia/);
+  assert.match(charging.shown(), /Repasse do sistema antigo/);
+  await charging.close();
   const denied = await openDossie(["impound:read", "legacy_archive:read"]);
   assert.equal(denied.asked.filter((url) => url.startsWith("/legacy-archive/payouts")).length, 0);
   assert.doesNotMatch(denied.shown(), /Repasse do sistema antigo/);
+  assert.equal(denied.hasTab, false, "sem cobrança e sem repasse antigo a aba não existe");
   await denied.close();
 });

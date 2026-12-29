@@ -343,7 +343,7 @@ function DossieContent({
   onOpenReception,
 }: VehicleDossieViewProps) {
   const unified = Boolean(correction);
-  const tabs = dossieTabsFor(canReadChecklist, unified).filter((item) => item.id !== "charges" || !statementDenied);
+  const tabs = dossieTabsFor(canReadChecklist, unified).filter((item) => item.id !== "charges" || !statementDenied || Boolean(legacyPayoutSection));
   // Links antigos para as abas "Vistoria de Recepção"/"Checklist do Guincho" levam à aba unificada.
   const mappedTab: DossieTabId = unified && (activeTab === "inspection" || activeTab === "checklist") ? "vistorias" : activeTab;
   // Ω-VID PR-08 (junta, MÉDIA) — auto-cura: se a aba ativa não é mais válida (ex.: a permissão de checklist caiu com
@@ -532,16 +532,19 @@ function DossieContent({
 
         {effectiveTab === "charges" ? (
           <>
-          <GuiaDebitos
-            conferenceVehicle={{ label: process.vehiclePlate ?? "Veículo sem placa", enteredAt: process.enteredAt ?? null }}
-            statement={statement}
-            loading={statementLoading}
-            error={statementError}
-            denied={statementDenied}
-            canCreate={canCreateCharge}
-            onRetry={onReloadStatement}
-            onLaunch={onLaunchCharge}
-          />
+          {/* Sem acesso à cobrança a guia não aparece; o repasse antigo tem permissão própria e continua alcançável. */}
+          {!statementDenied ? (
+            <GuiaDebitos
+              conferenceVehicle={{ label: process.vehiclePlate ?? "Veículo sem placa", enteredAt: process.enteredAt ?? null }}
+              statement={statement}
+              loading={statementLoading}
+              error={statementError}
+              denied={statementDenied}
+              canCreate={canCreateCharge}
+              onRetry={onReloadStatement}
+              onLaunch={onLaunchCharge}
+            />
+          ) : null}
           {legacyPayoutSection}
           </>
         ) : null}
