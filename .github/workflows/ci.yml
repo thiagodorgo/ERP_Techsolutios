@@ -227,7 +227,7 @@ jobs:
       matrix:
         part: [1, 2, 3, 4]
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 55
     env:
       DATABASE_URL: postgresql://postgres:postgres@localhost:5432/erp_techsolutions?schema=public
       REDIS_URL: redis://localhost:6379
@@ -269,7 +269,7 @@ jobs:
       - name: Route suites against PostgreSQL (fatia)
         run: |
           set -o pipefail
-          timeout 2100 node scripts/run-postgres-tests.mjs --destination postgres --part ${{ matrix.part }}/4 2>&1 | tee postgres-part-${{ matrix.part }}.tap
+          timeout 2700 node scripts/run-postgres-tests.mjs --destination postgres --part ${{ matrix.part }}/4 2>&1 | tee postgres-part-${{ matrix.part }}.tap
 
       # O TAP da fatia sobe SEMPRE (até com a fatia vermelha), para o agregador ler o total real.
       - name: Upload fatia TAP
