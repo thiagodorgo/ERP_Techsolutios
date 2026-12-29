@@ -19,10 +19,10 @@ type AuctionPickupExportState =
   | { readonly status: "queued" | "failed" }
   | { readonly status: "ready"; readonly file: { readonly blob: Blob; readonly fileName: string } };
 
-const PICKUP_EXPORT_CONTENT_TYPES = new Set([
-  "text/csv",
-  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-  "application/pdf",
+const PICKUP_EXPORT_EXTENSIONS: ReadonlyMap<string, string> = new Map([
+  ["text/csv", "csv"],
+  ["application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "xlsx"],
+  ["application/pdf", "pdf"],
 ]);
 
 // A tela mantém o mesmo authScope ao agendar e consultar, e cancela o sinal ao trocar de organização.
@@ -64,8 +64,9 @@ export async function getAuctionPickupExport(
     const status = result?.data?.status;
     if (status === "queued" || status === "failed") return { status };
   }
-  if (fileName && mediaType && PICKUP_EXPORT_CONTENT_TYPES.has(mediaType)) {
-    return { status: "ready", file: { blob, fileName } };
+  const extension = PICKUP_EXPORT_EXTENSIONS.get(mediaType ?? "");
+  if (extension) {
+    return { status: "ready", file: { blob, fileName: fileName ?? `retirados-leilao.${extension}` } };
   }
   throw new Error("Resposta inesperada da exportação de retirados.");
 }

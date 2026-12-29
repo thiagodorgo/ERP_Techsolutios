@@ -75,3 +75,27 @@ test("T-C08 acervo: preserva retirada histórica sem processo vinculado", async 
   assert.equal(row.amountPendingReview, true);
   assert.deepEqual(row.amount, { kind: "restricted" });
 });
+
+test("T-C08 G1: arquivo válido sem Content-Disposition recebe um nome pela mídia", async (t) => {
+  const formats = [
+    ["text/csv; charset=utf-8", "csv"],
+    ["application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "xlsx"],
+    ["application/pdf", "pdf"],
+  ] as const;
+  for (const [mediaType, extension] of formats) {
+    const body = new Uint8Array([0x41, 0x42, 0x43]);
+    const fetch = t.mock.method(globalThis, "fetch", async () => new Response(body, {
+      headers: { "Content-Type": mediaType },
+    }));
+    try {
+      const result = await pickups.getAuctionPickupExport(context, "job-1");
+      assert.equal(result.status, "ready");
+      if (result.status === "ready") {
+        assert.equal(result.file.fileName, `retirados-leilao.${extension}`);
+        assert.deepEqual(new Uint8Array(await result.file.blob.arrayBuffer()), body);
+      }
+    } finally {
+      fetch.mock.restore();
+    }
+  }
+});
