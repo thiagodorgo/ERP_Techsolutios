@@ -56,6 +56,7 @@ import { assertAndClaimLegacyImportBranch } from "./legacy-import-branch-binding
 import { projectYardCreationPreview, type LegacyYardCreationInput } from "./importers/yard-creation.js";
 import type { LegacyImportRunInput } from "./legacy-import-run-input.js";
 import { assertLegacyImportYardChannels, prepareLegacyImportYardWork } from "./legacy-import-yard-input.js";
+import { assertLegacyM02ProjectionInput } from "./importers/m02.js";
 import { positiveLegacyId, selectLegacyImportYardTables, type LegacyUserYardScopeEvidence } from "./legacy-import-yard-selection.js";
 import { decideCutoverUser, reconcileLegacyUsers, type LegacyUserContext, type LegacyUserRow } from "./legacy-user-reconciliation.js";
 import { resolveLegacyPermissionMapping, type LegacyProfileMap } from "./legacy-permission-mapping.js";
@@ -273,6 +274,10 @@ export class LegacyImportBatchRunner {
     const presentationTables = safeInput.tables.filter(table => table.name === LEGACY_M05_PRESENTATION_SOURCE_TABLE);
     if (presentationTables.length > 1) throw new Error("legacy_m05_presentation_source_mismatch");
     if (!work && !safeInput.m04Projection) assertManifest(safeInput.columns, safeInput.tables, safeInput.manifest);
+    if (safeInput.m02Projection) {
+      assertLegacyM02ProjectionInput(safeInput.m02Projection);
+      if (!this.repository.projectM02Inspections) throw new Error("legacy_m02_projector_unavailable");
+    }
     if (safeInput.yardProjection && safeInput.tables.some((table) => table.name === "patios" && table.rows.length)
       && !this.repository.projectYards) {
       throw new Error("legacy_yard_projector_missing");

@@ -257,7 +257,7 @@ function signatureColumnsOf(spec: M02TableSpec): readonly string[] {
   return spec.columns.filter((column) => componentType(spec.name, column) === "signature");
 }
 
-function planRow(spec: M02TableSpec, row: LegacyM02SourceRow, snapshotDate: string): PlannedLegacyM02Row {
+function validateSourceRow(spec: M02TableSpec, row: LegacyM02SourceRow): string {
   // D2 — coluna fora do catálogo ou coluna do catálogo faltando: erro antes de qualquer escrita.
   const allowed = new Set(spec.columns);
   const received = Object.keys(row).sort();
@@ -269,6 +269,24 @@ function planRow(spec: M02TableSpec, row: LegacyM02SourceRow, snapshotDate: stri
   const rawKey = row[spec.keyColumn];
   const sourceKey = rawKey === null || rawKey === undefined ? "" : String(rawKey).trim();
   if (sourceKey === "") throw new Error(`legacy_m02_source_key_missing:${spec.name}`);
+  return sourceKey;
+}
+
+function requireTableSpec(name: string): M02TableSpec {
+  const spec = SPEC_BY_TABLE.get(name);
+  if (!spec) throw new Error(`legacy_m02_unknown_table:${name}`);
+  return spec;
+}
+
+export function assertLegacyM02ProjectionInput(input: LegacyM02ProjectionPlanInput): void {
+  for (const table of input.tables) {
+    const spec = requireTableSpec(table.name);
+    for (const row of table.rows) validateSourceRow(spec, row);
+  }
+}
+
+function planRow(spec: M02TableSpec, row: LegacyM02SourceRow, snapshotDate: string): PlannedLegacyM02Row {
+  const sourceKey = validateSourceRow(spec, row);
 
   // E3.2-D3 — payload com TODAS as colunas do catálogo, valor exatamente como veio; a única exceção
   // são as colunas de assinatura, que viram marcador de pendência (os bytes são da 15b).
@@ -405,8 +423,7 @@ function planRow(spec: M02TableSpec, row: LegacyM02SourceRow, snapshotDate: stri
 export function planLegacyM02Projection(input: LegacyM02ProjectionPlanInput): LegacyM02ProjectionPlan {
   const rows: PlannedLegacyM02Row[] = [];
   for (const table of input.tables) {
-    const spec = SPEC_BY_TABLE.get(table.name);
-    if (!spec) throw new Error(`legacy_m02_unknown_table:${table.name}`);
+    const spec = requireTableSpec(table.name);
     for (const row of table.rows) rows.push(planRow(spec, row, input.snapshotDate));
   }
   return { rows };

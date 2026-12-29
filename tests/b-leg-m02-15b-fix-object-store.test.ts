@@ -121,15 +121,21 @@ test("T-R6-U2 local: key of another tenant, path escape and bytes not matching t
 
 type Obj = { body: Buffer | null; versions: number; deleteMarkers: number };
 
-function fakeS3(config: { put?: Array<"ok" | "412" | "409" | "network-after-store" | "network"> ; listFails?: boolean; listTruncatedPages?: number } = {}) {
+function fakeS3(config: {
+  put?: Array<"ok" | "412" | "409" | "network-after-store" | "network">;
+  listFails?: boolean;
+  listPages?: unknown[];
+} = {}) {
   const objects = new Map<string, Obj>();
   const calls: Array<{ kind: string; key?: string; input?: Record<string, unknown> }> = [];
   const script = [...(config.put ?? [])];
+  const listPages = [...(config.listPages ?? [])];
   const client = {
     async send(command: unknown): Promise<unknown> {
       if (command instanceof ListObjectVersionsCommand) {
-        calls.push({ kind: "list", key: command.input.Prefix as string });
+        calls.push({ kind: "list", key: command.input.Prefix as string, input: { ...command.input } });
         if (config.listFails) throw Object.assign(new Error("denied"), { name: "AccessDenied", $metadata: { httpStatusCode: 403 } });
+        if (listPages.length > 0) return listPages.shift();
         const key = command.input.Prefix as string;
         const found = objects.get(key);
         return {
@@ -223,8 +229,46 @@ test("T-R6-U2 s3: a delete marker or an old version blocks the PUT (no second ve
 
 test("T-R6-U2 s3: listing failure fails closed (no PUT)", async () => {
   const fake = fakeS3({ listFails: true });
-  await assert.rejects(new S3LegacyPieceObjectStore({ bucket: "b", prefix: "", client: fake.client }).storeVerified(await inputFor(JPEG)));
-  assert.equal(puts(fake.calls), 0);
+  await assert.rejects(
+    new S3LegacyPieceObjectStore({ bucket: "b", prefix: "", client: fake.client }).storeVerified(await inputFor(JPEG)),
+    { name: "AccessDenied", message: "denied" },
+  );
+  assert.deepEqual(fake.calls.map((call) => call.kind), ["list"]);
+});
+
+for (const { label, page } of [
+  { label: "empty response", page: {} },
+  { label: "missing version and delete-marker fields", page: { IsTruncated: false } },
+  { label: "missing truncation flag", page: { Versions: [], DeleteMarkers: [] } },
+  { label: "truncated page without continuation markers", page: { Versions: [], DeleteMarkers: [], IsTruncated: true } },
+  { label: "version entry without a key", page: { Versions: [{}], DeleteMarkers: [], IsTruncated: false } },
+]) {
+  test(`T-R6-U2 s3: listing fails closed for ${label} (no PUT)`, async () => {
+    const fake = fakeS3({ listPages: [page] });
+    const store = new S3LegacyPieceObjectStore({ bucket: "b", prefix: "", client: fake.client });
+    const input = await inputFor(JPEG);
+    try {
+      await assert.rejects(store.storeVerified(input), /object_listing_inconclusive/);
+    } finally {
+      assert.deepEqual(fake.calls.map((call) => call.kind), ["list"]);
+    }
+  });
+}
+
+test("T-R6-U2 s3: follows valid continuation markers before deciding whether to PUT", async () => {
+  const siblingKey = `${KEY}.other`;
+  const fake = fakeS3({
+    listPages: [
+      { Versions: [{ Key: siblingKey }], IsTruncated: true, NextKeyMarker: siblingKey, NextVersionIdMarker: "v1" },
+      { DeleteMarkers: [{ Key: `${KEY}.other2` }], IsTruncated: false },
+    ],
+  });
+  const store = new S3LegacyPieceObjectStore({ bucket: "b", prefix: "", client: fake.client });
+  const stored = await store.storeVerified(await inputFor(JPEG));
+  assert.equal(stored.storageKey, KEY);
+  assert.deepEqual(fake.calls.map((call) => call.kind), ["list", "list", "put"]);
+  assert.equal(fake.calls[1]?.input?.KeyMarker, siblingKey);
+  assert.equal(fake.calls[1]?.input?.VersionIdMarker, "v1");
 });
 
 test("T-R6-U2 s3: 412 verifies the existing object; 409 repeats the same conditional PUT up to the limit, then verifies", async () => {
