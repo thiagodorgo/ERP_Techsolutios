@@ -87,7 +87,7 @@ const label = (el: MiniDomElement) => `${text(el)} ${el.getAttribute("aria-label
 async function onScreen(page: React.ReactElement, permissions: readonly string[], reply: Reply, run: (screen: ReturnType<typeof screenOf>) => Promise<void>) {
   dom.storage.clear();
   dom.intervals.length = 0;
-  setStoredAuthSession({ ...mockSession, user: { ...mockSession.user, permissions: [...permissions] } });
+  setStoredAuthSession({ ...mockSession, tenant: { ...mockSession.tenant, id: "org-1" }, user: { ...mockSession.user, permissions: [...permissions] } });
   dom.storage.set(
     "erp-techsolutions.active-context",
     JSON.stringify({ tenantId: "org-1", tenantName: "Organização de Teste", tenantStatus: "active", branchId: "fil-1", branchName: "Matriz", role: "Administrador", permissions, enabledModules: [], scope: "tenant" }),

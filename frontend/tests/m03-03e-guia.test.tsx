@@ -337,7 +337,7 @@ function GuiaHarness() {
 }
 
 async function mountGuia(permissions: readonly string[]) {
-  setStoredAuthSession({ ...mockSession, user: { ...mockSession.user, roles: ["Administrador"], permissions: [...permissions] } });
+  setStoredAuthSession({ ...mockSession, tenant: { ...mockSession.tenant, id: "org-alfa" }, user: { ...mockSession.user, roles: ["Administrador"], permissions: [...permissions] } });
   dom.storage.set("erp-techsolutions.active-context", JSON.stringify({ ...TENANT_CONTEXT, permissions: [...permissions] }));
   installFetch();
   dom.intervals.length = 0;

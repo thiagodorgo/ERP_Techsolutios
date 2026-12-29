@@ -255,7 +255,7 @@ function CommentsHarness() {
 }
 
 async function mountComments(permissions: readonly string[]) {
-  setStoredAuthSession({ ...mockSession, user: { ...mockSession.user, roles: ["Administrador"], permissions: [...permissions] } });
+  setStoredAuthSession({ ...mockSession, tenant: { ...mockSession.tenant, id: "org-alfa" }, user: { ...mockSession.user, roles: ["Administrador"], permissions: [...permissions] } });
   dom.storage.set("erp-techsolutions.active-context", JSON.stringify({ ...TENANT_CONTEXT, permissions: [...permissions] }));
   installFetch(commentsRoute);
   return mount(h(AuthProvider, null, h(TenantProvider, null, h(PermissionProvider, null, h(CommentsHarness)))));
@@ -425,7 +425,7 @@ function EntryHarness({ required }: { readonly required: boolean }) {
 }
 
 async function mountEntry(permissions: readonly string[], receiptBody: unknown, required: boolean) {
-  setStoredAuthSession({ ...mockSession, user: { ...mockSession.user, roles: ["Administrador"], permissions: [...permissions] } });
+  setStoredAuthSession({ ...mockSession, tenant: { ...mockSession.tenant, id: "org-alfa" }, user: { ...mockSession.user, roles: ["Administrador"], permissions: [...permissions] } });
   dom.storage.set("erp-techsolutions.active-context", JSON.stringify({ ...TENANT_CONTEXT, permissions: [...permissions] }));
   installFetch((call) => {
     if (call.method !== "GET") return json(599, {});

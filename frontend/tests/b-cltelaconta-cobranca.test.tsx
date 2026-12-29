@@ -1,3 +1,4 @@
+import { getMockNavigationMenu } from "../src/modules/navigation/navigation.mock";
 import assert from "node:assert/strict";
 import test, { after } from "node:test";
 
@@ -72,7 +73,7 @@ let allowedScreens: string[] = [];
 function seed(permissions: readonly string[]) {
   allowedScreens = permissions.filter((key) => key.startsWith("screen:"));
   dom.storage.clear();
-  setStoredAuthSession({ ...mockSession, user: { ...mockSession.user, roles: ["operator" as never], permissions: [...permissions] as never } });
+  setStoredAuthSession({ ...mockSession, tenant: { ...mockSession.tenant, id: "org-pix" }, user: { ...mockSession.user, roles: ["operator" as never], permissions: [...permissions] as never } });
   dom.storage.set("erp-techsolutions.active-context", JSON.stringify({
     tenantId: "org-pix", tenantName: "Organização de Teste", tenantStatus: "active", branchId: "patio-1",
     branchName: "Pátio de Teste", role: "operator", permissions, enabledModules: ["dashboard", "patios"], scope: "tenant",
@@ -98,7 +99,7 @@ let createReply: () => Response = () => json(202, { intent: payment() });
 globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   const path = new URL(String(input).replace(/^.*\/api\/v1/, ""), "http://x").pathname;
   const method = init?.method ?? "GET";
-  if (method === "GET" && path === "/navigation/menu") return json(200, { data: [], metadata: { allowedScreenPermissions: allowedScreens } });
+  if (method === "GET" && path === "/navigation/menu") return json(200, { data: getMockNavigationMenu().data, metadata: { allowedScreenPermissions: allowedScreens } });
   calls.push({ method, path, body: init?.body ? JSON.parse(String(init.body)) : undefined });
   if (method === "GET" && path.endsWith("/online-payment")) return json(200, { data: { intent: live } });
   if (method === "GET" && path.endsWith("/online-payments")) return json(200, { data: history });

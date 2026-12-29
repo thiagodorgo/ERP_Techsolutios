@@ -72,7 +72,7 @@ async function mount(node: React.ReactElement) {
 
 function seed(permissions: readonly string[]) {
   dom.storage.clear();
-  setStoredAuthSession({ ...mockSession, user: { ...mockSession.user, roles: ["operator" as never], permissions: [...permissions] as never } });
+  setStoredAuthSession({ ...mockSession, tenant: { ...mockSession.tenant, id: "org-pix" }, user: { ...mockSession.user, roles: ["operator" as never], permissions: [...permissions] as never } });
   dom.storage.set("erp-techsolutions.active-context", JSON.stringify({
     tenantId: "org-pix", tenantName: "Organização de Teste", tenantStatus: "active", branchId: "patio-1",
     branchName: "Pátio de Teste", role: "operator", permissions, enabledModules: ["dashboard", "patios"], scope: "tenant",

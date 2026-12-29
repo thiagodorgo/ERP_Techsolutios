@@ -61,7 +61,7 @@ async function mount(scenario: Scenario = {}) {
   const requests: string[] = [];
   const vehicleRequests: string[] = [];
   dom.storage.clear();
-  setStoredAuthSession({ ...session, user: { ...session.user, permissions, backendRoles: scenario.legacy ? ["legacy_operador"] : ["operator"] } });
+  setStoredAuthSession({ ...session, tenant: { ...session.tenant, id: ORG }, user: { ...session.user, permissions, backendRoles: scenario.legacy ? ["legacy_operador"] : ["operator"] } });
   dom.storage.set("erp-techsolutions.active-context", JSON.stringify({ tenantId: ORG, tenantName: "Organização de Teste", tenantStatus: "active", branchId: "fil-1", branchName: "Matriz", role: "Gestor Operacional", permissions, enabledModules: ["users"], scope: "tenant" }));
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input).replace(/^.*\/api\/v1/, "");

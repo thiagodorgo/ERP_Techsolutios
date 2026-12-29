@@ -30,7 +30,7 @@ const sheet = {
 
 async function mount(options: { role?: string; approveStatus?: number; approveReason?: string } = {}) {
   dom.storage.clear();
-  setStoredAuthSession({ ...mockSession, user: { ...mockSession.user, permissions: perms, backendRoles: [options.role ?? "tenant_admin"] } });
+  setStoredAuthSession({ ...mockSession, tenant: { ...mockSession.tenant, id: "org-teste" }, user: { ...mockSession.user, permissions: perms, backendRoles: [options.role ?? "tenant_admin"] } });
   dom.storage.set("erp-techsolutions.active-context", JSON.stringify({
     tenantId: "org-teste", tenantName: "Organização", tenantStatus: "active", branchId: "fil-1", branchName: "Matriz",
     role: "Administrador", permissions: perms, enabledModules: ["patios"], scope: "tenant",

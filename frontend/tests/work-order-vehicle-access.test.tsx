@@ -54,7 +54,7 @@ async function onForm(reply: Reply, permissions: readonly string[], run: (screen
   paths.length = 0;
   dom.storage.clear();
   // Sem o papel de plataforma da sessão de exemplo, que teria tudo.
-  setStoredAuthSession({ ...mockSession, user: { ...mockSession.user, roles: ["operator"], permissions: [...permissions] } });
+  setStoredAuthSession({ ...mockSession, tenant: { ...mockSession.tenant, id: "org-1" }, user: { ...mockSession.user, roles: ["operator"], permissions: [...permissions] } });
   dom.storage.set(
     "erp-techsolutions.active-context",
     JSON.stringify({ tenantId: "org-1", tenantName: "Organização de Teste", tenantStatus: "active", branchId: "fil-1", branchName: "Matriz", role: "Operação", permissions, enabledModules: [], scope: "tenant" }),

@@ -525,7 +525,7 @@ function installFetch(override?: Override) {
 
 function seed(permissions: readonly string[], role = "Financeiro") {
   dom.storage.clear();
-  setStoredAuthSession({ ...mockSession, user: { ...mockSession.user, roles: [role as never], permissions: [...permissions] } });
+  setStoredAuthSession({ ...mockSession, tenant: { ...mockSession.tenant, id: TENANT_ID }, user: { ...mockSession.user, roles: [role as never], permissions: [...permissions] } });
   dom.storage.set(
     "erp-techsolutions.active-context",
     JSON.stringify({

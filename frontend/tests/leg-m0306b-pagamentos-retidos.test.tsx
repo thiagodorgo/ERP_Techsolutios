@@ -85,7 +85,7 @@ async function open(options: { readonly permissions?: readonly string[]; readonl
   if (!options.keep) tab.clear();
   const permissions = options.permissions ?? ["impound:read", ...READ, ...APPLY];
   const role = options.role ?? "operator";
-  setStoredAuthSession({ ...mockSession, user: { ...mockSession.user, id: "user-1", roles: [role as never], permissions: [...permissions] as never } });
+  setStoredAuthSession({ ...mockSession, tenant: { ...mockSession.tenant, id: "org-1" }, user: { ...mockSession.user, id: "user-1", roles: [role as never], permissions: [...permissions] as never } });
   dom.storage.set("erp-techsolutions.active-context", JSON.stringify({ tenantId: "org-1", tenantName: "Org", tenantStatus: "active", role, permissions, enabledModules: [], scope: "tenant" }));
   const host = dom.doc.body.appendChild(dom.doc.createElement("div"));
   const root = createRoot(host as never);

@@ -1,3 +1,4 @@
+import { getMockNavigationMenu } from "../../src/modules/navigation/navigation.mock";
 import assert from "node:assert/strict";
 import { after } from "node:test";
 
@@ -85,7 +86,7 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   const url = new URL(String(input).replace(/^.*\/api\/v1/, ""), "http://x");
   const body = typeof init?.body === "string" ? JSON.parse(init.body) : init?.body;
   const call: Call = { method: init?.method ?? "GET", path: url.pathname, query: url.searchParams, body };
-  if (call.method === "GET" && call.path === "/navigation/menu") return Response.json({ data: [], metadata: { allowedScreenPermissions: allowedScreens } });
+  if (call.method === "GET" && call.path === "/navigation/menu") return Response.json({ data: getMockNavigationMenu().data, metadata: { allowedScreenPermissions: allowedScreens } });
   calls.push(call);
   const route = `${call.method} ${call.path}`;
   const reply = await (server[route] ?? common[route] ?? (() => ok(null)))(call);
@@ -103,7 +104,7 @@ export async function mountPage({ permissions = MANAGER, routes = {}, url = "/pa
   calls = [];
   server = routes;
   allowedScreens = permissions.filter((key) => key.startsWith("screen:"));
-  setStoredAuthSession({ ...mockSession, user: { ...mockSession.user, id: "user-1", name: "Ana", roles: ["manager" as never], permissions: [...permissions] as never } });
+  setStoredAuthSession({ ...mockSession, tenant: { ...mockSession.tenant, id: "org-1" }, user: { ...mockSession.user, id: "user-1", name: "Ana", roles: ["manager" as never], permissions: [...permissions] as never } });
   dom.storage.set("erp-techsolutions.active-context", JSON.stringify({
     tenantId: "org-1", tenantName: "Organização de Teste", tenantStatus: "active", branchId: "fil-1", branchName: "Matriz", role: "manager", permissions, enabledModules: ["patios"], scope: "tenant",
   }));

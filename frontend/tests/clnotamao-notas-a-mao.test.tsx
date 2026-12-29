@@ -104,7 +104,7 @@ const posts = (suffix = "") => calls.filter((call) => call.method === "POST" && 
 
 async function mount(permissions: readonly string[] = WRITE, props: Record<string, unknown> = {}, screen?: React.ReactElement) {
   dom.storage.clear();
-  setStoredAuthSession({ ...mockSession, user: { ...mockSession.user, roles: ["Financeiro" as never], permissions: [...permissions] } });
+  setStoredAuthSession({ ...mockSession, tenant: { ...mockSession.tenant, id: "org-teste" }, user: { ...mockSession.user, roles: ["Financeiro" as never], permissions: [...permissions] } });
   dom.storage.set("erp-techsolutions.active-context", JSON.stringify({ tenantId: "org-teste", tenantName: "Organização de Teste", tenantStatus: "active", branchId: "fil-1", branchName: "Matriz", role: "Financeiro", permissions, enabledModules: ["dashboard", "finance", "patios"], scope: "tenant" }));
   const container = dom.doc.body.appendChild(dom.doc.createElement("div"));
   const root = createRoot(container as unknown as Element);

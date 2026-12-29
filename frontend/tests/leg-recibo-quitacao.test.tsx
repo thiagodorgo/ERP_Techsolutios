@@ -92,7 +92,7 @@ function serve(options: Partial<Server> = {}): Server {
 const RECEIPT_KEYS = ["impound:read", "screen:financial_receipt_detail"];
 const container = () => dom.doc.body.appendChild(dom.doc.createElement("div"));
 async function mount(node: React.ReactElement, permissions: readonly string[] = RECEIPT_KEYS) {
-  setStoredAuthSession({ ...mockSession, user: { ...mockSession.user, id: "user-1", roles: ["operator" as never], permissions: [...permissions] as never } });
+  setStoredAuthSession({ ...mockSession, tenant: { ...mockSession.tenant, id: "org-1" }, user: { ...mockSession.user, id: "user-1", roles: ["operator" as never], permissions: [...permissions] as never } });
   dom.storage.set("erp-techsolutions.active-context", JSON.stringify({ tenantId: "org-1", tenantName: "Org", tenantStatus: "active", role: "operator", permissions, enabledModules: [], scope: "tenant" }));
   const host = container();
   const root = createRoot(host as never);

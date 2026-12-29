@@ -363,7 +363,7 @@ for (const scenario of [
     try {
       await click(m, scenario.label);
       assert.equal(elements(m.container, (el) => el.getAttribute("role") === "dialog").length, 1);
-      await act(async () => setStoredAuthSession({ ...mockSession, user: { ...mockSession.user, roles: ["manager"], permissions: ["impound:read", "platform:tenants:read"] } } as never));
+      await act(async () => setStoredAuthSession({ ...mockSession, tenant: { ...mockSession.tenant, id: ORG }, user: { ...mockSession.user, roles: ["manager"], permissions: ["impound:read", "platform:tenants:read"] } } as never));
       await settle();
       assert.equal(elements(m.container, (el) => el.getAttribute("role") === "dialog").length, 0);
       assert.equal(buttons(m, scenario.label).length, 0);

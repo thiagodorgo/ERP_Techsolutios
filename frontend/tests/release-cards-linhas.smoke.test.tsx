@@ -1,3 +1,4 @@
+import { getMockNavigationMenu } from "../src/modules/navigation/navigation.mock";
 // B-LEG-M01-06b (EM-M0106-UMA-APARENCIA-2112) — T-31 e T-32: cartões que levam ao que resolver e linhas que abrem o
 // detalhe, lendo a mesma conta. Painel REAL com os provedores; só o fetch é dublê.
 import assert from "node:assert/strict";
@@ -78,7 +79,7 @@ function serve(release: Record<string, unknown> = {}, vehicles: Vehicle[] = []):
     const method = init?.method ?? "GET";
     const url = new URL(String(input).replace(/^.*\/api\/v1/, ""), "http://x");
     const path = url.pathname;
-    if (method === "GET" && path === "/navigation/menu") return json(200, { data: [], metadata: { allowedScreenPermissions: allowedScreens } });
+    if (method === "GET" && path === "/navigation/menu") return json(200, { data: getMockNavigationMenu().data, metadata: { allowedScreenPermissions: allowedScreens } });
     const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : {};
     server.calls.push(`${method} ${path}${url.search}`);
     if (method !== "GET") server.bodies.push({ path, body });
@@ -140,7 +141,7 @@ const PAID = statementWith("2026-12-22T11:00:00.000Z");
 const OPERATOR = ["impound:read", "impound:transition", "release:process", "release:approve", "parties:read_personal"];
 
 async function mount(permissions: readonly string[], options: { process?: Record<string, unknown>; statement?: unknown } = {}) {
-  setStoredAuthSession({ ...mockSession, user: { ...mockSession.user, id: "user-1", roles: ["operator" as never], permissions: [...permissions] as never } });
+  setStoredAuthSession({ ...mockSession, tenant: { ...mockSession.tenant, id: "org-1" }, user: { ...mockSession.user, id: "user-1", roles: ["operator" as never], permissions: [...permissions] as never } });
   dom.storage.set(
     "erp-techsolutions.active-context",
     JSON.stringify({ tenantId: "org-1", tenantName: "Organização de Teste", tenantStatus: "active", role: "operator", permissions, enabledModules: [], scope: "tenant" }),

@@ -131,7 +131,7 @@ async function mountPanel(options: { permissions?: readonly string[]; userId?: s
   if (!options.keepTab) tabStorage.clear();
   calls = [];
   doneCount = 0;
-  setStoredAuthSession({ ...mockSession, user: { ...mockSession.user, id: options.userId ?? "user-1", roles: ["manager" as never], permissions: [...permissions] as never } });
+  setStoredAuthSession({ ...mockSession, tenant: { ...mockSession.tenant, id: "org-1" }, user: { ...mockSession.user, id: options.userId ?? "user-1", roles: ["manager" as never], permissions: [...permissions] as never } });
   dom.storage.set("erp-techsolutions.active-context", JSON.stringify({
     tenantId: "org-1", tenantName: "Organização de Teste", tenantStatus: "active", branchId: "fil-1", branchName: "Matriz", role: "manager", permissions, enabledModules: ["patios"], scope: "tenant",
   }));
