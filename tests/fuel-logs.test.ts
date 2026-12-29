@@ -62,6 +62,72 @@ test("T-F3-BAIXA: conta válida, rollback e reenvio sem segunda baixa", async ()
   assert.deepEqual([title?.status, title?.paidAmount], ["paid", 80.50]);
 });
 
+test("T-F3-PAGO-NA-HORA-TARDIO: pago na hora lançado com o mês fechado entra no mês aberto, com e sem conta, com OS, sem duplicar", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-12-13T12:00:00Z") });
+  const { getMemoryFinancialAccountRepositoryForTests } = await import("../src/modules/financial-accounts/financial-account.service.js");
+  const { getMemoryFinancialTitleRepositoryForTests, getMemoryFinancialPeriodCloseRepositoryForTests } = await import("../src/modules/financial-titles/financial-title.service.js");
+  const { getMemoryFinancialEntryRepositoryForTests } = await import("../src/modules/financial-entries/financial-entry.service.js");
+  const accounts = getMemoryFinancialAccountRepositoryForTests();
+  const titles = getMemoryFinancialTitleRepositoryForTests();
+  const entries = getMemoryFinancialEntryRepositoryForTests();
+  const periods = getMemoryFinancialPeriodCloseRepositoryForTests();
+  const tenantId = randomUUID();
+  periods.setPeriodStatus(tenantId, "2026-11", "closed");
+  const account = await accounts.create({
+    tenantId, name: "Conta da baixa tardia", kind: "bank", currency: "BRL", openingBalance: 500, status: "active",
+  });
+  const repository = new InMemoryFuelLogRepository();
+  const myIsActiveOperator = async (requester: FuelLogActorContext, id: string) => requester.tenantId === tenantId && id === USER;
+  const service: FuelLogService = new FuelLogService(repository, {
+    resolveVehicle: async () => true, isActiveOperator: myIsActiveOperator,
+    unit: { run: (requester, work) => service.runMemoryUnit(requester, work, true) },
+  });
+  const common = {
+    vehicle_id: VEHICLE_V, operator_id: USER, liters: 12, total_value: 80.50, odometer: 1002,
+    payment_mode: "paid_now", fueled_at: "2026-11-10T12:00:00Z", work_order_id: randomUUID(),
+  };
+
+  // SEM conta (sem alçada): a gaveta fica aberta, o gasto entra no mês corrente e a data real fica no vencimento.
+  const noPerm: FuelLogActorContext = { tenantId, userId: USER, roles: [], permissions: [] };
+  const openKey = randomUUID();
+  const openFirst = await service.createOrReplay(noPerm, { ...common, client_action_id: openKey });
+  assert.equal(openFirst.replayed, false);
+  const openTitle = await titles.findActiveBySource(tenantId, "fuel_log", openFirst.entry.fuelLog.id, "payable");
+  assert.equal(openTitle?.status, "open");
+  assert.equal(openTitle?.competencia, "2026-12");
+  assert.equal(openTitle?.dueDate.toISOString().slice(0, 10), "2026-11-10");
+  assert.deepEqual(openFirst.entry.accountingPosting, { incurredPeriod: "2026-11", postedPeriod: "2026-12" });
+  const openReplay = await service.createOrReplay(noPerm, { ...common, client_action_id: openKey });
+  assert.equal(openReplay.replayed, true);
+  assert.equal(openReplay.entry.fuelLog.id, openFirst.entry.fuelLog.id);
+  assert.deepEqual(openReplay.entry.accountingPosting, { incurredPeriod: "2026-11", postedPeriod: "2026-12" });
+  const openTitles = await titles.list({ tenantId, sourceTypes: ["fuel_log"], sourceId: openFirst.entry.fuelLog.id, direction: "payable", includeDeleted: true, limit: 10, offset: 0 });
+  assert.equal(openTitles.total, 1);
+
+  // COM conta (com alçada): baixa no ato, título pago e lançamento da baixa no mês corrente (nunca no mês fechado).
+  const payer: FuelLogActorContext = { tenantId, userId: USER, roles: [], permissions: ["financial_entries:create"] };
+  const paidKey = randomUUID();
+  const paidFirst = await service.createOrReplay(payer, {
+    ...common, client_action_id: paidKey, payment_method: "pix", financial_account_id: account.id,
+  });
+  assert.equal(paidFirst.replayed, false);
+  const paidTitle = await titles.findActiveBySource(tenantId, "fuel_log", paidFirst.entry.fuelLog.id, "payable");
+  assert.equal(paidTitle?.status, "paid");
+  assert.equal(paidTitle?.competencia, "2026-12");
+  assert.deepEqual(paidFirst.entry.accountingPosting, { incurredPeriod: "2026-11", postedPeriod: "2026-12" });
+  const paidEntries = (await entries.list({ tenantId, limit: 100, offset: 0 })).items.filter((entry) => entry.titleId === paidTitle?.id);
+  assert.equal(paidEntries.length, 1);
+  assert.equal(paidEntries[0]?.competencia, "2026-12");
+  assert.equal(paidEntries[0]?.occurredAt.toISOString(), "2026-12-13T12:00:00.000Z");
+  const paidReplay = await service.createOrReplay(payer, {
+    ...common, client_action_id: paidKey, payment_method: "pix", financial_account_id: account.id,
+  });
+  assert.equal(paidReplay.replayed, true);
+  assert.equal(paidReplay.entry.fuelLog.id, paidFirst.entry.fuelLog.id);
+  assert.deepEqual(paidReplay.entry.accountingPosting, { incurredPeriod: "2026-11", postedPeriod: "2026-12" });
+  assert.equal((await entries.list({ tenantId, limit: 100, offset: 0 })).items.filter((entry) => entry.titleId === paidTitle?.id).length, 1);
+});
+
 test("[F1] forma reservada expense_report não pode ser enviada pelo corpo", async () => {
   const service = new FuelLogService(new InMemoryFuelLogRepository(), { resolveVehicle: async () => true, isActiveOperator });
   await assert.rejects(
