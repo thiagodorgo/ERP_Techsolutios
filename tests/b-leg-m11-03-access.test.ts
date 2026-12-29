@@ -196,6 +196,39 @@ test("T-03A-10P: grant permanente de tow intake vale até a revogação (ramo A,
   );
 });
 
+test("M06-02 P8: concessão de correção de retirada sem data final pode ser revogada", () => {
+  const core = new CoreSaasRegistry();
+  const tenant = core.createTenant({ name: "Organização" });
+  const admin = core.createUser({
+    tenantId: tenant.id, name: "Admin", email: "admin-retirada@example.test", roles: ["tenant_admin"],
+  });
+  const subject = core.createUser({
+    tenantId: tenant.id, name: "Gestor", email: "gestor-retirada@example.test", roles: ["legacy_unit_manager"],
+  });
+  const actor = {
+    tenantId: tenant.id,
+    userId: admin.id,
+    roles: ["tenant_admin"],
+    permissions: ROLE_PERMISSIONS.tenant_admin,
+    explicitPermissions: false,
+  } as const;
+
+  const saved = core.upsertUserPermissionGrant({
+    tenantId: tenant.id,
+    userId: subject.id,
+    permission: "auction:pickup_authorization_revoke",
+    effect: "allow",
+    startsAt: NOW,
+    expiresAt: null,
+    reason: "Corrigir autorização de retirada",
+  }, actor);
+
+  assert.equal(saved.expiresAt, null);
+  assert.equal(saved.revokedAt, null);
+  core.revokeUserPermissionGrant(saved.id, tenant.id, actor, subject.id);
+  assert.ok(core.listUserPermissionGrants(subject.id, tenant.id).find((grant) => grant.id === saved.id)?.revokedAt);
+});
+
 test("T-03A-10R: revogar grant permanente remove intake e preserva o item de concessão (revogação lógica)", () => {
   const core = new CoreSaasRegistry();
   const tenant = core.createTenant({ name: "Organização" });
@@ -265,7 +298,7 @@ test("outra allow sem expiração continua 400 no adaptador Prisma (regressão r
   );
 });
 
-test("alterar concessão encerra todas as sessões do usuário na mesma organização", async () => {
+async function assertGrantRevokesSessions(permission: string, expiresAt: Date | null) {
   const tenantId = "00000000-0000-4000-8000-000000000001";
   const actorUserId = "00000000-0000-4000-8000-000000000002";
   const subjectUserId = "00000000-0000-4000-8000-000000000003";
@@ -277,14 +310,14 @@ test("alterar concessão encerra todas as sessões do usuário na mesma organiza
     permission_id: "00000000-0000-4000-8000-000000000005",
     effect: "allow",
     starts_at: NOW,
-    expires_at: new Date("2026-12-02T12:00:00.000Z"),
+    expires_at: expiresAt,
     revoked_at: null,
     reason: "acesso temporário",
     created_by: actorUserId,
     updated_by: actorUserId,
     created_at: NOW,
     updated_at: NOW,
-    permission: { key: "reports:billing" },
+    permission: { key: permission },
   };
   const tx = {
     $queryRaw: async (sql: TemplateStringsArray) => sql[0]?.includes("economic_group_members") ? [] : [{ id: subjectUserId }],
@@ -295,7 +328,11 @@ test("alterar concessão encerra todas as sessões do usuário na mesma organiza
     userRoleAssignment: { count: async ({ where }: { where: { user_id: string } }) => where.user_id === actorUserId ? 1 : 0 },
     userPermissionGrant: {
       findUnique: async () => null,
-      upsert: async () => row,
+      upsert: async ({ create, update }: { create: { expires_at: Date | null }; update: { expires_at: Date | null } }) => {
+        assert.equal(create.expires_at, expiresAt);
+        assert.equal(update.expires_at, expiresAt);
+        return row;
+      },
     },
     authSession: {
       updateMany: async ({ where }: { where: unknown }) => {
@@ -313,10 +350,10 @@ test("alterar concessão encerra todas as sessões do usuário na mesma organiza
     prisma as unknown as ConstructorParameters<typeof PrismaCoreSaasService>[1],
   );
 
-  await service.upsertUserPermissionGrant({
+  const saved = await service.upsertUserPermissionGrant({
     tenantId,
     userId: subjectUserId,
-    permission: "reports:billing",
+    permission,
     effect: "allow",
     startsAt: NOW,
     expiresAt: row.expires_at,
@@ -330,11 +367,20 @@ test("alterar concessão encerra todas as sessões do usuário na mesma organiza
     explicitPermissions: false,
   });
 
+  assert.equal(saved.expiresAt, expiresAt);
   assert.deepEqual(revokedWhere, {
     tenant_id: tenantId,
     user_id: subjectUserId,
     revoked_at: null,
   });
+}
+
+test("alterar concessão encerra todas as sessões do usuário na mesma organização", async () => {
+  await assertGrantRevokesSessions("reports:billing", new Date("2026-12-02T12:00:00.000Z"));
+});
+
+test("M06-02 P8: Prisma grava validade nula e invalida as sessões", async () => {
+  await assertGrantRevokesSessions("auction:pickup_authorization_revoke", null);
 });
 
 function grant(

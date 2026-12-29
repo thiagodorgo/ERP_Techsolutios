@@ -258,6 +258,7 @@ export const PERMISSION_CATALOG = [
   // Chave INDIVIDUAL: nasce no catálogo e na tabela de permissões com ZERO grants (nenhum papel, perfil ou
   // composição a herda, nem os três admins); só concessão individual vigente e explícita, deny prevalece.
   "auction:pickup_authorization_revoke",
+  "auction:pickup_report_export",
   // Ω-VID PR-04 (D-Ω-VID-01) — merge manual de ThirdPartyVehicleIdentity: fundir 2 identidades de veículo de
   // terceiro (irreversível na prática — move ImpoundProcess.identity_id + marca a origem MERGED). EIXO PRÓPRIO,
   // NÃO coberto por impound:update (mesmo padrão de release:approve/auction:appraise: ato de peso maior que
@@ -1066,10 +1067,11 @@ export type AdminExplicitGrant = {
   decisionRef: string;
 };
 
-const ADMIN_GRANT_REF_REGEX = /^(?:B-PROVEDORES-POR-PATIO-P3|decisoes-dono\.md:(491|1186|1206|1212|1216|1217|1393|1608|1648-1658|1742|1951|1963|1970|2000|2027|2169|2193|2201-2202|2277-2281|2631|2834|2916|2996|3429))$/;
+const ADMIN_GRANT_REF_REGEX = /^(?:B-PROVEDORES-POR-PATIO-P3|decisoes-dono\.md:(491|1186|1206|1212|1216|1217|1393|1608|1648-1658|1742|1951|1963|1970|2000|2027|2169|2193|2201-2202|2277-2281|2631|2834|2916|2996|3424|3429))$/;
 
 export const ADMIN_EXPLICIT_GRANTS: readonly AdminExplicitGrant[] = [
   { permission: "platform:payout-share:manage", roles: ["super_admin", "platform_admin"], decisionRef: "decisoes-dono.md:491" },
+  { permission: "auction:pickup_report_export", roles: ALL_ADMIN_ROLES, decisionRef: "decisoes-dono.md:3424" },
   { permission: "impound:notice_edict", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:2996" },
   { permission: "provider_connections:read", roles: ALL_ADMIN_ROLES, decisionRef: "B-PROVEDORES-POR-PATIO-P3" },
   { permission: "provider_connections:manage", roles: ALL_ADMIN_ROLES, decisionRef: "B-PROVEDORES-POR-PATIO-P3" },

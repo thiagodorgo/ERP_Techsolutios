@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "id": "b-leg-m06-06-pickup-export-rbac",
+  "reason": "Registra a permissão própria de exportar retiradas do leilão e a concessão padrão exclusiva dos três administradores.",
+  "decisionRef": "D-DONO-2712-LISTA-RETIRADOS-PERMISSAO",
+  "operations": [
+    { "kind": "grant", "role": "super_admin", "permission": "auction:pickup_report_export", "after": "auction:reclaim" },
+    { "kind": "grant", "role": "tenant_admin", "permission": "auction:pickup_report_export", "after": "auction:reclaim" },
+    { "kind": "grant", "role": "platform_admin", "permission": "auction:pickup_report_export", "after": "auction:reclaim" }
+  ]
+}

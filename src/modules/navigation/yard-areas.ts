@@ -745,6 +745,14 @@ export const YARD_AREAS: readonly YardArea[] = [
   ]),
   ...area({
     area: "leilao-ja-separado", class: "SEPARA", owner: null,
+    reach: ["impound:read", "screen:patios.auctions", "auction:pickup_report_export"],
+    evidence: "tests/b-leg-m06-06-pickup-export-jobs-db.test.ts",
+  }, [
+    "GET /auction-pickups/export",
+    "GET /auction-pickups/exports/:exportJobId",
+  ]),
+  ...area({
+    area: "leilao-ja-separado", class: "SEPARA", owner: null,
     reach: ["auction:send_lot", "impound:read"],
     evidence: "tests/auction-lot-dispatch-db.test.ts",
   }, [

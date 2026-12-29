@@ -1,13 +1,15 @@
 import type { PrismaClient } from "@prisma/client";
 
+import { env } from "../../config/env.js";
 import { setTenantRlsContext } from "../../database/rls.js";
+import { createPersistentAuthorizationResolver, type PersistentAuthorizationResolver } from "../core-saas/middleware/persistent-rbac-context.middleware.js";
 import type { AuthenticatedActor } from "../core-saas/types/core-saas.types.js";
 import { PrismaPartyRepository } from "../parties/party-prisma.repository.js";
 import { ExportJobStore, ImmediateExportExecutor, type ExportExecutor } from "../reports/report.export-jobs.js";
 import type { ReportExportFile } from "../reports/report.types.js";
 import { buildAuctionPickupExport } from "./auction-pickup-report.export.js";
 import { pickupPdfOwnerColumn, type PickupPrintOptions } from "./auction-pickup-report.pdf.js";
-import { canReadAuctionPickupReport, type AuctionPickupReportService } from "./auction-pickup-report.service.js";
+import { canReadAuctionPickupReport, createDefaultAuctionPickupReportService, type AuctionPickupReportService } from "./auction-pickup-report.service.js";
 import type { AuctionPickupReportFilters } from "./auction-pickup-report.types.js";
 import { parseAuctionPickupReportFilters } from "./auction-pickup-report.validators.js";
 import { AuctionError } from "./auction.types.js";
@@ -20,11 +22,23 @@ type ExportSelection = Omit<AuctionPickupReportFilters, "limit" | "offset">;
 
 const JOB_KIND = "auction_pickups";
 export const AUCTION_PICKUP_EXPORT_EVENT = "auction_pickup_export";
+export const AUCTION_PICKUP_EXPORT_PERMISSION = "auction:pickup_report_export";
 
 export interface AuctionPickupExportAuthorization {
   // Recarrega o ator e decide a permissão própria, inclusive fora da requisição HTTP.
   // A chave identifica a autorização efetiva que permitiu a exportação.
   resolve(requester: Requester): Promise<{ actor: AuthenticatedActor; key: string } | null>;
+}
+
+export function createAuctionPickupExportAuthorization(resolveAuthorization: PersistentAuthorizationResolver): AuctionPickupExportAuthorization {
+  return {
+    async resolve(requester) {
+      const { roles, permissions } = await resolveAuthorization(requester);
+      if (!permissions.includes(AUCTION_PICKUP_EXPORT_PERMISSION)) return null;
+      const actor = { ...requester, roles, permissions, explicitPermissions: false };
+      return { actor, key: JSON.stringify([...roles].sort()) };
+    },
+  };
 }
 
 type ExportEvent = {
@@ -57,7 +71,7 @@ export class AuctionPickupExportJobs {
   async requestExport(
     actor: AuthenticatedActor,
     query: Record<string, unknown>,
-    format: ExportFormat,
+    format: unknown,
     { showChassis }: ExportPrint = {},
   ): Promise<{ jobId: string }> {
     const requester = { tenantId: actor.tenantId, userId: actor.userId };
@@ -70,6 +84,7 @@ export class AuctionPickupExportJobs {
     }
 
     const filters = parseAuctionPickupReportFilters({ ...query, limit: undefined, offset: undefined });
+    await this.report.assertExportFilterReach(requester.tenantId, authorized.access, filters);
     const { key } = authorized;
     const jobId = this.jobs.enqueue(requester.tenantId, requester.userId, JOB_KIND, key);
     try {
@@ -137,6 +152,21 @@ export class AuctionPickupExportJobs {
       this.jobs.markFailed(jobId);
     }
   }
+}
+
+export async function createDefaultAuctionPickupExportJobs(): Promise<AuctionPickupExportJobs> {
+  const report = await createDefaultAuctionPickupReportService();
+  if (env.CORE_SAAS_PERSISTENCE !== "prisma") {
+    return new AuctionPickupExportJobs(report, { async resolve() { return null; } }, async () => {
+      throw new Error("auction_pickup_export_audit_unavailable");
+    });
+  }
+  const { prisma } = await import("../../database/prisma.js");
+  return new AuctionPickupExportJobs(
+    report,
+    createAuctionPickupExportAuthorization(createPersistentAuthorizationResolver(prisma)),
+    (event) => recordPrismaAuctionPickupExport(prisma, event),
+  );
 }
 
 export function recordPrismaAuctionPickupExport(client: PrismaClient, event: ExportEvent): Promise<void> {

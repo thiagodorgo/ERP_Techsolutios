@@ -59,6 +59,15 @@ export async function grantPickupCorrection(context: UsersApiContext, userId: st
   return readPickupCorrectionGrant(context, userId);
 }
 
+export async function revokePickupCorrection(context: UsersApiContext, userId: string, grantId: string, reason: string) {
+  await apiRequest(`/users/${encodeURIComponent(userId)}/permission-grants/${encodeURIComponent(grantId)}`, {
+    ...context,
+    method: "DELETE",
+    body: { reason },
+  });
+  return readPickupCorrectionGrant(context, userId);
+}
+
 export async function setWorkOrderCreateGrant(context: UsersApiContext, userId: string, effect: "allow" | "deny", reason: string,
   expiresAt: string | null, oppositeId?: string, stillCurrent: () => boolean = () => true): Promise<WorkOrderCreateGrant[]> {
   const path = `/users/${encodeURIComponent(userId)}/permission-grants`;

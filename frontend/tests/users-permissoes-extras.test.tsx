@@ -23,7 +23,7 @@ const json = (data: unknown, status = 200) => new Response(JSON.stringify(data),
   status, headers: { "content-type": "application/json" },
 });
 
-async function mount(role: string, manageable: boolean | undefined, appearance = "A") {
+async function mount(role: string, manageable: boolean | undefined, appearance = "A", activeGrant = false) {
   const tenantId = "org-teste";
   dom.storage.clear();
   setStoredAuthSession({ ...mockSession, user: { ...mockSession.user, permissions, backendRoles: [role] } });
@@ -34,8 +34,10 @@ async function mount(role: string, manageable: boolean | undefined, appearance =
   dom.storage.set(`techsol.aparencia.${tenantId}.${mockSession.user.id}`, JSON.stringify({ usuarios: appearance }));
 
   const posts: unknown[] = [];
+  const deletes: unknown[] = [];
   const grants = [{ id: "outra", permission: "work_orders:create", effect: "allow",
     startsAt: "2025-01-01T00:00:00.000Z", expiresAt: null, revokedAt: null }];
+  if (activeGrant) grants.push({ ...grants[0], id: "correcao", permission });
   let reads = 0;
   globalThis.fetch = async (input, init) => {
     const url = String(input).replace(/^.*\/api\/v1/, "");
@@ -55,6 +57,11 @@ async function mount(role: string, manageable: boolean | undefined, appearance =
       const saved = { ...body, id: "correcao", startsAt: "2026-01-01T00:00:00.000Z", revokedAt: null };
       if (posts.length > 2) grants.push(saved);
       return json({ data: saved });
+    }
+    if (url === `${path}/correcao` && init?.method === "DELETE") {
+      deletes.push(JSON.parse(String(init.body)));
+      grants.splice(grants.findIndex((grant) => grant.id === "correcao"), 1);
+      return new Response(null, { status: 204 });
     }
     throw new Error(`Requisição inesperada: ${init?.method} ${url}`);
   };
@@ -83,7 +90,7 @@ async function mount(role: string, manageable: boolean | undefined, appearance =
     await act(async () => change({ target: { value } }));
   };
   return {
-    buttons, click, fill, posts, reads: () => reads, content: () => text(container),
+    buttons, click, fill, posts, deletes, reads: () => reads, content: () => text(container),
     unmount: async () => {
       await act(async () => root.unmount());
       dom.doc.body.removeChild(container);
@@ -105,6 +112,29 @@ test("P8 · só tenant_admin com alvo gerenciável vê Permissões extras nas tr
         await page.unmount();
       }
     }
+  }
+});
+
+test("[T-P11/J1-02] revoga concessão sem prazo só após confirmação com motivo e relê o servidor", async () => {
+  const page = await mount("tenant_admin", true, "A", true);
+  try {
+    await page.click("Permissões extras");
+    assert.match(page.content(), /Concessão ativa sem prazo/);
+    await page.click("Revogar concessão");
+    await page.click("Cancelar");
+    assert.deepEqual(page.deletes, []);
+    await page.click("Revogar concessão");
+    await page.click("Confirmar revogação");
+    assert.match(page.content(), /Informe o motivo/);
+    assert.deepEqual(page.deletes, []);
+    await page.fill("text", "  Fim da atribuição  ");
+    await page.click("Confirmar revogação");
+    assert.deepEqual(page.deletes, [{ reason: "Fim da atribuição" }]);
+    assert.equal(page.reads(), 2);
+    assert.match(page.content(), /Sem concessão ativa/);
+    assert.equal(page.buttons("Revogar concessão").length, 0);
+  } finally {
+    await page.unmount();
   }
 });
 

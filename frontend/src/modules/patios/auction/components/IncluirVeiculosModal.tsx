@@ -1,5 +1,5 @@
 import { CheckCircle2, Clock, ListChecks, TriangleAlert } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 
 import { DenseTable } from "../../../../components/dense-list";
@@ -7,7 +7,7 @@ import type { DenseColumn } from "../../../../components/dense-list";
 import { KpiStatCard, StatePanel, StatePanelAction } from "../../../../components/patterns";
 import { Chip, Modal } from "../../../../components/ui";
 import { auctionIncludeErrorMessage, auctionReasonLabel, formatMoney } from "../auction.adapter";
-import { addAuctionLots, AuctionActionError, AUCTION_LOTS_PER_REQUEST } from "../auction.service";
+import { addAuctionLots, AuctionActionError, AUCTION_LOTS_PER_REQUEST, previewAuctionLots } from "../auction.service";
 import type { AddLotsSummary, AuctionApiContext, EligibleVehicle } from "../auction.types";
 import { useEligibleVehicles } from "../useEligibleVehicles";
 
@@ -55,6 +55,9 @@ export function IncluirVeiculosModal({ context, eventId, eventName, onClose, onI
   const full = chosen.length >= AUCTION_LOTS_PER_REQUEST;
   const showBalance = [...data.eligible, ...data.pending].some((vehicle) => vehicle.balance !== null);
 
+  const selection = showBalance && !result && status === "ready" && chosen.length > 0
+    ? JSON.stringify(chosen.map(({ processId }) => processId)) : null;
+
   const toggle = (id: string) => setSelected((current) => {
     const next = new Set(current);
     if (next.has(id)) next.delete(id);
@@ -76,15 +79,19 @@ export function IncluirVeiculosModal({ context, eventId, eventName, onClose, onI
     } catch (error) {
       const failure = error instanceof AuctionActionError ? error : null;
       const message = auctionIncludeErrorMessage(failure?.reason ?? null, failure?.status);
-      // Nada entrou. Relê para a linha dizer o motivo de hoje e tira da escolha quem não pode mais.
-      const fresh = await reload();
-      const stillFree = new Set(fresh?.eligible.filter((vehicle) => !fresh.inEvent.includes(vehicle.processId)).map((vehicle) => vehicle.processId) ?? []);
-      const vehicles = chosen.flatMap((vehicle) => {
-        const now = fresh?.pending.find((item) => item.processId === vehicle.processId);
-        return now ? [`${now.plate ?? now.label ?? "Veículo sem placa"}: ${now.reasons.map(auctionReasonLabel).join("; ")}`] : [];
+      const explicitReasons = new Map(failure?.auctionRejections.map(({ processId, reasons }) => [processId, reasons]));
+      const refusalLines = (pending?: readonly EligibleVehicle[]) => chosen.flatMap((vehicle) => {
+        const reasons = explicitReasons.get(vehicle.processId)
+          ?? pending?.find((item) => item.processId === vehicle.processId)?.reasons;
+        return reasons?.length ? [`${vehicle.plate ?? vehicle.label ?? "Veículo sem placa"}: ${reasons.map(auctionReasonLabel).join("; ")}`] : [];
       });
-      if (fresh) setSelected((current) => new Set([...current].filter((id) => stillFree.has(id))));
-      setRefusal({ message, vehicles });
+      setRefusal({ message, vehicles: refusalLines() });
+      const fresh = await reload();
+      const stillFree = new Set(fresh?.eligible
+        .filter((vehicle) => !fresh.inEvent.includes(vehicle.processId) && !fresh.withdrawn.includes(vehicle.processId))
+        .map((vehicle) => vehicle.processId));
+      setSelected((current) => new Set([...current].filter((id) => !explicitReasons.has(id) && (!fresh || stillFree.has(id)))));
+      setRefusal({ message, vehicles: refusalLines(fresh?.pending) });
       onIncluded();
     } finally {
       setBusy(false);
@@ -212,6 +219,9 @@ export function IncluirVeiculosModal({ context, eventId, eventName, onClose, onI
               </>
             )}
             <div className="leiloes-form__footer">
+              {selection !== null ? (
+                <SelectedLotsBalance key={selection} context={context} eventId={eventId} selection={selection} />
+              ) : null}
               <button type="button" className="pat-btn" disabled={busy} onClick={onClose}>Fechar</button>
               <button type="button" className="pat-btn pat-btn--primary" disabled={busy || chosen.length === 0 || status !== "ready"} onClick={() => void include()}>
                 {busy ? "Incluindo…" : chosen.length > 0 ? `Incluir ${plural(chosen.length, "veículo", "veículos")}` : "Incluir"}
@@ -222,4 +232,24 @@ export function IncluirVeiculosModal({ context, eventId, eventName, onClose, onI
       </div>
     </Modal>
   );
+}
+
+function SelectedLotsBalance({ context, eventId, selection }: {
+  readonly context: AuctionApiContext;
+  readonly eventId: string;
+  readonly selection: string;
+}) {
+  const [preview, setPreview] = useState<{ context: AuctionApiContext; eventId: string; balance: string | null } | null>(null);
+  useEffect(() => {
+    const request = new AbortController();
+    const save = (balance: string | null) => {
+      if (!request.signal.aborted) setPreview({ context, eventId, balance });
+    };
+    const processIds: string[] = JSON.parse(selection);
+    void previewAuctionLots(context, eventId, processIds, request.signal).then(save, () => save(null));
+    return () => request.abort();
+  }, [context, eventId, selection]);
+
+  const current = preview?.context === context && preview.eventId === eventId ? preview : null;
+  return <span role="status">Saldo dos escolhidos: {current ? (current.balance === null ? "indisponível" : formatMoney(current.balance)) : "consultando…"}</span>;
 }

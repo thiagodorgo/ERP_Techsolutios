@@ -363,7 +363,7 @@ export function EventDetail({ model, item }: { readonly model: LeiloesViewModel;
           <EventHistory detail={detail} />
         </div>
       </div>
-      <EventLotTable detail={detail} empty={(item.lotCount ?? 0) === 0} lotCount={item.lotCount} onMore={model.onMoreLots} />
+      <EventLotTable detail={detail} lotCount={item.lotCount} onMore={model.onMoreLots} />
       <EnvioLeiloeiro model={model} item={item} vehicleCount={vehicleCount} />
       <EventActions model={model} item={item} situation={situation} />
     </div>
@@ -389,10 +389,10 @@ function EventHistory({ detail }: { readonly detail: LeiloesViewModel["detail"] 
   );
 }
 
-type EventLotTableProps = { readonly detail: LeiloesViewModel["detail"]; readonly empty: boolean; readonly lotCount: number | null; readonly onMore: () => void };
+type EventLotTableProps = { readonly detail: LeiloesViewModel["detail"]; readonly lotCount: number | null; readonly onMore: () => void };
 
-function EventLotTable({ detail, empty, lotCount, onMore }: EventLotTableProps) {
-  if (empty) {
+function EventLotTable({ detail, lotCount, onMore }: EventLotTableProps) {
+  if (detail && !detail.loading && detail.lotsTotal === 0 && !lotCount) {
     return (
       <div className="leiloes-lote">
         <div className="leiloes-lote__top">Veículos do leilão <span>nenhum ainda</span></div>

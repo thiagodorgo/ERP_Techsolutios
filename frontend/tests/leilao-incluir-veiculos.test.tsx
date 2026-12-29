@@ -70,7 +70,12 @@ let pendentes: unknown[] = [];
 let eligibleStatus: number | "never" = 200;
 let post: () => Response = () => json(201, { items: [], created_count: 0, skipped_count: 0 });
 
+let preview: (body: unknown) => Response | Promise<Response>;
+let lots: unknown[];
+
 function installFetch() {
+  preview = () => json(200, { count: 1, balance: null });
+  lots = [{ id: "lote-1", process_id: "p-ja", status: "PLANNED" }];
   calls = [];
   aptos = APTOS;
   pendentes = PENDENTES;
@@ -89,7 +94,8 @@ function installFetch() {
       return json(200, { items: all.slice(offset, offset + 200), total: all.length, offset, limit: 200 });
     }
     if (id && /\/lot-dispatches/.test(url)) return json(200, { items: [] });
-    if (id && /\/lots(\?|$)/.test(url)) return call.method === "POST" ? post() : json(200, { items: [{ id: "lote-1", process_id: "p-ja", status: "PLANNED" }], total: 1 });
+    if (id && url.endsWith("/lots/preview")) return preview(call.body);
+    if (id && /\/lots(\?|$)/.test(url)) return call.method === "POST" ? post() : json(200, { items: lots, total: lots.length });
     if (url === "/letter-cadastros/auctioneers") return json(200, { data: [] });
     if (url === "/auction-events/summary") return json(200, AUCTION_SUMMARY);
     if (id) return json(200, eventDetail(id));
@@ -153,7 +159,7 @@ async function openWindow(container: MiniDomNode) {
   await openRow(container, "evt-draft");
   await press(buttons(container, "Incluir veículos")[0], "Incluir veículos");
 }
-const posts = () => calls.filter((call) => call.method === "POST");
+const posts = () => calls.filter((call) => call.method === "POST" && call.url.endsWith("/lots"));
 
 test("[IV-01] incluir veículos só aparece para quem gere o leilão, e só em leilão em preparação", async () => {
   await withPage(["impound:read"], async (container) => {
@@ -234,6 +240,45 @@ test("[IV-04] recusa não inclui nada, relê e diz o motivo do veículo escolhid
   });
 });
 
+test("[IV-04-items] conserva os motivos do POST quando a releitura falha", async () => {
+  const id = "f03893fb-4c4e-4e06-b838-3ec028c815ee";
+  await withPage(MANAGE, async (container) => {
+    await openWindow(container);
+    post = () => {
+      eligibleStatus = 500;
+      return json(422, { error: {
+        code: "AUCTION_INVALID", reason: "process_not_eligible",
+        items: [{ process_id: id, reasons: ["release_in_progress"] }],
+      } });
+    };
+    await check(box(container, "BBB2B22"));
+    await press(buttons(dialog(container), "Incluir 1 veículo")[0], "incluir");
+    assert.match(text(dialog(container)), /BBB2B22: Há uma liberação em andamento/);
+  }, () => { aptos = [vehicle(id, "BBB2B22")]; });
+});
+
+for (const [reason, itemReason, expected] of [
+  ["process_already_lotted", "already_lotted", "Já está em outro leilão"],
+  ["lot_already_closed_in_event", "lot_already_closed_in_event", "Retirado deste leilão"],
+]) {
+  test(`[J1-01] mostra o motivo por veículo da recusa 409 ${reason}`, async () => {
+    const id = "f03893fb-4c4e-4e06-b838-3ec028c815ee";
+    await withPage(MANAGE, async (container) => {
+      await openWindow(container);
+      post = () => {
+        eligibleStatus = 500;
+        return json(409, { error: {
+          code: "AUCTION_CONFLICT", reason,
+          items: [{ process_id: id, reasons: [itemReason] }],
+        } });
+      };
+      await check(box(container, "BBB2B22"));
+      await press(buttons(dialog(container), "Incluir 1 veículo")[0], "incluir");
+      assert.ok(text(dialog(container)).includes(`BBB2B22: ${expected}`), text(dialog(container)));
+    }, () => { aptos = [vehicle(id, "BBB2B22")]; });
+  });
+}
+
 test("[IV-05] carregando, erro com nova tentativa, sem acesso e vazio", async () => {
   await withPage(MANAGE, async (container) => {
     await openWindow(container);
@@ -292,5 +337,35 @@ test("[J1-preservar] mantém escolha anterior e informa quantos estão fora da b
     assert.match(text(dialog(container)), /1 escolhido fora da busca atual/);
     await press(buttons(dialog(container), "Incluir 2 veículos")[0], "incluir");
     assert.deepEqual(posts().map((call) => call.body), [{ process_ids: ["p-1", "p-2"] }]);
+  });
+});
+
+test("[IV-07] saldo da seleção atual ignora prévia atrasada", async () => {
+  await withPage(MANAGE, async (container) => {
+    let finishFirst: ((response: Response) => void) | undefined;
+    preview = (body) => {
+      const ids = (body as { process_ids: string[] }).process_ids;
+      return ids.length === 1
+        ? new Promise((resolve) => { finishFirst = resolve; })
+        : json(200, { count: 2, balance: "2000.00" });
+    };
+    await openWindow(container);
+    await check(box(container, "AAA1A11"));
+    await check(box(container, "BBB2B22"));
+    assert.match(text(dialog(container)), /Saldo dos escolhidos.*2\.000,00/);
+    assert.ok(finishFirst);
+    await act(() => finishFirst?.(json(200, { count: 1, balance: "9.99" })));
+    await settle();
+    assert.doesNotMatch(text(dialog(container)), /9,99/);
+    assert.match(text(dialog(container)), /Saldo dos escolhidos.*2\.000,00/);
+  });
+});
+
+test("[IV-08] detalhe mostra retirados quando o evento tem zero ativos", async () => {
+  await withPage(MANAGE, async (container) => {
+    await openRow(container, "evt-sem");
+    assert.match(text(container), /Retirado do leilão em/);
+  }, () => {
+    lots = [{ id: "retirado", process_id: "p-retirado", plate: "ZZZ2Z22", status: "PLANNED", withdrawn_at: "2026-03-01T00:00:00Z" }];
   });
 });

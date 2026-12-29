@@ -920,6 +920,7 @@ const REASON_LABELS: Readonly<Record<string, string>> = {
   block_restriction: "Há um bloqueio",
   judicial_case_restriction: "Há processo judicial",
   already_lotted: "Já está em outro leilão",
+  lot_already_closed_in_event: "Retirado deste leilão",
   event_branch_mismatch: "É de outra filial",
   no_current_tariff: "Sem tabela de diárias em vigor",
   event_date_in_past: "A data do leilão já passou",
@@ -936,6 +937,8 @@ export function auctionIncludeErrorMessage(reason: string | null, status?: numbe
       return "Nada foi incluído: um dos veículos não pode mais entrar (a situação mudou ou a dívida foi quitada).";
     case "process_already_lotted":
       return "Nada foi incluído: um dos veículos já entrou em outro leilão.";
+    case "lot_already_closed_in_event":
+      return "Nada foi incluído: um dos veículos já foi retirado deste leilão.";
     case "event_not_draft":
       return "Nada foi incluído: este leilão não aceita mais veículos.";
     case "event_cancelled":

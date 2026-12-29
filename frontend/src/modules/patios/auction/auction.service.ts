@@ -1,5 +1,5 @@
 import { isMockMode } from "../../../config/env";
-import { ApiError, apiRequest } from "../../../services/api/client";
+import { ApiError, apiRequest, type ApiErrorAuctionRejection } from "../../../services/api/client";
 import {
   adaptAuctionEventDetail,
   adaptAuctionEventList,
@@ -51,6 +51,7 @@ export class AuctionActionError extends Error {
   constructor(
     readonly status: number,
     readonly reason: string | null,
+    readonly auctionRejections: readonly ApiErrorAuctionRejection[] = [],
   ) {
     super(auctionActionErrorMessage(reason, status));
     this.name = "AuctionActionError";
@@ -63,7 +64,7 @@ function auctionPath(processId: string, suffix = ""): string {
 
 // Traduz o ApiError do cliente HTTP no erro tipado da fatia (preserva o reason discriminador do backend).
 function rethrow(error: unknown): never {
-  if (error instanceof ApiError) throw new AuctionActionError(error.status, error.reason ?? null);
+  if (error instanceof ApiError) throw new AuctionActionError(error.status, error.reason ?? null, error.auctionRejections);
   throw error;
 }
 
@@ -515,4 +516,12 @@ export async function addAuctionLots(context: AuctionApiContext, eventId: string
   } catch (error) {
     rethrow(error);
   }
+}
+
+// POST /lots/preview é somente leitura. O servidor devolve o total autorizado da seleção.
+export async function previewAuctionLots(context: AuctionApiContext, eventId: string, processIds: readonly string[], signal: AbortSignal): Promise<string | null> {
+  const response = await apiRequest<{ balance: string | null }>(`/auction-events/${encodeURIComponent(eventId)}/lots/preview`, {
+    ...context, method: "POST", body: { process_ids: processIds }, signal,
+  });
+  return response.balance;
 }

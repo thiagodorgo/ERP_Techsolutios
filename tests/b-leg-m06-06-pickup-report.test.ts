@@ -198,6 +198,21 @@ test("T-A10 — as duas permissões são exigidas e filtros inválidos retornam 
   });
 });
 
+test("T-06C-RETIRANTE — usa o retrato do ato e mascara o nome sem a alçada pessoal", async () => {
+  const ctx = await fixture();
+  await withRoute(async (get) => {
+    const restricted = await get(ctx);
+    assert.equal(restricted.status, 200);
+    assert.equal(restricted.body.data.items[0].collector_name, "P. S.");
+    assert.doesNotMatch(JSON.stringify(restricted.body), /Pessoa Sintética|collectorPartyId|collector_party_id/);
+
+    const visible = await get({ ...ctx, permissions: `${read},parties:read_personal` });
+    assert.equal(visible.status, 200);
+    assert.equal(visible.body.data.items[0].collector_name, "Pessoa Sintética");
+    assert.doesNotMatch(JSON.stringify(visible.body), /collectorPartyId|collector_party_id|00000000191/);
+  });
+});
+
 
 test("retiradas seguem o dia de São Paulo na virada do ano e recusam datas inválidas", async () => {
   const ctx = await fixture(true);
