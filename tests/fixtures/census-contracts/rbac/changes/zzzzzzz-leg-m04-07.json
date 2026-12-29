@@ -1,0 +1,148 @@
+{
+  "schemaVersion": 1,
+  "id": "leg-m04-07",
+  "reason": "As quatro telas financeiras seguem os perfis de leitura da migração 20270110140400.",
+  "decisionRef": "B-LEG-M04-07",
+  "operations": [
+    {
+      "kind": "grant",
+      "role": "super_admin",
+      "permission": "screen:finance.accounts"
+    },
+    {
+      "kind": "grant",
+      "role": "tenant_admin",
+      "permission": "screen:finance.accounts"
+    },
+    {
+      "kind": "grant",
+      "role": "manager",
+      "permission": "screen:finance.accounts"
+    },
+    {
+      "kind": "grant",
+      "role": "viewer",
+      "permission": "screen:finance.accounts"
+    },
+    {
+      "kind": "grant",
+      "role": "finance",
+      "permission": "screen:finance.accounts"
+    },
+    {
+      "kind": "grant",
+      "role": "auditor",
+      "permission": "screen:finance.accounts"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_unit_manager",
+      "permission": "screen:finance.accounts"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_unit_authority_manager",
+      "permission": "screen:finance.accounts"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_finance",
+      "permission": "screen:finance.accounts"
+    },
+    {
+      "kind": "grant",
+      "role": "super_admin",
+      "permission": "screen:finance.statement"
+    },
+    {
+      "kind": "grant",
+      "role": "tenant_admin",
+      "permission": "screen:finance.statement"
+    },
+    {
+      "kind": "grant",
+      "role": "manager",
+      "permission": "screen:finance.statement"
+    },
+    {
+      "kind": "grant",
+      "role": "viewer",
+      "permission": "screen:finance.statement"
+    },
+    {
+      "kind": "grant",
+      "role": "finance",
+      "permission": "screen:finance.statement"
+    },
+    {
+      "kind": "grant",
+      "role": "auditor",
+      "permission": "screen:finance.statement"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_finance",
+      "permission": "screen:finance.statement"
+    },
+    {
+      "kind": "grant",
+      "role": "super_admin",
+      "permission": "screen:finance.reconciliation"
+    },
+    {
+      "kind": "grant",
+      "role": "tenant_admin",
+      "permission": "screen:finance.reconciliation"
+    },
+    {
+      "kind": "grant",
+      "role": "manager",
+      "permission": "screen:finance.reconciliation"
+    },
+    {
+      "kind": "grant",
+      "role": "viewer",
+      "permission": "screen:finance.reconciliation"
+    },
+    {
+      "kind": "grant",
+      "role": "finance",
+      "permission": "screen:finance.reconciliation"
+    },
+    {
+      "kind": "grant",
+      "role": "auditor",
+      "permission": "screen:finance.reconciliation"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_finance",
+      "permission": "screen:finance.reconciliation"
+    },
+    {
+      "kind": "grant",
+      "role": "super_admin",
+      "permission": "screen:finance.archive"
+    },
+    {
+      "kind": "grant",
+      "role": "tenant_admin",
+      "permission": "screen:finance.archive"
+    },
+    {
+      "kind": "grant",
+      "role": "manager",
+      "permission": "screen:finance.archive"
+    },
+    {
+      "kind": "grant",
+      "role": "finance",
+      "permission": "screen:finance.archive"
+    },
+    {
+      "kind": "grant",
+      "role": "auditor",
+      "permission": "screen:finance.archive"
+    }
+  ]
+}
