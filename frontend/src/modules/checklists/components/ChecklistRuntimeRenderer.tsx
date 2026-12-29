@@ -1,7 +1,8 @@
 import { Save } from "lucide-react";
 import { useMemo } from "react";
 
-import { Alert, Button, EmptyState } from "../../../components/ui";
+import { StatePanel } from "../../../components/patterns";
+import { Alert, Button } from "../../../components/ui";
 import type {
   ChecklistApiContext,
   ChecklistAttachment,
@@ -66,7 +67,7 @@ export function ChecklistRuntimeRenderer({
   );
 
   if (orderedComponents.length === 0) {
-    return <EmptyState title="Checklist sem campos" detail="Publique o checklist com campos para poder preenchê-lo." />;
+    return <StatePanel tone="empty" title="Checklist sem campos" detail="Publique o checklist com campos para poder preenchê-lo." />;
   }
 
   return (

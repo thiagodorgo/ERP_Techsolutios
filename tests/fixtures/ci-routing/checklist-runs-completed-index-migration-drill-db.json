@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/checklist-runs-completed-index-migration-drill-db.test.ts",
+  "destination": "postgres",
+  "reason": "A migração do índice das vistorias concluídas é aditiva e transacional, e o índice existe válido no banco migrado."
+}

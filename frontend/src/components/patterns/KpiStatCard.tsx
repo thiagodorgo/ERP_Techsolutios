@@ -15,9 +15,10 @@ export type KpiStatTag = {
 };
 
 export type KpiStatCardProps = {
-  icon: LucideIcon;
-  iconColor: string;
-  iconBg: string;
+  /** Sem ícone, o cartão é só número, rótulo e dica (aba Vistorias de Checklists). */
+  icon?: LucideIcon;
+  iconColor?: string;
+  iconBg?: string;
   /** B-ASS-10b (J-567, CV-7) — o valor pode trazer uma parte menor (`<small>`), como a margem com o % ao lado. */
   value: ReactNode;
   label: string;
@@ -37,16 +38,20 @@ export function KpiStatCard({ icon: Icon, iconColor, iconBg, value, label, hint,
   const borderStyle = border ? { borderColor: border } : undefined;
   const body = (
     <>
-      <div className="pat-kpi__head">
-        <span className="pat-kpi__tile" style={{ background: iconBg, color: iconColor }} aria-hidden="true">
-          <Icon size={16} />
-        </span>
-        {tag ? (
-          <span className="pat-kpi__tag" style={{ background: tag.bg, color: tag.fg }}>
-            {tag.label}
-          </span>
-        ) : null}
-      </div>
+      {Icon || tag ? (
+        <div className="pat-kpi__head">
+          {Icon ? (
+            <span className="pat-kpi__tile" style={{ background: iconBg, color: iconColor }} aria-hidden="true">
+              <Icon size={16} />
+            </span>
+          ) : null}
+          {tag ? (
+            <span className="pat-kpi__tag" style={{ background: tag.bg, color: tag.fg }}>
+              {tag.label}
+            </span>
+          ) : null}
+        </div>
+      ) : null}
       <div className="pat-kpi__value">{value}</div>
       <div className="pat-kpi__label">{label}</div>
       {hint ? <div className="pat-kpi__hint">{hint}</div> : null}

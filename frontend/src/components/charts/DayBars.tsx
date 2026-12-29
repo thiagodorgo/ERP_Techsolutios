@@ -94,7 +94,8 @@ export type ColumnBarTone =
   | "agenda-soon"
   | "agenda-today"
   | "agenda-later"
-  | "agenda-none";
+  | "agenda-none"
+  | "done";
 
 export type ColumnBarsItem = {
   readonly key: string;

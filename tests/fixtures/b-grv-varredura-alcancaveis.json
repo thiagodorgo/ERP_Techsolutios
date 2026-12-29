@@ -31,6 +31,8 @@
     "GET /api/v1/branches/:branchId",
     "GET /api/v1/branches/:branchId/logo",
     "GET /api/v1/branches/logo-by-yard/:yardId",
+    "GET /api/v1/checklist-runs/:runId/overview",
+    "GET /api/v1/checklist-runs/overview",
     "GET /api/v1/creation-requirements",
     "GET /api/v1/dashboard/summary",
     "GET /api/v1/faq",

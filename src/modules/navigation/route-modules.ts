@@ -223,6 +223,7 @@ export const ROUTE_MODULE_OVERRIDES: readonly RouteOverride[] = [
   { method: "GET", pattern: "/payouts/yards", modules: ["patios"] },
   { pattern: "/tenant/checklists", modules: ["tenant_checklist"] },
   { pattern: "/tenant/checklist-components", modules: ["tenant_checklist"] },
+  { pattern: "/checklist-runs", modules: ["tenant_checklist"] },
   { pattern: "/mobile/checklists", modules: ["tenant_checklist"] },
   { pattern: "/mobile/checklist-runs", modules: ["tenant_checklist"] },
   { pattern: "/mobile/sync/checklist-actions", modules: ["tenant_checklist"] },
