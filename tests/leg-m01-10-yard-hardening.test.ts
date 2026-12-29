@@ -12,7 +12,7 @@ import { YardPriceSheetError, type YardPriceSheetActorContext } from "../src/mod
 import { YardController } from "../src/modules/yard/yard.controller.js";
 import { PrismaYardRepository } from "../src/modules/yard/yard-prisma.repository.js";
 import { createMemoryYardService, resetYardRuntimeForTests } from "../src/modules/yard/yard.service.js";
-import { criarPatioComFilial, exigenciasDoPatio, seedMemoryFilial } from "./helpers/yard-branch-seed.js";
+import { criarPatioComFilial, exigenciasDoPatio, seedMemoryFilial } from "./helpers/yard-branch-memory-seed.js";
 import { YardError, type YardActorContext } from "../src/modules/yard/yard.types.js";
 
 // B-LEG-M01-10 — conserto do VOLTA da 2ª revisão do PR #666 (achados 1, 2, 3 e 5). Dados sintéticos.
