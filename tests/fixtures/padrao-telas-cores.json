@@ -201,17 +201,12 @@
       "#3b82f6": 1
     },
     "frontend/src/modules/telemetry/components/TrackMapCanvas.tsx": {
-      "#cbd5e1": 1,
-      "#f8fafc": 1,
-      "rgba(15,23,34,0.55)": 1
+      "#f8fafc": 1
     },
     "frontend/src/modules/telemetry/map/trackGeometry.ts": {
       "#22c55e": 1,
       "#f97316": 1,
       "#38bdf8": 1
-    },
-    "frontend/src/modules/telemetry/pages/RastreamentoPage.tsx": {
-      "rgba(15,23,34,0.55)": 1
     },
     "frontend/src/modules/work-orders/components/PrintWorkOrderModal.tsx": {
       "#000000": 1,

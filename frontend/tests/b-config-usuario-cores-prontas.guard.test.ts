@@ -128,6 +128,23 @@ test("F8.11: Filiais usa o mesmo tom no ícone e no fundo do cartão de tipo", (
   assert.match(card, /background:\s*iconBg,\s*color:\s*iconColor/);
 });
 
+test("F8.11: os estados sobre o mapa de Rastreamento usam cores do tema", () => {
+  const css = read("styles/tokens/tokens.css");
+  assert.match(css, /--surface-glass-navy-rgb:\s*15 23 34\s*;/);
+  assert.match(css, /--tela-fio-forte:\s*#cbd5e1\s*;/i);
+
+  const canvas = read("modules/telemetry/components/TrackMapCanvas.tsx");
+  const page = read("modules/telemetry/pages/RastreamentoPage.tsx");
+  const overlay = canvas.match(/const overlayStyle: CSSProperties = \{([^}]+)\}/)?.[1] ?? "";
+  const emptyOverlay = page.match(/const emptyOverlayStyle: CSSProperties = \{([^}]+)\}/)?.[1] ?? "";
+
+  assert.match(overlay, /color: "var\(--tela-fio-forte\)"/);
+  assert.match(emptyOverlay, /color: "var\(--text-inverse\)"/);
+  for (const style of [overlay, emptyOverlay]) {
+    assert.match(style, /background: "rgb\(var\(--surface-glass-navy-rgb\) \/ 55%\)"/);
+  }
+});
+
 /** O que na folha geral fica com cor própria: o desenho do mapa e as peças de vidro escuro sobre ele, a prévia do aparelho no
  *  editor de checklist (sempre escura) e a folha impressa (sempre branca). */
 const FIXED_COLOR_RULE = /opmap|-print|operations-map|erp-map|checklist-runtime-damage|\.ckb-pv-|^\d+%|^\.b-(?:urgente|alta|media|baixa)\b/;
