@@ -15,12 +15,12 @@ import type { PurchaseQuoteActorContext } from "../src/modules/purchase-quotes/p
 
 const digest = (token: string) => createHash("sha256").update(token).digest("hex");
 
-async function world(costsVisible = true) {
+async function world(costsVisible: boolean | (() => Promise<boolean>) = true) {
   const tenantId = randomUUID(), userId = randomUUID(), yardId = randomUUID();
   const actor = { tenantId, userId, roles: ["manager"], permissions: ["purchase_quotes:share"] } as PurchaseQuoteActorContext;
   const repository = new InMemoryPurchaseQuoteRepository();
   const service = new PurchaseQuoteService(repository, {
-    resolveCostsVisible: async () => costsVisible,
+    resolveCostsVisible: typeof costsVisible === "function" ? costsVisible : async () => costsVisible,
     resolveSupplier: async () => null,
     accessScopes: { listByUserForTenant: async (user, tenant) => user === userId && tenant === tenantId ? [{ scope_type: "YARD", yard_id: yardId }] : [] },
     resolveApprovals: async () => { throw new Error("not used"); },
@@ -140,9 +140,11 @@ test("T-SHARE-4 rotas exigem chave, e pública retorna 404 uniforme e limita ori
     const publicUrl = `${base}/api/v1/purchase-quotes/shared/`;
     const head = await fetch(publicUrl + data.token, { method: "HEAD" });
     assert.equal(head.status, 404);
-    const first = await fetch(publicUrl + data.token);
+    const first = await fetch(publicUrl + data.token, { headers: { "if-none-match": "*" } });
     assert.equal(first.status, 200);
+    assert.equal(first.headers.get("etag"), null);
     assert.equal(first.headers.get("referrer-policy"), "no-referrer");
+    assert.equal((await first.json() as { data: { total: string } }).data.total, "20.00");
     const used = await fetch(publicUrl + data.token);
     const invalid = await fetch(publicUrl + randomUUID());
     assert.equal(used.status, 404); assert.equal(invalid.status, 404);
@@ -162,6 +164,40 @@ test("T-SHARE-4 rotas exigem chave, e pública retorna 404 uniforme e limita ori
   });
 });
 
+
+test("T-SHARE-ORIGEM distingue clientes no limite atrás de um proxy confiável", async () => {
+  const w = await world();
+  const app = express();
+  app.use("/shared", createPublicPurchaseQuoteShareRouter(async () => w.service, 1));
+  await serve(app, async (base) => {
+    const invalidUrl = base + "/shared/" + randomUUID();
+    const from = (ip: string) => fetch(invalidUrl, { headers: { "x-forwarded-for": ip } });
+    for (let index = 0; index < 30; index++) {
+      assert.equal((await from("192.0.2.10")).status, 404);
+    }
+    assert.equal((await from("192.0.2.10")).status, 429);
+    assert.equal((await from("192.0.2.11")).status, 404);
+  });
+});
+
+test("T-SHARE-CUSTO resolve a visibilidade antes de abrir a transação", async () => {
+  let inTransaction = false;
+  const w = await world(async () => {
+    assert.equal(inTransaction, false);
+    return true;
+  });
+  const withTenant = w.repository.withTenant.bind(w.repository);
+  w.repository.withTenant = async (tenantId, work) => {
+    inTransaction = true;
+    try {
+      return await withTenant(tenantId, work);
+    } finally {
+      inTransaction = false;
+    }
+  };
+  const issued = await w.service.share(w.actor, w.quote.id);
+  assert.ok(await w.service.consumeShare(issued.token, null));
+});
 
 test("T-SHARE-5 app real não escreve token no log mesmo com caminho codificado ou erro", () => {
   const token = randomUUID();
