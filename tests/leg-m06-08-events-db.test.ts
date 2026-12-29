@@ -6,6 +6,7 @@ import { env } from "../src/config/env.js";
 import { createPrismaClient } from "../src/database/pg-connection.js";
 import { LEGACY_ARCHIVE_PAYLOAD_SCHEMAS } from "../src/modules/legacy-archive/legacy-archive.types.js";
 import { LEGACY_M06_TABLES } from "../src/modules/legacy-import/importers/m06.js";
+import { legacyIssueKeyRef } from "../src/modules/legacy-import/legacy-import-issues.service.js";
 import { createEphemeralRole } from "./helpers/auth-identity-fixture.js";
 import { ensurePermission } from "./helpers/db-permissions.js";
 import { desmontarSessaoReal, entrar, montarSessaoReal, novaOrganizacao, novoUsuario, portador } from "./helpers/users-seg-desativado-sessao.js";
@@ -54,10 +55,35 @@ test("T-04 · evento DRAFT importado usa a filial do pátio na rota real", async
     ...Object.fromEntries(LEGACY_ARCHIVE_PAYLOAD_SCHEMAS.leilao_nome.payloadFields.map(field => [field, null])),
     le_id: "1", le_empresa: "A", le_nome: "Leilão histórico", le_data: "2026-01-02", le_apagado: "N",
   };
-  await new PrismaLegacyImportRepository(h.client).projectM06Archive(tenantId, {
-    sourceSystem: "synthetic", importBatchId: batch.id, actorUserId: owner.userId,
-    sourceOrganizationMap: { A: branch.id }, inventory, rows: { leilao_nome: [eventRow] },
+  const heldEvent = { ...eventRow, le_id: "2", le_empresa: "B", le_nome: "Leilão retido" };
+  const heldLot = {
+    ...Object.fromEntries(LEGACY_ARCHIVE_PAYLOAD_SCHEMAS.leilao_veiculos.payloadFields.map(field => [field, null])),
+    lv_id: "3", lv_id_leilao: eventRow.le_id, lv_id_veic: "999",
+  };
+  const sourceSystem = "synthetic";
+  const projection = await new PrismaLegacyImportRepository(h.client).projectM06Archive(tenantId, {
+    sourceSystem, importBatchId: batch.id, actorUserId: owner.userId,
+    sourceOrganizationMap: { A: branch.id, B: randomUUID() }, inventory,
+    rows: { leilao_nome: [eventRow, heldEvent], leilao_veiculos: [heldLot] },
   });
+  assert.equal(projection.held, 2);
+  const issues = await h.admin.legacyImportIssue.findMany({
+    where: { tenant_id: tenantId, import_batch_id: batch.id, state: "open" },
+    orderBy: { source_table: "asc" },
+    select: { source_table: true, source_key_ref: true, issue_code: true },
+  });
+  assert.deepEqual(issues, [
+    {
+      source_table: "leilao_nome",
+      source_key_ref: legacyIssueKeyRef(sourceSystem, "leilao_nome", heldEvent.le_id),
+      issue_code: "AUC_LEILAO_DE_OUTRA_ORGANIZACAO",
+    },
+    {
+      source_table: "leilao_veiculos",
+      source_key_ref: legacyIssueKeyRef(sourceSystem, "leilao_veiculos", heldLot.lv_id),
+      issue_code: "AUC_LOTE_SEM_PROCESSO",
+    },
+  ]);
   const event = await h.admin.auctionEvent.findFirstOrThrow({ where: { tenant_id: tenantId, branch_id: branch.id } });
   const catalog = `${h.baseUrl}/api/v1/auction-events`;
   const request = async (account: Parameters<typeof entrar>[1], path = "") => {
@@ -72,6 +98,9 @@ test("T-04 · evento DRAFT importado usa a filial do pátio na rota real", async
   const ownCatalog = await request(owner);
   assert.equal(ownCatalog.status, 200, JSON.stringify(ownCatalog.body));
   assert.deepEqual(ownCatalog.body.items.map(({ id }: { id: string }) => id), [event.id]);
+  const yardLots = await request(owner, `/${event.id}/lots`);
+  assert.equal(yardLots.status, 200, JSON.stringify(yardLots.body));
+  assert.deepEqual(yardLots.body, { items: [], total: 0 });
   for (const account of [{ ...otherBranchUser, tenantId }, otherTenant]) {
     const rejected = await request(account, `/${event.id}`);
     assert.equal(rejected.status, 404, JSON.stringify(rejected.body));
