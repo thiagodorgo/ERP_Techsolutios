@@ -163,19 +163,23 @@ export function adaptIssuedDocuments(response: unknown, documentType: VersionedE
   const rows = items.map(readRecord).filter((row) => row?.documentType === documentType);
   const issues = rows.map((row): ExitDocumentIssue | null => {
     if (!row) return null;
-    if (documentType === "TRANSPORT_AUTHORIZATION" && row.payload === null) {
-      // O DTO oculta o retrato no histórico. A rota de impressão recebe documentId.
-      const metadata = readIssueMetadata(row, documentType);
-      return metadata ? { ...metadata, payload: null } : null;
-    }
-    return adaptIssue(row, documentType);
+    const metadata = readIssueMetadata(row, documentType);
+    return metadata ? { ...metadata, payload: null } : null;
   });
   if (issues.some((issue) => issue === null)) return null;
   const sorted = (issues as ExitDocumentIssue[]).sort((a, b) => Date.parse(b.issuedAt) - Date.parse(a.issuedAt));
   return sorted.filter((issue, index) => sorted.findIndex((item) => item.documentId === issue.documentId) === index);
 }
 
-/** Resposta do POST …/issue-and-print (201): o retrato guardado e o registro da impressão. */
+/** Lê o retrato da emissão escolhida. */
+export function adaptIssuedDocumentDetail(
+  response: unknown, documentType: VersionedExitDocumentType, documentId: string,
+): IssuedExitDocument["issue"] | null {
+  const row = readRecord(readRecord(response)?.data);
+  return row?.documentType === documentType && row.documentId === documentId ? adaptIssue(row, documentType) : null;
+}
+
+/** O POST devolve o retrato guardado e o registro da impressão. */
 export function adaptIssuedPrint(response: unknown, documentType: VersionedExitDocumentType): IssuedExitDocument | null {
   const data = readRecord(readRecord(response)?.data);
   const row = readRecord(data?.document);

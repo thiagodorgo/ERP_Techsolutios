@@ -312,7 +312,8 @@ test("T-56: o caminho que o menu do servidor publica tem rota na tela, guardada 
   const declared = app.split("<Route").filter((block) => block.includes(`path="${menuPath}"`));
   assert.equal(declared.length, 1, `rotas ${menuPath} no App.tsx`);
   assert.ok(declared[0]!.includes(`<PermissionGuard permissions={[${menuPermissions}]}>`), "o guard da rota é a permissão do menu");
-  assert.match(declared[0]!, /<AuthorityUnitYardsRoute \/>/);
+  assert.match(declared[0]!, /<AuthorityUnitYardsPage \/>/);
+  assert.match(app, /const AuthorityUnitYardsPage = lazy\(\(\) => import\("\.\/modules\/registry\/authority-units\/pages\/AuthorityUnitsPage"\)\.then\(\(m\) => \(\{ default: m\.AuthorityUnitYardsRoute \}\)\)\);/);
 
   let unmount = await mount({ page: AuthorityUnitYardsRoute, url: menuPath });
   says("Órgãos e unidades");

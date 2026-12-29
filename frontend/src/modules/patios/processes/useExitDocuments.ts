@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 
 import type { TermHistoryItem } from "./exit-documents.adapter";
-import { ExitDocumentError, getExitDocument, listExitDocumentPrints, listIssuedExitDocuments, listTermHistory } from "./exit-documents.service";
+import { ExitDocumentError, getExitDocument, getIssuedExitDocument, listExitDocumentPrints, listIssuedExitDocuments, listTermHistory } from "./exit-documents.service";
 import { listProcessParties } from "./processes.service";
 import type { ExitDocumentIssue, ExitDocumentPayload, ExitDocumentPrintRecord, ExitDocumentType, ExitDocumentsApiContext } from "./exit-documents.types";
 
@@ -94,6 +94,36 @@ export function useExitDocumentLoad(context: ExitDocumentsApiContext | undefined
 
   const retry = useCallback(() => setAttempt((current) => current + 1), []);
   return { load, retry };
+}
+
+type ExitDocumentSnapshotLoad =
+  | { readonly status: "idle" | "loading" | "forbidden" | "error" }
+  | { readonly status: "ready"; readonly payload: ExitDocumentPayload };
+
+/** Carrega apenas o retrato selecionado. Metadados de transporte bastam para a reimpressão por ID. */
+export function useExitDocumentSnapshot(
+  context: ExitDocumentsApiContext | undefined, processId: string, documentType: ExitDocumentType, documentId: string | null,
+): { readonly load: ExitDocumentSnapshotLoad; readonly retry: () => void } {
+  const [attempt, setAttempt] = useState(0);
+  const request = useMemo(() => context && documentId && (documentType === "DRIVER_TERM" || documentType === "REPAIR_SHOP_TERM")
+    ? { context, processId, documentType, documentId, attempt }
+    : null, [context, processId, documentType, documentId, attempt]);
+  const [result, setResult] = useState<{ readonly request: typeof request; readonly load: ExitDocumentSnapshotLoad }>();
+  useEffect(() => {
+    if (!request) return;
+    let cancelled = false;
+    getIssuedExitDocument(request.context, request.processId, request.documentType, request.documentId)
+      .then((payload) => {
+        if (!cancelled) setResult({ request, load: { status: "ready", payload } });
+      })
+      .catch((error: unknown) => {
+        if (cancelled) return;
+        setResult({ request, load: { status: error instanceof ExitDocumentError && error.status === 403 ? "forbidden" : "error" } });
+      });
+    return () => { cancelled = true; };
+  }, [request]);
+  const retry = useCallback(() => setAttempt((current) => current + 1), []);
+  return { load: !request ? { status: "idle" } : result?.request === request ? result.load : { status: "loading" }, retry };
 }
 
 export type TransporterChoice = {

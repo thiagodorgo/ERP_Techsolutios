@@ -3,7 +3,7 @@ import test from "node:test";
 
 import { listQueue } from "../../portals/authority-portal/src/api";
 import { toPortalQueuePageDto } from "../../src/modules/authority/authority-portal.dto";
-import { PORTAL_QUEUE_METADATA, PORTAL_QUEUE_STATUSES } from "../../src/modules/authority/authority-portal-queue.service";
+import { PORTAL_QUEUE_METADATA, PORTAL_QUEUE_STATUSES } from "../../src/modules/authority/authority-portal-queue.contract";
 import { adaptProcessDetailResponse, getVehicleLabel } from "../src/modules/patios/processes/processes.adapter";
 
 test("M10-08 08c web: console e portal cobrem o que saiu do app", async (t) => {

@@ -2,6 +2,7 @@ import { isMockMode } from "../../../config/env";
 import { ApiError, apiRequest } from "../../../services/api/client";
 import {
   adaptExitDocument,
+  adaptIssuedDocumentDetail,
   adaptIssuedDocuments,
   adaptIssuedPrint,
   adaptPrintList,
@@ -89,7 +90,7 @@ function documentsPath(processId: string): string {
   return `/impound-processes/${encodeURIComponent(processId)}/documents`;
 }
 
-// B-LEG-M02-12 — GET …/documents (impound:read): emissões deste tipo. Transporte traz só metadados.
+// B-LEG-M02-12 — GET …/documents (impound:read): metadados das emissões deste tipo.
 export async function listIssuedExitDocuments(
   context: ExitDocumentsApiContext,
   processId: string,
@@ -100,6 +101,22 @@ export async function listIssuedExitDocuments(
     const issues = adaptIssuedDocuments(await apiRequest<unknown>(documentsPath(processId), context), documentType);
     if (!issues) throw new ExitDocumentError(502, "issued_contract_invalid");
     return issues;
+  } catch (error) {
+    rethrow(error);
+  }
+}
+
+export async function getIssuedExitDocument(
+  context: ExitDocumentsApiContext,
+  processId: string,
+  documentType: Exclude<VersionedExitDocumentType, "TRANSPORT_AUTHORIZATION">,
+  documentId: string,
+): Promise<ExitDocumentPayload> {
+  try {
+    const path = `${documentsPath(processId)}/${encodeURIComponent(documentId)}`;
+    const issue = adaptIssuedDocumentDetail(await apiRequest<unknown>(path, context), documentType, documentId);
+    if (!issue) throw new ExitDocumentError(502, "issued_contract_invalid");
+    return issue.payload;
   } catch (error) {
     rethrow(error);
   }

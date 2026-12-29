@@ -9,7 +9,7 @@ import { EXIT_DOCUMENT_LABELS, isVersionedExitDocument } from "../../exit-docume
 import { ExitDocumentError, issueAndPrintExitDocument, registerPrint } from "../../exit-documents.service";
 import type { ExitDocumentIssue, ExitDocumentPayload, ExitDocumentPrintRecord, ExitDocumentType, ExitDocumentsApiContext } from "../../exit-documents.types";
 import { formatDateTime } from "../../processes.adapter";
-import { useExitDocumentLoad } from "../../useExitDocuments";
+import { useExitDocumentLoad, useExitDocumentSnapshot } from "../../useExitDocuments";
 import { AutorizacaoTransporteDocument } from "./AutorizacaoTransporteDocument";
 import { TransporterChoiceDialog } from "./TransporterChoiceDialog";
 import { TermoCondutorDocument } from "./TermoCondutorDocument";
@@ -114,8 +114,12 @@ function ExitDocumentPrintShell({
     ...returned.filter((issue) => !loadedIssues.some((item) => item.documentId === issue.documentId)),
     ...loadedIssues.map((issue) => returned.find((item) => item.documentId === issue.documentId) ?? issue),
   ];
-  const current = issues.find((issue) => issue.documentId === selectedId) ?? issues[0] ?? null;
-  const payload = load.status === "ready" ? (current ?? load).payload : null;
+  const current = (selectedId === null ? issues[0] : issues.find((issue) => issue.documentId === selectedId)) ?? null;
+  const selectedMissing = load.status === "ready" && selectedId !== null && !current;
+  const snapshot = useExitDocumentSnapshot(context, processId, documentType, current && !current.payload ? current.documentId : null);
+  const payload = load.status !== "ready" || selectedMissing ? null
+    : current ? current.payload ?? (snapshot.load.status === "ready" ? snapshot.load.payload : null)
+    : load.payload;
   const logo = useDecodedLogo(context, payload ? logoSource(payload) : null, loadLogo);
   const [registering, setRegistering] = useState(false);
   const [registerError, setRegisterError] = useState<string | null>(null);
@@ -124,7 +128,8 @@ function ExitDocumentPrintShell({
   // Trava síncrona: dois cliques antes do redesenho não emitem duas vezes.
   const busy = useRef(false);
   const logoSettled = logo.status !== "loading";
-  const printReady = load.status === "ready" && (current !== null || (payload !== null && canIssueNew)) && logoSettled && !registering && pendingPrint === null;
+  const mayPrint = current ? payload !== null || documentType === "TRANSPORT_AUTHORIZATION" : payload !== null && canIssueNew;
+  const printReady = load.status === "ready" && mayPrint && logoSettled && !registering && pendingPrint === null;
   const label = EXIT_DOCUMENT_LABELS[documentType];
 
   // O retrato devolvido já está na folha e o logo dele está decidido: só agora o papel sai.
@@ -210,23 +215,23 @@ function ExitDocumentPrintShell({
         </header>
 
         <div style={body}>
-          {load.status === "loading" ? (
+          {load.status === "loading" || snapshot.load.status === "loading" ? (
             <div className="exit-document-noprint" role="status" aria-label="Carregando o documento">
               <Skeleton lines={8} />
             </div>
           ) : null}
-          {load.status === "forbidden" ? (
+          {load.status === "forbidden" || snapshot.load.status === "forbidden" ? (
             <div className="exit-document-noprint">
               <Alert title="Acesso não permitido" tone="warning">
                 O seu perfil não pode emitir este documento de saída.
               </Alert>
             </div>
           ) : null}
-          {load.status === "error" ? (
+          {load.status === "error" || snapshot.load.status === "error" || selectedMissing ? (
             <div className="exit-document-noprint">
               <Alert title="Não foi possível carregar o documento" tone="danger">
-                <span>{load.message} </span>
-                <button type="button" className="pat-btn" onClick={retry}>
+                <span>{load.status === "error" ? load.message : "Os dados da emissão escolhida não chegaram."} </span>
+                <button type="button" className="pat-btn" onClick={snapshot.load.status === "error" ? snapshot.retry : retry}>
                   Tentar de novo
                 </button>
               </Alert>
@@ -262,7 +267,7 @@ function ExitDocumentPrintShell({
           ) : null}
           {current && issues.length > 1 ? (
             <div className="exit-document-noprint">
-              <Select label="Emissão" value={current.documentId} disabled={!printReady} onChange={(event) => setSelectedId(event.target.value)}>
+              <Select label="Emissão" value={current.documentId} disabled={registering || pendingPrint !== null || load.status !== "ready"} onChange={(event) => setSelectedId(event.target.value)}>
                 {issues.map((issue) => (
                   <option key={issue.documentId} value={issue.documentId}>
                     {formatDateTime(issue.issuedAt)}
