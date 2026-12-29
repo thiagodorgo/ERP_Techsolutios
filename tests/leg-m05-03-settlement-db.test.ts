@@ -6,6 +6,7 @@ import { createPgAdapter } from "../src/database/pg-connection.js";
 import { withTenantRls } from "../src/database/rls.js";
 import { recordConfirmedImpoundPayoutCredits } from "../src/modules/impound-payments/impound-payment.provider-event.js";
 import type { TrustedImpoundPayment } from "../src/modules/impound-payments/impound-payment.types.js";
+import { PrismaPayoutSettlementRepository } from "../src/modules/payouts/payout-settlement-prisma.repository.js";
 import { PrismaPayoutObligationRepository } from "../src/modules/payouts/payout-obligation-prisma.repository.js";
 import { persistPayoutObligationReceipt } from "../src/modules/payouts/payout-settlement.service.js";
 import type { LegacyObligationConfirmationPort } from "../src/modules/payouts/payout-legacy-confirmation.port.js";
@@ -51,9 +52,18 @@ test("T-01/T-02 F1 · duas entregas simultâneas fazem uma baixa e o replay pres
       await tx.tenantPayoutSetting.create({ data: {
         tenant_id: tenantId, invoice_tax_rate: 5, municipal_tax_rate: 2, valid_from: at,
       } });
+      const platform = await tx.payoutRecipient.create({ data: {
+        tenant_id: tenantId, kind: "PLATFORM", display_name: "Plataforma interna", effective_from: at,
+        created_by: actor.id, updated_by: actor.id,
+      } });
+      await tx.payoutPlatformMarginRule.create({ data: {
+        tenant_id: tenantId, version: 1, percentage: "2.50", status: "ACTIVE", effective_from: at,
+        reason: "Margem interna do cenário", contract_approved_at: at, contract_approved_by: actor.id,
+        created_by: actor.id, updated_by: actor.id,
+      } });
       const charge = await tx.payoutCharge.create({ data: {
         tenant_id: tenantId, yard_id: yard.id, process_id: process.id, intent_id: intent.id, rule_business_at: at,
-        gross_amount: 100, service_due_amount: 100, platform_margin_amount: 0, gateway_fee_amount: 0,
+        gross_amount: "102.50", service_due_amount: 100, platform_margin_amount: "2.50", gateway_fee_amount: 0,
         tax_invoice_amount: 5, tax_municipal_amount: 2, distributable_base_amount: 93, yard_active: true,
       } });
       const part = { tenant_id: tenantId, process_id: process.id, intent_id: intent.id, charge_id: charge.id };
@@ -64,7 +74,10 @@ test("T-01/T-02 F1 · duas entregas simultâneas fazem uma baixa e o replay pres
         ...part, reason: "NO_RULE", amount: 93, remaining_amount: 93,
       } });
       await tx.payoutAllocation.update({ where: { id: allocation.id, tenant_id: tenantId }, data: { status: "SENT" } });
-      return { process, yard, intent, recipient, allocation };
+      const margin = await tx.payoutAllocation.create({ data: {
+        ...part, kind: "PLATFORM_MARGIN", recipient_id: platform.id, amount: "2.50",
+      } });
+      return { process, yard, intent, recipient, allocation, margin };
     });
 
     const binding = {
@@ -77,7 +90,7 @@ test("T-01/T-02 F1 · duas entregas simultâneas fazem uma baixa e o replay pres
       creditedCents: 700, creditedAt: at.toISOString(),
     };
     const payment = {
-      ...binding, channel: "NEW", state: "PAID", currency: "BRL", expectedCents: 10000,
+      ...binding, channel: "NEW", state: "PAID", currency: "BRL", expectedCents: 10250,
       accumulatedCents: 10500, confirmedAt: at.toISOString(), evidenceRef: "requery-fixture", recipientCredits: [credit],
     } as const;
     const notice: TrustedImpoundPayment = {
@@ -95,6 +108,9 @@ test("T-01/T-02 F1 · duas entregas simultâneas fazem uma baixa e o replay pres
       `,
       receipts: await tx.payoutObligationReceipt.count({ where: { tenant_id: tenantId } }),
     }));
+    const external = await withTenantRls(db, tenantId, tx => new PrismaPayoutSettlementRepository(tx).readCharge(binding));
+    assert.equal(external?.grossCents, 10_250);
+    assert.deepEqual(external?.allocations.map(({ id }) => id), [seeded.allocation.id]);
     const initial = await snapshot();
     const refused = await withTenantRls(db, tenantId, tx => recordConfirmedImpoundPayoutCredits(
       tx, notice, binding, { ...payment, recipientCredits: [{ ...credit, accountRef: "incompatible" }] }, position, noLegacy,
@@ -125,6 +141,11 @@ test("T-01/T-02 F1 · duas entregas simultâneas fazem uma baixa e o replay pres
     assert.deepEqual(after.part, { ...initial.part, status: "SETTLED" });
     assert.deepEqual(after.settlements, [{ credit_ref: credit.creditRef, credited_cents: 700 }]);
     assert.equal(after.receipts, 1);
+    const marginAfter = await withTenantRls(db, tenantId, tx =>
+      tx.payoutAllocation.findUniqueOrThrow({ where: { id: seeded.margin.id, tenant_id: tenantId } }));
+    assert.deepEqual(marginAfter, seeded.margin);
+    assert.equal(marginAfter.payment_account_ref, null);
+    assert.equal(marginAfter.status, "CALCULATED");
     assert.equal((await confirm()).status, "REPLAY");
     assert.deepEqual(await snapshot(), after);
     await assert.rejects(withTenantRls(db, tenantId, tx => tx.$executeRaw`
