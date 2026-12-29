@@ -358,28 +358,114 @@ if (!connectionString) {
     assert.deepEqual(await foto(m), antes);
   });
 
-  test("T-TOP-03 Contas a Receber desligada: as cinco operações de títulos seguem recusadas, embora Contas a Pagar esteja ligada", async () => {
+  test("T-TOP-03 negação individual por lado protege títulos reais em Receber e Pagar", async () => {
     const m = await mundo();
-    const quem = await pessoa(m, "negado-receber", ["legacy_finance"], true);
-    const operacoes = [
-      ["GET", "/financial-titles?view=payable_open", undefined],
-      ["GET", "/financial-titles/next-document?direction=payable", undefined],
-      ["GET", `/financial-titles/${randomUUID()}`, undefined],
-      ["POST", "/financial-titles", {}],
-      ["POST", `/financial-titles/${randomUUID()}/pay`, {}],
-    ] as const;
-    for (const [metodo, caminho, corpo] of operacoes) {
-      const ligada = await chamar(m, quem, metodo, caminho, corpo, "/finance");
-      assert.notEqual(ligada.reason, "screen_permission_required", `${metodo} ${caminho} com a tela ligada: ${ligada.texto}`);
-    }
-    await negar(m, quem, "screen:finance.receivables");
-    for (const [metodo, caminho, corpo] of operacoes) {
-      for (const pagina of ["/finance", "/finance?aba=pag", undefined]) {
-        const resposta = await chamar(m, quem, metodo, caminho, corpo, pagina);
-        assert.deepEqual([resposta.status, resposta.reason], [403, "screen_permission_required"], `${metodo} ${caminho} de ${pagina}: ${resposta.texto}`);
+    const admin = m.h.admin;
+    const where = { tenant_id: m.org };
+    const paginas = ["/finance", "/finance?aba=pag", "/finance?aba=rec", undefined] as const;
+    const motivosDeRecusa = ["screen_permission_required", "direction_forbidden"];
+    const criarCorpo = (direction: "payable" | "receivable") => ({
+      direction,
+      account_id: m.a.conta,
+      yard_id: m.a.patio,
+      party_type: "other",
+      party_name: "Parte sintética T-TOP-03",
+      amount: 100,
+      issue_date: "2026-12-01",
+      due_date: "2026-12-30",
+    });
+    const corpoBaixa = { account_id: m.a.conta, yard_id: m.a.patio, amount: 25, payment_method: "pix" };
+    const semearTitulo = async (direction: "payable" | "receivable", document: string) => {
+      const { issue_date, due_date, ...body } = criarCorpo(direction);
+      return admin.financialTitle.create({
+        data: {
+          ...where,
+          ...body,
+          document,
+          issue_date: new Date(issue_date),
+          due_date: new Date(due_date),
+          competencia: "2026-12",
+        },
+      });
+    };
+    const titulos = {
+      payable: await semearTitulo("payable", "904301"),
+      receivable: await semearTitulo("receivable", "904302"),
+    };
+    const fotoTitulos = async () => ({
+      titulos: await admin.financialTitle.findMany({ where, orderBy: { id: "asc" } }),
+      baixas: await admin.financialEntry.findMany({ where, orderBy: { id: "asc" } }),
+      historico: await admin.financialTitleChange.findMany({ where, orderBy: { id: "asc" } }),
+      lancamentos: await admin.financialTitleLaunch.findMany({ where, orderBy: { id: "asc" } }),
+    });
+    const chamarTitulo = (quem: Pessoa, method: string, caminho: string, pagina?: string, body?: Record<string, unknown>) =>
+      requestJson(m.h.baseUrl, "/api/v1" + caminho, {
+        method,
+        headers: { ...quem.headers, ...(pagina ? { "x-screen-path": pagina } : {}) },
+        ...(body === undefined ? {} : { body }),
+      });
+
+    for (const caso of [
+      { negado: "receivable", ligado: "payable", chave: "screen:finance.receivables", paginaLigada: "/finance?aba=pag" },
+      { negado: "payable", ligado: "receivable", chave: "screen:finance.payables", paginaLigada: "/finance?aba=rec" },
+    ] as const) {
+      const quem = await pessoa(m, "negado-" + caso.negado, ["legacy_finance"], true);
+      await negar(m, quem, caso.chave);
+      const negado = titulos[caso.negado];
+      const ligado = titulos[caso.ligado];
+      const antes = await fotoTitulos();
+      const rotaTitulo = "/financial-titles/" + negado.id;
+      const operacoes = [
+        ["GET", "/financial-titles?view=" + caso.negado + "_open", undefined],
+        ["GET", "/financial-titles/next-document?direction=" + caso.negado, undefined],
+        ["GET", rotaTitulo, undefined],
+        ["POST", "/financial-titles", criarCorpo(caso.negado)],
+        ["POST", rotaTitulo + "/pay", corpoBaixa],
+      ] as const;
+      const semDadosDeTitulo = (body: Record<string, unknown>, contexto: string) => {
+        assert.equal(Object.hasOwn(body, "data"), false, contexto);
+        assert.equal(Object.hasOwn(body, "items"), false, contexto);
+        const serialized = JSON.stringify(body);
+        assert.equal(serialized.includes(negado.id), false, contexto);
+        assert.equal(serialized.includes(negado.document!), false, contexto);
+      };
+
+      for (const pagina of paginas) {
+        for (const [metodo, caminho, corpo] of operacoes) {
+          const resposta = await chamarTitulo(quem, metodo, caminho, pagina, corpo);
+          const contexto = caso.negado + " " + metodo + " " + caminho + " de " + pagina;
+          assert.equal(resposta.status, 403, contexto);
+          assert.ok(motivosDeRecusa.includes(resposta.body.error?.reason ?? ""), contexto);
+          semDadosDeTitulo(resposta.body, contexto);
+        }
+        const inexistente = "/financial-titles/" + randomUUID();
+        for (const [metodo, caminho, corpo] of [
+          ["GET", "/financial-titles/next-document", undefined],
+          ["GET", "/financial-titles/next-document?direction=invalida", undefined],
+          ["GET", inexistente, undefined],
+          ["POST", inexistente + "/pay", corpoBaixa],
+        ] as const) {
+          const resposta = await chamarTitulo(quem, metodo, caminho, pagina, corpo);
+          const contexto = caso.negado + " " + metodo + " " + caminho + " de " + pagina;
+          assert.ok(resposta.status >= 400 && resposta.status < 500, contexto);
+          semDadosDeTitulo(resposta.body, contexto);
+        }
       }
+
+      const lista = await chamarTitulo(quem, "GET", "/financial-titles?view=" + caso.ligado + "_open", caso.paginaLigada);
+      assert.equal(lista.status, 200, caso.ligado);
+      assert.ok(Array.isArray(lista.body.items));
+      assert.ok(lista.body.items.some((item: { id: string }) => item.id === ligado.id));
+      assert.ok(lista.body.items.every((item: { id: string; direction: string }) => item.id !== negado.id && item.direction === caso.ligado));
+      const detalhe = await chamarTitulo(quem, "GET", "/financial-titles/" + ligado.id, caso.paginaLigada);
+      assert.equal(detalhe.status, 200, caso.ligado);
+      assert.ok(detalhe.body.data && typeof detalhe.body.data === "object");
+      const data = detalhe.body.data as { id?: unknown; direction?: unknown };
+      assert.deepEqual([data.id, data.direction], [ligado.id, caso.ligado]);
+      assert.deepEqual(await fotoTitulos(), antes, "a matriz de " + caso.negado + " não gravou títulos, baixas ou histórico");
     }
   });
+
 
   test("T-TOP-03 perfis somam: Operador de pátio + Gestor não perde o que o Gestor abre sozinho", async () => {
     const m = await mundo();
