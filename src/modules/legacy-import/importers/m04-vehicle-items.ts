@@ -4,19 +4,21 @@ import type { ChargeKind } from "../../charging/charge.types.js";
  * d18item — classificação dos itens do veículo antigo (`veiculos_itens`) para o tipo de cobrança do ERP.
  *
  * Sinal primário: `vei_tipo_cobranca` (Diária | Unitária | Por KM Rodado | Por Hora | Por Valor | vazio).
- * O id do item (`vei_item`) NUNCA classifica sozinho — o significado de cada id muda por organização e o
- * único id cravado no dicionário é "9 = diária". A descrição (`vei_descricao`) é a cópia congelada do catálogo
- * e confirma (não decide). Regra em `EXEC/resposta-d17itens-2912.md` §4; decisão do dono vence.
+ * O id do item (`vei_item`) NUNCA classifica sozinho — o significado de cada id muda por organização e o único
+ * id cravado no dicionário é "9 = diária". Para a remoção, a descrição congelada (`vei_descricao`) é exigida
+ * como confirmação e o `vei_item` precisa existir no catálogo da organização recebido pela função: nada de
+ * aceitar texto solto. Regra em `EXEC/resposta-d17itens-2912.md` §4; decisão do dono vence.
  *
  * Dinheiro em centavos (bigint) ou decimal textual — nunca float. Repetir a carga não duplica (função pura;
- * o agregado desduplica por `vei_id`).
+ * o agregado desduplica por `vei_id` e recusa conteúdo divergente, inclusive de valor).
  */
 
 export type LegacyVehicleItemHoldReason =
   | "empty_billing_type" // vei_tipo_cobranca vazio — 9,2% do legado; não se adivinha
   | "unknown_billing_type" // valor fora do vocabulário {Diária, Unitária, Por KM Rodado, Por Hora, Por Valor}
   | "missing_vehicle" // vei_id_veic null (órfãs) — sem vínculo ao processo não há cobrança provável
-  | "missing_catalog_item" // vei_item null — sem itens_planilha correspondente
+  | "missing_description" // remoção sem vei_descricao — a descrição confirma (não decide) a remoção
+  | "missing_catalog_item" // vei_item null OU sem itens_planilha correspondente no catálogo recebido
   | "missing_sector_sheet" // vei_id_planilha_setor null — sem a tabela do setor de onde sai o preço
   | "daily_without_period"; // Diária sem vei_inicio/vei_final — sem período não há prova da diária
 
@@ -25,6 +27,12 @@ export type LegacyVehicleItemChargeKind = Extract<ChargeKind, "DAILY" | "REMOVAL
 export type LegacyVehicleItemClassification =
   | { readonly kind: LegacyVehicleItemChargeKind }
   | { readonly kind: null; readonly kindReason: LegacyVehicleItemHoldReason };
+
+/** Item do catálogo da organização (`itens_planilha`) para comprovar que `vei_item` existe de fato. */
+export type LegacyVehicleItemCatalogEntry = {
+  readonly it_id: string;
+  readonly it_apagado?: string | null;
+};
 
 /** Linha `veiculos_itens` do dump legado, já com os textos convertidos de latin1 para UTF-8 na migração. */
 export type LegacyVehicleItemRow = {
@@ -74,11 +82,31 @@ function isAdjustment(row: LegacyVehicleItemRow): boolean {
   return false;
 }
 
-export function classifyLegacyVehicleItem(row: LegacyVehicleItemRow): LegacyVehicleItemClassification {
-  if (isAdjustment(row)) return { kind: "ADJUSTMENT" };
+/** O item existe no catálogo recebido: id correspondente e não apagado. Sem catálogo não há confirmação. */
+function catalogHasItem(catalog: readonly LegacyVehicleItemCatalogEntry[] | null | undefined, itemId: string): boolean {
+  if (!catalog) return false;
+  return catalog.some((entry) => text(entry.it_id) === itemId && text(entry.it_apagado) !== "S");
+}
 
+/** Remoção (Unitária/KM/Hora): exige descrição comprovada e item presente no catálogo da organização. */
+function classifyRemoval(row: LegacyVehicleItemRow, catalog: readonly LegacyVehicleItemCatalogEntry[] | null | undefined): LegacyVehicleItemClassification {
+  if (text(row.vei_descricao) === null) return { kind: null, kindReason: "missing_description" };
+  const itemId = text(row.vei_item);
+  if (itemId === null) return { kind: null, kindReason: "missing_catalog_item" };
+  if (text(row.vei_id_planilha_setor) === null) return { kind: null, kindReason: "missing_sector_sheet" };
+  if (!catalogHasItem(catalog, itemId)) return { kind: null, kindReason: "missing_catalog_item" };
+  return { kind: "REMOVAL" };
+}
+
+export function classifyLegacyVehicleItem(
+  row: LegacyVehicleItemRow,
+  catalog?: readonly LegacyVehicleItemCatalogEntry[] | null,
+): LegacyVehicleItemClassification {
   const tipo = text(row.vei_tipo_cobranca);
+  // G1: tipo vazio/nulo vai SEMPRE para a espera, inclusive com saldo/quantidade negativos (guarda antes do ajuste).
   if (tipo === null) return { kind: null, kindReason: "empty_billing_type" };
+
+  if (isAdjustment(row)) return { kind: "ADJUSTMENT" };
 
   if (text(row.vei_id_veic) === null) return { kind: null, kindReason: "missing_vehicle" };
 
@@ -91,9 +119,7 @@ export function classifyLegacyVehicleItem(row: LegacyVehicleItemRow): LegacyVehi
     case "Unitária":
     case "Por KM Rodado":
     case "Por Hora":
-      if (text(row.vei_item) === null) return { kind: null, kindReason: "missing_catalog_item" };
-      if (text(row.vei_id_planilha_setor) === null) return { kind: null, kindReason: "missing_sector_sheet" };
-      return { kind: "REMOVAL" };
+      return classifyRemoval(row, catalog);
     case "Por Valor":
       return { kind: "ADDITIONAL" };
     default:
@@ -106,32 +132,52 @@ export type ClassifiedVehicleItem = {
   readonly classification: LegacyVehicleItemClassification;
 };
 
-/**
- * Classifica a lista desduplicando pela identidade exata (`vei_id`). Repetir a carga da mesma linha devolve a
- * MESMA classificação uma única vez; duplicatas com conteúdo divergente são recusadas (nunca duas cobranças).
- */
 function classificationKey(c: LegacyVehicleItemClassification): string {
   return c.kind === null ? `hold:${c.kindReason}` : c.kind;
 }
 
-export function classifyLegacyVehicleItems(rows: readonly LegacyVehicleItemRow[]): readonly ClassifiedVehicleItem[] {
-  const seen = new Map<string, LegacyVehicleItemClassification>();
+/** Conteúdo normalizado da linha: a mesma identidade (`vei_id`) exige o MESMO conteúdo, inclusive valor. */
+function itemContentKey(row: LegacyVehicleItemRow): string {
+  return [
+    text(row.vei_tipo_cobranca),
+    text(row.vei_descricao),
+    text(row.vei_item),
+    text(row.vei_id_planilha_setor),
+    text(row.vei_id_veic),
+    text(row.vei_inicio),
+    text(row.vei_final),
+    signedCents(row.vei_valtotal)?.toString() ?? "",
+    signedInteger(row.vei_quant_cobrada)?.toString() ?? "",
+  ].join("\0");
+}
+
+/**
+ * Classifica a lista desduplicando pela identidade exata (`vei_id`). Repetir a carga da mesma linha devolve a
+ * MESMA classificação uma única vez; duplicatas com conteúdo divergente (tipo, descrição, período ou VALOR)
+ * são recusadas (nunca duas cobranças nem divergência descartada em silêncio).
+ */
+export function classifyLegacyVehicleItems(
+  rows: readonly LegacyVehicleItemRow[],
+  catalog?: readonly LegacyVehicleItemCatalogEntry[] | null,
+): readonly ClassifiedVehicleItem[] {
+  const seen = new Map<string, { readonly key: string; readonly classification: LegacyVehicleItemClassification }>();
   for (const row of rows) {
     const sourceKey = text(row.vei_id);
     if (sourceKey === null) {
       throw new Error("legacy_vehicle_item_source_key_required");
     }
-    const classification = classifyLegacyVehicleItem(row);
+    const classification = classifyLegacyVehicleItem(row, catalog);
+    const key = `${classificationKey(classification)}\0${itemContentKey(row)}`;
     const previous = seen.get(sourceKey);
     if (previous !== undefined) {
-      if (classificationKey(previous) !== classificationKey(classification)) {
+      if (previous.key !== key) {
         throw new Error(`legacy_vehicle_item_conflicting_duplicate:${sourceKey}`);
       }
       continue;
     }
-    seen.set(sourceKey, classification);
+    seen.set(sourceKey, { key, classification });
   }
-  return [...seen].map(([sourceKey, classification]) => ({ sourceKey, classification }));
+  return [...seen].map(([sourceKey, { classification }]) => ({ sourceKey, classification }));
 }
 
 // Guarda de tipo em tempo de compilação: o vocabulário de remoção do legado não sai do conjunto de tipos do ERP.
