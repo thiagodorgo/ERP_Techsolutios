@@ -456,7 +456,7 @@ export function FinanceiroViewA({
 
   // B-LEG-M13-08 (08a) — liquidado por meio na competência corrente; clicar filtra o extrato por aquele meio (R-1850.1).
   const meioAtivo = state.target?.startsWith("meio:") ? state.target.slice(5) : null;
-  const meios = model.summaryLoading ? null : (
+  const meios = model.summaryLoading || !readStatement ? null : (
     <div style={{ ...card, marginBottom: 16 }}>
       <div style={cardTitle}>{`Liquidado por meio de pagamento${competencia ? ` · ${monthName(competencia)}` : ""}`}</div>
       <div style={cardSub}>Resumo do servidor. Clique num meio para ver o extrato filtrado por ele.</div>

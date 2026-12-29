@@ -70,6 +70,7 @@ test("T-07A-02: a rota e os atalhos exigem tela e ação de cada subtela finance
 
   const home = await mount(FinanceiroPage, { url: "/finance", permissions: reads });
   try {
+    assert.equal(calls.some((call) => call.query.has("reconciled")), false, "sem preload da conciliação");
     const entries = elements(home.container, (element) => element.tagName === "A" || element.getAttribute("role") === "tab");
     for (const label of ["Contas", "Contas e extrato", "Conciliação", "Financeiro antigo"]) {
       assert.equal(entries.some((element) => element.textContent === label), false, label);

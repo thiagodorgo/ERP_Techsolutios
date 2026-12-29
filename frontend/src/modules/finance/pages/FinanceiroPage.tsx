@@ -218,8 +218,8 @@ function FinanceiroTabs() {
     for (const id of accountKey ? accountKey.split(",") : []) queries[AGGREGATE_KEYS.account(id)] = { groupBy: "none", reconciled: false, accountId: id };
     return queries;
   }, [accountKey]);
-  const situationAggregates = useEntriesAggregate(SITUATION_QUERIES, { enabled: access.readEntries });
-  const accountAggregates = useEntriesAggregate(accountQueries, { enabled: access.readEntries });
+  const situationAggregates = useEntriesAggregate(SITUATION_QUERIES, { enabled: readReconciliation });
+  const accountAggregates = useEntriesAggregate(accountQueries, { enabled: readReconciliation });
   const focusedQueries = useMemo(() => {
     if (!viewState.accountId) return {};
     const accountId = viewState.accountId;
@@ -231,7 +231,7 @@ function FinanceiroTabs() {
       [AGGREGATE_KEYS.accountMonths(accountId)]: { groupBy: "month", accountId, from: range.from, to: range.to },
     } satisfies Readonly<Record<string, EntriesAggregateQuery>>;
   }, [viewState.accountId]);
-  const focusedAggregates = useEntriesAggregate(focusedQueries, { enabled: access.readEntries && accountScopedReady });
+  const focusedAggregates = useEntriesAggregate(focusedQueries, { enabled: readReconciliation && accountScopedReady });
   const routineQueries = useMemo(() => {
     const accountId = viewState.accountId;
     const account = accountId ? { accountId } : {};
@@ -246,7 +246,7 @@ function FinanceiroTabs() {
     }
     return queries;
   }, [viewState.accountId]);
-  const routineAggregates = useEntriesAggregate(routineQueries, { enabled: access.readEntries && accountScopedReady });
+  const routineAggregates = useEntriesAggregate(routineQueries, { enabled: readReconciliation && accountScopedReady });
 
   // O hook de contas só busca o saldo das ativas; o trilho da B consulta também o das desativadas, nunca um valor inventado.
   const inactiveKey = appearance === "B" ? accounts.items.filter((account) => !account.active).map((account) => account.id).join(",") : "";
