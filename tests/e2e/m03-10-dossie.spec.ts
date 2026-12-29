@@ -75,28 +75,34 @@ async function prepareDossier(page: Page, grants: readonly string[]) {
   return reads;
 }
 
-for (const viewport of [{ width: 390, height: 812 }, { width: 1366, height: 768 }]) {
-  test(`T-M03-10-14-WEB: guia e destino fiscal por teclado a ${viewport.width}px`, async ({ page }) => {
-    await page.setViewportSize(viewport);
-    await prepareDossier(page, [
-      "impound:read", "charging:read", "screen:impound_charges", "fiscal_documents:read", "screen:finance.fiscalDocuments",
-    ]);
-    await page.goto(dossierPath);
-    const guide = page.locator(".m03-guia-debitos");
-    await expect(guide.getByRole("heading", { name: "Guia de débitos" })).toBeVisible();
-    await expect(guide.getByRole("button", { name: /Saldo devido:.*123,45/ })).toBeVisible();
-    const fiscalLink = guide.getByRole("link", { name: "Documentos fiscais do processo" });
-    await expect(fiscalLink).toHaveAttribute("href", fiscalDestination);
-    await fiscalLink.scrollIntoViewIfNeeded();
-    await expect(fiscalLink).toBeInViewport();
-    const fiscalRead = page.waitForRequest((request) => new URL(request.url()).pathname === fiscalApiPath && request.method() === "GET");
-    await fiscalLink.focus();
-    await expect(fiscalLink).toBeFocused();
-    await page.keyboard.press("Enter");
-    await expect(page).toHaveURL(new RegExp(`/finance/documentos-fiscais\\?processId=${processId}$`));
-    expect(new URL((await fiscalRead).url()).searchParams.getAll("processId")).toEqual([processId]);
-  });
+async function checkGuideAndFiscalLink(page: Page, viewport: { width: number; height: number }) {
+  await page.setViewportSize(viewport);
+  await prepareDossier(page, [
+    "impound:read", "charging:read", "screen:impound_charges", "fiscal_documents:read", "screen:finance.fiscalDocuments",
+  ]);
+  await page.goto(dossierPath);
+  const guide = page.locator(".m03-guia-debitos");
+  await expect(guide.getByRole("heading", { name: "Guia de débitos" })).toBeVisible();
+  await expect(guide.getByRole("button", { name: /Saldo devido:.*123,45/ })).toBeVisible();
+  const fiscalLink = guide.getByRole("link", { name: "Documentos fiscais do processo" });
+  await expect(fiscalLink).toHaveAttribute("href", fiscalDestination);
+  await fiscalLink.scrollIntoViewIfNeeded();
+  await expect(fiscalLink).toBeInViewport();
+  const fiscalRead = page.waitForRequest((request) => new URL(request.url()).pathname === fiscalApiPath && request.method() === "GET");
+  await fiscalLink.focus();
+  await expect(fiscalLink).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(new RegExp(`/finance/documentos-fiscais\\?processId=${processId}$`));
+  expect(new URL((await fiscalRead).url()).searchParams.getAll("processId")).toEqual([processId]);
 }
+
+test("T-M03-10-14-WEB: guia e destino fiscal por teclado a 390px", async ({ page }) => {
+  await checkGuideAndFiscalLink(page, { width: 390, height: 812 });
+});
+
+test("T-M03-10-14-WEB: guia e destino fiscal por teclado a 1366px", async ({ page }) => {
+  await checkGuideAndFiscalLink(page, { width: 1366, height: 768 });
+});
 
 test("T-M03-10-14-URL: perfil sem as chaves de tela vê o dossiê sem débitos e tem URL fiscal recusada", async ({ page }) => {
   const reads = await prepareDossier(page, ["impound:read", "charging:read", "fiscal_documents:read"]);
