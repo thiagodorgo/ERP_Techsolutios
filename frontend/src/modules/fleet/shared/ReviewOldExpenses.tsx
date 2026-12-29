@@ -208,7 +208,7 @@ function ReviewWindow({
               setDueDate("");
             }}
             renderDetail={(row) => (
-              <div style={{ display: "flex", flexWrap: "wrap", gap: "var(--space-16)", alignItems: "flex-end" }}>
+              <div className="frota-janela" style={{ display: "flex", flexWrap: "wrap", gap: "var(--space-16)", alignItems: "flex-end" }}>
                 <DetailProp label="Data do gasto">{day(row.incurredAt)}</DetailProp>
                 <DetailProp label="Valor">{money(row.amountCents)}</DetailProp>
                 {row.partyName ? <DetailProp label="Favorecido">{row.partyName}</DetailProp> : null}
@@ -243,7 +243,7 @@ function ReviewWindow({
       {error ? <Alert title="Não foi possível concluir" tone="danger">{error}</Alert> : null}
       {body}
       {groups && group === "ready" && groups.ready.length > 0 ? (
-        <footer style={{ display: "flex", justifyContent: "flex-end", alignItems: "center", gap: "var(--space-8)", position: "sticky", bottom: 0, background: "var(--surface-panel)", paddingTop: "var(--space-8)" }}>
+        <footer className="frota-janela" style={{ display: "flex", justifyContent: "flex-end", alignItems: "center", gap: "var(--space-8)", position: "sticky", bottom: 0, background: "var(--surface-panel)", paddingTop: "var(--space-8)" }}>
           {confirming ? (
             <>
               <span role="status">Lançar {contas(chosen.length)} a pagar, com o valor e o vencimento mostrados?</span>

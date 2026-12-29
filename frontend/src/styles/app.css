@@ -10357,3 +10357,7 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
 
 /* B-FROTA-INTERLIGADA f2 — com o cartão da Frota são 7 indicadores: o valor inteiro tem de caber a 1366 px. */
 .financeiro-kpis-frota .pat-kpi__value { font-size: 15.5px; letter-spacing: -0.4px; white-space: nowrap; }
+
+/* Janelas da Frota: o botão principal usa a mesma cor do botão principal da página. */
+.frota-janela .ui-button--primary { background: var(--tela-acao); border-color: var(--tela-acao); color: var(--tela-sobre-cor); }
+.frota-janela .ui-button--primary:hover:not(:disabled) { background: var(--tela-acao-forte); border-color: var(--tela-acao-forte); }
