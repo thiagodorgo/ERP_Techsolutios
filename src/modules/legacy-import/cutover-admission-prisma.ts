@@ -3,13 +3,26 @@ import { randomUUID } from "node:crypto";
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { withTenantRls } from "../../database/rls.js";
 import { admitCutoverWork, readCutoverDrain, type CutoverAdmissionEdge, type CutoverAdmissionStore } from "./cutover-admission.js";
+import { isCutoverIdentity, matchesCutoverIdentity } from "./cutover-gates.js";
+import type { CutoverIdentity } from "./cutover-origins.js";
+import { CutoverInProgress } from "./cutover-work.js";
 import { readCutoverPolicy } from "./cutover-write-gate.js";
 
-function admissionStore(tx: Prisma.TransactionClient): CutoverAdmissionStore {
+export type ApprovedCutoverLoad = {
+  readonly tenantId: string;
+  readonly batchId: string;
+  readonly identity: CutoverIdentity;
+};
+
+function admissionStore(tx: Prisma.TransactionClient, load?: ApprovedCutoverLoad): CutoverAdmissionStore {
   return {
     async readMode(tenantId, lock) {
       const state = await readCutoverPolicy(tx, tenantId, lock);
       if (!state) return undefined;
+      if (load && (!state.t0 || load.tenantId !== tenantId || load.batchId !== state.import_batch_id ||
+          !isCutoverIdentity(load.identity) || !matchesCutoverIdentity(state, load.identity))) {
+        return "inconsistent";
+      }
 
       const { operational_mode: mode, phase } = state;
       switch (mode) {
@@ -42,6 +55,17 @@ function admissionStore(tx: Prisma.TransactionClient): CutoverAdmissionStore {
 
 export function readPrismaCutoverDrain(tx: Prisma.TransactionClient, tenantId: string) {
   return readCutoverDrain(admissionStore(tx), tenantId);
+}
+
+export async function assertCutoverLoad(
+  tx: Prisma.TransactionClient, tenantId: string, batchId: string | undefined, load?: ApprovedCutoverLoad,
+) {
+  const store = admissionStore(tx, load);
+  if (!load || !batchId || batchId !== load.batchId) {
+    await store.readMode(tenantId, "exclusive");
+    throw new CutoverInProgress();
+  }
+  if (!(await readCutoverDrain(store, tenantId)).ready) throw new CutoverInProgress();
 }
 
 async function complete(tx: Prisma.TransactionClient, tenantId: string, id: string) {

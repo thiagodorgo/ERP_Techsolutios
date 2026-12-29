@@ -151,6 +151,9 @@ async function readApprovedInput(
 
 function publicRunError(error: unknown): CoreSaasError {
   if (error instanceof CoreSaasError) return error;
+  if (error instanceof Error && error.message === "cutover_in_progress") {
+    return conflict("cutover_in_progress", "Carga suspensa durante a virada.");
+  }
   if (error instanceof LegacyImportCountMismatchError) {
     const table = legacyImportYardRelation(error.sourceTable) ? error.sourceTable : null;
     return conflict(error.reason, table

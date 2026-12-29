@@ -6,6 +6,7 @@ import { createHttpLogger } from "./infra/logging/logger.js";
 import { installFinalErrorHandler } from "./infra/http/final-error-handler.js";
 
 import { env } from "./config/env.js";
+import { createCutoverHttpGuard } from "./modules/legacy-import/cutover-work.js";
 import { createAccountRouter } from "./modules/account/account.routes.js";
 import { createCreationRequirementsRouter } from "./modules/creation-requirements/creation-requirements.routes.js";
 import {
@@ -279,6 +280,7 @@ export function createApp(service: ICoreSaasService, options: CreateAppOptions =
   // A identidade de plataforma é recusada por esta superfície antes do gate de módulo.
   app.use("/api/v1/payouts/yards/:yardId", attachAuthenticatedActor(), rejectPlatformIdentities);
   app.use("/api/v1", attachAuthenticatedActor(), createModuleGate(service));
+  app.use("/api/v1", createCutoverHttpGuard());
   // B-DEPLOY-ACESSOS-INICIAIS (F6) — quem não vê a empresa inteira não entra em área que ainda não separa por pátio. A
   // classe de cada rota está em src/modules/navigation/yard-areas.ts. O ator já foi posto na linha de cima.
   app.use("/api/v1", createYardAreaGate());

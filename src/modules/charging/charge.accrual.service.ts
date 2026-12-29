@@ -1,3 +1,4 @@
+import { runCutoverWork } from "../legacy-import/cutover-work.js";
 import { createLogger } from "../../infra/logging/logger.js";
 
 import { env } from "../../config/env.js";
@@ -163,12 +164,12 @@ export async function runDailyAccrualScan(clock: () => number = Date.now): Promi
   const result = await runAccrualRounds({
     tenantIds,
     slice: (tenantId) =>
-      service.accrueTenantSlice(tenantId, {
+      runCutoverWork(tenantId, "job", () => service.accrueTenantSlice(tenantId, {
         clock,
         maxProcesses: SLICE_MAX_PROCESSES,
         maxMs: SLICE_MAX_MS,
         minIntervalMs: LAP_MIN_INTERVAL_MS,
-      }),
+      }), () => true),
     clock,
     budgetMs: PASS_BUDGET_MS,
   });

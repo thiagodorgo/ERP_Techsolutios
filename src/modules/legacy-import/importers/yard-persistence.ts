@@ -121,9 +121,10 @@ export async function persistLegacyYardCreation(
 export function createPrismaLegacyImportRepositoryWithYards(
   client: PrismaClient,
   guardBatchCreation?: GuardLegacyImportBatchCreation,
+  guardLoad?: import("../legacy-import-prisma.repository.js").GuardLegacyLoad,
 ): PrismaLegacyImportRepository {
   return new PrismaLegacyImportRepository(
-    client, undefined, undefined, undefined, undefined, persistLegacyYards, undefined, guardBatchCreation, applyLegacyM02Media,
+    client, undefined, undefined, undefined, undefined, persistLegacyYards, undefined, guardBatchCreation, applyLegacyM02Media, guardLoad,
   );
 }
 

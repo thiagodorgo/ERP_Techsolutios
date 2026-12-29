@@ -86,6 +86,7 @@ export async function applyLegacyM01Projection(
   lease: LegacyImportLeaseIdentity,
   saleWriter?: LegacySaleWriter,
   onLinkPlan?: (plan: LegacyM01LinkPlan) => void,
+  guardLoad?: import("../legacy-import-prisma.repository.js").GuardLegacyLoad,
 ): Promise<LegacyM01ProjectionCounters> {
   assertM01ExcludedSignals(input.excludedSignals);
   const { archived, additional, sourceSnapshot } = await withTenantRls(client, tenantId, async (tx) => {
@@ -143,6 +144,7 @@ export async function applyLegacyM01Projection(
       step: steps[start + index]!,
     }));
     const current = await withTenantRls(client, tenantId, async (tx) => {
+      await guardLoad?.(tx, tenantId, input.importBatchId);
       const recordIds = slice.map(({ record }) => record.recordId);
       const promoted = await tx.historicalLink.findMany({
         where: { tenant_id: tenantId, relation: PROMOTION_LINK_RELATION, historical_record_id: { in: recordIds } },
@@ -164,7 +166,7 @@ export async function applyLegacyM01Projection(
   }
   const excluded = new Set(steps.filter(({ kind }) => kind === "excluded").map(({ sourceKey }) => sourceKey));
   const eligibleKeys = archived.map(({ source_key }) => source_key).filter((key) => !excluded.has(key));
-  await assertPersistedM01VehicleCoverage(client, tenantId, input, lease, sourceSnapshot, eligibleKeys, holds);
+  await assertPersistedM01VehicleCoverage(client, tenantId, input, lease, sourceSnapshot, eligibleKeys, holds, guardLoad);
   onLinkPlan?.({ sourceSnapshot, steps, holds });
   return totals;
 }
@@ -187,11 +189,13 @@ async function assertPersistedM01VehicleCoverage(
   sourceSnapshot: string,
   eligibleKeys: readonly string[],
   holds: ReadonlyMap<string, M01Hold>,
+  guardLoad?: import("../legacy-import-prisma.repository.js").GuardLegacyLoad,
 ): Promise<void> {
   const importBatch = { is: { tenant_id: tenantId, source_snapshot: sourceSnapshot } };
   for (let start = 0; start < eligibleKeys.length; start += LEGACY_M01_SLICE_SIZE) {
     const keys = eligibleKeys.slice(start, start + LEGACY_M01_SLICE_SIZE);
     await withTenantRls(client, tenantId, async (tx) => {
+      await guardLoad?.(tx, tenantId, input.importBatchId);
       await lockAndAssertLegacyImportLease(tx, tenantId, lease);
       const maps = await tx.legacyRecordMap.findMany({
         where: { ...m01ProcessMapWhere(tenantId, input.sourceSystem, keys), import_batch: importBatch },

@@ -63,7 +63,7 @@ type GateEvidence = { readonly valid: boolean; readonly material: unknown };
 
 const identityKeys = ["batch_ref", "snapshot_sha256", "manifest_sha256", "approved_head", "contract_version", "transformer_version"] as const;
 
-function matchesCutoverIdentity(origin: CutoverIdentity, current: CutoverIdentity): boolean {
+export function matchesCutoverIdentity(origin: CutoverIdentity, current: CutoverIdentity): boolean {
   return identityKeys.every((key) => origin[key] === current[key]);
 }
 
