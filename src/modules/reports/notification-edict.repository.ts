@@ -76,12 +76,16 @@ export class PrismaNotificationEdictRepository implements NotificationEdictRepos
         AND pn.kind = ${input.kind}
     )`;
 
-    // B-GRV-TESTES-914 — vínculo do registro antigo, calculado na MESMA consulta (uma chave T13 só):
+    // B-GRV-TESTES-914 — vínculo do registro antigo, calculado na consulta principal (chave T13 de
+    // historical_records); a exclusividade do pátio (D-DONO-1812-EDITAL-HISTORICO-2) lê authority_unit_yards
+    // numa consulta própria (segunda chave T13), fechada em tenant e is_active, contando TODOS os vínculos:
     //   1. promovido a processo vivo por EXATAMENTE um elo → escopo do processo (filial COALESCE(ip, pátio),
     //      pátio ip.yard_id, unidade wo.authority_unit_id, as junções do braço vivo); dois elos ou elo morto = nada;
     //   2. não promovido → filial hr.branch_id; pátio = destino ÚNICO do de-para `patios`→Yard do `ve_patio`;
     //      unidade = destino ÚNICO do de-para `uop`→AuthorityUnit do `ve_uop` (D-DONO-1812-EDITAL-HISTORICO-2: a
-    //      unidade manda; registro sem unidade fica fora do portal, nunca pelo pátio nem pelo default_yard_id);
+    //      unidade manda; registro SEM unidade entra pelo pátio só quando o vínculo ativo authority_unit_yards
+    //      prova que o pátio atende UM único órgão — pátio compartilhado ou sem vínculo fica fora, nunca o
+    //      default_yard_id);
     //   3. a chave antiga só vale com dígitos (sem zeros à esquerda, como normalizeLegacySourceKey) e diferente de 0.
     // Organização inteira: sem vínculo nenhum (igual a antes). Vínculo nulo nunca casa (fail-closed).
     const linked = scope.kind !== "organization";
@@ -122,11 +126,33 @@ export class PrismaNotificationEdictRepository implements NotificationEdictRepos
             AND m.source_key_normalized = ${legacyKey("ve_uop")}
         ) old_unit ON TRUE`
       : Prisma.sql``;
+    // D-DONO-1812-EDITAL-HISTORICO-2 — o registro antigo SEM unidade entra pelo pátio só quando o vínculo
+    // ativo authority_unit_yards prova que o pátio atende UM único órgão. A fonte explícita é o próprio
+    // vínculo (nenhum campo na resposta). A contagem de órgãos usa TODOS os vínculos ativos do pátio,
+    // antes do escopo da credencial; a unidade resolvida precisa cair no escopo autorizado e a unidade
+    // informada com de-para inexistente/ambíguo continua fora (legacyKey de `ve_uop` nulo é que abre o
+    // pátio como origem).
+    const exclusiveYardUnits = scope.kind === "unit"
+      ? await tx.$queryRaw<Array<{ yard_id: string; unit_id: string }>>`
+          SELECT auy.yard_id::text AS yard_id, (array_agg(DISTINCT auy.unit_id))[1]::text AS unit_id
+          FROM authority_unit_yards auy
+          WHERE auy.tenant_id = ${input.tenantId}::uuid AND auy.is_active
+          GROUP BY auy.yard_id
+          HAVING count(DISTINCT auy.unit_id) = 1
+        `
+      : [];
+    const yardUnitJoin = exclusiveYardUnits.length > 0
+      ? Prisma.sql`LEFT JOIN LATERAL (
+          SELECT vu.unit_id AS unit_id
+          FROM (VALUES ${Prisma.join(exclusiveYardUnits.map(({ yard_id, unit_id }) => Prisma.sql`(${yard_id}::uuid, ${unit_id}::uuid)`))}) AS vu(yard_id, unit_id)
+          WHERE vu.yard_id = old_yard.yard_id AND ${legacyKey("ve_uop")} IS NULL
+        ) old_yard_unit ON TRUE`
+      : Prisma.sql`LEFT JOIN LATERAL (SELECT NULL::uuid AS unit_id) old_yard_unit ON TRUE`;
     const scopeCondition = (() => {
       if (scope.kind === "organization") return Prisma.sql``;
       const promoted = Prisma.sql`COALESCE(promo.n, 0) > 0`;
       if (scope.kind === "unit") {
-        return Prisma.sql`AND (CASE WHEN ${promoted} THEN live.unit_id ELSE old_unit.unit_id END) = ANY(${scope.unitIds}::uuid[])`;
+        return Prisma.sql`AND (CASE WHEN ${promoted} THEN live.unit_id ELSE COALESCE(old_unit.unit_id, old_yard_unit.unit_id) END) = ANY(${scope.unitIds}::uuid[])`;
       }
       const parts: Prisma.Sql[] = [];
       if (scope.branchIds.length > 0) {
@@ -142,6 +168,7 @@ export class PrismaNotificationEdictRepository implements NotificationEdictRepos
       SELECT hr.id, hr.business_date, hr.payload
       FROM historical_records hr
       ${scopeJoins}
+      ${yardUnitJoin}
       WHERE hr.tenant_id = ${input.tenantId}::uuid
         AND hr.source_table = 'veiculos'
         AND hr.record_class = ANY(${[...HISTORICO_RECORD_CLASSES]}::text[])
