@@ -2601,7 +2601,7 @@ contratado, a permissão do ato e a permissão `screen:*`; ausência de qualquer
   com `intentId` da cobrança anterior e `clientActionId` obrigatório. Retorna 202 com a intenção ou 409
   `cancellation_unconfirmed` se faltar confirmação do cancelamento Stripe, ou 409 `held_funds_pending` se houver retido.
   A reemissão exige escolher um meio, Pix ou crédito. O mesmo ator e a mesma chave devolvem a intenção já criada no processo.
-  Esta etapa exige um dublê injetado para a confirmação.
+  O runtime usa a sessão do Stripe Checkout vinculada à intenção. A disponibilidade segue os portões da emissão.
 - `POST /api/v1/impound-processes/:id/online-payments/:intentId/apply-held` (E8) exige `charging:settle` e
   `screen:impound_settlement`. Corpo `{ client_action_id, note? }`, com chave obrigatória e nota de até 1000 caracteres.
   Retorna 200 com `{ data: { receipt } }`. O recibo do primeiro ato é devolvido também ao repetir a mesma chave com o
@@ -2681,7 +2681,7 @@ contratado, a permissão do ato e a permissão `screen:*`; ausência de qualquer
     grava, na mesma transação da intenção, o retrato do livro (`impound_payment_ledgers`, as partes YARD, MANAGER e
     PLATFORM_MARGIN, com bruto = devido + margem + tarifa) e a linha da fila (`patio_charge_outbox`), e responde 202.
     Com **2 ou 3** meios, ou sem `methods`, a resposta segue 422 `channel_disabled` sem nenhuma linha gravada (a
-    pergunta do dono sobre vários meios está aberta). Recusas do caminho de um meio, todas sem escrita:
+    cobrança on-line exige a escolha de um meio antes da criação). Recusas do caminho de um meio, todas sem escrita:
     422 `ONLINE_PAYMENT_UNAVAILABLE` com `reason` na lista fechada `ledger_inputs_unset`, `ledger_yard_unset`,
     `provider_tariff_not_configured`, `provider_tariff_invalid`, `provider_tariff_overflow`,
     `provider_tariff_dimensions_unresolved`, `provider_not_found`, `ledger_amount_mismatch`,
