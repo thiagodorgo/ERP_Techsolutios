@@ -168,6 +168,7 @@ class _ConclusionData {
     required this.materials,
     required this.checklistComplete,
     required this.showChecklistWarning,
+    this.photos,
   });
 
   final WorkOrder wo;
@@ -175,6 +176,9 @@ class _ConclusionData {
   final List<WorkOrderMaterial> materials;
   final bool checklistComplete;
   final bool showChecklistWarning;
+
+  /// Fotos desta OS no aparelho; nulo quando a leitura falhou.
+  final int? photos;
 }
 
 /// Conclusão do atendimento do prestador: o cartão "Comissão" só com o texto, "Tempo" e "Peças", o resumo, o aviso do
@@ -326,7 +330,15 @@ class _WorkOrderConclusionScreenState
     final checklistDone = isCollectionChecklistComplete(runs);
     final checklistComplete = wo.checklistId == null || checklistDone;
     final showChecklistWarning = wo.checklistId != null && !checklistDone;
+    // Só o número real; leitura que falha deixa o texto sem número.
+    int? photos;
+    try {
+      photos = (await woRepo.loadEvidence(
+        workOrderId,
+      )).where((e) => e.mimeType.startsWith('image/')).length;
+    } catch (_) {}
     return _ConclusionData(
+      photos: photos,
       wo: wo,
       summary: WorkOrderConclusionSummary.fromWorkOrder(
         wo,
@@ -610,6 +622,7 @@ class _WorkOrderConclusionScreenState
             ),
       tempo: s.elapsedLabel,
       pecas: data.materials.isEmpty ? null : '${s.materialsCount}',
+      fotos: data.photos,
       situacao: offline ? CampoSituacao.offline : CampoSituacao.fila,
       filaNoRodape: false,
       minutosAtualizado: null,

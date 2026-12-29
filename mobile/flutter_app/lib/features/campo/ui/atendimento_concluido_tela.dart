@@ -47,6 +47,7 @@ class AtendimentoConcluidoTela extends StatelessWidget {
     this.onTentarDeNovo,
     this.avisos = const [],
     this.pecas,
+    this.fotos,
     this.filaNoRodape = true,
     this.minutosAtualizado = 2,
     super.key,
@@ -57,6 +58,9 @@ class AtendimentoConcluidoTela extends StatelessWidget {
 
   /// Quantidade de peças usadas; nulo esconde a linha.
   final String? pecas;
+
+  /// Fotos desta OS guardadas no aparelho; nulo: não sabemos quantas.
+  final int? fotos;
 
   /// Falso: o "OK" continua no rodapé mesmo com o envio na fila.
   final bool filaNoRodape;
@@ -90,6 +94,13 @@ class AtendimentoConcluidoTela extends StatelessWidget {
         situacao == CampoSituacao.fila || situacao == CampoSituacao.offline;
     final falha = situacao == CampoSituacao.falha;
     final estimada = comissao == ComissaoSituacao.estimada || enviando || falha;
+    // "a conclusão, 3 fotos e a assinatura": com o número do aparelho.
+    final guardado = switch (fotos) {
+      null => 'a conclusão, as fotos e a assinatura',
+      0 => 'a conclusão e a assinatura',
+      1 => 'a conclusão, 1 foto e a assinatura',
+      final n => 'a conclusão, $n fotos e a assinatura',
+    };
 
     Widget metrica(
       IconData icone,
@@ -157,17 +168,16 @@ class AtendimentoConcluidoTela extends StatelessWidget {
             minutos: minutosAtualizado ?? 0,
             situacao: situacao,
             textoSemRede:
-                'Sem conexão. A conclusão, as fotos e a assinatura ficam guardadas no aparelho e vão quando a internet voltar.',
+                'Sem conexão. A${guardado.substring(1)} ficam guardadas no aparelho e vão quando a internet voltar.',
             textoDesatualizado:
                 'O valor da comissão pode ter mudado na central.',
           ),
         if (falha)
-          const CampoCartaoSituacao(
+          CampoCartaoSituacao(
             tom: CampoTom.erro,
             icone: Icons.error_outline,
             titulo: 'A central não aceitou a conclusão',
-            texto:
-                'Nada foi perdido: a conclusão, as fotos e a assinatura seguem na fila, no aparelho.',
+            texto: 'Nada foi perdido: $guardado seguem na fila, no aparelho.',
           ),
         if (comissao != ComissaoSituacao.semComissao)
           CampoCartao(
