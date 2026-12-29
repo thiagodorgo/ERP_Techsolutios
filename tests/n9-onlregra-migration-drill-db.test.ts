@@ -11,6 +11,7 @@ import { Client } from "pg";
 import { createPrismaClient } from "../src/database/pg-connection.js";
 import { createEphemeralRole } from "./helpers/auth-identity-fixture.js";
 
+import { buildTechnicalTables } from "../scripts/build-metering-census.mjs";
 import { CENSORED_TENANT_TABLES } from "../src/modules/subscription-billing/metering/censored-tables.js";
 
 const databaseUrl = process.env.DATABASE_URL;
@@ -335,7 +336,7 @@ async function checkCatalog(db: Client) {
     WHERE c.relnamespace = 'public'::regnamespace AND c.relkind = 'r' AND c.relforcerowsecurity
       AND a.attname = 'tenant_id' AND a.attnotnull AND NOT a.attisdropped
       AND c.relname NOT IN ('cloud_charge_rules', 'roles', 'platform_audit_logs') ORDER BY c.relname`);
-  assert.deepEqual(census.rows.map((row) => row.name), [...CENSORED_TENANT_TABLES]);
+  assert.deepEqual(census.rows.map((row) => row.name), [...CENSORED_TENANT_TABLES, ...buildTechnicalTables()].sort());
 }
 
 async function refundHistory(db: Client) {

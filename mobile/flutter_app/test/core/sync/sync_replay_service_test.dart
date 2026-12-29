@@ -1,7 +1,11 @@
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
+import 'package:drift/native.dart';
+import 'package:erp_techsolutions_mobile/core/local_db/app_database.dart';
+import 'package:erp_techsolutions_mobile/core/local_db/drift_sync_action_store.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_models.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_queue_repository.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_replay_service.dart';
@@ -52,6 +56,88 @@ SyncReplayService _service(
 }
 
 void main() {
+  test('T-2912-04-app: recusa preserva a fila no reinício', () async {
+    final dir = await Directory.systemTemp.createTemp('cutover-replay-');
+    addTearDown(() => dir.delete(recursive: true));
+    final file = File('${dir.path}${Platform.pathSeparator}queue.sqlite');
+    final action = SyncAction(
+      clientActionId: 'cutover-action',
+      tenantId: 'tenant-test',
+      userId: 'owner',
+      type: ExpenseSyncActionTypes.reportCreate,
+      payload: const {
+        'local_id': 'report-local',
+        'local_attachment_ids': ['attachment-local'],
+      },
+      status: SyncStatus.pending,
+      createdAt: DateTime.utc(2026, 12, 29),
+      retryCount: 4,
+    );
+    final dio = Dio(BaseOptions(baseUrl: 'https://example.test'));
+    addTearDown(() => dio.close(force: true));
+    var frozen = true;
+    final sent = <Map<String, dynamic>>[];
+    dio.httpClientAdapter = _StaticAdapter((request) {
+      final body = request.data as Map<String, dynamic>;
+      final entry = (body['actions'] as List).single as Map<String, dynamic>;
+      sent.add(entry);
+      final response = frozen
+          ? {
+              'error': {'code': 'CONFLICT', 'reason': 'cutover_in_progress'},
+            }
+          : {
+              'results': [
+                {
+                  'clientActionId': action.clientActionId,
+                  'status': 'processed',
+                  'resultRef': 'report-server',
+                },
+              ],
+            };
+      return ResponseBody.fromString(
+        jsonEncode(response),
+        frozen ? 409 : 200,
+        headers: {
+          Headers.contentTypeHeader: [Headers.jsonContentType],
+        },
+      );
+    });
+    final api = DioExpenseSyncBatchApi(dio);
+
+    final firstDb = AppDatabase(NativeDatabase(file));
+    try {
+      final queue = PersistentSyncQueueRepository(
+        DriftSyncActionStore(firstDb),
+      );
+      await queue.enqueue(action);
+      final result = await _service(queue, api).replayTenant(action.tenantId);
+      expect(result.synced, isEmpty);
+      expect(result.failed, isEmpty);
+      expect(result.conflicts, isEmpty);
+    } finally {
+      await firstDb.close();
+    }
+
+    final secondDb = AppDatabase(NativeDatabase(file));
+    addTearDown(secondDb.close);
+    final queue = PersistentSyncQueueRepository(DriftSyncActionStore(secondDb));
+    final stored = (await queue.actionsForTenant(action.tenantId)).single;
+    expect(stored.status, SyncStatus.pending);
+    expect(stored.userId, action.userId);
+    expect(stored.retryCount, action.retryCount);
+    expect(stored.clientActionId, action.clientActionId);
+    expect(stored.lastErrorCode, 'cutover_in_progress');
+    expect(stored.payload, action.payload);
+
+    frozen = false;
+    final service = _service(queue, api);
+    final result = await service.replayTenant(action.tenantId);
+    expect(result.synced.single.clientActionId, action.clientActionId);
+    expect((await service.replayTenant(action.tenantId)).synced, isEmpty);
+    expect(sent, hasLength(2));
+    expect(sent.last, sent.first);
+  });
+
   group('SyncReplayService', () {
     test(
       '1. returns empty result when queue has no eligible actions',

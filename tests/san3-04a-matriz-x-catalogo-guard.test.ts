@@ -621,7 +621,7 @@ test("[item 15 · l.43] modelos de checklist: finance, inventory, field_technici
 
 test("[item 15 · l.44] execuções: manager = {read, complete, reopen}; finance/inventory = só read; create de pátio registrado; excedentes só os registrados", () => {
   const runs = (role: CanonRole) => [...CAT_REAL[role]].filter((p) => p.startsWith("checklist_runs:")).sort();
-  assert.deepEqual(runs("manager"), ["checklist_runs:complete", "checklist_runs:read", "checklist_runs:reopen"]);
+  assert.deepEqual(runs("manager"), ["checklist_runs:complete", "checklist_runs:execute_collection_exception", "checklist_runs:read", "checklist_runs:reopen"]);
   for (const role of ["finance", "inventory"] as const) {
     const chk = [...CAT_REAL[role]].filter((p) => p.startsWith("checklist_runs:") || p.startsWith("tenant_checklists:")).sort();
     assert.deepEqual(chk, ["checklist_runs:read", "tenant_checklists:read"], `${role}: l.43/l.44 dão só leitura incondicional`);

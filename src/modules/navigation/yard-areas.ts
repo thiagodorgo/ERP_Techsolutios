@@ -1904,7 +1904,8 @@ export const YARD_AREAS: readonly YardArea[] = [
   ...area({
     area: "vistorias", class: "ABERTA", owner: "B-SEG-RECORTE-PATIO F12",
     reach: [
-      "checklist_runs:acknowledge", "checklist_runs:complete", "checklist_runs:create", "checklist_runs:read",
+      "checklist_runs:acknowledge", "checklist_runs:complete", "checklist_runs:create", "checklist_runs:execute_collection_exception",
+      "checklist_runs:read",
       "checklist_runs:reopen", "checklist_runs:update", "impound:yard_checklist_create",
     ],
     evidence: null,

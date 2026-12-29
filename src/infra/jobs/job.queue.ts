@@ -78,10 +78,11 @@ export class JobQueue {
     return envelope;
   }
 
-  async dequeue(now = new Date()): Promise<JobEnvelope | null> {
+  async dequeue(now = new Date(), admit?: (job: JobEnvelope) => Promise<void>): Promise<JobEnvelope | null> {
     await this.promoteDueJobs(now);
 
-    const jobId = await this.redis.command("LPOP", this.pendingKey);
+    const jobId = admit ? await this.redis.command("LINDEX", this.pendingKey, "0")
+      : await this.redis.command("LPOP", this.pendingKey);
 
     if (typeof jobId !== "string") {
       return null;
@@ -89,9 +90,25 @@ export class JobQueue {
 
     const envelope = await this.getJob(jobId);
 
-    if (!envelope) {
-      return null;
+    if (admit) {
+      // O candidato pode ter mudado enquanto o banco verificava a fase.
+      // Só retirar a cabeça observada. Uma recusa deixa o trabalho na fila.
+      let refusal: { error: unknown } | undefined;
+      try {
+        if (envelope) await admit(envelope);
+      } catch (error) {
+        refusal = { error };
+      }
+      const claimed = await this.redis.command("EVAL", `
+        if redis.call("LINDEX", KEYS[1], 0) ~= ARGV[1] then return 0 end
+        local id = redis.call("LPOP", KEYS[1])
+        if ARGV[2] == "defer" then redis.call("RPUSH", KEYS[1], id) end
+        return 1
+      `, "1", this.pendingKey, jobId, refusal ? "defer" : "claim");
+      if (refusal) throw refusal.error;
+      if (claimed !== 1) return null;
     }
+    if (!envelope) return null;
 
     const processing = {
       ...envelope,

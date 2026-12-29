@@ -521,6 +521,8 @@ export type GuardLegacyImportBatchCreation = (
   input: CreateLegacyImportBatchInput,
 ) => Promise<void>;
 
+export type GuardLegacyLoad = (tx: Prisma.TransactionClient, tenantId: string, batchId?: string) => Promise<void>;
+
 export class PrismaLegacyImportRepository implements LegacyImportRepository {
   readonly projectYards?: LegacyImportRepository["projectYards"];
   readonly projectM02Media?: LegacyImportRepository["projectM02Media"];
@@ -535,6 +537,7 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
     readonly m04ProveSource?: M04ProveSource,
     private readonly guardBatchCreation?: GuardLegacyImportBatchCreation,
     m02MediaWriter?: typeof applyLegacyM02Media,
+    private readonly guardLoad?: GuardLegacyLoad,
   ) {
     if (m02MediaWriter) {
       this.projectM02Media = (tenantId, input, lease) => m02MediaWriter(this.m02Client(tenantId, lease), tenantId, input);
@@ -546,8 +549,9 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
 
   createBatch(tenantId: string, input: CreateLegacyImportBatchInput): Promise<LegacyImportBatch> {
     assertIdentity(input);
-    return withTenantRls(this.client, tenantId, (tx) =>
-      tx.legacyImportBatch.create({
+    return withTenantRls(this.client, tenantId, async (tx) => {
+      await this.guardLoad?.(tx, tenantId);
+      return tx.legacyImportBatch.create({
         data: {
           tenant_id: tenantId,
           source_snapshot: input.sourceSnapshot,
@@ -570,8 +574,8 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
           created_by: input.actorUserId ?? null,
           updated_by: input.actorUserId ?? null,
         },
-      }),
-    );
+      });
+    });
   }
 
   createBatchAndAcquireLease(
@@ -580,6 +584,7 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
   ): Promise<{ readonly batch: LegacyImportBatch; readonly lease: LegacyImportLeaseIdentity }> {
     assertIdentity(input);
     return withTenantRls(this.client, tenantId, async (tx) => {
+      await this.guardLoad?.(tx, tenantId);
       await this.guardBatchCreation?.(tx, tenantId, input);
       const created = await tx.legacyImportBatch.create({
         data: {
@@ -624,6 +629,7 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
     tenantId: string, batchId: string, tariffIdentity?: string | null, m02InspectionManifest?: LegacyM02InspectionManifest,
   ): Promise<LegacyImportLeaseIdentity> {
     return withTenantRls(this.client, tenantId, async (tx) => {
+      await this.guardLoad?.(tx, tenantId, batchId);
       const batch = await tx.legacyImportBatch.findFirst({ where: { tenant_id: tenantId, id: batchId } });
       if (!batch) throw new LegacyImportError("legacy_import_batch_not_found", "batch_not_found");
       const lease = await acquireLeaseOnTx(tx, tenantId, batchId);
@@ -658,6 +664,7 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
     assertIdentity(input);
     assertCounters(input);
     return withTenantRls(this.client, tenantId, async (tx) => {
+      await this.guardLoad?.(tx, tenantId, batchId);
       if (lease) {
         if (lease.batchId !== batchId) throw new LegacyImportLeaseLostError();
         await lockAndAssertLegacyImportLease(tx, tenantId, lease);
@@ -697,6 +704,7 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
 
   heartbeatLegacyImportLease(tenantId: string, lease: LegacyImportLeaseIdentity): Promise<void> {
     return withTenantRls(this.client, tenantId, async (tx) => {
+      await this.guardLoad?.(tx, tenantId, lease.batchId);
       const affected = await tx.$executeRaw`
         UPDATE legacy_import_tenant_leases
         SET heartbeat_at = clock_timestamp(),
@@ -721,6 +729,7 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
     assertIdentity(input);
     assertCounters(input);
     return withTenantRls(this.client, tenantId, async (tx) => {
+      await this.guardLoad?.(tx, tenantId, batchId);
       await lockAndAssertLegacyImportLease(tx, tenantId, lease);
       const batch = await requireLockedLegacyImportBatch(tx, tenantId, batchId);
       assertM03CheckpointUnchanged(batch.checkpoint, input.checkpoint);
@@ -772,6 +781,7 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
     lease: LegacyImportLeaseIdentity,
   ): Promise<LegacyImportBatch> {
     return withTenantRls(this.client, tenantId, async (tx) => {
+      await this.guardLoad?.(tx, tenantId, batchId);
       let holds = true;
       try {
         await lockAndAssertLegacyImportLease(tx, tenantId, lease);
@@ -798,8 +808,9 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
     assertNonBlank(input.sourceKey, "source_key_required", false);
     assertNonBlank(input.targetModel, "target_model_required", true);
 
-    return withTenantRls(this.client, tenantId, (tx) =>
-      tx.legacyRecordMap.upsert({
+    return withTenantRls(this.client, tenantId, async (tx) => {
+      await this.guardLoad?.(tx, tenantId, input.importBatchId);
+      return tx.legacyRecordMap.upsert({
         where: {
           tenant_id_source_system_source_table_source_key_target_model_target_id: {
             tenant_id: tenantId,
@@ -824,8 +835,8 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
           updated_by: input.actorUserId ?? null,
         },
         update: {},
-      }),
-    );
+      });
+    });
   }
 
   persistDictionaryEntry(
@@ -839,6 +850,7 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
     const normalizedSourceKey = normalizeLegacySourceKey(input.sourceCode);
 
     return withTenantRls(this.client, tenantId, async (tx) => {
+      await this.guardLoad?.(tx, tenantId, importBatchId);
       const batch = await tx.legacyImportBatch.findFirst({
         where: { tenant_id: tenantId, id: importBatchId },
         select: { dictionary_version: true },
@@ -999,6 +1011,7 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
     assertIdentity(input);
     assertCounters(input);
     return withTenantRls(this.client, tenantId, async (tx) => {
+      await this.guardLoad?.(tx, tenantId, input.batchId);
       if (lease) await lockAndAssertLegacyImportLease(tx, tenantId, lease);
       const batch = await tx.legacyImportBatch.findFirst({
         where: { tenant_id: tenantId, id: input.batchId },
@@ -1196,6 +1209,7 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
     return withTenantRlsBudget(this.client, tenantId, {
       maxWait: 5_000, timeout: 30_000, lockTimeoutMs: 1_000, statementTimeoutMs: 10_000,
     }, async (tx) => {
+      await this.guardLoad?.(tx, tenantId, input.importBatchId);
       if (lease) {
         if (lease.batchId !== input.importBatchId) throw new LegacyImportLeaseLostError();
         await lockAndAssertLegacyImportLease(tx, tenantId, lease);
@@ -1329,6 +1343,7 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
       const persist = (retainConflict: boolean) => withTenantRlsBudget(this.client, tenantId, {
         maxWait: 5_000, timeout: 30_000, lockTimeoutMs: 1_000, statementTimeoutMs: 10_000,
       }, async (tx) => {
+        await this.guardLoad?.(tx, tenantId, input.importBatchId);
         if (unit.some(({ accountParty }) => accountParty && "kind" in accountParty)) {
           await acquireScopedTransactionLock(tx, `legacy_m04_accounts_parties:${tenantId}`, "exclusive");
         }
@@ -1622,6 +1637,7 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
     return withTenantRlsBudget(this.client, tenantId, {
       maxWait: 5_000, timeout: 30_000, lockTimeoutMs: 1_000, statementTimeoutMs: 10_000,
     }, async (tx) => {
+      await this.guardLoad?.(tx, tenantId, input.importBatchId);
       if (!lease || lease.batchId !== input.importBatchId) throw new LegacyImportLeaseLostError();
       await lockAndAssertLegacyImportLease(tx, tenantId, lease);
       const batch = await requireLockedLegacyImportBatch(tx, tenantId, input.importBatchId);
@@ -1931,6 +1947,7 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
     lease?: LegacyImportLeaseIdentity,
   ): Promise<import("./legacy-import.types.js").LegacyDepartmentProjectionCounters> {
     return withTenantRls(this.client, tenantId, async (tx) => {
+      await this.guardLoad?.(tx, tenantId, input.importBatchId);
       if (lease) await lockAndAssertLegacyImportLease(tx, tenantId, lease);
       // B-CADASTROS-COMPLETOS (F12): o sistema antigo não tem líder nem filial da equipe. Departamento sem equipe já
       // cadastrada ESPERA alguém completar no cadastro; o que já existe segue atualizado.
@@ -2063,7 +2080,10 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
     if (lease.batchId !== input.importBatchId) throw new LegacyImportLeaseLostError();
     return new PrismaLegacyUserReconciliationRepository(this.client).persist(tenantId, input, {
       yardIds: input.yardIds,
-      assertLease: (tx) => lockAndAssertLegacyImportLease(tx, tenantId, lease),
+      assertLease: async (tx) => {
+        await this.guardLoad?.(tx, tenantId, lease.batchId);
+        await lockAndAssertLegacyImportLease(tx, tenantId, lease);
+      },
     });
   };
 
@@ -2075,6 +2095,7 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
   ): Promise<ReadonlyMap<string, string | null>> {
     if (lease.batchId !== input.importBatchId) throw new LegacyImportLeaseLostError();
     return withTenantRlsBudget(this.client, tenantId, { maxWait: 5_000, timeout: 30_000 }, async (tx) => {
+      await this.guardLoad?.(tx, tenantId, input.importBatchId);
       await lockAndAssertLegacyImportLease(tx, tenantId, lease);
       return writer(tx, tenantId, input);
     });
@@ -2086,6 +2107,7 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
     lease?: LegacyImportLeaseIdentity,
   ): Promise<void> {
     return withTenantRls(this.client, tenantId, async (tx) => {
+      await this.guardLoad?.(tx, tenantId, input.importBatchId);
       if (lease) await lockAndAssertLegacyImportLease(tx, tenantId, lease);
       const plan = planLegacyBranches(
         input.sectorRows as readonly LegacySectorRow[],
@@ -2189,6 +2211,7 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
     lease?: LegacyImportLeaseIdentity,
   ): Promise<void> {
     return withTenantRls(this.client, tenantId, async (tx) => {
+      await this.guardLoad?.(tx, tenantId, input.importBatchId);
       if (lease) await lockAndAssertLegacyImportLease(tx, tenantId, lease);
       const plan = planLegacyTermTemplates(input);
       const hold = holdMissingCriteria(tx, tenantId, input);
@@ -2238,6 +2261,7 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
   ): Promise<LegacyGeographyCounters> {
     return this.client.$transaction(async (tx) => {
       await setTenantRlsContext(tx, tenantId);
+      await this.guardLoad?.(tx, tenantId, input.importBatchId);
       if (lease) await lockAndAssertLegacyImportLease(tx, tenantId, lease);
       const batch = await tx.legacyImportBatch.findFirst({
         where: { tenant_id: tenantId, id: input.importBatchId },
@@ -2256,6 +2280,7 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
   projectM06Archive(tenantId: string, input: M06ArchiveInput, lease?: LegacyImportLeaseIdentity): Promise<M06ArchiveCounters> {
     return this.client.$transaction(async (tx) => {
       await setTenantRlsContext(tx, tenantId);
+      await this.guardLoad?.(tx, tenantId, input.importBatchId);
       await assertLegacyM05LeaseBeforeProjection(tx, tenantId, lease);
       const batch = await tx.legacyImportBatch.findFirst({ where: { tenant_id: tenantId, id: input.importBatchId }, select: { id: true } });
       if (!batch) throw new LegacyImportError("legacy_import_batch_not_found", "batch_not_found");
@@ -2353,6 +2378,7 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
   ): Promise<void> {
     await this.client.$transaction(async (tx) => {
       await setTenantRlsContext(tx, tenantId);
+      await this.guardLoad?.(tx, tenantId, input.importBatchId);
       if (lease) await lockAndAssertLegacyImportLease(tx, tenantId, lease);
       const batch = await tx.legacyImportBatch.findFirst({ where: { tenant_id: tenantId, id: input.importBatchId }, select: { id: true } });
       if (!batch) throw new Error("legacy_import_batch_not_found");
@@ -2475,6 +2501,9 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
   ): Promise<M05ArchiveCounters> {
     const taxReader = this.m05TaxReader;
     const businessDay = taxReader?.businessDay(this.clock());
+    // O snapshot do M05 é fixado pelo contexto RLS antes da trava. Sem prova
+    // de leitura posterior, o alvo operacional não pode prosseguir.
+    if (this.guardLoad) throw new Error("cutover_in_progress");
     return retryLegacyM05Serialization(() => this.client.$transaction(async (tx) => {
       await setTenantRlsContext(tx, tenantId);
       await assertLegacyM05LeaseBeforeProjection(tx, tenantId, lease);
@@ -2682,6 +2711,8 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
     input: ProjectLegacyM05PresentationsInput,
     lease?: LegacyImportLeaseIdentity,
   ): Promise<LegacyM05PresentationCounters> {
+    // A mesma restrição de snapshot do acervo M05 vale para as apresentações.
+    if (this.guardLoad) throw new Error("cutover_in_progress");
     return withTenantRls(this.client, tenantId, async (tx) => {
       if (lease) await lockAndAssertLegacyImportLease(tx, tenantId, lease);
       const actor = input.actorUserId ?? null;
@@ -2807,6 +2838,7 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
     lease?: LegacyImportLeaseIdentity,
   ): Promise<LegacyM09FoundationCounters> {
     return withTenantRls(this.client, tenantId, async (tx) => {
+      await this.guardLoad?.(tx, tenantId, input.importBatchId);
       if (lease) await lockAndAssertLegacyImportLease(tx, tenantId, lease);
       const sourceSystem = input.sourceSystem;
       const organizationMap = input.sourceOrganizationMap ?? {};
@@ -3264,6 +3296,7 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
   }
 
   private m02Client(tenantId: string, lease?: LegacyImportLeaseIdentity): PrismaClient {
+    if (!lease && this.guardLoad) throw new Error("cutover_in_progress");
     if (!lease) return this.client as PrismaClient;
     // Fachada M02: `applyLegacyM02Inspections` abre `withTenantRls` (que chama `client.$transaction`),
     // então interceptar `$transaction` reinsere o fence da lease DENTRO da mesma transação.
@@ -3271,6 +3304,7 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
       $transaction: (work: (tx: Prisma.TransactionClient) => Promise<unknown>): Promise<unknown> =>
         this.client.$transaction(async (tx) => {
           await setTenantRlsContext(tx, tenantId);
+          await this.guardLoad?.(tx, tenantId, lease.batchId);
           await lockAndAssertLegacyImportLease(tx, tenantId, lease);
           return work(tx);
         }),
@@ -3309,6 +3343,7 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
     progress: Omit<LegacyM08Checkpoint, "links"> | Pick<LegacyM08Checkpoint, "links">,
   ): Promise<void> {
     return withTenantRls(this.client, tenantId, async (tx) => {
+      await this.guardLoad?.(tx, tenantId, lease.batchId);
       await lockAndAssertLegacyImportLease(tx, tenantId, lease);
       const batch = await requireLockedLegacyImportBatch(tx, tenantId, lease.batchId);
       const checkpoint = batch.checkpoint && typeof batch.checkpoint === "object" && !Array.isArray(batch.checkpoint)
@@ -3342,7 +3377,7 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
     if (input.sourceSystem !== "patio_legacy") throw new Error("legacy_m08_source_invalid");
     return createPrismaM08PeopleTarget(this.client, {
       actor: input.actor, importBatchId: input.importBatchId, lease,
-      accessScopeReader: new RlsUserAccessScopeRepository(this.client),
+      accessScopeReader: new RlsUserAccessScopeRepository(this.client), guardLoad: this.guardLoad,
     });
   }
 
@@ -3352,7 +3387,7 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
     lease: LegacyImportLeaseIdentity,
     onLinkPlan?: (plan: LegacyM01LinkPlan) => void,
   ): Promise<LegacyM01ProjectionCounters> {
-    return applyLegacyM01Projection(this.client, tenantId, input, lease, this.legacySaleWriter, onLinkPlan);
+    return applyLegacyM01Projection(this.client, tenantId, input, lease, this.legacySaleWriter, onLinkPlan, this.guardLoad);
   }
 
   listRecordMapsByNormalizedSource(

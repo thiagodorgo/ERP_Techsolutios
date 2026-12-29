@@ -4,6 +4,7 @@ import test from "node:test";
 
 import {
   buildMeteringTables,
+  buildTechnicalTables,
   meteringTarget,
   renderMeteringModule,
 } from "../scripts/build-metering-census.mjs";
@@ -15,6 +16,8 @@ test("medição: artefato offline é determinístico e corresponde ao contrato",
   assert.equal(readFileSync(meteringTarget, "utf8").replace(/\r\n/g, "\n"), first);
   const tables = buildMeteringTables();
   assert.ok(tables.length > 0);
+  assert.ok(buildTechnicalTables().includes("legacy_cutover_admissions"));
+  assert.equal(tables.includes("legacy_cutover_admissions"), false);
   assert.equal(new Set(tables).size, tables.length);
   assert.deepEqual(tables, [...tables].sort());
 });

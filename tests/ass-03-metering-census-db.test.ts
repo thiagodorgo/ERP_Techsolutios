@@ -9,7 +9,9 @@ import test, { after } from "node:test";
 import { CENSORED_TENANT_TABLES } from "../src/modules/subscription-billing/metering/censored-tables.js";
 
 const connectionString = process.env.DATABASE_URL;
-const EXCLUDED = new Set(["cloud_charge_rules", "roles", "platform_audit_logs"]);
+import { buildTechnicalTables } from "../scripts/build-metering-census.mjs";
+
+const EXCLUDED = new Set(["cloud_charge_rules", "roles", "platform_audit_logs", ...buildTechnicalTables()]);
 
 if (!connectionString) {
   test("B-ASS-03 · censo exige DATABASE_URL e um PostgreSQL migrado", {
@@ -47,6 +49,7 @@ if (!connectionString) {
          AND a.attnotnull
        ORDER BY c.relname`);
     const naive = rows.map((row) => row.name);
+    for (const name of buildTechnicalTables()) assert.ok(naive.includes(name), name);
     const expected = naive.filter((name) => !EXCLUDED.has(name)).sort();
     const actual: string[] = [...CENSORED_TENANT_TABLES].sort();
 
@@ -59,7 +62,7 @@ if (!connectionString) {
     );
 
     for (const name of EXCLUDED) {
-      assert.ok(!actual.includes(name), `tabela global ${name} não pode estar na lista censurada`);
+      assert.ok(!actual.includes(name), `tabela excluída ${name} não pode estar na lista censurada`);
     }
   });
 }

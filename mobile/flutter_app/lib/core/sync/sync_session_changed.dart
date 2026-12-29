@@ -19,6 +19,14 @@ SyncAction backToPendingSessionChanged(SyncAction action) {
 SyncAction backToPendingDeferred(
   SyncAction action,
   ApiReplayDeferredError error,
-) => error is ApiPersonalDataRestrictedError
-    ? action.copyWith(status: SyncStatus.pending)
-    : backToPendingSessionChanged(action);
+) => switch (error) {
+  ApiCutoverInProgressError() => action.copyWith(
+    status: SyncStatus.pending,
+    lastErrorCode: cutoverInProgressCode,
+    lastSafeError: error.safeMessage,
+  ),
+  ApiPersonalDataRestrictedError() => action.copyWith(
+    status: SyncStatus.pending,
+  ),
+  ApiSessionChangedError() => backToPendingSessionChanged(action),
+};

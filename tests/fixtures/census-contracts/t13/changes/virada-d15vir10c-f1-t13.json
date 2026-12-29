@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "id": "virada-d15vir10c-f1-t13",
+  "reason": "M14-11 F1 · repositório de eventos autorizado em 29/12 05:17.",
+  "decisionRef": "EXEC/acessos-autorizados-2712.md 29/12 05:17",
+  "operations": [
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/rollback-prisma.repository.ts\t-.readRollbackEvents\ttx.legacyCutoverEvent\tlegacyCutoverEvent.findMany\tlegacy_cutover_events\tPARAMETRO(tx)\t×1",
+      "reason": "Leitura por organização, lote e volta na unidade de corte."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/rollback-prisma.repository.ts\t-.appendRollbackEvent\ttx.legacyCutoverEvent\tlegacyCutoverEvent.create\tlegacy_cutover_events\tPARAMETRO(tx)\t×1",
+      "reason": "Registro imutável por organização, lote e volta na unidade de corte."
+    }
+  ]
+}

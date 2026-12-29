@@ -126,6 +126,13 @@ sealed class ApiReplayDeferredError extends ApiError {
   const ApiReplayDeferredError(super.safeMessage);
 }
 
+const cutoverInProgressCode = 'cutover_in_progress';
+
+final class ApiCutoverInProgressError extends ApiReplayDeferredError {
+  const ApiCutoverInProgressError()
+    : super('Organização em migração. O envio fica na fila.');
+}
+
 final class ApiSessionChangedError extends ApiReplayDeferredError {
   const ApiSessionChangedError() : super(kSessionChangedMessage);
 }
