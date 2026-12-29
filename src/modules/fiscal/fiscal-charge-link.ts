@@ -102,6 +102,32 @@ export function resolveChargeFiscalEligibility(
   return null;
 }
 
+// B-LEG-M07-03 03a · P-03-7 (decisoes-dono.md:1391): o VÍNCULO genérico por pátio aceita uma
+// classificação CT-e self-aprovada, separado da aptidão de EMITIR NFS-e. A emissão continua
+// recusando isCte (resolveChargeFiscalEligibility acima), para não abrir a NFS-e ao transporte
+// fora do trajeto intramunicipal. Reusa as validações canônicas de chave faturável, filial e
+// vigência; a evidência municipal permanece requisito só da NFS-e.
+function resolveChargeLinkEligibility(
+  yard: FiscalLinkYard,
+  key: ChargeFiscalKey,
+  context: { billableKeys: readonly ChargeFiscalKey[]; classification?: FiscalServiceClassification },
+  businessDate: string,
+) {
+  const { classification } = context;
+  if (!classification) return "classification_required";
+  if (!context.billableKeys.some((candidate) => sameKey(candidate, key))) return "charge_item_not_billable";
+  if (!matchesYardBranch(classification, yard)) return "classification_outside_yard_branch";
+  if (classification.isCte) {
+    if (classification.status !== "ACTIVE" || !classification.approvedBy || !classification.approvedAt) {
+      return "classification_cte_not_approved";
+    }
+    if (!validWindow(classification) || classification.effectiveFrom > businessDate
+      || (classification.effectiveTo && classification.effectiveTo <= businessDate)) return "classification_not_effective";
+    return null;
+  }
+  return resolveChargeFiscalEligibility(yard, key, context, businessDate);
+}
+
 export async function resolveBillableFiscalKeys(
   tenantId: string, yard: FiscalLinkYard, inputs: FiscalLinkInputs, date: Date,
   requested?: ChargeFiscalKey,
@@ -186,7 +212,7 @@ export class FiscalChargeLinkService {
           const context = { billableKeys: canUseItem ? [key] : [] };
           const options = classifications.filter((row) => resolveChargeFiscalEligibility(yard, key, { ...context, classification: row }, day) === null)
             .map(toServiceDto);
-          const reason = resolveChargeFiscalEligibility(yard, key, { ...context, classification }, day);
+          const reason = resolveChargeLinkEligibility(yard, key, { ...context, classification }, day);
           return {
             ...key,
             serviceCatalogName: inputs.items.find((item) => item.id === serviceCatalogId)?.name ?? null,
@@ -214,7 +240,7 @@ export class FiscalChargeLinkService {
         const stored = (await session.links(yard.id)).some((link) => sameKey(link, key));
         if (!stored && !billableKeys.length) throw invalid("charge_item_not_billable");
       } else {
-        const reason = resolveChargeFiscalEligibility(yard, key, { billableKeys, classification }, todayBusinessDate(now));
+        const reason = resolveChargeLinkEligibility(yard, key, { billableKeys, classification }, todayBusinessDate(now));
         if (reason) throw invalid(reason);
       }
       await session.saveLink(yard.id, key, classificationId);
