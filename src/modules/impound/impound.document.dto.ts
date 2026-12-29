@@ -28,6 +28,8 @@ export type DocumentMoneyVisibility = { readonly chargingRead: boolean; readonly
 const NO_MONEY: DocumentMoneyVisibility = { chargingRead: false, nonDebtMoneyRead: false, commitmentTermRead: false };
 
 export function toImpoundDocumentDto(document: ImpoundProcessDocument, money: DocumentMoneyVisibility = NO_MONEY) {
+  const payload = redactDocumentMoney(document.payload, money);
+  delete payload.recipientPartyId;
   return {
     id: document.id,
     documentId: document.documentId,
@@ -37,7 +39,7 @@ export function toImpoundDocumentDto(document: ImpoundProcessDocument, money: Do
     title: document.title,
     version: document.version,
     reason: document.reason ?? null,
-    payload: redactDocumentMoney(document.payload, money),
+    payload,
     issuedBy: document.issuedBy ?? null,
     issuedAt: document.issuedAt.toISOString(),
   };
@@ -52,7 +54,7 @@ export function toImpoundDocumentVersionsDto(latest: ImpoundProcessDocument | nu
     documentId: latest?.documentId ?? null,
     documentType: latest?.documentType ?? null,
     documentTypeLabel: latest ? DOCUMENT_TYPE_LABELS[latest.documentType] : null,
-    title: latest?.title ?? null,
+    title: latest ? DOCUMENT_TYPE_LABELS[latest.documentType] : null,
     versions: versions.map((document) => toListItem(document, money)),
   };
 }
@@ -66,12 +68,12 @@ export function toImpoundDocumentVersionHistoryDto(
     documentId: latest?.documentId ?? null,
     documentType: latest?.documentType ?? null,
     documentTypeLabel: latest ? DOCUMENT_TYPE_LABELS[latest.documentType] : null,
-    title: latest?.title ?? null,
+    title: latest ? DOCUMENT_TYPE_LABELS[latest.documentType] : null,
     versions: versions.map((version) => ({
       documentId: version.documentId,
       documentType: version.documentType,
       documentTypeLabel: DOCUMENT_TYPE_LABELS[version.documentType],
-      title: version.title,
+      title: DOCUMENT_TYPE_LABELS[version.documentType],
       version: version.version,
       issuedAt: version.issuedAt.toISOString(),
     })),
@@ -80,7 +82,8 @@ export function toImpoundDocumentVersionHistoryDto(
 }
 
 function toListItem(document: ImpoundProcessDocument, money: DocumentMoneyVisibility) {
-  const dto = toImpoundDocumentDto(document, money);
+  const detail = toImpoundDocumentDto(document, money);
+  const dto = { ...detail, title: detail.documentTypeLabel, reason: null };
   if (document.documentType === "TRANSPORT_AUTHORIZATION") {
     // O seletor de reimpressão é documentId. O id da linha de versão fica restrito ao fluxo imprimível.
     return {
@@ -101,7 +104,18 @@ function toListItem(document: ImpoundProcessDocument, money: DocumentMoneyVisibi
   // com metadados seguros (id/tipo/título/versão/data), mesmo contrato da vistoria; os outros fluxos preservam a
   // própria política. O predicado é o compartilhado (canReadAuctionCommitmentTerm, D-DONO-2712-TERMOS-LEILAO).
   if ((document.documentType === "AUCTION_COMMITMENT_TERM" || document.documentType === "AUCTION_RELEASE_TERM") && !money.commitmentTermRead) return { ...dto, payload: null }; // compromisso:METADADOS-SEGUROS
-  return dto;
+  // Coleções preservam os valores autorizados e marcos do ato. Nomes e campos livres só saem no documento.
+  const payload: Record<string, unknown> = {};
+  for (const field of ["settledTotal", "debtOpenAmount", "soldAmount"]) {
+    const amount = dto.payload[field];
+    if (amount === null || typeof amount === "string" && /^-?\d+(?:\.\d+)?$/.test(amount)) payload[field] = amount;
+  }
+  for (const field of ["releasedAt", "dueAt", "presentedAt"]) {
+    const date = dto.payload[field];
+    if (typeof date === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(date)) payload[field] = date;
+  }
+  if (typeof dto.payload.roundNumber === "number") payload.roundNumber = dto.payload.roundNumber;
+  return { ...dto, payload };
 }
 
 // B-LEG-M02-12 (12a) — §2.8: o registro de impressão NÃO leva dado pessoal (só ids, papel, quem/quando e o

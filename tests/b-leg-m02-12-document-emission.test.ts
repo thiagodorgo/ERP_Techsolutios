@@ -198,7 +198,7 @@ test("T-12A-06: reimpressão lê a versão congelada e não deriva do estado viv
 });
 
 test("T-012 servidor: reimprime a versão solicitada depois de uma correção", async () => {
-  await withEmissionApi(async ({ baseUrl, seed, registerProcess, registerRelease, counts }) => {
+  await withEmissionApi(async ({ baseUrl, seed, registerProcess, registerRelease, counts, loggedPartyIds }) => {
     const processId = randomUUID();
     const headers = authHeaders(seed.tenantA, seed.adminA, "tenant_admin", ["release:process"]);
     const documents = `/api/v1/impound-processes/${processId}/documents`;
@@ -212,11 +212,14 @@ test("T-012 servidor: reimprime a versão solicitada depois de uma correção", 
     assert.equal(first.status, 201);
     const original = first.body.data.document;
     const { documentId } = original;
+    const correctedParty = randomUUID();
+    assert.equal(first.body.data.print.partyId, DEFAULT_PARTY_ID);
+    assert.equal(original.payload.recipientPartyId, undefined);
     registerRelease(seed.tenantA.id, processId, {
       recipientName: "DESTINATÁRIO CORRIGIDO",
       releasedAt: new Date("2026-11-29T10:00:00.000Z"),
       settledTotal: "120.50",
-      recipientPartyId: DEFAULT_PARTY_ID,
+      recipientPartyId: correctedParty,
     });
     const correction = await post(`${documents}/${documentId}/versions`, { reason: "Correção do destinatário" });
     assert.equal(correction.status, 201);
@@ -225,10 +228,14 @@ test("T-012 servidor: reimprime a versão solicitada depois de uma correção", 
     const historical = await post(printPath, { documentId, version: 1 });
     assert.equal(historical.status, 201);
     assert.deepEqual(historical.body.data.document, original);
+    assert.equal(historical.body.data.print.partyId, DEFAULT_PARTY_ID);
+    assert.deepEqual(loggedPartyIds(), [DEFAULT_PARTY_ID, DEFAULT_PARTY_ID]);
 
     const latest = await post(printPath, { documentId });
     assert.equal(latest.status, 201);
     assert.equal(latest.body.data.document.version, 2);
+    assert.equal(latest.body.data.print.partyId, correctedParty);
+    assert.deepEqual(loggedPartyIds(), [DEFAULT_PARTY_ID, DEFAULT_PARTY_ID, correctedParty]);
     assert.equal(latest.body.data.document.payload.recipientName, "DESTINATÁRIO CORRIGIDO");
 
     const effects = () => [counts.versions(), counts.prints(), counts.logs()];
@@ -241,6 +248,27 @@ test("T-012 servidor: reimprime a versão solicitada depois de uma correção", 
     assert.equal(missing.status, 404);
     assert.equal(missing.body.error.reason, "document_not_found");
     assert.deepEqual(effects(), [2, 3, 3]);
+  });
+});
+
+test("G1 legado: recibo sem vínculo congelado não atribui a impressão ao destinatário atual", async () => {
+  await withEmissionApi(async ({ baseUrl, seed, registerProcess, registerRelease, storeLegacyReceipt, counts }) => {
+    const processId = randomUUID();
+    const headers = authHeaders(seed.tenantA, seed.adminA, "tenant_admin", ["release:process", "impound:read"]);
+    const path = `/api/v1/impound-processes/${processId}/documents`;
+    registerProcess(seed.tenantA.id, processId);
+    registerRelease(seed.tenantA.id, processId);
+    const legacy = await storeLegacyReceipt(processId);
+    const response = await requestJson(baseUrl, `${path}/RELEASE_RECEIPT/issue-and-print`, {
+      method: "POST", headers, body: { documentId: legacy.documentId, version: 1 },
+    });
+    assert.equal(response.status, 409);
+    assert.equal(response.body.error.reason, "receipt_recipient_snapshot_unavailable");
+    assert.deepEqual([counts.versions(), counts.prints(), counts.logs()], [1, 0, 0]);
+
+    const detail = await requestJson(baseUrl, `${path}/${legacy.documentId}/versions/1`, { headers });
+    assert.equal(detail.status, 200);
+    assert.equal(detail.body.data.payload.recipientName, "DESTINATÁRIO ANTIGO");
   });
 });
 
@@ -257,7 +285,7 @@ test("TV-012: histórico pagina versões sem entregar o conteúdo do termo", asy
     const issued = await post(`${path}/RELEASE_RECEIPT/issue-and-print`, {});
     assert.equal(issued.status, 201);
     const history = `${path}/${issued.body.data.document.documentId}/versions`;
-    const correct = async () => assert.equal((await post(history, { reason: "Correção do termo" })).status, 201);
+    const correct = async () => assert.equal((await post(history, { reason: "Correção para MARIA SOUZA" })).status, 201);
     await correct();
     await correct();
 
@@ -279,6 +307,14 @@ test("TV-012: histórico pagina versões sem entregar o conteúdo do termo", asy
     assert.equal(unpaged.status, 200);
     assert.deepEqual(unpaged.body.versions.map((item: { version: number }) => item.version), [4, 3, 2, 1]);
     assert.equal(unpaged.body.nextBeforeVersion, undefined);
+    assert.ok(!JSON.stringify(unpaged.body).includes("MARIA SOUZA"));
+    assert.ok(!JSON.stringify(unpaged.body).includes(DEFAULT_PARTY_ID));
+    const collection = await requestJson(baseUrl, path, { headers });
+    assert.equal(collection.status, 200);
+    assert.ok(!JSON.stringify(collection.body).includes("MARIA SOUZA"));
+    const original = await requestJson(baseUrl, history + "/1", { headers });
+    assert.equal(original.status, 200);
+    assert.equal(original.body.data.payload.recipientName, "MARIA SOUZA");
     assert.equal(counts.prints(), 1);
   });
 });
@@ -386,6 +422,8 @@ type SeedData = {
 
 type EmissionApiContext = {
   readonly baseUrl: string;
+  readonly loggedPartyIds: () => string[];
+  readonly storeLegacyReceipt: (processId: string) => Promise<{ documentId: string }>;
   readonly seed: SeedData;
   readonly registerProcess: (tenantId: string, processId: string) => void;
   readonly registerRelease: (tenantId: string, processId: string, subject?: ReleaseSubject) => void;
@@ -448,6 +486,15 @@ async function withEmissionApi(callback: (context: EmissionApiContext) => Promis
   try {
     await callback({
       baseUrl,
+      loggedPartyIds: () => repository.dataAccessLogEntriesForTests().map((entry) => entry.partyId),
+      storeLegacyReceipt: (processId) => repository.createDocument({
+        tenantId: seed.tenantA.id,
+        processId,
+        documentType: "RELEASE_RECEIPT",
+        title: "Termo de liberação",
+        payload: { recipientName: "DESTINATÁRIO ANTIGO", releasedAt: "2026-11-28T10:00:00.000Z", settledTotal: "120.50" },
+        issuedBy: seed.adminA.id,
+      }),
       seed,
       registerProcess: (tenantId, processId) => repository.registerProcessForTests(tenantId, processId, { yardId }),
       registerRelease: (tenantId, processId, subject) =>

@@ -79,16 +79,16 @@ if (!connectionString) {
     return rows[0]!.n;
   }
 
-  async function makeProcess(tenantId: string, profileId: string): Promise<string> {
+  async function makeProcess(tenantId: string, profileId: string, plate = "SYN0A01"): Promise<string> {
     const rows = await query<{ id: string }>(
       `INSERT INTO impound_processes
          (tenant_id, profile_id, yard_id, origin_authority, vehicle_plate, status, entered_at,
           regime_scope, regime_owner_notif_days, regime_notice_edict_day, regime_auction_eligible_day,
           regime_auction_edict_business_days, regime_daily_model, regime_daily_cap, regime_release_requirements)
-       VALUES ($1::uuid, $2::uuid, NULL, 'Autoridade Sintética', 'SYN0A01', 'ACTIVE_CUSTODY', now(),
+       VALUES ($1::uuid, $2::uuid, NULL, 'Autoridade Sintética', $3, 'ACTIVE_CUSTODY', now(),
                'PUBLIC_AGREEMENT', 10, 30, 60, 15, 'ROLLING_24H', 'SIX_MONTHS', '[]'::jsonb)
        RETURNING id`,
-      [tenantId, profileId],
+      [tenantId, profileId, plate],
     );
     return rows[0]!.id;
   }
@@ -108,13 +108,14 @@ if (!connectionString) {
     recipientName: string,
     settledTotal: string,
     recipientPartyId: string,
+    releasedAt = new Date(),
   ): Promise<string> {
     const rows = await query<{ id: string }>(
       `INSERT INTO impound_releases
          (tenant_id, process_id, kind, status, recipient_name, recipient_relationship, recipient_party_id, released_at, settled_total, created_by, updated_by)
-       VALUES ($1::uuid, $2::uuid, 'STANDARD', 'COMPLETED', $3, 'OWNER', $4::uuid, now(), $5::numeric, $1::uuid, $1::uuid)
+       VALUES ($1::uuid, $2::uuid, 'STANDARD', 'COMPLETED', $3, 'OWNER', $4::uuid, $6::timestamptz, $5::numeric, $1::uuid, $1::uuid)
        RETURNING id`,
-      [tenantId, processId, recipientName, recipientPartyId, settledTotal],
+      [tenantId, processId, recipientName, recipientPartyId, settledTotal, releasedAt],
     );
     return rows[0]!.id;
   }
@@ -237,43 +238,62 @@ if (!connectionString) {
     assert.equal(stored[0]!.versioned_document_id, issued.document.id, "a linha gravada guarda o vínculo com a versão");
   });
 
+  async function countReceiptPartyLogs(partyId: string): Promise<number> {
+    const rows = await query<{ n: number }>(
+      `SELECT count(*)::int AS n FROM party_data_access_logs
+       WHERE tenant_id = $1::uuid AND party_id = $2::uuid AND purpose = 'impound_document'`,
+      [fx.tenantA, partyId],
+    );
+    return rows[0]!.n;
+  }
+
   test("T-012-db: impressão histórica aponta no banco para a versão solicitada", async () => {
     const service = await makeService();
     const actor = actorA();
-    const original = (await service.issueAndRegisterDocumentPrint(actor, fx.processA, "RELEASE_RECEIPT", {})).document;
-    const corrected = await service.createDocumentVersion(actor, fx.processA, original.documentId, {
+    const processId = await makeProcess(fx.tenantA, fx.profileA, "SYN0A03");
+    const newParty = await makeParty(fx.tenantA, "Outro destinatário", "11144477735");
+    await makeCompletedRelease(fx.tenantA, processId, "MARIA SOUZA", "120.50", fx.partyA, new Date("2026-11-29T10:00:00Z"));
+    const original = (await service.issueAndRegisterDocumentPrint(actor, processId, "RELEASE_RECEIPT", {})).document;
+    await makeCompletedRelease(fx.tenantA, processId, "OUTRO DESTINATÁRIO", "135.50", newParty, new Date("2026-12-01T10:00:00Z"));
+    const corrected = await service.createDocumentVersion(actor, processId, original.documentId, {
       reason: "Correção para conferência da versão do termo",
     });
     assert.equal(corrected.version, 2);
 
-    const first = await service.listDocumentVersionHistory(actor, fx.processA, original.documentId, {
+    const first = await service.listDocumentVersionHistory(actor, processId, original.documentId, {
       limit: "1",
       beforeVersion: undefined,
     });
     assert.deepEqual(first.versions.map((version) => version.id), [corrected.id]);
     assert.equal(first.nextBeforeVersion, 2);
-    const older = await service.listDocumentVersionHistory(actor, fx.processA, original.documentId, {
+    const older = await service.listDocumentVersionHistory(actor, processId, original.documentId, {
       limit: "1",
       beforeVersion: String(first.nextBeforeVersion),
     });
     assert.deepEqual(older.versions.map((version) => version.id), [original.id]);
     assert.equal(older.nextBeforeVersion, null);
 
-    const versionsBefore = await countVersions(fx.tenantA, fx.processA);
-    const printsBefore = await countPrints(fx.tenantA, fx.processA);
-    const reprinted = await service.issueAndRegisterDocumentPrint(actor, fx.processA, "RELEASE_RECEIPT", {
+    const versionsBefore = await countVersions(fx.tenantA, processId);
+    const printsBefore = await countPrints(fx.tenantA, processId);
+    const beforeOriginalLogs = await countReceiptPartyLogs(fx.partyA);
+    const beforeNewLogs = await countReceiptPartyLogs(newParty);
+    const reprinted = await service.issueAndRegisterDocumentPrint(actor, processId, "RELEASE_RECEIPT", {
       documentId: original.documentId,
       version: original.version,
     });
     assert.equal(reprinted.document.id, original.id);
+    assert.equal(reprinted.print.partyId, fx.partyA);
+    assert.equal(await countReceiptPartyLogs(fx.partyA), beforeOriginalLogs + 1);
+    assert.equal(await countReceiptPartyLogs(newParty), beforeNewLogs);
     assert.deepEqual(reprinted.document.payload, original.payload);
-    const stored = await query<{ versioned_document_id: string | null }>(
-      `SELECT versioned_document_id FROM process_document_prints WHERE tenant_id = $1::uuid AND id = $2::uuid`,
+    const stored = await query<{ versioned_document_id: string | null; party_id: string | null }>(
+      `SELECT versioned_document_id, party_id FROM process_document_prints WHERE tenant_id = $1::uuid AND id = $2::uuid`,
       [fx.tenantA, reprinted.print.id],
     );
     assert.equal(stored[0]?.versioned_document_id, original.id);
-    assert.equal(await countVersions(fx.tenantA, fx.processA), versionsBefore);
-    assert.equal(await countPrints(fx.tenantA, fx.processA), printsBefore + 1);
+    assert.equal(stored[0]?.party_id, fx.partyA);
+    assert.equal(await countVersions(fx.tenantA, processId), versionsBefore);
+    assert.equal(await countPrints(fx.tenantA, processId), printsBefore + 1);
   });
 
   // ── Rota HTTP real com serviço injetado (T-12A-08/09) ─────────────────────────────────────────────────

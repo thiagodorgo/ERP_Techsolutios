@@ -84,7 +84,7 @@ test("documento: cria v1, lista, lê e reimprime o retrato congelado", async () 
   assert.equal(created.version, 1);
   assert.equal(created.reason, undefined);
   // O payload é o retrato DERIVADO do servidor — o corpo do cliente é ignorado.
-  assert.deepEqual(created.payload, { recipientName: "MARIA SOUZA", releasedAt: RELEASED_AT, settledTotal: "120.50" });
+  assert.deepEqual(created.payload, { recipientName: "MARIA SOUZA", recipientPartyId: null, releasedAt: RELEASED_AT, settledTotal: "120.50" });
 
   const listed = await service.listDocuments(tenant, processId);
   assert.equal(listed.length, 1);
@@ -118,8 +118,8 @@ test("documento: nova versão registra motivo e preserva a versão anterior (rei
   const versions = await service.listDocumentVersions(tenant, processId, v1.documentId);
   assert.deepEqual(versions.map((v) => v.version), [2, 1]);
   // Reimprimir a v1 traz exatamente o dado do momento da emissão — a v2 não reescreve a v1.
-  assert.deepEqual(versions.find((v) => v.version === 1)?.payload, { recipientName: "MARIA SOUZA", releasedAt: RELEASED_AT, settledTotal: "120.50" });
-  assert.deepEqual(versions.find((v) => v.version === 2)?.payload, { recipientName: "MARIA SOUZA", releasedAt: RELEASED_AT, settledTotal: "120.50" });
+  assert.deepEqual(versions.find((v) => v.version === 1)?.payload, { recipientName: "MARIA SOUZA", recipientPartyId: null, releasedAt: RELEASED_AT, settledTotal: "120.50" });
+  assert.deepEqual(versions.find((v) => v.version === 2)?.payload, { recipientName: "MARIA SOUZA", recipientPartyId: null, releasedAt: RELEASED_AT, settledTotal: "120.50" });
 });
 
 test("documento: nova versão SEM motivo é recusada (400)", async () => {
@@ -151,7 +151,7 @@ test("documento: versões incrementam sem reescrever (1→2→3)", async () => {
     documentType: "RELEASE_RECEIPT",
     title: "Termo de liberação",
   });
-  assert.deepEqual(v1.payload, { recipientName: "MARIA SOUZA", releasedAt: RELEASED_AT, settledTotal: "120.50" });
+  assert.deepEqual(v1.payload, { recipientName: "MARIA SOUZA", recipientPartyId: null, releasedAt: RELEASED_AT, settledTotal: "120.50" });
 
   const v2 = await service.createDocumentVersion(tenant, processId, v1.documentId, { reason: "Ajuste de valor" });
   const v3 = await service.createDocumentVersion(tenant, processId, v1.documentId, { reason: "Ajuste de data" });
@@ -159,7 +159,7 @@ test("documento: versões incrementam sem reescrever (1→2→3)", async () => {
   assert.deepEqual((await service.listDocumentVersions(tenant, processId, v1.documentId)).map((v) => v.version), [3, 2, 1]);
   assert.equal(v2.version, 2);
   assert.equal(v3.version, 3);
-  assert.deepEqual(v3.payload, { recipientName: "MARIA SOUZA", releasedAt: RELEASED_AT, settledTotal: "120.50" });
+  assert.deepEqual(v3.payload, { recipientName: "MARIA SOUZA", recipientPartyId: null, releasedAt: RELEASED_AT, settledTotal: "120.50" });
 });
 
 test("documento: cross-tenant não vaza (404)", async () => {
@@ -282,7 +282,7 @@ test("documento: correção de versão também deriva do servidor (cliente não 
     payload: { recipientName: "VALOR INJETADO", settledTotal: "0.01" },
   });
 
-  assert.deepEqual(v2.payload, { recipientName: "MARIA SOUZA", releasedAt: RELEASED_AT, settledTotal: "120.50" });
+  assert.deepEqual(v2.payload, { recipientName: "MARIA SOUZA", recipientPartyId: null, releasedAt: RELEASED_AT, settledTotal: "120.50" });
 });
 
 // ── Etiqueta QR assinada e opaca ─────────────────────────────────────────────────────────────────────

@@ -288,8 +288,7 @@ export class ImpoundDocumentService {
 
   // ── B-LEG-M02-12 (12a): emissão + impressão do termo ────────────────────────────────────────────────────
   // FRESH (sem documentId): snapshot v1 derivado do ato no servidor + impressão + log de PII, tudo numa transação.
-  // REPRINT (com documentId): a fonte é a VERSÃO CONGELADA (payload nunca recomputado do estado vivo); a
-  // classificação de PII continua derivada do destinatário atual do ato (único lugar onde vive o vínculo de pessoa).
+  // REPRINT: o conteúdo e o vínculo de pessoa vêm da mesma versão congelada.
   async issueAndRegisterDocumentPrint(
     actor: ImpoundActorContext,
     processId: string,
@@ -361,7 +360,7 @@ export class ImpoundDocumentService {
       if (!frozen || frozen.documentType !== documentType) {
         throw new ImpoundDocumentError(404, "IMPOUND_DOCUMENT_NOT_FOUND", "document_not_found", "Document was not found for this process.");
       }
-      const people = await this.resolvePrintPersonalData(actor, validProcessId, documentType);
+      const people = this.readFrozenPrintPerson(documentType, frozen.payload);
       return this.repository.runInTransaction(actor.tenantId, async (tx) => {
         if (documentType === "ENTRY_INSPECTION_TERM") await tx.assertEntryScope(actor, validProcessId);
         if (expectedPresentationId !== undefined) {
@@ -386,11 +385,10 @@ export class ImpoundDocumentService {
       ? parseRequiredUuid(selectors.partyId, "partyId").toLowerCase()
       : undefined;
     const legacyPayload = resolvesInTransaction ? undefined : await this.resolveDocumentPayload(actor, validProcessId, documentType);
-    const people = await this.resolvePrintPersonalData(actor, validProcessId, documentType);
     const title = DOCUMENT_TYPE_LABELS[documentType];
     return this.repository.runInTransaction(actor.tenantId, async (tx) => {
       let payload: DocumentPayload;
-      let printPerson = people;
+      let printPerson: { partyId: string | null; withPersonalData: boolean } = { partyId: null, withPersonalData: false };
       if (documentType === "ENTRY_INSPECTION_TERM") {
         const source = await tx.resolveEntryInspection(actor, validProcessId);
         payload = assertSafeDocumentPayload({
@@ -426,6 +424,7 @@ export class ImpoundDocumentService {
       } else {
         if (!legacyPayload) throw new Error("missing document payload");
         payload = legacyPayload;
+        printPerson = this.readFrozenPrintPerson(documentType, payload);
       }
       if (commitment) {
         // G4 (dinheiro) — leitura ÚNICA na transação; venda mudou desde a prévia → 409, zero documento/impressão.
@@ -488,6 +487,7 @@ export class ImpoundDocumentService {
         }
         return assertSafeDocumentPayload({
           recipientName: release.recipientName,
+          recipientPartyId: release.recipientPartyId ?? null,
           releasedAt: release.releasedAt.toISOString(),
           settledTotal: release.settledTotal,
           ...(responsibleAgent ? { responsibleAgent } : {}),
@@ -552,23 +552,17 @@ export class ImpoundDocumentService {
     });
   }
 
-  // Fonte da pessoa no recibo legado; o transportador é resolvido na transação, junto com seu retrato.
-  private async resolvePrintPersonalData(
-    actor: ImpoundActorContext,
-    processId: string,
+  private readFrozenPrintPerson(
     documentType: ImpoundDocumentType,
-  ): Promise<{ readonly partyId: string | null; readonly withPersonalData: boolean }> {
-    if (documentType !== "RELEASE_RECEIPT") {
-      return { partyId: null, withPersonalData: false };
+    payload: DocumentPayload,
+  ): { partyId: string | null; withPersonalData: boolean } {
+    if (documentType !== "RELEASE_RECEIPT") return { partyId: null, withPersonalData: false };
+    const partyId = payload.recipientPartyId;
+    if (partyId !== null && typeof partyId !== "string") {
+      throw new ImpoundDocumentError(409, "IMPOUND_DOCUMENT_PRECONDITION", "receipt_recipient_snapshot_unavailable",
+        "Esta versão do recibo não registra o vínculo com o destinatário.");
     }
-    const release = await this.repository.findCompletedReleaseSubject(actor.tenantId, processId);
-    if (!release) {
-      throw new ImpoundDocumentError(409, "IMPOUND_DOCUMENT_PRECONDITION", "process_not_released", "Release receipt requires a completed release for this custody process.");
-    }
-    if (release.recipientPartyId === undefined) {
-      return { partyId: null, withPersonalData: false };
-    }
-    return { partyId: release.recipientPartyId, withPersonalData: true };
+    return { partyId, withPersonalData: partyId !== null };
   }
 
   private async registerPrint(
