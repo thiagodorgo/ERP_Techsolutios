@@ -233,12 +233,13 @@ test("T-07F-01: os quatro períodos e filtros de dias preservam os saldos do ser
     }
 
     const before = series().length;
+    const visibleDays = () => rows(container).map((element) => element.getAttribute("data-row-key"));
     await press(kpi(container, /^A receber no período:/));
-    assert.deepEqual(rows(container), [row(container, plus(TODAY, 2))]);
+    assert.deepEqual(visibleDays(), [plus(TODAY, 2)]);
     await press(kpi(container, /^A pagar no período:/));
-    assert.deepEqual(rows(container), [row(container, plus(TODAY, 4))]);
+    assert.deepEqual(visibleDays(), [plus(TODAY, 4)]);
     await press(button(container, "Só dias com movimento"));
-    assert.deepEqual(rows(container), [TODAY, plus(TODAY, 2), plus(TODAY, 4)].map((day) => row(container, day)));
+    assert.deepEqual(visibleDays(), [TODAY, plus(TODAY, 2), plus(TODAY, 4)]);
     assert.equal(series().length, before, "os filtros da lista usam a série carregada");
     await press(kpi(container, /^Saldo projetado no fim do período:/));
     assert.ok(row(container, plus(TODAY, 89)), "o saldo final abre o último dia mesmo fora da primeira página");
