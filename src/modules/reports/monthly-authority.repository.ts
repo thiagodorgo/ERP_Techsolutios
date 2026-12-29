@@ -254,19 +254,23 @@ export class PrismaMonthlyAuthorityRepository {
       }
       return [{ processId: process.id, position }];
     });
+    const agreement = filters.transferredFromPreviousAgreement;
+    const visibleIds = visible.map(({ processId }) => processId);
+    // Sem filtro, o aviso vem da cronologia. Com filtro, a ficha vinculada fornece só o marcador.
+    const markerIds = agreement === undefined ? [] : [...coverageOnly];
     const history = await readMonthlyAuthorityHistory(
-      tx, { tenantId, window, timeZone, allowedYardIds, unitIds, filters }, visible.map(({ processId }) => processId),
+      tx, { tenantId, window, timeZone, allowedYardIds, unitIds, filters }, [...visibleIds, ...markerIds],
     );
-    const custody = projectMonthlyAuthorityCustody(composeMonthlyAuthorityCustody(visible, history), filters, page);
-    const filteredHistory = history.filter((row) => matchesPreviousAgreement(row, filters.transferredFromPreviousAgreement));
-    // Um aviso sozinho não autoriza a leitura de uma ficha nem cria um movimento.
+    const isCoverageOnly = (row: MonthlyAuthorityHistoricalRecord) =>
+      row.promotedProcessId !== null && coverageOnly.has(row.promotedProcessId);
+    const movementHistory = history.filter((row) => !isCoverageOnly(row));
+    const custody = projectMonthlyAuthorityCustody(composeMonthlyAuthorityCustody(visible, movementHistory), filters, page);
     const custodyCoveragePartial = coverageOnly.size > 0 && (
-      filters.transferredFromPreviousAgreement === undefined
-      || filteredHistory.some(({ promotedProcessId }) => promotedProcessId !== null && coverageOnly.has(promotedProcessId))
+      agreement === undefined || history.some((row) => isCoverageOnly(row) && matchesPreviousAgreement(row, agreement))
     );
     return {
       ...custody,
-      history: filteredHistory,
+      history: movementHistory.filter((row) => matchesPreviousAgreement(row, agreement)),
       ...(custodyCoveragePartial ? { custodyCoveragePartial } : {}),
     };
   }
