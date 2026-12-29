@@ -245,6 +245,8 @@ RBAC:
 Tela implementada:
 
 - `Despachos`, rota `/operations/dispatches`.
+- Chamados aceitos sem guincho aparecem no painel com a permissão `authority_removals:read`. Abra uma linha para escolher o operador e atribuir o despacho. O aviso sonoro fica no Console.
+- No portal da autoridade, em Meus chamados, o órgão acompanha a remoção e confirma a chegada do guincho. A confirmação do órgão e o registro do motorista são eventos independentes.
 
 Status desta branch:
 
