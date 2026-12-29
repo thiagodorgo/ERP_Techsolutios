@@ -158,6 +158,30 @@ if (!connectionString) {
       ),
     );
     assert.equal(await h.admin.historicalRecord.count({ where: { tenant_id: h.tenantIds[1]!, source_table: "m10_pagamentos" } }), 1);
+
+    // R3 — rollback DEPOIS da escrita (o molde do T-29/T-33 do M04): numa carga VÁLIDA de M10, a gravação
+    // da pendência roda e então falha; a transação única do `commitTable` (acervo + mapa + pendência +
+    // contadores) volta inteira — nada parcial fica no acervo, no mapa nem nas pendências.
+    const faultClient = (h.role.client as PrismaClient).$extends({
+      query: {
+        legacyImportIssue: {
+          async upsert({ args, query }) {
+            await query(args);
+            throw new Error("synthetic_m10_after_issue");
+          },
+        },
+      },
+    });
+    const faultRunner = new LegacyImportBatchRunner(
+      new PrismaLegacyImportRepository(faultClient as unknown as PrismaClient),
+    );
+    await assert.rejects(
+      () => faultRunner.run(runInput(h.tenantIds[2]!, { payments: [paymentRow()] })),
+      /synthetic_m10_after_issue/,
+    );
+    assert.equal(await h.admin.historicalRecord.count({ where: { tenant_id: h.tenantIds[2]!, source_table: "m10_pagamentos" } }), 0, "acervo rolou para trás");
+    assert.equal(await h.admin.legacyRecordMap.count({ where: { tenant_id: h.tenantIds[2]!, source_table: "m10_pagamentos" } }), 0, "mapa rolou para trás");
+    assert.equal(await h.admin.legacyImportIssue.count({ where: { tenant_id: h.tenantIds[2]!, source_table: "m10_pagamentos" } }), 0, "pendência não ficou");
   });
 
   test("T-06A-05: o runner reverte a linha anterior quando o acervo recusa a próxima", async () => {

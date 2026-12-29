@@ -75,6 +75,9 @@ export class InMemoryFieldLocationRepository implements FieldLocationRepository 
       if (input.since && location.recordedAt < input.since) continue;
       // B-SEG-USUARIO-ALVO B1b — quem está fora do alcance não ocupa vaga nem antes nem depois do limite.
       if (allowed && !allowed.has(location.operatorUserId)) continue;
+      // B-J5 (D-DONO-2212-CARRO-NO-MAPA-SO-COM-RASTREAMENTO) — sem rastreamento, a viatura (`traccar`)
+      // fica de fora ANTES de ocupar a vaga do operador e antes do `break` do limite.
+      if (input.sources && !input.sources.includes(location.source)) continue;
       if (latestByOperator.has(location.operatorUserId)) continue;
 
       latestByOperator.set(location.operatorUserId, location);

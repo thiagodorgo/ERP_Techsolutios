@@ -7,6 +7,7 @@ import test, { after } from "node:test";
 
 import { closeServer, createEphemeralRole, getBaseUrl, requestJson, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
 import { createBsan317AdminClient } from "./helpers/bsan317-db.js";
+import { clearFleetTrackingFixture, seedFleetTrackingFixture } from "./helpers/fleet-tracking-fixture.js";
 import {
   assertApplicationNamePropagated,
   buildApplicationName,
@@ -412,7 +413,10 @@ if (!connectionString) {
       assert.equal(response.status, 200, JSON.stringify(response.body));
       return (response.body.data as any[]).filter((row) => row.operatorUserId === s.tech.userId);
     };
-    assert.equal((await latestOf())[0]?.source, "mobile", "antes de desligar, latest traz o ponto do app");
+    assert.equal((await latestOf())[0]?.source, "mobile", "sem contrato, latest traz o app de quem consente");
+    const mapWithoutContract = await requestJson(h.baseUrl, `/api/v1/work-orders/${workOrderId}/map-start-points`, { headers: s.manager.headers });
+    assert.equal(mapWithoutContract.status, 200, JSON.stringify(mapWithoutContract.body));
+    assert.equal((mapWithoutContract.body.data as any)?.technician?.latitude, -23.55, "sem contrato, o detalhe da OS traz o app");
 
     const off = await requestJson(h.baseUrl, `/api/v1/operator-profiles/${s.profileId}`, {
       method: "PATCH",
@@ -420,6 +424,9 @@ if (!connectionString) {
       body: { tracking_consent: false },
     });
     assert.equal(off.status, 200, JSON.stringify(off.body));
+
+    assert.deepEqual(await latestOf(), [], "sem contrato e sem consentimento, nenhuma fonte aparece");
+    await seedFleetTrackingFixture(h.admin, s.tenantId);
 
     const after = await latestOf();
     assert.equal(after.length, 1, JSON.stringify(after));
@@ -1183,6 +1190,7 @@ if (!connectionString) {
 
   async function teardownTenants(admin: Harness["admin"], tenants: readonly string[]): Promise<void> {
     for (const tenantId of tenants) {
+      await clearFleetTrackingFixture(admin, tenantId);
       for (const sql of [
         "DELETE FROM field_operator_locations WHERE tenant_id = $1::uuid",
         "DELETE FROM work_orders WHERE tenant_id = $1::uuid",
