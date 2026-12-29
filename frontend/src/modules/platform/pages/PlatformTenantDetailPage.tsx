@@ -8,6 +8,7 @@ import type { PlatformTenantDetailData, PlatformTenantDetailInfo } from "../plat
 import { PLATFORM_SYSTEM_ORG_SLUG } from "../platform-overview.types";
 import { usePlatformTenantUsage } from "../usePlatformTenantUsage";
 import { usePermissions } from "../../../providers/PermissionProvider";
+import { FleetAccessPanel } from "../components/FleetAccessPanel";
 import { OrganizationAdminDialog } from "../components/OrganizationAdminDialog";
 import { OrganizationActionBar, OrganizationSetupMissing, type OrganizationPanelAction } from "../components/OrganizationDetailPanel";
 import { OrganizationEditNameDialog } from "../components/OrganizationEditNameDialog";
@@ -83,7 +84,7 @@ const EMPTY_TEXT = { fontSize: 13, color: "var(--text-muted)" } as const;
 
 // Composição rica com DADO REAL (cabeçalho + stats reais + selo honesto + módulos + usuários). Exportada
 // para teste direto (render síncrono com dado real, sem depender do fetch assíncrono do hook).
-export function PlatformTenantDetailView({ detail, usage = null, organization, permissions = [], stale = false, onAction = () => undefined, onRetry }: { detail: PlatformTenantDetailInfo; usage?: ReactNode; organization?: PlatformOrganization; permissions?: readonly string[]; stale?: boolean; onAction?: (action: OrganizationPanelAction) => void; onRetry?: () => void }) {
+export function PlatformTenantDetailView({ detail, usage = null, fleet = null, organization, permissions = [], stale = false, onAction = () => undefined, onRetry }: { detail: PlatformTenantDetailInfo; usage?: ReactNode; fleet?: ReactNode; organization?: PlatformOrganization; permissions?: readonly string[]; stale?: boolean; onAction?: (action: OrganizationPanelAction) => void; onRetry?: () => void }) {
   const status = orgStatusView(detail.status);
   const isSystemOrg = organization?.system ?? detail.slug === PLATFORM_SYSTEM_ORG_SLUG;
   const actionsAllowed = organization ? !organization.system && !stale : false;
@@ -209,6 +210,7 @@ export function PlatformTenantDetailView({ detail, usage = null, organization, p
           </>
         )}
       </section>
+      {fleet}
     </div>
   );
 }
@@ -342,6 +344,11 @@ export function PlatformTenantDetailPage() {
   const has = (permission: string) => permissions.includes(permission);
   const canReadUsage = permissions.includes("platform:cloud-usage:read");
   const usage = canReadUsage && tenantId ? <TenantUsageBlock tenantId={tenantId} /> : null;
+  // Acesso à Frota: a mesma conferência estrita, com as permissões das rotas (leitura e mudança).
+  const enabledModules = (detailState.data.detail?.modules ?? []).filter((module) => module.enabled).map((module) => module.key);
+  const fleet = has("platform:tenants:read") && tenantId && detailState.data.detail && !detailState.organization?.system
+    ? <FleetAccessPanel key={tenantId} tenantId={tenantId} canManage={has("platform:modules:manage")} enabledModules={enabledModules} />
+    : null;
   if (detailState.loading && !detailState.data.detail) return <PlatformTenantDetailContent data={detailState.data} loading />;
   const retry = () => void detailState.refresh(false);
   if (!detailState.organization) return <PlatformTenantDetailContent data={detailState.data} loading={false} onRetry={retry} />;
@@ -358,7 +365,7 @@ export function PlatformTenantDetailPage() {
     });
   };
   return <div className="platform-organizations page-stack">
-    <PlatformTenantDetailView detail={detail} organization={organization} usage={usage} permissions={actionPermissions} stale={detailState.stale} onAction={openAction} onRetry={() => void detailState.refresh(true)} />
+    <PlatformTenantDetailView detail={detail} organization={organization} usage={usage} fleet={fleet} permissions={actionPermissions} stale={detailState.stale} onAction={openAction} onRetry={() => void detailState.refresh(true)} />
     {action === "edit" ? <OrganizationEditNameDialog organization={organization} onClose={close} onConfirm={async (name) => { await updatePlatformTenant(organization.id, { name }); await done(); }} /> : null}
     {action === "status" ? <OrganizationStatusDialog organization={organization} detail={detailState.data} onClose={close} onRefresh={async () => { await detailState.refresh(false); }} onConfirm={async (input) => { await updatePlatformTenantStatus(organization.id, input); await done(); }} /> : null}
     {action === "admin" ? <OrganizationAdminDialog organization={organization} onClose={close} onConfirm={async (input) => createTenantAdminUser(organization.id, input)} onDone={() => void done()} /> : null}
