@@ -16,9 +16,9 @@ import '../../../core/sync/sync_providers.dart';
 import '../../../core/sync/sync_queue_repository.dart';
 import '../../../shared/ui/erp_components.dart';
 import '../../../shared/ui/erp_scaffold.dart';
-import '../../../shared/ui/mobile_kit.dart';
 import '../../campo/ui/atendimento_concluido_tela.dart';
-import '../../campo/ui/campo_kit.dart' show CampoSituacao;
+import '../../campo/ui/campo_kit.dart'
+    show CampoCartaoSituacao, CampoFaixa, CampoSituacao, CampoTom, CampoVeiculo;
 import '../../checklists/data/checklist_repository.dart';
 import '../../checklists/domain/checklist_models.dart';
 import '../../checklists/ui/checklist_navigation.dart';
@@ -491,6 +491,7 @@ class _WorkOrderConclusionScreenState
         if (tow) {
           return _towBody(context, data, offline: offline);
         }
+        if (_done) return _receipt(context, data, offline: offline);
         return ErpScaffold(
           title: 'Conclusão',
           body: _body(context, data, offline: offline),
@@ -528,48 +529,28 @@ class _WorkOrderConclusionScreenState
     }
     final retainedRevision = _towReading.hasRevision(draft);
     if (_towSend == TowSend.enviada && !retainedRevision) {
-      if (_towError == null) {
-        final completedAt = data.wo.completedAt?.toLocal();
-        final localizations = MaterialLocalizations.of(context);
-        return AtendimentoConcluidoTela(
-          key: const Key('tow-intake-sent'),
-          tipo: TipoAtendimento.guincho,
-          codigoOs: data.wo.code,
-          finalizadoEm: completedAt == null
-              ? null
-              : '${localizations.formatCompactDate(completedAt)} · '
-                    '${localizations.formatTimeOfDay(TimeOfDay.fromDateTime(completedAt))}',
-          servico: data.summary.service,
-          cliente: data.summary.customer,
-          onOk: () => context.go('/work-orders/${widget.workOrderId}'),
-        );
-      }
-      return ErpScaffold(
-        title: 'Pré-entrada',
-        body: ListView(
-          padding: const EdgeInsets.all(16),
-          children: [
-            Card(
-              key: const Key('tow-intake-sent'),
-              child: ListTile(
-                leading: const Icon(Icons.cloud_done_outlined),
-                title: const Text('Pré-entrada enviada'),
-                subtitle: Text(
-                  '${data.wo.code} foi concluída após o aceite da organização.',
-                ),
-              ),
+      final completedAt = data.wo.completedAt?.toLocal();
+      final localizations = MaterialLocalizations.of(context);
+      return AtendimentoConcluidoTela(
+        key: const Key('tow-intake-sent'),
+        tipo: TipoAtendimento.guincho,
+        codigoOs: data.wo.code,
+        finalizadoEm: completedAt == null
+            ? null
+            : '${localizations.formatCompactDate(completedAt)} · '
+                  '${localizations.formatTimeOfDay(TimeOfDay.fromDateTime(completedAt))}',
+        servico: data.summary.service,
+        cliente: data.summary.customer,
+        minutosAtualizado: null,
+        avisos: [
+          if (_towError != null)
+            CampoFaixa(
+              tom: CampoTom.erro,
+              icone: Icons.error_outline,
+              texto: _towError!,
             ),
-            if (_towError != null) Text(_towError!),
-            const SizedBox(height: 16),
-            FilledButton(
-              style: FilledButton.styleFrom(
-                minimumSize: const Size.fromHeight(48),
-              ),
-              onPressed: () => context.go('/work-orders/${widget.workOrderId}'),
-              child: const Text('Voltar à OS'),
-            ),
-          ],
-        ),
+        ],
+        onOk: () => context.go('/work-orders/${widget.workOrderId}'),
       );
     }
     final queueSituation = switch (_towSend) {
@@ -600,6 +581,48 @@ class _WorkOrderConclusionScreenState
             ? () => context.go('/work-orders/${widget.workOrderId}')
             : null,
       ),
+    );
+  }
+
+  /// MB-4h — depois de concluir, o recibo aprovado. A comissão continua só com
+  /// o texto (nenhum valor), e o envio pendente não prende o "OK".
+  Widget _receipt(
+    BuildContext context,
+    _ConclusionData data, {
+    required bool offline,
+  }) {
+    final s = data.summary;
+    return AtendimentoConcluidoTela(
+      key: const Key('conclusion-synced'),
+      tipo: data.wo.serviceType == WorkOrderServiceType.tow
+          ? TipoAtendimento.guincho
+          : TipoAtendimento.prestador,
+      codigoOs: data.wo.code,
+      servico: s.service,
+      cliente: s.customer,
+      veiculo: data.wo.attendedVehiclePlateMasked == null
+          ? null
+          : CampoVeiculo(
+              placa: data.wo.attendedVehiclePlateMasked,
+              tipo: null,
+              modelo: data.wo.attendedVehicleModel,
+              cor: data.wo.attendedVehicleColor,
+            ),
+      tempo: s.elapsedLabel,
+      pecas: data.materials.isEmpty ? null : '${s.materialsCount}',
+      situacao: offline ? CampoSituacao.offline : CampoSituacao.fila,
+      filaNoRodape: false,
+      minutosAtualizado: null,
+      avisos: const [
+        CampoCartaoSituacao(
+          key: Key('commission-card'),
+          tom: CampoTom.informacao,
+          icone: Icons.payments_outlined,
+          titulo: 'Comissão',
+          texto: _kComissao,
+        ),
+      ],
+      onOk: () => context.go('/work-orders/${widget.workOrderId}'),
     );
   }
 
@@ -722,7 +745,7 @@ class _WorkOrderConclusionScreenState
           ),
         ),
         const SizedBox(height: 16),
-        if (data.showChecklistWarning && !_done) ...[
+        if (data.showChecklistWarning) ...[
           Card(
             key: const Key('conclusion-checklist-warning'),
             color: scheme.errorContainer,
@@ -758,7 +781,7 @@ class _WorkOrderConclusionScreenState
           ),
           const SizedBox(height: 8),
         ],
-        if (!canComplete && !_done) ...[
+        if (!canComplete) ...[
           Card(
             key: const Key('conclusion-cannot-complete'),
             child: ListTile(
@@ -774,36 +797,23 @@ class _WorkOrderConclusionScreenState
           SyncStatusBanner(status: SyncStatus.failed, message: _error!),
           const SizedBox(height: 8),
         ],
-        if (_done)
-          Card(
-            key: const Key('conclusion-synced'),
-            color: scheme.tertiaryContainer,
-            child: const ListTile(
-              leading: Icon(Icons.cloud_done_outlined),
-              title: Text('Atendimento concluído'),
-              subtitle: Text('Sincronização em segundo plano.'),
-              trailing: MobilePill(label: 'Na fila', tone: PillTone.warning),
-            ),
-          )
-        else
-          SizedBox(
-            width: double.infinity,
-            child: FilledButton.icon(
-              key: const Key('conclude-button'),
-              onPressed:
-                  _completing || data.showChecklistWarning || !canComplete
-                  ? null
-                  : () => _conclude(data),
-              icon: _completing
-                  ? const SizedBox(
-                      width: 18,
-                      height: 18,
-                      child: CircularProgressIndicator.adaptive(strokeWidth: 2),
-                    )
-                  : const Icon(Icons.check_circle_outline),
-              label: const Text('Concluir atendimento'),
-            ),
+        SizedBox(
+          width: double.infinity,
+          child: FilledButton.icon(
+            key: const Key('conclude-button'),
+            onPressed: _completing || data.showChecklistWarning || !canComplete
+                ? null
+                : () => _conclude(data),
+            icon: _completing
+                ? const SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator.adaptive(strokeWidth: 2),
+                  )
+                : const Icon(Icons.check_circle_outline),
+            label: const Text('Concluir atendimento'),
           ),
+        ),
       ],
     );
   }
