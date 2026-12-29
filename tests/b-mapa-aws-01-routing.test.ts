@@ -349,6 +349,23 @@ test("T-R15 pedágio só na rota escolhida", async () => {
   assert.deepEqual("toll" in assigned! && assigned.toll, { amount: 12.5, currency: "BRL" });
 });
 
+test("F5 P-MAPA-1 atualização do par alocado não pede nem devolve pedágio", async () => {
+  const { service, calls } = makeService();
+  const controller = new GeoRoutingController(async () => service);
+  const body = { items: [{ workOrderId: WO, fieldLocationUserId: USER }] };
+
+  const selected = await controller.batch(request(body));
+  const refreshed = await controller.batch({ ...request(body), query: { includeTolls: "false" } });
+
+  const [selectedRoute] = selected.data.items;
+  const [refreshedRoute] = refreshed.data.items;
+  assert.ok(selectedRoute && "mode" in selectedRoute && selectedRoute.mode === "road");
+  assert.deepEqual(selectedRoute.toll, { amount: 12.5, currency: "BRL" });
+  assert.ok(refreshedRoute && "mode" in refreshedRoute && refreshedRoute.mode === "road");
+  assert.equal("toll" in refreshedRoute, false);
+  assert.deepEqual(calls, [true, false]);
+});
+
 test("T-R16 contador no teto de A não corta B", async () => {
   const redis = new FakeRedis();
   const harness = makeService({ redis, tenantCap: 1 });
