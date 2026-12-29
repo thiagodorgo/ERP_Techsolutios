@@ -1,9 +1,10 @@
+import { getMockNavigationMenu } from "../src/modules/navigation/navigation.mock";
 import assert from "node:assert/strict";
 import test from "node:test";
 
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { prerenderToNodeStream } from "react-dom/static";
+import { installMiniDom, serialize } from "./helpers/mini-dom";
 import { MemoryRouter } from "react-router-dom";
 
 import { buildSidebarNav, canAccessExitQueue, computeHiddenNavPaths, EXIT_QUEUE_ACCESS } from "../src/layouts/appSidebarNav";
@@ -15,12 +16,14 @@ import { buildSidebarNav, canAccessExitQueue, computeHiddenNavPaths, EXIT_QUEUE_
 
 const storage = new Map<string, string>();
 const originalGlobals = {
+  document: Object.getOwnPropertyDescriptor(globalThis, "document"),
+  navigator: Object.getOwnPropertyDescriptor(globalThis, "navigator"),
   window: Object.getOwnPropertyDescriptor(globalThis, "window"),
   fetch: Object.getOwnPropertyDescriptor(globalThis, "fetch"),
   mocks: process.env.VITE_USE_MOCKS,
 };
 
-function installBrowser(pathname: string): void {
+function installBrowser(pathname: string, permissions: readonly string[]): void {
   Object.defineProperty(globalThis, "window", {
     configurable: true,
     value: {
@@ -40,12 +43,18 @@ function installBrowser(pathname: string): void {
   });
   Object.defineProperty(globalThis, "fetch", {
     configurable: true,
-    value: async () => new Response(JSON.stringify({ data: [] }), { status: 200, headers: { "content-type": "application/json" } }),
+    value: async (input: RequestInfo | URL) => {
+      const path = new URL(String(input), "http://localhost").pathname;
+      if (path === "/api/v1/navigation/menu") {
+        return Response.json({ data: getMockNavigationMenu().data, metadata: { allowedScreenPermissions: permissions.filter((key) => key.startsWith("screen:")) } });
+      }
+      return Response.json({ data: [] });
+    },
   });
 }
 
 function restoreGlobals(): void {
-  for (const key of ["window", "fetch"] as const) {
+  for (const key of ["window", "document", "navigator", "fetch"] as const) {
     const descriptor = originalGlobals[key];
     if (descriptor) Object.defineProperty(globalThis, key, descriptor);
     else delete (globalThis as Record<string, unknown>)[key];
@@ -57,26 +66,29 @@ function restoreGlobals(): void {
 
 test.after(restoreGlobals);
 
-async function streamToString(stream: NodeJS.ReadableStream): Promise<string> {
-  let html = "";
-  for await (const chunk of stream) html += typeof chunk === "string" ? chunk : Buffer.from(chunk as Uint8Array).toString("utf8");
-  return html;
-}
-
 /** Renderiza o App inteiro na rota pedida, com sessão de um ator de organização (papel técnico e permissões dados). */
 async function renderAppAt(pathname: string, permissions: readonly string[], backendRoles: readonly string[] = ["operator"]): Promise<string> {
   await seedSession(pathname, permissions, backendRoles);
   const { App } = await import("../src/App");
-  const { prelude } = await prerenderToNodeStream(
-    <MemoryRouter initialEntries={[pathname]}>
-      <App />
-    </MemoryRouter>,
-  );
-  return streamToString(prelude);
+  // A consulta ao menu depende de um efeito que só roda no cliente.
+  const browser = window;
+  const { doc, win } = installMiniDom();
+  Object.assign(win, { localStorage: browser.localStorage, sessionStorage: browser.sessionStorage, matchMedia: browser.matchMedia });
+  win.location.pathname = pathname;
+  const { createRoot } = await import("react-dom/client");
+  const root = createRoot(doc.body.appendChild(doc.createElement("div")) as unknown as Element);
+  try {
+    await React.act(async () => {
+      root.render(<MemoryRouter initialEntries={[pathname]}><App /></MemoryRouter>);
+    });
+    return serialize(doc.body);
+  } finally {
+    await React.act(async () => root.unmount());
+  }
 }
 
 async function seedSession(pathname: string, permissions: readonly string[], backendRoles: readonly string[]): Promise<void> {
-  installBrowser(pathname);
+  installBrowser(pathname, permissions);
   process.env.VITE_USE_MOCKS = "false";
   const { authSessionStorageKey } = await import("../src/modules/auth/auth.storage");
   storage.clear();
