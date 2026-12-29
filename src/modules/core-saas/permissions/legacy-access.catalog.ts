@@ -84,7 +84,6 @@ const TENANT_SCREEN_PERMISSION_KEYS: readonly `screen:${string}`[] = [
   "screen:fleet.statement",
   "screen:inventory.items",
   "screen:finance.commissions",
-
   "screen:finance.receivables",
   "screen:finance.payables",
   "screen:tenant.usersWeb",

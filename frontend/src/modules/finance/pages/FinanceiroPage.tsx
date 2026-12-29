@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 
+import { StatePanel } from "../../../components/patterns";
 import { Alert, Modal } from "../../../components/ui";
 import { useAutoRefresh } from "../../../hooks/useAutoRefresh";
 import { YARD_CASH_PATH, canAccessYardCash } from "../../../layouts/appSidebarNav";
@@ -15,7 +16,6 @@ import { getFinancialAccountBalance } from "../accounts/financial-accounts.servi
 import type { FinancialAccountBalance } from "../accounts/financial-accounts.types";
 import { useFinancialAccounts } from "../accounts/useFinancialAccounts";
 import { useFinancialSummary } from "../dashboard/useFinancialSummary";
-import { StatePanel } from "../../../components/patterns";
 import { canOpenFinanceSubscreen, FINANCE_SUBSCREENS, FINANCE_TITLE_SCREENS, hasFinanceTitleScreen } from "../screen-access";
 import { useFinancialCategories } from "../classifications/useFinancialCategories";
 import { BaixaForm } from "../entries/components/BaixaForm";
@@ -26,7 +26,6 @@ import { financeErrorMessage, financeErrorReason } from "../entries/finance-erro
 import type { EntriesAggregateQuery, FinancialEntry } from "../entries/financial-entries.types";
 import { useEntriesAggregate } from "../entries/useEntriesAggregate";
 import { FinancialArchivePage } from "../financial-archive/FinancialArchivePage";
-
 import { ProjectedCashFlowPage } from "../projected-cash-flow/ProjectedCashFlowPage";
 import { PROJECTED_CASH_FLOW_PERMISSIONS } from "../projected-cash-flow/projected-cash-flow.service";
 import { formatMoneyInput, parseMoneyInput, reconcilePayloadFor, useFinanceActions } from "../entries/useFinanceActions";
@@ -576,9 +575,9 @@ function FinanceiroTabs() {
           </Alert>
         </div>
       ) : null}
-      {access.readTitles && !access.readEntries ? (
-        <FinanceiroViewA {...model} readStatement={readStatement} readReconciliation={readReconciliation} />
-      ) : appearance === "B" ? <FinanceiroViewB {...model} /> : appearance === "C" ? <FinanceiroViewC {...model} /> : <FinanceiroViewA {...model} readStatement={readStatement} readReconciliation={readReconciliation} />}
+      {appearance === "B" ? <FinanceiroViewB {...model} />
+        : appearance === "C" ? <FinanceiroViewC {...model} />
+        : <FinanceiroViewA {...model} readStatement={readStatement} readReconciliation={readReconciliation} />}
 
       {batchOpen ? (
         <BaixaAgrupadaModal
