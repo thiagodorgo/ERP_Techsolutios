@@ -1,56 +1,26 @@
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
-import type { Server } from "node:http";
-import type { AddressInfo } from "node:net";
 import test from "node:test";
 
-process.env.CORE_SAAS_PERSISTENCE = "memory";
-process.env.LOG_LEVEL = "silent";
-
-import { createPortalApp } from "../src/portal-app.js";
-import { createOwnerPortalRouter } from "../src/modules/owner-portal/index.js";
-import { OwnerPortalService } from "../src/modules/owner-portal/owner-portal.service.js";
+import { getMemoryImpoundRepositoryForTests } from "../src/modules/impound/impound.service.js";
 import {
-  AntiAbuse,
   InMemoryChallengeStore,
-  InMemoryPortalAccessLogRepository,
   hasLeadingZeroNibbles,
   issueChallenge,
   powDigest,
   solveChallenge,
   verifySolution,
-  type AntiAbuseConfig,
 } from "../src/modules/portal-shared/index.js";
 import {
-  createMemoryImpoundService,
-  getMemoryImpoundRepositoryForTests,
-  resetImpoundRuntimeForTests,
-} from "../src/modules/impound/impound.service.js";
-import {
-  createMemoryChargeService,
-  resetChargeRuntimeForTests,
-} from "../src/modules/charging/charge.service.js";
-import {
-  createMemoryYardService,
-  resetYardRuntimeForTests,
-} from "../src/modules/yard/yard.service.js";
-import { criarPatioComFilial } from "./helpers/yard-branch-seed.js";
-import {
-  createMemoryJurisdictionService,
-  resetJurisdictionRuntimeForTests,
-} from "../src/modules/jurisdiction/jurisdiction.service.js";
-import { InMemoryPortalReleaseRequestRepository } from "../src/modules/owner-portal/index.js";
-import type { ImpoundActorContext, ImpoundProcess } from "../src/modules/impound/impound.types.js";
-import { InMemoryPartyRepository } from "../src/modules/parties/party.repository.js";
-import { InMemoryProcessPartyRoleRepository } from "../src/modules/parties/process-party.repository.js";
-import { withVehicleType } from "./helpers/tipo-de-veiculo.js";
+  buildHarness,
+  lookupFlow,
+  postRaw,
+  seedProcess,
+  seedYard,
+  TENANT,
+  VEHICLE_RENAVAM,
+  withApp,
+} from "./helpers/owner-portal-http.js";
 
-const TENANT = randomUUID();
-const parties = new InMemoryPartyRepository();
-const ownerRoles = new InMemoryProcessPartyRoleRepository();
-const VEHICLE_RENAVAM = "98765432109";
-const LOG_SECRET = "test-portal-log-secret";
-const SESSION_SECRET = "test-portal-session-secret";
 const UUID_RE = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
 const INTERNAL_SESSION_FIELDS = ["credential_id", "credentialid", "process_id", "processid", "tenant_id", "tenantid", "hash", "failed_login_count", "locked_until"];
 
@@ -82,168 +52,6 @@ function wrongSolutionFor(salt: string, difficulty: number): string {
   assert.fail("não foi possível construir uma solução comprovadamente errada em 10.000 tentativas");
 }
 
-function actor(tenantId = TENANT): ImpoundActorContext {
-  return {
-    tenantId,
-    userId: randomUUID(),
-    roles: ["manager"],
-    permissions: ["impound:read", "impound:create"],
-  };
-}
-
-const BASE_ANTI_ABUSE: AntiAbuseConfig = {
-  ipBucket: { capacity: 100, refillTokens: 100, refillIntervalMs: 60_000 },
-  plateBucket: { capacity: 100, refillTokens: 100, refillIntervalMs: 60_000 },
-  baseDifficulty: 2, // 2 nibbles — solve instantâneo em teste
-  maxDifficulty: 5,
-  failuresPerStep: 1,
-  failureWindowMs: 60_000,
-};
-
-type Harness = {
-  readonly accessLog: InMemoryPortalAccessLogRepository;
-  readonly antiAbuse: AntiAbuse;
-  readonly service: OwnerPortalService;
-  readonly challengeStore: InMemoryChallengeStore;
-};
-
-function buildHarness(overrides: { antiAbuse?: Partial<AntiAbuseConfig>; minLatencyMs?: number; tenantId?: string } = {}): Harness {
-  parties.reset();
-  ownerRoles.reset();
-  resetImpoundRuntimeForTests();
-  resetChargeRuntimeForTests();
-  resetYardRuntimeForTests();
-  resetJurisdictionRuntimeForTests();
-  const accessLog = new InMemoryPortalAccessLogRepository();
-  const antiAbuse = new AntiAbuse({ ...BASE_ANTI_ABUSE, ...overrides.antiAbuse });
-  const challengeStore = new InMemoryChallengeStore();
-  const service = new OwnerPortalService({
-    tenantId: overrides.tenantId ?? TENANT,
-    impound: createMemoryImpoundService(),
-    parties,
-    ownerRoles,
-    charge: createMemoryChargeService(),
-    yard: createMemoryYardService(),
-    jurisdiction: createMemoryJurisdictionService(),
-    releaseRequests: new InMemoryPortalReleaseRequestRepository(),
-    accessLog,
-    antiAbuse,
-    challengeStore,
-    logSecret: LOG_SECRET,
-    sessionSecret: SESSION_SECRET,
-    minLatencyMs: overrides.minLatencyMs ?? 15,
-    challengeTtlMs: 120_000,
-  });
-  return { accessLog, antiAbuse, service, challengeStore };
-}
-
-async function seedProcess(input: { plate: string; ownerDocument?: string; yardId?: string; originAuthority?: string }): Promise<ImpoundProcess> {
-  const impound = createMemoryImpoundService();
-  const process = await impound.create(actor(), withVehicleType(actor(), {
-    profile_id: randomUUID(),
-    origin_authority: input.originAuthority ?? "Órgão Autuante XPTO",
-    vehicle_plate: input.plate,
-    vehicle_renavam: VEHICLE_RENAVAM,
-    // B-LEG-M12-12 — mínimo da entrada manual (RN-PP-016) exigido pelo servidor.
-    vehicle_brand: "VW",
-    vehicle_model: "Gol",
-    vehicle_color: "Prata", owner_name: "Proprietario Teste",
-    removal_document_number: "REM-2026-0001",
-    yard_id: input.yardId ?? randomUUID(),
-  }));
-  const party = await parties.create({
-    tenantId: TENANT,
-    kind: "PERSON",
-    displayName: "Pessoa Teste",
-    documentType: input.ownerDocument ? "CPF" : "NONE",
-    documentKey: input.ownerDocument,
-    identityConfidence: input.ownerDocument ? "CONFIRMED" : "PROVISIONAL",
-    isActive: true,
-    documents: [],
-    contacts: [],
-    kinds: [],
-  });
-  await ownerRoles.create({
-    tenantId: TENANT,
-    processId: process.id,
-    partyId: party.id,
-    role: "OWNER",
-    source: "manual",
-    snapshot: {
-      displayName: party.displayName,
-      documentType: party.documentType,
-      documentKey: party.documentKey,
-      documents: [],
-      contacts: [],
-      recordedAt: new Date().toISOString(),
-    },
-  });
-  return process;
-}
-
-async function seedYard(name: string, address: string): Promise<string> {
-  const yardService = createMemoryYardService();
-  const yard = await criarPatioComFilial(yardService, actor(), { name, address });
-  return yard.id;
-}
-
-// ── harness HTTP (createPortalApp com router injetado) ─────────────────────────────────────────────────────────
-async function withApp(service: OwnerPortalService, run: (baseUrl: string) => Promise<void>): Promise<void> {
-  const router = createOwnerPortalRouter(() => Promise.resolve(service));
-  const app = createPortalApp({ ownerRouter: router });
-  const server = app.listen(0);
-  try {
-    await run(await getBaseUrl(server));
-  } finally {
-    await closeServer(server);
-  }
-}
-
-async function getBaseUrl(server: Server): Promise<string> {
-  await new Promise<void>((resolve) => server.once("listening", resolve));
-  const address = server.address() as AddressInfo;
-  return `http://127.0.0.1:${address.port}`;
-}
-function closeServer(server: Server): Promise<void> {
-  return new Promise((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
-}
-
-async function postRaw(baseUrl: string, path: string, body: unknown): Promise<{ status: number; text: string }> {
-  const response = await fetch(`${baseUrl}${path}`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify(body),
-  });
-  return { status: response.status, text: await response.text() };
-}
-
-// Um fluxo completo: /challenge → resolve o PoW → /lookup.
-async function lookupFlow(baseUrl: string, input: { plate: string; ownerDocument: string }): Promise<{ status: number; text: string }> {
-  const ch = await postRaw(baseUrl, "/portal/v1/owner/challenge", {});
-  const challenge = JSON.parse(ch.text).data as { challengeId: string; salt: string; difficulty: number };
-  const solution = solveChallenge(challenge.salt, challenge.difficulty);
-  return postRaw(baseUrl, "/portal/v1/owner/lookup", {
-    plate: input.plate,
-    ownerDocument: input.ownerDocument,
-    challengeId: challenge.challengeId,
-    solution,
-  });
-}
-
-// ── (1) ANTI-ENUMERAÇÃO: placa-existe+documento do proprietário-errado ≡ placa-inexistente (byte-idêntico) ────────────────────────
-test("enumeração: placa existente + documento do proprietário errado devolve resposta BYTE-IDÊNTICA a placa inexistente", async () => {
-  const { service } = buildHarness();
-  await seedProcess({ plate: "ABC1D23", ownerDocument: "12345678901" });
-  await withApp(service, async (baseUrl) => {
-    const mismatch = await lookupFlow(baseUrl, { plate: "ABC1D23", ownerDocument: "00000000000" }); // existe, documento do proprietário errado
-    const absent = await lookupFlow(baseUrl, { plate: "ZZZ9Z99", ownerDocument: "00000000000" }); // não existe
-    assert.equal(mismatch.status, 200);
-    assert.equal(absent.status, 200);
-    assert.equal(mismatch.text, absent.text, "os dois desfechos negativos devem ser byte-idênticos");
-    assert.equal(mismatch.text, JSON.stringify({ data: { found: false, process: null, session: null } }));
-  });
-});
-
 // ── (2) TIMING: o piso constante normaliza a latência (negativa e FOUND ≥ piso) ─────────────────────────────────
 test("timing: lookup FOUND e NOT_FOUND respeitam o piso mínimo de latência (normaliza o oráculo de timing)", async () => {
   const floor = 160;
@@ -263,44 +71,6 @@ test("timing: lookup FOUND e NOT_FOUND respeitam o piso mínimo de latência (no
   });
 });
 
-// ── (3) RATE-LIMIT por IP → 429 genérico ────────────────────────────────────────────────────────────────────────
-test("rate-limit por IP: estourar o balde do IP → 429 genérico + RATE_LIMITED no log", async () => {
-  const { service, accessLog } = buildHarness({
-    antiAbuse: { ipBucket: { capacity: 2, refillTokens: 2, refillIntervalMs: 3_600_000 } },
-  });
-  await withApp(service, async (baseUrl) => {
-    const r1 = await lookupFlow(baseUrl, { plate: "AAA1A11", ownerDocument: "1" });
-    const r2 = await lookupFlow(baseUrl, { plate: "BBB2B22", ownerDocument: "2" });
-    const r3 = await lookupFlow(baseUrl, { plate: "CCC3C33", ownerDocument: "3" });
-    assert.equal(r1.status, 200);
-    assert.equal(r2.status, 200);
-    assert.equal(r3.status, 429, "o 3º pedido do mesmo IP estoura o balde");
-    assert.equal(JSON.parse(r3.text).error.code, "RATE_LIMITED");
-    assert.ok(accessLog.readForTests().some((row) => row.outcome === "RATE_LIMITED"));
-  });
-});
-
-// ── (3b) RATE-LIMIT por PLACA → 429 genérico ────────────────────────────────────────────────────────────────────
-test("rate-limit por PLACA: repetir a MESMA placa → 429 (o brute-force de documento do proprietário numa placa é barrado)", async () => {
-  const { service } = buildHarness({
-    antiAbuse: {
-      ipBucket: { capacity: 1000, refillTokens: 1000, refillIntervalMs: 3_600_000 },
-      plateBucket: { capacity: 2, refillTokens: 2, refillIntervalMs: 3_600_000 },
-    },
-  });
-  await withApp(service, async (baseUrl) => {
-    // MESMA placa, documento do proprietário variando (o atacante tentando adivinhar o 2º fator) — a chave de placa é a mesma.
-    const r1 = await lookupFlow(baseUrl, { plate: "DDD4D44", ownerDocument: "1" });
-    const r2 = await lookupFlow(baseUrl, { plate: "DDD-4D44", ownerDocument: "2" }); // hífen → mesma chave normalizada
-    const r3 = await lookupFlow(baseUrl, { plate: "ddd4d44", ownerDocument: "3" }); // caixa → mesma chave
-    assert.equal(r1.status, 200);
-    assert.equal(r2.status, 200);
-    assert.equal(r3.status, 429, "3 palpites na mesma placa estouram o balde por-placa");
-    assert.equal(JSON.parse(r3.text).error.code, "RATE_LIMITED");
-  });
-});
-
-// ── (4) PoW inválida/expirada/reusada → falha; dificuldade progressiva ──────────────────────────────────────────
 test("PoW: solução errada → wrong_solution; expirada → expired; reusada → reused (uso único)", () => {
   const store = new InMemoryChallengeStore();
 
@@ -342,43 +112,6 @@ test("PoW: o literal antigo é rejeitado pelo canário de sal fixo", () => {
   const result = verifySolution(store, { challengeId: "fixed-salt-canary", solution: wrongSolutionFor(salt, difficulty) }, 1);
   assert.equal(result.ok, false);
   assert.equal(result.reason, "wrong_solution");
-});
-
-test("PoW no lookup: challengeId forjado → 400 CHALLENGE_FAILED + log + dificuldade do IP SOBE", async () => {
-  const { service, accessLog } = buildHarness({ antiAbuse: { baseDifficulty: 2, failuresPerStep: 1 } });
-  await withApp(service, async (baseUrl) => {
-    const before = JSON.parse((await postRaw(baseUrl, "/portal/v1/owner/challenge", {})).text).data.difficulty as number;
-    const failed = await postRaw(baseUrl, "/portal/v1/owner/lookup", {
-      plate: "EEE5E55",
-      ownerDocument: "9",
-      challengeId: "forged-challenge-id",
-      solution: "0",
-    });
-    assert.equal(failed.status, 400);
-    assert.equal(JSON.parse(failed.text).error.code, "CHALLENGE_FAILED");
-    const after = JSON.parse((await postRaw(baseUrl, "/portal/v1/owner/challenge", {})).text).data.difficulty as number;
-    assert.ok(after > before, `a dificuldade deve subir após falha (${before} → ${after})`);
-    assert.ok(accessLog.readForTests().some((row) => row.outcome === "CHALLENGE_FAILED"));
-  });
-});
-
-test("PoW reusado no lookup: mesmo challengeId+solução 2× → 2ª vez 400 CHALLENGE_FAILED", async () => {
-  const { service } = buildHarness();
-  await seedProcess({ plate: "FFF6F66", ownerDocument: "33333333333" });
-  await withApp(service, async (baseUrl) => {
-    const ch = JSON.parse((await postRaw(baseUrl, "/portal/v1/owner/challenge", {})).text).data as {
-      challengeId: string;
-      salt: string;
-      difficulty: number;
-    };
-    const solution = solveChallenge(ch.salt, ch.difficulty);
-    const body = { plate: "FFF6F66", ownerDocument: "33333333333", challengeId: ch.challengeId, solution };
-    const first = await postRaw(baseUrl, "/portal/v1/owner/lookup", body);
-    const second = await postRaw(baseUrl, "/portal/v1/owner/lookup", body);
-    assert.equal(JSON.parse(first.text).data.found, true);
-    assert.equal(second.status, 400);
-    assert.equal(JSON.parse(second.text).error.code, "CHALLENGE_FAILED");
-  });
 });
 
 // ── (5) §2.8 — a resposta do lookup NÃO contém tenant_id/origem/storage_key/UUID; allowlist de campos ────────────
