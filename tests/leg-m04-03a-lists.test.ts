@@ -107,8 +107,8 @@ type Ambiente = {
   readonly nome: string;
   readonly tenantId: string;
   readonly ids: Readonly<Record<Chave, string>>;
-  readonly listarTitulos: (query: Record<string, unknown>) => Promise<ResultadoTitulos>;
-  readonly listarLiquidacoes: (query: Record<string, unknown>) => Promise<ResultadoLiquidacoes>;
+  readonly listarTitulos: (query: Record<string, unknown>, personal?: boolean) => Promise<ResultadoTitulos>;
+  readonly listarLiquidacoes: (query: Record<string, unknown>, personal?: boolean) => Promise<ResultadoLiquidacoes>;
   readonly fechar: () => Promise<void>;
 };
 
@@ -116,6 +116,10 @@ const CHAVES_FIXAS = ["CC1", "CC2", "CC3", "FC1", "FC2", "OC1", "OC2", "DT1", "D
 
 function atorDe(tenantId: string, permissions: readonly Permission[] = ["financial_titles:read", "financial_entries:read", "parties:read_personal"]): Ator {
   return { tenantId, userId: randomUUID(), roles: ["finance"], permissions };
+}
+
+function withPersonal(actor: Ator, personal: boolean): Ator {
+  return personal ? actor : { ...actor, permissions: actor.permissions.filter((permission) => permission !== "parties:read_personal") };
 }
 
 // Meia-noite BR-local da data civil: é assim que o produto ancora um vencimento só-data.
@@ -241,8 +245,8 @@ async function ambienteMemoria(): Promise<Ambiente> {
     nome: "memoria",
     tenantId,
     ids: idsPublicos,
-    listarTitulos: async (query) => (await servicoTitulos.list(ator, query)) as unknown as ResultadoTitulos,
-    listarLiquidacoes: async (query) => (await servicoLiquidacoes.list(ator, query)) as unknown as ResultadoLiquidacoes,
+    listarTitulos: async (query, personal = true) => (await servicoTitulos.list(withPersonal(ator, personal), query)) as unknown as ResultadoTitulos,
+    listarLiquidacoes: async (query, personal = true) => (await servicoLiquidacoes.list(withPersonal(ator, personal), query)) as unknown as ResultadoLiquidacoes,
     fechar: async () => {
       titulos.resetFinancialTitleRuntimeForTests();
       lancamentos.resetFinancialEntryRuntimeForTests();
@@ -351,8 +355,8 @@ async function ambientePrisma(connectionString: string): Promise<Ambiente> {
       nome: "prisma",
       tenantId,
       ids: idsPublicos,
-      listarTitulos: async (query) => (await servicoTitulos.list(ator, query)) as unknown as ResultadoTitulos,
-      listarLiquidacoes: async (query) => (await servicoLiquidacoes.list(ator, query)) as unknown as ResultadoLiquidacoes,
+      listarTitulos: async (query, personal = true) => (await servicoTitulos.list(withPersonal(ator, personal), query)) as unknown as ResultadoTitulos,
+      listarLiquidacoes: async (query, personal = true) => (await servicoLiquidacoes.list(withPersonal(ator, personal), query)) as unknown as ResultadoLiquidacoes,
       fechar: async () => {
         await client.$executeRawUnsafe("delete from financial_entries where tenant_id=$1::uuid", tenantId);
         await client.$executeRawUnsafe("delete from financial_title_changes where tenant_id=$1::uuid", tenantId);
@@ -453,6 +457,18 @@ test("T2: cada filtro sozinho e combinado afeta linhas e total do mesmo jeito; v
       assertAggregate(resultado.aggregate, caso.aggregate, `${ambiente.nome}: filtro ${caso.nome}`);
       assert.equal(resultado.total, caso.aggregate.count, `${ambiente.nome}: filtro ${caso.nome} — total`);
     }
+
+    const nomeOculto = await ambiente.listarTitulos({ view: "receivable_open", search: "cliente" }, false);
+    assertTitulo(ambiente, nomeOculto, [], "busca restrita não casa com o nome");
+    assertAggregate(nomeOculto.aggregate, { count: 0, amountCents: 0, paidCents: 0, balanceCents: 0 }, "total restrito");
+    const documentoVisivel = await ambiente.listarTitulos({ view: "receivable_open", search: "1001" }, false);
+    assertTitulo(ambiente, documentoVisivel, ["RA"], "documento continua pesquisável");
+
+    const liquidoNomeOculto = await ambiente.listarLiquidacoes({ view: "received", search: "cliente" }, false);
+    assert.deepEqual(liquidoNomeOculto.items, []);
+    assertLiquidAggregate(liquidoNomeOculto.aggregate, { count: 0, amountCents: 0 }, "total das liquidações restritas");
+    const liquidoDocumento = await ambiente.listarLiquidacoes({ view: "received", search: "1004" }, false);
+    assert.deepEqual(liquidoDocumento.items.map((item) => item.entryId), [ambiente.ids.E2]);
 
     // R8 — o total é o recorte INTEIRO, calculado antes de limit/offset: limit=1 devolve uma linha e o
     // aggregate das quatro abertas.
