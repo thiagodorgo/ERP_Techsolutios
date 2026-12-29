@@ -29,12 +29,13 @@ test("T-F4C-03 assinatura inválida é recusada; modo e referência vêm do even
 test("T-F4C-02/16 tratador local encerra chave ausente, corpo excessivo e falha interna", async (t) => {
   const app = express();
   const known = randomBytes(32).toString("hex");
-  const route = { webhook_key_hash: "hash", tenant_id: "tenant", connection_id: "connection" };
+  const route = { tenant_id: "tenant", connection_id: "connection" };
   let calls = 0;
   let downstream = 0;
   app.use(PROVIDER_WEBHOOK_MOUNT_PATH, createProviderWebhookRouter(async () => ({
     async findRoute(key) { return key === known ? route : null; },
-    async record(_route, raw, signature) {
+    async record(_route, routeKey, raw, signature) {
+      assert.equal(routeKey === known, true);
       calls++;
       if (raw.toString() === "failure") throw new Error("private storage detail");
       return signature ? 200 : 401;

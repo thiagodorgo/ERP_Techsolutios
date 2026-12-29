@@ -84,28 +84,29 @@ test("F4c projeções globais fechadas e vínculos de T-F4C-04, T-F4C-05 e T-F4C
   }
 
   await t.test("T-F4C-04 outra conexão local é rejeitada", async () => {
-    await send("evtCross");
+    await send("evt_Cross");
     assert.deepEqual(events[0], {
-      ...route, provider_event_id: "evtCross", outcome: "rejected", intent_id: intentId,
+      ...route, provider_event_id: "evt_Cross", outcome: "rejected", intent_id: intentId,
       reject_reason: "cross_connection_event",
     });
     assert.equal(audits.length, 1);
   });
   await t.test("T-F4C-05 o tenant informado no corpo é ignorado", async () => {
     ref.payment_connection_id = connectionId;
-    await send("evtLocal");
+    await send("evt_Local");
     assert.deepEqual(events[1], {
-      ...route, provider_event_id: "evtLocal", outcome: "accepted", intent_id: intentId, reject_reason: null,
+      ...route, provider_event_id: "evt_Local", outcome: "accepted", intent_id: intentId, reject_reason: null,
     });
   });
   await t.test("T-F4C-05/14 referência alheia não chega à leitura de intenção", async () => {
     ref.tenant_id = foreignTenant;
     const reads = intentReads;
-    await send("evtForeign");
+    const auditCount = audits.length;
+    await send("evt_Foreign");
     assert.equal(intentReads, reads);
     assert.deepEqual(events[2], {
-      ...route, provider_event_id: "evtForeign", outcome: "unmatched", intent_id: undefined, reject_reason: null,
+      ...route, provider_event_id: "evt_Foreign", outcome: "unmatched", intent_id: undefined, reject_reason: null,
     });
-    assert.equal(audits.length, 1);
+    assert.equal(audits.length, auditCount);
   });
 });

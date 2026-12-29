@@ -38,7 +38,7 @@ export function createProviderWebhookRouter(repository = loadRepository) {
         await new Promise<void>((resolve, reject) => {
           rawBody(req, res, (error?: unknown) => error ? reject(error) : resolve());
         });
-        const status = await store.record(route, Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0), signature);
+        const status = await store.record(route, routeKey, Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0), signature);
         if (status === 404) res.status(404).json(WEBHOOK_NOT_FOUND_BODY);
         else if (status === 503) res.status(503).json({ error: "temporarily_unavailable" });
         else if (status === 401) res.status(401).end();

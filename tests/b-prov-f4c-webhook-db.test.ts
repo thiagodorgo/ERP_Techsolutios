@@ -71,7 +71,7 @@ test("T-F4C-06/08-db evento Stripe sem cobrança é persistido uma vez após val
   const route = await store.findRoute(routeKey);
   assert.ok(route);
   assert.deepEqual(route, { tenant_id: tenantId, connection_id: connectionId });
-  const body = Buffer.from(JSON.stringify({ id: "evtFixture", livemode: false, data: { object: { id: "cs_fixture" } } }));
+  const body = Buffer.from(JSON.stringify({ id: "evt_fixture", livemode: false, data: { object: { id: "cs_fixture" } } }));
   const timestamp = Math.floor(Date.now() / 1000);
   const signature = createHmac("sha256", webhookSecret).update(`${timestamp}.`).update(body).digest("hex");
   assert.equal(await store.record(route, routeKey, body), 401);
@@ -84,7 +84,7 @@ test("T-F4C-06/08-db evento Stripe sem cobrança é persistido uma vez após val
     select: { intent_id: true, outcome: true, provider_event_id: true, reject_reason: true },
   }));
   assert.deepEqual(events, [{
-    intent_id: null, outcome: "unmatched", provider_event_id: "evtFixture", reject_reason: null,
+    intent_id: null, outcome: "unmatched", provider_event_id: "evt_fixture", reject_reason: null,
   }]);
 
   async function seedPayment(tenant: string, connection: string) {
@@ -168,13 +168,13 @@ test("T-F4C-06/08-db evento Stripe sem cobrança é persistido uma vez após val
   const foreignBefore = await snapshot(otherTenantId);
   await t.test("T-F4C-04 outra conexão da mesma organização é rejeitada e auditada uma vez", async () => {
     for (let i = 0; i < 2; i++) {
-      assert.deepEqual(await send("evtCross", localId, tenantId), { status: 200, body: "{}" });
+      assert.deepEqual(await send("evt_Cross", localId, tenantId), { status: 200, body: "{}" });
     }
     const after = await snapshot(tenantId);
     assert.deepEqual(after.intents, before.intents);
     assert.deepEqual(after.refs, before.refs);
     assert.deepEqual(after.events, [{
-      tenant_id: tenantId, connection_id: connectionId, provider_event_id: "evtCross", intent_id: localId,
+      tenant_id: tenantId, connection_id: connectionId, provider_event_id: "evt_Cross", intent_id: localId,
       outcome: "rejected", reject_reason: "cross_connection_event",
     }, ...before.events]);
     assert.deepEqual(after.audit, [{
@@ -185,11 +185,11 @@ test("T-F4C-06/08-db evento Stripe sem cobrança é persistido uma vez após val
 
   await t.test("T-F4C-05 organização forjada no corpo não muda o destino da cobrança", async () => {
     for (let i = 0; i < 2; i++) {
-      assert.deepEqual(await send("evtForged", matchedId, otherTenantId), { status: 200, body: "{}" });
+      assert.deepEqual(await send("evt_Forged", matchedId, otherTenantId), { status: 200, body: "{}" });
     }
     const after = await snapshot(tenantId);
-    assert.deepEqual(after.events.find(event => event.provider_event_id === "evtForged"), {
-      tenant_id: tenantId, connection_id: connectionId, provider_event_id: "evtForged",
+    assert.deepEqual(after.events.find(event => event.provider_event_id === "evt_Forged"), {
+      tenant_id: tenantId, connection_id: connectionId, provider_event_id: "evt_Forged",
       intent_id: matchedId, outcome: "accepted", reject_reason: null,
     });
     assert.equal(after.events.length, before.events.length + 2);
@@ -201,15 +201,15 @@ test("T-F4C-06/08-db evento Stripe sem cobrança é persistido uma vez após val
 
   await t.test("T-F4C-14 referência alheia e desconhecida têm resposta e registro iguais", async () => {
     const initial = await snapshot(tenantId);
-    const unknown = await send("evtUnknown", randomUUID(), tenantId);
+    const unknown = await send("evt_Unknown", randomUUID(), tenantId);
     assert.deepEqual(unknown, { status: 200, body: "{}" });
-    assert.deepEqual(await send("evtForeign", foreignId, tenantId), unknown);
+    assert.deepEqual(await send("evt_Foreign", foreignId, tenantId), unknown);
     const after = await snapshot(tenantId);
     assert.deepEqual(after.audit, initial.audit);
     assert.deepEqual(after.intents, initial.intents);
     assert.deepEqual(after.refs, initial.refs);
     assert.equal(after.events.length, initial.events.length + 2);
-    for (const id of ["evtUnknown", "evtForeign"]) {
+    for (const id of ["evt_Unknown", "evt_Foreign"]) {
       assert.deepEqual(after.events.find(event => event.provider_event_id === id), {
         tenant_id: tenantId, connection_id: connectionId, provider_event_id: id,
         intent_id: null, outcome: "unmatched", reject_reason: null,
@@ -219,11 +219,11 @@ test("T-F4C-06/08-db evento Stripe sem cobrança é persistido uma vez após val
   });
 
   await t.test("chave revogada ou organização suspensa respondem como chave inexistente", async () => {
-    const missing = await send("evtMissing", localId, tenantId, randomBytes(32).toString("hex"));
+    const missing = await send("evt_Missing", localId, tenantId, randomBytes(32).toString("hex"));
     assert.equal(missing.status, 404);
     const initial = await snapshot(tenantId);
     await withTenantRls(db, tenantId, (tx) => tx.tenant.update({ where: { id: tenantId }, data: { status: "inactive" } }));
-    assert.deepEqual(await send("evtSuspended", localId, tenantId), missing);
+    assert.deepEqual(await send("evt_Suspended", localId, tenantId), missing);
     assert.equal(await store.record(route, routeKey, body), 404);
     await withTenantRls(db, tenantId, async (tx) => {
       await tx.tenant.update({ where: { id: tenantId }, data: { status: "active" } });
@@ -231,7 +231,7 @@ test("T-F4C-06/08-db evento Stripe sem cobrança é persistido uma vez após val
         where: { tenant_id: tenantId, connection_id: connectionId }, data: { revoked_at: new Date() },
       });
     });
-    assert.deepEqual(await send("evtRevoked", localId, tenantId), missing);
+    assert.deepEqual(await send("evt_Revoked", localId, tenantId), missing);
     assert.equal(await store.record(route, routeKey, body), 404);
     assert.deepEqual(await snapshot(tenantId), initial);
   });
