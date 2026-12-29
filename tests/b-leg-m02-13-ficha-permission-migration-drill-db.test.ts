@@ -5,7 +5,7 @@ import { Client } from "pg";
 
 import { DEFAULT_ROLES, isAdminRole, ROLE_PERMISSIONS } from "../src/modules/core-saas/permissions/catalog.js";
 
-const MIGRATION_NAME = "20261214110000_add_impound_ficha_avaliacao_permission";
+const MIGRATION_NAME = "20270110150003_add_impound_ficha_avaliacao_permission";
 const MIGRATION = new URL(`../prisma/migrations/${MIGRATION_NAME}/migration.sql`, import.meta.url);
 const MIGRACAO_ANTERIOR = "20261214100000_add_intake_inspection_assessment_fields";
 const FICHA = "screen:patios:processo:ficha-avaliacao";

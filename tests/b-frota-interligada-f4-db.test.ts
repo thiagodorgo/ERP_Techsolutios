@@ -243,7 +243,7 @@ if (!databaseUrl) {
   });
 
   test("T-F5-MIGRACAO-db: prefixos revertem e a migração preserva manutenção antiga", async () => {
-    const sql = await readFile(new URL("../prisma/migrations/20270110141610_fleet_maintenance_damage/migration.sql", import.meta.url), "utf8");
+    const sql = await readFile(new URL("../prisma/migrations/20270110150004_fleet_maintenance_damage/migration.sql", import.meta.url), "utf8");
     const statements = sql.split(";").map((statement) => statement.trim()).filter(Boolean);
     const changes = statements.slice(1, -1);
     const db = new pg.Client({ connectionString: databaseUrl });

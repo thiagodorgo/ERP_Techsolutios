@@ -29,8 +29,9 @@ final appEntryProvider = StreamProvider<MobileAppEntry?>((ref) {
     networkStatusProvider.select((s) => s == NetworkStatus.offline),
   );
   final session = ref.read(authStateProvider).asData?.value.session;
-  if (key == null || session == null)
+  if (key == null || session == null) {
     return Stream<MobileAppEntry?>.value(null);
+  }
   final repo = ref.watch(mobileBootstrapRepositoryProvider);
   return _entryAnswers(
     ref,

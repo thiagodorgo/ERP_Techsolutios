@@ -40,7 +40,7 @@ Map<String, dynamic> bootstrapPayload({Map<String, dynamic>? access}) => {
     'tenantRoles': ['field_technician'],
   },
   'permissions': <String>[],
-  if (access != null) 'access': access,
+  'access': ?access,
 };
 
 void main() {
@@ -153,7 +153,7 @@ void main() {
     final access = ValueNotifier<MobileScreenAccess>(allowed.screenAccess);
     addTearDown(access.dispose);
     final selection = Provider<MobileScreenAccess>((ref) {
-      final listener = () => ref.invalidateSelf();
+      void listener() => ref.invalidateSelf();
       access.addListener(listener);
       ref.onDispose(() => access.removeListener(listener));
       return access.value;

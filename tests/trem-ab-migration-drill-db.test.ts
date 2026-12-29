@@ -10,7 +10,7 @@ import { withRoleCatalogLock } from "./helpers/auth-identity-fixture.js";
 
 const directory = new URL("../prisma/migrations/", import.meta.url);
 const drills = {
-  "20270110141610_fleet_maintenance_damage": ["damages", "maintenance_orders"],
+  "20270110150004_fleet_maintenance_damage": ["damages", "maintenance_orders"],
   "20270111030000_d15soc_profile_yard_percentage": ["payout_rules"],
   "20270111040000_checklist_collection_web": ["checklist_runs"],
   "20270111050000_add_legacy_cutover_operational_mode": ["legacy_cutover_states"],

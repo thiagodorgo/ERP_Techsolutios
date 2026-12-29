@@ -3,7 +3,7 @@ import "dotenv/config";
 // B-LEG-M02-13 (13b) — EM-B02/EM-B04: o efetivo do resolvedor REAL de produção para a chave de tela
 // `screen:patios:processo:ficha-avaliacao` (D-DONO-1412-RESPOSTAS). A chave é LIBERADA aos três administradores
 // (fora do born-block, herança do catálogo) e distribuída por concessão explícita a manager/operator e aos cinco
-// perfis legados de pátio/gestão (YARD_WORK) via catálogo + migração `20261214110000_*`.
+// perfis legados de pátio/gestão (YARD_WORK) via catálogo + migração `20270110150003_*`.
 //
 // Provas (cada papel semeado como papel DE ORGANIZAÇÃO, escopo do ator):
 //   EM-B02  super_admin e tenant_admin contêm a chave; a chave NÃO é born-block (não entra em
