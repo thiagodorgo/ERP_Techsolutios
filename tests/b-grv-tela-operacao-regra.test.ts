@@ -279,6 +279,29 @@ const TITULOS_POR_LADO = [
   "POST /api/v1/financial-titles/:financialTitleId/pay",
 ];
 
+test("P-TELA-NEGADA-FECHA-O-OUTRO-LADO: o portão encaminha o lado ligado e o serviço preserva a recusa", async () => {
+  const { canActOnTitle, titleOperationScreenDirections } = await import("../src/modules/financial-titles/financial-title.access.js");
+  for (const [negada, ladoNegado, ladoLigado] of [
+    ["screen:finance.receivables", "receivable", "payable"],
+    ["screen:finance.payables", "payable", "receivable"],
+  ] as const) {
+    const quem = ator(["legacy_finance"], [negada]);
+    for (const operacao of TITULOS_POR_LADO) {
+      const rota = rotas.find((item) => item.operacao === operacao);
+      assert.ok(rota, operacao);
+      assert.equal(await respostaDaRota(rota, quem), null, `${operacao}: ${ladoLigado}`);
+    }
+    for (const papel of ["legacy_finance", "finance"] as const) {
+      const contexto = { roles: [papel], permissions: ["financial_titles:create", "financial_titles:read", "screen:finance.receivables", "screen:finance.payables"] as const, deniedPermissions: [negada] };
+      const actor = { ...contexto, screenedDirections: titleOperationScreenDirections(contexto) };
+      for (const acao of ["create", "read"] as const) {
+        assert.equal(canActOnTitle(actor, acao, ladoLigado), true);
+        assert.equal(canActOnTitle(actor, acao, ladoNegado), false);
+      }
+    }
+  }
+});
+
 test("T-TOP-02 cabeçalho não decide; sem nenhuma tela ligada é 403; perfil somado não perde acesso", async (t) => {
   // Cabeçalho: nenhum, falso, e o de cada tela do catálogo que mais confundia a regra antiga.
   for (const papel of ANTIGOS) {
