@@ -298,7 +298,10 @@ class LocationConsentRowDetail extends StatelessWidget {
                 padding: const EdgeInsets.only(bottom: 6),
                 child: Text(
                   line,
-                  style: TextStyle(fontSize: 13, color: context.psCores.texto),
+                  style: TextStyle(
+                    fontSize: PsLetra.corpo,
+                    color: context.psCores.texto,
+                  ),
                 ),
               ),
             if (row.facts.isNotEmpty)
@@ -320,7 +323,7 @@ class LocationConsentRowDetail extends StatelessWidget {
                         Text(
                           value,
                           style: TextStyle(
-                            fontSize: 13,
+                            fontSize: PsLetra.rotulo,
                             fontWeight: FontWeight.w700,
                             color: context.psCores.texto,
                           ),
@@ -441,7 +444,7 @@ class LocationConsentBlockedView extends StatelessWidget {
                 'Aviso aceito · Permitido durante o uso do app.',
                 textAlign: TextAlign.center,
                 style: TextStyle(
-                  fontSize: 13,
+                  fontSize: PsLetra.corpo,
                   color: context.psCores.textoMudo,
                 ),
               ),
