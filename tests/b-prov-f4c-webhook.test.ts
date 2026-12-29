@@ -26,7 +26,7 @@ test("T-F4C-03 assinatura inválida é recusada; modo e referência vêm do even
   assert.equal(verifyStripeConnectionWebhook(Buffer.concat([raw, Buffer.from(" ")]), signature, secret, "sandbox", now), null);
 });
 
-test("T-F4C-02/11/16 tratador local encerra chave ausente, corpo excessivo e falha interna", async (t) => {
+test("T-F4C-02/16 tratador local encerra chave ausente, corpo excessivo e falha interna", async (t) => {
   const app = express();
   const known = randomBytes(32).toString("hex");
   const route = { webhook_key_hash: "hash", tenant_id: "tenant", connection_id: "connection" };
@@ -60,7 +60,28 @@ test("T-F4C-02/11/16 tratador local encerra chave ausente, corpo excessivo e fal
   const missing = await request(randomBytes(32).toString("hex"), "x".repeat(256 * 1024 + 1));
   assert.equal(missing.status, 404);
   assert.deepEqual(await missing.json(), await wrongMethod.json());
-  assert.equal((await request(known, "x".repeat(256 * 1024 + 1))).status, 413);
+  await t.test("T-F4C-11 corpo excessivo responde 413 sem corpo, assinatura ou chave no log e na resposta", async (t) => {
+    const bodyMarker = "F4C11_BODY_SENTINEL";
+    const signatureMarker = "F4C11_SIGNATURE_SENTINEL";
+    const output: string[] = [];
+    for (const stream of [process.stdout, process.stderr]) {
+      const write = stream.write.bind(stream);
+      t.mock.method(stream, "write", (...args: Parameters<typeof write>) => {
+        output.push(String(args[0]));
+        return write(...args);
+      });
+    }
+    const response = await request(known, bodyMarker + "x".repeat(256 * 1024), signatureMarker);
+    const body = await response.text();
+    const headers = JSON.stringify(Array.from(response.headers.entries()));
+    const log = output.join("");
+    for (const [field, marker] of [["corpo", bodyMarker], ["assinatura", signatureMarker], ["chave", known]]) {
+      assert.equal(log.includes(marker), false, `T-F4C-11: ${field} no log`);
+      assert.equal((headers + body).includes(marker), false, `T-F4C-11: ${field} na resposta`);
+    }
+    assert.equal(response.status, 413);
+    assert.deepEqual(JSON.parse(body), { error: "invalid_webhook_body" });
+  });
   assert.equal(calls, 0);
   const invalid = await request(known, "{}");
   assert.equal(invalid.status, 401);
