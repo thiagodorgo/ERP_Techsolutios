@@ -231,7 +231,17 @@ class _ChecklistRunScreenState extends ConsumerState<ChecklistRunScreen> {
     EvidenceCaptureSource source,
   ) async {
     final picker = ref.read(evidencePickerProvider);
-    final result = await picker.pickImage(source);
+    final EvidencePickerResult? result;
+    try {
+      result = await picker.pickImage(source);
+    } on EvidenceTooLargeException {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: Text(kEvidenceTooLargeMessage)));
+      }
+      return null;
+    }
     if (result == null) return null;
     // Passa os BYTES: o binário é gravado no blob store e sobe por multipart
     // (POST /mobile/checklist-runs/:runId/attachments) quando houver conexão.
