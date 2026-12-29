@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": "branch-receita",
+  "reason": "Consultas de CNPJ por organização. O contador mensal global não possui tenant_id.",
+  "decisionRef": "prisma/migrations/20270110150001_add_branch_receita_lookup/migration.sql",
+  "operations": [
+    { "kind": "include", "table": "branch_receita_lookups" }
+  ]
+}

@@ -2731,6 +2731,10 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA POST /api/v1/branches/receita-lookup": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
  "ROTA POST /api/v1/branches/:branchId/logo": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
