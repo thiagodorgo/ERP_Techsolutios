@@ -1,0 +1,68 @@
+import { readFile } from "node:fs/promises";
+import { resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { createPrismaClient } from "../../src/database/pg-connection.js";
+import { withTenantRls } from "../../src/database/rls.js";
+import { isCutoverIdentity } from "../../src/modules/legacy-import/cutover-gates.js";
+import { isCutoverStage } from "../../src/modules/legacy-import/cutover-origins.js";
+import { runPrismaCutoverDryRun } from "../../src/modules/legacy-import/cutover-state-prisma.repository.js";
+
+const tenantIdPattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
+
+function parseRequest(input: unknown) {
+  if (typeof input !== "object" || input === null || Array.isArray(input)) throw new Error("cutover_request_invalid");
+  const data = input as Record<string, unknown>;
+  const { tenantId, stage, identity } = data;
+  if (typeof tenantId !== "string" || !tenantIdPattern.test(tenantId) || !isCutoverStage(stage) ||
+      !isCutoverIdentity(identity)) {
+    throw new Error("cutover_request_invalid");
+  }
+  return { tenantId, stage, identity, expectedPhase: "BEFORE_OPEN" as const };
+}
+
+export async function runCutoverCommand(client: ReturnType<typeof createPrismaClient>, input: unknown) {
+  const request = parseRequest(input);
+  const { report } = await withTenantRls(client, request.tenantId, unitOfWork =>
+    runPrismaCutoverDryRun({ ...request, unitOfWork }), { isolationLevel: "RepeatableRead" });
+  return report;
+}
+
+async function main(args: readonly string[]): Promise<number> {
+  if (args[0] === "--execute") {
+    console.error("cutover_execute_unavailable");
+    return 2;
+  }
+  if (args.length !== 2 || args[0] !== "--dry-run" || args[1]!.startsWith("-")) {
+    console.error("Uso: cutover.sh --dry-run <solicitacao.json>");
+    return 2;
+  }
+  let request: ReturnType<typeof parseRequest>;
+  try {
+    request = parseRequest(JSON.parse(await readFile(args[1]!, "utf8")));
+  } catch {
+    console.error("cutover_request_invalid");
+    return 2;
+  }
+  const databaseUrl = process.env.DATABASE_URL;
+  if (!databaseUrl) {
+    console.error("cutover_database_url_required");
+    return 2;
+  }
+  const client = createPrismaClient(databaseUrl);
+  try {
+    const report = await runCutoverCommand(client, request);
+    console.log(JSON.stringify(report));
+    return report.status === "ready" ? 0 : 1;
+  } finally {
+    await client.$disconnect();
+  }
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  try {
+    process.exitCode = await main(process.argv.slice(2));
+  } catch {
+    console.error("cutover_dry_run_failed");
+    process.exitCode = 1;
+  }
+}

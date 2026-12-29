@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import test from "node:test";
 
+import { runCutoverCommand } from "../scripts/legacy-import/cutover.js";
 import { readCutoverState, runCutoverDryRun } from "../src/modules/legacy-import/cutover.service.js";
 import { InMemoryLegacyReconciliationRepository } from "../src/modules/legacy-import/reconciliation.repository.js";
 import * as reconciliationService from "../src/modules/legacy-import/reconciliation.service.js";
@@ -109,4 +111,66 @@ test("CA-X1-3 · a virada lê as duas reconciliações persistidas e preserva as
 
   repository.alterCounts = true;
   assert.equal((await dryRun()).report.gates.gate_05.passed, false);
+});
+
+
+test("J1-3 · o comando operacional lê o lote na transação da organização sem abrir escrita", async () => {
+  const repository = new InMemoryLegacyReconciliationRepository();
+  const service = new reconciliationService.LegacyReconciliationService(repository);
+  await service.generate(tenantId, null, snapshot("veiculos_apresentar", ["p1"]));
+  await service.generate(tenantId, null, {
+    ...snapshot("m06:leilao_nome:trabalho", ["a1", "a2"]),
+    reportVersion: LEGACY_RECONCILIATION_M06_VERSION,
+  });
+  const saved = await repository.list(tenantId, batchId);
+  const reads: string[] = [];
+  const tx = {
+    async $executeRaw(_sql: TemplateStringsArray, id: string) {
+      assert.equal(id, tenantId);
+      reads.push("contexto");
+      return 1;
+    },
+    async $queryRaw(_sql: TemplateStringsArray, id: string) {
+      assert.equal(id, tenantId);
+      reads.push("estado");
+      return [{ ...identity, phase: "BEFORE_OPEN", import_batch_id: batchId, t0: null, rehearsal_measurement: null }];
+    },
+    legacyImportBatch: {
+      async findFirst({ where }: { where: unknown }) {
+        assert.deepEqual(where, { tenant_id: tenantId, id: batchId });
+        reads.push("lote");
+        return {
+          state: "done",
+          checkpoint: { expectedReconciliationVersions: ["legacy_reconciliation@1", LEGACY_RECONCILIATION_M06_VERSION] },
+          reconciliation_results: saved,
+        };
+      },
+    },
+  };
+  const client = {
+    async $transaction(work: (tx: unknown) => unknown, options: unknown) {
+      assert.deepEqual(options, { isolationLevel: "RepeatableRead" });
+      return work(tx);
+    },
+  } as unknown as Parameters<typeof runCutoverCommand>[0];
+  const report = await runCutoverCommand(client, { tenantId, stage: "T0", identity });
+  assert.deepEqual(reads, ["contexto", "estado", "lote"]);
+  assert.equal(report.status, "blocked");
+  assert.equal(report.gates.gate_05.passed, true);
+  assert.equal(report.summary?.source_count, "1");
+  for (const reason of ["write_lock_missing", "t0_missing", "rehearsal_measurement_missing"]) {
+    assert.ok(report.blockers.includes(reason), reason);
+  }
+  assert.equal(report.gates.gate_03.passed, false);
+  assert.equal(report.gates.gate_04.passed, false);
+});
+
+test("J1-3 · o executável recusa a ação real antes de ler a solicitação ou conectar", () => {
+  const result = spawnSync(process.execPath, ["--import", "tsx", "scripts/legacy-import/cutover.ts", "--execute"], {
+    encoding: "utf8", env: { ...process.env, DATABASE_URL: "" }, timeout: 15_000,
+  });
+  assert.ifError(result.error);
+  assert.equal(result.status, 2, result.stderr);
+  assert.equal(result.stderr.trim(), "cutover_execute_unavailable");
+  assert.equal(result.stdout.trim(), "");
 });

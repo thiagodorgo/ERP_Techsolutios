@@ -51,9 +51,11 @@ function evidenceDigest(value: unknown): string {
   return createHash("sha256").update(JSON.stringify(value)).digest("hex");
 }
 
-function isCutoverIdentity(value: CutoverIdentity): boolean {
-  return typeof value.batch_ref === "string" && /^[a-zA-Z0-9_-]+$/.test(value.batch_ref) && /^[a-f0-9]{64}$/.test(value.snapshot_sha256)
-    && /^[a-f0-9]{64}$/.test(value.manifest_sha256) && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(value.approved_head)
+export function isCutoverIdentity(value: unknown): value is CutoverIdentity {
+  if (!isRecord(value)) return false;
+  return typeof value.batch_ref === "string" && /^[a-zA-Z0-9_-]+$/.test(value.batch_ref) && typeof value.snapshot_sha256 === "string" && /^[a-f0-9]{64}$/.test(value.snapshot_sha256)
+    && typeof value.manifest_sha256 === "string" && /^[a-f0-9]{64}$/.test(value.manifest_sha256)
+    && typeof value.approved_head === "string" && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(value.approved_head)
     && [value.contract_version, value.transformer_version].every((version) => typeof version === "string" && /^[a-zA-Z0-9._@-]{1,64}$/.test(version));
 }
 

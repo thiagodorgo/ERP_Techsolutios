@@ -17,3 +17,9 @@ Características:
 O script não acessa banco, armazenamento remoto ou serviço externo. A extração e a cópia são atos separados e autorizados; o script apenas mede arquivos já recebidos na área privada.
 
 `sql-to-ndjson.mjs` converte, em memória e sem escrita própria, o dump MySQL de uma tabela já recebida para o NDJSON consumido por `extract.mjs`. Ele reconhece introdutores de literal do MySQL (`_binary`, `_utf8mb4`, `_latin1` e `_utf8`), recusa hexadecimal e falha fechado quando a aridade da tupla diverge do `CREATE TABLE`.
+
+## Ensaio dos portões da virada
+
+Execute `bash scripts/legacy-import/cutover.sh --dry-run <solicitacao.json>` com a conexão do ensaio em `DATABASE_URL`. A solicitação privada contém `tenantId`, `stage` (`T-7`, `T0` ou `opening`) e `identity` com `batch_ref`, `snapshot_sha256`, `manifest_sha256`, `approved_head`, `contract_version` e `transformer_version`. A fase esperada é `BEFORE_OPEN`.
+
+A saída é o relatório dos portões. Código 1 indica impedimentos ou falha de leitura. Código 2 indica modo, entrada ou configuração inválida. A abertura efetiva segue o rito autorizado da virada.
