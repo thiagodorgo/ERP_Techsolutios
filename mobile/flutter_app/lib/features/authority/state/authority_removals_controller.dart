@@ -176,6 +176,7 @@ class AuthorityRemovalsController extends Notifier<AuthorityRemovalsState> {
   Future<String?> submit(
     AuthorityRemovalDraft draft, {
     List<AuthorityRemovalPhotoInput> photos = const [],
+    void Function(int count)? onPhotosNotSaved,
   }) async {
     final session = _session;
     final generation = _generation;
@@ -186,11 +187,13 @@ class AuthorityRemovalsController extends Notifier<AuthorityRemovalsState> {
     }
     final queue = ref.read(authorityRemovalQueueProvider);
     final SyncAction action;
+    var photosNotSaved = 0;
     try {
       action = await queue.enqueue(
         session.credentialKey,
         draft,
         photos: photos,
+        onPhotosNotSaved: (count) => photosNotSaved = count,
       );
     } catch (_) {
       if (_current(generation, session)) {
@@ -200,13 +203,15 @@ class AuthorityRemovalsController extends Notifier<AuthorityRemovalsState> {
     }
     // A gravação já confirmou a chave. A sincronização relê a fila depois.
     if (_current(generation, session)) {
+      final savedPhotos = photos.length - photosNotSaved;
       state = state.copyWith(
         local: [...state.local, action],
-        pendingPhotos: photos.isEmpty
+        pendingPhotos: savedPhotos == 0
             ? null
-            : {...state.pendingPhotos, action.clientActionId: photos.length},
+            : {...state.pendingPhotos, action.clientActionId: savedPhotos},
         storageFailed: false,
       );
+      onPhotosNotSaved?.call(photosNotSaved);
       unawaited(sync());
     }
     return action.clientActionId;

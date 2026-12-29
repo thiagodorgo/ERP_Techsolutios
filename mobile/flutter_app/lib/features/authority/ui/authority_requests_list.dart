@@ -137,6 +137,12 @@ List<Widget> authorityNotices(WidgetRef ref, AuthorityRemovalsState state) => [
       onAction: () =>
           unawaited(ref.read(authorityAuthStateProvider.notifier).logout()),
     ),
+  if (state.failure == AuthoritySendFailure.rejected &&
+      state.pendingPhotos.isNotEmpty)
+    const AuthorityNotice(
+      icon: Icons.warning_amber,
+      message: 'O envio de foto foi recusado. A foto continua no aparelho.',
+    ),
   if (state.storageFailed && ref.watch(authorityOfflineQueueProvider))
     const AuthorityNotice(
       message:

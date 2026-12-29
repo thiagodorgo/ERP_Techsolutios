@@ -28,18 +28,25 @@ final pngBytes = base64Decode(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
 );
 
-AuthoritySession sessao(String dono) => AuthoritySession(
-  token: 'jwe-$dono',
-  authorityName: 'Órgão $dono',
-  locationNoticeRequired: false,
-  capabilities: const {'request_removal', 'my_requests', 'profile'},
-  credentialKey: dono,
-);
+AuthoritySession sessao(String dono, {bool canUploadPhotos = true}) =>
+    AuthoritySession(
+      token: 'jwe-$dono',
+      authorityName: 'Órgão $dono',
+      locationNoticeRequired: false,
+      capabilities: const {'request_removal', 'my_requests', 'profile'},
+      credentialKey: dono,
+      canUploadPhotos: canUploadPhotos,
+    );
 
 class Sessao extends AuthorityAuthNotifier {
+  Sessao({required this.canUploadPhotos});
+
+  final bool canUploadPhotos;
+
   @override
-  Future<AuthorityAuthState> build() async =>
-      AuthorityAuthState.authenticated(sessao('a'));
+  Future<AuthorityAuthState> build() async => AuthorityAuthState.authenticated(
+    sessao('a', canUploadPhotos: canUploadPhotos),
+  );
 
   void trocar(String dono) =>
       state = AsyncValue.data(AuthorityAuthState.authenticated(sessao(dono)));
@@ -49,6 +56,7 @@ class Servidor extends AuthorityRepository {
   Servidor() : super(erpDio: Dio(), portalDio: Dio());
 
   bool offline = false;
+  bool recusarEnvioDeFoto = false;
   final recibos = <Map<String, Object?>>[];
   final fotos = <({String target, String id, List<int> bytes, String tipo})>[];
   List<AuthorityRequestItem> itens = const [];
@@ -75,6 +83,9 @@ class Servidor extends AuthorityRepository {
     String photoClientActionId,
     AuthorityRemovalPhotoInput photo,
   ) async {
+    if (recusarEnvioDeFoto) {
+      throw const AuthoritySendError(AuthoritySendFailure.rejected);
+    }
     fotos.add((
       target: photoTargetRef,
       id: photoClientActionId,
@@ -154,12 +165,15 @@ Widget appAutoridade({
   required EvidenceBlobStore blobs,
   Galeria? galeria,
   bool offline = false,
+  bool canUploadPhotos = true,
   ThemeData? tema,
   Key? chave,
 }) => ProviderScope(
   key: chave,
   overrides: [
-    authorityAuthStateProvider.overrideWith(Sessao.new),
+    authorityAuthStateProvider.overrideWith(
+      () => Sessao(canUploadPhotos: canUploadPhotos),
+    ),
     authorityRepositoryProvider.overrideWithValue(servidor),
     authorityRemovalStoreProvider.overrideWithValue(cofre),
     evidenceBlobStoreProvider.overrideWithValue(blobs),

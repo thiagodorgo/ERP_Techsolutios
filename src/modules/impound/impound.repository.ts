@@ -554,11 +554,20 @@ export type RecordReceptionPendingInput = {
   readonly reason: unknown;
 };
 
+export function receptionPendingContext(
+  process: ImpoundProcess | undefined,
+  scope: EffectiveUserAccessScope,
+): "eligible" | "not_found" | "reception_required" {
+  if (!process || !canAccessRequiredYard(scope, process.yardId)) return "not_found";
+  return process.status === "RECEPTION" ? "eligible" : "reception_required";
+}
+
 export function receptionPendingReason(process: ImpoundProcess | undefined, input: RecordReceptionPendingInput): string {
-  if (!process || !canAccessRequiredYard(input.scope, process.yardId)) {
+  const context = receptionPendingContext(process, input.scope);
+  if (context === "not_found") {
     throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "not_found", "Custody process was not found.");
   }
-  if (process.status !== "RECEPTION") {
+  if (context === "reception_required") {
     throw new ImpoundError(409, "IMPOUND_CONFLICT", "reception_required", "O processo deve estar em recepção.");
   }
   return assertNonEmptyString(input.reason, "reason", 500);

@@ -190,6 +190,9 @@ class AuthorityRepository {
       }
       return status;
     } on DioException catch (error) {
+      if (error.response?.statusCode == 403) {
+        throw const AuthoritySendError(AuthoritySendFailure.rejected);
+      }
       final apiError = mapDioError(error);
       if (apiError is ApiReplayDeferredError) throw apiError;
       throw mapAuthorityRemovalError(error);

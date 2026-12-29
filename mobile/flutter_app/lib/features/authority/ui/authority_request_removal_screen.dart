@@ -54,7 +54,8 @@ class _AuthorityRequestRemovalScreenState
   AuthoritySendFailure? _unconfirmed;
 
   /// O pedido gravado agora, com o que foi escrito.
-  ({String id, AuthorityRemovalDraft draft, int photos})? _done;
+  ({String id, AuthorityRemovalDraft draft, int photos, int photosNotSaved})?
+  _done;
 
   AuthorityRemovalDraft get _draft => AuthorityRemovalDraft(
     plate: _plate.text,
@@ -91,15 +92,21 @@ class _AuthorityRequestRemovalScreenState
   Future<void> _submit() async {
     if (_saving) return;
     final draft = _draft;
+    final owner = _owner;
     final count = _photos.length;
+    var photosNotSaved = 0;
     setState(() {
       _saving = true;
       _unconfirmed = null;
     });
     final id = await ref
         .read(authorityRemovalsProvider.notifier)
-        .submit(draft, photos: _photos);
-    if (!mounted) return;
+        .submit(
+          draft,
+          photos: _photos,
+          onPhotosNotSaved: (count) => photosNotSaved = count,
+        );
+    if (!mounted || owner != _owner) return;
     setState(() {
       _saving = false;
       if (id == null) {
@@ -110,7 +117,12 @@ class _AuthorityRequestRemovalScreenState
         }
         return;
       }
-      _done = (id: id, draft: draft, photos: count);
+      _done = (
+        id: id,
+        draft: draft,
+        photos: count - photosNotSaved,
+        photosNotSaved: photosNotSaved,
+      );
       _photos = const [];
       _photoProblem = null;
       _plate.clear();
@@ -216,8 +228,14 @@ class _AuthorityRequestRemovalScreenState
       ),
       (previous, next) {
         _owner = next;
-        if (previous != next && _photos.isNotEmpty) {
-          setState(() => _photos = const []);
+        if (previous != next) {
+          setState(() {
+            _photos = const [];
+            _done = null;
+            _photoProblem = null;
+            _unconfirmed = null;
+            _saving = false;
+          });
         }
       },
     );
@@ -327,7 +345,13 @@ class _AuthorityRequestRemovalScreenState
                 'pátio completa depois.',
           ),
         // Na web as fotos ficam para o navegador (FP-9).
-        if (queue) _photoSection(context),
+        if (queue &&
+            ref.watch(
+              authorityAuthStateProvider.select(
+                (value) => value.asData?.value.session?.canUploadPhotos == true,
+              ),
+            ))
+          _photoSection(context),
         const SizedBox(height: 4),
         AuthorityKeyboardAction(
           onPressed: submit,
@@ -470,6 +494,15 @@ class _AuthorityRequestRemovalScreenState
             style: TextStyle(fontSize: PsMedidas.letra16, color: c.texto),
           ),
         ),
+        if (done.photosNotSaved > 0) ...[
+          const SizedBox(height: 8),
+          AuthorityNotice(
+            icon: Icons.warning_amber,
+            message: done.photosNotSaved == 1
+                ? '1 foto não foi incluída no pedido.'
+                : '${done.photosNotSaved} fotos não foram incluídas no pedido.',
+          ),
+        ],
         if (done.photos > 0) ...[
           const SizedBox(height: 8),
           if (pendingPhotos > 0)
