@@ -273,6 +273,28 @@ const CAIXA_DO_BALCAO = [
   "POST /api/v1/yard-cash-sessions/open",
 ];
 
+const TITULOS_POR_LADO = [
+  "GET /api/v1/financial-titles",
+  "GET /api/v1/financial-titles/:financialTitleId",
+  "GET /api/v1/financial-titles/next-document",
+  "POST /api/v1/financial-titles",
+  "POST /api/v1/financial-titles/:financialTitleId/pay",
+];
+
+test("T-TOP-02 títulos: um deny nominal preserva o portão da outra tela", async () => {
+  const telas = ["screen:finance.payables", "screen:finance.receivables"] as const;
+  for (const operacao of TITULOS_POR_LADO) {
+    const rota = rotas.find((item) => item.operacao === operacao);
+    assert.ok(rota, operacao);
+    for (const tela of telas) {
+      const quem = ator(["legacy_finance"], [tela]);
+      assert.equal(await respostaDaRota(rota, quem), null, `${operacao} sem ${tela}`);
+    }
+    const semTelas = ator(["legacy_finance"], [...telas]);
+    assert.equal(await respostaDaRota(rota, semTelas), "screen_permission_required", operacao);
+  }
+});
+
 test("T-TOP-02 cabeçalho não decide; sem nenhuma tela ligada é 403; perfil somado não perde acesso", async (t) => {
   // Cabeçalho: nenhum, falso, e o de cada tela do catálogo que mais confundia a regra antiga.
   for (const papel of ANTIGOS) {
@@ -307,12 +329,15 @@ test("T-TOP-02 cabeçalho não decide; sem nenhuma tela ligada é 403; perfil so
           assert.equal(depois, "screen_permission_required", rotulo);
           assert.equal(await respostaDaRota(rota, quem, rota.telasDepois[0]!.path), "screen_permission_required", `${rotulo}, cabeçalho forjado`);
         }
+        const tituloPorLado = TITULOS_POR_LADO.includes(rota.operacao);
         const mudouLigacao = rota.telasAntes.map((tela) => tela.id).join() !== rota.telasDepois.map((tela) => tela.id).join();
         if (depois === null && !passavaAntes(rota, quem) && !mudouLigacao) {
           // B-PAGINA-DO-CAIXA — no caixa do balcão cada tela responde sozinha; só essas operações, e só com a outra ligada.
           if (CAIXA_DO_BALCAO.includes(rota.operacao)) {
             assert.ok(negadas.length < chaves.length, rotulo);
             abriuNoCaixa.add(rota.operacao);
+          } else if (tituloPorLado) {
+            assert.ok(negadas.length < chaves.length, rotulo);
           } else abriu.push(rotulo);
         }
         if (depois !== null && passavaAntes(rota, quem) && !mudouLigacao) fechou.push(rotulo);

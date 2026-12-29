@@ -358,28 +358,108 @@ if (!connectionString) {
     assert.deepEqual(await foto(m), antes);
   });
 
-  test("T-TOP-03 Contas a Receber desligada: as cinco operações de títulos seguem recusadas, embora Contas a Pagar esteja ligada", async () => {
-    const m = await mundo();
-    const quem = await pessoa(m, "negado-receber", ["legacy_finance"], true);
-    const operacoes = [
-      ["GET", "/financial-titles?view=payable_open", undefined],
-      ["GET", "/financial-titles/next-document?direction=payable", undefined],
-      ["GET", `/financial-titles/${randomUUID()}`, undefined],
-      ["POST", "/financial-titles", {}],
-      ["POST", `/financial-titles/${randomUUID()}/pay`, {}],
-    ] as const;
-    for (const [metodo, caminho, corpo] of operacoes) {
-      const ligada = await chamar(m, quem, metodo, caminho, corpo, "/finance");
-      assert.notEqual(ligada.reason, "screen_permission_required", `${metodo} ${caminho} com a tela ligada: ${ligada.texto}`);
-    }
-    await negar(m, quem, "screen:finance.receivables");
-    for (const [metodo, caminho, corpo] of operacoes) {
-      for (const pagina of ["/finance", "/finance?aba=pag", undefined]) {
-        const resposta = await chamar(m, quem, metodo, caminho, corpo, pagina);
-        assert.deepEqual([resposta.status, resposta.reason], [403, "screen_permission_required"], `${metodo} ${caminho} de ${pagina}: ${resposta.texto}`);
+  for (const [ligado, desligado, telaNegada, aba] of [
+    ["payable", "receivable", "screen:finance.receivables", "pag"],
+    ["receivable", "payable", "screen:finance.payables", "rec"],
+  ] as const) {
+    test(`T-TOP-03 títulos: ${desligado} desligado, ${ligado} ligado`, async () => {
+      const m = await mundo();
+      const quem = await pessoa(m, `negado-${desligado}`, ["legacy_finance"], true);
+      const base = "/financial-titles";
+      const call = (method: string, path: string, body?: Record<string, unknown>, pagina?: string) =>
+        requestJson(m.h.baseUrl, `/api/v1${path}`, {
+          method, body,
+          headers: { ...quem.headers, ...(pagina ? { "x-screen-path": pagina } : {}) },
+        });
+      const corpo = (direction: typeof ligado, document: string) => ({
+        direction, document, account_id: m.a.conta,
+        party_type: direction === "receivable" ? "customer" : "supplier",
+        party_name: "Pessoa sintética", amount: 100,
+        issue_date: "2027-01-10", due_date: "2027-03-10",
+      });
+      const semear = async (direction: typeof ligado, document: string) => {
+        const result = await call("POST", base, corpo(direction, document));
+        assert.equal(result.status, 201, JSON.stringify(result.body));
+        const id = (result.body.data as { id: string }).id;
+        assert.match(id, /^[0-9a-f-]{36}$/i);
+        return id;
+      };
+      const ligadoId = await semear(ligado, ligado === "payable" ? "910" : "920");
+      const desligadoId = await semear(desligado, desligado === "payable" ? "910" : "920");
+      const baixa = { account_id: m.a.conta, amount: 100, payment_method: "pix", occurred_at: "2027-03-10" };
+      const where = { tenant_id: m.org };
+      const estado = async () => ({
+        titulos: await m.h.admin.financialTitle.count({ where }),
+        caixa: await m.h.admin.financialEntry.count({ where }),
+        tituloNegado: await m.h.admin.financialTitle.findUniqueOrThrow({ where: { id: desligadoId } }),
+      });
+      const operacoes = (lado: typeof ligado, id: string) => [
+        ["GET", `${base}?view=${lado}_open`, undefined, 200],
+        ["GET", `${base}/next-document?direction=${lado}`, undefined, 200],
+        ["GET", `${base}/${id}`, undefined, 200],
+        ["POST", base, corpo(lado, "T-TOP-03"), 201],
+        ["POST", `${base}/${id}/pay`, baixa, 201],
+      ] as const;
+
+      await negar(m, quem, telaNegada);
+      const antes = await estado();
+      const inexistente = randomUUID();
+      const { direction: _direction, ...semDirecao } = corpo(desligado, "SEM-LADO");
+      for (const pagina of ["/finance", "/finance?aba=pag", "/finance?aba=rec", undefined]) {
+        for (const [method, path, body] of operacoes(desligado, desligadoId)) {
+          const result = await call(method, path, body, pagina);
+          assert.deepEqual([result.status, result.body.error?.reason], [403, "screen_permission_required"], `${method} ${path} de ${pagina}: ${JSON.stringify(result.body)}`);
+        }
+        const lista = await call("GET", base, undefined, pagina);
+        if (pagina === `/finance?aba=${aba === "pag" ? "rec" : "pag"}`) {
+          assert.deepEqual([lista.status, lista.body.error?.reason], [403, "screen_permission_required"]);
+        } else {
+          assert.equal(lista.status, 200, JSON.stringify(lista.body));
+          const items = lista.body.items as { id: string; direction: string }[];
+          assert.ok(items.some(({ id }) => id === ligadoId));
+          assert.ok(items.every(({ id, direction }) => id !== desligadoId && direction === ligado));
+        }
+        for (const [query, reason, status] of [
+          ["direction=invalid", "direction_forbidden", 403],
+          ["view=invalid", "invalid_view", 400],
+        ] as const) {
+          const result = await call("GET", `${base}?${query}`, undefined, pagina);
+          if (pagina === `/finance?aba=${aba === "pag" ? "rec" : "pag"}`) {
+            assert.deepEqual([result.status, result.body.error?.reason], [403, "screen_permission_required"]);
+          } else {
+            assert.deepEqual([result.status, result.body.error?.reason], [status, reason]);
+          }
+          assert.equal(result.body.data, undefined);
+          assert.equal(result.body.items, undefined);
+        }
+        for (const [method, path, body] of [
+          ["GET", `${base}/next-document`, undefined],
+          ["GET", `${base}/next-document?direction=invalid`, undefined],
+          ["POST", base, semDirecao],
+          ["POST", base, { ...semDirecao, direction: "invalid" }],
+        ] as const) {
+          const result = await call(method, path, body, pagina);
+          assert.deepEqual([result.status, result.body.error?.reason], [400, "invalid_direction"], `${method} ${path} de ${pagina}`);
+          assert.equal(result.body.data, undefined);
+        }
+        for (const [method, path, body] of [
+          ["GET", `${base}/${inexistente}`, undefined],
+          ["POST", `${base}/${inexistente}/pay`, baixa],
+        ] as const) {
+          const result = await call(method, path, body, pagina);
+          assert.deepEqual([result.status, result.body.error?.reason], [404, "title_not_found"], `${method} ${path} de ${pagina}`);
+          assert.equal(result.body.data, undefined);
+        }
+        assert.deepEqual(await estado(), antes, `nenhuma gravação a partir de ${pagina}`);
       }
-    }
-  });
+
+      for (const [method, path, body, status] of operacoes(ligado, ligadoId)) {
+        const result = await call(method, path, body, `/finance?aba=${aba}`);
+        assert.equal(result.status, status, `${method} ${path}: ${JSON.stringify(result.body)}`);
+      }
+      assert.deepEqual(await estado(), { ...antes, titulos: antes.titulos + 1, caixa: antes.caixa + 1 });
+    });
+  }
 
   test("T-TOP-03 perfis somam: Operador de pátio + Gestor não perde o que o Gestor abre sozinho", async () => {
     const m = await mundo();
