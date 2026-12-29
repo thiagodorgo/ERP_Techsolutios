@@ -332,3 +332,28 @@ test("J1-03 / CA-02-12 envelope de erro e sucesso no mesmo HTTP 200", async () =
   assert.match(tela.modal()!.visible, /Não foi possível confirmar agora/);
   assert.doesNotMatch(tela.root.visible, /Chegada confirmada em/);
 });
+
+test("T-02B-07 a folha do portal fecha todos os blocos, e a impressão sai sem os controles", () => {
+  const css = portal("src/styles.css").replace(/\/\*[\s\S]*?\*\//g, "");
+  // Uma chave sem fechar aninha, calada, todas as regras seguintes (aconteceu numa junção de ramos).
+  const top: string[] = [];
+  let depth = 0;
+  let start = 0;
+  for (let i = 0; i < css.length; i += 1) {
+    if (css[i] === "{") {
+      if (depth === 0) top.push(css.slice(start, i).trim());
+      depth += 1;
+    } else if (css[i] === "}") {
+      depth -= 1;
+      assert.ok(depth >= 0, "chave fechada a mais");
+      if (depth === 0) start = i + 1;
+    }
+  }
+  assert.equal(depth, 0, "bloco sem fechar");
+  for (const selector of [".row-extra", ".call-tracking", ".dash-card-active", "@media print"]) {
+    assert.ok(top.includes(selector), `${selector} precisa valer fora de outra regra`);
+  }
+  const print = css.slice(css.indexOf("@media print"));
+  const hidden = /([^{};]+)\{\s*display: none;/.exec(print)![1]!;
+  for (const control of [".nav-tabs", ".chip-remove", ".pager-actions", ".screen .btn-primary", ".modal-overlay"]) assert.ok(hidden.includes(control), control);
+});
