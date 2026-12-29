@@ -361,7 +361,7 @@ if (!connectionString) {
           value: {
             yardId, serviceDueCents, platformMarginPercentage: "2.5",
             yardAmountCents: 8_000, managerAmountCents: serviceDueCents - 8_000,
-            yardRecipientRef: "yard:t04", managerRecipientRef: "manager:t04", platformRecipientRef: "platform:t04",
+            yardRecipientRef: "yard:t04", managerRecipientRef: "manager:t04", platformRecipientRef: "PLATFORM_MARGIN",
             tariff: {
               id: tariff.id, provider: "stripe", currency: "BRL", paymentMethod: "pix", cardRegion: "not_applicable",
               installmentCount: 0, fixedFeeCents: 100, percentageRateMicros: 0,
