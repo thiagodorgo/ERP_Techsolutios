@@ -26,6 +26,9 @@ function assertBillingReportAccess(actor: BillingActor): void {
 export interface BillingSource {
   list(tenantId: string, scope: EffectiveUserAccessScope, query: BillingReportQuery): Promise<readonly BillingRow[]>;
   listHistorical?(tenantId: string, scope: EffectiveUserAccessScope, query: BillingVehiclesQuery): Promise<HistoricalBillingRows>;
+  countHistoricalServicesForReview?(
+    tenantId: string, scope: EffectiveUserAccessScope, query: Extract<BillingReportQuery, { view: "services" }>,
+  ): Promise<number>;
   listMonthlySeries?(tenantId: string, scope: EffectiveUserAccessScope, query: MonthlyQuery): Promise<BillingSeries>;
   listPaymentSeries?(tenantId: string, scope: EffectiveUserAccessScope, query: Exclude<BillingReportQuery, MonthlyQuery>): Promise<BillingSeries>;
   recordExport?(tenantId: string, userId: string, metadata: Prisma.InputJsonObject): Promise<void>;
@@ -55,9 +58,10 @@ export class BillingReportService {
       if (!scope.organizationWide && ((query.yardId && !scope.yardIds.has(query.yardId)) || (query.branchId && !scope.branchIds.has(query.branchId)))) {
         throw new ReportError(404, "REPORT_NOT_FOUND", "scope_not_found", "Relatório não encontrado.");
       }
-      const [current, history] = await Promise.all([
+      const [current, history, historicalServicesForReview] = await Promise.all([
         this.source.list(actor.tenantId, scope, query),
         query.view === "vehicles" ? this.source.listHistorical?.(actor.tenantId, scope, query) : undefined,
+        query.view === "services" ? this.source.countHistoricalServicesForReview?.(actor.tenantId, scope, query) : undefined,
       ]);
       const rows = [...current, ...(history?.rows ?? [])]
         .filter((row) => canAccessRequiredYard(scope, row.yardId)
@@ -67,7 +71,7 @@ export class BillingReportService {
       const report = buildBillingReport(rows, pagination, {
         view: query.view,
         groupBy: query.view === "vehicles" ? query.groupBy ?? "vehicle" : "vehicle",
-        pendingReviewCount: history?.pendingReviewCount,
+        pendingReviewCount: history?.pendingReviewCount ?? historicalServicesForReview,
       });
       let series12Months: BillingSeries = [];
       if (query.view === "monthly_dailies") {

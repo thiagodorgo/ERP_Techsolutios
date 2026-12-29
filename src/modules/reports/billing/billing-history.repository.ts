@@ -40,6 +40,7 @@ export async function listHistoricalVehicleBilling(
   scope: EffectiveUserAccessScope,
   query: BillingVehiclesQuery,
   cutoverDate: string | undefined,
+  options?: { readonly reviewOnly: true },
 ): Promise<HistoricalBillingRows> {
   const result: HistoricalBillingRows = { rows: [], pendingReviewCount: 0 };
   if (cutoverDate && query.from >= cutoverDate && (!query.orderBy || query.orderBy === "payment")) return result;
@@ -120,6 +121,15 @@ export async function listHistoricalVehicleBilling(
     } : undefined);
 
     if (projection.kind === "excluded") continue;
+    if (options?.reviewOnly) {
+      // A data legada permite localizar a ficha para conferência. A base de
+      // Serviços só aceita fatos de caixa atribuíveis. Nenhum UUID é inferido.
+      if (pair.item_class !== "test" && pair.vehicle_class !== "test"
+        && pair.item_class !== "structure_only" && pair.vehicle_class !== "structure_only") {
+        result.pendingReviewCount++;
+      }
+      continue;
+    }
     if (projection.kind === "pending_review" || !date || !cutoverDate) {
       result.pendingReviewCount++;
       continue;
