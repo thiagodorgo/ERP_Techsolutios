@@ -510,10 +510,6 @@ for (const [scenario, count, endSecond, reason] of [
     const roles = getMemoryProcessPartyRoleRepositoryForTests();
     const actor = { ...f.actor, permissions: ["impound:read", "release:process", "screen:patios:termos:imprimir"] };
 
-    const { getMemoryProviderVehicleRepositoryForTests } = await import("../src/modules/provider-vehicles/provider-vehicle.service.js");
-    const { getMemorySupplierRepositoryForTests } = await import("../src/modules/suppliers/supplier.service.js");
-    getMemorySupplierRepositoryForTests().accessDirectory.grant(f.tenantId, f.actor.userId, { type: "ORGANIZATION", resourceId: null });
-    const vehicles = getMemoryProviderVehicleRepositoryForTests();
     let authorizationCount = 0;
 
     async function registerTransporter(processId: string, displayName: string, isActive = true) {
@@ -526,10 +522,7 @@ for (const [scenario, count, endSecond, reason] of [
         tenantId: f.tenantId, processId, partyId: party.id, role: "TRANSPORTER", source: "MANUAL",
         snapshot: { displayName, documentType: "NONE", documents: [], contacts: [], recordedAt: new Date().toISOString() },
       });
-      vehicles.seedLegacyForTests({
-        tenantId: f.tenantId, yardId: f.source.yardId, plate: `SYN3A0${++authorizationCount}`, kind: "RAMPA",
-        transporterPartyId: party.id, authorizedUntil: new Date(Date.now() + 7 * 86_400_000),
-      });
+      await seedCurrentTransportAuthorization(f, party.id, `SYN3A0${++authorizationCount}`);
       return { party, role };
     }
 
@@ -537,8 +530,6 @@ for (const [scenario, count, endSecond, reason] of [
     await registerTransporter(f.id, "Transportador inativo", false);
     const first = count >= 1 ? await registerTransporter(f.id, "Transportador Um") : undefined;
     const second = count === 2 ? await registerTransporter(f.id, "Transportador Dois") : undefined;
-    if (first) await seedCurrentTransportAuthorization(f, first.party.id, "SYN4A12");
-    if (second) await seedCurrentTransportAuthorization(f, second.party.id, "SYN5A12");
     if (endSecond && second) await roles.end(f.tenantId, second.role.id);
 
     const issue = () => f.service.issueAndRegisterDocumentPrint(actor, f.id, "TRANSPORT_AUTHORIZATION", {});
