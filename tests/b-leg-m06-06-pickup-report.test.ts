@@ -226,7 +226,8 @@ test("T-06C-LIBERACAO — entrega a versão do ato mesmo após reemissão", asyn
   await withRoute(async (get) => {
     const query = "&plate=ABC1D23";
     const permissions = `${read},parties:read_personal,reports:money:read`;
-    const result = await get({ ...ctx, user: ctx.yardUser, query, permissions });
+    const roles = "legacy_yard_supervisor,finance";
+    const result = await get({ ...ctx, user: ctx.yardUser, query, permissions, roles });
     assert.equal(result.status, 200);
     assert.deepEqual(result.body.data.items[0].release_term, {
       document_id: original.documentId, version: 1, issued_at: pickedAt.toISOString(), available: true,
@@ -236,7 +237,7 @@ test("T-06C-LIBERACAO — entrega a versão do ato mesmo após reemissão", asyn
       [ctx.yardUser, `${read},reports:money:read`],
       [ctx.authorityUser, permissions],
     ]) {
-      const restricted = await get({ ...ctx, user, query, permissions: access });
+      const restricted = await get({ ...ctx, user, query, permissions: access, roles });
       assert.equal(restricted.status, 200);
       assert.equal(restricted.body.data.items[0].release_term, null);
     }
