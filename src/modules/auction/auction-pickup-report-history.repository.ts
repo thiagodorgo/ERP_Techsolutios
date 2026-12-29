@@ -10,6 +10,7 @@ import { projectHistoricalDfe } from "./auction-pickup-report-history-dfe.js";
 import { classifyHistoricalPickup } from "./auction-pickup-report-history-eligibility.js";
 import type { AuctionPickupReportFilters, AuctionPickupReportRow } from "./auction-pickup-report.types.js";
 import { normalizePickupPlate } from "./auction-pickup-report.validators.js";
+import { pickupRequestedReachSql } from "./auction-pickup-scope.js";
 import { AuctionError } from "./auction.types.js";
 
 type Vehicle = LegacyArchivePayloadFor<"veiculos">;
@@ -40,23 +41,7 @@ export async function listHistoricalPickups(
              ${[...scope.yardIds]}::uuid[] AS yard_ids,
              ${[...scope.branchIds]}::uuid[] AS branch_ids
     ),
-    requested_reach AS (
-      SELECT (
-        (${filters.yardId ?? null}::uuid IS NULL OR EXISTS (
-          SELECT 1 FROM yards y
-          WHERE y.tenant_id = ${tenantId}::uuid AND y.id = ${filters.yardId ?? null}::uuid
-            AND (s.organization_wide OR y.id = ANY(s.yard_ids) OR y.branch_id = ANY(s.branch_ids))
-        ))
-        AND (${filters.branchId ?? null}::uuid IS NULL OR EXISTS (
-          SELECT 1 FROM branches b
-          WHERE b.tenant_id = ${tenantId}::uuid AND b.id = ${filters.branchId ?? null}::uuid
-            AND (s.organization_wide OR b.id = ANY(s.branch_ids) OR EXISTS (
-              SELECT 1 FROM yards y
-              WHERE y.tenant_id = b.tenant_id AND y.branch_id = b.id AND y.id = ANY(s.yard_ids)
-            ))
-        ))
-      ) AS allowed FROM scope s
-    ),
+    requested_reach AS (${pickupRequestedReachSql(tenantId, scope, filters)}),
     pickup_rows AS (
       SELECT h.id, h.source_table AS "sourceTable", h.period_state AS "periodState",
              y.id AS "yardId", y.name AS "yardName", f.id AS "branchId", f.name AS "branchName",

@@ -8,6 +8,7 @@ import { tenantContextMiddleware } from "../core-saas/middleware/tenant-context.
 import { canReadNonDebtMoney } from "../core-saas/permissions/money-visibility.js";
 import { handleAsyncRoute, sendRouteError } from "../core-saas/routes/http.js";
 import { AuctionPickupReportController, type AuctionPickupReportServiceResolver } from "./auction-pickup-report.controller.js";
+import { AUCTION_PICKUP_EXPORT_PERMISSION, type AuctionPickupExportJobs } from "./auction-pickup-report.jobs.js";
 import { AuctionController, AuctionEventController, type AuctionServiceResolver } from "./auction.controller.js";
 import type { AuctionEventService } from "./auction.service.js";
 import { createDefaultAuctionEventService } from "./auction.service.js";
@@ -54,6 +55,7 @@ export function createAuctionRouter(
   // B-LEG-M06-09 (F1): default preserva `createAuctionRouter()` sem argumentos (src/app.ts) intocado.
   resolveDispatchService: AuctionLotDispatchServiceResolver = createDefaultAuctionLotDispatchService,
   resolvePickupReportService?: AuctionPickupReportServiceResolver,
+  resolvePickupExportJobs?: () => Promise<AuctionPickupExportJobs>,
 ): Router {
   const router = Router();
   const controller = new AuctionController(resolveService);
@@ -61,7 +63,7 @@ export function createAuctionRouter(
   const eventController = new AuctionEventController(resolveEventService, resolveService);
   const settlementController = new AuctionSettlementController(resolveSettlementService);
   const dispatchController = new AuctionLotDispatchController(resolveDispatchService);
-  const pickupReportController = new AuctionPickupReportController(resolvePickupReportService);
+  const pickupReportController = new AuctionPickupReportController(resolvePickupReportService, resolvePickupExportJobs);
 
   router.use(tenantContextMiddleware);
   router.use(createPersistentRbacContextMiddleware());
@@ -90,6 +92,24 @@ export function createAuctionRouter(
   // A relação aplica reports:money:read na própria projeção e preserva sold_amount: null sem a chave.
   router.get("/auction-pickups", legacyEventScreen, eventRead, handleAsyncRoute(async (request, response) => {
     sendResult(response, await pickupReportController.list(request));
+  }));
+  const pickupExport = requirePermission(AUCTION_PICKUP_EXPORT_PERMISSION);
+  router.get("/auction-pickups/export", legacyEventScreen, eventRead, pickupExport, handleAsyncRoute(async (request, response) => {
+    response.setHeader("Cache-Control", "private, no-store");
+    sendResult(response, await pickupReportController.requestExport(request));
+  }));
+  router.get("/auction-pickups/exports/:exportJobId", legacyEventScreen, eventRead, pickupExport, handleAsyncRoute(async (request, response) => {
+    response.setHeader("Cache-Control", "private, no-store");
+    const result = await pickupReportController.getExport(request);
+    if (result.status !== "ready") {
+      sendResult(response, { status: result.status === "queued" ? 202 : 200, data: { status: result.status } });
+      return;
+    }
+    const { file } = result;
+    response.setHeader("Content-Type", file.contentType);
+    response.setHeader("Content-Disposition", `attachment; filename="${file.fileName}"`);
+    response.setHeader("X-Content-Type-Options", "nosniff");
+    response.send(file.body);
   }));
   router.post("/auction-events", eventScreen, eventManage, handleAsyncRoute(async (request, response) =>
     sendResult(response, await eventController.create(request))));

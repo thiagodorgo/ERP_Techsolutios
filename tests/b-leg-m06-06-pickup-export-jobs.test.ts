@@ -1,12 +1,17 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import type { AddressInfo } from "node:net";
 import test from "node:test";
+import express from "express";
 
-import { AuctionPickupExportJobs } from "../src/modules/auction/auction-pickup-report.jobs.js";
+import { AUCTION_PICKUP_EXPORT_PERMISSION, AuctionPickupExportJobs, createAuctionPickupExportAuthorization } from "../src/modules/auction/auction-pickup-report.jobs.js";
 import type { AuctionPickupReportRepository } from "../src/modules/auction/auction-pickup-report.repository.js";
 import { AuctionPickupReportService } from "../src/modules/auction/auction-pickup-report.service.js";
 import type { AuctionPickupReportRow } from "../src/modules/auction/auction-pickup-report.types.js";
 import { AuctionError } from "../src/modules/auction/auction.types.js";
+import { createAuctionRouter } from "../src/modules/auction/auction.routes.js";
 import type { PersistedUserAccessScope } from "../src/modules/core-saas/access-scope/user-access-scope.js";
+import { ROLE_PERMISSIONS } from "../src/modules/core-saas/permissions/catalog.js";
 import type { AuthenticatedActor } from "../src/modules/core-saas/types/core-saas.types.js";
 import { ExportJobStore, ImmediateExportExecutor } from "../src/modules/reports/report.export-jobs.js";
 
@@ -19,7 +24,7 @@ const personalActor: AuthenticatedActor = {
   ...actor, permissions: [...actor.permissions, "parties:read_personal"],
 };
 
-function setup(count = 1) {
+function setup(count = 1, usePersistentPort = false) {
   const rows: AuctionPickupReportRow[] = Array.from({ length: count }, (_, index) => ({
     id: String(index), processId: null, eventId: null, lotNumber: null,
     seal: null, vehicleType: null, removalDocument: null, chassis: null, processStatus: null,
@@ -30,6 +35,9 @@ function setup(count = 1) {
   const pages: number[] = [];
   const summary = { exactTotal: null };
   const repo: AuctionPickupReportRepository = {
+    async assertFilterReach(_tenantId, _scope, filters) {
+      if (filters.yardId) throw new AuctionError(404, "NOT_FOUND", "not_found", "Recurso não encontrado.");
+    },
     async list(_tenantId, _scope, { limit, offset, releasedFrom, releasedToExclusive }) {
       const selected = rows.filter((row) =>
         (!releasedFrom || row.releasedAt >= releasedFrom) && (!releasedToExclusive || row.releasedAt < releasedToExclusive));
@@ -52,7 +60,12 @@ function setup(count = 1) {
   let now = 0;
   const store = new ExportJobStore(() => now);
   const report = new AuctionPickupReportService(repo, { async listByUserForTenant() { return scopes; } });
-  const jobs = new AuctionPickupExportJobs(report, { async resolve() { return grant; } }, async (event) => {
+  const authorization = usePersistentPort ? createAuctionPickupExportAuthorization(async () => ({
+    permissions: grant?.actor.permissions ?? [],
+    roles: grant?.actor.roles ?? [],
+    source: "persistent_rbac",
+  })) : { async resolve() { return grant; } };
+  const jobs = new AuctionPickupExportJobs(report, authorization, async (event) => {
     await record(event);
     events.push(event);
   }, store, { schedule(task) { scheduled.push(task); } });
@@ -70,6 +83,67 @@ function setup(count = 1) {
     },
   };
 }
+
+test("T-PERM01 · só os três administradores recebem de fábrica a chave de exportação de retiradas", () => {
+  const defaults = Object.entries(ROLE_PERMISSIONS)
+    .filter(([, permissions]) => permissions.includes(AUCTION_PICKUP_EXPORT_PERMISSION))
+    .map(([role]) => role).sort();
+  assert.deepEqual(defaults, ["platform_admin", "super_admin", "tenant_admin"]);
+});
+
+test("T-0606-EXPORT-HTTP · agenda, revalida a permissão no trabalho e só entrega o arquivo depois da trilha", async () => {
+  const ctx = setup(2, true);
+  const dedicatedActor = {
+    ...actor, permissions: [...actor.permissions, AUCTION_PICKUP_EXPORT_PERMISSION],
+  };
+  const app = express();
+  let role = "tenant_admin";
+  app.use((request, _response, next) => {
+    request.actor = { authType: "jwt", tenantId: actor.tenantId, userId: actor.userId, email: "teste@example.invalid", roles: [role] };
+    next();
+  });
+  app.use("/api/v1", createAuctionRouter(undefined, undefined, undefined, undefined, undefined, async () => ctx.jobs));
+  const server = app.listen(0, "127.0.0.1");
+  await new Promise<void>((resolve, reject) => server.once("listening", resolve).once("error", reject));
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/v1/auction-pickups`;
+  try {
+    role = "legacy_yard_supervisor";
+    assert.equal((await fetch(`${base}/export?format=csv`)).status, 403);
+    role = "tenant_admin";
+    assert.equal((await fetch(`${base}/export?format=csv`)).status, 403);
+    assert.equal(ctx.scheduled.length, 0);
+
+    ctx.setGrant({ actor: dedicatedActor, key: "vigente" });
+    assert.equal((await fetch(`${base}/export?format=csv&yard_id=${randomUUID()}`)).status, 404);
+    assert.equal(ctx.scheduled.length, 0);
+    assert.equal((await fetch(`${base}/export?format=txt`)).status, 400);
+    const start = await fetch(`${base}/export?format=csv&limit=1`);
+    assert.equal(start.status, 202);
+    const { data: { export_job_id: jobId } } = await start.json() as { data: { export_job_id: string } };
+    const url = `${base}/exports/${jobId}`;
+    assert.equal((await fetch(url)).status, 202);
+    assert.deepEqual(ctx.pages, []);
+    await ctx.run();
+    const result = await fetch(url);
+    assert.equal(result.status, 200);
+    assert.match(result.headers.get("content-disposition") ?? "", /attachment/);
+    assert.equal(result.headers.get("cache-control"), "private, no-store");
+    assert.match(await result.text(), /P000001/);
+    assert.equal(ctx.events[0].rowCount, 2);
+
+    const queued = await fetch(`${base}/export?format=csv`);
+    const { data: { export_job_id: revokedId } } = await queued.json() as { data: { export_job_id: string } };
+    ctx.setGrant({ actor, key: "revogada" });
+    assert.equal((await fetch(url)).status, 404);
+    await ctx.run();
+    ctx.setGrant({ actor: dedicatedActor, key: "reconcedida" });
+    const failed = await fetch(`${base}/exports/${revokedId}`);
+    assert.deepEqual(await failed.json(), { data: { status: "failed" } });
+    assert.equal(ctx.events.length, 1);
+  } finally {
+    await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+  }
+});
 
 test("T-EXP-JOB01 — exporta do início ao fim acima de 10 mil linhas e libera depois da trilha", async () => {
   const count = 10_001;

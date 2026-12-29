@@ -5,10 +5,11 @@ import type { PrismaClient } from "@prisma/client";
 
 import { createPrismaClient } from "../src/database/pg-connection.js";
 import { withTenantRls } from "../src/database/rls.js";
-import { AuctionPickupExportJobs, recordPrismaAuctionPickupExport } from "../src/modules/auction/auction-pickup-report.jobs.js";
+import { AUCTION_PICKUP_EXPORT_PERMISSION, AuctionPickupExportJobs, createAuctionPickupExportAuthorization, recordPrismaAuctionPickupExport } from "../src/modules/auction/auction-pickup-report.jobs.js";
 import { PrismaAuctionPickupReportRepository } from "../src/modules/auction/auction-pickup-report.repository.js";
 import { AuctionPickupReportService } from "../src/modules/auction/auction-pickup-report.service.js";
 import { RlsUserAccessScopeRepository } from "../src/modules/core-saas/repositories/user-access-scope.repository.js";
+import { createPersistentAuthorizationResolver } from "../src/modules/core-saas/middleware/persistent-rbac-context.middleware.js";
 import type { AuthenticatedActor } from "../src/modules/core-saas/types/core-saas.types.js";
 import { ExportJobStore } from "../src/modules/reports/report.export-jobs.js";
 import { createEphemeralRole, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
@@ -150,6 +151,78 @@ test("T-ADB09b — arquivo, trilha agregada e uma trilha individual por propriet
   }
 });
 
+test("T-0606-EXPORT-ADB · migração concede só aos administradores e a vigência individual governa o trabalho", {
+  skip: databaseUrl ? false : "DATABASE_URL do PostgreSQL de teste é necessária.",
+}, async () => {
+  const client = createPrismaClient(databaseUrl!);
+  try {
+    const permission = await client.permission.findUniqueOrThrow({
+      where: { key: AUCTION_PICKUP_EXPORT_PERMISSION },
+      include: { role_permissions: { include: { role: true } } },
+    });
+    const administrators = await client.role.findMany({
+      where: { tenant_id: null, key: { in: ["platform_admin", "super_admin", "tenant_admin"] } },
+      select: { id: true },
+    });
+    // O job backend usa banco só migrado. O backend-postgres provisiona também os papéis de sistema.
+    assert.deepEqual(permission.role_permissions.map(({ role_id }) => role_id).sort(), administrators.map(({ id }) => id).sort());
+    const { actor } = await seedPickups(client);
+    const report = new AuctionPickupReportService(new PrismaAuctionPickupReportRepository(client), new RlsUserAccessScopeRepository(client));
+    const page = await report.list(actor, { plate: "P000001" });
+    assert.equal(page.items[0].collector_name, "P. A.");
+    const jobsToRun: Array<() => Promise<void>> = [];
+    const jobs = new AuctionPickupExportJobs(
+      report,
+      createAuctionPickupExportAuthorization(createPersistentAuthorizationResolver(client)),
+      (event) => recordPrismaAuctionPickupExport(client, event),
+      new ExportJobStore(),
+      { schedule(task) { jobsToRun.push(task); } },
+    );
+    const query = { released_from: "2026-07-15", released_to_exclusive: "2026-07-16" };
+    const grant = (permissionId: string) => withTenantRls(client, actor.tenantId, (tx) => tx.userPermissionGrant.create({
+      data: {
+        tenant_id: actor.tenantId, user_id: actor.userId, permission_id: permissionId,
+        effect: "allow", reason: "Prova de autorização persistida",
+        starts_at: new Date(0), expires_at: new Date("2099-01-01T00:00:00Z"),
+        created_by: actor.userId, updated_by: actor.userId,
+      },
+    }));
+    for (const key of ["impound:read", "screen:patios.auctions"]) {
+      const entry = await client.permission.upsert({ where: { key }, update: {}, create: { key, description: key } });
+      await grant(entry.id);
+    }
+    await assert.rejects(jobs.requestExport(actor, query, "csv"), { statusCode: 403 });
+    assert.equal(jobsToRun.length, 0);
+
+    const individual = await grant(permission.id);
+    await assert.rejects(jobs.requestExport(actor, { ...query, yard_id: randomUUID() }, "csv"), { statusCode: 404 });
+    const { jobId } = await jobs.requestExport(actor, query, "csv");
+    const work = jobsToRun.shift();
+    assert.ok(work);
+    await work();
+    const result = await jobs.getExport(actor, jobId);
+    assert.ok(result?.status === "ready");
+    assert.equal(result.file.rowCount, 3);
+
+    const queued = await jobs.requestExport(actor, query, "csv");
+    await withTenantRls(client, actor.tenantId, (tx) => tx.userPermissionGrant.update({
+      where: { tenant_id_id: { tenant_id: actor.tenantId, id: individual.id } },
+      data: { revoked_at: new Date() },
+    }));
+    assert.equal(await jobs.getExport(actor, jobId), null);
+    await assert.rejects(jobs.requestExport(actor, query, "csv"), { statusCode: 403 });
+    const revokedWork = jobsToRun.shift();
+    assert.ok(revokedWork);
+    await revokedWork();
+    const queuedTrailCount = await withTenantRls(client, actor.tenantId, (tx) => tx.auditLog.count({
+      where: { tenant_id: actor.tenantId, action: purpose, entity_id: queued.jobId },
+    }));
+    assert.equal(queuedTrailCount, 0);
+  } finally {
+    await client.$disconnect();
+  }
+});
+
 function pdfCell(value: string): string {
   return "<" + Buffer.from(value, "latin1").toString("hex") + "> Tj";
 }
@@ -195,7 +268,7 @@ async function seedPickups(client: PrismaClient) {
         tx.processPartyRole.create({ data: { ...common, role, party_id: owner.id, snapshot: { displayName: owner.display_name }, source: "MANUAL" } })));
       const auth = await tx.auctionPickupAuthorization.create({ data: {
         ...common, sold_round: 1, winner_party_id: owner.id, winner_role_id: winner.id,
-        collector_party_id: owner.id, collector_role_id: collector.id, party_snapshot: {},
+        collector_party_id: owner.id, collector_role_id: collector.id, party_snapshot: { collector: { displayName: owner.display_name } },
         transport_snapshot: { modality: "TOWED" }, restriction_alerts_snapshot: [], authorized_by: user.id,
         authorized_at: new Date("2026-07-13T15:00:00.000Z"), term_template_version: "auction-pickup-v1",
       } });
