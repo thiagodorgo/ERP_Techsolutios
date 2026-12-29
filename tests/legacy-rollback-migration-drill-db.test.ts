@@ -4,6 +4,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import test from "node:test";
 import { Client } from "pg";
 
+import { buildMeteringTables } from "../scripts/build-metering-census.mjs";
 import { splitStatements } from "../scripts/migration-transaction-guard.mjs";
 import { createPrismaClient } from "../src/database/pg-connection.js";
 import { withRoleCatalogLock } from "./helpers/auth-identity-fixture.js";
@@ -21,6 +22,10 @@ const sql = migrationSql(migration);
 const statements = splitStatements(sql);
 const body = statements.slice(1, -1);
 const normalize = (definition: string) => definition.replace(/\s+/g, " ").trim();
+
+test("T-13: metering census includes legacy_cutover_events", () => {
+  assert.ok(buildMeteringTables().includes(table), `${table} must be included in the metering census`);
+});
 
 test("T-14: migration contains no destructive statement or grant", () => {
   assert.match(sql, /^BEGIN;/);
