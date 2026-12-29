@@ -93,7 +93,7 @@ test("T-ADB03 e T-ADB04 histórico — GET recorta a saída física antes de con
 
         const dfe = await get(org.yardUser, legacy + "&dfe=000123");
         assert.deepEqual(dfe.items, [{
-          id: org.first, source: "legacy", process_id: null, auction_event_id: null,
+          id: org.first, source: "legacy", release_term: null, process_id: null, auction_event_id: null,
           lot_number: "07", seal: "L-1", plate: "ABC1D23", vehicle_brand: "Marca",
           vehicle_model: "Modelo", vehicle_color: "Azul", vehicle_type: null, removal_document: null,
           vehicle_chassis: null, process_status: null, owner_name: null, uop_name: null,
