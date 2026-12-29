@@ -1,11 +1,16 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
 import 'package:erp_techsolutions_mobile/features/campo/data/field_vehicle_qr_repository.dart';
 import 'package:erp_techsolutions_mobile/features/campo/domain/field_vehicle_qr.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+const _prefixoQr = 'v1.MTIzNDU2NzgtMTIzNC00MTIzLTgxMjMtMTIzNDU2Nzg5MDEy.';
+const _qrA = '${_prefixoQr}AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
+const _qrB = '${_prefixoQr}BAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
 
 const _resolved = {
   'data': {
@@ -62,8 +67,90 @@ void main() {
     return FieldVehicleQrRepository(client);
   }
 
+  test('CA-QR-13: etiqueta web resolve o veículo da OS atribuída', () async {
+    final fixture =
+        jsonDecode(
+              File(
+                'test/fixtures/field_vehicle_qr_label.json',
+              ).readAsStringSync(),
+            )
+            as Map<String, dynamic>;
+    final code = fixture['code'] as String;
+    final transport = _FakeTransport(
+      (request) => (request.data as Map)['code'] == code
+          ? _json(200, fixture['response'] as Object)
+          : _json(404, {}),
+    );
+
+    for (final decoded in [fixture['label'] as String, code]) {
+      final result = await repository(transport).resolve(decoded);
+
+      expect(result, isA<FieldVehicleFound>());
+      final vehicle = (result as FieldVehicleFound).vehicle!;
+      expect(vehicle.plateMasked, 'ABC1D**');
+      expect(vehicle.model, 'Sedã');
+      expect(vehicle.color, 'Azul');
+    }
+    expect(transport.requests.map((request) => request.data), [
+      {'code': code},
+      {'code': code},
+    ]);
+  });
+
+  test('recusa origem ou formato alheio sem fazer pedido', () async {
+    final transport = _FakeTransport((_) => _json(200, _resolved));
+    final client = repository(transport);
+    for (final decoded in [
+      '',
+      'qr',
+      'https://fora.example/patios/processos/qr/$_qrA',
+      'https://erp.example:8443/patios/processos/qr/$_qrA',
+      'http://erp.example/patios/processos/qr/$_qrA',
+      'https://erp.example@fora.example/patios/processos/qr/$_qrA',
+      'https://user@erp.example/patios/processos/qr/$_qrA',
+      '//erp.example/patios/processos/qr/$_qrA',
+      '/patios/processos/qr/$_qrA',
+      'https://erp.example/outro/patios/processos/qr/$_qrA',
+      'https://erp.example/outro/../patios/processos/qr/$_qrA',
+      'https://erp.example/patios/processos/qr/$_qrA/',
+      'https://erp.example/patios/processos/qr/$_qrA?',
+      'https://erp.example/patios/processos/qr/$_qrA#',
+      'https://erp.example/patios/processos/qr/inválido',
+    ]) {
+      expect(
+        await client.resolve(decoded),
+        isA<FieldVehicleNotFound>(),
+        reason: decoded,
+      );
+    }
+    expect(transport.requests, isEmpty);
+  });
+
+  test('aceita a origem web configurada e envia somente à API', () async {
+    final transport = _FakeTransport((_) => _json(200, _resolved));
+    client.options.baseUrl = 'https://api.example';
+    client.httpClientAdapter = transport;
+    final repository = FieldVehicleQrRepository(
+      client,
+      webOrigin: 'https://console.example',
+    );
+
+    expect(
+      await repository.resolve(
+        'https://console.example/patios/processos/qr/$_qrA',
+      ),
+      isA<FieldVehicleFound>(),
+    );
+    expect(
+      await repository.resolve('https://api.example/patios/processos/qr/$_qrA'),
+      isA<FieldVehicleNotFound>(),
+    );
+    expect(transport.requests.single.uri.origin, 'https://api.example');
+    expect(transport.requests.single.data, {'code': _qrA});
+  });
+
   test('envia só o texto decodificado e lê a projeção minimizada', () async {
-    const decoded = 'https://etiqueta.example/qr?code=a%2Bb';
+    const decoded = _qrA;
     final transport = _FakeTransport((_) => _json(200, _resolved));
 
     final result = await repository(transport).resolve(decoded);
@@ -88,7 +175,7 @@ void main() {
           'data': {'attendedVehicle': null},
         }),
       ),
-    ).resolve('qr');
+    ).resolve(_qrA);
 
     expect(result, isA<FieldVehicleFound>());
     expect((result as FieldVehicleFound).vehicle, isNull);
@@ -97,7 +184,7 @@ void main() {
   test('resposta 200 fora do contrato é recuperável', () async {
     final result = await repository(
       _FakeTransport((_) => _json(200, {'data': {}})),
-    ).resolve('qr');
+    ).resolve(_qrA);
 
     expect(
       result,
@@ -120,7 +207,7 @@ void main() {
     );
 
     expect(
-      await repository(transport).resolve('qr'),
+      await repository(transport).resolve(_qrA),
       isA<FieldVehicleNotFound>(),
     );
   });
@@ -139,7 +226,7 @@ void main() {
     );
     addTearDown(controller.dispose);
 
-    await controller.onDecodedCode('qr');
+    await controller.onDecodedCode(_qrA);
     expect(
       controller.result,
       isA<FieldVehicleRetryable>().having(
@@ -150,7 +237,7 @@ void main() {
     );
 
     offline = false;
-    await controller.onDecodedCode('qr');
+    await controller.onDecodedCode(_qrA);
     expect(controller.result, isA<FieldVehicleFound>());
     expect(transport.requests, hasLength(2));
   });
@@ -158,7 +245,7 @@ void main() {
   test('401 encerra a consulta em estado de sessão indisponível', () async {
     final result = await repository(
       _FakeTransport((_) => _json(401, {})),
-    ).resolve('qr');
+    ).resolve(_qrA);
 
     expect(result, isA<FieldVehicleSessionUnavailable>());
   });
@@ -167,7 +254,7 @@ void main() {
     final entered = Completer<void>();
     final response = Completer<ResponseBody>();
     final transport = _FakeTransport((request) {
-      if ((request.data as Map)['code'] == 'primeiro') {
+      if ((request.data as Map)['code'] == _qrA) {
         return _json(200, _resolved);
       }
       entered.complete();
@@ -179,13 +266,13 @@ void main() {
     );
     addTearDown(controller.dispose);
 
-    await controller.onDecodedCode('primeiro');
+    await controller.onDecodedCode(_qrA);
     expect(controller.result, isA<FieldVehicleFound>());
-    final pending = controller.onDecodedCode('segundo');
+    final pending = controller.onDecodedCode(_qrB);
     expect(controller.isLoading, isTrue);
     expect(controller.result, isNull);
     await entered.future;
-    await controller.onDecodedCode('segundo');
+    await controller.onDecodedCode(_qrB);
     expect(transport.requests, hasLength(2));
 
     response.complete(_json(200, _resolved));
@@ -198,7 +285,7 @@ void main() {
     final entered = Completer<void>();
     final response = Completer<ResponseBody>();
     final transport = _FakeTransport((request) {
-      if ((request.data as Map)['code'] == 'novo') {
+      if ((request.data as Map)['code'] == _qrB) {
         return _json(200, _resolved);
       }
       entered.complete();
@@ -210,7 +297,7 @@ void main() {
     );
     addTearDown(controller.dispose);
 
-    final pending = controller.onDecodedCode('antigo');
+    final pending = controller.onDecodedCode(_qrA);
     await entered.future;
     controller.clear();
     final cancellation = transport.cancellations.single;
@@ -219,7 +306,7 @@ void main() {
     expect(controller.isLoading, isFalse);
     expect(controller.result, isNull);
 
-    await controller.onDecodedCode('novo');
+    await controller.onDecodedCode(_qrB);
     final newResult = controller.result;
     expect(newResult, isA<FieldVehicleFound>());
 
@@ -235,7 +322,7 @@ void main() {
       final entered = Completer<void>();
       final response = Completer<ResponseBody>();
       final transport = _FakeTransport((request) {
-        if ((request.data as Map)['code'] == 'primeiro') {
+        if ((request.data as Map)['code'] == _qrA) {
           return _json(200, _resolved);
         }
         entered.complete();
@@ -247,9 +334,9 @@ void main() {
       );
       addTearDown(controller.dispose);
 
-      await controller.onDecodedCode('primeiro');
+      await controller.onDecodedCode(_qrA);
       expect(controller.result, isA<FieldVehicleFound>());
-      final pending = controller.onDecodedCode('segundo');
+      final pending = controller.onDecodedCode(_qrB);
       await entered.future;
 
       currentEpoch = 2;
@@ -259,7 +346,7 @@ void main() {
       await pending;
       expect(controller.result, isNull);
 
-      await controller.onDecodedCode('sessão antiga');
+      await controller.onDecodedCode(_qrA);
       expect(transport.requests, hasLength(2));
     },
   );
@@ -273,12 +360,12 @@ void main() {
     );
     addTearDown(controller.dispose);
 
-    await controller.onDecodedCode('qr');
+    await controller.onDecodedCode(_qrA);
     expect(controller.result, isA<FieldVehicleFound>());
 
     signedIn = false;
     expect(controller.result, isNull);
-    await controller.onDecodedCode('sessão encerrada');
+    await controller.onDecodedCode(_qrA);
     expect(transport.requests, hasLength(1));
   });
 }

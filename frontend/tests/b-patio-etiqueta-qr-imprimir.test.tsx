@@ -20,7 +20,7 @@ const { createRoot } = await import("react-dom/client");
 const { MemoryRouter, Route, Routes } = await import("react-router-dom");
 const { ProcessosPage } = await import("../src/modules/patios/processes/pages/ProcessosPage");
 const { ProcessoDossiePage } = await import("../src/modules/patios/processes/pages/ProcessoDossiePage");
-const { QrLabelPrintAction, qrLabelUrl } = await import("../src/modules/patios/processes/qr-label/QrLabelPrintAction");
+const { QrLabelPrintAction, QrVehicleLabelSheet, qrLabelUrl } = await import("../src/modules/patios/processes/qr-label/QrLabelPrintAction");
 const { formatQrVehicleLabel } = await import("../src/modules/patios/processes/qr-label/format-qr-vehicle-label");
 const { AuthProvider } = await import("../src/providers/AuthProvider");
 const { TenantProvider } = await import("../src/providers/TenantProvider");
@@ -152,6 +152,17 @@ test("T-04 · a folha leva só o QR e S/PL nn; imprimir só com o QR desenhado, 
   assert.equal(prints.length, 2);
   assert.equal(serialize(sheets()[0]), first, "mesma folha");
   assert.equal(labelRequests, 1);
+});
+
+test("CA-QR-13 · a folha passa ao QR o mesmo conteúdo lido no app de campo", () => {
+  const { code, label } = JSON.parse(readFileSync(
+    new URL("../../mobile/flutter_app/test/fixtures/field_vehicle_qr_label.json", import.meta.url),
+    "utf8",
+  )) as { code: string; label: string };
+  const sheet = QrVehicleLabelSheet({ code, plate: "ABC1D23" });
+  const [qr] = React.Children.toArray(sheet.props.children);
+  assert.ok(React.isValidElement<{ value: string }>(qr));
+  assert.equal(qr.props.value, label);
 });
 
 test("T-04 · erro não imprime: falha tenta de novo; 403 e 404 têm estado próprio", async (t) => {
