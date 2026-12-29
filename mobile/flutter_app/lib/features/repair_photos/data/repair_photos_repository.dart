@@ -6,6 +6,8 @@ import 'package:uuid/uuid.dart';
 import '../../../core/auth/auth_notifier.dart';
 import '../../../core/evidence/evidence_blob_store.dart';
 import '../../../core/evidence/evidence_picker.dart';
+import '../../../core/local_db/database_provider.dart';
+import '../../../core/local_db/drift_repair_photo_store.dart';
 import '../../../core/network/api_error.dart';
 import '../../../core/sync/sync_providers.dart';
 import '../domain/repair_photo_models.dart';
@@ -31,10 +33,7 @@ abstract class RepairPhotoStore {
   Future<List<RepairPhotoDraft>> loadWithFile(RepairPhotoOwner owner);
 }
 
-/// Implementação em memória (testes; e o app antes do integrador ligar o
-/// Drift). A persistência que sobrevive a reinício (tabela própria + store
-/// Drift em `core/local_db`) é do integrador do app — `app_database.dart` está
-/// fora do PERMITIDO F3.
+/// Implementação em memória para testes.
 class InMemoryRepairPhotoStore implements RepairPhotoStore {
   final Map<(RepairPhotoOwner, String), RepairPhotoDraft> _drafts = {};
 
@@ -105,6 +104,8 @@ class RepairPhotosRepository {
   final DateTime Function() _clock;
 
   final _changes = StreamController<void>.broadcast();
+  final _capturing = <String>{};
+  Future<void>? _recovery;
 
   /// Avisa que a fila mudou, para as contagens "a enviar" relerem.
   Stream<void> get changes => _changes.stream;
@@ -131,8 +132,10 @@ class RepairPhotosRepository {
 
   Future<List<RepairPhotoDraft>> loadDrafts(String presentationId) async {
     if (!live) return const [];
-    await _recoverInterrupted();
-    return _store.loadForPresentation(_owner!, presentationId);
+    await _recover();
+    if (!live) return const [];
+    final drafts = await _store.loadForPresentation(_owner!, presentationId);
+    return live ? drafts : const [];
   }
 
   /// Quantas fotos desta pessoa, nesta organização, faltam sair do aparelho.
@@ -141,17 +144,17 @@ class RepairPhotosRepository {
     if (owner == null || !_isCurrentSession() || owner.tenantId != tenantId) {
       return 0;
     }
-    await _recoverInterrupted();
-    return (await _store.loadWithFile(
-      owner,
-    )).where((draft) => draft.status.awaitsSend).length;
+    final drafts = await draftsWithFile();
+    return drafts.where((draft) => draft.status.awaitsSend).length;
   }
 
   /// As fotos ainda com arquivo no aparelho, para a passada de sincronização.
   Future<List<RepairPhotoDraft>> draftsWithFile() async {
     if (!live) return const [];
-    await _recoverInterrupted();
-    return _store.loadWithFile(_owner!);
+    await _recover();
+    if (!live) return const [];
+    final drafts = await _store.loadWithFile(_owner!);
+    return live ? drafts : const [];
   }
 
   /// Grava a foto NO APARELHO ANTES de qualquer ação; só então entra na fila.
@@ -194,24 +197,28 @@ class RepairPhotosRepository {
     );
     // A linha da fila vem ANTES do arquivo: se o app fechar entre as duas
     // gravações, [_recoverInterrupted] acha a foto e o dono dela.
-    await _store.add(draft);
+    _capturing.add(draft.clientActionId);
     try {
-      await _blobStore.save(
-        bytes,
-        contentType: picked.mimeType,
-        ref: draft.localBlobRef,
-      );
-    } catch (_) {
-      await _store.update(
-        draft.copyWith(status: RepairPhotoStatus.fileMissing),
-      );
+      await _store.add(draft);
+      try {
+        await _blobStore.save(
+          bytes,
+          contentType: picked.mimeType,
+          ref: draft.localBlobRef,
+        );
+      } catch (_) {
+        await _store.update(
+          draft.copyWith(status: RepairPhotoStatus.fileMissing),
+        );
+        rethrow;
+      }
+      final saved = draft.copyWith(status: RepairPhotoStatus.pending);
+      await _store.update(saved);
+      return saved;
+    } finally {
+      _capturing.remove(draft.clientActionId);
       _changed();
-      rethrow;
     }
-    final saved = draft.copyWith(status: RepairPhotoStatus.pending);
-    await _store.update(saved);
-    _changed();
-    return saved;
   }
 
   /// "Tentar de novo": a mesma foto, com a mesma chave (G2).
@@ -221,12 +228,20 @@ class RepairPhotosRepository {
     _changed();
   }
 
+  Future<void> _recover() =>
+      _recovery ??= _recoverInterrupted().whenComplete(() => _recovery = null);
+
   /// O app fechou no meio de uma captura: com o arquivo inteiro no aparelho, a
   /// foto entra na fila; sem ele, a posição pede outra foto.
   Future<void> _recoverInterrupted() async {
     for (final draft in await _store.loadWithFile(_owner!)) {
-      if (draft.status != RepairPhotoStatus.saving) continue;
+      if (!live) return;
+      if (draft.status != RepairPhotoStatus.saving ||
+          _capturing.contains(draft.clientActionId)) {
+        continue;
+      }
       final bytes = await _blobStore.load(draft.localBlobRef!);
+      if (!live) return;
       await _store.update(
         draft.copyWith(
           status: bytes == null
@@ -243,14 +258,13 @@ class RepairPhotosRepository {
 // ---------------------------------------------------------------------------
 
 final repairPhotoStoreProvider = Provider<RepairPhotoStore>((ref) {
-  // O integrador do app troca por um store Drift persistente (tabela própria
-  // em `core/local_db`), que sobrevive a reinício e completa o G2.
-  return InMemoryRepairPhotoStore();
+  return DriftRepairPhotoStore(ref.watch(appDatabaseProvider));
 });
 
 final repairPhotosRepositoryProvider = Provider<RepairPhotosRepository>((ref) {
   final userId = ref.watch(currentSyncUserIdProvider);
   final sessionKey = ref.watch(sessionKeyProvider);
+  final auth = ref.watch(authStateProvider.notifier);
   final tenantId = ref.watch(
     authStateProvider.select(
       (async) => async.asData?.value.session?.user.tenantId.trim(),
@@ -267,8 +281,7 @@ final repairPhotosRepositoryProvider = Provider<RepairPhotosRepository>((ref) {
             tenantId.isEmpty
         ? null
         : (tenantId: tenantId, userId: userId),
-    isCurrentSession: () =>
-        ref.mounted && ref.read(sessionKeyProvider) == sessionKey,
+    isCurrentSession: () => ref.mounted && auth.liveSessionKey == sessionKey,
   );
   ref.onDispose(repository.dispose);
   return repository;
