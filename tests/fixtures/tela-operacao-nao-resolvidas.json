@@ -50,14 +50,6 @@
       "callee": "apiBlobRequest"
     },
     {
-      "tela": "reports.billing",
-      "arquivo": "frontend/src/modules/process-reports/process-reports.service.ts",
-      "expressao": "path",
-      "motivo": "dynamic-path",
-      "linha": 85,
-      "callee": "apiBlobRequest"
-    },
-    {
       "tela": "reports.processMovements",
       "arquivo": "frontend/src/modules/process-reports/process-reports.service.ts",
       "expressao": "jobPath(jobId)",
