@@ -216,6 +216,32 @@ if (!databaseUrl) {
     assert.deepEqual((await admin.financialPeriodClose.findUniqueOrThrow({ where: { id: period.id } })).snapshot, snapshot);
   });
 
+  test("T-F5-MULTA-TARDIA-db: título e recuperação ficam ligados sem alterar o mês fechado", async (t) => {
+    t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-12-29T14:00:00Z") });
+    const { tenantId, vehicle, author, profile } = await seedTenant();
+    const snapshot = { latest: { amount: 100 }, history: [] };
+    const close = await admin.financialPeriodClose.create({
+      data: { tenant_id: tenantId, period: "2026-11", status: "closed", closed_at: new Date(), closed_by: author.userId, snapshot },
+    });
+    const { data } = await json(201, call(author, "/fines", "POST", {
+      vehicle_id: vehicle.id, responsible_operator_profile_id: profile.id, numero_auto: "F5-TARDIA-DB",
+      orgao: "Órgão de teste", data_infracao: "2026-11-09T13:00:00.000Z",
+      prazo_pagamento: "2026-11-30T13:00:00.000Z", valor: 120.50,
+    }));
+    assert.equal(data.dataInfracao, "2026-11-09T13:00:00.000Z");
+    assert.deepEqual(data.accountingPosting, { incurredPeriod: "2026-11", postedPeriod: "2026-12" });
+    const titles = await admin.financialTitle.findMany({ where: { tenant_id: tenantId, source_type: "fine", source_id: data.id } });
+    assert.deepEqual(titles.map((row) => [row.competencia, row.due_date.toISOString(), Number(row.amount)]), [
+      ["2026-12", "2026-11-30T13:00:00.000Z", 120.5],
+    ]);
+    const recoveries = await admin.professionalStatementEntry.findMany({
+      where: { tenant_id: tenantId, source_type: "fine", source_id: data.id, deleted_at: null },
+    });
+    assert.equal(recoveries.length, 1);
+    assert.equal(Number(recoveries[0]?.amount), 120.5);
+    assert.deepEqual((await admin.financialPeriodClose.findUniqueOrThrow({ where: { id: close.id } })).snapshot, snapshot);
+  });
+
   test("T-F5-MIGRACAO-db: prefixos revertem e a migração preserva manutenção antiga", async () => {
     const sql = await readFile(new URL("../prisma/migrations/20270110141610_fleet_maintenance_damage/migration.sql", import.meta.url), "utf8");
     const statements = sql.split(";").map((statement) => statement.trim()).filter(Boolean);

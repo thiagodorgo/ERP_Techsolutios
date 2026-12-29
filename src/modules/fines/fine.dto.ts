@@ -17,6 +17,7 @@ export function toFineDto(fine: Fine) {
     disposition: deriveDisposition(fine),
     numeroAuto: fine.numeroAuto,
     dataInfracao: fine.dataInfracao.toISOString(),
+    ...(fine.accountingPosting ? { accountingPosting: fine.accountingPosting } : {}),
     orgao: fine.orgao,
     descricao: fine.descricao ?? null,
     valor: fine.valor,

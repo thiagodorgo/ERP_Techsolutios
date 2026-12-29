@@ -139,6 +139,28 @@ test("T-F4-OFICINA — conclusão soma estoque no custo, lança só serviço e c
   assert.equal(manualTitle?.amount, 37.19);
 });
 
+test("T-F5-MULTA-TARDIA: a obrigação mantém prazo e competência aberta ao corrigir o valor", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-12-29T14:00:00Z") });
+  const { tenant, vehicle, profile, titles, periods, request } = await fixture(t);
+  periods.setPeriodStatus(tenant.id, "2026-11", "closed");
+  const created = await request("/fines", "POST", {
+    vehicle_id: vehicle.id, responsible_operator_profile_id: profile.id, numero_auto: "F5-TARDIA",
+    orgao: "Órgão de teste", data_infracao: "2026-11-09T13:00:00.000Z",
+    prazo_pagamento: "2026-11-30T13:00:00.000Z", valor: 120.50,
+  });
+  assert.equal(created.status, 201, JSON.stringify(created.body));
+  assert.equal(created.body.data.dataInfracao, "2026-11-09T13:00:00.000Z");
+  assert.deepEqual(created.body.data.accountingPosting, { incurredPeriod: "2026-11", postedPeriod: "2026-12" });
+  const id = created.body.data.id;
+  const title = () => titles.findActiveBySource(tenant.id, "fine", id, "payable");
+  const first = await title();
+  assert.equal(first?.dueDate.toISOString(), "2026-11-30T13:00:00.000Z");
+  const corrected = await request(`/fines/${id}`, "PATCH", { valor: 121.50 });
+  assert.equal(corrected.status, 200, JSON.stringify(corrected.body));
+  const current = await title();
+  assert.deepEqual([current?.id, current?.amount, current?.competencia], [first?.id, 121.50, "2026-12"]);
+});
+
 test("T-F4-MULTA — obrigação integral do órgão com e sem recuperação do condutor", async (t) => {
   const { tenant, vehicle, driver, profile, titles, statements, request } = await fixture(t);
   const input = {
