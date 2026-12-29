@@ -7,7 +7,6 @@ import { tenantContextMiddleware } from "../core-saas/middleware/tenant-context.
 import type { Permission } from "../core-saas/permissions/catalog.js";
 import { handleAsyncRoute } from "../core-saas/routes/http.js";
 import { buildNoticeEdictPdf, loadActorNoticeEdictPreview, parseNoticeEdictConferenceMark } from "../impound/impound.notification-edict.service.js";
-import { requireTenantContext } from "../core-saas/middleware/rbac.middleware.js";
 import { parseNotificationEdictMonth } from "../impound/impound.notification-edict.validators.js";
 import { NotificationEdictController, type NotificationEdictServiceResolver } from "./notification-edict.controller.js";
 import { ProcessReportController, type ProcessReportServiceResolver } from "./report.process.controller.js";
