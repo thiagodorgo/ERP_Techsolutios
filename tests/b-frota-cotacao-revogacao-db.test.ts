@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import type { AddressInfo } from "node:net";
+import { isDeepStrictEqual } from "node:util";
 import test from "node:test";
 import express from "express";
 
@@ -168,6 +169,23 @@ test("T-REVOGACAO-COTACAO-DB [CA-07] revogação persiste, impede consumo e deix
   assert.equal(blockedRead.consumed, false);
   assert.ok(blockedRead.opened_at.getTime() >= revokedAt);
   assert.ok(blockedRead.remote_hash, "a tentativa de abertura deve gravar a origem pseudonimizada");
+
+  await t.test("T-07-EMISSAO DB preserva os marcadores da cotação já anulada", async () => {
+    const quote = await createQuote("Cotação com link antes da anulação");
+    await service.share(actor, quote.id);
+    await service.update(actor, quote.id, { status: "void" });
+    const readShare = () => admin.purchaseQuote.findUniqueOrThrow({
+      where: { id: quote.id, ...scope },
+      select: {
+        status: true, share_token_hash: true, share_token_expires_at: true,
+        share_token_used_at: true, share_revoked_at: true, share_snapshot: true,
+      },
+    });
+    const before = await readShare();
+    assert.equal(before.status, "void");
+    await assert.rejects(() => reopenedService.share(actor, quote.id), { statusCode: 404 });
+    assert.ok(isDeepStrictEqual(await readShare(), before), "a tentativa não substitui o link ou o retrato");
+  });
 
   await t.test("T-07-ESTADO detalhe HTTP lê marcadores persistidos sem consumir ou auditar o link", async () => {
     const jwt = await signAccessToken({ user_id: user.id, tenant_id: tenant.id, email: user.email, roles: ["manager"] });

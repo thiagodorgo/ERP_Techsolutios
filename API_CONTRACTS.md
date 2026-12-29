@@ -3269,7 +3269,8 @@ confirmação da vistoria antiga, inclusive o retorno a um pátio anterior.
 
 ### Compartilhamento de cotação de compra
 
-- `POST /api/v1/purchase-quotes/:quoteId/share` exige `purchase_quotes:share` e alcance da cotação. Retorna 201 com `{data:{token,expiresAt}}`; o token é mostrado uma vez, expira em sete dias e uma nova emissão substitui a anterior. A resposta não deve ser armazenada em cache.
+- `GET /api/v1/purchase-quotes/:quoteId` exige `purchase_quotes:read` e alcance da cotação. Com `purchase_quotes:share`, o detalhe inclui `data.shareLink`: `null` quando nunca houve emissão, ou `{status,expiresAt}` com vencimento em ISO 8601. A precedência é `used`, `revoked` (inclui anulação), `expired` e `active`. A leitura do estado não consome o link nem recupera o token. A lista e o detalhe sem a chave de compartilhamento omitem o campo.
+- `POST /api/v1/purchase-quotes/:quoteId/share` exige `purchase_quotes:share` e alcance da cotação. Retorna 201 com `{data:{token,expiresAt}}`; o token é mostrado uma vez, expira em sete dias e uma nova emissão substitui a anterior. A resposta não deve ser armazenada em cache. Cotação anulada responde 404 também na reemissão e preserva os dados do link anterior.
 - `POST /api/v1/purchase-quotes/:quoteId/share/revoke` exige a mesma permissão e alcance; retorna `{data:{revoked:true}}`.
 - `GET /api/v1/purchase-quotes/shared/:token` é público, limitado por origem e não usa organização informada pelo cliente. A primeira leitura válida consome o link e retorna `{data:{supplier,title,total,items}}`, um retrato imutável da cotação. Link inexistente, vencido, usado, revogado ou de cotação anulada ou excluída recebe o mesmo 404. O estado da cotação é verificado na mesma transação que consome o link. Valores e quantidades são textos decimais. Nenhum identificador de organização ou pátio é exposto. Configure proxies e observabilidade para não registrar a URL desse endpoint; o servidor não a passa ao logger.
 

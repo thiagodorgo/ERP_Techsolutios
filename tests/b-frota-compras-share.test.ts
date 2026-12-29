@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import test from "node:test";
 import express from "express";
 import { buildMeteringTables } from "../scripts/build-metering-census.mjs";
@@ -98,6 +99,51 @@ test("T-SHARE-8 cotacao anulada devolve o mesmo 404 sem consumir o link", async 
     assert.deepEqual(await annulled.json(), await unknown.json());
     assert.equal(w.repository.shareAccess.some((event) => event.consumed), false);
   });
+});
+
+test("T-07-EMISSAO cotação anulada recusa tanto emitir quanto renovar o link", async () => {
+  const w = await world();
+  const neverShared = await w.repository.create({
+    tenantId: w.tenantId,
+    supplierId: w.quote.supplier_id,
+    supplierName: w.quote.supplier_name ?? "Fornecedor A",
+    yardId: w.yardId,
+    vehicleId: null,
+    title: "Cotação sem emissão",
+    notes: null,
+    requestedBy: w.userId,
+    items: [{ inventoryItemId: null, description: "Filtro", partNumber: null, quantity: "1.000", unitValue: "10.00" }],
+  });
+  await w.service.share(w.actor, w.quote.id);
+  for (const id of [w.quote.id, neverShared.id]) {
+    await w.service.update(w.actor, id, { status: "void" });
+  }
+
+  const shares = (w.repository as unknown as { shares: Map<string, unknown> }).shares;
+  const previous = structuredClone(shares.get(w.quote.id));
+  const app = express();
+  app.use(attachAuthenticatedActor());
+  app.use("/api/v1", createPurchaseQuoteRouter({
+    resolveService: async () => w.service,
+    resolveAuthorization: async () => ({ source: "persistent_rbac", roles: ["manager"], permissions: ["purchase_quotes:share"] }),
+  }));
+  const jwt = await signAccessToken({ user_id: w.userId, tenant_id: w.tenantId, email: "sintetico@example.invalid", roles: ["manager"] });
+  await serve(app, async (base) => {
+    const issue = (id: string) => fetch(base + "/api/v1/purchase-quotes/" + id + "/share", {
+      method: "POST",
+      headers: { authorization: "Bearer " + jwt },
+    });
+    const missing = await issue(randomUUID());
+    assert.equal(missing.status, 404);
+    const missingBody = await missing.json();
+    for (const id of [w.quote.id, neverShared.id]) {
+      const response = await issue(id);
+      assert.equal(response.status, 404);
+      assert.deepEqual(await response.json(), missingBody);
+    }
+  });
+  assert.ok(isDeepStrictEqual(shares.get(w.quote.id), previous), "a recusa preserva o retrato e os marcadores anteriores");
+  assert.equal(shares.has(neverShared.id), false);
 });
 
 test("T-SHARE-7 custo oculto recusa emissão HTTP sem gravar chave", async () => {

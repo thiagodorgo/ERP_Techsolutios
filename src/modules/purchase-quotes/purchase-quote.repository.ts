@@ -107,7 +107,7 @@ export class InMemoryPurchaseQuoteRepository implements PurchaseQuoteRepository,
 
   async createShare(tenantId: string, id: string, yardId: string | null, hash: string, expiresAt: Date): Promise<boolean> {
     const quote = this.quotes.get(id);
-    if (!quote || quote.tenant_id !== tenantId || quote.yard_id !== yardId) return false;
+    if (!quote || quote.tenant_id !== tenantId || quote.yard_id !== yardId || quote.status === "void") return false;
     this.shares.set(id, { tenantId, quoteId: id, hash, expiresAt, usedAt: null, revokedAt: null, snapshot: makeShareSnapshot(quote) });
     return true;
   }
