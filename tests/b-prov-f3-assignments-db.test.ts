@@ -122,11 +122,11 @@ test("F3 atribuições HTTP em banco migrado sem seed", { timeout: 600_000 }, as
         is_default: id === productionId, created_by: oid, activated_by: oid, activated_at: new Date(),
       })) });
     });
-    const sessionFor = async (user_id: string) => {
+    const sessionFor = async (user_id: string, role: "tenant_admin" | "auditor" | "operator") => {
       const session = await withTenantRls(db, tenant_id, tx => tx.authSession.create({ data: {
         tenant_id, user_id, refresh_token_hash: randomUUID(), expires_at: new Date(Date.now() + 600_000),
       } }));
-      return signAccessToken({ tenant_id, user_id, email: user_id + "@example.invalid", session_id: session.id, roles: [] });
+      return signAccessToken({ tenant_id, user_id, email: user_id + "@example.invalid", session_id: session.id, roles: [role] });
     };
     const snapshot = () => withTenantRls(db, tenant_id, async tx => ({
       rows: await tx.yardProviderAssignment.findMany({ where: { tenant_id }, orderBy: { id: "asc" } }),
@@ -137,7 +137,7 @@ test("F3 atribuições HTTP em banco migrado sem seed", { timeout: 600_000 }, as
     } }));
     return {
       yardIds, sandboxId, replacementId, productionId, insertProductionAssignment, snapshot,
-      admin: await sessionFor(oid), auditor: await sessionFor(auditor), delegate: await sessionFor(operator),
+      admin: await sessionFor(oid, "tenant_admin"), auditor: await sessionFor(auditor, "auditor"), delegate: await sessionFor(operator, "operator"),
     };
   }
 

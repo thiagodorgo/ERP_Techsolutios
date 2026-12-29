@@ -94,7 +94,9 @@ export const YARD_AREAS: readonly YardArea[] = [
     "GET /payouts/yards/:yardId/rules/history",
   ]),
   // B-LEG-M05-10 (F1): lista, somas e detalhe recortam os pátios da pessoa no banco.
-  ...area({ area: "repasses-da-organizacao", class: "SEPARA", owner: null, reach: ["payouts:read"],
+  ...area({ area: "repasses-da-organizacao", class: "SEPARA", owner: null,
+    reach: ["payouts:read", "screen:finance.payouts"],
+    reachAlternatives: [["payouts:read", "screen:finance.payouts"]],
     evidence: "tests/b-leg-m05-10-payout-ledger-db.test.ts" }, [
     "GET /payouts",
     "GET /payouts/summary",

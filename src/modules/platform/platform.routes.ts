@@ -38,7 +38,7 @@ import {
   parseUpdateTenantStatusDto,
 } from "./platform-tenants.validator.js";
 
-import { normalizeRole } from "../core-saas/permissions/catalog.js";
+import { isPlatformAdminRole } from "../core-saas/permissions/catalog.js";
 import { env } from "../../config/env.js";
 import { PayoutError } from "../payouts/payout.types.js";
 import { createPlatformPayoutSharePrismaRepository } from "./platform-payout-share-prisma.repository.js";
@@ -83,7 +83,7 @@ export function createDefaultPlatformPayoutShareStore(): Promise<PlatformPayoutS
 
 const SHARE_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-// EF2-02 portão 2 (plano:471, D13/EM4/Q15-A): "platform_admin como único gestor" da fatia.
+// EF2-02 portão 2 (plano:471, D13/EM4/Q15-A): platform_admin como único gestor da fatia.
 // Middleware simples SEM a propriedade `platformPermission` de propósito — o censo plat-perm (R1)
 // exige exatamente UM portão por rota. super_admin (ou qualquer outro papel) → 403
 // platform_admin_required; sem ator → platform_actor_required (fail-closed).
@@ -95,7 +95,7 @@ function requirePlatformAdminOnly(request: Request, response: Response, next: Ne
     });
     return;
   }
-  if (!actor.roles.map(normalizeRole).includes("platform_admin")) {
+  if (!actor.roles.some(isPlatformAdminRole)) {
     response.status(403).json({
       error: { code: "FORBIDDEN", reason: "platform_admin_required", message: "Only platform_admin manages the commercial slice." },
     });

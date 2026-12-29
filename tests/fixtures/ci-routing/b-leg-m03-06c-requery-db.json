@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-leg-m03-06c-requery-db.test.ts",
+  "destination": "postgres",
+  "reason": "B-LEG-M03-06c: confere reconsulta, baixa e retenção no PostgreSQL."
+}

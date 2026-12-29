@@ -751,6 +751,10 @@ export function isPlatformRole(role: string): role is PlatformRole {
   return platformRoleSet.has(normalizeRole(role));
 }
 
+export function isPlatformAdminRole(role: string): boolean {
+  return normalizeRole(role) === "platform_admin";
+}
+
 export function isTenantAssignableRole(role: string): role is TenantAssignableRole {
   return tenantAssignableRoleSet.has(normalizeRole(role));
 }
