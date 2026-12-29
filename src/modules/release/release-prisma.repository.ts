@@ -6,7 +6,7 @@ import { moneyToCents } from "../charging/charge.validators.js";
 import { closeDailiesInReleaseTransaction, reconcileRemovalToExitInReleaseTransaction } from "../charging/charge.accrual.service.js";
 import { createLockedChargeReader } from "../charging/charge-locked-reader.js";
 import { evaluateYardExitProof, proofInputFromRunDetails } from "../checklists/yard-exit-proof.js";
-import { yardExitReleaseError } from "./release-document-requirements.js";
+import { yardExitReleaseError } from "./yard-exit-release-error.js";
 import { assertPhysicalExitAllowedTx, hasActiveRenajudTx } from "../impound/impound-renajud.js";
 import { PrismaImpoundRepository } from "../impound/impound-prisma.repository.js";
 import { YardTransferReader } from "../impound/impound-yard-transfer.js";
