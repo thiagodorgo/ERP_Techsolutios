@@ -25,6 +25,7 @@ function checklist(batchId: string, cutoverReceiptSha256 = DIGEST): LegacyCloseo
     approvedHead: "b".repeat(40),
     cutoverReceiptSha256,
     openedAt: "2027-01-05T00:00:00.000Z",
+    approvedBusinessDaysUtc: ["2027-01-06", "2027-01-07", "2027-01-08", "2027-01-09", "2027-01-12"],
     businessDayReceipts: ["2027-01-06", "2027-01-07", "2027-01-08", "2027-01-09", "2027-01-12"].map((businessDayUtc) => ({
       approvedHead: "b".repeat(40), cutoverReceiptSha256,
       businessDayUtc, domains: { ...domain },

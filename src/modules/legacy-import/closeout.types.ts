@@ -63,6 +63,8 @@ export type LegacyCloseoutChecklistInput = {
   readonly approvedHead: string;
   readonly cutoverReceiptSha256: string;
   readonly openedAt: string;
+  /** Sequência já classificada pelo contrato do corte aprovado. */
+  readonly approvedBusinessDaysUtc: readonly string[];
   readonly businessDayReceipts: readonly CloseoutDailyReceipt[];
   readonly finalConfirmations: readonly CloseoutFinalConfirmation[];
   readonly proofs: readonly CloseoutProof[];

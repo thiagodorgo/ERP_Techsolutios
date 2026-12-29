@@ -27,6 +27,7 @@ function validInput(overrides: Partial<LegacyCloseoutChecklistInput> = {}): Lega
     approvedHead: "b".repeat(40),
     cutoverReceiptSha256: digest,
     openedAt: "2027-01-05T00:00:00.000Z",
+    approvedBusinessDaysUtc: ["2027-01-06", "2027-01-07", "2027-01-08", "2027-01-09", "2027-01-12"],
     businessDayReceipts: ["2027-01-06", "2027-01-07", "2027-01-08", "2027-01-09", "2027-01-12"].map((businessDayUtc) => ({
       approvedHead: "b".repeat(40), cutoverReceiptSha256: digest,
       businessDayUtc, domains: { ...domain },
@@ -57,6 +58,13 @@ function blocked(input: LegacyCloseoutChecklistInput, expected: string) {
   assert.equal(evaluation.closed, false, `esperava bloqueio, recebeu closed=true`);
   assert.ok(evaluation.blockedBy.includes(expected as never), `esperava ${expected} em [${evaluation.blockedBy.join(",")}]`);
 }
+
+test("closeout rejects a gap in classified days", () => {
+  const input = validInput();
+  const businessDayReceipts = input.businessDayReceipts.map((receipt, i) =>
+    i === 3 ? { ...receipt, businessDayUtc: "2027-01-11" } : receipt);
+  blocked({ ...input, businessDayReceipts }, "followup_days");
+});
 
 test("closeout rejects receipts from another head", () => {
   blocked(validInput({ approvedHead: "c".repeat(40) }), "followup_days");

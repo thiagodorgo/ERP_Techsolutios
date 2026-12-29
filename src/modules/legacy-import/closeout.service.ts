@@ -69,13 +69,16 @@ export class CloseoutValidationError extends Error {
 
 function verifyDailyReceipts(input: LegacyCloseoutChecklistInput, openedAtMs: number, blockers: CloseoutBlockCode[]) {
   const receipts = input.businessDayReceipts;
-  if (receipts.length !== FOLLOWUP_REQUIRED_DAYS) {
+  if (receipts.length !== FOLLOWUP_REQUIRED_DAYS
+    || !Array.isArray(input.approvedBusinessDaysUtc)
+    || input.approvedBusinessDaysUtc.length !== FOLLOWUP_REQUIRED_DAYS) {
     blockers.push("followup_days");
     return;
   }
   let previous = -Infinity;
-  for (const receipt of receipts) {
-    if (receipt.approvedHead !== input.approvedHead
+  for (const [index, receipt] of receipts.entries()) {
+    if (receipt.businessDayUtc !== input.approvedBusinessDaysUtc[index]
+      || receipt.approvedHead !== input.approvedHead
       || receipt.cutoverReceiptSha256 !== input.cutoverReceiptSha256) {
       blockers.push("followup_days");
       return;
