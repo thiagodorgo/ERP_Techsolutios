@@ -298,8 +298,12 @@ function guardReception(process: ImpoundProcess, input: TransitionInputs): void 
   assertDistinctReceptionActor(input.receptionDeliveredBy, input.receptionActorId);
 }
 
+export function isDistinctReceptionActor(deliveredBy: string | undefined, actorId: string | undefined): boolean {
+  return deliveredBy === undefined || deliveredBy !== actorId;
+}
+
 export function assertDistinctReceptionActor(deliveredBy: string | undefined, actorId: string | undefined): void {
-  if (deliveredBy !== undefined && deliveredBy === actorId) {
+  if (!isDistinctReceptionActor(deliveredBy, actorId)) {
     throw new ImpoundError(
       409,
       "IMPOUND_GUARD_FAILED",

@@ -102,7 +102,7 @@ import {
   parseLegalRestrictionUpdate,
 } from "./impound.legal-restrictions.validators.js";
 import { parseOperationalProfileBody } from "./impound.operational-profile.validators.js";
-import { duplicateNotSameFactError, InMemoryImpoundRepository, type ImpoundRepository } from "./impound.repository.js";
+import { duplicateNotSameFactError, InMemoryImpoundRepository, receptionPendingContext, type ImpoundRepository } from "./impound.repository.js";
 import type { ImpoundExitService } from "./impound.exit.service.js";
 import { CLOSED_DESTINATIONS, exitAuthorizationRequired, exitNotFound, isExitDebtChanged,
   isExitDebtsUnsettled, parseExitAuthorization } from "./impound-exit-authorization.js";
@@ -122,7 +122,7 @@ import {
   type YardTransferStarted,
   type YardTransferView,
 } from "./impound-yard-transfer.js";
-import { assertHoldableOrigin, resolveTransition } from "./impound.transitions.js";
+import { assertHoldableOrigin, isDistinctReceptionActor, resolveTransition } from "./impound.transitions.js";
 import type {
   RefusedExitDebtInput,
   CustodyEvent,
@@ -2314,7 +2314,7 @@ export class ImpoundService {
   // A5 — dossiê: processo + restrições + perfil operacional. caseNumber só aparece nesta superfície (A9/E6).
   async getDetail(actor: ImpoundActorContext, processId: string): Promise<ImpoundProcessDetail> {
     this.assertPermission(actor, "impound:read", "legal_read_forbidden", "A leitura do dossiê exige permissão.");
-    const { process } = await this.getWithScope(actor, processId);
+    const { process, scope } = await this.getWithScope(actor, processId);
     const [named, legalRestrictions, operationalProfile, [yardTransfer], activeAuctionEvent] = await Promise.all([
       this.withEntryBranchNames(actor.tenantId, process),
       this.repository.listLegalRestrictions(actor.tenantId, process.id),
@@ -2322,14 +2322,19 @@ export class ImpoundService {
       this.repository.listYardTransfersInTransit({ tenantId: actor.tenantId, processId: process.id }),
       this.repository.findActiveAuctionLot(actor.tenantId, process.id),
     ]);
-    return { process: named, legalRestrictions, operationalProfile, activeAuctionEvent, ...(yardTransfer ? { yardTransfer } : {}), ...(await this.exitView(actor, process)), ...(await this.receptionPendingView(actor, process)) };
+    return { process: named, legalRestrictions, operationalProfile, activeAuctionEvent, ...(yardTransfer ? { yardTransfer } : {}), ...(await this.exitView(actor, process)), ...(await this.receptionPendingView(actor, process, scope)) };
   }
 
   // O mesmo recorte do ato de registrar a pendência; a tela só esconde o botão, quem decide é o ato.
-  private async receptionPendingView(actor: ImpoundActorContext, process: ImpoundProcess): Promise<Pick<ImpoundProcessDetail, "canRegisterReceptionPending">> {
+  private async receptionPendingView(
+    actor: ImpoundActorContext,
+    process: ImpoundProcess,
+    scope: EffectiveUserAccessScope,
+  ): Promise<Pick<ImpoundProcessDetail, "canRegisterReceptionPending">> {
     if (process.status !== "RECEPTION") return {};
-    const allowed = (actor.permissions as readonly string[]).includes("impound:transition")
-      && (await this.resolveReceptionDeliveredBy(process)) !== actor.userId;
+    const allowed = actor.permissions.includes("impound:transition")
+      && receptionPendingContext(process, scope) === "eligible"
+      && isDistinctReceptionActor(await this.resolveReceptionDeliveredBy(process), actor.userId);
     return { canRegisterReceptionPending: allowed };
   }
 
