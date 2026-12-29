@@ -423,7 +423,8 @@ export class MaintenanceOrderService {
         await reconcileFleetCostInUnit(finance, actor, {
           sourceType: "maintenance_order", sourceId: saved.id,
           active: saved.isActive, eligible: saved.status === "concluida" && saved.completedAt !== undefined,
-          legacy: locked.status === "concluida" && locked.isActive,
+          legacy: locked.status === "concluida",
+          recreateAfterReactivation: !locked.isActive && saved.isActive,
           amount, partyId: saved.supplierId, partyName: saved.supplier ?? "Oficina não informada",
           incurredAt, dueDate: incurredAt,
           description: "Manutenção da frota",

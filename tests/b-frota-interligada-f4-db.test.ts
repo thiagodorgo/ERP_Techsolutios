@@ -173,6 +173,32 @@ if (!databaseUrl) {
     assert.equal(await admin.financialTitleChange.count({ where: { tenant_id: tenantId, title_id: title.id } }), 1);
   });
 
+  test("J1-LEGADO-db — edição de multa e reativação de manutenção continuam sem obrigação", async () => {
+    const { tenantId, vehicle, author, driver } = await seedTenant();
+    const fine = await admin.fine.create({
+      data: {
+        tenant_id: tenantId, vehicle_id: vehicle.id, driver_id: driver.id, numero_auto: "J1-LEGADO",
+        data_infracao: new Date("2026-11-08T13:00:00Z"), prazo_pagamento: new Date("2026-12-08T13:00:00Z"),
+        orgao: "Órgão de teste", valor: 100, status: "recebida", created_by: author.userId,
+      },
+    });
+    const maintenance = await admin.maintenanceOrder.create({
+      data: {
+        tenant_id: tenantId, vehicle_id: vehicle.id, type: "corretiva", status: "concluida",
+        completed_at: new Date("2026-11-08T13:00:00Z"), cost: 95, description: "Revisão antiga",
+        is_active: false, created_by: author.userId,
+      },
+    });
+
+    assert.equal(await admin.financialTitle.count({ where: { tenant_id: tenantId } }), 0);
+    const { data: edited } = await json(200, call(author, `/fines/${fine.id}`, "PATCH", { valor: 110 }));
+    assert.equal(edited.valor, 110);
+    await json(200, call(author, `/maintenance-orders/${maintenance.id}`, "PATCH", { is_active: true }));
+    assert.equal((await admin.maintenanceOrder.findUniqueOrThrow({ where: { id: maintenance.id } })).is_active, true);
+    assert.equal(await admin.financialTitle.count({ where: { tenant_id: tenantId } }), 0);
+    assert.equal(await admin.financialTitleChange.count({ where: { tenant_id: tenantId } }), 0);
+  });
+
   test("T-F4-MULTA-db — conta do órgão e recuperação separada, com rollback após tentativa de lançar a conta", async () => {
     const { tenantId, vehicle, author, driver, profile, seedActor } = await seedTenant();
     const statementRead = ["professional_statements:read", "screen:fleet.statement", "screen:fleet.statementDetail"] as const;

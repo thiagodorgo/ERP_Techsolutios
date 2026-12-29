@@ -194,7 +194,7 @@ export class FineService {
 
     return this.runCostUnit(actor, id, async (unit) => {
       const created = await unit.fines.create(input);
-      if (unit.finance && created.prazoPagamento) await reconcileFineCost(unit.finance, actor, created);
+      if (unit.finance && created.prazoPagamento) await reconcileFineCost(unit.finance, actor, created, "create");
       await this.applyResponsibleStatementEffect(actor, created, responsibleInstallmentTotal, unit.statementEffects);
       return created;
     });
@@ -311,7 +311,7 @@ export class FineService {
         (input.valor !== undefined || input.orgao !== undefined || input.dataInfracao !== undefined ||
          input.prazoPagamento !== undefined || input.status === "cancelada" || input.status === "deferida" ||
          input.isActive !== undefined)) {
-      await reconcileFineCost(unit.finance, actor, updated, unit.scope);
+      await reconcileFineCost(unit.finance, actor, updated, "update", unit.scope);
     }
     if (isSetOrChange) {
       await this.applyResponsibleStatementEffect(actor, updated, responsibleInstallmentTotal, unit.statementEffects);
@@ -447,13 +447,14 @@ async function reconcileFineCost(
   finance: FinancialUowContext,
   actor: FineActorContext,
   fine: Fine,
+  operation: "create" | "update",
   scope?: EffectiveUserAccessScope,
 ): Promise<void> {
   if (!fine.prazoPagamento) return;
   await reconcileFleetCostInUnit(finance, actor, {
     sourceType: "fine", sourceId: fine.id, amount: fine.valor,
     active: fine.isActive, eligible: fine.status !== "cancelada" && fine.status !== "deferida",
-    legacy: false, partyName: fine.orgao,
+    legacy: operation === "update", partyName: fine.orgao,
     incurredAt: fine.dataInfracao, dueDate: fine.prazoPagamento,
     description: `Multa ${fine.numeroAuto}`,
   }, (title) => assertFleetSourceTitleAccess(title, scope, actor.userId, fine.createdBy));

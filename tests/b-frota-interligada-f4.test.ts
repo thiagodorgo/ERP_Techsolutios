@@ -291,3 +291,48 @@ test("T-F4-OFICINA-G2-CONCORRENTE — inclusão em curso vê a conclusão commit
   await result;
   assert.deepEqual(await items.listByOrder(tenantId, order.id), []);
 });
+
+test("J1-LEGADO multa antiga corrigida continua sem conta ate escolha expressa", async (t) => {
+  const { tenant, vehicle, driver, titles, request } = await fixture(t);
+  const { getMemoryFineRepositoryForTests } = await import("../src/modules/fines/fine.service.js");
+  const old = await getMemoryFineRepositoryForTests().create({
+    tenantId: tenant.id, vehicleId: vehicle.id, driverId: driver.id,
+    numeroAuto: "J1-LEGADO", orgao: "Orgao de teste", valor: 100, pontos: 0, status: "recebida",
+    dataInfracao: new Date("2026-11-08T13:00:00Z"), prazoPagamento: new Date("2026-12-08T13:00:00Z"),
+  });
+  assert.equal(await titles.findActiveBySource(tenant.id, "fine", old.id, "payable"), undefined);
+  const response = await request("/fines/" + old.id, "PATCH", { valor: 110 });
+  assert.equal(response.status, 200, JSON.stringify(response.body));
+  assert.equal(response.body.data.valor, 110);
+  const payable = await titles.findActiveBySource(tenant.id, "fine", old.id, "payable");
+  assert.equal(payable?.amount, undefined, "PATCH ordinario gerou conta a pagar de " + payable?.amount);
+});
+
+test("J1-LEGADO — reativar manutenção concluída não lança uma obrigação", async (t) => {
+  const { tenant, vehicle, titles, request } = await fixture(t);
+  const { getMemoryMaintenanceOrderRepositoryForTests } = await import("../src/modules/maintenance-orders/maintenance-order.service.js");
+  const order = await getMemoryMaintenanceOrderRepositoryForTests().create({
+    tenantId: tenant.id, vehicleId: vehicle.id, type: "corretiva", status: "concluida", isActive: false,
+    completedAt: new Date("2026-11-08T13:00:00Z"), cost: 95, description: "Manutenção histórica",
+  });
+  const response = await request(`/maintenance-orders/${order.id}`, "PATCH", { is_active: true });
+  assert.equal(response.status, 200, JSON.stringify(response.body));
+  assert.equal((await getMemoryMaintenanceOrderRepositoryForTests().findById(tenant.id, order.id))?.isActive, true);
+  const title = await titles.findActiveBySource(tenant.id, "maintenance_order", order.id, "payable");
+  assert.equal(title?.amount, undefined);
+});
+
+test("J1-LEGADO — mudar forma de pagamento do abastecimento não lança uma obrigação", async (t) => {
+  const { tenant, vehicle, driver, titles, request } = await fixture(t);
+  const { getMemoryFuelLogRepositoryForTests } = await import("../src/modules/fuel-logs/fuel-log.service.js");
+  const log = await getMemoryFuelLogRepositoryForTests().create({
+    tenantId: tenant.id, vehicleId: vehicle.id, operatorId: driver.id, fuelType: "diesel",
+    stationType: "external", paymentMode: "not_informed", liters: 20, totalValue: 100, odometer: 1000,
+    fueledAt: new Date("2026-11-08T13:00:00Z"),
+  });
+  const response = await request(`/fuel-logs/${log.id}`, "PATCH", { payment_mode: "on_account" });
+  assert.equal(response.status, 200, JSON.stringify(response.body));
+  assert.equal((await getMemoryFuelLogRepositoryForTests().findById(tenant.id, log.id))?.paymentMode, "on_account");
+  const title = await titles.findActiveBySource(tenant.id, "fuel_log", log.id, "payable");
+  assert.equal(title?.amount, undefined);
+});

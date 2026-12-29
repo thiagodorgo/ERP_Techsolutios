@@ -255,6 +255,7 @@ export type ListFinancialTitleInput = {
   // nos itens E no total. Ausente = os dois lados (quem tem a chave geral).
   readonly directions?: readonly string[];
   readonly sourceTypes?: readonly string[];
+  readonly sourceId?: string;
   readonly status?: string;
   readonly partyType?: string;
   readonly costCenterId?: string;

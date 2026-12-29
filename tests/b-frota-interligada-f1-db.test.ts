@@ -260,6 +260,10 @@ if (!databaseUrl) {
     const changed = await admin.fuelLog.findUniqueOrThrow({ where: { id: legacy.id } });
     assert.equal(changed.payment_mode, "not_informed");
     assert.equal(changed.total_value.toString(), "95");
+
+    await json(200, call(author, `/fuel-logs/${legacy.id}`, "PATCH", { payment_mode: "on_account" }));
+    const reviewed = await admin.fuelLog.findUniqueOrThrow({ where: { id: legacy.id } });
+    assert.equal(reviewed.payment_mode, "on_account");
     assert.equal(await admin.fuelLog.count({ where: { tenant_id: tenantId } }), 3);
     assert.equal(await admin.financialTitle.count({ where: fuelTitles(tenantId) }), 0, "correção do legado");
   });

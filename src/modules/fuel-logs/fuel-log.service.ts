@@ -599,13 +599,16 @@ export class FuelLogService {
         const cost = toFuelCost(saved, supplier?.name);
         // Uma conta antiga pode ter condições financeiras definidas antes da integração.
         // Campos reapresentados com o mesmo valor no abastecimento não mudam essas condições.
-        const preserveExisting = cost.legacy ? {
+        const preserveExisting = (cost.legacy || locked.paymentMode === undefined || locked.paymentMode === "not_informed") ? {
           amount: saved.totalValue === locked.totalValue,
           dueDate: saved.paymentDueDate === locked.paymentDueDate,
           issueDate: saved.fueledAt.getTime() === locked.fueledAt.getTime(),
           party: saved.supplierId === locked.supplierId,
         } : undefined;
-        await reconcileFleetCostInUnit(unit.finance, actor, { ...cost, preserveExisting }, (title) => assertTitleAccess(title, locked));
+        await reconcileFleetCostInUnit(unit.finance, actor, {
+          ...cost, legacy: true, preserveExisting,
+          recreateAfterReactivation: !locked.isActive && saved.isActive && !cost.legacy,
+        }, (title) => assertTitleAccess(title, locked));
       }
       return saved;
     });

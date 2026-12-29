@@ -31,7 +31,15 @@ export async function reconcileFleetCostInUnit(
 ): Promise<FleetCostOutcome> {
   const current = await ctx.titles.findActiveBySource(actor.tenantId, cost.sourceType, cost.sourceId, "payable");
   const amount = roundMoney(cost.amount);
-  const wanted = cost.active && cost.eligible && amount > 0 && (!cost.legacy || current !== undefined || !!cost.launchLegacy);
+  const payable = cost.active && cost.eligible && amount > 0;
+  // Reativação repõe uma obrigação já conhecida. Sem histórico, só um lançamento explícito pode adotá-la.
+  const previous = !current && payable && cost.legacy && cost.recreateAfterReactivation
+    ? (await ctx.titles.list({
+        tenantId: actor.tenantId, sourceTypes: [cost.sourceType], sourceId: cost.sourceId,
+        direction: "payable", includeDeleted: true, limit: 1, offset: 0,
+      })).items[0]
+    : undefined;
+  const wanted = payable && (!cost.legacy || current !== undefined || !!cost.launchLegacy || previous?.deletedAt !== undefined);
   const competencia = deriveCompetencia(cost.incurredAt);
   if (!current && !wanted) return { kind: "not_required" };
 
@@ -79,10 +87,11 @@ export async function reconcileFleetCostInUnit(
     if (Object.keys(changes).length) await ctx.titleChanges.record({ tenantId: actor.tenantId, titleId: locked.id, kind: "updated", changes, actorUserId: actor.userId });
     return { kind: "updated", title: result.title };
   }
+  if (previous) assertCurrentTitleAccess?.(previous);
   const title = await ctx.titles.create({
     tenantId: actor.tenantId, direction: "payable", partyType: cost.partyId ? "supplier" : "other", partyId: cost.partyId,
     partyName: cost.partyName, description: cost.description, amount, currency: "BRL",
-    issueDate: cost.incurredAt, dueDate: cost.dueDate, status: "open", competencia, sourceType: cost.sourceType, sourceId: cost.sourceId, yardId: cost.yardId,
+    issueDate: cost.incurredAt, dueDate: cost.dueDate, status: "open", competencia, sourceType: cost.sourceType, sourceId: cost.sourceId, yardId: previous?.yardId ?? cost.yardId,
     createdBy: actor.userId, updatedBy: actor.userId,
   });
   await ctx.titleChanges.record({ tenantId: actor.tenantId, titleId: title.id, kind: "launched",

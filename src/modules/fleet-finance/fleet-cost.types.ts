@@ -14,6 +14,7 @@ export type FleetCost = {
   readonly dueDate: Date;
   readonly description: string;
   readonly launchLegacy?: boolean;
+  readonly recreateAfterReactivation?: boolean;
   readonly yardId?: string;
   readonly preserveExisting?: {
     readonly amount: boolean;
