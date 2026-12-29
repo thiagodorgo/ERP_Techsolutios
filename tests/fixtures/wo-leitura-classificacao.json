@@ -490,7 +490,7 @@
     "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/impound-processes/:processId/external-vehicle-lookups": {
-    "classe": "NAO-ALCANCADA"
+    "classe": "SEM-DADO-DE-OS"
   },
   "GET /api/v1/impound-processes/:processId/fiscal-documents": {
     "classe": "NAO-ALCANCADA"
