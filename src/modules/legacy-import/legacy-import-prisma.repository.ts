@@ -77,7 +77,7 @@ import { planLegacyBranches, type LegacySectorRow, type LegacyUopRow } from "./i
 import { LEGACY_PRF_TERM_TEMPLATE, planLegacyTermTemplates } from "./importers/term-template.js";
 import { persistLegacyGeographicProjection } from "./importers/geographic.import.js";
 import type { LegacyGeographyCounters } from "./importers/geographic.js";
-import { AUTHORIZATION_GRANT_MODEL_PREFIX, applyLegacyM09Foundation, type M09ProjectionTarget } from "./importers/m09.import.js";
+import { AUTHORIZATION_GRANT_MODEL_PREFIX, M09_CALL_WITHOUT_YARD_REASON, applyLegacyM09Foundation, type M09ProjectionTarget } from "./importers/m09.import.js";
 import { applyLegacyM02Inspections } from "./importers/m02.import.js";
 import { applyLegacyM01Projection, type LegacySaleWriter } from "./importers/m01-projection.import.js";
 import { applyLegacySaleTx } from "./importers/m06-legacy-sale.js";
@@ -2883,6 +2883,29 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
             },
             update: {},
           });
+        },
+        resolveCallYardHold: async (sourceKeyRef) => {
+          if (!actor) return;
+          const resolved = await tx.legacyImportIssue.updateManyAndReturn({
+            where: {
+              tenant_id: tenantId,
+              import_batch_id: input.importBatchId,
+              source_table: "atendimento",
+              source_key_ref: sourceKeyRef,
+              issue_code: "ORPHAN_PARENT",
+              reason: M09_CALL_WITHOUT_YARD_REASON,
+              state: "open",
+            },
+            data: { state: "resolved", resolution_note: "Ordem de serviço vinculada após a resolução do pátio.", resolved_at: new Date(), resolved_by: actor, updated_by: actor },
+            select: { id: true },
+          });
+          for (const { id } of resolved) {
+            await tx.auditLog.create({ data: {
+              tenant_id: tenantId, actor_user_id: actor, action: "legacy_import.issue.decided",
+              entity: "legacy_import_issue", entity_id: id,
+              metadata: { issue_code: "ORPHAN_PARENT", previous_state: "open", next_state: "resolved" },
+            } });
+          }
         },
         resolveSupplierId: (sourceKey) => resolveMap("auto_socorro", sourceKey, "Supplier"),
         resolveYardId: (sourceKey) => resolveMap("patios", sourceKey, "Yard"),

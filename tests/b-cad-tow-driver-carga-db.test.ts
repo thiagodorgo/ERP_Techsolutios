@@ -48,6 +48,9 @@ class MemoryTarget implements M09ProjectionTarget {
     this.issues.set(`${issue.sourceTable}|${issue.sourceKeyRef}|${issue.issueCode}`, issue);
     return Promise.resolve();
   }
+  resolveCallYardHold(): Promise<void> {
+    return Promise.resolve();
+  }
   resolveSupplierId(sourceKey: string): Promise<string | null> {
     return this.resolveMap("auto_socorro", sourceKey, "Supplier");
   }

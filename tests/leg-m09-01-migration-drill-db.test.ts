@@ -12,6 +12,7 @@ import { fileURLToPath } from "node:url";
 import type { PrismaClient } from "@prisma/client";
 import { createPrismaClient } from "../src/database/pg-connection.js";
 import { withTenantRls } from "../src/database/rls.js";
+import { legacyIssueKeyRef } from "../src/modules/legacy-import/legacy-import-issues.service.js";
 import { PrismaLegacyImportRepository } from "../src/modules/legacy-import/legacy-import-prisma.repository.js";
 import { createEphemeralRole } from "./helpers/auth-identity-fixture.js";
 import { grantStatements } from "./helpers/migration-grant-statements.js";
@@ -307,6 +308,26 @@ if (!connectionString) {
     assert.equal(call.occurrence_type, "Acidente");
     assert.equal(call.removal_requested_at?.toISOString(), "2026-01-15T13:30:00.000Z");
     assert.equal(await db.fieldDispatchEvent.count({ where: { tenant_id: t, event_type: "field_dispatch_created" } }), 1);
+
+    // Repara uma pendência aberta por versões que criavam a OS sem baixar a espera.
+    const hold = await db.legacyImportIssue.create({ data: {
+      tenant_id: t,
+      import_batch_id: batch.id,
+      source_table: "atendimento",
+      source_key_ref: legacyIssueKeyRef(input.sourceSystem, "atendimento", "1"),
+      issue_code: "ORPHAN_PARENT",
+      severity: "blocking",
+      reason: "Chamado sem pátio resolvido.",
+    } });
+    for (let replay = 0; replay < 2; replay++) {
+      await repository.projectM09Foundation!(t, { ...input, actorUserId: user.id });
+    }
+    const resolved = await db.legacyImportIssue.findUniqueOrThrow({ where: { id: hold.id } });
+    assert.equal(resolved.state, "resolved");
+    assert.equal(resolved.resolved_by, user.id);
+    assert.ok(resolved.resolved_at);
+    assert.equal(await db.auditLog.count({ where: { tenant_id: t, action: "legacy_import.issue.decided", entity_id: hold.id } }), 1);
+    assert.equal((await db.workOrder.findFirstOrThrow({ where: { tenant_id: t, code: "LEG-CHM-1" } })).id, call.id);
   });
 
   test("B-LEG-M09-01 D6: projeção persiste e repara a filial de reboque e motorista sem cruzar organização", async () => {

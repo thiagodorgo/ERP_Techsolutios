@@ -59,6 +59,8 @@ function wasAuthorizedByRow(vehicle: LegacyAuthorizedProviderVehicle): boolean {
   return vehicle.authorizedUntil.getTime() % 86_400_000 === 0 && grants.includes(authorizationGrantModel(vehicle.authorizedUntil));
 }
 
+export const M09_CALL_WITHOUT_YARD_REASON = "Chamado sem pátio resolvido.";
+
 export type M09ProjectionTarget = {
   /** Mapa origem+id → destino (idempotência). */
   resolveMap(sourceTable: string, sourceKey: string, targetModel: string): Promise<string | null>;
@@ -72,6 +74,7 @@ export type M09ProjectionTarget = {
   /** Acervo: grava o original íntegro + mapas de correspondência (idempotente por origem). */
   archive(record: LegacyHistoricalRecordInput): Promise<void>;
   hold(issue: LegacyImportIssueDraft): Promise<void>;
+  resolveCallYardHold(sourceKeyRef: string): Promise<void>;
   resolveSupplierId(sourceKey: string): Promise<string | null>;
   resolveYardId(sourceKey: string): Promise<string | null>;
   /** Se o pátio (já resolvido por id no tenant) está ATIVO; falso para inexistente ou inativo. */
@@ -527,7 +530,7 @@ export async function applyLegacyM09Foundation(input: ApplyLegacyM09FoundationIn
     const yardId = await yardIdForCall(call, authorityUnitId);
     // A OS que uma carga anterior já criou segue como está; a nova só nasce com pátio.
     if (!yardId && !(await input.target.resolveMap("atendimento", call.sourceKey, "WorkOrder"))) {
-      await hold("atendimento", call.sourceKey, "Chamado sem pátio resolvido.", "ORPHAN_PARENT");
+      await hold("atendimento", call.sourceKey, M09_CALL_WITHOUT_YARD_REASON, "ORPHAN_PARENT");
       result.callsHeldWithoutYard += 1;
       continue; // OS-PATIO-CRIA:importacao
     }
@@ -536,6 +539,7 @@ export async function applyLegacyM09Foundation(input: ApplyLegacyM09FoundationIn
     if (created.dispatchEventId) {
       await input.target.putMap({ sourceTable: "atendimento", sourceKey: call.sourceKey, targetModel: "FieldDispatchEvent", targetId: created.dispatchEventId, relationType: "1:N" });
     }
+    if (yardId) await input.target.resolveCallYardHold(legacyIssueKeyRef(input.sourceSystem, "atendimento", call.sourceKey));
     result.removalCalls += 1;
   }
 

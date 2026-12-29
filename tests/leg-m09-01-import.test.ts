@@ -29,6 +29,7 @@ class MemoryTarget implements M09ProjectionTarget {
   maps = new Map<string, string>();
   archived = new Map<string, LegacyHistoricalRecordInput>();
   issues = new Map<string, LegacyImportIssueDraft>();
+  resolvedCallYardHolds = new Set<string>();
   units = new Map<string, { id: string; name: string }>();
   vehicles = new Map<string, { id: string; plate: string; authorizedUntil: Date | null; branchId: string | null }>();
   drivers = new Map<string, { id: string; userId: string | null; branchId: string | null }>();
@@ -55,6 +56,10 @@ class MemoryTarget implements M09ProjectionTarget {
   hold(issue: LegacyImportIssueDraft): Promise<void> {
     this.issues.set(`${issue.sourceTable}|${issue.sourceKeyRef}|${issue.issueCode}`, issue);
     return Promise.resolve();
+  }
+  async resolveCallYardHold(sourceKeyRef: string): Promise<void> {
+    const issue = this.issues.get(`atendimento|${sourceKeyRef}|ORPHAN_PARENT`);
+    if (issue?.reason === "Chamado sem pátio resolvido.") this.resolvedCallYardHolds.add(sourceKeyRef);
   }
   resolveSupplierId(sourceKey: string): Promise<string | null> {
     return this.resolveMap("auto_socorro", sourceKey, "Supplier");
@@ -554,6 +559,37 @@ test("pátio inativo retém aberta, arquiva encerrada e preserva OS mapeada", as
   assert.ok(target.archived.has("atendimento|202"));
   assert.equal(await target.resolveMap("atendimento", "202", "WorkOrder"), null);
   assert.equal(await target.resolveMap("atendimento", "203", "WorkOrder"), "existing-203");
+});
+
+test("M09 encerra a pendência de pátio ao criar a OS na recarga", async () => {
+  const target = new MemoryTarget();
+  const input = baseInput(target);
+  input.autoridadeRows = [];
+  target.seedMap("autoridades", "8", "AuthorityCredential", "credential-8");
+  target.seedMap("autoridades", "8", "AuthorityUnit", "unit-delegacias-7");
+  const original = input.atendimentoRows[0]!;
+  const sourceKeyRef = legacyIssueKeyRef(input.sourceSystem, "atendimento", String(original.at_id));
+  const otherKeyRef = legacyIssueKeyRef(input.sourceSystem, "atendimento", "27");
+  target.unitYards.set("unit-delegacias-7", { id: "yard-4", active: false });
+  target.yardActives.set("yard-4", false);
+  await target.hold({ sourceTable: "atendimento", sourceKeyRef: otherKeyRef, issueCode: "ORPHAN_PARENT", severity: "blocking", reason: "Chamado sem pátio resolvido." });
+
+  const first = await applyLegacyM09Foundation(input);
+  assert.equal(first.callsHeldWithoutYard, 1);
+  assert.equal(await target.resolveMap("atendimento", String(original.at_id), "WorkOrder"), null);
+  assert.equal(target.resolvedCallYardHolds.size, 0);
+
+  target.unitYards.set("unit-delegacias-7", { id: "yard-4", active: true });
+  target.yardActives.set("yard-4", true);
+  const second = await applyLegacyM09Foundation(input);
+  assert.equal(second.removalCalls, 1);
+  assert.deepEqual([...target.resolvedCallYardHolds], [sourceKeyRef]);
+  assert.ok(target.archived.has(`atendimento|${original.at_id}`));
+  const workOrderId = await target.resolveMap("atendimento", String(original.at_id), "WorkOrder");
+  assert.ok(workOrderId);
+  await applyLegacyM09Foundation(input);
+  assert.equal(await target.resolveMap("atendimento", String(original.at_id), "WorkOrder"), workOrderId);
+  assert.equal(target.workOrders.size, 1);
 });
 
 test("chamado encerrado em pátio ativo permanece somente no acervo no replay", async () => {
