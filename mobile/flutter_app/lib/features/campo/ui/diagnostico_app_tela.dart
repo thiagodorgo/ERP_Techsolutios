@@ -139,7 +139,7 @@ class DiagnosticoAppTela extends StatelessWidget {
           textoDesatualizado:
               'Não deu para falar com a central na última tentativa.',
         ),
-        if (contexto != null) contexto!,
+        ?contexto,
         const CampoFaixa(
           tom: CampoTom.informacao,
           icone: Icons.shield_outlined,

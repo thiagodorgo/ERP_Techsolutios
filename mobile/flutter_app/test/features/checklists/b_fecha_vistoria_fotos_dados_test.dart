@@ -555,6 +555,31 @@ void main() {
     expect((await aparelho.unica(dono)).status, YardEntryPhotoStatus.stored);
   });
 
+  for (final missing in ['expense_damage_draft', 'yard_reception_drafts']) {
+    test('banco v26 sem $missing ganha as duas tabelas na v27', () async {
+      final pasta = await Directory.systemTemp.createTemp('erp_fvf_v26');
+      addTearDown(() => pasta.delete(recursive: true));
+      final arquivo = File('${pasta.path}/app.sqlite');
+      final antigo = AppDatabase(NativeDatabase(arquivo));
+      await antigo.customStatement('DROP TABLE $missing');
+      await antigo.customStatement('PRAGMA user_version = 26');
+      await antigo.close();
+
+      final novo = AppDatabase(NativeDatabase(arquivo));
+      addTearDown(novo.close);
+      final versao = await novo.customSelect('PRAGMA user_version').getSingle();
+      expect(versao.read<int>('user_version'), 27);
+      expect(
+        await novo.customSelect('SELECT * FROM expense_damage_draft').get(),
+        isEmpty,
+      );
+      expect(
+        await novo.customSelect('SELECT * FROM yard_reception_drafts').get(),
+        isEmpty,
+      );
+    });
+  }
+
   test('aparelho na versão 24 do banco: ganha a fila de fotos e não perde a '
       'fila que já tinha', () async {
     final pasta = await Directory.systemTemp.createTemp('erp_fvf_v24');

@@ -269,8 +269,9 @@ class _ExpenseItemFormState extends State<_ExpenseItemForm> {
                                 ? Map.of(_damageEvidence)
                                 : const {},
                           );
-                          if (context.mounted)
+                          if (context.mounted) {
                             context.go('/expenses/${widget.reportId}');
+                          }
                         } catch (_) {
                           if (context.mounted) {
                             ScaffoldMessenger.of(context).showSnackBar(
