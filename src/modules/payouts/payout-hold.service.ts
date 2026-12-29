@@ -4,6 +4,13 @@ import type {
   PayoutObligationRecipientCredit,
   PayoutObligationScope,
 } from "./payout-obligation.types.js";
+import type { Prisma, PrismaClient } from "@prisma/client";
+import { withTenantRls } from "../../database/rls.js";
+import type { EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
+import { resolveActorReach } from "../core-saas/access-scope/user-target-reach.js";
+import { appendPayoutOutboxEventTx } from "./payout-outbox-prisma.repository.js";
+import { PrismaPayoutHoldRepository } from "./payout-hold-prisma.repository.js";
+import { PayoutError, type PayoutActor } from "./payout.types.js";
 import { newPayoutDisposition } from "./payout-settlement.service.js";
 
 /**
@@ -110,4 +117,93 @@ export function decidePayoutHoldLegacyGate(
 
 function hasReference(reference: unknown): reference is string {
   return typeof reference === "string" && reference.trim().length > 0;
+}
+
+// -----------------------------------------------------------------------------------------------
+// B-LEG-M05-03 F2 — liberação do repasse retido (G2/G4). A trava FOR UPDATE + a UNIQUE
+// (tenant_id, hold_id) de payout_hold_releases garantem que soltar duas vezes não paga duas
+// vezes; o gatilho de ciclo de vida do hold garante que a soma de solto + estornado nunca
+// passa do retido. A linha de payout_outbox_events nasce PENDING na MESMA transação do dinheiro.
+// -----------------------------------------------------------------------------------------------
+
+export type PayoutHoldReleaseResult =
+  | { status: "RELEASED"; releaseId: string; outboxEventId: string; releasedCents: bigint; remainingCents: bigint }
+  | { status: "REPLAY"; releaseId: string; releasedCents: bigint };
+
+/** snapshot confirmado de regra + conta do recebedor (o charge.rule_accounts do livro). */
+function isConfirmedRuleSnapshot(snapshot: unknown): snapshot is Record<string, unknown> {
+  return typeof snapshot === "object" && snapshot !== null && Object.keys(snapshot).length > 0;
+}
+
+/**
+ * Libera o hold dentro da transação do chamador. `remaining_amount` cai a zero e a linha de
+ * outbox `PENDING` é gravada no mesmo COMMIT; qualquer falha no meio não deixa metade (a
+ * transação é uma só). Replay devolve o release já gravado sem novo pagamento.
+ */
+export async function releasePayoutHoldTx(
+  tx: Prisma.TransactionClient,
+  input: {
+    readonly tenantId: string;
+    readonly holdId: string;
+    readonly ruleSnapshot: unknown;
+    readonly target: string;
+    readonly idempotencyKey: string;
+    readonly reason: string;
+    readonly occurredAt: Date;
+  },
+): Promise<PayoutHoldReleaseResult> {
+  const repo = new PrismaPayoutHoldRepository(tx);
+  const hold = await repo.lockHold(input.tenantId, input.holdId);
+  if (!hold) throw new PayoutError(404, "not_found", "Payout hold was not found.");
+  const existing = await repo.findRelease(input.tenantId, input.holdId);
+  if (existing) return { status: "REPLAY", releaseId: existing.id, releasedCents: existing.releasedCents };
+  if (hold.status !== "DUE" || hold.remainingCents <= 0n) {
+    throw new PayoutError(409, "hold_not_releasable", "Hold is already released or cancelled.");
+  }
+  if (!isConfirmedRuleSnapshot(input.ruleSnapshot)) {
+    throw new PayoutError(409, "hold_rule_unconfirmed", "Hold requires a confirmed rule and account.");
+  }
+  const releasedCents = hold.remainingCents;
+  const outboxEventId = await appendPayoutOutboxEventTx(tx, {
+    tenantId: input.tenantId,
+    aggregateType: "hold_release",
+    aggregateId: hold.id,
+    eventType: "hold_release",
+    target: input.target,
+    idempotencyKey: input.idempotencyKey,
+    occurredAt: input.occurredAt,
+    payload: { holdId: hold.id, chargeId: hold.chargeId, releasedCents: releasedCents.toString(), reason: input.reason },
+  });
+  const release = await repo.createRelease({
+    tenantId: input.tenantId, holdId: input.holdId, outboxEventId, ruleSnapshot: input.ruleSnapshot, releasedCents,
+  });
+  const remainingCents = await repo.decreaseHold(input.tenantId, input.holdId, releasedCents);
+  return { status: "RELEASED", releaseId: release.id, outboxEventId, releasedCents, remainingCents };
+}
+
+type ReachResolver = (input: { readonly tenantId: string; readonly actorUserId: string }) => Promise<EffectiveUserAccessScope>;
+
+export class PayoutHoldService {
+  constructor(
+    private readonly client: PrismaClient,
+    private readonly reachOf: ReachResolver = resolveActorReach,
+    private readonly clock: () => Date = () => new Date(),
+  ) {}
+
+  async release(actor: PayoutActor, holdId: string, input: { ruleSnapshot: unknown; target: string; idempotencyKey: string; reason: string }) {
+    const scope = await this.reachOf({ tenantId: actor.tenantId, actorUserId: actor.userId });
+    return withTenantRls(this.client, actor.tenantId, async (tx) => {
+      const repo = new PrismaPayoutHoldRepository(tx);
+      const hold = await repo.lockHold(actor.tenantId, holdId);
+      if (!hold) throw new PayoutError(404, "not_found", "Payout hold was not found.");
+      // Escopo de organização/pátio: hold de pátio irmão responde 404, sem revelar existência.
+      if (!scope.organizationWide && ![...scope.yardIds].includes(hold.yardId)) {
+        throw new PayoutError(404, "not_found", "Payout hold was not found.");
+      }
+      return releasePayoutHoldTx(tx, {
+        tenantId: actor.tenantId, holdId, ruleSnapshot: input.ruleSnapshot, target: input.target,
+        idempotencyKey: input.idempotencyKey, reason: input.reason, occurredAt: this.clock(),
+      });
+    });
+  }
 }
