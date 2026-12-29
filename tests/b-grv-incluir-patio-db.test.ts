@@ -39,7 +39,7 @@ test("F6 via HTTP grava uma única recepção e reverte o ato quando a baixa fal
   try {
     const [
       { createApp }, { PrismaCoreSaasService }, { PrismaCoreSaasStore }, { signAccessToken },
-      { createPrismaLegacyImportRunTarget }, { ApprovalService }, { RlsPrismaApprovalRepository },
+      { createPrismaLegacyImportRunTarget }, { ApprovalService, createWorkOrderReadScope }, { RlsPrismaApprovalRepository },
     ] = await Promise.all([
       import("../src/app.js"),
       import("../src/modules/core-saas/services/prisma-core-saas.service.js"),
@@ -128,7 +128,7 @@ test("F6 via HTTP grava uma única recepção e reverte o ato quando a baixa fal
         excludedSignals: new Map([[excluded.source_key, []]]),
       },
     };
-    const approvals = new ApprovalService(new RlsPrismaApprovalRepository(db));
+    const approvals = new ApprovalService(new RlsPrismaApprovalRepository(db), undefined, createWorkOrderReadScope());
     const app = createApp(new PrismaCoreSaasService(new PrismaCoreSaasStore(db), db), {
       legacyImportRun: {
         approvedSource: {
