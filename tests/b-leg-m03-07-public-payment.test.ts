@@ -147,3 +147,33 @@ test("CA-4: portal status reads the frozen ledger after the current debt changes
   changePayer(undefined);
   await assert.rejects(service.readPublicPayment(session), { statusCode: 404 });
 });
+
+
+test("CA-3 / CA-4: the default channel blocks public payment even with a pending intent", async () => {
+  const { service, repository, session } = fixture();
+  const action = { clientActionId: randomUUID(), method: "pix" } as const;
+  const pending = await service.createOrReplayPublic(session, action);
+
+  let requeryCalls = 0;
+  const closed = new ImpoundPaymentService(
+    repository, undefined, undefined, undefined, undefined, undefined, undefined, undefined,
+    async () => {
+      requeryCalls++;
+      return { status: "confirmed" };
+    },
+  );
+
+  await assert.rejects(closed.projectPublicPayment(session, action.method),
+    { statusCode: 422, reason: "channel_disabled" });
+  await assert.rejects(closed.createOrReplayPublic(session, action),
+    { statusCode: 422, reason: "channel_disabled" });
+  await assert.rejects(closed.readPublicPayment(session),
+    { statusCode: 503, reason: "requery_unavailable" });
+  await assert.rejects(closed.requeryPublicPayment(session),
+    { statusCode: 503, reason: "requery_unavailable" });
+
+  assert.equal(requeryCalls, 0);
+  assert.deepEqual(repository.allIntentsForTests().map(intent => [intent.id, intent.status]), [[pending.id, "pending"]]);
+  assert.equal(repository.allRefsForTests().length, 1);
+  assert.equal(repository.outboxForTests().length, 1);
+});

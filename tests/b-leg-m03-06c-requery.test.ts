@@ -458,6 +458,54 @@ test("CA-X1 / CA-4: authenticated public process reuses the provider applicator 
   assert.equal((await w.intents.findById(w.tenantId, w.intent.id))?.appliedCents, 1000);
   assert.equal((await events.listByProvider("stripe")).length, 1);
 });
+test("CA-4: a processed capture held after cancellation is not a confirmed public payment", async () => {
+  const w = await world(undefined, undefined, randomUUID());
+  w.intents.seedIntentForTests({ ...w.intent, status: "cancelled", cancelReason: "cancel" });
+  const reference = "patio:" + w.intent.id;
+  const event = {
+    eventId: "evt_public_late", kind: "payment_intent.succeeded", occurredAt: paidAt.toISOString(),
+    externalReference: reference, chargeId: w.resourceId, providerIntentId: w.resourceId, providerChargeId: "ch_public_late",
+  };
+  const charge = {
+    status: "paid" as const, paidCents: 1100, paidAt: event.occurredAt,
+    raw: {
+      id: w.resourceId, externalReference: reference, providerIntentId: w.resourceId,
+      providerChargeId: event.providerChargeId, method: "pix", ledgerReference: "pcl_" + w.intent.id,
+      adjustmentPending: false,
+    },
+  };
+  const port = {
+    async listPatioEvents() { return { events: [event] }; },
+    async observePatioPayment(): Promise<PatioPaymentObservation> { return { status: "confirmed", event, charge }; },
+  };
+  const statements = new InMemoryStatementRepository(() => now);
+  const statementService = new StatementService(statements, { resolve: async () => ({ kind: "skip", reason: "no_subscription" }) },
+    { record: async () => {} });
+  const events = new InMemoryWebhookEventRepository();
+  const requery = composePatioRequery({
+    events, refs: new InMemoryStatementRefRepository(),
+    settlement: new StatementSettlementService(statements, statementService),
+    runner: w.runner, resolveReference: w.intents.resolveImpoundPaymentReference.bind(w.intents),
+    findIntent: w.intents.findById.bind(w.intents), now: () => now,
+    resolvePort: async () => port as unknown as PaymentProviderPort,
+  });
+  const service = new ImpoundPaymentService(w.intents, undefined, { isEnabled: async () => true },
+    () => now, undefined, undefined, undefined, w.runner, requery);
+  const session = { tenantId: w.tenantId, processId: w.process.id };
+  const first = await service.requeryPublicPayment(session);
+  const replay = await service.requeryPublicPayment(session);
+  const actual = await w.intents.findById(w.tenantId, w.intent.id);
+  assert.ok(actual);
+  assert.equal(actual.status, "funds_held");
+  assert.equal(actual.heldReason, "paid_after_cancel");
+  assert.equal(actual.paidCents, 1000);
+  assert.equal(actual.appliedCents, 0);
+  assert.equal((await w.runner.listSettlementsByProcess(w.tenantId, w.process.id)).length, 0);
+  assert.equal((await events.find("stripe", event.eventId))?.status, "processed");
+  assert.deepEqual([first.status, replay.status], ["pending_reconciliation", "pending_reconciliation"]);
+});
+
+
 test("T-06 F1 · webhook assinado e reconsultado confirma uma única baixa e conserva o repasse retido", async () => {
   const w = await world();
   const notice = paidNotice(w);
