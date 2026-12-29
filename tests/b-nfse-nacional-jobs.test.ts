@@ -336,5 +336,9 @@ test("T04B-05 job de cancelamento resolve CT-e incerto sem replay HTTP", async (
   assert.equal(await worker.processNextJob(), true);
   assert.equal((await repository.findById(tenantId, documentId))?.status, "CANCELLED");
   assert.deepEqual(calls, ["send", "lookup"]);
-  assert.equal(redis.jobs.filter(({ status }) => status === "queued").length, 2);
+  const nextTick = redis.jobs.find((job) => job.id !== tick.id);
+  assert.ok(nextTick);
+  assert.equal(nextTick.name, tick.name);
+  assert.equal(nextTick.status, "retrying");
+  assert.equal(Date.parse(nextTick.runAfter) - Date.parse(nextTick.createdAt), NATIONAL_NFSE_CANCEL_INTERVAL_MS);
 });

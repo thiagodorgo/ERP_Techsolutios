@@ -56,6 +56,7 @@ test("T-01 GET do processo lista o CT-e com a projeção pública", async () => 
 test("T04B-01 cancela o CT-e confirmado direto para CANCELLED", async () => {
   let calls = 0;
   const f = fixture({ cancel: async () => { calls += 1; return { kind: "accepted" }; } });
+  f.actor.permissions.push("fiscal_documents:read");
   const result = await f.cancel();
   assert.equal(result.status, 200);
   assert.equal(result.data.status, "CANCELLED");
