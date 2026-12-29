@@ -598,3 +598,21 @@ test("P-RECUSA Equipes preserva texto digitado e avisa", async () => {
     assert.match(text(page.container), /acesso/i);
   } finally { await page.unmount(); }
 });
+
+test("P-RECUSA Equipes oculta membros ao recusar leitura durante edição", async () => {
+  seed(); installFetch();
+  const page = await mount(h(EquipesPage));
+  try {
+    await press(rowOf(page.container, "Cobrança"), "departamento");
+    await press(byAriaPrefix(page.container, "Editar Cobrança"), "editar");
+    await type(byId(page.container, "team-field-name"), "Rascunho preservado", "nome");
+    assert.match(text(page.container), /Ana Souza/);
+    teamReadStatus = 403;
+    const interval = [...dom.intervals].reverse().find((item) => item.fn !== null);
+    assert.ok(interval?.fn);
+    await act(async () => interval.fn?.());
+    await settle();
+    assert.equal(propsOf(byId(page.container, "team-field-name")!).value, "Rascunho preservado");
+    assert.doesNotMatch(text(page.container), /Ana Souza/);
+  } finally { await page.unmount(); }
+});

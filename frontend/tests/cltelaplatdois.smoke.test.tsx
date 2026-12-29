@@ -268,7 +268,7 @@ test("paradas honestas: cabeçalho da biblioteca e um estado do padrão, sem nú
 
 test("P-RECUSA Configurações preserva texto digitado e avisa", async () => {
   let status = 200;
-  const page = await settings(["tenant_settings:read", "tenant_settings:update"], onlyParams(() => status));
+  const page = await settings(["tenant_settings:read", "tenant_settings:update"], (url) => url.includes("/tenant-settings") ? (status === 200 ? ok([...SETTINGS, { key: "organization.secret", value: "SEGREDO CARREGADO", category: "organization", description: "DESCRIÇÃO CARREGADA", updatedAt: null }]) : json(status, {})) : json(500, {}));
   try {
     const field = elements(page.container, (el) => el.getAttribute("id") === "tenant-setting-organization-business-name")[0];
     assert.ok(field);
@@ -278,6 +278,8 @@ test("P-RECUSA Configurações preserva texto digitado e avisa", async () => {
     const retained = elements(page.container, (el) => el.getAttribute("id") === "tenant-setting-organization-business-name")[0];
     assert.ok(retained);
     assert.equal(propsOf(retained).value, "Rascunho preservado");
+    assert.doesNotMatch(text(page.container), /DESCRIÇÃO CARREGADA|SEGREDO CARREGADO/);
+    assert.equal(elements(page.container, (el) => propsOf(el).value === "SEGREDO CARREGADO").length, 0);
     assert.match(text(page.container), /acesso/i);
   } finally { await page.unmount(); }
 });
