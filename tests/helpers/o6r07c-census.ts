@@ -418,6 +418,8 @@ export type Classificacao = {
 export function classificar(c3: any, s3: any, snap: Instantaneo | null): Classificacao {
   const NAO_RESOLVIDOS_ACEITOS = new Set([
     "src/config/business-time.ts: part.type === type",
+    // Competência contábil de título já lançado: comparação de períodos, sem despacho de ação móvel.
+    "src/modules/maintenance-orders/maintenance-order.service.ts: outcome.title.competencia !== incurredPeriod",
     "src/modules/telemetry/telemetry.dto.ts: part.type === type",
     "src/utils/local-calendar.ts: p.type === type",
     "src/modules/suppliers/supplier-access-scope.ts: link.type === expectedType",

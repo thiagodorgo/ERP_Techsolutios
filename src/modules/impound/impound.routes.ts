@@ -4,7 +4,7 @@ import type { Readable } from "node:stream";
 import { Router, type NextFunction, type Request, type Response } from "express";
 
 import { createPersistentRbacContextMiddleware } from "../core-saas/middleware/persistent-rbac-context.middleware.js";
-import { requireAnyPermission, requirePermission } from "../core-saas/middleware/rbac.middleware.js";
+import { requireAnyPermission, requirePermission, requireRole } from "../core-saas/middleware/rbac.middleware.js";
 import { tenantContextMiddleware } from "../core-saas/middleware/tenant-context.middleware.js";
 import { handleAsyncRoute } from "../core-saas/routes/http.js";
 import { sendVerifiedFile } from "../evidence/serve-verified-file.js";
@@ -565,9 +565,10 @@ export function createImpoundRouter(
   );
   // B-LEG-M06-08 08g — regularizar venda importada (desfazer/encerrar) em DOIS atos: PEDIR grava a identidade de
   // quem pediu no evento da custódia (ator autenticado, nunca o corpo); APROVAR confere por OUTRO tenant_admin.
-  // Alçada de tenant_admin é conferida no serviço; a rota exige só impound:read (chave REUSADA).
+  // A rota confere o papel antes de resolver o banco e reutiliza a permissão impound:read.
   router.post(
     "/impound-processes/:processId/legacy-sale-regularization/request",
+    requireRole("tenant_admin"),
     requirePermission(IMPOUND_PERMISSIONS.read),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, { data: await legacySaleRegularizationController.request(request) });
@@ -575,6 +576,7 @@ export function createImpoundRouter(
   );
   router.post(
     "/impound-processes/:processId/legacy-sale-regularization/approve",
+    requireRole("tenant_admin"),
     requirePermission(IMPOUND_PERMISSIONS.read),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, { data: await legacySaleRegularizationController.approve(request) });

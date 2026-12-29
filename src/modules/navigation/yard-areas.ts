@@ -75,6 +75,14 @@ export const YARD_AREAS: readonly YardArea[] = [
   { method: "PATCH", pattern: "/users/me/personal-data", area: "dados-pessoais-proprios", class: "DA_ORGANIZACAO",
     owner: null, reach: ANY_SIGNED_IN, evidence: null },
 
+  // A consulta devolve dados públicos do CNPJ, com uso e auditoria registrados na organização.
+  { method: "POST", pattern: "/branches/receita-lookup", area: "consulta-cnpj-da-filial", class: "DA_ORGANIZACAO",
+    owner: null, reach: ["branches:update"], evidence: null },
+
+  // CA-5: a sessão dá o alcance de pátios; reports:money:read decide apenas se aparecem valores.
+  { method: "GET", pattern: "/me/vehicle-margins", area: "margem-de-veiculos", class: "SEPARA",
+    owner: null, reach: ANY_SIGNED_IN, evidence: "tests/d15margfix-vehicle-margins-escopo.test.ts" },
+
   // Sugestão de endereço para o cadastro: o texto digitado vai ao provedor de mapas e volta endereço público; a resposta
   // não traz dado da organização nem de pátio (mesma classe do CEP).
   { method: "GET", pattern: "/geo/address-suggestions", area: "sugestao-de-endereco", class: "DA_ORGANIZACAO",
@@ -93,6 +101,11 @@ export const YARD_AREAS: readonly YardArea[] = [
     "GET /payouts/yards/:yardId/rules",
     "GET /payouts/yards/:yardId/rules/history",
   ]),
+  // F3: a conciliação usa o alcance do razão, pelo pátio da cobrança.
+  { method: "GET", pattern: "/payouts/reconciliation/:intentId", area: "repasses-da-organizacao", class: "SEPARA", owner: null,
+    reach: ["payouts:read", "screen:finance.payouts"],
+    reachAlternatives: [["payouts:read", "screen:finance.payouts"]],
+    evidence: "tests/leg-m05-03-reconcile-db.test.ts" },
   // B-LEG-M05-10 (F1): lista, somas e detalhe recortam os pátios da pessoa no banco.
   ...area({ area: "repasses-da-organizacao", class: "SEPARA", owner: null,
     reach: ["payouts:read", "screen:finance.payouts"],
@@ -681,6 +694,11 @@ export const YARD_AREAS: readonly YardArea[] = [
     "GET /impound-processes/:processId/release/legacy-billed-period/review",
     "GET /impound-processes/legacy-billed-periods/queue",
   ]),
+  // F4: o lote confere ambos os grants e revalida o alcance em cada item.
+  { method: "POST", pattern: "/impound-processes/legacy-billed-periods/batch", area: "liberacao", class: "SEPARA", owner: null,
+    reach: ["charging:settle", "release:process"],
+    reachAlternatives: [["charging:settle", "release:process"]],
+    evidence: "tests/b-leg-m03-conferencia-lote-db.test.ts" },
   ...area({
     area: "notificacoes-do-processo", class: "SEPARA", owner: null,
     reach: ["impound:notify", "impound:read"],
@@ -1026,6 +1044,14 @@ export const YARD_AREAS: readonly YardArea[] = [
     "GET /legacy-archive/records/:recordId/attachments",
     "GET /legacy-archive/records/:recordId/attachments/:attachmentId/file",
   ]),
+  // O acervo de repasses exige as três permissões e recorta antes de contar, paginar ou mostrar o detalhe.
+  ...area({ area: "acervo-antigo", class: "SEPARA", owner: null,
+    reach: ["legacy_archive:read", "legacy_archive:read_yard", "legacy_archive:read_financial"],
+    reachAlternatives: [["legacy_archive:read", "legacy_archive:read_yard", "legacy_archive:read_financial"]],
+    evidence: "tests/b-leg-m05-04-payout-history-db.test.ts" }, [
+    "GET /legacy-archive/payouts",
+    "GET /legacy-archive/payouts/:groupId",
+  ]),
   // B-LEG-M02-15b-fix (PR-2) — 13ª rota: contadores por origem. Recorta de fato por pátio (where no serviço),
   // então nasce SEPARA; o portão real (`read` + `read_yard`) continua no requirePermission da rota.
   ...area({
@@ -1060,6 +1086,12 @@ export const YARD_AREAS: readonly YardArea[] = [
   ]),
 
   // ---- FECHADA: ainda não separa por pátio; só a empresa inteira entra, até o bloco dono entregar ----
+  // 08g: os dois atos de regularização são reservados ao administrador com alcance da organização inteira.
+  ...area({ area: "regularizacao-de-venda-importada", class: "FECHADA", owner: "B-LEG-M06-08 08g",
+    reach: ["impound:read"], evidence: null }, [
+    "POST /impound-processes/:processId/legacy-sale-regularization/request",
+    "POST /impound-processes/:processId/legacy-sale-regularization/approve",
+  ]),
   ...area({
     area: "leilao-por-processo", class: "FECHADA", owner: "B-SEG-RECORTE-PATIO F04a",
     reach: [
@@ -1924,6 +1956,11 @@ export const YARD_AREAS: readonly YardArea[] = [
     "GET /mobile/checklists/:checklistId/render",
     "POST /mobile/sync/checklist-actions",
   ]),
+  // A justificativa usa a guarda de escrita da execução, que confere a custódia ou a OS vinculada.
+  { method: "POST", pattern: "/mobile/checklist-runs/:runId/collection-justification", area: "vistorias", class: "SEPARA", owner: null,
+    reach: ["checklist_runs:update", "checklist_runs:execute_collection_exception"],
+    // A guarda HTTP aceita update; o serviço exige a chave de exceção para gravar.
+    reachAlternatives: [["checklist_runs:execute_collection_exception"]], evidence: "tests/o6r07c-b-scope-db.test.ts" },
   attachmentArea("GET", "/attachments"),
   attachmentArea("POST", "/attachments"),
   attachmentArea("DELETE", "/attachments/:attachmentId"),

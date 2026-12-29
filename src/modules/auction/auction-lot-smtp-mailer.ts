@@ -1,7 +1,7 @@
 // B-LEILAO-ENVIO-E-RETORNO (L4, complemento X4) — transporte SMTP do SES "sem dependência nova".
 //
 // A decisão do dono (decisoes-dono.md:1962, item 17 de B-GRV-LEILAO-ENVIO-SEGURO) manda "envio real
-// por SMTP do SES, sem dependência nova". A API SESv2 (@aws-sdk/client-sesv2) NÃO é autorizada como
+// por SMTP do SES, sem dependência nova". A API HTTP do SES v2 NÃO é autorizada como
 // substituição do SMTP. Como não há cliente SMTP no repositório e não se adiciona dependência, este
 // arquivo implementa o diálogo mínimo do RFC 5321 sobre `node:tls`/`node:net` (builtins do Node >= 20):
 // EHLO → (STARTTLS quando 587) → AUTH LOGIN → MAIL FROM → RCPT TO → DATA → leitura do recibo.
