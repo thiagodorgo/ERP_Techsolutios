@@ -4,6 +4,7 @@
 // nome ou valor, e a decisão não preenche justificativa nem autor de uma baixa.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { legacyIssueKeyRef } from "../src/modules/legacy-import/legacy-import-issues.service.js";
 import test from "node:test";
 import { compileLegacyM04ColumnPlan, m04HoldDraft } from "../src/modules/legacy-import/importers/m04.js";
 
@@ -335,4 +336,442 @@ test("T-26/T-27: totais preservam o centavo acima de 2^53 e excluem linha de tes
     { table: "contas", amount: "0,01", isTest: false },
     { table: "contas", amount: "500,00", isTest: true },
   ]), { contas: "9007199254740994" });
+});
+
+const origemPatio = { table: "conta_corrente", sourceKey: "9" };
+const origemGestor = { table: "conta_corrente", sourceKey: "7" };
+const vinculoPar = { patioSourceKey: "9", gestorSourceKey: "7" };
+
+function metadePar(sourceKey: string, row: Record<string, unknown> = {}, patch: Record<string, unknown> = {}) {
+  return {
+    origin: { table: "conta_corrente", sourceKey },
+    row: {
+      cc_nome_pessoa: sourceKey === "9" ? "PÁTIO SINTÉTICO" : "GESTOR SINTÉTICO",
+      cc_emissao: "2020-01-01", cc_vencto: "2020-02-01", cc_valor: "100,00",
+      ...row,
+    },
+    pair: vinculoPar,
+    proof: { accountState: { state: "open", isTest: false } },
+    ...patch,
+  };
+}
+
+async function portaPar() {
+  const modulo = await import("../src/modules/legacy-import/importers/m04.import.js");
+  return {
+    decide: modulo.decideM04PairCandidate,
+    collapse: modulo.collapseM04PatioManagerPair,
+    originKey: modulo.m04OriginKey,
+    prepare: modulo.prepareM04Archive,
+    assertPartition: modulo.assertM04UnitPartition,
+  };
+}
+
+test("T-08D-PAR T-24 par comprovado monta um único candidato: duas origens no mesmo efeito, valor não dobrado", async () => {
+  const { decide, collapse } = await portaPar();
+  const decision = decide(plan, metadePar("9"), metadePar("7"));
+  assert.equal(decision.kind, "candidate");
+  if (decision.kind !== "candidate") return;
+  // Uma cobrança: os centavos de UMA metade, nunca a soma (plano:172 — importar as duas dobraria o valor).
+  assert.equal(decision.cents, 10000n);
+  assert.equal(decision.amountOriginal, "100,00");
+  // Dois vínculos de origem apontando ao mesmo efeito: as duas chaves exatas em ordem canônica.
+  assert.deepEqual(decision.origins, [origemGestor, origemPatio]);
+  assert.equal(decision.pairKey, collapse(origemPatio, origemGestor));
+  assert.deepEqual(JSON.parse(decision.pairKey), ["m04", "conta_corrente", ["7", "9"]]);
+  // Papéis comprovados pelo metadado do extrator, não por nome, valor, data ou placa (errata 1).
+  assert.deepEqual(decision.roles, { patio: origemPatio, gestor: origemGestor });
+  // Sem prova da baixa: zero entradas (T-51).
+  assert.ok(!("entry" in decision));
+  // Metade canônica = menor chave exata (determinística sob inversão), não a primeira chegada nem o papel.
+  assert.equal(decision.values.cc_nome_pessoa, "GESTOR SINTÉTICO");
+  assert.equal(decision.values.cc_valor, "100,00");
+  // Forma fechada: sem autor, justificativa, retrato, versão, lote ou operador na decisão.
+  assert.deepEqual(Object.keys(decision).sort(), ["amountOriginal", "cents", "kind", "origins", "pairKey", "roles", "values"]);
+});
+
+test("T-08D-PAR T-25 ordem invertida conserva chave e decisão; retrato não participa da chave", async () => {
+  const { decide, collapse } = await portaPar();
+  const ab = decide(plan, metadePar("9"), metadePar("7"));
+  const ba = decide(plan, metadePar("7"), metadePar("9"));
+  assert.deepEqual(ba, ab);
+  assert.equal(collapse(origemPatio, origemGestor), collapse(origemGestor, origemPatio));
+  // Replay da mesma porta: decisão idêntica (função pura, sem relógio nem contador).
+  assert.deepEqual(decide(plan, metadePar("9"), metadePar("7")), ab);
+  // A chave é só o sistema, a tabela e as duas chaves exatas em ordem canônica (plano:948).
+  assert.deepEqual(JSON.parse(ab.pairKey).flat(), ["m04", "conta_corrente", "7", "9"]);
+  // A porta não recebe retrato, versão, lote nem operador: não há campo por onde entrarem.
+  assert.equal(decide.length, 4);
+});
+
+test("T-08D-PAR T-25 caso extra: (A,B) aplicado e depois (A,C) vai para par_recombinado sem segundo título", async () => {
+  const { decide, collapse, originKey } = await portaPar();
+  const parAB = collapse(origemPatio, origemGestor);
+  const aplicado = new Map([
+    [originKey(origemPatio), parAB],
+    [originKey(origemGestor), parAB],
+  ]);
+  // Replay do par já aplicado: o mesmo candidato, sem duplicar.
+  assert.deepEqual(decide(plan, metadePar("9"), metadePar("7"), aplicado), decide(plan, metadePar("9"), metadePar("7")));
+  // (A,C): metade A já mapeada sob outra chave → espera par_recombinado.
+  const origemC = { table: "conta_corrente", sourceKey: "11" };
+  const vinculoAC = { patioSourceKey: "9", gestorSourceKey: "11" };
+  const metadeA2 = metadePar("9", {}, { pair: vinculoAC });
+  const metadeC = metadePar("11", {}, { pair: vinculoAC });
+  const recombinado = decide(plan, metadeA2, metadeC, aplicado);
+  assert.deepEqual(recombinado, { kind: "hold", motive: "par_recombinado", origins: [origemC, origemPatio] });
+  // Sem segundo título e sem reaproveitar o título de (A,B): a decisão não traz chave de efeito nem centavos.
+  assert.ok(!("pairKey" in recombinado) && !("cents" in recombinado));
+  // (B,C) também é recombinado: B pertence ao par aplicado (A,B).
+  const vinculoBC = { patioSourceKey: "7", gestorSourceKey: "11" };
+  const recombinadoBC = decide(plan, metadePar("7", {}, { pair: vinculoBC }), metadePar("11", {}, { pair: vinculoBC }), aplicado);
+  assert.equal(recombinadoBC.kind, "hold");
+  if (recombinadoBC.kind === "hold") assert.equal(recombinadoBC.motive, "par_recombinado");
+  // Sem histórico de aplicação, (A,C) é um par válido: a espera vem só da metade já mapeada.
+  assert.equal(decide(plan, metadeA2, metadeC).kind, "candidate");
+});
+
+test("T-08D-PAR T-51 metade isolada, metadado ausente e vínculo não comprovado ficam em espera", async () => {
+  const { decide } = await portaPar();
+  // Metade isolada: retida sem claim, zero efeito (plano:834).
+  assert.deepEqual(decide(plan, metadePar("9")), { kind: "hold", motive: "par_incompleto", origins: [origemPatio] });
+  // Sem o metadado tipado do extrator em qualquer metade: espera par_incompleto (errata 1).
+  assert.deepEqual(decide(plan, metadePar("9"), metadePar("7", {}, { pair: undefined })),
+    { kind: "hold", motive: "par_incompleto", origins: [origemGestor, origemPatio] });
+  assert.deepEqual(decide(plan, metadePar("9", {}, { pair: undefined }), metadePar("7")),
+    { kind: "hold", motive: "par_incompleto", origins: [origemGestor, origemPatio] });
+  // Vínculos diferentes entre as metades (papéis trocados): o par não está comprovado.
+  assert.equal(decide(plan, metadePar("9"), metadePar("7", {}, { pair: { patioSourceKey: "7", gestorSourceKey: "9" } })).motive, "par_incompleto");
+  // Vínculo que não contém a própria chave exata da metade.
+  assert.equal(decide(plan, metadePar("9", {}, { pair: { patioSourceKey: "9", gestorSourceKey: "11" } }), metadePar("7")).motive, "par_incompleto");
+  // Papéis iguais, chave em branco ou metades com a mesma origem: identidade não comprovada.
+  assert.equal(decide(plan, metadePar("9", {}, { pair: { patioSourceKey: "9", gestorSourceKey: "9" } }), metadePar("7")).motive, "par_incompleto");
+  const vinculoBranco = { patioSourceKey: "  ", gestorSourceKey: "7" };
+  const branca = decide(plan, metadePar("  ", {}, { pair: vinculoBranco }), metadePar("7", {}, { pair: vinculoBranco }));
+  assert.deepEqual(branca, { kind: "hold", motive: "par_incompleto", origins: [{ table: "conta_corrente", sourceKey: "  " }, origemGestor], unprovenKey: true });
+  assert.equal(decide(plan, metadePar("9"), metadePar("9", {}, { pair: { patioSourceKey: "9", gestorSourceKey: "9" } })).motive, "par_incompleto");
+  // A porta é do par de conta_corrente: outra origem é erro técnico, não espera (mesma disciplina de C).
+  assert.throws(() => decide(plan, { ...metadePar("9"), origin: { table: "contas", sourceKey: "9" } }, metadePar("7")),
+    /legacy_m04_pair_table_invalid:contas/);
+  assert.throws(() => decide(plan, metadePar("9"), { ...metadePar("7"), origin: { table: "patio_split", sourceKey: "7" } }),
+    /legacy_m04_pair_table_invalid:patio_split/);
+});
+
+test("T-08D-PAR T-51/T-23 baixa comprovada produz exatamente uma entrada; prova divergente ou incompleta fica em espera", async () => {
+  const { decide } = await portaPar();
+  const baixa = { cc_pago: "S", cc_pagto: "2020-02-05", cc_tipo_docto: "PIX" };
+  const comBaixa = decide(plan, metadePar("9", baixa), metadePar("7", baixa));
+  assert.equal(comBaixa.kind, "candidate");
+  if (comBaixa.kind !== "candidate") return;
+  // UMA entrada por cobrança: direction 'in', occurred_at de cc_pagto, amount = cc_valor do par (mapa-dinheiro).
+  assert.deepEqual(comBaixa.entry, { direction: "in", occurredAt: "2020-02-05", cents: 10000n, paymentMethodOriginal: "PIX" });
+  // Sem confirmação nas duas metades: zero entradas (T-51), a cobrança segue aberta.
+  const aberto = decide(plan, metadePar("9"), metadePar("7"));
+  assert.equal(aberto.kind, "candidate");
+  if (aberto.kind === "candidate") assert.ok(!("entry" in aberto));
+  // Confirmação divergente entre as metades: quantia não explicada, espera.
+  assert.equal(decide(plan, metadePar("9", baixa), metadePar("7")).motive, "valor_invalido");
+  assert.equal(decide(plan, metadePar("9", baixa), metadePar("7", { ...baixa, cc_pagto: "2020-02-06" })).motive, "valor_invalido");
+  assert.equal(decide(plan, metadePar("9", baixa), metadePar("7", { ...baixa, cc_tipo_docto: "33" })).kind, "candidate");
+  // Pago sem data, data sem pagamento confirmado: não inventa entrada — espera.
+  assert.equal(decide(plan, metadePar("9", { cc_pago: "S" }), metadePar("7", { cc_pago: "S" })).motive, "valor_invalido");
+  assert.equal(decide(plan, metadePar("9", { cc_pagto: "2020-02-05" }), metadePar("7", { cc_pagto: "2020-02-05" })).motive, "valor_invalido");
+  assert.equal(decide(plan, metadePar("9", { cc_pago: "S", cc_pagto: "2020-02-05" }), metadePar("7", { cc_pagto: "2020-02-05" })).motive, "valor_invalido");
+});
+
+test("T-08D-PAR T-56/57 metades com valores diferentes ficam em espera, nunca soma nem escolha de um lado", async () => {
+  const { decide } = await portaPar();
+  const divergente = decide(plan, metadePar("9"), metadePar("7", { cc_valor: "99,99" }));
+  assert.deepEqual(divergente, { kind: "hold", motive: "valor_invalido", origins: [origemGestor, origemPatio] });
+  // A espera não carrega centavos: nenhuma soma (19999) nem escolha de lado (10000/9999) aparece.
+  assert.deepEqual(Object.keys(divergente).sort(), ["kind", "motive", "origins"]);
+  // Valor inválido em qualquer metade, fora da faixa exata de C, ou ausente: espera valor_invalido.
+  for (const cc_valor of ["1,234", "0,00", "-0,01", "10000000000,00", "9007199254740993,21"]) {
+    assert.equal(decide(plan, metadePar("9", { cc_valor }), metadePar("7", { cc_valor })).motive, "valor_invalido", cc_valor);
+  }
+  const { cc_valor: _descartado, ...semValor } = metadePar("7").row;
+  assert.equal(decide(plan, metadePar("9"), metadePar("7", { cc_valor: undefined })).motive, "valor_invalido");
+  assert.equal(decide(plan, metadePar("9"), { ...metadePar("7"), row: semValor }).motive, "valor_invalido");
+  // Centavos exatos preservados nos limites (bigint, nunca number), como em C.
+  for (const [cc_valor, cents] of [["0,01", 1n], ["9999999999,99", 999999999999n]] as const) {
+    const decision = decide(plan, metadePar("9", { cc_valor }), metadePar("7", { cc_valor }));
+    assert.equal(decision.kind, "candidate", cc_valor);
+    if (decision.kind === "candidate") assert.equal(decision.cents, cents);
+  }
+});
+
+test("T-08D-PAR T-62/63 estado do par: terminal vira histórico, divergência de efeito e sujeira ficam em espera", async () => {
+  const { decide } = await portaPar();
+  const comEstado = (sourceKey: string, state: string, isTest = false) =>
+    metadePar(sourceKey, {}, { proof: { accountState: { state, isTest } } });
+  // Cobrança encerrada nas duas metades vira histórico (par também), conservando a chave canônica.
+  for (const state of ["closed", "cancelled", "deleted"]) {
+    const decision = decide(plan, comEstado("9", state), comEstado("7", state));
+    assert.equal(decision.kind, "history", state);
+    if (decision.kind === "history") {
+      assert.deepEqual(Object.keys(decision).sort(), ["kind", "origins", "pairKey"]);
+      assert.deepEqual(decision.origins, [origemGestor, origemPatio]);
+    }
+  }
+  // O tipo de efeito tem de ser o mesmo nas duas metades (plano:948): aberto+encerrado → espera.
+  assert.equal(decide(plan, comEstado("9", "open"), comEstado("7", "closed")).motive, "par_incompleto");
+  // Linha de teste em qualquer metade nunca é candidata.
+  assert.equal(decide(plan, comEstado("9", "open", true), comEstado("7", "open", true)).motive, "linha_de_teste");
+  assert.equal(decide(plan, comEstado("9", "open"), comEstado("7", "open", true)).motive, "linha_de_teste");
+  // Prova ausente ou estado não canônico: espera, sem inferir por nome ou valor (mesma disciplina de C).
+  assert.equal(decide(plan, metadePar("9", {}, { proof: null }), metadePar("7")).motive, "status_desconhecido");
+  assert.equal(decide(plan, metadePar("9"), metadePar("7", {}, { proof: { accountProducer: { table: "bancos", sourceKey: "1" } } })).motive, "status_desconhecido");
+  assert.equal(decide(plan, comEstado("9", "ABERTA"), comEstado("7", "ABERTA")).motive, "status_desconhecido");
+  // Marca de cancelamento no texto não decide estado: estado aberto comprovado segue candidato.
+  assert.equal(decide(plan, metadePar("9", { cc_canc: "S", cc_nome_pessoa: "CANCELADA" }), metadePar("7", { cc_canc: "S" })).kind, "candidate");
+  // Histórico reapresentado como aberto sem o rito §12: espera em qualquer metade; encerrado que segue encerrado é replay.
+  const historico = { recordClass: "historical" } as const;
+  assert.equal(decide(plan, metadePar("9", {}, { priorArchive: historico }), metadePar("7")).motive, "encerrado_reaparece_aberto");
+  assert.equal(decide(plan, metadePar("9"), metadePar("7", {}, { priorArchive: historico })).motive, "encerrado_reaparece_aberto");
+  assert.equal(decide(plan, comEstado("9", "closed"), comEstado("7", "closed", false)).kind, "history");
+  // Projeção da seleção de 22 colunas: coluna desconhecida, estrutural preenchida e chave alheia ao recorte.
+  assert.equal(decide(plan, metadePar("9", { coluna_nova: "x" }), metadePar("7")).motive, "campo_desconhecido");
+  assert.equal(decide(plan, metadePar("9", { cc_cart_bandeira: "VISA" }), metadePar("7")).motive, "campo_estrutural_preenchido");
+  // cc_id não está nas 191 colunas: identidade é sempre sourceKey (errata 2); cc_id no payload é coluna desconhecida.
+  assert.equal(decide(plan, metadePar("9", { cc_id: "9" }), metadePar("7")).motive, "campo_desconhecido");
+});
+
+test("T-08D-PAR motivos fechados da porta do par compõem com os códigos da espera", async () => {
+  const motives = [
+    "par_incompleto", "par_recombinado", "encerrado_reaparece_aberto", "linha_de_teste",
+    "status_desconhecido", "campo_desconhecido", "campo_estrutural_preenchido", "valor_invalido",
+  ] as const;
+  for (const motive of motives) {
+    const drafts = m04HoldDraft("conta_corrente", "ref-opaca", [motive]);
+    assert.equal(drafts.length, 1, motive);
+    assert.equal(drafts[0]!.reason, `m04_${motive}`);
+  }
+  assert.deepEqual(m04HoldDraft("conta_corrente", "ref-opaca", ["par_recombinado"]), [
+    { sourceTable: "conta_corrente", sourceKeyRef: "ref-opaca", issueCode: "ORPHAN_PARENT", severity: "blocking", reason: "m04_par_recombinado" },
+  ]);
+  assert.deepEqual(m04HoldDraft("conta_corrente", "ref-opaca", ["valor_invalido"]), [
+    { sourceTable: "conta_corrente", sourceKeyRef: "ref-opaca", issueCode: "MONEY_UNEXPLAINED", severity: "blocking", reason: "m04_valor_invalido" },
+  ]);
+});
+
+// --- Agrupamento do par em uma unidade (prepareM04Archive, memória) ---------
+
+const fontesPlano = [...new Set(plan.map((column) => column.table))].sort();
+const linhaCorrente = (extra: Record<string, unknown> = {}) => ({
+  cc_nome_pessoa: "PAGADOR SINTÉTICO", cc_emissao: "2020-01-01", cc_vencto: "2020-02-01", cc_valor: "100,00", ...extra,
+});
+
+function pacotePar(contaCorrente: readonly { sourceKey: string; row: Record<string, unknown>; pair?: { patioSourceKey: string; gestorSourceKey: string } }[]) {
+  const tabelas = Object.fromEntries(fontesPlano.map((table) => [table, []])) as Record<string, typeof contaCorrente>;
+  tabelas.conta_corrente = contaCorrente;
+  return {
+    inventory: rows,
+    rows: tabelas,
+    manifest: Object.fromEntries(fontesPlano.map((table) => [table, tabelas[table]!.length])),
+  };
+}
+
+const lotePar = { sourceSnapshot: "retrato-1", extractorVersion: "fixture", transformerVersion: "fixture", dictionaryVersion: "fixture", scope: "finance" } as const;
+const provePar = () => ({});
+
+test("T-51 acervo e candidato retêm ambas as metades com papéis trocados", async () => {
+  const { prepare, decide } = await portaPar();
+  const invertido = { patioSourceKey: "7", gestorSourceKey: "9" };
+  const pacote = pacotePar([
+    { sourceKey: "9", row: linhaCorrente(), pair: vinculoPar },
+    { sourceKey: "7", row: linhaCorrente(), pair: invertido },
+  ]);
+  const decision = decide(plan, metadePar("9"), metadePar("7", {}, { pair: invertido }));
+  assert.equal(decision.kind, "hold");
+  if (decision.kind !== "hold") return;
+  assert.equal(decision.motive, "par_incompleto");
+  const { units } = prepare("00000000-0000-4000-8000-000000000000", "synthetic-m04-par", lotePar, pacote, provePar);
+  assert.deepEqual(units.map(unit => unit.map(entry => [entry.origin.sourceKey, entry.issues.map(issue => issue.reason)])),
+    [[["7", ["m04_par_incompleto"]]], [["9", ["m04_par_incompleto"]]]]);
+});
+
+test("T-08D-PAR unidade: prepareM04Archive agrupa o par comprovado em uma unidade e retém metade isolada sem claim", async () => {
+  const { prepare, originKey } = await portaPar();
+  const pacote = pacotePar([
+    { sourceKey: "9", row: linhaCorrente(), pair: { patioSourceKey: "9", gestorSourceKey: "7" } },
+    { sourceKey: "7", row: linhaCorrente(), pair: { patioSourceKey: "9", gestorSourceKey: "7" } },
+    { sourceKey: "11", row: linhaCorrente(), pair: { patioSourceKey: "11", gestorSourceKey: "13" } }, // parceira ausente
+    { sourceKey: "15", row: linhaCorrente() }, // sem metadado de par: espera par_incompleto
+  ]);
+  const preparado = prepare("00000000-0000-4000-8000-000000000000", "synthetic-m04-par", lotePar, pacote, provePar);
+  // Três unidades: [11] retida, [15] retida, [7,9] o par em UMA unidade na ordem canônica.
+  assert.deepEqual(preparado.units.map((unit) => unit.map(({ origin }) => origin.sourceKey)), [["11"], ["15"], ["7", "9"]]);
+  const [isolada, simples, par] = preparado.units;
+  // Metade isolada: preservada no acervo e retida com espera blocking par_incompleto (plano:834), sem claim.
+  assert.deepEqual(isolada![0]!.issues, [
+    { sourceTable: "conta_corrente", sourceKeyRef: legacyIssueKeyRef("synthetic-m04-par", "conta_corrente", "11"),
+      issueCode: "ORPHAN_PARENT", severity: "blocking", reason: "m04_par_incompleto" },
+  ]);
+  assert.deepEqual(simples![0]!.issues, [
+    { sourceTable: "conta_corrente", sourceKeyRef: legacyIssueKeyRef("synthetic-m04-par", "conta_corrente", "15"),
+      issueCode: "ORPHAN_PARENT", severity: "blocking", reason: "m04_par_incompleto" },
+  ]);
+  assert.deepEqual(par![0]!.issues, []);
+  assert.deepEqual(par![1]!.issues, []);
+  // Vínculo não recíproco: A diz (9,7); B diz (7,11); C diz (7,11) → A retida, B+C agrupadas.
+  const ambiguo = pacotePar([
+    { sourceKey: "9", row: linhaCorrente(), pair: { patioSourceKey: "9", gestorSourceKey: "7" } },
+    { sourceKey: "7", row: linhaCorrente(), pair: { patioSourceKey: "7", gestorSourceKey: "11" } },
+    { sourceKey: "11", row: linhaCorrente(), pair: { patioSourceKey: "7", gestorSourceKey: "11" } },
+  ]);
+  const preparadoAmbiguo = prepare("00000000-0000-4000-8000-000000000000", "synthetic-m04-par", lotePar, ambiguo, provePar);
+  assert.deepEqual(preparadoAmbiguo.units.map((unit) => unit.map(({ origin }) => origin.sourceKey)), [["11", "7"], ["9"]]);
+  const recombinada = preparadoAmbiguo.units[1]![0]!;
+  assert.deepEqual(recombinada.issues.map(({ issueCode, reason, severity }) => [issueCode, reason, severity]),
+    [["ORPHAN_PARENT", "m04_par_incompleto", "blocking"]]);
+  assert.equal(preparadoAmbiguo.units[0]![0]!.issues.length, 0);
+  assert.ok(originKey({ table: "conta_corrente", sourceKey: "9" }).includes("conta_corrente"));
+});
+
+test("T-08D-PAR unidade: chegada invertida e retrato diferente conservam unidades e identidade (replay)", async () => {
+  const { prepare } = await portaPar();
+  const patio = { sourceKey: "9", row: linhaCorrente(), pair: { patioSourceKey: "9", gestorSourceKey: "7" } };
+  const gestor = { sourceKey: "7", row: linhaCorrente(), pair: { patioSourceKey: "9", gestorSourceKey: "7" } };
+  const direto = prepare("00000000-0000-4000-8000-000000000000", "synthetic-m04-par", lotePar, pacotePar([patio, gestor]), provePar);
+  const invertido = prepare("00000000-0000-4000-8000-000000000000", "synthetic-m04-par",
+    { ...lotePar, sourceSnapshot: "retrato-2" }, pacotePar([gestor, patio]), provePar);
+  // Par invertido conserva a unidade canônica; retrato não participa da identidade nem das revisões.
+  assert.deepEqual(invertido.units, direto.units);
+  assert.equal(invertido.initial.identity, direto.initial.identity);
+  assert.equal(direto.units.length, 1);
+  assert.deepEqual(direto.units[0]!.map(({ origin }) => origin.sourceKey), ["7", "9"]);
+});
+
+// --- G2 (conserto 20:26) · partição das origens: unidades montadas num só lugar, a partir de TODOS os
+// vínculos (proof.pair do canal A e metadado pair do canal D). Cada sourceKey pertence a exatamente uma
+// unidade e a soma das lidas é o total do manifesto; origem disputada por dois grupos vai inteira, com os
+// grupos envolvidos, para espera com motivo próprio (par_disputado), uma vez só, sem escolher lado. -------
+
+const tenantPar = "00000000-0000-4000-8000-000000000000";
+
+/** Sonda do conferente (voto j1nmquatroparorigem-2712): fin/1↔cc/9 pelo canal A, cc/7↔cc/9 pelo canal D. */
+const provaSonda = ({ origin }: { origin: { table: string; sourceKey: string } }) =>
+  origin.table === "financeiras" ? { pair: { table: "conta_corrente", sourceKey: "9" } }
+    : origin.table === "conta_corrente" && origin.sourceKey === "9" ? { pair: { table: "financeiras", sourceKey: "1" } }
+    : {};
+
+function pacoteDisputa(correntes: readonly { sourceKey: string; row: Record<string, unknown>; pair?: { patioSourceKey: string; gestorSourceKey: string } }[], financeiras: readonly string[]) {
+  const pacote = pacotePar(correntes);
+  pacote.rows.financeiras = financeiras.map((sourceKey) => ({ sourceKey, row: {} }));
+  pacote.manifest.financeiras = financeiras.length;
+  return pacote;
+}
+
+test("T-08D-PAR G2 sonda do conferente: origem com vínculo dos dois canais não forma unidades sobrepostas", async () => {
+  const { prepare, originKey } = await portaPar();
+  const pacote = pacoteDisputa([
+    { sourceKey: "7", row: linhaCorrente(), pair: { patioSourceKey: "9", gestorSourceKey: "7" } },
+    { sourceKey: "9", row: linhaCorrente(), pair: { patioSourceKey: "9", gestorSourceKey: "7" } },
+  ], ["1"]);
+  const { units } = prepare(tenantPar, "synthetic-m04-par", lotePar, pacote, provaSonda);
+  // Partição: 3 origens no manifesto → lidas 3; cada sourceKey em exatamente UMA unidade.
+  const lidas = units.flat();
+  assert.equal(lidas.length, 3);
+  assert.equal(new Set(lidas.map(({ origin }) => originKey(origin))).size, 3);
+  // Disputa: as três origens inteiras em espera, uma unidade cada, sem escolher canal.
+  assert.deepEqual(units.map((unit) => unit.map(({ origin }) => [origin.table, origin.sourceKey])),
+    [[["conta_corrente", "7"]], [["conta_corrente", "9"]], [["financeiras", "1"]]]);
+  for (const unit of units) {
+    const entry = unit[0]!;
+    const disputadas = entry.issues.filter(({ reason }) => reason === "m04_par_disputado");
+    assert.equal(disputadas.length, 1, `espera única em ${entry.origin.table}/${entry.origin.sourceKey}`);
+    assert.deepEqual(disputadas[0], {
+      sourceTable: entry.origin.table,
+      sourceKeyRef: legacyIssueKeyRef("synthetic-m04-par", entry.origin.table, entry.origin.sourceKey),
+      issueCode: "ORPHAN_PARENT", severity: "blocking", reason: "m04_par_disputado",
+    });
+  }
+});
+
+test("T-08D-PAR G2 cadeia de três vínculos retém todas as origens do componente, sem escolher lado", async () => {
+  const { prepare } = await portaPar();
+  const pacote = pacoteDisputa([
+    { sourceKey: "7", row: linhaCorrente(), pair: { patioSourceKey: "9", gestorSourceKey: "7" } },
+    { sourceKey: "9", row: linhaCorrente(), pair: { patioSourceKey: "9", gestorSourceKey: "7" } },
+  ], ["1", "2"]);
+  // Três vínculos: D cc/7↔cc/9; A cc/9↔fin/1; A cc/7↔fin/2 — uma cadeia, um componente só.
+  const { units } = prepare(tenantPar, "synthetic-m04-par", lotePar, pacote, ({ origin }) =>
+    origin.table === "financeiras"
+      ? { pair: { table: "conta_corrente", sourceKey: origin.sourceKey === "1" ? "9" : "7" } }
+      : origin.table === "conta_corrente"
+        ? { pair: { table: "financeiras", sourceKey: origin.sourceKey === "9" ? "1" : "2" } }
+        : {});
+  assert.equal(units.flat().length, 4);
+  assert.deepEqual(units.map((unit) => unit.map(({ origin }) => [origin.table, origin.sourceKey])),
+    [[["conta_corrente", "7"]], [["conta_corrente", "9"]], [["financeiras", "1"]], [["financeiras", "2"]]]);
+  for (const unit of units) {
+    assert.equal(unit[0]!.issues.filter(({ reason }) => reason === "m04_par_disputado").length, 1);
+  }
+});
+
+test("T-08D-PAR G2 ordem invertida: a mesma disputa produz as mesmas unidades, partição e identidade", async () => {
+  const { prepare } = await portaPar();
+  const correntes = [
+    { sourceKey: "7", row: linhaCorrente(), pair: { patioSourceKey: "9", gestorSourceKey: "7" } },
+    { sourceKey: "9", row: linhaCorrente(), pair: { patioSourceKey: "9", gestorSourceKey: "7" } },
+  ];
+  const direto = prepare(tenantPar, "synthetic-m04-par", lotePar, pacoteDisputa(correntes, ["1"]), provaSonda);
+  const invertido = prepare(tenantPar, "synthetic-m04-par", { ...lotePar, sourceSnapshot: "retrato-2" },
+    pacoteDisputa([...correntes].reverse(), ["1"]), provaSonda);
+  assert.deepEqual(invertido.units, direto.units);
+  assert.equal(invertido.initial.identity, direto.initial.identity);
+  assert.equal(direto.units.flat().length, 3);
+  assert.deepEqual(direto.units.map((unit) => unit.map(({ origin }) => [origin.table, origin.sourceKey])),
+    [[["conta_corrente", "7"]], [["conta_corrente", "9"]], [["financeiras", "1"]]]);
+});
+
+test("T-08D-PAR G2 verificação fail-closed: origem repetida ou faltando recusa o lote antes de escrever", async () => {
+  const { prepare, assertPartition } = await portaPar();
+  const { units } = prepare(tenantPar, "synthetic-m04-par", lotePar, pacotePar([
+    { sourceKey: "9", row: linhaCorrente(), pair: vinculoPar },
+    { sourceKey: "7", row: linhaCorrente(), pair: vinculoPar },
+  ]), provePar);
+  assert.doesNotThrow(() => assertPartition(units, 2));
+  // Origem repetida em duas unidades: recusa o lote.
+  assert.throws(() => assertPartition([...units, units[0]!], 4), /legacy_m04_unit_partition_invalid/);
+  // Origem faltando (lidas ≠ total do manifesto): recusa o lote.
+  assert.throws(() => assertPartition(units, 3), /legacy_m04_unit_partition_invalid/);
+  assert.throws(() => assertPartition([], 2), /legacy_m04_unit_partition_invalid/);
+});
+
+test("T-08D-PAR unidade: uma obrigação pronta perde a projeção quando a origem pertence a um grupo disputado", async () => {
+  const { prepare } = await portaPar();
+  const pacote = pacotePar([
+    { sourceKey: "7", row: linhaCorrente(), pair: vinculoPar },
+    { sourceKey: "9", row: linhaCorrente(), pair: vinculoPar },
+  ]);
+  pacote.rows.contas = [{ sourceKey: "42", row: contaAberta }];
+  pacote.manifest.contas = 1;
+  const prepared = prepare(tenantPar, "synthetic-m04-par", lotePar, { ...pacote, financialMoney: true }, ({ origin }) => {
+    if (origin.table === "contas") return { ...provaAberto, pair: origemPatio };
+    if (origin.sourceKey === "9") return { pair: origem };
+    return {};
+  });
+  assert.equal(prepared.units.length, 3);
+  assert.equal(prepared.units.flat().length, 3);
+  for (const [entry] of prepared.units) {
+    assert.ok(entry);
+    assert.equal(entry.issues.some(({ reason }) => reason === "m04_par_disputado"), true);
+    assert.equal(entry.money, undefined);
+  }
+});
+
+test("T-08D-PAR unidade: vínculo do par sem prova nominal financeira retém ambas as metades no modo monetário", async () => {
+  const { prepare } = await portaPar();
+  const pacote = pacotePar([
+    { sourceKey: "7", row: linhaCorrente(), pair: vinculoPar },
+    { sourceKey: "9", row: linhaCorrente(), pair: vinculoPar },
+  ]);
+  const prepared = prepare(tenantPar, "synthetic-m04-par", lotePar, { ...pacote, financialMoney: true }, provePar);
+  assert.equal(prepared.units.length, 1);
+  assert.equal(prepared.units[0]?.length, 2);
+  for (const entry of prepared.units[0]!) {
+    assert.ok(entry.issues.some(({ reason }) => reason === "m04_par_incompleto"));
+    assert.equal(entry.money, undefined);
+  }
 });
