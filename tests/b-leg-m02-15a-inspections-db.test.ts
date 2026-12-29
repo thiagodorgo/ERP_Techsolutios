@@ -96,7 +96,7 @@ if (!connectionString) {
     }
   });
 
-  test("M02-M14 DB: entrada da virada persiste acervo e espera e recusa manifesto reduzido no replay", async () => {
+  test("M02-M14 DB: entrada da virada preserva acervo e espera ao recusar vistorias ou mídia reduzidas", async () => {
     const ctx = await prepare("m14-integral");
     const tables = LEGACY_M02_TABLE_SPECS.map(({ name }) => ({
       name,
@@ -127,6 +127,14 @@ if (!connectionString) {
       loadLegacyCutover(ctx.role.client, actor, resumed, undefined, { m02: { ...m02, media: { ...m02.media, pieces: [] } } }),
       /legacy_import_checkpoint_identity_mismatch:m02_media_manifest/,
     );
+    const emptyTables = tables.map(({ name }) => ({ name, rows: [] }));
+    await assert.rejects(
+      loadLegacyCutover(ctx.role.client, actor, resumed, undefined, {
+        m02: { ...m02, tables: emptyTables, manifest: Object.fromEntries(emptyTables.map(({ name }) => [name, 0])) },
+      }),
+      { message: "legacy_import_checkpoint_identity_mismatch:m02_inspection_manifest" },
+    );
+    assert.deepEqual(await ctx.repo.findBatch(ctx.tenantId, first.id), first);
     const again = await loadLegacyCutover(ctx.role.client, actor, resumed, undefined, { m02 });
     assert.equal(again.id, first.id);
     assert.equal(again.rows_held, 1n);

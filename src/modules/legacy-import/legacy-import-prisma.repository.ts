@@ -109,6 +109,7 @@ import { PrismaPayoutRepository } from "../payouts/payout-store.prisma.js";
 import type { M05FiscalProfile, M05TaxRule } from "./importers/m05.import.js";
 import { assertNoStaleLegacyArchiveVersion } from "./legacy-archive-version-gate.js";
 import { canonicalJson } from "./legacy-row.transformer.js";
+import { assertLegacyM02InspectionManifest, type LegacyM02InspectionManifest } from "./importers/m02.js";
 import { claimLegacyImportBranchForWrite, readLegacyImportBranchBindingInTx } from "./legacy-import-branch-binding.js";
 
 type M04StoredRevision = HistoricalRecord & { links: Pick<HistoricalLink,
@@ -555,6 +556,7 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
             checkpoint: {
               m02SnapshotDate: input.m02SnapshotDate,
               ...(input.m02MediaManifestDigest && { m02MediaManifestDigest: input.m02MediaManifestDigest }),
+              ...(input.m02InspectionManifest && { m02InspectionManifest: input.m02InspectionManifest }),
             },
           }),
           operator_id: input.operatorId ?? null,
@@ -588,6 +590,7 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
             checkpoint: {
               m02SnapshotDate: input.m02SnapshotDate,
               ...(input.m02MediaManifestDigest && { m02MediaManifestDigest: input.m02MediaManifestDigest }),
+              ...(input.m02InspectionManifest && { m02InspectionManifest: input.m02InspectionManifest }),
             },
           }),
           operator_id: input.operatorId ?? null,
@@ -610,7 +613,9 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
     });
   }
 
-  acquireLeaseForBatch(tenantId: string, batchId: string, tariffIdentity?: string | null): Promise<LegacyImportLeaseIdentity> {
+  acquireLeaseForBatch(
+    tenantId: string, batchId: string, tariffIdentity?: string | null, m02InspectionManifest?: LegacyM02InspectionManifest,
+  ): Promise<LegacyImportLeaseIdentity> {
     return withTenantRls(this.client, tenantId, async (tx) => {
       const batch = await tx.legacyImportBatch.findFirst({ where: { tenant_id: tenantId, id: batchId } });
       if (!batch) throw new LegacyImportError("legacy_import_batch_not_found", "batch_not_found");
@@ -626,6 +631,7 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
       });
       // Se o checkpoint avançou após a leitura do runner, reverta também a aquisição da lease.
       if (tariffIdentity !== undefined) assertM03TariffSnapshot(resumed.checkpoint, tariffIdentity);
+      assertLegacyM02InspectionManifest(resumed.checkpoint, m02InspectionManifest);
       return lease;
     });
   }

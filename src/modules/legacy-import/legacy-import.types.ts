@@ -81,6 +81,8 @@ export type LegacyImportYardSelectionCheckpoint = {
   readonly userProjectionDigest?: string;
 };
 
+type LegacyM02InspectionManifest = import("./importers/m02.js").LegacyM02InspectionManifest;
+
 export type CreateLegacyImportBatchInput = LegacyImportBatchIdentity & {
   /** `patios.pa_id` do recorte. Ausente ou nulo identifica um lote sem recorte. */
   readonly targetYardLegacyId?: string | null;
@@ -89,6 +91,7 @@ export type CreateLegacyImportBatchInput = LegacyImportBatchIdentity & {
   readonly m04Checkpoint?: M04ArchiveCheckpoint;
   readonly m02SnapshotDate?: string;
   readonly m02MediaManifestDigest?: string;
+  readonly m02InspectionManifest?: LegacyM02InspectionManifest;
   readonly operatorId?: string | null;
   readonly actorUserId?: string | null;
   /** Versão aprovada do de-para empresa antiga → filial (D-M02-7). */
@@ -375,7 +378,9 @@ export interface LegacyImportRepository {
     input: CreateLegacyImportBatchInput,
   ): Promise<{ readonly batch: LegacyImportBatch; readonly lease: LegacyImportLeaseIdentity }>;
   /** D2 — toma a lease de um lote existente: mesmo lote expirado gera geração+1; outro lote/lease viva recusa. */
-  acquireLeaseForBatch?(tenantId: string, batchId: string, tariffIdentity?: string | null): Promise<LegacyImportLeaseIdentity>;
+  acquireLeaseForBatch?(
+    tenantId: string, batchId: string, tariffIdentity?: string | null, m02InspectionManifest?: LegacyM02InspectionManifest,
+  ): Promise<LegacyImportLeaseIdentity>;
   findBatch(tenantId: string, batchId: string): Promise<LegacyImportBatch | null>;
   resumeBatch(tenantId: string, batchId: string, input: ResumeLegacyImportBatchInput, lease?: LegacyImportLeaseIdentity): Promise<LegacyImportBatch>;
   /** D3 — renova o prazo do dono vigente e não expirado; zero linhas = lease perdida. */

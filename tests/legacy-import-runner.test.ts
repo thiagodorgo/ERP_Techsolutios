@@ -94,7 +94,8 @@ test("M02-M14: carga autenticada encaminha seis tabelas e a copia privada; repla
   const input = syntheticInput();
   const tables = LEGACY_M02_TABLE_SPECS.map(({ name, keyColumn, columns }) => ({
     name,
-    rows: [Object.fromEntries(columns.map((column) => [column, column === keyColumn ? "125" : null]))],
+    rows: ["125", "126"].map((key) =>
+      Object.fromEntries(columns.map((column) => [column, column === keyColumn ? key : null]))),
   }));
   const manifest = syntheticManifest(tables);
   const actor = { tenantId, userId: randomUUID(), roles: ["tenant_admin"], permissions: ["legacy_import:run"] } as never;
@@ -113,7 +114,8 @@ test("M02-M14: carga autenticada encaminha seis tabelas e a copia privada; repla
     async projectM02Inspections(tenant: string, projection: ProjectLegacyM02InspectionsInput) {
       assert.equal(tenant, tenantId);
       snapshots.push(projection);
-      return { total: 6, held: 6, projected: 0, excluded: 0 };
+      const total = projection.tables.reduce((count, table) => count + table.rows.length, 0);
+      return { total, held: total, projected: 0, excluded: 0 };
     },
     async projectM02Media(tenant: string, projection: ApplyLegacyM02MediaInput) {
       assert.equal(tenant, tenantId);
@@ -144,14 +146,14 @@ test("M02-M14: carga autenticada encaminha seis tabelas e a copia privada; repla
     /legacy_m02_manifest_table_required:vistoriamoto/,
   );
   await assert.rejects(
-    loadLegacySnapshot(service, actor, input, undefined, { m02: { ...m02, manifest: { ...manifest, vistoriamoto: 2 } } }),
+    loadLegacySnapshot(service, actor, input, undefined, { m02: { ...m02, manifest: { ...manifest, vistoriamoto: 3 } } }),
     /legacy_m02_manifest_count_mismatch:vistoriamoto/,
   );
   assert.equal(repository.batch, undefined);
   const first = await loadLegacySnapshot(service, actor, input, undefined, { m02 });
   const rows = Object.values(input.manifest).reduce((sum, count) => sum + BigInt(count), 0n);
-  assert.equal(first.rows_read, rows + 6n);
-  assert.equal(first.rows_held, 6n);
+  assert.equal(first.rows_read, rows + 12n);
+  assert.equal(first.rows_held, 12n);
   assert.equal(repository.commits.some((name) => Object.hasOwn(manifest, name)), false);
   assert.deepEqual(snapshots[0]?.tables, tables);
   assert.equal(snapshots[0]?.requireProvenYard, true);
@@ -172,11 +174,45 @@ test("M02-M14: carga autenticada encaminha seis tabelas e a copia privada; repla
     loadLegacySnapshot(service, actor, resumed, undefined, { m02: { ...m02, snapshotDate: "2026-11-19" } }),
     /legacy_import_checkpoint_identity_mismatch:m02_snapshot_date/,
   );
+  assert.deepEqual(Object.keys(first.checkpoint.m02InspectionManifest).sort(), tables.map(({ name }) => name).sort());
+  for (const { name, keyColumn, dateColumn } of LEGACY_M02_TABLE_SPECS) {
+    const table = tables.find((entry) => entry.name === name)!;
+    assert.equal(first.checkpoint.m02InspectionManifest[name].count, 2);
+    assert.match(first.checkpoint.m02InspectionManifest[name].digest, /^[a-f0-9]{64}$/);
+    const changedRow = { ...table.rows[0], [keyColumn]: "127" };
+    const changes = {
+      vazia: [],
+      menor: table.rows.slice(0, 1),
+      maior: [...table.rows, changedRow],
+      conteúdo: [{ ...table.rows[0], [dateColumn]: "2026-11-17" }, table.rows[1]!],
+    };
+    for (const [kind, changedRows] of Object.entries(changes)) {
+      const changedTables = tables.map((entry) => entry.name === name ? { name, rows: changedRows } : entry);
+      await assert.rejects(
+        loadLegacySnapshot(service, actor, resumed, undefined, {
+          m02: { ...m02, tables: changedTables, manifest: syntheticManifest(changedTables) },
+        }),
+        { message: "legacy_import_checkpoint_identity_mismatch:m02_inspection_manifest" },
+        `${name}: ${kind}`,
+      );
+      assert.deepEqual(repository.batch, first);
+    }
+  }
+  assert.equal(snapshots.length, 1);
+  assert.equal(mediaInputs.length, 1);
+
   const classifiedPieces: ApplyLegacyM02MediaInput["pieces"] = [
     { ...pieces[0]!, custody: { kind: "open", processId: randomUUID() } },
   ];
   const replay = await loadLegacySnapshot(service, actor, resumed, undefined, {
-    m02: { ...m02, media: { ...media, pieces: classifiedPieces } },
+    m02: {
+      ...m02,
+      tables: tables.map(({ name, rows }) => ({
+        name,
+        rows: [...rows].reverse().map((row) => Object.fromEntries(Object.entries(row).reverse())),
+      })),
+      media: { ...media, pieces: classifiedPieces },
+    },
   });
   assert.equal(replay.id, first.id);
   assert.equal(replay.rows_read, first.rows_read);
@@ -184,6 +220,15 @@ test("M02-M14: carga autenticada encaminha seis tabelas e a copia privada; repla
   assert.deepEqual(replay.checkpoint, first.checkpoint);
   assert.equal(snapshots.length, 2);
   assert.equal(mediaInputs.length, 2);
+
+  const newInput = { ...input, sourceSnapshot: "other-snapshot" };
+  const newTables = tables.map(({ name, rows }) => ({ name, rows: rows.slice(0, 1) }));
+  const next = await loadLegacySnapshot(service, actor, newInput, undefined, {
+    m02: { ...m02, sourceSnapshot: newInput.sourceSnapshot, tables: newTables, manifest: syntheticManifest(newTables) },
+  });
+  assert.notEqual(next.id, first.id);
+  assert.equal(next.state, "done");
+  assert.equal(next.rows_held, 6n);
 });
 
 test("F10a: retomada recusa trocar o pátio ou reaproveitar checkpoint sem seleção comprovada", async () => {
