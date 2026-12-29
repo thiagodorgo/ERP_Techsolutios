@@ -101,7 +101,7 @@ test("T-ADB03 e T-ADB04 histórico — GET recorta a saída física antes de con
           branch_id: org.branch.id, branch_name: "Filial A", entered_at: "2024-04-10T03:00:00.000Z",
           released_at: "2024-05-10T03:00:00.000Z",
           dfe: { type: "NF-e", number: "000123", issued_at: "2024-05-09T00:00:00.000Z", status: null },
-          transport: { modality: null }, sold_amount: null, currency: "BRL", buyer: "C. S.", amount_pending_review: true,
+          transport: { modality: null }, sold_amount: null, currency: "BRL", buyer: "C. S.", collector_name: null, amount_pending_review: true,
         }], "T-ADB04: somente a ficha do veículo, sem chave, link ou conteúdo fiscal");
         const missing = await get(org.yardUser, legacy + period + "&status=dfe_missing");
         assert.deepEqual(ids(missing), [org.second]);

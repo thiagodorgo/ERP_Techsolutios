@@ -225,7 +225,7 @@ if (!connectionString) {
   }
 
   function thirdBody(ctx: Ctx, overrides: Record<string, unknown> = {}): Record<string, unknown> {
-    return { winner_party_id: ctx.winnerId, collector_party_id: ctx.thirdId, collector_relationship: "Procurador", authorization_document_reference: "PROC-2026/01", ...overrides };
+    return { winner_party_id: ctx.winnerId, collector_party_id: ctx.thirdId, collector_relationship: "Procurador", authorization_document_reference: "PROC-2026/01", transport: { modality: "TOWED", plate: "ABC1D23", carrier_name: "Transportadora Teste" }, ...overrides };
   }
 
   function isAuction(status: number, reason: string) {

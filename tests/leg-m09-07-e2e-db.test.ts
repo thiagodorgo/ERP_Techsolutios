@@ -412,7 +412,7 @@ test("B-LEG-M09-07c · chamado importado chega à custódia e à liberação; re
     const before = { money: await moneyRows(), decisions: await decisionRows(), releases: await releaseRows(), events: await eventRows() };
     const originBefore = await admin.impoundProcess.findFirstOrThrow({ where: { tenant_id: org.tenantId, id: processId },
       select: { status: true, entered_at: true, frozen_at: true, yard_id: true, vehicle_plate: true } });
-    for (const key of ["release:revert", "impound:transition"]) {
+    for (const key of ["release:revert", "impound:transition", "impound:create"]) {
       const permission = await ensurePermission(admin, key);
       await admin.rolePermission.upsert({ where: { role_id_permission_id: { role_id: org.roleId, permission_id: permission.id } },
         create: { role_id: org.roleId, permission_id: permission.id }, update: {} });
