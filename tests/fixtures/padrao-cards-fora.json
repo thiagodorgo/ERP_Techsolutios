@@ -1,0 +1,21 @@
+{
+  "geradoPor": "scripts/padrao-cards-census.mjs",
+  "pisoLinhas": 30,
+  "chaves": [
+    "frontend/src/modules/finance/cheques/components/ChequesViewA.tsx:100 montado",
+    "frontend/src/modules/finance/cheques/components/ChequesViewA.tsx:91 montado",
+    "frontend/src/modules/finance/fiscal-documents/components/fiscal-documents.shared.tsx:166 montado",
+    "frontend/src/modules/finance/fiscal-documents/components/fiscal-documents.shared.tsx:181 montado",
+    "frontend/src/modules/fleet/statement/pages/ExtratoProfissionalPage.tsx:437 grade-inline",
+    "frontend/src/modules/patios/auction/components/RetiradosPanel.tsx:39 montado",
+    "frontend/src/modules/patios/legacy-billing/ConferenciaPeriodoAba.tsx:198 montado",
+    "frontend/src/modules/patios/processes/components/ChecklistRunsPanel.tsx:674 grade-inline",
+    "frontend/src/modules/patios/processes/components/NfseListPanel.tsx:105 grade-inline",
+    "frontend/src/modules/patios/processes/components/aparencias/ExitQueueViewA.tsx:141 montado",
+    "frontend/src/modules/patios/processes/components/aparencias/ProcessosViewA.tsx:132 montado",
+    "frontend/src/modules/patios/processes/pages/ProcessosPage.tsx:617 grade-inline",
+    "frontend/src/modules/users/components/UsersAccessPanels.tsx:76 montado",
+    "frontend/src/modules/users/components/UsersAccessPanels.tsx:80 montado",
+    "frontend/src/modules/work-orders/pages/views/work-orders.shared.tsx:408 montado"
+  ]
+}
