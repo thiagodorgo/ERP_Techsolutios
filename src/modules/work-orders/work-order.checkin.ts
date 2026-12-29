@@ -8,7 +8,7 @@ import type { CheckinEntry, WorkOrderActorContext, WorkOrderStatus } from "./wor
 // P-CHECKIN: uma OS só é gravada em `on_site` com um VEREDITO de check-in emitido aqui (`verifyCheckin`), num ponto só.
 // O veredito sai em três casos:
 //   plate_confirmed     — o pedido traz 2 caracteres que, normalizados, batem com o fim da placa do SERVIDOR;
-//   exempt_service_type — a OS não tem placa e o tipo do catálogo, resolvido pelo servidor, está na lista de isentos;
+//   exempt_service_type — a OS não tem placa e a declaração veicular ou a regra do catálogo legado a isenta;
 //   office              — a entrada é a rota HTTP de status e o ator é SÓ base.
 // Fora disso, a recusa é por padrão. A placa nunca vem do corpo do pedido.
 //
@@ -64,15 +64,19 @@ export function isCheckinOfficeOnly(actor: Pick<WorkOrderActorContext, "roles">)
   return hasOfficeRole && !hasFieldRole;
 }
 
-// ─── Isenção (P1 do dono): só `residencial`, literal ────────────────────────────────────────────
+// ─── Isenção por declaração (F25), com o tipo residencial legado do P1 ───────────────────────────
 export const CHECKIN_EXEMPT_SERVICE_TYPES: readonly string[] = Object.freeze(["residencial"]);
 
-export type CheckinServiceTypeInfo = { readonly serviceType: string | null } | null;
+export type CheckinServiceTypeInfo = { readonly serviceType: string | null; readonly isVehicleService?: boolean } | null;
 
-function isCheckinExemptServiceType(typeInfo: CheckinServiceTypeInfo): boolean {
-  // `typeInfo` nulo (sem catálogo, sem resolver, ou de outra organização) NÃO isenta.
-  const exempt = typeInfo !== null && CHECKIN_EXEMPT_SERVICE_TYPES.includes(typeInfo.serviceType ?? "");
-  return exempt;
+function isCheckinExemptServiceType(
+  typeInfo: CheckinServiceTypeInfo,
+  details: Readonly<Record<string, unknown>> | null | undefined,
+): boolean {
+  if (typeInfo?.isVehicleService !== undefined) return !typeInfo.isVehicleService;
+  const declaration = details?.is_vehicle;
+  if (typeof declaration === "boolean") return !declaration;
+  return typeInfo !== null && CHECKIN_EXEMPT_SERVICE_TYPES.includes(typeInfo.serviceType ?? "");
 }
 
 // ─── Normalização da placa (C26-07 e C26R2-03, emenda E-03; C2-01 da junta do PR #534) ──────────
@@ -84,7 +88,7 @@ function isCheckinExemptServiceType(typeInfo: CheckinServiceTypeInfo): boolean {
 // e "SEM PLACA", "ZERO KM", "A DEFINIR" e o código da OS ("OS-000041", duas letras) não dão nada.
 const PLATE_SEPARATOR = "[\\s._\\-\\u2010-\\u2015\\u2212]";
 const PLATE_UF_SUFFIX = "(?:AC|AL|AP|AM|BA|CE|DF|ES|GO|MA|MT|MS|MG|PA|PB|PR|PE|PI|RJ|RN|RS|RO|RR|SC|SP|SE|TO)";
-const BR_PLATE_PATTERN = new RegExp(
+export const BR_PLATE_PATTERN = new RegExp(
   `(?<![A-Z0-9])([A-Z])${PLATE_SEPARATOR}?([A-Z])${PLATE_SEPARATOR}?([A-Z])${PLATE_SEPARATOR}{0,3}` +
     `([0-9])${PLATE_SEPARATOR}?([A-Z0-9])${PLATE_SEPARATOR}?([0-9])${PLATE_SEPARATOR}?([0-9])` +
     `(?:${PLATE_SEPARATOR}{0,3}${PLATE_UF_SUFFIX})?(?![A-Z0-9])`,
@@ -92,7 +96,7 @@ const BR_PLATE_PATTERN = new RegExp(
 );
 
 /** NFKC e maiúsculas: a mesma dobra para a placa e para o que foi digitado. */
-function foldPlateText(text: string): string {
+export function foldPlateText(text: string): string {
   return text.normalize("NFKC").toUpperCase();
 }
 
@@ -170,7 +174,7 @@ export function verifyCheckin(
   if (officeEntry) return issueVerdict("office");
 
   const reference = resolveCheckinReference(current.serviceDetails);
-  const exempt = isCheckinExemptServiceType(typeInfo);
+  const exempt = isCheckinExemptServiceType(typeInfo, current.serviceDetails);
   if (reference === null && !exempt) throw checkinError("checkin_reference_missing");
   if (reference === null) return issueVerdict("exempt_service_type");
 
@@ -259,6 +263,6 @@ export function describeCheckinMode(
 ): CheckinListDescription {
   const reference = resolveCheckinReference(serviceDetails);
   if (reference !== null) return { mode: "plate", plateTail: reference.slice(-2) };
-  if (isCheckinExemptServiceType(typeInfo)) return { mode: "exempt", plateTail: null };
+  if (isCheckinExemptServiceType(typeInfo, serviceDetails)) return { mode: "exempt", plateTail: null };
   return { mode: "reference_missing", plateTail: null };
 }

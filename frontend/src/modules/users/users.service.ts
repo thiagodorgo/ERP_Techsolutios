@@ -2,6 +2,8 @@ import { isMockMode } from "../../config/env";
 import { ApiError, apiData, apiRequest } from "../../services/api/client";
 import { parseScreenAccess, type UserScreenAccess } from "./screen-access.view-model";
 import { adaptCreatedUserResponse, adaptPasswordResetResponse, adaptSecondFactorResetResponse, adaptUserOptionsResponse, adaptUserResponse, adaptUsersResponse } from "./users.adapter";
+import { adaptUserPersonalPending, type UserPersonalPending } from "./personal-data-status";
+import type { PersonalValues } from "../personal-data/personal-data";
 import type {
   CreatedUserResult,
   PasswordResetResult,
@@ -303,4 +305,14 @@ function adaptRoleDefinitions(raw: unknown): RoleDefinition[] {
     out.push({ role: row.role, permissions: row.permissions.filter((p): p is string => typeof p === "string") });
   }
   return out;
+}
+
+// B-CADASTROS F11 — GET /users/personal-data-status (perm users.read) e PATCH /users/:userId/personal-data (users.manage).
+export async function listPersonalDataStatus(context: UsersApiContext): Promise<ReadonlyMap<string, UserPersonalPending>> {
+  if (isMockMode()) return new Map();
+  return adaptUserPersonalPending(await apiData<unknown>("/users/personal-data-status", context));
+}
+
+export async function completeUserPersonalData(context: UsersApiContext, userId: string, patch: PersonalValues): Promise<void> {
+  await apiRequest<unknown>(`/users/${encodeURIComponent(userId)}/personal-data`, { ...context, method: "PATCH", body: patch });
 }

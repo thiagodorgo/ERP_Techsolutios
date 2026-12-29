@@ -65,7 +65,7 @@ test("BO10 · quitação integral retira o veículo do lote e preserva o recibo 
     branchId: null, name: "Leilão de teste", auctionOn: new Date(Date.now() + 86_400_000),
     edictOn: null, classification: null, legacyClassificationLabel: null,
   });
-  await auctions.addLot(tenantId, event.id, process.id, actor.userId, null, null);
+  await auctions.addLot(tenantId, event.id, process.id, actor.userId, "CONSERVED", null);
   assert.equal(await auctions.hasActiveLot(tenantId, process.id), true);
   const receipt = await pay();
   assert.equal(await auctions.hasActiveLot(tenantId, process.id), false);

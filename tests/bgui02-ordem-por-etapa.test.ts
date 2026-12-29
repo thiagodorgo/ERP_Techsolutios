@@ -20,7 +20,7 @@ test("T1 · Entrega e depois Coleta (2 PATCH de uma linha) → a primária é a 
   await withApi(async ({ baseUrl, seed }) => {
     const coleta = await publishTemplate(baseUrl, seed, "Vistoria de coleta");
     const entrega = await publishTemplate(baseUrl, seed, "Vistoria de entrega");
-    const wo = await createWO(baseUrl, seed, { title: "OS guincho — entrega antes" });
+    const wo = await createWO(baseUrl, seed, { service_details: { is_vehicle: false }, title: "OS guincho — entrega antes" });
 
     assert.equal((await adjust(baseUrl, seed, wo.id, { add: [{ checklistId: entrega.id, role: "delivery" }] })).status, 200);
     assert.equal((await adjust(baseUrl, seed, wo.id, { add: [{ checklistId: coleta.id, role: "collection" }] })).status, 200);
@@ -44,7 +44,7 @@ test("T2 · OS antiga com checklistId (vira geral) + Coleta → a primária é a
   await withApi(async ({ baseUrl, seed }) => {
     const geral = await publishTemplate(baseUrl, seed, "Vistoria padrão");
     const coleta = await publishTemplate(baseUrl, seed, "Vistoria de coleta");
-    const wo = await createWO(baseUrl, seed, { title: "OS antiga", checklistId: geral.id });
+    const wo = await createWO(baseUrl, seed, { service_details: { is_vehicle: false }, title: "OS antiga", checklistId: geral.id });
 
     const before = await getWO(baseUrl, seed, wo.id);
     assert.deepEqual(before.checklists.map((line: Line) => `${line.role}:${line.checklistId}`), [`generic:${geral.id}`]);
@@ -71,7 +71,7 @@ test("T3 · criação com [Entrega, Coleta] → o espelho da criação aponta a 
     const coleta = await publishTemplate(baseUrl, seed, "Vistoria de coleta");
     const entrega = await publishTemplate(baseUrl, seed, "Vistoria de entrega");
     const wo = await createWO(baseUrl, seed, {
-      title: "OS criada com a entrega primeiro",
+      service_details: { is_vehicle: false }, title: "OS criada com a entrega primeiro",
       checklists: [
         { checklistId: entrega.id, role: "delivery" },
         { checklistId: coleta.id, role: "collection" },
@@ -89,7 +89,7 @@ test("T4 · OS enviada só com entrega + incluir coleta → 409 collection_after
   await withApi(async ({ baseUrl, seed }) => {
     const coleta = await publishTemplate(baseUrl, seed, "Vistoria de coleta");
     const entrega = await publishTemplate(baseUrl, seed, "Vistoria de entrega");
-    const wo = await createWO(baseUrl, seed, { title: "OS enviada sem coleta" });
+    const wo = await createWO(baseUrl, seed, { service_details: { is_vehicle: false }, title: "OS enviada sem coleta" });
     assert.equal((await adjust(baseUrl, seed, wo.id, { add: [{ checklistId: entrega.id, role: "delivery" }] })).status, 200);
     assert.equal((await createDispatch(baseUrl, seed, wo.id, seed.techA.id)).status, 201);
 
@@ -117,7 +117,7 @@ test("T4b · OS enviada COM coleta + incluir outra coleta → aceita (a guarda v
   await withApi(async ({ baseUrl, seed }) => {
     const coleta = await publishTemplate(baseUrl, seed, "Vistoria de coleta");
     const coleta2 = await publishTemplate(baseUrl, seed, "Vistoria de coleta 2");
-    const wo = await createWO(baseUrl, seed, { title: "OS enviada com coleta" });
+    const wo = await createWO(baseUrl, seed, { service_details: { is_vehicle: false }, title: "OS enviada com coleta" });
     assert.equal((await adjust(baseUrl, seed, wo.id, { add: [{ checklistId: coleta.id, role: "collection" }] })).status, 200);
     assert.equal((await createDispatch(baseUrl, seed, wo.id, seed.techA.id)).status, 201);
 
@@ -132,7 +132,7 @@ test("T5 · Coleta e depois Entrega (o fluxo de hoje) → o mesmo resultado: as 
   await withApi(async ({ baseUrl, seed }) => {
     const coleta = await publishTemplate(baseUrl, seed, "Vistoria de coleta");
     const entrega = await publishTemplate(baseUrl, seed, "Vistoria de entrega");
-    const wo = await createWO(baseUrl, seed, { title: "OS no fluxo normal" });
+    const wo = await createWO(baseUrl, seed, { service_details: { is_vehicle: false }, title: "OS no fluxo normal" });
     assert.equal((await adjust(baseUrl, seed, wo.id, { add: [{ checklistId: coleta.id, role: "collection" }] })).status, 200);
     assert.equal((await adjust(baseUrl, seed, wo.id, { add: [{ checklistId: entrega.id, role: "delivery" }] })).status, 200);
 
@@ -148,7 +148,7 @@ test("T6 · G1@0, G2@1 e Entrega@2 → a ordem do checklists[] é G1, G2, E (as 
     const g1 = await publishTemplate(baseUrl, seed, "Geral 1");
     const g2 = await publishTemplate(baseUrl, seed, "Geral 2");
     const entrega = await publishTemplate(baseUrl, seed, "Vistoria de entrega");
-    const wo = await createWO(baseUrl, seed, { title: "OS com gerais" });
+    const wo = await createWO(baseUrl, seed, { service_details: { is_vehicle: false }, title: "OS com gerais" });
     for (const body of [
       { add: [{ checklistId: g1.id, role: "generic" }] },
       { add: [{ checklistId: g2.id, role: "generic" }] },
@@ -170,7 +170,7 @@ test("T7 · o carimbo certo: depois do despacho de Entrega@0 + Coleta@1, cada li
   await withApi(async ({ baseUrl, seed }) => {
     const coleta = await publishTemplate(baseUrl, seed, "Vistoria de coleta");
     const entrega = await publishTemplate(baseUrl, seed, "Vistoria de entrega");
-    const wo = await createWO(baseUrl, seed, { title: "OS carimbo" });
+    const wo = await createWO(baseUrl, seed, { service_details: { is_vehicle: false }, title: "OS carimbo" });
     assert.equal((await adjust(baseUrl, seed, wo.id, { add: [{ checklistId: entrega.id, role: "delivery" }] })).status, 200);
     assert.equal((await adjust(baseUrl, seed, wo.id, { add: [{ checklistId: coleta.id, role: "collection" }] })).status, 200);
     assert.equal((await createDispatch(baseUrl, seed, wo.id, seed.techA.id)).status, 201);
@@ -194,7 +194,7 @@ test("T9 · caracterização: OS enviada com coleta sem execução — retirar p
     const coleta = await publishTemplate(baseUrl, seed, "Vistoria de coleta");
     const coleta2 = await publishTemplate(baseUrl, seed, "Vistoria de coleta 2");
     const entrega = await publishTemplate(baseUrl, seed, "Vistoria de entrega");
-    const wo = await createWO(baseUrl, seed, { title: "OS em voo pela regra antiga" });
+    const wo = await createWO(baseUrl, seed, { service_details: { is_vehicle: false }, title: "OS em voo pela regra antiga" });
     assert.equal((await adjust(baseUrl, seed, wo.id, { add: [{ checklistId: entrega.id, role: "delivery" }] })).status, 200);
     assert.equal((await createDispatch(baseUrl, seed, wo.id, seed.techA.id)).status, 201);
     const { getMemoryWorkOrderRepositoryForTests } = await import("../src/modules/work-orders/work-order.service.js");
@@ -226,7 +226,7 @@ test("T9 · caracterização: OS enviada com coleta sem execução — retirar p
 test("T10 · OS enviada SEM nenhuma vistoria + incluir coleta → 409 collection_after_dispatch, sem mudar nada", async () => {
   await withApi(async ({ baseUrl, seed }) => {
     const coleta = await publishTemplate(baseUrl, seed, "Vistoria de coleta");
-    const wo = await createWO(baseUrl, seed, { title: "OS enviada sem vistoria" });
+    const wo = await createWO(baseUrl, seed, { service_details: { is_vehicle: false }, title: "OS enviada sem vistoria" });
     assert.equal((await createDispatch(baseUrl, seed, wo.id, seed.techA.id)).status, 201);
 
     const before = await getWO(baseUrl, seed, wo.id);
@@ -254,11 +254,11 @@ test("T10 (controle) · OS não enviada → 200; só despacho cancelado → 200;
     const coleta = await publishTemplate(baseUrl, seed, "Vistoria de coleta");
     const coleta2 = await publishTemplate(baseUrl, seed, "Vistoria de coleta 2");
 
-    const naoEnviada = await createWO(baseUrl, seed, { title: "OS ainda não enviada" });
+    const naoEnviada = await createWO(baseUrl, seed, { service_details: { is_vehicle: false }, title: "OS ainda não enviada" });
     const incluida = await adjust(baseUrl, seed, naoEnviada.id, { add: [{ checklistId: coleta.id, role: "collection" }] });
     assert.equal(incluida.status, 200, JSON.stringify(incluida.body));
 
-    const cancelada = await createWO(baseUrl, seed, { title: "OS com o envio cancelado" });
+    const cancelada = await createWO(baseUrl, seed, { service_details: { is_vehicle: false }, title: "OS com o envio cancelado" });
     const dispatch = await createDispatch(baseUrl, seed, cancelada.id, seed.techA.id);
     assert.equal(dispatch.status, 201, JSON.stringify(dispatch.body));
     const cancel = await cancelDispatch(baseUrl, seed, dispatch.body.data.id as string);
@@ -282,7 +282,7 @@ test("T11 · só a linha viva congelada (despacho cancelado, espelho null) + inc
     const geral = await publishTemplate(baseUrl, seed, "Vistoria padrão");
     const entrega = await publishTemplate(baseUrl, seed, "Vistoria de entrega");
     const coleta = await publishTemplate(baseUrl, seed, "Vistoria de coleta");
-    const wo = await createWO(baseUrl, seed, { title: "OS com a geral arquivada", checklistId: geral.id });
+    const wo = await createWO(baseUrl, seed, { service_details: { is_vehicle: false }, title: "OS com a geral arquivada", checklistId: geral.id });
     assert.equal((await adjust(baseUrl, seed, wo.id, { add: [{ checklistId: entrega.id, role: "delivery" }] })).status, 200);
     const geralAtual = await req(baseUrl, `/api/v1/tenant/checklists/${geral.id}`, { headers: headers(seed, "tenant_admin") });
     assert.equal(geralAtual.status, 200, JSON.stringify(geralAtual.body));

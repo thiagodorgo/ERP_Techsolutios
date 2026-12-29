@@ -87,7 +87,7 @@ if (!connectionString) {
         presentations: { findById: async () => ({ releaseId }) } as never,
         // A foto vem do serviço de pátio; aqui só a trilha I10 é medida, contra o CHECK real do Postgres.
         impound: {
-          listRepairPhotos: async () => [{ id: photoId, position: "PHOTO_01", createdAt: new Date() }],
+          listRepairPhotos: async () => [{ id: photoId, position: "PHOTO_01", status: "stored", createdAt: new Date() }],
           addInspectionPhoto: async () => ({ id: photoId, position: "PHOTO_01", createdAt: new Date() }),
           getInspectionPhotoDownload: async () => ({ body: Buffer.from("x"), fileName: "f.jpg", mimeType: "image/jpeg" }),
         } as never,

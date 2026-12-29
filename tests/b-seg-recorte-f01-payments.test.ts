@@ -294,7 +294,15 @@ test("T-F01-COMPOSE: app → router → default → builder(prisma) → leitor c
   const services = newsOf(builder, "ImpoundPaymentService");
   assert.equal(services.length, 1);
   const args = services[0]!.arguments ?? [];
-  assert.ok(isNewWithClient(args[0], "RlsPrismaImpoundPaymentRepository", clientName), "o repositório não usa o mesmo client");
+  const repository = args[0];
+  assert.ok(repository && ts.isNewExpression(repository) && isIdentifier(repository.expression, "RlsPrismaImpoundPaymentRepository"));
+  assert.equal(repository.arguments?.length, 2);
+  assert.ok(isIdentifier(repository.arguments?.[0], clientName), "o repositório não usa o mesmo client");
+  assert.equal(repository.arguments?.[1]?.getText(service), "ports.ledgerInputsInTransaction");
+  const ledgerInputs = ports.properties.find(property =>
+    ts.isPropertyAssignment(property) && isIdentifier(property.name, "ledgerInputsInTransaction"));
+  assert.ok(ledgerInputs && ts.isPropertyAssignment(ledgerInputs));
+  assert.ok(isIdentifier(ledgerInputs.initializer, "createPrismaImpoundLedgerInputs"));
   assert.ok(isIdentifier(args[4], "scopeReader"), "o serviço não recebe o leitor");
   assert.ok(isIdentifier(args[5], "processes"), "o serviço não recebe o portão");
 

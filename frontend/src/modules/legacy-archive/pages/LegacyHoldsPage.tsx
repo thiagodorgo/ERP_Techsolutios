@@ -4,6 +4,7 @@ import { Link, useInRouterContext } from "react-router-dom";
 
 import { FilterChip, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction } from "../../../components/patterns";
 import { Alert, Button, ErrorState, Modal, Skeleton } from "../../../components/ui";
+import { resolveFrontendRoles } from "../../auth/auth.adapter";
 import { ApiError } from "../../../services/api/client";
 import { useAuth } from "../../../providers/AuthProvider";
 import { usePermissions } from "../../../providers/PermissionProvider";
@@ -39,8 +40,14 @@ const CARDS = [
 ] as const;
 export function LegacyHoldsPage() {
   const { permissions } = usePermissions();
-  const canResolve = permissions.includes("legacy_import:hold_resolve");
   const { session } = useAuth();
+  const backendRoles = session?.user.backendRoles;
+  const roles = backendRoles ? resolveFrontendRoles(backendRoles) : session?.user.roles;
+  const canResolveHolds = ["legacy_import:read", "legacy_import:read_holds", "legacy_import:hold_resolve"]
+    .every((permission) => permissions.includes(permission));
+  const canReconcile = permissions.includes("payouts:reconcile") && !roles?.includes("Super Admin");
+  const canResolve = (issue: LegacyImportIssue) =>
+    canResolveHolds && (issue.issueCode !== "M05_E02" || canReconcile);
   // M11-09b — contas antigas: as mesmas chaves da rota e só o administrador da empresa. O servidor decide de novo.
   const canSeeAccounts = session?.user.backendRoles?.includes("tenant_admin") === true
     && permissions.includes("legacy_import:read") && permissions.includes("legacy_import:read_holds");
@@ -104,7 +111,7 @@ export function LegacyHoldsPage() {
   };
 
   const submit = async () => {
-    if (!action || !note.trim()) return;
+    if (!action || !canResolve(action.issue) || !note.trim()) return;
     setBusy(true);
     setMessage(null);
     try {
@@ -121,6 +128,7 @@ export function LegacyHoldsPage() {
   };
 
   const onDecide = (issue: LegacyImportIssue, decision: LegacyHoldDecision) => {
+    if (!canResolve(issue)) return;
     setAction({ issue, decision });
     setNote("");
     setMessage(null);
@@ -253,7 +261,7 @@ export function LegacyHoldsPage() {
       ) : null}
 
       {accountsOpen && canSeeAccounts && session ? (
-        <ReactivationDialog context={context} actorId={session.user.id} canApprove={canResolve} onClose={() => setAccountsOpen(false)} />
+        <ReactivationDialog context={context} actorId={session.user.id} canApprove={canResolveHolds} onClose={() => setAccountsOpen(false)} />
       ) : null}
 
       {archive ? (

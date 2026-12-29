@@ -2,6 +2,7 @@ import type { AttachmentUpload } from "../attachments/attachment.storage.js";
 import type { AuthorityReleaseApprovalRepository } from "./authority-release-approval.types.js";
 import type { PresentationRepository } from "../impound/impound.presentation.repository.js";
 import type { ImpoundService } from "../impound/impound.service.js";
+import { ImpoundError } from "../impound/impound.types.js";
 import {
   derivePhotoRefKey,
   constantTimeEqual,
@@ -69,10 +70,24 @@ export type AuthorityRepairPhotoItem = {
   readonly opaqueRef: string;
   readonly position: string;
   readonly capturedAt: string;
+  // B-RAP-REPARO-REAPRESENTACAO (P-REPARO-SITUACAO-SERVIDOR) — a situação do item e o motivo da recusa quando a
+  // foto, já aceita (stored), é recusada depois pelo operador (invalidated). Motivo ausente = null.
+  readonly status: string;
+  readonly rejectionReason: string | null;
+};
+
+type InvalidatedRepairPhotoItem = AuthorityRepairPhotoItem & {
+  readonly status: "invalidated";
+  readonly invalidatedAt: string | null;
+  readonly reason: string | null;
 };
 
 export type AuthorityRepairPhotoResult =
-  | { readonly kind: "ok"; readonly photos: readonly AuthorityRepairPhotoItem[] }
+  | {
+      readonly kind: "ok";
+      readonly photos: readonly AuthorityRepairPhotoItem[];
+      readonly invalidatedPhotos: readonly InvalidatedRepairPhotoItem[];
+    }
   | { readonly kind: "created"; readonly photo: AuthorityRepairPhotoItem }
   | { readonly kind: "download"; readonly file: Awaited<ReturnType<ImpoundService["getInspectionPhotoDownload"]>> }
   | { readonly kind: "session_invalid" }
@@ -97,9 +112,27 @@ export class AuthorityRepairPhotoService {
       await this.log("REPAIR_PHOTO_LISTED", "NOT_FOUND", undefined, access);
       return this.settle(startMs, { kind: "not_found" });
     }
-    const photos = await this.deps.impound.listRepairPhotos(this.actor(access.credentialId), ctx.processId, ctx.presentationId);
+    const history = await this.deps.impound.listRepairPhotos(
+      this.actor(access.credentialId), ctx.processId, ctx.presentationId, true,
+    );
+    const photos: AuthorityRepairPhotoItem[] = [];
+    const invalidatedPhotos: InvalidatedRepairPhotoItem[] = [];
+    for (const photo of history) {
+      if (photo.status === "stored") {
+        photos.push(this.toItem(photo, ctx.processId));
+      } else if (photo.status === "invalidated") {
+        const item = this.toItem(photo, ctx.processId);
+        photos.push(item);
+        invalidatedPhotos.push({
+          ...item,
+          status: "invalidated",
+          invalidatedAt: photo.invalidatedAt?.toISOString() ?? null,
+          reason: photo.invalidatedReason ?? null,
+        });
+      }
+    }
     await this.log("REPAIR_PHOTO_LISTED", "AUTHORIZED", ctx.processId, access);
-    return this.settle(startMs, { kind: "ok", photos: photos.map((photo) => this.toItem(photo, ctx.processId)) });
+    return this.settle(startMs, { kind: "ok", photos, invalidatedPhotos });
   }
 
   async upload(
@@ -164,9 +197,17 @@ export class AuthorityRepairPhotoService {
       await this.log("REPAIR_PHOTO_DOWNLOADED", "NOT_FOUND", undefined, access);
       return this.settle(startMs, { kind: "not_found" });
     }
-    const file = await this.deps.impound.getInspectionPhotoDownload(this.actor(access.credentialId), ctx.processId, attachmentId);
-    await this.log("REPAIR_PHOTO_DOWNLOADED", "AUTHORIZED", ctx.processId, access);
-    return this.settle(startMs, { kind: "download", file });
+    try {
+      const file = await this.deps.impound.getInspectionPhotoDownload(
+        this.actor(access.credentialId), ctx.processId, attachmentId, false,
+      );
+      await this.log("REPAIR_PHOTO_DOWNLOADED", "AUTHORIZED", ctx.processId, access);
+      return this.settle(startMs, { kind: "download", file });
+    } catch (error) {
+      if (!(error instanceof ImpoundError) || error.reason !== "photo_not_found") throw error;
+      await this.log("REPAIR_PHOTO_DOWNLOADED", "NOT_FOUND", undefined, access);
+      return this.settle(startMs, { kind: "not_found" });
+    }
   }
 
   // Toda tentativa entra na trilha I10 (mesma disciplina de AuthorityCustodyDocumentService): sessão inválida,
@@ -245,11 +286,16 @@ export class AuthorityRepairPhotoService {
     };
   }
 
-  private toItem(photo: { readonly id: string; readonly position: string; readonly createdAt: Date }, processId: string): AuthorityRepairPhotoItem {
+  private toItem(
+    photo: { readonly id: string; readonly position: string; readonly createdAt: Date; readonly status: string; readonly invalidatedReason?: string },
+    processId: string,
+  ): AuthorityRepairPhotoItem {
     return {
       opaqueRef: photoRef(derivePhotoRefKey(this.deps.logSecret), photo.id, processId),
       position: photo.position,
       capturedAt: photo.createdAt.toISOString(),
+      status: photo.status,
+      rejectionReason: photo.invalidatedReason ?? null,
     };
   }
 

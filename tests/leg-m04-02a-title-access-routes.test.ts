@@ -82,6 +82,57 @@ test("T-07A-02: a baixa exige a tela do lado da conta", async () => {
   });
 });
 
+test("T-TOP-03: as cinco rotas exigem a tela do lado efetivo do título", async () => {
+  await withTitleApi(async ({ baseUrl, tenantA }) => {
+    for (const [allowed, denied, screen, tab] of [
+      ["payable", "receivable", "screen:finance.payables", "pag"],
+      ["receivable", "payable", "screen:finance.receivables", "rec"],
+    ] as const) {
+      const allowedId = await createTitle(baseUrl, tenantA, allowed);
+      const deniedId = await createTitle(baseUrl, tenantA, denied);
+      const allowedBody = await titleBody(tenantA, allowed);
+      const deniedBody = await titleBody(tenantA, denied);
+      const payment = { account_id: allowedBody.account_id, amount: 100, payment_method: "pix", occurred_at: "2027-03-10" };
+      const routes = (side: string, id: string, body: typeof allowedBody) => [
+        ["GET", `/financial-titles?view=${side}_open`, undefined, 200],
+        ["GET", `/financial-titles/next-document?direction=${side}`, undefined, 200],
+        ["GET", `/financial-titles/${id}`, undefined, 200],
+        ["POST", "/financial-titles", body, 201],
+        ["POST", `/financial-titles/${id}/pay`, payment, 201],
+      ] as const;
+      const call = (method: string, path: string, body?: Record<string, unknown>, page?: string) =>
+        requestJson(baseUrl, `/api/v1${path}`, {
+          method, body,
+          headers: {
+            ...permissionHeaders(tenantA, "legacy_finance", [screen, "financial_titles:read", "financial_titles:create", "financial_entries:create"]),
+            ...(page ? { "x-screen-path": page } : {}),
+          },
+        });
+      for (const [method, path, body] of routes(denied, deniedId, deniedBody)) {
+        for (const page of ["/finance", "/finance?aba=pag", "/finance?aba=rec", undefined]) {
+          const response = await call(method, path, body, page);
+          assert.deepEqual([response.status, response.body.error?.reason], [403, "screen_permission_required"], `${method} ${path} de ${page}`);
+        }
+      }
+      const list = await call("GET", "/financial-titles");
+      assert.equal(list.status, 200);
+      assert.ok(list.body.items.some(({ id }: { id: string }) => id === allowedId));
+      assert.ok(list.body.items.every(({ direction }: { direction: string }) => direction === allowed));
+      const unknownId = randomUUID();
+      const missingTitle = await call("POST", `/financial-titles/${unknownId}/pay`, payment);
+      assert.deepEqual([missingTitle.status, missingTitle.body.error?.reason], [404, "title_not_found"]);
+      for (const query of ["", "?direction=invalid"]) {
+        const next = await call("GET", `/financial-titles/next-document${query}`);
+        assert.deepEqual([next.status, next.body.error?.reason], [400, "invalid_direction"]);
+      }
+      for (const [method, path, body, status] of routes(allowed, allowedId, allowedBody)) {
+        const response = await call(method, path, body, `/finance?aba=${tab}`);
+        assert.equal(response.status, status, `${method} ${path}: ${JSON.stringify(response.body)}`);
+      }
+    }
+  });
+});
+
 for (const [name, path, action, screen] of [
   ["Contas", "/financial-accounts", "financial_accounts:read", "screen:finance.accounts"],
   ["Conciliação", "/financial-entries/reconciliation-policy", "financial_entries:read", "screen:finance.reconciliation"],

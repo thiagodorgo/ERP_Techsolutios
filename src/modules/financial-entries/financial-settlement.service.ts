@@ -6,6 +6,7 @@ import { financialYardSlice } from "./financial-yard-scope.js";
 import { InMemoryFinancialSettlementRepository, type FinancialSettlementRepository } from "./financial-settlement.repository.js";
 import {
   FINANCIAL_SETTLEMENT_VIEW_DIRECTIONS,
+  FinancialSettlementError,
   parseSettlementCivilDate,
   parseSettlementLimit,
   parseSettlementOffset,
@@ -41,12 +42,18 @@ export function buildFinancialSettlementListInput(
     (direction) => direction === viewDirection && (requestedDirection === undefined || requestedDirection === direction),
   );
 
+  const personal = actor.permissions.includes("parties:read_personal");
+  const partyName = optionalString(query.party_name ?? query.partyName);
+  if (partyName !== undefined && !personal) {
+    throw new FinancialSettlementError(403, "FINANCIAL_SETTLEMENT_FORBIDDEN", "permission_denied", "A pesquisa por nome exige acesso a dados pessoais.");
+  }
   return {
     tenantId: actor.tenantId,
     view,
     directions: scopedDirections,
     partyId: optionalString(query.party_id ?? query.partyId),
-    partyName: optionalString(query.party_name ?? query.partyName),
+    partyName,
+    searchDocumentOnly: !personal,
     search: optionalString(query.search),
     costCenterId: optionalString(query.cost_center_id ?? query.costCenterId),
     financialCategoryId: optionalString(query.financial_category_id ?? query.financialCategoryId),

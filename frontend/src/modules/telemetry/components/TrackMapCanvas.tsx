@@ -59,9 +59,9 @@ const overlayStyle: CSSProperties = {
   display: "flex",
   alignItems: "center",
   justifyContent: "center",
-  color: "#cbd5e1",
+  color: "var(--tela-fio-forte)",
   fontSize: "var(--text-sm)",
-  background: "rgba(15, 23, 34, 0.55)",
+  background: "rgb(var(--surface-glass-navy-rgb) / 55%)",
   pointerEvents: "none",
 };
 

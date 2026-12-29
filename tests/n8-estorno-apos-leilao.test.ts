@@ -92,7 +92,7 @@ async function addLot(tenantId: string, processId: string): Promise<void> {
     branchId: null, name: "Leilão T", auctionOn: at("2027-01-20T10:00"),
     edictOn: null, classification: null, legacyClassificationLabel: null,
   });
-  await eventRepo.addLot(tenantId, event.id, processId, randomUUID(), null, null);
+  await eventRepo.addLot(tenantId, event.id, processId, randomUUID(), "CONSERVED", null);
 }
 
 

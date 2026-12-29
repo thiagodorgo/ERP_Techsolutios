@@ -1,20 +1,19 @@
 import { lazy, Suspense, type ReactNode } from "react";
-import { Navigate, Route, Routes } from "react-router-dom";
+import { Navigate, Route, Routes, useSearchParams } from "react-router-dom";
 
+import { GovernedMenuRouteGuard } from "./guards/GovernedMenuRouteGuard";
 import { PermissionGuard } from "./guards/PermissionGuard";
 import { PersonalDataGate } from "./modules/personal-data/PersonalDataGate";
 import { AppProviders } from "./providers/AppProviders";
 import { useAuth } from "./providers/AuthProvider";
 import { usePermissions } from "./providers/PermissionProvider";
-import { canAccessExitQueue, canAccessFinancialClassifications, canAccessLeiloes, canAccessProcessReport } from "./layouts/appSidebarNav";
+import { canAccessExitQueue, canAccessFinancialClassifications, canAccessLeiloes, canAccessProcessReport, canReactivateLegacyAccounts } from "./layouts/appSidebarNav";
 import { TariffsRouteGuard } from "./guards/TariffsRouteGuard";
 import { ErrorState } from "./components/ui";
 import { AppShell } from "./layouts/AppShell";
 import { PlatformLayout } from "./layouts/PlatformLayout";
-import { ChecklistEditorPage } from "./modules/checklists/pages/ChecklistEditorPage";
 import { ChecklistRuntimePage } from "./modules/checklists/pages/ChecklistRuntimePage";
-import { ChecklistRunsPage } from "./modules/checklists/pages/ChecklistRunsPage";
-import { TenantChecklistsPage } from "./modules/checklists/pages/TenantChecklistsPage";
+import { ChecklistEditorRedirect, ChecklistsPage } from "./modules/checklists/pages/ChecklistsPage";
 import { NotificationsPage } from "./modules/notifications/pages/NotificationsPage";
 import { QrLabelResolvePage } from "./modules/patios/processes/qr-label/QrLabelResolvePage";
 import { TenantSettingsPage } from "./modules/settings/pages/TenantSettingsPage";
@@ -161,6 +160,7 @@ const FiscalConfigurationPage = lazy(() => import("./modules/finance/fiscal-conf
 const MySubscriptionPage = lazy(() => import("./modules/settings/subscription/MySubscriptionPage").then((m) => ({ default: m.MySubscriptionPage })));
 const LegacyArchivePage = lazy(() => import("./modules/legacy-archive/pages/LegacyArchivePage").then((m) => ({ default: m.LegacyArchivePage })));
 const LegacyHoldsPage = lazy(() => import("./modules/legacy-archive/pages/LegacyHoldsPage").then((m) => ({ default: m.LegacyHoldsPage })));
+const LegacyReactivationPage = lazy(() => import("./modules/legacy-reactivation/LegacyReactivationPage").then((m) => ({ default: m.LegacyReactivationPage })));
 
 const PlatformCloudBillingPage = lazy(() =>
   import("./modules/platform/cloud-billing/pages/PlatformCloudBillingPage").then((m) => ({
@@ -235,6 +235,20 @@ export function LegacyArchiveRouteGuard({ children }: { readonly children: React
   const { can } = usePermissions();
   const byGrant = can("legacy_archive:read") && can("legacy_archive:read_people") && can("users.read");
   return <PermissionGuard permissions={byGrant ? ["legacy_archive:read"] : ["legacy_archive:read_yard"]}>{children}</PermissionGuard>;
+}
+
+// M11-09 — a reativação de contas antigas é uma vista da Área de espera (mesma tela e mesma rota). Só o administrador da
+// empresa, com as duas chaves de leitura, pelo papel técnico da sessão; o servidor repete a regra e é a autoridade.
+export function LegacyHoldsRoute() {
+  const [search] = useSearchParams();
+  const { session } = useAuth();
+  const { permissions } = usePermissions();
+
+  if (search.get("vista") !== "contas") return <LegacyHoldsPage />;
+  if (!canReactivateLegacyAccounts(permissions, session?.user?.backendRoles)) {
+    return <ErrorState title="Acesso não autorizado" detail="Só o administrador da empresa reativa contas do sistema antigo." />;
+  }
+  return <LegacyReactivationPage />;
 }
 
 // B-LEG-M06-01 01c-R (D-DONO-1512-GESTOR-VE-LEILOES) — a rota de Leilões usa o MESMO predicado da Sidebar/do
@@ -495,11 +509,9 @@ export function App() {
             <Route
               path="/cadastros/servicos"
               element={
-                <PermissionGuard permissions={["service_catalog:read"]}>
-                  <PermissionGuard permissions={["screen:billing_catalog"]}>
-                    <ServicosPage />
-                  </PermissionGuard>
-                </PermissionGuard>
+                <GovernedMenuRouteGuard path="/cadastros/servicos">
+                  <ServicosPage />
+                </GovernedMenuRouteGuard>
               }
             />
             <Route
@@ -1105,16 +1117,34 @@ export function App() {
                 </PermissionGuard>
               }
             />
+            {/* D-DONO-2912-CHECKLISTS-UMA-TELA — uma tela, duas abas; cada aba com a permissão que tinha. */}
             <Route
               path="/operations/checklists"
               element={
-                <PermissionGuard permissions={["checklist_runs:read", "checklist_runs:create"]}>
-                  <ChecklistRunsPage />
+                <PermissionGuard permissions={["checklist_runs:read", "checklist_runs:create", "tenant_checklists:read"]}>
+                  <ChecklistsPage />
+                </PermissionGuard>
+              }
+            />
+            <Route
+              path="/operations/checklists/montagem/:checklistId"
+              element={
+                <PermissionGuard permissions={["tenant_checklists:read"]}>
+                  <ChecklistsPage editor />
                 </PermissionGuard>
               }
             />
             <Route
               path="/operations/checklists/:checklistId/run"
+              element={
+                <PermissionGuard permissions={["checklist_runs:create"]}>
+                  <ChecklistRuntimePage />
+                </PermissionGuard>
+              }
+            />
+            {/* "Abrir" uma vistoria da lista: a mesma execução, carregada em vez de criada. */}
+            <Route
+              path="/operations/checklists/vistoria/:runId"
               element={
                 <PermissionGuard permissions={["checklist_runs:create"]}>
                   <ChecklistRuntimePage />
@@ -1145,22 +1175,20 @@ export function App() {
                 </PermissionGuard>
               }
             />
+            {/* Endereços antigos: mesmo gate de antes, e levam à aba Montagem da tela Checklists. */}
             <Route
               path="/administrator/checklists"
               element={
                 <PermissionGuard permissions={["tenant_checklists:read"]}>
-                  <TenantChecklistsPage />
+                  <Navigate to="/operations/checklists?aba=montagem" replace />
                 </PermissionGuard>
               }
             />
-            {/* CHECKLIST P1 PR-02b — editor do modelo em sub-rota deep-linkável, sob o MESMO gate
-                da lista (`tenant_checklists:read`); as ações de escrita têm esconde-fino próprio
-                dentro da tela e o backend segue sendo a autoridade (§2.4). */}
             <Route
               path="/administrator/checklists/:checklistId"
               element={
                 <PermissionGuard permissions={["tenant_checklists:read"]}>
-                  <ChecklistEditorPage />
+                  <ChecklistEditorRedirect />{/* destino: ChecklistsPage */}
                 </PermissionGuard>
               }
             />
@@ -1221,7 +1249,7 @@ export function App() {
               path="/legacy-import/holds"
               element={
                 <PermissionGuard permissions={["legacy_import:read_holds"]}>
-                  <LegacyHoldsPage />
+                  <LegacyHoldsRoute />
                 </PermissionGuard>
               }
             />

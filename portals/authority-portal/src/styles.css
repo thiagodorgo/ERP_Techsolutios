@@ -863,6 +863,7 @@ body {
 
 .dash-card-static {
   cursor: default;
+}
 
 /* B-LEG-M09-04b (3B) e fotos do reparo. */
 .yard-field {
@@ -922,6 +923,7 @@ body {
     z-index: 1;
     box-shadow: 0 0 0 4px var(--card);
   }
+}
 /* B-J5 F3 — acompanhar o guincho dentro do detalhe do chamado. */
 .call-tracking {
   margin: 0 0 8px;

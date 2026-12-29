@@ -86,7 +86,7 @@ if (!databaseUrl) {
     const fora = await patio(outraOrg, await insertFilialSql(h.admin, outraOrg), "Pátio de fora");
     const [unidade1, unidade2] = [await unidade("Unidade 1", p1), await unidade("Unidade 2", p2)];
     const [unidadeSemPatio, unidadeInativa] = [await unidade("Unidade sem pátio", null), await unidade("Unidade de pátio desativado", inativo)];
-    const catalogo = (await h.admin.serviceCatalog.create({ data: { tenant_id: org, name: "Remoção sintética" } })).id;
+    const catalogo = (await h.admin.serviceCatalog.create({ data: { tenant_id: org, name: "Remoção sintética", is_vehicle_service: true } })).id;
     const credencial = (
       await h.admin.authorityCredential.create({
         data: { tenant_id: org, username: `orgao-${randomUUID().slice(0, 8)}`, authority_name: "Órgão sintético", password_hash: "sintetico" },
@@ -107,7 +107,7 @@ if (!databaseUrl) {
     const r = await requestJson(m.h.baseUrl, `/api/v1${caminho}`, { method, headers: quem.headers, ...(body === undefined ? {} : { body }) } as never);
     return { status: r.status, body: r.body };
   };
-  const criar = (m: Mundo, quem: Pessoa, body: Record<string, unknown> = {}) => chamar(m, quem, "POST", "/work-orders", { title: "Remoção sintética", ...body });
+  const criar = (m: Mundo, quem: Pessoa, body: Record<string, unknown> = {}) => chamar(m, quem, "POST", "/work-orders", { service_details: { is_vehicle: false }, title: "Remoção sintética", ...body });
   const recusa = (r: Resposta) => [r.status, r.body.error?.reason];
   const contar = (m: Mundo) => m.h.admin.workOrder.count({ where: { tenant_id: m.org } });
   const patioGravado = async (m: Mundo, id: string) => (await m.h.admin.workOrder.findUniqueOrThrow({ where: { id }, select: { yard_id: true } })).yard_id;

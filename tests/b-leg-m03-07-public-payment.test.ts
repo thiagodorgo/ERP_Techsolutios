@@ -134,6 +134,33 @@ test("T-R2-04: concurrent replay has one intent, reference and outbox; a differe
   await assert.rejects(service.createOrReplayPublic(session, input), { statusCode: 404 });
 });
 
+test("T-F4 · a leitura pública só entrega Pix válido da intenção vigente", async () => {
+  const { service, repository, session, changePayer } = fixture();
+  const intent = await service.createOrReplayPublic(session, { clientActionId: randomUUID(), method: "pix" });
+  const pix = { ...intent, pixCopyPaste: "pix-fixture", payUrl: "https://checkout.stripe.com/test" };
+  repository.seedIntentForTests(pix);
+  assert.deepEqual(await service.readPublicPayment(session), {
+    method: "pix", status: "pending", expiresAt: intent.expiresAt.toISOString(),
+    yardAmountCents: 10_000, platformFeeCents: 250, providerFeeCents: 100,
+    totalPayableCents: 10_350, currency: "BRL", checkoutAvailable: false, pixCopyPaste: "pix-fixture",
+  });
+  repository.seedIntentForTests({ ...pix, expiresAt: intent.createdAt });
+  assert.equal("pixCopyPaste" in await service.readPublicPayment(session), false);
+  repository.seedIntentForTests({ ...pix, status: "cancelled" });
+  assert.equal("pixCopyPaste" in await service.readPublicPayment(session), false);
+  repository.seedIntentForTests(pix);
+  changePayer(undefined);
+  await assert.rejects(service.readPublicPayment(session), { statusCode: 404 });
+
+  const card = fixture({ paymentMethod: "credit_card" });
+  const credit = await card.service.createOrReplayPublic(card.session, { clientActionId: randomUUID(), method: "credit_card" });
+  card.repository.seedIntentForTests({ ...credit, pixCopyPaste: pix.pixCopyPaste, payUrl: pix.payUrl });
+  const view = await card.service.readPublicPayment(card.session);
+  assert.equal(view.checkoutAvailable, true);
+  assert.equal("pixCopyPaste" in view, false);
+  assert.equal("payUrl" in view, false);
+});
+
 test("CA-4: portal status reads the frozen ledger after the current debt changes", async () => {
   const { service, repository, session, changeDue, changePayer } = fixture();
   await service.createOrReplayPublic(session, { clientActionId: randomUUID(), method: "pix" });
@@ -146,4 +173,34 @@ test("CA-4: portal status reads the frozen ledger after the current debt changes
   assert.equal(repository.outboxForTests().length, 1);
   changePayer(undefined);
   await assert.rejects(service.readPublicPayment(session), { statusCode: 404 });
+});
+
+
+test("CA-3 / CA-4: the default channel blocks public payment even with a pending intent", async () => {
+  const { service, repository, session } = fixture();
+  const action = { clientActionId: randomUUID(), method: "pix" } as const;
+  const pending = await service.createOrReplayPublic(session, action);
+
+  let requeryCalls = 0;
+  const closed = new ImpoundPaymentService(
+    repository, undefined, undefined, undefined, undefined, undefined, undefined, undefined,
+    async () => {
+      requeryCalls++;
+      return { status: "confirmed" };
+    },
+  );
+
+  await assert.rejects(closed.projectPublicPayment(session, action.method),
+    { statusCode: 422, reason: "channel_disabled" });
+  await assert.rejects(closed.createOrReplayPublic(session, action),
+    { statusCode: 422, reason: "channel_disabled" });
+  await assert.rejects(closed.readPublicPayment(session),
+    { statusCode: 503, reason: "requery_unavailable" });
+  await assert.rejects(closed.requeryPublicPayment(session),
+    { statusCode: 503, reason: "requery_unavailable" });
+
+  assert.equal(requeryCalls, 0);
+  assert.deepEqual(repository.allIntentsForTests().map(intent => [intent.id, intent.status]), [[pending.id, "pending"]]);
+  assert.equal(repository.allRefsForTests().length, 1);
+  assert.equal(repository.outboxForTests().length, 1);
 });

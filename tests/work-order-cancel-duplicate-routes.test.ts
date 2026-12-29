@@ -326,7 +326,7 @@ async function withWorkOrderApi(callback: (context: WorkOrderApiContext) => Prom
     const created = await requestJson(baseUrl, "/api/v1/work-orders", {
       method: "POST",
       headers: authHeaders(tenant, user, "manager"),
-      body: { title: `OS Cancel/Duplicate ${randomUUID()}`, serviceAddress: "Rua das Flores, 100", serviceCity: "Curitiba" },
+      body: { service_details: { is_vehicle: false }, title: `OS Cancel/Duplicate ${randomUUID()}`, serviceAddress: "Rua das Flores, 100", serviceCity: "Curitiba" },
     });
     assert.equal(created.status, 201);
     return created.body.data.id as string;

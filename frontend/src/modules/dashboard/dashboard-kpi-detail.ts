@@ -26,22 +26,19 @@ export function mapDashboardSource(source: DashboardSource): KpiSourceTag {
 
 const WORK_ORDERS_CTA = { label: "Ver ordens de serviço", to: "/work-orders" } as const;
 
-// Cadastro: rotas confirmadas em App.tsx (/cadastros/*). Só há cta porque a rota existe de fato.
-const REGISTRY_CTA: Record<string, { label: string; to: string }> = {
+// As guardas de App.tsx exigem ambas as permissões para Viaturas e o menu efetivo para Serviços.
+const REGISTRY_CTA = {
   customers: { label: "Ver clientes", to: "/cadastros/clientes" },
   vehicles: { label: "Ver viaturas", to: "/cadastros/viaturas" },
   teams: { label: "Ver equipes", to: "/cadastros/equipes" },
   services: { label: "Ver serviços", to: "/cadastros/servicos" },
-};
+} as const;
 
-// Permissão EXATA do PermissionGuard de cada rota de cadastro em App.tsx (o CTA só aparece se o papel
-// puder abrir a rota — caso contrário o pop-up fica sem botão de navegação, sem cair num guard).
-const REGISTRY_PERMISSION: Record<string, string> = {
-  customers: "customers:read",
-  vehicles: "vehicles:read",
-  teams: "teams:read",
-  services: "service_catalog:read", // atenção: catálogo usa `service_catalog:read`, não `services:read`
-};
+const REGISTRY_PERMISSIONS = {
+  customers: ["customers:read"],
+  vehicles: ["vehicles:read", "screen:registry.vehicles"],
+  teams: ["teams:read"],
+} as const;
 
 const REGISTRY_TEXT: Record<string, string> = {
   customers: "Total de clientes ativos no cadastro da organização.",
@@ -64,6 +61,7 @@ export function buildDashboardKpiDetail(
   summarySource: KpiSourceTag,
   timeseries: WorkOrderTimeseriesData,
   can: (permission: string) => boolean,
+  canAccessGovernedPath: (path: string) => boolean = () => false,
 ): KpiDetail {
   const chartUsable = timeseries.source === "api" && !timeseries.forbidden && timeseries.points.length > 0;
   // /work-orders é gateado por work_orders:read (App.tsx). Sem a permissão, nenhum CTA de OS.
@@ -166,7 +164,9 @@ export function buildDashboardKpiDetail(
         caption: "no cadastro",
         source: summarySource,
         body: { kind: "explain", text: REGISTRY_TEXT[kpi.id] },
-        cta: can(REGISTRY_PERMISSION[kpi.id]) ? REGISTRY_CTA[kpi.id] : undefined,
+        cta: (kpi.id === "services"
+          ? canAccessGovernedPath(REGISTRY_CTA.services.to)
+          : REGISTRY_PERMISSIONS[kpi.id].every(can)) ? REGISTRY_CTA[kpi.id] : undefined,
       };
     default:
       return {

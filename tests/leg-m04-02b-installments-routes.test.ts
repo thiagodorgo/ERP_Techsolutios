@@ -21,7 +21,7 @@ test("T-B1 (rota): 1.000,00 em 3 -> 01/03..03/03, mesmo documento, mesmo launchI
     const created = await requestJson(baseUrl, "/api/v1/financial-titles/installments", {
       method: "POST",
       headers,
-      body: installmentsBody({ total_amount: "1000.00", document: "1001" }),
+      body: installmentsBody({ account_id: await seedMemoryTitleAccount(tenantA.id), total_amount: "1000.00", document: "1001" }),
     });
     assert.equal(created.status, 201, JSON.stringify(created.body));
     assert.equal(created.body.replayed, false);
@@ -74,7 +74,7 @@ test("T-B6 (rota): N = 1 -> 01/01; N = 0, 100, 1,5 e vazio -> 400; sem client_ac
     const single = await requestJson(baseUrl, "/api/v1/financial-titles/installments", {
       method: "POST",
       headers,
-      body: installmentsBody({ total_amount: "250.00", installments: { count: 1, first_due_date: "2027-02-10" } }),
+      body: installmentsBody({ account_id: await seedMemoryTitleAccount(tenantA.id), total_amount: "250.00", installments: { count: 1, first_due_date: "2027-02-10" } }),
     });
     assert.equal(single.status, 201, JSON.stringify(single.body));
     assert.equal(single.body.data.titles.length, 1);
@@ -111,7 +111,7 @@ test("T-B7 (rota): mesma chave e mesmo pedido -> 200 replayed com os mesmos ids;
   await withTitleApi(async ({ baseUrl, tenantA }) => {
     const headers = roleHeaders(tenantA, "finance");
     const clientActionId = randomUUID();
-    const body = installmentsBody({ total_amount: "900.00", client_action_id: clientActionId, document: "777" });
+    const body = installmentsBody({ account_id: await seedMemoryTitleAccount(tenantA.id), total_amount: "900.00", client_action_id: clientActionId, document: "777" });
 
     const first = await requestJson(baseUrl, "/api/v1/financial-titles/installments", { method: "POST", headers, body });
     assert.equal(first.status, 201, JSON.stringify(first.body));
@@ -218,6 +218,7 @@ test("T-B16 (rota): DTO aditivo em lista e detalhe, sem tenant_id, e os três fi
       method: "POST",
       headers,
       body: installmentsBody({
+        account_id: await seedMemoryTitleAccount(tenantA.id),
         total_amount: "300.00",
         origin_category_id: origin.id,
         document_type_id: form.id,
@@ -304,7 +305,7 @@ test("T-B17 (rota): a prévia devolve a MESMA grade do lançamento e não cria l
     const launched = await requestJson(baseUrl, "/api/v1/financial-titles/installments", {
       method: "POST",
       headers,
-      body: { ...input, document: "3003", issue_date: "2027-01-10", client_action_id: randomUUID() },
+      body: { ...input, account_id: await seedMemoryTitleAccount(tenantA.id), document: "3003", issue_date: "2027-01-10", client_action_id: randomUUID() },
     });
     assert.equal(launched.status, 201);
     assert.deepEqual(

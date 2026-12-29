@@ -69,6 +69,7 @@ if (!connectionString) {
       await assertApplicationNamePropagated(h.client, applicationName);
       const key = randomUUID();
       const body = {
+        account_id: s.accountId,
         direction: "receivable",
         party_type: "customer",
         party_name: "Cliente barreira",
@@ -187,6 +188,7 @@ if (!connectionString) {
     await withHarness("b8b", async (h, s) => {
       const key = randomUUID();
       const common = {
+        account_id: s.accountId,
         direction: "receivable",
         party_type: "customer",
         party_name: "Cliente padrao",
@@ -222,6 +224,7 @@ if (!connectionString) {
       assert.match(period, /^\d{4}-\d{2}$/, "a competência deriva da data de emissão");
       const lockKey = `${s.tenantId}:${period}`;
       const body = {
+        account_id: s.accountId,
         direction: "receivable",
         party_type: "customer",
         party_name: "Cliente fechamento",

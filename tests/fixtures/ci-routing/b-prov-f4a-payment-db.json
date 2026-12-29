@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-prov-f4a-payment-db.test.ts",
+  "destination": "postgres",
+  "reason": "O leitor resolve atribuições vigentes e credenciais nas tabelas migradas do PostgreSQL."
+}

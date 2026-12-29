@@ -40,6 +40,7 @@ export function adaptFinancialSummaryResponse(payload: unknown, source: Financia
       // B-LEG-M13-08 (08a, E4-A): OPCIONAL e fail-closed — ausente/inválido vira undefined (bloco de meio degrada), nunca
       // invalida o resumo inteiro.
       settledByPaymentMethod: readSettledByPaymentMethod(data.settledByPaymentMethod ?? data.settled_by_payment_method),
+      fleet: readFleet(readRecord(data.fleet)),
       source,
     };
   } catch (error) {
@@ -126,6 +127,14 @@ function readRecentTitles(value: unknown): RecentTitle[] {
       overdue: bool(record, ["overdue"]),
     };
   });
+}
+
+// Bloco da Frota: OPCIONAL e fail-closed — número faltando esconde o cartão, nunca vira R$ 0,00.
+function readFleet(record: Record<string, unknown> | undefined): FinancialSummary["fleet"] {
+  const monthAmount = optionalNum(record, ["monthAmount", "month_amount"]);
+  const openAmount = optionalNum(record, ["openAmount", "open_amount"]);
+  if (monthAmount === undefined || openAmount === undefined) return undefined;
+  return { competencia: str(record, ["competencia"]) ?? "", monthAmount, openAmount };
 }
 
 // B-LEG-M13-08 (08a, E4-A) — leitura OPCIONAL e fail-closed: array inválido ou item com número/rótulo faltando degrada o

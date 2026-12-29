@@ -1,6 +1,6 @@
 {
   "geradoPor": "scripts/padrao-telas-census.mjs",
-  "rotasTotal": 117,
+  "rotasTotal": 119,
   "telas": {
     "/accept-invitation": [
       "desatualizado"
@@ -10,6 +10,12 @@
     ],
     "/confirm-email-change": [
       "desatualizado"
+    ],
+    "/cotacao": [
+      "header-ausente",
+      "desatualizado",
+      "vazio",
+      "lista-sem-detalhe"
     ],
     "/platform/plans-modules": [
       "sem-acesso",
@@ -232,7 +238,8 @@
       "estilo-local"
     ],
     "/patios/leiloes": [
-      "acoes-na-linha"
+      "acoes-na-linha",
+      "estilo-local"
     ],
     "/patios/perfis": [
       "estilo-local"
@@ -244,17 +251,19 @@
       "estilo-local"
     ],
     "/fleet/fuel": [
+      "acoes-na-linha",
       "estilo-local"
     ],
     "/fleet/maintenance": [
       "estado-antigo",
+      "acoes-na-linha",
       "estilo-local"
     ],
     "/fleet/purchase-orders": [
-      "estado-antigo",
-      "estilo-local"
+      "estado-antigo"
     ],
     "/fleet/fines": [
+      "acoes-na-linha",
       "estilo-local"
     ],
     "/fleet/insurance": [
@@ -351,9 +360,6 @@
       "acoes-na-linha",
       "estilo-local"
     ],
-    "/operations/checklists/:checklistId/run": [
-      "estado-antigo"
-    ],
     "/operations/dispatches": [
       "estilo-local"
     ],
@@ -417,6 +423,7 @@
       "erro"
     ],
     "/notifications": [
+      "vazio",
       "estado-antigo",
       "estilo-local"
     ],
@@ -427,7 +434,7 @@
   },
   "estiloLocal": {
     "/platform/tenants": 7,
-    "/platform/tenants/:tenantId": 8,
+    "/platform/tenants/:tenantId": 9,
     "/platform/billing": 1,
     "/approvals": 3,
     "/approvals/:approvalId": 5,
@@ -471,13 +478,13 @@
     "/patios/pedidos": 3,
     "/patios/notificacoes": 14,
     "/patios/apresentacoes": 21,
+    "/patios/leiloes": 2,
     "/patios/perfis": 15,
     "/patios/tarifas": 9,
     "/patios/painel": 10,
-    "/fleet/fuel": 21,
-    "/fleet/maintenance": 70,
-    "/fleet/purchase-orders": 3,
-    "/fleet/fines": 31,
+    "/fleet/fuel": 12,
+    "/fleet/maintenance": 63,
+    "/fleet/fines": 32,
     "/fleet/insurance": 26,
     "/fleet/damages": 40,
     "/fleet/statement": 14,

@@ -55,7 +55,9 @@ async function deployBeforeClosing(env: NodeJS.ProcessEnv): Promise<string[]> {
   const prefix = path.join(staging, "migrations");
   await mkdir(prefix);
   for (const entry of await readdir(migrations, { withFileTypes: true })) {
-    if ((entry.isDirectory() && entry.name < closing) || entry.name === "migration_lock.toml") {
+    // A escolha do termo é aditiva e também integra o schema gerado para o pátio histórico.
+    if ((entry.isDirectory() && (entry.name < closing || entry.name.endsWith("_term_template_user_selected"))) ||
+        entry.name === "migration_lock.toml") {
       await cp(path.join(migrations, entry.name), path.join(prefix, entry.name), { recursive: true });
     }
   }

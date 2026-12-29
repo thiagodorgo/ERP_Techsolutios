@@ -177,6 +177,13 @@ test("T-T17 concessão individual abre a rota do acervo e ausência de chaves ne
   assert.match(route[1], /<LegacyArchiveRouteGuard>\s*<LegacyArchivePage \/>\s*<\/LegacyArchiveRouteGuard>/, "a rota usa a guarda das duas entradas");
 });
 
+test("M02-15d o cabeçalho do acervo oferece a conferência por código só com as duas chaves", async () => {
+  const both = await renderAppAt("/legacy-archive", ["legacy_archive:read", "legacy_archive:read_yard"]);
+  assert.match(both, /Conferir arquivos antigos/);
+  const yardOnly = await renderAppAt("/legacy-archive", ["legacy_archive:read_yard"]);
+  assert.doesNotMatch(yardOnly, /Conferir arquivos antigos/);
+});
+
 // =============================== Tela: modelo puro e as 3 aparências (SSR) ===============================
 
 const REMOVED = "credencial removida"; // o que o servidor põe no lugar de toda credencial (LEGACY_CREDENTIAL_REMOVED)

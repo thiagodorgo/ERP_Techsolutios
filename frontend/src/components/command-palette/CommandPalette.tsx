@@ -1,4 +1,4 @@
-import { CornerDownLeft, Search } from "lucide-react";
+import { Search } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from "react";
 import { useNavigate } from "react-router-dom";
 
@@ -8,13 +8,16 @@ import {
   buildCommandDestinations,
   filterDestinations,
   optionId,
+  repeatedLabels,
   resolvePaletteKey,
   type CommandDestination,
 } from "./logic";
+import { findPaletteItems, type PaletteItem } from "./sources";
 
 const LIST_ID = "command-palette-list";
 
-// Apresentação pura (testável em SSR): overlay + diálogo + input + listbox.
+// Apresentação pura (testável em SSR): campo + listbox ancorados na busca da barra lateral. Sem véu e sem diálogo modal
+// (D-DONO-2912-BUSCA-NA-BARRA-LATERAL): a tela continua visível e usável.
 // Sem estado próprio — recebe tudo por props, o que permite validar a11y e o
 // estado "Nenhum resultado" sem depender de efeitos de teclado.
 export function CommandPaletteView({
@@ -22,58 +25,53 @@ export function CommandPaletteView({
   results,
   activeIndex,
   inputRef,
+  panelRef,
+  repeated,
   onQueryChange,
   onKeyDown,
   onSelect,
-  onClose,
 }: {
   query: string;
   results: readonly CommandDestination[];
   activeIndex: number;
   inputRef?: RefObject<HTMLInputElement | null>;
+  panelRef?: RefObject<HTMLDivElement | null>;
+  /** Nomes que se repetem entre os destinos da pessoa: só eles mostram o módulo embaixo. */
+  repeated?: ReadonlySet<string>;
   onQueryChange: (value: string) => void;
   onKeyDown: (event: KeyboardEvent<HTMLInputElement>) => void;
   onSelect: (destination: CommandDestination) => void;
-  onClose: () => void;
 }) {
   const activeDescendant = results.length > 0 ? optionId(LIST_ID, activeIndex) : undefined;
 
   return (
-    <div
-      className="ui-overlay ui-overlay--top"
-      role="presentation"
-      onMouseDown={(event) => {
-        if (event.target === event.currentTarget) onClose();
-      }}
-    >
-      <section className="command-palette" role="dialog" aria-modal="true" aria-label="Ir para">
+    <div ref={panelRef} className="command-palette" role="search" aria-label="Ir para">
         <div className="command-palette__search">
           <Search size={18} aria-hidden />
           <input
             ref={inputRef}
             type="text"
             role="combobox"
-            aria-expanded
+            aria-expanded={results.length > 0}
             aria-controls={LIST_ID}
             aria-activedescendant={activeDescendant}
             aria-label="Buscar destino"
-            placeholder="Ir para… (páginas que você pode acessar)"
+            placeholder="Buscar ou ir para…"
             value={query}
             onChange={(event) => onQueryChange(event.target.value)}
             onKeyDown={onKeyDown}
           />
         </div>
 
-        {results.length > 0 ? (
-          <ul className="command-palette__list" id={LIST_ID} role="listbox" aria-label="Destinos">
-            {results.map((destination, index) => {
-              const selected = index === activeIndex;
-              return (
+        <div className="command-palette__popup">
+          {results.length > 0 ? (
+            <ul className="command-palette__list" id={LIST_ID} role="listbox" aria-label="Destinos">
+              {results.map((destination, index) => (
                 <li
                   key={destination.path}
                   id={optionId(LIST_ID, index)}
                   role="option"
-                  aria-selected={selected}
+                  aria-selected={index === activeIndex}
                   className="command-palette__option"
                   onMouseDown={(event) => {
                     event.preventDefault();
@@ -81,24 +79,15 @@ export function CommandPaletteView({
                   }}
                 >
                   <span>{destination.label}</span>
-                  <span className="command-palette__option-path">{destination.group}</span>
+                  {/* O módulo só aparece quando dois destinos têm o mesmo nome; para o leitor de tela, sempre. */}
+                  {destination.group ? <span className={repeated?.has(destination.label) ? "command-palette__option-path" : "sr-only"}>{destination.group}</span> : null}
                 </li>
-              );
-            })}
-          </ul>
-        ) : (
-          <p className="command-palette__empty">Nenhum resultado</p>
-        )}
-
-        <div className="command-palette__hint">
-          <span className="command-kbd">
-            <CornerDownLeft size={12} aria-hidden /> Enter
-          </span>
-          <span>para abrir</span>
-          <span className="command-kbd">Esc</span>
-          <span>para fechar</span>
+              ))}
+            </ul>
+          ) : (
+            <p className="command-palette__empty">Nenhum resultado</p>
+          )}
         </div>
-      </section>
     </div>
   );
 }
@@ -111,20 +100,49 @@ export function CommandPalette({
   onClose,
   destinations: provided,
   reportSession,
+  groupPanelOrganizations = null,
 }: {
   open: boolean;
   onClose: () => void;
   destinations?: readonly CommandDestination[];
   reportSession?: ReportNavigationSession;
+  /** Pátios no Painel do grupo: com menos de 2 ele não está no menu nem na busca. */
+  groupPanelOrganizations?: number | null;
 }) {
   const navigate = useNavigate();
   const { roles, can } = usePermissions();
   const [query, setQuery] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const panelRef = useRef<HTMLDivElement | null>(null);
 
-  const destinations = useMemo(() => provided ?? buildCommandDestinations(roles, can, reportSession), [provided, roles, can, reportSession]);
-  const results = useMemo(() => filterDestinations(destinations, query), [destinations, query]);
+  const destinations = useMemo(
+    () => provided ?? buildCommandDestinations(roles, can, reportSession, groupPanelOrganizations),
+    [provided, roles, can, reportSession, groupPanelOrganizations],
+  );
+  const repeated = useMemo(() => repeatedLabels(destinations), [destinations]);
+  // Itens da tela aberta (vêm antes dos destinos). `for` guarda o texto a que pertencem: resposta atrasada não aparece.
+  const [found, setFound] = useState<{ readonly for: string; readonly items: readonly PaletteItem[] }>({ for: "", items: [] });
+  useEffect(() => {
+    if (!open) return;
+    let active = true;
+    const timer = setTimeout(() => {
+      void findPaletteItems(query).then((items) => {
+        if (active) setFound({ for: query, items });
+      });
+    }, 200);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [open, query]);
+  const results = useMemo<readonly CommandDestination[]>(
+    () => [
+      ...(found.for === query ? found.items.map((item) => ({ label: item.label, path: `item:${item.id}`, group: "", open: item.open })) : []),
+      ...filterDestinations(destinations, query),
+    ],
+    [destinations, found, query],
+  );
 
   // Ao abrir: limpa a busca, reseta a seleção e prende o foco no input.
   useEffect(() => {
@@ -136,11 +154,26 @@ export function CommandPalette({
   }, [open]);
 
   // Ao fechar, devolve o foco a quem estava com ele ao abrir (botão da sidebar ou o que tinha o foco).
+  // Se o clique fora já levou o foco a outro controle, ele fica onde a pessoa clicou.
   useEffect(() => {
     if (!open) return;
     const previous = document.activeElement as HTMLElement | null;
-    return () => previous?.focus?.();
+    return () => {
+      const active = document.activeElement as HTMLElement | null;
+      if (!active || active === document.body || active === inputRef.current || active === previous || !active.isConnected) previous?.focus?.();
+    };
   }, [open]);
+
+  // Clique fora fecha. A âncora (o botão da busca e este painel) não conta como fora.
+  useEffect(() => {
+    if (!open) return;
+    function onClickOutside(event: Event) {
+      const anchor = panelRef.current?.parentElement;
+      if (anchor && !anchor.contains?.(event.target as Node)) onClose();
+    }
+    document.addEventListener?.("click", onClickOutside, true);
+    return () => document.removeEventListener?.("click", onClickOutside, true);
+  }, [open, onClose]);
 
   // Mantém a seleção dentro do range quando a lista filtrada encolhe.
   useEffect(() => {
@@ -150,15 +183,15 @@ export function CommandPalette({
   if (!open) return null;
 
   function go(destination: CommandDestination) {
-    navigate(destination.path);
+    if (destination.open) destination.open();
+    else navigate(destination.path);
     onClose();
   }
 
   function onKeyDown(event: KeyboardEvent<HTMLInputElement>) {
-    // Foco preso: Tab não sai do diálogo (input é o único elemento focável;
-    // as opções são navegadas por seta via aria-activedescendant).
+    // Não é diálogo modal: Tab fecha e segue. O foco volta a quem abriu antes de o navegador andar.
     if (event.key === "Tab") {
-      event.preventDefault();
+      onClose();
       return;
     }
     const action = resolvePaletteKey(event.key, results, activeIndex);
@@ -166,10 +199,7 @@ export function CommandPalette({
     event.preventDefault();
     if (action.type === "close") onClose();
     else if (action.type === "move") setActiveIndex(action.index);
-    else if (action.type === "navigate") {
-      navigate(action.path);
-      onClose();
-    }
+    else if (action.type === "navigate") go(results[activeIndex]!);
   }
 
   return (
@@ -178,10 +208,11 @@ export function CommandPalette({
       results={results}
       activeIndex={activeIndex}
       inputRef={inputRef}
+      panelRef={panelRef}
+      repeated={repeated}
       onQueryChange={setQuery}
       onKeyDown={onKeyDown}
       onSelect={go}
-      onClose={onClose}
     />
   );
 }

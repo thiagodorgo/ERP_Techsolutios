@@ -632,6 +632,8 @@ if (!url) {
     assert.deepEqual((await service.queue(org.actor, { q: plate.toLowerCase() })).data.map((row) => row.processId), [done]);
     assert.equal((await service.queue(org.actor, { q: "%" })).data.length, 0, "curinga é texto");
     assert.equal((await service.queue(org.actor, { limit: "2", offset: "4" })).data.length, 1);
+    const emptyPage = await service.queue(org.actor, { limit: "2", offset: "5" });
+    assert.deepEqual(emptyPage, { data: [], meta: { ...page.meta, limit: 2, offset: 5 } });
 
     const review = await service.review(org.actor, done, "2026-06-16");
     assert.deepEqual([review.status, review.blockedReason, review.legacy], ["confirmed", null, { paidOn: "2026-06-15", paidOnIssue: null, items: null }]);

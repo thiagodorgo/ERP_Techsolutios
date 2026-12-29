@@ -90,7 +90,15 @@ export async function censoCamadas(injecao?: string): Promise<{ res: any; resumo
   const tpl = await chamar("POST", "/api/v1/tenant/checklists", H(ADM, "tenant_admin"), { name: "Coleta", type: "technical_evidence", schema: {}, components: [{ componentKey: "ok", type: "observation", label: "ok?", required: false, config: {}, validationRules: {}, visibilityRules: {} }] });
   const publicado = await chamar("POST", "/api/v1/tenant/checklists/" + tpl.j.data.id + "/publish", H(ADM, "tenant_admin"), { expectedUpdatedAt: tpl.j.data.updatedAt, applicability: regraSemEfeito() });
   if (publicado.s !== 200) throw new Error("semente: publish falhou (" + publicado.k + ")");
-  const wo = await chamar("POST", "/api/v1/work-orders", H(ADM, "tenant_admin"), { title: "OS censo", checklistId: tpl.j.data.id });
+  const { createMemoryYardService } = await imp("modules/yard/yard.service.ts");
+  const { criarPatioComFilial } = await import("./yard-branch-memory-seed.js");
+  const yard = await criarPatioComFilial(createMemoryYardService(), {
+    tenantId: t.id, userId: ADM, roles: ["tenant_admin"], permissions: [],
+  }, { name: "Pátio do censo", address: "Rua Sintética, 1" });
+  const wo = await chamar("POST", "/api/v1/work-orders", H(ADM, "tenant_admin"), {
+    title: "OS censo", checklistId: tpl.j.data.id, yard_id: yard.id, service_details: { is_vehicle: false },
+  });
+  if (wo.s !== 201 || !wo.j?.data?.id) throw new Error("semente: OS falhou (" + wo.k + ")");
   const osA = wo.j.data.id;
   const disp = await chamar("POST", "/api/v1/operations/dispatches", H(ADM, "tenant_admin"), { workOrderId: osA, operatorUserId: tecA.id });
   await chamar("POST", "/api/v1/work-orders/" + osA + "/assign", H(ADM, "tenant_admin"), { userId: tecA.id });
@@ -417,6 +425,8 @@ export function classificar(c3: any, s3: any, snap: Instantaneo | null): Classif
     "src/modules/suppliers/supplier-access-scope.ts: ((expected as { readonly in: readonly string[] }).in).includes(actual)",
     "src/modules/suppliers/supplier-access-scope.ts: actual === (expected as { readonly equals: string }).equals",
     "src/modules/suppliers/supplier-access-scope.repository.ts: item.type === type",
+    // Numeração da transferência em custódia, calculada a partir do tipo do evento; não é discriminante de ação móvel.
+    "src/modules/auction/auction-eligibility-prisma.ports.ts: confirmation?.transfer_seq === transferSeq",
     // Caixa de avisos: só esconde da própria pessoa os assuntos que ela silenciou. Não decide ação de lote móvel.
     "src/modules/notifications/notification.repository.ts: mutedTypes.includes(notification.type)",
   ]);

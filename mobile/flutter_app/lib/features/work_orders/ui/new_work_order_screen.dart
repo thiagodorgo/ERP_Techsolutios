@@ -10,6 +10,7 @@ import '../../../shared/ui/mobile_kit.dart';
 import '../data/work_order_repository.dart';
 import '../data/work_order_yard_options.dart';
 import '../domain/work_order_models.dart';
+import 'work_order_vehicle_fields.dart';
 
 class NewWorkOrderScreen extends ConsumerStatefulWidget {
   const NewWorkOrderScreen({super.key});
@@ -26,10 +27,13 @@ class _NewWorkOrderScreenState extends ConsumerState<NewWorkOrderScreen> {
   WorkOrderPriority _priority = WorkOrderPriority.normal;
   DateTime? _scheduledAt;
   String? _yardId;
+  bool? _isVehicle;
+  final _plateCtrl = TextEditingController();
   bool _saving = false;
 
   @override
   void dispose() {
+    _plateCtrl.dispose();
     _titleCtrl.dispose();
     _customerCtrl.dispose();
     _addressCtrl.dispose();
@@ -126,6 +130,13 @@ class _NewWorkOrderScreenState extends ConsumerState<NewWorkOrderScreen> {
                         validator: (v) => (v == null || v.trim().isEmpty)
                             ? 'Campo obrigatório'
                             : null,
+                      ),
+                      const SizedBox(height: 12),
+                      WorkOrderVehicleFields(
+                        isVehicle: _isVehicle,
+                        onAnswer: (value) => setState(() => _isVehicle = value),
+                        plateController: _plateCtrl,
+                        enabled: !_saving,
                       ),
                       const SizedBox(height: 12),
                       DropdownButtonFormField<WorkOrderPriority>(
@@ -232,6 +243,8 @@ class _NewWorkOrderScreenState extends ConsumerState<NewWorkOrderScreen> {
         priority: _priority,
         yard: yard,
         scheduledAt: _scheduledAt,
+        isVehicle: _isVehicle,
+        plate: _isVehicle == true ? _plateCtrl.text.trim().toUpperCase() : null,
       );
       if (mounted) {
         context.go('/work-orders/${result.workOrder.localId}');

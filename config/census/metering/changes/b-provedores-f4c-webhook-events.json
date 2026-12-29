@@ -1,0 +1,1 @@
+{"schemaVersion":1,"id":"b-provedores-f4c-webhook-events","reason":"Inclui eventos de aviso por conexão com RLS obrigatório.","decisionRef":"B-PROVEDORES-POR-PATIO F4c","operations":[{"kind":"include","table":"provider_webhook_events"}]}

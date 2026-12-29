@@ -146,7 +146,7 @@ async function createDefaultPersistentAuthorizationResolver(): Promise<Persisten
 // imports continuam preguiçosos (carregados uma vez, no primeiro uso): o modo memória não abre
 // Prisma (tests/persistent-rbac-middleware.test.ts).
 export function createPersistentAuthorizationResolver(
-  client: PrismaClient | Prisma.TransactionClient,
+  source: PrismaClient | { readonly transaction: Prisma.TransactionClient },
   { ignoreIndividualGrants, includeTargetState }: { readonly ignoreIndividualGrants?: boolean; readonly includeTargetState?: boolean } = {},
 ): PersistentAuthorizationResolver {
   let dependencies:
@@ -194,9 +194,12 @@ export function createPersistentAuthorizationResolver(
       return service.resolveForActor(input, { includeTargetState });
     };
 
-    if ("$transaction" in client) return withTenantRls(client as PrismaClient, input.tenantId, resolveInTransaction);
-    // O CLI já abriu o snapshot somente leitura. As permissões usam o mesmo snapshot do alcance.
-    await setTenantRlsContext(client, input.tenantId);
-    return resolveInTransaction(client);
+    if ("transaction" in source) {
+      // O CLI já abriu o snapshot somente leitura. As permissões usam o mesmo snapshot do alcance.
+      await setTenantRlsContext(source.transaction, input.tenantId);
+      return resolveInTransaction(source.transaction);
+    }
+
+    return withTenantRls(source, input.tenantId, resolveInTransaction);
   };
 }

@@ -169,6 +169,62 @@ export async function readLegacyChargeBasisTx(
   return decideLegacyChargeBasis(legacyMapped, latest, await readLegacyPaidOnTx(tx, tenantId, processId));
 }
 
+type LegacyAuctionFacts = {
+  readonly billed: LegacyBilledPeriodResult;
+  readonly basis: LegacyChargeBasis | null;
+};
+
+export async function readLegacyAuctionFacts(
+  tx: Prisma.TransactionClient,
+  tenantId: string,
+  processIds: readonly string[],
+  includePaidBasis = false,
+): Promise<ReadonlyMap<string, LegacyAuctionFacts>> {
+  if (processIds.length === 0) return new Map();
+  const [maps, links, checks] = await Promise.all([
+    tx.legacyRecordMap.findMany({ where: {
+      tenant_id: tenantId, source_system: "patio_legacy", source_table: "veiculos",
+      target_model: "ImpoundProcess", target_id: { in: [...processIds] },
+    }, select: { target_id: true } }),
+    tx.historicalLink.findMany({ where: {
+      tenant_id: tenantId, target_entity_type: PROMOTION_TARGET_ENTITY_TYPE,
+      relation: PROMOTION_LINK_RELATION, target_entity_id: { in: [...processIds] },
+    }, select: { target_entity_id: true } }),
+    tx.legacyBilledPeriodCheck.findMany({ where: {
+      tenant_id: tenantId, impound_process_id: { in: [...processIds] },
+    }, orderBy: { seq: "desc" }, distinct: ["impound_process_id"] }),
+  ]);
+  const mapped = new Set(maps.map((row) => row.target_id));
+  const promoted = new Set(links.map((row) => row.target_entity_id));
+  const latestByProcess = new Map(checks.map((row) => [row.impound_process_id, row]));
+  const paidIds = includePaidBasis ? processIds.filter((id) => {
+    const row = latestByProcess.get(id);
+    return (mapped.has(id) || promoted.has(id)) && row?.status === "confirmed"
+      && row.other_charges === "none" && row.legacy_billed_through !== null;
+  }) : [];
+  const payments = paidIds.length === 0 ? [] : await tx.$queryRaw<Array<{ process_id: string; paid_on: string | null }>>`
+    WITH page AS (
+      SELECT id, tenant_id FROM impound_processes
+      WHERE tenant_id = ${tenantId}::uuid AND id = ANY(${paidIds}::uuid[])
+    )
+    SELECT * FROM (${legacyPaidOnOfPageSql()}) paid
+  `;
+  const paidOn = new Map(payments.map((row) => [row.process_id, row.paid_on]));
+  return new Map(processIds.map((id) => {
+    const row = latestByProcess.get(id);
+    const latest = row ? {
+      status: row.status, checkedAt: row.checked_at, otherCharges: row.other_charges,
+      legacyBilledThrough: row.legacy_billed_through, recordedAt: row.created_at,
+    } : null;
+    const legacyMapped = mapped.has(id);
+    const promotedFromArchive = promoted.has(id);
+    return [id, {
+      billed: decideLegacyBilledPeriod({ legacyMapped, promotedFromArchive, latest }),
+      basis: decideLegacyChargeBasis(Number(legacyMapped || promotedFromArchive), latest, paidOn.get(id)),
+    }];
+  }));
+}
+
 // A MESMA leitura para o motor, a revisão e o registro; a fila usa o mesmo fragmento. Devolve o texto como está no antigo.
 export async function readLegacyPaidOnTx(tx: Prisma.TransactionClient, tenantId: string, processId: string): Promise<string | null> {
   const paid = await tx.$queryRaw<Array<{ paid_on: string | null }>>`

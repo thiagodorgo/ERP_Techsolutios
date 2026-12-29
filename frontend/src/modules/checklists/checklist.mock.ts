@@ -32,7 +32,7 @@ export const mockChecklistComponents: TenantChecklistComponentCatalogItem[] = [
   {
     type: "photo_upload",
     label: "Foto",
-    description: "Coleta fotos obrigatórias ou opcionais conforme o modelo.",
+    description: "Coleta fotos obrigatórias ou opcionais conforme o checklist.",
     defaultConfig: {
       minPhotos: 1,
     },

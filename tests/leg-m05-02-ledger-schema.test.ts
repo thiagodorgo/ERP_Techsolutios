@@ -247,6 +247,7 @@ test("T-E2 · fatos relidos e classificação completa da cabeça", () => {
     foreignKey: ["tenant_id", "intent_id"],
     captured: ["rule_id", "profile_id", "rule_snapshot", "rule_accounts"],
     identity: ["id", "status", "created_at", "updated_at"],
+    cancellationAudit: ["cancelled_at", "cancelled_by", "cancel_reason"],
   };
   assert.deepEqual(fields.sort(), Object.values(classified).flat().sort());
   assert.ok(migration.includes('CONSTRAINT "payout_charges_gateway_fee_zero_check" CHECK ("gateway_fee_amount" = 0)'));
@@ -261,4 +262,23 @@ test("T-E3 · seleção só YARD recusa ambiguidade e desconsidera regra de item
   const item: PayoutRule = { ...selectedRule, id: "item-rule", scope: "YARD_ITEM", priceSheetItemId: "item" };
   assert.equal(resolveEffectivePayoutRule([item, selectedRule], "yard", null, businessAt)?.id, selectedRule.id);
   assert.equal(resolveEffectivePayoutRule([item], "yard", null, businessAt), null);
+});
+
+test("T-G1-DESTINOS · captura exige conta do residual e plataforma interna", () => {
+  const recipientMigration = readFileSync(new URL(
+    "../prisma/migrations/20270110141501_payout_platform_internal_recipient/migration.sql",
+    import.meta.url,
+  ), "utf8").replaceAll("\r\n", "\n");
+  const [forward, rollback] = recipientMigration.split(/^-- ROLLBACK[^\n]*\n/m);
+  const capturePattern = /CREATE OR REPLACE FUNCTION "payout_capture_part_basis"\(\)[\s\S]*?\$\$;/;
+  const capture = forward.match(capturePattern)?.[0] ?? "";
+  assert.ok(capture.includes('NEW."payment_account_ref" IS DISTINCT FROM destination."payment_account_ref"'),
+    "RESIDUAL deve conferir a referência congelada com o cadastro");
+  assert.ok(capture.includes('NEW."payment_account_ref" IS NOT NULL'),
+    "PLATFORM_MARGIN deve recusar referência na parcela");
+  const previousCapture = migration.match(/CREATE FUNCTION "payout_capture_part_basis"\(\)[\s\S]*?\$\$;/)?.[0];
+  assert.ok(previousCapture);
+  assert.ok(rollback, "o bloco de reversão deve estar documentado");
+  assert.equal(rollback.replace(/^-- ?/gm, "").match(capturePattern)?.[0],
+    previousCapture.replace("CREATE FUNCTION", "CREATE OR REPLACE FUNCTION"));
 });

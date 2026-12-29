@@ -224,7 +224,7 @@ const rotaDownload = (workOrderId: string, evidenceId: string) => `/api/v1/work-
 async function criarOs(api: Api): Promise<string> {
   const criada = await pedirJson(api.baseUrl, "/api/v1/work-orders", cabecalhos(api.seed.tenantA, api.seed.adminA), {
     method: "POST",
-    body: { title: "OS da evidência índice (leitura)" },
+    body: { service_details: { is_vehicle: false }, title: "OS da evidência índice (leitura)" },
   });
   assert.equal(criada.status, 201, JSON.stringify(criada.body));
   return criada.body.data.id as string;

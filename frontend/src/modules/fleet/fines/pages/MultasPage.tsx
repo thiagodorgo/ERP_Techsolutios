@@ -19,6 +19,8 @@ import { listTenantUsers } from "../../../registry/teams/teams.service";
 import type { TenantUser } from "../../../registry/teams/teams.types";
 import { useVehicles } from "../../../registry/vehicles/useVehicles";
 import type { Vehicle, VehiclesFilters } from "../../../registry/vehicles/vehicles.types";
+import { ReviewOldExpenses } from "../../shared/ReviewOldExpenses";
+import { finesReviewOperations } from "../../shared/old-expenses-review.service";
 import { FineFormModal } from "../components/FineFormModal";
 import {
   computeFinesTotals,
@@ -439,6 +441,7 @@ export function MultasPage() {
         canRead ? (
           <>
             <SearchBar value={dense.search} onChange={dense.setSearch} placeholder="Buscar por nº do auto, órgão, viatura ou condutor…" />
+            {can("financial_titles:create") ? <ReviewOldExpenses source="fines" operations={finesReviewOperations} context={context} onLaunched={() => void refresh()} /> : null}
             {canCreate ? (
               <button type="button" className="pat-btn pat-btn--primary" onClick={openCreate}>
                 <Plus size={15} aria-hidden /> Nova multa

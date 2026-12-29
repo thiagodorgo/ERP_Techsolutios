@@ -56,6 +56,10 @@ if (!connectionString) {
     const connection = (await admin.$queryRawUnsafe<Array<{ id: string }>>(
       "INSERT INTO payment_connections (tenant_id,provider,scope,active,methods) VALUES ($1::uuid,'stripe','organization',true,ARRAY['pix','credit_card','debit_card']) RETURNING id", tenant,
     ))[0]!.id;
+    await admin.providerConnection.create({ data: {
+      id: connection, tenant_id: tenant, provider: "stripe", kind: "payment", environment: "sandbox",
+      label: "Stripe teste", status: "active", created_by: randomUUID(),
+    } });
     const intent = (await admin.$queryRawUnsafe<Array<{ id: string }>>(
       `INSERT INTO impound_payment_intents (tenant_id,process_id,status,amount,methods,payer_name,payer_document,provider,payment_connection_id,expires_at,settled_charge_ids)
        VALUES ($1::uuid,$2::uuid,'pending',$4::numeric,ARRAY['pix'],'Pagador Sintético','00000000000','stripe',$3::uuid,now()+interval '1 day','{}'::uuid[]) RETURNING id`,
@@ -89,7 +93,7 @@ if (!connectionString) {
     const input = {
       tenantId: ids.tenant, yardId: ids.yard, intentId: ids.intent, operation: "charge", serviceDueCents: 10000,
       platformMarginPercentage: "2.5", yardAmountCents: 10000, managerAmountCents: 0,
-      yardRecipientRef: "yard:server", managerRecipientRef: "", platformRecipientRef: "platform:server",
+      yardRecipientRef: "yard:server", managerRecipientRef: "", platformRecipientRef: "PLATFORM_MARGIN",
       tariff: await tariff(), chargeBusinessAt: new Date("2030-01-02T00:00:00.000Z"), createdBy: null,
     };
     const first = await repository.createOrReplay(buildLedgerSnapshot(input));
@@ -119,7 +123,7 @@ if (!connectionString) {
     const input = {
       tenantId: ids.tenant, yardId: ids.yard, intentId: ids.intent, operation: "charge", serviceDueCents: 10000,
       platformMarginPercentage: "2.5", yardAmountCents: 8000, managerAmountCents: 2000,
-      yardRecipientRef: "yard:server", managerRecipientRef: "manager:server", platformRecipientRef: "platform:server",
+      yardRecipientRef: "yard:server", managerRecipientRef: "manager:server", platformRecipientRef: "PLATFORM_MARGIN",
       tariff: selectedTariff, chargeBusinessAt: new Date("2030-01-02T00:00:00.000Z"), createdBy: null,
     } as const;
     const [first, replay] = await Promise.all([
@@ -196,7 +200,7 @@ if (!connectionString) {
       tenantId: ids.tenant, yardId: ids.yard, intentId: ids.intent, operation: "charge",
       serviceDueCents: 1_600_000_000, platformMarginPercentage: "2.5",
       yardAmountCents: 1_280_000_000, managerAmountCents: 320_000_000,
-      yardRecipientRef: "yard:server", managerRecipientRef: "manager:server", platformRecipientRef: "platform:server",
+      yardRecipientRef: "yard:server", managerRecipientRef: "manager:server", platformRecipientRef: "PLATFORM_MARGIN",
       tariff: originalTariff, chargeBusinessAt: new Date("2040-01-02T00:00:00.000Z"), createdBy: null,
     } as const;
     const initial = buildLedgerSnapshot(input);

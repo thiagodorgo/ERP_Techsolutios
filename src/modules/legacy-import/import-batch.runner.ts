@@ -177,6 +177,11 @@ export class LegacyImportBatchRunner {
     private readonly readCutoverDate: () => string | undefined = () => undefined,
   ) {}
 
+  repairM05YardLinks(input: import("./importers/m05-yard-link.js").M05YardLinkRepair) {
+    if (!this.repository.repairM05YardLinks) throw new Error("legacy_m05_yard_repair_target_missing");
+    return this.repository.repairM05YardLinks(input);
+  }
+
   preview(input: RunLegacyImportInput, selection: Pick<LegacyImportRunInput, "tables"> = {}) {
     return this.execute(input, undefined, selection, true);
   }

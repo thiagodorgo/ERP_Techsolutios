@@ -94,7 +94,7 @@ async function addLot(tenantId: string, processId: string): Promise<void> {
     branchId: null, name: "Leilão T", auctionOn: new Date(Date.now() + 30 * DAY),
     edictOn: null, classification: null, legacyClassificationLabel: null,
   });
-  await eventRepo.addLot(tenantId, event.id, processId, randomUUID(), null, null);
+  await eventRepo.addLot(tenantId, event.id, processId, randomUUID(), "CONSERVED", null);
 }
 
 function hasActiveLot(tenantId: string, processId: string): Promise<boolean> {

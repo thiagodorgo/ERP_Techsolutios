@@ -2,8 +2,10 @@ import { Router, type Response } from "express";
 
 import { createPersistentRbacContextMiddleware } from "../core-saas/middleware/persistent-rbac-context.middleware.js";
 import { tenantContextMiddleware } from "../core-saas/middleware/tenant-context.middleware.js";
-import { handleAsyncRoute } from "../core-saas/routes/http.js";
+import { handleAsyncRoute, readRouteParam } from "../core-saas/routes/http.js";
 import { sendVerifiedFile } from "../evidence/serve-verified-file.js";
+import { requireTenantContext } from "../core-saas/middleware/rbac.middleware.js";
+import { createDefaultChecklistOverviewService, type ChecklistOverviewService } from "./checklist-overview.service.js";
 import { ChecklistController, type ChecklistServiceResolver } from "./checklist.controller.js";
 import { CHECKLIST_PERMISSIONS, requireAnyChecklistPermission, requireChecklistPermission } from "./checklist.permissions.js";
 import { createDefaultChecklistService } from "./checklist.service.js";
@@ -22,6 +24,7 @@ type ControllerResult = {
 
 export function createChecklistRouter(
   resolveService: ChecklistServiceResolver = createDefaultChecklistService,
+  resolveOverviewService: () => Promise<ChecklistOverviewService> = createDefaultChecklistOverviewService,
 ): Router {
   const router = Router();
   const controller = new ChecklistController(resolveService);
@@ -131,6 +134,25 @@ export function createChecklistRouter(
     requireAnyChecklistPermission([CHECKLIST_PERMISSIONS.readRuns, CHECKLIST_PERMISSIONS.createRuns]),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.renderMobileChecklist(request));
+    }),
+  );
+
+  // Painel de vistorias (aba Vistorias): a mesma permissão da lista por OS; o alcance é resolvido no serviço.
+  router.get(
+    "/checklist-runs/overview",
+    requireChecklistPermission(CHECKLIST_PERMISSIONS.readRuns),
+    handleAsyncRoute(async (request, response) => {
+      const service = await resolveOverviewService();
+      sendResult(response, { data: await service.readOverview(requireTenantContext(request), request.query) });
+    }),
+  );
+
+  router.get(
+    "/checklist-runs/:runId/overview",
+    requireChecklistPermission(CHECKLIST_PERMISSIONS.readRuns),
+    handleAsyncRoute(async (request, response) => {
+      const service = await resolveOverviewService();
+      sendResult(response, { data: await service.readRunOverview(requireTenantContext(request), readRouteParam(request.params.runId)) });
     }),
   );
 

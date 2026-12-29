@@ -4,7 +4,7 @@ import type {
 } from "./fuel-log.types.js";
 
 export function toFuelLogDto(entry: FuelLogWithEfficiency) {
-  const { fuelLog, kmPerLiter, distanceKm, supplierName } = entry;
+  const { fuelLog, kmPerLiter, distanceKm, elapsedHours, supplierName } = entry;
 
   return {
     id: fuelLog.id,
@@ -29,6 +29,7 @@ export function toFuelLogDto(entry: FuelLogWithEfficiency) {
     // R1.1 — derived, never persisted; null for the vehicle's baseline log.
     kmPerLiter,
     distanceKm,
+    elapsedHours,
     isActive: fuelLog.isActive,
     createdBy: fuelLog.createdBy ?? null,
     updatedBy: fuelLog.updatedBy ?? null,
@@ -55,6 +56,7 @@ export function toFuelLogListDto(result: ListFuelLogsWithEfficiencyResult) {
       supplierName: entry.supplierName ?? null,
       kmPerLiter: entry.kmPerLiter,
       distanceKm: entry.distanceKm,
+      elapsedHours: entry.elapsedHours,
       isActive: entry.fuelLog.isActive,
       createdAt: entry.fuelLog.createdAt.toISOString(),
     })),

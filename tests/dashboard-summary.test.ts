@@ -28,15 +28,15 @@ test("GET /dashboard/summary reflete total e byStatus da organizacao A (nao da B
   await withDashboardApi(async ({ baseUrl, seed }) => {
     const headersA = authHeaders(seed.tenantA, seed.managerA);
 
-    await createWorkOrder(baseUrl, headersA, { title: "OS aberta" });
-    const assignedOs = await createWorkOrder(baseUrl, headersA, { title: "OS para atribuir" });
-    const cancelledOs = await createWorkOrder(baseUrl, headersA, { title: "OS para cancelar" });
+    await createWorkOrder(baseUrl, headersA, { service_details: { is_vehicle: false }, title: "OS aberta" });
+    const assignedOs = await createWorkOrder(baseUrl, headersA, { service_details: { is_vehicle: false }, title: "OS para atribuir" });
+    const cancelledOs = await createWorkOrder(baseUrl, headersA, { service_details: { is_vehicle: false }, title: "OS para cancelar" });
     await changeStatus(baseUrl, headersA, assignedOs.id, { status: "assigned" });
     await cancelWorkOrder(baseUrl, headersA, cancelledOs.id);
 
     // Ruido da organizacao B — nunca deve entrar na contagem de A.
-    await createWorkOrder(baseUrl, authHeaders(seed.tenantB, seed.managerB), { title: "OS B-1" });
-    await createWorkOrder(baseUrl, authHeaders(seed.tenantB, seed.managerB), { title: "OS B-2" });
+    await createWorkOrder(baseUrl, authHeaders(seed.tenantB, seed.managerB), { service_details: { is_vehicle: false }, title: "OS B-1" });
+    await createWorkOrder(baseUrl, authHeaders(seed.tenantB, seed.managerB), { service_details: { is_vehicle: false }, title: "OS B-2" });
 
     const summary = await getSummary(baseUrl, headersA);
 
@@ -84,11 +84,11 @@ test("GET /dashboard/summary conta em overdue apenas OS vencidas e nao terminais
   await withDashboardApi(async ({ baseUrl, seed }) => {
     const headersA = authHeaders(seed.tenantA, seed.managerA);
 
-    await createWorkOrder(baseUrl, headersA, { title: "Vencida aberta", scheduledFor: daysAgo(2) });
-    await createWorkOrder(baseUrl, headersA, { title: "Futura", scheduledFor: daysAhead(2) });
-    await createWorkOrder(baseUrl, headersA, { title: "Sem agenda" });
+    await createWorkOrder(baseUrl, headersA, { service_details: { is_vehicle: false }, title: "Vencida aberta", scheduledFor: daysAgo(2) });
+    await createWorkOrder(baseUrl, headersA, { service_details: { is_vehicle: false }, title: "Futura", scheduledFor: daysAhead(2) });
+    await createWorkOrder(baseUrl, headersA, { service_details: { is_vehicle: false }, title: "Sem agenda" });
     const cancelledOverdue = await createWorkOrder(baseUrl, headersA, {
-      title: "Vencida cancelada",
+      service_details: { is_vehicle: false }, title: "Vencida cancelada",
       scheduledFor: daysAgo(3),
     });
     await cancelWorkOrder(baseUrl, headersA, cancelledOverdue.id);
@@ -105,20 +105,20 @@ test("GET /dashboard/summary lista criticas da organizacao A, mais urgentes prim
     const headersA = authHeaders(seed.tenantA, seed.managerA);
 
     const overdue = await createWorkOrder(baseUrl, headersA, {
-      title: "Vencida",
+      service_details: { is_vehicle: false }, title: "Vencida",
       priority: "medium",
       scheduledFor: daysAgo(2),
     });
     const urgentFuture = await createWorkOrder(baseUrl, headersA, {
-      title: "Urgente futura",
+      service_details: { is_vehicle: false }, title: "Urgente futura",
       priority: "urgent",
       scheduledFor: daysAhead(5),
     });
-    await createWorkOrder(baseUrl, headersA, { title: "Comum", priority: "low" });
+    await createWorkOrder(baseUrl, headersA, { service_details: { is_vehicle: false }, title: "Comum", priority: "low" });
 
     // Critica da organizacao B — nao pode vazar para A.
     await createWorkOrder(baseUrl, authHeaders(seed.tenantB, seed.managerB), {
-      title: "Urgente B",
+      service_details: { is_vehicle: false }, title: "Urgente B",
       priority: "urgent",
       scheduledFor: daysAgo(1),
     });
@@ -144,12 +144,12 @@ test("GET /dashboard/summary retorna eventos recentes da organizacao A, mais nov
   await withDashboardApi(async ({ baseUrl, seed }) => {
     const headersA = authHeaders(seed.tenantA, seed.managerA);
 
-    const first = await createWorkOrder(baseUrl, headersA, { title: "OS 1" });
-    const second = await createWorkOrder(baseUrl, headersA, { title: "OS 2" });
+    const first = await createWorkOrder(baseUrl, headersA, { service_details: { is_vehicle: false }, title: "OS 1" });
+    const second = await createWorkOrder(baseUrl, headersA, { service_details: { is_vehicle: false }, title: "OS 2" });
     await changeStatus(baseUrl, headersA, second.id, { status: "assigned" });
 
     // Evento da organizacao B — nao pode aparecer para A.
-    await createWorkOrder(baseUrl, authHeaders(seed.tenantB, seed.managerB), { title: "OS B" });
+    await createWorkOrder(baseUrl, authHeaders(seed.tenantB, seed.managerB), { service_details: { is_vehicle: false }, title: "OS B" });
 
     const summary = await getSummary(baseUrl, headersA);
     const events = summary.body.data.recentEvents;
@@ -172,12 +172,12 @@ test("[isolamento] o resumo da organizacao B reflete somente dados da organizaca
     const headersA = authHeaders(seed.tenantA, seed.managerA);
     const headersB = authHeaders(seed.tenantB, seed.managerB);
 
-    const osA1 = await createWorkOrder(baseUrl, headersA, { title: "OS A-1", scheduledFor: daysAgo(1) });
-    await createWorkOrder(baseUrl, headersA, { title: "OS A-2" });
+    const osA1 = await createWorkOrder(baseUrl, headersA, { service_details: { is_vehicle: false }, title: "OS A-1", scheduledFor: daysAgo(1) });
+    await createWorkOrder(baseUrl, headersA, { service_details: { is_vehicle: false }, title: "OS A-2" });
     await createCustomer(baseUrl, headersA, "Cliente A");
     await createVehicle(baseUrl, headersA, "AAA1A11");
 
-    const osB1 = await createWorkOrder(baseUrl, headersB, { title: "OS B-1", priority: "urgent", scheduledFor: daysAgo(2) });
+    const osB1 = await createWorkOrder(baseUrl, headersB, { service_details: { is_vehicle: false }, title: "OS B-1", priority: "urgent", scheduledFor: daysAgo(2) });
     await createCustomer(baseUrl, headersB, "Cliente B");
 
     const summaryB = await getSummary(baseUrl, headersB);

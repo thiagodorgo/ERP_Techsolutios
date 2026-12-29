@@ -83,25 +83,26 @@ export function useImpoundPayment(processId: string, enabled: boolean) {
 
   // "Consultar pagamento": o resultado vale só para o processo em que foi pedido.
   const [requery, setRequery] = useState<PaymentRequery>(IDLE_REQUERY);
-  const currentProcess = useRef(processId);
+  const currentConsult = useRef(0);
   useEffect(() => {
-    currentProcess.current = processId;
+    currentConsult.current += 1;
     setRequery(IDLE_REQUERY);
-  }, [processId]);
+  }, [context, processId]);
   const consult = useCallback(async () => {
-    if (!processId) return;
+    if (!enabled || !activeContext || !processId) return;
+    const consultId = ++currentConsult.current;
     setRequery({ busy: true, outcome: null });
     let outcome: RequeryOutcome | "unavailable";
     try {
-      outcome = await requeryImpoundPayment(context, processId);
+      outcome = (await requeryImpoundPayment(context, processId)).status;
     } catch {
       outcome = "unavailable";
     }
-    if (currentProcess.current !== processId) return;
+    if (currentConsult.current !== consultId) return;
     setRequery({ busy: false, outcome });
     if (outcome !== "unavailable") await reload();
     return outcome;
-  }, [context, processId, reload]);
+  }, [activeContext, context, enabled, processId, reload]);
 
-  return { ...state, denied: state.error?.denied ?? false, reload, requery, consult };
+  return { ...state, denied: state.error?.denied ?? false, reload, requery, consult, context, tenantId: activeContext?.tenantId ?? "" };
 }

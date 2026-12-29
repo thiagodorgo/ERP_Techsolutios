@@ -176,6 +176,7 @@ if (!connectionString) {
   test("T-C8 (db): lançar 3 parcelas grava 3 linhas launched; falha no histórico desfaz o lançamento INTEIRO", async () => {
     await withHarness("c8-parcelas", async (h, s) => {
       const launchBody = {
+        account_id: s.accountId,
         direction: "receivable",
         party_type: "customer",
         party_name: "Cliente parcelado",
@@ -207,6 +208,7 @@ if (!connectionString) {
         const customersBefore = await h.countCustomers(s.tenantId);
         await assert.rejects(
           h.titleService.createInstallments(s.actor, {
+            account_id: s.accountId,
             direction: "receivable",
             party_type: "customer",
             party: { name: `Cliente revertido ${s.mark}`, document: "52998224725", phone: "11999990000" },

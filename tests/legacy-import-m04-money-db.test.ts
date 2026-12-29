@@ -5,22 +5,39 @@ import test from "node:test";
 import type { PrismaClient } from "@prisma/client";
 
 import { createPrismaClient } from "../src/database/pg-connection.js";
+import { withTenantRls } from "../src/database/rls.js";
 import type { AuthenticatedActor } from "../src/modules/core-saas/types/core-saas.types.js";
 import { LegacyImportBatchRunner, type RunLegacyImportInput } from "../src/modules/legacy-import/import-batch.runner.js";
-import { M04OriginClaimConflict, m04CheckpointOf, type M04ProveSource, type M04SourceRow } from "../src/modules/legacy-import/importers/m04.import.js";
+import { PrismaFinancialTitleLaunchRepository } from "../src/modules/financial-titles/financial-title-launch-prisma.repository.js";
+import { createFinancialUowContextForTx } from "../src/modules/financial-uow/financial-uow-prisma.js";
+import {
+  applyLegacyM04Finance, LEGACY_M04_PAIR_CLAIM_ACTOR_ID, M04OriginClaimConflict, m04CheckpointOf,
+  type M04ProveSource, type M04ResolvedMoney, type M04SourceRow,
+} from "../src/modules/legacy-import/importers/m04.import.js";
+import { legacyM04OriginActionId, legacyM04PairOrigin, legacyM04RowOrigin } from "../src/modules/legacy-import/importers/m04.js";
+import { legacyIssueKeyRef } from "../src/modules/legacy-import/legacy-import-issues.service.js";
 import { PrismaLegacyImportRepository } from "../src/modules/legacy-import/legacy-import-prisma.repository.js";
 import { LegacyImportService } from "../src/modules/legacy-import/legacy-import.service.js";
+import { sumLegacyM04ByTable } from "../src/modules/legacy-import/importers/m04.js";
 import { M04_FINANCIAL_REPORT_CONTRACT, m04ReportDecimalToCents } from "../src/modules/legacy-import/m04-financial-report.contract.js";
 import { PrismaReportRepository } from "../src/modules/reports/report.repository.js";
 import { ReportService } from "../src/modules/reports/report.service.js";
 import { FINANCIAL_VIEW_PROFILES, type FinancialReportFilters, type FinancialReportView } from "../src/modules/reports/report.types.js";
 import { createEphemeralRole } from "./helpers/auth-identity-fixture.js";
+import {
+  buildApplicationName, captureSettled, expectAllFulfilled, expectRejected,
+  waitForOwnBlockedOrSettled, withApplicationName,
+} from "./helpers/pg-barrier.js";
 
 test("T-23/T-30/T-49/T-50/T-58/T-64: contas e baixas atravessam a unidade real e preservam IDs entre operadores", async (t) => {
   const url = process.env.DATABASE_URL;
   assert.ok(url, "backend-postgres deve fornecer DATABASE_URL");
   const admin = createPrismaClient(url);
-  const role = await createEphemeralRole(admin, url);
+  let roleUrl: string | undefined;
+  const role = await createEphemeralRole(admin, url, (connection) => {
+    roleUrl = connection;
+    return createPrismaClient(connection);
+  });
   t.after(async () => {
     try { await role.drop(); } finally { await admin.$disconnect(); }
   });
@@ -42,11 +59,18 @@ test("T-23/T-30/T-49/T-50/T-58/T-64: contas e baixas atravessam a unidade real e
     extractorVersion: "fixture", transformerVersion: "fixture", dictionaryVersion: "fixture",
     scope: "finance", columns: [], tables: [], manifest: {},
   } satisfies RunLegacyImportInput;
-  const prove: M04ProveSource = ({ origin, row: source }) => ({
+  const prove: M04ProveSource = ({ origin, row: source, batch }) => ({
     accountState: { state: origin.sourceKey === "historical" ? "closed" : "open", isTest: origin.sourceKey === "test-marker" },
     accountProducer: { table: "bancos", sourceKey: "001" },
+    ...(origin.table === "conta_corrente" && {
+      pairParty: { table: "pessoas", sourceKey: "cliente" },
+      settlementProof: { author: { table: "usuarios", sourceKey: "autor-7" }, paymentMethod: "pix" },
+    }),
     ...(origin.sourceKey === "open" && source.ct_valor === "150,00" && {
-      revisionProof: { id: "retificacao-confirmada-1", previousCents: "12512" },
+      revisionProof: {
+        id: batch.sourceSnapshot === "retificacao-concorrente" ? "comprovante-distinto" : "retificacao-confirmada-1",
+        previousCents: "12512",
+      },
     }),
     ...(["receive", "pay", "overpay", "report-receive", "report-pay"].includes(origin.sourceKey) && {
       settlementProof: { author: { table: "usuarios", sourceKey: "autor-7" }, paymentMethod: "pix" },
@@ -113,21 +137,52 @@ test("T-23/T-30/T-49/T-50/T-58/T-64: contas e baixas atravessam a unidade real e
     admin.historicalRecord.count({ where }), admin.legacyRecordMap.count({ where }),
   ]);
   const initial = await countsBefore();
-  const faultClient = role.client.$extends({ query: { financialEntry: { async create({ args, query }) {
-    await query(args);
-    throw new Error("synthetic_m04_after_entry");
-  } } } });
-  const faultRepository = new PrismaLegacyImportRepository(faultClient as unknown as PrismaClient,
-    undefined, undefined, undefined, undefined, undefined, prove);
   const onlyPayment = { ...rows, contas: [row("receive", "R", true)] };
-  await assert.rejects(new LegacyImportService(new LegacyImportBatchRunner(faultRepository)).run(actor(operator.id), {
-    ...input, sourceSnapshot: "rollback",
-    m04Projection: { ...input.m04Projection, rows: onlyPayment, manifest: { ...input.m04Projection.manifest, contas: 1 } },
-  }), /synthetic_m04_after_entry/);
-  assert.deepEqual(await countsBefore(), initial, "T-29/T-33: falha após entrada reverte todos os fatos da unidade");
-  const failedBatch = await admin.legacyImportBatch.findFirstOrThrow({ where: { ...where, source_snapshot: "rollback" } });
-  assert.equal(failedBatch.rows_read, 0n);
-  assert.equal(m04CheckpointOf(failedBatch.checkpoint)?.nextUnitIndex, 0);
+  await t.test("T-29/T-33: falhas após acervo, mapa, título, entrada e cursor revertem a unidade real", async () => {
+    for (const stage of ["archive", "map", "title", "entry", "cursor"] as const) {
+      const error = new Error("synthetic_m04_after_" + stage);
+      const faultClient = role.client.$extends({ query: {
+        historicalRecord: { async create({ args, query }) {
+          const result = await query(args);
+          if (stage === "archive") throw error;
+          return result;
+        } },
+        legacyRecordMap: { async create({ args, query }) {
+          const result = await query(args);
+          if (stage === "map" && args.data.target_model === "HistoricalRecord") throw error;
+          return result;
+        } },
+        financialTitle: { async create({ args, query }) {
+          const result = await query(args);
+          if (stage === "title") throw error;
+          return result;
+        } },
+        financialEntry: { async create({ args, query }) {
+          const result = await query(args);
+          if (stage === "entry") throw error;
+          return result;
+        } },
+        legacyImportBatch: { async update({ args, query }) {
+          const result = await query(args);
+          if (stage === "cursor" && args.data.state === "running"
+            && m04CheckpointOf(args.data.checkpoint)?.nextUnitIndex === 1) throw error;
+          return result;
+        } },
+      } });
+      const faultRepository = new PrismaLegacyImportRepository(faultClient as unknown as PrismaClient,
+        undefined, undefined, undefined, undefined, undefined, prove);
+      const sourceSnapshot = "rollback-" + stage;
+      await assert.rejects(new LegacyImportService(new LegacyImportBatchRunner(faultRepository)).run(actor(operator.id), {
+        ...input, sourceSnapshot,
+        m04Projection: { ...input.m04Projection, rows: onlyPayment, manifest: { ...input.m04Projection.manifest, contas: 1 } },
+      }), { message: error.message });
+      assert.deepEqual(await countsBefore(), initial, stage);
+      const failedBatch = await admin.legacyImportBatch.findFirstOrThrow({ where: { ...where, source_snapshot: sourceSnapshot } });
+      assert.equal(failedBatch.rows_read, 0n, stage);
+      assert.equal(m04CheckpointOf(failedBatch.checkpoint)?.nextUnitIndex, 0, stage);
+      assert.equal(await admin.legacyImportIssue.count({ where: { ...where, import_batch_id: failedBatch.id } }), 0, stage);
+    }
+  });
   const conflictClient = role.client.$extends({ query: { financialTitle: { async create({ args, query }) {
     await query(args);
     throw new M04OriginClaimConflict();
@@ -172,8 +227,41 @@ test("T-23/T-30/T-49/T-50/T-58/T-64: contas e baixas atravessam a unidade real e
   for (const reason of ["sobrepagamento", "periodo_fechado", "valor_invalido", "linha_de_teste", "autor_baixa_ausente"]) {
     assert.ok(holds.some((hold) => hold.reason === "m04_" + reason), reason);
   }
-  const originals = await admin.historicalRecord.findMany({ where, select: { payload: true } });
-  assert.ok(originals.some(({ payload }) => (payload as { ct_valor?: string }).ct_valor === "90071992547409,93"));
+  const archivedAccount = async (key: string, reason: string) => {
+    const sourceTable = "m04fin__contas";
+    const links = await admin.legacyRecordMap.findMany({
+      where: { ...where, source_system: input.sourceSystem, source_table: sourceTable, source_key: key },
+    });
+    assert.equal(links.length, 1);
+    const link = links[0]!;
+    assert.equal(link.target_model, "HistoricalRecord");
+    const record = await admin.historicalRecord.findUniqueOrThrow({
+      where: { tenant_id_id: { ...where, id: link.target_id } },
+    });
+    const issues = await admin.legacyImportIssue.findMany({
+      where: { ...where, source_table: sourceTable,
+        source_key_ref: legacyIssueKeyRef(input.sourceSystem, sourceTable, record.source_key) },
+      select: { reason: true, issue_code: true },
+    });
+    assert.deepEqual(issues.map(({ reason }) => reason), [reason]);
+    assert.equal(record.record_class, "historical");
+    return { table: "contas", amount: (record.payload as { ct_valor: string }).ct_valor,
+      isTest: issues.some(({ issue_code }) => issue_code === "TEST_ROW") };
+  };
+  await t.test("T-26/T-27: acervo e total histórico preservam centavos e excluem linha de teste", async () => {
+    const huge = await archivedAccount("above-binary-precision", "m04_valor_invalido");
+    const testRecord = await archivedAccount("test-marker", "m04_linha_de_teste");
+    assert.deepEqual(huge, { table: "contas", amount: "90071992547409,93", isTest: false });
+    assert.deepEqual(testRecord, { table: "contas", amount: "125,12", isTest: true });
+    assert.deepEqual(sumLegacyM04ByTable([huge, testRecord]), { contas: "9007199254740993" });
+  });
+  await t.test("T-28: período fechado conserva apenas acervo e espera para a origem", async () => {
+    assert.deepEqual(await archivedAccount("closed-period", "m04_periodo_fechado"),
+      { table: "contas", amount: "125,12", isTest: false });
+    assert.deepEqual(await admin.financialPeriodClose.findMany({
+      where: { ...where, period: "2020-03" }, select: { status: true, closed_by: true },
+    }), [{ status: "closed", closed_by: operator.id }]);
+  });
   assert.deepEqual(entries.map(({ direction }) => direction).sort(), ["in", "out"]);
   assert.ok(entries.every((entry) => entry.created_by === historicalAuthor.id && entry.account_id === account.id
     && entry.amount.toFixed(2) === "125.12" && titles.some((title) => title.id === entry.title_id)));
@@ -200,7 +288,18 @@ test("T-23/T-30/T-49/T-50/T-58/T-64: contas e baixas atravessam a unidade real e
     ...where, target_model: "FinancialTitleChange", target_id: changes[0]!.id,
   } });
   assert.ok(revisionLink);
-  await service.run(actor(replayOperator.id), { ...correction, sourceSnapshot: "replay-da-retificacao" });
+  const competingCorrection = await service.run(actor(replayOperator.id), {
+    ...correction, sourceSnapshot: "retificacao-concorrente",
+  });
+  assert.equal(competingCorrection.rows_held, 1n, "T-62: comprovante concorrente fica retido");
+  assert.deepEqual(await admin.legacyImportIssue.findMany({
+    where: { ...where, import_batch_id: competingCorrection.id },
+    select: { reason: true },
+  }), [{ reason: "m04_predecessor_superado" }]);
+  const confirmedReplay = await service.run(actor(replayOperator.id), {
+    ...correction, sourceSnapshot: "replay-da-retificacao",
+  });
+  assert.equal(confirmedReplay.rows_held, 0n);
   assert.equal(await admin.financialTitleChange.count({ where: { ...where, title_id: target.id, kind: "updated" } }), 1);
   const [finalLaunches, finalTitles, finalEntries] = await snapshot();
   assert.deepEqual(finalLaunches, launches);
@@ -257,7 +356,7 @@ test("T-23/T-30/T-49/T-50/T-58/T-64: contas e baixas atravessam a unidade real e
 
     const repository = new PrismaReportRepository(role.client);
     const reporting = new ReportService(repository);
-    const viewer = { ...actor(operator.id), permissions: ["reports:read", "reports:export"] };
+    const viewer: AuthenticatedActor = { ...actor(operator.id), permissions: ["reports:read", "reports:export"] };
     const filtersFor = (view: FinancialReportView): FinancialReportFilters => {
       const paid = M04_FINANCIAL_REPORT_CONTRACT.views[view].paid;
       return {
@@ -354,5 +453,216 @@ test("T-23/T-30/T-49/T-50/T-58/T-64: contas e baixas atravessam a unidade real e
       /synthetic_m04_report_read_failure/);
     await assert.rejects(failedReports.requestExport(viewer, filters, "csv"), /synthetic_m04_report_read_failure/);
 
+  });
+  await t.test("T-24/T-25 par Pátio/Gestor disputa o claim real e repete entre operadores", async (pairTest) => {
+    const pair = { patioSourceKey: "par-patio", gestorSourceKey: "par-gestor" };
+    const accountRows = [pair.patioSourceKey, pair.gestorSourceKey].map((sourceKey) => ({
+      sourceKey, pair,
+      row: {
+        cc_nome_pessoa: "Contraparte sintética", cc_emissao: "2020-01-01", cc_vencto: "2020-02-01",
+        cc_valor: "125,12", cc_pago: "S", cc_pagto: "2020-02-01",
+      },
+    }));
+    const before = await countsBefore();
+    const pairSnapshot = "par-contas-claim";
+    const runPair = (client: PrismaClient, userId: string, items: M04SourceRow[]) =>
+      new LegacyImportBatchRunner(new PrismaLegacyImportRepository(client,
+        undefined, undefined, undefined, undefined, undefined, prove)).run({
+        ...input, sourceSnapshot: pairSnapshot,
+        m04Projection: {
+          ...input.m04Projection, rows: { ...rows, contas: [], conta_corrente: items },
+          manifest: { ...input.m04Projection.manifest, contas: 0, conta_corrente: items.length },
+        },
+      }, actor(userId));
+    assert.ok(roleUrl);
+    const applicationA = buildApplicationName("m04-pair-a");
+    const applicationB = buildApplicationName("m04-pair-b");
+    const clientA = createPrismaClient(withApplicationName(roleUrl, applicationA), { max: 1 });
+    const clientB = createPrismaClient(withApplicationName(roleUrl, applicationB), { max: 1 });
+    pairTest.after(async () => {
+      await Promise.all([clientA.$disconnect(), clientB.$disconnect()]);
+    });
+
+    const session = async (client: PrismaClient, applicationName: string) => {
+      const [info] = await client.$queryRaw<Array<{
+        pid: number; rolsuper: boolean; rolbypassrls: boolean; application_name: string;
+      }>>`
+        SELECT pg_backend_pid() AS pid, rolsuper, rolbypassrls, current_setting('application_name') AS application_name
+        FROM pg_roles WHERE rolname = current_user
+      `;
+      assert.ok(info);
+      assert.equal(info.rolsuper, false);
+      assert.equal(info.rolbypassrls, false);
+      assert.equal(info.application_name, applicationName);
+      return info.pid;
+    };
+    const [pidA, pidB] = await Promise.all([session(clientA, applicationA), session(clientB, applicationB)]);
+    assert.notEqual(pidA, pidB);
+    assert.equal(new Set([operator.id, replayOperator.id, LEGACY_M04_PAIR_CLAIM_ACTOR_ID]).size, 3);
+
+    const origin = legacyM04PairOrigin(
+      legacyM04RowOrigin("conta_corrente", pair.patioSourceKey, input.sourceSystem),
+      legacyM04RowOrigin("conta_corrente", pair.gestorSourceKey, input.sourceSystem),
+    );
+    const actionId = legacyM04OriginActionId(origin, "obligation");
+    const competingMoney = {
+      tenantId, actorUserId: replayOperator.id, origin, sourceSnapshot: pairSnapshot,
+      transformerVersion: input.transformerVersion, account, party: customer,
+      projection: {
+        direction: "receivable", cents: 12512n, accountSourceKey: "001", partySourceKey: "cliente",
+        issueDate: "2020-01-01", dueDate: "2020-02-01",
+      },
+      settlement: { cents: 12512n, paidOn: "2020-02-01", historicalAuthorId: historicalAuthor.id, paymentMethod: "pix" },
+    } satisfies M04ResolvedMoney;
+    const launches = PrismaFinancialTitleLaunchRepository.prototype;
+    const claim = launches.claim;
+    const findByKey = launches.findByKey;
+    let signalClaim!: () => void;
+    const claimed = new Promise<void>((resolve) => { signalClaim = resolve; });
+    let releaseClaim!: () => void;
+    const released = new Promise<void>((resolve) => { releaseClaim = resolve; });
+    const claimedIds: Array<string | undefined> = [];
+    const reads: Array<{ key: readonly [string, string, string]; id: string | undefined }> = [];
+    const claimCalls: Array<Parameters<typeof claim>[0]> = [];
+    pairTest.mock.method(launches, "claim", async function (this: PrismaFinancialTitleLaunchRepository, args: Parameters<typeof claim>[0]) {
+      claimCalls.push(args);
+      const result = await claim.call(this, args);
+      claimedIds.push(result?.id);
+      if (claimedIds.length === 1 && result) {
+        signalClaim();
+        await released;
+      }
+      return result;
+    });
+    pairTest.mock.method(launches, "findByKey", async function (
+      this: PrismaFinancialTitleLaunchRepository, ...key: Parameters<typeof findByKey>
+    ) {
+      const result = await findByKey.call(this, ...key);
+      reads.push({ key, id: result?.id });
+      return result;
+    });
+
+    // A concessão por organização serializa runners completos. B concorre no executor financeiro real
+    // com a mesma chave, e volta pelo runner normal depois do conflito para reler os mapas de A.
+    const firstRun = runPair(clientA, operator.id, accountRows);
+    const first = captureSettled(firstRun);
+    let contender: Promise<Awaited<ReturnType<typeof applyLegacyM04Finance>>> | undefined;
+    try {
+      await Promise.race([claimed, first.then((outcome) => {
+        expectAllFulfilled([outcome], "A antes da barreira");
+        assert.fail("A terminou sem reivindicar o lançamento antes do commit");
+      })]);
+      contender = withTenantRls(clientB, tenantId, async (tx) => {
+        const [backend] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid() AS pid`;
+        assert.equal(backend?.pid, pidB);
+        return applyLegacyM04Finance(createFinancialUowContextForTx(tx, tenantId), competingMoney, undefined);
+      }, { isolationLevel: "ReadCommitted", timeout: 15_000 });
+      const blocked = await waitForOwnBlockedOrSettled(admin, {
+        applicationName: applicationB, loserPid: pidB, blockedBy: pidA,
+        queryFragment: "INSERT INTO financial_title_launches", loser: contender,
+        label: "T-25: B aguarda o INSERT da chave reivindicada por A", timeoutMs: 8_000,
+      });
+      assert.match(blocked, /^bloqueado: INSERT INTO financial_title_launches/i);
+    } finally {
+      releaseClaim();
+      await Promise.allSettled(contender ? [firstRun, contender] : [firstRun]);
+    }
+    assert.ok(contender);
+    assert.ok(expectRejected(await captureSettled(contender), "claim concorrente de B") instanceof M04OriginClaimConflict);
+    const firstBatch = await firstRun;
+    const after = await countsBefore();
+    assert.equal(after[0], before[0]! + 1);
+    assert.equal(after[1], before[1]! + 1);
+    assert.equal(after[3], before[3]! + 1);
+    const maps = await admin.legacyRecordMap.findMany({
+      where: {
+        ...where, source_system: inputBase.sourceSystem, source_table: "m04fin__conta_corrente",
+        source_key: { in: [pair.patioSourceKey, pair.gestorSourceKey] },
+        target_model: "FinancialTitle",
+      },
+    });
+    assert.deepEqual(maps.map(({ source_key }) => source_key).sort(), [pair.gestorSourceKey, pair.patioSourceKey]);
+    assert.equal(maps[0]?.target_id, maps[1]?.target_id);
+    assert.ok(maps.every((map) => map.created_by === operator.id && map.import_batch_id === firstBatch.id));
+    const entry = await admin.financialEntry.findFirstOrThrow({ where: { ...where, title_id: maps[0]!.target_id } });
+    assert.equal(entry.amount.toString(), "125.12");
+    assert.equal(entry.account_id, account.id);
+    assert.equal(entry.created_by, historicalAuthor.id);
+    const title = await admin.financialTitle.findFirstOrThrow({ where: { ...where, id: maps[0]!.target_id } });
+    assert.equal(title.created_by, operator.id);
+    assert.equal(title.amount.toFixed(2), "125.12");
+    assert.equal(title.paid_amount.toFixed(2), "125.12");
+    assert.equal(title.status, "paid");
+    assert.equal(title.account_id, account.id);
+    assert.equal(title.competencia, "2020-01");
+    assert.equal(entry.competencia, "2020-02");
+    const launch = await admin.financialTitleLaunch.findFirstOrThrow({ where: { ...where, id: title.launch_id! } });
+    assert.equal(launch.created_by, LEGACY_M04_PAIR_CLAIM_ACTOR_ID);
+    assert.equal(launch.client_action_id, actionId);
+    assert.equal(launch.request_fingerprint, claimCalls[0]?.requestFingerprint);
+    assert.equal(entry.client_action_id, legacyM04OriginActionId(origin, "settlement"));
+    assert.deepEqual(claimedIds, [launch.id, undefined]);
+    assert.equal(claimCalls.length, 2);
+    assert.deepEqual(claimCalls[0], claimCalls[1], "A e B disputam o mesmo trio e fingerprint");
+
+    const committed = await snapshot();
+    const replayBatch = await runPair(clientB, replayOperator.id, [...accountRows].reverse());
+    assert.notEqual(replayBatch.id, firstBatch.id);
+    assert.equal(firstBatch.created_by, operator.id);
+    assert.equal(replayBatch.created_by, replayOperator.id);
+    assert.equal(firstBatch.state, "done");
+    assert.equal(replayBatch.state, "done");
+    assert.equal(m04CheckpointOf(firstBatch.checkpoint)?.applied, 1);
+    assert.equal(m04CheckpointOf(replayBatch.checkpoint)?.replayed, 1);
+    assert.equal(replayBatch.rows_held, 0n);
+    assert.deepEqual(reads, [
+      { key: [tenantId, launch.created_by, actionId], id: undefined },
+      { key: [tenantId, launch.created_by, actionId], id: undefined },
+      { key: [tenantId, launch.created_by, actionId], id: launch.id },
+    ]);
+    assert.deepEqual(await countsBefore(), after);
+    assert.deepEqual(await snapshot(), committed);
+    const sameOperatorReplay = await runPair(clientA, operator.id, accountRows);
+    assert.equal(m04CheckpointOf(sameOperatorReplay.checkpoint)?.replayed, 1);
+    assert.deepEqual(await snapshot(), committed);
+
+    // Use the mapped destination to reach the winner's fingerprint check with a divergent request.
+    const persistedUnit = () => Promise.all([
+      snapshot(),
+      admin.financialTitleChange.findMany({ where, orderBy: { id: "asc" } }),
+      admin.historicalRecord.findMany({ where, orderBy: { id: "asc" } }),
+      admin.legacyRecordMap.findMany({ where, orderBy: { id: "asc" } }),
+      admin.historicalLink.findMany({ where, orderBy: { id: "asc" } }),
+      admin.legacyImportIssue.findMany({ where, orderBy: { id: "asc" } }),
+      admin.legacyImportBatch.findMany({ where, orderBy: { id: "asc" } }),
+    ]);
+    const beforeDivergence = await persistedUnit();
+    const readsBeforeDivergence = reads.length;
+    const divergent = await withTenantRls(clientB, tenantId, (tx) => applyLegacyM04Finance(
+      createFinancialUowContextForTx(tx, tenantId),
+      { ...competingMoney, projection: { ...competingMoney.projection, issueDate: "2020-01-02" } },
+      title.id,
+      entry.id,
+    ));
+    assert.deepEqual(reads.slice(readsBeforeDivergence), [
+      { key: [tenantId, launch.created_by, actionId], id: launch.id },
+    ]);
+    assert.deepEqual(divergent, { kind: "hold", motive: "ajuste_sem_predecessor" });
+    assert.equal(claimCalls.length, 2);
+    assert.deepEqual(await persistedUnit(), beforeDivergence);
+
+    const indexes = await admin.$queryRaw<Array<{ indexname: string; indexdef: string }>>`
+      SELECT indexname, indexdef FROM pg_indexes
+      WHERE schemaname = 'public' AND indexname IN (
+        'financial_title_launches_actor_action_key', 'financial_entries_title_client_action_active_key'
+      )
+    `;
+    assert.deepEqual(Object.fromEntries(indexes.map(({ indexname, indexdef }) =>
+      [indexname, indexdef.replace(/\s+/g, " ").trim()])), {
+      financial_title_launches_actor_action_key:
+        "CREATE UNIQUE INDEX financial_title_launches_actor_action_key ON public.financial_title_launches USING btree (tenant_id, created_by, client_action_id)",
+      financial_entries_title_client_action_active_key:
+        "CREATE UNIQUE INDEX financial_entries_title_client_action_active_key ON public.financial_entries USING btree (tenant_id, title_id, client_action_id) WHERE ((client_action_id IS NOT NULL) AND (deleted_at IS NULL))",
+    });
   });
 });

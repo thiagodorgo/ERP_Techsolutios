@@ -310,6 +310,7 @@ async function processAction(
       requireActionPermission(actor, action, "work_orders:create");
       const body = {
         yard_id: action.payload.yard_id,
+        service_details: action.payload.service_details,
         title: action.payload.title,
         description: action.payload.description,
         customerName: action.payload.customer_name,
@@ -624,6 +625,10 @@ function actionErrorResult(
   if (isCheckinRefusal(error)) return refusalConflictResult(action, error, "redo_checkin");
   // B-REQUISITOS-DE-CRIACAO — falta o pátio, ou ele saiu do alcance: a OS fica no aparelho até a pessoa escolher outro. Só na
   // criação: `rejected` seria reenviado cinco vezes e aposentado.
+  if (action.type === WORK_ORDER_CREATE_ACTION_TYPE && isRouteLikeError(error) &&
+      (error.reason === "work_order_vehicle_flag_required" || error.reason === "plate_required")) {
+    return refusalConflictResult(action, error, "inform_vehicle");
+  }
   if (action.type === WORK_ORDER_CREATE_ACTION_TYPE && isYardChoiceRefusal(error)) return refusalConflictResult(action, error, "choose_work_order_yard"); // OS-PATIO-CRIA:conflito
   // B-O6R-07c-b1 (`D2-07c` = (d)) — status e km de quem JÁ FOI técnico da OS e não é mais: conflito à espera de um
   // superior (`B-O6R-07c-b2`), não recusa. Quem nunca foi técnico segue no `rejected` `not_assigned_to_actor`.

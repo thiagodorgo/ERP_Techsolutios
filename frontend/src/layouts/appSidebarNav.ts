@@ -1,6 +1,7 @@
 import { FINANCE_TITLE_SCREENS, hasFinanceTitleScreen } from "../modules/finance/screen-access";
-import { BILLING_REPORT_NAVIGATION, NOTICE_EDICT_NAVIGATION, STOCK_CUSTODY_NAVIGATION, isReportNavigationVisible, reportNavigationItem, type ReportNavigationSession } from "../modules/navigation/report-navigation.access";
+import { canAccessGovernedMenuPath, BILLING_REPORT_NAVIGATION, NOTICE_EDICT_NAVIGATION, STOCK_CUSTODY_NAVIGATION, isReportNavigationVisible, reportNavigationItem, type ReportNavigationSession } from "../modules/navigation/report-navigation.access";
 import {
+  UserCheck,
   KeyRound,
   AlertTriangle,
   Archive,
@@ -82,10 +83,8 @@ const DESPACHOS: NavItem = { label: "Despachos", path: "/operations/dispatches",
 const MAPA: NavItem = { label: "Mapa Operacional", path: "/operations/map", icon: MapPin };
 const APROVACOES: NavItem = { label: "Aprovações", path: "/approvals", icon: CheckCircle };
 const CHECKLISTS: NavItem = { label: "Checklists", path: "/operations/checklists", icon: ListChecks };
-// CHECKLIST P1 — o BUILDER de modelos (/administrator/checklists) existia como rota mas não tinha item de menu
-// (órfão: só alcançável digitando a URL — achado do dono). Entra em ADMINISTRAÇÃO; gate real = tenant_checklists:read
-// (registry tenantNavigation + PermissionGuard da rota; o backend é a autoridade).
-const MODELOS_CHECKLIST: NavItem = { label: "Modelos de Checklist", path: "/administrator/checklists", icon: ClipboardList };
+// D-DONO-2912-CHECKLISTS-UMA-TELA — uma entrada só: Vistorias e Montagem são abas de Checklists.
+const CHECKLIST_BUILD_PATH = "/administrator/checklists";
 const ORCAMENTOS: NavItem = { label: "Orçamentos", path: "/operations/quotes", icon: Calculator };
 
 const VIATURAS: NavItem = { label: "Viaturas", path: "/cadastros/viaturas", icon: Truck };
@@ -153,6 +152,13 @@ const AUDITORIA: NavItem = { label: "Auditoria", path: "/audit", icon: ScrollTex
 // B-LEG-M11-08 (fatia 08b) — o acervo do sistema velho, logo depois de Auditoria. A rota decide quem entra (`read_yard` ou
 // as três chaves de pessoas); o esconde-fino do menu do servidor (`computeHiddenNavPaths`) tira o item de quem não o tem.
 const ACERVO: NavItem = { label: "Acervo do sistema velho", path: "/legacy-archive", icon: Archive };
+// M11-09 — reativação de contas antigas: só o administrador da empresa, com as duas chaves de leitura da rota.
+export const REACTIVATION_PATH = "/legacy-import/holds?vista=contas";
+const CONTAS_ANTIGAS: NavItem = { label: "Contas antigas", path: REACTIVATION_PATH, icon: UserCheck };
+export function canReactivateLegacyAccounts(permissions: readonly string[], backendRoles?: readonly string[]): boolean {
+  return permissions.includes("legacy_import:read") && permissions.includes("legacy_import:read_holds")
+    && (backendRoles ?? []).includes("tenant_admin");
+}
 // B-ASS-11 — Minha assinatura (item 62): a organização vê o plano, o uso da franquia e a situação. Gate billing:read na rota
 // e no registro de navegação do servidor (`tenant.billing`); fica no FIM de ADMINISTRAÇÃO dos perfis que cobrem os papéis
 // com a permissão (admin, gestor — e o auditor, que usa o menu do gestor —, financeiro e suporte).
@@ -227,7 +233,7 @@ const G_GESTAO_FULL: NavGroup = {
 };
 const G_ADMIN_FULL: NavGroup = {
   label: "ADMINISTRAÇÃO",
-  items: [USUARIOS, PERFIS_ACESSO, ACESSOS, SESSOES, CREDENCIAIS_AUTORIDADE, NOTIFICACOES, CENTRAL_NOTIFICACOES, MODELOS_CHECKLIST, CONFIGURACOES, CONFIGURACAO_FISCAL, AUDITORIA, ACERVO, MINHA_ASSINATURA],
+  items: [USUARIOS, PERFIS_ACESSO, ACESSOS, SESSOES, CREDENCIAIS_AUTORIDADE, NOTIFICACOES, CENTRAL_NOTIFICACOES, CONFIGURACOES, CONFIGURACAO_FISCAL, AUDITORIA, ACERVO, CONTAS_ANTIGAS, MINHA_ASSINATURA],
 };
 // Ω4C PR-14 — grupo TELEMETRIA (papéis com telemetry:read: tenant_admin/manager/field_dispatcher/auditor).
 // Visível para os roleKind admin/gestor/dispatcher; o backend é a autoridade final (rota PermissionGuard
@@ -249,7 +255,7 @@ export const MODULE_NAV: Readonly<Record<string, readonly NavItem[]>> = {
   os: [OS, APROVACOES],
   despacho: [DESPACHOS, MAPA],
   orcamentos: [ORCAMENTOS],
-  vistorias: [CHECKLISTS, MODELOS_CHECKLIST],
+  vistorias: [CHECKLISTS],
   frota: [VIATURAS, REBOQUES, GUINCHEIROS, ABASTECIMENTO, MANUTENCAO, PEDIDOS_COMPRA, MULTAS, SEGUROS, DANOS],
   cadastros: [CLIENTES, PESSOAS, FILIAIS, FORNECEDORES, EQUIPES, PROFISSIONAIS, SERVICOS, TABELAS_VALORES, TARIFAS, TAGS, CLASSIFICACOES_FINANCEIRAS, TIPOS_VEICULO, PONTOS_INTERESSE, CIDADES],
   estoque: [ESTOQUE],
@@ -297,7 +303,7 @@ export const NAV_BY_ROLE: Record<RoleKind, readonly NavGroup[]> = {
     { label: "OPERAÇÃO", items: [OS, ORCAMENTOS, APROVACOES, CHECKLISTS] },
     { label: "FROTA", items: [ABASTECIMENTO, MANUTENCAO, PEDIDOS_COMPRA, MULTAS, SEGUROS, DANOS, EXTRATO_PROFISSIONAL] },
     { label: "GESTÃO", items: [PESSOAS, CLIENTES, SERVICOS, CLASSIFICACOES_FINANCEIRAS, ESTOQUE, REMUNERACOES, FINANCEIRO, COBRANCAS, PAGAMENTOS, CHEQUES, FECHAMENTO, REPASSE, DOCUMENTOS_FISCAIS, ESTOQUE_CUSTODIA, FATURAMENTO, CONTAS_RELATORIO, PRESTACAO_MENSAL] },
-    { label: "ADMINISTRAÇÃO", items: [NOTIFICACOES, MODELOS_CHECKLIST, CONFIGURACAO_FISCAL, MINHA_ASSINATURA] },
+    { label: "ADMINISTRAÇÃO", items: [NOTIFICACOES, CONFIGURACAO_FISCAL, MINHA_ASSINATURA] },
   ],
   // B-SAN3-04a (item 38, P-026) — Estoque (inventory): menu PRÓPRIO. Antes o papel não tinha rótulo, caía em "gestor"
   // e o backend negava 24 dos 28 itens que o menu oferecia. Cada item aqui tem guard que o papel TEM
@@ -308,7 +314,7 @@ export const NAV_BY_ROLE: Record<RoleKind, readonly NavGroup[]> = {
     G_VISAO_GERAL,
     { label: "OPERAÇÃO", items: [CHECKLISTS] },
     { label: "GESTÃO", items: [ESTOQUE] },
-    { label: "ADMINISTRAÇÃO", items: [NOTIFICACOES, MODELOS_CHECKLIST] },
+    { label: "ADMINISTRAÇÃO", items: [NOTIFICACOES] },
   ],
   // support — apenas administração limitada (nunca Frota/Cadastros/Operação).
   support: [{ label: "ADMINISTRAÇÃO", items: [USUARIOS, NOTIFICACOES, PERFIS_ACESSO, AUDITORIA, MINHA_ASSINATURA] }],
@@ -408,6 +414,7 @@ export const MVP_NAV_PATHS = new Set<string>([
   "/legacy-archive",
   "/relatorios/financeiro",
   "/relatorios/autoridade-mensal",
+  REACTIVATION_PATH,
 ]);
 
 // Resolve o RoleKind a partir dos rótulos de papel (UserRole) da sessão. Coarse por
@@ -473,6 +480,10 @@ export function buildSidebarNav(
       if (!reportSession.permissions.includes("financial_period:read")) return false;
       if (reportSession.backendRoles?.some((role) => role.startsWith("legacy_"))
           && !reportSession.permissions.includes("screen:finance.period_closes")) return false;
+    }
+    // Fecha por conta própria: sem a sessão em mãos (ou sem qualquer parcela), o item não aparece.
+    if (item === CONTAS_ANTIGAS) {
+      return !hidden.has(item.path) && canReactivateLegacyAccounts(reportSession?.permissions ?? [], reportSession?.backendRoles);
     }
     const report = reportNavigationItem(item.path);
     return MVP_NAV_PATHS.has(item.path) && (report
@@ -624,12 +635,10 @@ export function canAccessExitQueue(
   return temFila && (!perfilLegado || temTela);
 }
 
-export function canAccessTariffs(menu: {
-  readonly items: readonly { readonly path: string; readonly status?: string }[];
-  readonly governedPaths: readonly string[];
-}): boolean {
-  return menu.governedPaths.includes(TARIFAS.path)
-    && menu.items.some((item) => item.path === TARIFAS.path && item.status !== "planned");
+export { canAccessGovernedMenuPath };
+
+export function canAccessTariffs(menu: Parameters<typeof canAccessGovernedMenuPath>[0]): boolean {
+  return canAccessGovernedMenuPath(menu, TARIFAS.path);
 }
 
 export function computeHiddenNavPaths(
@@ -643,7 +652,9 @@ export function computeHiddenNavPaths(
   for (const path of governedPaths) {
     if (!visible.has(path)) hidden.add(path);
   }
-  if (!canAccessTariffs({ items: menuItems, governedPaths })) hidden.add(TARIFAS.path);
+  const menu = { items: menuItems, governedPaths };
+  if (!canAccessTariffs(menu)) hidden.add(TARIFAS.path);
+  if (!canAccessGovernedMenuPath(menu, SERVICOS.path)) hidden.add(SERVICOS.path);
   if (permissions && !permissions.includes("cheques:read")) {
     hidden.add(CHEQUES.path);
   }
@@ -686,6 +697,14 @@ export function computeHiddenNavPaths(
       if (!canAccessProcessReport(permissions, key)) hidden.add(access.path);
     }
   }
+  // Checklists é UMA entrada para as duas abas: aparece se a pessoa alcança Vistorias OU Montagem. O menu do servidor
+  // continua valendo para cada uma (`/operations/checklists` e `/administrator/checklists`).
+  const served = (path: string) => !governedPaths.includes(path) || visible.has(path);
+  const holds = (...keys: string[]) => !permissions || keys.some((key) => permissions.includes(key));
+  const runs = served(CHECKLISTS.path) && holds("checklist_runs:read", "checklist_runs:create");
+  const build = served(CHECKLIST_BUILD_PATH) && holds("tenant_checklists:read");
+  if (runs || build) hidden.delete(CHECKLISTS.path);
+  else hidden.add(CHECKLISTS.path);
   return hidden;
 }
 

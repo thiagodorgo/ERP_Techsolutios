@@ -584,7 +584,7 @@ async function createWorkOrder(ctx: UploadApiContext): Promise<string> {
   const created = await requestJson(ctx.baseUrl, "/api/v1/work-orders", {
     method: "POST",
     headers: headers(ctx),
-    body: { title: "OS o6r07b", customerName: "Cliente", serviceAddress: "Rua Exemplo, 1" },
+    body: { service_details: { is_vehicle: false }, title: "OS o6r07b", customerName: "Cliente", serviceAddress: "Rua Exemplo, 1" },
   });
   assert.equal(created.status, 201, JSON.stringify(created.body));
   return created.body.data.id as string;

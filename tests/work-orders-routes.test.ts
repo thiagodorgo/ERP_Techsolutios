@@ -15,14 +15,14 @@ test("work order routes enforce RBAC and expose CRUD/status/assign/timeline", as
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.viewerA, "viewer"),
       body: {
-        title: "OS viewer",
+        service_details: { is_vehicle: false }, title: "OS viewer",
       },
     });
     const created = await requestJson(baseUrl, "/api/v1/work-orders", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
       body: {
-        title: "Atendimento de guincho",
+        service_details: { is_vehicle: false }, title: "Atendimento de guincho",
         customerName: "Cliente Exemplo",
         serviceAddress: "Rua Exemplo, 123",
         priority: "high",
@@ -90,7 +90,7 @@ test("work order routes validate payloads and block cross-tenant access", async 
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
       body: {
-        title: "OS invalida",
+        service_details: { is_vehicle: false }, title: "OS invalida",
         serviceLatitude: 91,
       },
     });
@@ -98,7 +98,7 @@ test("work order routes validate payloads and block cross-tenant access", async 
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
       body: {
-        title: "OS tenant A",
+        service_details: { is_vehicle: false }, title: "OS tenant A",
       },
     });
     const crossTenantDetail = await requestJson(baseUrl, `/api/v1/work-orders/${createdTenantA.body.data.id}`, {
@@ -134,7 +134,7 @@ test("Ω1b-2: geocode route enforces RBAC, honest disabled reason, 404/422/409 a
     const withAddress = await requestJson(baseUrl, "/api/v1/work-orders", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
-      body: { title: "OS com endereço", serviceAddress: "Av. Paulista, 1578", priority: "high" },
+      body: { service_details: { is_vehicle: false }, title: "OS com endereço", serviceAddress: "Av. Paulista, 1578", priority: "high" },
     });
     const id = withAddress.body.data.id;
 
@@ -157,7 +157,7 @@ test("Ω1b-2: geocode route enforces RBAC, honest disabled reason, 404/422/409 a
     const noAddress = await requestJson(baseUrl, "/api/v1/work-orders", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
-      body: { title: "OS sem endereço", priority: "low" },
+      body: { service_details: { is_vehicle: false }, title: "OS sem endereço", priority: "low" },
     });
     const unprocessable = await requestJson(baseUrl, `/api/v1/work-orders/${noAddress.body.data.id}/geocode`, {
       method: "POST",
@@ -167,7 +167,7 @@ test("Ω1b-2: geocode route enforces RBAC, honest disabled reason, 404/422/409 a
     const withCoords = await requestJson(baseUrl, "/api/v1/work-orders", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
-      body: { title: "OS geocodificada", serviceAddress: "Rua X", serviceLatitude: -23.5, serviceLongitude: -46.6 },
+      body: { service_details: { is_vehicle: false }, title: "OS geocodificada", serviceAddress: "Rua X", serviceLatitude: -23.5, serviceLongitude: -46.6 },
     });
     const conflict = await requestJson(baseUrl, `/api/v1/work-orders/${withCoords.body.data.id}/geocode`, {
       method: "POST",

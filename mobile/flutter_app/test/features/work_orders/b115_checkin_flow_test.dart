@@ -151,22 +151,34 @@ Future<void> _scrollUntilFound(WidgetTester t, Finder finder) async {
   );
 }
 
+Future<void> _abrirMaisAcoes(WidgetTester t) async {
+  await _scrollUntilFound(t, find.byKey(const Key('checkin-mais-acoes')));
+  await t.ensureVisible(find.byKey(const Key('checkin-mais-acoes')));
+  await t.pumpAndSettle();
+  await t.tap(find.byKey(const Key('checkin-mais-acoes')));
+  await t.pumpAndSettle();
+}
+
 // ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------
 
 void main() {
   group('B-115 Check-in flow — _CheckinActions widget', () {
-    testWidgets('1. "Iniciar rota" button visible when scheduled', (t) async {
+    testWidgets('1. "Iniciar atendimento" button visible when scheduled', (
+      t,
+    ) async {
       await t.pumpWidget(_wrap(wo: _makeWo(status: WorkOrderStatus.scheduled)));
       await t.pumpAndSettle();
       await _scrollUntilFound(t, find.byKey(const Key('checkin-start-route')));
 
-      expect(find.text('Iniciar rota'), findsOneWidget);
+      expect(find.text('Iniciar atendimento'), findsOneWidget);
       expect(find.byKey(const Key('checkin-start-route')), findsOneWidget);
     });
 
-    testWidgets('2. "Iniciar rota" calls updateStatus(enRoute)', (t) async {
+    testWidgets('2. "Iniciar atendimento" calls updateStatus(enRoute)', (
+      t,
+    ) async {
       // scheduled → dispatched is required first; the button is shown for
       // dispatched status too, so use dispatched to get a valid transition.
       final wo = _makeWo(status: WorkOrderStatus.dispatched);
@@ -193,16 +205,16 @@ void main() {
       expect(actions.first.payload['new_status'], 'enRoute');
     });
 
-    testWidgets('3. "Cheguei ao local" visible when enRoute', (t) async {
+    testWidgets('3. "Cheguei no local" visible when enRoute', (t) async {
       await t.pumpWidget(_wrap(wo: _makeWo(status: WorkOrderStatus.enRoute)));
       await t.pumpAndSettle();
       await _scrollUntilFound(t, find.byKey(const Key('checkin-arrived')));
 
-      expect(find.text('Cheguei ao local'), findsOneWidget);
+      expect(find.text('Cheguei no local'), findsOneWidget);
       expect(find.byKey(const Key('checkin-arrived')), findsOneWidget);
     });
 
-    testWidgets('4. Plate dialog opens when tapping "Cheguei ao local"', (
+    testWidgets('4. Plate dialog opens when tapping "Cheguei no local"', (
       t,
     ) async {
       await t.pumpWidget(_wrap(wo: _makeWo(status: WorkOrderStatus.enRoute)));
@@ -328,7 +340,7 @@ void main() {
     ) async {
       await t.pumpWidget(_wrap(wo: _makeWo(status: WorkOrderStatus.enRoute)));
       await t.pumpAndSettle();
-      await _scrollUntilFound(t, find.byKey(const Key('checkin-block')));
+      await _abrirMaisAcoes(t);
 
       expect(find.text('Não foi possível iniciar'), findsOneWidget);
       expect(find.byKey(const Key('checkin-block')), findsOneWidget);
@@ -339,7 +351,7 @@ void main() {
       (t) async {
         await t.pumpWidget(_wrap(wo: _makeWo(status: WorkOrderStatus.enRoute)));
         await t.pumpAndSettle();
-        await _scrollUntilFound(t, find.byKey(const Key('checkin-block')));
+        await _abrirMaisAcoes(t);
 
         // Ensure the button is fully in view before tapping to avoid hit-test
         // barrier warnings from partial visibility at the edge of the viewport.
@@ -417,7 +429,7 @@ void main() {
       },
     );
 
-    testWidgets('10. "Iniciar atendimento" visible when arrived', (t) async {
+    testWidgets('10. "Começar o atendimento" visible when arrived', (t) async {
       await t.pumpWidget(_wrap(wo: _makeWo(status: WorkOrderStatus.arrived)));
       await t.pumpAndSettle();
       await _scrollUntilFound(
@@ -425,7 +437,7 @@ void main() {
         find.byKey(const Key('checkin-start-service')),
       );
 
-      expect(find.text('Iniciar atendimento'), findsOneWidget);
+      expect(find.text('Começar o atendimento'), findsOneWidget);
       expect(find.byKey(const Key('checkin-start-service')), findsOneWidget);
     });
 

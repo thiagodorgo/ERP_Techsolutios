@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:crypto/crypto.dart';
 import 'package:drift/drift.dart' as drift;
 import 'package:drift/native.dart';
 import 'package:erp_techsolutions_mobile/app/router.dart';
@@ -10,6 +11,8 @@ import 'package:erp_techsolutions_mobile/core/evidence/evidence_picker.dart';
 import 'package:erp_techsolutions_mobile/core/network/api_error.dart';
 import 'package:erp_techsolutions_mobile/core/local_db/app_database.dart';
 import 'package:erp_techsolutions_mobile/core/local_db/drift_expense_local_store.dart';
+import 'package:erp_techsolutions_mobile/core/local_db/drift_sync_action_store.dart';
+import 'package:erp_techsolutions_mobile/core/network/api_contracts.dart';
 import 'package:erp_techsolutions_mobile/core/sync/expense_receipt_sync.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_action_factory.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_action_store.dart';
@@ -23,6 +26,151 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  testWidgets('reabrir o formulário recupera as duas evidências do dano', (
+    tester,
+  ) async {
+    final store = InMemoryExpenseLocalStore();
+    Future<void> open() async {
+      appRouter.go('/expenses/PC-local-1/items/new');
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            expenseLocalStoreProvider.overrideWithValue(store),
+            syncActionStoreProvider.overrideWithValue(
+              InMemorySyncActionStore(),
+            ),
+            evidencePickerProvider.overrideWithValue(_FakePicker()),
+          ],
+          child: MaterialApp.router(routerConfig: appRouter),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    await open();
+    await tester.tap(find.text('Combustível'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Dano').last);
+    await tester.pumpAndSettle();
+    for (final label in ['Adicionar foto', 'Adicionar comprovante']) {
+      await tester.tap(find.text(label));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Câmera'));
+      await tester.pumpAndSettle();
+    }
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpAndSettle();
+    await open();
+    expect(find.text('Foto adicionada'), findsOneWidget);
+    expect(find.text('Comprovante adicionado'), findsOneWidget);
+  });
+
+  test(
+    'dano confirma item e anexos juntos e retém o rascunho na falha',
+    () async {
+      final db = AppDatabase.openInMemory();
+      addTearDown(db.close);
+      final queue = PersistentSyncQueueRepository(DriftSyncActionStore(db));
+      final blobs = InMemoryEvidenceBlobStore();
+      LocalExpenseRepository open() => LocalExpenseRepository(
+        session: devBootstrapSession,
+        syncQueue: queue,
+        actionFactory: SyncActionFactory(),
+        localStore: DriftExpenseLocalStore(db),
+        blobStore: blobs,
+      );
+      final first = open();
+      final report = (await first.createReport(
+        title: 'Dano',
+        advanceAmount: 0,
+      )).report;
+      final photo = (await _FakePicker().pickImage(
+        EvidenceCaptureSource.camera,
+      ))!;
+      final receipt = (await _FakePicker().pickImage(
+        EvidenceCaptureSource.gallery,
+      ))!;
+      expect(photo.bytes, isNot(equals(receipt.bytes)));
+      await first.saveDamageEvidence(
+        report.localId,
+        DamageEvidenceSlot.photo,
+        photo,
+      );
+      await first.saveDamageEvidence(
+        report.localId,
+        DamageEvidenceSlot.receipt,
+        receipt,
+      );
+      final reopened = open();
+      final draft = await reopened.loadDamageEvidence(report.localId);
+      expect(draft[DamageEvidenceSlot.photo]?.bytes, photo.bytes);
+      expect(draft[DamageEvidenceSlot.receipt]?.bytes, receipt.bytes);
+      expect(
+        draft[DamageEvidenceSlot.receipt]?.captureSource,
+        EvidenceCaptureSource.gallery,
+      );
+      expect(await reopened.loadDamageEvidence('outra-prestacao'), isEmpty);
+      final scope = reopened.damageDraftScope(report.localId);
+      expect(
+        await DriftExpenseLocalStore(
+          db,
+        ).loadDamageEvidence((scope.$1, 'outra-pessoa', scope.$3)),
+        isEmpty,
+      );
+
+      Future<ExpenseMutationResult> confirm() => reopened.addItem(
+        reportId: report.localId,
+        categoryId: 'damage',
+        amount: 125.5,
+        city: 'Campinas',
+        vendorName: 'Oficina',
+        damageDescription: 'Retrovisor',
+        damageEvidence: draft,
+      );
+      await db.customStatement('''
+      CREATE TRIGGER reject_receipt BEFORE INSERT ON sync_actions
+      WHEN NEW.type = '${ExpenseSyncActionTypes.receiptAttach}'
+      BEGIN SELECT RAISE(ABORT, 'prova de rollback'); END
+    ''');
+      await expectLater(confirm(), throwsA(anything));
+      expect((await open().loadDamageEvidence(report.localId)).length, 2);
+      expect(
+        (await DriftExpenseLocalStore(db).loadReports())
+            .singleWhere((item) => item.localId == report.localId)
+            .items,
+        isEmpty,
+      );
+      expect(
+        (await queue.actionsForTenant(report.tenantId)).map((a) => a.type),
+        isNot(contains(ExpenseSyncActionTypes.itemCreate)),
+      );
+      await db.customStatement('DROP TRIGGER reject_receipt');
+      final result = await confirm();
+      expect(await open().loadDamageEvidence(report.localId), isEmpty);
+      final receipts = result.report.items.single.receipts;
+      expect(receipts.length, 2);
+      final evidenceByHash = {photo.sha256: photo, receipt.sha256: receipt};
+      expect(receipts.map((entry) => entry.sha256Hash), [
+        photo.sha256,
+        receipt.sha256,
+      ]);
+      for (final attachment in receipts) {
+        final bytes = await blobs.load(attachment.localReference!);
+        expect(bytes, evidenceByHash[attachment.sha256Hash]!.bytes);
+      }
+      expect(
+        (await queue.actionsForTenant(
+          report.tenantId,
+        )).skip(1).map((a) => a.type),
+        [
+          ExpenseSyncActionTypes.itemCreate,
+          ExpenseSyncActionTypes.receiptAttach,
+          ExpenseSyncActionTypes.receiptAttach,
+        ],
+      );
+    },
+  );
+
   testWidgets(
     '[CA-01] catálogo RDV tem nove categorias, acentos e dano exige foto e comprovante',
     (tester) async {
@@ -331,15 +479,18 @@ CREATE TABLE expense_items (
 
 class _FakePicker implements EvidencePickerService {
   @override
-  Future<EvidencePickerResult?> pickImage(EvidenceCaptureSource source) async =>
-      EvidencePickerResult(
-        fileName: 'evidencia.jpg',
-        mimeType: 'image/jpeg',
-        sizeBytes: 16,
-        captureSource: source,
-        sha256: 'c' * 64,
-        bytes: Uint8List.fromList(List<int>.filled(16, 3)),
-      );
+  Future<EvidencePickerResult?> pickImage(EvidenceCaptureSource source) async {
+    final isCamera = source == EvidenceCaptureSource.camera;
+    final bytes = Uint8List.fromList(List<int>.filled(16, isCamera ? 3 : 7));
+    return EvidencePickerResult(
+      fileName: isCamera ? 'foto-dano.jpg' : 'comprovante.jpg',
+      mimeType: 'image/jpeg',
+      sizeBytes: bytes.length,
+      captureSource: source,
+      sha256: sha256.convert(bytes).toString(),
+      bytes: bytes,
+    );
+  }
 }
 
 class _ReceiptApi implements ExpenseReceiptUploadApi {

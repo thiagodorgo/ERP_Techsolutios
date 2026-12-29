@@ -64,7 +64,7 @@ test("[C1] (serviço) o corpo da web no WorkOrderInvoicingService.invoice real: 
     const vazio = buildInvoiceBody();
     assert.deepEqual(vazio, {}, "vencimento vazio manda {}");
     const ctxA = actor();
-    const osA = await workOrders.create(ctxA, { title: "OS vencimento padrão", customerName: "Cliente Alfa" });
+    const osA = await workOrders.create(ctxA, { service_details: { is_vehicle: false }, title: "OS vencimento padrão", customerName: "Cliente Alfa" });
     await financials.create(ctxA, osA.id, { source: "manual", description: "Item", unit_amount: 100 });
     const antes = Date.now();
     const padrao = await invoicing.invoice(ctxA, osA.id, vazio as Record<string, unknown>);
@@ -75,7 +75,7 @@ test("[C1] (serviço) o corpo da web no WorkOrderInvoicingService.invoice real: 
 
     const comData = buildInvoiceBody("2026-12-31");
     const ctxB = actor();
-    const osB = await workOrders.create(ctxB, { title: "OS vencimento escolhido", customerName: "Cliente Alfa" });
+    const osB = await workOrders.create(ctxB, { service_details: { is_vehicle: false }, title: "OS vencimento escolhido", customerName: "Cliente Alfa" });
     await financials.create(ctxB, osB.id, { source: "manual", description: "Item", unit_amount: 100 });
     const escolhido = await invoicing.invoice(ctxB, osB.id, comData as Record<string, unknown>);
     assert.equal(escolhido.title.dueDate.toISOString().slice(0, 10), "2026-12-31", `corpo enviado: ${JSON.stringify(comData)}`);
@@ -108,7 +108,7 @@ test("[C1] (rota) o corpo da web na rota real POST /api/v1/work-orders/:id/invoi
       const os = await requestJson(baseUrl, "/api/v1/work-orders", {
         method: "POST",
         headers: headers(manager, "manager"),
-        body: { title: titulo, customerName: "Cliente Alfa" },
+        body: { service_details: { is_vehicle: false }, title: titulo, customerName: "Cliente Alfa" },
       });
       assert.equal(os.status, 201, `POST /work-orders → ${resumo(os)}`);
       const item = await requestJson(baseUrl, `/api/v1/work-orders/${os.body.data.id}/financial-items`, {

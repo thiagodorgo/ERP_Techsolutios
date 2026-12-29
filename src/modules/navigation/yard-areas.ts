@@ -940,6 +940,14 @@ export const YARD_AREAS: readonly YardArea[] = [
   ]),
   ...area({
     area: "relatorios-do-patio", class: "SEPARA", owner: null,
+    reach: ["impound:read", "reports:export", "reports:read"],
+    evidence: "tests/b-leg-m10-05f-release-queue-export.test.ts",
+  }, [
+    "GET /reports/release-queue/export",
+    "GET /reports/release-queue/exports/:exportJobId",
+  ]),
+  ...area({
+    area: "relatorios-do-patio", class: "SEPARA", owner: null,
     reach: ["reports:money:read", "reports:read"],
     evidence: "tests/b-leg-m13-03-stock.test.ts",
   }, [
@@ -1822,6 +1830,15 @@ export const YARD_AREAS: readonly YardArea[] = [
     evidence: "tests/b-seg-os-patio-vistoria-db.test.ts",
   }, [
     "GET /mobile/checklist-runs",
+  ]),
+  // Painel de vistorias: contadores, gráfico, lista e a linha aberta recortam os pátios da pessoa na mesma consulta.
+  ...area({
+    area: "painel-de-vistorias", class: "SEPARA", owner: null,
+    reach: ["checklist_runs:read"],
+    evidence: "tests/checklist-overview-db.test.ts",
+  }, [
+    "GET /checklist-runs/overview",
+    "GET /checklist-runs/:runId/overview",
   ]),
   // As OS do painel e as aprovações com OS. As contagens de cadastro e a aprovação sem OS são da organização.
   ...area({

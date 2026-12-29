@@ -4,7 +4,6 @@ import { pipeline } from "node:stream/promises";
 
 import { ZipArchive } from "archiver";
 
-import { LegacyArchiveError } from "../legacy-archive/legacy-archive.service.js";
 import type { LegacyProcessPhotoGateway } from "../legacy-archive/legacy-process-photos.js";
 import { buildXlsx, csvCell } from "../reports/report.export.js";
 import { RESULT_COLUMNS, type AuctionResultColumnKey } from "./auction-result-columns.js";
@@ -32,19 +31,10 @@ function safeVehicleId(value: string): string {
   return normalized;
 }
 
-type PhotoGateway = Pick<LegacyProcessPhotoGateway, "listServableProcessPhotos" | "openServableProcessPhoto">;
+type PhotoGateway = Pick<LegacyProcessPhotoGateway, "readAuctionPackagePhotos">;
 
 export async function* readLegacyLotPhotos(gateway: PhotoGateway, tenantId: string, processId: string): AsyncGenerator<Buffer> {
-  const photos = await gateway.listServableProcessPhotos(tenantId, processId, "auction_package");
-  for (const photo of photos) {
-    if (photo.stage !== "ENTRY" || !photo.available) continue;
-    try {
-      const file = await gateway.openServableProcessPhoto(tenantId, processId, photo.id, "auction_package");
-      yield file.body;
-    } catch (error) {
-      if (!(error instanceof LegacyArchiveError) || error.reason !== "not_found") throw error;
-    }
-  }
+  for await (const file of gateway.readAuctionPackagePhotos(tenantId, processId)) yield file.body;
 }
 
 function csvLine(cells: readonly string[]): string {

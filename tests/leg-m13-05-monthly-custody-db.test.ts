@@ -4,7 +4,8 @@ import test from "node:test";
 import type { Prisma, PrismaClient } from "@prisma/client";
 
 import { createPrismaClient } from "../src/database/pg-connection.js";
-import { PrismaMonthlyAuthoritySource } from "../src/modules/reports/monthly-authority.service.js";
+import { MonthlyAuthorityService, PrismaMonthlyAuthoritySource } from "../src/modules/reports/monthly-authority.service.js";
+import { readXlsx } from "../src/modules/auction/auction-result-xlsx.js";
 import { withTenantRls } from "../src/database/rls.js";
 import { insertCustodyEventTx } from "../src/modules/impound/impound.custody-chain-tx.js";
 import type { CustodyEventDraft } from "../src/modules/impound/impound.types.js";
@@ -159,13 +160,13 @@ async function seedProcess(tx: Prisma.TransactionClient, org: Organization, samp
     }
   }
   if (sample.marker !== undefined) {
-    const source_system = "synthetic";
+    const source_system = sample.transfer === "RECEIVED" ? "synthetic-transfer" : "synthetic";
     const batch = await tx.legacyImportBatch.create({ data: {
       tenant_id, source_snapshot: sample.name, extractor_version: "1", transformer_version: "1",
       dictionary_version: "1", scope: "organization", state: "done",
     } });
     await tx.legacyRecordMap.createMany({ data: ([
-      ["patios", "Yard", org.yardA.id], ["uop", "AuthorityUnit", org.unit.id],
+      ["patios", "Yard", yard_id], ["uop", "AuthorityUnit", org.unit.id],
       ["tipo_veiculo_empresa", "VehicleType", org.type.id],
     ] as const).map(([source_table, target_model, target_id]) => ({
       tenant_id, source_system, source_table, source_key: "1", source_key_normalized: "1",
@@ -174,7 +175,10 @@ async function seedProcess(tx: Prisma.TransactionClient, org: Organization, samp
     const record = await tx.historicalRecord.create({ data: {
       tenant_id, source_system, source_table: "veiculos", source_key: sample.name,
       record_class: "both", period_state: "open", payload_schema_version: "veiculos@1",
-      payload: { ve_apagado: "N", ve_trans_conv_ant: sample.marker, ve_patio: "1", ve_uop: "1", ve_tipo_veiculo: "1" },
+      payload: {
+        ve_apagado: "N", ve_trans_conv_ant: sample.marker, ve_patio: "1", ve_uop: "1", ve_tipo_veiculo: "1",
+        ...(sample.transfer === "RECEIVED" ? { ve_data_entrada: "2026-12-02" } : {}),
+      },
     } });
     await tx.historicalLink.create({ data: {
       tenant_id, historical_record_id: record.id, target_entity_type: PROMOTION_TARGET_ENTITY_TYPE,
@@ -346,4 +350,39 @@ test("T-MO-16, T-MO-04/05/06/09 e M-MO-06: leitor mensal com fatos persistidos",
       assert.deepEqual(result.rows.map(({ processId }) => processId), [comparisonIds.get(org.tenantId)]);
     }
   });
+});
+
+
+test("J1-01 / T-MO-16: prestação lê o marcador do vínculo persistido sem publicar a ficha no destino", async (t) => {
+  const url = process.env.DATABASE_URL;
+  assert.ok(url, "DATABASE_URL do Postgres descartável migrado é obrigatória");
+  const db = createPrismaClient(url);
+  t.after(() => db.$disconnect());
+  const org = await seedOrganization(db, "J1-01");
+  await withTenantRls(db, org.tenantId, (tx) => seedProcess(tx, org, {
+    name: "J1-01-reciclagem", transfer: "RECEIVED", marker: "S",
+    lastStatus: "DIRECT_RECYCLING", november: [1, 0, 1], december: [0, 0, 0],
+    events: [status("AUCTION_ELIGIBLE", "DIRECT_RECYCLING", "legacy", date("12-03"))],
+  }));
+  const access = {
+    kind: "portal", tenantId: org.tenantId,
+    context: { credentialId: "credential", ip: "hash", credKey: "hash", unitIds: [org.unit.id] },
+  } as const;
+  const service = new MonthlyAuthorityService(new PrismaMonthlyAuthoritySource(db), async () => null);
+  for (const [marker, expected] of [[undefined, true], [true, true], [false, false]] as const) {
+    const filters = { ...dec, yardId: org.yardB.id, transferredFromPreviousAgreement: marker };
+    const list = await service.list(access, filters, { limit: 1, offset: 0 });
+    assert.equal(list.coverage.custodyPartial, expected, `convênio ${marker}`);
+    assert.equal(list.total, 0);
+    assert.deepEqual(list.items, []);
+    assert.deepEqual(list.totals, { collected: 0, released: 0, inYard: 0, receivedAmount: "0,00" });
+
+    const result = await service.requestExport(access, filters, async () => access);
+    assert.equal(result.status, 200);
+    assert.ok(result.file);
+    assert.equal(result.file.rowCount, 0);
+    const rows = readXlsx(result.file.body).rows;
+    assert.equal(rows.some(({ cells }) =>
+      cells.some(({ text }) => text.includes("Cobertura parcial de custódia por pátio."))), expected);
+  }
 });

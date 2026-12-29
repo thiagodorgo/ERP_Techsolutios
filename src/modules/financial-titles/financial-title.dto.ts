@@ -1,3 +1,4 @@
+import { maskName } from "../parties/party.dto.js";
 import { installmentLabel } from "./financial-title.installments.js";
 import type { FinancialTitleHistoryItem } from "./financial-title-change.repository.js";
 import type { FinancialTitle, ListFinancialTitleResult, PartyBridgeResult } from "./financial-title.types.js";
@@ -7,11 +8,11 @@ import { isTitleOverdue } from "./financial-title.validators.js";
 // formulário em curso manter o vínculo sem perder dado. Mesma exposição do cadastro de cliente/fornecedor
 // (id/nome/documento são dado de negócio do PRÓPRIO tenant; nada de tenant_id/segredo). `created` distingue
 // cadastro novo de reuso determinístico por documento.
-export function toPartyBridgeDto(party: PartyBridgeResult) {
+export function toPartyBridgeDto(party: PartyBridgeResult, personal: boolean) {
   return {
     type: party.type,
     id: party.id,
-    name: party.name,
+    name: personal ? party.name : maskName(party.name),
     document: party.document ?? null,
     created: party.created,
   };
@@ -20,18 +21,18 @@ export function toPartyBridgeDto(party: PartyBridgeResult) {
 // §2.8 — a resposta OMITE tenant_id (resolvido pelo ator) e deleted_at (só expõe `active`). amount/
 // paid_amount saem como number. direction/party_type/status/competencia são valores de NEGÓCIO (não
 // segredo/UUID) → OK expor. `overdue` é DERIVADO no backend (a UI não recalcula).
-export function toFinancialTitleDto(title: FinancialTitle) {
+export function toFinancialTitleDto(title: FinancialTitle, personal = false) {
   return {
     id: title.id,
     direction: title.direction,
     partyType: title.partyType,
     partyId: title.partyId ?? null,
-    partyName: title.partyName,
+    partyName: personal ? title.partyName : maskName(title.partyName),
     document: title.document ?? null,
     category: title.category ?? null,
     costCenterId: title.costCenterId ?? null,
     financialCategoryId: title.financialCategoryId ?? null,
-    description: title.description ?? null,
+    description: personal ? title.description ?? null : "Título",
     amount: title.amount,
     currency: title.currency,
     issueDate: title.issueDate.toISOString(),
@@ -72,13 +73,13 @@ export function titleOpenBalanceCents(title: Pick<FinancialTitle, "amount" | "pa
   return toCents(title.amount) - toCents(title.paidAmount) - toCents(title.abatementAmount);
 }
 
-export function toFinancialTitleListDto(result: ListFinancialTitleResult) {
+export function toFinancialTitleListDto(result: ListFinancialTitleResult, personal = false) {
   return {
     items: result.items.map((title) => ({
       id: title.id,
       direction: title.direction,
       partyType: title.partyType,
-      partyName: title.partyName,
+      partyName: personal ? title.partyName : maskName(title.partyName),
       document: title.document ?? null,
       category: title.category ?? null,
       costCenterId: title.costCenterId ?? null,

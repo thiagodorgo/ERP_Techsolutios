@@ -18,6 +18,7 @@ import { createEphemeralRole, type EphemeralRole } from "./helpers/auth-identity
 const connectionString = process.env.DATABASE_URL;
 assert.ok(connectionString, "DATABASE_URL é obrigatória em backend-postgres");
 const admin = createPrismaClient(connectionString);
+const organizationAccount = "fixture-organization";
 const effectiveFrom = new Date("2025-01-01T00:00:00Z");
 const ruleBusinessAt = new Date("2026-06-01T00:00:00Z");
 let role: EphemeralRole | undefined;
@@ -78,13 +79,17 @@ async function seedBase(options: SeedOptions = {}) {
     },
   });
   const process = await createProcess();
+  const connection = await admin.providerConnection.create({ data: {
+    tenant_id: tenantId, provider: "asaas", kind: "payment", environment: "sandbox",
+    label: "Asaas teste", status: "active", created_by: actorId,
+  } });
   const createIntent = (processId: string) => admin.impoundPaymentIntent.create({
     data: {
       tenant_id: tenantId, process_id: processId, amount: options.amount ?? "100.00", methods: ["pix"],
       status: options.intentStatus ?? "pending", paid_amount: options.paidAmount ?? "0.00",
       refunded_amount: options.paidAmount ?? "0.00", created_at: ruleBusinessAt,
       payer_name: "Pagador sintético", payer_document: "00000000000", provider: "asaas",
-      payment_connection_id: randomUUID(), expires_at: new Date("2030-01-01T00:00:00Z"), settled_charge_ids: [],
+      payment_connection_id: connection.id, expires_at: new Date("2030-01-01T00:00:00Z"), settled_charge_ids: [],
     },
   });
   const intent = await createIntent(process.id);
@@ -104,6 +109,10 @@ function recipientData(base: Base, kind: string, yardId: string | null, displayN
   return {
     tenant_id: base.tenantId, yard_id: yardId, kind, display_name: displayName,
     effective_from: effectiveFrom, created_by: base.actorId, updated_by: base.actorId,
+    ...(kind === "ORGANIZATION" && {
+      status: "ACTIVE", payment_account_ref: organizationAccount, account_confirmed_at: effectiveFrom,
+    }),
+    ...(kind === "PLATFORM" && { status: "ACTIVE" }),
   };
 }
 
@@ -165,7 +174,7 @@ function partKey(base: Base) {
 }
 
 function residual(base: Base, recipientId: string, amount = 100) {
-  return { ...partKey(base), kind: "RESIDUAL", recipient_id: recipientId, amount };
+  return { ...partKey(base), kind: "RESIDUAL", recipient_id: recipientId, payment_account_ref: organizationAccount, amount };
 }
 
 async function seedProfile(base: Base, eligiblePartners = 1) {
@@ -642,7 +651,8 @@ async function writeMotorPlan(
     assert.ok(recipientId, `Recebedor da parte ${part.kind}`);
     return {
       ...partKey(base), kind: part.kind, recipient_id: recipientId,
-      payment_account_ref: part.paymentAccountRef, amount: centavos(part.amountCents),
+      payment_account_ref: part.paymentAccountRef ?? (part.kind === "RESIDUAL" ? organizationAccount : null),
+      amount: centavos(part.amountCents),
       rate: part.rate, rule_id: part.ruleId, rule_version: part.ruleVersion,
       profile_id: part.profileId, profile_version: part.profileVersion,
     };
@@ -667,7 +677,7 @@ async function assertStoredMotorPlan(
     parts.map((row) => [row.kind, row.recipient_id, row.amount.toNumber(), row.payment_account_ref]).sort(),
     plan.allocations.map((part) => [
       part.kind, part.kind === "PLATFORM_MARGIN" ? platformId : part.recipientId ?? organizationId,
-      centavos(part.amountCents), part.paymentAccountRef ?? null,
+      centavos(part.amountCents), part.paymentAccountRef ?? (part.kind === "RESIDUAL" ? organizationAccount : null),
     ]).sort(),
   );
   assert.deepEqual(
@@ -737,9 +747,9 @@ for (const { field, yardActive, prepare } of sourceFactCases) {
       });
       // Keep post-INSERT totals valid if the fact comparison is removed.
       await client.query(
-        `INSERT INTO payout_allocations (tenant_id, charge_id, intent_id, process_id, kind, recipient_id, amount)
-         VALUES ($1, $2, $3, $4, 'RESIDUAL', $5, $6)`,
-        [base.tenantId, base.chargeId, base.intentId, base.processId, org.id, invoiceTax + municipalTax],
+        `INSERT INTO payout_allocations (tenant_id, charge_id, intent_id, process_id, kind, recipient_id, amount, payment_account_ref)
+         VALUES ($1, $2, $3, $4, 'RESIDUAL', $5, $6, $7)`,
+        [base.tenantId, base.chargeId, base.intentId, base.processId, org.id, invoiceTax + municipalTax, organizationAccount],
       );
       await client.query(
         `INSERT INTO payout_holds (tenant_id, charge_id, intent_id, process_id, reason, amount, remaining_amount)
@@ -803,8 +813,16 @@ test("T-E7 · livro conserva os fatos após alteração de pátio, tributos, mar
 
 test("T-E8 · margem positiva aprovada é arredondada e ignora margem zero sem aprovação", async () => {
   const base = await seedBase();
-  const org = await admin.payoutRecipient.create({ data: recipientData(base, "ORGANIZATION", null) });
-  const platform = await admin.payoutRecipient.create({ data: recipientData(base, "PLATFORM", null) });
+  const accountRef = "organization-test-account";
+  const org = await admin.payoutRecipient.create({
+    data: {
+      ...recipientData(base, "ORGANIZATION", null), status: "ACTIVE",
+      payment_account_ref: accountRef, account_confirmed_at: effectiveFrom,
+    },
+  });
+  const platform = await admin.payoutRecipient.create({
+    data: { ...recipientData(base, "PLATFORM", null), status: "ACTIVE" },
+  });
   await seedMargin(base, "2.345");
   await seedMargin(base, "0", false);
   const plan = calculatePayoutPlan({
@@ -812,8 +830,14 @@ test("T-E8 · margem positiva aprovada é arredondada e ignora margem zero sem a
     yardActive: true, profileShares: [], rule: null,
   });
   assert.equal(plan.platformMarginCents, 235n);
-  await asTenant(base.tenantId, (tx) => writeMotorPlan(tx, base, org.id, {}, plan, platform.id));
-  await assertStoredMotorPlan(base, org.id, plan, undefined, platform.id);
+  const snapshot = {
+    ...plan,
+    allocations: plan.allocations.map((part) => part.kind === "RESIDUAL"
+      ? { ...part, paymentAccountRef: accountRef }
+      : part),
+  };
+  await asTenant(base.tenantId, (tx) => writeMotorPlan(tx, base, org.id, {}, snapshot, platform.id));
+  await assertStoredMotorPlan(base, org.id, snapshot, undefined, platform.id);
 });
 
 for (const [name, options] of [
@@ -829,11 +853,51 @@ for (const [name, options] of [
   });
 }
 
+for (const scenario of [
+  { kind: "RESIDUAL", status: "PENDING_ACCOUNT", ref: organizationAccount, reason: "payout_residual_destination_ineligible" },
+  { kind: "RESIDUAL", status: "ACTIVE", ref: "  ", reason: "payout_residual_destination_ineligible" },
+  { kind: "RESIDUAL", status: "ACTIVE", ref: "outra-conta", reason: "payout_residual_destination_ineligible" },
+  { kind: "PLATFORM_MARGIN", status: "PENDING_ACCOUNT", ref: null, reason: "payout_platform_destination_ineligible" },
+  { kind: "PLATFORM_MARGIN", status: "ACTIVE", ref: "conta-externa", reason: "payout_platform_destination_ineligible" },
+] as const) {
+  test(`T-G1-DESTINOS-db · recusa ${scenario.kind} ${scenario.status} com referência ${scenario.ref}`, async () => {
+    const base = await seedBase();
+    const org = await admin.payoutRecipient.create({ data: {
+      ...recipientData(base, "ORGANIZATION", null),
+      ...(scenario.kind === "RESIDUAL" && {
+        status: scenario.status,
+        payment_account_ref: scenario.ref === "  " ? scenario.ref : organizationAccount,
+      }),
+    } });
+    const platform = await admin.payoutRecipient.create({ data: {
+      ...recipientData(base, "PLATFORM", null),
+      status: scenario.kind === "PLATFORM_MARGIN" ? scenario.status : "ACTIVE",
+    } });
+    await seedMargin(base, "2.345");
+    await assert.rejects(asTenantPg(base.tenantId, async (client) => {
+      await insertChargePg(client, base, { platform_margin_amount: "2.35", gross_amount: "102.35" });
+      await client.query(
+        `INSERT INTO payout_allocations (tenant_id, charge_id, intent_id, process_id, kind, recipient_id, amount, payment_account_ref)
+         VALUES ($1, $2, $3, $4, 'RESIDUAL', $5, 7, $6), ($1, $2, $3, $4, 'PLATFORM_MARGIN', $7, 2.35, $8)`,
+        [base.tenantId, base.chargeId, base.intentId, base.processId, org.id,
+          scenario.kind === "RESIDUAL" ? scenario.ref : organizationAccount, platform.id,
+          scenario.kind === "PLATFORM_MARGIN" ? scenario.ref : null],
+      );
+      await client.query(
+        `INSERT INTO payout_holds (tenant_id, charge_id, intent_id, process_id, reason, amount, remaining_amount)
+         VALUES ($1, $2, $3, $4, 'NO_RULE', 93, 93)`,
+        [base.tenantId, base.chargeId, base.intentId, base.processId],
+      );
+    }), { code: "23514", message: scenario.reason });
+    assert.equal(await admin.payoutCharge.count({ where: { tenant_id: base.tenantId, id: base.chargeId } }), 0);
+  });
+}
+
 async function insertNoRulePartsPg(client: Client, base: Base, managerId: string, status = "CALCULATED") {
   await client.query(
-    `INSERT INTO payout_allocations (tenant_id, charge_id, intent_id, process_id, kind, recipient_id, amount, status)
-     VALUES ($1, $2, $3, $4, 'RESIDUAL', $5, 7, $6)`,
-    [base.tenantId, base.chargeId, base.intentId, base.processId, managerId, status],
+    `INSERT INTO payout_allocations (tenant_id, charge_id, intent_id, process_id, kind, recipient_id, amount, status, payment_account_ref)
+     VALUES ($1, $2, $3, $4, 'RESIDUAL', $5, 7, $6, $7)`,
+    [base.tenantId, base.chargeId, base.intentId, base.processId, managerId, status, organizationAccount],
   );
   await client.query(
     `INSERT INTO payout_holds (tenant_id, charge_id, intent_id, process_id, reason, amount, remaining_amount)

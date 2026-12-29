@@ -4,6 +4,7 @@ import { recordRequestAuditBestEffort } from "../core-saas/audit/audit-request-c
 import { requireTenantContext } from "../core-saas/middleware/rbac.middleware.js";
 import { toFiscalDocumentDto, toIssuedNfseDto, toFiscalDocumentReadDto, toFiscalDocumentOriginDto, toFiscalDocumentListDto, toFiscalDocumentPageItemDto } from "./fiscal.dto.js";
 import { safeAmountCents } from "./fiscal-document.repository.js";
+import { loadFiscalReportLogo, renderFiscalDocumentReport } from "./fiscal-document-report.js";
 import { CteCancelRefusedError } from "./cte-cancel.service.js";
 import type { FiscalDocumentService } from "./fiscal-document.service.js";
 
@@ -117,13 +118,33 @@ export class FiscalDocumentController {
     return result;
   }
 
-  async report(request: Request) {
+  async report(request: Request, format: "data" | "pdf" = "data") {
     const [service, actor] = await this.context(request);
     const page = await service.reportFiscalDocuments(actor, request.query ?? {});
     const filterNames = ["status", "issued_from", "issued_to", "q", "sort", "yard_id", "yardId", "branch_id", "jurisdiction_profile_id", "processId", "archived"];
     const filters = Object.fromEntries(filterNames.flatMap((key) => typeof request.query[key] === "string" ? [[key, request.query[key]]] : []));
-    await this.audit(request, "fiscal.document.report", "report", { count: page.pagination.totalItems, format: "data" });
-    return { status: 200, data: { filters, generated_at: new Date().toISOString(), items: page.items.map((item) => ({ ...toFiscalDocumentPageItemDto(item, readsPersonalData(actor)), amount_cents: safeAmountCents(item.totalAmount) })), total_amount_cents: page.totalAmountCents, total_items: page.pagination.totalItems } };
+    const { q, ...auditFilters } = filters;
+    const data = {
+      filters,
+      generated_at: new Date().toISOString(),
+      items: page.items.map((item) => ({
+        ...toFiscalDocumentPageItemDto(item, readsPersonalData(actor)), amount_cents: safeAmountCents(item.totalAmount),
+      })),
+      total_amount_cents: page.totalAmountCents,
+      total_items: page.pagination.totalItems,
+    };
+    const yardId = page.selectedYardId ?? data.items[0]?.yardId;
+    const file = format === "pdf" ? {
+      body: renderFiscalDocumentReport(data, yardId ? await loadFiscalReportLogo(requireTenantContext(request), yardId) : undefined),
+      fileName: "documentos-fiscais.pdf",
+    } : undefined;
+    await this.audit(request, "fiscal.document.report", "report", {
+      count: page.pagination.totalItems,
+      format,
+      filters: auditFilters,
+      hasSearch: Boolean(q?.trim()),
+    });
+    return { status: 200, data, file };
   }
 
   async daily(request: Request) {

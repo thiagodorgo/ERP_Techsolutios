@@ -361,7 +361,7 @@ if (!connectionString) {
     }
   });
 
-  test("T-07/A-02/A-05: parcial registra só o recebido e NÃO libera a saída; o restante quita e o consume completa", async () => {
+  test("T-07/A-02/A-05 / T-M03-10-13-DB: parcial registra só o recebido e NÃO libera a saída; o restante quita e o consume completa", async () => {
     const h = await bootstrap(connection);
     try {
       const s = await seedCustody(h, "t07-saida", new Date(Date.now() - (3 * MS_PER_DAY + 2 * 3_600_000)));
@@ -373,8 +373,10 @@ if (!connectionString) {
         () => h.release.consume(s.actor, s.processId),
         (error: unknown) => reasonOf(error) === "release_debts_unsettled",
       );
-      const lines = await h.charge.list(s.actor, s.processId);
-      const dailies = lines.filter((line) => line.kind === "DAILY");
+      const before = await h.charge.getStatement(s.actor, s.processId);
+      assert.equal(before.balance, "120.00");
+      assert.equal(before.paidTotal, "0.00");
+      const dailies = before.lines.filter((line) => line.kind === "DAILY");
       assert.equal(dailies.length, 3, "pré-condição: 3 diárias de 40.00 lançadas pelo start");
       const accountId = await seedAccount(h, s.tenantId);
 
@@ -390,6 +392,9 @@ if (!connectionString) {
       assert.equal(partial.receipt.settledCount, 1, "parcial carimba só a linha selecionada");
       assert.equal(partial.receipt.amount, "40.00", "parcial registra só o valor realmente recebido");
       assert.equal(partial.receipt.settledTotal, "120.00", "settledTotal é o campo legado: Σ do ledger após o ato");
+      const remainder = await h.charge.getStatement(s.actor, s.processId);
+      assert.equal(remainder.balance, "80.00");
+      assert.equal(remainder.paidTotal, "40.00");
       const meio = await snapshot(h, s.tenantId, s.processId);
       assert.equal(meio.settled, 1, "uma linha quitada");
       assert.equal(meio.paid, "40.00", "o título reflete o valor realmente recebido");
@@ -398,6 +403,8 @@ if (!connectionString) {
         (error: unknown) => reasonOf(error) === "release_debts_unsettled",
         "o saldo restante impede a saída",
       );
+
+      assert.deepEqual(await snapshot(h, s.tenantId, s.processId), meio, "recusar a saída preserva a quitação parcial");
 
       // O RESTANTE (80.00, sem seleção ⇒ todas as linhas em aberto) quita num SEGUNDO título (um por ato)
       // e habilita a saída.
@@ -409,6 +416,18 @@ if (!connectionString) {
       }), "ato do saldo");
       assert.equal(rest.receipt.settledCount, 2, "o saldo quita as duas linhas restantes");
       assert.notEqual(rest.receipt.titleId, partial.receipt.titleId, "UM título por ato de quitação (Emenda P5b)");
+      const settled = await h.charge.getStatement(s.actor, s.processId);
+      assert.equal(settled.balance, "0.00");
+      assert.equal(settled.paidTotal, before.balance);
+      const [partialReceipt, finalReceipt] = await Promise.all([
+        h.charge.getSettlementReceipt(s.actor, s.processId, partial.receipt.settlementId),
+        h.charge.getSettlementReceipt(s.actor, s.processId, rest.receipt.settlementId),
+      ]);
+      assert.equal(partialReceipt.amount, "40.00");
+      assert.equal(finalReceipt.amount, remainder.balance);
+      assert.deepEqual([...partialReceipt.chargeIds], [dailies[0]!.id]);
+      assert.deepEqual([...finalReceipt.chargeIds].sort(), dailies.slice(1).map(line => line.id).sort());
+
       const view = await h.release.consume(s.actor, s.processId);
       assert.equal(view.release.status, "COMPLETED", "quita, autoriza e retira são atos distintos: só agora a saída passa");
       assert.equal(view.release.settledTotal, "120.00");

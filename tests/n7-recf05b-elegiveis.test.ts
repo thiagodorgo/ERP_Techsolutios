@@ -77,6 +77,35 @@ async function rejection(promise: Promise<unknown>) {
   return response;
 }
 
+test("T-F05-write: editar e cancelar distinguem só o evento que o ator pode ler", async () => {
+  const f = await fixture();
+  const branch = f.service([f.branch]);
+  const yard = f.service([f.yard]);
+  const absent = randomUUID();
+  const hiddenBefore = await f.repo.get(f.actor.tenantId, f.hidden.id);
+  const ownBefore = await f.repo.get(f.actor.tenantId, f.event.id);
+  for (const change of [
+    (service: AuctionEventService, id: string) => service.update(f.actor, id, { name: "Outro nome", expectedVersion: 1 }),
+    (service: AuctionEventService, id: string) => service.cancel(f.actor, id, { reason: "Motivo", expectedVersion: 1 }),
+  ]) {
+    assert.deepEqual(await rejection(change(branch, f.hidden.id)), await rejection(change(branch, absent)));
+    await assert.rejects(change(yard, f.event.id), (error: unknown) =>
+      error instanceof AuctionError && error.statusCode === 403 && error.reason === "branch_scope_forbidden");
+  }
+  assert.deepEqual(await f.repo.get(f.actor.tenantId, f.hidden.id), hiddenBefore);
+  assert.deepEqual(await f.repo.get(f.actor.tenantId, f.event.id), ownBefore);
+});
+
+test("T-F05-leitor: catálogo e gravação recusam quando o leitor de alcance falta", async () => {
+  const f = await fixture();
+  const service = f.service();
+  const unavailable = { statusCode: 503, reason: "scope_reader_unavailable" };
+  await assert.rejects(service.list(f.actor, {}), unavailable);
+  await assert.rejects(service.get(f.actor, f.event.id), unavailable);
+  await assert.rejects(service.update(f.actor, f.event.id, { name: "Outro nome", expectedVersion: 1 }), unavailable);
+  await assert.rejects(service.cancel(f.actor, f.event.id, { reason: "Motivo", expectedVersion: 1 }), unavailable);
+});
+
 test("T-F05b-list: recorta pátio e autoridade antes da página, total e saldo", async () => {
   const f = await fixture();
   const service = f.service([f.yard, f.byAuthority]);
@@ -107,7 +136,7 @@ test("T-F05b-evento: evento de outra filial e inexistente respondem com o mesmo 
 test("T-F05b-massa: lote misto devolve o mesmo 404 do inexistente sem gravar ou calcular saldo", async () => {
   const f = await fixture();
   const service = f.service([f.branch, f.yard]);
-  const add = (id: string) => service.addLots(f.actor, f.event.id, { process_ids: [f.own.processId, id] });
+  const add = (id: string) => service.addLots(f.actor, f.event.id, { classification: "CONSERVED", process_ids: [f.own.processId, id] });
   assert.deepEqual(await rejection(add(f.foreign.processId)), await rejection(add(randomUUID())));
   assert.equal((await f.repo.listLots(f.actor.tenantId, f.event.id, 0, 10)).total, 0);
   assert.deepEqual(f.requestedBalances, []);
@@ -116,9 +145,9 @@ test("T-F05b-massa: lote misto devolve o mesmo 404 do inexistente sem gravar ou 
 test("T-F05b-avulso: processo alheio já lotado recebe 404 em vez de 409", async () => {
   const f = await fixture();
   const other = await f.open(f.branchId);
-  await f.repo.addLots(f.actor.tenantId, other.id, [f.foreign.processId], f.actor.userId, new Map());
+  await f.repo.addLots(f.actor.tenantId, other.id, [f.foreign.processId], f.actor.userId, new Map(), { classification: "CONSERVED", legacyLabel: null, mode: "batch" });
   const service = f.service([f.branch, f.yard]);
-  const add = (id: string) => service.addLot(f.actor, f.event.id, { process_id: id });
+  const add = (id: string) => service.addLot(f.actor, f.event.id, { classification: "CONSERVED", process_id: id });
   assert.deepEqual(await rejection(add(f.foreign.processId)), await rejection(add(randomUUID())));
   assert.equal((await f.repo.listLots(f.actor.tenantId, f.event.id, 0, 10)).total, 0);
 });
@@ -126,7 +155,7 @@ test("T-F05b-avulso: processo alheio já lotado recebe 404 em vez de 409", async
 test("T-F05b-inativo: processo sem custódia fora do alcance recebe 404 antes da elegibilidade", async () => {
   const f = await fixture();
   const service = f.service([f.branch, f.yard]);
-  const add = (id: string) => service.addLots(f.actor, f.event.id, { process_ids: [id] });
+  const add = (id: string) => service.addLots(f.actor, f.event.id, { classification: "CONSERVED", process_ids: [id] });
   assert.deepEqual(await rejection(add(f.inactive.processId)), await rejection(add(randomUUID())));
 });
 
@@ -136,8 +165,8 @@ test("T-F05b-leitor: sem leitor, lista e inclusão devolvem 503 antes do reposit
   const service = f.service();
   for (const promise of [
     () => service.listEligible(f.actor, f.event.id, { limit: 10, offset: 0 }),
-    () => service.addLots(f.actor, f.event.id, { process_ids: [f.own.processId] }),
-    () => service.addLot(f.actor, f.event.id, { process_id: f.own.processId }),
+    () => service.addLots(f.actor, f.event.id, { classification: "CONSERVED", process_ids: [f.own.processId] }),
+    () => service.addLot(f.actor, f.event.id, { classification: "CONSERVED", process_id: f.own.processId }),
   ]) {
     await assert.rejects(promise, { statusCode: 503, reason: "scope_reader_unavailable" });
   }
@@ -158,7 +187,7 @@ test("T-F05b-gravação: concessão retirada durante a fotografia impede todos o
     },
     { listYardBranches: async () => [{ yardId: f.own.yardId, branchId: f.branchId }] },
   );
-  await assert.rejects(service.addLots(f.actor, f.event.id, { process_ids: [f.own.processId] }), {
+  await assert.rejects(service.addLots(f.actor, f.event.id, { classification: "CONSERVED", process_ids: [f.own.processId] }), {
     statusCode: 404, reason: "process_not_found", message: "Custody process was not found.",
   });
   assert.deepEqual(f.requestedBalances, [f.own.processId]);
@@ -237,18 +266,18 @@ test("T-F05b-app: lista, saldo e montagem respeitam o alcance do pátio", async 
     assert.equal(whole.status, 200, JSON.stringify(whole.body));
     assert.equal(whole.body.total, 2);
     assert.deepEqual(new Set(whole.body.items.map((item: { process_id: string }) => item.process_id)), new Set([ownId, foreignId]));
-    const denied = await request(yardActor, "lots", { process_ids: [ownId, foreignId] });
+    const denied = await request(yardActor, "lots", { classification: "CONSERVED", process_ids: [ownId, foreignId] });
     assert.equal(denied.status, 404);
     assert.equal(denied.body.error.reason, "process_not_found");
     assert.equal((await repo.listLots(tenantId, event.id, 0, 10)).total, 0);
-    const mixed = await request(branchActor, "lots", { process_ids: [ownId, foreignId] }, branchEvent.id);
+    const mixed = await request(branchActor, "lots", { classification: "CONSERVED", process_ids: [ownId, foreignId] }, branchEvent.id);
     assert.equal(mixed.status, 404, JSON.stringify(mixed.body));
     assert.equal(mixed.body.error.reason, "process_not_found");
     assert.equal((await repo.listLots(tenantId, branchEvent.id, 0, 10)).total, 0);
-    const single = await request(branchActor, "lots", { process_id: ownId }, branchEvent.id);
+    const single = await request(branchActor, "lots", { classification: "CONSERVED", process_id: ownId }, branchEvent.id);
     assert.equal(single.status, 201, JSON.stringify(single.body));
     assert.equal(single.body.process_id, ownId);
-    const batch = await request(orgActor, "lots", { process_ids: [foreignId] });
+    const batch = await request(orgActor, "lots", { classification: "CONSERVED", process_ids: [foreignId] });
     assert.equal(batch.status, 201, JSON.stringify(batch.body));
     assert.equal(batch.body.items[0].lot.process_id, foreignId);
   } finally {
@@ -263,11 +292,11 @@ test("T-F05b-filial: com alcance de edição, avulso e massa gravam somente o pr
   assert.equal(included.created, true);
   assert.equal(included.lot.processId, f.own.processId);
   assert.equal(included.lot.classification, "CONSERVED");
-  const replay = await service.addLots(f.actor, f.event.id, { process_ids: [f.own.processId] });
+  const replay = await service.addLots(f.actor, f.event.id, { classification: "CONSERVED", process_ids: [f.own.processId] });
   assert.equal(replay.created_count, 0);
   assert.equal(replay.skipped_count, 1);
   assert.equal(replay.items[0]?.lot.id, included.lot.id);
-  await assert.rejects(service.addLots(f.actor, f.event.id, { process_ids: [f.own.processId, f.foreign.processId] }), {
+  await assert.rejects(service.addLots(f.actor, f.event.id, { classification: "CONSERVED", process_ids: [f.own.processId, f.foreign.processId] }), {
     statusCode: 404, reason: "process_not_found",
   });
   assert.deepEqual((await f.repo.listLots(f.actor.tenantId, f.event.id, 0, 10)).items.map(({ lot }) => lot.processId), [f.own.processId]);
@@ -282,7 +311,7 @@ test("T-F05b-saldo: perda do alcance durante o saldo tem o mesmo 404 da inclusã
     async () => { throw new ChargeError(404, "CHARGE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found."); },
     { listYardBranches: async () => [{ yardId: f.own.yardId, branchId: f.branchId }] },
   );
-  const add = (processId: string) => service.addLots(f.actor, f.event.id, { process_ids: [processId] });
+  const add = (processId: string) => service.addLots(f.actor, f.event.id, { classification: "CONSERVED", process_ids: [processId] });
   assert.deepEqual(await rejection(add(f.own.processId)), await rejection(add(randomUUID())));
   assert.equal((await f.repo.listLots(f.actor.tenantId, f.event.id, 0, 10)).total, 0);
 });

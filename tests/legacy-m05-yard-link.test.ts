@@ -5,6 +5,7 @@ import { LEGACY_ARCHIVE_PAYLOAD_SCHEMAS } from "../src/modules/legacy-archive/le
 import { archiveLegacyM05, type M05ArchiveTarget } from "../src/modules/legacy-import/importers/m05.import.js";
 import { LEGACY_M05_KEY_COLUMNS, LEGACY_M05_TABLES, type LegacyM05Table } from "../src/modules/legacy-import/importers/m05.js";
 import type { LegacyImportIssueDraft } from "../src/modules/legacy-import/legacy-import-issues.types.js";
+import { storedM05YardSourceKey } from "../src/modules/legacy-import/importers/m05-yard-link.js";
 
 const inventory = LEGACY_M05_TABLES.flatMap((table) => {
   const schema = LEGACY_ARCHIVE_PAYLOAD_SCHEMAS[table];
@@ -40,6 +41,32 @@ const rows = {
 
 const yard = { id: "yard-one", branchId: "branch-a" };
 const otherYard = { id: "yard-two", branchId: "branch-b" };
+
+test("T-08A-M05-02: reparo usa a referência estrutural preservada pelo importador", async () => {
+  const saved = new Map<string, string | null>();
+  await archiveLegacyM05({
+    sourceSystem: "synthetic-m05", importBatchId: "batch", inventory,
+    rows: {
+      patios: [row("patios", "71", { pa_apagado: "S" })],
+      patio_split: [row("patio_split", "82", { ps_patio: "0071", ps_perc: "100" })],
+      itens_planilha_setor_split: [row("itens_planilha_setor_split", "83", { ips_patio: "71", ips_perc: "100" })],
+    },
+  }, {
+    async hasMap() { return true; },
+    async archive(record) {
+      const source = record.sourceTable;
+      if (source === "patios" || source === "patio_split" || source === "itens_planilha_setor_split") {
+        saved.set(source, storedM05YardSourceKey(source, record.sourceKey, record.payload));
+      }
+    },
+    async hold() {},
+    async resolveYardId() { return null; },
+    async findActiveYardPayoutProfile() { return null; },
+    async loadFiscalProfile() { throw new Error("Perfil fiscal fora deste cenário."); },
+  });
+  assert.deepEqual(Object.fromEntries(saved), { patios: "71", patio_split: "0071", itens_planilha_setor_split: "71" });
+  assert.equal(storedM05YardSourceKey("patio_split", "82", { ips_patio: "71", ps_patio: "0" }), null);
+});
 
 for (const scenario of [
   { name: "mapa exato", candidates: [yard], expectedYard: yard.id },

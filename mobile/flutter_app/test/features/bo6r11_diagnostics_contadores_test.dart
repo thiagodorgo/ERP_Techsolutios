@@ -6,6 +6,7 @@ import 'package:erp_techsolutions_mobile/core/diagnostics/diagnostics_screen.dar
 import 'package:erp_techsolutions_mobile/core/sync/sync_models.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_providers.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_queue_repository.dart';
+import 'package:erp_techsolutions_mobile/features/campo/ui/diagnostico_app_tela.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -60,6 +61,11 @@ Future<void> _pump(WidgetTester tester, {required bool channelOff}) async {
     initialLocation: '/diagnostics',
     routes: [
       GoRoute(
+        path: '/sync',
+        builder: (context, state) =>
+            const Scaffold(body: Text('Destino da fila')),
+      ),
+      GoRoute(
         path: '/diagnostics',
         builder: (context, state) => const DiagnosticsScreen(),
       ),
@@ -96,6 +102,11 @@ void main() {
     expect(find.textContaining('Pendentes: 2'), findsOneWidget);
     expect(find.textContaining('Erros: 1'), findsOneWidget);
     expect(find.textContaining('NETWORK_ERROR'), findsNothing);
+    expect(find.byType(DiagnosticoAppTela), findsOneWidget);
+    expect(find.text('RDV: 2 · OS: 1'), findsOneWidget);
+    await tester.tap(find.text('Ver fila de envio'));
+    await tester.pumpAndSettle();
+    expect(find.text('Destino da fila'), findsOneWidget);
 
     await tester.pumpWidget(const SizedBox());
     await _pump(tester, channelOff: false);

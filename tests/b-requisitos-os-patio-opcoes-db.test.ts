@@ -56,7 +56,7 @@ if (!connectionString) {
       const r = await opcoes(quem);
       assert.deepEqual([r.status, r.body], [200, { data: { yards: esperadas } }], nome);
       for (const yard_id of todos) {
-        const criacao = await chamar(quem, "POST", "/work-orders", { title: "OS sintética", yard_id });
+        const criacao = await chamar(quem, "POST", "/work-orders", { service_details: { is_vehicle: false }, title: "OS sintética", yard_id });
         const oferecida = esperadas.some((yard) => yard.id === yard_id);
         assert.deepEqual([criacao.status, criacao.body.error?.reason], oferecida ? [201, undefined] : [422, "yard_not_available"], `${nome}: ${yard_id}`);
       }
@@ -66,8 +66,8 @@ if (!connectionString) {
     const financeiro = await novaPessoa(arnes, org, "finance", "empresa");
     const lista = await opcoes(financeiro);
     assert.deepEqual([lista.status, lista.body], [200, { data: { yards: [opcao.agua, opcao.norte, opcao.sul] } }]);
-    assert.equal((await chamar(financeiro, "POST", "/work-orders", { title: "OS sintética", yard_id: sul })).status, 403);
-    const catalogo = await admin.serviceCatalog.create({ data: { tenant_id: org, name: "Serviço sintético" } });
+    assert.equal((await chamar(financeiro, "POST", "/work-orders", { service_details: { is_vehicle: false }, title: "OS sintética", yard_id: sul })).status, 403);
+    const catalogo = await admin.serviceCatalog.create({ data: { tenant_id: org, name: "Serviço sintético", is_vehicle_service: true } });
     const quote = await admin.serviceQuote.create({ data: { ...completeQuoteFields(sul), tenant_id: org, service_catalog_id: catalogo.id, frozen_unit_price: 10, frozen_total: 10 } });
     assert.equal((await chamar(financeiro, "POST", `/service-quotes/${quote.id}/approve`, { expected_version: 1 })).status, 200);
     const { created_work_order_id } = await admin.serviceQuote.findUniqueOrThrow({ where: { id: quote.id } });

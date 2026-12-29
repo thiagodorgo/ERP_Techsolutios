@@ -137,7 +137,7 @@ export function DuplicadasPage() {
           A organização tem muitos nomes repetidos; a lista mostra os primeiros. Unir ou descartar os de cima libera os demais.
         </Alert>
       ) : null}
-      <div className="pat-kpis">
+      <div className="pat-kpi-row pat-kpi-row--4" data-kpi-duplicadas="">
         <KpiStatCard icon={UserSearch} iconBg="var(--ps-aviso-fundo)" iconColor="var(--ps-aviso)" value={queue.pending} label="Possivelmente duplicadas" hint="sugestões para conferir" onClick={() => chooseView("pending")} pressed={view === "pending"} />
         <KpiStatCard icon={GitMerge} iconBg="var(--surface-panel-muted)" iconColor="var(--color-status-info)" value={merges.length} label="Unidas recentemente" hint="podem ser desfeitas" onClick={() => chooseView("merged")} pressed={view === "merged"} />
       </div>

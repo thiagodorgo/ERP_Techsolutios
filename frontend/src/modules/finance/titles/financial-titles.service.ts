@@ -150,6 +150,7 @@ function buildQuery(filters: FinancialTitlesFilters): string {
   if (filters.costCenterId) query.set("cost_center_id", filters.costCenterId);
   if (filters.originCategoryId) query.set("origin_category_id", filters.originCategoryId);
   if (filters.withoutCostCenter) query.set("without_cost_center", "true");
+  if (filters.sourceGroup) query.set("source_group", filters.sourceGroup);
   if (filters.from) query.set("from", filters.from);
   if (filters.to) query.set("to", filters.to);
   if (filters.limit) query.set("limit", String(filters.limit));

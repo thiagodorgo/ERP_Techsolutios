@@ -7,16 +7,21 @@ import 'package:erp_techsolutions_mobile/core/permissions/permission_resolver.da
 import 'package:erp_techsolutions_mobile/core/sync/sync_action_store.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_models.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_providers.dart';
+import 'package:erp_techsolutions_mobile/features/campo/ui/evidencia_assinatura_telas.dart';
 import 'package:erp_techsolutions_mobile/features/checklists/data/checklist_local_store.dart';
 import 'package:erp_techsolutions_mobile/features/checklists/data/checklist_repository.dart';
 import 'package:erp_techsolutions_mobile/features/checklists/domain/checklist_models.dart';
+import 'package:erp_techsolutions_mobile/features/checklists/domain/checklist_signature_answer.dart';
 import 'package:erp_techsolutions_mobile/features/checklists/domain/signature_strokes.dart';
 import 'package:erp_techsolutions_mobile/features/checklists/ui/checklist_run_screen.dart';
 import 'package:erp_techsolutions_mobile/features/checklists/ui/signature_pad.dart';
+import 'package:erp_techsolutions_mobile/shared/theme/erp_mobile_theme.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
+
+import '../../capturas/captura_helper.dart';
 
 const _tenant = 'tenant-b117';
 
@@ -61,7 +66,12 @@ const _signatureSchema = MobileChecklistSchema(
   ],
 );
 
-Widget _wrapRun(InMemoryChecklistLocalStore store) {
+Widget _wrapRun(
+  InMemoryChecklistLocalStore store, {
+  ThemeData? theme,
+  double scale = 1,
+  SyncActionStore? actionStore,
+}) {
   final router = GoRouter(
     initialLocation: '/checklists/cl-b117/run?workOrderId=wo-b117',
     routes: [
@@ -79,9 +89,21 @@ Widget _wrapRun(InMemoryChecklistLocalStore store) {
       bootstrapSessionProvider.overrideWith((_) async => _session),
       checklistLocalStoreProvider.overrideWithValue(store),
       evidenceBlobStoreProvider.overrideWithValue(InMemoryEvidenceBlobStore()),
-      syncActionStoreProvider.overrideWithValue(InMemorySyncActionStore([])),
+      syncActionStoreProvider.overrideWithValue(
+        actionStore ?? InMemorySyncActionStore(),
+      ),
     ],
-    child: MaterialApp.router(routerConfig: router),
+    child: MaterialApp.router(
+      debugShowCheckedModeBanner: false,
+      routerConfig: router,
+      theme: theme,
+      builder: (context, child) => MediaQuery(
+        data: MediaQuery.of(
+          context,
+        ).copyWith(textScaler: TextScaler.linear(scale)),
+        child: child!,
+      ),
+    ),
   );
 }
 
@@ -210,7 +232,9 @@ void main() {
       expect(find.text('Assinatura registrada'), findsNothing);
     });
 
-    testWidgets('9. tocar Assinar abre o modal de captura', (t) async {
+    testWidgets('9. tocar Assinar abre o coletor aprovado e permite cancelar', (
+      t,
+    ) async {
       await t.pumpWidget(_wrapRun(_store()));
       await t.pumpAndSettle();
 
@@ -227,12 +251,90 @@ void main() {
 
       expect(find.byKey(const Key('signature-confirm')), findsOneWidget);
       expect(find.byKey(const Key('signature-clear')), findsOneWidget);
+      expect(find.byType(AssinaturaPaisagemTela), findsOneWidget);
+      expect(find.text('Cliente ausente'), findsNothing);
+      await t.drag(find.byType(SignaturePad), const Offset(60, 40));
+      await t.pumpAndSettle();
+      await t.tap(find.byKey(const Key('signature-cancel')));
+      await t.pumpAndSettle();
+      expect(find.text('Assinatura registrada'), findsNothing);
+    });
+
+    testWidgets('MB-4g: assinatura usa três temas e alvos de 48 dp', (t) async {
+      fixarTela(t, const Size(360, 640));
+      if (capturasDir != null) {
+        await t.runAsync(() async {
+          await loadRoboto();
+          await loadMaterialIcons();
+        });
+      }
+      for (final mode in AppThemeMode.values) {
+        final theme = temaDe(mode);
+        const captureFont = WidgetStatePropertyAll(
+          TextStyle(fontFamily: 'Roboto'),
+        );
+        final captureTheme = theme.copyWith(
+          filledButtonTheme: FilledButtonThemeData(
+            style: (theme.filledButtonTheme.style ?? const ButtonStyle())
+                .copyWith(textStyle: captureFont),
+          ),
+          outlinedButtonTheme: OutlinedButtonThemeData(
+            style: (theme.outlinedButtonTheme.style ?? const ButtonStyle())
+                .copyWith(textStyle: captureFont),
+          ),
+        );
+        for (final scale in [1.0, 1.3, 2.0]) {
+          await t.pumpWidget(const SizedBox.shrink());
+          await t.pumpWidget(
+            RepaintBoundary(
+              key: capturaKey,
+              child: _wrapRun(
+                _store(),
+                theme: capturasDir == null ? theme : captureTheme,
+                scale: scale,
+              ),
+            ),
+          );
+          await t.pumpAndSettle();
+          await t.tap(find.byKey(const Key('signature-open')));
+          await t.pumpAndSettle();
+          await t.enterText(
+            find.byKey(const Key('signature-name')),
+            'Pessoa de Teste',
+          );
+          await t.tap(find.byKey(const Key('signature-name-confirm')));
+          await t.pumpAndSettle();
+          final capture = find.byType(AssinaturaPaisagemTela);
+          expect(capture, findsOneWidget);
+          expect(
+            MediaQuery.textScalerOf(t.element(capture)).scale(10),
+            closeTo(scale * 10, 0.001),
+          );
+          for (final key in [
+            'signature-clear',
+            'signature-confirm',
+            'signature-cancel',
+          ]) {
+            final size = t.getSize(find.byKey(Key(key)));
+            expect(size.height, greaterThanOrEqualTo(48));
+            expect(size.width, greaterThanOrEqualTo(48));
+          }
+          expect(t.takeException(), isNull);
+          if (scale == 1 && capturasDir != null) {
+            await t.drag(find.byType(SignaturePad), const Offset(36, 44));
+            await t.pumpAndSettle();
+            await capturar(t, 'assinatura-${mode.name}', pixelRatio: 1);
+          }
+        }
+      }
     });
 
     testWidgets('10. desenhar e confirmar registra a assinatura no campo', (
       t,
     ) async {
-      await t.pumpWidget(_wrapRun(_store()));
+      final store = _store();
+      final actions = InMemorySyncActionStore();
+      await t.pumpWidget(_wrapRun(store, actionStore: actions));
       await t.pumpAndSettle();
 
       await t.tap(find.byKey(const Key('signature-open')));
@@ -245,22 +347,21 @@ void main() {
       await t.tap(find.byKey(const Key('signature-name-confirm')));
       await t.pumpAndSettle();
 
-      // Confirmar comeca desabilitado (sem tracos)
-      final confirmBefore = t.widget<FilledButton>(
-        find.byKey(const Key('signature-confirm')),
+      final confirm = find.descendant(
+        of: find.byKey(const Key('signature-confirm')),
+        matching: find.byType(FilledButton),
       );
+      final confirmBefore = t.widget<FilledButton>(confirm);
       expect(confirmBefore.onPressed, isNull);
 
       // Desenha um traco no pad do modal
       await t.drag(find.byType(SignaturePad), const Offset(60, 40));
       await t.pumpAndSettle();
 
-      final confirmAfter = t.widget<FilledButton>(
-        find.byKey(const Key('signature-confirm')),
-      );
+      final confirmAfter = t.widget<FilledButton>(confirm);
       expect(confirmAfter.onPressed, isNotNull);
 
-      await t.tap(find.byKey(const Key('signature-confirm')));
+      await t.tap(confirm);
       // B-LEG-M02-02 rasteriza os traços e persiste o PNG antes de registrar
       // a resposta. Libera o loop real usado por Picture.toImage e então
       // aguarda a atualização da tela; as asserções de produto seguem iguais.
@@ -271,6 +372,33 @@ void main() {
 
       expect(find.text('Assinatura registrada'), findsOneWidget);
       expect(find.text('Refazer assinatura'), findsOneWidget);
+      final queued = await actions.load();
+      final attachment = queued.singleWhere(
+        (action) => action.type == 'checklist_attachment.attach',
+      );
+      final answer = queued.singleWhere(
+        (action) => action.type == 'checklist_answer.upsert',
+      );
+      final signature = MobileChecklistSignatureAnswer.tryDecode(
+        answer.payload['text_value'] as String?,
+      );
+      expect(attachment.payload['file_name'], 'assinatura.png');
+      expect(attachment.payload['capture_source'], 'signature_pad');
+      expect(attachment.payload['field_id'], 'f-sig');
+      expect(answer.payload['field_id'], 'f-sig');
+      expect(signature?.isSigned, isTrue);
+      expect(signature?.role, 'inspector');
+      expect(signature?.name, 'Pessoa de Teste');
+      expect(signature?.attachmentId, attachment.payload['local_att_id']);
+      expect(attachment.clientActionId, isNotEmpty);
+      expect(answer.clientActionId, isNot(attachment.clientActionId));
+
+      await t.pumpWidget(const SizedBox.shrink());
+      await t.pumpWidget(_wrapRun(store, actionStore: actions));
+      await t.pumpAndSettle();
+      expect(find.text('Assinatura registrada'), findsOneWidget);
+      expect(find.text('Refazer assinatura'), findsOneWidget);
+      expect(await actions.load(), queued);
     });
   });
 }

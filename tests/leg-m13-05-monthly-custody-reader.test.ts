@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { readXlsx } from "../src/modules/auction/auction-result-xlsx.js";
+import { MonthlyAuthorityService, PrismaMonthlyAuthoritySource } from "../src/modules/reports/monthly-authority.service.js";
 import {
   projectMonthlyAuthorityCustody,
   type MonthlyAuthorityCustody,
@@ -97,4 +99,96 @@ test("T-MO-04: a mesma reabertura altera o estoque e retira a saída da lista no
   assert.deepEqual(reopened.totals, { recolhidos: 1, liberados: 0, emPatio: 1 });
   assert.equal(reopened.custodies[0]?.position.exit, null);
   assert.deepEqual(reopened.rows, []);
+});
+
+
+test("T-MO-16: reciclagem antiga após transferência sinaliza cobertura no pátio de destino", async (t) => {
+  const { PrismaMonthlyAuthorityRepository } = await import("../src/modules/reports/monthly-authority.repository.js");
+  const tenantId = "00000000-0000-4000-8000-000000000001";
+  const context = { credentialId: "credential", ip: "ip-hash", credKey: "credential-hash", unitIds: ["unit"] };
+  const historyBindings: unknown[][] = [];
+  const tx = {
+    $executeRaw: async () => 1,
+    yard: { findMany: async () => [{ id: "yard-a", name: "Origem" }, { id: "yard-b", name: "Destino" }] },
+    impoundManualSettlement: { findMany: async () => [] },
+    impoundPaymentReceipt: { findMany: async () => [] },
+    impoundProcess: { findMany: async () => [{
+      id: "process",
+      entered_at: enteredAt,
+      yard_id: "yard-b",
+      voided_at: null,
+      void_actions: [],
+      yard_transfers: [{
+        id: "transfer", from_yard_id: "yard-a", to_yard_id: "yard-b",
+        closed_at: new Date("2026-11-10T12:00:00Z"),
+      }],
+      events: [{
+        seq: 2, type: "STATUS_CHANGE", actor_id: null,
+        occurred_at: new Date("2026-11-12T12:00:00Z"), payload: { from: "AUCTION_ELIGIBLE", to: "DIRECT_RECYCLING" },
+      }],
+      process_exits: [],
+    }] },
+    $queryRaw: async (_sql: TemplateStringsArray, ...bindings: unknown[]) => {
+      if (!_sql.join("").includes("WITH promotion_evidence")) return [];
+      historyBindings.push(bindings);
+      if (!bindings.some((binding) => Array.isArray(binding) && binding.includes("process"))) return [];
+      return [{
+        record_id: "history", source_system: "synthetic", source_key: "1", yard_id: "yard-b",
+        yard_name: "Destino", unit_id: "unit", unit_name: "Unidade", vehicle_type_id: null,
+        vehicle_type_name: null, promoted_process_id: "process", explicit_marker: true,
+        entry_date: "2026-11-03", entry_time: null, exit_date: null, exit_time: null,
+        open_custody: true, source_fields: {},
+      }];
+    },
+  };
+  const repository = new PrismaMonthlyAuthorityRepository(
+    {} as ConstructorParameters<typeof PrismaMonthlyAuthorityRepository>[0],
+    async () => "America/Sao_Paulo",
+  );
+  async function read(yardId: string) {
+    const request = await repository.prepareRead({ kind: "portal", tenantId, context }, { ...filters, yardId });
+    return repository.readInSnapshot(tx as unknown as Parameters<typeof repository.readInSnapshot>[0], request);
+  }
+
+  const destination = await read("yard-b");
+  assert.deepEqual(destination.rows, []);
+  assert.equal(destination.total, 0);
+  assert.deepEqual(destination.totals, { recolhidos: 0, liberados: 0, emPatio: 0 });
+  assert.equal(destination.custodyCoveragePartial, true,
+    "o aviso de reciclagem deve sobreviver sem criar movimento no pátio de destino");
+  assert.deepEqual(destination.custodies, []);
+
+  assert.equal(historyBindings.length, 1);
+  assert.ok(historyBindings[0]?.every((binding) => !Array.isArray(binding) || !binding.includes("process")),
+    "uma posição só de cobertura não amplia a seleção de fichas do acervo");
+
+  const origin = await read("yard-a");
+  assert.deepEqual(origin.totals, { recolhidos: 1, liberados: 0, emPatio: 0 });
+  assert.equal(origin.custodyCoveragePartial, undefined);
+  assert.ok(origin.custodies.every(({ position }) => !position.coverage.includes("legacy_recycling_exit_unverified")));
+
+  await t.test("J1-01: filtro de convênio preserva o aviso na lista e no XLSX", async () => {
+    const client = { $transaction: async (run: (transaction: typeof tx) => unknown) => run(tx) };
+    const service = new MonthlyAuthorityService(
+      new PrismaMonthlyAuthoritySource(client as unknown as ConstructorParameters<typeof PrismaMonthlyAuthoritySource>[0]),
+      async () => null,
+    );
+    const access = { kind: "portal", tenantId, context } as const;
+    for (const [marker, expected] of [[undefined, true], [true, true], [false, false]] as const) {
+      const query = { ...filters, yardId: "yard-b", transferredFromPreviousAgreement: marker };
+      const list = await service.list(access, query, { limit: 1, offset: 0 });
+      assert.equal(list.coverage.custodyPartial, expected, `lista, convênio ${marker}`);
+      assert.deepEqual(list.items, []);
+      assert.equal(list.total, 0);
+      assert.deepEqual(list.totals, { collected: 0, released: 0, inYard: 0, receivedAmount: "0,00" });
+
+      const result = await service.requestExport(access, query, async () => access);
+      assert.equal(result.status, 200);
+      assert.ok(result.file);
+      assert.equal(result.file.rowCount, 0);
+      const rows = readXlsx(result.file.body).rows;
+      assert.equal(rows.some(({ cells }) =>
+        cells.some(({ text }) => text.includes("Cobertura parcial de custódia por pátio."))), expected);
+    }
+  });
 });

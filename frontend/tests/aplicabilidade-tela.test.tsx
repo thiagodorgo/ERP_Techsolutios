@@ -73,7 +73,7 @@ function render(overrides: Partial<ApplicabilitySectionProps> = {}): string {
 test("F21: a seção mostra a regra em português, com etapa, tipo de veículo e pátio", () => {
   const html = render();
   assert.match(html, /data-secao="aplicabilidade-vistoria-tipo"/);
-  for (const text of ["Onde este modelo vale", "Entrada no pátio", "Moto", "Pátio Central", "Editar", "Desativar", "Adicionar regra"]) {
+  for (const text of ["Onde este checklist vale", "Entrada no pátio", "Moto", "Pátio Central", "Editar", "Desativar", "Adicionar regra"]) {
     assert.ok(html.includes(text), `${text} está na seção`);
   }
   assert.doesNotMatch(html, />\s*(custody_yard|MOTORCYCLE|tenant)\s*</);
@@ -113,13 +113,13 @@ test("F21: a regra de pátio exige o tipo de veículo; repetida não entra duas 
   assert.equal(lacksApplicability({ status: "ready", rules: [rule], pending: [] }), false);
   assert.equal(lacksApplicability({ status: "ready", rules: [], pending: [{ role: "collection" }] }), false);
   assert.equal(lacksApplicability({ status: "loading", rules: [], pending: [] }), false);
-  assert.match(APPLICABILITY_MISSING_MESSAGE, /aba Aplicabilidade/);
+  assert.match(APPLICABILITY_MISSING_MESSAGE, /aba Onde vale/);
 });
 
 test("F21: as recusas do servidor viram português simples", () => {
   const refusal = (reason: string) => applicabilityErrorMessage(new ApiError(422, "x", "CODE", reason));
   assert.match(refusal("applicability_incomplete") ?? "", /ao menos uma regra ativa/);
-  assert.match(refusal("applicability_bucket_conflict") ?? "", /Outro modelo/);
+  assert.match(refusal("applicability_bucket_conflict") ?? "", /Outro checklist/);
   assert.match(refusal("applicability_organization_scope_required") ?? "", /pátio seu/);
   assert.equal(refusal("template_changed_since_read"), null);
   assert.equal(applicabilityErrorMessage(new Error("rede")), null);

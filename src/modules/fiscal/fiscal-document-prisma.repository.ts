@@ -1,3 +1,4 @@
+import type { NfseProviderStamp } from "./nfse-issuer.port.js";
 import { readNfseReleasePending } from "./nfse-release-pending.js";
 // B-LEG-M07-02a — repositório Prisma do documento fiscal. Toda operação roda sob withTenantRls (GUC de
 // tenant; RLS FORCE na tabela). A reserva valida o ledger E grava o documento + a intenção de despacho numa
@@ -80,6 +81,8 @@ export type DocumentRow = {
   classification_id: string;
   tax_rule_id: string;
   provider_code?: string | null;
+  provider_connection_id?: string | null;
+  provider?: string | null;
   provider_contract_version?: string | null;
   dps_id?: string | null;
   dps_series?: string | null;
@@ -153,6 +156,7 @@ export function mapDocumentRow(row: DocumentRow): FiscalDocument {
     classificationId: row.classification_id,
     taxRuleId: row.tax_rule_id,
     providerCode: row.provider_code,
+    ...(row.provider_connection_id ? { providerConnectionId: row.provider_connection_id, provider: row.provider } : {}),
     providerContractVersion: row.provider_contract_version,
     dpsId: row.dps_id,
     dpsSeries: row.dps_series,
@@ -242,6 +246,19 @@ export class PrismaFiscalDocumentRepository implements FiscalDocumentRepository 
     return withTenantRls(this.prisma, tenantId, async (tx) => {
       const row = await tx.fiscalDocument.findFirst({ where: { tenant_id: tenantId, id: documentId } });
       return row ? mapDocumentRow(row) : undefined;
+    });
+  }
+
+  async readProviderStamp(document: FiscalDocument): Promise<NfseProviderStamp | undefined> {
+    const { tenantId, providerConnectionId, provider } = document;
+    if (!providerConnectionId || !provider) return undefined;
+    return withTenantRls(this.prisma, tenantId, async (tx) => {
+      const connection = await tx.providerConnection.findFirst({
+        where: { tenant_id: tenantId, id: providerConnectionId, provider, kind: "invoice" },
+        select: { environment: true },
+      });
+      if (connection?.environment !== "production" && connection?.environment !== "sandbox") return undefined;
+      return { connectionId: providerConnectionId, provider, environment: connection.environment };
     });
   }
 

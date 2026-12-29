@@ -1,8 +1,34 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createHash } from "node:crypto";
+import { readFile } from "node:fs/promises";
 
 import { computeCutoverWindow } from "../src/modules/legacy-import/cutover-gates.js";
+
+test("T-X7-MAPA: o inventário da virada identifica as entradas e os escritores iniciais", async () => {
+  const root = new URL("../", import.meta.url);
+  const runbook = await readFile(new URL("docs/migracao-legado/roteiro-corte.md", root), "utf8");
+  const rows = runbook.split(/\r?\n/).filter((line) => line.startsWith("| `"));
+  const writers = [
+    ["/impound-processes/:processId/charges/settle", "charging/charge.routes.ts", "charging/charge-prisma.repository.ts"],
+    ["/impound-processes/:processId/settlement-receipt/:id/reverse", "charging/charge.routes.ts", "charging/charge.settlement-reversal.ts"],
+    ["/legacy-import/run", "legacy-import/legacy-import-run.routes.ts", "legacy-import/import-batch.runner.ts"],
+    ["/impound-processes/:processId/online-payment", "impound-payments/impound-payment.routes.ts", "impound-payments/impound-payment-prisma.repository.ts"],
+    ["runPatioChargeDispatch", "impound-payments/patio-charge.dispatch.ts", "impound-payments/patio-charge.dispatch.ts"],
+    ["applyOnlinePayment", "impound-payments/impound-payment.online-apply.ts", "impound-payments/impound-payment.online-apply.ts"],
+    ["/impound-processes/:processId/release/consume", "release/release.routes.ts", "release/release-prisma.repository.ts"],
+    ["/impound-processes/:processId/charges/:chargeId/nfse", "fiscal/fiscal.routes.ts", "fiscal/fiscal-document-prisma.repository.ts"],
+    ["createNationalNfseDispatchJobHandler", "fiscal/national-nfse-dispatch.job.ts", "fiscal/national-nfse-dispatch.job.ts"],
+    ["createChargingAccrueDailyJobHandler", "charging/charge.jobs.ts", "charging/charge.jobs.ts"],
+  ] as const;
+
+  for (const [entry, source, writer] of writers) {
+    const entrySource = await readFile(new URL(`src/modules/${source}`, root), "utf8");
+    assert.ok(entrySource.includes(entry), `Entrada precisa ser reconferida no código: ${entry}`);
+    const row = rows.find((line) => line.startsWith(`| \`${entry}\``));
+    assert.ok(row?.includes(`(../../src/modules/${writer})`), `Entrada sem escritor no inventário: ${entry}`);
+  }
+});
 
 test("T-10A-05: a janela usa a maior duração medida, margem de 1,5 e testes e aceite", () => {
   assert.equal(computeCutoverWindow([100, 201, 75], 40), 342);

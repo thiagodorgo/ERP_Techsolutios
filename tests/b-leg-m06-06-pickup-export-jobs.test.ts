@@ -140,6 +140,18 @@ test("T-0606-EXPORT-HTTP · agenda, revalida a permissão no trabalho e só entr
     const failed = await fetch(`${base}/exports/${revokedId}`);
     assert.deepEqual(await failed.json(), { data: { status: "failed" } });
     assert.equal(ctx.events.length, 1);
+
+    ctx.setRecorder(async () => { throw new Error("audit unavailable"); });
+    const pendingAudit = await fetch(`${base}/export?format=pdf`);
+    assert.equal(pendingAudit.status, 202);
+    const { data: { export_job_id: auditId } } = await pendingAudit.json() as { data: { export_job_id: string } };
+    await ctx.run();
+
+    const withoutAudit = await fetch(`${base}/exports/${auditId}`);
+    assert.equal(withoutAudit.status, 200);
+    assert.equal(withoutAudit.headers.get("content-disposition"), null);
+    assert.deepEqual(await withoutAudit.json(), { data: { status: "failed" } });
+    assert.equal(ctx.events.length, 1);
   } finally {
     await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
   }

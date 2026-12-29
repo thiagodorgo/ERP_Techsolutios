@@ -276,7 +276,7 @@ async function comApi(callback: (ctx: Ctx) => Promise<void>): Promise<void> {
     baseUrl,
     seed,
     async novaOs() {
-      const r = await req(baseUrl, "/api/v1/work-orders", { method: "POST", headers: h(seed.tenantA, seed.gestorA, "manager"), body: { title: "OS do aceite" } });
+      const r = await req(baseUrl, "/api/v1/work-orders", { method: "POST", headers: h(seed.tenantA, seed.gestorA, "manager"), body: { service_details: { is_vehicle: false }, title: "OS do aceite" } });
       assert.equal(r.status, 201, JSON.stringify(r.body));
       return r.body.data.id;
     },

@@ -592,14 +592,14 @@ class _WorkOrderListScreenState extends ConsumerState<WorkOrderListScreen> {
                     controller: _searchController,
                     onChanged: (v) => setState(() => _query = v),
                     style: TextStyle(
-                      fontSize: 13.5,
+                      fontSize: PsLetra.corpo,
                       color: context.psCores.texto,
                     ),
                     decoration: InputDecoration(
                       hintText: 'Buscar OS, cliente ou endereço...',
                       hintStyle: TextStyle(
                         color: context.psCores.textoMudo,
-                        fontSize: 13.5,
+                        fontSize: PsLetra.rotulo,
                       ),
                       prefixIcon: Icon(
                         Icons.search_outlined,
@@ -844,7 +844,7 @@ class _WorkOrderListScreenState extends ConsumerState<WorkOrderListScreen> {
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(
-                                fontSize: 14.5,
+                                fontSize: PsLetra.tituloCartao,
                                 fontWeight: FontWeight.w800,
                                 color: context.psCores.texto,
                               ),
@@ -853,7 +853,7 @@ class _WorkOrderListScreenState extends ConsumerState<WorkOrderListScreen> {
                             Text(
                               summary,
                               style: TextStyle(
-                                fontSize: 12,
+                                fontSize: PsLetra.legenda,
                                 color: context.psCores.textoMudo,
                               ),
                             ),
@@ -905,7 +905,7 @@ class _WorkOrderListScreenState extends ConsumerState<WorkOrderListScreen> {
             child: Text(
               'Nenhum chamado aberto em ${block.tenantName} para você.',
               style: TextStyle(
-                fontSize: 12.5,
+                fontSize: PsLetra.corpo,
                 color: context.psCores.textoMudo,
               ),
             ),
@@ -1014,7 +1014,7 @@ class _WorkOrderListScreenState extends ConsumerState<WorkOrderListScreen> {
                 Text(
                   'Filtros',
                   style: TextStyle(
-                    fontSize: PsMedidas.letra22,
+                    fontSize: PsLetra.tituloTela,
                     fontWeight: FontWeight.w800,
                     color: ctx.psCores.texto,
                   ),
@@ -1023,7 +1023,7 @@ class _WorkOrderListScreenState extends ConsumerState<WorkOrderListScreen> {
                 Text(
                   'Prioridade',
                   style: TextStyle(
-                    fontSize: PsMedidas.letra14,
+                    fontSize: PsLetra.rotulo,
                     fontWeight: FontWeight.w700,
                     color: ctx.psCores.textoMudo,
                   ),
@@ -1050,7 +1050,7 @@ class _WorkOrderListScreenState extends ConsumerState<WorkOrderListScreen> {
                 Text(
                   'Tipo',
                   style: TextStyle(
-                    fontSize: PsMedidas.letra14,
+                    fontSize: PsLetra.rotulo,
                     fontWeight: FontWeight.w700,
                     color: ctx.psCores.textoMudo,
                   ),
@@ -1147,7 +1147,7 @@ class _ListHeader extends StatelessWidget {
       child: Text(
         'Ordens de Serviço',
         style: TextStyle(
-          fontSize: 20,
+          fontSize: PsLetra.tituloTela,
           fontWeight: FontWeight.w800,
           color: context.psCores.texto,
         ),
@@ -1196,7 +1196,7 @@ class _FilterChip extends StatelessWidget {
             Text(
               label,
               style: TextStyle(
-                fontSize: PsMedidas.letra14,
+                fontSize: PsLetra.rotulo,
                 fontWeight: active ? FontWeight.w700 : FontWeight.w600,
                 color: active ? c.superficie : c.texto,
               ),
@@ -1206,7 +1206,7 @@ class _FilterChip extends StatelessWidget {
               Text(
                 '$count',
                 style: TextStyle(
-                  fontSize: PsMedidas.letra13,
+                  fontSize: PsLetra.legenda,
                   fontWeight: FontWeight.w600,
                   color: active ? c.superficie : c.textoMudo,
                 ),
@@ -1302,7 +1302,7 @@ class _OsCard extends StatelessWidget {
                           hora,
                           softWrap: false,
                           style: TextStyle(
-                            fontSize: PsMedidas.letra18,
+                            fontSize: PsLetra.tituloCartao,
                             fontWeight: FontWeight.w800,
                             color: daVez ? c.superficie : c.texto,
                             fontFeatures: const [FontFeature.tabularFigures()],
@@ -1326,7 +1326,7 @@ class _OsCard extends StatelessWidget {
                               wo.code,
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(
-                                fontSize: PsMedidas.letra13,
+                                fontSize: PsLetra.legenda,
                                 fontWeight: FontWeight.w700,
                                 color: c.textoMudo,
                               ),
@@ -1344,7 +1344,7 @@ class _OsCard extends StatelessWidget {
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
-                          fontSize: PsMedidas.letra18,
+                          fontSize: PsLetra.tituloCartao,
                           height: 1.25,
                           fontWeight: FontWeight.w700,
                           color: c.texto,
@@ -1356,7 +1356,7 @@ class _OsCard extends StatelessWidget {
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
-                          fontSize: PsMedidas.letra13,
+                          fontSize: PsLetra.rotulo,
                           color: c.textoMudo,
                         ),
                       ),
@@ -1376,7 +1376,7 @@ class _OsCard extends StatelessWidget {
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: TextStyle(
-                                  fontSize: PsMedidas.letra13,
+                                  fontSize: PsLetra.rotulo,
                                   color: c.textoMudo,
                                 ),
                               ),
@@ -1447,7 +1447,7 @@ class _PullErrorBanner extends StatelessWidget {
             child: Text(
               message,
               style: TextStyle(
-                fontSize: 12.5,
+                fontSize: PsLetra.legenda,
                 color: context.psCores.textoSobreEstado(context.psCores.erro),
               ),
             ),
@@ -1554,7 +1554,10 @@ class _OtherPatiosLoading extends StatelessWidget {
           padding: EdgeInsets.only(bottom: 8),
           child: Text(
             'Buscando os chamados dos outros pátios…',
-            style: TextStyle(fontSize: 12.5, color: context.psCores.textoMudo),
+            style: TextStyle(
+              fontSize: PsLetra.legenda,
+              color: context.psCores.textoMudo,
+            ),
           ),
         ),
         MobileSkeletonList(
@@ -1618,7 +1621,7 @@ class _OtherPatioSwitching extends StatelessWidget {
           Text(
             'Entrando em $target',
             style: TextStyle(
-              fontSize: 14,
+              fontSize: PsLetra.rotulo,
               fontWeight: FontWeight.w800,
               color: context.psCores.texto,
             ),

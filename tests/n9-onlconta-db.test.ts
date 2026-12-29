@@ -11,6 +11,7 @@ import { PAYMENT_METHODS } from "../src/modules/impound-payments/impound-payment
 import { PrismaProviderTariffRepository } from "../src/modules/subscription-billing/providers/provider-tariff.prisma.js";
 import { RlsPrismaYardRepository } from "../src/modules/yard/yard-prisma.repository.js";
 import { YardService } from "../src/modules/yard/yard.service.js";
+import { seedPaymentProviderConnection } from "./helpers/referenced-payment-intent-seed.js";
 
 const url = process.env.DATABASE_URL;
 
@@ -61,7 +62,7 @@ test("N9-TDB · cobrança nova exige conta apta e saldo retido impede retirada",
       calculationRule: "gross_up_minimum_net_v1", effectiveFrom: now, createdBy: null,
     });
     const paymentRepository = new RlsPrismaImpoundPaymentRepository(db);
-    const connectionId = randomUUID();
+    const connectionId = await seedPaymentProviderConnection(db, tenantId, "stripe");
     const payments = new ImpoundPaymentService(
       paymentRepository,
       { resolve: async () => ({
@@ -79,7 +80,7 @@ test("N9-TDB · cobrança nova exige conta apta e saldo retido impede retirada",
             ok: true,
             value: {
               yardId, serviceDueCents, platformMarginPercentage: "0", yardAmountCents, managerAmountCents: serviceDueCents - yardAmountCents,
-              yardRecipientRef: "yard:test", managerRecipientRef: "manager:test", platformRecipientRef: "platform:test",
+              yardRecipientRef: "yard:test", managerRecipientRef: "manager:test", platformRecipientRef: "PLATFORM_MARGIN",
               tariff, chargeBusinessAt: at,
             },
           };

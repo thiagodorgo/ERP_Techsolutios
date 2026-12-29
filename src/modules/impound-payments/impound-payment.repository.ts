@@ -8,8 +8,10 @@ import {
   ImpoundPaymentError,
   LIVE_INTENT_STATUSES,
   LIVE_LINK_STATUSES,
+  type ImpoundLedgerInputsPort,
   type ImpoundPaymentIntent,
   type ImpoundPaymentRef,
+  type ImpoundPayoutReservation,
   type NewIntentInput,
   type PatioOutboxLine,
   type ProcessReleaseState,
@@ -37,9 +39,11 @@ export type FrozenPublicPaymentAmounts = {
 };
 
 export interface IntentWriteScope {
+  readonly ledgerInputs?: ImpoundLedgerInputsPort;
   readPublicAmounts?(intentId: string, method: string): Promise<FrozenPublicPaymentAmounts | undefined>;
   findPublicPayer?(): Promise<PublicPaymentPayer | undefined>;
   findPublicByAction?(principalId: string, clientActionId: string): Promise<ImpoundPaymentIntent | undefined>;
+  readonly providerTransaction?: import("@prisma/client").Prisma.TransactionClient;
   findYardAccount(): Promise<YardPaymentAccount | undefined>;
   loadReleaseState(): Promise<ProcessReleaseState | undefined>;
   settleableDue(): Promise<SettleableDue | undefined>;
@@ -48,15 +52,19 @@ export interface IntentWriteScope {
   findByClientAction(tenantId: string, actorId: string, clientActionId: string): Promise<ImpoundPaymentIntent | undefined>;
   insertIntent(input: NewIntentInput): Promise<ImpoundPaymentIntent>;
   insertRef(ref: ImpoundPaymentRef): Promise<void>;
-  enqueue(line: PatioOutboxLine): Promise<void>;
+  validateEnqueue?(ledgers: PatioOutboxLine["ledgers"]): void;
+  enqueue(line: PatioOutboxLine, payout?: ImpoundPayoutReservation): Promise<void>;
+  releasePayoutReservation?(intentId: string, actorId: string, now: Date): Promise<void>;
+  checkReissueConstraints?(): Promise<void>;
+  validateReissue?(work: () => Promise<void>): Promise<void>;
   readonly expiry?: ImpoundExpiryWriteScope;
 }
 
 export interface ImpoundExpiryWriteScope {
   findIntent(intentId: string): Promise<ImpoundPaymentIntent | undefined>;
   closeUnsentCharges(intentId: string, now: Date): Promise<"clear" | "leased" | "uncertain">;
-  requestCancellation(intent: ImpoundPaymentIntent, now: Date): Promise<ImpoundPaymentIntent>;
-  confirmCancellation(intent: ImpoundPaymentIntent, now: Date): Promise<void>;
+  requestCancellation(intent: ImpoundPaymentIntent, now: Date, actorId?: string): Promise<ImpoundPaymentIntent>;
+  confirmCancellation(intent: ImpoundPaymentIntent, now: Date): Promise<boolean>;
   recordRecoveredCharge(intent: ImpoundPaymentIntent, chargeId: string): Promise<void>;
 }
 
@@ -167,25 +175,33 @@ export class InMemoryImpoundPaymentRepository implements ImpoundPaymentRepositor
     );
   }
 
+  private readonly payoutReservations = new Map<string, {
+    readonly reservation: ImpoundPayoutReservation;
+    readonly cancellation?: { readonly actorId: string; readonly at: Date; readonly reason: "reissue" };
+  }>();
+
   async withProcessLock<T>(tenantId: string, processId: string, work: (scope: IntentWriteScope) => Promise<T>): Promise<T | undefined> {
     const key = `${tenantId}:${processId}`;
     const previous = this.locks.get(key) ?? Promise.resolve();
     const run = previous.catch(() => undefined).then(async () => {
       const state = await this.sources.processState(tenantId, processId);
       if (!state) return undefined;
-      const scope = this.scopeFor(tenantId, processId, state.yardId);
-      const runAtomic = async () => {
+      const scope: IntentWriteScope = {
+        ...this.scopeFor(tenantId, processId, state.yardId),
+        validateReissue: (validate) => runAtomic(validate, true),
+      };
+      const runAtomic = async <R>(operation: () => Promise<R>, rollbackOnSuccess = false): Promise<R> => {
         const originals = await scope.listByProcess();
         const refs = new Map(originals.map(intent => [intent.id, this.refs.get(intent.id)]));
-        try {
-          return await work(scope);
-        } catch (error) {
+        const reservations = new Map(originals.map(intent => [intent.id, this.payoutReservations.get(intent.id)]));
+        const restore = async () => {
           // Só este processo está sob a trava. Não reverta filas de outras organizações.
           for (const intent of await scope.listByProcess()) {
             if (refs.has(intent.id)) continue;
             this.intents.delete(intent.id);
             this.refs.delete(intent.id);
             this.outboxExpiry.delete(intent.id);
+            this.payoutReservations.delete(intent.id);
             const index = this.outbox.findIndex(line => line.intentId === intent.id);
             if (index >= 0) this.outbox.splice(index, 1);
           }
@@ -193,11 +209,21 @@ export class InMemoryImpoundPaymentRepository implements ImpoundPaymentRepositor
             this.intents.set(intent.id, intent);
             const ref = refs.get(intent.id);
             if (ref) this.refs.set(intent.id, ref);
+            const reservation = reservations.get(intent.id);
+            if (reservation) this.payoutReservations.set(intent.id, reservation);
           }
-          throw error;
+        };
+        let rollback = true;
+        try {
+          const result = await operation();
+          rollback = rollbackOnSuccess;
+          return result;
+        } finally {
+          if (rollback) await restore();
         }
       };
-      return state.yardId ? withMemoryYardLock(tenantId, state.yardId, runAtomic) : runAtomic();
+      const runWrite = () => runAtomic(() => work(scope));
+      return state.yardId ? withMemoryYardLock(tenantId, state.yardId, runWrite) : runWrite();
     });
     this.locks.set(key, run);
     return run;
@@ -261,7 +287,12 @@ export class InMemoryImpoundPaymentRepository implements ImpoundPaymentRepositor
     return [...this.outbox];
   }
 
+  payoutReservationsForTests() {
+    return [...this.payoutReservations.entries()];
+  }
+
   reset(): void {
+    this.payoutReservations.clear();
     this.intents.clear();
     this.refs.clear();
     this.outbox.length = 0;
@@ -289,18 +320,22 @@ export class InMemoryImpoundPaymentRepository implements ImpoundPaymentRepositor
         if (row?.status === "DONE" || (row?.status === "FAILED" && !row.code)) return "uncertain";
         return "clear";
       },
-      requestCancellation: async (intent, now) => {
-        const claimed = { ...intent, status: "cancel_requested", cancelReason: intent.cancelReason ?? "expire", updatedAt: now } as const;
+      requestCancellation: async (intent, now, actorId) => {
+        const claimed = {
+          ...intent, status: "cancel_requested", cancelReason: intent.cancelReason ?? "expire",
+          updatedAt: now, updatedBy: actorId ?? intent.updatedBy,
+        } as const;
         this.intents.set(intent.id, claimed);
         return claimed;
       },
       confirmCancellation: async (intent, now) => {
-        if (!(await ownsAttempt(intent))) return;
+        if (!(await ownsAttempt(intent))) return false;
         this.intents.set(intent.id, { ...intent, status: "cancelled", updatedAt: now });
         const ref = this.refs.get(intent.id);
         if (ref) this.refs.set(intent.id, {
           ...ref, externalChargeId: intent.externalChargeId, watch: "none", nextCheckAt: undefined, watchUntil: undefined,
         });
+        return true;
       },
       recordRecoveredCharge: async (intent, chargeId) => {
         if (!(await ownsAttempt(intent))) return;
@@ -365,6 +400,7 @@ export class InMemoryImpoundPaymentRepository implements ImpoundPaymentRepositor
           payerName: input.payerName,
           payerDocument: input.payerDocument,
           provider: input.provider,
+          ...(input.providerSource && { providerSource: input.providerSource }),
           account: input.account,
           expiresAt: input.expiresAt,
           settledChargeIds: [],
@@ -381,10 +417,19 @@ export class InMemoryImpoundPaymentRepository implements ImpoundPaymentRepositor
       insertRef: async (ref) => {
         this.refs.set(ref.intentId, ref);
       },
-      enqueue: async (line) => {
+      enqueue: async (line, payout) => {
+        if (payout) this.payoutReservations.set(line.intentId, { reservation: payout });
         this.outbox.push(line);
         this.outboxExpiry.set(line.intentId, { status: "PENDING" });
       },
+      releasePayoutReservation: async (intentId, actorId, now) => {
+        const intent = await this.findById(tenantId, intentId);
+        const reservation = this.payoutReservations.get(intentId);
+        if (intent?.processId === processId && intent.status === "cancelled" && reservation && !reservation.cancellation) {
+          this.payoutReservations.set(intentId, { ...reservation, cancellation: { actorId, at: now, reason: "reissue" } });
+        }
+      },
+      checkReissueConstraints: async () => {},
       expiry: this.expiryScope(tenantId, processId),
     };
   }

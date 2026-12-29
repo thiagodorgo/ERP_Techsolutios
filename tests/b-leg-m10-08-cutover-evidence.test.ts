@@ -17,8 +17,18 @@ function fixture(name: string) {
 
 function rehearsal(number: number) {
   const sample: M10CutoverEvidenceInput = fixture("cutover-evidence-synthetic");
-  const { batchRef: _batchRef, legacyReconciliation, ...input } = sample;
-  return { input: { ...input, drill: { ...input.drill, ...fixture(`drill-${number}-synthetic`) } }, legacyReconciliation };
+  const { batchRef: _batchRef, legacyReconciliation, prints, ...input } = sample;
+  const printPairs = prints.map(({ code }) => {
+    const orderedFields = [
+      { field: "identidade", label: "Documento sintético", normalizedValue: code },
+      { field: "status", label: "Situação sintética", normalizedValue: "controle-de-ensaio" },
+    ];
+    return { code, legacy: { orderedFields }, erp: { orderedFields: structuredClone(orderedFields) } };
+  });
+  return {
+    input: { ...input, printPairs, drill: { ...input.drill, ...fixture(`drill-${number}-synthetic`) } },
+    legacyReconciliation,
+  };
 }
 
 function services(id: string, reconciliation: M10CutoverEvidenceInput["legacyReconciliation"]) {
@@ -89,6 +99,55 @@ test("T-D01: dois ensaios sintéticos produzem o mesmo conteúdo reconciliado", 
     assert.equal(result.equivalent, false, change);
     assert.notEqual(result.contentSha256.first, result.contentSha256.second, change);
   }
+});
+
+test("T-B09: o adaptador só aprova os seis pares e compara o vetor ordenado", async () => {
+  const { input, legacyReconciliation } = rehearsal(1);
+  const injected = services("synthetic-print-batch", legacyReconciliation);
+  const ready = await buildM10CutoverArtifact(injected, input);
+  assert.equal(ready.ready, true);
+  assert.equal(ready.prints.length, 6);
+  assert.ok(ready.prints.every(({ equal }) => equal));
+  assert.doesNotMatch(JSON.stringify(ready), /orderedFields"|normalizedValue|controle-de-ensaio/);
+
+  const [pair, ...remaining] = input.printPairs;
+  const fields = pair.erp.orderedFields;
+  const differentFields = [
+    [...fields].reverse(),
+    fields.slice(0, 1),
+    fields.map((field, index) => index === 0 ? { ...field, label: "Alterado" } : field),
+    fields.map((field, index) => index === 0 ? { ...field, normalizedValue: "Alterado" } : field),
+  ];
+  for (const orderedFields of differentFields) {
+    const evidence = await buildM10CutoverArtifact(injected, {
+      ...input,
+      printPairs: [{ ...pair, erp: { orderedFields } }, ...remaining],
+    });
+    assert.equal(evidence.ready, false);
+    assert.deepEqual(evidence.blockers, [{ code: "print_mismatch", dimension: "prints", count: 1 }]);
+    const mismatch = evidence.prints.find(({ code }) => code === pair.code);
+    assert.equal(mismatch?.equal, false);
+    assert.notEqual(mismatch?.legacyFixtureSha256, mismatch?.erpFixtureSha256);
+  }
+
+  await assert.rejects(buildM10CutoverArtifact(injected, {
+    ...input, printPairs: [{ ...pair, legacy: { orderedFields: [] }, erp: { orderedFields: [] } }, ...remaining],
+  }), /m10_cutover_invalid_print_pairs/);
+
+  const missing = await buildM10CutoverArtifact(injected, { ...input, printPairs: remaining });
+  assert.equal(missing.ready, false);
+  assert.deepEqual(missing.blockers, [{ code: "print_missing", dimension: "prints", count: 1 }]);
+});
+
+test("T-B09: resumos declarados pelo chamador não contam como prova de impresso", async () => {
+  const { input: { printPairs: _printPairs, ...input }, legacyReconciliation } = rehearsal(1);
+  const precomputed = fixture("cutover-evidence-synthetic").prints;
+  const evidence = await buildM10CutoverArtifact(services("synthetic-print-batch", legacyReconciliation), {
+    ...input,
+    prints: precomputed,
+  });
+  assert.equal(evidence.ready, false);
+  assert.deepEqual(evidence.blockers, [{ code: "print_missing", dimension: "prints", count: 6 }]);
 });
 
 test("T-D02: evidência privada contém só a allowlist e vincula a reconciliação ao lote", async () => {

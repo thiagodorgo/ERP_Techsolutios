@@ -27,6 +27,7 @@ const ACCOUNT_TITLE_SCREENS: Readonly<Partial<Record<string, FinancialTitleDirec
 
 type PermissionOptions = {
   readonly hasOrganizationReach?: (actor: AuthenticatedActor) => Promise<boolean>;
+  readonly screenByTitleDirection?: boolean;
 };
 
 export function requirePermission(permission: Permission, options?: PermissionOptions) {
@@ -116,10 +117,13 @@ export function requireAnyPermission(permissions: readonly Permission[], options
     // B-GRV-TELA-OPERACAO-PATIO (F1) — as demais telas vinculadas seguem a regra dos perfis antigos.
     if (tenantContext.roles.some(isLegacyRole)) {
       // Telas que respondem sozinhas: a que foi negada sai da conta e decide a que sobrou. Sem nenhuma, 403.
-      const decidingScreens = screensAnswerAlone(request.method, operationPath)
+      // As rotas de título verificam o lado efetivo no serviço. Aqui ainda se exige uma tela ligada.
+      const decidingScreens = options?.screenByTitleDirection || screensAnswerAlone(request.method, operationPath)
         ? operationScreens.filter((screen) => !readDeniedPermissions(tenantContext).some((key) => key === screen.permission))
         : operationScreens;
-      const held = operationScreens.length === 0 || holdsLinkedScreen(tenantContext, permissions, decidingScreens);
+      const held = options?.screenByTitleDirection && decidingScreens.length < operationScreens.length
+        ? decidingScreens.some((screen) => tenantContext.permissions.some((key) => key === screen.permission))
+        : operationScreens.length === 0 || holdsLinkedScreen(tenantContext, permissions, decidingScreens);
       if (!held) {
         await recordPermissionDenied(
           request,

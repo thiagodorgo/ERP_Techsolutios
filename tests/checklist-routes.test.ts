@@ -938,7 +938,7 @@ test("checklist P1 PR-03: modelo INATIVADO continua servindo quem já está no c
 
 /** A vistoria só nasce em OS que existe (F21). */
 async function createWorkOrder(baseUrl: string, headers: Record<string, string>): Promise<string> {
-  const created = await requestJson(baseUrl, "/api/v1/work-orders", { method: "POST", headers, body: { title: "OS da vistoria" } });
+  const created = await requestJson(baseUrl, "/api/v1/work-orders", { method: "POST", headers, body: { service_details: { is_vehicle: false }, title: "OS da vistoria" } });
   assert.equal(created.status, 201, JSON.stringify(created.body));
   return created.body.data.id;
 }

@@ -11,7 +11,7 @@ import '../domain/field_vehicle_qr.dart';
 import 'campo_kit.dart';
 
 /// B-PATIO-ETIQUETA-QR F3 (CA-QR-13) — a ficha do veículo aberta pela
-/// etiqueta. Tela-modelo: `detalhe_os_tela.dart` (cabeçalho, seção Veículo e
+/// etiqueta. Tela-modelo: `detalhe_os_view.dart` (cabeçalho, seção Veículo e
 /// rodapé), com as peças de `campo_kit.dart`.
 ///
 /// O texto já decodificado chega por [decodedCodes]; quem o lê (a câmera) é

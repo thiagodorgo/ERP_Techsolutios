@@ -73,7 +73,7 @@ function InvitesKpi(props: PanelProps) {
   );
 }
 
-const kpiRowClass = (model: UsersAccessModel) => `pat-kpi-row pat-kpi-row--${model.invites > 0 ? 6 : 5}`;
+const kpiRowClass = (model: UsersAccessModel) => `pat-kpi-row users-kpis pat-kpi-row--${model.invites > 0 ? 6 : 5}`;
 
 export function UsersKpiSkeleton({ count }: { readonly count: number }) {
   return (

@@ -1,3 +1,4 @@
+import { vehicleRefusalMessage } from "../../work-orders/work-order-vehicle";
 import { workOrderYardRefusal } from "../../work-orders/work-orders.adapter";
 import type { ServiceQuoteRow } from "./service-quotes.types";
 
@@ -7,8 +8,14 @@ import type { ServiceQuoteRow } from "./service-quotes.types";
 export const REJECT_REASON_REQUIRED = "Informe o motivo da recusa.";
 export const YARD_UNAVAILABLE = "O pátio deste orçamento não está disponível para você.";
 
-export function buildApproveBody(quote: Pick<ServiceQuoteRow, "version">): { readonly expected_version: number } {
-  return {
+// F25 — a resposta de veículo e a placa completada na própria janela.
+export type QuoteApproveVehicle = { readonly is_vehicle?: boolean; readonly plate?: string };
+
+export function buildApproveBody(
+  quote: Pick<ServiceQuoteRow, "version">,
+  vehicle: QuoteApproveVehicle = {},
+): { readonly expected_version: number } & QuoteApproveVehicle {
+  return { ...vehicle,
     expected_version: quote.version,
   };
 }
@@ -97,6 +104,8 @@ export function quoteErrorOutcome(error: unknown, gesture: "decide" | "save" = "
   }
   const yardRefusal = workOrderYardRefusal(reason);
   if (yardRefusal) return { message: yardRefusal.message, action: "keep_open" };
+  const vehicleRefusal = vehicleRefusalMessage(reason);
+  if (vehicleRefusal) return { message: vehicleRefusal, action: "keep_open" };
   if (status === 403) {
     return { message: `Você não tem permissão para ${gesture === "save" ? "gravar" : "decidir"} orçamentos nesta organização.`, action: "blocked" };
   }

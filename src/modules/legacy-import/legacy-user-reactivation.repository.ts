@@ -188,7 +188,7 @@ export class LegacyUserReactivationRepository {
   list(tenantId: string, after?: string) {
     return withTenantRls(this.client, tenantId, async (tx) => {
       const pageSize = 50;
-      const items: Pick<Account, "id" | "legacy_profile_key" | "last_activity_at" | "reason">[] = [];
+      const items: (Pick<Account, "id" | "legacy_profile_key" | "last_activity_at" | "reason"> & { name: string | null })[] = [];
       let cursor = after;
       for (;;) {
         const rows = await tx.legacyUserReconciliation.findMany({
@@ -204,7 +204,11 @@ export class LegacyUserReactivationRepository {
           take: pageSize + 1,
         });
         for (const { historical_record, ...item } of rows) {
-          if (companyAuthority.safeParse(historical_record.payload).success) items.push(item);
+          // O nome é o mesmo que a ficha já mostra sob a mesma permissão; sem nome legível a conta continua na fila.
+          if (companyAuthority.safeParse(historical_record.payload).success) {
+            const named = historicalProfile.pick({ us_nome: true }).safeParse(historical_record.payload);
+            items.push({ ...item, name: named.success ? named.data.us_nome : null });
+          }
           if (items.length > pageSize) return { items: items.slice(0, pageSize), next: items[pageSize - 1].id };
         }
         if (rows.length <= pageSize) break;

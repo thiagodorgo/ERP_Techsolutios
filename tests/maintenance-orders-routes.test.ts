@@ -12,6 +12,25 @@ grantFleetScreensForRouteTests();
 
 const IN_7_DAYS = "2026-07-14T10:00:00.000Z";
 
+test("F13: criação sem oficina explícita é recusada antes de gravar", async () => {
+  await withMaintenanceApi(async ({ baseUrl, seed }) => {
+    const vehicleId = await createVehicle(baseUrl, seed.tenantA, seed.managerA, "OFI1C23");
+    const headers = authHeaders(seed.tenantA, seed.managerA, "manager");
+    const path = "/api/v1/maintenance-orders";
+    const denied = await requestJson(baseUrl, path, {
+      method: "POST",
+      headers,
+      body: { vehicle_id: vehicleId, type: "preventiva", description: "Revisão", supplier: "   " },
+    });
+    assert.equal(denied.status, 422, JSON.stringify(denied.body));
+    assert.equal(denied.body.error.reason, "creation_requirement_missing");
+    assert.equal(denied.body.error.field, "workshop");
+    const listed = await requestJson(baseUrl, `${path}?vehicle_id=${vehicleId}`, { headers });
+    assert.equal(listed.status, 200, JSON.stringify(listed.body));
+    assert.equal(listed.body.pagination.total, 0);
+  });
+});
+
 test("POST /maintenance-orders cria manutencao e retorna 201 com objeto completo", async () => {
   await withMaintenanceApi(async ({ baseUrl, seed }) => {
     const vehicleId = await createVehicle(baseUrl, seed.tenantA, seed.managerA, "ABC1D23");
@@ -247,12 +266,12 @@ test("[R2.3] criar OS com viatura em manutencao em_execucao retorna 409 vehicle_
     const blocked = await requestJson(baseUrl, "/api/v1/work-orders", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
-      body: { title: "OS bloqueada", vehicle_id: vehicleBusy },
+      body: { service_details: { is_vehicle: false }, title: "OS bloqueada", vehicle_id: vehicleBusy },
     });
     const allowed = await requestJson(baseUrl, "/api/v1/work-orders", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
-      body: { title: "OS liberada", vehicle_id: vehicleFree },
+      body: { service_details: { is_vehicle: false }, title: "OS liberada", vehicle_id: vehicleFree },
     });
 
     assert.equal(blocked.status, 409, JSON.stringify(blocked.body));
@@ -302,6 +321,7 @@ test("[isolamento] POST forjando tenant_id no corpo e ignorado; registro pertenc
         vehicle_id: vehicleId,
         type: "preventiva",
         description: "Forjada.",
+        supplier: "Oficina de teste",
         tenant_id: seed.tenantB.id,
         tenantId: seed.tenantB.id,
       },
@@ -338,7 +358,7 @@ test("[isolamento] vehicle_id de outra organizacao retorna 400 invalid_vehicle_r
 test("[rbac] operador cria (201); finance e auditor sem create retornam 403; viewer/anonimo 403", async () => {
   await withMaintenanceApi(async ({ baseUrl, seed }) => {
     const vehicleId = await createVehicle(baseUrl, seed.tenantA, seed.managerA, "OOO1O11");
-    const body = { vehicle_id: vehicleId, type: "preventiva", description: "RBAC." };
+    const body = { vehicle_id: vehicleId, type: "preventiva", description: "RBAC.", supplier: "Oficina de teste" };
 
     const asOperator = await requestJson(baseUrl, "/api/v1/maintenance-orders", {
       method: "POST",
@@ -408,6 +428,7 @@ test("[MANUT-06] POST /maintenance-orders com next_due_at persiste a próxima; r
         vehicle_id: vehicleId,
         type: "preventiva",
         description: "Com próxima manutenção.",
+        supplier: "Oficina de teste",
         next_due_at: "2027-01-10T12:00:00.000Z",
       },
     });
@@ -621,7 +642,7 @@ async function createMaintenance(
   const created = await requestJson(baseUrl, "/api/v1/maintenance-orders", {
     method: "POST",
     headers: authHeaders(tenant, user, "manager"),
-    body: { type: "preventiva", ...body },
+    body: { type: "preventiva", supplier: "Oficina de teste", ...body },
   });
 
   assert.equal(created.status, 201, `maintenance creation failed: ${JSON.stringify(created.body)}`);

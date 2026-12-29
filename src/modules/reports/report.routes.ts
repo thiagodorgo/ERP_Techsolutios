@@ -1,16 +1,17 @@
 import { Router, type Request, type Response } from "express";
 
 import { createPersistentRbacContextMiddleware } from "../core-saas/middleware/persistent-rbac-context.middleware.js";
-import { requireAnyPermission, requirePermission } from "../core-saas/middleware/rbac.middleware.js";
+import { requireAnyPermission, requirePermission, requireTenantContext } from "../core-saas/middleware/rbac.middleware.js";
 import { tenantContextMiddleware } from "../core-saas/middleware/tenant-context.middleware.js";
 import type { Permission } from "../core-saas/permissions/catalog.js";
 import { handleAsyncRoute } from "../core-saas/routes/http.js";
 import { buildNoticeEdictPdf, loadActorNoticeEdictPreview, parseNoticeEdictConferenceMark } from "../impound/impound.notification-edict.service.js";
-import { requireTenantContext } from "../core-saas/middleware/rbac.middleware.js";
 import { parseNotificationEdictMonth } from "../impound/impound.notification-edict.validators.js";
 import { NotificationEdictController, type NotificationEdictServiceResolver } from "./notification-edict.controller.js";
 import { ProcessReportController, type ProcessReportServiceResolver } from "./report.process.controller.js";
 import { ReportController, type ReportServiceResolver } from "./report.controller.js";
+import { ReleaseQueueReport } from "./report.release-queue.js";
+import { parseJobId } from "./report.validators.js";
 import { ReportError, type ReportExportFile } from "./report.types.js";
 import { BillingReportController, type BillingReportServiceResolver } from "./billing/billing.controller.js";
 import { MonthlyAuthorityController } from "./monthly-authority.controller.js";
@@ -23,6 +24,7 @@ export function createReportRouter(resolveService?: ReportServiceResolver, resol
   const router = Router();
   const controller = new ProcessReportController(resolveProcessService);
   const reportController = new ReportController(resolveService);
+  const releaseQueue = new ReleaseQueueReport(undefined, resolveService);
   const edictController = new NotificationEdictController(resolveEdictService);
   const billingController = new BillingReportController(resolveBillingService);
   const monthlyController = new MonthlyAuthorityController(resolveMonthlyService);
@@ -68,6 +70,12 @@ export function createReportRouter(resolveService?: ReportServiceResolver, resol
   router.get("/reports/removals", requireAnyPermission([REPORT_PERMISSIONS.read, "reports:yard_removals"]), handleAsyncRoute(async (request, response) => sendJson(response, await controller.removals(request))));
   router.get("/reports/removals/export", requirePermission(REPORT_PERMISSIONS.read), requirePermission(REPORT_PERMISSIONS.export), handleAsyncRoute(async (request, response) => sendExport(response, await controller.exportRemovals(request))));
   router.get("/reports/removals/exports/:exportJobId", requirePermission(REPORT_PERMISSIONS.read), requirePermission(REPORT_PERMISSIONS.export), handleAsyncRoute(async (request, response) => sendExport(response, await controller.getRemovalsExport(request))));
+  router.get("/reports/release-queue/export", requirePermission(REPORT_PERMISSIONS.read), requirePermission(REPORT_PERMISSIONS.export), requirePermission("impound:read"), handleAsyncRoute(async (request, response) => {
+    sendExport(response, await releaseQueue.request(requireTenantContext(request), request.query));
+  }));
+  router.get("/reports/release-queue/exports/:exportJobId", requirePermission(REPORT_PERMISSIONS.read), requirePermission(REPORT_PERMISSIONS.export), requirePermission("impound:read"), handleAsyncRoute(async (request, response) => {
+    sendExport(response, await releaseQueue.get(requireTenantContext(request), parseJobId(request.params.exportJobId)));
+  }));
   // B-LEG-M13-05a — edital mensal (leitura PURA, sem money): lista JSON (read) e documento de impressão
   // (read + export). As duas mostram nome de proprietário e exigem também impound:notice_edict. O /print é um documento HTML INERTE — CSP sandbox + private,no-store,nosniff.
   router.get("/reports/notification-edicts/monthly", requirePermission("impound:notice_edict"), handleAsyncRoute(async (request, response) => {
@@ -100,6 +108,7 @@ function loadMonthlyEdict(request: Request, includePreviousMonth: boolean, accep
 function sendJson(response: Response, result: { data: unknown }): void { response.status(200).json({ data: result.data }); }
 function sendExport(response: Response, result: { status: number; file?: ReportExportFile; jobId?: string }): void {
   if (!result.file) { response.status(result.status).json({ data: { status: "queued", export_job_id: result.jobId } }); return; }
+  if (result.file.contentType.startsWith("text/html")) response.setHeader("Content-Security-Policy", "sandbox");
   response.status(result.status).setHeader("Content-Type", result.file.contentType); response.setHeader("Content-Disposition", `attachment; filename="${result.file.fileName}"`); response.setHeader("Cache-Control", "private, no-store"); response.setHeader("X-Content-Type-Options", "nosniff"); response.send(result.file.body);
 }
 

@@ -7,7 +7,6 @@ import {
   type UserAccessScopeReader,
 } from "../core-saas/access-scope/user-access-scope.js";
 import { getMemoryUserAccessScopeStoreForTests } from "../core-saas/services/user-access-scope.service.js";
-import { LegacyArchiveError } from "../legacy-archive/legacy-archive.service.js";
 import { LegacyProcessPhotoGateway } from "../legacy-archive/legacy-process-photos.js";
 import type { ImpoundRepository } from "./impound.repository.js";
 import { getMemoryImpoundRepositoryForTests } from "./impound.service.js";
@@ -68,7 +67,7 @@ function normalizeOpenedIds(value: unknown): Set<string> {
 export class LegacyInspectionService {
   constructor(
     private readonly repository: LegacyInspectionRepository,
-    private readonly photos: Pick<LegacyProcessPhotoGateway, "listServableProcessPhotos" | "openServableProcessPhoto">,
+    private readonly photos: Pick<LegacyProcessPhotoGateway, "listServableProcessPhotos">,
     private readonly scopes: UserAccessScopeReader,
   ) {}
 
@@ -91,18 +90,9 @@ export class LegacyInspectionService {
     const process = await this.findAccessibleProcess(actor, normalizedId);
     if (process.confirmation) return process.confirmation;
 
-    // A lista da FA1 filtra as fotos de entrada. A abertura confirma arquivo, integridade e tipo pelos bytes.
-    const listed = await this.photos.listServableProcessPhotos(tenantId, normalizedId, "auction_package");
-    const availableIds = new Set<string>();
-    for (const photo of listed) {
-      if (!photo.available) continue;
-      try {
-        await this.photos.openServableProcessPhoto(tenantId, normalizedId, photo.id, "auction_package");
-        availableIds.add(photo.id);
-      } catch (error) {
-        if (!(error instanceof LegacyArchiveError) || error.statusCode !== 404) throw error;
-      }
-    }
+    // Confirma os mesmos IDs de entrada que o dossiê apresenta como disponíveis.
+    const listed = await this.photos.listServableProcessPhotos(tenantId, normalizedId, "dossier");
+    const availableIds = new Set(listed.filter((photo) => photo.stage === "ENTRY" && photo.available).map((photo) => photo.id));
     if (availableIds.size === 0) {
       throw new ImpoundError(409, "IMPOUND_CONFLICT", "legacy_inspection_missing", "Não há foto de entrada disponível do sistema antigo.");
     }

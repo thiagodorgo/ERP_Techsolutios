@@ -100,7 +100,7 @@ test("D1 — LER a fila não decide: pending/detail seguem em work_orders:read p
     const woCriada = await requestJson(baseUrl, "/api/v1/work-orders", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
-      body: { title: "OS atribuida ao campo", priority: "medium" },
+      body: { service_details: { is_vehicle: false }, title: "OS atribuida ao campo", priority: "medium" },
     });
     assert.equal(woCriada.status, 201);
     const workOrderId = woCriada.body.data.id as string;

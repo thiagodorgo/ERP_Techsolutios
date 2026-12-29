@@ -407,6 +407,7 @@ async function ensureWorkOrderId(page: Page): Promise<string> {
 
 // O chamado só é aberto com a origem e com proprietário, placa, modelo e cor do veículo.
 async function fillCallRequirements(page: Page): Promise<void> {
+  await page.getByRole("radio", { name: "Sim", exact: true }).check(); // F25: a OS sem serviço cadastrado pergunta se é de veículo
   await page.getByRole("combobox", { name: "Origem do chamado", exact: true }).selectOption("presencial");
   await page.getByRole("textbox", { name: "Nome do cliente", exact: true }).fill("Cliente Sintético E2E");
   await page.getByRole("textbox", { name: /^Placa do veículo/ }).fill("ABC1D23");

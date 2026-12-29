@@ -69,7 +69,7 @@ export function toGroupPanelSummaryDto(summary: GroupPanelSummary) {
       name: organization.name,
       finance: {
         status: organization.finance.status,
-        summary: organization.finance.summary === null ? null : toFinancialSummaryDto(organization.finance.summary),
+        summary: organization.finance.summary === null ? null : toFinancialSummaryDto(organization.finance.summary, true),
         receivedVariationPct: organization.finance.receivedVariationPct,
         paidVariationPct: organization.finance.paidVariationPct,
       },

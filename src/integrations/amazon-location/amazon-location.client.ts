@@ -52,14 +52,14 @@ export class AmazonLocationClient {
     const payload = {
       Origin: input.origin,
       Destination: input.destination,
-      ...(input.waypoints?.length ? { Waypoints: input.waypoints } : {}),
+      ...(input.waypoints?.length ? { Waypoints: input.waypoints.map((position) => ({ Position: position })) } : {}),
       TravelMode: "Car",
       DepartNow: true,
       LegGeometryFormat: "Simple",
       LegAdditionalFeatures: input.includeTolls ? ["Summary", "Tolls"] : ["Summary"],
     };
     const response = await this.request("routes", "/v2/routes", payload);
-    return parseRouteResponse(response, input.includeTolls);
+    return parseRouteResponse(response, input);
   }
 
   async geocode(payload: unknown): Promise<unknown> {
@@ -111,20 +111,48 @@ export class AmazonLocationClient {
   }
 }
 
-function parseRouteResponse(value: unknown, includeTolls: boolean): CalculateRouteResult {
+function parseRouteResponse(value: unknown, input: CalculateRouteInput): CalculateRouteResult {
   const record = asRecord(value);
   const route = firstRecord(record.Routes ?? record.routes);
-  const leg = firstRecord(route.Legs ?? route.legs);
-  const summary = asRecord(leg.Summary ?? leg.summary ?? route.Summary ?? route.summary);
-  const geometryRecord = asRecord(leg.Geometry ?? leg.geometry ?? route.Geometry ?? route.geometry);
-  const geometry = readGeometry(geometryRecord.LineString ?? geometryRecord.lineString);
-  const distanceMeters = readFinite(summary.Distance ?? summary.distance ?? route.Distance ?? route.distance);
-  const durationSeconds = readFinite(summary.Duration ?? summary.duration ?? route.Duration ?? route.duration);
-  if (geometry.length < 2 || distanceMeters === undefined || durationSeconds === undefined) {
+  const rawLegs = route.Legs ?? route.legs;
+  const legs = Array.isArray(rawLegs) ? rawLegs.map(asRecord) : [asRecord(rawLegs)];
+  const routeSummary = asRecord(route.Summary ?? route.summary);
+  const geometry = readRouteGeometry(route, legs);
+  const lastPoint = geometry.at(-1);
+  const distanceMeters = readFinite(routeSummary.Distance ?? routeSummary.distance);
+  const durationSeconds = readFinite(routeSummary.Duration ?? routeSummary.duration);
+  if (
+    geometry.length < 2 ||
+    lastPoint?.[0] !== input.destination[0] || lastPoint[1] !== input.destination[1] ||
+    distanceMeters === undefined || durationSeconds === undefined
+  ) {
     throw new AmazonLocationError("upstream_error");
   }
-  const toll = includeTolls ? readTollTotal(route.Summary) : undefined;
+  const toll = input.includeTolls ? readTollTotal(route.Summary) : undefined;
   return { distanceMeters, durationSeconds, geometry, ...(toll ? { toll } : {}) };
+}
+
+function readRouteGeometry(
+  route: Record<string, unknown>,
+  legs: readonly Record<string, unknown>[],
+): readonly LocationPoint[] {
+  if (legs.length <= 1) {
+    const geometry = asRecord(legs[0]?.Geometry ?? legs[0]?.geometry ?? route.Geometry ?? route.geometry);
+    return readGeometry(geometry.LineString ?? geometry.lineString);
+  }
+
+  const points: LocationPoint[] = [];
+  for (const leg of legs) {
+    const geometry = asRecord(leg.Geometry ?? leg.geometry);
+    const legPoints = readGeometry(geometry.LineString ?? geometry.lineString);
+    if (legPoints.length < 2) return [];
+
+    const previous = points.at(-1);
+    const first = legPoints[0]!;
+    const sharedEndpoint = previous?.[0] === first[0] && previous[1] === first[1];
+    points.push(...legPoints.slice(sharedEndpoint ? 1 : 0));
+  }
+  return points;
 }
 
 /**
@@ -143,17 +171,21 @@ function readTollTotal(summaryValue: unknown): { amount: number; currency: strin
 
 function readGeometry(value: unknown): readonly LocationPoint[] {
   if (!Array.isArray(value)) return [];
-  return value.flatMap((point) => {
+  const geometry: LocationPoint[] = [];
+  for (const point of value) {
     if (!Array.isArray(point) || point.length < 2) return [];
-    const longitude = Number(point[0]);
-    const latitude = Number(point[1]);
-    return Number.isFinite(longitude) && Number.isFinite(latitude) ? [[longitude, latitude] as const] : [];
-  });
+    const [longitude, latitude] = point;
+    if (
+      typeof longitude !== "number" || !Number.isFinite(longitude) || Math.abs(longitude) > 180 ||
+      typeof latitude !== "number" || !Number.isFinite(latitude) || Math.abs(latitude) > 90
+    ) return [];
+    geometry.push([longitude, latitude]);
+  }
+  return geometry;
 }
 
 function readFinite(value: unknown): number | undefined {
-  const number = Number(value);
-  return Number.isFinite(number) && number >= 0 ? number : undefined;
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
 }
 
 function asRecord(value: unknown): Record<string, unknown> {

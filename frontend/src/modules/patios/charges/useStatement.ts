@@ -20,7 +20,7 @@ export function useStatement(processId: string | undefined) {
   const canProject = can("charging:project") && canRead;
 
   const [statement, setStatement] = useState<ChargeStatementView | null>(null);
-  const statementIdentity = `${activeContext?.tenantId ?? ""}/${activeContext?.branchId ?? ""}/${processId ?? ""}`;
+  const statementIdentity = `${session?.user.id ?? ""}/${activeContext?.tenantId ?? ""}/${activeContext?.branchId ?? ""}/${processId ?? ""}`;
   const loadedIdentity = useRef<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -29,7 +29,15 @@ export function useStatement(processId: string | undefined) {
   const [stale, setStale] = useState(false);
   const [lastUpdatedAt, setLastUpdatedAt] = useState<string | null>(null);
   const lastUpdatedAtRef = useRef<string | null>(null);
-  const [asOfDate, setAsOfDate] = useState<string | undefined>();
+  const projectionIdentity = canProject ? statementIdentity : null;
+  const [projection, setProjection] = useState<{ identity: string | null; date?: string }>({ identity: projectionIdentity });
+  const asOfDate = projection.identity === projectionIdentity ? projection.date : undefined;
+  if (projection.identity !== projectionIdentity) {
+    setProjection({ identity: projectionIdentity });
+  }
+  const setAsOfDate = (date: string | undefined) => {
+    if (projectionIdentity !== null) setProjection({ identity: projectionIdentity, date });
+  };
   // Só a leitura mais nova vale: o auto-refresh que saiu ANTES do "Registrar encargo" e volta DEPOIS não pode
   // pintar a guia sem o encargo recém-lançado (demo 02/11).
   const gate = useRef(createLatestRequestGate()).current;
@@ -81,12 +89,14 @@ export function useStatement(processId: string | undefined) {
 
   useEffect(() => {
     void reload();
-  }, [reload]);
+    return gate.invalidate;
+  }, [gate, reload]);
 
   useAutoRefresh(reload, { enabled: Boolean(processId && activeContext && canRead) });
 
   // Leitura concluída da organização, da filial e do processo atuais. Sem isto, `statement: null` é "não se sabe".
-  const read = loadedIdentity.current === statementIdentity && !loading && !error && !stale;
+  const canShowStatement = canRead && !denied && loadedIdentity.current === statementIdentity;
+  const read = canShowStatement && !loading && !error && !stale;
 
-  return { statement: loadedIdentity.current === statementIdentity ? statement : null, read, loading, error, denied: denied || !canRead, loaded, reload, stale, lastUpdatedAt, canProject, asOfDate, setAsOfDate };
+  return { statement: canShowStatement ? statement : null, read, loading, error, denied: denied || !canRead, loaded, reload, stale, lastUpdatedAt, canRead, canProject, asOfDate, setAsOfDate };
 }

@@ -85,10 +85,11 @@ if (!connectionString) {
         tenant.id,
         `Perfil ${marca}`,
       );
+      const branchId = await insertFilialSql(admin, tenant.id);
       const [yard] = await admin.$queryRawUnsafe<Array<{ id: string }>>(
         "INSERT INTO yards (tenant_id, branch_id, name, address) VALUES ($1::uuid, $2::uuid, $3, 'Rua Sintética, 1') RETURNING id",
         tenant.id,
-        await insertFilialSql(admin, tenant.id),
+        branchId,
         `Pátio ${marca}`,
       );
       const [proc] = await admin.$queryRawUnsafe<Array<{ id: string }>>(
@@ -107,6 +108,10 @@ if (!connectionString) {
         effectiveFrom,
       );
       const connectionId = randomUUID();
+      await admin.providerConnection.create({ data: {
+        id: connectionId, tenant_id: tenant.id, provider: "stripe", kind: "payment", environment: "sandbox",
+        label: "Stripe teste", status: "active", created_by: randomUUID(),
+      } });
       const [intent] = await admin.$queryRawUnsafe<Array<{ id: string }>>(
         `INSERT INTO impound_payment_intents (tenant_id, process_id, amount, methods, payer_name, payer_document, provider, payment_connection_id, expires_at, settled_charge_ids)
          VALUES ($1::uuid, $2::uuid, 103.50, ARRAY['pix']::text[], 'Maria da Silva', '11144477735', 'stripe', $3::uuid, now() + interval '1 day', ARRAY[]::uuid[]) RETURNING id`,
@@ -143,7 +148,7 @@ if (!connectionString) {
         managerAmountCents: 2_000,
         yardRecipientRef: "yard-ref",
         managerRecipientRef: "manager-ref",
-        platformRecipientRef: "platform-ref",
+        platformRecipientRef: "PLATFORM_MARGIN",
         tariff,
         chargeBusinessAt,
         createdBy: null,
@@ -195,7 +200,7 @@ if (!connectionString) {
       assert.ok(stripe instanceof StripePaymentAdapter);
       assert.equal(channel.ports.stripe, undefined);
       const provider = new RecordingProvider();
-      t.mock.method(stripe, "ensureCustomer", provider.ensureCustomer.bind(provider));
+      const ensureCustomer = t.mock.method(stripe, "ensureCustomer", provider.ensureCustomer.bind(provider));
       const createCharge = t.mock.method(stripe, "createCharge", provider.createCharge.bind(provider));
       const now = new Date(Date.now() + 60000);
       const first = await repo.claimNext(now, 30000);
@@ -312,6 +317,31 @@ if (!connectionString) {
       assert.equal((await channel.events.find(event.provider, event.externalEventId))?.status, "received");
       assert.deepEqual(await admin.impoundPaymentIntent.findUniqueOrThrow({ where: replacementWhere }), previous);
       assert.deepEqual(await admin.impoundPaymentLedger.findUniqueOrThrow({ where: ledgerWhere }), previousLedger);
+
+      // Simula uma linha antiga, gravada antes da validação na emissão.
+      const legacySnapshot = {
+        ...replacementSnapshot,
+        id: randomUUID(),
+        operation: "charge:legacy",
+        externalReference: "pcl_" + randomUUID().replaceAll("-", ""),
+        parts: replacementSnapshot.parts.map(part => part.kind === "PLATFORM_MARGIN"
+          ? { ...part, recipientRef: "acct_external" }
+          : part),
+      };
+      await admin.$transaction(tx => writeLedgerInTx(tx, legacySnapshot));
+      const customerCallsBefore = ensureCustomer.mock.callCount();
+      const chargeCallsBefore = createCharge.mock.callCount();
+      const rejected = await runPatioChargeDispatch({ ...channel.patioDispatch!, now: () => now });
+      assert.equal(rejected.outcomes.failed, 1);
+      assert.equal(ensureCustomer.mock.callCount(), customerCallsBefore);
+      assert.equal(createCharge.mock.callCount(), chargeCallsBefore);
+      const blocked = await admin.patioChargeOutbox.findFirstOrThrow({
+        where: { tenant_id: tenant.id, ledger_id: legacySnapshot.id },
+      });
+      assert.equal(blocked.status, "FAILED");
+      assert.equal(blocked.last_error_code, "platform_margin_external_destination");
+      assert.deepEqual(await admin.impoundPaymentIntent.findUniqueOrThrow({ where: replacementWhere }), previous);
+
     } finally {
       await admin.$disconnect();
     }

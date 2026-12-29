@@ -54,6 +54,36 @@ test("T-03 bootstrap: principal_kind authority + capabilities exatas do contrato
   });
 });
 
+test("T-03 bootstrap: suspensão da credencial e logout retiram as três capacidades", async () => {
+  const { service, deps, repo, tenantId } = buildMobileHarness();
+  const login = { username: "unidade.teste", password: "senha-sintetica-de-teste" };
+  const credentialId = await seedCredential(repo, tenantId, login);
+
+  await withComposedApps(deps, async ({ portal }) => {
+    const session = await mintAuthoritySession(service, { ...login, ip: "203.0.113.7" });
+    const options = { method: "POST", headers: { "x-authority-session": session } };
+    const bootstrap = () => request(portal, "/portal/v1/authority-mobile/bootstrap", options);
+
+    const active = await bootstrap();
+    assert.equal(active.status, 200);
+    assert.deepEqual([...active.body.data.capabilities].sort(), ["my_requests", "profile", "request_removal"]);
+
+    await repo.updateStatus(tenantId, credentialId, "SUSPENDED");
+    const suspended = await bootstrap();
+    assert.equal(suspended.status, 401, "suspensão invalida o bootstrap inteiro");
+    assert.deepEqual(suspended.body, { error: { code: "SESSION_INVALID" } });
+
+    await repo.updateStatus(tenantId, credentialId, "ACTIVE");
+    assert.equal((await bootstrap()).status, 200);
+
+    const logout = await request(portal, "/portal/v1/authority-mobile/logout", options);
+    assert.deepEqual([logout.status, logout.body], [200, { data: { revoked: true } }]);
+    const revoked = await bootstrap();
+    assert.equal(revoked.status, 401, "revogar a sessão invalida o bootstrap inteiro");
+    assert.deepEqual(revoked.body, { error: { code: "SESSION_INVALID" } });
+  });
+});
+
 test("T-03 proibição estrutural: approve/reject/release → 403 FORBIDDEN sem sessão (não depende de sessão)", async () => {
   const { deps } = buildMobileHarness();
   await withComposedApps(deps, async ({ portal }) => {

@@ -243,7 +243,10 @@ export class PrismaMonthlyAuthoritySource implements MonthlyAuthoritySource {
       const totals = {
         collected: custody.totals.recolhidos, released: custody.totals.liberados, inYard: custody.totals.emPatio, receivedCents: 0n,
       };
-      const coverage = { custodyPartial: custody.custodies.some(({ position }) => position.coverage.length > 0) };
+      const coverage = {
+        custodyPartial: custody.custodyCoveragePartial === true
+          || custody.custodies.some(({ position }) => position.coverage.length > 0),
+      };
       const total = custody.total;
       if (selection !== undefined && "syncLimit" in selection && total > selection.syncLimit) {
         return { period, scopeKey, total, totals, rows: [], coverage };

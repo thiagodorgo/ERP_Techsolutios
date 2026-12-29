@@ -60,6 +60,7 @@ export type DashboardAccess = {
   readonly readApprovals: boolean;
   /** Predicado de permissão já resolvido (para `buildDashboardKpiDetail`, que esconde o botão sem a rota). */
   readonly can: (permission: string) => boolean;
+  readonly canAccessGovernedPath: (path: string) => boolean;
 };
 
 /** Estado navegável: `?cartao=` e `?linha=` na querystring; os recortes de B e C ficam no contêiner. */

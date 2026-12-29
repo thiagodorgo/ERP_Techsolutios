@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 
 const hash = z.string().length(64).regex(/^[a-f0-9]{64}$/);
@@ -60,6 +61,19 @@ const printedEvidence = z.object({
   equal: z.boolean(),
 }).strict();
 
+const orderedPrintField = z.object({
+  field: z.string().min(1),
+  label: z.string().min(1),
+  normalizedValue: z.union([z.string(), z.number().finite(), z.boolean(), z.null()]),
+}).strict();
+
+const printProjection = z.object({ orderedFields: z.array(orderedPrintField).min(1) }).strict();
+const printPairs = z.array(z.object({
+  code: printCode,
+  legacy: printProjection,
+  erp: printProjection,
+}).strict());
+
 const drill = z.object({
   runId: opaqueRef,
   startedAt: utc,
@@ -92,6 +106,23 @@ const evidenceSchema = inputSchema.extend({
 
 export type M10CutoverEvidenceInput = z.infer<typeof inputSchema>;
 export type M10CutoverEvidence = z.infer<typeof evidenceSchema>;
+
+export function measureM10PrintParity(input: unknown): M10CutoverEvidenceInput["prints"] {
+  const parsed = printPairs.safeParse(input);
+  if (!parsed.success) throw new Error("m10_cutover_invalid_print_pairs");
+
+  return parsed.data.map(({ code, legacy, erp }) => ({
+    code,
+    orderedFieldsSha256: hashPrintProjection(legacy.orderedFields),
+    legacyFixtureSha256: hashPrintProjection(legacy),
+    erpFixtureSha256: hashPrintProjection(erp),
+    equal: isDeepStrictEqual(legacy.orderedFields, erp.orderedFields),
+  }));
+}
+
+function hashPrintProjection(projection: z.infer<typeof printProjection> | z.infer<typeof orderedPrintField>[]): string {
+  return createHash("sha256").update(JSON.stringify(projection)).digest("hex");
+}
 
 export function hashM10CutoverEvidence(input: Omit<M10CutoverEvidence, "integritySha256"> & { integritySha256?: string }): string {
   const { integritySha256: _integritySha256, ...unsigned } = input;

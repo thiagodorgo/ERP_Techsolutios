@@ -555,6 +555,31 @@ void main() {
     expect((await aparelho.unica(dono)).status, YardEntryPhotoStatus.stored);
   });
 
+  for (final missing in ['expense_damage_draft', 'yard_reception_drafts']) {
+    test('banco v26 sem $missing ganha as duas tabelas na v27', () async {
+      final pasta = await Directory.systemTemp.createTemp('erp_fvf_v26');
+      addTearDown(() => pasta.delete(recursive: true));
+      final arquivo = File('${pasta.path}/app.sqlite');
+      final antigo = AppDatabase(NativeDatabase(arquivo));
+      await antigo.customStatement('DROP TABLE $missing');
+      await antigo.customStatement('PRAGMA user_version = 26');
+      await antigo.close();
+
+      final novo = AppDatabase(NativeDatabase(arquivo));
+      addTearDown(novo.close);
+      final versao = await novo.customSelect('PRAGMA user_version').getSingle();
+      expect(versao.read<int>('user_version'), 27);
+      expect(
+        await novo.customSelect('SELECT * FROM expense_damage_draft').get(),
+        isEmpty,
+      );
+      expect(
+        await novo.customSelect('SELECT * FROM yard_reception_drafts').get(),
+        isEmpty,
+      );
+    });
+  }
+
   test('aparelho na versão 24 do banco: ganha a fila de fotos e não perde a '
       'fila que já tinha', () async {
     final pasta = await Directory.systemTemp.createTemp('erp_fvf_v24');
@@ -564,6 +589,7 @@ void main() {
     for (final sql in [
       'DROP TABLE yard_entry_photo_drafts',
       'DROP TABLE yard_entry_photo_plans',
+      'DROP TABLE yard_reception_drafts',
       'INSERT INTO sync_actions (tenant_id, user_id, type, '
           'payload_json, status, client_action_id, created_at, retry_count) VALUES '
           "('org-1', 'ana', 'x', '{}', 'pending', 'c1', 1, 0)",
@@ -580,7 +606,11 @@ void main() {
         .get();
     expect(fila.single.read<String>('client_action_id'), 'c1');
     final versao = await novo.customSelect('PRAGMA user_version').getSingle();
-    expect(versao.read<int>('user_version'), 25);
+    expect(versao.read<int>('user_version'), 27);
+    final receptionQueue = await novo
+        .customSelect('SELECT id FROM yard_reception_drafts')
+        .get();
+    expect(receptionQueue, isEmpty);
     expect(await DriftYardEntryPhotoStore(novo).loadWithFile(_ana), isEmpty);
     expect(
       await DriftYardEntryPhotoStore(novo).loadPlan(_ana, _processo),

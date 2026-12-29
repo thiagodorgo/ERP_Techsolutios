@@ -44,8 +44,17 @@ export class ExpenseManagementController {
 
   async listReports(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
+    const query = request.query as Record<string, unknown>;
+    if (query.view === "fuel") {
+      const result = await service.listFuelExpenses(actor, query);
+      return {
+        body: toListDto(result, ({ id, reportId, spentAt, amount, currency, yardId }) => ({
+          id, reportId, spentAt: spentAt.toISOString(), amount, currency, yardId,
+        })),
+      };
+    }
     return {
-      body: toListDto(await service.listReports(actor, request.query as Record<string, unknown>), toExpenseReportDto),
+      body: toListDto(await service.listReports(actor, query), toExpenseReportDto),
     };
   }
 

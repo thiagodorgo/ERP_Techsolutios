@@ -163,6 +163,14 @@
   "classe": "MIDDLEWARE",
   "n": 1
  },
+ "MIDDLEWARE /api/v1/webhooks/providers · (anônima)": {
+  "classe": "MIDDLEWARE",
+  "n": 1
+ },
+ "MIDDLEWARE /api/v1/webhooks/providers · providerWebhookErrorBoundary": {
+  "classe": "MIDDLEWARE",
+  "n": 1
+ },
  "ROTA DELETE /api/v1/attachments/:attachmentId": {
   "classe": "N",
   "n": 1
@@ -432,6 +440,14 @@
   "n": 1
  },
  "ROTA GET /api/v1/branches/logo-by-yard/:yardId": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/checklist-runs/:runId/overview": {
+  "classe": "LEITURA-OS",
+  "n": 1
+ },
+ "ROTA GET /api/v1/checklist-runs/overview": {
   "classe": "LEITURA",
   "n": 1
  },
@@ -1836,6 +1852,14 @@
   "n": 1
  },
  "ROTA GET /api/v1/reports/process-movements/exports/:exportJobId": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/reports/release-queue/export": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/reports/release-queue/exports/:exportJobId": {
   "classe": "LEITURA",
   "n": 1
  },
@@ -3779,6 +3803,10 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA POST /api/v1/provider-connections/:connectionId/webhook-key": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
  "ROTA POST /api/v1/provider-vehicles": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
@@ -4208,6 +4236,10 @@
   "n": 1
  },
  "ROTEADOR /api/v1/webhooks/billing": {
+  "classe": "ROTEADOR",
+  "n": 1
+ },
+ "ROTEADOR /api/v1/webhooks/providers": {
   "classe": "ROTEADOR",
   "n": 1
  },

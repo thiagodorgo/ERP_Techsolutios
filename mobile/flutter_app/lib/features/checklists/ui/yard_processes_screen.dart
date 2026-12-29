@@ -9,6 +9,7 @@ import '../../../core/network/connectivity_repository.dart';
 import '../../../core/permissions/mobile_gates.dart';
 import '../../../core/sync/sync_providers.dart';
 import '../../../shared/theme/ps_cores.dart';
+import '../../../shared/theme/ps_letra.dart';
 import '../../../shared/ui/erp_components.dart';
 import '../../../shared/ui/erp_scaffold.dart';
 import '../../../shared/ui/mobile_kit.dart';
@@ -17,7 +18,6 @@ import '../domain/checklist_models.dart';
 import '../domain/yard_process_models.dart';
 import 'checklist_navigation.dart';
 import 'entry_charge_sheet.dart';
-import 'yard_entry_photos_screen.dart';
 import 'yard_processes_view.dart';
 
 const yardProcessesAutoRefresh = Duration(minutes: 15);
@@ -338,12 +338,7 @@ class _YardProcessesScreenState extends ConsumerState<YardProcessesScreen> {
       onEntryCharges: _entryCharges,
     );
 
-    final Widget view = YardProcessesView(
-      props: props,
-      onEntryPhotos: canOpenYardEntryPhotos(session)
-          ? (processId) => context.go(yardEntryPhotosLocation(processId))
-          : null,
-    );
+    final Widget view = YardProcessesView(props: props);
 
     if (page.items.isEmpty && !localSearch) {
       return ErpScaffold(
@@ -499,7 +494,7 @@ class YardAvisos extends StatelessWidget {
                     'Sem conexão. Pode vistoriar normalmente: tudo fica salvo '
                     'no aparelho e é enviado quando o sinal voltar.',
                     style: TextStyle(
-                      fontSize: 13,
+                      fontSize: PsLetra.corpo,
                       color: context.psCores.textoSobreEstado(
                         context.psCores.informacao,
                       ),
@@ -522,7 +517,10 @@ class YardAvisos extends StatelessWidget {
             padding: EdgeInsets.only(bottom: 8),
             child: Text(
               'Busca só no que está carregado neste aparelho.',
-              style: TextStyle(fontSize: 12, color: context.psCores.textoMudo),
+              style: TextStyle(
+                fontSize: PsLetra.legenda,
+                color: context.psCores.textoMudo,
+              ),
             ),
           ),
         if (props.prepareError != null)
@@ -545,7 +543,7 @@ class YardAvisos extends StatelessWidget {
                   child: Text(
                     props.prepareError!,
                     style: TextStyle(
-                      fontSize: 13,
+                      fontSize: PsLetra.corpo,
                       color: context.psCores.textoSobreEstado(
                         context.psCores.erro,
                       ),
@@ -577,7 +575,7 @@ class YardSectionTitle extends StatelessWidget {
             child: Text(
               text,
               style: TextStyle(
-                fontSize: 13,
+                fontSize: PsLetra.corpo,
                 fontWeight: FontWeight.w800,
                 color: context.psCores.textoMudo,
               ),

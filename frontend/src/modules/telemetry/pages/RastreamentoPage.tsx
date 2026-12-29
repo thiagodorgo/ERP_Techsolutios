@@ -32,7 +32,7 @@ const emptyOverlayStyle: CSSProperties = {
   color: "var(--text-inverse)",
   fontSize: "var(--text-sm)",
   fontWeight: 600,
-  background: "rgba(15, 23, 34, 0.55)",
+  background: "rgb(var(--surface-glass-navy-rgb) / 55%)",
   borderRadius: "var(--radius-md, 10px)",
   pointerEvents: "none",
 };

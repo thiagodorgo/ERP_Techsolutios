@@ -32,7 +32,7 @@ export function createFinancialTitleRouter(
 
   router.get(
     "/financial-titles",
-    requireAnyPermission(titleRoutePermissions("read")),
+    requireAnyPermission(titleRoutePermissions("read"), { screenByTitleDirection: true }),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.list(request));
     }),
@@ -40,7 +40,7 @@ export function createFinancialTitleRouter(
 
   router.post(
     "/financial-titles",
-    requireAnyPermission(titleRoutePermissions("create")),
+    requireAnyPermission(titleRoutePermissions("create"), { screenByTitleDirection: true }),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.create(request));
     }),
@@ -69,7 +69,7 @@ export function createFinancialTitleRouter(
   // "/financial-titles/:financialTitleId", senão "next-document" cai no parâmetro de detalhe.
   router.get(
     "/financial-titles/next-document",
-    requireAnyPermission(titleRoutePermissions("create")),
+    requireAnyPermission(titleRoutePermissions("create"), { screenByTitleDirection: true }),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.nextDocument(request));
     }),
@@ -77,7 +77,7 @@ export function createFinancialTitleRouter(
 
   router.get(
     "/financial-titles/:financialTitleId",
-    requireAnyPermission(titleRoutePermissions("read")),
+    requireAnyPermission(titleRoutePermissions("read"), { screenByTitleDirection: true }),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.get(request));
     }),

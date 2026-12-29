@@ -387,7 +387,7 @@ async function readAreaConference(
       startsAt: grant.starts_at, expiresAt: grant.expires_at, revokedAt: grant.revoked_at,
     };
   });
-  const resolveAuthorization = createPersistentAuthorizationResolver(tx);
+  const resolveAuthorization = createPersistentAuthorizationResolver({ transaction: tx });
   const people: ConferencePerson[] = [];
   for (const reach of currentAccess) {
     const permissions = reach.organization ? [] : (
@@ -616,7 +616,7 @@ export async function renderInitialAccess(db: PrismaClient, target: DatabaseTarg
     const resources = await resourcesForTenant(tx, org.id);
     const names = resourceNamesForTenant(resources);
     const sections = { RESTRITO: [], ORGANIZACAO: [], SEM_PATIO: [], "": [] } as Record<string, unknown[]>;
-    const resolveAuthorization = createPersistentAuthorizationResolver(tx);
+    const resolveAuthorization = createPersistentAuthorizationResolver({ transaction: tx });
     const now = new Date();
     const orgWide = decisions.some((decision) => decision.reach === "ORGANIZACAO");
     for (const [index, decision] of decisions.entries()) {

@@ -197,7 +197,7 @@ async function novaRun(tokenAdmin: string, alvoDoDespacho: string) {
   assert.equal(publicado.status, 200, `publicação: ${JSON.stringify(publicado.body)}`);
   const os = await gate.chamar("POST", "/api/v1/work-orders", {
     token: tokenAdmin,
-    body: { title: "OS do gate (B-MOBILE-GATE-CHAVE)", checklistId: criado.body.data.id },
+    body: { service_details: { is_vehicle: false }, title: "OS do gate (B-MOBILE-GATE-CHAVE)", checklistId: criado.body.data.id },
   });
   assert.equal(os.status, 201, `OS: ${JSON.stringify(os.body)}`);
   const despacho = await gate.chamar("POST", "/api/v1/operations/dispatches", {

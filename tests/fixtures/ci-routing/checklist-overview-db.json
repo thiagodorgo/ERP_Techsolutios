@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/checklist-overview-db.test.ts",
+  "destination": "postgres",
+  "reason": "Painel de vistorias: alcance por pátio, técnico e organização, contadores iguais às listas e placa oculta, com sessão real e papel sem bypass de RLS."
+}

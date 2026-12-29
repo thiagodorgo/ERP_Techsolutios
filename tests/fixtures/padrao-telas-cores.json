@@ -1,7 +1,7 @@
 {
   "geradoPor": "scripts/padrao-telas-census.mjs",
   "versao": 3,
-  "arquivosTotal": 1365,
+  "arquivosTotal": 1408,
   "cores": {
     "frontend/src/components/patterns/KpiStatCard.tsx": {
       "#334155": 1,
@@ -171,15 +171,6 @@
       "rgba(15,23,42,.5)": 1,
       "rgba(15,23,42,.25)": 1
     },
-    "frontend/src/modules/platform/billing-operations/billing-ops.adapter.ts": {
-      "#660088": 1
-    },
-    "frontend/src/modules/platform/billing-operations/billing-ops.types.ts": {
-      "#660088": 1
-    },
-    "frontend/src/modules/platform/billing-operations/components/QueueDialogs.tsx": {
-      "#660088": 1
-    },
     "frontend/src/modules/registry/branches/components/BranchLetterhead.tsx": {
       "#282828": 1
     },
@@ -193,17 +184,12 @@
       "#3b82f6": 1
     },
     "frontend/src/modules/telemetry/components/TrackMapCanvas.tsx": {
-      "#cbd5e1": 1,
-      "#f8fafc": 1,
-      "rgba(15,23,34,0.55)": 1
+      "#f8fafc": 1
     },
     "frontend/src/modules/telemetry/map/trackGeometry.ts": {
       "#22c55e": 1,
       "#f97316": 1,
       "#38bdf8": 1
-    },
-    "frontend/src/modules/telemetry/pages/RastreamentoPage.tsx": {
-      "rgba(15,23,34,0.55)": 1
     },
     "frontend/src/modules/work-orders/components/PrintWorkOrderModal.tsx": {
       "#000000": 1,
@@ -239,12 +225,12 @@
     "frontend/src/styles/app.css": {
       "#f1f5f9": 4,
       "#7cc4e6": 4,
-      "#e2e8f0": 31,
+      "#e2e8f0": 30,
       "#f8fafc": 10,
       "#cbd5e1": 12,
       "#dde7ee": 4,
       "#38bdf8": 3,
-      "#94a3b8": 24,
+      "#94a3b8": 23,
       "#ffffff": 27,
       "#1f2937": 1,
       "#dc2626": 3,
@@ -290,7 +276,7 @@
       "rgb(148163184/22%)": 1,
       "rgb(148163184/45%)": 1,
       "rgb(2623/45%)": 2,
-      "rgb(148163184/18%)": 16,
+      "rgb(148163184/18%)": 15,
       "rgb(152342/8%)": 2,
       "rgb(14165233/12%)": 1,
       "rgb(3419794/10%)": 1,
@@ -333,7 +319,7 @@
       "rgb(516585/55%)": 1,
       "rgb(255255255/7%)": 1,
       "rgb(24515811/18%)": 1,
-      "rgb(132138/82%)": 2,
+      "rgb(132138/82%)": 1,
       "rgb(148163184/14%)": 1,
       "rgb(2623/50%)": 3,
       "rgb(2623/55%)": 1,

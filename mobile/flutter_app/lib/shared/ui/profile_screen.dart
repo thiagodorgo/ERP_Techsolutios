@@ -11,6 +11,7 @@ import '../../core/network/connectivity_repository.dart';
 import '../../core/sync/auto_sync_coordinator.dart';
 import '../../features/auth/auth_models.dart';
 import '../theme/ps_cores.dart';
+import '../theme/ps_letra.dart';
 import 'erp_components.dart';
 import 'erp_scaffold.dart';
 import 'mobile_kit.dart';
@@ -94,7 +95,7 @@ class ProfileScreen extends ConsumerWidget {
                           style: TextStyle(
                             color: context.psCores.texto,
                             fontWeight: FontWeight.w800,
-                            fontSize: 20,
+                            fontSize: PsLetra.tituloTela,
                           ),
                         ),
                       ),
@@ -102,7 +103,7 @@ class ProfileScreen extends ConsumerWidget {
                       Text(
                         displayName,
                         style: TextStyle(
-                          fontSize: 18,
+                          fontSize: PsLetra.tituloCartao,
                           fontWeight: FontWeight.w800,
                           color: context.psCores.texto,
                         ),
@@ -111,7 +112,7 @@ class ProfileScreen extends ConsumerWidget {
                       Text(
                         email,
                         style: TextStyle(
-                          fontSize: 12.5,
+                          fontSize: PsLetra.legenda,
                           color: context.psCores.textoMudo,
                         ),
                       ),
@@ -120,7 +121,7 @@ class ProfileScreen extends ConsumerWidget {
                         '$rotuloDoPapel · $orgName',
                         textAlign: TextAlign.center,
                         style: TextStyle(
-                          fontSize: 12.5,
+                          fontSize: PsLetra.rotulo,
                           fontWeight: FontWeight.w700,
                           color: context.psCores.link,
                         ),
@@ -252,7 +253,7 @@ class _SectionLabel extends StatelessWidget {
       child: Text(
         text,
         style: TextStyle(
-          fontSize: 12.5,
+          fontSize: PsLetra.corpo,
           fontWeight: FontWeight.w800,
           color: context.psCores.textoMudo,
         ),
@@ -307,7 +308,10 @@ class _InfoRow extends StatelessWidget {
           Expanded(
             child: Text(
               label,
-              style: TextStyle(fontSize: 13, color: context.psCores.textoMudo),
+              style: TextStyle(
+                fontSize: PsLetra.rotulo,
+                color: context.psCores.textoMudo,
+              ),
             ),
           ),
           const SizedBox(width: 12),
@@ -316,7 +320,7 @@ class _InfoRow extends StatelessWidget {
               value,
               textAlign: TextAlign.end,
               style: TextStyle(
-                fontSize: 13.5,
+                fontSize: PsLetra.corpo,
                 fontWeight: FontWeight.w700,
                 color: valueColor ?? context.psCores.texto,
               ),
@@ -354,7 +358,7 @@ class _ProfileHeader extends StatelessWidget {
               'Perfil',
               textAlign: TextAlign.center,
               style: TextStyle(
-                fontSize: 20,
+                fontSize: PsLetra.tituloTela,
                 fontWeight: FontWeight.w700,
                 color: c.sobreCabecalho,
               ),
@@ -442,7 +446,7 @@ class _PrivacyLocationRow extends ConsumerWidget {
                   child: Text(
                     'Localização',
                     style: TextStyle(
-                      fontSize: 13.5,
+                      fontSize: PsLetra.corpo,
                       fontWeight: FontWeight.w700,
                       color: c.texto,
                     ),

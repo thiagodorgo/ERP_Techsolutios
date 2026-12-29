@@ -98,6 +98,8 @@ export type FinancialTitlesFilters = {
   readonly costCenterId?: string;
   readonly originCategoryId?: string;
   readonly withoutCostCenter?: boolean;
+  /** Só as contas que nasceram na Frota (filtro do servidor). */
+  readonly sourceGroup?: "fleet";
   readonly from?: string;
   readonly to?: string;
   // Janela de busca (parâmetro `limit` do backend, 1..100). Mitiga a subcontagem dos KPIs/tabs (P-Ω4-2B-KPI-AGREGADO).

@@ -74,9 +74,13 @@ class CampoCartaoGps extends StatelessWidget {
     this.rotulo = 'Distância até o endereço',
     this.mostrarAjuda = true,
     this.onAbrirGps,
+    this.botao,
     super.key,
   });
 
+  /// Botão "Abrir no GPS" de quem sabe abrir o app de navegação; nulo usa o
+  /// [BotaoAbrirGps] com [onAbrirGps].
+  final Widget? botao;
   final String distancia;
   final String rotulo;
   final bool mostrarAjuda;
@@ -94,7 +98,12 @@ class CampoCartaoGps extends StatelessWidget {
             tom: CampoTom.sucesso,
             rotulo: rotulo,
             valor: distancia,
-            trailing: BotaoAbrirGps(onPressed: onAbrirGps),
+          ),
+          // O botão que abre o navegador vai embaixo: ao lado ele espreme o
+          // texto em telas de 360 dp ou com letra grande.
+          Align(
+            alignment: Alignment.centerRight,
+            child: botao ?? BotaoAbrirGps(onPressed: onAbrirGps),
           ),
           if (mostrarAjuda)
             Text(

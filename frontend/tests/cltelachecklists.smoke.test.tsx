@@ -26,12 +26,32 @@ const model = (id: string, name: string, type: string, status: string) => ({
 });
 const MODELS = [model("m1", "Vistoria de coleta", "towing_collection", "published"), model("m2", "Bancada", "technical_evidence", "inactive")];
 
+const HOJE = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo" }).format(new Date());
+const vistoria = (runId: string, os: string, status: string, type: string) => ({
+  runId, workOrderId: `wo-${runId}`, workOrderCode: os, checklistName: "Vistoria de coleta", type, technicianName: "Técnico Um", yardName: "Pátio Norte",
+  answered: 3, total: 4, status, startedAt: `${HOJE}T12:00:00.000Z`, completedAt: status === "completed" ? `${HOJE}T13:00:00.000Z` : null,
+});
+const VISTORIAS = [vistoria("r1", "OS-1", "in_progress", "towing_collection"), vistoria("r2", "OS-2", "completed", "technical_evidence")];
+function overview(query: URLSearchParams, empty: boolean) {
+  const items = empty ? [] : VISTORIAS.filter((item) => (!query.get("status") || item.status === query.get("status")) && (!query.get("type") || item.type === query.get("type")));
+  return {
+    counters: { inProgress: empty ? 0 : 1, pending: 0, completedToday: empty ? 0 : 1, withDivergence: 0 },
+    completedLast7Days: [{ date: HOJE, total: empty ? 0 : 1 }],
+    byType: empty ? [] : [{ type: "towing_collection", label: "Guincho: coleta", total: 1 }, { type: "technical_evidence", label: "Evidência técnica", total: 1 }],
+    items, nextCursor: null, generatedAt: AT,
+  };
+}
+const DETAIL = {
+  runId: "r1", vehicle: { plate: null, model: "Modelo de Exemplo", color: "Branca" }, answered: 3, total: 4, damages: 1, signature: "missing",
+  photos: [{ id: "p1", label: "Interior", stage: null, status: "missing", takenAt: null }], canOpen: true, workOrderId: "wo-r1",
+};
+
 type Mode = "ok" | "fail" | "refused" | "hang";
 
 type Cenario = { permissions: readonly string[]; path: string; route: string; page: "runs" | "models" | "runtime" | "editor"; mode?: Mode; empty?: boolean };
 
 async function montar(cenario: Cenario) {
-  const server = { mode: cenario.mode ?? ("ok" as Mode), comparison: "ok" as Mode, writes: [] as string[] };
+  const server = { mode: cenario.mode ?? ("ok" as Mode), comparison: "ok" as Mode, writes: [] as string[], asked: [] as string[] };
   const fail = (mode: Mode) =>
     mode === "refused" ? json({ error: { message: "sem acesso" } }, 403) : mode === "fail" ? json({ error: { message: "falhou" } }, 500) : null;
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -42,6 +62,11 @@ async function montar(cenario: Cenario) {
     if (server.mode === "hang") return new Promise<Response>(() => {});
     const refused = fail(server.mode);
     if (refused) return refused;
+    if (url.includes("/checklist-runs/overview")) {
+      server.asked.push(url.slice(url.indexOf("/checklist-runs/overview")));
+      return json({ data: overview(new URL(url, "http://x").searchParams, cenario.empty === true) });
+    }
+    if (/\/checklist-runs\/[^/]+\/overview$/.test(url)) return json({ data: DETAIL });
     if (url.includes("/mobile/checklists/available")) return json({ data: cenario.empty ? [] : AVAILABLE });
     if (url.includes("/render")) {
       return json({ data: { id: "a1", name: "Coleta leve", type: "towing_delivery", version: 3, schema: {}, components: [
@@ -144,39 +169,70 @@ const MODELOS = {
   permissions: ["tenant_checklists:read", "tenant_checklists:create", "tenant_checklists:update", "checklist_runs:read"],
 } as const;
 
-test("operacionais: cabeçalho, ordem dos blocos, linha que abre o detalhe por clique e teclado, cartão, barra e chip", async () => {
+test("vistorias: blocos que filtram sem zerar os outros, gráficos, linha que abre o detalhe por clique e teclado", async () => {
   const tela = await montar(RUNS);
-  assert.equal(tela.byClass("page-heading").length, 0);
   assert.equal(tela.byClass("pat-page-header").length, 1);
-  tela.ordem("pat-kpi-row--5", "ui-proportion-bars", "pat-ab-table");
-  assert.equal(tela.rows().length, 3);
-  assert.equal(tela.card("Publicados").getAttribute("aria-pressed"), "true");
+  tela.ordem("pat-kpi-row--4", "ui-column-bars", "ui-proportion-bars", "pat-ab-table");
+  assert.ok(tela.botao("Iniciar"));
+  assert.equal(tela.rows().length, 2);
   assert.ok(tela.rows().every((row) => elements(row, (el) => el.localName === "button").length === 0));
-  assert.equal(tela.botao("Iniciar execução"), undefined);
-  await tela.clicar(tela.row("a1"));
-  assert.ok(tela.botao("Iniciar execução"));
-  assert.match(tela.html(), /Descrição Coleta leve/);
-  await tela.tecla(tela.row("a1"), "Escape");
+
+  await tela.clicar(tela.row("r1"));
+  assert.match(tela.html(), /Modelo de Exemplo/);
+  assert.match(tela.html(), /1 falta/);
+  assert.doesNotMatch(tela.html(), />Placa</);
+  assert.ok(tela.botao("Abrir"));
+  assert.equal(tela.botao("Ver OS"), undefined, "sem work_orders:read");
+  await tela.segundoPlano("ok");
+  assert.equal(tela.byClass("pat-ab-detail-row").length, 1, "a atualização automática mantém o detalhe");
+  await tela.tecla(tela.row("r1"), "Escape");
   assert.equal(tela.byClass("pat-ab-detail-row").length, 0);
-  await tela.tecla(tela.row("a3"), "Enter");
+  await tela.tecla(tela.row("r2"), "Enter");
   assert.equal(tela.byClass("pat-ab-detail-row").length, 1);
 
-  await tela.clicar(tela.card("Evidência técnica"));
-  assert.deepEqual(tela.rows().map((el) => el.getAttribute("data-row-key")), ["a3"]);
-  assert.equal(tela.card("Evidência técnica").getAttribute("aria-pressed"), "true");
+  await tela.clicar(tela.card("Concluídas"));
+  assert.deepEqual(tela.rows().map((el) => el.getAttribute("data-row-key")), ["r2"]);
+  assert.equal(tela.card("Concluídas").getAttribute("aria-pressed"), "true");
+  assert.match(tela.card("Em andamento").textContent, /1/, "o filtro da lista não zera os blocos");
+  assert.ok(tela.server.asked.some((url) => url.includes("status=completed")));
+  assert.match(tela.html(), /Filtro: Concluídas/);
+  await tela.segundoPlano("ok");
+  assert.deepEqual(tela.rows().map((el) => el.getAttribute("data-row-key")), ["r2"], "a atualização automática mantém o filtro");
   await tela.clicar(tela.all((el) => el.getAttribute("aria-label") === "Limpar filtro")[0]);
-  assert.equal(tela.rows().length, 3);
-  await tela.clicar(tela.bar());
   assert.equal(tela.rows().length, 2);
-  assert.match(tela.html(), /Filtro: Guincho — Coleta/);
+
+  await tela.clicar(tela.bar());
+  assert.deepEqual(tela.rows().map((el) => el.getAttribute("data-row-key")), ["r1"]);
+  assert.match(tela.html(), /Filtro: Guincho: coleta/);
+  await tela.clicar(tela.byClass("ui-column-bars__column")[0]);
+  assert.ok(tela.server.asked.some((url) => url.includes(`date=${HOJE}`) && url.includes("range=7d")));
+  assert.deepEqual(tela.rows().map((el) => el.getAttribute("data-row-key")), ["r2"], "só as concluídas naquele dia");
   await tela.fechar();
 });
 
-test("operacionais: sem permissão de iniciar o botão some; vazio; erro; recusa na recarga; desatualizado", async () => {
+test("vistorias: Iniciar escolhe o checklist publicado; a busca lateral pergunta ao servidor", async () => {
+  const tela = await montar(RUNS);
+  await tela.clicar(tela.botao("Iniciar"));
+  assert.match(tela.html(), /Coleta leve/);
+  assert.equal(tela.byClass("ckl-start").length, 1);
+  const { findPaletteItems } = await import("../src/components/command-palette/sources");
+  const found = await findPaletteItems("OS-1");
+  assert.equal(found[0]?.label, "OS-1 · Vistoria de coleta");
+  assert.ok(tela.server.asked.some((url) => url.includes("search=OS-1")));
+  await tela.act(async () => { found[0]!.open(); });
+  await tela.esperar();
+  assert.deepEqual(tela.rows().map((el) => el.getAttribute("data-row-key")), ["r1"]);
+  assert.equal(tela.byClass("pat-ab-detail-row").length, 1);
+  assert.match(tela.html(), /Modelo de Exemplo/);
+  await tela.fechar();
+});
+
+test("vistorias: sem permissão de iniciar os botões somem; vazio; erro; recusa na recarga; desatualizado", async () => {
   const leitura = await montar({ ...RUNS, permissions: ["checklist_runs:read"] });
-  await leitura.clicar(leitura.row("a1"));
+  await leitura.clicar(leitura.row("r1"));
   assert.equal(leitura.byClass("pat-ab-detail-row").length, 1);
-  assert.equal(leitura.botao("Iniciar execução"), undefined);
+  assert.equal(leitura.botao("Iniciar"), undefined);
+  assert.equal(leitura.botao("Abrir"), undefined);
   await leitura.fechar();
 
   const vazio = await montar({ ...RUNS, empty: true });
@@ -185,14 +241,14 @@ test("operacionais: sem permissão de iniciar o botão some; vazio; erro; recusa
 
   const erro = await montar({ ...RUNS, mode: "fail" });
   assert.equal(erro.state("error"), 1);
-  assert.match(erro.card("Publicados").textContent, /—/);
+  assert.equal(erro.byClass("pat-kpi").length, 0, "sem dado, nada de número");
   assert.ok(erro.botao("Tentar de novo"));
   await erro.fechar();
 
   const tela = await montar(RUNS);
   await tela.segundoPlano("fail");
   assert.equal(tela.state("stale"), 1);
-  assert.equal(tela.rows().length, 3);
+  assert.equal(tela.rows().length, 2);
   await tela.segundoPlano("refused");
   assert.equal(tela.state("forbidden"), 1);
   assert.equal(tela.rows().length, 0);
@@ -210,7 +266,7 @@ test("modelos: ordem dos blocos, detalhe com as ações por permissão, cartão,
   tela.ordem("pat-kpi-row--4", "ui-proportion-bars", "pat-ab-table");
   assert.ok(tela.rows().every((row) => elements(row, (el) => el.localName === "button").length === 0));
   await tela.clicar(tela.row("m1"));
-  for (const acao of ["Editar modelo", "Inativar modelo", "Duplicar modelo", "Ver execuções deste modelo"]) assert.ok(tela.botao(acao), acao);
+  for (const acao of ["Editar", "Ver", "Inativar", "Duplicar", "Ver vistorias"]) assert.ok(tela.botao(acao), acao);
   await tela.clicar(tela.card("Inativos"));
   assert.deepEqual(tela.rows().map((el) => el.getAttribute("data-row-key")), ["m2"]);
   assert.equal(tela.card("Inativos").getAttribute("aria-pressed"), "true");
@@ -224,13 +280,13 @@ test("modelos: ordem dos blocos, detalhe com as ações por permissão, cartão,
   await tela.segundoPlano("refused");
   assert.equal(tela.state("forbidden"), 1);
   assert.equal(tela.rows().length, 0);
-  assert.equal(tela.botao("Novo modelo"), undefined);
+  assert.equal(tela.botao("Novo"), undefined);
   await tela.fechar();
 
   const leitura = await montar({ ...MODELOS, permissions: ["tenant_checklists:read"] });
   await leitura.clicar(leitura.row("m1"));
-  assert.ok(leitura.botao("Ver modelo"));
-  for (const acao of ["Editar modelo", "Inativar modelo", "Duplicar modelo", "Ver execuções", "Novo modelo"]) assert.equal(leitura.botao(acao), undefined, acao);
+  assert.ok(leitura.botao("Ver"));
+  for (const acao of ["Editar", "Inativar", "Duplicar", "Ver vistorias", "Novo", "Publicar"]) assert.equal(leitura.botao(acao), undefined, acao);
   await leitura.fechar();
 
   const vazio = await montar({ ...MODELOS, empty: true });
@@ -273,11 +329,11 @@ const EDITOR = { page: "editor", path: "/administrator/checklists/m1", route: "/
 test("editor: recarregar com erro mantém o rascunho e avisa; recusa mostra acesso não permitido", async () => {
   const tela = await montar(EDITOR);
   assert.equal(tela.byClass("pat-page-header").length, 1);
-  const nome = () => tela.all((el) => el.getAttribute("aria-label") === "Nome do modelo")[0]!;
+  const nome = () => tela.all((el) => el.getAttribute("aria-label") === "Nome do checklist")[0]!;
   await tela.act(async () => { (propsOf(nome()).onChange as (e: unknown) => void)({ target: { value: "Nome digitado" } }); });
   tela.server.mode = "fail";
   // Sem a contagem de vistorias a trava fica "não confirmada" e a tela oferece recarregar.
-  await tela.clicar(tela.botao("Recarregar o modelo"));
+  await tela.clicar(tela.botao("Recarregar o checklist"));
   assert.equal(tela.state("stale"), 1);
   assert.equal(propsOf(nome()).value, "Nome digitado");
   tela.server.mode = "refused";

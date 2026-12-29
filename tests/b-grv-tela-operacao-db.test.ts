@@ -466,6 +466,55 @@ if (!connectionString) {
     }
   });
 
+  for (const direction of ["payable", "receivable"] as const) {
+    test(`P-TELA-NEGADA-FECHA-O-OUTRO-LADO: ${direction} conserva próximo documento, criação e baixa`, async () => {
+      const m = await mundo();
+      const quem = await pessoa(m, `financeiro-${direction}`, ["legacy_finance"], true);
+      const other = direction === "payable" ? "receivable" : "payable";
+      const denied = other === "receivable" ? "screen:finance.receivables" : "screen:finance.payables";
+      const paginaNegada = other === "receivable" ? "/finance?aba=rec" : "/finance?aba=pag";
+      const agora = new Date();
+      const dataCivil = new Intl.DateTimeFormat("sv-SE", { timeZone: "America/Sao_Paulo" }).format(agora);
+      const { id: conta } = await m.h.admin.financialAccount.create({
+        data: { tenant_id: m.org, name: `Conta da prova ${direction}` },
+      });
+      await m.h.admin.financialAccountYard.create({ data: { tenant_id: m.org, account_id: conta, yard_id: m.a.patio } });
+      const corpo = (lado: typeof direction) => ({
+        direction: lado, party_type: lado === "payable" ? "supplier" : "customer", party_name: "Pessoa da prova",
+        account_id: conta, yard_id: m.a.patio, amount: 20, issue_date: dataCivil, due_date: dataCivil,
+      });
+      const fechamento = { account_id: conta, amount: 20, payment_method: "pix", occurred_at: agora.toISOString() };
+      const outroTitulo = await requestJson(m.h.baseUrl, "/api/v1/financial-titles", {
+        method: "POST", headers: quem.headers, body: corpo(other),
+      });
+      assert.equal(outroTitulo.status, 201, JSON.stringify(outroTitulo.body));
+      const outroId = (outroTitulo.body.data as { id: string }).id;
+      await negar(m, quem, denied);
+
+      const proximo = await chamar(m, quem, "GET", `/financial-titles/next-document?direction=${direction}`);
+      assert.equal(proximo.status, 200, proximo.texto);
+      const novo = await requestJson(m.h.baseUrl, "/api/v1/financial-titles", {
+        method: "POST", headers: { ...quem.headers, "x-screen-path": paginaNegada }, body: corpo(direction),
+      });
+      assert.equal(novo.status, 201, JSON.stringify(novo.body));
+      const novoId = (novo.body.data as { id: string }).id;
+      const baixa = await chamar(m, quem, "POST", `/financial-titles/${novoId}/pay`, fechamento);
+      assert.equal(baixa.status, 201, baixa.texto);
+
+      const titulosAntes = await m.h.admin.financialTitle.count({ where: { tenant_id: m.org } });
+      for (const resposta of [
+        await chamar(m, quem, "GET", `/financial-titles/next-document?direction=${other}`),
+        await chamar(m, quem, "POST", "/financial-titles", corpo(other)),
+        await chamar(m, quem, "POST", `/financial-titles/${outroId}/pay`, fechamento),
+      ]) {
+        assert.deepEqual([resposta.status, resposta.reason], [403, "screen_permission_required"], resposta.texto);
+      }
+      assert.equal(await m.h.admin.financialTitle.count({ where: { tenant_id: m.org } }), titulosAntes);
+      const outroDepois = await m.h.admin.financialTitle.findUniqueOrThrow({ where: { id: outroId } });
+      assert.equal(Number(outroDepois.paid_amount), 0);
+      assert.equal(await m.h.admin.financialEntry.count({ where: { tenant_id: m.org, title_id: outroId } }), 0);
+    });
+  }
 
   test("T-TOP-03 perfis somam: Operador de pátio + Gestor não perde o que o Gestor abre sozinho", async () => {
     const m = await mundo();

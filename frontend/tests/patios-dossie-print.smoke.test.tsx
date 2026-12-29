@@ -104,6 +104,12 @@ test("documento de impressão: NÃO carrega ações (sem 'Lançar encargo' — �
   assert.doesNotMatch(html, /Lançar encargo/);
 });
 
+test("T-M03-10-05-IMP · sem acesso aos débitos, a seção fica fora do documento", () => {
+  const html = renderDoc({ chargesDenied: true });
+  assert.doesNotMatch(html, /Guia de débitos|Acesso não permitido/);
+  assert.match(html, /Identificação e origem/);
+});
+
 // ── botão Imprimir / Salvar no dossiê ──────────────────────────────────────────
 
 const baseView: VehicleDossieViewProps = {
@@ -150,6 +156,12 @@ test("o dossiê tem o botão 'Imprimir / Salvar' no cabeçalho, escondido na imp
   assert.match(html, /aria-label="Imprimir ou salvar o dossiê"/);
   // o botão fica dentro do wrapper escondido na impressão
   assert.match(html, /dossie-print__hide/);
+});
+
+test("T-M03-10-05-ABA · sem acesso aos débitos, a aba solicitada volta à visão geral", () => {
+  const html = renderToString(<VehicleDossieView {...baseView} activeTab="charges" statementDenied />);
+  assert.doesNotMatch(html, />Débitos<|Guia de débitos|Acesso não permitido/);
+  assert.match(html, /aria-label="Visão Geral"/);
 });
 
 test("o botão fica DESABILITADO ('Preparando…') enquanto os dados do documento não terminaram de carregar (junta MÉDIA)", () => {

@@ -39,7 +39,8 @@ import { buildChecklistContext, isChecklistRefusal } from "./ChecklistRunsPage";
 
 export function ChecklistRuntimePage() {
   const navigate = useNavigate();
-  const { checklistId } = useParams();
+  // `runId` = abrir uma vistoria que já existe; sem ele, inicia uma nova do checklist escolhido.
+  const { checklistId, runId } = useParams();
   const { session } = useAuth();
   const { activeContext } = useTenantContext();
   const context = useMemo(() => buildChecklistContext(session?.accessToken, activeContext), [activeContext, session?.accessToken]);
@@ -61,7 +62,7 @@ export function ChecklistRuntimePage() {
   const [loadedAt, setLoadedAt] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
   // Organização, filial e modelo do que está na tela: trocar qualquer um recomeça, sem resíduo do anterior.
-  const scope = `${activeContext?.tenantId ?? ""}|${activeContext?.branchId ?? ""}|${checklistId ?? ""}`;
+  const scope = `${activeContext?.tenantId ?? ""}|${activeContext?.branchId ?? ""}|${checklistId ?? ""}|${runId ?? ""}`;
   const shownScope = useRef(scope);
 
   useEffect(() => {
@@ -94,21 +95,29 @@ export function ChecklistRuntimePage() {
     let active = true;
 
     async function load() {
-      if (!context || !checklistId) return;
+      if (!context || (!checklistId && !runId)) return;
 
       setLoading(true);
       setError(null);
 
       try {
-        const rendered = await renderChecklist(context, checklistId);
-        const createdRun = await createChecklistRun(context, {
-          checklistId,
-          answers: [],
-        });
+        let rendered: ChecklistRenderSchema;
+        let createdRun: ChecklistRun;
+        let saved: ChecklistRuntimeAnswers = {};
+        if (runId) {
+          const current = await getRunComparison(context, runId);
+          rendered = current.template?.components?.length ? current.template : await renderChecklist(context, current.run.templateId);
+          createdRun = { ...current.run, attachments: current.attachments, markers: current.markers };
+          saved = Object.fromEntries(current.answers.map((answer) => [answer.componentId, answer.value]));
+        } else {
+          rendered = await renderChecklist(context, checklistId!);
+          createdRun = await createChecklistRun(context, { checklistId: checklistId!, answers: [] });
+        }
 
         if (!active) return;
         setSchema(rendered);
         setRun(createdRun);
+        setAnswers(saved);
         setAttachments(createdRun.attachments ?? []);
         setMarkers(createdRun.markers ?? []);
         setRefused(false);
@@ -122,7 +131,7 @@ export function ChecklistRuntimePage() {
         if (!active) return;
         if (isChecklistRefusal(cause)) refuse();
         else {
-          setError("Não foi possível iniciar a execução do checklist.");
+          setError(runId ? "Não foi possível abrir a vistoria." : "Não foi possível iniciar a execução do checklist.");
           setStale("load");
         }
       } finally {
@@ -135,13 +144,13 @@ export function ChecklistRuntimePage() {
     return () => {
       active = false;
     };
-  }, [checklistId, context, attempt]);
+  }, [checklistId, runId, context, attempt]);
 
   if (!context) {
     return <StatePanel tone="error" title="Contexto operacional indisponível" detail="Selecione uma organização antes de executar checklists." />;
   }
 
-  if (!checklistId) {
+  if (!checklistId && !runId) {
     return <StatePanel tone="empty" title="Checklist inválido" detail="Informe um checklist publicado para iniciar execução." />;
   }
 
@@ -307,7 +316,8 @@ export function ChecklistRuntimePage() {
   }
 
   return (
-    <div className="page-stack">
+    <div className="ckl-run">
+      <div className="ckl-run__body scrl page-stack">
       {header}
       {schema && stale ? (
         <StaleDataBanner
@@ -401,6 +411,8 @@ export function ChecklistRuntimePage() {
         </div>
       ) : null}
 
+      </div>
+
       {schema && run ? (
         <StickyActionBar>
           <Button type="button" variant="secondary" onClick={handleSave} disabled={saving || locked}>
@@ -424,5 +436,5 @@ function typeHelpText(type: ChecklistRenderSchema["type"]): string {
   if (type === "towing_collection") return "Coleta/reboque: veículo, avarias e fotos.";
   if (type === "towing_delivery") return "Entrega/reboque: comparação, divergência e ciência quando aplicável.";
   if (type === "technical_evidence") return "Evidência técnica: antes/depois, fotos e observações.";
-  return "Checklist personalizado conforme o modelo publicado.";
+  return "Checklist personalizado, na versão publicada.";
 }

@@ -1,0 +1,123 @@
+import assert from "node:assert/strict";
+import test, { after } from "node:test";
+
+import { elements, installMiniDom, propsOf, text, type MiniDomElement } from "./helpers/mini-dom";
+
+// B-LEG-M02-04 04c — comparação entrada × saída: indicadores que filtram, linha que abre o detalhe e fotos em faixa.
+
+process.env.VITE_USE_MOCKS = "false";
+process.env.VITE_API_BASE_URL = "/api/v1";
+const dom = installMiniDom();
+Object.assign(URL, { createObjectURL: () => "blob:foto", revokeObjectURL: () => undefined });
+
+const consoleErrors: string[] = [];
+const originalConsoleError = console.error;
+console.error = (...args: unknown[]) => void consoleErrors.push(args.map(String).join(" "));
+after(() => {
+  console.error = originalConsoleError;
+  assert.deepEqual(consoleErrors, [], "nenhum console.error em todo o arquivo");
+});
+
+const React = await import("react");
+const { createRoot } = await import("react-dom/client");
+const { YardExitComparisonPanel } = await import("../src/modules/patios/processes/components/YardExitComparisonPanel");
+
+const act = (React as unknown as { act: (callback: () => Promise<void> | void) => Promise<void> }).act;
+const settle = async () => {
+  for (let i = 0; i < 8; i++) await act(async () => void (await new Promise((resolve) => setTimeout(resolve, 0))));
+};
+
+const COMPARISON = {
+  entryRunId: "run-e", exitRunId: "run-s", entryStatus: "completed", exitStatus: "completed_with_divergence", state: "comparable",
+  differences: [{ componentKey: "tires_ok", label: "Pneus em ordem", entryValue: "S", exitValue: "A" }],
+  acknowledgementStatus: "pending", releaseId: "rel-1", recipientPartyId: "p-1", recipientName: "Pessoa de Exemplo", recipientVersion: 1,
+  exitProofStatus: "acknowledgement_pending",
+};
+const photo = (id: string, label: string) => ({ id, label, stage: null, status: "available", takenAt: null });
+let comparisonStatus = 200;
+let comparisonBody: unknown = COMPARISON;
+let urls: string[] = [];
+globalThis.fetch = (async (input: RequestInfo | URL) => {
+  const url = String(input);
+  urls.push(url);
+  const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+  if (url.includes("yard-checklist-comparison")) return json(comparisonStatus === 200 ? { data: comparisonBody } : { error: { message: "interno" } }, comparisonStatus);
+  if (url.includes("/download")) return new Response("x", { status: 200, headers: { "Content-Type": "image/png" } });
+  if (url.includes("run-e/overview")) return json({ data: { runId: "run-e", photos: [photo("f1", "Frente")] } });
+  return json({ data: { runId: "run-s", photos: [photo("f2", "Traseira"), photo("f3", "Painel")] } });
+}) as typeof fetch;
+
+const KEYS = ["impound:read", "checklist_runs:read"];
+
+async function mount(permissions: string[] = KEYS) {
+  urls = [];
+  const container = dom.doc.body.appendChild(dom.doc.createElement("div"));
+  const root = createRoot(container as unknown as Element);
+  await act(async () => root.render(React.createElement(YardExitComparisonPanel, { processId: "proc-1", context: { permissions, tenantId: "org-1" } })));
+  await settle();
+  return { container, unmount: async () => { await act(async () => root.unmount()); dom.doc.body.removeChild(container); } };
+}
+
+const click = async (node: MiniDomElement) => {
+  await act(async () => (propsOf(node).onClick as (event: unknown) => void)({ preventDefault() {}, stopPropagation() {}, target: node, currentTarget: node }));
+  await settle();
+};
+const button = (root: MiniDomElement, name: RegExp) => elements(root, (el) => el.localName === "button" && name.test(`${propsOf(el)["aria-label"] ?? ""} ${text(el)}`))[0]!;
+const captions = (root: MiniDomElement) => elements(root, (el) => el.localName === "figcaption").map(text);
+
+test("mostra as diferenças em português, a prova e as fotos das duas vistorias numa faixa", async () => {
+  comparisonStatus = 200;
+  comparisonBody = COMPARISON;
+  const view = await mount();
+  const said = text(view.container);
+  assert.match(said, /Pneus em ordem/);
+  assert.match(said, /Sim/);
+  assert.match(said, /Avariado/);
+  assert.match(said, /Falta a ciência de quem retira/);
+  assert.doesNotMatch(said, /tires_ok|acknowledgement|run-e|rel-1|p-1/);
+  assert.deepEqual(captions(view.container), ["Entrada: Frente", "Saída: Traseira", "Saída: Painel"]);
+  assert.equal(elements(view.container, (el) => el.localName === "input").length, 0, "nenhuma busca no meio da página");
+  await view.unmount();
+});
+
+test("indicador filtra a faixa e sai com um clique; a prova abre quem retira", async () => {
+  comparisonStatus = 200;
+  comparisonBody = COMPARISON;
+  const view = await mount();
+  await click(button(view.container, /Fotos da saída/));
+  assert.deepEqual(captions(view.container), ["Saída: Traseira", "Saída: Painel"]);
+  await click(button(view.container, /Limpar filtro/));
+  assert.equal(captions(view.container).length, 3);
+  assert.doesNotMatch(text(view.container), /Pessoa de Exemplo/);
+  await click(button(view.container, /Prova de retirada/));
+  assert.match(text(view.container), /Pessoa de Exemplo/);
+  await view.unmount();
+});
+
+test("sem permissão nada é pedido; 403, erro, vazio e sem saída têm estados próprios", async () => {
+  const blocked = await mount(["impound:read"]);
+  assert.match(text(blocked.container), /Acesso não permitido/);
+  assert.equal(urls.length, 0);
+  await blocked.unmount();
+
+  comparisonStatus = 403;
+  const denied = await mount();
+  assert.match(text(denied.container), /Acesso não permitido/);
+  assert.doesNotMatch(text(denied.container), /interno/);
+  await denied.unmount();
+
+  comparisonStatus = 500;
+  const failed = await mount();
+  assert.match(text(failed.container), /Não foi possível carregar a comparação/);
+  comparisonStatus = 200;
+  comparisonBody = { ...COMPARISON, entryRunId: null, exitRunId: null, state: "missing_entry", differences: [], exitProofStatus: "missing_exit" };
+  await click(button(failed.container, /Tentar novamente/));
+  assert.match(text(failed.container), /Ainda sem vistoria de entrada ou de saída/);
+  await failed.unmount();
+
+  comparisonBody = { ...COMPARISON, exitRunId: null, exitStatus: null, state: "missing_exit", differences: [], exitProofStatus: "missing_exit" };
+  const noExit = await mount();
+  assert.match(text(noExit.container), /vistoria de saída ainda não foi feita/);
+  assert.deepEqual(captions(noExit.container), ["Entrada: Frente"]);
+  await noExit.unmount();
+});

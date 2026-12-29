@@ -8,6 +8,7 @@ import '../../../core/location/location_gate.dart';
 import '../../../core/location/location_notice_texts.dart';
 import '../../../core/sync/sync_providers.dart';
 import '../../../shared/theme/ps_cores.dart';
+import '../../../shared/theme/ps_letra.dart';
 import '../../../shared/ui/mobile_kit.dart';
 import 'location_consent_screen.dart' show locationConsentProcessorsText;
 import 'location_consent_view.dart';
@@ -144,8 +145,8 @@ class _LocationGateScreenState extends ConsumerState<LocationGateScreen> {
                       key: const Key('location-gate-support'),
                       textAlign: TextAlign.center,
                       style: TextStyle(
-                        fontSize: 12.5,
-                        height: 17 / 12.5,
+                        fontSize: PsLetra.rotulo,
+                        height: 17 / PsLetra.legenda,
                         color: context.psCores.textoMudo,
                       ),
                     ),
@@ -250,8 +251,11 @@ class _LocationGateScreenState extends ConsumerState<LocationGateScreen> {
   }
 }
 
-TextStyle _footerStyle(PsCores c) =>
-    TextStyle(fontSize: 12.5, height: 17 / 12.5, color: c.textoMudo);
+TextStyle _footerStyle(PsCores c) => TextStyle(
+  fontSize: PsLetra.legenda,
+  height: 17 / PsLetra.legenda,
+  color: c.textoMudo,
+);
 
 class _FooterLine extends StatelessWidget {
   const _FooterLine({required this.icon, required this.text, super.key});
@@ -306,7 +310,7 @@ class _NeutralLocationGate extends StatelessWidget {
                       key: Key('location-gate-neutral'),
                       textAlign: TextAlign.center,
                       style: TextStyle(
-                        fontSize: 14,
+                        fontSize: PsLetra.corpo,
                         color: context.psCores.texto,
                       ),
                     ),

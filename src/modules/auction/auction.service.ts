@@ -34,7 +34,7 @@ import { AUCTION_PICKUP_TRANSPORT_MODALITIES, type AuctionPickupAuthorizationFie
 import { auctionLotVehicleLabel, evaluateScrapEdictGate, findActiveSoldRound, isEdictComplete, isResalePending, isRoundNotNew, InMemoryAuctionRepository, type AuctionRepository } from "./auction.repository.js";
 import { InMemoryAuctionEventRepository, assertLotEventReach, auctionEventNotFound, auctionLotProcessNotFound, canAccessAuctionLotProcess, type AuctionEventReadScope, type AuctionEventRepository } from "./auction.repository.js";
 import { AUCTION_EVENT_SITUATIONS, AUCTION_EVENT_SORT_FIELDS, AUCTION_EVENT_WINDOWS, type AddLotsBody, type AddLotsResult, type AuctionActorContext, type AuctionEventFields, type AuctionEventListQuery, type AuctionEventRecord, type AuctionEventSituation, type AuctionEventSummary, type AuctionEventWindow, type AuctionLotProcessSnapshot, type EligibleListQuery, type EligibleProcessItem, type PreviewLotsResult } from "./auction.types.js";
-import { auctionReadinessLotError, markAuctionReadinessError } from "./auction-readiness-error.js";
+import { auctionReadinessLotError, markAuctionReadinessError, requireNewAuctionLotClassification } from "./auction-readiness-error.js";
 import { custodyDocumentationGap as resolveCustodyDocumentationGap } from "./auction.custody-documentation.js";
 import { assertSameRecordedAuctionDay, auctionDailyStop, requireAuctionOn } from "./auction-daily-stop.js";
 import { readAuctionDate, assertSameSale, resultDiffersError, resultLineCode, RESULT_DIFFERS_LINE_CODE } from "./auction-result-compare.js";
@@ -46,6 +46,7 @@ import {
   AuctionError,
   AuctionLotsNotEligibleError,
   type AuctionDebtsSettledPort,
+  type AuctionLotCreationFields,
   type AuctionLotRejection,
   RECYCLABLE_CLASSIFICATIONS,
   type AuctionClassification,
@@ -1687,12 +1688,18 @@ export type AuctionEligibilityCandidateData = AuctionReadinessCandidate & {
   readonly notificationTrailComplete: boolean;
   readonly chainOk: boolean;
   readonly hasActiveRelease: boolean;
+  readonly eventLots?: { readonly activeEventId?: string; readonly withdrawn: boolean };
 };
 // O recorte é aplicado à consulta de custódia antes do limite de candidatos.
+type AuctionCandidateSelection = { readonly processIds?: readonly string[]; readonly plate?: string; readonly eventId?: string };
+
 export type AuctionEligibilityCandidatesPort = (
-  tenantId: string,
-  scope?: EffectiveUserAccessScope,
+  tenantId: string, scope?: EffectiveUserAccessScope, selection?: AuctionCandidateSelection,
 ) => Promise<readonly AuctionEligibilityCandidateData[]>;
+
+export type AuctionEligibilityPagesPort = (
+  tenantId: string, scope?: EffectiveUserAccessScope, selection?: AuctionCandidateSelection,
+) => AsyncIterable<readonly AuctionEligibilityCandidateData[]>;
 // Port de fotografia do saldo na data do leilão (projection.balance do M03 getStatement com asOfDate=auctionOn).
 // O ator é a requisição REAL: a cobrança exige usuário real (anyUuid em charge.process-access.ts); sem ele,
 // a leitura falha e a massa recusaria tudo (ou gravaria 0,00 em silêncio).
@@ -1805,6 +1812,10 @@ async function resolveScope(reader: UserAccessScopeReader | undefined, actor: Au
   return resolveActorAccessScope(reader, actor);
 }
 
+export type AuctionEventBalancePagePort = (
+  actor: AuctionActorContext, processIds: readonly string[], asOf: string, now: Date,
+) => Promise<ReadonlyMap<string, Awaited<ReturnType<AuctionEventBalanceSnapshotPort>> | "as_of_in_past">>;
+
 export class AuctionEventService {
   constructor(
     private readonly repository: AuctionEventRepository,
@@ -1813,16 +1824,13 @@ export class AuctionEventService {
     private readonly balanceSnapshot?: AuctionEventBalanceSnapshotPort,
     private readonly yardBranches?: YardBranchReader,
     private readonly debtsSettled?: AuctionDebtsSettledPort,
+    private readonly balancePage?: AuctionEventBalancePagePort,
+    private readonly candidatePages?: AuctionEligibilityPagesPort,
   ) {}
 
-  private resolveScope(actor: AuctionActorContext): Promise<EffectiveUserAccessScope> {
-    return resolveScope(this.accessScopes, actor);
-  }
-
   private resolveEventCatalogScope(actor: AuctionActorContext): Promise<EffectiveUserAccessScope> {
-    return this.accessScopes
-      ? resolveEffectiveActorAccessScope(this.accessScopes, actor)
-      : this.resolveScope(actor);
+    if (!this.accessScopes) throw this.scopeReaderUnavailable();
+    return resolveEffectiveActorAccessScope(this.accessScopes, actor);
   }
 
   private scopeReaderUnavailable(): AuctionError {
@@ -1831,7 +1839,7 @@ export class AuctionEventService {
 
   private requireScope(actor: AuctionActorContext): Promise<EffectiveUserAccessScope> {
     if (!this.accessScopes) throw this.scopeReaderUnavailable();
-    return this.resolveScope(actor);
+    return resolveActorAccessScope(this.accessScopes, actor);
   }
 
   private async readableBranches(actor: AuctionActorContext, scope: EffectiveUserAccessScope) {
@@ -1861,7 +1869,7 @@ export class AuctionEventService {
     if (!fields.branchId) throw new AuctionError(422, "AUCTION_INVALID", "branch_id_required", "branch_id is required.");
     if (!fields.edictOn) throw new AuctionError(422, "AUCTION_INVALID", "edict_on_invalid", "Date must be YYYY-MM-DD.");
     this.requireWritableBranch(await this.resolveEventCatalogScope(actor), fields.branchId);
-    return this.repository.create(actor.tenantId, actor.userId, actionId, fields);
+    return this.repository.create(actor.tenantId, actor.userId, actionId, fields, true);
   }
   private async readScope(actor: AuctionActorContext, processes: EffectiveUserAccessScope): Promise<AuctionEventReadScope> {
     return { events: await this.readableBranches(actor, processes), processes };
@@ -1887,8 +1895,9 @@ export class AuctionEventService {
   }
   async update(actor: AuctionActorContext, eventId: string, body: RawRecord) {
     const id = parseRequiredUuid(eventId, "eventId");
-    const current = await this.repository.get(actor.tenantId, id);
-    if (!current) throw new AuctionError(404, "AUCTION_EVENT_NOT_FOUND", "event_not_found", "Auction event was not found.");
+    const scope = await this.requireScope(actor);
+    const current = this.requireReadableEvent(await this.repository.get(actor.tenantId, id), await this.readableBranches(actor, scope));
+    this.requireWritableBranch(scope, current.branchId);
     const merged = {
       branch_id: Object.hasOwn(body, "branch_id") ? body.branch_id : current.branchId,
       name: Object.hasOwn(body, "name") ? body.name : current.name,
@@ -1897,41 +1906,35 @@ export class AuctionEventService {
       classification: Object.hasOwn(body, "classification") ? body.classification : current.classification,
       legacy_classification_label: Object.hasOwn(body, "legacy_classification_label") ? body.legacy_classification_label : current.legacyClassificationLabel,
     };
-    const scope = await this.resolveScope(actor);
-    this.requireWritableBranch(scope, current.branchId);
     const fields = readEventFields(merged);
     this.requireWritableBranch(scope, fields.branchId);
     const version = expectedVersion(body);
     if (version !== current.version) throw new AuctionError(409, "AUCTION_CONFLICT", "version_conflict", "Auction event version changed.");
     return this.repository.update(actor.tenantId, id, actor.userId, version, fields,
-      typeof body.reason === "string" ? body.reason.trim().slice(0, 500) || null : null);
+      typeof body.reason === "string" ? body.reason.trim().slice(0, 500) || null : null, true);
   }
   async cancel(actor: AuctionActorContext, eventId: string, body: RawRecord) {
     const id = parseRequiredUuid(eventId, "eventId");
     const version = expectedVersion(body);
     const reason = requiredReason(body);
-    const scope = await this.resolveScope(actor);
+    const scope = await this.requireScope(actor);
     if (!scope.organizationWide) {
-      const current = await this.repository.get(actor.tenantId, id);
-      if (!current) throw auctionEventNotFound();
+      const current = this.requireReadableEvent(await this.repository.get(actor.tenantId, id), await this.readableBranches(actor, scope));
       this.requireWritableBranch(scope, current.branchId);
       if (version !== current.version) throw new AuctionError(409, "AUCTION_CONFLICT", "version_conflict", "Auction event version changed.");
     }
-    return this.repository.cancel(actor.tenantId, id, actor.userId, version, reason);
+    return this.repository.cancel(actor.tenantId, id, actor.userId, version, reason, true);
   }
   async addLot(actor: AuctionActorContext, eventId: string, body: RawRecord) {
-    const legacyLabel = parseLegacyClassificationLabel(body.legacy_classification_label);
-    const result = await this.includeLots(actor, eventId, { process_ids: [parseRequiredUuid(body.process_id, "process_id")] }, {
-      classification: parseClassification(body.classification) ?? mapLegacyAuctionClassification(legacyLabel),
-      legacyLabel,
-    });
+    const result = await this.includeLots(actor, eventId, { process_ids: [parseRequiredUuid(body.process_id, "process_id")] },
+      this.lotCreationFields(body));
     return result.items[0]!;
   }
 
   async listLots(actor: AuctionActorContext, eventId: string, query: RawRecord) {
     const id = parseRequiredUuid(eventId, "eventId");
     const { offset, limit } = page(query);
-    const scope = await this.resolveScope(actor);
+    const scope = await this.requireScope(actor);
     return this.repository.listLots(actor.tenantId, id, offset, limit, await this.readScope(actor, scope));
   }
 
@@ -1961,13 +1964,17 @@ export class AuctionEventService {
     actor: AuctionActorContext & { permissions: readonly string[] },
     c: AuctionEligibilityCandidateData,
     context: Awaited<ReturnType<AuctionEventService["readEligibilityEvent"]>>,
+    projections?: Awaited<ReturnType<AuctionEventBalancePagePort>>,
   ) {
     const { mode, event, now, auctionOn, balancePort } = context;
-    const activeLot = await this.repository.findActiveLotForProcess(actor.tenantId, c.processId);
-    const lotReason = activeLotEligibilityReason(activeLot?.eventId, event.id)
-      ?? (!activeLot && await this.repository.hasWithdrawnLotInEvent?.(actor.tenantId, event.id, c.processId)
+    const activeEventId = c.eventLots
+      ? c.eventLots.activeEventId
+      : (await this.repository.findActiveLotForProcess(actor.tenantId, c.processId))?.eventId;
+    const lotReason = activeLotEligibilityReason(activeEventId, event.id)
+      ?? (!activeEventId && (c.eventLots?.withdrawn
+        ?? await this.repository.hasWithdrawnLotInEvent?.(actor.tenantId, event.id, c.processId))
         ? "lot_already_closed_in_event" : undefined);
-    const debtsSettled = await this.debtsSettled?.(actor.tenantId, c.processId);
+    const debtsSettled = c.debtsSettled ?? await this.debtsSettled?.(actor.tenantId, c.processId);
 
     // P-EM749: só a permissão de projeção autoriza devolver o saldo.
     const hasCharging = actor.permissions.includes("charging:project")
@@ -1975,8 +1982,12 @@ export class AuctionEventService {
     let balanceFields: { balance?: string; balance_as_of?: string; balance_snapshot?: string; balance_restricted?: true } = {};
     let projectionReason: string | undefined;
     try {
-      const projection = await balancePort(actor.tenantId, c.processId, auctionOn, actor);
-      if (projection?.blocked === "no_current_tariff") {
+      const projection = projections
+        ? projections.get(c.processId)
+        : await balancePort(actor.tenantId, c.processId, auctionOn, actor);
+      if (projection === "as_of_in_past") {
+        projectionReason = AUCTION_ELIGIBILITY_REASONS.eventDateInPast;
+      } else if (projection?.blocked === "no_current_tariff") {
         // Na prévia a projeção bloqueada deixa o total indisponível. A lista continua exibindo o motivo.
         if (mode === "list") {
           projectionReason = projection.blockedBy === "legacy_billed_period_unconfirmed"
@@ -2009,45 +2020,47 @@ export class AuctionEventService {
   ): Promise<{ items: readonly EligibleProcessItem[]; total: number; offset: number; limit: number }> {
     const context = await this.readEligibilityEvent(actor, eventId, "list");
     const { scope, now, candidatesPort } = context;
-    const candidates = (await candidatesPort(actor.tenantId, scope))
-      .filter((candidate) => canAccessAuctionLotProcess(scope, candidate)); // segrecorte:F05b:listEligible predicate
-    const allItems: EligibleProcessItem[] = [];
-
-    for (const c of candidates) {
-      // filtros opcionais (plate / process_id single-mode)
-      if (query.plate !== undefined && c.plate?.toUpperCase() !== query.plate.toUpperCase()) continue;
-      if (query.process_id !== undefined && c.processId !== query.process_id) continue;
-
-      const { reasons, eligible_from, ...balanceFields } = await this.readEligibleCandidate(actor, c, context);
-      const daysInYard = c.enteredAt != null
-        ? Math.floor((now.getTime() - c.enteredAt.getTime()) / 86_400_000)
-        : 0;
-
-      const eligible = reasons.length === 0;
-      if (query.situation === "pending") {
-        if (eligible) continue;
-      } else if (!eligible && query.process_id === undefined) {
-        continue;
-      }
-
-      allItems.push({
-        process_id: c.processId,
-        vehicle_label: c.vehicleLabel,
-        plate: c.plate,
-        brand_model: c.vehicleLabel, // reutiliza o label como brand_model
-        entered_at: c.enteredAt?.toISOString() ?? null,
-        days_in_yard: daysInYard,
-        restriction_alerts: c.restrictionAlerts,
-        eligible,
-        eligible_from,
-        reasons,
-        ...balanceFields,
-      });
-    }
-
-    const total = allItems.length;
     const { offset, limit } = query;
-    return { items: allItems.slice(offset, offset + limit), total, offset, limit };
+    if (query.process_id !== undefined && !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(query.process_id)) {
+      return { items: [], total: 0, offset, limit };
+    }
+    const selection = {
+      eventId: context.event.id, plate: query.plate, processIds: query.process_id ? [query.process_id] : undefined,
+    };
+    const pages = this.candidatePages?.(actor.tenantId, scope, selection)
+      ?? [await candidatesPort(actor.tenantId, scope, selection)];
+    const items: EligibleProcessItem[] = [];
+    let total = 0;
+
+    // A situação inclui a regra tarifária. Conte apenas as linhas que passam por ela, página a página.
+    for await (const page of pages) {
+      const visible = page.filter((candidate) => canAccessAuctionLotProcess(scope, candidate) // segrecorte:F05b:listEligible predicate
+        && (query.plate === undefined || candidate.plate?.toUpperCase() === query.plate.toUpperCase())
+        && (query.process_id === undefined || candidate.processId === query.process_id));
+      const projections = await this.balancePage?.(actor, visible.map((candidate) => candidate.processId), context.auctionOn, now);
+      for (const c of visible) {
+        const { reasons, eligible_from, ...balanceFields } = await this.readEligibleCandidate(actor, c, context, projections);
+        const eligible = reasons.length === 0;
+        if (query.situation === "pending" ? eligible : !eligible && query.process_id === undefined) continue;
+
+        const index = total++;
+        if (index < offset || items.length === limit) continue;
+        items.push({
+          process_id: c.processId,
+          vehicle_label: c.vehicleLabel,
+          plate: c.plate,
+          brand_model: c.vehicleLabel,
+          entered_at: c.enteredAt?.toISOString() ?? null,
+          days_in_yard: c.enteredAt != null ? Math.floor((now.getTime() - c.enteredAt.getTime()) / 86_400_000) : 0,
+          restriction_alerts: c.restrictionAlerts,
+          eligible,
+          eligible_from,
+          reasons,
+          ...balanceFields,
+        });
+      }
+    }
+    return { items, total, offset, limit };
   }
 
   async previewLots(
@@ -2058,7 +2071,7 @@ export class AuctionEventService {
     const context = await this.readEligibilityEvent(actor, eventId, "preview");
     const processIds = readLotSelection(body, "preview");
     const { scope, candidatesPort } = context;
-    const candidates = await candidatesPort(actor.tenantId, scope);
+    const candidates = await candidatesPort(actor.tenantId, scope, { processIds });
     const byId = new Map(candidates.map((candidate) => [candidate.processId, candidate]));
 
     const selected = processIds.map((id) => {
@@ -2088,11 +2101,17 @@ export class AuctionEventService {
   // B-LEG-M06-02 — POST /auction-events/:eventId/lots (batch)
   // Inclui múltiplos processos em um único evento, com snapshot de saldo, tudo-ou-nada (addLots no repo).
   async addLots(actor: AuctionActorContext, eventId: string, body: AddLotsBody): Promise<AddLotsResult> {
-    return this.includeLots(actor, eventId, body);
+    return this.includeLots(actor, eventId, body, { ...this.lotCreationFields(body), mode: "batch" });
+  }
+
+  private lotCreationFields(body: { classification?: unknown; legacy_classification_label?: unknown }): AuctionLotCreationFields {
+    const legacyLabel = parseLegacyClassificationLabel(body.legacy_classification_label);
+    return { classification: parseClassification(body.classification) ?? mapLegacyAuctionClassification(legacyLabel), legacyLabel };
   }
 
   private async includeLots(actor: AuctionActorContext, eventId: string, body: AddLotsBody,
-    single?: { classification: ReturnType<typeof mapLegacyAuctionClassification>; legacyLabel: string | null }): Promise<AddLotsResult> {
+    fields: AuctionLotCreationFields): Promise<AddLotsResult> {
+    const single = fields.mode !== "batch";
     if (!this.accessScopes) throw this.scopeReaderUnavailable();
     const scope = await this.resolveEventCatalogScope(actor);
     const readable = await this.readableBranches(actor, scope);
@@ -2104,7 +2123,7 @@ export class AuctionEventService {
     if (event.status === "CANCELLED") {
       throw new AuctionError(409, "AUCTION_CONFLICT", "event_cancelled", "Cancelled event cannot receive lots.");
     }
-    // A massa (process_ids) só aceita evento DRAFT. O avulso (single, single!==undefined) preserva o contrato
+    // A massa (process_ids) só aceita evento DRAFT. O avulso (single) preserva o contrato
     // legado do repositório: aceita DRAFT e PUBLISHED (só CANCELLED é barrado acima).
     if (!single && event.status !== "DRAFT") {
       throw new AuctionError(422, "AUCTION_EVENT_NOT_DRAFT", "event_not_draft", "Lots can only be added to a draft event.");
@@ -2119,7 +2138,7 @@ export class AuctionEventService {
     if (!this.eligibilityCandidates) {
       throw new AuctionError(500, "PORT_NOT_CONFIGURED", "port_not_configured", "Eligibility candidates port not configured.");
     }
-    const candidates = await this.eligibilityCandidates(actor.tenantId, scope);
+    const candidates = await this.eligibilityCandidates(actor.tenantId, scope, { processIds });
     const candidatesById = new Map(candidates.map((candidate) => [candidate.processId, candidate]));
     const expectedYards = new Map<string, string | null | undefined>();
     for (const pid of processIds) {
@@ -2152,13 +2171,14 @@ export class AuctionEventService {
       });
       if (reasons.length > 0) {
         const item = { process_id: pid, reasons };
-        if (lotReason) throw auctionReadinessLotError([item], single !== undefined);
+        if (lotReason) throw auctionReadinessLotError([item], single);
         rejected.push(item);
         continue;
       }
       newProcessIds.push(pid);
     }
-    if (rejected.length > 0) throw auctionReadinessLotError(rejected, single !== undefined);
+    if (rejected.length > 0) throw auctionReadinessLotError(rejected, single);
+    requireNewAuctionLotClassification(newProcessIds, fields);
 
     // Coleta snapshots de saldo para todos os processos (paralelo limitado ao batch)
     const snapMap = new Map<string, { balanceSnapshot: string; balanceAsOf: string; balanceAsOfSource: string }>();
@@ -2170,14 +2190,14 @@ export class AuctionEventService {
       reader: this.accessScopes, yards: this.yardBranches, expectedYards, eventBranch: event.branchId,
       readiness: { candidates: candidatesById, fromEntryEnabled: env.AUCTION_TERM_FROM_ENTRY_ENABLED },
     };
-    return this.repository.addLots(actor.tenantId, id, processIds, actor.userId, snapMap, single, writeScope);
+    return this.repository.addLots(actor.tenantId, id, processIds, actor.userId, snapMap, fields, writeScope);
   }
 
   async publish(actor: AuctionActorContext, eventId: string, body: RawRecord): Promise<AuctionEventRecord> {
+    const scope = await this.requireScope(actor);
     const id = parseRequiredUuid(eventId, "eventId");
     const event = await this.repository.get(actor.tenantId, id);
     if (!event) throw new AuctionError(404, "AUCTION_EVENT_NOT_FOUND", "event_not_found", "Auction event was not found.");
-    const scope = await this.resolveScope(actor);
     if (!scope.organizationWide && !canAccessScopedResource(scope, { branchId: event.branchId })) {
       throw new AuctionError(404, "AUCTION_EVENT_NOT_FOUND", "event_not_found", "Auction event was not found.");
     }
@@ -2359,6 +2379,8 @@ export async function createDefaultAuctionEventService(): Promise<AuctionEventSe
       eligibilityPorts.balance,
       new RlsYardBranchReader(prisma),
       eligibilityPorts.debtsSettled,
+      eligibilityPorts.balancePage,
+      eligibilityPorts.candidatePages,
     );
   })();
   return prismaEventService;

@@ -518,7 +518,7 @@ test("RENAJUD-21: Renajud ativo é apto e entra em lote com o alerta", async () 
     assert.deepEqual(single.items[0]?.reasons, [reason]);
     assert.deepEqual(await rejection(service.addLots(actor, event.id, { process_ids: [item.processId] })), { status: 422, reason: "process_not_eligible" });
   }
-  await service.addLots(actor, event.id, { process_ids: [renajud.processId] });
+  await service.addLots(actor, event.id, { classification: "CONSERVED", process_ids: [renajud.processId] });
 });
 
 // ── Anulação do cadastro ────────────────────────────────────────────────────────────────────────────────────────

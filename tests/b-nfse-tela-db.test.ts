@@ -232,7 +232,7 @@ if (!connectionString) {
     assert.deepEqual(after.filteredSummary.byStatus.CONFIRMED, { count: 2, totalAmount: "160.00" });
   });
 
-  test("T-08 e T-12 DB: auditoria da impressão omite referências privadas e repetir print/report preserva estado", async () => {
+  test("T-08 e T-12 DB: auditoria guarda os filtros estruturados do relatório sem dados privados e repetir print/report preserva estado", async () => {
     const { FiscalDocumentController } = await import("../src/modules/fiscal/fiscal-document.controller.js");
     const ctx = await seed("m0707-audit");
     await withTenantRls(client, ctx.tenantId, (tx) => tx.userAccessScope.create({ data: {
@@ -254,7 +254,7 @@ if (!connectionString) {
     const controller = new FiscalDocumentController(async () => service);
     const warnings: unknown[] = [];
     const request = {
-      tenantContext: actorOf(ctx), params: { id }, query: {},
+      tenantContext: actorOf(ctx), params: { id }, query: { status: "CONFIRMED", yard_id: ctx.yardId, q: " AUDIT-1 " },
       header: () => undefined, log: { warn: (...args: unknown[]) => warnings.push(args) },
     } as unknown as import("express").Request;
     for (const _ of [1, 2]) {
@@ -274,7 +274,13 @@ if (!connectionString) {
       ["fiscal.document.print_requested", id], ["fiscal.document.print_requested", id],
       ["fiscal.document.report", "report"], ["fiscal.document.report", "report"],
     ]);
-    assert.doesNotMatch(JSON.stringify(audits), /issuer\.invalid|private-bucket|storage-key|fixture-private-token|secret:\/\//);
+    for (const { metadata } of audits.filter(({ action }) => action === "fiscal.document.report")) {
+      const { filters, count, format, hasSearch } = metadata as Record<string, unknown>;
+      assert.deepEqual({ filters, count, format, hasSearch }, {
+        filters: { status: "CONFIRMED", yard_id: ctx.yardId }, count: 1, format: "data", hasSearch: true,
+      });
+    }
+    assert.doesNotMatch(JSON.stringify(audits), /issuer\.invalid|private-bucket|storage-key|fixture-private-token|secret:\/\/|AUDIT-1/);
     assert.deepEqual(warnings, []);
   });
 

@@ -141,7 +141,19 @@ class _AuthorityRequestRemovalScreenState
       _picking = true;
       _photoProblem = null;
     });
-    final picked = await ref.read(evidencePickerProvider).pickImage(source);
+    EvidencePickerResult? picked;
+    try {
+      picked = await ref.read(evidencePickerProvider).pickImage(source);
+    } on EvidenceTooLargeException {
+      if (!mounted) return;
+      setState(() {
+        _picking = false;
+        if (owner == _owner) {
+          _photoProblem = 'Use foto JPG ou PNG de até 10 MB';
+        }
+      });
+      return;
+    }
     if (!mounted) return;
     setState(() {
       _picking = false;
@@ -183,21 +195,23 @@ class _AuthorityRequestRemovalScreenState
         if (_photos.isEmpty)
           Text('Nenhuma foto. Até $_maxPhotos fotos.', style: muted)
         else
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              for (final (index, photo) in _photos.indexed)
-                PsPhotoThumb(
-                  bytes: photo.bytes,
-                  label: 'Foto ${index + 1}',
-                  onRemove: _saving
-                      ? null
-                      : () => setState(
-                          () => _photos = [..._photos]..removeAt(index),
-                        ),
-                ),
-            ],
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              spacing: 8,
+              children: [
+                for (final (index, photo) in _photos.indexed)
+                  PsPhotoThumb(
+                    bytes: photo.bytes,
+                    label: 'Foto ${index + 1}',
+                    onRemove: _saving
+                        ? null
+                        : () => setState(
+                            () => _photos = [..._photos]..removeAt(index),
+                          ),
+                  ),
+              ],
+            ),
           ),
         if (_photoProblem != null) ...[
           const SizedBox(height: 4),
@@ -344,13 +358,11 @@ class _AuthorityRequestRemovalScreenState
                 'Falta: ${missing.join(', ')}. Pode enviar assim mesmo; o '
                 'pátio completa depois.',
           ),
-        // Na web as fotos ficam para o navegador (FP-9).
-        if (queue &&
-            ref.watch(
-              authorityAuthStateProvider.select(
-                (value) => value.asData?.value.session?.canUploadPhotos == true,
-              ),
-            ))
+        if (ref.watch(
+          authorityAuthStateProvider.select(
+            (value) => value.asData?.value.session?.canUploadPhotos == true,
+          ),
+        ))
           _photoSection(context),
         const SizedBox(height: 4),
         AuthorityKeyboardAction(
@@ -360,7 +372,9 @@ class _AuthorityRequestRemovalScreenState
                 ? 'Pedir remoção'
                 : queue
                 ? 'Guardando o pedido…'
-                : 'Enviando o pedido…',
+                : _photos.isEmpty
+                ? 'Enviando o pedido…'
+                : 'Enviando o pedido e as fotos…',
             icon: Icons.local_shipping_outlined,
             onPressed: submit,
           ),

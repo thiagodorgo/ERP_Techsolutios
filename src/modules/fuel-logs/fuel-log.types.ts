@@ -74,12 +74,13 @@ export type FuelLog = {
 
 /**
  * Derived fuel-efficiency for a single log (R1.1). NEVER stored: computed at read
- * time from the vehicle's ordered odometer history. Both fields are null for a
- * vehicle's FIRST log (baseline — there is no previous odometer to subtract).
+ * time from the vehicle's ordered fuel log history. All fields are null for a
+ * vehicle's first log. Elapsed time is independent of the odometer.
  */
 export type FuelLogEfficiency = {
   readonly kmPerLiter: number | null;
   readonly distanceKm: number | null;
+  readonly elapsedHours: number | null;
 };
 
 export type FuelLogWithEfficiency = FuelLogEfficiency & {

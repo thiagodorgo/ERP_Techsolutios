@@ -1761,13 +1761,13 @@ export class PrismaImpoundRepository implements ImpoundRepository {
     };
   }
 
-  async listRepairPhotos(tenantId: string, inspectionId: string, presentationId: string): Promise<readonly InspectionPhoto[]> {
+  async listRepairPhotos(tenantId: string, inspectionId: string, presentationId: string, includeInvalidated = false): Promise<readonly InspectionPhoto[]> {
     const rows = await this.client.attachment.findMany({
       where: {
         tenant_id: tenantId,
         entity_type: "impound_intake_inspection",
         entity_id: inspectionId,
-        status: "stored",
+        status: includeInvalidated ? { in: ["stored", "invalidated"] } : "stored",
         deleted_at: null,
         metadata: { path: ["presentationId"], equals: presentationId },
       },
@@ -3433,8 +3433,9 @@ export class RlsPrismaImpoundRepository implements ImpoundRepository {
     return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaImpoundRepository(tx).listInspectionPhotosByProcess(tenantId, processId));
   }
 
-  listRepairPhotos(tenantId: string, inspectionId: string, presentationId: string): Promise<readonly InspectionPhoto[]> {
-    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaImpoundRepository(tx).listRepairPhotos(tenantId, inspectionId, presentationId));
+  listRepairPhotos(tenantId: string, inspectionId: string, presentationId: string, includeInvalidated = false): Promise<readonly InspectionPhoto[]> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) =>
+      new PrismaImpoundRepository(tx).listRepairPhotos(tenantId, inspectionId, presentationId, includeInvalidated));
   }
 
   getInspectionPhotoAttachment(tenantId: string, processId: string, attachmentId: string, includeInvalidated?: boolean): Promise<InspectionPhotoAttachment | undefined> {

@@ -8132,3 +8132,19 @@ Registro diário `B-REG-1112` (redator `reg-1112-cl`, Claude Opus 5.5, nível me
 - **Pedido juntado:** mostra o andamento do pedido principal, sem dizer que houve junção; a confirmação fica na linha do próprio órgão.
 - **Trilha do portal:** ação nova `REMOVAL_ARRIVAL_CONFIRMED`; a lista usa `QUEUE_LISTED`, como as filas.
 - **Aparência:** a tela sai com UMA aparência (ordem do dono de 21/12), no lugar das três que o plano §5.3 previa.
+
+## D-FOTOS-DESLIZANTES (2026-12-29) — várias fotos no detalhe andam numa faixa deslizante
+
+- **Fonte:** dono, por escrito, 29/12, ao aprovar a maquete de Checklists: "o controle deslizante das fotos ali nas propriedades da linha ficou massa. Documente isso para padronizar no resto do sistema, por favor."
+- **Regra:** toda tela que mostra várias fotos no detalhe usa a mesma faixa: arrasta para o lado dentro do box, setas nas pontas, legenda, contagem, espaço marcado para a foto que falta e clique que abre grande.
+- **Componente:** único, na biblioteca, sem dependência nova. Nasce no bloco da tela de Checklists, que o registra em `COMPONENT_LIBRARY.md`.
+- **Onde aplicar depois:** painel de fotos do processo no pátio, dossiê do veículo, evidências da OS, fotos do reparo e danos da frota, cada um quando a tela for tocada de novo.
+- **Onde ficou:** `CLAUDE.md` e `AGENTS.md`, §4.
+
+## D-BUSCA-PADRAO (2026-12-29) — a busca fica na barra lateral e o resultado desce do próprio campo
+
+- **Fonte:** dono, por escrito, 29/12, ao rever a maquete de Checklists (lugar, tamanho, sem módulo, sem título de grupo e só o que a pessoa enxerga), com "Perfeito" no resultado; e, depois: "Colocou no padrão do sistema para a gente sempre usar daquele jeito."
+- **Regra:** um só lugar de busca, na barra lateral; resultado compacto que desce do campo, com o nome inteiro; o que a pessoa não pode ver não aparece.
+- **Componente:** `CommandPalette`, único. O registro em `COMPONENT_LIBRARY.md` entra junto do código da busca.
+- **Exceção declarada:** quando dois resultados têm o mesmo nome, o módulo aparece embaixo para diferenciar.
+- **Onde ficou:** `CLAUDE.md` e `AGENTS.md`, §4.

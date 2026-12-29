@@ -190,7 +190,7 @@ function payloadDoApp(ctx: Ctx, osId: string): Record<string, unknown> {
 }
 
 async function novaOs(ctx: Ctx, title: string): Promise<string> {
-  const os = await requestJson(ctx.baseUrl, "/api/v1/work-orders", { method: "POST", headers: ctx.h, body: { title } });
+  const os = await requestJson(ctx.baseUrl, "/api/v1/work-orders", { method: "POST", headers: ctx.h, body: { service_details: { is_vehicle: false }, title } });
   assert.equal(os.status, 201, JSON.stringify(os.body));
   return os.body.data.id as string;
 }

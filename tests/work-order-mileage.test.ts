@@ -53,7 +53,7 @@ function setup() {
 test("app preenche a km inicial: source=app, sem carimbo de correção da base", async () => {
   const { workOrders } = setup();
   const ctx = actor();
-  const wo = await workOrders.create(ctx, { title: "OS km" });
+  const wo = await workOrders.create(ctx, { service_details: { is_vehicle: false }, title: "OS km" });
 
   const updated = await workOrders.setMileage(ctx, wo.id, { mileage_start: 1200.5 }, "app");
 
@@ -66,7 +66,7 @@ test("app preenche a km inicial: source=app, sem carimbo de correção da base",
 test("app preenche o final DEPOIS (merge por-campo): o inicial persiste, o final é adicionado", async () => {
   const { workOrders } = setup();
   const ctx = actor();
-  const wo = await workOrders.create(ctx, { title: "OS km em duas etapas" });
+  const wo = await workOrders.create(ctx, { service_details: { is_vehicle: false }, title: "OS km em duas etapas" });
 
   await workOrders.setMileage(ctx, wo.id, { mileage_start: 1000 }, "app");
   const updated = await workOrders.setMileage(ctx, wo.id, { mileage_end: 1085.3 }, "app");
@@ -79,7 +79,7 @@ test("app preenche o final DEPOIS (merge por-campo): o inicial persiste, o final
 test("aceita camelCase (mileageStart/mileageEnd) além de snake_case", async () => {
   const { workOrders } = setup();
   const ctx = actor();
-  const wo = await workOrders.create(ctx, { title: "OS camel" });
+  const wo = await workOrders.create(ctx, { service_details: { is_vehicle: false }, title: "OS camel" });
 
   const updated = await workOrders.setMileage(ctx, wo.id, { mileageStart: 50, mileageEnd: 90 }, "app");
 
@@ -90,7 +90,7 @@ test("aceita camelCase (mileageStart/mileageEnd) além de snake_case", async () 
 test("km = 0 é valor VÁLIDO e não cai no persistido (merge usa ?? não ||)", async () => {
   const { workOrders } = setup();
   const ctx = actor();
-  const wo = await workOrders.create(ctx, { title: "OS zero" });
+  const wo = await workOrders.create(ctx, { service_details: { is_vehicle: false }, title: "OS zero" });
 
   await workOrders.setMileage(ctx, wo.id, { mileage_start: 10 }, "app");
   const updated = await workOrders.setMileage(ctx, wo.id, { mileage_start: 0, mileage_end: 0 }, "app");
@@ -104,7 +104,7 @@ test("km = 0 é valor VÁLIDO e não cai no persistido (merge usa ?? não ||)", 
 test("base corrige a km: source=base e mileageCorrectedAt carimbado", async () => {
   const { workOrders } = setup();
   const ctx = actor();
-  const wo = await workOrders.create(ctx, { title: "OS correção" });
+  const wo = await workOrders.create(ctx, { service_details: { is_vehicle: false }, title: "OS correção" });
 
   const antes = Date.now();
   const updated = await workOrders.setMileage(ctx, wo.id, { mileage_start: 500, mileage_end: 640 }, "base");
@@ -119,7 +119,7 @@ test("base corrige a km: source=base e mileageCorrectedAt carimbado", async () =
 test("source tracking app → base: o app preenche, a base corrige e a origem vira 'base'", async () => {
   const { workOrders } = setup();
   const ctx = actor();
-  const wo = await workOrders.create(ctx, { title: "OS app depois base" });
+  const wo = await workOrders.create(ctx, { service_details: { is_vehicle: false }, title: "OS app depois base" });
 
   const doApp = await workOrders.setMileage(ctx, wo.id, { mileage_start: 100, mileage_end: 300 }, "app");
   assert.equal(doApp.mileageSource, "app");
@@ -137,7 +137,7 @@ test("source tracking app → base: o app preenche, a base corrige e a origem vi
 test("422 invalid_mileage_range quando o final < inicial (AMBOS no corpo)", async () => {
   const { workOrders } = setup();
   const ctx = actor();
-  const wo = await workOrders.create(ctx, { title: "OS faixa" });
+  const wo = await workOrders.create(ctx, { service_details: { is_vehicle: false }, title: "OS faixa" });
 
   await assert.rejects(
     () => workOrders.setMileage(ctx, wo.id, { mileage_start: 900, mileage_end: 800 }, "app"),
@@ -157,7 +157,7 @@ test("422 invalid_mileage_range quando o final < inicial (AMBOS no corpo)", asyn
 test("422 invalid_mileage_range via MERGE: inicial persistido + final menor no corpo", async () => {
   const { workOrders } = setup();
   const ctx = actor();
-  const wo = await workOrders.create(ctx, { title: "OS faixa merge" });
+  const wo = await workOrders.create(ctx, { service_details: { is_vehicle: false }, title: "OS faixa merge" });
 
   await workOrders.setMileage(ctx, wo.id, { mileage_start: 1000 }, "app");
 
@@ -181,7 +181,7 @@ test("422 invalid_mileage_range via MERGE: inicial persistido + final menor no c
 test("400 invalid_mileage para km negativo, NaN e tipo não-numérico", async () => {
   const { workOrders } = setup();
   const ctx = actor();
-  const wo = await workOrders.create(ctx, { title: "OS inválida" });
+  const wo = await workOrders.create(ctx, { service_details: { is_vehicle: false }, title: "OS inválida" });
 
   for (const body of [
     { mileage_start: -1 },
@@ -206,7 +206,7 @@ test("400 invalid_mileage para km negativo, NaN e tipo não-numérico", async ()
 test("grava o evento work_order_mileage_updated com metadata curada (§2.8)", async () => {
   const { workOrders } = setup();
   const ctx = actor();
-  const wo = await workOrders.create(ctx, { title: "OS timeline km" });
+  const wo = await workOrders.create(ctx, { service_details: { is_vehicle: false }, title: "OS timeline km" });
 
   await workOrders.setMileage(ctx, wo.id, { mileage_start: 10, mileage_end: 42 }, "base");
 
@@ -225,7 +225,7 @@ test("[isolamento] setMileage(base) em OS de outra organização → 404 (nada v
   const { workOrders } = setup();
   const ctxA = actor();
   const ctxB = actor();
-  const wo = await workOrders.create(ctxA, { title: "OS do tenant A" });
+  const wo = await workOrders.create(ctxA, { service_details: { is_vehicle: false }, title: "OS do tenant A" });
 
   await assert.rejects(
     () => workOrders.setMileage(ctxB, wo.id, { mileage_start: 100 }, "base"),
@@ -245,7 +245,7 @@ test("[isolamento] setMileage(app) em OS de outra organização → 404", async 
   const { workOrders } = setup();
   const ctxA = actor();
   const ctxB = actor();
-  const wo = await workOrders.create(ctxA, { title: "OS do tenant A (app)" });
+  const wo = await workOrders.create(ctxA, { service_details: { is_vehicle: false }, title: "OS do tenant A (app)" });
 
   await assert.rejects(
     () => workOrders.setMileage(ctxB, wo.id, { mileage_start: 100 }, "app"),
@@ -263,7 +263,7 @@ test("o DETAIL DTO expõe mileageStart/End/Source e mileageCorrectedAt (ISO); nu
   const { workOrders } = setup();
   const ctx = actor();
 
-  const semKm = await workOrders.create(ctx, { title: "OS sem km" });
+  const semKm = await workOrders.create(ctx, { service_details: { is_vehicle: false }, title: "OS sem km" });
   const dtoSem = toWorkOrderDto(semKm);
   assert.equal(dtoSem.mileageStart, null);
   assert.equal(dtoSem.mileageEnd, null);
@@ -285,7 +285,7 @@ test("[mobile-sync] work_order.mileage SEM work_orders:status → per-action rej
   const tenantId = randomUUID();
   // OS criada por um manager do mesmo tenant.
   const owner = actor(tenantId);
-  const wo = await workOrders.create(owner, { title: "OS que o ator sem :status não pode preencher" });
+  const wo = await workOrders.create(owner, { service_details: { is_vehicle: false }, title: "OS que o ator sem :status não pode preencher" });
 
   // Ator do envelope: tem work_orders:create (passa o gate do envelope) mas NÃO tem :status — a ação de km
   // é barrada por ação, não pelo envelope. Prova que o gate por-ação é `work_orders:status`.
@@ -630,7 +630,7 @@ async function withWorkOrderApi(callback: (context: WorkOrderApiContext) => Prom
     const created = await requestJson(baseUrl, "/api/v1/work-orders", {
       method: "POST",
       headers: authHeaders(tenant, user, "manager"),
-      body: { title: `OS KM ${randomUUID()}`, serviceAddress: "Rua das Flores, 100", serviceCity: "Curitiba" },
+      body: { service_details: { is_vehicle: false }, title: `OS KM ${randomUUID()}`, serviceAddress: "Rua das Flores, 100", serviceCity: "Curitiba" },
     });
     assert.equal(created.status, 201);
     return created.body.data.id as string;

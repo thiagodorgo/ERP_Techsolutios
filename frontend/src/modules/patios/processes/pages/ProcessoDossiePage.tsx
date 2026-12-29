@@ -184,6 +184,7 @@ function ProcessoDossiePageContent() {
     loading: statementLoading,
     error: statementError,
     denied: statementDenied,
+    canRead: canReadCharges,
     reload: reloadStatement,
     canProject: canProjectCharge,
     asOfDate: chargeAsOfDate,
@@ -423,11 +424,11 @@ function ProcessoDossiePageContent() {
           />
         </>
       ),
-      debts: (
+      entryComposition: process.status === "RECEPTION" && entryComposition.canRead ? (
+        <EntryCompositionPanel entry={entryComposition} required={process.regimeEntryCompositionRequired} />
+      ) : null,
+      debts: canReadCharges ? (
         <>
-          {process.status === "RECEPTION" ? (
-            <EntryCompositionPanel entry={entryComposition} required={process.regimeEntryCompositionRequired} />
-          ) : null}
           <GuiaDebitos
             conferenceVehicle={{ label: process.vehiclePlate ?? "Veículo sem placa", enteredAt: process.enteredAt ?? null }}
             fiscalAction={
@@ -469,7 +470,7 @@ function ProcessoDossiePageContent() {
             onCreate={chargeComments.create}
           />
         </>
-      ),
+      ) : null,
       // Ω5P PR-11 — Liberação I5. O painel orquestra por process.status × liberação em curso e consome os módulos
       // backend release/charging:settle.
       release: (
@@ -578,7 +579,7 @@ function ProcessoDossiePageContent() {
           canOther={exitGestures.other}
           canJudicial={exitGestures.judicial}
           canAttach={can("impound:create")}
-          canReadDebt={can("charging:read") && can("screen:impound_charges")}
+          canReadDebt={canReadCharges}
           onRefreshStatement={() => reloadStatement()}
           debtBalance={statement?.balance ?? null}
           currency={statement?.currency ?? "BRL"}
@@ -600,7 +601,7 @@ function ProcessoDossiePageContent() {
         />
       ) : null}
 
-      {chargeModalOpen && process ? (
+      {chargeModalOpen && process && canReadCharges && canCreateCharge ? (
         <LancamentoChargeModal
           processId={process.id}
           lines={statement?.lines ?? []}

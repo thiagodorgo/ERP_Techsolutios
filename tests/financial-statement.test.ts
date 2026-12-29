@@ -2,16 +2,25 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
 
+import type { PrismaClient } from "@prisma/client";
+import { RlsPrismaFinancialStatementReader } from "../src/modules/financial-entries/financial-entry-prisma.repository.js";
+
 import {
   createMemoryFinancialAccountService,
   resetFinancialAccountRuntimeForTests,
 } from "../src/modules/financial-accounts/financial-account.service.js";
 import {
   FinancialEntryError,
+  FinancialEntryService,
+  InMemoryFinancialEntryRepository,
   createMemoryFinancialEntryService,
   resetFinancialEntryRuntimeForTests,
   type FinancialEntryActorContext,
 } from "../src/modules/financial-entries/index.js";
+import {
+  createMemoryFinancialTitleService,
+  getMemoryFinancialPeriodCloseRepositoryForTests,
+} from "../src/modules/financial-titles/financial-title.service.js";
 
 // B-LEG-M04-04 F1 — extrato com saldo corrente por linha e totais do recorte, no servidor, no fuso do
 // negócio. Provas de MEMÓRIA (o braço SQL/RLS mora em tests/financial-statement-db.test.ts): a
@@ -82,6 +91,89 @@ test("T1 — saldo_corrente por linha fecha com o balance (opening + in − out,
   assert.equal(result.totals.outflowCents, 30); // 0.30
   assert.equal(result.totals.netCents, 30);
   assert.equal(result.totals.count, 3);
+});
+
+test("07d impressao usa a abertura do mesmo retrato que fornece os saldos", async () => {
+  const ctx = actor();
+  const initialAccount = {
+    id: randomUUID(),
+    name: "Conta antes do extrato",
+    currency: "BRL",
+    isActive: true,
+    openingBalance: 100.25,
+  };
+  const snapshotAccount = { ...initialAccount, name: "Conta no retrato", openingBalance: 125.75 };
+  const repository = new InMemoryFinancialEntryRepository();
+  const service = new FinancialEntryService(
+    repository,
+    getMemoryFinancialPeriodCloseRepositoryForTests(),
+    { findAccount: async () => initialAccount },
+    async () => createMemoryFinancialTitleService(),
+    undefined,
+    undefined,
+    {
+      statementReader: {
+        async listStatement(input, openingBalanceCents) {
+          assert.equal(input.print, true);
+          assert.equal(openingBalanceCents, 10_025);
+          const page = await repository.listStatement(input, 12_575);
+          return { ...page, snapshotAccount };
+        },
+      },
+    },
+  );
+
+  const statement = await service.statement(ctx, initialAccount.id, { print: "true" });
+  assert.equal(statement.account.name, snapshotAccount.name);
+  assert.equal(statement.account.openingBalance, 125.75);
+  assert.equal(statement.openingBalanceCents, 12_575);
+  assert.equal(statement.closingBalanceCents, statement.openingBalanceCents);
+  assert.equal(statement.accountBalanceCents, statement.openingBalanceCents);
+});
+
+test("07d extrato paginado usa a abertura do mesmo retrato dos lançamentos", async () => {
+  const ctx = actor();
+  const account = {
+    id: randomUUID(), name: "Conta", currency: "BRL", isActive: true, openingBalance: 100.25,
+  };
+  // Entre a leitura preliminar e o extrato, a abertura foi atualizada e entrou um lançamento de R$ 5.
+  const tx = {
+    async $executeRaw() { return 1; },
+    financialAccount: {
+      async findFirst() {
+        return { id: account.id, name: account.name, currency: account.currency, is_active: true, opening_balance: 125.75 };
+      },
+    },
+    async $queryRaw(sql: TemplateStringsArray) {
+      const query = sql.join("");
+      if (query.includes("OFFSET")) return [];
+      if (query.includes("COUNT(*)")) return [{ count: 1, inflow: "500", outflow: "0" }];
+      if (query.includes("AS saldo_cents")) return [{ saldo_cents: "500" }];
+      throw new Error("Consulta inesperada no extrato");
+    },
+  };
+  const prisma = {
+    async $transaction<T>(work: (transaction: typeof tx) => Promise<T>, options: { isolationLevel: string }) {
+      assert.equal(options.isolationLevel, "RepeatableRead");
+      return work(tx);
+    },
+  } as unknown as PrismaClient;
+  const service = new FinancialEntryService(
+    new InMemoryFinancialEntryRepository(),
+    getMemoryFinancialPeriodCloseRepositoryForTests(),
+    { findAccount: async () => account },
+    async () => createMemoryFinancialTitleService(),
+    undefined,
+    undefined,
+    { statementReader: new RlsPrismaFinancialStatementReader(prisma) },
+  );
+
+  const statement = await service.statement(ctx, account.id, { limit: 1, offset: 1 });
+  assert.equal(statement.openingBalanceCents, 12_575);
+  assert.equal(statement.accountBalanceCents, 13_075);
+  assert.equal(statement.closingBalanceCents, 12_575);
+  assert.equal(statement.total, 1);
+  assert.deepEqual(statement.items, []);
 });
 
 // ---------------------------------------------------------------- T1b — filtro não reseta acumulado

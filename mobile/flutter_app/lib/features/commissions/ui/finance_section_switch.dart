@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../shared/theme/ps_cores.dart';
+import '../../../shared/theme/ps_letra.dart';
 
 /// B-APP-ORG-2 (A3, tela) — a troca "Despesas | Comissões" no topo de
 /// Finanças (decisão do dono `D-DONO-2111-TELA-COMISSOES`, item 1). A barra de
@@ -60,7 +61,7 @@ class FinanceSectionSwitch extends StatelessWidget {
             BorderSide(color: context.psCores.borda),
           ),
           textStyle: const WidgetStatePropertyAll(
-            TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
+            TextStyle(fontSize: PsLetra.rotulo, fontWeight: FontWeight.w700),
           ),
         ),
       ),

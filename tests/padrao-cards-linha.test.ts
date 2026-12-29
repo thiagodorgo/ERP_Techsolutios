@@ -38,3 +38,51 @@ for (const [rota, arquivo, cartoes] of TELAS) {
     assert.match(ler("scripts/padrao-cards-medir.mjs"), new RegExp(`"${rota}"`));
   });
 }
+
+test("B-PADRAO-TRAVA-a: a grade canônica tem teto de 280 px a partir de 924 px", () => {
+  const css = ler("frontend/src/styles/app.css");
+  const start = css.indexOf("/* B-PADRAO-TRAVA-a:");
+  assert.notEqual(start, -1, "bloco da grade de indicadores");
+  const end = css.indexOf("\n}", start);
+  assert.ok(end > start, "fim da regra de 924 px");
+  const grade = css.slice(start, end);
+
+  assert.match(grade, /@media \(min-width: 924px\) \{/);
+  assert.match(grade, /--pat-kpi-max:\s*280px;/);
+  assert.match(grade, /--pat-kpi-gap:\s*12px;/);
+  assert.match(grade, /gap:\s*var\(--pat-kpi-gap\);/);
+  assert.ok(grade.includes("max-width: calc(var(--pat-kpi-cols) * var(--pat-kpi-max) + (var(--pat-kpi-cols) - 1) * var(--pat-kpi-gap));"));
+
+  for (const columns of [2, 3, 4, 5, 6]) {
+    const selector = `.pat-kpi-row--${columns} {`;
+    const declarations = `--pat-kpi-cols: ${columns}; grid-template-columns: repeat(${columns}, minmax(0, 1fr));`;
+    assert.ok(grade.includes(`${selector} ${declarations}`), `regra de ${columns} colunas`);
+  }
+  assert.match(grade, /@media \(max-width: 1180px\) \{\s*\.pat-kpi-row--5, \.pat-kpi-row--6 \{ --pat-kpi-cols: 3; grid-template-columns: repeat\(3, minmax\(0, 1fr\)\);/);
+});
+
+test("G3 Pátios usa a grade automática da biblioteca", () => {
+  const base = "frontend/src/modules/patios/yards/components/aparencias";
+  for (const name of ["PatiosViewB"]) {
+    const source = ler(`${base}/${name}.tsx`);
+    assert.match(source, /className="pat-kpi-row pat-kpi-row--auto" aria-live="polite"/, name);
+  }
+  const css = ler("frontend/src/styles/app.css");
+  assert.match(css, /\.pat-kpi-row--auto \{ grid-template-columns: repeat\(auto-fill, minmax\(170px, 1fr\)\); max-width: none; \}/);
+  assert.match(css, /\.pat-kpi-row--auto > \* \{ width: 100%; max-width: var\(--pat-kpi-max\); \}/);
+});
+
+test("G3/G4 Duplicadas e Auditoria usam o modificador canônico de quatro cartões", () => {
+  const fields = [
+    ["registry/parties/pages/DuplicadasPage.tsx", /className="pat-kpi-row pat-kpi-row--4" data-kpi-duplicadas/],
+    ["audit/pages/AuditTenantPage.tsx", /className="pat-kpi-row pat-kpi-row--4" aria-live="polite"/],
+  ] as const;
+  for (const [file, marker] of fields) {
+    assert.ok(marker.test(ler(`frontend/src/modules/${file}`)), file);
+  }
+});
+
+test("G5 a grade de Usuários atualiza o teto quando passa de seis para três colunas", () => {
+  const css = ler("frontend/src/styles/app.css");
+  assert.match(css, /\.users-appearance \.pat-kpi-row--6 \{ --pat-kpi-cols: 3; grid-template-columns: repeat\(3, minmax\(0, 1fr\)\); \}/);
+});

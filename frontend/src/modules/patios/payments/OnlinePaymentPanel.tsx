@@ -1,11 +1,12 @@
 import { Check, Clipboard, ExternalLink, RefreshCw, Search } from "lucide-react";
-import { useState, type CSSProperties } from "react";
+import { useState, type CSSProperties, type ReactNode } from "react";
 
 import { Alert, Badge, Button, Card, Skeleton } from "../../../components/ui";
 import { usePermissions } from "../../../providers/PermissionProvider";
 import { formatDateTime } from "../processes/processes.adapter";
 import { impoundPaymentHeldReasonLabel, impoundPaymentStatusLabel } from "./impound-payments.adapter";
 import { formatCents } from "./impound-payments.format";
+import { OnlinePaymentActions } from "./OnlinePaymentActions";
 import type { ImpoundPayment, ImpoundPaymentReadError, ImpoundPaymentStatus } from "./impound-payments.types";
 import { useImpoundPayment, type PaymentRequery } from "./useImpoundPayment";
 
@@ -125,6 +126,7 @@ export function OnlinePaymentView({
   loaded,
   error,
   reload,
+  actions = null,
   requery,
   onConsult,
 }: {
@@ -136,11 +138,12 @@ export function OnlinePaymentView({
   readonly loaded: boolean;
   readonly error: ImpoundPaymentReadError | null;
   readonly reload: () => void | Promise<void>;
+  readonly actions?: ReactNode;
 }) {
   const showNoChargeNotice = !loading && error === null && payment === null;
   return (
     <Card
-      title="Pagamento on-line (PIX)"
+      title="Pagamento on-line"
       action={
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
           {onConsult && payment && CONSULTABLE.includes(payment.status) ? (
@@ -171,11 +174,12 @@ export function OnlinePaymentView({
         </Alert>
       ) : null}
       {showNoChargeNotice ? (
-        <Alert title="Sem cobrança on-line" tone="info">
-          {NO_CHARGE_NOTICE}
+        <Alert title={history.length > 0 ? "Cobranças no histórico" : "Sem cobrança on-line"} tone="info">
+          {history.length > 0 ? "As cobranças anteriores estão no histórico deste processo." : NO_CHARGE_NOTICE}
         </Alert>
       ) : null}
       {payment ? <PaymentDetails payment={payment} /> : null}
+      {actions}
       {history.length > 0 ? (
         <details style={{ marginTop: 12 }}>
           <summary style={{ cursor: "pointer", fontWeight: 700 }}>Histórico ({history.length})</summary>
@@ -193,13 +197,28 @@ export function OnlinePaymentView({
 }
 
 export function OnlinePaymentPanel({ processId, onConfirmed }: { readonly processId: string; readonly onConfirmed?: () => void }) {
+  const view = useImpoundPayment(processId, true);
   const { can } = usePermissions();
-  const { consult, ...view } = useImpoundPayment(processId, true);
-  const allowed = can("impound_payments:requery") && can("screen:impound_online_payment");
+  const screen = can("screen:impound_online_payment");
+  const allowed = screen && can("impound_payments:requery");
+  const consultInHeader = allowed && view.payment !== null && CONSULTABLE.includes(view.payment.status);
   async function consultAndRefresh(): Promise<void> {
-    if ((await consult()) === "confirmed") onConfirmed?.();
+    if ((await view.consult()) === "confirmed") onConfirmed?.();
   }
-  return <OnlinePaymentView {...view} onConsult={allowed ? () => void consultAndRefresh() : undefined} />;
+  // Só com a leitura boa em mãos: sem saber se há cobrança, não se oferece gerar outra.
+  const actions = view.loaded && !view.error ? (
+    <OnlinePaymentActions
+      key={`${view.tenantId}:${processId}`}
+      context={view.context}
+      processId={processId}
+      payment={view.payment}
+      history={view.history}
+      canCreate={screen && can("charging:online_payment")}
+      canRequery={allowed && !consultInHeader}
+      onChanged={view.reload}
+    />
+  ) : null;
+  return <OnlinePaymentView {...view} actions={actions} onConsult={consultInHeader ? () => void consultAndRefresh() : undefined} />;
 }
 
 export default OnlinePaymentPanel;

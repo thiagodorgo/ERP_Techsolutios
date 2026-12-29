@@ -46,9 +46,9 @@ export function buildAuctionPickupExport(format: "csv" | "xlsx" | "pdf", project
     if (column.total && projection.money_restricted) return "";
     return column.value(item) ?? "";
   }));
-  const total = projection.money_restricted
-    ? ""
-    : moneyFromDecimalStrings(projection.items.flatMap((item) => item.sold_amount === null ? [] : [item.sold_amount]));
+  const amounts = projection.items.flatMap((item) => item.sold_amount === null ? [] : [item.sold_amount]);
+  const hasUnknownTotal = projection.items.length > 0 && amounts.length === 0;
+  const total = projection.money_restricted || hasUnknownTotal ? "" : moneyFromDecimalStrings(amounts);
   rows.push(columns.map((column, index) => index === 0 ? "TOTAL" : column.total ? total : ""));
 
   const fileName = `retirados-leilao.${format}`;

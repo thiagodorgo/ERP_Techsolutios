@@ -107,7 +107,7 @@ async function fixture(t: TestContext) {
     // Todo o estado guardado pelo repositório: evento, lotes, trilha e o que vier a ser acrescentado.
     state: () => structuredClone(Object.fromEntries(
       Object.entries(repo).filter(([, value]) => typeof value !== "function"))) as Record<string, unknown[]>,
-    include: (processId: string) => svc.addLots({ tenantId, userId }, event.id, { process_ids: [processId] }),
+    include: (processId: string) => svc.addLots({ tenantId, userId }, event.id, { classification: "CONSERVED", process_ids: [processId] }),
     preview: (permissions: readonly string[], processIds: readonly string[]) =>
       svc.previewLots({ tenantId, userId, permissions }, event.id, { process_ids: processIds }),
     publish: () => repo.publish(tenantId, event.id, userId, new Date()),

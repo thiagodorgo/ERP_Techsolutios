@@ -300,7 +300,7 @@ export class PrismaExternalLookupRepository implements ExternalLookupRepository,
         `;
       }
       const lookupKind = (input as Record<string, unknown>).lookupKind as "OWNER" | "VEHICLE" | undefined ?? "OWNER";
-      const call = await tx.externalLookupCall.create({ data: { tenant_id: input.tenantId, user_id: input.userId, process_id: input.processId, lookup_kind: lookupKind, source: input.source, status: "FAILED", unit_cost: input.unitCost, currency: input.currency, failure_reason: reason, reservation_id: input.reservation.id } });
+      const call = await tx.externalLookupCall.create({ data: { tenant_id: input.tenantId, user_id: input.userId, process_id: input.processId, lookup_kind: lookupKind, source: input.source, status: "FAILED", unit_cost: "0", currency: input.currency, failure_reason: reason, reservation_id: input.reservation.id } });
       return { id: call.id, status: "FAILED", source: call.source, occurredAt: call.occurred_at, partyCreated: false, contactsAdded: null, application: null };
     });
   }

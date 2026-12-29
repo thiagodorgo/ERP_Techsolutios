@@ -256,7 +256,7 @@ async function withBillingApi(callback: (context: BillingApiContext) => Promise<
     const created = await requestJson(baseUrl, "/api/v1/work-orders", {
       method: "POST",
       headers: authHeaders(tenant, user, "manager"),
-      body: { title, ...(yardId ? { yard_id: yardId } : {}) },
+      body: { service_details: { is_vehicle: false }, title, ...(yardId ? { yard_id: yardId } : {}) },
     });
     assert.equal(created.status, 201, JSON.stringify(created.body));
     const id = created.body.data.id as string;

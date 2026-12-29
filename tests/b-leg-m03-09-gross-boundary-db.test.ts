@@ -7,6 +7,7 @@ import { withTenantRls } from "../src/database/rls.js";
 import { PrismaSettlementUnitRunner } from "../src/modules/charging/charge-prisma.repository.js";
 import { writeLedgerInTx } from "../src/modules/impound-payments/impound-payment-ledger.prisma.js";
 import { buildLedgerSnapshot } from "../src/modules/impound-payments/impound-payment-ledger.service.js";
+import { readStripe05bObligation } from "../src/modules/impound-payments/impound-payment-payout-basis.js";
 import { RlsPrismaImpoundPaymentRepository } from "../src/modules/impound-payments/impound-payment-prisma.repository.js";
 import type { TrustedImpoundPayment } from "../src/modules/impound-payments/impound-payment.types.js";
 import { runPatioChargeDispatch } from "../src/modules/impound-payments/patio-charge.dispatch.js";
@@ -28,7 +29,7 @@ const queuedAt = new Date("2099-02-13T12:00:00.000Z");
 const paidAt = new Date("2099-02-13T15:00:00.000Z");
 const registeredAt = new Date("2099-02-14T15:00:00.000Z");
 
-async function fixture(t: TestContext) {
+async function fixture(t: TestContext, afterIntentRead?: () => Promise<void>) {
   const mark = randomUUID();
   const tenant = await db.tenant.create({ data: { name: mark, slug: mark } });
   const tenantId = tenant.id;
@@ -63,6 +64,10 @@ async function fixture(t: TestContext) {
       VALUES (${tenantId}::uuid, 'stripe', 'organization', ARRAY['pix']) RETURNING id
     `;
     await tx.$executeRaw`
+      INSERT INTO provider_connections (id, tenant_id, kind, provider, environment, label, status, created_by)
+      VALUES (${connection.id}::uuid, ${tenantId}::uuid, 'payment', 'stripe', 'sandbox', 'Stripe teste', 'active', gen_random_uuid())
+    `;
+    await tx.$executeRaw`
       INSERT INTO billing_provider_configs (provider, kind)
       VALUES ('stripe', 'payment') ON CONFLICT (provider) DO NOTHING
     `;
@@ -75,7 +80,7 @@ async function fixture(t: TestContext) {
       tenantId, yardId: yard.id, intentId: randomUUID(), operation: "charge:pix",
       serviceDueCents: 10_000, platformMarginPercentage: "2.5",
       yardAmountCents: 8_000, managerAmountCents: 2_000,
-      yardRecipientRef: "yard-ref", managerRecipientRef: "manager-ref", platformRecipientRef: "platform-ref",
+      yardRecipientRef: "yard-ref", managerRecipientRef: "manager-ref", platformRecipientRef: "PLATFORM_MARGIN",
       chargeBusinessAt: queuedAt, createdBy: actor.id,
       tariff: {
         id: tariff.id, provider: "stripe", currency: "BRL", paymentMethod: "pix", cardRegion: "not_applicable",
@@ -120,10 +125,15 @@ async function fixture(t: TestContext) {
   });
   const repo = new PrismaPatioChargeRepository(scopedDispatchDb);
   const intents = new RlsPrismaImpoundPaymentRepository(db);
+  const runner = new PrismaSettlementUnitRunner(db);
   const consumer = composePatioSettlement({
-    runner: new PrismaSettlementUnitRunner(db),
+    runner,
     resolveReference: intents.resolveImpoundPaymentReference.bind(intents),
-    findIntent: intents.findById.bind(intents),
+    async findIntent(organizationId, intentId) {
+      const intent = await intents.findById(organizationId, intentId);
+      await afterIntentRead?.();
+      return intent;
+    },
     now: () => registeredAt,
     persistStripeFee: true,
   });
@@ -153,7 +163,9 @@ async function fixture(t: TestContext) {
       adjustmentPending: false, feeMovementId: "txn_" + mark,
     },
   });
-  return { ledger, repo, transport, dispatch, queue, sendState, rows, notice, reconcile: consumer.reconcileTrustedImpoundPayment };
+  const obligation = (settlementId: string) => runner.run(tenantId, unit =>
+    readStripe05bObligation({ tenantId, unit }, settlementId));
+  return { ledger, repo, transport, dispatch, queue, sendState, rows, notice, obligation, reconcile: consumer.reconcileTrustedImpoundPayment };
 }
 
 type CheckoutSession = {
@@ -278,6 +290,48 @@ test("T-F2-10 · aceite, falha local e reenvio com a mesma identidade produzem u
   assert.equal(settled.receipts[0].external_charge_id, fact.stripeCharge?.chargeId);
   assert.equal(await w.reconcile({ ...fact, externalEventId: fact.externalEventId + "_replay" }), "applied");
   assert.deepEqual(await w.rows(), settled);
+});
+
+test("T-F2-05 · dois avisos da mesma captura deixam uma baixa e uma obrigação de repasse", { timeout: 30_000 }, async t => {
+  let releaseReads!: () => void;
+  const bothRead = new Promise<void>(resolve => { releaseReads = resolve; });
+  t.after(() => releaseReads());
+  let readers = 0;
+  const w = await fixture(t, async () => {
+    if (++readers === 2) releaseReads();
+    await bothRead;
+  });
+  assert.equal((await w.dispatch()).outcomes.sent, 1);
+  const { ledger } = await w.sendState();
+  assert.ok(ledger.provider_charge_id);
+
+  const fact = w.notice(ledger.provider_charge_id, w.ledger.amountCents);
+  const outcomes = await Promise.all([
+    w.reconcile(fact),
+    w.reconcile({ ...fact, externalEventId: fact.externalEventId + "_second" }),
+  ]);
+  assert.deepEqual(outcomes, ["applied", "applied"]);
+  assert.equal(readers, 2);
+
+  const state = await w.rows();
+  assert.equal(state.acts.length, 1);
+  assert.equal(state.receipts.length, 1);
+  assert.equal(state.titles.length, 1);
+  assert.equal(state.entries.length, 1);
+  assert.equal(state.events.length, 1);
+  assert.deepEqual(
+    [state.events[0].gross_cents, state.receipts[0].applied_service_cents, state.receipts[0].held_service_cents],
+    [BigInt(w.ledger.amountCents), 10_000n, 0n],
+  );
+  assert.equal(Number(state.entries[0].amount), 100);
+  const obligation = await w.obligation(state.acts[0].id);
+  assert.ok(obligation);
+  assert.equal(obligation.obligationKey, `stripe05b:v1:${w.ledger.tenantId}:${ledger.id}:${state.acts[0].id}`);
+  assert.deepEqual(
+    Object.fromEntries(obligation.parts.map(part => [part.kind, part.amountCents])),
+    { YARD: 8_000, MANAGER: 2_000, PLATFORM_MARGIN: 250 },
+  );
+  assert.deepEqual(obligation.allocatedFactKeys, [state.events[0].provider_fact_key]);
 });
 
 test("T-F2B-05 · prova incompleta não quita e confirmação abaixo do bruto registra ingresso retido", async t => {

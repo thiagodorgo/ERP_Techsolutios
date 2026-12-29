@@ -124,10 +124,11 @@ export function ProcessoDossieViewC(props: ProcessoDossieViewProps) {
     { id: "docs", label: "Documentos", summary: `${formatCount(documentsCount)} ofício(s) recebido(s)`, content: sections.documents },
     {
       id: "liberacao",
-      label: "Débitos e liberação",
-      summary: "Guia de débitos, liberação e leilão",
+      label: sections.debts ? "Débitos e liberação" : "Liberação",
+      summary: sections.debts ? "Guia de débitos, liberação e leilão" : "Liberação e leilão",
       content: (
         <>
+          {sections.entryComposition}
           {sections.debts}
           {sections.release}
           {sections.auction}

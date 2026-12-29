@@ -1297,21 +1297,14 @@
       ],
       "conferidoEm": {
         "arquivo": "src/modules/auction/auction.service.ts",
-        "funcao": "addLots"
+        "funcao": "includeLots"
       },
       "tela": null,
-      "teste": null,
+      "teste": "tests/b-leg-m06-02-portas-db.test.ts",
       "rotas": [
         "POST /api/v1/auction-events/:eventId/lots"
       ],
-      "falta": {
-        "bloco": "F13",
-        "nota": "número + classificação (linha 37); ainda não cobrados pelo servidor: number, classification (a rota não recebe número)"
-      },
-      "naoCobrados": [
-        "number",
-        "classification"
-      ]
+      "falta": null
     },
     "checklistApplicabilityRule": {
       "classe": "CADASTRO",
@@ -2093,6 +2086,47 @@
       ],
       "falta": null,
       "motivo": "Aposenta uma conexão existente com justificativa registrada na auditoria."
+    },
+    "payoutCharge": {
+      "classe": "INTERNO",
+      "door": "internal",
+      "exige": ["tenant_id", "intent_id", "process_id", "yard_id", "rule_business_at", "service_due_amount", "gross_amount"],
+      "conferidoEm": { "arquivo": "src/modules/payouts/payout-allocation-prisma.repository.ts", "funcao": "reservePlan" },
+      "tela": null, "teste": "tests/b-leg-m03-05b-ledger-route-db.test.ts", "rotas": [], "falta": null,
+      "motivo": "Congela os valores do repasse e os vínculos da intenção de pagamento na transação do livro."
+    },
+    "payoutAllocation": {
+      "classe": "INTERNO",
+      "door": "internal",
+      "exige": ["tenant_id", "charge_id", "intent_id", "process_id", "kind", "recipient_id", "amount", "status"],
+      "conferidoEm": { "arquivo": "src/modules/payouts/payout-allocation-prisma.repository.ts", "funcao": "reservePlan" },
+      "tela": null, "teste": "tests/b-leg-m03-05b-ledger-route-db.test.ts", "rotas": [], "falta": null,
+      "motivo": "Cada parte é calculada pelo motor e vinculada à cobrança e ao destinatário na mesma transação."
+    },
+    "payoutHold": {
+      "classe": "INTERNO",
+      "door": "internal",
+      "exige": ["tenant_id", "charge_id", "intent_id", "process_id", "due_recipient_id", "reason", "amount", "remaining_amount", "status"],
+      "conferidoEm": { "arquivo": "src/modules/payouts/payout-allocation-prisma.repository.ts", "funcao": "reservePlan" },
+      "tela": null, "teste": "tests/b-leg-m03-05b-ledger-route-db.test.ts", "rotas": [], "falta": null,
+      "motivo": "O motor cria a retenção com valor não nulo, identificando o destinatário e a cobrança que originaram o saldo."
+    },
+    "providerWebhookRoute": {
+      "classe": "INTERNO",
+      "door": "internal",
+      "exige": ["tenant_id", "connection_id", "webhook_key_hash", "created_by"],
+      "conferidoEm": { "arquivo": "src/modules/provider-connections/provider-store.ts", "funcao": "rotateWebhookKey" },
+      "tela": null, "teste": "tests/b-prov-f4c-webhook-db.test.ts",
+      "rotas": ["POST /api/v1/provider-connections/:connectionId/webhook-key"], "falta": null,
+      "motivo": "Gera uma chave para uma conexão de pagamento Stripe existente e não aposentada sob a organização autenticada."
+    },
+    "providerWebhookEvent": {
+      "classe": "INTERNO",
+      "door": "internal",
+      "exige": ["tenant_id", "connection_id", "provider_event_id", "outcome"],
+      "conferidoEm": { "arquivo": "src/modules/provider-connections/provider-webhook-prisma.repository.ts", "funcao": "record" },
+      "tela": null, "teste": "tests/b-prov-f4c-webhook-db.test.ts", "rotas": [], "falta": null,
+      "motivo": "Depois de validar o evento do provedor, grava seu identificador e resultado de tratamento na conexão vinculada."
     },
     "providerConnectionCredential": {
       "classe": "INTERNO",

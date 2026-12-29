@@ -955,7 +955,7 @@ for (const papel of ["tenant_admin", "manager"] as const) {
         if (caso === "inexistente") {
           workOrderId = randomUUID();
         } else if (caso === "de outra organização") {
-          const criada = await ctx.req("/api/v1/work-orders", { method: "POST", headers: ctx.h(seed.tecnicoX, "manager", seed.tenantB), body: { title: "OS da outra organização" } });
+          const criada = await ctx.req("/api/v1/work-orders", { method: "POST", headers: ctx.h(seed.tecnicoX, "manager", seed.tenantB), body: { service_details: { is_vehicle: false }, title: "OS da outra organização" } });
           assert.equal(criada.status, 201, JSON.stringify(criada.body));
           workOrderId = criada.body.data.id as string;
         } else {

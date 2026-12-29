@@ -16,7 +16,7 @@ export type LegacyImportYardSnapshot = LegacyImportBatchIdentity &
 const YARD_INPUT_FIELDS = new Set<string>([
   "tenantId", "sourceSystem", "sourceSnapshot", "extractorVersion", "transformerVersion", "dictionaryVersion",
   "scope", "sourceOrganizationMapVersion", "sourceOrganizationMap", "actorUserId", "existingBatchId",
-  "targetYardLegacyId", "manifest", "columns", "tables", "yardProjection", "userProjection",
+  "targetYardLegacyId", "manifest", "columns", "tables", "yardProjection", "userProjection", "m05Projection",
 ] satisfies (keyof RunLegacyImportInput)[]);
 
 export function assertLegacyImportYardChannels(input: RunLegacyImportInput): void {
@@ -62,8 +62,15 @@ export function prepareLegacyImportYardWork(
     if (!plannedNames.has(name)) throw new Error(`legacy_table_plan_missing:${name}`);
   }
 
+  const patios = tables.find(({ name }) => name === "patios");
+  const m05Projection = approved.m05Projection && patios ? {
+    ...approved.m05Projection,
+    rows: { patios: patios.rows },
+    paidYardSourceKeys: approved.m05Projection.paidYardSourceKeys?.filter((key) => positiveLegacyId(key) === targetYardLegacyId),
+  } : undefined;
+
   return {
-    input: { ...approved, targetYardLegacyId, columns, tables },
+    input: { ...approved, targetYardLegacyId, columns, tables, m05Projection },
     checkpoint: { sourceSystem: approved.sourceSystem, organizationMapDigest, tables: tableNames },
   };
 }

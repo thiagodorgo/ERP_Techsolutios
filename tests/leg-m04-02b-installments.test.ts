@@ -25,6 +25,7 @@ test("T-B1: 1.000,00 em 3 parcelas — 01/03..03/03, mesmo documento e mesmo lau
   await withMemory(async ({ service, actor }) => {
     for (const direction of ["receivable", "payable"] as const) {
       const result = await service.createInstallments(actor, {
+        account_id: await seedMemoryTitleAccount(actor.tenantId),
         direction,
         party_type: direction === "receivable" ? "customer" : "supplier",
         party_name: direction === "receivable" ? "Cliente parcelado" : "Fornecedor parcelado",
@@ -133,6 +134,7 @@ test("T-B3: grade informada com soma != total -> 422 installment_sum_mismatch e 
   await withMemory(async ({ service, actor, countTitles, findLaunch }) => {
     const clientActionId = randomUUID();
     const body = {
+      account_id: await seedMemoryTitleAccount(actor.tenantId),
       direction: "payable",
       party_type: "supplier",
       party_name: "Fornecedor grade",

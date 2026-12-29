@@ -10,6 +10,7 @@ import test from "node:test";
 import type { PrismaClient } from "@prisma/client";
 
 import { createEphemeralRole } from "./helpers/auth-identity-fixture.js";
+import { clearFleetTrackingFixture, seedFleetTrackingFixture } from "./helpers/fleet-tracking-fixture.js";
 import {
   CANARIOS,
   CLASSE_LISTA,
@@ -101,6 +102,7 @@ if (!connectionString) {
       };
       const T = await novaOrg("a");
       const TX = await novaOrg("x");
+      await seedFleetTrackingFixture(admin, T);
       await garantirPatioDaOs(admin, T);
       const papeis = new Map<string, string>();
       const papelDaOrg = async (_tenantId: string, key: string): Promise<string> => {
@@ -232,7 +234,7 @@ if (!connectionString) {
       );
       const G = h(u.gestor);
       const os = async (titulo: string, checklistId?: string) => {
-        const r = await http("POST", "/api/v1/work-orders", G, { title: titulo, priority: "urgent", ...(checklistId ? { checklistId } : {}) });
+        const r = await http("POST", "/api/v1/work-orders", G, { service_details: { is_vehicle: false }, title: titulo, priority: "urgent", ...(checklistId ? { checklistId } : {}) });
         assert.equal(r.s, 201, `OS ${titulo}: ${r.text}`);
         return r.j.data.id as string;
       };
@@ -266,7 +268,7 @@ if (!connectionString) {
         classe: INST[x.chave].classe,
         marcador: INST[x.chave].marcador ?? "",
       }));
-      assert.equal(ENTRADAS.length, 22, "as 21 rotas (R10 em duas formas) do bloco no instantâneo");
+      assert.equal(ENTRADAS.length, 24, "as 23 rotas (R10 em duas formas) do bloco no instantâneo");
       type E = (typeof ENTRADAS)[number];
       const metodo = (e: E) => e.chave.slice(0, e.chave.indexOf(" "));
       const aleatoria = (e: E) => {
@@ -307,7 +309,7 @@ if (!connectionString) {
       // D-NEG · technician — o technician sozinho (sem field_dispatch:read, como finance+tec) é escopado: sem OS atribuída,
       // recebe o inexistente, a lista sem a OS-X e o painel com total = 0.
       for (const e of ENTRADAS.filter((x) => !DESPACHO.has(x.r))) await t.test(`D-NEG · technician · ${e.r}`, () => negado(e, h(u.TEC), 0, `D-NEG technician ${e.r}`));
-      const VISTORIA = new Set(["R10a", "R10b", "R11", "R12"]);
+      const VISTORIA = new Set(["R10a", "R10b", "R11", "R12", "R22", "R23"]);
       for (const e of ENTRADAS.filter((entrada) => !VISTORIA.has(entrada.r))) {
         await t.test(`D-UNIAO · field_dispatcher+ft · ${e.r}`, () => le(e, h(u.U), `D-UNIAO ${e.r}`));
       }
@@ -474,7 +476,10 @@ if (!connectionString) {
       } catch {
         // sem uso de nuvem pendente
       }
-      for (const tenantId of tenants) await teardown(admin, tenantId);
+      for (const tenantId of tenants) {
+        await clearFleetTrackingFixture(admin, tenantId);
+        await teardown(admin, tenantId);
+      }
       await efemera.drop();
       await admin.$disconnect();
       fs.rmSync(dirAnexos, { recursive: true, force: true });

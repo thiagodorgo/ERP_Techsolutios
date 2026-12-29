@@ -165,7 +165,10 @@ export class PrismaMonthlyAuthorityRepository {
     tx: Prisma.TransactionClient,
     request: Awaited<ReturnType<PrismaMonthlyAuthorityRepository["prepareRead"]>>,
     page?: Page,
-  ) {
+  ): Promise<ReturnType<typeof projectMonthlyAuthorityCustody> & {
+    readonly history: MonthlyAuthorityHistoricalRecord[];
+    readonly custodyCoveragePartial?: boolean;
+  }> {
     const { access, tenantId, filters, window, unitIds, timeZone } = request;
     const empty = () => ({ ...projectMonthlyAuthorityCustody([], filters, page), history: [] as MonthlyAuthorityHistoricalRecord[] });
     if (window === null || unitIds?.length === 0) return empty();
@@ -227,6 +230,7 @@ export class PrismaMonthlyAuthorityRepository {
       },
     });
 
+    const coverageOnly = new Set<string>();
     const visible = processes.flatMap((process) => {
       const transfers = process.yard_transfers.flatMap(receivedTransfer);
       const yardId = process.yard_id ?? transfers.at(-1)?.toYardId;
@@ -244,16 +248,30 @@ export class PrismaMonthlyAuthorityRepository {
         ...(voidedAt === null ? {} : { voidedAt }),
         ...(legacyRecyclingAt === undefined ? {} : { legacyRecyclingAt }),
       }, window, { allowedYardIds });
-      if (position.entry === null && position.exit === null && position.inYardId === null) return [];
+      if (position.entry === null && position.exit === null && position.inYardId === null) {
+        if (position.coverage.includes("legacy_recycling_exit_unverified")) coverageOnly.add(process.id);
+        return [];
+      }
       return [{ processId: process.id, position }];
     });
+    const agreement = filters.transferredFromPreviousAgreement;
+    const visibleIds = visible.map(({ processId }) => processId);
+    // Sem filtro, o aviso vem da cronologia. Com filtro, a ficha vinculada fornece só o marcador.
+    const markerIds = agreement === undefined ? [] : [...coverageOnly];
     const history = await readMonthlyAuthorityHistory(
-      tx, { tenantId, window, timeZone, allowedYardIds, unitIds, filters }, visible.map(({ processId }) => processId),
+      tx, { tenantId, window, timeZone, allowedYardIds, unitIds, filters }, [...visibleIds, ...markerIds],
     );
-    const custody = projectMonthlyAuthorityCustody(composeMonthlyAuthorityCustody(visible, history), filters, page);
+    const isCoverageOnly = (row: MonthlyAuthorityHistoricalRecord) =>
+      row.promotedProcessId !== null && coverageOnly.has(row.promotedProcessId);
+    const movementHistory = history.filter((row) => !isCoverageOnly(row));
+    const custody = projectMonthlyAuthorityCustody(composeMonthlyAuthorityCustody(visible, movementHistory), filters, page);
+    const custodyCoveragePartial = coverageOnly.size > 0 && (
+      agreement === undefined || history.some((row) => isCoverageOnly(row) && matchesPreviousAgreement(row, agreement))
+    );
     return {
       ...custody,
-      history: history.filter((row) => matchesPreviousAgreement(row, filters.transferredFromPreviousAgreement)),
+      history: movementHistory.filter((row) => matchesPreviousAgreement(row, agreement)),
+      ...(custodyCoveragePartial ? { custodyCoveragePartial } : {}),
     };
   }
 }

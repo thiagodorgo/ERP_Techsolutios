@@ -79,6 +79,20 @@ export async function getLegacyArchiveMediaCounters(context: LegacyArchiveApiCon
   return payload.data?.media_counters ?? [];
 }
 
+// B-LEG-M02-15 15d — contadores declarado × achado pela ORIGEM (vale para vistoria antiga sem registro nem processo).
+// Busca exata: tipo de vistoria + código antigo. 404 é a resposta única do servidor para "não existe" e "fora do alcance".
+export async function getLegacyArchiveOriginCounters(context: LegacyArchiveApiContext, sourceTable: string, sourceKey: string): Promise<unknown[]> {
+  if (isMockMode()) return [];
+  const query = new URLSearchParams({ sourceSystem: "patio_legacy", sourceTable, sourceKey });
+  try {
+    const payload = await apiRequest<{ data?: unknown[] }>(`/legacy-archive/media-counters?${query.toString()}`, context);
+    return payload.data ?? [];
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 404) return [];
+    throw error;
+  }
+}
+
 // B-LEG-M11-08b — os números do recorte (indicadores, abas, gráficos, blocos de destino). Modo mock → vazio honesto.
 export async function getLegacyArchiveSummary(context: LegacyArchiveApiContext, screen: LegacyArchiveScreen): Promise<LegacyArchiveSummaryData> {
   if (isMockMode()) return emptyLegacyArchiveSummaryData("mock");

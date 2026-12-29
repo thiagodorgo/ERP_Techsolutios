@@ -270,6 +270,12 @@ test("G1 · A-10 atendimento fecha a partição conforme o estado", () => {
       assert.equal(result.status, expected.length === 0 ? "ready" : "blocked", label);
       for (const blocker of expected) assert.ok(result.blockerCodes.includes(blocker), label);
 
+      if (state === "open" && held > 0 && expected.length === 0) {
+        const unapprovedWait = evaluateM09CutoverReadiness({ ...input, rehearsals, reconciliation, pending: [] });
+        assert.equal(unapprovedWait.status, "blocked", label);
+        assert.ok(unapprovedWait.blockerCodes.includes("pending_issues_blocking"), label);
+      }
+
       if (expected.some((blocker) => blocker === "completed_attendance_without_history")) {
         const invalidRehearsals = rehearsals.map((receipt) => {
           const attendance = receipt.partitions.find((row) => row.table === table)!;
@@ -405,6 +411,21 @@ test("07a D-M14-11 só admite pendência não crítica com aceite escrito", () =
     [{ ...accepted, state: "unknown" }], [{ ...accepted, disposition: "blocking" as const }],
     ...(["money", "fiscal", "media"] as const).map((category) => [{ ...accepted, category }]),
   ]) assert.ok(evaluateM09CutoverReadiness({ ...withHeld, pending }).blockerCodes.includes("pending_issues_blocking"));
+});
+
+test("T-07B-07: o recibo M09 exige o hash do conteúdo reconciliado pelo M14", () => {
+  const { input } = readinessFixture();
+  const original = input.reconciliation;
+  assert.equal(evaluateM09CutoverReadiness(input).status, "ready");
+  const changedReports = [
+    ["hash trocado", { ...original, integritySha256: ref("hash de outro conteúdo") }],
+    ["mídia alterada", { ...original, media: { ...original.media, objects: original.media.objects + 1 } }],
+  ] as const;
+  for (const [label, reconciliation] of changedReports) {
+    const result = evaluateM09CutoverReadiness({ ...input, reconciliation });
+    assert.equal(result.status, "blocked", label);
+    assert.deepEqual(result.blockerCodes, ["reconciliation_invalid"], label);
+  }
 });
 
 test("T-07A-06 recibo de prontidão contém somente a allowlist", () => {

@@ -28,6 +28,7 @@ import '../../checklists/data/checklist_repository.dart';
 import '../../prestador/data/prestador_local_store.dart';
 import '../../prestador/data/prestador_repository.dart';
 import '../domain/work_order_models.dart';
+import 'work_order_vehicle.dart';
 import '../domain/tow_intake_draft.dart';
 import 'work_order_conflict_resolution_service.dart';
 import 'work_order_local_store.dart';
@@ -663,6 +664,8 @@ class WorkOrderRepository extends ChangeNotifier {
     WorkOrderYardOption? yard,
     DateTime? scheduledAt,
     String? checklistId,
+    bool? isVehicle,
+    String? plate,
   }) => _serial(
     () => _createWorkOrderLocked(
       title: title,
@@ -672,6 +675,8 @@ class WorkOrderRepository extends ChangeNotifier {
       yard: yard,
       scheduledAt: scheduledAt,
       checklistId: checklistId,
+      isVehicle: isVehicle,
+      plate: plate,
     ),
   );
 
@@ -1034,6 +1039,8 @@ class WorkOrderRepository extends ChangeNotifier {
     WorkOrderYardOption? yard,
     DateTime? scheduledAt,
     String? checklistId,
+    bool? isVehicle,
+    String? plate,
   }) async {
     final now = DateTime.now().toUtc();
     final localId = 'wo-local-${_uuid.v4()}';
@@ -1066,6 +1073,8 @@ class WorkOrderRepository extends ChangeNotifier {
         'priority': priority.name,
         'scheduled_at': scheduledAt?.toIso8601String(),
         'checklist_id': checklistId,
+        WorkOrderVehicleContract.flagField: ?isVehicle,
+        WorkOrderVehicleContract.plateField: ?plate,
         // Sem lista de pátios no aparelho a OS é guardada sem pátio; o servidor o pede no envio.
         if (yard != null) ...{
           WorkOrderYardContract.yardIdField: yard.id,

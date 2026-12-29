@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/bootstrap/bootstrap_repository.dart';
 import '../../../core/evidence/evidence_blob_store.dart';
+import '../../../core/evidence/evidence_picker.dart';
 import '../../../core/bootstrap/bootstrap_session.dart';
 import '../../../core/local_db/database_provider.dart';
 import '../../../core/local_db/drift_expense_local_store.dart';
@@ -41,6 +42,7 @@ class LocalExpenseRepository extends ChangeNotifier {
   final SyncActionFactory _actionFactory;
   final ExpenseLocalStore _localStore;
   final EvidenceBlobStore? _blobStore;
+  final _fallbackDrafts = InMemoryExpenseLocalStore();
   List<ExpenseReport> _reports;
   bool _loaded = false;
   int _reportSequence = 10;
@@ -48,6 +50,35 @@ class LocalExpenseRepository extends ChangeNotifier {
   int _receiptSequence = 10;
 
   List<ExpenseReport> get reports => List.unmodifiable(_reports);
+
+  ExpenseDraftScope damageDraftScope(String reportId) =>
+      (_session.activeTenant.tenantId, _session.user.userId, reportId);
+
+  ExpenseDamageDraftStore get _damageDrafts {
+    final store = _localStore;
+    return store is ExpenseDamageDraftStore
+        ? store as ExpenseDamageDraftStore
+        : _fallbackDrafts;
+  }
+
+  Future<Map<DamageEvidenceSlot, EvidencePickerResult>> loadDamageEvidence(
+    String reportId,
+  ) => _damageDrafts.loadDamageEvidence(damageDraftScope(reportId));
+
+  Future<void> saveDamageEvidence(
+    String reportId,
+    DamageEvidenceSlot slot,
+    EvidencePickerResult evidence,
+  ) async {
+    if (evidence.bytes?.isNotEmpty != true || evidence.sha256 == null) {
+      throw StateError('invalid_damage_evidence');
+    }
+    await _damageDrafts.saveDamageEvidence(
+      damageDraftScope(reportId),
+      slot,
+      evidence,
+    );
+  }
 
   Future<void> load({bool seedIfEmpty = false}) async {
     if (_loaded) {
@@ -158,6 +189,7 @@ class LocalExpenseRepository extends ChangeNotifier {
     String? odometerKm,
     String? damageDescription,
     bool attachReceiptPlaceholder = false,
+    Map<DamageEvidenceSlot, EvidencePickerResult> damageEvidence = const {},
   }) async {
     await load();
     final report = findReport(reportId);
@@ -167,6 +199,43 @@ class LocalExpenseRepository extends ChangeNotifier {
 
     final itemLocalId = 'item-local-${_itemSequence++}';
     final spentAt = DateTime.now().toUtc();
+    final damageReceipts = <Receipt>[];
+    if (damageEvidence.isNotEmpty) {
+      final blobStore = _blobStore;
+      if (categoryId != 'damage' ||
+          report.employeeId != _session.user.userId ||
+          blobStore == null ||
+          !DamageEvidenceSlot.values.every(damageEvidence.containsKey)) {
+        throw StateError('invalid_damage_draft');
+      }
+      for (final slot in DamageEvidenceSlot.values) {
+        final evidence = damageEvidence[slot]!;
+        final bytes = evidence.bytes!;
+        final reference = await blobStore.save(
+          bytes,
+          contentType: evidence.mimeType,
+        );
+        damageReceipts.add(
+          Receipt(
+            localId: 'receipt-local-${_receiptSequence++}',
+            tenantId: report.tenantId,
+            reportLocalId: report.localId,
+            itemLocalId: itemLocalId,
+            fileName: evidence.fileName,
+            mimeType: evidence.mimeType,
+            sizeBytes: bytes.length,
+            localReference: reference,
+            sha256Hash: evidence.sha256,
+            captureSource:
+                evidence.captureSource == EvidenceCaptureSource.camera
+                ? ReceiptCaptureSource.camera
+                : ReceiptCaptureSource.gallery,
+            uploadStatus: ReceiptUploadStatus.pending,
+            createdAt: spentAt,
+          ),
+        );
+      }
+    }
     final item = ExpenseItem(
       localId: itemLocalId,
       tenantId: report.tenantId,
@@ -179,7 +248,9 @@ class LocalExpenseRepository extends ChangeNotifier {
       fuelLiters: _trimmedOrNull(fuelLiters),
       odometerKm: _trimmedOrNull(odometerKm),
       damageDescription: _trimmedOrNull(damageDescription),
-      receipts: attachReceiptPlaceholder
+      receipts: damageReceipts.isNotEmpty
+          ? damageReceipts
+          : attachReceiptPlaceholder
           ? [
               Receipt(
                 localId: 'receipt-local-${_receiptSequence++}',
@@ -199,11 +270,10 @@ class LocalExpenseRepository extends ChangeNotifier {
       items: [...report.items, item],
       updatedAt: DateTime.now().toUtc(),
     );
-    await _replace(updated);
-
     final action = _actionFactory.create(
       tenantId: report.tenantId,
       type: ExpenseSyncActionTypes.itemCreate,
+      userId: damageReceipts.isEmpty ? null : report.employeeId,
       payload: {
         'local_id': itemLocalId,
         'report_local_id': report.localId,
@@ -221,8 +291,115 @@ class LocalExpenseRepository extends ChangeNotifier {
         'receipt_placeholder': attachReceiptPlaceholder,
       },
     );
+    if (damageReceipts.isNotEmpty) {
+      try {
+        final persisted = await _commitDamage(
+          updated,
+          item,
+          action,
+          damageEvidence,
+        );
+        return ExpenseMutationResult(report: persisted, action: action);
+      } catch (_) {
+        if (_localStore is DriftExpenseLocalStore) {
+          await _discardDamageCopies(damageReceipts);
+        }
+        rethrow;
+      }
+    }
+    await _replace(updated);
     await _syncQueue.enqueue(action);
     return ExpenseMutationResult(report: updated, action: action);
+  }
+
+  Future<void> _discardDamageCopies(List<Receipt> receipts) async {
+    for (final receipt in receipts) {
+      try {
+        await _blobStore!.delete(receipt.localReference!);
+      } catch (_) {
+        // O rascunho SQLite mantém os bytes mesmo se a limpeza do cofre falhar.
+      }
+    }
+  }
+
+  Future<ExpenseReport> _commitDamage(
+    ExpenseReport report,
+    ExpenseItem item,
+    SyncAction create,
+    Map<DamageEvidenceSlot, EvidencePickerResult> expected,
+  ) async {
+    final scope = damageDraftScope(report.localId);
+    final actions = [
+      create,
+      for (final receipt in item.receipts)
+        _actionFactory.create(
+          tenantId: report.tenantId,
+          type: ExpenseSyncActionTypes.receiptAttach,
+          userId: scope.$2,
+          payload: {
+            'report_local_id': report.localId,
+            'item_local_id': item.localId,
+            'receipt_local_id': receipt.localId,
+            'file_name': receipt.fileName,
+            'mime_type': receipt.mimeType,
+            'size_bytes': receipt.sizeBytes,
+            'sha256': receipt.sha256Hash,
+          },
+        ),
+    ];
+    late ExpenseReport persisted;
+    late List<ExpenseReport> savedReports;
+    Future<void> write() async {
+      final current = await _damageDrafts.loadDamageEvidence(scope);
+      if (!DamageEvidenceSlot.values.every(
+        (slot) =>
+            current[slot]?.sha256 == expected[slot]!.sha256 &&
+            current[slot]?.fileName == expected[slot]!.fileName,
+      )) {
+        throw StateError('damage_draft_changed');
+      }
+      final allReports = await _localStore.loadReports();
+      final existing = allReports.firstWhere(
+        (candidate) =>
+            candidate.localId == scope.$3 &&
+            candidate.tenantId == scope.$1 &&
+            candidate.employeeId == scope.$2,
+      );
+      if (existing.items.any((entry) => entry.localId == item.localId)) {
+        throw StateError('damage_draft_item_exists');
+      }
+      persisted = existing.copyWith(
+        status: report.status,
+        items: [...existing.items, item],
+        updatedAt: report.updatedAt,
+      );
+      savedReports = [
+        for (final candidate in allReports)
+          if (identical(candidate, existing)) persisted else candidate,
+      ];
+      await _localStore.saveReports(savedReports);
+      await _damageDrafts.clearDamageEvidence(scope);
+    }
+
+    final store = _localStore;
+    final queue = _syncQueue;
+    if (store is DriftExpenseLocalStore) {
+      if (queue is! TransactionalSyncQueue ||
+          !queue.canCommitWith(store.database)) {
+        throw StateError('damage_draft_db_mismatch');
+      }
+      await queue.enqueueAllWithin(actions, write);
+    } else {
+      for (final action in actions) {
+        await queue.enqueue(action);
+      }
+      await write();
+    }
+    _reports = savedReports
+        .where((entry) => entry.tenantId == scope.$1)
+        .toList();
+    notifyListeners();
+    return persisted;
   }
 
   Future<ExpenseMutationResult> submitReport(String reportId) async {

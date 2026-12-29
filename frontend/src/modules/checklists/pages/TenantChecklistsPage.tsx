@@ -1,10 +1,12 @@
-import { Archive, Copy, ExternalLink, Eye, FileClock, FilePenLine, Lock, Plus, RotateCcw, Search, Send, Settings } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Archive, Copy, ExternalLink, Eye, FileClock, FilePenLine, Lock, Plus, RotateCcw, Send, Settings } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 
 import { ProportionBars } from "../../../components/charts/ProportionBars";
 import type { DenseColumn } from "../../../components/dense-list";
 import { DenseListPagination, DenseTable, useDenseList } from "../../../components/dense-list";
+import { normalizeText } from "../../../components/command-palette/logic";
+import { usePaletteSource } from "../../../components/command-palette/sources";
 import { DetailProp, FilterChip, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction, StatusPill } from "../../../components/patterns";
 import { Button, Card, Skeleton } from "../../../components/ui";
 import { useAutoRefresh } from "../../../hooks/useAutoRefresh";
@@ -20,19 +22,32 @@ import {
   hasChecklistPendingChanges,
 } from "../checklist.builder";
 import { checklistStatusLabel, checklistTypeLabel, resolveChecklistComponentTypeLabel } from "../checklist.constants";
-import { checklistEditorPath, reactivateLockReason, resolveWriteError } from "../checklist-editor.model";
+import {
+  checklistEditorPath,
+  checklistPublishBlockers,
+  createEditorDraftFromChecklist,
+  CHECKLIST_RUNS_PATH,
+  reactivateLockReason,
+  resolveWriteError,
+} from "../checklist-editor.model";
+import { applicabilityErrorMessage, APPLICABILITY_ROLE_LABELS } from "../components/ApplicabilitySection";
 import {
   createTenantChecklist,
   getTenantChecklist,
+  listApplicabilityRules,
   listTenantChecklistComponents,
   listTenantChecklists,
+  publishTenantChecklist,
   updateTenantChecklist,
 } from "../checklist.service";
 import { resolveChecklistComponentTile } from "../checklist-tiles";
-import { CHECKLIST_TOAST_HANDOFF_KEY } from "./ChecklistEditorPage";
+import { listYardsFromApi } from "../../patios/yards/yards.service";
+import { CHECKLIST_PREVIEW_HANDOFF_KEY, CHECKLIST_TOAST_HANDOFF_KEY } from "./ChecklistEditorPage";
 import { isChecklistRefusal } from "./ChecklistRunsPage";
 import { ChecklistToast, useChecklistToast } from "../components/ChecklistToast";
 import type {
+  ApplicabilityRule,
+  CreateTenantChecklistInput,
   TenantChecklist,
   TenantChecklistBuilderDraft,
   TenantChecklistComponentCatalogItem,
@@ -74,20 +89,20 @@ export async function toggleChecklistStatusFromList(
       row: saved,
       message:
         nextStatus === "inactive"
-          ? "Modelo inativado — não entra em novas ordens."
-          : "Modelo reativado como rascunho. Publique para enviar ao aplicativo.",
+          ? "Checklist inativado — não entra em novas ordens."
+          : "Checklist reativado como rascunho. Publique para enviar ao aplicativo.",
       tone: "ok",
     };
   } catch (error) {
     const outcome = await resolveWriteError(error, () => deps.readDetail(checklist.id));
     if (outcome.kind === "other") {
-      return { row: null, message: error instanceof Error ? error.message : "Falha ao alterar a situação do modelo.", tone: "warn" };
+      return { row: null, message: error instanceof Error ? error.message : "Falha ao alterar a situação do checklist.", tone: "warn" };
     }
     if (outcome.kind === "unknown") return { row: null, message: outcome.message, tone: "warn" };
     if (outcome.kind === "conflict") {
       return {
         row: outcome.latest,
-        message: "Outra pessoa alterou este modelo depois que a lista foi carregada. A linha foi atualizada — confira e tente de novo.",
+        message: "Outra pessoa alterou este checklist depois que a lista foi carregada. A linha foi atualizada — confira e tente de novo.",
         tone: "warn",
       };
     }
@@ -98,14 +113,6 @@ export async function toggleChecklistStatusFromList(
     };
   }
 }
-
-const FILTER_OPTIONS: readonly { readonly value: ChecklistFilter; readonly label: string }[] = [
-  { value: "all", label: "Todas as situações" },
-  { value: "published", label: "Publicados" },
-  { value: "draft", label: "Rascunhos" },
-  { value: "pending_changes", label: "Com alterações não publicadas" },
-  { value: "inactive", label: "Inativos" },
-];
 
 /** KPIs contados do payload REAL da lista — zeros honestos, nunca fabricação (D-007). */
 export function computeChecklistKpis(checklists: readonly TenantChecklist[]) {
@@ -118,11 +125,13 @@ export function computeChecklistKpis(checklists: readonly TenantChecklist[]) {
 }
 
 const KPI_CARDS = [
-  { key: "publicados", filter: "published", label: "Publicados", hint: "disponíveis no aplicativo", icon: Send, color: "var(--ps-ok)", bg: "var(--ps-ok-fundo)" },
-  { key: "rascunhos", filter: "draft", label: "Rascunhos", hint: "ainda não publicados", icon: FilePenLine, color: "var(--text-secondary)", bg: "var(--surface-panel-muted)" },
-  { key: "alteracoesNaoPublicadas", filter: "pending_changes", label: "Alterações não publicadas", hint: "o campo ainda usa a versão antiga", icon: FileClock, color: "var(--ps-aviso)", bg: "var(--ps-aviso-fundo)" },
-  { key: "inativos", filter: "inactive", label: "Inativos", hint: "fora das novas ordens", icon: Archive, color: "var(--text-muted)", bg: "var(--surface-panel-muted)" },
+  { key: "rascunhos", filter: "draft", label: "Rascunhos", hint: "ainda fora do aplicativo", icon: FilePenLine, color: "var(--text-secondary)", bg: "var(--surface-panel-muted)" },
+  { key: "publicados", filter: "published", label: "Publicados", hint: "em uso no aplicativo", icon: Send, color: "var(--ps-ok)", bg: "var(--ps-ok-fundo)" },
+  { key: "alteracoesNaoPublicadas", filter: "pending_changes", label: "Alterados", hint: "falta publicar de novo", icon: FileClock, color: "var(--ps-aviso)", bg: "var(--ps-aviso-fundo)" },
+  { key: "inativos", filter: "inactive", label: "Inativos", hint: "fora das novas OS", icon: Archive, color: "var(--text-muted)", bg: "var(--surface-panel-muted)" },
 ] as const satisfies readonly { key: keyof ReturnType<typeof computeChecklistKpis>; filter: ChecklistFilter; label: string; hint: string; icon: typeof Send; color: string; bg: string }[];
+
+const FILTER_LABELS: Readonly<Record<string, string>> = Object.fromEntries(KPI_CARDS.map((card) => [card.filter, card.label]));
 
 const TYPE_ORDER: readonly TenantChecklistType[] = ["towing_collection", "towing_delivery", "technical_evidence", "custom"];
 
@@ -142,11 +151,6 @@ export function formatChecklistUpdatedAt(iso: string, now: Date = new Date()): s
   return sameDay ? "hoje" : date.toLocaleDateString("pt-BR");
 }
 
-/** Rótulo da ação de situação — o mesmo verbo no title e no aria-label (a11y). */
-function statusActionLabel(checklist: { readonly status: TenantChecklistStatus }): string {
-  return checklist.status === "inactive" ? "Reativar modelo" : "Inativar modelo";
-}
-
 /**
  * Esconde-fino das ações de LINHA, como função pura.
  * A junta do PR-02a mostrou que os smokes SSR não provam isto: sem efeitos, a lista nunca carrega
@@ -155,16 +159,40 @@ function statusActionLabel(checklist: { readonly status: TenantChecklistStatus }
  */
 export function rowActionVisibility(input: {
   readonly canUpdate: boolean;
-  readonly canWrite: boolean;
+  readonly canCreate: boolean;
   readonly canReadRuns: boolean;
 }): { readonly open: "edit" | "view"; readonly toggleStatus: boolean; readonly duplicate: boolean; readonly runs: boolean } {
   return {
     open: input.canUpdate ? "edit" : "view",
     toggleStatus: input.canUpdate,
-    duplicate: input.canWrite,
+    duplicate: input.canCreate,
     // Leitura de execuções tem gate PRÓPRIO — não herda o de escrita.
     runs: input.canReadRuns,
   };
+}
+
+/** "Onde vale" da linha aberta: etapas e pátios das regras ATIVAS do checklist — só o que o servidor devolveu. */
+export function summarizeApplicability(
+  rules: readonly ApplicabilityRule[],
+  checklistId: string,
+  yardNames: ReadonlyMap<string, string>,
+): { readonly stages: string; readonly yards: string } | null {
+  const active = rules.filter((rule) => rule.templateId === checklistId && rule.isActive);
+  if (active.length === 0) return null;
+  const stages = [...new Set(active.map((rule) => APPLICABILITY_ROLE_LABELS[rule.role] ?? "Vistoria"))].join(" · ");
+  const yardIds = [...new Set(active.map((rule) => rule.yardId ?? null))];
+  if (yardIds.includes(null)) return { stages, yards: "Todos" };
+  const names = yardIds.map((id) => yardNames.get(id as string));
+  return { stages, yards: names.every(Boolean) ? names.join(" · ") : `${yardIds.length} ${yardIds.length === 1 ? "pátio específico" : "pátios específicos"}` };
+}
+
+/** O que a situação significa para quem está no campo (sem inventar número). */
+export function checklistFieldNote(checklist: TenantChecklist): string {
+  if (checklist.status === "inactive") return "Fora das novas OS. Quem já começou a vistoria termina normalmente.";
+  if (checklist.status !== "published") return "Ainda não chega ao aplicativo. Publique para a equipe usar.";
+  return hasChecklistPendingChanges(checklist)
+    ? `A equipe usa a versão v${checklist.version}. Sua alteração só chega ao aplicativo quando você publicar.`
+    : `A equipe usa a versão v${checklist.version}.`;
 }
 
 /** Resumo da linha: rótulos PT-BR (mapa local) dos 3 primeiros tipos + " · +N" quando houver mais. */
@@ -184,9 +212,14 @@ export function TenantChecklistsPage({
   // das linhas/ações fica auditável. Em produção a prop não é passada — comportamento intocado.
   initialChecklists,
   initialExpandedId,
+  initialRules,
+  tabs = null,
 }: {
   readonly initialChecklists?: readonly TenantChecklist[];
   readonly initialExpandedId?: string;
+  readonly initialRules?: readonly ApplicabilityRule[];
+  /** As abas da tela Checklists, logo abaixo do cabeçalho. */
+  readonly tabs?: ReactNode;
 } = {}) {
   const { session } = useAuth();
   const { activeContext } = useTenantContext();
@@ -212,11 +245,16 @@ export function TenantChecklistsPage({
   const [saving, setSaving] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [statusFilter, setStatusFilter] = useState<ChecklistFilter>("all");
-  const [searchTerm, setSearchTerm] = useState("");
   const [typeFilter, setTypeFilter] = useState<TenantChecklistType | null>(null);
   const [expandedId, setExpandedId] = useState<string | null>(initialExpandedId ?? null);
+  // Item escolhido na busca da barra lateral: a lista mostra só ele, aberto, até "Limpar filtro".
+  const [focusId, setFocusId] = useState<string | null>(null);
   const [refused, setRefused] = useState(false);
   const [loadedAt, setLoadedAt] = useState<string | null>(null);
+  // "Onde vale": regras e nomes de pátio são lidos quando a primeira linha abre; `null` = ainda não lido.
+  const [rules, setRules] = useState<readonly ApplicabilityRule[] | null>(initialRules ?? null);
+  const [rulesFailed, setRulesFailed] = useState(false);
+  const [yardNames, setYardNames] = useState<ReadonlyMap<string, string>>(() => new Map());
   // Só a resposta do último pedido vale; uma gravação também descarta a lista pedida antes dela.
   const request = useRef(0);
 
@@ -233,6 +271,9 @@ export function TenantChecklistsPage({
       setExpandedId(null);
       setLoadedAt(null);
       setRefused(false);
+      setRules(null);
+      setRulesFailed(false);
+      setYardNames(new Map());
     }
     // Só a mesma organização recarrega por trás da lista; outra mostra o esqueleto, nunca o "nenhum modelo".
     void loadChecklists(!changedOrganization && checklists.length > 0 && !loading);
@@ -249,29 +290,69 @@ export function TenantChecklistsPage({
     if (typeof handoff !== "string" || handoff.length === 0) return;
 
     showToast(handoff, "ok");
-    navigate(location.pathname, { replace: true, state: null });
+    navigate(`${location.pathname}${location.search}`, { replace: true, state: null });
   }, [location.key]);
 
   const kpis = useMemo(() => computeChecklistKpis(checklists), [checklists]);
-  const searched = useMemo(
-    () => checklists.filter((checklist) => checklist.name.toLowerCase().includes(searchTerm.trim().toLowerCase())),
-    [checklists, searchTerm],
-  );
+  const wantsRules = expandedId !== null;
+  useEffect(() => {
+    if (!wantsRules || !apiContext || initialRules !== undefined) return;
+    let current = true;
+    setRulesFailed(false);
+    listApplicabilityRules(apiContext).then(
+      (next) => {
+        if (current) setRules(next);
+      },
+      () => {
+        if (current) setRulesFailed(true);
+      },
+    );
+    if (can("yard:read")) {
+      listYardsFromApi(apiContext).then(
+        (data) => {
+          if (current && data.source !== "fallback") setYardNames(new Map(data.items.map((yard) => [yard.id, yard.name])));
+        },
+        () => undefined,
+      );
+    }
+    return () => {
+      current = false;
+    };
+  }, [wantsRules, apiContext]);
+
   const filteredChecklists = useMemo(
     () =>
-      searched.filter((checklist) => {
+      checklists.filter((checklist) => {
         const matchesStatus =
           statusFilter === "all" ||
           (statusFilter === "pending_changes" ? hasChecklistPendingChanges(checklist) : checklist.status === statusFilter);
-        return matchesStatus && (!typeFilter || checklist.type === typeFilter);
+        return matchesStatus && (!typeFilter || checklist.type === typeFilter) && (!focusId || checklist.id === focusId);
       }),
-    [searched, statusFilter, typeFilter],
+    [checklists, statusFilter, typeFilter, focusId],
   );
+
+  const paletteSource = useCallback(
+    (query: string) =>
+      checklists
+        .filter((checklist) => normalizeText(checklist.name).includes(normalizeText(query)))
+        .map((checklist) => ({
+          id: checklist.id,
+          label: checklist.name,
+          open: () => {
+            setStatusFilter("all");
+            setTypeFilter(null);
+            setFocusId(checklist.id);
+            setExpandedId(checklist.id);
+          },
+        })),
+    [checklists],
+  );
+  usePaletteSource(refused ? null : paletteSource);
 
   async function loadChecklists(background = false) {
     if (!apiContext) {
       setLoading(false);
-      setLoadError("Selecione uma organização ativa para carregar os modelos.");
+      setLoadError("Selecione uma organização ativa para carregar os checklists.");
       return;
     }
 
@@ -304,7 +385,7 @@ export function TenantChecklistsPage({
         setLoadError(null);
         setRefused(true);
       } else {
-        setLoadError("A conexão com o servidor falhou. Verifique sua internet e tente novamente — nenhum modelo foi alterado.");
+        setLoadError("A conexão com o servidor falhou. Verifique sua internet e tente novamente — nenhum checklist foi alterado.");
       }
     } finally {
       if (request.current === mine) setLoading(false);
@@ -312,8 +393,8 @@ export function TenantChecklistsPage({
   }
 
   /** PR-02b: abrir um modelo é NAVEGAR para o editor (rota própria, deep-linkável). */
-  function openChecklist(checklist: TenantChecklist) {
-    navigate(checklistEditorPath(checklist.id));
+  function openChecklist(checklist: TenantChecklist, state?: Record<string, unknown>) {
+    navigate(checklistEditorPath(checklist.id), state ? { state } : undefined);
   }
 
   // "Novo modelo" instantâneo do protótipo: cria o rascunho "Novo modelo" (Guincho — Coleta) via
@@ -325,13 +406,30 @@ export function TenantChecklistsPage({
     setSaving(true);
 
     try {
-      const draft = applyTypeDefaults({ ...createEmptyChecklistDraft("towing_collection"), name: "Novo modelo" });
+      const draft = applyTypeDefaults({ ...createEmptyChecklistDraft("towing_collection"), name: "Novo checklist" });
       const saved = await createTenantChecklist(apiContext, buildChecklistInputFromDraft(draft));
       request.current += 1;
       setChecklists((current) => [saved, ...current]);
       openChecklist(saved);
     } catch (item) {
-      showToast(item instanceof Error ? item.message : "Falha ao criar o modelo.", "warn");
+      showToast(item instanceof Error ? item.message : "Falha ao criar o checklist.", "warn");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  // "Duplicar": rascunho novo "Cópia de …", com os mesmos campos, pela criação que já existe; abre no editor.
+  async function handleDuplicate(checklist: TenantChecklist) {
+    if (!apiContext) return;
+
+    setSaving(true);
+    try {
+      const saved = await createTenantChecklist(apiContext, buildDuplicateInput(checklist, checklists));
+      request.current += 1;
+      setChecklists((current) => [saved, ...current]);
+      openChecklist(saved);
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : "Falha ao duplicar o checklist.", "warn");
     } finally {
       setSaving(false);
     }
@@ -362,6 +460,49 @@ export function TenantChecklistsPage({
     }
   }
 
+  // Publicar pela linha aberta: os mesmos impedimentos do editor, o `updatedAt` da linha como trava de versão e o
+  // servidor como autoridade. Conflito ou recusa relê a linha; o que precisa de ajuste se resolve no editor.
+  async function handlePublish(checklist: TenantChecklist) {
+    if (!apiContext) return;
+    const context = apiContext;
+    const blockers = checklistPublishBlockers(createEditorDraftFromChecklist(checklist));
+    if (blockers.length > 0) {
+      showToast(blockers[0], "warn");
+      return;
+    }
+
+    setSaving(true);
+    try {
+      const published = await publishTenantChecklist(context, checklist.id, checklist.updatedAt);
+      request.current += 1;
+      setChecklists((current) => upsertChecklist(current, published));
+      showToast("Checklist publicado — já está disponível no aplicativo para as próximas ordens.", "ok");
+    } catch (error) {
+      const reason = applicabilityErrorMessage(error);
+      if (reason) {
+        showToast(reason, "warn");
+        return;
+      }
+      const outcome = await resolveWriteError(error, () => getTenantChecklist(context, checklist.id));
+      if (outcome.kind === "other") {
+        showToast(error instanceof Error ? error.message : "Falha ao publicar o checklist.", "warn");
+      } else if (outcome.kind === "unknown") {
+        showToast(outcome.message, "warn");
+      } else {
+        request.current += 1;
+        setChecklists((current) => upsertChecklist(current, outcome.latest));
+        showToast(
+          outcome.kind === "conflict"
+            ? "Outra pessoa alterou este checklist depois que a lista foi carregada. A linha foi atualizada — confira e tente de novo."
+            : outcome.message,
+          "warn",
+        );
+      }
+    } finally {
+      setSaving(false);
+    }
+  }
+
   function applyTypeDefaults(draft: TenantChecklistBuilderDraft): TenantChecklistBuilderDraft {
     if (draft.components.length > 0) {
       return draft;
@@ -383,29 +524,26 @@ export function TenantChecklistsPage({
   const columns: DenseColumn<TenantChecklist>[] = [
     {
       key: "name",
-      header: "Modelo",
+      header: "Checklist",
       sortable: true,
       sortValue: (checklist) => checklist.name,
-      render: (checklist) => {
-        // Tile vem da FONTE ÚNICA do módulo (checklist-tiles) — lista e editor leem o mesmo mapa.
-        const tile = resolveChecklistComponentTile(orderedComponents(checklist)[0]?.type ?? "photo_upload");
-        const TileIcon = tile.Icon;
-        return (
-          <span style={{ display: "inline-flex", alignItems: "center", gap: "var(--space-8)" }}>
-            <TileIcon size={15} style={{ color: tile.fg }} aria-hidden="true" />
-            <strong>{checklist.name}</strong>
-          </span>
-        );
-      },
+      render: (checklist) => <strong>{checklist.name}</strong>,
     },
-    { key: "type", header: "Tipo", sortable: true, width: 140, sortValue: (checklist) => checklistTypeLabel[checklist.type], render: (checklist) => checklistTypeLabel[checklist.type] },
+    { key: "type", header: "Tipo", sortable: true, width: 160, sortValue: (checklist) => checklistTypeLabel[checklist.type], render: (checklist) => checklistTypeLabel[checklist.type] },
+    { key: "components", header: "Campos", sortable: true, align: "right", tabular: true, width: 80, sortValue: (checklist) => checklist.components.length, render: (checklist) => checklist.components.length },
+    { key: "version", header: "Versão", sortable: true, align: "right", tabular: true, width: 80, sortValue: (checklist) => (checklist.publishedAt ? checklist.version : 0), render: (checklist) => (checklist.publishedAt ? `v${checklist.version}` : "—") },
     {
       key: "status",
       header: "Situação",
       sortable: true,
-      width: 108,
+      width: 190,
       sortValue: (checklist) => checklistStatusLabel[checklist.status],
-      render: (checklist) => <StatusPill sm label={checklistStatusLabel[checklist.status]} {...STATUS_PILL[checklist.status]} />,
+      render: (checklist) => (
+        <span className="ckl-pills">
+          <StatusPill sm label={checklistStatusLabel[checklist.status]} {...STATUS_PILL[checklist.status]} />
+          {hasChecklistPendingChanges(checklist) ? <StatusPill sm label="Alterado" bg="var(--ps-aviso-fundo)" fg="var(--ps-aviso)" /> : null}
+        </span>
+      ),
     },
     { key: "updated", header: "Atualizado", sortable: true, tabular: true, width: 100, sortValue: (checklist) => Date.parse(checklist.updatedAt) || 0, render: (checklist) => formatChecklistUpdatedAt(checklist.updatedAt) },
   ];
@@ -416,60 +554,43 @@ export function TenantChecklistsPage({
   const hasData = checklists.length > 0;
   const showSkeleton = loading && !hasData;
   const showErrorCard = !loading && loadError !== null && !hasData;
-  const countByType = (type: TenantChecklistType) => searched.filter((checklist) => checklist.type === type).length;
+  const countByType = (type: TenantChecklistType) => checklists.filter((checklist) => checklist.type === type).length;
   const toggleStatusFilter = (filter: ChecklistFilter) => {
+    setFocusId(null);
     setStatusFilter((current) => (current === filter ? "all" : filter));
     setExpandedId(null);
   };
   const toggleType = (type: TenantChecklistType) => {
+    setFocusId(null);
     setTypeFilter((current) => (current === type ? null : type));
     setExpandedId(null);
   };
   const filterLabel =
     [
-      statusFilter === "all" ? null : FILTER_OPTIONS.find((option) => option.value === statusFilter)?.label,
+      statusFilter === "all" ? null : FILTER_LABELS[statusFilter],
       typeFilter ? checklistTypeLabel[typeFilter] : null,
+      focusId ? (checklists.find((checklist) => checklist.id === focusId)?.name ?? null) : null,
     ]
       .filter(Boolean)
       .join(" · ") || null;
 
   const header = (
-    <PageHeader
-      kicker="ADMINISTRAÇÃO"
-      title="Modelos de Checklist"
-      subtitle="Configure os checklists que a equipe de campo preenche no aplicativo — perguntas, fotos obrigatórias, mapa de avarias e assinatura do cliente."
-      actions={
-        refused ? undefined : (
-          <>
-            <div className="ckb-search">
-              <Search size={15} aria-hidden="true" />
-              <input value={searchTerm} onChange={(event) => setSearchTerm(event.target.value)} placeholder="Buscar modelo…" aria-label="Buscar modelo" />
-            </div>
-            <select
-              className="ckb-select"
-              value={statusFilter}
-              onChange={(event) => {
-                setStatusFilter(event.target.value as ChecklistFilter);
-                setExpandedId(null);
-              }}
-              aria-label="Filtrar por situação"
-            >
-              {FILTER_OPTIONS.map((option) => (
-                <option key={option.value} value={option.value}>
-                  {option.label}
-                </option>
-              ))}
-            </select>
-            {canCreate ? (
-              <button type="button" className="pat-btn pat-btn--primary" onClick={() => void handleCreateModel()} disabled={saving || !apiContext}>
-                <Plus size={15} aria-hidden="true" />
-                Novo modelo
-              </button>
-            ) : null}
-          </>
-        )
-      }
-    />
+    <>
+      <PageHeader
+        kicker="Operação"
+        title="Checklists"
+        subtitle="Monte os checklists que a equipe preenche no aplicativo."
+        actions={
+          !refused && canCreate ? (
+            <button type="button" className="pat-btn pat-btn--primary" onClick={() => void handleCreateModel()} disabled={saving || !apiContext}>
+              <Plus size={15} aria-hidden="true" />
+              Novo
+            </button>
+          ) : undefined
+        }
+      />
+      {tabs}
+    </>
   );
 
   return (
@@ -477,7 +598,7 @@ export function TenantChecklistsPage({
       {header}
 
       {refused ? (
-        <StatePanel tone="forbidden" title="Acesso não permitido" detail="Seu perfil não tem acesso aos modelos de checklist. Peça ao administrador da organização." />
+        <StatePanel tone="forbidden" title="Acesso não permitido" detail="Seu perfil não tem acesso à montagem de checklists. Peça ao administrador da organização." />
       ) : null}
 
       {!refused && showSkeleton ? <ChecklistListSkeleton /> : null}
@@ -485,7 +606,7 @@ export function TenantChecklistsPage({
       {!refused && showErrorCard ? (
         <StatePanel
           tone="error"
-          title="Não foi possível carregar os modelos"
+          title="Não foi possível carregar os checklists"
           detail={loadError}
           actions={<StatePanelAction label="Tentar de novo" onClick={() => void loadChecklists()} />}
         />
@@ -502,7 +623,7 @@ export function TenantChecklistsPage({
               </div>
               <div>
                 <div className="ckb-readonly-title">Você está no modo somente leitura</div>
-                <div className="ckb-readonly-sub">Seu perfil permite consultar os modelos, mas não criar, editar ou publicar.</div>
+                <div className="ckb-readonly-sub">Seu perfil permite consultar os checklists, mas não criar, editar ou publicar.</div>
               </div>
             </div>
           ) : null}
@@ -526,9 +647,9 @@ export function TenantChecklistsPage({
                 ))}
               </div>
 
-              <Card title="Modelos por tipo">
+              <Card title="Por tipo">
                 <ProportionBars
-                  ariaLabel="Modelos por tipo"
+                  ariaLabel="Checklists por tipo"
                   pressedKey={typeFilter ? checklistTypeLabel[typeFilter] : null}
                   onSelect={(key) => toggleType(TYPE_ORDER.find((type) => checklistTypeLabel[type] === key)!)}
                   items={TYPE_ORDER.filter((type) => countByType(type) > 0).map((type) => ({
@@ -546,19 +667,20 @@ export function TenantChecklistsPage({
                 onClear={() => {
                   setStatusFilter("all");
                   setTypeFilter(null);
+                  setFocusId(null);
                   setExpandedId(null);
                 }}
               />
 
-              <Card title="Modelos">
+              <Card title="Meus checklists">
                 {filteredChecklists.length === 0 ? (
-                  <StatePanel tone="empty" embedded title="Nenhum modelo encontrado" detail="Ajuste a busca ou o filtro de situação." />
+                  <StatePanel tone="empty" embedded title="Nenhum checklist encontrado" detail="Limpe o filtro para ver todos." />
                 ) : (
                   <>
                     <DenseTable
                       rows={dense.visibleItems}
                       keyForRow={(checklist) => checklist.id}
-                      columns={tight ? columns.filter((column) => !["type", "updated"].includes(column.key)) : columns}
+                      columns={tight ? columns.filter((column) => !["type", "components", "version", "updated"].includes(column.key)) : columns}
                       sort={dense.sort}
                       onSort={dense.toggleSort}
                       cellTitle={(checklist, key) => (key === "name" ? checklist.name : undefined)}
@@ -584,10 +706,10 @@ export function TenantChecklistsPage({
           ) : (
             <StatePanel
               tone="empty"
-              title="Nenhum modelo ainda — crie o primeiro"
-              detail="Um modelo define o que o guincheiro precisa fotografar, marcar e assinar em campo. Comece por uma vistoria de coleta: leva menos de 5 minutos."
+              title="Nenhum checklist ainda — crie o primeiro"
+              detail="Um checklist define o que o guincheiro precisa fotografar, marcar e assinar em campo. Comece por uma vistoria de coleta: leva menos de 5 minutos."
               actions={
-                canCreate ? <StatePanelAction label="Criar primeiro modelo" onClick={() => void handleCreateModel()} /> : undefined
+                canCreate ? <StatePanelAction label="Criar primeiro checklist" onClick={() => void handleCreateModel()} /> : undefined
               }
             />
           )}
@@ -599,50 +721,100 @@ export function TenantChecklistsPage({
   );
 
   function renderChecklistDetail(checklist: TenantChecklist) {
-    const rowActions = rowActionVisibility({ canUpdate, canWrite, canReadRuns });
-    const openLabel = rowActions.open === "edit" ? "Editar modelo" : "Ver modelo";
+    const rowActions = rowActionVisibility({ canUpdate, canCreate, canReadRuns });
+    const where = rules ? summarizeApplicability(rules, checklist.id, yardNames) : null;
+    const canPublishRow = canPublish && checklist.status !== "inactive" && (checklist.status !== "published" || hasChecklistPendingChanges(checklist));
+    const filled = orderedComponents(checklist);
     return (
       <div className="pat-ab-detail-content">
-        <div className="pat-ab-detail-grid pat-ab-detail-grid--2">
+        <div className="pat-ab-detail-grid ckl-detail-grid">
           <div className="pat-ab-detail-col">
-            <DetailProp label="Tipo">{checklistTypeLabel[checklist.type]}</DetailProp>
-            <DetailProp label="Situação">
-              <StatusPill sm label={checklistStatusLabel[checklist.status]} {...STATUS_PILL[checklist.status]} />
-              {hasChecklistPendingChanges(checklist) ? <StatusPill sm label="Alterações não publicadas" bg="var(--ps-aviso-fundo)" fg="var(--ps-aviso)" /> : null}
-            </DetailProp>
-            <DetailProp label="Versão">{`v${checklist.version}`}</DetailProp>
+            <h3 className="ckl-detail-title">O que se preenche</h3>
+            {filled.length === 0 ? <span>Nenhum campo ainda.</span> : null}
+            <ul className="ckl-detail-list">
+              {filled.slice(0, 6).map((component) => (
+                <li key={component.componentKey}>{component.label}</li>
+              ))}
+            </ul>
+            {filled.length > 6 ? <span className="ckl-detail-more">{`e mais ${filled.length - 6}`}</span> : null}
           </div>
           <div className="pat-ab-detail-col">
-            <DetailProp label="Campos">{checklist.components.length}</DetailProp>
-            <DetailProp label="Atualizado">{formatChecklistUpdatedAt(checklist.updatedAt)}</DetailProp>
-            <DetailProp label="Publicado em">{checklist.publishedAt ? formatChecklistUpdatedAt(checklist.publishedAt) : "—"}</DetailProp>
+            <h3 className="ckl-detail-title">Onde vale</h3>
+            <DetailProp label="Tipo">{checklistTypeLabel[checklist.type]}</DetailProp>
+            {where ? (
+              <>
+                <DetailProp label="Etapas">{where.stages}</DetailProp>
+                <DetailProp label="Pátios">{where.yards}</DetailProp>
+              </>
+            ) : (
+              <span>
+                {rules ? "Nenhuma regra ainda." : rulesFailed ? "Não foi possível ler agora." : "Carregando…"}
+              </span>
+            )}
+          </div>
+          <div className="pat-ab-detail-col">
+            <h3 className="ckl-detail-title">No campo</h3>
+            <p className="ckl-detail-note">{checklistFieldNote(checklist)}</p>
           </div>
         </div>
-        <DetailProp label="O que se preenche">{summarizeChecklistComponents(orderedComponents(checklist)) || "—"}</DetailProp>
         <div className="pat-ab-detail-actions">
-          <Button type="button" size="sm" onClick={() => openChecklist(checklist)}>
-            {rowActions.open === "edit" ? <Settings size={14} aria-hidden /> : <Eye size={14} aria-hidden />} {openLabel}
+          {canPublishRow ? (
+            <Button type="button" size="sm" disabled={saving} onClick={() => void handlePublish(checklist)}>
+              <Send size={14} aria-hidden /> Publicar
+            </Button>
+          ) : null}
+          {rowActions.open === "edit" ? (
+            <Button type="button" size="sm" variant="secondary" onClick={() => openChecklist(checklist)}>
+              <Settings size={14} aria-hidden /> Editar
+            </Button>
+          ) : null}
+          <Button type="button" size="sm" variant="secondary" onClick={() => openChecklist(checklist, { [CHECKLIST_PREVIEW_HANDOFF_KEY]: true })}>
+            <Eye size={14} aria-hidden /> Ver
           </Button>
-          {rowActions.toggleStatus ? (
-            <Button type="button" size="sm" variant="secondary" disabled={saving} onClick={() => void handleToggleStatus(checklist)}>
-              {checklist.status === "inactive" ? <RotateCcw size={14} aria-hidden /> : <Archive size={14} aria-hidden />} {statusActionLabel(checklist)}
-            </Button>
-          ) : null}
           {rowActions.duplicate ? (
-            <Button type="button" size="sm" variant="ghost" onClick={() => showToast("Duplicar modelo estará disponível em breve.", "info")}>
-              <Copy size={14} aria-hidden /> Duplicar modelo
+            <Button type="button" size="sm" variant="ghost" disabled={saving} onClick={() => void handleDuplicate(checklist)}>
+              <Copy size={14} aria-hidden /> Duplicar
             </Button>
           ) : null}
-          {/* Junta PR-02a (BAIXA): "Ver execuções" é ação de LEITURA — gate próprio. */}
+          {rowActions.toggleStatus ? (
+            <Button type="button" size="sm" variant="ghost" className="ckl-danger" disabled={saving} onClick={() => void handleToggleStatus(checklist)}>
+              {checklist.status === "inactive" ? <RotateCcw size={14} aria-hidden /> : <Archive size={14} aria-hidden />}{" "}
+              {checklist.status === "inactive" ? "Reativar" : "Inativar"}
+            </Button>
+          ) : null}
+          {/* Junta PR-02a (BAIXA): "Ver vistorias" é ação de LEITURA — gate próprio. */}
           {rowActions.runs ? (
-            <Button type="button" size="sm" variant="ghost" onClick={() => navigate("/operations/checklists")}>
-              <ExternalLink size={14} aria-hidden /> Ver execuções deste modelo
+            <Button type="button" size="sm" variant="ghost" onClick={() => navigate(CHECKLIST_RUNS_PATH)}>
+              <ExternalLink size={14} aria-hidden /> Ver vistorias
             </Button>
           ) : null}
         </div>
       </div>
     );
   }
+}
+
+/** O corpo da cópia. O servidor recusa nome repetido entre os ativos, então a cópia seguinte é "Cópia 2 de …". */
+export function buildDuplicateInput(checklist: TenantChecklist, existing: readonly TenantChecklist[]): CreateTenantChecklistInput {
+  const taken = new Set(existing.filter((item) => item.status !== "inactive" && item.status !== "archived").map((item) => item.name));
+  let name = `Cópia de ${checklist.name}`;
+  for (let copy = 2; taken.has(name); copy += 1) name = `Cópia ${copy} de ${checklist.name}`;
+  return {
+    name,
+    description: checklist.description ?? undefined,
+    type: checklist.type,
+    schema: checklist.schema,
+    components: orderedComponents(checklist).map(({ componentKey, type, label, required, orderIndex, config, validationRules, visibilityRules }) => ({
+      componentKey,
+      type,
+      label,
+      required,
+      orderIndex,
+      config,
+      validationRules,
+      visibilityRules,
+    })),
+  };
 }
 
 function orderedComponents(checklist: TenantChecklist) {

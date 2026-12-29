@@ -145,11 +145,30 @@ test("menu de catálogo exige cumulativamente poder, módulo e tela", () => {
   } as const;
   const withoutScreen = getMenuForCurrentUser({ ...base, permissions: ["service_catalog:read"] });
   assert.ok(!withoutScreen.some((item) => item.path === "/cadastros/servicos"));
-  const withScreen = getMenuForCurrentUser({
+  const withoutBilling = getMenuForCurrentUser({
     ...base,
     permissions: ["service_catalog:read", "screen:registry.serviceCatalog"],
   });
-  assert.ok(withScreen.some((item) => item.path === "/cadastros/servicos"));
+  assert.ok(!withoutBilling.some((item) => item.path === "/cadastros/servicos"));
+  const withBothScreens = getMenuForCurrentUser({
+    ...base,
+    permissions: ["service_catalog:read", "screen:registry.serviceCatalog", M03_SCREEN_PERMISSIONS.billingCatalog],
+  });
+  assert.ok(withBothScreens.some((item) => item.path === "/cadastros/servicos"));
+});
+
+test("GET /service-catalog exige billing_catalog além da leitura de Serviços", async () => {
+  const app = express();
+  app.use("/api/v1", createServiceCatalogRouter());
+  const server = app.listen(0, "127.0.0.1");
+  await new Promise<void>((resolve) => server.once("listening", resolve));
+  try {
+    const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/v1/service-catalog`;
+    assert.equal((await fetch(url, { headers: headers("viewer") })).status, 403);
+    assert.equal((await fetch(url, { headers: headers("finance") })).status, 200);
+  } finally {
+    await close(server);
+  }
 });
 
 test("contrato conserva 007 e acrescenta 006, além de 012, 013, 015, 017–023, 025 e 034", () => {

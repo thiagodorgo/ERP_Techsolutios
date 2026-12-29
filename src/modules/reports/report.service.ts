@@ -123,6 +123,12 @@ export class ReportService {
     };
   }
 
+  recordReleaseQueueExport(actor: ReportActor, format: ReportExportFormat | "print", rowCount: number): Promise<void> {
+    return this.repository.recordExport(actor.tenantId, actor.userId, {
+      report: "release_queue", format, record_count: rowCount,
+    });
+  }
+
   async listScopes(actor: ReportActor): Promise<ReportScopeOptions | RemovalScopeOptions> {
     const scope = await this.scope(actor);
     const options = await this.repository.listScopes(actor.tenantId, { organizationWide: scope.organizationWide, branchIds: [...scope.branchIds], yardIds: [...scope.yardIds], authorityIds: [...scope.authorityIds] });
@@ -203,6 +209,7 @@ export function buildFinancialReportSpec(actor: ReportActor, filters: FinancialR
     tenantId: actor.tenantId,
     generatedAt: new Date(clock()),
     ...filters,
+    searchDocumentOnly: !actor.permissions.includes("parties:read_personal"),
     profile: FINANCIAL_VIEW_PROFILES[filters.view],
     ...(scope.organizationWide ? {} : {
       allowedBranchIds: [...scope.branchIds],

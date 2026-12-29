@@ -31,7 +31,7 @@ const input: CreateLedgerInput = {
   managerAmountCents: 2000,
   yardRecipientRef: "yard:resolved-server-side",
   managerRecipientRef: "manager:resolved-server-side",
-  platformRecipientRef: "platform:resolved-server-side",
+  platformRecipientRef: "PLATFORM_MARGIN",
   tariff,
   chargeBusinessAt: new Date("2030-01-02T00:00:00.000Z"),
   createdBy: "50000000-0000-4000-8000-000000000001",
@@ -43,6 +43,19 @@ test("T-F2-01 conta unica cobra uma vez e ledger fecha destinos mais tarifa igua
   assert.equal(snapshot.platformMarginCents, 250);
   assert.equal(snapshot.serviceDueCents, 10000);
   assert.match(snapshot.externalReference, /^pcl_[a-f0-9]{32}$/);
+});
+
+test("T-M05-11-MARGEM-INTERNA registra margem sem conta externa e recusa destino externo positivo", () => {
+  const snapshot = buildLedgerSnapshot({ ...input, platformRecipientRef: undefined });
+  assert.deepEqual(snapshot.parts.find(part => part.kind === "PLATFORM_MARGIN"), {
+    kind: "PLATFORM_MARGIN", amountCents: 250, recipientRef: "PLATFORM_MARGIN",
+  });
+  assert.throws(() => buildLedgerSnapshot({ ...input, platformRecipientRef: "acct_external" }),
+    { code: "platform_margin_external_destination", statusCode: 422 });
+  const zeroMargin = buildLedgerSnapshot({
+    ...input, platformMarginPercentage: "0", platformRecipientRef: "acct_external",
+  });
+  assert.ok(zeroMargin.parts.every(part => part.kind !== "PLATFORM_MARGIN"));
 });
 
 test("T-LIVRO-TAR-01 aceita o instante inicial da tarifa", () => {

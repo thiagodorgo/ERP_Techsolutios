@@ -285,10 +285,9 @@ void main() {
 
   // ── T3: a régua do app é a da rota, célula a célula ───────────────────────
 
-  // B-FECHA-VISTORIA-FOTOS: o atalho tinha saído (F01) porque /yard-processes não
-  // existia no roteador do app. A rota existe agora, e o atalho volta seguindo o
-  // G6. Ele abrir no app de verdade está em b_fecha_vistoria_fotos_atalho_test.dart.
-  group('T1 — G6, atalho Vistoria de pátio do Início', () {
+  // A recepção e a vistoria de pátio são do operador de pátio, na web: o app
+  // não tem o atalho para papel nenhum, mesmo com o G6 liberado pelo servidor.
+  group('T1 — G6, sem atalho de vistoria de pátio no app', () {
     Finder atalho() => find.text('Vistoria de pátio', skipOffstage: false);
     for (final papel in _papeis) {
       testWidgets('G6 · $papel', (tester) async {
@@ -297,15 +296,9 @@ void main() {
           tester,
           _inicio(sessao, tela: HomeScreen(session: sessao)),
         );
-        expect(atalho(), _libera(papel, 'G6') ? findsOneWidget : findsNothing);
+        expect(atalho(), findsNothing);
       });
     }
-    testWidgets('G6_sem_modulo → sem o atalho', (tester) async {
-      final sessao = _sessaoDoCaso('G6_sem_modulo');
-      expect(_caso('G6_sem_modulo')['libera'], isFalse);
-      await _montar(tester, _inicio(sessao, tela: HomeScreen(session: sessao)));
-      expect(atalho(), findsNothing);
-    });
   });
 
   const regraDoGate = <String, MobileGate>{

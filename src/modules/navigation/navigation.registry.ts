@@ -142,6 +142,11 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
     relatedEndpoints: [
       "GET /api/v1/legacy-import/issues",
       "POST /api/v1/legacy-import/issues/:issueId/resolve",
+      // M11-09 — a vista "Contas antigas" da mesma tela.
+      "GET /api/v1/legacy-import/user-reactivations",
+      "GET /api/v1/legacy-import/user-reactivations/:reconciliationId",
+      "POST /api/v1/legacy-import/user-reactivations/:reconciliationId/approve",
+      "POST /api/v1/legacy-import/user-reactivations/:reconciliationId/resend-invitation",
     ],
   },
   {
@@ -1344,6 +1349,7 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
     status: "implemented",
     requiredPermissions: ["service_catalog:read"],
     requiredScreenPermissions: ["screen:registry.serviceCatalog"],
+    requiredAllPermissions: [M03_SCREEN_PERMISSIONS.billingCatalog],
     requiredModules: ["master_data"],
     tenantOnly: true,
     relatedEndpoints: [

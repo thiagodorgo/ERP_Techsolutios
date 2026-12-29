@@ -217,17 +217,17 @@ jobs:
   #
   # O seed roda SÓ neste job, num banco descartável do runner — o job `backend` continua com o banco
   # migrado e vazio, sem mudança de comportamento para as demais suítes.
-  # MATRIZ EM 4 FATIAS DO SUBCONJUNTO CONTRA O POSTGRES. O grosso (637 suítes, 4.005 testes) rodava
+  # MATRIZ EM 5 FATIAS DO SUBCONJUNTO CONTRA O POSTGRES. O grosso (637 suítes, 4.005 testes) rodava
   # num `run-postgres-tests.mjs --destination postgres` só e levava 53–60 min (no limite do corte de
-  # 60 min). As 4 fatias rodam em paralelo; o job `backend-postgres` (nome protegido) agrega e ainda
+  # 60 min). As 5 fatias rodam em paralelo; o job `backend-postgres` (nome protegido) agrega e ainda
   # executa sozinho as suítes SERIAIS (party-registry e a latência HC1b), que NÃO são fatias.
   backend-postgres-part:
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2, 3, 4]
+        part: [1, 2, 3, 4, 5]
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 55
     env:
       DATABASE_URL: postgresql://postgres:postgres@localhost:5432/erp_techsolutions?schema=public
       REDIS_URL: redis://localhost:6379
@@ -269,7 +269,7 @@ jobs:
       - name: Route suites against PostgreSQL (fatia)
         run: |
           set -o pipefail
-          timeout 2100 node scripts/run-postgres-tests.mjs --destination postgres --part ${{ matrix.part }}/4 2>&1 | tee postgres-part-${{ matrix.part }}.tap
+          timeout 2700 node scripts/run-postgres-tests.mjs --destination postgres --part ${{ matrix.part }}/5 2>&1 | tee postgres-part-${{ matrix.part }}.tap
 
       # O TAP da fatia sobe SEMPRE (até com a fatia vermelha), para o agregador ler o total real.
       - name: Upload fatia TAP
@@ -285,7 +285,7 @@ jobs:
         run: node scripts/ci-db-containers.mjs stop
 
   backend-postgres:
-    # AGREGADOR do backend-postgres (nome protegido). Só fica VERDE se as 4 fatias verdes + cobertura
+    # AGREGADOR do backend-postgres (nome protegido). Só fica VERDE se as 5 fatias verdes + cobertura
     # por arquivo (união do que cada fatia declara == discoverPostgresSuites) e skip zero. As suítes
     # SERIAIS (party-registry e latência HC1b) continuam SOZINHAS aqui, num banco provisionado próprio
     # — nunca numa fatia em paralelo.
@@ -344,15 +344,16 @@ jobs:
       # nome; `# tests` é só log; pulos com orçamento nomeado 0 (o runner já exige skip 0 por arquivo).
       - name: Aggregar fatias + guard anti-verde-cego (cobertura por arquivo)
         run: |
-          for p in 1 2 3 4; do
+          for p in 1 2 3 4 5; do
             test -f "parts/postgres-part-$p/postgres-part-$p.tap" || { echo "fatia $p ausente (pulada/cancelada?) — tratando como vermelho"; exit 1; }
           done
           node scripts/verify-partition-summary.mjs \
-            --expected-parts 4 --discovery postgres --skip-budget 0 \
+            --expected-parts 5 --discovery postgres --skip-budget 0 \
             parts/postgres-part-1/postgres-part-1.tap \
             parts/postgres-part-2/postgres-part-2.tap \
             parts/postgres-part-3/postgres-part-3.tap \
-            parts/postgres-part-4/postgres-part-4.tap
+            parts/postgres-part-4/postgres-part-4.tap \
+            parts/postgres-part-5/postgres-part-5.tap
 
       - name: Run party registry secure search against PostgreSQL
         run: |

@@ -81,7 +81,7 @@ export function createPayableSourceRoutes(options: CreatePayableSourceRoutesOpti
       });
 
       await audit(request, "financial_title.source_launched", title, sourceType);
-      response.status(201).json({ data: toFinancialTitleDto(title) });
+      response.status(201).json({ data: toFinancialTitleDto(title, actor.permissions.includes("parties:read_personal")) });
     }),
   );
 
@@ -94,7 +94,7 @@ export function createPayableSourceRoutes(options: CreatePayableSourceRoutesOpti
       const [service, actor, sourceId] = await resolveContext(request, resolveService, resolveOwnership);
       const title = await service.removeForSource(actor, sourceType, sourceId);
       await audit(request, "financial_title.source_retracted", title, sourceType);
-      response.json({ data: toFinancialTitleDto(title) });
+      response.json({ data: toFinancialTitleDto(title, actor.permissions.includes("parties:read_personal")) });
     }),
   );
 
@@ -107,7 +107,7 @@ export function createPayableSourceRoutes(options: CreatePayableSourceRoutesOpti
     handleAsyncRoute(async (request, response) => {
       const [service, actor, sourceId] = await resolveContext(request, resolveService, resolveOwnership);
       const title = await service.findVisibleBySource(actor, sourceType, sourceId);
-      response.json({ data: title ? toFinancialTitleDto(title) : null });
+      response.json({ data: title ? toFinancialTitleDto(title, actor.permissions.includes("parties:read_personal")) : null });
     }),
   );
 

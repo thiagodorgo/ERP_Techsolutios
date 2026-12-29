@@ -33,7 +33,7 @@ test("[mobile-sync] work_order.assign com vehicle_id e team_id valida e grava os
     const os = await requestJson(baseUrl, "/api/v1/work-orders", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
-      body: { title: "OS para atribuir com viatura/equipe" },
+      body: { service_details: { is_vehicle: false }, title: "OS para atribuir com viatura/equipe" },
     });
     const vehicleId = vehicle.body.data.id as string;
     const teamId = team.body.data.id as string;
@@ -87,12 +87,12 @@ test("[mobile-sync] work_order.assign com vehicle_id inexistente/cross-tenant re
     const missingOs = await requestJson(baseUrl, "/api/v1/work-orders", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
-      body: { title: "OS com viatura inexistente" },
+      body: { service_details: { is_vehicle: false }, title: "OS com viatura inexistente" },
     });
     const crossOs = await requestJson(baseUrl, "/api/v1/work-orders", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
-      body: { title: "OS com viatura de outra org" },
+      body: { service_details: { is_vehicle: false }, title: "OS com viatura de outra org" },
     });
     // A vehicle owned by tenant B must not resolve for tenant A.
     const vehicleB = await requestJson(baseUrl, "/api/v1/vehicles", {
@@ -144,7 +144,7 @@ test("[mobile-sync][regressao] work_order.assign sem viatura/equipe mantem o com
     const os = await requestJson(baseUrl, "/api/v1/work-orders", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
-      body: { title: "OS atribuida sem viatura/equipe" },
+      body: { service_details: { is_vehicle: false }, title: "OS atribuida sem viatura/equipe" },
     });
     const operatorId = randomUUID();
 
@@ -182,7 +182,7 @@ test("[mobile-sync] work_order.assign continua exigindo work_orders:assign (D-00
     const os = await requestJson(baseUrl, "/api/v1/work-orders", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
-      body: { title: "OS que o operador nao pode atribuir" },
+      body: { service_details: { is_vehicle: false }, title: "OS que o operador nao pode atribuir" },
     });
 
     // operator has work_orders:status (so the envelope passes) but NOT
@@ -226,7 +226,7 @@ test("[rest] POST /work-orders/:id/assign aceita vehicleId/teamId e grava os FKs
     const os = await requestJson(baseUrl, "/api/v1/work-orders", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
-      body: { title: "OS atribuida via REST com viatura/equipe" },
+      body: { service_details: { is_vehicle: false }, title: "OS atribuida via REST com viatura/equipe" },
     });
     const vehicleId = vehicle.body.data.id as string;
     const teamId = team.body.data.id as string;

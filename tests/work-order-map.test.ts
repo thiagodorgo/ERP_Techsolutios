@@ -28,7 +28,7 @@ async function seedWithDestination(
   body: Record<string, unknown> = {},
 ) {
   return service.create(ctx, {
-    title: "Reboque",
+    service_details: { is_vehicle: false }, title: "Reboque",
     priority: "high",
     serviceAddress: "Rua Origem, 100",
     destinationAddress: "Rua Destino, 200",
@@ -265,7 +265,7 @@ test("RBAC: GET /map-start-points exige work_orders:read (support sem a permiss√
     const created = await requestJson(baseUrl, "/api/v1/work-orders", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
-      body: { title: "OS mapa", serviceAddress: "Rua A, 1", priority: "high" },
+      body: { service_details: { is_vehicle: false }, title: "OS mapa", serviceAddress: "Rua A, 1", priority: "high" },
     });
     const id = created.body.data.id;
 
@@ -291,7 +291,7 @@ test("[coordenador J-Œ©3F-8B C1] POST /geocode-destination exige work_orders:upd
     const created = await requestJson(baseUrl, "/api/v1/work-orders", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
-      body: { title: "OS geocode destino", destinationAddress: "Av. Destino, 100", priority: "high" },
+      body: { service_details: { is_vehicle: false }, title: "OS geocode destino", destinationAddress: "Av. Destino, 100", priority: "high" },
     });
     const id = created.body.data.id;
 

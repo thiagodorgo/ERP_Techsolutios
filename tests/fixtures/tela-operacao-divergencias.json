@@ -2742,18 +2742,6 @@
           "arquivo": "frontend/src/modules/notifications/notification.adapter.ts"
         },
         {
-          "tela": "tenant.checklistEditor",
-          "metodo": "GET",
-          "molde": "/api/v1/tenant/checklist-components",
-          "arquivo": "frontend/src/modules/checklists/checklist.adapter.ts"
-        },
-        {
-          "tela": "tenant.checklistEditor",
-          "metodo": "GET",
-          "molde": "/api/v1/yards",
-          "arquivo": "frontend/src/modules/patios/yards/yards.service.ts"
-        },
-        {
           "tela": "tenant.checklists",
           "metodo": "GET",
           "molde": "/api/v1/approvals/pending",
@@ -3152,12 +3140,6 @@
         {
           "tela": "fleet.fines",
           "metodo": "POST",
-          "molde": "/api/v1/:p/:p/payable",
-          "arquivo": "frontend/src/modules/finance/payable-source/payable-source.service.ts"
-        },
-        {
-          "tela": "fleet.fuel",
-          "metodo": "DELETE",
           "molde": "/api/v1/:p/:p/payable",
           "arquivo": "frontend/src/modules/finance/payable-source/payable-source.service.ts"
         },
