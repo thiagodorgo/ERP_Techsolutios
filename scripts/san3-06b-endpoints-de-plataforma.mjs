@@ -22,10 +22,34 @@ const load = (relativePath) => ({
     true,
   ),
 });
-const stringValue = (node) =>
-  node && (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node))
-    ? node.text
-    : null;
+function resolveConstant(node) {
+  if (!node || !ts.isIdentifier(node)) return node;
+  for (let scope = node.parent; scope; scope = scope.parent) {
+    if (!ts.isBlock(scope) && !ts.isSourceFile(scope)) continue;
+    for (const statement of scope.statements) {
+      if (!ts.isVariableStatement(statement) || !(statement.declarationList.flags & ts.NodeFlags.Const)) continue;
+      const declaration = statement.declarationList.declarations.find(
+        (entry) => ts.isIdentifier(entry.name) && entry.name.text === node.text,
+      );
+      if (declaration) return declaration.initializer;
+    }
+  }
+  return node;
+}
+
+function stringValue(expression) {
+  const node = resolveConstant(expression);
+  if (!node) return null;
+  if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) return node.text;
+  if (!ts.isTemplateExpression(node)) return null;
+  let value = node.head.text;
+  for (const span of node.templateSpans) {
+    const part = resolveConstant(span.expression);
+    if (!part || !ts.isStringLiteral(part)) return null;
+    value += part.text + span.literal.text;
+  }
+  return value;
+}
 
 const app = load("src/app.ts");
 let mount = null;
@@ -91,10 +115,12 @@ function scanRouter(relativePath, prefix) {
         }
       } else if (["get", "post", "patch", "put", "delete"].includes(verb)) {
         const routePath = stringValue(node.arguments[0]);
+        const line = file.source.getLineAndCharacterOfPosition(node.getStart(file.source)).line + 1;
+        if (routePath === null) throw new Error(`caminho de rota não resolvido em ${relativePath}:${line}`);
         const permission =
           node.arguments
             .slice(1)
-            .map((argument) => argument.getText(file.source))
+            .map((argument) => resolveConstant(argument)?.getText(file.source) ?? "")
             .map(
               (value) =>
                 (value.match(/requirePlatformPermission\("([^"]+)"\)/) ?? [])[1],
@@ -104,7 +130,7 @@ function scanRouter(relativePath, prefix) {
           verb: verb.toUpperCase(),
           path: path.posix.normalize(prefix + routePath),
           permission,
-          location: `${relativePath}:${file.source.getLineAndCharacterOfPosition(node.getStart(file.source)).line + 1}`,
+          location: `${relativePath}:${line}`,
         });
       }
     }
