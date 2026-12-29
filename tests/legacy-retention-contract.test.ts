@@ -21,7 +21,7 @@ test("B-LEG-M14-12: ordem e bytes do arquivo entram no rateio", () => {
 });
 
 test("B-LEG-M14-12: política declara classes, aprovação distinta, manifesto e proteção fiscal", () => {
-  for (const marker of ["Fiscal", "Pessoal", "Técnico", "aprovador distinto", "manifesto", "backup oficial"]) {
+  for (const marker of ["Fiscal", "Pessoal", "Técnico", "aprovação distinta", "manifesto", "backup oficial"]) {
     assert.equal(policy.includes(marker), true, marker);
   }
 });
