@@ -126,8 +126,7 @@ function FinanceiroTabs() {
     deleteTitle: can("financial_titles:delete"),
   };
 
-  // As vistas de conta e conciliação pressupõem acesso a lançamentos. A lista A atende o recorte só de títulos.
-  const appearance = access.readTitles && !access.readEntries ? "A" : preferredAppearance;
+  const appearance = preferredAppearance;
   const summaryAllowed = access.readEntries && (!legacy || can("screen:finance.dashboard"));
   const summary = useFinancialSummary(summaryAllowed);
   const canOpenStatement = canOpenFinanceStatement(appearance, access);
@@ -565,7 +564,9 @@ function FinanceiroTabs() {
           </Alert>
         </div>
       ) : null}
-      {appearance === "B" ? <FinanceiroViewB {...model} /> : appearance === "C" ? <FinanceiroViewC {...model} /> : <FinanceiroViewA {...model} />}
+      {access.readTitles && !access.readEntries ? (
+        <FinanceiroViewA {...model} titleAppearance={appearance} />
+      ) : appearance === "B" ? <FinanceiroViewB {...model} /> : appearance === "C" ? <FinanceiroViewC {...model} /> : <FinanceiroViewA {...model} />}
 
       {batchOpen ? (
         <BaixaAgrupadaModal

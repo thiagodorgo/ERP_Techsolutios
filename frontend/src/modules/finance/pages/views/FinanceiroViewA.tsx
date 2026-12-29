@@ -220,7 +220,7 @@ function Block({ label, count, unavailableLabel = "contagem indisponível", pres
   );
 }
 
-export function FinanceiroViewA(model: FinanceiroViewModel) {
+export function FinanceiroViewA({ titleAppearance = "A", ...model }: FinanceiroViewModel & { titleAppearance?: "A" | "B" | "C" }) {
   const { state, onState, summary, access } = model;
   const [openKey, setOpenKey] = useState<string | null>(null);
   const [titleSearch, setTitleSearch] = useState("");
@@ -266,7 +266,7 @@ export function FinanceiroViewA(model: FinanceiroViewModel) {
 
   if (model.failed) {
     return (
-      <div data-aparencia="A" style={{ color: "#0F172A" }}>
+      <div data-aparencia={titleAppearance} className={titleAppearance === "A" ? undefined : "financeiro-" + titleAppearance.toLowerCase()} style={{ color: "#0F172A" }}>
         {header}
         <StatePanel
           tone="error"
@@ -821,7 +821,7 @@ export function FinanceiroViewA(model: FinanceiroViewModel) {
   }
 
   return (
-    <div data-aparencia="A" style={{ color: "#0F172A" }}>
+    <div data-aparencia={titleAppearance} className={titleAppearance === "A" ? undefined : "financeiro-" + titleAppearance.toLowerCase()} style={{ color: "#0F172A" }}>
       {header}
       {model.stale ? <StaleDataBanner lastUpdatedAt={model.lastUpdatedAt} onRetry={model.onRetry} /> : null}
       {access.readAccounts && accountsReady && activeAccounts.length === 0 && state.tab !== "ext" ? (

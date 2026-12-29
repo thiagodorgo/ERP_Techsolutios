@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { elements } from "./helpers/mini-dom";
 import { calls, mount } from "./helpers/finance-live";
 
 const { FinanceiroPage } = await import("../src/modules/finance/pages/FinanceiroPage");
@@ -30,6 +31,9 @@ test("T-07A-05: 07a não busca aba sem tela e ação", async () => {
     appearance: "C",
   });
   try {
+    const marker = elements(page.container, (el) => el.hasAttribute("data-aparencia"))[0];
+    assert.equal(marker?.getAttribute("data-aparencia"), "C");
+    assert.equal(calls.some((call) => call.path.startsWith("/financial-entries")), false);
     const sides = new Set(readTitles().map((call) => call.query.get("direction")));
     assert.deepEqual([...sides], ["receivable"]);
     assert.equal(calls.some((call) => call.path === "/financial-summary"), false);
