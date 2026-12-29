@@ -41,6 +41,13 @@ export type CreateLedgerInput = Readonly<{
   managerRecipientRef: string;
   /** A margem de conta única só admite o destino contábil interno. */
   platformRecipientRef?: string;
+  /**
+   * CA-4 / D-DONO-2912-TAXA-DA-PLATAFORMA-SO-PELO-STRIPE — a margem da plataforma só entra na COBRANÇA
+   * (valor do pagador) quando a MESMA cobrança leva a divisão (split Stripe Connect). Sem divisão, o
+   * pagador paga só dívida + tarifa e o livro grava margem 0 — "sem divisão não se cobra nem se finge".
+   * Ausente = sem divisão (fail-closed): a margem não é cobrada nem lançada.
+   */
+  hasPlatformSplit?: boolean;
   tariff: ProviderTariff;
   chargeBusinessAt: Date;
   createdBy: string | null;
@@ -86,7 +93,10 @@ export function buildLedgerSnapshot(input: CreateLedgerInput): ImpoundPaymentLed
     throw new ImpoundPaymentLedgerError(422, "ledger_amount_mismatch", "Yard and manager parts must equal the service due.");
   }
 
-  const platformMarginCents = calculatePlatformMarginCents(input.serviceDueCents, input.platformMarginPercentage);
+  const shouldChargePlatformMargin = input.hasPlatformSplit === true;
+  const platformMarginCents = shouldChargePlatformMargin
+    ? calculatePlatformMarginCents(input.serviceDueCents, input.platformMarginPercentage)
+    : 0;
   if (platformMarginCents > 0 && input.platformRecipientRef !== undefined &&
       input.platformRecipientRef !== "PLATFORM_MARGIN") {
     throw new ImpoundPaymentLedgerError(422, "platform_margin_external_destination",
@@ -119,7 +129,7 @@ export function buildLedgerSnapshot(input: CreateLedgerInput): ImpoundPaymentLed
     tenantId: input.tenantId,
     intentId: input.intentId,
     serviceDueCents: input.serviceDueCents,
-    platformMarginPercentage: input.platformMarginPercentage,
+    platformMarginPercentage: shouldChargePlatformMargin ? input.platformMarginPercentage : null,
     providerFeeCents: gross.providerFeeCents,
     destinations: splitDestinations,
   });
@@ -131,8 +141,8 @@ export function buildLedgerSnapshot(input: CreateLedgerInput): ImpoundPaymentLed
     operation: input.operation,
     provider: "stripe" as const,
     serviceDueCents: input.serviceDueCents,
-    platformMarginPercentage: input.platformMarginPercentage,
-    platformMarginRateMicros: percentageToMicros(input.platformMarginPercentage),
+    platformMarginPercentage: shouldChargePlatformMargin ? input.platformMarginPercentage : "0",
+    platformMarginRateMicros: percentageToMicros(shouldChargePlatformMargin ? input.platformMarginPercentage : "0"),
     platformMarginCents,
     providerFeeCents: gross.providerFeeCents,
     amountCents: gross.amountCents,
