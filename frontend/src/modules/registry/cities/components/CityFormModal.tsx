@@ -1,4 +1,4 @@
-import type { CSSProperties, FormEvent } from "react";
+import type { FormEvent } from "react";
 import { useState } from "react";
 
 import { Alert, Button, Checkbox, Input, Modal, Select } from "../../../../components/ui";
@@ -15,15 +15,6 @@ const FIELD_ID: Record<string, string> = {
   uf: "city-field-uf",
   version: "city-field-version",
 };
-
-const gridStyle: CSSProperties = {
-  display: "grid",
-  gridTemplateColumns: "repeat(2, minmax(0, 1fr))",
-  gap: "var(--space-12)",
-};
-
-const fullWidth: CSSProperties = { gridColumn: "1 / -1" };
-const footerStyle: CSSProperties = { display: "flex", justifyContent: "flex-end", gap: "var(--space-8)", marginTop: "var(--space-16)" };
 
 export function CityFormModal({
   city,
@@ -95,15 +86,15 @@ export function CityFormModal({
   }
 
   return (
-    <Modal title={isEdit ? "Editar cidade" : "Nova cidade atendida"} open onClose={onClose}>
-      <form onSubmit={handleSubmit} noValidate>
+    <Modal title={isEdit ? "Editar cidade" : "Nova cidade atendida"} open onClose={onClose} size="lg">
+      <form className="cidade-janela" onSubmit={handleSubmit} noValidate>
         {serverError ? (
           <Alert title="Não foi possível salvar" tone="danger">
             {serverError}
           </Alert>
         ) : null}
 
-        <div style={gridStyle}>
+        <div className="cidade-janela__campos">
           <div>
             <Select label="Tipo *" id={FIELD_ID.kind} value={kind} disabled={isEdit} onChange={(event) => setKind(event.target.value as CityKind)}>
               <option value="MUNICIPIO">Município</option>
@@ -120,7 +111,7 @@ export function CityFormModal({
             <Field id={FIELD_ID.code} label="Código IBGE" required value={code} onChange={setCode} error={fieldErrors.code} maxLength={7} disabled={isEdit} autoComplete="off" helper="7 dígitos (município) ou 2 (UF)." />
           </div>
 
-          <div style={fullWidth}>
+          <div className="cidade-janela__larga">
             <Field id={FIELD_ID.name} label="Nome" required value={name} onChange={setName} error={fieldErrors.name} maxLength={160} autoComplete="off" helper="Nome do município ou da UF." />
           </div>
 
@@ -133,13 +124,13 @@ export function CityFormModal({
           </div>
 
           {isEdit ? (
-            <div style={fullWidth}>
+            <div className="cidade-janela__larga">
               <Checkbox label="Cidade atendida" checked={isAttended} onChange={(event) => setIsAttended(event.target.checked)} />
             </div>
           ) : null}
         </div>
 
-        <footer style={footerStyle}>
+        <footer className="cidade-janela__rodape">
           <Button type="button" variant="ghost" onClick={onClose} disabled={saving}>
             Cancelar
           </Button>

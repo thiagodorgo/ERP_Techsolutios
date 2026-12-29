@@ -29,6 +29,8 @@ export type CitiesData = {
   readonly pagination: CitiesPagination;
   readonly source: CitiesSource;
   readonly fallbackReason?: string;
+  /** O servidor recusou a leitura (403): a tela diz "Acesso não permitido", não "erro". */
+  readonly forbidden?: boolean;
 };
 
 export type CityKindFilter = "all" | CityKind;
