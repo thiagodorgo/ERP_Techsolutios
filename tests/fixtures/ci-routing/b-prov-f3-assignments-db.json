@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-prov-f3-assignments-db.test.ts",
+  "destination": "postgres",
+  "reason": "B-PROV F3: verifica atribuições, histórico e trilha em PostgreSQL migrado."
+}
