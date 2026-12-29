@@ -6,6 +6,7 @@ import { useSearchParams } from "react-router-dom";
 import { FilterChip, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction, StatusPill } from "../../../../components/patterns";
 import { Card } from "../../../../components/ui";
 import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
+import { useAuth } from "../../../../providers/AuthProvider";
 import { usePermissions } from "../../../../providers/PermissionProvider";
 import { useTenantContext } from "../../../../providers/TenantProvider";
 import { DispatchCard } from "../components/DispatchCard";
@@ -13,6 +14,7 @@ import { DispatchCreateForm } from "../components/DispatchCreateForm";
 import { DispatchDetailPanel, type DispatchPanel } from "../components/DispatchDetailPanel";
 import { DispatchReassignForm } from "../components/DispatchReassignForm";
 import { DispatchStatusActions } from "../components/DispatchStatusActions";
+import { DispatchTrackingPanel, isTrackableDispatch } from "../components/DispatchTrackingPanel";
 import { DispatchesFilters } from "../components/DispatchesFilters";
 import { RemovalCallsPanel } from "../components/RemovalCallsPanel";
 import { buildInitialDispatchesFilters, calculateDispatchesSummary } from "../dispatches.adapter";
@@ -40,10 +42,11 @@ const NO_FILTERS: DispatchesFilterState = { search: "", status: "all", priority:
 
 type LoadedDetail = { readonly id: string; readonly value: DispatchDetail | null; readonly problem: "refused" | "failed" | null };
 
-/** A tela pertence a UMA organização e filial: trocar recomeça tudo e descarta a resposta atrasada. */
+/** A tela pertence a UMA pessoa numa organização e filial: trocar recomeça tudo e descarta a resposta atrasada. */
 export function OperationsDispatchesPage() {
+  const { session } = useAuth();
   const { activeContext } = useTenantContext();
-  return <DispatchesScreen key={`${activeContext?.tenantId ?? ""}/${activeContext?.branchId ?? ""}`} />;
+  return <DispatchesScreen key={`${activeContext?.tenantId ?? ""}/${activeContext?.branchId ?? ""}/${session?.user.id ?? ""}`} />;
 }
 
 function DispatchesScreen() {
@@ -85,6 +88,8 @@ function DispatchesScreen() {
   const canCancel = can("field_dispatch:cancel");
   const canStatus = can("field_dispatch:update") || canCancel;
   const canReassign = can("field_dispatch:reassign");
+  // Acompanhar pede as DUAS leituras: despacho e posição de campo. Sem elas o gesto nem aparece.
+  const canTrack = can("field_dispatch:read") && can("field_location:read");
 
   // O detalhe é relido ao abrir e sempre que o despacho aberto muda no servidor (`updatedAt` da lista).
   const openItem = denied ? undefined : allItems.find((item) => item.id === openId);
@@ -306,6 +311,7 @@ function DispatchesScreen() {
                       problem={detail?.id === item.id ? detail.problem : null}
                       canStatus={canStatus}
                       canReassign={canReassign}
+                      canTrack={canTrack && isTrackableDispatch(item.status)}
                       panel={panel}
                       onPanel={(next) => {
                         setWriteError(null);
@@ -314,6 +320,16 @@ function DispatchesScreen() {
                       onRetry={() => setDetailAttempt((value) => value + 1)}
                     >
                       {errorFor(`${item.id}:${panel}`)}
+                      {panel === "tracking" && canTrack && isTrackableDispatch(item.status) ? (
+                        <DispatchTrackingPanel
+                          key={`${item.id}|${item.operatorUserId}`}
+                          context={context}
+                          workOrderId={item.workOrderId}
+                          operatorUserId={item.operatorUserId}
+                          status={item.status}
+                          canSeeWorkOrder={can("work_orders:read")}
+                        />
+                      ) : null}
                       {panel === "status" && canStatus ? (
                         <section className="work-order-inline-panel" aria-label="Alterar situação">
                           <DispatchStatusActions

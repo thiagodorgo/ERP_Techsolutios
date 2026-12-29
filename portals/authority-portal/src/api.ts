@@ -656,6 +656,67 @@ export async function getMonthly(session: string, query: MonthlyQuery, page: Pag
     clearTimeout(timer);
   }
 }
+// B-J5 F3 — acompanhamento do PRÓPRIO pedido: GET /removals/:id/tracking. Sem contrato o servidor manda só a situação; com
+// contrato, motorista, guincho, pátio, distância em linha reta e minutos estimados. A coordenada NÃO é lida: esta tela não
+// tem mapa, então nada dela fica em memória. 404 = pedido de outra credencial (ou inexistente): sem acompanhamento.
+export type TrackingView =
+  | { readonly kind: "status_only"; readonly status: string; readonly terminal: boolean }
+  | {
+      readonly kind: "full";
+      readonly status: string;
+      readonly terminal: boolean;
+      readonly driverLabel: string | null;
+      readonly towVehicleLabel: string | null;
+      readonly yardLabel: string | null;
+      readonly hasPosition: boolean;
+      readonly capturedAt: string | null;
+      readonly isStale: boolean;
+      readonly distanceLabel: string | null;
+      readonly durationLabel: string | null;
+    };
+
+export type TrackingOutcome = ReadOutcome<TrackingView> | { readonly kind: "unavailable" };
+
+function parseTracking(raw: unknown): TrackingView | null {
+  if (!isObject(raw)) return null;
+  const status = str(raw.status);
+  if (!status || typeof raw.terminal !== "boolean") return null;
+  if (!("position" in raw)) return { kind: "status_only", status, terminal: raw.terminal };
+  const driverLabel = strOrNull(raw.driverLabel);
+  const towVehicleLabel = strOrNull(raw.towVehicleLabel);
+  const yardLabel = strOrNull(raw.yardLabel);
+  const capturedAt = strOrNull(raw.capturedAt);
+  if (driverLabel === undefined || towVehicleLabel === undefined || yardLabel === undefined || capturedAt === undefined || typeof raw.isStale !== "boolean") return null;
+  const travel = isObject(raw.travel) ? raw.travel : null;
+  return {
+    kind: "full", status, terminal: raw.terminal, driverLabel, towVehicleLabel, yardLabel, capturedAt, isStale: raw.isStale,
+    hasPosition: isObject(raw.position),
+    distanceLabel: str(travel?.distanceLabel) ?? null,
+    durationLabel: str(travel?.durationLabel) ?? null,
+  };
+}
+
+export async function getRemovalTracking(session: string, callId: string): Promise<TrackingOutcome> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), READ_TIMEOUT_MS);
+  try {
+    const response = await fetch(`/portal/v1/authority/removals/${encodeURIComponent(callId)}/tracking`, {
+      headers: { authorization: `Bearer ${session}` },
+      signal: controller.signal,
+    });
+    if (response.status === 401) return { kind: "session_expired" };
+    if (response.status === 404) return { kind: "unavailable" };
+    if (response.status === 429) return { kind: "rate_limited" };
+    const body: unknown = await response.json();
+    if (response.status === 403 && isObject(body) && isObject(body.error) && body.error.code === "LOCATION_NOTICE_REQUIRED") return { kind: "notice_required" };
+    const value = response.status === 200 && isObject(body) ? parseTracking(body.data) : null;
+    return value === null ? { kind: "error" } : { kind: "ok", value };
+  } catch {
+    return { kind: "error" };
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 async function monthlyRefusal<T>(response: Response): Promise<ReadOutcome<T>> {
   if (response.status === 401) return { kind: "session_expired" };

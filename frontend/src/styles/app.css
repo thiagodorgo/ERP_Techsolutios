@@ -10346,3 +10346,11 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
 [data-screen="payouts"] .ui-chip { line-height: 1.2; }
 [data-screen="payouts"] .ui-column-bars__bar { width: 18%; max-width: 20px; }
 [data-screen="payouts"] .process-report-table > .pat-ab-table { min-width: 1060px; }
+
+/* M12-01d — janela de cidade em paisagem: campos lado a lado e o botão à vista em 924x540. */
+.ui-modal--lg:has(> .ui-modal__body > .cidade-janela) { width: min(760px, 96vw); }
+.cidade-janela__campos { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--space-12); align-items: start; }
+.cidade-janela__larga { grid-column: span 2; }
+.cidade-janela__rodape { display: flex; justify-content: flex-end; gap: var(--space-8); margin-top: var(--space-16); }
+.cidade-janela__rodape button { min-height: 44px; }
+@media (max-width: 700px) { .cidade-janela__campos { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
