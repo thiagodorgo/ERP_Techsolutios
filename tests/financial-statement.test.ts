@@ -8,10 +8,16 @@ import {
 } from "../src/modules/financial-accounts/financial-account.service.js";
 import {
   FinancialEntryError,
+  FinancialEntryService,
+  InMemoryFinancialEntryRepository,
   createMemoryFinancialEntryService,
   resetFinancialEntryRuntimeForTests,
   type FinancialEntryActorContext,
 } from "../src/modules/financial-entries/index.js";
+import {
+  createMemoryFinancialTitleService,
+  getMemoryFinancialPeriodCloseRepositoryForTests,
+} from "../src/modules/financial-titles/financial-title.service.js";
 
 // B-LEG-M04-04 F1 — extrato com saldo corrente por linha e totais do recorte, no servidor, no fuso do
 // negócio. Provas de MEMÓRIA (o braço SQL/RLS mora em tests/financial-statement-db.test.ts): a
@@ -82,6 +88,44 @@ test("T1 — saldo_corrente por linha fecha com o balance (opening + in − out,
   assert.equal(result.totals.outflowCents, 30); // 0.30
   assert.equal(result.totals.netCents, 30);
   assert.equal(result.totals.count, 3);
+});
+
+test("07d impressao usa a abertura do mesmo retrato que fornece os saldos", async () => {
+  const ctx = actor();
+  const initialAccount = {
+    id: randomUUID(),
+    name: "Conta antes do extrato",
+    currency: "BRL",
+    isActive: true,
+    openingBalance: 100.25,
+  };
+  const snapshotAccount = { ...initialAccount, name: "Conta no retrato", openingBalance: 125.75 };
+  const repository = new InMemoryFinancialEntryRepository();
+  const service = new FinancialEntryService(
+    repository,
+    getMemoryFinancialPeriodCloseRepositoryForTests(),
+    { findAccount: async () => initialAccount },
+    async () => createMemoryFinancialTitleService(),
+    undefined,
+    undefined,
+    {
+      statementReader: {
+        async listStatement(input, openingBalanceCents) {
+          assert.equal(input.print, true);
+          assert.equal(openingBalanceCents, 10_025);
+          const page = await repository.listStatement(input, 12_575);
+          return { ...page, snapshotAccount };
+        },
+      },
+    },
+  );
+
+  const statement = await service.statement(ctx, initialAccount.id, { print: "true" });
+  assert.equal(statement.account.name, snapshotAccount.name);
+  assert.equal(statement.account.openingBalance, 125.75);
+  assert.equal(statement.openingBalanceCents, 12_575);
+  assert.equal(statement.closingBalanceCents, statement.openingBalanceCents);
+  assert.equal(statement.accountBalanceCents, statement.openingBalanceCents);
 });
 
 // ---------------------------------------------------------------- T1b — filtro não reseta acumulado
