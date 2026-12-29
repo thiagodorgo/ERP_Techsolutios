@@ -329,6 +329,50 @@ if (!connectionString) {
     assert.equal(await db.auditLog.count({ where: { tenant_id: t, action: "legacy_import.issue.decided", entity_id: hold.id } }), 1);
     assert.equal((await db.workOrder.findFirstOrThrow({ where: { tenant_id: t, code: "LEG-CHM-1" } })).id, call.id);
 
+    const reloadBatch = await repository.createBatch(t, {
+      sourceSnapshot: "synthetic-m09-corrected", extractorVersion: "v1", transformerVersion: "v1", dictionaryVersion: "v1", scope: "archive",
+    });
+    const seedYardHold = (sourceKey: string) => db.legacyImportIssue.create({ data: {
+      tenant_id: t,
+      import_batch_id: batch.id,
+      source_table: "atendimento",
+      source_key_ref: legacyIssueKeyRef(input.sourceSystem, "atendimento", sourceKey),
+      issue_code: "ORPHAN_PARENT",
+      severity: "blocking",
+      reason: "Chamado sem pátio resolvido.",
+    } });
+    const originalHold = await seedYardHold("2");
+    const legacyHold = await seedYardHold("3");
+    await seedMap("atendimento", "3", "WorkOrder", veiculoWorkOrder.id);
+    const originalRow = projection.atendimentoRows[0]!;
+    const reload = {
+      ...input,
+      importBatchId: reloadBatch.id,
+      actorUserId: user.id,
+      atendimentoRows: [{ ...originalRow, at_id: 2 }, { ...originalRow, at_id: 3 }],
+    };
+    assert.equal(await db.workOrder.count({ where: { tenant_id: t, code: "LEG-CHM-2" } }), 0);
+    for (let replay = 0; replay < 2; replay++) {
+      await repository.projectM09Foundation!(t, reload);
+    }
+
+    const createdCalls = await db.workOrder.findMany({ where: { tenant_id: t, code: "LEG-CHM-2" } });
+    assert.deepEqual(createdCalls.map((order) => order.yard_id), [yard.id]);
+    const originalDecision = await db.legacyImportIssue.findUniqueOrThrow({ where: { id: originalHold.id } });
+    assert.equal(originalDecision.import_batch_id, batch.id);
+    assert.equal(originalDecision.state, "resolved");
+    assert.equal(originalDecision.resolved_by, user.id);
+    assert.ok(originalDecision.resolved_at);
+    const decisions = await db.auditLog.findMany({
+      where: { tenant_id: t, action: "legacy_import.issue.decided", entity_id: { in: [originalHold.id, legacyHold.id] } },
+    });
+    assert.deepEqual(decisions.map((decision) => [decision.entity_id, decision.actor_user_id]), [[originalHold.id, user.id]]);
+
+    const unchangedHold = await db.legacyImportIssue.findUniqueOrThrow({ where: { id: legacyHold.id } });
+    assert.equal(unchangedHold.state, "open");
+    assert.equal(unchangedHold.resolved_at, null);
+    assert.equal((await db.workOrder.findUniqueOrThrow({ where: { id: veiculoWorkOrder.id } })).yard_id, null);
+
     const currentYard = await db.yard.create({ data: { tenant_id: t, name: `Pátio corrigido ${suffix}`, address: "Endereço sintético" } });
     const uop = await db.authorityUnit.findFirstOrThrow({ where: { tenant_id: t, kind: "UOP" } });
     await db.authorityUnit.update({ where: { id: uop.id }, data: { default_yard_id: currentYard.id, updated_by: user.id } });

@@ -140,7 +140,7 @@ export type M09ProjectionTarget = {
     readonly yardId: string | null;
     readonly driverUserId: string | null;
     readonly cityName: string | null;
-  }): Promise<{ readonly workOrderId: string; readonly dispatchEventId: string | null }>;
+  }): Promise<{ readonly workOrderId: string; readonly dispatchEventId: string | null; readonly yardId: string | null }>;
   resolveVeiculoWorkOrderId(sourceKey: string): Promise<string | null>;
   applyVeiculoCallFields(workOrderId: string, fields: PlannedVeiculoCallFields): Promise<void>;
 };
@@ -539,7 +539,9 @@ export async function applyLegacyM09Foundation(input: ApplyLegacyM09FoundationIn
     if (created.dispatchEventId) {
       await input.target.putMap({ sourceTable: "atendimento", sourceKey: call.sourceKey, targetModel: "FieldDispatchEvent", targetId: created.dispatchEventId, relationType: "1:N" });
     }
-    if (yardId) await input.target.resolveCallYardHold(legacyIssueKeyRef(input.sourceSystem, "atendimento", call.sourceKey));
+    if (created.yardId) {
+      await input.target.resolveCallYardHold(legacyIssueKeyRef(input.sourceSystem, "atendimento", call.sourceKey));
+    }
     result.removalCalls += 1;
   }
 

@@ -2889,7 +2889,6 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
           const resolved = await tx.legacyImportIssue.updateManyAndReturn({
             where: {
               tenant_id: tenantId,
-              import_batch_id: input.importBatchId,
               source_table: "atendimento",
               source_key_ref: sourceKeyRef,
               issue_code: "ORPHAN_PARENT",
@@ -3106,7 +3105,11 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
           const existingId = await resolveMap("atendimento", call.sourceKey, "WorkOrder");
           if (existingId) {
             const eventId = await resolveMap("atendimento", call.sourceKey, "FieldDispatchEvent");
-            return { workOrderId: existingId, dispatchEventId: eventId };
+            const workOrder = await tx.workOrder.findUnique({
+              where: { tenant_id_id: { tenant_id: tenantId, id: existingId } },
+              select: { yard_id: true },
+            });
+            return { workOrderId: existingId, dispatchEventId: eventId, yardId: workOrder?.yard_id ?? null };
           }
           const workOrder = await tx.workOrder.create({
             data: {
@@ -3166,7 +3169,7 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
             });
             dispatchEventId = event.id;
           }
-          return { workOrderId: workOrder.id, dispatchEventId };
+          return { workOrderId: workOrder.id, dispatchEventId, yardId: workOrder.yard_id };
         },
         resolveVeiculoWorkOrderId: (sourceKey) => resolveMap("veiculos", sourceKey, "WorkOrder"),
         applyVeiculoCallFields: async (workOrderId, fields) => {

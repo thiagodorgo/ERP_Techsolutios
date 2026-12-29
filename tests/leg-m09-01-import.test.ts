@@ -34,7 +34,7 @@ class MemoryTarget implements M09ProjectionTarget {
   vehicles = new Map<string, { id: string; plate: string; authorizedUntil: Date | null; branchId: string | null }>();
   drivers = new Map<string, { id: string; userId: string | null; branchId: string | null }>();
   credentials = new Map<string, { id: string; status: string; passwordHash: string }>();
-  workOrders = new Map<string, { id: string; code: string }>();
+  workOrders = new Map<string, { id: string; code: string; yardId: string | null }>();
   dispatchEvents = new Map<string, { id: string; workOrderId: string }>();
   veiculoFieldsApplied: string[] = [];
   cities = new Map<string, string>([["city-1", "Cidade Sintetica"]]);
@@ -151,21 +151,21 @@ class MemoryTarget implements M09ProjectionTarget {
   resolveUnitYard(unitId: string): Promise<{ id: string; active: boolean } | null> {
     return Promise.resolve(this.unitYards.get(unitId) ?? null);
   }
-  async ensureRemovalCall(input: { call: { sourceKey: string; code: string; driverPosition: Record<string, string | null> }; driverUserId: string | null }): Promise<{ workOrderId: string; dispatchEventId: string | null }> {
+  async ensureRemovalCall(input: Parameters<M09ProjectionTarget["ensureRemovalCall"]>[0]) {
     const existing = await this.resolveMap("atendimento", input.call.sourceKey, "WorkOrder");
     if (existing) {
       const eventId = await this.resolveMap("atendimento", input.call.sourceKey, "FieldDispatchEvent");
-      return { workOrderId: existing, dispatchEventId: eventId };
+      return { workOrderId: existing, dispatchEventId: eventId, yardId: this.workOrders.get(existing)?.yardId ?? null };
     }
     const workOrderId = `wo-at-${input.call.sourceKey}`;
-    this.workOrders.set(workOrderId, { id: workOrderId, code: input.call.code });
+    this.workOrders.set(workOrderId, { id: workOrderId, code: input.call.code, yardId: input.yardId });
     let dispatchEventId: string | null = null;
     const hasPosition = Object.values(input.call.driverPosition).some((value) => value !== null);
     if (input.driverUserId && hasPosition) {
       dispatchEventId = `ev-at-${input.call.sourceKey}`;
       this.dispatchEvents.set(dispatchEventId, { id: dispatchEventId, workOrderId });
     }
-    return { workOrderId, dispatchEventId };
+    return { workOrderId, dispatchEventId, yardId: input.yardId };
   }
   resolveVeiculoWorkOrderId(sourceKey: string): Promise<string | null> {
     return this.resolveMap("veiculos", sourceKey, "WorkOrder");

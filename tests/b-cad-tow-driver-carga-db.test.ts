@@ -109,7 +109,7 @@ class MemoryTarget implements M09ProjectionTarget {
   resolveUnitYard(): Promise<{ id: string; active: boolean } | null> {
     return Promise.resolve(null);
   }
-  async ensureRemovalCall(): Promise<{ workOrderId: string; dispatchEventId: string | null }> {
+  async ensureRemovalCall(): Promise<never> {
     throw new Error("não usado nesta suíte");
   }
   resolveVeiculoWorkOrderId(): Promise<string | null> {
