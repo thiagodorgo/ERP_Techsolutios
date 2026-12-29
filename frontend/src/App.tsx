@@ -234,6 +234,16 @@ export function LegacyArchiveRouteGuard({ children }: { readonly children: React
 // B-LEG-M06-01 01c-R (D-DONO-1512-GESTOR-VE-LEILOES) — a rota de Leilões usa o MESMO predicado da Sidebar/do
 // fallback (`canAccessLeiloes`), alimentado pelos papéis técnicos (`session.user.backendRoles`): papéis ERP entram
 // por impound:read; perfis legacy_* exigem impound:read E screen:patios.auctions. O 403 segue como rede de segurança.
+function FinancialPeriodRoute() {
+  const { session } = useAuth();
+  const { permissions } = usePermissions();
+  const legacy = session?.user.backendRoles?.some((role) => role.startsWith("legacy_"));
+  if (legacy && !permissions.includes("screen:finance.period_closes")) {
+    return <ErrorState title="Acesso não autorizado" detail="Seu usuário não possui acesso ao fechamento do mês." />;
+  }
+  return <FechamentoPage />;
+}
+
 export function LeiloesRouteGuard({ children }: { readonly children: ReactNode }) {
   const { isAuthenticated, isLoading, session } = useAuth();
   const { permissions } = usePermissions();
@@ -1042,7 +1052,7 @@ export function App() {
               path="/finance/fechamento"
               element={
                 <PermissionGuard permissions={["financial_period:read"]}>
-                  <FechamentoPage />
+                  <FinancialPeriodRoute />
                 </PermissionGuard>
               }
             />

@@ -446,6 +446,11 @@ export function buildSidebarNav(
       if (!hasFinanceTitleScreen(permissions, reportSession.backendRoles, titleSide)) return false;
       if (!permissions.includes("financial_titles:read") && !permissions.includes(FINANCE_TITLE_SCREENS[titleSide].read)) return false;
     }
+    if (item.path === FECHAMENTO.path && reportSession) {
+      if (!reportSession.permissions.includes("financial_period:read")) return false;
+      if (reportSession.backendRoles?.some((role) => role.startsWith("legacy_"))
+          && !reportSession.permissions.includes("screen:finance.period_closes")) return false;
+    }
     const report = reportNavigationItem(item.path);
     return MVP_NAV_PATHS.has(item.path) && (report
       ? isReportNavigationVisible(reportSession, report)

@@ -18,5 +18,6 @@ test("T-07A-03: 07a não autoriza subtela pelo valor arbitrário da query", () =
   assert.deepEqual(titleScreens("/finance?filtro=aba%3Drec"), []);
   assert.deepEqual(titleScreens("/finance?aba=rec&aba=pag"), []);
   assert.deepEqual(titleScreens("/finance?aba=inexistente"), []);
+  assert.deepEqual(titleScreens("/finance?aba=rec?aba=pag"), []);
   assert.deepEqual(titleScreens("/finance?aba=rec&filtro=pag"), ["finance.receivables"]);
 });

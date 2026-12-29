@@ -473,6 +473,13 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
     requiredPermissions: ["financial_period:read"],
     requiredModules: ["finance"],
     tenantOnly: true,
+    actionPermissions: ["financial_period:read", "financial_period:close", "financial_period:reopen"],
+    relatedEndpoints: [
+      "GET /api/v1/financial-periods",
+      "GET /api/v1/financial-periods/:period",
+      "POST /api/v1/financial-periods/:period/close",
+      "POST /api/v1/financial-periods/:period/reopen",
+    ],
   },
   // B-GRUPO-GESTOR-1b — Painel do grupo (`/group`), só de leitura. A porta REAL é a marca de gestor do grupo, conferida
   // no servidor pelo `/group-panel/*` (403 `not_group_manager` sem ela); aqui o item usa o mesmo gate do `PermissionGuard`

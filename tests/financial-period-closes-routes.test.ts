@@ -10,6 +10,17 @@ import { seedMemoryTitleAccount } from "./financial-title-account-fixture.js";
 // Ω4-6 — rotas /api/v1/financial-periods: RBAC (financial_period:*), DTO §2.8 (sem tenant_id, snapshot só
 // agregados), fechar/reabrir com trava retroativa, force, pendências bloqueantes, isolamento por organização.
 
+test("T-07A-FECHAMENTO: leitura exige ação e tela do perfil legado", async () => {
+  await withPeriodApi(async ({ baseUrl, seed }) => {
+    const read = (permissions: string) => requestJson(baseUrl, "/api/v1/financial-periods", {
+      headers: { ...authHeaders(seed.tenantA, "legacy_finance,finance"), "x-permissions": permissions },
+    });
+    assert.equal((await read("financial_period:read")).status, 403);
+    assert.equal((await read("screen:finance.period_closes")).status, 403);
+    assert.equal((await read("financial_period:read,screen:finance.period_closes")).status, 200);
+  });
+});
+
 test("POST /financial-periods/:period/close computa snapshot e retorna DTO sem tenant_id", async () => {
   await withPeriodApi(async ({ baseUrl, seed }) => {
     await createTitle(baseUrl, seed.tenantA, { direction: "receivable", party_type: "customer", party_name: "Alfa", amount: 1000, due_date: "2026-09-10", issue_date: "2026-07-10" });
