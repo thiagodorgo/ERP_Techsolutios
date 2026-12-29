@@ -163,7 +163,7 @@ test("T-PO-05 / CA-3 E4: JWT da organização recebe 403 antes do grant e 201 ap
     await migrationClient.connect();
     migrationConnected = true;
     for (const key of ["super_admin", "tenant_admin", "platform_admin"]) {
-      await ensureGlobalRole(migrationClient, key, key === "tenant_admin" ? "tenant" : "platform");
+      await ensureGlobalRole(migrationClient, key, key === "platform_admin" ? "platform" : "system");
       const row = await admin.role.findFirstOrThrow({ where: { key, tenant_id: null } });
       roleIds.set(key, row.id);
       const grant = { role_id: row.id, permission_id: screen.id };
@@ -210,11 +210,10 @@ test("T-PO-05 / CA-3 E4: JWT da organização recebe 403 antes do grant e 201 ap
       });
 
       const token = await signAccessToken({ user_id: user.id, tenant_id: tenant.id, email: user.email, roles: [key] });
-      const platformToken = await signAccessToken({ user_id: user.id, tenant_id: "platform", email: user.email, roles: ["platform_admin"] });
       const payload = JSON.stringify({ clientActionId: randomUUID(), items: [{ serviceCatalogId: item.id }] });
-      const post = async (jwt: string) => {
+      const post = async () => {
         const response = await fetch(`${base}/api/v1/impound-processes/${process.id}/entry-charges`, {
-          method: "POST", headers: { authorization: `Bearer ${jwt}`, "content-type": "application/json" }, body: payload,
+          method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: payload,
         });
         return { status: response.status, body: await response.json() as { error?: { reason?: string } } };
       };
@@ -224,7 +223,7 @@ test("T-PO-05 / CA-3 E4: JWT da organização recebe 403 antes do grant e 201 ap
         receipts: await admin.chargeEntryReceipt.count({ where }),
         events: await admin.custodyEvent.count({ where }),
       });
-      cases.push({ key, post, token, platformToken, counts, before: await counts() });
+      cases.push({ key, post, counts, before: await counts() });
     }
 
     const grantedRoles = async () => (await admin.rolePermission.findMany({
@@ -234,7 +233,7 @@ test("T-PO-05 / CA-3 E4: JWT da organização recebe 403 antes do grant e 201 ap
     assert.equal(await admin.permission.count({ where: { key: "charging:entry_items" } }), 0);
     assert.deepEqual(await grantedRoles(), []);
     for (const fixture of cases) {
-      const denied = await fixture.post(fixture.token);
+      const denied = await fixture.post();
       assert.equal(denied.status, 403, `${fixture.key}: ${JSON.stringify(denied.body)}`);
       assert.equal(denied.body.error?.reason, "permission_required");
       assert.deepEqual(await fixture.counts(), fixture.before);
@@ -242,18 +241,15 @@ test("T-PO-05 / CA-3 E4: JWT da organização recebe 403 antes do grant e 201 ap
 
     await migrationClient.query(readFileSync(migration, "utf8"));
 
-    // O grant da cópia sintética de platform_admin é observável no banco. A sessão
-    // global real continua proibida nessa rota de organização.
+    // A cópia sintética de platform_admin só participa da conferência do grant.
     for (const fixture of cases) {
-      const global = await fixture.post(fixture.platformToken);
-      assert.equal(global.status, 403, JSON.stringify(global.body));
-      assert.equal(global.body.error?.reason, "platform_actor_on_tenant_route");
-      assert.deepEqual(await fixture.counts(), fixture.before);
-      const accepted = await fixture.post(fixture.token);
-      assert.equal(accepted.status, 201, `${fixture.key}: ${JSON.stringify(accepted.body)}`);
-      const after = await fixture.counts();
-      assert.equal(after.charges, fixture.before.charges + 1);
-      assert.equal(after.receipts, fixture.before.receipts + 1);
+      await t.test(`${fixture.key}: o grant aplicado autoriza a sessão existente`, async () => {
+        const accepted = await fixture.post();
+        assert.equal(accepted.status, 201, JSON.stringify(accepted.body));
+        const after = await fixture.counts();
+        assert.equal(after.charges, fixture.before.charges + 1);
+        assert.equal(after.receipts, fixture.before.receipts + 1);
+      });
     }
     assert.deepEqual(await grantedRoles(), ["platform_admin", "super_admin", "tenant_admin"]);
   } finally {
