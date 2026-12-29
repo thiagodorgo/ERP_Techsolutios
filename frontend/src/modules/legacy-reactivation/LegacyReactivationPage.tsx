@@ -152,8 +152,8 @@ function Reactivations({ context }: { readonly context: ReactivationContext }) {
 
       {outcome ? (
         <Alert title={`${outcome.name}: ${INVITATION_LABELS[outcome.status]}`} tone={outcome.status === "sent" ? "info" : "warning"}>
-          {resendError ? <p role="alert">{resendError}</p> : null}
-          <div className="work-orders-actions">
+          {resendError ? <span role="alert" style={{ display: "block" }}>{resendError}</span> : null}
+          <span className="work-orders-actions">
             {outcome.status !== "sent" && outcome.status !== "disabled" && canResolve ? (
               <Button type="button" size="sm" variant="secondary" disabled={resending} onClick={() => void resend()}>
                 {resending ? "Enviando…" : "Enviar o convite de novo"}
@@ -162,7 +162,7 @@ function Reactivations({ context }: { readonly context: ReactivationContext }) {
             <Button type="button" size="sm" variant="ghost" onClick={() => setOutcome(null)}>
               Fechar aviso
             </Button>
-          </div>
+          </span>
         </Alert>
       ) : null}
 

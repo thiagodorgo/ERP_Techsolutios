@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { elements, installMiniDom, propsOf, serialize, text, type MiniDomElement } from "./helpers/mini-dom";
+import { elements, hasClass, installMiniDom, propsOf, serialize, text, type MiniDomElement } from "./helpers/mini-dom";
 
 // M11-09 — reativação de contas antigas: quem vê, o que a tela manda e o que ela nunca presume.
 
@@ -54,6 +54,8 @@ test("menu e predicado: só o administrador da empresa com as duas chaves de lei
 type Call = { readonly method: string; readonly url: string; readonly body?: unknown };
 const calls: Call[] = [];
 let approveReply: () => Response = () => json(200, { data: { invitationStatus: "failed" } });
+const sentReply = () => json(200, { data: { invitationStatus: "sent" } });
+let resendReply = sentReply;
 let version = "a".repeat(64);
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
@@ -62,7 +64,7 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   const method = init?.method ?? "GET";
   calls.push({ method, url, body: init?.body ? JSON.parse(String(init.body)) : undefined });
   if (url.endsWith("/approve")) return approveReply();
-  if (url.endsWith("/resend-invitation")) return json(200, { data: { invitationStatus: "sent" } });
+  if (url.endsWith("/resend-invitation")) return resendReply();
   if (url.endsWith(`/user-reactivations/${ID}`)) {
     return json(200, {
       data: {
@@ -150,9 +152,20 @@ test("linha sem botão abre a ficha; aprovar exige todas as decisões e manda ex
       permissions: [{ key: "yard:read", decision: "approved" }, { key: "teams:read", decision: "denied" }],
     });
     assert.match(page.html(), /o convite não saiu/);
-    await fire(find(page.container, (el) => el.localName === "button" && text(el).includes("Enviar o convite de novo"))[0]!, "onClick");
+    const resendButton = () =>
+      find(page.container, (el) => el.localName === "button" && text(el).includes("Enviar o convite de novo"))[0]!;
+    resendReply = () => json(500, { error: { code: "ERR", message: "erro de teste" } });
+    await fire(resendButton(), "onClick");
+    const inviteNotice = find(page.container, (el) => hasClass(el, "ui-alert") && text(el).includes("o convite não saiu"))[0]!;
+    assert.ok(find(inviteNotice, (el) => el.getAttribute("role") === "alert"));
+    const invalidChildren = elements(inviteNotice, (el) => el.localName === "p")
+      .flatMap((paragraph) => elements(paragraph, (el) => el.localName === "div" || el.localName === "p"));
+    assert.deepEqual(invalidChildren.map((el) => el.localName), [], "o aviso de convite tem HTML válido");
+    resendReply = sentReply;
+    await fire(resendButton(), "onClick");
     assert.match(page.html(), /Convite enviado por e-mail/);
   } finally {
+    resendReply = sentReply;
     await page.unmount();
   }
 });
