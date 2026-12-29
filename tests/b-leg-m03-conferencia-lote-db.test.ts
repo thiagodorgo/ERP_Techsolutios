@@ -123,18 +123,16 @@ if (!url) {
     assert.equal((await checks(stale)).length, 0, "o item com hash velho NÃO gravou");
   });
 
-  test("lote db: cobrado e recebido grava o ultimo dia pago", async () => {
+  test("lote db: cobrado e recebido sem diaria nem titulo conciliado NAO confirma e nao usa a data de pagamento", async () => {
     const processId = await seedWithEvidence({ signals: ["paid_date"], frozenUnpaid: false, openCharge: false, items: [] }, "2026-06-15");
     const result = await service.batch(own.actor, {
       items: [{ process_id: processId, evidence_hash: HASH }], acknowledged_count: 1,
     });
-    assert.equal(result.results[0]!.accepted, true);
-    assert.equal(result.results[0]!.verdict, "billed_and_received");
-    assert.equal(result.results[0]!.legacyBilledThrough, "2026-06-15");
-    const [check] = await checks(processId);
-    assert.equal(check!.status, "confirmed");
-    assert.equal(check!.legacy_billed_through.toISOString().slice(0, 10), "2026-06-15");
-    assert.equal(check!.other_charges, "none");
+    assert.equal(result.results[0]!.accepted, false);
+    assert.equal(result.results[0]!.reason, "legacy_billed_period_partial_receipt");
+    assert.equal("legacyBilledThrough" in result.results[0]!, false, "não há último dia cobrado");
+    assert.equal((await checks(processId)).length, 0, "o item sem prova NÃO gravou conferência");
+    assert.equal((await chargesOf(processId)).length, 0, "não gravou cobrança");
   });
 
   test("lote db: nada cobrado com reboque em aberto lanca a cobranca (nenhum dia perdido)", async () => {
@@ -151,6 +149,38 @@ if (!url) {
     const removals = (await chargesOf(processId)).filter((line) => line.kind === "REMOVAL");
     assert.equal(removals.length, 1, "reboque lançado uma vez");
     assert.equal(removals[0]!.total_amount.toString(), "164");
+  });
+
+  test("lote db: sem charging:create o item que lancaria cobranca digitada NAO grava nada", async () => {
+    const processId = await seedWithEvidence({
+      signals: [], frozenUnpaid: false, openCharge: false,
+      items: [{ kind: null, description: "Reboque", quantity: "1", unitAmount: "164.00", amount: "164.00" }],
+    });
+    // Mesma pessoa e mesmo recorte (organização inteira), mas sem a permissão de lançar cobrança nova.
+    const noCreate = { ...own.actor, permissions: own.actor.permissions.filter((permission) => permission !== "charging:create") };
+    const result = await service.batch(noCreate, { items: [{ process_id: processId, evidence_hash: HASH }], acknowledged_count: 1 });
+    assert.equal(result.results[0]!.accepted, false);
+    assert.equal(result.results[0]!.reason, "charge_permission_required");
+    assert.equal((await checks(processId)).length, 0, "sem a permissão não gravou conferência");
+    assert.equal((await chargesOf(processId)).length, 0, "sem a permissão não gravou cobrança");
+  });
+
+  test("lote db: número do lote fica na auditoria de cada item", async () => {
+    const first = await seedWithEvidence({ signals: [], frozenUnpaid: false, openCharge: false, items: [] });
+    const second = await seedWithEvidence({ signals: [], frozenUnpaid: false, openCharge: false, items: [] });
+    const result = await service.batch(own.actor, {
+      items: [{ process_id: first, evidence_hash: HASH }, { process_id: second, evidence_hash: HASH }], acknowledged_count: 2,
+    });
+    assert.equal(result.results.every((row) => row.accepted), true);
+    const auditOf = (processId: string) => admin.auditLog.findMany({
+      where: { action: "release.legacy_billed_period.registered", metadata: { path: ["processId"], equals: processId } },
+    });
+    const [auditFirst] = await auditOf(first);
+    const [auditSecond] = await auditOf(second);
+    const metaFirst = auditFirst!.metadata as Record<string, unknown>;
+    const metaSecond = auditSecond!.metadata as Record<string, unknown>;
+    assert.equal(typeof metaFirst.batchId, "string", "auditoria do primeiro item tem o número do lote");
+    assert.equal(metaFirst.batchId, metaSecond.batchId, "os dois itens do mesmo lote levam o mesmo número");
   });
 
   test("lote db: idempotente — reprocessar o mesmo processo nao duplica", async () => {
