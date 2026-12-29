@@ -170,6 +170,50 @@ test("J1-F6-01-R · falha de rede no segundo PATCH não confirma todas as altera
   }
 });
 
+test("J1-F6-01-R2 · Salvar grava texto e cor quando outra aba renova a sessão", async (t) => {
+  seed(["dashboard:read"], { colorScheme: "grafite" });
+  const view = await mount();
+  const { authSessionStorageKey, getStoredAuthSession } = await import("../src/modules/auth/auth.storage");
+  const session = getStoredAuthSession();
+  assert.ok(session);
+  const renewed = { ...session, accessToken: "other-tab-renewed", refreshToken: "other-tab-refresh" };
+  const originalFetch = globalThis.fetch;
+  const attempts: (string | null)[] = [];
+  let localRefreshes = 0;
+  t.mock.method(globalThis, "fetch", (resource: RequestInfo | URL, init?: RequestInit) => {
+    const path = String(resource);
+    if (path.endsWith("/auth/refresh")) {
+      localRefreshes++;
+      return Promise.resolve(new Response(null, { status: 401 }));
+    }
+    if (path.endsWith("/me/preferences") && init?.method === "PATCH") {
+      const authorization = new Headers(init.headers).get("Authorization");
+      attempts.push(authorization);
+      if (attempts.length === 1) {
+        // A outra aba escreve no armazenamento compartilhado sem passar pelo refresh deste módulo.
+        window.localStorage.setItem(authSessionStorageKey, JSON.stringify(renewed));
+      }
+      if (authorization !== "Bearer other-tab-renewed") return Promise.resolve(new Response(null, { status: 401 }));
+    }
+    return originalFetch(resource, init);
+  });
+
+  try {
+    await click(button(view.container, "Aparência"));
+    await click(button(view.container, "Maior"));
+    await click(elements(view.container, (el) => el.localName === "button" && el.getAttribute("data-cor") === "azul")[0]);
+    await click(button(view.container, "Salvar"));
+
+    assert.deepEqual(preferences, { textSize: "large", colorScheme: "azul" });
+    assert.deepEqual(patches(), [{ textSize: "large" }, { colorScheme: "azul" }]);
+    assert.deepEqual(attempts, [`Bearer ${session.accessToken}`, "Bearer other-tab-renewed", "Bearer other-tab-renewed"]);
+    assert.equal(localRefreshes, 0);
+    assert.ok(text(view.container).includes(SAVED_NOTICE));
+  } finally {
+    await view.unmount();
+  }
+});
+
 test("T-F6-LINHAS: as três tabelas do sistema têm altura compacta", () => {
   const css = readFileSync(new URL("../src/styles/marca.css", import.meta.url), "utf8");
   for (const target of [".pat-ab-row td", ".pat-table__row", ".ui-table td"]) {
