@@ -6,10 +6,10 @@ import { toServiceQuoteDto, toServiceQuoteListDto } from "../src/modules/service
 import { InMemoryServiceQuoteRepository } from "../src/modules/service-quotes/service-quote.repository.js";
 import { ServiceQuoteService } from "../src/modules/service-quotes/service-quote.service.js";
 import { ServiceQuoteError, type ServiceQuoteActorContext } from "../src/modules/service-quotes/service-quote.types.js";
-import { completeQuoteFields } from "./helpers/service-quote-complete.js";
+import { completeQuoteFields, seedQuoteServiceCatalog } from "./helpers/service-quote-complete.js";
 
 const actor: ServiceQuoteActorContext = { tenantId: randomUUID(), userId: randomUUID(), roles: ["manager"], permissions: [] };
-const body = { service_catalog_id: randomUUID(), price_source: "manual", unit_price: 50, currency: "BRL" };
+const body = { service_catalog_id: await seedQuoteServiceCatalog(actor), price_source: "manual", unit_price: 50, currency: "BRL" };
 const reason = (expected: string) => (error: unknown) => error instanceof ServiceQuoteError && error.reason === expected;
 
 function setup() {
@@ -67,7 +67,7 @@ test("[CA-06] a OS nasce só com os dados do orçamento", async () => {
   const { createMemoryServiceCatalogService } = await import("../src/modules/service-catalog/service-catalog.service.js");
   const { createMemoryWorkOrderService } = await import("../src/modules/work-orders/work-order.service.js");
   const { exigenciasDoServico } = await import("./helpers/service-requirements.js");
-  const catalog = await createMemoryServiceCatalogService().create(actor, exigenciasDoServico({ name: "Serviço de teste" }));
+  const catalog = await createMemoryServiceCatalogService().create(actor, exigenciasDoServico({ name: "Serviço de teste", is_vehicle_service: true }));
   const service = setup();
   const stored = completeQuoteFields();
   const quote = await service.create(actor, { ...body, ...stored, service_catalog_id: catalog.id, number: "ORC-01" });

@@ -500,7 +500,7 @@ export function WorkOrderForm({
           {serviceType === "socorro" ? (
             <Card title="Detalhes do socorro">
               <div className="form-section">
-                {isVehicle === false ? null : <Input label="Placa do veículo" value={state.detailPlate} onChange={(event) => setState({ ...state, detailPlate: event.target.value })} maxLength={10} />}
+                {isVehicle === false ? null : <Input label={isVehicle ? "Placa do veículo *" : "Placa do veículo"} aria-required={isVehicle || undefined} value={state.detailPlate} onChange={(event) => setState({ ...state, detailPlate: event.target.value })} maxLength={10} />}
                 <Input label="Veículo" value={state.detailVehicle} onChange={(event) => setState({ ...state, detailVehicle: event.target.value })} />
                 <Input label="Cor" value={state.detailColor} onChange={(event) => setState({ ...state, detailColor: event.target.value })} maxLength={30} />
               </div>
@@ -511,7 +511,8 @@ export function WorkOrderForm({
             <Card title="Veículo atendido">
               <div className="form-section">
                 <Input
-                  label="Placa do veículo"
+                  label={isVehicle ? "Placa do veículo *" : "Placa do veículo"}
+                  aria-required={isVehicle || undefined}
                   value={state.detailPlate}
                   onChange={(event) => setState({ ...state, detailPlate: event.target.value })}
                   maxLength={10}

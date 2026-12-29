@@ -42,7 +42,7 @@ export class ServiceQuoteController {
   async get(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
     const item = await service.get(actor, readRouteParam(request.params.serviceQuoteId));
-    return { data: toServiceQuoteDto(item) };
+    return { data: toServiceQuoteDto(await service.forDisplay(actor, item)) };
   }
 
   async update(request: Request) {

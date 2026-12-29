@@ -570,3 +570,29 @@ test("F25 aprovar: orçamento antigo sem placa se completa no próprio diálogo;
   assert.deepEqual(sent.map((call) => call.body), [{ expected_version: 3, is_vehicle: false }]);
   await m.unmount();
 });
+
+test("F25 novo orçamento: serviço que não é de veículo não pede placa; o que não declara pergunta antes de enviar", async () => {
+  serve();
+  catalogDeclares = false;
+  let m = await mount(form());
+  await fill(m, ["quote-field-vehicle-plate"]);
+  writes = [() => reply(201, { data: COMPLETE })];
+  await submit(m);
+  assert.equal(sent.length, 1);
+  assert.equal("vehicle_plate" in sent[0]!.body, false);
+  await m.unmount();
+
+  serve();
+  catalogDeclares = null;
+  m = await mount(form());
+  await fill(m);
+  await submit(m);
+  says(m, "Responda se é um serviço de veículo.");
+  assert.equal(sent.length, 0);
+  const radios = elements(byId(m, "quote-field-is-vehicle"), (el) => el.localName === "input");
+  await act(async () => (propsOf(radios.find((el) => propsOf(el).value === "yes")!).onChange as () => void)());
+  writes = [() => reply(201, { data: COMPLETE })];
+  await submit(m);
+  assert.equal(sent[0]!.body.vehicle_plate, "ABC1D23");
+  await m.unmount();
+});

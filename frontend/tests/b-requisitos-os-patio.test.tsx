@@ -348,6 +348,7 @@ test("T-11 Nova OS pede o pátio responsável: o Financeiro escolhe o pátio ao 
     ["quote-field-service", "svc-1"], ["quote-field-vehicle-plate", "ABC1D23"], ["quote-field-vehicle-model", "Modelo Sintético"], ["quote-field-vehicle-color", "Branca"],
     ["quote-field-owner-name", "Pessoa Sintética"], ["quote-field-service-address", "Rua Digitada, 10"], ["quote-field-destination-address", "Rua do Destino, 20"],
   ] as const) await change(byId(m, id), value);
+  await answerVehicle(m, "quote-field-is-vehicle");
   await submit(m);
   assert.equal(sent.length, 0);
   says(m, "Escolha o pátio responsável.");

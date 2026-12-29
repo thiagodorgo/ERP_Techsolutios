@@ -156,7 +156,7 @@ const filialDoPrestador = async () => {
 };
 const prestador = async () => cria("/suppliers", { name: `Prestador ${n()}`, document: cnpj(), phone: "11999990000", accessScopes: [{ type: "BRANCH", resourceId: await filialDoPrestador() }] });
 const tabela = () => cria("/price-tables", { name: `Tabela ${n()}`, currency: "BRL", valid_from: "2027-01-01", valid_to: "2027-12-31", scope: "PRIVATE_CONTRACT" });
-const servico = () => cria("/service-catalog", { name: `Serviço ${n()}`, category: "towing", service_type: "tow", pricing_mode: "on_estimate", is_vehicle_service: false });
+const servico = (isVehicleService = false) => cria("/service-catalog", { name: `Serviço ${n()}`, category: "towing", service_type: "tow", pricing_mode: "on_estimate", is_vehicle_service: isVehicleService });
 const empresaParte = () => cria("/parties", { kind: "COMPANY", document_type: "CNPJ", display_name: `Empresa ${n()}`, document: cnpj(), contacts: [{ kind: "PHONE", source: "OPERATOR", phone: "11999990000" }] });
 const conta = () => cria("/financial-accounts", { name: `Conta ${n()}`, kind: "cash" });
 
@@ -359,7 +359,7 @@ const CASOS: Record<string, Caso> = {
   serviceQuote: {
     monta: async () => ({
       rota: "/service-quotes",
-      corpo: { ...completeQuoteFields(await patio()), service_catalog_id: await servico(), price_source: "manual", unit_price: 50 },
+      corpo: { ...completeQuoteFields(await patio()), service_catalog_id: await servico(true), price_source: "manual", unit_price: 50 },
     }),
     campos: {
       vehicle_plate: ["vehicle_plate"], vehicle_model: ["vehicle_model"], vehicle_color: ["vehicle_color"],
