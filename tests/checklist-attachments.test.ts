@@ -37,6 +37,7 @@ test("checklist attachment multipart upload stores local file, metadata and secu
     });
 
     assert.equal(upload.status, 201);
+    assert.equal(upload.body.data.status, "stored");
     assert.equal(upload.body.data.tenantId, undefined);
     assert.equal(upload.body.data.runId, runId);
     assert.equal(upload.body.data.componentId, componentId);

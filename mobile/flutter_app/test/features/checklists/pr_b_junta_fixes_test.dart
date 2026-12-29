@@ -534,21 +534,38 @@ void main() {
       group(kind.name, () {
         setUp(() => savePhoto(kind));
 
-        for (final status in ['uploaded', 'stored']) {
-          test('$status → remove os bytes locais após o recibo', () async {
-            final result = await upload(_StatusUploadApi(status));
+        test('stored → remove os bytes locais após o recibo', () async {
+          final result = await upload(_StatusUploadApi('stored'));
 
-            expect(await blobStore.load(blobRef), isNull);
-            expect(result.uploaded, hasLength(1));
-            expect(result.failed, isEmpty);
-            final saved = (await store.loadAttachments(runId, fieldId)).single;
-            expect(saved.localBlobRef, isNull);
-            expect(saved.uploadStatus, SyncStatus.synced);
-            expect(saved.serverId, 'srv-att-1');
+          expect(await blobStore.load(blobRef), isNull);
+          expect(result.uploaded, hasLength(1));
+          expect(result.failed, isEmpty);
+          final saved = (await store.loadAttachments(runId, fieldId)).single;
+          expect(saved.localBlobRef, isNull);
+          expect(saved.uploadStatus, SyncStatus.synced);
+          expect(saved.serverId, 'srv-att-1');
+        });
+
+        test('recibo sem status preserva o arquivo até stored', () async {
+          final receipt = ChecklistAttachmentUploadResponse.fromBody({
+            'data': {'id': 'srv-att-1'},
           });
-        }
+          final result = await upload(_StatusUploadApi(receipt.status));
+          expect(await blobStore.load(blobRef), orderedEquals(photoBytes));
+          expect(result.uploaded, isEmpty);
+          expect(result.failed, hasLength(1));
+
+          final retry = await upload(_StatusUploadApi('stored'));
+          expect(retry.uploaded, hasLength(1));
+          expect(await blobStore.load(blobRef), isNull);
+        });
 
         final failures = [
+          (
+            name: 'uploaded',
+            api: _StatusUploadApi('uploaded'),
+            code: 'UPLOAD_FAILED',
+          ),
           (
             name: 'rejected',
             api: _StatusUploadApi('rejected'),

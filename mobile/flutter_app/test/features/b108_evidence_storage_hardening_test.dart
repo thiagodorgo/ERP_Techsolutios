@@ -73,7 +73,7 @@ void main() {
     }
   });
 
-  test('B-108 uploaded remove bytes e sincroniza registro', () async {
+  test('B-108 uploaded preserva bytes até o recibo stored', () async {
     final fixture = await _fixture(Uint8List.fromList([22, 23, 24]));
     final result = await EvidenceBinaryUploadService(
       canUpload: (_) async => true,
@@ -83,12 +83,21 @@ void main() {
     ).uploadTenant(_tenantId);
     final updated = await fixture.store.findEvidence(_localEvidenceId);
 
+    expect(await fixture.blobStore.load(fixture.blobRef), [22, 23, 24]);
+    expect(result.uploaded, isEmpty);
+    expect(result.failed, hasLength(1));
+    expect(updated!.uploadStatus, SyncStatus.failed);
+    expect(updated.localBlobRef, fixture.blobRef);
+    expect(updated.uploadedAt, isNull);
+
+    final retry = await EvidenceBinaryUploadService(
+      canUpload: (_) async => true,
+      store: fixture.store,
+      blobStore: fixture.blobStore,
+      api: _FakeEvidenceUploadApi(status: 'stored'),
+    ).uploadTenant(_tenantId);
+    expect(retry.uploaded, hasLength(1));
     expect(await fixture.blobStore.load(fixture.blobRef), isNull);
-    expect(result.uploaded, hasLength(1));
-    expect(result.failed, isEmpty);
-    expect(updated!.uploadStatus, SyncStatus.synced);
-    expect(updated.uploadErrorCode, isNull);
-    expect(updated.uploadedAt, DateTime.utc(2026, 6, 18, 13));
   });
 
   test('B-108 timeout preserva bytes e registra erro de rede', () async {

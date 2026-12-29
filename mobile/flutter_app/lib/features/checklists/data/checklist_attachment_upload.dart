@@ -62,7 +62,7 @@ class ChecklistAttachmentUploadResponse {
     }
     return ChecklistAttachmentUploadResponse(
       attachmentId: id,
-      status: (data['status'] as String?)?.trim() ?? 'stored',
+      status: (data['status'] as String?)?.trim() ?? '',
     );
   }
 }
@@ -269,11 +269,8 @@ class ChecklistAttachmentUploadService {
   }
 }
 
-// §B-108: o binário só pode ser apagado quando o servidor confirma `stored`
-// (ou `uploaded`). Qualquer outro status (rejected/scan_failed/pending_review)
-// PRESERVA o blob local.
-bool _isStoredStatus(String status) =>
-    status == 'stored' || status == 'uploaded';
+// §B-108: só a confirmação explícita de armazenamento libera o blob local.
+bool _isStoredStatus(String status) => status == 'stored';
 
 String _remoteUploadStatusCode(String status) {
   return switch (status) {
