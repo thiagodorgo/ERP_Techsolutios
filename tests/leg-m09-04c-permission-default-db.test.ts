@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import type { AddressInfo } from "node:net";
 import test from "node:test";
@@ -13,6 +14,10 @@ import { dropDisposableGlobalRoles, ensureSharedGlobalRole, withPlatformAdminFix
 test("T-37 · os administradores só recebem tomada por concessão individual vigente", async (t) => {
   const adminUrl = process.env.DATABASE_URL;
   assert.ok(adminUrl, "backend-postgres requer DATABASE_URL");
+  // O job geral migra o banco sem seed: o perfil global pode ter nascido noutra suíte, sem as concessões do catálogo.
+  execFileSync(process.execPath, ["--import", "tsx", "scripts/provision-rbac.ts"], {
+    env: { ...process.env, DATABASE_URL: adminUrl }, stdio: "pipe", timeout: 180_000,
+  });
   const prisma = createPrismaClient(adminUrl);
   const role = await createEphemeralRole(prisma, adminUrl, (runtimeUrl) => {
     process.env.DATABASE_URL = runtimeUrl;
