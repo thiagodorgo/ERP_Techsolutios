@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { ImpoundPaymentError } from "../../src/modules/impound-payments/impound-payment.types";
+import { parseCreateIntentBody, parseRequiredUuid } from "../../src/modules/impound-payments/impound-payment.validators";
 import {
   createImpoundPayment,
   getCurrentImpoundPayment,
@@ -109,20 +111,46 @@ test("T-1 consultar cobrança e histórico só envia GET", async (t) => {
 });
 
 test("T-CA4-REEMITIR usa a rota de troca, mantém a chave e devolve a nova intenção", async (t) => {
-  const input = { payerName, payerDocument, method: "credit_card" as const, clientActionId: "troca-1", amountCents: 1 };
-  const intent = { id: "nova", status: "pending", amountCents: 12345, currency: "BRL", methods: [input.method] };
-  const fetch = t.mock.method(globalThis, "fetch", async () => Response.json({ intent }, { status: 202 }));
+  const previousId = "11111111-1111-4111-8111-111111111111";
+  const validPayerDocument = "52998224725";
+  const method = "credit_card";
+  const intent = { id: "nova", status: "pending", amountCents: 12345, currency: "BRL", methods: [method] };
+  const fetch = t.mock.method(globalThis, "fetch", async (url: string, request: RequestInit) => {
+    if (url === paymentUrl && request.method === "GET") {
+      return Response.json({ data: { intent: { ...intent, id: previousId } } });
+    }
+
+    const { intentId, ...fields } = JSON.parse(String(request.body));
+    try {
+      parseRequiredUuid(intentId, "intentId");
+      parseCreateIntentBody(fields);
+      return Response.json({ intent }, { status: 202 });
+    } catch (error) {
+      if (!(error instanceof ImpoundPaymentError)) throw error;
+      return Response.json({ error: { code: error.code, reason: error.reason, message: error.message } }, {
+        status: error.statusCode,
+      });
+    }
+  });
+
+  const currentPayment = await getCurrentImpoundPayment(context, processId);
+  assert.ok(currentPayment);
+  const input = {
+    intentId: currentPayment.id, payerName, payerDocument: validPayerDocument, method, clientActionId: "troca-1", amountCents: 1,
+  } as const;
 
   const payment = await reissueImpoundPayment(context, processId, input);
   assert.equal(payment.id, "nova");
   assert.equal(payment.amountCents, 12345);
   assert.deepEqual(await reissueImpoundPayment(context, processId, input), payment);
-  assert.equal(fetch.mock.callCount(), 2);
-  for (const { arguments: [url, request] } of fetch.mock.calls) {
+  assert.equal(fetch.mock.callCount(), 3);
+  for (const { arguments: [url, request] } of fetch.mock.calls.slice(1)) {
     assert.equal(url, `${paymentUrl}/reissue`);
     assert.equal(request.method, "POST");
     assert.equal(new Headers(request.headers).get("Authorization"), "Bearer test-session");
-    assert.deepEqual(JSON.parse(request.body), { payerName, payerDocument, methods: [input.method], clientActionId: "troca-1" });
+    assert.deepEqual(JSON.parse(String(request.body)), {
+      intentId: previousId, payerName, payerDocument: validPayerDocument, methods: [method], clientActionId: "troca-1",
+    });
   }
 });
 

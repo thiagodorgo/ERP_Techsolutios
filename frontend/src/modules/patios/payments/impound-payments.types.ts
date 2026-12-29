@@ -50,6 +50,10 @@ export type CreateImpoundPaymentInput = {
   readonly clientActionId: string;
 };
 
+export type ReissueImpoundPaymentInput = CreateImpoundPaymentInput & {
+  readonly intentId: ImpoundPayment["id"];
+};
+
 export type ImpoundPaymentRequeryResult = {
   readonly status: "confirmed" | "pending_reconciliation";
 };

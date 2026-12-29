@@ -6,6 +6,7 @@ import type {
   ImpoundPayment,
   ImpoundPaymentApiContext,
   ImpoundPaymentRequeryResult,
+  ReissueImpoundPaymentInput,
 } from "./impound-payments.types";
 
 function paymentPath(processId: string, history = false): string {
@@ -24,15 +25,16 @@ export async function createImpoundPayment(
 export async function reissueImpoundPayment(
   context: ImpoundPaymentApiContext,
   processId: string,
-  input: CreateImpoundPaymentInput,
+  input: ReissueImpoundPaymentInput,
 ): Promise<ImpoundPayment> {
-  return submitImpoundPayment(context, `${paymentPath(processId)}/reissue`, input);
+  return submitImpoundPayment(context, `${paymentPath(processId)}/reissue`, input, input.intentId);
 }
 
 async function submitImpoundPayment(
   context: ImpoundPaymentApiContext,
   path: string,
   input: CreateImpoundPaymentInput,
+  intentId?: ReissueImpoundPaymentInput["intentId"],
 ): Promise<ImpoundPayment> {
   if (isMockMode()) throw new Error("A emissão de cobrança on-line exige a API.");
 
@@ -41,6 +43,7 @@ async function submitImpoundPayment(
     method: "POST",
     retryOnUnauthorized: false,
     body: {
+      ...(intentId === undefined ? {} : { intentId }),
       payerName: input.payerName,
       payerDocument: input.payerDocument,
       methods: [input.method],
