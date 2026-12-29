@@ -467,3 +467,14 @@ test("manutenção: o item não tem botão na linha; a linha abre Editar e Exclu
   await act(async () => { root.unmount(); });
   doc.body.removeChild(container);
 });
+
+test("multas: uma fileira de abas só; o registro ativo ou inativo vira filtro", async () => {
+  const tela = await montar("fines");
+  assert.equal(tela.all((el) => el.getAttribute("role") === "tablist").length, 1);
+  const registro = tela.all((el) => el.localName === "select").find((el) => el.textContent.startsWith("Todos"));
+  confere(registro, "o filtro Registro existe");
+  await act(async () => { (propsOf(registro).onChange as (e: unknown) => void)({ target: { value: "inactive" } }); });
+  for (let i = 0; i < 20; i += 1) await act(async () => { await new Promise((resolve) => setImmediate(resolve)); });
+  assert.deepEqual(tela.rowKeys(), ["fi-2"]);
+  await tela.fechar();
+});
