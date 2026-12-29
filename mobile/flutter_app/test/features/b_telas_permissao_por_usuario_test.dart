@@ -122,6 +122,8 @@ void main() {
         ],
       );
       addTearDown(container.dispose);
+      final subscription = container.listen(appEntryProvider, (_, _) {});
+      addTearDown(subscription.close);
       expect(await container.read(appEntryProvider.future), entry);
       expect(
         container
@@ -229,11 +231,13 @@ void main() {
     final network = container.read(networkStatusProvider.notifier);
     network.setOffline();
 
-    final router = container.read(appRouterProvider);
     await tester.pumpWidget(
       UncontrolledProviderScope(
         container: container,
-        child: MaterialApp.router(routerConfig: router),
+        child: Consumer(
+          builder: (_, ref, _) =>
+              MaterialApp.router(routerConfig: ref.watch(appRouterProvider)),
+        ),
       ),
     );
     await settleGate(tester);
