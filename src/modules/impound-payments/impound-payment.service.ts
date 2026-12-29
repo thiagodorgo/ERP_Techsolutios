@@ -93,6 +93,8 @@ export const LEDGER_REFUSAL_REASONS = [
   "provider_not_found",
   "ledger_amount_mismatch",
   "recipient_resolution_failed",
+  "platform_margin_not_configured",
+  "platform_margin_ambiguous",
   "platform_margin_invalid",
   "platform_margin_external_destination",
   "split_amount_mismatch",

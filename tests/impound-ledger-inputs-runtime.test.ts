@@ -62,6 +62,7 @@ const accountRow = (id: string, options: Account = {}) => ({
 /** Composição real (porta Prisma + motor + livro da cobrança); só as leituras do banco são de mentira. */
 async function compose(input: {
   taxRate?: number;
+  margins?: { id: string; percentage: number; effective_from: Date; effective_to: Date | null; contract_approved_at: Date | null }[];
   direct?: { percentage: string; recipient?: Account | null };
   shares?: { id: string; percentage: string; account?: Account }[];
   destinations?: ReturnType<typeof accountRow>[];
@@ -78,8 +79,10 @@ async function compose(input: {
     payoutRule: { findMany: async () => rule },
     tenantPayoutSetting: { findMany: async () => [{ id: "tax", invoice_tax_rate: input.taxRate ?? 20, municipal_tax_rate: 0, valid_from: AT, valid_to: null }] },
     yardPayoutTaxSetting: { findMany: async () => [] },
-    payoutPlatformMarginRule: { findMany: async () => [{ id: "margin", status: "ACTIVE", version: 1, percentage: 1,
-      effective_from: AT, effective_to: null, contract_approved_at: AT }] },
+    payoutPlatformMarginRule: { findMany: async () => (input.margins ?? [{ id: "margin", percentage: 1,
+      effective_from: AT, effective_to: null, contract_approved_at: AT }]).map(row => ({
+        ...row, status: "ACTIVE", version: 1,
+      })) },
     payoutRecipient: {
       findMany: async () => input.destinations ?? [
         { ...accountRow("manager"), kind: "ORGANIZATION" }, { ...accountRow("platform", { confirmed: false }), kind: "PLATFORM" },
@@ -128,6 +131,19 @@ test("T-02B-DIRETA · regra direta leva 60% da base ao pátio, e os dois livros 
     [["direct", 8_000n, "PENDING_ACCOUNT"]],
     [["YARD", 8_000], ["MANAGER", 2_000], ["PLATFORM_MARGIN", 100]],
   ], "sem conta confirmada, a base inteira fica retida em nome do pátio");
+});
+
+test("T-MARGEM-FONTE · cobrança distingue zero aprovado de margem indisponível", async () => {
+  const zero = { id: "zero", percentage: 0, effective_from: AT, effective_to: null, contract_approved_at: AT };
+  const future = { ...zero, id: "future", percentage: 10, effective_from: new Date(AT.getTime() + 1) };
+  const expired = { ...zero, id: "expired", percentage: 9, effective_from: new Date(AT.getTime() - 1), effective_to: AT };
+  const unapproved = { ...zero, id: "unapproved", percentage: 8, contract_approved_at: null };
+  const unavailable = [future, expired, unapproved];
+  assert.deepEqual(await compose({ margins: [] }), { reason: "platform_margin_not_configured" });
+  assert.deepEqual(await compose({ margins: unavailable }), { reason: "platform_margin_not_configured" });
+  assert.deepEqual(await compose({ margins: [zero, { ...zero, id: "overlap" }] }), { reason: "platform_margin_ambiguous" });
+  const approved = await compose({ margins: [...unavailable, zero] });
+  assert.deepEqual([approved.ledger, approved.charged], [[["YARD", 8_000], ["MANAGER", 2_000]], 10_250]);
 });
 
 test("T-02B-EXTREMOS · pátio 100% e gestora 100% fecham o total sem criar centavo", async () => {
