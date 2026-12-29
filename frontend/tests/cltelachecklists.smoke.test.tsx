@@ -210,7 +210,7 @@ test("modelos: ordem dos blocos, detalhe com as ações por permissão, cartão,
   tela.ordem("pat-kpi-row--4", "ui-proportion-bars", "pat-ab-table");
   assert.ok(tela.rows().every((row) => elements(row, (el) => el.localName === "button").length === 0));
   await tela.clicar(tela.row("m1"));
-  for (const acao of ["Editar modelo", "Inativar modelo", "Duplicar modelo", "Ver execuções deste modelo"]) assert.ok(tela.botao(acao), acao);
+  for (const acao of ["Editar", "Ver", "Inativar", "Duplicar", "Ver vistorias"]) assert.ok(tela.botao(acao), acao);
   await tela.clicar(tela.card("Inativos"));
   assert.deepEqual(tela.rows().map((el) => el.getAttribute("data-row-key")), ["m2"]);
   assert.equal(tela.card("Inativos").getAttribute("aria-pressed"), "true");
@@ -224,13 +224,13 @@ test("modelos: ordem dos blocos, detalhe com as ações por permissão, cartão,
   await tela.segundoPlano("refused");
   assert.equal(tela.state("forbidden"), 1);
   assert.equal(tela.rows().length, 0);
-  assert.equal(tela.botao("Novo modelo"), undefined);
+  assert.equal(tela.botao("Novo"), undefined);
   await tela.fechar();
 
   const leitura = await montar({ ...MODELOS, permissions: ["tenant_checklists:read"] });
   await leitura.clicar(leitura.row("m1"));
-  assert.ok(leitura.botao("Ver modelo"));
-  for (const acao of ["Editar modelo", "Inativar modelo", "Duplicar modelo", "Ver execuções", "Novo modelo"]) assert.equal(leitura.botao(acao), undefined, acao);
+  assert.ok(leitura.botao("Ver"));
+  for (const acao of ["Editar", "Inativar", "Duplicar", "Ver vistorias", "Novo", "Publicar"]) assert.equal(leitura.botao(acao), undefined, acao);
   await leitura.fechar();
 
   const vazio = await montar({ ...MODELOS, empty: true });
@@ -273,11 +273,11 @@ const EDITOR = { page: "editor", path: "/administrator/checklists/m1", route: "/
 test("editor: recarregar com erro mantém o rascunho e avisa; recusa mostra acesso não permitido", async () => {
   const tela = await montar(EDITOR);
   assert.equal(tela.byClass("pat-page-header").length, 1);
-  const nome = () => tela.all((el) => el.getAttribute("aria-label") === "Nome do modelo")[0]!;
+  const nome = () => tela.all((el) => el.getAttribute("aria-label") === "Nome do checklist")[0]!;
   await tela.act(async () => { (propsOf(nome()).onChange as (e: unknown) => void)({ target: { value: "Nome digitado" } }); });
   tela.server.mode = "fail";
   // Sem a contagem de vistorias a trava fica "não confirmada" e a tela oferece recarregar.
-  await tela.clicar(tela.botao("Recarregar o modelo"));
+  await tela.clicar(tela.botao("Recarregar o checklist"));
   assert.equal(tela.state("stale"), 1);
   assert.equal(propsOf(nome()).value, "Nome digitado");
   tela.server.mode = "refused";

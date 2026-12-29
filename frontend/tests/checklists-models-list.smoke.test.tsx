@@ -60,6 +60,9 @@ function seedContext(permissions: readonly string[]) {
   );
 }
 
+/** Botão cujo texto é exatamente o rótulo (o ícone e os espaços do SSR não contam). */
+const botao = (label: string) => new RegExp(`<button[^>]*>(?:<svg(?:(?!</svg>).)*</svg>)?(?:\\s|<!-- -->)*(?:${label})(?:\\s|<!-- -->)*</button>`);
+
 type AnyChecklist = import("../src/modules/checklists/types").TenantChecklist;
 
 /** As ações moraram na linha; no padrão moram no detalhe, um aberto por vez: renderiza um detalhe de cada modelo. */
@@ -123,7 +126,7 @@ const MODELOS: readonly AnyChecklist[] = [
   {
     ...MODELO_BASE,
     id: "m2",
-    name: "Modelo de bancada",
+    name: "Checklist de bancada",
     type: "technical_evidence",
     status: "inactive",
     components: [{ id: "c3", type: "observation", label: "Observa\u00e7\u00f5es", required: false, orderIndex: 0, config: {} }],
@@ -141,21 +144,17 @@ test("lista de modelos: header do protótipo (kicker/título/subtítulo), busca,
   const html = await renderModelos(WRITE_PERMISSIONS, []);
 
   // Page header verbatim do protótipo.
-  assert.match(html, /ADMINISTRAÇÃO/);
-  assert.match(html, /Modelos de Checklist/);
-  assert.match(html, /Configure os checklists que a equipe de campo preenche no aplicativo/);
-  assert.match(html, /Buscar modelo…/);
+  assert.match(html, /Operação/);
+  assert.match(html, /<h1 class="pat-page-header__title">Checklists<\/h1>/);
+  assert.match(html, /Monte os checklists que a equipe preenche no aplicativo\./);
+  assert.doesNotMatch(html, /Buscar checklist/); // D-DONO-2912: Checklists não tem busca própria
   // Filtro de situação com as 5 opções do protótipo.
-  assert.match(html, /Todas as situações/);
-  assert.match(html, /Publicados/);
-  assert.match(html, /Rascunhos/);
-  assert.match(html, /Com alterações não publicadas/);
-  assert.match(html, /Inativos/);
-  assert.match(html, /Novo modelo/);
+  assert.doesNotMatch(html, /<select/); // a situação se filtra pelos indicadores
+  assert.match(html, botao("Novo"));
   // Estado carregado-VAZIO legítimo (payload real []): vazio honesto verbatim, nada fabricado.
-  assert.match(html, /Nenhum modelo ainda — crie o primeiro/);
+  assert.match(html, /Nenhum checklist ainda — crie o primeiro/);
   assert.match(html, /leva menos de 5 minutos/);
-  assert.match(html, /Criar primeiro modelo/);
+  assert.match(html, /Criar primeiro checklist/);
   assert.doesNotMatch(html, /Coleta de veículo rebocado/);
   // Com escrita não há banner somente-leitura.
   assert.doesNotMatch(html, /Você está no modo somente leitura/);
@@ -165,16 +164,16 @@ test("lista de modelos (somente-leitura): banner verbatim presente e ZERO botão
   const html = await renderComDetalhes(["tenant_checklists:read"]);
 
   assert.match(html, /Você está no modo somente leitura/);
-  assert.match(html, /Seu perfil permite consultar os modelos, mas não criar, editar ou publicar\./);
-  assert.doesNotMatch(html, /Novo modelo/);
-  assert.doesNotMatch(html, /Criar primeiro modelo/);
+  assert.match(html, /Seu perfil permite consultar os checklists, mas não criar, editar ou publicar\./);
+  assert.doesNotMatch(html, botao("Novo"));
+  assert.doesNotMatch(html, /Criar primeiro checklist/);
   // Junta PR-02a: com LINHAS REAIS na tela, nenhuma ação de escrita aparece — nem inativar,
   // nem duplicar; o ícone de abrir é "Ver modelo". E a ponte do builder não monta sem clique.
   assert.match(html, /Vistoria de coleta/);
-  assert.match(html, /Ver modelo/);
-  assert.doesNotMatch(html, /Editar modelo/);
-  assert.doesNotMatch(html, /Inativar modelo|Reativar modelo/);
-  assert.doesNotMatch(html, /Duplicar modelo/);
+  assert.match(html, botao("Ver"));
+  assert.doesNotMatch(html, botao("Editar"));
+  assert.doesNotMatch(html, botao("Inativar|Reativar"));
+  assert.doesNotMatch(html, botao("Duplicar"));
   // PR-02b: a ponte do builder antigo não existe mais em NENHUM papel.
   assert.doesNotMatch(html, /Builder visual|Pré-visualização do checklist|Salvar builder/);
 });
@@ -183,18 +182,20 @@ test("linhas reais: resumo em PT-BR do mapa local (nunca a chave técnica), pill
   const html = await renderComDetalhes(WRITE_PERMISSIONS);
 
   assert.match(html, /Vistoria de coleta/);
-  // Resumo da célula MODELO usa os rótulos acentuados do mapa local…
-  assert.match(html, /Seletor de veículo · Foto/);
+  // "O que se preenche" lista os rótulos dos campos, como a pessoa os escreveu…
+  assert.match(html, /<li[^>]*>Veículo<\/li><li[^>]*>Fotos<\/li>/);
   // …nunca a chave técnica crua (§3).
   assert.doesNotMatch(html, /vehicle_selector|photo_upload|towing_collection/);
+  // Os quatro indicadores que filtram, na ordem da maquete (só existem com dado carregado).
+  assert.match(html, /Rascunhos[\s\S]*Publicados[\s\S]*Alterados[\s\S]*Inativos/);
   assert.match(html, /Publicado/);
   assert.match(html, /Inativo/);
   // Com escrita, as ações de linha aparecem — inclusive o caminho de tirar de circulação
   // (achado da junta: sem ele, modelo criado por engano virava lixo irremovível pela UI).
-  assert.match(html, /Editar modelo/);
-  assert.match(html, /Inativar modelo/);
-  assert.match(html, /Reativar modelo/);
-  assert.match(html, /Duplicar modelo/);
+  assert.match(html, botao("Editar"));
+  assert.match(html, botao("Inativar"));
+  assert.match(html, botao("Reativar"));
+  assert.match(html, botao("Duplicar"));
   // PR-02b: a ponte do builder abaixo da lista MORREU — abrir um modelo navega para o editor.
   assert.doesNotMatch(html, /Builder visual/);
   assert.doesNotMatch(html, /Salvar builder|Publicar checklist|Pré-visualização do checklist/);
@@ -203,16 +204,16 @@ test("linhas reais: resumo em PT-BR do mapa local (nunca a chave técnica), pill
 test("abrir modelo = deep-link do editor: checklistEditorPath monta a sub-rota (e escapa o id)", async () => {
   const { checklistEditorPath } = await import("../src/modules/checklists/checklist-editor.model");
 
-  assert.equal(checklistEditorPath("m1"), "/administrator/checklists/m1");
+  assert.equal(checklistEditorPath("m1"), "/operations/checklists/montagem/m1");
   // Id com caractere especial não pode quebrar a rota (nem vazar como caminho solto).
-  assert.equal(checklistEditorPath("chk 42/x"), "/administrator/checklists/chk%2042%2Fx");
+  assert.equal(checklistEditorPath("chk 42/x"), "/operations/checklists/montagem/chk%2042%2Fx");
 });
 
 test("primeiro paint SEM costura: skeleton — nunca o vazio-hero antes de perguntar ao servidor", async () => {
   const html = await renderModelos(WRITE_PERMISSIONS);
 
   assert.match(html, /ckb-skl/);
-  assert.doesNotMatch(html, /Nenhum modelo ainda — crie o primeiro/);
+  assert.doesNotMatch(html, /Nenhum checklist ainda — crie o primeiro/);
 });
 
 // Junta PR-02a (ALTA/esconde-fino): os asserts SSR acima NÃO provam as ações de LINHA — sem efeitos
@@ -273,7 +274,7 @@ test("computeChecklistKpis conta SÓ o payload real: zeros honestos no vazio; pe
 
   const base = {
     tenantId: "t",
-    name: "Modelo",
+    name: "Checklist",
     type: "towing_collection" as const,
     schema: {},
     components: [],
@@ -332,10 +333,10 @@ test("ChecklistToast: região aria-live polite, mensagem do protótipo; sem toas
   const { ChecklistToast } = await import("../src/modules/checklists/components/ChecklistToast");
 
   const html = renderToString(
-    <ChecklistToast toast={{ message: "Duplicar modelo estará disponível em breve.", kind: "info" }} />,
+    <ChecklistToast toast={{ message: "Duplicar checklist estará disponível em breve.", kind: "info" }} />,
   );
   assert.match(html, /aria-live="polite"/);
-  assert.match(html, /Duplicar modelo estará disponível em breve\./);
+  assert.match(html, /Duplicar checklist estará disponível em breve\./);
   assert.match(html, /ckb-toast/);
 
   const emptyHtml = renderToString(<ChecklistToast toast={null} />);

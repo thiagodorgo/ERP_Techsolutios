@@ -1340,7 +1340,7 @@ test("smoke renderiza /login, W02A, W03, runtime e Platform Console", async () =
     </MemoryRouter>,
   );
   assert.match(loginHtml, /Acesse sua organização/);
-  assert.match(protectedHtml, /Checklists Operacionais/);
+  assert.match(protectedHtml, /<h1 class="pat-page-header__title">Checklists<\/h1>[\s\S]*As vistorias da equipe de campo/);
   assert.match(protectedHtml, /Ordens de Serviço/);
   assert.match(protectedHtml, /Inserir chamado/);
   assert.match(protectedHtml, /Mapa Operacional/);

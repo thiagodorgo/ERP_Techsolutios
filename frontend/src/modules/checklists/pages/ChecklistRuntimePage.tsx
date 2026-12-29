@@ -424,5 +424,5 @@ function typeHelpText(type: ChecklistRenderSchema["type"]): string {
   if (type === "towing_collection") return "Coleta/reboque: veículo, avarias e fotos.";
   if (type === "towing_delivery") return "Entrega/reboque: comparação, divergência e ciência quando aplicável.";
   if (type === "technical_evidence") return "Evidência técnica: antes/depois, fotos e observações.";
-  return "Checklist personalizado conforme o modelo publicado.";
+  return "Checklist personalizado, na versão publicada.";
 }

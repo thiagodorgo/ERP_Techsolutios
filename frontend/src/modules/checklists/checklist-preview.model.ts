@@ -188,7 +188,7 @@ export function checklistPreviewContextLine(organizationName: string | null | un
 }
 
 /** Nome exibido no telefone quando o rascunho ainda está sem nome (o blocker de salvar já cobra). */
-export const CHECKLIST_PREVIEW_UNNAMED_MODEL = "Modelo sem nome";
+export const CHECKLIST_PREVIEW_UNNAMED_MODEL = "Checklist sem nome";
 
 export function checklistPreviewTitle(draft: ChecklistEditorDraft): string {
   return draft.name.trim().length > 0 ? draft.name : CHECKLIST_PREVIEW_UNNAMED_MODEL;
@@ -202,9 +202,9 @@ export function checklistPreviewAccessibleSummary(draft: ChecklistEditorDraft): 
   const fields = draft.components.length;
   const sections = draft.sections.length;
   if (fields === 0) {
-    return "Ilustração do aplicativo de campo: este modelo ainda não tem campos para o técnico responder.";
+    return "Ilustração do aplicativo de campo: este checklist ainda não tem campos para o técnico responder.";
   }
   return `Ilustração do aplicativo de campo com ${fields}${fields === 1 ? " campo" : " campos"} em ${sections}${
     sections === 1 ? " seção" : " seções"
-  }. O resumo do modelo, ao lado, traz os mesmos números em texto.`;
+  }. O resumo do checklist, ao lado, traz os mesmos números em texto.`;
 }

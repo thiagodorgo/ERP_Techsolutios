@@ -42,7 +42,7 @@ const ERP_RULES: Readonly<Record<string, Rule>> = {
   "/operations/dispatches": one("field_dispatch:read"),
   "/operations/map": one("field_location:read"),
   "/operations/quotes": one("service_quotes:read"),
-  "/operations/checklists": guard(["checklist_runs:read", "checklist_runs:create"]),
+  "/operations/checklists": guard(["checklist_runs:read", "checklist_runs:create", "tenant_checklists:read"]),
   "/administrator/checklists": one("tenant_checklists:read"),
   "/cadastros/pessoas": one("parties:read"),
   "/cadastros/clientes": one("customers:read"),

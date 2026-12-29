@@ -35,22 +35,22 @@ export const APPLICABILITY_VEHICLE_LABELS: Readonly<Record<ApplicabilityVehicleT
 };
 
 export const APPLICABILITY_MISSING_MESSAGE =
-  "Este modelo ainda não vale para nenhuma vistoria. Abra a aba Aplicabilidade e adicione ao menos uma regra.";
+  "Este checklist ainda não vale para nenhuma vistoria. Abra a aba Onde vale e adicione ao menos uma regra.";
 
 /** O mesmo aviso, para quem já está na aba das regras. */
 export const APPLICABILITY_MISSING_HERE_MESSAGE =
-  "Este modelo ainda não vale para nenhuma vistoria. Adicione ao menos uma regra abaixo.";
+  "Este checklist ainda não vale para nenhuma vistoria. Adicione ao menos uma regra abaixo.";
 
 const ERROR_MESSAGES: Readonly<Record<string, string>> = {
   applicability_incomplete:
-    "Falta dizer onde este modelo vale. Na aba Aplicabilidade, deixe ao menos uma regra ativa, com a etapa e, para o pátio, o tipo de veículo.",
+    "Falta dizer onde este checklist vale. Na aba Onde vale, deixe ao menos uma regra ativa, com a etapa e, para o pátio, o tipo de veículo.",
   applicability_bucket_conflict:
-    "Outro modelo já atende essa mesma etapa, tipo de veículo e pátio. Desative a regra do outro modelo ou escolha outra combinação.",
+    "Outro checklist já atende essa mesma etapa, tipo de veículo e pátio. Desative a regra do outro checklist ou escolha outra combinação.",
   applicability_organization_scope_required: "Seu acesso não alcança todos os pátios. Escolha um pátio seu.",
   yard_not_found: "Esse pátio não está no seu acesso. Escolha outro.",
-  template_not_published: "Publique o modelo antes de ativar a regra.",
+  template_not_published: "Publique o checklist antes de ativar a regra.",
   applicability_rule_not_found: "Essa regra não está mais disponível. Recarregue as regras.",
-  template_name_exists: "Já existe um modelo ativo com este nome. Mude o nome e tente de novo.",
+  template_name_exists: "Já existe um checklist ativo com este nome. Mude o nome e tente de novo.",
 };
 
 /** Motivo em português para as recusas de regra; `null` = a recusa é de outro assunto. */
@@ -298,9 +298,9 @@ export function ApplicabilitySection(props: ApplicabilitySectionProps) {
           <HelpCircle size={16} />
         </div>
         <div>
-          <div className="ckb-ed-info-title">Onde este modelo vale</div>
+          <div className="ckb-ed-info-title">Onde este checklist vale</div>
           <div className="ckb-ed-info-sub">
-            Diga a etapa da vistoria, o tipo de veículo e o pátio. Sem ao menos uma regra ativa, o modelo não pode ser
+            Diga a etapa da vistoria, o tipo de veículo e o pátio. Sem ao menos uma regra ativa, o checklist não pode ser
             publicado.
           </div>
         </div>
@@ -316,7 +316,7 @@ export function ApplicabilitySection(props: ApplicabilitySectionProps) {
 
         {status === "loading" ? <div className="ckb-ed-rule-note" role="status">Carregando as regras…</div> : null}
         {status === "forbidden" ? (
-          <div className="ckb-ed-rule-note" role="alert">Seu perfil não pode ver as regras deste modelo.</div>
+          <div className="ckb-ed-rule-note" role="alert">Seu perfil não pode ver as regras deste checklist.</div>
         ) : null}
         {status === "error" ? (
           <div className="ckb-ed-rule-note" role="alert">
@@ -328,7 +328,7 @@ export function ApplicabilitySection(props: ApplicabilitySectionProps) {
         {status === "ready" ? (
           <>
             {rules.length === 0 && pending.length === 0 ? (
-              <div className="ckb-ed-rule-note">Nenhuma regra ainda. Este modelo não é usado em nenhuma vistoria.</div>
+              <div className="ckb-ed-rule-note">Nenhuma regra ainda. Este checklist não é usado em nenhuma vistoria.</div>
             ) : null}
 
             {rules.map((rule) =>

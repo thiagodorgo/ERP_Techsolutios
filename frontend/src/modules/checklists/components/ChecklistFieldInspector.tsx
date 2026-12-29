@@ -482,7 +482,7 @@ function OptionListConfig({ component, frozen, lock, onExplain, onConfigChange }
       {options.length === 0 ? (
         <div className="ckb-ed-insp-warn" role="status">
           <AlertTriangle size={15} aria-hidden="true" />
-          <span>Adicione ao menos 1 opção — sem opções este campo impede a publicação do modelo.</span>
+          <span>Adicione ao menos 1 opção — sem opções este campo impede a publicação do checklist.</span>
         </div>
       ) : null}
 

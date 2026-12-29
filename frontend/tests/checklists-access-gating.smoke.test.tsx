@@ -84,15 +84,15 @@ async function renderChecklists(permissions: readonly string[]): Promise<string>
 test("checklists (somente-leitura): NÃO expõe ações de escrita ('Novo modelo') e explica com o banner", async () => {
   const html = await renderChecklists(["tenant_checklists:read"]);
 
-  assert.match(html, /Modelos de Checklist/); // a tela renderiza (título do protótipo)
-  assert.doesNotMatch(html, /Novo modelo/); // ação de criação escondida do papel de leitura
-  assert.doesNotMatch(html, /Criar primeiro modelo/); // o CTA do vazio também some (esconde-fino)
+  assert.match(html, /<h1 class="pat-page-header__title">Checklists<\/h1>/); // a tela renderiza (título do protótipo)
+  assert.doesNotMatch(html, />\s*Novo\s*<\/button>/); // ação de criação escondida do papel de leitura
+  assert.doesNotMatch(html, /Criar primeiro checklist/); // o CTA do vazio também some (esconde-fino)
   assert.match(html, /Você está no modo somente leitura/); // banner do protótipo explica o porquê
 });
 
 test("checklists (com create): expõe 'Novo modelo' e NÃO mostra o banner somente-leitura", async () => {
   const html = await renderChecklists(["tenant_checklists:read", "tenant_checklists:create"]);
 
-  assert.match(html, /Novo modelo/);
+  assert.match(html, />\s*Novo\s*<\/button>/);
   assert.doesNotMatch(html, /Você está no modo somente leitura/);
 });

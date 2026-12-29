@@ -10384,3 +10384,221 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
 .cidade-janela__rodape { display: flex; justify-content: flex-end; gap: var(--space-8); margin-top: var(--space-16); }
 .cidade-janela__rodape button { min-height: 44px; }
 @media (max-width: 700px) { .cidade-janela__campos { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+/* ── Checklists em uma tela (D-DONO-2912-CHECKLISTS-UMA-TELA): abas Vistorias | Montagem ── */
+.ckl-tabs {
+  display: flex;
+  gap: var(--space-4);
+  border-bottom: 1px solid var(--tela-fio, var(--border-subtle));
+}
+.ckl-tab {
+  min-height: 40px;
+  display: inline-flex;
+  align-items: center;
+  padding: 0 var(--space-16);
+  border-bottom: 3px solid transparent;
+  margin-bottom: -1px;
+  color: var(--text-secondary);
+  font-weight: 700;
+  text-decoration: none;
+}
+.ckl-tab.is-active {
+  border-bottom-color: var(--color-status-info);
+  color: var(--color-status-info);
+}
+.ckl-tab:focus-visible {
+  outline: 2px solid var(--color-status-info);
+  outline-offset: -2px;
+}
+.ckl-pills {
+  display: inline-flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.ckl-detail-grid {
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+}
+.ckl-detail-title {
+  margin: 0 0 var(--space-4);
+  font-size: 13px;
+}
+.ckl-detail-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.ckl-detail-more,
+.ckl-detail-note {
+  margin: 0;
+  color: var(--text-secondary);
+}
+.ckl-danger {
+  color: var(--color-status-danger);
+}
+/* Editor dentro da aba Montagem: perde o sangramento de tela inteira e fica sob o cabeçalho e as abas. */
+.ckl-editor-page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-16);
+  height: 100%;
+  min-height: 0;
+}
+.ckl-editor-page .ckb-ed {
+  margin: 0;
+  flex: 1 0 auto;
+  height: auto;
+  min-height: 560px;
+}
+.ckl-editor-page .ckb-ed-head {
+  background: transparent;
+  border-bottom: 0;
+  padding: 0;
+}
+.ckb-ed-head .pat-page-header {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+}
+.ckb-ed-head .pat-page-header__kicker {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.ckb-ed-head .ckb-ed-back {
+  width: auto;
+  padding: 0 12px;
+  gap: 4px;
+  font-size: 12.5px;
+  font-weight: 700;
+}
+.ckb-ed-field[draggable="true"] {
+  cursor: grab;
+}
+.ckb-ed-field--dragging {
+  opacity: 0.45;
+}
+.ckl-drop-line {
+  height: 3px;
+  margin: 0 0 7px;
+  border-radius: 2px;
+  background: var(--color-status-info);
+}
+
+/* ── PhotoStrip (D-FOTOS-DESLIZANTES): uma fileira de fotos em caixa de altura fixa ── */
+.ui-photo-strip {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.ui-photo-strip__summary {
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 700;
+}
+.ui-photo-strip__box {
+  position: relative;
+  min-width: 0;
+}
+.ui-photo-strip__track {
+  display: flex;
+  gap: 8px;
+  height: 106px;
+  margin: 0;
+  padding: 2px;
+  scroll-padding-inline: 2px;
+  list-style: none;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scroll-snap-type: x proximity;
+  scrollbar-width: thin;
+  cursor: grab;
+}
+.ui-photo-strip__track:focus-visible {
+  outline: 2px solid var(--color-status-info);
+  outline-offset: 2px;
+}
+.ui-photo-strip__item {
+  flex: 0 0 108px;
+  scroll-snap-align: start;
+}
+.ui-photo-strip__item figure {
+  margin: 0;
+}
+.ui-photo-strip__photo,
+.ui-photo-strip__loading,
+.ui-photo-strip__item .vehicle-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 108px;
+  height: 76px;
+  border-radius: 8px;
+  overflow: hidden;
+  font-size: 11px;
+  text-align: center;
+}
+.ui-photo-strip__photo {
+  padding: 0;
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-panel-muted);
+  cursor: pointer;
+}
+.ui-photo-strip__photo img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  user-select: none;
+}
+.ui-photo-strip__loading {
+  background: var(--surface-panel-muted);
+  color: var(--text-secondary);
+}
+.ui-photo-strip__item figcaption {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 11px;
+  line-height: 18px;
+  color: var(--text-secondary);
+}
+.ui-photo-strip__arrow {
+  position: absolute;
+  top: 22px;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 50%;
+  background: var(--surface-panel);
+  color: var(--text-strong);
+  cursor: pointer;
+}
+.ui-photo-strip__arrow--left {
+  left: 4px;
+}
+.ui-photo-strip__arrow--right {
+  right: 4px;
+}
+.ui-photo-strip__large {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.ui-photo-strip__large img {
+  max-width: 100%;
+  max-height: 68vh;
+  margin: 0 auto;
+  object-fit: contain;
+}
+.ui-photo-strip__nav {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}

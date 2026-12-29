@@ -66,7 +66,7 @@ export function ChecklistRuntimeRenderer({
   );
 
   if (orderedComponents.length === 0) {
-    return <EmptyState title="Checklist sem campos" detail="Publique o modelo com campos para poder preenchê-lo." />;
+    return <EmptyState title="Checklist sem campos" detail="Publique o checklist com campos para poder preenchê-lo." />;
   }
 
   return (

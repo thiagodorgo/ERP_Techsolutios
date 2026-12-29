@@ -51,11 +51,11 @@ function shortDate(iso: string | undefined): string {
 
 /** As 5 linhas fixas de "O que muda agora" (E3b-15) — a mesma régua do servidor, em linguagem de negócio. */
 export const EDITOR_LOCK_RULES: readonly { readonly item: string; readonly free: boolean }[] = [
-  { item: "Nome do modelo, descrição e nomes de seção", free: true },
+  { item: "Nome do checklist, descrição e nomes de seção", free: true },
   { item: "Pergunta e texto de ajuda de cada campo", free: true },
   { item: "Obrigatório, mínimo de fotos, opções, tipos de veículo e de avaria", free: false },
   { item: "Adicionar, remover, reordenar ou duplicar campo", free: false },
-  { item: "Tipo do modelo e voltar a rascunho", free: false },
+  { item: "Tipo do checklist e voltar a rascunho", free: false },
 ];
 
 /** Opção B — os três blocos clicáveis acima da grade, cada um abre logo abaixo o seu conteúdo. */
@@ -89,7 +89,7 @@ export function EditorLockKpis({
           tag={{ label: "em uso", bg: TONE_IN_USE.bg, fg: TONE_IN_USE.fg }}
           value={lock.activeRuns}
           label="Vistorias em andamento"
-          hint="usam este modelo agora"
+          hint="usam este checklist agora"
           ariaLabel={`Vistorias em andamento: ${lock.activeRuns}. Mostra por que os campos estão travados`}
           onClick={() => toggle("runs")}
         />
@@ -111,7 +111,7 @@ export function EditorLockKpis({
           tag={{ label: "travado", bg: TONE_LOCKED.bg, fg: TONE_LOCKED.fg }}
           value={`${fieldCount} de ${fieldCount}`}
           label="Campos travados"
-          hint={inactive ? "modelo inativo; só os textos mudam" : "só os textos podem mudar"}
+          hint={inactive ? "checklist inativo; só os textos mudam" : "só os textos podem mudar"}
           ariaLabel={`Campos travados: ${fieldCount} de ${fieldCount}. Abre o que pode e o que não pode mudar agora`}
           onClick={() => toggle("campos")}
         />
@@ -235,7 +235,7 @@ export function EditorImpactPanel({
           <li>
             <Check size={15} aria-hidden="true" style={{ color: "var(--color-status-success)" }} />
             <span>
-              Nome do modelo, descrição, nomes de seção, pergunta e texto de ajuda — <strong>podem mudar agora</strong>
+              Nome do checklist, descrição, nomes de seção, pergunta e texto de ajuda — <strong>podem mudar agora</strong>
             </span>
           </li>
           <li>
@@ -248,21 +248,21 @@ export function EditorImpactPanel({
           </li>
           <li>
             <X size={15} aria-hidden="true" style={{ color: "var(--color-status-warning)" }} />
-            <span>Tipo do modelo e voltar a rascunho</span>
+            <span>Tipo do checklist e voltar a rascunho</span>
           </li>
         </ul>
 
         <div className="ckb-ed-insp-section">Como mudar os campos</div>
         <p className="ckb-ed-insp-hint">
           {inactive
-            ? `O modelo já está inativo: as novas ordens não o usam. Quando ${theRuns}, os campos destravam.`
+            ? `O checklist já está inativo: as novas ordens não o usam. Quando ${theRuns}, os campos destravam.`
             : `Inative o modelo: novas ordens deixam de usá-lo e quem está no campo termina. Quando ${theRuns}, os campos destravam.`}
         </p>
         {!inactive && canInactivate ? (
           <div className="c22-acoes">
             <button type="button" className="ckb-ed-btn" onClick={onInactivate}>
               <Ban size={14} aria-hidden="true" />
-              Inativar modelo
+              Inativar checklist
             </button>
           </div>
         ) : null}
@@ -324,7 +324,7 @@ export function EditorConflictCompare({
     <section className="ckb-ed-col">
       <div className="ckb-ed-col-head ckb-ed-col-head--stack">
         <div>
-          <div className="ckb-ed-col-title">Outra pessoa alterou este modelo</div>
+          <div className="ckb-ed-col-title">Outra pessoa alterou este checklist</div>
           <div className="ckb-ed-col-sub">{saved && opened ? `Salvo às ${saved} · você abriu às ${opened}` : "Salvo depois que você abriu"}</div>
         </div>
       </div>
@@ -341,7 +341,7 @@ export function EditorConflictCompare({
         </p>
         <div className="ckb-ed-modal-actions c22-acoes">
           <button type="button" className="ckb-ed-modal-btn" autoFocus onClick={onReload}>
-            Recarregar o modelo
+            Recarregar o checklist
           </button>
           {onOverwrite ? (
             <button type="button" className="ckb-ed-modal-btn ckb-ed-modal-btn--danger" onClick={onOverwrite}>
@@ -393,11 +393,11 @@ export function EditorConflictBar({
     <div className="ckb-ed-blockbar" role="alert">
       <AlertTriangle size={16} aria-hidden="true" />
       <span>
-        Outra pessoa alterou este modelo{when}. <b>{differencesPhrase(differences.length)}{listed ? ":" : "."}</b>
+        Outra pessoa alterou este checklist{when}. <b>{differencesPhrase(differences.length)}{listed ? ":" : "."}</b>
         {listed ? ` ${listed}${differences.length > 3 ? "; e outras" : ""}.` : ""}
       </span>
       <button type="button" className="ckb-ed-modal-btn" autoFocus onClick={onReload}>
-        Recarregar o modelo
+        Recarregar o checklist
       </button>
       {onOverwrite ? (
         <button type="button" className="ckb-ed-modal-btn ckb-ed-modal-btn--danger" onClick={onOverwrite}>
