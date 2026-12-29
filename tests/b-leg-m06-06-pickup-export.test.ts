@@ -95,6 +95,8 @@ test("T-A07-TABELA exporta todas as linhas, preserva empates e soma centavos exa
 test("T-A07-TABELA mantém restritos em branco e soma somente valores presentes", () => {
   for (const [items, moneyRestricted, expectedTotal] of [
     [[row(1, null)], true, ""],
+    [[row(1, null)], false, ""],
+    [[row(1, "0.00")], false, "0.00"],
     [[row(2, "0.03"), row(1, null)], false, "0.03"],
     [[], false, "0.00"],
     [[], true, ""],
