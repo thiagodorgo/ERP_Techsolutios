@@ -29,7 +29,7 @@ void main() {
   testWidgets('T-10 · o atalho do Início abre o diagnóstico aprovado', (
     t,
   ) async {
-    final world = GateWorld(accepted: true)..signIn();
+    final world = GateWorld(accepted: true, cacheBootstrap: true)..signIn();
     final app = await pumpGateApp(
       t,
       world,
@@ -58,6 +58,7 @@ void main() {
         ) async {
           final world = GateWorld(
             accepted: true,
+            cacheBootstrap: true,
             themeStore: InMemoryThemeModeStore({
               themeStorageKey(gateUser): mode.storageKey,
             }),

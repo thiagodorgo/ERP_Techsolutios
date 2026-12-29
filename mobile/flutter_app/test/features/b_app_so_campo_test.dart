@@ -51,6 +51,9 @@ BootstrapSession _boot({bool? allowed}) {
     permissions: s.permissions,
     user: s.user,
     mobileAppAllowed: allowed,
+    screenAccess: allowed == true
+        ? s.screenAccess
+        : const MobileScreenAccess.closed(),
   );
 }
 

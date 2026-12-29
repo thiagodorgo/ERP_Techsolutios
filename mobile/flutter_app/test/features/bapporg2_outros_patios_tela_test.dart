@@ -25,6 +25,7 @@ import 'package:erp_techsolutions_mobile/core/auth/pending_revocations.dart';
 import 'package:erp_techsolutions_mobile/core/auth/session_http_client.dart';
 import 'package:erp_techsolutions_mobile/core/auth/session_renewal.dart';
 import 'package:erp_techsolutions_mobile/core/auth/tenant_switch_orchestrator.dart';
+import 'package:erp_techsolutions_mobile/core/bootstrap/app_entry_provider.dart';
 import 'package:erp_techsolutions_mobile/core/bootstrap/bootstrap_repository.dart';
 import 'package:erp_techsolutions_mobile/core/bootstrap/bootstrap_session.dart';
 import 'package:erp_techsolutions_mobile/core/location/device_location_provider.dart';
@@ -57,6 +58,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../support/location_gate_test_support.dart';
+import '../support/mobile_access_test_support.dart';
 import 'package:go_router/go_router.dart';
 
 import 'bapporg2_fakes.dart';
@@ -210,10 +212,20 @@ class _Boot implements MobileBootstrapRepository {
   _Boot(this.orgs);
   List<String> orgs;
 
+  BootstrapSession? _cached;
+
   @override
   Future<BootstrapSession> fetch(AuthSession? session) async {
     if (session == null) throw const ApiUnauthorizedError();
+    final response = _forSession(session);
+    await cache(response);
+    return response;
+  }
+
+  BootstrapSession _forSession(AuthSession session) {
     return BootstrapSession(
+      mobileAppAllowed: true,
+      screenAccess: towMobileScreenAccess,
       activeTenant: _ctx(session.user.tenantId),
       availableTenants: [for (final o in orgs) _ctx(o)],
       enabledModules: const [],
@@ -229,13 +241,13 @@ class _Boot implements MobileBootstrapRepository {
   }
 
   @override
-  Future<BootstrapSession?> restoreCached() async => null;
+  Future<BootstrapSession?> restoreCached() async => _cached;
 
   @override
-  Future<void> cache(BootstrapSession session) async {}
+  Future<void> cache(BootstrapSession session) async => _cached = session;
 
   @override
-  Future<void> clearCache() async {}
+  Future<void> clearCache() async => _cached = null;
 }
 
 // ── O app ────────────────────────────────────────────────────────────────────
@@ -278,11 +290,13 @@ Future<_H> _abre(
   final server = FakeServer();
   final http = _Servidor(server);
   final storage = InMemoryAuthTokenStorage();
-  await storage.saveSession(liveSession());
+  final session = liveSession();
+  await storage.saveSession(session);
   final authDio = Dio(BaseOptions(baseUrl: kBase))
     ..transformer = SyncTransformer()
     ..httpClientAdapter = http;
   final boot = _Boot(List.of(orgs));
+  await boot.cache(boot._forSession(session));
   final porta = _Porta(server.events);
   final queue = InMemorySyncActionStore(fila);
   late final _H h;
@@ -345,6 +359,7 @@ Future<_H> _abre(
     ],
   );
   addTearDown(container.dispose);
+  container.listen(appEntryKnownProvider, (_, _) {});
   h = _H(server, http, boot, queue, container, porta);
   if (offline) container.read(networkStatusProvider.notifier).setOffline();
   antes?.call(h);
@@ -357,8 +372,12 @@ Future<_H> _abre(
       ),
     ),
   );
-  await tester.pump(const Duration(milliseconds: 2300));
-  await tester.pumpAndSettle();
+  await settleGate(tester);
+  expect(container.read(appEntryKnownProvider), isTrue);
+  expect(container.read(appWebOnlyProvider), isFalse);
+  // Deixa o temporizador do splash terminar antes de abrir a rota do cenário.
+  await tester.pump(const Duration(milliseconds: 2200));
+  await settleGate(tester);
   h.router.go('/work-orders');
   if (settle) {
     await tester.pumpAndSettle();
@@ -636,6 +655,7 @@ void main() {
 
     // A web tirou o acesso a Y: o bootstrap não lista mais Y.
     h.boot.orgs = ['X', 'Z'];
+    await h.boot.clearCache();
     h.container.invalidate(bootstrapSessionProvider);
     await tester.pumpAndSettle();
 

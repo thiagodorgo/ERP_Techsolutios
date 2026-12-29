@@ -7,11 +7,13 @@
 // aqui lê o código-fonte para provar comportamento, salvo a metade de T27 que
 // é, por natureza, sobre o código (o roteador sem portão não é citado em
 // `lib/`).
+import 'dart:async';
 import 'dart:io';
 import 'dart:ui' show SemanticsAction, Tristate;
 
 import 'package:erp_techsolutions_mobile/app/router.dart';
 import 'package:erp_techsolutions_mobile/core/location/location_consent_providers.dart';
+import 'package:erp_techsolutions_mobile/core/location/location_consent_store.dart';
 import 'package:erp_techsolutions_mobile/features/auth/auth_models.dart';
 import 'package:erp_techsolutions_mobile/features/auth/change_password_screen.dart';
 import 'package:erp_techsolutions_mobile/features/auth/login_screen.dart';
@@ -153,8 +155,8 @@ void main() {
 
     testWidgets('(ii) sessão conhecida e portão conferindo', (tester) async {
       final world = GateWorld(accepted: true);
-      world.auth.complete(gateAuthState());
-      final c = await _open(tester, world, signIn: false);
+      world.store.heldStatus = Completer<LocationConsentStatus>().future;
+      final c = await _open(tester, world);
       await _everyProtectedRouteEndsAtGate(tester, c, world);
       expect(find.text(_neutralText), findsOneWidget);
     });
@@ -328,11 +330,10 @@ void main() {
 
   testWidgets('T7 portão conferindo nunca deixa passar', (tester) async {
     final world = GateWorld(accepted: true);
-    world.auth.complete(gateAuthState());
+    world.store.heldStatus = Completer<LocationConsentStatus>().future;
     final c = await _open(
       tester,
       world,
-      signIn: false,
       eachFrame: () => _noProtectedScreen(world),
     );
     expect(gateRoute(c), '/location-gate');

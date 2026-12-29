@@ -11,6 +11,7 @@ import 'package:erp_techsolutions_mobile/features/checklists/data/yard_entry_pho
 import 'package:erp_techsolutions_mobile/features/work_orders/ui/work_order_list_screen.dart';
 import 'package:erp_techsolutions_mobile/features/expenses/data/expense_local_store.dart';
 import 'package:erp_techsolutions_mobile/features/expenses/data/expense_repository.dart';
+import 'package:erp_techsolutions_mobile/features/repair_photos/data/repair_photos_repository.dart';
 import 'package:erp_techsolutions_mobile/features/work_orders/data/work_order_local_store.dart';
 import 'package:erp_techsolutions_mobile/features/work_orders/data/work_order_repository.dart';
 import 'package:erp_techsolutions_mobile/features/work_orders/domain/work_order_models.dart';
@@ -98,6 +99,7 @@ Widget _app(
         InMemoryYardEntryPhotoStore(),
       ),
       expenseLocalStoreProvider.overrideWithValue(InMemoryExpenseLocalStore()),
+      repairPhotoStoreProvider.overrideWithValue(InMemoryRepairPhotoStore()),
       syncActionStoreProvider.overrideWithValue(InMemorySyncActionStore(fila)),
     ],
     child: MaterialApp.router(
