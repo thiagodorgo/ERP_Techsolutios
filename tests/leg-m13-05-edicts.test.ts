@@ -672,3 +672,28 @@ test("T-ED-10 gestor de um pátio só recebe, pelas rotas, as linhas do pátio d
     assert.equal(outside.status, 403, `outro pátio em ${path}`);
   }
 });
+
+test("T-ED-G1 ficha promovida não volta no mês seguinte ao edital vivo", async () => {
+  const repo = getMemoryNotificationEdictRepositoryForTests();
+  const yardId = randomUUID();
+  const notice = vivo({ yardId, timeZone: "America/Manaus", dueAt: new Date("2026-11-01T03:30:00Z") });
+  repo.setVivo(ERP_TENANT, [notice]);
+  repo.setHistorico(ERP_TENANT, [historico({
+    dueAt: notice.dueAt,
+    promotedToProcessId: notice.processId,
+    promotedScope: { yardId },
+  })]);
+
+  const readMonth = (month: string) => repo.list({
+    tenantId: ERP_TENANT,
+    kind: "COMPLEMENTARY_EDICT",
+    month,
+    ...civilMonthRangeUtc(month, "America/Sao_Paulo"),
+    useProcessTimezone: true,
+    allowedYardIds: [yardId],
+    limit: 10,
+    offset: 0,
+  });
+  assert.deepEqual((await readMonth("2026-10")).rows.map((row) => row.arm), ["vivo"]);
+  assert.deepEqual((await readMonth("2026-11")).rows.map((row) => row.arm), []);
+});
