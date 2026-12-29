@@ -114,3 +114,19 @@ test("T-2912-01 recusa outra identidade, revogação e falha de auditoria sem pu
   await assert.rejects(u.service.freeze(scope), /cutover_approval_missing/);
   assert.equal(u.state()?.policy_version, 1);
 });
+
+test("T-2912-01 política com T0 incompatível impede decisão de escrita", async () => {
+  const { readCutoverPolicy } = await import("../src/modules/legacy-import/cutover-write-gate.js");
+  for (const [operational_mode, phase, instant] of [
+    ["PRE_FREEZE", "BEFORE_OPEN", t0],
+    ["PREPARING", "BEFORE_OPEN", t0],
+    ["OPEN", "AFTER_OPEN", null],
+    ["FROZEN_FOR_LOAD", "BEFORE_OPEN", "inválido"],
+  ]) {
+    const tx = {
+      async $executeRaw() {},
+      async $queryRaw() { return [{ operational_mode, phase, t0: instant }]; },
+    };
+    await assert.rejects(readCutoverPolicy(tx as never, "org", "shared"), { reason: "cutover_in_progress" });
+  }
+});

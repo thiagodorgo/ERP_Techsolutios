@@ -1,3 +1,4 @@
+import { CutoverInProgress } from "./cutover-work.js";
 import type { CutoverIdentity } from "./cutover-origins.js";
 import type { Prisma } from "@prisma/client";
 import { acquireScopedTransactionLock } from "../../database/financial-period-lock.js";
@@ -36,7 +37,12 @@ export async function readCutoverPolicy(
     FROM public.legacy_cutover_states
     WHERE tenant_id = ${tenantId}::uuid AND is_current
   `;
-  return state ?? null;
+  if (!state) return null;
+  const beforeFreeze = state.operational_mode === "PRE_FREEZE" || state.operational_mode === "PREPARING";
+  if (beforeFreeze ? state.t0 !== null : !state.t0 || !Number.isFinite(Date.parse(state.t0))) {
+    throw new CutoverInProgress();
+  }
+  return state;
 }
 
 export async function observeCutover(tx: Prisma.TransactionClient, tenantId: string): Promise<boolean> {
