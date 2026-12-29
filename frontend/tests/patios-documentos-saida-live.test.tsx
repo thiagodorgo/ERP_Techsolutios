@@ -217,6 +217,14 @@ function installFetch(server: Server) {
       return apiError(403, "permission_required");
     }
     if (method === "GET" && path === DOCUMENTS) return json(200, toImpoundDocumentListDto(server.issued ?? []));
+    if (method === "GET" && path.startsWith(DOCUMENTS + "/")) {
+      const documentId = decodeURIComponent(path.slice(DOCUMENTS.length + 1));
+      const document = (server.issued ?? [])
+        .filter((item) => item.documentId === documentId)
+        .sort((a, b) => b.version - a.version)[0];
+      if (!document) return apiError(404, "document_not_found");
+      return json(200, { data: toImpoundDocumentDto(document) });
+    }
     const issueMatch = /\/documents\/([A-Z_]+)\/issue-and-print$/.exec(path);
     if (method === "POST" && issueMatch) {
       const body = JSON.parse(String(init?.body ?? "{}")) as { documentId?: string };
@@ -660,6 +668,7 @@ test("T-12T-02 termo já emitido abre e reimprime o retrato, mesmo com o cadastr
       }
       assert.equal(folhaTexto(view.container).includes(VIVA), false, `${type}: nada do cadastro de hoje`);
       assert.equal(timeline.includes(`GET ${BASE}/${slug}`), false, `${type}: nem pede os dados de hoje`);
+      assert.equal(timeline.includes(`GET ${DOCUMENTS}/doc-1`), type !== "TRANSPORT_AUTHORIZATION", `${type}: só os termos buscam o retrato individual`);
       await press(byAria(view.container, `Imprimir ${label}`), "Imprimir");
       assert.deepEqual(issueBodies, [{ documentId: "doc-1" }], `${type}: reimprime a emissão existente`);
       assert.ok(printedSheets.length === 1 && printedSheets[0].includes("ANT1G00"), `${type}: o papel repete o retrato`);
@@ -682,6 +691,7 @@ test("T-12T-03 emitir de novo guarda outro retrato e o anterior continua dispon�
   await act(async () => (propsOf(select).onChange as (event: unknown) => void)({ target: { value: "doc-1" } }));
   await settle();
   assert.ok(folhaTexto(view.container).includes("ANT1G00"), "a anterior volta à folha");
+  assert.equal(timeline.filter((entry) => entry === `GET ${DOCUMENTS}/doc-1`).length, 2, "o retrato anterior é lido ao voltar à emissão");
   await press(byAria(view.container, "Imprimir termo do condutor"), "Imprimir a anterior");
   assert.deepEqual(issueBodies[1], { documentId: "doc-1" });
   assert.ok(printedSheets[1].includes("ANT1G00"));
@@ -929,7 +939,7 @@ test("CA-2812-M02-12D/b · T-12D-01 e T-12D-03 emite com a sessão mínima e rei
     assert.ok(saved);
     assert.deepEqual(toImpoundDocumentListDto([saved]).items, [{
       documentId: saved.documentId, processId: PID, documentType: "TRANSPORT_AUTHORIZATION",
-      documentTypeLabel: "Autorização de Transporte", title: saved.title, version: 1,
+      documentTypeLabel: "Autorização de Transporte", title: "Autorização de Transporte", version: 1,
       issuedAt: saved.issuedAt.toISOString(), payload: null,
     }]);
 
@@ -1047,6 +1057,8 @@ test("histórico: termos emitidos só são lidos a pedido e a reimpressão manda
     assert.equal(timeline.includes(`GET /impound-processes/${PID}/documents`), false, "abrir o painel não lê o histórico");
     const button = (label: RegExp) => all(view.container, (el) => el.localName === "button" && label.test(text(el)))[0];
     await press(button(/Termos emitidos/), "Termos emitidos");
+    assert.equal(timeline.filter((entry) => entry === `GET ${DOCUMENTS}`).length, 1);
+    assert.equal(timeline.some((entry) => entry.startsWith(`GET ${DOCUMENTS}/`)), false, "abrir histórico só lê metadados");
     const rows = all(view.container, (el) => el.localName === "tr" && /Termo do condutor/.test(text(el)) && /10\/12\/2026/.test(text(el)));
     assert.equal(rows.length, 1);
     await press(rows[0], "abrir a emissão antiga");
