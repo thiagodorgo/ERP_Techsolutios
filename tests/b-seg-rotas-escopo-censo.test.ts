@@ -17,14 +17,9 @@ import test, { after, before } from "node:test";
 
 const TETO_LEGADO = 577;
 
-// Medidas sem ator em 19/12 (bate de scripts/plat-perm-censo.mjs, app em memória). Portão herdado da entidade no serviço
-// (comentário de src/modules/attachments/attachment.routes.ts); revisão na pendência P-SEG-ROTAS-ANEXOS-SEM-ATOR.
-const SEM_ATOR_FORA_401_403: ReadonlyArray<readonly [string, number, string]> = [
-  ["DELETE /api/v1/attachments/:attachmentId", 400, "invalid_request"],
-  ["GET /api/v1/attachments", 400, "invalid_request"],
-  ["GET /api/v1/attachments/:attachmentId/download", 400, "invalid_request"],
-  ["POST /api/v1/attachments", 400, "invalid_request"],
-];
+// P-SEG-ROTAS-ANEXOS-SEM-ATOR (fechada): as 4 rotas de anexo recusam 401 authentication_required sem ator
+// (AttachmentController.resolveServiceWithActor), como toda rota PATIO/ORGANIZACAO. A lista fica vazia.
+const SEM_ATOR_FORA_401_403: ReadonlyArray<readonly [string, number, string]> = [];
 
 const PATIO_PLANILHA = "src/modules/price-tables/yard-price-sheet.service.ts#canAccessScopedResource";
 const PATIO_FISCAL = "src/modules/fiscal/fiscal.service.ts#canAccessScopedResource";
