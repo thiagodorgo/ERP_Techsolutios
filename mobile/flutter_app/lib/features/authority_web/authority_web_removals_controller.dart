@@ -75,6 +75,7 @@ class AuthorityWebRemovalsController extends AuthorityRemovalsController {
   @override
   Future<String?> submit(
     AuthorityRemovalDraft draft, {
+    void Function(int count)? onPhotosNotSaved,
     List<AuthorityRemovalPhotoInput> photos = const [],
   }) async {
     // O navegador ainda não envia fotos: recusa em vez de perdê-las calado.

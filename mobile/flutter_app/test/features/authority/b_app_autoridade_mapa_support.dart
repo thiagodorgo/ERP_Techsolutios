@@ -138,6 +138,8 @@ class ServidorMapa extends Servidor {
 }
 
 class SessaoAviso extends Sessao {
+  SessaoAviso() : super(canUploadPhotos: false);
+
   @override
   Future<AuthorityAuthState> build() async => AuthorityAuthState.authenticated(
     const AuthoritySession(
