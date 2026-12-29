@@ -2693,6 +2693,7 @@ export class ImpoundService {
     actor: ImpoundActorContext,
     processId: string,
     presentationId: string,
+    includeInvalidated?: boolean,
   ): Promise<readonly InspectionPhoto[]> {
     const process = await this.get(actor, processId);
     const inspection = await this.repository.findInspectionByProcess(actor.tenantId, process.id);
@@ -2703,7 +2704,7 @@ export class ImpoundService {
     if (!this.repairPresentations || !await this.repairPresentations.findById(actor.tenantId, process.id, parsedPresentationId)) {
       throw new ImpoundError(404, "IMPOUND_REPAIR_PRESENTATION_NOT_FOUND", "repair_presentation_not_found", "Repair presentation was not found.");
     }
-    return this.repository.listRepairPhotos(actor.tenantId, inspection.id, parsedPresentationId);
+    return this.repository.listRepairPhotos(actor.tenantId, inspection.id, parsedPresentationId, includeInvalidated);
   }
 
   async getInspectionPhotoDownload(

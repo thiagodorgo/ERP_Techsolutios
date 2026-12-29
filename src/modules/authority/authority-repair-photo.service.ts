@@ -69,6 +69,10 @@ export type AuthorityRepairPhotoItem = {
   readonly opaqueRef: string;
   readonly position: string;
   readonly capturedAt: string;
+  // B-RAP-REPARO-REAPRESENTACAO (P-REPARO-SITUACAO-SERVIDOR) — a situação do item e o motivo da recusa quando a
+  // foto, já aceita (stored), é recusada depois pelo operador (invalidated). Motivo ausente = null.
+  readonly status: string;
+  readonly rejectionReason: string | null;
 };
 
 export type AuthorityRepairPhotoResult =
@@ -97,7 +101,7 @@ export class AuthorityRepairPhotoService {
       await this.log("REPAIR_PHOTO_LISTED", "NOT_FOUND", undefined, access);
       return this.settle(startMs, { kind: "not_found" });
     }
-    const photos = await this.deps.impound.listRepairPhotos(this.actor(access.credentialId), ctx.processId, ctx.presentationId);
+    const photos = await this.deps.impound.listRepairPhotos(this.actor(access.credentialId), ctx.processId, ctx.presentationId, true);
     await this.log("REPAIR_PHOTO_LISTED", "AUTHORIZED", ctx.processId, access);
     return this.settle(startMs, { kind: "ok", photos: photos.map((photo) => this.toItem(photo, ctx.processId)) });
   }
@@ -245,11 +249,16 @@ export class AuthorityRepairPhotoService {
     };
   }
 
-  private toItem(photo: { readonly id: string; readonly position: string; readonly createdAt: Date }, processId: string): AuthorityRepairPhotoItem {
+  private toItem(
+    photo: { readonly id: string; readonly position: string; readonly createdAt: Date; readonly status: string; readonly invalidatedReason?: string },
+    processId: string,
+  ): AuthorityRepairPhotoItem {
     return {
       opaqueRef: photoRef(derivePhotoRefKey(this.deps.logSecret), photo.id, processId),
       position: photo.position,
       capturedAt: photo.createdAt.toISOString(),
+      status: photo.status,
+      rejectionReason: photo.invalidatedReason ?? null,
     };
   }
 

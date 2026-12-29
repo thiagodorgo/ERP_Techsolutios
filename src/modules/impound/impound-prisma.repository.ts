@@ -1761,13 +1761,13 @@ export class PrismaImpoundRepository implements ImpoundRepository {
     };
   }
 
-  async listRepairPhotos(tenantId: string, inspectionId: string, presentationId: string): Promise<readonly InspectionPhoto[]> {
+  async listRepairPhotos(tenantId: string, inspectionId: string, presentationId: string, includeInvalidated?: boolean): Promise<readonly InspectionPhoto[]> {
     const rows = await this.client.attachment.findMany({
       where: {
         tenant_id: tenantId,
         entity_type: "impound_intake_inspection",
         entity_id: inspectionId,
-        status: "stored",
+        status: includeInvalidated === true ? { in: ["stored", "invalidated"] } : "stored",
         deleted_at: null,
         metadata: { path: ["presentationId"], equals: presentationId },
       },
