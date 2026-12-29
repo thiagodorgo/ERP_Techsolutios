@@ -47,7 +47,7 @@ test("M10-03d (estático): migração de concessão transacional, idempotente e 
   assert.match(executableSql, /AND p\.key = 'impound:receive'/, "os grants apontam para a permissão de recepção");
 
   // Runbook de descida manual — nunca automático.
-  assert.match(sql, /-- ROLLBACK/, "runbook de descida presente");
+  assert.match(sql, /^--[^\n]*\bROLLBACK \(manual, nunca automático\):/m, "runbook de descida presente");
   assert.doesNotMatch(sql, /\bDROP\s+(TABLE|TRIGGER|ROLE)\b/i, "sem DDL destrutiva na migração");
 });
 
